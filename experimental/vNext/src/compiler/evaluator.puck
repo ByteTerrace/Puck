@@ -17,7 +17,7 @@ const most: i256 = (1i256 << 128) - 1
 
 positional fn width(kind: Kinds.Kind) -> u32 in 8..=128 { return clamp(kind.bytes(), 1, 16) * 8 }
 
-/// The number that [bits] are in a lane of `kind`.
+/// The number that [bits] are in a lane of [kind].
 export positional fn number(kind: Kinds.Kind, bits: u128) -> i256 {
   let wide = width(kind)
   let low = bits & (u128(greatest(u128)) >> (128 - wide))
@@ -26,14 +26,14 @@ export positional fn number(kind: Kinds.Kind, bits: u128) -> i256 {
   return if negative then i256(low) - (1i256 << wide) else i256(low)
 }
 
-/// The bits of `value` in a lane of `kind`: its lowest ones.
+/// The bits of [value] in a lane of [kind]: its lowest ones.
 export positional fn bits(kind: Kinds.Kind, value: i256) -> u128 {
   return wrap(u128(value)) & (greatest(u128) >> (128 - width(kind)))
 }
 
 struct Limits { low: i256 in least..=0 high: i256 in 0..=most }
 
-// The least and the greatest number of `kind`. Of fixed-point numbers but `unit64` the least one is left out.
+// The least and the greatest number of [kind]. Of fixed-point numbers but `unit64` the least one is left out.
 positional fn limits(kind: Kinds.Kind) -> Limits {
   let sort = kind.sort()
   if kind == .bool { return Limits(low = 0, high = 1) }
@@ -42,7 +42,7 @@ positional fn limits(kind: Kinds.Kind) -> Limits {
   return Limits(low = if sort == .fixed and kind != .unit64 then 1 - half else -half, high = half - 1)
 }
 
-// `value` as a number of `kind`, or `none` where the step claims that it fits and it does not.
+// [value] as a number of [kind], or `none` where the step claims that it fits and it does not.
 positional fn formed(kind: Kinds.Kind, mode: Pir.Mode, value: i256) -> i256? {
   let ends = limits(kind)
   if mode == .wrap { return number(kind, bits(kind, value)) }
@@ -55,13 +55,13 @@ positional fn formed(kind: Kinds.Kind, mode: Pir.Mode, value: i256) -> i256? {
 positional fn nearest(above: i256, below: i256) -> i256? {
   if below <= 0 { return none }
   let low = if above % below < 0 then wrap(above / below - 1) else above / below
-  // What is left over is below `below`, and more than half of it if it is more than what then lacks.
+  // What is left over is below [below], and more than half of it if it is more than what then lacks.
   let rest = wrap(above - wrap(low * below))
   let lacks = wrap(below - rest)
   return if rest > lacks or (rest == lacks and low & 1 == 1) then wrap(low + 1) else low
 }
 
-// The greatest number below 2 to the 64 whose square, times `by`, is at most `value`.
+// The greatest number below 2 to the 64 whose square, times [by], is at most [value].
 positional fn root(value: i256, by: i256) -> u64 {
   var found: u64 = 0
   for k in 0..64 {
@@ -72,17 +72,17 @@ positional fn root(value: i256, by: i256) -> u64 {
   return found
 }
 
-/// Whether `kind` is one whose numbers [evaluate] gives.
+/// Whether [kind] is one whose numbers [evaluate] gives.
 export positional fn is_known(kind: Kinds.Kind) -> bool {
   let sort = kind.sort()
   return kind == .bool or sort == .unsigned or sort == .signed or sort == .fixed
 }
 
-// Whether a step can be worked out for an operand of `kind`.
+// Whether a step can be worked out for an operand of [kind].
 positional fn is_operand(kind: Kinds.Kind) -> bool { return is_known(kind) or kind == .ptr or kind == .snorm16 }
 
-/// Works out `step`, whose result is of `type`, for its operands `a`, `b` and `c`, and puts the bits of each lane into
-/// `to`. `proved` are the two numbers of an `Op.prove`. Returns how many lanes there are, or 0 where it has no answer.
+/// Works out [step], whose result is of [type], for its operands [a], [b] and [c], and puts the bits of each lane into
+/// [to]. [proved] are the two numbers of an `Op.prove`. Returns how many lanes there are, or 0 where it has no answer.
 /// The carry of `Op.add_carry` and `Op.subtract_borrow` comes after the word.
 export fn evaluate(
   step: Pir.Step,
@@ -138,7 +138,7 @@ export fn evaluate(
   return count
 }
 
-// Lane `k` of `of`, which stands for all lanes where it has one.
+// Lane [k] of [of], which stands for all lanes where it has one.
 positional fn lane(of: &Known, k: u32) -> i256? {
   let one = of.lanes[if of.type.lanes == 1 then 0 else k] else { return none }
   return number(of.type.kind, one)
@@ -243,7 +243,7 @@ positional fn worded(op: Pir.Op, x: u128, y: u128) -> u128 {
         ^ (if op == .multiply_carryless then x << k
             else if op == .deposit then ((x >> at) & 1) << k
             else ((x >> k) & 1) << at)
-    place = wrap(place + 1)
+    wrap(place += 1)
   }
   return made
 }
@@ -270,7 +270,7 @@ positional fn converted(op: Pir.Op, of: Sides, x: i256 in least..=most) -> i256?
   return formed(to, .saturate, near)
 }
 
-// The vector of length 1 that points as `of` does, each lane rounded to the nearest step of 2 to the -62.
+// The vector of length 1 that points as [of] does, each lane rounded to the nearest step of 2 to the -62.
 positional fn direction(of: &Known, count: u32 in 0..=most_lanes, to: &[u128]) -> bool {
   var square: i256 = 0
   for k in 0..count {

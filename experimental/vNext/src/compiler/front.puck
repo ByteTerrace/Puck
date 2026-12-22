@@ -180,29 +180,29 @@ export fn find(of: &Ruled, nodes: [Rules.Node], to: &[u32; Rules.most]) -> u32 {
 /// Passes over a function, which run in this order.
 export flags Passes: u32 {
   none = 0
-  carry = 1            /// `Regions.carry`.
-  thread = 2           /// `Regions.thread`.
-  choose = 4           /// `Regions.choose`.
-  group = 8            /// `Regions.group`.
-  widen = 16           /// `Packed.widen`.
-  tabulate = 32        /// `Packed.tabulate`.
-  tables = 64          /// No pass: the processor has the instruction that `tabulate` is for.
+  carry = 1            /// [Regions.carry].
+  thread = 2           /// [Regions.thread].
+  choose = 4           /// [Regions.choose].
+  group = 8            /// [Regions.group].
+  widen = 16           /// [Packed.widen].
+  tabulate = 32        /// [Packed.tabulate].
+  tables = 64          /// No pass: the processor has the instruction that [tabulate] is for.
 }
 
 /// What passes work in. It lies at the start of its own arena.
 export struct Worked { code: Edited.Code made: Edited.Written }
 
-/// A function for `passes`, and what they make of it.
+/// A function for [passes], and what they make of it.
 export struct Passing {
   body: Pir.Body
-  /// The function that they made, until `passes` is called again with the same `worked`.
+  /// The function that they made, until [passes] is called again with the same [worked].
   steps: [Pir.Step]
   values: [Pir.Value]
   regions: [Pir.Region]
   operands: [u32]
   numbers: [u128]
   names: [u8]
-  /// A `Worked` from an earlier call, or null, and how much of its arena that takes itself.
+  /// A [Worked] from an earlier call, or null, and how much of its arena that takes itself.
   worked: ptr
   start: u64
   which: Passes

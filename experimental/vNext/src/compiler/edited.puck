@@ -1,9 +1,9 @@
-/// The code of one function while passes change it: the rows of `Pir`, with each step linked to those beside it, so
+/// The code of one function while passes change it: the rows of [Pir], with each step linked to those beside it, so
 /// that a step is put in, moved or taken out where it stands. [read] makes it of a [Pir.Body] and [write] makes a
 /// [Pir.Body] of it again.
 ///
 /// Rows are only added, and keep their numbers. A step that was taken out stays a row that no link leads to. Two things
-/// differ from `Pir`: the results of a step and the parameters of a region are lists of values in `operands`, since a
+/// differ from [Pir]: the results of a step and the parameters of a region are lists of values in `operands`, since a
 /// pass puts others between them, and a region's steps are those from [Ends.first] on.
 ///
 /// [next] goes through all of it without recursion, and shows a step with regions twice: before them, and `done` behind
@@ -69,7 +69,7 @@ export struct Walk { at: u32 done: bool }
 
 // ---- Rows
 
-/// Puts `item` at the end of `to` and returns its place there.
+/// Puts [item] at the end of [to] and returns its place there.
 export positional fn put(to: &Lists.List(T), item: T, from: &Room) -> u32 where T in zeroed {
   let at = to.count
   if Rooms.push(to = &to, item = item, from = &from.arena.source) { return at }
@@ -77,12 +77,12 @@ export positional fn put(to: &Lists.List(T), item: T, from: &Room) -> u32 where 
   return nowhere
 }
 
-/// Puts `items` at the end of `to`.
+/// Puts [items] at the end of [to].
 export positional fn put_all(to: &Lists.List(T), items: [T], from: &Room) where T in zeroed {
   if not Rooms.push_all(to = &to, items = items, from = &from.arena.source) { from.full = true }
 }
 
-/// Puts `items` behind [Code.operands].
+/// Puts [items] behind [Code.operands].
 export positional fn list(c: &Code, items: [u32]) -> Pir.Span {
   let at = c.operands.count
   put_all(&c.operands, items, &c.room)
@@ -94,39 +94,39 @@ export positional fn listed(c: &Code, span: Pir.Span) -> [u32] {
   return Pir.rows(of = c.operands.items, span = span) else c.operands.items[0..0]
 }
 
-/// The marked ones of `items` as a list, or behind the one before it if no other list was made since.
+/// The marked ones of [items] as a list, or behind the one before it if no other list was made since.
 export positional fn list_marked(c: &Code, items: [u32]) {
   for v in items { if c.is_marked(v) { let _ = put(&c.operands, v, &c.room) } }
 }
 
-/// The step `at`.
+/// The step [at].
 export positional fn step(c: &Code, at: u32) -> Pir.Step { return c.steps.get(at) else Pir.Step() }
 
-/// Where the step `at` stands.
+/// Where the step [at] stands.
 export positional fn place(c: &Code, at: u32) -> Place { return c.places.get(at) else Place() }
 
-/// The values that the step `at` reads.
+/// The values that the step [at] reads.
 export positional fn reads(c: &Code, at: u32) -> [u32] { return c.listed(c.step(at).operands) }
 
-/// The values that the step `at` defines.
+/// The values that the step [at] defines.
 export positional fn gives(c: &Code, at: u32) -> [u32] { return c.listed(c.step(at).results) }
 
-/// The value that the step `at` reads at `nth`, or [Pir.nowhere].
+/// The value that the step [at] reads at [nth], or [Pir.nowhere].
 export positional fn read_at(c: &Code, at: u32, nth: u32) -> u32 { return c.reads(at)[nth] else nowhere }
 
-/// The value that the step `at` defines at `nth`, or [Pir.nowhere].
+/// The value that the step [at] defines at [nth], or [Pir.nowhere].
 export positional fn give_at(c: &Code, at: u32, nth: u32) -> u32 { return c.gives(at)[nth] else nowhere }
 
-/// The first value that the step `at` defines, or [Pir.nowhere].
+/// The first value that the step [at] defines, or [Pir.nowhere].
 export positional fn result(c: &Code, at: u32) -> u32 { return c.give_at(at, 0) }
 
-/// How many values the step `at` defines.
+/// How many values the step [at] defines.
 export positional fn give_count(c: &Code, at: u32) -> u32 { return c.step(at).results.count }
 
-/// The type of `value`.
+/// The type of [value].
 export positional fn type(c: &Code, value: u32) -> Pir.Type { return (c.values.get(value) else Pir.Value()).type }
 
-/// The step that defines `value`, or [Pir.nowhere] for a parameter.
+/// The step that defines [value], or [Pir.nowhere] for a parameter.
 export positional fn maker(c: &Code, value: u32) -> u32 {
   return (c.values.get(value) else Pir.Value(step = nowhere)).step
 }
@@ -134,7 +134,7 @@ export positional fn maker(c: &Code, value: u32) -> u32 {
 /// The first and the last step of [region].
 export positional fn ends(c: &Code, region: u32) -> Ends { return c.sides.get(region) else Ends() }
 
-/// The value that the last step of [region] reads at `nth`.
+/// The value that the last step of [region] reads at [nth].
 export positional fn end_read(c: &Code, region: u32, nth: u32) -> u32 { return c.read_at(c.ends(region).last, nth) }
 
 /// The parameters of [region].
@@ -142,7 +142,7 @@ export positional fn params(c: &Code, region: u32) -> [u32] {
   return c.listed((c.regions.get(region) else Pir.Region()).params)
 }
 
-/// Whether `value` is one lane, of whole numbers of at most 64 bits.
+/// Whether [value] is one lane, of whole numbers of at most 64 bits.
 export positional fn is_word(c: &Code, value: u32) -> bool {
   let type = c.type(value)
   return type.lanes == 1 and type.kind.is_integer() and type.kind.bytes() <= 8
@@ -150,12 +150,12 @@ export positional fn is_word(c: &Code, value: u32) -> bool {
 
 // ---- New rows
 
-/// A new value of [type], whose name is that of `like` with `tag` and `number` behind it, or without a number for 0.
+/// A new value of [type], whose name is that of [like] with [tag] and [number] behind it, or without a number for 0.
 export positional fn fresh(c: &Code, type: Pir.Type, like: u32, tag: [u8], number: u32) -> u32 {
   return c.named(type, like, nowhere, tag, number)
 }
 
-/// A new value for lane `nth` of `like`, whose name says so before `tag` and `number`.
+/// A new value for lane [nth] of [like], whose name says so before [tag] and [number].
 export positional fn fresh_lane(c: &Code, like: u32, nth: u32, tag: [u8], number: u32) -> u32 {
   return c.named(Pir.lane(of = c.type(like)), like, nth, tag, number)
 }
@@ -183,7 +183,7 @@ positional fn write_number(c: &Code, number: u32) {
   }
 }
 
-/// Puts `value` into the lanes that [type] has, as the numbers of a constant.
+/// Puts [value] into the lanes that [type] has, as the numbers of a constant.
 export positional fn lanes_of(c: &Code, value: u128, type: Pir.Type) -> Pir.Span {
   let at = c.numbers.count
   for _ in 0..type.lanes { let _ = put(&c.numbers, value, &c.room) }
@@ -193,7 +193,7 @@ export positional fn lanes_of(c: &Code, value: u128, type: Pir.Type) -> Pir.Span
 /// No values.
 export positional fn no_values(c: &Code) -> [u32] { return c.operands.items[0..0] }
 
-/// A new step like `row` that reads `operands` and defines `results`, before the step `at`.
+/// A new step like [row] that reads [operands] and defines [results], before the step [at].
 export positional fn add(c: &Code, row: Pir.Step, operands: [u32], results: [u32], at: u32) -> u32 {
   return c.make(row, operands, results, at, c.place(at).region)
 }
@@ -225,7 +225,7 @@ positional fn defined(c: &Code, at: u32) {
   }
 }
 
-/// Has the step `at` read `operands`.
+/// Has the step [at] read [operands].
 export positional fn set_reads(c: &Code, at: u32, operands: [u32]) {
   let span = c.list(operands)
   let step = &c.steps.items[at] else { return }
@@ -233,7 +233,7 @@ export positional fn set_reads(c: &Code, at: u32, operands: [u32]) {
   c.changed = true
 }
 
-/// Has the step `at` define `results`.
+/// Has the step [at] define [results].
 export positional fn set_gives(c: &Code, at: u32, results: [u32]) {
   let span = c.list(results)
   let step = &c.steps.items[at] else { return }
@@ -242,7 +242,7 @@ export positional fn set_gives(c: &Code, at: u32, results: [u32]) {
   c.changed = true
 }
 
-/// A new region of the step `owner`, with nothing in it.
+/// A new region of the step [owner], with nothing in it.
 export positional fn region(c: &Code, owner: u32) -> u32 {
   let _ = put(&c.sides, Ends(), &c.room)
   let _ = put(&c.twins, 0, &c.room)
@@ -251,7 +251,7 @@ export positional fn region(c: &Code, owner: u32) -> u32 {
 
 // ---- Links
 
-// Has the step `number` stand in [region], before `at` or last where that is [Pir.nowhere].
+// Has the step [number] stand in [region], before [at] or last where that is [Pir.nowhere].
 positional fn link(c: &Code, number: u32, at: u32, region: u32) {
   let ends = &c.sides.items[region] else { return }
   let before = if at == nowhere then ends.last else c.place(at).before
@@ -263,7 +263,7 @@ positional fn link(c: &Code, number: u32, at: u32, region: u32) {
   place.region = region
 }
 
-/// Takes the step `number` out.
+/// Takes the step [number] out.
 export positional fn remove(c: &Code, number: u32) {
   let was = c.place(number)
   let ends = &c.sides.items[was.region] else { return }
@@ -274,7 +274,7 @@ export positional fn remove(c: &Code, number: u32) {
   c.changed = true
 }
 
-/// Moves the step `number` before the step `at`.
+/// Moves the step [number] before the step [at].
 export positional fn move(c: &Code, number: u32, at: u32) {
   c.remove(number)
   c.link(number, at, c.place(at).region)
@@ -308,7 +308,7 @@ export positional fn own(c: &Code, region: u32) -> [u32] {
   return found.used()
 }
 
-// The step `at` as it is first met.
+// The step [at] as it is first met.
 positional fn shown(c: &Code, at: u32) -> Walk { return Walk(at = at, done = c.step(at).region == 0) }
 
 /// Goes on from [walk], up to the end of the function.
@@ -325,7 +325,7 @@ export positional fn next(c: &Code, walk: Walk) -> Walk {
   return Walk(at = owner, done = true)
 }
 
-/// Whether the step `at` stands in [region], or in one within.
+/// Whether the step [at] stands in [region], or in one within.
 export positional fn within(c: &Code, at: u32, region: u32) -> bool {
   var here = c.place(at).region
   while here != region bound nowhere {
@@ -340,15 +340,15 @@ export positional fn within(c: &Code, at: u32, region: u32) -> bool {
 // ---- What is known
 
 /// Begins a turn: what was noted of values no longer holds.
-export positional fn begin(c: &Code) { c.turn = wrap(c.turn + 1) }
+export positional fn begin(c: &Code) { wrap(c.turn += 1) }
 
-// The note of `value` for this turn.
+// The note of [value] for this turn.
 positional fn note(c: &Code, value: u32) -> Note {
   let note = c.notes.get(value) else Note()
   return if note.turn == c.turn then note else Note(marked = note.marked)
 }
 
-/// Notes that `now` stands for `value` in this turn.
+/// Notes that [now] stands for [value] in this turn.
 export positional fn set_now(c: &Code, value: u32, now: u32) {
   var note = c.note(value)
   note.turn = c.turn
@@ -356,23 +356,23 @@ export positional fn set_now(c: &Code, value: u32, now: u32) {
   let _ = c.notes.set(index = value, item = note)
 }
 
-/// What stands for `value` in this turn, `value` itself if nothing was noted.
+/// What stands for [value] in this turn, [value] itself if nothing was noted.
 export positional fn now(c: &Code, value: u32) -> u32 {
   let found = c.note(value).now
   return if found == nowhere then value else found
 }
 
-/// Marks `value` for this turn.
+/// Marks [value] for this turn.
 export positional fn mark(c: &Code, value: u32) {
   if let note = &c.notes.items[value] { note.marked = c.turn }
 }
 
-/// Whether `value` was marked in this turn.
+/// Whether [value] was marked in this turn.
 export positional fn is_marked(c: &Code, value: u32) -> bool {
   return (c.notes.get(value) else Note()).marked == c.turn
 }
 
-/// The lanes of `value` where they are known: it is a constant, or this turn found them. Empty otherwise, and for a
+/// The lanes of [value] where they are known: it is a constant, or this turn found them. Empty otherwise, and for a
 /// floating-point number.
 export positional fn known(c: &Code, value: u32) -> [u128] {
   let none_known = c.numbers.items[0..0]
@@ -382,7 +382,7 @@ export positional fn known(c: &Code, value: u32) -> [u128] {
   return Pir.rows(of = c.numbers.items, span = span) else none_known
 }
 
-/// Works out the results of the step `at` from what is known of its operands, and notes them for this turn.
+/// Works out the results of the step [at] from what is known of its operands, and notes them for this turn.
 export positional fn work_out(c: &Code, at: u32) {
   let step = c.step(at)
   let result = c.result(at)
@@ -394,7 +394,7 @@ export positional fn work_out(c: &Code, at: u32) {
     for v in operands {
       for lane in c.known(v) {
         found[count] = lane else { return }
-        count = wrap(count + 1)
+        wrap(count += 1)
       }
     }
     if count != type.lanes { return }
@@ -421,7 +421,7 @@ export positional fn work_out(c: &Code, at: u32) {
   let each = if results == 1 then count else 1
   for k in 0..results {
     let span = Pir.Span(at = c.numbers.count, count = each)
-    for lane in 0..each { let _ = put(&c.numbers, (found[wrap(k + lane)] else 0), &c.room) }
+    for lane in 0..each { let _ = put(&c.numbers, found[wrap(k + lane)] else 0, &c.room) }
     let value = c.listed(step.results)[k] else { return }
     var note = c.note(value)
     note.turn = c.turn
@@ -430,7 +430,7 @@ export positional fn work_out(c: &Code, at: u32) {
   }
 }
 
-/// Notes for this turn that `value` has the lanes that are known of `like`.
+/// Notes for this turn that [value] has the lanes that are known of [like].
 export positional fn set_known(c: &Code, value: u32, like: u32) {
   let step = c.step(c.maker(like))
   if length(c.known(like)) == 0 { return }
@@ -440,7 +440,7 @@ export positional fn set_known(c: &Code, value: u32, like: u32) {
   let _ = c.notes.set(index = value, item = note)
 }
 
-/// Whether a step of `op` gives a number and does nothing else, and reads no memory but tables.
+/// Whether a step of [op] gives a number and does nothing else, and reads no memory but tables.
 export positional fn is_expression(op: Pir.Op) -> bool {
   let n = u8(op)
   return (n >= 1 and n <= 39 and op != .table and op != .disjoint)
@@ -454,7 +454,7 @@ export positional fn is_expression(op: Pir.Op) -> bool {
       or op == .index
 }
 
-/// What the step `at` adds to the size of code: a unit for each lane that it works out.
+/// What the step [at] adds to the size of code: a unit for each lane that it works out.
 export positional fn cost(c: &Code, at: u32) -> u32 {
   let step = c.step(at)
   let op = step.op
@@ -463,20 +463,20 @@ export positional fn cost(c: &Code, at: u32) -> u32 {
   if op == .store { return c.type(c.read_at(at, 0)).lanes }
   if op == .add_carry or op == .subtract_borrow or op == .call_pointer { return 1 }
   var lanes: u32 = 0
-  for v in c.listed(step.results) { lanes = wrap(lanes + c.type(v).lanes) }
+  for v in c.listed(step.results) { wrap(lanes += c.type(v).lanes) }
   return lanes
 }
 
 // ---- Copies
 
-/// Copies the step `at`, and all that stands within it, to the end of the region `to` ([copy]).
+/// Copies the step [at], and all that stands within it, to the end of the region [to] ([copy]).
 export positional fn copy_step(c: &Code, at: u32, to: u32, tag: [u8], number: u32) {
   c.copy(at, c.place(at).after, to, tag, number)
 }
 
-/// Copies the steps from `first` up to the step `end`, and all that stands within them, to the end of the region `to`.
-/// In the copy `now` stands for each value, and what it defines is new and has the name of the old with `tag` and
-/// `number` behind it.
+/// Copies the steps from [first] up to the step [end], and all that stands within them, to the end of the region [to].
+/// In the copy [now] stands for each value, and what it defines is new and has the name of the old with [tag] and
+/// [number] behind it.
 export positional fn copy(c: &Code, first: u32, end: u32, to: u32, tag: [u8], number: u32) {
   let from = c.place(first).region
   let _ = c.twins.set(index = from, item = to)
@@ -518,7 +518,7 @@ positional fn renewed(c: &Code, span: Pir.Span, tag: [u8], number: u32) {
   }
 }
 
-// A new region that the steps of `of` are copied to.
+// A new region that the steps of [of] are copied to.
 positional fn twin(c: &Code, of: u32, owner: u32, tag: [u8], number: u32) -> u32 {
   let made = c.region(owner)
   let params = c.list(c.params(of))
@@ -535,7 +535,7 @@ positional fn empty(of: &Lists.List(T)) where T in any {
   of.count = 0
 }
 
-/// Has `c` and `to` hold nothing, after a reset of the arena.
+/// Has [c] and [to] hold nothing, after a reset of the arena.
 export positional fn forget(c: &Code, to: &Written) {
   empty(&c.steps)
   empty(&c.places)
@@ -557,7 +557,7 @@ export positional fn forget(c: &Code, to: &Written) {
   c.room.full = false
 }
 
-/// Reads `body`, whose arena is open and has nothing in it yet.
+/// Reads [body], whose arena is open and has nothing in it yet.
 export positional fn read(c: &Code, body: &Pir.Body) {
   put_all(&c.values, body.values, &c.room)
   put_all(&c.regions, body.regions, &c.room)
@@ -573,12 +573,12 @@ export positional fn read(c: &Code, body: &Pir.Body) {
   }
   for k in 0..c.steps.count {
     let step = &c.steps.items[k] else { break }
-    step.results.at = wrap(step.results.at + runs)
+    wrap(step.results.at += runs)
     let _ = put(&c.places, Place(), &c.room)
   }
   for r in 0..c.regions.count {
     let region = &c.regions.items[r] else { break }
-    region.params.at = wrap(region.params.at + runs)
+    wrap(region.params.at += runs)
     let _ = put(&c.sides, Ends(), &c.room)
     let _ = put(&c.twins, 0, &c.room)
     var at = region.first
@@ -598,7 +598,7 @@ export struct Written {
   operands: Lists.List(u32)
 }
 
-/// Writes the steps that stand in the code, in their order. The numbers and names are those of `c`. Returns `false` if
+/// Writes the steps that stand in the code, in their order. The numbers and names are those of [c]. Returns `false` if
 /// there is no room.
 export positional fn write(c: &Code, to: &Written) -> bool {
   let from = &c.room.arena.source
@@ -632,7 +632,7 @@ export positional fn write(c: &Code, to: &Written) -> bool {
     }
     var made = row
     made.operands.at = to.operands.count
-    for v in c.listed(row.operands) { let _ = put(&to.operands, (values[v] else 0), &c.room) }
+    for v in c.listed(row.operands) { let _ = put(&to.operands, values[v] else 0, &c.room) }
     let region = regions[place.region] else 0
     made.results = c.numbered(row.results, here, region, &values, &to)
     made.region = 0
