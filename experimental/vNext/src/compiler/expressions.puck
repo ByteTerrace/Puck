@@ -3359,7 +3359,10 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
     is_sum = c.fails,
   )
   let found = expression(&c, node, want)
-  if c.kind(inner) == .Instead and c.goes_on() and not is_same(&c, found.type, to.type) {
+  // Numbers differ in nothing but where they lie, which the place asks for.
+  let are_plain = c.row(found.type).is.form == .plain and c.row(to.type).is.form == .plain
+  let agree = is_same(&c, found.type, to.type) or (are_plain and found.kind == to.kind)
+  if c.kind(inner) == .Instead and c.goes_on() and not agree {
     return never(&c, .else_in_another_type, node)
   }
   if Numbers.is_bare(found) { shades(&c, to.type) }
@@ -3708,7 +3711,17 @@ export positional fn taken(
   to: Checking.Said,
   node: u32,
 ) -> Checking.Found {
-  if not c.goes_on() or not Optionals.is_one(&c, found.type) { return found }
+  if not c.goes_on() { return found }
+  if not Optionals.is_one(&c, found.type) {
+    // A narrower number is converted where it is there: `load(u8, v) else 0` as a u32.
+    let differs = found.kind != to.kind and found.kind.is_integer() and to.kind.is_integer()
+    if not differs or c.row(found.type).is.form != .plain { return found }
+    let fails = c.fails
+    c.fails = true
+    let value = Numbers.placed(&c, found, to, node)
+    c.fails = fails
+    return value
+  }
   let own = Optionals.opened(&c, found)
   Elses.require(&c, own.there)
   if to.kind == .none {
