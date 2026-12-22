@@ -396,6 +396,15 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
     made.form = .behaviour
     made.members = members(&c, &f, row.is.parts)
     made.of = type(&c, &f, row.is.of)
+  } else if row.is.form == .open {
+    let is_zeroed = row.is.marks & .zeroed != .none
+    let is_compared = row.is.marks & .compared != .none
+    made.form = if is_zeroed and is_compared then .zeroed_and_compared
+        else if is_zeroed then .zeroed
+        else if is_compared then .compared
+        else .open
+    made.count = row.is.count
+    made.name = c.text(row.is.name)
   } else {
     c.stop(.exported_types_of_another_kind, 0)
   }
