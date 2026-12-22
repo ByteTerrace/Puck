@@ -1,0 +1,15 @@
+// A seat takes the players of a function that every asker has a place for, and that says at once whether it takes them.
+module Rooms
+import Gamepads
+input pads: [Gamepads.Gamepad?; 4]
+export state { here: u32 = 0 }
+export fn enter(self: &State, who: asker in 0..8) -> bool { return who < 4 }
+tick { for i in 0..4 { if let _ = pads[i] { here = sat(here + 1) } } }
+world town {
+  rate 60
+  // says W017 placeholder
+  seat pads from enter
+  Rooms(pads = pads)
+  export enter = Rooms.enter
+  budget { cpu 8 KiB, gpu 1 MiB }
+}

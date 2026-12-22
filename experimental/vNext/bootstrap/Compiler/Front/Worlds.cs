@@ -3,7 +3,13 @@ using Puck.Formats;
 
 namespace Puck.Compiler;
 
-public sealed record SeatSymbol(string Name, Ty Type, Span Span);
+/// <summary>An input that comes from the devices of the players. An array has a place for each of several.</summary>
+/// <param name="From">The exported function whose askers bring their players to this seat, or null if none does.</param>
+public sealed record SeatSymbol(string Name, Ty Type, string? From, Span Span) {
+    public int Places => Type is Ty.Array a ? a.Count : 1;
+    /// <summary>What one player gives.</summary>
+    public Ty Record => Type is Ty.Array { Element: Ty.Enum { Some.Of: { } of } } ? of : Type;
+}
 /// <summary>An export of another world that this one reads. <paramref name="Type"/> is the export's own type; an instance sees it as optional.</summary>
 public sealed record PortSymbol(string Name, Ty Type, string World, string Export, Span Span);
 /// <summary>A state field of an instance that other worlds can read, with its type.</summary>
@@ -114,7 +120,7 @@ public sealed partial class WorldChecker {
                     Error("T009", n.Span, new($"Seat `{s.TextOf(n)}` cannot supply `{type}`") { Note = type.Asking is not null ? "Only a port asks another world." : "Only a port supplies an optional value.", Help = $"Name the export of the other world, such as `port {s.TextOf(n)} from World.export`." }, Stand(s.Span, ""));
                     type = Ty.Unknown;
                 }
-                world.Seats.Add(new SeatSymbol(s.TextOf(n), type, n.Span));
+                world.Seats.Add(new SeatSymbol(s.TextOf(n), type, Checker.NameOf(s, 3), n.Span));
             }
         }
         foreach (var p in syntax.All(SyntaxKind.Port)) {
@@ -122,6 +128,12 @@ public sealed partial class WorldChecker {
         }
         foreach (var e in syntax.All(SyntaxKind.Export)) {
             Export(e);
+        }
+        foreach (var s in syntax.All(SyntaxKind.Seat).Where(s => s.Token(TokenKind.Name, 3) is not null)) {
+            Entered(s);
+        }
+        foreach (var a in world.Asks) {
+            Brings(a);
         }
         if (!diagnostics.Any && ByOf(syntax) is { } key && world.Answers.Count == 0) {
             Error("W016", syntax.Token(TokenKind.Name, 3)!.Value.Span, new($"World `{world.Name}` exports no function that takes a `{key}`") { Note = "A question with a new key starts the world that has it.", Help = $"Export a function with a parameter `{key}`, or remove `by {key}`." }, Stand(new(syntax.Token(TokenKind.Name, 2)!.Value.Start, syntax.Token(TokenKind.Name, 3)!.Value.End), ""));
@@ -352,6 +364,42 @@ public sealed partial class WorldChecker {
             Error("F001", e.Child(SyntaxKind.Lineage)!.Value.Span, new($"Export `{e.TextOf(n)}` of a state field has no use for an earlier name") { Note = "An earlier name keeps the numbers of the askers of a function.", Help = "Remove `from`. Worlds that read the field read it under its new name." }, Replace(e.Child(SyntaxKind.Lineage)!.Value.Span, ""));
         }
         world.Exports.Add(new ExportSymbol(e.TextOf(n), type, value.Nodes[0].Text, value.TextOf(value.Token(TokenKind.Name)!.Value), n.Span));
+    }
+
+    /// <summary>Checks that the function behind <c>from</c> says at once whether it takes a player, and that each of its askers has a place at the seat.</summary>
+    void Entered(Syntax s) {
+        var (at, name) = (s.Token(TokenKind.Name, 3)!.Value, Checker.NameOf(s, 3)!);
+        if (world.Seats.FirstOrDefault(x => x.Name == Checker.NameOf(s, 1)) is not { Type.IsUnknown: false } seat || Told(s.Span)) return;
+        if (world.Answers.FirstOrDefault(a => a.Name == name) is not { } door) {
+            var near = Nearest.To(name, world.Answers.Select(a => a.Name));
+            if (syntax.All(SyntaxKind.Export).All(e => Checker.NameOf(e, 1) != name) || world.Exports.Any(e => e.Name == name)) {
+                Error("W017", at.Span, new($"World `{world.Name}` exports no function `{name}`") { Name = name, Note = "The seat takes the players of those that ask this function.", Help = near is null ? $"Export one, such as `export {name} = {Checker.NameOf(syntax.Child(SyntaxKind.Instance) ?? s, 0)}.{name}`." : $"Did you mean `{near}`?" }, near is null ? Stand(s.Span, $"seat {seat.Name}") : Replace(at.Span, near));
+            }
+            return;
+        }
+        var (function, gives) = ($"`{door.Instance}.{door.Function}`", door.Record.Find("answer") is >= 0 and var i ? ((Ty.Enum)door.Record.Members[i].Type).Some.Of : null);
+        void Wrong(string problem, string note, string help) => Error("W017", at.Span, new(problem) { Note = note, Help = help }, Stand(s.Span, $"seat {seat.Name}"));
+        if (door.Later) {
+            Wrong($"{function} is a script, so it cannot take players", "A player goes over in the tick that decides the question.", "Export a function that answers at once.");
+        } else if (gives != Ty.Bool && gives is not Ty.Enum { Optional: true }) {
+            Wrong($"{function} does not say whether it takes the player", "A player goes over with the answer `true` or with a value, and stays with `false` or `none`.", "Return `bool` or an optional value.");
+        } else if (seat.Places != door.Askers) {
+            Wrong($"Seat `{seat.Name}` has {seat.Places} {(seat.Places == 1 ? "place" : "places")}, but {function} takes {door.Askers} {(door.Askers == 1 ? "asker" : "askers")}", $"The player that asker `who` brings has the place `{seat.Name}[who]`.", "Give both the same number.");
+        } else if (world.Seats.First(x => x.From == name) is var first && first != seat) {
+            Wrong($"Seats `{first.Name}` and `{seat.Name}` both take the players that {function} lets in", "A player has one place.", $"Leave `from {name}` at one of them.");
+        }
+    }
+
+    /// <summary>Checks that a port whose questions bring players along has a place for each player of this world's own seat.</summary>
+    void Brings(AskSymbol ask) {
+        var other = worlds[ask.World];
+        if (other.All(SyntaxKind.Seat).Where(s => Checker.NameOf(s, 3) == ask.Export).ToList() is not [var there, ..] || Taken(other, Checker.NameOf(there, 1)!) is not { } type) return;
+        var own = world.Seats.Where(s => s.Record == new SeatSymbol("", type, null, default).Record).ToList();
+        if (own.Count > 0 && ask.New) {
+            Error("W017", ask.Span, new($"A world of `new {ask.World}` ends with its answer, so no player can go there") { Note = $"Its seat `{Checker.NameOf(there, 1)}` takes the players of those that ask `{ask.Export}`.", Help = "Remove `new`, or give the world a key with `by`." });
+        } else if (own.Count > 0 && own.All(s => s.Places != ask.Places)) {
+            Error("W017", ask.Span, new($"Port `{ask.Name}` has {ask.Places} {(ask.Places == 1 ? "place" : "places")}, but seat `{own[0].Name}` has {own[0].Places}") { Note = $"A question at place `i` of `{ask.Name}` takes the player at `{own[0].Name}[i]` along to `{ask.World}`.", Help = "Give both inputs the same length." });
+        }
     }
 
     /// <summary>Checks that all places of the known worlds that ask for an exported function have a number in the range of its <c>asker</c>.</summary>

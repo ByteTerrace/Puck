@@ -100,9 +100,11 @@ export positional fn followed(f: &Facts, c: &Edited.Code, at: u32) -> Ranges.Ran
   let second = c.read_at(at, 1)
   let full = Ranges.full(c.type(c.result(at))) else { return none }
   if op == .prove {
-    let low: i128 = wrap(c.numbers.get(step.extra.at) else 0)
-    let high: i128 = wrap(c.numbers.get(wrap(step.extra.at + 1)) else 0)
-    let claim = Ranges.Range(low = low, high = high, nonzero = step.traits & .nonzero == .nonzero)
+    let claim = Ranges.Range(
+      low = i128(min(c.claimed(at, 0), greatest(i128))),
+      high = i128(min(c.claimed(at, 1), greatest(i128))),
+      nonzero = step.traits & .nonzero == .nonzero,
+    )
     return f.range(&c, first).meet(claim)
   }
   if (op == .convert or op == .wrap) and is_word(c.type(first)) {

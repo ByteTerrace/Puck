@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Puck.Pir;
 
 /// <summary>The cycles of calls among functions: which functions can be called again before an earlier call of theirs has returned.</summary>
@@ -43,8 +45,17 @@ public sealed class Recursion {
 
     public static Recursion Of(Module m) {
         var functions = m.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
-        return new(functions.Keys, f => Verifier.Callees(functions[f]), f => functions[f].Counted);
+        return new(functions.Keys, f => Callees(functions[f]), f => functions[f].Counted);
     }
+
+    /// <summary>The functions that each function may run: those it calls, those it hands to a call, and the steps of its <c>split</c>.</summary>
+    static readonly ConditionalWeakTable<Function, string[]> Run = [];
+    /// <summary>
+    /// The functions that <paramref name="f"/> may run. A name whose address it takes is not among them: taking an address runs nothing,
+    /// so a function that gives its own address to somebody does not call itself.
+    /// </summary>
+    static string[] Callees(Function f) => Run.GetValue(f, static f =>
+        [.. Rewrite.All(f.Body).SelectMany(i => i switch { Call c => [c.Callee, .. c.With.SelectMany(w => w.Symbols)], Split s => [s.Body], _ => Array.Empty<string>() }).Distinct()]);
 
     public bool IsEmpty => cycles.Count == 0;
     /// <summary>Gets the number of the cycle on which <paramref name="function"/> lies, or 0.</summary>

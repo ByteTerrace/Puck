@@ -245,7 +245,8 @@ fn near(keys: [u64]) -> bool {
   var down: u64 = 0
   for block in 0..n / 64 + 1 {
     let part = keys[block * 64..min(block * 64 + 65, n)] else { break }
-    for i in 1..length(part) { down += (if part[i] < part[i - 1] then 1 else 0) }
+    // A part has at most 65 keys, which its length alone does not say to the price model.
+    for i in 1..min(length(part), 65) { down += (if part[i] < part[i - 1] then 1 else 0) }
     if down > n / 8 { return false }
   }
   return true

@@ -1,6 +1,7 @@
 /// World identities, checkpoints and recording headers (spec/input.md). Derive WorldId from the stored identity so the
 /// two cannot disagree.
 module Identities
+import Reader
 import Sha256
 import Views
 
@@ -59,6 +60,29 @@ export fn write_snapshot_head(to: &[u8; 53], of: &Checkpoint) {
 export const tick_switches: u8 = 1
 /// Bit of the flags of a tick record: the tick failed when it was recorded. No tick follows it in a recording.
 export const tick_failed: u8 = 2
+
+/// The lists of a tick record (`spec/input.md` §2): routes, players, commands, samples, new askers, questions and
+/// answers.
+export const tick_lists: u32 = 7
+/// How many of them stand before the questions.
+export const questions_at: u32 = 5
+// Bytes of a list's entry before the length of its value: a u16 index, then for a route a 32-byte world, for a player its
+// u32 place and u64 mark, for a sample a u64 tick, for a new asker its u32 number, a world and a u32 place, and for a
+// question or answer a u32 and a u64 number, and for a question the u64 mark of its player.
+const entry_bytes: [u64; tick_lists] = [34, 14, 2, 10, 42, 22, 14]
+// Bytes of that length, or 0 where an entry has no value.
+const length_bytes: [u32; tick_lists] = [0, 0, 2, 4, 0, 4, 4]
+
+/// Skips the lists of a tick record from list [from] up to list [to], each with its u16 count.
+export fn skip_lists(r: &Reader.Cursor, from: u32, to: u32 in 0..=tick_lists) {
+  for list in from..to {
+    for i in 0..Reader.half(r = &r) {
+      r.skip(entry_bytes[list])
+      if length_bytes[list] == 2 { r.skip_string() }
+      if length_bytes[list] == 4 { let _ = r.bytes() }
+    }
+  }
+}
 
 /// 162-byte recording header preceding per-tick inputs.
 export struct RecordingHeader { tag: [u8; 18] identity: Identity }

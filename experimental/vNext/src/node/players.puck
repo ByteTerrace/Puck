@@ -1,0 +1,124 @@
+/// Says which place each player of this machine has (`spec/input.md` §7). A player is whoever holds the device in one
+/// of the machine's controller slots, and keeps the place while the slot is empty.
+///
+/// The states of the worlds say who has their places: a seat holds a mark for each. A mark is the number of the player
+/// with how often that player has moved. Two states can name one player, because the world that a player left hears of
+/// it with its next tick, and because an older save can come back. The later mark is right then. [Table] has it, and
+/// the next input of a world takes away every other one. So a player has one place at a time.
+module Players
+
+/// How many players a machine has: one for each controller slot.
+export const most: u32 = 4
+
+/// The place of a player. The mark is zero for one who has none.
+export struct Place { mark: u64 = 0 world: u32 = 0 seat: u32 = 0 place: u32 = 0 }
+/// Where all players are, and the last mark that each had.
+export struct Table { places: [Place; most] last: [u64; most] }
+
+// A mark counts moves in steps of this. What is left over is 1 + the number of the player.
+const move: u64 = 256
+
+fn player_of(mark: u64) -> u32 in 0..most? {
+  let player: u32 in 0..most = wrap(u32(mark % move) - 1) else { return none }
+  return player
+}
+
+/// Returns the mark of a player after one more move.
+export fn moved(mark: u64) -> u64 { return wrap(mark + move) }
+
+/// Notes that the state of [world] gives a place to the player of [mark], unless a later mark is known.
+export fn see(table: &Table, mark: u64, world: u32, seat: u32, place: u32) {
+  let player = player_of(mark = mark) else { return }
+  table.last[player] = max(table.last[player], mark)
+  if mark > table.places[player].mark {
+    table.places[player] = Place(mark = mark, world = world, seat = seat, place = place)
+  }
+}
+
+/// Gives a player who has no place this one, with a mark that is later than all before.
+export fn sit(table: &Table, player: u32 in 0..most, world: u32, seat: u32, place: u32) {
+  let moves = table.last[player] / move
+  let mark = moved(mark = wrap(moves * move) | (player + 1))
+  table.see(mark = mark, world = world, seat = seat, place = place)
+}
+
+/// Returns the mark of the player who has a place, or zero.
+export fn at(table: &Table, world: u32, seat: u32, place: u32) -> u64 {
+  for one in table.places {
+    if one.mark != 0 and one.world == world and one.seat == seat and one.place == place { return one.mark }
+  }
+  return 0
+}
+
+// Three worlds with two places each, what they were when they were saved, and two players.
+struct Trial { table: Table held: [u64; 6] saved: [u64; 6] }
+
+// Seals an instant: finds out who is where, gives those a place in the first world who have none, and lets every world
+// take its input.
+fn seal(t: &Trial) {
+  for k in 0..2 {
+    let one = t.table.places[k]
+    if t.held[min(one.world * 2 + one.place, 5)] != one.mark { t.table.places[k] = Place() }
+  }
+  for i in 0..6 { t.table.see(mark = t.held[i], world = i / 2, seat = 0, place = i % 2) }
+  for k in 0..2 {
+    for i in 0..2 {
+      if t.table.places[k].mark != 0 { break }
+      if t.held[i] == 0 and t.table.at(world = 0, seat = 0, place = i) == 0 {
+        t.table.sit(player = k, world = 0, seat = 0, place = i)
+      }
+    }
+  }
+  for i in 0..6 { t.held[i] = t.table.at(world = i / 2, seat = 0, place = i % 2) }
+}
+
+// What comes over the worlds between two instants of a trial.
+enum Event { goes_over saved goes_back lost restarted }
+const events: [Event; 8] = [.goes_over, .goes_over, .goes_over, .goes_over, .saved, .goes_back, .lost, .restarted]
+
+// Lets something happen to the places a and b, or to the world of a. Returns the mark that a player got who went over to b.
+fn happen(t: &Trial, event: Event, a: u64 in 0..6, b: u64 in 0..6) -> u64 {
+  let first = a / 2 * 2
+  if event == .goes_over and t.held[a] != 0 and t.held[b] == 0 {
+    t.held[b] = moved(mark = t.held[a])
+    return t.held[b]
+  }
+  if event == .saved { t.saved = t.held }
+  if event == .goes_back { for i in 0..2 { t.held[first + i] = t.saved[first + i] } }
+  if event == .lost { for i in 0..2 { t.held[first + i] = 0 } }
+  if event == .restarted { t.table = Table() }
+  return 0
+}
+
+property(seed: u64) {
+  let t = stack(Trial)
+  var drawn = seed
+  var restarted = false
+  let before = stack(Table)
+  for turn in 0..32 {
+    drawn = wrap(drawn * 6364136223846793005 + 1442695040888963407)
+    let event = events[(drawn >> 32) % 8]
+    let a = (drawn >> 40) % 6
+    let b = (drawn >> 48) % 6
+    restarted = restarted or event == .restarted
+    before = t.table
+    let mark = t.happen(event = event, a = a, b = b)
+    t.seal()
+    // Whoever went over is there.
+    mark == 0 or t.held[b] == mark
+    for k in 0..2 {
+      // An earlier save of one world takes no player away from another one. After a restart nobody knows of a mark that
+      // was in no state.
+      let was = before.places[k]
+      let stays = event == .goes_back and not restarted and was.mark != 0 and was.world != a / 2
+      not stays or t.table.places[k].mark == was.mark
+    }
+    // Each player has one place. One that is taken away is free from the next instant on.
+    t.seal()
+    for k in 0..2 {
+      var count: u32 = 0
+      for held in t.held { if held % move == k + 1 { count += 1 } }
+      count == 1
+    }
+  }
+}

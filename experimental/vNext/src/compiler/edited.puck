@@ -95,6 +95,13 @@ export positional fn put_all(from: &Room, to: &Lists.List(T), items: [T]) -> Pir
   return Pir.Span(at = at, count = wrap(to.count - at))
 }
 
+/// Has [of], whose rows lie elsewhere, hold them here, where it can grow.
+export positional fn take_in(from: &Room, of: &Lists.List(T)) where T in zeroed {
+  let given = of.used()
+  empty(&of, false)
+  from.push_all(&of, given)
+}
+
 /// Puts [items] behind [Code.operands].
 export positional fn list(c: &Code, items: [u32]) -> Pir.Span { return c.room.put_all(&c.operands, items) }
 
@@ -507,6 +514,12 @@ export positional fn known_at(c: &Code, value: u32) -> Pir.Span {
   return if noted.count == 0 and step.op == .constant and not c.type(value).kind.is_float() then step.extra else noted
 }
 
+/// The least number that the `Op.prove` at [at] claims, for 0 as [nth], or the greatest, for 1.
+export positional fn claimed(c: &Code, at: u32, nth: u32) -> i256 in Evaluator.least..=Evaluator.most {
+  let bits = c.numbers.get(wrap(c.step(at).extra.at + nth)) else 0
+  return clamp(Evaluator.number(c.type(c.read_at(at, 0)).kind, bits), Evaluator.least, Evaluator.most)
+}
+
 /// Works out the results of the step [at] from what is known of its operands, and notes them for this turn.
 export positional fn work_out(c: &Code, at: u32) {
   let step = c.step(at)
@@ -692,13 +705,12 @@ export positional fn read(c: &Code, body: &Pir.Body) {
 
 /// Puts the rows of [body] behind those that are there and returns the region that its steps stand in, which belongs to
 /// the step [owner]. Its values have their names there with [tag] and [number] behind, or for 0 as they are, and then
-/// their bytes begin those of [c]. With a number its steps are marked as [owner] is.
+/// their bytes begin those of [c].
 export positional fn bring(c: &Code, body: &Pir.Body, owner: u32, tag: [u8], number: u32) -> u32 {
   let values = c.values.count
   let steps = c.steps.count
   let regions = c.regions.count
   let numbers = c.room.put_all(&c.numbers, body.numbers).at
-  let mark = c.step(owner).mark
   // Lists of values take the places of runs of them.
   let runs = c.operands.count
   for v in body.values {
@@ -720,10 +732,9 @@ export positional fn bring(c: &Code, body: &Pir.Body, owner: u32, tag: [u8], num
     var step = s
     wrap(step.results.at += runs)
     wrap(step.operands.at += reads)
-    wrap(step.extra.at += numbers)
+    if s.op == .constant or s.op == .prove { wrap(step.extra.at += numbers) }
     if s.region != 0 { wrap(step.region += regions) }
     if s.other != 0 { wrap(step.other += regions) }
-    if number != 0 { step.mark = mark }
     c.room.push(&c.steps, step)
     c.room.push(&c.places, Place())
   }

@@ -8,11 +8,11 @@ import Kinds
 import Lists
 import Memory
 import Pir
-import PirText
 import ShaderCode
 import ShaderRules
 import ShaderWords
 import Spirv
+import Steps
 import Texts
 
 // A function whose code is being laid in place, and where its caller goes on.
@@ -293,7 +293,7 @@ positional fn lacking(w: &Work, m: &Pir.Module, step: Pir.Step) -> Pir.Function?
   for _ in 0..3 {
     called.used = 0
     ShaderRules.say(&called, "ShaderMath.")
-    ShaderRules.say(&called, PirText.word_of(op))
+    ShaderRules.say(&called, Steps.word_of(op))
     ShaderRules.say(&called, "_")
     ShaderRules.say(&called, kind.name())
     if converts(op) {

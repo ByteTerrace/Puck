@@ -35,14 +35,15 @@ export flags Says: u8 {
 }
 
 struct Own {
-  kept: bool
-  apart: bool   // It is never put into another: its buffers would live as long as that, or its depth counts its calls.
-  wide: bool    // It takes or gives a `u64x4`, for which a call has no registers, and has to go in.
-  asked: bool   // What it calls was put before it.
-  made: bool
-  leaf: bool    // It has no loops and calls, once short loops are written out.
-  size: u32
-  calls: u32    // How many calls of it there are.
+  row: u32 = 0      // Its row in the module, from 1, or 0 for a function of another module.
+  kept: bool = false
+  apart: bool = false   // It is never put into another: its buffers would live as long as that, or its depth counts its calls.
+  wide: bool = false    // It takes or gives a `u64x4`, for which a call has no registers, and has to go in.
+  asked: bool = false   // What it calls was put before it.
+  made: bool = false
+  leaf: bool = false    // It has no loops and calls, once short loops are written out.
+  size: u32 = 0
+  calls: u32 = 0    // How many calls of it there are.
 }
 
 // The function that others are put into.
@@ -52,49 +53,61 @@ struct Caller {
   inner: u32    // The innermost loop that the pass is in, or [nowhere].
 }
 
-/// Does all functions of [m], of which [says] says more. In a call [Pir.Step.member] is the number of the function in
-/// [m] from 1, or 0 for one that is not there. A function that changes gets new rows at the end of the tables.
+/// Does all functions of [m], of which [says] says more. A function that changes gets new rows at the end of the
+/// tables. The others keep theirs.
 export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, says: [Says]) {
-  let all = room([Own; m.functions.count], &c.room.arena.source) else {
+  // By the symbols of the functions.
+  let all = room([Own; m.symbols.count], &c.room.arena.source) else {
     c.room.full = true
     return
   }
+  c.room.take_in(&m.steps)
+  c.room.take_in(&m.values)
+  c.room.take_in(&m.regions)
+  c.room.take_in(&m.operands)
+  c.room.take_in(&m.numbers)
+  c.room.take_in(&m.names)
+  c.room.take_in(&m.marks)
   let body = stack(Pir.Body)
-  for k in 0..length(all) {
+  for k in 0..m.functions.count {
     let one = m.functions.items[k] else { break }
     if not Pir.show(of = &m, function = one, to = &body) { return }
     let said = says[k] else .none
-    all[k].kept = said & .kept == .kept
-    all[k].wide = is_wide(&body)
-    all[k].apart = said & .stays == .stays or one.depth != 0 or any(for s in body.steps { s.op == .stack })
+    let own = &all[one.name] else { return }
+    own.row = k + 1
+    own.kept = said & .kept == .kept
+    own.wide = is_wide(&body)
+    own.apart = said & .stays == .stays or one.depth != 0 or any(for s in body.steps { s.op == .stack })
     count_calls(&all, &body)
   }
   let open = stack(Lists.List(u32))
   for k in 0..m.functions.count {
-    c.room.push(&open, k)
+    c.room.push(&open, (m.functions.get(k) else Pir.Function()).name)
     while open.count != 0 bound nowhere {
       let next = open.items[open.count - 1] else { break }
-      let own = all[next] else { break }
+      let own = &all[next] else { break }
       if own.asked {
         let _ = open.pop()
         if not own.made { make(&c, &to, &m, &all, next) }
         continue
       }
-      all[next].asked = true else { break }
-      let one = m.functions.get(next) else { break }
+      own.asked = true
+      let one = m.functions.get(own.row - 1) else { break }
       let steps = Pir.rows(of = m.steps.items, span = one.steps) else { break }
       // The last is done first.
       for i in 0..length(steps) {
-        let callee = wrap(steps[length(steps) - 1 - i].member - 1)
-        let called = all[callee] else { continue }
-        if not called.asked and not called.apart { c.room.push(&open, callee) }
+        let step = steps[length(steps) - 1 - i]
+        if step.op == .call and goes(all[step.symbol] else Own()) { c.room.push(&open, step.symbol) }
       }
     }
   }
 }
 
+// Whether a function that was not begun yet can go into others.
+positional fn goes(own: Own) -> bool { return own.row != 0 and not own.asked and not own.apart }
+
 positional fn count_calls(all: &[Own], body: &Pir.Body) {
-  for s in body.steps { if let own = &all[wrap(s.member - 1)] { wrap(own.calls += 1) } }
+  for s in body.steps { if s.op == .call { if let own = &all[s.symbol] { wrap(own.calls += 1) } } }
 }
 
 positional fn is_wide(body: &Pir.Body) -> bool {
@@ -116,10 +129,10 @@ positional fn size_of(c: &Edited.Code) -> u32 {
   return size
 }
 
-positional fn make(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, all: &[Own], number: u32) {
-  let own = &all[number] else { return }
+positional fn make(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, all: &[Own], symbol: u32) {
+  let own = &all[symbol] else { return }
   let body = stack(Pir.Body)
-  if not Pir.show(of = &m, function = m.functions.get(number) else Pir.Function(), to = &body) { return }
+  if not Pir.show(of = &m, function = m.functions.get(own.row - 1) else Pir.Function(), to = &body) { return }
   Edited.forget(&c, &to, true)
   c.read(&body)
   let size = size_of(&c)
@@ -137,7 +150,7 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, all: &[
     }
   }
   Unused.remove(&c)
-  if c.changed { write(&c, &to, &m, number) }
+  if c.changed { write(&c, &to, &m, wrap(own.row - 1)) }
   own.size = size_of(&c)
   Loops.unroll(&c, false)
   Loops.unroll(&c, true)
@@ -159,18 +172,22 @@ positional fn write(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, number
   }
   for s in to.steps.used() {
     var step = s
-    step.extra = c.room.put_all(&m.numbers, Pir.rows(of = c.numbers.items, span = s.extra) else [])
-    wrap(step.extra.at -= made.numbers.at)
+    if s.op == .constant or s.op == .prove {
+      step.extra = c.room.put_all(&m.numbers, Pir.rows(of = c.numbers.items, span = s.extra) else [])
+      wrap(step.extra.at -= made.numbers.at)
+    }
     c.room.push(&m.steps, step)
   }
   c.room.push_all(&m.regions, to.regions.used())
   c.room.push_all(&m.operands, to.operands.used())
   Pir.finish(of = &m, function = &made)
   let row = &m.functions.items[number] else { return }
-  made.name = row.name
-  made.depth = row.depth
-  made.params = row.params
-  row = made
+  row.steps = made.steps
+  row.values = made.values
+  row.regions = made.regions
+  row.operands = made.operands
+  row.numbers = made.numbers
+  row.names = made.names
 }
 
 // Looks at the step [at], and returns whether others stand in its place now.
@@ -179,8 +196,8 @@ positional fn visit(c: &Edited.Code, m: &Pir.Module, all: &[Own], w: &Caller, at
   let step = c.step(at)
   let first = c.read_at(at, 0)
   if step.op == .call {
-    let own = all[wrap(step.member - 1)] else { return false }
-    if own.apart or not goes_in(&w, own) { return false }
+    let own = all[step.symbol] else { return false }
+    if own.row == 0 or own.apart or not goes_in(&w, own) { return false }
     put_in(&c, &m, &all, &w, at)
     return true
   }
@@ -222,10 +239,9 @@ positional fn visit(c: &Edited.Code, m: &Pir.Module, all: &[Own], w: &Caller, at
   }
   if step.op == .prove and is_never(&c, at) {
     // No call comes here. Any number that is claimed keeps the code valid.
-    let least = (Pir.rows(of = c.numbers.items, span = step.extra) else [])[0] else 0
-    let one = if least == 0 and step.traits & .nonzero == .nonzero then 1 else least
+    let least = c.claimed(at, 0)
     let type = c.type(c.result(at))
-    let bits = Evaluator.bits(type.kind, Evaluator.number(.i128, one))
+    let bits = Evaluator.bits(type.kind, if least == 0 and step.traits & .nonzero == .nonzero then 1 else least)
     c.become(at, Pir.Step(op = .constant, extra = c.lanes_of(bits, type)), c.no_values())
   }
   return false
@@ -264,15 +280,10 @@ positional fn lane_of(c: &Edited.Code, vector: u32, lane: u32) -> u32 {
 positional fn is_never(c: &Edited.Code, at: u32) -> bool {
   let first = c.read_at(at, 0)
   if length(c.known(first)) != 0 { return true }
-  let before = c.step(c.maker(first))
-  if before.op != .prove { return false }
-  let was = Pir.rows(of = c.numbers.items, span = before.extra) else { return false }
-  let now = Pir.rows(of = c.numbers.items, span = c.step(at).extra) else { return false }
-  let low = i128_of(was, 0)
-  return i128_of(now, 0) > i128_of(was, 1) or i128_of(now, 1) < low
+  let before = c.maker(first)
+  return c.step(before).op == .prove
+      and (c.claimed(at, 0) > c.claimed(before, 1) or c.claimed(at, 1) < c.claimed(before, 0))
 }
-
-positional fn i128_of(numbers: [u128], nth: u32) -> i256 { return Evaluator.number(.i128, numbers[nth] else 0) }
 
 positional fn goes_in(w: &Caller, own: Own) -> bool {
   let size = own.size
@@ -288,15 +299,26 @@ positional fn goes_in(w: &Caller, own: Own) -> bool {
 
 // Puts the function that the step [at] calls in its place.
 positional fn put_in(c: &Edited.Code, m: &Pir.Module, all: &[Own], w: &Caller, at: u32) {
-  let callee = wrap(c.step(at).member - 1)
-  let own = &all[callee] else { return }
+  let own = &all[c.step(at).symbol] else { return }
   let body = stack(Pir.Body)
-  if not Pir.show(of = &m, function = m.functions.get(callee) else Pir.Function(), to = &body) { return }
+  if not Pir.show(of = &m, function = m.functions.get(own.row - 1) else Pir.Function(), to = &body) { return }
   wrap(w.size += own.size)
   wrap(own.calls -= 1)
   if own.calls != 0 or own.kept { count_calls(&all, &body) }
   wrap(c.copies += 1)
+  let first = c.steps.count
   let region = c.bring(&body, at, ".i", c.copies)
+  let call = m.marks.get(c.step(at).mark) else Pir.Mark()
+  for k in first..c.steps.count {
+    let step = &c.steps.items[k] else { break }
+    let mark = m.marks.get(step.mark) else Pir.Mark()
+    if mark.step != 0 {
+      step.mark = c.room.put(
+        &m.marks,
+        Pir.Mark(step = mark.step, call = if call.call != 0 then call.call else call.step),
+      )
+    }
+  }
   let params = c.params(region)
   let loops = any(for s in body.steps { s.op == .loop })
   for k in 0..length(params) {

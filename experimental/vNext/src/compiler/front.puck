@@ -46,6 +46,7 @@ import Texts
 import Unused
 import Uses
 import Values
+import Verifier
 
 // The addresses that a gathering or a tally may take, which cost no memory.
 const most_tally: u64 = 1 << 36
@@ -193,7 +194,6 @@ export struct Worked { code: Edited.Code made: Edited.Written }
 
 /// A function for [passes], and what they make of it.
 export struct Passing {
-  /// For `inline` the rows of all functions, one after another.
   body: Pir.Body
   /// The function that they made, until [passes] is called again with the same [worked].
   steps: [Pir.Step]
@@ -213,9 +213,8 @@ export struct Passing {
   rules: ptr           /// What [rules] gave, for `number`.
   tables: &[Pir.Span]  /// [Values.Given.tables].
   found: [u32]         /// What [Values.number] finds.
-  /// The functions for `inline` and what is said of each. That is written over them which was made of them.
-  functions: &[Pir.Function]
-  says: [Inliner.Says]
+  says: [Inliner.Says]  /// What is said of each function of `module`, for `inline`.
+  module: Pir.Module   /// What `inline` works on.
 }
 
 /// Runs passes over a function. Returns `false` if the system gives no memory.
@@ -230,7 +229,10 @@ export fn passes(job: &Passing, by: &Pages.System) -> bool {
   c.room.arena.reset(min(job.start, 1 << 30))
   Edited.forget(&c, &all.made, false)
   let which = job.which
-  if which & .inline == .inline { return inlined(&c, &all.made, &job) }
+  if which & .inline == .inline {
+    Inliner.run(&c, &all.made, &job.module, job.says)
+    return not c.room.full
+  }
   Edited.read(&c, &job.body)
   if which & .carry == .carry { Regions.carry(&c) }
   if which & .unroll == .unroll { Loops.unroll(&c, false) }
@@ -261,27 +263,6 @@ export fn passes(job: &Passing, by: &Pages.System) -> bool {
   job.operands = all.made.operands.used()
   job.numbers = c.numbers.used()
   job.names = c.names.used()
-  return not c.room.full
-}
-
-positional fn inlined(c: &Edited.Code, to: &Edited.Written, job: &Passing) -> bool {
-  let m = stack(Pir.Module)
-  c.room.push_all(&m.functions, job.functions)
-  c.room.push_all(&m.params, job.body.params)
-  c.room.push_all(&m.steps, job.body.steps)
-  c.room.push_all(&m.values, job.body.values)
-  c.room.push_all(&m.regions, job.body.regions)
-  c.room.push_all(&m.operands, job.body.operands)
-  c.room.push_all(&m.numbers, job.body.numbers)
-  c.room.push_all(&m.names, job.body.names)
-  Inliner.run(&c, &to, &m, job.says)
-  for k in 0..length(job.functions) { job.functions[k] = m.functions.get(u32(k)) else { break } }
-  job.steps = m.steps.used()
-  job.values = m.values.used()
-  job.regions = m.regions.used()
-  job.operands = m.operands.used()
-  job.numbers = m.numbers.used()
-  job.names = m.names.used()
   return not c.room.full
 }
 
@@ -400,10 +381,10 @@ export fn decode(of: &Code) -> i64 {
   return wrap(i64(Instructions.read_all(code = of.code, at = of.at, end = of.end, to = &of.to)))
 }
 
-/// Finds an instruction by its name ([Listing.find]). Returns the first of its rows and, 256 times, which of a family
-/// it is, or -1 if there is none.
+/// Finds an instruction by its name ([Instructions.find]). Returns the first of its rows and, 256 times, which of a
+/// family it is, or -1 if there is none.
 export fn instruction(name: [u8]) -> i64 {
-  let found = Listing.find(name = name) else { return -1 }
+  let found = Instructions.find(name = name) else { return -1 }
   return i64(found.row) | (i64(found.member) << 8)
 }
 
@@ -649,17 +630,74 @@ export fn make_shader(job: &Job, by: &Pages.System) -> i64 {
   if not job.open_job(&told, &by) { return -1 }
   let from = &job.arena.source
   let m = stack(Pir.Module)
-  let fault = PirText.read(source = job.image.code, to = &m, from = &from)
-  if fault.wanted != .nothing {
-    told.write("PIR01 The text of the module cannot be read at byte ")
-    told.write_u64(fault.at)
-    return job.refused(&told)
-  }
+  if not PirText.read(source = job.image.code, to = &m, told = &told, from = &from) { return job.refused(&told) }
   let words = Shaders.write(of = &m, entry = job.image.names, from = &from, told = &told) else {
     return job.refused(&told)
   }
   job.made = view_from_pointer([u8], address(words), length(words) * 4)
   return 0
+}
+
+/// A module of PIR as tables and as text. Its arena stays open from one call to the next, which forgets what the one
+/// before it made there, until [close].
+export struct Modular {
+  arena: Arenas.Arena
+  module: Pir.Module
+  /// The text. Where a function returns -1, it is why, which begins with its code, or nothing for want of memory.
+  text: [u8]
+}
+
+// The most bytes of a refusal: a few names of what a source wrote, or a cycle of calls.
+const most_told: u64 = 1 << 16
+
+// Empties the arena of [job], and gives [told] room in it.
+positional fn begin_modular(job: &Modular, told: &Texts.Writer, bytes: u64, by: &Pages.System) -> bool {
+  if not job.arena.is_open() and not job.arena.open(by = &by, most = most_of_job) { return false }
+  job.arena.reset(0)
+  told.to = room([u8; bytes], &job.arena.source) else { return false }
+  return true
+}
+
+positional fn told_modular(job: &Modular, told: &Texts.Writer, is_right: bool) -> i64 {
+  if not is_right { job.text = told.written() else "" }
+  return if is_right then 0 else -1
+}
+
+/// Reads [job.text] into the tables of [job.module] ([PirText.read]). Returns 0, or -1 for text that is no module.
+export fn read_module(job: &Modular, by: &Pages.System) -> i64 {
+  let told = stack(Texts.Writer)
+  if not job.begin_modular(&told, most_told, &by) { return job.told_modular(&told, false) }
+  let m = stack(Pir.Module)
+  let is_read = PirText.read(source = job.text, to = &m, told = &told, from = &job.arena.source)
+  job.module = m
+  return job.told_modular(&told, is_read)
+}
+
+/// Writes the tables of [job.module] as text ([PirText.write]). Returns 0, or -1 for want of memory.
+export fn write_module(job: &Modular, by: &Pages.System) -> i64 {
+  let m = &job.module
+  // As much as most modules take, and more once that is too little.
+  var bytes = 4096 + 64 * u64(m.steps.count) + 8 * u64(m.data.count) + 2 * u64(m.text.count)
+  for _ in 0..8 {
+    let told = stack(Texts.Writer)
+    if not job.begin_modular(&told, bytes, &by) { break }
+    PirText.write(w = &told, of = &m)
+    if let text = told.written() {
+      job.text = text
+      return 0
+    }
+    bytes = sat(bytes * 4)
+  }
+  job.text = ""
+  return -1
+}
+
+/// Checks the tables of [job.module] ([Verifier.verify]). Returns 0, or -1 with what is wrong.
+export fn verify_module(job: &Modular, by: &Pages.System) -> i64 {
+  let told = stack(Texts.Writer)
+  if not job.begin_modular(&told, most_told, &by) { return job.told_modular(&told, false) }
+  let is_right = Verifier.verify(of = &job.module, told = &told, from = &job.arena.source)
+  return job.told_modular(&told, is_right)
 }
 
 /// Where formulas are worked out, with room for the nodes of one. It lies at the start of its own arena.
