@@ -5,8 +5,7 @@
 ///     fn find(a: u32) -> u32? { if a > 3 { return a } return none }
 ///     fn half(a: u32) -> u32 { return (find(a) else 8) / 2 }
 ///
-/// Optional values that are kept, in a variable or a member, are enums ([Types.Marks.optional]), which nothing here
-/// does yet.
+/// Optional values that are kept, in a variable or a member, are words instead ([Payloads]).
 module Optionals
 import Bounds
 import Checking

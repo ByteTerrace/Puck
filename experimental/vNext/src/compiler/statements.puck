@@ -20,6 +20,7 @@ import Pir
 import Places
 import Records
 import Operators
+import Payloads
 import Optionals
 import Turns
 import Views
@@ -657,6 +658,12 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
     found = settling(&c, last)
     type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
   }
+  if not is_typed and Payloads.is_optional(&c, type.type) {
+    // Only what nobody looks at may be none here.
+    if c.names.text(name) != "_" { c.stop("not proved: a value that is not none", node) }
+    found = Payloads.opened(&c, found)
+    type.type = found.type
+  }
   if not c.goes_on() { return }
   bind(&c, name, type, found, changes)
 }
@@ -864,7 +871,7 @@ positional fn matched(c: &Checking.Checking, node: u32) depth Checking.most_nest
   // What is no variable is worked out once, before all arms.
   let is_named = Records.place(&c, Expressions.ungrouped(&c, asked)).locals.count > 0
   let of = if is_named then found else stored(&c, found)
-  let one = Records.leaf(&c, of, 0)
+  let one = Records.leaf(&c, if Payloads.is_one(&c, of.type) then stored(&c, Payloads.tag(&c, of)) else of, 0)
   if length(c.variants(of.type)) <= Matches.most_tried {
     tried(&c, node, c.after(node, asked), of, one)
   } else {
@@ -877,7 +884,7 @@ positional fn stored(c: &Checking.Checking, found: Checking.Found) -> Checking.F
   let values = Records.values(&c, found, false)
   for nth in 0..values.count { let _ = c.draft.constant(Records.leaf(&c, found, nth).kind, 0, c.labels.c) }
   let all = Pir.rows(of = c.args.items, span = values) else c.args.items[0..0]
-  let own = Records.given(&c, Checking.Said(type = found.type), all, c.draft.here())
+  let own = Records.given(&c, Checking.Said(type = found.type, kind = found.kind), all, c.draft.here())
   c.args.count = min(c.args.count, values.at)
   return own
 }
@@ -914,6 +921,12 @@ positional fn nested_tried(
 // The arm [part] of [node], for the value [of].
 positional fn arm(c: &Checking.Checking, node: u32, part: u32, of: Checking.Found) {
   let meanings = c.meanings.count
+  let name = Matches.names(&c, part)
+  if name != 0 {
+    let holds = Enums.find(&c, of.type, c.word(c.first(part), 0)) else { return }
+    if not c.is_free(name) { c.stop("not proved: a name of its own", part) }
+    if c.goes_on() { bind(&c, name, Records.said(&c, holds.type), Payloads.taken(&c, of, holds), false) }
+  }
   nested_block(&c, c.child(part, .Block)) else { c.stop("statements that are nested too deeply", part) }
   c.forget(meanings)
   let is_value = (c.valued.get(wrap(c.valued.count - 1)) else Checking.Valued(node = 0)).node == node
@@ -1069,6 +1082,7 @@ positional fn end_arm(c: &Checking.Checking, node: u32) {
     if Numbers.is_bare(found) { found = Numbers.settled(&c, found, .i32, value) }
     own.type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
     own.is_said = true
+    if Payloads.is_optional(&c, found.type) { c.stop("not proved: a value that is not none", value) }
   }
   if own.into != nowhere { keep_in(&c, values_of(&c, own.into), found) }
 }

@@ -200,6 +200,12 @@ positional fn spread(c: &Checking.Checking, type: u32, at: u32) depth Checking.m
     }
     return
   }
+  if row.is.form == .choice {
+    // The words of one that holds another value lie behind each other.
+    let all = Records.leaves(&c, type).count
+    for nth in 0..all { c.kept.push(&c.args, sat(at + sat(nth * (row.bytes / max(all, 1))))) }
+    return
+  }
   c.kept.push(&c.args, at)
   if row.is.form == .view { c.kept.push(&c.args, sat(at + 8)) }
 }

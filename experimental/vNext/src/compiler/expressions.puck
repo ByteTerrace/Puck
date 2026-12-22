@@ -18,6 +18,7 @@ import Places
 import Records
 import Operators
 import Optionals
+import Payloads
 import Sha256
 import Types
 import Views
@@ -28,6 +29,16 @@ const nowhere: u32 = Pir.nowhere
 
 /// What the expression [node] gives, whose code is put behind all that is there.
 export positional fn expression(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
+  let found = found_at(&c, node, want)
+  // What no shader has counts also where no name stands for it.
+  if let own = &c.functions.items[c.function] {
+    for nth in 0..Records.count(found) { own.shades(Records.leaf(&c, found, nth).kind) }
+  }
+  return found
+}
+
+// The same for what is only a part of what its place keeps.
+positional fn found_at(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
   let found = nested(&c, node, want) else never(&c, "expressions that are nested too deeply", node)
   if found.gives == .parts and not want.several { return never(&c, "structs where numbers stand", node) }
@@ -230,12 +241,17 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
 
 /// The type that [node] says.
 export positional fn said(c: &Checking.Checking, node: u32) -> Checking.Said {
+  if c.kind(node) != .MaybeType { return named_type(&c, node) }
+  return Checking.Said(type = Payloads.optional_type(&c, named_type(&c, c.part(node, 0)).type, node))
+}
+
+positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
   let ranged = c.kind(node) == .RangedType
   let named = if ranged then c.part(node, 0) else node
   let form = c.kind(named)
   if form == .ViewType or form == .ArrayType or form == .ReferenceType { return shown(&c, node) }
   if form != .NamedType {
-    c.stop(if form == .MaybeType then "optional values" else "types of another kind", node)
+    c.stop("types of another kind", node)
     return Checking.Said()
   }
   let whole = c.tree.node(named)
@@ -317,7 +333,7 @@ positional fn count_of(c: &Checking.Checking, node: u32, most: u32) -> u32 {
 /// The type that [node] says a function gives.
 export positional fn given(c: &Checking.Checking, node: u32) -> Checking.Said {
   if c.kind(node) != .MaybeType { return said(&c, node) }
-  let of = said(&c, c.part(node, 0))
+  let of = named_type(&c, c.part(node, 0))
   // The length of such a view says whether it is one.
   if c.goes_on() and Records.is_view(&c, of.type) { c.stop("optional views", node) }
   return if c.goes_on() then Checking.Said(type = Optionals.type_of(&c, of.type)) else of
@@ -474,6 +490,13 @@ export positional fn pair(
 
 positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32, node: u32) -> Checking.Found {
   var want = Checking.Want(exact = true, several = op == .equal or op == .unequal)
+  let optional = max(kept_type(&c, left), kept_type(&c, right))
+  if optional != 0 {
+    if not want.several { return never(&c, "not proved: values that have an order", node) }
+    let one = kept(&c, left, optional, false)
+    let two = kept(&c, right, optional, false)
+    return if c.goes_on() then Records.compared(&c, op, one, two) else Checking.Found()
+  }
   if want.several and Optionals.is_none(&c, ungrouped(&c, right)) {
     let found = strict(&c, left, Checking.Want(several = true))
     if not c.goes_on() { return found }
@@ -485,6 +508,7 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   let is_turned = c.kind(ungrouped(&c, left)) == .Dotted
   let one = expression(&c, if is_turned then right else left, want)
   if one.gives == .parts and Optionals.is_one(&c, one.type) { return maybe_equal(&c, op, one, right, node) }
+  if Payloads.is_optional(&c, one.type) { return never(&c, "not proved: a value that is not none", node) }
   if one.gives == .parts {
     let two = fitted(&c, if is_turned then left else right, Checking.Said(type = one.type))
     if not c.goes_on() { return Checking.Found() }
@@ -618,7 +642,9 @@ positional fn conditional(c: &Checking.Checking, node: u32, want: Checking.Want)
   }
   if a.gives == .parts or b.gives == .parts {
     if not c.goes_on() { return Checking.Found() }
-    if Optionals.is_one(&c, a.type) { return never(&c, "optional values", node) }
+    if Optionals.is_one(&c, a.type) or Payloads.is_optional(&c, a.type) {
+      return never(&c, "not proved: a value that is not none", node)
+    }
     if not Records.are_alike(&c, a, b.type) { return never(&c, "not proved: operands of one type", node) }
     return Records.choice(&c, ask, a, b, yes, no, if by_data(&c, ask, false) then .guessed else .learnt)
   }
@@ -775,6 +801,15 @@ const built_in: [Called] = [
 
 positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   let callee = c.part(node, 0)
+  if c.kind(callee) == .Dotted { return filling(&c, want.type, c.word(callee, 1), node) }
+  if c.kind(callee) == .Select {
+    let what = c.meant(c.part(callee, 0))
+    let type = (c.structs.get(what.at) else Checking.Struct()).type
+    if what.means == .type and type == want.type {
+      return never(&c, "not proved: a variant whose enum is only named where it has to be", node)
+    }
+    if what.means == .type { return filling(&c, type, Records.selected(&c, callee), node) }
+  }
   let is_name = c.kind(callee) == .Name
   if not is_name and c.kind(callee) != .Select { return never(&c, "calls of other things", node) }
   let text = c.word(callee, 0)
@@ -801,6 +836,22 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
     return found
   }
   return never(&c, "what the language has by other names", node)
+}
+
+// The variant [name] of the enum [type] with the value that the call [node] gives it.
+positional fn filling(c: &Checking.Checking, type: u32, name: [u8], node: u32) -> Checking.Found {
+  let all = c.part(node, 1)
+  let own = Enums.find(&c, type, name) else Types.Part()
+  if own.type == 0 { return never(&c, "not proved: a variant that holds a value", node) }
+  if c.count(all) == 0 and own.begins != 0 {
+    return Payloads.filled(&c, type, own, Records.begun(&c, Types.Part(type = own.type, start = own.start)))
+  }
+  if c.count(all) != 1 or c.tree.own_token(c.part(all, 0)) != none {
+    return never(&c, "not proved: one value without a name", node)
+  }
+  let found = strict_fitted(&c, c.part(c.part(all, 0), 0), Records.said(&c, own.type))
+  Records.shades(&c, c.function, own.type)
+  return if c.goes_on() then Payloads.filled(&c, type, own, found) else found
 }
 
 positional fn conversion(
@@ -1362,7 +1413,7 @@ export positional fn seen(c: &Checking.Checking, node: u32) -> Places.Seen {
   var found = located(&c, node)
   if found.gives == .place and c.row(found.type).is.form == .view { found = Places.read(&c, found, from) }
   if not c.goes_on() { return Places.Seen() }
-  var own = Places.seen(&c, kept(&c, found))
+  var own = Places.seen(&c, standing(&c, found))
   own.is_kept = found.gives == .parts and not Records.is_eager(&c, found)
   // What an index goes on from is there before the index.
   if own.at.gives == .place { own.at = Places.address(&c, own.at) }
@@ -1371,7 +1422,7 @@ export positional fn seen(c: &Checking.Checking, node: u32) -> Places.Seen {
 }
 
 // [found], for which a name of its own stands if it is a view that takes work.
-positional fn kept(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+positional fn standing(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
   if found.gives != .parts or Records.is_eager(&c, found) { return found }
   let from = c.parts.count
   for nth in 0..found.parts.count {
@@ -1668,7 +1719,7 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said) -> Check
   if found.gives == .place and c.row(found.type).is.form == .view { found = Places.read(&c, found, from) }
   if found.type == to.type and found.gives == .parts { return found }
   let was_kept = found.gives == .parts and not Records.is_eager(&c, found)
-  let all = Places.seen(&c, kept(&c, found))
+  let all = Places.seen(&c, standing(&c, found))
   if all.of == 0 or c.row(all.of).same != c.row(want.of).same {
     return never(&c, "not proved: a view of the type of its place", node)
   }
@@ -1693,6 +1744,7 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
     return written(&c, Numbers.placed(&c, wrapped(&c, argument(&c, inner, 0), to.kind, inner), to, node))
   }
   if Records.is_view(&c, to.type) { return lent(&c, node, to) }
+  if Payloads.is_optional(&c, to.type) { return kept(&c, node, to.type, false) }
   if Optionals.is_one(&c, to.type) {
     return optional(&c, inner, to) else never(&c, "expressions that are nested too deeply", node)
   }
@@ -1718,18 +1770,14 @@ positional fn optional(
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   if Optionals.is_none(&c, node) { return Optionals.nothing(&c, to.type) }
   let of = Optionals.inner(&c, to.type)
-  if c.kind(node) == .Conditional {
-    let a = ungrouped(&c, c.part(node, 1))
-    let b = ungrouped(&c, c.part(node, 2))
-    let spare: u32 = if Optionals.is_none(&c, a) then 1 else if Optionals.is_none(&c, b) then 2 else 0
-    if spare != 0 { return perhaps(&c, node, a, b, spare, to) }
-  }
+  if misses(&c, node) { return kept(&c, node, Payloads.optional_type(&c, of.type, node), true) }
   if c.kind(node) == .Instead and may_miss(&c, ungrouped(&c, c.part(node, 1))) {
     return instead(&c, node, Checking.Want(type = to.type, several = true))
   }
   let names_one = c.kind(node) == .Invoke and Enums.is_choice(&c, of.type) and target(&c, node).means == .type
   if names_one or may_miss(&c, node) {
-    let found = strict(&c, node, Checking.Want(type = of.type, several = true))
+    var found = strict(&c, node, Checking.Want(type = of.type, several = true))
+    if c.goes_on() and Payloads.is_optional(&c, found.type) { found = Payloads.opened(&c, found) }
     if not c.goes_on() or found.type == to.type { return found }
     if found.type != of.type { return never(&c, "not proved: a value of the type of its place", node) }
     return Optionals.some(&c, to.type, found)
@@ -1738,36 +1786,120 @@ positional fn optional(
   return if c.goes_on() then Optionals.some(&c, to.type, found) else found
 }
 
-// The choice of the condition of [node] between [first] and [second], one of which, by [spare], is none.
-positional fn perhaps(
+// Whether [node] is a choice of which some way is `none`.
+positional fn misses(c: &Checking.Checking, node: u32) -> bool {
+  let found = nested_misses(&c, node) else false
+  return found and c.kind(ungrouped(&c, node)) == .Conditional
+}
+
+positional fn nested_misses(c: &Checking.Checking, node: u32) -> bool depth Checking.most_nested bound Views.most {
+  let inner = ungrouped(&c, node)
+  if c.kind(inner) != .Conditional { return Optionals.is_none(&c, inner) }
+  let first = nested_misses(&c, c.part(inner, 1)) else false
+  let second = nested_misses(&c, c.part(inner, 2)) else false
+  return first or second
+}
+
+// The type of the optional value that [node] names if a variable, a member of one or a constant keeps it, or 0.
+positional fn kept_type(c: &Checking.Checking, node: u32) -> u32 {
+  let inner = ungrouped(&c, node)
+  let what = if c.kind(inner) == .Name then c.meaning(c.name(c.word(inner, 0))) else Checking.Meaning()
+  let type = if what.means == .constant then constant(&c, what.at).type else Records.place(&c, inner).type.type
+  return if type != 0 and Payloads.is_optional(&c, type) then type else 0
+}
+
+// What [node] gives as an optional value of [type], which something keeps. If it is [open], it is what a function gives
+// that may give none instead, and nothing is packed that is opened then.
+positional fn kept(c: &Checking.Checking, node: u32, type: u32, open: bool) -> Checking.Found {
+  return nested_kept(&c, ungrouped(&c, node), type, open) else never(&c, "expressions that are nested too deeply", node)
+}
+
+positional fn nested_kept(
   c: &Checking.Checking,
   node: u32,
-  first: u32,
-  second: u32,
-  spare: u32,
-  to: Checking.Said,
-) -> Checking.Found {
+  type: u32,
+  open: bool,
+) -> Checking.Found depth Checking.most_nested bound Views.most {
+  if not c.goes_on() { return Checking.Found() }
+  let own = Payloads.some(&c, type)
+  let of = Records.said(&c, own.type)
+  let whole = if open then Optionals.type_of(&c, own.type) else type
+  if Optionals.is_none(&c, node) { return missing(&c, whole, open) }
+  if c.kind(node) == .Conditional { return kept_choice(&c, node, type, open) }
+  let outer = c.cuts
+  c.cuts = false
+  let found = found_at(&c, node, Checking.Want(type = of.type, kind = of.kind, several = true))
+  c.cuts = outer
+  if not c.goes_on() { return found }
+  if is_same(&c, found.type, type) { return if open then Payloads.opened(&c, found) else found }
+  if Optionals.is_one(&c, found.type) {
+    if not is_same(&c, Optionals.inner(&c, found.type).type, of.type) {
+      return never(&c, "not proved: a value of the type of its place", node)
+    }
+    if open { return never(&c, "optional values", node) }
+    return repacked(&c, found, type)
+  }
+  var value = found
+  if of.kind != .none {
+    if Numbers.is_bare(value) { value = Numbers.settled(&c, value, of.kind, node) }
+    if c.goes_on() and value.kind != of.kind { return never(&c, "an optional value of another type", node) }
+    value = Numbers.placed(&c, value, of, node)
+  } else if not Records.are_alike(&c, value, of.type) {
+    return never(&c, "not proved: a value of the type of its place", node)
+  }
+  if not c.goes_on() { return value }
+  if not open { return Payloads.filled(&c, type, own, value) }
+  if any(for nth in 0..Records.count(value) { Records.leaf(&c, value, nth).gives != .number }) {
+    return Optionals.some(&c, whole, value)
+  }
+  return Payloads.opened(&c, Payloads.filled(&c, type, own, value))
+}
+
+// The value of [type] that is none.
+positional fn missing(c: &Checking.Checking, type: u32, open: bool) -> Checking.Found {
+  if open { return Optionals.nothing(&c, type) }
+  return Payloads.filled(&c, type, Types.Part(number = c.limit(0)), Checking.Found())
+}
+
+// [found], which a function gave, as a value of the type [type] that something keeps.
+positional fn repacked(c: &Checking.Checking, found: Checking.Found, type: u32) -> Checking.Found {
+  let own = Optionals.opened(&c, found)
+  let was = c.draft.open()
+  let a = Payloads.filled(&c, type, Payloads.some(&c, type), own.value)
+  let yes = c.draft.shut(was)
+  let _ = c.draft.open()
+  let b = missing(&c, type, false)
+  let no = c.draft.shut(was)
+  if not c.goes_on() { return Checking.Found() }
+  return Optionals.kept(&c, Records.choice(&c, own.there, a, b, yes, no, .guessed))
+}
+
+// The choice [node] of an optional value of [type].
+positional fn kept_choice(c: &Checking.Checking, node: u32, type: u32, open: bool) -> Checking.Found {
+  let first = c.part(node, 1)
+  let second = c.part(node, 2)
   let ask = Operators.held(&c, condition(&c, c.part(node, 0)))
   if not c.goes_on() { return ask }
   let mark = c.learned.mark()
   learn(&c, ask, true)
   let was = c.draft.open()
-  let a = strict_fitted(&c, first, to)
+  let a = kept(&c, first, type, open)
   Records.reach(&c, a)
   let yes = c.draft.shut(was)
   let _ = c.learned.leave(&c.draft, mark)
   learn(&c, ask, false)
   let _ = c.draft.open()
-  let b = strict_fitted(&c, second, to)
+  let b = kept(&c, second, type, open)
   Records.reach(&c, b)
   let no = c.draft.shut(was)
   let _ = c.learned.leave(&c.draft, mark)
   if not c.goes_on() { return Checking.Found() }
-  let one = Records.leaf(&c, if spare == 1 then b else a, 0)
-  if Records.count(a) != 2 or Enums.is_choice(&c, Optionals.inner(&c, to.type).type) or one.gives != .value {
-    return never(&c, "optional values", node)
-  }
-  return Optionals.choice(&c, ask, a, b, yes, no, spare, if by_data(&c, ask, false) then .guessed else .learnt)
+  let answers: Pir.Answers = if by_data(&c, ask, false) then .guessed else .learnt
+  let spare: u32 = if not open then 0
+      else if Optionals.is_none(&c, ungrouped(&c, first)) then 1
+      else if Optionals.is_none(&c, ungrouped(&c, second)) then 2
+      else 0
+  return Optionals.choice(&c, ask, a, b, yes, no, spare, answers)
 }
 
 positional fn is_same(c: &Checking.Checking, a: u32, b: u32) -> bool { return c.row(a).same == c.row(b).same }
@@ -1838,11 +1970,12 @@ export positional fn failing(c: &Checking.Checking, node: u32) -> Checking.Found
   c.keeps = true
   let found = strict(&c, node, Checking.Want(several = true))
   c.keeps = outer
-  return found
+  return if c.goes_on() and Payloads.is_optional(&c, found.type) then Payloads.opened(&c, found) else found
 }
 
-// Whether [node] calls a function that may give none.
+// Whether [node] calls a function that may give none, or names an optional value.
 positional fn may_miss(c: &Checking.Checking, node: u32) -> bool {
+  if kept_type(&c, node) != 0 { return true }
   if c.kind(node) != .Invoke { return false }
   let what = target(&c, node)
   let gives = (c.functions.get(what.at) else Checking.Function(outside = "")).gives

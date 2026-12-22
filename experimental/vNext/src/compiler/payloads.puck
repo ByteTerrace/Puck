@@ -1,0 +1,312 @@
+/// Values that hold another beside what they are: an enum with a variant that holds something, and an optional value
+/// that a variable or a member keeps, which is an enum of `none` and `some` ([Types.Marks.optional]). Such a value is
+/// as many words as its bytes in a state take. The lowest byte says which variant it is, and what that holds lies where
+/// the state would have it, with zeros between.
+///
+///     enum Way { stay go(u32) }       // two times 32 bits, so one word of 64
+///     let way = Way.go(3)             // 0x0000_0003_0000_0001
+///
+/// [filled] makes such words, and [tag] and [taken] read them.
+module Payloads
+import Bounds
+import Checking
+import Kinds
+import Operators
+import Pir
+import Records
+import Types
+
+const nowhere: u32 = Pir.nowhere
+
+/// Whether a value of [type] is of words that hold another value.
+export positional fn is_one(c: &Checking.Checking, type: u32) -> bool {
+  let row = c.row(type)
+  return row.is.form == .choice and row.traits & .holds == .holds
+}
+
+/// Whether [type] is that of an optional value that something keeps.
+export positional fn is_optional(c: &Checking.Checking, type: u32) -> bool {
+  return c.row(type).is.marks & .optional == .optional
+}
+
+/// The type of an optional value of [of] that something keeps. [node] says it.
+export positional fn optional_type(c: &Checking.Checking, of: u32, node: u32) -> u32 {
+  if not c.goes_on() { return 0 }
+  if c.row(of).traits & .kept == .none or is_optional(&c, of) { c.stop("not proved: a value that can be kept", node) }
+  let some = Types.Part(name = c.run("some"), number = c.limit(1), type = of)
+  let types = &c.types[0] else { return 0 }
+  return c.entered(Types.Type(
+    form = .choice,
+    kind = .u8,
+    marks = .optional,
+    name = c.run("?"),
+    parts = types.enter_parts([Types.Part(name = c.run("none"), number = c.limit(0)), begins(&c, some)]),
+  ))
+}
+
+/// The variant [of] with what the value that it holds begins with.
+export positional fn begins(c: &Checking.Checking, of: Types.Part) -> Types.Part {
+  var own = of
+  own.start = Records.constant(&c, Records.starts(&c, of.type))
+  own.begins = if c.row(of.type).traits & .begins == .begins then 1 else 0
+  return own
+}
+
+/// The variant of the optional type [type] that is a value.
+export positional fn some(c: &Checking.Checking, type: u32) -> Types.Part {
+  return c.variants(type)[1] else Types.Part()
+}
+
+// ---- Where the numbers lie
+
+// The byte at which the number at [nth] of those that a value of [type] is lies in a state.
+positional fn offset(c: &Checking.Checking, type: u32, nth: u32) -> u32 {
+  var of = type
+  var left = nth
+  var at: u32 = 0
+  while c.row(of).is.form == .record bound nowhere {
+    var end: u32 = 0
+    var next: u32 = 0
+    for one in c.members(of) {
+      let row = c.row(one.type)
+      let count = Records.leaves(&c, one.type).count
+      let align = max(row.align, 1)
+      let start: u32 = wrap((end + align - 1) / align * align)
+      if left < count {
+        wrap(at += start)
+        next = one.type
+        break
+      }
+      left -= count
+      end = wrap(start + row.bytes)
+    }
+    if next == 0 { break }
+    of = next
+  }
+  let count = max(Records.leaves(&c, of).count, 1)
+  return wrap(at + left * (c.row(of).bytes / count))
+}
+
+// ---- Steps
+
+// The value [value] as one of [kind], by [op] if it is none yet.
+positional fn cast(c: &Checking.Checking, value: u32, kind: Kinds.Kind, op: Pir.Op) -> u32 {
+  if c.draft.code.type(value).kind == kind { return value }
+  return c.draft.put(Pir.Step(op = op), [value], Pir.single(kind = kind), Bounds.full(kind), c.name("convert"))
+}
+
+// The operator [op] of two values, which gives one of [kind].
+positional fn work(c: &Checking.Checking, op: Pir.Op, a: u32, b: u32, kind: Kinds.Kind) -> u32 {
+  return c.draft.put(Pir.Step(op = op), [a, b], Pir.single(kind = kind), Bounds.full(kind), c.labels.t)
+}
+
+positional fn constant(c: &Checking.Checking, kind: Kinds.Kind, number: i256) -> u32 {
+  return c.draft.constant(kind, number, c.labels.c)
+}
+
+positional fn unsigned(bytes: u32) -> Kinds.Kind {
+  return if bytes == 1 then .u8
+      else if bytes == 2 then .u16
+      else if bytes == 4 then .u32
+      else if bytes == 8 then .u64
+      else .u128
+}
+
+/// [found] as a value of its own that lies in [range]: what is learned of one of the two is not known of the other.
+export positional fn apart(c: &Checking.Checking, found: Checking.Found, range: Bounds.Range) -> Checking.Found {
+  if found.gives != .value { return found }
+  let type = c.draft.code.type(found.value)
+  var own = found
+  own.value = c.draft.value(type, range, c.draft.known(found.value).label)
+  c.draft.code.replace(own.value, found.value)
+  own.range = range
+  own.fresh = false
+  return own
+}
+
+// ---- To words
+
+/// The value of [type] that is the variant [own], which holds [found], or nothing.
+export positional fn filled(
+  c: &Checking.Checking,
+  type: u32,
+  own: Types.Part,
+  found: Checking.Found,
+) -> Checking.Found {
+  let words = Records.leaves(&c, type)
+  let kind = (c.numbers.get(words.at) else Checking.Said()).kind
+  let room = c.row(type).room
+  let number = c.limit_of(own.number)
+  if not c.goes_on() { return Checking.Found() }
+  let count = Records.count(found)
+  let ease = if Records.is_eager(&c, found) then Checking.Ease.always else .asked
+  if not any(for nth in 0..count { Records.leaf(&c, found, nth).gives != .number }) {
+    let from = c.parts.count
+    for nth in 0..words.count {
+      let bits = if nth == 0 then number | word(&c, own.type, found, room, 0, kind)
+          else word(&c, own.type, found, room, nth, kind)
+      c.kept.push(&c.parts, c.number(kind, bits, c.draft.here()))
+    }
+    return Records.made(&c, type, from)
+  }
+  let values = Records.values(&c, found, false)
+  // What stands in each word by now.
+  let from = c.args.count
+  for _ in 0..words.count { c.kept.push(&c.args, nowhere) }
+  if number != 0 { let _ = c.args.set(index = from, item = constant(&c, kind, number)) }
+  for nth in 0..count {
+    let one = Records.leaf(&c, found, nth)
+    let at: u32 = wrap(room + offset(&c, own.type, nth))
+    let bytes = one.kind.bytes()
+    let plain = unsigned(bytes)
+    let held = c.args.get(wrap(values.at + nth)) else nowhere
+    var value = held
+    if one.kind == .bool {
+      let yes = constant(&c, plain, 1)
+      let no = constant(&c, plain, 0)
+      value = c.draft.put(
+        Pir.Step(op = .select),
+        [held, yes, no],
+        Pir.single(kind = plain),
+        Bounds.full(plain),
+        c.labels.t,
+      )
+    } else if one.kind.is_fixed() {
+      let whole = cast(&c, held, if one.kind == .fixed32 then .fixed64 else one.kind, .convert)
+      value = cast(&c, cast(&c, whole, .i64, .raw), plain, .wrap)
+    } else {
+      value = cast(&c, held, plain, .wrap)
+    }
+    join(&c, from, at, if bytes == 16 then cast(&c, value, .u64, .wrap) else value, kind)
+    if bytes == 16 {
+      let high = work(&c, .shift_right, value, constant(&c, plain, 64), plain)
+      join(&c, from, wrap(at + 8), cast(&c, high, .u64, .wrap), kind)
+    }
+  }
+  let parts = c.parts.count
+  for nth in 0..words.count {
+    let value = c.args.get(wrap(from + nth)) else nowhere
+    var one = if value == nowhere then c.number(kind, 0, c.draft.here())
+        else c.value(value, c.plain(kind), c.draft.here())
+    one.ease = if value == nowhere then .always else ease
+    c.kept.push(&c.parts, one)
+  }
+  c.args.count = min(c.args.count, values.at)
+  return Records.made(&c, type, parts)
+}
+
+// The bits of the word at [nth], of [kind], that a value of [type] behind [room] bytes has there. It is known.
+positional fn word(
+  c: &Checking.Checking,
+  type: u32,
+  found: Checking.Found,
+  room: u32,
+  nth: u32,
+  kind: Kinds.Kind,
+) -> i256 {
+  var bits: u64 = 0
+  for k in 0..Records.count(found) {
+    let one = Records.leaf(&c, found, k)
+    let all = Bounds.bits(one.kind, one.range.low)
+    let at: u32 = wrap(room + offset(&c, type, k))
+    for half in 0..(if one.kind.bytes() == 16 then 2u32 else 1) {
+      let own: u32 = wrap(at + 8 * half)
+      let size = max(kind.bytes(), 1)
+      if own / size != nth { continue }
+      bits = bits | (wrap(u64(all >> (64 * half))) << ((8 * (own % size)) & 63))
+    }
+  }
+  return bits
+}
+
+// Puts [value] at the byte [at] into the words of [kind] that stand from [from] on in [Checking.Checking.args].
+positional fn join(c: &Checking.Checking, from: u32, at: u32, value: u32, kind: Kinds.Kind) {
+  let size = max(kind.bytes(), 1)
+  let place: u32 = wrap(from + at / size)
+  var there = cast(&c, value, kind, .convert)
+  if at % size != 0 { there = work(&c, .shift_left, there, constant(&c, kind, 8 * (at % size)), kind) }
+  let other = c.args.get(place) else nowhere
+  let _ = c.args.set(index = place, item = if other == nowhere then there else work(&c, .bits_or, other, there, kind))
+}
+
+// ---- From words
+
+// The words that [found] is, each as a value.
+positional fn held(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  let from = c.parts.count
+  for nth in 0..Records.count(found) { c.kept.push(&c.parts, Operators.held(&c, Records.leaf(&c, found, nth))) }
+  return Records.made(&c, found.type, from)
+}
+
+/// The number of the variant that [found] is.
+export positional fn tag(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  let value = cast(&c, Records.leaf(&c, held(&c, found), 0).value, .u8, .wrap)
+  return read(&c, value, found, Checking.Said(type = c.plain(.u8), kind = .u8, limits = Bounds.full(.u8)))
+}
+
+// The value [value], which was read from [found], as one of [type].
+positional fn read(c: &Checking.Checking, value: u32, found: Checking.Found, type: Checking.Said) -> Checking.Found {
+  var own = apart(&c, c.value(value, type.type, c.draft.here()), type.limits)
+  own.ease = if Records.is_eager(&c, found) then .always else .asked
+  return own
+}
+
+/// What [found] holds if it is of the variant [own].
+export positional fn taken(c: &Checking.Checking, found: Checking.Found, own: Types.Part) -> Checking.Found {
+  let room = c.row(found.type).room
+  let all = Records.leaves(&c, own.type)
+  let words = held(&c, found)
+  let from = c.parts.count
+  for nth in 0..all.count {
+    if not c.goes_on() { return Checking.Found() }
+    let one = c.numbers.get(wrap(all.at + nth)) else { break }
+    let value = number(&c, words, wrap(room + offset(&c, own.type, nth)), one.kind)
+    c.kept.push(&c.parts, read(&c, value, found, one))
+  }
+  if Records.said(&c, own.type).kind == .none { return Records.made(&c, own.type, from) }
+  var one = c.parts.pop() else Checking.Found()
+  one.type = own.type
+  return one
+}
+
+// The bits of [kind] at the byte [at] of the words [found].
+positional fn bits(c: &Checking.Checking, found: Checking.Found, at: u32, kind: Kinds.Kind) -> u32 {
+  let size = max(Records.leaf(&c, found, 0).kind.bytes(), 1)
+  let one = Records.leaf(&c, found, at / size)
+  if at % size == 0 { return cast(&c, one.value, kind, .wrap) }
+  return cast(&c, work(&c, .shift_right, one.value, constant(&c, one.kind, 8 * (at % size)), one.kind), kind, .wrap)
+}
+
+// The number of [kind] at the byte [at] of the words [found].
+positional fn number(c: &Checking.Checking, found: Checking.Found, at: u32, kind: Kinds.Kind) -> u32 {
+  if kind == .bool { return work(&c, .unequal, bits(&c, found, at, .u8), constant(&c, .u8, 0), .bool) }
+  if kind.is_fixed() {
+    let raw = cast(&c, bits(&c, found, at, if kind == .fixed32 then .i32 else .i64), .i64, .convert)
+    let proved = c.draft.prove(raw, Bounds.full(kind), true, nowhere)
+    if let known = &c.draft.about.items[proved] { known.label = c.name("held") }
+    if kind == .fixed32 { return cast(&c, cast(&c, proved, .fixed64, .raw), kind, .narrow) }
+    return cast(&c, proved, kind, .raw)
+  }
+  if kind.bytes() < 16 { return bits(&c, found, at, kind) }
+  let low = cast(&c, bits(&c, found, at, .u64), .u128, .convert)
+  let high = cast(&c, bits(&c, found, wrap(at + 8), .u64), .u128, .convert)
+  let up = work(&c, .shift_left, high, constant(&c, .u128, 64), .u128)
+  return cast(&c, work(&c, .bits_or, low, up, .u128), kind, .wrap)
+}
+
+/// The optional value [found] as what a function gives that may give none: what it holds, and whether it is one.
+export positional fn opened(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  let own = some(&c, found.type)
+  let value = taken(&c, found, own)
+  let named = tag(&c, found)
+  if not c.goes_on() { return Checking.Found() }
+  let is_one = work(&c, .unequal, named.value, constant(&c, .u8, 0), .bool)
+  c.learned.ask(&c.draft, is_one, .unequal, nowhere, nowhere)
+  let from = c.parts.count
+  Records.add(&c, value)
+  var there = c.value(is_one, c.plain(.bool), c.draft.here())
+  there.ease = named.ease
+  there.fresh = true
+  c.kept.push(&c.parts, there)
+  return Records.made(&c, c.entered(Types.Type(form = .maybe, of = own.type)), from)
+}

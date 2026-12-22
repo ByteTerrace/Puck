@@ -17,7 +17,7 @@ export const most_tried: u32 = 16
 export positional fn verify(c: &Checking.Checking, node: u32, found: Checking.Found) {
   if not c.goes_on() { return }
   let is = c.row(found.type).is
-  if found.gives != .parts or is.form != .choice or is.marks & .set == .set {
+  if found.gives != .parts or is.form != .choice or is.marks & (.set | .optional) != .none {
     c.stop(if is.form == .maybe then "not proved: an enum" else "not proved: an enum to match", node)
     return
   }
@@ -57,6 +57,12 @@ positional fn arm_of(c: &Checking.Checking, node: u32, at: u32) -> bool {
     part = c.after(node, part)
   }
   return false
+}
+
+/// The name that the arm [part] gives the value of its variant, or 0.
+export positional fn names(c: &Checking.Checking, part: u32) -> u32 {
+  let node = c.child(part, .Bindings)
+  return if node == nowhere or c.word(node, 1) == "_" then 0 else c.name(c.word(node, 1))
 }
 
 /// The condition that [one], the number of an enum of [type], is that of a variant which the arm [part] names.
