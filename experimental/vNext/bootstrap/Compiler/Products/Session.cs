@@ -616,15 +616,18 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
             if (wrong.Any || shelf is null) {
                 return p;
             }
-            var rests = p.ExamplesAsked.Concat(Doors.Calls(examples, Face, below)).ToList();
-            void Keep(bool held) => shelf.Keep("right", right, () => p.Reached!.To(new ByteWriter().U8(held ? 1 : 0).Questions(rests)).ToArray());
+            var (asks, calls) = (p.ExamplesAsked, Doors.Calls(examples, Face, below));
+            void Keep(bool held) => shelf.Keep("right", right, () => p.Reached!.To(new ByteWriter().U8(held ? 1 : 0).Questions(asks).Questions(calls)).ToArray());
             Keep(false);
             return p with { Held = () => Keep(true) };
         }
 
         ((string, Digest)[] Asked, Reach Reach)? Right(byte[] kept) {
+            // Whether the blocks hold hangs on what they call, and what their names mean does not.
             var r = Records.Reader(kept);
-            return (r.U8("whether they held") != 0 || source.Standard && !ours || Uncoded) && r.Questions() is var asked && Holds(asked) ? (asked, Reach.From(ref r)) : null;
+            var (held, asked, calls) = (r.U8("whether they held") != 0 || source.Standard && !ours, r.Questions(), r.Questions());
+            return Uncoded ? Holds(asked) ? (asked, Reach.From(ref r)) : null
+                : held && Holds(asked) && Holds(calls) ? ([.. asked, .. calls], Reach.From(ref r)) : null;
         }
     }
 

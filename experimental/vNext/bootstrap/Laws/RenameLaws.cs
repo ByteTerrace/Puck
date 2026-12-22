@@ -58,6 +58,12 @@ static class RenameLaws {
           pile.add(Shapes.Crate(weight = covered))
         }
 
+        /// Another module of the same file.
+        module Fence
+
+        /// Its posts, two more than `sides`.
+        export fn posts(sides: u32 in 0..=9) -> u32 { return sides + 2 }
+
         world yard {
           rate 60
           Yard()
@@ -123,6 +129,8 @@ static class RenameLaws {
         Refuses(ReferencePages.Rename, "Forms.cover", "around", "N002");
         Refuses(ReferencePages.Rename, "Yard.most", "covered", "N002");
         Refuses(ReferencePages.Rename, "Yard.larger", "tick", "N002");
+        // A local of another module would stand before the module's new name.
+        Refuses(ReferencePages.Rename, "Forms", "covered", "yard.puck");
         Refuses(ReferencePages.Rename, "Forms.nothing", "something", "No declaration matches");
 
         File.Delete(Path.Combine(folder, "forms.puck"));
@@ -131,6 +139,9 @@ static class RenameLaws {
             ("yard.puck", "/// The larger of two numbers.\nfn larger(a: u32, b: u32) -> u32 {\n  let area = max(a, b)\n  return area\n}\n\n", ""), ("yard.puck", "sum = larger", "sum = Shapes.larger"),
             ("shapes.puck", "times = 2) == 12 }\n", "times = 2) == 12 }\n\n/// The larger of two numbers.\nexport fn larger(a: u32, b: u32) -> u32 {\n  let area = max(a, b)\n  return area\n}\n"));
         Refuses(ReferencePages.Move, "Shapes.area", "Yard", "");
+        Writes(ReferencePages.Move, "Fence.posts", "Shapes",
+            ("yard.puck", "\n/// Its posts, two more than `sides`.\nexport fn posts(sides: u32 in 0..=9) -> u32 { return sides + 2 }\n", ""),
+            ("shapes.puck", "  return area\n}\n", "  return area\n}\n\n/// Its posts, two more than `sides`.\nexport fn posts(sides: u32 in 0..=9) -> u32 { return sides + 2 }\n"));
         Writes(ReferencePages.Change, "Shapes.around", "(of: Box, plus: u32 in 0..=9 = 0)", ("shapes.puck", "around(of: Box)", "around(of: Box, plus: u32 in 0..=9)"), ("yard.puck", "around(of = box)", "around(of = box, plus = 0)"));
 
         // What the comparison itself tells apart, on edits by hand that check.
@@ -151,6 +162,6 @@ static class RenameLaws {
             ("a function that is called", Shapes.Replace("+ of.deep) * 2", "+ of.deep) * 3"), Yard),
             ("what the state begins with", Shapes, Yard.Replace("sum: u32 = 0", "sum: u32 = 1")),
         }) Assert.True(Changed(shapes, yard) is not null, $"{what} is told");
-        Console.WriteLine("front/rename: 7 renames, a move and a change write what they should; 5 are refused, and of 8 edits by hand the comparison tells the 6 that change more than names");
+        Console.WriteLine("front/rename: 7 renames, 2 moves and a change write what they should; 6 are refused, and of 8 edits by hand the comparison tells the 6 that change more than names");
     }
 }

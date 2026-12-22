@@ -249,7 +249,7 @@ public sealed partial class ReferencePages {
         var wrong = made.SelectMany(c => c.All).Distinct().ToList();
         changes = null;
         if (wrong.Count > 0 || moved is null) return wrong;
-        var places = moved.Select(p => $"{p.File} {tops.Where(t => t.Tree.Source.Path == p.File && t.Kind is SyntaxKind.Module or SyntaxKind.Interface).Select(t => t.Span).Distinct().Order().ToList().IndexOf(p.Syntax.Span)}").ToList();
+        var places = moved.Select(p => $"{p.File} {tops.Where(t => t.Tree.Source.Path == p.File && t.Kind is SyntaxKind.Module or SyntaxKind.Interface).Select(t => t.Span.Start).Distinct().Order().ToList().IndexOf(p.Syntax.Span.Start)}").ToList();
         changes = programs.Zip(made).Select(p => Unnamed.Changed(p.First.Before, p.First.Was, p.Second, p.First.Now, places, Stateful)).FirstOrDefault(c => c is not null);
         return wrong;
     }

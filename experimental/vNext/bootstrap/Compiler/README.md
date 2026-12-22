@@ -88,7 +88,8 @@ the new text checks and [nothing but names](Products/Unnamed.cs) differs: the
 PIR of each function, what passes show, and what a save can read. A move is
 held to the same, wherever its functions now stand. A change alters calls on
 purpose, so it is checked and not compared. Not compared: the words of a
-stop, the machine code, and the text outside `.puck`, whose places are listed.
+stop, links and test blocks (they are checked), the machine code, and the
+text outside `.puck`, whose places a rename lists.
 
 ## What the next process finds
 

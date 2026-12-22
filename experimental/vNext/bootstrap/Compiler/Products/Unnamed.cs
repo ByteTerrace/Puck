@@ -5,7 +5,7 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>Compares what two builds of a program mean when no name counts: the PIR of each function, what each pass shows, and the layouts that are saved.</summary>
-/// <remarks>It proves nothing about the words of a stop, nor that the code generator, whose bytes nobody makes here, takes no notice of a name.</remarks>
+/// <remarks>Not proved: the words of a stop, what links and test blocks now lead to beyond that they check, and that the code generator, whose bytes nobody makes here, takes no notice of a name.</remarks>
 sealed class Unnamed {
     static readonly Module Bare = new("m", Seq<PushBlock>.Empty, Seq<Function>.Empty);
     readonly Dictionary<string, (ModuleProduct Product, string Place, string[] Meanings)> modules = new(StringComparer.Ordinal);
