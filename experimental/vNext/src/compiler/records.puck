@@ -210,6 +210,22 @@ export positional fn values(c: &Checking.Checking, found: Checking.Found, proved
   return Pir.Span(at = from, count = sat(c.args.count - from))
 }
 
+/// A value of the type of [found] of which nothing is known. While a loop is on trial, what that assumes can prove all
+/// that an `else` is there for, which says nothing of the loop.
+export positional fn anything(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  let values = values(&c, found, true)
+  if not c.goes_on() { return found }
+  for nth in 0..values.count {
+    let at = wrap(values.at + nth)
+    let type = c.draft.code.type(c.args.get(at) else Pir.nowhere)
+    let _ = c.args.set(index = at, item = c.draft.value(type, Bounds.full(type.kind), c.labels.t))
+  }
+  let type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
+  let own = given(&c, type, Checking.args_of(&c, values.at, c.args.count), c.draft.here())
+  c.args.count = min(c.args.count, values.at)
+  return own
+}
+
 /// What a step of the code gives that has [results] of the type [type].
 export positional fn given(c: &Checking.Checking, type: Checking.Said, results: [u32], after: u32) -> Checking.Found {
   let from = c.parts.count
