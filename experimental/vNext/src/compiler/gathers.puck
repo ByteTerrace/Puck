@@ -18,13 +18,15 @@ export struct Gathered {
 }
 
 /// Ends the regions of the checks from [from] on, behind which [Elses.back] went. Where all held this is [value], and
-/// else [other], or zeros if that is nothing. Whether they did is said too if it [says] so.
+/// else [other], or zeros if that is nothing. Whether they did is said too if it [says] so: the `false` for that goes
+/// behind the step [before], or in front of the first check where that is [Pir.nowhere].
 export positional fn gathered(
   c: &Checking.Checking,
   from: u32,
   value: Checking.Found,
   other: Checking.Found,
   says: bool,
+  before: u32,
 ) -> Gathered {
   let all = Records.count(value)
   let kept = c.name("kept")
@@ -48,7 +50,11 @@ export positional fn gathered(
       c.kept.push(&c.args, Records.held_zero(&c, Records.type_of(&c, Records.leaf(&c, value, nth))))
     }
   }
-  if says { c.kept.push(&c.args, c.draft.constant(.bool, 0, c.labels.c)) }
+  if says {
+    let no = if before == nowhere then c.draft.constant(.bool, 0, c.labels.c)
+        else c.draft.code.result(c.draft.constant_after(before, .bool, 0, c.labels.c))
+    c.kept.push(&c.args, no)
+  }
   if sat(c.args.count - instead) != count { c.stop(.operands_of_one_type, 0) }
   var made = first
   var at = c.checks.count

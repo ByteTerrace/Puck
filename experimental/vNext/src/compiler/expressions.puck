@@ -3385,11 +3385,11 @@ positional fn checked(
       leaf.after = before
       let _ = c.parts.set(index = wrap(other.parts.at + last), item = Operators.held(&c, leaf))
     }
-    let made = Gathers.gathered(&c, from, one, other, false).value
+    let made = Gathers.gathered(&c, from, one, other, false, Pir.nowhere).value
     c.learned.recall(&c.draft, kept)
     return Optionals.kept(&c, made)
   }
-  let made = Gathers.gathered(&c, from, one, Checking.Found(), true)
+  let made = Gathers.gathered(&c, from, one, Checking.Found(), true, before)
   c.learned.recall(&c.draft, kept)
   let _ = c.draft.open()
   let yes = c.draft.shut(was)
