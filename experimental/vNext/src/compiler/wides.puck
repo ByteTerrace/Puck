@@ -595,9 +595,34 @@ positional fn moved(c: &Checking.Checking, all: Number, by: u32, left: bool, res
   return of(&c, to)
 }
 
+// Whether all words of [a] are known. Numbers that no range holds are worked out here, such as `1u256 << 255`.
+positional fn is_known(c: &Checking.Checking, a: Number) -> bool {
+  return a.count == Limbs.words and all(for k in 0..Limbs.words { is_constant(&c, word(&c, a, k)) })
+}
+
+// The word of [a] at [nth], of which that is so, and 0 before the first.
+positional fn said(c: &Checking.Checking, a: Number, nth: u32) -> u64 {
+  if nth >= a.count { return 0 }
+  return u64(clamp(c.draft.known(word(&c, a, nth)).range.low, 0, greatest(u64)))
+}
+
+// Such a number [by] bits further up.
+positional fn moved_up(c: &Checking.Checking, a: Number, by: u32 in 0..=255) -> Number {
+  let to = stack([u32; 4])
+  let far = by / 64
+  for k in 0..4 {
+    let own = if k >= far then said(&c, a, k - far) else 0
+    let next = if k > far then said(&c, a, k - far - 1) else 0
+    let both: u64 = wrap(own << (by % 64)) | (next >> 1 >> (63 - by % 64))
+    to[k] = constant(&c, .u64, both)
+  }
+  return of(&c, to)
+}
+
 // Shifts by [count], first by whole words and then by bits. [known] is the count if that is a number.
 positional fn shifted(c: &Checking.Checking, op: Pir.Op, a: Number, count: u32, known: i256?, signed: bool) -> Number {
   let left = op == .shift_left
+  if left and known != none and is_known(&c, a) { return moved_up(&c, a, u32(clamp(known else 0, 0, 255))) }
   let back: Pir.Op = if left then .shift_right else .shift_left
   let rest = if not left and signed then sign_of(&c, a) else constant(&c, .u64, 0)
   let to = stack([u32; 4])
@@ -906,7 +931,11 @@ positional fn take_apart(c: &Checking.Checking, at: u32) {
   } else if op == .complement {
     let a = parts(&c, one)
     let to = stack([u32; 4])
-    for k in 0..4 { to[k] = emit(&c, Pir.Step(op = .complement), [word(&c, a, k)], .u64, "t") }
+    let is_said = is_known(&c, a)
+    for k in 0..4 {
+      to[k] = if is_said then constant(&c, .u64, greatest(u64) - said(&c, a, k))
+          else emit(&c, Pir.Step(op = .complement), [word(&c, a, k)], .u64, "t")
+    }
     stand(&c, made, of(&c, to))
   } else if op == .absolute {
     let a = parts(&c, one)
@@ -950,7 +979,7 @@ positional fn split_region(c: &Checking.Checking, region: u32) {
   while walk.at != nowhere and c.goes_on() bound nowhere {
     let at = walk.at
     let step = code.step(at)
-    code.settle(at)
+    c.draft.settle(at)
     if not walk.done {
       widen_reads(&c, at)
       if step.op == .loop { widen_params(&c, step.region) }

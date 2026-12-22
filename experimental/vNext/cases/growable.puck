@@ -3,8 +3,8 @@
 module Census
 import Arenas
 import Growable
+import Indexes
 import Lists
-import Maps
 import Memory
 
 /// A word by where it first stands in the text, and how often the text has it.
@@ -23,12 +23,12 @@ fn count_word(
   start: u32,
   end: u32,
   words: &Lists.List(Word),
-  places: &Maps.Index,
+  places: &Indexes.Index,
   from: &Memory.Source,
 ) -> bool {
   let spelled = text[start..end] else { return false }
   let next = words.count
-  if next > Maps.most { return false }
+  if next > Indexes.most { return false }
   let place = Growable.find_or_insert_text(
     into = &places,
     text = spelled,
@@ -45,7 +45,7 @@ fn count_word(
 /// Puts each word of [text], which spaces part, once into [words], in the order in which they first stand there.
 /// [words] is empty before. Returns `false` if [from] has no room for them.
 export fn count_words(text: [u8], words: &Lists.List(Word), from: &Memory.Source) -> bool {
-  let places = stack(Maps.Index)
+  let places = stack(Indexes.Index)
   var start: u32 = 0
   for i in 0..length(text) bound 1000000 else { return false } {
     if text[i] != ' ' { continue }

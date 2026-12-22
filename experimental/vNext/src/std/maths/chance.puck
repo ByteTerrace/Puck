@@ -113,3 +113,41 @@ example {
   not bernoulli(draw = 0, probability = 0)
   bernoulli(draw = greatest(u32), probability = 1)
 }
+
+/// Puts the elements in a random order (Fisher and Yates, as in Durstenfeld, 1964). Each step draws 64 bits, so that
+/// every place is as likely as any other to within 1 part in 2^31. [seed] decides which: draw it, or part of it, from a
+/// random source.
+export fn shuffle(items: &[T], seed: u32x2) where T in any {
+  let n = min(length(items), greatest(u32))
+  for i in 1..n {
+    let last = n - i
+    let words = philox(counter = (last, 0, 0, 0), key = seed)
+    let other = below_large(draw = (words.x, words.y), n = last + 1)
+    let it = items[last]
+    items[last] = items[other]
+    items[other] = it
+  }
+}
+
+// Every element is still there, as often as before.
+property(of: [T], seed: u32x2) {
+  let mixed = stack([T; 32])
+  let n = min(length(of), 32)
+  for i in 0..n { mixed[i] = of[i] }
+  shuffle(items = mixed[0..n], seed = seed)
+  for item in of[0..n] { count(for it in mixed[0..n] where it == item) == count(for it in of[0..n] where it == item) }
+}
+
+// Of 1,200 shuffles of three things each of the six orders comes about 200 times. Half as often again would be eight
+// times the usual deviation.
+property(seed: u32) {
+  let orders = stack([u32; 6])
+  for draw in 0..1200 {
+    let mixed = stack([u32; 3])
+    for i in 0..3 { mixed[i] = i }
+    shuffle(items = mixed[0..3], seed = (seed, draw))
+    let order = min(mixed[0], 2) * 2 + (if mixed[1] < mixed[2] then 0 else 1)
+    orders[order] = wrap(orders[order] + 1)
+  }
+  all(for times in orders { times > 100 and times < 300 })
+}

@@ -10,9 +10,9 @@
 raw module Elf
 import ElfHashes
 import Executables
-import Lists
 import Memory
 import Texts
+import Views
 
 const page: u64 = 4096
 
@@ -384,7 +384,7 @@ positional fn put_parts(f: &File, image: &Executables.Image, slots: &Executables
   let pairs = f.pairs
   for q in 0..length(pairs) {
     let version = image.text(pairs[q].version)
-    if let same = Lists.find(items = pairs[0..q], predicate = (it) { image.text(it.version) == version }) {
+    if let same = Views.find(items = pairs[0..q], predicate = (it) { image.text(it.version) == version }) {
       pairs[q].text = same.text
     } else {
       pairs[q].text = f.put_string(version)
@@ -558,7 +558,7 @@ export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Wr
     numbers[k] = 1
     if version == "" { continue }
     // Few pairs, as a library has few versions that programs ask for.
-    let q = Lists.find_index(
+    let q = Views.find_index(
       items = pairs[0..count],
       predicate = (it) { it.library == home and image.text(it.version) == version },
     )

@@ -20,13 +20,13 @@ Each region ends with one terminator: `return` (functions), `yield` (`if`), or `
 | `float16 float32` | IEEE floats (§4). `float16` is unavailable in interpreter, x86-64 ABI (`PIR04`), and target 1 (`PIR11`). |
 | `ptr` | CPU address (§4, [layout](layout.md#2-sizes-and-alignment)) |
 | `Tx2 Tx3 Tx4` | 2-, 3-, or 4-lane vectors of non-`ptr` scalars |
-| `u8x32`, `u16x16`, `u32x8`, `u64x4` | Compiler-internal 32-byte CPU vectors: `const`, `load`, `store`, `add.wrap`, `sub.wrap`, `add.sat`, `sub.sat`, `min`, `max`, `and`, `or`, `xor`, `lanes.eq`, `lanes.blend`, `lanes.sum`, `lanes.bits`, `lanes.least`. `u16x16`/`u32x8`/`u64x4` add `mul.wrap` and constant `shl.wrap`/`shr`; `u32x8`/`u64x4` omit `add.sat`/`sub.sat`. |
+| `u8x32`, `u16x16`, `u32x8`, `u64x4` | 32-byte CPU vectors (`u8x32`, `u16x16`, `u32x8` compiler-internal; `u64x4` normal 4-lane): `const`, `load`, `store`, `add.wrap`, `sub.wrap`, `add.sat`, `sub.sat`, `min`, `max`, `and`, `or`, `xor`, `lanes.eq`, `lanes.blend`, `lanes.sum`, `lanes.bits`, `lanes.least`. `u16x16`/`u32x8` add `mul.wrap` and constant `shl.wrap`/`shr`; `u32x8` omits `add.sat`/`sub.sat`. `u64x4` supports `add.sat`/`sub.sat` and is excluded from packed `mul.wrap` by `Abreast`. |
 
 ## 3. Instructions and the text form
 
 Header order: `module name` (no braces), `push name size N { <off> <name>: <type> ... }`, module items (§3.2), then functions.
-Function header: `fn @name(params) -> (results) effect [inbound <conv>] [of <shape> [by %n]] [stage [local(x, y, z)]] [push ...] [depth ...] [takes ...] { ... }`.
-Name parameters; results are positional.
+Function header: `fn @name(params) -> (results) effect <eff> [stage <stage> [local(x, y, z)]] [push <block>] [inbound <conv>] [depth N [counted] calls M] [takes ...] { ... }`.
+Pointer parameters may carry `N` or `of <shape>`, optionally followed by `by %n`. Name parameters; results are positional.
 
 - `%own: ptr 777` gives known backing bytes; `%of: ptr 8 by %n` gives `8 × %n` bytes (`%n: u64 < 2^32`). `%q = offset %p + 0 holds 8 by %n` and `load ptr 777, %c + 8` propagate sizes. In `split` bodies, `load ptr 777 buffer 2, %c + 8` marks disjoint numbered buffers.
 - Comments start with `#`; apostrophes distinguish generated names; dots separate module and member.
@@ -42,21 +42,21 @@ Name parameters; results are positional.
 | `%s, %o = add.carry %a, %b, %c` / `sub.borrow` | `u64` step with `bool` carry/borrow in and out (§3.5) |
 | `%x = rotl %a, %n`, `rotr %a, %n` | scalar `u32`/`u64` rotate mod width (same type) |
 | `%x = neg %a`, `abs`, `not` | negation, absolute value, bitwise/logical complement |
-| `%x = sqrt %a` | nearest fixed-point root (prove ≥ 0, `PIR13`), `u128` nearest root capped at `i64.MAX`, or GPU `float32` sqrt |
+| `%x = sqrt %a` | nearest fixed-point root (prove ≥ 0, `PIR13`), `u128` nearest root capped at `i64.MAX`, or `float32` sqrt (CPU or GPU) |
 | `%x = isqrt %a` | floor square root on scalar `u64` |
 | `%x = direction %a` | [unit direction](arithmetic.md#vectors) of `unit64` vector |
 | `%x = bswap %a`, `popcount`, `lzcnt`, `tzcnt` | byte swap (`u16`, `u32`, `u64`, CPU `u32x4` by lane); bit counts (`u32`, `u64`) |
 | `%c = eq %a, %b` (`ne lt le gt ge`) | scalar comparison → `bool` (no `ptr`; target 1 forbids `bool` ordering, `PIR11`) |
-| `%h = hash %a, … from %s` | [`hash`](arithmetic.md#3-integers) → `u64` (seed 0 if `from` omitted) |
+| `%h = hash %a, … from %s` | [`hash`](arithmetic.md#3-integers) → `u64` (seed 0 if `from` omitted); requires at least one `open` operand (`PIR04`) |
 | `%x = select %c, %a, %b` | `%a` if scalar `bool` `%c`, else `%b` |
 | `%m = lanes.eq %a, %b` | CPU 32B: all-1s per equal lane, else 0 |
-| `%x = lanes.blend %m, %a, %b` | CPU 32B: select byte of `%a` if top bit of `%m` byte is 1, else `%b` |
+| `%x = lanes.blend %m, %a, %b` | CPU 32B: select each lane of `%a` where every bit of `%m`'s lane is 1 and of `%b` where all are 0 (mixed bits fail with `PIR07`) |
 | `%x = lanes.sum %a` | CPU 32B: lane sums per 8-byte chunk → `u64x4` |
 | `%x = lanes.bits %a` | CPU 32B: top bit of each byte → `u32` |
 | `%x = lanes.least %a` | CPU 32B: least lane (`u8`, `u16`, `u32`, or `u64`) |
 | `%c = disjoint %a, %n, %b, %m` | CPU: whether byte ranges `(%a, %n)` and `(%b, %m)` do not overlap (`u64` sizes) |
 | `%x = clamp %v, %lo, %hi` | `min(max(v, lo), hi)` per lane |
-| `%x = convert T, %a` | int widen, `fixed32 → fixed64`, `fixed64 ↔ unit64` (saturate), `snorm16 → fixed64`/`fixed32`, saturating int → fixed, numeric/`snorm16` → float |
+| `%x = convert T, %a` | int widen, `fixed32 → fixed64`, `fixed64 → unit64` (saturate), `unit64 → fixed64` (round nearest even), `snorm16 → fixed64`/`fixed32`, saturating int → fixed, numeric/`snorm16` → float |
 | `%x = raw T, %a` | `fixed64`/`unit64` ↔ `i64` (clamping `MIN` on entry to `fixed64`), or `float32` bits → `u32` on CPU |
 | `%x = round T, %a`, `floor T, %a` | [fixed → int `T`](arithmetic.md#conversions) |
 | `%x = narrow T, %a`, `wrap T, %a` | `narrow` saturates `fixed64 → fixed32` or int narrowing/sign change; `wrap` truncates mod target width |
@@ -75,7 +75,7 @@ Name parameters; results are positional.
 
 Runs at least once with optional `u32` index from 0 and `carry` values; returns carries when `while` is false or after `N` iterations.
 `bound N` allows `1..=2³² − 1`; `ends` allows `N = 2³²` with a promise that `while` exits by iteration `N` (checked by interpreter, `PIR07`).
-`loop unbounded` requires `node` and costs `u64.MAX`.
+`loop unbounded` requires `node`.
 
 ### 3.2 CPU-only forms
 
@@ -105,8 +105,8 @@ Module items appear after push blocks and before functions in this order:
 
 `%d = prove %b, lo, hi[, nonzero]` gives alias `%d` inclusive per-lane bounds (and optional nonzero flag). Verifier checks type match and `lo ≤ hi` (`PIR04`), accepting only constants and `prove` results for preconditions (`PIR13`):
 
-- Integer/fixed division and integer remainder need nonzero divisors; signed division also excludes `−1` or proves dividend `> MIN`. Shifts need `[0, w − 1]`; table lookups need `[0, count − 1]`.
-- Unmarked integer `add`/`sub`/`mul`/`shl` assert exact fit (back end trusts, interpreter checks `FIX06`). Lowering may strip `.sat`/`.wrap` when proved in range. Fixed products also check pre-scale single-word fit including rounding bias. Prove ranges for `neg`, `abs`, `round`, `floor`, and `clamp` order.
+- Integer/fixed division and integer remainder need nonzero divisors; signed division and remainder also exclude `−1` or prove dividend `> MIN`. Shifts need `[0, w − 1]`; table lookups need `[0, count − 1]`.
+- Unmarked integer `add`/`sub`/`mul`/`shl` assert exact fit (back end trusts, interpreter checks `FIX06`). Lowering may strip `.sat`/`.wrap` when proved in range. Fixed products also check pre-scale single-word fit including rounding bias. The verifier (`PIR13`) checks `prove`, fixed `sqrt ≥ 0`, `div`/`rem`, shifts, and `lookup`; the front end and interpreter check `neg`, `abs`, `round`, `floor`, and `clamp` order (`FIX04`/`FIX06`).
 
 ### 3.4 Words that threads share
 
@@ -119,7 +119,7 @@ Exception: [`Packed.widen`](../src/compiler/packed.puck) coalesces four adjacent
 Values max at 128 bits; `u256`/`i256` lower to four `u64` words low-first ([WideIntegers](../bootstrap/Compiler/Lower/WideIntegers.cs)).
 `mul.wide`, `clmul`, `crc32`, `bits.deposit`, `bits.extract`, `add.carry`, and `sub.borrow` work in every non-`gpu` effect.
 On ISA 2, `bits.deposit`/`bits.extract` emit `pdep`/`pext`; on ISA 1 (Zen 2 microcode), [`Deposits.lower`](../src/compiler/deposits.puck) emits plain ops for constant masks or a branchless loop for dynamic masks.
-On ISA 2, [`Packed.tabulate`](../src/compiler/packed.puck) emits internal `%x = bits.table T, t, %a, %b, %c` (`vpternlog`) over `u32x4`/`u64x4`/32B vectors (verified by `x86/tables`). Preserve carry `bool` across flag-clobbering ops.
+On ISA 2, [`Packed.tabulate`](../src/compiler/packed.puck) emits internal `%x = bits.table T, t, %a, %b, %c` (`vpternlog`) over `u32x4`/`u64x4`/32B vectors. Preserve carry `bool` across flag-clobbering ops.
 
 ### 3.6 Steps not every processor has
 
@@ -163,14 +163,12 @@ Before [Versions](../bootstrap/Pir/Versions.cs), [Closed](../bootstrap/Pir/Close
 
 ### 3.9 Steps on several cores
 
-`%s = split @f, %c, %n, g` runs `0..%n` across cores via `@f: (ptr, u32, u32, u32) -> (u32)` (`context, from, to, place 0..15`), returning earliest exit step (or `to`).
-`g ≥ 1` is minimum grain. Returns earliest exit (or `%n`) after every started range ends; earliest fault ends execution ([ABI §8](abi.md#8-a-loop-on-several-cores)).
-Created only by [Split](../bootstrap/Compiler/Lower/Split.cs) from [Apart](../bootstrap/Compiler/Lower/Apart.cs)-verified loops (runtime overlap check falls back to serial). Verified by `cores/ranges`.
+`%s = split @f, %c, %n, g` runs `0..%n` across cores via `@f: (ptr, u32, u32, u32) -> (u32)` (`context, from, to, place 0..15`) with minimum grain `g ≥ 1`.
+See [ABI §8](abi.md#8-a-loop-on-several-cores) for execution, exit, and fault rules, and [Split](../bootstrap/Compiler/Lower/Split.cs) for loop eligibility.
 
 ### 3.10 Byte loops
 
-[Abreast](../src/compiler/abreast.puck) vectorizes independent loops on either CPU target in 32-byte chunks: 32×`u8`, 16×`u16`, 8×`u32`, or 4×`u64`.
-For searches, the first set bit in the exit mask selects the scalar resume index; an empty mask skips the chunk.
+[Abreast](../src/compiler/abreast.puck) vectorizes independent CPU loops into the 32-byte vectors of §2.
 
 ### 3.11 Functions that call themselves
 
@@ -180,7 +178,6 @@ For searches, the first set bit in the exit mask selects the scalar resume index
 - `calls M`: max total cycle calls per external entry (drives [longest time](budget.md#2-the-plans-budget-section)).
 
 Every remaining cycle member must declare matching `depth` (`PIR09`); `gpu` forbids cycles (`PIR11`). Back end sizes stack from declared limits ([Linker](../bootstrap/Compiler/X64/Linker.cs)); interpreter enforces them.
-[Lowering](../bootstrap/Compiler/Lower/Lowering.cs) splits counted functions into entry `@f` and worker `@f'recursive` taking remaining depth and call-counter address.
 
 ## 4. Effects and the verifier
 
@@ -193,9 +190,9 @@ Effects propagate transitively across imports and are stored in interfaces.
 | `floats` | floats | all | `lookup` only |
 | `present` | memory + floats | all | as `sim` |
 | `node` | all CPU ops | all | all |
-| `gpu` | float + GPU ops | `bool i32 u32 float32 float16 i64 u64 fixed64 unit64` + vectors, scalar `i128/u128` intermediates | push blocks, `shown`/`computed` in entries and inlined callees |
+| `gpu` | float + GPU ops | `bool i32 u32 float32 float16 i64 u64 fixed64 unit64` + vectors, scalar `i128/u128` intermediates | push blocks, `shown`/`computed` in entries and inlined callees that declare `push` |
 
-Externals require `node`. Verifier checks types, counts, terminators, cycle depths, forbids calls to entries/`inbound`, and duplicate push names ([refuse fixtures](../bootstrap/Pir/fixtures/refuse)). Functions/externals share one namespace; tables/cells/CPU functions share another.
+Foreign externals require `node`. Verifier checks types, counts, terminators, cycle depths, forbids calls to entries/`inbound`, and duplicate push names ([refuse fixtures](../bootstrap/Pir/fixtures/refuse)). Functions/externals share one namespace; tables/cells/CPU functions share another.
 
 ## 5. GPU entries, bindings and push blocks
 
@@ -209,21 +206,13 @@ Bindings and nonnegative locations are unique per direction (`PIR10`; inputs/out
 
 ## 6. Lowering to SPIR-V
 
-[Target 1](frame.md#2-the-gpu-subset) requires numeric 32-bit interfaces/push blocks; rejects `float16`, `bool` ordering (`PIR11`), and signed divisors crossing zero.
+[Target 1](frame.md#2-the-gpu-subset) requires numeric 32-bit interfaces/push blocks; rejects `float16`, `bool` ordering (`PIR11`), and non-float divisors not proved constant, `> 0`, or `< -1`.
 
-| PIR | SPIR-V |
-|---|---|
-| `if` | `OpSelectionMerge` + `OpBranchConditional` + `OpPhi` |
-| `loop` | `OpLoopMerge` + `OpPhi` carries; continue tests `i + 1 < N && c` |
-| `add sub mul div min max` / `rem` | `OpF*`/`OpI*`/`OpSDiv`/`OpUDiv`, `GLSL.std.450` `*Min`/`*Max`, `OpUMod` (`PIR11` if signed `rem` may be `< 0`) |
-| `fixed64`/`unit64` product | `OpSMulExtended`, add `2^(s−1) − 1 + bit s` (s = 16 or 62), carry, shift, saturate (RNE) |
-| `rotl`, `rotr`, `bswap` | masked shifts OR'd; bswap ORs rotl 8/24 |
-| `popcount`, `lzcnt`, `tzcnt` | `OpBitCount`, `31 − FindUMsb`, `UMin(FindILsb, 32)` |
-| `eq lt …` / `select` / `clamp` | `OpFOrd*`/`OpSLessThan`/`OpULessThan`; `OpSelect`; `max` then `min` (no `Clamp` poison) |
-| `convert`, `vec`, `extract`, `insert`, `call` | `OpConvert*`, `OpComposite*`; calls always inlined |
-| `wrap`, `narrow` (`i32`↔`u32`) | bitcast for `wrap`; clamp before bitcast for `narrow` |
-| entry bindings / `push` | `OpEntryPoint` I/O; `PushConstant` `Block` `OpAccessChain` |
-| `@element(n)` / `computed` | guard `global_id.x < n`, store/read `work + global_id.x × words(T)` in set 0 binding 1 `StorageBuffer` |
-| `shown` | `NonWritable` `u32[]` `StorageBuffer` at set 0 binding 0 |
+- Signed `rem` is refused (`PIR11`) if operands may be negative (unreliable on NVIDIA).
+- `clamp` emits `max` then `min` rather than `Clamp` to avoid poison.
+- Float `ne` emits `OpFUnordNotEqual`.
+- Function calls are always inlined.
+- `@element(n)` and `computed` read/store `work + global_id.x × words(T)` in set 0 binding 1 (`StorageBuffer`), guarded by `global_id.x < n`.
+- `shown` reads a `NonWritable` `u32[]` `StorageBuffer` at set 0 binding 0.
 
 **Floating-point precision:** `+ - ×` and int→float use device rounding; `/` within 2.5 ulp for `|d| ∈ [2^-126, 2^126]`; `neg`/`abs`/`min`/`max`/compares exact; subnormals may flush; inf/NaN unspecified; no `NoContraction` (devices may fuse/reassociate).

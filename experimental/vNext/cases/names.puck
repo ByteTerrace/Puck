@@ -66,18 +66,18 @@ example {
 const spelled: [[u8]] = ["one", "two", "three"]
 
 // The part with this key, whatever stands beside it.
-fn named(parts: [Part], key: [u8]) -> Part? { return Lists.find(items = parts, predicate = (it) { it.key == key }) }
+fn named(parts: [Part], key: [u8]) -> Part? { return Views.find(items = parts, predicate = (it) { it.key == key }) }
 
 // The longest text, or none of an empty list.
 fn longest(texts: [[u8]]) -> [u8]? {
-  return Lists.min_where(items = texts, predicate = (_) { true }, less = (a, b) { length(a) > length(b) })
+  return Views.min_where(items = texts, predicate = (_) { true }, less = (a, b) { length(a) > length(b) })
 }
 
 // Puts the parts of [text] between commas into [to].
 fn split(text: [u8], to: &Lists.List(Part), from: &Memory.Source) -> bool {
   var rest = text
   while true bound 1000 {
-    let end = Lists.find_index(items = rest, predicate = (it) { it == ',' }) else length(rest)
+    let end = Views.find_index(items = rest, predicate = (it) { it == ',' }) else length(rest)
     let key = rest[0..end] else { return false }
     if not Growable.push(to = &to, item = Part(key = key, of = to.count), from = &from) { return false }
     if length(key) == length(rest) { return true }
@@ -95,8 +95,8 @@ example {
   let nine = named(parts = parts.used(), key = "nine") else { return }
   nine.of == 3
   named(parts = parts.used(), key = "ten") == none
-  Lists.find_index(items = parts.used(), predicate = (it) { it.key == "names" }) == 4
-  let gone = parts.remove_at(1) else { return }
+  Views.find_index(items = parts.used(), predicate = (it) { it.key == "names" }) == 4
+  let gone = parts.remove(1) else { return }
   gone.key == "list"
 
   // Texts by themselves.

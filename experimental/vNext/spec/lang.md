@@ -403,7 +403,7 @@ export fn find_index(items: [T], predicate: fn(it: T) -> bool) -> u32? where T i
   return none
 }
 
-let slot = Lists.find_index(items = units, predicate = (it) { it.owner == 0 }) else { return }
+let slot = Views.find_index(items = units, predicate = (it) { it.owner == 0 }) else { return }
 ```
 
 - Allowed ops on `T`: move, store, return, pass, `==`/`!=`, and [`hash`](#built-ins). Pass behaviour for ordering/fields and `room: &[T]` for storage.
