@@ -7,12 +7,17 @@
 ///     let system = stack(Pages.System)
 ///     system.windows(virtual_alloc = alloc, virtual_free = free)
 ///     let at = system.reserve(1 << 30)
-///     if at == null or not system.commit(at = at, bytes = Pages.step) { return false }
+///     if at == null { return false }
+///     if system.commit(at = at, bytes = Pages.step) {
+///       ...
+///     }
+///     system.release(at = at, bytes = 1 << 30)
 ///
 /// Reservations are multiples of [step] on both platforms, which is the allocation granularity of Windows. [commit] and
-/// [decommit] work on pages of [page] bytes. Pages read as zero on first commit and after a successful decommit and
-/// recommit.
+/// [decommit] work on pages of [page] bytes. Pages read as zero on first commit, and again when they are recommitted
+/// after a [decommit].
 raw module Pages
+import Bytes
 
 foreign c {
   fn virtual_alloc(address: ptr, size: u64, kind: u32, protect: u32) -> ptr
@@ -113,7 +118,8 @@ export fn reserve(by: &System, bytes: u64) -> ptr {
     return virtual_alloc(at = by.first, address = null, size = bytes, kind = mem_reserve, protect = page_noaccess)
   }
   if by.kind == on_linux {
-    // Linux aligns only to [page]. Map [step] extra bytes, then unmap both ends around the aligned range.
+    // Linux aligns only to [page]. Map [step] extra bytes, then unmap what lies before and after the aligned range. An
+    // aligned mapping gives up its first [step] bytes.
     let at = mmap(
       at = by.first,
       address = null,
@@ -125,10 +131,10 @@ export fn reserve(by: &System, bytes: u64) -> ptr {
     )
     // `mmap` returns -1 on failure, not `null`.
     if u64(at) == greatest(u64) { return null }
-    let before = (step - u64(at) % step) % step
+    let before = step - u64(at) % step
     let start = at + before
-    if before != 0 { let _ = munmap(at = by.fourth, address = at, length = before) }
-    let _ = munmap(at = by.fourth, address = start + bytes, length = step - before)
+    let _ = munmap(at = by.fourth, address = at, length = before)
+    if before < step { let _ = munmap(at = by.fourth, address = start + bytes, length = step - before) }
     return start
   }
   return null
@@ -151,16 +157,22 @@ export fn commit(by: &System, at: ptr, bytes: u64) -> bool {
   return false
 }
 
-/// Discards [bytes] bytes starting at [at] but keeps the addresses reserved. Both must be multiples of [page]. On
-/// success the pages read as zero when recommitted. System errors go unreported.
+/// Discards [bytes] committed bytes starting at [at] but keeps the addresses reserved. Both must be multiples of
+/// [page]. The pages read as zero when recommitted: if the system refuses to discard them, as Linux does for pages that
+/// are locked in memory, this function clears them. Errors go unreported.
 export fn decommit(by: &System, at: ptr, bytes: u64) {
   // At the base of a reservation Windows takes a size of zero for all of it.
   if bytes == 0 { return }
   if by.kind == on_windows {
-    let _ = virtual_free(at = by.second, address = at, size = bytes, kind = mem_decommit)
+    if virtual_free(at = by.second, address = at, size = bytes, kind = mem_decommit) == 0 {
+      Bytes.fill(to = at, value = 0, count = bytes)
+    }
   } else if by.kind == on_linux {
-    // The first call discards the contents. The second makes stray reads and writes fault, as they do on Windows.
-    let _ = madvise(at = by.third, address = at, length = bytes, advice = madv_dontneed)
+    // The first call discards the contents. The last makes stray reads and writes fault, as they do on Windows, so
+    // clear the pages before it.
+    if madvise(at = by.third, address = at, length = bytes, advice = madv_dontneed) != 0 {
+      Bytes.fill(to = at, value = 0, count = bytes)
+    }
     let _ = mprotect(at = by.second, address = at, length = bytes, protection = prot_none)
   }
 }
