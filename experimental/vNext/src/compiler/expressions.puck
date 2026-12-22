@@ -32,6 +32,7 @@ import Numbers
 import Opens
 import Pir
 import Places
+import Reals
 import Records
 import Operators
 import Optionals
@@ -428,7 +429,8 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
     }
     return Checking.Said()
   }
-  if not kind.is_integer() and not kind.is_fixed() and kind != .bool and (kind != .ptr or ranged) {
+  let is_real = kind == .float32 and not ranged
+  if not kind.is_integer() and not kind.is_fixed() and not is_real and kind != .bool and (kind != .ptr or ranged) {
     c.stop(.floats, node)
   }
   if not ranged { return Checking.Said(type = c.plain(kind), kind = kind, limits = Bounds.full(kind)) }
@@ -617,8 +619,15 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     turned.range = Bounds.exactly(sat(0 - a.range.low))
     return turned
   }
-  if a.gives == .whole { return c.number(.none, sat(0 - a.range.low), a.after) }
+  // The opposite of a whole zero is another number where the place takes one with a floating point.
+  if a.gives == .whole and a.range.low == 0 and want.kind.is_float() { return never(&c, .floats, node) }
+  if a.gives == .whole {
+    var turned = c.number(.none, sat(0 - a.range.low), a.after)
+    turned.digits = a.digits
+    return turned
+  }
   if a.kind.is_fixed() { return Fixed.signed(&c, .negate, a, node) }
+  if a.kind.is_float() { return Reals.single(&c, .negate, a, node) }
   let zero = c.number(a.kind, 0, if c.fails then a.after else before)
   return Natives.marked(&c, Numbers.operate(&c, .subtract, zero, a, want, node), a.is_cut)
 }
@@ -1168,6 +1177,7 @@ positional fn native(
       let high = expression(&c, argument(&c, node, 2), Natives.beside(want, a))
       return Natives.clamped(&c, a, low, high, want, node)
     }
+    square { return Natives.rooted(&c, expression(&c, first, want), want, node) }
     absolute { return Natives.absolute(&c, expression(&c, first, want), want, node) }
     end, bits { return Natives.told(&c, of, c.kind_named(first), node) }
     ones { return Natives.counted(&c, of.op, expression(&c, first, Checking.Want()), want, node) }
@@ -1486,7 +1496,10 @@ positional fn conversion(
     if Numbers.is_bare(from) { return never(&c, .number_of_the_type_u64, node) }
     return Numbers.converted(&c, from, kind, mode, node)
   }
-  if not kind.is_integer() and not kind.is_fixed() { return never(&c, .conversions_of_other_values, node) }
+  let is_real = kind == .float32 and mode == .proved and not c.cuts
+  if not kind.is_integer() and not kind.is_fixed() and not is_real {
+    return never(&c, .conversions_of_other_values, node)
+  }
   if c.cuts { return wrapped(&c, inner, kind, node) }
   // A choice between numbers without a type is one of the type that they are converted to.
   let is_choice = c.kind(ungrouped(&c, inner)) == .Conditional

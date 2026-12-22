@@ -44,6 +44,7 @@ export enum Does: u8 {
   grant = 29     /// Has a source of memory give room.
   hash = 30      /// Makes a word of all bytes of a value.
   swap_if = 31   /// Changes a number that threads share if it is another one.
+  square = 32    /// Gives the square root as a number of the same type.
 }
 
 /// What the turns of a loop come to where one stands in the call: `sum(for b in boats { b.cargo })`.
@@ -145,6 +146,7 @@ export const rows: [Row] = [
   Row(text = "mul_wide", is = BuiltIn(does = .product, takes = 2)),
   Row(text = "clmul", is = BuiltIn(does = .carryless, takes = 2)),
   Row(text = "isqrt", is = BuiltIn(does = .root)),
+  Row(text = "sqrt", is = BuiltIn(does = .square)),
   Row(text = "add_carry", words = "a b carry", is = BuiltIn(does = .carry, op = .add_carry, takes = 3)),
   Row(text = "sub_borrow", words = "a b borrow", is = BuiltIn(does = .carry, op = .subtract_borrow, takes = 3)),
   Row(text = "count", is = BuiltIn(does = .query, way = .count)),
