@@ -122,8 +122,8 @@ export positional fn part(c: &Checking.Checking, found: Checking.Found, of: Memb
   return own
 }
 
-// [found] with a value of the code for each of its numbers.
-positional fn held(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+/// [found] with a value of the code for each of its numbers.
+export positional fn held(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
   let from = c.parts.count
   for nth in 0..count(found) { c.kept.push(&c.parts, Operators.held(&c, leaf(&c, found, nth))) }
   return made(&c, found.type, from)
@@ -137,7 +137,7 @@ export positional fn values(c: &Checking.Checking, found: Checking.Found, proved
     let one = Operators.held(&c, leaf(&c, found, nth))
     c.kept.push(
       &c.args,
-      if proved and one.kind.is_integer() then Operators.proved(&c, one, false, Checking.nowhere) else one.value,
+      if proved and one.kind != .bool then Operators.proved(&c, one, false, Checking.nowhere) else one.value,
     )
   }
   return Pir.Span(at = from, count = sat(c.args.count - from))
@@ -311,7 +311,8 @@ export positional fn choice(
 
 // ---- Places
 
-/// A place that a name leads to: the locals that hold its numbers, or none if it is no such place.
+/// A place that a name leads to: the locals that hold its numbers, or none if it is a constant, and no type either if
+/// it is no such place.
 export struct Place {
   type: Checking.Said = Checking.Said()
   locals: Pir.Span = Pir.Span()
@@ -324,8 +325,9 @@ export positional fn place(c: &Checking.Checking, node: u32) -> Place {
 }
 
 positional fn nested_place(c: &Checking.Checking, node: u32) -> Place depth Checking.most_nested bound Views.most {
+  let what = c.meant(node)
+  if what.means == .constant { return Place(type = (c.constants.get(what.at) else Checking.Constant()).type) }
   if c.kind(node) == .Name {
-    let what = c.meaning(c.name(c.word(node, 0)))
     let own = c.locals.get(what.at) else { return Place() }
     if what.means != .local { return Place() }
     return Place(
@@ -336,11 +338,14 @@ positional fn nested_place(c: &Checking.Checking, node: u32) -> Place depth Chec
   }
   if c.kind(node) != .Select { return Place() }
   let of = place(&c, c.part(node, 0))
-  if of.locals.count == 0 { return of }
+  if of.type.type == 0 { return of }
   let own = member(&c, of.type.type, selected(&c, node)) else { return Place() }
   return Place(
     type = own.type,
-    locals = Pir.Span(at = wrap(of.locals.at + own.leaves.at), count = own.leaves.count),
+    locals = Pir.Span(
+      at = wrap(of.locals.at + own.leaves.at),
+      count = if of.locals.count == 0 then 0 else own.leaves.count,
+    ),
     changes = of.changes,
   )
 }

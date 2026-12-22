@@ -29,6 +29,9 @@ export struct Known {
   ends: u32x2 = u32x2(nowhere)
   fresh: u32 = 0
   counts: bool = false  /// Whether it is the counter of a loop.
+  fits: bool = false    /// Whether its step wraps only since it may run where nobody asked for it.
+  is_cut: bool = false  /// Whether it is a constant that a `wrap` or a `sat` gave.
+  placed: bool = false  /// Whether it went to a place with a type, which says how wide it is.
   ask: u32 = 0    /// What `Learned` knows of a condition by, or 0.
   seen: u32 = 0   /// How much `Learned` knew when it last worked out [range].
   way: i256 = 0   /// How far `Learned` got on the way to it,
@@ -208,7 +211,10 @@ export positional fn hoist(d: &Draft, region: u32) {
       continue
     }
     if (step.op == .add or step.op == .subtract) and d.code.type(d.code.result(at)).kind.is_integer() {
-      if step.mode == .proved { if let own = &d.code.steps.items[at] { own.mode = .wrap } }
+      if step.mode == .proved {
+        if let own = &d.code.steps.items[at] { own.mode = .wrap }
+        if let known = &d.about.items[d.code.result(at)] { known.fits = true }
+      }
     }
     d.code.put_last(at, d.region)
   }

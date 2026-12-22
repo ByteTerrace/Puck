@@ -1,0 +1,180 @@
+/// Functions that call themselves, directly or through others (`spec/lang.md` §4). The header says how many calls can
+/// be open at once by a sum of parameters and numbers, `depth left + 1`, which each call has to make smaller. Whether
+/// it does is known where it stands, before anybody knows which functions lie on a cycle: so `Expressions` notes each
+/// call that is not proved to in [Checking.Checking.loose], and [all] asks only for those that count.
+///
+/// A depth that is a number, and a `bound`, are counted while the code runs. That code is not made here yet.
+module Recursion
+import Bounds
+import Checking
+import Expressions
+import Kinds
+import Pir
+
+const nowhere: u32 = Pir.nowhere
+
+// The most calls that a function can have open: each takes 16 bytes of a stack of a mebibyte.
+const most_open: i256 = 65536
+
+/// Reads the depth that [node] states for the function [at], whose parameters are known.
+export positional fn state(c: &Checking.Checking, at: u32, node: u32) {
+  let own = &c.functions.items[at] else { return }
+  let end = c.tree.node(node).next
+  own.terms.at = c.terms.count
+  var range = Bounds.exactly(0)
+  var plus: i256 = 0
+  var part = c.part(node, 0)
+  while part < end and c.goes_on() bound nowhere {
+    let kind = c.kind(part)
+    if (kind == .Binary and c.own(part) == "+") or kind == .Group {
+      wrap(part += 1)
+      continue
+    }
+    let params = c.params_of(own.params)
+    var is_param = false
+    for nth in 0..length(params) {
+      if kind == .Name and params[nth].name == c.name(c.word(part, 0)) and params[nth].type.kind.is_integer() {
+        is_param = true
+        c.kept.push(&c.terms, wrap(u32(nth)))
+        range = Bounds.result(.add, range, params[nth].type.limits)
+      }
+    }
+    if not is_param {
+      let found = Expressions.expression(&c, part, Checking.Want())
+      if (found.gives != .whole and found.gives != .number) or found.kind.is_fixed() or not found.range.is_one() {
+        c.stop("a depth of other values", part)
+      }
+      plus = sat(plus + found.range.low)
+    }
+    part = c.tree.node(part).next
+  }
+  own.terms.count = sat(c.terms.count - own.terms.at)
+  own.plus = plus
+  range = Bounds.result(.add, range, Bounds.exactly(plus))
+  if not range.within(Bounds.between(1, most_open)) { c.stop("not proved: a depth of 1 to 65,536", node) }
+  if own.terms.count == 0 { c.stop("calls that are counted while they run", node) }
+  own.depth = clamp(u32(clamp(range.high, 0, most_open)))
+}
+
+/// Finds the functions among the first [count] that call themselves, holds each to its depth, and notes that for the
+/// code.
+export positional fn all(c: &Checking.Checking, count: u32) {
+  let known = room([bool; count], &c.kept.arena.source) else {
+    c.no_room()
+    return
+  }
+  // Most functions lead to no cycle.
+  var changed = true
+  while changed bound greatest(u32) {
+    changed = false
+    for k in 0..count {
+      if known[k] or any(for to in calls(&c, k) { to < count and not known[to] }) { continue }
+      known[k] = true
+      changed = true
+    }
+  }
+  for k in 0..count {
+    if known[k] or not c.goes_on() { continue }
+    let inside = cycle(&c, k, count)
+    if not (inside[k] else false) { continue }
+    hold(&c, inside)
+    for at in 0..min(count, u32(min(length(inside), count))) { if inside[at] { known[at] = true } }
+  }
+}
+
+positional fn calls(c: &Checking.Checking, at: u32) -> [u32] {
+  return c.calls_of((c.functions.get(at) else Checking.Function(outside = "")).calls)
+}
+
+// Which of the first [count] functions the function [at] reaches and is reached from.
+positional fn cycle(c: &Checking.Checking, at: u32, count: u32) -> [bool] {
+  let after: &[bool] = c.kept.zeros(count)
+  let before: &[bool] = c.kept.zeros(count)
+  var changed = true
+  while changed bound greatest(u32) {
+    changed = false
+    for k in 0..count {
+      for to in calls(&c, k) {
+        if (k == at or (after[k] else false)) and not (after[to] else true) {
+          after[to] = true else { break }
+          changed = true
+        }
+        if (to == at or (before[to] else false)) and not (before[k] else true) {
+          before[k] = true else { break }
+          changed = true
+        }
+      }
+    }
+  }
+  for k in 0..min(length(after), length(before)) { after[k] = after[k] and before[k] }
+  return after
+}
+
+// Holds the functions [inside], which reach each other, to the depths that they state.
+positional fn hold(c: &Checking.Checking, inside: [bool]) {
+  var depth: u32 = 0
+  var each: u64 = 0
+  for k in 0..u32(min(length(inside), greatest(u32))) {
+    if not inside[k] { continue }
+    let own = c.functions.get(k) else { return }
+    if own.depth == 0 { c.stop("not proved: an end of calls that go in circles", own.node) }
+    for nth in 0..own.calls.count {
+      let at = wrap(own.calls.at + nth)
+      let is_loose = any(for one in c.loose.used() { one == at })
+      let to = c.calls.get(at) else { break }
+      if is_loose and (inside[to] else false) {
+        c.stop("not proved: a call that is nearer to the end of its depth", own.node)
+      }
+    }
+    depth = max(depth, own.depth)
+    each = max(each, made(&c, k, inside))
+  }
+  // 1 call makes at most `each` more, each of those as many again, and so on for each level.
+  var most: u64 = 0
+  var many: u64 = 1
+  for _level in 0..depth bound u32(most_open) {
+    sat(most += many)
+    many = sat(many * each)
+  }
+  if most > greatest(u32) { c.stop("not proved: at most 4,294,967,295 calls", 0) }
+  for k in 0..c.module.functions.count {
+    if not (inside[k] else false) { continue }
+    if let row = &c.module.functions.items[k] {
+      row.depth = depth
+      row.calls = most
+    }
+    if let own = &c.functions.items[k] { if own.outside == "" { own.outside = "recursion" } }
+  }
+}
+
+// How many calls of the functions [inside] one of the function [at] makes at most by itself.
+positional fn made(c: &Checking.Checking, at: u32, inside: [bool]) -> u64 {
+  let m = &c.module
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = m.functions.get(at) else Pir.Function(), to = &body) { return 0 }
+  let regions = body.regions
+  let most: &[u64] = c.kept.zeros(length(regions))
+  // Those within a region come behind it.
+  for back in 0..length(regions) {
+    let k = length(regions) - 1 - back
+    var sum: u64 = 0
+    var nth = regions[k].first
+    while nth < regions[k].end bound nowhere {
+      let step = body.steps[nth] else { break }
+      nth = Pir.after(of = &body, at = nth)
+      var more: u64 = 0
+      if step.op == .call {
+        for to in 0..u32(min(length(inside), greatest(u32))) {
+          if inside[to] and (m.functions.get(to) else Pir.Function()).name == step.symbol { more = 1 }
+        }
+      } else if step.op == .branch {
+        more = max(most[step.region] else 0, most[step.other] else 0)
+      } else if step.op == .loop {
+        more = sat((most[step.region] else 0) * sat(u64(step.number)))
+      }
+      sat(sum += more)
+    }
+    most[k] = sum else { break }
+  }
+  return most[0] else 0
+}
