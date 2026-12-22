@@ -109,6 +109,7 @@ export struct Want {
   is_sum: bool = false
   mode: Pir.Mode = .proved  /// What becomes of a sum outside of its type.
   several: bool = false  /// Whether it can be a value of several numbers.
+  is_base: bool = false  /// Whether only one member of it is asked for.
 }
 
 /// A parameter, a result, or a name that `let` and `var` make. It stands for one value until another is assigned.
@@ -267,6 +268,7 @@ export struct Block {
   /// What it takes, in [Checking.block_values]: [own] values from the callee, then the variables that change, and what
   /// it only reads.
   params: Pir.Span = Pir.Span()
+  named: Pir.Span = Pir.Span()  /// The same with all that it could read, in the order in which they get their names.
   own: u32 = 0
   answers: u32 = 0       /// How many values its own value is.
 }

@@ -112,16 +112,17 @@ export positional fn operate(
     let is_cut = a.kind != b.kind and (Operators.is_cut(&c, a, both) or Operators.is_cut(&c, b, both))
     let kind = if Operators.width(Operators.said(a)) >= Operators.width(Operators.said(b)) then Operators.said(a)
         else Operators.said(b)
-    a = Operators.beside(&c, left, right, both)
-    b = Operators.beside(&c, right, left, both)
+    let same = Operators.beside(&c, left, right, both)
+    a = same.a
+    b = same.b
     let made = whole(&c, op, a, b, want, node)
     return exact(&c, made, if own.shifts then Operators.said(left) else kind, is_cut)
   } else if own.shifts {
     if c.range(b).within(Bounds.full(a.kind)) { b = Operators.into(&c, b, a.kind) }
   } else {
-    let both = common(&c, a, b)
-    a = both.a
-    b = both.b
+    let same = common(&c, a, b)
+    a = same.a
+    b = same.b
   }
   if a.kind != b.kind and not own.shifts {
     c.stop(.operands_of_one_type, node)
@@ -140,11 +141,8 @@ positional fn exact(c: &Checking.Checking, found: Checking.Found, kind: Kinds.Ki
   return own
 }
 
-/// Two numbers of one type.
-export positional struct Both { a: Checking.Found b: Checking.Found }
-
 /// [a] and [b] in the type of the one that can hold all that the type of the other can, if one can.
-export positional fn common(c: &Checking.Checking, a: Checking.Found, b: Checking.Found) -> Both {
+export positional fn common(c: &Checking.Checking, a: Checking.Found, b: Checking.Found) -> Operators.Both {
   if a.kind == b.kind or not a.kind.is_integer() or not b.kind.is_integer() { return (a, b) }
   if Bounds.takes(a.kind, b.kind, Bounds.full(b.kind)) { return (a, Operators.into(&c, b, a.kind)) }
   if Bounds.takes(b.kind, a.kind, Bounds.full(a.kind)) { return (Operators.into(&c, a, b.kind), b) }
@@ -263,9 +261,9 @@ positional fn worked(
         else if signed then .i128
         else .u128
     let is_cut = Operators.is_cut(&c, a, wide)
-    a = Operators.turn(&c, a, wide)
-    b = Operators.turn(&c, b, wide)
-    a = exact(&c, a, left.kind, is_cut)
+    let same = Operators.turn_both(&c, a, b, wide)
+    a = exact(&c, same.a, left.kind, is_cut)
+    b = same.b
   }
   let kind = a.kind
   let full = Bounds.full(kind)
@@ -294,8 +292,9 @@ positional fn worked(
     }
     if wide.bytes() > 16 and kind.bytes() <= 16 { c.outside("arithmetic past 128 bits in the function body") }
     let is_cut = Operators.is_cut(&c, a, wide) or Operators.is_cut(&c, b, wide)
-    let p = Operators.turn(&c, a, wide)
-    let q = Operators.turn(&c, b, wide)
+    let same = Operators.turn_both(&c, a, b, wide)
+    let p = same.a
+    let q = same.b
     if p.gives == .number and q.gives == .number { return folded(&c, op, .proved, p, q, node) }
     let found = Operators.work(&c, Operators.Made(op = op, range = made, ease = own.ease, early = own.early), p, q)
     return exact(&c, if fits then Operators.turn(&c, found, kind) else found, kind, is_cut)
@@ -310,7 +309,7 @@ positional fn worked(
   }
   if a.gives == .number and b.gives == .number { return folded(&c, op, mode, a, b, node) }
   let range = if fits or c.tries then made else if mode == .saturate then made.saturate(full) else full
-  let ease = if own.checks and mode == .wrap then .always
+  let ease = if own.checks and (mode == .wrap or (want.mode == .wrap and c.fails)) then .always
       else if op == .shift_right and b.gives == .number then .always
       else if own.checks and mode == .saturate then .asked
       else own.ease
@@ -321,7 +320,13 @@ positional fn worked(
   if op == .remainder and kind.is_signed() and (x.low < 0 or y.low <= 0) {
     c.outside("integer remainder with possibly negative operands in the function body")
   }
-  if not own.divides and not own.shifts and mode != .saturate { return Operators.work(&c, what, a, b) }
+  if not own.divides and not own.shifts and mode != .saturate {
+    let sum = Operators.work(&c, what, a, b)
+    if own.checks and want.mode == .wrap {
+      if let known = &c.draft.about.items[sum.value] { known.is_free = true }
+    }
+    return sum
+  }
   let p = Operators.held(&c, a)
   let q = Operators.held(&c, b)
   let reads = stack([u32; 2])
@@ -390,8 +395,9 @@ export positional fn compared(
     if both != a.kind and both != b.kind {
       c.outside("comparisons that require a wider integer type in the function body")
     }
-    a = Operators.beside(&c, left, right, both)
-    b = Operators.beside(&c, right, left, both)
+    let same = Operators.beside(&c, left, right, both)
+    a = same.a
+    b = same.b
   }
   if a.kind.is_fixed() {
     // Beside a stored number a constant is what storing it gives.

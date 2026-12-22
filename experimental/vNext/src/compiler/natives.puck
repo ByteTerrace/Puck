@@ -74,7 +74,7 @@ export positional fn pair(
   b: Checking.Found,
   exact: bool,
   node: u32,
-) -> Numbers.Both {
+) -> Operators.Both {
   if exact {
     if Numbers.is_bare(a) { return (Numbers.beside(&c, a, b.kind, node), b) }
     return (a, Numbers.beside(&c, b, a.kind, node))
@@ -109,9 +109,7 @@ export positional fn extreme(
   if want.exact {
     let kind = Numbers.meeting(&c, paired.a, paired.b, want)
     if kind == .none { return never(&c, .more_than_128_bits, node) }
-    let first = paired.a
-    paired.a = Operators.beside(&c, first, paired.b, kind)
-    paired.b = Operators.beside(&c, paired.b, first, kind)
+    paired = Operators.beside(&c, paired.a, paired.b, kind)
   }
   return marked(&c, Numbers.extreme(&c, op, paired.a, paired.b, node), one.is_cut or two.is_cut)
 }
