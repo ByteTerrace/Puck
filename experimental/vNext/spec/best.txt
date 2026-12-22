@@ -1,6 +1,8 @@
 # How far each function of std is from the best known way: cycles of one call less the loop, each call waiting for the one before. "-" was not timed.
 # First ours and the best on the Steam Machine (AMD family 25 model 124, no Zen 2), over 256 inputs. It learns them by heart, so a jump that other data
 # makes it guess wrong costs nothing there. Where new cases change a number by more than a tenth, its line says so: ours and the best, each case met once.
+# Ours there is of 2026-12-22, std at e74b8237fe: the middle of 7 passes, no two of which are half a cycle apart. Morton.level3, whose code has not changed since, and
+# Chance.hash2_four and Vectors.mix3, which have no code here, are of 2026-12-20, and so is the best.
 # Then both on the Steam Deck (Zen 2), each case met once: the middle of 7 passes over 10,240 new cases each, counted by the processor itself, on 2026-12-20;
 # our side of Angles.from_vector, Boxes.intersection, Headings.from_to, Morton.next_in_box3, Rotations.from_axis_angle, from_to and rotate_vector,
 # Springs.follow, Transforms.compose, inverse, point_to_local and point_to_parent, Vectors.unit and within_distance on 2026-12-22, std at 903fdfc581.
@@ -14,24 +16,24 @@
 # whose code is still that, and lists the others as to be timed again. No number of 2026-12-20 came with its code: theirs is that of the commit that brought the number,
 # edf334bf4f for the Steam Machine, d3893347a6 and f0df832fae for the Deck. "-" stands where spec/best.puck has no function for the row.
 # function                      ours     best  ours  best          code          code  the best known
-Angles.cos                      48.5        -  54.8     -  f0ec3f7d1465  9404309e38c5  as Angles.sin
+Angles.cos                        50        -  54.8     -  7600a88e8fbc  9404309e38c5  as Angles.sin
 Angles.from_vector                 -        -   114   125             -  c9bac2678947  by hand, best.s: 65 slopes, one division and a series
-Angles.sin                      47.5       50  53.7  50.5  01fa6968c3d9  088e378ea6a1  by hand, best.s: a table of 65 sines and a series
-Angles.sincos                   49.9       51  54.3  51.8  56963a928a79  66057184f3e6  as Angles.sin
-Angles.sincos_half              50.6        -  54.9     -  4eef2fd0386d  04d3b1cccaef  as Angles.sin
-Bits.has_lower_top_bit           3.4      4.3   2.7     4  ec4a8b775e84  ec4a8b775e84  LLVM 22 for znver2
-Bits.prefix_xor                   11        9   9.7   8.6  e2b841e86d42  e2b841e86d42  LLVM 22 for znver2, pclmulqdq; behind: LLVM loads straight into the vector register
-Bits.bit_length                    2        2   1.8   2.7  b1ffed216b8c  b1ffed216b8c  LLVM 22 for znver2, lzcnt
+Angles.sin                        49       50  53.7  50.5  41d0eeeaa945  088e378ea6a1  by hand, best.s: a table of 65 sines and a series
+Angles.sincos                     51       51  54.3  51.8  361454588cf6  66057184f3e6  as Angles.sin
+Angles.sincos_half                52        -  54.9     -  0df97380051b  04d3b1cccaef  as Angles.sin
+Bits.has_lower_top_bit           3.4      4.3   2.7     4  743a000f4cd0  ec4a8b775e84  LLVM 22 for znver2
+Bits.prefix_xor                   11        9   9.7   8.6  6930db28fd6b  e2b841e86d42  LLVM 22 for znver2, pclmulqdq; behind: LLVM loads straight into the vector register
+Bits.bit_length                    2        2   1.8   2.7  442210e5416f  b1ffed216b8c  LLVM 22 for znver2, lzcnt
 Bits.ceil_power_of_two             -        -  11.5   5.3             -  b020c38c5efb  LLVM 22 for znver2, lzcnt and a shift; behind: the Deck: a jump asks for an answer past the type, and half of the new cases have one
-Bits.alternating_mask              7        7   7.1   7.1  d94c6b3bd6e0  593faa714265  LLVM 22 for znver2, a table of six
-Bits.gather2                      15       15    15  15.2  4457e70c690c  4457e70c690c  LLVM 22 for znver2, five steps
-Bits.gather3                      15       14  14.9  15.1  54f53969fa41  54f53969fa41  LLVM 22 for znver2, five steps
+Bits.alternating_mask              7        7   7.1   7.1  1118327568d4  593faa714265  LLVM 22 for znver2, a table of six
+Bits.gather2                      15       15    15  15.2  000e1ebd5d67  4457e70c690c  LLVM 22 for znver2, five steps
+Bits.gather3                      15       14  14.9  15.1  65413bf6b061  54f53969fa41  LLVM 22 for znver2, five steps
 Bits.low_mask                      -        -   3.4   2.4             -  5401520570d3  LLVM 22 for znver2, shlx; behind: the Deck: 0 is asked by a jump, since no shift gives it
-Bits.lowest_bit                    2        1   1.5   2.7  c6faf03be296  c6faf03be296  LLVM 22 for znver2; behind: blsi is 1 on this machine and 2 on Zen 2; ours is neg and and
-Bits.reverse                    10.1       10  12.2  12.6  102679e3956c  102679e3956c  LLVM 22 for znver2, three steps and bswap
-Bits.spread2                      11        9  10.3   8.8  25ceb2331c0b  25ceb2331c0b  LLVM 22 for znver2, pclmulqdq; behind: as Bits.prefix_xor
-Bits.spread3                      14       13  15.3  14.2  a82e07e98ad5  a82e07e98ad5  LLVM 22 for znver2, five steps
-Bits.every_third_mask              7        7   7.1   7.3  b36ab6788d48  f2bd754d3b1b  LLVM 22 for znver2, a table of six
+Bits.lowest_bit                    2        1   1.5   2.7  0e341da3f9eb  c6faf03be296  LLVM 22 for znver2; behind: blsi is 1 on this machine and 2 on Zen 2; ours is neg and and
+Bits.reverse                      10       10  12.2  12.6  e93cd80a94cd  102679e3956c  LLVM 22 for znver2, three steps and bswap
+Bits.spread2                      11        9  10.3   8.8  4dc102138d2d  25ceb2331c0b  LLVM 22 for znver2, pclmulqdq; behind: as Bits.prefix_xor
+Bits.spread3                      14       13  15.3  14.2  a09b0ef883b9  a82e07e98ad5  LLVM 22 for znver2, five steps
+Bits.every_third_mask              7        7   7.1   7.3  5c6d8895f0ca  f2bd754d3b1b  LLVM 22 for znver2, a table of six
 Boots.entries                      -        -     -     -             -             -  the engine's own step
 Boots.follow                       -        -     -     -             -             -  the engine's own step
 Boots.is_valid                     -        -     -     -             -             -  the engine's own step
@@ -46,15 +48,15 @@ Boxes.intersection                 -        -  20.1  18.9             -  b43b8f1
 Boxes.intersection3                -        -     -     -             -             -  as the flat one
 Boxes.expanded                     -        -   7.3  16.8             -  d33a98cac33a  LLVM 22 for znver2
 Boxes.expanded3                    -        -     -     -             -             -  as the flat one
-Boxes.contains                   7.4       17   9.1  14.2  85077af73c08  85077af73c08  LLVM 22 for znver2
+Boxes.contains                   6.1       17   9.1  14.2  d01e52712552  85077af73c08  LLVM 22 for znver2
 Boxes.contains3                    -        -     -     -             -             -  as the flat one
-Boxes.contains_box               8.6       17  10.2  14.4  411d947086c7  411d947086c7  LLVM 22 for znver2
+Boxes.contains_box                 7       17  10.2  14.4  cdb187542282  411d947086c7  LLVM 22 for znver2
 Boxes.contains_box3                -        -     -     -             -             -  as the flat one
-Boxes.is_empty                   5.1       11   5.9   7.4  02b5969ee52e  02b5969ee52e  LLVM 22 for znver2
+Boxes.is_empty                   4.1       11   5.9   7.4  cd14c7de1ee0  02b5969ee52e  LLVM 22 for znver2
 Boxes.is_empty3                    -        -     -     -             -             -  as the flat one
-Boxes.union                      8.7        8  11.1    11  696938aebdcd  a59c71354ce1  LLVM 22 for znver2
+Boxes.union                      8.3        8  11.1    11  99f0429ee65e  a59c71354ce1  LLVM 22 for znver2
 Boxes.union3                       -        -     -     -             -             -  as the flat one
-Boxes.overlap                   10.5       16  12.3  12.8  d399bb97c0c2  b9dd0c686db4  LLVM 22 for znver2
+Boxes.overlap                    8.2       16  12.3  12.8  4bb9a91685e7  b9dd0c686db4  LLVM 22 for znver2
 Boxes.overlap3                     -        -     -     -             -             -  as the flat one
 Bytes.append_c_string              -        -     -     -             -             -  glibc strlen and memcpy, 32 bytes, names of 4 to 40 bytes; behind: its length is asked byte by byte; paths
 Bytes.is_zero                      -        -     -     -             -             -  AVX2, 64 bytes, names of 4 to 40 bytes, the best by 8 bytes whose last overlap; behind: 8 bytes at a time; nothing calls it
@@ -66,18 +68,18 @@ Bytes.borrow_c_string              -        -     -     -             -         
 Bytes.c_string_length              -        -     -     -             -             -  glibc strlen, 32 bytes, names of 4 to 40 bytes; behind: byte by byte, since it may not read past the zero; paths and a driver's names
 Bytes.compare                      -        -     -     -             -             -  glibc memcmp, 1024 bytes; level at 32, names of 4 to 40 bytes; behind: byte by byte; a release's names
 Bytes.decode_hex                   -        -     -     -             -             -  Mula, pmaddubsw, 64 digits, 32 digits; behind: digit by digit, without a jump; a few names at a start
-Chance.below                       5        5     6   4.9  2514ef28196b  2514ef28196b  Lemire 2019; behind: the Deck: 2 cycles of ours are the probe's own, which keeps n above 0
+Chance.below                     6.3        5     6   4.9  f9d583bd38d6  2514ef28196b  Lemire 2019; behind: up to 2 cycles of ours are the probe's own, which keeps n above 0
 Chance.uniform                     -        -  12.3   9.8             -  0fa917553701  Lemire 2019, LLVM 22 for znver2; behind: a number of 32 bits is extended once
-Chance.bernoulli                   4        3   4.1   3.2  8c8359d537d0  8c8359d537d0  LLVM 22 for znver2; behind: LLVM loads the upper half of the draw alone
-Chance.hash2                      24     21.5  23.8  21.3  f18514229c67  f18514229c67  PCG3D, LLVM 22 for znver2; behind: LLVM multiplies the seed's constant through
+Chance.bernoulli                 3.2        3   4.1   3.2  c6c6c064fe88  8c8359d537d0  LLVM 22 for znver2; behind: LLVM loads the upper half of the draw alone
+Chance.hash2                      24     21.5  23.8  21.3  8e2ff7d88eae  f18514229c67  PCG3D, LLVM 22 for znver2; behind: LLVM multiplies the seed's constant through
 Chance.hash2_four               32.3     41.1  40.4  50.9             -             -  PCG3D, LLVM 22 for znver2, four single ones
-Chance.hash3                      26       27    27  28.2  ae66ecaa8b5c  ae66ecaa8b5c  PCG3D, LLVM 22 for znver2
+Chance.hash3                      26       27    27  28.2  53119ce58220  ae66ecaa8b5c  PCG3D, LLVM 22 for znver2
 Chance.hash3_four                  -        -     -     -             -             -  as Chance.hash2_four
 Cpu.features                       -        -     -     -             -             -  the engine's own step
 Cpu.missing_baseline_feature       -        -     -     -             -             -  the engine's own step
-Headings.from_angle             49.9        -  54.2     -  ab704745865a  e78a1c9b82a2  as Angles.sincos
+Headings.from_angle               51        -  54.2     -  56521a65f3ca  e78a1c9b82a2  as Angles.sincos
 Headings.from_to                   -        -   154     -             -  e549780f7949  two of Vectors.unit and a join
-Headings.inverse                   3        3   3.3   2.8  7015465cdd09  7015465cdd09  LLVM 22 for znver2
+Headings.inverse                   3        3   3.3   2.8  a1a9faffd0ba  7015465cdd09  LLVM 22 for znver2
 Headings.compose                   -        -  17.6  22.3             -  bc866aa049ef  LLVM 22 for znver2
 Headings.rotate_vector             -        -  21.1  23.6             -  72c1d1366122  LLVM 22 for znver2
 Identities.is_less                 -        -     -     -             -             -  the engine's own step
@@ -89,9 +91,9 @@ Identities.is_recording            -        -     -     -             -         
 Identities.is_recording_of         -        -     -     -             -             -  the engine's own step
 Identities.matches_world_id        -        -     -     -             -             -  the engine's own step
 Identities.world_id                -        -     -     -             -             -  the engine's own step
-Noise.value_and_gradient          66     58.5    74  66.2  baf8a73714c0  1458b519ea44  by hand, best.s: four hashes at once; behind: 226 instructions against 162, with 53 moves between registers against 14 and 20 products against 12
+Noise.value_and_gradient        66.5     58.5    74  66.2  705d5ad4ea0c  1458b519ea44  by hand, best.s: four hashes at once; behind: 226 instructions against 162, with 53 moves between registers against 14 and 20 products against 12
 Noise.value_and_gradient3          -        -   218     -             -  244daa7336a1  as the flat one
-Noise.value                       67       56  73.8  65.7  3b61718a9304  726471798c46  by hand, best.s: four hashes at once; behind: as Noise.value_and_gradient, whose slopes it makes too
+Noise.value                     67.5       56  73.8  65.7  cd91d654615e  726471798c46  by hand, best.s: four hashes at once; behind: as Noise.value_and_gradient, whose slopes it makes too
 Noise.value3                       -        -   216     -             -  b4bdde1eeed8  as the flat one
 P384.check_signature               -        -     -     -             -             -  the engine's own step
 P384.on_curve                      -        -     -     -             -             -  the engine's own step
@@ -122,7 +124,7 @@ Rates.step3                        -        -  25.3    20             -  2776c6b
 Rates.step_angle                   -        -    19     -             -  b7aeb2f9e1ce  LLVM 22 for znver2, hz 60; behind: as Rates.step
 Rotations.from_axis_angle          -        -   280     -             -  c5e52f80386a  Vectors.unit3, Angles.sincos and Vectors.unit4
 Rotations.from_to                  -        -   544     -             -  6c3a514921d4  two of Vectors.unit3 and one of unit4
-Rotations.inverse                  5        4   5.9     -  f98b975c930b  f98b975c930b  LLVM 22 for znver2; behind: the least unit64 has no opposite, and each of three is asked for it
+Rotations.inverse                5.2        4   5.9     -  b2273ca0f318  f98b975c930b  LLVM 22 for znver2; behind: the least unit64 has no opposite, and each of three is asked for it
 Rotations.compose                  -        -  88.9     -             -  0e78126061c3  none beside it
 Rotations.rotate_vector            -        -  74.1     -             -  6571750e9c35  none beside it
 Sha256.begin                       -        -     -     -             -             -  as Sha256.hash
@@ -159,7 +161,7 @@ Vectors.dot3                       -        -  11.7    13             -         
 Vectors.dot4                       -        -  14.2  21.6             -             -  LLVM 22 for znver2
 Vectors.magnitude                  -        -  43.3     -             -  ccf2de567bab  as Vectors.magnitude3
 Vectors.magnitude3                 -        -  44.9  44.8             -             -  by hand, best.s: sqrtsd and one correction
-Vectors.mix                       21     21.5  22.4  25.3  de1916c97ee0  3c3a00d07399  LLVM 22 for znver2
+Vectors.mix                       18     21.5  22.4  25.3  8727747284ce  3c3a00d07399  LLVM 22 for znver2
 Vectors.mix3                    27.6       29  28.2  31.1             -             -  LLVM 22 for znver2
 Vectors.unit                       -        -  98.8   100             -  716b9f85c3c9  by hand, best.s: sqrtsd, divsd and one correction
 Vectors.unit3                      -        -   106   106             -             -  by hand, best.s: the same
@@ -171,25 +173,25 @@ Views.is_zero                      -        -     -     -             -         
 Views.clear                        -        -     -     -             -             -  glibc memset, 64 bytes, names of 4 to 40 bytes
 Views.copy                         -        -     -     -             -             -  glibc memcpy, 64 bytes, names of 4 to 40 bytes
 Views.equal                        -        -     -     -             -             -  glibc memcmp, 64 bytes, names of 4 to 40 bytes
-Integers.align_down             17.6     19.1  33.7  34.8  06338a4d128c  06338a4d128c  LLVM 22 for znver2
+Integers.align_down             17.6     19.1  33.7  34.8  9326ff22586e  06338a4d128c  LLVM 22 for znver2
 Integers.align_up                  -        -  22.7     -             -  822152516e10  LLVM 22 for znver2; behind: the end of the type is asked before the sum, and LLVM asks its carry after
 Integers.ceil_divide               -        -  31.7  37.5             -  3fd0d6644695  LLVM 22 for znver2, div
-Integers.floor_divide             17     17.9  29.5  30.8  b5f41a993f4a  8f0ca046471d  LLVM 22 for znver2, idiv
-Integers.floor_modulo           16.7     18.9    32  31.8  9d13d0030358  c767955f08d1  LLVM 22 for znver2, idiv
+Integers.floor_divide             17     17.9  29.5  30.8  1f6fa2ff1d0c  8f0ca046471d  LLVM 22 for znver2, idiv
+Integers.floor_modulo             18     18.9    32  31.8  6d581b78821a  c767955f08d1  LLVM 22 for znver2, idiv
 Integers.gcd                       -        -   250   270             -             -  Stein, as Lemire 2013; its loop ends by the numbers, so over new cases both guess wrong once a call, 205 against 195
-Integers.inverse_mod_power_of_two 19       19  20.2  20.2  6decdde349fe  6decdde349fe  Hurchalla 2022
+Integers.inverse_mod_power_of_two 19       19  20.2  20.2  4955c7f8b41c  6decdde349fe  Hurchalla 2022
 Integers.lcm                       -        -   118   116             -             -  Stein, as Lemire 2013
 Xxh3.begin                         -        -     -     -             -             -  as Xxh3.hash
 Xxh3.finish                        -        -     -     -             -             -  as Xxh3.hash
 Xxh3.hash                          -        -     -     -             -             -  libxxhash 0.8.3 at 16 bytes a time, 1024 bytes
 Xxh3.update                        -        -     -     -             -             -  as Xxh3.hash
-Morton.is_less2                  5.3        7   5.6     9  d1fdc8add50e  7a0044a4a924  Chan 2002, LLVM 22 for znver2
+Morton.is_less2                  5.1        7   5.6     9  e0a8575bcb34  7a0044a4a924  Chan 2002, LLVM 22 for znver2
 Morton.is_less3                    -        -  11.6  13.2             -  f748177aa8bf  Chan 2002, LLVM 22 for znver2
-Morton.decode2                  19.5     28.5    22  32.7  9980379f70c4  9980379f70c4  LLVM 22 for znver2
-Morton.decode3                  24.9     33.3  29.4    46  e0e73009a9d4  03a97ca45d47  LLVM 22 for znver2
-Morton.encode2                  15.9       14    17  15.9  a30bcb94f060  a30bcb94f060  LLVM 22 for znver2, pclmulqdq; behind: as Bits.prefix_xor
-Morton.encode3                  32.5     27.2  36.3  31.3  f6b75a4ff894  b44074fce96f  LLVM 22 for znver2; behind: three calls of Bits.spread3 where LLVM has them in place
-Morton.level2                    4.1      5.1     4   5.2  ed47f85fa380  ed47f85fa380  LLVM 22 for znver2, lzcnt
+Morton.decode2                    19     28.5    22  32.7  03c572a8f910  9980379f70c4  LLVM 22 for znver2
+Morton.decode3                  20.5     33.3  29.4    46  a77aff803305  03a97ca45d47  LLVM 22 for znver2
+Morton.encode2                    16       14    17  15.9  7a401c1062da  a30bcb94f060  LLVM 22 for znver2, pclmulqdq; behind: as Bits.prefix_xor
+Morton.encode3                    27     27.2  36.3  31.3  77703a5d1da7  b44074fce96f  LLVM 22 for znver2; behind: the Deck: three calls of Bits.spread3 where LLVM has them in place
+Morton.level2                    4.1      5.1     4   5.2  83fd0b8efe03  ed47f85fa380  LLVM 22 for znver2, lzcnt
 Morton.level3                      9     10.4   9.3    11  85658d4e1125  85658d4e1125  LLVM 22 for znver2, lzcnt
-Morton.next_in_box2             29.2       26  30.2    31  e0251b684ede  6675be67975c  lzcnt for each axis, LLVM 22 for znver2, wrong for a box given upside down; behind: 142 instructions against 112, with 12 jumps against 3 and 10 constants of 64 bits against 1
+Morton.next_in_box2             30.1       26  30.2    31  0fc68d1eb94c  6675be67975c  lzcnt for each axis, LLVM 22 for znver2, wrong for a box given upside down; behind: 142 instructions against 112, with 12 jumps against 3 and 10 constants of 64 bits against 1
 Morton.next_in_box3                -        -  46.1     -             -  d644314d386f  lzcnt for each axis, LLVM 22 for znver2; behind: as Morton.next_in_box2, with a third axis
