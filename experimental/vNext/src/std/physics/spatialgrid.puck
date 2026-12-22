@@ -101,18 +101,16 @@ export fn rebuild(points: [Point], width: fixed64 in finest..=widest, placed: &[
   // Write `placed` in sorted key order, decoding each cell coordinate from its key, and the run of each cell.
   let mask = (u64x3(1) << (wide & 63)) - 1
   var count: u64 = 0
-  var start: u32 = 0
-  var last = low
   for k in 0..length(points) {
     let p = points[ids[k]] else { return none }
     let here = wrap(low + i64((u64x3(keys[k]) >> shift) & mask))
     placed[k] = CellEntry(cell = here, index = p.index, position = p.position)
-    if k > 0 and here == last { continue }
-    if k > 0 { cells[count - 1].count = k - start else { return none } }
+    if let last = &cells[wrap(count - 1)] {
+      if here == last.key { continue }
+      last.count = k - last.start else { return none }
+    }
     cells[count] = Cell(key = here, start = k, count = n - k)
     count += 1
-    start = k
-    last = here
   }
   return cells[0..count]
 }

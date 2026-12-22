@@ -118,7 +118,8 @@ public static class Allocator {
     /// </summary>
     /// <remarks>
     /// <see cref="Reloads"/> lists, for each operation that reads or writes a spilled value (copies, calls, returns, parameters and loop back-edges
-    /// aside, which take slots as they are), the register it has there: loaded from the slot before the operation, stored to it after.
+    /// aside, which take slots as they are), the register it has there: loaded from the slot before the operation, unless an operation before it
+    /// left the value there, and stored to it after.
     /// </remarks>
     public sealed record Result(Home[] Homes, int Slots, Gpr[] Saved, double Reached, IReadOnlyDictionary<int, int[]> Temps, IReadOnlyDictionary<int, Reload[]> Reloads) {
         /// <summary>How many times allocation ran before every reload had a register.</summary>
@@ -130,11 +131,14 @@ public static class Allocator {
         public int Parked { get; init; } = -1;
     }
 
-    /// <summary>A spilled value one operation reads (<see cref="Before"/>) or writes (<see cref="After"/>) in a register of its class.</summary>
+    /// <summary>A spilled value one operation has in a register of its class: loaded for it (<see cref="Before"/>), written by it (<see cref="After"/>), or there already.</summary>
     public readonly record struct Reload(int Value, int Register, bool Before, bool After);
 
     /// <summary>How many times allocation runs again when some reload finds no register; and from which round it reserves for the whole function.</summary>
     const int Rounds = 12, LocalRounds = 6;
+
+    /// <summary>How far ahead a reload looks for a register that stays free, in positions of <see cref="Interval"/>.</summary>
+    const int Far = 64;
 
     /// <summary>
     /// Assigns physical homes for all virtual registers in <paramref name="f"/>.
@@ -341,7 +345,8 @@ public static class Allocator {
     /// Assigns each spilled value that an operation reads or writes only in a register (<see cref="Demand.Inputs"/>, <see cref="Demand.Outputs"/>) one free there: free at its read for an input, at its definition
     /// for an output, both for one it reads and writes, and never one that a definition and an input it reads after writing it would share.
     /// Copies, calls, returns, parameters and loop back-edges take slots as they are. Where none is free, <paramref name="asked"/> names a register
-    /// of the class to reserve at that operation.
+    /// of the class to reserve at that operation. Up to the next of these, or the next label, a value is read again from the register that it was
+    /// loaded into or stored from, as long as nothing else takes that.
     /// </summary>
     static Dictionary<int, Reload[]> Reloads(MachineFunction f, Home[] homes, Demand[] demands, ulong[] taken, ulong[] lent, ulong never, Func<int, ulong> kept,
         SortedSet<Gpr> saved, out Dictionary<int, ulong> asked) {
@@ -349,11 +354,37 @@ public static class Allocator {
         asked = [];
         var ops = f.Operations;
         ulong Of(int r, bool isFloat) => 1UL << (isFloat ? Demand.Vectors : 0) + r;
+        // The registers that still hold spilled values, by value.
+        var still = new Dictionary<int, int>();
+        void Lose(ulong bits) {
+            foreach (var v in still.Where(s => (Of(s.Value, f.IsFloat[s.Key]) & bits) != 0).Select(s => s.Key).ToList()) still.Remove(v);
+        }
+        // After operation n, what it wrote and what took a register over is lost, and what it had in one is there. A jump may be left out, and its reloads with it.
+        void Pass(int n, Reload[] had) {
+            var over = taken[2 * n + 1] & ~kept(n);
+            Lose(over);
+            foreach (var v in ops[n].Defines) still.Remove(v);
+            foreach (var r in had) {
+                var bit = Of(r.Register, f.IsFloat[r.Value]);
+                Lose(bit);
+                if (ops[n].Code != Code.JumpUnless && (over & bit) == 0) still[r.Value] = r.Register;
+            }
+        }
+        // How long after operation n nothing takes a register, up to some operations.
+        int Left(int n, ulong bit) {
+            var p = 2 * n + 1;
+            while (p < taken.Length && p < 2 * n + Far && (taken[p] & bit) == 0) p++;
+            return p;
+        }
+        var targets = ops.Where(o => o.Code is Code.Jump or Code.JumpUnless or Code.Turn).Select(o => o.Number).ToHashSet();
         for (var n = 0; n < ops.Count; n++) {
             var o = ops[n];
-            if (o.Code is Code.Moves or Code.Parameters or Code.Call or Code.Return or Code.Turn) {
+            if (o.Code == Code.Label && !targets.Contains(o.Number)) continue;
+            if (o.Code is Code.Moves or Code.Parameters or Code.Call or Code.Return or Code.Turn or Code.Label or Code.Jump) {
+                still.Clear();
                 continue;
             }
+            Lose(taken[2 * n] & ~kept(n) | demands[n].Held);
             bool Spilled(int v) => !homes[v].InRegister;
             // What the form takes only in registers (Demand.Inputs and Outputs); it reads and writes any other spilled value in its slot.
             var (inputs, outputs) = (demands[n].Inputs, demands[n].Outputs);
@@ -364,6 +395,7 @@ public static class Allocator {
             reads = [.. reads.Union(shared)];
             writes = [.. writes.Union(shared)];
             if (reads.Count == 0 && writes.Count == 0) {
+                Pass(n, []);
                 continue;
             }
             // Free for a reload: what nothing holds, and what was reserved here for reloads.
@@ -398,7 +430,10 @@ public static class Allocator {
                 // Every register of the class, in allocation's order: what Narrow leaves out is never free, but may be reserved.
                 var order = isFloat ? Enumerable.Range(0, FloatRegisters) : Volatile.Select(r => (int)r).Concat(Preserved.Select(r => (int)r));
                 var open = free & ~Apart(v);
-                var r = order.Where(x => (prefer & open & Of(x, isFloat)) != 0).Concat(order.Where(x => (open & Of(x, isFloat)) != 0)).Select(x => (int?)x).FirstOrDefault();
+                // The value stays longest where nothing else goes soon. A register that holds another one comes later, and one to be saved for this last.
+                var others = still.Where(s => s.Key != v).Aggregate(0UL, (m, s) => m | Of(s.Value, f.IsFloat[s.Key]));
+                var r = order.Where(x => (open & Of(x, isFloat)) != 0).OrderBy(x => (prefer & Of(x, isFloat)) == 0).ThenBy(x => !isFloat && Preserved.Contains((Gpr)x) && !saved.Contains((Gpr)x))
+                    .ThenBy(x => (others & Of(x, isFloat)) != 0).ThenByDescending(x => Left(n, Of(x, isFloat))).Select(x => (int?)x).FirstOrDefault();
                 if (r is not { } got) {
                     // Reserve the last register of the class that no demand and no temp of the operation holds and that is not reserved here already.
                     var fixedHere = demands[n].Held | lent[n] | kept(n);
@@ -411,9 +446,9 @@ public static class Allocator {
                 if (!isFloat && Preserved.Contains((Gpr)got)) saved.Add((Gpr)got);
                 return true;
             }
-            foreach (var v in reads) {
+            foreach (var v in reads.OrderBy(v => !still.ContainsKey(v))) {
                 var both = writes.Contains(v);
-                if (Give(v, both ? read & written : read, 0)) {
+                if (Give(v, both ? read & written : read, still.TryGetValue(v, out var there) ? Of(there, f.IsFloat[v]) : 0)) {
                     read &= ~Where(v);
                     if (both) written &= ~Where(v);
                 }
@@ -427,7 +462,8 @@ public static class Allocator {
                 asked[n] = failed;
                 continue;
             }
-            made[n] = [.. given.Select(g => new Reload(g.Key, g.Value, reads.Contains(g.Key), writes.Contains(g.Key)))];
+            made[n] = [.. given.Select(g => new Reload(g.Key, g.Value, reads.Contains(g.Key) && !(still.TryGetValue(g.Key, out var at) && at == g.Value), writes.Contains(g.Key)))];
+            Pass(n, made[n]);
         }
         return made;
     }

@@ -62,7 +62,7 @@ public sealed class Inliner {
         if (keep is null && CallRecords.Recorded is null) {
             inliner.pieces = pieces;
         }
-        var done = Reached(m with { Functions = m.Functions.Select(f => inliner.Make(f.Name).Function).ToArray() }, roots);
+        var done = ArgumentRanges.Run(Reached(m with { Functions = m.Functions.Select(f => inliner.Make(f.Name).Function).ToArray() }, roots), inliner.kept);
         Verifier.Verify(done);
         return done;
     }

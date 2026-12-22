@@ -42,16 +42,22 @@ public sealed partial class Selector {
         return b.Op == Arith.Div ? divided[at].Quotient : divided[at].Over;
     }
 
-    /// <summary>Infers a range for <paramref name="v"/> by following definitions up to <paramref name="steps"/> levels deep.</summary>
+    /// <summary>What <see cref="Bound"/> says of the values of <paramref name="f"/>, for a pass that has no code to make.</summary>
+    internal static Func<Value, Range> Bounds(Module module, Function f) {
+        var s = new Selector(module, f, true, Convention.Puck);
+        return v => s.Bound(v);
+    }
+
+    /// <summary>Infers a range for <paramref name="v"/>, for all lanes of a vector together, by following definitions up to <paramref name="steps"/> levels deep.</summary>
     Range Bound(Value v, int steps = 8) {
         var all = Range.Of(v.Type);
-        if (constants.ContainsKey(v.Name) || steps == 0 || v.Type.IsVector) {
+        if (constants.ContainsKey(v.Name) || steps == 0) {
             return RangeOf(v);
         }
         if (makers is null) {
             makers = new(StringComparer.Ordinal);
             foreach (var i in Rewrite.All(function.Body)) {
-                foreach (var d in i is Binary or Pir.Conversion or Prove or Pir.Select or Clamp or MultiplyWide or Pir.Unary ? i.Defines : []) {
+                foreach (var d in i is Binary or Pir.Conversion or Prove or Pir.Select or Clamp or MultiplyWide or Pir.Unary or Construct or Extract or Insert ? i.Defines : []) {
                     makers[d.Name] = i;
                 }
             }
@@ -66,6 +72,10 @@ public sealed partial class Selector {
             Clamp c when c.Result.Type.IsInt || c.Result.Type.IsFixed => Range.Arith(Arith.Min, Range.Arith(Arith.Max, Of(c.X), Of(c.Lo)), Of(c.Hi)),
             Pir.Unary { Op: UnaryOp.Lzcnt or UnaryOp.Tzcnt or UnaryOp.Popcount } u => new(0, u.A.Type.Width),
             Pir.Unary { Op: UnaryOp.Sqrt, A.Type.Kind: Kind.U128 } => new(0, long.MaxValue),
+            Pir.Unary { Op: UnaryOp.Abs, A.Type.IsFloat: false } u => Of(u.A) is var r && r.Low >= 0 ? r : new Range(0, Most(r)).Meet(all),
+            Construct c => c.Parts.Select(Of).Aggregate((a, b) => a.Join(b)),
+            Extract e => makers.GetValueOrDefault(e.Vector.Name) is Construct c && c.Parts.Count == e.Vector.Type.Lanes ? Of(c.Parts[e.Lane]) : Of(e.Vector),
+            Insert i => Of(i.Vector).Join(Of(i.Part)),
             Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap or ConvertOp.Narrow, A.Type.IsInt: true, Result.Type.IsInt: true } c => Of(c.A) is var r && c.Op == ConvertOp.Narrow ? r.Saturate(all) : Exact(r),
             Conversion { Op: ConvertOp.Raw, A.Type.IsFloat: false } c => Exact(Of(c.A)),
             _ => all,
