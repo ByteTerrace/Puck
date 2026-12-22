@@ -128,7 +128,7 @@ export positional fn values(c: &Checking.Checking, found: Checking.Found, proved
     let one = Operators.held(&c, leaf(&c, found, nth))
     c.kept.push(
       &c.args,
-      if proved and one.kind.is_integer() then Operators.proved(&c, one, false, Checking.nowhere) else one.value,
+      if proved and one.kind != .bool then Operators.proved(&c, one, false, Checking.nowhere) else one.value,
     )
   }
   return Pir.Span(at = from, count = sat(c.args.count - from))
