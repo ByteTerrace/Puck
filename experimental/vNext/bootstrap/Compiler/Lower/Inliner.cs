@@ -301,7 +301,7 @@ public sealed class Inliner {
             var next = Rewrite.Map(i, Of, v => v, Region);
             next = within is { } call ? next with { Mark = new(call.At, next.Mark.In ?? from, next.Mark.In is null ? next.Mark.At : next.Mark.Of) } : next;
             innermost = outside;
-            if (Exits.Folded(next, Known) is { } values) {
+            if (WorkedOut.Folded(next, Known) is { } values) {
                 foreach (var (result, value) in next.Defines.Zip(values)) {
                     Constant(result, value);
                 }
