@@ -16,15 +16,14 @@ module Lists
 import Chance
 
 /// Returns the place of the first element that the rule picks, or `none`.
-export fn find_index(items: [T], predicate: fn(it: T) -> bool) -> u32? where T in any {
+export fn find_index(items: [T], predicate: fn(it: T) -> bool) -> u32? where T in any where result < length(items) {
   for i in 0..length(items) { if predicate(it = items[i]) { return i } }
   return none
 }
 
 property(of: [T], one: T) {
   let at = find_index(items = of, predicate = (it) { it == one }) else { return not contains(items = of, value = one) }
-  let found = of[at] else { return false }
-  found == one
+  of[at] == one
   not contains(items = of[0..at], value = one)
 }
 
@@ -50,7 +49,7 @@ export fn contains(items: [T], value: T) -> bool where T in any {
 ///     ) else { return }
 export fn min_where(items: [T], predicate: fn(it: T) -> bool, less: fn(a: T, b: T) -> bool) -> T? where T in any {
   let at = find_index(items = items, predicate = predicate) else { return none }
-  var found = items[at] else { return none }
+  var found = items[at]
   for it in items[at + 1..length(items)] { if predicate(it = it) and less(a = it, b = found) { found = it } }
   return found
 }
