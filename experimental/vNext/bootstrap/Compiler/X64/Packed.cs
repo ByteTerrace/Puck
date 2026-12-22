@@ -276,8 +276,9 @@ public sealed partial class Selector {
             case Const c when Packed(c.Result.Type):
                 Give(c.Result, Lanes(Held(c.Result.Type), [.. c.Lanes.Select(l => (ulong)l)]));
                 return true;
-            case Binary { Op: Arith.Shl or Arith.Shr, Result.Type.IsFull: true } b:
-                Give(b.Result, Pack(Held(b.Result.Type), b.Op == Arith.Shl ? PackedOp.ShiftLeft : PackedOp.ShiftRight, (int)One(b.B).Constant, One(b.A)));
+            // Lanes of 64 bits shift by a count in a register lane by lane, below.
+            case Binary { Op: Arith.Shl or Arith.Shr, Result.Type.IsFull: true } b when b.Result.Type.Kind != Kind.U64 || !b.B.Type.IsVector && One(b.B).IsConstant:
+                Give(b.Result, Pack(Held(b.Result.Type), b.Op == Arith.Shl ? PackedOp.ShiftLeft : PackedOp.ShiftRight, (int)One(b.B).Constant, Side(b.Result.Type, b.A)));
                 return true;
             // Lanes of 64 bits have no product, quotient, turn or held sum: those go below, by halves or lane by lane.
             case Binary { Result.Type.IsFull: true } b when b.Result.Type.Kind != Kind.U64 || b.Mode != Mode.Sat && b.Op is Arith.Add or Arith.Sub or Arith.And or Arith.Or or Arith.Xor or Arith.Min or Arith.Max: {
