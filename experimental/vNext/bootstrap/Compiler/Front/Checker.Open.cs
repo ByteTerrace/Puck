@@ -254,7 +254,7 @@ public sealed partial class Checker {
         if (!type.HoldsView) return false;
         Error("T011", at, new($"`{type}` cannot stand for `{any}` of `{name}`") {
             Note = $"`{name}` compares values of `{any}` or takes their `hash`, and a view is an address and a length, which say nothing of what it shows.",
-            Help = "Compare by a rule, as in `Lists.find_index(items = parts, predicate = (it) { it.key == key })`. For keys that are texts, use `Maps.Index`.",
+            Help = "Compare by a rule, as in `Views.find_index(items = parts, predicate = (it) { it.key == key })`. For keys that are texts, use `Maps.Index`.",
         }, Stand(all, "0"));
         return true;
     }

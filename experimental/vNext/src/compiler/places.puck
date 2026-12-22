@@ -496,7 +496,8 @@ export positional fn may_write(c: &Checking.Checking, node: u32) -> bool {
       if c.kind(root) != .Name { return true }
       let what = c.meaning(c.name(c.word(root, 0)))
       let own = c.locals.get(what.at) else Checking.Local()
-      if what.means == .local and c.row(own.type).is.form != .plain { return true }
+      // A name that the code itself makes is not known yet.
+      if what.means != .local or c.row(own.type).is.form != .plain { return true }
     } else if kind == .Invoke and not c.built_in(at).stays {
       return true
     }

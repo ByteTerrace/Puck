@@ -15,9 +15,9 @@
 raw module Types
 import Arenas
 import Growable
+import Indexes
 import Kinds
 import Lists
-import Maps
 import Measures
 import Pages
 import Pir
@@ -152,8 +152,8 @@ export struct Table {
   runs: Lists.List([u8])
   rows_room: Arenas.Arena
   runs_room: Arenas.Arena
-  rows_index: Maps.Index
-  runs_index: Maps.Index
+  rows_index: Indexes.Index
+  runs_index: Indexes.Index
   /// 1 while a thread enters something.
   busy: u32
   /// Whether the system gave no memory for something. What has a number then is 0.
@@ -248,7 +248,7 @@ export positional fn enter(t: &Table, it: Type) -> u32 {
 
 positional fn placed_run(t: &Table, bytes: [u8]) -> u32 {
   let runs = t.runs.used()
-  let next: u32 in 0..=Maps.most = t.runs.count else { return 0 }
+  let next: u32 in 0..=Indexes.most = t.runs.count else { return 0 }
   let from = &t.arena.source
   let number = Growable.find_or_insert_text(
     into = &t.runs_index,
@@ -300,7 +300,7 @@ positional fn unspelled(t: &Table, it: Type) -> Type {
 // The number of the row of [it], which is the same as [same], or as itself if that is 0.
 positional fn placed(t: &Table, it: Type, same: u32) -> u32 {
   let rows = t.rows.used()
-  let next: u32 in 0..=Maps.most = t.rows.count else { return 0 }
+  let next: u32 in 0..=Indexes.most = t.rows.count else { return 0 }
   let number = Growable.find_or_insert(
     into = &t.rows_index,
     hash = (seed) { hash(it, seed) },
