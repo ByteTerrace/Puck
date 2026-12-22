@@ -1030,6 +1030,7 @@ public sealed partial class Checker {
             current.Effect |= Effect.Sim;
             return Run(view, new([.. values.Select(v => ((Literal)v).Lanes[0])]));
         }
+        if (nodes.Count == 0) return View(view, Constant(Ty.Ptr, 0), Number(0));
         var stride = new Ty.View(element, true).Stride;
         if ((BigInteger)nodes.Count * stride > MostRoom) {
             return Bad("R008", s.Span, new($"This list takes more than {MostRoom} bytes") { Help = "Keep the elements in the state or in room from the caller." }, Stand(s.Span, "[]"));

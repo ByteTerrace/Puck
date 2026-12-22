@@ -1,0 +1,18 @@
+module Bad
+struct Body { at: fixed64x3 }
+// says R005 placeholder
+fn unproved(of: u32x4, k: u32) -> u32 { return of[k] }
+// says R005 placeholder
+fn past(of: u32x3) -> u32 { return of[3] }
+fn written(of: u32x3, k: u32 in 0..3) -> u32 {
+  var all = of
+  // says N011 placeholder
+  all[k] = 3
+  return all.x
+}
+// says N011 placeholder
+fn moved(body: &Body, k: u32 in 0..3) { body.at[k] = 3 }
+// says T020 placeholder
+fn cut(of: u32x3) -> u32x2 { return of[0..2] }
+// says T020 placeholder
+fn single(of: u32, k: u32) -> u32 { return of[k] }

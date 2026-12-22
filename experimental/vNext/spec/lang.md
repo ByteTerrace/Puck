@@ -402,6 +402,7 @@ See [arithmetic](arithmetic.md) for numeric built-ins including [`unit_vector`](
 
 `clamp(x)` uses the destination's inclusive lane bounds (or type limits; parameter/view-length bounds require nonemptiness proof).
 For scalars, `sum(e)` means `(e)` and `all(c)`/`any(c)` mean `(c)` before typing/bounds/rounding; module declarations shadow them.
+`v[k]` reads lane `k` of a vector, where `k` is proved below the count of lanes (`R005`) or `else` follows; a lane is written by its name (`v.x = 3`, `N011`).
 For vectors, `sum(v)` adds lanes exactly inside fixed-point formulas (`sum(a * b)` rounds once).
 `==`/`!=` compare all lanes or struct members (broadcasting scalars like `v != 0`); ordered comparisons require `all(a <= b)` or `any(a <= b)`.
 

@@ -1364,8 +1364,11 @@ public sealed partial class Checker {
             if (See(from) is { } view) {
                 return ElementOf(s, view);
             }
+            if (from.Type is Ty.Plain { Type.IsVector: true } vector) {
+                return LaneOf(s, from, vector);
+            }
             return from.Type.IsUnknown ? from : Bad("T020", s.Span, new($"Cannot index value of type `{from.Type}`") {
-                Note = "Indexing requires a table, array, or view.",
+                Note = "Indexing requires a table, array, view, or vector.",
             }, Stand(s.Span, s.Nodes[0].Text));
         }
         var at = CellIndex(s, of, table.Values.Count);

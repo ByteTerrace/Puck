@@ -286,6 +286,24 @@ public sealed partial class Checker {
         return true;
     }
 
+    /// <summary>
+    /// Lane <c>v[k]</c> of a vector: in memory the number that lies there, else a choice between the lanes. It is a value and no
+    /// place, since what is known of a vector is known of each lane by its name.
+    /// </summary>
+    Expr LaneOf(Syntax s, Expr from, Ty.Plain vector) {
+        var (scalar, count) = (vector.Lane, vector.Type.Lanes);
+        var at = Index(s, count);
+        if (at.Type.IsUnknown) return at;
+        if (at is Literal known) return from is MemoryRead whole ? LaneRead(whole, scalar, (int)known.Range.Low, s.Span) : Part(from, scalar, 0, 1, (int)known.Range.Low);
+        if (from is MemoryRead lies) {
+            var there = new Advance(lies.At, at, Measure.Of(scalar.InMemory(), LayoutRule.State).Size);
+            var (store, name) = Keep(lies.Viewed ? Through(scalar, there, lies.Only) : Remembered(scalar, there, s.Span));
+            return After(store, name);
+        }
+        return Once(from, all => Once(In(at, Ty.U32), k => Enumerable.Range(0, count).Select(lane => Part(all, scalar, 0, 1, lane)).Reverse().Aggregate((rest: (Expr?)null, lane: count - 1),
+            (now, one) => (now.rest is null ? one : new Choose(scalar, new Comparison(Cmp.Eq, k, Constant(Ty.U32, now.lane)), one, now.rest) { Range = one.Range.Join(now.rest.Range) }, now.lane - 1)).rest!));
+    }
+
     /// <summary>Reads one lane of a vector in memory.</summary>
     Expr LaneRead(MemoryRead vector, Ty scalar, int lane, Span span) {
         var at = Past(vector.At, lane * Measure.Of(scalar.InMemory(), LayoutRule.State).Size);

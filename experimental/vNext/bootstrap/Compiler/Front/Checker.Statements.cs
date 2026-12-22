@@ -1320,7 +1320,8 @@ public sealed partial class Checker {
         if (root.Kind != SyntaxKind.Name) {
             if (!Unsaid(s)) {  // Skip if the base type came from a module that failed to check.
                 Error("N011", s.Span, new("Assignment target must be a state field, `var`, or memory location") {
-                    Help = "Assign to a `var`, a state field in `begin`, `tick`, or `migrate`, or writable memory.",
+                    Help = root is { Kind: SyntaxKind.Element, Nodes: [var of, _] } && Quietly(of, null).Type.Pir is { IsVector: true }
+                        ? $"Assign a lane by its name, such as `{of.Text}.x`." : "Assign to a `var`, a state field in `begin`, `tick`, or `migrate`, or writable memory.",
                 }, Stand(statement.Span, ""));
             }
             return null;
