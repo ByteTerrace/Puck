@@ -63,6 +63,8 @@ x / a => x >> log(a) when power(a) and unsigned(x)
 x % a => x % -a when a < 0
 x % a => x & (a - 1) when power(a) and unsigned(x)
 x % a => x - x / a * a when a != 0 and bits(x) <= 64
+x % a == 0 => (x & (a - 1)) == 0 when once and power(a)
+x % a != 0 => (x & (a - 1)) != 0 when once and power(a)
 x - x / a * a != 0 => not x - x / a * a == 0 when once
 x - ((x / a) << b) == 0 => (x & (a - 1)) == 0 when once and a == 1 << b
 x - ((x / a) << b) != 0 => (x & (a - 1)) != 0 when once and a == 1 << b
@@ -301,7 +303,7 @@ export fn find(terms: [Term], rule: u32, nodes: [Node], root: u32, found: &Found
   let left = terms[wrap(rule + 1)..] else { return false }
   let first = left[0] else { return false }
   let node = nodes[root] else { return false }
-  if first.is == .step and first.op != node.op { return false }
+  if first.is == .step and first.op != node.op and first.op != mirrored(op = node.op) { return false }
   // Each number is one choice of the operations that have their operands the other way round.
   for turns in 0u32..64 {
     if fits(left = left, nodes = nodes, root = root, turns = turns, found = &found) { return true }
@@ -318,6 +320,15 @@ fn commutes(op: Pir.Op) -> bool {
       or op == .unequal
 }
 
+// The comparison that says the same of its operands the other way round, and any other operation as it is.
+fn mirrored(op: Pir.Op) -> Pir.Op {
+  return if op == .less then .greater
+      else if op == .greater then .less
+      else if op == .at_most then .at_least
+      else if op == .at_least then .at_most
+      else op
+}
+
 fn operand(of: Node, nth: u32) -> u32 { return if nth == 0 then of.a else if nth == 1 then of.b else of.c }
 
 fn fits(left: [Term], nodes: [Node], root: u32, turns: u32, found: &Found) -> bool {
@@ -327,8 +338,9 @@ fn fits(left: [Term], nodes: [Node], root: u32, turns: u32, found: &Found) -> bo
   found.turned = 0
   found.at[0] = root
   let whole = left[0] else { return false }
-  // What saturates is only ever the outermost, and only where no operation takes its place.
+  // What saturates can be asked for. In a rule it is the outermost, and no operation takes its place.
   let after = left[whole.size] else whole
+  let asks = length(left) == whole.size
   for k in 0..min(whole.size, most) {
     let term = left[k] else { return false }
     let node = nodes[found.at[k]] else { return false }
@@ -347,12 +359,13 @@ fn fits(left: [Term], nodes: [Node], root: u32, turns: u32, found: &Found) -> bo
       if not known or node.low != term.number { return false }
       continue
     }
-    if node.mode == .saturate and (k != 0 or after.is == .step) { return false }
-    if node.op != (if term.is == .type then .convert else term.op) { return false }
+    if node.mode == .saturate and not asks and (k != 0 or after.is == .step) { return false }
+    let op = if term.is == .type then .convert else term.op
+    var other = node.op != op
+    if other and mirrored(op = node.op) != op { return false }
     if term.is == .type and node.kind != term.kind { return false }
     found.once = found.once and (k == 0 or node.once)
     found.proved = found.proved and node.mode == .proved
-    var other = false
     if commutes(op = node.op) {
       other = (turns >> min(found.turned, 31)) & 1 == 1
       found.turned = sat(found.turned + 1)

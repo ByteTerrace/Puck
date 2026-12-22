@@ -160,6 +160,17 @@ export fn rewrite(of: &Ruled, nodes: &[Rules.Node], count: u32) -> u32 {
   return Rules.rewrite(terms = Lists.used(of = &of.terms), nodes = &nodes, count = count, root = 0)
 }
 
+/// Looks for the first of the rules of `of` at the first of `nodes` (`Rules.find`), and puts the place of the node that
+/// each of its terms is into `to`. Returns how many terms it has, or 0 where it is not there.
+export fn find(of: &Ruled, nodes: [Rules.Node], to: &[u32; Rules.most]) -> u32 {
+  let terms = Lists.used(of = &of.terms)
+  let whole = terms[0] else { return 0 }
+  let found = stack(Rules.Found)
+  if not Rules.find(terms = terms, rule = 0, nodes = nodes, root = 0, found = &found) { return 0 }
+  to = found.at
+  return clamp(whole.size, 1, Rules.most) - 1
+}
+
 /// A flat copy of the intermediate code, and room for its pieces.
 export struct Flat {
   nodes: [Pieces.Node]

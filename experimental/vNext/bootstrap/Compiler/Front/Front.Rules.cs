@@ -29,7 +29,7 @@ public static unsafe partial class Front {
         fixed (byte* at = bytes) {
             var all = ((delegate* unmanaged<byte*, long, nint, nint>)made.Value.Rules)(at, bytes?.Length ?? 0, made.Value.System);
             if (all == 0) throw new InvalidOperationException("the system gave no memory for rules");
-            return At(all, 0) != null ? all : throw new InvalidOperationException($"a mistake in {(text is null ? "src/compiler/rules.puck" : $"the rule `{text}`")}");
+            return At(all, 0) != null ? all : throw new FormatException($"cannot read {(text is null ? "src/compiler/rules.puck" : $"`{text}`")}");
         }
     }
 
@@ -42,6 +42,17 @@ public static unsafe partial class Front {
     }
 
     static Term* At(nint rules, int at) => (Term*)((delegate* unmanaged<nint, uint, nint>)made.Value.Term)(rules, (uint)at);
+
+    /// <summary>
+    /// Looks for the one rule or expression of <paramref name="rules"/> at the first of <paramref name="count"/> <paramref name="nodes"/>. Gives the place of the node that
+    /// each of its <paramref name="terms"/> is, or null.
+    /// </summary>
+    public static int[]? Find(nint rules, Term[] terms, Node* nodes, int count) {
+        var at = stackalloc uint[64];
+        var many = (int)((delegate* unmanaged<nint, Node*, long, uint*, uint>)(made.Value.Find != 0 ? made.Value.Find : throw Older("front.puck")))(rules, nodes, count, at);
+        // The first term is the whole rule, and only operations are asked for.
+        return many == 0 ? null : [.. Enumerable.Range(0, many).Where(k => terms[k + 1].Is <= 1).Select(k => (int)at[k])];
+    }
 
     /// <summary>
     /// Tries the rules on the first of <paramref name="count"/> <paramref name="nodes"/>, and puts what the first that holds makes behind them. Gives the place of what stands

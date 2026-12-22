@@ -196,6 +196,12 @@ const spellings: [Spelling] = [
 // Whether each row of `spellings` stands at the place that its operation numbers, from 1.
 example { all(for k in 0..length(spellings) { u8(spellings[k].op) == k + 1 }) }
 
+/// The word for `op` in the text.
+export positional fn word_of(op: Pir.Op) -> [u8] {
+  let spelling = spellings[u8(op) - 1] else { return "" }
+  return spelling.text
+}
+
 // Words that stand for the variants of an enum of Pir, by their numbers there.
 enum List: u8 { effect = 0 convention = 1 stage = 2 }
 positional struct Named { list: List text: [u8] number: u8 }

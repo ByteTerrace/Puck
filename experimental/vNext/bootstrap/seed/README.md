@@ -2,6 +2,8 @@
 
 `front.code` contains baseline machine code for [Front](../../src/compiler/front.puck)
 and its dependencies, with Linux and Windows entry conventions in one file.
+Behind it stands [ShaderMath](../../src/compiler/shader_math.puck) as PIR text: what
+shaders have no instruction for, found by the word of the step and the kinds.
 Change [`Mark`](../Compiler/Front/Front.cs) with the format.
 
 After changing these sources or their code generation, run `puckc seed`,
