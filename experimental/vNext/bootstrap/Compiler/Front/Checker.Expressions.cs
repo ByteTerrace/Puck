@@ -329,6 +329,7 @@ public sealed partial class Checker {
                     Help = "Pass a value or construct an instance of this type.",
                 }, Stand(s.Span, "0"));
             case SyntaxKind.List when where == Where.Constant && want is Ty.View { IsRun: true } run: return Run(s, run);
+            case SyntaxKind.List when s.Nodes.Count == 0 && where is not (Where.Shader or Where.Constant) && want is Ty.View { One: false, Count: null } none: return View(none, Constant(Ty.Ptr, 0), Number(0));
             case SyntaxKind.List: return want is { IsUnknown: true } ? UnknownValue : want is null ? Bad("T011", s.Span, new("Cannot infer an array type for this list") {
                     Help = "For a table, declare `const table: [u32; 2] = [1, 2]`. For a vector, use parentheses.",
                 }, Stand(s.Span, "0"))

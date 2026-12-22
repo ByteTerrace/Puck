@@ -4,9 +4,46 @@ import Arenas
 import Lists
 import Memory
 import Rooms
+import Views
 
 // A view that is left out shows nothing.
 struct Part { key: [u8] of: u32 = 0 was: [[u8]] = [] bare: [u8] = "" }
+
+// What a function gives is walked where it is called, and `[]` shows nothing.
+positional fn earlier(of: Part) -> [[u8]] { return if of.key == "" then [] else of.was }
+
+fn bytes_of(part: Part) -> u64 {
+  var all: u64 = 0
+  for key in part.earlier() { all = wrap(all + length(key)) }
+  return all
+}
+
+example {
+  bytes_of(part = Part(key = "now", was = ["then", "before"])) == 10
+  bytes_of(part = Part(key = "", was = ["then"])) == 0
+}
+
+fn noted(text: [u8], to: &[u8]) -> u64 {
+  if length(text) <= length(to) { Views.copy(to = to, from = text) }
+  return length(text)
+}
+// The first call asks how much room it takes.
+fn copied(text: [u8]) -> u64 {
+  let room = stack([u8; 8])
+  let most = noted(text = text, to = [])
+  return if most <= 8 then noted(text = text, to = &room) else 0
+}
+example { copied(text = "abc") == 3 and copied(text = "123456789") == 0 }
+
+// The name says of what the list is.
+fn worded(n: u8) -> u64 {
+  let texts: &[[u8]] = stack(["a", [n, n]])
+  let counts: &[u64] = stack([1, 2])
+  texts[0] = "abc"
+  counts[1] = length(texts[0]) + length(texts[1])
+  return max(counts[0], counts[1])
+}
+example { worded(n = 2) == 5 }
 
 struct Row { key: [u8] of: u32 = 0 bare: [u8] = "" }
 const rows: [Row] = [Row(key = "full", of = 7, bare = "f"), Row(key = "left")]
