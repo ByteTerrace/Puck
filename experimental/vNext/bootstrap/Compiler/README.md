@@ -198,8 +198,9 @@ as they would stand alone: `in its callers`. A time holds that of what the funct
 calls, so rows cannot be added. It is the [price model](../../spec/budget.md)'s, with
 the branches and turns of the [plays](#what-a-program-uses) where one ran the function.
 A `~` says that a loop has no known number of turns and 100 are taken. For a function
-that comes to more than 4 KB of code or more than 6 loops the estimate is a rough one,
-and `puckc ask` gives the better.
+that comes to more than 4 KB of code or more than 6 loops the time only says which is
+dear: `Moths.tick` shows 300 µs where [prices.txt](../../spec/prices.txt) has 68 µs for
+its whole world. `puckc ask` and `puckc prices` give the time of such a function.
 
 What was found is kept with the build by the text of the program, and each time by the
 code that it is of, so that a second question works out only what has changed.
