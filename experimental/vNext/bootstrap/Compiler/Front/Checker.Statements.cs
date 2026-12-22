@@ -2017,7 +2017,7 @@ public sealed partial class Checker {
                 flow.Dead = true;
                 if (node is { Kind: SyntaxKind.Name, Text: "none" } && Find("none") is null) {
                     return new Leave(maybe.Of is Ty.View ? new Build(maybe, new Expr[] { Constant(Ty.Ptr, 0), Number(ulong.MaxValue) })
-                        : new Build(maybe, maybe.Leaves.Select(l => (Expr)new Literal(new Ty.Plain(l), Enumerable.Repeat(UInt128.Zero, l.Lanes).ToArray())).ToArray()));
+                        : None(maybe));
                 }
                 // `return if x > 0 then x else none`: a choice with `none` on one side is a value that may be missing. It is bound
                 // as a local of the result's type would take it, so that the type reaches both sides, and given as that local would be.

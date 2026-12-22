@@ -175,14 +175,6 @@ property(n: u32 in 0..=longest_tried) {
 
 example { not equal(a = "a", b = "ab") }
 
-// 96 of 100 recorded calls compare a 32-byte digest: worlds with a seat compare its layout once per tick
-// (src/node/devices.puck). The others compare short names, most of them while a world starts.
-workload() {
-  let a = stack([u8; 32])
-  let b = stack([u8; 32])
-  equal(a = a[..], b = b[..])
-}
-
 // For equal lengths above 32, finish with 64 bytes or two 32-byte chunks that can overlap.
 fn long_equal(a: [u8], b: [u8]) -> bool {
   let n = length(a)
