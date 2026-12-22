@@ -21,7 +21,7 @@ Write the simplest version that follows the math, plus its `property` sentence a
   - **Mirror and axis symmetry:** mirroring inputs (`-from`, `-by`) and rotating axes (`(y, z, x)`) lets 400 cases judge every face on every case (the same `property`).
   - **Both branches of `T?`:** use `else { return <miss condition> }` so `property` verifies `none` returns too (`experimental/vNext/src/std/integers.puck:94`, `experimental/vNext/src/std/boxes.puck:51`, `experimental/vNext/src/std/boxes.puck:154`).
 - **Add targeted `example` blocks** for rare or degenerate cases. `property` draws 400 repeatable cases (exhausting single-scalar domains up to 400 values; `experimental/vNext/bootstrap/Compiler/Products/Trials.cs:10,63`). In `Segments.closest_to_box`, dropping 1 or 2 of 6 box faces slipped past 400 draws until symmetry checks and targeted `example`s caught them.
-- Run `puckc check <path>` and `puckc format <path> --check`. The first command leaves a process behind for 5 minutes that answers the next ones sooner. Set `PUCK_ALONE=1` when you time a command (`experimental/vNext/bootstrap/Compiler/README.md`).
+- Run `puckc check <path>` and `puckc format <path> --check`. The check names each file given that holds no `property` and no `example` (`All checks passed. No tests to run.` proves nothing of the functions), and it makes the code of every module before it says that all checks passed. The first command leaves a process behind for 5 minutes that answers the next ones sooner. Set `PUCK_ALONE=1` when you time a command (`experimental/vNext/bootstrap/Compiler/README.md`).
 
 ## 3. Plant faults (required)
 
@@ -55,14 +55,14 @@ puckc ask Bits.spread2 --code
 puckc ask "Integers.align_up'u64" --code
 ```
 
-Without `'type`, a generic function prints its widest specialization fitting 64 bits (`experimental/vNext/bootstrap/Compiler/Products/CodeListing.cs:31-35`).
+Without `'type`, a generic function prints its widest specialization fitting 64 bits (`experimental/vNext/bootstrap/Compiler/Products/CodeListing.cs:31-35`). With the paths of a program after it, `puckc ask Module.function --code <path>` lists a function of that program.
 
 What the output shows (`experimental/vNext/spec/budget.md`, `CodeListing.cs`):
 
 1. **Header:** target (Zen 2, the Steam Deck, or Zen 4 with `--upper`), byte size, instruction count, usual and longest estimated ns (`Prices.Priced`).
 2. **Recorded calls** (when world records call the function): calls per tick, ns per call by replayed calls, and total ns/tick—or a notice explaining why replay departed from the run.
 3. **Per-statement blocks:** source line, usual cycles, recorded `evaluated`/`true` branch ratios, and `iterations/run` for loops. Unknown-length loops assume 100 iterations in the statement cycles.
-4. **Per-instruction lines:** Intel syntax with latency, µops and holding cycles on that target.
+4. **Per-instruction lines:** Intel syntax with latency, µops and holding cycles on that target. Where an instruction holds a number that a constant is worth which the function reads, by itself or in a function that it calls, the line ends with the constant and its formula: `and rax, 4095` with `; in_page = page - 1`. Two such constants that are worth the same are both named. A number that happens to equal some other constant stays bare, and so does one that the compiler made of a constant: a division by `stub_block = page` that became a shift holds 12 (`experimental/vNext/bootstrap/Compiler/README.md`).
 
 What to look for when reading the listing (examples from `experimental/vNext/spec/best.txt`):
 
@@ -71,6 +71,7 @@ What to look for when reading the listing (examples from `experimental/vNext/spe
 - Unexpected jumps on data-dependent paths (branch mispredictions cost 23 cycles in the model, `experimental/vNext/spec/budget.md` §2).
 - Calls that failed to inline (e.g., `Morton.encode3` calling `Bits.spread3`).
 - Slow integer divisions where a shift, multiply, or single-pass formula fits.
+- A form that is longer than its number needs, such as a `movabs` of ten bytes for a number that fits 32 bits: `puckc numbers --made` (`--upper` for the upper target) counts the numbers that the emitted instructions hold, by shape and by the 8, 32 or 64 bits that hold them, and names a function to look at for each such place (`experimental/vNext/bootstrap/Compiler/README.md` §The numbers of a program).
 
 **A long loop of a tick** (40 µs or more on one Deck core for the most steps it allows) runs on several cores by itself if its steps are free of each other (`experimental/vNext/spec/plan.md` §4). `puckc ask Module.function <world path>` says how many steps a core takes at a time, or the line that keeps the loop on one core. The usual mend: declare a `stack` buffer that each step uses anew inside the loop, and write results into a buffer that is copied after the loop if a step can `return` or `break`. Check with `puckc run <world path> --ticks n --cores k`: the state is the same for every `k`.
 
@@ -107,7 +108,7 @@ dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- 
 |---|---|
 | `front/examples` | Engine `example` and `property` blocks in both interpreter and native code |
 | `front/refused` | Checker diagnostics and fixes |
-| `front/cases` | Each file under `experimental/vNext/cases` as a program of its own: it says what its `// says` comments say, or checks and its examples hold (`puckc check --each experimental/vNext/cases` does the same) |
+| `front/cases` | Each file under `experimental/vNext/cases` as a program of its own: it says what its `// says` comments say, or checks and its examples hold (`puckc check --each experimental/vNext/cases` does the same). Also the `puck` blocks of the pages under `experimental/vNext/spec` and `experimental/vNext/design` and of the README: a block that begins with `module` is a whole program, every other block has to parse (`experimental/vNext/cases/README.md` §Pages) |
 | `front/explained` | Each example under `experimental/vNext/explain` reports only its own code, and its correction passes |
 | `front/proofs-hold` | Proved-range soundness on generated programs |
 | `usual/records` | World call records, `workload` blocks, and replay agreement |
