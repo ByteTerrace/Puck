@@ -39,7 +39,9 @@ import Resources
 import Rules
 import Shaders
 import Texts
+import Unused
 import Uses
+import Values
 
 // The addresses that a gathering or a tally may take, which cost no memory.
 const most_tally: u64 = 1 << 36
@@ -162,23 +164,6 @@ export fn term(of: &Ruled, at: u32) -> ptr {
   return address(one)
 }
 
-/// Tries the rules of [of] on the first of the [count] operations in [nodes], which has room behind them
-/// ([Rules.rewrite]).
-export fn rewrite(of: &Ruled, nodes: &[Rules.Node], count: u32) -> u32 {
-  return Rules.rewrite(terms = of.terms.used(), nodes = &nodes, count = count, root = 0)
-}
-
-/// Looks for the first of the rules of [of] at the first of [nodes] ([Rules.find]), and puts the place of the node that
-/// each of its terms is into [to]. Returns how many terms it has, or 0 where it is not there.
-export fn find(of: &Ruled, nodes: [Rules.Node], to: &[u32; Rules.most]) -> u32 {
-  let terms = of.terms.used()
-  let whole = terms[0] else { return 0 }
-  let found = stack(Rules.Found)
-  if not Rules.find(terms = terms, rule = 0, nodes = nodes, root = 0, found = &found) { return 0 }
-  to = found.at
-  return clamp(whole.size, 1, Rules.most) - 1
-}
-
 /// Passes over a function, which run in this order.
 export flags Passes: u32 {
   none = 0
@@ -192,6 +177,10 @@ export flags Passes: u32 {
   unroll = 128         /// [Loops.unroll], all turns of a loop.
   pair = 256           /// [Loops.unroll], two turns in one.
   deposit = 512        /// [Deposits.lower].
+  number = 1024        /// [Values.number].
+  clean = 2048         /// [Unused.remove].
+  told = 4096          /// No pass: [Values.Given.told].
+  find = 8192          /// No pass: [Values.Given.asks]. The function stays as it is.
 }
 
 /// What passes work in. It lies at the start of its own arena.
@@ -214,7 +203,10 @@ export struct Passing {
   /// Whether they changed anything, and whether `tabulate` finds something to do.
   changed: bool
   finds_tables: bool
-  way: Deposits.Way  /// What [Deposits.lower] is told.
+  way: Deposits.Way    /// What [Deposits.lower] is told.
+  rules: ptr           /// What [rules] gave, for `number`.
+  tables: &[Pir.Span]  /// [Values.Given.tables].
+  found: [u32]         /// What [Values.number] finds.
 }
 
 /// Runs passes over a function. Returns `false` if the system gives no memory.
@@ -236,11 +228,23 @@ export fn passes(job: &Passing, by: &Pages.System) -> bool {
   if which & .thread == .thread { Regions.thread(&c) }
   if which & .choose == .choose { Regions.choose(&c) }
   if which & .deposit == .deposit { Deposits.lower(&c, job.way) }
+  let found = stack(Lists.List(u32))
+  if which & .number == .number {
+    let ruled = &view_from_pointer(&[Ruled], job.rules, 1)[0]
+    let given = stack(Values.Given)
+    given.rules = ruled.terms.used()
+    given.tables = job.tables
+    given.told = which & .told == .told
+    given.asks = which & .find == .find
+    Values.number(&c, &given, &found)
+  }
+  job.found = found.used()
+  if which & .clean == .clean { Unused.remove(&c) }
   if which & .group == .group { Regions.group(&c) }
   if which & .widen == .widen { Packed.widen(&c) }
   job.finds_tables = which & .tabulate == .tabulate and Packed.tabulate(&c, which & .tables == .tables)
-  job.changed = c.changed
-  if c.changed and not Edited.write(&c, &all.made) { return false }
+  job.changed = c.changed and which & .find != .find
+  if job.changed and not Edited.write(&c, &all.made) { return false }
   job.steps = all.made.steps.used()
   job.values = all.made.values.used()
   job.regions = all.made.regions.used()

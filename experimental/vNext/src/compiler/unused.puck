@@ -1,0 +1,151 @@
+/// Takes out what nothing reads: steps that only give numbers, and what branches and loops hand on.
+module Unused
+import Edited
+import Lists
+import Pir
+
+const nowhere: u32 = Pir.nowhere
+
+// The steps and the values that are needed. `steps` still have to say what they need.
+struct Needed { steps: &[bool] values: &[bool] open: Lists.List(u32) }
+
+/// Whether the step [at] by itself does more than to give numbers: it writes, orders memory, ends the program, or may
+/// run for ever, which a caller sees since its turn does not come. A proved division ends.
+export positional fn acts(c: &Edited.Code, at: u32) -> bool {
+  let step = c.step(at)
+  let op = step.op
+  return op == .store
+      or op == .exchange
+      or op == .exchange_add
+      or op == .exchange_if
+      or op == .call
+      or op == .call_pointer
+      or op == .split
+      or op == .discard
+      or op == .fault
+      or op == .leave
+      or (op == .loop and step.number == 0)
+}
+
+/// Takes out all steps in [c] whose results nothing needs, and the results that branches and loops then give nobody.
+export positional fn remove(c: &Edited.Code) {
+  let room = &c.room.arena.source
+  let n = stack(Needed)
+  n.steps = room([bool; c.steps.count], &room) else { return }
+  n.values = room([bool; c.values.count], &room) else { return }
+  let order = c.order(0)
+  for at in order { if acts(&c, at) { need(&c, &n, at) } }
+  for k in 0..nowhere {
+    let at = n.open.get(k) else { break }
+    let step = c.step(at)
+    if step.op == .loop {
+      // What it carries is needed only with the parameter or the result that has it.
+      let last = c.ends(step.region).last
+      if c.step(last).traits & .optional == .optional { need_value(&c, &n, c.read_at(last, step.operands.count)) }
+    } else {
+      for v in c.reads(at) { need_value(&c, &n, v) }
+    }
+  }
+  for at in order {
+    let step = c.step(at)
+    if step.op == .yield or step.op == .next { continue }
+    if not (n.steps[at] else true) {
+      c.remove(at)
+    } else if step.op == .branch {
+      let gives = c.gives(at)
+      if any(for v in gives { not is_needed(&n, v) }) {
+        trim(&c, &n, c.ends(step.region).last, gives)
+        if step.other != 0 { trim(&c, &n, c.ends(step.other).last, gives) }
+        c.set_gives(at, kept(&c, &n, gives, gives))
+      }
+      if c.give_count(at) == 0 and step.other != 0 and c.ends(step.other).first == c.ends(step.other).last {
+        if let row = &c.steps.items[at] { row.other = 0 }
+        c.changed = true
+      }
+    } else if step.op == .loop {
+      let index = sat(length(c.params(step.region)) - step.operands.count)
+      let carried = c.params(step.region)[index..] else { continue }
+      if all(for v in carried { is_needed(&n, v) }) { continue }
+      trim(&c, &n, c.ends(step.region).last, carried)
+      c.set_reads(at, kept(&c, &n, c.reads(at), carried))
+      c.set_gives(at, kept(&c, &n, c.gives(at), carried))
+      c.set_params(step.region, kept(&c, &n, c.params(step.region), carried))
+    }
+  }
+}
+
+positional fn is_needed(n: &Needed, value: u32) -> bool { return n.values[value] else true }
+
+// Notes that the step [at] is needed, and with it the steps that it stands in.
+positional fn need(c: &Edited.Code, n: &Needed, at: u32) {
+  var here = at
+  while here < length(n.steps) and not n.steps[here] bound nowhere {
+    n.steps[here] = true else { return }
+    let _ = Edited.put(&n.open, here, &c.room)
+    here = (c.regions.get(c.place(here).region) else Pir.Region(owner = nowhere)).owner
+  }
+}
+
+// Notes that [value] is needed, and what gives it: a step, the ends of both sides of a branch, or what a loop starts
+// and goes on with.
+positional fn need_value(c: &Edited.Code, n: &Needed, value: u32) {
+  let open = stack(Lists.List(u32))
+  let _ = Edited.put(&open, value, &c.room)
+  while open.count != 0 bound nowhere {
+    let v = open.pop() else { return }
+    if is_needed(&n, v) { continue }
+    n.values[v] = true else { return }
+    let maker = c.maker(v)
+    var at = maker
+    var nth: u32 = 0
+    if maker == nowhere {
+      let region = (c.values.get(v) else Pir.Value()).region
+      at = (c.regions.get(region) else Pir.Region(owner = nowhere)).owner
+      if at == nowhere { continue }
+      let params = c.params(region)
+      let index = wrap(u32(length(params)) - c.step(at).operands.count)
+      nth = place_in(params, v)
+      if nth < index { continue }
+      nth = wrap(nth - index)
+    } else {
+      nth = place_in(c.gives(at), v)
+    }
+    need(&c, &n, at)
+    let step = c.step(at)
+    if step.op == .branch {
+      let _ = Edited.put(&open, c.end_read(step.region, nth), &c.room)
+      if step.other != 0 { let _ = Edited.put(&open, c.end_read(step.other, nth), &c.room) }
+    }
+    if step.op == .loop {
+      let params = c.params(step.region)
+      let index = wrap(u32(length(params)) - step.operands.count)
+      let _ = Edited.put(&open, params[wrap(nth + index)] else nowhere, &c.room)
+      let _ = Edited.put(&open, c.read_at(at, nth), &c.room)
+      let _ = Edited.put(&open, c.end_read(step.region, nth), &c.room)
+    }
+  }
+}
+
+positional fn place_in(list: [u32], value: u32) -> u32 {
+  for k in 0..length(list) { if list[k] == value { return u32(k) } }
+  return nowhere
+}
+
+// Those of [list] that stand beside a value of [by] that is needed, and what [list] has more, which stands in front.
+positional fn kept(c: &Edited.Code, n: &Needed, list: [u32], by: [u32]) -> [u32] {
+  let found = stack(Lists.List(u32))
+  let more = max(length(list), length(by)) - length(by)
+  for k in 0..length(list) {
+    let beside = by[wrap(k - more)] else nowhere
+    if k < more or is_needed(&n, beside) { let _ = Edited.put(&found, list[k], &c.room) }
+  }
+  return found.used()
+}
+
+// Has the step [last], which ends a region, hand on only what is needed of [by].
+positional fn trim(c: &Edited.Code, n: &Needed, last: u32, by: [u32]) {
+  let found = stack(Lists.List(u32))
+  let reads = c.reads(last)
+  for k in 0..length(reads) { if is_needed(&n, by[k] else nowhere) { let _ = Edited.put(&found, reads[k], &c.room) } }
+  c.set_reads(last, found.used())
+}
