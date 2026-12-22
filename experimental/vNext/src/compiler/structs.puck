@@ -1,5 +1,6 @@
-/// Structs as they are declared: which type each is, for [Checking.Struct]. One that stands in another is known before
-/// it, in whatever order the source has them. What a value of such a type is stands in [Records].
+/// Structs as they are declared: which type each is, for [Checking.Struct]. Enums stand among them, and what they are
+/// says [Variants]. One that stands in another is known before it, in whatever order the source has them. What a value
+/// of such a type is stands in [Records].
 module Structs
 import Checking
 import Edited
@@ -7,6 +8,7 @@ import Expressions
 import Pir
 import Records
 import Types
+import Variants
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -36,7 +38,11 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     let what = c.meaning(c.name(c.word(node, 0)))
     if what.means == .type { known(&c, what.at) }
   }
-  let parts: &[Types.Part] = c.kept.many(c.count(own.node))
+  if c.kind(own.node) == .Enum {
+    row.type = Variants.declared(&c, own)
+    return
+  }
+  let parts: &[Types.Part] = c.kept.zeros(c.count(own.node))
   var part = c.first(own.node)
   for k in 0..length(parts) {
     if c.kind(part) != .Member { c.stop(Expressions.not_yet(c.kind(part)), part) }
@@ -83,5 +89,7 @@ positional fn nested_holds(
   type: u32,
   one: u32,
 ) -> bool depth Checking.most_nested bound Views.most {
-  return type == one or any(for part in c.members(type) { holds(&c, part.type, one) })
+  return type == one
+      or any(for part in c.members(type) { holds(&c, part.type, one) })
+      or any(for part in c.variants(type) where part.type != 0 { holds(&c, part.type, one) })
 }

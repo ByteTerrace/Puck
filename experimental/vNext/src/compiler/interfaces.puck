@@ -12,11 +12,14 @@
 /// that out as it goes, whether it reads or writes, because the bytes say a default by nothing but its numbers.
 module Interfaces
 import Arenas
+import Kinds
 import Lists
+import Literals
 import Measures
 import Memory
 import Pens
 import Rooms
+import Texts
 import Views
 
 // "PUCKIFC" and the number of this order of bytes.
@@ -70,6 +73,8 @@ export const pointer: u32 = 255
 const truth: u32 = 1
 const half_long: u32 = 6
 const long: u32 = 8
+const float16: u32 = 13
+const float32: u32 = 14
 
 /// The bits of one number, whatever its size.
 export struct Lane { low: u64 high: u64 }
@@ -104,6 +109,17 @@ export struct Variant {
   lanes: [Lane] = []   /// as what it begins
 }
 
+/// What can lie in a value and says what may be done with it.
+export flags Holds: u32 {
+  none = 0
+  view = 1
+  place = 2            /// what is reached where it lies: an array, a population, or what asks another world
+  address = 4          /// that of something else
+  float = 8
+  name = 16            /// of a member of a population
+  loose = 32           /// what has no place in memory: an optional or a table of the compiler, or a function
+}
+
 export struct Type {
   form: Form
   marks: u32           /// what the form has marks for
@@ -128,6 +144,8 @@ export struct Type {
   begins: bool         /// whether a value of it can be left out
   start: [Lane]        /// as what it begins, or nothing where that is all zeros
   makes: bool          /// whether a population lies in it
+  holds: Holds         /// what else lies in it
+  zero: bool           /// whether all zeros are a value of it
 }
 
 /// Which of the views that a function is given it may keep, and where.
@@ -197,6 +215,121 @@ export positional fn lanes(parts: [Part]) -> u32 {
 /// Whether a type of this form is a record with members.
 export positional fn is_record(form: Form) -> bool {
   return form == .record or form == .begun or form == .asking or form == .given
+}
+
+/// Whether an enum or a state can hold a value of the type [at] of [types] as one of its own.
+export positional fn is_kept(types: [Type], at: u32) -> bool {
+  let of = types[at] else { return false }
+  return of.holds & ~.name == .none
+}
+
+/// The type in the optional of a state that the type [at] of [types] is, or `none`.
+export positional fn held_by(types: [Type], at: u32) -> u32? {
+  let of = types[at] else { return none }
+  if of.form != .named or of.marks != is_optional { return none }
+  let type = of.variants[1].type else { return none }
+  return wrap(type - 1)
+}
+
+/// Whether the two types are one: the type [a] of [types], and the type [b] of [others]. A declaration is known by its
+/// module and its name.
+export positional fn is_same(types: [Type], a: u32, others: [Type], b: u32) -> bool depth 40 bound Views.most {
+  let one = types[a] else { return false }
+  let other = others[b] else { return false }
+  let both = is_record(one.form) and is_record(other.form)
+  if (one.form != other.form and not both) or one.home != other.home or one.name != other.name { return false }
+  if one.kind != other.kind or one.count != other.count or one.low != other.low or one.high != other.high {
+    return false
+  }
+  if length(one.given) != length(other.given) { return false }
+  for i in 0..length(one.given) { if not is_same(types, one.given[i], others, other.given[i]) { return false } }
+  if both { return true }
+  if one.form == .named {
+    if one.marks != other.marks { return false }
+    let held = held_by(types, a) else { return true }
+    return is_same(types, held, others, held_by(others, b) else greatest(u32))
+  }
+  match one.form {
+    array, table, reference, view, optional, population { return is_same(types, one.of, others, other.of) }
+    none, number, special, record, named, begun, ranged, owner, exact, asking, member, behaviour, open, given, zeroed, compared, zeroed_and_compared {
+      return true
+    }
+  }
+}
+
+positional fn say(p: &Pens.Pen, text: [u8]) { let _ = p.raw_bytes(text) }
+positional fn say_two(p: &Pens.Pen, a: [u8], b: [u8]) {
+  say(&p, a)
+  say(&p, b)
+}
+
+// The number with these bytes, as an author would write it.
+positional fn number_text(p: &Pens.Pen, number: [u8], kind: Kinds.Kind) {
+  let bytes = stack([u8; 32])
+  let count = min(length(number), 32)
+  Views.copy(to = &bytes[0..count], from = number[0..count])
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 80])
+  Literals.write(w = &w, bits = load(u128, bytes[0..16]), kind = kind)
+  say(&p, w.written() else "")
+}
+
+/// Writes the type [at] of [types] as an author would.
+export positional fn type_text(p: &Pens.Pen, types: [Type], at: u32) depth 40 bound Views.most {
+  let of = types[at] else { return }
+  let kind = Kinds.Kind(of.kind) else .none
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 20])
+  w.write_u64(of.count)
+  let count = w.written() else ""
+  if let held = held_by(types, at) {
+    type_text(&p, types, held)
+    say(&p, "?")
+    return
+  }
+  match of.form {
+    none, exact, behaviour { say(&p, of.low) }
+    number, ranged {
+      say(&p, kind.name())
+      if of.count > 1 { say_two(&p, "x", count) }
+      if of.form == .ranged {
+        say(&p, " in ")
+        number_text(&p, of.low, kind)
+        say(&p, "..=")
+        number_text(&p, of.high, kind)
+      }
+    }
+    special, owner, open, zeroed, compared, zeroed_and_compared { say(&p, of.name) }
+    record, begun, asking, given, named, member {
+      if of.home != "" { say_two(&p, of.home, ".") }
+      say(&p, of.name)
+      if of.form == .member { say(&p, ".Id") }
+      for i in 0..length(of.given) {
+        say(&p, if i == 0 then "(" else ", ")
+        type_text(&p, types, of.given[i])
+      }
+      if length(of.given) != 0 { let _ = p.raw_bytes(")") }
+    }
+    array, table, population, view {
+      if of.form == .view and of.marks & is_written != 0 { say(&p, "&") }
+      let single = of.form == .view and of.marks & is_one != 0
+      if not single { say(&p, "[") }
+      type_text(&p, types, of.of)
+      if not single and (of.form != .view or of.count != 0) {
+        say(&p, if of.form == .population then "; ..=" else "; ")
+        say(&p, count)
+      }
+      if not single { say(&p, "]") }
+    }
+    reference {
+      say(&p, "&")
+      type_text(&p, types, of.of)
+    }
+    optional {
+      type_text(&p, types, of.of)
+      say(&p, "?")
+    }
+  }
 }
 
 /// Where the member number [member] of the record [record] of [types] lies in it.
@@ -274,29 +407,45 @@ positional fn measure(p: &Pens.Pen, t: &Type, types: [Type]) {
   let to = stack(Shape)
   let of = extent(types, t.of)
   let makes = types[t.of].makes else false
+  t.zero = true
   match t.form {
-    none, table, exact, behaviour { return }
-    number { put_number(&p, &to, t.kind, t.count) }
+    none, exact { return }
+    table, behaviour {
+      t.holds = .loose
+      return
+    }
+    number {
+      put_number(&p, &to, t.kind, t.count)
+      t.holds = if t.kind == pointer then .address else if t.kind == float16 or t.kind == float32 then .float else .none
+    }
     ranged {
       put_number(&p, &to, t.kind, t.count)
       let signed = Measures.is_signed(kind = t.kind)
       t.begins = (Views.is_zero(of = t.low) or (signed and is_below_zero(number = t.low)))
           and not (signed and is_below_zero(number = t.high))
+      t.zero = t.begins
+      if t.kind == float16 or t.kind == float32 { t.holds = .float }
     }
     special {
       // The others are no value: what a function without a result gives, and what is unknown.
       if t.name != "Host" { return }
       put_number(&p, &to, pointer, 1)
+      t.holds = .address
     }
-    reference, owner { put_number(&p, &to, pointer, 1) }
+    reference, owner {
+      put_number(&p, &to, pointer, 1)
+      t.holds = .address
+    }
     view {
       put_number(&p, &to, pointer, 1)
       if t.count == 0 { put_number(&p, &to, long, 1) }
+      t.holds = .view
     }
     optional {
       put(&p, &to, types, t.of)
       // A view of any number of things says by its length that there is none.
       if (types[t.of].form else .none) != .view or (types[t.of].count else 0) != 0 { put_number(&p, &to, truth, 1) }
+      t.holds = .loose | (types[t.of].holds else .none)
     }
     member {
       // The place, how often that was given, and the number of the population.
@@ -304,11 +453,17 @@ positional fn measure(p: &Pens.Pen, t: &Type, types: [Type]) {
       put_number(&p, &to, half_long, 1)
       put_number(&p, &to, long, 1)
       t.begins = true
+      t.holds = .name
     }
-    open, zeroed, compared, zeroed_and_compared { put_number(&p, &to, open_kind, 1) }
+    open, zeroed, compared, zeroed_and_compared {
+      put_number(&p, &to, open_kind, 1)
+      t.zero = t.form == .zeroed or t.form == .zeroed_and_compared
+    }
     array {
       let _ = place(&p, &to, of.array(t.count))
       t.makes = makes
+      t.holds = .place | (types[t.of].holds else .none)
+      t.zero = types[t.of].zero else true
     }
     population {
       let pool = of.pool(slots = t.count, makes = makes) else {
@@ -317,6 +472,7 @@ positional fn measure(p: &Pens.Pen, t: &Type, types: [Type]) {
       }
       let _ = place(&p, &to, pool.all)
       t.makes = true
+      t.holds = .place
     }
     named { measure_named(&p, &to, &t, types) }
     record, begun, asking, given { measure_record(&p, &to, &t, types) }
@@ -333,10 +489,16 @@ positional fn measure(p: &Pens.Pen, t: &Type, types: [Type]) {
 positional fn measure_named(p: &Pens.Pen, to: &Shape, t: &Type, types: [Type]) {
   let held = stack(Measures.Extent)
   var holds = false
+  t.zero = t.marks == is_set
   for one in t.variants {
-    if one.type == 0 { continue }
+    let of = types[wrap(one.type - 1)] else {
+      t.zero = t.zero or one.number == 0
+      continue
+    }
+    t.zero = t.zero or (one.number == 0 and of.zero)
+    t.holds = t.holds | of.holds
     holds = true
-    held.hold(extent(types, one.type - 1))
+    held.hold(extent(types, wrap(one.type - 1)))
   }
   t.begins = t.marks == is_optional
   if not holds {
@@ -357,12 +519,17 @@ positional fn measure_record(p: &Pens.Pen, to: &Shape, t: &Type, types: [Type]) 
   let start = stack(Lists.List(Lane))
   var begins = true
   var said = false
+  t.holds = if t.form == .asking then .place else .none
+  // What it says of its members holds for zeros if that is what is added to them.
+  t.zero = all(for one in t.facts { one.plus == "0" or (one.plus[0] else 0) == '-' })
   for m in t.members {
     let of = types[m.type] else { return }
     put(&p, &to, types, m.type)
     begins = begins and (m.begins != 0 or of.begins)
     said = said or length(m.lanes) != 0 or length(of.start) != 0
     t.makes = t.makes or of.makes
+    t.holds = t.holds | of.holds
+    t.zero = t.zero and of.zero
     let own = if m.begins != 0 then m.lanes else of.start
     for i in 0..lanes(of.parts) {
       if not Rooms.push(to = &start, item = own[i] else Lane(low = 0, high = 0), from = &p.from) { p.short = true }

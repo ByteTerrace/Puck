@@ -35,6 +35,10 @@
 /// memory something lies, reads it and writes it, and `Learned` holds what lies there until something is written. When
 /// all functions are done, [Escapes] follows the addresses through them, so that no view of a buffer leaves its
 /// function.
+/// `Enums` knows what is one of several things: that is one number, in a row of its own so that no arithmetic takes it.
+/// `Variants` makes such a type, and `Matches` says which arm its variants lead to. `Optionals` knows what may be none.
+/// An `else` or an arm that leaves cuts its statement in two: what it is given is worked out first, and stands in
+/// `Checking.valued` until the statement takes it, behind what asks whether the function was left.
 ///
 /// A new sort of type gets a module of its own beside `Fixed`, what it is made of a form in [Types], and its operators
 /// a line where `Expressions.operated` asks for the kind. A new kind of node gets a line in [Expressions] or
@@ -155,7 +159,7 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   let kind = c.kind(node)
   // Whether what these say holds is asked where they run.
   if kind == .Example { return }
-  if kind != .Constant and kind != .Function and kind != .Struct {
+  if kind != .Constant and kind != .Function and kind != .Struct and kind != .Enum {
     c.stop(Expressions.not_yet(kind), node)
     return
   }
@@ -169,7 +173,7 @@ positional fn declare(c: &Checking.Checking, node: u32) {
     c.stop("not proved: a name of its own", node)
     return
   }
-  if kind == .Struct {
+  if kind == .Struct or kind == .Enum {
     let own = Checking.Struct(name = name, node = node, is_exported = is_exported, is_positional = is_positional)
     c.mean(name, .type, c.kept.put(&c.structs, own))
   } else if kind == .Constant {
@@ -206,7 +210,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     } else if kind == .Depth or kind == .Bound or kind == .Where or kind == .Fact {
       c.stop(Expressions.not_yet(kind), part)
     } else if kind != .Block {
-      own.gives = Expressions.said(&c, part)
+      own.gives = Expressions.given(&c, part)
       Records.shades(&c, at, own.gives.type)
       if own.is_exported { Structs.shown(&c, own.gives.type, part) }
     }
@@ -237,6 +241,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.given.count = 0
   c.widens.count = 0
   c.named.count = 0
+  c.valued.count = 0
   let meanings = c.meanings.count
   let calls = c.calls.count
   let body = c.child(own.node, .Block)

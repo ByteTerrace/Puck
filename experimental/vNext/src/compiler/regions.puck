@@ -279,8 +279,7 @@ export positional fn carry(c: &Edited.Code) {
     return
   }
   c.copies = 0
-  let room = &c.room.arena.source
-  let taken = room([Taken; c.values.count], &room) else { return }
+  let taken: &[Taken] = c.room.zeros(c.values.count)
   for at in order {
     let step = c.step(at)
     c.settle(at)
@@ -337,7 +336,7 @@ positional fn split(c: &Edited.Code, at: u32, taken: &[Taken]) {
   let listed = stack(Lists.List(Edited.Slot))
   c.slots(at, &listed)
   let all = listed.used()
-  let splits = room([bool; length(all)], &c.room.arena.source) else { return }
+  let splits: &[bool] = c.room.zeros(length(all))
   var found = false
   for s in 0..length(all) {
     let (p, next) = (all[s].param, all[s].next)
@@ -360,7 +359,7 @@ positional fn split(c: &Edited.Code, at: u32, taken: &[Taken]) {
   c.begin()
   for s in 0..length(all) {
     let was = all[s]
-    if not splits[s] {
+    if not (splits[s] else false) {
       c.room.push(&slots, was)
       continue
     }
@@ -416,11 +415,10 @@ const gap: u32 = 2
 /// inner step may have no other use. A depth counts cycles from the start of the region, and what comes from outside is
 /// ready.
 export positional fn group(c: &Edited.Code) {
-  let room = &c.room.arena.source
   c.copies = 0
   // Each new step replaces one that there was.
-  let uses = room([u32; u64(c.values.count) * 2], &room) else { return }
-  let depths = room([u32; length(uses)], &room) else { return }
+  let uses: &[u32] = c.room.zeros(u64(c.values.count) * 2)
+  let depths: &[u32] = c.room.zeros(length(uses))
   let order = c.order(0)
   for at in order { for v in c.reads(at) { if v < length(uses) { wrap(uses[v] += 1) } } }
   for at in order {

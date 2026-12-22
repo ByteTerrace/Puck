@@ -78,14 +78,13 @@ struct Work {
 /// Numbers all values of [c]. For [Given.asks] it puts the places of the rule in [found]: for each how many steps it is
 /// made of, and these, the outermost last, each as its [Pir.Step.mark].
 export positional fn number(c: &Edited.Code, given: &Given, found: &Lists.List(u32)) {
-  let room = &c.room.arena.source
   let w = stack(Work)
   w.given = Given(rules = given.rules, tables = given.tables, told = given.told, asks = given.asks)
-  w.levels = room([u32; c.regions.count], &room) else { return }
-  w.heads = room([u32; Bits.ceil_power_of_two(x = max(c.steps.count, 16) % (1 << 24))], &room) else { return }
+  w.levels = c.room.zeros(c.regions.count)
+  w.heads = c.room.zeros(Bits.ceil_power_of_two(x = max(c.steps.count, 16) % (1 << 24)))
   let heads = w.heads
   for k in 0..length(heads) { heads[k] = nowhere }
-  w.around = room([Around; 1], &room) else { return }
+  w.around = room([Around; 1], &c.room.arena.source) else { return }
   w.before = c.steps.count
   for v in 0..c.values.count { c.room.push(&w.facts.about, Facts.About(uses = 0)) }
   for at in c.order(0) {

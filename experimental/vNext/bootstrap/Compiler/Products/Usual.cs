@@ -68,13 +68,13 @@ public static class Usuals {
     static Priced One(FunctionSymbol block, Module prepare, Module copy, IReadOnlyDictionary<string, ModuleProduct> modules, X64.Core core, X64.Tier tier) {
         var (function, name) = Beside(block.Name);
         var call = block.Name + FunctionSymbol.Copy;
-        var cases = new List<(BigInteger[][] Args, (byte[], int) Stacked)>();
+        var cases = new List<(BigInteger[][] Args, byte[] Stacked)>();
         BigInteger[][]? caught = null;
-        var stacked = (Array.Empty<byte>(), 0);
+        byte[] stacked = [];
         // One memory for both: views and references that the lines make point into it, and the copy reads them there.
         var memory = new byte[1 << 16];
         Interpreter? draws = null;
-        draws = new Interpreter(prepare, memory) { MemoryBase = 4096, Calling = (to, args) => { if (to == call) (caught, stacked) = (args, draws!.Stacked); } };
+        draws = new Interpreter(prepare, memory) { MemoryBase = 4096, Watched = to => to == call, Calling = (_, args) => (caught, stacked) = (args, draws!.Stacked) };
         var parameters = block.Parameters.SkipLast(1).ToList();
         var random = Pcg32.Seed(Seed(block.Name), 1);
         var (drawn, redrawn) = (0, 0);
@@ -97,7 +97,7 @@ public static class Usuals {
 
         // Run the call copy over accepted inputs to record branch ratios and loop iterations.
         var maybe = copy.Functions.First(f => f.Name == call).Results is [.., { Kind: Kind.Bool }] && Returns(copy, call);
-        var own = Measured(copy, call, memory, maybe, cases.Select(c => (c.Args, (Action<Interpreter>)(r => r.Stacked = c.Stacked), 1.0)));
+        var own = Measured(copy, call, memory, maybe, cases.Select(c => (c.Args, (Action<Interpreter>)(r => r.Stacked = c.Stacked), 1UL)));
         var shared = own.Shared(copy);
         var code = X64.Linker.Compile(shared, [call], false, tier: tier);
         ulong Costs(bool longest) => Limited(Cost.Of(code, core, modules, tier), call, longest);
@@ -128,7 +128,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
         if (shape.FirstOrDefault(i => i.Kept && i.Through is null && !place.ContainsKey(i.Name)) is { } missing) {
             return new([], [], Costed(copy, call, modules, core, tier), calls, 0, written, $"record is missing argument `{missing.Name}`");
         }
-        var fed = new List<(BigInteger[][], Action<Interpreter>, double)>();
+        var fed = new List<(BigInteger[][], Action<Interpreter>, ulong)>();
         var replayed = 0UL;
         foreach (var (values, count) in all) {
             var given = values.Length == 0 ? [] : values.Split(", ").Select(v => v.TrimStart('(').TrimEnd(')').Split(' ').Select(x => BigInteger.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray()).ToArray();
@@ -172,7 +172,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
             if (at > bytes.Length) continue;
             fed.Add((args, r => {
                 bytes.CopyTo(memory, 0);
-                r.Stacked = (Array.Empty<byte>(), 0);
+                r.Stacked = [];
             }, count));
             replayed += count;
         }
@@ -280,9 +280,8 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
         public readonly Dictionary<Instr, (double Part, double Whole)> Seen = new(ReferenceEqualityComparer.Instance);
         public double Cases, Nones;
 
-        public void Add(Instr i, double part, double weight) {
-            var (p, w) = Seen.GetValueOrDefault(i);
-            Seen[i] = (p + part * weight, w + weight);
+        public Measure(Interpreter run) {
+            foreach (var (i, did) in run.Counts) Seen[i] = (did.Part, did.Whole);
         }
 
         /// <summary>Whether <paramref name="i"/> is one that is counted. All of them make the estimate: a buffer that is taken to be cleared whole costs more than what works in it.</summary>
@@ -310,38 +309,27 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
     /// </summary>
     /// <param name="cores">The cores that share a loop whose steps are free of each other.</param>
     public static ulong Ticked(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, ulong ticks, X64.Core core, X64.Tier tier, int cores = 1) {
-        var played = new List<(Module Copy, Measure Seen)>();
+        var played = new List<(Module Copy, Interpreter Run)>();
         CallRecords.Play(modules, world, Puck.Formats.Digest.Of(Encoding.UTF8.GetBytes(world.World)), ticks, (b, m, roots, memory) => {
             var folded = WorkedOut.In(Bodies.Linked(m.Pir!, roots, n => modules.GetValueOrDefault(n)?.Pir));
             var copy = Inliner.Run(cores == 1 ? folded : Splitting.Run(folded, roots, new(), null), roots);
-            var seen = new Measure();
-            if (b.Tick != Block.None) played.Add((copy, seen));
-            return Watched(copy, memory, seen, () => 1);
+            var run = Watched(copy, memory);
+            if (b.Tick != Block.None) played.Add((copy, run));
+            return run.Within(CallRecords.MostSteps);
         });
-        return played.Aggregate(0UL, (sum, p) => X64.Pipeline.Saturated(sum, Costed(p.Seen.Shared(p.Copy), "tick", modules, core, tier, cores)));
+        return played.Aggregate(0UL, (sum, p) => X64.Pipeline.Saturated(sum, Costed(new Measure(p.Run).Shared(p.Copy), "tick", modules, core, tier, cores)));
     }
 
-    /// <summary>An interpreter of <paramref name="copy"/> that counts into <paramref name="m"/> each branch, turn, clearing and quotient, at the weight of the moment.</summary>
-    internal static Interpreter Watched(Module copy, byte[] memory, Measure m, Func<double> weight, Action<string, BigInteger[][]>? calling = null, Func<BigInteger, BigInteger[][], BigInteger[][]?>? outside = null) => new(copy, memory) {
-        MemoryBase = CallRecords.Begins, Calling = calling, Outside = outside,
-        Chose = (i, holds) => m.Add(i, holds ? 1 : 0, weight()),
-        Turned = (l, n) => m.Add(l, n, weight()),
-        Cleared = (s, bytes) => m.Add(s, (bytes + 15) / 16, weight()),
-        Divided = (b, q) => m.Add(b, (double)BigInteger.Abs(q).GetBitLength(), weight()),
-        Valued = (i, v) => {
-            if (i is Compare or Binary { Result.Type.Kind: Kind.Bool, Result.Type.Lanes: 1 }) m.Add(i, v[0].IsZero ? 0 : 1, weight());
-        },
-    };
+    /// <summary>An interpreter of <paramref name="copy"/> that counts what each branch, loop, clearing and quotient did, for a <see cref="Measure"/>.</summary>
+    internal static Interpreter Watched(Module copy, byte[] memory, Func<BigInteger, BigInteger[][], BigInteger[][]?>? outside = null) => new(copy, memory) { MemoryBase = CallRecords.Begins, Counting = true, Outside = outside };
 
-    static Measure Measured(Module copy, string call, byte[] memory, bool maybe, IEnumerable<(BigInteger[][] Args, Action<Interpreter> Prepare, double Weight)> cases) {
-        var m = new Measure();
-        var weight = 1.0;
-        var run = Watched(copy, memory, m, () => weight);
+    static Measure Measured(Module copy, string call, byte[] memory, bool maybe, IEnumerable<(BigInteger[][] Args, Action<Interpreter> Prepare, ulong Weight)> cases) {
+        var run = Watched(copy, memory);
+        var (all, passed, nones) = (cases.ToList(), 0UL, 0UL);
         // A module that keeps state in a cell answers a call by what earlier calls left there (Cpu.features caches what cpuid said): each case runs once
         // unweighed first, so that the measured runs see the state that a run of the worlds has after its first calls.
-        var all = cases.ToList();
         if (copy.Cells.Count > 0) {
-            weight = 0;
+            run.Weight = 0;
             foreach (var (args, prepare, _) in all) {
                 run.Steps = 10_000_000;
                 prepare(run);
@@ -349,15 +337,15 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
             }
         }
         foreach (var (args, prepare, w) in all) {
-            weight = w;
+            run.Weight = w;
             run.Steps = 10_000_000;
             // The lines' `stack` buffers, as they were when the call was made: views among the arguments point into them.
             prepare(run);
             var results = run.Call(call, args);
-            m.Cases += w;
-            if (maybe && results[^1][0].IsZero) m.Nones += w;
+            passed += w;
+            if (maybe && results[^1][0].IsZero) nones += w;
         }
-        return m;
+        return new(run) { Cases = passed, Nones = nones };
     }
 
     /// <summary>Populates an integer view buffer of element byte width <paramref name="width"/>: ascending across <paramref name="span"/> bits when sorted, otherwise randomly drawn within them.</summary>

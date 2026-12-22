@@ -160,6 +160,19 @@ export fn offset_of(v: &Layout, member: u32) -> u32? {
   return field(r = &r).offset
 }
 
+/// Returns the number in [v.types] of the type of the member [key] of the whole value, or `none` if it has no such
+/// member.
+export fn type_of(v: &Layout, key: [u8]) -> u32? {
+  let whole = v.types[v.root] else { return none }
+  let r = stack(Reader.Cursor)
+  r.open(v.text[whole.of..] else "")
+  for _ in 0..whole.count {
+    let one = field(r = &r)
+    if one.key == key { return one.type }
+  }
+  return none
+}
+
 struct Field { key: [u8] type: u32 offset: u32 }
 
 // Non-zero default-image run; arrays repeat one element run count times at stride bytes.

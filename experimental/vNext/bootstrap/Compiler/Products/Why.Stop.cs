@@ -140,7 +140,7 @@ internal static partial class Why {
             } catch (TickFailed) {
                 return slice.Failed;
             } finally {
-                foreach (var run in linked.Keys) run.Observe = null;
+                foreach (var (run, _) in linked.Values) run.Observe = null;
                 slice = null;
             }
         }
