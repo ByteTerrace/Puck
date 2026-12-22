@@ -67,7 +67,7 @@ public static unsafe partial class Front {
     /// <summary>What can stop the composer in Puck, as <c>Composer.Stop</c> in <c>src/compiler/composer.puck</c> counts it.</summary>
     internal static readonly string[] Stops = ["nothing", "want of memory", "an order that does not go with the world", "a mistake", "a state that does not fit"];
 
-    /// <summary>What a source declares of a world or a node, checked by <c>src/compiler/worlds.puck</c>: a <c>Front.Checked</c> of <c>src/compiler/front.puck</c>.</summary>
+    /// <summary>What a source declares of a world or a node, checked by <c>src/compiler/worlds.puck</c>: a <c>Front.Declared</c> of <c>src/compiler/front.puck</c>.</summary>
     internal sealed class Declaration : IDisposable {
         readonly Mistaken* made;
         readonly Syntax world;

@@ -95,6 +95,15 @@ export positional fn put_all(from: &Room, to: &Lists.List(T), items: [T]) -> Pir
   return Pir.Span(at = at, count = wrap(to.count - at))
 }
 
+/// Room for [count] rows that are zero, or for none if there is no memory.
+export positional fn many(from: &Room, count: u64) -> &[T] where T in zeroed {
+  let all = room([T; count], &from.arena.source) else {
+    from.full = true
+    return []
+  }
+  return all
+}
+
 /// Has [of], whose rows lie elsewhere, hold them here, where it can grow.
 export positional fn take_in(from: &Room, of: &Lists.List(T)) where T in zeroed {
   let given = of.used()
@@ -242,10 +251,13 @@ positional fn named(c: &Code, type: Pir.Type, like: u32, nth: u32, tag: [u8], nu
   return c.room.put(&c.values, Pir.Value(type = type, name = name, step = nowhere))
 }
 
-positional fn write_number(c: &Code, number: u32) {
+positional fn write_number(c: &Code, number: u32) { c.room.put_number(&c.names, number) }
+
+/// Puts the digits of [number] at the end of [to].
+export positional fn put_number(from: &Room, to: &Lists.List(u8), number: u32) {
   for k in 0..10 {
     let place = tens[9 - k]
-    if number >= place or k == 9 { c.room.push(&c.names, 48 + u8(number / place % 10)) }
+    if number >= place or k == 9 { from.push(&to, 48 + u8(number / place % 10)) }
   }
 }
 
@@ -367,6 +379,9 @@ export positional fn move(c: &Code, number: u32, at: u32) {
   c.remove(number)
   c.link(number, at, c.place(at).region)
 }
+
+/// Puts the step [number], which stands nowhere, at the end of [region].
+export positional fn put_last(c: &Code, number: u32, region: u32) { c.link(number, nowhere, region) }
 
 /// Moves all steps of [region] before the step [at].
 export positional fn splice(c: &Code, region: u32, at: u32) {

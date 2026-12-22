@@ -4,12 +4,20 @@
 /// function calls is done before it (Scheifler, An Analysis of Inline Substitution for a Structured Programming
 /// Language, 1977). What a call hands over is often a constant: then a side of a branch goes, and with it the calls
 /// that stood there.
+///
+/// Then each function that is left is told what all calls of it hand over: where a parameter always lies in a smaller
+/// range than that of its type, the function begins with a proof of this (Callahan, Cooper, Kennedy and Torczon,
+/// Interprocedural Constant Propagation, 1986, with ranges for constants). A division of an `i128` by what is always
+/// one positive word is one instruction then. What is known of the start and the end of a counter says how often a loop
+/// can turn at most: the front end only knows how long any view can be, and not that all calls give `of[0..count]`.
 module Inliner
 import Edited
 import Evaluator
+import Facts
 import Lists
 import Loops
 import Pir
+import Ranges
 import Unused
 
 const nowhere: u32 = Pir.nowhere
@@ -34,16 +42,21 @@ export flags Says: u8 {
   stays = 2  /// Its calls stay, since what they do is written down.
 }
 
+// How far [list] is with a function: it is open while those that it calls come before it.
+enum Met: u8 { new = 0 open = 1 done = 2 }
+
 struct Own {
   row: u32 = 0      // Its row in the module, from 1, or 0 for a function of another module.
   kept: bool = false
   apart: bool = false   // It is never put into another: its buffers would live as long as that, or its depth counts its calls.
   wide: bool = false    // It takes or gives a `u64x4`, for which a call has no registers, and has to go in.
-  asked: bool = false   // What it calls was put before it.
-  made: bool = false
+  met: Met = .new
   leaf: bool = false    // It has no loops and calls, once short loops are written out.
   size: u32 = 0
   calls: u32 = 0    // How many calls of it there are.
+  circles: bool = false  // A call of it stands in what it calls itself.
+  runs: bool = false    // A function that runs calls it.
+  given: u32 = 0        // Where the ranges of what all calls hand over begin, from 1, or 0.
 }
 
 // The function that others are put into.
@@ -80,31 +93,119 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, s
     own.apart = said & .stays == .stays or one.depth != 0 or any(for s in body.steps { s.op == .stack })
     count_calls(&all, &body)
   }
+  let order = stack(Lists.List(u32))
+  list(&c, &m, &all, &order, false)
+  for symbol in order.used() { make(&c, &to, &m, &all, symbol) }
+  list(&c, &m, &all, &order, true)
+  tell(&c, &to, &m, &all, order.used())
+}
+
+// Puts the functions of [m] into [order], each behind those that it calls. Those that stay apart wait for their own
+// turn, unless [all_of_them] says that they come before their callers too.
+positional fn list(c: &Edited.Code, m: &Pir.Module, all: &[Own], order: &Lists.List(u32), all_of_them: bool) {
+  order.count = 0
+  for k in 0..length(all) { all[k].met = .new }
   let open = stack(Lists.List(u32))
-  for k in 0..m.functions.count {
-    c.room.push(&open, (m.functions.get(k) else Pir.Function()).name)
+  for one in m.functions.used() {
+    c.room.push(&open, one.name)
     while open.count != 0 bound nowhere {
-      let next = open.items[open.count - 1] else { break }
-      let own = &all[next] else { break }
-      if own.asked {
+      let symbol = open.items[open.count - 1] else { break }
+      let own = &all[symbol] else { break }
+      if own.met != .new {
         let _ = open.pop()
-        if not own.made { make(&c, &to, &m, &all, next) }
+        if own.met == .open { c.room.push(&order, symbol) }
+        own.met = .done
         continue
       }
-      own.asked = true
-      let one = m.functions.get(own.row - 1) else { break }
-      let steps = Pir.rows(of = m.steps.items, span = one.steps) else { break }
+      own.met = .open
+      let steps = Pir.rows(of = m.steps.items, span = (m.functions.get(own.row - 1) else Pir.Function()).steps) else {
+        break
+      }
       // The last is done first.
       for i in 0..length(steps) {
         let step = steps[length(steps) - 1 - i]
-        if step.op == .call and goes(all[step.symbol] else Own()) { c.room.push(&open, step.symbol) }
+        if step.op != .call { continue }
+        let called = &all[step.symbol] else { continue }
+        if called.met == .open { called.circles = true }
+        if called.met == .new and called.row != 0 and (all_of_them or not called.apart) {
+          c.room.push(&open, step.symbol)
+        }
       }
     }
   }
 }
 
-// Whether a function that was not begun yet can go into others.
-positional fn goes(own: Own) -> bool { return own.row != 0 and not own.asked and not own.apart }
+// Has each function begin with proofs of what all calls of it hand over. [order] has the functions, each behind
+// those that it calls.
+positional fn tell(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, all: &[Own], order: [u32]) {
+  let given = stack(Lists.List(Ranges.Range))
+  let facts = stack(Facts.Facts)
+  let slots = stack(Lists.List(Edited.Slot))
+  let body = stack(Pir.Body)
+  for i in 0..length(order) {
+    let own = &all[order[length(order) - 1 - i]] else { return }
+    if not own.runs and not own.kept { continue }
+    if not Pir.show(of = &m, function = m.functions.get(own.row - 1) else Pir.Function(), to = &body) { return }
+    Edited.forget(&c, &to, true)
+    c.read(&body)
+    facts.about.count = 0
+    facts.reach(c.values.count, &c.room)
+    let before = c.steps.count
+    let first = c.ends(0).first
+    if own.given != 0 {
+      for k in 0..length(body.params) {
+        let param = c.params(0)[k] else { return }
+        let type = c.type(param)
+        let full = Ranges.full(type) else { continue }
+        let range = given.get(own.given - 1 + k) else { continue }
+        facts.lies(&c, param, range)
+        // The length of a view stays the parameter that the view names.
+        if range.is_empty() or (full.within(range) and not range.nonzero) { continue }
+        if any(for p in body.params { p.holds != 0 and p.times == k }) { continue }
+        let numbers = stack([Evaluator.bits(type.kind, range.low), Evaluator.bits(type.kind, range.high)])
+        let row = Pir.Step(
+          op = .prove,
+          traits = if range.nonzero then .nonzero else .none,
+          extra = c.room.put_all(&c.numbers, numbers),
+        )
+        let _ = c.add(row, [param], [c.fresh(type, param, "'given", 0)], first)
+      }
+    }
+    facts.reach(c.values.count, &c.room)
+    for at in c.order(0) {
+      let step = c.step(at)
+      if at >= before { c.replace(c.read_at(at, 0), c.result(at)) } else { c.settle(at) }
+      if step.op == .prove and is_never(&c, at) { claim_any(&c, at) }
+      if let range = facts.followed(&c, at) { facts.lies(&c, c.result(at), range) }
+      if step.op != .call { continue }
+      let called = &all[step.symbol] else { continue }
+      called.runs = true
+      if called.row == 0 or called.kept or called.circles { continue }
+      let new = called.given == 0
+      if new { called.given = wrap(given.count + 1) }
+      for k in 0..step.operands.count {
+        let range = facts.range(&c, c.read_at(at, k))
+        if new {
+          c.room.push(&given, range)
+        } else if let had = &given.items[called.given - 1 + k] {
+          had = had.join(range)
+        }
+      }
+    }
+    for at in c.order(0) {
+      let step = c.step(at)
+      if step.op != .loop or c.step(c.ends(step.region).last).traits & .optional != .optional { continue }
+      slots.count = 0
+      c.slots(at, &slots)
+      let turns: u32 = facts.turns(&c, at, slots.used()) else { continue }
+      if step.number != 0 and turns >= step.number { continue }
+      let row = &c.steps.items[at] else { return }
+      row.number = turns
+      c.changed = true
+    }
+    if c.changed { write(&c, &to, &m, wrap(own.row - 1)) }
+  }
+}
 
 positional fn count_calls(all: &[Own], body: &Pir.Body) {
   for s in body.steps { if s.op == .call { if let own = &all[s.symbol] { wrap(own.calls += 1) } } }
@@ -156,7 +257,6 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, all: &[
   Loops.unroll(&c, true)
   own.leaf = not any(for at in c.order(0) { c.step(at).op.within(.call, .split) or c.step(at).op == .loop })
   if own.leaf { own.size = size_of(&c) }
-  own.made = true
 }
 
 // Puts the function [number] behind all others, with only the names and numbers that it still has.
@@ -237,14 +337,17 @@ positional fn visit(c: &Edited.Code, m: &Pir.Module, all: &[Own], w: &Caller, at
     c.remove(at)
     return true
   }
-  if step.op == .prove and is_never(&c, at) {
-    // No call comes here. Any number that is claimed keeps the code valid.
-    let least = c.claimed(at, 0)
-    let type = c.type(c.result(at))
-    let bits = Evaluator.bits(type.kind, if least == 0 and step.traits & .nonzero == .nonzero then 1 else least)
-    c.become(at, Pir.Step(op = .constant, extra = c.lanes_of(bits, type)), c.no_values())
-  }
+  if step.op == .prove and is_never(&c, at) { claim_any(&c, at) }
   return false
+}
+
+// Has the proof [at], at which no call comes, give a number that it claims: that keeps the code valid.
+positional fn claim_any(c: &Edited.Code, at: u32) {
+  let least = c.claimed(at, 0)
+  let type = c.type(c.result(at))
+  let nonzero = c.step(at).traits & .nonzero == .nonzero
+  let bits = Evaluator.bits(type.kind, if least == 0 and nonzero then 1 else least)
+  c.become(at, Pir.Step(op = .constant, extra = c.lanes_of(bits, type)), c.no_values())
 }
 
 // The value that a step before put into lane [lane] of [vector], or [nowhere].

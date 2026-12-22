@@ -9,6 +9,7 @@
 raw module Front
 import Arenas
 import Assembler
+import Checker
 import Composer
 import Cycles
 import Deposits
@@ -46,6 +47,7 @@ import Rules
 import Said
 import Shaders
 import Texts
+import Types
 import Unused
 import Uses
 import Values
@@ -86,6 +88,47 @@ export fn keyword(list: u32, id: u32, to: &[u8; 16]) -> i64 {
   if list == 1 and id < length(Grammar.items) { word = Grammar.items[id] }
   for i in 0..min(length(word), 16) { to[i] = word[i] }
   return i64(length(word))
+}
+
+/// Makes the table of the types of this process ([Types.open]).
+export fn types(by: &Pages.System) -> ptr { return Types.open(by = &by) }
+
+/// What the checker written in Puck says of a file. It can be read until what [check] returns is closed.
+export struct Checked {
+  /// The module as text, before any pass, and its interface, if [why] says nothing.
+  text: [u8]
+  interface: [u8]
+  /// What stopped the checker ([Checker.Checked.why]), and the byte of the source where that was.
+  why: [u8]
+  at: u32
+}
+
+/// Has the checker written in Puck check [file], which was read with its tree and has no mistakes, with [types], the
+/// one table that [types] made. Returns the address of what [close] ends, or null if the system gives no memory.
+export fn check(file: &Files.File, types: &[Types.Table], to: &Checked, by: &Pages.System) -> ptr {
+  let place = Arenas.root(by = &by, most = most_tally, bytes = size(Checker.Checked))
+  if u64(place) == 0 { return null }
+  let made = &view_from_pointer(&[Checker.Checked], place, 1)[0]
+  let c = &made.checking
+  let m = &c.module
+  let told = stack(Texts.Writer)
+  var is_done = Checker.check(of = &made, tree = &file.tree, types = &types, by = &by)
+  if is_done and length(made.why) == 0 {
+    // A step takes one line, with a name and a number for each value.
+    let rows = u64(m.steps.count) + m.operands.count + m.values.count + m.functions.count
+    told.to = room([u8; 65536 + 256 * rows], &c.kept.arena.source) else told.to
+    PirText.write(w = &told, of = &m)
+    is_done = length(told.to) > 0
+  }
+  if not is_done {
+    c.kept.arena.close()
+    return null
+  }
+  to.text = told.written() else ""
+  to.interface = made.interface.used()
+  to.why = made.why
+  to.at = made.at
+  return place
 }
 
 /// The numbers of several files, gathered. It lies at the start of its own arena.
@@ -779,7 +822,7 @@ export struct Planned {
 export struct Homed { file: ptr node: u32 }
 
 /// What is wrong with a declaration. It lies at the start of its own arena.
-export struct Checked {
+export struct Declared {
   arena: Arenas.Arena
   mistakes: [Said.Mistake]
   edits: [Said.Edit]
@@ -789,11 +832,11 @@ export struct Checked {
 }
 
 /// Checks the declaration number [own] of [homes], which are all of a program, against its modules in [known]
-/// ([Worlds.take]). Returns the address of the [Checked], or null if the system gives no memory.
+/// ([Worlds.take]). Returns the address of the [Declared], or null if the system gives no memory.
 export fn check_world(homes: [Homed], own: u32, known: [u8], by: &Pages.System) -> ptr {
-  let place = Arenas.root(by = &by, most = most_tally, bytes = size(Checked))
+  let place = Arenas.root(by = &by, most = most_tally, bytes = size(Declared))
   if u64(place) == 0 { return null }
-  let made = &view_from_pointer(&[Checked], place, 1)[0]
+  let made = &view_from_pointer(&[Declared], place, 1)[0]
   let w = &made.work
   w.from = made.arena.source
   if let all = room([Worlds.Home; length(homes)], &w.from) {
@@ -816,7 +859,7 @@ export fn check_world(homes: [Homed], own: u32, known: [u8], by: &Pages.System) 
 /// Composes the world [of], which [check_world] found without a mistake, by the text [order] ([Composer.compose]). What
 /// is wrong with it only now stands in [of] then. Returns the address of the [Planned], or null if the system gives no
 /// memory.
-export fn compose(of: &Checked, order: [u8], by: &Pages.System) -> ptr {
+export fn compose(of: &Declared, order: [u8], by: &Pages.System) -> ptr {
   let place = Arenas.root(by = &by, most = most_tally, bytes = size(Planned))
   if u64(place) == 0 { return null }
   let made = &view_from_pointer(&[Planned], place, 1)[0]
@@ -826,7 +869,7 @@ export fn compose(of: &Checked, order: [u8], by: &Pages.System) -> ptr {
 }
 
 // Shows what the book of the check has.
-positional fn show(of: &Checked) {
+positional fn show(of: &Declared) {
   of.mistakes = of.work.book.mistakes.used()
   of.edits = of.work.book.edits.used()
   of.words = of.work.book.words.used()
