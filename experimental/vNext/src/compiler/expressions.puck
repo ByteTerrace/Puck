@@ -1956,6 +1956,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   // Whether there is room for the call is asked before anything is worked out for it alone.
   let asks = c.fails and (to.counts or to.total > 0)
   let first = c.given.count
+  let mark = c.draft.here()
   c.cuts = false
   for nth in 0..to.params.count {
     let param = c.params.get(wrap(to.params.at + nth)) else { break }
@@ -1990,6 +1991,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
     hand(&c, c.given.get(wrap(first + nth)) else Checking.Found(), type, hands)
   }
   c.given.count = min(c.given.count, first)
+  if c.fails { c.draft.sink(mark, Checking.args_of(&c, from, c.args.count)) }
   for param in c.params_of(to.params) { if Places.can_write(&c, param.type.type) { writes = true } }
   let changed = if hands then Handed.touch(&c, handed, node) else Pir.Span()
   if writes or (hands and Handed.may_write(&c, handed)) { Places.forget(&c) }

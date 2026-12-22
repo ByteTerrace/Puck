@@ -64,7 +64,7 @@ export positional fn same(c: &Checking.Checking, one: &Side, two: &Side, node: u
   let b = stack(Side)
   a = named(&c, one)
   b = named(&c, two)
-  let takes_work = one.seen.is_kept or two.seen.is_kept or c.draft.here() != from
+  let takes_work = takes_steps(one) or takes_steps(two)
   let what = Operators.Made(op = .equal, range = Bounds.full(.bool), early = true)
   let counts = Operators.work(&c, what, a.seen.length, b.seen.length)
   c.learned.ask(&c.draft, counts.value, .equal, a.seen.length.value, b.seen.length.value)
@@ -73,9 +73,16 @@ export positional fn same(c: &Checking.Checking, one: &Side, two: &Side, node: u
   let own = c.draft.shut(was)
   if not c.goes_on() { return Checking.Found() }
   var all = Numbers.met(&c, .bits_and, counts, bytes, own)
-  if takes_work { all.ease = .asked }
+  if takes_work {
+    all.ease = .asked
+    // What is worked out ahead of the comparison makes it one that hangs on what a program works with.
+    if let known = &c.draft.about.items[all.value] { known.fresh = 0 }
+  }
   return all
 }
+
+// Whether code had to run for [side] first. For text there is none.
+positional fn takes_steps(side: Side) -> bool { return side.symbol == 0 and side.seen.is_kept }
 
 // The numbers of [side] with a name for each that takes a step, since both parts of the answer read them.
 positional fn named(c: &Checking.Checking, side: Side) -> Side {

@@ -370,9 +370,7 @@ export positional fn choice(
       c.kept.push(&c.parts, own)
     }
   } else {
-    if c.row(a.type).is.form != .record {
-      for nth in 0..all { zero(&c, leaf(&c, a, nth)) }
-    }
+    for nth in 0..all { zero(&c, leaf(&c, a, nth)) }
     c.draft.end(yes, Pir.Step(op = .yield), ones)
     c.draft.end(no, Pir.Step(op = .yield), others)
     let results = c.args.count
