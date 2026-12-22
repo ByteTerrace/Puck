@@ -517,7 +517,7 @@ See [integer results](arithmetic.md#3-integers).
 
 `hash(x)` returns a deterministic `u64` for [open types](#a-type-left-open)
 without views. It ignores struct padding. `hash(x, seed)` overrides the
-zero seed. [Hashes](../src/std/hashing/hashes.puck) needs no import.
+zero seed. The bootstrap compiler needs [Hashes](../src/std/hashing/hashes.puck) among its inputs (`N004`) even though `hash` needs no import.
 Shaders cannot hash (`E003`). Use `Sha256` for cryptographic digests.
 
 `clamp(x)` uses the destination's inclusive lane bounds (or type limits; parameter/view-length bounds require nonemptiness proof).
