@@ -61,6 +61,13 @@ machine code is being made there is no reader to ask, and every register counts 
 written: the front end loads some numbers again that a register still holds, and no
 other code does.
 
+[Pir](../../src/compiler/pir.puck) holds PIR as tables: functions, regions, steps and
+values, each a row, and a span of rows where one holds others. The numbers inside a
+function count from its own first row. [PirText](../../src/compiler/pir_text.puck) fills
+the tables from the text form and writes them back as [Printer](../Pir/Text.cs) does.
+The text has no source marks and no measurements of workloads, so neither do the tables.
+No part of `puckc` calls these two yet.
+
 After a change under `src/compiler`, run `puckc seed` and build again. The old seed
 reads the new sources, so a new word of the language takes two steps: accept both
 spellings and renew the seed, then write the sources with the new one.
