@@ -57,7 +57,7 @@ fn append(to: &[u8], used: u64, text: [u8]) -> u64 {
   let w = stack(Texts.Writer)
   w.to = to
   w.used = used
-  Texts.write(w = &w, text = text[0..min(length(text), sat(length(to) - used))])
+  w.write(text[0..min(length(text), sat(length(to) - used))])
   return w.used
 }
 
@@ -116,32 +116,29 @@ export fn tell_end(code: u32) {
   let line = e.line[0..min(e.line_used, length(e.line))]
   let plain: [u8] = e.plain[0..min(e.plain_used, length(e.plain))]
   if code == 3 {
-    Texts.write(w = &w, text = "Puck is already running, and has your game open in its other window.\n")
+    w.write("Puck is already running, and has your game open in its other window.\n")
   } else if crashed(code = code) {
-    Texts.write(
-      w = &w,
-      text = "Puck stopped unexpectedly.\nProgress since the last successful save may be lost. Start the game again.\n",
-    )
+    w.write("Puck stopped unexpectedly.\nProgress since the last successful save may be lost. Start the game again.\n")
   } else {
-    Texts.write(w = &w, text = "Puck had to stop.\n")
-    Texts.write(w = &w, text = if length(plain) == 0 then ours else plain)
+    w.write("Puck had to stop.\n")
+    w.write(if length(plain) == 0 then ours else plain)
   }
-  log_line(e = &e, text = so_far(&w), ends = true)
+  e.log_line(text = so_far(&w), ends = true)
   if e.log != 0 and code != 3 {
-    Texts.write(w = &w, text = "\nIf it keeps happening, send us the file log.txt. It is in the game's folder, ")
-    Texts.write(w = &w, text = e.root[0..min(e.root_used, 512)])
-    Texts.write(w = &w, text = "\n")
+    w.write("\nIf it keeps happening, send us the file log.txt. It is in the game's folder, ")
+    w.write(e.root[0..min(e.root_used, 512)])
+    w.write("\n")
   }
   if length(line) > 0 {
-    Texts.write(w = &w, text = "\n(")
-    Texts.write(w = &w, text = line)
-    Texts.write(w = &w, text = ")\n")
+    w.write("\n(")
+    w.write(line)
+    w.write(")\n")
   } else if code != 3 {
-    Texts.write(w = &w, text = "\n(0x")
+    w.write("\n(0x")
     let bytes = stack([u8; 4])
     store(u32, bytes, bswap(code))
-    Texts.write_hex(w = &w, bytes = bytes)
-    Texts.write(w = &w, text = ")\n")
+    w.write_hex(bytes)
+    w.write(")\n")
   }
   forget()
   Os.report(text = so_far(&w))
@@ -155,11 +152,11 @@ export fn enter(create: bool, who: [u8]) -> bool {
       open_log()
       let w = stack(Texts.Writer)
       w.to = stack([u8; 256])
-      Texts.write(w = &w, text = "\n")
-      Texts.write(w = &w, text = who)
-      Texts.write(w = &w, text = " starts, ")
-      Texts.write_u64(w = &w, value = Os.unix_seconds())
-      Texts.write(w = &w, text = " seconds after 1970 began\n")
+      w.write("\n")
+      w.write(who)
+      w.write(" starts, ")
+      w.write_u64(Os.unix_seconds())
+      w.write(" seconds after 1970 began\n")
       note(text = so_far(&w))
       return true
     }
@@ -209,7 +206,7 @@ fn open_log() {
 /// Writes `text` to the store log file only, without printing to stdout.
 export fn note(text: [u8]) {
   let at = ending_at()
-  if at != null { log_line(e = &Ending(at), text = text, ends = false) }
+  if at != null { Ending(at).log_line(text = text, ends = false) }
 }
 
 positional fn is_letter(c: u8) -> bool {
@@ -238,12 +235,12 @@ fn log_line(e: &Ending, text: [u8], ends: bool) {
     if here != root or (i > 0 and is_letter(line[i - 1])) { continue }
     let behind = line[i + length(root)..] else { break }
     if length(behind) > 0 and is_letter(behind[0]) { continue }
-    Texts.write(w = &w, text = line[from..i])
-    Texts.write(w = &w, text = "<game>")
+    w.write(line[from..i])
+    w.write("<game>")
     from = i + length(root)
   }
-  Texts.write(w = &w, text = line[min(from, length(line))..])
-  if length(text) > 3500 { Texts.write(w = &w, text = " ...\n") }
+  w.write(line[min(from, length(line))..])
+  if length(text) > 3500 { w.write(" ...\n") }
   let _ = Os.write(file = e.log, bytes = so_far(&w))
 }
 
@@ -317,8 +314,8 @@ fn remember(text: [u8], newline: bool) {
     e.line_used = append(to = &e.line, used = e.line_used, text = part)
     e.unfinished = not ends and not newline
   }
-  log_line(e = &e, text = text, ends = false)
-  if newline { log_line(e = &e, text = "\n", ends = false) }
+  e.log_line(text = text, ends = false)
+  if newline { e.log_line(text = "\n", ends = false) }
 }
 
 export fn say(text: [u8]) { write(text = text, newline = false) }
@@ -330,9 +327,9 @@ export fn say_written(w: &Texts.Writer) { say(text = so_far(&w)) }
 export fn say_name(before: [u8], name: [u8], after: [u8]) {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 1024])
-  Texts.write(w = &w, text = before)
-  Texts.write_hex(w = &w, bytes = name)
-  Texts.write(w = &w, text = after)
+  w.write(before)
+  w.write_hex(name)
+  w.write(after)
   say_written(w = &w)
 }
 
@@ -340,9 +337,9 @@ export fn say_name(before: [u8], name: [u8], after: [u8]) {
 export fn say_number(before: [u8], number: u64, after: [u8]) {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 1024])
-  Texts.write(w = &w, text = before)
-  Texts.write_u64(w = &w, value = number)
-  Texts.write(w = &w, text = after)
+  w.write(before)
+  w.write_u64(number)
+  w.write(after)
   say_written(w = &w)
 }
 
@@ -351,14 +348,14 @@ export fn say_number(before: [u8], number: u64, after: [u8]) {
 export fn say_failure(text: [u8], after: [u8]) {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 4096])
-  Texts.write(w = &w, text = text)
+  w.write(text)
   let why = Bytes.borrow_c_string(p = Cas.failure())
   if length(why) > 0 {
-    Texts.write(w = &w, text = " (")
-    Texts.write(w = &w, text = why)
-    Texts.write(w = &w, text = ")")
+    w.write(" (")
+    w.write(why)
+    w.write(")")
   }
-  Texts.write(w = &w, text = after)
+  w.write(after)
   say_written(w = &w)
   if length(why) > 0 { explain(text = no_disk) }
 }

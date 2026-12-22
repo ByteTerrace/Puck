@@ -73,12 +73,12 @@ export fn read(source: [u8], asked: Asked, by: &Pages.System) -> ptr {
   let file = &all[0]
   let work = stack(Arenas.Arena)
   var whole = false
-  if Arenas.open(of = &work, by = &by, most = most_work) {
-    whole = fill(file = &file, source = source, asked = asked, from = &work.source)
-    Arenas.close(of = &work)
+  if work.open(by = &by, most = most_work) {
+    whole = file.fill(source = source, asked = asked, from = &work.source)
+    work.close()
   }
   if whole { return place }
-  Arenas.close(of = &file.arena)
+  file.arena.close()
   return null
 }
 
@@ -111,9 +111,9 @@ fn fill(file: &File, source: [u8], asked: Asked, from: &Memory.Source) -> bool {
   file.tree.lost = kept(&b, parsed.tree.lost)
   file.tree.muddled = kept(&b, parsed.tree.muddled)
   file.tree.meant = kept(&b, parsed.tree.meant)
-  file.mistakes = kept(&b, Lists.used(of = &b.mistakes))
-  file.edits = kept(&b, Lists.used(of = &b.edits))
-  file.words = kept(&b, Lists.used(of = &b.words))
+  file.mistakes = kept(&b, b.mistakes.used())
+  file.edits = kept(&b, b.edits.used())
+  file.words = kept(&b, b.words.used())
   file.text = kept(&b, formatted)
   return not b.full
 }
@@ -132,9 +132,9 @@ positional fn kept(b: &Said.Book, items: [T]) -> [T] where T in zeroed {
 positional fn says(source: [u8], problem: [u8], edit: [u8]) -> bool {
   let work = stack(Arenas.Arena)
   let file = stack(File)
-  Arenas.over(of = &work, room = stack([u8; 2 * Words.tried]))
-  Arenas.over(of = &file.arena, room = stack([u8; Words.tried]))
-  if not fill(file = &file, source = source, asked = .text, from = &work.source) { return false }
+  work.over(stack([u8; 2 * Words.tried]))
+  file.arena.over(stack([u8; Words.tried]))
+  if not file.fill(source = source, asked = .text, from = &work.source) { return false }
   let one = file.mistakes[0] else { return false }
   let mend = file.edits[one.edits.start] else { return false }
   let said = file.words[one.problem.start..wrap(one.problem.start + one.problem.length)] else { return false }

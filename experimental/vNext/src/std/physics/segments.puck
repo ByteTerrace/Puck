@@ -32,7 +32,7 @@ fn outside(line: Line, s: Share) -> i128x3 in -(1 << 75)..=1 << 75 {
 }
 
 // Half-derivative of squared distance scaled by `s.q` at parameter `s`; monotonically non-decreasing in `s`.
-fn slope(line: Line, s: Share) -> i128 { return sum(i128(line.by) * outside(line = line, s = s)) }
+fn slope(line: Line, s: Share) -> i128 { return sum(i128(line.by) * line.outside(s)) }
 
 // Brackets the minimum: greatest parameter with negative slope and least parameter with non-negative slope.
 struct Bracket { low: Share high: Share }
@@ -48,10 +48,10 @@ fn narrowed(
   let ahead = if by > 0 then plane - from else from - plane
   if ahead <= 0 or ahead >= abs(by) { return b }
   let s = Share(p = ahead, q = max(abs(by), 1))
-  if slope(line = line, s = s) < 0 {
-    return Bracket(low = if past(a = s, b = b.low) then s else b.low, high = b.high)
+  if line.slope(s) < 0 {
+    return Bracket(low = if s.past(b.low) then s else b.low, high = b.high)
   }
-  return Bracket(low = b.low, high = if past(a = b.high, b = s) then s else b.high)
+  return Bracket(low = b.low, high = if b.high.past(s) then s else b.high)
 }
 
 /// Returns the closest point on segment `from` to `from + by` to the axis-aligned box `[-half, half]` (the earliest
@@ -65,17 +65,17 @@ export fn closest_to_box(
   let line = Line(half = raw(half), from = raw(from), by = raw(by))
   var b = Bracket(low = Share(p = 0, q = 1), high = Share(p = 1, q = 1))
   // Minimum is strictly interior only when h(0) < 0 <= h(1); otherwise it lies at an endpoint.
-  if slope(line = line, s = b.low) >= 0 { return beside_box(half = half, on = from) }
-  if slope(line = line, s = b.high) < 0 { return beside_box(half = half, on = from + by) }
+  if line.slope(b.low) >= 0 { return beside_box(half = half, on = from) }
+  if line.slope(b.high) < 0 { return beside_box(half = half, on = from + by) }
   for upper in 0..2 {
     let plane = if upper == 0 then -line.half else line.half
-    b = narrowed(b = b, line = line, from = line.from.x, by = line.by.x, plane = plane.x)
-    b = narrowed(b = b, line = line, from = line.from.y, by = line.by.y, plane = plane.y)
-    b = narrowed(b = b, line = line, from = line.from.z, by = line.by.z, plane = plane.z)
+    b = b.narrowed(line = line, from = line.from.x, by = line.by.x, plane = plane.x)
+    b = b.narrowed(line = line, from = line.from.y, by = line.by.y, plane = plane.y)
+    b = b.narrowed(line = line, from = line.from.z, by = line.by.z, plane = plane.z)
   }
   // On the bracketed interval each axis stays below (-1), inside (0) or above (1) its slab, and those outside add up to
   // h(t) = d*t - n, so the minimum is at t = n / d.
-  let way = i64(clamp(outside(line = line, s = b.low) + outside(line = line, s = b.high), -1, 1))
+  let way = i64(clamp(line.outside(b.low) + line.outside(b.high), -1, 1))
   let moving = line.by * way
   let d: i128 = sum(moving * moving)
   let n: i128 = sum(moving * (line.half - way * line.from))
@@ -95,8 +95,12 @@ property(half: fixed64x3 in 0..=4, from: fixed64x3 in -8..=8, by: fixed64x3 in -
   leads <= slack or n.point == from
   leads >= -slack or n.point == from + by
   // Verify reflection and axis-permutation symmetry.
-  closest_to_box(half = half, from = -from, by = -by) == opposite(n)
-  closest_to_box(half = (half.y, half.z, half.x), from = (from.y, from.z, from.x), by = (by.y, by.z, by.x)) == turned(n)
+  closest_to_box(half = half, from = -from, by = -by) == n.opposite()
+  closest_to_box(
+    half = (half.y, half.z, half.x),
+    from = (from.y, from.z, from.x),
+    by = (by.y, by.z, by.x),
+  ) == n.turned()
   // Check optimality against sampled parameter `t`.
   let p = from + by * t
   let q = p - clamp(p, -half, half)
@@ -244,13 +248,13 @@ property(
   back >= -slack or all(abs(other - b) <= 0.00004)
   back <= slack or all(abs(other - (b + b_by)) <= 0.00004)
   // Verify reflection and axis-permutation symmetry.
-  closest_points(a = -a, a_by = -a_by, b = -b, b_by = -b_by) == opposite(n)
+  closest_points(a = -a, a_by = -a_by, b = -b, b_by = -b_by) == n.opposite()
   closest_points(
     a = (a.y, a.z, a.x),
     a_by = (a_by.y, a_by.z, a_by.x),
     b = (b.y, b.z, b.x),
     b_by = (b_by.y, b_by.z, b_by.x),
-  ) == turned(n)
+  ) == n.turned()
   // Check optimality against sampled parameters (`s`, `t`).
   let w = (a + a_by * s) - (b + b_by * t)
   sum(w * w) + sum(abs(n.separation)) / 8192 + 0.0001 >= sum(n.separation * n.separation)
@@ -337,7 +341,7 @@ fn rounds_by(c: Pillar, on: Lane, k: i64 in -beyond_raw..=beyond_raw) -> bool {
   let p = if on.by > 0 then ahead else -ahead
   if p < 0 { return on.by < 0 }
   if p > q { return on.by > 0 }
-  let slope = slope_at(c = c, p = p, q = q)
+  let slope = c.slope_at(p = p, q = q)
   return if slope == .turns then k % 2 == 0 else (slope != .falls) == (on.by > 0)
 }
 
@@ -353,7 +357,7 @@ fn lane_near(
   var last: i64 in -beyond_raw..=beyond_raw = high
   while least < last bound 26 {
     let middle = (least + last) >> 1
-    if rounds_by(c = c, on = on, k = middle) { last = middle } else { least = min(middle + 1, last) }
+    if c.rounds_by(on = on, k = middle) { last = middle } else { least = min(middle + 1, last) }
   }
   return last
 }
@@ -368,8 +372,7 @@ fn lane_after(c: Pillar, on: Lane, lead: Lane, at: i64 in -beyond_raw..=beyond_r
   let low = Integers.floor_divide(a = middle - abs(on.by), b = under)
   let high = Integers.floor_divide(a = middle + abs(on.by) + under - 1, b = under)
   let to = on.from + on.by
-  return lane_near(
-    c = c,
+  return c.lane_near(
     on = on,
     low = clamp(low, min(on.from, to), max(on.from, to)),
     high = clamp(high, min(on.from, to), max(on.from, to)),
@@ -388,8 +391,8 @@ export fn closest_to_cylinder(
 ) -> ClosestPoints {
   let c = Pillar(radius = raw(radius), half = raw(half), from = raw(from), by = raw(by))
   // Check endpoints first; otherwise the minimum lies strictly inside the segment.
-  if slope_at(c = c, p = 0, q = 1) != .falls { return beside_cylinder(radius = radius, half = half, on = from) }
-  if slope_at(c = c, p = 1, q = 1) == .falls { return beside_cylinder(radius = radius, half = half, on = from + by) }
+  if c.slope_at(p = 0, q = 1) != .falls { return beside_cylinder(radius = radius, half = half, on = from) }
+  if c.slope_at(p = 1, q = 1) == .falls { return beside_cylinder(radius = radius, half = half, on = from + by) }
   let x = Lane(from = c.from.x, by = c.by.x)
   let y = Lane(from = c.from.y, by = c.by.y)
   let z = Lane(from = c.from.z, by = c.by.z)
@@ -397,11 +400,11 @@ export fn closest_to_cylinder(
   let longer = if abs(y.by) >= abs(z.by) then y else z
   let lead = if abs(x.by) >= abs(longer.by) then x else longer
   let to = lead.from + lead.by
-  let at = lane_near(c = c, on = lead, low = min(lead.from, to), high = max(lead.from, to))
+  let at = c.lane_near(on = lead, low = min(lead.from, to), high = max(lead.from, to))
   let on = (
-    lane_after(c = c, on = x, lead = lead, at = at),
-    lane_after(c = c, on = y, lead = lead, at = at),
-    lane_after(c = c, on = z, lead = lead, at = at)
+    c.lane_after(on = x, lead = lead, at = at),
+    c.lane_after(on = y, lead = lead, at = at),
+    c.lane_after(on = z, lead = lead, at = at)
   )
   return beside_cylinder(radius = radius, half = half, on = from_raw(on))
 }
@@ -427,7 +430,7 @@ property(
   leads <= slack or n.point == from
   leads >= -slack or n.point == from + by
   // Verify central, y-plane reflection, and quarter-turn rotational symmetry.
-  closest_to_cylinder(radius = radius, half = half, from = -from, by = -by) == opposite(n)
+  closest_to_cylinder(radius = radius, half = half, from = -from, by = -by) == n.opposite()
   let f = closest_to_cylinder(radius = radius, half = half, from = (from.x, -from.y, from.z), by = (by.x, -by.y, by.z))
   f.point == (n.point.x, -n.point.y, n.point.z) and f.separation == (n.separation.x, -n.separation.y, n.separation.z)
   let r = closest_to_cylinder(radius = radius, half = half, from = (-from.z, from.y, from.x), by = (-by.z, by.y, by.x))
@@ -586,7 +589,7 @@ export fn shortest_exit_from_box(
     if n < 0 { return none }
     // None where `by` is parallel to that box edge.
     let next = Way(way = way, n = u128(n), s = sum(way * way)) else { continue }
-    if deeper(u = best, v = next) { best = next }
+    if best.deeper(next) { best = next }
   }
   // Out on the side where the segment lies, and where it lies evenly the first nonzero lane is positive.
   let w = best.way
@@ -612,7 +615,7 @@ property(
     return not meets(of = box, from = from, by = move)
   }
   meets(of = box, from = from, by = move)
-  not still or Boxes.shortest_exit(of = box, point = from) == e
+  not still or box.shortest_exit(from) == e
   // Check unit normal length and orthogonality to `move` for edge axes.
   e.depth >= 0
   abs(sum(e.normal * e.normal) - 1) <= 0.0001
@@ -656,5 +659,5 @@ workload(half: fixed64x3 in 0.25..=4, from: fixed64x3 in -4..=4, by: fixed64x3 i
 
 // Returns whether the segment intersects `of` (including faces).
 fn meets(of: Boxes.Box(3), from: fixed64x3, by: fixed64x3) -> bool {
-  return Boxes.clip_segment3(of = of, from = from, by = by) != none
+  return of.clip_segment3(from = from, by = by) != none
 }

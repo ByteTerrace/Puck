@@ -46,7 +46,7 @@ export fn take(ring: &Ring, state: &Connected) -> bool {
   while ring.read != ring.written bound 1024 else { return closing } {
     let event = &ring.events[ring.read & 1023]
     if event.kind == .window and event.code == u16(Told.close) { closing = true }
-    if event.kind == .axis or event.kind == .button or event.kind == .pad { turn(state = &state, event = &event) }
+    if event.kind == .axis or event.kind == .button or event.kind == .pad { state.turn(&event) }
     ring.read = wrap(ring.read + 1)
   }
   return closing
@@ -60,27 +60,27 @@ fn turn(state: &Connected, event: &Event) {
     if pad.assigned == 0 {
       free = min(free, i)
     } else if pad.device == event.device {
-      changed(pad = &pad, event = &event)
+      pad.changed(&event)
       return
     }
   }
-  if free < 4 and not leaves(event = &event) {
+  if free < 4 and not event.leaves() {
     let pad = &state.entries[free]
     pad = Pad(assigned = 1, device = event.device)
-    changed(pad = &pad, event = &event)
+    pad.changed(&event)
   }
 }
 
 example {
   let pads = stack([Connected; 1])
   let ring = stack([Ring; 1])
-  put(ring = &ring[0], kind = .pad, code = 0, device = 7, value = 1, time = 0)
-  put(ring = &ring[0], kind = .pad, code = 0, device = 8, value = 1, time = 0)
-  put(ring = &ring[0], kind = .pad, code = 0, device = 9, value = 1, time = 0)
-  put(ring = &ring[0], kind = .pad, code = 0, device = 8, value = 0, time = 0)
-  put(ring = &ring[0], kind = .button, code = 0x131, device = 9, value = 1, time = 0)
-  put(ring = &ring[0], kind = .pad, code = 0, device = 12, value = 1, time = 0)
-  not take(ring = &ring[0], state = &pads[0])
+  ring[0].put(kind = .pad, code = 0, device = 7, value = 1, time = 0)
+  ring[0].put(kind = .pad, code = 0, device = 8, value = 1, time = 0)
+  ring[0].put(kind = .pad, code = 0, device = 9, value = 1, time = 0)
+  ring[0].put(kind = .pad, code = 0, device = 8, value = 0, time = 0)
+  ring[0].put(kind = .button, code = 0x131, device = 9, value = 1, time = 0)
+  ring[0].put(kind = .pad, code = 0, device = 12, value = 1, time = 0)
+  not ring[0].take(&pads[0])
   // Existing slots stay in place when slot 1 disconnects; the new device reuses slot 1.
   pads[0].entries[0].device == 7
   pads[0].entries[1].device == 12
@@ -92,7 +92,7 @@ example {
 fn leaves(event: &Event) -> bool { return event.kind == .pad and event.value == 0 }
 
 fn changed(pad: &Pad, event: &Event) {
-  if leaves(event = &event) {
+  if event.leaves() {
     pad = Pad()
     return
   }
@@ -136,7 +136,7 @@ export fn reaches(p: &Plans.Plan) -> Refusals.Why {
 export fn commands(w: &Texts.Writer, state: &Connected, p: &Plans.Plan) {
   let seats = p.seats
   let before = w.used
-  Texts.write_low_bytes(w = &w, value = 0, count = 2)
+  w.write_low_bytes(value = 0, count = 2)
   var count: u64 = 0
   var first: u32 = 0
   for i in 0..length(seats) {
@@ -150,17 +150,17 @@ export fn commands(w: &Texts.Writer, state: &Connected, p: &Plans.Plan) {
     }
     if told {
       count += 1
-      Texts.write_low_bytes(w = &w, value = i, count = 2)
+      w.write_low_bytes(value = i, count = 2)
       let bytes = if has == 0 then size(Gamepads.Gamepad) else size([Gamepads.Gamepad?; 1]) * has
-      Texts.write_low_bytes(w = &w, value = bytes, count = 2)
+      w.write_low_bytes(value = bytes, count = 2)
       for k in first..end {
         // A place past the last slot is as an empty one.
         let pad = if k < 4 then state.entries[k] else Pad()
         // An optional Gamepad begins with 8 bytes that say whether it is there.
-        if has != 0 { Texts.write_low_bytes(w = &w, value = pad.assigned, count = 8) }
-        Texts.write_low_bytes(w = &w, value = pushed(axis = pad.x), count = 8)
-        Texts.write_low_bytes(w = &w, value = pushed(axis = pad.y), count = 8)
-        Texts.write_low_bytes(w = &w, value = pad.buttons, count = 8)
+        if has != 0 { w.write_low_bytes(value = pad.assigned, count = 8) }
+        w.write_low_bytes(value = pushed(axis = pad.x), count = 8)
+        w.write_low_bytes(value = pushed(axis = pad.y), count = 8)
+        w.write_low_bytes(value = pad.buttons, count = 8)
       }
     }
     first = end

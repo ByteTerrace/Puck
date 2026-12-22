@@ -64,9 +64,9 @@ entry(start: ptr) -> u32 {
   if first { return ended(code = first_install(), trial = false) }
   Os.listen_quit()
   let asked = stack(Asked)
-  if not read_asked(to = &asked) { return usage() }
+  if not asked.read_asked() { return usage() }
   let trial = asked.flags & trying != 0
-  return ended(code = launch(asked = &asked, trial = trial), trial = trial)
+  return ended(code = asked.launch(trial), trial = trial)
 }
 
 // Suppress exit dialogs after a trial so the selector can fall back or display its own message.
@@ -196,14 +196,14 @@ struct Launch {
 fn launch(asked: &Asked, trial: bool) -> u32 {
   if not Terminal.enter(create = false, who = "the launcher") { return u32(Exit.refused) }
   let r = stack(Records.Record)
-  if Views.is_zero(of = asked.server) and Records.read(to = &r) == .whole { asked.server = r.server }
+  if Views.is_zero(of = asked.server) and r.read() == .whole { asked.server = r.server }
   Http.set_server(at = address(asked.server))
   // A trial runs the release it was staged with rather than updating to a newer channel head.
   if length(Http.server()) > 0 and not trial and not Updates.update(selected = asked.selected) {
     return u32(Exit.restart)
   }
-  let found = Records.read(to = &r)
-  if found != .whole { return Records.refuse(found = found) }
+  let found = r.read()
+  if found != .whole { return found.refuse() }
   let pages = Os.reserve(bytes = size(Launch))
   if pages == null { return refused(text = "refused: the launch's pages\n", plain = Terminal.no_memory) }
   let l = &Launch(pages)
@@ -231,9 +231,9 @@ fn launch(asked: &Asked, trial: bool) -> u32 {
       plain = Terminal.no_files,
     )
   }
-  let ready = prepare(l = &l, asked = &asked, text = accepted.rest)
+  let ready = l.prepare(asked = &asked, text = accepted.rest)
   Cas.drop(file = accepted.rest)
-  return if ready == .good then run_node(l = &l, plays = &asked.plays) else u32(ready)
+  return if ready == .good then l.run_node(&asked.plays) else u32(ready)
 }
 
 fn refused(text: [u8], plain: [u8]) -> u32 {
@@ -246,9 +246,9 @@ fn refused(text: [u8], plain: [u8]) -> u32 {
 fn began(selected: [u8; 32]) {
   let r = stack(Records.Record)
   for attempt in 0..8 {
-    if Records.read(to = &r) != .whole or r.attempts != 1 or r.trial != selected { return }
+    if r.read() != .whole or r.attempts != 1 or r.trial != selected { return }
     r.attempts = 2
-    if Records.replace(r = &r) != .changed { return }
+    if r.replace() != .changed { return }
   }
 }
 
@@ -270,17 +270,14 @@ fn prepare(l: &Launch, asked: &Asked, text: [u8]) -> Exit {
   // Every non-replayed world family in the release has its entry in the index before the node starts.
   let lasting = stack(Records.List)
   if not Updates.give_worlds(text = text, plays = &plays, after = "\n", to = &lasting) { return .refused }
-  let taken = take_worlds(l = &l, worlds = lasting.worlds, text = text, plays = &plays)
-  Records.drop(list = &lasting)
+  let taken = l.take_worlds(worlds = lasting.worlds, text = text, plays = &plays)
+  lasting.drop()
   if taken != .good { return taken }
-  if not take_saves(l = &l, played = asked.played, text = text, plays = &plays) { return .refused }
+  if not l.take_saves(played = asked.played, text = text, plays = &plays) { return .refused }
   let resumes = any(for i in 0..l.worlds { not Views.is_zero(of = l.rows[i].newer) })
   l.reason = if asked.flags & trying != 0 or resumes then 2 else 1
   for i in 0..l.worlds { l.order[i] = i }
-  Sorts.sort(
-    items = &l.order[0..l.worlds],
-    less = (a, b) { Identities.is_less(a = &l.rows[a].identity, b = &l.rows[b].identity) },
-  )
+  Sorts.sort(items = &l.order[0..l.worlds], less = (a, b) { l.rows[a].identity.is_less(&l.rows[b].identity) })
   return .good
 }
 
@@ -288,7 +285,7 @@ fn prepare(l: &Launch, asked: &Asked, text: [u8]) -> Exit {
 fn add_row(l: &Launch, of: &Records.World, plan: [u8; 32]) -> bool {
   let row = &l.rows[l.worlds] else {
     let id = stack([u8; 32])
-    Identities.world_id(of = &of.identity, out = id)
+    of.identity.world_id(id)
     say_world(
       family = Identities.family(of = &of.identity),
       id = id,
@@ -315,7 +312,7 @@ fn take_worlds(l: &Launch, worlds: &[Records.World], text: [u8], plays: &[Replay
     if Replays.has_family(plays = &plays, family = of.family) { continue }
     let family = Identities.family(of = &of)
     if not Release.plan_of(text = text, kind = "world", name = family, plan = plan) { continue }
-    Identities.world_id(of = &of, out = id)
+    of.world_id(id)
     match Cas.take_world(id = id, until = until) {
       taken { }
       busy {
@@ -337,7 +334,7 @@ fn take_worlds(l: &Launch, worlds: &[Records.World], text: [u8], plays: &[Replay
         Terminal.say_failure(text = ": it runs, but automatic saves must wait for a lock", after = "\n")
       }
     }
-    if not add_row(l = &l, of = &worlds[i], plan = plan) { break }
+    if not l.add_row(of = &worlds[i], plan = plan) { break }
   }
   return if elsewhere and l.worlds == 0 then .elsewhere else .good
 }
@@ -352,16 +349,16 @@ fn take_saves(l: &Launch, played: u32, text: [u8], plays: &[Replays.Play]) -> bo
   for by in played..Boots.worlds_most {
     if by >= l.worlds { break }
     let row = &l.rows[by]
-    Identities.world_id(of = &row.identity, out = name.id)
-    if not Identities.is_started(of = &row.identity) {
-      let found = Records.read_world(name = &name, to = &entry)
-      if found != .whole { return Records.refuse_index(found = found, name = &name) == 0 }
+    row.identity.world_id(name.id)
+    if not row.identity.is_started() {
+      let found = name.read_world(&entry)
+      if found != .whole { return found.refuse_index(&name) == 0 }
       row.newer = entry.newer
       row.older = entry.older
     }
     let started = stack(Records.List)
     let found = Records.list(maker = name.id, to = &started)
-    if found != .whole { return Records.refuse_index(found = found, name = &started.name) == 0 }
+    if found != .whole { return found.refuse_index(&started.name) == 0 }
     let worlds = started.worlds
     for i in 0..length(worlds) {
       let one = &worlds[i]
@@ -374,9 +371,9 @@ fn take_saves(l: &Launch, played: u32, text: [u8], plays: &[Replays.Play]) -> bo
           ) {
         continue
       }
-      let _ = add_row(l = &l, of = &one, plan = plan)
+      let _ = l.add_row(of = &one, plan = plan)
     }
-    Records.drop(list = &started)
+    started.drop()
   }
   return true
 }
@@ -411,12 +408,12 @@ fn boot(l: &Launch, plays: &[Replays.Play; 16], ordinal: u32) -> ptr {
   b.ticks = l.ticks
   for i in 0..count {
     let row = &l.rows[l.order[i]]
-    let entry = &Boots.entries(boot = &b)[i] else { break }
+    let entry = &b.entries()[i] else { break }
     entry = row
     if row.switches == 0 { continue }
     for p in 0..16 {
       if plays[p].family != row.identity.family { continue }
-      let own = Boots.switches_of(boot = &b, entry = &row)
+      let own = b.switches_of(&row)
       for k in 0..min(length(own), 16) { own[k] = plays[p].schedule[k] }
     }
   }
@@ -434,7 +431,7 @@ fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
   var retiring = null
   let plan = stack(Plan.Plan)
   for round in 0..4294967295 {
-    let mapping = map_node(l = &l, plan = &plan)
+    let mapping = l.map_node(&plan)
     if mapping == null { return u32(Exit.refused) }
     if arena == null {
       arena_bytes = (min(plan.arena, 0xFFFFF000) + 4095) & 0xFFFFF000      // The next plan may use the rest of the last page.
@@ -463,7 +460,7 @@ fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
       l.reason = 3
     }
     retiring = mapping
-    let record = boot(l = &l, plays = &plays, ordinal = plan.run)
+    let record = l.boot(plays = &plays, ordinal = plan.run)
     if record == null { return refused(text = "refused: the boot record's pages\n", plain = Terminal.no_memory) }
     Saves.set_boot(boot = record)
     let result = run(at = target, host = host, arena = block, boot = record)
@@ -488,8 +485,8 @@ fn explain_node(line: [u8]) {
   let sentence = line[6..] else { return }
   let w = stack(Texts.Writer)
   w.to = stack([u8; 1200])
-  Texts.write(w = &w, text = sentence)
-  Texts.write(w = &w, text = ".\n")
+  w.write(sentence)
+  w.write(".\n")
   let plain = &w.to[0..w.used] else { return }
   let c = plain[0] else { return }
   if c >= 'a' and c <= 'z' { plain[0] = c - ('a' - 'A') }

@@ -223,7 +223,7 @@ fn walks(s: &Search, class: u32 in 0..256, depth: u32 in 0..=64, narrowed: bool)
   var reach: u64 = 1
   for k in 0..s.bits {
     let place: u32 = s.bits - 1 - k else { return false }
-    let windows = doubled(halves = reach) & allowed_now(s = &s, class = class, place = place, narrowed = narrowed)
+    let windows = doubled(halves = reach) & s.allowed_now(class = class, place = place, narrowed = narrowed)
     reach = (windows | (windows >> half)) & halves
     if reach == 0 { return false }
   }
@@ -232,7 +232,7 @@ fn walks(s: &Search, class: u32 in 0..256, depth: u32 in 0..=64, narrowed: bool)
 
 fn all_walk(s: &Search, depth: u32 in 0..=64, narrowed: bool) -> bool {
   for class in 0..s.classes {
-    if not walks(s = &s, class = class, depth = depth, narrowed = narrowed) { return false }
+    if not s.walks(class = class, depth = depth, narrowed = narrowed) { return false }
   }
   return true
 }
@@ -240,7 +240,7 @@ fn all_walk(s: &Search, depth: u32 in 0..=64, narrowed: bool) -> bool {
 // Places the `left` states that have no place yet. Of each, the places stay open where every class still walks with
 // the state there, and the state with the fewest goes next, lowest place first.
 fn assign(s: &Search, left: u32 in 0..=64) -> bool depth left + 1 bound 4294967295 {
-  if left == 0 { return all_walk(s = &s, depth = 0, narrowed = false) }
+  if left == 0 { return s.all_walk(depth = 0, narrowed = false) }
   let depth: u32 = s.states - left else { return false }
   if depth >= 64 { return false }
   var best: u32 in 0..=64 = 64
@@ -251,9 +251,9 @@ fn assign(s: &Search, left: u32 in 0..=64) -> bool depth left + 1 bound 42949672
     var rest = s.domains[depth][state] & ~s.used
     while rest != 0 bound 64 {
       let at = u32(tzcnt(rest) & 63)
-      put(s = &s, state = state, place = at)
-      if all_walk(s = &s, depth = depth, narrowed = true) { kept = kept | (1 << at) }
-      lift(s = &s, state = state, place = at)
+      s.put(state = state, place = at)
+      if s.all_walk(depth = depth, narrowed = true) { kept = kept | (1 << at) }
+      s.lift(state = state, place = at)
       rest = rest & wrap(rest - 1)
     }
     if s.spent or kept == 0 { return false }
@@ -268,13 +268,13 @@ fn assign(s: &Search, left: u32 in 0..=64) -> bool depth left + 1 bound 42949672
   var rest = s.domains[depth + 1][best]
   while rest != 0 bound 64 {
     let at = u32(tzcnt(rest) & 63)
-    put(s = &s, state = best, place = at)
-    let found = assign(s = &s, left = left - 1) else {
+    s.put(state = best, place = at)
+    let found = s.assign(left - 1) else {
       s.spent = true
       return false
     }
     if found { return true }
-    lift(s = &s, state = best, place = at)
+    s.lift(state = best, place = at)
     if s.spent { return false }
     rest = rest & wrap(rest - 1)
   }
@@ -311,7 +311,7 @@ export fn place(table: [u8], symbols: u32 in 1..=256, bits: u32 in 32..=64, pati
     s.state_at[state] = nothing
     s.domains[0][state] = greatest(u64) >> (64 - bits)
   }
-  if not assign(s = &s, left = states) { return false }
+  if not s.assign(states) { return false }
   for state in 0..states { into[state] = s.offsets[state] }
   return true
 }

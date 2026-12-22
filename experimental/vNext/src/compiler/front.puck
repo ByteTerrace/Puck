@@ -42,9 +42,9 @@ const most_of_job: u64 = 1 << 33
 /// 2, from mmap, mprotect, madvise and munmap. It has to stay there for as long as anything that was made with it.
 export fn system(to: &Pages.System, kind: u32, first: ptr, second: ptr, third: ptr, fourth: ptr) {
   if kind == 1 {
-    Pages.windows(to = &to, virtual_alloc = first, virtual_free = second)
+    to.windows(virtual_alloc = first, virtual_free = second)
   } else {
-    Pages.linux(to = &to, map = first, protect = second, advise = third, unmap = fourth)
+    to.linux(map = first, protect = second, advise = third, unmap = fourth)
   }
 }
 
@@ -55,7 +55,7 @@ export fn read(source: [u8], asked: u32, by: &Pages.System) -> ptr {
 }
 
 /// Ends what `read`, `numbers` or `tally` returned, or a `Job`: all of its memory goes back to the system.
-export fn close(made: &Arenas.Arena) { Arenas.close(of = &made) }
+export fn close(made: &Arenas.Arena) { made.close() }
 
 /// Writes the word `id`, from 0, of the list `list` to `to`: the words that no declaration may be named after for 0,
 /// those that begin an item of a module for 1. Returns its length, or 0 past the last.
@@ -88,7 +88,7 @@ export fn numbers(files: [ptr], by: &Pages.System) -> ptr {
   let all = view_from_pointer(&[Numbers], place, 1)
   let made = &all[0]
   if gathered(files, &made) { return place }
-  Arenas.close(of = &made.arena)
+  made.arena.close()
   return null
 }
 
@@ -101,8 +101,8 @@ positional fn gathered(files: [ptr], to: &Numbers) -> bool {
     if not Uses.gather(tree = &file[0].tree, to = &found, from = &from) { return false }
     ends[i] = found.uses.count
   }
-  to.uses = Lists.used(of = &found.uses)
-  to.pool = Lists.used(of = &found.pool)
+  to.uses = found.uses.used()
+  to.pool = found.pool.used()
   to.ends = ends
   to.fractions = found.fractions
   to.wide = found.wide
@@ -123,7 +123,7 @@ export fn tally(uses: [Uses.Use], by: &Pages.System) -> ptr {
   let all = view_from_pointer(&[Tally], place, 1)
   let made = &all[0]
   if Uses.tally(uses = uses, to = &made.ranked, from = &made.arena.source) { return place }
-  Arenas.close(of = &made.arena)
+  made.arena.close()
   return null
 }
 
@@ -147,7 +147,7 @@ export fn rules(text: [u8], by: &Pages.System) -> ptr {
 
 /// The address of the `Rules.Term` with the number `at`, or null behind the last.
 export fn term(of: &Ruled, at: u32) -> ptr {
-  let terms = Lists.used(of = &of.terms)
+  let terms = of.terms.used()
   let one = &terms[at] else { return null }
   return address(one)
 }
@@ -155,13 +155,13 @@ export fn term(of: &Ruled, at: u32) -> ptr {
 /// Tries the rules of `of` on the first of the `count` operations in `nodes`, which has room behind them
 /// (`Rules.rewrite`).
 export fn rewrite(of: &Ruled, nodes: &[Rules.Node], count: u32) -> u32 {
-  return Rules.rewrite(terms = Lists.used(of = &of.terms), nodes = &nodes, count = count, root = 0)
+  return Rules.rewrite(terms = of.terms.used(), nodes = &nodes, count = count, root = 0)
 }
 
 /// Looks for the first of the rules of `of` at the first of `nodes` (`Rules.find`), and puts the place of the node that
 /// each of its terms is into `to`. Returns how many terms it has, or 0 where it is not there.
 export fn find(of: &Ruled, nodes: [Rules.Node], to: &[u32; Rules.most]) -> u32 {
-  let terms = Lists.used(of = &of.terms)
+  let terms = of.terms.used()
   let whole = terms[0] else { return 0 }
   let found = stack(Rules.Found)
   if not Rules.find(terms = terms, rule = 0, nodes = nodes, root = 0, found = &found) { return 0 }
@@ -196,7 +196,7 @@ export struct Calls {
 /// and closes.
 export fn cycles(of: &Calls, by: &Pages.System) -> i64 {
   let arena = stack(Arenas.Arena)
-  if not Arenas.open(of = &arena, by = &by, most = Cycles.most_taken) { return -1 }
+  if not arena.open(by = &by, most = Cycles.most_taken) { return -1 }
   var answer: i64 = -1
   if let count = Cycles.number(
     text = of.text,
@@ -207,7 +207,7 @@ export fn cycles(of: &Calls, by: &Pages.System) -> i64 {
   ) {
     answer = count
   }
-  Arenas.close(of = &arena)
+  arena.close()
   return answer
 }
 
@@ -318,7 +318,7 @@ export fn held(of: &Holding, by: &Pages.System) -> i64 {
   let holders = stack(Lists.List(Held.Holder))
   holders.items = of.holders
   let arena = stack(Arenas.Arena)
-  if not Arenas.open(of = &arena, by = &by, most = most_worked) { return -1 }
+  if not arena.open(by = &by, most = most_worked) { return -1 }
   let functions = of.functions
   var fits = true
   for k in 0..length(functions) {
@@ -332,9 +332,9 @@ export fn held(of: &Holding, by: &Pages.System) -> i64 {
       from = &arena.source,
     )
     if not fits { break }
-    Arenas.reset(of = &arena, to = 0)
+    arena.reset(0)
   }
-  Arenas.close(of = &arena)
+  arena.close()
   return if fits then holders.count else -1
 }
 
@@ -370,7 +370,7 @@ export fn measure(q: &Question) -> i64 {
   let ask = Ask(q.ask) else { return -1 }
   let count = if ask == .record or ask == .tagged then q.count else 1
   let parts = view_from_pointer(&[u32], address(q) + size(Question), 2 * u64(count)) else { return -1 }
-  let all = measured(&q, ask, &parts) else { return -1 }
+  let all = q.measured(ask, &parts) else { return -1 }
   q.bytes = all.bytes
   q.align = all.align
   return 0
@@ -382,23 +382,23 @@ positional fn measured(q: &Question, ask: Ask, parts: &[u32]) -> Measures.Extent
     for i in 0..q.count {
       let part = extent(parts, i) else { return none }
       if ask == .tagged {
-        Measures.hold(into = &all, part = part)
+        all.hold(part)
       } else {
-        parts[2 * i] = Measures.place(into = &all, part = part) else { return none }
+        parts[2 * i] = all.place(part) else { return none }
       }
     }
-    if ask == .record { return Measures.closed(members = all) }
-    let tagged = Measures.tagged(held = all) else { return none }
+    if ask == .record { return all.closed() }
+    let tagged = all.tagged() else { return none }
     q.first = tagged.room
     return tagged.all
   }
   let part = extent(parts, 0) else { return none }
-  if ask == .array { return Measures.array(of = part, count = q.count) }
+  if ask == .array { return part.array(q.count) }
   if ask == .vector or ask == .shader_vector {
-    return Measures.vector(lane = part, lanes = q.count, gpu = ask == .shader_vector)
+    return part.vector(lanes = q.count, gpu = ask == .shader_vector)
   }
   let slots: u32 in 0..=Measures.most_slots = q.count else { return none }
-  let pool = Measures.pool(of = part, slots = slots, makes = ask == .pool_of_pools) else { return none }
+  let pool = part.pool(slots = slots, makes = ask == .pool_of_pools) else { return none }
   q.first = pool.first
   q.step = pool.step
   q.ages = Measures.ages(slots = slots)
@@ -431,14 +431,14 @@ export struct Job {
 // Opens the arena of `job`, and gives `told` room in it.
 positional fn open_job(job: &Job, told: &Texts.Writer, by: &Pages.System) -> bool {
   job.made = ""
-  if not Arenas.open(of = &job.arena, by = &by, most = most_of_job) { return false }
+  if not job.arena.open(by = &by, most = most_of_job) { return false }
   told.to = room([u8; 2048], &job.arena.source) else { return false }
   return true
 }
 
 // Answers with what `told` holds, for there is no file.
 positional fn refused(job: &Job, told: &Texts.Writer) -> i64 {
-  job.made = Texts.written(w = &told) else ""
+  job.made = told.written() else ""
   return -1
 }
 
@@ -447,16 +447,16 @@ positional fn refused(job: &Job, told: &Texts.Writer) -> i64 {
 /// case.
 export fn make_program(job: &Job, by: &Pages.System) -> i64 {
   let told = stack(Texts.Writer)
-  if not open_job(&job, &told, &by) { return -1 }
+  if not job.open_job(&told, &by) { return -1 }
   let image = &job.image
   let from = &job.arena.source
   if job.subsystem == 0 {
-    job.made = Elf.write(image = &image, from = &from, told = &told) else { return refused(&job, &told) }
+    job.made = Elf.write(image = &image, from = &from, told = &told) else { return job.refused(&told) }
     return 0
   }
   let subsystem = if job.subsystem == 2 then Pe.Subsystem.window else Pe.Subsystem.console
   job.made = Pe.write(image = &image, subsystem = subsystem, who = &job.who, from = &from, told = &told) else {
-    return refused(&job, &told)
+    return job.refused(&told)
   }
   return 0
 }
@@ -465,13 +465,13 @@ export fn make_program(job: &Job, by: &Pages.System) -> i64 {
 /// answers as `make_program` does, and with nothing for a file that Puck did not make so.
 export fn stamp_program(job: &Job, by: &Pages.System) -> i64 {
   let told = stack(Texts.Writer)
-  if not open_job(&job, &told, &by) { return -1 }
+  if not job.open_job(&told, &by) { return -1 }
   let file = job.image.code
   let who = &job.who
   let from = &job.arena.source
   job.signed = if Pe.is_signed(file = file) then 1 else 0
   job.made = Pe.stamp(file = file, version = who.version, text = who.text, from = &from, told = &told) else {
-    return refused(&job, &told)
+    return job.refused(&told)
   }
   return 0
 }
@@ -480,17 +480,17 @@ export fn stamp_program(job: &Job, by: &Pages.System) -> i64 {
 /// `make_program`: the words of a SPIR-V module, or why there are none.
 export fn make_shader(job: &Job, by: &Pages.System) -> i64 {
   let told = stack(Texts.Writer)
-  if not open_job(&job, &told, &by) { return -1 }
+  if not job.open_job(&told, &by) { return -1 }
   let from = &job.arena.source
   let m = stack(Pir.Module)
   let fault = PirText.read(source = job.image.code, to = &m, from = &from)
   if fault.wanted != .nothing {
-    Texts.write(w = &told, text = "PIR01 The text of the module cannot be read at byte ")
-    Texts.write_u64(w = &told, value = fault.at)
-    return refused(&job, &told)
+    told.write("PIR01 The text of the module cannot be read at byte ")
+    told.write_u64(fault.at)
+    return job.refused(&told)
   }
   let words = Shaders.write(of = &m, entry = job.image.names, from = &from, told = &told) else {
-    return refused(&job, &told)
+    return job.refused(&told)
   }
   job.made = view_from_pointer([u8], address(words), length(words) * 4)
   return 0

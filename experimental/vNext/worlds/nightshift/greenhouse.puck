@@ -70,7 +70,7 @@ export fn center(of: Tile) -> fixed64x2 in 0..=width { return (of.x + 0.5, of.y 
 
 property(x: i32 in 0..width, y: i32 in 0..height) {
   let here = Tile(x = x, y = y)
-  let back = tile(at = center(of = here))
+  let back = tile(at = here.center())
   back.x == x and back.y == y
 }
 
@@ -96,7 +96,7 @@ fn slide(
         radius = radius,
         by = (by.x, 0, by.y),
       )
-      share = min(share, Sweeps.clear_fraction(of = found))
+      share = min(share, found.clear_fraction())
     }
   }
   return clamp(at + by * share, fixed64x2(1 + radius), (width - 1 - radius, height - 1 - radius))
@@ -110,10 +110,10 @@ export fn walk(own: &State, at: fixed64x2 in 0..=width, by: fixed64x2 in -0.5..=
 
 example {
   let own = stack(State)
-  let p = walk(own = &own, at = (14.5, 5.5), by = (0.5, 0.25))
-  walk(own = &own, at = (2.5, 9.75), by = (0, 0.5)) == (2.5, 10.25)
+  let p = own.walk(at = (14.5, 5.5), by = (0.5, 0.25))
+  own.walk(at = (2.5, 9.75), by = (0, 0.5)) == (2.5, 10.25)
   p.x > 14.69 and p.x < 14.71 and p.y == 5.75
-  walk(own = &own, at = (11.75, 5.5), by = (0.5, 0)) == (12.25, 5.5)
+  own.walk(at = (11.75, 5.5), by = (0.5, 0)) == (12.25, 5.5)
 }
 
 /// Checks whether the keeper touches a crate with a half width of 0.375 m.

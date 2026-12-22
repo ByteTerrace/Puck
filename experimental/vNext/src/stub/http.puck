@@ -67,8 +67,7 @@ fn connect(c: &Connection, to: Endpoint) -> bool {
   store(u32, place + 4, bswap(to.ipv4))
   c.socket = Os.open_socket()
   if c.socket == 0 { return false }
-  if Os.connect(s = c.socket, to = place)
-      or (Os.unfinished() and ready(c = &c, sends = true) and Os.connected(s = c.socket)) {
+  if Os.connect(s = c.socket, to = place) or (Os.unfinished() and c.ready(true) and Os.connected(s = c.socket)) {
     return true
   }
   Os.close_socket(s = c.socket)
@@ -81,7 +80,7 @@ fn send(c: &Connection, bytes: [u8]) -> bool {
     let done = Os.send(s = c.socket, bytes = rest)
     if done > 0 {
       rest = rest[done..] else { return false }
-    } else if done == 0 or not Os.unfinished() or not ready(c = &c, sends = true) {
+    } else if done == 0 or not Os.unfinished() or not c.ready(true) {
       return false
     }
   }
@@ -93,26 +92,26 @@ fn send(c: &Connection, bytes: [u8]) -> bool {
 fn request(c: &Connection, w: &Texts.Writer, known: [u8]) -> Code {
   let from = server()
   let to = endpoint(server = from) else { return .unsent }
-  Texts.write(w = &w, text = " HTTP/1.1\r\nHost: ")
-  Texts.write(w = &w, text = from)
+  w.write(" HTTP/1.1\r\nHost: ")
+  w.write(from)
   if length(known) != 0 {
-    Texts.write(w = &w, text = "\r\nIf-None-Match: \"")
-    Texts.write_hex(w = &w, bytes = known)
-    Texts.write(w = &w, text = "\"")
+    w.write("\r\nIf-None-Match: \"")
+    w.write_hex(known)
+    w.write("\"")
   }
-  Texts.write(w = &w, text = "\r\n\r\n")
-  let all = Texts.written(w = &w) else { return .unsent }
+  w.write("\r\n\r\n")
+  let all = w.written() else { return .unsent }
   c.patience = silence
   c.filled = 0
-  if not connect(c = &c, to = to) { return .unsent }
-  let code = if send(c = &c, bytes = all) then response(c = &c) else .unsent
+  if not c.connect(to) { return .unsent }
+  let code = if c.send(all) then c.response() else .unsent
   if code != .got { Os.close_socket(s = c.socket) }
   return code
 }
 
 fn more(c: &Connection) -> bool {
   let room = c.buffer[c.filled..] else { return false }
-  if length(room) == 0 or not ready(c = &c, sends = false) { return false }
+  if length(room) == 0 or not c.ready(false) { return false }
   let got = Os.receive(s = c.socket, to = &room)
   if got <= 0 { return false }
   c.patience = min(sat(c.patience + u64(min(got, 16384)) * 1000000000 / 4096), silence)
@@ -142,25 +141,25 @@ fn parse(head: [u8], body: &[u64; 1]) -> Code {
   let r = stack(Texts.Cursor)
   r.rest = head
   // Status line: "HTTP/1.1 <3-digit code>..." followed by space or CR.
-  if not Texts.consume_prefix(r = &r, prefix = "HTTP/1.1 ") { return .no_status }
-  let digits = Texts.read_bytes(r = &r, count = 3) else { return .no_status }
+  if not r.consume_prefix("HTTP/1.1 ") { return .no_status }
+  let digits = r.read_bytes(3) else { return .no_status }
   let status = Texts.parse_u64(text = digits) else { return .no_status }
-  let end = Texts.read_bytes(r = &r, count = 1) else { return .no_status }
+  let end = r.read_bytes(1) else { return .no_status }
   if status > 599 or (end != " " and end != "\r") { return .no_status }
-  let _ = Texts.read_until(r = &r, delimiter = '\n') else { return .no_status }
+  let _ = r.read_until('\n') else { return .no_status }
   var sized = false
   var coded = false
   while length(r.rest) > 2 bound 8192 {
     let field = stack(Texts.Cursor)
-    field.rest = Texts.read_until(r = &r, delimiter = '\r') else { return .no_header }
-    let name = Texts.read_until(r = &field, delimiter = ':') else { return .no_header }
+    field.rest = r.read_until('\r') else { return .no_header }
+    let name = field.read_until(':') else { return .no_header }
     if length(name) == 0 { return .no_header }
     if named(text = name, name = "content-length") {
       body[0] = Texts.parse_u64(text = trimmed(text = field.rest)) else { return .no_length }
       sized = true
     }
     if named(text = name, name = "transfer-encoding") { coded = true }
-    let _ = Texts.read_bytes(r = &r, count = 1) else { return .no_header }
+    let _ = r.read_bytes(1) else { return .no_header }
   }
   let bodiless = status == 204 or status == 304 or status < 200
   if not bodiless and (coded or not sized) { return .no_length }
@@ -182,7 +181,7 @@ fn response(c: &Connection) -> Code {
       return code
     }
     if length(come) >= 8192 { return .long_head }
-    if not more(c = &c) { return .ended }
+    if not c.more() { return .ended }
   }
   return .ended
 }
@@ -192,7 +191,7 @@ fn next(c: &Connection, most: u64) -> [u8]? {
   if c.at >= c.filled {
     c.at = 0
     c.filled = 0
-    if not more(c = &c) { return none }
+    if not c.more() { return none }
   }
   let come = c.buffer[c.at..min(c.filled, 16384)] else { return none }
   let part = come[0..min(length(come), most)]
@@ -211,24 +210,24 @@ export const text_most: u64 = 1048576
 export fn object(name: [u8; 32], most: u64) -> Code {
   if most > object_most { return .large }
   let w = stack(Cas.Writer)
-  if not Cas.begin(w = &w) { return .store }
+  if not w.begin() { return .store }
   let code = download(name = name, most = most, w = &w)
   if code != .got {
-    Cas.abandon(w = &w)
+    w.abandon()
     return code
   }
-  return told(kept = Cas.finish(w = &w, name = name))
+  return told(kept = w.finish(name))
 }
 
 fn download(name: [u8; 32], most: u64, w: &Cas.Writer) -> Code {
   let line = stack(Texts.Writer)
   line.to = stack([u8; 4096])
-  Texts.write(w = &line, text = "GET /o/")
-  Texts.write_hex(w = &line, bytes = name)
+  line.write("GET /o/")
+  line.write_hex(name)
   let c = stack(Connection)
-  let code = request(c = &c, w = &line, known = "")
+  let code = c.request(w = &line, known = "")
   if code != .got { return code }
-  let stored = store_body(c = &c, most = most, w = &w)
+  let stored = c.store_body(most = most, w = &w)
   Os.close_socket(s = c.socket)
   return stored
 }
@@ -237,8 +236,8 @@ fn store_body(c: &Connection, most: u64, w: &Cas.Writer) -> Code {
   var left = c.length
   if left > most { return .large }
   while left > 0 bound 4294967295 {
-    let part = next(c = &c, most = left) else { return .ended }
-    if not Cas.part(w = &w, bytes = part) { return .store }
+    let part = c.next(left) else { return .ended }
+    if not w.part(part) { return .store }
     left = sat(left - length(part))
   }
   return .got
@@ -249,13 +248,13 @@ fn store_body(c: &Connection, most: u64, w: &Cas.Writer) -> Code {
 export fn head_of(channel: [u8], known: [u8], room: &[u8], head: &Texts.Cursor) -> Code {
   let line = stack(Texts.Writer)
   line.to = stack([u8; 4096])
-  Texts.write(w = &line, text = "GET /c/")
-  Texts.write(w = &line, text = channel)
-  Texts.write(w = &line, text = "/head")
+  line.write("GET /c/")
+  line.write(channel)
+  line.write("/head")
   let c = stack(Connection)
-  let code = request(c = &c, w = &line, known = known)
+  let code = c.request(w = &line, known = known)
   if code != .got { return code }
-  let body = read_body(c = &c, to = &room)
+  let body = c.read_body(&room)
   Os.close_socket(s = c.socket)
   if body == .got { head.rest = room[0..min(c.length, length(room))] }
   return body
@@ -264,7 +263,7 @@ export fn head_of(channel: [u8], known: [u8], room: &[u8], head: &Texts.Cursor) 
 fn read_body(c: &Connection, to: &[u8]) -> Code {
   var rest = &to[0..c.length] else { return .large }
   while length(rest) > 0 bound 4294967295 {
-    let part = next(c = &c, most = length(rest)) else { return .ended }
+    let part = c.next(length(rest)) else { return .ended }
     if length(part) > length(rest) { return .ended }
     Views.copy(to = rest, from = part)
     rest = rest[length(part)..]
@@ -316,7 +315,7 @@ fn endpoint(server: [u8]) -> Endpoint? {
   r.rest = server
   var ipv4: u32 = 0
   for i in 0..4 {
-    let octet = Texts.read_until(r = &r, delimiter = if i < 3 then '.' else ':') else { return none }
+    let octet = r.read_until(if i < 3 then '.' else ':') else { return none }
     let n = Texts.parse_u64(text = octet) else { return none }
     if n > 255 { return none }
     ipv4 = (ipv4 << 8) | u32(n)

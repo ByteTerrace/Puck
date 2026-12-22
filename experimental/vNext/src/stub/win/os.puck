@@ -777,7 +777,7 @@ foreign win64 {
       illegal_instruction, privileged_instruction { .instruction }
     }
     if fault.cause == .memory { fault.address = load(ptr, record + 40) }       // ExceptionInformation[1]
-    if Faults.raised(fault = &fault, stack = registers + stack_pointer_at, next = registers + instruction_pointer_at) {
+    if fault.raised(stack = registers + stack_pointer_at, next = registers + instruction_pointer_at) {
       return -1
     }
     if fault.cause == .program { report_fault(fault = &fault) }

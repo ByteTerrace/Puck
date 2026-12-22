@@ -114,30 +114,30 @@ positional fn put_number(b: &Book, n: u32, base: u32 in 2..=16) {
 // The letter `literal` as a string, where `"` needs a backslash and `'` none.
 positional fn put_string(b: &Book, literal: [u8]) {
   let last = length(literal) - 1 else { return }
-  put(&b, "\"")
+  b.put("\"")
   for i in 1..last {
     if literal[i] == '\\' and i + 1 < last and literal[i + 1] == '\'' { continue }
-    if literal[i] == '"' { put(&b, "\\") }
+    if literal[i] == '"' { b.put("\\") }
     add(&b.words, literal[i], &b)
   }
-  put(&b, "\"")
+  b.put("\"")
 }
 
 /// Tells a mistake at the bytes `start..end`, unless one of the same code was told there.
 export positional fn tell(b: &Book, code: Code, start: u32, end: u32, say: [u8], first: [u8], second: [u8]) {
   b.told = false
   if b.mistakes.count >= most { return }
-  for one in Lists.used(of = &b.mistakes) { if one.code == code and one.start == start { return } }
+  for one in b.mistakes.used() { if one.code == code and one.start == start { return } }
   add(&b.mistakes, Mistake(start = start, end = end, code = code), &b)
   b.told = true
   b.a = first
   b.b = second
-  more(&b, start, end, say)
+  b.more(start, end, say)
 }
 
 /// Adds the parts that `say` has to the mistake that was told last, an edit in the place of the bytes `start..end`.
 export positional fn more(b: &Book, start: u32, end: u32, say: [u8]) {
-  let mistakes = Lists.used(of = &b.mistakes)
+  let mistakes = b.mistakes.used()
   if not b.told or length(mistakes) == 0 { return }
   let one = &mistakes[length(mistakes) - 1]
   let here = b.source[one.start..one.end] else ""
@@ -156,7 +156,7 @@ export positional fn more(b: &Book, start: u32, end: u32, say: [u8]) {
   while length(rest.rest) > 0 bound Views.most {
     var mark: u32 = length(marks)
     for i in 0..length(marks) {
-      if Texts.consume_prefix(r = &rest, prefix = marks[i]) {
+      if rest.consume_prefix(marks[i]) {
         mark = i
         break
       }
@@ -165,16 +165,16 @@ export positional fn more(b: &Book, start: u32, end: u32, say: [u8]) {
       part = mark + 1
       parts[part].start = b.words.count
     } else if mark < 10 {
-      put(&b, texts[mark - 5])
+      b.put(texts[mark - 5])
     } else if mark == 10 {
-      put_string(&b, here)
+      b.put_string(here)
     } else if mark < length(marks) {
-      put_number(&b, b.number, if mark == 11 then 10 else 16)
-    } else if here == "" and Texts.consume_prefix(r = &rest, prefix = "`{}`") {
-      put(&b, "end of file")
+      b.put_number(b.number, if mark == 11 then 10 else 16)
+    } else if here == "" and rest.consume_prefix("`{}`") {
+      b.put("end of file")
     } else {
-      let plain = Texts.read_bytes(r = &rest, count = 1) else { break }
-      put(&b, plain)
+      let plain = rest.read_bytes(1) else { break }
+      b.put(plain)
     }
     parts[part].length = wrap(b.words.count - parts[part].start)
   }
@@ -192,20 +192,20 @@ export positional fn more(b: &Book, start: u32, end: u32, say: [u8]) {
 
 example {
   let arena = stack(Arenas.Arena)
-  Arenas.over(of = &arena, room = stack([u8; 4096]))
+  arena.over(stack([u8; 4096]))
   let book = stack(Book)
   book.from = arena.source
   book.source = "x '\\'\"'"
   book.number = 0x202E
-  tell(&book, .L010, 2, 7, "Expected `{a}`, found `{}`\nhelp: U+{hex} is {number}, {b}.\nfix: {string}", "60", "so")
-  more(&book, 0, 1, "\nplaceholder: {a}")
+  book.tell(.L010, 2, 7, "Expected `{a}`, found `{}`\nhelp: U+{hex} is {number}, {b}.\nfix: {string}", "60", "so")
+  book.more(0, 1, "\nplaceholder: {a}")
   // A mistake of the same code at the same place is told once, and has no edits.
-  tell(&book, .L010, 2, 7, "Again\nfix: ", "", "")
-  more(&book, 0, 1, "\nfix: ")
+  book.tell(.L010, 2, 7, "Again\nfix: ", "", "")
+  book.more(0, 1, "\nfix: ")
   not book.full and book.mistakes.count == 1 and book.edits.count == 2
-  Lists.used(of = &book.words) == "Expected `60`, found `'\\'\"'`U+202E is 8238, so.\"'\\\"\"60"
-  let one = Lists.get(of = &book.mistakes, index = 0) else { return }
+  book.words.used() == "Expected `60`, found `'\\'\"'`U+202E is 8238, so.\"'\\\"\"60"
+  let one = book.mistakes.get(0) else { return }
   one.problem == (0, 28) and one.note.length == 0 and one.help == (28, 19) and one.edits == (0, 2)
-  let second = Lists.get(of = &book.edits, index = 1) else { return }
+  let second = book.edits.get(1) else { return }
   second == (0, 1, (52, 2), .placeholder)
 }

@@ -37,8 +37,7 @@ fn named(text: [u8], names: [Name], place: u32, key: [u8]) -> bool {
 
 // The place of the name with the bytes `key`, or `none`.
 fn place_of(map: &Maps.Index, text: [u8], names: [Name], key: [u8]) -> u32? {
-  return Maps.find(
-    of = &map,
+  return map.find(
     hash = Maps.hash_text(text = key),
     same = (place) { named(text = text, names = names, place = place, key = key) },
   )
@@ -71,7 +70,7 @@ export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], from: 
   for i in 0..n {
     let key = text_of(text = text, name = names[i]) else { return none }
     if place_of(map = &map, text = text, names = names, key = key) != none { return none }
-    if not Maps.insert(into = &map, hash = Maps.hash_text(text = key), number = i) { return none }
+    if not map.insert(hash = Maps.hash_text(text = key), number = i) { return none }
   }
 
   // The calls between names, and where the calls of each name begin among them, in their order.
@@ -88,14 +87,14 @@ export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], from: 
     let callee = text_of(text = text, name = call.callee) else { continue }
     let start = place_of(map = &map, text = text, names = names, key = caller) else { continue }
     let end = place_of(map = &map, text = text, names = names, key = callee) else { continue }
-    if not Lists.push(to = &froms, item = start) or not Lists.push(to = &tos, item = end) { return none }
+    if not froms.push(start) or not tos.push(end) { return none }
     begins[start + 1] = wrap(begins[start + 1] + 1) else { return none }
   }
   for i in 0..n { begins[i + 1] = wrap(begins[i + 1] + begins[i]) }
   for i in 0..n { filled[i] = begins[i] }
   for e in 0..froms.count {
-    let start = Lists.get(of = &froms, index = e) else { return none }
-    let end = Lists.get(of = &tos, index = e) else { return none }
+    let start = froms.get(e) else { return none }
+    let end = tos.get(e) else { return none }
     let at = filled[start] else { return none }
     targets[at] = end else { return none }
     filled[start] = wrap(at + 1) else { return none }
@@ -124,7 +123,7 @@ export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], from: 
     order[root] = reached
     lowest[root] = reached
     open[root] = 1
-    if not Lists.push(to = &waiting, item = root) { return none }
+    if not waiting.push(root) { return none }
     frame_nodes[0] = root
     frame_next[0] = begins[root]
     depth = 1
@@ -143,7 +142,7 @@ export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], from: 
           order[other] = reached else { return none }
           lowest[other] = reached else { return none }
           open[other] = 1 else { return none }
-          if not Lists.push(to = &waiting, item = other) { return none }
+          if not waiting.push(other) { return none }
           frame_nodes[depth] = other else { return none }
           frame_next[depth] = begins[other] else { return none }
           depth += 1
@@ -159,7 +158,7 @@ export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], from: 
         if low == when {
           // The names that are still open from this one on are a part that each reaches the other in, and a cycle if
           // it has more than one or the one calls itself.
-          let last = Lists.get(of = &waiting, index = wrap(waiting.count - 1)) else { return none }
+          let last = waiting.get(wrap(waiting.count - 1)) else { return none }
           let calls_itself = itself[node] else { return none }
           var number: u32 = 0
           if calls_itself != 0 or last != node {
@@ -167,7 +166,7 @@ export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], from: 
             number = count
           }
           for _ in 0..n {
-            let member = Lists.pop(from = &waiting) else { return none }
+            let member = waiting.pop() else { return none }
             open[member] = 0 else { return none }
             cycle[member] = number else { return none }
             if member == node { break }
@@ -200,7 +199,7 @@ example {
   calls[4] = Call(caller = names[3], callee = Name(start = 8, end = 9))
   let cycle = stack([u32; 4])
   let arena = stack(Arenas.Arena)
-  Arenas.over(of = &arena, room = stack([u8; 1024]))
+  arena.over(stack([u8; 1024]))
   let count = number(text = text, names = names, calls = calls, cycle = cycle, from = &arena.source) else { return }
   count == 2
   cycle[0] == 1
@@ -209,9 +208,9 @@ example {
   cycle[3] == 0
 
   // A name that stands twice is refused, and so is a source without room.
-  Arenas.reset(of = &arena, to = 0)
+  arena.reset(0)
   names[3] = names[0]
   number(text = text, names = names, calls = calls, cycle = cycle, from = &arena.source) == none
-  Arenas.over(of = &arena, room = stack([u8; 64]))
+  arena.over(stack([u8; 64]))
   number(text = text, names = names[0..3], calls = calls, cycle = cycle, from = &arena.source) == none
 }

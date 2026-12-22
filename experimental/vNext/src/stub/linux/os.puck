@@ -548,7 +548,7 @@ foreign sysv {
         else if signal == arithmetic_exception then .division
         else .memory
     if fault.cause == .memory { fault.address = load(ptr, information + 16) }      // siginfo_t.si_addr
-    if Faults.raised(fault = &fault, stack = context + stack_pointer_at, next = context + instruction_pointer_at) {
+    if fault.raised(stack = context + stack_pointer_at, next = context + instruction_pointer_at) {
       return
     }
     if fault.cause == .program { report_fault(fault = &fault) }

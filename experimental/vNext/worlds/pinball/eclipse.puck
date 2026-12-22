@@ -158,13 +158,13 @@ fn collect(own: &State, ball: Field.Ball, gold: bool) -> Field.Ball {
 
 example {
   let own = stack(State)
-  let _ = collect(own = &own, ball = Field.Ball(hits = 1), gold = false)
-  let _ = collect(own = &own, ball = Field.Ball(hits = 2), gold = false)
+  let _ = own.collect(ball = Field.Ball(hits = 1), gold = false)
+  let _ = own.collect(ball = Field.Ball(hits = 2), gold = false)
   own.lamps == 3 and own.score == 200
-  let back = collect(own = &own, ball = Field.Ball(sunk = true), gold = false)
+  let back = own.collect(ball = Field.Ball(sunk = true), gold = false)
   own.multiball.running and own.lamps == 0 and own.score == 2200
   back.p.x < 0
-  let _ = collect(own = &own, ball = Field.Ball(hits = 4, sunk = true), gold = true)
+  let _ = own.collect(ball = Field.Ball(hits = 4, sunk = true), gold = true)
   own.score == 7950
   own.totals[0].eclipses == 1 and own.totals[0].jackpots == 1 and own.totals[0].scoops == 2
   own.totals[0].switches == 3 and own.lamps == 0 and own.totals[0].strokes == 0
@@ -172,11 +172,11 @@ example {
 
 example {
   let own = stack(State)
-  let _ = collect(own = &own, ball = Field.Ball(hits = 4, sunk = true, struck = true, spent = 2), gold = false)
+  let _ = own.collect(ball = Field.Ball(hits = 4, sunk = true, struck = true, spent = 2), gold = false)
   own.score == 400 and own.lamps == 0 and own.flash[2] == 12
   own.totals[0].strokes == 1 and own.totals[0].spent == 2 and own.totals[0].switches == 1
   own.multiball()
-  let _ = collect(own = &own, ball = Field.Ball(hits = 3, sunk = true), gold = false)
+  let _ = own.collect(ball = Field.Ball(hits = 3, sunk = true), gold = false)
   own.score == 6000 and own.lamps == 0 and own.totals[0].scoops == 2
 }
 
@@ -202,7 +202,7 @@ fn drain(own: &State) {
 script multiball() {
   balls.add(Marble(ball = eject(right = true), gold = true))
   wait duration
-  settle(own = &state)
+  state.settle()
 }
 
 example {
@@ -238,7 +238,7 @@ tick {
   if let stick = pads[0] {
     buttons = stick.buttons
   } else if not manual {
-    buttons = script(own = &state)
+    buttons = state.script()
   }
   left = Field.flip(before = left.spring, right = false, down = (buttons & west) != 0)
   right = Field.flip(before = right.spring, right = true, down = (buttons & east) != 0)
@@ -256,8 +256,8 @@ tick {
   let pair = multiball.running
   for (id, m) in &balls {
     let gold = m.gold
-    let rolled = Field.roll(ball = m.ball, left = left, right = right)
-    let ball = collect(own = &state, ball = rolled, gold = gold)
+    let rolled = m.ball.roll(left = left, right = right)
+    let ball = state.collect(ball = rolled, gold = gold)
     if rolled.sunk {
       balls.remove(id)       // What leaves the scoop is another ball to the eye: no pass draws a way between.
       // The scoop never throws twice alike, or who plays like a clock would keep the ball for ever.
@@ -272,10 +272,10 @@ tick {
   }
   if pair and balls.count < 2 {
     multiball.stop()
-    settle(own = &state)
+    state.settle()
   }
   if balls.count > 0 { return }
-  if age < 90 { balls.add(Marble(ball = Field.Ball(v = (0, -3)))) } else { drain(own = &state) }
+  if age < 90 { balls.add(Marble(ball = Field.Ball(v = (0, -3)))) } else { state.drain() }
 }
 
 example {
@@ -305,8 +305,8 @@ example {
 
 example {
   let own = stack(State)
-  let a = collect(own = &own, ball = Field.Ball(v = (0, -1), sunk = true), gold = false)
-  let b = collect(own = &own, ball = Field.Ball(v = (0, -3), sunk = true), gold = false)
+  let a = own.collect(ball = Field.Ball(v = (0, -1), sunk = true), gold = false)
+  let b = own.collect(ball = Field.Ball(v = (0, -3), sunk = true), gold = false)
   b.v.y > a.v.y and a.v.y == 0.925 and b.v.y == 1.175
 }
 

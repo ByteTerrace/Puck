@@ -35,65 +35,65 @@ export fn next_code(r: &Reader.Cursor, isa: u32, code: &Code) {
   code.image = ""
   code.isa = 0
   for i in 0..Reader.entries(r = &r) {
-    let made_for = Reader.word(r = &r)
-    let image = Reader.take(r = &r, count = 32)
+    let made_for = r.word()
+    let image = r.take(32)
     if made_for <= isa and made_for > code.isa {
       code.image = image
       code.isa = made_for
     }
   }
-  code.slots = Reader.take(r = &r, count = Reader.word(r = &r) * 8)
+  code.slots = r.take(r.word() * 8)
 }
 
 // Skips a block's key, aliases, and read/write lists while extracting its offset, byte size, and code index.
 fn next_block(r: &Reader.Cursor, block: &Block) {
-  Reader.skip_string(r = &r)
-  for i in 0..Reader.half(r = &r) { Reader.skip_string(r = &r) }
-  Reader.skip(r = &r, count = 32)
-  block.at = Reader.word(r = &r)
-  block.count = Reader.word(r = &r)
-  block.code = Reader.word(r = &r)
-  Reader.skip(r = &r, count = 8)
-  Reader.skip(r = &r, count = Reader.word(r = &r) * 4)
+  r.skip_string()
+  for i in 0..Reader.half(r = &r) { r.skip_string() }
+  r.skip(32)
+  block.at = r.word()
+  block.count = r.word()
+  block.code = r.word()
+  r.skip(8)
+  r.skip(r.word() * 4)
 }
 
 fn next_pool(r: &Reader.Cursor, pool: &Pool) {
-  pool.name = Reader.string(r = &r)
-  pool.bytes = Reader.long(r = &r)
+  pool.name = r.string()
+  pool.bytes = r.long()
 }
 
 /// Parses and validates `file` for `platform` into `plan`.
 export fn read(file: [u8], platform: u32, plan: &Plan) -> Read {
   let r = stack(Reader.Cursor)
   r.rest = file
-  let magic = Reader.long(r = &r)
+  let magic = r.long()
   if r.cut { return .damaged }
   if magic != 0x014E4C504B435550 { return .unknown }
-  let kind = Reader.word(r = &r)
-  let made_for = Reader.word(r = &r)
-  let code_bytes = Reader.word(r = &r)
-  let shown_bytes = Reader.word(r = &r)
-  let budget_bytes = Reader.word(r = &r)
-  Reader.skip(r = &r, count = 4)
+  let kind = r.word()
+  let made_for = r.word()
+  let code_bytes = r.word()
+  let shown_bytes = r.word()
+  let budget_bytes = r.word()
+  r.skip(4)
   if r.cut { return .damaged }
   if made_for != (if kind == 2 then platform else 0) or (kind != 1 and kind != 2) { return .elsewhere }
   plan.node = kind == 2
-  let main = Reader.take(r = &r, count = code_bytes)
-  Reader.skip(r = &r, count = shown_bytes)
-  let budget = Reader.take(r = &r, count = budget_bytes)
+  let main = r.take(code_bytes)
+  r.skip(shown_bytes)
+  let budget = r.take(budget_bytes)
   if r.cut { return .damaged }
   r.rest = main
-  Reader.skip_string(r = &r)
-  Reader.skip(r = &r, count = 4)
-  plan.arena = Reader.word(r = &r)
-  let entry = Reader.word(r = &r)
-  plan.run = Reader.word(r = &r)
-  plan.codes = Reader.word(r = &r) else { return .damaged }
+  r.skip_string()
+  r.skip(4)
+  plan.arena = r.word()
+  let entry = r.word()
+  plan.run = r.word()
+  plan.codes = r.word() else { return .damaged }
   if plan.arena == 0 or plan.arena % 64 != 0 { return .damaged }
   plan.code = r.rest
   let code = stack(Code)
   for i in 0..plan.codes { next_code(r = &r, isa = 1, code = &code) }
-  plan.block_count = Reader.word(r = &r)
+  plan.block_count = r.word()
   plan.blocks = r.rest
   plan.entry = 0xFFFFFFFF
   let block = stack(Block)
@@ -115,15 +115,15 @@ export fn read(file: [u8], platform: u32, plan: &Plan) -> Read {
 fn pools(budget: [u8], plan: &Plan) -> bool {
   let r = stack(Reader.Cursor)
   r.rest = budget
-  Reader.skip(r = &r, count = 56)
-  let targets = Reader.word(r = &r)
+  r.skip(56)
+  let targets = r.word()
   if targets > 256 { return false }
   for i in 0..targets {
-    Reader.skip_string(r = &r)
-    Reader.skip(r = &r, count = 16)
+    r.skip_string()
+    r.skip(16)
   }
-  Reader.skip(r = &r, count = 8)
-  plan.pool_count = Reader.word(r = &r)
+  r.skip(8)
+  plan.pool_count = r.word()
   if plan.pool_count > 64 { return false }
   plan.pools = r.rest
   plan.code_pool = 0

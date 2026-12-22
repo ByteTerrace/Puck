@@ -4,8 +4,7 @@ import Pages
 
 export fn system(host: Host, to: ptr) -> bool {
   let s = &Pages.System(to)
-  Pages.windows(
-    to = &s,
+  s.windows(
     virtual_alloc = host.sym(library = "kernel32.dll", symbol = "VirtualAlloc"),
     virtual_free = host.sym(library = "kernel32.dll", symbol = "VirtualFree"),
   )

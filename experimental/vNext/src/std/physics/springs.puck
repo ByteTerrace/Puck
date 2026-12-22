@@ -189,75 +189,40 @@ property(
   often: u32 in 1..,
 ) {
   let still = Spring(position = at, target = at)
-  follow(
-    spring = still,
-    target = at,
-    frequency_hz = fast,
-    bounce = bounce,
-    response = eager,
-    ticks_per_second = often,
-  ) == still
+  still.follow(target = at, frequency_hz = fast, bounce = bounce, response = eager, ticks_per_second = often) == still
   let s = Spring(position = place, target = target, drift = drift, rest = rest)
-  let one = follow(
-    spring = s,
-    target = target,
-    frequency_hz = speed,
-    bounce = bounce,
-    response = 0,
-    ticks_per_second = hz,
-  )
+  let one = s.follow(target = target, frequency_hz = speed, bounce = bounce, response = 0, ticks_per_second = hz)
   var two = s
   for _ in 0..2 {
-    two = follow(
-      spring = two,
-      target = target,
-      frequency_hz = speed,
-      bounce = bounce,
-      response = 0,
-      ticks_per_second = 2 * hz,
-    )
+    two = two.follow(target = target, frequency_hz = speed, bounce = bounce, response = 0, ticks_per_second = 2 * hz)
   }
   // With what is left below a step of `fixed64`, they agree to a hundredth of one.
   abs((one.position - two.position) * finer + one.rest - two.rest) < 0.01 and abs(one.drift - two.drift) < 0.01
   let new = Spring(position = place, drift = drift, rest = rest)
-  follow(
-    spring = new,
-    target = target,
-    frequency_hz = speed,
-    bounce = bounce,
-    response = 0,
-    ticks_per_second = hz,
-  ) == one
+  new.follow(target = target, frequency_hz = speed, bounce = bounce, response = 0, ticks_per_second = hz) == one
   // Eagerness goes with a target that moves up, and lifts both the place and the motion.
-  let keen = follow(spring = new, target = 1000, frequency_hz = 1, bounce = bounce, response = 1, ticks_per_second = hz)
-  let calm = follow(spring = new, target = 1000, frequency_hz = 1, bounce = bounce, response = 0, ticks_per_second = hz)
+  let keen = new.follow(target = 1000, frequency_hz = 1, bounce = bounce, response = 1, ticks_per_second = hz)
+  let calm = new.follow(target = 1000, frequency_hz = 1, bounce = bounce, response = 0, ticks_per_second = hz)
   keen.position > calm.position and keen.drift > calm.drift
 }
 
 example {
   var one: Spring(1) = Spring()
   for _ in 0..4 {
-    one = follow(spring = one, target = 8, frequency_hz = 1, bounce = 0, response = 0, ticks_per_second = 4)
+    one = one.follow(target = 8, frequency_hz = 1, bounce = 0, response = 0, ticks_per_second = 4)
   }
   // Without bounce, (1 + 2 pi) e^(-2 pi) of the way is left after a second.
   abs(one.position - 7.891193) < 0.0001
   var flat: Spring(2) = Spring()
   for _ in 0..2 {
-    flat = follow(spring = flat, target = (3, 4), frequency_hz = 1, bounce = 0.5, response = 0, ticks_per_second = 4)
+    flat = flat.follow(target = (3, 4), frequency_hz = 1, bounce = 0.5, response = 0, ticks_per_second = 4)
   }
   flat.position.x > 3.3 and flat.position.y > 4.4
   let deep: Spring(3) = Spring()
-  let pulled = follow(
-    spring = deep,
-    target = (1, 0, -1),
-    frequency_hz = 1,
-    bounce = 0,
-    response = -1,
-    ticks_per_second = 60,
-  )
+  let pulled = deep.follow(target = (1, 0, -1), frequency_hz = 1, bounce = 0, response = -1, ticks_per_second = 60)
   pulled.position.x < 0 and pulled.position.y == 0 and pulled.position.z > 0
   // The least speed is 0.01.
   let far: Spring(1) = Spring(position = 1000)
-  let slow = follow(spring = far, target = 0, frequency_hz = 0, bounce = 0, response = 0, ticks_per_second = 1)
+  let slow = far.follow(target = 0, frequency_hz = 0, bounce = 0, response = 0, ticks_per_second = 1)
   abs(slow.position - 998.107) < 0.01
 }

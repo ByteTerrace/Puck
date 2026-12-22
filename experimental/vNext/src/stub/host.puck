@@ -529,10 +529,10 @@ fn attempt(plan: u64, target: ptr, context: ptr, text: ptr) -> u32 {
   Faults.describe(w = &w, fault = &ended)
   // The name of the image and the offset lead to the source line of an exception. The text of a `fault` names its place.
   if ended.cause != .program {
-    Texts.write(w = &w, text = ", at byte ")
-    Texts.write_u64(w = &w, value = place.offset)
-    Texts.write(w = &w, text = " of image ")
-    Texts.write_hex(w = &w, bytes = place.image)
+    w.write(", at byte ")
+    w.write_u64(place.offset)
+    w.write(" of image ")
+    w.write_hex(place.image)
   }
   return u32(min(w.used, fault_text_most))
 }

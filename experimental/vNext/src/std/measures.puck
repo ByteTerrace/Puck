@@ -60,7 +60,7 @@ export fn stride(of: Extent) -> u32 {
 
 /// Returns what an array of `count` elements takes, or `none` if no value has as many bytes.
 export fn array(of: Extent, count: u32) -> Extent? {
-  let bytes = u64(count) * stride(of = of)
+  let bytes = u64(count) * of.stride()
   if count > most or bytes > most { return none }
   return Extent(bytes = u32(bytes), align = of.align)
 }
@@ -117,7 +117,7 @@ export struct Pool { first: u32 step: u32 all: Extent }
 export fn pool(of: Extent, slots: u32, makes: bool) -> Pool? {
   if slots == 0 or slots > most_slots { return none }
   let first = rounded(bytes = numbered(slots = slots) + 8 + (if makes then 8 else 0), align = of.align)
-  let step = stride(of = of)
+  let step = of.stride()
   let all = whole(bytes = first + u64(slots) * step, align = max(of.align, 8)) else { return none }
   return Pool(first = wrap(first), step = step, all = all)
 }
@@ -152,16 +152,16 @@ export fn allowed(kind: u32, number: [u8]) -> bool {
 example {
   let word = number(kind = 6) else { return }
   let byte = number(kind = 2) else { return }
-  vector(lane = word, lanes = 3, gpu = false) == Extent(bytes = 12, align = 4)
-  vector(lane = word, lanes = 3, gpu = true) == Extent(bytes = 12, align = 16)
+  word.vector(lanes = 3, gpu = false) == Extent(bytes = 12, align = 4)
+  word.vector(lanes = 3, gpu = true) == Extent(bytes = 12, align = 16)
   let members = stack(Extent)
-  place(into = &members, part = byte) == 0
-  place(into = &members, part = word) == 4
-  place(into = &members, part = byte) == 8
-  let all = closed(members = members) else { return }
+  members.place(byte) == 0
+  members.place(word) == 4
+  members.place(byte) == 8
+  let all = members.closed() else { return }
   all == Extent(bytes = 12, align = 4)
-  tagged(held = word) == Tagged(all = Extent(bytes = 8, align = 8), room = 4)
-  let people = pool(of = all, slots = 65, makes = false) else { return }
+  word.tagged() == Tagged(all = Extent(bytes = 8, align = 8), room = 4)
+  let people = all.pool(slots = 65, makes = false) else { return }
   people.first == 16 + 65 * 4 + 4 + 8
   people.all.bytes == 288 + 65 * 12 + 4
 }

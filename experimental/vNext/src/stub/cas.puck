@@ -81,11 +81,11 @@ fn note_why(what: [u8], path: ptr, why: [u8], more: [u8]) -> bool {
   Bytes.fill(to = s.failure, value = 0, count = 4096)
   let w = stack(Texts.Writer)
   w.to = view_from_pointer(&[u8], s.failure, 4095)
-  Texts.write(w = &w, text = what)
-  Texts.write(w = &w, text = " ")
-  Texts.write(w = &w, text = Bytes.borrow_c_string(p = path))
-  Texts.write(w = &w, text = why)
-  Texts.write(w = &w, text = more)
+  w.write(what)
+  w.write(" ")
+  w.write(Bytes.borrow_c_string(p = path))
+  w.write(why)
+  w.write(more)
   return false
 }
 
@@ -121,11 +121,11 @@ export fn program_path(after: [u8], name: [u8], end: [u8], out: &[u8; 1024]) -> 
 fn joined(folder: [u8], after: [u8], name: [u8], end: [u8], suffix: [u8], out: &[u8; 1024]) -> ptr {
   let w = stack(Texts.Writer)
   w.to = &out[0..1023]
-  Texts.write(w = &w, text = folder)
-  Texts.write(w = &w, text = after)
-  Texts.write_hex(w = &w, bytes = name)
-  Texts.write(w = &w, text = end)
-  Texts.write(w = &w, text = suffix)
+  w.write(folder)
+  w.write(after)
+  w.write_hex(name)
+  w.write(end)
+  w.write(suffix)
   out[min(w.used, 1023)] = '\0'
   return address(out)
 }
@@ -176,10 +176,10 @@ export positional fn make_folder(after: [u8], name: [u8]) -> bool {
 fn temporary_name(name: ptr) -> bool {
   let r = stack(Texts.Cursor)
   r.rest = view_from_pointer([u8], name, Bytes.c_string_length(text = name, limit = 74))
-  if not Texts.consume_prefix(r = &r, prefix = "puck-") { return false }
+  if not r.consume_prefix("puck-") { return false }
   let digits = address(r.rest)
   if length(r.rest) == 32 { return Bytes.decode_hex(to = stack(16), from = digits, count = 16) }
-  let program = Texts.read_bytes(r = &r, count = 64) else { return false }
+  let program = r.read_bytes(64) else { return false }
   return r.rest == Os.suffix and Bytes.decode_hex(to = stack(32), from = digits, count = 32)
 }
 
@@ -320,7 +320,7 @@ export fn open_over(path: ptr) -> u64 {
 /// Returns `true` if a file for `name` exists in `folder` and can be opened for reading. Does not verify its content
 /// digest; use `open_object` for that.
 export fn has(folder: Folder, name: [u8; 32]) -> bool {
-  let file = open_file(path = object_path(folder = folder, name = name, out = stack([u8; 1024])))
+  let file = open_file(path = folder.object_path(name = name, out = stack([u8; 1024])))
   if file == 0 { return false }
   Os.close(file = file)
   return true
@@ -329,7 +329,7 @@ export fn has(folder: Folder, name: [u8; 32]) -> bool {
 /// Reads object `name` from `folder` into `to` and verifies its SHA-256 content digest. On `Result.good`, release
 /// `to.rest` with `drop`. A truncated file is `Result.wrong`.
 export fn open_object(folder: Folder, name: [u8; 32], to: &Texts.Cursor) -> Result {
-  let path = object_path(folder = folder, name = name, out = stack([u8; 1024]))
+  let path = folder.object_path(name = name, out = stack([u8; 1024]))
   let result = read_file(path = path, most = 0xFFFFFFFF, to = &to)
   if result == .cut { return .wrong }
   if result != .good or hashes(bytes = to.rest, name = name) { return result }
@@ -389,9 +389,9 @@ export fn may_follow(name: [u8; 32]) -> bool {
   store(u32, code, bswap(status))
   let w = stack(Texts.Writer)
   w.to = stack([u8; 64])
-  Texts.write_hex(w = &w, bytes = code)
-  Texts.write(w = &w, text = " of its signature")
-  let more = Texts.written(w = &w) else { return false }
+  w.write_hex(code)
+  w.write(" of its signature")
+  let more = w.written() else { return false }
   return note_why(what = "verify", path = path, why = ": Windows says 0x", more = more)
 }
 
@@ -410,13 +410,13 @@ export fn begin(w: &Writer) -> bool {
   let path = draft_path(name = w.name, out = stack([u8; 1024]))
   w.file = Os.open_new(path = path)
   if w.file == 0 { return note(what = "create", path = path) }
-  Sha256.begin(h = &w.hash)
+  w.hash.begin()
   return true
 }
 
 /// Appends `bytes` to `w` and updates its running SHA-256 hash. Returns `false` after recording any write error.
 export fn part(w: &Writer, bytes: [u8]) -> bool {
-  Sha256.update(h = &w.hash, data = bytes)
+  w.hash.update(bytes)
   return Os.write(file = w.file, bytes = bytes) or note_draft(what = "write", name = w.name)
 }
 
@@ -428,12 +428,12 @@ fn note_draft(what: [u8], name: [u8; 16]) -> bool {
 /// file and returns `Result.wrong` on mismatch or `Result.refused` on I/O failure.
 export fn finish(w: &Writer, name: [u8; 32]) -> Result {
   let digest = stack([u8; 32])
-  Sha256.finish(h = &w.hash, out = digest)
+  w.hash.finish(digest)
   if digest != name {
-    abandon(w = &w)
+    w.abandon()
     return .wrong
   }
-  let kept = closed(w = &w, flush = .now) and install(w = &w, folder = .objects, name = name, flush = .now)
+  let kept = w.closed(.now) and w.install(folder = .objects, name = name, flush = .now)
   return if kept then .good else .refused
 }
 
@@ -451,7 +451,7 @@ export fn settle() -> bool {
 
 // Flushes and closes `w`. Removes the temporary file and returns `false` if that fails.
 fn closed(w: &Writer, flush: Flush) -> bool {
-  let durable = waits(flush = flush) or Os.sync(file = w.file) or note_draft(what = "fsync", name = w.name)
+  let durable = flush.waits() or Os.sync(file = w.file) or note_draft(what = "fsync", name = w.name)
   Os.close(file = w.file)
   if not durable { drop_draft(name = w.name) }
   return durable
@@ -461,7 +461,7 @@ fn closed(w: &Writer, flush: Flush) -> bool {
 /// `drop_draft` deletes it. Returns `false` after recording any error.
 export fn draft(bytes: [u8], name: &[u8; 16], flush: Flush) -> bool {
   let w = stack(Writer)
-  if not wrote(w = &w, bytes = bytes) or not closed(w = &w, flush = flush) { return false }
+  if not w.wrote(bytes) or not w.closed(flush) { return false }
   name = w.name
   return true
 }
@@ -480,11 +480,11 @@ export fn move_draft(name: [u8; 16], path: ptr) -> bool {
 // Moves the closed file of `w` to its name in `folder`. A crash before it is on the disk leaves a damaged file at most, which
 // counts as none and is replaced.
 fn install(w: &Writer, folder: Folder, name: [u8; 32], flush: Flush) -> bool {
-  let path = object_path(folder = folder, name = name, out = stack([u8; 1024]))
+  let path = folder.object_path(name = name, out = stack([u8; 1024]))
   // Verify existing content instead of trusting the filename: new bytes can match the digest of a damaged file.
   // Keep a valid duplicate and replace a damaged file.
   let there = stack(Texts.Cursor)
-  let existing = open_object(folder = folder, name = name, to = &there)
+  let existing = folder.open_object(name = name, to = &there)
   w.made = existing == .absent
   if existing == .good or existing == .refused {
     drop_draft(name = w.name)
@@ -503,7 +503,7 @@ fn install(w: &Writer, folder: Folder, name: [u8; 32], flush: Flush) -> bool {
 /// Puts the file at `path`, which another process can have written, on the disk. Returns `false` after recording any
 /// error.
 export fn sync_file(path: ptr, flush: Flush) -> bool {
-  if waits(flush = flush) { return true }
+  if flush.waits() { return true }
   let file = open_over(path = path)
   if file == 0 { return false }
   let synced = Os.sync(file = file) or note(what = "fsync", path = path)
@@ -513,13 +513,13 @@ export fn sync_file(path: ptr, flush: Flush) -> bool {
 
 /// Makes the names in directory `path` durable, unless it is not there. Returns `false` after recording any error.
 export fn sync_dir(path: ptr, flush: Flush) -> bool {
-  return waits(flush = flush) or Os.sync_dir(path = path) or Os.absent() or note(what = "fsync directory", path = path)
+  return flush.waits() or Os.sync_dir(path = path) or Os.absent() or note(what = "fsync directory", path = path)
 }
 
 /// Makes the move of a draft to `path` durable: syncs tmp/ and every destination directory from the leaf up through
 /// root. Returns `false` after recording any error.
 export fn sync_move(path: ptr, flush: Flush) -> bool {
-  if waits(flush = flush) { return true }
+  if flush.waits() { return true }
   if not sync_dir(path = path_of(after = "/tmp", name = "", out = stack([u8; 1024])), flush = .now) { return false }
   let n = length(root())
   var at = Bytes.c_string_length(text = path, limit = 1024)
@@ -542,16 +542,16 @@ export fn abandon(w: &Writer) {
 }
 
 fn wrote(w: &Writer, bytes: [u8]) -> bool {
-  if not begin(w = &w) { return false }
-  if part(w = &w, bytes = bytes) { return true }
-  abandon(w = &w)
+  if not w.begin() { return false }
+  if w.part(bytes) { return true }
+  w.abandon()
   return false
 }
 
 /// Writes `bytes` durably into objects/ if their SHA-256 content digest equals `name`.
 export fn put(name: [u8; 32], bytes: [u8]) -> Result {
   let w = stack(Writer)
-  return if wrote(w = &w, bytes = bytes) then finish(w = &w, name = name) else .refused
+  return if w.wrote(bytes) then w.finish(name) else .refused
 }
 
 /// Writes machine-local `bytes`, which begin with `head`, into saves/ under their SHA-256 digest, written to `name`.
@@ -559,13 +559,13 @@ export fn put(name: [u8; 32], bytes: [u8]) -> Result {
 /// failure.
 export fn put_own(head: [u8], bytes: [u8], name: &[u8; 32], flush: Flush) -> Own {
   let w = stack(Writer)
-  if not wrote(w = &w, bytes = head) { return .refused }
-  if not part(w = &w, bytes = bytes) {
-    abandon(w = &w)
+  if not w.wrote(head) { return .refused }
+  if not w.part(bytes) {
+    w.abandon()
     return .refused
   }
-  Sha256.finish(h = &w.hash, out = name)
-  if not closed(w = &w, flush = flush) or not install(w = &w, folder = .saves, name = name, flush = flush) {
+  w.hash.finish(name)
+  if not w.closed(flush) or not w.install(folder = .saves, name = name, flush = flush) {
     return .refused
   }
   return if w.made then .made else .there

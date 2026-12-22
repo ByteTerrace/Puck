@@ -148,7 +148,7 @@ fn promote() -> bool {
 fn promote_once() -> Records.Replaced {
   let mine = &Trying(address(trying))
   let r = stack(Records.Record)
-  if Records.read(to = &r) != .whole { return .refused }
+  if r.read() != .whole { return .refused }
   // Do not promote if this trial already settled or was replaced by a different staged trial.
   if Views.is_zero(of = r.trial) or r.trial != mine.stub or r.tried != mine.release { return .kept }
   r.previous = r.active
@@ -161,7 +161,7 @@ fn promote_once() -> Records.Replaced {
     r.tried = 0
     r.tried_sequence = 0
   }
-  let code = Records.replace(r = &r)
+  let code = r.replace()
   if code == .kept { Terminal.say_name(before = "promoted the trial stub ", name = r.active, after = "\n") }
   return code
 }
@@ -264,8 +264,8 @@ positional fn prepare(one: &Identities.Save, work: &Work, last: bool) -> Identit
   }
   w.newer = one.name
   w.older = one.from
-  if Records.draft_world(d = &d, flush = .later) { return .asked }
-  discard(&work, last)
+  if d.draft_world(.later) { return .asked }
+  work.discard(last)
   return .refused
 }
 
@@ -276,8 +276,8 @@ positional fn may_follow(one: &Identities.Save, d: &Records.Draft) -> Identities
   let w = &d.world
   Views.clear(of = view_from_pointer(&[u8], address(w), size(Records.World)))
   let of = &one.body.identity
-  let found = Records.read_world(name = &d.name, to = &w)
-  if found == .missing and Identities.is_started(of = &of) and Views.is_zero(of = one.from) {
+  let found = d.name.read_world(&w)
+  if found == .missing and of.is_started() and Views.is_zero(of = one.from) {
     w.identity = of
   } else if found != .whole {
     return .refused
@@ -311,15 +311,15 @@ positional fn place_all(list: &[Identities.Save], works: &[Work], last: bool) {
   let lock = Records.take_lock()
   for k in 0..min(length(list), length(works)) {
     if list[k].answer != .asked { continue }
-    if lock == 0 { Records.drop_world(d = &works[k].draft) }
-    let code = if lock == 0 then Records.Replaced.refused else Records.place_world(d = &works[k].draft, flush = .later)
+    if lock == 0 { works[k].draft.drop_world() }
+    let code = if lock == 0 then Records.Replaced.refused else works[k].draft.place_world(.later)
     if code == .changed { continue }
     works[k].placed = code != .refused
     works[k].synced = code == .kept
     list[k].answer = if works[k].placed then .kept else .refused
     if works[k].placed { continue }
     refuse(last, true)
-    discard(&works[k], last)
+    works[k].discard(last)
   }
   if lock != 0 { Os.close(file = lock) }
   unlock_record()
@@ -346,8 +346,8 @@ positional fn withdraw(list: &[Identities.Save], works: &[Work], answer: Identit
   for k in 0..min(length(list), length(works)) {
     if list[k].answer != .asked { continue }
     list[k].answer = answer
-    Records.drop_world(d = &works[k].draft)
-    discard(&works[k], last)
+    works[k].draft.drop_world()
+    works[k].discard(last)
   }
 }
 
@@ -373,7 +373,7 @@ positional fn discard(work: &Work, last: bool) {
   let files = &work.files
   if last or not (files.own or files.snapshot_own) { return }
   let now = stack(Records.World)
-  let found = Records.read_world(name = &work.draft.name, to = &now)
+  let found = work.draft.name.read_world(&now)
   if found != .missing and (found != .whole or names(&now, files.name)) { return }
   let gone = Views.is_zero(of = files.name) or (files.own and Cas.remove_save(name = files.name))
   if gone and files.snapshot_own { let _ = Cas.remove_save(name = files.snapshot) }
@@ -409,7 +409,7 @@ positional fn delete_files(place: u32 in 0..4096, now: &Records.World, goes: [u8
   for k in 0..length(files) {
     let one = &files[k]
     if one.stage == .free or names(&now, one.name) or (one.stage == .kept and one.name != goes) { continue }
-    delete(&one)
+    one.delete()
   }
 }
 
@@ -433,9 +433,9 @@ export fn forget(gone: &[u64]) {
   for i in 0..min(length(gone), Boots.worlds_most) {
     if lock == 0 or gone[i] == 0 { continue }
     let of = &Identities.Identity(ptr(gone[i]))
-    if not Identities.is_started(of = &of) { continue }
+    if not of.is_started() { continue }
     Records.name_of(of = &of, to = &at)
-    out[i] = Records.remove_world(name = &at, flush = .later)
+    out[i] = at.remove_world(.later)
     if out[i] { gone[i] = 0 }
   }
   if lock != 0 { Os.close(file = lock) }
@@ -445,7 +445,7 @@ export fn forget(gone: &[u64]) {
   for i in 0..Boots.worlds_most {
     if not out[i] { continue }
     let files = files_of(i)
-    for k in 0..length(files) { if files[k].stage != .free { delete(&files[k]) } }
+    for k in 0..length(files) { if files[k].stage != .free { files[k].delete() } }
   }
 }
 
@@ -472,10 +472,10 @@ export fn open(name: [u8; 32], to: &Texts.Cursor) -> Cas.Result {
 fn say_checkpoint(before: [u8], name: [u8; 32], world: [u8; 32], after: [u8]) {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 512])
-  Texts.write(w = &w, text = before)
-  Texts.write_hex(w = &w, bytes = name)
-  Texts.write(w = &w, text = " of world ")
-  Texts.write_hex(w = &w, bytes = world[0..4])
-  Texts.write(w = &w, text = after)
+  w.write(before)
+  w.write_hex(name)
+  w.write(" of world ")
+  w.write_hex(world[0..4])
+  w.write(after)
   Terminal.say_written(w = &w)
 }

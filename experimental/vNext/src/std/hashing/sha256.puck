@@ -49,9 +49,9 @@ export fn compress_software(words: &[u32; 8], data: [u8]) -> [u8] {
       let s0 = rotr(x, 7) ^ rotr(x, 18) ^ (x >> 3)
       let s1 = rotr(y, 17) ^ rotr(y, 19) ^ (y >> 10)
       w[i + 16] = wrap(w[i] + s0 + w[i + 9] + s1)
-      s = round(s = s, root = k[i], word = w[i])
+      s = s.round(root = k[i], word = w[i])
     }
-    for i in 48..64 { s = round(s = s, root = k[i], word = w[i]) }
+    for i in 48..64 { s = s.round(root = k[i], word = w[i]) }
     words[0] = wrap(words[0] + s.a)
     words[1] = wrap(words[1] + s.b)
     words[2] = wrap(words[2] + s.c)
@@ -180,14 +180,14 @@ export fn finish(h: &Hasher, out: &[u8; 32]) {
   pad[0] = 0x80
   let zeros = if used < 56 then 56 - used else 120 - used
   store(u64, pad[zeros..], bswap(bits))
-  update(h = &h, data = pad[0..zeros + 8])
+  h.update(pad[0..zeros + 8])
   for i in 0..8 { store(u32, out[i * 4..], bswap(h.state[i])) }
 }
 
 /// Computes the 32-byte SHA-256 digest of `data` into `out`.
 export fn hash(data: [u8], out: &[u8; 32]) {
   let h = stack(Hasher)
-  begin(h = &h)
-  update(h = &h, data = data)
-  finish(h = &h, out = out)
+  h.begin()
+  h.update(data)
+  h.finish(out)
 }
