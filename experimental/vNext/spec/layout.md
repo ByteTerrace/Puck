@@ -44,7 +44,8 @@ The [layout format](../bootstrap/Formats/Layout.cs) defines `pool<T, N>` with `W
 | `0` | `occupancy: [u64; W]`: bit `i % 64` of word `i / 64` is 1 while slot `i` is live; bits `≥ N` are zero |
 | `8W` | `generation: [u32; N]` |
 | `round(8W + 4N, 8)` | `number: u64`: tells the pool from all others of its world |
-| `round(round(8W + 4N, 8) + 8, a)` | `slot: [T; N]` at `slots`. Total pool size is `round(slots + N × stride, max(8, a))` |
+| `round(8W + 4N, 8) + 8` | `made: u64`, only where the members hold pools: how many pools the pool has made for its members |
+| `round(round(8W + 4N, 8) + 8 + M, a)`, `M` 8 where there is `made`, else 0 | `slot: [T; N]` at `slots`. Total pool size is `round(slots + N × stride, max(8, a))` |
 
 Generations start at zero. The allocation rule picks the lowest free slot
 below generation `0xFFFFFFFF`, sets its bit, increments its generation
@@ -58,7 +59,10 @@ in the pool of number `n`. `(0, 0, 0)` is null. A pool that a plan brings gets i
 the tick whose plan brought it, 0 at genesis, and its lower 32 bits are zero. `way` leads from the state to the pool: `str key` for a member and
 `u32 index` for an element, so `camps[3].army` has another number than `camps[4].army`. A migration carries the number over with the pool. So instances of one
 module tell their members apart, and one that was taken out and comes back is another. In examples the pools of a state
-are numbered from 0 on, in the upper half too. The pool can be one of another
+are numbered from 0 on, in the upper half too. A pool in a member of a pool is made when `add` makes the member: its number is
+the number of the pool that holds the member, plus its `made` after one more, so the first is the pool's number plus 1 and
+none is the pool's own. After 2^32 - 1 pools made, `add` gives `none` for good. The restore check refuses a live member whose
+pools have numbers that its pool has not made. A local population, whose number is 0, cannot hold members with pools. The pool can be one of another
 block of the same world. Worlds exchange no handles: [a name](lang.md#populations) means nothing in another world.
 
 Growth zero-extends the pool. [Migration](plan.md#6-migration-programs)

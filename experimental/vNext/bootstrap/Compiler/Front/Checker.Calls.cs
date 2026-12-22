@@ -1893,7 +1893,7 @@ public sealed partial class Checker {
         if (part.Kind == SyntaxKind.Element && part.Nodes.Count == 2 && outer.Type is Ty.Population p) {
             var index = Index(part, p.Count);
             return index.Type.IsUnknown ? null : outer with {
-                Offset = outer.Offset + (int)OffsetIn(p, MembersAt), Indices = outer.Indices.Append((index, new Ty.View(p.Element, false).Stride)).ToArray(), Type = p.Element, Home = outer, MemberOf = null,
+                Offset = outer.Offset + (int)OffsetIn(p, MembersAt(p)), Indices = outer.Indices.Append((index, new Ty.View(p.Element, false).Stride)).ToArray(), Type = p.Element, Home = outer, MemberOf = null,
             };
         }
         if (part.Kind == SyntaxKind.Select && part.Token(TokenKind.Name) is { } member && Inside(outer, part.TextOf(member), member.Span) is { } inside) {

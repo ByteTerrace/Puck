@@ -64,3 +64,4 @@ is. Another is a part of one: each of its paragraphs has to read as module items
 | `crews.puck` | camps whose units heal, each by a script of its own | a population in a struct whose members have scripts |
 | `herds.puck` | herds whose moths roam and leave by their own names | a script that takes the name of a member of a population in a struct |
 | `locals.puck` | units that a tick gathers, culls and counts, and forgets when it ends | a population as a local |
+| `fleets.puck` | ships with crews of their own, whose names lead to nobody in another crew | a population in a member of another |

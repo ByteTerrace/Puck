@@ -76,7 +76,10 @@ public abstract record Ty {
         /// <summary>The module that declares it, once another looks at it.</summary>
         public string Home { get; init; } = "";
         /// <summary>One bit for each place that is taken, how often each was given, the number that tells this population from all others of its world, and the members.</summary>
-        public Record Places => new("Population", [("occupancy", new Array(U64, Rows)), ("generation", new Array(U32, Count)), ("number", U64), ("member", new Array(Element, Count))]);
+        /// A population whose members hold populations counts how many it has made, behind its number.
+        public Record Places => new("Population", Element.IsPeopled
+            ? [("occupancy", new Array(U64, Rows)), ("generation", new Array(U32, Count)), ("number", U64), ("made", U64), ("member", new Array(Element, Count))]
+            : [("occupancy", new Array(U64, Rows)), ("generation", new Array(U32, Count)), ("number", U64), ("member", new Array(Element, Count))]);
         /// <summary>What names one of its members: its place, the generation at which it was given that, and the number of the population.</summary>
         public static Record Id(string field, int count) => new($"{field}.Id", [("slot", new Plain(PType.U32, new Bounds(0, count - 1))), ("generation", U32), ("population", U64)], "") { Names = (field, count) };
         /// <summary>Gets the type of a name of one of these members.</summary>
@@ -330,7 +333,8 @@ public abstract record Ty {
     public bool Packs => this switch { Enum { Optional: true } e => e.Some.Of!.IsOpen, Record r => r.Members.Any(m => m.Type.Packs), Array a => a.Element.Packs, Maybe m => m.Of.Packs, _ => false };
 
     /// <summary>Gets whether a member of a population can be this: a value, or a struct with arrays of values, which is made and read in its place.</summary>
-    public bool Lodges => IsKept || this is Record { Asks: false } r && r.Members.All(m => m.Type is Array a ? a.Flat.Element.Lodges : m.Type.Lodges);
+    /// A member may hold a population of its own, whose members hold none.
+    public bool Lodges => IsKept || this is Record { Asks: false } r && r.Members.All(m => m.Type is Population p ? p.Element.Lodges && !p.Element.IsPeopled : m.Type is Array a ? a.Flat.Element.Lodges : m.Type.Lodges);
 
     /// <summary>Gets whether this is a population or holds one, whose number and generations outlast its members.</summary>
     public bool IsPeopled => this is Population || this is Array a && a.Element.IsPeopled || this is Record r && r.Members.Any(m => m.Type.IsPeopled);

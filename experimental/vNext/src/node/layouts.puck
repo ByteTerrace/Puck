@@ -30,6 +30,7 @@ export struct Type {
   depth: u32           // Nesting depth of arrays, structs, and payload enums.
   count: u32           // Lane count (vector), element count (array), slot count (pool or handle), field count (struct), or total enum variants.
   of: u32              // Element/underlying type index, or descriptor offset of struct field definitions.
+  pools: bool = false  /// Whether a pool lies in it, so that a pool of it counts the pools it makes.
 }
 /// Layout descriptor type tag. Unsigned integers use an "n" prefix, signed integers an "s" prefix, then bit width.
 export enum Kind: u32 {
@@ -192,6 +193,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     let of = &types[one.of]
     if one.kind == .array {
       one.depth = wrap(of.depth + 1)
+      one.pools = of.pools
     } else if one.count < 2 or one.count > 4 or width(kind = u32(of.kind)) == 0 or of.bytes > most_align {
       return .type_size
     }
@@ -270,8 +272,10 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     if one.of >= i { return .type_index }
     let of = &types[one.of]
     if one.count == 0 or one.count > most_slots { return .type_size }
-    let first = rounded(n = heads(slots = one.count), align = of.align)
+    // A pool whose members hold pools counts those it made, behind its number.
+    let first = rounded(n = heads(slots = one.count) + (if of.pools then 8 else 0), align = of.align)
     one.align = max(of.align, 8)
+    one.pools = true
     let end = rounded(n = wrap(first + one.count * rounded(n = of.bytes, align = of.align)), align = one.align)
     if end > 0x7fffffff { return .type_size }
     one.room = wrap(u32(first))
@@ -296,6 +300,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     align = max(align, of.align)
     one.depth = max(one.depth, of.depth)
     one.zeros = one.zeros and of.zeros
+    one.pools = one.pools or of.pools
   }
   pass_names(r = &r)
   one.bytes = wrap(rounded(n = end, align = align))

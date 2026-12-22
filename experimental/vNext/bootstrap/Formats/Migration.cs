@@ -597,6 +597,8 @@ public static class Derive {
                     }
                     ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)(8 * Math.Min(o1.Words, n1.Words))));
                     ops.Add(new MigrationOp.CopyBytes((uint)(oAt + Measure.Number(op, rule)), (uint)(nAt + Measure.Number(np, rule)), 8));
+                    // What a pool has made goes with it, so that no pool it makes later meets one that it made before.
+                    if (Measure.Makes(op, rule) && Measure.Makes(np, rule)) ops.Add(new MigrationOp.CopyBytes((uint)(oAt + Measure.Made(op, rule)), (uint)(nAt + Measure.Made(np, rule)), 8));
                     // In the last copied occupancy word, the shrink check clears no bits. It refuses any occupied slot being removed.
                     ops.Add(new MigrationOp.CopyBytes((uint)(oAt + o1.Generations), (uint)(nAt + n1.Generations), (uint)(4 * keep)));
                     if (op.Element == np.Element) {

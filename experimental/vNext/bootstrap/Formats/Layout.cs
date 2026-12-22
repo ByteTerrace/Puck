@@ -268,6 +268,12 @@ public static class Measure {
     /// <summary>Returns where a pool keeps its number, behind the generations.</summary>
     public static int Number(PoolType p, LayoutRule rule) => Round(Pool(p, rule).Generations + (4 * p.Capacity), 8);
 
+    /// <summary>Whether the members of a pool hold pools: then the pool counts the pools it has made, behind its number (`spec/layout.md` §3).</summary>
+    public static bool Makes(PoolType p, LayoutRule rule) => Pools(p.Element, rule).Any();
+
+    /// <summary>Returns where a pool whose members hold pools keeps how many it has made, behind its number.</summary>
+    public static int Made(PoolType p, LayoutRule rule) => Number(p, rule) + 8;
+
     /// <summary>Returns the pools anywhere in a value of <paramref name="t"/> that lies at <paramref name="at"/>, each with the way to it: a key for each member and an index for each element (`spec/layout.md` §3).</summary>
     public static IEnumerable<(PoolType Pool, int At, Seq<object> Way)> Pools(LType t, LayoutRule rule, int at = 0) {
         switch (t) {
@@ -299,7 +305,7 @@ public static class Measure {
         var stride = Round(s, a);
         var gens = 8 * words;
         // The number, of 64 bits, stands on an 8-byte boundary behind the generations.
-        var slots = Round(Round(gens + 4 * p.Capacity, 8) + 8, a);
+        var slots = Round(Round(gens + 4 * p.Capacity, 8) + 8 + (Pools(p.Element, rule).Any() ? 8 : 0), a);
         return (words, gens, slots, stride, Round(checked(slots + p.Capacity * stride), Math.Max(8, a)));
     }
 }
