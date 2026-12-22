@@ -292,8 +292,13 @@ export fn is_zero(of: [u8]) -> bool {
     let all = (if n >= chunk then load(u64x4, of[n - chunk..n]) else load(u64x4, of)) | load(u64x4, of[n - vector..n])
     return all.x | all.y | all.z | all.w == 0
   }
-  return short_zero(of = of, by = 0u128) else short_zero(of = of, by = 0u64) else short_zero(of = of, by = 0u32)
-      else short_zero(of = of, by = 0u16)
+  if n > size(u32x4) {
+    return load(u64, of)
+        | load(u64, of[size(u64)..])
+        | load(u64, of[n - size(u32x4)..n])
+        | load(u64, of[n - size(u64)..n]) == 0
+  }
+  return short_zero(of = of, by = 0u64) else short_zero(of = of, by = 0u32) else short_zero(of = of, by = 0u16)
       else (n == 0 or of[0] == 0)
 }
 

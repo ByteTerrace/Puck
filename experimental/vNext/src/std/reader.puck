@@ -63,7 +63,8 @@ export fn bytes(r: &Cursor) -> [u8] { return take(r = &r, count = word(r = &r)) 
 export fn entries(r: &Cursor) -> u32 {
   let n = word(r = &r)
   if n <= length(r.rest) { return n }
-  skip(r = &r, count = n)
+  r.rest = ""
+  r.cut = true
   return 0
 }
 

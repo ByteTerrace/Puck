@@ -41,9 +41,9 @@ export fn isa_level() -> u32 in 1..=2 {
 /// Runs code for ISA 1 from now on, whatever the processor has. Call it before anything is mapped.
 export fn force_baseline() { store(u32, address(chosen), 1) }
 
-// Returns what `isa_level` answers for a processor that gives `ebx` and `ecx` for CPUID leaf 7, on a system that saves
-// the register states in `saved` (XCR0).
-fn isa_level_from_cpuid(ebx: u32, ecx: u32, saved: u64) -> u32 in 1..=2 {
+/// Returns what `isa_level` answers for a processor that gives `ebx` and `ecx` for CPUID leaf 7, on a system that saves
+/// the register states in `saved` (XCR0).
+export fn isa_level_from_cpuid(ebx: u32, ecx: u32, saved: u64) -> u32 in 1..=2 {
   // AVX-512 F, DQ, IFMA, CD, BW and VL, then VBMI, VBMI2, GFNI and VPCLMULQDQ (Intel SDM, Volume 2, CPUID).
   let wide: u32 = (1 << 16) | (1 << 17) | (1 << 21) | (1 << 28) | (1 << 30) | (1 << 31)
   let beside: u32 = (1 << 1) | (1 << 6) | (1 << 8) | (1 << 10)
