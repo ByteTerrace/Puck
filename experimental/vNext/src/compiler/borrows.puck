@@ -43,3 +43,12 @@ export positional fn is_steady(c: &Checking.Checking, type: u32) -> bool {
   let is = c.row(type).is
   return is.form == .reference or (is.form == .view and is.marks & .sized != .none)
 }
+
+/// Whether a view of the type [type] is one of the type [to] as it stands: what can be written can be read.
+export positional fn is_shown_as(c: &Checking.Checking, type: u32, to: u32) -> bool {
+  let is = c.row(type).is
+  let want = c.row(to).is
+  if type == to { return true }
+  if is.form != .view or want.form != .view or (is.marks | want.marks) & .sized != .none { return false }
+  return c.row(is.of).same == c.row(want.of).same and (want.marks & .writes == .none or is.marks & .writes != .none)
+}

@@ -169,6 +169,16 @@ export struct Param { name: u32 = 0 type: Said = Said() }
 /// are only asked for its type.
 export struct Valued { node: u32 into: u32 = nowhere type: Said = Said() is_said: bool = false }
 
+/// An element or a part of a view that code asks for before it goes there: `&v[i] else { return }`. All that stands
+/// before the question was worked out by then, and is what it is behind it.
+export struct Test {
+  at: Found = Found()      /// Where the view begins,
+  length: Found = Found()  /// and how many elements it has, each of the type [of].
+  of: u32 = 0
+  low: Found = Found()     /// The element, or the first one of the part,
+  high: Found = Found()    /// and the end of that.
+}
+
 /// A function of the module, or one that another module shows, which has no node.
 export struct Function {
   name: u32 = 0
@@ -269,6 +279,7 @@ export struct Checking {
   pairs: Lists.List(Pair)        /// What the loops around this place leave standing.
   turn: Turn
   valued: Lists.List(Valued)     /// The `match`es that are the values of the statements around this place.
+  tests: Lists.List(Test)        /// What was asked of views in the statements around this place.
   dead: bool                     /// Whether nothing gets here.
   cuts: bool                     /// Whether a conversion takes the low bits, as it does in a `wrap`.
   keeps: bool                    /// Whether an `else` is around, so that each part that takes work has a variable.

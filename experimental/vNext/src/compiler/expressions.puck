@@ -1441,7 +1441,14 @@ positional fn standing(c: &Checking.Checking, found: Checking.Found) -> Checking
 }
 
 // [node] as an index or a length: a number, or a value of the type u64.
-positional fn counted(c: &Checking.Checking, node: u32) -> Checking.Found {
+positional fn counted(c: &Checking.Checking, node: u32) -> Checking.Found { return as_count(&c, countable(&c, node)) }
+
+positional fn as_count(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  return if c.goes_on() then Operators.into(&c, found, .u64) else found
+}
+
+// The same in the type that it has: one that a u64 holds.
+positional fn countable(c: &Checking.Checking, node: u32) -> Checking.Found {
   let outer = c.cuts
   c.cuts = false
   let found = expression(&c, node, Checking.Want(type = c.plain(.u64), kind = .u64, exact = true))
@@ -1453,7 +1460,7 @@ positional fn counted(c: &Checking.Checking, node: u32) -> Checking.Found {
     let own = c.unproved("not proved: an index of 0 or more", found, node)
     return if own.kind == .u64 then own else c.unproved("", c.number(.u64, 0, found.after), node)
   }
-  return Operators.into(&c, found, .u64)
+  return found
 }
 
 // Adds [times] times what [node] is to the strides of a place, and to the number that is returned. That is none if
@@ -1535,6 +1542,78 @@ positional fn stepped(c: &Checking.Checking, all: Places.Seen, nth: Checking.Fou
   return Places.step(&c, all.at, nth, all.of, from, plus)
 }
 
+/// Whether [node] asks for an element or a part of a view by `&`, which an `else` may be there for.
+export positional fn may_test(c: &Checking.Checking, node: u32) -> bool {
+  let inner = ungrouped(&c, node)
+  if c.kind(inner) != .Unary or c.word(inner, 0) != "&" { return false }
+  let kind = c.kind(c.part(inner, 0))
+  return kind == .Element or (kind == .Part and c.part(c.part(inner, 0), 1) != nowhere)
+}
+
+/// The condition that there is what [node] asks for by `&`, where that is not proved. [reached] gives it then, behind
+/// whatever the condition leads to.
+export positional fn tested(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let of = c.part(ungrouped(&c, node), 0)
+  let is_part = c.kind(of) == .Part
+  if is_part and c.has(of, "..=") { return never(&c, "parts up to an element", node) }
+  let outer = c.keeps
+  c.keeps = true
+  let all = seen(&c, c.part(of, 0))
+  let last = c.part(of, 2)
+  let first = countable(&c, c.part(of, 1))
+  let end = if is_part and last != nowhere then countable(&c, last) else all.length
+  c.keeps = outer
+  if not c.goes_on() { return Checking.Found() }
+  c.kept.push(&c.tests, Checking.Test(at = all.at, length = all.length, of = all.of, low = first, high = end))
+  let low = as_count(&c, first)
+  let high = as_count(&c, end)
+  let ends = is_part and last != nowhere and not Places.is_inside(&c, high, 0, all.length)
+  let begins = not Places.is_inside(&c, low, if is_part then 0 else 1, high)
+  if ends == begins {
+    return never(&c, if ends then "two checks with one `else`" else "an `else` that nothing gets to", node)
+  }
+  if ends { return Numbers.compared(&c, .at_most, high, all.length, node) }
+  return Numbers.compared(&c, if is_part then .at_most else .less, low, high, node)
+}
+
+/// What [node] asked for last with [tested], where that is there.
+export positional fn reached(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let test = c.tests.pop() else Checking.Test()
+  if not c.goes_on() { return Checking.Found() }
+  let of = c.part(ungrouped(&c, node), 0)
+  let all = Places.Seen(at = test.at, length = test.length, of = test.of)
+  let last = if c.kind(of) == .Part then c.part(of, 2) else nowhere
+  let low = again(&c, c.part(of, 1), test.low)
+  if c.kind(of) == .Element { return Borrows.taken(&c, stepped(&c, all, low, c.part(of, 1)), node) }
+  let type = c.entered(Types.Type(form = .view, marks = if all.at.writes then .writes else .none, of = all.of))
+  let is_all = low.gives == .number and low.range.low == 0
+  let at = if is_all then all.at else Places.address(&c, stepped(&c, all, low, c.part(of, 1)))
+  let more = if is_all or last == nowhere then nowhere else beyond(&c, low, last)
+  var count = if more != nowhere then counted(&c, more) else again(&c, last, test.high)
+  if not is_all and more == nowhere {
+    let high = count
+    let what = Operators.Made(op = .subtract, range = sizes(&c, low, high, all.length), ease = .early, early = true)
+    count = Operators.work(&c, what, high, again(&c, c.part(of, 1), test.low))
+  }
+  return Borrows.taken(&c, Places.view(&c, type, at, count, false), node)
+}
+
+positional fn is_simple(kind: Grammar.SyntaxKind) -> bool {
+  return kind == .Name or kind == .Number or kind == .Binary or kind == .Group
+}
+
+// [found], which [node] gave before this place, as a length or an index. What only names and numbers are in is worked
+// out again, so that nothing has to be kept for it.
+positional fn again(c: &Checking.Checking, node: u32, found: Checking.Found) -> Checking.Found {
+  let is_kept = node == nowhere or any(for at in node..max(node, c.tree.node(node).next) { not is_simple(c.kind(at)) })
+  if not is_kept { return counted(&c, node) }
+  var own = found
+  own.ease = .always
+  own.after = c.draft.here()
+  own.range = c.range(found)
+  return as_count(&c, own)
+}
+
 // `v[a..b]`: a view of some of the elements of another, or of those from `a` on.
 positional fn part_of(c: &Checking.Checking, node: u32) -> Checking.Found {
   let all = seen(&c, c.part(node, 0))
@@ -1595,10 +1674,20 @@ positional fn beyond(c: &Checking.Checking, first: Checking.Found, node: u32) ->
     let is_same = Places.is_inside(&c, side, 0, first) and Places.is_inside(&c, first, 0, side)
     c.draft.cut(from)
     let other = c.part(sum, 1 - nth)
-    let has_name = not any(for at in other..max(other, c.tree.node(other).next) { c.kind(at) == .Invoke })
+    let has_name = is_length(&c, other)
+        or not any(for at in other..max(other, c.tree.node(other).next) { c.kind(at) == .Invoke })
     if is_same and has_name and c.goes_on() { return other }
   }
   return nowhere
+}
+
+// Whether [node] is the length of what goes by a name.
+positional fn is_length(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Invoke or c.word(node, 0) != "length" or c.meaning(c.name("length")).means != .nothing {
+    return false
+  }
+  let of = argument(&c, node, 0)
+  return c.kind(of) == .Name and c.meaning(c.name(c.word(of, 0))).means == .local
 }
 
 // How many elements lie from [first] to before [end], of a view that has [length].
