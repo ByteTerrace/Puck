@@ -27,17 +27,8 @@
 /// from places that stand written beside the table, and wrong places make no words.
 module Automata
 
-/// The most states of an automaton: each has a place of its own in a word of 64 bits.
-export const most_states: u32 = 64
-
-/// The most symbols of an automaton: the values of a byte.
-export const most_symbols: u32 = 256
-
 /// The move that rejects.
 export const reject: u8 = 255
-
-/// The walks that the search for the UTF-8 automaton of the module Utf8 takes in words of 32 bits, with room to spare.
-export const most_walks: u64 = 1 << 27
 
 // The bits at even places.
 const even: u64 = 0x5555555555555555
@@ -388,6 +379,31 @@ export fn place(table: [u8], symbols: u32 in 1..=256, bits: u32, patience: u64, 
   )
 }
 
+// Whether a walk of 16 symbols goes by the words where it goes by the table, and stays rejected: for seven states, more
+// than lie side by side in 32 bits, over two symbols. A move is three bits of `moves`, and seven rejects.
+fn follows(moves: u64, wide: bool, walk: u32) -> bool {
+  let table = stack([u8; 14])
+  for i in 0..14 {
+    let to = (moves >> (3 * i)) & 7
+    table[i] = if to == 7 then reject else u8(to)
+  }
+  let bits: u32 = if wide then 64 else 32
+  let at = stack([u8; 7])
+  if not place(table = table, symbols = 2, bits = bits, patience = 4096, into = &at) { return true }
+  var state: u8 = 0
+  var packed: u64 = at[0]
+  for i in 0..16 {
+    let symbol = (walk >> i) & 1
+    let made = word(table = table, symbols = 2, offsets = at, bits = bits, symbol = symbol) else { return false }
+    packed = made >> (packed & (if wide then 63 else 31))
+    if state != reject { state = table[u32(state) * 2 + symbol] else reject }
+    if state_of(offsets = at, packed = packed, bits = bits) != state { return false }
+  }
+  return true
+}
+
+property(moves: u64, wide: bool, walk: u32) { follows(moves = moves, wide = wide, walk = walk) }
+
 /// Returns the place that `place` gives `state`, or 255 where it gives none. A constant works the places of a small
 /// table out with it, one state at a time, in a table formula over the states.
 export fn place_of(table: [u8], symbols: u32 in 1..=256, bits: u32, patience: u64, state: u32 in 0..64) -> u8 {
@@ -402,20 +418,16 @@ export fn place_of(table: [u8], symbols: u32 in 1..=256, bits: u32, patience: u6
 
 // ---- Running
 
-/// Returns the running value after `symbol`, for words of 32 bits. Only the low 5 bits of `packed` are read.
-export fn step32(words: [u32; 256], packed: u32, symbol: u8) -> u32 { return words[symbol] >> (packed & 31) }
-
-/// Returns the running value after `symbol`, for words of 64 bits. Only the low 6 bits of `packed` are read.
-export fn step64(words: [u64; 256], packed: u64, symbol: u8) -> u64 { return words[symbol] >> (packed & 63) }
-
-/// Returns the running value after all of `bytes`, from `packed`, for words of 32 bits.
+/// Returns the running value after all of `bytes`, from `packed`, for words of 32 bits. Only the low 5 bits of the
+/// running value are read.
 export fn run32(words: [u32; 256], packed: u32, bytes: [u8]) -> u32 {
   var state = packed
   for i in 0..length(bytes) bound greatest(u32) { state = words[bytes[i]] >> (state & 31) }
   return state
 }
 
-/// Returns the running value after all of `bytes`, from `packed`, for words of 64 bits.
+/// Returns the running value after all of `bytes`, from `packed`, for words of 64 bits. Only the low 6 bits of the
+/// running value are read.
 export fn run64(words: [u64; 256], packed: u64, bytes: [u8]) -> u64 {
   var state = packed
   for i in 0..length(bytes) bound greatest(u32) { state = words[bytes[i]] >> (state & 63) }
@@ -442,6 +454,19 @@ export fn run_four32(words: [u32; 256], a: [u8], b: [u8], c: [u8], d: [u8], stat
   return (p, q, r, s)
 }
 
+property(bytes: [u8], states: u32x4) {
+  let n = length(bytes) / 4
+  let a = bytes[0..n]
+  let b = bytes[n..2 * n] else { return false }
+  let c = bytes[2 * n..3 * n] else { return false }
+  let d = bytes[3 * n..4 * n] else { return false }
+  let ends = run_four32(words = counts, a = a, b = b, c = c, d = d, states = states) else { return false }
+  ends.x == run32(words = counts, packed = states.x, bytes = a)
+  ends.y == run32(words = counts, packed = states.y, bytes = b)
+  ends.z == run32(words = counts, packed = states.z, bytes = c)
+  ends.w == run32(words = counts, packed = states.w, bytes = d)
+}
+
 // Three states that go round by the symbols 1 and 2 and stay by the symbol 0, and the last rejects the symbol 2.
 const round: [u8; 9] = [0, 1, 1, 1, 2, 2, 2, 0, reject]
 
@@ -454,6 +479,11 @@ const counts: [u32; 256] = [for b in 0..256 {
     let made = word(table = tally, symbols = 2, offsets = counted, bits = 32, symbol = min(b, 1)) else 0
     u32(made & 0xFFFFFFFF)
   }]
+const counted64: [u8; 6] = [for s in 0..6 { place_of(table = tally, symbols = 2, bits = 64, patience = 0, state = s) }]
+const counts64: [u64; 256] = [for b in 0..256 {
+    let made = word(table = tally, symbols = 2, offsets = counted64, bits = 64, symbol = min(b, 1)) else 0
+    made
+  }]
 
 example {
   counted[0] == 0
@@ -461,6 +491,7 @@ example {
   packs(table = tally, symbols = 2, offsets = counted, bits = 32)
   // Seven ones from the first state end in the second.
   state_of(offsets = counted, packed = run32(words = counts, packed = counted[0], bytes = ones), bits = 32) == 1
+  state_of(offsets = counted64, packed = run64(words = counts64, packed = counted64[0], bytes = ones), bits = 64) == 1
 }
 
 example {

@@ -146,6 +146,7 @@ public static class Runner {
             new("gpu/values", GpuValueLaws.DeviceValues, seed => GpuValueLaws.OnDevice(seed, 4), Alone: true),
             new("xxh3/reference", Xxh3Laws.Reference),
             new("std/xxh3", Xxh3Laws.Language),
+            new("std/utf8", Utf8Laws.Hold, Utf8Laws.Hold),
             new("std/sha256-paths", Sha256Laws.Paths),
             new("std/sha384", StdLaws.Sha384),
             new("std/p384-references", StdLaws.P384References),

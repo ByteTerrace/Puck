@@ -75,9 +75,8 @@ const moves: [u8; 3072] = [for i in 0..3072 { move(state = i / 256, byte = i % 2
 
 // The places of the twelve states in a word of 32 bits. `Automata.place` finds them from `moves` alone, in 47,755,244
 // walks: too long for a constant, which is given 4,194,304 steps for a call, and for a program to wait for at its
-// start. So they stand here, and the law std/automata finds them again and holds them against these. The words are
-// worked out from `moves` under them, and if they did not pack `moves`, no word would be made and the example below
-// would fail.
+// start. So they stand here. The words are worked out from `moves` under them, and if they did not pack `moves`, no
+// word would be made and the example below would fail.
 const placed: [u8; 12] = [2, 16, 13, 7, 30, 9, 15, 0, 22, 19, 26, 20]
 
 /// The word of each byte: a step shifts the word of the byte right by the low 5 bits of the running value.
@@ -150,6 +149,13 @@ export fn past_ascii(bytes: [u8], from: u32) -> u32 {
     at = at + 1
   }
   return u32(min(at, n))
+}
+
+property(plain: [u8], at: u32 in 0..80, from: u32 in 0..=80) {
+  let text = stack([u8; 80])
+  for i in 0..80 { text[i] = (plain[i] else 0) & 0x7F }
+  text[at] = 0x80
+  past_ascii(bytes = text, from = from) == (if from <= at then at else 80)
 }
 
 // The bytes of a stream when four run side by side, and how early the later three begin.
