@@ -46,6 +46,8 @@ internal sealed class KeptBody {
     internal abstract record Deed {
         /// <summary>Interned a string as a table.</summary>
         public sealed record Interned(string Text) : Deed;
+        /// <summary>Put the numbers of a list into the module.</summary>
+        public sealed record Listed(PType Kind, Seq<UInt128> Values) : Deed;
         /// <summary>Used the built-in table of the host interface's digest.</summary>
         public sealed record HostHashed : Deed;
         /// <summary>Copied a table of another module.</summary>
@@ -150,6 +152,7 @@ public sealed partial class Checker {
         foreach (var deed in kept.Deeds) {
             switch (deed) {
                 case KeptBody.Deed.Interned x: Text(x.Text); break;
+                case KeptBody.Deed.Listed x: Listed(x.Kind, x.Values); break;
                 case KeptBody.Deed.HostHashed: ResolveTable(HostHash, default); break;
                 case KeptBody.Deed.Tabled x: Lay(x.Name, x.Element, x.From); break;
                 case KeptBody.Deed.Imported x: Use(Own(x.Symbol)); break;

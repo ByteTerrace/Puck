@@ -316,6 +316,7 @@ public sealed partial class Checker {
             case SyntaxKind.ArrayType or SyntaxKind.ViewType: return Bad("T011", s.Span, new("Expected a value, but found a type") {
                     Help = "Pass a value or construct an instance of this type.",
                 }, Stand(s.Span, "0"));
+            case SyntaxKind.List when where == Where.Constant && want is Ty.View { IsRun: true } run: return Run(s, run);
             case SyntaxKind.List: return want is { IsUnknown: true } ? UnknownValue : want is null ? Bad("T011", s.Span, new("Cannot infer an array type for this list") {
                     Help = "For a table, declare `const table: [u32; 2] = [1, 2]`. For a vector, use parentheses.",
                 }, Stand(s.Span, "0"))
@@ -1463,13 +1464,16 @@ public sealed partial class Checker {
                 var range = Enumerable.Range(0, table.Count).Select(row => Range.Exactly(Literals.Number(wide, all.Select(c => c.Values[row]).ToArray()))).Aggregate((a, b) => a.Join(b));
                 return new Build(type, all.Select(_ => Number(Ty.U64)).ToArray()) { Range = range };
             }
+            // Where the run of this row begins among the bytes of all, and its length.
+            Expr Pointed(Ty.View type) => View(type, new Advance(new SymbolAddress(table.Pool!.Name), Number(new Ty.Plain(columns.Peek().Element))), In(Number(new Ty.Plain(columns.Peek().Element)), Ty.U64));
             Expr Texted(Expr view, int column) {
                 rowTexts[view] = new(name, column, i);
                 return view;
             }
             Expr Whole(Ty type) => type switch {
                 { IsUnknown: true } => UnknownValue,  // Element error already reported; no column emitted.
-                { IsText: true } => Texted(View((Ty.View)type, new Advance(new SymbolAddress(table.Pool!.Name), Number(new Ty.Plain(columns.Peek().Element))), In(Number(new Ty.Plain(columns.Peek().Element)), Ty.U64)), first - 2),
+                { IsText: true } => Texted(Pointed((Ty.View)type), first - 2),
+                { IsRun: true } => Pointed((Ty.View)type),
                 Ty.Record r => new Build(r, r.Members.Select(m => Whole(m.Type)).ToArray()),
                 Ty.Plain { Type.IsVector: true } v => Enumerable.Range(0, v.Type.Lanes).Select(_ => Number(v.Lane)).ToArray() is var lanes
                     ? new Build(v, lanes) { Range = v.Type.IsFloat ? default : lanes.Select(l => l.Range).Aggregate((a, b) => a.Join(b)) } : UnknownValue,

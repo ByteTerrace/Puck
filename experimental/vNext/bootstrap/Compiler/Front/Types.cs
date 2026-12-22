@@ -433,10 +433,12 @@ public abstract record Ty {
 
     /// <summary>Gets whether this is <c>[u8]</c> to read, as a text literal gives it.</summary>
     public bool IsText => this is View { Writes: false, Count: null, One: false, Element: Plain { Limits: null, Type: { Kind: Kind.U8, IsVector: false } } };
-    /// <summary>Gets whether a constant can hold a value of this type: numbers, enums, texts and structs of these.</summary>
-    public bool IsConstant => IsText || (this is Record r ? !InPlace && r.Members.All(m => m.Type.IsConstant) : !InPlace && !HoldsView && Leaves.Any() && Leaves.All(l => l.Kind != Kind.Ptr));
-    /// <summary>For each number that holds a value of this type, whether it says where a text begins. The next one is its length.</summary>
-    public IEnumerable<bool> TextLanes => this is Record r ? r.Members.SelectMany(m => m.Type.TextLanes) : IsText ? [true, false] : Enumerable.Repeat(false, Leaves.Sum(l => l.Lanes));
+    /// <summary>Gets whether this is a view to read of numbers or of enums that are one number, such as a text. A constant can hold what it shows.</summary>
+    public bool IsRun => this is View { Writes: false, Count: null, One: false, Element: Plain or Enum } v && v.Element.Held is { IsVector: false, IsWide: false, Kind: not Kind.Ptr };
+    /// <summary>Gets whether a constant can hold a value of this type: numbers, enums, runs of them and structs of these.</summary>
+    public bool IsConstant => IsRun || (this is Record r ? !InPlace && r.Members.All(m => m.Type.IsConstant) : !InPlace && !HoldsView && Leaves.Any() && Leaves.All(l => l.Kind != Kind.Ptr));
+    /// <summary>For each number that holds a value of this type, whether it says where a run begins. The next one is its length.</summary>
+    public IEnumerable<bool> TextLanes => this is Record r ? r.Members.SelectMany(m => m.Type.TextLanes) : IsRun ? [true, false] : Enumerable.Repeat(false, Leaves.Sum(l => l.Lanes));
 
     /// <summary>Gets whether this type is pinned to a single storage location (references, owner inputs, or fixed-length views) and restricted to parameters and inferred <c>let</c> bindings (<c>spec/lang.md §11</c>).</summary>
     public bool IsPlace => this is Ref or Owner or View { Count: not null };

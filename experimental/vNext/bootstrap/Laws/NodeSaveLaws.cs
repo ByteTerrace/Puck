@@ -216,7 +216,7 @@ public static unsafe partial class NodeLaws {
             var began = from.ToArray();
             told = $"seed {seed}, run {run}, {fate}";
             using (h = new NodeHost(Product, MappedModules.Headless.Value.Node.Products.Concat(Slices.First.Products).Concat(Slices.Constant.Products), store: store, disk: Step)) {
-                if (run % 2 == 0) h.EnterStore();
+                if (run % 2 == 0 && !OperatingSystem.IsWindows()) h.EnterStore();  // Windows has no wait for many files, and a store cannot go while this process has joined it.
                 h.Logged = l => Assert.True(!h.OnTickThread || !l.Contains("its play could not be saved", StringComparison.Ordinal), "tick thread must not log 'its play could not be saved' (output can block)");
                 var before = InStore();
                 Play(run);

@@ -641,6 +641,7 @@ public sealed partial class Checker {
         { Type: Ty.View { Count: { } n } } => Number(n),
         Read { Type: Ty.View } r => new Read(r.Place with { Leaf = r.Place.Leaf + 1, Count = 1, Type = Ty.U64 }),
         Build { Type: Ty.View, Parts: [_, var length] } => length,
+        Sequence { Then: Build { Type: Ty.View, Parts: [_, Literal length] } } => length,
         _ => null,
     };
 
@@ -665,7 +666,7 @@ public sealed partial class Checker {
         atCall = null;
         if (types.Any(t => t is Ty.Behaviour)) return Handing(s, types);
         var args = ArgumentsOf(s);
-        var values = args.Select((a, i) => i == 0 && s.Leads ? Leading(s, types[0]) : i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s) : i < types.Count ? Fit(a.Value, types[i]) : Bind(a.Value, null)).ToArray();
+        var values = args.Select((a, i) => i == 0 && s.Leads ? Leading(s, types[0]) : i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s) : i < types.Count ? Passed(a.Value, types[i]) : Bind(a.Value, null)).ToArray();
         return values.Any(v => v.Type.IsUnknown) ? null : new Seq<Expr>(values);
     });
 
