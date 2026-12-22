@@ -100,6 +100,7 @@ positional fn nested(
   let kind = c.kind(node)
   var want = asked
   if kind != .Name and kind != .Group and kind != .Binary { want.is_sum = false }
+  if kind != .Group and kind != .Instead { want.is_place = false }
   if kind == .Number { return literal(&c, node) }
   if kind == .Name { return named(&c, node, want) }
   if kind == .Group and c.count(node) == 1 { return expression(&c, c.part(node, 0), want) }
@@ -1461,7 +1462,6 @@ positional fn spans(c: &Checking.Checking, q: &Queries.Query, last: u32) {
       else Bounds.between(x.low, sat(min(sat(y.high + q.extra), sat(x.high + q.turns)) - 1))
   q.first = first
   q.end = end
-  q.narrows = trips > 0 and is_steady(&c, high)
 }
 
 // The same for a loop over the elements of what [over] is.
@@ -1492,22 +1492,7 @@ positional fn walked(c: &Checking.Checking, q: &Queries.Query, over: u32) {
   q.is_indexed = all.length.gives == .number
   q.walks = all
   q.table = table
-  let is_given = c.kind(over) != .Name and c.draft.code.maker(all.length.value) == nowhere
-  q.narrows = all.length.gives == .value and (all.is_kept or is_given or is_steady(&c, over))
   q.each = c.name(c.word(q.node, 1))
-}
-
-/// Whether [node] is a name that never changes or a member of what has one, or the length of that.
-export positional fn is_steady(c: &Checking.Checking, node: u32) -> bool {
-  let is_length = c.kind(node) == .Invoke and c.built_in(node).does == .length
-  let name = if is_length then c.part(c.part(c.part(node, 1), 0), 0) else node
-  if c.kind(name) == .Select {
-    let place = Records.place(&c, name)
-    return place.locals.count > 0 and place.lane == nowhere and not place.changes
-  }
-  if c.kind(name) != .Name { return false }
-  let what = c.meaning(c.name(c.word(name, 0)))
-  return what.means != .local or not (c.locals.get(what.at) else Checking.Local()).changes
 }
 
 /// Whether [kind] is that of a node that says a type.
@@ -1769,8 +1754,8 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
   return never(&c, .sat_of_other_values, node)
 }
 
-// Whether no part of [node] has a type of its own: `(if x > 0 then 1 else 2) + most`, after `const most = 3`.
-positional fn is_untyped(c: &Checking.Checking, node: u32) -> bool {
+/// Whether no part of [node] has a type of its own: `(if x > 0 then 1 else 2) + most`, after `const most = 3`.
+export positional fn is_untyped(c: &Checking.Checking, node: u32) -> bool {
   let end = c.tree.node(node).next
   var at = node
   while at < end bound nowhere {
@@ -3541,6 +3526,7 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
     exact = to.kind.is_integer(),
     is_wide = to.kind.bytes() > 16,
     is_sum = c.fails,
+    is_place = true,
   )
   let found = expression(&c, node, want)
   // Numbers differ in nothing but where they lie, which the place asks for.
@@ -3725,6 +3711,8 @@ positional fn rather(
   let is_whole = Optionals.is_one(&c, want.type)
   var place = if is_whole then Optionals.inner(&c, want.type) else Checking.Said(type = want.type, kind = want.kind)
   place.limits = Bounds.full(place.kind)
+  // An operand has the type of its first value.
+  if place.kind.is_integer() and not is_whole and not want.is_place { place = Checking.Said() }
   let found = failing(&c, alternative(&c, node, nth), place)
   if not c.goes_on() { return found }
   let is_alone = c.checks.count == from
@@ -3763,8 +3751,14 @@ positional fn following(
   let mark = c.learned.mark()
   let outer = Elses.aside(&c)
   let next = alternative(&c, node, wrap(nth + 1))
+  var own = want
+  if to.kind.is_integer() {
+    own.type = to.type
+    own.kind = to.kind
+    own.is_place = true
+  }
   var other = if alternative(&c, node, wrap(nth + 2)) != nowhere
-      then (rather(&c, node, wrap(nth + 1), want) else never(&c, .deep_expressions, node))
+      then (rather(&c, node, wrap(nth + 1), own) else never(&c, .deep_expressions, node))
       else strict_fitted(&c, next, to)
   c.fails = outer
   other.range = c.range(other)

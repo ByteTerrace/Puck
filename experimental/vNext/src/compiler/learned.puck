@@ -649,6 +649,11 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
       // What is taken away is no more than what it is taken from less what is left.
       l.meet(&d, second, Bounds.between(least(i256), sat(l.range(&d, first).high - now.low)))
       return
+    } else if step.op == .divide and two.is_one() and two.low > 0 and one.low >= 0 {
+      // `n / 2` is 1 or more only where `n` is 2 or more.
+      let over = sat(sat(now.high + 1) * two.low)
+      now = Bounds.between(sat(max(now.low, 0) * two.low), if over == greatest(i256) then over else sat(over - 1))
+      at = first
     } else if step.op == .remainder and two.is_one() and two.low > 0 and one.low >= 0 {
       now = dividing(one, max(two.low, 1), now)
       at = first
@@ -888,10 +893,12 @@ positional fn are_apart(l: &Learned, d: &Draft.Draft, a: Spot, size: u32, b: Spo
   return sat(between.high + size) <= 0 or between.low >= other
 }
 
-/// Knows again what places held where [kept] was taken back.
+/// Knows again what places held where [kept] was taken back. What was known before by the same name stays, since what
+/// says that the value read later is the same number went with [kept].
 export positional fn recall(l: &Learned, d: &Draft.Draft, kept: Kept) {
   for k in 0..kept.memory.count {
     let one = l.kept_memory.get(wrap(kept.memory.at + k)) else { break }
+    if one.name != 0 and any(for had in l.seen() { had.name == one.name and not had.is_gone }) { continue }
     d.code.room.push(&l.memory, one)
   }
 }

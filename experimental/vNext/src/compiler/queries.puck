@@ -39,7 +39,7 @@ export struct Query {
   extra: i256 in 0..=1 = 0                  /// and 1 if it reaches that.
   turns: i64 in 1..=most_turns = 1          /// The most turns that it can take.
   is_indexed: bool = false   /// Whether both ends are numbers.
-  narrows: bool = false      /// Whether the end has a name that never changes, of which a turn says something.
+
   walks: Places.Seen = Places.Seen()  /// What it goes over, if it does not only count,
   table: u32 = 0             /// 1 more than the number of the table that this is, or 0,
   over_again: u32 = nowhere  /// or the node that says so, if each turn works that out again,
@@ -92,10 +92,9 @@ export positional fn open(c: &Checking.Checking, q: &Query) {
   if let known = &c.draft.about.items[counter] { known.counts = true }
   if q.end.gives == .value {
     c.learned.learn(&c.draft, counter, 1 - q.extra, q.end.value)
-    if q.narrows {
-      let least = sat(c.range(q.first).low + (1 - q.extra))
-      c.learned.refine(&c.draft, q.end.value, Bounds.between(least, greatest(i256)))
-    }
+    // There is no turn unless the end lies past where it begins.
+    let least = sat(c.range(q.first).low + (1 - q.extra))
+    c.learned.refine(&c.draft, q.end.value, Bounds.between(least, greatest(i256)))
   }
   if not c.is_free(q.name) { c.stop(.name_of_its_own, q.node) }
   q.one = c.value(counter, q.type.type, c.draft.here())
