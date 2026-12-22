@@ -58,12 +58,14 @@ import Learned
 import Limbs
 import Lists
 import Pages
+import Opens
 import Pir
 import Places
 import Records
 import Recursion
 import Statements
 import Structs
+import Texts
 import Types
 import Wides
 
@@ -162,6 +164,8 @@ positional fn module(c: &Checking.Checking) {
     row.name = c.symbol(one.name)
     c.kept.push(&c.module.functions, row)
   }
+  Opens.agree(&c)
+  let _ = c.is_done(0, false)
   // What holds for all functions together is only known where all are.
   if c.stops.count > 0 { return }
   if c.goes_on() { Recursion.all(&c, functions) }
@@ -270,7 +274,8 @@ positional fn constant(c: &Checking.Checking, at: u32) {
 // Works out what the function [at] takes and gives.
 positional fn signature(c: &Checking.Checking, at: u32) {
   let own = &c.functions.items[at] else { return }
-  if c.child(own.node, .Where) != nowhere { c.stop("open types", own.node) }
+  let meanings = c.meanings.count
+  own.opens = Opens.declare(&c, own.node)
   own.params.at = c.params.count
   var part = c.first(own.node)
   while part != nowhere and c.goes_on() bound nowhere {
@@ -287,9 +292,9 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     } else if kind == .Depth {
       own.params.count = sat(c.params.count - own.params.at)
       Recursion.state(&c, at, part)
-    } else if kind == .Bound or kind == .Where or kind == .Fact {
+    } else if kind == .Bound or kind == .Fact {
       c.stop(Expressions.not_yet(kind), part)
-    } else if kind != .Block {
+    } else if kind != .Block and kind != .Where {
       own.gives = Expressions.given(&c, part)
       Records.shades(&c, at, own.gives.type)
       if own.is_exported { Structs.shown(&c, own.gives.type, part) }
@@ -297,6 +302,13 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     part = c.after(own.node, part)
   }
   own.params.count = sat(c.params.count - own.params.at)
+  for k in 0..own.opens.count {
+    let open = c.opens.get(wrap(own.opens.at + k)) else 0
+    let is_said = Opens.has(&c, own.gives.type, open)
+        or any(for param in c.params_of(own.params) { Opens.has(&c, param.type.type, open) })
+    if not is_said { c.stop("not proved: a parameter or a result of the open type", own.node) }
+  }
+  c.forget(meanings)
 }
 
 // Writes the code of the function [at] and puts it into the module.
@@ -312,6 +324,8 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let last = c.module.functions.get(sat(c.module.functions.count - 1)) else Pir.Function()
   c.fillers = if c.module.functions.count == 0 then 0 else sat(last.fillers.at + last.fillers.count)
   c.module.fillers.count = min(c.module.fillers.count, c.fillers)
+  c.distances = if c.module.functions.count == 0 then 0 else sat(last.distances.at + last.distances.count)
+  c.module.distances.count = min(c.module.distances.count, c.distances)
   c.says.count = 0
   c.loops = 0
   c.dead = false
@@ -332,6 +346,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let meanings = c.meanings.count
   let calls = c.calls.count
   let body = c.child(own.node, .Block)
+  Opens.again(&c, own.opens)
   c.leaves = Statements.needs_left(&c, body)
   if c.leaves {
     let zero = d.constant(.u32, 0, c.labels.c)
@@ -340,7 +355,8 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let gives = Records.leaves(&c, own.gives.type)
   if gives.count > 0 {
     for nth in 0..gives.count {
-      c.kept.push(&c.args, Records.held_zero(&c, Checking.held_as(c.numbers.get(wrap(gives.at + nth)) else own.gives)))
+      let one = c.numbers.get(wrap(gives.at + nth)) else own.gives
+      c.kept.push(&c.args, Records.held_zero(&c, c.held_as(one.kind, one.type)))
     }
     let like = Checking.Local(label = c.labels.result, type = own.gives.type, limits = own.gives.limits)
     c.result = Statements.stand(&c, like, c.args.used())
@@ -389,6 +405,12 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
   row = Pir.begin(of = &m)
   row.name = c.symbol(own.name)
   row.fillers.at = c.fillers
+  row.distances.at = c.distances
+  for k in 0..own.opens.count {
+    let open = c.row(c.opens.get(wrap(own.opens.at + k)) else 0).is
+    c.kept.push(&m.openings, Pir.Opening(name = c.symbol(opening(&c, own.name, c.text(open.name))), is_type = true))
+  }
+  row.takes.count = own.opens.count
   let first = m.params.count
   for param in c.params_of(own.params) {
     let is = c.row(param.type.type).is
@@ -404,9 +426,9 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
   let gives = Records.leaves(&c, own.gives.type)
   for nth in 0..gives.count {
     let one = c.numbers.get(wrap(gives.at + nth)) else own.gives
-    for _ in 0..Limbs.count(one.kind) {
-      c.kept.push(&m.outcomes, Pir.Outcome(type = Pir.vector(kind = Limbs.part(one.kind), lanes = one.lanes)))
-    }
+    var type = c.held_as(one.kind, one.type)
+    type.kind = Limbs.part(one.kind)
+    for _ in 0..Limbs.count(one.kind) { c.kept.push(&m.outcomes, Pir.Outcome(type = type)) }
   }
   row.gives.count = sat(m.outcomes.count - row.gives.at)
   c.kept.push_all(&m.steps, to.steps.used())
@@ -417,6 +439,16 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
   c.kept.push_all(&m.names, c.draft.code.names.used())
   Pir.finish(of = &m, function = &row)
   c.kept.push(&m.functions, row)
+}
+
+// The name `f'of'T` of the type [open] that the function [name] leaves open. No program writes such a name.
+positional fn opening(c: &Checking.Checking, name: u32, open: [u8]) -> u32 {
+  let line = stack(Texts.Writer)
+  line.to = c.kept.zeros(length(c.names.text(name)) + length(open) + 4)
+  line.write(c.names.text(name))
+  line.write("'of'")
+  line.write(open)
+  return c.name(line.written() else "")
 }
 
 // ---- What holds for all functions together

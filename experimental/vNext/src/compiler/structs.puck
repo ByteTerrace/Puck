@@ -5,6 +5,7 @@ module Structs
 import Checking
 import Edited
 import Expressions
+import Opens
 import Pir
 import Records
 import Types
@@ -54,7 +55,12 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     row.type = Variants.declared(&c, own)
     return
   }
-  let parts: &[Types.Part] = c.kept.zeros(c.count(own.node))
+  let meanings = c.meanings.count
+  let from = c.opens.count
+  let opens = Opens.declare(&c, own.node)
+  let given = Opens.listed(&c, Pir.rows(of = c.opens.items, span = opens) else [])
+  c.opens.count = min(c.opens.count, from)
+  let parts: &[Types.Part] = c.kept.zeros(sat(c.count(own.node) - opens.count))
   var part = c.first(own.node)
   for k in 0..length(parts) {
     if c.kind(part) != .Member { c.stop(Expressions.not_yet(c.kind(part)), part) }
@@ -62,6 +68,12 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     parts[k] = member(&c, part)
     if any(for before in 0..k { parts[before].name == parts[k].name }) { c.stop("not proved: a name of its own", part) }
     part = c.after(own.node, part)
+  }
+  c.forget(meanings)
+  for open in Opens.list(&c, given) {
+    if not any(for one in parts { Opens.has(&c, one.type, open) }) {
+      c.stop("not proved: a member of the open type", own.node)
+    }
   }
   if length(parts) == 0 { c.stop("structs without members", own.node) }
   // `Pair(p)` would be a `Pair` at the address `p`.
@@ -73,6 +85,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     name = c.run(c.names.text(own.name)),
     home = c.run(""),
     parts = types.enter_parts(parts),
+    given = if opens.count == 0 then 0 else given,
   ))
 }
 

@@ -50,7 +50,7 @@ static class Both {
         return true;
     }
 
-    /// <param name="asked">Modules to tell all of, reasons to list the places of, `other` for the functions that differ, or `same` for those that do not. Nothing asks for the sums.</param>
+    /// <param name="asked">Modules to tell all of, reasons to list the places of, `Module.function` for its code in both, `other` for the functions that differ, or `same` for those that do not. Nothing asks for the sums.</param>
     public static bool Say(string home, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
         if (Checked(home, shelf, say) is not var (all, ours)) return false;
         var rows = new ConcurrentBag<Row>();
@@ -68,10 +68,12 @@ static class Both {
             var stopped = stops.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).ToArray();
             foreach (var s in stopped.Where(s => s[0].Length > 0 && theirs.ContainsKey(s[0])).DistinctBy(s => s[0])) rows.Add(new(name, s[0], Sort.Stopped, s[2], At(int.Parse(s[1]))));
             foreach (var s in stopped.Where(s => !theirs.ContainsKey(s[0]))) rows.Add(new(name, "", Sort.Stopped, s[2], At(int.Parse(s[1]))));
+            foreach (var s in stopped.Where(s => asked.Contains($"{name}.{s[0]}") && theirs.ContainsKey(s[0])).DistinctBy(s => s[0])) say($"{name}.{s[0]} in C#:\n{theirs[s[0]]}\n\n{name}.{s[0]} stops: {s[2]}");
             var good = true;
             var taken = text.Split("\n}\n").Select(t => t.Trim('\n')).Where(t => t.Contains("fn @", StringComparison.Ordinal)).ToDictionary(t => t[(t.IndexOf("fn @", StringComparison.Ordinal) + 4)..].Split('(')[0].Trim(), t => t[t.IndexOf("fn @", StringComparison.Ordinal)..], StringComparer.Ordinal);
             foreach (var (f, code) in taken) {
                 if (!theirs.TryGetValue(f, out var wanted)) continue;
+                if (asked.Contains($"{name}.{f}")) say($"{name}.{f} in C#:\n{wanted}\n\n{name}.{f} in Puck:\n{code}");
                 // What a function does as a whole hangs on those that it calls, and is only known where all are taken.
                 var differs = Differs(Bare(wanted, why is null), Bare(code.TrimEnd('\n', '}'), why is null));
                 if (differs is not null) good = false;

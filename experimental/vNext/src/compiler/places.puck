@@ -15,6 +15,7 @@ import Bounds
 import Checking
 import Kinds
 import Learned
+import Opens
 import Operators
 import Pir
 import Records
@@ -91,12 +92,29 @@ export positional fn root(c: &Checking.Checking, name: u32, address: u32) -> u32
 
 /// What lies [bytes] behind the address or place [at], as a place of the type [type].
 export positional fn past(c: &Checking.Checking, at: Checking.Found, bytes: u32, type: u32) -> Checking.Found {
-  var own = if bytes > 0 and at.offset > 0 then address(&c, at) else at
+  var own = if bytes > 0 and (at.offset > 0 or at.over.shape != 0) then address(&c, at) else at
   own.gives = .place
   own.kind = .none
   own.type = type
   own.offset = sat(own.offset + bytes)
   if own.offset > greatest(i32) / 2 { c.stop("places that lie far behind their address", 0) }
+  return own
+}
+
+// The same for a member or an element [over] what leaves types open. In what goes by names it lies [bytes] further.
+positional fn past_open(
+  c: &Checking.Checking,
+  at: Checking.Found,
+  over: Pir.Distance,
+  bytes: u32,
+  type: u32,
+) -> Checking.Found {
+  var own = if at.offset > 0 or at.over.shape != 0 then address(&c, at) else at
+  own.gives = .place
+  own.kind = .none
+  own.type = type
+  own.over = over
+  own.spot = moved(&c, c.learned.spot(own.spot), bytes, c.learned.strides.count)
   return own
 }
 
@@ -116,7 +134,15 @@ export positional fn address(c: &Checking.Checking, at: Checking.Found) -> Check
     let was = c.learned.spot(at.spot)
     own.spot = moved(&c, was, at.offset, c.learned.strides.count)
   }
+  if at.over.shape != 0 {
+    c.path.clear()
+    let step = Pir.Step(op = .offset, extra = way(&c, at).past)
+    own.value = c.draft.put(step, [at.value], Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+    own.after = c.draft.code.maker(own.value)
+    own.fresh = true
+  }
   own.offset = 0
+  own.over = Pir.Distance()
   own.gives = .value
   own.kind = .ptr
   own.type = c.plain(.ptr)
@@ -163,7 +189,12 @@ export positional fn step(
   plus: i256?,
 ) -> Checking.Found {
   let size = Records.stride(&c, of)
-  if nth.gives == .number {
+  let is_open = Opens.is_open(&c, of)
+  if is_open and nth.gives == .number and nth.range.low > 0 and nth.range.low <= greatest(u16) {
+    let number: u32 = clamp(nth.range.low, 0, greatest(u16))
+    return past_open(&c, at, Pir.Distance(shape = Opens.shape(&c, of), nth = number), sat(number * size), of)
+  }
+  if nth.gives == .number and (not is_open or nth.range.low == 0) {
     let far = sat(nth.range.low * size)
     if far <= greatest(i32) / 2 { return past(&c, at, sat(u32(far)), of) }
   }
@@ -171,7 +202,7 @@ export positional fn step(
   let count = Operators.held(&c, nth)
   var own = base
   own.value = c.draft.put(
-    Pir.Step(op = .index, number = size),
+    Pir.Step(op = .index, shape = if is_open then Opens.shape(&c, of) else 0, number = if is_open then 1 else size),
     [base.value, count.value],
     Pir.single(kind = .ptr),
     Bounds.any,
@@ -189,10 +220,16 @@ export positional fn step(
 export positional fn member(c: &Checking.Checking, at: Checking.Found, name: [u8]) -> Checking.Found {
   let run = c.run(name)
   var offset: u32 = 0
+  var nth: u32 = 0
   for one in c.members(at.type) {
     offset = aligned(&c, offset, one.type)
-    if one.name == run { return past(&c, at, offset, one.type) }
+    if one.name == run {
+      if offset == 0 or not Opens.is_open(&c, at.type) { return past(&c, at, offset, one.type) }
+      let over = Pir.Distance(shape = Opens.shape(&c, at.type), nth = nth, part = true)
+      return past_open(&c, at, over, offset, one.type)
+    }
     offset = sat(offset + c.row(one.type).bytes)
+    wrap(nth += 1)
   }
   return Checking.Found()
 }
@@ -200,6 +237,60 @@ export positional fn member(c: &Checking.Checking, at: Checking.Found, name: [u8
 positional fn aligned(c: &Checking.Checking, at: u32, type: u32) -> u32 {
   let align: u32 in 1..=16 = clamp(c.row(type).align, 1, 16)
   return sat(sat(at + (align - 1)) / align * align)
+}
+
+// Where the place [at] lies, and further by what the structs around it say.
+positional fn way(c: &Checking.Checking, at: Checking.Found) -> Checking.Way {
+  let rows = &c.module.distances
+  let from = rows.count
+  if at.over.shape != 0 { c.kept.push(&rows, at.over) }
+  c.kept.push_all(&rows, c.path.used())
+  return Checking.Way(offset = at.offset, past = Pir.Span(at = sat(from - c.distances), count = sat(rows.count - from)))
+}
+
+// Puts where each number of the place [at] lies behind [Checking.Checking.ways], where something in it is open.
+positional fn wander(c: &Checking.Checking, at: Checking.Found) depth Checking.most_nested bound Views.most {
+  let row = c.row(at.type)
+  var own = at
+  if row.is.form == .record {
+    var offset: u32 = 0
+    var nth: u32 = 0
+    let is_open = Opens.is_open(&c, at.type)
+    for one in c.members(at.type) {
+      offset = aligned(&c, offset, one.type)
+      own.type = one.type
+      let count = c.path.count
+      if not is_open {
+        own.offset = sat(at.offset + offset)
+      } else if nth > 0 {
+        c.kept.push(&c.path, Pir.Distance(shape = Opens.shape(&c, at.type), nth = nth, part = true))
+      }
+      wander(&c, own)
+      c.path.count = min(c.path.count, count)
+      offset = sat(offset + c.row(one.type).bytes)
+      wrap(nth += 1)
+    }
+    return
+  }
+  if row.is.form == .open or row.is.form == .view {
+    c.kept.push(&c.ways, way(&c, own))
+    if row.is.form == .view and row.is.marks & .sized == .none {
+      own.offset = sat(own.offset + 8)
+      c.kept.push(&c.ways, way(&c, own))
+    }
+    return
+  }
+  if Opens.is_open(&c, at.type) and row.is.form != .reference {
+    c.stop("not proved: a type whose size is known", 0)
+    return
+  }
+  let first = c.args.count
+  spread(&c, at.type, at.offset)
+  for k in first..max(first, c.args.count) {
+    own.offset = c.args.get(k) else 0
+    c.kept.push(&c.ways, way(&c, own))
+  }
+  c.args.count = min(c.args.count, first)
 }
 
 // Puts where each number of a [type] lies that begins at [at] behind [Checking.Checking.args].
@@ -224,11 +315,11 @@ positional fn spread(c: &Checking.Checking, type: u32, at: u32) depth Checking.m
   if row.is.form == .view { c.kept.push(&c.args, sat(at + 8)) }
 }
 
-// Where the numbers of [at] lie behind its address, from the returned row of [Checking.Checking.args] on.
-positional fn offsets(c: &Checking.Checking, at: Checking.Found) -> u32 {
-  let from = c.args.count
-  spread(&c, at.type, at.offset) else { c.stop("types that are nested too deeply", 0) }
-  return from
+// Has [Checking.Checking.ways] say where the numbers of [at] lie behind its address.
+positional fn offsets(c: &Checking.Checking, at: Checking.Found) {
+  c.ways.clear()
+  c.path.clear()
+  wander(&c, at) else { c.stop("types that are nested too deeply", 0) }
 }
 
 // Whether something is known of the number that a place of [type] holds.
@@ -265,17 +356,17 @@ export positional fn read(c: &Checking.Checking, at: Checking.Found, from: u32) 
   }
   let all = Records.leaves(&c, at.type)
   if not c.goes_on() { return Checking.Found() }
-  let first = offsets(&c, at)
+  offsets(&c, at)
   let parts = c.parts.count
   for nth in 0..all.count {
     let own = c.numbers.get(wrap(all.at + nth)) else { break }
-    let step = Pir.Step(op = .load, number = c.args.get(wrap(first + nth)) else 0)
-    let value = c.draft.put(step, [at.value], Checking.held_as(own), own.limits, c.labels.t)
+    let way = c.ways.get(nth) else Checking.Way()
+    let step = Pir.Step(op = .load, extra = way.past, number = way.offset)
+    let value = c.draft.put(step, [at.value], c.held_as(own.kind, own.type), own.limits, c.labels.t)
     var found = c.value(value, own.type, c.draft.code.maker(value))
     found.ease = .asked
     c.kept.push(&c.parts, found)
   }
-  c.args.count = min(c.args.count, first)
   if type.kind == .none { return Records.made(&c, at.type, parts) }
   let found = c.parts.pop() else Checking.Found()
   if is_known {
@@ -302,12 +393,13 @@ positional fn hold(c: &Checking.Checking, at: Checking.Found, place: Learned.Spo
 export positional fn write(c: &Checking.Checking, at: Checking.Found, found: Checking.Found) {
   if not c.goes_on() { return }
   let values = Records.values(&c, found, false)
-  let first = offsets(&c, at)
-  if c.args.count != wrap(first + values.count) { c.stop("arrays and other values that stay in memory", 0) }
+  offsets(&c, at)
+  if c.ways.count != values.count { c.stop("arrays and other values that stay in memory", 0) }
   if not c.goes_on() { return }
   for nth in 0..values.count {
     let value = c.args.get(wrap(values.at + nth)) else nowhere
-    let row = Pir.Step(op = .store, number = c.args.get(wrap(first + nth)) else 0)
+    let way = c.ways.get(nth) else Checking.Way()
+    let row = Pir.Step(op = .store, extra = way.past, number = way.offset)
     let _ = c.draft.code.append(row, [value, at.value], c.draft.code.no_values(), c.draft.region)
   }
   let place = spot(&c, at)
@@ -319,8 +411,14 @@ export positional fn write(c: &Checking.Checking, at: Checking.Found, found: Che
 /// What is said of the bytes behind a parameter of the type [is], if that is an address. The parameter [length] holds
 /// how many elements there are, where it does not say so itself.
 export positional fn behind(c: &Checking.Checking, is: Types.Type, length: u32) -> Pir.Param {
+  if is.form == .reference and Opens.is_open(&c, is.of) { return Pir.Param(behind = Opens.shape(&c, is.of)) }
   if is.form == .reference { return Pir.Param(holds = c.row(is.of).bytes) }
   if is.form != .view { return Pir.Param() }
+  if Opens.is_open(&c, is.of) {
+    let is_sized = is.marks & .sized != .none
+    let shape = Opens.row_of(&c, is.of, if is_sized then is.count else 1)
+    return Pir.Param(times = if is_sized then nowhere else length, behind = shape)
+  }
   let size = Records.stride(&c, is.of)
   if is.marks & .sized != .none { return Pir.Param(holds = sat(size * is.count)) }
   return Pir.Param(holds = size, times = length)

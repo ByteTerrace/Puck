@@ -189,15 +189,27 @@ export positional fn values(c: &Checking.Checking, found: Checking.Found, proved
 /// What a step of the code gives that has [results] of the type [type].
 export positional fn given(c: &Checking.Checking, type: Checking.Said, results: [u32], after: u32) -> Checking.Found {
   let from = c.parts.count
-  for one in results {
+  for nth in 0..length(results) {
+    let one = results[nth]
     var own = c.value(one, 0, after)
-    own.type = c.plain_of(c.draft.code.type(one))
+    own.type = if own.kind == .open then open_at(&c, type.type, wrap(u32(nth))) else c.plain_of(c.draft.code.type(one))
     own.ease = .asked
     own.fresh = type.kind != .none
     c.kept.push(&c.parts, own)
   }
   if type.kind == .none { return made(&c, type.type, from) }
   return c.parts.pop() else Checking.Found()
+}
+
+// The open type that the number at [nth] of a [type] is of.
+positional fn open_at(c: &Checking.Checking, type: u32, nth: u32) -> u32 {
+  return (c.numbers.get(sat(leaves(&c, type).at + nth)) else Checking.Said()).type
+}
+
+/// Has the constant 0 of what [found] is stand here, as the room of a variable for it begins.
+export positional fn zero(c: &Checking.Checking, found: Checking.Found) {
+  let is_there = found.gives == .value
+  let _ = held_zero(&c, if is_there then c.draft.code.type(found.value) else c.held_as(found.kind, found.type))
 }
 
 /// New values for the numbers of [type], which go by [label], with a number behind it if they are [numbered]. They
@@ -208,7 +220,7 @@ export positional fn fresh(c: &Checking.Checking, type: Checking.Said, label: u3
   for nth in 0..all.count {
     let one = c.numbers.get(wrap(all.at + nth)) else { break }
     let own = if numbered and all.count > 1 then number_name(&c, label, nth) else label
-    c.kept.push(&c.args, c.draft.value(Checking.held_as(one), one.limits, own))
+    c.kept.push(&c.args, c.draft.value(c.held_as(one.kind, one.type), one.limits, own))
   }
   return Pir.Span(at = from, count = sat(c.args.count - from))
 }
@@ -262,6 +274,10 @@ export positional fn compared(
   b: Checking.Found,
 ) -> Checking.Found {
   var all = Checking.Found()
+  let own = c.row(a.type).is
+  if own.form == .open {
+    if let f = &c.functions.items[c.function] { f.compares = f.compares | (1u64 << (own.count & 63)) }
+  }
   let holds = c.row(a.type).traits & .holds == .holds
   let from = c.parts.count
   for nth in 0..count(a) {
@@ -342,7 +358,7 @@ export positional fn choice(
     }
   } else {
     if c.row(a.type).is.form != .record {
-      for nth in 0..all { let _ = held_zero(&c, c.draft.code.type(leaf(&c, a, nth).value)) }
+      for nth in 0..all { zero(&c, leaf(&c, a, nth)) }
     }
     c.draft.end(yes, Pir.Step(op = .yield), ones)
     c.draft.end(no, Pir.Step(op = .yield), others)
@@ -476,7 +492,12 @@ positional fn start(c: &Checking.Checking, type: u32, run: u32) depth Checking.m
   var at: u32 = 0
   for nth in 0..all.count {
     let own = c.numbers.get(wrap(all.at + nth)) else Checking.Said()
-    c.kept.push(&c.parts, if own.lanes > 1 then vector_at(&c, own, bytes, at) else number_at(&c, own.kind, bytes, at))
+    c.kept.push(
+      &c.parts,
+      if own.kind == .open then c.begun(own, 0, c.draft.here())
+          else if own.lanes > 1 then vector_at(&c, own, bytes, at)
+          else number_at(&c, own.kind, bytes, at),
+    )
     wrap(at += own.lanes * Limbs.count(own.kind))
   }
 }
@@ -490,20 +511,25 @@ export positional fn vector_at(c: &Checking.Checking, of: Checking.Said, bytes: 
     let lane = bytes[from..from + 16] else ""
     numbers[k] = if length(lane) == 16 then load(u128, lane) else 0
   }
-  let after = c.draft.vector_after(c.draft.here(), Checking.held_as(of), numbers[0..count], c.labels.c)
+  let after = c.draft.vector_after(
+    c.draft.here(),
+    Pir.vector(kind = of.kind, lanes = of.lanes),
+    numbers[0..count],
+    c.labels.c,
+  )
   var found = c.value(c.draft.code.result(after), of.type, after)
   found.fresh = true
   return found
 }
 
 /// The number or vector [of] that is zero.
-export positional fn zero(c: &Checking.Checking, of: Checking.Said) -> Checking.Found {
-  return if of.lanes > 1 then vector_at(&c, of, "", 0) else c.number(of.kind, 0, c.draft.here())
+export positional fn blank(c: &Checking.Checking, of: Checking.Said) -> Checking.Found {
+  return if of.lanes > 1 then vector_at(&c, of, "", 0) else c.begun(of, 0, c.draft.here())
 }
 
 /// The value of [type] that is zero, which a step behind all others gives.
 export positional fn held_zero(c: &Checking.Checking, type: Pir.Type) -> u32 {
-  if type.lanes == 1 { return c.draft.constant(type.kind, 0, c.labels.c) }
+  if type.lanes == 1 { return c.draft.code.result(c.draft.typed_after(c.draft.here(), type, 0, c.labels.c)) }
   return vector_at(&c, Checking.Said(kind = type.kind, lanes = type.lanes), "", 0).value
 }
 
