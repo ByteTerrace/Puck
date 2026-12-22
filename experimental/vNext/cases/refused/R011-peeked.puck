@@ -1,0 +1,36 @@
+module Main
+struct Reader { at: u32 }
+// The place was written since.
+fn moved(source: [u8], r: &Reader) -> u8 {
+  let next = if r.at < length(source) then source[r.at] else 0
+  r.at = wrap(r.at + 1)
+  return if next == '>' then source[r.at] else 0  // says R011 placeholder
+}
+// So was the name.
+fn stepped(source: [u8], from: u32) -> u8 {
+  var at = from
+  let there = at < length(source)
+  for i in 0..3 { at = wrap(at + i) }
+  return if there then source[at] else 0  // says R011 placeholder
+}
+// A 0 can have been read, and 5 can stand for none.
+fn zero(source: [u8], at: u32) -> u8 {
+  let next = if at < length(source) then source[at] else 0
+  return if next == 0 then source[at] else 0  // says R011 placeholder
+}
+fn five(source: [u8], at: u32) -> u8 {
+  let next = if at < length(source) then source[at] else 5
+  return if next != 0 then source[at] else 0  // says R011 placeholder
+}
+// One of two held, and not which.
+fn either(source: [u8], at: u32, a: bool) -> u8 {
+  let there = at < length(source) or a
+  return if there then source[at] else 0  // says R011 placeholder
+}
+// What another function can write.
+fn told(source: [u8], r: &Reader) -> u8 {
+  let there = r.at < length(source)
+  moves(r = &r)
+  return if there then source[r.at] else 0  // says R011 placeholder
+}
+fn moves(r: &Reader) { r.at = wrap(r.at + 7) }
