@@ -1,7 +1,7 @@
 /// Operations on vectors of two to four lanes. Fixed-point results saturate after rounding.
 module Vectors
 
-const tolerance: unit64 = 0.000000000001
+const raw_step: fixed64 = from_raw(1)
 
 /// Returns the dot product of [a] and [b], rounded once.
 export fn dot(a: TxN, b: TxN) -> T where T in fractional, N in 2..=4 { return sum(a * b) }
@@ -11,7 +11,8 @@ example {
   dot(a = (1, 2, 3), b = (4, 5, 6)) == 32
 }
 
-/// Returns the signed area of the parallelogram spanned by 2D vectors [a] and [b].
+/// Returns the signed area of the parallelogram spanned by 2D vectors [a] and [b], rounded once. It is positive if the
+/// shorter turn from [a] to [b] goes the way from `x` to `y`.
 export fn cross(a: Tx2, b: Tx2) -> T where T in fractional { return a.x * b.y - a.y * b.x }
 
 example {
@@ -19,7 +20,7 @@ example {
   cross(a = (1, 1), b = (2, 2)) == 0
 }
 
-/// Returns the right-handed cross product of 3D vectors [a] and [b].
+/// Returns the right-handed cross product of 3D vectors [a] and [b], each lane rounded once.
 export fn cross3(a: Tx3, b: Tx3) -> Tx3 where T in fractional {
   return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
 }
@@ -46,14 +47,16 @@ example {
 /// Returns the distance between [a] and [b], rounded once and saturated. In a shader far from the origin, use
 /// [magnitude] on `shown(b - a)` to subtract before conversion.
 export fn distance(a: TxN, b: TxN) -> T where T in fractional, N in 2..=4 {
+  // Where a lane of `b - a` saturates, the distance is past the greatest `T` too.
   return magnitude(v = b - a)
 }
 
 example { distance(a = (1, 2), b = (4, 6)) == 5 }
 
-/// Returns `true` if points [a] and [b] are at most [radius] apart, without taking a square root.
+/// Returns `true` if points [a] and [b] are at most [radius] apart, without taking a square root. In fixed point the
+/// answer is exact.
 export fn within_distance(a: TxN, b: TxN, radius: T) -> bool where T in fractional, N in 2..=4 {
-  // Reject negative r and components exceeding r before binding d so b - a stays within its type.
+  // This rejects most distant points early, a negative [radius], and each difference that would saturate in `d`.
   if any(abs(b - a) > radius) { return false }
   let d = b - a
   return sum(d * d) <= radius * radius
@@ -61,8 +64,8 @@ export fn within_distance(a: TxN, b: TxN, radius: T) -> bool where T in fraction
 
 property(v: fixed64x3) {
   let m = magnitude(v = v)
-  m > 100000000000000 or within_distance(a = (0, 0, 0), b = v, radius = m + 0.00001)
-  m == 0 or not within_distance(a = (0, 0, 0), b = v, radius = m - 0.00001)
+  m == greatest(fixed64) or within_distance(a = (0, 0, 0), b = v, radius = m + raw_step)
+  m == 0 or not within_distance(a = (0, 0, 0), b = v, radius = m - raw_step)
 }
 
 example {
@@ -84,7 +87,7 @@ workload fields(body: fixed64x3 in -28..=86, field: fixed64x3 in -28..=86) {
   within_distance(a = body, b = field, radius = 3)
 }
 
-/// Returns a unit vector along [v], or `none` if [v] is zero.
+/// Returns a unit vector along [v], each lane rounded once, or `none` if [v] is zero.
 export fn unit(v: TxN) -> unit64xN? where T in fixed64, unit64, N in 2..=4 {
   if v == 0 { return none }
   return unit_vector(v)
@@ -94,8 +97,9 @@ property(v: fixed64x3) {
   let d = unit(v = v) else { return v == 0 }
   let m = magnitude(v = v)
   let again: fixed64x3 = d * m
-  abs(sum(d * d) - 1) < tolerance
-  m > 100000000000000 or distance(a = again, b = v) < 0.0001
+  // Three lanes, each off by at most half a raw step, change the squared length by at most about 1.8 raw steps.
+  abs(sum(d * d) - 1) < unit_from_raw(2)
+  m == greatest(fixed64) or distance(a = again, b = v) <= 4 * raw_step
 }
 
 example {
@@ -106,10 +110,12 @@ example {
 
 // Gallery model, not recorded: an awake rope net solves each strand's length and direction about 1,700 times per tick
 // (13 by 9 knots, 212 strands, 8 slices per step). Knots are 0.42 m across and 0.48 m tall
-// (worlds/gallery/building/layout.puck:712), and a strand stretches at most 0.33 m (worlds/standard/architecture.puck:1918).
+// (worlds/gallery/building/layout.puck:712), and a strand stretches at most 0.33 m
+// (worlds/standard/architecture.puck:1918).
 workload strands(v: fixed64x3 in -0.55..=0.55) { unit(v = v) }
 
-/// Returns a unit vector along [v] for shaders, or `none` if its squared length is zero.
+/// Returns a unit vector along [v] for shaders, or `none` if its squared length is zero, which it may round to for a
+/// length below about 1e-19.
 export fn unit(v: float32xN) -> float32xN? where N in 2..=4 {
   let n = sum(v * v)
   if n == 0 { return none }
@@ -134,7 +140,7 @@ example {
   mix(a = (-2, 1), b = (2, 5), t = 0.25) == (-1, 2)
 }
 
-// The fastest move that [rebound] takes, in meters: with it the whole formula fits in 192 bits.
+// The greatest speed along each axis that [rebound] takes. It keeps the whole formula within 192 bits.
 const fastest = 1000000
 
 /// Returns the velocity [v] of a body once it has met a surface with the velocity [surface]. [normal] is the unit
@@ -154,7 +160,7 @@ export fn rebound(
   let after = before - normal * ((1 + bounce) * sum(normal * before))
   if sum(after * after) <= sum(before * before) { return after + surface }
   // Each lane is rounded to the nearest, so by at most half a raw step. A whole step toward zero makes up for that.
-  let step = fixed64xN(from_raw(1))
+  let step = fixed64xN(raw_step)
   return after - clamp(after, -step, step) + surface
 }
 
