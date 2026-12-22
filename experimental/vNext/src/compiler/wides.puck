@@ -854,7 +854,19 @@ export positional fn split(c: &Checking.Checking) {
   if not any(for value in code.values.used() { Limbs.is_wide(value.type.kind) }) { return }
   widen_params(&c, 0)
   name_params(&c)
-  var walk = code.walk(0)
+  split_region(&c, 0)
+  for one in c.blocks.used() {
+    if one.region == nowhere { continue }
+    let passes = any(for value in code.params(one.region) { Limbs.is_wide(code.type(value).kind) })
+        or any(for value in code.reads(code.ends(one.region).last) { Limbs.is_wide(code.type(value).kind) })
+    if passes { c.stop("numbers of 256 bits that a block takes or gives", 0) }
+    split_region(&c, one.region)
+  }
+}
+
+positional fn split_region(c: &Checking.Checking, region: u32) {
+  let code = &c.draft.code
+  var walk = code.walk(region)
   while walk.at != nowhere and c.goes_on() bound nowhere {
     let at = walk.at
     let step = code.step(at)

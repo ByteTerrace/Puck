@@ -1,0 +1,469 @@
+/// Functions that are handed over: a parameter of the type `fn(a: T) -> R`, and what a call gives for it.
+///
+///     fn each(s: &Work, count: u32, do: fn(k: u32)) { for k in 0..count { do(k = k) } }
+///     s.each(count = 3, do = (k) { sum = sat(sum + k) })
+///
+/// The one that is called only knows the types, and leaves the function open as it does a type. The block runs in the
+/// middle of an expression, but it holds statements. So the call is put first, with new values for the variables that
+/// its blocks assign to, and what it hands over waits in `Checking.gives_over` until [Statements] goes on with it,
+/// which is before anything else happens. The block is then walked as the body of a loop would be that takes nobody
+/// knows how many turns, in a region that belongs to no step.
+///
+/// It becomes a function of its own, `f'block1`. That takes first what the callee gives it, then the variables that a
+/// block of the call changes, and last whatever else one of them reads, which [share] finds in the code; it gives its
+/// value and the changed variables. Values that the block made have higher numbers than all around it.
+module Handed
+import Bounds
+import Checking
+import Draft
+import Edited
+import Imports
+import Leads
+import Lists
+import Opens
+import Pir
+import Places
+import Records
+import Texts
+import Types
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+/// The name `f'takes'p` by which the function [name] calls what it is given for [param], as a symbol.
+export positional fn opening(c: &Checking.Checking, name: u32, param: u32) -> u32 {
+  return named(&c, name, "'takes'", c.names.text(param))
+}
+
+// The symbol of the text of [name] with [middle] and [last] behind it. No program writes such a name.
+positional fn named(c: &Checking.Checking, name: u32, middle: [u8], last: [u8]) -> u32 {
+  let line = stack(Texts.Writer)
+  line.to = c.kept.zeros(length(c.names.text(name)) + length(middle) + length(last))
+  line.write(c.names.text(name))
+  line.write(middle)
+  line.write(last)
+  return c.symbol(c.name(line.written() else ""))
+}
+
+/// What the function type [type] takes.
+export positional fn takes(c: &Checking.Checking, type: u32) -> [Types.Part] {
+  let types = &c.types[0] else { return [] }
+  return types.parts(c.row(type).is.parts)
+}
+
+/// Whether [type] is that of a function.
+export positional fn is_one(c: &Checking.Checking, type: u32) -> bool { return c.row(type).is.form == .behaviour }
+
+// ---- The call
+
+/// The variables that the blocks of the call [node] assign to, for all that it hands over from [from] on, behind
+/// [Checking.Checking.touched]. An expression around it could read one of them before or after.
+export positional fn touch(c: &Checking.Checking, from: u32, node: u32) -> Pir.Span {
+  let first = c.touched.count
+  for k in 0..c.locals.count {
+    var is_changed = false
+    for nth in from..max(from, c.gives_over.count) {
+      let one = c.gives_over.get(nth) else { break }
+      is_changed = is_changed or changes(&c, one.node, k)
+    }
+    if is_changed { c.kept.push(&c.touched, k) }
+  }
+  let all = Pir.Span(at = first, count = sat(c.touched.count - first))
+  if all.count > 0 and c.alone != node { c.stop("not proved: a call by itself where a block changes something", node) }
+  return all
+}
+
+positional fn changes(c: &Checking.Checking, node: u32, local: u32) -> bool {
+  if c.kind(node) != .Handed { return false }
+  return any(for at in node..max(node, c.tree.node(node).next) {
+    c.kind(at) == .Assign and Records.lies_with(&c, c.target(at), local)
+  })
+}
+
+/// Whether one of the blocks from [from] on may write to memory.
+export positional fn may_write(c: &Checking.Checking, from: u32) -> bool {
+  for k in from..max(from, c.gives_over.count) {
+    let one = c.gives_over.get(k) else { break }
+    if c.kind(one.node) != .Handed or Places.may_write(&c, one.node) { return true }
+  }
+  return false
+}
+
+/// Puts a filler for each of those behind the ones that the call has in [extra].
+export positional fn fill(c: &Checking.Checking, from: u32, extra: Pir.Span) -> Pir.Span {
+  let own = c.functions.get(c.function) else { return extra }
+  let first = if extra.count > 0 then extra.at else sat(c.module.fillers.count - c.fillers)
+  for k in from..max(from, c.gives_over.count) {
+    let one = &c.gives_over.items[k] else { break }
+    one.filler = c.module.fillers.count
+    let is_given = Leads.given(&c, one.node) != 0
+    let symbol = if is_given then opening(&c, own.name, c.name(c.word(one.node, 0))) else 0
+    c.kept.push(&c.module.fillers, Pir.Filler(symbol = symbol))
+  }
+  return Pir.Span(at = first, count = sat(sat(c.module.fillers.count - c.fillers) - first))
+}
+
+/// Puts what the variables [changed] stand for behind [Checking.Checking.args].
+export positional fn carry(c: &Checking.Checking, changed: Pir.Span) {
+  for k in 0..changed.count {
+    let at = c.touched.get(wrap(changed.at + k)) else { break }
+    c.kept.push(&c.args, (c.locals.get(at) else Checking.Local()).value)
+  }
+}
+
+/// Has the variables [changed] stand for new values, and puts these behind [Checking.Checking.args].
+export positional fn renew(c: &Checking.Checking, changed: Pir.Span) {
+  for k in 0..changed.count {
+    let at = c.touched.get(wrap(changed.at + k)) else { break }
+    let local = &c.locals.items[at] else { break }
+    let type = c.draft.code.type(local.value)
+    let value = c.draft.value(type, local.limits.meet(Bounds.full(type.kind)), local.label)
+    c.kept.push(&c.args, value)
+    local.value = value
+  }
+}
+
+/// Says of all from [from] on that the step [call] hands them over, and that they change [changed].
+export positional fn tie(c: &Checking.Checking, from: u32, call: u32, changed: Pir.Span) {
+  for k in from..max(from, c.gives_over.count) {
+    let one = &c.gives_over.items[k] else { break }
+    one.call = call
+    one.changed = changed
+  }
+}
+
+// ---- The blocks
+
+/// Makes a row for the one at [nth] of those that are handed over, and returns its number in
+/// [Checking.Checking.blocks].
+export positional fn begin(c: &Checking.Checking, nth: u32) -> u32 {
+  let give = c.gives_over.get(nth) else { return nowhere }
+  let own = c.functions.get(c.function) else { return nowhere }
+  var one = Checking.Block(call = give.call, nth = give.nth, first = c.draft.code.values.count)
+  if Leads.given(&c, give.node) != 0 {
+    let name = c.name(c.word(give.node, 0))
+    let params = c.params_of(own.params)
+    for k in 0..length(params) { if params[k].name == name { one.on = wrap(u32(k)) } }
+  } else {
+    let number: u32 = wrap(u32(count(for block in c.blocks.used() where block.on == nowhere)) + 1)
+    let digits = stack(Texts.Writer)
+    digits.to = stack([u8; 20])
+    digits.write_u64(number)
+    one.name = named(&c, own.name, "'block", digits.written() else "")
+    if let filler = &c.module.fillers.items[give.filler] { filler.symbol = one.name }
+  }
+  if let row = &c.gives_over.items[nth] { row.block = c.blocks.count }
+  return c.kept.put(&c.blocks, one)
+}
+
+/// Notes the statements at which the block [node] is done with its value, behind [Checking.Checking.hands].
+export positional fn ends(c: &Checking.Checking, node: u32) {
+  nested_ends(&c, node) else { c.stop("statements that are nested too deeply", node) }
+}
+
+positional fn nested_ends(c: &Checking.Checking, node: u32) depth Checking.most_nested bound Views.most {
+  let at = if c.kind(node) == .If then node else c.part(node, max(c.count(node), 1) - 1)
+  let kind = c.kind(at)
+  if at == nowhere { return }
+  if kind == .Value or (kind == .Call and gives(&c, c.part(at, 0))) { c.kept.push(&c.hands, at) }
+  if kind != .If and kind != .Match { return }
+  var part = c.after(at, c.first(at))
+  while part != nowhere bound nowhere {
+    ends(&c, if kind == .Match then c.child(part, .Block) else part)
+    part = c.after(at, part)
+  }
+}
+
+// Whether the call [node] gives something.
+positional fn gives(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Invoke { return true }
+  let given = Leads.given(&c, c.part(node, 0))
+  if given != 0 { return c.row(given).is.of != 0 }
+  let to = Leads.target(&c, node)
+  return to.means != .function or (c.functions.get(to.at) else Checking.Function(outside = "")).gives.type != 0
+}
+
+/// Whether the statement [node] gives the value of the block around it.
+export positional fn is_end(c: &Checking.Checking, node: u32) -> bool {
+  return any(for one in c.hands.used() { one == node })
+}
+
+/// Has a function that is named stand for a block that only calls it: the one at [nth] of those that are handed over.
+export positional fn stand_for(c: &Checking.Checking, nth: u32) {
+  let give = c.gives_over.get(nth) else { return }
+  let at = begin(&c, nth)
+  let is_name = c.kind(give.node) == .Name or c.kind(give.node) == .Select
+  if (c.blocks.get(at) else Checking.Block()).on != nowhere {
+    let has = c.row(Leads.given(&c, give.node))
+    if has.same != c.row(give.type).same { c.stop("not proved: a function of the type that is asked for", give.node) }
+    return
+  }
+  let what = if is_name then c.meant(give.node) else Checking.Meaning()
+  if what.means == .later { c.stop(c.names.text(what.at), give.node) }
+  let to = c.functions.get(what.at) else Checking.Function(outside = "")
+  let parts = takes(&c, give.type)
+  let params = c.params_of(to.params)
+  if what.means != .function or length(params) != length(parts) {
+    c.stop("not proved: a block or a function for what is handed over", give.node)
+  }
+  if to.opens.count > 0 { c.stop("handing over functions that leave types open", give.node) }
+  if to.depth != 0 { c.stop("handing over functions whose calls are counted", give.node) }
+  let is = c.row(give.type).is
+  let does_fit = fits(&c, to.gives.type, is.of)
+      and not any(for k in 0..min(length(params), length(parts)) { not fits(&c, parts[k].type, params[k].type.type) })
+  if not does_fit { c.stop("not proved: a function of the type that is asked for", give.node) }
+  if not c.goes_on() { return }
+  let from = c.args.count
+  let first = c.block_values.count
+  let was = c.draft.open()
+  for one in parts { let _ = Records.fresh(&c, Records.said(&c, one.type), c.name(c.text(one.name)), false) }
+  let end = c.args.count
+  let reads = Checking.args_of(&c, from, end)
+  c.kept.push_all(&c.block_values, reads)
+  let results = Records.fresh(&c, to.gives, c.labels.r, false)
+  let made = Pir.rows(of = c.args.items, span = results) else c.args.items[0..0]
+  let _ = c.draft.code.append(Pir.Step(op = .call, symbol = c.symbol(to.name)), reads, made, c.draft.region)
+  c.draft.end(c.draft.region, Pir.Step(op = .leave), made)
+  c.kept.push(&c.calls, what.at)
+  Imports.use(&c, what.at)
+  let count = sat(end - from)
+  done(&c, at, c.draft.shut(was), Pir.Span(at = first, count = count), count, results.count)
+  c.args.count = min(c.args.count, from)
+}
+
+// Whether a value of the type [from] is one of [to] as it is.
+positional fn fits(c: &Checking.Checking, from: u32, to: u32) -> bool {
+  let a = c.row(from)
+  let b = c.row(to)
+  if a.is.form != .plain or b.is.form != .plain { return a.same == b.same }
+  return a.is.kind == b.is.kind
+      and a.is.lanes == b.is.lanes
+      and Records.said(&c, from).limits.within(Records.said(&c, to).limits)
+}
+
+/// Says of the block [at] that its code is in [region]. Its parameters stand in [Checking.Checking.block_values] as
+/// [params] says, of which [own] are what the callee gives it. The first [answers] of what it gives are its value.
+export positional fn done(c: &Checking.Checking, at: u32, region: u32, params: Pir.Span, own: u32, answers: u32) {
+  let one = &c.blocks.items[at] else { return }
+  one.region = region
+  one.params = params
+  c.draft.code.set_params(region, params(&c, one))
+  one.own = own
+  one.answers = answers
+}
+
+/// The values that the block [one] begins with.
+export positional fn params(c: &Checking.Checking, one: Checking.Block) -> [u32] {
+  return Pir.rows(of = c.block_values.items, span = one.params) else []
+}
+
+// A value around some blocks that one of them reads, and the local that it is.
+struct Outer { value: u32 local: u32 = nowhere }
+
+/// Has the blocks of one call, those from [from] to before [end] of what is handed over, take what they read of the
+/// variables around them. Each gets all that one of them reads.
+export positional fn share(c: &Checking.Checking, from: u32, end: u32) {
+  if not c.goes_on() { return }
+  let code = &c.draft.code
+  let found = stack(Lists.List(Outer))
+  let give = c.gives_over.get(from) else { return }
+  let call = give.call
+  for k in from..max(from, end) {
+    let one = block_of(&c, k)
+    if one.region == nowhere { continue }
+    var walk = code.walk(one.region)
+    while walk.at != nowhere bound nowhere {
+      for v in code.reads(walk.at) {
+        let value = code.stand(v)
+        if value < one.first and not any(for other in found.used() { other.value == value }) {
+          code.room.push(&found, Outer(value = value))
+        }
+      }
+      walk = code.next(walk)
+    }
+  }
+  if found.count == 0 { return }
+  let reads = stack(Lists.List(u32))
+  code.room.push_all(&reads, code.reads(call))
+  let before = reads.count
+  let locals = stack(Lists.List(u32))
+  for k in 0..c.locals.count {
+    let local = c.locals.get(k) else { break }
+    if local.value == nowhere { continue }
+    let value = code.stand(local.value)
+    for nth in 0..found.count {
+      let one = &found.items[nth] else { break }
+      if one.value != value or one.local != nowhere { continue }
+      one.local = locals.count
+      code.room.push(&locals, k)
+      code.room.push(&reads, value)
+    }
+  }
+  if any(for one in found.used() { one.local == nowhere }) {
+    c.stop("what a block reads that no variable around it is", give.node)
+    return
+  }
+  code.set_reads(call, reads.used())
+  if let step = &code.steps.items[call] { step.shared = sat(reads.count - before) }
+  for k in from..max(from, end) { take(&c, k, found.used(), locals.used()) }
+}
+
+positional fn block_of(c: &Checking.Checking, nth: u32) -> Checking.Block {
+  let give = c.gives_over.get(nth) else { return Checking.Block() }
+  return c.blocks.get(give.block) else Checking.Block()
+}
+
+// Gives the block at [nth] of what is handed over a parameter for each of [locals], and has it read those in place of
+// [outer].
+positional fn take(c: &Checking.Checking, nth: u32, outer: [Outer], locals: [u32]) {
+  let one = block_of(&c, nth)
+  if one.region == nowhere { return }
+  let code = &c.draft.code
+  let first = c.block_values.count
+  c.kept.push_all(&c.block_values, params(&c, one))
+  let shared = c.block_values.count
+  for k in 0..length(locals) {
+    var value = nowhere
+    for it in outer { if it.local == k { value = it.value } }
+    let label = (c.locals.get(locals[k]) else Checking.Local()).label
+    c.kept.push(&c.block_values, c.draft.value(code.type(value), c.draft.known(value).range, label))
+  }
+  let give = c.gives_over.get(nth) else { return }
+  if let row = &c.blocks.items[give.block] {
+    row.params = Pir.Span(at = first, count = sat(c.block_values.count - first))
+    code.set_params(row.region, params(&c, row))
+  }
+  var walk = code.walk(one.region)
+  while walk.at != nowhere bound nowhere {
+    let span = code.step(walk.at).operands
+    if walk.done or code.step(walk.at).region == 0 {
+      for k in 0..span.count {
+        let at = u64(span.at) + k
+        let own = code.operands.items[at] else { break }
+        let value = code.stand(own)
+        if value >= one.first { continue }
+        for it in outer {
+          if it.value == value {
+            let param = c.block_values.get(wrap(shared + it.local)) else nowhere
+            code.operands.items[at] = param else { break }
+            // What a view has in a parameter goes by the name of that and a number, and here only by its name.
+            if code.step(walk.at).op == .prove {
+              if let known = &c.draft.about.items[code.result(walk.at)] { known.label = c.draft.known(param).label }
+            }
+          }
+        }
+      }
+    }
+    walk = code.next(walk)
+  }
+}
+
+// ---- What becomes of them
+
+/// Puts the openings of the function [of] for what it is given behind those for types, and returns how many.
+export positional fn open(c: &Checking.Checking, of: u32) -> u32 {
+  let own = c.functions.get(of) else { return 0 }
+  let m = &c.module
+  var count: u32 = 0
+  for param in c.params_of(own.params) {
+    if not is_one(&c, param.type.type) { continue }
+    let first = m.types.count
+    for one in takes(&c, param.type.type) { Imports.types(&c, one.type) }
+    let end = m.types.count
+    Imports.types(&c, c.row(param.type.type).is.of)
+    let row = Pir.Opening(
+      name = opening(&c, own.name, param.name),
+      takes = Pir.Span(at = first, count = sat(end - first)),
+      gives = Pir.Span(at = end, count = sat(m.types.count - end)),
+    )
+    c.kept.push(&m.openings, row)
+    wrap(count += 1)
+  }
+  return count
+}
+
+/// What the steps of a function with blocks stand on, which each of the functions that it becomes gets its own of.
+export struct Spare { fillers: [Pir.Filler] distances: [Pir.Distance] }
+
+/// Takes the fillers and distances of the function that is checked out of the module, and has [to] keep them.
+export positional fn spare(c: &Checking.Checking, to: &Spare) {
+  let m = &c.module
+  let fillers: &[Pir.Filler] = c.kept.zeros(sat(m.fillers.count - c.fillers))
+  let distances: &[Pir.Distance] = c.kept.zeros(sat(m.distances.count - c.distances))
+  for k in 0..length(fillers) { fillers[k] = m.fillers.items[u64(c.fillers) + k] else Pir.Filler() }
+  for k in 0..length(distances) { distances[k] = m.distances.items[u64(c.distances) + k] else Pir.Distance() }
+  m.fillers.count = min(m.fillers.count, c.fillers)
+  m.distances.count = min(m.distances.count, c.distances)
+  to = Spare(fillers = fillers, distances = distances)
+}
+
+/// Puts what the steps of [to] need of [from] into the module, where the function [row] has it.
+export positional fn supply(c: &Checking.Checking, from: &Spare, row: Pir.Function, to: &Edited.Written) {
+  let m = &c.module
+  for k in 0..to.steps.count {
+    let step = &to.steps.items[k] else { break }
+    if step.op == .call and step.extra.count > 0 {
+      let at = sat(m.fillers.count - row.fillers.at)
+      let all = Pir.rows(of = from.fillers, span = step.extra) else { break }
+      c.kept.push_all(&m.fillers, all)
+      step.extra.at = at
+    } else if (step.op == .load or step.op == .store or step.op == .offset) and step.extra.count > 0 {
+      let at = sat(m.distances.count - row.distances.at)
+      let all = Pir.rows(of = from.distances, span = step.extra) else { break }
+      c.kept.push_all(&m.distances, all)
+      step.extra.at = at
+    }
+  }
+}
+
+/// Writes the blocks of the function that is checked, which is done, as functions of their own.
+export positional fn write(c: &Checking.Checking, from: &Spare, to: &Edited.Written) {
+  let own = c.functions.get(c.function) else { return }
+  let m = &c.module
+  let d = &c.draft
+  for one in c.blocks.used() {
+    if one.region == nowhere { continue }
+    let params = d.code.params(one.region)
+    // What it only reads was found last.
+    let starts = params[0] else one.first
+    let owns = sat(one.params.count - d.code.step(one.call).shared)
+    d.finish(one.region, one.first, if owns == 0 then one.first else starts, params, &c.names)
+    if not d.code.write(one.region, &to) { return }
+    let row = stack(Pir.Function)
+    row = Pir.begin(of = &m)
+    row.name = one.name
+    let name = c.name(Pir.text(of = &m, symbol = one.name))
+    for k in 0..own.opens.count {
+      let open = c.row(c.opens.get(wrap(own.opens.at + k)) else 0).is
+      c.kept.push(&m.openings, Pir.Opening(name = named(&c, name, "'of'", c.text(open.name)), is_type = true))
+    }
+    row.takes.count = own.opens.count
+    for _ in params { c.kept.push(&m.params, Pir.Param()) }
+    row.params.count = wrap(u32(length(params)))
+    let gives = d.code.reads(d.code.ends(one.region).last)
+    for value in gives { c.kept.push(&m.outcomes, Pir.Outcome(type = d.code.type(value))) }
+    row.gives.count = wrap(u32(length(gives)))
+    supply(&c, &from, row, &to)
+    to.put_into(&m, &d.code, &c.kept)
+    Pir.finish(of = &m, function = &row)
+    c.kept.push(&c.made, Checking.Made(of = c.function, row = row))
+  }
+}
+
+/// Puts the blocks behind the functions that they stand in, with whose effect they run.
+export positional fn place(c: &Checking.Checking) {
+  if c.made.count == 0 { return }
+  let m = &c.module
+  let was = m.functions.used()
+  m.functions = Lists.List(items = [], count = 0)
+  for k in 0..length(was) {
+    let own = was[k]
+    c.kept.push(&m.functions, own)
+    for one in c.made.used() {
+      if one.of != k { continue }
+      var row = one.row
+      row.effect = own.effect
+      c.kept.push(&m.functions, row)
+    }
+  }
+}

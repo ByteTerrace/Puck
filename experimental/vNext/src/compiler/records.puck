@@ -533,6 +533,11 @@ export positional fn held_zero(c: &Checking.Checking, type: Pir.Type) -> u32 {
   return vector_at(&c, Checking.Said(kind = type.kind, lanes = type.lanes), "", 0).value
 }
 
+/// The type of the value that the one number or vector [found] is.
+export positional fn type_of(c: &Checking.Checking, found: Checking.Found) -> Pir.Type {
+  return if found.gives == .value then c.draft.code.type(found.value) else Pir.single(kind = found.kind)
+}
+
 /// Whether [type] is a vector.
 export positional fn is_vector(c: &Checking.Checking, type: u32) -> bool {
   let is = c.row(type).is

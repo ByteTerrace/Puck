@@ -345,7 +345,10 @@ export positional fn read(c: &Checking.Checking, at: Checking.Found, from: u32) 
   if is_known {
     if let held = c.learned.held(place, at.type) {
       let maker = c.draft.code.maker(held.value)
-      if not held.is_gone and (maker == nowhere or c.draft.code.place(maker).region != nowhere) {
+      // What was read around a block that is handed over is read again in it.
+      if not held.is_gone
+          and held.value >= c.inside
+          and (maker == nowhere or c.draft.code.place(maker).region != nowhere) {
         c.draft.cut(from)
         var same = c.value(held.value, at.type, c.draft.here())
         same.ease = .asked
