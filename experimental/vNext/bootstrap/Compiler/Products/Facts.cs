@@ -10,7 +10,7 @@ namespace Puck.Compiler;
 /// <summary>What the compiler knows of one function at one target when it has made its machine code, and what a tick spends in it.</summary>
 /// <remarks>
 /// A function that stands in the image of its own module is told as it stands there. One that every caller has the body of, and a version that a caller made for its types, are told as
-/// they would stand alone.
+/// they would stand alone, and where it ran, with the ranges that its callers give it.
 /// </remarks>
 public sealed record FunctionFacts(string File, string Name) {
     /// <summary>Something in the code that has a place in the sources: a check, a dear instruction.</summary>
@@ -122,9 +122,9 @@ public sealed partial record Facts(FunctionFacts[] All, string[] Worlds, string[
             Parallel.ForEach(own.SelectMany(Versions), v => Add(v.Of, v.Name, f => f is not null ? f with { Stands = f.Stands + (v.Code is null ? 0 : 1) } : FactOf(v.Of, v.Name, v.Code ?? Alone(Bodies.Linked(v.Of.Pir!, [v.Name], Pir), v.Name), v.Code is not null)));
             // What ran, with what was counted: the time of a call, and the code of what stands nowhere.
             var ran = Often.CodeOf(program, made, worlds, shelf, out var often);
-            Parallel.ForEach(ran.SelectMany(r => r.Calls.Select(c => (r.Of, r.Code, Name: c.Key, Calls: c.Value))), r => {
+            Parallel.ForEach(ran.SelectMany(r => new Lazy<MachineCode?>(() => Whole(r)) is var whole ? r.Calls.Select(c => (r.Of, r.Code, Name: c.Key, Calls: c.Value, Whole: whole)) : []), r => {
                 if (r.Calls == 0 || r.Code.Functions.First(f => f.Name == r.Name) is { Stage: not Stage.None } or { Effect: Effect.Gpu }) return;
-                var alone = Alone(r.Code, r.Name);
+                var alone = r.Whole.Value is { } whole && whole.Functions.Any(f => f.Name == r.Name && f.Work is not null) ? whole : Alone(r.Code, r.Name);
                 var spent = r.Calls * Usual(CostOf(alone), r.Name);
                 Add(r.Of, r.Name, f => (f ?? FactOf(r.Of, r.Name, alone, false)) is var was && often.Reads ? was with { JobRuns = was.JobRuns + r.Calls, JobSpent = was.JobSpent + spent } : was with { Runs = was.Runs + r.Calls, Spent = was.Spent + spent });
             });
@@ -146,6 +146,9 @@ public sealed partial record Facts(FunctionFacts[] All, string[] Worlds, string[
 
         /// <summary>One function of <paramref name="linked"/> as it would stand alone, with the bodies of what it calls.</summary>
         MachineCode Alone(Module linked, string name) => Linker.Compile(Inliner.Run(WorkedOut.In(Bodies.Ordered(linked, [name])), [name]), [name], false, tier: tier);
+
+        /// <summary>All that ran of a module together, called as the world or the node calls it, so that a function knows the ranges that its callers give it (<see cref="ArgumentRanges"/>). Null where nothing calls it from outside.</summary>
+        MachineCode? Whole(Often.Ran ran) => ran.Outside.Keys.ToArray() is { Length: > 0 } roots ? Linker.Compile(Inliner.Run(WorkedOut.In(Bodies.Ordered(ran.Code, roots)), roots), roots, false, tier: tier) : null;
 
         /// <summary>The module that <paramref name="name"/>, seen from <paramref name="of"/>, is written in.</summary>
         ModuleProduct? HomeOf(ModuleProduct of, string name) => made.Modules.GetValueOrDefault(Often.Named(of.Name, name).Split('.')[0]);
