@@ -468,9 +468,7 @@ positional fn nested_given(
 // Whether a value of [type] is a place in memory, or holds one.
 positional fn is_lent(c: &Checking.Checking, type: u32) -> bool {
   let row = c.row(type)
-  return Records.is_view(&c, type)
-      or row.is.form == .behaviour
-      or row.traits & (.in_place | .holds_view) != .none
+  return Records.is_view(&c, type) or row.is.form == .behaviour or row.traits & (.in_place | .holds_view) != .none
 }
 
 positional fn nested_said(

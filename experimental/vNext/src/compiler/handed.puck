@@ -134,7 +134,8 @@ export positional fn tie(c: &Checking.Checking, from: u32, call: u32, changed: P
 
 // ---- The blocks
 
-/// Makes a row for the one at [nth] of those that are handed over, and returns its number in [Checking.Checking.blocks].
+/// Makes a row for the one at [nth] of those that are handed over, and returns its number in
+/// [Checking.Checking.blocks].
 export positional fn begin(c: &Checking.Checking, nth: u32) -> u32 {
   let give = c.gives_over.get(nth) else { return nowhere }
   let own = c.functions.get(c.function) else { return nowhere }
@@ -240,8 +241,8 @@ positional fn fits(c: &Checking.Checking, from: u32, to: u32) -> bool {
       and Records.said(&c, from).limits.within(Records.said(&c, to).limits)
 }
 
-/// Says of the block [at] that its code is in [region]. Its parameters stand in [Checking.Checking.block_values]
-/// as [params] says, of which [own] are what the callee gives it. The first [answers] of what it gives are its value.
+/// Says of the block [at] that its code is in [region]. Its parameters stand in [Checking.Checking.block_values] as
+/// [params] says, of which [own] are what the callee gives it. The first [answers] of what it gives are its value.
 export positional fn done(c: &Checking.Checking, at: u32, region: u32, params: Pir.Span, own: u32, answers: u32) {
   let one = &c.blocks.items[at] else { return }
   one.region = region
