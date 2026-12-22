@@ -3,23 +3,26 @@ using Puck.Formats;
 namespace Puck.Pir;
 
 /// <summary>
-/// Writes out <c>hash</c> (<c>spec/arithmetic.md</c> §3): the bytes of the values one after the other in words of 64 bits, and for each word the
-/// two halves of a product, one on the other. That step is the one of wyhash (Wang Yi, 2019), and Rust's foldhash takes it for hash maps too:
-/// one multiplication carries every bit of a key into the high bits, where SplitMix64 needs two and xxh3 reads a secret.
+/// Writes out <c>hash</c> (<c>spec/arithmetic.md</c> §3): takes the bytes of the values one after the other in words of 64 bits, and calls std for what becomes of them.
+/// The algorithm stands in <c>src/std/hashing/hashes.puck</c> alone.
 /// </summary>
 public static class Hashing {
-    /// <summary>What a hash begins with and what each step multiplies by: the first 64 bits after the point of the square roots of 2 and 3, made odd. They are the first two words of SHA-512's start.</summary>
-    public const ulong Start = 0x6A09E667F3BCC909, Spread = 0xBB67AE8584CAA73B;
+    /// <summary>The module of std that mixes the words, and its two functions: what a hash begins from, by the seed, and the hash with one more word in it, by the hash, the word and the seed.</summary>
+    public const string In = "Hashes", Begin = "begin", Mix = "mix";
+    /// <summary>The names of the two in every module but <see cref="In"/> itself, also where modules are linked.</summary>
+    public const string BeginOutside = $"{In}.{Begin}", MixOutside = $"{In}.{Mix}";
 
     static readonly PType Word = PType.Of(Kind.U64), Product = PType.Of(Kind.U128);
 
     /// <summary>Hashes the values that hold one value of a type. <paramref name="emit"/> adds an instruction, and the last one it is asked for gives the hash.</summary>
-    /// <param name="seed">A <c>u64</c> that both constants are mixed with, or null for none, which hashes as 0 does.</param>
-    public static Value Of(IEnumerable<Value> of, Value? seed, Func<Func<Value, Instr>, string, PType, Value> emit, Func<PType, UInt128, Value> constant) {
+    /// <param name="seed">A <c>u64</c> that the hash begins from, or null for none, which hashes as 0 does.</param>
+    /// <param name="own">Whether the code stands in <see cref="In"/> itself, where the two functions have their bare names.</param>
+    public static Value Of(IEnumerable<Value> of, Value? seed, Func<Func<Value, Instr>, string, PType, Value> emit, Func<PType, UInt128, Value> constant, bool own = false) {
         Value Op(Arith op, Value a, Value b, Mode mode = Mode.Proved) => emit(v => new Binary(v, op, mode, a, b), "h", a.Type);
         Value As(ConvertOp op, Value a, PType to) => emit(v => new Conversion(v, op, a), "h", to);
-        Value Seeded(ulong n) => seed is null ? constant(Word, n) : Op(Arith.Xor, constant(Word, n), seed);
-        var (h, spread) = (Seeded(Start), Seeded(Spread));
+        Value Ask(string function, params Value[] args) => emit(v => new Call(new[] { v }, function, args), "h", Word);
+        seed ??= constant(Word, 0);
+        var h = Ask(own ? Begin : BeginOutside, seed);
         Value? word = null;
         var filled = 0;
         foreach (var (bits, bytes) in of.SelectMany(Pieces)) {
@@ -28,17 +31,13 @@ public static class Hashing {
                 filled += bytes;
                 continue;
             }
-            if (word is not null) Mix(word);
+            if (word is not null) Next(word);
             (word, filled) = (bits, bytes);
         }
-        Mix(word ?? constant(Word, 0));
+        Next(word ?? constant(Word, 0));
         return h;
 
-        void Mix(Value w) {
-            var mixed = Op(Arith.Xor, h, w);
-            var product = emit(v => new MultiplyWide(v, mixed, spread), "h", Product);
-            h = Op(Arith.Xor, As(ConvertOp.Wrap, Op(Arith.Shr, product, constant(Product, 64)), Word), As(ConvertOp.Wrap, product, Word));
-        }
+        void Next(Value w) => h = Ask(own ? Mix : MixOutside, h, w, seed);
 
         // A value as numbers of 64 bits, each with how many bytes of it are its own.
         IEnumerable<(Value Bits, int Bytes)> Pieces(Value v) {

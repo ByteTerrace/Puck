@@ -70,6 +70,15 @@ export positional fn put(
   let first = if (reads[0] else nowhere) == a.value or length(reads) > 2 then a
       else c.value(reads[0] else nowhere, 0, nowhere)
   let is_wide = one.kind.bytes() > 16
+  let is_bits = made.op == .bits_and or made.op == .bits_or or made.op == .bits_xor
+  let is_choice = made.op == .least or made.op == .greatest or made.op == .select or made.op == .clamp
+  if made.mode == .proved
+      and one.kind.is_integer()
+      and not is_bits
+      and not is_choice
+      and not Pir.is_comparison(made.op) {
+    c.asked = true
+  }
   let reach = Draft.Reach(a = c.range(first), b = c.range(b))
   let value = c.draft.put(Pir.Step(op = made.op, mode = made.mode), reads, type, made.range, c.labels.t)
   if is_wide {
@@ -109,6 +118,17 @@ export positional fn said(a: Checking.Found) -> Kinds.Kind { return if a.said ==
 /// there.
 export positional fn meets(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) {
   if width(kind) > width(said(a)) and is_cut(&c, a, kind) { c.stop(.type_of_a_wrap, 0) }
+}
+
+/// [a] in the type [kind], in which it meets [b].
+export positional fn beside(
+  c: &Checking.Checking,
+  a: Checking.Found,
+  b: Checking.Found,
+  kind: Kinds.Kind,
+) -> Checking.Found {
+  meets(&c, a, said(b))
+  return turn(&c, a, kind)
 }
 
 /// The type [kind] for [a], which it holds, where no type of the source asks for that: an index counts elements, and a
@@ -242,6 +262,7 @@ export positional fn convert(
     if from != x.value { after = c.draft.code.maker(from) }
   }
   let value = c.draft.value(Pir.single(kind = kind), range, c.labels.t)
+  c.asked = true
   let at = c.draft.put_after(after, Pir.Step(op = op), [from], [value])
   if a.kind.bytes() > 16 { c.draft.code.room.push(&c.draft.reaches, Draft.Reach(step = at, a = own)) }
   if let known = &c.draft.about.items[value] {

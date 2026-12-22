@@ -8,6 +8,7 @@
 /// written, so that reading a descriptor checks as much.
 module LayoutWriter
 import Lists
+import Hashes
 import Maps
 import Measures
 import Reader
@@ -180,15 +181,20 @@ positional fn carry_key(s: &Work) -> [u8] {
   if key == "" or length(key) > 64 or any(for c in key where not is_letter(c)) { s.refuse(.key) }
   let since = s.record
   let draft = s.draft
-  let hash = Maps.hash_text_from(text = key, seed = since)
-  if s.keys.find(hash = hash, same = (n) { n >= since and string_at(draft, n) == key }) != none {
-    s.refuse(.twice)
-  }
   let number: u32 in 0..=Maps.most = at else {
     s.refuse(.room)
     return key
   }
-  if not s.keys.insert(hash = hash, number = number) { s.refuse(.room) }
+  // Many structs have a member of the same name. The keys of each begin from another seed, so that they lie apart.
+  let found = s.keys.find_or_insert(
+    hash = (seed) { Hashes.of_text(text = key, seed = wrap(seed + since)) },
+    number = number,
+    same = (n) { n >= since and string_at(draft, n) == key },
+  ) else {
+    s.refuse(.room)
+    return key
+  }
+  if found != number { s.refuse(.twice) }
   return key
 }
 
@@ -517,15 +523,19 @@ positional fn write_types(s: &Work, count: u32, rule: u32) -> u32 {
     one.used = wrap(s.named - before)
     // One type is another if their records are the same bytes, since these name the types in them by their places.
     let text = s.written(start, s.used)
-    let hash = Maps.hash_text(text = text)
-    var place = types
-    if let earlier = s.types.find(hash = hash, same = (n) { s.text_of(n) == text }) {
-      place = earlier
+    let next: u32 in 0..=Maps.most = types else {
+      s.refuse(.room)
+      break
+    }
+    let place = s.types.find_or_insert_text(text = text, number = next, same = (n) { s.text_of(n) == text }) else {
+      s.refuse(.room)
+      break
+    }
+    if place != types {
       s.used = start
       s.named = before
     } else {
       known[types] = one else { break }
-      if not s.types.insert(hash = hash, number = min(types, Maps.most)) { s.refuse(.room) }
       types += 1
     }
     index[i] = place else { break }

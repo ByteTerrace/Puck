@@ -34,9 +34,41 @@ static partial class States {
         return keep || differ.Length + gone.Length == 0;
     }
 
-    static (string World, int Code, string[] States, string Said) Play(string home, string folder) {
+    /// <summary>
+    /// `puckc hashes`: makes the seed and plays every world once for each of two numbers that the tables of the front end hash from, with nothing kept from before, and
+    /// returns whether both come to the same bytes and states. A hash may decide how long something takes and nothing else.
+    /// </summary>
+    public static bool Hashes(string home, Action<string> say) {
+        ulong[] seeds = [0x9E3779B97F4A7C15, 0x0123456789ABCDEF];
+        var all = seeds.Select((seed, k) => {
+            var folder = Path.Combine(home, "out", "hashes", $"{k}");
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            Directory.CreateDirectory(folder);
+            var file = Path.Combine(folder, "front.code");
+            var start = MachineTrials.Itself(typeof(States).Assembly.Location, ["hashes", file]);
+            start.CreateNoWindow = false;
+            start.Environment[Front.HashedBy] = $"{seed}";
+            start.WorkingDirectory = home;
+            using var making = System.Diagnostics.Process.Start(start)!;
+            making.WaitForExit();
+            if (making.ExitCode != 0) throw new InvalidOperationException($"the compiler does not make its seed when its tables hash from {seed}");
+            var folders = Directory.GetDirectories(Path.Combine(home, "worlds")).Order(StringComparer.Ordinal);
+            var played = folders.AsParallel().AsOrdered().WithDegreeOfParallelism(Together).Select(f => Play(home, f, folder, seed)).ToArray();
+            foreach (var p in played.Where(p => p.Code != 0 || p.States.Length == 0)) throw new InvalidOperationException($"{p.World} did not play to its end when the tables hash from {seed}:\n{p.Said.Trim()}");
+            return (Seed: File.ReadAllBytes(file), States: played.SelectMany(p => p.States).ToArray());
+        }).ToArray();
+        var alike = all[0].Seed.AsSpan().SequenceEqual(all[1].Seed);
+        say(alike ? $"both seeds are the same {all[0].Seed.Length:N0} bytes" : "the two seeds differ: a hash decides something in src/compiler");
+        var apart = all[0].States.Except(all[1].States).ToArray();
+        foreach (var line in apart) say($"with the other number this world ends in another state: `{line}`");
+        if (apart.Length == 0 && all[0].States.Length == all[1].States.Length) say($"all {all[0].States.Length} worlds end in the same state");
+        return alike && apart.Length == 0 && all[0].States.Length == all[1].States.Length;
+    }
+
+    static (string World, int Code, string[] States, string Said) Play(string home, string folder, string? to = null, ulong? hashed = null) {
         var world = Path.GetFileName(folder);
-        var start = MachineTrials.Itself(typeof(States).Assembly.Location, ["run", folder, "--ticks", $"{Ticks}", "--fresh", "--seed", "7", "--out", Path.Combine(home, "out", "states")]);
+        var start = MachineTrials.Itself(typeof(States).Assembly.Location, ["run", folder, "--ticks", $"{Ticks}", "--fresh", "--seed", "7", "--out", to ?? Path.Combine(home, "out", "states")]);
+        if (hashed is { } seed) start.Environment[Front.HashedBy] = $"{seed}";
         // The process that stands by serves one command at a time.
         start.Environment["PUCK_ALONE"] = "1";
         start.WorkingDirectory = home;

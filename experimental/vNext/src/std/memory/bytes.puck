@@ -1,6 +1,7 @@
 /// These byte operations take unchecked pointers in `raw` code. Prefer [Views] or [Texts] when lengths are available.
-/// Counts are in bytes. A loop that exceeds [most] iterations (2^32 - 1) faults. [compare] and [c_string_length] scan
-/// one byte per iteration.
+/// Counts are in bytes. A loop that exceeds [most] iterations (2^32 - 1) faults: [copy] goes by 16 bytes and takes up
+/// to 64 GiB, [fill], [equal] and [is_zero] go by eight and take less than 32 GiB, and [compare] and [c_string_length]
+/// go by one and take less than 4 GiB.
 raw module Bytes
 
 const most: u32 = greatest(u32)
@@ -162,22 +163,23 @@ example {
 
 // Returns the value of the lowercase hex digit [c], or 16 for any other byte.
 fn nibble(c: u8) -> u32 in 0..=16 {
-  if c >= '0' and c <= '9' { return c - '0' }
-  if c >= 'a' and c <= 'f' { return c - ('a' - 10) }
-  return 16
+  let digit: u32 = wrap(u32(c) - '0')
+  let letter: u32 = wrap(u32(c) - 'a')
+  return if digit < 10 then digit else if letter < 6 then letter + 10 else 16
 }
 
 /// Decodes 2 * [count] lowercase hex digits at [from] into [count] bytes at [to]. Returns `false` on any invalid digit.
 /// The function writes every output byte even on failure, so discard the output in that case.
 export fn decode_hex(to: ptr, from: ptr, count: u32) -> bool {
-  var good = true
+  // A [nibble] of 16 sets a bit that no digit has.
+  var seen: u32 = 0
   for i in 0..u64(count) {
     let high = nibble(c = load(u8, from + 2 * i))
     let low = nibble(c = load(u8, from + 2 * i + 1))
-    good = good and high <= 15 and low <= 15
+    seen = seen | high | low
     store(u8, to + i, ((high & 15) << 4) | (low & 15))
   }
-  return good
+  return seen < 16
 }
 
 // An invalid digit in either half of either byte must make [decode_hex] return `false`.

@@ -15,9 +15,9 @@
 ///     {number} {hex}      the `number` of the book
 module Said
 import Arenas
+import Growable
 import Lists
 import Memory
-import Rooms
 import Texts
 import Views
 
@@ -107,12 +107,12 @@ const texts_from: u32 = 7
 
 /// Puts [item] at the end of [to], in room from the source of [b].
 export positional fn add(to: &Lists.List(T), item: T, b: &Book) where T in zeroed {
-  if not Rooms.push(to = &to, item = item, from = &b.from) { b.full = true }
+  if not Growable.push(to = &to, item = item, from = &b.from) { b.full = true }
 }
 
 /// Puts [text] at the end of the words of [b].
 export positional fn put(b: &Book, text: [u8]) {
-  if not Rooms.push_bytes(to = &b.words, bytes = text, from = &b.from) { b.full = true }
+  if not Growable.push_bytes(to = &b.words, bytes = text, from = &b.from) { b.full = true }
 }
 
 const digits = "0123456789ABCDEF"

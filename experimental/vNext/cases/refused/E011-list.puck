@@ -1,8 +1,8 @@
 // A list keeps what is put into it, so views of a buffer go no further than a list that ends with the buffer.
 raw module Bad
+import Growable
 import Lists
 import Memory
-import Rooms
 struct Part { key: [u8] }
 fn given(n: u8, to: &Lists.List(Part)) -> bool {
   let name = stack([n, n])
@@ -13,7 +13,7 @@ fn room_of(n: u8, from: &Memory.Source) -> u32 {
   let name = stack([n, n])
   let list = stack(Lists.List([u8]))
   // says E011 placeholder
-  if not Rooms.push(to = &list, item = name, from = &from) { return 0 }
+  if not Growable.push(to = &list, item = name, from = &from) { return 0 }
   return list.count
 }
 fn found(n: u8, parts: [Part]) -> [u8] {
