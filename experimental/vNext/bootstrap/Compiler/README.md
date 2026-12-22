@@ -41,6 +41,15 @@ Piece counts give overlapping operations to the most costly piece first,
 then repeat on the remainder. The [model](../../spec/budget.md) prices each
 piece in isolation. Surrounding instructions can overlap it.
 
+`puckc find "max(x, y) - min(x, y)"` asks the other way round: it lists each place whose
+code is that expression, how often it runs in a tick, what the operations cost alone and the
+machine code that they become. The expression is the left side of a
+[rule](../../src/compiler/rules.puck): the letters `a` to `k` are constants and all others any
+values, `true` and numbers stand for themselves, and `i64(x)` is a conversion. It is compared
+with what the front end makes of the sources, before calls are inlined, where operands may
+stand the other way round and values that are equal are one. So a place that says the same in
+other operations is not found.
+
 ## Playing worlds
 
 Worlds in a run share a store and [switch together](../../spec/lang.md#ports).
