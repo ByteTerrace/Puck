@@ -90,13 +90,13 @@ struct Type {
   bounds: [u8]           // The least and the greatest number, if it says them.
   parts: [Part]          // The members, or the variants that live.
   gone: [Part]           // The variants that are retired.
+  all: [Part]            // All variants, those that live first.
   retired: [u8]          // The keys that a struct retired.
-  all: [Part]            // Both.
   start: [u8]            // What a member of a pool begins as.
   name: [u8]             // The key of the pool of a handle.
   pools: u64 = 0         // A hash of the pools in it, in their order, or 0 if there is none.
   facts: [u8]            // What a struct says of its members, as the descriptor does.
-  own: [Layouts.Type]         // The types of its layout up to it, and the descriptor of that, by which a value is checked.
+  own: [Layouts.Type]    // The types of its layout up to it, and the descriptor of that, by which a value is checked.
   text: [u8]
   record: [u8]           // What says it: with its place in the table for each type in it.
 }
@@ -104,11 +104,13 @@ struct Type {
 // Where a value lies in its arena, and the bytes that it begins as, with what follows them there.
 struct Value { of: u32 at: u32 begins: [u8] }
 
+// The texts that it holds are views to write in, though none is written: a list of texts on the stack is no such view, so
+// a call that is given one can be seen not to keep it.
 struct Work {
   to: Derived
   from: Memory.Source
   short: bool            // There was no more room.
-  types: ptr             // The table, of [most] types. It is no view: a list that a call is given could then lie in it.
+  types: ptr             // The table, of [most] types. A view of them could be such a list, whatever it shows.
   most: u32 in 0..=most_types
   known: u32 in 0..=Maps.most   // How many types there are, and how many of them the new plan has.
   fresh: u32
@@ -184,8 +186,8 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
   let own = l.types
   let places = room([u32; length(own)], &w.from) else { return none }
   s.places = places
-  // The least of them is a retired key, of 3 bytes.
-  let parts = w.bytes(length(text) / 3 * size(Part))
+  // The least of them is a variant with a key of one letter: 3 bytes, 8 of its number, and 2 for no earlier keys.
+  let parts = w.bytes(length(text) / 13 * size(Part))
   s.parts = view_from_pointer(&[Part], address(parts), length(parts) / size(Part))
   let types = w.table()
   for i in 0..length(own) {
@@ -196,8 +198,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
     s.record = record
     s.r.open(record)
     s.r.skip(4)
-    let is_named = one.kind == .named
-    let has_of = is_named or one.kind == .vector or one.kind == .array or one.kind == .pool
+    let has_of = one.kind == .named or one.kind == .vector or one.kind == .array or one.kind == .pool
     let of = if has_of then s.next_type() else nothing
     let under = w.type(of)
     to.kind = one.kind
@@ -235,7 +236,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
       to.retired = s.next_names()
       if one.facts != 0 { to.facts = s.r.rest }
     }
-    if is_named {
+    if one.kind == .named {
       to.form = Form(wrap(s.r.word() + 1)) else .none
       if to.form == .flags { to.lanes = 1 }
       for list in 0..2 {
@@ -413,25 +414,21 @@ positional fn note(w: &Work, to: &Lists.List(u8), text: [u8]) {
 
 // The number of [kind] whose bits are [bits], as an author would write it.
 positional fn number(w: &Work, bits: u256, kind: Kinds.Kind) -> [u8] {
-  let to = stack(Texts.Writer)
-  to.to = w.bytes(80)
   if kind.bytes() <= 16 {
+    let to = stack(Texts.Writer)
+    to.to = w.bytes(80)
     Literals.write(w = &to, bits = wrap(bits), kind = kind)
     return to.written() else ""
   }
   let below = kind == .i256 and bits >> 255 == 1
-  if below { to.write("-") }
   var rest = if below then wrap(0 - bits) else bits
-  let digits = stack([u8; 78])
-  var at: u32 in 0..=78 = 78
-  while at > 0 bound 78 {
-    at -= 1
-    digits[at] = '0' + u8(rest % 10)
+  var text: [u8] = ""
+  while rest != 0 or text == "" bound 78 {
+    let digit = u32(rest % 10)
+    text = w.said("$$", ["0123456789"[digit..digit + 1], text])
     rest /= 10
-    if rest == 0 { break }
   }
-  to.write(digits[at..])
-  return to.written() else ""
+  return w.said(if below then "-$" else "$", [text])
 }
 
 positional fn range(w: &Work, t: Type) -> [u8] {
@@ -1263,26 +1260,25 @@ positional fn blocks(w: &Work, before: [Part], after: &[Part], cuts: bool) -> bo
     }
     matched[k] = true
     let was = before[k]
-    w.instance = w.here
+    w.instance = w.here         // Between the walks that is empty.
     if not w.keeps_names("Module instance", was, now, after) { return true }
-    var o = Value(of = nothing, at = was.at, begins = "")
-    var n = Value(of = now.of, at = now.at, begins = "")
-    let type = w.type(n.of)
+    let type = w.type(now.of)
     if was.start == now.start {
-      w.copy(o, 0, n, 0, type.bytes)
+      w.step(.copy, [was.at, now.at, type.bytes])
       continue
     }
-    o.of = w.opened(was.start) else { return false }
-    o.begins = w.defaults(was.start)
-    n.begins = w.defaults(now.start)
+    let of = w.opened(was.start) else { return false }
+    let type_was = w.type(of)
+    let o = Value(of = of, at = was.at, begins = w.defaults(was.start))
+    let n = Value(of = now.of, at = now.at, begins = w.defaults(now.start))
     w.world = now.key == "_world"
     if not w.world { w.instance = w.at(now.key) }
     w.authored = now.begins
     w.cuts = cuts and not now.begins
     w.beyond = false
-    if not w.fields(o, w.type(o.of), n, type) { return true }
+    if not w.fields(o, type_was, n, type) { return true }
     if w.beyond { w.step(.nullh, [block]) }
-    if now.begins { w.step(.call, [block, was.at, w.type(o.of).bytes]) }
+    if now.begins { w.step(.call, [block, was.at, type_was.bytes]) }
   }
   for i in 0..length(before) { if not matched[i] { w.note(&w.to.dropped, before[i].key) } }
   return true
