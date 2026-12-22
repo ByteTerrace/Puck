@@ -576,7 +576,8 @@ public sealed class Parser {
                 while (Accept(",")) {
                     of.Add(Use());
                 }
-                return new HashValues(One(PType.Of(Kind.U64)), of.ToArray());
+                var seed = Accept("from") ? Use() : null;
+                return new HashValues(One(PType.Of(Kind.U64)), of.ToArray(), seed);
             }
             case "select": {
                 var c = Use();

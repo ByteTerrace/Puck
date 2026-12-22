@@ -128,8 +128,8 @@ public sealed record Buffer(int Bytes, Expr? Used = null) : Expr(Ty.Ptr) { publi
 public sealed record WideProduct(Ty Type, Expr A, Expr B, bool Carryless = false) : Expr(Type) { public override bool Eager => A.Eager && B.Eager; }
 /// <summary>Executes <c>deposit(bits, mask)</c> or <c>extract(bits, mask)</c> on a <c>u32</c> or <c>u64</c> value (PIR <c>bits.deposit</c>, <c>bits.extract</c>).</summary>
 public sealed record DepositStep(Ty Type, Expr Bits, Expr Mask, bool Extracts) : Expr(Type) { public override bool Eager => Bits.Eager && Mask.Eager; }
-/// <summary>The hash of a value: equal values have equal hashes (<see cref="Hashing"/>).</summary>
-public sealed record Hashed(Expr A) : Expr(Ty.U64) { public override bool Eager => A.Eager; }
+/// <summary>The hash of a value, from a seed if one is given: equal values have equal hashes (<see cref="Hashing"/>).</summary>
+public sealed record Hashed(Expr A, Expr? Seed) : Expr(Ty.U64) { public override bool Eager => A.Eager && Seed is null or { Eager: true }; }
 /// <summary>Extends a CRC-32C checksum with an 8-byte word.</summary>
 public sealed record ChecksumStep(Expr State, Expr Word) : Expr(Ty.U32) { public override bool Eager => State.Eager && Word.Eager; }
 /// <summary>Hardware SHA-256 instruction step; restricted to node code because support varies by CPU.</summary>

@@ -571,7 +571,7 @@ public static class Verifier {
                     Is(c.A.Type == c.B.Type && !c.A.Type.IsVector && c.A.Type.Kind != Kind.Ptr, $"cannot compare `{c.A.Type}` with `{c.B.Type}`. Use matching non-pointer scalars.");
                     break;
                 case HashValues h:
-                    Must(h.Result.Type == PType.Of(Kind.U64) && h.Of.All(v => v.Type.Kind != Kind.Ptr) && h.Of.Any(v => v.Type.IsOpen), "takes values that are no addresses, one of them of an open type, and returns `u64`");
+                    Must(h.Result.Type == PType.Of(Kind.U64) && h.Of.All(v => v.Type.Kind != Kind.Ptr) && h.Of.Any(v => v.Type.IsOpen) && (h.Seed is null || h.Seed.Type == PType.Of(Kind.U64)), "takes values that are no addresses, one of them of an open type, and a `u64` seed, and returns `u64`");
                     break;
                 case Select s:
                     Is(s.Cond.Type == PType.Bool && s.A.Type == s.B.Type && s.Result.Type == s.A.Type, $"requires a `bool` condition and matching branch and result types. Inputs are `{s.Cond.Type}`, `{s.A.Type}`, `{s.B.Type}`.");

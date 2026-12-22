@@ -174,7 +174,7 @@ public static class Closed {
                 made.Add(make(v));
                 return v;
             }
-            Hashing.Of(Values(h.Of), Emit, (type, n) => Emit(v => new Const(v, new[] { n }), "c", type));
+            Hashing.Of(Values(h.Of), h.Seed, Emit, (type, n) => Emit(v => new Const(v, new[] { n }), "c", type));
             made[^1] = ((Binary)made[^1]) with { Result = h.Result };
             return made;
         }

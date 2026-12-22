@@ -241,6 +241,7 @@ public static class Printer {
                 break;
             case HashValues h:
                 sb.Append(h.Result).Append(" = hash ").Append(Names(h.Of));
+                if (h.Seed is not null) sb.Append(" from ").Append(h.Seed);
                 break;
             case Select s:
                 sb.Append(s.Result).Append(" = select ").Append(s.Cond).Append(", ").Append(s.A).Append(", ").Append(s.B);

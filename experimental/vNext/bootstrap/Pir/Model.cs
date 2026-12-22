@@ -233,9 +233,9 @@ public sealed record Compare(Value Result, Cmp Op, Value A, Value B) : Instr {
 /// Hashes the values that hold one value of a type, at least one of which is open. A version of its function has <see cref="Hashing"/> written
 /// out in its place, and code that knows the type has that from the start.
 /// </summary>
-public sealed record HashValues(Value Result, Seq<Value> Of) : Instr {
+public sealed record HashValues(Value Result, Seq<Value> Of, Value? Seed) : Instr {
     public override IEnumerable<Value> Defines => [Result];
-    public override IEnumerable<Value> Uses => Of;
+    public override IEnumerable<Value> Uses => Seed is null ? Of : Of.Append(Seed);
 }
 
 public sealed record Select(Value Result, Value Cond, Value A, Value B) : Instr {

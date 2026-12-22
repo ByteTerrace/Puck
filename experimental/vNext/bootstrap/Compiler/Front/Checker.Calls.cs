@@ -985,7 +985,7 @@ public sealed partial class Checker {
             return message with { Note = $"`length` counts elements, and this value is `{type}`.", Help = $"{(IsImport("Vectors") ? "Use" : "Import `Vectors` and use")} {call} for the length of a vector." };
         }
         var args = ArgumentsOf(s);
-        var need = name == "clamp" && args.Count == 1 ? 1 : name == "room" && args.Count == 3 ? 3 : BuiltIns.GetValueOrDefault(name, 1);
+        var need = name == "clamp" && args.Count == 1 ? 1 : name == "room" && args.Count == 3 ? 3 : name == "hash" && args.Count == 2 ? 2 : BuiltIns.GetValueOrDefault(name, 1);
         var argumentNames = ArgumentNames.GetValueOrDefault(name);
         if (!Counted(s, name, need, ArgumentTypes.GetValueOrDefault(name), names: name == "atomic_compare_exchange" ? (string?[])[null, .. argumentNames!] : argumentNames) || !ByName(s, name, argumentNames, name == "atomic_compare_exchange" ? 1 : 0)) {
             return UnknownValue;
@@ -1120,7 +1120,8 @@ public sealed partial class Checker {
                     }, Stand(s.Span, "0"));
                 }
                 Outside(s.Span, "`hash`", Stand(s.Span, "0"));
-                return new Hashed(a);
+                var seed = args.Count == 2 ? Unwrapped(() => Fit(args[1].Value, Ty.U64)) : null;
+                return seed is { Type.IsUnknown: true } ? UnknownValue : new Hashed(a, seed);
             }
             case "clmul": {
                 if (Arguments(s, [Ty.U64, Ty.U64]) is not [var a, var b]) {

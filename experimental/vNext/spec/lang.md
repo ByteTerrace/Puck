@@ -721,8 +721,12 @@ of 128 bits. The other two take `a`, `b` and a boolean `carry` or `borrow`. They
 `hash(x)` gives a `u64` for a value of any type that [`any`](#a-type-left-open) stands for, and equal values
 have equal hashes: that of a struct is made of its members in their order, never of the bytes between them. It is
 [the same](arithmetic.md#3-integers) on every machine and in every build. Each bit of `x` changes about half of the
-high bits. It is no protection against someone who picks the values: for that, take the module Sha256. It is not in
-shaders (`E003`).
+high bits. `hash(x, seed)` begins from a `u64` that you give, and `hash(x)` from 0. A seed that nobody else knows keeps
+someone who picks the values from picking many with one hash. As a proof of what a value was it is too weak: for that,
+take the module Sha256. It is not in shaders (`E003`).
+
+A map of the module Maps finds its keys by `hash` and `==`. It goes through them in the order in which they came and never
+by a hash, so what a simulation does cannot depend on one.
 
 `clamp(x)` uses the destination’s inclusive lane bounds, including a
 parameter, result or conversion target. Without a narrower range, an

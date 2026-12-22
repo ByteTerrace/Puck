@@ -60,7 +60,7 @@ fixed-point and floating-point literals recovering the exact bits.
 | `%x = direction %a` | [unit direction](arithmetic.md#vectors) of a `unit64` vector. Metre vectors use the same raw lanes. |
 | `%x = bswap %a`, `popcount`, `lzcnt`, `tzcnt` | byte swap (`u16`, `u32`, `u64`, and CPU `u32x4` by lane) and bit counts (`u32`, `u64`) (`spec/arithmetic.md` §3) |
 | `%c = eq %a, %b` (`ne lt le gt ge`) | scalar comparison returning `bool` (excluding `ptr`; SPIR-V target 1 refuses ordering on `bool`, `PIR11`) |
-| `%h = hash %a, …` | the [hash](arithmetic.md#3-integers) of values, one of them of an open type (§3.8), a `u64`. A version has it written out |
+| `%h = hash %a, … from %s` | the [hash](arithmetic.md#3-integers) of values, one of them of an open type (§3.8), a `u64`. The `u64` seed is 0 without `from`. A version has it written out |
 | `%x = select %c, %a, %b` | `%a` if scalar `bool` `%c`, else `%b` |
 | `%m = lanes.eq %a, %b` | CPU, 32 bytes: every bit of a lane set where the two lanes are equal, else none |
 | `%x = lanes.blend %m, %a, %b` | CPU, 32 bytes: each byte of `%a` where the top bit of that byte of `%m` is set, else that of `%b` |

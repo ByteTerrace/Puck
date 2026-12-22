@@ -312,8 +312,9 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
                 return Eval(h.Address);
             case Hashed h: {
                 // The bytes of the values in their order, no number across two words of eight, and for each word the halves of a product.
-                static BigInteger Step(BigInteger h, BigInteger w) => (h ^ w) * 0xBB67AE8584CAA73B is var p ? p >> 64 ^ p & ulong.MaxValue : 0;
-                var (state, bytes, filled) = ((BigInteger)0x6A09E667F3BCC909, BigInteger.Zero, 0);
+                var seed = h.Seed is null ? 0 : One(h.Seed);
+                BigInteger Step(BigInteger h, BigInteger w) => (h ^ w) * (0xBB67AE8584CAA73B ^ seed) is var p ? p >> 64 ^ p & ulong.MaxValue : 0;
+                var (state, bytes, filled) = (0x6A09E667F3BCC909 ^ seed, BigInteger.Zero, 0);
                 foreach (var (t, lanes) in Now(h.A.Type).Leaves.Zip(Eval(h.A))) {
                     if (t.IsFloat || t.Kind == Kind.Snorm16) throw new Uncovered("the hash of such a number");
                     foreach (var (part, size) in lanes.SelectMany(v => t.Element.Width == 128 ? [(Unsigned(v, 128) & ulong.MaxValue, 8), (Unsigned(v, 128) >> 64, 8)] : new[] { (Unsigned(v, t.Kind.Size * 8), t.Kind.Size) })) {

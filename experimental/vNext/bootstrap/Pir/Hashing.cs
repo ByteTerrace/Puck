@@ -14,10 +14,12 @@ public static class Hashing {
     static readonly PType Word = PType.Of(Kind.U64), Product = PType.Of(Kind.U128);
 
     /// <summary>Hashes the values that hold one value of a type. <paramref name="emit"/> adds an instruction, and the last one it is asked for gives the hash.</summary>
-    public static Value Of(IEnumerable<Value> of, Func<Func<Value, Instr>, string, PType, Value> emit, Func<PType, UInt128, Value> constant) {
+    /// <param name="seed">A <c>u64</c> that both constants are mixed with, or null for none, which hashes as 0 does.</param>
+    public static Value Of(IEnumerable<Value> of, Value? seed, Func<Func<Value, Instr>, string, PType, Value> emit, Func<PType, UInt128, Value> constant) {
         Value Op(Arith op, Value a, Value b, Mode mode = Mode.Proved) => emit(v => new Binary(v, op, mode, a, b), "h", a.Type);
         Value As(ConvertOp op, Value a, PType to) => emit(v => new Conversion(v, op, a), "h", to);
-        var h = constant(Word, Start);
+        Value Seeded(ulong n) => seed is null ? constant(Word, n) : Op(Arith.Xor, constant(Word, n), seed);
+        var (h, spread) = (Seeded(Start), Seeded(Spread));
         Value? word = null;
         var filled = 0;
         foreach (var (bits, bytes) in of.SelectMany(Pieces)) {
@@ -33,7 +35,7 @@ public static class Hashing {
         return h;
 
         void Mix(Value w) {
-            var (mixed, spread) = (Op(Arith.Xor, h, w), constant(Word, Spread));
+            var mixed = Op(Arith.Xor, h, w);
             var product = emit(v => new MultiplyWide(v, mixed, spread), "h", Product);
             h = Op(Arith.Xor, As(ConvertOp.Wrap, Op(Arith.Shr, product, constant(Product, 64)), Word), As(ConvertOp.Wrap, product, Word));
         }
