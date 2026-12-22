@@ -22,6 +22,7 @@ public static class Rewrite {
             Carry x => x with { A = use(x.A), B = use(x.B), In = use(x.In), Result = define(x.Result), Out = define(x.Out) },
             Unary x => x with { A = use(x.A), Result = define(x.Result) },
             Compare x => x with { A = use(x.A), B = use(x.B), Result = define(x.Result) },
+            HashValues x => x with { Of = Uses(x.Of), Seed = x.Seed is null ? null : use(x.Seed), Result = define(x.Result) },
             Select x => x with { Cond = use(x.Cond), A = use(x.A), B = use(x.B), Result = define(x.Result) },
             Clamp x => x with { X = use(x.X), Lo = use(x.Lo), Hi = use(x.Hi), Result = define(x.Result) },
             Conversion x => x with { A = use(x.A), Result = define(x.Result) },

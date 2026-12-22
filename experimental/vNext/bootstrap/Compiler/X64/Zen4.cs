@@ -166,7 +166,7 @@ public static class Zen4 {
         (2, 0x00) => new(2, F12, Packs),
         // uops.info: pmulld 3 cycles on FP0 or FP3, one each half cycle.
         (2, 0x40) => new(3, F03, Packs),
-        (2, 0x38 or 0x3A or 0x3B or 0x3C or 0x3E or 0x3F or 0x39 or 0x3D) => new(1, Float, Packs),
+        (2, 0x38 or 0x3A or 0x3B or 0x3C or 0x3E or 0x3F or 0x39 or 0x3D or 0x29 or 0x37) => new(1, Float, Packs),
         (2, 0x58 or 0x59 or 0x78 or 0x79) => new(1, F12, Into | Uses.Vectors),
         // uops.info: sha256rnds2 one each cycle, against 2 on Zen 2; sha256msg1 3 cycles, sha256msg2 4 (the Steam Machine; uops.info 5).
         (2, 0xCB) => new(4, F01, Packs | Uses.FirstIn, 2),  // sha256rnds2 also reads xmm0: First is 0 without VEX.

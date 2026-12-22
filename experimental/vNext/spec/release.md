@@ -27,7 +27,7 @@ sequence <n>                      decimal without leading zeros, ≥ 1 (REL04)
 parent <hash>                     64 zeros at sequence 1, else previous manifest hash (REL08)
 stub <platform> <hash> <size>     one per supported platform, sorted bytewise: linux, win (REL07)
 node <platform> <hash> <size>     one node plan per supported platform, sorted bytewise
-world <family> <hash> <size>      1..64-byte family, sorted, at most 48 worlds (REL32)
+world <family> <hash> <size>      1..64-byte family, sorted, at most 120 worlds (REL32)
 object <hash> <size>              deduplicated transitive closure of stubs and plans (excluding role lines/cert), sorted
 signer <hash>                     signer certificate hash (§2)
 signature ecdsa-p384-sha384 <192 hex>   over every byte through signer's trailing LF
@@ -172,7 +172,7 @@ previous process's final save reaches the boot record.
 Attempt a device save once a minute. Capture between ticks. Saves leave recording hashes
 unchanged. Replays get no periodic saves.
 
-- Copy every world at one instant, and then save the copies one after another. No copy waits in a queue. A failed save is lost, play goes on, and it is said once until one succeeds (`REL35`, `REL23`).
+- Copy every world as of one instant, and then save the copies one after another. The ticks after that instant do not wait for the copying: before a tick changes a page of the [last completed state](plan.md#4-one-tick-in-order) that is not copied yet, it copies that page itself. No copy waits in a queue. A failed save is lost, play goes on, and it is said once until one succeeds (`REL35`, `REL23`).
 - A quit drops the copies whose record is not yet being written, waits for one whose is, and then makes its own checkpoints.
 - A kill between two of these saves leaves worlds of different instants. The node finds that on [resume](input.md#4-lease-and-checkpoint).
 - An arena with no room in the saves pool is saved only at a clean exit (`BUD04`). Other worlds are saved as usual.

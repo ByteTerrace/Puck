@@ -186,10 +186,10 @@ public static class Builder {
         Compiler.Relied.Refuse(pir, symbol.Name, relied);
         var bodies = stages.Run("hash", () => Bodies.Of(pir, e => BodyOf(e, below)));
         var travels = !symbol.Raw && implemented is null && pir.Cells.Count == 0 && pir.Externals.All(e => Travels(e, below));
-        if (!travels && symbol.Functions.FirstOrDefault(f => f.Of is { Syntax.Exported: true } || f.Exported && (f.Any is not null || f.Parameters.Any(p => p.Type is Ty.Behaviour))) is { } copied) {
+        if (!travels && symbol.Functions.FirstOrDefault(f => f.Of is { Syntax.Exported: true } || f.Exported && (f.Any.Count > 0 || f.Parameters.Any(p => p.Type is Ty.Behaviour))) is { } copied) {
             var why = implemented is not null ? "this module implements an interface" : symbol.Raw ? "this module is `raw`"
                 : $"this module calls non-inlinable `{pir.Externals.First(e => !Travels(e, below)).Library}`";
-            throw new Refusal("T040", $"Cannot export {(copied.Of is not null ? "generic function" : copied.Any is null ? "a function that takes behaviour," : "a function that leaves a type open,")} `{copied.Of?.Name ?? copied.Name}` because {why}; export it from a module whose bodies can be inlined");
+            throw new Refusal("T040", $"Cannot export {(copied.Of is not null ? "generic function" : copied.Any.Count == 0 ? "a function that takes behaviour," : "a function that leaves a type open,")} `{copied.Of?.Name ?? copied.Name}` because {why}; export it from a module whose bodies can be inlined");
         }
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
         var exported = ExportsOf(symbol);
@@ -318,7 +318,7 @@ public static class Builder {
         return implemented?.Face.ForImplementation(symbol.Raw, InputsOf(symbol), NumbersOf(symbol)) ?? new ModuleInterface(symbol.Name,
             InputsOf(symbol),
             ExportsOf(symbol).Select(e => symbol.Functions.FirstOrDefault(f => f.Name == e) is { } f
-                ? Shown(f, f.Any is not null ? Signature.Of([], []) : Checker.SignatureOf(f.Parameters.Select(p => symbol.Outward(p.Type)), symbol.Outward(f.Result)))
+                ? Shown(f, f.Any.Count > 0 ? Signature.Of([], []) : Checker.SignatureOf(f.Parameters.Select(p => symbol.Outward(p.Type)), symbol.Outward(f.Result)))
                 // A tick receives its state pointer and TickEnv pointer (spec/abi.md §1).
                 : new InterfaceExport(e, Signature.Of([Kind.Ptr, Kind.Ptr], []), new Ty[] { Ty.Ptr, Ty.Ptr }, Ty.None, Effect.Sim) { Names = Seq<string>.Empty }).ToArray(),
             symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw) {

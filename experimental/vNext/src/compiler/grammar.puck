@@ -1529,19 +1529,11 @@ positional fn type_of(p: &Parser, counts: bool) { nested_type(&p, counts) else {
 
 positional fn nested_type(p: &Parser, counts: bool) depth max_depth bound Views.most {
   let mark = p.pending_count
-  if accept(&p, .OpenBracket) {
-    type_of(&p, false)
-    if accept(&p, .CloseBracket) {
-      close(&p, mark, .ViewType)
-    } else {
-      need(&p, .Semicolon)
-      if cur_k(&p) == .Range or cur_k(&p) == .Inclusive { take(&p) }
-      expression(&p)
-      need(&p, .CloseBracket)
-      close(&p, mark, .ArrayType)
-    }
+  if cur_k(&p) == .OpenBracket {
+    bracketed_type(&p)
   } else if accept(&p, .Ampersand) {
-    type_of(&p, false)
+    // The `?` of `&[T]?` is of the writable view, as that of `[T]?` is of the view. That of `&T?` is of the `T`.
+    if cur_k(&p) == .OpenBracket { bracketed_type(&p) } else { type_of(&p, false) }
     close(&p, mark, .ReferenceType)
   } else if is_at(&p, "fn") and peek(&p, 1) == .OpenParen {
     take(&p)
@@ -1563,6 +1555,22 @@ positional fn nested_type(p: &Parser, counts: bool) depth max_depth bound Views.
   if accept(&p, .Question) { close(&p, mark, .MaybeType) }
 }
 
+// Parses `[T]` or `[T; n]`.
+positional fn bracketed_type(p: &Parser) {
+  let mark = p.pending_count
+  take(&p)
+  type_of(&p, false)
+  if accept(&p, .CloseBracket) {
+    close(&p, mark, .ViewType)
+  } else {
+    need(&p, .Semicolon)
+    if cur_k(&p) == .Range or cur_k(&p) == .Inclusive { take(&p) }
+    expression(&p)
+    need(&p, .CloseBracket)
+    close(&p, mark, .ArrayType)
+  }
+}
+
 positional fn named_type(p: &Parser) {
   let beside = kw_has(cw(&p), .beside)
   take(&p)
@@ -1581,9 +1589,11 @@ positional fn named_type(p: &Parser) {
       if accept(&p, .Dot) { name(&p, .n_member_id_type) }
     }
   }
+  // A number of lanes, or a type for each that the struct leaves open: `Box(3)`, `Maps.Map(Item, u32)`.
   if cur_k(&p) == .OpenParen and touches(&p) {
     take(&p)
     expression(&p)
+    while accept(&p, .Comma) bound Views.most { expression(&p) }
     need(&p, .CloseParen)
   }
 }

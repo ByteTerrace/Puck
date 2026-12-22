@@ -716,6 +716,115 @@ public sealed partial class Checker {
             ? View(view, Vouch(at), n.Range.High <= view.Lengths.High ? n : n with { Range = new(n.Range.Low, BigInteger.Max(n.Range.Low, view.Lengths.High), n.Range.NotZero) }) : UnknownValue;
     }
 
+    /// <summary>The struct of std that gives room, and its module (<c>src/std/memory.puck</c>).</summary>
+    const string RoomFrom = "Source", RoomIn = "Memory";
+
+    /// <summary>
+    /// Checks <c>room([T; n], from)</c> and <c>room([T; n], from, old)</c> (<c>spec/lang.md</c> §11): a writable view of n values of T whose bytes are zero, in
+    /// memory that <c>from</c> gives, a <c>&amp;Memory.Source</c>. A source holds the addresses of two functions and what they work on: the first is called as
+    /// <c>(of, bytes) -> ptr</c>, the second, for a view <c>old</c> that the same source gave, as <c>(of, at, had, bytes) -> ptr</c>, which lets the room begin with the
+    /// elements of <c>old</c>, where it lay or moved. Each returns null where it has no room, else zeroed bytes at a multiple of 16; then the <c>else</c> is taken.
+    /// The calls go through the addresses, so a function that leaves a type open can make room and still travel into its callers.
+    /// </summary>
+    Expr Roomed(Syntax s) {
+        var args = ArgumentsOf(s);
+        var first = args[0].Value;
+        if (first.Kind != SyntaxKind.ArrayType || Made(first) is not (var element, { } written)) {
+            return Bad("T016", first.Span, new("`room` takes the type of the elements and how many there are, as `[T; n]`") {
+                Help = "Write `[T; n]`, for example `room([u32; count], &arena.source)`.",
+            }, Stand(first.Span, "[u8; 64]"));
+        }
+        if (element.IsBroken) {
+            return UnknownValue;
+        }
+        if (element.Opens.FirstOrDefault(o => !o.Zeroed) is { } any) {
+            return Bad("T049", first.Span, new($"Cannot make room for `{element}` here") {
+                Note = $"`{any}` stands for every type, and zero is not a value of each one.",
+                Help = $"Say `where {any} in {OfZeros}`: then every call gives a type of which all-zero bytes are a value.",
+            }, Stand(s.Span, "0"));
+        }
+        if (element.IsPeopled) {
+            return Bad("T048", first.Span, new($"`{element}` holds a population, which only a state has") {
+                Note = "A world gives each population the number that the names of its members carry.",
+                Help = "Keep the members in a list, or give the function the population of the state.",
+            }, Stand(s.Span, "0"));
+        }
+        if (!element.HasZero || element.HoldsView) {
+            return Bad("A003", first.Span, new($"`room` cannot make a `{element}`") {
+                Note = element.HoldsView ? "A view is good only as long as what it shows, and this room could keep it for longer." : "The room that an allocator gives is all-zero bytes, and zero is no value of this type.",
+                Help = element.HoldsView ? "Keep indices in the room, and the views beside it." : "Let zero be a value of it, or make room of a type that has one and write the elements.",
+            }, Stand(s.Span, "0"));
+        }
+        if (failing is null) {
+            return Bad("T032", s.Span, new($"{Quoted(Text(s.Span), "This room")} may not be given") {
+                Note = "An allocator that has no room left gives none.",
+                Help = "Bind it with `let` and an `else` that leaves, or with `if let`.",
+            }, fallback is { } site ? Stand(Span.At(site.End), $" else {{ {Exit(site.Result)} }}") : Stand(s.Span, "0"));
+        }
+        var count = Unwrapped(() => Fit(written, Ty.U64));
+        var from = Unwrapped(() => Bind(args[1].Value, null));
+        if (count.Type.IsUnknown || from.Type.IsUnknown) {
+            return UnknownValue;
+        }
+        if (from.Type is not Ty.Ref { Target: { Name: RoomFrom, Members: [{ Name: "take", Type: var first0 }, { Name: "resize", Type: var second0 }, { Name: "of", Type: var third0 }, ..] } giver }
+            || first0 != Ty.Ptr || second0 != Ty.Ptr || third0 != Ty.Ptr || (giver.Home is { Length: > 0 } home ? home : module.Name) != RoomIn) {
+            return Bad("T001", args[1].Value.Span, new($"`room` takes its memory from a `&{RoomIn}.{RoomFrom}`, but found `{from.Type}`") {
+                Note = "A source holds the functions of what gives the room: an arena has one as its member `source`.",
+                Help = from.Type is Ty.Record { Name: RoomFrom } ? $"Pass a reference, as in `&{Text(args[1].Value.Span)}`." : "Pass the source of an arena, as in `room([u32; count], &arena.source)`.",
+            }, Stand(s.Span, "0"));
+        }
+        var again = args.Count == 3;
+        var view = new Ty.View(element, true);
+        var most = view.Lengths.High;
+        // What a check reads has to be worked out before it, so each part is kept where it stands.
+        Read Kept(Expr e) {
+            var (store, name) = Keep(e);
+            ahead!.Add(store);
+            return name;
+        }
+        Expr n = count.Eager ? count : Kept(count);
+        if (n.Range.High > most) {
+            Fail(new Comparison(Cmp.Le, n, Number(most)));
+            n = n with { Range = new(BigInteger.Min(n.Range.Low, most), most) };
+        }
+        // The bytes of n elements. Of a type left open only the code that is made for each type knows the size, so the bytes are a step from nothing.
+        Expr Bytes(Expr elements) {
+            if (!element.IsOpen) {
+                return Scaled(elements, view.Stride);
+            }
+            var bytes = Kept(new Cast(Ty.U64, ConvertOp.Convert, Stepped(Constant(Ty.Ptr, 0), elements, view)));
+            Fail(new Comparison(Cmp.Le, bytes, Number(Ty.View.Most)));
+            return bytes with { Range = new(0, Ty.View.Most) };
+        }
+        Expr[] given;
+        if (again) {
+            var had = Unwrapped(() => Bind(args[2].Value, null));
+            if (had.Type.IsUnknown) {
+                return UnknownValue;
+            }
+            if (had.Type is not Ty.View { Writes: true, Count: null } before || before.Element != element || See(had) is not { } old) {
+                return Bad("T001", args[2].Value.Span, new($"The view that grows is a `&[{element}]`, but found `{had.Type}`") {
+                    Help = "Pass the view that `room` made of the same type, with the same allocator.",
+                }, Stand(s.Span, "0"));
+            }
+            if (old.First is { } step) ahead!.Add(step);
+            var (at, length) = (old.At.Eager ? old.At : Kept(old.At), old.Length.Eager ? old.Length : Kept(old.Length));
+            given = [at, Bytes(length), Bytes(n)];
+        } else {
+            given = [Bytes(n)];
+        }
+        // The source lies in memory: the address of the function to call, and what it takes first.
+        Node(s.Span, "it takes memory from a source", true);
+        var source = from.Eager ? from : Kept(from);
+        Expr Member(int nth) => new MemoryRead(Ty.Ptr, new Advance(new Retyped(Ty.Ptr, source), Number(8 * nth)));
+        var asked = new ExternalSymbol(again ? "room'resize" : "room'take", Convention.Puck, null, again ? "room'resize" : "room'take", null,
+            again ? new[] { Ty.Ptr, Ty.Ptr, Ty.U64, Ty.U64 } : [Ty.Ptr, Ty.U64], Ty.Ptr, false, Effect.Node, default);
+        var memory = Kept(new Invoke(new Callee.Pointer(asked), [Member(again ? 1 : 0), Member(2), .. given]));
+        flow.Wrote();
+        Fail(new Comparison(Cmp.Ne, new Cast(Ty.U64, ConvertOp.Convert, memory), Number(0)));
+        return View(view, memory, n);
+    }
+
     /// <summary>The most bytes that one buffer takes in a frame.</summary>
     const int MostRoom = 1 << 20;
 
@@ -751,9 +860,13 @@ public sealed partial class Checker {
         if (element!.IsBroken) {
             return UnknownValue;
         }
+        if (element is Ty.Record { Of: [Ty.Open, ..] left } && first.Kind is (SyntaxKind.Name or SyntaxKind.Select)) {
+            Ungiven(first.Span, first.Text, left);
+            return UnknownValue;
+        }
         if (element.IsOpen) {
             return Bad("T049", first.Span, new($"Cannot make room for `{element}` here") {
-                Note = $"`{Letter([element])}` stands for every type, and not each one has a value to start with.",
+                Note = $"`{Letter(element)}` stands for every type, and not each one has a value to start with.",
                 Help = "Take the room as a parameter, such as `room: &[T]`, or keep indices.",
             }, Stand(s.Span, "0"));
         }
@@ -853,7 +966,7 @@ public sealed partial class Checker {
         var held = record ?? ((Ty.View)type).Element;
         if (held.IsOpen) {
             Error("T049", span, new($"Cannot {(compared ? "compare" : "copy")} `{held}` whole here") {
-                Note = $"The size of `{Letter([held])}` is not known in this function.",
+                Note = $"The size of `{Letter(held)}` is not known in this function.",
                 Help = $"{(compared ? "Compare" : "Assign")} the elements in a loop.",
             }, Stand(span, compared ? "false" : ""));
             return null;

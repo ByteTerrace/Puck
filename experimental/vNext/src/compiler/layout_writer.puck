@@ -135,7 +135,7 @@ fn carry_strings(o: &Out, r: &Reader.Cursor) {
 
 // The keys of the structs and enums of a draft, each by the byte at which it stands there. `record` is where the record
 // begins whose keys have to differ.
-struct Keys { map: Maps.Map draft: [u8] record: u64 }
+struct Keys { map: Maps.Index draft: [u8] record: u64 }
 
 // Moves a key to the descriptor. Refuses one that the record has already, or that is no key.
 fn carry_key(o: &Out, r: &Reader.Cursor, keys: &Keys) -> bool {
@@ -153,7 +153,7 @@ fn carry_key(o: &Out, r: &Reader.Cursor, keys: &Keys) -> bool {
       return refuse(o = &o, why = .key)
     }
   }
-  let hash = Maps.hash_u64(value = wrap(Maps.hash_text(text = key) + keys.record))
+  let hash = Maps.hash_text_from(text = key, seed = keys.record)
   let since = keys.record
   if Maps.find(
     of = &keys.map,
@@ -537,7 +537,7 @@ fn types_of(o: &Out, r: &Reader.Cursor, room: &Room, count: u32, rule: u32) -> u
     let _ = refuse(o = &o, why = .kind)
     return none
   }
-  let map = stack(Maps.Map)
+  let map = stack(Maps.Index)
   map.slots = room.slots
   let keys = stack(Keys)
   keys.map.slots = room.keys

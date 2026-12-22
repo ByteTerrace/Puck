@@ -1,5 +1,7 @@
 /// Scans Puck source bytes into flat token, decoded-value, and diagnostic arrays with UTF-8 byte offsets.
 module Words
+import Automata
+import Utf8
 import Views
 
 /// Token kinds matching `bootstrap/Compiler/Front/Lexer.cs`.
@@ -115,13 +117,6 @@ export struct LexResult {
   overflow: bool
 }
 
-/// One decoded UTF-8 scalar and its byte length.
-export struct Utf8Char {
-  scalar: u32
-  length: u32
-  valid: bool
-}
-
 /// Maximum diagnostics collected per file, matching the C# compiler limit.
 export const max_diags: u32 = 200
 
@@ -151,61 +146,6 @@ export fn is_ident_start(c: u8) -> bool { return (c >= 'a' and c <= 'z') or (c >
 
 /// Returns `true` for ASCII letters, digits, or `_`.
 export fn is_ident_char(c: u8) -> bool { return is_ident_start(c = c) or is_ascii_digit(c = c) }
-
-/// Decodes one UTF-8 scalar starting at `at`. Invalid sequences return `valid = false` and `length = 1`.
-export fn utf8_decode(bytes: [u8], at: u32) -> Utf8Char {
-  let b0 = bytes[at] else { return Utf8Char(scalar = 0, length = 0, valid = false) }
-  if b0 < 0x80 { return Utf8Char(scalar = b0, length = 1, valid = true) }
-  if b0 >= 0xC2 and b0 <= 0xDF {
-    let b1 = bytes[at + 1] else { return Utf8Char(scalar = 0, length = 1, valid = false) }
-    if b1 >= 0x80 and b1 <= 0xBF {
-      return Utf8Char(scalar = ((u32(b0) & 0x1F) << 6) | (u32(b1) & 0x3F), length = 2, valid = true)
-    }
-    return Utf8Char(scalar = 0, length = 1, valid = false)
-  }
-  if b0 >= 0xE0 and b0 <= 0xEF {
-    let b1 = bytes[at + 1] else { return Utf8Char(scalar = 0, length = 1, valid = false) }
-    let b2 = bytes[at + 2] else { return Utf8Char(scalar = 0, length = 1, valid = false) }
-    if b1 < 0x80 or b1 > 0xBF or b2 < 0x80 or b2 > 0xBF { return Utf8Char(scalar = 0, length = 1, valid = false) }
-    if b0 == 0xE0 and b1 < 0xA0 { return Utf8Char(scalar = 0, length = 1, valid = false) }
-    if b0 == 0xED and b1 > 0x9F { return Utf8Char(scalar = 0, length = 1, valid = false) }
-    let s = ((u32(b0) & 0x0F) << 12) | ((u32(b1) & 0x3F) << 6) | (u32(b2) & 0x3F)
-    return Utf8Char(scalar = s, length = 3, valid = true)
-  }
-  if b0 >= 0xF0 and b0 <= 0xF4 {
-    let b1 = bytes[at + 1] else { return Utf8Char(scalar = 0, length = 1, valid = false) }
-    let b2 = bytes[at + 2] else { return Utf8Char(scalar = 0, length = 1, valid = false) }
-    let b3 = bytes[at + 3] else { return Utf8Char(scalar = 0, length = 1, valid = false) }
-    if b1 < 0x80 or b1 > 0xBF or b2 < 0x80 or b2 > 0xBF or b3 < 0x80 or b3 > 0xBF {
-      return Utf8Char(scalar = 0, length = 1, valid = false)
-    }
-    if b0 == 0xF0 and b1 < 0x90 { return Utf8Char(scalar = 0, length = 1, valid = false) }
-    if b0 == 0xF4 and b1 > 0x8F { return Utf8Char(scalar = 0, length = 1, valid = false) }
-    let s = ((u32(b0) & 0x07) << 18) | ((u32(b1) & 0x3F) << 12) | ((u32(b2) & 0x3F) << 6) | (u32(b3) & 0x3F)
-    return Utf8Char(scalar = s, length = 4, valid = true)
-  }
-  return Utf8Char(scalar = 0, length = 1, valid = false)
-}
-
-/// Returns the byte length of the UTF-8 scalar at `at`, or `1` for invalid bytes.
-export fn utf8_step(bytes: [u8], at: u32) -> u32 {
-  let ch = utf8_decode(bytes = bytes, at = at)
-  return ch.length
-}
-
-/// Counts Unicode scalars in `bytes`, treating each invalid byte as one column.
-export fn utf8_columns(bytes: [u8]) -> u32 {
-  var at: u32 = 0
-  var cols: u32 = 0
-  let n = length(bytes)
-  while at < n bound Views.most {
-    let ch = utf8_decode(bytes = bytes, at = at)
-    if ch.length == 0 { break }
-    at = wrap(at + ch.length)
-    cols = sat(cols + 1)
-  }
-  return cols
-}
 
 fn is_bidi(scalar: u32) -> bool {
   return scalar == 0x061C
@@ -477,7 +417,7 @@ fn scan_lines(source: [u8], st: &State, values: &[u8], diags: &[Diag], val_start
           var units: u32 = 0
           var saw_bad = false
           while units < margin and pos < part_end bound Views.most {
-            let ch = utf8_decode(bytes = source, at = pos)
+            let ch = Utf8.decode(bytes = source, at = pos)
             let step = max(ch.length, 1)
             let u: u32 = if ch.length == 4 then 2 else 1
             if not saw_bad and byte_at(bytes = source, i = pos) != ' ' {
@@ -554,7 +494,7 @@ fn scan_letter_tail(
     var scalars: u32 = 0
     var p = val_start
     while p < val_end bound Views.most {
-      let ch = utf8_decode(bytes = values, at = p)
+      let ch = Utf8.decode(bytes = values, at = p)
       if ch.length == 0 { break }
       scalars = sat(scalars + 1)
       p = wrap(p + ch.length)
@@ -634,7 +574,7 @@ fn scan_quoted(source: [u8], st: &State, values: &[u8], diags: &[Diag], start: u
     let esc_at = st.at
     let esc = byte_at(bytes = source, i = esc_at)
     if esc >= 0x80 {
-      let ch = utf8_decode(bytes = source, at = esc_at)
+      let ch = Utf8.decode(bytes = source, at = esc_at)
       let step = max(ch.length, 1)
       let end_at: u32 = min(wrap(esc_at + step), n)
       st.at = end_at
@@ -837,17 +777,59 @@ fn scan_one(source: [u8], st: &State, diags: &[Diag], start: u32) -> TokenKind {
     st.at = wrap(st.at + 1)
     return .NotEqual
   }
-  let ch = utf8_decode(bytes = source, at = start)
+  let ch = Utf8.decode(bytes = source, at = start)
   st.at = wrap(start + max(ch.length, 1))
   add_diag(st = &st, diags = diags, code = .L001, start = start, end = st.at)
   return .Unknown
 }
 
-fn prescan(source: [u8], st: &State, diags: &[Diag]) {
-  let n = length(source)
-  var at: u32 = 0
-  while at < n and st.diags < max_diags bound Views.most {
-    let ch = utf8_decode(bytes = source, at = at)
+// ---- Bytes that no text has, and marks that turn the direction of text
+
+// An automaton of the module Automata finds the marks of `is_bidi` in bytes: U+061C is D8 9C, U+200E and U+200F are
+// E2 80 8E and 8F, U+202A to U+202E are E2 80 AA to AE, and U+2066 to U+2069 are E2 81 A6 to A9. D8 and E2 are leads
+// and never tails, so the three bytes stand at the start of a scalar wherever they stand, in ill-formed text too.
+const idle: u8 = 0
+const after_d8: u8 = 1
+const after_e2: u8 = 2
+const after_e2_80: u8 = 3
+const after_e2_81: u8 = 4
+// A mark was met. It stays so, until the block is read again scalar by scalar.
+const turned: u8 = 5
+
+fn turn_move(state: u32 in 0..6, byte: u32 in 0..256) -> u8 {
+  if state == turned { return turned }
+  if state == after_d8 and byte == 0x9C { return turned }
+  if state == after_e2_80 and (byte == 0x8E or byte == 0x8F or (byte >= 0xAA and byte <= 0xAE)) { return turned }
+  if state == after_e2_81 and byte >= 0xA6 and byte <= 0xA9 { return turned }
+  if state == after_e2 and byte == 0x80 { return after_e2_80 }
+  if state == after_e2 and byte == 0x81 { return after_e2_81 }
+  if byte == 0xD8 { return after_d8 }
+  if byte == 0xE2 { return after_e2 }
+  return idle
+}
+
+// Six states without a rejecting move lie side by side in 32 bits, so the compiler places them and makes the words.
+const turn_moves: [u8; 1536] = [for i in 0..1536 { turn_move(state = i / 256, byte = i % 256) }]
+const turn_places: [u8; 6] = [for s in 0..6 {
+    let place = Automata.place_of(table = turn_moves, symbols = 256, bits = 32, patience = 0, state = s)
+    place
+  }]
+const turn_words: [u32; 256] = [for b in 0..256 {
+    let made = Automata.word(table = turn_moves, symbols = 256, offsets = turn_places, bits = 32, symbol = b) else 0
+    u32(made & 0xFFFFFFFF)
+  }]
+const turn_start: u32 = turn_places[idle]
+const turn_found: u32 = turn_places[turned]
+
+// The bytes that the two automata take before they are asked what they met.
+const block: u32 = 64
+
+// Reads scalars from `from` until `end` is reached or passed, tells each ill-formed byte (L007) and each mark that
+// turns the direction of text (L005), and returns where it stopped.
+fn tell_scalars(source: [u8], st: &State, diags: &[Diag], from: u32, end: u32) -> u32 {
+  var at = from
+  while at < end and st.diags < max_diags bound Views.most {
+    let ch = Utf8.decode(bytes = source, at = at)
     let step = max(ch.length, 1)
     if not ch.valid {
       add_diag(st = &st, diags = diags, code = .L007, start = at, end = wrap(at + step))
@@ -855,6 +837,52 @@ fn prescan(source: [u8], st: &State, diags: &[Diag]) {
       add_diag(st = &st, diags = diags, code = .L005, start = at, end = wrap(at + step))
     }
     at = wrap(at + step)
+  }
+  return at
+}
+
+// Tells the ill-formed bytes and the marks that turn the direction of text, in the order of their places. ASCII is
+// passed 32 and 8 bytes at a test. A scalar alone among ASCII is read by its lead. Where scalars past ASCII come
+// close, the automaton of well-formed text and the one of the marks take a block each, a byte in one load and one
+// shift, and only a block in which one of them met something is read again scalar by scalar, from the scalar that
+// was begun where the block starts.
+fn prescan(source: [u8], st: &State, diags: &[Diag]) {
+  let n = length(source)
+  var at: u32 = 0
+  var state = Utf8.start
+  var turn = turn_start
+  var close = false
+  while at < n and st.diags < max_diags bound Views.most {
+    if Utf8.whole(state = state) {
+      let plain = Utf8.past_ascii(bytes = source, from = at)
+      if plain != at { close = false }
+      at = plain
+      if at >= n { break }
+      if not close {
+        at = tell_scalars(source = source, st = &st, diags = diags, from = at, end = wrap(at + 1))
+        close = true
+        continue
+      }
+    }
+    var end = u32(n)
+    if at + block <= n { end = at + block }
+    var after = state
+    var marks = turn
+    for i in at..end {
+      let byte = source[i] else { break }
+      after = Utf8.step(state = after, byte = byte)
+      marks = turn_words[byte] >> (marks & 31)
+    }
+    if Utf8.rejected(state = after) or marks & 31 == turn_found or (end >= n and not Utf8.whole(state = after)) {
+      let from: u32 = at - Utf8.begun(state = state) else 0
+      at = tell_scalars(source = source, st = &st, diags = diags, from = from, end = end)
+      state = Utf8.start
+      turn = turn_start
+    } else {
+      at = end
+      state = after
+      turn = marks
+    }
   }
 }
 
@@ -877,7 +905,7 @@ export fn scan(source: [u8], tokens: &[Token], values: &[u8], diags: &[Diag]) ->
       } else if c == ' ' or (c >= 0x09 and c <= 0x0D) {
         st.at = wrap(st.at + 1)
       } else if c >= 0x80 {
-        let ch = utf8_decode(bytes = source, at = st.at)
+        let ch = Utf8.decode(bytes = source, at = st.at)
         if ch.valid and (ch.scalar == 0xFEFF or is_whitespace_scalar(scalar = ch.scalar)) {
           st.at = wrap(st.at + ch.length)
         } else {
@@ -1093,12 +1121,6 @@ example {
   tokens[11].kind == .NotEqual
   tokens[12].kind == .String
       and slice_eq(buf = values, start = tokens[12].value_start, len = tokens[12].value_length, want = "hi")
-}
-
-example {
-  utf8_columns(bytes = "a—b") == 3
-  utf8_columns(bytes = "²") == 1
-  utf8_columns(bytes = "’") == 1
 }
 
 example {

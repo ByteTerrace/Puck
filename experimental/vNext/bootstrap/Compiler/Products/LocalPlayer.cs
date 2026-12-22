@@ -16,28 +16,9 @@ public static partial class LocalPlayer {
     internal static Identity IdentityOf(string family, string dice) =>
         new(Digest.Of(EcdsaP384.TestRoot), default, family, dice.PadRight(32, '0'));
 
-    public static IEnumerable<string> StubSources(string home) {
-        var src = Path.Combine(home, "src");
-        var stub = Path.Combine(src, "stub");
-        return new[] { Path.Combine(src, "std"), stub, Path.Combine(stub, Windows ? "win" : "linux") }
-            .SelectMany(dir => Directory.GetFiles(dir, "*.puck")).Order(StringComparer.Ordinal)
-            .Where(f => Path.GetFileName(f) != "root.puck").Append(Path.Combine(stub, "test-root", "root.puck"));
-    }
-
     /// <summary>Compiles the local node sources, optionally substituting <c>Headless()</c> for the platform module.</summary>
     /// <param name="swap">Transforms each source before compiling (for example, to override detected CPU features in recording builds).</param>
-    public static Compiled Node(string home, bool headless, Func<Source, Source>? swap = null) => new Session().Compile(NodeSources(home, headless, swap), true);
-
-    static Source[] NodeSources(string home, bool headless, Func<Source, Source>? swap = null) {
-        Source Read(string file) {
-            var s = Files.Read(home, file);
-            if (headless && s.Path == "src/node/scheduler.puck")
-                return new Source(s.Path, s.Text.Replace("\n  Win()\n", "\n  Headless()\n", StringComparison.Ordinal)
-                    .Replace("\n  Linux()\n", "\n  Headless()\n", StringComparison.Ordinal));
-            return s;
-        }
-        return [.. Files.Find(new[] { "node", "std", "os", "gpu" }.Select(d => Path.Combine(home, "src", d))).Select(Read).Select(s => swap?.Invoke(s) ?? s)];
-    }
+    public static Compiled Node(string home, bool headless, Func<Source, Source>? swap = null) => new Session().Compile(Players.NodeSources(home, headless, swap), true);
 
     /// <summary>Installs every plan, a local manifest, and updated install records without a channel server.</summary>
     public static void Install(string root, Plan node, IReadOnlyList<Plan> worlds, InstallRecord record) {
@@ -152,17 +133,10 @@ public static partial class LocalPlayer {
             runs.Know(before);
         }
         // Compile the node and launcher concurrently with the worlds. Element 0 holds the encoded node plan ahead of its artifact bytes.
-        var nodeSources = NodeSources(home, headless);
-        var making = Task.Run(() => shelf.Whole(Windows ? "node for Windows" : "node for Linux", nodeSources, () => {
-            var made = new Session(shelf).Compile(nodeSources, true);
-            if (!made.Succeeded) throw new IOException(string.Join('\n', made.Diagnostics));
-            return made.Products.Select(p => p.Value).Prepend(made.Worlds.Single(w => w.World == (Windows ? "Windows" : "Linux")).Plan.Encode());
-        }));
+        var players = new Players(home, shelf);
+        var making = Task.Run(() => players.Node(headless));
+        var linking = Task.Run(players.Launcher);
         var launcher = Path.Combine(root, Windows ? "puck.exe" : "puck");
-        Source[] stub = [.. StubSources(home).Select(f => Files.Read(home, f))];
-        var linking = Task.Run(() => shelf.Whole("launcher", stub, () =>
-            Program.Link([.. stub], Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, PeSubsystem.WindowsConsole, [], launcher, shelf) == 0
-                ? [File.ReadAllBytes(launcher)] : throw new IOException("Failed to link the launcher executable"))[0]);
         var initial = session.Compile([.. snapshot.Values], true);
         foreach (var d in initial.All.Concat(session.Unsaid(initial))) Console.Error.WriteLine(d);
         if (initial.All.Count != 0) return 1;

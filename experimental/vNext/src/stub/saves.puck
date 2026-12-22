@@ -51,8 +51,9 @@ struct Save {
   world: [u8; 32] name: [u8; 32] snapshot: [u8; 32]
 }
 
-// Total tracked save slots fitting in the 4,096-byte buffer; extras stay in the store.
-const most_saves: u64 = 32
+// Tracked saves: for each world the two that the record names, one set aside, and one that is going. Extras stay in the
+// store.
+const most_saves: u64 = 4 * Records.worlds_most
 
 /// Sets the local store root directory path used for saves and install record updates.
 export fn begin(root: ptr) { State(address(state)).root = root }
@@ -214,7 +215,7 @@ fn publish(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping) -> Kep
 export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u8; 32]) -> Kept {
   let s = &State(address(state))
   let part = &Identities.Checkpoint(body)
-  if s.saves == null { s.saves = Os.reserve(bytes = 4096) }
+  if s.saves == null { s.saves = Os.reserve(bytes = most_saves * size(Save)) }
   if s.saves == null { return .refused }
   let told = s.told != 0
   let new = stack(Save)

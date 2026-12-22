@@ -95,8 +95,8 @@ public static unsafe partial class NodeLaws {
             var node = LocalPlayer.Node(Paths.Root, headless: true, edit);
             Assert.True(node.Succeeded, $"{name}: the node is refused:\n{string.Join('\n', node.Diagnostics)}");
             var launcher = Path.Combine(Scratch.Fresh(name), OperatingSystem.IsWindows() ? "puck.exe" : "puck");
-            List<Source> sources = [.. LocalPlayer.StubSources(Paths.Root).Select(f => Files.Read(Paths.Root, f)).Select(s => edit?.Invoke(s) ?? s)];
-            Assert.Equal(0, Compiler.Program.Link(sources, OperatingSystem.IsWindows() ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, PeSubsystem.WindowsConsole, [], launcher, null), $"{name}: exit code of the link");
+            List<Source> sources = [.. Players.StubSources(Paths.Root).Select(f => Files.Read(Paths.Root, f)).Select(s => edit?.Invoke(s) ?? s)];
+            Assert.Equal(0, Compiler.Program.Link(sources, OperatingSystem.IsWindows() ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, PeSubsystem.WindowsConsole, [], launcher), $"{name}: exit code of the link");
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(launcher, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             return new(launcher, node);
         }
@@ -131,12 +131,14 @@ public static unsafe partial class NodeLaws {
         return (Saved(store, group), ran);
     }
 
-    static void Installed(StoreDirectory store, Player player, Group group) {
+    static void Installed(StoreDirectory store, Player player, Group group) => Installed(store, player, group, group.Worlds.Select(w => LocalPlayer.IdentityOf(w.World, "1")));
+
+    static void Installed(StoreDirectory store, Player player, Group group, IEnumerable<Identity> worlds) {
         store.Put(player.Node.Products);
         store.Put(group.Products);
         var node = player.Node.Worlds.Single(w => w.World == (OperatingSystem.IsWindows() ? "Windows" : "Linux")).Plan;
         LocalPlayer.Install(store.Path, node, [.. group.Worlds.Select(w => w.Plan)], new InstallRecord {
-            Active = Digest.Of(File.ReadAllBytes(player.Launcher)), Worlds = group.Worlds.Select(w => new InstallRecord.World(LocalPlayer.IdentityOf(w.World, "1"))).ToArray()
+            Active = Digest.Of(File.ReadAllBytes(player.Launcher)), Worlds = worlds.Select(w => new InstallRecord.World(w)).ToArray()
         });
     }
 
@@ -191,7 +193,15 @@ public static unsafe partial class NodeLaws {
         return edit is var (path, from, to) ? Player.Replacing(path, from, to)(s) : s;
     }));
 
-    static readonly Lazy<Task<Player>> FaultPlayer = new(() => FaultPlayerWith("fault-player"));
+    static Task<Player>? faultPlayer;
+    static readonly Lock building = new();
+
+    /// <summary>The player that these laws share. One whose build ran out of memory beside other laws is built again, as the run gives such a law alone.</summary>
+    static Player FaultPlayer() {
+        Task<Player> made;
+        lock (building) made = faultPlayer is null or { IsFaulted: true } ? faultPlayer = FaultPlayerWith("fault-player") : faultPlayer;
+        return made.Result;
+    }
 
     /// <summary>
     /// Checks that a world with a fault in its code stops after its last completed tick, and that the other worlds of its node complete every tick, on one core and on eight. The
@@ -205,7 +215,7 @@ public static unsafe partial class NodeLaws {
         var unwaited = FaultPlayerWith("fault-unwaited", ("team.puck", "atomic_add(u32, address(inside), 0) != 0 unbounded", "atomic_add(u32, address(inside), 0) == 77 unbounded"));
 
         var group = Group.Of(FaultGroup);
-        var player = FaultPlayer.Value.Result;
+        var player = FaultPlayer();
         var good = PlayGroup(player, group, LastGoodTick, 1);
         Assert.Equal(0, good.Ran.Exit, $"exit code of a run without a fault:\n{good.Ran.Output}");
 
@@ -242,7 +252,52 @@ public static unsafe partial class NodeLaws {
             Assert.True(noticed is not null, $"{what} was not noticed in 8 runs");
             Console.WriteLine($"node/own-fault: injected fault noticed, {what}: {noticed!.Split('\n')[0]}");
         }
+        Crowd(player, 1);
         Console.WriteLine($"node/own-fault: `mill` stops after tick {LastGoodTick} for an iteration limit, a memory access and a division, and `door` and `shop` complete {FaultRunTicks} ticks");
+    }
+
+    /// <summary>
+    /// Checks that a hundred worlds in one node end in the same states on one core and on eight, where their ticks run side by side, while one of them faults halfway.
+    /// They are the three of <see cref="FaultGroup"/> and rooms of one plan, whose identities and size <paramref name="seed"/> draws. Each room rolls dice of its own, reads
+    /// <c>door</c>, and asks <c>mill</c> for one of its four rows.
+    /// </summary>
+    static void Crowd(Player player, int seed) {
+        var rng = new Random(seed);
+        var cells = 16 << rng.Next(4);
+        var group = Group.Of([.. FaultGroup, new Source("room.puck", $$"""
+            module Room
+            import Mill
+            random dice
+            input people: u32?
+            input sack: Mill.take
+            state { heat: [u32; {{cells}}] = 0 got: u32 = 0 }
+            tick {
+              let near = people else 0
+              for i in 0..{{cells}} { heat[i] = wrap(heat[i] * 31 + near) ^ next_random(dice) }
+              if let given = sack.answer { got = wrap(got * 33 + given) }
+              let _ = sack.ask(wants = 2)
+            }
+
+            world room {
+              rate 60
+              port people from door.people
+              port sack from mill.take
+              Room(people = people, sack = sack)
+              budget { cpu 1 MiB, gpu 1 MiB }
+            }
+            """)]);
+        Identity[] worlds = [.. FaultGroup.Select(f => LocalPlayer.IdentityOf(f.Path[..^".puck".Length], "1")),
+            .. Enumerable.Range(0, 100 - FaultGroup.Length).Select(_ => LocalPlayer.IdentityOf("room", $"{rng.NextInt64():x16}"))];
+        string[] Ends(uint cores) {
+            using var store = new StoreDirectory();
+            Installed(store, player, group, worlds);
+            var ran = StubLaws.RunProgram(player.Launcher, "run", store.Path, "--ticks", $"{FaultRunTicks}", "--cores", $"{cores}");
+            Assert.Equal(0, ran.Exit, $"exit code of {worlds.Length} worlds on {cores} cores:\n{ran.Output}");
+            return [.. InstallRecord.Of(store.Path).Worlds.Select(w => w.Newer.IsZero ? $"{w.Of.Family}: no save" : $"{w.Of.Family}: {Checkpoint.Decode(store.Get(w.Newer)) switch { var at => $"tick {at.Tick}, state {at.State}, chain {at.Chain}" }}")];
+        }
+        var (one, many) = (Ends(1), Ends(ManyCores));
+        Assert.Equal(string.Join('\n', one), string.Join('\n', many), $"the ends of a hundred worlds on one core, and on {ManyCores}");
+        Assert.True(one.All(l => l.Contains($": tick {(l.StartsWith("mill:", StringComparison.Ordinal) ? LastGoodTick : FaultRunTicks)},", StringComparison.Ordinal)), $"of a hundred worlds only `mill` may stop:\n{string.Join('\n', one)}");
     }
 
     /// <summary>
@@ -251,7 +306,7 @@ public static unsafe partial class NodeLaws {
     /// </summary>
     public static void StoppedWorld() {
         // Injected fault: a port keeps the last value of a world that has stopped.
-        var keeping = FaultPlayerWith("fault-keeping", ("scheduler.puck", "} else if not is_absent(node = &node, source = Plans.text(p = &p, at = ports[i].source)) {", "} else {"));
+        var keeping = FaultPlayerWith("fault-keeping", ("scheduler.puck", "} else if not is_absent(node = &node, port = &ports[i]) {", "} else {"));
         var group = Group.Of(FaultGroup);
         using var store = new StoreDirectory();
         // Records a run and returns the first field that has another value than expected, or null.
@@ -270,7 +325,7 @@ public static unsafe partial class NodeLaws {
             }
             return (null, ran);
         }
-        var player = FaultPlayer.Value.Result;
+        var player = FaultPlayer();
         var (wrong, live) = Recorded(store, player);
         if (wrong is not null) throw new LawFailure(wrong);
 
