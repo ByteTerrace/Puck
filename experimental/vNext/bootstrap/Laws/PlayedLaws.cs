@@ -6,11 +6,12 @@ namespace Puck.Laws;
 
 /// <summary>End-to-end test of <c>worlds/slice</c> through the stub and windowed node, checking pixels, display refreshes (<see cref="Screen"/>), and log output.</summary>
 public static class PlayedLaws {
-    const string Report = @"^frames: 300 in .*; shown tick \d+ pos (-?\d+) (-?\d+); .*; display (\w+) ", Saved = @": checkpoint [0-9a-f]+ after tick (\d+)";
+    const string Report = @"^frames: 300 in .* (?<refreshes>\d+) refreshes; shown tick \d+ pos (-?\d+) (-?\d+); .*; display (\w+) ", Saved = @": checkpoint [0-9a-f]+ after tick (\d+)";
 
     /// <summary>
     /// Drive the stick, then check the triangle centroid against the logged position within 1.5 pixels per axis
-    /// after release and restart. Check the resume tick and, on fixed refresh displays, 300-frame pacing.
+    /// after release and restart. Check the resume tick and, on fixed refresh displays, 300-frame pacing and that the node
+    /// counts as many refreshes as the display makes: presents alone hold a node to the display's pace that has its cycle wrong.
     /// </summary>
     public static void Played() {
         using var screen = Screen.Here();
@@ -37,14 +38,19 @@ public static class PlayedLaws {
             Shows(screen.Look(), x, y, "let go");
             // Allow desktop stalls. Require 299..=301 refreshes for one of up to eight intervals unless refresh is variable.
             var took = new List<uint>();
+            long counted;
             do {
                 var (to, now) = run.Next(Report);
                 took.Add(now - before);
+                counted = long.Parse(to.Groups["refreshes"].Value, CultureInfo.InvariantCulture);
+                Console.WriteLine($"300 frames took {took[^1]} refreshes, and the node counted {counted} ({to.Groups[3].Value} display)");
                 before = now;
                 Assert.Equal((from.Groups[1].Value, from.Groups[2].Value), (to.Groups[1].Value, to.Groups[2].Value), "shape must stay at rest after stick release");
             } while (took[^1] is < 299 or > 301 && took.Count < 8 && from.Groups[3].Value != "variable");
-            Console.WriteLine($"300 frames took {string.Join(", then ", took)} refreshes ({from.Groups[3].Value} display)");
             Assert.True(took[^1] is >= 299 and <= 301 || from.Groups[3].Value == "variable", $"expected 300 frames in 299..=301 refreshes, got {string.Join(", then ", took)}");
+            // Linux may not tell which of several displays shows the window.
+            Assert.True(Math.Abs(counted - took[^1]) <= 2 || from.Groups[3].Value == "variable" || from.Groups[3].Value == "unknown" && !OperatingSystem.IsWindows(),
+                $"the display made {took[^1]} refreshes, and the node counted {counted} ({from.Groups[3].Value} display)");
             run.Next(@"^passes: \d+ frames of [0-9a-f]{8}, us middle/mean/longest: 0 [\d./]+ all [\d./]+$");
             tick = run.Ends(screen);
         }
