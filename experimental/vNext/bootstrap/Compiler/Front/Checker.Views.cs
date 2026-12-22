@@ -1364,7 +1364,7 @@ public sealed partial class Checker {
         if (e.Type is Ty.Record rx && want is Ty.Record ry && (rx.Home, rx.Name) == (ry.Home, ry.Name) && rx != ry) {
             return Writable(ry) ? Bad("N011", span, new($"Cannot pass read-only `{rx}` as writable `{ry}`") { Help = "Pass writable storage, or change the parameter to a read-only type." }, Stand(span, Zero(ry))) : new Retyped(ry, e);
         }
-        if (want is not Ty.View to || See(e) is not { } v || !(Same(v.Type.Element, to.Element) || !to.Writes && v.Type.Element is Ty.Plain a && to.Element is Ty.Plain b && a.Type == b.Type && a.Domain.Within(b.Domain))) {
+        if (want is not Ty.View to || See(e) is not { } v || !(Same(v.Type.Element, to.Element) || !to.Writes && Same(ReadOnly(v.Type.Element), ReadOnly(to.Element)) || !to.Writes && v.Type.Element is Ty.Plain a && to.Element is Ty.Plain b && a.Type == b.Type && a.Domain.Within(b.Domain))) {
             return null;
         }
         if (to.Writes && !v.Type.Writes) {

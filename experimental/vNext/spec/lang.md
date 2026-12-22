@@ -330,7 +330,8 @@ let slot = Lists.find_index(items = units, predicate = (it) { it.owner == 0 }) e
 ```
 
 - Allowed ops on `T`: move, store, return, pass, `==`/`!=`, and [`hash`](#built-ins). Pass behaviour for ordering/fields and `room: &[T]` for storage.
-- `T` covers numbers, vectors, `bool`, enums, member IDs, and structs of these (no structs with arrays, `T011`).
+- `T` covers numbers, vectors, `bool`, enums, member IDs, views, and structs of these (no structs with arrays, `T011`).
+- A view or a struct that holds one stands for `T` where values are only moved: `Lists.find(items = parts, predicate = (it) { it.key == key })`, `Lists.List([u8])`. A function that compares or hashes `T`, itself or in what it calls, refuses it (`T011`), since that would ask about addresses. What a list or a map keeps has to live as long as its room ([`E011`](#proofs-and-lifetimes)).
 - Arguments infer `T` (container elements first, then values, then expected result; bare numbers say nothing, `T041`).
 - `where T in zeroed` restricts to types where all-zero bytes are valid, enabling [`room`](#room-from-a-source) (`any` cannot make `room` or pass `T` to `zeroed`, `T011`/`T049`).
 - Only results may be `T?` in `any`/`zeroed` functions (structs may hold `T?`, unreadable generically).

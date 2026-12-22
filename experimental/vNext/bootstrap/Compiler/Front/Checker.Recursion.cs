@@ -67,7 +67,7 @@ public sealed partial class Checker {
 
     /// <summary>Records a call of a function of this module, with all that would speak against it if the function calls the caller again.</summary>
     CallSite SiteOf(Syntax s, FunctionSymbol f, Seq<Ty>? with, Seq<Expr>? args) {
-        var site = new CallSite(f, s.Span) { Faults = f.Limits is { Counts: true } && (failing is null || where == Where.Shader) };
+        var site = new CallSite(f, s.Span) { With = with, Faults = f.Limits is { Counts: true } && (failing is null || where == Where.Shader) };
         if (handing is not null) {
             site = site with { Refused = InBlock(f) };
         } else if (args is { } given && given.Any(a => a is Handed { On: null })) {

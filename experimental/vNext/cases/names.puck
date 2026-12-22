@@ -1,0 +1,73 @@
+/// The functions of std over views and lists whose elements are texts, or structs that hold some.
+module Names
+import Arenas
+import Lists
+import Memory
+import Rooms
+
+struct Part { key: [u8] of: u32 = 0 }
+
+const spelled: [[u8]] = ["one", "two", "three"]
+
+// The part with this key, whatever stands beside it.
+fn named(parts: [Part], key: [u8]) -> Part? { return Lists.find(items = parts, predicate = (it) { it.key == key }) }
+
+// The longest text, or none of an empty list.
+fn longest(texts: [[u8]]) -> [u8]? {
+  return Lists.min_where(items = texts, predicate = (_) { true }, less = (a, b) { length(a) > length(b) })
+}
+
+// Puts the parts of [text] between commas into [to].
+fn split(text: [u8], to: &Lists.List(Part), from: &Memory.Source) -> bool {
+  var rest = text
+  while true bound 1000 {
+    let end = Lists.find_index(items = rest, predicate = (it) { it == ',' }) else length(rest)
+    let key = rest[0..end] else { return false }
+    if not Rooms.push(to = &to, item = Part(key = key, of = to.count), from = &from) { return false }
+    if length(key) == length(rest) { return true }
+    rest = rest[length(key) + 1..]
+  }
+  return false
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let parts = stack(Lists.List(Part))
+  split(text = "a,list,of,nine,names,that,grows,in,room", to = &parts, from = &arena.source)
+  parts.count == 9
+  let nine = named(parts = parts.used(), key = "nine") else { return }
+  nine.of == 3
+  named(parts = parts.used(), key = "ten") == none
+  Lists.find_index(items = parts.used(), predicate = (it) { it.key == "names" }) == 4
+  let gone = parts.remove_at(1) else { return }
+  gone.key == "list"
+
+  // Texts by themselves.
+  let words = stack(Lists.List([u8]))
+  words.items = stack([[u8]; 4])
+  words.push("two")
+  words.push("a")
+  words.push("three")
+  let long = longest(texts = words.used()) else { return }
+  long == "three"
+  longest(texts = []) == none
+  let last = words.pop() else { return }
+  last == "three"
+  let second = words.get(1) else { return }
+  second == "a"
+  words.get(2) == none
+}
+
+// A list on the stack may show a buffer beside it: both end with the function.
+fn letters(a: u8, b: u8) -> u8 {
+  let text = stack([a, b])
+  let list = stack(Lists.List(Part))
+  list.items = stack([Part; 2])
+  if not list.push(Part(key = text[0..1])) or not list.push(Part(key = text[1..2])) { return 0 }
+  let last = list.pop() else { return 0 }
+  let key = last.key
+  return if length(key) == 1 then key[0] else 0
+}
+
+example { letters(a = 3, b = 4) == 4 }

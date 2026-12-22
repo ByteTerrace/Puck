@@ -2331,6 +2331,7 @@ public sealed partial class Checker {
 
     void Effects() {
         Recursion();
+        Comparing();
         // Propagate effects and node-code reasons from callees to callers.
         for (var changed = true; changed;) {
             changed = false;

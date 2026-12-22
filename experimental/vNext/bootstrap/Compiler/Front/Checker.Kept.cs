@@ -444,7 +444,7 @@ public sealed partial class Checker {
                 if (p.Limits is { } b) to.Append(" in ").Append(b.Low).Append("..=").Append(b.High);
                 return true;
             case Ty.Open o:
-                to.Append(o.Zeroed ? "zeroed " : "any ").Append(o.At).Append(' ').Append(o.Name);
+                to.Append(o.Zeroed ? "zeroed " : "any ").Append(o.Compared ? "compared " : "").Append(o.At).Append(' ').Append(o.Name);
                 return true;
             case Ty.Special s:
                 to.Append(s.Name);
