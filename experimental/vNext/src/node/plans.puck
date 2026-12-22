@@ -111,7 +111,8 @@ export struct Answer {
   busy: bool           /// the script works on a question, while those of an instant are collected
   offset: u32 stride: u32 answer_at: u32
   call: ptr            /// mapped entry that runs the function on a question
-  free: u32            /// first row that no asker has, while the questions of an instant are collected
+  /// Which rows are looked at next for new askers, while the questions of an instant are collected.
+  rank: u32 next: u32
   first: u32 open: u32         /// place of the function's first question among those of its world, and their number
 }
 /// Offset of an ask's first record after the id of its world.
@@ -704,17 +705,6 @@ export fn row_of(answer: &Answer, state: [u8], world: [u8; 32], place: u32, near
   return none
 }
 
-/// Returns the first row of [state] that no asker has taken, or `none`. All rows after it are free too, because an
-/// asker keeps its row.
-export fn free_row(answer: &Answer, state: [u8]) -> u32? {
-  for i in 0..answer.askers bound 65535 {
-    let row = state[answer.row_at(i)..] else { return none }
-    let id = row[0..32] else { return none }
-    if Views.is_zero(of = id) { return i }
-  }
-  return none
-}
-
 /// Returns the row for which the script of [answer] runs, or `none`.
 export fn running(answer: &Answer, state: [u8]) -> u32? {
   if not answer.later { return none }
@@ -745,14 +735,35 @@ export fn is_new(answer: &Answer, row: [u8], number: u64) -> bool {
   return answer.answer_in(row) == none
 }
 
-/// Gives row [asker] to a place of [world], if the row is free.
+/// Gives row [asker] to a place of [world], whoever had it before.
 export fn join(answer: &Answer, state: &[u8], asker: u32, world: [u8; 32], place: u32) {
   if asker >= answer.askers { return }
   let rest = state[answer.row_at(asker)..] else { return }
-  let head = rest[0..row_head] else { return }
-  if not Views.is_zero(of = head[0..32]) { return }
+  let head = rest[0..answer.stride] else { return }
+  if length(head) < row_head { return }
+  Views.clear(of = head)
   Views.copy(to = head, from = world)
   store(u32, head[place_at..], place)
+}
+
+example {
+  // A row keeps nothing of the asker that had it before.
+  let one = stack(Answer)
+  one.askers = 2
+  one.stride = 48
+  one.answer_at = 44
+  let state = stack([u8; 96])
+  let world = stack([u8; 32])
+  world[0] = 7
+  one.join(state = state, asker = 1, world = world, place = 3)
+  let first: u32? = one.row_of(state = state, world = world, place = 3, near = 0)
+  store(u64, state[48 + decided_at..], 9)
+  world[0] = 8
+  one.join(state = state, asker = 1, world = world, place = 4)
+  let row = state[48..96]
+  (first else 0) == 1
+      and (one.row_of(state = state, world = world, place = 4, near = 0) else 0) == 1
+      and one.is_new(row = row, number = 1)
 }
 
 /// Returns whether questions of [ask] start worlds: one for each question, or one for each key.
