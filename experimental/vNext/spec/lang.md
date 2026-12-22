@@ -601,7 +601,8 @@ from its members. A `raw` module cannot export functions that leave a type open.
 ### A match as a value
 
 A `match` stands where a value does, outside a constant and a shader (`E002`): its value is the last expression of the
-arm that runs, which each arm ends with (`T022`), or it leaves with `return`.
+arm that runs, which each arm ends with (`T022`), or the arm leaves with `return`, `break` or `continue`. Nothing after
+the match runs then, so an arm may leave only where the match is the whole value of its statement.
 
 ```puck
 let price = match kind { worker { 3 } spear { 5 } bow { 9 } }
@@ -1342,11 +1343,6 @@ variant and payload. Enums have no ordering.
 `match` covers every variant without `else`. A match arm lists one or
 more unqualified variants or binds one payload by value (`deck(d)`).
 See [payload references](#proofs-and-lifetimes).
-
-A `match` is also a value, as in `let price = match kind { worker { 3 } bow { 9 } }`:
-each arm ends with its value, or leaves with `return`, `break` or
-`continue`. An arm may leave only where the match is the whole value of its
-statement, since nothing after it runs then.
 
 In state, initialize enums even inside structs. One initializer fills
 nested arrays (`rows: [[At; 4]; 2] = .shelf`). For [migration](layout.md#7-zeroing-and-what-migrations-derive),
