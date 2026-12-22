@@ -965,7 +965,7 @@ positional fn asked_for(c: &Checking.Checking, node: u32) -> Asked {
   found.range = c.range(found)
   Records.reach(&c, found)
   own.kept = Elses.back(&c, from)
-  let all = Gathers.gathered(&c, from, found, Checking.Found(), true, Pir.nowhere)
+  let all = Gathers.gathered(&c, from, found, Checking.Found(), true)
   own.there = all.there
   own.value = all.value
   return own
@@ -1039,7 +1039,7 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
     found.range = c.range(found)
     Records.reach(&c, found)
     let kept = Elses.back(&c, from)
-    let all = Gathers.gathered(&c, from, found, Checking.Found(), true, Pir.nowhere)
+    let all = Gathers.gathered(&c, from, found, Checking.Found(), true)
     let known = c.learned.mark()
     Elses.require(&c, all.there)
     c.learned.again(&c.draft, kept)
