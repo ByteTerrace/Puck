@@ -44,11 +44,18 @@ export positional fn is_steady(c: &Checking.Checking, type: u32) -> bool {
   return is.form == .reference or (is.form == .view and is.marks & .sized != .none)
 }
 
+/// Whether what shows elements of the type [type] shows them to somebody who only reads elements of the type [to].
+export positional fn shows(c: &Checking.Checking, type: u32, to: u32) -> bool {
+  let is_same = c.row(type).same == c.row(to).same
+  return is_same or c.row(Records.read_only(&c, type)).same == c.row(Records.read_only(&c, to)).same
+}
+
 /// Whether a view of the type [type] is one of the type [to] as it stands: what can be written can be read.
 export positional fn is_shown_as(c: &Checking.Checking, type: u32, to: u32) -> bool {
   let is = c.row(type).is
   let want = c.row(to).is
   if type == to { return true }
   if is.form != .view or want.form != .view or (is.marks | want.marks) & .sized != .none { return false }
-  return c.row(is.of).same == c.row(want.of).same and (want.marks & .writes == .none or is.marks & .writes != .none)
+  if want.marks & .writes != .none { return is.marks & .writes != .none and c.row(is.of).same == c.row(want.of).same }
+  return shows(&c, is.of, want.of)
 }

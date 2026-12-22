@@ -12,7 +12,9 @@ export enum Code: u8 {
   label = 0            /// [Operation.number] is here.
   jump = 1             /// Goes on there.
   jump_unless = 2      /// Goes on there unless the first operand compares with the second as [Operation.op] says.
-  turn = 3             /// Counts the first operand and goes back there until it is the second one, or 0 without one.
+  /// Counts the first operand and goes back there until it is the second one, or 0 without one. One that leaves the
+  /// carry alone ([Trait.keeps_carry]) counts a word down.
+  turn = 3
   moves = 4            /// Gives each value that it defines the operand at the same place, all at once.
   parameters = 5       /// Defines what the function is given.
   leave = 6            /// Returns its operands.

@@ -1235,7 +1235,7 @@ positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said) -> Che
   let found = given(&c)
   if to.kind != .none { return Numbers.placed(&c, found, to, node) }
   let is_right = if Records.is_view(&c, to.type) then Borrows.is_shown_as(&c, found.type, to.type)
-      else Records.are_alike(&c, found, to.type)
+      else found.gives == .parts and Records.stands_for(&c, found.type, to.type)
   if c.goes_on() and not is_right { c.stop(.value_of_the_type_of_its_place, node) }
   var own = found
   own.type = to.type
@@ -1569,6 +1569,7 @@ positional fn read_each(c: &Checking.Checking, l: &Turns.Loop, at: u32) {
   }
   var there = l.walks.at
   if l.over_again != nowhere { there = Places.address(&c, Expressions.seen(&c, l.over_again).at) }
+  there.writes = false
   let by = Places.begin(&c, there)
   c.draft.code.room.push(&c.learned.strides, Learned.Stride(own.own, own.value, Records.stride(&c, l.walks.of)))
   let nth = c.value(own.value, own.type, from)
@@ -1579,7 +1580,7 @@ positional fn read_each(c: &Checking.Checking, l: &Turns.Loop, at: u32) {
 
 positional fn named_each(c: &Checking.Checking, l: &Turns.Loop, found: Checking.Found) {
   if not c.is_free(l.each) { c.stop(.name_of_its_own, l.node) }
-  Locals.bind(&c, l.each, Records.said(&c, l.walks.of), found, false)
+  Locals.bind(&c, l.each, Records.said(&c, Records.read_only(&c, l.walks.of)), found, false)
 }
 
 // [found] as a value of its own.

@@ -6,6 +6,8 @@ raw module Bytes
 const most: u32 = greatest(u32)
 // Multiplying a byte by `0x0101010101010101` repeats it across a 64-bit word.
 const ones: u64 = greatest(u64) / greatest(u8)
+// A C string is read this far at most, so that a missing NUL ends the search.
+const longest_c_string: u64 = 65536
 
 /// Copies [count] bytes from [from] to [to]. If the ranges overlap, the destination must start at or below the source.
 export fn copy(to: ptr, from: ptr, count: u64) {
@@ -145,7 +147,7 @@ property(n: u32 in 0..=40) {
 /// Appends up to 65,536 bytes of [text] at [to] + [at], stopping at the first NUL. Writes a final NUL and returns its
 /// byte offset from [to]. Allow space for it and follow the overlap rule of [copy].
 export fn append_c_string(to: ptr, at: u32, text: ptr) -> u64 {
-  let n = c_string_length(text = text, limit = 65536)
+  let n = c_string_length(text = text, limit = longest_c_string)
   copy(to = to + at, from = text, count = n)
   store(u8, to + at + n, '\0')
   return at + n
@@ -158,7 +160,8 @@ example {
   equal(a = path, b = "store/tmp", count = 10)
 }
 
-fn nibble(c: u8) -> u32 {
+// Returns the value of the lowercase hex digit [c], or 16 for any other byte.
+fn nibble(c: u8) -> u32 in 0..=16 {
   if c >= '0' and c <= '9' { return c - '0' }
   if c >= 'a' and c <= 'f' { return c - ('a' - 10) }
   return 16
@@ -168,9 +171,9 @@ fn nibble(c: u8) -> u32 {
 /// The function writes every output byte even on failure, so discard the output in that case.
 export fn decode_hex(to: ptr, from: ptr, count: u32) -> bool {
   var good = true
-  for i in 0..count {
-    let high = nibble(c = load(u8, from + 2 * u64(i)))
-    let low = nibble(c = load(u8, from + 2 * u64(i) + 1))
+  for i in 0..u64(count) {
+    let high = nibble(c = load(u8, from + 2 * i))
+    let low = nibble(c = load(u8, from + 2 * i + 1))
     good = good and high <= 15 and low <= 15
     store(u8, to + i, ((high & 15) << 4) | (low & 15))
   }
@@ -197,16 +200,18 @@ example {
 /// Writes [value] at [to] as 1 to 20 ASCII decimal digits followed by NUL. Allow up to 21 bytes. Returns the digit
 /// count, excluding NUL.
 export fn write_decimal(to: ptr, value: u64) -> u64 in 0..=20 {
-  let scratch = stack(24)
-  var n: u64 in 0..=20 = 0
-  var v = value
+  // Division gives the last digit first, so the digits are written from the end of the buffer.
+  let digits = stack(20)
+  var first: u64 in 0..=20 = 20
+  var rest = value
   for i in 0..20 {
-    store(u8, scratch + i, '0' + v % 10)
-    v /= 10
-    n = i + 1
-    if v == 0 { break }
+    first = 19 - i
+    store(u8, digits + first, '0' + rest % 10)
+    rest /= 10
+    if rest == 0 { break }
   }
-  for i in 0..n bound 20 { store(u8, to + i, load(u8, scratch + (n - 1 - i))) }
+  let n = 20 - first
+  copy(to = to, from = digits + first, count = n)
   store(u8, to + n, '\0')
   return n
 }
@@ -235,7 +240,7 @@ example {
 /// view for `null`.
 export fn borrow_c_string(p: ptr) -> [u8] {
   if p == null { return "" }
-  return view_from_pointer([u8], p, c_string_length(text = p, limit = 65536))
+  return view_from_pointer([u8], p, c_string_length(text = p, limit = longest_c_string))
 }
 
 example { borrow_c_string(p = "store") == "store" }

@@ -72,6 +72,10 @@ export positional fn same(c: &Checking.Checking, one: &Side, two: &Side, node: u
   let bytes = Operators.held(&c, shows(&c, &a, &b, node))
   let own = c.draft.shut(was)
   if not c.goes_on() { return Checking.Found() }
+  // Nobody can tell how a branch goes that asks for bytes of a view that was worked out for it.
+  if (one.seen.is_kept or two.seen.is_kept) and bytes.gives == .value {
+    if let known = &c.draft.about.items[bytes.value] { known.ask = 0 }
+  }
   var all = Numbers.met(&c, .bits_and, counts, bytes, own)
   if takes_work { all.ease = .asked }
   return all
