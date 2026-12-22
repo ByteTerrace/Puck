@@ -169,8 +169,14 @@ positional fn since(s: &Opening, first: u32) -> [Part] {
   return s.parts[first..s.used] else s.parts[0..0]
 }
 
+// How many types the descriptor [text] says that it has. The least takes 4 bytes.
+positional fn types_in(text: [u8]) -> u64 in 0..=most_types {
+  let count = load(u32, (text[20..] else "")) else 0
+  return min(min(count, length(text) / 4), most_types)
+}
+
 positional fn open(w: &Work, l: &Layouts.Layout, text: [u8]) -> bool {
-  let all = w.bytes(length(text) / 4 * size(Layouts.Type))
+  let all = w.bytes(types_in(text) * size(Layouts.Type))
   let types = view_from_pointer(&[Layouts.Type], address(all), length(all) / size(Layouts.Type))
   return l.open(types = types, text = text) == .none
 }
@@ -1220,7 +1226,7 @@ positional fn blocks_of(w: &Work, text: [u8]) -> &[Part]? {
     one.at = s.r.word()
     one.begins = s.r.byte() != 0
     one.start = s.r.bytes()
-    w.most = min(w.most + (load(u32, (one.start[20..] else "")) else 0), most_types)
+    w.most = min(w.most + types_in(one.start), most_types)
     blocks[i] = one
   }
   if s.r.cut or w.short { return none }
@@ -1249,7 +1255,10 @@ export fn derive(before: [u8], after: [u8], cuts: bool, to: &Derived, from: &Mem
 
 positional fn blocks(w: &Work, before: [Part], after: &[Part], cuts: bool) -> bool {
   let matched = room([bool; length(before)], &w.from) else { return false }
-  for i in 0..length(after) { after[i].of = w.opened(after[i].start) else { return false } }
+  // Where nothing was before, no type is asked for.
+  if length(before) != 0 {
+    for i in 0..length(after) { after[i].of = w.opened(after[i].start) else { return false } }
+  }
   w.fresh = w.known
   for i in 0..length(after) {
     let now = after[i]
