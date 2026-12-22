@@ -185,7 +185,14 @@ public static unsafe class Front {
         return (cycle, proved);
     }
 
-    /// <summary>The number of each name's cycle, from 1, or 0, by one call of <c>Front.cycles</c>.</summary>
+    /// <summary>The functions of the system that give and take memory, in the order in which <c>Pages.windows</c> and <c>Pages.linux</c> of <c>src/std/pages.puck</c> take them.</summary>
+    static readonly Lazy<nint[]> pages = new(() => {
+        var (library, names) = OperatingSystem.IsWindows() ? ("kernel32.dll", new[] { "VirtualAlloc", "VirtualFree" }) : ("libc.so.6", ["mmap", "mprotect", "madvise", "munmap"]);
+        var from = NativeLibrary.Load(library);
+        return [.. names.Select(n => NativeLibrary.GetExport(from, n))];
+    });
+
+    /// <summary>The number of each name's cycle, from 1, or 0, by one call of <c>Front.cycles</c>, which asks the system itself for the memory that it works in.</summary>
     static int[] Numbered(IReadOnlyList<string> names, IReadOnlyList<(int From, int To)> calls) {
         var numbers = new int[names.Count];
         if (names.Count == 0) return numbers;
@@ -195,14 +202,10 @@ public static unsafe class Front {
         if (names.Count > MostNames || calls.Count > MostCalls) {
             throw new InvalidOperationException($"{names.Count:N0} functions with {calls.Count:N0} calls between them are more than the search for cycles of calls takes ({MostNames:N0} and {MostCalls:N0}, src/compiler/cycles.puck)");
         }
-        // One block: the table, the text of all names, where each name lies in it, the calls by those places, the numbers, the work and the slots.
+        // One block: the table, the text of all names, where each name lies in it, the calls by those places, and the numbers.
         var starts = new int[names.Count + 1];
         for (var i = 0; i < names.Count; i++) starts[i + 1] = starts[i] + Encoding.UTF8.GetByteCount(names[i]);
-        var slots = 1;
-        while (slots < 2 * names.Count) slots *= 2;
-        var words = 9 * names.Count + 3 * calls.Count + 1;
-        long text = 128, named = text + (starts[^1] + 8 & ~7), called = named + 8L * names.Count, numbered = called + 16L * calls.Count;
-        long work = numbered + (4L * names.Count + 8 & ~7), slotted = work + (4L * words + 8 & ~7), total = slotted + 8L * slots;
+        long text = 128, named = text + (starts[^1] + 8 & ~7), called = named + 8L * names.Count, numbered = called + 16L * calls.Count, total = numbered + 4L * names.Count;
         var memory = (byte*)NativeMemory.AllocZeroed((nuint)total);
         try {
             for (var i = 0; i < names.Count; i++) {
@@ -213,12 +216,13 @@ public static unsafe class Front {
                 var call = (uint*)(memory + called + 16 * k);
                 (call[0], call[1], call[2], call[3]) = ((uint)starts[calls[k].From], (uint)starts[calls[k].From + 1], (uint)starts[calls[k].To], (uint)starts[calls[k].To + 1]);
             }
-            (*(uint*)memory, *(uint*)(memory + 4), *(uint*)(memory + 8), *(uint*)(memory + 12), *(uint*)(memory + 64)) = ((uint)starts[^1], (uint)names.Count, (uint)calls.Count, (uint)words, (uint)slots);
+            (*(uint*)memory, *(uint*)(memory + 4), *(uint*)(memory + 8), *(uint*)(memory + 12)) = ((uint)starts[^1], (uint)names.Count, (uint)calls.Count, OperatingSystem.IsWindows() ? 1u : 2u);
             (*(nint*)(memory + 16), *(nint*)(memory + 24), *(nint*)(memory + 32)) = ((nint)(memory + text), (nint)(memory + named), (nint)(memory + called));
-            (*(nint*)(memory + 40), *(nint*)(memory + 48), *(nint*)(memory + 56)) = ((nint)(memory + numbered), (nint)(memory + work), (nint)(memory + slotted));
+            *(nint*)(memory + 40) = (nint)(memory + numbered);
+            pages.Value.CopyTo(new Span<nint>(memory + 48, pages.Value.Length));
             var answer = ((delegate* unmanaged<nint, long>)made.Value.Cycles)((nint)memory);
             if (answer < 0) {
-                throw new InvalidOperationException($"the search for cycles of calls refused {names.Count:N0} names and {calls.Count:N0} calls (it answered {answer}): a name stands twice among them, or its room is short");
+                throw new InvalidOperationException($"the search for cycles of calls refused {names.Count:N0} names and {calls.Count:N0} calls (it answered {answer}): a name stands twice among them, or the system gave no memory");
             }
             for (var i = 0; i < names.Count; i++) numbers[i] = (int)*(uint*)(memory + numbered + 4 * i);
             return numbers;

@@ -34,11 +34,6 @@ const formatted: u32 = 1
 const only_tokens: u32 = 2
 // The most bytes of words, and the most edits, that the mistakes of one source take.
 const most_said: u32 = 4000000
-// The most words of work and the most slots that the search for cycles is given: what the most names and calls take.
-const most_work: u32 = 1048576
-const most_slots: u32 = 262144
-// The addresses that the arena of the search for cycles reserves: more than the most names and calls take.
-const search_room: u64 = 1 << 24
 // The mistakes that each of the two lists holds.
 const most_told: u32 = 200
 
@@ -215,13 +210,13 @@ export fn tally(t: ptr) -> i64 {
 }
 
 /// Numbers the cycles of calls among names for the part of the compiler that is not yet written in Puck
-/// (`Cycles.number_from`). The table at `t`: 0 the bytes of the text that holds the names, 4 how many names and 8 how
-/// many calls there are (all `u32`), then one address each: 16 the text, 24 `Cycles.Name`, 32 `Cycles.Call`, 40 a `u32`
-/// for each name, which gets the number of its cycle or 0. What the search works in it takes from an arena of its own,
-/// which it opens and closes here, so the table says who gives memory: 68 the system (`u32`: 1 for Windows, 2 for
-/// Linux) and from 72 on the addresses that `Pages.windows` or `Pages.linux` takes, in their order. Returns how many
-/// cycles there are, -1 for a table that asks for too much, -2 where the search refuses: a name that stands twice or
-/// outside the text, or no memory, and -3 where the system gives no range of addresses.
+/// (`Cycles.number`). The table at `t`: 0 the bytes of the text that holds the names, 4 how many names and 8 how many
+/// calls there are, 12 the system (1 for Windows, 2 for Linux; all `u32`), then one address each: 16 the text, 24
+/// `Cycles.Name`, 32 `Cycles.Call`, 40 a `u32` for each name, which gets the number of its cycle or 0, and from 48 on
+/// the functions of the system that `Pages.windows` or `Pages.linux` takes, in their order. What the search works in it
+/// takes from an arena of its own, which this opens and closes. Returns how many cycles there are, -1 for a table that
+/// asks for too much, -2 where the search refuses, for a name that stands twice or outside the text or for want of
+/// memory, and -3 where the system gives no range of addresses.
 export fn cycles(t: ptr) -> i64 {
   let bytes = load(u32, t)
   let names = load(u32, t + 4)
@@ -231,42 +226,22 @@ export fn cycles(t: ptr) -> i64 {
   let named = view_from_pointer([Cycles.Name], load(ptr, t + 24), names)
   let called = view_from_pointer([Cycles.Call], load(ptr, t + 32), calls)
   let cycle = view_from_pointer(&[u32], load(ptr, t + 40), names)
-  let kind = load(u32, t + 68)
-  if kind == 0 {
-    // A caller from before the arena hands the work at 48 and the slots at 56, with their lengths at 12 and 64.
-    let words = load(u32, t + 12)
-    let slotted = load(u32, t + 64)
-    if words > most_work or slotted > most_slots { return -1 }
-    let work = view_from_pointer(&[u32], load(ptr, t + 48), words)
-    let slots = view_from_pointer(&[u64], load(ptr, t + 56), slotted)
-    let before = Cycles.number(
-      text = text,
-      names = named,
-      calls = called,
-      cycle = cycle,
-      work = work,
-      slots = slots,
-    ) else {
-      return -2
-    }
-    return i64(before)
-  }
   let system = stack(Pages.System)
-  if kind == 1 {
-    Pages.windows(to = &system, virtual_alloc = load(ptr, t + 72), virtual_free = load(ptr, t + 80))
+  if load(u32, t + 12) == 1 {
+    Pages.windows(to = &system, virtual_alloc = load(ptr, t + 48), virtual_free = load(ptr, t + 56))
   } else {
     Pages.linux(
       to = &system,
-      map = load(ptr, t + 72),
-      protect = load(ptr, t + 80),
-      advise = load(ptr, t + 88),
-      unmap = load(ptr, t + 96),
+      map = load(ptr, t + 48),
+      protect = load(ptr, t + 56),
+      advise = load(ptr, t + 64),
+      unmap = load(ptr, t + 72),
     )
   }
   let arena = stack(Arenas.Arena)
-  if not Arenas.open(of = &arena, by = &system, most = search_room) { return -3 }
+  if not Arenas.open(of = &arena, by = &system, most = Cycles.most_taken) { return -3 }
   var answer: i64 = -2
-  if let count = Cycles.number_from(text = text, names = named, calls = called, cycle = cycle, from = &arena.source) {
+  if let count = Cycles.number(text = text, names = named, calls = called, cycle = cycle, from = &arena.source) {
     answer = i64(count)
   }
   Arenas.close(of = &arena)
