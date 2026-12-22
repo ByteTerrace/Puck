@@ -50,9 +50,10 @@ public static class CodeListing {
         var cost = Cost.Of(code, core, made.Modules, tier, Cost.Few);
         var spent = cost.Lines(function);
         var (usual, longest) = Prices.Priced(made.Modules, m, code, function, core);
+        static string Said(CallTime time) => time.Text(n => string.Create(CultureInfo.InvariantCulture, $"{n:0.0} ns"));
         var instructions = Instruction.All(code.Text, placed.Offset, placed.Offset + placed.Size);
         say($"{m.Name}.{function} for the {end} ({core.Name}), compiled {(upper ? "standalone for this target" : "standalone as in timing baselines")}: {placed.Size} {(placed.Size == 1 ? "byte" : "bytes")}, " +
-            $"{instructions.Count} {(instructions.Count == 1 ? "instruction" : "instructions")}; usual {usual} ns, longest {longest} ns{(cost.IsUnknown ? $" (below, loops with unknown trip counts assume {Cost.Few} iterations)" : "")}");
+            $"{instructions.Count} {(instructions.Count == 1 ? "instruction" : "instructions")}; usual {Said(usual)}, longest {Said(longest)}{(cost.IsUnknown ? $" (below, loops with unknown trip counts assume {Cost.Few} iterations)" : "")}");
 
         // Attach recorded calls per tick, branch ratios, and loop iterations to source statements.
         // A version of a function of another module, such as `Maps.put'u32'u32`, says places in that one's source.
@@ -73,8 +74,8 @@ public static class CodeListing {
                     _ => $"quotient {c.Mean:0.0} bits",
                 }));
             }
-            var call = Usuals.Worlds(m, function, made.Modules, pooled, core, tier).Alone / 1e3;
-            say($"Worlds call `{m.Name}.{function}` {calls:0.00} times/tick, {call:0.0} ns/call by the branches and turns that they took ({calls * call:0.00} ns/tick)");
+            var call = CallTime.Of(Usuals.Worlds(m, function, made.Modules, pooled, core, tier).Alone);
+            say($"Worlds call `{m.Name}.{function}` {calls:0.00} times/tick, {(call.Kind == CallTime.Kinds.NoLimit ? $"{call}: a loop without a limit was not counted" : $"{Said(call)}/call by the branches and turns that they took ({calls * call.Call:0.00} ns/tick)")}");
         } else {
             say($"No world call records call `{m.Name}.{function}`.");
         }

@@ -12,17 +12,23 @@ namespace Puck.Compiler;
 static partial class FactsTable {
     /// <param name="Said">What the column holds, for <c>puckc facts --help</c> and for a word that is none.</param>
     /// <param name="Digits">The digits after the point.</param>
-    sealed record Column(string Name, int Width, string Said, Func<FunctionFacts, double> Of, int Digits = 0) {
-        public string Text(FunctionFacts f) => Of(f) is var n && n == 0 ? "" : n > 0 && n < 0.5 * Math.Pow(10, -Digits) ? "<" + Math.Pow(10, -Digits).ToString(CultureInfo.InvariantCulture) : n.ToString("N" + Digits, CultureInfo.InvariantCulture);
+    /// <param name="Takes">For a time that stands in the words of <see cref="CallTime"/>, since a loop may have no limit.</param>
+    sealed record Column(string Name, int Width, string Said, Func<FunctionFacts, double> Of, int Digits = 0, Func<FunctionFacts, CallTime>? Takes = null) {
+        public string Text(FunctionFacts f) => Of(f) == 0 ? "" : Takes is { } takes ? takes(f).Text(Written) : Written(Of(f));
+        string Written(double n) => n > 0 && n < 0.5 * Math.Pow(10, -Digits) ? "<" + Math.Pow(10, -Digits).ToString(CultureInfo.InvariantCulture) : n.ToString("N" + Digits, CultureInfo.InvariantCulture);
     }
+
+    /// <summary>The usual time of a call, whose loops turn as often as was counted where something ran it.</summary>
+    static CallTime Call(FunctionFacts f) => CallTime.Of((ulong)f.Each(), f.Assumed && f.Runs + f.JobRuns == 0);
+    static CallTime Longest(FunctionFacts f) => CallTime.Of(Math.Max(f.Longest, (ulong)f.Each()), f.Assumed);
 
     static readonly Column[] Columns = [
         new("tick", 11, "nanoseconds in a tick of all worlds together, with what it calls", f => f.Spent / 1e3, 1),
         new("runs", 9, "calls in a tick of all worlds together", f => f.Runs, 1),
         new("job", 11, "microseconds while the compiler reads and formats the library, with what it calls", f => f.JobSpent / 1e6, 1),
         new("jobruns", 11, "calls while it does", f => f.JobRuns),
-        new("call", 9, "nanoseconds of a call, as the worlds or the compiler make it where one was counted", f => f.Each() / 1e3, 1),
-        new("longest", 10, "nanoseconds of the longest call, but for the node and the compiler, which no tick waits for", f => f.Longest == 0 ? 0 : Math.Max(f.Longest, f.Each()) / 1e3, 1),
+        new("call", 9, "nanoseconds of a call, as the worlds or the compiler make it where one was counted", f => Call(f).Call, 1, Call),
+        new("longest", 10, "nanoseconds of the longest call, but for the node and the compiler, which no tick waits for", f => f.Longest == 0 ? 0 : Longest(f).Call, 1, Longest),
         new("bytes", 6, "bytes of machine code", f => f.Bytes),
         new("instructions", 6, "instructions", f => f.Instructions),
         new("operations", 5, "operations of the intermediate code after the passes, without constants", f => f.Operations),
@@ -74,11 +80,12 @@ static partial class FactsTable {
             // A column of nothing says nothing, unless the question was about it.
             .Where(c => c == column || asked.Names.Contains(c.Name) || found.Take(most).Any(f => c.Of(f) != 0)).ToList();
         say("");
-        say(string.Join(' ', columns.Select(c => Head(c).PadLeft(c.Width))) + "  function");
+        var widths = columns.ToDictionary(c => c, c => found.Take(most).Max(f => Math.Max(c.Width, c.Text(f).Length)));
+        say(string.Join(' ', columns.Select(c => Head(c).PadLeft(widths[c]))) + "  function");
         var spotted = Spotted.Where(s => asked.Names.Contains(s) || column.Name == s).ToList();
         var texts = opened.SelectMany(p => p.Sources).DistinctBy(s => s.Path).ToDictionary(s => s.Path, StringComparer.Ordinal);
         foreach (var f in found.Take(most)) {
-            say(string.Join(' ', columns.Select(c => (c.Name == "call" && f.Assumed && f.Runs + f.JobRuns == 0 ? "~" : "") + c.Text(f) is var t ? t.PadLeft(c.Width) : "")) + $"  {f.Name}{(f.Calls == 0 ? ", a leaf" : "")}{(f.Stands == 0 ? ", in its callers" : "")}  {f.File}{(f.Line > 0 ? $":{f.Line}" : "")}");
+            say(string.Join(' ', columns.Select(c => c.Text(f).PadLeft(widths[c]))) + $"  {f.Name}{(f.Calls == 0 ? ", a leaf" : "")}{(f.Stands == 0 ? ", in its callers" : "")}  {f.File}{(f.Line > 0 ? $":{f.Line}" : "")}");
             foreach (var (what, twins) in new[] { ("same", f.Same), ("alike", f.Alike) }.Where(t => t.Item2.Count > 0 && (asked.Names.Contains(t.Item1) || column.Name == t.Item1))) say($"{"",13}{what,-8} {string.Join(", ", twins.Take(8))}{(twins.Count > 8 ? $" and {twins.Count - 8} more" : "")}");
             foreach (var spot in (spotted.Contains("checks") ? f.Checks : []).Concat(spotted.Contains("dear") ? f.Dear : []).GroupBy(s => s)) {
                 var text = spot.Key.Line > 0 && texts.TryGetValue(spot.Key.File, out var source) ? source.Text.Split('\n')[spot.Key.Line - 1].Trim() : "";
