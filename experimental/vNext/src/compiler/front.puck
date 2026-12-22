@@ -690,12 +690,11 @@ fn rested(of: &Steps, act: Programs.Act, block: u32, by: &Pages.System) -> bool 
   let text = of.layouts[u64(one.layout)..u64(one.layout) + one.layout_bytes] else { return false }
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &by, most = most_tally) { return false }
-  let count = length(text) / 4
-  let types = arena.take(count * size(Layouts.Type))
   let v = stack(Layouts.Layout)
-  let opened = types != null
-      and count < 1 << 24
-      and v.open(types = view_from_pointer(&[Layouts.Type], types, min(count, 1 << 24)), text = text) == .none
+  var opened = false
+  if let types = room([Layouts.Type; length(text) / 4], &arena.source) {
+    opened = v.open(types = types, text = text) == .none
+  }
   if opened { Layouts.forget(types = v.types, text = text, block = own) }
   arena.close()
   return opened

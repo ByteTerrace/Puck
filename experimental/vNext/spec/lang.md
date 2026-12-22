@@ -330,7 +330,8 @@ let slot = Lists.find_index(items = units, predicate = (it) { it.owner == 0 }) e
 ```
 
 - Allowed ops on `T`: move, store, return, pass, `==`/`!=`, and [`hash`](#built-ins). Pass behaviour for ordering/fields and `room: &[T]` for storage.
-- `T` covers numbers, vectors, `bool`, enums, member IDs, and structs of these (no structs with arrays, `T011`).
+- `T` covers numbers, vectors, `bool`, enums, member IDs, views, and structs of these (no structs with arrays, `T011`).
+- A view or a struct that holds one stands for `T` where values are only moved: `Lists.find(items = parts, predicate = (it) { it.key == key })`, `Lists.List([u8])`. A function that compares or hashes `T`, itself or in what it calls, refuses it (`T011`), since that would ask about addresses. What a list or a map keeps has to live as long as its room ([`E011`](#proofs-and-lifetimes)).
 - Arguments infer `T` (container elements first, then values, then expected result; bare numbers say nothing, `T041`).
 - `where T in zeroed` restricts to types where all-zero bytes are valid, enabling [`room`](#room-from-a-source) (`any` cannot make `room` or pass `T` to `zeroed`, `T011`/`T049`).
 - Only results may be `T?` in `any`/`zeroed` functions (structs may hold `T?`, unreadable generically).
@@ -473,6 +474,7 @@ Without a library, pass target first as `at = p` (`at` reserved). `foreign c` us
 State arrays `[T; N]` may nest and hold structs; arrays and structs containing them stay in place. Maps use `[[u8; wide]; tall]`, indexed `map[y][x]`.
 
 - Defaults initialize members (else zero; ranges excluding zero need defaults). Initializers omit defaulted members; state omits initialized fields. `stack` requires zero-compatible types.
+- A member that is a view may have the empty default, `struct Part { key: [u8] bare: [u8] = "" was: [[u8]] = [] }`, so that `Part(key = r.string())` names only what differs. Any other default is refused (`A004`), as it would lie nowhere.
 - Array-free element types accept full `N`-element table literals (rows of `u8` accept exact-length strings), single-value fills (`stock: [u8; 3] = 5`), or constant table names.
 - Assignment copies arrays, populations (with IDs), fixed-length views, and structs containing arrays (embedded views forbid copying). Equality also forbids floats, vectors, addresses, and padding.
 - `camps[i] = Camp(gold = 9)` resets an array-holding struct in place (stopping its scripts, invalidating its population IDs; RHS evaluates before writes). Single values fill arrays (`grid = 0`).
@@ -591,8 +593,8 @@ Neither side exports types or constants; signatures exclude structs and enums. F
 
 - Slice with `v[..]`, `v[a..b]`, `v[a..=b]`, or `v[a..]` (nonnegative indices). Read-only unless `&v[..]` or writable context. Overlapping views see writes in statement order.
 - `stack([T; N])` allocates a zeroed/defaulted writable buffer (max 1 MiB; dynamic lengths allowed when proved ≤ bound). `stack(Cursor)` allocates a struct in place (`&cursor`).
-- `stack(value)` makes room for a struct or a list and writes it there: `let wait = stack(Vk.SemaphoreSubmitInfo(semaphore = x))` is `let wait = stack(Vk.SemaphoreSubmitInfo)` and `wait = ...` in one, and `stack([a, b])` is a writable `&[T; 2]`. The type is that of the value, and members without a default are fine, since all are written.
-- An argument for `[T]` can be a list, `total(of = [a, 2, b])`: its elements are worked out in order and lie in a buffer of the calling function, as with `stack`, or in the module if all are numbers known while compiling. Each element says what an open `T` is. `&[T]` and shader functions take no list (`T011`).
+- `stack(value)` makes room for a struct or a list and writes it there: `let wait = stack(Vk.SemaphoreSubmitInfo(semaphore = x))` is `let wait = stack(Vk.SemaphoreSubmitInfo)` and `wait = ...` in one, and `stack([a, b])` is a writable `&[T; 2]`. The type is that of the value, or for a list that of the elements which the place expects: `let counts: &[u64] = stack([1, 2])`. Members without a default are fine, since all are written. Where a view is expected, `[]` is one that shows nothing.
+- An argument for `[T]` can be a list, `total(of = [a, 2, b])`: its elements are worked out in order and lie in a buffer of the calling function, as with `stack`, or in the module if all are numbers known while compiling. So can a member of a struct that is made, `Part(key = key, was = ["then", "before"])`. Each element says what an open `T` is. Shader functions take no list, and `&[T]` none but `[]` (`T011`).
 
 Raw `view_from_pointer([T], p, n)` checks byte count (caller guarantees validity/lifetime). `address(v)` recovers `ptr`. Integer views support unaligned little-endian `load` and `store` for ints, int vectors, enums, and flag sets.
 
@@ -612,7 +614,8 @@ export fn doubled(items: [u32], from: &Memory.Source) -> &[u64]? {
 }
 ```
 
-- Requires `else` or `if let` (`T032`); also fails if byte count exceeds 2³² − 1. Gives all-zero bytes (not struct defaults), so zero must be valid for `T` and `T` holds no views (`A003`).
+- Requires `else` or `if let` (`T032`); also fails if byte count exceeds 2³² − 1. Gives all-zero bytes (not struct defaults), so zero must be valid for `T` (`A003`). A view whose bytes are zero shows nothing.
+- `T` may hold views, as in `struct Entry { key: [u8] value: [u8] }`. The room outlives the function, so what such a view shows has to outlive it too: a parameter's view, text, a constant and other room do, a `stack` buffer does not (`E011`). A call that takes a source could put any view that it is given into new room, so where its result or what it writes can show that room, no such argument may show a `stack` buffer.
 - `room([T; n], &source, old)` resizes an existing view from the same source, preserving common prefix and zeroing new tail (`n = 0` frees it; failure leaves `old` intact).
 - Lifetime is unchecked (valid until source resets or closes). Node-only (`E002`); tests use `Arenas.over(of = &arena, room = stack([u8; 1024]))`. Only `raw` modules construct a [`Memory.Source`](../src/std/memory/memory.puck).
 
@@ -637,7 +640,7 @@ Beyond [ranges](#how-the-checker-infers-ranges), the checker tracks `a + k <= b`
 - `let s = v[0..n]` gives `length(s) <= n` (slices keep length bounds for constant starts or same-base offsets like `v[n - 8..n]`). `wrap`/`sat` drop relations. `for` counters keep initial bounds inside the loop only.
 
 Refs and fixed-length views bind only as params or inferred `let`s. Views may nest in structs inside views, never in state, inputs, constants, cells, or foreign calls.
-Local buffers cannot escape through returns, stores, or sibling arguments (`E011`); calls are conservatively assumed to store any reachable view into any writable arg.
+Local buffers cannot escape through returns, stores, or sibling arguments (`E011`); calls are conservatively assumed to store any reachable view into any writable arg that can show it. A view shows elements of its own type, so after `note(w = &w, with = [n])` no `[u8]` in `w` can show the `[u32]`; it may be part of another view, or an array inside what one shows. A raw function that makes elements of another type through `address` answers for how long they hold.
 `if let b = &brick[i]` / `match &key[k].at` bind struct payloads in place; any possible write to the enclosing enum/optional type, passing writable storage containing it, or calling/forwarding a handed block expires the ref (`E014`).
 
 ## Form

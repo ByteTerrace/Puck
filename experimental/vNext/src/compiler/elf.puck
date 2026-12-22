@@ -558,8 +558,7 @@ export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Wr
   let imports = slots.imports
   let library = slots.library
   let n = length(imports)
-  let own = room([u8; size(File)], &from) else { return none }
-  let all = view_from_pointer(&[File], address(own), 1)
+  let all = room([File; 1], &from) else { return none }
   let f = &all[0]
   f.library_at = room([u32; length(slots.libraries)], &from) else { return none }
   f.symbol_at = room([u32; n], &from) else { return none }

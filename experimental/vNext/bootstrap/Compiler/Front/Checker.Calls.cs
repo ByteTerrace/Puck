@@ -446,7 +446,7 @@ public sealed partial class Checker {
             asked = true;
             Fail(new Allowed(f));
         }
-        return Stirred(Ending(Told(new Invoke(new Callee.Local(f, with), args) { Allowed = asks }, s), facts, args), args);
+        return Whole(Stirred(Ending(Told(new Invoke(new Callee.Local(f, with), args) { Allowed = asks }, s), facts, args), args));
     }
 
     /// <summary>Maximum interpreter instructions allowed when evaluating a single constant call.</summary>
@@ -886,7 +886,7 @@ public sealed partial class Checker {
             return Known(s, from, export, args);
         }
         var symbol = Elsewhere(from, export, member.Span, s.Span);
-        return args is null ? UnknownValue : Stirred(Ending(Told(new Invoke(new Callee.Outside(symbol, with), args), s), facts, args), args);
+        return args is null ? UnknownValue : Whole(Stirred(Ending(Told(new Invoke(new Callee.Outside(symbol, with), args), s), facts, args), args));
     }
 
     /// <summary>Records a call of another module's function, written as <paramref name="name"/>.</summary>
@@ -922,7 +922,7 @@ public sealed partial class Checker {
         var parts = new Expr?[r.Members.Count];
         var bad = false;
         if (!Members(s, r, (_, i) => parts[i] is null, (a, i) => {
-            parts[i] = Unwrapped(() => Fit(a.Value, r.Members[i].Type));
+            parts[i] = Unwrapped(() => Passed(a.Value, r.Members[i].Type));
             bad |= parts[i]!.Type.IsUnknown;
         })) {
             return UnknownValue;
@@ -997,6 +997,7 @@ public sealed partial class Checker {
 
     /// <summary>Builds a constant expression from a type's default leaf values.</summary>
     static Expr Began(Ty type, Queue<Seq<UInt128>> leaves) => type is Ty.Record r ? new Build(r, r.Members.Select(m => Began(m.Type, leaves)).ToArray())
+        : type is Ty.View v ? View(v, Constant(Ty.Ptr, leaves.Dequeue()[0]), Number(leaves.Dequeue()[0]))
         : type is Ty.Enum { Holds: true } e ? Worded(e, [.. e.WordTypes.Select(_ => leaves.Dequeue()[0])])
         : Literally(type, type.Pir is { IsWide: true } ? type.Leaves.Select(_ => leaves.Dequeue()[0]).ToArray() : leaves.Dequeue());
 
@@ -1142,7 +1143,7 @@ public sealed partial class Checker {
             case "hash": {
                 var a = Unwrapped(() => Bind(first, null));
                 if (a.Type.IsUnknown) return UnknownValue;
-                if (!a.Type.Bare.Stands) {
+                if (!a.Type.Bare.Stands || a.Type.HoldsView) {
                     return a.Type.IsBroken ? UnknownValue : Bad("T011", first.Span, new($"Cannot hash `{a.Type}`") {
                         Note = a.Type.HoldsView ? "A view is an address and a length, and the address is another one in the next run." : $"`hash` takes what `{Anything}` stands for: numbers, vectors, `bool`, enums and structs of these.",
                         Help = a.Type is Ty.View { Element: Ty.Plain { Type.Kind: Kind.U8 } } ? "Call `Maps.hash_text` for a text." : "Hash the members or elements that say which one it is.",
@@ -1283,7 +1284,7 @@ public sealed partial class Checker {
             }
             case "stack" when StateOf(first) is { } of: return Beginning(s, first, of);
             case "stack" when Buffered(s, first) is { } buffer: return buffer;
-            case "stack" when Stacked(s, first) is { } filled: return filled;
+            case "stack" when Stacked(s, first, want) is { } filled: return filled;
             case "stack": {
                 var bytes = Whole(first, "a buffer's size");
                 Node(s.Span, "it takes the address of a buffer");

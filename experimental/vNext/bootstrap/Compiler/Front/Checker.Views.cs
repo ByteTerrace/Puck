@@ -773,10 +773,10 @@ public sealed partial class Checker {
                 Help = "Keep the members in a list, or give the function the population of the state.",
             }, Stand(s.Span, "0"));
         }
-        if (!element.HasZero || element.HoldsView) {
+        if (!element.HasZero) {
             return Bad("A003", first.Span, new($"`room` cannot make a `{element}`") {
-                Note = element.HoldsView ? "A view is good only as long as what it shows, and this room could keep it for longer." : "The room that an allocator gives is all-zero bytes, and zero is no value of this type.",
-                Help = element.HoldsView ? "Keep indices in the room, and the views beside it." : "Let zero be a value of it, or make room of a type that has one and write the elements.",
+                Note = "The room that an allocator gives is all-zero bytes, and zero is no value of this type.",
+                Help = "Let zero be a value of it, or make room of a type that has one and write the elements.",
             }, Stand(s.Span, "0"));
         }
         if (failing is null && !Drops(s.Span)) {
@@ -954,11 +954,12 @@ public sealed partial class Checker {
     }, Stand(type.Span, type.Text.Replace("]", "; 64]", StringComparison.Ordinal)));
 
     /// <summary>Checks <c>stack(value)</c>: room for a struct or for the elements of a list, with the value in it. Returns null where <paramref name="first"/> is neither, as for a count of bytes.</summary>
-    Expr? Stacked(Syntax s, Syntax first) {
+    /// <param name="want">What is expected of it. If that is a view, it says the type of the elements.</param>
+    Expr? Stacked(Syntax s, Syntax first, Ty? want) {
         if (first.Kind == SyntaxKind.List) {
             if (first.Nodes is []) return Bad("T011", first.Span, new("An empty list does not say of what it is") { Help = "Write the type and how many, for example `[u8; 64]`." }, Stand(first.Span, "[u8; 64]"));
             if (first.Nodes is [var one] && (Plains.ContainsKey(one.Text) || Quiet().TypeNamed(one) is not null)) return Unlimited(first);
-            return first.Nodes is [{ Kind: SyntaxKind.For }] ? Shown(first, new Ty.View(Ty.U32, true), true) : ElementOf(first) is { } element ? Shown(first, new Ty.View(element, true, (uint)first.Nodes.Count), true) : UnknownValue;
+            return first.Nodes is [{ Kind: SyntaxKind.For }] ? Shown(first, new Ty.View(Ty.U32, true), true) : ((want as Ty.View)?.Element ?? ElementOf(first)) is { } element ? Shown(first, new Ty.View(element, true, (uint)first.Nodes.Count), true) : UnknownValue;
         }
         // The type that a call names is known before its members are read, also where they are wrong or lie in it.
         var named = first.Kind == SyntaxKind.Invoke ? Quiet().TypeCalled(first.Nodes[0]) as Ty.Record : null;
@@ -1002,7 +1003,7 @@ public sealed partial class Checker {
         var (element, nodes) = (view.Element, s.Nodes);
         if (element.IsBroken) return UnknownValue;
         if (element.IsOpen) return Roomless(element, s.Span, s.Span);
-        if (view.Writes && !stays) {
+        if (view.Writes && !stays && nodes.Count > 0) {
             return Bad("T011", s.Span, new($"`{view}` needs room to write in, and a list has none") {
                 Help = $"Make the room before the call, as in `let room = stack([{element}; {Math.Max(nodes.Count, 1)}])`, and pass `room`.",
             }, Stand(s.Span, Zero(view)));
@@ -1020,7 +1021,7 @@ public sealed partial class Checker {
             if (element.InPlace) {
                 writes.Add(Started(n, element, first));
             } else {
-                var value = Fit(n, element);
+                var value = Passed(n, element);
                 values.Add(value);
                 writes.Add(value.Type.IsUnknown ? null : at => [new MemoryWrite(element, at, value)]);
             }
@@ -1364,7 +1365,7 @@ public sealed partial class Checker {
         if (e.Type is Ty.Record rx && want is Ty.Record ry && (rx.Home, rx.Name) == (ry.Home, ry.Name) && rx != ry) {
             return Writable(ry) ? Bad("N011", span, new($"Cannot pass read-only `{rx}` as writable `{ry}`") { Help = "Pass writable storage, or change the parameter to a read-only type." }, Stand(span, Zero(ry))) : new Retyped(ry, e);
         }
-        if (want is not Ty.View to || See(e) is not { } v || !(Same(v.Type.Element, to.Element) || !to.Writes && v.Type.Element is Ty.Plain a && to.Element is Ty.Plain b && a.Type == b.Type && a.Domain.Within(b.Domain))) {
+        if (want is not Ty.View to || See(e) is not { } v || !(Same(v.Type.Element, to.Element) || !to.Writes && Same(ReadOnly(v.Type.Element), ReadOnly(to.Element)) || !to.Writes && v.Type.Element is Ty.Plain a && to.Element is Ty.Plain b && a.Type == b.Type && a.Domain.Within(b.Domain))) {
             return null;
         }
         if (to.Writes && !v.Type.Writes) {
