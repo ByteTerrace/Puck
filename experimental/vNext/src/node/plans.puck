@@ -92,6 +92,8 @@ export struct Ask {
   offset: u32
   places: u32 stride: u32              /// number of records, and bytes from one to the next
   question_at: u32 answer_at: u32      /// offsets of the optional question and answer in a record
+  new: bool            /// each question starts a world of its own
+  first: u32           /// with `new`: place in the plan's list of started worlds of the one for the first record
   source: u32          /// offset of the text "world.export" naming the function
   question_bytes: u32 answer_bytes: u32
   view: ptr            /// opened `Layouts.Layout` pointer of the answer, or null before `dress_ask`
@@ -336,6 +338,7 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   let ask_room = more(p = &p, count = ask_count * size(Ask)) else { return .room }
   let asks = view_from_pointer(&[Ask], ask_room, ask_count) else { return .room }
   p.asks = asks
+  var started: u32 = 0
   for i in 0..length(asks) {
     asks[i].key = passed_text(p = &p, r = &r)
     asks[i].question = passed(p = &p, r = &r, count = 32)
@@ -345,6 +348,11 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
     asks[i].stride = Reader.word(r = &r)
     asks[i].question_at = Reader.word(r = &r)
     asks[i].answer_at = Reader.word(r = &r)
+    let new = Reader.half(r = &r)
+    if new > 1 { return .port }
+    asks[i].new = new == 1
+    asks[i].first = started
+    if asks[i].new { started = sat(started + asks[i].places) }
     asks[i].source = passed_text(p = &p, r = &r)
   }
 
@@ -758,6 +766,13 @@ export fn join(answer: &Answer, state: &[u8], asker: u32, world: [u8; 32], place
   if not Views.is_zero(of = head[0..32]) { return }
   Views.copy(to = head, from = world)
   store(u32, head[place_at..], place)
+}
+
+/// Returns how many places of `p` start a world with their questions (at most 65535 in an opened plan).
+export fn starts(p: &Plan) -> u32 in 0..=65535 {
+  let asks = p.asks
+  let last = &asks[wrap(length(asks) - 1)] else { return 0 }
+  return min(if last.new then sat(last.first + last.places) else last.first, 65535)
 }
 
 /// Returns the arena offset of the record of a place of `ask`.

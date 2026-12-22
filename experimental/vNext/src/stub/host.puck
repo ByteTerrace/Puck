@@ -18,11 +18,11 @@ import Texts
 
 // SHA-256(tag("puck.host.v1") || table text), spec/abi.md §5.
 const interface: [u8] = [
-  0, 8, 96, 146, 69, 83, 167, 250, 253, 228, 72, 187, 198, 244, 150, 204, 33, 109, 200, 65, 67, 187, 118, 33, 93, 185,
-  137, 19, 148, 239, 198, 19
+  47, 69, 77, 11, 155, 31, 121, 156, 141, 47, 17, 123, 197, 200, 161, 183, 55, 119, 170, 13, 71, 226, 86, 97, 64, 108,
+  44, 1, 81, 246, 61, 70
 ]
 
-const entry_count: u32 = 33
+const entry_count: u32 = 34
 
 struct State {
   root: ptr
@@ -106,6 +106,7 @@ export fn table(directory: ptr) -> ptr {
   entries[30] = address(team)
   entries[31] = address(attempt)
   entries[32] = address(each)
+  entries[33] = address(forget)
   if not Os.protect(at = t, bytes = 4096, executable = false) { return null }
   let s = &State(address(state))
   s.root = directory
@@ -496,6 +497,10 @@ fn save(body: ptr, from: ptr, snapshot: ptr, count: u64, wanted: ptr, name: ptr)
     name = view_from_pointer(&[u8], name, 32),
   ))
 }
+
+// forget: takes a world that a question started out of the install record, with its saves (`spec/release.md` §4); returns
+// a Saves.Kept code.
+fn forget(world: ptr) -> u32 { return u32(Saves.forget(world = view_from_pointer([u8], world, 32))) }
 
 // saved: opens a local save or recording without network access. Sets *view and *length until release().
 // Returns 0 if verified, 1 if absent, 2 if hash verification failed, or 4 if unreadable.

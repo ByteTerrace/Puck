@@ -3,9 +3,10 @@ using System.Text;
 
 namespace Puck.Formats;
 
-/// <summary>Identifies a world by federation, maker digest (zero if unassigned), family name, and 16-byte nonce (32 lowercase hex digits).</summary>
+/// <summary>Identifies a world by federation, the id of the world whose question started it (zero if it runs by itself), family name, and 16-byte nonce (32 lowercase hex digits).</summary>
 public sealed record Identity(Digest Federation, Digest Maker, string Family, string Nonce) {
     public const int MostFamily = 64, Size = 32 + 32 + MostFamily + 16;
+    public bool Started => !Maker.IsZero;
 
     public byte[] Encode() {
         var family = Encoding.UTF8.GetBytes(Family);
