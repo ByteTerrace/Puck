@@ -218,7 +218,12 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   }
   if what.means == .constant {
     var found = constant(&c, what.at)
-    if table(&c, node) != 0 { return never(&c, .table_where_a_value_stands, node) }
+    let table = table(&c, node)
+    if table != 0 {
+      let is_view = want.type == 0 or c.row(want.type).is.form == .view
+      return if c.function != nowhere and is_view then Tables.shown(&c, table)
+          else never(&c, .table_where_a_value_stands, node)
+    }
     found.after = after
     return if found.gives == .parts and c.function != nowhere then Records.held(&c, found) else found
   }
@@ -804,6 +809,13 @@ positional fn shown_by(c: &Checking.Checking, node: u32, found: Checking.Found, 
     own.text = c.tree.tokens.value(c.tree.node(inner).first)
     own.symbol = c.draft.code.step(c.draft.code.maker(own.seen.at.value)).symbol
     if own.seen.at.gives == .number { own.symbol = 0 }
+    c.draft.cut(from)
+    own.seen.length.after = c.draft.here()
+  }
+  let table = if c.kind(inner) == .Name then table(&c, inner) else 0
+  if table != 0 and c.goes_on() and c.row(own.seen.of).is.kind == .u8 {
+    own.text = Tables.bytes(&c, table)
+    own.symbol = c.draft.code.step(c.draft.code.maker(own.seen.at.value)).symbol
     c.draft.cut(from)
     own.seen.length.after = c.draft.here()
   }
@@ -2396,11 +2408,7 @@ positional fn nested_located(
     if there.gives == .place { return there }
   }
   let table = table(&c, node)
-  if table != 0 {
-    let type = c.entered(Types.Type(form = .view, of = (c.tables.get(wrap(table - 1)) else Checking.Table()).of))
-    let at = Tables.first(&c, table)
-    return Places.view(&c, type, at, c.number(.u64, Tables.count(&c, table), c.draft.here()), false)
-  }
+  if table != 0 { return Tables.shown(&c, table) }
   let found = expression(&c, node, want)
   if found.gives != .parts or c.row(found.type).is.form != .reference { return found }
   var at = Records.leaf(&c, found, 0)
