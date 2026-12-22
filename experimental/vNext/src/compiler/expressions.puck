@@ -2,6 +2,7 @@
 /// kind of a node who does that. All that is about numbers stands in [Numbers], and all that is about what is known in
 /// [Learned]. What a part of the language still lacks stands in `later`, with the words by which the checker says so.
 module Expressions
+import Borrows
 import Bounds
 import Checking
 import Draft
@@ -232,7 +233,9 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
     found = expression(&c, value, Checking.Want())
   }
   if found.gives == .value { return never(&c, "constants that have to be worked out", value) }
-  if c.row(found.type).traits & .holds_address != .none { return never(&c, "not proved: a constant without addresses", value) }
+  if c.row(found.type).traits & .holds_address != .none {
+    return never(&c, "not proved: a constant without addresses", value)
+  }
   found.fresh = true
   if c.count(it.node) > 1 { found.is_formula = false }
   let row = &c.constants.items[at] else { return found }
@@ -398,7 +401,12 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   let inner = c.part(node, 0)
   let text = c.word(node, 0)
   if text == "not" { return Numbers.joined(&c, .complement, condition(&c, inner), Checking.Found()) }
-  if text == "&" { return never(&c, "`&` in other places", node) }
+  if text == "&" {
+    let from = c.draft.here()
+    let found = located(&c, inner)
+    let is_view = found.gives == .place and found.writes and c.row(found.type).is.form == .view
+    return Borrows.taken(&c, if is_view then Places.read(&c, found, from) else found, node)
+  }
   var own = want
   own.several = text == "~"
   own.exact = want.exact and text != "~"
@@ -1235,7 +1243,6 @@ positional fn nested_low(
   return cut(&c, cutting(&c, node, Checking.Want(exact = true)), kind)
 }
 
-
 // `x.f(...)`, which hands `x` to that function first.
 positional fn led(c: &Checking.Checking, callee: u32, node: u32) -> Checking.Found {
   let x = c.part(callee, 0)
@@ -1653,7 +1660,8 @@ positional fn buffer(c: &Checking.Checking, first: u32, node: u32) -> Checking.F
     let type = c.entered(Types.Type(form = .view, marks = .sized | .writes, of = of.type, count = count))
     return if c.goes_on() then Places.view(&c, type, at, at, true) else at
   }
-  let what = if c.kind(first) == .Name then c.meaning(c.name(c.word(first, 0))) else Checking.Meaning()
+  let is_name = c.kind(first) == .Name or c.kind(first) == .Select
+  let what = if is_name then c.meant(first) else Checking.Meaning()
   let is_type = what.means == .type
   let from = c.draft.here()
   var type = (c.structs.get(what.at) else Checking.Struct()).type
