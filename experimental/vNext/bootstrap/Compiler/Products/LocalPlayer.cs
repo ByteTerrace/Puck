@@ -12,8 +12,8 @@ namespace Puck.Compiler;
 public static partial class LocalPlayer {
     static bool Windows => OperatingSystem.IsWindows();
 
-    internal static Identity IdentityOf(string family, string dice) =>
-        new(Digest.Of(EcdsaP384.TestRoot), default, family, dice.PadRight(32, '0'));
+    internal static Identity IdentityOf(string family, string seed) =>
+        new(Digest.Of(EcdsaP384.TestRoot), default, family, seed.PadRight(32, '0'));
 
     /// <summary>Compiles the local node sources, optionally substituting <c>Headless()</c> for the platform module.</summary>
     /// <param name="swap">Transforms each source before compiling (for example, to override detected CPU features in recording builds).</param>
@@ -92,11 +92,11 @@ public static partial class LocalPlayer {
     /// Without a window, verifies each world's checkpoint and prints its state.
     /// </summary>
     /// <param name="headless">Whether to play without a window. <paramref name="ticks"/> requires it.</param>
-    /// <param name="dice">Hex nonce prefix padded on the right with zeros. Null draws eight digits for a new world. On resume, any supplied prefix must reproduce the saved nonce.</param>
+    /// <param name="seed">Hex nonce prefix padded on the right with zeros. Null draws eight digits for a new world. On resume, any supplied prefix must reproduce the saved nonce.</param>
     /// <param name="cores">The most cores that a tick may use, or 0 for as many as the launcher takes. They change the time and not the state.</param>
     /// <param name="frames">Whether to print all periodic frame reports instead of only degraded ones.</param>
     /// <param name="low">Whether to run the images that every processor can run, also where this one has images of its own.</param>
-    public static int Run(List<string> paths, string output, bool fresh, string? dice, ulong ticks, uint cores, bool headless, bool frames, bool low, Shelf shelf) {
+    public static int Run(List<string> paths, string output, bool fresh, string? seed, ulong ticks, uint cores, bool headless, bool frames, bool low, Shelf shelf) {
         var home = Programs.Home() ?? Programs.Home(AppContext.BaseDirectory) ?? throw new IOException("Cannot locate the vNext checkout for the launcher and node. Run `puckc run` from the checkout.");
         var files = Files.Find(paths);
         var sourceRoot = Files.Root(files);
@@ -119,12 +119,12 @@ public static partial class LocalPlayer {
             "REL17", $"Directory `{root}` is not a local store for world `{string.Join("` and `", families)}`; choose another `--out` directory or pass `--fresh`");
         Require.That(record.Number < ulong.MaxValue, "REL17", "Install record sequence number is exhausted; start a new store directory with `--out`");
         if (fresh || record.Worlds.Count == 0) {
-            // Eight hex digits keep the starting seed short enough to repeat with --fresh --dice.
-            dice ??= System.Security.Cryptography.RandomNumberGenerator.GetHexString(8, true);
-            record = record with { Worlds = families.Select(f => new InstallRecord.World(IdentityOf(f, dice))).ToArray() };
+            // Eight hex digits keep the seed short enough to repeat with --fresh --seed.
+            seed ??= System.Security.Cryptography.RandomNumberGenerator.GetHexString(8, true);
+            record = record with { Worlds = families.Select(f => new InstallRecord.World(IdentityOf(f, seed))).ToArray() };
         }
-        var rolled = record.Worlds.First(w => !w.Of.Started).Of.Nonce.TrimEnd('0').PadLeft(1, '0');
-        if (dice is not null && dice.TrimEnd('0').PadLeft(1, '0') != rolled) throw new IOException($"Existing world uses dice `{rolled}`; pass `--fresh --dice {dice}` to start a new world");
+        var used = record.Worlds.First(w => !w.Of.Started).Of.Nonce.TrimEnd('0').PadLeft(1, '0');
+        if (seed is not null && seed.TrimEnd('0').PadLeft(1, '0') != used) throw new IOException($"Existing world uses seed `{used}`; pass `--fresh --seed {seed}` to start a new world");
         // A family that a port starts has saves of the worlds that were started alone.
         var saved = families.ToDictionary(f => f, f => Last(root, record, f) ?? record.Worlds.Where(w => w.Of.Family == f).Select(w => Last(root, w)).FirstOrDefault(c => c is not null), StringComparer.Ordinal);
         Require.That(saved.Values.All(s => (s?.Tick ?? 0) <= ulong.MaxValue - ticks), "NOD17", "Requested tick count would overflow `u64`; pass a smaller `--ticks` value");
@@ -199,7 +199,7 @@ public static partial class LocalPlayer {
         runs.Give(worlds);
         runs.Keep(initial);
         if (!process.Start()) throw new IOException("Failed to start the launcher executable");
-        Console.WriteLine($"dice {rolled}, store {root} (same seed with --fresh --dice {rolled}, replacing the local save)");
+        Console.WriteLine($"seed {used}, store {root} (the same run again with --fresh --seed {used}, replacing the local save)");
         process.BeginOutputReadLine();
         shelf.Write();
         var latest = initial;

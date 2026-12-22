@@ -686,6 +686,7 @@ public sealed partial class Checker {
             var each = s.Nodes.Zip(given.Members, (n, m) => Unwrapped(() => Fit(n, m.Type))).ToArray();
             return each.Any(e => e.Type.IsUnknown) ? UnknownValue : new Build(given, each);
         }
+        if (want is Ty.Record { Positional: true } row) return RecordValue(s, row);
         var target = want?.Pir is { IsVector: true } v ? v : null;
         want = Shared(want, s.Nodes);
         var element = want?.Pir is { } t && (t.IsVector || t.IsNumeric) ? new Ty.Plain(t.Element) : null;
@@ -1098,7 +1099,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         // Collect local and imported enums declaring this variant for the suggestion.
-        var could = module.Declarations.Keys.Select(k => (Text: k, Type: Own(k, s.Span))).Concat(doors.Every.SelectMany(i => i.Types.Select(t => (Text: $"{t}", Type: (Ty?)t))))
+        var could = module.Declarations.Keys.Select(k => (Text: k, Type: Own(k, s.Span))).Concat(doors.Shown.Select(t => (Text: $"{t}", Type: (Ty?)t)))
             .Where(x => x.Type is Ty.Enum of && of.Find(s.TextOf(name)) is not null).Select(x => x.Text).Distinct().ToList();
         return Bad("T037", s.Span, want is null or Ty.Plain { Type.IsNumeric: true } ? new($"Cannot infer enum type for `{s.Text}`") {
                 Help = want is not null ? "Use a value of the expected numeric type." : could.Count == 1 ? $"Qualify it as `{could[0]}{s.Text}`." : "Write the intended enum name before the dot.",
@@ -1812,8 +1813,9 @@ public sealed partial class Checker {
                 (l, r) = (r, l);  // Text takes its length from what stands on the other side.
                 cmp = cmp.Mirrored;
             }
-            // Two vectors are equal if every lane is, and differ if any lane does.
-            if (cmp is Cmp.Eq or Cmp.Ne && (Laned(l) || Laned(r))) return AskedOfLanes(s, cmp == Cmp.Eq ? "all" : "any", s, cmp == Cmp.Eq);
+            // Two vectors are equal if every lane is, and differ if any lane does. A tuple beside a struct is no vector.
+            bool Row(Syntax tuple, Syntax beside) => tuple is { Kind: SyntaxKind.Group, Nodes.Count: > 1 } && Unwrapped(() => Own(beside)) is Ty.Record;
+            if (cmp is Cmp.Eq or Cmp.Ne && (Laned(l) || Laned(r)) && !Row(l, r) && !Row(r, l)) return AskedOfLanes(s, cmp == Cmp.Eq ? "all" : "any", s, cmp == Cmp.Eq);
             if (where != Where.Shader && (KeptIn(l) ?? KeptIn(r)) is { InPlace: true } array) {
                 var other = IsNone(l) ? r : l;
                 return cmp is not (Cmp.Eq or Cmp.Ne) || !IsNone(l) && !IsNone(r) ? Bad("T011", s.Span, new($"Cannot compare `{array}` whole") {
@@ -2214,10 +2216,13 @@ public sealed partial class Checker {
         if (a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
-        if (Lies(a) && cmp is (Cmp.Eq or Cmp.Ne)) {
+        // Beside an array or a view of fixed length, a view whose length is known only when the code runs is asked for that first.
+        Range? Many(Expr e) => Entire(e) is { Count: { } n } ? Range.Exactly(n) : e.Type is Ty.View { One: false } v ? (LengthOf(e) is Read r ? ReadPlace(r.Place) : LengthOf(e))?.Range ?? v.Lengths : null;
+        var opens = where != Where.Shader && (Entire(a) ?? Entire(b)) is not null && Many(a) is { } many && Many(b) is { } others && (many != others || Entire(a) is null);
+        if (!opens && Lies(a) && cmp is (Cmp.Eq or Cmp.Ne)) {
             return Alike(cmp == Cmp.Eq, a, b, s);
         }
-        if (a.Type is Ty.View { One: false } && b.Type is Ty.View { One: false } && cmp is Cmp.Eq or Cmp.Ne && where != Where.Shader) {
+        if ((opens || a.Type is Ty.View { One: false } && b.Type is Ty.View { One: false }) && cmp is Cmp.Eq or Cmp.Ne && where != Where.Shader) {
             return SameViews(cmp == Cmp.Eq, a, b, s);
         }
         if (a.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && b.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && where != Where.Shader

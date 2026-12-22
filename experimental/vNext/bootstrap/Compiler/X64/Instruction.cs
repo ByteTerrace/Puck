@@ -20,20 +20,27 @@ public readonly record struct Instruction(int At, int Next, int Map, int Opcode,
 
     /// <summary>The general registers that it may write, as a mask with <c>rax</c> in bit 0: never fewer than it does write.</summary>
     public int Written { get; init; }
+    /// <summary>Whether it writes the memory that it names, by the table of instructions.</summary>
+    public bool Stores { get; init; }
+
+    /// <summary>Its line in <c>Instructions.rows</c>, which of a family it is there, and the bytes of a whole vector.</summary>
+    internal byte Row { get; init; }
+    internal byte Member { get; init; }
+    internal byte Vector { get; init; }
 
     /// <summary>One <c>Instructions.Step</c> of <c>src/compiler/instructions.puck</c>, as it lies in memory.</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct Step {
         public long Disp, Immediate;
         public uint At, Next, Written;
-        public byte Map, Opcode, Prefix, Reg, First, Rm, Base, Index, Scale, Size, Wide, Memory, Vex, Evex;
+        public byte Map, Opcode, Prefix, Reg, First, Rm, Base, Index, Scale, Size, Wide, Memory, Vex, Evex, Row, Member, Vector, Stores;
     }
 
     /// <summary>The number of a base or an index that is not there.</summary>
     const byte None = 255;
 
     Instruction(in Step s) : this((int)s.At, (int)s.Next, s.Map, s.Opcode, s.Prefix, s.Wide != 0, s.Reg, s.First, s.Rm, s.Memory != 0, s.Base == None ? -1 : s.Base, s.Index == None ? -1 : s.Index, s.Scale, s.Disp, s.Immediate, s.Size) =>
-        (Vex, Evex, Written) = (s.Vex != 0, s.Evex != 0, (int)s.Written);
+        (Vex, Evex, Written, Row, Member, Vector, Stores) = (s.Vex != 0, s.Evex != 0, (int)s.Written, s.Row, s.Member, s.Vector, s.Stores != 0);
 
     /// <summary>
     /// The instructions of <paramref name="code"/> from <paramref name="at"/> until <paramref name="end"/>, read by <c>src/compiler/instructions.puck</c>.
@@ -71,7 +78,7 @@ public readonly record struct Instruction(int At, int Next, int Map, int Opcode,
     internal Step Laid() => new() {
         Disp = Disp, Immediate = Immediate, At = (uint)At, Next = (uint)Next, Written = (uint)Written, Map = (byte)Map, Opcode = (byte)Opcode, Prefix = (byte)Prefix, Reg = (byte)Reg, First = (byte)First,
         Rm = (byte)Rm, Base = Base < 0 ? None : (byte)Base, Index = Index < 0 ? None : (byte)Index, Scale = (byte)Scale, Size = (byte)Size, Wide = Wide ? (byte)1 : (byte)0, Memory = Memory ? (byte)1 : (byte)0,
-        Vex = Vex ? (byte)1 : (byte)0, Evex = Evex ? (byte)1 : (byte)0,
+        Vex = Vex ? (byte)1 : (byte)0, Evex = Evex ? (byte)1 : (byte)0, Row = Row, Member = Member, Vector = Vector, Stores = Stores ? (byte)1 : (byte)0,
     };
 
     /// <summary>Gets whether this VEX form reserves <c>vvvv</c> as <c>1111</c> (Intel SDM Vol. 2): a move, broadcast, or extract with no first source.</summary>

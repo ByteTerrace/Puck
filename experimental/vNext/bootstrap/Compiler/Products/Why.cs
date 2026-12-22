@@ -29,27 +29,27 @@ internal static partial class Why {
         var record = InstallRecord.Of(root);
         var last = LocalPlayer.Last(root, record, world.World);
         if (last is null) return null;
-        if (last.Tick > tick) throw new IOException($"The save is at tick {last.Tick}. Give --dice {last.Of.Nonce} or a recording to start earlier.");
+        if (last.Tick > tick) throw new IOException($"The save is at tick {last.Tick}. Give --seed {last.Of.Nonce} or a recording to start earlier.");
         if (last.Plan != world.Plan.Hash)
             throw new IOException($"The save at tick {last.Tick} belongs to another plan. Give the sources at that save. A migration needs its plans and switch tick.");
         if (last.Of != LocalPlayer.RowOf(record, world.World)!.Of)
-            throw new IOException("The checkpoint belongs to another world. Restore the save or use --dice.");
+            throw new IOException("The checkpoint belongs to another world. Restore the save or use --seed.");
         return last;
     }
 
-    internal static void Say(string path, string field, ulong tick, string? dice, bool deeper, string? against, Action<string> say,
+    internal static void Say(string path, string field, ulong tick, string? seed, bool deeper, string? against, Action<string> say,
         string? tape, string? family, string output) {
         var made = Compile(path);
         var recording = tape is null ? null : Recording.Decode(File.ReadAllBytes(tape));
         var world = Choose(made, family ?? recording?.Of.Family);
         var place = Find(world, field);
-        if (recording != null && dice != null) throw new IOException("The recording supplies the world identity. Omit --dice.");
+        if (recording != null && seed != null) throw new IOException("The recording supplies the world identity. Omit --seed.");
         string root = "";
-        var saved = dice == null && recording == null ? Save(made, world, output, tick, out root) : null;
+        var saved = seed == null && recording == null ? Save(made, world, output, tick, out root) : null;
         if (saved != null && against != null)
-            throw new IOException($"A comparison needs both histories. Give --dice {saved.Of.Nonce} to compare from the start.");
-        var identity = saved?.Of ?? recording?.Of ?? LocalPlayer.IdentityOf(world.World, dice ?? "0");
-        dice ??= identity.Nonce.TrimEnd('0').PadLeft(1, '0');
+            throw new IOException($"A comparison needs both histories. Give --seed {saved.Of.Nonce} to compare from the start.");
+        var identity = saved?.Of ?? recording?.Of ?? LocalPlayer.IdentityOf(world.World, seed ?? "0");
+        seed ??= identity.Nonce.TrimEnd('0').PadLeft(1, '0');
         if (saved == null && recording == null && (world.Plan.Ports.Count + world.Plan.Asks.Count + world.Plan.Answers.Count > 0))
             say($"Playing {world.World} without other worlds. Give --recording for delivered samples, questions and answers.");
         var history = new History(made, world, identity, tick, recording);
@@ -106,16 +106,16 @@ internal static partial class Why {
             return;
         }
 
-        bool seed = against.Length is > 0 and <= 32 && against.All(char.IsAsciiHexDigit);
-        var edited = seed ? made : Compile(against);
+        bool isSeed = against.Length is > 0 and <= 32 && against.All(char.IsAsciiHexDigit);
+        var edited = isSeed ? made : Compile(against);
         var other = Choose(edited, world.World);
         if (world.World != other.World) throw new IOException($"Compare two versions of `{world.World}`. The second world is `{other.World}`.");
         var target = Find(other, field);
         if ((target.Type != place.Type && place.Script?.Member is not (".ticks_left" or ".running")) || target.Script?.Member != place.Script?.Member ||
             (place.Pool?.Counted == true) != (target.Pool?.Counted == true))
             throw new IOException($"The type of `{field}` changed. Select a field with the same type in both worlds.");
-        if (seed && recording != null) throw new IOException("A recording fixes the dice. Give edited sources to --against.");
-        var second = new History(edited, other, seed ? LocalPlayer.IdentityOf(other.World, against.ToLowerInvariant()) : identity, tick, recording);
+        if (isSeed && recording != null) throw new IOException("A recording fixes the seed. Give edited sources to --against.");
+        var second = new History(edited, other, isSeed ? LocalPlayer.IdentityOf(other.World, against.ToLowerInvariant()) : identity, tick, recording);
 
         // A difference can disappear again. Stop at the first unequal pair, even if the final values match.
         for (ulong t = 0; ; t++) {
@@ -123,10 +123,10 @@ internal static partial class Why {
             second.PlayTo(t);
             if (!place.Same(history.Memory, target, second.Memory, t)) {
                 say($"{field} first difference at tick {t}");
-                say($"In {path} with dice {dice}");
-                Answer(history, place, t, seed ? null : edited);
-                say(seed ? $"With dice {against}" : $"In {against} with dice {dice}");
-                Answer(second, target, t, seed ? null : made);
+                say($"In {path} with seed {seed}");
+                Answer(history, place, t, isSeed ? null : edited);
+                say(isSeed ? $"With seed {against}" : $"In {against} with seed {seed}");
+                Answer(second, target, t, isSeed ? null : made);
                 return;
             }
             if (t == tick) break;
@@ -387,7 +387,7 @@ internal static partial class Why {
             }
             Arena.CheckRestore(world.Plan, world.Layout, arena);
             if (StateHash.Compute(saved.Of.World, saved.Tick, world.Plan.SimPlan, arena) != saved.State)
-                throw new IOException("The saved state does not match its checkpoint. Restore the save or use --dice.");
+                throw new IOException("The saved state does not match its checkpoint. Restore the save or use --seed.");
             arena.CopyTo(Memory);
             now = startTick = saved.Tick;
         }

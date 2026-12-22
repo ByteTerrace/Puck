@@ -333,22 +333,16 @@ public sealed class Facts {
                 Code = Digest.Of(System.Text.Encoding.UTF8.GetBytes(Printed(work.Of))),
                 Exported = declared is { Tree: not null, Exported: true } || name is "tick" or "begin", Stands = stands ? 1 : 0,
                 Operations = Rewrite.All(work.Of.Body).Count(i => i is not (Const or Prove) && !i.IsTerminator), Bytes = placed.Size, Instructions = steps.Count, Registers = work.Registers, Stack = placed.Stack,
-                Spills = slots.Count(Writes), Reloads = slots.Count(i => !Writes(i)), Calls = steps.Count(i => i.IsCall), Vector = steps.Where(i => i.Size >= 16).Select(i => i.Size).DefaultIfEmpty().Max(),
+                Spills = slots.Count(i => i.Stores), Reloads = slots.Count(i => !i.Stores), Calls = steps.Count(i => i.IsCall), Vector = steps.Where(i => i.Size >= 16).Select(i => i.Size).DefaultIfEmpty().Max(),
                 Branches = steps.Count(i => i.IsConditional), Loops = placed.Loops.Count, Usual = Timed(code, name, false), Longest = Timed(code, name, true), Assumed = Unknown(Reached(code, name)),
                 Checks = [.. Rewrite.All(work.Of.Body).Select(i => (By: i, What: CheckOf(of, name, i))).Where(c => c.What is not null).Select(c => Place(of, name, c.By.Mark, c.What!))],
-                Dear = [.. steps.Where(i => core.Of(i).Latency >= Long).Select(i => At(i.At, Listing.Text(i, code.Text, placed.Offset).Split(' ')[0]))],
+                Dear = [.. steps.Where(i => core.Of(i).Latency >= Long).Select(i => At(i.At, Listing.Text(i, placed.Offset).Split(' ')[0]))],
             };
         }
         /// <summary>The cycles from which on an instruction is a dear one: a division, a root, a <c>pdep</c> of Zen 2.</summary>
         const int Long = 10;
 
         static string Printed(Function f) => Printer.Print(new Module("", Seq<PushBlock>.Empty, new[] { f with { Name = "f" } }));
-
-        /// <summary>Whether an instruction with a memory operand writes it.</summary>
-        static bool Writes(Instruction i) => (i.Map, i.Opcode) switch {
-            (0, < 0x40) => (i.Opcode & 2) == 0 && i.Opcode >> 3 != 7, (0, 0x80 or 0x81 or 0x83) => i.Extension != 7, (0, 0x86 or 0x87 or 0x88 or 0x89 or 0xC1 or 0xC7 or 0xD3) => true, (0, 0xF7) => i.Extension is 2 or 3,
-            (0, 0xFF) => i.Extension < 2, (1, 0x11 or 0x13 or 0x17 or 0x29 or 0x7F or 0xD6 or 0xE7) => true, (1, 0x7E) => i.Prefix == 0x66, (3, 0x14 or 0x16 or 0x17 or 0x19 or 0x39) => true, _ => false,
-        };
 
         FunctionFacts.Spot Place(ModuleProduct of, string name, Mark mark, string what) =>
             HomeOf(of, mark.In ?? name)?.Source is { } source && (mark.In is null ? mark.At : mark.Of) is > 0 and var at && at < source.Text.Length ? new(what, source.Path, source.Position(at).Line) : new(what, "", 0);
