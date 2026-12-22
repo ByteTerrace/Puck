@@ -274,3 +274,19 @@ example {
   ring.push('e') and ring.first() == "bcde" and length(ring.second()) == 0
   ring.push_latest('f') == none and ring.push_latest('g') == 'b'
 }
+
+example {
+  // Seven of seven, from the sixth place on and around the end: what goes at once passes the end too.
+  let ring = stack(Ring(u8))
+  ring.items = stack([u8; 7])
+  ring.push_all("12345abcdefg"[0..5]) and ring.drop_first(5) == 5 and ring.push_all("abcdefg")
+  ring.first() == "ab" and ring.second() == "cdefg"
+  ring.drop_first(6) == 6
+  ring.count == 1 and ring.get(0) == 'g' and ring.first() == "g"
+  ring.push_all("hijklm") and ring.first() == "ghi" and ring.second() == "jklm"
+
+  let few = stack([u8; 6])
+  ring.pop_into(few) == 6
+  few == "ghijkl"
+  ring.count == 1 and ring.pop() == 'm' and ring.pop() == none
+}

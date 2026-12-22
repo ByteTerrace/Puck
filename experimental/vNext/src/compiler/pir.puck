@@ -23,7 +23,9 @@
 /// The text form leaves out where in a source a step comes from and what a `workload` measured. The tables have a
 /// number for the first in [Step.mark].
 module Pir
+import Arenas
 import Growable
+import Hashes
 import Indexes
 import Kinds
 import Lists
@@ -435,8 +437,9 @@ export fn lane(of: Type) -> Type { return Type(kind = of.kind, lanes = 1, open =
 
 // Makes the first rows of a module that has none.
 positional fn start(m: &Module, from: &Memory.Source) -> bool {
-  if m.symbols.count != 0 { return true }
-  return Growable.push(to = &m.symbols, item = Span(), from = &from)
+  if m.shapes.count != 0 { return true }
+  // Memory for the first symbol alone leaves the first shape for the next call.
+  return (m.symbols.count != 0 or Growable.push(to = &m.symbols, item = Span(), from = &from))
       and Growable.push(to = &m.shapes, item = Shape(), from = &from)
 }
 
@@ -459,8 +462,8 @@ export fn find(of: &Module, name: [u8]) -> u32? {
   return of.symbol_index.find_text(text = name, same = (number) { text(of = &of, symbol = number) == name })
 }
 
-/// The number of the symbol [name], which it gets here if the module does not have it yet, or `none` if [from] has no
-/// room.
+/// The number of the symbol [name], which it gets here if the module does not have it yet. If [from] has no memory it
+/// is `none`, and the module has no more symbols than before.
 export fn symbol(of: &Module, name: [u8], from: &Memory.Source) -> u32? {
   if not of.start(&from) { return none }
   if length(name) == 0 { return 0 }
@@ -474,24 +477,34 @@ export fn symbol(of: &Module, name: [u8], from: &Memory.Source) -> u32? {
     from = &from,
   ) else { return none }
   if number != next { return number }
-  if not Growable.push_all(to = &of.text, items = name, from = &from) { return none }
-  if not Growable.push(to = &of.symbols, item = span, from = &from) { return none }
-  return number
+  if Growable.push_all(to = &of.text, items = name, from = &from)
+      and Growable.push(to = &of.symbols, item = span, from = &from) {
+    return number
+  }
+  // A number without a row would be found for this name again, and given to the next one too.
+  of.text.count = span.at
+  let _ = of.symbol_index.remove(hash = (seed) { Hashes.of_text(text = name, seed = seed) }, same = (n) { n == next })
+  return none
 }
 
-/// The number of the shape [like] with [parts], which it gets here if the module does not have it yet, or `none` if
-/// [from] has no room. What [like] says of its parts is not read.
+// The hash of the shape [like] with [parts].
+positional fn shape_hash(like: Shape, parts: [u32], seed: u64) -> u64 {
+  var hash = hash(like.each, hash(like.type, seed))
+  hash = hash(like.align, hash(like.count, hash))
+  for i in 0..length(parts) { hash = hash(parts[i], hash) }
+  return hash
+}
+
+/// The number of the shape [like] with [parts], which it gets here if the module does not have it yet. If [from] has no
+/// memory it is `none`, and the module has no more shapes than before. What [like] says of its parts is not read.
 export fn shape(of: &Module, like: Shape, parts: [u32], from: &Memory.Source) -> u32? {
   if not of.start(&from) { return none }
   let next: u32 in 0..=Indexes.most = of.shapes.count else { return none }
+  var made = like
+  made.parts = Span(at = of.parts.count, count = u32(length(parts))) else { return none }
   let number = Growable.find_or_insert(
     into = &of.shape_index,
-    hash = (seed) {
-      var hash = hash(like.each, hash(like.type, seed))
-      hash = hash(like.align, hash(like.count, hash))
-      for i in 0..length(parts) { hash = hash(parts[i], hash) }
-      hash
-    },
+    hash = (seed) { shape_hash(like, parts, seed) },
     number = next,
     same = (number) {
       if let other = of.shapes.get(number) {
@@ -507,11 +520,43 @@ export fn shape(of: &Module, like: Shape, parts: [u32], from: &Memory.Source) ->
     from = &from,
   ) else { return none }
   if number != next { return number }
-  var made = like
-  made.parts = Span(at = of.parts.count, count = u32(length(parts))) else { return none }
-  if not Growable.push_all(to = &of.parts, items = parts, from = &from) { return none }
-  if not Growable.push(to = &of.shapes, item = made, from = &from) { return none }
-  return number
+  if Growable.push_all(to = &of.parts, items = parts, from = &from)
+      and Growable.push(to = &of.shapes, item = made, from = &from) {
+    return number
+  }
+  of.parts.count = made.parts.at
+  let _ = of.shape_index.remove(hash = (seed) { shape_hash(like, parts, seed) }, same = (n) { n == next })
+  return none
+}
+
+example {
+  // Wherever the memory ends, a symbol and a shape are there whole or not at all.
+  let digits = "123456789"
+  for size in 0..=80 {
+    let arena = stack(Arenas.Arena)
+    arena.over(stack([u8; 1280])[0..16 * size])
+    let m = stack(Module)
+    var symbols: u32 = 0
+    var shapes: u32 = 0
+    for k in 0..9u32 {
+      if let number = m.symbol(name = digits[k..=k], from = &arena.source) {
+        symbols += 1
+        number == symbols
+      }
+      if let number = m.shape(like = Shape(align = k), parts = [k], from = &arena.source) {
+        shapes += 1
+        number == shapes
+      }
+      m.symbol_index.count == symbols and m.text.count == symbols
+      m.shape_index.count == shapes and m.parts.count == shapes
+    }
+    if m.shapes.count == 0 {
+      // Not even the first shape found memory. Other memory gives it that before this one.
+      let more = stack(Arenas.Arena)
+      more.over(stack([u8; 1024]))
+      m.shape(like = Shape(align = 1), parts = [1], from = &more.source) == 1
+    }
+  }
 }
 
 /// A function that begins where the tables of the module end, so that its code can be pushed there, one row after
