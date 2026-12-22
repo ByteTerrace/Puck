@@ -123,7 +123,21 @@ static class WitnessLaws {
             return witness.Place(bytes);
         }
 
+        /// <summary>Draws a value where it lies. A long array repeats what its first elements hold, or the node's 4,096 places would be millions of numbers.</summary>
         void Fill(Span<byte> bytes, Ty t) {
+            if (t is Ty.Record { Names: null } r) {
+                var offsets = Measure.Struct((StructType)r.InMemory(), LayoutRule.State).Offsets;
+                for (var i = 0; i < r.Members.Count; i++) Fill(bytes[offsets[i]..], r.Members[i].Type);
+                return;
+            }
+            if (t is Ty.Array a) {
+                var stride = new Ty.View(a.Element, false).Stride;
+                for (var i = 0; i < a.Count; i++) {
+                    if (i < Longest) Fill(bytes[(i * stride)..], a.Element);
+                    else bytes.Slice((i - Longest) * stride, stride).CopyTo(bytes[(i * stride)..]);
+                }
+                return;
+            }
             var spots = Arguments.Spots(t);
             var numbers = new List<BigInteger>();
             while (numbers.Count < spots.Count) {
@@ -295,7 +309,8 @@ static class WitnessLaws {
         Assert.True(made.Succeeded, $"the node is refused: {string.Join('\n', made.Diagnostics.Take(3))}");
         ModuleSymbol? Home(string name) => made.Modules.GetValueOrDefault(name)?.Symbol;
         var all = made.Modules.Values.SelectMany(m => new[] { m.Symbol!, m.Examples }.OfType<ModuleSymbol>().SelectMany(s => s.Functions.Select(f => (Module: s, Of: f))))
-            .DistinctBy(x => (x.Module.Name, x.Of.Name)).Select((x, n) => (x.Module, x.Of, Seed: seed * 31 + n)).ToList();
+            // The copy of a call in a `workload` runs with that, which alone knows the facts of what it passes.
+            .Where(x => !x.Of.Name.EndsWith(FunctionSymbol.Copy, StringComparison.Ordinal)).DistinctBy(x => (x.Module.Name, x.Of.Name)).Select((x, n) => (x.Module, x.Of, Seed: seed * 31 + n)).ToList();
         var tally = new Tally();
         Each(all.Count, n => {
             var (own, x) = (new Tally(), all[n]);

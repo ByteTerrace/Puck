@@ -527,7 +527,7 @@ public sealed partial class Checker {
         Did(new KeptBody.Deed.Interned(text));
         if (!strings.TryGetValue(text, out var name)) {
             var bytes = System.Text.Encoding.UTF8.GetBytes(text);
-            name = $"{FunctionSymbol.Made}text{Digest.Of(bytes).ToString()[..16]}";
+            name = $"{TextName}{Digest.Of(bytes).ToString()[..16]}";
             strings.Add(text, name);
             module.Tables.Add(new Table(name, PType.Of(Kind.U8), bytes.Select(b => (UInt128)b).ToArray()));
         }
@@ -1299,7 +1299,7 @@ public sealed partial class Checker {
         // In a constant a member of a struct that is made there is what was written for it.
         if (where == Where.Constant && lane < 0 && Inside(pick) is { } written && IsConstant(written) && written.Type.Bare == type.Bare) return written;
         if (lane < 0 && type.IsText && from is Build && Inside(pick) is Build shown && rowTexts.ContainsKey(shown)) return shown;  // Not out of a sequence, whose steps it needs.
-        return (lane >= 0 ? pick with { Range = from.Range } : pick) is var made && type.Scalar is { IsFloat: false } && Inside(made) is { } part && part.Type == type ? made with { Range = part.Range } : made;
+        return (lane >= 0 && from.Type.Pir is not null ? pick with { Range = from.Range } : pick) is var made && type.Scalar is { IsFloat: false } && Inside(made) is { } part && part.Type == type ? made with { Range = part.Range } : made;
 
         // What a value that is built where it is read holds at this part: `shapes[k].at.y` has the range of the numbers written there.
         static Expr? Inside(Expr e) {

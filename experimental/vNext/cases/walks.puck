@@ -28,6 +28,12 @@ export fn deepest(depths: [u32 in 0..=30]) -> u32 {
   return most
 }
 
+/// The first place whose sounding is `depth`, or 99 where there is none: the loop reads the element that its number
+/// names.
+export fn first_at(depths: [u32 in 0..=30], depth: u32) -> u64 {
+  return min(for i in 0..length(depths) where depths[i] == depth { i }) else 99
+}
+
 /// The sum of eight soundings.
 export fn total(depths: [u32 in 0..=30; 8]) -> u32 { return sum(for d in depths) }
 
@@ -45,6 +51,7 @@ example {
   passable(depths = own.channel, required = 5) and not passable(depths = own.channel, required = 6)
   deepest(depths = own.channel) == 12 and deepest(depths = own.channel[0..0]) == 0
   total(depths = own.channel) == 8 * 6 + 5 + 12
+  first_at(depths = own.channel, depth = 12) == 6 and first_at(depths = own.channel, depth = 13) == 99
   deeper(draft = 4) == 2 and deeper(draft = 9) == 0
   any(for d in own.channel where d == 12) and not any(for d in own.channel where d == 13)
 }
