@@ -5,7 +5,7 @@ namespace Puck.Compiler;
 
 /// <summary>What the composer in Puck takes beside the source of a world: what was made of the modules, and which instance has which of it (<c>src/compiler/composer.puck</c>).</summary>
 static class Orders {
-    public static byte[] Of(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyDictionary<string, ModuleProduct> made) {
+    public static byte[] Of(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyDictionary<string, ModuleProduct> made, WorldProduct? before, bool cuts) {
         var all = ModuleProduct.Reach(world.Instances.Select(i => i.Module), modules.GetValueOrDefault);
         var w = new ByteWriter().U32(all.Count);
         var chosen = new List<int>();
@@ -17,6 +17,13 @@ static class Orders {
         }
         Each(w, all, m => Sheet(w, m));
         Each(w, chosen, at => w.U32(at));
+        Each(w, world.Asks, a => {
+            w.Str(a.Name).U16(a.Was.Count);
+            foreach (var name in a.Was) w.Str(name);
+            w.Str(a.By ?? "");
+        });
+        Text(w.U32(cuts ? 1 : 0), before?.Plan.Encode() ?? []);
+        Each(w, before?.Layouts.Values.ToArray() ?? [], l => Text(w, l.Encode()));
         return w.ToArray();
     }
 

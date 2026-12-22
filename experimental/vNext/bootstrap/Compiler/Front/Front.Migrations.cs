@@ -56,7 +56,7 @@ public static unsafe partial class Front {
     struct Planned { public Tree.Arena Arena; public int Stop, At; public Tree.View Plan; }
 
     /// <summary>What can stop the composer in Puck, as <c>Composer.Stop</c> in <c>src/compiler/composer.puck</c> counts it.</summary>
-    internal static readonly string[] Stops = ["nothing", "want of memory", "an order that does not go with the world", "a mistake", "an interface without one implementer", "a node", "a seat", "a port", "an export", "an input"];
+    internal static readonly string[] Stops = ["nothing", "want of memory", "an order that does not go with the world", "a mistake", "an interface without one implementer"];
 
     /// <summary>Composes the world that <paramref name="world"/> declares, by <c>src/compiler/composer.puck</c>. Returns its plan, or what stopped it and the source there.</summary>
     internal static (int Stop, string At, byte[] Plan) Composed(Syntax world, byte[] order) {
