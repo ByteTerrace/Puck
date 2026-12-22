@@ -124,9 +124,9 @@ struct Work {
   beyond: bool           // A name can lie beyond its pool now.
 }
 
-// Room for so many bytes, all zero.
-positional fn bytes(w: &Work, count: u64) -> &[u8] {
-  let all = room([u8; count], &w.from) else {
+// Room for so many, all zero.
+positional fn zeros(w: &Work, count: u64) -> &[T] where T in zeroed {
+  let all = room([T; count], &w.from) else {
     w.short = true
     return []
   }
@@ -155,10 +155,7 @@ positional fn next_type(s: &Opening) -> u32 {
 positional fn next_names(w: &Work, r: &Reader.Cursor) -> [[u8]] {
   let count = r.half()
   if count == 0 { return [] }
-  let all = room([[u8]; count], &w.from) else {
-    w.short = true
-    return []
-  }
+  let all: &[[u8]] = w.zeros(count)
   for i in 0..length(all) { all[i] = r.string() }
   return all
 }
@@ -189,13 +186,13 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
   let l = stack(Layouts.Layout)
   if not w.open(&l, text) { return none }
   let s = stack(Opening)
-  let copy = w.bytes(length(text))
+  let copy: &[u8] = w.zeros(length(text))
   Views.copy(to = copy, from = text)
   let own = l.types
   let places = room([u32; length(own)], &w.from) else { return none }
   s.places = places
   // The least of them is a variant with a key of one letter: 3 bytes, 8 of its number, and 2 for no earlier keys.
-  s.parts = room([Part; length(text) / 13], &w.from) else { return none }
+  s.parts = w.zeros(length(text) / 13)
   for i in 0..length(own) {
     let one = own[i]
     let next: u64 = if i + 1 < length(own) then wrap(own[i + 1].from - 4) else wrap(length(text) - length(l.image))
@@ -282,7 +279,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
 // What a value of so many bytes begins as, where a descriptor leaves it out if it is all zeros.
 positional fn begun(w: &Work, start: [u8], bytes: u32) -> [u8] {
   if length(start) != 0 { return start }
-  return w.bytes(bytes)
+  return w.zeros(bytes)
 }
 
 // What the state of the descriptor [text] begins as.
@@ -292,7 +289,7 @@ positional fn defaults(w: &Work, text: [u8]) -> [u8] {
     w.short = true         // It was opened before, so there is no more room.
     return ""
   }
-  let all = w.bytes(l.bytes)
+  let all: &[u8] = w.zeros(l.bytes)
   let _ = l.defaults(all)
   return all
 }
@@ -405,7 +402,7 @@ positional fn note(w: &Work, to: &Lists.List(u8), text: [u8]) {
 positional fn number(w: &Work, bits: u256, kind: Kinds.Kind) -> [u8] {
   if kind.bytes() <= 16 {
     let to = stack(Texts.Writer)
-    to.to = w.bytes(80)
+    to.to = w.zeros(80)
     Literals.write(w = &to, bits = wrap(bits), kind = kind)
     return to.written() else ""
   }
@@ -670,7 +667,7 @@ positional fn in_flight(w: &Work, o: Value, new: Part, n: Value) -> bool {
   }
   let row = w.type(had.of).stride
   let path = w.said("the askers of `$`", [new.name])
-  w.gone(wrap(o.at + has.count * row), had.count - has.count, has.count, path, w.bytes(row))
+  w.gone(wrap(o.at + has.count * row), had.count - has.count, has.count, path, w.zeros(row))
   return true
 }
 
@@ -944,7 +941,7 @@ positional fn flag(w: &Work, was: Type, v: Part, now: Type, gone: bool) -> bool 
 
 // Makes [n] the variant [v]: its number and what its payload begins as.
 positional fn begin_variant(w: &Work, n: Value, now: Type, v: Part) {
-  let image = w.bytes(now.bytes)
+  let image: &[u8] = w.zeros(now.bytes)
   let number = stack([u8; 8])
   store(u64, number, v.number)
   Views.copy(to = image, from = number[0..min(now.whole.bytes(), 8)])
@@ -1109,7 +1106,7 @@ positional fn script(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool
       }
     } else {
       w.step(.put, [n.at])
-      w.bytes_out(w.bytes(b.at + u64(places_now.bytes)))
+      w.bytes_out(w.zeros(b.at + u64(places_now.bytes)))
       let stopped = w.whole(v.key)
       w.gone(at.at, 1, 0, stopped, "\0")
       w.note(&w.to.dropped, stopped)
@@ -1131,7 +1128,7 @@ positional fn was_said(w: &Work, was: Type, now: Type, r: &Reader.Cursor) -> boo
   let plus = r.take(16)
   let terms = r.take(r.half() * 16)
   // The same fact with the places that its numbers had. The terms stand in the order of those.
-  let own = w.bytes(length(terms))
+  let own: &[u8] = w.zeros(length(terms))
   Views.copy(to = own, from = terms)
   for k in 0..length(own) / 16 {
     let term = &own[k * 16..k * 16 + 4]
@@ -1188,7 +1185,7 @@ positional fn mended(w: &Work, was: Type, n: Value, now: Type) -> bool {
 positional fn blocks_of(w: &Work, text: [u8]) -> &[Part]? {
   let r = stack(Reader.Cursor)
   r.open(text)
-  let blocks = room([Part; r.entries()], &w.from) else { return none }
+  let blocks: &[Part] = w.zeros(r.entries())
   for i in 0..length(blocks) {
     let one = Part(
       key = r.string(),
@@ -1217,7 +1214,7 @@ export fn derive(before: [u8], after: [u8], cuts: bool, to: &Derived, from: &Mem
   w.from = from
   let was = w.blocks_of(before) else { return false }
   let now = w.blocks_of(after) else { return false }
-  w.types = room([Type; w.most], &w.from) else { return false }
+  w.types = w.zeros(w.most)
   if not w.blocks(was, now, cuts) or w.short { return false }
   to = w.to
   return true

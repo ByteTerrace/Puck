@@ -898,7 +898,7 @@ public sealed partial class Checker {
             types = Own(export).ToList();
         }
         Seq<Ty>? with = null;
-        if (types.Any(t => t.IsOpen)) {
+        if (types.Append(export.Result).Any(t => t.IsOpen)) {
             if (FilledIn(s, called, types, export.Result, want) is not var (closed, gives)) {
                 Noted(member.Span, from, name, null, Uses.Calls);
                 return UnknownValue;

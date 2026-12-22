@@ -1,4 +1,4 @@
 // edits mend it
 module Wrong
-// says T040 placeholder "No parameter of `first` says what `V` is"
-fn first(key: K) -> V? where K in any, V in any { return none }
+// says T040 placeholder "Neither a parameter nor the result of `first` says what `V` is"
+fn first(key: K) -> K? where K in any, V in any { return none }

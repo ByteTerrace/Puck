@@ -41,10 +41,11 @@ public sealed partial class Checker {
         }
         var parameters = s.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).Where(p => p.Nodes.Count > 0).Select(p => p.Nodes[^1]).ToList() ?? [];
         foreach (var (clause, open) in s.All(SyntaxKind.Where).Zip(any)) {
-            if (parameters.Any(n => n.Kind != SyntaxKind.BehaviourType && Mentions(n, open.Name))) continue;
-            Error("T040", clause.Span, new($"No parameter of `{name}` says what `{open}` is") {
-                Note = $"A call finds the type from the values, views and structs that it passes{(parameters.Any(n => Mentions(n, open.Name)) ? ", and not from a block" : "")}.",
-                Help = $"Use `{open}` in the type of a parameter, or remove its clause.",
+            // The place that takes the result can say it too.
+            if (new[] { ResultNode(s) }.OfType<Syntax>().Concat(parameters).Any(n => n.Kind != SyntaxKind.BehaviourType && Mentions(n, open.Name))) continue;
+            Error("T040", clause.Span, new($"Neither a parameter nor the result of `{name}` says what `{open}` is") {
+                Note = $"A call finds the type from the values, views and structs that it passes, or from the place that takes the result{(parameters.Any(n => Mentions(n, open.Name)) ? ", and not from a block" : "")}.",
+                Help = $"Use `{open}` in the type of a parameter or of the result, or remove its clause.",
             }, Stand(clause.Span, ""));
             return;
         }
@@ -281,7 +282,7 @@ public sealed partial class Checker {
         static IEnumerable<Ty> Compared(Expr e) => e switch {
             Comparison x => [x.A.Type], Hashed x => [x.A.Type],
             Invoke { Callee: Callee.Local { With: { } with, Function: var f } } => f.Compared.Select(at => with[at]),
-            Invoke { Callee: Callee.Outside { With: { } with, External.Parameters: var takes } } => takes.SelectMany(t => t.Opens).Where(o => o.Compared).Select(o => with[o.At]),
+            Invoke { Callee: Callee.Outside { With: { } with, External: var to } } => to.Parameters.Append(to.Result).SelectMany(t => t.Opens).Where(o => o.Compared).Select(o => with[o.At]),
             _ => [],
         };
     }
@@ -411,11 +412,14 @@ public sealed partial class Checker {
         }
         var bare = silent.Where(Flexible).SelectMany(BareNumbers).Where(n => n.TakesSuffix).ToList();
         Error("T041", s.Span, new($"Cannot infer `{any}` in call to `{name}`") {
-            Note = silent.Any(Flexible) ? "A bare number has no type of its own here." : null,
-            Help = "Give an argument a type, as in `5u32`, or bind it with one.",
+            Note = silent.Any(Flexible) ? "A bare number has no type of its own here." : silent.Count == 0 ? $"Only the result says `{any}`, and this place has no type of its own." : null,
+            Help = silent.Count == 0 ? $"Write the type on the name, as in `let x: {result.Closed(ForInstance(result))} = ...`." : "Give an argument a type, as in `5u32`, or bind it with one.",
         }, bare.Count > 0 ? WithType(bare[0], "u32") : Stand(s.Span, result.IsOpen || result == Ty.None ? "0" : Zero(result)));
         return null;
     }
+
+    /// <summary>A type for each that <paramref name="type"/> leaves open, to show how it is written.</summary>
+    static Seq<Ty> ForInstance(Ty type) => [.. Enumerable.Repeat<Ty>(Ty.U32, type.Opens.Select(o => o.At + 1).DefaultIfEmpty(0).Max())];
 
     /// <summary>The name of a type that <paramref name="type"/> leaves open.</summary>
     static string Letter(Ty type) => type.Opens.FirstOrDefault()?.Name ?? "T";
