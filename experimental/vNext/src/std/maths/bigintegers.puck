@@ -5,19 +5,24 @@
 /// Words above a view's end count as zero, and so do zero words at its top: `[5]` and `[5, 0, 0]` are one number. Each
 /// function that writes a number says whether the answer fitted in its room. One that did not leaves the answer's
 /// lowest words there, as arithmetic over that many words wraps. An answer must not share words with what it is worked
-/// out from. A view of more than [most_words] words is refused. A number below zero is the caller's: as words of a
-/// fixed count, it is what [subtract] from zero gives.
+/// out from, unless its function allows it. A view of more than [most_words] words is refused. A number below zero is
+/// the caller's: as words of a fixed count, it is what [subtract] from zero gives.
 module BigIntegers
 
 /// The most words of a view here: 2²⁴ words, of 2³⁰ bits.
 export const most_words: u64 = 16777216
 
-// The greatest power of ten in a word, 10¹⁹, and the number of its digits.
+// The greatest power of ten in a word, 10¹⁹, and how many zeros it has.
 const tens: u64 = 10000000000000000000
 const digits: u64 = 19
 
 // The words that a turn of a long loop takes.
 const block: u64 = 4
+
+// How many words the numbers had while this compiler compiled itself, the library and eleven worlds, for 32 calls:
+// those of [add], [subtract] and [compare], and `n` of [divide], whose `d` had one word in 97 of 100 calls.
+const sums: [u8; 32] = [for k in 0..32 { if k < 21 then 1 else if k < 31 then 2 else 3 }]
+const dividends: [u8; 32] = [for k in 0..32 { if k < 16 then 1 else if k < 31 then 2 else 3 }]
 
 // The word of [of] at [at], or 0 above its end.
 positional fn word(of: [u64], at: u64) -> u64 { return of[at] else 0 }
@@ -66,6 +71,13 @@ export fn compare(a: [u64], b: [u64]) -> i32? {
   return 0
 }
 
+workload(which: u32 in 0..32, seed: u64 in 1..=greatest(u64)) {
+  let n = u64(sums[which])
+  let a = stack([u64; 4])
+  for i in 0..4 { a[i] = seed ^ i }
+  compare(a = a[0..n], b = a[0..n])
+}
+
 /// Writes [value] to [out]. False if [out] is too short for it.
 export fn set(out: &[u64], value: u64) -> bool {
   let n = length(out)
@@ -80,63 +92,19 @@ positional fn is_clear(of: [u64], from: u64) -> bool {
   return true
 }
 
-// Adds [block] words and returns the carry out of them. It stays in the processor's flag from word to word, and between
-// two calls that follow each other.
-fn add_block(to: &[u64], a: [u64], b: [u64], carry: bool) -> bool where length(to) >= block
-    and length(a) >= block
-    and length(b) >= block {
-  let s0 = add_carry(a = a[0], b = b[0], carry = carry)
-  let s1 = add_carry(a = a[1], b = b[1], carry = s0.carry)
-  let s2 = add_carry(a = a[2], b = b[2], carry = s1.carry)
-  let s3 = add_carry(a = a[3], b = b[3], carry = s2.carry)
-  to[0] = s0.sum
-  to[1] = s1.sum
-  to[2] = s2.sum
-  to[3] = s3.sum
-  return s3.carry
-}
-
-// Subtracts [block] words and returns the borrow out of them. It stays in the processor's flag from word to word, and between
-// two calls that follow each other.
-fn subtract_block(to: &[u64], a: [u64], b: [u64], borrow: bool) -> bool where length(to) >= block
-    and length(a) >= block
-    and length(b) >= block {
-  let s0 = sub_borrow(a = a[0], b = b[0], borrow = borrow)
-  let s1 = sub_borrow(a = a[1], b = b[1], borrow = s0.borrow)
-  let s2 = sub_borrow(a = a[2], b = b[2], borrow = s1.borrow)
-  let s3 = sub_borrow(a = a[3], b = b[3], borrow = s2.borrow)
-  to[0] = s0.difference
-  to[1] = s1.difference
-  to[2] = s2.difference
-  to[3] = s3.difference
-  return s3.borrow
-}
-
 /// Writes `a + b` to [out], which may be [a] or [b] itself. False if it does not fit.
 export fn add(a: [u64], b: [u64], out: &[u64]) -> bool {
   let n = length(out)
   let an = length(a)
   let bn = length(b)
   if an > most_words or bn > most_words or n > most_words { return false }
-  // The words that all three have.
+  // The words that all three have. The carry stays in the processor's flag from turn to turn.
   let both = min(an, bn, n)
   let x = a[0..both]
   let y = b[0..both]
   let z = &out[0..both]
   var carry = false
-  for k in 0..both / (2 * block) {
-    let p = x[k * 2 * block..k * 2 * block + 2 * block]
-    let q = y[k * 2 * block..k * 2 * block + 2 * block]
-    let to = &z[k * 2 * block..k * 2 * block + 2 * block]
-    carry = add_block(to = &to[0..block], a = p[0..block], b = q[0..block], carry = carry)
-    carry = add_block(to = &to[block..], a = p[block..], b = q[block..], carry = carry)
-  }
-  let done = both / (2 * block) * (2 * block)
-  if done + block <= both {
-    let end = done + block
-    carry = add_block(to = &z[done..end], a = x[done..end], b = y[done..end], carry = carry)
-  }
-  for i in both / block * block..both {
+  for i in 0..both {
     let s = add_carry(a = x[i], b = y[i], carry = carry)
     z[i] = s.sum
     carry = s.carry
@@ -161,6 +129,15 @@ export fn add(a: [u64], b: [u64], out: &[u64]) -> bool {
   return not carry and is_clear(a, n) and is_clear(b, n)
 }
 
+workload(which: u32 in 0..32, seed: u64 in 1..=greatest(u64)) {
+  let n = u64(sums[which])
+  let a = stack([u64; 4])
+  for i in 0..4 { a[i] = seed ^ i }
+  let b = stack([u64; 4])
+  for i in 0..4 { b[i] = (seed >> 1) ^ i }
+  add(a = a[0..n], b = b[0..n], out = stack([u64; 4])[0..n + 1])
+}
+
 /// Writes `a - b` to [out], which may be [a] or [b] itself. False if [b] is greater than [a], or if the difference does
 /// not fit.
 export fn subtract(a: [u64], b: [u64], out: &[u64]) -> bool {
@@ -173,19 +150,7 @@ export fn subtract(a: [u64], b: [u64], out: &[u64]) -> bool {
   let y = b[0..both]
   let z = &out[0..both]
   var borrow = false
-  for k in 0..both / (2 * block) {
-    let p = x[k * 2 * block..k * 2 * block + 2 * block]
-    let q = y[k * 2 * block..k * 2 * block + 2 * block]
-    let to = &z[k * 2 * block..k * 2 * block + 2 * block]
-    borrow = subtract_block(to = &to[0..block], a = p[0..block], b = q[0..block], borrow = borrow)
-    borrow = subtract_block(to = &to[block..], a = p[block..], b = q[block..], borrow = borrow)
-  }
-  let done = both / (2 * block) * (2 * block)
-  if done + block <= both {
-    let end = done + block
-    borrow = subtract_block(to = &z[done..end], a = x[done..end], b = y[done..end], borrow = borrow)
-  }
-  for i in both / block * block..both {
+  for i in 0..both {
     let s = sub_borrow(a = x[i], b = y[i], borrow = borrow)
     z[i] = s.difference
     borrow = s.borrow
@@ -210,6 +175,15 @@ export fn subtract(a: [u64], b: [u64], out: &[u64]) -> bool {
     borrow = s.borrow
   }
   return not borrow and not over
+}
+
+workload(which: u32 in 0..32, seed: u64 in 1..=greatest(u64)) {
+  let n = u64(sums[which])
+  let a = stack([u64; 4])
+  for i in 0..4 { a[i] = seed ^ i }
+  let b = stack([u64; 4])
+  for i in 0..4 { b[i] = (seed >> 1) ^ i }
+  subtract(a = a[0..n], b = b[0..n], out = stack([u64; 4])[0..n])
 }
 
 // Writes `of * by + plus` to the lowest words of [to], which may be [of] itself, and returns the word above them.
@@ -318,6 +292,24 @@ positional fn subtract_row(to: &[u64], of: [u64], by: u64) -> u64 {
   return over
 }
 
+positional struct Wide { low: u128 high: u128 }
+
+// The product of two numbers of two words, each given with its lowest word first.
+positional fn multiply_two(x0: u64, x1: u64, y0: u64, y1: u64) -> Wide {
+  let p = mul_wide(x0, y0)
+  let q = mul_wide(x0, y1)
+  let r = mul_wide(x1, y0)
+  let s = mul_wide(x1, y1)
+  let a1 = add_carry(a = wrap(p >> 64), b = wrap(q), carry = false)
+  let a2 = add_carry(a = wrap(q >> 64), b = wrap(s), carry = a1.carry)
+  let a3 = add_carry(a = wrap(s >> 64), b = 0, carry = a2.carry)
+  let b1 = add_carry(a = a1.sum, b = wrap(r), carry = false)
+  let b2 = add_carry(a = a2.sum, b = wrap(r >> 64), carry = b1.carry)
+  let b3 = add_carry(a = a3.sum, b = 0, carry = b2.carry)
+  let lowest: u64 = wrap(p)
+  return Wide((u128(b1.sum) << 64) | lowest, (u128(b3.sum) << 64) | b2.sum)
+}
+
 /// Writes `a * b` to [out], which must share no words with [a] or [b]. False if it does not fit.
 export fn multiply(a: [u64], b: [u64], out: &[u64]) -> bool {
   let n = length(out)
@@ -340,27 +332,74 @@ export fn multiply(a: [u64], b: [u64], out: &[u64]) -> bool {
     for i in 2..n { out[i] = 0 }
     return true
   }
+  if rows + long <= n {
+    if long == 2 {
+      let two = multiply_two(x[0], x[1] else 0, y[0], y[1])
+      out[0] = wrap(two.low)
+      out[1] = wrap(two.low >> 64)
+      out[2] = wrap(two.high) else { return false }
+      if n > 3 { out[3] = wrap(two.high >> 64) }
+      for i in 4..n { out[i] = 0 }
+      return true
+    }
+    // A row this short takes less word by word.
+    if long <= block {
+      for i in 0..long { out[i] = 0 }
+      for i in 0..rows {
+        let row = &out[i..i + long]
+        let by = x[i]
+        var over: u64 = 0
+        for j in 0..long {
+          let part = mul_wide(y[j], by) + row[j] + over
+          row[j] = wrap(part)
+          over = wrap(part >> 64)
+        }
+        out[i + long] = over else { return false }
+      }
+      for i in rows + long..n { out[i] = 0 }
+      return true
+    }
+    out[long] = multiply_row(&out[0..long], y, x[0], 0) else { return false }
+    for i in 1..rows {
+      let row = &out[i..i + long]
+      out[i + long] = add_row(&row, y, x[i]) else { return false }
+    }
+    for i in rows + long..n { out[i] = 0 }
+    return true
+  }
+  // The room may be short: what goes over it counts only for whether the product fitted.
   var dropped = false
+  for i in 0..n { out[i] = 0 }
   for i in 0..min(rows, n) {
     let row = &out[i..min(n, i + long)]
-    let over = if i == 0 then multiply_row(&row, y, x[i], 0) else add_row(&row, y, x[i])
+    let over = add_row(&row, y, x[i])
     if i + long < n { out[i + long] = over } else if over != 0 { dropped = true }
   }
-  for i in rows + long..n { out[i] = 0 }
   return not dropped and rows + long - 1 <= n
 }
+
+// The literals of a source have one word, and room for ten.
+workload(seed: u64) { multiply(a = [seed], b = [seed >> 1], out = stack([u64; 10])) }
 
 /// Writes `a * by + plus` to [out], which may be [a] itself. False if it does not fit.
 export fn multiply_add(a: [u64], by: u64, plus: u64, out: &[u64]) -> bool {
   let n = length(out)
   let an = length(a)
   if an > most_words or n > most_words { return false }
-  var over = multiply_row(&out, a, by, plus)
-  for i in an..n {
-    out[i] = over
-    over = 0
+  let over = multiply_row(&out, a, by, plus)
+  if an < n {
+    out[an] = over
+    for i in an + 1..n { out[i] = 0 }
+    return true
   }
   return over == 0 and (by == 0 or is_clear(a, n))
+}
+
+// The literals of a source have one word, and room for ten.
+workload(seed: u64) {
+  let a = stack([u64; 10])
+  a[0] = seed
+  multiply_add(a = a, by = 10, plus = seed & 7, out = a)
 }
 
 // The highest word of the two after a shift to the left.
@@ -405,17 +444,21 @@ export fn divide_word(a: [u64], by: u64 in 1..=greatest(u64), quotient: &[u64]) 
   let x = a[0..an]
   let z = &quotient[0..an]
   for i in an..n { quotient[i] = 0 }
-  if an == 0 { return 0 }
-  if an == 1 {
-    let only = x[0]
-    z[0] = only / by
-    return only % by
+  var rest: u64 = 0
+  // A reciprocal takes a division too, so it pays from three words on.
+  if an <= 2 {
+    for k in 0..an {
+      let whole = (u128(rest) << 64) | x[an - 1 - k]
+      z[an - 1 - k] = wrap(whole / by)
+      rest = wrap(whole % by)
+    }
+    return rest
   }
   let shift = lzcnt(by)
   let d: u64 in 1 << 63..=greatest(u64) = wrap(by << shift) else { return none }
   let v = reciprocal(d)
   var high = x[an - 1]
-  var rest = joined(0, high, shift)
+  rest = joined(0, high, shift)
   for k in 1..an {
     let i = an - k
     let low = x[i - 1]
@@ -518,6 +561,13 @@ export fn divide(n: [u64], d: [u64], quotient: &[u64], remainder: &[u64]) -> boo
   return true
 }
 
+workload(which: u32 in 0..32, seed: u64 in 1..=greatest(u64)) {
+  let n = u64(dividends[which])
+  let a = stack([u64; 3])
+  for i in 0..3 { a[i] = seed ^ i }
+  divide(n = a[0..n], d = [(seed >> 20) + 1], quotient = stack([u64; 3])[0..n], remainder = stack([u64; 4])[0..n + 1])
+}
+
 /// Writes [a] times 2 to the power of [by] to [out]. False if it does not fit.
 export fn shift_left(a: [u64], by: u64, out: &[u64]) -> bool {
   let n = length(out)
@@ -537,6 +587,13 @@ export fn shift_left(a: [u64], by: u64, out: &[u64]) -> bool {
   if count < length(to) { to[count] = if count > 0 then joined(0, a[count - 1], part) else 0 }
   for i in count + 1..length(to) { to[i] = 0 }
   return size == 0 or by <= n * 64 - size
+}
+
+// The literals of a source have one word, and room for ten.
+workload(seed: u64) {
+  let a = stack([u64; 10])
+  a[0] = seed
+  shift_left(a = a, by = seed & 63, out = stack([u64; 10]))
 }
 
 /// Writes [a] over 2 to the power of [by], rounded down, to [out]. False if it does not fit.
@@ -570,24 +627,22 @@ export fn read_decimal(text: [u8], out: &[u64]) -> bool {
   if n > most_words or count == 0 or count > most_words * 20 { return false }
   for i in 0..n { out[i] = 0 }
   var fits = true
-  var chunk: u64 = 0
-  var scale: u64 = 1
-  // Each word of digits makes the number longer by a word at most.
-  var used: u64 in 0..=most_words = min(1, n)
-  for k in 0..count {
-    let c = text[k]
-    if c < '0' or c > '9' { return false }
-    chunk = chunk * 10 + u64(c - '0') else { return false }
-    scale *= 10 else { return false }
-    if scale == tens {
-      let now = &out[0..used] else { return false }
-      fits = multiply_add(a = now, by = scale, plus = chunk, out = &now) and fits
-      used = min(used + 1, n)
-      chunk = 0
-      scale = 1
+  // The digits in groups of [digits], the first of which can be shorter. Each makes the number longer by a word at most.
+  let first = (count - 1) % digits + 1
+  var used: u64 in 0..=most_words = 0
+  for k in 0..(count - 1) / digits + 1 {
+    let from = if k == 0 then 0 else first + (k - 1) * digits
+    let group = text[from..first + k * digits] else { return false }
+    var chunk: u64 = 0
+    for c in group {
+      let digit: u8 = wrap(c - '0')
+      if digit > 9 { return false }
+      chunk = wrap(chunk * 10 + digit)
     }
+    used = min(used + 1, n)
+    let now = &out[0..used]
+    fits = multiply_add(a = now, by = tens, plus = chunk, out = &now) and fits
   }
-  if scale > 1 { fits = multiply_add(a = out, by = scale, plus = chunk, out = out) and fits }
   return fits
 }
 
@@ -787,6 +842,10 @@ property(an: u32 in 1..=34, bn: u32 in 1..=34) {
   for i in 0..80 { same[i] = if i < an then greatest(u64) else 0 }
   add(a = same, b = b, out = same) and same[..] == whole[..]
   subtract(a = same, b = b, out = same) and compare(a = same, b = a) == 0
+  for i in 0..80 { same[i] = if i < bn then greatest(u64) else 0 }
+  add(a = a, b = same, out = same) and same[..] == whole[..]
+  for i in 0..80 { same[i] = if i < bn then greatest(u64) else 0 }
+  subtract(a = whole, b = same, out = same) and compare(a = same, b = a) == 0
   subtract(a = same, b = a, out = same) and is_clear(same, 0)
 
   multiply(a = a, b = b, out = whole)
