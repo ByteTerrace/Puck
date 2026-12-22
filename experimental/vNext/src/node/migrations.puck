@@ -22,8 +22,8 @@ foreign puck { fn carry(before: ptr, after: ptr, env: ptr) -> u32 }
 export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &Env) -> bool {
   let r = stack(Reader.Cursor)
   let op = stack(Programs.Op)
-  Reader.open(r = &r, from = program)
-  var left = Reader.entries(r = &r)
+  r.open(program)
+  var left = r.entries()
   var skipped: u32 = 0
   // Active repeat loop state: saved cursor, ops per iteration, remaining ops in current iteration, iterations left,
   // strides.
@@ -88,7 +88,7 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
         for slot in op.limit..op.count {
           let live = load(u64, from[u64(slot / 64) * 8..]) else { return false }
           if (live >> (slot & 63)) & 1 != 0 {
-            shrunk(env = &env, op = &op, slot = slot)
+            env.shrunk(op = &op, slot = slot)
             return false
           }
         }
@@ -96,11 +96,11 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
       nullh {
         let block = &p.blocks[op.block] else { return false }
         let own = &after[block.offset..block.offset + block.bytes] else { return false }
-        let layout = view_from_pointer(&[Layouts.Layout], block.view, 1)
+        let layout = view_from_pointer(&[Layouts.Layout], block.layout.view, 1)
         Layouts.forget(types = layout[0].types, text = layout[0].text, block = own)
       }
       begin {
-        let step = Plans.step_of(p = &p, block = op.block) else { return false }
+        let step = p.step_of(op.block) else { return false }
         p.steps[step].fresh = 1 else { return false }
       }
       hold {
@@ -109,7 +109,7 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
           let below = not Measures.ordered(a = op.low, b = held, signed = op.signed)
           if below or not Measures.ordered(a = held, b = op.high, signed = op.signed) {
             let end = if below then op.low else op.high
-            note(notes = &notes, op = &op, count = 1, was = held, now = end)
+            notes.note(op = &op, count = 1, was = held, now = end)
             Views.copy(to = held, from = end)
           }
         }
@@ -120,12 +120,12 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
           let element = from[i * length(op.bytes)..][0..length(op.bytes)] else { return false }
           if element != op.bytes { count += 1 }
         }
-        if count > 0 { note(notes = &notes, op = &op, count = count, was = "", now = "") }
+        if count > 0 { notes.note(op = &op, count = count, was = "", now = "") }
       }
       mend {
         let value = &to[0..length(op.low)] else { return false }
         if not Layouts.kept(facts = op.bytes, block = value) {
-          note(notes = &notes, op = &op, count = 1, was = "", now = "")
+          notes.note(op = &op, count = 1, was = "", now = "")
           Layouts.renew(facts = op.bytes, block = value, start = op.low)
         }
       }
@@ -137,7 +137,7 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
       }
     }
   }
-  told(env = &env, notes = &notes)
+  env.told(&notes)
   return true
 }
 
@@ -208,7 +208,7 @@ fn told(env: &Env, notes: &Notes) {
       say(&line, " held at ")
       put_whole(w = &line, value = one.now, signed = one.signed)
     } else {
-      Texts.write_u64(w = &line, value = one.count)
+      line.write_u64(one.count)
       if one.act == .mend {
         say(&line, " started over, breaking ")
         say(&line, one.within)
@@ -220,11 +220,11 @@ fn told(env: &Env, notes: &Notes) {
         say(&line, " stopped, since the wait is gone")
       } else {
         say(&line, " behind the first ")
-        Texts.write_u64(w = &line, value = one.kept)
+        line.write_u64(one.kept)
         say(&line, if one.count == 1 then " is gone" else " are gone")
       }
     }
-    let text = Texts.written(w = &line) else {
+    let text = line.written() else {
       notes.others = true
       continue
     }
@@ -239,12 +239,12 @@ fn told(env: &Env, notes: &Notes) {
   env.length = wrap(w.used)
 }
 
-positional fn say(w: &Texts.Writer, text: [u8]) { Texts.write(w = &w, text = text) }
+positional fn say(w: &Texts.Writer, text: [u8]) { w.write(text) }
 
 fn put_whole(w: &Texts.Writer, value: u64, signed: bool) {
   let below = signed and value >> 63 == 1
   if below { say(&w, "-") }
-  Texts.write_u64(w = &w, value = if below then wrap(0 - value) else value)
+  w.write_u64(if below then wrap(0 - value) else value)
 }
 
 // Reads a little-endian integer of `count` bytes (up to 8) from `of`.
@@ -272,8 +272,8 @@ fn shrunk(env: &Env, op: &Programs.Op, slot: u32) {
   w.to = view_from_pointer(&[u8], env.reason, reason_most)
   say(&w, op.path)
   say(&w, " has room for ")
-  Texts.write_u64(w = &w, value = op.limit)
+  w.write_u64(op.limit)
   say(&w, " now, and a member lives at place ")
-  Texts.write_u64(w = &w, value = slot)
+  w.write_u64(slot)
   env.length = wrap(u32(w.used))
 }

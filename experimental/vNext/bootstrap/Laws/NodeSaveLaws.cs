@@ -286,7 +286,7 @@ public static unsafe partial class NodeLaws {
                     } else {
                         // Simulate a concurrent process saving a sibling checkpoint from the same parent.
                         var g = $"worlds[0]/generations[{h.Number("worlds[0]/current")}]";
-                        var arena = new ReadOnlySpan<byte>((void*)h.In("worlds", h.Number($"{g}/memory")), (int)h.Number($"{g}/arena"));
+                        var arena = new ReadOnlySpan<byte>((void*)h.Number($"{g}/memory/at"), (int)h.Number($"{g}/arena"));
                         var sibling = AtTick(0) with { Snapshot = store.Save(arena.ToArray()) };
                         line[0] = new(Of[0], store.Save(sibling.Encode()), from[0]) { Number = line[0].Number + 1 };
                         taken = true;

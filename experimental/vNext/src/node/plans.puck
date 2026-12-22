@@ -39,21 +39,27 @@ export struct Plan {
   pools: [u8] pool_count: u32
   spare: ptr spare_bytes: u64    // Remaining bump-allocated index storage.
 }
+/// A layout that a plan names. A world that runs the plan opens it.
+export struct Shape {
+  name: [u8]           /// digest of its content
+  bytes: u32           /// size of its values, known once the layout is fetched
+  view: ptr            /// opened `Layouts.Layout` pointer, or null before that
+}
 /// Code image entry and its import binding slot list.
 export struct Code {
-  image: u32
-  upper: u32           /// image for processors with instruction set 2, or `none` where `image` serves them too
+  image: [u8]
+  upper: [u8]          /// image for processors with instruction set 2, or empty where `image` serves them too
   slots: u32 slot_count: u32
   sealed: u32
 }
 /// Arena block for either the world header ("_world") or a module instance. The input list stores arena byte offsets.
 export struct Block {
-  key: u32 aliases: u32 layout: u32
+  key: u32 aliases: u32
+  layout: Shape
   root: u32            /// offset of the oldest key: the first earlier key, or `key` (`spec/arithmetic.md` §4)
   offset: u32 bytes: u32
   code: u32 tick: u32 migrate: u32
   inputs: u32 input_count: u32
-  view: ptr            /// opened `Layouts.Layout` pointer, or null before loading
   carry: ptr           /// mapped `migrate` function pointer, or null if absent
   pending: u32
 }
@@ -66,51 +72,42 @@ export struct Step {
   self: ptr env: ptr
 }
 /// Seat command placement inside the world header block ("_world").
-export struct Seat {
-  key: u32 layout: u32 offset: u32
-  bytes: u32
-  view: ptr            /// opened `Layouts.Layout` pointer, or null before `dress`
-}
+export struct Seat { key: [u8] layout: Shape offset: u32 }
 /// A port and its place inside the world header block ("_world"): the 32-byte id of the world it is bound to, the `u64`
 /// tick of its last sample and an optional record (`spec/input.md` §5).
 export struct Port {
-  key: u32 layout: u32 offset: u32
+  key: [u8] layout: Shape offset: u32
   bytes: u32           /// size of the record in bytes
-  source: u32          /// offset of the text "world.export" naming what it reads
-  tag: u32             /// arena offset of the optional record's tag, known after `dress_port`
+  source: [u8]         /// the text "world.export" naming what it reads
+  tag: u32             /// arena offset of the optional record's tag, known after `dress`
   value: u32           /// arena offset of the record itself
-  view: ptr            /// opened `Layouts.Layout` pointer, or null before `dress_port`
   world: u32 export: u32       /// index in the node of the world that `source` names, and of its export, or `none`
 }
 /// A record in the arena that ports of other worlds read.
-export struct Export { key: u32 layout: u32 offset: u32 bytes: u32 }
+export struct Export { key: [u8] layout: [u8] offset: u32 bytes: u32 }
 /// A function of another world that this one asks for, and the ask's space inside the world header block ("_world"):
 /// the 32-byte id of the world that it is bound to, then the records that the module sees, one for each place that can
 /// have a question (`spec/input.md` §5).
 export struct Ask {
-  key: u32 question: u32 answer: u32
+  key: [u8] question: Shape answer: Shape
   offset: u32
   places: u32 stride: u32              /// number of records, and bytes from one to the next
   question_at: u32 answer_at: u32      /// offsets of the optional question and answer in a record
   new: bool            /// each question starts a world of its own
   first: u32           /// with `new`: place in the plan's list of started worlds of the one for the first record
-  source: u32          /// offset of the text "world.export" naming the function
-  question_bytes: u32 answer_bytes: u32
-  view: ptr            /// opened `Layouts.Layout` pointer of the answer, or null before `dress_ask`
+  source: [u8]         /// the text "world.export" naming the function
   world: u32 function: u32     /// index in the node of the world that `source` names, and of its function, or `none`
 }
 /// A function that other worlds ask for. The world header block holds a row for each asker, which is a place of another
 /// world's ask: the 32-byte id of that world, the `u64` number of the question that was decided last, the `u32` place
 /// and the optional answer (`spec/input.md` §5).
 export struct Answer {
-  key: u32 question: u32 answer: u32
+  key: [u8] question: Shape answer: Shape
   block: u32 ordinal: u32
   askers: u32          /// number of rows
   later: bool          /// a script answers, once it returns: it takes one question at a time
   busy: bool           /// the script works on a question, while those of an instant are collected
   offset: u32 stride: u32 answer_at: u32
-  question_bytes: u32 answer_bytes: u32
-  view: ptr            /// opened `Layouts.Layout` pointer of the question, or null before `dress_answer`
   call: ptr            /// mapped entry that runs the function on a question
   free: u32            /// first row that no asker has, while the questions of an instant are collected
   first: u32 open: u32         /// place of the function's first question among those of its world, and their number
@@ -165,14 +162,14 @@ fn place(p: &Plan, r: &Reader.Cursor) -> u32 { return wrap(u32(length(p.bytes) -
 
 // Skips count bytes and returns their starting offset in p.bytes.
 fn passed(p: &Plan, r: &Reader.Cursor, count: u64) -> u32 {
-  let at = place(p = &p, r = &r)
-  Reader.skip(r = &r, count = count)
+  let at = p.place(&r)
+  r.skip(count)
   return at
 }
 
 fn passed_text(p: &Plan, r: &Reader.Cursor) -> u32 {
-  let at = place(p = &p, r = &r)
-  Reader.skip_string(r = &r)
+  let at = p.place(&r)
+  r.skip_string()
   return at
 }
 
@@ -181,11 +178,7 @@ fn from(p: &Plan, at: u32) -> [u8] {
   return rest
 }
 
-/// Returns the 32-byte digest slice at byte offset `at` in `p.bytes`, or empty if out of bounds.
-export fn name(p: &Plan, at: u32) -> [u8] {
-  let some = from(p = &p, at = at)[0..32] else { return "" }
-  return some
-}
+fn digest(r: &Reader.Cursor) -> [u8] { return r.take(32) }
 
 fn word(p: &Plan, list: u32, i: u32) -> u32 {
   let some = load(u32, p.bytes[u64(list) + u64(i) * 4..]) else { return none }
@@ -195,8 +188,8 @@ fn word(p: &Plan, list: u32, i: u32) -> u32 {
 /// Returns the length-prefixed UTF-8 slice at byte offset `at` in `p.bytes`.
 export fn text(p: &Plan, at: u32) -> [u8] {
   let r = stack(Reader.Cursor)
-  Reader.open(r = &r, from = from(p = &p, at = at))
-  return Reader.string(r = &r)
+  r.open(p.from(at))
+  return r.string()
 }
 
 // Parsing and format validation.
@@ -207,15 +200,15 @@ export fn open(p: &Plan, bytes: [u8], memory: ptr) -> Refusals.Why {
   p.spare = memory
   p.spare_bytes = room(length = length(bytes))
   let r = stack(Reader.Cursor)
-  Reader.open(r = &r, from = bytes)
-  if Reader.long(r = &r) != 0x014e4c504b435550 { return .plan_magic }
-  p.kind = Kind(Reader.word(r = &r)) else .none
+  r.open(bytes)
+  if r.long() != 0x014e4c504b435550 { return .plan_magic }
+  p.kind = Kind(r.word()) else .none
   if p.kind == .none { return .plan_kind }
-  let os = Reader.word(r = &r)
-  let simulated = Reader.word(r = &r)
-  let presented = Reader.word(r = &r)
-  let budgeted = Reader.word(r = &r)
-  let zero = Reader.word(r = &r)
+  let os = r.word()
+  let simulated = r.word()
+  let presented = r.word()
+  let budgeted = r.word()
+  let zero = r.word()
   if r.cut { return .plan_cut }
   if not ((p.kind == .world and os == 0) or (p.kind == .node and (os == 1 or os == 2))) {
     return .plan_kind
@@ -229,161 +222,160 @@ export fn open(p: &Plan, bytes: [u8], memory: ptr) -> Refusals.Why {
   if r.cut { return .plan_cut }
   if why != .none { return why }
   if length(r.rest) != length(after) { return .plan_rest }
-  p.present = Reader.word(r = &r)
-  p.shown = Reader.take(r = &r, count = u64(Reader.entries(r = &r)) * 12)
+  p.present = r.word()
+  p.shown = r.take(u64(r.entries()) * 12)
   // Sorted frame programs by GPU target; only SPIR-V (1) is supported.
-  let frames = Reader.entries(r = &r)
-  if frames > 1 or (frames == 1 and Reader.word(r = &r) != 1) { return .unsorted }
-  p.frame = Reader.take(r = &r, count = u64(frames) * 32)
+  let frames = r.entries()
+  if frames > 1 or (frames == 1 and r.word() != 1) { return .unsorted }
+  p.frame = r.take(u64(frames) * 32)
   if r.cut { return .plan_cut }
   if length(r.rest) != u64(budgeted) { return .plan_rest }
-  why = budget(p = &p, r = &r)
+  why = p.budget(&r)
   if r.cut { return .plan_cut }
   if why != .none { return why }
   if length(r.rest) != 0 { return .plan_rest }
-  return sound(p = &p)
+  return p.sound()
 }
 
 fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
-  p.family = Reader.string(r = &r)
-  p.rate = Reader.word(r = &r)
+  p.family = r.string()
+  p.rate = r.word()
   if p.rate == 0 or 50400 % max(p.rate, 1) != 0 { return .rate }
-  p.arena = Reader.word(r = &r)
-  p.entry = Reader.word(r = &r)
-  p.run = Reader.word(r = &r)
+  p.arena = r.word()
+  p.entry = r.word()
+  p.run = r.word()
 
-  let code_count = u64(Reader.entries(r = &r))
-  let code_room = more(p = &p, count = code_count * size(Code)) else { return .room }
+  let code_count = u64(r.entries())
+  let code_room = p.more(code_count * size(Code)) else { return .room }
   let codes = view_from_pointer(&[Code], code_room, code_count) else { return .room }
   p.codes = codes
   for i in 0..length(codes) {
     // An image for instruction set 1, which every processor can run, and one for set 2 where its code differs.
-    let images = Reader.entries(r = &r)
+    let images = r.entries()
     if images != 1 and images != 2 { return .code }
-    if Reader.word(r = &r) != 1 { return .code }
-    codes[i].image = passed(p = &p, r = &r, count = 32)
-    codes[i].upper = none
+    if r.word() != 1 { return .code }
+    codes[i].image = digest(r = &r)
     if images == 2 {
-      if Reader.word(r = &r) != 2 { return .code }
-      codes[i].upper = passed(p = &p, r = &r, count = 32)
+      if r.word() != 2 { return .code }
+      codes[i].upper = digest(r = &r)
     }
-    codes[i].slot_count = Reader.entries(r = &r)
-    codes[i].slots = passed(p = &p, r = &r, count = u64(codes[i].slot_count) * 8)
+    codes[i].slot_count = r.entries()
+    codes[i].slots = p.passed(r = &r, count = u64(codes[i].slot_count) * 8)
   }
 
-  let block_count = u64(Reader.entries(r = &r))
-  let block_room = more(p = &p, count = block_count * size(Block)) else { return .room }
+  let block_count = u64(r.entries())
+  let block_room = p.more(block_count * size(Block)) else { return .room }
   let blocks = view_from_pointer(&[Block], block_room, block_count) else { return .room }
   p.blocks = blocks
   for i in 0..length(blocks) {
     let block = &blocks[i]
-    block.key = passed_text(p = &p, r = &r)
-    block.aliases = Reader.half(r = &r)
+    block.key = p.passed_text(&r)
+    block.aliases = r.half()
     block.root = block.key
     for k in 0..block.aliases bound 65535 {
-      if k == 0 { block.root = place(p = &p, r = &r) }
-      Reader.skip_string(r = &r)
+      if k == 0 { block.root = p.place(&r) }
+      r.skip_string()
     }
-    block.layout = passed(p = &p, r = &r, count = 32)
-    block.offset = Reader.word(r = &r)
-    block.bytes = Reader.word(r = &r)
-    block.code = Reader.word(r = &r)
-    block.tick = Reader.word(r = &r)
-    block.migrate = Reader.word(r = &r)
-    block.input_count = Reader.entries(r = &r)
-    block.inputs = passed(p = &p, r = &r, count = u64(block.input_count) * 4)
+    block.layout.name = digest(r = &r)
+    block.offset = r.word()
+    block.bytes = r.word()
+    block.code = r.word()
+    block.tick = r.word()
+    block.migrate = r.word()
+    block.input_count = r.entries()
+    block.inputs = p.passed(r = &r, count = u64(block.input_count) * 4)
   }
 
-  let step_count = u64(Reader.entries(r = &r))
-  let step_room = more(p = &p, count = step_count * size(Step)) else { return .room }
+  let step_count = u64(r.entries())
+  let step_room = p.more(step_count * size(Step)) else { return .room }
   let steps = view_from_pointer(&[Step], step_room, step_count) else { return .room }
   p.steps = steps
-  for i in 0..length(steps) { steps[i].block = Reader.word(r = &r) }
-  p.previous = Reader.take(r = &r, count = u64(Reader.entries(r = &r)) * 12)
+  for i in 0..length(steps) { steps[i].block = r.word() }
+  p.previous = r.take(u64(r.entries()) * 12)
 
-  let seat_count = u64(Reader.entries(r = &r))
-  let seat_room = more(p = &p, count = seat_count * size(Seat)) else { return .room }
+  let seat_count = u64(r.entries())
+  let seat_room = p.more(seat_count * size(Seat)) else { return .room }
   let seats = view_from_pointer(&[Seat], seat_room, seat_count) else { return .room }
   p.seats = seats
   for i in 0..length(seats) {
-    seats[i].key = passed_text(p = &p, r = &r)
-    seats[i].layout = passed(p = &p, r = &r, count = 32)
-    seats[i].offset = Reader.word(r = &r)
+    seats[i].key = r.string()
+    seats[i].layout.name = digest(r = &r)
+    seats[i].offset = r.word()
   }
 
-  let port_count = u64(Reader.entries(r = &r))
-  let port_room = more(p = &p, count = port_count * size(Port)) else { return .room }
+  let port_count = u64(r.entries())
+  let port_room = p.more(port_count * size(Port)) else { return .room }
   let ports = view_from_pointer(&[Port], port_room, port_count) else { return .room }
   p.ports = ports
   for i in 0..length(ports) {
-    ports[i].key = passed_text(p = &p, r = &r)
-    ports[i].layout = passed(p = &p, r = &r, count = 32)
-    ports[i].offset = Reader.word(r = &r)
-    ports[i].bytes = Reader.word(r = &r)
-    ports[i].source = passed_text(p = &p, r = &r)
+    ports[i].key = r.string()
+    ports[i].layout.name = digest(r = &r)
+    ports[i].offset = r.word()
+    ports[i].bytes = r.word()
+    ports[i].source = r.string()
   }
 
-  let export_count = u64(Reader.entries(r = &r))
-  let export_room = more(p = &p, count = export_count * size(Export)) else { return .room }
+  let export_count = u64(r.entries())
+  let export_room = p.more(export_count * size(Export)) else { return .room }
   let exports = view_from_pointer(&[Export], export_room, export_count) else { return .room }
   p.exports = exports
   for i in 0..length(exports) {
-    exports[i].key = passed_text(p = &p, r = &r)
-    exports[i].layout = passed(p = &p, r = &r, count = 32)
-    exports[i].offset = Reader.word(r = &r)
-    exports[i].bytes = Reader.word(r = &r)
+    exports[i].key = r.string()
+    exports[i].layout = digest(r = &r)
+    exports[i].offset = r.word()
+    exports[i].bytes = r.word()
   }
 
-  let ask_count = u64(Reader.entries(r = &r))
-  let ask_room = more(p = &p, count = ask_count * size(Ask)) else { return .room }
+  let ask_count = u64(r.entries())
+  let ask_room = p.more(ask_count * size(Ask)) else { return .room }
   let asks = view_from_pointer(&[Ask], ask_room, ask_count) else { return .room }
   p.asks = asks
   var started: u32 = 0
   for i in 0..length(asks) {
-    asks[i].key = passed_text(p = &p, r = &r)
-    asks[i].question = passed(p = &p, r = &r, count = 32)
-    asks[i].answer = passed(p = &p, r = &r, count = 32)
-    asks[i].offset = Reader.word(r = &r)
-    asks[i].places = Reader.word(r = &r)
-    asks[i].stride = Reader.word(r = &r)
-    asks[i].question_at = Reader.word(r = &r)
-    asks[i].answer_at = Reader.word(r = &r)
-    let new = Reader.half(r = &r)
+    asks[i].key = r.string()
+    asks[i].question.name = digest(r = &r)
+    asks[i].answer.name = digest(r = &r)
+    asks[i].offset = r.word()
+    asks[i].places = r.word()
+    asks[i].stride = r.word()
+    asks[i].question_at = r.word()
+    asks[i].answer_at = r.word()
+    let new = r.half()
     if new > 1 { return .port }
     asks[i].new = new == 1
     asks[i].first = started
     if asks[i].new { started = sat(started + asks[i].places) }
-    asks[i].source = passed_text(p = &p, r = &r)
+    asks[i].source = r.string()
   }
 
-  let answer_count = u64(Reader.entries(r = &r))
-  let answer_room = more(p = &p, count = answer_count * size(Answer)) else { return .room }
+  let answer_count = u64(r.entries())
+  let answer_room = p.more(answer_count * size(Answer)) else { return .room }
   let answers = view_from_pointer(&[Answer], answer_room, answer_count) else { return .room }
   p.answers = answers
   for i in 0..length(answers) {
-    answers[i].key = passed_text(p = &p, r = &r)
-    answers[i].question = passed(p = &p, r = &r, count = 32)
-    answers[i].answer = passed(p = &p, r = &r, count = 32)
-    answers[i].block = Reader.word(r = &r)
-    answers[i].ordinal = Reader.word(r = &r)
-    answers[i].askers = Reader.half(r = &r)
-    let later = Reader.half(r = &r)
+    answers[i].key = r.string()
+    answers[i].question.name = digest(r = &r)
+    answers[i].answer.name = digest(r = &r)
+    answers[i].block = r.word()
+    answers[i].ordinal = r.word()
+    answers[i].askers = r.half()
+    let later = r.half()
     if later > 1 { return .port }
     answers[i].later = later == 1
-    answers[i].offset = Reader.word(r = &r)
-    answers[i].stride = Reader.word(r = &r)
-    answers[i].answer_at = Reader.word(r = &r)
+    answers[i].offset = r.word()
+    answers[i].stride = r.word()
+    answers[i].answer_at = r.word()
   }
   var last: [u8] = ""
 
-  p.program_count = Reader.entries(r = &r)
+  p.program_count = r.entries()
   p.programs = r.rest
   let op = stack(Programs.Op)
   for i in 0..p.program_count {
-    let origin = Reader.take(r = &r, count = 32)
+    let origin = r.take(32)
     for k in 0..Reader.entries(r = &r) {
       Programs.next(r = &r, op = &op)
-      if not Programs.writes(op = &op, arena = p.arena) { return .migration }
+      if not op.writes(p.arena) { return .migration }
       if op.act == .call {
         let block = &blocks[op.block] else { return .migration }
         if block.migrate == none { return .migration }
@@ -399,23 +391,23 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
 }
 
 fn budget(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
-  Reader.skip(r = &r, count = 40)
-  p.deepest = Reader.long(r = &r)
-  Reader.skip(r = &r, count = 8)
+  r.skip(40)
+  p.deepest = r.long()
+  r.skip(8)
   var last: [u8] = ""
   for i in 0..Reader.entries(r = &r) {
-    let profile = Reader.string(r = &r)
-    Reader.skip(r = &r, count = 16)
+    let profile = r.string()
+    r.skip(16)
     if i > 0 and not Views.is_less(a = last, b = profile) { return .unsorted }
     last = profile
   }
-  p.worlds = Reader.word(r = &r)
-  p.retiring = Reader.word(r = &r)
-  p.pool_count = Reader.entries(r = &r)
+  p.worlds = r.word()
+  p.retiring = r.word()
+  p.pool_count = r.entries()
   p.pools = r.rest
   for i in 0..p.pool_count {
-    let key = Reader.string(r = &r)
-    Reader.skip(r = &r, count = 8)
+    let key = r.string()
+    r.skip(8)
     if i > 0 and not Views.is_less(a = last, b = key) { return .unsorted }
     last = key
   }
@@ -429,7 +421,7 @@ fn sound(p: &Plan) -> Refusals.Why {
   let world = &blocks[0] else { return .block }
   if p.arena == 0
       or p.arena & 63 != 0
-      or text(p = &p, at = world.key) != "_world"
+      or p.text(world.key) != "_world"
       or world.code != none
       or world.offset != 0
       or world.tick != none
@@ -445,19 +437,19 @@ fn sound(p: &Plan) -> Refusals.Why {
   var end: u64 = 0
   for i in 0..length(blocks) {
     let block = &blocks[i]
-    if repeated(p = &p, i = i) { return .unsorted }
+    if p.repeated(i) { return .unsorted }
     let offset = u64(block.offset)
     let stop = offset + u64(block.bytes)
     if offset & 63 != 0 or offset < end or stop > u64(p.arena) { return .block }
     end = stop
     if block.code != none and u64(block.code) >= length(p.codes) { return .code }
     for k in 0..block.input_count {
-      if word(p = &p, list = block.inputs, i = k) >= p.arena { return .outside }
+      if p.word(list = block.inputs, i = k) >= p.arena { return .outside }
     }
   }
-  if not sealable(p = &p) { return .code }
-  let why = ordered(p = &p)
-  return if why != .none then why else placed(p = &p)
+  if not p.sealable() { return .code }
+  let why = p.ordered()
+  return if why != .none then why else p.placed()
 }
 
 // Returns true if block i shares any current or alias key with an earlier block or duplicates a key internally.
@@ -466,12 +458,12 @@ fn repeated(p: &Plan, i: u64) -> bool {
   let block = &blocks[i] else { return true }
   let mine = stack(Reader.Cursor)
   let theirs = stack(Reader.Cursor)
-  Reader.open(r = &mine, from = from(p = &p, at = block.key))
+  mine.open(p.from(block.key))
   for m in 0..u64(block.aliases) + 1 bound 65536 {
     let key = next_key(r = &mine, first = m == 0)
     for k in 0..i + 1 {
       let other = &blocks[k] else { return true }
-      Reader.open(r = &theirs, from = from(p = &p, at = other.key))
+      theirs.open(p.from(other.key))
       for n in 0..u64(other.aliases) + 1 bound 65536 {
         if k == i and n >= m { break }
         if key == next_key(r = &theirs, first = n == 0) { return true }
@@ -483,8 +475,8 @@ fn repeated(p: &Plan, i: u64) -> bool {
 
 // Reads a block key or alias; skips the 2-byte alias count immediately after the primary key.
 fn next_key(r: &Reader.Cursor, first: bool) -> [u8] {
-  let key = Reader.string(r = &r)
-  if first { Reader.skip(r = &r, count = 2) }
+  let key = r.string()
+  if first { r.skip(2) }
   return key
 }
 
@@ -498,7 +490,7 @@ fn sealable(p: &Plan) -> bool {
       if codes[i].sealed != 0 { continue }
       var ready = true
       for s in 0..codes[i].slot_count {
-        let target = word(p = &p, list = codes[i].slots, i = wrap(s * 2))
+        let target = p.word(list = codes[i].slots, i = wrap(s * 2))
         if target >= 0xfffffffd { continue }  // The sentinels of a data cell, a platform thunk and split.
         let other = &codes[target] else { return false }
         if other.sealed == 0 { ready = false }
@@ -527,7 +519,7 @@ fn ordered(p: &Plan) -> Refusals.Why {
   for i in 0..length(steps) {
     let block = &blocks[steps[i].block] else { return .order }
     for k in 0..block.input_count {
-      let at = word(p = &p, list = block.inputs, i = k)
+      let at = p.word(list = block.inputs, i = k)
       var held = false
       for n in 0..length(blocks) {
         if at < blocks[n].offset or u64(at) >= u64(blocks[n].offset) + u64(blocks[n].bytes) { continue }
@@ -545,19 +537,16 @@ fn placed(p: &Plan) -> Refusals.Why {
   let first = &p.blocks[0] else { return .block }
   let world = first.bytes
   let r = stack(Reader.Cursor)
-  Reader.open(r = &r, from = p.previous)
+  r.open(p.previous)
   while length(r.rest) > 0 bound 4294967295 {
     if not inside(r = &r, source = p.arena, to = world) { return .outside }
   }
   let seats = p.seats
   for i in 0..length(seats) {
     if seats[i].offset >= world { return .outside }
-    if i > 0 {
-      let key = text(p = &p, at = seats[i].key)
-      if not Views.is_less(a = text(p = &p, at = seats[i - 1].key), b = key) { return .unsorted }
-    }
+    if i > 0 and not Views.is_less(a = seats[i - 1].key, b = seats[i].key) { return .unsorted }
   }
-  Reader.open(r = &r, from = p.shown)
+  r.open(p.shown)
   var last: u32 = 0
   while length(r.rest) > 0 bound 4294967295 {
     let to = load(u32, r.rest[4..]) else { break }
@@ -568,18 +557,12 @@ fn placed(p: &Plan) -> Refusals.Why {
   let ports = p.ports
   for i in 0..length(ports) {
     if u64(ports[i].offset) + 41 + u64(ports[i].bytes) > u64(world) { return .outside }
-    if i > 0 {
-      let key = text(p = &p, at = ports[i].key)
-      if not Views.is_less(a = text(p = &p, at = ports[i - 1].key), b = key) { return .unsorted }
-    }
+    if i > 0 and not Views.is_less(a = ports[i - 1].key, b = ports[i].key) { return .unsorted }
   }
   let exports = p.exports
   for i in 0..length(exports) {
     if u64(exports[i].offset) + u64(exports[i].bytes) > u64(p.arena) { return .outside }
-    if i > 0 {
-      let key = text(p = &p, at = exports[i].key)
-      if not Views.is_less(a = text(p = &p, at = exports[i - 1].key), b = key) { return .unsorted }
-    }
+    if i > 0 and not Views.is_less(a = exports[i - 1].key, b = exports[i].key) { return .unsorted }
   }
   let asks = p.asks
   var places: u64 = 0
@@ -588,10 +571,7 @@ fn placed(p: &Plan) -> Refusals.Why {
     places = sat(places + one.places)
     if one.places == 0 or max(one.question_at, one.answer_at) > one.stride { return .port }
     if u64(one.offset) + record_at + u64(one.places) * one.stride > world { return .outside }
-    if i > 0 {
-      let key = text(p = &p, at = asks[i].key)
-      if not Views.is_less(a = text(p = &p, at = asks[i - 1].key), b = key) { return .unsorted }
-    }
+    if i > 0 and not Views.is_less(a = asks[i - 1].key, b = one.key) { return .unsorted }
   }
   let answers = p.answers
   var askers: u64 = 0
@@ -601,10 +581,7 @@ fn placed(p: &Plan) -> Refusals.Why {
     if one.askers == 0 or one.block == 0 or u64(one.block) >= length(p.blocks) { return .port }
     if u64(one.answer_at) < (if one.later then runs_at + 1 else row_head) or one.answer_at > one.stride { return .port }
     if u64(one.offset) + u64(one.askers) * u64(one.stride) > u64(world) { return .outside }
-    if i > 0 {
-      let key = text(p = &p, at = one.key)
-      if not Views.is_less(a = text(p = &p, at = answers[i - 1].key), b = key) { return .unsorted }
-    }
+    if i > 0 and not Views.is_less(a = answers[i - 1].key, b = one.key) { return .unsorted }
   }
   if max(places, askers) > 65535 { return .port }      // A tick's input counts its lists in 16 bits.
   if p.kind == .world and (p.worlds != 0 or p.retiring != 0 or p.pool_count != 0) { return .budget }
@@ -613,9 +590,9 @@ fn placed(p: &Plan) -> Refusals.Why {
 
 // Returns true if the next (source_offset, dest_offset, byte_count) copy triple fits both bounds.
 fn inside(r: &Reader.Cursor, source: u32, to: u32) -> bool {
-  let reads = u64(Reader.word(r = &r))
-  let writes = u64(Reader.word(r = &r))
-  let count = u64(Reader.word(r = &r))
+  let reads = u64(r.word())
+  let writes = u64(r.word())
+  let count = u64(r.word())
   return reads + count <= u64(source) and writes + count <= u64(to)
 }
 
@@ -624,11 +601,11 @@ fn inside(r: &Reader.Cursor, source: u32, to: u32) -> bool {
 /// Looks up pool `key` in `p` and writes its index and byte size to `out` (`out.bytes == 0` when absent).
 export fn pool(p: &Plan, key: [u8], out: &Pool) {
   let r = stack(Reader.Cursor)
-  Reader.open(r = &r, from = p.pools)
+  r.open(p.pools)
   out.bytes = 0
   for i in 0..p.pool_count {
-    let same = Reader.string(r = &r) == key
-    let bytes = Reader.long(r = &r)
+    let same = r.string() == key
+    let bytes = r.long()
     if same {
       out.number = i
       out.bytes = bytes
@@ -636,52 +613,61 @@ export fn pool(p: &Plan, key: [u8], out: &Pool) {
   }
 }
 
-/// Attaches opened layout pointer `view` and byte size `bytes` to seat `i`. Returns `true` if `bytes <= 65535` and the
-/// seat fits inside the world header block ("_world").
-export fn dress(p: &Plan, i: u32, view: ptr, bytes: u32) -> bool {
-  let world = &p.blocks[0] else { return false }
-  let seat = &p.seats[i] else { return false }
-  seat.view = view
-  seat.bytes = bytes
-  return bytes <= 65535 and u64(seat.offset) + u64(bytes) <= u64(world.bytes)
+/// Returns layout `i` of those that a world opens to run `p`, or an empty view past the last: those of the blocks, of
+/// the seats' commands and the ports' records, and of the question and the answer of each ask and function.
+export fn shape(p: &Plan, i: u64) -> &[Shape] {
+  var k = i
+  if let one = &p.blocks[k] { return one.layout.alone() }
+  k = wrap(k - length(p.blocks))
+  if let one = &p.seats[k] { return one.layout.alone() }
+  k = wrap(k - length(p.seats))
+  if let one = &p.ports[k] { return one.layout.alone() }
+  k = wrap(k - length(p.ports))
+  if let one = &p.asks[k / 2] { return if k % 2 == 0 then one.question.alone() else one.answer.alone() }
+  k = wrap(k - length(p.asks) * 2)
+  if let one = &p.answers[k / 2] { return if k % 2 == 0 then one.question.alone() else one.answer.alone() }
+  return view_from_pointer(&[Shape], null, 0)
 }
 
-/// Attaches opened layout pointer `view` of byte size `bytes` and alignment `align` to port `i`, and places its
-/// optional record. Returns `true` if the size is the plan's and the record fits inside the world header block
-/// ("_world").
-export fn dress_port(p: &Plan, i: u32, view: ptr, bytes: u32, align: u32) -> bool {
-  let world = &p.blocks[0] else { return false }
-  let port = &p.ports[i] else { return false }
-  let tag = u64(port.offset) + (if align == 16 then 48 else 40)
-  let value = tag + u64(align)
-  if align > 16 or bytes != port.bytes or value + u64(bytes) > u64(world.bytes) { return false }
-  port.view = view
-  port.tag = wrap(u32(tag))
-  port.value = wrap(u32(value))
-  return true
-}
+fn alone(one: &Shape) -> &[Shape] { return view_from_pointer(&[Shape], address(one), 1) }
 
-/// Attaches the opened layout of the answer to ask `i` and the sizes of its question and answer in bytes. Returns
-/// `true` if both fit in a record.
-export fn dress_ask(p: &Plan, i: u32, view: ptr, question_bytes: u32, answer_bytes: u32) -> bool {
-  let ask = &p.asks[i] else { return false }
-  ask.view = view
-  ask.question_bytes = question_bytes
-  ask.answer_bytes = answer_bytes
-  let stride = u64(ask.stride)
-  return ask_head <= stride
-      and u64(ask.question_at) + question_bytes <= stride
-      and u64(ask.answer_at) + answer_bytes <= stride
-}
-
-/// Attaches the opened layout of the question to answer `i` and the sizes of its question and answer in bytes. Returns
-/// `true` if the answer fits in a row.
-export fn dress_answer(p: &Plan, i: u32, view: ptr, question_bytes: u32, answer_bytes: u32) -> bool {
-  let one = &p.answers[i] else { return false }
-  one.view = view
-  one.question_bytes = question_bytes
-  one.answer_bytes = answer_bytes
-  return u64(one.answer_at) + u64(answer_bytes) <= u64(one.stride)
+/// Checks that the values of every layout fit in their places once all are opened, and finds the places of the ports'
+/// records.
+export fn dress(p: &Plan) -> Refusals.Why {
+  let blocks = p.blocks
+  for i in 0..length(blocks) { if blocks[i].layout.bytes != blocks[i].bytes { return .block } }
+  let first = &blocks[0] else { return .block }
+  let world = u64(first.bytes)
+  let seats = p.seats
+  for i in 0..length(seats) {
+    let own = &seats[i].layout
+    if own.bytes > 65535 or u64(seats[i].offset) + own.bytes > world { return .outside }
+    // A seat that gives no command has one of zeros.
+    let layout = view_from_pointer(&[Layouts.Layout], own.view, 1)
+    let command = layout[0].types[layout[0].root] else { return .type_index }
+    if not command.zeros { return .command_value }
+  }
+  let ports = p.ports
+  for i in 0..length(ports) {
+    let port = &ports[i]
+    let align = view_from_pointer(&[Layouts.Layout], port.layout.view, 1)[0].align
+    let tag = u64(port.offset) + (if align == 16 then 48 else 40)
+    let value = tag + align
+    if align > 16 or port.layout.bytes != port.bytes or value + port.bytes > world { return .outside }
+    port.tag = wrap(u32(tag))
+    port.value = wrap(u32(value))
+  }
+  let asks = p.asks
+  for i in 0..length(asks) {
+    let ask = &asks[i]
+    let end = max(u64(ask.question_at) + ask.question.bytes, u64(ask.answer_at) + ask.answer.bytes)
+    if max(end, ask_head) > ask.stride { return .outside }
+  }
+  let answers = p.answers
+  for i in 0..length(answers) {
+    if u64(answers[i].answer_at) + answers[i].answer.bytes > answers[i].stride { return .outside }
+  }
+  return .none
 }
 
 /// Returns the index of the function that `p` answers for other worlds with this key and these 32-byte layout digests
@@ -689,9 +675,7 @@ export fn dress_answer(p: &Plan, i: u32, view: ptr, question_bytes: u32, answer_
 export fn answered(p: &Plan, key: [u8], question: [u8], answer: [u8]) -> u32? {
   let answers = p.answers
   for i in 0..length(answers) {
-    if text(p = &p, at = answers[i].key) == key
-        and name(p = &p, at = answers[i].question) == question
-        and name(p = &p, at = answers[i].answer) == answer {
+    if answers[i].key == key and answers[i].question.name == question and answers[i].answer.name == answer {
       return wrap(u32(i))
     }
   }
@@ -701,7 +685,7 @@ export fn answered(p: &Plan, key: [u8], question: [u8], answer: [u8]) -> u32? {
 /// Returns whether row `row` of `state` is the one of this place of `world`.
 export fn is_row_of(answer: &Answer, state: [u8], row: u32, world: [u8; 32], place: u32) -> bool {
   if row >= answer.askers { return false }
-  let rest = state[row_at(answer = &answer, row = row)..] else { return false }
+  let rest = state[answer.row_at(row)..] else { return false }
   let head = rest[0..row_head] else { return false }
   return load(u32, head[place_at..]) == place and head[0..32] == world
 }
@@ -709,9 +693,9 @@ export fn is_row_of(answer: &Answer, state: [u8], row: u32, world: [u8; 32], pla
 /// Returns the row of `state` in which `answer` keeps this place of `world`, or `none` if it has not asked yet. Looks
 /// at row `near` first, because places that ask together get neighboring rows.
 export fn row_of(answer: &Answer, state: [u8], world: [u8; 32], place: u32, near: u32) -> u32? {
-  if is_row_of(answer = &answer, state = state, row = near, world = world, place = place) { return near }
+  if answer.is_row_of(state = state, row = near, world = world, place = place) { return near }
   for i in 0..answer.askers bound 65535 {
-    if is_row_of(answer = &answer, state = state, row = i, world = world, place = place) { return i }
+    if answer.is_row_of(state = state, row = i, world = world, place = place) { return i }
   }
   return none
 }
@@ -720,7 +704,7 @@ export fn row_of(answer: &Answer, state: [u8], world: [u8; 32], place: u32, near
 /// asker keeps its row.
 export fn free_row(answer: &Answer, state: [u8]) -> u32? {
   for i in 0..answer.askers bound 65535 {
-    let row = state[row_at(answer = &answer, row = i)..] else { return none }
+    let row = state[answer.row_at(i)..] else { return none }
     let id = row[0..32] else { return none }
     if Views.is_zero(of = id) { return i }
   }
@@ -731,7 +715,7 @@ export fn free_row(answer: &Answer, state: [u8]) -> u32? {
 export fn running(answer: &Answer, state: [u8]) -> u32? {
   if not answer.later { return none }
   for i in 0..answer.askers bound 65535 {
-    let row = state[row_at(answer = &answer, row = i)..] else { return none }
+    let row = state[answer.row_at(i)..] else { return none }
     let runs = row[runs_at] else { return none }
     if runs != 0 { return i }
   }
@@ -741,8 +725,7 @@ export fn running(answer: &Answer, state: [u8]) -> u32? {
 /// Returns the answer in `row` to the question decided last, or `none` while a script runs for it, or if an edit
 /// stopped that script. An answer without content has no bytes.
 export fn answer_in(answer: &Answer, row: [u8]) -> [u8]? {
-  let from = row[answer.answer_at..] else { return none }
-  let whole = from[0..answer.answer_bytes] else { return none }
+  let whole = row[answer.answer_at..answer.answer_at + answer.answer.bytes] else { return none }
   let tag = whole[0] else { return whole }
   if tag == 0 { return none }
   return whole
@@ -755,13 +738,13 @@ export fn is_new(answer: &Answer, row: [u8], number: u64) -> bool {
   if length(from) < 8 { return false }
   let last = load(u64, from)
   if number != last { return number > last }
-  return answer_in(answer = &answer, row = row) == none
+  return answer.answer_in(row) == none
 }
 
 /// Gives row `asker` to a place of `world`, if the row is free.
 export fn join(answer: &Answer, state: &[u8], asker: u32, world: [u8; 32], place: u32) {
   if asker >= answer.askers { return }
-  let rest = state[row_at(answer = &answer, row = asker)..] else { return }
+  let rest = state[answer.row_at(asker)..] else { return }
   let head = rest[0..row_head] else { return }
   if not Views.is_zero(of = head[0..32]) { return }
   Views.copy(to = head, from = world)
@@ -789,47 +772,50 @@ export fn row_at(answer: &Answer, row: u32) -> u64 {
 export fn exported(p: &Plan, key: [u8], layout: [u8]) -> u32? {
   let exports = p.exports
   for i in 0..length(exports) {
-    if text(p = &p, at = exports[i].key) == key and name(p = &p, at = exports[i].layout) == layout {
+    if exports[i].key == key and exports[i].layout == layout {
       return wrap(u32(i))
     }
   }
   return none
 }
 
-/// Validates `command` bytes against `seat`'s byte size and opened layout.
+/// Validates `command` bytes against `seat`'s opened layout.
 export fn accepts(p: &Plan, seat: u32, command: [u8]) -> Refusals.Why {
   let one = &p.seats[seat] else { return .absent }
-  if length(command) != u64(one.bytes) { return .command_size }
-  let layout = view_from_pointer(&[Layouts.Layout], one.view, 1)
-  return if Layouts.holds(v = &layout[0], block = command) then .none else .command_value
+  if length(command) != u64(one.layout.bytes) { return .command_size }
+  return one.layout.holds(command)
+}
+
+// Validates value against the opened layout of shape, which has its size.
+fn holds(shape: &Shape, value: [u8]) -> Refusals.Why {
+  let layout = view_from_pointer(&[Layouts.Layout], shape.view, 1)
+  return if layout[0].holds(value) then .none else .command_value
 }
 
 /// Validates `record` bytes against `port`'s opened layout.
 export fn takes(p: &Plan, port: u32, record: [u8]) -> Refusals.Why {
   let one = &p.ports[port] else { return .absent }
   if length(record) != u64(one.bytes) { return .record_size }
-  let layout = view_from_pointer(&[Layouts.Layout], one.view, 1)
-  return if Layouts.holds(v = &layout[0], block = record) then .none else .command_value
+  return one.layout.holds(record)
 }
 
 /// Validates `question` bytes against the question of answer `i`.
 export fn takes_question(p: &Plan, i: u32, question: [u8]) -> Refusals.Why {
   let one = &p.answers[i] else { return .absent }
-  return some(view = one.view, bytes = one.question_bytes, value = question)
+  return one.question.some(question)
 }
 
 /// Validates `answer` bytes against the answer of ask `i`.
 export fn takes_answer(p: &Plan, i: u32, answer: [u8]) -> Refusals.Why {
   let one = &p.asks[i] else { return .absent }
-  return some(view = one.view, bytes = one.answer_bytes, value = answer)
+  return one.answer.some(answer)
 }
 
 // Validates the bytes of an optional value that has to be there. A question or answer without content has no bytes.
-fn some(view: ptr, bytes: u32, value: [u8]) -> Refusals.Why {
-  if length(value) != u64(bytes) { return .record_size }
+fn some(shape: &Shape, value: [u8]) -> Refusals.Why {
+  if length(value) != u64(shape.bytes) { return .record_size }
   let tag = value[0] else { return .none }
-  let layout = view_from_pointer(&[Layouts.Layout], view, 1)
-  return if tag == 1 and Layouts.holds(v = &layout[0], block = value) then .none else .command_value
+  return if tag == 1 then shape.holds(value) else .command_value
 }
 
 /// Returns the maximum serialized TickInput size in bytes (`spec/budget.md` §3).
@@ -838,13 +824,13 @@ export fn input_most(p: &Plan) -> u64 {
   let seats = p.seats
   var most: u64 = 53
   for i in 0..length(ports) { most = most + 48 + u64(ports[i].bytes) }
-  for i in 0..length(seats) { most = most + 4 + u64(seats[i].bytes) }
+  for i in 0..length(seats) { most = most + 4 + u64(seats[i].layout.bytes) }
   let asks = p.asks
   for i in 0..length(asks) { most += 34 }
-  for i in 0..length(asks) { most = sat(most + sat((18 + u64(asks[i].answer_bytes)) * asks[i].places)) }
+  for i in 0..length(asks) { most = sat(most + sat((18 + u64(asks[i].answer.bytes)) * asks[i].places)) }
   let answers = p.answers
   for i in 0..length(answers) {
-    most = sat(most + sat((60 + u64(answers[i].question_bytes)) * answers[i].askers))
+    most = sat(most + sat((60 + u64(answers[i].question.bytes)) * answers[i].askers))
   }
   return most
 }
@@ -853,9 +839,9 @@ export fn input_most(p: &Plan) -> u64 {
 export fn program(p: &Plan, origin: [u8]) -> [u8]? {
   let r = stack(Reader.Cursor)
   let op = stack(Programs.Op)
-  Reader.open(r = &r, from = p.programs)
+  r.open(p.programs)
   for i in 0..p.program_count {
-    let same = Reader.take(r = &r, count = 32) == origin
+    let same = r.take(32) == origin
     let begin = r.rest
     for k in 0..Reader.entries(r = &r) { Programs.next(r = &r, op = &op) }
     if same {
@@ -870,34 +856,34 @@ export fn program(p: &Plan, origin: [u8]) -> [u8]? {
 /// §2, §3).
 export fn digests(p: &Plan, simulated: &[u8; 32], present: &[u8; 32], arena: &[u8; 32]) {
   let h = stack(Sha256.Hasher)
-  Sha256.begin(h = &h)
-  Sha256.update(h = &h, data = "puck.simplan.v1\0")
+  h.begin()
+  h.update("puck.simplan.v1\0")
   let kind = p.bytes[8..16] else { return }
-  Sha256.update(h = &h, data = kind)
-  Sha256.update(h = &h, data = p.simulation)
-  Sha256.finish(h = &h, out = simulated)
-  Sha256.begin(h = &h)
-  Sha256.update(h = &h, data = "puck.present.v1\0")
-  Sha256.update(h = &h, data = p.presentation)
-  Sha256.finish(h = &h, out = present)
-  Sha256.begin(h = &h)
-  Sha256.update(h = &h, data = "puck.arena.v1\0")
+  h.update(kind)
+  h.update(p.simulation)
+  h.finish(simulated)
+  h.begin()
+  h.update("puck.present.v1\0")
+  h.update(p.presentation)
+  h.finish(present)
+  h.begin()
+  h.update("puck.arena.v1\0")
   let blocks = p.blocks
   let words = stack([u8; 8])
   store(u32, words, p.arena)
   store(u32, words[4..], wrap(u32(length(blocks))))
-  Sha256.update(h = &h, data = words)
+  h.update(words)
   for i in 0..length(blocks) {
-    let key = text(p = &p, at = blocks[i].key)
+    let key = p.text(blocks[i].key)
     store(u16, words, wrap(u16(length(key))))
-    Sha256.update(h = &h, data = words[0..2])
-    Sha256.update(h = &h, data = key)
-    Sha256.update(h = &h, data = name(p = &p, at = blocks[i].layout))
+    h.update(words[0..2])
+    h.update(key)
+    h.update(blocks[i].layout.name)
     store(u32, words, blocks[i].offset)
     store(u32, words[4..], blocks[i].bytes)
-    Sha256.update(h = &h, data = words)
+    h.update(words)
   }
-  Sha256.finish(h = &h, out = arena)
+  h.finish(arena)
 }
 
 // Tick wiring and execution (`spec/plan.md` §4).
@@ -923,17 +909,13 @@ export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
     steps[i].env = at
     Env(at).tick = 0
     Env(at).world = world
-    Programs.draws(
-      out = &Env(at).draws,
-      world = view_from_pointer([u8], world, 32),
-      instance = text(p = &p, at = block.root),
-    )
+    Programs.draws(out = &Env(at).draws, world = view_from_pointer([u8], world, 32), instance = p.text(block.root))
     Env(at).zero = 0
     Env(at).inputs = block.input_count
     Env(at).rest = 0
     at += size(Env)
     for k in 0..block.input_count {
-      store(ptr, at, base + word(p = &p, list = block.inputs, i = k))
+      store(ptr, at, base + p.word(list = block.inputs, i = k))
       at += 8
     }
   }
@@ -965,11 +947,11 @@ export fn answer(p: &Plan, i: u32, asker: u32, number: u64, question: [u8], room
   let one = &p.answers[i] else { return }
   let block = &p.blocks[one.block] else { return }
   if asker >= one.askers { return }
-  let rest = state[row_at(answer = &one, row = asker)..] else { return }
+  let rest = state[one.row_at(asker)..] else { return }
   let row = rest[0..one.stride] else { return }
   if length(row) < row_head or length(room) < length(question) { return }
-  if Views.is_zero(of = row[0..32]) or not is_new(answer = &one, row = row, number = number) { return }
-  if running(answer = &one, state = state) != none { return }
+  if Views.is_zero(of = row[0..32]) or not one.is_new(row = row, number = number) { return }
+  if one.running(state) != none { return }
   store(u64, row[decided_at..], number)
   if one.later { row[runs_at] = 1 else { return } }
   Views.copy(to = room, from = question)
@@ -992,14 +974,14 @@ export fn finish(p: &Plan, state: &[u8]) {
   let answers = p.answers
   for i in 0..length(answers) {
     let one = &answers[i]
-    let asker = running(answer = &one, state = state) else { continue }
+    let asker = one.running(state) else { continue }
     let block = &p.blocks[one.block] else { return }
-    let row = state[row_at(answer = &one, row = asker)..] else { return }
+    let row = state[one.row_at(asker)..] else { return }
     let place = row[one.answer_at..] else { return }
     let self = state[block.offset..] else { return }
     let runs = still(at = one.call, self = address(self), question = null, answer = address(place), asker = asker)
     row[runs_at] = if runs then 1 else 0 else { return }
-    if runs or answer_in(answer = &one, row = row) != none or length(row) < row_head { continue }
+    if runs or one.answer_in(row) != none or length(row) < row_head { continue }
     // An edit stopped the script. The question is as good as never decided, also to a world that is resumed later.
     store(u64, row[decided_at..], sat(load(u64, row[decided_at..]) - 1))
   }
@@ -1010,7 +992,7 @@ export fn number(p: &Plan, t: u64, state: &[u8]) {
   let asks = p.asks
   for i in 0..length(asks) {
     for k in 0..asks[i].places bound 65535 {
-      let record = state[place_of(ask = &asks[i], place = k)..] else { return }
+      let record = state[asks[i].place_of(k)..] else { return }
       if length(record) < ask_head { return }
       if record[waits_at] != 0 and load(u64, record) == load(u64, record[answered_at..]) { store(u64, record, t) }
     }
@@ -1022,7 +1004,7 @@ export fn number(p: &Plan, t: u64, state: &[u8]) {
 export fn shadows(list: [u8], state: [u8], world: &Layouts.Layout, to: &[u8]) -> bool {
   Views.copy(to = to, from = state)
   copies(list = list, source = state, to = to)
-  return Layouts.holds(v = &world, block = to)
+  return world.holds(to)
 }
 
 /// Applies a list of (source offset, destination offset, byte count) little-endian `u32` copy triples from `source` to

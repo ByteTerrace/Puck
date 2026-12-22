@@ -33,10 +33,10 @@ sealed unsafe partial class ScreenWin : Screen {
     /// <summary>Adds <c>Win/Driven.puck</c> only to the test node. Arrow keys produce left stick values of ±1000 or 0.</summary>
     public override Compiler.Compiled Node => driven.Value;
     static readonly Lazy<Compiler.Compiled> driven = new(() => {
-        const string Polled = "  poll_pads(s = &s)\n", After = "  s.ring = null\n";
+        const string Polled = "  s.poll_pads()\n", After = "  s.ring = null\n";
         var added = File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Laws", "Win", "Driven.puck")).ReplaceLineEndings("\n");
         var sources = MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu").Select(s => !s.Path.EndsWith("win.puck", StringComparison.Ordinal) ? s
-            : new Compiler.Source(s.Path, s.Text.Replace(Polled + After, Polled + "  driven(s = &s, from = before)\n" + After, StringComparison.Ordinal) + "\n" + added));
+            : new Compiler.Source(s.Path, s.Text.Replace(Polled + After, Polled + "  s.driven(before)\n" + After, StringComparison.Ordinal) + "\n" + added));
         var node = new Compiler.Session().Compile([.. sources], true);
         Assert.True(node.Succeeded, string.Join("\n", node.Diagnostics));
         Assert.True(node.Modules["Win"].Image != MappedModules.Node.Value.Modules["Win"].Image, "Driven.puck patch did not change the Win module image");

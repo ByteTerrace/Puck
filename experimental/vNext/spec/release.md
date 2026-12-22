@@ -1,7 +1,7 @@
 # Release
 
-`bootstrap/Formats/Release.cs` defines the texts. The selector and stub read and change the same install record, and the stub the index of worlds beside it, in
-`src/stub/records.puck`.
+[Canonical texts](../bootstrap/Formats/Release.cs) and [local records](../src/stub/records.puck)
+share the [wire conventions](README.md#conventions) except where specified.
 
 ## 0. Signatures and names
 
@@ -125,16 +125,12 @@ channel may serve. A name that is missing in `saves/` is never asked for over th
 
 ### The disk
 
-Before sweeping temporary files or writing game data, each selector and stub checks the store. Linux first tries to sync
-the root directory even when another copy is running. `EINVAL`, `ENOSYS` or `EOPNOTSUPP` means it cannot. Windows
-flushes renames through the file itself. Both systems check file locking. If either check finds an unsupported operation,
-the program removes only its own new lock file and empty store directory, tells the player why and where to move the
-game, and exits.
-
-While alone on `open`, try both an exclusive and a shared lock on separate handles. Both must report contention.
-On Linux `ENOLCK`, `ENOSYS` or `EOPNOTSUPP` on the first lock or the lifetime shared lock also stops the launch.
-`ENOLCK` can be temporary, so the message suggests trying again before moving the game.
-Contention and a full or read-only store do not by themselves mean the disk lacks locks.
+Test the store before sweeping or writing. Linux must sync the root directory.
+Windows flushes renames through the file handle. While holding `open` exclusively,
+both a shared and an exclusive request on separate handles must report contention.
+On unsupported sync or locking, remove only the new lock file and empty directory
+created by this launch. Linux `ENOLCK` can be temporary. Ordinary contention or
+a full disk tells nothing about lock support.
 
 ### Replacing the record
 
@@ -161,10 +157,9 @@ and flush it (`FileRenameInfo`).
 
 ### What the player is told, and the log
 
-Give one message with the cause, remedy, log location and final diagnostic code.
-Use stdout, falling back to a Windows message box or Linux stderr. The launcher
-reports node and launcher failures. The selector reports its own failures and
-crashes. Suppress trial messages while fallback remains possible.
+Report the cause, remedy, log path and final code once. Suppress trial
+messages while fallback is possible. The selector reports its own failures.
+The launcher reports its own and the node’s.
 
 Every process appends whole lines to `log.txt` in the store. On startup replace
 `log-before.txt` with it if over 128 KiB. At 256 KiB log only the outcome.
@@ -173,15 +168,14 @@ world and save hashes and the graphics card.
 
 ### Installed worlds and replays
 
-Before `run`, enter each new device family's
-[identity](input.md#1-identities) into the index with the stub's root and maker zero. Look for it once more under `lock`, for two
-copies of the game can start at once. A same-stub update enters the new families before it accepts the release, so that a full
-disk cannot separate them. No identity is evicted.
+Under `lock`, recheck and add missing device families with the stub’s root
+and zero maker before accepting a same-stub release. This prevents concurrent
+starts and full disks from separating the release from its [identities](input.md#1-identities).
+Never evict a device identity.
 
-A world that a [question started](input.md#a-question-that-starts-a-world) gets its entry with its first checkpoint, and
-`host.forget` removes the entry and the saves that this process made. It boots with the world that it names as `maker`, under that one's
-lock, and not beside a recording that is played for that one. Of more worlds than a node has places, 4,096, the last do not
-start, and the log says which.
+A [child](input.md#a-question-that-starts-a-world) joins the index on its
+first checkpoint and boots under its maker’s lock. Skip it during maker
+replay. `host.forget` removes its entry and this process’s saves.
 
 Hold `worlds/<WorldId>` for the process lifetime. Allow 0.5 s total for all worlds, skip those held elsewhere and
 exit 3 if all are held. Other lock errors log a warning and the world runs. Retry a missing lock before each
@@ -190,13 +184,13 @@ with different checkpoints, so neither can safely remove a cancelled save withou
 checkpoint uses a raw snapshot that is never reclaimed. Reread checkpoints after acquiring the worlds so a
 previous process's final save reaches the boot record.
 
-Attempt a device save once a minute. Capture between ticks. Saves leave recording hashes
-unchanged. Replays get no periodic saves.
-
-- Copy every world as of one instant, and then save the copies one after another. The ticks after that instant do not wait for the copying: before a tick changes a page of the [last completed state](plan.md#4-one-tick-in-order) that is not copied yet, it copies that page itself. No copy waits in a queue. A failed save is lost, play goes on, and it is said once until one succeeds (`REL35`, `REL23`).
-- A quit drops the copies whose record is not yet being written, waits for one whose is, and then makes its own checkpoints.
-- A kill between two of these saves leaves worlds of different instants. The node finds that on [resume](input.md#4-lease-and-checkpoint).
-- An arena with no room in the saves pool is saved only at a clean exit (`BUD04`). Other worlds are saved as usual.
+Attempt periodic saves once a minute for device worlds. Capture one instant
+across worlds. The first tick to modify an uncopied page must copy it first.
+Write each world separately. A kill can leave different instants on disk,
+so [resume](input.md#4-lease-and-checkpoint) must reconcile them.
+A failure leaves play running. Warn once until success. An arena that exceeds
+the saves pool waits for clean exit. Quit finishes any record write in progress,
+drops pending copies and checkpoints afresh.
 
 Remove only saves of this process, and only once two newer checkpoints continue them and the synced record no longer
 names them. Remove the checkpoint before its snapshot. A kill between steps leaves something unused, never
@@ -216,13 +210,11 @@ On clean exit the node stores a snapshot and checkpoint for each ticked device w
 A child of the same parent that another copy wrote was not refused at this boot and keeps its place (`REL34`).
 Recheck and log a displaced aside, leaving its objects in the store.
 
-Use `puck run <store> [<server>] --play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]`
-once per played family (up to 16). The stub substitutes the recording's identity and commands, takes no lock for
-that world and records nothing of it. The recording and checkpoint lie in `saves/`. Check them and the named plans before launch, and refuse
-a recording from another federation, for no world crosses between two. List up to 16
-switches per family at strictly increasing positive ticks. A checkpoint must match the world and have its plan and
-snapshot in the store. See [recording](input.md#2-tickinput) for
-`--record` and [resume](input.md#4-lease-and-checkpoint) for switch handling.
+A [replay](input.md#2-tickinput) uses the recording’s identity and commands.
+It takes no world lock, records nothing and creates no periodic saves.
+Check the federation, plans and any starting checkpoint and snapshot before
+launch. Allow up to 16 families and 16 switches per family at strictly
+increasing positive ticks. See [resume](input.md#4-lease-and-checkpoint).
 
 Replay waits at a scheduled switch until preparation succeeds or fails.
 Live play continues on the old plan if preparation misses the tick (`NOD15`).
@@ -274,22 +266,3 @@ See [PE subsystems and identity](executables.md#3-pe32-windows).
 At first install the selector checks the incoming stub, and before staging the running stub checks its successor.
 A signed Windows program accepts offline `WinVerifyTrust` success or exactly its own trust status, without querying
 revocation. Failure (`REL27`) leaves the install unchanged. Unsigned programs and Linux skip this check.
-
-## Example of a signing input
-
-For the [example build key](plan.md#example-of-a-build-key), a [build association](channel.md) signs
-the following ASCII bytes, including the LF after the signer. Their SHA-256 is
-`c9222a9a7908dd0a96215a87167a070ac85e833ea6c4d90845d2782c0acf2855`.
-
-```text
-puck-build 1
-channel test
-key 5938c1d554dd2bf2c4d81722c96402d1ece4cb5f8e80515ff1eb6f741f32d4c4
-image 53e25eeb8031c6fac2a0655667c8fdeca7aff153e24f170eb592595622b9cee2 208
-interface b430ea1af84407b7a161cff542e71314e46fdedc89355072379090f6bdb2f032 0
-signer cb4ac0de55fac7cc3d0d5256a87d4a40bccb29b50ea92fbc186af9bcb63b034e
-```
-
-The laws use publicly known test scalars `SHA-384(tag("puck.test.root.ecdsa"))` and
-`SHA-384(tag("puck.test.signer.ecdsa"))`. They belong only in tests. The [P-384 reference cases](vectors/README.md)
-include signatures subject to the low-S rule in §0.

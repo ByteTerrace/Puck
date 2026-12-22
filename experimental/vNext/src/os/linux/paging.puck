@@ -4,8 +4,7 @@ import Pages
 
 export fn system(host: Host, to: ptr) -> bool {
   let s = &Pages.System(to)
-  Pages.linux(
-    to = &s,
+  s.linux(
     map = host.sym(library = "libc.so.6", symbol = "mmap"),
     protect = host.sym(library = "libc.so.6", symbol = "mprotect"),
     advise = host.sym(library = "libc.so.6", symbol = "madvise"),

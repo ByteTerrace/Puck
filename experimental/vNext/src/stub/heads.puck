@@ -40,7 +40,7 @@ fn check_certificate(text: [u8], m: &Release.Manifest) -> Release.Refusal {
   let refused = Release.certificate(text = text, c = &c)
   return if refused != .none then refused
       else if c.root != root_key() then .other_root
-      else if not Release.may_sign(c = &c, channel = m.channel) then .no_signer
+      else if not c.may_sign(m.channel) then .no_signer
       else if Os.unix_seconds() > c.not_after then .expired
       else if not P384.verify(message = c.signed, signature = c.signature, key = c.root)
           or not P384.verify(message = m.signed, signature = m.signature, key = c.key) then .unsigned

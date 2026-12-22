@@ -68,7 +68,7 @@ public sealed partial class Checker {
     /// <summary>Checks the arguments of a call that gives behaviour: the values first, as they are worked out before the call.</summary>
     Seq<Expr>? Handing(Syntax s, IReadOnlyList<Ty> types) {
         var args = ArgumentsOf(s);
-        if (args.FirstOrDefault(a => IsOwnState(a.Value)) is { Node.Tree: not null } state) {
+        if (args.FirstOrDefault(a => IsOwnState(a.Value) || s.Leads && IsFields(a.Value)) is { Node.Tree: not null } state) {
             Bad("T036", state.Node.Span, new("A call cannot take both `&state` and a block") {
                 Note = "The block would read and write fields that the callee changes at the same time.",
                 Help = "Give the callee what it needs as values, and change the fields in the block.",

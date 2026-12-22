@@ -85,10 +85,8 @@ by `unit64` is forbidden. Use k = 31 for `fixed32`,
 | `clamp x lo hi` | `min(max(x, lo), hi)`; `lo > hi` is refused (`FIX04`) |
 | `eq lt le gt ge ne` | scalar comparison of raw values, a `bool` |
 
-Guard `div`/`idiv` when the quotient could exceed 64 bits.
-Vectors apply arithmetic and conversions lane by lane, broadcasting
-scalar operands. Comparisons take scalars, or vectors inside
-[`all` and `any`](lang.md#built-ins).
+Guard `div` and `idiv` when the quotient can exceed 64 bits.
+Apply operations and conversions lane by lane. See [vector comparisons](lang.md#built-ins).
 
 ### Conversions
 
@@ -108,11 +106,8 @@ scalar operands. Comparisons take scalars, or vectors inside
 
 ### Turns
 
-[Angles](../src/std/maths/angles.puck) defines the exact table entries, products
-and shifts for simulation. Substituting a different approximation can
-change replay even within the error bound. Sine, cosine and direction angle
-err by less than two `unit64` steps. Quarter turns are exact.
-`sincos_half` halves the fractional turn without discarding the half step.
+Use [Angles](../src/std/maths/angles.puck) for simulation. Changing the
+approximation can alter a replay even within the same error bound.
 
 ### Vectors
 
@@ -123,28 +118,17 @@ when storing it would round or saturate.
 
 ### Rotations
 
-A rotation is a right-handed `unit64x4` quaternion (x, y, z, w), w real, within two
-steps (2⁻⁶¹) of unit length with components in [−1, 1]. Identity is (0, 0, 0, 1).
-Use [unit normalization](#vectors) before passing arbitrary quaternions to
-[Rotations](../src/std/maths/rotations.puck). Neither `turn` nor `join` checks length.
-
-- `join(a, b)` applies a then b. Round each component of the Hamilton
-  product b × a once, wrapping to get p. Return p(3 − |p|²)/2 with one
-  final rounding per lane. A component of p outside [−9/8, 9/8] gives identity.
-- `turn(q, v)` gives v + 2u × (u × v + wv), u = (x, y, z), rounding once
-  per coordinate. A component of q outside [−1, 1] leaves v unchanged.
-- At a half turn `between` must choose the same axis on every machine.
-  Cross the first unit direction with its least aligned coordinate axis,
-  breaking ties x then y then z.
+[Rotations](../src/std/maths/rotations.puck) uses right-handed unit
+quaternions `(x, y, z, w)` with real part `w`. Normalize arbitrary inputs.
+Composition applies the first rotation then the second, so the Hamilton
+product has reversed order. Opposite directions admit many axes. Keep
+the same choice in both `from_to` overloads to avoid a half-turn mismatch.
 
 ## 3. Integers
 
 Signed and unsigned integers have width w of 8, 16, 32, 64, 128 or 256 bits. Those of 256 follow the same rules,
 and are [worked out from 64-bit words](pir.md#35-integers-of-128-bits-and-longer-ones).
-In comparisons, indices and slice endpoints, the operators of
-[exact width](lang.md#operators-and-loops) also accept mixed integer types.
-Shaders must prove each intermediate fits its type. See
-[checked arithmetic](lang.md#failure) for expressions before `else`.
+See [exact width](lang.md#operators-and-loops) for mixed types and intermediate widths.
 
 Ordinary `add`, `sub` and `mul` require proof that the exact result fits
 `[MIN, MAX]` (`FIX06`). `wrap` reduces modulo 2^w and `sat` saturates to
@@ -155,7 +139,7 @@ it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 | Operation | Result |
 |---|---|
 | `neg a`, `abs a` | exact `-a` and `abs(a)` on signed integers, proved in range (`FIX06` on `MIN`) |
-| `div a b`, `rem a b` | quotient truncated toward zero and `a - div(a, b) × b`; `b = 0` (`FIX02`) and signed `MIN / -1` (`FIX07`) are refused; GPU code forbids signed `rem` (`spec/frame.md` §2) |
+| `div a b`, `rem a b` | Quotient toward zero and `a - div(a, b) × b`. Reject zero divisors (`FIX02`) and signed `MIN / -1` (`FIX07`). See [GPU remainder](pir.md#6-lowering-to-spir-v). |
 | `min a b`, `max a b`, `clamp x lo hi` | smaller, larger, and `min(max(x, lo), hi)`. The compiler proves `lo ≤ hi` (`R006`). |
 | `and or xor not` | bitwise (or logical on `bool`) |
 | `shl.wrap a n`, `shr a n` | low `w` bits of `a × 2^n`, and arithmetic (signed) or logical (unsigned) right shift; `n ∈ [0, w - 1]` proved (`FIX08`) |
@@ -202,23 +186,10 @@ timeless:   c = (low32(j >> 2), high32(j >> 2), 0, s)       for j in u64
 else its name. `block` is `begin`, `tick` or the first name of a script, and empty for a timeless source. `tick` is the TickEnv's tick
 ([ABI](abi.md#entry-points)). In examples, `world` is `SHA-256("example")` and `instance` is the module's name.
 
-`next(src)` takes `j` from a `u32` count of the run's earlier `next(src)`; drawing at count 2^32 − 1 faults.
-In the [script](lang.md#scripts) of the struct with number `k` in the state, `j = 65536 k + count`, and drawing at count 65535 faults.
+`next_random(src)` takes `j` from the run’s `u32` counter and faults at
+2³² − 1 before incrementing. In a [receiver script](lang.md#scripts) on
+struct `k`, `j = 65536 k + count` and count 65535 faults. Per-tick draws
+there require `next_random` and at most 65,536 receivers. Timeless sources
+still use `random_at`.
 
-## Reference results
-
-Philox4x32-10, counter and key to the four words, from Random123's
-[known answers](https://github.com/DEShawResearch/random123/blob/main/tests/kat_vectors):
-
-```
-00000000 00000000 00000000 00000000, 00000000 00000000 → 6627e8d5 e169c58d bc57ac4c 9b00dbd8
-ffffffff ffffffff ffffffff ffffffff, ffffffff ffffffff → 408f276d 41c83b0e a20bc7c6 6d5451fd
-243f6a88 85a308d3 13198a2e 03707344, a4093822 299f31d0 → d16cfe09 94fdcceb 5001e420 24126ea1
-```
-
-For a world of 32 bytes of `0x11` and instance `shape`, `d0 d1 d2` are `475f1903 80fddb0c 2427c72d`. Source `die`
-gives `e0 e1 e2 = dd57bf77 c5f45be9 bb44c9d5` in `tick`. Its draws 0 to 3 are `0657f672 c07dd2b7 1ee94854 9e45f680`
-at tick 1 and `720c94ed 261b9d57 6eb25bfe 91d71ea1` at tick 2, and `0f1a7977 d37b5172 d356fffa 6e9d6a72` in `begin`
-at tick 1. A timeless `die` gives `6ffb38ad 03fc9dd3 19dca96e 78b638f8`.
-
-The [fixed-point tables](vectors/README.md) give arithmetic, conversion and refusal examples.
+See [reference tables](vectors/README.md) and [Philox](../bootstrap/Formats/Draws.cs).

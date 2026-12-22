@@ -32,7 +32,7 @@ tick {
 
 example {
   let own = stack(State)
-  cast(own = &own, rod = 1, size = 20) == 20
+  own.cast(rod = 1, size = 20) == 20
   own.fish == 1980
   own.landed[1] == 20
 }

@@ -33,7 +33,9 @@ Clients verify every head ([release §3](release.md)). Without a wait, a matchin
 | invalid syntax, channel, lineage, product size, certificate or signature | `422` with the refusal text |
 | missing products or signer certificate | `409` listing missing hashes, one per line |
 
-On `409` push the missing objects and retry. On `412` recompose against the new head before retrying.
+On `409` supply missing objects. On `412` compare the returned tag with the
+proposed head. An exact match already counts as success. Otherwise rebuild
+against the new parent.
 
 ## 4. Objects: `/o/<hash>`
 
@@ -84,11 +86,9 @@ the channel (`REL11`–`REL13`). A consumer must also match the key it computed 
 
 ## 6. Reports: `/r/<channel>`
 
-`POST` stores one report (`spec/input.md` §6) and returns `201` with `Location: /r/<channel>/<n>` (1-based arrival
-order); `GET /r/<channel>/<n>` returns report `n`; `GET /r/<channel>?after=<n>` returns `200` with
-`report <number> <length>\n<bytes>` entries, or holds up to 25 s under `Prefer: wait=25` and returns `204` when none
-arrive.
-
-`HttpMessage.Decode` reports `CHN01` for a truncated message or bytes after one complete message and `CHN04` for a framing error (§1).
-
-See also the [build association for this object](release.md#example-of-a-signing-input).
+- `POST` stores one [report](input.md#6-prepare-switch-and-report). Return
+  `201` with `Location: /r/<channel>/<n>` in arrival order starting at 1.
+- `GET /r/<channel>/<n>` returns that report.
+- `GET /r/<channel>?after=<n>` returns `200` and a sequence of
+  `report <number> <length>\n<bytes>`. With `Prefer: wait=25`, wait up to
+  25 seconds and return `204` if nothing arrives.

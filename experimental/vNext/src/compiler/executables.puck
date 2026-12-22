@@ -99,7 +99,7 @@ export fn put(t: &Tape, bytes: [u8]) {
 export fn put_number(t: &Tape, value: u64, count: u32 in 0..=8) {
   let bytes = stack([u8; 8])
   store(u64, bytes, value)
-  put(t = &t, bytes = bytes[0..count])
+  t.put(bytes[0..count])
 }
 
 /// Leaves zero bytes up to the next multiple of `to`. The room of a tape is zero from the start.
@@ -109,7 +109,7 @@ export fn align(t: &Tape, to: u64 in 1..=4096) { t.used = up(x = t.used, to = to
 export fn patch(t: &Tape, at: u64, value: u64, count: u32 in 0..=8) {
   let used = t.used
   t.used = at
-  put_number(t = &t, value = value, count = count)
+  t.put_number(value = value, count = count)
   t.used = used
 }
 
@@ -130,14 +130,14 @@ example {
   let counts = stack(Tape)
   let writes = stack(Tape)
   writes.to = room
-  put(t = &counts, bytes = "abc")
-  put(t = &writes, bytes = "abc")
-  align(t = &counts, to = 4)
-  align(t = &writes, to = 4)
-  put_number(t = &counts, value = 0x01020304, count = 3)
-  put_number(t = &writes, value = 0x01020304, count = 3)
-  patch(t = &counts, at = 0, value = 'z', count = 1)
-  patch(t = &writes, at = 0, value = 'z', count = 1)
+  counts.put("abc")
+  writes.put("abc")
+  counts.align(4)
+  writes.align(4)
+  counts.put_number(value = 0x01020304, count = 3)
+  writes.put_number(value = 0x01020304, count = 3)
+  counts.patch(at = 0, value = 'z', count = 1)
+  writes.patch(at = 0, value = 'z', count = 1)
   counts.used == 7 and writes.used == 7
   room[0..8] == "zbc\0\u{4}\u{3}\u{2}\0"
 }
@@ -178,7 +178,7 @@ export fn library_name(image: &Image, slots: &Slots, number: u64) -> [u8] {
   let at = named[number] else { return "" }
   let imports = image.imports
   let import = imports[at] else { return "" }
-  return text(of = &image, run = import.library)
+  return image.text(import.library)
 }
 
 // Whether `name` has a character, and none but the printable ones of ASCII without the space.
@@ -228,26 +228,25 @@ export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, to
   var count: u32 = 0
   var libraries: u32 = 0
   for i in 0..n {
-    let library = text(of = &image, run = imports[i].library)
-    let symbol = text(of = &image, run = imports[i].symbol)
-    let version = text(of = &image, run = imports[i].version)
+    let library = image.text(imports[i].library)
+    let symbol = image.text(imports[i].symbol)
+    let version = image.text(imports[i].version)
     if not is_name(name = library)
         or not is_name(name = symbol)
         or (length(version) != 0 and not is_name(name = version)) {
-      Texts.write(w = &told, text = "EXE03 Import `")
-      Texts.write(w = &told, text = library)
-      Texts.write(w = &told, text = "` `")
-      Texts.write(w = &told, text = symbol)
-      Texts.write(
-        w = &told,
-        text = "` needs names of printable ASCII characters without spaces, and a version, if any, such as `GLIBC_2.34`",
+      told.write("EXE03 Import `")
+      told.write(library)
+      told.write("` `")
+      told.write(symbol)
+      told.write(
+        "` needs names of printable ASCII characters without spaces, and a version, if any, such as `GLIBC_2.34`",
       )
       return false
     }
     // A program names few libraries.
     var home = libraries
     for l in 0..libraries {
-      if same_name(a = library_name(image = &image, slots = &to, number = l), b = library, folded = folded) {
+      if same_name(a = image.library_name(slots = &to, number = l), b = library, folded = folded) {
         home = l
         break
       }
@@ -257,17 +256,16 @@ export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, to
       libraries += 1
     }
     let hash = Maps.hash_text(text = symbol)
-    if let slot = Maps.find(of = &known, hash = hash, same = (k) {
-      let other = import_of(image = &image, slots = &to, slot = k)
-      text(of = &image, run = other.symbol) == symbol and (not folded or (homes[k] else 0) == home)
+    if let slot = known.find(hash = hash, same = (k) {
+      let other = image.import_of(slots = &to, slot = k)
+      image.text(other.symbol) == symbol and (not folded or (homes[k] else 0) == home)
     }) {
-      let other = import_of(image = &image, slots = &to, slot = slot)
-      if not folded and ((homes[slot] else 0) != home or text(of = &image, run = other.version) != version) {
-        Texts.write(w = &told, text = "EXE04 `")
-        Texts.write(w = &told, text = symbol)
-        Texts.write(
-          w = &told,
-          text = "` is imported from two libraries or in two versions, and Linux binds a name once. Import it one way.",
+      let other = image.import_of(slots = &to, slot = slot)
+      if not folded and ((homes[slot] else 0) != home or image.text(other.version) != version) {
+        told.write("EXE04 `")
+        told.write(symbol)
+        told.write(
+          "` is imported from two libraries or in two versions, and Linux binds a name once. Import it one way.",
         )
         return false
       }
@@ -276,7 +274,7 @@ export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, to
       of[i] = count
       first[count] = i else { return false }
       homes[count] = home else { return false }
-      if not Maps.insert(into = &known, hash = hash, number = clamp(count)) { return false }
+      if not known.insert(hash = hash, number = clamp(count)) { return false }
       count += 1
     }
   }
@@ -291,7 +289,7 @@ export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, to
 
 /// Tells that the program is too large for a file.
 export fn too_large(told: &Texts.Writer) {
-  Texts.write(w = &told, text = "EXE09 The program is too large: its code reaches no further than 2147479551 bytes")
+  told.write("EXE09 The program is too large: its code reaches no further than 2147479551 bytes")
 }
 
 // ---- The addresses in the code
@@ -331,10 +329,10 @@ export fn settle(code: &[u8], image: &Image, at: Places, slots: &Slots, told: &T
 }
 
 fn outside(what: [u8], at: u32, told: &Texts.Writer) -> bool {
-  Texts.write(w = &told, text = "EXE01 The compiler made a wrong program: the ")
-  Texts.write(w = &told, text = what)
-  Texts.write(w = &told, text = " at byte ")
-  Texts.write_u64(w = &told, value = at)
-  Texts.write(w = &told, text = " of the code leads outside")
+  told.write("EXE01 The compiler made a wrong program: the ")
+  told.write(what)
+  told.write(" at byte ")
+  told.write_u64(at)
+  told.write(" of the code leads outside")
   return false
 }

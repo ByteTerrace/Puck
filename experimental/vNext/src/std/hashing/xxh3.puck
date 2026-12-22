@@ -323,14 +323,14 @@ fn hash_long(data: [u8], out: &[u8; 16]) {
   let count = length(data)
   if count < stripe { return }
   let sums = stack(Accumulators)
-  reset(sums = &sums)
-  let _ = read_stripes(sums = &sums, data = data, least = stripe + 1)
-  finish_long(sums = &sums, last = data[count - stripe..count], count = count, out = out)
+  sums.reset()
+  let _ = sums.read_stripes(data = data, least = stripe + 1)
+  sums.finish_long(last = data[count - stripe..count], count = count, out = out)
 }
 
 /// Initializes `h` for a new XXH3-128 hash.
 export fn begin(h: &Hasher) {
-  reset(sums = &h.sums)
+  h.sums.reset()
   h.total_bytes = 0
   h.buffered = 0
 }
@@ -350,8 +350,8 @@ export fn update(h: &Hasher, data: [u8]) {
     h.buffered = used + length(data)
     return
   }
-  let _ = read_stripes(sums = &h.sums, data = h.buffer[stripe..], least = stripe)
-  let over = read_stripes(sums = &h.sums, data = data[length(room)..], least = stripe + 1)
+  let _ = h.sums.read_stripes(data = h.buffer[stripe..], least = stripe)
+  let over = h.sums.read_stripes(data = data[length(room)..], least = stripe + 1)
   let left = min(length(over), stripe)
   copy(to = h.buffer[0..stripe], from = h.buffer[buffer..])
   copy(to = h.buffer[stripe..], from = over)
@@ -367,6 +367,6 @@ export fn finish(h: &Hasher, out: &[u8; 16]) {
     hash_short(data = held, out = out)
     return
   }
-  let _ = read_stripes(sums = &h.sums, data = held, least = stripe + 1)
-  finish_long(sums = &h.sums, last = h.buffer[used..used + stripe], count = h.total_bytes, out = out)
+  let _ = h.sums.read_stripes(data = held, least = stripe + 1)
+  h.sums.finish_long(last = h.buffer[used..used + stripe], count = h.total_bytes, out = out)
 }

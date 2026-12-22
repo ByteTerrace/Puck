@@ -62,8 +62,8 @@ fn ready_stub(name: [u8; 32]) -> bool {
 // Appends a NUL-terminated argument; callers size the buffer for 512-byte roots and 1,023-byte arguments.
 const zero: [u8] = [0]
 positional fn put(w: &Texts.Writer, argument: [u8]) {
-  Texts.write(w = &w, text = argument)
-  Texts.write(w = &w, text = zero)
+  w.write(argument)
+  w.write(zero)
 }
 
 // Starts stub `program` with `run <store> [<server>] [--trial] --selected <name>`. Returns its exit code, or `none` if it
@@ -79,9 +79,9 @@ fn run_stub(trial: bool, program: [u8; 32], name: [u8; 32]) -> u32? {
   if trial { put(&w, "--trial") }
   // Guards against another selector promoting between this read and the child's own read.
   put(&w, "--selected")
-  Texts.write_hex(w = &w, bytes = name)
+  w.write_hex(name)
   put(&w, "")
-  let arguments = Texts.written(w = &w) else { return none }
+  let arguments = w.written() else { return none }
   let code = Os.run_program(path = path, arguments = arguments) else {
     Terminal.say(text = "refused: could not start stub ")
     Terminal.say(text = Bytes.borrow_c_string(p = path))
@@ -94,10 +94,10 @@ fn run_stub(trial: bool, program: [u8; 32], name: [u8; 32]) -> u32? {
   // Prior pre-launch refusals did not block execution; any stub refusal is reported by the stub itself.
   Terminal.forget()
   w.used = 0
-  Texts.write(w = &w, text = "the launcher ended with ")
-  Texts.write_u64(w = &w, value = code)
-  Texts.write(w = &w, text = "\n")
-  let line = Texts.written(w = &w) else { return code }
+  w.write("the launcher ended with ")
+  w.write_u64(code)
+  w.write("\n")
+  let line = w.written() else { return code }
   Terminal.note(text = line)
   return code
 }
@@ -215,26 +215,26 @@ fn try_stub(r: &Records.Record) -> Next {
     // Persist 1 before launch so a crash before startup still advances; the stub sets 2 on start. Reading 1 allows one
     // retry marked 2. Failure to spawn preserves the attempt.
     r.attempts = if r.attempts == 0 then 1 else 2
-    let marked = Records.replace(r = &r)
+    let marked = r.replace()
     if marked != .kept { return unkept(replaced = marked) }
     let ended: u32? = run_stub(trial = true, program = staged, name = staged)
     let code = ended else 0xFFFFFFFF
-    let found = Records.read(to = &r)
-    if found != .whole { return .ended(Records.refuse(found = found)) }
+    let found = r.read()
+    if found != .whole { return .ended(found.refuse()) }
     if r.active == staged { return if code == 2 then .again else .ended(code) }
     if r.trial != staged { return .again }
     // If spawning failed or every world was busy (`no_world_free`), the trial did not run; reset attempts and keep
     // `r.trial`.
     if code == no_world_free {
       r.attempts = 0
-      let _ = Records.replace(r = &r)
+      let _ = r.replace()
       return .ended(code)
     }
     clear = ended != none
   }
   r.attempts = 0
   if clear { r.trial = 0 }
-  let cleared = Records.replace(r = &r)
+  let cleared = r.replace()
   if cleared != .kept { return unkept(replaced = cleared) }
   if not clear { return .run_active }
   Terminal.say_name(before = "rolled back the trial stub ", name = staged, after = "\n")
@@ -268,8 +268,8 @@ fn launch() -> u32 {
   Http.set_server(at = if given then address(server) else address(r.server))
   if not Terminal.enter(create = false, who = "the selector") { return 1 }
   for round in 0..16 {
-    let found = Records.read(to = &r)
-    if found != .whole { return Records.refuse(found = found) }
+    let found = r.read()
+    if found != .whole { return found.refuse() }
     if not Views.is_zero(of = r.trial) {
       match try_alone(r = &r) {
         again { continue }
@@ -348,9 +348,9 @@ fn accepts(path: ptr, channel: [u8], name: [u8; 32]) -> bool {
   put(&w, Cas.root())
   put(&w, Http.server())
   put(&w, channel)
-  Texts.write_hex(w = &w, bytes = name)
+  w.write_hex(name)
   put(&w, "")
-  let arguments = Texts.written(w = &w) else { return false }
+  let arguments = w.written() else { return false }
   let code = Os.run_program(path = path, arguments = arguments) else { return false }
   return code == 0
 }

@@ -144,8 +144,8 @@ fn add(p: &Plan, title: [u8], of: Section) -> Part {
   let sections = p.sections
   sections[number] = section else { return Part(at = at, size = of.size, number = 0) }
   p.count = wrap(number + 1)
-  Executables.put(t = &p.titles, bytes = title)
-  Executables.put_number(t = &p.titles, value = 0, count = 1)
+  p.titles.put(title)
+  p.titles.put_number(value = 0, count = 1)
   return Part(at = at, size = of.size, number = number)
 }
 
@@ -174,7 +174,7 @@ fn together(slots: &Executables.Slots, a: u64, b: u64) -> bool {
 }
 
 fn version_of(image: &Executables.Image, slots: &Executables.Slots, slot: u64) -> [u8] {
-  return Executables.text(of = &image, run = Executables.import_of(image = &image, slots = &slots, slot = slot).version)
+  return image.text(image.import_of(slots = &slots, slot = slot).version)
 }
 
 // Numbers the versions, and puts the texts of new ones behind the `strings` bytes that the strings have so far.
@@ -321,23 +321,23 @@ const outermost = [0x07u8, 16]
 // Moves the place that the next operations speak of on by `by` bytes of code.
 fn advance(t: &Executables.Tape, by: u32) {
   if by < 64 {
-    Executables.put_number(t = &t, value = 0x40 | by, count = 1)
+    t.put_number(value = 0x40 | by, count = 1)
   } else if by < 1 << 8 {
-    Executables.put_number(t = &t, value = 0x02 | (by << 8), count = 2)
+    t.put_number(value = 0x02 | (by << 8), count = 2)
   } else if by < 1 << 16 {
-    Executables.put_number(t = &t, value = 0x03 | (u64(by) << 8), count = 3)
+    t.put_number(value = 0x03 | (u64(by) << 8), count = 3)
   } else {
-    Executables.put_number(t = &t, value = 0x04 | (u64(by) << 8), count = 5)
+    t.put_number(value = 0x04 | (u64(by) << 8), count = 5)
   }
 }
 
 // Writes the frames of all functions, as they are where the frames lie at `at`, the code at `code` and the table of
 // rows at `table`, and as many of the rows as there is room for.
 fn put_frames(t: &Executables.Tape, image: &Executables.Image, at: u64, code: u64, table: u64, rows: &[Row]) {
-  Executables.put_number(t = &t, value = 0, count = 8)
-  Executables.put(t = &t, bytes = at_entry)
-  Executables.align(t = &t, to = 8)
-  Executables.patch(t = &t, at = 0, value = sat(t.used - 4), count = 4)
+  t.put_number(value = 0, count = 8)
+  t.put(at_entry)
+  t.align(8)
+  t.patch(at = 0, value = sat(t.used - 4), count = 4)
   let functions = image.functions
   let returns = image.returns
   for i in 0..length(functions) {
@@ -348,32 +348,32 @@ fn put_frames(t: &Executables.Tape, image: &Executables.Image, at: u64, code: u6
       row.frame = wrap(at + start - table)
     }
     // The length, which is known at the end; how far back the first entry lies; the function; no data.
-    Executables.put_number(t = &t, value = 0, count = 4)
-    Executables.put_number(t = &t, value = t.used, count = 4)
-    Executables.put_number(t = &t, value = wrap(code + f.begin - (at + t.used)), count = 4)
-    Executables.put_number(t = &t, value = f.size, count = 4)
-    Executables.put_number(t = &t, value = 0, count = 1)
+    t.put_number(value = 0, count = 4)
+    t.put_number(value = t.used, count = 4)
+    t.put_number(value = wrap(code + f.begin - (at + t.used)), count = 4)
+    t.put_number(value = f.size, count = 4)
+    t.put_number(value = 0, count = 1)
     if f.begin == image.entry {
-      Executables.put(t = &t, bytes = outermost)
+      t.put(outermost)
     } else if f.unwind.count != 0 {
       advance(t = &t, by = 1)
-      Executables.put(t = &t, bytes = after_push)
+      t.put(after_push)
       advance(t = &t, by = 3)
-      Executables.put(t = &t, bytes = after_move)
+      t.put(after_move)
       var last: u32 = 4
       for k in 0..f.returns.count {
         let place = returns[f.returns.start + k] else { break }
         advance(t = &t, by = wrap(place - last))
-        Executables.put(t = &t, bytes = at_return)
+        t.put(at_return)
         advance(t = &t, by = 1)
-        Executables.put(t = &t, bytes = after_return)
+        t.put(after_return)
         last = wrap(place + 1)
       }
     }
-    Executables.align(t = &t, to = 8)
-    Executables.patch(t = &t, at = start, value = wrap(t.used - start - 4), count = 4)
+    t.align(8)
+    t.patch(at = start, value = wrap(t.used - start - 4), count = 4)
   }
-  Executables.put_number(t = &t, value = 0, count = 4)
+  t.put_number(value = 0, count = 4)
 }
 
 // ---- The file
@@ -392,11 +392,11 @@ fn segment(kind: Load, access: Access, at: u64, size: u64, memory: u64, align: u
 }
 
 fn span(kind: Load, access: Access, part: Part, align: u64) -> Segment {
-  return segment(kind = kind, access = access, at = part.at, size = part.size, memory = part.size, align = align)
+  return kind.segment(access = access, at = part.at, size = part.size, memory = part.size, align = align)
 }
 
 fn say(d: &Lists.List(Dynamic), tag: u64, value: u64) {
-  let _ = Lists.push(to = &d, item = Dynamic(tag = tag, value = value))
+  let _ = d.push(Dynamic(tag = tag, value = value))
 }
 
 /// Makes the file of the program `image`. Everything that it needs and the file itself is room from `from`, and the
@@ -404,7 +404,7 @@ fn say(d: &Lists.List(Dynamic), tag: u64, value: u64) {
 /// `from` has no room, which it does not tell.
 export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Writer) -> &[u8]? {
   let slots = stack(Executables.Slots)
-  if not Executables.bind(to = &slots, image = &image, folded = false, from = &from, told = &told) { return none }
+  if not slots.bind(image = &image, folded = false, from = &from, told = &told) { return none }
   let functions = image.functions
   let s = length(functions)
   let n = slots.count
@@ -418,15 +418,15 @@ export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Wr
   var strings: u64 = 1
   for l in 0..libraries {
     library_at[l] = clamp(strings)
-    strings = sat(strings + (length(Executables.library_name(image = &image, slots = &slots, number = l)) + 1))
+    strings = sat(strings + (length(image.library_name(slots = &slots, number = l)) + 1))
   }
   for k in 0..n {
     symbol_at[k] = clamp(strings)
-    let import = Executables.import_of(image = &image, slots = &slots, slot = k)
-    strings = sat(strings + (length(Executables.text(of = &image, run = import.symbol)) + 1))
+    let import = image.import_of(slots = &slots, slot = k)
+    strings = sat(strings + (length(image.text(import.symbol)) + 1))
   }
   let versions = stack(Versions)
-  strings = number_versions(to = &versions, image = &image, slots = &slots, strings = strings, from = &from) else {
+  strings = versions.number_versions(image = &image, slots = &slots, strings = strings, from = &from) else {
     return none
   }
   let asked = versions.libraries + versions.count
@@ -441,14 +441,12 @@ export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Wr
   p.titles.used = 2      // A zero byte, and the empty title of the empty section.
   p.at = size(Header) + segments * size(Segment)
   let symbols = n + 1
-  let interpreter_part = add(p = &p, title = ".interp", of = Section(size = length(interpreter)))
-  let hashes = add(
-    p = &p,
+  let interpreter_part = p.add(title = ".interp", of = Section(size = length(interpreter)))
+  let hashes = p.add(
     title = ".hash",
     of = Section(kind = .hash, size = 4 * (3 + symbols), link = dynamic_symbols, align = 8, entry = 4),
   )
-  let imported = add(
-    p = &p,
+  let imported = p.add(
     title = ".dynsym",
     of = Section(
       kind = .dynamic_symbols,
@@ -459,14 +457,12 @@ export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Wr
       entry = size(Symbol),
     ),
   )
-  let strings_part = add(p = &p, title = ".dynstr", of = Section(kind = .strings, size = strings))
-  let numbers = add(
-    p = &p,
+  let strings_part = p.add(title = ".dynstr", of = Section(kind = .strings, size = strings))
+  let numbers = p.add(
     title = ".gnu.version",
     of = Section(kind = .versions, size = 2 * symbols * versioned, link = dynamic_symbols, align = 2, entry = 2),
   )
-  let needs = add(
-    p = &p,
+  let needs = p.add(
     title = ".gnu.version_r",
     of = Section(
       kind = .needs,
@@ -476,8 +472,7 @@ export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Wr
       align = 8,
     ),
   )
-  let relocations = add(
-    p = &p,
+  let relocations = p.add(
     title = ".rela.dyn",
     of = Section(
       kind = .relocations,
@@ -487,24 +482,19 @@ export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Wr
       entry = size(Relocation),
     ),
   )
-  let table = add(p = &p, title = ".eh_frame_hdr", of = Section(size = 12 + size(Row) * s, align = 4))
+  let table = p.add(title = ".eh_frame_hdr", of = Section(size = 12 + size(Row) * s, align = 4))
   let measured = stack(Executables.Tape)
   let nowhere = room([Row; 0], &from) else { return none }
   put_frames(t = &measured, image = &image, at = 0, code = 0, table = 0, rows = nowhere)
-  let frames = add(p = &p, title = ".eh_frame", of = Section(size = measured.used, align = 8))
-  let constants = add(p = &p, title = ".rodata", of = Section(size = length(image.constants), align = 16))
+  let frames = p.add(title = ".eh_frame", of = Section(size = measured.used, align = 8))
+  let constants = p.add(title = ".rodata", of = Section(size = length(image.constants), align = 16))
   let read_end = p.at
   // What has rights of its own begins on a page of its own.
   p.at = Executables.up(x = p.at, to = page)
-  let code = add(
-    p = &p,
-    title = ".text",
-    of = Section(traits = .loaded | .execute, size = length(image.code), align = 16),
-  )
+  let code = p.add(title = ".text", of = Section(traits = .loaded | .execute, size = length(image.code), align = 16))
   // What is written, first what the loader seals.
   p.at = Executables.up(x = p.at, to = page)
-  let dynamic = add(
-    p = &p,
+  let dynamic = p.add(
     title = ".dynamic",
     of = Section(
       kind = .dynamic,
@@ -515,8 +505,7 @@ export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Wr
       entry = size(Dynamic),
     ),
   )
-  let table_of_slots = add(
-    p = &p,
+  let table_of_slots = p.add(
     title = ".got",
     of = Section(traits = .loaded | .write, size = 8 * n, align = 8, entry = 8),
   )
@@ -525,7 +514,7 @@ export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Wr
   var data = Part(at = sealed_end, size = 0, number = 0)
   if image.data != 0 {
     p.at = sealed_end
-    data = add(p = &p, title = ".data", of = Section(traits = .loaded | .write, size = image.data, align = 16))
+    data = p.add(title = ".data", of = Section(traits = .loaded | .write, size = image.data, align = 16))
   }
   let loaded_end = p.at
   if max(loaded_end, sealed_end) >= Executables.most_bytes {
@@ -533,8 +522,7 @@ export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Wr
     return none
   }
   // What no program loads.
-  let own_symbols = add(
-    p = &p,
+  let own_symbols = p.add(
     title = ".symtab",
     of = Section(
       kind = .symbols,
@@ -546,14 +534,13 @@ export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Wr
       entry = size(Symbol),
     ),
   )
-  let own_strings = add(
-    p = &p,
+  let own_strings = p.add(
     title = ".strtab",
     of = Section(kind = .strings, traits = Traits(0), size = length(image.names)),
   )
   // Its own title is one of its strings.
   let titles_length = sat(p.titles.used + 10)
-  let titles = add(p = &p, title = ".shstrtab", of = Section(kind = .strings, traits = Traits(0), size = titles_length))
+  let titles = p.add(title = ".shstrtab", of = Section(kind = .strings, traits = Traits(0), size = titles_length))
   let sections = Executables.up(x = p.at, to = 8)
   let count = min(p.count, most_sections)
 
@@ -608,12 +595,12 @@ export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Wr
   let places = slots.places
   for l in 0..libraries {
     names.used = library_at[l]
-    Executables.put(t = &names, bytes = Executables.library_name(image = &image, slots = &slots, number = l))
+    names.put(image.library_name(slots = &slots, number = l))
   }
   for k in 0..n {
-    let import = Executables.import_of(image = &image, slots = &slots, slot = k)
+    let import = image.import_of(slots = &slots, slot = k)
     names.used = symbol_at[k]
-    Executables.put(t = &names, bytes = Executables.text(of = &image, run = import.symbol))
+    names.put(image.text(import.symbol))
     // STB_GLOBAL and STT_FUNC. R_X86_64_GLOB_DAT puts the address of the symbol in its slot.
     asks[k + 1] = Symbol(name = symbol_at[k], kind = 0x12)
     let place = table_of_slots.at + 8 * k
@@ -626,7 +613,7 @@ export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Wr
     let texts = versions.texts
     for q in 0..versions.count {
       names.used = texts[q] else { return none }
-      Executables.put(t = &names, bytes = version_of(image = &image, slots = &slots, slot = (first[q] else 0)))
+      names.put(version_of(image = &image, slots = &slots, slot = (first[q] else 0)))
     }
     let part = &file[needs.at..needs.at + needs.size] else { return none }
     put_versions(to = part, image = &image, slots = &slots, versions = &versions, library_at = library_at)

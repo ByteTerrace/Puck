@@ -41,27 +41,27 @@ export fn hash(
 ) {
   let h = stack(Xxh3.Hasher)
   let part = stack([u8; 16])
-  Xxh3.begin(h = &h)
-  Xxh3.update(h = &h, data = "puck.state.v2\0")
-  Xxh3.update(h = &h, data = world)
+  h.begin()
+  h.update("puck.state.v2\0")
+  h.update(world)
   store(u64, part, t)
-  Xxh3.update(h = &h, data = part[0..8])
-  Xxh3.update(h = &h, data = simulation)
+  h.update(part[0..8])
+  h.update(simulation)
   let count = pages(bytes = u32(min(length(arena), 4294967295)))
   store(u32, part, count)
-  Xxh3.update(h = &h, data = part[0..4])
+  h.update(part[0..4])
   for i in 0..count {
     let now = page_of(all = arena, i = i)
     Xxh3.hash(data = now, out = part)
-    Xxh3.update(h = &h, data = part)
+    h.update(part)
     let before = digests[i * digest..][0..digest] else { continue }
     if before == part[..] { continue }
     let to = last[i * page..][0..length(now)] else { continue }
-    Snapshots.keep(s = &copying, changing = to)
+    copying.keep(to)
     Views.copy(to = to, from = now)
     Views.copy(to = before, from = part)
   }
-  Xxh3.finish(h = &h, out = out)
+  h.finish(out)
 }
 
 /// Restores `arena` to the state that `hash` saw last, from `last` and `digests`. Returns the number of pages that had

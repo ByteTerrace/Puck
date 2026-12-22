@@ -1,31 +1,27 @@
 # Executables
 
-The OS starts the selector and stub. The compiler makes their files with code that is written in Puck:
-[Elf](../src/compiler/elf.puck) and [Pe](../src/compiler/pe.puck) write one model of a program,
-[Executables](../src/compiler/executables.puck), as a file for Linux or for Windows.
-[Front.Executables.cs](../bootstrap/Compiler/Front/Front.Executables.cs) hands them the program and takes the file.
+The selector and stub use native [ELF](../src/compiler/elf.puck) or
+[PE](../src/compiler/pe.puck) files. The stub loads [PKM images](image.md).
 
 ## 1. The image
 
-- **Code, constants, data:** three sections mapped RX, R and RW; no section is ever writable and executable. The data
-  is a length: it is zero when the program starts.
-- **Imports:** a library, a symbol and a version for each function of the system, which may repeat. Each different one
-  gets one 8-byte slot (IAT on PE, GOT on ELF) that the OS loader binds before entry. The version names an ELF symbol
-  version such as `GLIBC_2.34` and is ignored on PE. Windows ignores the case of a library's name.
-- **Fixups:** code holds no absolute addresses; each fixup writes the signed distance in 32 bits from the end of its
-  instruction (`next`) to a byte of the code, the constants or the data, or to the slot of an import.
-- **Entry:** byte offset of the entry point in the code.
-- **Functions:** sorted by place, each with its offset, size and name, its `UNWIND_INFO` for Windows and the offsets of
-  its returns after restoring `rbp`. A function with unwind data begins with `push rbp; mov rbp, rsp`. One without
-  never changes `rsp`. Unwinding stops at the entry.
-- **Identity (optional, PE):** product, company, description, file name, version and its text; ignored on ELF.
+Both writers take the same [image](../src/compiler/executables.puck).
+Map code RX, constants R and zeroed data RW. Entry is a byte offset in code.
+Fixups hold a signed 32-bit distance from the end of the instruction to code,
+constants, data or an import slot. This limits the image to `2^31 − 1 − 4096` bytes.
 
-Each writer binds the imports, lays out the sections by their lengths, takes room for the whole file once and writes
-every part where it belongs.
+The loader binds one 8-byte slot per distinct import before entry. Use printable
+ASCII without spaces for library, symbol and optional version. PE folds library
+name case and ignores versions. ELF requires one library and version per symbol.
+
+List functions in code order with offsets, sizes, names, Windows unwind data
+and offsets of returns after restoring `rbp`. Outside the entry, a framed
+function starts with `push rbp` then `mov rbp, rsp`. A function without unwind
+data leaves `rsp` alone. Unwinding stops at the entry.
 
 ## 2. ELF64 (x86-64 Linux)
 
-An `ET_DYN` position-independent executable with file offsets equal to virtual addresses:
+Use `ET_DYN` with equal file offsets and virtual addresses.
 
 | Property | Encoding |
 |---|---|
@@ -45,31 +41,18 @@ Subsystem 2 selects Windows GUI and 3 selects the console.
 
 | Property | Encoding |
 |---|---|
-| Headers and base | DOS header (`e_lfanew = 0x40`), COFF header (AMD64, `EXECUTABLE_IMAGE`, `LARGE_ADDRESS_AWARE`) and PE32+ optional header with zero timestamp and checksum; preferred base `0x140000000`, no `.reloc`, `DYNAMIC_BASE`, `HIGH_ENTROPY_VA`, `NX_COMPAT` and `TERMINAL_SERVER_AWARE` |
-| Sections | `.text` RX, `.rdata` R (read-only data then imports), `.data` RW, `.pdata`/`.xdata` R, `.rsrc` R; 4 KiB pages, 512-byte file alignment, empty sections omitted |
-| Imports and unwind | per library in first-use order: 8-aligned IAT after read-only data in `.rdata` (directory 12), lookup table, descriptors (directory 1), hint/name entries and library names; `.pdata` (directory 3) and version-1 `.xdata` without handlers or chaining |
-| Resources (`.rsrc`) | present when the identity is given (directory 2, ascending IDs, 8-aligned, US English 1033): `RT_VERSION` 1 (`VS_VERSION_INFO`, `040904B0` strings) and `RT_MANIFEST` 1 (`PerMonitorV2`, `longPathAware`, `asInvoker`, Windows 11, `windowsSettings` in `asm.v3` with per-element settings namespace) |
+| Header | `e_lfanew = 0x40`, AMD64, `EXECUTABLE_IMAGE`, `LARGE_ADDRESS_AWARE`. Zero timestamp and checksum. Base `0x140000000`, no `.reloc`. Set `DYNAMIC_BASE`, `HIGH_ENTROPY_VA`, `NX_COMPAT` and `TERMINAL_SERVER_AWARE` |
+| Sections | `.text` RX, `.rdata` R, `.data` RW, `.pdata` and `.xdata` R, `.rsrc` R. Omit empty sections. Align pages to 4 KiB and file offsets to 512 bytes |
+| Imports | In `.rdata` after constants, place the 8-aligned IAT (directory 12), lookup tables, descriptors (1), hint/name entries and library names. Keep library order by first use |
+| Unwind | `.pdata` (directory 3) and version-1 `.xdata` without handlers or chaining |
+| Optional identity | `.rsrc` (directory 2), 8-aligned, US English 1033. Sort by ID so Windows can binary search. `RT_VERSION` 1 precedes `RT_MANIFEST` 1 |
 
-The UTF-8 manifest names `{company}.{product}.{file stem}` (replace non-ASCII-alphanumerics in each part with
-`-`), type `win32`, architecture `amd64`, version as supplied and `uiAccess=false`. Windows ignores settings
-under the wrong XML namespace. The fixed version uses the same four numbers for file and product, no flags or
-date, `VOS_NT_WINDOWS32` and `VFT_APP`. Supply matching translation and strings for company, description, file
-version, internal name (stem), original filename, product and product version.
+Use matching file and product versions in `VS_VERSION_INFO` and the `040904B0`
+strings. The UTF-8 manifest names `{company}.{product}.{file stem}`, replacing
+each non-ASCII-alphanumeric in a part with `-`. Set `win32`, `amd64`, `asInvoker`
+and `uiAccess=false`. Put `windowsSettings` in `asm.v3` and give `PerMonitorV2`
+and `longPathAware` their own settings namespace. Windows ignores misplaced settings.
 
-`puckc link --platform windows --product {name} --company {name} --version {a.b.c.d}` takes the output filename,
-defaults the description to the product and uses the numeric version for both strings unless `--description` or
-`--version-text` overrides them.
-
-`Pe.stamp` makes such a file once more, without its Authenticode signature and with another version if one is given. It
-takes only the writer's own form: it makes the file again from its sections, entry and identity, and every byte must
-come out the same, except the checksum and directory 4 of a signed file.
-
-## Refusals
-
-| Code | What it refuses |
-|---|---|
-| `EXE01` | A fixup or an entry outside its section. The compiler is wrong, not the program. |
-| `EXE03` | An import whose library, symbol or version is no name of printable ASCII characters without spaces |
-| `EXE04` | On Linux, a symbol from two libraries or in two versions, because the loader binds a name once |
-| `EXE09` | A program that needs more than `2^31 − 1 − 4096` bytes of memory |
-| `EXE50` | Identity texts other than 1–128 characters without controls, surrogates or outer whitespace; a version other than four numbers in 0–65535 |
+Stamp only a file that reproduces byte for byte from its sections, entry and
+identity. For a signed file exclude the certificate and allow changes to the
+checksum and directory 4. Restamping strips the signature.

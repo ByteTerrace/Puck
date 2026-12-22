@@ -26,6 +26,11 @@ public sealed partial class Checker {
     }
 
     void Noted(Span at, Ty type, string? member, Uses use) {
+        // A script lies in its struct as a member, and is declared by itself.
+        if (member is not null && type is Ty.Record { Home: { } its } of && of.Find(member) is >= 0 and var i && ScriptSymbol.Is(of.Members[i].Type)) {
+            Noted(at, its, member, null, use);
+            return;
+        }
         var (home, name) = type switch { Ty.Record r => (r.Home, r.Name), Ty.Enum e => (e.Home, e.Name), _ => (null, "") };
         Noted(at, home, name, member, use);
     }

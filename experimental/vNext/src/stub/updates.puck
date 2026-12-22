@@ -25,7 +25,7 @@ positional fn refuse_update(text: [u8]) { Terminal.say_failure(text = text, afte
 /// launcher digest and returns `true`.
 export fn update(selected: &[u8; 32]) -> bool {
   let r = stack(Records.Record)
-  if Records.read(to = &r) != .whole or Views.is_zero(of = r.trial) {
+  if r.read() != .whole or Views.is_zero(of = r.trial) {
     return update_alone(selected = selected, waiting = false)
   }
   // If another process holds the trial lock while testing it, defer record changes until that trial settles.
@@ -40,7 +40,7 @@ export fn update(selected: &[u8; 32]) -> bool {
 // waiting is true when this process holds the trial lock and may replace an unstarted pending trial.
 fn update_alone(selected: &[u8; 32], waiting: bool) -> bool {
   let r = stack(Records.Record)
-  if Records.read(to = &r) != .whole { return true }
+  if r.read() != .whole { return true }
   if not Views.is_zero(of = selected) and selected != r.active { return false }
   selected = r.active
   if not waiting and not Views.is_zero(of = r.trial) { return true }
@@ -153,12 +153,12 @@ fn publish(was: &Records.Record, text: [u8], m: &Release.Manifest, name: [u8; 32
     ) {
       return true
     }
-    Records.drop(list = &worlds)
+    worlds.drop()
   }
   let fresh = stack(Records.Record)
   var replaced = Records.Replaced.changed
   for attempt in 0..64 {
-    if Records.read(to = &fresh) != .whole {
+    if fresh.read() != .whole {
       replaced = .refused
       break
     }
@@ -180,7 +180,7 @@ fn publish(was: &Records.Record, text: [u8], m: &Release.Manifest, name: [u8; 32
       fresh.manifest = name
       fresh.sequence = m.sequence
     }
-    replaced = Records.replace(r = &fresh)
+    replaced = fresh.replace()
     if replaced != .changed { break }
   }
   if replaced != .kept {
@@ -202,7 +202,7 @@ export fn give_worlds(text: [u8], plays: &[Replays.Play], after: [u8], to: &Reco
   if give(worlds = to.worlds, text = text, plays = &plays, after = after, make = false) { return true }
   // Another copy of the game can start at the same time, and only one may make the world of a family: look again under
   // the lock.
-  Records.drop(list = &to)
+  to.drop()
   let lock = Records.take_lock()
   if lock == 0 {
     Records.refuse_world(consequence = after)
@@ -210,7 +210,7 @@ export fn give_worlds(text: [u8], plays: &[Replays.Play], after: [u8], to: &Reco
   }
   let given = list(to = &to) and give(worlds = to.worlds, text = text, plays = &plays, after = after, make = true)
   Os.close(file = lock)
-  Records.drop(list = &to)
+  to.drop()
   return given and list(to = &to)
 }
 
@@ -246,7 +246,7 @@ fn make_world(family: [u8; 64], after: [u8]) -> bool {
     refuse(text = "refused: the OS gave no random bytes for a new world's name", after = after)
     return false
   }
-  if Records.make_world(r = &born) == .kept { return true }
+  if born.make_world() == .kept { return true }
   Records.refuse_world(consequence = after)
   return false
 }
@@ -286,13 +286,13 @@ export fn install(channel: [u8], own: [u8; 32]) -> bool {
     return false
   }
   let current = stack(Records.Record)
-  var found = Records.read(to = &current)
+  var found = current.read()
   if found != .whole {
-    if not Records.may_begin(found = found) {
-      let _ = Records.refuse(found = found)
+    if not found.may_begin() {
+      let _ = found.refuse()
       return false
     }
-    let created = Records.replace(r = &r)
+    let created = r.replace()
     if created == .kept {
       Terminal.say_number(before = "installed head ", number = r.sequence, after = " ")
       Terminal.say_name(before = "", name = r.manifest, after = "\n")
@@ -302,9 +302,9 @@ export fn install(channel: [u8], own: [u8; 32]) -> bool {
       Records.refuse_change(consequence = "; nothing was installed\n")
       return false
     }
-    found = Records.read(to = &current)
+    found = current.read()
     if found != .whole {
-      let _ = Records.refuse(found = found)
+      let _ = found.refuse()
       return false
     }
   }

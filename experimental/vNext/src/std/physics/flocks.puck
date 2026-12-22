@@ -354,7 +354,7 @@ workload(
   v: fixed64x3 in -20..=20,
 ) {
   let m = Mean(total = (x * one_raw, y * one_raw, z * one_raw), weight = one_raw)
-  add(m = m, v = v, weight = 1)
+  m.add(v = v, weight = 1)
 }
 
 // Divides `total` by `weight` rounded ties-to-even. Because a weighted mean lies within its inputs' range, `sat` never
@@ -371,12 +371,12 @@ positional fn mean(m: Mean) -> fixed64x3 {
 }
 
 property(p: fixed64x3, q: fixed64x3, wp: fixed64 in 0..=1, wq: fixed64 in 0..=1) {
-  let m = mean(add(m = add(m = nothing, v = p, weight = wp), v = q, weight = wq))
+  let m = nothing.add(v = p, weight = wp).add(v = q, weight = wq).mean()
   // Returns zero without weight; otherwise stays within input bounds regardless of accumulation order.
   wp + wq > 0 or m == 0
   wp + wq == 0 or (all(m >= min(p, q)) and all(m <= max(p, q)))
   wq > 0 or wp == 0 or m == p
-  mean(add(m = add(m = nothing, v = q, weight = wq), v = p, weight = wp)) == m
+  nothing.add(v = q, weight = wq).add(v = p, weight = wp).mean() == m
 }
 
 // Gallery model, not recorded: matches the three means in `src/Puck.World.Server/WorldPopulation.Flock.cs:272` over 16
@@ -386,7 +386,7 @@ workload(
   y: i64 in -20 * one_raw..=20 * one_raw,
   z: i64 in -20 * one_raw..=20 * one_raw,
 ) {
-  mean(Mean(total = (x * 1048576, y * 1048576, z * 1048576), weight = 1048576))
+  Mean(total = (x * 1048576, y * 1048576, z * 1048576), weight = 1048576).mean()
 }
 
 // ---- steering
@@ -524,8 +524,8 @@ export fn evaluate(
   var cohesion = nothing
   for n in neighbors {
     if n.index == own { continue }
-    cohesion = add(m = cohesion, v = n.offset, weight = n.cohesion)
-    alignment = add(m = alignment, v = n.velocity, weight = n.alignment)
+    cohesion = cohesion.add(v = n.offset, weight = n.cohesion)
+    alignment = alignment.add(v = n.velocity, weight = n.alignment)
     var repulsion: fixed64x3 = (0, 0, 0)
     if weights.radius > 0 {
       let distance = sqrt(sum(n.offset * n.offset))
@@ -536,11 +536,11 @@ export fn evaluate(
         repulsion = way * share
       }
     }
-    separation = add(m = separation, v = repulsion, weight = 1)
+    separation = separation.add(v = repulsion, weight = 1)
   }
-  let separate = mean(separation)
-  let align = project_direction(v = mean(alignment), normal = normal)
-  let cohere = project_direction(v = mean(cohesion), normal = normal)
+  let separate = separation.mean()
+  let align = project_direction(v = alignment.mean(), normal = normal)
+  let cohere = project_direction(v = cohesion.mean(), normal = normal)
   let s: fixed64x3 = separate * weights.separation
   let a: fixed64x3 = align * weights.alignment
   let c: fixed64x3 = cohere * weights.cohesion
@@ -615,23 +615,23 @@ example {
 // Expected FNV-1a hashes of the C# engine over 400 generated cases per function.
 example {
   let d = stack(Draws)
-  trials(d = &d, seed = 1, case = (h) { mixed(h, normalize_or_zero(v = wides(&d))) }) == 0x180328D0136C49DD
-  trials(d = &d, seed = 2, case = (h) { mixed(h, clamp_length(v = wides(&d))) }) == 0xC905A737906F9C5C
-  trials(d = &d, seed = 3, case = (h) {
-    let v = wides(&d)
-    mixed(h, project_direction(v = v, normal = normalize_or_zero(v = drawn_plane(&d))))
+  d.trials(seed = 1, case = (h) { mixed(h, normalize_or_zero(v = d.wides())) }) == 0x180328D0136C49DD
+  d.trials(seed = 2, case = (h) { mixed(h, clamp_length(v = d.wides())) }) == 0xC905A737906F9C5C
+  d.trials(seed = 3, case = (h) {
+    let v = d.wides()
+    mixed(h, project_direction(v = v, normal = normalize_or_zero(v = d.drawn_plane())))
   }) == 0x4DA64C110F9FDF3C
-  trials(d = &d, seed = 4, case = (h) {
-    let own = draw(&d) % 1000
-    let other = draw(&d) % 1000
-    mixed(h, coincident_separation(own = own, other = other, normal = normalize_or_zero(v = drawn_plane(&d))))
+  d.trials(seed = 4, case = (h) {
+    let own = d.draw() % 1000
+    let other = d.draw() % 1000
+    mixed(h, coincident_separation(own = own, other = other, normal = normalize_or_zero(v = d.drawn_plane())))
   }) == 0x8E048AD29E5DD529
-  trials(d = &d, seed = 5, case = (h) {
-    let preference = smalls(&d, 18)
-    let velocity = smalls(&d, 20)
-    let goal = smalls(&d, 20)
-    let plane = drawn_plane(&d)
-    let weight = drawn_weight(&d)
+  d.trials(seed = 5, case = (h) {
+    let preference = d.smalls(18)
+    let velocity = d.smalls(20)
+    let goal = d.smalls(20)
+    let plane = d.drawn_plane()
+    let weight = d.drawn_weight()
     mixed(
       h,
       blend(
@@ -640,11 +640,11 @@ example {
         goal = goal,
         plane = plane,
         goal_weight = weight,
-        inertia = drawn_weight(&d),
+        inertia = d.drawn_weight(),
       ),
     )
   }) == 0x0FB31C877EBC8325
-  trials(d = &d, seed = 6, case = (h) { evaluated(h, &d) }) == 0xCB8803EE2EFC4FC1
+  d.trials(seed = 6, case = (h) { evaluated(h, &d) }) == 0xCB8803EE2EFC4FC1
 }
 
 // Gallery model, not recorded: matches `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:102` and
@@ -656,9 +656,9 @@ workload crowd(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
   d.count = 0
   let scene = stack([Neighbor; 16])
   for i in 0..16 {
-    let off = smalls(&d, 16)
+    let off = d.smalls(16)
     let rise: fixed64 = if grounded then 0 else off.y
-    let velocity = clamp_length(v = smalls(&d, 17))
+    let velocity = clamp_length(v = d.smalls(17))
     let cohesion: fixed64 = if (i + 1) % 3 == 0 then 0 else 1
     scene[i] = Neighbor(
       index = i + 1,
@@ -681,7 +681,7 @@ workload huddle(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
   d.count = 0
   let scene = stack([Neighbor; 16])
   for i in 0..16 {
-    let velocity = clamp_length(v = smalls(&d, 17))
+    let velocity = clamp_length(v = d.smalls(17))
     let cohesion: fixed64 = if (i + 1) % 3 == 0 then 0 else 1
     scene[i] = Neighbor(index = i + 1, offset = (0, 0, 0), velocity = velocity, cohesion = cohesion, alignment = 1)
   }
@@ -908,33 +908,33 @@ positional fn draw(d: &Draws) -> u64 {
 
 // Generates a signed `bits`-bit raw fixed64 value centered at zero, returning 0 one time in eight.
 positional fn small(d: &Draws, bits: u64 in 2..=62) -> fixed64 {
-  let r = draw(&d)
+  let r = d.draw()
   if r & 7 == 0 { return 0 }
   return from_raw(i64((r >> 3) & ((1 << bits) - 1)) - (1 << i64(bits - 1)))
 }
 
 positional fn smalls(d: &Draws, bits: u64 in 2..=62) -> fixed64x3 {
-  return (small(&d, bits), small(&d, bits), small(&d, bits))
+  return (d.small(bits), d.small(bits), d.small(bits))
 }
 
 // Generates a raw fixed64 value of arbitrary scale via arithmetic right shift, clamped above i64 min.
 positional fn wide(d: &Draws) -> fixed64 {
-  let r = wrap(i64(draw(&d)))
-  return from_raw(max(r >> (draw(&d) % 64), least(i64) + 1))
+  let r = wrap(i64(d.draw()))
+  return from_raw(max(r >> (d.draw() % 64), least(i64) + 1))
 }
 
-positional fn wides(d: &Draws) -> fixed64x3 { return (wide(&d), wide(&d), wide(&d)) }
+positional fn wides(d: &Draws) -> fixed64x3 { return (d.wide(), d.wide(), d.wide()) }
 
 // Returns 0, 1, or a uniform value in 0..=1.
 positional fn drawn_weight(d: &Draws) -> fixed64 in 0..=1 {
-  let r = draw(&d)
+  let r = d.draw()
   return if r % 4 == 0 then 0 else if r % 4 == 1 then 1 else from_raw(i64((r >> 2) % 65537))
 }
 
 // Returns zero (3D), (0, 1, 0), (0, 0, -3), or a random vector.
 positional fn drawn_plane(d: &Draws) -> fixed64x3 {
-  let k = draw(&d) % 4
-  return if k < 3 then planes[k] else smalls(&d, 18)
+  let k = d.draw() % 4
+  return if k < 3 then planes[k] else d.smalls(18)
 }
 const planes: [fixed64x3; 3] = [(0, 0, 0), (0, 1, 0), (0, 0, -3)]
 
@@ -955,28 +955,28 @@ fn trials(d: &Draws, seed: u64, case: fn(h: u64) -> u64) -> u64 {
 
 // Mixes what `evaluate` gives for a drawn scene of up to 16 neighbors.
 positional fn evaluated(h: u64, d: &Draws) -> u64 {
-  let own = draw(&d) % 8
-  let many = draw(&d) % 17
-  let r = draw(&d)
+  let own = d.draw() % 8
+  let many = d.draw() % 17
+  let r = d.draw()
   let weights = Weights(
     radius = if r % 4 == 0 then 0 else from_raw(i64((r >> 2) % (1 << 21))),
-    separation = drawn_weight(&d),
-    alignment = drawn_weight(&d),
-    cohesion = drawn_weight(&d),
-    goal = drawn_weight(&d),
-    inertia = drawn_weight(&d),
+    separation = d.drawn_weight(),
+    alignment = d.drawn_weight(),
+    cohesion = d.drawn_weight(),
+    goal = d.drawn_weight(),
+    inertia = d.drawn_weight(),
   )
-  let plane = drawn_plane(&d)
-  let velocity = smalls(&d, 20)
-  let goal = smalls(&d, 20)
+  let plane = d.drawn_plane()
+  let velocity = d.smalls(20)
+  let goal = d.smalls(20)
   let neighbors = stack([Neighbor; 16])
   for i in 0..many {
     neighbors[i] = Neighbor(
-      index = draw(&d) % 8,
-      offset = if draw(&d) % 4 == 0 then (0, 0, 0) else smalls(&d, 22),
-      velocity = smalls(&d, 20),
-      cohesion = drawn_weight(&d),
-      alignment = drawn_weight(&d),
+      index = d.draw() % 8,
+      offset = if d.draw() % 4 == 0 then (0, 0, 0) else d.smalls(22),
+      velocity = d.smalls(20),
+      cohesion = d.drawn_weight(),
+      alignment = d.drawn_weight(),
     )
   }
   let s = evaluate(

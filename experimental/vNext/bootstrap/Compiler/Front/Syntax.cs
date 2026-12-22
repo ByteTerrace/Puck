@@ -175,7 +175,9 @@ public sealed unsafe class Tree : IDisposable {
 /// <summary>Lightweight handle to a node inside a <see cref="Compiler.Tree"/>.</summary>
 public readonly record struct Syntax(Tree Tree, int Id) {
     Dictionary<int, int>? Replacements { get; init; }
-    Syntax At(int id) => this with { Id = Replacements?.GetValueOrDefault(id, id) ?? id };
+    /// <summary>For a call <c>x.f(...)</c>, whether <c>x</c> is its first argument. No part of it is told.</summary>
+    internal bool Leads { get; init; }
+    Syntax At(int id) => this with { Id = Replacements?.GetValueOrDefault(id, id) ?? id, Leads = false };
 
     /// <summary>Replaces calls from the inside out. Each block has its own scope, so its statements are separate inputs.</summary>
     internal Syntax RewriteCalls(Func<Syntax, Syntax> rewrite) {

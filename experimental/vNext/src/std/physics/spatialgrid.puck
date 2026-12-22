@@ -127,7 +127,7 @@ property(seed: u64, n: u32 in 1..=48, width: fixed64 in 0.25..=8, spread: fixed6
     p.cell == cell(at = p.position, width = width)
     any(for q in points { q.index == p.index and q.position == p.position })
   }
-  for k in 1..length(placed) { comes_before(a = placed[k - 1], b = placed[k]) }
+  for k in 1..length(placed) { placed[k - 1].comes_before(placed[k]) }
   // `cells` partitions `placed` in order.
   var at: u32 = 0
   for c in cells {
@@ -206,13 +206,13 @@ fn retain(kept: &[Neighbor], written: u64, c: Neighbor) -> u64 {
   var at = written
   if at >= length(kept) {
     let last = kept[length(kept) - 1] else { return written }
-    if nearer(a = last, b = c) { return written }
+    if last.nearer(c) { return written }
     at = length(kept) - 1
   }
   let now = at + 1
   // Shift farther entries right to open the insertion slot.
   for _ in 1..now {
-    if at == 0 or nearer(a = kept[at - 1], b = c) { break }
+    if at == 0 or kept[at - 1].nearer(c) { break }
     kept[at] = kept[at - 1]
     at -= 1
   }
@@ -349,14 +349,14 @@ property(
   ) else { return false }
   written <= budget
   let others = stack([Neighbor; n])
-  for i in 0..n { others[i] = seen_from(me = me, p = points[i], radius = radius) else worst }
+  for i in 0..n { others[i] = me.seen_from(p = points[i], radius = radius) else worst }
   // Each kept result is one of the others within the radius, and they are in order.
   for f in found[0..written] { f != worst and any(for o in others { o == f }) }
-  for k in 1..written { nearer(a = found[k - 1], b = found[k]) }
+  for k in 1..written { found[k - 1].nearer(found[k]) }
   // When budget covers all points, they are the nearest: each has as many nearer ones as stand before it.
   if budget >= n {
     written == min(count(for o in others where o != worst), 6)
-    for k in 0..written { count(for o in others where nearer(a = o, b = found[k])) == k }
+    for k in 0..written { count(for o in others where o.nearer(found[k])) == k }
   }
 }
 

@@ -421,15 +421,14 @@ export fn rows(of: [T], span: Span) -> [T]? where T in any {
 
 /// The text of the symbol numbered `symbol`, empty for one that there is not.
 export fn text(of: &Module, symbol: u32) -> [u8] {
-  let span = Lists.get(of = &of.symbols, index = symbol) else { return "" }
+  let span = of.symbols.get(symbol) else { return "" }
   return rows(of = of.text.items, span = span) else ""
 }
 
 /// The number of the symbol `name`, or `none` if nothing in the module has the name.
 export fn find(of: &Module, name: [u8]) -> u32? {
   if length(name) == 0 { return 0 }
-  return Maps.find(
-    of = &of.symbol_index,
+  return of.symbol_index.find(
     hash = Maps.hash_text(text = name),
     same = (number) { text(of = &of, symbol = number) == name },
   )
@@ -438,8 +437,8 @@ export fn find(of: &Module, name: [u8]) -> u32? {
 /// The number of the symbol `name`, which it gets here if the module does not have it yet, or `none` if `from` has no
 /// room.
 export fn symbol(of: &Module, name: [u8], from: &Memory.Source) -> u32? {
-  if not start(&of, &from) { return none }
-  if let known = find(of = &of, name = name) { return known }
+  if not of.start(&from) { return none }
+  if let known = of.find(name) { return known }
   let number = of.symbols.count
   let span = Span(at = of.text.count, count = u32(length(name))) else { return none }
   if number > Maps.most { return none }
@@ -453,12 +452,12 @@ export fn symbol(of: &Module, name: [u8], from: &Memory.Source) -> u32? {
 /// The number of the shape `like` with `parts`, which it gets here if the module does not have it yet, or `none` if
 /// `from` has no room. What `like` says of its parts is not read.
 export fn shape(of: &Module, like: Shape, parts: [u32], from: &Memory.Source) -> u32? {
-  if not start(&of, &from) { return none }
+  if not of.start(&from) { return none }
   var hash = hash(like.each, hash(like.type))
   hash = hash(like.align, hash(like.count, hash))
   for i in 0..length(parts) { hash = hash(parts[i], hash) }
-  if let known = Maps.find(of = &of.shape_index, hash = hash, same = (number) {
-    if let other = Lists.get(of = &of.shapes, index = number) {
+  if let known = of.shape_index.find(hash = hash, same = (number) {
+    if let other = of.shapes.get(number) {
       other.type == like.type
           and other.each == like.each
           and other.count == like.count
@@ -504,14 +503,14 @@ positional fn through(span: &Span, count: u32) { span.count = sat(count - span.a
 
 /// Has `function` end where the tables of the module end, after `begin` and all of its rows.
 export fn finish(of: &Module, function: &Function) {
-  through(&function.steps, of.steps.count)
-  through(&function.values, of.values.count)
-  through(&function.regions, of.regions.count)
-  through(&function.operands, of.operands.count)
-  through(&function.numbers, of.numbers.count)
-  through(&function.distances, of.distances.count)
-  through(&function.fillers, of.fillers.count)
-  through(&function.names, of.names.count)
+  function.steps.through(of.steps.count)
+  function.values.through(of.values.count)
+  function.regions.through(of.regions.count)
+  function.operands.through(of.operands.count)
+  function.numbers.through(of.numbers.count)
+  function.distances.through(of.distances.count)
+  function.fillers.through(of.fillers.count)
+  function.names.through(of.names.count)
 }
 
 /// Shows the code of `function` in `to`. Returns `false` if its rows do not lie in the module's tables.
@@ -531,7 +530,7 @@ export fn show(of: &Module, function: Function, to: &Body) -> bool {
 
 /// The function that `symbol` names, or `none`.
 export fn function(of: &Module, symbol: u32) -> Function? {
-  let all = Lists.used(of = &of.functions)
+  let all = of.functions.used()
   for i in 0..length(all) { if all[i].name == symbol { return all[i] } }
   return none
 }

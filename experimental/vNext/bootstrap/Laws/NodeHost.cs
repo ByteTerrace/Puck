@@ -236,8 +236,6 @@ public sealed unsafe class NodeHost : IDisposable {
 
     public Digest Digest(string path) => new(Bytes(path));
     public Fingerprint Fingerprint(string path) => Formats.Fingerprint.Read(Bytes(path));
-    // Converts a pool-relative byte offset into a live pointer.
-    public nint In(string pool, ulong offset) => pools[PoolNumber(pool)].At + (nint)offset;
 
     // Calls an export of the node's entry image directly, as another node thread would.
     public ulong Call(ModuleProduct entry, string export, params long[] args) {
