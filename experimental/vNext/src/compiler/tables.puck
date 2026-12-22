@@ -347,6 +347,12 @@ export positional fn shown(c: &Checking.Checking, table: u32) -> Checking.Found 
   return Places.view(&c, type, at, c.number(.u64, count(&c, table), c.draft.here()), false)
 }
 
+/// What a loop over the table with the number [table] - 1 goes over. It has no address: a turn reads its [element].
+export positional fn rows(c: &Checking.Checking, table: u32) -> Places.Seen {
+  let of = (c.tables.get(wrap(table - 1)) else Checking.Table()).of
+  return Places.Seen(length = c.number(.u64, count(&c, table), c.draft.here()), of = of)
+}
+
 /// The bytes of the table with the number [table] - 1, which has nothing else.
 export positional fn bytes(c: &Checking.Checking, table: u32) -> [u8] {
   let values = (c.tables.get(wrap(table - 1)) else Checking.Table()).values

@@ -56,8 +56,8 @@ fn questions(n: u32 in 0..=300) -> u32 {
 
 property(n: u32 in 1..=300) { questions(n = n) <= n * (32 - lzcnt(n - 1)) }
 
-/// Does what [sort] does for any number of elements. [scratch] holds two numbers for each element. Returns `false`, and
-/// changes nothing, if it is shorter.
+/// Does what [sort] does for any number of elements. Up to 7 elements need no [scratch], and more need two numbers in
+/// it for each. Returns `false`, and changes nothing, if it is shorter.
 export fn sort_with_scratch(items: &[T], scratch: &[u32], less: fn(a: T, b: T) -> bool) -> bool where T in any {
   let n = length(items)
   if n <= short {
@@ -79,6 +79,10 @@ export fn sort_with_scratch(items: &[T], scratch: &[u32], less: fn(a: T, b: T) -
 }
 
 example {
+  let small = stack([u32; 7])
+  small[6] = 1
+  sort_with_scratch(items = small, scratch = small[0..0], less = (a, b) { a > b }) and small[0] == 1
+
   let many = stack([u32; 4097])
   // Scratch memory for one element too few changes nothing.
   not sort_with_scratch(items = many, scratch = stack([u32; 8193]), less = (a, b) { a < b })

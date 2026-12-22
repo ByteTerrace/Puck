@@ -60,7 +60,9 @@ public static class Program {
                                                   Estimate each `workload` block with inlining and with every call kept separate,
                                                   for the baseline target (Zen 2) or with --upper the upper target (Zen 4),
                                                   and print the difference.
-        puckc both [<Module>|"<reason>"|other|same]... Run the checker written in Puck beside the one in C# over the compiler's source.
+        puckc both [--upper] [<Module>|"<reason>"|other|same]...
+                                                  Run the checker written in Puck beside the one in C# over the compiler's source. --upper runs
+                                                  its code for the upper target (Zen 4) and needs such a processor. What it finds must be the same.
         puckc states [--keep]                     Play every world of the checkout for ten minutes of its time, as fast as it computes,
                                                   and name those that end in another state than spec/states.txt says. --keep writes it.
         puckc times [--keep] [--runs n]           Time each compiler stage on std, the node, and each world, cold and warm,
@@ -249,7 +251,7 @@ public static class Program {
                 case "--product" or "--company" or "--version" or "--version-text" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
                 case "--code" when args[0] == "ask": listing = true; break;
-                case "--upper" when args[0] is "ask" or "prices" or "uses" or "find" or "facts": upper = true; break;
+                case "--upper" when args[0] is "both" or "ask" or "prices" or "uses" or "find" or "facts": upper = true; break;
                 case "--and" when args[0] is "reference" or "ask" or "rename" or "change" or "move": programs.Add(paths = []); break;
                 case "--check" when args[0] == "format": fix = false; break;
                 case "--keep" when args[0] is "prices" or "times" or "states": fix = true; break;
@@ -371,14 +373,20 @@ public static class Program {
         if (args is ["both", ..]) {
             if (Programs.Home() is not { } at) throw new IOException("both must be run inside a Puck vNext checkout");
             if (Front.From is not null) {
-                return Both.Say(at, args[1..], Shelf.Of(output), Console.WriteLine) ? 0 : 1;
+                if (upper) Console.WriteLine("this runs the checker's code for the upper target (Zen 4)");
+                return Both.Say(at, paths, Shelf.Of(output), Console.WriteLine) ? 0 : 1;
+            }
+            if (upper && !X64.Tier.UpperRuns) {
+                Console.Error.WriteLine("puckc: this processor does not run the code for the upper target (Zen 4). Leave out --upper to run the checker's code for Zen 2.");
+                return 1;
             }
             // The checker as its source is now, so that nobody makes a seed to see what a change does.
             var trial = Path.GetTempFileName();
             try {
                 var kept = Shelf.Of(output);
                 try {
-                    File.WriteAllBytes(trial, Front.Grown(at, kept));
+                    var (grown, above) = Front.Grow(at, kept, upper);
+                    File.WriteAllBytes(trial, (above ?? grown).Code);
                 } catch (InvalidOperationException e) {
                     Console.Error.WriteLine($"puckc: there is no checker to run: {e.Message}");
                     return 1;

@@ -1,16 +1,26 @@
-/// Growable lists, maps, sets and indexes: when one is full, it takes more capacity from a source of memory, such as an
-/// arena or a heap.
+/// Growable lists, rings, maps, sets and indexes: when one is full, it takes more capacity from a source of memory,
+/// such as an arena, a heap or a buffer.
 ///
 ///     let names = stack(Lists.List(Name))
 ///     let prices = stack(Maps.Map(Item, u32))
 ///     if not Growable.push(to = &names, item = name, from = &arena.source) { return none }
 ///     if not Growable.put(into = &prices, key = item, value = 7, from = &arena.source) { return none }
 ///
-/// They are those of [Lists], [Maps], [Sets] and [Indexes], and every function there works on them as before. One that
-/// starts empty gets its first memory here. A full list doubles its capacity, so any number of pushes copy fewer than
-/// twice as many elements in all, and the last allocation of an arena grows in place, with no copy. Where the source
-/// cannot double it, the list gets as much as it needs. The entries of a map and the keys of a set are such lists. An
-/// index has at least 16 slots, which double when three quarters of them hold a number, and move into the new memory.
+/// They are those of [Lists], [Rings], [Maps], [Sets] and [Indexes], and every function there works on them as before.
+/// One that starts empty gets its first memory here. A full list doubles its capacity, so any number of pushes copy
+/// fewer than twice as many elements in all, and the last allocation of an arena grows in place, with no copy. Where
+/// the source cannot double it, the list gets as much as it needs. The entries of a map and the keys of a set are such
+/// lists. An index has at least 16 slots, which double when three quarters of them hold a number, and move into the new
+/// memory.
+///
+/// What grows here must have started empty, or in memory of the same source. A list, ring, map, set or index over other
+/// memory, such as a `stack` array, cannot grow: an arena refuses to resize a block that is not its own, and a heap
+/// would spoil the memory beside it. To start on the stack and go on in a heap, take a [Buffers.Buffer] over the array
+/// as the source, and let the list start empty.
+///
+///     let buffer = stack(Buffers.Buffer)
+///     buffer.over(room = stack([u8; 1024]), next = &heap.source)
+///     if not Growable.push(to = &names, item = name, from = &buffer.source) { return none }
 ///
 /// A view of a list that has grown since can show memory that is no longer its own. An arena keeps the old memory, with
 /// the elements as they were, until it is next reset or closed. A heap frees it at once, so a view of it is a view of
@@ -25,6 +35,7 @@ import Arenas
 import Bits
 import Indexes
 import Memory
+import Rings
 import Sets
 import Lists
 import Maps
@@ -156,6 +167,61 @@ property(seed: u64, steps: u32 in 0..=600, bytes: u32 in 0..=65536) {
 }
 
 struct Pair { key: u64 = 0 at: u32 = 0 kind: u32 = 0 }
+
+/// Gives [of] capacity for at least [least] elements. Returns `false`, and changes nothing, if [from] cannot supply the
+/// memory.
+export fn reserve_ring(of: &Rings.Ring(T), least: u64, from: &Memory.Source) -> bool where T in zeroed {
+  let have = length(of.items)
+  if least <= have { return true }
+  let wanted = max(least, have * 2, first_capacity)
+  return moved_ring(of = &of, count = wanted, from = &from)
+      or (least < wanted and moved_ring(of = &of, count = least, from = &from))
+}
+
+// Moves the elements of [of] into memory for [count] of them. That memory may grow in place only where they lie in one
+// part: around the end there would then be a hole in their middle.
+fn moved_ring(of: &Rings.Ring(T), count: u64, from: &Memory.Source) -> bool where T in zeroed {
+  let before = of.items
+  if length(of.second()) == 0 {
+    of.items = room([T; count], &from, before) else { return false }
+    return true
+  }
+  let more = room([T; count], &from) else { return false }
+  if not of.move_into(more) { return false }
+  let _ = room([T; 0], &from, before)
+  return true
+}
+
+/// Puts [item] at the end of [to], which takes more memory from [from] if it is full. Returns `false`, and changes
+/// nothing, if there is none. Where a ring may not grow without end, call [Rings.push_latest] from there on.
+export fn push_ring(to: &Rings.Ring(T), item: T, from: &Memory.Source) -> bool where T in zeroed {
+  return to.push(item) or (reserve_ring(of = &to, least = u64(to.count) + 1, from = &from) and to.push(item))
+}
+
+// A ring that grows in an arena of [bytes] bytes is at each step the one that had its capacity from the start, and where
+// the arena is used up it stays as it was.
+property(seed: u64, steps: u32 in 0..=400, bytes: u32 in 0..=16384) {
+  let arena = stack(Arenas.Arena)
+  arena.over(&stack([u8; 16400])[0..bytes + 16])
+  let grown = stack(Rings.Ring(u32))
+  let whole = stack(Rings.Ring(u32))
+  whole.items = stack([u32; 400])
+  for i in 0..steps {
+    let draw = hash(wrap(seed + i))
+    if draw % 8 < 5 {
+      let fits = push_ring(to = &grown, item = i, from = &arena.source)
+      if fits { whole.push(i) }
+      fits or bytes < 16384
+    } else if draw % 8 < 7 {
+      (grown.pop() else steps) == (whole.pop() else steps)
+    } else {
+      // Another list takes the place after the ring, so that it cannot always grow where it lies.
+      let _ = room([u8; 16], &arena.source)
+    }
+    grown.count == whole.count
+    for k in 0..grown.count { (grown.get(k) else steps) == (whole.get(k) else 0) }
+  }
+}
 
 /// Gives [of] capacity for at least [least] numbers, in new memory from [from] if it has less, and gives the old memory
 /// back. Returns `false`, and changes no number, if there is none. An index that has no slots yet takes
