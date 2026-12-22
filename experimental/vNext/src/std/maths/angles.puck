@@ -42,7 +42,7 @@ const arc: [i64; 65] = [for j in 0..65 {
     var sum: i128 = 0
     for i in 0..14 {
       let n = 2 * i + 2
-      sum = wrap(sum + term)
+      wrap(sum += term)
       term = wrap(-times(a = times(a = term, b = x), b = x)) / (n * (n + 1))
     }
     wrap(i64(min(wrap(sum + (1 << (pi_bits - 64))) >> (pi_bits - 63), (1 << 63) - 1)))

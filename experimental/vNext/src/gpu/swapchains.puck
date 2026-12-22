@@ -132,7 +132,7 @@ fn take_oldest(d: &Device.Block, s: &Block) -> u32 {
     // No subsequent acquire can retire this chain; wait for idle before destroying.
     if d.observed(d.vk.deviceWaitIdle()) != .success { return none }
     destroy(d = &d, s = &s, c = &c)
-    s.retired = wrap(s.retired + 1)
+    wrap(s.retired += 1)
     return i
   }
   return none
@@ -160,8 +160,7 @@ fn make(d: &Device.Block, c: &Chain, info: Vk.SwapchainCreateInfoKHR) -> Vk.Resu
 // Retrieves the images, builds views/semaphores, and attaches depth if enabled. After a failure count tells how many
 // images have both, for clear.
 fn fill(d: &Device.Block, c: &Chain) -> Vk.Result {
-  let images = stack([u32; 1])
-  images[0] = most_images
+  let images = stack([most_images])
   let got = d.vk.getSwapchainImagesKHR(c.handle, address(images), address(c.images))
   if got != .success { return got }
   if d.depth and not d.make_depth(width = c.width, height = c.height, out = &c.depth) { return .not_ready }
@@ -178,8 +177,8 @@ fn fill(d: &Device.Block, c: &Chain) -> Vk.Result {
   return .success
 }
 
-// Configures FIFO presentation, minImageCount + 1 images (capped at 8 and maxImageCount), current transform, and
-// opaque alpha when supported.
+// Configures the device's way of presentation, minImageCount + 1 images (capped at 8 and maxImageCount), current
+// transform, and opaque alpha when supported.
 fn describe(
   d: &Device.Block,
   said: &Vk.SurfaceCapabilitiesKHR,
@@ -198,7 +197,7 @@ fn describe(
     imageUsage = .color_attachment,
     preTransform = said.currentTransform,
     compositeAlpha = if alpha & .opaque != .none then .opaque else lowest(alpha),
-    presentMode = .fifo,
+    presentMode = d.mode,
     clipped = 1,
     oldSwapchain = replaced,
   )
@@ -282,7 +281,7 @@ fn retire(host: Host, d: &Device.Block, s: &Block, handed: bool) {
     if not held and not take_gate(host = host, s = &s) { return }
     held = true
     destroy(d = &d, s = &s, c = &c)
-    s.retired = wrap(s.retired + 1)
+    wrap(s.retired += 1)
   }
   if held and not handed { open_gate(host = host, s = &s) }
 }

@@ -1,0 +1,75 @@
+/// Crates that are packed on the stack: `stack(value)` is room for a struct or a list, with the value in it.
+module Crates
+
+/// What a crate holds.
+export enum Goods { fish salt rope }
+
+/// One crate.
+export struct Crate { goods: Goods weight: u32 = 7 count: u8 = 0 }
+
+/// Crates in a row.
+export struct Row { crates: [Crate; 4] length: u32 = 0 }
+
+/// From the first to the last.
+export struct Span { low: u32 = 0 high: u32 = 0 } where low <= high
+
+fn load(of: &Crate, more: u32) { sat(of.weight += more) }
+fn made(weight: u32) -> Crate { return Crate(goods = .fish, weight = weight) }
+fn heavier(of: &Crate, by: u32) -> u32 {
+  of.load(by)
+  return of.weight
+}
+
+/// What a crate of [weight] weighs with [more] in it, in the short form and in the long one.
+export fn packed(weight: u32, more: u32) -> bool {
+  let short = stack(Crate(goods = .salt, weight = weight))
+  let long = stack(Crate)
+  long = Crate(goods = .salt, weight = weight)
+  short.load(more)
+  long.load(more)
+  return short.weight == long.weight and short.goods == .salt and short.count == long.count
+}
+
+/// The sum of [a], [b] and four.
+export fn total(a: u32, b: u32) -> u64 {
+  let all = stack([a, b, 3])
+  all[2] = 4
+  return sum(for one in all { u64(one) })
+}
+
+/// The weights of a struct that holds an array, and of a list of structs.
+export fn stacked() -> bool {
+  let row = stack(Row(length = 2))
+  row.crates[1].weight = 9
+  let crates = stack([Crate(goods = .rope, weight = 1), made(weight = 5), row.crates[1]])
+  return row.crates[0].weight == 7 and row.length == 2 and crates[1].weight == 5 and crates[2].weight == 9
+}
+
+/// The value [at] of [values] in a crate of its own, or 0 where there is none.
+export fn picked(values: [u32], at: u32) -> u32 {
+  let crate = stack(made(weight = values[at])) else { return 0 }
+  return crate.weight
+}
+
+/// A copy of [of] weighs three, and [of] what it did.
+export fn copied(of: &Crate) -> bool {
+  let before = of.weight
+  let mine = stack(of)
+  mine.weight = 3
+  return mine.weight == 3 and of.weight == before
+}
+
+/// How far a span of its own reaches.
+export fn reach(from: u32 in 0..9) -> u32 {
+  let span = stack(Span(low = from, high = from + 1))
+  return span.high - span.low
+}
+
+property(weight: u32, more: u32) { packed(weight = weight, more = more) }
+
+example {
+  total(a = 1, b = 2) == 7 and stacked() and reach(from = 3) == 1
+  heavier(of = stack(Crate(goods = .rope)), by = 2) == 9
+  picked(values = [1, 2], at = 1) == 2 and picked(values = [1, 2], at = 2) == 0
+  copied(of = stack(Crate(goods = .rope)))
+}

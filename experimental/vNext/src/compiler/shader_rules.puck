@@ -36,7 +36,7 @@ positional fn step(w: &Walk) -> bool {
   let count = head >> 16
   w.number = head & 0xFFFF
   w.operands = w.words[u64(w.at) + 1..u64(w.at) + count] else { return false }
-  w.at = sat(w.at + count)
+  sat(w.at += count)
   return true
 }
 

@@ -28,7 +28,7 @@ fn upper(a: u64, b: u64) -> u64 { return mul_wide(a, b) >> 64 }
 // Returns 1 / n! scaled by 2^64.
 fn part(n: u32 in 2..=17) -> u64 {
   var product: u128 = 1
-  for i in 2..n + 1 { product = wrap(product * i) }
+  for i in 2..n + 1 { wrap(product *= i) }
   return wrap(u64((1 << 64) / max(product, 1)))
 }
 // Horner coefficients 1/12! .. 1/2! for e^-u (u <= 1/4). What is left out adds less than 2^-54, and the doublings of [bend]

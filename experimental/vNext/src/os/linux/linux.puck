@@ -191,8 +191,9 @@ export fn surface_extension() -> ptr { return "VK_KHR_xcb_surface" }
 
 export fn windows() -> bool { return true }
 
-// Connects to the X server named by DISPLAY, maps a window, and opens gamepads.
-export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]) -> bool {
+// Connects to the X server named by DISPLAY, maps a window, and opens gamepads. The window is always shown: no driver
+// was tried yet with one that is not mapped.
+export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8], shown: bool) -> bool {
   let connect = xcb(host, "xcb_connect")
   if connect == null { return false }
   let c = xcb_connect(at = connect, display = null, screen = null)
@@ -230,9 +231,7 @@ fn make_window(host: Host, w: &Block) {
   let screen = &XScreen(xcb_setup_roots_iterator(at = xcb(host, "xcb_setup_roots_iterator"), setup = setup))
   w.root = screen.root
   w.window = xcb_generate_id(at = xcb(host, "xcb_generate_id"), c = w.conn)
-  let values = stack([u32; 2])
-  values[0] = screen.black
-  values[1] = hears_structure | hears_exposure
+  let values = stack([screen.black, hears_structure | hears_exposure])
   xcb_create_window(
     at = xcb(host, "xcb_create_window"),
     c = w.conn,
@@ -279,8 +278,7 @@ fn describe_window(host: Host, w: &Block, title: [u8]) {
 }
 
 positional fn set_number(host: Host, w: &Block, name: [u8], type: Atom, value: u32) {
-  let one = stack([u32; 1])
-  one[0] = value
+  let one = stack([value])
   xcb_change_property(
     at = xcb(host, "xcb_change_property"),
     c = w.conn,
@@ -346,7 +344,7 @@ export fn pump(host: Host, os: &[u8; 4096], ring: ptr) -> bool {
   w.ring = ring
   w.time = wrap(u32(wrap(host.now_ns() - w.started) / 1000000))
   pump_window(host = host, w = &w)
-  w.pumps = wrap(w.pumps + 1)
+  wrap(w.pumps += 1)
   if w.display_dirty { read_display(host = host, w = &w) }
   if w.cycle != 0 and w.pumps & 255 == 0 { w.varies = varies(w = &w, fd = w.cards[w.card & 3], crtc = w.crtc) }
   w.pump_pads()

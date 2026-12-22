@@ -15,9 +15,7 @@ public static unsafe partial class Front {
     [StructLayout(LayoutKind.Sequential)]
     readonly struct Gathering { readonly Tree.View items; readonly int count; public ReadOnlySpan<byte> Bytes => items.Of<byte>()[..count]; }
     [StructLayout(LayoutKind.Sequential)]
-    readonly struct Said { readonly Tree.View to; readonly long used; readonly byte full; public string Text => Encoding.UTF8.GetString(to.Of<byte>()[..(int)used]); }
-    [StructLayout(LayoutKind.Sequential)]
-    struct Carried { public Tree.Arena Arena; public Gathering Program; public int Steps; public Gathering Dropped, Open; public int Refused; public Said Text, Member, Key; }
+    struct Carried { public Tree.Arena Arena; public Gathering Program; public int Steps; public Gathering Dropped, Open; public int Refused; public Tree.View Said, Member, Key; }
 
     /// <summary>Derives the program that takes the state of the blocks <paramref name="before"/> to the blocks <paramref name="after"/>, by <c>src/compiler/derivation.puck</c>.</summary>
     /// <param name="cuts">Whether it holds or drops what no longer fits, as only an author's own run may.</param>
@@ -28,21 +26,22 @@ public static unsafe partial class Front {
             var all = (Carried*)((delegate* unmanaged<byte*, long, byte*, long, int, nint, nint>)made.Value.Derive)(a, was.Length, b, now.Length, cuts ? 1 : 0, made.Value.System);
             if (all == null) throw new InvalidOperationException("the system gave no memory to derive a migration in");
             try {
-                var refused = all->Refused == 0 ? null : new Refusal($"LAY{all->Refused:00}", all->Text.Text) { Path = all->Member.Text, Key = all->Key.Text is { Length: > 0 } key ? key : null };
+                var refused = all->Refused == 0 ? null : new Refusal($"LAY{all->Refused:00}", Text(all->Said)) { Path = Text(all->Member), Key = Text(all->Key) is { Length: > 0 } key ? key : null };
                 return new((byte[])[.. BitConverter.GetBytes(all->Steps), .. all->Program.Bytes], Texts(all->Dropped.Bytes), Texts(all->Open.Bytes), refused);
             } finally {
                 Close((nint)all);
             }
         }
+        static string Text(Tree.View of) => Encoding.UTF8.GetString(of.Of<byte>());
         static byte[] Told(IEnumerable<Carrying> blocks) {
             var w = new ByteWriter();
             var all = blocks.ToList();
             w.U32(all.Count);
             foreach (var b in all) {
-                w.Str(b.Key).U16(b.Was.Count);
+                w.Str(b.Key).U64(b.Begins).U16(b.Was.Count);
                 foreach (var key in b.Was) w.Str(key);
                 var layout = b.Layout.Encode();
-                w.U32(layout.Length).Bytes(layout).U32(b.At).U32(b.Begins).U8(b.Migrates ? 1 : 0);
+                w.U32(b.At).U8(b.Migrates ? 1 : 0).U32(layout.Length).Bytes(layout);
             }
             return w.ToArray();
         }

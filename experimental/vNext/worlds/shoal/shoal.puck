@@ -11,7 +11,7 @@ fn front(school: [Fish; 8]) -> fixed64x2 { return school[0].pos }
 fn slots(x: fixed64x2) -> i64x2 in 0..16 { return clamp(floor((x + 1) * 8), 0, 15) }
 fn mark(grid: &[[u8; 16]; 16], pos: fixed64x2) {
   let (x, y) = slots(x = pos)
-  grid[y][x] = sat(grid[y][x] + 1)
+  sat(grid[y][x] += 1)
 }
 
 tick {

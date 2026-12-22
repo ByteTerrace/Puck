@@ -77,7 +77,7 @@ export fn switch_to(p: &Block) {
 
 /// Initializes the timing record for the upcoming frame at timestamp [began] (ns).
 export fn begin_record(p: &Block, began: u64) {
-  if p.left != 0 { p.next.between = wrap(p.next.between + sat(began - p.left)) }
+  if p.left != 0 { wrap(p.next.between += sat(began - p.left)) }
   p.next.began = began
   p.next.refresh = p.display.at
   p.records[wrap(p.presented + 1) & 63] = p.next
@@ -86,8 +86,8 @@ export fn begin_record(p: &Block, began: u64) {
 /// Accumulates elapsed time for a frame attempt that obtained no swapchain image.
 export fn no_image(p: &Block, began: u64, now: u64) {
   p.left = now
-  p.next.lost = wrap(p.next.lost + sat(now - began))
-  p.next.tries = wrap(p.next.tries + 1)
+  wrap(p.next.lost += sat(now - began))
+  wrap(p.next.tries += 1)
 }
 
 /// Finalizes pacing accumulators after a presented frame finishes waiting at timestamp [now] (ns).
@@ -172,7 +172,7 @@ fn took_effect(p: &Block, id: u64, since: u64, at: u64) {
   if p.doubted < doubts { return }
   p.doubted = 0
   if p.doubt == 0 { return }
-  p.lead = wrap(p.lead + late_step)
+  wrap(p.lead += late_step)
   r.move(wrap(r.holds + p.doubt * cycle))
   // The frames after it, and the one that is not begun yet, come at least one refresh after the one before.
   for i in 1..8 {
@@ -195,10 +195,10 @@ export fn presented(p: &Block, id: u64, now: u64) {
   let r = &p.records[id & 63]
   r.presented = now
   if r.holds != 0 and now > r.holds {
-    p.lead = wrap(p.lead + late_step)
+    wrap(p.lead += late_step)
     r.move(wrap(r.holds + (wrap(now - r.holds) / max(p.display.cycle, 1) + 1) * p.display.cycle))
   }
-  p.lead = wrap(p.lead - sat(p.lead - p.display.cycle / 2) / 4096)
+  wrap(p.lead -= sat(p.lead - p.display.cycle / 2) / 4096)
   if id % epoch == 0 and p.lately != 0 {
     p.least = p.lately
     p.lately = 0

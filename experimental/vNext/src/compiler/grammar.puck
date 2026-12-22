@@ -48,7 +48,8 @@ export positional struct Meant {
 /// by the same numbers. No list of parts is kept: the tokens of a node that lie in none of its parts are its own.
 ///
 /// An assignment with a sign, such as `+=`, has as its first part the whole sum: a binary node of the place, the sign
-/// with its `=`, and the value ([adds]). So the sum that is assigned and the place that it goes to are one node.
+/// with its `=`, and the value ([adds]). So the sum that is assigned and the place that it goes to are one node. In
+/// `wrap(x += e)` that sum is the argument of a call, which is the first part of the assignment.
 ///
 /// Beside the nodes: the tokens that are written twice, by number, and in bytes the spans that recovery gave up, the
 /// lines of which only the first mistake is told, and the misspelt keywords.
@@ -74,11 +75,11 @@ export fn node(of: &Tree, id: u32) -> Node { return of.nodes[id] else Node(id, 0
 /// Returns the kind of the node [id], or [SyntaxKind.Error] for a number past the last.
 export fn kind(of: &Tree, id: u32) -> SyntaxKind { return of.kinds[id] else .Error }
 
-/// Returns whether the node [id] is an assignment with a sign, such as `+=`, whose first part is then the binary node
-/// of its sum.
+/// Returns whether the node [id] is an assignment with a sign, such as `+=`, or the argument that holds one in `wrap(x
+/// += e)`: its first part is then the binary node of the sum.
 export fn adds(of: &Tree, id: u32) -> bool {
   let sum = wrap(id + 1)
-  if of.kind(id) != .Assign or of.kind(sum) != .Binary { return false }
+  if (of.kind(id) != .Assign and of.kind(id) != .Argument) or of.kind(sum) != .Binary { return false }
   // The sum begins with what is added to, and after that stand the sign and its `=`.
   let second = wrap(of.node(wrap(sum + 1)).end + 1)
   return second < of.node(sum).end and of.tokens.token(second).kind == .Assign
@@ -315,7 +316,7 @@ positional fn take(p: &Parser) {
   if p.kind == .Number and (wrong or worthless) { Said.add(&p.lost, Span(p.start, p.end), &p.book) }
   if p.kind == .End { return }
   p.before = p.end
-  p.at = wrap(p.at + 1)
+  wrap(p.at += 1)
   p.look()
 }
 
@@ -385,7 +386,7 @@ positional fn waits_within(p: &Parser) -> bool {
   var level: i32 = 0
   for i in p.at..p.count {
     let kind = p.kind_at(i)
-    if kind == .OpenBrace or kind == .CloseBrace { level = wrap(level + opens(kind)) }
+    if kind == .OpenBrace or kind == .CloseBrace { wrap(level += opens(kind)) }
     if level == 0 { return false }
     let next = p.kind_at(wrap(i + 1))
     if (next == .Name or next == .Number or next == .OpenParen)
@@ -401,8 +402,8 @@ positional fn waits_within(p: &Parser) -> bool {
 positional fn starts_handed(p: &Parser) -> bool {
   if p.kind != .OpenParen { return false }
   var i = wrap(p.at + 1)
-  while p.kind_at(i) == .Name and p.kind_at(wrap(i + 1)) == .Comma bound Views.most { i = wrap(i + 2) }
-  if p.kind_at(i) == .Name { i = wrap(i + 1) }
+  while p.kind_at(i) == .Name and p.kind_at(wrap(i + 1)) == .Comma bound Views.most { wrap(i += 2) }
+  if p.kind_at(i) == .Name { wrap(i += 1) }
   return p.kind_at(i) == .CloseParen and p.kind_at(wrap(i + 1)) == .OpenBrace
 }
 
@@ -434,6 +435,20 @@ positional fn at_compound(p: &Parser) -> bool {
   return p.next == .Assign and precedence(kind = p.kind, word = "") > compares and p.joined(wrap(p.at + 1))
 }
 
+// Whether the call that begins here holds an assignment with a sign: `wrap(x += e)`.
+positional fn cuts_step(p: &Parser) -> bool {
+  if p.next != .OpenParen or not Near.holds("wrap sat", p.word) { return false }
+  var level: i32 = 0
+  for i in wrap(p.at + 1)..p.count {
+    let kind = p.kind_at(i)
+    wrap(level += opens(kind))
+    if level == 0 or kind == .OpenBrace or kind == .CloseBrace { return false }
+    let steps = kind == .Plus or kind == .Minus or kind == .Star or kind == .Slash
+    if level == 1 and steps and p.kind_at(wrap(i + 1)) == .Assign and p.joined(wrap(i + 1)) { return true }
+  }
+  return false
+}
+
 // Whether `++` or `--` stands here with nothing after it that they could be signs of.
 positional fn at_step(p: &Parser) -> bool {
   if (p.kind != .Plus and p.kind != .Minus) or p.next != p.kind or not p.joined(wrap(p.at + 1)) { return false }
@@ -453,7 +468,7 @@ positional fn starts_type(p: &Parser) -> bool {
   for i in p.at..p.count {
     let kind = p.kind_at(i)
     if kind == .OpenBrace or kind == .CloseBrace { return false }
-    level = wrap(level + opens(kind))
+    wrap(level += opens(kind))
     if level == 1 and (kind == .Semicolon or kind == .Comma) { return kind == .Semicolon }
     if level == 0 {
       let next = wrap(i + 1)
@@ -539,7 +554,7 @@ positional fn is_unsure(p: &Parser) -> bool {
   var level: i32 = 0
   for back in 1..=p.at {
     let first = wrap(p.at - back)
-    level = wrap(level + opens(p.kind_at(first)))
+    wrap(level += opens(p.kind_at(first)))
     if level > 0 { return any(for i in first..p.at where precedence(kind = p.kind_at(i), word = p.text(i)) > 0) }
   }
   return false
@@ -592,7 +607,7 @@ positional fn expect_as(p: &Parser, want: Words.TokenKind, sample: [u8]) -> bool
     p.take()
     if want == .OpenBrace and p.kind == .OpenBrace and p.again(p.at) {
       p.drop(false)
-      p.skew = wrap(p.skew - 1)
+      wrap(p.skew -= 1)
     }
     return true
   }
@@ -720,7 +735,7 @@ positional fn extra_brace(p: &Parser) {
       and p.next_fresh
       and p.column_of(next) >= p.column
       and not p.begins_item(next) {
-    p.skew = wrap(p.skew + 1)
+    wrap(p.skew += 1)
     p.stray("Unexpected `}` before the next indented line\nsuggestion: ", "")
   }
 }
@@ -733,14 +748,14 @@ positional fn close_block(p: &Parser) {
   let was_astray = p.astray != none
   p.lacks("}")
   if not was_astray { p.astray = p.before }
-  p.skew = wrap(p.skew - 1)
+  wrap(p.skew -= 1)
 }
 
 // The token after the type, expression or statement that begins at token [from].
 positional fn after_part(p: &Parser, from: u32) -> u32 {
   var level: i32 = 0
   for i in from..p.count {
-    level = wrap(level + opens(p.kind_at(i)))
+    wrap(level += opens(p.kind_at(i)))
     let next = p.kind_at(wrap(i + 1))
     if next == .End or (level <= 0 and (opens(next) < 0 or next == .Comma)) { return wrap(i + 1) }
   }
@@ -818,7 +833,7 @@ positional fn enter_item(p: &Parser) {
   for i in p.at..p.count {
     if i != p.at and p.begins_item(i) { break }
     let kind = p.kind_at(i)
-    if kind == .OpenBrace or kind == .CloseBrace { p.skew = wrap(p.skew + opens(kind)) }
+    if kind == .OpenBrace or kind == .CloseBrace { wrap(p.skew += opens(kind)) }
   }
 }
 
@@ -832,7 +847,7 @@ positional fn skip(p: &Parser, place: u32 in 0..length(places)) {
   let meant = if place == in_module then nearest_item(p.word, "") else Near.nearest(p.word, words)
   var level: i32 = 0
   while p.kind != .End bound Views.most {
-    if p.kind == .OpenBrace or (level > 0 and p.kind == .CloseBrace) { level = wrap(level + opens(p.kind)) }
+    if p.kind == .OpenBrace or (level > 0 and p.kind == .CloseBrace) { wrap(level += opens(p.kind)) }
     p.take()
     if p.begins_item(p.at) { break }
     if level <= 0
@@ -1024,7 +1039,7 @@ positional fn postfix(p: &Parser) {
   } else if kind == .OpenBrace and p.gives_block() {
     p.block()
     return
-  } else if p.word == "match" and not p.fresh {
+  } else if p.word == "match" and (not p.fresh or p.follows_bracket()) {
     // A match is a value: the last expression of each arm.
     p.match_statement()
     return
@@ -1055,6 +1070,12 @@ positional fn postfix(p: &Parser) {
       return
     }
   }
+}
+
+// Whether an argument begins here, also on a new line.
+positional fn follows_bracket(p: &Parser) -> bool {
+  let before = p.kind_at(wrap(p.at - 1))
+  return before == .OpenParen or before == .Comma
 }
 
 // Whether a block can stand here as a value, that of its last expression: as an element of a list, or after the `=` of a
@@ -1104,13 +1125,13 @@ positional fn arguments(p: &Parser, claims: bool) {
       p.close(one, .Argument)
       break
     }
-    if not p.starts_expr() {
+    if not p.starts_expr() and p.word != "match" {
       p.stray_for("a value")
       p.close(one, .Error)
       continue
     }
     let before = p.kind_at(wrap(p.at - 1))
-    if (before == .Assign or before == .OpenParen) and p.starts_handed() { p.handed() } else { p.expression() }
+    if (before == .Assign or before == .OpenParen) and p.starts_handed() { p.handed() } else { p.given() }
     p.close(one, .Argument)
     if p.ends_arguments() or (p.kind != .Comma and not p.starts_expr()) { break }
     p.need(.Comma)
@@ -1272,10 +1293,10 @@ positional fn block(p: &Parser) {
       p.close(from, .Block)
       return
     }
-    p.skew = wrap(p.skew + 1)
+    wrap(p.skew += 1)
   }
   let on_line = not p.fresh
-  p.column = wrap(p.column + 2)
+  wrap(p.column += 2)
   while p.kind != .End bound Views.most {
     // What is left of a line on which the parser lost its way.
     let left = p.astray != none and not on_line and not p.fresh
@@ -1294,7 +1315,7 @@ positional fn block(p: &Parser) {
     p.extra_brace()
   }
   p.close_block()
-  p.column = wrap(p.column - 2)
+  wrap(p.column -= 2)
   p.close(from, .Block)
 }
 
@@ -1357,6 +1378,8 @@ positional fn nested_statement(p: &Parser) depth max_depth bound Views.most {
   } else if word == "break" or word == "continue" {
     p.take()
     p.close(from, if word == "break" then .Break else .Continue)
+  } else if p.cuts_step() {
+    p.cut_step(from)
   } else if p.starts_expr() {
     let twice = p.kind == .Name and p.again(p.at)
     p.expression()
@@ -1443,7 +1466,7 @@ positional fn end_of_values(p: &Parser) -> u32? {
     let kind = p.kind_at(i)
     if level == 0 and (kind == .End or kind == .CloseBrace or p.begins_line(i)) { return i }
     if kind == .End or p.begins_line(i) { return none }
-    level = wrap(level + opens(kind))
+    wrap(level += opens(kind))
     let next = p.kind_at(wrap(i + 1))
     let is_last = next == .Comma or next == .End or p.begins_line(wrap(i + 1))
     if level < 0 or (level == 0 and (kind == .Assign or (kind == .Comma and is_last))) { return none }
@@ -1534,7 +1557,9 @@ positional fn counted(p: &Parser) {
 // Parses what follows the expression since [from] that a statement begins with: an assignment, or nothing.
 positional fn end_statement(p: &Parser, from: Mark) {
   if p.at_compound() {
-    p.compound(from)
+    p.compound(from, false)
+    p.failing()
+    p.close(from, .Assign)
   } else if p.at_step() {
     let end = p.token(wrap(p.at + 1)).end
     let place = p.slice(p.token(p.unit).start, p.before)
@@ -1553,9 +1578,27 @@ positional fn end_statement(p: &Parser, from: Mark) {
   }
 }
 
-// Parses what follows the sign of a compound assignment. `x += e` closes as an assignment with the sum in it, which has
-// the sign and the `=` of its own.
-positional fn compound(p: &Parser, from: Mark) {
+// Parses `wrap(x += e)`: an assignment whose first part is the call, with the sum as its argument.
+positional fn cut_step(p: &Parser, from: Mark) {
+  p.take()
+  p.close(from, .Name)
+  let brackets = p.mark()
+  p.take()
+  p.unit = p.at
+  let inside = p.mark()
+  p.expression()
+  if p.at_compound() { p.compound(inside, true) }
+  p.close(inside, .Argument)
+  p.need(.CloseParen)
+  p.close(brackets, .Arguments)
+  p.close(from, .Invoke)
+  p.failing()
+  p.close(from, .Assign)
+}
+
+// Parses the sign and the value of a compound assignment, and closes the sum, which has the sign and the `=` of its own.
+// [cut] says that it stands in `wrap(...)` or `sat(...)`.
+positional fn compound(p: &Parser, from: Mark, cut: bool) {
   let sign = p.token(p.at)
   let end = p.token(wrap(p.at + 1)).end
   let start = p.token(p.unit).start
@@ -1603,7 +1646,8 @@ positional fn compound(p: &Parser, from: Mark) {
       .S010,
       word,
       wrap(word + 4),
-      if joins
+      if cut then "`else` after `{b}=` can be read in two ways\nhelp: Write `{a} {b}= ({c} else {d})` in the brackets."
+          else if joins
           then "`else` after `{b}=` can be read in two ways\nhelp: Write `{a} = ({a} {b} ({c})) else {d}` or `{a} = {a} {b} ({c} else {d})`."
           else "`else` after `{b}=` can be read in two ways\nhelp: Write `{a} = ({a} {b} {c}) else {d}` or `{a} = {a} {b} ({c} else {d})`.",
       place,
@@ -1612,8 +1656,6 @@ positional fn compound(p: &Parser, from: Mark) {
     p.close(right, .Instead)
   }
   p.close(from, .Binary)
-  p.failing()
-  p.close(from, .Assign)
 }
 
 positional fn if_statement(p: &Parser) {
@@ -1662,7 +1704,7 @@ positional fn match_statement(p: &Parser) {
 
 positional fn arms(p: &Parser) {
   if not p.expect(.OpenBrace) { return }
-  p.column = wrap(p.column + 2)
+  wrap(p.column += 2)
   while p.goes_on() bound Views.most {
     if (p.starts_item() and p.next == .Name) or p.begins_item(p.at) or p.outdented() { break }
     let from = p.mark()
@@ -1686,7 +1728,7 @@ positional fn arms(p: &Parser) {
     }
   }
   p.close_block()
-  p.column = wrap(p.column - 2)
+  wrap(p.column -= 2)
 }
 
 // ---- declarations
@@ -2244,7 +2286,7 @@ export fn parse(scanned: &Words.Scanned, to: &Parsed) -> bool {
   p.tell_unclear()
   p.find_way()
   // The file holds all tokens, with the one that ends it.
-  p.at = wrap(p.at + 1)
+  wrap(p.at += 1)
   p.close((0, 0), .File)
   to.tree.tokens = p.tokens
   to.tree.doubled = p.doubled.used()
@@ -2273,7 +2315,7 @@ fn settle(made: [Made], to: &Tree, from: &Memory.Source) -> bool {
     let at = wrap(first + depth)
     kinds[at] = one.kind else { return false }
     nodes[at] = Node(wrap(id + 1 + depth), one.first, one.end) else { return false }
-    begun[first] = wrap(begun[first] + 1)
+    wrap(begun[first] += 1)
     depth = wrap(depth + 1 - begun[id])
   }
   to.kinds = kinds

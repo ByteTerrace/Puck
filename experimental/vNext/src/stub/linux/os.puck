@@ -717,70 +717,71 @@ foreign sysv {
 
 /// Returns the OS-callable trampoline address for gate [index], or null if `index > 63`.
 export fn gate_address(index: u32) -> ptr {
-  let all = stack([ptr; 64])
-  all[0] = address(gate0)
-  all[1] = address(gate1)
-  all[2] = address(gate2)
-  all[3] = address(gate3)
-  all[4] = address(gate4)
-  all[5] = address(gate5)
-  all[6] = address(gate6)
-  all[7] = address(gate7)
-  all[8] = address(gate8)
-  all[9] = address(gate9)
-  all[10] = address(gate10)
-  all[11] = address(gate11)
-  all[12] = address(gate12)
-  all[13] = address(gate13)
-  all[14] = address(gate14)
-  all[15] = address(gate15)
-  all[16] = address(gate16)
-  all[17] = address(gate17)
-  all[18] = address(gate18)
-  all[19] = address(gate19)
-  all[20] = address(gate20)
-  all[21] = address(gate21)
-  all[22] = address(gate22)
-  all[23] = address(gate23)
-  all[24] = address(gate24)
-  all[25] = address(gate25)
-  all[26] = address(gate26)
-  all[27] = address(gate27)
-  all[28] = address(gate28)
-  all[29] = address(gate29)
-  all[30] = address(gate30)
-  all[31] = address(gate31)
-  all[32] = address(gate32)
-  all[33] = address(gate33)
-  all[34] = address(gate34)
-  all[35] = address(gate35)
-  all[36] = address(gate36)
-  all[37] = address(gate37)
-  all[38] = address(gate38)
-  all[39] = address(gate39)
-  all[40] = address(gate40)
-  all[41] = address(gate41)
-  all[42] = address(gate42)
-  all[43] = address(gate43)
-  all[44] = address(gate44)
-  all[45] = address(gate45)
-  all[46] = address(gate46)
-  all[47] = address(gate47)
-  all[48] = address(gate48)
-  all[49] = address(gate49)
-  all[50] = address(gate50)
-  all[51] = address(gate51)
-  all[52] = address(gate52)
-  all[53] = address(gate53)
-  all[54] = address(gate54)
-  all[55] = address(gate55)
-  all[56] = address(gate56)
-  all[57] = address(gate57)
-  all[58] = address(gate58)
-  all[59] = address(gate59)
-  all[60] = address(gate60)
-  all[61] = address(gate61)
-  all[62] = address(gate62)
-  all[63] = address(gate63)
+  let all = stack([
+    address(gate0),
+    address(gate1),
+    address(gate2),
+    address(gate3),
+    address(gate4),
+    address(gate5),
+    address(gate6),
+    address(gate7),
+    address(gate8),
+    address(gate9),
+    address(gate10),
+    address(gate11),
+    address(gate12),
+    address(gate13),
+    address(gate14),
+    address(gate15),
+    address(gate16),
+    address(gate17),
+    address(gate18),
+    address(gate19),
+    address(gate20),
+    address(gate21),
+    address(gate22),
+    address(gate23),
+    address(gate24),
+    address(gate25),
+    address(gate26),
+    address(gate27),
+    address(gate28),
+    address(gate29),
+    address(gate30),
+    address(gate31),
+    address(gate32),
+    address(gate33),
+    address(gate34),
+    address(gate35),
+    address(gate36),
+    address(gate37),
+    address(gate38),
+    address(gate39),
+    address(gate40),
+    address(gate41),
+    address(gate42),
+    address(gate43),
+    address(gate44),
+    address(gate45),
+    address(gate46),
+    address(gate47),
+    address(gate48),
+    address(gate49),
+    address(gate50),
+    address(gate51),
+    address(gate52),
+    address(gate53),
+    address(gate54),
+    address(gate55),
+    address(gate56),
+    address(gate57),
+    address(gate58),
+    address(gate59),
+    address(gate60),
+    address(gate61),
+    address(gate62),
+    address(gate63)
+  ])
   return all[index] else null
 }

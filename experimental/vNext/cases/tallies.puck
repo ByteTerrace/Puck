@@ -1,0 +1,93 @@
+/// Stalls that count what they sell. `wrap(x += e)` and `sat(x += e)` step a place that is written once, and an
+/// argument takes a value with `else`, or a `match`.
+module Tallies
+
+/// One stall.
+export struct Stall { sold: u32 = 0 left: u8 = 0 drift: i32 = 0 }
+
+/// How a day went.
+export enum Day { slow busy closed }
+
+export state {
+  stalls: [Stall; 4]
+  asked: u32 = 0
+}
+
+// The stall for [at], and counts that it was asked for: a place that is written once is worked out once.
+fn found(own: &State, at: u32) -> u32 in 0..4 {
+  wrap(own.asked += 1)
+  return at % 4
+}
+
+/// Counts a sale of [count] at the stall [at].
+export fn sell(own: &State, at: u32, count: u8) {
+  sat(own.stalls[at % 4].sold += count)
+  sat(own.stalls[at % 4].left -= count)
+  wrap(own.stalls[at % 4].drift -= i32(count) * 3)
+  wrap(own.stalls[own.found(at)].sold *= 2)
+}
+
+/// Mixes the bits of [seed].
+export fn mixed(seed: u32) -> u32 {
+  var a = seed
+  for i in 0..4 { wrap(a += (a + i) * 7) }
+  wrap(a -= a / 3)
+  return a
+}
+
+// The same in the long form.
+fn mixed_long(seed: u32) -> u32 {
+  var a = seed
+  for i in 0..4 { a = wrap(a + (a + i) * 7) }
+  a = wrap(a - a / 3)
+  return a
+}
+
+/// Adds one to the count at [at], up to 255. Returns `false` where there is none.
+export fn bump(counts: &[u8], at: u32) -> bool {
+  sat(counts[at] += 1) else { return false }
+  return true
+}
+
+fn both(tens: u32 in 0..=9, ones: u32 in 0..=9) -> u32 in 0..=99 { return tens * 10 + ones }
+
+/// The digit [at] of [digits], or 7 where there is none, and one for how the day went.
+export fn code(digits: [u32 in 0..=9], at: u32, day: Day) -> u32 in 0..=99 {
+  return both(tens = digits[at] else 7, ones = match day {
+    slow { 1 }
+    busy { 2 }
+    closed { 3 }
+  })
+}
+
+/// The least of the same two.
+export fn least(digits: [u32 in 0..=9], at: u32, day: Day) -> u32 in 0..=9 {
+  return min(digits[at] else digits[0] else 7, match day { slow { 1 } busy { 2 } closed { 3 } })
+}
+
+fn size_of(text: [u8]) -> u64 { return length(text) }
+
+/// How long [text] is from [at] on, or 0 where it ends before.
+export fn left_of(text: [u8], at: u64) -> u64 { return size_of(text = text[at..] else "") }
+
+property(seed: u32) { mixed(seed = seed) == mixed_long(seed = seed) }
+
+example {
+  let own = stack(State)
+  own.sell(at = 1, count = 9)
+  own.stalls[1] == Stall(sold = 18, left = 0, drift = -27) and own.asked == 1
+}
+
+example {
+  let counts = stack([u8; 2])
+  counts[0] = 255
+  bump(counts = counts, at = 0) and counts[0] == 255
+  bump(counts = counts, at = 1) and counts[1] == 1
+  not bump(counts = counts, at = 2)
+}
+
+example {
+  code(digits = [4, 5], at = 1, day = .busy) == 52 and code(digits = [4, 5], at = 2, day = .closed) == 73
+  least(digits = [4, 5], at = 1, day = .busy) == 2 and least(digits = [0], at = 2, day = .closed) == 0
+  left_of(text = "stall", at = 2) == 3 and left_of(text = "stall", at = 6) == 0
+}

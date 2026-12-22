@@ -13,7 +13,7 @@ tick {
   let boats = heights else { return }      // No boat is in sight yet.
   var best: u32 in 0..Boats.count = perch
   for i in 0..Boats.count { if boats[i] > boats[best] { best = i } }
-  if best != perch { flights = wrap(flights + 1) }
+  if best != perch { wrap(flights += 1) }
   perch = best
 }
 

@@ -6,11 +6,12 @@ raw module Drawing
 import Bytes
 import Device
 import Integers
+import PassTimes
 import PresentSlots
 import Texts
 import Vk
 
-const most_passes: u32 = 16
+const most_passes = PassTimes.most_passes
 const group_size: u32 = 64
 const kernel_mode: u32 = 2
 const frames: u64 = 2                // Frames in flight.
@@ -92,6 +93,7 @@ export struct Block {
   made: Pipelines                    // Scratch array populated while preparing a program.
   programs: [Prepared; 2]
   mismatched: u32                    // Count of frames encountering a mismatched present schema (FRM09).
+  times: PassTimes.Block             // What the passes cost the card; owned by the frame thread.
 }
 
 positional fn say(host: Host, text: [u8]) { host.log(text = address(text), length = length(text)) }
@@ -118,8 +120,7 @@ fn scope_of(a: Access) -> Scope {
 export fn transition(d: &Device.Block, commands: ptr, image: u64, before: Access, after: Access) {
   let from = before.scope_of()
   let to = after.scope_of()
-  let barrier = stack(Vk.ImageMemoryBarrier2)
-  barrier = Vk.ImageMemoryBarrier2(
+  let barrier = stack(Vk.ImageMemoryBarrier2(
     srcStageMask = from.stage,
     srcAccessMask = from.access,
     dstStageMask = to.stage,
@@ -130,7 +131,7 @@ export fn transition(d: &Device.Block, commands: ptr, image: u64, before: Access
     dstQueueFamilyIndex = Vk.QUEUE_FAMILY_IGNORED,
     image = image,
     subresourceRange = Device.whole(if after == .depth_test then .depth else .color),
-  )
+  ))
   let one = Vk.DependencyInfo(imageMemoryBarrierCount = 1, pImageMemoryBarriers = address(barrier))
   d.vk.cmdPipelineBarrier2(commands, one)
 }
@@ -172,13 +173,10 @@ fn make_layout(d: &Device.Block, w: &Block) -> bool {
     if not Device.created(d.vk.createDescriptorSetLayout(info, address(w.shows)), address(w.shows)) { return false }
   }
   if w.pool == 0 {
-    let room = stack(Vk.DescriptorPoolSize)
-    room = Vk.DescriptorPoolSize(.storage_buffer, 4)
+    let room = stack(Vk.DescriptorPoolSize(.storage_buffer, 4))
     let info = Vk.DescriptorPoolCreateInfo(maxSets = 2, poolSizeCount = 1, pPoolSizes = address(room))
     if not Device.created(d.vk.createDescriptorPool(info, address(w.pool)), address(w.pool)) { return false }
-    let both = stack([u64; 2])
-    both[0] = w.shows
-    both[1] = w.shows
+    let both = stack([w.shows, w.shows])
     let wanted = Vk.DescriptorSetAllocateInfo(
       descriptorPool = w.pool,
       descriptorSetCount = 2,
@@ -190,8 +188,7 @@ fn make_layout(d: &Device.Block, w: &Block) -> bool {
       return false
     }
   }
-  let range = stack(Vk.PushConstantRange)
-  range = Vk.PushConstantRange(stages(), 0, size(Pushed))
+  let range = stack(Vk.PushConstantRange(stages(), 0, size(Pushed)))
   let info = Vk.PipelineLayoutCreateInfo(
     setLayoutCount = 1,
     pSetLayouts = address(w.shows),
@@ -225,8 +222,7 @@ fn make_buffer(d: &Device.Block, set: u64, binding: u32, bytes: u64, to: &Buffer
       or (mapped != null and d.vk.mapMemory(to.memory, 0, greatest(u64), 0, mapped) != .success) {
     return false
   }
-  let all = stack(Vk.DescriptorBufferInfo)
-  all = Vk.DescriptorBufferInfo(to.handle, 0, greatest(u64))
+  let all = stack(Vk.DescriptorBufferInfo(to.handle, 0, greatest(u64)))
   let write = Vk.WriteDescriptorSet(
     dstSet = set,
     dstBinding = binding,
@@ -567,7 +563,7 @@ fn prepare_into(
         or pass.blend != .none {
       return .not_a_program
     }
-    s.words = sat(s.words + sat(count * stride))
+    sat(s.words += sat(count * stride))
   }
   if not make_layout(d = &d, w = &w) { return .refused }
   let set = w.sets[which & 1]
@@ -668,8 +664,11 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
         "FRM09: the present slot's schema is not the frame program's plan's; this frame draws no present fields: publish with the plan's present schema, or switch to its plan",
       )
     }
-    w.mismatched = wrap(w.mismatched + 1)
+    wrap(w.mismatched += 1)
   }
+  let t = &w.times
+  t.begin(d = &d, commands = v.commands, frame = v.frame, passes = s.passes)
+  t.mark(d = &d, commands = v.commands, frame = v.frame, entry = PassTimes.whole, edge = .start)
   if s.depth {
     // Require the swapchain to have a depth image before running a depth-testing program.
     if v.depth == 0 { return .no_program }
@@ -697,20 +696,21 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
     for i in 0..min(s.passes, most_passes) {
       let pass = &Pass(pass_at(program = s.program, i = i))
       if pass.depth != kernel_mode { continue }
+      t.mark(d = &d, commands = v.commands, frame = v.frame, entry = i + 1, edge = .start)
       take_up(d = &d, commands = v.commands, point = .compute, pass = &pass, pipeline = s.uses.of[i].handle, a = &a)
       d.vk.cmdDispatch(v.commands, Integers.ceil_divide(a = pass.vertices, b = group_size), 1, 1)
-      let written = stack(Vk.MemoryBarrier2)
-      written = Vk.MemoryBarrier2(
+      t.mark(d = &d, commands = v.commands, frame = v.frame, entry = i + 1, edge = .end)
+      let written = stack(Vk.MemoryBarrier2(
         srcStageMask = .compute_shader,
         srcAccessMask = .shader_storage_write,
         dstStageMask = .compute_shader | .vertex_shader | .fragment_shader,
         dstAccessMask = .shader_storage_read,
-      )
+      ))
       d.vk.cmdPipelineBarrier2(
         v.commands,
         Vk.DependencyInfo(memoryBarrierCount = 1, pMemoryBarriers = address(written)),
       )
-      a.pushed.work = wrap(a.pushed.work + pass.vertices * pass.instances)
+      wrap(a.pushed.work += pass.vertices * pass.instances)
     }
   }
   begin_rendering(d = &d, v = &v, deep = s.depth, clear = &Program(s.program).clear)
@@ -721,14 +721,17 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
   for i in 0..min(s.passes, most_passes) {
     let pass = &Pass(pass_at(program = s.program, i = i))
     if pass.depth == kernel_mode {
-      a.pushed.work = wrap(a.pushed.work + pass.vertices * pass.instances)
+      wrap(a.pushed.work += pass.vertices * pass.instances)
       continue
     }
     if not ready or (pass.shown != nothing and copy.read != .whole) { continue }
+    t.mark(d = &d, commands = v.commands, frame = v.frame, entry = i + 1, edge = .start)
     take_up(d = &d, commands = v.commands, point = .graphics, pass = &pass, pipeline = s.uses.of[i].handle, a = &a)
     d.vk.cmdDraw(v.commands, pass.vertices, pass.instances, 0, 0)
+    t.mark(d = &d, commands = v.commands, frame = v.frame, entry = i + 1, edge = .end)
   }
   d.vk.cmdEndRendering(v.commands)
+  t.mark(d = &d, commands = v.commands, frame = v.frame, entry = PassTimes.whole, edge = .end)
   return if copy.read == .mismatched then .mismatched else .whole
 }
 
@@ -750,22 +753,20 @@ fn take_up(d: &Device.Block, commands: ptr, point: Vk.PipelineBindPoint, pass: &
 // Begins dynamic rendering covering the entire view image, cleared to the program's clear color.
 fn begin_rendering(d: &Device.Block, v: &View, deep: bool, clear: &[float32; 4]) {
   let area = Vk.Rect2D(Vk.Offset2D(0, 0), Vk.Extent2D(v.width, v.height))
-  let color = stack(Vk.RenderingAttachmentInfo)
-  color = Vk.RenderingAttachmentInfo(
+  let color = stack(Vk.RenderingAttachmentInfo(
     imageView = v.view,
     imageLayout = .color_attachment_optimal,
     loadOp = .clear,
     storeOp = .store,
-  )
+  ))
   color.clearValue.color.float32 = clear
   // Reverse-Z depth clears to 0 (infinitely far) and is not stored after the frame.
-  let depth = stack(Vk.RenderingAttachmentInfo)
-  depth = Vk.RenderingAttachmentInfo(
+  let depth = stack(Vk.RenderingAttachmentInfo(
     imageView = v.depth_view,
     imageLayout = .depth_attachment_optimal,
     loadOp = .clear,
     storeOp = .dont_care,
-  )
+  ))
   let info = Vk.RenderingInfo(
     renderArea = area,
     layerCount = 1,
@@ -794,6 +795,7 @@ export fn begin_commands(d: &Device.Block, commands: ptr) -> bool {
 
 /// Destroys both program slots, all cached pipelines, buffers, and shared descriptor/pipeline layouts.
 export fn close(d: &Device.Block, w: &Block) {
+  w.times.close(&d)
   for k in 0..2 {
     take_pipelines(d = &d, w = &w, which = k)
     free_buffers(d = &d, s = &w.programs[k])

@@ -342,7 +342,7 @@ fn copy(to: &[u8], from: [u8]) {
 
 /// Adds [data] to the input of [h]. Reads whole stripes, but keeps the end back, since [finish] treats it differently.
 export fn update(h: &Hasher, data: [u8]) {
-  h.total_bytes = wrap(h.total_bytes + length(data))
+  wrap(h.total_bytes += length(data))
   let used = min(h.buffered, buffer)
   let room = h.buffer[stripe + used..]
   copy(to = room, from = data)

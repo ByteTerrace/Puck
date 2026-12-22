@@ -142,7 +142,7 @@ positional fn written(s: &Work, from: u64, to: u64) -> [u8] {
 positional fn put_word(s: &Work, n: u32) {
   let out = s.out
   if let part = &out[s.used..s.used + 4] { store(u32, part, n) }
-  s.used = wrap(s.used + 4)
+  wrap(s.used += 4)
 }
 
 // Moves [count] bytes from the draft to the descriptor, and returns them.
@@ -163,7 +163,7 @@ positional fn is_letter(c: u8) -> bool {
 
 positional fn string_at(of: [u8], at: u32) -> [u8] {
   let r = stack(Reader.Cursor)
-  r.open((of[at..] else ""))
+  r.open(of[at..] else "")
   return r.string()
 }
 
@@ -227,7 +227,7 @@ positional fn carry_type(s: &Work) -> u32 {
     s.refuse(.room)
     return 0
   }
-  s.named = wrap(s.named + 1)
+  wrap(s.named += 1)
   return place
 }
 
@@ -650,7 +650,7 @@ positional fn write_runs(s: &Work, root: u32, image: [u8]) {
     }
     level.left -= 1
     let r = stack(Reader.Cursor)
-    r.open((records[level.next..] else ""))
+    r.open(records[level.next..] else "")
     let member = next_member(&r)
     level.next = wrap(u32(length(records) - length(r.rest)))
     let at = wrap(level.at + member.at)
@@ -695,7 +695,7 @@ positional fn write_part(s: &Work, image: [u8], from: u64, to: u64, count: u32, 
         s.put_word(step)
       }
       s.put(run)
-      s.runs = wrap(s.runs + 1)
+      wrap(s.runs += 1)
     }
     start = i + 1
   }
