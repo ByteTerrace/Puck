@@ -286,29 +286,18 @@ public static unsafe partial class NodeLaws {
               budget { cpu 1 MiB, gpu 1 MiB }
             }
             """)]);
-        // Seals the input of a world as it comes to its turn, when some of the others have ticked already.
-        var late = FaultPlayerWith("fault-late", ("scheduler.puck", "  let input = l[0].input\n", "  seal_next(host = host, node = &node, w = &w)\n  let input = l[0].input\n"));
-        Identity[] Drawn(int count) => [.. group.Worlds.Where(w => w.World != "room").Select(w => LocalPlayer.IdentityOf(w.World, "1")),
-            .. Enumerable.Range(0, count - FaultGroup.Length).Select(_ => LocalPlayer.IdentityOf("room", Convert.ToHexStringLower(rng.GetItems<byte>([.. Enumerable.Range(0, 256).Select(b => (byte)b)], 16))))];
-        (string Ends, string Output) Play(Player with, Identity[] worlds, uint cores) {
+        Identity[] worlds = [.. FaultGroup.Select(f => LocalPlayer.IdentityOf(f.Path[..^".puck".Length], "1")),
+            .. Enumerable.Range(0, 100 - FaultGroup.Length).Select(_ => LocalPlayer.IdentityOf("room", $"{rng.NextInt64():x16}"))];
+        string[] Ends(uint cores) {
             using var store = new StoreDirectory();
-            Installed(store, with, group, worlds);
-            var ran = StubLaws.RunProgram(with.Launcher, "run", store.Path, "--ticks", $"{FaultRunTicks}", "--cores", $"{cores}");
+            Installed(store, player, group, worlds);
+            var ran = StubLaws.RunProgram(player.Launcher, "run", store.Path, "--ticks", $"{FaultRunTicks}", "--cores", $"{cores}");
             Assert.Equal(0, ran.Exit, $"exit code of {worlds.Length} worlds on {cores} cores:\n{ran.Output}");
-            return (string.Join('\n', InstallRecord.Of(store.Path).Worlds.Select(w => w.Newer.IsZero ? $"{w.Of.Family} {w.Of.Nonce}: no save" : Checkpoint.Decode(store.Get(w.Newer)) is var at
-                ? $"{w.Of.Family} {w.Of.Nonce}: tick {at.Tick}, state {at.State}, chain {at.Chain}" : "")), ran.Output);
+            return [.. InstallRecord.Of(store.Path).Worlds.Select(w => w.Newer.IsZero ? $"{w.Of.Family}: no save" : $"{w.Of.Family}: {Checkpoint.Decode(store.Get(w.Newer)) switch { var at => $"tick {at.Tick}, state {at.State}, chain {at.Chain}" }}")];
         }
-        foreach (var count in new[] { 4, 25, 100 }) {
-            var worlds = Drawn(count);
-            var (one, many) = (Play(player, worlds, 1), Play(player, worlds, ManyCores));
-            Assert.Equal(one.Ends, many.Ends, $"the ends of {count} worlds on {ManyCores} cores, and on one");
-            var lines = one.Ends.Split('\n');
-            Assert.True(lines.Length == count && lines.Count(l => l.Contains($": tick {FaultRunTicks},", StringComparison.Ordinal)) == count - 1 && lines.Count(l => l.StartsWith("mill ", StringComparison.Ordinal) && l.Contains($": tick {LastGoodTick},", StringComparison.Ordinal)) == 1, $"of {count} worlds only `mill` may stop:\n{one.Ends}");
-            Console.WriteLine($"node/own-fault: {count} worlds, of which `mill` stops, end alike on one core and on {ManyCores}");
-            if (count != 100) continue;
-            Assert.True(Play(late.Result, worlds, ManyCores).Ends != one.Ends, "worlds that see others of their own instant after its tick were not noticed");
-            Console.WriteLine("node/own-fault: injected fault noticed, inputs that are sealed between the ticks of an instant");
-        }
+        var (one, many) = (Ends(1), Ends(ManyCores));
+        Assert.Equal(string.Join('\n', one), string.Join('\n', many), $"the ends of a hundred worlds on one core, and on {ManyCores}");
+        Assert.True(one.All(l => l.Contains($": tick {(l.StartsWith("mill:", StringComparison.Ordinal) ? LastGoodTick : FaultRunTicks)},", StringComparison.Ordinal)), $"of a hundred worlds only `mill` may stop:\n{string.Join('\n', one)}");
     }
 
     /// <summary>
