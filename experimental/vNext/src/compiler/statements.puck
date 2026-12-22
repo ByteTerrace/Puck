@@ -759,11 +759,32 @@ positional fn is_of_one(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> b
   return true
 }
 
+// The type of numbers in [node] of which none has one: that of the first end of a type or length of a table there.
+positional fn kind_in(c: &Checking.Checking, node: u32) -> Kinds.Kind {
+  let end = c.tree.node(node).next
+  var at = node
+  while at < end bound nowhere {
+    let is_call = c.kind(at) == .Invoke and c.kind(c.part(at, 0)) == .Name
+    let text = if is_call then c.word(at, 0) else ""
+    let first = if is_call then c.part(c.part(c.part(at, 1), 0), 0) else nowhere
+    if text == "least" or text == "greatest" { return Kinds.named(text = c.word(first, 0)) else .i32 }
+    if text == "length" { return .u64 }
+    // What a choice asks says nothing of what it gives.
+    at = if c.kind(at) == .Conditional then c.tree.node(wrap(at + 1)).next else wrap(at + 1)
+  }
+  return .i32
+}
+
 // What [node] gives to a name without a type: a sum has the type of its operands, though it may be worked out in another.
 positional fn settling(c: &Checking.Checking, node: u32) -> Checking.Found {
   let from = c.draft.here()
-  let found = Expressions.expression(&c, node, Checking.Want(several = true))
-  if c.goes_on() { return if Numbers.is_bare(found) then Numbers.settled(&c, found, .i32, node) else found }
+  let named = kind_in(&c, node)
+  // Two numbers without a type are of one before they are chosen from.
+  let is_choice = c.kind(Expressions.ungrouped(&c, node)) == .Conditional and named != .i32
+  let want = if is_choice then Checking.Want(type = c.plain(named), kind = named, several = true)
+      else Checking.Want(several = true)
+  let found = Expressions.expression(&c, node, want)
+  if c.goes_on() { return if Numbers.is_bare(found) then Numbers.settled(&c, found, named, node) else found }
   let why = c.why
   let where_ = c.where
   if not c.is_unproved() { return found }
@@ -1255,7 +1276,7 @@ positional fn read_each(c: &Checking.Checking, l: &Turns.Loop, at: u32) {
   let from = c.draft.here()
   if l.table != 0 {
     let one = Tables.element(&c, l.table, c.value(own.value, own.type, from), Tables.whole(&c, l.table))
-    if c.goes_on() { bind(&c, l.each, Records.said(&c, l.walks.of), one, false) }
+    if c.goes_on() { named_each(&c, &l, one) }
     return
   }
   var there = l.walks.at
@@ -1265,6 +1286,10 @@ positional fn read_each(c: &Checking.Checking, l: &Turns.Loop, at: u32) {
   let nth = c.value(own.value, own.type, from)
   let found = Places.read(&c, Places.step(&c, there, nth, l.walks.of, by, 0), from)
   if not c.goes_on() { return }
+  named_each(&c, &l, found)
+}
+
+positional fn named_each(c: &Checking.Checking, l: &Turns.Loop, found: Checking.Found) {
   if not c.is_free(l.each) { c.stop("not proved: a name of its own", l.node) }
   bind(&c, l.each, Records.said(&c, l.walks.of), found, false)
 }

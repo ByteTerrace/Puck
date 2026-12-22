@@ -256,6 +256,7 @@ export positional fn element(
   }
   let all = Records.leaves(&c, part.type.type)
   if not c.goes_on() { return Checking.Found() }
+  if Records.is_view(&c, part.type.type) { reaches(&c) }
   let from = c.parts.count
   var before = Kinds.Kind.none
   for k in 0..all.count {
@@ -321,6 +322,11 @@ positional fn begin(c: &Checking.Checking, name: u32) -> u32 {
   return c.draft.put(row, c.draft.code.no_values(), Pir.single(kind = .ptr), Bounds.any, c.labels.p)
 }
 
+// Notes that the function that is checked has an address in a table.
+positional fn reaches(c: &Checking.Checking) {
+  if let f = &c.functions.items[c.function] { f.effect = Pir.Effect(u8(f.effect) | u8(Pir.Effect.sim)) else .sim }
+}
+
 /// The address of the first element of the table with the number [table] - 1, whose elements are single numbers.
 export positional fn first(c: &Checking.Checking, table: u32) -> Checking.Found {
   let own = c.tables.get(wrap(table - 1)) else { return Checking.Found() }
@@ -328,11 +334,16 @@ export positional fn first(c: &Checking.Checking, table: u32) -> Checking.Found 
   if c.function == nowhere { c.stop("constants that have to be worked out", 0) }
   if not c.goes_on() { return Checking.Found() }
   lay(&c, wrap(table - 1))
-  if let f = &c.functions.items[c.function] {
-    f.effect = Pir.Effect(u8(f.effect) | u8(Pir.Effect.sim)) else .sim
-  }
+  reaches(&c)
   let value = begin(&c, own.name)
   return c.value(value, c.plain(.ptr), c.draft.code.maker(value))
+}
+
+/// The length of the table with the number [table] - 1, which has the type of its place. What asks one of single
+/// numbers counts as code that has its address.
+export positional fn size(c: &Checking.Checking, table: u32) -> Checking.Found {
+  if is_number(&c, (c.tables.get(wrap(table - 1)) else Checking.Table()).of) { reaches(&c) }
+  return c.number(.none, count(&c, table), c.draft.here())
 }
 
 /// How many elements the table with the number [table] - 1 has.

@@ -1082,14 +1082,17 @@ positional fn language(
     length {
       let from = c.draft.here()
       let table = table(&c, first)
-      if table != 0 { return c.number(.none, Tables.count(&c, table), from) }
+      if table != 0 { return Tables.size(&c, table) }
       let all = seen(&c, first)
       var number = all.length
       if number.gives == .number and not all.is_kept {
         c.draft.cut(from)
         number.after = c.draft.here()
       }
-      if all.is_kept { number.ease = .asked }
+      if all.is_kept {
+        number.ease = .asked
+        number.after = c.draft.here()
+      }
       return number
     }
     stack { return buffer(&c, first, node) }
@@ -1623,7 +1626,7 @@ positional fn element_of(c: &Checking.Checking, table: u32, node: u32, part: Rec
   if not nth.kind.is_integer() { return never(&c, "not proved: a whole number as an index", node) }
   if not c.range(nth).within(Bounds.between(0, i256(Tables.count(&c, table)) - 1)) {
     let _ = c.unproved("not proved: an index within its view", nth, node)
-    return Checking.Found()
+    if not c.goes_on() { return Checking.Found() }
   }
   if Operators.width(nth.kind) > 64 { nth = Operators.into(&c, nth, .u64) }
   // Each column is read with the same number.
