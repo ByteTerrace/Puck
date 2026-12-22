@@ -83,10 +83,11 @@ static class Standby {
             }
             // Only `check` takes nothing but paths and switches.
             var paths = args[0] == "check" ? args[1..].Where(a => !a.StartsWith("--", StringComparison.Ordinal)) : [];
-            using var process = Process.Start(new ProcessStartInfo(MachineTrials.Host, [copy, Verb, typeof(Standby).Assembly.Location, directory, .. paths]) {
-                WorkingDirectory = Path.GetDirectoryName(copy), UseShellExecute = false, CreateNoWindow = true,
-                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, Environment = { ["DOTNET_gcServer"] = "0", ["DOTNET_DbgEnableMiniDump"] = "0" },
-            });
+            var start = MachineTrials.Itself(copy, [Verb, typeof(Standby).Assembly.Location, directory, .. paths], stays: true);
+            start.Environment["DOTNET_gcServer"] = "0";
+            start.WorkingDirectory = Path.GetDirectoryName(copy);
+            start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
+            using var process = Process.Start(start);
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException or BadImageFormatException or System.ComponentModel.Win32Exception) {
         }
     }

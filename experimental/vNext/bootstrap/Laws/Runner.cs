@@ -83,6 +83,7 @@ public static class Runner {
         new("node/starts-together", NodeLaws.StartsTogether),
         new("serve/standby", ServeLaws.Standing),
         new("run/ahead", AheadLaws.FirstRun, Within: 180),
+        new("run/stopped", AheadLaws.Stopped, Alone: true, Within: 240),
         new("stub/copies-record", StubLaws.CopiesRecord),
         new("stub/way-back", StubLaws.WayBack),
         new("stub/record-every-byte", StubLaws.RecordEveryByte, Within: 180),
