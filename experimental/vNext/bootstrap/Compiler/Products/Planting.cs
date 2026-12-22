@@ -584,7 +584,9 @@ static partial class Planting {
             var gives = Add(New(PType.U32), v => new Pir.Select(v, same, zero, line));
             body.Add(new Return(new[] { gives }));
             Value[] takesAll = [.. args, new Value("report", PType.Ptr)];
-            return new Function(Name, new Pir.Binding?[takesAll.Length], new[] { PType.U32 }, new Pir.Binding?[1], Effect.Sim, Stage.None, null, new Region(takesAll, body.ToArray()), Seq<int>.Empty);
+            // Code of a node calls what a tick may not.
+            var effect = both.Functions.Where(g => g.Name == f.Name || g.Name == $"{Beside}.{f.Name}").Aggregate(Effect.Sim, (e, g) => e | g.Effect);
+            return new Function(Name, new Pir.Binding?[takesAll.Length], new[] { PType.U32 }, new Pir.Binding?[1], effect, Stage.None, null, new Region(takesAll, body.ToArray()), Seq<int>.Empty);
         }
     }
 }
