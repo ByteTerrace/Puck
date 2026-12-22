@@ -70,6 +70,7 @@ import Records
 import Recursion
 import Statements
 import Structs
+import Versions
 import Texts
 import Types
 import Wides
@@ -107,9 +108,10 @@ export fn check(
   c.types = &types
   c.shown = shown
   c.function = nowhere
+  c.chosen = nowhere
   module(&c)
   let _ = c.is_done(0, false)
-  if c.stops.count == 0 { Faces.write(&c, &of.interface) } else { drop_empty(&c.module) }
+  if c.stops.count == 0 { Faces.write(&c, &of.interface) }
   let first = c.stops.get(0) else Checking.Stop(why = c.why, where = c.where)
   c.why = first.why
   c.where = first.where
@@ -157,19 +159,30 @@ positional fn module(c: &Checking.Checking) {
     one.is_unsaid = not c.is_done(one.name, true)
   }
   let to = stack(Edited.Written)
+  // A row without code keeps the place, until [Handed.place].
   for k in 0..functions {
-    let one = c.functions.get(k) else { break }
-    let meanings = c.meanings.count
-    let calls = c.calls.count
-    if not one.is_unsaid { function(&c, k, &to) }
-    if c.is_done(one.name, false) and not one.is_unsaid { continue }
-    c.forget(meanings)
-    c.calls.count = calls
-    // A row without code keeps the place, until `drop_empty`.
     var row = Pir.begin(of = &c.module)
-    row.name = c.symbol(one.name)
+    row.name = c.symbol((c.functions.get(k) else Checking.Function(outside = "")).name)
     c.kept.push(&c.module.functions, row)
   }
+  // Those that are chosen from come behind all others: first what other modules may call, then what calls ask for.
+  for is_version in 0..2 {
+    for k in 0..functions {
+      let one = c.functions.get(k) else { break }
+      if (one.several == nowhere) == (is_version == 0) and (is_version == 0 or one.is_exported) { is_asked(&c, k) }
+    }
+  }
+  var next: u32 = 0
+  while next < c.order.count bound nowhere {
+    let k = c.order.get(next) else { break }
+    wrap(next += 1)
+    body(&c, k, &to)
+    let done = c.functions.get(k) else { break }
+    for called in c.calls_of(done.calls) {
+      if called < functions and (c.functions.get(called) else done).several != nowhere { is_asked(&c, called) }
+    }
+  }
+  others(&c, functions, &to)
   Opens.agree(&c)
   let _ = c.is_done(0, false)
   // What holds for all functions together is only known where all are.
@@ -183,16 +196,47 @@ positional fn module(c: &Checking.Checking) {
   Handed.place(&c)
 }
 
-// Takes the functions without code out of [of].
-positional fn drop_empty(of: &Pir.Module) {
-  var count: u32 = 0
-  for k in 0..of.functions.count {
-    let one = of.functions.get(k) else { break }
-    if one.regions.count == 0 { continue }
-    let _ = of.functions.set(index = count, item = one)
-    wrap(count += 1)
+// Has the module have the function [at] behind those before.
+positional fn is_asked(c: &Checking.Checking, at: u32) {
+  for one in c.order.used() { if one == at { return } }
+  c.kept.push(&c.order, at)
+}
+
+// Checks what the function [at] does, or notes what stopped that.
+positional fn body(c: &Checking.Checking, at: u32, to: &Edited.Written) {
+  let one = c.functions.get(at) else { return }
+  let meanings = c.meanings.count
+  let calls = c.calls.count
+  if not one.is_unsaid { function(&c, at, &to) }
+  if c.is_done(one.name, false) and not one.is_unsaid { return }
+  c.forget(meanings)
+  c.calls.count = calls
+}
+
+// Checks the versions that nothing asks for, of which the module has no code.
+positional fn others(c: &Checking.Checking, count: u32, to: &Edited.Written) {
+  let module = c.module
+  let made = c.made.count
+  let fillers = c.done_fillers
+  let distances = c.done_distances
+  for k in 0..count {
+    let own = c.functions.get(k) else { break }
+    if own.several == nowhere or any(for one in c.order.used() { one == k }) { continue }
+    body(&c, k, &to)
+    let done = &c.functions.items[k] else { break }
+    // No end of calls that go in circles is looked for in what the module does not have.
+    for called in c.calls_of(done.calls) {
+      if called < count and (c.functions.get(called) else own).several == own.several {
+        c.stop(.chosen_types, own.node)
+        let _ = c.is_done(own.name, false)
+      }
+    }
+    done.calls = Pir.Span()
   }
-  of.functions.count = count
+  c.module = module
+  c.made.count = min(c.made.count, made)
+  c.done_fillers = fillers
+  c.done_distances = distances
 }
 
 // The names that the checker gives to values.
@@ -251,7 +295,11 @@ positional fn declare(c: &Checking.Checking, node: u32) {
       is_positional = is_positional,
       outside = "",
     )
-    c.mean(name, .function, c.kept.put(&c.functions, own))
+    if Versions.is_one(&c, node) {
+      Versions.declare(&c, name, node, is_exported, is_positional)
+    } else {
+      c.mean(name, .function, c.kept.put(&c.functions, own))
+    }
   }
 }
 
@@ -285,6 +333,7 @@ positional fn constant(c: &Checking.Checking, at: u32) {
 positional fn signature(c: &Checking.Checking, at: u32) {
   let own = &c.functions.items[at] else { return }
   let meanings = c.meanings.count
+  Versions.again(&c, at)
   own.opens = Opens.declare(&c, own.node)
   own.params.at = c.params.count
   var part = c.first(own.node)
@@ -308,7 +357,8 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     } else if kind == .Bound {
       c.stop(Expressions.not_yet(kind), part)
     } else if kind != .Block and kind != .Where {
-      own.gives = Expressions.given(&c, part)
+      own.params.count = sat(c.params.count - own.params.at)
+      if not Clauses.ended(&c, &own, part) { own.gives = Expressions.given(&c, part) }
       Records.shades(&c, at, own.gives.type)
       if own.is_exported { Structs.shown(&c, own.gives.type, part) }
     }
@@ -368,6 +418,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let meanings = c.meanings.count
   let calls = c.calls.count
   let body = c.child(own.node, .Block)
+  Versions.again(&c, at)
   Opens.again(&c, own.opens)
   Statements.make_room(&c, body, own.gives)
   let gives = Records.leaves(&c, own.gives.type)
@@ -448,7 +499,7 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
   }
   to.put_into(&m, &c.draft.code, &c.kept)
   Pir.finish(of = &m, function = &row)
-  c.kept.push(&m.functions, row)
+  let _ = m.functions.set(index = c.function, item = row)
   Handed.write(&c, &spare, &to)
   c.done_fillers = m.fillers.count
   c.done_distances = m.distances.count

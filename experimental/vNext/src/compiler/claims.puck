@@ -70,7 +70,8 @@ positional fn learn(c: &Checking.Checking, of: Of, one: Checking.Claim, answer: 
   let low = if a.gives == .value then a.value else nowhere
   let high = if b.gives == .value then b.value else nowhere
   // Of a number that is written the range of the other says all.
-  let gap = sat(sat(one.gap + (if low == nowhere then a.range.low else 0)) - (if high == nowhere then b.range.low else 0))
+  let gap = sat(sat(one.gap + (if low == nowhere then a.range.low else 0))
+      - (if high == nowhere then b.range.low else 0))
   if there == nowhere {
     c.learned.at_most(&c.draft, low, gap, high)
   } else {
@@ -100,7 +101,10 @@ export positional fn known(c: &Checking.Checking, args: Of, found: Checking.Foun
   let count = count(for one in all where promises(one))
   if count == 0 or not c.goes_on() { return found }
   if not Optionals.is_one(&c, found.type) {
-    let own = Optionals.stored(&c, found)
+    // It is still a call, which nobody may make again for its value.
+    var own = Optionals.stored(&c, found)
+    own.ease = found.ease
+    own.fresh = found.fresh
     for one in all { if promises(one) { learn(&c, args, one, own, nowhere) } }
     return own
   }

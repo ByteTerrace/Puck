@@ -37,6 +37,7 @@ export enum Means: u8 {
   later = 6      /// What the checker cannot do yet, for [Meaning.why]. It would be a [Meaning.hides].
   built_in = 7   /// What the language has by that name: [Builtins.rows].
   kind = 8       /// A type of single numbers, by its number for [Kinds.nth].
+  several = 9    /// [Checking.severals].
 }
 
 /// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
@@ -286,6 +287,26 @@ export struct Function {
   terms: Pir.Span = Pir.Span()
   plus: i256 = 0
   claims: Pir.Span = Pir.Span()  /// What its `where` says, in [Checking.claims].
+  several: u32 = nowhere        /// Of which of [Checking.severals] it is a version, or [Pir.nowhere].
+  version: u32 = nowhere        /// Which one of [Checking.versions] it is.
+}
+
+/// A function with a type that is chosen from a list or with a number of lanes, which is one of its own for each.
+export struct Several {
+  name: u32 = 0
+  node: u32 = 0
+  type: u32 = 0                  /// The name of the type, or 0.
+  lanes: u32 = 0                 /// The name of the number of lanes, or 0.
+  versions: Pir.Span = Pir.Span()  /// In [Checking.versions].
+  is_exported: bool = false
+}
+
+/// What a function is for one type and number of lanes, which is 0 if that is not open.
+export struct Version {
+  kind: Kinds.Kind = .none
+  lanes: u32 = 0
+  function: u32 = nowhere        /// In [Checking.functions], unless something stops the checker there.
+  why: Reasons.Reason = .none
 }
 
 /// A number that a [Claim] names: which parameter it is of, or [Pir.nowhere] for none, and which of its numbers it is.
@@ -340,6 +361,10 @@ export struct Checking {
   constants: Lists.List(Constant)
   tables: Lists.List(Table)
   functions: Lists.List(Function)
+  severals: Lists.List(Several)
+  versions: Lists.List(Version)
+  chosen: u32                    /// Which of [versions] is checked, or [nowhere].
+  order: Lists.List(u32)         /// The functions of the module in the order in which it has them.
   params: Lists.List(Param)
   opens: Lists.List(u32)         /// The open types of functions, each at its number from the first of its function on.
   says: Lists.List(Says)         /// What the calls around this place say of the types that are open there.
@@ -629,7 +654,7 @@ export positional fn is_free(c: &Checking, name: u32) -> bool {
   let what = c.meaning(name)
   // One of a function that the checker did not take too.
   let means = if what.means == .later then what.hides else what.means
-  return means == .nothing or means == .function or means == .built_in or means == .kind
+  return means == .nothing or means == .function or means == .several or means == .built_in or means == .kind
 }
 
 /// What [name] stands for before a `(`, where neither a variable nor a constant can stand.

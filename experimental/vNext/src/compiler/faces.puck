@@ -78,7 +78,8 @@ positional fn facts(c: &Checking.Checking, of: Checking.Function) -> [Interfaces
     let low = Interfaces.Term(of = place_of(a), leaf = a.leaf, times = "1", lane = 0)
     let high = Interfaces.Term(of = place_of(b), leaf = b.leaf, times = "-1", lane = 0)
     let is_before = low.of < high.of or (low.of == high.of and low.leaf < high.leaf)
-    let terms: &[Interfaces.Term] = c.kept.zeros((if a.of == nowhere then 0 else 1) + (if b.of == nowhere then 0 else 1))
+    let terms: &[Interfaces.Term] = c.kept.zeros((if a.of == nowhere then 0 else 1)
+        + (if b.of == nowhere then 0 else 1))
     terms[0] = if a.of == nowhere or (b.of != nowhere and not is_before) then high else low else { continue }
     if length(terms) > 1 { terms[1] = if is_before then high else low }
     made[k] = Interfaces.Fact(said = c.text(one.said), plus = digits(&c, one.gap, of.node), terms = terms)
@@ -86,7 +87,9 @@ positional fn facts(c: &Checking.Checking, of: Checking.Function) -> [Interfaces
   return made
 }
 
-positional fn place_of(name: Checking.Claimed) -> u32 { return if name.of == Claims.result then 0 else wrap(name.of + 1) }
+positional fn place_of(name: Checking.Claimed) -> u32 {
+  return if name.of == Claims.result then 0 else wrap(name.of + 1)
+}
 
 // How the function is called, as `fn(u32,i64)->u32`: with each number of a parameter and of the result on its own.
 positional fn signature(c: &Checking.Checking, of: Checking.Function, params: [Checking.Param]) -> [u8] {

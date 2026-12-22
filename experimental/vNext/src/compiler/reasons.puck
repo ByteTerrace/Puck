@@ -290,7 +290,11 @@ const rows: [Row] = [
   (.block_that_leaves, "not proved: a block that leaves", true),
   (.bswap_of_other_values, "`bswap` of other values", false),
   (.built_ins, "what the language has by other names", false),
-  (.call_by_itself_where_a_block_changes_something, "not proved: a call by itself where a block changes something", true),
+  (
+    .call_by_itself_where_a_block_changes_something,
+    "not proved: a call by itself where a block changes something",
+    true
+  ),
   (.calls_of_other_things, "calls of other things", false),
   (.calls_with_blocks_that_are_counted_while_they_run, "calls with blocks that are counted while they run", false),
   (.calls_with_other_arguments, "calls with other arguments", false),
