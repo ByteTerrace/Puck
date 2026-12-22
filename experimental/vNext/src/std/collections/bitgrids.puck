@@ -1,4 +1,4 @@
-/// The cells of an 8×8 grid of bits that are reached along straight lines until the first one that is taken. A set of
+/// The cells of an 8x8 grid of bits that are reached along straight lines until the first one that is taken. A set of
 /// cells is a `u64` with one bit for each cell: bit 8 * row + column, so the first row is the lowest byte. A line stops
 /// at the first cell that is taken, and reaches that cell too.
 ///
@@ -11,25 +11,12 @@ module BitGrids
 const side = 8
 const cell_count = side * side
 
-// Returns the cells of a column.
-fn column_cells(column: u32 in 0..side) -> u64 {
-  var found: u64 = 0
-  for row in 0..side { found = found | (1 << (side * row + column)) }
-  return found
-}
-
-// Returns the cells of a row.
-fn row_cells(row: u32 in 0..side) -> u64 {
-  var found: u64 = 0
-  for column in 0..side { found = found | (1 << (side * row + column)) }
-  return found
-}
-
-const first_column: u64 = column_cells(column = 0)
-const last_column: u64 = column_cells(column = side - 1)
-const first_row: u64 = row_cells(row = 0)
-const last_row: u64 = row_cells(row = side - 1)
-const first_column_inner: u64 = first_column & ~first_row & ~last_row
+const first_row: u64 = greatest(u8)
+// All cells divided by those of one row leave the lowest bit of each row.
+const first_column: u64 = greatest(u64) / first_row
+const last_column: u64 = first_column << (side - 1)
+// The first column without its cells in the first and the last row.
+const first_column_inner: u64 = (first_column << side) & (first_column >> side)
 
 // Steps between cells: one column to the right, one row up.
 const right = 1
@@ -87,18 +74,12 @@ fn row_reached(column: u32 in 0..side, pattern: u32 in 0..patterns) -> u8 {
       & first_row
 }
 
-// The same along the first column, from its cell in [row].
-fn column_reached(row: u32 in 0..side, pattern: u32 in 0..patterns) -> u64 {
-  let taken = deposit(u64(pattern), first_column_inner)
-  return walk(cell = side * row, taken = taken, dx = 0, dy = 1)
-      | walk(cell = side * row, taken = taken, dx = 0, dy = -1)
-}
-
 const along_row: [[u8; patterns]; side] = [
   for column in 0..side { [for pattern in 0..patterns { row_reached(column = column, pattern = pattern) }] }
 ]
+// The first column is the first row turned on its side.
 const along_column: [[u64; patterns]; side] = [
-  for row in 0..side { [for pattern in 0..patterns { column_reached(row = row, pattern = pattern) }] }
+  for row in 0..side { [for pattern in 0..patterns { deposit(u64(along_row[row][pattern]), first_column) }] }
 ]
 
 /// Returns the cells that are reached from [cell] along its row and its column.
@@ -141,38 +122,37 @@ property(cell: u32 in 0..cell_count, taken: u64) {
 
 // ---- from many cells at once, by a Kogge-Stone fill: three steps reach up to 1, 3 and 7 free cells in one direction
 
-// Returns what is reached from [cells] in a direction that leads to higher cells, [by] bits for each step. [inside] leaves
-// out the column where a step has crossed the edge of the grid.
-fn up(cells: u64, free: u64, by: u64 in right..=above + right, inside: u64) -> u64 {
-  var reached = cells
-  var open = free & inside
-  reached = reached | (open & wrap(reached << by))
-  open = open & wrap(open << by)
-  reached = reached | (open & wrap(reached << (2 * by)))
-  open = open & wrap(open << (2 * by))
-  reached = reached | (open & wrap(reached << (4 * by)))
-  return wrap(reached << by) & inside
-}
+fn up(cells: u64, by: u64 in 0..cell_count) -> u64 { return wrap(cells << by) }
+fn down(cells: u64, by: u64 in 0..cell_count) -> u64 { return cells >> by }
 
-// The same in a direction that leads to lower cells.
-fn down(cells: u64, free: u64, by: u64 in right..=above + right, inside: u64) -> u64 {
+// Returns what is reached from [cells] in one direction. [shift] is [up] for a direction that leads to higher cells and
+// [down] for one that leads to lower cells, and [by] is the number of bits for each step. [inside] leaves out the column
+// where a step has crossed the edge of the grid.
+fn fill(
+  cells: u64,
+  free: u64,
+  by: u64 in right..=above + right,
+  inside: u64,
+  shift: fn(cells: u64, by: u64 in 0..cell_count) -> u64,
+) -> u64 {
   var reached = cells
   var open = free & inside
-  reached = reached | (open & (reached >> by))
-  open = open & (open >> by)
-  reached = reached | (open & (reached >> (2 * by)))
-  open = open & (open >> (2 * by))
-  reached = reached | (open & (reached >> (4 * by)))
-  return (reached >> by) & inside
+  reached = reached | (open & shift(cells = reached, by = by))
+  open = open & shift(cells = open, by = by)
+  reached = reached | (open & shift(cells = reached, by = 2 * by))
+  open = open & shift(cells = open, by = 2 * by)
+  reached = reached | (open & shift(cells = reached, by = 4 * by))
+  // One step more takes in the first taken cell and leaves out the cells of the start.
+  return shift(cells = reached, by = by) & inside
 }
 
 /// Returns the cells that are reached from at least one of [cells] along its row or its column.
 export fn reach_straight_from_all(cells: u64, taken: u64) -> u64 {
   let free = ~taken
-  return up(cells = cells, free = free, by = right, inside = ~first_column)
-      | down(cells = cells, free = free, by = right, inside = ~last_column)
-      | up(cells = cells, free = free, by = above, inside = ~0u64)
-      | down(cells = cells, free = free, by = above, inside = ~0u64)
+  return fill(cells = cells, free = free, by = right, inside = ~first_column, shift = up)
+      | fill(cells = cells, free = free, by = right, inside = ~last_column, shift = down)
+      | fill(cells = cells, free = free, by = above, inside = greatest(u64), shift = up)
+      | fill(cells = cells, free = free, by = above, inside = greatest(u64), shift = down)
 }
 
 property(a: u32 in 0..cell_count, b: u32 in 0..cell_count, taken: u64) {
@@ -185,12 +165,15 @@ property(a: u32 in 0..cell_count, b: u32 in 0..cell_count, taken: u64) {
 /// Returns the cells that are reached from at least one of [cells] along its diagonals.
 export fn reach_diagonal_from_all(cells: u64, taken: u64) -> u64 {
   let free = ~taken
-  return up(cells = cells, free = free, by = above + right, inside = ~first_column)
-      | up(cells = cells, free = free, by = above - right, inside = ~last_column)
-      | down(cells = cells, free = free, by = above - right, inside = ~first_column)
-      | down(cells = cells, free = free, by = above + right, inside = ~last_column)
+  return fill(cells = cells, free = free, by = above + right, inside = ~first_column, shift = up)
+      | fill(cells = cells, free = free, by = above - right, inside = ~last_column, shift = up)
+      | fill(cells = cells, free = free, by = above - right, inside = ~first_column, shift = down)
+      | fill(cells = cells, free = free, by = above + right, inside = ~last_column, shift = down)
 }
 
-property(cell: u32 in 0..cell_count, taken: u64) {
-  reach_diagonal_from_all(cells = 1 << cell, taken = taken) == diagonal_walked(cell = cell, taken = taken)
+property(a: u32 in 0..cell_count, b: u32 in 0..cell_count, taken: u64) {
+  let (x, y) = (1 << u64(a), 1 << u64(b))
+  reach_diagonal_from_all(cells = 1 << a, taken = taken) == diagonal_walked(cell = a, taken = taken)
+      and reach_diagonal_from_all(cells = x | y, taken = taken) == reach_diagonal_from_all(cells = x, taken = taken)
+              | reach_diagonal_from_all(cells = y, taken = taken)
 }
