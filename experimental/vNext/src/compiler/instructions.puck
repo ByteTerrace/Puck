@@ -384,7 +384,7 @@ export positional fn member(r: Row, opcode: u8) -> u8? {
 positional fn row_from(from: u32, map: u32, opcode: u32) -> u8 {
   for i in from..length(rows) bound length(rows) {
     let r = rows[i]
-    if r.map == map and r.opcode <= opcode and member(r, wrap(opcode)) != none { return wrap(i) }
+    if r.map == map and r.opcode <= opcode and r.member(wrap(opcode)) != none { return wrap(i) }
   }
   return no_row
 }
@@ -431,16 +431,16 @@ export fn extension(of: Step) -> u8 in 0..8 { return of.reg & 7 }
 positional fn is_named(i: Step, name: [u8]) -> bool { return rows[min(i.row, length(rows) - 1)].name == letters(name) }
 
 /// Whether `of` is a jump that is not taken where its condition does not hold.
-export fn is_conditional(of: Step) -> bool { return is_named(of, "j$c") }
+export fn is_conditional(of: Step) -> bool { return of.is_named("j$c") }
 
 /// Whether `of` goes to another place in the code, always or under a condition.
-export fn is_jump(of: Step) -> bool { return is_named(of, "jmp") or is_conditional(of = of) }
+export fn is_jump(of: Step) -> bool { return of.is_named("jmp") or of.is_conditional() }
 
 /// Whether `of` calls a function, by its place or through a register or memory.
-export fn is_call(of: Step) -> bool { return is_named(of, "call") }
+export fn is_call(of: Step) -> bool { return of.is_named("call") }
 
 /// Whether nothing after `of` runs: it returns, or it stops the program.
-export fn is_last(of: Step) -> bool { return is_named(of, "ret") or is_named(of, "int3") or is_named(of, "ud1") }
+export fn is_last(of: Step) -> bool { return of.is_named("ret") or of.is_named("int3") or of.is_named("ud1") }
 
 /// The place in the code that a jump or a call by its place leads to.
 export fn target(of: Step) -> i64 { return wrap(of.immediate + of.next) }
@@ -563,7 +563,7 @@ export positional fn read(code: [u8], at: u32) -> Step? {
   }
   let own = rows[i.row] else { return none }
   if not found { return none }
-  let which = member(own, i.opcode) else 0
+  let which = own.member(i.opcode) else 0
   i.member = if own.extension == by_member then (modrm >> 3) & 7 else which
   let b = (more & 1) << 3
   i.rm = (i.opcode & 7) | b
@@ -598,7 +598,7 @@ export positional fn read(code: [u8], at: u32) -> Step? {
   i.next = p + own.number else { return none }
   if i.base == no_register { i.disp = wrap(i.disp + i.next) }
   i.size = bytes_of(own.size, i.vector, i.wide)
-  i.written = written(own, i.member, i.reg, i.rm, i.first, i.memory)
+  i.written = own.written(i.member, i.reg, i.rm, i.first, i.memory)
   return i
 }
 

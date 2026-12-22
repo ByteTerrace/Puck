@@ -60,7 +60,7 @@ positional fn held_bytes(i: Instructions.Step) -> u32 {
   let op = i.opcode
   if i.map == 0 {
     if op == 0xF6 or op == 0xF7 {
-      if Instructions.extension(of = i) >= 2 { return 0 }
+      if i.extension() >= 2 { return 0 }
       return if op == 0xF6 then 1 else 4
     }
     if op == 0x80 or op == 0x83 or op == 0x6B or op == 0xC1 { return 1 }
@@ -86,7 +86,7 @@ positional fn moves(i: Instructions.Step) -> bool {
 positional fn loaded(i: Instructions.Step) -> u64? {
   let number: u64 = wrap(u64(i.immediate))
   if moves(i) { return if i.wide then number else number & 0xFFFFFFFF }
-  if i.map == 0 and not i.vex and not i.evex and i.opcode == 0xC7 and Instructions.extension(of = i) == 0 {
+  if i.map == 0 and not i.vex and not i.evex and i.opcode == 0xC7 and i.extension() == 0 {
     if i.wide and not i.memory { return number }
   }
   return none
@@ -145,22 +145,22 @@ positional fn still_held(steps: [Instructions.Step], from: &Memory.Source) -> u3
   if n == 0 or n > most_steps { return 0 }
   for k in 0..n {
     let i = steps[k]
-    if i.map == 0 and i.opcode == 0xFF and Instructions.extension(of = i) == 4 { return 0 }
+    if i.map == 0 and i.opcode == 0xFF and i.extension() == 4 { return 0 }
   }
   let ways = stack(Ways)
   ways.masks = room([u32; n], &from) else { return none }
   ways.numbers = room([u64; n * registers], &from) else { return none }
   let now = stack([u64; 16])
-  if not join(&ways, 0, 0, now, &from) { return none }
+  if not ways.join(0, 0, now, &from) { return none }
   // An instruction is due again only when it knows a register less, so at most 17 times.
   while ways.due.count > 0 bound 17 * most_steps else { return none } {
-    let k = Lists.pop(from = &ways.due) else { return none }
+    let k = ways.due.pop() else { return none }
     let i = steps[k] else { return none }
     let known = ways.masks[k] else { return none }
     let numbers = ways.numbers[k * registers..k * registers + registers] else { return none }
     for r in 0..registers { now[r] = numbers[r] else { return none } }
     var mask = known
-    let jumps = Instructions.is_jump(of = i)
+    let jumps = i.is_jump()
     if let number = loaded(i) {
       now[i.rm & 15] = number
       mask = mask | (1u32 << (i.rm & 15))
@@ -168,12 +168,12 @@ positional fn still_held(steps: [Instructions.Step], from: &Memory.Source) -> u3
       mask = mask & ~i.written
     }
     if jumps {
-      if let to = step_at(steps, Instructions.target(of = i)) {
-        if not join(&ways, to, mask, now, &from) { return none }
+      if let to = step_at(steps, i.target()) {
+        if not ways.join(to, mask, now, &from) { return none }
       }
     }
-    if (not jumps or Instructions.is_conditional(of = i)) and not Instructions.is_last(of = i) {
-      if not join(&ways, k + 1, mask, now, &from) { return none }
+    if (not jumps or i.is_conditional()) and not i.is_last() {
+      if not ways.join(k + 1, mask, now, &from) { return none }
     }
   }
   var still: u32 = 0
@@ -241,7 +241,7 @@ positional fn add_holder(holders: &Lists.List(Holder), name: u64, shape: Uses.Sh
       return true
     }
   }
-  return Lists.push(to = &holders, item = Holder(name = name, shape = shape, count = 1))
+  return holders.push(Holder(name = name, shape = shape, count = 1))
 }
 
 // Counts the number that `i` holds, and the cases in which its form is longer than it needs. `before` holds the numbers
@@ -269,17 +269,13 @@ positional fn count_held(
   if not add_holder(&holders, Listing.short_name(i = i), shape) { return false }
 
   let op = i.opcode
-  let group = Instructions.extension(of = i)
+  let group = i.extension()
   let move = moves(i)
   if i.map != 0 { return true }
   if value == 0 and ((move and not i.wide) or (op == 0xC7 and not i.memory)) { add(&longer, .zero_moved) }
   if move and i.wide {
     let hash = hash(value)
-    let known = Maps.find(
-      of = &before,
-      hash = hash,
-      same = (place) { Lists.get(of = &loads, index = place) == value },
-    ) != none
+    let known = before.find(hash = hash, same = (place) { loads.get(place) == value }) != none
     if known {
       add(&longer, .again)
     } else {
@@ -333,12 +329,12 @@ export fn count(
   }
   let before = stack(Maps.Index)
   let loads = stack(Lists.List(u64))
-  let all = Lists.used(of = &steps)
+  let all = steps.used()
   for k in 0..length(all) {
     let i = all[k]
-    if Instructions.is_jump(of = i) or Instructions.is_call(of = i) or Instructions.is_last(of = i) { continue }
-    count_form(&found, i)
-    if not count_held(&found, &longer, &holders, &before, &loads, i, &from) { return false }
+    if i.is_jump() or i.is_call() or i.is_last() { continue }
+    found.count_form(i)
+    if not found.count_held(&longer, &holders, &before, &loads, i, &from) { return false }
   }
   // What holds on every way is known only of a function that was read whole.
   if at < span.end { return true }

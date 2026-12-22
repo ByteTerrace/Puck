@@ -154,17 +154,17 @@ export fn gap(of: &Tokens, index: u32) -> u32 {
 
 /// Returns the spaces and comments before the token `index`.
 export fn trivia(of: &Tokens, index: u32) -> [u8] {
-  return of.source[gap(of = &of, index = index)..token(of = &of, index = index).start] else ""
+  return of.source[of.gap(index)..token(of = &of, index = index).start] else ""
 }
 
 /// Returns whether the token `index` begins a line.
 export fn begins_line(of: &Tokens, index: u32) -> bool {
-  return any(for byte in trivia(of = &of, index = index) where byte == '\n')
+  return any(for byte in of.trivia(index) where byte == '\n')
 }
 
 /// Returns the bytes of the token `index` as the source has them.
 export fn text(of: &Tokens, index: u32) -> [u8] {
-  let one = token(of = &of, index = index)
+  let one = of.token(index)
   return of.source[one.start..one.end] else ""
 }
 
@@ -311,11 +311,11 @@ positional fn suffix_meant_by(text: [u8]) -> [u8] {
 
 positional fn number(s: &State) {
   let start = s.at
-  if byte(&s, 0) == '0' and byte(&s, 1) | 0x20 == 'x' and is(byte(&s, 2), .hex) {
+  if s.byte(0) == '0' and s.byte(1) | 0x20 == 'x' and is(s.byte(2), .hex) {
     s.at = past(s.source, wrap(start + 2), .hex)
   } else {
     s.at = past(s.source, start, .digit)
-    if byte(&s, 0) == '.' and is(byte(&s, 1), .digit) { s.at = past(s.source, wrap(s.at + 1), .digit) }
+    if s.byte(0) == '.' and is(s.byte(1), .digit) { s.at = past(s.source, wrap(s.at + 1), .digit) }
   }
   s.at = past(s.source, s.at, .word)
   let text = s.source[start..s.at] else { return }
@@ -325,8 +325,7 @@ positional fn number(s: &State) {
   if digits > 1 and text[digits - 1] == 'f' and suffix_meant_by(text[digits - 1..]) != "" { digits = digits - 1 }
   let given = text[digits..]
   let meant = suffix_meant_by(given)
-  Said.tell(
-    &s.book,
+  s.book.tell(
     .L002,
     start,
     s.at,
@@ -336,7 +335,7 @@ positional fn number(s: &State) {
     given,
     meant,
   )
-  Said.more(&s.book, wrap(start + digits), s.at, if meant == "" then "\nplaceholder: " else "\nsuggestion: {b}")
+  s.book.more(wrap(start + digits), s.at, if meant == "" then "\nplaceholder: " else "\nsuggestion: {b}")
 }
 
 // ---- strings and letters
@@ -345,7 +344,7 @@ positional fn push(s: &State, byte: u8) { Said.add(&s.pool, byte, &s.book) }
 
 positional fn push_scalar(s: &State, scalar: u32 in 0..=0x10FFFF) {
   let made = Utf8.encode(scalar = scalar)
-  for i in 0..made.length { push(&s, (made.bytes >> (8 * i)) & 0xFF) }
+  for i in 0..made.length { s.push((made.bytes >> (8 * i)) & 0xFF) }
 }
 
 // Reads the lines between `"""` and `"""`, each without the spaces that stand before the closing one.
@@ -356,8 +355,7 @@ positional fn lines(s: &State) {
   var first = past(source, s.at, .space)
   if byte_at(source, first) == '\r' { first = wrap(first + 1) }
   let last = closing(source, first) else {
-    Said.tell(
-      &s.book,
+    s.book.tell(
       .L003,
       start,
       s.at,
@@ -383,8 +381,7 @@ positional fn lines(s: &State) {
       let next = min(at + max(one.length, 1), stop)
       if not told and byte_at(source, at) != ' ' {
         s.book.number = margin
-        Said.tell(
-          &s.book,
+        s.book.tell(
           .L006,
           at,
           next,
@@ -397,8 +394,8 @@ positional fn lines(s: &State) {
       at = next
     }
     if from == last { return }
-    if from != first { push(&s, '\n') }
-    for i in at..stop { push(&s, byte_at(source, i)) }
+    if from != first { s.push('\n') }
+    for i in at..stop { s.push(byte_at(source, i)) }
     from = wrap(end + 1)
   }
 }
@@ -419,11 +416,11 @@ positional fn closing(source: [u8], from: u32) -> u32? {
 positional fn escape(s: &State, quote: u8) {
   let slash = s.at
   s.at = wrap(slash + 1)
-  let c = byte(&s, 0)
+  let c = s.byte(0)
   var valid = c == quote or c == 'n' or c == 'r' or c == 't' or c == '0' or c == '\\'
   let size = max(Utf8.decode(bytes = s.source, at = s.at).length, 1)
   s.at = wrap(s.at + size)
-  if c == 'u' and byte(&s, 0) == '{' {
+  if c == 'u' and s.byte(0) == '{' {
     let digits = wrap(s.at + 1)
     s.at = past(s.source, digits, .hex)
     var scalar: u32 = 0
@@ -431,16 +428,15 @@ positional fn escape(s: &State, quote: u8) {
       let digit = byte_at(s.source, i)
       if scalar <= 0x10FFFF { scalar = (scalar << 4) | ((digit & 15) + (if digit > '9' then 9 else 0)) }
     }
-    if s.at > digits and byte(&s, 0) == '}' and scalar <= 0x10FFFF and (scalar < 0xD800 or scalar > 0xDFFF) {
-      push_scalar(&s, scalar)
+    if s.at > digits and s.byte(0) == '}' and scalar <= 0x10FFFF and (scalar < 0xD800 or scalar > 0xDFFF) {
+      s.push_scalar(scalar)
       s.at = wrap(s.at + 1)
       return
     }
   }
   if c == '"' or c == '\'' {
     if c != quote {
-      Said.tell(
-        &s.book,
+      s.book.tell(
         .L008,
         slash,
         s.at,
@@ -449,11 +445,10 @@ positional fn escape(s: &State, quote: u8) {
         "",
         "",
       )
-      Said.more(&s.book, slash, wrap(slash + 1), "\nfix: ")
+      s.book.more(slash, wrap(slash + 1), "\nfix: ")
     }
   } else if not valid {
-    Said.tell(
-      &s.book,
+    s.book.tell(
       .L004,
       slash,
       s.at,
@@ -463,16 +458,16 @@ positional fn escape(s: &State, quote: u8) {
       if quote == '"' then "\"" else "'",
       "",
     )
-    Said.more(&s.book, slash, slash, "\nplaceholder: \\")
+    s.book.more(slash, slash, "\nplaceholder: \\")
   }
-  push(&s, if c == 'n' then '\n' else if c == 'r' then '\r' else if c == 't' then '\t' else if c == '0' then 0 else c)
-  for i in 1..size { push(&s, byte_at(s.source, wrap(slash + 1 + i))) }
+  s.push(if c == 'n' then '\n' else if c == 'r' then '\r' else if c == 't' then '\t' else if c == '0' then 0 else c)
+  for i in 1..size { s.push(byte_at(s.source, wrap(slash + 1 + i))) }
 }
 
 // Reads a string or a letter.
 positional fn quoted(s: &State) {
   let start = s.at
-  let quote = byte(&s, 0)
+  let quote = s.byte(0)
   let letter = quote == '\''
   let worth = s.pool.count
   let told = s.book.mistakes.count
@@ -480,20 +475,19 @@ positional fn quoted(s: &State) {
   // Where the first character of a letter ends.
   var first: u32? = none
   while s.at < length(s.source) bound Views.most {
-    let c = byte(&s, 0)
+    let c = s.byte(0)
     if c == quote or c == '\n' or c == '\r' { break }
     if letter and first == none and s.pool.count > worth and c & 0xC0 != 0x80 { first = s.at }
-    let next = byte(&s, 1)
+    let next = s.byte(1)
     if c == '\\' and s.at + 1 < length(s.source) and next != '\n' and next != '\r' {
-      escape(&s, quote)
+      s.escape(quote)
       continue
     }
     s.at = wrap(s.at + 1)
-    push(&s, c)
+    s.push(c)
     if letter and (c < 32 or c == 127) {
       s.book.number = c
-      Said.tell(
-        &s.book,
+      s.book.tell(
         .L011,
         wrap(s.at - 1),
         s.at,
@@ -503,15 +497,14 @@ positional fn quoted(s: &State) {
       )
     }
   }
-  if byte(&s, 0) == quote {
+  if s.byte(0) == quote {
     s.at = wrap(s.at + 1)
-    if letter { letter_worth(&s, start, worth, told) }
+    if letter { s.letter_worth(start, worth, told) }
   } else if letter {
     s.book.mistakes.count = told
     s.pool.count = worth
     let close = first else s.at
-    Said.tell(
-      &s.book,
+    s.book.tell(
       .L003,
       start,
       s.at,
@@ -520,11 +513,10 @@ positional fn quoted(s: &State) {
       "",
     )
     let slash = close == start + 2 and byte_at(s.source, start + 1) == '\\'
-    Said.more(&s.book, close, close, if slash then "\nsuggestion: \\'" else "\nsuggestion: '")
+    s.book.more(close, close, if slash then "\nsuggestion: \\'" else "\nsuggestion: '")
   } else {
-    forget_line(&s, start)
-    Said.tell(
-      &s.book,
+    s.forget_line(start)
+    s.book.tell(
       .L003,
       start,
       s.at,
@@ -532,7 +524,7 @@ positional fn quoted(s: &State) {
       "",
       "",
     )
-    Said.more(&s.book, s.at, s.at, "\nsuggestion: \"")
+    s.book.more(s.at, s.at, "\nsuggestion: \"")
   }
 }
 
@@ -541,7 +533,7 @@ positional fn quoted(s: &State) {
 positional fn forget_line(s: &State, at: u32) {
   var line = at
   while line > 0 and byte_at(s.source, line - 1) != '\n' bound Views.most { line = line - 1 }
-  let all = Lists.used(of = &s.book.mistakes)
+  let all = s.book.mistakes.used()
   var kept: u32 = 0
   for i in 0..length(all) {
     let one = all[i]
@@ -564,8 +556,7 @@ positional fn letter_worth(s: &State, start: u32, worth: u32, told: u32) {
   s.at = past(s.source, close, .word)
   if s.book.mistakes.count != told { return }
   if count != 1 {
-    Said.tell(
-      &s.book,
+    s.book.tell(
       .L010,
       start,
       close,
@@ -576,8 +567,7 @@ positional fn letter_worth(s: &State, start: u32, worth: u32, told: u32) {
       "",
     )
   } else if byte > 127 {
-    Said.tell(
-      &s.book,
+    s.book.tell(
       .L009,
       start,
       close,
@@ -587,8 +577,7 @@ positional fn letter_worth(s: &State, start: u32, worth: u32, told: u32) {
     )
   } else if s.at > close {
     let suffix = s.source[close..s.at] else ""
-    Said.tell(
-      &s.book,
+    s.book.tell(
       .L002,
       start,
       s.at,
@@ -597,9 +586,9 @@ positional fn letter_worth(s: &State, start: u32, worth: u32, told: u32) {
       (s.source[start..close] else ""),
     )
   } else {
-    if byte >= 100 { push(&s, '0' + byte / 100) }
-    if byte >= 10 { push(&s, '0' + byte / 10 % 10) }
-    push(&s, '0' + byte % 10)
+    if byte >= 100 { s.push('0' + byte / 100) }
+    if byte >= 10 { s.push('0' + byte / 10 % 10) }
+    s.push('0' + byte % 10)
   }
 }
 
@@ -617,9 +606,9 @@ const signs: [TokenKind; 256] = [for c in 0..256 {
 
 positional fn sign_or_name(s: &State) -> TokenKind {
   let start = s.at
-  let c = byte(&s, 0)
+  let c = s.byte(0)
   if is(c, .digit) {
-    number(&s)
+    s.number()
     return .Number
   }
   if is(c, .word) {
@@ -628,7 +617,7 @@ positional fn sign_or_name(s: &State) -> TokenKind {
   }
   var kind = signs[c]
   var size: u64 = 1
-  let next = byte(&s, 1)
+  let next = s.byte(1)
   if next == '=' or next == '.' or next == '<' or next == '>' {
     // The longest sign that begins here. Those of more than one byte lie between `..` and `>>`, the longer ones later.
     for i in u8(TokenKind.Range)..=u8(TokenKind.ShiftRight) {
@@ -645,8 +634,7 @@ positional fn sign_or_name(s: &State) -> TokenKind {
   }
   s.at = wrap(start + max(Utf8.decode(bytes = s.source, at = start).length, 1))
   let meant = meant_by((s.source[start..s.at] else ""))
-  Said.tell(
-    &s.book,
+  s.book.tell(
     .L001,
     start,
     s.at,
@@ -720,8 +708,7 @@ positional fn tell_scalars(source: [u8], book: &Said.Book, from: u32, end: u32) 
     let one = Utf8.decode(bytes = source, at = at)
     let next = wrap(at + max(one.length, 1))
     if not one.valid {
-      Said.tell(
-        &book,
+      book.tell(
         .L007,
         at,
         next,
@@ -731,8 +718,7 @@ positional fn tell_scalars(source: [u8], book: &Said.Book, from: u32, end: u32) 
       )
     } else if is_bidi(one.scalar) {
       book.number = one.scalar
-      Said.tell(
-        &book,
+      book.tell(
         .L005,
         at,
         next,
@@ -795,10 +781,10 @@ const bidi_bad: [u8] = [0xE2, 0x80, 0xAE, ' ', 0xFF]
 // Goes to where the next token begins, past spaces and comments. Returns whether there is one.
 positional fn finds_token(s: &State) -> bool {
   while s.at < length(s.source) bound Views.most {
-    let c = byte(&s, 0)
+    let c = s.byte(0)
     if is(c, .gap) {
       s.at = wrap(s.at + 1)
-    } else if c == '/' and byte(&s, 1) == '/' {
+    } else if c == '/' and s.byte(1) == '/' {
       s.at = line_end(s.source, s.at)
     } else {
       if c < 0x80 { return true }
@@ -827,24 +813,24 @@ export fn scan(source: [u8], to: &Scanned, from: &Memory.Source) -> bool {
   s.kinds = room([TokenKind; length(source) + 1], &from) else { return false }
   s.places = room([Place; length(source) + 1], &from) else { return false }
   prescan(source, &s.book)
-  while finds_token(&s) bound Views.most {
+  while s.finds_token() bound Views.most {
     let start = s.at
-    let first = byte(&s, 0)
+    let first = s.byte(0)
     if first == '"' or first == '\'' {
       let worth = s.pool.count
-      if (source[start..start + 3] else "") == "\"\"\"" { lines(&s) } else { quoted(&s) }
+      if (source[start..start + 3] else "") == "\"\"\"" { s.lines() } else { s.quoted() }
       Said.add(&s.values, Value(s.count, worth, wrap(s.pool.count - worth)), &s.book)
-      put(&s, if first == '"' then .String else .Number, start)
+      s.put(if first == '"' then .String else .Number, start)
     } else {
-      put(&s, sign_or_name(&s), start)
+      s.put(s.sign_or_name(), start)
     }
   }
-  put(&s, .End, s.at)
+  s.put(.End, s.at)
   to.tokens.source = source
   to.tokens.kinds = s.kinds[0..s.count] else { return false }
   to.tokens.places = s.places[0..s.count] else { return false }
-  to.tokens.values = Lists.used(of = &s.values)
-  to.tokens.pool = Lists.used(of = &s.pool)
+  to.tokens.values = s.values.used()
+  to.tokens.pool = s.pool.used()
   to.book = s.book
   return not s.book.full
 }
@@ -855,20 +841,20 @@ export const tried: u64 = 65536
 // Whether the tokens of `text` lie one after another to its end, with nothing but spaces and comments between them.
 fn check_lossless(text: [u8]) -> bool {
   let arena = stack(Arenas.Arena)
-  Arenas.over(of = &arena, room = stack([u8; tried]))
+  arena.over(stack([u8; tried]))
   let made = stack(Scanned)
   if not scan(source = text, to = &made, from = &arena.source) { return false }
   let count = length(made.tokens.places)
   if count == 0 or count != length(made.tokens.kinds) { return false }
   for i in 0..count {
-    let t = token(of = &made.tokens, index = i)
-    let from = gap(of = &made.tokens, index = i)
+    let t = made.tokens.token(i)
+    let from = made.tokens.gap(i)
     if t.start < from or (t.start == t.end) != (i == count - 1) { return false }
-    let between = trivia(of = &made.tokens, index = i)
+    let between = made.tokens.trivia(i)
     if length(between) != t.start - from { return false }
     if length(between) > 0 and (is(between[0], .word) or between[0] == '"') { return false }
   }
-  let last = token(of = &made.tokens, index = count - 1)
+  let last = made.tokens.token(count - 1)
   return last.kind == .End and last.start == length(text)
 }
 
@@ -876,33 +862,33 @@ property(text: [u8]) { check_lossless(text = text) }
 
 // Whether the token `index` of `src` is of the kind `kind` and lies where the other two say.
 fn lies(of: &Tokens, index: u32, kind: TokenKind, start: u32, length: u32) -> bool {
-  return token(of = &of, index = index) == Token(kind, start, wrap(start + length))
+  return of.token(index) == Token(kind, start, wrap(start + length))
 }
 
 example {
   let arena = stack(Arenas.Arena)
-  Arenas.over(of = &arena, room = stack([u8; tried]))
+  arena.over(stack([u8; tried]))
   let made = stack(Scanned)
   let src = "module Add\nfn inc(x: u32) -> u32 {\n  return x + 1\n}\n"
   scan(source = src, to = &made, from = &arena.source)
   made.book.mistakes.count == 0 and length(made.tokens.kinds) == 18 and length(made.tokens.values) == 0
-  lies(of = &made.tokens, index = 0, kind = .Name, start = 0, length = 6)
-  lies(of = &made.tokens, index = 1, kind = .Name, start = 7, length = 3)
-  lies(of = &made.tokens, index = 4, kind = .OpenParen, start = 17, length = 1)
-  lies(of = &made.tokens, index = 9, kind = .Arrow, start = 26, length = 2)
-  lies(of = &made.tokens, index = 11, kind = .OpenBrace, start = 33, length = 1)
-  lies(of = &made.tokens, index = 12, kind = .Name, start = 37, length = 6)
-  lies(of = &made.tokens, index = 14, kind = .Plus, start = 46, length = 1)
-  lies(of = &made.tokens, index = 15, kind = .Number, start = 48, length = 1)
-  lies(of = &made.tokens, index = 16, kind = .CloseBrace, start = 50, length = 1)
-  lies(of = &made.tokens, index = 17, kind = .End, start = 52, length = 0)
-  trivia(of = &made.tokens, index = 12) == "\n  " and text(of = &made.tokens, index = 12) == "return"
+  made.tokens.lies(index = 0, kind = .Name, start = 0, length = 6)
+  made.tokens.lies(index = 1, kind = .Name, start = 7, length = 3)
+  made.tokens.lies(index = 4, kind = .OpenParen, start = 17, length = 1)
+  made.tokens.lies(index = 9, kind = .Arrow, start = 26, length = 2)
+  made.tokens.lies(index = 11, kind = .OpenBrace, start = 33, length = 1)
+  made.tokens.lies(index = 12, kind = .Name, start = 37, length = 6)
+  made.tokens.lies(index = 14, kind = .Plus, start = 46, length = 1)
+  made.tokens.lies(index = 15, kind = .Number, start = 48, length = 1)
+  made.tokens.lies(index = 16, kind = .CloseBrace, start = 50, length = 1)
+  made.tokens.lies(index = 17, kind = .End, start = 52, length = 0)
+  made.tokens.trivia(12) == "\n  " and made.tokens.text(12) == "return"
 }
 
 example {
   // Room that is too small is said, and not written past.
   let arena = stack(Arenas.Arena)
-  Arenas.over(of = &arena, room = stack([u8; 64]))
+  arena.over(stack([u8; 64]))
   let made = stack(Scanned)
   not scan(source = "module Add\nfn inc(x: u32) -> u32 {\n  return x + 1\n}\n", to = &made, from = &arena.source)
 }
@@ -917,110 +903,106 @@ example {
 
 // Whether the token `index` of `made` is of the kind `kind`.
 fn kind_is(made: &Scanned, index: u32, kind: TokenKind) -> bool {
-  return token(of = &made.tokens, index = index).kind == kind
+  return made.tokens.token(index).kind == kind
 }
 
 // Whether the mistake `index` of `made`, from 0, is a `code`.
 fn told_is(made: &Scanned, index: u32, code: Said.Code) -> bool {
-  let one = Lists.get(of = &made.book.mistakes, index = index) else { return false }
+  let one = made.book.mistakes.get(index) else { return false }
   return one.code == code
 }
 
 example {
   let arena = stack(Arenas.Arena)
-  Arenas.over(of = &arena, room = stack([u8; tried]))
+  arena.over(stack([u8; tried]))
   let made = stack(Scanned)
   let src = "\"a\\n\\u{1F41F}\" '0' 'a'u8 0..=3 ... <<= >>= != \"\"\"\n  hi\n  \"\"\""
   scan(source = src, to = &made, from = &arena.source)
-  made.book.mistakes.count == 1 and told_is(made = &made, index = 0, code = .L002)
-  kind_is(made = &made, index = 0, kind = .String) and value(of = &made.tokens, index = 0) == "a\n\u{1F41F}"
-  kind_is(made = &made, index = 1, kind = .Number) and value(of = &made.tokens, index = 1) == "48"
+  made.book.mistakes.count == 1 and made.told_is(index = 0, code = .L002)
+  made.kind_is(index = 0, kind = .String) and made.tokens.value(0) == "a\n\u{1F41F}"
+  made.kind_is(index = 1, kind = .Number) and made.tokens.value(1) == "48"
   // A letter with a mistake in it is worth nothing.
-  kind_is(made = &made, index = 2, kind = .Number) and value(of = &made.tokens, index = 2) == ""
-  kind_is(made = &made, index = 4, kind = .Inclusive) and kind_is(made = &made, index = 6, kind = .Ellipsis)
-  kind_is(made = &made, index = 7, kind = .ShiftLeft)
-      and kind_is(made = &made, index = 8, kind = .Assign)
-      and kind_is(made = &made, index = 9, kind = .ShiftRight)
-      and kind_is(made = &made, index = 10, kind = .Assign)
-  kind_is(made = &made, index = 11, kind = .NotEqual)
-  kind_is(made = &made, index = 12, kind = .String) and value(of = &made.tokens, index = 12) == "hi"
+  made.kind_is(index = 2, kind = .Number) and made.tokens.value(2) == ""
+  made.kind_is(index = 4, kind = .Inclusive) and made.kind_is(index = 6, kind = .Ellipsis)
+  made.kind_is(index = 7, kind = .ShiftLeft)
+      and made.kind_is(index = 8, kind = .Assign)
+      and made.kind_is(index = 9, kind = .ShiftRight)
+      and made.kind_is(index = 10, kind = .Assign)
+  made.kind_is(index = 11, kind = .NotEqual)
+  made.kind_is(index = 12, kind = .String) and made.tokens.value(12) == "hi"
 }
 
 example {
   let arena = stack(Arenas.Arena)
-  Arenas.over(of = &arena, room = stack([u8; tried]))
+  arena.over(stack([u8; tried]))
   let made = stack(Scanned)
   scan(source = "! \"\\q\" '\\\"' '' 'ab' '\t'\n\"unterm", to = &made, from = &arena.source)
-  kind_is(made = &made, index = 0, kind = .Unknown)
-  made.book.mistakes.count == 7
-      and told_is(made = &made, index = 0, code = .L001)
-      and told_is(made = &made, index = 1, code = .L004)
-  told_is(made = &made, index = 2, code = .L008)
-  told_is(made = &made, index = 3, code = .L010)
-  told_is(made = &made, index = 4, code = .L010)
-  told_is(made = &made, index = 5, code = .L011)
-  told_is(made = &made, index = 6, code = .L003)
+  made.kind_is(index = 0, kind = .Unknown)
+  made.book.mistakes.count == 7 and made.told_is(index = 0, code = .L001) and made.told_is(index = 1, code = .L004)
+  made.told_is(index = 2, code = .L008)
+  made.told_is(index = 3, code = .L010)
+  made.told_is(index = 4, code = .L010)
+  made.told_is(index = 5, code = .L011)
+  made.told_is(index = 6, code = .L003)
 }
 
 example {
   // An unterminated string takes back the L001 and L002 before it on its line.
   let arena = stack(Arenas.Arena)
-  Arenas.over(of = &arena, room = stack([u8; tried]))
+  arena.over(stack([u8; tried]))
   let made = stack(Scanned)
   scan(source = "! 123z \"unterm", to = &made, from = &arena.source)
-  made.book.mistakes.count == 1 and told_is(made = &made, index = 0, code = .L003)
+  made.book.mistakes.count == 1 and made.told_is(index = 0, code = .L003)
 }
 
 example {
   // A mark that turns the direction of text (U+202E), and a byte that no text has (0xFF).
   let arena = stack(Arenas.Arena)
-  Arenas.over(of = &arena, room = stack([u8; tried]))
+  arena.over(stack([u8; tried]))
   let made = stack(Scanned)
   scan(source = bidi_bad, to = &made, from = &arena.source)
-  told_is(made = &made, index = 0, code = .L005) and told_is(made = &made, index = 1, code = .L007)
+  made.told_is(index = 0, code = .L005) and made.told_is(index = 1, code = .L007)
 }
 
 example {
   // A tab in the margin of a multiline string, and an opening delimiter with text after it.
   let arena = stack(Arenas.Arena)
-  Arenas.over(of = &arena, room = stack([u8; tried]))
+  arena.over(stack([u8; tried]))
   let made = stack(Scanned)
   scan(source = "\"\"\"\n\thi\n  \"\"\" \"\"\"bad", to = &made, from = &arena.source)
-  made.book.mistakes.count == 2
-      and told_is(made = &made, index = 0, code = .L006)
-      and told_is(made = &made, index = 1, code = .L003)
+  made.book.mistakes.count == 2 and made.told_is(index = 0, code = .L006) and made.told_is(index = 1, code = .L003)
 }
 
 example {
   // A letter outside ASCII (L009). The byte order mark before it is a space.
   let arena = stack(Arenas.Arena)
-  Arenas.over(of = &arena, room = stack([u8; tried]))
+  arena.over(stack([u8; tried]))
   let made = stack(Scanned)
   scan(source = "\u{FEFF}'é'", to = &made, from = &arena.source)
-  made.book.mistakes.count == 1 and told_is(made = &made, index = 0, code = .L009)
-  length(trivia(of = &made.tokens, index = 0)) == 3
+  made.book.mistakes.count == 1 and made.told_is(index = 0, code = .L009)
+  length(made.tokens.trivia(0)) == 3
 }
 
 example {
   // The margin of a multiline string is counted in characters, not in bytes.
   let arena = stack(Arenas.Arena)
-  Arenas.over(of = &arena, room = stack([u8; tried]))
+  arena.over(stack([u8; tried]))
   let made = stack(Scanned)
   scan(source = "\"\"\"\né  a\n  \"\"\"", to = &made, from = &arena.source)
-  made.book.mistakes.count == 1 and told_is(made = &made, index = 0, code = .L006)
-  let d = Lists.get(of = &made.book.mistakes, index = 0) else { return }
+  made.book.mistakes.count == 1 and made.told_is(index = 0, code = .L006)
+  let d = made.book.mistakes.get(0) else { return }
   d.start == 4 and d.end == 6
-  kind_is(made = &made, index = 0, kind = .String) and value(of = &made.tokens, index = 0) == " a"
+  made.kind_is(index = 0, kind = .String) and made.tokens.value(0) == " a"
 }
 
 example {
   // A backslash before a character of several bytes: L004 spans all of it, and the value keeps its bytes.
   let arena = stack(Arenas.Arena)
-  Arenas.over(of = &arena, room = stack([u8; tried]))
+  arena.over(stack([u8; tried]))
   let made = stack(Scanned)
   scan(source = "\"\\\u{FEFF}\"", to = &made, from = &arena.source)
-  made.book.mistakes.count == 1 and told_is(made = &made, index = 0, code = .L004)
-  let d = Lists.get(of = &made.book.mistakes, index = 0) else { return }
+  made.book.mistakes.count == 1 and made.told_is(index = 0, code = .L004)
+  let d = made.book.mistakes.get(0) else { return }
   d.start == 1 and d.end == 5
-  kind_is(made = &made, index = 0, kind = .String) and value(of = &made.tokens, index = 0) == "\u{FEFF}"
+  made.kind_is(index = 0, kind = .String) and made.tokens.value(0) == "\u{FEFF}"
 }

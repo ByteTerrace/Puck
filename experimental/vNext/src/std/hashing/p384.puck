@@ -209,16 +209,16 @@ fn double(p: &Point, out: &Point) {
   add(t2, t2, t2)
   add(t2, t2, t2)
   take(r.y, t2, r.y)
-  place(to = &out, from = &r)
+  out.place(&r)
 }
 
 fn join(a: &Point, b: &Point, out: &Point) {
   if zero(a = a.z) {
-    place(to = &out, from = &b)
+    out.place(&b)
     return
   }
   if zero(a = b.z) {
-    place(to = &out, from = &a)
+    out.place(&a)
     return
   }
   let z1z1 = stack([u64; 6])
@@ -244,7 +244,7 @@ fn join(a: &Point, b: &Point, out: &Point) {
   if zero(a = h) {
     // For equal x coordinates, handle doubling and opposite points separately from the general addition formula.
     if zero(a = r) {
-      double(p = &a, out = &out)
+      a.double(&out)
     } else {
       out.x = p_one
       out.y = p_one
@@ -274,7 +274,7 @@ fn join(a: &Point, b: &Point, out: &Point) {
   take(q.z, z1z1, q.z)
   take(q.z, z2z2, q.z)
   multiply(q.z, h, q.z)
-  place(to = &out, from = &q)
+  out.place(&q)
 }
 
 // Decodes a 97-byte SEC1 uncompressed key and verifies y^2 = x^3 - 3x + b mod p.
@@ -342,17 +342,17 @@ export fn verify(message: [u8], signature: [u8; 96], key: [u8; 97]) -> bool {
   g.x = gx_m
   g.y = gy_m
   g.z = p_one
-  join(a = &g, b = &q, out = &both)
+  g.join(b = &q, out = &both)
   for step in 0..384 {
-    double(p = &at, out = &at)
+    at.double(&at)
     let first = bit(k = u1, i = 383 - step)
     let second = bit(k = u2, i = 383 - step)
     if first and second {
-      join(a = &at, b = &both, out = &at)
+      at.join(b = &both, out = &at)
     } else if first {
-      join(a = &at, b = &g, out = &at)
+      at.join(b = &g, out = &at)
     } else if second {
-      join(a = &at, b = &q, out = &at)
+      at.join(b = &q, out = &at)
     }
   }
   if zero(a = at.z) { return false }

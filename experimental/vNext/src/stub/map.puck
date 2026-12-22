@@ -74,7 +74,7 @@ fn check(plan: &Plan.Plan, entries: &[Entry]) -> Pkm.Refusal {
     // Code for ISA 2 under another number would run on a processor without it.
     if e.image.isa != next.isa { return .header }
     if e.image.raw and not plan.node { return .raw }
-    if not paired(e = &e, codes = plan.codes) { return .slot }
+    if not e.paired(plan.codes) { return .slot }
   }
   return .none
 }
@@ -87,8 +87,8 @@ fn paired(e: &Entry, codes: u32) -> bool {
   slots.rest = e.slots
   let import = stack(Pkm.Import)
   while Pkm.next_import(r = &imports, import = &import) bound 4294967295 {
-    let code = Reader.word(r = &slots)
-    let ordinal = Reader.word(r = &slots)
+    let code = slots.word()
+    let ordinal = slots.word()
     let good = match import.kind {
       none { false }
       function { code < codes and ordinal == import.ordinal }
@@ -117,7 +117,7 @@ fn place(entries: &[Entry]) -> Pkm.Refusal {
 fn fill(entries: &[Entry]) -> Pkm.Refusal {
   for i in 0..length(entries) {
     let e = &entries[i]
-    let refused = fill_slots(e = &e, entries = &entries)
+    let refused = e.fill_slots(&entries)
     if refused != .none { return refused }
     let code = e.image.constants_at
     let rest = wrap(e.image.extent - code)
@@ -147,15 +147,15 @@ fn fill_slots(e: &Entry, entries: &[Entry]) -> Pkm.Refusal {
   let to = view_from_pointer(&[ptr], e.at + e.image.slots_at, count)
   for i in 0..count {
     if not Pkm.next_import(r = &imports, import = &import) { return .slot }
-    let code = Reader.word(r = &slots)
-    Reader.skip(r = &slots, count = 4)
+    let code = slots.word()
+    slots.skip(4)
     match import.kind {
       none { return .kind }
       function {
         let other = &entries[code] else { return .slot }
         let export = stack(Pkm.Export)
         if other.image.interface != import.interface { return .interface }
-        if not Pkm.export_at(image = &other.image, ordinal = import.ordinal, export = &export) { return .slot }
+        if not other.image.export_at(ordinal = import.ordinal, export = &export) { return .slot }
         if export.signature != import.signature { return .signature }
         to[i] = other.at + export.at
       }
@@ -174,12 +174,12 @@ fn fill_slots(e: &Entry, entries: &[Entry]) -> Pkm.Refusal {
 export fn export_address(mapping: ptr, code: u32, ordinal: u32) -> ptr {
   let e = &entries_of(mapping)[code] else { return null }
   let export = stack(Pkm.Export)
-  return if Pkm.export_at(image = &e.image, ordinal = ordinal, export = &export) then e.at + export.at else null
+  return if e.image.export_at(ordinal = ordinal, export = &export) then e.at + export.at else null
 }
 
 /// Returns the mapped address of export `ordinal` in block `instance`, or null if absent.
 export fn export_instance(mapping: ptr, instance: u32, ordinal: u32) -> ptr {
-  let code = Plan.code_of(plan = &header(mapping)[0].plan, index = instance) else { return null }
+  let code = header(mapping)[0].plan.code_of(instance) else { return null }
   return export_address(mapping = mapping, code = code, ordinal = ordinal)
 }
 
@@ -206,7 +206,7 @@ export fn find(mapping: ptr, at: ptr, to: &Place) -> bool {
 
 /// Returns the byte capacity of reservable pool `pool` (`Plan.pool_bytes`).
 export fn pool_bytes(mapping: ptr, pool: u32) -> u64? {
-  return Plan.pool_bytes(plan = &header(mapping)[0].plan, index = pool)
+  return header(mapping)[0].plan.pool_bytes(pool)
 }
 
 /// Deregisters unwind rows, returns code-pool blocks, releases cell, image, and header pages, and frees the retained

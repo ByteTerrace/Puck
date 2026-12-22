@@ -46,7 +46,7 @@ positional fn refused(text: [u8]) -> bool {
 }
 
 fn has(folder: Cas.Folder, refusal: [u8], name: [u8; 32]) -> bool {
-  if Cas.has(folder = folder, name = name) { return true }
+  if folder.has(name) { return true }
   Terminal.say_name(before = refusal, name = name, after = " is not in the store\n")
   return false
 }
@@ -103,7 +103,7 @@ fn resumable(checkpoint: [u8; 32], of: &Identities.Identity) -> bool {
     return false
   }
   let id = stack([u8; 32])
-  Identities.world_id(of = &of, out = id)
+  of.world_id(id)
   let saved = &Identities.Checkpoint(address(opened.rest))
   let good = if Identities.is_checkpoint(bytes = opened.rest, id = id)
       then has(folder = .objects, refusal = "refused: the checkpoint's plan ", name = saved.plan)
@@ -127,19 +127,19 @@ const entry_bytes: [u64] = [34, 2, 10, 42, 14, 14]
 // and only the last one failed.
 fn walk(ticks: [u8]) -> Walk {
   let r = stack(Reader.Cursor)
-  Reader.open(r = &r, from = ticks)
+  r.open(ticks)
   while length(r.rest) > 0 bound 4294967295 {
-    Reader.skip(r = &r, count = 8)
-    let flags = Reader.byte(r = &r)
+    r.skip(8)
+    let flags = r.byte()
     if flags & ~u32(Identities.tick_failed) != 0 { return .more }
     // Lists in order: routes, commands, samples, new askers, questions, and answers, each prefixed by u16 count.
     for part in 0..6 {
       for i in 0..Reader.half(r = &r) {
-        Reader.skip(r = &r, count = entry_bytes[part])
-        if part == 1 { Reader.skip_string(r = &r) }
+        r.skip(entry_bytes[part])
+        if part == 1 { r.skip_string() }
         if part == 2 or part > 3 {
-          let bytes = Reader.word(r = &r)
-          Reader.skip(r = &r, count = bytes)
+          let bytes = r.word()
+          r.skip(bytes)
         }
       }
     }

@@ -100,14 +100,14 @@ export fn finish(h: &Hasher, out: &[u8; 48]) {
   let zeros = if used < 112 then 112 - used else 240 - used
   store(u64, pad[zeros..], bswap(bytes >> 61))
   store(u64, pad[zeros + 8..], bswap(bytes << 3))
-  update(h = &h, data = pad[0..zeros + 16])
+  h.update(pad[0..zeros + 16])
   for i in 0..6 { store(u64, out[i * 8..], bswap(h.state[i])) }
 }
 
 /// Computes the 48-byte SHA-384 digest of `data` into `out`.
 export fn hash(data: [u8], out: &[u8; 48]) {
   let h = stack(Hasher)
-  begin(h = &h)
-  update(h = &h, data = data)
-  finish(h = &h, out = out)
+  h.begin()
+  h.update(data)
+  h.finish(out)
 }

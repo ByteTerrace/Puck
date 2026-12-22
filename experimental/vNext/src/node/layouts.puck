@@ -63,8 +63,8 @@ fn extent(of: Type) -> Measures.Extent? {
   return Measures.Extent(bytes = bytes, align = align)
 }
 fn stride(of: Type) -> u32 {
-  let all = extent(of = of) else { return 0 }
-  return Measures.stride(of = all)
+  let all = of.extent() else { return 0 }
+  return all.stride()
 }
 // Bytes of a pool before its slots, with its number.
 fn heads(slots: u32 in 0..=Measures.most_slots) -> u32 { return Measures.numbered(slots = slots) + 8 }
@@ -72,14 +72,14 @@ fn heads(slots: u32 in 0..=Measures.most_slots) -> u32 { return Measures.numbere
 /// Parses layout descriptor `text` into `v` using `types` (at least `length(text) / 4` elements).
 export fn open(v: &Layout, types: &[Type], text: [u8]) -> Refusals.Why {
   let r = stack(Reader.Cursor)
-  Reader.open(r = &r, from = text)
-  let magic = Reader.long(r = &r)
-  let rule = Reader.word(r = &r)
-  v.bytes = Reader.word(r = &r)
-  v.align = Reader.word(r = &r)
-  let count = Reader.word(r = &r)
-  v.root = Reader.word(r = &r)
-  v.runs = Reader.word(r = &r)
+  r.open(text)
+  let magic = r.long()
+  let rule = r.word()
+  v.bytes = r.word()
+  v.align = r.word()
+  let count = r.word()
+  v.root = r.word()
+  v.runs = r.word()
   if r.cut { return .layout_cut }
   if magic != 0x0259414c4b435550 { return .layout_magic }
   if rule != 1 { return .type_kind }
@@ -88,7 +88,7 @@ export fn open(v: &Layout, types: &[Type], text: [u8]) -> Refusals.Why {
   v.types = all
   v.text = text
   for i in 0..count {
-    let why = measured(v = &v, r = &r, i = i)
+    let why = v.measured(r = &r, i = i)
     if r.cut { return .layout_cut }
     if why != .none { return why }
   }
@@ -118,24 +118,24 @@ struct Field { key: [u8] type: u32 offset: u32 }
 struct Run { offset: u32 count: u32 stride: u32 text: [u8] }
 
 fn default_run(r: &Reader.Cursor) -> Run {
-  let offset = Reader.word(r = &r)
-  let bytes = Reader.word(r = &r)
+  let offset = r.word()
+  let bytes = r.word()
   let often = bytes >> 31 != 0
-  let count = if often then Reader.word(r = &r) else 1
-  let stride = if often then Reader.word(r = &r) else 0
-  return Run(offset = offset, count = count, stride = stride, text = Reader.take(r = &r, count = bytes & 0x7FFFFFFF))
+  let count = if often then r.word() else 1
+  let stride = if often then r.word() else 0
+  return Run(offset = offset, count = count, stride = stride, text = r.take(bytes & 0x7FFFFFFF))
 }
 
 fn field(r: &Reader.Cursor) -> Field {
-  let key = Reader.string(r = &r)
-  Reader.skip_string(r = &r)
-  let one = Field(key = key, type = Reader.word(r = &r), offset = Reader.word(r = &r))
+  let key = r.string()
+  r.skip_string()
+  let one = Field(key = key, type = r.word(), offset = r.word())
   pass_names(r = &r)
   return one
 }
 
 fn pass_names(r: &Reader.Cursor) {
-  for i in 0..Reader.half(r = &r) { Reader.skip_string(r = &r) }
+  for i in 0..Reader.half(r = &r) { r.skip_string() }
 }
 
 // Sentinel type index for enum variants without a payload.
@@ -143,10 +143,10 @@ const nothing: u32 = greatest(u32)
 
 // Reads an enum variant's payload type index and skips its default bytes and discarded-payload aliases.
 fn held(r: &Reader.Cursor) -> u32 {
-  let type = Reader.word(r = &r)
+  let type = r.word()
   if type != nothing {
-    Reader.skip(r = &r, count = 4)
-    Reader.skip(r = &r, count = Reader.word(r = &r))
+    r.skip(4)
+    r.skip(r.word())
   }
   pass_names(r = &r)
   return type
@@ -156,7 +156,7 @@ fn held(r: &Reader.Cursor) -> u32 {
 fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
   let types = v.types
   let one = &types[i] else { return .type_index }
-  let tag = Reader.word(r = &r)
+  let tag = r.word()
   let bounded = tag & 255 == 26
   let factual = tag == 27                 // A struct that says facts of its members, which follow it.
   let kind = if bounded then tag >> 8 else if factual then 18 else tag
@@ -168,8 +168,8 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     let n = width(kind = kind)
     if n == 0 or known == .truth or known == .snorm16 { return .type_kind }
     one.bounds = wrap(length(v.text) - length(r.rest))
-    let low = Reader.take(r = &r, count = n)
-    let high = Reader.take(r = &r, count = n)
+    let low = r.take(n)
+    let high = r.take(n)
     if r.cut { return .layout_cut }
     let signed = Measures.is_signed(kind = kind)
     if not Measures.allowed(kind = kind, number = low) or not Measures.ordered(a = low, b = high, signed = signed) {
@@ -190,13 +190,13 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     return .none
   }
   if one.kind == .vector or one.kind == .array {
-    one.of = Reader.word(r = &r)
-    one.count = Reader.word(r = &r)
+    one.of = r.word()
+    one.count = r.word()
     if one.of >= i { return .type_index }
     let of = &types[one.of]
-    let part = extent(of = of) else { return .type_size }
+    let part = of.extent() else { return .type_size }
     if one.kind == .array {
-      let all = Measures.array(of = part, count = one.count) else { return .type_size }
+      let all = part.array(one.count) else { return .type_size }
       if one.count == 0 { return .type_size }
       one.bytes = all.bytes
       one.align = all.align
@@ -204,7 +204,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
       one.pools = of.pools
     } else {
       if width(kind = u32(of.kind)) == 0 { return .type_size }
-      let all = Measures.vector(lane = part, lanes = one.count, gpu = false) else { return .type_size }
+      let all = part.vector(lanes = one.count, gpu = false) else { return .type_size }
       one.bytes = all.bytes
       one.align = all.align
     }
@@ -213,8 +213,8 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
   }
   if one.kind == .named {
     // Underlying integer type, followed by active and retired variant lists.
-    one.of = Reader.word(r = &r)
-    let form = Reader.word(r = &r)
+    one.of = r.word()
+    let form = r.word()
     // form 1 (flag set) accepts any integer value; contiguous 0..count enums need no linear search.
     let lists = wrap(u32(length(v.text) - length(r.rest)))
     one.count = 0
@@ -224,8 +224,8 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     let most = stack(Measures.Extent)
     for list in 0..2 {
       for k in 0..Reader.entries(r = &r) {
-        Reader.skip_string(r = &r)
-        let number = Reader.long(r = &r)
+        r.skip_string()
+        let number = r.long()
         if number == 0 { one.zeros = true }
         if number != one.count { one.names = lists }
         one.count = wrap(one.count + 1)
@@ -238,8 +238,8 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
           one.held = lists
           if number == 0 { one.zeros = of.zeros }
           one.depth = max(one.depth, wrap(of.depth + 1))
-          let part = extent(of = of) else { return .type_size }
-          Measures.hold(into = &most, part = part)
+          let part = of.extent() else { return .type_size }
+          most.hold(part)
         }
       }
     }
@@ -256,7 +256,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     if one.held != 0 {
       // 1-byte discriminant followed by aligned payload storage sized to the largest variant (`spec/layout.md` §2).
       if of.bytes != 1 or one.names != 0 { return .type_kind }
-      let tagged = Measures.tagged(held = most) else { return .type_size }
+      let tagged = most.tagged() else { return .type_size }
       one.room = tagged.room
       one.align = tagged.all.align
       one.bytes = tagged.all.bytes
@@ -264,20 +264,20 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     return if one.depth > deepest then .nested else .none
   }
   if one.kind == .handle {
-    Reader.skip_string(r = &r)
-    one.count = Reader.word(r = &r)
+    r.skip_string()
+    one.count = r.word()
     one.bytes = Measures.handle_bytes
     one.align = 8
     return .none
   }
   if one.kind == .pool {
-    one.of = Reader.word(r = &r)
-    one.count = Reader.word(r = &r)
-    Reader.skip(r = &r, count = Reader.word(r = &r))
+    one.of = r.word()
+    one.count = r.word()
+    r.skip(r.word())
     if one.of >= i { return .type_index }
     let of = &types[one.of]
-    let part = extent(of = of) else { return .type_size }
-    let pool = Measures.pool(of = part, slots = one.count, makes = of.pools) else { return .type_size }
+    let part = of.extent() else { return .type_size }
+    let pool = part.pool(slots = one.count, makes = of.pools) else { return .type_size }
     one.align = pool.all.align
     one.pools = true
     one.room = pool.first
@@ -287,22 +287,22 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
   }
   if kind == 13 or kind == 14 { return .type_kind }
   if one.kind != .record { return .type_index }
-  one.count = Reader.entries(r = &r)
+  one.count = r.entries()
   one.of = wrap(length(v.text) - length(r.rest))
   let members = stack(Measures.Extent)
   for k in 0..one.count {
     let part = field(r = &r)
     if r.cut or part.type >= i { return .type_index }
     let of = &types[part.type]
-    let whole = extent(of = of) else { return .type_size }
-    let at = Measures.place(into = &members, part = whole) else { return .type_size }
+    let whole = of.extent() else { return .type_size }
+    let at = members.place(whole) else { return .type_size }
     if part.offset != at { return .type_size }
     one.depth = max(one.depth, of.depth)
     one.zeros = one.zeros and of.zeros
     one.pools = one.pools or of.pools
   }
   pass_names(r = &r)
-  let all = Measures.closed(members = members) else { return .type_size }
+  let all = members.closed() else { return .type_size }
   one.bytes = all.bytes
   one.align = all.align
   one.depth = wrap(one.depth + 1)
@@ -317,10 +317,10 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
 
 // Reads past the facts of a struct of `bytes`, and returns whether each names numbers within it.
 fn pass_facts(r: &Reader.Cursor, bytes: u32) -> bool {
-  let count = Reader.half(r = &r)
+  let count = r.half()
   for i in 0..count {
-    Reader.skip(r = &r, count = 16)
-    let terms = Reader.half(r = &r)
+    r.skip(16)
+    let terms = r.half()
     if terms == 0 or terms > 4 { return false }
     for k in 0..terms {
       let one = term(r = &r)
@@ -334,11 +334,11 @@ fn pass_facts(r: &Reader.Cursor, bytes: u32) -> bool {
 struct Term { at: u32 bytes: u32 signed: bool times: i64 }
 
 fn term(r: &Reader.Cursor) -> Term {
-  let at = Reader.word(r = &r)
-  let bytes = Reader.byte(r = &r)
-  let signed = Reader.byte(r = &r) != 0
-  Reader.skip(r = &r, count = 2)
-  return Term(at = at, bytes = bytes, signed = signed, times = wrap(Reader.long(r = &r)))
+  let at = r.word()
+  let bytes = r.byte()
+  let signed = r.byte() != 0
+  r.skip(2)
+  return Term(at = at, bytes = bytes, signed = signed, times = wrap(r.long()))
 }
 
 // The number that a term names in `block`.
@@ -358,10 +358,10 @@ fn number_at(block: [u8], one: Term) -> i128 {
 /// each times a factor, and a constant, to at most 0 (`spec/layout.md` §4).
 export fn kept(facts: [u8], block: [u8]) -> bool {
   let r = stack(Reader.Cursor)
-  Reader.open(r = &r, from = facts)
+  r.open(facts)
   for i in 0..Reader.half(r = &r) {
-    let low = Reader.long(r = &r)
-    let high = Reader.long(r = &r)
+    let low = r.long()
+    let high = r.long()
     var sum: i128 = wrap((u128(high) << 64) | low)
     for k in 0..Reader.half(r = &r) {
       let one = term(r = &r)
@@ -375,9 +375,9 @@ export fn kept(facts: [u8], block: [u8]) -> bool {
 /// Gives each number that `facts` name in `block` the one that it has in `start`.
 export fn renew(facts: [u8], block: &[u8], start: [u8]) {
   let r = stack(Reader.Cursor)
-  Reader.open(r = &r, from = facts)
+  r.open(facts)
   for i in 0..Reader.half(r = &r) {
-    Reader.skip(r = &r, count = 16)
+    r.skip(16)
     for k in 0..Reader.half(r = &r) {
       let one = term(r = &r)
       let from = start[one.at..] else { return }
@@ -408,7 +408,7 @@ fn enter(w: &Walk, type: u32, at: u32) {
   level.left = one.count
   if one.kind == .record {
     let fields = w.text[one.of..] else { return }
-    Reader.open(r = &level.fields, from = fields)
+    level.fields.open(fields)
     if one.facts != 0 {
       let facts = w.text[one.facts..] else { return }
       let from = w.block[at..] else { return }
@@ -421,7 +421,7 @@ fn enter(w: &Walk, type: u32, at: u32) {
     level.at = wrap(at + one.room)
   }
   if one.kind == .named {
-    level.inner = holding(w = &w, lists = one.held, at = at)
+    level.inner = w.holding(lists = one.held, at = at)
     level.left = if level.inner == nothing then 0 else 1
   }
 }
@@ -431,10 +431,10 @@ fn holding(w: &Walk, lists: u32, at: u32) -> u32 {
   let name = w.block[at] else { return nothing }
   let names = w.text[lists..] else { return nothing }
   let r = stack(Reader.Cursor)
-  Reader.open(r = &r, from = names)
-  for k in 0..min(Reader.entries(r = &r), u32(name) + 1) bound 256 {
-    Reader.skip_string(r = &r)
-    Reader.skip(r = &r, count = 8)
+  r.open(names)
+  for k in 0..min(r.entries(), u32(name) + 1) bound 256 {
+    r.skip_string()
+    r.skip(8)
     pass_names(r = &r)
     let type = held(r = &r)
     if k == name { return type }
@@ -469,7 +469,7 @@ fn advance(w: &Walk) -> bool {
     }
     let one = types[type] else { return false }
     if whole.kind == .array or whole.kind == .pool {
-      level.at = wrap(at + stride(of = one))
+      level.at = wrap(at + one.stride())
     }
     if whole.kind == .pool {
       let bits = w.block[level.inner..] else { return false }
@@ -482,7 +482,7 @@ fn advance(w: &Walk) -> bool {
       if not own { return true }
     }
     w.depth = depth + 1 else { return false }
-    enter(w = &w, type = type, at = at)
+    w.enter(type = type, at = at)
     if own { return true }
   }
   return false
@@ -512,8 +512,8 @@ export fn forget(types: [Type], text: [u8], block: &[u8]) {
   w.types = types
   w.text = text
   w.block = block
-  enter(w = &w, type = wrap(u32(length(types)) - 1), at = 0)
-  while advance(w = &w) bound 4294967295 {
+  w.enter(type = wrap(u32(length(types)) - 1), at = 0)
+  while w.advance() bound 4294967295 {
     let one = types[w.type] else { return }
     if one.kind != .handle { continue }
     let name = &block[w.at..w.at + Measures.handle_bytes] else { return }
@@ -528,8 +528,8 @@ export fn number(types: [Type], text: [u8], block: &[u8], instance: [u8], tick: 
   w.types = types
   w.text = text
   w.block = block
-  enter(w = &w, type = wrap(u32(length(types)) - 1), at = 0)
-  while advance(w = &w) bound 4294967295 {
+  w.enter(type = wrap(u32(length(types)) - 1), at = 0)
+  while w.advance() bound 4294967295 {
     let one = types[w.type] else { return }
     if one.kind != .pool { continue }
     // The upper half of the number: a static pool has zero below, and what a running world numbers counts there.
@@ -554,7 +554,7 @@ export fn number(types: [Type], text: [u8], block: &[u8], instance: [u8], tick: 
 /// valid value for `v`.
 export fn defaults(v: &Layout, block: &[u8]) -> bool {
   let r = stack(Reader.Cursor)
-  Reader.open(r = &r, from = v.image)
+  r.open(v.image)
   for i in 0..v.runs {
     let run = default_run(r = &r)
     for k in 0..run.count {
@@ -562,7 +562,7 @@ export fn defaults(v: &Layout, block: &[u8]) -> bool {
       Views.copy(to = to, from = run.text)
     }
   }
-  return holds(v = &v, block = block)
+  return v.holds(block)
 }
 
 /// Returns `true` if `block` holds a valid value for `v`: booleans in `0..=1`, no minimum signed fixed-point values,
@@ -574,9 +574,9 @@ export fn holds(v: &Layout, block: [u8]) -> bool {
   w.types = v.types
   w.text = v.text
   w.block = block
-  enter(w = &w, type = v.root, at = 0)
+  w.enter(type = v.root, at = 0)
   var covered: u64 = 0
-  while advance(w = &w) bound 4294967295 {
+  while w.advance() bound 4294967295 {
     let one = &types[w.type] else { return false }
     let between = block[covered..w.at] else { return false }
     let pool = one.kind == .pool
@@ -599,7 +599,7 @@ export fn holds(v: &Layout, block: [u8]) -> bool {
       let from = value[wrap(lane * part.bytes)..] else { return false }
       let number = from[0..if part.held != 0 then 1 else part.bytes] else { return false }
       if not Measures.allowed(kind = u32(part.kind), number = number) { return false }
-      if part.kind == .named and not is_name(v = &v, one = &part, value = number) { return false }
+      if part.kind == .named and not v.is_name(one = &part, value = number) { return false }
       if part.bounds != 0 {
         let at = u64(part.bounds)
         let low = v.text[at..at + length(number)] else { return false }
@@ -624,13 +624,13 @@ fn is_name(v: &Layout, one: &Type, value: [u8]) -> bool {
   if one.names == 0 { return one.count == 0 or number < one.count }
   let r = stack(Reader.Cursor)
   let lists = v.text[one.names..] else { return false }
-  Reader.open(r = &r, from = lists)
+  r.open(lists)
   // Variant numbers in the descriptor are sign-extended to 8 bytes; mask to the field width.
   let all = if one.bytes >= 8 then greatest(u64) else (1 << u64((one.bytes & 7) * 8)) - 1
   for list in 0..2 {
     for k in 0..Reader.entries(r = &r) {
-      Reader.skip_string(r = &r)
-      if Reader.long(r = &r) & all == number { return true }
+      r.skip_string()
+      if r.long() & all == number { return true }
       pass_names(r = &r)
     }
   }

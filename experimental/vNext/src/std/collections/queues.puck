@@ -59,22 +59,22 @@ property(steps: [u8]) {
     let next: u32 = first + q.count else { return false }
     if step < 160 {
       let fits = q.count < capacity
-      push(to = &q, item = next) == fits
+      q.push(next) == fits
     } else {
       let waits = q.count > 0
-      (pop(from = &q) == first) == waits
+      (q.pop() == first) == waits
       first = if waits then wrap(first + 1) else first
     }
-    for k in 0..q.count { peek(of = &q, index = k) == wrap(first + k) }
-    peek(of = &q, index = q.count) == none
+    for k in 0..q.count { q.peek(k) == wrap(first + k) }
+    q.peek(q.count) == none
   }
 }
 
 example {
   let q = stack(Queue(u8))
-  for i in 0..32 { push(to = &q, item = i) }
-  not push(to = &q, item = 99)
-  pop(from = &q) == 0
-  push(to = &q, item = 32)
-  peek(of = &q, index = 31) == 32
+  for i in 0..32 { q.push(i) }
+  not q.push(99)
+  q.pop() == 0
+  q.push(32)
+  q.peek(31) == 32
 }

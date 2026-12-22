@@ -75,7 +75,7 @@ const places: [u8; 256] = [for k in 0..256 {
 positional fn row(of: Kind) -> Row { return rows[min(places[u8(of)], length(rows) - 1)] }
 
 /// The name of `of`, empty for `none`.
-export fn name(of: Kind) -> [u8] { return row(of).name }
+export fn name(of: Kind) -> [u8] { return of.row().name }
 
 /// The kind that `text` names, or `none`.
 export fn named(text: [u8]) -> Kind? {
@@ -84,22 +84,22 @@ export fn named(text: [u8]) -> Kind? {
 }
 
 /// What the numbers of `of` are.
-export fn sort(of: Kind) -> Sort { return row(of).sort }
+export fn sort(of: Kind) -> Sort { return of.row().sort }
 
 /// The bytes of one lane of `of`, 0 for `none`.
-export fn bytes(of: Kind) -> u32 in 0..=32 { return row(of).bytes }
+export fn bytes(of: Kind) -> u32 in 0..=32 { return of.row().bytes }
 
 /// Whether `of` holds whole numbers.
-export fn is_integer(of: Kind) -> bool { return sort(of = of) == .unsigned or sort(of = of) == .signed }
+export fn is_integer(of: Kind) -> bool { return of.sort() == .unsigned or of.sort() == .signed }
 
 /// Whether `of` holds whole numbers on both sides of zero.
-export fn is_signed(of: Kind) -> bool { return sort(of = of) == .signed }
+export fn is_signed(of: Kind) -> bool { return of.sort() == .signed }
 
 /// Whether `of` counts steps of a fixed size.
-export fn is_fixed(of: Kind) -> bool { return sort(of = of) == .fixed }
+export fn is_fixed(of: Kind) -> bool { return of.sort() == .fixed }
 
 /// Whether `of` holds floating-point numbers.
-export fn is_float(of: Kind) -> bool { return sort(of = of) == .floating }
+export fn is_float(of: Kind) -> bool { return of.sort() == .floating }
 
 /// How many of the bits of a fixed-point kind `of` lie below the point: a step is 2 to minus that.
 export fn fraction(of: Kind) -> u32 in 16..=62 { return if of == .unit64 then 62 else 16 }

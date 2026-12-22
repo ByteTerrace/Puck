@@ -313,7 +313,7 @@ positional fn atom(host: Host, w: &Block, name: [u8]) -> u32 {
     length = u16(min(length(name), 255)),
     name = address(name),
   )
-  let reply = answer(&w, xcb(host, "xcb_intern_atom_reply"), cookie)
+  let reply = w.answer(xcb(host, "xcb_intern_atom_reply"), cookie)
   if reply == null { return 0 }
   let given = AtomReply(reply).atom
   libc_free(at = w.fn_free, p = reply)
@@ -349,7 +349,7 @@ export fn pump(host: Host, os: &[u8; 4096], ring: ptr) -> bool {
   w.pumps = wrap(w.pumps + 1)
   if w.display_dirty { read_display(host = host, w = &w) }
   if w.cycle != 0 and w.pumps & 255 == 0 { w.varies = varies(w = &w, fd = w.cards[w.card & 3], crtc = w.crtc) }
-  pump_pads(w = &w)
+  w.pump_pads()
   return Devices.Ring(ring).written != before
 }
 
@@ -367,7 +367,7 @@ fn pump_window(host: Host, w: &Block) {
       match notice {
         configured {
           w.display_dirty = true
-          resized(w = &w, to = &Configured(e))
+          w.resized(&Configured(e))
         }
         client { if Message(e).data[0] == w.delete_atom { w.close = .asked } }
         destroyed { w.close = .destroyed }
@@ -382,7 +382,7 @@ fn resized(w: &Block, to: &Configured) {
   w.width = to.width
   w.height = to.height
   let value = ((w.width & 0x7FFF) << 16) | to.height
-  let _ = put(w = &w, kind = .window, code = u16(Devices.Told.size), device = 0, value = value)
+  let _ = w.put(kind = .window, code = u16(Devices.Told.size), device = 0, value = value)
 }
 
 // Appends one event to the ring; returns false when the ring is full.
@@ -402,7 +402,7 @@ fn put(w: &Block, kind: Devices.Kind, code: u16, device: u32, value: i32) -> boo
 fn tell_close(host: Host, w: &Block) {
   if w.close == .none and xcb_connection_has_error(at = w.fn_error, c = w.conn) != 0 { w.close = .lost }
   if w.close == .none or w.close == .told { return }
-  if not put(w = &w, kind = .window, code = u16(Devices.Told.close), device = 0, value = 0) { return }
+  if not w.put(kind = .window, code = u16(Devices.Told.close), device = 0, value = 0) { return }
   if w.close == .asked {
     w.close = .none
     return
@@ -416,20 +416,20 @@ fn tell_close(host: Host, w: &Block) {
 
 // Reports gamepad arrivals/removals and reads pending events from connected pads.
 fn pump_pads(w: &Block) {
-  if w.watch != none { hear_devices(w = &w) }
+  if w.watch != none { w.hear_devices() }
   var left = false
   for i in 0..4 {
     let pad = &w.pads[i]
     let here = pad.file != none
     if here != pad.told {
-      if not put(w = &w, kind = .pad, code = 0, device = pad.device, value = if here then 1 else 0) { continue }
+      if not w.put(kind = .pad, code = 0, device = pad.device, value = if here then 1 else 0) { continue }
       pad.told = here
       left = left or not here
     }
-    if here { pump_pad(w = &w, pad = &pad) }
+    if here { w.pump_pad(&pad) }
   }
   // A slot freed; if Steam virtual pads disappeared, physical pads can be claimed again.
-  if left { find_pads(w = &w) }
+  if left { w.find_pads() }
 }
 
 fn pump_pad(w: &Block, pad: &PadFile) {
@@ -441,10 +441,10 @@ fn pump_pad(w: &Block, pad: &PadFile) {
     if event.type == u16(Input.absolute) and code < 5 and code != 2 {
       let axis = pad.axes[if code >= 3 then code - 1 else code]
       let centred = normalize(value = event.value, low = axis.low, high = axis.high)
-      let _ = put(w = &w, kind = .axis, code = code, device = pad.device, value = centred)
+      let _ = w.put(kind = .axis, code = code, device = pad.device, value = centred)
     }
     if event.type == u16(Input.key) and code >= south and code < south + 16 {
-      let _ = put(w = &w, kind = .button, code = code, device = pad.device, value = event.value)
+      let _ = w.put(kind = .button, code = code, device = pad.device, value = event.value)
     }
   }
 }
@@ -460,9 +460,9 @@ fn hear_devices(w: &Block) {
     rest = name[load(u32, rest[12..16])..] else { return }
     let device = event_number(name = name) else { continue }
     if mask & removed != 0 {
-      for i in 0..4 { if w.pads[i].device == device { leave(w = &w, pad = &w.pads[i]) } }
+      for i in 0..4 { if w.pads[i].device == device { w.leave(&w.pads[i]) } }
     } else if mask & added != 0 {
-      find_pad(w = &w, device = device)
+      w.find_pad(device)
     }
   }
 }
@@ -471,7 +471,7 @@ fn hear_devices(w: &Block) {
 fn event_number(name: [u8]) -> u32? {
   let r = stack(Texts.Cursor)
   r.rest = name
-  if not Texts.consume_prefix(r = &r, prefix = "event") { return none }
+  if not r.consume_prefix("event") { return none }
   let n = decimal(r = &r, end = '\0') else { return none }
   if n > 999 { return none }
   return n
@@ -510,10 +510,10 @@ fn open_pads(host: Host, w: &Block) {
     let watch = libc(host, "inotify_add_watch")
     inotify_add_watch(at = watch, fd = w.watch, path = "/dev/input", mask = added | removed)
   }
-  find_pads(w = &w)
+  w.find_pads()
 }
 
-fn find_pads(w: &Block) { for i in 0..64 { find_pad(w = &w, device = i) } }
+fn find_pads(w: &Block) { for i in 0..64 { w.find_pad(i) } }
 
 // Opens a gamepad event device if a slot is free. Steam Input virtual pads (28de:11ff) replace all other devices so
 // physical hidraw/evdev nodes are not reported twice; without Steam, any device with gamepad capabilities is opened.
@@ -525,11 +525,11 @@ fn find_pad(w: &Block, device: u32) {
     if pad.device == device and (pad.file != none or pad.told) { return }
     if pad.file != none and pad.steam { through_steam = true }
   }
-  let fd = open_device(w = &w, kind = "/dev/input/event", n = device, flags = 0x80800)             // O_RDONLY | O_NONBLOCK | O_CLOEXEC
+  let fd = w.open_device(kind = "/dev/input/event", n = device, flags = 0x80800)             // O_RDONLY | O_NONBLOCK | O_CLOEXEC
   if fd < 0 { return }
-  let steam = is_steam(w = &w, fd = fd)
-  if is_pad(w = &w, fd = fd) and (steam or not through_steam) {
-    if steam and not through_steam { for i in 0..4 { leave(w = &w, pad = &w.pads[i]) } }
+  let steam = w.is_steam(fd)
+  if w.is_pad(fd) and (steam or not through_steam) {
+    if steam and not through_steam { for i in 0..4 { w.leave(&w.pads[i]) } }
     for i in 0..4 {
       let pad = &w.pads[i]
       // Hold the slot until the node receives the removal event.
@@ -537,7 +537,7 @@ fn find_pad(w: &Block, device: u32) {
       pad.file = fd
       pad.device = device
       pad.steam = steam
-      ask_axes(w = &w, pad = &pad)
+      w.ask_axes(&pad)
       return
     }
   }
@@ -553,7 +553,7 @@ fn leave(w: &Block, pad: &PadFile) {
 fn ask_axes(w: &Block, pad: &PadFile) {
   for a in 0..4 {
     let axis = stack(Axis)
-    let _ = ask(&w, pad.file, get_axis + axes[a], address(axis))
+    let _ = w.ask(pad.file, get_axis + axes[a], address(axis))
     pad.axes[a] = Range(low = axis.low, high = axis.high)
   }
 }
@@ -561,26 +561,26 @@ fn ask_axes(w: &Block, pad: &PadFile) {
 fn open_device(w: &Block, kind: [u8], n: u32, flags: i32) -> i32 {
   let path = stack(Texts.Writer)
   path.to = stack([u8; 32])
-  Texts.write(w = &path, text = kind)
-  Texts.write_u64(w = &path, value = n)
+  path.write(kind)
+  path.write_u64(n)
   return libc_open(at = w.fn_open, path = address(path.to), flags = flags)
 }
 
 // Returns true if the device reports EV_KEY, EV_ABS, ABS_X, ABS_Y, and BTN_SOUTH.
 fn is_pad(w: &Block, fd: i32) -> bool {
   let bits = stack([u64; 12])
-  if not ask(&w, fd, get_types, address(bits)) or bits[0] & 0xA != 0xA { return false }  // EV_KEY and EV_ABS
+  if not w.ask(fd, get_types, address(bits)) or bits[0] & 0xA != 0xA { return false }  // EV_KEY and EV_ABS
   bits[0] = 0
-  let _ = ask(&w, fd, get_axes, address(bits))
+  let _ = w.ask(fd, get_axes, address(bits))
   if bits[0] & 0x3 != 0x3 { return false }       // ABS_X and ABS_Y
   bits[0] = 0
-  let _ = ask(&w, fd, get_keys, address(bits))
+  let _ = w.ask(fd, get_keys, address(bits))
   return (bits[south / 64] >> (south % 64)) & 1 == 1
 }
 
 fn is_steam(w: &Block, fd: i32) -> bool {
   let id = stack(InputId)
-  let _ = ask(&w, fd, get_id, address(id))
+  let _ = w.ask(fd, get_id, address(id))
   return id.vendor == 0x28DE and id.product == 0x11FF
 }
 
@@ -592,7 +592,7 @@ export fn size(os: [u8; 4096]) -> u64 {
 export fn close(host: Host, os: &[u8; 4096]) {
   let w = &Block(address(os))
   if w.conn == null { return }
-  for i in 0..4 { leave(w = &w, pad = &w.pads[i]) }
+  for i in 0..4 { w.leave(&w.pads[i]) }
   if w.watch != none { libc_close(at = w.fn_close, fd = w.watch) }
   w.watch = none
   w.cycle = 0
@@ -611,7 +611,7 @@ export fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool {
   if cycle == 0 { return false }
   let ask = stack(Blank)
   ask.type = 1 | ((w.pipe & 31) << 1)            // _DRM_VBLANK_RELATIVE, by 0
-  if not ask(&w, w.cards[w.card & 3], wait_blank, address(ask)) {
+  if not w.ask(w.cards[w.card & 3], wait_blank, address(ask)) {
     return false
   }
   out[0] = wrap(ask.seconds * 1000000000 + ask.micros * 1000)
@@ -638,7 +638,7 @@ fn watch_display(host: Host, w: &Block) {
     }
   }
   for i in 0..4 {
-    w.cards[i] = open_device(w = &w, kind = "/dev/dri/card", n = i, flags = 0x80002)        // O_RDWR | O_CLOEXEC
+    w.cards[i] = w.open_device(kind = "/dev/dri/card", n = i, flags = 0x80002)        // O_RDWR | O_CLOEXEC
   }
   read_display(host = host, w = &w)
 }
@@ -656,11 +656,11 @@ fn read_display(host: Host, w: &Block) {
   for card in 0..4 {
     let fd = w.cards[card]
     if fd < 0 { continue }
-    let want = crtc_of(w = &w, fd = fd, plug = connector(w = &w, card = card, called = name))
+    let want = w.crtc_of(fd = fd, plug = w.connector(card = card, called = name))
     let crtcs = stack([u32; 32])
-    let count = list_crtcs(w = &w, fd = fd, crtcs = crtcs)
+    let count = w.list_crtcs(fd = fd, crtcs = crtcs)
     for i in 0..count bound 32 {
-      let found = mode_cycle(w = &w, fd = fd, crtc = crtcs[i]) else { continue }
+      let found = w.mode_cycle(fd = fd, crtc = crtcs[i]) else { continue }
       active += 1
       if crtcs[i] == want { named = true } else if named or active != 1 { continue }
       cycle = found
@@ -679,7 +679,7 @@ fn list_crtcs(w: &Block, fd: i32, crtcs: &[u32; 32]) -> u32 {
   let ask = stack(Resources)
   ask.crtcs = address(crtcs)
   ask.counts[1] = 32
-  if not ask(&w, fd, get_resources, address(ask)) { return 0 }
+  if not w.ask(fd, get_resources, address(ask)) { return 0 }
   return min(ask.counts[1], 32)
 }
 
@@ -688,17 +688,17 @@ fn crtc_of(w: &Block, fd: i32, plug: u32) -> u32 {
   if plug == 0 { return 0 }
   let ask = stack(Connector)
   ask.id = plug
-  if not ask(&w, fd, get_connector, address(ask)) { return 0 }
+  if not w.ask(fd, get_connector, address(ask)) { return 0 }
   let by = stack(Encoder)
   by.id = ask.encoder
-  return if ask(&w, fd, get_encoder, address(by)) then by.crtc else 0
+  return if w.ask(fd, get_encoder, address(by)) then by.crtc else 0
 }
 
 // Returns the refresh cycle (ns) for the mode currently driven by `crtc`.
 fn mode_cycle(w: &Block, fd: i32, crtc: u32) -> u64? {
   let ask = stack(Crtc)
   ask.id = crtc
-  if not ask(&w, fd, get_crtc, address(ask)) or ask.valid == 0 { return none }
+  if not w.ask(fd, get_crtc, address(ask)) or ask.valid == 0 { return none }
   let cycle = cycle_of(
     khz = ask.mode.khz,
     across = ask.mode.across,
@@ -733,11 +733,11 @@ fn varies(w: &Block, fd: i32, crtc: u32) -> u64 {
   ask.count = 64
   ask.of = crtc
   ask.kind = kind_crtc
-  if not ask(&w, fd, get_properties, address(ask)) { return 0 }
+  if not w.ask(fd, get_properties, address(ask)) { return 0 }
   for i in 0..min(ask.count, 64) {
     let named = stack(Property)
     named.id = ids[i]
-    if not ask(&w, fd, get_property, address(named)) { continue }
+    if not w.ask(fd, get_property, address(named)) { continue }
     if named.name[0..12] == "VRR_ENABLED\0" { return values[i] }
   }
   return 0
@@ -757,7 +757,7 @@ fn monitor_name(host: Host, w: &Block, room: &[u8; 32]) -> [u8] {
     x = 0,
     y = 0,
   )
-  let place = answer(&w, xcb(host, "xcb_translate_coordinates_reply"), asked)
+  let place = w.answer(xcb(host, "xcb_translate_coordinates_reply"), asked)
   if place != null {
     x += PlaceReply(place).x
     y += PlaceReply(place).y
@@ -769,12 +769,12 @@ fn monitor_name(host: Host, w: &Block, room: &[u8; 32]) -> [u8] {
     window = w.root,
     active = 1,
   )
-  let all = answer(&w, randr(host, "xcb_randr_get_monitors_reply"), wanted)
+  let all = w.answer(randr(host, "xcb_randr_get_monitors_reply"), wanted)
   if all == null { return "" }
   let name = monitor_at(monitors = address(MonitorsReply(all).first), count = MonitorsReply(all).monitors, x = x, y = y)
   libc_free(at = w.fn_free, p = all)
   let cookie = xcb_get_atom_name(at = xcb(host, "xcb_get_atom_name"), c = w.conn, atom = name)
-  let text = answer(&w, xcb(host, "xcb_get_atom_name_reply"), cookie)
+  let text = w.answer(xcb(host, "xcb_get_atom_name_reply"), cookie)
   if text == null { return "" }
   let reply = &NameReply(text)
   let count = min(reply.count, 31)
@@ -801,11 +801,11 @@ fn connector(w: &Block, card: u32, called: [u8]) -> u32 {
   if length(called) == 0 { return 0 }
   let path = stack(Texts.Writer)
   path.to = stack([u8; 128])
-  Texts.write(w = &path, text = "/sys/class/drm/card")
-  Texts.write_u64(w = &path, value = card)
-  Texts.write(w = &path, text = "-")
-  Texts.write(w = &path, text = called)
-  Texts.write(w = &path, text = "/connector_id")
+  path.write("/sys/class/drm/card")
+  path.write_u64(card)
+  path.write("-")
+  path.write(called)
+  path.write("/connector_id")
   let fd = libc_open(at = w.fn_open, path = address(path.to), flags = 0x80000)   // O_RDONLY | O_CLOEXEC
   if fd < 0 { return 0 }
   let said = stack([u8; 16])
@@ -826,6 +826,6 @@ fn text_at(p: ptr) -> [u8] {
 
 // Reads the number that stands before the next `end` in `r`.
 fn decimal(r: &Texts.Cursor, end: u8) -> u64? {
-  let digits = Texts.read_until(r = &r, delimiter = end) else { return none }
+  let digits = r.read_until(end) else { return none }
   return Texts.parse_u64(text = digits)
 }

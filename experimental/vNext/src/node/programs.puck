@@ -46,7 +46,7 @@ export const every: u32 = greatest(u32)
 
 /// Decodes the next migration operation from `r` into `op`.
 export fn next(r: &Reader.Cursor, op: &Op) {
-  op.act = Act(Reader.word(r = &r)) else .none
+  op.act = Act(r.word()) else .none
   op.from = 0
   op.to = 0
   if op.under == 0 { op.turns = 0 }
@@ -54,77 +54,77 @@ export fn next(r: &Reader.Cursor, op: &Op) {
   match op.act {
     none { }
     copy, sext, zext {
-      op.from = Reader.word(r = &r)
-      op.to = Reader.word(r = &r)
-      op.count = Reader.word(r = &r)
+      op.from = r.word()
+      op.to = r.word()
+      op.count = r.word()
       if op.act != .copy {
-        op.narrow = Reader.byte(r = &r)
-        op.wide = Reader.byte(r = &r)
-        op.rest = Reader.half(r = &r)
+        op.narrow = r.byte()
+        op.wide = r.byte()
+        op.rest = r.half()
       }
     }
     shrink {
-      op.from = Reader.word(r = &r)
-      op.count = Reader.word(r = &r)
-      op.limit = Reader.word(r = &r)
-      op.path = Reader.string(r = &r)
+      op.from = r.word()
+      op.count = r.word()
+      op.limit = r.word()
+      op.path = r.string()
     }
-    nullh { op.block = Reader.word(r = &r) }
+    nullh { op.block = r.word() }
     begin {
-      op.block = Reader.word(r = &r)
-      op.count = Reader.word(r = &r)
+      op.block = r.word()
+      op.count = r.word()
     }
     unless {
-      op.from = Reader.word(r = &r)
-      op.count = Reader.word(r = &r)
-      op.number = Reader.long(r = &r)
-      op.ops = Reader.word(r = &r)
+      op.from = r.word()
+      op.count = r.word()
+      op.number = r.long()
+      op.ops = r.word()
     }
     put {
-      op.to = Reader.word(r = &r)
-      op.bytes = Reader.bytes(r = &r)
+      op.to = r.word()
+      op.bytes = r.bytes()
     }
     repeat {
       // Nested repeat ops are rejected (count forced to 0) because a single stride pair tracks one loop level.
-      op.count = if op.turns > 0 then 0 else Reader.word(r = &r)
-      op.from_step = Reader.word(r = &r)
-      op.to_step = Reader.word(r = &r)
-      op.ops = Reader.word(r = &r)
-      op.living = Reader.word(r = &r)
+      op.count = if op.turns > 0 then 0 else r.word()
+      op.from_step = r.word()
+      op.to_step = r.word()
+      op.ops = r.word()
+      op.living = r.word()
       op.under = op.ops
       op.turns = sat(op.count - 1)
     }
     hold {
-      op.to = Reader.word(r = &r)
-      op.count = Reader.word(r = &r)
-      op.narrow = Reader.byte(r = &r)
-      let flags = Reader.byte(r = &r)
+      op.to = r.word()
+      op.count = r.word()
+      op.narrow = r.byte()
+      let flags = r.byte()
       op.signed = flags & 1 != 0
       op.whole = flags & 2 != 0
-      Reader.skip(r = &r, count = 2)
-      op.low = Reader.take(r = &r, count = op.narrow)
-      op.high = Reader.take(r = &r, count = op.narrow)
-      op.path = Reader.string(r = &r)
-      op.within = Reader.string(r = &r)
+      r.skip(2)
+      op.low = r.take(op.narrow)
+      op.high = r.take(op.narrow)
+      op.path = r.string()
+      op.within = r.string()
     }
     gone {
-      op.from = Reader.word(r = &r)
-      op.count = Reader.word(r = &r)
-      op.limit = Reader.word(r = &r)
-      op.path = Reader.string(r = &r)
-      op.bytes = Reader.bytes(r = &r)
+      op.from = r.word()
+      op.count = r.word()
+      op.limit = r.word()
+      op.path = r.string()
+      op.bytes = r.bytes()
     }
     mend {
-      op.to = Reader.word(r = &r)
-      op.path = Reader.string(r = &r)
-      op.within = Reader.string(r = &r)
-      op.low = Reader.bytes(r = &r)
-      op.bytes = Reader.bytes(r = &r)
+      op.to = r.word()
+      op.path = r.string()
+      op.within = r.string()
+      op.low = r.bytes()
+      op.bytes = r.bytes()
     }
     call {
-      op.block = Reader.word(r = &r)
-      op.from = Reader.word(r = &r)
-      op.count = Reader.word(r = &r)
+      op.block = r.word()
+      op.from = r.word()
+      op.count = r.word()
     }
   }
 }
@@ -165,7 +165,7 @@ fn living_bytes(slots: u32) -> u64 { return Integers.ceil_divide(a = u64(slots),
 export fn reads(program: [u8], arena: u32) -> bool {
   let r = stack(Reader.Cursor)
   let op = stack(Op)
-  Reader.open(r = &r, from = program)
+  r.open(program)
   for i in 0..Reader.entries(r = &r) {
     next(r = &r, op = &op)
     if op.act == .repeat and op.living != every and op.living + living_bytes(slots = op.count) > arena { return false }
@@ -185,9 +185,9 @@ export fn reads(program: [u8], arena: u32) -> bool {
 /// `instance`, the instance's oldest key.
 export fn draws(out: &[u8; 12], world: [u8], instance: [u8]) {
   let h = stack(Sha256.Hasher)
-  Sha256.begin(h = &h)
-  Sha256.update(h = &h, data = "puck.draw.v1\0")
-  Sha256.update(h = &h, data = world)
+  h.begin()
+  h.update("puck.draw.v1\0")
+  h.update(world)
   add_text(h = &h, text = instance)
   finish(h = &h, out = out)
 }
@@ -195,8 +195,8 @@ export fn draws(out: &[u8; 12], world: [u8], instance: [u8]) {
 /// Begins the number of a population in the instance whose oldest key is `instance`. The way to the population follows,
 /// and then `numbered` (`spec/layout.md` §3).
 export fn number(h: &Sha256.Hasher, instance: [u8]) {
-  Sha256.begin(h = &h)
-  Sha256.update(h = &h, data = "puck.population.v1\0")
+  h.begin()
+  h.update("puck.population.v1\0")
   add_text(h = &h, text = instance)
 }
 
@@ -207,27 +207,27 @@ export fn through(h: &Sha256.Hasher, key: [u8]) { add_text(h = &h, text = key) }
 export fn past(h: &Sha256.Hasher, index: u32) {
   let place = stack([u8; 4])
   store(u32, place, index)
-  Sha256.update(h = &h, data = place)
+  h.update(place)
 }
 
 /// Writes the number of a population that begins at `tick` to `out`.
 export fn numbered(h: &Sha256.Hasher, tick: u64, out: &[u8; 4]) {
   let when = stack([u8; 8])
   store(u64, when, tick)
-  Sha256.update(h = &h, data = when)
+  h.update(when)
   finish(h = &h, out = out)
 }
 
 // Writes the first bytes of the digest of `h` to `out`.
 fn finish(h: &Sha256.Hasher, out: &[u8]) {
   let digest = stack([u8; 32])
-  Sha256.finish(h = &h, out = digest)
+  h.finish(digest)
   Views.copy(to = out, from = digest)
 }
 
 fn add_text(h: &Sha256.Hasher, text: [u8]) {
   let count = stack([u8; 2])
   store(u16, count, wrap(length(text)))
-  Sha256.update(h = &h, data = count)
-  Sha256.update(h = &h, data = text)
+  h.update(count)
+  h.update(text)
 }

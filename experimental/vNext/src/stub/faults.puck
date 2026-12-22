@@ -159,7 +159,7 @@ export fn last(place: u32 in 0..ranges) -> ptr { return call_at(place) }
 fn running(thread: u64, from: u32, to: u32 in 0..=places) -> ptr {
   if State(address(state)).calls == null { return null }
   for place in from..to {
-    if thread_of(&Call(call_at(place))) == thread { return call_at(place) }
+    if Call(call_at(place)).thread_of() == thread { return call_at(place) }
   }
   return null
 }
@@ -176,7 +176,7 @@ positional fn take_fault(to: &Call, from: &Call) {
 export fn pass_on(thread: u64, inner: ptr) {
   let call = running(thread = thread, from = ranges, to = places)
   if call == null { return }
-  take_fault(&Call(call), &Call(inner))
+  Call(call).take_fault(&Call(inner))
   leave(at = State(address(state)).code + end_call_at, call = call)
 }
 
@@ -191,7 +191,7 @@ positional fn is_behind(call: &Call) -> bool {
 /// can end the call.
 export fn behind(place: u32 in 0..ranges) -> ptr {
   let call = &Call(call_at(place))
-  return if thread_of(&call) != 0 and is_behind(&call) then address(call) else null
+  return if call.thread_of() != 0 and call.is_behind() then address(call) else null
 }
 
 /// Ends the call on `thread` if it is behind, where `stack` and `next` are the addresses at which the system keeps the
@@ -203,9 +203,9 @@ export fn ended(thread: u64, stack: ptr, next: ptr) -> bool {
   let at = running(thread = thread, from = 0, to = ranges)
   if at == null { return false }
   let call = &Call(at)
-  if load(u64, stack) >= u64(call.stack) or not is_behind(&call) { return false }
+  if load(u64, stack) >= u64(call.stack) or not call.is_behind() { return false }
   call.cause = .thread
-  leave_by(&call, stack, next)
+  call.leave_by(stack, next)
   return true
 }
 
@@ -229,8 +229,8 @@ export fn raised(fault: &Call, stack: ptr, next: ptr) -> bool {
   // A range runs inside the call of its tick, so the places of the ranges come first.
   let call = running(thread = fault.thread, from = 0, to = places)
   if call == null { return false }
-  take_fault(&Call(call), &fault)
-  leave_by(&Call(call), stack, next)
+  Call(call).take_fault(&fault)
+  Call(call).leave_by(stack, next)
   return true
 }
 
@@ -243,23 +243,21 @@ export fn describe(w: &Texts.Writer, fault: &Call) {
     none { }
     program {
       let name = view_from_pointer([u8], fault.text, Bytes.c_string_length(text = fault.text, limit = text_most))
-      Texts.write(w = &w, text = name)
-      Texts.write(
-        w = &w,
-        text = if draws(name) then " more often in one tick than a random source allows"
-            else " reached its iteration limit",
+      w.write(name)
+      w.write(
+        if draws(name) then " more often in one tick than a random source allows" else " reached its iteration limit",
       )
     }
     memory {
-      Texts.write(w = &w, text = "an access to memory at address 0x")
+      w.write("an access to memory at address 0x")
       let bytes = stack([u8; 8])
       store(u64, bytes, bswap(u64(fault.address)))
-      Texts.write_hex(w = &w, bytes = bytes)
-      Texts.write(w = &w, text = ", which the process cannot use in this way")
+      w.write_hex(bytes)
+      w.write(", which the process cannot use in this way")
     }
-    division { Texts.write(w = &w, text = "a division by zero, or one whose quotient does not fit its type") }
-    instruction { Texts.write(w = &w, text = "an instruction that this processor does not run") }
-    thread { Texts.write(w = &w, text = "another thread ended it") }
+    division { w.write("a division by zero, or one whose quotient does not fit its type") }
+    instruction { w.write("an instruction that this processor does not run") }
+    thread { w.write("another thread ended it") }
   }
 }
 
@@ -267,16 +265,16 @@ export fn describe(w: &Texts.Writer, fault: &Call) {
 export fn line(to: &[u8; 512], fault: &Call) -> [u8] {
   let w = stack(Texts.Writer)
   w.to = to
-  Texts.write(w = &w, text = "fault: ")
+  w.write("fault: ")
   describe(w = &w, fault = &fault)
-  Texts.write(w = &w, text = "\n")
-  return Texts.written(w = &w) else ""
+  w.write("\n")
+  return w.written() else ""
 }
 
 // Returns whether the compiler named a draw ("Dice.tick draws sea") and not a loop ("Mill.tick loop 2").
 positional fn draws(name: [u8]) -> bool {
   let r = stack(Texts.Cursor)
   r.rest = name
-  let _ = Texts.read_until(r = &r, delimiter = ' ') else { return false }
-  return Texts.consume_prefix(r = &r, prefix = "draws ")
+  let _ = r.read_until(' ') else { return false }
+  return r.consume_prefix("draws ")
 }

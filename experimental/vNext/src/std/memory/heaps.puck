@@ -141,7 +141,7 @@ export struct Heap {
 /// Makes `of` an empty heap that takes its memory from the system `by`, which has to stay where it is while the heap is
 /// open. Nothing is asked of the system yet.
 export fn open(of: &Heap, by: &Pages.System) {
-  empty(of = &of)
+  of.empty()
   of.by = address(by)
   of.source.take = address(take)
   of.source.resize = address(resize)
@@ -296,9 +296,9 @@ fn hear(of: &Heap) {
       let page = &Page(ptr(at & ~(page_bytes - 1)))
       at = load(u64, ptr(at))
       page.asleep = false
-      join(of = &of, page = &page)
-      collect(page = &page)
-      if page.used == 0 { retire(of = &of, page = &page) }
+      of.join(&page)
+      page.collect()
+      if page.used == 0 { of.retire(&page) }
     }
   }
   if of.returned != 0 {
@@ -317,8 +317,8 @@ fn hear(of: &Heap) {
 // soon.
 fn retire(of: &Heap, page: &Page) {
   if page.class < small_classes and page.next == address(page) { return }
-  leave(of = &of, page = &page)
-  let_go(of = &of, page = &page)
+  of.leave(&page)
+  of.let_go(&page)
 }
 
 // Gives an empty page that is in no ring back to its segment, and the segment to the system if that has no other page in
@@ -338,9 +338,9 @@ fn let_go(of: &Heap, page: &Page) {
     s.warm = s.warm | (1u64 << index)
     of.idle = wrap(of.idle + page.ready)
   } else {
-    cool(of = &of, page = &page)
+    of.cool(&page)
   }
-  if s.free == pages_of(kind = s.kind) and (s.next != null or s.prev != null) { drop(of = &of, home = home) }
+  if s.free == pages_of(kind = s.kind) and (s.next != null or s.prev != null) { of.drop(home) }
 }
 
 // Hands the memory of a free page back.
@@ -370,11 +370,11 @@ fn drop(of: &Heap, home: ptr) {
 fn new_segment(of: &Heap, kind: u32 in 0..kinds) -> bool {
   if of.by == null { return false }
   let by = &Pages.System(of.by)
-  let range = Pages.reserve(by = &by, bytes = segment_range)
+  let range = by.reserve(segment_range)
   if range == null { return false }
   let home = segment_of(at = range + (segment - 1))
-  if not Pages.commit(by = &by, at = home, bytes = header) {
-    Pages.release(by = &by, at = range, bytes = segment_range)
+  if not by.commit(at = home, bytes = header) {
+    by.release(at = range, bytes = segment_range)
     return false
   }
   let s = &Segment(home)
@@ -391,7 +391,7 @@ fn new_segment(of: &Heap, kind: u32 in 0..kinds) -> bool {
 // Gets an empty page for a class and puts it in the ring. Returns `false` if the system has no memory.
 fn new_page(of: &Heap, class: u32 in 0..classes) -> bool {
   let kind = kind_of(class = class)
-  if of.roomy[kind] == null and not new_segment(of = &of, kind = kind) { return false }
+  if of.roomy[kind] == null and not of.new_segment(kind) { return false }
   let home = of.roomy[kind]
   let s = &Segment(home)
   // A page that holds memory already first.
@@ -420,7 +420,7 @@ fn new_page(of: &Heap, class: u32 in 0..classes) -> bool {
   page.asleep = false
   page.shared = 0
   page.base = home + start
-  join(of = &of, page = &page)
+  of.join(&page)
   return true
 }
 
@@ -450,28 +450,28 @@ fn extend(of: &Heap, page: &Page) -> bool {
 // Sees to it that the first page of a class has a block on its free list, which is empty. Returns `false` if the system
 // has no memory for it.
 fn refill(of: &Heap, class: u32 in 0..classes) -> bool {
-  hear(of = &of)
+  of.hear()
   while of.first[class] != address(of.nothing) unbounded {
     let page = &Page(of.first[class])
     if page.free != null { return true }
-    if page.local == null { collect(page = &page) }
+    if page.local == null { page.collect() }
     if page.local != null {
       page.free = page.local
       page.local = null
       page.clean = false
       return true
     }
-    if page.made < page.room { return extend(of = &of, page = &page) }
+    if page.made < page.room { return of.extend(&page) }
     // All of its blocks are out. If one has come back meanwhile, the page stays awake.
-    leave(of = &of, page = &page)
+    of.leave(&page)
     page.asleep = true
     if atomic_compare_exchange(u64, at = address(page.shared), expected = 0, value = sleeping) != 0 {
       page.asleep = false
-      join(of = &of, page = &page)
+      of.join(&page)
     }
   }
-  if not new_page(of = &of, class = class) { return false }
-  return extend(of = &of, page = &Page(of.first[class]))
+  if not of.new_page(class) { return false }
+  return of.extend(&Page(of.first[class]))
 }
 
 // Makes `count` bytes from `at` zero, and up to 15 more to a multiple of 16, which are the block's.
@@ -487,9 +487,9 @@ fn clear(at: ptr, count: u64) {
 // Gives a block of `bytes` bytes, zero from the byte `from` on: what lies before is for the caller to write.
 fn give(of: &Heap, bytes: u64, from: u64) -> ptr {
   let last = wrap(bytes - 1)
-  if last >= largest { return give_large(of = &of, bytes = bytes) }
+  if last >= largest { return of.give_large(bytes) }
   let class = class_of(last = last)
-  if Page(of.first[class]).free == null and not refill(of = &of, class = class) { return null }
+  if Page(of.first[class]).free == null and not of.refill(class) { return null }
   let page = &Page(of.first[class])
   let block = page.free
   page.free = load(ptr, block)
@@ -507,14 +507,14 @@ fn give(of: &Heap, bytes: u64, from: u64) -> ptr {
 // lies at.
 fn give_large(of: &Heap, bytes: u64) -> ptr {
   if bytes == 0 { return ptr(aligned) }
-  hear(of = &of)
+  of.hear()
   if of.by == null or bytes > Pages.most - Pages.step { return null }
   let range = Pages.whole(bytes = bytes + Pages.page) else { return null }
   let by = &Pages.System(of.by)
-  let item = Pages.reserve(by = &by, bytes = range)
+  let item = by.reserve(range)
   if item == null { return null }
-  if not Pages.commit(by = &by, at = item, bytes = range) {
-    Pages.release(by = &by, at = item, bytes = range)
+  if not by.commit(at = item, bytes = range) {
+    by.release(at = item, bytes = range)
     return null
   }
   Large(item).heap = address(of)
@@ -539,7 +539,7 @@ export fn take(of: &Heap, bytes: u64) -> ptr {
       return block
     }
   }
-  return give(of = &of, bytes = bytes, from = 0)
+  return of.give(bytes = bytes, from = 0)
 }
 
 /// Makes the block of `had` bytes at `at`, which this function or `take` gave through any heap, one of `bytes` bytes,
@@ -549,10 +549,10 @@ export fn take(of: &Heap, bytes: u64) -> ptr {
 /// source for a view that it had before.
 export fn resize(of: &Heap, at: ptr, had: u64, bytes: u64) -> ptr {
   if bytes == 0 {
-    if had != 0 { free(of = &of, at = at, had = had) }
+    if had != 0 { of.free(at = at, had = had) }
     return ptr(aligned)
   }
-  if had == 0 { return take(of = &of, bytes = bytes) }
+  if had == 0 { return of.take(bytes) }
   let is_long = had > largest
   let size = if is_long then wrap(Large(range_at(at = at)).range - Pages.page) else u64(Page(page_of(at = at)).size)
   if bytes <= size and (bytes > size / 2 or size == aligned) and (bytes > largest) == is_long {
@@ -560,17 +560,17 @@ export fn resize(of: &Heap, at: ptr, had: u64, bytes: u64) -> ptr {
     return at
   }
   let same = min(had, bytes)
-  let to = give(of = &of, bytes = bytes, from = same)
+  let to = of.give(bytes = bytes, from = same)
   if to == null { return null }
   Bytes.copy(to = to, from = at, count = same)
-  free(of = &of, at = at, had = had)
+  of.free(at = at, had = had)
   return to
 }
 
 /// Frees the block of `had` bytes at `at`, which `take` or `resize` gave through any heap. `had` is not zero.
 export fn free(of: &Heap, at: ptr, had: u64) {
   if had > largest {
-    free_large(of = &of, at = at)
+    of.free_large(at)
     return
   }
   let heap = Segment(segment_of(at = at)).heap
@@ -590,10 +590,10 @@ export fn free(of: &Heap, at: ptr, had: u64) {
     // If another core was first to wake the page, it has told the heap or is about to.
     if atomic_compare_exchange(u64, at = address(page.shared), expected = sleeping, value = 0) == sleeping {
       page.asleep = false
-      join(of = &of, page = &page)
+      of.join(&page)
     }
   } else if used == 0 {
-    retire(of = &of, page = &page)
+    of.retire(&page)
   }
 }
 
@@ -616,7 +616,7 @@ fn free_large(of: &Heap, at: ptr) {
 /// Gives all memory in which no block lies back to the system, also what `take` keeps at hand for the next blocks. For
 /// a core that has nothing to do for a while. A heap with no block out holds nothing then.
 export fn trim(of: &Heap) {
-  hear(of = &of)
+  of.hear()
   for class in 0..classes {
     var at = of.first[class]
     if at == address(of.nothing) { continue }
@@ -625,10 +625,10 @@ export fn trim(of: &Heap) {
       let page = &Page(at)
       let is_last = at == last
       at = page.next
-      collect(page = &page)
+      page.collect()
       if page.used == 0 {
-        leave(of = &of, page = &page)
-        let_go(of = &of, page = &page)
+        of.leave(&page)
+        of.let_go(&page)
       }
       if is_last { break }
     }
@@ -640,13 +640,13 @@ export fn trim(of: &Heap) {
       let s = &Segment(home)
       at = s.next
       if s.free == pages_of(kind = kind) {
-        drop(of = &of, home = home)
+        of.drop(home)
         continue
       }
       while s.warm != 0 bound 64 {
         let page = &Page(numbered(home = home, index = tzcnt(s.warm) & 63))
         of.idle = wrap(of.idle - page.ready)
-        cool(of = &of, page = &page)
+        of.cool(&page)
         s.warm = s.warm & wrap(s.warm - 1)
       }
     }
@@ -663,16 +663,16 @@ export fn close(of: &Heap) {
     while at != null unbounded {
       let s = &Segment(at)
       at = s.next
-      Pages.release(by = &by, at = s.range, bytes = segment_range)
+      by.release(at = s.range, bytes = segment_range)
     }
   }
   var at = of.large
   while at != null unbounded {
     let item = at
     at = Large(item).next
-    Pages.release(by = &by, at = item, bytes = Large(item).range)
+    by.release(at = item, bytes = Large(item).range)
   }
-  empty(of = &of)
+  of.empty()
 }
 
 /// Returns how many bytes of memory the heap has from the system, in blocks, in free room and for itself.

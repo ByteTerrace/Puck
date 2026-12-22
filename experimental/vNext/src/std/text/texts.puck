@@ -25,7 +25,7 @@ property(text: [u8], at: u32 in 0..20) {
   let delimiter = text[at] else 0
   let r = stack(Cursor)
   r.rest = text
-  let part = read_until(r = &r, delimiter = delimiter) else {
+  let part = r.read_until(delimiter) else {
     return r.rest == text and all(for c in text { c != delimiter })
   }
   let n = length(part)
@@ -61,13 +61,13 @@ export fn read_u32(r: &Cursor) -> u32? {
 example {
   let r = stack(Cursor)
   r.rest = "key=abcd12"
-  not consume_prefix(r = &r, prefix = "keys")
-  consume_prefix(r = &r, prefix = "key=")
-  read_u32(r = &r) == 0x64636261
-  read_u32(r = &r) == none
-  read_bytes(r = &r, count = 3) == none
-  not consume_prefix(r = &r, prefix = "123")
-  read_bytes(r = &r, count = 2) == "12"
+  not r.consume_prefix("keys")
+  r.consume_prefix("key=")
+  r.read_u32() == 0x64636261
+  r.read_u32() == none
+  r.read_bytes(3) == none
+  not r.consume_prefix("123")
+  r.read_bytes(2) == "12"
   length(r.rest) == 0
 }
 
@@ -81,8 +81,8 @@ export fn parse_u64(text: [u8]) -> u64? {
 property(n: u64) {
   let w = stack(Writer)
   w.to = stack([u8; 20])
-  write_u64(w = &w, value = n)
-  let text = written(w = &w) else { return false }
+  w.write_u64(n)
+  let text = w.written() else { return false }
   parse_u64(text = text) == n
 }
 
@@ -139,7 +139,7 @@ const sealed: [u64] = [8, 1, 0, 2, 2, 2, 2, 2, 2]
 /// Appends all of `text` to `w`, or sets `w.full` and writes nothing if it does not fit. The overlap rule of
 /// `Views.copy` applies.
 export fn write(w: &Writer, text: [u8]) {
-  let room = reserve(w = &w, count = length(text)) else { return }
+  let room = w.reserve(length(text)) else { return }
   Views.copy(to = room, from = text)
 }
 
@@ -149,12 +149,12 @@ property(used: u32 in 0..=21, n: u32 in 0..=20) {
   let w = stack(Writer)
   w.to = &to[0..20]
   w.used = used
-  write(w = &w, text = text[0..n])
+  w.write(text[0..n])
   let fits = used + n <= 20
   w.full == not fits
   w.used == u64(if fits then used + n else used)
   for i in 0..22 { to[i] == (if fits and i >= used and i < used + n then text[i - used] else 0) }
-  (written(w = &w) != none) == fits
+  (w.written() != none) == fits
 }
 
 // Each tick writes a sealed input via `write_low_bytes`: tick (8 bytes), plan-switch flag (1), empty plan (0), and the counts of
@@ -165,27 +165,27 @@ workload(which: u32 in 0..9) {
   let text = stack([u8; 8])
   let w = stack(Writer)
   w.to = room
-  write(w = &w, text = text[0..sealed[which]])
+  w.write(text[0..sealed[which]])
 }
 
 /// Appends the low `min(count, 8)` little-endian bytes of `value` to `w`, setting `w.full` if they do not fit.
 export fn write_low_bytes(w: &Writer, value: u64, count: u32) {
   let bytes = stack([u8; 8])
   store(u64, bytes, value)
-  write(w = &w, text = bytes[0..min(count, 8)])
+  w.write(bytes[0..min(count, 8)])
 }
 
 /// Appends `value` in ASCII decimal to `w`, setting `w.full` if it does not fit.
 export fn write_u64(w: &Writer, value: u64) {
   let text = stack([u8; 20])
-  write(w = &w, text = text[digits(to = text, value = value, least = 1)..])
+  w.write(text[digits(to = text, value = value, least = 1)..])
 }
 
 /// Appends `bytes` to `w` as pairs of lowercase hexadecimal digits, or sets `w.full` and writes nothing if they do not
 /// all fit.
 export fn write_hex(w: &Writer, bytes: [u8]) {
   let digits = "0123456789abcdef"
-  let out = reserve(w = &w, count = 2 * length(bytes)) else { return }
+  let out = w.reserve(2 * length(bytes)) else { return }
   for k in 0..length(out) / 2 {
     // Never taken: `out` holds two digits for each byte.
     let b = bytes[k] else { return }
@@ -197,15 +197,15 @@ export fn write_hex(w: &Writer, bytes: [u8]) {
 example {
   let w = stack(Writer)
   w.to = stack([u8; 25])
-  write_u64(w = &w, value = 12345)
-  write_low_bytes(w = &w, value = 0x776165, count = 2)
-  write_low_bytes(w = &w, value = 0x776165, count = 9)
-  write_hex(w = &w, bytes = "Puck/")
-  written(w = &w) == "12345eaeaw\0\0\0\0\05075636b2f"
-  write_hex(w = &w, bytes = "")
+  w.write_u64(12345)
+  w.write_low_bytes(value = 0x776165, count = 2)
+  w.write_low_bytes(value = 0x776165, count = 9)
+  w.write_hex("Puck/")
+  w.written() == "12345eaeaw\0\0\0\0\05075636b2f"
+  w.write_hex("")
   not w.full
-  write_u64(w = &w, value = 0)
-  written(w = &w) == none
+  w.write_u64(0)
+  w.written() == none
 }
 
 // Writes `value` in decimal at the end of `to`, with zeros in front up to `least` digits, and returns where it begins.
@@ -277,21 +277,21 @@ export fn write_fixed64(w: &Writer, value: fixed64) {
     at -= 1 else { return }
     text[at] = '-'
   }
-  write(w = &w, text = text[at..])
+  w.write(text[at..])
 }
 
 fn prints(value: fixed64, text: [u8]) -> bool {
   let w = stack(Writer)
   w.to = stack([u8; 24])
-  write_fixed64(w = &w, value = value)
-  return written(w = &w) == text
+  w.write_fixed64(value)
+  return w.written() == text
 }
 
 property(value: fixed64) {
   let w = stack(Writer)
   w.to = stack([u8; 24])
-  write_fixed64(w = &w, value = value)
-  let text = written(w = &w) else { return false }
+  w.write_fixed64(value)
+  let text = w.written() else { return false }
   parse_fixed64(text = text) == value
 }
 
@@ -312,11 +312,11 @@ export fn parse_fixed64(text: [u8]) -> fixed64? {
   if length(text) == 0 or length(text) > 26 { return none }
   let r = stack(Cursor)
   r.rest = text
-  let negative = consume_prefix(r = &r, prefix = "-")
+  let negative = r.consume_prefix("-")
   var before = r.rest
   var part: u64 = 0
   var scale: u64 in 1..=1000000000 = 1
-  if let front = read_until(r = &r, delimiter = '.') {
+  if let front = r.read_until('.') {
     before = front
     part = parse_digits(text = r.rest, most = most_after) else { return none }
     scale = tens[length(r.rest)] else { return none }

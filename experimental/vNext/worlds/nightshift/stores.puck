@@ -34,7 +34,7 @@ export fn load(own: &State, at: fixed64x2, space: u8 in 0..=4) -> u8 in 0..=spac
 
 example {
   let own = stack(State)
-  load(own = &own, at = (3, 5.5), space = 4) == 4
-  load(own = &own, at = (3, 5.5), space = 2) == 1
+  own.load(at = (3, 5.5), space = 4) == 4
+  own.load(at = (3, 5.5), space = 2) == 1
   own.stock[0] == 0 and own.stock[1] == 5
 }

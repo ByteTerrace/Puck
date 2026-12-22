@@ -28,40 +28,40 @@ export fn take(r: &Cursor, count: u64) -> [u8] {
 }
 
 /// Advances `r` past `count` bytes, setting `r.cut` if fewer remain.
-export fn skip(r: &Cursor, count: u64) { let _ = take(r = &r, count = count) }
+export fn skip(r: &Cursor, count: u64) { let _ = r.take(count) }
 
 /// Reads the next unsigned byte (`u8`) widened to `u32`, or `0` if truncated.
 export fn byte(r: &Cursor) -> u32 in 0..=255 {
-  return load(u8, take(r = &r, count = size(u8))) else 0
+  return load(u8, r.take(size(u8))) else 0
 }
 
 /// Reads the next little-endian `u16` widened to `u32`, or `0` if truncated.
 export fn half(r: &Cursor) -> u32 in 0..=65535 {
-  return load(u16, take(r = &r, count = size(u16))) else 0
+  return load(u16, r.take(size(u16))) else 0
 }
 
 /// Reads the next little-endian `u32`, or `0` if truncated.
 export fn word(r: &Cursor) -> u32 {
-  return load(u32, take(r = &r, count = size(u32))) else 0
+  return load(u32, r.take(size(u32))) else 0
 }
 
 /// Reads the next little-endian `u64`, or `0` if truncated.
 export fn long(r: &Cursor) -> u64 {
-  return load(u64, take(r = &r, count = size(u64))) else 0
+  return load(u64, r.take(size(u64))) else 0
 }
 
 /// Reads a `u16` length-prefixed byte slice from `r`.
-export fn string(r: &Cursor) -> [u8] { return take(r = &r, count = half(r = &r)) }
+export fn string(r: &Cursor) -> [u8] { return r.take(r.half()) }
 
 /// Skips a `u16` length-prefixed byte slice in `r`.
-export fn skip_string(r: &Cursor) { skip(r = &r, count = half(r = &r)) }
+export fn skip_string(r: &Cursor) { r.skip(r.half()) }
 
 /// Reads a `u32` length-prefixed byte slice from `r`.
-export fn bytes(r: &Cursor) -> [u8] { return take(r = &r, count = word(r = &r)) }
+export fn bytes(r: &Cursor) -> [u8] { return r.take(r.word()) }
 
 /// Reads a `u32` entry count. Sets `r.cut` and returns `0` immediately if the count exceeds remaining bytes.
 export fn entries(r: &Cursor) -> u32 {
-  let n = word(r = &r)
+  let n = r.word()
   if n <= length(r.rest) { return n }
   r.rest = ""
   r.cut = true
@@ -70,9 +70,9 @@ export fn entries(r: &Cursor) -> u32 {
 
 example {
   let r = stack(Cursor)
-  open(r = &r, from = shown_bytes)
-  length(string(r = &r)) == 2
-  byte(r = &r) == 99
-  word(r = &r) == 0
+  r.open(shown_bytes)
+  length(r.string()) == 2
+  r.byte() == 99
+  r.word() == 0
   r.cut
 }

@@ -27,19 +27,19 @@ export struct RecordingHeader { tag: [u8; 18] identity: Identity }
 /// Computes the 32-byte SHA-256 WorldId of `of` into `out`.
 export fn world_id(of: &Identity, out: &[u8; 32]) {
   let h = stack(Sha256.Hasher)
-  Sha256.begin(h = &h)
-  Sha256.update(h = &h, data = "puck.world.v2\0")
-  Sha256.update(h = &h, data = of.federation)
-  Sha256.update(h = &h, data = of.maker)
-  Sha256.update(h = &h, data = of.family)
-  Sha256.update(h = &h, data = of.nonce)
-  Sha256.finish(h = &h, out = out)
+  h.begin()
+  h.update("puck.world.v2\0")
+  h.update(of.federation)
+  h.update(of.maker)
+  h.update(of.family)
+  h.update(of.nonce)
+  h.finish(out)
 }
 
 /// Returns `true` if `id` matches the WorldId of `of`.
 export fn matches_world_id(of: &Identity, id: [u8; 32]) -> bool {
   let own = stack([u8; 32])
-  world_id(of = &of, out = own)
+  of.world_id(own)
   return own == id
 }
 
@@ -55,12 +55,12 @@ export fn started(maker: [u8; 32], source: [u8], place: u32, number: u64, out: &
   store(u64, words[8..], number)
   let whole = stack([u8; 32])
   let h = stack(Sha256.Hasher)
-  Sha256.begin(h = &h)
-  Sha256.update(h = &h, data = "puck.started.v1\0")
-  Sha256.update(h = &h, data = maker)
-  Sha256.update(h = &h, data = words)
-  Sha256.update(h = &h, data = source)
-  Sha256.finish(h = &h, out = whole)
+  h.begin()
+  h.update("puck.started.v1\0")
+  h.update(maker)
+  h.update(words)
+  h.update(source)
+  h.finish(whole)
   Views.copy(to = out, from = whole[0..16])
 }
 
@@ -111,9 +111,9 @@ export fn is_recording_of(bytes: [u8], id: [u8; 32]) -> bool {
 fn names(identity: [u8], id: [u8; 32]) -> bool {
   let own = stack([u8; 32])
   let h = stack(Sha256.Hasher)
-  Sha256.begin(h = &h)
-  Sha256.update(h = &h, data = "puck.world.v2\0")
-  Sha256.update(h = &h, data = identity)
-  Sha256.finish(h = &h, out = own)
+  h.begin()
+  h.update("puck.world.v2\0")
+  h.update(identity)
+  h.finish(own)
   return own == id
 }

@@ -105,7 +105,7 @@ tick {
     stick = pad
   } else if not manual {
     let north_out = lamps.fuel[0] + lamps.fuel[1] + lamps.fuel[2] < 6
-    stick = pilot(own = &state, rounds = shift.rounds, lit = lamps.ready(), north_out = north_out)
+    stick = state.pilot(rounds = shift.rounds, lit = lamps.ready(), north_out = north_out)
   }
   shield = (stick.buttons & 1) != 0
   let burn = (stick.buttons & 2) != 0
@@ -116,7 +116,7 @@ tick {
   burns = burn
   let from = pos
   if not stun.running {
-    pace = Rates.step2(rate = pace, per_second = stick.left_stick * 3, hz = 30)
+    pace = pace.step2(per_second = stick.left_stick * 3, hz = 30)
     let step: fixed64x2 in -0.5..=0.5 = pace.step else { return }
     pos = house.walk(at = pos, by = step)
     if beetles.crossed(at = from, to = pos) and not shield {

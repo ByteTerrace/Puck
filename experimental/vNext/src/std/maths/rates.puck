@@ -55,10 +55,7 @@ export fn step2(rate: Rate2, per_second: fixed64x2, hz: u32 in 1..) -> Rate2 {
 }
 
 example {
-  step2(rate = Rate2(), per_second = (1, -1), hz = 60) == Rate2(
-        step = (from_raw(1092), from_raw(-1092)),
-        rest = (16, -16),
-      )
+  Rate2().step2(per_second = (1, -1), hz = 60) == Rate2(step = (from_raw(1092), from_raw(-1092)), rest = (16, -16))
 }
 
 /// Advances 3D `rate` by one tick at `hz` ticks per second for velocity `per_second`. Store the returned `Rate3` and
@@ -71,7 +68,7 @@ export fn step3(rate: Rate3, per_second: fixed64x3, hz: u32 in 1..) -> Rate3 {
 }
 
 example {
-  step3(rate = Rate3(), per_second = (2, 0, -1), hz = 3) == Rate3(
+  Rate3().step3(per_second = (2, 0, -1), hz = 3) == Rate3(
         step = (from_raw(43690), 0, from_raw(-21845)),
         rest = (2, 0, -1),
       )
@@ -86,6 +83,6 @@ export fn step_angle(rate: AngularRate, per_second: unit64, hz: u32 in 1..) -> A
 
 example {
   // One full turn per day at 60 ticks per second.
-  let a = step_angle(rate = AngularRate(), per_second = 1, hz = 24 * 60 * 60 * 60)
+  let a = AngularRate().step_angle(per_second = 1, hz = 24 * 60 * 60 * 60)
   raw(a.step) == 889599926394 and a.rest == 891904
 }

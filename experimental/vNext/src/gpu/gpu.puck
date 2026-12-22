@@ -52,11 +52,11 @@ export struct Block {
 export fn open(host: Host, g: &Block, os: &[u8; 4096]) -> Device.Opened {
   let opened = Device.open(host = host, d = &g.device, os = os)
   if opened != .ready {
-    Device.close(d = &g.device)
+    g.device.close()
     return opened
   }
-  if not frame_objects(g = &g, d = &g.device, commands = &Commands(stack(size(Commands)))) {
-    destroy(g = &g)
+  if not g.frame_objects(d = &g.device, commands = &Commands(stack(size(Commands)))) {
+    g.destroy()
     return .no_objects
   }
   g.pacer.waits = g.device.waits
@@ -64,13 +64,13 @@ export fn open(host: Host, g: &Block, os: &[u8; 4096]) -> Device.Opened {
   g.swapchains.pending = none
   let k = Swapchains.build(d = &g.device, s = &g.swapchains, before = none, forced = true)
   if k == none and g.swapchains.rebuild == .nothing and g.device.surface != 0 {
-    destroy(g = &g)
+    g.destroy()
     return .no_swapchain
   }
   g.swapchains.replacing = k == none
   g.swapchains.current = k
   g.swapchains.turn = .frame
-  Pacer.switch_to(p = &g.pacer)
+  g.pacer.switch_to()
   return .ready
 }
 
@@ -134,8 +134,8 @@ fn make_fence(d: &Device.Block, out: ptr) -> bool {
 /// than device loss); keep resources and retry later.
 export fn close(g: &Block) -> bool {
   if g.device.vk.handle == null { return true }
-  if not drained(g = &g) { return false }
-  destroy(g = &g)
+  if not g.drained() { return false }
+  g.destroy()
   return true
 }
 
@@ -152,7 +152,7 @@ fn destroy(g: &Block) {
   }
   Vk.destroyCommandPool(d = &g.device.vk, commandPool = g.pool)
   Drawing.close(d = &g.device, w = &g.drawing)
-  Device.close(d = &g.device)
+  g.device.close()
 }
 
 fn drained(g: &Block) -> bool {
@@ -196,7 +196,7 @@ export fn pace(host: Host, g: &Block) -> u64 {
   let known = Os.last_refresh(host = host, os = view_from_pointer(&[u8], g.device.os, 4096), out = said)
       and said[1] <= Pacer.timeout
   g.pacer.display = Pacer.Refresh(at = said[0], cycle = if known then said[1] else 0, varies = said[2])
-  let at = Pacer.next_start(p = &g.pacer, now = host.now_ns())
+  let at = g.pacer.next_start(host.now_ns())
   let margin = min(2 * Pacer.wait_slack, g.pacer.display.cycle / 8)
   let whole = g.pacer.display.cycle != 0
       and g.state == .submitted
@@ -233,12 +233,12 @@ fn wait_seen(host: Host, g: &Block, id: u64, ns: u64) -> Vk.Result {
     pPresentWait2Info = &Vk.PresentWait2InfoKHR(info),
   )
   if said == .error_out_of_date_khr or said == .error_surface_lost_khr {
-    block(g = &g, said = said)
+    g.block(said)
   }
   let done = said == .success or said == .suboptimal_khr
   if said == .suboptimal_khr { Swapchains.rebuild(s = &g.swapchains) }
   if id > g.pacer.seen {
-    Pacer.waited(p = &g.pacer, id = id, from = from, now = host.now_ns(), done = done)
+    g.pacer.waited(id = id, from = from, now = host.now_ns(), done = done)
   }
   // Do not call Device.observed here: RADV on X11 (Mesa 26.2-devel) reports device lost on healthy frames.
   // Genuine device loss is caught on the next submit or fence wait.
@@ -249,7 +249,7 @@ fn wait_seen(host: Host, g: &Block, id: u64, ns: u64) -> Vk.Result {
 export fn begin_frame(host: Host, g: &Block) -> bool {
   let began = host.now_ns()
   g.part_began = began
-  Pacer.begin_record(p = &g.pacer, began = began)
+  g.pacer.begin_record(began)
   let entered = Swapchains.enter_frame(host = host, s = &g.swapchains)
   g.pacer.records[wrap(g.pacer.presented + 1) & 63].gate = spent(host = host, g = &g)
   if entered
@@ -262,7 +262,7 @@ export fn begin_frame(host: Host, g: &Block) -> bool {
     return true
   }
   if entered { Swapchains.open_gate(host = host, s = &g.swapchains) } else { g.skipped = wrap(g.skipped + 1) }
-  Pacer.no_image(p = &g.pacer, began = began, now = host.now_ns())
+  g.pacer.no_image(began = began, now = host.now_ns())
   return false
 }
 
@@ -271,17 +271,17 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
   // A timed-out handover still owns current until its turn ends, so no late answer can overtake a retry.
   if g.swapchains.turn == .worker or g.device.health == .lost { return false }
   if g.state != .submitted {
-    return begin_view(g = &g, c = &g.swapchains.chains[g.swapchains.current & 3], s = &s)
+    return g.begin_view(c = &g.swapchains.chains[g.swapchains.current & 3], s = &s)
   }
   if g.swapchains.replacing {
     // No usable predecessor remains. Retire it even when the worker has no successor to offer yet.
-    Swapchains.take_built(s = &g.swapchains)
+    g.swapchains.take_built()
     hand_over(host = host, g = &g, required = true)
     return false
   }
   if g.swapchains.pending != none {
-    Swapchains.take_built(s = &g.swapchains)
-    Pacer.switch_to(p = &g.pacer)
+    g.swapchains.take_built()
+    g.pacer.switch_to()
   }
   // A failed present may have left its image acquired. Even if the worker found zero extent or no
   // free place, never acquire another image or ask for the failed present's id on this chain.
@@ -296,10 +296,10 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
     waitAll = 1,
     timeout = Pacer.timeout,
   )
-  if Device.observed(d = &g.device, result = done) != .success { return false }
+  if g.device.observed(done) != .success { return false }
   r.slot = spent(host = host, g = &g)
   // This submission waited for its image to come back. Publish that proof even if the next acquire never succeeds.
-  Swapchains.release(s = &g.swapchains, through = s.through)
+  g.swapchains.release(s.through)
   r.release = spent(host = host, g = &g)
   let k = g.swapchains.current & 3
   let got = Vk.acquireNextImageKHR(
@@ -311,7 +311,7 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
     pImageIndex = address(g.image),
   )
   r.acquire = spent(host = host, g = &g)
-  match Device.observed(d = &g.device, result = got) {
+  match g.device.observed(got) {
     success { }
     suboptimal_khr {
       Swapchains.rebuild(s = &g.swapchains)
@@ -329,14 +329,14 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
     }
     error_out_of_date_khr, error_surface_lost_khr {
       g.skipped = wrap(g.skipped + 1)
-      block(g = &g, said = got)
+      g.block(got)
       hand_over(host = host, g = &g, required = true)
       return false
     }
     error_native_window_in_use_khr, error_unknown { return false }
   }
   g.state = .acquired
-  return begin_view(g = &g, c = &g.swapchains.chains[k], s = &s)
+  return g.begin_view(c = &g.swapchains.chains[k], s = &s)
 }
 
 // Resets the slot fence, begins command recording, populates g.view, and transitions the image for color writes.
@@ -384,7 +384,7 @@ export fn present(host: Host, g: &Block) -> bool {
     c = &g.swapchains.chains[g.swapchains.current & 3],
   )
   Swapchains.open_gate(host = host, s = &g.swapchains)
-  Pacer.end_record(p = &g.pacer, now = host.now_ns())
+  g.pacer.end_record(host.now_ns())
   return shown
 }
 
@@ -400,11 +400,11 @@ fn finish_frame(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain) -
     after = .present,
   )
   if Vk.endCommandBuffer(d = &g.device.vk, commandBuffer = g.view.commands) != .success { return false }
-  if not submit(g = &g, c = &c, s = &g.slots[g.slot & 1], a = &Submission(stack(size(Submission)))) { return false }
+  if not g.submit(c = &c, s = &g.slots[g.slot & 1], a = &Submission(stack(size(Submission)))) { return false }
   g.state = .submitted
   r.submit = spent(host = host, g = &g)
   let shown = present_image(host = host, g = &g, r = &r, c = &c, id = id, a = &Presentation(stack(size(Presentation))))
-  let earlier = Pacer.waits_for(p = &g.pacer)
+  let earlier = g.pacer.waits_for()
   if shown and earlier != 0 { r.waited = i32(wait_seen(host = host, g = &g, id = earlier, ns = Pacer.timeout)) }
   r.wait = spent(host = host, g = &g)
   // Only a submitted wait can vouch for the earlier presentation of this particular image.
@@ -431,9 +431,9 @@ fn submit(g: &Block, c: &Swapchains.Chain, s: &Slot, a: &Submission) -> bool {
   let output = Vk.PipelineStageFlags2.color_attachment_output
   semaphore_at(i = &a.wait, semaphore = s.acquired, stages = output)
   semaphore_at(i = &a.signal, semaphore = c.semaphores[g.image & 7], stages = .all_commands)      // After the transition to PRESENT_SRC_KHR.
-  Vk.startCommandBufferSubmitInfo(s = &a.commands)
+  a.commands.startCommandBufferSubmitInfo()
   a.commands.commandBuffer = g.view.commands
-  Vk.startSubmitInfo2(s = &a.submit)
+  a.submit.startSubmitInfo2()
   a.submit.waitSemaphoreInfoCount = 1
   a.submit.pWaitSemaphoreInfos = address(a.wait)
   a.submit.commandBufferInfoCount = 1
@@ -449,11 +449,11 @@ fn submit(g: &Block, c: &Swapchains.Chain, s: &Slot, a: &Submission) -> bool {
   )
   // Unlike allocation failure, device loss may leave this command buffer pending and the acquire consumed.
   if result == .error_device_lost { g.state = .submitted }
-  return Device.observed(d = &g.device, result = result) == .success
+  return g.device.observed(result) == .success
 }
 
 fn semaphore_at(i: &Vk.SemaphoreSubmitInfo, semaphore: u64, stages: Vk.PipelineStageFlags2) {
-  Vk.startSemaphoreSubmitInfo(s = &i)
+  i.startSemaphoreSubmitInfo()
   i.semaphore = semaphore
   i.stageMask = stages
 }
@@ -467,10 +467,10 @@ struct Presentation {
 
 // Calls vkQueuePresentKHR (with a present ID when supported) and returns true if accepted or suboptimal.
 fn present_image(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain, id: u64, a: &Presentation) -> bool {
-  Vk.startPresentInfoKHR(s = &a.info)
+  a.info.startPresentInfoKHR()
   if g.pacer.waits {
     a.id = id
-    Vk.startPresentId2KHR(s = &a.number)
+    a.number.startPresentId2KHR()
     a.number.swapchainCount = 1
     a.number.pPresentIds = address(a.id)
     let tail = Vk.append(after = address(a.info), next = address(a.number))
@@ -486,7 +486,7 @@ fn present_image(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain, 
   r.id = id
   Pacer.presented(p = &g.pacer, id = id, now = g.part_began)
   c.last = id
-  return presented(g = &g, said = Device.observed(d = &g.device, result = said))
+  return g.presented(g.device.observed(said))
 }
 
 // Updates frame and present counters and rebuild state for result said; returns true if accepted or suboptimal.
@@ -498,7 +498,7 @@ fn presented(g: &Block, said: Vk.Result) -> bool {
     Swapchains.rebuild(s = &g.swapchains)
   }
   if not shown {
-    block(g = &g, said = said)
+    g.block(said)
     if said == .error_out_of_date_khr { g.lost_presents = wrap(g.lost_presents + 1) }
   }
   return shown

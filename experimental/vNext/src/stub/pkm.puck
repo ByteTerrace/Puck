@@ -46,12 +46,12 @@ export struct Export { at: u32 signature: [u8] }
 
 /// Decodes the next 80-byte import entry from `r` into `import`. Returns `false` if fewer than 80 bytes remain.
 export fn next_import(r: &Reader.Cursor, import: &Import) -> bool {
-  import.interface = Reader.take(r = &r, count = 32)
-  import.signature = Reader.take(r = &r, count = 32)
-  import.kind = Kind(Reader.word(r = &r)) else .none
-  import.ordinal = Reader.word(r = &r)
-  import.win64 = Reader.word(r = &r)
-  import.zero = Reader.word(r = &r)
+  import.interface = r.take(32)
+  import.signature = r.take(32)
+  import.kind = Kind(r.word()) else .none
+  import.ordinal = r.word()
+  import.win64 = r.word()
+  import.zero = r.word()
   return not r.cut
 }
 
@@ -98,17 +98,17 @@ export fn read(file: [u8], image: &Image) -> Refusal {
   image.unwind = word(head, 84)
   let r = stack(Reader.Cursor)
   r.rest = file[96..]
-  image.imports = Reader.take(r = &r, count = slots * 80)
-  image.exports = Reader.take(r = &r, count = word(head, 76) * 48)
+  image.imports = r.take(slots * 80)
+  image.exports = r.take(word(head, 76) * 48)
   if r.cut { return .short }
-  let refused = tables(image = &image, text = text)
+  let refused = image.tables(text)
   if refused != .none { return refused }
-  image.text = Reader.take(r = &r, count = text)
-  if not Views.is_zero(of = Reader.take(r = &r, count = (16 - text % 16) % 16)) { return .padding }
-  image.constants = Reader.take(r = &r, count = word(head, 64))
+  image.text = r.take(text)
+  if not Views.is_zero(of = r.take((16 - text % 16) % 16)) { return .padding }
+  image.constants = r.take(word(head, 64))
   if r.cut { return .short }
   if length(r.rest) > 0 { return .trailing }
-  return if unwinds(image = &image) then .none else .unwind
+  return if image.unwinds() then .none else .unwind
 }
 
 fn tables(image: &Image, text: u32) -> Refusal {
@@ -143,12 +143,12 @@ fn tables(image: &Image, text: u32) -> Refusal {
   r.rest = image.exports
   var ordinal: u32 = 0
   while length(r.rest) > 0 bound 4294967295 {
-    if Reader.word(r = &r) != ordinal { return .ordinal }
-    if Reader.word(r = &r) != 1 { return .header }
-    let at = Reader.word(r = &r)
-    let count = Reader.word(r = &r)
+    if r.word() != ordinal { return .ordinal }
+    if r.word() != 1 { return .header }
+    let at = r.word()
+    let count = r.word()
     if at % 16 != 0 or count == 0 or at + count > text { return .function }
-    Reader.skip(r = &r, count = 32)
+    r.skip(32)
     ordinal = wrap(ordinal + 1)
   }
   return .none
@@ -162,12 +162,12 @@ fn unwinds(image: &Image) -> bool {
   if at < first or at % 4 != 0 { return false }
   let r = stack(Reader.Cursor)
   r.rest = image.constants
-  Reader.skip(r = &r, count = at - first)
+  r.skip(at - first)
   var previous: u32 = 0
   for i in 0..image.unwind {
-    let begin = Reader.word(r = &r)
-    let end = Reader.word(r = &r)
-    let frame = Reader.word(r = &r)
+    let begin = r.word()
+    let end = r.word()
+    let frame = r.word()
     if r.cut
         or begin >= end
         or end > length(image.text)

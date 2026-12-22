@@ -152,7 +152,7 @@ export fn build(
     let held = sweep[k]
     let slot = if again then held & slot_mask else k
     let b = balls[slot] else { return none }
-    sweep[k] = (least_x(b = b) << 24) | slot
+    sweep[k] = (b.least_x() << 24) | slot
   }
   let keys = sweep[0..n]
   if not Sorts.sort_by_key(keys = keys, ids = members[0..n], room = room, room_ids = room_ids) { return none }
@@ -226,8 +226,8 @@ export fn pairs(
     let key = sweep[i]
     let slot = key & slot_mask
     let b = balls[slot] else { return none }
-    let box = bounds(b = b)
-    let greatest = least_x(b = b) + u64(2 * raw(b.radius))
+    let box = b.bounds()
+    let greatest = b.least_x() + u64(2 * raw(b.radius))
     let y = cell(at = b.center.y, width = grid.width)
     let z = cell(at = b.center.z, width = grid.width)
     // Cursor ranges for later spheres in the 3x3 cell neighborhood, each sorted in sweep order.
@@ -262,7 +262,7 @@ export fn pairs(
       at[pick] += 1 else { return none }
       let other = balls[other_key & slot_mask] else { return none }
       if not b.active and not other.active { continue }
-      if not Boxes.overlap(a = box, b = bounds(b = other)) { continue }
+      if not box.overlap(other.bounds()) { continue }
       if spent >= budget {
         limited = true
         break
@@ -314,7 +314,7 @@ export fn query(
 ) -> u64? {
   let n = grid.count
   if length(balls) < n or length(sweep) < n or length(cells) < n or length(members) < n { return none }
-  if Boxes.is_empty(of = box) { return 0 }
+  if box.is_empty() { return 0 }
   // Overlapping spheres have centers within `most` of `box`, and all centers stay within `reach`.
   let most = from_raw(grid.most)
   let low_y = cell(at = clamp(box.minimum.y - most, -reach, reach), width = grid.width)
@@ -328,7 +328,7 @@ export fn query(
       let ordinal = members[p]
       let key = sweep[ordinal] else { return none }
       let b = balls[key & slot_mask] else { return none }
-      if Boxes.overlap(a = box, b = bounds(b = b)) {
+      if box.overlap(b.bounds()) {
         out[count] = key & slot_mask else { return none }
         count += 1
       }
@@ -354,7 +354,7 @@ export fn query(
         let key = sweep[ordinal] else { return none }
         if (key >> 24) > highest { break }
         let b = balls[key & slot_mask] else { return none }
-        if Boxes.overlap(a = box, b = bounds(b = b)) {
+        if box.overlap(b.bounds()) {
           out[count] = key & slot_mask else { return none }
           count += 1
         }
@@ -579,7 +579,7 @@ fn agrees(
   for o in 0..n {
     let slot = sweep[o] & slot_mask
     let b = crowd[slot] else { return false }
-    if sweep[o] != (least_x(b = b) << 24) | slot or seen[slot] != 0 { return false }
+    if sweep[o] != (b.least_x() << 24) | slot or seen[slot] != 0 { return false }
     seen[slot] = 1
     if o > 0 and not before(a = sweep[o - 1], b = sweep[o]) { return false }
   }
@@ -619,7 +619,7 @@ fn agrees(
     for q in o + 1..n {
       let t = sweep[q] & slot_mask
       let b = crowd[t] else { return false }
-      if (a.active or b.active) and Boxes.overlap(a = bounds(b = a), b = bounds(b = b)) {
+      if (a.active or b.active) and a.bounds().overlap(b.bounds()) {
         if spent >= budget {
           limited = true
           break
@@ -637,7 +637,7 @@ fn agrees(
     for t in s + 1..n {
       let a = crowd[s]
       let b = crowd[t]
-      if (a.active or b.active) and Boxes.overlap(a = bounds(b = a), b = bounds(b = b)) { meeting += 1 }
+      if (a.active or b.active) and a.bounds().overlap(b.bounds()) { meeting += 1 }
     }
   }
   if budget >= 40 and found.count != meeting { return false }
@@ -659,7 +659,7 @@ fn agrees(
   for p in 0..n {
     let key = sweep[members[p]] else { return false }
     let b = crowd[key & slot_mask] else { return false }
-    if Boxes.overlap(a = box, b = bounds(b = b)) {
+    if box.overlap(b.bounds()) {
       if met[r] != (key & slot_mask) { return false }
       r += 1
     }

@@ -303,27 +303,27 @@ export fn pump(host: Host, os: &[u8; 4096], ring: ptr) -> bool {
   let s = &Block(address(os))
   let before = Devices.Ring(ring).written
   s.ring = ring
-  if s.size_untold { tell_size(s = &s) }
-  if s.close_untold { tell_close(s = &s) }
+  if s.size_untold { s.tell_size() }
+  if s.close_untold { s.tell_close() }
   let msg = stack(Posted)
   for i in 0..4096 {
-    if not next(s = &s, msg = &msg, window = s.window, remove = 1) { break }
-    dispatch_one(s = &s, msg = &msg)
+    if not s.next(msg = &msg, window = s.window, remove = 1) { break }
+    s.dispatch_one(&msg)
   }
   // Drain thread messages for no window or IME windows; leave other Puck windows for their own pump and ring.
   for i in 0..4096 {
-    if not next(s = &s, msg = &msg, window = null, remove = 0) { break }
+    if not s.next(msg = &msg, window = null, remove = 0) { break }
     let to = msg.window
     let class = if to == null then 0 else class_word(at = s.fn_class_word, window = to, index = own_class)
     if class == Callbacks(address(callbacks)).atom { break }
     let only = if to == null then ptr(u64(0xFFFFFFFFFFFFFFFF)) else to
-    if not next(s = &s, msg = &msg, window = only, remove = 1) { break }
-    dispatch_one(s = &s, msg = &msg)
+    if not s.next(msg = &msg, window = only, remove = 1) { break }
+    s.dispatch_one(&msg)
   }
   if s.read_keys { read_keys(s = &s) }
   follow_display(host = host, s = &s)
-  ask_varies(s = &s)
-  poll_pads(s = &s)
+  s.ask_varies()
+  s.poll_pads()
   s.ring = null
   return Devices.Ring(ring).written != before
 }
@@ -356,7 +356,7 @@ fn since_open(s: &Block) -> u32 { return wrap(milliseconds(at = s.fn_millisecond
 // Appends an event to the ring; returns false when no ring is active or the ring is full.
 fn put(s: &Block, kind: Devices.Kind, code: u16, device: u32, value: i32) -> bool {
   if s.ring == null { return false }
-  let time = since_open(s = &s)
+  let time = s.since_open()
   return Devices.put(
     ring = &Devices.Ring(s.ring),
     kind = kind,
@@ -369,22 +369,22 @@ fn put(s: &Block, kind: Devices.Kind, code: u16, device: u32, value: i32) -> boo
 
 // Window, keyboard, or pointer event helper (device 0).
 fn tell(s: &Block, kind: Devices.Kind, code: u16, value: i32) {
-  let _ = put(s = &s, kind = kind, code = code, device = 0, value = value)
+  let _ = s.put(kind = kind, code = code, device = 0, value = value)
 }
 
 // Reports the current size; keeps it pending when no ring is active or the ring is full.
 fn tell_size(s: &Block) {
   let value = wrap(i32((s.width << 16) | s.height))
-  s.size_untold = not put(s = &s, kind = .window, code = u16(Devices.Told.size), device = 0, value = value)
+  s.size_untold = not s.put(kind = .window, code = u16(Devices.Told.size), device = 0, value = value)
 }
 
 fn tell_close(s: &Block) {
-  s.close_untold = not put(s = &s, kind = .window, code = u16(Devices.Told.close), device = 0, value = 0)
+  s.close_untold = not s.put(kind = .window, code = u16(Devices.Told.close), device = 0, value = 0)
 }
 
 positional fn tell_character(s: &Block, scalar: u32 in 0..0x110000) {
   let one = Utf8.encode(scalar = scalar)
-  tell(s = &s, kind = .text, code = one.length, value = wrap(i32(one.bytes)))
+  s.tell(kind = .text, code = one.length, value = wrap(i32(one.bytes)))
 }
 
 // The halves of a pair may arrive in separate messages or pumps. A half alone is told as U+FFFD.
@@ -392,10 +392,10 @@ fn character(s: &Block, unit: u16) {
   let high = s.high
   let second = unit >= 0xDC00 and unit < 0xE000
   s.high = if unit >= 0xD800 and unit < 0xDC00 then unit else 0
-  if high != 0 and not second { tell_character(&s, 0xFFFD) }
+  if high != 0 and not second { s.tell_character(0xFFFD) }
   if s.high != 0 { return }
   let pair = 0x10000 + ((u32(high) & 0x3FF) << 10) + (unit & 0x3FF)
-  tell_character(&s, if not second then unit else if high != 0 then pair else 0xFFFD)
+  s.tell_character(if not second then unit else if high != 0 then pair else 0xFFFD)
 }
 
 // Deduplicates key repeats so each key emits one down and one up event.
@@ -404,7 +404,7 @@ positional fn key(s: &Block, code: u32, down: bool) {
   let bit = 1 << u64(code & 63)
   if down == (s.keys[word] & bit != 0) { return }
   s.keys[word] = s.keys[word] ^ bit
-  tell(s = &s, kind = .key, code = code & 0xFF, value = if down then 1 else 0)
+  s.tell(kind = .key, code = code & 0xFF, value = if down then 1 else 0)
 }
 
 // On focus loss, releases all held keys. On focus gain, re-presses keys still physically held (Windows repeats only the
@@ -413,7 +413,7 @@ fn read_keys(s: &Block) {
   s.read_keys = false
   for code in 8..256 {
     if code >= 0xA0 and code <= 0xA5 { continue }      // left and right Shift, Ctrl and Alt: messages name them without a side
-    key(&s, code, s.focused and key_state(at = s.fn_key_state, code = code) < 0)
+    s.key(code, s.focused and key_state(at = s.fn_key_state, code = code) < 0)
   }
 }
 
@@ -423,7 +423,7 @@ positional fn button(s: &Block, window: ptr, n: u32, down: bool) {
   let held = s.buttons
   if down == (held & bit != 0) { return }
   s.buttons = held ^ bit
-  tell(s = &s, kind = .pointer_button, code = n & 7, value = if down then 1 else 0)
+  s.tell(kind = .pointer_button, code = n & 7, value = if down then 1 else 0)
   if held == 0 { set_capture(at = s.fn_capture, window = window) }
   if held == bit { release_capture(at = s.fn_release) }
 }
@@ -434,7 +434,7 @@ fn window_proc(window: ptr, message: u32, wide: u64, long: u64) -> u64 {
     if heard == .creating { set_data(at = c.set_data, window = window, index = own_data, value = load(ptr, ptr(long))) }
     let os = get_data(at = c.get_data, window = window, index = own_data)
     if os != null {
-      if let done = hear(s = &Block(os), window = window, message = heard, wide = wide, long = long) { return done }
+      if let done = Block(os).hear(window = window, message = heard, wide = wide, long = long) { return done }
     }
   }
   return default_proc(at = c.otherwise, window = window, message = message, w = wide, l = long)
@@ -449,16 +449,16 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
       if width != s.width or height != s.height {
         s.width = width
         s.height = height
-        tell_size(s = &s)
+        s.tell_size()
       }
       return 0
     }
     close {
-      tell_close(s = &s)           // keep the window open until the node stops rendering to it
+      s.tell_close()           // keep the window open until the node stops rendering to it
       return 0
     }
-    key_down, system_key_down { key(&s, wide & 0xFF, true) }
-    key_up, system_key_up { key(&s, wide & 0xFF, false) }
+    key_down, system_key_down { s.key(wide & 0xFF, true) }
+    key_up, system_key_up { s.key(wide & 0xFF, false) }
     focus_got, focus_lost {
       s.focused = message == .focus_got
       s.read_keys = true
@@ -471,34 +471,34 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
     drag_ends, menu_ends { kill_timer(at = s.fn_kill_timer, window = window, id = 1) }
     timer {
       if wide == 1 {
-        poll_pads(s = &s)
+        s.poll_pads()
         return 0
       }
     }
     character {
-      character(s = &s, unit = wide & greatest(u16))
+      s.character(wide & greatest(u16))
       return 0
     }
     mouse_moved {
-      tell(s = &s, kind = .pointer, code = 0, value = wrap(long))
+      s.tell(kind = .pointer, code = 0, value = wrap(long))
       for n in 1..6 {
-        if (s.taken >> n) & 1 != 0 and wide & mouse_flags[n - 1] != 0 { button(&s, window, n, true) }
+        if (s.taken >> n) & 1 != 0 and wide & mouse_flags[n - 1] != 0 { s.button(window, n, true) }
       }
       s.taken = 0
     }
-    wheel { tell(s = &s, kind = .pointer, code = 1, value = wrap(i16(wide >> 16))) }
-    wheel_across { tell(s = &s, kind = .pointer, code = 2, value = wrap(i16(wide >> 16))) }
+    wheel { s.tell(kind = .pointer, code = 1, value = wrap(i16(wide >> 16))) }
+    wheel_across { s.tell(kind = .pointer, code = 2, value = wrap(i16(wide >> 16))) }
     // Each button has three numbers in turn: pressed, released, pressed twice.
     left_down, left_up, right_down, right_up, middle_down, middle_up {
       let k = wrap(u32(message) - u32(Message.left_down))
-      button(&s, window, k / 3 + 1, k % 3 == 0)
+      s.button(window, k / 3 + 1, k % 3 == 0)
     }
     mouse_lost {
       s.taken = s.buttons
-      for n in 1..6 { button(&s, window, n, false) }
+      for n in 1..6 { s.button(window, n, false) }
     }
     extra_down, extra_up {
-      button(&s, window, 3 + ((wide >> 16) & 3), message == .extra_down)
+      s.button(window, 3 + ((wide >> 16) & 3), message == .extra_down)
       return 1
     }
     creating { }
@@ -515,39 +515,39 @@ fn changes(s: &Block, device: u32, slot: &Slot, now: &Pad) {
     if now.axes[a] == slot.last.axes[a] { continue }
     let axis = max(now.axes[a], -32767)
     let code = if a >= 2 then a + 1 else a
-    let _ = put(s = &s, kind = .axis, code = code, device = device, value = if a & 1 == 0 then axis else -axis)
+    let _ = s.put(kind = .axis, code = code, device = device, value = if a & 1 == 0 then axis else -axis)
   }
   for t in 0..2 {
     if now.triggers[t] == slot.last.triggers[t] { continue }
     let pulled = i32(now.triggers[t]) * 32767 / 255
-    let _ = put(s = &s, kind = .axis, code = if t == 0 then 2 else 5, device = device, value = pulled)
+    let _ = s.put(kind = .axis, code = if t == 0 then 2 else 5, device = device, value = pulled)
   }
   for b in 0..16 {
     let held = (now.buttons >> b) & 1
     if pad_buttons[b] == 0 or held == (slot.last.buttons >> b) & 1 { continue }
-    let _ = put(s = &s, kind = .button, code = pad_buttons[b], device = device, value = held)
+    let _ = s.put(kind = .button, code = pad_buttons[b], device = device, value = held)
   }
 }
 
 // Polls connected pads and probes disconnected slots once per second (querying absent XInput slots is slow).
 fn poll_pads(s: &Block) {
   if s.fn_abilities == null or s.fn_pad == null { return }
-  let time = since_open(s = &s)
+  let time = s.since_open()
   let scan = wrap(time - s.next_scan) < 0x80000000
   if scan { s.next_scan = wrap(time + 1000) }
   let released = stack(PadState)
   for i in 0..4 {
     let slot = &s.slots[i]
-    if not slot.connected and scan { slot.connected = is_pad(s = &s, index = i) }
+    if not slot.connected and scan { slot.connected = s.is_pad(i) }
     let now = stack(PadState)
     if slot.connected and get_state(at = s.fn_pad, index = i, out = address(now)) != 0 { slot.connected = false }
     if slot.connected != slot.told
-        and put(s = &s, kind = .pad, code = 0, device = i, value = if slot.connected then 1 else 0) {
+        and s.put(kind = .pad, code = 0, device = i, value = if slot.connected then 1 else 0) {
       slot.told = slot.connected
       slot.last = released.pad
     }
     if not slot.connected { continue }
-    changes(s = &s, device = i, slot = &slot, now = &now.pad)
+    s.changes(device = i, slot = &slot, now = &now.pad)
     slot.last = now.pad
   }
 }
