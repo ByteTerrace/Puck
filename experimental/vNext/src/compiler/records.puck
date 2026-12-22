@@ -1,0 +1,376 @@
+/// Values of several numbers. A struct has no place of its own while it is a value: it is its numbers, one behind the
+/// other in the order of its members, and those of a member that is a struct stand where the member does. So a
+/// parameter of such a type is as many parameters, and a variable as many locals:
+///
+///     struct Pair { low: u32 high: u32 }
+///     fn high_of(p: Pair) -> u32 { return p.high }
+///
+/// becomes
+///
+///     fn @high_of(%p'0: u32, %p'1: u32) -> (u32) effect pure {
+///       %c = const u32 0
+///       return %p'1
+///     }
+///
+/// [leaves] says which numbers a type is, and [member] which of them are a member of it. Of what an expression gives,
+/// [leaf] and [part] are the same. All that works on numbers one by one works on these too.
+module Records
+import Bounds
+import Checking
+import Evaluator
+import Kinds
+import Numbers
+import Operators
+import Pir
+import Texts
+import Types
+import Views
+
+// ---- Types
+
+/// The numbers that a value of [type] is, as rows of [Checking.Checking.numbers], each with its limits.
+export positional fn leaves(c: &Checking.Checking, type: u32) -> Pir.Span {
+  for one in c.shapes.used() { if one.type == type { return one.leaves } }
+  let from = c.numbers.count
+  gather(&c, type) else { c.stop("types that are nested too deeply", 0) }
+  let made = Pir.Span(at = from, count = sat(c.numbers.count - from))
+  c.kept.push(&c.shapes, Checking.Shape(type = type, leaves = made))
+  return made
+}
+
+positional fn gather(c: &Checking.Checking, type: u32) depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .record {
+    for one in c.members(type) { gather(&c, one.type) }
+  } else if is.form == .plain {
+    c.kept.push(&c.numbers, said(&c, type))
+  }
+}
+
+/// The type [type] as a declaration says it.
+export positional fn said(c: &Checking.Checking, type: u32) -> Checking.Said {
+  let is = c.row(type).is
+  let limits = if is.low != 0 then Bounds.between(c.limit_of(is.low), c.limit_of(is.high)) else Bounds.full(is.kind)
+  return Checking.Said(type = type, kind = is.kind, limits = if is.form == .plain then limits else Bounds.any)
+}
+
+/// A member of a type, and which of the numbers of that it is.
+export struct Member { type: Checking.Said leaves: Pir.Span }
+
+/// The member [name] of [type], or none.
+export positional fn member(c: &Checking.Checking, type: u32, name: [u8]) -> Member? {
+  let run = c.run(name)
+  var at: u32 = 0
+  for one in c.members(type) {
+    let count = leaves(&c, one.type).count
+    if one.name == run {
+      return Member(type = said(&c, one.type), leaves = Pir.Span(at = at, count = count))
+    }
+    wrap(at += count)
+  }
+  return none
+}
+
+/// The name behind the last point of the `Select` [node].
+export positional fn selected(c: &Checking.Checking, node: u32) -> [u8] {
+  return c.tree.tokens.text(wrap(c.tree.node(node).end - 1))
+}
+
+// ---- Values
+
+/// How many numbers [found] is.
+export positional fn count(found: Checking.Found) -> u32 {
+  return if found.gives == .parts then found.parts.count else if found.gives == .nothing then 0 else 1
+}
+
+/// The number at [nth] of those that [found] is.
+export positional fn leaf(c: &Checking.Checking, found: Checking.Found, nth: u32) -> Checking.Found {
+  if found.gives != .parts { return found }
+  return c.parts.get(wrap(found.parts.at + nth)) else Checking.Found()
+}
+
+/// Puts the numbers that [found] is behind all others in [Checking.Checking.parts].
+export positional fn add(c: &Checking.Checking, found: Checking.Found) {
+  for nth in 0..count(found) { c.kept.push(&c.parts, leaf(&c, found, nth)) }
+}
+
+/// The value of [type] whose numbers stand in [Checking.Checking.parts] from [from] on.
+export positional fn made(c: &Checking.Checking, type: u32, from: u32) -> Checking.Found {
+  return Checking.Found(
+    gives = .parts,
+    type = type,
+    parts = Pir.Span(at = from, count = sat(c.parts.count - from)),
+    after = c.draft.here(),
+  )
+}
+
+/// The member [of] of [found].
+export positional fn part(c: &Checking.Checking, found: Checking.Found, of: Member) -> Checking.Found {
+  if of.type.kind != .none { return leaf(&c, found, of.leaves.at) }
+  var own = found
+  own.type = of.type.type
+  own.parts = Pir.Span(at = wrap(found.parts.at + of.leaves.at), count = of.leaves.count)
+  return own
+}
+
+// [found] with a value of the code for each of its numbers.
+positional fn held(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  let from = c.parts.count
+  for nth in 0..count(found) { c.kept.push(&c.parts, Operators.held(&c, leaf(&c, found, nth))) }
+  return made(&c, found.type, from)
+}
+
+/// Puts the values of the numbers that [found] is behind [Checking.Checking.args], and returns where they stand there.
+/// Where they go to a call, they are [proved].
+export positional fn values(c: &Checking.Checking, found: Checking.Found, proved: bool) -> Pir.Span {
+  let from = c.args.count
+  for nth in 0..count(found) {
+    let one = Operators.held(&c, leaf(&c, found, nth))
+    c.kept.push(
+      &c.args,
+      if proved and one.kind.is_integer() then Operators.proved(&c, one, false, Checking.nowhere) else one.value,
+    )
+  }
+  return Pir.Span(at = from, count = sat(c.args.count - from))
+}
+
+/// What a step of the code gives that has [results] of the type [type].
+export positional fn given(c: &Checking.Checking, type: Checking.Said, results: [u32], after: u32) -> Checking.Found {
+  let from = c.parts.count
+  for one in results {
+    var own = c.value(one, 0, after)
+    own.type = c.plain(own.kind)
+    own.ease = .asked
+    own.fresh = type.kind != .none
+    c.kept.push(&c.parts, own)
+  }
+  if type.kind == .none { return made(&c, type.type, from) }
+  return c.parts.pop() else Checking.Found()
+}
+
+/// New values for the numbers of [type], which go by [label], with a number behind it if they are [numbered]. They
+/// stand behind [Checking.Checking.args].
+export positional fn fresh(c: &Checking.Checking, type: Checking.Said, label: u32, numbered: bool) -> Pir.Span {
+  let all = leaves(&c, type.type)
+  let from = c.args.count
+  for nth in 0..all.count {
+    let one = c.numbers.get(wrap(all.at + nth)) else { break }
+    let own = if numbered and all.count > 1 then number_name(&c, label, nth) else label
+    c.kept.push(&c.args, c.draft.value(Pir.single(kind = one.kind), one.limits, own))
+  }
+  return Pir.Span(at = from, count = sat(c.args.count - from))
+}
+
+/// Whether [a] and [b], of one type, are the same.
+export positional fn equal(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) -> Checking.Found {
+  let one = held(&c, a)
+  let two = held(&c, b)
+  var same = nested_equal(&c, one, two, node) else Checking.Found()
+  // Nothing is known of an answer that took work which only its own code may do.
+  same.fresh = same.fresh and is_eager(&c, one) and is_eager(&c, two)
+  return same
+}
+
+/// Whether each number that [found] is may be worked out where nobody asked for it.
+export positional fn is_eager(c: &Checking.Checking, found: Checking.Found) -> bool {
+  return not any(for nth in 0..count(found) { leaf(&c, found, nth).ease != .always })
+}
+
+positional fn nested_equal(
+  c: &Checking.Checking,
+  a: Checking.Found,
+  b: Checking.Found,
+  node: u32,
+) -> Checking.Found depth Checking.most_nested bound Views.most {
+  if a.gives != .parts { return Numbers.compared(&c, .equal, a, b, node) }
+  var all = Checking.Found()
+  var at: u32 = 0
+  for one in c.members(a.type) {
+    let own = Member(type = said(&c, one.type), leaves = Pir.Span(at = at, count = leaves(&c, one.type).count))
+    let same = nested_equal(&c, part(&c, a, own), part(&c, b, own), node) else Checking.Found()
+    all = if all.gives == .nothing then same else Numbers.joined(&c, .bits_and, all, same)
+    wrap(at += own.leaves.count)
+  }
+  return all
+}
+
+/// Whether [a] is a value of several numbers of the type [type].
+export positional fn are_alike(c: &Checking.Checking, a: Checking.Found, type: u32) -> bool {
+  return a.gives == .parts and c.row(a.type).same == c.row(type).same
+}
+
+/// Notes at each number that [found] is where it lies, by all that is known here.
+export positional fn reach(c: &Checking.Checking, found: Checking.Found) {
+  if found.gives != .parts { return }
+  for nth in 0..found.parts.count {
+    if let one = &c.parts.items[wrap(found.parts.at + nth)] { one.range = c.range(one) }
+  }
+}
+
+/// The choice between [one] and [two], of one type, whose code is in the regions [yes] and [no].
+export positional fn choice(
+  c: &Checking.Checking,
+  ask: Checking.Found,
+  one: Checking.Found,
+  two: Checking.Found,
+  yes: u32,
+  no: u32,
+  answers: Pir.Answers,
+) -> Checking.Found {
+  let a = held(&c, one)
+  let b = held(&c, two)
+  let first = values(&c, a, false)
+  let second = values(&c, b, false)
+  let all = min(first.count, second.count)
+  var eases = true
+  for nth in 0..all { eases = eases and leaf(&c, a, nth).ease != .asked and leaf(&c, b, nth).ease != .asked }
+  let ones = Pir.rows(of = c.args.items, span = first) else c.args.items[0..0]
+  let others = Pir.rows(of = c.args.items, span = second) else c.args.items[0..0]
+  let from = c.parts.count
+  if eases {
+    c.draft.hoist(yes)
+    c.draft.hoist(no)
+    for nth in 0..all {
+      let x = leaf(&c, a, nth)
+      let y = leaf(&c, b, nth)
+      var own = Operators.put(
+        &c,
+        Operators.Made(op = .select, range = x.range.join(y.range), early = true),
+        [ask.value, x.value, y.value],
+        x,
+        y,
+      )
+      if ask.ease != .always { own.ease = if ask.ease == .early and own.ease != .asked then .early else .asked }
+      c.kept.push(&c.parts, own)
+    }
+  } else {
+    c.draft.end(yes, Pir.Step(op = .yield), ones)
+    c.draft.end(no, Pir.Step(op = .yield), others)
+    let results = c.args.count
+    for nth in 0..all {
+      let x = leaf(&c, a, nth)
+      let range = x.range.join(leaf(&c, b, nth).range)
+      c.kept.push(&c.args, c.draft.value(Pir.single(kind = x.kind), range, c.labels.t))
+    }
+    let made = Checking.args_of(&c, results, c.args.count)
+    let at = c.draft.branch(ask.value, yes, no, made, answers)
+    c.args.count = min(c.args.count, first.at)
+    return given(&c, Checking.Said(type = a.type), made, at)
+  }
+  c.args.count = min(c.args.count, first.at)
+  return made(&c, a.type, from)
+}
+
+// ---- Places
+
+/// A place that a name leads to: the locals that hold its numbers, or none if it is no such place.
+export struct Place {
+  type: Checking.Said = Checking.Said()
+  locals: Pir.Span = Pir.Span()
+  changes: bool = false  /// Whether it can be assigned to.
+}
+
+/// The place that [node] names.
+export positional fn place(c: &Checking.Checking, node: u32) -> Place {
+  return nested_place(&c, node) else Place()
+}
+
+positional fn nested_place(c: &Checking.Checking, node: u32) -> Place depth Checking.most_nested bound Views.most {
+  if c.kind(node) == .Name {
+    let what = c.meaning(c.name(c.word(node, 0)))
+    let own = c.locals.get(what.at) else { return Place() }
+    if what.means != .local { return Place() }
+    return Place(
+      type = Checking.Said(type = own.type, kind = c.row(own.type).is.kind, limits = own.limits),
+      locals = if own.parts.count > 0 then own.parts else Pir.Span(at = what.at, count = 1),
+      changes = own.changes,
+    )
+  }
+  if c.kind(node) != .Select { return Place() }
+  let of = place(&c, c.part(node, 0))
+  if of.locals.count == 0 { return of }
+  let own = member(&c, of.type.type, selected(&c, node)) else { return Place() }
+  return Place(
+    type = own.type,
+    locals = Pir.Span(at = wrap(of.locals.at + own.leaves.at), count = own.leaves.count),
+    changes = of.changes,
+  )
+}
+
+/// Whether the local [at] is a part of the variable that the place [node] lies in.
+export positional fn lies_with(c: &Checking.Checking, node: u32, at: u32) -> bool {
+  var name = node
+  while c.kind(name) == .Select bound Checking.nowhere { name = c.part(name, 0) }
+  return holds(&c, name, at)
+}
+
+/// Whether [node] names the local [at], or a value of which that is a part. The `p` in `p.low` says nothing by itself.
+export positional fn names_local(c: &Checking.Checking, node: u32, at: u32) -> bool {
+  let kind = c.kind(node)
+  return (kind == .Name or kind == .Select) and c.kind(wrap(node - 1)) != .Select and holds(&c, node, at)
+}
+
+positional fn holds(c: &Checking.Checking, node: u32, at: u32) -> bool {
+  let locals = place(&c, node).locals
+  return at >= locals.at and at < sat(locals.at + locals.count)
+}
+
+/// Notes for the function [at] if no shader has some number of [type], of which it has some.
+export positional fn shades(c: &Checking.Checking, at: u32, type: u32) {
+  let all = leaves(&c, type)
+  for nth in 0..all.count {
+    let kind = (c.numbers.get(wrap(all.at + nth)) else Checking.Said()).kind
+    if let f = &c.functions.items[at] { f.shades(kind) }
+  }
+}
+
+// ---- What a member begins as
+
+/// What the member [of] is where nobody says it, or nothing if it has to be said.
+export positional fn begun(c: &Checking.Checking, of: Types.Part) -> Checking.Found {
+  let traits = c.row(of.type).traits
+  if of.start == 0 and traits & .begins == .none { return Checking.Found() }
+  let from = c.parts.count
+  start(&c, of.type, of.start) else { c.stop("types that are nested too deeply", 0) }
+  let type = said(&c, of.type)
+  if type.kind == .none { return made(&c, of.type, from) }
+  return c.parts.pop() else Checking.Found()
+}
+
+// Puts the numbers that a value of [type] begins with behind [Checking.Checking.parts]: those in the run [run], or what its own
+// members say. Each goes behind all code that is there.
+positional fn start(c: &Checking.Checking, type: u32, run: u32) depth Checking.most_nested bound Views.most {
+  if run == 0 and c.row(type).is.form == .record {
+    for one in c.members(type) { start(&c, one.type, one.start) }
+    return
+  }
+  let all = leaves(&c, type)
+  let bytes = c.text(run)
+  for nth in 0..all.count {
+    let kind = (c.numbers.get(wrap(all.at + nth)) else Checking.Said()).kind
+    let lane = bytes[16 * u64(nth)..16 * u64(nth) + 16] else ""
+    let bits = if length(lane) == 16 then load(u128, lane) else 0
+    c.kept.push(&c.parts, c.number(kind, Evaluator.number(kind, bits), c.draft.here()))
+  }
+}
+
+/// The numbers that [found] is as a run of 16 bytes for each, or 0 if one of them is no constant.
+export positional fn constant(c: &Checking.Checking, found: Checking.Found) -> u32 {
+  let bytes: &[u8] = c.kept.zeros(16 * u64(count(found)))
+  for nth in 0..length(bytes) / 16 {
+    let one = leaf(&c, found, wrap(u32(nth)))
+    if one.gives != .number { return 0 }
+    if let to = &bytes[16 * nth..16 * nth + 16] { store(u128, to, Bounds.bits(one.kind, one.range.low)) }
+  }
+  return c.run(bytes)
+}
+
+// The name of the number at [nth] of a parameter [name] that is several: `p'0`.
+positional fn number_name(c: &Checking.Checking, name: u32, nth: u32) -> u32 {
+  let line = stack(Texts.Writer)
+  line.to = c.kept.zeros(length(c.names.text(name)) + 11)
+  line.write(c.names.text(name))
+  line.write("'")
+  line.write_u64(nth)
+  return c.name(line.written() else "")
+}

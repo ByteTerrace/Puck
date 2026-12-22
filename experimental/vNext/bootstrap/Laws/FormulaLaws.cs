@@ -16,7 +16,8 @@ namespace Puck.Laws;
 /// Replaces R016 and R017 refusals with a parameter read and limits their count. Compares 12 inputs per function
 /// (including boundary-seeking inputs) against native code, inlined PIR, and PIR with runtime inferred-range checks.
 /// Checks constant folding on lane 0 of the first input only, and shrinks individual failures by category.
-/// Covers fixed-point, boolean, and integer results without loops, state, or floating-point numbers.
+/// Covers fixed-point, boolean, and integer results without state or floating-point numbers. The only loops are those that add a formula
+/// to a sum that starts at an end of its type (<see cref="Summed"/>).
 /// </remarks>
 public static class FormulaLaws {
     /// <summary>The most bits a formula may need: the compiler's Formula.MostBits (spec/arithmetic.md, "Fixed formulas").</summary>
@@ -28,8 +29,20 @@ public static class FormulaLaws {
     /// <summary>Parameter range: stored raw endpoints and their source annotation.</summary>
     sealed record Span(BigInteger Low, BigInteger High, string Text);
 
-    /// <summary>Generated function: parameter ranges, <c>let</c> bindings, return formula, and return form selector <paramref name="Way"/>.</summary>
+    /// <summary>Generated function: parameter ranges, <c>let</c> bindings, return formula, and return form selector <paramref name="Way"/>: 6 and 7 sum it (<see cref="Summed"/>).</summary>
     sealed record Case(Span[] Ranges, (string Name, Formula Of)[] Lets, Formula Gives, int Way);
+
+    /// <summary>
+    /// Whether the function adds its formula three times to a sum that starts at an end of the type, the high one if <paramref name="top"/>. After each time a step
+    /// goes on past that end, where it stops, and a step as long comes back.
+    /// </summary>
+    static bool Summed(Case c, out bool top) {
+        top = c.Way == 6;
+        return c.Way is 6 or 7 && c.Gives.Type is (Kind.Fixed64 or Kind.Unit64);
+    }
+
+    /// <summary>Where such a sum starts, and how long the step is that goes past the end and comes back.</summary>
+    static (string Start, string Step) Outward(Kind k, bool top) => k == Kind.Unit64 ? (top ? "1.75" : "-2", "0.5") : (top ? "140737488355327" : "-140737488355327", "4");
 
     static (BigInteger Low, BigInteger High) Ends(Kind k) => k == Kind.I32 ? (int.MinValue, int.MaxValue) : k == Kind.U32 ? (0, uint.MaxValue) : (FormulaJudge.Least(k), FormulaJudge.Most(k));
     static string TypeName(Kind k, int lanes) => lanes == 1 ? k.Name : $"{k.Name}x{lanes}";
@@ -366,7 +379,7 @@ public static class FormulaLaws {
             if (Bits(ranges, [.. named], gives) is var bits && (bits > MostBits || bits <= Least)) {
                 return null;
             }
-            return new(ranges, [.. named], gives, rng.Next(5));
+            return new(ranges, [.. named], gives, rng.Next(7) is var way && way < 5 ? way : way + 1);
         }
 
         static Formula Folded(Formula f, string name, Formula now) => f.Shape == Shape.Name && f.Text == name ? now : f with { Of = [.. f.Of.Select(g => Folded(g, name, now))] };
@@ -406,7 +419,7 @@ public static class FormulaLaws {
                     return (c with { Lets = [.. c.Lets, (name, f)], Gives = Put(c.Gives, f, new(Shape.Name, f.Type, f.Lanes, [], name)) }, false, "a let");
                 }
             }
-            return (c with { Way = 5 }, true, "its body in place");
+            return Summed(c, out _) ? (c, true, "itself") : (c with { Way = 5 }, true, "its body in place");
         }
     }
 
@@ -433,7 +446,10 @@ public static class FormulaLaws {
         var flat = Names.Zip(c.Ranges).SelectMany(p => Enumerable.Range(0, p.First.Lanes).Select(l => $"{p.First.Name}{(p.First.Lanes > 1 ? l : "")}: {p.First.Type.Name}{p.Second.Text}"));
         var lets = string.Concat(c.Lets.Select(l => $"let {l.Name}: {TypeName(l.Of.Type, l.Of.Lanes)} = {l.Of.Print()} "));
         var e = c.Gives.Print();
+        string Wide(string x) => c.Gives.Lanes == 1 ? x : $"({string.Join(", ", Enumerable.Repeat(x, c.Gives.Lanes))})";
+        var (summed, (start, step)) = (Summed(c, out var top), Outward(c.Gives.Type, top));
         var body = lets + c.Way switch {
+            _ when summed => $"let more: {t} = {e} var r: {t} = {Wide(start)} for k in 0..3 {{ r += more r {(top ? "+=" : "-=")} {Wide(step)} r {(top ? "-=" : "+=")} {Wide(step)} }} return r",
             1 => $"let r: {t} = {e} return r",
             2 => $"var r: {t} = {e} return r",
             3 when c.Gives is { Type: Kind.Fixed64, Lanes: 1 } => $"let h = Holds(x = {e}) return h.x",
@@ -479,7 +495,19 @@ public static class FormulaLaws {
         foreach (var (name, f) in c.Lets) {
             known[name] = [.. Enumerable.Range(0, f.Lanes).Select(l => End(f, l) / FormulaJudge.Steps(f.Type))];
         }
-        return ([.. Enumerable.Range(0, c.Gives.Lanes).Select(l => End(c.Gives, l))], judge.Turns);
+        BigInteger[] right = [.. Enumerable.Range(0, c.Gives.Lanes).Select(l => End(c.Gives, l))];
+        if (Summed(c, out var top)) {
+            var (k, (start, step)) = (c.Gives.Type, Outward(c.Gives.Type, top));
+            var (first, past) = (Number(k, start).Worth, top ? Number(k, step).Worth : 0 - Number(k, step).Worth);
+            for (var l = 0; l < right.Length; l++) {
+                var (more, sum) = (right[l] / FormulaJudge.Steps(k), first);
+                for (var turn = 0; turn < 3; turn++) {
+                    foreach (var by in new[] { more, past, 0 - past }) sum = judge.End(k, sum + by) / FormulaJudge.Steps(k);
+                }
+                right[l] = (sum * FormulaJudge.Steps(k)).N;
+            }
+        }
+        return (right, judge.Turns);
     }
 
     static (BigInteger Low, BigInteger High)[] Ends(Case c) => [.. Names.Zip(c.Ranges).SelectMany(p => Enumerable.Repeat((p.Second.Low, p.Second.High), p.First.Lanes))];

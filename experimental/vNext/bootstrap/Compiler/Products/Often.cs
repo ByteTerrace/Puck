@@ -161,7 +161,8 @@ public sealed class Often {
                 var codes = new List<(ModuleProduct, Module, IReadOnlyList<string>)>();
                 CallRecords.Play(made.Modules, made.Worlds.First(w => w.World == play.Name), default, 0, (_, m, roots, memory) => {
                     codes.Add((m, Bodies.Linked(m.Pir!, roots, Pir), roots));
-                    return new Interpreter(codes[^1].Item2, memory);
+                    // Nothing runs in no ticks.
+                    return (_, _) => [];
                 });
                 // Two blocks of one module were counted together.
                 Add(play, codes.DistinctBy(c => c.Item1.Name));
@@ -337,7 +338,7 @@ public sealed class Often {
         var (runs, files) = (new List<Run>(), new Dictionary<string, Counted>(StringComparer.Ordinal));
         // The longest files first, so that none of them runs alone at the end.
         Parallel.ForEach(sources.OrderByDescending(s => s.Text.Length), new ParallelOptions { MaxDegreeOfParallelism = 6 }, source => {
-            var one = new Run("Front", code, new(StringComparer.Ordinal) { [Read] = 1 });
+            var one = new Run("Front", code);
             // A `Pages.System` of Windows, whose two functions are answered here: the first range is that of the file, and the second that of the work.
             const int Step = 1 << 16, System = CallRecords.Begins, Takes = 1, Gives = 2;
             var bytes = global::System.Text.Encoding.UTF8.GetBytes(source.Text);
@@ -375,21 +376,22 @@ public sealed class Often {
     public bool Reads { get; private init; }
 
     /// <summary>One interpreter's code, the calls of each function and what each branch and loop did.</summary>
-    sealed record Run(string Module, Module Code, Dictionary<string, ulong> Calls) {
-        readonly Usuals.Measure did = new();
+    sealed record Run(string Module, Module Code) {
+        Interpreter? run;
 
         /// <summary>An interpreter of the code that counts into this.</summary>
-        public Interpreter Watched(byte[] memory, Func<BigInteger, BigInteger[][], BigInteger[][]?>? outside = null) =>
-            Usuals.Watched(Code, memory, did, static () => 1, (to, _) => Calls[to] = Calls.GetValueOrDefault(to) + 1, outside);
+        public Interpreter Watched(byte[] memory, Func<BigInteger, BigInteger[][], BigInteger[][]?>? outside = null) => run = Usuals.Watched(Code, memory, outside);
 
         /// <summary>Adds what ran to the files, by the path that a module has.</summary>
         public void Into(Dictionary<string, Counted> files, Func<string, string?> pathOf) {
+            var did = run!.Counts.ToDictionary(c => c.Of, c => c.Did, (IEqualityComparer<Instr>)ReferenceEqualityComparer.Instance);
+            var calls = run.Calls.ToDictionary(c => c.Name, c => c.Calls, StringComparer.Ordinal);
             foreach (var f in Code.Functions) {
                 var dot = f.Name.IndexOf('.');
                 var (home, own) = dot < 0 ? (Module, f.Name) : (f.Name[..dot], f.Name[(dot + 1)..]);
                 if (pathOf(home) is not { } path) continue;
                 if (!files.TryGetValue(path, out var file)) files.Add(path, file = new());
-                file.Add(f, own, home, Calls.GetValueOrDefault(f.Name), i => did.Seen.GetValueOrDefault(i) is var (part, whole) ? new((ulong)part, (ulong)whole) : default);
+                file.Add(f, own, home, calls[f.Name], i => did.GetValueOrDefault(i) is var (part, whole) ? new(part, whole) : default);
             }
         }
     }
@@ -398,12 +400,9 @@ public sealed class Often {
     internal static Played Play(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, ulong ticks) {
         var runs = new List<Run>();
         CallRecords.Play(modules, world, Digest.Of(System.Text.Encoding.UTF8.GetBytes(world.World)), ticks, (b, m, roots, memory) => {
-            var one = new Run(m.Name, Bodies.Linked(m.Pir!, roots, n => modules.GetValueOrDefault(n)?.Pir), new(StringComparer.Ordinal));
-            // `begin` runs once and `tick` each tick, as the node calls them.
-            if (b.Tick != Block.None) one.Calls["tick"] = ticks;
-            if (roots.Contains("begin")) one.Calls["begin"] = 1;
+            var one = new Run(m.Name, Bodies.Linked(m.Pir!, roots, n => modules.GetValueOrDefault(n)?.Pir));
             runs.Add(one);
-            return one.Watched(memory);
+            return one.Watched(memory).Within(CallRecords.MostSteps);
         });
         var files = new Dictionary<string, Counted>(StringComparer.Ordinal);
         foreach (var one in runs) one.Into(files, n => modules.GetValueOrDefault(n)?.Symbol?.Source.Path);

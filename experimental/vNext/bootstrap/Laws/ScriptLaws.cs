@@ -708,7 +708,7 @@ static unsafe class ScriptLaws {
             var old = first.Worlds.Single();
             author.Accept(old);
             const ulong Played = 20;
-            var arena = CallRecords.Play(first.Modules, old, Philox.ExampleWorld, Played, (_, m, roots, memory) => new Interpreter(Bodies.Linked(m.Pir!, roots, n => first.Modules.GetValueOrDefault(n)?.Pir), memory) { MemoryBase = CallRecords.Begins });
+            var arena = CallRecords.Play(first.Modules, old, Philox.ExampleWorld, Played, (_, m, roots, memory) => new Interpreter(Bodies.Linked(m.Pir!, roots, n => first.Modules.GetValueOrDefault(n)?.Pir), memory) { MemoryBase = CallRecords.Begins }.Within(CallRecords.MostSteps));
             var made = Made(author, to);
             var now = made.Worlds.Single();
             (ulong Due, byte At, uint K) Stood(WorldProduct w, byte[] of) {
