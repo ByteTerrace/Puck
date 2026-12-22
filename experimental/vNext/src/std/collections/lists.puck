@@ -6,7 +6,7 @@
 ///     let idle = count(for it in units.used() where it.owner == 0)
 ///
 /// Where a list should take more memory by itself, call the functions of the module Growable on it. Things that wait in
-/// line are a queue (Queues), and what comes and goes in a state is a population.
+/// line are a ring (Rings) or, in a state, a queue (Queues), and what comes and goes in a state is a population.
 module Lists
 import Chance
 

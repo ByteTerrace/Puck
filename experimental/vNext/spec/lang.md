@@ -169,7 +169,7 @@ Functions cannot read state fields or inputs by name and may reuse those names; 
     Spelling("not", .not, .one, .nothing)
   ]
   ```
-- `x.f(...)` calls `f` of the module that declares the struct or enum type of `x`, with `x` as its first argument. `orders.push(order)` is `Queues.push(to = &orders, it = order)`: the same call, code, facts and price. No other module is searched, that one needs no `import`, and only in it can `f` be private (`N010`).
+- `x.f(...)` calls `f` of the module that declares the struct or enum type of `x`, with `x` as its first argument. `orders.push(order)` is `Queues.push(to = &orders, item = order)`: the same call, code, facts and price. No other module is searched, that one needs no `import`, and only in it can `f` be private (`N010`).
   - For a first `&T`, `x` is a place that can be changed (`N011`, `T026`). In a tick, `state.f(...)` hands over `&state`.
   - Name the other arguments as in every call. One alone needs no name, also a block: `hold.each((it) { ... })`.
   - Where a member of `x` has the name of `f`, write `Module.f(...)` (`N008`). Modules, `host`, populations, scripts and inputs before a dot keep their own words.

@@ -160,7 +160,7 @@ All codes, `R011`/`R012`/`R017`/`T002`/`T019`, `X001`–`X010`, and source citat
 | Quaternions, `unit64x4`, exact tie-breaking | `rotations.puck` |
 | Bounds-checked view copy/clear/equal, `u64x4` loops | `views.puck` |
 | Search, reverse and sort anything by a rule | `views.puck` (`find`), `sorts.puck` (`sort`) |
-| A queue of any struct in state | `queues.puck` |
+| A queue of any struct in state, and a ring buffer of any size outside it | `queues.puck`, `rings.puck` |
 | A list in memory that its owner gives, a hash map that finds its entries by key, a set, and an index that gives numbers to texts | `lists.puck` (`List`), `maps.puck` (`Map`), `sets.puck` (`Set`), `indexes.puck` (`Index`) |
 | The same list, map and set, growing by themselves from an arena or a heap | `growable.puck` |
 | Unsigned integers of up to 16,384 bits, as views of 64-bit words | `bigintegers.puck` |
