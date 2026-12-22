@@ -147,9 +147,12 @@ public static unsafe partial class NodeLaws {
     }
 
     /// <summary>Returns a <c>u32</c> field, such as <c>Shop.seen</c>, from the newest save of <paramref name="world"/>.</summary>
-    static uint SavedField(StoreDirectory store, Group group, string world, string field) {
-        var at = Checkpoint.Decode(store.Get(InstallRecord.Of(store.Path).Worlds.Single(w => w.Of.Family == world).Newer));
-        var product = group.Worlds.Single(w => w.World == world);
+    static uint SavedField(StoreDirectory store, Group group, string world, string field) =>
+        SavedField(store, InstallRecord.Of(store.Path).Worlds.Single(w => w.Of.Family == world), group.Worlds.Single(w => w.World == world), field);
+
+    /// <summary>Returns the field from the newest save of a world that runs the plan of <paramref name="product"/>.</summary>
+    static uint SavedField(StoreDirectory store, InstallRecord.World world, WorldProduct product, string field) {
+        var at = Checkpoint.Decode(store.Get(world.Newer));
         var block = product.Plan.Blocks.Single(b => b.Key == field.Split('.')[0]);
         var offset = (int)block.Offset + product.Layouts[block.Layout].Locate(field.Split('.')[1]).Offset;
         return BinaryPrimitives.ReadUInt32LittleEndian(PlaySnapshot.Arena(at, store.Get(at.Snapshot))[offset..]);

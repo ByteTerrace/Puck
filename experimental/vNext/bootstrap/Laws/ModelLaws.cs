@@ -56,24 +56,27 @@ public static class ModelLaws {
                 Assert.True(turns == most, $"A loop of `{root}`{(apart ? ", in the function it calls," : "")} may turn {turns} times, not {most}");
             }
         }
-        // From the greatest number a step of 2 leads to 1, which is below the end again: two turns.
-        var wraps = Pir.Parser.Parse("""
-            module wraps
+        // Sums that are not what adding gives. From the greatest number a step of 2 that wraps leads to 1, which is below the end again: two turns. One that stays at
+        // the greatest number never passes an end there, so only the bound ends the loop.
+        foreach (var (start, mode, end, less, least) in new[] { ("4294967295", "wrap", "3", "lt", 2), ("4294967290", "sat", "4294967295", "le", 5) }) {
+            var counts = Pir.Parser.Parse($$"""
+                module counts
 
-            fn @main() -> (u32) effect sim {
-              %start = const u32 4294967295
-              %turned = loop bound 5 carry(%at: u32 = %start) -> (u32) {
-                %two = const u32 2
-                %to = add.wrap %at, %two
-                %end = const u32 3
-                %more = lt %to, %end
-                next %to while %more
-              }
-              return %turned
-            }
-            """);
-        var limit = Inliner.Run(wraps, ["main"]).Functions.SelectMany(f => Pir.Rewrite.All(f.Body)).OfType<Pir.Loop>().Select(l => l.Bound).DefaultIfEmpty(5).Max();
-        Assert.True(limit >= 2, $"A loop whose counter wraps to below its end may turn {limit} times, though it does twice");
+                fn @main() -> (u32) effect sim {
+                  %start = const u32 {{start}}
+                  %turned = loop bound 5 carry(%at: u32 = %start) -> (u32) {
+                    %two = const u32 2
+                    %to = add.{{mode}} %at, %two
+                    %end = const u32 {{end}}
+                    %more = {{less}} %to, %end
+                    next %to while %more
+                  }
+                  return %turned
+                }
+                """);
+            var limit = Inliner.Run(counts, ["main"]).Functions.SelectMany(f => Pir.Rewrite.All(f.Body)).OfType<Pir.Loop>().Select(l => l.Bound).DefaultIfEmpty(5).Max();
+            Assert.True(limit >= least, $"A loop whose counter is add.{mode} may turn {limit} times, though it does {least} times");
+        }
     }
 
     // What each instruction reads, writes and takes.

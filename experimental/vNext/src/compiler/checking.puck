@@ -121,7 +121,7 @@ export struct Said {
   limits: Bounds.Range = Bounds.any
 }
 
-/// A struct of the module.
+/// A struct or an enum of the module.
 export struct Struct {
   name: u32 = 0
   node: u32 = 0
@@ -139,6 +139,7 @@ export struct Constant {
   name: u32 = 0
   node: u32 = 0
   found: Found = Found()
+  run: u32 = 0             /// The numbers of [found], if it is a value of several: 16 bytes for each.
   type: Said = Said()      /// What it declares, if it does.
   is_exported: bool = false
   is_worked: bool = false  /// Whether [found] is known.
@@ -146,6 +147,10 @@ export struct Constant {
 
 /// A parameter of a function.
 export struct Param { name: u32 = 0 type: Said = Said() }
+
+/// A `match` that is the value of a statement, and the local that its arms put that into. While that is [nowhere] they
+/// are only asked for its type.
+export struct Valued { node: u32 into: u32 = nowhere type: Said = Said() is_said: bool = false }
 
 /// A function of the module.
 export struct Function {
@@ -195,8 +200,10 @@ export struct Checking {
   ended: Lists.List(End)         /// What they were at the ends of ways.
   pairs: Lists.List(Pair)        /// What the loops around this place leave standing.
   turn: Turn
+  valued: Lists.List(Valued)     /// The `match`es that are the values of the statements around this place.
   dead: bool                     /// Whether nothing gets here.
   cuts: bool                     /// Whether a conversion takes the low bits, as it does in a `wrap`.
+  keeps: bool                    /// Whether an `else` is around, so that each part that takes work has a variable.
   /// Whether a loop is only tried, to see how much its variables change in a turn. No code of that is kept, and a sum
   /// that is not proved to fit is one that has no end.
   tries: bool
@@ -339,6 +346,9 @@ export positional fn child(c: &Checking, node: u32, kind: Grammar.SyntaxKind) ->
   return at
 }
 
+/// The byte of the source where [node] begins.
+export positional fn start(c: &Checking, node: u32) -> u32 { return c.tree.tokens.token(c.tree.node(node).first).start }
+
 /// The text of the token [at] behind the first one of [node].
 export positional fn word(c: &Checking, node: u32, at: u32) -> [u8] {
   return c.tree.tokens.text(wrap(c.tree.node(node).first + at))
@@ -428,6 +438,13 @@ export positional fn members(c: &Checking, type: u32) -> [Types.Part] {
   let types = &c.types[0] else { return [] }
   let is = types.row(type).is
   return types.parts(if is.form == .record then is.parts else 0)
+}
+
+/// The variants of the enum [type].
+export positional fn variants(c: &Checking, type: u32) -> [Types.Part] {
+  let types = &c.types[0] else { return [] }
+  let is = types.row(type).is
+  return types.parts(if is.form == .choice then is.parts else 0)
 }
 
 /// The bytes of the run [number].

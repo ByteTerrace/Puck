@@ -44,13 +44,12 @@ public sealed class Beliefs {
         };
     }
 
-    public void Add(Expr e, BigInteger[] value) {
-        if (e.Range.Low == e.Range.High) {
-            return;  // singleton range cannot be tightened further
-        }
+    /// <summary>Adds what a claim of the range of <paramref name="e"/> met while its code ran.</summary>
+    public void Add(Expr e, Interpreter.Claim met) {
+        if (e.Range.Low == e.Range.High) return; // singleton range cannot be tightened further
         var rule = Rule(e);
         var t = rules.GetValueOrDefault(rule);
-        rules[rule] = (t.Tried + 1, t.Low + (value.Any(v => v == e.Range.Low) ? 1 : 0), t.High + (value.Any(v => v == e.Range.High) ? 1 : 0));
+        rules[rule] = (t.Tried + (long)met.Times, t.Low + ((BigInteger)met.Least == e.Range.Low ? 1 : 0), t.High + ((BigInteger)met.Greatest == e.Range.High ? 1 : 0));
     }
 
     public void Add(Beliefs other) {

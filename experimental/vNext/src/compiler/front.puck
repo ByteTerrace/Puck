@@ -22,8 +22,10 @@ import Fingerprints
 import Formulas
 import Grammar
 import Held
+import Evaluator
 import Instructions
 import Inliner
+import Interpreter
 import LayoutWriter
 import Layouts
 import Listing
@@ -746,6 +748,94 @@ export fn verify_module(job: &Modular, by: &Pages.System) -> i64 {
   if not job.begin_modular(&told, most_told, &by) { return job.told_modular(&told, false) }
   let is_right = Verifier.verify(of = &job.module, told = &told, from = &job.arena.source)
   return job.told_modular(&told, is_right)
+}
+
+/// A module that runs. It lies at the start of its own arena, and what it needs beside the tables that its caller gives
+/// it, too.
+export struct Running { arena: Arenas.Arena run: Interpreter.Run }
+
+// The addresses that a module that runs may take. Many of them can be open at once.
+const most_running: u64 = 1 << 30
+
+/// Makes a [Running]. Its caller sets what [Interpreter.Run] says and calls [ready]. Returns its address, or null if
+/// the system gives no memory.
+export fn running(by: &Pages.System) -> ptr {
+  return Arenas.root(by = &by, most = most_running, bytes = size(Running))
+}
+
+/// Forgets what [of] ran before, and makes the module that it has now ready to run ([Interpreter.open]).
+export fn ready(of: &Running) -> bool {
+  of.arena.reset(size(Running))
+  return Interpreter.open(r = &of.run, from = &of.arena.source)
+}
+
+/// The address of room for [count] lanes ([Interpreter.arguments]), or null if the system gives no memory.
+export fn arguments(of: &Running, count: u32) -> ptr {
+  let to = of.run.arguments(count, &of.arena.source) else { return null }
+  return address(to)
+}
+
+/// Begins a call and runs it ([Interpreter.enter], [Interpreter.go]). Returns the [Interpreter.Stop].
+export fn enter(of: &Running, function: u32) -> i64 {
+  return of.goes_on(of.run.enter(function, &of.arena.source))
+}
+
+/// Answers the question [stop] and runs on ([Interpreter.answer]). Returns the next [Interpreter.Stop].
+export fn answer(of: &Running, stop: u32) -> i64 {
+  let question = Interpreter.Stop(stop) else { return -1 }
+  return of.goes_on(of.run.answer(question, &of.arena.source))
+}
+
+positional fn goes_on(of: &Running, stop: Interpreter.Stop) -> i64 {
+  return i64(if stop == .none then of.run.go(&of.arena.source) else stop)
+}
+
+/// Gives up all open calls but the first [frames] ([Interpreter.unwind]).
+export fn unwind(of: &Running, frames: u32) { of.run.unwind(frames) }
+
+/// The address of the values that the run hands over ([Interpreter.handed]).
+export fn handed(of: &Running) -> ptr { return address(of.run.handed()) }
+
+/// How many calls are open ([Interpreter.open_calls]).
+export fn open_calls(of: &Running) -> i64 { return of.run.open_calls() }
+
+/// How many bytes the open buffers take ([Interpreter.stacked]).
+export fn stacked(of: &Running) -> i64 { return of.run.stacked() }
+
+/// The address of room for [count] bytes of buffers ([Interpreter.stack_on]), or null if the system gives no memory.
+export fn stack_on(of: &Running, count: u32) -> ptr {
+  let to = of.run.stack_on(count, &of.arena.source) else { return null }
+  return address(to)
+}
+
+/// One step with all that [Evaluator.evaluate] takes.
+export struct Single {
+  step: Pir.Step
+  type: Pir.Type
+  a: Evaluator.Known
+  b: Evaluator.Known
+  c: Evaluator.Known
+  proved: [u128]
+  to: &[u128]
+}
+
+/// Works out one step ([Evaluator.evaluate]). Returns how many lanes there are, or 0 where it has no answer.
+export fn evaluate(of: &Single) -> i64 {
+  return Evaluator.evaluate(
+    step = of.step,
+    type = of.type,
+    a = &of.a,
+    b = &of.b,
+    c = &of.c,
+    proved = of.proved,
+    to = &of.to,
+  )
+}
+
+/// Where the [count] bytes lie that the program has at [at] ([Interpreter.bytes]), or null for none.
+export fn peek(of: &Running, at: u64, count: u64) -> ptr {
+  let found = of.run.bytes(at, count) else { return null }
+  return address(found)
 }
 
 /// Where formulas are worked out, with room for the nodes of one. It lies at the start of its own arena.
