@@ -41,8 +41,8 @@ static class LoopLimits {
                         var (start, end) = (Of(l.Inits[k]), Of(c.B));
                         if (start.IsEmpty || end.IsEmpty) return null;
                         var past = end.High + (c.Op == Cmp.Le ? 1 : 0) + (c.A.Name == counter.Name ? by.Low : 0);
-                        // A counter that wraps would begin again below the end.
-                        if (past - 1 + by.Low > Range.Of(counter.Type).High && step.Mode != Mode.Proved) return null;
+                        // A counter that wraps would begin again below the end, also from a start that lies above it.
+                        if (BigInteger.Max(past - 1, start.High) + by.Low > Range.Of(counter.Type).High && step.Mode != Mode.Proved) return null;
                         return BigInteger.Max(1, (past - start.Low + by.Low - 1) / by.Low);
                     }
                     return null;

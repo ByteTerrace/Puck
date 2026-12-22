@@ -56,6 +56,24 @@ public static class ModelLaws {
                 Assert.True(turns == most, $"A loop of `{root}`{(apart ? ", in the function it calls," : "")} may turn {turns} times, not {most}");
             }
         }
+        // From the greatest number a step of 2 leads to 1, which is below the end again: two turns.
+        var wraps = Pir.Parser.Parse("""
+            module wraps
+
+            fn @main() -> (u32) effect sim {
+              %start = const u32 4294967295
+              %turned = loop bound 5 carry(%at: u32 = %start) -> (u32) {
+                %two = const u32 2
+                %to = add.wrap %at, %two
+                %end = const u32 3
+                %more = lt %to, %end
+                next %to while %more
+              }
+              return %turned
+            }
+            """);
+        var limit = Inliner.Run(wraps, ["main"]).Functions.SelectMany(f => Pir.Rewrite.All(f.Body)).OfType<Pir.Loop>().Select(l => l.Bound).DefaultIfEmpty(5).Max();
+        Assert.True(limit >= 2, $"A loop whose counter wraps to below its end may turn {limit} times, though it does twice");
     }
 
     // What each instruction reads, writes and takes.
