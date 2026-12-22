@@ -28,6 +28,16 @@ fn slow(w: [u8]) -> u32 {
 
 property(w: [u8]) { find(w = w) == slow(w = w) }
 
+// A row names a text that is a constant itself.
+const greeting: [u8] = "good day"
+positional struct Reply { to: [u8] with: [u8] }
+const replies: [Reply] = [("hello", greeting), ("bye", ""), (greeting, "hello")]
+
+example {
+  replies[0].with == "good day" and replies[2].to == greeting
+  replies[1].with == "" and replies[2].with == replies[0].to
+}
+
 example {
   find(w = "let") == 1
   find(w = "var") == 2
@@ -46,3 +56,9 @@ example {
   find(w = "lt") == 0
   find(w = "xyzzy") == 0
 }
+
+// Each element hands another text to the same place of a call.
+positional fn first_letter(w: [u8]) -> u32 { return w[0] else 0 }
+const few = ["let", "var", "if"]
+const letters: [u32] = [for i in 0..length(few) { first_letter(few[i]) }]
+example { letters[0] == 'l' and letters[1] == 'v' and letters[2] == 'i' }

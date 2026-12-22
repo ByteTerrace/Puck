@@ -145,7 +145,7 @@ each module instance’s key and `was` list.
 
 ## 6. The world arena
 
-The arena size is a multiple of 4096 bytes. Gaps are zero.
+The arena ends with the last block, rounded up to 64 bytes. Gaps are zero.
 
 1. At offset zero, `_world` holds seat commands, [ports, asks and rows of answers](input.md#5-ports),
    each by key, then `prev` shadows in plan order. Only the keys carry `seat_`, `port_`, `ask_`
@@ -224,8 +224,8 @@ Seats must accept all zeros.
 
 ## 9. The state hash
 
-After tick `t` (and at genesis, `t = 0`), with `n = arena size / 4096` and `block_hash[i]` the XXH3-128 of arena bytes
-`[4096 i, 4096(i + 1))` (seed 0, default secret, canonical 16-byte big-endian high-then-low form;
+After tick `t` (and at genesis, `t = 0`), with `n = arena size / 4096`, rounded up, and `block_hash[i]` the XXH3-128 of arena bytes
+`[4096 i, 4096(i + 1))`, as far as the arena goes (seed 0, default secret, canonical 16-byte big-endian high-then-low form;
 [XXH3 reference answers](vectors/README.md))
 
 ```

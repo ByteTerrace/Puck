@@ -1,0 +1,304 @@
+/// The small pieces that intermediate code is made of. A piece is an operation with some of the operations that make
+/// its operands, two to six together, where nothing else uses what they work out in between: a better sequence for the
+/// piece could stand in its place. Names, and which register or line holds a value, are no part of a piece. `gather`
+/// lists every piece of a flat copy of the code, and `Uses.tally` counts the list.
+module Pieces
+
+import Uses
+
+/// The most operations in one piece.
+export const most: u32 = 6
+
+/// What an operation can be in a piece.
+export enum Role: u8 {
+  apart = 0        /// It is in no piece: a call, a branch, a loop, or a write that others see.
+  constant = 1     /// A constant. It goes with every operation that takes it and does not count as one.
+  plain = 2        /// An operation whose operands have an order.
+  commutes = 3     /// An operation of two operands that gives the same either way.
+}
+
+/// One operation. Operations stand in the order of the code, so each comes after those that make its operands.
+export struct Node {
+  kind: u64        /// What it does and with which types: equal numbers mean the same.
+  runs: u64        /// How often it runs, in the unit of `Uses.Use`.
+  first: u32       /// Its operands stand from here on in the list of operands.
+  count: u32
+  region: u32      /// The stretch of code, without a branch, that it stands in.
+  place: u32       /// The function that it stands in.
+  uses: u32        /// How many operands in the whole function are results of it.
+  role: Role
+}
+
+/// An operand is four times the number of the operation that makes it, and which of its results it is. From here on it
+/// is a value that no operation of the list makes.
+export const outside: u32 = 1 << 31
+
+/// What `gather` leaves: how much of both lists is in use, how many operations had more operands around them than it
+/// looks at, and whether a list was full.
+export struct Gathered { uses: u32 members: u32 cut: u32 overflow: bool }
+
+// The most operations around one that `gather` looks at.
+const around: u32 = 48
+
+// An operand of the piece that comes from outside of it, for the hash of a part.
+const any: u64 = 0x9E3779B97F4A7C15
+
+fn mix(h: u64, with: u64) -> u64 {
+  let x = wrap((h ^ with) * 0x9FB21C651E98DF25)
+  return x ^ (x >> 32)
+}
+
+// The place of `number` among the first `count` of `of`.
+fn find(of: [u32], count: u32, number: u32) -> u32? {
+  for i in 0..count {
+    let one = of[i] else { return none }
+    if one == number { return i }
+  }
+  return none
+}
+
+// The hash of a piece, or `none` if something that it works out in between is used outside of it. `members` are its
+// operations in the order of the code, so the last is the one whose result the piece gives.
+fn hash(nodes: [Node], operands: [u32], members: [u32]) -> u64? {
+  let size = u32(length(members)) else { return none }
+  if size == 0 or size > most { return none }
+  let parts = stack([u64; 6])
+  let used = stack([u32; 6])
+  // The hash of each part, from the operands up: it says in which order the operands of an operation that commutes go.
+  for m in 0..size {
+    let node = nodes[members[m]] else { return none }
+    var h = mix(h = any, with = node.kind)
+    var low: u64 = 0
+    var high: u64 = 0
+    for k in 0..node.count {
+      let from = operands[wrap(node.first + k)] else { return none }
+      var part = any
+      if from < outside {
+        let maker = nodes[from / 4] else { return none }
+        if maker.role == .constant {
+          part = maker.kind
+        } else if let at = find(of = members, count = size, number = from / 4) {
+          if at < 6 {
+            part = mix(h = parts[at], with = u64(from % 4))
+            used[at] = wrap(used[at] + 1)
+          }
+        }
+      }
+      if node.role == .commutes {
+        low = if k == 0 then part else min(low, part)
+        high = max(high, part)
+      } else {
+        h = mix(h = h, with = part)
+      }
+    }
+    if node.role == .commutes { h = mix(h = mix(h = h, with = low), with = high) }
+    if m < 6 { parts[m] = h }
+  }
+  for m in 0..size - 1 {
+    let node = nodes[members[m]] else { return none }
+    if m < 6 and used[m] != node.uses { return none }
+  }
+  // The same once more from the result down, with a number for each operand from outside at its first use: `a * a` is
+  // not `a * b`.
+  let waiting = stack([u32; 8])
+  let numbered = stack([u32; 48])
+  var count: u32 = 0
+  var left: u32 = 1
+  var seen: u32 = 0
+  var h = any
+  waiting[0] = members[size - 1]
+  for step in 0..most {
+    if left == 0 { break }
+    left = left - 1
+    if left >= 8 { return none }
+    let node = nodes[waiting[left]] else { return none }
+    h = mix(h = h, with = node.kind)
+    var turned = false
+    if node.role == .commutes and node.count == 2 {
+      let a = operands[node.first] else { return none }
+      let b = operands[wrap(node.first + 1)] else { return none }
+      turned = part_of(nodes = nodes, members = members, parts = parts, from = a) > part_of(
+            nodes = nodes,
+            members = members,
+            parts = parts,
+            from = b,
+          )
+    }
+    for k in 0..node.count {
+      let from = operands[wrap(node.first + (if turned then 1 - min(k, 1) else k))] else { return none }
+      var token: u64 = 0
+      let maker = from / 4
+      if from < outside {
+        let made = nodes[maker] else { return none }
+        if made.role == .constant {
+          h = mix(h = h, with = made.kind)
+          continue
+        }
+        if let at = find(of = members, count = size, number = maker) {
+          if at >= 32 { return none }
+          h = mix(h = h, with = u64(from % 4) + 3)
+          if seen & (1 << at) == 0 {
+            seen = seen | (1 << at)
+            if left >= 8 { return none }
+            waiting[left] = maker
+            left = left + 1
+          } else {
+            let part = parts[at] else { return none }
+            h = mix(h = h, with = part)
+          }
+          continue
+        }
+      }
+      if let at = find(of = numbered, count = count, number = from) {
+        token = u64(at)
+      } else {
+        if count >= 48 { return none }
+        numbered[count] = from
+        token = u64(count)
+        count = count + 1
+      }
+      h = mix(h = h, with = token + 16)
+    }
+  }
+  return h
+}
+
+// The hash of an operand, as the operands of an operation that commutes are put in order by it.
+fn part_of(nodes: [Node], members: [u32], parts: [u64], from: u32) -> u64 {
+  if from >= outside { return any }
+  let maker = nodes[from / 4] else { return any }
+  if maker.role == .constant { return maker.kind }
+  let at = find(of = members, count = most, number = from / 4) else { return any }
+  let part = parts[at] else { return any }
+  return mix(h = part, with = u64(from % 4))
+}
+
+/// Lists every piece of `nodes`. Each becomes one entry of `out` whose thing is a hash of the piece, whose way is the
+/// function, and whose text says which of `members` are its operations, in the order of the code.
+export fn gather(nodes: [Node], operands: [u32], out: &[Uses.Use], members: &[u32]) -> Gathered {
+  var g = Gathered(uses = 0, members = 0, cut = 0, overflow = false)
+  let near = stack([u32; 48])
+  let chosen = stack([u32; 6])
+  let next = stack([u32; 8])
+  let known = stack([u32; 8])
+  let sorted = stack([u32; 6])
+  for root in 0..length(nodes) {
+    let top = nodes[root]
+    if top.role == .apart or top.role == .constant { continue }
+    // `near` holds the operations that a piece can grow by. A piece takes some of them in rising places, and each that
+    // it takes puts its own operands behind the others. So every set comes up once.
+    var size: u32 = 1
+    var reach: u32 = 0
+    var full = false
+    chosen[0] = u32(root) else { return g }
+    next[0] = 0
+    known[0] = 0
+    var fresh = true
+    while true bound 1 << 20 {
+      if size == 0 or size > most { break }
+      if fresh {
+        // The operands of the operation taken last.
+        let last = nodes[chosen[size - 1]] else { break }
+        for k in 0..last.count {
+          let from = operands[wrap(last.first + k)] else { break }
+          if from >= outside { continue }
+          let maker = nodes[from / 4] else { continue }
+          if maker.role == .apart or maker.role == .constant or maker.region != top.region or maker.uses > 8 {
+            continue
+          }
+          if find(of = near, count = reach, number = from / 4) != none { continue }
+          if reach >= around {
+            full = true
+            continue
+          }
+          near[reach] = from / 4
+          reach = reach + 1
+        }
+        if size > 1 {
+          // In the order of the code.
+          for i in 0..size {
+            var at = i
+            let number = chosen[i]
+            while at > 0 bound 8 {
+              if sorted[at - 1] <= number { break }
+              sorted[at] = sorted[at - 1]
+              at = at - 1
+            }
+            sorted[at] = number
+          }
+          if let h = hash(nodes = nodes, operands = operands, members = sorted[0..size]) {
+            let slot = &out[g.uses] else {
+              g.overflow = true
+              return g
+            }
+            slot.thing = h
+            slot.way = u64(top.place)
+            slot.runs = top.runs
+            slot.text = g.members
+            slot.length = size
+            slot.at = chosen[0]
+            slot.count = 1
+            g.uses = wrap(g.uses + 1)
+            for i in 0..size {
+              if g.members >= length(members) {
+                g.overflow = true
+                return g
+              }
+              members[g.members] = sorted[i]
+              g.members = wrap(g.members + 1)
+            }
+          }
+        }
+        fresh = false
+      }
+      let at = next[size - 1]
+      if size < most and at < reach and at < around {
+        next[size - 1] = at + 1
+        chosen[size] = near[at]
+        next[size] = at + 1
+        known[size] = reach
+        size = size + 1
+        fresh = true
+      } else {
+        reach = known[size - 1]
+        size = size - 1
+      }
+    }
+    if full { g.cut = wrap(g.cut + 1) }
+  }
+  return g
+}
+
+example {
+  // Two functions of the same code: `a * b + 8` in one and `8 + a * b` in the other, where the addition and the
+  // multiplication take their operands either way. Where the product is used once more, the two are no piece.
+  let nodes = stack([Node; 7])
+  let operands = stack([u32; 12])
+  let make = stack([u32; 12])
+  nodes[0] = Node(kind = 8, runs = 1, first = 0, count = 0, region = 0, place = 0, uses = 1, role = .constant)
+  nodes[1] = Node(kind = 100, runs = 1, first = 0, count = 2, region = 0, place = 0, uses = 1, role = .commutes)
+  nodes[2] = Node(kind = 200, runs = 1, first = 2, count = 2, region = 0, place = 0, uses = 0, role = .commutes)
+  nodes[3] = Node(kind = 8, runs = 5, first = 0, count = 0, region = 1, place = 1, uses = 1, role = .constant)
+  nodes[4] = Node(kind = 100, runs = 5, first = 4, count = 2, region = 1, place = 1, uses = 1, role = .commutes)
+  nodes[5] = Node(kind = 200, runs = 5, first = 6, count = 2, region = 1, place = 1, uses = 0, role = .commutes)
+  operands[0] = outside
+  operands[1] = outside + 1
+  operands[2] = 1 * 4
+  operands[3] = 0 * 4
+  operands[4] = outside + 2
+  operands[5] = outside + 3
+  operands[6] = 3 * 4
+  operands[7] = 4 * 4
+  let out = stack([Uses.Use; 4])
+  let g = gather(nodes = nodes[0..6], operands = operands, out = out, members = make)
+  g.uses == 2 and g.members == 4 and not g.overflow
+  out[0].thing == out[1].thing and out[0].runs == 1 and out[1].runs == 5 and out[1].way == 1
+  make[0] == 1 and make[1] == 2 and make[2] == 4 and make[3] == 5
+  // `a * a + 8` is another piece.
+  operands[1] = outside
+  let again = gather(nodes = nodes[0..6], operands = operands, out = out, members = make)
+  again.uses == 2 and out[0].thing != out[1].thing
+  nodes[4].uses = 2
+  let less = gather(nodes = nodes[0..6], operands = operands, out = out, members = make)
+  less.uses == 1
+}

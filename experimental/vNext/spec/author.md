@@ -290,10 +290,10 @@ and stops.
 ### Ask why a number changed
 
 To trace why `Ferry.x` reached `0.25` after tick 2, run `puckc why` from
-the start with `--dice 0` (without `--dice`, it stops at the save):
+the start with `--seed 0` (without `--seed`, it stops at the save):
 
 ```powershell
-puckc why out/ferry Ferry.x --tick 2 --dice 0
+puckc why out/ferry Ferry.x --tick 2 --seed 0
 ```
 
 ```text
@@ -357,7 +357,7 @@ by itself.
 
 ### An array, a loop, and chance
 
-Save this as `out/meadow/meadow.puck` and run `puckc run out/meadow --fresh --dice 1`.
+Save this as `out/meadow/meadow.puck` and run `puckc run out/meadow --fresh --seed 1`.
 
 ```puck
 module Meadow
@@ -405,7 +405,7 @@ world meadow {
 `count`, so `for` visits `grass[0]` through `grass[95]`. `clock` triggers
 growth twice a second. `next_random(luck)` draws from the **random source** `luck`,
 which holds no state and depends only on the world, tick, and earlier draws.
-Starting again with `--fresh --dice 1` grows the exact same grass.
+Starting again with `--fresh --seed 1` grows the exact same grass.
 
 `instances = count` draws one triangle per bed. Dividing two integers
 drops the remainder, so `float32(bed / wide)` makes the row explicit.
@@ -599,7 +599,7 @@ pass fur: graphics(screen) {
 }
 ```
 
-Run `puckc run out/meadow --fresh --dice 1 --ticks 180`:
+Run `puckc run out/meadow --fresh --seed 1 --ticks 180`:
 
 ```text
 Meadow.rabbits.count = 2
@@ -611,7 +611,7 @@ Meadow.watched = rabbits[0], generation 1
 Meadow.best_meals = 2
 ```
 
-By tick 300 (`puckc run out/meadow --fresh --dice 1 --ticks 300`), all three
+By tick 300 (`puckc run out/meadow --fresh --seed 1 --ticks 300`), all three
 have eaten three meals and left:
 
 ```text
@@ -705,7 +705,8 @@ byte. An `example` may follow a constant.
 - `puckc uses out/meadow` plays the world and ranks its functions,
   constants and tables by how often all uses of each run in a tick.
   `puckc uses numbers` ranks the whole numbers as they are written, with the
-  form that the machine code gives them
+  form that the machine code gives them, and `puckc uses pieces` the small
+  computations that take the most cycles
   ([what a program uses](../bootstrap/Compiler/README.md#what-a-program-uses)).
 - `puckc ask Module.function --code out/meadow` lists the machine code of a
   function of your own program, and names the constant that a number in it

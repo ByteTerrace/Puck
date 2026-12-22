@@ -24,7 +24,11 @@ public enum SyntaxKind : byte {
 /// </remarks>
 public sealed unsafe class Tree : IDisposable {
     [StructLayout(LayoutKind.Sequential)]
-    internal readonly struct View { readonly nint at; readonly long length; public ReadOnlySpan<T> Of<T>() where T : unmanaged => new((void*)at, checked((int)length)); }
+    internal readonly struct View(void* at, long length) {
+        readonly void* at = at;
+        readonly long length = length;
+        public ReadOnlySpan<T> Of<T>() where T : unmanaged => new(at, checked((int)length));
+    }
     /// <summary><c>Arenas.Arena</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal readonly struct Arena { readonly nint take, resize, of, by, start; readonly long used; public readonly long Ready; readonly long most, peak; }
@@ -32,13 +36,13 @@ public sealed unsafe class Tree : IDisposable {
     [StructLayout(LayoutKind.Sequential)]
     readonly struct Kept {
         public readonly Arena Arena;
-        public readonly View Text, TokenKinds, Places, Values, Pool, Kinds, Nodes, Doubled, Lost, Muddled, Meant, Told, Messages, Edits, Words, Formatted;
+        public readonly View Text, TokenKinds, Places, Values, Pool, Kinds, Nodes, Doubled, Lost, Muddled, Meant, Mistakes, Edits, Words, Formatted;
     }
     internal readonly record struct Node(int Next, int First, int End);
     internal readonly record struct Place(int Start, int Length) { public int End => Start + Length; }
     readonly record struct Value(int Token, int Start, int Length);
     readonly record struct Range(int Start, int End);
-    readonly record struct Meaning(int Start, byte Word);
+    readonly record struct Meaning(int Start, Place Word);
 
     readonly Kept* file;
     /// <summary>The place in <see cref="Source"/> of each byte of its UTF-8, or null where the two count alike.</summary>
@@ -52,7 +56,7 @@ public sealed unsafe class Tree : IDisposable {
         foreach (var token in this.file->Doubled.Of<int>()) Doubled.Add(token);
         foreach (var span in this.file->Lost.Of<Range>()) Lost.Add(new(At(span.Start), At(span.End)));
         foreach (var span in this.file->Muddled.Of<Range>()) Muddled.Add(new(At(span.Start), At(span.End)));
-        foreach (var (start, word) in this.file->Meant.Of<Meaning>()) Meant[At(start)] = Front.Keyword(word);
+        foreach (var (start, word) in this.file->Meant.Of<Meaning>()) Meant[At(start)] = Words(word);
     }
 
     ~Tree() => Close();
@@ -68,26 +72,26 @@ public sealed unsafe class Tree : IDisposable {
     /// <summary>The address of the <c>Files.File</c>.</summary>
     internal nint File => (nint)file;
 
-    /// <summary>The codes of <c>Words.DiagCode</c>, by their number.</summary>
+    /// <summary><c>Said.Code</c>, by the number of each.</summary>
     static readonly string[] Codes = ["L001", "L002", "L003", "L004", "L005", "L006", "L007", "L008", "L009", "L010", "L011", "S001", "S002", "S003", "S004", "S005", "S006", "S007", "S008", "S010"];
-    readonly record struct Told(byte Code, byte What, int Start, int End, uint A, uint B);
-    readonly record struct Said(Place Problem, Place Note, Place Help, Place Name, Place Edits);
+    /// <summary><c>Said.Mistake</c> and <c>Said.Edit</c>.</summary>
+    readonly record struct Mistake(int Start, int End, Place Problem, Place Note, Place Help, Place Edits, byte Code);
     readonly record struct Mend(int Start, int End, Place Text, byte Trust);
+
+    string Words(Place at) => System.Text.Encoding.UTF8.GetString(file->Words.Of<byte>().Slice(at.Start, at.Length));
 
     /// <summary>Tells the mistakes of the source to <paramref name="diagnostics"/>, in the words that the front end has for them.</summary>
     internal void Tell(Diagnostics diagnostics) {
-        string? Words(Place at) => at.Length > 0 ? System.Text.Encoding.UTF8.GetString(file->Words.Of<byte>().Slice(at.Start, at.Length)) : null;
-        for (var i = 0; i < file->Told.Of<Told>().Length; i++) {
-            var (d, words) = (file->Told.Of<Told>()[i], file->Messages.Of<Said>()[i]);
-            var problem = new Message(Words(words.Problem) ?? throw new InvalidOperationException($"the front end has no words for {Codes[d.Code]}.{d.What}")) { Note = Words(words.Note), Help = Words(words.Help), Name = Words(words.Name) };
+        foreach (var m in file->Mistakes.Of<Mistake>()) {
+            var problem = new Message(Words(m.Problem)) { Note = m.Note.Length > 0 ? Words(m.Note) : null, Help = m.Help.Length > 0 ? Words(m.Help) : null };
             var fix = new List<Edit>();
-            foreach (var e in file->Edits.Of<Mend>().Slice(words.Edits.Start, words.Edits.Length)) fix.Add(new(new(At(e.Start), At(e.End)), Words(e.Text) ?? "", (Trust)e.Trust));
-            diagnostics.Add(Codes[d.Code], Source, new(At(d.Start), At(d.End)), problem, [.. fix]);
+            foreach (var e in file->Edits.Of<Mend>().Slice(m.Edits.Start, m.Edits.Length)) fix.Add(new(new(At(e.Start), At(e.End)), Words(e.Text), (Trust)e.Trust));
+            diagnostics.Add(Codes[m.Code], Source, new(At(m.Start), At(m.End)), problem, [.. fix]);
         }
     }
 
     /// <summary>The text of the source as it should be written, or null where it has a mistake.</summary>
-    internal string? Formatted => file->Told.Of<Told>().Length == 0 ? System.Text.Encoding.UTF8.GetString(file->Formatted.Of<byte>()) : null;
+    internal string? Formatted => file->Mistakes.Of<Mistake>().Length == 0 ? System.Text.Encoding.UTF8.GetString(file->Formatted.Of<byte>()) : null;
 
     public Source Source { get; }
     /// <summary>Spans affected by parser recovery, including individual malformed numeric tokens.</summary>

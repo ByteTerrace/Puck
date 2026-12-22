@@ -7,8 +7,8 @@ public static class Budgets {
     public static ulong Slots(Plan p) => (ulong)PresentSlot.Region((int)p.PresentSize);
 
     /// <summary>Returns the bytes of the copy of the last completed state that a world goes back to after a fault, with an XXH3-128 digest for each page.</summary>
-    public static ulong LastState(Plan p) => p.ArenaSize + (p.ArenaSize / ArenaPage * StateDigest);
-    const uint ArenaPage = 4096, StateDigest = 16;
+    public static ulong LastState(Plan p) => p.ArenaSize + (Round(p.ArenaSize, StateHash.BlockSize) / StateHash.BlockSize * StateDigest);
+    const uint StateDigest = 16;
 
     public static ulong Envs(Plan p) => p.Blocks.Skip(1).Aggregate(0UL, (sum, b) => sum + Round(40 + 8UL * (ulong)(b.Inputs.Count), 8));
 
@@ -22,8 +22,8 @@ public static class Budgets {
         return size;
     }
 
-    /// <summary>Returns runtime CPU memory in bytes excluding arena and present slots: <c>TickEnv</c> structs plus retained inputs.</summary>
-    public static ulong Running(Plan p, Func<Digest, LayoutDescriptor> layouts) => Envs(p) + (p.Rate * MaxTickInput(p, layouts));
+    /// <summary>Returns runtime CPU memory in bytes excluding arena and present slots: <c>TickEnv</c> structs plus the input of a tick.</summary>
+    public static ulong Running(Plan p, Func<Digest, LayoutDescriptor> layouts) => Envs(p) + MaxTickInput(p, layouts);
 
     public static ulong CpuNeed(Plan next, IEnumerable<Plan> predecessors, Func<Digest, LayoutDescriptor> layouts) {
         var running = Running(next, layouts);
@@ -46,8 +46,8 @@ public static class Budgets {
         var need = CpuNeed(next, preds, layouts);
         if (need > next.Budget.CpuDeclared) {
             var terms = new (string Name, ulong Bytes)[] {
-                ("the arena", next.ArenaSize), ("the copy of the last completed state", LastState(next)), ("the predecessor", need - (next.ArenaSize + LastState(next) + Slots(next) + Envs(next) + next.Rate * MaxTickInput(next, layouts))),
-                ("retained inputs", next.Rate * MaxTickInput(next, layouts)), ("present slots", Slots(next)),
+                ("the arena", next.ArenaSize), ("the copy of the last completed state", LastState(next)), ("the predecessor", need - (next.ArenaSize + LastState(next) + Slots(next) + Envs(next) + MaxTickInput(next, layouts))),
+                ("the input of a tick", MaxTickInput(next, layouts)), ("present slots", Slots(next)),
             }.OrderByDescending(t => t.Bytes).Take(2);
             throw new Refusal("BUD01", $"World `{world}` needs {need} CPU bytes but declares {next.Budget.CpuDeclared} (including {string.Join(", ", terms.Select(t => $"{t.Name} {t.Bytes} bytes"))}). Lower a capacity or raise `budget cpu`.");
         }

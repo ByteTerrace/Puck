@@ -67,20 +67,12 @@ export struct Arena {
 /// taken yet. Returns `false` if the system gives no such range, or `most` is zero or more than `Pages.most`. `by` has
 /// to stay where it is while the arena is open.
 export fn open(of: &Arena, by: &Pages.System, most: u64) -> bool {
-  of.base = null
-  of.used = 0
-  of.ready = 0
-  of.most = 0
-  of.peak = 0
-  of.by = null
-  if most == 0 { return false }
+  start(of = &of, base = null, bytes = 0)
   let bytes = Pages.whole(bytes = most) else { return false }
   let base = Pages.reserve(by = &by, bytes = bytes)
-  if u64(base) == 0 { return false }
+  if base == null { return false }
+  start(of = &of, base = base, bytes = bytes)
   of.by = address(by)
-  of.base = base
-  of.most = min(bytes, Pages.most)
-  serve(of = &of)
   return true
 }
 
@@ -92,21 +84,14 @@ export fn root(by: &Pages.System, most: u64, bytes: u64) -> ptr {
   let first = stack(Arena)
   if bytes < size(Arena) or not open(of = &first, by = &by, most = most) { return null }
   let at = take(of = &first, bytes = bytes)
-  if u64(at) == 0 {
+  if at == null {
     close(of = &first)
     return null
   }
   let own = &Arena(at)
   own = first
-  serve(of = &own)
+  own.source.of = at
   return at
-}
-
-// Makes the source of `of` ask this module.
-fn serve(of: &Arena) {
-  of.source.take = address(take)
-  of.source.resize = address(resize)
-  of.source.of = address(of)
 }
 
 /// Makes `of` an arena of the room `room`, whose bytes are zero, as `stack` gives them. It asks no system: when the
@@ -114,45 +99,47 @@ fn serve(of: &Arena) {
 export fn over(of: &Arena, room: &[u8]) {
   let at = address(room)
   let skip = wrap(aligned - u64(at) % aligned) % aligned
-  let bytes = length(room)
-  of.by = null
-  of.peak = 0
-  of.used = 0
-  if bytes < skip {
-    of.base = null
-    of.ready = 0
-    of.most = 0
-    return
+  if length(room) < skip {
+    start(of = &of, base = null, bytes = 0)
+  } else {
+    start(of = &of, base = at + skip, bytes = length(room) - skip)
+    of.ready = of.most
   }
-  let rest = min(bytes - skip, Pages.most)
-  of.base = at + skip
-  of.ready = rest
-  of.most = rest
-  serve(of = &of)
+}
+
+// Makes `of` an empty arena of `bytes` bytes from `base`, none of which holds memory yet.
+fn start(of: &Arena, base: ptr, bytes: u64) {
+  let source = Memory.Source(take = address(take), resize = address(resize), of = address(of))
+  of = Arena(source = source, by = null, base = base, most = min(bytes, Pages.most))
 }
 
 /// Returns whether `of` is open.
-export fn is_open(of: &Arena) -> bool { return u64(of.base) != 0 }
+export fn is_open(of: &Arena) -> bool { return of.base != null }
 
-// Makes the range hold memory up to `end` bytes at least. Returns `false` if the range is shorter or the system has none.
+// Moves the mark to `end`, in memory that the system gives if need be. Returns `false`, and moves nothing, if the range
+// is shorter or the system has none.
+fn move_mark(of: &Arena, end: u64) -> bool {
+  if end > of.most or (end > of.ready and not grow(of = &of, end = end)) { return false }
+  of.used = end
+  of.peak = max(of.peak, end)
+  return true
+}
+
+// Makes the range hold memory up to `end` bytes at least.
 fn grow(of: &Arena, end: u64 in 0..=1 << 46) -> bool {
   let ready = of.ready
-  let most = of.most
-  if end > most { return false }
-  if end <= ready { return true }
-  if u64(of.by) == 0 { return false }
-  let ahead = clamp(ready / 2, least_step, most_step)
-  let wanted = max(end, ready + ahead)
-  let to = min((wanted + (least_step - 1)) / least_step * least_step, most)
+  if of.by == null { return false }
+  let ahead = max(end, ready + clamp(ready / 2, least_step, most_step))
+  // The system may still have what is needed, where it has no more than that.
+  return commit(of = &of, end = ahead, step = least_step) or commit(of = &of, end = end, step = Pages.page)
+}
+
+// Makes the range hold memory up to the next multiple of `step` from `end` on, or to its own end.
+fn commit(of: &Arena, end: u64 in 0..=1 << 47, step: u64 in 1..=least_step) -> bool {
+  let ready = of.ready
+  let to = min((end + (step - 1)) & ~(step - 1), of.most)
   if to <= ready { return false }
-  if not Pages.commit(by = &Pages.System(of.by), at = of.base + ready, bytes = to - ready) {
-    // The system may still have what is needed, where it has no more than that.
-    let needed = min((end + (Pages.page - 1)) / Pages.page * Pages.page, most)
-    if needed <= ready or needed >= to { return false }
-    if not Pages.commit(by = &Pages.System(of.by), at = of.base + ready, bytes = needed - ready) { return false }
-    of.ready = needed
-    return true
-  }
+  if not Pages.commit(by = &Pages.System(of.by), at = of.base + ready, bytes = to - ready) { return false }
   of.ready = to
   return true
 }
@@ -161,14 +148,9 @@ fn grow(of: &Arena, end: u64 in 0..=1 << 46) -> bool {
 /// open. This is what `room` asks of the arena's source for a new view.
 export fn take(of: &Arena, bytes: u64) -> ptr {
   let base = of.base
-  if u64(base) == 0 or bytes > Pages.most { return null }
+  if base == null or bytes > Pages.most { return null }
   let start = (of.used + (aligned - 1)) / aligned * aligned
-  let end = start + bytes
-  if end > of.most { return null }
-  if end > of.ready and not grow(of = &of, end = end) { return null }
-  of.used = end
-  if end > of.peak { of.peak = end }
-  return base + start
+  return if move_mark(of = &of, end = start + bytes) then base + start else null
 }
 
 /// Makes the room of `had` bytes at `at`, which `take` or this function gave, one of `bytes` bytes, and returns where
@@ -179,28 +161,19 @@ export fn take(of: &Arena, bytes: u64) -> ptr {
 /// it was taken last. This is what `room` asks of the arena's source for a view that it had before.
 export fn resize(of: &Arena, at: ptr, had: u64, bytes: u64) -> ptr {
   let base = of.base
-  if u64(base) == 0 or bytes > Pages.most or had > Pages.most { return null }
-  if u64(at) == 0 or had == 0 { return take(of = &of, bytes = bytes) }
+  if base == null or bytes > Pages.most or had > Pages.most { return null }
+  if at == null or had == 0 { return take(of = &of, bytes = bytes) }
   let start = wrap(u64(at) - u64(base))
   let used = of.used
   if start > used or had > used - start { return null }
   if start + had == used {
     // The last room: the mark moves.
-    let end = start + bytes
-    if end > of.most { return null }
-    if bytes < had {
-      Bytes.fill(to = at + bytes, value = 0, count = had - bytes)
-    } else if end > of.ready and not grow(of = &of, end = end) {
-      return null
-    }
-    of.used = end
-    if end > of.peak { of.peak = end }
-    return at
+    if bytes < had { Bytes.fill(to = at + bytes, value = 0, count = had - bytes) }
+    return if move_mark(of = &of, end = start + bytes) then at else null
   }
   if bytes <= had { return at }
   let to = take(of = &of, bytes = bytes)
-  if u64(to) == 0 { return null }
-  Bytes.copy(to = to, from = at, count = had)
+  if to != null { Bytes.copy(to = to, from = at, count = had) }
   return to
 }
 
@@ -213,19 +186,17 @@ export fn mark(of: &Arena) -> u64 in 0..=1 << 46 { return of.used }
 export fn reset(of: &Arena, to: u64) {
   let base = of.base
   let used = of.used
-  if u64(base) == 0 or to >= used { return }
-  let ready = of.ready
-  var clear = used
-  if u64(of.by) != 0 {
+  if base == null or to >= used { return }
+  if of.by != null {
     // What stays holds memory up to a whole page that is `kept` bytes above the mark at most.
+    let ready = of.ready
     let stay = min((to + kept + (Pages.page - 1)) / Pages.page * Pages.page, ready)
     if stay < ready {
       Pages.decommit(by = &Pages.System(of.by), at = base + stay, bytes = ready - stay)
       of.ready = stay
     }
-    clear = min(used, stay)
   }
-  if clear > to { Bytes.fill(to = base + to, value = 0, count = clear - to) }
+  Bytes.fill(to = base + to, value = 0, count = sat(min(used, of.ready) - to))
   of.used = to
 }
 
@@ -246,7 +217,7 @@ example {
   let byte = room([u8; 1], &arena.source) else { return }
   byte[0] = 7
   let moved = room([u32; 10], &arena.source, more) else { return }
-  u64(address(moved)) == u64(address(words)) + 64
+  address(moved) == address(words) + 64
   moved[4] == 5
   moved[9] == 0
   if let _ = room([u8; 256], &arena.source) { return false }
@@ -256,7 +227,7 @@ example {
   in_use(of = &arena) == 36
   let again = room([u8; 1], &arena.source) else { return }
   again[0] == 0
-  most_used(of = &arena) == 104
+  arena.peak == 104
 }
 
 /// Gives the range back to the system with all memory in it, and leaves `of` not open. Views of its room are views of
@@ -265,13 +236,9 @@ export fn close(of: &Arena) {
   let base = of.base
   let by = of.by
   let most = of.most
-  of.by = null
-  of.base = null
-  of.used = 0
-  of.ready = 0
-  of.most = 0
+  start(of = &of, base = null, bytes = 0)
   // Last, for the arena may lie in the range itself.
-  if u64(base) != 0 and u64(by) != 0 { Pages.release(by = &Pages.System(by), at = base, bytes = most) }
+  if base != null and by != null { Pages.release(by = &Pages.System(by), at = base, bytes = most) }
 }
 
 /// Returns how many bytes of `of` are in use.
@@ -279,6 +246,3 @@ export fn in_use(of: &Arena) -> u64 in 0..=1 << 46 { return of.used }
 
 /// Returns how many bytes of `of` hold memory.
 export fn held(of: &Arena) -> u64 in 0..=1 << 46 { return of.ready }
-
-/// Returns the most bytes of `of` that were in use at one time since it was opened.
-export fn most_used(of: &Arena) -> u64 in 0..=1 << 46 { return of.peak }

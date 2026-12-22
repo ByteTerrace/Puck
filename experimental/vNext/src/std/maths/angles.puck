@@ -115,17 +115,15 @@ export fn sin(turns: T) -> T where T in unit64, float32 { return sincos(turns = 
 
 example {
   sin(turns = -0.25) == -1
-  let diagonal: unit64 = 0.7071067811865475244
-  sin(turns = 1.125) == diagonal
+  sin(turns = 1.125) == 0.7071067811865475244unit64
 }
 
 /// Returns the cosine of `turns` (in full turns, counterclockwise from positive x).
 export fn cos(turns: T) -> T where T in unit64, float32 { return sincos(turns = turns).y }
 
 example {
-  let phase: unit64 = 1.5
-  cos(turns = phase) == -1
-  cos(turns = wrap(phase + 0.75)) == 0
+  cos(turns = 1.5unit64) == -1
+  cos(turns = 0.25unit64) == 0
 }
 
 /// Returns the sine and cosine of `turns` (in full turns) in the x and y lanes.
@@ -136,17 +134,16 @@ property(turns: unit64) {
   let opposite = sincos(turns = wrap(turns + 0.5))
   let twice = sin(turns = wrap(turns + turns))
   abs(s * s + c * c - 1) < tolerance
-  opposite.x == -s and opposite.y == -c
+  opposite == (-s, -c)
   abs(twice - (s * c + s * c)) < tolerance
 }
 
 example {
-  let (s, c) = sincos(turns = 0.25)
-  s == 1
-  c == 0
+  sincos(turns = 0.25) == (1, 0)
 }
 
-// `sincos`, `sincos_half`, and `from_vector` have two bodies: ticks use the lookup tables above, and shaders use device built-ins.
+// `sincos`, `sincos_half`, and `from_vector` have two bodies: ticks use the lookup tables above, and shaders use device
+// built-ins.
 /// Returns the sine and cosine of `turns` (in full turns) in the x and y lanes, for shaders.
 export fn sincos(turns: float32) -> float32x2 { return (sin_turns(turns), cos_turns(turns)) }
 
@@ -159,10 +156,7 @@ property(turns: unit64) {
   abs(s * c + s * c - sin(turns = turns)) < tolerance
 }
 
-example {
-  let sc = sincos_half(turns = 0.5)
-  sc.x == 1 and sc.y == 0
-}
+example { sincos_half(turns = 0.5) == (1, 0) }
 
 /// Returns the sine and cosine of half the fractional part of `turns` (in `0..0.5` turns), for shaders.
 export fn sincos_half(turns: float32) -> float32x2 { return sincos(turns = fract(turns) * 0.5) }

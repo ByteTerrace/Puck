@@ -228,7 +228,7 @@ public sealed partial class Emitter {
         if (o.Uses.Length == 2) {
             var (signed, whole) = (Selector.Signed(o.Kind), o.Kind.Size == 8);
             if (signed) {
-                a.SignIntoRdx(whole);
+                a.Op(whole ? "cqo" : "cdq", 4);
             } else {
                 a.Zero(Rdx);
             }

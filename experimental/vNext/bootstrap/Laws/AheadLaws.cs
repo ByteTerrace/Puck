@@ -23,19 +23,15 @@ public static class AheadLaws {
         First("with", false);
         Directory.Move(ahead, Path.Combine(home, "away"));
         First("without", true);
-        Console.WriteLine("run/ahead: a first run takes the front end, the node and the launcher that `puckc ahead` made, and makes each itself without them");
+        Console.WriteLine("run/ahead: a first run takes the node and the launcher that `puckc ahead` made, and makes each itself without them");
 
         void First(string name, bool makes) {
             var at = Checkout(name);
-            Puckc(at, "run", "worlds/small", "--fresh", "--dice", "1", "--ticks", "1");
-            // What a command makes, it keeps in its checkout, and the front end's code in the user's data.
+            Puckc(at, "run", "worlds/small", "--fresh", "--seed", "1", "--ticks", "1");
+            // What a command makes, it keeps in its checkout.
             var own = new Shelf(Path.Combine(at, "out", "kept"));
             foreach (var (kind, sources) in Needed(true)) {
                 Assert.Equal(makes, own.Take(kind, Shelf.Of(sources)) is not null, $"whether a first run {name} the directory of `puckc ahead` makes the {kind}");
-            }
-            // Windows gives a process the user's own directory whatever its environment says.
-            if (!OperatingSystem.IsWindows()) {
-                Assert.Equal(makes, Directory.EnumerateFiles(Path.Combine(at, "data"), "front.code", SearchOption.AllDirectories).Any(), $"whether a first run {name} the directory of `puckc ahead` makes the front end's code");
             }
         }
 

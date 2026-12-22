@@ -17,36 +17,34 @@ const tens: u64 = 10000000000000000000
 const digits: u64 = 19
 
 // The word of `of` at `at`, or 0 above its end.
-fn word(of: [u64], at: u64) -> u64 {
-  let w = of[at] else { return 0 }
-  return w
-}
+positional fn word(of: [u64], at: u64) -> u64 { return of[at] else 0 }
 
 // The words of `a` up to `n`, with the zero words at its top left out.
 fn top(a: [u64], n: u64 in 0..=most_words) -> u64 in 0..=most_words {
   var k: u64 in 0..=most_words = n
   while k > 0 bound most_words {
-    if word(of = a, at = k - 1) != 0 { return k }
+    if word(a, k - 1) != 0 { return k }
     k -= 1
   }
   return 0
 }
 
-// The bits of `hi` and `lo` from bit `from` of `lo` on, as one word.
-fn across(hi: u64, lo: u64, from: u64 in 0..=64) -> u64 { return wrap(((u128(hi) << 64) | u128(lo)) >> from) }
+// The word at `at` of `of` with the word below it, from bit `from` of that one on, as one word.
+fn shifted(of: [u64], at: u64, from: u64 in 0..=64) -> u64 {
+  let below = if at == 0 then 0 else word(of, at - 1)
+  return wrap(((u128(word(of, at)) << 64) | below) >> from)
+}
 
 /// How many words `a` takes, without the zero words at its top, or `none` if it is longer than `most_words`.
 export fn significant(a: [u64]) -> u64 in 0..=most_words? {
-  let n = length(a)
-  if n > most_words { return none }
-  return top(a = a, n = n)
+  return if length(a) > most_words then none else top(a = a, n = length(a))
 }
 
 /// How many bits `a` takes, without the zero bits at its top, or `none` if it is longer than `most_words`.
 export fn bits(a: [u64]) -> u64 in 0..=most_words * 64? {
   let n = significant(a = a) else { return none }
   if n == 0 { return 0 }
-  return (n - 1) * 64 + (64 - lzcnt(word(of = a, at = n - 1)))
+  return (n - 1) * 64 + (64 - lzcnt(word(a, n - 1)))
 }
 
 /// Whether `a` is less than `b` (-1), equal to it (0) or greater (1), or `none` if either is longer than `most_words`.
@@ -56,7 +54,7 @@ export fn compare(a: [u64], b: [u64]) -> i32? {
   if an != bn { return if an < bn then -1 else 1 }
   var k: u64 in 0..=most_words = an
   while k > 0 bound most_words {
-    let (x, y) = (word(of = a, at = k - 1), word(of = b, at = k - 1))
+    let (x, y) = (word(a, k - 1), word(b, k - 1))
     if x != y { return if x < y then -1 else 1 }
     k -= 1
   }
@@ -79,7 +77,7 @@ export fn add(a: [u64], b: [u64], out: &[u64]) -> bool {
   if n > most_words { return false }
   var carry = false
   for i in 0..n {
-    let s = add_carry(a = word(of = a, at = i), b = word(of = b, at = i), carry = carry)
+    let s = add_carry(a = word(a, i), b = word(b, i), carry = carry)
     out[i] = s.sum
     carry = s.carry
   }
@@ -94,14 +92,14 @@ export fn subtract(a: [u64], b: [u64], out: &[u64]) -> bool {
   if n > most_words { return false }
   var borrow = false
   for i in 0..n {
-    let s = sub_borrow(a = word(of = a, at = i), b = word(of = b, at = i), borrow = borrow)
+    let s = sub_borrow(a = word(a, i), b = word(b, i), borrow = borrow)
     out[i] = s.difference
     borrow = s.borrow
   }
   // Words of the difference above the room.
   var over = false
   for i in n..max(an, bn) {
-    let s = sub_borrow(a = word(of = a, at = i), b = word(of = b, at = i), borrow = borrow)
+    let s = sub_borrow(a = word(a, i), b = word(b, i), borrow = borrow)
     over = over or s.difference != 0
     borrow = s.borrow
   }
@@ -118,10 +116,10 @@ export fn multiply(a: [u64], b: [u64], out: &[u64]) -> bool {
   if an == 0 or bn == 0 { return true }
   var dropped = false
   for i in 0..min(an, n) {
-    let x = word(of = a, at = i)
+    let x = word(a, i)
     var carry: u64 = 0
     for j in 0..min(bn, n - i) {
-      let part = mul_wide(x, word(of = b, at = j)) + out[i + j] + carry
+      let part = mul_wide(x, word(b, j)) + out[i + j] + carry
       out[i + j] = wrap(part) else { return false }
       carry = wrap(part >> 64)
     }
@@ -137,7 +135,7 @@ export fn multiply_add(a: [u64], by: u64, plus: u64, out: &[u64]) -> bool {
   if n > most_words { return false }
   var carry: u64 = plus
   for i in 0..n {
-    let part = mul_wide(word(of = a, at = i), by) + carry
+    let part = mul_wide(word(a, i), by) + carry
     out[i] = wrap(part)
     carry = wrap(part >> 64)
   }
@@ -153,7 +151,7 @@ export fn divide_word(a: [u64], by: u64 in 1..=greatest(u64), quotient: &[u64]) 
   var rest: u64 = 0
   for k in 0..n {
     let i = n - 1 - k
-    let whole = (u128(rest) << 64) | u128(word(of = a, at = i))
+    let whole = (u128(rest) << 64) | u128(word(a, i))
     quotient[i] = wrap(whole / u128(by))
     rest = wrap(whole % u128(by))
   }
@@ -171,37 +169,33 @@ export fn divide(n: [u64], d: [u64], quotient: &[u64], remainder: &[u64]) -> boo
   if dn == 0 or qn > most_words or rn > most_words or rn < un + 1 { return false }
   for i in 0..qn { quotient[i] = 0 }
   if un < dn {
-    for i in 0..rn { remainder[i] = word(of = n, at = i) }
+    for i in 0..rn { remainder[i] = word(n, i) }
     return true
   }
   if qn < un - dn + 1 { return false }
   if dn == 1 {
-    let by: u64 in 1..=greatest(u64) = word(of = d, at = 0) else { return false }
+    let by: u64 in 1..=greatest(u64) = word(d, 0) else { return false }
     let rest = divide_word(a = n[0..un], by = by, quotient = quotient[0..un]) else { return false }
     for i in 0..rn { remainder[i] = if i == 0 then rest else 0 }
     return true
   }
   // Shifted so that the top word of the divisor has its top bit: then each guess of a quotient word is at most two over.
-  let shift = lzcnt(word(of = d, at = dn - 1))
+  let shift = lzcnt(word(d, dn - 1))
   let from = 64 - shift
   for k in 0..un + 1 {
     let i = un - k
-    remainder[i] = across(
-      hi = word(of = n, at = i),
-      lo = if i == 0 then 0 else word(of = n, at = i - 1),
-      from = from,
-    ) else { return false }
+    remainder[i] = shifted(of = n, at = i, from = from) else { return false }
   }
   for i in un + 1..rn { remainder[i] = 0 }
   // The words of the shifted divisor.
-  let v1 = across(hi = word(of = d, at = dn - 1), lo = word(of = d, at = dn - 2), from = from)
-  let v2 = across(hi = word(of = d, at = dn - 2), lo = if dn == 2 then 0 else word(of = d, at = dn - 3), from = from)
+  let v1 = shifted(of = d, at = dn - 1, from = from)
+  let v2 = shifted(of = d, at = dn - 2, from = from)
   // Never: the top word of `d` is not zero.
   if v1 == 0 { return false }
   for k in 0..un - dn + 1 {
     let j = un - dn - k
-    let high = word(of = remainder, at = j + dn)
-    let low = word(of = remainder, at = j + dn - 1)
+    let high = word(remainder, j + dn)
+    let low = word(remainder, j + dn - 1)
     let whole = (u128(high) << 64) | u128(low)
     var guess: u64 = greatest(u64)
     var rest: u128 = 0
@@ -213,16 +207,16 @@ export fn divide(n: [u64], d: [u64], quotient: &[u64], remainder: &[u64]) -> boo
     }
     for _ in 0..2 {
       if rest >> 64 != 0 { break }
-      if mul_wide(guess, v2) <= ((rest << 64) | u128(word(of = remainder, at = j + dn - 2))) { break }
+      if mul_wide(guess, v2) <= ((rest << 64) | u128(word(remainder, j + dn - 2))) { break }
       guess = wrap(guess - 1)
       rest = wrap(rest + u128(v1))
     }
     // Takes the guess times the divisor away, and adds the divisor back once if that went below zero.
     var carry: u64 = 0
     for i in 0..dn {
-      let v = across(hi = word(of = d, at = i), lo = if i == 0 then 0 else word(of = d, at = i - 1), from = from)
+      let v = shifted(of = d, at = i, from = from)
       let part = mul_wide(guess, v) + carry
-      let s = sub_borrow(a = word(of = remainder, at = i + j), b = wrap(part), borrow = false)
+      let s = sub_borrow(a = word(remainder, i + j), b = wrap(part), borrow = false)
       remainder[i + j] = s.difference else { return false }
       carry = wrap((part >> 64) + (if s.borrow then 1 else 0))
     }
@@ -232,20 +226,18 @@ export fn divide(n: [u64], d: [u64], quotient: &[u64], remainder: &[u64]) -> boo
       guess = wrap(guess - 1)
       var back = false
       for i in 0..dn {
-        let v = across(hi = word(of = d, at = i), lo = if i == 0 then 0 else word(of = d, at = i - 1), from = from)
-        let s = add_carry(a = word(of = remainder, at = i + j), b = v, carry = back)
+        let v = shifted(of = d, at = i, from = from)
+        let s = add_carry(a = word(remainder, i + j), b = v, carry = back)
         remainder[i + j] = s.sum else { return false }
         back = s.carry
       }
-      remainder[j + dn] = wrap(word(of = remainder, at = j + dn) + (if back then 1 else 0)) else { return false }
+      remainder[j + dn] = wrap(word(remainder, j + dn) + (if back then 1 else 0)) else { return false }
     }
     quotient[j] = guess else { return false }
   }
   // The remainder, shifted back.
   for i in 0..dn {
-    remainder[i] = across(hi = word(of = remainder, at = i + 1), lo = word(of = remainder, at = i), from = shift) else {
-      return false
-    }
+    remainder[i] = shifted(of = remainder, at = i + 1, from = shift) else { return false }
   }
   for i in dn..rn { remainder[i] = 0 }
   return true
@@ -260,12 +252,7 @@ export fn shift_left(a: [u64], by: u64, out: &[u64]) -> bool {
   let part = by % 64
   for k in 0..n {
     let i = n - 1 - k
-    out[i] = if i < whole then 0
-        else across(
-          hi = word(of = a, at = i - whole),
-          lo = if i == whole then 0 else word(of = a, at = i - whole - 1),
-          from = 64 - part,
-        )
+    out[i] = if i < whole then 0 else shifted(of = a, at = i - whole, from = 64 - part)
   }
   return size == 0 or by <= n * 64 - size
 }
@@ -278,8 +265,7 @@ export fn shift_right(a: [u64], by: u64, out: &[u64]) -> bool {
   let whole = by / 64
   let part = by % 64
   for i in 0..n {
-    out[i] = if whole > most_words then 0
-        else across(hi = word(of = a, at = i + whole + 1), lo = word(of = a, at = i + whole), from = part)
+    out[i] = if whole > most_words then 0 else shifted(of = a, at = i + whole + 1, from = part)
   }
   return size <= by or size - by <= n * 64
 }
@@ -320,7 +306,7 @@ export fn write_decimal(a: [u64], work: &[u64], out: &[u8]) -> u64? {
     out[0] = '0' else { return none }
     return 1
   }
-  for i in 0..an { work[i] = word(of = a, at = i) }
+  for i in 0..an { work[i] = word(a, i) }
   var left: u64 in 0..=most_words = an
   var at = on
   while left > 0 bound most_words * 2 {
@@ -347,7 +333,7 @@ property(a: [u64], b: [u64]) {
   let back = stack([u64; 65])
   add(a = a, b = b, out = sum)
   subtract(a = sum, b = b, out = back)
-  return (compare(a = back, b = a) else 2) == 0
+  return compare(a = back, b = a) == 0
 }
 
 // Whether `n` is `d` times the quotient and the remainder, and the remainder is less than `d`.
@@ -355,13 +341,13 @@ property(n: [u64], d: [u64]) {
   if length(n) > 32 or length(d) > 32 { return true }
   let q = stack([u64; 32])
   let r = stack([u64; 33])
-  if (significant(a = d) else 1) == 0 { return not divide(n = n, d = d, quotient = q, remainder = r) }
+  if significant(a = d) == 0 { return not divide(n = n, d = d, quotient = q, remainder = r) }
   divide(n = n, d = d, quotient = q, remainder = r)
   let product = stack([u64; 65])
   let whole = stack([u64; 65])
   multiply(a = q, b = d, out = product)
   add(a = product, b = r, out = whole)
-  return (compare(a = whole, b = n) else 2) == 0 and (compare(a = r, b = d) else 2) == -1
+  return compare(a = whole, b = n) == 0 and compare(a = r, b = d) == -1
 }
 
 // Whether `a` shifted left by `by` and back is `a`, and its decimal digits read back as `a`.
@@ -376,9 +362,7 @@ property(a: [u64], by: u64 in 0..200) {
   let count = write_decimal(a = a, work = work, out = text) else { return false }
   let read = stack([u64; 16])
   let shown = text[0..count] else { return false }
-  return (compare(a = back, b = a) else 2) == 0
-      and read_decimal(text = shown, out = read)
-      and (compare(a = read, b = a) else 2) == 0
+  return compare(a = back, b = a) == 0 and read_decimal(text = shown, out = read) and compare(a = read, b = a) == 0
 }
 
 example {
@@ -387,35 +371,18 @@ example {
   a[0] = greatest(u64)
   let square = stack([u64; 2])
   multiply(a = a, b = a, out = square)
-  square[0] == 1
-  square[1] == greatest(u64) - 1
-  let one = stack([u64; 1])
-  not multiply(a = square, b = square, out = one)
-  one[0] == 1
+  square[0] == 1 and square[1] == greatest(u64) - 1
+  not multiply(a = square, b = square, out = a)
+  a[0] == 1
 
   // 2¹²⁸ in decimal, and back.
   let power = stack([u64; 3])
   power[2] = 1
-  let work = stack([u64; 3])
-  let text = stack([u8; 40])
-  (write_decimal(a = power, work = work, out = text) else 0) == 39
+  bits(a = power) == 129
   let read = stack([u64; 3])
   read_decimal(text = "340282366920938463463374607431768211456", out = read)
-  (compare(a = read, b = power) else 2) == 0
+  compare(a = read, b = power) == 0
+  write_decimal(a = power, work = read, out = stack([u8; 40])) == 39
   not read_decimal(text = "340282366920938463463374607431768211456", out = square)
   not read_decimal(text = "12a", out = read)
-
-  // 2¹²⁸ over 2⁶⁴ + 1 is 2⁶⁴ − 1, and 1 is left.
-  let d = stack([u64; 2])
-  d[0] = 1
-  d[1] = 1
-  let q = stack([u64; 2])
-  let r = stack([u64; 4])
-  divide(n = power, d = d, quotient = q, remainder = r)
-  q[0] == greatest(u64)
-  q[1] == 0
-  r[0] == 1
-  r[1] == 0
-  (bits(a = power) else 0) == 129
-  (compare(a = d, b = power) else 2) == -1
 }

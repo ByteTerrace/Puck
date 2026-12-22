@@ -20,9 +20,8 @@ struct Share { whole: i64 rest: i64 in -greatest(u32)..=greatest(u32) }
 
 // Widen to i128 before adding because even a small remainder can carry past the ends of i64.
 fn share(units: i64, hz: u32 in 1.., rest: i64 in -greatest(u32)..=greatest(u32)) -> Share {
-  let divisor = hz
   let total = units + i128(rest)
-  return Share(whole = clamp(total / divisor), rest = total % divisor)
+  return Share(whole = clamp(total / hz), rest = total % hz)
 }
 
 /// Returns this tick's share of `per_second` and carries the remainder into the next tick. At `hz` ticks per second,
@@ -42,11 +41,9 @@ example {
   let first = step(rate = Rate(), per_second = 3, hz = 2)
   let second = step(rate = first, per_second = 3, hz = 2)
   first.step + second.step == 3
-
   let a = step(rate = Rate(), per_second = from_raw(1), hz = 2)
-  let b = step(rate = a, per_second = from_raw(1), hz = 2)
-  a.step == 0 and a.remainder == 1
-  b.step == from_raw(1) and b.remainder == 0
+  a == Rate(step = 0, remainder = 1)
+  step(rate = a, per_second = from_raw(1), hz = 2) == Rate(step = from_raw(1), remainder = 0)
 }
 
 /// Advances 2D `rate` by one tick at `hz` ticks per second for velocity `per_second`. Store the returned `Rate2` and
@@ -58,9 +55,10 @@ export fn step2(rate: Rate2, per_second: fixed64x2, hz: u32 in 1..) -> Rate2 {
 }
 
 example {
-  let a = step2(rate = Rate2(), per_second = (1, -1), hz = 60)
-  raw(a.step.x) == 1092 and raw(a.step.y) == -1092
-  a.rest.x == 16 and a.rest.y == -16
+  step2(rate = Rate2(), per_second = (1, -1), hz = 60) == Rate2(
+        step = (from_raw(1092), from_raw(-1092)),
+        rest = (16, -16),
+      )
 }
 
 /// Advances 3D `rate` by one tick at `hz` ticks per second for velocity `per_second`. Store the returned `Rate3` and
@@ -73,9 +71,10 @@ export fn step3(rate: Rate3, per_second: fixed64x3, hz: u32 in 1..) -> Rate3 {
 }
 
 example {
-  let a = step3(rate = Rate3(), per_second = (2, 0, -1), hz = 3)
-  raw(a.step.x) == 43690 and a.step.y == 0 and raw(a.step.z) == -21845
-  a.rest.x == 2 and a.rest.y == 0 and a.rest.z == -1
+  step3(rate = Rate3(), per_second = (2, 0, -1), hz = 3) == Rate3(
+        step = (from_raw(43690), 0, from_raw(-21845)),
+        rest = (2, 0, -1),
+      )
 }
 
 /// Advances `rate` one tick at `hz` ticks per second and `per_second` turns per second. Keep the returned `AngularRate`

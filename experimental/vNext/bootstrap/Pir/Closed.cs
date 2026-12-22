@@ -20,7 +20,8 @@ public static class Closed {
     static readonly ConditionalWeakTable<Function, Dictionary<string, One>> kept = [];
 
     /// <summary>Returns <paramref name="m"/> without open types. What remains of a function that had any is an empty one of its name.</summary>
-    public static Module Made(Module m, Versions.Origin? origin = null) {
+    /// <param name="asked">A function, and types to make a version of it for without a call.</param>
+    public static Module Made(Module m, Versions.Origin? origin = null, (string Of, Seq<Shape> Types)? asked = null) {
         if (m.Functions.All(f => f.Types == 0)) {
             return m;
         }
@@ -43,11 +44,15 @@ public static class Closed {
             return one.Function;
         }
         var own = m.Functions.Select(f => f.Types > 0 ? Versions.Hollow(f) : Rewrite.All(f.Body).Any(i => i is Call { Hands: true }) ? Close(f, f.Name, f.Name, []) : f).ToList();
+        if (asked is { } a && Name(a.Of, a.Types) is var called && names.Add(called)) waiting.Enqueue((a.Of, called, called, a.Types));
         while (waiting.TryDequeue(out var need)) {
             made.Add(Close(functions[need.Of], need.Name, need.Root, need.Types));
         }
         return m with { Functions = [.. own, .. made] };
     }
+
+    /// <summary>The name of the version of <paramref name="of"/> for <paramref name="types"/>.</summary>
+    public static string Name(string of, Seq<Shape> types) => $"{of}'{string.Join('\'', types.Select(t => t.Name))}";
 
     /// <summary>One version while it is made. A block belongs to the function <paramref name="root"/> that it is written in, and closes with it.</summary>
     /// <param name="root">The name of the version of the function that <paramref name="f"/> is or stands in.</param>
@@ -180,7 +185,7 @@ public static class Closed {
             // A function that is not linked here keeps its call as it is.
             var here = given.Count > 0 && functions.ContainsKey(c.Callee);
             if (here) {
-                callee = $"{c.Callee}'{string.Join('\'', given.Select(g => g.Name))}";
+                callee = Name(c.Callee, given);
                 needs.Add((c.Callee, callee, callee, given));
             }
             Filler Filled(Filler w) => w switch {

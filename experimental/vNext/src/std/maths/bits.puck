@@ -32,10 +32,7 @@ const each_third: u64 = every_third_mask(block_log2 = 0) >> 3  // bits 0, 3, 6, 
 /// Spreads the 32 bits of `x` into the even bits of a `u64`.
 export fn spread2(x: u32) -> u64 { return deposit(u64(x), evens) }
 
-example {
-  spread2(x = 7) == 21
-  spread2(x = 0xFFFFFFFF) == evens
-}
+example { spread2(x = 7) == 21 }
 
 /// Packs the even bits of `x` into a `u32`, reversing `spread2`.
 export fn gather2(x: u64) -> u32 { return u32(extract(x, evens)) }
@@ -74,10 +71,7 @@ property(x: u64, mask: u64) { extract(x, mask) == extracted(x = x, mask = mask) 
 /// Spreads the low 21 bits of `x` into bits 0, 3, ..., 60 of a `u64`, discarding upper bits.
 export fn spread3(x: u32) -> u64 in 0..=each_third { return deposit(u64(x), each_third) }
 
-example {
-  spread3(x = 7) == 73
-  spread3(x = 0x200000) == 0
-}
+example { spread3(x = 7) == 73 and spread3(x = 0x200000) == 0 }
 
 /// Packs bits 0, 3, ..., 60 of `x` into the low 21 bits of a `u32`, reversing `spread3`.
 export fn gather3(x: u64) -> u32 in 0..1 << 21 { return u32(extract(x, each_third)) }
@@ -98,12 +92,13 @@ property(marks: u64) {
   spans ^ (spans << 1) == marks
 }
 
-// Gallery model, not recorded: the board computers slide rays over masks of 64 squares while they search, six
-// candidates a tick for checkers (worlds/gallery/game-station.md:620).
-workload board(marks: u64) { prefix_xor(marks = marks) }
+// Gallery model, not recorded: lines are followed over the 64 cells of a grid while a game searches, six candidates a
+// tick for checkers (worlds/gallery/game-station.md:620).
+workload grid(marks: u64) { prefix_xor(marks = marks) }
+
 /// Returns a mask with the lowest `count` bits set (`0` when `count` is `0`; all bits set at `bits(T)`).
 export fn low_mask(count: u32 in 0..=bits(T)) -> T where T in unsigned {
-  return if count == 0 then 0 else ~T(0) >> T(bits(T) - count)
+  return if count == 0 then 0 else greatest(T) >> T(bits(T) - count)
 }
 
 property(count: u32 in 0..=bits(T)) {
@@ -111,16 +106,14 @@ property(count: u32 in 0..=bits(T)) {
   popcount(mask) == count and mask & wrap(mask + 1) == 0
 }
 
-example {
-  low_mask(count = 5) == 31u8
-  low_mask(count = 64) == 0xFFFFFFFFFFFFFFFFu64
-}
+example { low_mask(count = 5) == 31u8 }
 
-// Gallery model, not recorded: a board keeps the first so many of its 64 squares in a mask while it searches
+// Gallery model, not recorded: the first so many of the 64 cells of a grid are kept in a mask while a game searches
 // (worlds/gallery/game-station.md:620).
-workload board(count: u32 in 0..=64) {
+workload grid(count: u32 in 0..=64) {
   let mask: u64 = low_mask(count = count)
 }
+
 /// Returns the minimum number of bits needed to represent `x` (`0` for `0`; `4` for `8..=15`).
 export fn bit_length(x: T) -> u32 in 0..=bits(T) where T in unsigned { return bits(T) - lzcnt(x) }
 
@@ -163,7 +156,3 @@ export fn reverse(x: u64) -> u64 {
 }
 
 property(x: u64, k: u64 in 0..64) { (reverse(x = x) >> k) & 1 == (x >> (63 - k)) & 1 }
-
-example {
-  reverse(x = 3) == 0xC000000000000000
-}

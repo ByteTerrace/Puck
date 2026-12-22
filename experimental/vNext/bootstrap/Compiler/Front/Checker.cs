@@ -1780,7 +1780,7 @@ public sealed partial class Checker {
         return UnknownValue;
     }
 
-    static bool IsConstant(Expr e) => e is Literal || e is Build b && (b.Type.IsText ? b.Parts is [SymbolAddress or Literal, Literal] : b.Parts.All(IsConstant));
+    static bool IsConstant(Expr e) => e is Literal || e is Build b && (b.Type.IsText ? b.Parts is [var at, Literal] && (at is Literal || at is SymbolAddress text && text.Symbol.StartsWith(TextName, StringComparison.Ordinal)) : b.Parts.All(IsConstant));
 
     // Resolve both indexed reads and address(table) here. Only modules that use the ABI constant emit its bytes.
     Table? ResolveTable(string name, Span use) {
@@ -1969,6 +1969,9 @@ public sealed partial class Checker {
     }
 
     // ---- texts in constants
+
+    /// <summary>How the name of a text's table begins; the digest of its bytes follows.</summary>
+    const string TextName = $"{FunctionSymbol.Made}text";
 
     /// <summary>What stands for a text among the numbers of a constant until its table is laid: the digest in the name of its bytes.</summary>
     static UInt128 TextOf(string symbol) => UInt128.Parse(symbol.AsSpan(symbol.Length - 16), NumberStyles.HexNumber, CultureInfo.InvariantCulture);

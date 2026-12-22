@@ -36,29 +36,20 @@ const even: u64 = 0x5555555555555555
 // No state, or no place.
 const nothing: u8 = 255
 
-/// Returns how many states `table` has for `symbols` symbols: its length is that many rows of `symbols` moves, at most
-/// 64, and each move is a state of the table or `reject`. Returns 0 if it is no such table.
-export fn states_of(table: [u8], symbols: u32 in 1..=256) -> u32 in 0..=64 {
+// How many states `table` has for `symbols` symbols: its length is that many rows of `symbols` moves, at most 64, and
+// each move is a state of the table or `reject`. 0 if it is no such table.
+fn states_of(table: [u8], symbols: u32 in 1..=256) -> u32 in 0..=64 {
   let n = length(table)
-  if n == 0 or n % symbols != 0 { return 0 }
-  let rows = n / symbols
-  if rows > 64 { return 0 }
-  let states = rows
-  for i in 0..n bound 16384 {
-    let to = table[i] else { return 0 }
-    if to != reject and to >= states { return 0 }
-  }
-  return states
+  let states = n / symbols
+  if n % symbols != 0 or states > 64 { return 0 }
+  return if any(for to in table { to >= states and to != reject }) then 0 else states
 }
 
 // Whether no move of `table` rejects.
-fn whole(table: [u8]) -> bool {
-  for i in 0..length(table) bound 16384 {
-    let to = table[i] else { return false }
-    if to == reject { return false }
-  }
-  return true
-}
+fn whole(table: [u8]) -> bool { return all(for to in table { to != reject }) }
+
+// How many bits name a place in words of `bits` bits.
+fn field_of(bits: u32 in 32..=64) -> u32 in 5..=6 { return if bits == 64 then 6 else 5 }
 
 // The sets of windows that a set of upper halves reaches: the half `u` reaches the windows `2u` and `2u + 1`.
 fn doubled(halves: u64) -> u64 { return wrap(deposit(halves & 0xFFFFFFFF, even) * 3) }
@@ -67,8 +58,8 @@ fn doubled(halves: u64) -> u64 { return wrap(deposit(halves & 0xFFFFFFFF, even) 
 // there, or none. Bit `v` of `allowed[p]` says that the window at `p` may hold `v`, and the bits past the top of the
 // word are zero. First, from the bottom, the upper halves at each place from which the bits below can be completed,
 // then from the top each bit is zero unless only a one leaves the rest completable.
-fn least(allowed: [u64; 64], bits: u32 in 32..=64, field: u32 in 5..=6) -> u64? {
-  let half: u32 = 1 << (field - 1)
+fn least(allowed: [u64; 64], bits: u32 in 32..=64) -> u64? {
+  let half: u32 = 1 << (field_of(bits = bits) - 1)
   let halves: u64 = greatest(u64) >> (64 - half)
   let low: u64 = half - 1
   let completes = stack([u64; 65])
@@ -96,46 +87,36 @@ fn least(allowed: [u64; 64], bits: u32 in 32..=64, field: u32 in 5..=6) -> u64? 
 /// Returns the word of `symbol` for `table` under the places `offsets`, one for each state, in words of `bits` bits (32
 /// or 64): the least word that holds every move of the symbol and keeps a rejected run rejected. Returns none if the
 /// places are not places of the table's states, or if no such word exists, so that the places do not pack the table.
-export fn word(table: [u8], symbols: u32 in 1..=256, offsets: [u8], bits: u32, symbol: u32 in 0..256) -> u64? {
+export fn word(
+  table: [u8],
+  symbols: u32 in 1..=256,
+  offsets: [u8],
+  bits: u32 in 32..=64,
+  symbol: u32 in 0..256,
+) -> u64? {
   let states = states_of(table = table, symbols = symbols)
   if states == 0 or length(offsets) != states or (bits != 32 and bits != 64) or symbol >= symbols { return none }
-  let state_at = stack([u8; 64])
-  for place in 0..64 { state_at[place] = nothing }
   var used: u64 = 0
-  for state in 0..states {
-    let place = offsets[state] else { return none }
-    if place >= bits or (used >> (place & 63)) & 1 != 0 { return none }
-    used = used | (1 << (place & 63))
-    state_at[place & 63] = u8(state)
+  for place in offsets {
+    if place >= bits or (used >> place) & 1 != 0 { return none }
+    used = used | (1 << place)
   }
-  let all = whole(table = table)
+  // A place without a state holds what keeps a rejected run rejected.
+  let empty = if whole(table = table) then greatest(u64) else ~used
   let allowed = stack([u64; 64])
-  let wide: u32 in 32..=64 = if bits == 64 then 64 else 32
-  for place in 0..wide {
-    let state = state_at[place]
-    if state == nothing {
-      allowed[place] = if all then greatest(u64) else ~used
-    } else {
-      let to = table[state * symbols + symbol] else { return none }
-      if to == reject {
-        allowed[place] = ~used
-      } else {
-        let there = offsets[to] else { return none }
-        allowed[place] = 1 << (there & 63)
-      }
-    }
+  for place in 0..64 { allowed[place] = empty }
+  for state in 0..states {
+    let to = table[state * symbols + symbol] else { return none }
+    allowed[offsets[state] & 63] = if to < states then 1 << (offsets[to] & 63) else ~used
   }
-  return least(allowed = allowed, bits = wide, field = (if bits == 64 then 6 else 5))
+  return least(allowed = allowed, bits = bits)
 }
 
 /// Returns whether the places `offsets` pack `table` in words of `bits` bits: every symbol has its word.
-export fn packs(table: [u8], symbols: u32 in 1..=256, offsets: [u8], bits: u32) -> bool {
-  for symbol in 0..symbols {
-    let made = word(table = table, symbols = symbols, offsets = offsets, bits = bits, symbol = symbol) else {
-      return false
-    }
-  }
-  return true
+export fn packs(table: [u8], symbols: u32 in 1..=256, offsets: [u8], bits: u32 in 32..=64) -> bool {
+  return all(for symbol in 0..symbols {
+    word(table = table, symbols = symbols, offsets = offsets, bits = bits, symbol = symbol) != none
+  })
 }
 
 /// Returns the places of the states in `states`, which has one bit for each state by its number: one bit for each of
@@ -144,18 +125,15 @@ export fn packs(table: [u8], symbols: u32 in 1..=256, offsets: [u8], bits: u32) 
 export fn places(offsets: [u8], states: u64) -> u64 {
   var set: u64 = 0
   for state in 0..length(offsets) bound 64 {
-    let place = offsets[state] else { break }
-    if (states >> state) & 1 != 0 { set = set | (1 << (place & 63)) }
+    if (states >> state) & 1 != 0 { set = set | (1 << (offsets[state] & 63)) }
   }
   return set
 }
 
 /// Returns the state at the place of `packed`, a running value, or `reject` if no state of `offsets` is there.
-export fn state_of(offsets: [u8], packed: u64, bits: u32) -> u8 {
-  let place = packed & (if bits == 64 then 63 else 31)
+export fn state_of(offsets: [u8], packed: u64, bits: u32 in 32..=64) -> u8 {
   for state in 0..length(offsets) bound 64 {
-    let there = offsets[state] else { break }
-    if there == place { return u8(state) }
+    if offsets[state] == packed & (bits - 1) { return u8(state) }
   }
   return reject
 }
@@ -170,7 +148,6 @@ struct Search {
   classes: u32 in 0..=256 = 0
   states: u32 in 0..=64 = 0
   bits: u32 in 32..=64 = 32
-  field: u32 in 5..=6 = 5
   // Whether no move rejects: then no place has to keep a rejected run rejected.
   all: bool = false
   // The place of each state, and the state at each place, or `nothing`.
@@ -241,7 +218,7 @@ fn walks(s: &Search, class: u32 in 0..256, depth: u32 in 0..=64, narrowed: bool)
       }
     }
   }
-  let half: u32 = 1 << (s.field - 1)
+  let half: u32 = 1 << (field_of(bits = s.bits) - 1)
   let halves: u64 = greatest(u64) >> (64 - half)
   var reach: u64 = 1
   for k in 0..s.bits {
@@ -304,79 +281,39 @@ fn assign(s: &Search, left: u32 in 0..=64) -> bool depth left + 1 bound 42949672
   return false
 }
 
-// Places every state by the search, in at most `patience` walks.
-fn search(
-  table: [u8],
-  symbols: u32 in 1..=256,
-  states: u32 in 1..=64,
-  bits: u32 in 32..=64,
-  patience: u64,
-  into: &[u8],
-) -> bool {
-  let held = stack([Search; 1])
-  let s = &held[0]
-  s.states = states
-  s.bits = bits
-  s.field = if bits == 64 then 6 else 5
-  s.all = whole(table = table)
-  s.left = patience
-  for symbol in 0..symbols {
-    var class = s.classes
-    for known in 0..s.classes {
-      var same = true
-      for state in 0..states {
-        let to = table[state * symbols + symbol] else { return false }
-        if s.columns[known][state] != to {
-          same = false
-          break
-        }
-      }
-      if same {
-        class = known
-        break
-      }
-    }
-    if class == s.classes {
-      if class >= 256 { return false }
-      for state in 0..states {
-        let to = table[state * symbols + symbol] else { return false }
-        s.columns[class][state] = to
-      }
-      s.classes = class + 1
-    }
-  }
-  let every: u64 = if bits == 64 then greatest(u64) else 0xFFFFFFFF
-  for state in 0..64 {
-    s.offsets[state] = nothing
-    s.state_at[state] = nothing
-    s.domains[0][state] = every
-  }
-  if not assign(s = &s, left = states) { return false }
-  for state in 0..states { into[state] = s.offsets[state] else { return false } }
-  return true
-}
-
 /// Finds a place for every state of `table` in words of `bits` bits (32 or 64) and writes them to `into`, one for each
 /// state. A table without `reject` whose states fit side by side gets its places at once. Any other is searched in at
 /// most `patience` walks, each of them a pass over the bits of a word, so the time is in proportion to it. Returns
 /// `false` if `table` is no table, `into` has not one place for each state, or no places were found: then try the wider
 /// word, or keep the plain table.
-export fn place(table: [u8], symbols: u32 in 1..=256, bits: u32, patience: u64, into: &[u8]) -> bool {
+export fn place(table: [u8], symbols: u32 in 1..=256, bits: u32 in 32..=64, patience: u64, into: &[u8]) -> bool {
   let states = states_of(table = table, symbols = symbols)
   if states == 0 or length(into) != states or (bits != 32 and bits != 64) or states > bits { return false }
-  let field: u32 = if bits == 64 then 6 else 5
-  if states * field <= bits and whole(table = table) {
-    for state in 0..states { into[state] = u8((state * field) & 63) else { return false } }
+  let all = whole(table = table)
+  if all and states * field_of(bits = bits) <= bits {
+    for state in 0..states { into[state] = u8((state * field_of(bits = bits)) & 63) }
     return true
   }
-  return search(
-    table = table,
-    symbols = symbols,
-    states = states,
-    bits = (if bits == 64 then 64 else 32),
-    patience = patience,
-    into = into,
-  )
+  let held = stack([Search; 1])
+  let s = &held[0]
+  s.states = states
+  s.bits = bits
+  s.all = all
+  s.left = patience
+  for symbol in 0..symbols {
+    let class = s.classes
+    if class >= 256 { return false }
+    for state in 0..states { s.columns[class][state] = table[state * symbols + symbol] else { return false } }
+    if not any(for known in 0..class { s.columns[known] == s.columns[class] }) { s.classes = class + 1 }
+  }
+  for state in 0..64 {
+    s.offsets[state] = nothing
+    s.state_at[state] = nothing
+    s.domains[0][state] = greatest(u64) >> (64 - bits)
+  }
+  if not assign(s = &s, left = states) { return false }
+  for state in 0..states { into[state] = s.offsets[state] }
+  return true
 }
 
 // Whether a walk of 16 symbols goes by the words where it goes by the table, and stays rejected: for seven states, more
@@ -403,7 +340,13 @@ property(moves: u64, wide: bool, walk: u32) {
 
 /// Returns the place that `place` gives `state`, or 255 where it gives none. A constant works the places of a small
 /// table out with it, one state at a time, in a table formula over the states.
-export fn place_of(table: [u8], symbols: u32 in 1..=256, bits: u32, patience: u64, state: u32 in 0..64) -> u8 {
+export fn place_of(
+  table: [u8],
+  symbols: u32 in 1..=256,
+  bits: u32 in 32..=64,
+  patience: u64,
+  state: u32 in 0..64,
+) -> u8 {
   let states = states_of(table = table, symbols = symbols)
   if state >= states { return nothing }
   let room = stack([u8; 64])
@@ -415,19 +358,11 @@ export fn place_of(table: [u8], symbols: u32 in 1..=256, bits: u32, patience: u6
 
 // ---- Running
 
-/// Returns the running value after all of `bytes`, from `packed`, for words of 32 bits. Only the low 5 bits of the
-/// running value are read.
-export fn run32(words: [u32; 256], packed: u32, bytes: [u8]) -> u32 {
+/// Returns the running value after all of `bytes`, from `packed`, for words of 32 or 64 bits. Only the place in the low
+/// bits of the running value is read.
+export fn run(words: [T; 256], packed: T, bytes: [u8]) -> T where T in u32, u64 {
   var state = packed
-  for i in 0..length(bytes) bound greatest(u32) { state = words[bytes[i]] >> (state & 31) }
-  return state
-}
-
-/// Returns the running value after all of `bytes`, from `packed`, for words of 64 bits. Only the low 6 bits of the
-/// running value are read.
-export fn run64(words: [u64; 256], packed: u64, bytes: [u8]) -> u64 {
-  var state = packed
-  for i in 0..length(bytes) bound greatest(u32) { state = words[bytes[i]] >> (state & 63) }
+  for i in 0..length(bytes) bound greatest(u32) { state = words[bytes[i]] >> (state & (bits(T) - 1)) }
   return state
 }
 
@@ -435,7 +370,7 @@ export fn run64(words: [u64; 256], packed: u64, bytes: [u8]) -> u64 {
 /// with. The four have one length, or nothing runs and the result is none. The streams do not wait for each other, so a
 /// processor takes their steps side by side, as many as it loads words in one cycle. One long stream is cut into four
 /// so: each later part begins a few symbols early in a state that falls into step, where the automaton has one.
-export fn run_four32(words: [u32; 256], a: [u8], b: [u8], c: [u8], d: [u8], states: u32x4) -> u32x4? {
+export fn run_four(words: [u32; 256], a: [u8], b: [u8], c: [u8], d: [u8], states: u32x4) -> u32x4? {
   let n = length(a)
   if length(b) != n or length(c) != n or length(d) != n { return none }
   var p = states.x
@@ -457,11 +392,11 @@ property(bytes: [u8], states: u32x4) {
   let b = bytes[n..2 * n] else { return false }
   let c = bytes[2 * n..3 * n] else { return false }
   let d = bytes[3 * n..4 * n] else { return false }
-  let ends = run_four32(words = counts, a = a, b = b, c = c, d = d, states = states) else { return false }
-  ends.x == run32(words = counts, packed = states.x, bytes = a)
-  ends.y == run32(words = counts, packed = states.y, bytes = b)
-  ends.z == run32(words = counts, packed = states.z, bytes = c)
-  ends.w == run32(words = counts, packed = states.w, bytes = d)
+  let ends = run_four(words = counts, a = a, b = b, c = c, d = d, states = states) else { return false }
+  ends.x == run(words = counts, packed = states.x, bytes = a)
+  ends.y == run(words = counts, packed = states.y, bytes = b)
+  ends.z == run(words = counts, packed = states.z, bytes = c)
+  ends.w == run(words = counts, packed = states.w, bytes = d)
 }
 
 // Three states that go round by the symbols 1 and 2 and stay by the symbol 0, and the last rejects the symbol 2.
@@ -476,19 +411,14 @@ const counts: [u32; 256] = [for b in 0..256 {
     let made = word(table = tally, symbols = 2, offsets = counted, bits = 32, symbol = min(b, 1)) else 0
     u32(made & 0xFFFFFFFF)
   }]
-const counted64: [u8; 6] = [for s in 0..6 { place_of(table = tally, symbols = 2, bits = 64, patience = 0, state = s) }]
-const counts64: [u64; 256] = [for b in 0..256 {
-    let made = word(table = tally, symbols = 2, offsets = counted64, bits = 64, symbol = min(b, 1)) else 0
-    made
-  }]
 
 example {
   counted[0] == 0
   counted[5] == 25
   packs(table = tally, symbols = 2, offsets = counted, bits = 32)
   // Seven ones from the first state end in the second.
-  state_of(offsets = counted, packed = run32(words = counts, packed = counted[0], bytes = ones), bits = 32) == 1
-  state_of(offsets = counted64, packed = run64(words = counts64, packed = counted64[0], bytes = ones), bits = 64) == 1
+  let ended = run(words = counts, packed = u32(counted[0]), bytes = ones)
+  state_of(offsets = counted, packed = ended, bits = 32) == 1
 }
 
 example {

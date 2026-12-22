@@ -25,8 +25,8 @@ export struct Event {
 export struct Ring { capacity: u32 zero: u32 written: u64 read: u64 rest: [u64; 5] events: [Event; 1024] }
 /// Active controller slots tracked by the tick thread.
 export struct Connected { entries: [Pad; 4] }
-/// State of one assigned controller slot (`assigned != 0` while a device occupies the slot).
-export struct Pad { x: i16 y: i16 buttons: u16 assigned: u16 device: u32 }
+/// State of one controller slot: `assigned` is 1 while a device occupies it, and an empty slot is all zeros.
+export struct Pad { x: i16 = 0 y: i16 = 0 buttons: u16 = 0 assigned: u16 = 0 device: u32 = 0 }
 
 /// Sets `ring.capacity` to `1024`.
 export fn open(ring: &Ring) { ring.capacity = 1024 }
@@ -66,8 +66,7 @@ fn turn(state: &Connected, event: &Event) {
   }
   if free < 4 and not leaves(event = &event) {
     let pad = &state.entries[free]
-    pad.assigned = 1
-    pad.device = event.device
+    pad = Pad(assigned = 1, device = event.device)
     changed(pad = &pad, event = &event)
   }
 }
@@ -94,29 +93,28 @@ fn leaves(event: &Event) -> bool { return event.kind == .pad and event.value == 
 
 fn changed(pad: &Pad, event: &Event) {
   if leaves(event = &event) {
-    pad = Pad(x = 0, y = 0, buttons = 0, assigned = 0, device = 0)
+    pad = Pad()
     return
   }
   let code = event.code
   if event.kind == .axis {
     // Clamp out -32768 so axis magnitudes stay symmetric (`spec/arithmetic.md` §2).
     let axis = clamp(event.value, -32767, 32767)
-    if code == 0 { pad.x = axis }
-    if code == 1 { pad.y = axis }
+    if code == 0 { pad.x = axis } else if code == 1 { pad.y = axis }
   } else if event.kind == .button and code >= 0x130 and code < 0x140 and event.value <= 1 {
     let bit = 1 << (code & 15)
     pad.buttons = if event.value == 1 then pad.buttons | bit else pad.buttons & ~bit
   }
 }
 
-// Layout digests accepted for device-backed seats: a single Stick or 1..=4 optional Stick slots.
+// Layout digests accepted for device-backed seats: a single Gamepad or 1..=4 optional Gamepad slots.
 const one: [u8; 32] = layout(Gamepads.Gamepad)
 const places1: [u8; 32] = layout([Gamepads.Gamepad?; 1])
 const places2: [u8; 32] = layout([Gamepads.Gamepad?; 2])
 const places3: [u8; 32] = layout([Gamepads.Gamepad?; 3])
 const places4: [u8; 32] = layout([Gamepads.Gamepad?; 4])
 
-// Returns 0 for a single Stick, 1..=4 for an optional Stick array, or none for an unsupported seat layout.
+// Returns 0 for a single Gamepad, 1..=4 for an array of optional ones, or none for an unsupported seat layout.
 fn places(p: &Plans.Plan, layout: u32) -> u32 in 0..=4? {
   let name = Plans.name(p = &p, at = layout)
   if name == one[..] { return 0 }
@@ -134,8 +132,8 @@ export fn reaches(p: &Plans.Plan) -> Refusals.Why {
   return .none
 }
 
-/// Appends the seat-command count and active commands from `state` to `w` in plan seat order. Omits idle single-Stick
-/// seats and empty optional-Stick seats (INP05).
+/// Appends the seat-command count and active commands from `state` to `w` in plan seat order. Omits seats of a single
+/// Gamepad that is idle and those of optional ones that are all empty (INP05).
 export fn commands(w: &Texts.Writer, state: &Connected, p: &Plans.Plan) {
   let seats = p.seats
   let before = w.used
@@ -145,25 +143,25 @@ export fn commands(w: &Texts.Writer, state: &Connected, p: &Plans.Plan) {
   for i in 0..length(seats) {
     if first >= 4 { break }
     let has = places(p = &p, layout = seats[i].layout) else 0
-    let end = min(sat(first + max(has, 1)), 4)
+    let end = first + max(has, 1)
     var told = false
-    for k in first..end {
-      let pad = &state.entries[min(k, 3)]
-      if pad.assigned != 0 and (has != 0 or moved(pad = &pad)) { told = true }
+    for k in first..min(end, 4) {
+      let pad = &state.entries[k]
+      if pad.assigned != 0 and (has != 0 or pad.x != 0 or pad.y != 0 or pad.buttons != 0) { told = true }
     }
     if told {
       count += 1
       Texts.write_low_bytes(w = &w, value = i, count = 2)
       let bytes = if has == 0 then size(Gamepads.Gamepad) else size([Gamepads.Gamepad?; 1]) * has
       Texts.write_low_bytes(w = &w, value = bytes, count = 2)
-      for k in 0..max(has, 1) {
-        let pad = &state.entries[min(first + k, 3)]
-        let there = pad.assigned != 0 and first + k < 4
-        // Optional Stick slot layout: 8-byte presence tag (0 or 1) followed by the Stick fields.
-        if has != 0 { Texts.write_low_bytes(w = &w, value = if there then 1 else 0, count = 8) }
-        Texts.write_low_bytes(w = &w, value = if there then pushed(axis = pad.x) else 0, count = 8)
-        Texts.write_low_bytes(w = &w, value = if there then pushed(axis = pad.y) else 0, count = 8)
-        Texts.write_low_bytes(w = &w, value = if there then pad.buttons else 0, count = 8)
+      for k in first..end {
+        // A place past the last slot is as an empty one.
+        let pad = if k < 4 then state.entries[k] else Pad()
+        // An optional Gamepad begins with 8 bytes that say whether it is there.
+        if has != 0 { Texts.write_low_bytes(w = &w, value = pad.assigned, count = 8) }
+        Texts.write_low_bytes(w = &w, value = pushed(axis = pad.x), count = 8)
+        Texts.write_low_bytes(w = &w, value = pushed(axis = pad.y), count = 8)
+        Texts.write_low_bytes(w = &w, value = pad.buttons, count = 8)
       }
     }
     first = end
@@ -173,5 +171,3 @@ export fn commands(w: &Texts.Writer, state: &Connected, p: &Plans.Plan) {
 
 // Maps signed axis (-32767..=32767) to raw fixed64 in -1..=1 (`spec/arithmetic.md` §2).
 fn pushed(axis: i16) -> u64 { return wrap(raw(fixed64(axis) / 32767)) }
-
-fn moved(pad: &Pad) -> bool { return pad.x != 0 or pad.y != 0 or pad.buttons != 0 }

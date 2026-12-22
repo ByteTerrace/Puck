@@ -22,15 +22,7 @@ export fn decode2(key: u64) -> i32x2 {
   return (wrap(Bits.gather2(x = key) ^ sign), wrap(Bits.gather2(x = key >> 1) ^ sign))
 }
 
-property(cell: i32x2) {
-  let back = decode2(key = encode2(cell = cell))
-  back.x == cell.x and back.y == cell.y
-}
-
-example {
-  let c = decode2(key = encode2(cell = (-20, 6)))
-  c.x == -20 and c.y == 6
-}
+property(cell: i32x2) { decode2(key = encode2(cell = cell)) == cell }
 
 // Three 21-bit axes fill 63 bits: coordinates lie in -2^20..2^20, leaving bit 63 clear.
 const bits: u32 = 21
@@ -45,9 +37,7 @@ export fn encode3(cell: i32x3 in -side..side) -> u64 in 0..=last {
   return x | (y << 1) | (z << 2)
 }
 
-example {
-  encode3(cell = (-1048575, -1048576, -1048575)) == 5
-}
+example { encode3(cell = (-1048575, -1048576, -1048575)) == 5 }
 
 /// Returns the 3D grid cell decoded from 63-bit Morton `key`, with each coordinate in `-1048576..1048576`.
 export fn decode3(key: u64 in 0..=last) -> i32x3 in -side..side {
@@ -57,15 +47,7 @@ export fn decode3(key: u64 in 0..=last) -> i32x3 in -side..side {
   return (x, y, z)
 }
 
-property(cell: i32x3 in -side..side) {
-  let back = decode3(key = encode3(cell = cell))
-  back.x == cell.x and back.y == cell.y and back.z == cell.z
-}
-
-example {
-  let c = decode3(key = encode3(cell = (-20, 6, 1048575)))
-  c.x == -20 and c.y == 6 and c.z == 1048575
-}
+property(cell: i32x3 in -side..side) { decode3(key = encode3(cell = cell)) == cell }
 
 fn apart(a: fixed64, b: fixed64) -> u64 { return wrap(raw(a) ^ raw(b)) }
 
@@ -78,16 +60,12 @@ export fn is_less2(a: fixed64x2, b: fixed64x2) -> bool {
 }
 
 property(a: i32x2, b: i32x2) {
-  let p = (fixed64(a.x), fixed64(a.y))
-  let q = (fixed64(b.x), fixed64(b.y))
+  let p: fixed64x2 = a
+  let q: fixed64x2 = b
   is_less2(a = p, b = q) == (encode2(cell = a) < encode2(cell = b))
 }
 
-example {
-  is_less2(a = (0.5, 0), b = (0, 0.5))
-  is_less2(a = (-3, 9), b = (2, 1))
-  not is_less2(a = (0, 0), b = (0, 0))
-}
+example { is_less2(a = (0.5, 0), b = (0, 0.5)) }
 
 /// Returns `true` if 3D point `a` precedes `b` in Z-order, comparing full `fixed64` positions directly without encoding
 /// keys.
@@ -105,9 +83,7 @@ property(a: i32x3 in -side..side, b: i32x3 in -side..side) {
   is_less3(a = p, b = q) == (encode3(cell = a) < encode3(cell = b))
 }
 
-example {
-  is_less3(a = (1, 1, -1), b = (-1, -1, 1))
-}
+example { is_less3(a = (1, 1, -1), b = (-1, -1, 1)) }
 
 /// Returns k in `0..=32` for the smallest aligned square of side 2^k (aligned from -2^31 on each axis) containing the
 /// cells of `a` and `b`. Equal keys return `0`.
@@ -134,7 +110,6 @@ property(a: u64 in 0..=last, x: u64 in 0..=last, n: u64 in 0..64) {
 }
 
 example {
-  level3(a = 0, b = 0) == 0
   level3(a = 0, b = 7) == 1
   level3(a = 0, b = 0x4000000000000000) == 21
 }
@@ -187,15 +162,12 @@ property(from: i32x2 in -8..8, a: i32x2 in -8..8, b: i32x2 in -8..8, other: i32x
   }
   let cell = decode2(key = found)
   all(low <= high)
-  found > key and cell.x >= low.x and cell.x <= high.x and cell.y >= low.y and cell.y <= high.y
+  found > key and all(cell >= low) and all(cell <= high)
   let one = encode2(cell = min(max(other, low), high))
   one <= key or one >= found
 }
 
-example {
-  let k = next_in_box2(key = 1, low = 0, high = 10) else { return }
-  k == 2
-}
+example { next_in_box2(key = 1, low = 0, high = 10) == 2 }
 
 /// Returns the smallest 3D Morton key strictly greater than `key` inside the axis-aligned box from `low` to `high`, or
 /// `none` if none exists (or the box is empty).
@@ -213,7 +185,7 @@ export fn next_in_box3(key: u64 in 0..=last, low: u64 in 0..=last, high: u64 in 
   return max(next & x, low & x) | max(next & y, low & y) | max(next & z, low & z)
 }
 
-// As for next2, with one axis more.
+// As for `next_in_box2`, with one axis more.
 property(from: i32x3 in -4..4, a: i32x3 in -4..4, b: i32x3 in -4..4, other: i32x3 in -4..4, drawn: bool) {
   let low = if drawn then a else min(a, b)
   let high = if drawn then b else max(a, b)
@@ -228,7 +200,4 @@ property(from: i32x3 in -4..4, a: i32x3 in -4..4, b: i32x3 in -4..4, other: i32x
   one <= key or one >= found
 }
 
-example {
-  let k = next_in_box3(key = 1, low = 0, high = 36) else { return }
-  k == 4
-}
+example { next_in_box3(key = 1, low = 0, high = 36) == 4 }

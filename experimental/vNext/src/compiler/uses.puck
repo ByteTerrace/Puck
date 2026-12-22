@@ -7,10 +7,10 @@ module Uses
 import Arenas
 import Grammar
 import Lists
+import Maps
 import Memory
 import Rooms
 import Sorts
-import Views
 import Words
 
 /// One use of a thing: a number as a source writes it, or a name at one place.
@@ -96,96 +96,70 @@ export struct Ranked {
   by_shape: [u32; shapes]
 }
 
-// FNV-1a over 64 bits: the offset and the prime of its definition.
-const hash_start: u64 = 0xCBF29CE484222325
-const hash_prime: u64 = 0x100000001B3
-
 // What a whole number is worth as it is written, decimal or `0x` hexadecimal, or none where 64 bits do not hold it.
 positional fn worth(text: [u8]) -> u64? {
-  let n = length(text)
-  if n == 0 { return none }
   let head = text[0..2] else ""
-  var v: u64 = 0
-  if n > 2 and (Views.equal(a = head, b = "0x") or Views.equal(a = head, b = "0X")) {
-    for i in 2..n {
-      let c = text[i]
-      if c >= '0' and c <= '9' {
-        v = v * 16 + (c - '0') else { return none }
-      } else if c >= 'a' and c <= 'f' {
-        v = v * 16 + (c - 'a' + 10) else { return none }
-      } else if c >= 'A' and c <= 'F' {
-        v = v * 16 + (c - 'A' + 10) else { return none }
-      } else {
-        return none
-      }
-    }
-    return v
+  let base: u64 = if head == "0x" or head == "0X" then 16 else 10
+  let digits = text[if base == 16 then 2 else 0..length(text)] else ""
+  if digits == "" { return none }
+  var value: u64 = 0
+  for c in digits {
+    let small = c | 0x20
+    let digit = if c >= '0' and c <= '9' then c - '0'
+        else if small >= 'a' and small <= 'f' then small - 'a' + 10
+        else 16
+    if digit >= base { return none }
+    value = value * base + digit else { return none }
   }
-  for i in 0..n {
-    let c = text[i]
-    if c < '0' or c > '9' { return none }
-    v = v * 10 + (c - '0') else { return none }
-  }
-  return v
-}
-
-positional fn fraction(text: [u8]) -> bool {
-  for i in 0..length(text) { if text[i] == '.' { return true } }
-  return false
+  return value
 }
 
 // The digits of the number token `i`, without the type that may follow them, or no text for a token of another kind.
 positional fn digits(of: &Words.Tokens, i: u32) -> [u8] {
   if Words.token(of = &of, index = i).kind != .Number { return "" }
   let whole = Words.text(of = &of, index = i)
-  return whole[0..Words.digits_of(number = whole)] else ""
+  return whole[0..Words.digits_of(number = whole)]
 }
 
 // What two whole numbers joined by the operator token give, where that is one number of 64 bits.
 positional fn joined(a: u64, kind: Words.TokenKind, b: u64) -> u64? {
-  if kind == .ShiftLeft {
-    if b >= 64 or a > (0xFFFFFFFFFFFFFFFF >> b) { return none }
-    return a << b
-  }
-  if kind == .ShiftRight {
-    if b >= 64 { return none }
-    return a >> b
-  }
-  if kind == .Star {
-    let product: u64 = a * b else { return none }
-    return product
-  }
-  if kind == .Plus {
-    let sum: u64 = a + b else { return none }
-    return sum
-  }
-  if kind == .Minus {
-    if a < b { return none }
-    return a - b
-  }
   if kind == .Pipe { return a | b }
   if kind == .Ampersand { return a & b }
-  return none
+  var made: u64 = 0
+  if kind == .Star {
+    made = a * b else { return none }
+  } else if kind == .Plus {
+    made = a + b else { return none }
+  } else if kind == .Minus {
+    made = a - b else { return none }
+  } else if b < 64 and kind == .ShiftRight {
+    made = a >> b
+  } else if b < 64 and kind == .ShiftLeft and a <= greatest(u64) >> b {
+    made = a << b
+  } else {
+    return none
+  }
+  return made
 }
 
-// Puts `text` at the end of the pool, and mixes it into the way of `one`, the number that is being written.
-positional fn spell(to: &Found, one: &Use, text: [u8], from: &Memory.Source) -> bool {
-  var mixed = one.way
-  for i in 0..length(text) { mixed = wrap((mixed ^ text[i]) * hash_prime) }
-  one.way = mixed
-  one.length = wrap(one.length + u32(length(text)))
+positional fn spell(to: &Found, text: [u8], from: &Memory.Source) -> bool {
   return Rooms.push_bytes(to = &to.pool, bytes = text, from = &from)
 }
 
-positional fn begun(to: &Found, value: u64, at: u32) -> Use {
-  return Use(thing = value, way = hash_start, runs = uncounted, text = to.pool.count, length = 0, at = at)
+// Adds a number that is worth `value` and stands at the byte `at` of the source. Its spelling is what the pool has from
+// `start` on.
+positional fn add_number(to: &Found, value: u64, at: u32, start: u32, from: &Memory.Source) -> bool {
+  let text = Lists.used(of = &to.pool)[start..to.pool.count] else { return false }
+  let way = Maps.hash_text(text = text)
+  let one = Use(thing = value, way = way, runs = uncounted, text = start, length = length(text), at = at)
+  return Rooms.push(to = &to.uses, item = one, from = &from)
 }
 
-// Counts the token `i`, if it is a number.
+// Adds the token `i`, if it is a number.
 positional fn plain(of: &Words.Tokens, i: u32, to: &Found, from: &Memory.Source) -> bool {
   let text = digits(&of, i)
-  if length(text) == 0 { return true }
-  if fraction(text) {
+  if text == "" { return true }
+  if any(for byte in text where byte == '.') {
     to.fractions = sat(to.fractions + 1)
     return true
   }
@@ -193,9 +167,8 @@ positional fn plain(of: &Words.Tokens, i: u32, to: &Found, from: &Memory.Source)
     to.wide = sat(to.wide + 1)
     return true
   }
-  let one = stack(Use)
-  one = begun(&to, value, Words.token(of = &of, index = i).start)
-  return spell(&to, &one, text, &from) and Rooms.push(to = &to.uses, item = one, from = &from)
+  let start = to.pool.count
+  return spell(&to, text, &from) and add_number(&to, value, Words.token(of = &of, index = i).start, start, &from)
 }
 
 // What the three tokens from `i` on give, where they are two whole numbers joined by a sign and give one of 64 bits.
@@ -218,16 +191,14 @@ export fn gather(tree: &Grammar.Tree, to: &Found, from: &Memory.Source) -> bool 
     if Grammar.kind(of = &tree, id = id) != .Binary or sum.end != sum.first + 3 or sum.first < at { continue }
     let value = sum_at(&tokens, sum.first) else { continue }
     for i in at..sum.first { if not plain(&tokens, i, &to, &from) { return false } }
-    let one = stack(Use)
-    one = begun(&to, value, Words.token(of = &tokens, index = sum.first).start)
-    if not (spell(&to, &one, digits(&tokens, sum.first), &from)
-        and spell(&to, &one, " ", &from)
-        and spell(&to, &one, Words.text(of = &tokens, index = sum.first + 1), &from)
-        and spell(&to, &one, " ", &from)
-        and spell(&to, &one, digits(&tokens, sum.first + 2), &from)
-        and Rooms.push(to = &to.uses, item = one, from = &from)) {
-      return false
-    }
+    let start = to.pool.count
+    let whole = spell(&to, digits(&tokens, sum.first), &from)
+        and spell(&to, " ", &from)
+        and spell(&to, Words.text(of = &tokens, index = sum.first + 1), &from)
+        and spell(&to, " ", &from)
+        and spell(&to, digits(&tokens, sum.first + 2), &from)
+        and add_number(&to, value, Words.token(of = &tokens, index = sum.first).start, start, &from)
+    if not whole { return false }
     at = sum.end
   }
   for i in at..u32(length(tokens.kinds)) { if not plain(&tokens, i, &to, &from) { return false } }
@@ -252,67 +223,47 @@ export fn tally(uses: [Use], to: &Ranked, from: &Memory.Source) -> bool {
   let ids = room([u32; n], &from) else { return false }
   let spare = room([u64; n], &from) else { return false }
   let spare_ids = room([u32; n], &from) else { return false }
-  // Two stable sorts: by way, then by thing, so that equal ways of one thing lie together.
-  for i in 0..n {
-    keys[i] = uses[i].way
-    ids[i] = i
+  for i in 0..n { ids[i] = i }
+  // Two stable sorts, by way and then by thing, so that equal ways of one thing lie together.
+  for by_thing in 0..2 {
+    for i in 0..n {
+      let use = uses[ids[i]] else { return false }
+      keys[i] = if by_thing == 1 then use.thing else use.way
+    }
+    if not Sorts.sort_by_key(keys = keys, ids = ids, room = spare, room_ids = spare_ids) { return false }
   }
-  if not Sorts.sort_by_key(keys = keys, ids = ids, room = spare, room_ids = spare_ids) { return false }
-  for i in 0..n {
-    let w = uses[ids[i]] else { return false }
-    keys[i] = w.thing
-  }
-  if not Sorts.sort_by_key(keys = keys, ids = ids, room = spare, room_ids = spare_ids) { return false }
   let rows = stack(Lists.List(Row))
   let ways = stack(Lists.List(Way))
   let nothing = Sum(runs = 0, count = 0, unknown = 0)
-  var last_thing: u64 = 0
-  var last_way: u64 = 0
+  var last = Use(thing = 0, way = 0, runs = 0, text = 0, length = 0, at = 0)
   for i in 0..n {
-    let w = uses[ids[i]] else { return false }
-    let fresh = i == 0 or w.thing != last_thing
+    let use = uses[ids[i]] else { return false }
+    let fresh = i == 0 or use.thing != last.thing
     if fresh {
-      let row = Row(thing = w.thing, sum = nothing, first = ways.count, ways = 0, shape = shape(value = w.thing))
+      let row = Row(thing = use.thing, sum = nothing, first = ways.count, ways = 0, shape = shape(value = use.thing))
       if not Rooms.push(to = &rows, item = row, from = &from) { return false }
     }
-    let all_rows = Lists.used(of = &rows)
-    if length(all_rows) == 0 { return false }
-    let row = &all_rows[length(all_rows) - 1]
-    if fresh or w.way != last_way {
-      let way = Way(sum = nothing, text = w.text, length = w.length)
+    let row = &rows.items[rows.count - 1] else { return false }
+    if fresh or use.way != last.way {
+      let way = Way(sum = nothing, text = use.text, length = use.length)
       if not Rooms.push(to = &ways, item = way, from = &from) { return false }
       row.ways = wrap(row.ways + 1)
     }
-    add(to = &row.sum, use = w)
-    let all_ways = Lists.used(of = &ways)
-    if length(all_ways) == 0 { return false }
-    let way = &all_ways[length(all_ways) - 1]
-    add(to = &way.sum, use = w)
+    let way = &ways.items[ways.count - 1] else { return false }
+    add(to = &row.sum, use = use)
+    add(to = &way.sum, use = use)
     let kind = u8(row.shape)
-    to.by_shape[kind] = wrap(to.by_shape[kind] + w.count)
-    last_thing = w.thing
-    last_way = w.way
+    to.by_shape[kind] = wrap(to.by_shape[kind] + use.count)
+    last = use
   }
-  // Two stable sorts again, the later one by runs. Each key is what the number lacks to the most that it can be.
-  let made = Lists.used(of = &rows)
-  let many = length(made)
-  let ordered = room([Row; many], &from) else { return false }
-  let order_keys = &keys[0..many] else { return false }
-  let order = &ids[0..many] else { return false }
-  for r in 0..many {
-    order_keys[r] = greatest(u32) - made[r].sum.count
-    order[r] = r
-  }
-  if not Sorts.sort_by_key(keys = order_keys, ids = order, room = spare, room_ids = spare_ids) { return false }
-  for r in 0..many {
-    let row = made[order[r]] else { return false }
-    order_keys[r] = greatest(u64) - row.sum.runs
-  }
-  if not Sorts.sort_by_key(keys = order_keys, ids = order, room = spare, room_ids = spare_ids) { return false }
-  for r in 0..many { ordered[r] = made[order[r]] else { return false } }
-  to.rows = ordered
+  to.rows = Lists.used(of = &rows)
   to.ways = Lists.used(of = &ways)
-  return true
+  let scratch = room([u32; 2 * u64(rows.count)], &from) else { return false }
+  return Sorts.sort_with_scratch(
+    items = Lists.used(of = &rows),
+    scratch = scratch,
+    less = (a, b) { a.sum.runs > b.sum.runs or (a.sum.runs == b.sum.runs and a.sum.count > b.sum.count) },
+  )
 }
 
 example {
@@ -320,7 +271,7 @@ example {
   Arenas.over(of = &arena, room = stack([u8; Words.tried]))
   let made = stack(Grammar.Parsed)
   let source = "module M\nconst a: [u64; 0x40] = [64, 1 << 6, 64u8, 1 << 6 << 1]\nconst b: fixed64 = 0.5\n"
-  Grammar.read(source = source, to = &made, from = &arena.source) and length(made.told) == 0
+  Grammar.read(source = source, to = &made, from = &arena.source) and made.book.mistakes.count == 0
   let found = stack(Found)
   gather(tree = &made.tree, to = &found, from = &arena.source)
   found.uses.count == 6 and found.fractions == 1 and found.wide == 0

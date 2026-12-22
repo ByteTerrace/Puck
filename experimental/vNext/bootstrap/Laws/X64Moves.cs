@@ -137,13 +137,13 @@ public static unsafe class X64Moves {
         a.Arith(Alu.Sub, Gpr.Rsp, Frame + 8);
         Gpr[] kept = [Gpr.Rbx, Gpr.Rbp, Gpr.R12, Gpr.R13, Gpr.R14, Gpr.R15, Gpr.Rdi, Gpr.Rsi];
         for (var k = 0; k < kept.Length; k++) a.Store(new Mem(Gpr.Rsp, 512 + 8 * k), kept[k], 8);
-        for (var x = 6; x < 16; x++) a.StoreAll(new Mem(Gpr.Rsp, 576 + 16 * (x - 6)), (Xmm)x);
+        for (var x = 6; x < 16; x++) a.Op("movups", 16, new Mem(Gpr.Rsp, 576 + 16 * (x - 6)), (Xmm)x);
         a.Store(new Mem(Gpr.Rsp, 1000), argument, 8);
         for (var k = 0; k < Slots * SlotBytes / 8; k++) {
             a.Load(Gpr.Rax, new Mem(argument, SlotAt + 8 * k));
             a.Store(new Mem(Gpr.Rsp, 8 * k), Gpr.Rax, 8);
         }
-        for (var x = 0; x < 16; x++) a.LoadWhole((Xmm)x, new Mem(argument, XmmAt + 32 * x));
+        for (var x = 0; x < 16; x++) a.Op("movupd", 32, (Xmm)x, new Mem(argument, XmmAt + 32 * x));
         foreach (var r in Enum.GetValues<Gpr>().Where(r => r != Gpr.Rsp && r != argument)) a.Load(r, new Mem(argument, GprAt + 8 * (int)r));
         a.Load(argument, new Mem(argument, GprAt + 8 * (int)argument));
         try {
@@ -157,13 +157,13 @@ public static unsafe class X64Moves {
         a.Load(Gpr.Rcx, new Mem(Gpr.Rsp, 1008));
         a.Store(new Mem(Gpr.Rax, GprAt), Gpr.Rcx, 8);
         a.Store(new Mem(Gpr.Rax, RspAt), Gpr.Rsp, 8);
-        for (var x = 0; x < 16; x++) a.StoreWhole(new Mem(Gpr.Rax, XmmAt + 32 * x), (Xmm)x);
+        for (var x = 0; x < 16; x++) a.Op("movupd", 32, new Mem(Gpr.Rax, XmmAt + 32 * x), (Xmm)x);
         for (var k = 0; k < Slots * SlotBytes / 8; k++) {
             a.Load(Gpr.Rcx, new Mem(Gpr.Rsp, 8 * k));
             a.Store(new Mem(Gpr.Rax, SlotAt + 8 * k), Gpr.Rcx, 8);
         }
         for (var k = 0; k < kept.Length; k++) a.Load(kept[k], new Mem(Gpr.Rsp, 512 + 8 * k));
-        for (var x = 6; x < 16; x++) a.LoadAll((Xmm)x, new Mem(Gpr.Rsp, 576 + 16 * (x - 6)));
+        for (var x = 6; x < 16; x++) a.Op("movups", 16, (Xmm)x, new Mem(Gpr.Rsp, 576 + 16 * (x - 6)));
         a.Arith(Alu.Add, Gpr.Rsp, Frame + 8);
         a.Return();
         var (bytes, fixups, _) = a.Finish();

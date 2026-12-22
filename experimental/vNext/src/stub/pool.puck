@@ -12,18 +12,17 @@ struct Region {
 }
 cell region
 
-fn pages(bytes: u32) -> u64 in 1..=1048576 { return clamp(Integers.ceil_divide(a = u64(bytes), b = 4096)) }
+positional fn pages(bytes: u64) -> u64 in 0..=1048576 { return clamp(Integers.ceil_divide(a = bytes, b = 4096)) }
 
 /// Reserves the code pool sized to `bytes` (rounded up to 4 KiB pages, capped at 4 GiB), or keeps any existing pool.
 /// Returns `false` if OS reservation fails.
 export fn init(bytes: u64) -> bool {
   let r = &Region(address(region))
-  if u64(r.at) != 0 { return true }
-  let count: u64 in 0..=1048576 = clamp(Integers.ceil_divide(a = bytes, b = 4096))
+  if r.at != null { return true }
+  let count = pages(bytes)
   let at = Os.reserve_space(bytes = count * 4096)
-  let used = Os.reserve(bytes = count)
-  if u64(at) == 0 or u64(used) == 0 { return false }
-  r.used = used
+  r.used = Os.reserve(bytes = count)
+  if at == null or r.used == null { return false }
   r.pages = count
   r.at = at
   return true
@@ -41,7 +40,7 @@ fn unlock(r: &Region) { atomic_exchange(u32, address(r.lock), 0) }
 /// `0`). Returns `null` if full or commit fails.
 export fn take(bytes: u32) -> ptr {
   let r = &Region(address(region))
-  let want = pages(bytes = bytes)
+  let want = max(pages(bytes), 1)
   lock(r = &r)
   let used = view_from_pointer(&[u8], r.used, r.pages)
   var run: u64 = 0
@@ -50,15 +49,13 @@ export fn take(bytes: u32) -> ptr {
     run = if used[page] == 0 then sat(run + 1) else 0
     if run == want {
       let first = wrap(page + 1 - want)
-      for p in first..page + 1 bound 1048576 {
-        used[p] = 1
-      }
+      for p in first..page + 1 bound 1048576 { used[p] = 1 }
       found = r.at + min(first, 1048576) * 4096
       break
     }
   }
   unlock(r = &r)
-  if u64(found) != 0 and not Os.commit_pages(at = found, bytes = want * 4096) {
+  if found != null and not Os.commit_pages(at = found, bytes = want * 4096) {
     give(at = found, bytes = bytes)
     return null
   }
@@ -66,29 +63,25 @@ export fn take(bytes: u32) -> ptr {
 }
 
 /// Returns the total code-pool capacity in bytes.
-export fn size() -> u64 { return (Region(address(region)).pages) * 4096 }
+export fn size() -> u64 { return Region(address(region)).pages * 4096 }
 
 /// Returns the number of bytes currently allocated in the code pool.
 export fn in_use() -> u64 {
   let r = &Region(address(region))
-  var n: u64 = 0
   lock(r = &r)
-  let used = view_from_pointer(&[u8], r.used, r.pages)
-  for page in 0..length(used) bound 1048576 { n += used[page] }
+  let n = sum(for page in view_from_pointer([u8], r.used, r.pages) { u64(page) })
   unlock(r = &r)
-  return min(n, 1048576) * 4096
+  return n * 4096
 }
 
 /// Decommits and frees pages previously returned by `take` for `bytes`.
 export fn give(at: ptr, bytes: u32) {
   let r = &Region(address(region))
-  let want = pages(bytes = bytes)
+  let want = max(pages(bytes), 1)
   Os.decommit_pages(at = at, bytes = want * 4096)
   let first = wrap(u64(at) - u64(r.at)) / 4096
   lock(r = &r)
   let used = view_from_pointer(&[u8], r.used, r.pages)
-  for p in first..sat(first + want) bound 1048576 {
-    used[p] = 0 else { break }
-  }
+  for p in first..sat(first + want) bound 1048576 { used[p] = 0 else { break } }
   unlock(r = &r)
 }
