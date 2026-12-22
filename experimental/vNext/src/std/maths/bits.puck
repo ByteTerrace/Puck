@@ -5,11 +5,11 @@ const word: u32 = bits(u64)
 const ones: u64 = greatest(u64)
 const levels: u32 = tzcnt(word)  // Blocks of 2^0 to 2^5 bits are shorter than a word.
 
-// A block of ones below a block of zeros, times 2^(2^k) + 1, is two blocks of ones. So a word of ones divided by that
-// number keeps every other block.
+// A mask plus its copy shifted left by one block, which is the mask times 2^(2^k) + 1, is a word of ones. The division
+// goes back from the ones to the mask.
 const halves: [u64; levels] = [for k in 0..levels { ones / ((1 << (1 << k)) | 1) }]
 
-/// Returns a mask selecting every other block of `2^block_log2` bits, from bit 0 on. The blocks have 1 to 32 bits.
+/// Returns a mask selecting every other block of `2^block_log2` bits, starting at bit 0. The blocks have 1 to 32 bits.
 export fn alternating_mask(block_log2: u32 in 0..levels) -> u64 { return halves[block_log2] }
 
 property(block_log2: u32 in 0..levels, i: u32 in 0..word) {
@@ -22,8 +22,8 @@ const thirds: [u64; levels] = [for k in 0..levels {
     mask
   }]
 
-/// Returns a mask selecting every third block of `2^block_log2` bits, from bit 0 on. The blocks have 1 to 32 bits, and
-/// the end of the word may cut the last one off.
+/// Returns a mask selecting every third block of `2^block_log2` bits, starting at bit 0. The blocks have 1 to 32 bits,
+/// and the last group of three is incomplete, since 64 is no multiple of 3.
 export fn every_third_mask(block_log2: u32 in 0..levels) -> u64 { return thirds[block_log2] }
 
 property(block_log2: u32 in 0..levels, i: u32 in 0..word) {
@@ -32,7 +32,7 @@ property(block_log2: u32 in 0..levels, i: u32 in 0..word) {
 
 const evens: u64 = alternating_mask(block_log2 = 0)  // Bits 0, 2, 4, ..., 62
 const triples: u32 = word / 3                        // Whole groups of three bits in a word.
-// Bits 0, 3, 6, ..., 60. The mask moves down by one triple, since its bit 63 begins one that the word cuts off.
+// Bits 0, 3, 6, ..., 60. Shifting right by one group drops the incomplete group that begins at bit 63.
 const each_third: u64 = every_third_mask(block_log2 = 0) >> 3
 
 /// Spreads the 32 bits of [x] into the even bits of a `u64`.
@@ -45,8 +45,8 @@ export fn gather2(x: u64) -> u32 { return u32(extract(x, evens)) }
 
 property(x: u64) { spread2(x = gather2(x = x)) == x & evens }
 
-// What `deposit` and `extract` do, bit by bit: the set bit i of the mask belongs to bit n of the packed word, where n
-// counts the set bits below i.
+// What `deposit` and `extract` do, bit by bit: set bit i of the mask corresponds to bit n of the packed word, where n
+// is the number of set bits below i.
 property(x: u64, mask: u64) {
   let spread = deposit(x, mask)
   let packed = extract(x, mask)
@@ -58,26 +58,26 @@ property(x: u64, mask: u64) {
   packed <= low_mask(count = u32(popcount(mask)))
 }
 
-/// Spreads the low [triples] (21) bits of [x] into bits 0, 3, ..., 60 of a `u64`, discarding upper bits.
+/// Spreads the low 21 bits of [x] into bits 0, 3, ..., 60 of a `u64`, discarding upper bits.
 export fn spread3(x: u32) -> u64 in 0..=each_third { return deposit(u64(x), each_third) }
 
 property(x: u32, i: u32 in 0..triples) { (spread3(x = x) >> (3 * i)) & 1 == (u64(x) >> i) & 1 }
 
-/// Packs bits 0, 3, ..., 60 of [x] into the low [triples] (21) bits of a `u32`, reversing [spread3].
+/// Packs bits 0, 3, ..., 60 of [x] into the low 21 bits of a `u32`, reversing [spread3].
 export fn gather3(x: u64) -> u32 in 0..1 << triples { return u32(extract(x, each_third)) }
 
 property(x: u64) { spread3(x = gather3(x = x)) == x & each_third }
 
 /// Returns `true` if [b] has a higher most-significant set bit than [a] (`lzcnt(b) < lzcnt(a)`).
 export fn has_lower_top_bit(a: u64, b: u64) -> bool {
-  // Without the bits of a, b is still greater than a only if it has a bit above the top one of a.
+  // The bits that only [b] has are greater than [a] only if one of them lies above the top bit of [a].
   return (b & ~a) > a
 }
 
 property(x: u64, y: u64) { has_lower_top_bit(a = x, b = y) == (lzcnt(y) < lzcnt(x)) }
 
-/// Fills alternating spans between set bits from bit 0 upward, including each opening bit and excluding its closing
-/// bit. An unpaired opening bit fills through bit 63.
+/// Pairs the set bits of [marks] from bit 0 upward and fills the span between each pair, including the lower bit and
+/// excluding the upper one. A last bit without a partner fills through bit 63.
 export fn prefix_xor(marks: u64) -> u64 { return wrap(clmul(marks, ones)) }
 
 property(marks: u64) {
@@ -85,8 +85,8 @@ property(marks: u64) {
   spans ^ (spans << 1) == marks
 }
 
-// Gallery model, not recorded: lines are followed over the 64 cells of a grid while a game searches, six candidates a
-// tick for checkers (worlds/gallery/game-station.md:620).
+// Gallery model, not recorded: a game search follows lines over a grid of 64 cells, for checkers with six candidates
+// per tick (worlds/gallery/game-station.md:620).
 workload grid(marks: u64) { prefix_xor(marks = marks) }
 
 /// Returns a mask with the lowest [count] bits set (`0` when [count] is `0`; all bits set at `bits(T)`).
@@ -99,7 +99,7 @@ property(count: u32 in 0..=bits(T)) {
   popcount(mask) == count and mask & wrap(mask + 1) == 0
 }
 
-// Gallery model, not recorded: the first so many of the 64 cells of a grid are kept in a mask while a game searches
+// Gallery model, not recorded: a game search masks the first [count] of the 64 cells of a grid
 // (worlds/gallery/game-station.md:620).
 workload grid(count: u32 in 0..=word) {
   let mask: u64 = low_mask(count = count)
@@ -124,9 +124,9 @@ property(x: T) {
 
 /// Returns the smallest power of two >= [x], or `0` if [x] is `0` or the result overflows `T`.
 export fn ceil_power_of_two(x: T) -> T where T in unsigned {
-  // The power is 2^n, where x - 1 has n bits. Where n is all of `T`, x is 0 and x - 1 wrapped, or 2^n is past `T`.
-  let before = wrap(x - 1)
-  let n = bit_length(x = before)
+  // The answer is 2^n, where n is the bit length of x - 1. It reaches `bits(T)` in two cases only: [x] is 0 and x - 1
+  // wraps, or 2^n overflows `T`.
+  let n = bit_length(x = wrap(x - 1))
   return if n < bits(T) then T(1) << n else 0
 }
 
@@ -138,7 +138,7 @@ property(x: T) {
 
 /// Reverses the 64 bits of [x], swapping bit 0 with bit 63.
 export fn reverse(x: u64) -> u64 {
-  // Swapping neighbouring blocks of 1, 2 and 4 bits reverses each byte, and `bswap` then reverses the bytes.
+  // Swapping adjacent blocks of 1, 2 and 4 bits reverses each byte, and `bswap` then reverses the order of the bytes.
   var v = x
   for i in 0..tzcnt(bits(u8)) {
     let m = alternating_mask(block_log2 = i)
