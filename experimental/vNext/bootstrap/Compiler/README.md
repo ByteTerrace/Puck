@@ -150,7 +150,7 @@ its own. Set `PUCK_ALONE=1` to exclude standby when measuring startup.
 - **Addresses.** Fold narrower arithmetic into a 64-bit address only
   when it cannot wrap. Views may overlap. Preserve [load order](X64/Joins.cs)
   and the width of each read, but for the vector lanes that
-  [Lanes](Lower/Lanes.cs) reads or writes as one access
+  [packed.puck](../../src/compiler/packed.puck) reads or writes as one access
   ([PIR §3.4](../../spec/pir.md#34-words-that-threads-share)). Read no byte
   the program does not. Only `lookup` proves a read stays in an
   immutable table.

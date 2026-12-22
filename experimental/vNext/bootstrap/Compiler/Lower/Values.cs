@@ -222,7 +222,7 @@ public sealed partial class Values {
                 Number(a, 0);
                 return;
         }
-        if (Exits.Folded(next, v => constants.TryGetValue(v.Name, out var c) ? [c] : null) is [[var whole]] && next.Defines.First() is { Type.IsVector: false } folded) {
+        if (WorkedOut.Folded(next, v => constants.TryGetValue(v.Name, out var c) ? [c] : null) is [[var whole]] && next.Defines.First() is { Type.IsVector: false } folded) {
             next = new Const(folded, new[] { Literals.Bits(folded.Type, whole) });
         }
         if (Rewritten(next)) return;

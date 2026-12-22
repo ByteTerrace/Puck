@@ -9,6 +9,7 @@
 raw module Front
 import Arenas
 import Assembler
+import Edited
 import Cycles
 import Derivation
 import Elf
@@ -23,6 +24,7 @@ import Layouts
 import Listing
 import Lists
 import Measures
+import Packed
 import Pages
 import Pe
 import Pieces
@@ -30,6 +32,7 @@ import Pir
 import PirText
 import Programs
 import Reader
+import Regions
 import Resources
 import Rules
 import Shaders
@@ -172,6 +175,70 @@ export fn find(of: &Ruled, nodes: [Rules.Node], to: &[u32; Rules.most]) -> u32 {
   if not Rules.find(terms = terms, rule = 0, nodes = nodes, root = 0, found = &found) { return 0 }
   to = found.at
   return clamp(whole.size, 1, Rules.most) - 1
+}
+
+/// Passes over a function, which run in this order.
+export flags Passes: u32 {
+  none = 0
+  carry = 1            /// `Regions.carry`.
+  thread = 2           /// `Regions.thread`.
+  choose = 4           /// `Regions.choose`.
+  group = 8            /// `Regions.group`.
+  widen = 16           /// `Packed.widen`.
+  tabulate = 32        /// `Packed.tabulate`.
+  tables = 64          /// No pass: the processor has the instruction that `tabulate` is for.
+}
+
+/// What passes work in. It lies at the start of its own arena.
+export struct Worked { code: Edited.Code made: Edited.Written }
+
+/// A function for `passes`, and what they make of it.
+export struct Passing {
+  body: Pir.Body
+  /// The function that they made, until `passes` is called again with the same `worked`.
+  steps: [Pir.Step]
+  values: [Pir.Value]
+  regions: [Pir.Region]
+  operands: [u32]
+  numbers: [u128]
+  names: [u8]
+  /// A `Worked` from an earlier call, or null, and how much of its arena that takes itself.
+  worked: ptr
+  start: u64
+  which: Passes
+  /// Whether they changed anything, and whether `tabulate` finds something to do.
+  changed: bool
+  finds_tables: bool
+}
+
+/// Runs passes over a function. Returns `false` if the system gives no memory.
+export fn passes(job: &Passing, by: &Pages.System) -> bool {
+  if u64(job.worked) == 0 {
+    job.worked = Arenas.root(by = &by, most = most_tally, bytes = size(Worked))
+    if u64(job.worked) == 0 { return false }
+  }
+  let all = &view_from_pointer(&[Worked], job.worked, 1)[0]
+  let c = &all.code
+  if job.start == 0 { job.start = c.room.arena.mark() }
+  c.room.arena.reset(min(job.start, 1 << 30))
+  Edited.forget(&c, &all.made)
+  Edited.read(&c, &job.body)
+  let which = job.which
+  if which & .carry == .carry { Regions.carry(&c) }
+  if which & .thread == .thread { Regions.thread(&c) }
+  if which & .choose == .choose { Regions.choose(&c) }
+  if which & .group == .group { Regions.group(&c) }
+  if which & .widen == .widen { Packed.widen(&c) }
+  job.finds_tables = which & .tabulate == .tabulate and Packed.tabulate(&c, which & .tables == .tables)
+  job.changed = c.changed
+  if c.changed and not Edited.write(&c, &all.made) { return false }
+  job.steps = all.made.steps.used()
+  job.values = all.made.values.used()
+  job.regions = all.made.regions.used()
+  job.operands = all.made.operands.used()
+  job.numbers = c.numbers.used()
+  job.names = c.names.used()
+  return not c.room.full
 }
 
 /// A flat copy of the intermediate code, and room for its pieces.
