@@ -205,6 +205,21 @@ export enum Op: u8 {
   leave = 96             /// Ends the function with its results.
 }
 
+/// Whether [op] is [first], [last] or one that [Op] has between them.
+export positional fn within(op: Op, first: Op, last: Op) -> bool { return u8(op) >= u8(first) and u8(op) <= u8(last) }
+
+/// Whether [op] makes one number of two, by [Step.mode] where that says anything.
+export positional fn is_binary(op: Op) -> bool { return op.within(.add, .rotate_right) }
+
+/// Whether [op] compares two values.
+export positional fn is_comparison(op: Op) -> bool { return op.within(.equal, .at_least) }
+
+/// Whether the two operands of [op] can trade places. Those of floating-point numbers can too, but for which of two
+/// that are no numbers comes out.
+export positional fn trades(op: Op) -> bool {
+  return op == .add or op == .multiply or op.within(.least, .bits_xor) or op == .equal or op == .unequal
+}
+
 /// A step: one instruction. What it does not use is zero.
 export struct Step {
   op: Op = .nothing

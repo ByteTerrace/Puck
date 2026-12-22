@@ -147,7 +147,7 @@ positional fn side(c: &Edited.Code, at: u32, later: u32, moved: [u32], side: u32
     for k in 0..c.give_count(later) { c.set_now(c.give_at(later, k), c.now(c.end_read(taken, k))) }
   }
   let from = c.operands.count
-  for v in c.listed(results) { let _ = Edited.put(&c.operands, c.now(v), &c.room) }
+  for v in c.listed(results) { c.room.push(&c.operands, c.now(v)) }
   let given = Pir.Span(at = from, count = results.count)
   let _ = c.append(Pir.Step(op = .yield), c.listed(given), c.no_values(), side)
 }
@@ -238,9 +238,9 @@ positional fn can_always(c: &Edited.Code, at: u32) -> bool {
   if op == .add or op == .subtract { return step.mode != .saturate }
   return op == .select
       or op == .clamp
-      or (u8(op) >= u8(Pir.Op.least) and u8(op) <= u8(Pir.Op.bits_xor))
-      or (u8(op) >= u8(Pir.Op.complement) and u8(op) <= u8(Pir.Op.trailing_zeros))
-      or (u8(op) >= u8(Pir.Op.equal) and u8(op) <= u8(Pir.Op.at_least))
+      or op.within(.least, .bits_xor)
+      or op.within(.complement, .trailing_zeros)
+      or op.is_comparison()
       or op == .wrap
       or op == .convert
 }
@@ -322,7 +322,7 @@ positional fn lanes_of(c: &Edited.Code, value: u32, at: u32, taken: [Taken]) -> 
 positional fn new_lanes(c: &Edited.Code, value: u32) -> Pir.Span {
   let from = c.operands.count
   let count = c.type(value).lanes
-  for k in 0..count { let _ = Edited.put(&c.operands, c.fresh_lane(value, k, "^lane", c.copies), &c.room) }
+  for k in 0..count { c.room.push(&c.operands, c.fresh_lane(value, k, "^lane", c.copies)) }
   return Pir.Span(at = from, count = count)
 }
 
@@ -358,7 +358,7 @@ positional fn split(c: &Edited.Code, at: u32, taken: &[Taken]) {
   let params = stack(Lists.List(u32))
   let results = stack(Lists.List(u32))
   let nexts = stack(Lists.List(u32))
-  if shift == 1 { let _ = Edited.put(&params, c.params(body)[0] else nowhere, &c.room) }
+  if shift == 1 { c.room.push(&params, c.params(body)[0] else nowhere) }
   let behind = c.place(at).after
   c.begin()
   for s in 0..length(splits) {
@@ -368,10 +368,10 @@ positional fn split(c: &Edited.Code, at: u32, taken: &[Taken]) {
     let result = c.gives(at)[s] else { return }
     let next = c.read_at(end, slot)
     if not splits[s] {
-      let _ = Edited.put(&inits, init, &c.room)
-      let _ = Edited.put(&params, p, &c.room)
-      let _ = Edited.put(&results, result, &c.room)
-      let _ = Edited.put(&nexts, next, &c.room)
+      c.room.push(&inits, init)
+      c.room.push(&params, p)
+      c.room.push(&results, result)
+      c.room.push(&nexts, next)
       continue
     }
     var given = lanes_of(&c, init, at, taken)
@@ -389,15 +389,15 @@ positional fn split(c: &Edited.Code, at: u32, taken: &[Taken]) {
     c.set_now(p, mine.at)
     let nexts_of = if next == p then mine else c.step(c.maker(next)).operands
     for k in 0..mine.count {
-      let _ = Edited.put(&inits, c.listed(given)[k] else nowhere, &c.room)
-      let _ = Edited.put(&params, c.listed(mine)[k] else nowhere, &c.room)
-      let _ = Edited.put(&results, c.listed(outcome)[k] else nowhere, &c.room)
-      let _ = Edited.put(&nexts, c.listed(nexts_of)[k] else nowhere, &c.room)
+      c.room.push(&inits, c.listed(given)[k] else nowhere)
+      c.room.push(&params, c.listed(mine)[k] else nowhere)
+      c.room.push(&results, c.listed(outcome)[k] else nowhere)
+      c.room.push(&nexts, c.listed(nexts_of)[k] else nowhere)
     }
     let _ = c.add(Pir.Step(op = .vector, mark = step.mark), c.listed(outcome), [result], behind)
   }
   if c.step(end).traits & .optional == .optional {
-    let _ = Edited.put(&nexts, c.read_at(end, step.operands.count), &c.room)
+    c.room.push(&nexts, c.read_at(end, step.operands.count))
   }
   c.set_params(body, params.used())
   c.set_reads(at, inits.used())
@@ -450,11 +450,7 @@ positional fn is_grouped(c: &Edited.Code, at: u32) -> bool {
 positional fn set_depth(c: &Edited.Code, at: u32, depths: &[u32]) {
   let op = c.step(at).op
   // A read counts as ready, so that the machine code can still have it in the step that uses it.
-  let quick = op == .vector
-      or op == .extract
-      or op == .constant
-      or op == .load
-      or (u8(op) >= u8(Pir.Op.convert) and u8(op) <= u8(Pir.Op.raw))
+  let quick = op == .vector or op == .extract or op == .constant or op == .load or op.within(.convert, .raw)
   let own: u32 = if op == .multiply then 3
       else if op == .divide or op == .remainder then 20
       else if op == .multiply_wide or op == .multiply_carryless then 4

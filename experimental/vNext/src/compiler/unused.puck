@@ -80,7 +80,7 @@ positional fn need(c: &Edited.Code, n: &Needed, at: u32) {
   var here = at
   while here < length(n.steps) and not n.steps[here] bound nowhere {
     n.steps[here] = true else { return }
-    let _ = Edited.put(&n.open, here, &c.room)
+    c.room.push(&n.open, here)
     here = (c.regions.get(c.place(here).region) else Pir.Region(owner = nowhere)).owner
   }
 }
@@ -89,7 +89,7 @@ positional fn need(c: &Edited.Code, n: &Needed, at: u32) {
 // and goes on with.
 positional fn need_value(c: &Edited.Code, n: &Needed, value: u32) {
   let open = stack(Lists.List(u32))
-  let _ = Edited.put(&open, value, &c.room)
+  c.room.push(&open, value)
   while open.count != 0 bound nowhere {
     let v = open.pop() else { return }
     if is_needed(&n, v) { continue }
@@ -109,13 +109,13 @@ positional fn need_value(c: &Edited.Code, n: &Needed, value: u32) {
     need(&c, &n, at)
     let step = c.step(at)
     if step.op == .branch {
-      let _ = Edited.put(&open, c.end_read(step.region, nth), &c.room)
-      if step.other != 0 { let _ = Edited.put(&open, c.end_read(step.other, nth), &c.room) }
+      c.room.push(&open, c.end_read(step.region, nth))
+      if step.other != 0 { c.room.push(&open, c.end_read(step.other, nth)) }
     }
     if step.op == .loop {
-      let _ = Edited.put(&open, c.carried(at)[nth] else nowhere, &c.room)
-      let _ = Edited.put(&open, c.read_at(at, nth), &c.room)
-      let _ = Edited.put(&open, c.end_read(step.region, nth), &c.room)
+      c.room.push(&open, c.carried(at)[nth] else nowhere)
+      c.room.push(&open, c.read_at(at, nth))
+      c.room.push(&open, c.end_read(step.region, nth))
     }
   }
 }
@@ -126,7 +126,7 @@ positional fn kept(c: &Edited.Code, n: &Needed, list: [u32], by: [u32]) -> [u32]
   let more = max(length(list), length(by)) - length(by)
   for k in 0..length(list) {
     let beside = by[wrap(k - more)] else nowhere
-    if k < more or is_needed(&n, beside) { let _ = Edited.put(&found, list[k], &c.room) }
+    if k < more or is_needed(&n, beside) { c.room.push(&found, list[k]) }
   }
   return found.used()
 }
@@ -135,6 +135,6 @@ positional fn kept(c: &Edited.Code, n: &Needed, list: [u32], by: [u32]) -> [u32]
 positional fn trim(c: &Edited.Code, n: &Needed, last: u32, by: [u32]) {
   let found = stack(Lists.List(u32))
   let reads = c.reads(last)
-  for k in 0..length(reads) { if is_needed(&n, by[k] else nowhere) { let _ = Edited.put(&found, reads[k], &c.room) } }
+  for k in 0..length(reads) { if is_needed(&n, by[k] else nowhere) { c.room.push(&found, reads[k]) } }
   c.set_reads(last, found.used())
 }

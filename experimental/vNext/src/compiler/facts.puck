@@ -47,7 +47,7 @@ export struct Facts {
 
 /// Makes room for what is known of [value].
 export positional fn reach(f: &Facts, value: u32, room: &Edited.Room) {
-  while f.about.count <= value and not room.full bound nowhere { let _ = Edited.put(&f.about, About(), &room) }
+  while f.about.count <= value and not room.full bound nowhere { room.push(&f.about, About()) }
 }
 
 /// Whether [type] is one whole number of at most 64 bits.
@@ -120,7 +120,7 @@ export positional fn followed(f: &Facts, c: &Edited.Code, at: u32) -> Ranges.Ran
     let both = f.is_known(&c, second) and f.is_known(&c, third)
     return if both then f.range(&c, second).join(f.range(&c, third)) else none
   }
-  if u8(op) < u8(Pir.Op.add) or u8(op) > u8(Pir.Op.rotate_right) { return none }
+  if not op.is_binary() { return none }
   if not is_word(c.type(first)) or not is_word(c.type(second)) { return none }
   if not f.is_known(&c, first) and not f.is_known(&c, second) { return none }
   let all = Ranges.result(op, f.range(&c, first), f.range(&c, second))
@@ -170,7 +170,7 @@ positional fn set_top(f: &Facts, value: u32, top: Term) {
 /// Learns what follows where the truth value [condition] is [held].
 export positional fn learn(f: &Facts, c: &Edited.Code, condition: u32, held: bool) {
   let open = stack(Lists.List(u32))
-  let _ = Edited.put(&open, condition * 2 + (if held then 1 else 0) else nowhere, &c.room)
+  c.room.push(&open, condition * 2 + (if held then 1 else 0) else nowhere)
   while open.count != 0 bound nowhere {
     let one = open.pop() else { return }
     let truth = one % 2
@@ -178,14 +178,14 @@ export positional fn learn(f: &Facts, c: &Edited.Code, condition: u32, held: boo
     let op = c.step(at).op
     let x = c.read_at(at, 0)
     let y = c.read_at(at, 1)
-    if u8(op) >= u8(Pir.Op.equal) and u8(op) <= u8(Pir.Op.at_least) and is_word(c.type(x)) {
+    if op.is_comparison() and is_word(c.type(x)) {
       f.compare(if truth == 1 then op else inverse(op), f.term(&c, x), f.term(&c, y), &c.room)
     }
     if c.type(c.result(at)).kind != .bool { continue }
-    if op == .complement { let _ = Edited.put(&open, wrap(x * 2 + 1 - truth), &c.room) }
+    if op == .complement { c.room.push(&open, wrap(x * 2 + 1 - truth)) }
     if (op == .bits_and and truth == 1) or (op == .bits_or and truth == 0) {
-      let _ = Edited.put(&open, wrap(x * 2 + truth), &c.room)
-      let _ = Edited.put(&open, wrap(y * 2 + truth), &c.room)
+      c.room.push(&open, wrap(x * 2 + truth))
+      c.room.push(&open, wrap(y * 2 + truth))
     }
   }
 }
@@ -205,10 +205,10 @@ positional fn compare(f: &Facts, op: Pir.Op, a: Term, b: Term, room: &Edited.Roo
   let less: i128 = if op == .less or op == .greater then 1 else 0
   let gap = wrap(a.plus - b.plus)
   if op == .less or op == .at_most or op == .equal {
-    let _ = Edited.put(&f.known, Fact(low = a.of, high = b.of, gap = wrap(gap + less)), &room)
+    room.push(&f.known, Fact(low = a.of, high = b.of, gap = wrap(gap + less)))
   }
   if op == .greater or op == .at_least or op == .equal {
-    let _ = Edited.put(&f.known, Fact(low = b.of, high = a.of, gap = wrap(less - gap)), &room)
+    room.push(&f.known, Fact(low = b.of, high = a.of, gap = wrap(less - gap)))
   }
 }
 
@@ -457,7 +457,7 @@ positional fn asked(
   }
   let first = c.read_at(maker, 0)
   let limit = c.read_at(maker, 1)
-  if u8(step.op) < u8(Pir.Op.equal) or u8(step.op) > u8(Pir.Op.at_least) or not is_word(c.type(first)) {
+  if not step.op.is_comparison() or not is_word(c.type(first)) {
     return Asked()
   }
   let body = c.step(at).region
