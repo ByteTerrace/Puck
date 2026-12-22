@@ -2,6 +2,7 @@
 /// kind of a node who does that. All that is about numbers stands in [Numbers], and all that is about what is known in
 /// [Learned]. What a part of the language still lacks stands in `later`, with the words by which the checker says so.
 module Expressions
+import Addresses
 import Bounds
 import Checking
 import Draft
@@ -27,6 +28,7 @@ import Payloads
 import Sha256
 import Types
 import Views
+import Wordwise
 
 const nowhere: u32 = Pir.nowhere
 
@@ -85,7 +87,12 @@ positional fn nested(
   if kind == .Unary { return unary(&c, node, want) }
   if kind == .Binary { return binary(&c, node, want) }
   if kind == .Conditional { return conditional(&c, node, want) }
-  if kind == .Invoke { return invoke(&c, node, want) }
+  if kind == .Invoke {
+    let from = c.draft.here()
+    let there = at_address(&c, node)
+    if there.gives == .place { return Places.read(&c, there, from) }
+    return invoke(&c, node, want)
+  }
   if kind == .Instead { return instead(&c, node, want) }
   return never(&c, not_yet(kind), node)
 }
@@ -100,7 +107,6 @@ const later: [Later] = [
   Later(kind = .Match, what = "enums"),
   Later(kind = .Takes, what = "imports"),
   Later(kind = .Interface, what = "behaviours"),
-  Later(kind = .Raw, what = "raw modules"),
   Later(kind = .Foreign, what = "raw modules"),
   Later(kind = .Cell, what = "raw modules"),
   Later(kind = .Pass, what = "shaders"),
@@ -455,7 +461,10 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   own.several = op == .bits_and or op == .bits_or or op == .bits_xor
   own.exact = want.exact and sign(text).carries
   let one = expression(&c, left, own)
-  if one.kind == .ptr { return never(&c, "sums of addresses", node) }
+  if Addresses.is_one(&c, one) and (op == .add or op == .subtract) {
+    let by = expression(&c, right, Checking.Want())
+    return Addresses.past(&c, one, by, op == .subtract, node)
+  }
   let two = expression(&c, right, beside(own, one))
   if one.gives == .parts or two.gives == .parts { return Enums.operated(&c, op, one, two, node) }
   return operated(&c, op, one, two, own, node)
@@ -809,7 +818,10 @@ positional fn argument(c: &Checking.Checking, node: u32, nth: u32) -> u32 {
 }
 
 // What the language does by a name of its own.
-enum BuiltIn { wrap sat extreme clamp absolute end bits count raw whole length stack }
+enum BuiltIn {
+  wrap sat extreme clamp absolute end bits count raw whole length stack size load store address claimed shared turned
+  swapped spread product carryless root
+}
 
 // A `wrap` around it is one around what it is of too where that is so, and says nothing of that otherwise.
 struct Called { text: [u8] is: BuiltIn op: Pir.Op = .nothing kind: Kinds.Kind = .none passes: bool = false }
@@ -833,8 +845,30 @@ const built_in: [Called] = [
   Called(text = "round", is = .whole, op = .round),
   Called(text = "floor", is = .whole, op = .floor),
   Called(text = "length", is = .length),
-  Called(text = "stack", is = .stack)
+  Called(text = "stack", is = .stack),
+  Called(text = "size", is = .size),
+  Called(text = "load", is = .load),
+  Called(text = "store", is = .store),
+  Called(text = "address", is = .address),
+  Called(text = "view_from_pointer", is = .claimed),
+  Called(text = "atomic_exchange", is = .shared, op = .exchange),
+  Called(text = "atomic_add", is = .shared, op = .exchange_add),
+  Called(text = "rotl", is = .turned, op = .rotate_left),
+  Called(text = "rotr", is = .turned, op = .rotate_right),
+  Called(text = "bswap", is = .swapped),
+  Called(text = "deposit", is = .spread, op = .deposit),
+  Called(text = "extract", is = .spread, op = .gather),
+  Called(text = "mul_wide", is = .product),
+  Called(text = "clmul", is = .carryless),
+  Called(text = "isqrt", is = .root)
 ]
+
+// How many values each of those takes that a name of its own does not say, or 0 for the others.
+positional fn takes(is: BuiltIn) -> u32 {
+  if is == .size or is == .address or is == .swapped or is == .root { return 1 }
+  if is == .load or is == .turned or is == .spread or is == .product or is == .carryless { return 2 }
+  return if is == .store or is == .claimed or is == .shared then 3 else 0
+}
 
 positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   let callee = c.part(node, 0)
@@ -974,6 +1008,7 @@ positional fn language(
   want: Checking.Want,
 ) -> Checking.Found {
   let count = c.count(c.part(node, 1))
+  if takes(of.is) != 0 { return addressed(&c, of, node, first, want) }
   match of.is {
     end, bits {
       let kind: Kinds.Kind = Kinds.named(text = c.word(first, 0)) else .none
@@ -1035,7 +1070,197 @@ positional fn language(
       return number
     }
     stack { return buffer(&c, first, node) }
+    size, load, store, address, claimed, shared, turned, swapped, spread, product, carryless, root {
+      return Checking.Found()
+    }
   }
+}
+
+// What the language does with addresses and with the bits of numbers.
+positional fn addressed(
+  c: &Checking.Checking,
+  of: Called,
+  node: u32,
+  first: u32,
+  want: Checking.Want,
+) -> Checking.Found {
+  let all = c.part(node, 1)
+  let count = c.count(all)
+  for nth in 0..count {
+    if c.tree.own_token(c.part(all, nth)) != none { return never(&c, "not proved: values without names", node) }
+  }
+  if count != takes(of.is) { return never(&c, "not proved: as many values as it takes", node) }
+  let second = argument(&c, node, 1)
+  let outer = c.cuts
+  c.cuts = false
+  let found = worked(&c, of, node, first, second, want)
+  c.cuts = outer
+  return found
+}
+
+positional fn worked(
+  c: &Checking.Checking,
+  of: Called,
+  node: u32,
+  first: u32,
+  second: u32,
+  want: Checking.Want,
+) -> Checking.Found {
+  if of.is == .size { return sized(&c, first, node) }
+  if of.is == .address { return address(&c, first, node) }
+  if of.is == .claimed { return claimed(&c, first, node) }
+  if of.is == .load {
+    let type = memory_type(&c, first)
+    let from = c.draft.here()
+    return Addresses.loaded(&c, bytes_at(&c, second), type, from, node)
+  }
+  if of.is == .store {
+    let above = c.kind(wrap(node - 1))
+    if above != .Call and above != .Value { return never(&c, "not proved: a value", node) }
+    let type = Records.said(&c, memory_type(&c, first))
+    let at = bytes_at(&c, second)
+    if not c.goes_on() { return Checking.Found() }
+    Addresses.stored(&c, at, type.type, fitted(&c, argument(&c, node, 2), type), node)
+    return Checking.Found()
+  }
+  if of.is == .shared {
+    let type = Records.said(&c, memory_type(&c, first))
+    let at = fitted(&c, second, Checking.Said(type = c.plain(.ptr), kind = .ptr, limits = Bounds.any))
+    let by = fitted(&c, argument(&c, node, 2), type)
+    return Addresses.shared(&c, of.op, type, at, by, node)
+  }
+  if of.is == .carryless {
+    let word = Records.said(&c, c.plain(.u64))
+    let a = fitted(&c, first, word)
+    return Wordwise.carryless(&c, a, fitted(&c, second, word))
+  }
+  // Without a type of its own a number has that of its place, if that is one of these.
+  let is_long = of.is == .product or of.is == .root
+  let is_word = want.kind == .u64 or (want.kind == .u32 and not is_long)
+  let kind: Kinds.Kind = if is_word then want.kind else if is_long then .u64 else .u32
+  let hint = Checking.Want(type = if is_word then want.type else 0, kind = if is_word then want.kind else .none)
+  let one = expression(&c, first, hint)
+  if not c.goes_on() { return one }
+  if takes(of.is) == 1 {
+    let a = Numbers.settled(&c, one, kind, node)
+    return if of.is == .swapped then Wordwise.swapped(&c, a, node) else Wordwise.root(&c, a, node)
+  }
+  let two = expression(&c, second, beside(hint, one))
+  if not c.goes_on() { return two }
+  let both = pair(&c, if Numbers.is_bare(two) then Numbers.settled(&c, one, kind, node) else one, two, false, node)
+  if of.is == .turned { return Wordwise.turned(&c, of.op, both.a, both.b, node) }
+  if of.is == .spread { return Wordwise.spread(&c, of.op, both.a, both.b, node) }
+  return Wordwise.product(&c, both.a, both.b, node)
+}
+
+// The type that [node] names where an expression could stand, or 0 if it names none.
+positional fn type_named(c: &Checking.Checking, node: u32) -> u32 {
+  if c.kind(node) == .ArrayType {
+    let of = said(&c, c.part(node, 0))
+    let count = count_of(&c, c.part(node, 1), Records.most_elements(&c, of.type))
+    return if c.goes_on() then c.entered(Types.Type(form = .array, of = of.type, count = count)) else 0
+  }
+  if c.kind(node) != .Name and c.kind(node) != .Select { return 0 }
+  let what = c.meant(node)
+  if what.means == .later { c.stop(c.names.text(what.at), node) }
+  if what.means == .type { return (c.structs.get(what.at) else Checking.Struct()).type }
+  if what.means != .nothing or c.kind(node) != .Name { return 0 }
+  let kind: Kinds.Kind = Kinds.named(text = c.word(node, 0)) else .none
+  return if kind == .none or kind == .open then 0 else c.plain(kind)
+}
+
+// The type [node] names of what is read or written as one number.
+positional fn memory_type(c: &Checking.Checking, node: u32) -> u32 {
+  let type = type_named(&c, node)
+  let row = c.row(type)
+  let is_one = row.is.form == .plain or (row.is.form == .choice and row.traits & .holds == .none)
+  if type == 0 or not is_one or row.bytes > 16 or row.is.kind.is_float() {
+    c.stop("numbers of other types in memory", node)
+  }
+  return type
+}
+
+// The view that [node] gives, or an address alone.
+positional fn bytes_at(c: &Checking.Checking, node: u32) -> Places.Seen {
+  let from = c.draft.here()
+  var found = located(&c, node)
+  let is = c.row(found.type).is
+  if found.gives == .place and is.form == .plain and is.kind == .ptr { found = Places.read(&c, found, from) }
+  if c.goes_on() and Addresses.is_one(&c, found) { return Places.Seen(at = found) }
+  return seen_in(&c, found, from, node)
+}
+
+// `size(T)`, `size(place)` and `size(view)`: how many bytes that has.
+positional fn sized(c: &Checking.Checking, first: u32, node: u32) -> Checking.Found {
+  let type = type_named(&c, first)
+  if not c.goes_on() { return Checking.Found() }
+  if type != 0 { return c.number(.u64, c.row(type).bytes, c.draft.here()) }
+  let from = c.draft.here()
+  let found = located(&c, first)
+  if not c.goes_on() { return found }
+  let form = c.row(found.type).is.form
+  if form == .view or form == .array {
+    let all = seen_in(&c, found, from, first)
+    if not c.goes_on() { return Checking.Found() }
+    var own = Addresses.size(&c, all.length, all.of)
+    if own.gives == .number and not all.is_kept {
+      c.draft.cut(from)
+      own.after = c.draft.here()
+    }
+    if all.is_kept { own.ease = .asked }
+    return own
+  }
+  if found.gives != .place { return never(&c, "not proved: a type, or something that lies in memory", node) }
+  c.draft.cut(from)
+  return c.number(.u64, c.row(found.type).bytes, c.draft.here())
+}
+
+// `address(x)`: where a view begins, where a place lies, or where a function of this module stands.
+positional fn address(c: &Checking.Checking, first: u32, node: u32) -> Checking.Found {
+  if c.kind(first) == .Name {
+    let what = c.meaning(c.name(c.word(first, 0)))
+    if what.means == .function { return Addresses.of_function(&c, what.at, node) }
+    if what.means == .constant { return never(&c, "addresses of tables", node) }
+  }
+  let from = c.draft.here()
+  let found = located(&c, first)
+  if not c.goes_on() { return found }
+  if c.row(found.type).is.form == .view { return Addresses.of_view(&c, seen_in(&c, found, from, first), node) }
+  return Addresses.of_place(&c, found, node)
+}
+
+// `view_from_pointer(&[T], p, n)`.
+positional fn claimed(c: &Checking.Checking, first: u32, node: u32) -> Checking.Found {
+  let writes = c.kind(first) == .Unary and c.word(first, 0) == "&"
+  let shape = if writes then c.part(first, 0) else first
+  if c.kind(shape) != .ViewType { return never(&c, "not proved: the type of a view", node) }
+  let type = said(&c, shape)
+  let to = Checking.Said(type = c.plain(.ptr), kind = .ptr, limits = Bounds.any)
+  let at = fitted(&c, argument(&c, node, 1), to)
+  let length = Operators.into(&c, uncounted(&c, argument(&c, node, 2), false), .u64)
+  return Addresses.view(&c, c.row(type.type).is.of, writes, at, length, node)
+}
+
+// The place of the struct at the address that the call [node] is given, as `Slot(p)`, or nothing if it is no such call.
+positional fn at_address(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let all = c.part(node, 1)
+  let first = argument(&c, node, 0)
+  if not c.is_raw or c.count(all) != 1 or c.tree.own_token(c.part(all, 0)) != none { return Checking.Found() }
+  let what = c.meant(c.part(node, 0))
+  let type = (c.structs.get(what.at) else Checking.Struct()).type
+  if what.means != .type or c.row(type).is.form != .record { return Checking.Found() }
+  let from = c.draft.here()
+  var at = strict(&c, first, Checking.Want(several = true))
+  if not c.goes_on() { return at }
+  if not Addresses.is_one(&c, at) {
+    c.draft.cut(from)
+    return Checking.Found()
+  }
+  if c.row(type).traits & .holds_view != .none { return never(&c, "not proved: a struct without views", node) }
+  c.reaches()
+  at = Operators.held(&c, at)
+  at.writes = true
+  return Places.past(&c, at, 0, type)
 }
 
 positional fn extreme(
@@ -1598,6 +1823,10 @@ positional fn nested_located(
   if kind == .Element { return element(&c, node) }
   if kind == .Part { return part_of(&c, node) }
   if kind == .Text { return quoted(&c, node) }
+  if kind == .Invoke {
+    let there = at_address(&c, node)
+    if there.gives == .place { return there }
+  }
   let found = expression(&c, node, Checking.Want(several = true))
   if found.gives != .parts or c.row(found.type).is.form != .reference { return found }
   var at = Records.leaf(&c, found, 0)
@@ -1608,7 +1837,12 @@ positional fn nested_located(
 /// The view that [node] gives. One that is not only a name or numbers is a value of its own from here on.
 export positional fn seen(c: &Checking.Checking, node: u32) -> Places.Seen {
   let from = c.draft.here()
-  var found = located(&c, node)
+  return seen_in(&c, located(&c, node), from, node)
+}
+
+// The same for [there], which [node] gave, whose code stands behind the mark [from].
+positional fn seen_in(c: &Checking.Checking, there: Checking.Found, from: u32, node: u32) -> Places.Seen {
+  var found = there
   if found.gives == .place and c.row(found.type).is.form == .view { found = Places.read(&c, found, from) }
   if not c.goes_on() { return Places.Seen() }
   var own = Places.seen(&c, standing(&c, found))
@@ -1636,7 +1870,7 @@ positional fn standing(c: &Checking.Checking, found: Checking.Found) -> Checking
 
 // [node] as an index or a length: a number, or a value of the type u64.
 positional fn counted(c: &Checking.Checking, node: u32) -> Checking.Found {
-  return Operators.into(&c, uncounted(&c, node), .u64)
+  return Operators.into(&c, uncounted(&c, node, true), .u64)
 }
 
 // [found] behind all code that is there, for a step that is put there again.
@@ -1647,12 +1881,10 @@ positional fn again(c: &Checking.Checking, found: Checking.Found) -> Checking.Fo
   return own
 }
 
-// The same in the type that it has, of which all that it may be is a u64.
-positional fn uncounted(c: &Checking.Checking, node: u32) -> Checking.Found {
-  let outer = c.cuts
-  c.cuts = false
-  var found = expression(&c, node, Checking.Want(type = c.plain(.u64), kind = .u64, exact = true))
-  c.cuts = outer
+// The same in the type that it has, of which all that it may be is a u64. Its sums may leave the type of their operands
+// if they are [exact].
+positional fn uncounted(c: &Checking.Checking, node: u32, exact: bool) -> Checking.Found {
+  var found = strict(&c, node, Checking.Want(type = c.plain(.u64), kind = .u64, exact = exact))
   if not c.goes_on() { return found }
   if found.gives == .whole and found.range.low >= 0 { return Numbers.settled(&c, found, .u64, node) }
   if not found.kind.is_integer() { return never(&c, "not proved: a whole number as an index", node) }
@@ -1730,7 +1962,7 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
   let all = seen(&c, c.part(node, 0))
   if not c.goes_on() { return Checking.Found() }
   let index = c.part(node, 1)
-  let given = uncounted(&c, index)
+  let given = uncounted(&c, index, true)
   var nth = Operators.into(&c, given, .u64)
   if not c.goes_on() { return nth }
   if not Places.is_inside(&c, nth, 1, all.length) {
@@ -1777,6 +2009,8 @@ positional fn part_of(c: &Checking.Checking, node: u32) -> Checking.Found {
   let mark = c.draft.here()
   var end = if high == nowhere then all.length else counted(&c, high)
   if not c.goes_on() { return end }
+  // A length that is known is put where the end would stand.
+  if high == nowhere and end.gives == .number { end.after = c.draft.here() }
   if high != nowhere and not Places.is_inside(&c, end, 0, all.length) {
     let _ = c.unproved("not proved: an end within its view", end, high)
   }
@@ -1809,7 +2043,7 @@ positional fn part_of(c: &Checking.Checking, node: u32) -> Checking.Found {
 positional fn asked_part(c: &Checking.Checking, node: u32, all: Places.Seen, type: u32) -> Checking.Found {
   let low = c.part(node, 1)
   let high = c.part(node, 2)
-  var first = uncounted(&c, low)
+  var first = uncounted(&c, low, true)
   if not c.goes_on() { return first }
   let takes_work = first.ease != .always
   if takes_work {
@@ -1818,7 +2052,7 @@ positional fn asked_part(c: &Checking.Checking, node: u32, all: Places.Seen, typ
     first.fresh = false
     let _ = c.draft.constant(first.kind, 0, c.labels.c)
   }
-  let end = if high == nowhere then all.length else uncounted(&c, high)
+  let end = if high == nowhere then all.length else uncounted(&c, high, true)
   if not c.goes_on() { return end }
   if high != nowhere and not Places.is_inside(&c, end, 0, all.length) {
     Elses.compare(&c, .at_most, as_count(&c, end), all.length)
@@ -1902,22 +2136,21 @@ positional fn sizes(
   return Bounds.between(low, max(low, sat(min(b.high, c.range(length).high) - a.low)))
 }
 
-// Text, whose bytes lie in the module.
+// Text, whose bytes lie in the module. Text without any has the address 0.
 positional fn quoted(c: &Checking.Checking, node: u32) -> Checking.Found {
   if c.function == nowhere { return never(&c, "constants of several numbers", node) }
-  let bytes = c.tree.tokens.value(c.tree.node(node).first)
-  if length(bytes) == 0 {
-    let nothing = c.value(c.draft.constant(.ptr, 0, c.labels.c), c.plain(.ptr), c.draft.here())
-    let of = c.entered(Types.Type(form = .view, of = c.plain(.u8)))
-    return Places.view(&c, of, nothing, c.number(.u64, 0, c.draft.here()), false)
+  if let own = &c.functions.items[c.function] {
+    own.effect = Pir.Effect(u8(own.effect) | u8(Pir.Effect.sim)) else .sim
   }
-  let from = c.module.data.count
-  c.kept.push_all(&c.module.data, bytes)
-  let row = Pir.Step(op = .address, symbol = text(&c, from, true))
-  let value = c.draft.put(row, c.draft.code.no_values(), Pir.single(kind = .ptr), Bounds.any, c.labels.p)
-  let at = c.value(value, c.plain(.ptr), c.draft.code.maker(value))
-  let own = &c.functions.items[c.function] else { return at }
-  own.effect = Pir.Effect(u8(own.effect) | u8(Pir.Effect.sim)) else .sim
+  let bytes = c.tree.tokens.value(c.tree.node(node).first)
+  var at = c.number(.ptr, 0, c.draft.here())
+  if length(bytes) != 0 {
+    let from = c.module.data.count
+    c.kept.push_all(&c.module.data, bytes)
+    let row = Pir.Step(op = .address, symbol = text(&c, from, true))
+    let value = c.draft.put(row, c.draft.code.no_values(), Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+    at = c.value(value, c.plain(.ptr), c.draft.code.maker(value))
+  }
   let type = c.entered(Types.Type(form = .view, of = c.plain(.u8)))
   return Places.view(&c, type, at, c.number(.u64, length(bytes), c.draft.here()), false)
 }
