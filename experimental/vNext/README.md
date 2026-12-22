@@ -21,7 +21,9 @@ dotnet build vNext.slnx -c Release
 The solution build also runs [`puckc ahead`](bootstrap/Compiler/README.md#what-the-next-process-finds).
 A project build skips it. If preparation fails, the first run builds what it needs.
 
-`puckc check <path>` checks sources and their examples. The older tests in
+`puckc check <path>` checks sources and their examples. `puckc states` plays every
+world and names those that end in another state than [states.txt](spec/states.txt) says.
+The older tests in
 C# (`bootstrap/Laws`) are being replaced and are run by name only:
 `dotnet run --project bootstrap/Laws -c Release --no-build -- front/cases`.
 See the [reference tables](spec/vectors/README.md) for format and arithmetic checks.

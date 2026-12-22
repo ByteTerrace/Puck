@@ -60,6 +60,8 @@ public static class Program {
                                                   Estimate each `workload` block with inlining and with every call kept separate,
                                                   for the baseline target (Zen 2) or with --upper the upper target (Zen 4),
                                                   and print the difference.
+        puckc states [--keep]                     Play every world of the checkout for ten minutes of its time, as fast as it computes,
+                                                  and name those that end in another state than spec/states.txt says. --keep writes it.
         puckc times [--keep] [--runs n]           Time each compiler stage on std, the node, and each world, cold and warm,
                                                   as the minimum of n builds (default 7), and flag any stage slower than
                                                   spec/times.txt beyond noise. --keep updates spec/times.txt.
@@ -132,7 +134,7 @@ public static class Program {
         if (Standby.Answer(args, directory, Console.Out, Console.Error) is { } answered) {
             return answered;
         }
-        if (args is [not ("format" or "explain" or "times" or "prices"), _, ..]) Ahead.Start();
+        if (args is [not ("format" or "explain" or "times" or "prices" or "states"), _, ..]) Ahead.Start();
         var exit = Run(args);
         if (exit != Misused) Standby.Leave(args, directory);
         return exit;
@@ -226,7 +228,7 @@ public static class Program {
                 case "--upper" when args[0] is "ask" or "prices" or "uses" or "find" or "facts": upper = true; break;
                 case "--and" when args[0] is "reference" or "ask" or "rename" or "change" or "move": programs.Add(paths = []); break;
                 case "--check" when args[0] == "format": fix = false; break;
-                case "--keep" when args[0] is "prices" or "times": fix = true; break;
+                case "--keep" when args[0] is "prices" or "times" or "states": fix = true; break;
                 case "--weave" when args[0] == "prices": weave = true; break;
                 case "--runs" when args[0] == "times" && i + 1 < args.Length: runs = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
                 case "--by" when args[0] == "facts" && i + 1 < args.Length: by = args[++i]; break;
@@ -336,6 +338,9 @@ public static class Program {
             var condition = others is [var said] ? said : "";
             paths.RemoveAll(others.Contains);
             return FactsTable.Say(paths.Count > 0 ? [paths] : Programs.All(Programs.Home()!), paths.Count == 0, condition, by, upper, most, Shelf.Of(output), Console.WriteLine, s => Console.Error.WriteLine($"puckc: {s}"), d => Report(d, false));
+        }
+        if (args is ["states", ..] && paths.Count == 0) {
+            return Programs.Home() is { } at ? States.Say(at, fix, Console.WriteLine) ? 0 : 1 : throw new IOException("puckc states must be run inside a Puck vNext checkout");
         }
         if (args is ["times", ..] && paths.Count == 0) {
             return Programs.Home() is { } at ? Times.Say(at, fix, runs, Console.WriteLine) == 0 ? 0 : 1 : throw new IOException("puckc times must be run inside a Puck vNext checkout");

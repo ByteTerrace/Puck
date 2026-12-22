@@ -37,6 +37,7 @@ This is the only place that says what is run.
 
 - **No suite is run unless the owner asks:** no laws (`bootstrap/Laws`), records, price board, planted mistakes, timings, or second platform, neither at a merge nor in the background.
 - Run `puckc check` on what you changed. After a change of the compiler, build it and make its seed (`puckc seed`).
+- **Before a merge, `puckc states`** (2 s, 15 s after a change of the compiler): it plays every world and names those that end in another state than `experimental/vNext/spec/states.txt` says. If you meant the change, run `puckc states --keep` and say in the commit why; if not, it is a mistake. `puckc why <world> <instance.field> --tick n` leads to where a value came from.
 - Write no C# law. Say what you did not check.
 
 ## Never game

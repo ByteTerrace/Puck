@@ -1,0 +1,14 @@
+# The state of each world after 36000 ticks with seed 7 and no input: `puckc states --keep` writes this.
+boats tick 36000 state 48fab3f7e36cf286ff4798ec51358a54
+cells tick 36000 state 6acff40f711ea344b09fde40f373f63d
+court tick 36000 state cb7d09b5cbb3a80a5415ea3dd9a3a07d
+east tick 36000 state 4eabf8c701f9baf8ca150a2fb86c2793
+marks tick 36000 state 262c6a36c96e0a819fb51bc6b2194308
+moon tick 36000 state 833dc242ba196a8bda2faec16ec4d5a1
+nightshift tick 36000 state bbd8464131920adfa862653a155654e7
+pinball tick 36000 state c61f7eb483c1acb3db72835f87c81467
+shoal tick 36000 state eaae18713f5efbb637a658d76e07caef
+slice tick 36000 state 428bcc803f89c3f5ff48baa8ed9e7fb6
+stroll tick 36000 state a8116666146ed7096ef8cbb650c773ef
+tide tick 18000 state a83cac579038fb11e03b3b301ccb19fb
+west tick 36000 state ecfc30cd31ec4fa505764ee8ff8d97b2
