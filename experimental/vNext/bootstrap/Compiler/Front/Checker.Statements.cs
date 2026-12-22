@@ -1011,6 +1011,10 @@ public sealed partial class Checker {
         var moved = p.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && TermOf(new Read(p)) is { } now && (was ?? now) is var old && Stepped(value, old, was is null) is var (rest, plus)
             ? flow.Shifted(old, now, rest, plus) : null;
         Settle(p, value);
+        if (IsWhole(p) && p.Root is { Mutable: false, Kind: VariableKind.Local }) {
+            if (value.Type == Ty.Bool) flow.Tells(p.Root, value, Range.Exactly(1), Range.Exactly(0));
+            else if (value.Type.Scalar is { IsInt: true, IsVector: false } && Unled(value) is Choose { Condition: var asked, A: var yes, B: var no }) flow.Tells(p.Root, asked, yes.Range, no.Range);
+        }
         foreach (var (sum, most) in moved ?? []) {
             flow.Know(sum, most);
             if (sum.Names.Count == 2 && sum.Names.FirstOrDefault(n => n.Value == 1).Key is { Root: not null } more && sum.Names.FirstOrDefault(n => n.Value == -1).Key is { Root: not null } less) flow.Learn(more, -most, less);

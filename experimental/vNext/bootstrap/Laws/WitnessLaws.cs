@@ -238,7 +238,42 @@ static class WitnessLaws {
         ("facts", Facts, 40),
         ("relations", Relations, 40),
         ("members", Members, 40),
+        ("choices", Choices, 40),
     ];
+
+    /// <summary>
+    /// Conditions that a <c>let</c> keeps, as a truth or as one of two values, and that are asked for by that <c>let</c> later: at once, after a name or a
+    /// place in them was written, in a loop that writes them, and by way of a second <c>let</c>.
+    /// </summary>
+    static string[] Choices(Random rng) {
+        T Any<T>(params T[] of) => of[rng.Next(of.Length)];
+        string Function(int n) {
+            string Limits() => rng.Next(-20, 15) is var low ? $"i64 in {low}..={low + rng.Next(1, 20)}" : "";
+            var kept = new List<(string Name, bool Truth)>();
+            // Few names in each function, so that a condition, a write and a read meet in one of them.
+            string[] few = [Any("v", "s.p", "s.row[k]"), Any("w", "s.q", "s.row[2]"), Any("a", "b")];
+            string Name() => Any(few);
+            string Beside() => rng.Next(2) == 0 ? $"{rng.Next(-20, 21)}" : Name();
+            string Asked() => kept.Count > 0 && rng.Next(5) == 0 ? Told() : $"{Name()} {Any("<", "<=", ">", ">=", "==", "!=")} {Beside()}{Any("", "", " + 1", " - 2")}";
+            string Told() => Any(kept.ToArray()) is var (name, truth) && truth ? Any(name, $"not {name}") : $"{name} {Any("<", "<=", ">", ">=", "==", "!=")} {rng.Next(-2, 3)}";
+            string Keep() {
+                var truth = rng.Next(2) == 0;
+                var made = $"let k{kept.Count} = {(truth ? "" : "if ")}{Asked()}{Any("", "", $" and {Asked()}", $" or {Asked()}")}{(truth ? "" : $" then {Any("0", "1", "2", Name())} else {Any("0", "0", "-1", Name())}")} ";
+                kept.Add(($"k{kept.Count}", truth));
+                return made;
+            }
+            string Write() => $"{Any(few[0], few[1], "s.row[k]")} = {Any($"clamp({Name()} {Any("+", "-")} {rng.Next(1, 9)})", Name())} ";
+            var reads = 0;
+            string Reads() => $"let r{reads++} = {few[0]} - {Any(few[1], few[2])} let r{reads++} = {few[1]} - {few[2]} ";
+            string Ask() => $"if {Told()}{Any("", "", $" and {Told()}")} {{ {Reads()}}} {Any("", $"else {{ {Reads()}}} ")}";
+            string Turn() => $"{Any("", Write())}{Keep()}{Any("", Keep())}{Any("", Write(), Write())}{Ask()}{Any("", Write() + Ask())}";
+            var first = Turn();
+            var (known, turn) = (kept.Count, rng.Next(2) == 0 ? $"for i in 0..{rng.Next(1, 5)} {{ {Turn()}}} " : "");
+            kept.RemoveRange(known, kept.Count - known);
+            return $"fn c{n}(s: &Kept, a: {Limits()}, b: {Limits()}, k: u32 in 0..=3) {{ var v: i64 in -20..=40 = a var w: i64 in -20..=40 = b {first}{turn}{Ask()}}}";
+        }
+        return ["module Choices struct Kept { p: i64 in -20..=40 row: [i64 in -20..=40; 4] q: i64 in -20..=40 }", .. Enumerable.Range(0, 40).Select(Function)];
+    }
 
     /// <summary>As <see cref="Places"/>, with values of a type left open among the numbers, before them and behind them, which are written too.</summary>
     static string[] OpenPlaces(Random rng) {

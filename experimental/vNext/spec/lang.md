@@ -1554,6 +1554,8 @@ lanes before comparing them.
 - `let s = v[0..n]` gives `length(s) <= n`. A slice retains a length
   bound for a constant start or two offsets from one name (`v[n - 8..n]`).
 - The limits of `clamp` may move together, as in `clamp(y, mid - 4, mid + 4)`.
+- A `let` made under a condition says later which way it went. After `let next = if at < n then s[at] else 0`, a `next` that is not 0 says
+  that `at < n`, as `last` does after `let last = at >= n`. That holds until a name in the condition may be written.
 - `wrap` and `sat` establish no relations. A `for` counter retains its
   original bounds only inside the loop.
 
