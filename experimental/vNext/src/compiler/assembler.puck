@@ -288,8 +288,7 @@ const line: u32 = 64
 positional fn loop_length(notes: [Note], placed: &[Placed], i: u32) -> u32 {
   var last: u32 = 0
   var all: u32 = 0
-  for k in 0..min(length(notes), length(placed)) {
-    if k <= i { continue }
+  for k in u64(i) + 1..min(length(notes), length(placed)) {
     let n = notes[k]
     if last == 0 {
       if n.what == .jump or n.what == .align { return 0 }
