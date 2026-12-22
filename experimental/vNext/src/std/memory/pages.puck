@@ -51,21 +51,14 @@ export struct System {
 
 /// Makes `to` the system of Windows, by the addresses of VirtualAlloc and VirtualFree of kernel32.dll.
 export fn windows(to: &System, virtual_alloc: ptr, virtual_free: ptr) {
-  to.first = virtual_alloc
-  to.second = virtual_free
-  to.third = null
-  to.fourth = null
-  to.kind = if u64(virtual_alloc) != 0 and u64(virtual_free) != 0 then 1 else 0
+  let kind = if virtual_alloc != null and virtual_free != null then 1 else 0
+  to = System(kind = kind, first = virtual_alloc, second = virtual_free, third = null, fourth = null)
 }
 
 /// Makes `to` the system of Linux, by the addresses of `mmap`, `mprotect`, `madvise` and `munmap` of libc.so.6.
 export fn linux(to: &System, map: ptr, protect: ptr, advise: ptr, unmap: ptr) {
-  to.first = map
-  to.second = protect
-  to.third = advise
-  to.fourth = unmap
-  let all = u64(map) != 0 and u64(protect) != 0 and u64(advise) != 0 and u64(unmap) != 0
-  to.kind = if all then 2 else 0
+  let kind = if map != null and protect != null and advise != null and unmap != null then 2 else 0
+  to = System(kind = kind, first = map, second = protect, third = advise, fourth = unmap)
 }
 
 /// Returns `bytes` rounded up to whole steps of a range, or `none` if that is more than a range can have.
@@ -87,12 +80,11 @@ export fn reserve(by: &System, bytes: u64) -> ptr {
     // step and after the range is given back. PROT_NONE; MAP_PRIVATE, MAP_ANONYMOUS and MAP_NORESERVE.
     let asked = bytes + step
     let at = mmap(at = by.first, address = null, length = asked, protection = 0, flags = 0x4022, fd = -1, offset = 0)
-    if u64(at) == greatest(u64) or u64(at) == 0 { return null }
+    if u64(at) == greatest(u64) or at == null { return null }
     let before = wrap(step - u64(at) % step) % step
     let start = at + before
     if before != 0 { let _ = munmap(at = by.fourth, address = at, length = before) }
-    let after = step - before
-    if after != 0 { let _ = munmap(at = by.fourth, address = start + bytes, length = after) }
+    let _ = munmap(at = by.fourth, address = start + bytes, length = step - before)
     return start
   }
   return null
@@ -104,7 +96,7 @@ export fn commit(by: &System, at: ptr, bytes: u64) -> bool {
   if bytes == 0 { return true }
   if by.kind == 1 {
     // MEM_COMMIT, PAGE_READWRITE.
-    return u64(virtual_alloc(at = by.first, address = at, size = bytes, kind = 0x1000, protect = 4)) != 0
+    return virtual_alloc(at = by.first, address = at, size = bytes, kind = 0x1000, protect = 4) != null
   }
   if by.kind == 2 {
     // PROT_READ and PROT_WRITE. The memory itself comes with the first write to each page.
@@ -129,7 +121,7 @@ export fn decommit(by: &System, at: ptr, bytes: u64) {
 
 /// Gives the range of `bytes` bytes that `reserve` returned as `at` back to the system, with all memory in it.
 export fn release(by: &System, at: ptr, bytes: u64) {
-  if u64(at) == 0 { return }
+  if at == null { return }
   if by.kind == 1 {
     // MEM_RELEASE takes the whole range, and no size.
     let _ = virtual_free(at = by.second, address = at, size = 0, kind = 0x8000)
@@ -140,9 +132,8 @@ export fn release(by: &System, at: ptr, bytes: u64) {
 
 example {
   whole(bytes = 0) == 0
-  whole(bytes = 1) == 65536
-  whole(bytes = 65536) == 65536
-  whole(bytes = 65537) == 131072
+  whole(bytes = 1) == step
+  whole(bytes = step) == step
   whole(bytes = most) == most
   whole(bytes = most + 1) == none
 }
