@@ -16,9 +16,9 @@
 ///       ...
 ///     }
 ///
-/// To pass over the regions of a step instead, go on at `after`. Nothing is taken out of the middle of a function. A
-/// pass that changes one reads its rows through a `Body`, writes the new code behind all others between `begin` and
-/// `finish`, and puts the new `Function` in the place of the old. The old rows stay until the source is reset.
+/// To pass over the regions of a step instead, go on at [after]. Nothing is taken out of the middle of a function. A
+/// pass that changes one reads its rows through a [Body], writes the new code behind all others between [begin] and
+/// [finish], and puts the new [Function] in the place of the old. The old rows stay until the source is reset.
 ///
 /// The text form leaves out where in a source a step comes from and what a `workload` measured, and so do the tables.
 module Pir
@@ -31,14 +31,14 @@ import Rooms
 /// In place of the number of a value, a step or a region: there is none.
 export const nowhere: u32 = greatest(u32)
 
-/// Rows of a table that stand one after another: `count` of them from `at` on.
+/// Rows of a table that stand one after another: [count] of them from [at] on.
 export struct Span { at: u32 = 0 count: u32 = 0 }
 
 /// The type of a value.
 export struct Type {
   kind: Kinds.Kind = .none  /// The kind of each lane, `none` where there is no type.
   lanes: u8 = 0  /// How many lanes: 1 for a single number, 2 to 4, or as many as 32 bytes hold.
-  open: u16 = 0  /// Which of the types that its function leaves open it is, for the kind `open`.
+  open: u16 = 0  /// Which of the types that its function leaves open it is, for the kind [open].
 }
 
 /// What a function may do (`spec/pir.md` §4). The bits are those of Effect in bootstrap/Pir.
@@ -74,7 +74,7 @@ export enum Mode: u8 {
   saturate = 2         /// The end of the type on that side.
 }
 
-/// How well a processor can tell beforehand which way a `Op.branch` goes. Only the estimate of time asks.
+/// How well a processor can tell beforehand which way a [Op.branch] goes. Only the estimate of time asks.
 export enum Answers: u8 {
   learnt = 0           /// It learns to.
   guessed = 1          /// It depends on data.
@@ -84,22 +84,22 @@ export enum Answers: u8 {
 /// More that is said of a step.
 export flags Traits: u8 {
   none = 0
-  /// The last operand is the one that may be missing: the seed of `Op.hash_values`, the condition of `Op.next`.
+  /// The last operand is the one that may be missing: the seed of [Op.hash_values], the condition of [Op.next].
   optional = 1
-  indexed = 2          /// The first parameter of the `Op.loop` is its counter.
-  ends = 4             /// The `Op.loop` ends by its own condition no later than by its bound.
-  variadic = 8         /// The function that `Op.call_pointer` calls takes any number of arguments.
-  nonzero = 16         /// `Op.prove` excludes zero too.
+  indexed = 2          /// The first parameter of the [Op.loop] is its counter.
+  ends = 4             /// The [Op.loop] ends by its own condition no later than by its bound.
+  variadic = 8         /// The function that [Op.call_pointer] calls takes any number of arguments.
+  nonzero = 16         /// [Op.prove] excludes zero too.
 }
 
-/// What a step does. Its `Step.operands` are named here in their order, and stand in one list whatever they are for.
-/// `text` in PirText has the spelling of each.
+/// What a step does. Its [Step.operands] are named here in their order, and stand in one list whatever they are for.
+/// [text] in PirText has the spelling of each.
 export enum Op: u8 {
   nothing = 0            /// No step: what room from a source holds before one is written there.
-  constant = 1           /// Gives the lanes at `Step.extra` in `Body.numbers`.
-  add = 2                /// Adds two values, by `Step.mode`.
-  subtract = 3           /// Takes the second from the first, by `Step.mode`.
-  multiply = 4           /// Multiplies two values, by `Step.mode`.
+  constant = 1           /// Gives the lanes at [Step.extra] in [Body.numbers].
+  add = 2                /// Adds two values, by [Step.mode].
+  subtract = 3           /// Takes the second from the first, by [Step.mode].
+  multiply = 4           /// Multiplies two values, by [Step.mode].
   divide = 5             /// Divides the first by the second.
   remainder = 6          /// Gives what that division leaves.
   least = 7              /// Gives the smaller of two.
@@ -107,7 +107,7 @@ export enum Op: u8 {
   bits_and = 9           /// Gives the bits that both have.
   bits_or = 10           /// Gives the bits that either has.
   bits_xor = 11          /// Gives the bits that one of the two has.
-  shift_left = 12        /// Shifts the first by the second, by `Step.mode`.
+  shift_left = 12        /// Shifts the first by the second, by [Step.mode].
   shift_right = 13       /// Shifts the first down by the second, with its sign.
   rotate_left = 14       /// Turns the bits of the first by the second.
   rotate_right = 15      /// Turns them the other way.
@@ -117,7 +117,7 @@ export enum Op: u8 {
   subtract_borrow = 19   /// Subtracts with a borrow, and gives the word and the borrow.
   deposit = 20           /// Puts the low bits of the first at the set bits of the second.
   gather = 21            /// Puts the bits of the first at the set bits of the second into the low bits.
-  table = 22             /// Gives the bitwise function of three vectors that the byte `Step.number` says.
+  table = 22             /// Gives the bitwise function of three vectors that the byte [Step.number] says.
   lanes_equal = 23       /// Sets all bits of each lane that two vectors have in common.
   lanes_blend = 24       /// Takes each lane from the second or the third by the first.
   lanes_sum = 25         /// Adds the lanes in each eight bytes.
@@ -147,7 +147,7 @@ export enum Op: u8 {
   at_most = 48           /// Compares two values.
   greater = 49           /// Compares two values.
   at_least = 50          /// Compares two values.
-  hash_values = 51       /// Hashes values, from the seed at the end if `Traits.optional` says so.
+  hash_values = 51       /// Hashes values, from the seed at the end if [Traits.optional] says so.
   select = 52            /// Gives the second if the first holds, else the third.
   clamp = 53             /// Holds the first between the second and the third.
   shade_root = 54        /// The square root of a shader.
@@ -166,40 +166,40 @@ export enum Op: u8 {
   narrow = 67            /// Gives the nearest number of a smaller type.
   wrap = 68              /// Gives the low bits.
   raw = 69               /// Gives the same bits as another type.
-  prove = 70             /// Gives its operand, which lies between the two numbers at `Step.extra`.
+  prove = 70             /// Gives its operand, which lies between the two numbers at [Step.extra].
   vector = 71            /// Gives a vector of its operands.
-  extract = 72           /// Gives lane `Step.number`.
-  insert = 73            /// Gives the first with the second in lane `Step.number`.
-  load = 74              /// Reads at an address and `Step.number` bytes, and `Step.extra` in `Body.distances`.
-  /// Writes the first at the second and `Step.number` bytes, and `Step.extra` in `Body.distances`.
+  extract = 72           /// Gives lane [Step.number].
+  insert = 73            /// Gives the first with the second in lane [Step.number].
+  load = 74              /// Reads at an address and [Step.number] bytes, and [Step.extra] in [Body.distances].
+  /// Writes the first at the second and [Step.number] bytes, and [Step.extra] in [Body.distances].
   store = 75
-  /// Writes the second at the first and `Step.number` bytes, and gives what was there, in one step.
+  /// Writes the second at the first and [Step.number] bytes, and gives what was there, in one step.
   exchange = 76
   exchange_add = 77      /// Adds the second there, and gives what was there.
   exchange_if = 78       /// Writes the third there if the second was there, and gives what was.
-  /// Gives an address and `Step.number` bytes, and `Step.extra` in `Body.distances`. The second operand counts
-  /// `Step.holds`.
+  /// Gives an address and [Step.number] bytes, and [Step.extra] in [Body.distances]. The second operand counts
+  /// [Step.holds].
   offset = 79
-  push = 80              /// Reads the member `Step.member` of the push block `Step.symbol`.
+  push = 80              /// Reads the member [Step.member] of the push block [Step.symbol].
   discard = 81           /// Ends a fragment without a colour.
   shown = 82             /// Reads a word of the snapshot.
   computed = 83          /// Reads an element of what a compute stage wrote.
-  lookup = 84            /// Reads an element of the table `Step.symbol`.
-  address = 85           /// Gives the address of `Step.symbol`.
-  /// Gives `Step.number` bytes of the frame, of which as many are zeroed as the operand says, or all.
+  lookup = 84            /// Reads an element of the table [Step.symbol].
+  address = 85           /// Gives the address of [Step.symbol].
+  /// Gives [Step.number] bytes of the frame, of which as many are zeroed as the operand says, or all.
   stack = 86
-  index = 87             /// Gives the address of an element: `Step.number` bytes for each, or those of `Step.shape`.
-  call = 88              /// Calls `Step.symbol`, with `Step.extra` in `Body.fillers` for what that leaves open.
-  call_pointer = 89      /// Calls the function at the first operand by `Step.convention` with the others.
-  /// Runs `Step.symbol` over the steps of a loop on several cores, `Step.number` steps at a time.
+  index = 87             /// Gives the address of an element: [Step.number] bytes for each, or those of [Step.shape].
+  call = 88              /// Calls [Step.symbol], with [Step.extra] in [Body.fillers] for what that leaves open.
+  call_pointer = 89      /// Calls the function at the first operand by [Step.convention] with the others.
+  /// Runs [Step.symbol] over the steps of a loop on several cores, [Step.number] steps at a time.
   split = 90
-  branch = 91            /// Runs `Step.region` if its operand holds, else `Step.other`.
-  /// Runs `Step.region` up to `Step.number` times, or without a limit for 0. The operands are the first values of what
+  branch = 91            /// Runs [Step.region] if its operand holds, else [Step.other].
+  /// Runs [Step.region] up to [Step.number] times, or without a limit for 0. The operands are the first values of what
   /// it carries.
   loop = 92
   fault = 93             /// Ends the program with the message at an address.
-  yield = 94             /// Ends a region of a `Op.branch` with its results.
-  /// Ends a turn of a `Op.loop` with what the next one gets, if the last operand, where there is one, holds.
+  yield = 94             /// Ends a region of a [Op.branch] with its results.
+  /// Ends a turn of a [Op.loop] with what the next one gets, if the last operand, where there is one, holds.
   next = 95
   leave = 96             /// Ends the function with its results.
 }
@@ -212,27 +212,27 @@ export struct Step {
   convention: Convention = .puck
   traits: Traits = .none
   results: Span = Span()  /// The values that it defines.
-  operands: Span = Span()  /// The values that it reads, in `Body.operands`.
-  extra: Span = Span()  /// What else belongs to it, in the table that its `op` names.
+  operands: Span = Span()  /// The values that it reads, in [Body.operands].
+  extra: Span = Span()  /// What else belongs to it, in the table that its [op] names.
   region: u32 = 0  /// The first region that belongs to it, or 0: region 0 is the function's own.
-  other: u32 = 0  /// The region that a `Op.branch` runs otherwise, or 0.
-  symbol: u32 = 0  /// The function, table, cell or push block that it names, in the module's `Module.symbols`.
-  member: u32 = 0  /// The member of a push block, in the module's `Module.symbols`.
-  shape: u32 = 0  /// What an element of `Op.index` is, in the module's `Module.shapes`, or 0.
+  other: u32 = 0  /// The region that a [Op.branch] runs otherwise, or 0.
+  symbol: u32 = 0  /// The function, table, cell or push block that it names, in the module's [Module.symbols].
+  member: u32 = 0  /// The member of a push block, in the module's [Module.symbols].
+  shape: u32 = 0  /// What an element of [Op.index] is, in the module's [Module.shapes], or 0.
   /// The bytes that can be read behind the address that it gives, or 0 where nothing says how many.
   holds: u32 = 0
-  buffer: u32 = 0  /// The buffer that the address read by a `Op.load` lies in, from 1, or 0.
-  /// How many operands of a `Op.call` the functions among its fillers change. They follow the arguments.
+  buffer: u32 = 0  /// The buffer that the address read by a [Op.load] lies in, from 1, or 0.
+  /// How many operands of a [Op.call] the functions among its fillers change. They follow the arguments.
   carried: u32 = 0
   shared: u32 = 0  /// How many of them those functions only read. They come last.
-  number: i64 = 0  /// The number that its `op` speaks of.
+  number: i64 = 0  /// The number that its [op] speaks of.
 }
 
 /// A value.
 export struct Value {
   type: Type = Type()
-  name: Span = Span()  /// Its name, in the `Module.names` of the function.
-  step: u32 = 0  /// The step that defines it, or `nowhere` for a parameter of its region.
+  name: Span = Span()  /// Its name, in the [Module.names] of the function.
+  step: u32 = 0  /// The step that defines it, or [nowhere] for a parameter of its region.
   region: u32 = 0  /// The region in which it is defined. It can be read there and in the regions within.
 }
 
@@ -241,11 +241,11 @@ export struct Region {
   params: Span = Span()  /// The values that it starts with.
   first: u32 = 0  /// Its first step.
   end: u32 = 0  /// The step after its last, or 0 while it is being written.
-  owner: u32 = 0  /// The step that it belongs to, or `nowhere` for the function's own.
+  owner: u32 = 0  /// The step that it belongs to, or [nowhere] for the function's own.
   parent: u32 = 0  /// The region that this step stands in.
 }
 
-/// Bytes that hang on a type left open: over `nth` elements of a shape, or up to its part `nth`.
+/// Bytes that hang on a type left open: over [nth] elements of a shape, or up to its part [nth].
 export struct Distance { shape: u32 = 0 nth: u32 = 0 part: bool = false }
 
 /// What a call hands over for something that its callee leaves open: a function, or a type by its shape.
@@ -254,17 +254,17 @@ export struct Filler {
   shape: u32 = 0  /// The shape of the type, or 0.
 }
 
-/// What a function leaves open: a function that it calls by `name`, or a type.
+/// What a function leaves open: a function that it calls by [name], or a type.
 export struct Opening {
-  name: u32 = 0  /// Its name, in `Module.symbols`.
+  name: u32 = 0  /// Its name, in [Module.symbols].
   is_type: bool = false  /// Whether it is a type.
-  takes: Span = Span()  /// The types of the function's parameters, in `Module.types`.
-  gives: Span = Span()  /// The types of its results, in `Module.types`.
+  takes: Span = Span()  /// The types of the function's parameters, in [Module.types].
+  gives: Span = Span()  /// The types of its results, in [Module.types].
 }
 
 /// What a parameter or result of a shader stage is bound to.
 export struct Binding {
-  name: u32 = 0  /// What it says after `@`, in `Module.symbols`, or 0 for nothing.
+  name: u32 = 0  /// What it says after `@`, in [Module.symbols], or 0 for nothing.
   number: u32 = 0  /// The number behind it in parentheses.
   numbered: bool = false  /// Whether there is one.
 }
@@ -273,29 +273,29 @@ export struct Binding {
 export struct Param {
   binding: Binding = Binding()
   holds: u32 = 0  /// The bytes that can be read behind it for the whole call, or 0 where nothing says how many.
-  times: u32 = nowhere  /// The parameter that these bytes are to be multiplied by, or `nowhere`.
-  behind: u32 = 0  /// The shape of what lies there, in `Module.shapes`, where it hangs on a type left open, or 0.
+  times: u32 = nowhere  /// The parameter that these bytes are to be multiplied by, or [nowhere].
+  behind: u32 = 0  /// The shape of what lies there, in [Module.shapes], where it hangs on a type left open, or 0.
 }
 
 /// A result of a function.
 export struct Outcome { type: Type = Type() binding: Binding = Binding() }
 
-/// A function. Its code is the rows that the spans from `steps` on say, and region 0 is its body. The first values are
+/// A function. Its code is the rows that the spans from [steps] on say, and region 0 is its body. The first values are
 /// its parameters.
 export struct Function {
-  name: u32 = 0  /// Its name, in `Module.symbols`.
+  name: u32 = 0  /// Its name, in [Module.symbols].
   effect: Effect = .pure
   stage: Stage = .none
   /// How it is called, other than as a function of this language, where a system or driver calls it.
   inbound: Convention = .puck
-  counted: bool = false  /// Whether `depth` is kept by counting while it runs.
-  push: u32 = 0  /// The push block that it reads, in `Module.symbols`, or 0.
+  counted: bool = false  /// Whether [depth] is kept by counting while it runs.
+  push: u32 = 0  /// The push block that it reads, in [Module.symbols], or 0.
   local: u32x3 = u32x3(0)  /// The size of a group of a compute stage.
   depth: u32 = 0  /// The most of its calls that are open at once, or 0 for one that states none.
   calls: u64 = 0  /// The most calls in all from one from outside, or 0.
-  params: Span = Span()  /// In `Module.params`.
-  gives: Span = Span()  /// Its results, in `Module.outcomes`.
-  takes: Span = Span()  /// What it leaves open, in `Module.openings`.
+  params: Span = Span()  /// In [Module.params].
+  gives: Span = Span()  /// Its results, in [Module.outcomes].
+  takes: Span = Span()  /// What it leaves open, in [Module.openings].
   steps: Span = Span()
   values: Span = Span()
   regions: Span = Span()
@@ -308,38 +308,38 @@ export struct Function {
 
 /// A push block, and a member of one.
 export struct Push {
-  name: u32 = 0  /// Its name, in `Module.symbols`.
+  name: u32 = 0  /// Its name, in [Module.symbols].
   size: u32 = 0  /// Its bytes.
-  members: Span = Span()  /// In `Module.members`.
+  members: Span = Span()  /// In [Module.members].
 }
 
 /// A member of a push block.
 export struct Member {
-  name: u32 = 0  /// Its name, in `Module.symbols`.
+  name: u32 = 0  /// Its name, in [Module.symbols].
   offset: u32 = 0  /// The byte at which it begins.
   type: Type = Type()
 }
 
-/// A table of numbers. They lie in `Module.data`, each in as many bytes as its kind takes, the lowest first.
+/// A table of numbers. They lie in [Module.data], each in as many bytes as its kind takes, the lowest first.
 export struct Table {
-  name: u32 = 0  /// Its name, in `Module.symbols`.
+  name: u32 = 0  /// Its name, in [Module.symbols].
   type: Type = Type()
   count: u32 = 0  /// How many numbers it has.
-  at: u32 = 0  /// The byte of `Module.data` at which they begin.
+  at: u32 = 0  /// The byte of [Module.data] at which they begin.
 }
 
 /// A function of another module or of a library.
 export struct External {
-  name: u32 = 0  /// Its name, in `Module.symbols`.
+  name: u32 = 0  /// Its name, in [Module.symbols].
   convention: Convention = .puck
   effect: Effect = .pure
-  variadic: bool = false  /// Whether it takes any number of arguments after `takes`.
+  variadic: bool = false  /// Whether it takes any number of arguments after [takes].
   versioned: bool = false  /// Whether it names a version.
-  library: u32 = 0  /// The module or library, in `Module.symbols`.
-  symbol: u32 = 0  /// Its name there, in `Module.symbols`.
-  version: u32 = 0  /// The version of the symbol, in `Module.symbols`.
-  takes: Span = Span()  /// The types of its parameters, in `Module.types`.
-  gives: Span = Span()  /// The types of its results, in `Module.types`.
+  library: u32 = 0  /// The module or library, in [Module.symbols].
+  symbol: u32 = 0  /// Its name there, in [Module.symbols].
+  version: u32 = 0  /// The version of the symbol, in [Module.symbols].
+  takes: Span = Span()  /// The types of its parameters, in [Module.types].
+  gives: Span = Span()  /// The types of its results, in [Module.types].
 }
 
 /// How a type lies in memory (`spec/pir.md` §3.8): one value, elements in a row, or parts one after another. Equal
@@ -348,26 +348,26 @@ export struct Shape {
   type: Type = Type()  /// The one value, or the kind `none`.
   each: u32 = 0  /// The shape of an element, or 0 where it has parts.
   count: u32 = 0  /// How many elements.
-  parts: Span = Span()  /// The shapes of the parts, in `Module.parts`.
+  parts: Span = Span()  /// The shapes of the parts, in [Module.parts].
   align: u32 = 0  /// The least alignment of the whole in bytes, for one with parts.
 }
 
-/// A module. `Module.symbols` 0 is the empty name and `Module.shapes` 0 stands for no shape, so that a zero says that
+/// A module. [Module.symbols] 0 is the empty name and [Module.shapes] 0 stands for no shape, so that a zero says that
 /// there is none.
 export struct Module {
-  name: u32            /// Its name, in `symbols`.
-  text: Lists.List(u8)           /// The bytes of the names in `symbols`.
-  symbols: Lists.List(Span)      /// Each name that stands in the module, once, in `text`.
+  name: u32            /// Its name, in [symbols].
+  text: Lists.List(u8)           /// The bytes of the names in [symbols].
+  symbols: Lists.List(Span)      /// Each name that stands in the module, once, in [text].
   symbol_index: Maps.Index       /// The symbols by the hash of their text.
   shapes: Lists.List(Shape)      /// Each shape that stands in it, once.
   shape_index: Maps.Index        /// The shapes by their hash.
   parts: Lists.List(u32)         /// The shapes that others are made of.
-  types: Lists.List(Type)        /// The types of parameters and results of `externals` and `openings`.
+  types: Lists.List(Type)        /// The types of parameters and results of [externals] and [openings].
   pushes: Lists.List(Push)
   members: Lists.List(Member)
   tables: Lists.List(Table)
   data: Lists.List(u8)           /// The numbers of the tables.
-  cells: Lists.List(u32)         /// The names of the cells, in `symbols`.
+  cells: Lists.List(u32)         /// The names of the cells, in [symbols].
   externals: Lists.List(External)
   functions: Lists.List(Function)
   params: Lists.List(Param)
@@ -396,13 +396,13 @@ export struct Body {
   names: [u8]
 }
 
-/// The type of one value of `kind`.
+/// The type of one value of [kind].
 export fn single(kind: Kinds.Kind) -> Type { return Type(kind = kind, lanes = 1) }
 
-/// The type of `lanes` values of `kind`.
+/// The type of [lanes] values of [kind].
 export fn vector(kind: Kinds.Kind, lanes: u8) -> Type { return Type(kind = kind, lanes = lanes) }
 
-/// The type of one lane of `of`.
+/// The type of one lane of [of].
 export fn lane(of: Type) -> Type { return Type(kind = of.kind, lanes = 1, open = of.open) }
 
 // Makes the first rows of a module that has none.
@@ -412,20 +412,20 @@ positional fn start(m: &Module, from: &Memory.Source) -> bool {
       and Rooms.push(to = &m.shapes, item = Shape(), from = &from)
 }
 
-/// The rows of `of` that `span` says, or `none` where not all of them lie there. They can be read until a row is pushed
+/// The rows of [of] that [span] says, or `none` where not all of them lie there. They can be read until a row is pushed
 /// to their table.
 export fn rows(of: [T], span: Span) -> [T]? where T in any {
   let part = of[span.at..u64(span.at) + span.count] else { return none }
   return part
 }
 
-/// The text of the symbol numbered `symbol`, empty for one that there is not.
+/// The text of the symbol numbered [symbol], empty for one that there is not.
 export fn text(of: &Module, symbol: u32) -> [u8] {
   let span = of.symbols.get(symbol) else { return "" }
   return rows(of = of.text.items, span = span) else ""
 }
 
-/// The number of the symbol `name`, or `none` if nothing in the module has the name.
+/// The number of the symbol [name], or `none` if nothing in the module has the name.
 export fn find(of: &Module, name: [u8]) -> u32? {
   if length(name) == 0 { return 0 }
   return of.symbol_index.find(
@@ -434,7 +434,7 @@ export fn find(of: &Module, name: [u8]) -> u32? {
   )
 }
 
-/// The number of the symbol `name`, which it gets here if the module does not have it yet, or `none` if `from` has no
+/// The number of the symbol [name], which it gets here if the module does not have it yet, or `none` if [from] has no
 /// room.
 export fn symbol(of: &Module, name: [u8], from: &Memory.Source) -> u32? {
   if not of.start(&from) { return none }
@@ -449,8 +449,8 @@ export fn symbol(of: &Module, name: [u8], from: &Memory.Source) -> u32? {
   return number
 }
 
-/// The number of the shape `like` with `parts`, which it gets here if the module does not have it yet, or `none` if
-/// `from` has no room. What `like` says of its parts is not read.
+/// The number of the shape [like] with [parts], which it gets here if the module does not have it yet, or `none` if
+/// [from] has no room. What [like] says of its parts is not read.
 export fn shape(of: &Module, like: Shape, parts: [u32], from: &Memory.Source) -> u32? {
   if not of.start(&from) { return none }
   var hash = hash(like.each, hash(like.type))
@@ -498,10 +498,10 @@ export fn begin(of: &Module) -> Function {
   )
 }
 
-// Has the rows of `span` go on up to the end of a table that has `count`.
+// Has the rows of [span] go on up to the end of a table that has [count].
 positional fn through(span: &Span, count: u32) { span.count = sat(count - span.at) }
 
-/// Has `function` end where the tables of the module end, after `begin` and all of its rows.
+/// Has [function] end where the tables of the module end, after [begin] and all of its rows.
 export fn finish(of: &Module, function: &Function) {
   function.steps.through(of.steps.count)
   function.values.through(of.values.count)
@@ -513,7 +513,7 @@ export fn finish(of: &Module, function: &Function) {
   function.names.through(of.names.count)
 }
 
-/// Shows the code of `function` in `to`. Returns `false` if its rows do not lie in the module's tables.
+/// Shows the code of [function] in [to]. Returns `false` if its rows do not lie in the module's tables.
 export fn show(of: &Module, function: Function, to: &Body) -> bool {
   let f = function
   to.params = rows(of = of.params.items, span = f.params) else { return false }
@@ -528,19 +528,19 @@ export fn show(of: &Module, function: Function, to: &Body) -> bool {
   return true
 }
 
-/// The function that `symbol` names, or `none`.
+/// The function that [symbol] names, or `none`.
 export fn function(of: &Module, symbol: u32) -> Function? {
   let all = of.functions.used()
   for i in 0..length(all) { if all[i].name == symbol { return all[i] } }
   return none
 }
 
-/// The values that `step` reads.
+/// The values that [step] reads.
 export fn reads(of: &Body, step: Step) -> [u32] {
   return rows(of = of.operands, span = step.operands) else of.operands[0..0]
 }
 
-/// The step after `at` that stands in the same region: past the regions of the step at `at`.
+/// The step after [at] that stands in the same region: past the regions of the step at [at].
 export fn after(of: &Body, at: u32) -> u32 {
   let step = of.steps[at] else { return nowhere }
   if step.region == 0 { return wrap(at + 1) }

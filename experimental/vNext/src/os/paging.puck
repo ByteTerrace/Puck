@@ -1,7 +1,7 @@
 /// Finds the functions by which the system gives and takes memory, for the module Pages of std. Implemented per
 /// platform under src/os/linux and src/os/win. Whoever starts a node calls it once and keeps the system that it fills.
 interface Paging platform {
-  /// Fills the system of the module Pages at `to` with the addresses of the system's functions. Returns `false`, and
+  /// Fills the system of the module Pages at [to] with the addresses of the system's functions. Returns `false`, and
   /// leaves it without a system, if one of them is not found.
   fn system(host: Host, to: ptr) -> bool
 }

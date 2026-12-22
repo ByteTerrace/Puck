@@ -3,7 +3,7 @@
 /// stands on, the arena of the module Arenas first.
 ///
 /// The system is asked through the addresses of its own functions, which whoever starts the program finds and puts in a
-/// `System`: VirtualAlloc and VirtualFree on Windows, `mmap`, `mprotect`, `madvise` and `munmap` on Linux. So this
+/// [System]: VirtualAlloc and VirtualFree on Windows, [mmap], [mprotect], [madvise] and [munmap] on Linux. So this
 /// module imports no library, and the same code serves a node, the stub and the compiler. A node finds the functions
 /// with the modules of src/os (WinPaging, LinuxPaging).
 ///
@@ -12,7 +12,7 @@
 ///     let at = Pages.reserve(by = &system, bytes = 1 << 30)
 ///     if not Pages.commit(by = &system, at = at, bytes = 65536) { return false }
 ///
-/// A range is reserved in steps of `step` bytes, which is what Windows gives ranges in, and pages are 4,096 bytes on
+/// A range is reserved in steps of [step] bytes, which is what Windows gives ranges in, and pages are 4,096 bytes on
 /// both systems. Pages that are committed read as zero, also when they were committed before and let go since: both
 /// systems hand out only pages that they have cleared.
 raw module Pages
@@ -39,36 +39,36 @@ export const most: u64 = 1 << 46
 export struct System {
   /// The system: 1 for Windows, 2 for Linux. With 0, every call here fails or does nothing.
   kind: u32 = 0
-  /// VirtualAlloc, or `mmap`.
+  /// VirtualAlloc, or [mmap].
   first: ptr
-  /// VirtualFree, or `mprotect`.
+  /// VirtualFree, or [mprotect].
   second: ptr
-  /// `madvise`, on Linux.
+  /// [madvise], on Linux.
   third: ptr
-  /// `munmap`, on Linux.
+  /// [munmap], on Linux.
   fourth: ptr
 }
 
-/// Makes `to` the system of Windows, by the addresses of VirtualAlloc and VirtualFree of kernel32.dll.
+/// Makes [to] the system of Windows, by the addresses of VirtualAlloc and VirtualFree of kernel32.dll.
 export fn windows(to: &System, virtual_alloc: ptr, virtual_free: ptr) {
   let kind = if virtual_alloc != null and virtual_free != null then 1 else 0
   to = System(kind = kind, first = virtual_alloc, second = virtual_free, third = null, fourth = null)
 }
 
-/// Makes `to` the system of Linux, by the addresses of `mmap`, `mprotect`, `madvise` and `munmap` of libc.so.6.
+/// Makes [to] the system of Linux, by the addresses of [mmap], [mprotect], [madvise] and [munmap] of libc.so.6.
 export fn linux(to: &System, map: ptr, protect: ptr, advise: ptr, unmap: ptr) {
   let kind = if map != null and protect != null and advise != null and unmap != null then 2 else 0
   to = System(kind = kind, first = map, second = protect, third = advise, fourth = unmap)
 }
 
-/// Returns `bytes` rounded up to whole steps of a range, or `none` if that is more than a range can have.
+/// Returns [bytes] rounded up to whole steps of a range, or `none` if that is more than a range can have.
 export fn whole(bytes: u64) -> u64? {
   if bytes > most { return none }
   return (bytes + (step - 1)) / step * step
 }
 
-/// Reserves a range of `bytes` addresses that holds no memory, and returns where it starts, or null. `bytes` is a
-/// multiple of `step`, and so is the start.
+/// Reserves a range of [bytes] addresses that holds no memory, and returns where it starts, or null. [bytes] is a
+/// multiple of [step], and so is the start.
 export fn reserve(by: &System, bytes: u64) -> ptr {
   if bytes == 0 or bytes > most or bytes % step != 0 { return null }
   if by.kind == 1 {
@@ -90,8 +90,8 @@ export fn reserve(by: &System, bytes: u64) -> ptr {
   return null
 }
 
-/// Makes the pages of `bytes` bytes from `at` hold memory that reads as zero and can be written. Both are multiples of
-/// `page`, inside a reserved range. Returns `false` if the system has no memory for them.
+/// Makes the pages of [bytes] bytes from [at] hold memory that reads as zero and can be written. Both are multiples of
+/// [page], inside a reserved range. Returns `false` if the system has no memory for them.
 export fn commit(by: &System, at: ptr, bytes: u64) -> bool {
   if bytes == 0 { return true }
   if by.kind == 1 {
@@ -105,7 +105,7 @@ export fn commit(by: &System, at: ptr, bytes: u64) -> bool {
   return false
 }
 
-/// Lets the memory of `bytes` bytes from `at` go, and keeps their addresses reserved. What they held is lost: committed
+/// Lets the memory of [bytes] bytes from [at] go, and keeps their addresses reserved. What they held is lost: committed
 /// again they read as zero.
 export fn decommit(by: &System, at: ptr, bytes: u64) {
   if bytes == 0 { return }
@@ -119,7 +119,7 @@ export fn decommit(by: &System, at: ptr, bytes: u64) {
   }
 }
 
-/// Gives the range of `bytes` bytes that `reserve` returned as `at` back to the system, with all memory in it.
+/// Gives the range of [bytes] bytes that [reserve] returned as [at] back to the system, with all memory in it.
 export fn release(by: &System, at: ptr, bytes: u64) {
   if at == null { return }
   if by.kind == 1 {

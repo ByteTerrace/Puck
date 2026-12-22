@@ -20,8 +20,8 @@ const goes_on = "; running the installed release\n"
 positional fn refuse_update(text: [u8]) { Terminal.say_failure(text = text, after = goes_on) }
 
 /// Checks the server for a newer release, verifies and fetches its required artifacts, and updates the install record.
-/// When `selected` is non-zero and differs from the active launcher, returns `false` so the selector restarts into the
-/// active one. Also returns `false` after staging a new trial launcher. Otherwise updates `selected` to the active
+/// When [selected] is non-zero and differs from the active launcher, returns `false` so the selector restarts into the
+/// active one. Also returns `false` after staging a new trial launcher. Otherwise updates [selected] to the active
 /// launcher digest and returns `true`.
 export fn update(selected: &[u8; 32]) -> bool {
   let r = stack(Records.Record)
@@ -193,10 +193,10 @@ fn publish(was: &Records.Record, text: [u8], m: &Release.Manifest, name: [u8; 32
   return not staged
 }
 
-/// Lists the worlds of the index that run by themselves into `to`, once each world family listed in manifest `text` has
-/// one there or is in `plays`. Makes those that are missing. Existing worlds keep their random nonces. Return the pages
-/// with `Records.drop`. First ends the last save, which can have been cut short. Logs the refusal with `after` appended
-/// and returns `false` if the index cannot be read or changed or if `Os.random` fails.
+/// Lists the worlds of the index that run by themselves into [to], once each world family listed in manifest [text] has
+/// one there or is in [plays]. Makes those that are missing. Existing worlds keep their random nonces. Return the pages
+/// with [Records.drop]. First ends the last save, which can have been cut short. Logs the refusal with [after] appended
+/// and returns `false` if the index cannot be read or changed or if [Os.random] fails.
 export fn give_worlds(text: [u8], plays: &[Replays.Play], after: [u8], to: &Records.List) -> bool {
   let ended = Records.finish_round(keeps = false)
   if ended != .whole {
@@ -256,8 +256,8 @@ fn make_world(family: [u8; 64], after: [u8]) -> bool {
   return false
 }
 
-/// Performs a first install by fetching and verifying the `channel` head against the embedded root key and pinned
-/// launcher digest `own`. Writes the install record only if the head is accepted; returns `false` after logging any
+/// Performs a first install by fetching and verifying the [channel] head against the embedded root key and pinned
+/// launcher digest [own]. Writes the install record only if the head is accepted; returns `false` after logging any
 /// refusal. Succeeds idempotently if the store already holds the exact same untouched install.
 export fn install(channel: [u8], own: [u8; 32]) -> bool {
   let head = stack(Texts.Cursor)

@@ -2,7 +2,7 @@
 /// signed remainder to avoid drift. Start each accumulator at zero.
 module Rates
 
-/// Carries the last tick's change `step` and the remainder `remainder` for the next tick.
+/// Carries the last tick's change [step] and the remainder [remainder] for the next tick.
 export struct Rate {
   /// Change applied during the last tick.
   step: fixed64 = 0
@@ -24,8 +24,8 @@ fn share(units: i64, hz: u32 in 1.., rest: i64 in -greatest(u32)..=greatest(u32)
   return Share(whole = clamp(total / hz), rest = total % hz)
 }
 
-/// Returns this tick's share of `per_second` and carries the remainder into the next tick. At `hz` ticks per second,
-/// keep the returned `Rate` and add its `step` to the tracked value each tick.
+/// Returns this tick's share of [per_second] and carries the remainder into the next tick. At [hz] ticks per second,
+/// keep the returned [Rate] and add its [step] to the tracked value each tick.
 export fn step(rate: Rate, per_second: fixed64, hz: u32 in 1..) -> Rate {
   let s = share(units = raw(per_second), hz = hz, rest = rate.remainder)
   return Rate(step = from_raw(s.whole), remainder = s.rest)
@@ -46,8 +46,8 @@ example {
   step(rate = a, per_second = from_raw(1), hz = 2) == Rate(step = from_raw(1), remainder = 0)
 }
 
-/// Advances 2D `rate` by one tick at `hz` ticks per second for velocity `per_second`. Store the returned `Rate2` and
-/// add its `step` to the tracked vector.
+/// Advances 2D [rate] by one tick at [hz] ticks per second for velocity [per_second]. Store the returned [Rate2] and
+/// add its [step] to the tracked vector.
 export fn step2(rate: Rate2, per_second: fixed64x2, hz: u32 in 1..) -> Rate2 {
   let x = share(units = raw(per_second.x), hz = hz, rest = rate.rest.x)
   let y = share(units = raw(per_second.y), hz = hz, rest = rate.rest.y)
@@ -58,8 +58,8 @@ example {
   Rate2().step2(per_second = (1, -1), hz = 60) == Rate2(step = (from_raw(1092), from_raw(-1092)), rest = (16, -16))
 }
 
-/// Advances 3D `rate` by one tick at `hz` ticks per second for velocity `per_second`. Store the returned `Rate3` and
-/// add its `step` to the tracked vector.
+/// Advances 3D [rate] by one tick at [hz] ticks per second for velocity [per_second]. Store the returned [Rate3] and
+/// add its [step] to the tracked vector.
 export fn step3(rate: Rate3, per_second: fixed64x3, hz: u32 in 1..) -> Rate3 {
   let x = share(units = raw(per_second.x), hz = hz, rest = rate.rest.x)
   let y = share(units = raw(per_second.y), hz = hz, rest = rate.rest.y)
@@ -74,8 +74,8 @@ example {
       )
 }
 
-/// Advances `rate` one tick at `hz` ticks per second and `per_second` turns per second. Keep the returned `AngularRate`
-/// and add its `step` with `wrap`.
+/// Advances [rate] one tick at [hz] ticks per second and [per_second] turns per second. Keep the returned [AngularRate]
+/// and add its [step] with `wrap`.
 export fn step_angle(rate: AngularRate, per_second: unit64, hz: u32 in 1..) -> AngularRate {
   let s = share(units = raw(per_second), hz = hz, rest = rate.rest)
   return AngularRate(step = unit_from_raw(s.whole), rest = s.rest)

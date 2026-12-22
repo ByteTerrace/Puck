@@ -6,7 +6,7 @@ import Chance
 // A step along which the sentences take a slope.
 const step: fixed64 = 0.015625
 
-// `fade`, `rise`, and `blend` have separate overloads because only `fixed64` requires declared, clamped ranges.
+// [fade], [rise], and [blend] have separate overloads because only `fixed64` requires declared, clamped ranges.
 // Perlin's quintic fade 6t^5 - 15t^4 + 10t^3 and its derivative.
 fn fade(t: fixed64 in 0..=1) -> fixed64 in 0..=1 { return clamp(t * t * t * (t * (t * 6 - 15) + 10)) }
 fn fade(t: float32) -> float32 { return t * t * t * (t * (t * 6 - 15) + 10) }
@@ -59,7 +59,7 @@ fn whole(x: float32) -> i32 { return sat(floor(x)) }
 fn part(x: fixed64) -> fixed64 in 0..1 { return from_raw(raw(x) & 0xFFFF) }
 fn part(x: float32) -> float32 { return fract(x) }
 
-/// Returns (noise, d/dx, d/dy) at `cell + at` for `seed`. Whole coordinates wrap to `i32`. In shaders keep `at` small
+/// Returns (noise, d/dx, d/dy) at `cell + at` for [seed]. Whole coordinates wrap to `i32`. In shaders keep [at] small
 /// for precision.
 export fn value_and_gradient(seed: u32, cell: i32x2, at: Tx2) -> Tx3 where T in fixed64, float32 {
   let w = words(seed = seed, x = wrap(cell.x + whole(x = at.x)), y = wrap(cell.y + whole(x = at.y)))
@@ -79,7 +79,7 @@ property(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
 
 example { value_and_gradient(seed = 0, cell = (0, 0), at = (0, 0)) == (0.216278076171875fixed64, 0, 0) }
 
-/// Returns 2D lattice noise in `-1..=1` at `cell` + `at` for `seed`. In shaders, keep `at` small for precision;
+/// Returns 2D lattice noise in `-1..=1` at [cell] + [at] for [seed]. In shaders, keep [at] small for precision;
 /// floating-point rounding may exceed `-1..=1`.
 export fn value(seed: u32, cell: i32x2, at: Tx2) -> T where T in fixed64, float32 {
   return value_and_gradient(seed = seed, cell = cell, at = at).x
@@ -104,7 +104,7 @@ fn words3(seed: u32, x: i32, y: i32, z: i32) -> u32x4 {
   return Chance.hash3(seed = seed, x = (x, e, x, e), y = (y, y, n, n), z = i32x4(z))
 }
 
-/// Returns (noise, d/dx, d/dy, d/dz) at `cell + at` for `seed`. Whole coordinates wrap to `i32`. In shaders keep `at`
+/// Returns (noise, d/dx, d/dy, d/dz) at `cell + at` for [seed]. Whole coordinates wrap to `i32`. In shaders keep [at]
 /// small for precision.
 export fn value_and_gradient3(seed: u32, cell: i32x3, at: Tx3) -> Tx4 where T in fixed64, float32 {
   let cx = wrap(cell.x + whole(x = at.x))
@@ -137,7 +137,7 @@ property(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
   value_and_gradient3(seed = seed, cell = cell, at = (0, 0, 0.5)).x == (fixed64(corner) + fixed64(above)) / 65536 - 1
 }
 
-/// Returns 3D lattice noise in `-1..=1` at `cell` + `at` for `seed`. In shaders, keep `at` small for precision;
+/// Returns 3D lattice noise in `-1..=1` at [cell] + [at] for [seed]. In shaders, keep [at] small for precision;
 /// floating-point rounding may exceed `-1..=1`.
 export fn value3(seed: u32, cell: i32x3, at: Tx3) -> T where T in fixed64, float32 {
   return value_and_gradient3(seed = seed, cell = cell, at = at).x

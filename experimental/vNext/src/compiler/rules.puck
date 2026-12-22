@@ -1,6 +1,6 @@
 /// Rules by which intermediate code becomes simpler: each is a line of text, an expression, what stands in its place,
-/// and what must hold. `read` makes terms of such lines, `find` looks for the left side of one in a piece of code and
-/// says which operations of it are meant, and `rewrite` puts the right side there.
+/// and what must hold. [read] makes terms of such lines, [find] looks for the left side of one in a piece of code and
+/// says which operations of it are meant, and [rewrite] puts the right side there.
 module Rules
 
 import Arenas
@@ -25,7 +25,7 @@ import Words
 // - `exact(x)`: the rule holds for fixed-point numbers too. `any(x)`: it holds for every type. Without either, all
 //   values are whole numbers or truth values.
 // - `once`: no operation below the outermost has a result that something else uses.
-// - `fits`: all operations claim that their results fit.
+// - [fits]: all operations claim that their results fit.
 //
 // They are tried from the first on. The law `x86/rules` tries each by itself, for every type and with drawn values.
 
@@ -107,11 +107,11 @@ if false then x else y => y when any(x)
 
 /// What a term is.
 export enum Is: u8 {
-  step = 0       // The operation `Term.op`.
-  type = 1       // The value in the type `Term.kind`.
+  step = 0       // The operation [Term.op].
+  type = 1       // The value in the type [Term.kind].
   value = 2      // A letter for any value, with its number in the alphabet.
   constant = 3   // A letter for a constant.
-  number = 4     // The number `Term.number`.
+  number = 4     // The number [Term.number].
   rule = 5       // A whole rule: the left side, and maybe the right side and what must hold.
   once = 6
   fits = 7
@@ -133,7 +133,7 @@ export enum Is: u8 {
   inverse = 23   // What an odd number gives 1 with in 64 bits.
 }
 
-// Words that stand for the operations from `op` on, or for what a term is from `is` on, and take `parts` operands.
+// Words that stand for the operations from [op] on, or for what a term is from [is] on, and take [parts] operands.
 struct Named { words: [u8] parts: u8 in 0..=3 op: Pir.Op is: Is }
 
 const named = [
@@ -167,7 +167,7 @@ export struct Term {
   number: i64
 }
 
-/// An operation of the code, or a value that one uses. A constant is one for which `low` is `high`.
+/// An operation of the code, or a value that one uses. A constant is one for which [low] is [high].
 export struct Node {
   op: Pir.Op
   kind: Kinds.Kind
@@ -181,7 +181,7 @@ export struct Node {
   a: u32
   b: u32
   c: u32
-  /// The numbers between which it lies, and `low` above `high` if nothing is known.
+  /// The numbers between which it lies, and [low] above [high] if nothing is known.
   low: i128
   high: i128
 }
@@ -193,7 +193,7 @@ const constants: u32 = 11
 /// The most terms of one rule.
 export const most: u32 = 64
 
-/// Reads rules, one on each line, into `to`, in room from `from`. Without a right side a line is an expression to look
+/// Reads rules, one on each line, into [to], in room from [from]. Without a right side a line is an expression to look
 /// for. Returns the byte at which the first mistake lies, or `none` if there is none.
 export fn read(text: [u8], to: &Lists.List(Term), from: &Memory.Source) -> u32? {
   // Each line as a call of `rule`, so that the parser of Puck reads all of them. Too little room is a mistake at its end.
@@ -246,7 +246,7 @@ export fn read(text: [u8], to: &Lists.List(Term), from: &Memory.Source) -> u32? 
   return none
 }
 
-// The term that `word` stands for, by itself, or `none` for one that is no word of a rule.
+// The term that [word] stands for, by itself, or `none` for one that is no word of a rule.
 fn meant(word: [u8], unary: bool) -> Term? {
   let first = word[0] else { return none }
   var term = Term(is = .number, op = .nothing, kind = .none, parts = 0, wraps = false, size = 1, number = 0)
@@ -292,7 +292,7 @@ fn meant(word: [u8], unary: bool) -> Term? {
 
 /// Where a rule was found.
 export struct Found {
-  /// The node that each letter stands for, or `Pir.nowhere`, and that each term of the left side stands for.
+  /// The node that each letter stands for, or [Pir.nowhere], and that each term of the left side stands for.
   letters: [u32; 26]
   at: [u32; most]
   /// Whether no operation below the outermost has a result that something else uses.
@@ -303,7 +303,7 @@ export struct Found {
   turned: u32
 }
 
-/// Looks for the left side of the rule that begins at the term `rule` in the code at `root`, and says in `found` what
+/// Looks for the left side of the rule that begins at the term [rule] in the code at [root], and says in [found] what
 /// each part of it is there.
 export fn find(terms: [Term], rule: u32, nodes: [Node], root: u32, found: &Found) -> bool {
   let left = terms[wrap(rule + 1)..] else { return false }
@@ -387,8 +387,8 @@ fn fits(left: [Term], nodes: [Node], root: u32, turns: u32, found: &Found) -> bo
   return true
 }
 
-/// Tries all rules on the code at `root`, and puts what the first that holds gives behind the `count` nodes in use.
-/// Returns the node that stands for `root` then, or `Pir.nowhere`.
+/// Tries all rules on the code at [root], and puts what the first that holds gives behind the [count] nodes in use.
+/// Returns the node that stands for [root] then, or [Pir.nowhere].
 export fn rewrite(terms: [Term], nodes: &[Node], count: u32, root: u32) -> u32 {
   let found = stack(Found)
   var rule: u32 = 0
@@ -403,7 +403,7 @@ export fn rewrite(terms: [Term], nodes: &[Node], count: u32, root: u32) -> u32 {
   return Pir.nowhere
 }
 
-// What a term gives on the right side or behind `when`: a node, or a number that has no type yet, with `Pir.nowhere`.
+// What a term gives on the right side or behind `when`: a node, or a number that has no type yet, with [Pir.nowhere].
 struct Given { node: u32 number: i128 }
 
 // The code that a right side becomes.
@@ -415,8 +415,8 @@ struct Work {
   any: bool
 }
 
-/// Puts the right side of the rule that begins at the term `rule`, which was `found` at `root`, behind the `count`
-/// nodes in use. Returns the node that stands for `root` then, or `Pir.nowhere` where the rule does not hold.
+/// Puts the right side of the rule that begins at the term [rule], which was [found] at [root], behind the [count]
+/// nodes in use. Returns the node that stands for [root] then, or [Pir.nowhere] where the rule does not hold.
 export fn replace(terms: [Term], rule: u32, nodes: &[Node], count: u32, root: u32, found: Found) -> u32 {
   let whole = terms[rule] else { return Pir.nowhere }
   let left = terms[wrap(rule + 1)] else { return Pir.nowhere }
@@ -476,8 +476,8 @@ fn push(work: &Work, op: Pir.Op, kind: Kinds.Kind, a: u32, number: i128) -> u32?
   return wrap(work.count - 1)
 }
 
-// The node of what was given: a number becomes a constant of the type `kind`, or of the bits that this type has room for
-// if it `wraps`.
+// The node of what was given: a number becomes a constant of the type [kind], or of the bits that this type has room for
+// if it [wraps].
 fn typed(of: Given, kind: Kinds.Kind, wraps: bool, work: &Work) -> u32? {
   if of.node != Pir.nowhere { return of.node }
   let all = limits(of = kind) else { return none }
@@ -492,7 +492,7 @@ fn typed(of: Given, kind: Kinds.Kind, wraps: bool, work: &Work) -> u32? {
   return work.push(op = .constant, kind = kind, a = 0, number = number)
 }
 
-// The node `of` in the type `kind`, or as many of its bits as that has.
+// The node [of] in the type [kind], or as many of its bits as that has.
 fn into(of: u32, kind: Kinds.Kind, work: &Work) -> u32? {
   var at = of
   for step in 0..3 {
@@ -521,7 +521,7 @@ fn whole(bytes: u32, signed: bool) -> Kinds.Kind {
   return if signed then .i16 else .u16
 }
 
-// What the first term of `side` gives, or `none` where a number does not fit or a question has no answer.
+// What the first term of [side] gives, or `none` where a number does not fit or a question has no answer.
 fn given(side: [Term], found: Found, work: &Work) -> Given? {
   let all = stack([Given; most])
   let first = side[0] else { return none }

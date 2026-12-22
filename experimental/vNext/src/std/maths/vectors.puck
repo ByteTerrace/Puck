@@ -3,7 +3,7 @@ module Vectors
 
 const tolerance: unit64 = 0.000000000001
 
-/// Returns the dot product of `a` and `b`, rounded once.
+/// Returns the dot product of [a] and [b], rounded once.
 export fn dot(a: TxN, b: TxN) -> T where T in fractional, N in 2..=4 { return sum(a * b) }
 
 example {
@@ -11,7 +11,7 @@ example {
   dot(a = (1, 2, 3), b = (4, 5, 6)) == 32
 }
 
-/// Returns the signed area of the parallelogram spanned by 2D vectors `a` and `b`.
+/// Returns the signed area of the parallelogram spanned by 2D vectors [a] and [b].
 export fn cross(a: Tx2, b: Tx2) -> T where T in fractional { return a.x * b.y - a.y * b.x }
 
 example {
@@ -19,7 +19,7 @@ example {
   cross(a = (1, 1), b = (2, 2)) == 0
 }
 
-/// Returns the right-handed cross product of 3D vectors `a` and `b`.
+/// Returns the right-handed cross product of 3D vectors [a] and [b].
 export fn cross3(a: Tx3, b: Tx3) -> Tx3 where T in fractional {
   return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
 }
@@ -34,7 +34,7 @@ property(a: i32x3 in -8..=8, b: i32x3 in -8..=8) {
 
 example { cross3(a = (1, 0, 0), b = (0, 1, 0)) == (0, 0, 1) }
 
-/// Returns the length of `v`, rounded once.
+/// Returns the length of [v], rounded once.
 export fn magnitude(v: TxN) -> T where T in fractional, N in 2..=4 { return sqrt(sum(v * v)) }
 
 example {
@@ -43,15 +43,15 @@ example {
   magnitude(v = (30000000000000, 40000000000000)) == 50000000000000
 }
 
-/// Returns the distance between `a` and `b`, rounded once and saturated. In a shader far from the origin, use
-/// `magnitude` on `shown(b - a)` to subtract before conversion.
+/// Returns the distance between [a] and [b], rounded once and saturated. In a shader far from the origin, use
+/// [magnitude] on `shown(b - a)` to subtract before conversion.
 export fn distance(a: TxN, b: TxN) -> T where T in fractional, N in 2..=4 {
   return magnitude(v = b - a)
 }
 
 example { distance(a = (1, 2), b = (4, 6)) == 5 }
 
-/// Returns `true` if points `a` and `b` are at most `radius` apart, without taking a square root.
+/// Returns `true` if points [a] and [b] are at most [radius] apart, without taking a square root.
 export fn within_distance(a: TxN, b: TxN, radius: T) -> bool where T in fractional, N in 2..=4 {
   // Reject negative r and components exceeding r before binding d so b - a stays within its type.
   if any(abs(b - a) > radius) { return false }
@@ -84,7 +84,7 @@ workload fields(body: fixed64x3 in -28..=86, field: fixed64x3 in -28..=86) {
   within_distance(a = body, b = field, radius = 3)
 }
 
-/// Returns a unit vector along `v`, or `none` if `v` is zero.
+/// Returns a unit vector along [v], or `none` if [v] is zero.
 export fn unit(v: TxN) -> unit64xN? where T in fixed64, unit64, N in 2..=4 {
   if v == 0 { return none }
   return unit_vector(v)
@@ -109,14 +109,14 @@ example {
 // (worlds/gallery/building/layout.puck:712), and a strand stretches at most 0.33 m (worlds/standard/architecture.puck:1918).
 workload strands(v: fixed64x3 in -0.55..=0.55) { unit(v = v) }
 
-/// Returns a unit vector along `v` for shaders, or `none` if its squared length is zero.
+/// Returns a unit vector along [v] for shaders, or `none` if its squared length is zero.
 export fn unit(v: float32xN) -> float32xN? where N in 2..=4 {
   let n = sum(v * v)
   if n == 0 { return none }
   return v / sqrt(n)
 }
 
-/// Linearly interpolates from `a` to `b` by `t`, clamped to `0..=1`. Takes single numbers too.
+/// Linearly interpolates from [a] to [b] by [t], clamped to `0..=1`. Takes single numbers too.
 export fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fractional, N in 1..=4 {
   let f = clamp(t, 0, 1)
   return a * (1 - f) + b * f
@@ -134,11 +134,11 @@ example {
   mix(a = (-2, 1), b = (2, 5), t = 0.25) == (-1, 2)
 }
 
-// The fastest move that `rebound` takes, in meters: with it the whole formula fits in 192 bits.
+// The fastest move that [rebound] takes, in meters: with it the whole formula fits in 192 bits.
 const fastest = 1000000
 
-/// Returns the velocity `v` of a body once it has met a surface with the velocity `surface`. `normal` is the unit
-/// direction from the surface to the body, and `bounce` is how much of the speed into the surface comes back, 0 for
+/// Returns the velocity [v] of a body once it has met a surface with the velocity [surface]. [normal] is the unit
+/// direction from the surface to the body, and [bounce] is how much of the speed into the surface comes back, 0 for
 /// none and 1 for all of it.
 ///
 /// A body that does not move into the surface keeps its velocity. Rounding never adds energy: seen from the surface,
@@ -170,7 +170,7 @@ property(
   let after = out - surface
   sum(after * after) <= sum(before * before)
   sum(normal * before) < 0 or out == v
-  // The speed into the surface comes back by `bounce`, and the speed along it stays.
+  // The speed into the surface comes back by [bounce], and the speed along it stays.
   let push = after - before
   abs(sum(normal * after) - max(sum(normal * before), -bounce * sum(normal * before))) < 0.0001
   all(abs(push - normal * sum(normal * push)) < fixed64xN(0.0001))

@@ -1,6 +1,6 @@
 /// The mistakes in a source, and what each says to the author: its problem, a note, help, and the edits that mend it.
 ///
-/// `tell` takes all of that as one text, written as the author reads it: first the problem, and then, each on a line of
+/// [tell] takes all of that as one text, written as the author reads it: first the problem, and then, each on a line of
 /// its own, a note, help, and an edit that puts the rest of its line in the place of what is wrong:
 ///
 ///     "`{}` needs no escape\nhelp: Remove the backslash.\nfix: {a}"
@@ -54,7 +54,7 @@ export positional struct Edit {
   trust: Trust
 }
 
-/// The mistakes of `source`, in room from `from`. `full` is set when that had none for something.
+/// The mistakes of [source], in room from [from]. [full] is set when that had none for something.
 export struct Book {
   source: [u8]
   mistakes: Lists.List(Mistake)
@@ -62,7 +62,7 @@ export struct Book {
   words: Lists.List(u8)
   from: Memory.Source
   full: bool
-  told: bool      // whether the last `tell` added a mistake, to which `more` belongs
+  told: bool      // whether the last [tell] added a mistake, to which [more] belongs
   a: [u8]
   b: [u8]
   c: [u8]
@@ -73,7 +73,7 @@ export struct Book {
 /// The most mistakes that are told of one source.
 export const most: u32 = 200
 
-// What `more` looks for in a text: where a part of the message begins, and what stands for something else.
+// What [more] looks for in a text: where a part of the message begins, and what stands for something else.
 const marks: [[u8]] = [
   "\nnote: ",
   "\nhelp: ",
@@ -90,12 +90,12 @@ const marks: [[u8]] = [
   "{hex}",
 ]
 
-/// Puts `item` at the end of `to`, in room from the source of `b`.
+/// Puts [item] at the end of [to], in room from the source of [b].
 export positional fn add(to: &Lists.List(T), item: T, b: &Book) where T in zeroed {
   if not Rooms.push(to = &to, item = item, from = &b.from) { b.full = true }
 }
 
-/// Puts `text` at the end of the words of `b`.
+/// Puts [text] at the end of the words of [b].
 export positional fn put(b: &Book, text: [u8]) {
   if not Rooms.push_bytes(to = &b.words, bytes = text, from = &b.from) { b.full = true }
 }
@@ -111,7 +111,7 @@ positional fn put_number(b: &Book, n: u32, base: u32 in 2..=16) {
   }
 }
 
-// The letter `literal` as a string, where `"` needs a backslash and `'` none.
+// The letter [literal] as a string, where `"` needs a backslash and `'` none.
 positional fn put_string(b: &Book, literal: [u8]) {
   let last = length(literal) - 1 else { return }
   b.put("\"")
@@ -135,7 +135,7 @@ export positional fn tell(b: &Book, code: Code, start: u32, end: u32, say: [u8],
   b.more(start, end, say)
 }
 
-/// Adds the parts that `say` has to the mistake that was told last, an edit in the place of the bytes `start..end`.
+/// Adds the parts that [say] has to the mistake that was told last, an edit in the place of the bytes `start..end`.
 export positional fn more(b: &Book, start: u32, end: u32, say: [u8]) {
   let mistakes = b.mistakes.used()
   if not b.told or length(mistakes) == 0 { return }

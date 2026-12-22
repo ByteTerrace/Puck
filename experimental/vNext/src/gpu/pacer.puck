@@ -62,7 +62,7 @@ export struct Block {
   records: [Record; 64]  // Ring buffer indexed by present ID mod 64.
 }
 
-/// Resets present-ID window and lag-tracking state when switching to a new swapchain (retains `Block.lead` and frame
+/// Resets present-ID window and lag-tracking state when switching to a new swapchain (retains [Block.lead] and frame
 /// timing accumulators).
 export fn switch_to(p: &Block) {
   p.first = wrap(p.presented + 1)
@@ -75,7 +75,7 @@ export fn switch_to(p: &Block) {
 
 // Frame record lifecycle.
 
-/// Initializes the timing record for the upcoming frame at timestamp `began` (ns).
+/// Initializes the timing record for the upcoming frame at timestamp [began] (ns).
 export fn begin_record(p: &Block, began: u64) {
   if p.left != 0 { p.next.between = wrap(p.next.between + sat(began - p.left)) }
   p.next.began = began
@@ -90,7 +90,7 @@ export fn no_image(p: &Block, began: u64, now: u64) {
   p.next.tries = wrap(p.next.tries + 1)
 }
 
-/// Finalizes pacing accumulators after a presented frame finishes waiting at timestamp `now` (ns).
+/// Finalizes pacing accumulators after a presented frame finishes waiting at timestamp [now] (ns).
 export fn end_record(p: &Block, now: u64) {
   p.left = now
   p.next.between = 0
@@ -100,9 +100,9 @@ export fn end_record(p: &Block, now: u64) {
 
 // Next-frame scheduling.
 
-/// Returns the target start timestamp (ns) for the next frame, placed `Block.lead` before the earliest unclaimed
-/// refresh. On variable-refresh displays, targets `Refresh.cycle` plus 0.3 ms (`behind_panel`) after the previous
-/// start. Returns `now` when the refresh cycle is unknown. Clamps wait to at most two refresh cycles.
+/// Returns the target start timestamp (ns) for the next frame, placed [Block.lead] before the earliest unclaimed
+/// refresh. On variable-refresh displays, targets [Refresh.cycle] plus 0.3 ms ([behind_panel]) after the previous
+/// start. Returns [now] when the refresh cycle is unknown. Clamps wait to at most two refresh cycles.
 export fn next_start(p: &Block, now: u64) -> u64 {
   let cycle = p.display.cycle
   let next = &p.next
@@ -139,7 +139,7 @@ example {
   refresh_after(refreshed = 1000, cycle = 100, at = 1001) == 1100
 }
 
-/// Updates completion tracking after polling present `id` from `from` to `now` (ns). Immediate completions are
+/// Updates completion tracking after polling present [id] from [from] to [now] (ns). Immediate completions are
 /// attributed to the interval since the previous incomplete poll or present call.
 export fn waited(p: &Block, id: u64, from: u64, now: u64, done: bool) {
   if not done {
@@ -188,7 +188,7 @@ fn move(r: &Record, holds: u64) {
   r.moved = true
 }
 
-/// Records present `id` submitted at `now` (ns), shifting `Record.holds` and raising `Block.lead` if `now` is past the
+/// Records present [id] submitted at [now] (ns), shifting [Record.holds] and raising [Block.lead] if [now] is past the
 /// target refresh, decaying excess lead, and rotating the lag window every 64 presents.
 export fn presented(p: &Block, id: u64, now: u64) {
   p.presented = id
@@ -207,7 +207,7 @@ export fn presented(p: &Block, id: u64, now: u64) {
 
 /// Returns the earlier present ID to wait on to bound queue depth, or `0` if no wait is needed. Waits directly on each
 /// of the first four presents of a swapchain to measure lag on an empty queue. Thereafter returns the present 2 to 6
-/// behind `Block.presented` (adding whole cycles of `Block.least`, capped at 4), or 1 behind when `Refresh.cycle` is
+/// behind [Block.presented] (adding whole cycles of [Block.least], capped at 4), or 1 behind when [Refresh.cycle] is
 /// zero.
 export fn waits_for(p: &Block) -> u64 {
   let back: u64 = if p.presented < wrap(p.first + 4) then 0
@@ -217,7 +217,7 @@ export fn waits_for(p: &Block) -> u64 {
   return if p.waits and id >= p.first then id else 0
 }
 
-/// Sleeps until `wait_slack` before timestamp `at` (ns) using up to four host waits, each capped at `timeout`.
+/// Sleeps until [wait_slack] before timestamp [at] (ns) using up to four host waits, each capped at [timeout].
 export fn sleep(host: Host, p: &Block, at: u64) {
   for i in 0..4 {
     let left = sat(at - host.now_ns())

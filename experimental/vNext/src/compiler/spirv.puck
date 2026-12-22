@@ -3,7 +3,7 @@
 module Spirv
 
 /// The number of an instruction (SPIR-V 1.6 §3.52). The names are those of the standard without its Op, in the letters
-/// of this language; a conversion of a floating-point number says from what to what, `complement` is OpNot and `leave`
+/// of this language; a conversion of a floating-point number says from what to what, [complement] is OpNot and [leave]
 /// is OpReturn.
 export enum Code: u16 {
   none = 0
@@ -225,14 +225,14 @@ const places: [u8; 256] = [for k in 0..256 {
     found
   }]
 
-/// The name of the instruction `number` in the standard, empty for one that is not here.
+/// The name of the instruction [number] in the standard, empty for one that is not here.
 export fn name(number: u32) -> [u8] {
   if number > 255 { return "" }
   let row = rows[places[number] - 1] else { return "" }
   return row.name
 }
 
-/// What stands in the instruction `number` after its first word, a letter for each operand, or `none` for an
+/// What stands in the instruction [number] after its first word, a letter for each operand, or `none` for an
 /// instruction that is not here. The letters are 't' for the id of a type, 'r' for its own id, 'i' for an id, 'l' for a
 /// number and 's' for a text. At the end 'I' stands for any more ids, and 'L' for any more numbers.
 export fn shape(number: u32) -> [u8]? {
@@ -241,7 +241,7 @@ export fn shape(number: u32) -> [u8]? {
   return row.shape
 }
 
-/// The first word of an instruction with `operands` words after it.
+/// The first word of an instruction with [operands] words after it.
 export fn head(code: Code, operands: u64) -> u32 { return wrap((operands + 1) * 65536 + u16(code)) }
 
 example {

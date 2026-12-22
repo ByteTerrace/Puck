@@ -12,7 +12,7 @@ import Texts
 
 fn root_key() -> [u8] where length(result) == 97 { return view_from_pointer([u8], Root.point(), 97) }
 
-/// Writes the federation identifier (SHA-256 of the embedded root public key) to `to`.
+/// Writes the federation identifier (SHA-256 of the embedded root public key) to [to].
 export fn federation(to: &[u8; 32]) { Sha256.hash(data = root_key(), out = to) }
 
 // Opens object name from the store or fetches it. Caller releases to.rest with Cas.drop.
@@ -47,9 +47,9 @@ fn check_certificate(text: [u8], m: &Release.Manifest) -> Release.Refusal {
       else .none
 }
 
-/// Parses `head` into `m`, verifies its channel, signer, and lineage, and fetches all required objects into the store.
-/// On first install (when `pinned` is non-empty), skips `sequence` and lineage checks (though a head matching `last`
-/// still returns `Release.Refusal.known`) and requires `pinned` to match the manifest's stub digest for this platform.
+/// Parses [head] into [m], verifies its channel, signer, and lineage, and fetches all required objects into the store.
+/// On first install (when [pinned] is non-empty), skips [sequence] and lineage checks (though a head matching [last]
+/// still returns [Release.Refusal.known]) and requires [pinned] to match the manifest's stub digest for this platform.
 export fn accept(
   channel: [u8],
   head: [u8],

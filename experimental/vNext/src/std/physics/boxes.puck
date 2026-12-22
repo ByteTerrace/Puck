@@ -13,7 +13,7 @@ export fn around(center: fixed64xN, half: fixed64xN) -> Box(N) where N in 2..=3 
   return Box(minimum = center - half, maximum = center + half)
 }
 
-/// Returns `true` if box `of` is empty (any minimum coordinate exceeds its maximum).
+/// Returns `true` if box [of] is empty (any minimum coordinate exceeds its maximum).
 export fn is_empty(of: Box(N)) -> bool where N in 2..=3 { return any(of.minimum > of.maximum) }
 // Gallery model, not recorded: the broad phase tests a body's box against up to 32 nearby collider boxes
 // (worlds/standard/collision-policy.puck:7). A body is 2.06 m tall and 0.7 m wide
@@ -23,7 +23,7 @@ workload pairs(at: fixed64x3 in -28..=86, near: fixed64x3 in -4..=4, size: fixed
   Box(minimum = max(at, at + near), maximum = min(at + body, at + near + size)).is_empty()
 }
 
-/// Returns `true` if boxes `a` and `b` share at least one point (inclusive of boundaries).
+/// Returns `true` if boxes [a] and [b] share at least one point (inclusive of boundaries).
 export fn overlap(a: Box(N), b: Box(N)) -> bool where N in 2..=3 {
   return not Box(minimum = max(a.minimum, b.minimum), maximum = min(a.maximum, b.maximum)).is_empty()
 }
@@ -40,7 +40,7 @@ workload pairs(at: fixed64x3 in -28..=86, near: fixed64x3 in -4..=4, size: fixed
   let body: fixed64x3 = (0.7, 2.06, 0.7)
   Box(minimum = at, maximum = at + body).overlap(Box(minimum = at + near, maximum = at + near + size))
 }
-/// Returns the intersection of boxes `a` and `b`, or `none` if they do not overlap.
+/// Returns the intersection of boxes [a] and [b], or `none` if they do not overlap.
 export fn intersection(a: Box(N), b: Box(N)) -> Box(N)? where N in 2..=3 {
   let both = Box(minimum = max(a.minimum, b.minimum), maximum = min(a.maximum, b.maximum))
   return if both.is_empty() then none else both
@@ -62,7 +62,7 @@ example {
       )
 }
 
-/// Returns `true` if box `of` contains `point` (inclusive of boundaries).
+/// Returns `true` if box [of] contains [point] (inclusive of boundaries).
 export fn contains(of: Box(N), point: fixed64xN) -> bool where N in 2..=3 {
   return all(of.minimum <= point) and all(point <= of.maximum)
 }
@@ -72,7 +72,7 @@ example {
   not around(center = (0, 0), half = (1, 1)).contains((1.1, 0))
 }
 
-/// Returns `true` if each minimum of `of` is at most the matching minimum of `inner` and each maximum is at least the
+/// Returns `true` if each minimum of [of] is at most the matching minimum of [inner] and each maximum is at least the
 /// matching maximum, even for empty boxes.
 export fn contains_box(of: Box(N), inner: Box(N)) -> bool where N in 2..=3 {
   return all(of.minimum <= inner.minimum) and all(inner.maximum <= of.maximum)
@@ -103,12 +103,12 @@ example {
       )
 }
 
-// Whether each lane of `corner` is that of `a` or of `b`.
+// Whether each lane of [corner] is that of [a] or of [b].
 fn from_either(corner: fixed64x2, a: fixed64x2, b: fixed64x2) -> bool {
   return (corner.x == a.x or corner.x == b.x) and (corner.y == a.y or corner.y == b.y)
 }
 
-/// Expands each side of box `of` outward by its lane of `by`, or shrinks it inward where that lane is negative. To grow
+/// Expands each side of box [of] outward by its lane of [by], or shrinks it inward where that lane is negative. To grow
 /// all sides alike, pass `fixed64x2(by)` or `fixed64x3(by)`.
 export fn expanded(of: Box(N), by: fixed64xN) -> Box(N) where N in 2..=3 {
   return Box(minimum = of.minimum - by, maximum = of.maximum + by)
@@ -148,7 +148,7 @@ fn narrowed(so_far: Inside, minimum: fixed64, maximum: fixed64, from: fixed64, b
 // Converts exact fraction a / b <= 1 to unit64, rounding down.
 fn part(a: u64, b: u64) -> unit64 { return unit_from_raw(wrap(i64((u128(a) << 62) / max(b, 1)))) }
 
-/// Returns the span of the 2D segment from `from` to `from + by` inside `of`, including edges, or `none` on a miss.
+/// Returns the span of the 2D segment from [from] to `from + by` inside [of], including edges, or `none` on a miss.
 /// Both fractions round down to multiples of 2^-62. A stationary point inside returns `0..=1`. For a ray, pass a
 /// displacement that leaves the world.
 export fn clip_segment(of: Box(2), from: fixed64x2, by: fixed64x2) -> Span? {
@@ -175,7 +175,7 @@ example {
   box.clip_segment(from = (4, 0), by = (0, 0)) == Span(entry = 0, exit = 1)
 }
 
-/// Returns the span of the 3D segment from `from` to `from + by` inside `of`, including faces, or `none` on a miss.
+/// Returns the span of the 3D segment from [from] to `from + by` inside [of], including faces, or `none` on a miss.
 /// Both fractions round down to multiples of 2^-62. A stationary point inside returns `0..=1`. For a ray, pass a
 /// displacement that leaves the world.
 export fn clip_segment3(of: Box(3), from: fixed64x3, by: fixed64x3) -> Span? {
@@ -202,7 +202,7 @@ workload sweeps(from: fixed64x3 in -2..=2, by: fixed64x3 in -0.175..=0.175, size
 
 // ---- nearest points
 
-/// Returns the point in box `of` nearest `point`, or `point` itself if inside. On an empty axis, returns the minimum
+/// Returns the point in box [of] nearest [point], or [point] itself if inside. On an empty axis, returns the minimum
 /// corner coordinate on that axis.
 export fn closest_point(of: Box(N), point: fixed64xN) -> fixed64xN where N in 2..=3 {
   return max(of.minimum, min(point, of.maximum))
@@ -228,13 +228,13 @@ example {
   b.closest_point((0.5, 0, 0)) == (0.5, 0, 0)
 }
 
-/// Shortest exit from a point inside a solid: `depth` is the distance to travel along the outward unit vector `normal`,
+/// Shortest exit from a point inside a solid: [depth] is the distance to travel along the outward unit vector [normal],
 /// rounded once per lane (axis-aligned for a box).
 export struct Exit { depth: fixed64 normal: fixed64x3 }
 
-/// Returns the shortest exit from `point` through the nearest face of box `of`, or `none` if `point` is outside. A
+/// Returns the shortest exit from [point] through the nearest face of box [of], or `none` if [point] is outside. A
 /// point on a face exits through that face at depth 0. Ties prefer x, then y, then z, and the greater face over the
-/// lesser. Distance to `closest_point` is 0 for every point inside `of`.
+/// lesser. Distance to [closest_point] is 0 for every point inside [of].
 export fn shortest_exit(of: Box(3), point: fixed64x3) -> Exit? {
   if not of.contains(point) { return none }
   let above = of.maximum - point
@@ -253,7 +253,7 @@ property(
   near: fixed64x3 in -4..=4,
   close: bool,
 ) {
-  // Sample near corner `a` half the time so face distances frequently tie.
+  // Sample near corner [a] half the time so face distances frequently tie.
   let at = if close then a + near else point
   let of = Box(minimum = min(a, b), maximum = max(a, b))
   let e = of.shortest_exit(at) else { return not of.contains(at) }

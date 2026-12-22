@@ -71,7 +71,7 @@ example {
   boat.side == .starboard and boat.turns == 1
 }
 
-// It does not import `Holds`, and calls it all the same: a call finds its function through the value.
+// It does not import [Holds], and calls it all the same: a call finds its function through the value.
 module Harbor
 import Boats
 

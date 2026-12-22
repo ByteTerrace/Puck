@@ -5,7 +5,7 @@
 module Utf16
 import Utf8
 
-/// Writes `text` into `to` and returns what it wrote, or `none` where `text` is ill formed or `to` too short.
+/// Writes [text] into [to] and returns what it wrote, or `none` where [text] is ill formed or [to] too short.
 export fn from_utf8(text: [u8], to: &[u16]) -> [u16]? {
   var at: u32 = 0
   var n: u32 = 0
@@ -26,7 +26,7 @@ export fn from_utf8(text: [u8], to: &[u16]) -> [u16]? {
   return written
 }
 
-/// Writes `units` into `to` and returns what it wrote, or `none` where `units` are ill formed or `to` too short.
+/// Writes [units] into [to] and returns what it wrote, or `none` where [units] are ill formed or [to] too short.
 export fn to_utf8(units: [u16], to: &[u8]) -> [u8]? {
   var n: u32 = 0
   var high: u32 = 0      // the first half of a pair that waits for its second, or 0

@@ -32,7 +32,7 @@ state {
   told: u32 = 0                           // orders that found no room
 }
 
-/// Buys a unit that follows `leader`, if there is gold and room for it.
+/// Buys a unit that follows [leader], if there is gold and room for it.
 export fn draft(for_side: &Side, at: fixed64x2 in -64..=64, leader: Side.units.Id) -> Side.units.Id? {
   if for_side.gold < price { return none }
   let made = for_side.units.add(Unit(at = at, leader = leader)) else { return none }

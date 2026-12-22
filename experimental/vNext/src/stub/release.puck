@@ -36,7 +36,7 @@ export struct Manifest {
   parent: [u8; 32]
   /// Raw role and object lines listing artifacts required by the release.
   listed: [u8]
-  /// Launcher digest for this platform when `has_stub` is `true`.
+  /// Launcher digest for this platform when [has_stub] is `true`.
   stub: [u8; 32] has_stub: bool
   /// Signer certificate digest and the signed manifest prefix slice.
   signer: [u8; 32] signed: [u8] signature: [u8; 96]
@@ -44,7 +44,7 @@ export struct Manifest {
 
 export struct Certificate {
   key: [u8; 97] channels: [u8] not_after: u64 root: [u8; 97]
-  /// Signed certificate prefix slice verified against `root`.
+  /// Signed certificate prefix slice verified against [root].
   signed: [u8] signature: [u8; 96]
 }
 
@@ -193,7 +193,7 @@ fn objects(l: &Lines, roled: [u8]) {
   if twice { l.refuse(.unsorted) }
 }
 
-/// Parses a manifest from `text` into `m`. Returned views borrow from `text`.
+/// Parses a manifest from [text] into [m]. Returned views borrow from [text].
 export fn manifest(text: [u8], m: &Manifest) -> Refusal {
   let l = stack(Lines)
   l.open(text = text, title = "puck-release 1")
@@ -218,7 +218,7 @@ export fn manifest(text: [u8], m: &Manifest) -> Refusal {
   return l.signature(&m.signature)
 }
 
-/// Parses a signer certificate from `text` into `c`. Returned views borrow from `text`.
+/// Parses a signer certificate from [text] into [c]. Returned views borrow from [text].
 export fn certificate(text: [u8], c: &Certificate) -> Refusal {
   let l = stack(Lines)
   l.open(text = text, title = "puck-cert 1")
@@ -251,7 +251,7 @@ positional fn next_channel(r: &Texts.Cursor) -> [u8] {
   return name
 }
 
-/// Returns `true` if `c` authorizes signing for `channel`.
+/// Returns `true` if [c] authorizes signing for [channel].
 export fn may_sign(c: &Certificate, channel: [u8]) -> bool {
   let r = stack(Texts.Cursor)
   r.rest = c.channels
@@ -276,8 +276,8 @@ fn next_listed(r: &Texts.Cursor, to: &Listed) -> bool {
   return true
 }
 
-/// Returns the name in the next role line of `kind` in `r`, the rest of an accepted manifest, and writes its digest to
-/// `plan`. Returns `none` if there is no such line.
+/// Returns the name in the next role line of [kind] in [r], the rest of an accepted manifest, and writes its digest to
+/// [plan]. Returns `none` if there is no such line.
 export fn next_plan(r: &Texts.Cursor, kind: [u8], plan: &[u8; 32]) -> [u8]? {
   let line = stack(Listed)
   while next_listed(r = &r, to = &line) bound 1048576 {
@@ -288,7 +288,7 @@ export fn next_plan(r: &Texts.Cursor, kind: [u8], plan: &[u8; 32]) -> [u8]? {
   return none
 }
 
-/// Searches the accepted manifest `text` for the role `name` of `kind`. Returns `true` and writes its digest to `plan`
+/// Searches the accepted manifest [text] for the role [name] of [kind]. Returns `true` and writes its digest to [plan]
 /// if found; otherwise returns `false`.
 export fn plan_of(text: [u8], kind: [u8], name: [u8], plan: &[u8; 32]) -> bool {
   let lines = stack(Texts.Cursor)
@@ -300,8 +300,8 @@ export fn plan_of(text: [u8], kind: [u8], name: [u8], plan: &[u8; 32]) -> bool {
   return false
 }
 
-/// Returns the byte size of the next artifact in `Manifest.listed` that this platform requires, writing its digest to
-/// `hash`, or `none` when no more entries remain.
+/// Returns the byte size of the next artifact in [Manifest.listed] that this platform requires, writing its digest to
+/// [hash], or `none` when no more entries remain.
 export fn next_needed(r: &Texts.Cursor, hash: &[u8; 32]) -> u64? {
   let line = stack(Listed)
   while next_listed(r = &r, to = &line) bound 1048576 {

@@ -9,7 +9,7 @@
 /// is meant and `hash` where to look for it, so nobody hands it either.
 ///
 /// Its entries stay in the order in which their keys came, as in Python's dictionaries since 3.6 and in Rust's
-/// indexmap. `each` goes through them in that order and never by a hash, so neither another hash nor another seed can
+/// indexmap. [each] goes through them in that order and never by a hash, so neither another hash nor another seed can
 /// change what a simulation does. An entry that is taken out leaves a gap, which closes when the room is next full.
 ///
 /// Someone who picks the keys, such as a sender in a network, can pick many that look in the same slots, and each
@@ -20,7 +20,7 @@
 /// for the index. The functions here say `false` or `none` where that room is full. Those of the module Rooms take more
 /// from a source of memory instead. A map lies outside the state.
 ///
-/// A text is no value, only a view of bytes that lie elsewhere, so it is no key of a `Map`. An `Index` by itself gives
+/// A text is no value, only a view of bytes that lie elsewhere, so it is no key of a [Map]. An [Index] by itself gives
 /// each text a number, and holds nothing else. Its owner keeps the texts, and compares them:
 ///
 ///     let (next, hash) = (names.count, Maps.hash_text(text = name))
@@ -30,20 +30,20 @@
 /// Each slot of an index is one `u64`: the high half of the hash, beside the number plus one, or zero where no number
 /// is. A key looks first in the slot that the highest bits of its hash name, then in each next one, until it finds its
 /// number or an empty slot (linear probing). Numbers whose hashes differ in the high half are passed over without a
-/// call of the rule that `find` takes. The highest bits name the slot at every size, so an index moves into larger room
-/// without the keys. `take` moves later numbers back into the gap and leaves no mark behind (Knuth, The Art of Computer
+/// call of the rule that [find] takes. The highest bits name the slot at every size, so an index moves into larger room
+/// without the keys. [take] moves later numbers back into the gap and leaves no mark behind (Knuth, The Art of Computer
 /// Programming 3, algorithm 6.4R).
 ///
 /// The slots are a power of two, all of them zero at first. An index is full at three quarters of them, where a search
 /// for a key that is not there reads 8.5 slots on average, and one that is there 2.5. Its owner then gives it larger
-/// room with `move_into`.
+/// room with [move_into].
 module Maps
 import Lists
 import Primes
 
 // ---- The map
 
-/// A key and its value in a `Map`.
+/// A key and its value in a [Map].
 export struct Entry {
   /// The key, by which `==` finds the entry.
   key: K
@@ -68,7 +68,7 @@ fn is_key(entries: [Entry(K, V)], at: u32, key: K) -> bool where K in any, V in 
   return entry.key == key
 }
 
-// The place of `key` among the entries.
+// The place of [key] among the entries.
 fn place_of(of: &Map(K, V), key: K) -> u32? where K in any, V in any {
   let entries = of.entries.items
   return of.index.find(hash = hash(key, of.seed), same = (n) { is_key(entries = entries, at = n, key = key) })
@@ -77,26 +77,26 @@ fn place_of(of: &Map(K, V), key: K) -> u32? where K in any, V in any {
 /// Returns how many keys the map holds.
 export fn count(of: &Map(K, V)) -> u32 where K in any, V in any { return of.index.count }
 
-/// Returns whether the map holds `key`.
+/// Returns whether the map holds [key].
 export fn contains(of: &Map(K, V), key: K) -> bool where K in any, V in any {
   return of.place_of(key) != none
 }
 
-/// Returns the value of `key`, or `none` if the map does not hold it.
+/// Returns the value of [key], or `none` if the map does not hold it.
 export fn get(of: &Map(K, V), key: K) -> V? where K in any, V in any {
   let at = of.place_of(key) else { return none }
   let entry = of.entries.items[at] else { return none }
   return entry.value
 }
 
-/// Gives `key` the value `value`. A key that is there keeps its place in the order, and a new one comes last. Returns
+/// Gives [key] the value [value]. A key that is there keeps its place in the order, and a new one comes last. Returns
 /// `false`, and changes nothing, if a new key finds the room full. Where only gaps are left for it, all entries move
 /// together, which takes time for each of them.
 export fn put(into: &Map(K, V), key: K, value: V) -> bool where K in any, V in any {
   return into.update(key = key, first = value, next = (_) { value })
 }
 
-/// Gives `key` what `next` makes of its value, or of `first` if the map does not hold it. Otherwise it is as `put`.
+/// Gives [key] what [next] makes of its value, or of [first] if the map does not hold it. Otherwise it is as [put].
 export fn update(into: &Map(K, V), key: K, first: V, next: fn(was: V) -> V) -> bool where K in any, V in any {
   let at = into.find_or_put(key = key, first = first) else into.append(key = key, value = first) else {
     return false
@@ -106,8 +106,8 @@ export fn update(into: &Map(K, V), key: K, first: V, next: fn(was: V) -> V) -> b
   return true
 }
 
-/// Returns the place of `key` in the room of the entries, where a part of a large value can be changed by itself. A key
-/// that is not there comes last, with the value `first`. Returns `none` if there is no room behind the last entry.
+/// Returns the place of [key] in the room of the entries, where a part of a large value can be changed by itself. A key
+/// that is not there comes last, with the value [first]. Returns `none` if there is no room behind the last entry.
 export fn find_or_put(into: &Map(K, V), key: K, first: V) -> u32? where K in any, V in any {
   let entries = into.entries.items
   let at = into.entries.count
@@ -135,7 +135,7 @@ fn append(to: &Map(K, V), key: K, value: V) -> u32? where K in any, V in any {
   return to.find_or_put(key = key, first = value)
 }
 
-/// Takes `key` out and returns its value, or returns `none` if the map does not hold it. The others keep their order.
+/// Takes [key] out and returns its value, or returns `none` if the map does not hold it. The others keep their order.
 export fn remove(from: &Map(K, V), key: K) -> V? where K in any, V in any {
   let entries = from.entries.used()
   let hash = hash(key, from.seed)
@@ -148,7 +148,7 @@ export fn remove(from: &Map(K, V), key: K) -> V? where K in any, V in any {
   return entry.value
 }
 
-/// Calls `do` with each key and its value, in the order in which the keys came. `do` may not change the map.
+/// Calls [do] with each key and its value, in the order in which the keys came. [do] may not change the map.
 export fn each(of: &Map(K, V), do: fn(key: K, value: V)) where K in any, V in any {
   for entry in of.entries.used() { if not entry.gone { do(key = entry.key, value = entry.value) } }
 }
@@ -213,20 +213,20 @@ export struct Index {
 /// The greatest number that an index holds.
 export const most: u32 = greatest(u32) - 1
 
-/// Returns how many numbers the room `slots` can hold: three quarters of them, or none if they are no power of two.
+/// Returns how many numbers the room [slots] can hold: three quarters of them, or none if they are no power of two.
 export fn capacity(slots: [u64]) -> u32 {
   let n = length(slots)
   return if popcount(n) == 1 then n - n / 4 else 0
 }
 
-// The slot where a search begins, by a hash or by a word in a slot: as many of the highest bits as name one of `slots`.
+// The slot where a search begins, by a hash or by a word in a slot: as many of the highest bits as name one of [slots].
 fn home(hash: u64, slots: [u64]) -> u64 in 0..1 << 31 { return u32(hash >> 33) >> (lzcnt(length(slots)) & 31) }
 
 fn number_of(word: u64) -> u32 { return wrap(word - 1) }
 
 struct Slot { at: u64 in 0..1 << 29 word: u64 }
 
-// Returns the slot of the number that `same` says is meant, or the empty one that ends the search for it, or `none` if
+// Returns the slot of the number that [same] says is meant, or the empty one that ends the search for it, or `none` if
 // there is neither, which is so only in a full room of one or two slots.
 fn search(slots: [u64], hash: u64, same: fn(number: u32) -> bool) -> Slot? {
   let mask: u64 = length(slots) - 1 else { return none }
@@ -241,15 +241,15 @@ fn search(slots: [u64], hash: u64, same: fn(number: u32) -> bool) -> Slot? {
   return none
 }
 
-/// Returns the number of the key that `same` says is meant, or `none`. It asks `same` only of numbers whose hashes have
-/// the high half of `hash`.
+/// Returns the number of the key that [same] says is meant, or `none`. It asks [same] only of numbers whose hashes have
+/// the high half of [hash].
 export fn find(of: &Index, hash: u64, same: fn(number: u32) -> bool) -> u32? {
   let slot = search(slots = of.slots, hash = hash, same = same) else { return none }
   if slot.word == 0 { return none }
   return number_of(word = slot.word)
 }
 
-/// Returns the number that `find` does, or `number`, which it puts in where there is none. Returns `none`, and changes
+/// Returns the number that [find] does, or [number], which it puts in where there is none. Returns `none`, and changes
 /// nothing, if the index holds as many numbers as its room can.
 export fn find_or_insert(into: &Index, hash: u64, number: u32 in 0..=most, same: fn(number: u32) -> bool) -> u32? {
   let slots = into.slots
@@ -262,12 +262,12 @@ export fn find_or_insert(into: &Index, hash: u64, number: u32 in 0..=most, same:
   return number
 }
 
-/// Puts `number` in by `hash`, as `find_or_insert` does for a key that is known not to be there.
+/// Puts [number] in by [hash], as [find_or_insert] does for a key that is known not to be there.
 export fn insert(into: &Index, hash: u64, number: u32 in 0..=most) -> bool {
   return into.find_or_insert(hash = hash, number = number, same = (_) { false }) != none
 }
 
-/// Takes out the number of the key that `same` says is meant, and returns it, or returns `none`.
+/// Takes out the number of the key that [same] says is meant, and returns it, or returns `none`.
 export fn take(from: &Index, hash: u64, same: fn(number: u32) -> bool) -> u32? {
   let slots = from.slots
   let slot = search(slots = slots, hash = hash, same = same) else { return none }
@@ -295,8 +295,8 @@ export fn clear_index(of: &Index) {
   of.count = 0
 }
 
-/// Puts the numbers into `room`, which may not overlap the room now, and lets the index hold them there from now on.
-/// Returns `false`, and changes nothing, if `room` cannot be the room of an index or is too small for them. The old
+/// Puts the numbers into [room], which may not overlap the room now, and lets the index hold them there from now on.
+/// Returns `false`, and changes nothing, if [room] cannot be the room of an index or is too small for them. The old
 /// room is the owner's again.
 export fn move_into(of: &Index, room: &[u64]) -> bool {
   let most_held = capacity(slots = room)
@@ -312,7 +312,7 @@ export fn move_into(of: &Index, room: &[u64]) -> bool {
   return true
 }
 
-// Where the search for `n` begins, in 16 slots: in the last two or the first, so that all numbers lie side by side
+// Where the search for [n] begins, in 16 slots: in the last two or the first, so that all numbers lie side by side
 // around the end, and all look alike to a search.
 fn crowded(n: u32) -> u64 { return u64((n % 3 + 14) % 16) << 60 }
 
@@ -381,11 +381,11 @@ fn fold(a: u64, b: u64) -> u64 {
   return u64(p >> 64) ^ wrap(u64(p))
 }
 
-/// Returns a hash of the bytes of `text` for an index, as `hash` does of a value. It reads 16 bytes at a step.
+/// Returns a hash of the bytes of [text] for an index, as `hash` does of a value. It reads 16 bytes at a step.
 export fn hash_text(text: [u8]) -> u64 { return hash_text_from(text = text, seed = 0) }
 
-/// Returns a hash of the bytes of `text` that begins from `seed`, for an index whose texts someone else picks. From 0
-/// it is that of `hash_text`.
+/// Returns a hash of the bytes of [text] that begins from [seed], for an index whose texts someone else picks. From 0
+/// it is that of [hash_text].
 export fn hash_text_from(text: [u8], seed: u64) -> u64 {
   let n = length(text)
   let start = root2 ^ seed

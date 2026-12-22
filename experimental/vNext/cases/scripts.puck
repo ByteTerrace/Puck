@@ -260,7 +260,7 @@ example {
   differ(own = &own)
   own.log == 0
   tick(own = &own)
-  // `calls` ran after `late` and `bark`, so both begin in the next tick.
+  // [calls] ran after [late] and [bark], so both begin in the next tick.
   own.strays.count == 1 and own.strays[own.boss].late.running
   tick(own = &own)
   let s = own.strays[own.boss] else { return false }

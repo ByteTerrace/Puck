@@ -21,10 +21,10 @@ export const handle_bytes: u32 = 16
 // The bytes of a number by its kind (`spec/layout.md` §4), 0 for a kind that is no number.
 const widths: [u8] = [0, 1, 1, 1, 2, 2, 4, 4, 8, 8, 8, 4, 2, 2, 4, 0, 0, 0, 0, 0, 0, 0, 16, 16, 0, 8, 0, 0, 32, 32]
 
-/// Returns the bytes of a number of `kind`, or 0 if `kind` is no number.
+/// Returns the bytes of a number of [kind], or 0 if [kind] is no number.
 export fn width(kind: u32) -> u32 in 0..=32 { return if kind < length(widths) then min(widths[kind], 32) else 0 }
 
-/// Returns what a number of `kind` takes, or `none` if `kind` is no number. One of 256 bits is four words, and aligned
+/// Returns what a number of [kind] takes, or `none` if [kind] is no number. One of 256 bits is four words, and aligned
 /// as they are.
 export fn number(kind: u32) -> Extent? {
   let bytes = width(kind = kind)
@@ -32,7 +32,7 @@ export fn number(kind: u32) -> Extent? {
   return Extent(bytes = bytes, align = if bytes > most_align then 8 else bytes)
 }
 
-/// Returns `bytes` rounded up to a multiple of `align`.
+/// Returns [bytes] rounded up to a multiple of [align].
 export fn rounded(bytes: u64 in 0..=1 << 60, align: u32 in 1..=most_align) -> u64 in 0..=(1 << 60) + 15 {
   return Integers.align_down(x = bytes + (align - 1), to = u64(align))
 }
@@ -44,8 +44,8 @@ fn whole(bytes: u64 in 0..=1 << 60, align: u32 in 1..=most_align) -> Extent? {
   return Extent(bytes = u32(all), align = align)
 }
 
-/// Returns what `lanes` numbers side by side take, or `none` for no such vector. In a block for the graphics card
-/// (`gpu`) two lanes align as one number of their size, and three as four do.
+/// Returns what [lanes] numbers side by side take, or `none` for no such vector. In a block for the graphics card
+/// ([gpu]) two lanes align as one number of their size, and three as four do.
 export fn vector(lane: Extent, lanes: u32, gpu: bool) -> Extent? {
   if lanes < 2 or lanes > 4 or lane.bytes > most_align { return none }
   let align = if not gpu then lane.align else if lanes == 2 then 2 * lane.bytes else 4 * lane.bytes
@@ -53,20 +53,20 @@ export fn vector(lane: Extent, lanes: u32, gpu: bool) -> Extent? {
   return Extent(bytes = lanes * lane.bytes, align = align)
 }
 
-/// Returns the bytes from one element to the next where values that take `of` stand in a row.
+/// Returns the bytes from one element to the next where values that take [of] stand in a row.
 export fn stride(of: Extent) -> u32 {
   return wrap(rounded(bytes = of.bytes, align = of.align))
 }
 
-/// Returns what an array of `count` elements takes, or `none` if no value has as many bytes.
+/// Returns what an array of [count] elements takes, or `none` if no value has as many bytes.
 export fn array(of: Extent, count: u32) -> Extent? {
   let bytes = u64(count) * of.stride()
   if count > most or bytes > most { return none }
   return Extent(bytes = u32(bytes), align = of.align)
 }
 
-/// Puts a member that takes `part` behind those that `into` holds, and returns the byte at which it lies, or `none` if
-/// no struct has as many bytes. Begin with an `Extent` that nothing is in yet, and end with `closed`.
+/// Puts a member that takes [part] behind those that [into] holds, and returns the byte at which it lies, or `none` if
+/// no struct has as many bytes. Begin with an [Extent] that nothing is in yet, and end with [closed].
 export fn place(into: &Extent, part: Extent) -> u32? {
   let at = rounded(bytes = into.bytes, align = part.align)
   let end = at + part.bytes
@@ -76,11 +76,11 @@ export fn place(into: &Extent, part: Extent) -> u32? {
   return u32(at)
 }
 
-/// Returns what a struct takes whose members `place` has put, or `none` if no value has as many bytes.
+/// Returns what a struct takes whose members [place] has put, or `none` if no value has as many bytes.
 export fn closed(members: Extent) -> Extent? { return whole(bytes = members.bytes, align = members.align) }
 
-/// Makes `into` take what one more variant of an enum holds. Begin with an `Extent` that nothing is in yet, and end
-/// with `tagged`.
+/// Makes [into] take what one more variant of an enum holds. Begin with an [Extent] that nothing is in yet, and end
+/// with [tagged].
 export fn hold(into: &Extent, part: Extent) {
   into.bytes = max(into.bytes, part.bytes)
   into.align = max(into.align, part.align)
@@ -89,7 +89,7 @@ export fn hold(into: &Extent, part: Extent) {
 /// What an enum takes whose variants hold values, and the byte at which such a value begins behind the tag.
 export struct Tagged { all: Extent room: u32 }
 
-/// Returns what an enum takes with a tag of one byte and variants that hold what `hold` has put in `held`: the bytes of
+/// Returns what an enum takes with a tag of one byte and variants that hold what [hold] has put in [held]: the bytes of
 /// the largest and the alignment of the strictest. The whole is 2, 4 or a multiple of 8 bytes, so that comparisons take
 /// words.
 export fn tagged(held: Extent) -> Tagged? {
@@ -112,8 +112,8 @@ export fn numbered(slots: u32 in 0..=most_slots) -> u32 in 0..=(1 << 22) + (1 <<
 /// Where the parts of a pool lie: its first slot, the bytes from one slot to the next, and what the whole takes.
 export struct Pool { first: u32 step: u32 all: Extent }
 
-/// Returns how a pool of `slots` elements that take `of` lies, or `none` for one that no layout holds. A pool whose
-/// members hold pools (`makes`) counts those it has made in a word behind its number.
+/// Returns how a pool of [slots] elements that take [of] lies, or `none` for one that no layout holds. A pool whose
+/// members hold pools ([makes]) counts those it has made in a word behind its number.
 export fn pool(of: Extent, slots: u32, makes: bool) -> Pool? {
   if slots == 0 or slots > most_slots { return none }
   let first = rounded(bytes = numbered(slots = slots) + 8 + (if makes then 8 else 0), align = of.align)
@@ -122,10 +122,10 @@ export fn pool(of: Extent, slots: u32, makes: bool) -> Pool? {
   return Pool(first = wrap(first), step = step, all = all)
 }
 
-/// Returns whether numbers of `kind` have a sign.
+/// Returns whether numbers of [kind] have a sign.
 export fn is_signed(kind: u32) -> bool { return kind & 1 != 0 or kind == 10 }
 
-/// Returns whether equal-length little-endian integers `a` and `b` satisfy `a <= b` (`signed` controls sign handling).
+/// Returns whether equal-length little-endian integers [a] and [b] satisfy `a <= b` ([signed] controls sign handling).
 export fn ordered(a: [u8], b: [u8], signed: bool) -> bool {
   // Compare from the most significant byte downward, flipping the sign bit for signed comparisons.
   for i in 0..length(a) {
@@ -138,7 +138,7 @@ export fn ordered(a: [u8], b: [u8], signed: bool) -> bool {
   return true
 }
 
-/// Returns whether the bytes `number` are a number of `kind`: a `bool` is 0 or 1, and the fixed-point numbers with a
+/// Returns whether the bytes [number] are a number of [kind]: a `bool` is 0 or 1, and the fixed-point numbers with a
 /// sign leave out their least (`spec/layout.md` §8).
 export fn allowed(kind: u32, number: [u8]) -> bool {
   let last = wrap(length(number) - 1)

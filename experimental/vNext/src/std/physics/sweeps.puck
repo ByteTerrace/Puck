@@ -27,7 +27,7 @@ const skin = 8
 // Nearly all sweeps end within 6 steps.
 const most_steps = 32
 
-/// An upright cylinder centered on the y axis, from `-half` to `half`.
+/// An upright cylinder centered on the y axis, from `-half` to [half].
 export struct Cylinder {
   /// Distance from the y axis to the cylinder wall.
   radius: fixed64 in 0..=reach
@@ -35,7 +35,7 @@ export struct Cylinder {
   half: fixed64 in 0..=reach
 }
 
-/// A capsule: all points within `radius` of the segment from `start` to `start + axis`.
+/// A capsule: all points within [radius] of the segment from [start] to `start + axis`.
 export struct Capsule {
   /// Start point of the capsule segment.
   start: fixed64x3 in -reach..=reach
@@ -99,7 +99,7 @@ fn bounds(solid: Solid) -> Boxes.Box(3) {
 // The point of the body's core that is nearest to the solid's core, and the gap from there in raw steps.
 struct Apart { on: fixed64x3 gap: i64x3 in -(1 << 24)..=1 << 24 }
 
-// Where the segment `at` to `at + core` is nearest to the solid, in the solid's frame, or `none` past 128 m.
+// Where the segment [at] to `at + core` is nearest to the solid, in the solid's frame, or `none` past 128 m.
 fn nearest(solid: Solid, at: fixed64x3, core: fixed64x3) -> Apart? {
   let a: fixed64x3 in -2 * reach..=2 * reach = at else { return none }
   let c: fixed64x3 in -reach..=reach = core else { return none }
@@ -128,7 +128,7 @@ positional fn scaled(v: i64x3 in -(1 << 32)..=1 << 32) -> i64x3 in -steep..=stee
 // The largest lane that such a direction can have once it has been turned, rounded up.
 const turned_steep = 2 * steep
 
-// How far the solid's core reaches along `n`, rounded up, in raw steps times the length of `n`.
+// How far the solid's core reaches along [n], rounded up, in raw steps times the length of [n].
 fn reaches(solid: Solid, n: i64x3 in -turned_steep..=turned_steep) -> i64 in -(1 << 58)..=1 << 58 {
   return match solid {
     box(half) { sum(abs(n) * raw(half)) }
@@ -146,7 +146,7 @@ positional fn length_up(v: i64x3 in -turned_steep..=turned_steep) -> i64 in 0..=
   return if root * root < of then root + 1 else root
 }
 
-// The contact that `near` says, in the solid's frame. Where the middle lines cross, the way out is along `n`.
+// The contact that [near] says, in the solid's frame. Where the middle lines cross, the way out is along [n].
 fn touched(solid: Solid, near: Apart, n: i64x3 in -steep..=steep, share: i64 in 0..=whole) -> Hit? {
   let crossed = near.gap == 0
   let way = if crossed then n else scaled(near.gap)
@@ -156,7 +156,7 @@ fn touched(solid: Solid, near: Apart, n: i64x3 in -steep..=steep, share: i64 in 
   return Hit(fraction = unit_from_raw(share), normal = normal, point = near.on - from_raw(near.gap) + out)
 }
 
-/// Sweeps a capsule (core from `at` to `at + core`, radius `radius`) along `by` against `solid`. A zero `core` is a
+/// Sweeps a capsule (core from [at] to `at + core`, radius [radius]) along [by] against [solid]. A zero [core] is a
 /// sphere.
 ///
 /// A body that starts within the solid meets it at once if it moves farther in, and is clear if it moves out or along.
@@ -178,7 +178,7 @@ export fn sweep(
   let held = solid.bounds()
   let grown = Boxes.Box(minimum = held.minimum - (body.maximum - body.minimum), maximum = held.maximum)
   let span = grown.clip_segment3(from = body.minimum, by = by) else { return .clear }
-  // `Boxes.Span` guarantees `0..=1` by contract rather than refinement type.
+  // [Boxes.Span] guarantees `0..=1` by contract rather than refinement type.
   let enters: i64 in 0..=whole = clamp(raw(span.entry), 0, whole)
   var s: i64 in 0..=whole = enters
   let thick = raw(radius) + solid.padding()
@@ -358,7 +358,7 @@ property(axis: fixed64x3, turns: unit64) {
   all(abs(a.z - raw(Rotations.rotate_vector(q = q, v = (0, 0, one)))) <= i64x3(8))
 }
 
-// The axes at `s / 2^30` of the way from `a` to `b`.
+// The axes at `s / 2^30` of the way from [a] to [b].
 fn halfway(a: Axes, b: Axes, s: i64 in 0..=steep) -> Axes {
   let t = steep - s
   return Axes(
@@ -423,7 +423,7 @@ fn inside(walls: Axes, per: i64 in 0..=1 << 60, v: fixed64x3 in -4 * reach..=4 *
 
 // How far the body is from the solid along the normal of a plane that goes with the solid, in raw steps times the length
 // of the normal: at least `now * (1 - t)^2 + 2 * half * t * (1 - t) + end * t^2` after a share `t` of what is left of the
-// move. `step` is a raw step.
+// move. [step] is a raw step.
 struct Room {
   now: i64 in -most_room..=most_room
   half: i64 in -most_room..=most_room
@@ -432,7 +432,7 @@ struct Room {
 }
 const most_room = 1 << 60
 
-// The room from what is seen to the end of the move, along the normal `n` of a plane in the solid's frame. Outside, the
+// The room from what is seen to the end of the move, along the normal [n] of a plane in the solid's frame. Outside, the
 // normal goes evenly from `a` to `b`. So does each point of the body and of the solid, and three Bezier values bound the
 // product of two such ways. That holds for any `b`, and with this one the plane stays on a face of the solid that turns.
 fn room_ahead(move: Move, from: Seen, within: i64 in 0..=1 << 24, n: i64x3 in -steep..=steep) -> Room {
@@ -484,17 +484,17 @@ example {
   stays(a = 0, b = -1, c = 1 << 40) == 0
 }
 
-/// Sweeps a body as `sweep` does, against a solid that goes from the place `from` to the place `to` during the same
+/// Sweeps a body as [sweep] does, against a solid that goes from the place [from] to the place [to] during the same
 /// move. The body and both places are in one frame, which may be the world.
 ///
 /// Each point of the solid goes straight from where it is in the first place to where it is in the second. So a point
 /// at the distance r from the middle of a turn by the angle a cuts the corner of its arc by up to r * a^2 / 8: a
-/// millimeter at 1 m and 5 degrees. Cut a faster swing into more ticks, or into parts with `Transforms.mix`. A body may
+/// millimeter at 1 m and 5 degrees. Cut a faster swing into more ticks, or into parts with [Transforms.mix]. A body may
 /// be stopped that much too early, with its own radius and length for r. A long one that lies on a solid that turns
-/// fast may meet it although it moves out: `Vectors.rebound` leaves its velocity alone then.
+/// fast may meet it although it moves out: [Vectors.rebound] leaves its velocity alone then.
 ///
-/// `since` is the share of the move that is over already, for a body that has met something on its way: it is at `at`
-/// then, and only the rest is swept. `by`, `Hit.surface_displacement` and every share are still those of the whole
+/// [since] is the share of the move that is over already, for a body that has met something on its way: it is at [at]
+/// then, and only the rest is swept. [by], [Hit.surface_displacement] and every share are still those of the whole
 /// move. It is 0 at the start.
 ///
 /// Of a body that comes from more than 256 m away nothing is known.
@@ -567,7 +567,7 @@ export fn sweep_moving(
       let deep = i128(max((thick - within) * room.step - room.now, 0))
       share = i64(max(s - (deep * (whole - s)) / max(2 * (room.now - room.half), 1), enters))
       there = move.seen(share) else now
-      // As in `sweep`, one that all but passes stays where it is.
+      // As in [sweep], one that all but passes stays where it is.
       if length_down(there.axes.combined(there.near.gap)) > thick + skin {
         share = s
         there = now
@@ -626,7 +626,7 @@ property(
   let other = raw(radius) + solid.padding()
   share >= since
   let t = since + (share - since) * u
-  // As far as the body may be stopped too early: r * a^2 / 8, for `turns` of 2 * pi each.
+  // As far as the body may be stopped too early: r * a^2 / 8, for [turns] of 2 * pi each.
   let bulge = raw(fixed64(5 * from_raw(other + length_up(raw(c))) * turns * turns))
   // Up to there it is nowhere nearer than the radii, or than it was at the start.
   let start = solid.passed(from = from, to = to, at = base + at, core = c, by = by, t = since)
@@ -740,7 +740,7 @@ workload lift(turns: unit64 in -1..=1, down: bool, at: fixed64x3 in -2..=2, by: 
   )
 }
 
-// The distance in raw steps between the body and the point of the solid's core that is nearest to it, after a share `t` of a
+// The distance in raw steps between the body and the point of the solid's core that is nearest to it, after a share [t] of a
 // move, rounded down.
 fn passed(
   solid: Solid,
@@ -772,7 +772,7 @@ fn met(of: SweepResult) -> Hit? {
   match of { clear { return none } contact(hit) { return hit } inconclusive(_) { return none } }
 }
 
-// Measured distance in raw steps between the solid's core and the segment `at` to `at + core`, rounded down.
+// Measured distance in raw steps between the solid's core and the segment [at] to `at + core`, rounded down.
 fn measured(solid: Solid, at: fixed64x3 in -2 * reach..=2 * reach, core: fixed64x3 in -16..=16) -> i128 in 0..=1 << 64 {
   let near = solid.nearest(at = at, core = core) else { return 1 << 64 }
   return length_of(gap = from_raw(near.gap))
@@ -865,7 +865,7 @@ fn lifted(at: fixed64x3, by: fixed64x3 in -4..=4, from: fixed64x3, to: fixed64x3
   )
 }
 
-// Test helper: the room that `stays` is about.
+// Test helper: the room that [stays] is about.
 fn room_at(
   a: i64 in 0..=1 << 20,
   b: i64 in -(1 << 20)..=1 << 20,

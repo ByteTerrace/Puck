@@ -30,7 +30,7 @@ positional struct Fact {
 // Instructions as they are walked.
 struct Walk { words: [u32] at: u32 number: u32 operands: [u32] }
 
-// Moves on to the instruction behind that of `w`. Returns `false` at the end, and where an instruction has no length.
+// Moves on to the instruction behind that of [w]. Returns `false` at the end, and where an instruction has no length.
 positional fn step(w: &Walk) -> bool {
   let head = w.words[w.at] else { return false }
   let count = head >> 16
@@ -40,10 +40,10 @@ positional fn step(w: &Walk) -> bool {
   return true
 }
 
-// Operand `k`, or 0.
+// Operand [k], or 0.
 positional fn operand(w: &Walk, k: u64) -> u32 { return w.operands[k] else 0 }
 
-// How many operands there are up to the end of the text that begins at `from`.
+// How many operands there are up to the end of the text that begins at [from].
 positional fn text_end(w: &Walk, from: u64) -> u64 {
   for k in from..length(w.operands) bound greatest(u32) {
     let word = w.operands[k] else { break }
@@ -52,7 +52,7 @@ positional fn text_end(w: &Walk, from: u64) -> u64 {
   return length(w.operands) + 1
 }
 
-// Whether the operands are as many as `shape` says.
+// Whether the operands are as many as [shape] says.
 positional fn fits(w: &Walk, shape: [u8]) -> bool {
   var at: u64 = 0
   for k in 0..length(shape) {
@@ -66,10 +66,10 @@ positional fn fact(facts: &[Fact], id: u32) -> Fact {
   return facts[id] else Fact()
 }
 
-/// Writes `text` behind what `told` says already.
+/// Writes [text] behind what [told] says already.
 export positional fn say(told: &Texts.Writer, text: [u8]) { told.write(text) }
 
-// Says which rule the instruction before `w.at` breaks.
+// Says which rule the instruction before [w.at] breaks.
 positional fn breaks(told: &Texts.Writer, w: &Walk, rule: [u8], wanted: [u8]) -> bool {
   say(&told, "FRM01 The shader breaks the rule `")
   say(&told, rule)
@@ -84,7 +84,7 @@ positional fn breaks(told: &Texts.Writer, w: &Walk, rule: [u8], wanted: [u8]) ->
   return false
 }
 
-// What is known of a constant with the lane `bits` of `width`.
+// What is known of a constant with the lane [bits] of [width].
 positional fn constant(bits: u64, width: u32) -> Fact {
   let ones: u64 = if width == 64 then greatest(u64) else 0xFFFFFFFF
   let low: i32 = wrap(bits)
@@ -113,7 +113,7 @@ positional fn lanes(facts: &[Fact], width: u32, parts: [u32]) -> Fact {
   return all
 }
 
-// Whether the maximum or minimum `math` of `a` and `b` keeps its result from what a divisor must not be.
+// Whether the maximum or minimum [math] of [a] and [b] keeps its result from what a divisor must not be.
 positional fn held(math: u32, a: Known, b: Known) -> Known {
   let either = a | b
   if (math == u16(Spirv.Math.s_max) and either.has(.positive))
@@ -123,8 +123,8 @@ positional fn held(math: u32, a: Known, b: Known) -> Known {
   return if math == u16(Spirv.Math.u_max) and either.has(.nonzero) then .apart_from_zero else .none
 }
 
-/// Whether the words of the shader `words` keep the rules. If not, `told` says which one it breaks. What is known of
-/// each id takes room from `from`.
+/// Whether the words of the shader [words] keep the rules. If not, [told] says which one it breaks. What is known of
+/// each id takes room from [from].
 export fn check(words: [u32], stage: Pir.Stage, from: &Memory.Source, told: &Texts.Writer) -> bool {
   let ids = words[3] else 0
   let facts = room([Fact; ids], &from) else {
@@ -134,7 +134,7 @@ export fn check(words: [u32], stage: Pir.Stage, from: &Memory.Source, told: &Tex
   return keeps(words, stage, &facts, &told)
 }
 
-// The same with the `facts` of the ids, one for each.
+// The same with the [facts] of the ids, one for each.
 positional fn keeps(words: [u32], stage: Pir.Stage, facts: &[Fact], told: &Texts.Writer) -> bool {
   let w = stack(Walk)
   w.words = words
@@ -197,7 +197,7 @@ positional fn keeps(words: [u32], stage: Pir.Stage, facts: &[Fact], told: &Texts
 // The head of a shader, a number of 32 bits, and the constants 5, 0 and 40 with the ids 2 to 4.
 const tried = [0x07230203, 0x10600, 0, 8, 0, 0x40015, 1, 32, 0, 0x4002B, 1, 2, 5, 0x4002B, 1, 3, 0, 0x4002B, 1, 4, 40]
 
-// Whether these with an instruction behind them, which begins with `head` and works on `a` and `b`, keep the rules.
+// Whether these with an instruction behind them, which begins with [head] and works on [a] and [b], keep the rules.
 positional fn would_keep(head: u32, a: u32, b: u32) -> bool {
   let words = stack([u32; 26])
   for i in 0..length(tried) { words[i] = tried[i] }
@@ -226,7 +226,7 @@ example {
   not would_keep(0x60086, 2, 2)
 }
 
-// Notes what the instruction `code` says of the id that it gives, where `type` is what is known of its first operand.
+// Notes what the instruction [code] says of the id that it gives, where [type] is what is known of its first operand.
 // Returns `false` for an id that there is not.
 positional fn learn(w: &Walk, facts: &[Fact], code: Spirv.Code, type: Fact) -> bool {
   let (a, b) = (w.operand(1), w.operand(2))

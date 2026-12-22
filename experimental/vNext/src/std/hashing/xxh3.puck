@@ -1,7 +1,7 @@
 /// XXH3-128 with seed 0 and default secret (xxHash v0.8.3, doc/xxhash_spec.md). For trusted input only. Use Sha256 for
 /// content digests and Sha384 for P-384 signatures.
 ///
-/// Use `hash` for one view or `begin`, `update` and `finish` for chunks. Lanes wrap modulo 2^64. The 16 output bytes
+/// Use [hash] for one view or [begin], [update] and [finish] for chunks. Lanes wrap modulo 2^64. The 16 output bytes
 /// are big-endian, as printed by xxh128sum.
 module Xxh3
 import Primes
@@ -16,7 +16,7 @@ const word: u64 = 8
 const secret_size: u64 = 192
 const stripes_per_block: u64 = (secret_size - stripe) / word
 const longest_short: u64 = 240  // longer input is read in stripes
-const buffer: u64 = 4 * stripe  // what `update` keeps back
+const buffer: u64 = 4 * stripe  // what [update] keeps back
 
 // Where the last steps begin to read the secret. The specification chose offsets that are no multiple of a word, so that
 // these steps read other words than the steps before.
@@ -33,8 +33,8 @@ export struct Accumulators { low: u64x4 high: u64x4 stripes: u64 }
 export struct Hasher {
   sums: Accumulators
   total_bytes: u64          /// bytes given so far
-  buffered: u64            /// bytes in `buffer` that wait to be read, after the first `stripe`
-  /// The last stripe that was read, and then up to `buffer` bytes that wait. The final step reads the last 64 bytes of
+  buffered: u64            /// bytes in [buffer] that wait to be read, after the first [stripe]
+  /// The last stripe that was read, and then up to [buffer] bytes that wait. The final step reads the last 64 bytes of
   /// the input, which can begin in that stripe.
   buffer: [u8; stripe + buffer]
 }
@@ -87,7 +87,7 @@ example {
   prime64_5 == 0x27D4EB2F165667C5
 }
 
-// The multipliers of the last mixing steps. The first is `prime64_3` with one bit changed, and is not a prime. The second
+// The multipliers of the last mixing steps. The first is [prime64_3] with one bit changed, and is not a prime. The second
 // is a prime from Pelle Evensen's mixer `rrmxmx`. We know no formula for it.
 const prime_mx1: u64 = prime64_3 ^ (1 << 37)
 const prime_mx2: u64 = 0x9FB21C651E98DF25
@@ -170,7 +170,7 @@ fn hash_0_to_16(data: [u8], out: &[u8; 16]) {
   }
 }
 
-// Mixes 16 bytes and 16 bytes of the secret into `sum`, and then the 16 bytes of the `other` chunk.
+// Mixes 16 bytes and 16 bytes of the secret into [sum], and then the 16 bytes of the [other] chunk.
 fn mix_step(sum: u64, chunk: [u8; 16], other: [u8; 16], under: [u8; 16]) -> u64 {
   let a = load(u64, chunk) ^ load(u64, under)
   let b = load(u64, chunk[8..]) ^ load(u64, under[8..])
@@ -243,7 +243,7 @@ fn scramble(sum: u64x4, under: u64x4) -> u64x4 {
   return wrap((x & low_half) * prime32_1 + (((x >> 32) * prime32_1) << 32))
 }
 
-// Reads whole stripes as long as at least `least` bytes are left. Returns what is left.
+// Reads whole stripes as long as at least [least] bytes are left. Returns what is left.
 fn read_stripes(sums: &Accumulators, data: [u8], least: u64) -> [u8] {
   var low = sums.low
   var high = sums.high
@@ -314,7 +314,7 @@ fn reset(sums: &Accumulators) {
 
 // ---- public API
 
-/// Computes the 16-byte XXH3-128 hash of `data` into `out`.
+/// Computes the 16-byte XXH3-128 hash of [data] into [out].
 export fn hash(data: [u8], out: &[u8; 16]) {
   if length(data) <= longest_short { hash_short(data = data, out = out) } else { hash_long(data = data, out = out) }
 }
@@ -328,19 +328,19 @@ fn hash_long(data: [u8], out: &[u8; 16]) {
   sums.finish_long(last = data[count - stripe..count], count = count, out = out)
 }
 
-/// Initializes `h` for a new XXH3-128 hash.
+/// Initializes [h] for a new XXH3-128 hash.
 export fn begin(h: &Hasher) {
   h.sums.reset()
   h.total_bytes = 0
   h.buffered = 0
 }
 
-// Copies as many bytes as both have, and at most `buffer`.
+// Copies as many bytes as both have, and at most [buffer].
 fn copy(to: &[u8], from: [u8]) {
   for i in 0..min(length(to), length(from)) { to[i] = from[i] }
 }
 
-/// Adds `data` to the input of `h`. Reads whole stripes, but keeps the end back, since `finish` treats it differently.
+/// Adds [data] to the input of [h]. Reads whole stripes, but keeps the end back, since [finish] treats it differently.
 export fn update(h: &Hasher, data: [u8]) {
   h.total_bytes = wrap(h.total_bytes + length(data))
   let used = min(h.buffered, buffer)
@@ -359,7 +359,7 @@ export fn update(h: &Hasher, data: [u8]) {
   h.buffered = left
 }
 
-/// Writes the 16-byte hash of `h` to `out`. Call `begin` before reusing `h`.
+/// Writes the 16-byte hash of [h] to [out]. Call [begin] before reusing [h].
 export fn finish(h: &Hasher, out: &[u8; 16]) {
   let used = min(h.buffered, buffer)
   let held = h.buffer[stripe..stripe + used]

@@ -34,8 +34,8 @@ positional fn entries_of(mapping: ptr) -> &[Entry] {
   return view_from_pointer(&[Entry], mapping + size(Mapping), header(mapping)[0].plan.codes)
 }
 
-/// Maps all code images for `plan` and writes the mapping handle to `out`. On success, ownership of `file` (opened via
-/// `Cas.open_object` or `Cas.read_file`) transfers to the mapping until `unmap`; on failure, `file` remains the
+/// Maps all code images for [plan] and writes the mapping handle to [out]. On success, ownership of [file] (opened via
+/// [Cas.open_object] or [Cas.read_file]) transfers to the mapping until [unmap]; on failure, [file] remains the
 /// caller's.
 export fn map(file: [u8], plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
   let pages = Os.reserve(bytes = size(Mapping) + plan.codes * size(Entry))
@@ -170,14 +170,14 @@ fn fill_slots(e: &Entry, entries: &[Entry]) -> Pkm.Refusal {
   return .none
 }
 
-/// Returns the mapped address of export `ordinal` in `code`, or null if absent.
+/// Returns the mapped address of export [ordinal] in [code], or null if absent.
 export fn export_address(mapping: ptr, code: u32, ordinal: u32) -> ptr {
   let e = &entries_of(mapping)[code] else { return null }
   let export = stack(Pkm.Export)
   return if e.image.export_at(ordinal = ordinal, export = &export) then e.at + export.at else null
 }
 
-/// Returns the mapped address of export `ordinal` in block `instance`, or null if absent.
+/// Returns the mapped address of export [ordinal] in block [instance], or null if absent.
 export fn export_instance(mapping: ptr, instance: u32, ordinal: u32) -> ptr {
   let code = header(mapping)[0].plan.code_of(instance) else { return null }
   return export_address(mapping = mapping, code = code, ordinal = ordinal)
@@ -189,7 +189,7 @@ export struct Place {
   offset: u32          /// offset in that image, in bytes
 }
 
-/// Finds the image of `mapping` whose code holds the instruction at `at`. Returns `false` if none does.
+/// Finds the image of [mapping] whose code holds the instruction at [at]. Returns `false` if none does.
 export fn find(mapping: ptr, at: ptr, to: &Place) -> bool {
   let entries = entries_of(mapping)
   for i in 0..length(entries) {
@@ -204,7 +204,7 @@ export fn find(mapping: ptr, at: ptr, to: &Place) -> bool {
   return false
 }
 
-/// Returns the byte capacity of reservable pool `pool` (`Plan.pool_bytes`).
+/// Returns the byte capacity of reservable pool [pool] ([Plan.pool_bytes]).
 export fn pool_bytes(mapping: ptr, pool: u32) -> u64? {
   return header(mapping)[0].plan.pool_bytes(pool)
 }

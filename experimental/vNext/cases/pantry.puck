@@ -8,7 +8,7 @@ struct Shelf { slots: [u32; 3] size: u32 }
 const recipes: [Recipe] = [
   Recipe(name = "bread", needs = [.flour, .water, .salt], minutes = [20, 70000]),
   Recipe(name = "egg", needs = [.egg], minutes = [for i in 0..3 { i * 100000 }]),
-  Recipe(name = "air", needs = [], minutes = []),
+  Recipe(name = "air", needs = [], minutes = [])
 ]
 const steps: [[u32]] = [[1, 2, 3], [70000], []]
 

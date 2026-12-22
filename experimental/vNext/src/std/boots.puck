@@ -19,7 +19,7 @@ export struct Boot {
   ordinal: u32         /// ordinal of the node's run export
   sequence: u64 manifest: [u8; 32] plan: [u8; 32]
   worlds: u32
-  /// `recording`: record device seats; `following`: each world adopts composer plans; other bits must be zero
+  /// [recording]: record device seats; [following]: each world adopts composer plans; other bits must be zero
   flags: u32
   ticks: u64           /// unpaced tick limit for the fastest world, or 0 until quit
 }
@@ -29,25 +29,25 @@ export struct Entry {
   recording: [u8; 32]  /// recording content digest, or zeros for live devices
   identity: Identities.Identity
   newer: [u8; 32]      /// checkpoint content digest to resume from, or zeros for genesis
-  older: [u8; 32]      /// previous checkpoint if `newer` is damaged or refused, or zeros
+  older: [u8; 32]      /// previous checkpoint if [newer] is damaged or refused, or zeros
   switches: u32
-  first: u32           /// starting index in the trailing `Scheduled` array
+  first: u32           /// starting index in the trailing [Scheduled] array
 }
-/// Scheduled switch at tick `at` to plan content digest `plan`.
+/// Scheduled switch at tick [at] to plan content digest [plan].
 export struct Scheduled { at: u64 plan: [u8; 32] }
 
-/// Returns the world entries, capped so their byte size fits in `Views.most`. Only the stub may write during setup.
+/// Returns the world entries, capped so their byte size fits in [Views.most]. Only the stub may write during setup.
 export fn entries(boot: &Boot) -> &[Entry] {
   return view_from_pointer(&[Entry], address(boot) + size(Boot), min(boot.worlds, Views.most / u32(size(Entry))))
 }
 
-/// Returns the complete `Scheduled` records after the entries. Only the stub may write during setup.
+/// Returns the complete [Scheduled] records after the entries. Only the stub may write during setup.
 export fn switches(boot: &Boot) -> &[Scheduled] {
   let at = size(Boot) + boot.worlds * size(Entry)
   return view_from_pointer(&[Scheduled], address(boot) + at, sat(boot.bytes - at) / size(Scheduled))
 }
 
-/// Returns the slice of `Scheduled` switches for `entry` in `boot`, or empty if out of bounds.
+/// Returns the slice of [Scheduled] switches for [entry] in [boot], or empty if out of bounds.
 export fn switches_of(boot: &Boot, entry: &Entry) -> &[Scheduled] {
   let all = boot.switches()
   let own = all[entry.first..entry.first + entry.switches] else { return all[0..0] }
@@ -79,8 +79,8 @@ export fn is_valid(boot: &Boot) -> bool {
   return total == length(all)
 }
 
-/// Returns `true` if `boot` has the `recording` flag set.
+/// Returns `true` if [boot] has the [recording] flag set.
 export fn record(boot: &Boot) -> bool { return boot.flags & recording != 0 }
 
-/// Returns `true` if `boot` has the `following` flag set.
+/// Returns `true` if [boot] has the [following] flag set.
 export fn follow(boot: &Boot) -> bool { return boot.flags & following != 0 }

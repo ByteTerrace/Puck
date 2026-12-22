@@ -18,7 +18,7 @@ import Texts
 // A function whose code is being laid in place, and where its caller goes on.
 struct Frame {
   function: Pir.Function
-  values: u32                    // where the numbers of its values begin in `Work.values`
+  values: u32                    // where the numbers of its values begin in [Work.values]
   step: u32                      // the call, in the caller, or the step that a function of ShaderMath does
   lane: u32                      // for such a step the lane that is worked on, else `nowhere`
   parts: u32x4                   // and those that are done
@@ -28,7 +28,7 @@ struct Frame {
 positional struct Open {
   step: u32
   merge: u32
-  other: u32                     // the block for `Pir.Step.other`, or the one that ends each turn of a loop
+  other: u32                     // the block for [Pir.Step.other], or the one that ends each turn of a loop
   before: u32                    // the block before it
   phis: u32 = 0                  // for a loop where its phis begin
   first_end: u32 = 0             // the block in which the first region ended
@@ -39,7 +39,7 @@ struct Work {
   graph: ShaderCode.Graph
   body: Pir.Body                 // the function whose steps are taken
   function: Pir.Function
-  base: u32                      // where its values begin in `values`
+  base: u32                      // where its values begin in [values]
   values: Lists.List(u32)        // what each value of each open function is in the graph
   frames: Lists.List(Frame)
   opens: Lists.List(Open)
@@ -47,7 +47,7 @@ struct Work {
   at: u32                        // the step that is taken
 }
 
-// Whether shaders have numbers of `type`.
+// Whether shaders have numbers of [type].
 positional fn on_card(type: Pir.Type) -> bool {
   let bits = ShaderCode.width(type)
   return type.kind == .bool or bits == 32 or bits == 64 or (bits == 128 and type.lanes == 1)
@@ -61,22 +61,22 @@ positional fn bind(w: &Work, value: u32, to: u32) {
 
 positional fn bound_to(w: &Work, value: u32) -> u32 { return w.values.items[u64(w.base) + value] else 0 }
 
-// The value of the function that operand `k` of `step` is.
+// The value of the function that operand [k] of [step] is.
 positional fn operand(w: &Work, step: Pir.Step, k: u32) -> u32 {
   return w.body.reads(step)[k] else Pir.nowhere
 }
 
-// What operand `k` of `step` is in the graph.
+// What operand [k] of [step] is in the graph.
 positional fn read(w: &Work, step: Pir.Step, k: u32) -> u32 { return w.bound_to(w.operand(step, k)) }
 
-// The first four operands of `step`.
+// The first four operands of [step].
 positional fn arguments(w: &Work, step: Pir.Step) -> u32x4 {
   var all = u32x4(0)
   for k in 0..min(step.operands.count, 4) { all = ShaderCode.with_nth(all, k, w.read(step, k)) }
   return all
 }
 
-// The type of the value `v`.
+// The type of the value [v].
 positional fn type_of(w: &Work, v: u32) -> Pir.Type {
   let value = w.body.values[v] else { return ShaderCode.bool_type }
   return value.type
@@ -94,12 +94,12 @@ positional fn show(w: &Work, m: &Pir.Module, function: Pir.Function) {
 
 // ---- steps
 
-// Number `k` of those that `step` holds.
+// Number [k] of those that [step] holds.
 positional fn literal(w: &Work, step: Pir.Step, k: u32) -> u128 {
   return w.body.numbers[u64(step.extra.at) + k] else 0
 }
 
-// The number of the kind `kind` with the low bits `bits`.
+// The number of the kind [kind] with the low bits [bits].
 positional fn signed(bits: u128, kind: Kinds.Kind) -> i128 {
   let small: i32 = wrap(bits)
   let long: i64 = wrap(bits)
@@ -107,7 +107,7 @@ positional fn signed(bits: u128, kind: Kinds.Kind) -> i128 {
   return if kind == .i32 then small else if kind == .i64 then long else low
 }
 
-// The divisor `b`, held to the side of zero on which the step `Pir.Op.prove` that gives it says that it lies, so that
+// The divisor [b], held to the side of zero on which the step [Pir.Op.prove] that gives it says that it lies, so that
 // ShaderRules can see it.
 positional fn divisor(w: &Work, step: Pir.Step, b: u32) -> u32 {
   let g = &w.graph
@@ -128,7 +128,7 @@ positional fn divisor(w: &Work, step: Pir.Step, b: u32) -> u32 {
   return b
 }
 
-// What the step gives that does `step` with an instruction or a few.
+// What the step gives that does [step] with an instruction or a few.
 positional fn made(w: &Work, step: Pir.Step) -> u32 {
   let g = &w.graph
   let op = step.op
@@ -178,7 +178,7 @@ positional fn made(w: &Work, step: Pir.Step) -> u32 {
   return g.step(own, op, min(step.operands.count, 4), all)
 }
 
-// Whether `op` gives a number in another type.
+// Whether [op] gives a number in another type.
 positional fn converts(op: Pir.Op) -> bool {
   return op == .convert or op == .round or op == .floor or op == .narrow or op == .wrap or op == .raw
 }
@@ -190,14 +190,14 @@ positional fn masked(g: &ShaderCode.Graph, count: u32) -> u32 {
   return g.both(count, g.every(known.type, max(ShaderCode.width(known.type), 1) - 1))
 }
 
-// The bits of `v` without a sign.
+// The bits of [v] without a sign.
 positional fn unsigned(g: &ShaderCode.Graph, v: u32) -> u32 {
   var type = g.type_of(v)
   type.kind = if ShaderCode.width(type) == 64 then .u64 else .u32
   return g.bits_as(v, type)
 }
 
-// The whole number of `type` below `a` or nearest to it. The conversion has no result for one out of range. NClamp makes
+// The whole number of [type] below [a] or nearest to it. The conversion has no result for one out of range. NClamp makes
 // the lower end of what is no number, and the upper end here is the greatest `float32` that fits.
 positional fn whole(g: &ShaderCode.Graph, op: Pir.Op, type: Pir.Type, a: u32) -> u32 {
   let from = g.type_of(a)
@@ -236,14 +236,14 @@ positional fn carry(w: &Work, step: Pir.Step) {
   w.bind(wrap(step.results.at + 1), g.either(past, again))
 }
 
-// The number of the member `name` of the push block.
+// The number of the member [name] of the push block.
 positional fn member(w: &Work, name: u32) -> u32 {
   let all = w.outside.members.used()
   for i in 0..length(all) { if all[i].name == name { return u32(i) } }
   return 0
 }
 
-// Reads a value of `type` behind the word `index` of what compute stages wrote.
+// Reads a value of [type] behind the word [index] of what compute stages wrote.
 positional fn computed(g: &ShaderCode.Graph, type: Pir.Type, index: u32) -> u32 {
   let words: u32 = ShaderCode.width(type) / 32
   var parts = u32x4(0)
@@ -266,7 +266,7 @@ positional fn computed(g: &ShaderCode.Graph, type: Pir.Type, index: u32) -> u32 
 
 // ---- the functions of ShaderMath
 
-// The function that does `step`, or `none` where shaders have instructions for it.
+// The function that does [step], or `none` where shaders have instructions for it.
 positional fn lacking(w: &Work, m: &Pir.Module, step: Pir.Step) -> Pir.Function? {
   let op = step.op
   let type = w.result_type(step, 0)
@@ -314,12 +314,12 @@ positional fn lacking(w: &Work, m: &Pir.Module, step: Pir.Step) -> Pir.Function?
   return none
 }
 
-// The kind of 64 bits that holds what `kind` holds, or `kind` itself.
+// The kind of 64 bits that holds what [kind] holds, or [kind] itself.
 positional fn longer(kind: Kinds.Kind) -> Kinds.Kind {
   return if kind == .i32 then .i64 else if kind == .u32 then .u64 else kind
 }
 
-// What the lane of `step` is for which a function of ShaderMath gave `found`.
+// What the lane of [step] is for which a function of ShaderMath gave [found].
 positional fn finished(w: &Work, step: Pir.Step, found: u32) -> u32 {
   let g = &w.graph
   let type = w.result_type(step, 0).lane()
@@ -368,7 +368,7 @@ positional fn open_branch(w: &Work, step: Pir.Step) {
   w.at = wrap(w.at + 1)
 }
 
-// Ends a region of a branch at `yielded`, and begins its other one or goes on behind it.
+// Ends a region of a branch at [yielded], and begins its other one or goes on behind it.
 positional fn close_region(w: &Work, yielded: Pir.Step) {
   let g = &w.graph
   if w.opens.count == 0 { return }
@@ -434,7 +434,7 @@ positional fn open_loop(w: &Work, step: Pir.Step) {
   w.at = wrap(w.at + 1)
 }
 
-// Ends a turn of a loop at `next`, and goes on behind the loop.
+// Ends a turn of a loop at [next], and goes on behind the loop.
 positional fn close_loop(w: &Work, next: Pir.Step) {
   let g = &w.graph
   if w.opens.count == 0 { return }
@@ -465,8 +465,8 @@ positional fn close_loop(w: &Work, next: Pir.Step) {
   w.at = wrap(w.at + 1)
 }
 
-// Lays `callee` in the place of `step`: a call, or for `lane` other than `nowhere` a step that `callee` does for that
-// lane, where `parts` are those that are done.
+// Lays [callee] in the place of [step]: a call, or for [lane] other than `nowhere` a step that [callee] does for that
+// lane, where [parts] are those that are done.
 positional fn enter_call(w: &Work, m: &Pir.Module, callee: Pir.Function, step: Pir.Step, lane: u32, parts: u32x4) {
   let g = &w.graph
   let of_many = lane != ShaderCode.nowhere and w.result_type(step, 0).lanes > 1
@@ -483,7 +483,7 @@ positional fn enter_call(w: &Work, m: &Pir.Module, callee: Pir.Function, step: P
   for k in 0..callee.params.count { w.bind(k, g.resized(w.bound_to(k), w.type_of(k))) }
 }
 
-// Goes on at the first step of `function`, whose values stand from `base` on. Those that stand there are its parameters.
+// Goes on at the first step of [function], whose values stand from [base] on. Those that stand there are its parameters.
 positional fn begin(w: &Work, m: &Pir.Module, function: Pir.Function, base: u32) {
   w.show(&m, function)
   for _ in u64(sat(w.values.count - base))..length(w.body.values) bound greatest(u32) {
@@ -493,7 +493,7 @@ positional fn begin(w: &Work, m: &Pir.Module, function: Pir.Function, base: u32)
   w.at = 0
 }
 
-// Goes on behind the call of the function that ends at `left`. Its values are still there while they are handed over.
+// Goes on behind the call of the function that ends at [left]. Its values are still there while they are handed over.
 positional fn leave_call(w: &Work, m: &Pir.Module, left: Pir.Step) {
   let frame = w.frames.pop() else { return }
   let from = w.base
@@ -525,7 +525,7 @@ positional fn leave_call(w: &Work, m: &Pir.Module, left: Pir.Step) {
   w.at = wrap(frame.step + 1)
 }
 
-// Whether shaders have the types of all that `step` gives.
+// Whether shaders have the types of all that [step] gives.
 positional fn are_on_card(w: &Work, step: Pir.Step) -> bool {
   for k in 0..step.results.count {
     if not on_card(w.result_type(step, k)) {
@@ -536,7 +536,7 @@ positional fn are_on_card(w: &Work, step: Pir.Step) -> bool {
   return true
 }
 
-// Takes the steps of the function that `w` shows until it ends, and returns the last of them, or `none` where shaders
+// Takes the steps of the function that [w] shows until it ends, and returns the last of them, or `none` where shaders
 // cannot do one.
 positional fn take_all(w: &Work, m: &Pir.Module) -> Pir.Step? {
   for _ in 0..greatest(u32) {
@@ -585,7 +585,7 @@ const built_ins: [BuiltIn] = [
 
 const global_id: u32 = 28
 
-// Holds that a value of `type` can cross from one stage to another or from a push block.
+// Holds that a value of [type] can cross from one stage to another or from a push block.
 positional fn crosses(w: &Work, type: Pir.Type) {
   if type.kind != .i32 and type.kind != .u32 and type.kind != .float32 {
     w.graph.refuse(
@@ -651,7 +651,7 @@ positional fn begin_elements(w: &Work, m: &Pir.Module, f: Pir.Function) -> u32x2
   return (end, index)
 }
 
-// Writes the element `result` of the number `index` where the member `work` of the push block says that they begin.
+// Writes the element [result] of the number [index] where the member `work` of the push block says that they begin.
 positional fn store_element(w: &Work, m: &Pir.Module, result: u32, index: u32) {
   let g = &w.graph
   let type = g.type_of(result)
@@ -669,7 +669,7 @@ positional fn store_element(w: &Work, m: &Pir.Module, result: u32, index: u32) {
   }
 }
 
-// Says why there is no shader for the function `name`: at the step that was met last, if it gives a value.
+// Says why there is no shader for the function [name]: at the step that was met last, if it gives a value.
 positional fn tell(told: &Texts.Writer, w: &Work, name: [u8], code: [u8], why: [u8]) {
   ShaderRules.say(&told, code)
   ShaderRules.say(&told, " Function `@")
@@ -693,9 +693,9 @@ positional fn tell(told: &Texts.Writer, w: &Work, name: [u8], code: [u8], why: [
 // The most bytes of a push block that every device takes.
 const most_push: u32 = 128
 
-/// Writes the stage `entry` of `of`, which the verifier has passed, as the words of a SPIR-V module in room from
-/// `from`. Returns `none` if there is no such stage, if it takes a step that shaders do not have, or if there is no
-/// room. Then `told` says why, with the code of the mistake first, or nothing for want of room.
+/// Writes the stage [entry] of [of], which the verifier has passed, as the words of a SPIR-V module in room from
+/// [from]. Returns `none` if there is no such stage, if it takes a step that shaders do not have, or if there is no
+/// room. Then [told] says why, with the code of the mistake first, or nothing for want of room.
 export fn write(of: &Pir.Module, entry: [u8], from: &Memory.Source, told: &Texts.Writer) -> [u32]? {
   let w = stack(Work)
   let g = &w.graph

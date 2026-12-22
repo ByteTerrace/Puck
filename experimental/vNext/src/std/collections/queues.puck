@@ -12,7 +12,7 @@ export const capacity: u32 = 32
 
 /// Things that wait, the first at `items[head]` and each next one place on, around the end.
 export struct Queue {
-  /// The room. Only `count` of them from `head` on wait.
+  /// The room. Only [count] of them from [head] on wait.
   items: [T; capacity]
   /// Place of the one that waits longest.
   head: u32 in 0..capacity = 0
@@ -20,7 +20,7 @@ export struct Queue {
   count: u32 in 0..=capacity = 0
 } where T in any
 
-/// Puts `item` at the end. Returns `false`, and changes nothing, if the queue is full.
+/// Puts [item] at the end. Returns `false`, and changes nothing, if the queue is full.
 export fn push(to: &Queue(T), item: T) -> bool where T in any {
   let count = to.count
   if count >= capacity { return false }
@@ -39,7 +39,7 @@ export fn pop(from: &Queue(T)) -> T? where T in any {
   return it
 }
 
-/// Returns the one that is `index` in line, `0` for the next to be served, or `none`.
+/// Returns the one that is [index] in line, `0` for the next to be served, or `none`.
 export fn peek(of: &Queue(T), index: u32) -> T? where T in any {
   if index >= of.count { return none }
   return of.items[(of.head + index) % capacity]

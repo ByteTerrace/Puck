@@ -1,7 +1,7 @@
 /// Manages swapchain creation, handovers, and deferred retirement. The swapchain worker creates and destroys
 /// swapchains; the frame thread only acquires and presents. Destruction happens only during handover or while holding
 /// the gate because layers such as MangoHud access swapchain state from acquire/present hooks concurrently with
-/// `Vk.destroySwapchainKHR` (`spec/frame.md` §1).
+/// [Vk.destroySwapchainKHR] (`spec/frame.md` §1).
 ///
 /// Retirement needs no Vulkan extension: an image presented later on a swapchain was acquired again and waited for, so
 /// the earlier presents are done.
@@ -18,7 +18,7 @@ const most_images: u32 = 8
 export enum State: u32 { free = 0 live = 1 retiring = 2 }
 
 /// One swapchain and its image views and present semaphores. Created and destroyed by the worker; used by the frame
-/// thread while `State.live`.
+/// thread while [State.live].
 export struct Chain {
   handle: u64
   surface: u64                       // Kept alive until the last swapchain referencing it is destroyed.
@@ -74,8 +74,8 @@ export struct Block {
 
 // Swapchain creation and destruction.
 
-/// Creates a swapchain for the current surface extent replacing slot `before` (or `none`). Returns the new slot index,
-/// or `none` if unchanged (when not `forced`), zero-sized, or creation failed.
+/// Creates a swapchain for the current surface extent replacing slot [before] (or `none`). Returns the new slot index,
+/// or `none` if unchanged (when not [forced]), zero-sized, or creation failed.
 export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
   let said = stack(Vk.SurfaceCapabilitiesKHR)
   let result = d.instance.getPhysicalDeviceSurfaceCapabilitiesKHR(d.physical, d.surface, &said)
@@ -214,7 +214,7 @@ example {
   lowest(.opaque) == .opaque
 }
 
-/// Enables depth attachments for all live and future swapchains (worker thread only). Sets `d.depth` before allocating
+/// Enables depth attachments for all live and future swapchains (worker thread only). Sets [d.depth] before allocating
 /// and returns `false` if any live swapchain allocation fails.
 export fn give_depth(d: &Device.Block, s: &Block) -> bool {
   d.depth = true
@@ -226,7 +226,7 @@ export fn give_depth(d: &Device.Block, s: &Block) -> bool {
   return true
 }
 
-/// Destroys swapchain `c` and marks it `State.free`, also destroying its surface if replaced and no other slot
+/// Destroys swapchain [c] and marks it [State.free], also destroying its surface if replaced and no other slot
 /// references it.
 export fn destroy(d: &Device.Block, s: &Block, c: &Chain) {
   clear(d = &d, c = &c)
@@ -311,8 +311,8 @@ export fn enter_frame(host: Host, s: &Block) -> bool {
   return false
 }
 
-/// Promotes `Block.pending` to `Block.current` and marks the displaced swapchain `State.retiring` (`Use.done` if it
-/// never presented). If `Block.detached` is set, marks all retiring swapchains `Use.done`.
+/// Promotes [Block.pending] to [Block.current] and marks the displaced swapchain [State.retiring] ([Use.done] if it
+/// never presented). If [Block.detached] is set, marks all retiring swapchains [Use.done].
 export fn take_built(s: &Block) {
   if s.current != none {
     let prior = &s.chains[s.current & 3]
@@ -334,7 +334,7 @@ fn retry(s: &Block, forced: bool) -> u32 {
 /// Requests an unconditional swapchain rebuild after the current frame.
 export fn rebuild(s: &Block) { atomic_exchange(Ask, address(s.rebuild), .rebuild) }
 
-/// Transfers swapchain ownership to the worker with request `how` and waits up to 1 second for return.
+/// Transfers swapchain ownership to the worker with request [how] and waits up to 1 second for return.
 export fn handover(host: Host, s: &Block, how: Ask) {
   atomic_exchange(Turn, address(s.turn), .worker)
   atomic_exchange(Ask, address(s.go), how)
@@ -345,7 +345,7 @@ export fn handover(host: Host, s: &Block, how: Ask) {
   }
 }
 
-/// Marks all retiring swapchains whose `Chain.last` is at or below `through` as `Use.done`.
+/// Marks all retiring swapchains whose [Chain.last] is at or below [through] as [Use.done].
 export fn release(s: &Block, through: u64) {
   for i in 0..4 {
     let c = &s.chains[i]

@@ -10,19 +10,19 @@
 ///
 /// An arena reserves a range of addresses once (which costs no memory) and makes pages of it hold memory as the mark
 /// reaches them, so what it has given never moves and it asks the system seldom: each time for half as much again as it
-/// holds, from 64 KiB to 4 MiB at a time. `mark` says where the mark stands and `reset` puts it back there, which frees
-/// all that was taken since. Memory far above the mark goes back to the system then, and `kept` bytes stay for the next
-/// round. `over` makes an arena of room that its owner already has, such as a `stack` buffer: it asks no system and
+/// holds, from 64 KiB to 4 MiB at a time. [mark] says where the mark stands and [reset] puts it back there, which frees
+/// all that was taken since. Memory far above the mark goes back to the system then, and [kept] bytes stay for the next
+/// round. [over] makes an arena of room that its owner already has, such as a `stack` buffer: it asks no system and
 /// ends where the room ends.
 ///
-/// `root` makes an arena that lies at the start of its own room, before what it holds. Such an arena is one address:
-/// whoever has that has all of it, and the end of it is one `close`.
+/// [root] makes an arena that lies at the start of its own room, before what it holds. Such an arena is one address:
+/// whoever has that has all of it, and the end of it is one [close].
 ///
-/// Every byte above the mark is zero. So what `take` gives is zero, and what `room` makes of it are values as `stack`
-/// would start them, with no pass over them. `reset` clears what was in use, the system clears what it hands out. All
+/// Every byte above the mark is zero. So what [take] gives is zero, and what `room` makes of it are values as `stack`
+/// would start them, with no pass over them. [reset] clears what was in use, the system clears what it hands out. All
 /// room starts at a multiple of 16, which every type of the language is aligned to.
 ///
-/// An arena belongs to one thread at a time. What it gives is good until a `reset` below it or `close`: the views that
+/// An arena belongs to one thread at a time. What it gives is good until a [reset] below it or [close]: the views that
 /// `room` made are then views of memory that is somebody else's, and the language does not see that. Nothing of an
 /// arena reaches a state: a view cannot lie in one, and a world can import no `raw` module, so a tick finds no arena.
 ///
@@ -37,7 +37,7 @@ import Pages
 // The multiple that all room starts at.
 const aligned: u64 = Memory.aligned
 
-/// The bytes above the mark that `reset` leaves holding memory, for the next round.
+/// The bytes above the mark that [reset] leaves holding memory, for the next round.
 export const kept: u64 = 1 << 20
 
 // The least and the most that the arena asks the system for at a time.
@@ -49,7 +49,7 @@ export struct Arena {
   /// What `room` takes: the functions of this module, and this arena. It holds the arena's own address, so an arena
   /// that is open stays where it is.
   source: Memory.Source
-  /// The system that gives the memory, a `Pages.System`, or null over room that the owner gave.
+  /// The system that gives the memory, a [Pages.System], or null over room that the owner gave.
   by: ptr
   /// Where the range starts, or null for an arena that is not open.
   base: ptr
@@ -59,12 +59,12 @@ export struct Arena {
   ready: u64 in 0..=1 << 46 = 0
   /// How many bytes the range has.
   most: u64 in 0..=1 << 46 = 0
-  /// The most bytes that were ever in use, which says how large `most` had to be.
+  /// The most bytes that were ever in use, which says how large [most] had to be.
   peak: u64 in 0..=1 << 46 = 0
 }
 
-/// Opens `of` on a range of `most` bytes of addresses from the system `by`, rounded up to `Pages.step`. No memory is
-/// taken yet. Returns `false` if the system gives no such range, or `most` is zero or more than `Pages.most`. `by` has
+/// Opens [of] on a range of [most] bytes of addresses from the system [by], rounded up to [Pages.step]. No memory is
+/// taken yet. Returns `false` if the system gives no such range, or [most] is zero or more than [Pages.most]. [by] has
 /// to stay where it is while the arena is open.
 export fn open(of: &Arena, by: &Pages.System, most: u64) -> bool {
   of.start(base = null, bytes = 0)
@@ -76,10 +76,10 @@ export fn open(of: &Arena, by: &Pages.System, most: u64) -> bool {
   return true
 }
 
-/// Opens an arena on a range as `open` does and puts it at the start of its own room, followed by zero up to `bytes`
-/// bytes from where it lies. Returns that place, a multiple of `Pages.step`, or null if the system gives no such range
-/// or the arena does not fit into `bytes`. A struct whose first member is an `Arena` lies there whole, and has the
-/// arena in it to take more from. `close` ends all of it; a `reset` below `bytes` would clear the arena itself.
+/// Opens an arena on a range as [open] does and puts it at the start of its own room, followed by zero up to [bytes]
+/// bytes from where it lies. Returns that place, a multiple of [Pages.step], or null if the system gives no such range
+/// or the arena does not fit into [bytes]. A struct whose first member is an [Arena] lies there whole, and has the
+/// arena in it to take more from. [close] ends all of it; a [reset] below [bytes] would clear the arena itself.
 export fn root(by: &Pages.System, most: u64, bytes: u64) -> ptr {
   let first = stack(Arena)
   if bytes < size(Arena) or not first.open(by = &by, most = most) { return null }
@@ -94,7 +94,7 @@ export fn root(by: &Pages.System, most: u64, bytes: u64) -> ptr {
   return at
 }
 
-/// Makes `of` an arena of the room `room`, whose bytes are zero, as `stack` gives them. It asks no system: when the
+/// Makes [of] an arena of the room [room], whose bytes are zero, as `stack` gives them. It asks no system: when the
 /// room is used up, nothing more is given. The first room starts at the first multiple of 16 in it.
 export fn over(of: &Arena, room: &[u8]) {
   let at = address(room)
@@ -107,16 +107,16 @@ export fn over(of: &Arena, room: &[u8]) {
   }
 }
 
-// Makes `of` an empty arena of `bytes` bytes from `base`, none of which holds memory yet.
+// Makes [of] an empty arena of [bytes] bytes from [base], none of which holds memory yet.
 fn start(of: &Arena, base: ptr, bytes: u64) {
   let source = Memory.Source(take = address(take), resize = address(resize), of = address(of))
   of = Arena(source = source, by = null, base = base, most = min(bytes, Pages.most))
 }
 
-/// Returns whether `of` is open.
+/// Returns whether [of] is open.
 export fn is_open(of: &Arena) -> bool { return of.base != null }
 
-// Moves the mark to `end`, in memory that the system gives if need be. Returns `false`, and moves nothing, if the range
+// Moves the mark to [end], in memory that the system gives if need be. Returns `false`, and moves nothing, if the range
 // is shorter or the system has none.
 fn move_mark(of: &Arena, end: u64) -> bool {
   if end > of.most or (end > of.ready and not of.grow(end)) { return false }
@@ -125,7 +125,7 @@ fn move_mark(of: &Arena, end: u64) -> bool {
   return true
 }
 
-// Makes the range hold memory up to `end` bytes at least.
+// Makes the range hold memory up to [end] bytes at least.
 fn grow(of: &Arena, end: u64 in 0..=1 << 46) -> bool {
   let ready = of.ready
   if of.by == null { return false }
@@ -134,7 +134,7 @@ fn grow(of: &Arena, end: u64 in 0..=1 << 46) -> bool {
   return of.commit(end = ahead, step = least_step) or of.commit(end = end, step = Pages.page)
 }
 
-// Makes the range hold memory up to the next multiple of `step` from `end` on, or to its own end.
+// Makes the range hold memory up to the next multiple of [step] from [end] on, or to its own end.
 fn commit(of: &Arena, end: u64 in 0..=1 << 47, step: u64 in 1..=least_step) -> bool {
   let ready = of.ready
   let to = min((end + (step - 1)) & ~(step - 1), of.most)
@@ -144,7 +144,7 @@ fn commit(of: &Arena, end: u64 in 0..=1 << 47, step: u64 in 1..=least_step) -> b
   return true
 }
 
-/// Gives `bytes` bytes that are zero and start at a multiple of 16, or null if the arena has no room for them or is not
+/// Gives [bytes] bytes that are zero and start at a multiple of 16, or null if the arena has no room for them or is not
 /// open. This is what `room` asks of the arena's source for a new view.
 export fn take(of: &Arena, bytes: u64) -> ptr {
   let base = of.base
@@ -153,11 +153,11 @@ export fn take(of: &Arena, bytes: u64) -> ptr {
   return if of.move_mark(start + bytes) then base + start else null
 }
 
-/// Makes the room of `had` bytes at `at`, which `take` or this function gave, one of `bytes` bytes, and returns where
+/// Makes the room of [had] bytes at [at], which [take] or this function gave, one of [bytes] bytes, and returns where
 /// it lies then, or null if the arena has no room for that, in which case nothing changed. The first `min(had, bytes)`
 /// bytes stay as they were and the rest is zero. The room that was taken last grows and shrinks where it lies, and
 /// gives what it loses back. Any other room stays where it is if it does not grow, and else moves to new room: the old
-/// one is then no longer in use, and stays until a `reset`. With `bytes` zero the room is given back, which frees it if
+/// one is then no longer in use, and stays until a [reset]. With [bytes] zero the room is given back, which frees it if
 /// it was taken last. This is what `room` asks of the arena's source for a view that it had before.
 export fn resize(of: &Arena, at: ptr, had: u64, bytes: u64) -> ptr {
   let base = of.base
@@ -177,18 +177,18 @@ export fn resize(of: &Arena, at: ptr, had: u64, bytes: u64) -> ptr {
   return to
 }
 
-/// Returns the mark: how many bytes are in use. `reset` takes it.
+/// Returns the mark: how many bytes are in use. [reset] takes it.
 export fn mark(of: &Arena) -> u64 in 0..=1 << 46 { return of.used }
 
-/// Puts the mark back to `to`, which `mark` returned: all room taken since is free, and views of it are views of
-/// nothing. With 0 the arena is empty. Memory more than `kept` bytes above the mark goes back to the system. A mark
+/// Puts the mark back to [to], which [mark] returned: all room taken since is free, and views of it are views of
+/// nothing. With 0 the arena is empty. Memory more than [kept] bytes above the mark goes back to the system. A mark
 /// above the one that stands does nothing.
 export fn reset(of: &Arena, to: u64) {
   let base = of.base
   let used = of.used
   if base == null or to >= used { return }
   if of.by != null {
-    // What stays holds memory up to a whole page that is `kept` bytes above the mark at most.
+    // What stays holds memory up to a whole page that is [kept] bytes above the mark at most.
     let ready = of.ready
     let stay = min((to + kept + (Pages.page - 1)) / Pages.page * Pages.page, ready)
     if stay < ready {
@@ -230,7 +230,7 @@ example {
   arena.peak == 104
 }
 
-/// Gives the range back to the system with all memory in it, and leaves `of` not open. Views of its room are views of
+/// Gives the range back to the system with all memory in it, and leaves [of] not open. Views of its room are views of
 /// nothing then. An arena over its owner's room is only left.
 export fn close(of: &Arena) {
   let base = of.base
@@ -241,8 +241,8 @@ export fn close(of: &Arena) {
   if base != null and by != null { Pages.release(by = &Pages.System(by), at = base, bytes = most) }
 }
 
-/// Returns how many bytes of `of` are in use.
+/// Returns how many bytes of [of] are in use.
 export fn in_use(of: &Arena) -> u64 in 0..=1 << 46 { return of.used }
 
-/// Returns how many bytes of `of` hold memory.
+/// Returns how many bytes of [of] hold memory.
 export fn held(of: &Arena) -> u64 in 0..=1 << 46 { return of.ready }

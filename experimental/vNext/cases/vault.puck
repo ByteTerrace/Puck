@@ -19,7 +19,7 @@ state {
   high: i32 in 0..=1000 = 500
 } where vault + escrow + purse == 10000 and low <= high
 
-/// Holds `pay` coins for a trade, or returns `false` if the vault has fewer.
+/// Holds [pay] coins for a trade, or returns `false` if the vault has fewer.
 export fn lock(own: &State, pay: u32 in 0..=total_coins) -> bool {
   if pay > own.vault or pay > total_coins - own.escrow { return false }
   own.vault = own.vault - pay
@@ -27,7 +27,7 @@ export fn lock(own: &State, pay: u32 in 0..=total_coins) -> bool {
   return true
 }
 
-/// Pays `pay` held coins out, or returns `false` if fewer are held.
+/// Pays [pay] held coins out, or returns `false` if fewer are held.
 export fn settle(own: &State, pay: u32 in 0..=total_coins) -> bool {
   if pay > own.escrow or pay > total_coins - own.purse { return false }
   own.escrow = own.escrow - pay
@@ -35,7 +35,7 @@ export fn settle(own: &State, pay: u32 in 0..=total_coins) -> bool {
   return true
 }
 
-/// Moves the price window up by `step`, or leaves it where it would pass the highest price.
+/// Moves the price window up by [step], or leaves it where it would pass the highest price.
 export fn shift_window(own: &State, step: i32 in 0..=200) {
   if own.high > 1000 - step { return }
   own.low = own.low + step

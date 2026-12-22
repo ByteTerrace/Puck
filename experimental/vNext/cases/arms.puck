@@ -2,7 +2,7 @@
 /// so one of them can be `none`.
 module Arms
 
-// `x` as a digit, where it is one.
+// [x] as a digit, where it is one.
 fn digit(x: i32) -> u8? { return if x >= 0 and x <= 9 then u8(x) else none }
 
 // The larger of two numbers, unless they are equal.

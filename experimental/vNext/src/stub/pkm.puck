@@ -25,8 +25,8 @@ export struct Image {
   interface: [u8]
   text: [u8]           /// executable machine-code section mapped at offset 0
   constants: [u8]
-  imports: [u8]        /// raw import table read by `next_import`
-  exports: [u8]        /// raw export table read by `export_at`
+  imports: [u8]        /// raw import table read by [next_import]
+  exports: [u8]        /// raw export table read by [export_at]
   slots: u32 in 0..=268435456      /// import slot count
   constants_at: u32
   slots_at: u32
@@ -37,14 +37,14 @@ export struct Image {
   raw: bool            /// true if the image is a raw module (disallowed in worlds)
 }
 
-/// Decoded import entry: function target, data cell, offsets of System V (`ordinal`) and Win64 (`win64`) thunks, or the
-/// function that runs a loop on several cores. `zero` is 0 in a valid entry.
+/// Decoded import entry: function target, data cell, offsets of System V ([ordinal]) and Win64 ([win64]) thunks, or the
+/// function that runs a loop on several cores. [zero] is 0 in a valid entry.
 export struct Import { kind: Kind interface: [u8] signature: [u8] ordinal: u32 win64: u32 zero: u32 }
 
 /// Decoded export entry: mapped code offset and 32-byte signature digest.
 export struct Export { at: u32 signature: [u8] }
 
-/// Decodes the next 80-byte import entry from `r` into `import`. Returns `false` if fewer than 80 bytes remain.
+/// Decodes the next 80-byte import entry from [r] into `import`. Returns `false` if fewer than 80 bytes remain.
 export fn next_import(r: &Reader.Cursor, import: &Import) -> bool {
   import.interface = r.take(32)
   import.signature = r.take(32)
@@ -55,7 +55,7 @@ export fn next_import(r: &Reader.Cursor, import: &Import) -> bool {
   return not r.cut
 }
 
-/// Reads export `ordinal` from `image` into `export`. Returns `false` if out of range.
+/// Reads export [ordinal] from [image] into `export`. Returns `false` if out of range.
 export fn export_at(image: &Image, ordinal: u32, export: &Export) -> bool {
   let rest = image.exports[ordinal * 48..] else { return false }
   let row = rest[0..48] else { return false }
@@ -70,7 +70,7 @@ positional fn pages(n: u64 in 0..1 << 35) -> u64 in 0..1 << 36 {
 
 positional fn word(head: [u8; 96], at: u32 in 0..=92) -> u32 { return load(u32, head[at..]) }
 
-/// Parses and validates PKM v2 image bytes in `file` into `image`. On failure, `image` may be partially populated.
+/// Parses and validates PKM v2 image bytes in [file] into [image]. On failure, [image] may be partially populated.
 export fn read(file: [u8], image: &Image) -> Refusal {
   let magic = load(u64, file) else { return .short }
   if magic != 0x024D4B504B435550 { return .magic }

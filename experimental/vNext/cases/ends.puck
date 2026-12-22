@@ -2,10 +2,10 @@
 /// integer an end takes that one's type. Alone it has the type that it names, which these three need.
 module Ends
 
-/// Returns the greatest value of the type of `like`.
+/// Returns the greatest value of the type of [like].
 export fn greatest_like(like: T) -> T where T in integer { return greatest(T) }
 
-/// Returns the complement of the greatest value of the type of `like`.
+/// Returns the complement of the greatest value of the type of [like].
 export fn complement_like(like: T) -> T where T in integer { return ~greatest(T) }
 
 example {
@@ -27,7 +27,7 @@ example {
   complement_like(like = 0u64) == 0
 }
 
-/// Returns `a` with the bits that `u8` does not have cleared.
+/// Returns [a] with the bits that `u8` does not have cleared.
 export fn low_byte(a: u32) -> u32 { return a & greatest(u8) }
 
 example {

@@ -12,10 +12,10 @@ import Bytes
 import Sha256
 import Texts
 
-/// Store subdirectory: published artifacts (`objects`) or machine-local saves and recordings (`saves`).
+/// Store subdirectory: published artifacts ([objects]) or machine-local saves and recordings ([saves]).
 export enum Folder { objects saves }
 
-/// Outcome of reading or writing a store file. On `refused`, `failure` returns the OS error description.
+/// Outcome of reading or writing a store file. On [refused], [failure] returns the OS error description.
 export enum Result {
   good
   absent
@@ -24,14 +24,14 @@ export enum Result {
   cut              /// a non-contention read error occurred or EOF arrived before the file size
 }
 
-/// Outcome of storing machine-local bytes with `put_own`.
+/// Outcome of storing machine-local bytes with [put_own].
 export enum Own {
   refused
   there            /// a file with that name existed, whole or damaged, so another process may own it too
   made
 }
 
-/// Outcome of acquiring a per-world lock with `take_world`.
+/// Outcome of acquiring a per-world lock with [take_world].
 export enum Taken {
   taken
   busy             /// another process holds the world lock
@@ -39,14 +39,14 @@ export enum Taken {
   full             /// the lock failed and the list of deferred worlds could not be reserved or is full
 }
 
-/// When what a call writes has to be on the disk: as it returns, or after the next `settle`, which waits once for all.
+/// When what a call writes has to be on the disk: as it returns, or after the next [settle], which waits once for all.
 export enum Flush { now later }
 
 /// Handle for a temporary file being written under tmp/.
 export struct Writer {
   file: u64
   hash: Sha256.Hasher
-  name: [u8; 16]       /// its random name (`draft_path`)
+  name: [u8; 16]       /// its random name ([draft_path])
   made: bool           /// true if no file existed at the destination name before installation
 }
 
@@ -56,18 +56,18 @@ struct State {
   unlocked: ptr        // An Unlocked, reserved with the first world in it.
   // Set while this process does not hold <root>/open shared; allows reads while preventing races with tmp/ cleanup.
   read_only: bool
-  // Set if the file system can put many files on the disk in one wait. Without it `Flush.later` means `now`.
+  // Set if the file system can put many files on the disk in one wait. Without it [Flush.later] means `now`.
   settles: bool
 }
 cell state
 
-/// Makes the directory `at` (a NUL-terminated path) the store of this process. All functions here work in it.
+/// Makes the directory [at] (a NUL-terminated path) the store of this process. All functions here work in it.
 export fn set_root(at: ptr) { State(address(state)).root = at }
 
 /// Returns the path of the store. A NUL follows it.
 export fn root() -> [u8] { return Bytes.borrow_c_string(p = State(address(state)).root) }
 
-/// Records the OS error for `what` on `path` before subsequent calls overwrite it. Always returns `false`.
+/// Records the OS error for [what] on [path] before subsequent calls overwrite it. Always returns `false`.
 export fn note(what: [u8], path: ptr) -> bool {
   let number = stack(32)
   let _ = Bytes.write_decimal(to = number, value = Os.last_error())
@@ -95,25 +95,25 @@ fn refused(what: [u8], path: ptr) -> Result {
   return .refused
 }
 
-/// Returns the NUL-terminated text of the last error recorded by `note` or `may_follow`, or an empty string.
+/// Returns the NUL-terminated text of the last error recorded by [note] or [may_follow], or an empty string.
 export fn failure() -> ptr {
   let text = State(address(state)).failure
   return if text == null then "" else text
 }
 
-/// Formats `root()` + `after` + lowercase hex of `name` into `out` (NUL-terminated, truncated at 1,023 bytes). Returns
-/// the address of `out`.
+/// Formats `root()` + [after] + lowercase hex of [name] into [out] (NUL-terminated, truncated at 1,023 bytes). Returns
+/// the address of [out].
 export fn path_of(after: [u8], name: [u8], out: &[u8; 1024]) -> ptr {
   return joined(folder = root(), after = after, name = name, end = "", suffix = "", out = &out)
 }
 
-/// Formats the path of the file in `folder` that is called by the lowercase hex of `name` into `out`, as `path_of`
+/// Formats the path of the file in [folder] that is called by the lowercase hex of [name] into [out], as [path_of]
 /// does.
 export fn path_in(folder: ptr, name: [u8], out: &[u8; 1024]) -> ptr {
   return joined(folder = Bytes.borrow_c_string(p = folder), after = "/", name = name, end = "", suffix = "", out = &out)
 }
 
-/// Formats the path of a program into `out` as `path_of` does, with `end` and `Os.suffix` behind `name`.
+/// Formats the path of a program into [out] as [path_of] does, with [end] and [Os.suffix] behind [name].
 export fn program_path(after: [u8], name: [u8], end: [u8], out: &[u8; 1024]) -> ptr {
   return joined(folder = root(), after = after, name = name, end = end, suffix = Os.suffix, out = &out)
 }
@@ -140,14 +140,14 @@ const patience: u64 = 500000000
 /// Returns the monotonic deadline (in nanoseconds) for a retry wait starting now.
 export fn waits_until() -> u64 { return sat(Os.now_ns() + patience) }
 
-// Returns `true` after sleeping 1 ms if the last OS error was contention and the time is before `until`.
+// Returns `true` after sleeping 1 ms if the last OS error was contention and the time is before [until].
 fn again(until: u64) -> bool {
   if not Os.in_use() or Os.now_ns() >= until { return false }
   Os.sleep_ms(milliseconds = 1)
   return true
 }
 
-// Asks for a file with `get` until it gives one, fails for another reason than contention, or it is `until`.
+// Asks for a file with [get] until it gives one, fails for another reason than contention, or it is [until].
 fn waited(until: u64, get: fn() -> u64) -> u64 {
   var file = get()
   while file == 0 and again(until = until) unbounded { file = get() }
@@ -164,7 +164,7 @@ fn ensure() -> bool {
   return make_folder("", "") and make_folder("/objects", "") and make_folder("/saves", "") and make_folder("/tmp", "")
 }
 
-/// Creates the folder `root()` + `after` + lowercase hex of `name` if it is not there. Returns `false` after recording
+/// Creates the folder `root()` + [after] + lowercase hex of [name] if it is not there. Returns `false` after recording
 /// any error.
 export positional fn make_folder(after: [u8], name: [u8]) -> bool {
   let path = path_of(after = after, name = name, out = stack([u8; 1024]))
@@ -183,7 +183,7 @@ fn temporary_name(name: ptr) -> bool {
   return r.rest == Os.suffix and Bytes.decode_hex(to = stack(32), from = digits, count = 32)
 }
 
-// Deletes the file `name` of the folder `tmp` if this store left it there.
+// Deletes the file [name] of the folder [tmp] if this store left it there.
 fn sweep(tmp: ptr, name: ptr) {
   if not temporary_name(name = name) { return }
   let path = joined(
@@ -200,7 +200,7 @@ fn sweep(tmp: ptr, name: ptr) {
 /// Outcome of joining a local store: success, unsupported directory sync, or unsupported file locking.
 export enum Entered { good unsynced unlocked }
 
-/// Joins the store for the lifetime of this process, creating its directory first when `create` is `true`. Verifies
+/// Joins the store for the lifetime of this process, creating its directory first when [create] is `true`. Verifies
 /// directory sync and file locking; removes a newly created directory on failure.
 export fn enter(create: bool) -> Entered {
   // Test directory sync before creating lock files, even if another process already holds <root>/open.
@@ -251,8 +251,8 @@ fn join() -> bool {
 // Worlds whose lock failed with a non-contention error; take_world appends and can_save removes them once locked.
 struct Unlocked { count: u32 in 0..=Boots.worlds_most worlds: [[u8; 32]; Boots.worlds_most] }
 
-/// Acquires an OS file lock for world `id`, retrying contention until `until`. Keeps the handle open so the OS releases
-/// the lock on exit. Records `id` for `can_save` on `Taken.unasked`, or returns `Taken.full` if the list cannot be
+/// Acquires an OS file lock for world [id], retrying contention until [until]. Keeps the handle open so the OS releases
+/// the lock on exit. Records [id] for [can_save] on [Taken.unasked], or returns [Taken.full] if the list cannot be
 /// reserved or is full.
 export fn take_world(id: [u8; 32], until: u64) -> Taken {
   let result = lock_world(id = id, until = until)
@@ -268,7 +268,7 @@ export fn take_world(id: [u8; 32], until: u64) -> Taken {
   return .unasked
 }
 
-/// Returns `true` if `id` is not deferred or retrying its lock succeeds now. Sole ownership is required before saving
+/// Returns `true` if [id] is not deferred or retrying its lock succeeds now. Sole ownership is required before saving
 /// so unreferenced save files can be deleted safely later.
 export fn can_save(id: [u8; 32]) -> bool {
   let s = &State(address(state))
@@ -292,8 +292,8 @@ fn lock_world(id: [u8; 32], until: u64) -> Taken {
   return if Os.in_use() then .busy else .unasked
 }
 
-/// Locks the file at `path`, retrying contention until `until`, and returns the handle, or `0` after recording the
-/// error. `Os.in_use` then tells whether another program holds it.
+/// Locks the file at [path], retrying contention until [until], and returns the handle, or `0` after recording the
+/// error. [Os.in_use] then tells whether another program holds it.
 export fn lock_file(path: ptr, until: u64) -> u64 {
   let file = waited(until = until, get = () { Os.lock_file(path = path) })
   if file == 0 { let _ = note(what = "lock", path = path) }
@@ -306,10 +306,10 @@ export fn take_trial() -> u64 {
   return Os.lock_file(path = path_of(after = "/trial", name = "", out = stack([u8; 1024])))
 }
 
-// Opens `path` for reading, retrying contention for up to 500 ms (`waits_until`). Returns `0` on failure.
+// Opens [path] for reading, retrying contention for up to 500 ms ([waits_until]). Returns `0` on failure.
 fn open_file(path: ptr) -> u64 { return waited(until = waits_until(), get = () { Os.open_read(path = path) }) }
 
-/// Opens `path` for in-place writing (creating it if absent), retrying contention for up to 500 ms (`waits_until`).
+/// Opens [path] for in-place writing (creating it if absent), retrying contention for up to 500 ms ([waits_until]).
 /// Returns `0` after recording any error.
 export fn open_over(path: ptr) -> u64 {
   let file = waited(until = waits_until(), get = () { Os.open_over(path = path) })
@@ -317,7 +317,7 @@ export fn open_over(path: ptr) -> u64 {
   return file
 }
 
-/// Returns `true` unless no file is at `path`.
+/// Returns `true` unless no file is at [path].
 export fn is_there(path: ptr) -> bool {
   let file = open_file(path = path)
   if file == 0 { return not Os.absent() }
@@ -325,8 +325,8 @@ export fn is_there(path: ptr) -> bool {
   return true
 }
 
-/// Returns `true` if a file for `name` exists in `folder` and can be opened for reading. Does not verify its content
-/// digest; use `open_object` for that.
+/// Returns `true` if a file for [name] exists in [folder] and can be opened for reading. Does not verify its content
+/// digest; use [open_object] for that.
 export fn has(folder: Folder, name: [u8; 32]) -> bool {
   let file = open_file(path = folder.object_path(name = name, out = stack([u8; 1024])))
   if file == 0 { return false }
@@ -334,8 +334,8 @@ export fn has(folder: Folder, name: [u8; 32]) -> bool {
   return true
 }
 
-/// Reads object `name` from `folder` into `to` and verifies its SHA-256 content digest. On `Result.good`, release
-/// `to.rest` with `drop`. A truncated file is `Result.wrong`.
+/// Reads object [name] from [folder] into [to] and verifies its SHA-256 content digest. On [Result.good], release
+/// [to.rest] with [drop]. A truncated file is [Result.wrong].
 export fn open_object(folder: Folder, name: [u8; 32], to: &Texts.Cursor) -> Result {
   let path = folder.object_path(name = name, out = stack([u8; 1024]))
   let result = read_file(path = path, most = 0xFFFFFFFF, to = &to)
@@ -345,15 +345,15 @@ export fn open_object(folder: Folder, name: [u8; 32], to: &Texts.Cursor) -> Resu
   return .wrong
 }
 
-/// Returns `true` if the SHA-256 content digest of `bytes` equals `name`.
+/// Returns `true` if the SHA-256 content digest of [bytes] equals [name].
 export fn hashes(bytes: [u8], name: [u8; 32]) -> bool {
   let digest = stack([u8; 32])
   Sha256.hash(data = bytes, out = digest)
   return digest == name
 }
 
-/// Reads the whole file at `path` into OS-reserved pages referenced by `to`. Returns `Result.wrong` if it is larger
-/// than `most` bytes (capped at `2^32 - 1`). On `Result.good`, release `to.rest` with `drop`.
+/// Reads the whole file at [path] into OS-reserved pages referenced by [to]. Returns [Result.wrong] if it is larger
+/// than [most] bytes (capped at `2^32 - 1`). On [Result.good], release [to.rest] with [drop].
 export fn read_file(path: ptr, most: u64, to: &Texts.Cursor) -> Result {
   let file = open_file(path = path)
   if file == 0 { return if Os.absent() then .absent else refused(what = "open", path = path) }
@@ -388,8 +388,8 @@ fn read_open(file: u64, path: ptr, most: u64, to: &Texts.Cursor) -> Result {
   return result
 }
 
-/// Returns `true` if the OS allows the executable `name` in `objects/` to replace the running launcher. On `false`,
-/// `failure` returns the recorded reason.
+/// Returns `true` if the OS allows the executable [name] in `objects/` to replace the running launcher. On `false`,
+/// [failure] returns the recorded reason.
 export fn may_follow(name: [u8; 32]) -> bool {
   let path = object_path(folder = .objects, name = name, out = stack([u8; 1024]))
   let status = Os.unfit_to_follow(path = path) else { return true }
@@ -403,14 +403,14 @@ export fn may_follow(name: [u8; 32]) -> bool {
   return note_why(what = "verify", path = path, why = ": Windows says 0x", more = more)
 }
 
-/// Releases a file that `open_object` or `read_file` gave.
+/// Releases a file that [open_object] or [read_file] gave.
 export fn drop(file: [u8]) { Os.release(at = address(file)) }
 
 fn draft_path(name: [u8; 16], out: &[u8; 1024]) -> ptr {
   return path_of(after = "/tmp/puck-", name = name, out = &out)
 }
 
-/// Opens a new temporary file under tmp/ using a zero-initialized `w`. Complete with `finish` or cancel with `abandon`.
+/// Opens a new temporary file under tmp/ using a zero-initialized [w]. Complete with [finish] or cancel with [abandon].
 /// Returns `false` after recording any error.
 export fn begin(w: &Writer) -> bool {
   if not ensure() { return false }
@@ -422,7 +422,7 @@ export fn begin(w: &Writer) -> bool {
   return true
 }
 
-/// Appends `bytes` to `w` and updates its running SHA-256 hash. Returns `false` after recording any write error.
+/// Appends [bytes] to [w] and updates its running SHA-256 hash. Returns `false` after recording any write error.
 export fn part(w: &Writer, bytes: [u8]) -> bool {
   w.hash.update(bytes)
   return Os.write(file = w.file, bytes = bytes) or note_draft(what = "write", name = w.name)
@@ -432,8 +432,8 @@ fn note_draft(what: [u8], name: [u8; 16]) -> bool {
   return note(what = what, path = draft_path(name = name, out = stack([u8; 1024])))
 }
 
-/// Flushes and closes `w`, verifies its SHA-256 matches `name`, and installs it into objects/. Removes the temporary
-/// file and returns `Result.wrong` on mismatch or `Result.refused` on I/O failure.
+/// Flushes and closes [w], verifies its SHA-256 matches [name], and installs it into objects/. Removes the temporary
+/// file and returns [Result.wrong] on mismatch or [Result.refused] on I/O failure.
 export fn finish(w: &Writer, name: [u8; 32]) -> Result {
   let digest = stack([u8; 32])
   w.hash.finish(digest)
@@ -445,20 +445,20 @@ export fn finish(w: &Writer, name: [u8; 32]) -> Result {
   return if kept then .good else .refused
 }
 
-/// Deletes the draft `name`.
+/// Deletes the draft [name].
 export fn drop_draft(name: [u8; 16]) { let _ = Os.remove(path = draft_path(name = name, out = stack([u8; 1024]))) }
 
-/// Returns `true` if `settle` puts on the disk what is written with `flush`.
+/// Returns `true` if [settle] puts on the disk what is written with [flush].
 export fn waits(flush: Flush) -> bool { return flush == .later and State(address(state)).settles }
 
-/// Puts everything on the disk that this process wrote with `Flush.later`, and all else that waits for the same disk.
+/// Puts everything on the disk that this process wrote with [Flush.later], and all else that waits for the same disk.
 /// Returns `false` after recording any error: then nobody knows what of it is there.
 export fn settle() -> bool {
   let path = address(root())
   return not State(address(state)).settles or Os.sync_all(path = path) or note(what = "syncfs", path = path)
 }
 
-// Flushes and closes `w`. Removes the temporary file and returns `false` if that fails.
+// Flushes and closes [w]. Removes the temporary file and returns `false` if that fails.
 fn closed(w: &Writer, flush: Flush) -> bool {
   let durable = flush.waits() or Os.sync(file = w.file) or note_draft(what = "fsync", name = w.name)
   Os.close(file = w.file)
@@ -466,8 +466,8 @@ fn closed(w: &Writer, flush: Flush) -> bool {
   return durable
 }
 
-/// Writes `bytes` to a file of its own under tmp/ and its name to `name`. `move_draft` puts it in its place, and
-/// `drop_draft` deletes it. Returns `false` after recording any error.
+/// Writes [bytes] to a file of its own under tmp/ and its name to [name]. [move_draft] puts it in its place, and
+/// [drop_draft] deletes it. Returns `false` after recording any error.
 export fn draft(bytes: [u8], name: &[u8; 16], flush: Flush) -> bool {
   let w = stack(Writer)
   if not w.wrote(bytes) or not w.closed(flush) { return false }
@@ -475,8 +475,8 @@ export fn draft(bytes: [u8], name: &[u8; 16], flush: Flush) -> bool {
   return true
 }
 
-/// Renames the draft `name` to `path`, or deletes it and returns `false` after recording the error. Its bytes are on
-/// the disk, and `sync_move` puts its place there. On Windows the file can be at `path` even after `false`, if only the
+/// Renames the draft [name] to [path], or deletes it and returns `false` after recording the error. Its bytes are on
+/// the disk, and [sync_move] puts its place there. On Windows the file can be at [path] even after `false`, if only the
 /// flush of the rename failed.
 export fn move_draft(name: [u8; 16], path: ptr) -> bool {
   let from = draft_path(name = name, out = stack([u8; 1024]))
@@ -487,7 +487,7 @@ export fn move_draft(name: [u8; 16], path: ptr) -> bool {
   return false
 }
 
-// Moves the closed file of `w` to its name in `folder`. A crash before it is on the disk leaves a damaged file at most, which
+// Moves the closed file of [w] to its name in [folder]. A crash before it is on the disk leaves a damaged file at most, which
 // counts as none and is replaced.
 fn install(w: &Writer, folder: Folder, name: [u8; 32], flush: Flush) -> bool {
   let path = folder.object_path(name = name, out = stack([u8; 1024]))
@@ -510,7 +510,7 @@ fn install(w: &Writer, folder: Folder, name: [u8; 32], flush: Flush) -> bool {
   return sync_move(path = path, flush = flush)
 }
 
-/// Puts the file at `path`, which another process can have written, on the disk. Returns `false` after recording any
+/// Puts the file at [path], which another process can have written, on the disk. Returns `false` after recording any
 /// error.
 export fn sync_file(path: ptr, flush: Flush) -> bool {
   if flush.waits() { return true }
@@ -521,12 +521,12 @@ export fn sync_file(path: ptr, flush: Flush) -> bool {
   return synced
 }
 
-/// Makes the names in directory `path` durable, unless it is not there. Returns `false` after recording any error.
+/// Makes the names in directory [path] durable, unless it is not there. Returns `false` after recording any error.
 export fn sync_dir(path: ptr, flush: Flush) -> bool {
   return flush.waits() or Os.sync_dir(path = path) or Os.absent() or note(what = "fsync directory", path = path)
 }
 
-/// Makes the move of a draft to `path` durable: syncs tmp/ and every destination directory from the leaf up through
+/// Makes the move of a draft to [path] durable: syncs tmp/ and every destination directory from the leaf up through
 /// root. Returns `false` after recording any error.
 export fn sync_move(path: ptr, flush: Flush) -> bool {
   if flush.waits() { return true }
@@ -545,7 +545,7 @@ export fn sync_move(path: ptr, flush: Flush) -> bool {
   return true
 }
 
-/// Closes and deletes the temporary file for `w`.
+/// Closes and deletes the temporary file for [w].
 export fn abandon(w: &Writer) {
   Os.close(file = w.file)
   drop_draft(name = w.name)
@@ -558,14 +558,14 @@ fn wrote(w: &Writer, bytes: [u8]) -> bool {
   return false
 }
 
-/// Writes `bytes` durably into objects/ if their SHA-256 content digest equals `name`.
+/// Writes [bytes] durably into objects/ if their SHA-256 content digest equals [name].
 export fn put(name: [u8; 32], bytes: [u8]) -> Result {
   let w = stack(Writer)
   return if w.wrote(bytes) then w.finish(name) else .refused
 }
 
-/// Writes machine-local `bytes`, which begin with `head`, into saves/ under their SHA-256 digest, written to `name`.
-/// Returns `Own.made` if no file had that name, `Own.there` if one did (a damaged one is replaced), or `Own.refused` on
+/// Writes machine-local [bytes], which begin with [head], into saves/ under their SHA-256 digest, written to [name].
+/// Returns [Own.made] if no file had that name, [Own.there] if one did (a damaged one is replaced), or [Own.refused] on
 /// failure.
 export fn put_own(head: [u8], bytes: [u8], name: &[u8; 32], flush: Flush) -> Own {
   let w = stack(Writer)
@@ -581,13 +581,13 @@ export fn put_own(head: [u8], bytes: [u8], name: &[u8; 32], flush: Flush) -> Own
   return if w.made then .made else .there
 }
 
-/// Deletes `name` from saves/; returns `true` if the file is gone (including when it was already absent).
+/// Deletes [name] from saves/; returns `true` if the file is gone (including when it was already absent).
 export fn remove_save(name: [u8; 32]) -> bool {
   return Os.remove(path = object_path(folder = .saves, name = name, out = stack([u8; 1024]))) or Os.absent()
 }
 
-/// Writes `bytes` via tmp/, flushes, renames onto `path`, and syncs directories: whatever cuts this short, no part of a
-/// file is ever at `path`. `runs` marks the file as a program.
+/// Writes [bytes] via tmp/, flushes, renames onto [path], and syncs directories: whatever cuts this short, no part of a
+/// file is ever at [path]. [runs] marks the file as a program.
 export fn write_file(path: ptr, bytes: [u8], runs: bool) -> bool {
   let name = stack([u8; 16])
   if not draft(bytes = bytes, name = &name, flush = .now) { return false }
@@ -601,12 +601,12 @@ export fn write_file(path: ptr, bytes: [u8], runs: bool) -> bool {
   return move_draft(name = name, path = path) and sync_move(path = path, flush = .now)
 }
 
-/// Writes the launch path for stub digest `name` into `out` and returns `address(out)`.
+/// Writes the launch path for stub digest [name] into [out] and returns `address(out)`.
 export fn stub_path(name: [u8; 32], out: &[u8; 1024]) -> ptr {
   return program_path(after = "/stubs/", name = name, end = "/puck", out = &out)
 }
 
-/// Installs launcher binary `program` under `stubs/<name>/` at `stub_path`.
+/// Installs launcher binary [program] under `stubs/<name>/` at [stub_path].
 export fn place(name: [u8; 32], program: [u8]) -> bool {
   let path = stub_path(name = name, out = stack([u8; 1024]))
   return make_folder("/stubs", "")

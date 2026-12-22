@@ -1,4 +1,4 @@
-/// A source that was read, and the memory of all that was made of it. `read` opens an arena for each source, and what
+/// A source that was read, and the memory of all that was made of it. [read] opens an arena for each source, and what
 /// the parts of the front end make of it stays there: the text, its tokens and its tree, the mistakes with their words,
 /// and the formatted text. The next part takes the file by its address, reads it in place, and hangs what it finds out
 /// on the numbers of the nodes, in room from the same arena.
@@ -13,7 +13,7 @@
 ///
 /// All of a source dies together, and what is made of it is not freed piece by piece, so it is an arena and no heap:
 /// one call ends it, and nothing else has to know what lies in it. What the parts work in on the way grows in a second
-/// arena, which is closed before `read` returns, and so the file holds only what is kept, each array as long as it is
+/// arena, which is closed before [read] returns, and so the file holds only what is kept, each array as long as it is
 /// and no more.
 raw module Files
 import Arenas
@@ -26,7 +26,7 @@ import Said
 import Views
 import Words
 
-/// What `read` is asked to make of a source beside its tokens.
+/// What [read] is asked to make of a source beside its tokens.
 export flags Asked: u32 {
   /// Nothing more.
   none = 0
@@ -61,8 +61,8 @@ const kept_least: u64 = 1 << 26
 // The addresses for what the parts work in. A source that needs more is refused.
 const most_work: u64 = 1 << 30
 
-/// Reads `source` and makes of it what is `asked`, in an arena of its own from `by`, which has to stay where it is for
-/// as long as the file is there. Returns the address of the `File`, or null if the source is too large or the system
+/// Reads [source] and makes of it what is [asked], in an arena of its own from [by], which has to stay where it is for
+/// as long as the file is there. Returns the address of the [File], or null if the source is too large or the system
 /// has no memory.
 export fn read(source: [u8], asked: Asked, by: &Pages.System) -> ptr {
   let bytes = length(source)
@@ -82,7 +82,7 @@ export fn read(source: [u8], asked: Asked, by: &Pages.System) -> ptr {
   return null
 }
 
-// Makes what is `asked` of `source`, in room from `from`, and keeps it in the arena of `file`.
+// Makes what is [asked] of [source], in room from [from], and keeps it in the arena of [file].
 fn fill(file: &File, source: [u8], asked: Asked, from: &Memory.Source) -> bool {
   let scanned = stack(Words.Scanned)
   if not Words.scan(source = source, to = &scanned, from = &from) { return false }
@@ -118,7 +118,7 @@ fn fill(file: &File, source: [u8], asked: Asked, from: &Memory.Source) -> bool {
   return not b.full
 }
 
-// Copies `items` into room of their own from the source of `b`, whose words they may be.
+// Copies [items] into room of their own from the source of [b], whose words they may be.
 positional fn kept(b: &Said.Book, items: [T]) -> [T] where T in zeroed {
   let all = room([T; length(items)], &b.from) else {
     b.full = true
@@ -128,7 +128,7 @@ positional fn kept(b: &Said.Book, items: [T]) -> [T] where T in zeroed {
   return all
 }
 
-// Whether the first message about `source` says `problem`, with an edit that writes `edit`.
+// Whether the first message about [source] says [problem], with an edit that writes [edit].
 positional fn says(source: [u8], problem: [u8], edit: [u8]) -> bool {
   let work = stack(Arenas.Arena)
   let file = stack(File)

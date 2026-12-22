@@ -10,14 +10,14 @@ export state {
   least: u32 in 0..=31 = 0
 }
 
-/// The shallowest of `depths`, or 31 where there is none.
+/// The shallowest of [depths], or 31 where there is none.
 export fn shallowest(depths: [u32 in 0..=30]) -> u32 in 0..=31 {
   var least: u32 in 0..=31 = 31
   for d in depths { if d < least { least = d } }
   return least
 }
 
-/// Whether every sounding of `depths` reaches `required`.
+/// Whether every sounding of [depths] reaches [required].
 export fn passable(depths: [u32 in 0..=30], required: u32) -> bool {
   return all(for d in depths { d >= required })
 }
@@ -28,7 +28,7 @@ export fn deepest(depths: [u32 in 0..=30]) -> u32 {
   return most
 }
 
-/// The first place whose sounding is `depth`, or 99 where there is none: the loop reads the element that its number
+/// The first place whose sounding is [depth], or 99 where there is none: the loop reads the element that its number
 /// names.
 export fn first_at(depths: [u32 in 0..=30], depth: u32) -> u64 {
   return min(for i in 0..length(depths) where depths[i] == depth { i }) else 99
@@ -37,7 +37,7 @@ export fn first_at(depths: [u32 in 0..=30], depth: u32) -> u64 {
 /// The sum of eight soundings.
 export fn total(depths: [u32 in 0..=30; 8]) -> u32 { return sum(for d in depths) }
 
-/// How many of the charted depths are deeper than `draft`.
+/// How many of the charted depths are deeper than [draft].
 export fn deeper(draft: u32) -> u32 { return count(for d in charted where d > draft) }
 
 tick { least = shallowest(depths = channel) }

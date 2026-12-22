@@ -7,7 +7,7 @@ import Cas
 import Texts
 import Views
 
-/// Request outcome. Values `>= 100` match the HTTP status code returned by the server, or `other` (999) for an unlisted
+/// Request outcome. Values `>= 100` match the HTTP status code returned by the server, or [other] (999) for an unlisted
 /// code.
 export enum Code: u32 {
   got = 0
@@ -17,7 +17,7 @@ export enum Code: u32 {
   unsent = 8
   /// Response bytes failed SHA-256 verification and were discarded.
   wrong = 9
-  /// Store read or write failed; inspect `Cas.failure`.
+  /// Store read or write failed; inspect [Cas.failure].
   store = 11
   /// Response exceeded the caller's byte limit.
   large = 12
@@ -30,7 +30,7 @@ export enum Code: u32 {
 // The address of the channel's server.
 cell channel_server
 
-/// Takes `at`, a NUL-terminated `"a.b.c.d:port"`, as the address of the channel's server. With an empty one, or null as
+/// Takes [at], a NUL-terminated `"a.b.c.d:port"`, as the address of the channel's server. With an empty one, or null as
 /// at the start, nothing is fetched.
 export fn set_server(at: ptr) { store(ptr, address(channel_server), at) }
 
@@ -87,7 +87,7 @@ fn send(c: &Connection, bytes: [u8]) -> bool {
   return true
 }
 
-// Completes and sends the request whose first words `w` holds, with If-None-Match for a `known` digest, and reads the
+// Completes and sends the request whose first words [w] holds, with If-None-Match for a [known] digest, and reads the
 // head of the answer. After Code.got the body follows, and the caller closes the socket.
 fn request(c: &Connection, w: &Texts.Writer, known: [u8]) -> Code {
   let from = server()
@@ -205,8 +205,8 @@ export const object_most: u64 = 0xFFFFFFFF
 /// Maximum manifest or certificate size in bytes (1 MiB).
 export const text_most: u64 = 1048576
 
-/// Downloads object `name` from the server into the store, verifying its SHA-256 content digest before storing. Rejects
-/// responses larger than `most` bytes before writing body bytes to disk.
+/// Downloads object [name] from the server into the store, verifying its SHA-256 content digest before storing. Rejects
+/// responses larger than [most] bytes before writing body bytes to disk.
 export fn object(name: [u8; 32], most: u64) -> Code {
   if most > object_most { return .large }
   let w = stack(Cas.Writer)
@@ -243,8 +243,8 @@ fn store_body(c: &Connection, most: u64, w: &Cas.Writer) -> Code {
   return .got
 }
 
-/// Fetches the `channel` head from the server into `room`, setting `head.rest` to the received slice. Sends
-/// If-None-Match with lowercase hex `known` when `known` is non-empty, and returns `Code.unchanged` on HTTP 304.
+/// Fetches the [channel] head from the server into [room], setting [head.rest] to the received slice. Sends
+/// If-None-Match with lowercase hex [known] when [known] is non-empty, and returns [Code.unchanged] on HTTP 304.
 export fn head_of(channel: [u8], known: [u8], room: &[u8], head: &Texts.Cursor) -> Code {
   let line = stack(Texts.Writer)
   line.to = stack([u8; 4096])
@@ -271,8 +271,8 @@ fn read_body(c: &Connection, to: &[u8]) -> Code {
   return .got
 }
 
-/// Opens verified object `name` from the store, fetching it first if it is absent or corrupt and there is a `server`.
-/// Returns `Code.large` if the object exceeds `most` bytes. Call `Cas.drop` on `to.rest` when done.
+/// Opens verified object [name] from the store, fetching it first if it is absent or corrupt and there is a [server].
+/// Returns [Code.large] if the object exceeds [most] bytes. Call [Cas.drop] on [to.rest] when done.
 export fn open(name: [u8; 32], most: u64, to: &Texts.Cursor) -> Code {
   let held = opened(name = name, to = &to)
   if held == .got {
@@ -300,7 +300,7 @@ fn opened(name: [u8; 32], to: &Texts.Cursor) -> Code {
   return told(kept = Cas.open_object(folder = .objects, name = name, to = &to))
 }
 
-/// Returns `true` if `text` is a valid channel name: 1..=32 ASCII bytes from a-z, 0-9, or `-` (REL05).
+/// Returns `true` if [text] is a valid channel name: 1..=32 ASCII bytes from a-z, 0-9, or `-` (REL05).
 export fn is_channel(text: [u8]) -> bool {
   return length(text) > 0
       and length(text) <= 32
@@ -324,7 +324,7 @@ fn endpoint(server: [u8]) -> Endpoint? {
   return if port == 0 or port > 65535 then none else Endpoint(ipv4 = ipv4, port = u32(port))
 }
 
-/// Returns `true` if `text` is a canonical IPv4 endpoint (a.b.c.d:port, port `1..=65535`).
+/// Returns `true` if [text] is a canonical IPv4 endpoint (a.b.c.d:port, port `1..=65535`).
 export fn is_server(text: [u8]) -> bool {
   let _ = endpoint(server = text) else { return false }
   return true

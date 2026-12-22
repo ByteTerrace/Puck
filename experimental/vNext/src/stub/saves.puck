@@ -17,7 +17,7 @@ enum Promotion: u32 { settled = 0 promoter = 1 settle = 2 }
 struct State {
   boot: ptr            // Boot record from the latest run; kept until the next run because saves can outlive shutdown.
   works: ptr           // A Work for each world of the save under way.
-  files: ptr           // `per_world` Files for each place of a world.
+  files: ptr           // [per_world] Files for each place of a world.
   told: bool           // True after a failed save log message until a later save succeeds.
   trial: bool          // True when this launcher started as the record's trial.
   ready: bool
@@ -62,11 +62,11 @@ example {
   size(Records.Round) <= 64
 }
 
-/// Records the `boot` record pointer for the running node. A cancelled save can outlive that run, so only the next
-/// `set_boot` call replaces it.
+/// Records the [boot] record pointer for the running node. A cancelled save can outlive that run, so only the next
+/// [set_boot] call replaces it.
 export fn set_boot(boot: ptr) { State(address(state)).boot = boot }
 
-/// Marks this launcher as the trial candidate recorded in `record`. Saves `record.trial` and `record.tried` so only
+/// Marks this launcher as the trial candidate recorded in [record]. Saves [record.trial] and [record.tried] so only
 /// that pair can be promoted later.
 export fn mark_trial(record: &Records.Record) {
   State(address(state)).trial = true
@@ -76,7 +76,7 @@ export fn mark_trial(record: &Records.Record) {
 }
 
 /// Promotes a healthy trial launcher to active on a dedicated thread so the tick thread performs no file I/O. Runs at
-/// most once per process; if the thread fails to start, `settle` retries promotion at exit.
+/// most once per process; if the thread fails to start, [settle] retries promotion at exit.
 export fn ready() {
   let s = &State(address(state))
   if not s.trial or s.ready { return }
@@ -108,7 +108,7 @@ fn promoter(given: ptr) -> u32 {
   return 0
 }
 
-// Serializes in-process reads and replacements of the record and the index; `Records` handles cross-process locking.
+// Serializes in-process reads and replacements of the record and the index; [Records] handles cross-process locking.
 fn lock_record() {
   let lock = address(State(address(state)).lock)
   while atomic_exchange(u32, lock, 1) != 0 unbounded {
@@ -186,13 +186,13 @@ fn boot_head(of: &Identities.Identity, head: [u8; 32]) -> bool {
   return true
 }
 
-/// Saves the worlds whose answer is `Identities.Kept.asked` as of one instant, and answers each. The save counts for
+/// Saves the worlds whose answer is [Identities.Kept.asked] as of one instant, and answers each. The save counts for
 /// all of them or for none (`spec/release.md` §4): their states, checkpoints and next entries are written first, then
 /// one move puts the entries in force together, and then the files go that nothing names any more. A world without a
 /// state leaves the index, with the saves of it that this process made.
 ///
-/// While the node wants the save, `wanted` is 1. This function changes it from 1 to 2 before that move. If it is no
-/// longer 1, the worlds are `Identities.Kept.unwanted`, and their files are deleted. With `null` it is the last save of
+/// While the node wants the save, [wanted] is 1. This function changes it from 1 to 2 before that move. If it is no
+/// longer 1, the worlds are [Identities.Kept.unwanted], and their files are deleted. With `null` it is the last save of
 /// the run: it cannot be withdrawn, and a checkpoint that no entry takes is in the store alone.
 export fn save(worlds: &[Identities.Save], wanted: ptr) {
   let s = &State(address(state))
@@ -274,7 +274,7 @@ positional fn place(r: &Records.Round) -> Records.Replaced {
   return code
 }
 
-// Writes the state of `one` and its checkpoint, and adds its next entry to the round. Returns `asked` if the round has it.
+// Writes the state of [one] and its checkpoint, and adds its next entry to the round. Returns `asked` if the round has it.
 positional fn prepare(one: &Identities.Save, work: &Work, last: bool) -> Identities.Kept {
   let w = &work.entry
   let r = &Records.Round(address(round))
@@ -318,7 +318,7 @@ positional fn prepare(one: &Identities.Save, work: &Work, last: bool) -> Identit
   return .asked
 }
 
-// Reads the entry of a world and returns `asked` if the checkpoint of `one` can follow what it names: it replaces only its
+// Reads the entry of a world and returns `asked` if the checkpoint of [one] can follow what it names: it replaces only its
 // parent, except when a head that this boot refused is set aside. The first checkpoint of a world that a question started
 // gives it an entry.
 positional fn may_follow(one: &Identities.Save, work: &Work) -> Identities.Kept {
@@ -432,7 +432,7 @@ positional fn remember(place: u32 in 0..4096, new: Files) {
   }
 }
 
-// Deletes the files of the checkpoint `goes` at a place, unless its world's entry `now` names it. One without a checkpoint
+// Deletes the files of the checkpoint [goes] at a place, unless its world's entry [now] names it. One without a checkpoint
 // left the index, and all its files go. Busy files are tried again from the stage that failed with a later save.
 positional fn delete_files(place: u32 in 0..4096, now: &Records.World, goes: [u8; 32]) {
   let files = files_of(place)
@@ -468,8 +468,8 @@ fn is_whole(name: [u8; 32], world: [u8; 32]) -> bool {
   return true
 }
 
-/// Opens a local save or recording identified by `name` into `to` without querying the network. Call `Cas.drop` on
-/// `to.rest` when finished.
+/// Opens a local save or recording identified by [name] into [to] without querying the network. Call [Cas.drop] on
+/// [to.rest] when finished.
 export fn open(name: [u8; 32], to: &Texts.Cursor) -> Cas.Result {
   return Cas.open_object(folder = .saves, name = name, to = &to)
 }

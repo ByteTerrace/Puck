@@ -9,8 +9,8 @@ import Views
 // A place of this generation is never given again: the next one would begin from 0, and old names would come alive.
 const spent: u32 = greatest(u32)
 
-/// Takes the lowest free place and returns it, or `none` if there is none. `occupancy` has a bit for each place of
-/// `generation`, and may have more.
+/// Takes the lowest free place and returns it, or `none` if there is none. [occupancy] has a bit for each place of
+/// [generation], and may have more.
 export fn allocate(occupancy: &[u64], generation: &[u32]) -> u64 in 0..length(generation)? {
   for word in 0..length(occupancy) {
     var free = ~occupancy[word]
@@ -29,21 +29,21 @@ export fn allocate(occupancy: &[u64], generation: &[u32]) -> u64 in 0..length(ge
   return none
 }
 
-/// Returns whether `place` is taken since it was given at the generation `of`.
+/// Returns whether [place] is taken since it was given at the generation [of].
 export fn is_live(occupancy: [u64], generation: [u32], place: u32, of: u32) -> bool {
   let word = occupancy[place / 64] else { return false }
   let now = generation[place] else { return false }
   return (word >> (place % 64)) & 1 != 0 and now == of
 }
 
-/// Frees `place`, and clears the bytes of who was there.
+/// Frees [place], and clears the bytes of who was there.
 export fn free(occupancy: &[u64], place: u32, bytes: &[u8]) {
   let word = occupancy[place / 64] else { return }
   occupancy[place / 64] = word & ~(1u64 << (place % 64)) else { return }
   Views.clear(of = bytes)
 }
 
-/// Frees all places at once. Each member has `size` of the bytes. The generations go on, so all names are void.
+/// Frees all places at once. Each member has [size] of the bytes. The generations go on, so all names are void.
 export fn clear(occupancy: &[u64], bytes: &[u8], size: u64 in 1..=1 << 30) {
   for word in 0..length(occupancy) bound 1 << 26 {
     var taken = occupancy[word]
@@ -58,7 +58,7 @@ export fn clear(occupancy: &[u64], bytes: &[u8], size: u64 in 1..=1 << 30) {
 }
 
 /// Writes down the name of each member, its place and then its generation, for a loop that adds others while it goes.
-/// `to` has room for two numbers a member.
+/// [to] has room for two numbers a member.
 export fn snapshot_ids(to: &[u32], occupancy: [u64], generation: [u32]) {
   var at: u64 = 0
   for word in 0..length(occupancy) bound 1 << 26 {
@@ -76,7 +76,7 @@ export fn snapshot_ids(to: &[u32], occupancy: [u64], generation: [u32]) {
 /// Returns how many places are taken.
 export fn count(occupancy: [u64]) -> u32 { return wrap(sum(for word in occupancy { popcount(word) })) }
 
-// Takes and frees places as `todo` says, beside a plain list of who lives where. A number below 160 takes a place, and any
+// Takes and frees places as [todo] says, beside a plain list of who lives where. A number below 160 takes a place, and any
 // other frees the place that it names, if somebody lives there. First all places but one are taken.
 property(todo: [u8], size: u32 in 1..=130) {
   let occupancy = stack([u64; 3])

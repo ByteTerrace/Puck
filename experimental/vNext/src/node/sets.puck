@@ -17,7 +17,7 @@ export struct Set {
 
 /// How far a walk over a set has come. All zeros stand before its first member.
 export struct Walk {
-  at: u32 in 0..most       /// the member that `next` has found
+  at: u32 in 0..most       /// the member that [next] has found
   from: u32 in 0..=most
 }
 
@@ -52,7 +52,7 @@ fn gain(at: ptr, bits: u64) {
   }
 }
 
-/// Adds place i if `on`, and removes it otherwise.
+/// Adds place i if [on], and removes it otherwise.
 export fn put(to: &Set, i: u32 in 0..most, on: bool) {
   if on { to.add(i) } else { to.drop(i) }
 }

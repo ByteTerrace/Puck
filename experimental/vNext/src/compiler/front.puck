@@ -1,7 +1,7 @@
 /// The way into the parts of the compiler that are written in Puck, for the part that is not. Its caller hands over the
-/// functions of the system that give memory, once, and gets the address of what was made: a `Files.File`, the `Numbers`
-/// or the `Tally` of this module. These, and a `Job`, which the caller makes, begin with the arena that holds what they
-/// say, are read in place, and last until `close`.
+/// functions of the system that give memory, once, and gets the address of what was made: a [Files.File], the [Numbers]
+/// or the [Tally] of this module. These, and a [Job], which the caller makes, begin with the arena that holds what they
+/// say, are read in place, and last until [close].
 ///
 /// What a function is asked with more than a few values stands in a struct of the caller, whose members are, as for any
 /// raw module, where C puts them: a view as an address and a length of 64 bits. The function writes its other answers
@@ -40,10 +40,10 @@ import Uses
 const most_tally: u64 = 1 << 36
 // The addresses that the counting of held numbers may work in: about 200 bytes for each instruction of one function.
 const most_worked: u64 = 1 << 34
-// The most addresses that a `Job` uses: a view shows 4 GiB, and a file has less than half of them.
+// The most addresses that a [Job] uses: a view shows 4 GiB, and a file has less than half of them.
 const most_of_job: u64 = 1 << 33
 
-/// Makes `to` the system that gives memory: Windows for a `kind` of 1, from VirtualAlloc and VirtualFree, and Linux for
+/// Makes [to] the system that gives memory: Windows for a [kind] of 1, from VirtualAlloc and VirtualFree, and Linux for
 /// 2, from mmap, mprotect, madvise and munmap. It has to stay there for as long as anything that was made with it.
 export fn system(to: &Pages.System, kind: u32, first: ptr, second: ptr, third: ptr, fourth: ptr) {
   if kind == 1 {
@@ -53,16 +53,16 @@ export fn system(to: &Pages.System, kind: u32, first: ptr, second: ptr, third: p
   }
 }
 
-/// Reads the UTF-8 in `source` and makes of it what is `asked`, as `Files.read` does. Returns the address of the
-/// `Files.File`, or null for a source that is too large or too deeply nested.
+/// Reads the UTF-8 in [source] and makes of it what is [asked], as [Files.read] does. Returns the address of the
+/// [Files.File], or null for a source that is too large or too deeply nested.
 export fn read(source: [u8], asked: u32, by: &Pages.System) -> ptr {
   return Files.read(source = source, asked = Files.Asked(asked), by = &by)
 }
 
-/// Ends what `read`, `numbers` or `tally` returned, or a `Job`: all of its memory goes back to the system.
+/// Ends what [read], [numbers] or [tally] returned, or a [Job]: all of its memory goes back to the system.
 export fn close(made: &Arenas.Arena) { made.close() }
 
-/// Writes the word `id`, from 0, of the list `list` to `to`: the words that no declaration may be named after for 0,
+/// Writes the word [id], from 0, of the list [list] to [to]: the words that no declaration may be named after for 0,
 /// those that begin an item of a module for 1. Returns its length, or 0 past the last.
 export fn keyword(list: u32, id: u32, to: &[u8; 16]) -> i64 {
   var word: [u8] = ""
@@ -78,15 +78,15 @@ export struct Numbers {
   /// The numbers in the order of the files, whose runs nobody has counted yet, and the bytes of their spellings.
   uses: [Uses.Use]
   pool: [u8]
-  /// How many of `uses` there are up to the end of each file.
+  /// How many of [uses] there are up to the end of each file.
   ends: [u32]
   /// How many more numbers have a fraction, and how many are too large for 64 bits.
   fractions: u32
   wide: u32
 }
 
-/// Gathers the numbers of the files at these addresses, each with a tree (`Uses.gather`). Returns the address of the
-/// `Numbers`, or null if the system gives no memory.
+/// Gathers the numbers of the files at these addresses, each with a tree ([Uses.gather]). Returns the address of the
+/// [Numbers], or null if the system gives no memory.
 export fn numbers(files: [ptr], by: &Pages.System) -> ptr {
   let place = Arenas.root(by = &by, most = most_tally, bytes = size(Numbers))
   if u64(place) == 0 { return null }
@@ -120,7 +120,7 @@ export struct Tally {
   ranked: Uses.Ranked
 }
 
-/// Ranks `uses` by how often they run (`Uses.tally`). Returns the address of the `Tally`, or null if the system gives
+/// Ranks [uses] by how often they run ([Uses.tally]). Returns the address of the [Tally], or null if the system gives
 /// no memory.
 export fn tally(uses: [Uses.Use], by: &Pages.System) -> ptr {
   let place = Arenas.root(by = &by, most = most_tally, bytes = size(Tally))
@@ -132,14 +132,14 @@ export fn tally(uses: [Uses.Use], by: &Pages.System) -> ptr {
   return null
 }
 
-/// Rules that were read (`Rules.read`). They lie at the start of their own arena.
+/// Rules that were read ([Rules.read]). They lie at the start of their own arena.
 export struct Ruled {
   arena: Arenas.Arena
   /// None where the text has a mistake.
   terms: Lists.List(Rules.Term)
 }
 
-/// Reads the rules in `text`, or for an empty one those of the compiler. Returns the address of the `Ruled`, or null if
+/// Reads the rules in [text], or for an empty one those of the compiler. Returns the address of the [Ruled], or null if
 /// the system gives no memory.
 export fn rules(text: [u8], by: &Pages.System) -> ptr {
   let place = Arenas.root(by = &by, most = most_tally, bytes = size(Ruled))
@@ -150,21 +150,21 @@ export fn rules(text: [u8], by: &Pages.System) -> ptr {
   return place
 }
 
-/// The address of the `Rules.Term` with the number `at`, or null behind the last.
+/// The address of the [Rules.Term] with the number [at], or null behind the last.
 export fn term(of: &Ruled, at: u32) -> ptr {
   let terms = of.terms.used()
   let one = &terms[at] else { return null }
   return address(one)
 }
 
-/// Tries the rules of `of` on the first of the `count` operations in `nodes`, which has room behind them
-/// (`Rules.rewrite`).
+/// Tries the rules of [of] on the first of the [count] operations in [nodes], which has room behind them
+/// ([Rules.rewrite]).
 export fn rewrite(of: &Ruled, nodes: &[Rules.Node], count: u32) -> u32 {
   return Rules.rewrite(terms = of.terms.used(), nodes = &nodes, count = count, root = 0)
 }
 
-/// Looks for the first of the rules of `of` at the first of `nodes` (`Rules.find`), and puts the place of the node that
-/// each of its terms is into `to`. Returns how many terms it has, or 0 where it is not there.
+/// Looks for the first of the rules of [of] at the first of [nodes] ([Rules.find]), and puts the place of the node that
+/// each of its terms is into [to]. Returns how many terms it has, or 0 where it is not there.
 export fn find(of: &Ruled, nodes: [Rules.Node], to: &[u32; Rules.most]) -> u32 {
   let terms = of.terms.used()
   let whole = terms[0] else { return 0 }
@@ -183,12 +183,12 @@ export struct Flat {
   made: Pieces.Gathered
 }
 
-/// Lists the pieces of `of` (`Pieces.gather`).
+/// Lists the pieces of [of] ([Pieces.gather]).
 export fn pieces(of: &Flat) {
   of.made = Pieces.gather(nodes = of.nodes, operands = of.operands, out = &of.out, members = &of.members)
 }
 
-/// Calls among names. `cycle` gets for each name the number of its cycle, or 0.
+/// Calls among names. [cycle] gets for each name the number of its cycle, or 0.
 export struct Calls {
   text: [u8]
   names: [Cycles.Name]
@@ -196,7 +196,7 @@ export struct Calls {
   cycle: &[u32]
 }
 
-/// Numbers the cycles of calls (`Cycles.number`). Returns how many there are, or -1 where the search refuses, for a
+/// Numbers the cycles of calls ([Cycles.number]). Returns how many there are, or -1 where the search refuses, for a
 /// name that stands twice or outside the text or for want of memory. What it works in lies in an arena that this opens
 /// and closes.
 export fn cycles(of: &Calls, by: &Pages.System) -> i64 {
@@ -216,11 +216,11 @@ export fn cycles(of: &Calls, by: &Pages.System) -> i64 {
   return answer
 }
 
-/// What a layout descriptor is made of or checked with. `room.type` is the record that is wrong.
+/// What a layout descriptor is made of or checked with. [room.type] is the record that is wrong.
 export struct Layout {
-  /// The draft for `layout`, and the descriptor for `layout_check`.
+  /// The draft for [layout], and the descriptor for [layout_check].
   text: [u8]
-  /// The default image, or nothing for one of zeros. `layout_check` fills it, and it is all zero before.
+  /// The default image, or nothing for one of zeros. [layout_check] fills it, and it is all zero before.
   image: &[u8]
   out: &[u8]
   room: LayoutWriter.Room
@@ -228,8 +228,8 @@ export struct Layout {
   rule: u32
 }
 
-/// Writes a layout descriptor (`LayoutWriter.write`). Returns the bytes that it takes, which can be more than its room
-/// and is then cut there, or the number of a `LayoutWriter.Fault` below zero.
+/// Writes a layout descriptor ([LayoutWriter.write]). Returns the bytes that it takes, which can be more than its room
+/// and is then cut there, or the number of a [LayoutWriter.Fault] below zero.
 export fn layout(of: &Layout) -> i64 {
   let bytes = LayoutWriter.write(
     rule = of.rule,
@@ -242,24 +242,24 @@ export fn layout(of: &Layout) -> i64 {
   return wrap(i64(bytes))
 }
 
-/// Checks a layout descriptor and says its default value (`LayoutWriter.check`). Returns 0, or as `layout` does what is
+/// Checks a layout descriptor and says its default value ([LayoutWriter.check]). Returns 0, or as [layout] does what is
 /// wrong.
 export fn layout_check(of: &Layout) -> i64 {
   return -i64(LayoutWriter.check(text = of.text, image = &of.image, room = &of.room, out = &of.out))
 }
 
-/// Bytes that should be a value of a layout, and room for the types of its descriptor `text`.
+/// Bytes that should be a value of a layout, and room for the types of its descriptor [text].
 export struct Value {
   text: [u8]
   block: &[u8]
   types: &[Layouts.Type]
-  /// The keys of the members that lead to the mistake, `way_length` bytes of them.
+  /// The keys of the members that lead to the mistake, [way_length] bytes of them.
   way: [u8; Layouts.longest_way]
   way_length: u32
   mistake: Layouts.Mistake
 }
 
-/// Finds what is wrong with a value (`Layouts.mistake`). Returns 0, or the number of a `Layouts.Fault` below zero for a
+/// Finds what is wrong with a value ([Layouts.mistake]). Returns 0, or the number of a [Layouts.Fault] below zero for a
 /// descriptor that is none.
 export fn layout_value(of: &Value) -> i64 {
   let v = stack(Layouts.Layout)
@@ -271,12 +271,12 @@ export fn layout_value(of: &Value) -> i64 {
   return 0
 }
 
-/// Writes the fingerprint of `arena` at tick `t` to `out` (`Fingerprints.state`).
+/// Writes the fingerprint of [arena] at tick [t] to [out] ([Fingerprints.state]).
 export fn fingerprint(world: [u8; 32], t: u64, simulation: [u8; 32], arena: [u8], out: &[u8; 16]) {
   Fingerprints.state(world = world, t = t, simulation = simulation, arena = arena, out = &out)
 }
 
-/// Machine code from `at` to `end`, and room for its instructions.
+/// Machine code from [at] to [end], and room for its instructions.
 export struct Code {
   code: [u8]
   to: &[Instructions.Step]
@@ -284,19 +284,19 @@ export struct Code {
   end: u32
 }
 
-/// Reads instructions (`Instructions.read_all`), and returns how many.
+/// Reads instructions ([Instructions.read_all]), and returns how many.
 export fn decode(of: &Code) -> i64 {
   return wrap(i64(Instructions.read_all(code = of.code, at = of.at, end = of.end, to = &of.to)))
 }
 
-/// Finds an instruction by its name (`Listing.find`). Returns the first of its rows and, 256 times, which of a family
+/// Finds an instruction by its name ([Listing.find]). Returns the first of its rows and, 256 times, which of a family
 /// it is, or -1 if there is none.
 export fn instruction(name: [u8]) -> i64 {
   let found = Listing.find(name = name) else { return -1 }
   return i64(found.row) | (i64(found.member) << 8)
 }
 
-/// The notes of a function, and room for its code. `vexed` says that it has VEX throughout.
+/// The notes of a function, and room for its code. [vexed] says that it has VEX throughout.
 export struct Notes {
   notes: [Assembler.Note]
   placed: &[Assembler.Placed]
@@ -306,7 +306,7 @@ export struct Notes {
   made: Assembler.Finished
 }
 
-/// Makes the machine code of a function (`Assembler.assemble`).
+/// Makes the machine code of a function ([Assembler.assemble]).
 export fn assemble(of: &Notes) {
   of.made = Assembler.assemble(
     notes = of.notes,
@@ -317,8 +317,8 @@ export fn assemble(of: &Notes) {
   )
 }
 
-/// One instruction, the name that it refers to, and room for its text. `origin` is the place in the code that is shown
-/// as 0, and `bytes` gets those of the number that it holds (`Listing.number_bytes`).
+/// One instruction, the name that it refers to, and room for its text. [origin] is the place in the code that is shown
+/// as 0, and [bytes] gets those of the number that it holds ([Listing.number_bytes]).
 export struct Line {
   name: [u8]
   to: &[u8]
@@ -327,7 +327,7 @@ export struct Line {
   bytes: u32
 }
 
-/// Prints an instruction (`Listing.write`). Returns the bytes of the text, or -1 if that needs more room.
+/// Prints an instruction ([Listing.write]). Returns the bytes of the text, or -1 if that needs more room.
 export fn listed(of: &Line) -> i64 {
   of.bytes = Listing.number_bytes(i = of.step)
   let w = stack(Texts.Writer)
@@ -336,7 +336,7 @@ export fn listed(of: &Line) -> i64 {
   return if w.full then -1 else wrap(i64(w.used))
 }
 
-/// The code of functions, and what is counted in it: `longer` has a number for each `Held.Case` of each function.
+/// The code of functions, and what is counted in it: [longer] has a number for each [Held.Case] of each function.
 export struct Holding {
   code: [u8]
   functions: [Held.Span]
@@ -345,8 +345,8 @@ export struct Holding {
   found: Held.Found
 }
 
-/// Counts the numbers that machine code holds (`Held.count`). What it works in lies in an arena, as with `cycles`.
-/// Returns how many `Held.Holder` it wrote, or -1 for want of room.
+/// Counts the numbers that machine code holds ([Held.count]). What it works in lies in an arena, as with [cycles].
+/// Returns how many [Held.Holder] it wrote, or -1 for want of room.
 export fn held(of: &Holding, by: &Pages.System) -> i64 {
   let holders = stack(Lists.List(Held.Holder))
   holders.items = of.holders
@@ -371,7 +371,7 @@ export fn held(of: &Holding, by: &Pages.System) -> i64 {
   return if fits then holders.count else -1
 }
 
-/// What `measure` can be asked: what a struct takes of that many members, whose places then take the place of their
+/// What [measure] can be asked: what a struct takes of that many members, whose places then take the place of their
 /// bytes, an array of that many elements, a vector of so many lanes, one in a block for the graphics card, an enum
 /// whose variants hold so many values, a pool of so many slots, and one whose members hold pools.
 export enum Ask: u32 {
@@ -388,8 +388,8 @@ export enum Ask: u32 {
 export struct Question {
   ask: u32
   count: u32
-  /// The answer. `first` is where the values of an enum begin or the first slot of a pool, `step` the bytes from one
-  /// slot to the next, `ages` where the generations begin, and `numbered` where the number of the pool is.
+  /// The answer. [first] is where the values of an enum begin or the first slot of a pool, [step] the bytes from one
+  /// slot to the next, [ages] where the generations begin, and [numbered] where the number of the pool is.
   bytes: u32
   align: u32
   first: u32
@@ -398,7 +398,7 @@ export struct Question {
   numbered: u32
 }
 
-/// Says what a type takes (`Measures`). Returns 0, or -1 for a type that no layout has.
+/// Says what a type takes ([Measures]). Returns 0, or -1 for a type that no layout has.
 export fn measure(q: &Question) -> i64 {
   let ask = Ask(q.ask) else { return -1 }
   let count = if ask == .record or ask == .tagged then q.count else 1
@@ -445,23 +445,23 @@ positional fn extent(parts: [u32], i: u32) -> Measures.Extent? {
   return Measures.Extent(bytes = bytes, align = align)
 }
 
-/// A file that is to be made. What a function answers lies in the arena here until `close`, so a `Job` stays where it
+/// A file that is to be made. What a function answers lies in the arena here until [close], so a [Job] stays where it
 /// is.
 export struct Job {
   arena: Arenas.Arena
-  /// The program. For `stamp_program` its code is the file, and for `make_shader` the text of a module and its names
+  /// The program. For [stamp_program] its code is the file, and for [make_shader] the text of a module and its names
   /// are that of the stage.
   image: Executables.Image
   who: Resources.Identity
   /// The file, or why there is none.
   made: [u8]
-  /// 0 for a program for Linux, else a `Pe.Subsystem`.
+  /// 0 for a program for Linux, else a [Pe.Subsystem].
   subsystem: u32
-  /// Whether the file that `stamp_program` was given is signed.
+  /// Whether the file that [stamp_program] was given is signed.
   signed: u32
 }
 
-// Opens the arena of `job`, and gives `told` room in it.
+// Opens the arena of [job], and gives [told] room in it.
 positional fn open_job(job: &Job, told: &Texts.Writer, by: &Pages.System) -> bool {
   job.made = ""
   if not job.arena.open(by = &by, most = most_of_job) { return false }
@@ -469,14 +469,14 @@ positional fn open_job(job: &Job, told: &Texts.Writer, by: &Pages.System) -> boo
   return true
 }
 
-// Answers with what `told` holds, for there is no file.
+// Answers with what [told] holds, for there is no file.
 positional fn refused(job: &Job, told: &Texts.Writer) -> i64 {
   job.made = told.written() else ""
   return -1
 }
 
-/// Makes the file of a program (`Elf.write`, `Pe.write`). Returns 0, or -1 without a file: then the answer is the text
-/// that says why, which begins with its code, or nothing where the system gave no memory. `close` comes after it in any
+/// Makes the file of a program ([Elf.write], [Pe.write]). Returns 0, or -1 without a file: then the answer is the text
+/// that says why, which begins with its code, or nothing where the system gave no memory. [close] comes after it in any
 /// case.
 export fn make_program(job: &Job, by: &Pages.System) -> i64 {
   let told = stack(Texts.Writer)
@@ -494,8 +494,8 @@ export fn make_program(job: &Job, by: &Pages.System) -> i64 {
   return 0
 }
 
-/// Makes the file that `job` has as its code once more, with another version and without a signature (`Pe.stamp`). It
-/// answers as `make_program` does, and with nothing for a file that Puck did not make so.
+/// Makes the file that [job] has as its code once more, with another version and without a signature ([Pe.stamp]). It
+/// answers as [make_program] does, and with nothing for a file that Puck did not make so.
 export fn stamp_program(job: &Job, by: &Pages.System) -> i64 {
   let told = stack(Texts.Writer)
   if not job.open_job(&told, &by) { return -1 }
@@ -509,8 +509,8 @@ export fn stamp_program(job: &Job, by: &Pages.System) -> i64 {
   return 0
 }
 
-/// Makes a shader of a module of PIR (`Shaders.write`) that the verifier has passed. The answer is as that of
-/// `make_program`: the words of a SPIR-V module, or why there are none.
+/// Makes a shader of a module of PIR ([Shaders.write]) that the verifier has passed. The answer is as that of
+/// [make_program]: the words of a SPIR-V module, or why there are none.
 export fn make_shader(job: &Job, by: &Pages.System) -> i64 {
   let told = stack(Texts.Writer)
   if not job.open_job(&told, &by) { return -1 }
@@ -535,8 +535,8 @@ export struct Carried {
   derived: Derivation.Derived
 }
 
-/// Derives the program that takes the state of the blocks `before` to the blocks `after` (`Derivation.derive`). Returns
-/// the address of the `Carried`, or null if the system gives no memory or a text is no list of blocks.
+/// Derives the program that takes the state of the blocks [before] to the blocks [after] ([Derivation.derive]). Returns
+/// the address of the [Carried], or null if the system gives no memory or a text is no list of blocks.
 export fn derive(before: [u8], after: [u8], cuts: u32, by: &Pages.System) -> ptr {
   let place = Arenas.root(by = &by, most = most_tally, bytes = size(Carried))
   if u64(place) == 0 { return null }
@@ -568,13 +568,13 @@ export struct Steps {
   before: [u8]
   after: &[u8]
   told: &[u8]
-  /// How much of `told` is written, and whether the program holds or drops what no longer fits.
+  /// How much of [told] is written, and whether the program holds or drops what no longer fits.
   told_bytes: u32
   cuts: u32
 }
 
-/// Returns how many bytes the program at the start of `of.text` has (`Programs.take_program`), or 0 if it is none for
-/// an arena of `arena` bytes with these places. Says in `of.cuts` whether only an author's own run may have it.
+/// Returns how many bytes the program at the start of [of.text] has ([Programs.take_program]), or 0 if it is none for
+/// an arena of [arena] bytes with these places. Says in [of.cuts] whether only an author's own run may have it.
 export fn program(of: &Steps, arena: u32) -> i64 {
   let r = stack(Reader.Cursor)
   r.open(of.text)
@@ -589,8 +589,8 @@ positional fn has_place(places: &[Place], act: Programs.Act, block: u32) -> bool
   return if act == .call then one.migrates != 0 else act != .begin or block > 0
 }
 
-/// Runs the program `of.text` (`Programs.run`). Returns 1 if it is done, 0 if the state does not fit or a module has to
-/// carry its own state, which no code is here for, and -1 if it reads past `of.before`.
+/// Runs the program [of.text] ([Programs.run]). Returns 1 if it is done, 0 if the state does not fit or a module has to
+/// carry its own state, which no code is here for, and -1 if it reads past [of.before].
 export fn carry(of: &Steps, by: &Pages.System) -> i64 {
   if not Programs.reads(program = of.text, arena = wrap(u32(length(of.before)))) { return -1 }
   let told = stack(Texts.Writer)
