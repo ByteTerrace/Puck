@@ -596,10 +596,12 @@ positional fn behind(
   let check = c.checks.get(wrap(own.checks.at + nth)) else { return }
   let loops = c.loops
   let merged = written(&c, own.node, c.tree.node(own.node).next, nowhere)
-  // What the check says holds for what the merged locals stand for behind it too.
+  // Behind the check the merged locals lie where it says. All else that it says is learned from [Checking.Check.kept]
+  // below, and only once: a question gives up after so many facts.
   let one = begin(&c)
   c.learned.narrow(&c.draft, check.ask, true)
-  let yes = finish(&c, one, merged)
+  var yes = finish(&c, one, merged)
+  yes.kept = Learned.Kept()
   let two = begin(&c)
   c.learned.narrow(&c.draft, check.ask, false)
   nested_block(&c, own.node) else { c.stop(.deep_statements, own.node) }
