@@ -419,13 +419,14 @@ public static unsafe class CoresLaws {
     }
 
     /// <summary>
-    /// Whether each of 200 steps has written its place once the loop returns, in twenty runs in which a helper took part. A helper works ten times as long at a step as the caller, so
+    /// Whether each of 200 steps has written its place once the loop returns, in twenty runs in which a helper took part. A helper writes its steps only once the law has looked at
+    /// them, or some 20 ms on, so a loop that returns before its helpers are done is seen to, however late the law looks. A helper works ten times as long at a step as the caller, so
     /// that it is at one when the caller has none left. What the steps use stays, as a late helper may still read it.
     /// </summary>
     static bool Ended(Func<Native> stub) {
         var steps = Native.Load("""
             module late
-            fn @steps(%to: ptr, %from: u32, %end: u32, %place: u32) -> (u32) effect sim {
+            fn @steps(%to: ptr, %from: u32, %end: u32, %place: u32) -> (u32) effect node {
               %one = const u32 1
               %zero = const u32 0
               %few = const u32 20000
@@ -442,6 +443,16 @@ public static unsafe class CoresLaws {
               %room = offset %to + 800
               %mine = index %room, %place, 4
               store %taken, %mine + 0
+              %wait = const u32 2000000
+              %start = select %own, %one, %wait
+              %gone = loop bound 2000000 ends carry(%c: u32 = %start) -> (u32) {
+                %open = atomic.add u32, %to + 1596, %zero
+                %d = sub.wrap %c, %one
+                %shut = eq %open, %zero
+                %again = ne %d, %zero
+                %stays = and %shut, %again
+                next %d while %stays
+              }
               %who = add.wrap %place, %one
               %last = loop bound 200 ends carry(%i: u32 = %from) -> (u32) {
                 %p = index %to, %i, 4
@@ -460,7 +471,8 @@ public static unsafe class CoresLaws {
             var to = Marshal.AllocHGlobal(1600);
             new Span<byte>((void*)to, 1600).Clear();
             Enter.Puck(Entry(team), to, 0, 200, 1, steps.Body("steps"));
-            var wrote = new Span<uint>((void*)to, 200);
+            var wrote = new Span<uint>((void*)to, 200).ToArray();
+            Volatile.Write(ref *(uint*)(to + 1596), 1u);
             if (wrote.Contains(0u)) return false;
             if (wrote.ContainsAnyExcept(1u)) helped++;
         }
@@ -500,6 +512,7 @@ public static unsafe class CoresLaws {
 
     /// <summary>
     /// Holds a loop that a step has left to its end, however long the steps behind that one go on: here some ten seconds. In the first loop a helper has begun such a step, in the second the caller.
+    /// Each run begins with the helper asleep, so that the caller takes step 0.
     /// </summary>
     static void Stopped(Func<Native> stub) {
         var steps = Paired(("helper", [Long, uint.MaxValue, uint.MaxValue], null, 0b01), ("caller", [Long, 3 * Long, uint.MaxValue], null, 0b10));
@@ -507,12 +520,26 @@ public static unsafe class CoresLaws {
         foreach (var (name, left, step, place) in new[] { ("helper", 0u, 1, 2u), ("caller", 1u, 2, 1u) }) {
             for (var (run, met) = (0, 0); met < 20; run++) {
                 Assert.True(run < 2000, $"no step went on behind the one that left in 2000 runs of `{name}`");
+                Asleep(team, 1);
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 var ran = Ran(team, steps, name);
                 Assert.Equal((left, ""), (ran.Left, ran.Fault), $"what `{name}` returned");
                 Assert.True(watch.ElapsedMilliseconds < 3000, $"`{name}` waited {watch.ElapsedMilliseconds} ms for a step behind the one that left it");
                 if (ran.Places[step] == place) met++;
             }
+        }
+    }
+
+    /// <summary>
+    /// Waits until every helper of <paramref name="team"/> sleeps, so that the caller claims the first range of the next loop. A helper looks out for work for 50 µs
+    /// (<c>patience</c> in src/stub/team.puck) and takes the first range itself where the next loop comes sooner, as it does on an idle Linux.
+    /// </summary>
+    static void Asleep(Native team, uint helpers) {
+        var asleep = (uint*)(team.Cell("round") + 4);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (Volatile.Read(ref *asleep) != helpers) {
+            Assert.True(watch.ElapsedMilliseconds < 1000, $"{Volatile.Read(ref *asleep)} of {helpers} helpers asleep after a second");
+            Thread.Yield();
         }
     }
 
