@@ -120,7 +120,7 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
         for i in 0..op.count {
           let rest = from[wrap(i * length(op.bytes))..] else { return false }
           let element = rest[0..length(op.bytes)] else { return false }
-          if not Views.equal(a = element, b = op.bytes) { count += 1 }
+          if element != op.bytes { count += 1 }
         }
         if count > 0 { note(notes = &notes, op = &op, count = count, was = "", now = "") }
       }
@@ -176,7 +176,7 @@ fn note(notes: &Notes, op: &Programs.Op, count: u64, was: [u8], now: [u8]) {
       one.within = op.within
       one.kept = op.limit
     }
-    if one.act == op.act and one.kept == op.limit and Views.equal(a = one.path, b = op.path) {
+    if one.act == op.act and one.kept == op.limit and one.path == op.path {
       one.count = wrap(one.count + count)
       return
     }

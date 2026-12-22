@@ -29,9 +29,15 @@ until the last request is admitted or refused. Prepare tick one during startup.
 
 The worlds of a boot start at one instant, once each has its first plan or has failed.
 `turn` then runs the due ticks of all worlds in the order of their times. At one
-instant it calls `seal_next` for every due world before it calls `advance` for any,
+instant it calls `seal_world` for every due world before it calls `tick_world` for any,
 because [ports](../../spec/input.md#5-ports) read the other worlds' arenas while sealing.
-A world with a sealed input depends on no other world until its tick has run.
+No two worlds of an instant depend on each other within one of these steps, so the threads share the worlds of each.
+
+An instant must cost nothing for a world that has no part in it. So never loop over the table: [Sets](sets.puck)
+say which worlds are awake, ask, start others, leave or wait for the worker, with one word for 64 places. The time of each next tick
+stands apart from the worlds, with the earliest of each 64, so that an instant skips the blocks in which nothing is due.
+Change the state of a world with `become` and that of its candidate with `hand`, which keep the sets right. Call the worker
+with `call_worker`, as it looks only at the worlds that it was called for and those that it is not done with.
 
 ## World and candidate states
 
@@ -59,7 +65,7 @@ its last published scene stay in place. See [switch reports](../../spec/input.md
 | 4 switched, 5 refused | the tick thread, or the worker after a first tick that failed | the worker reports it, then sets 0 |
 | 6 missed deadline | the tick thread | the worker reports a late publication and discards the generation |
 
-On every wake reclaim across the whole table before [admitting offers](../../spec/budget.md).
+On every wake reclaim for all worlds first (`collect_all`), before [admitting offers](../../spec/budget.md).
 A later world can free a place for an earlier one. Each world has three generation
 slots. Keep pool offsets in state. Migrate into a fresh arena so refusal needs no undo.
 

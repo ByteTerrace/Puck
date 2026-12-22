@@ -73,6 +73,9 @@ const end_call: [u8] = [
 ]
 const end_call_at: u64 = 128                  // Offset of `end_call` in the code page, behind `protected_call`.
 
+// Multiplied with it, numbers that differ anywhere mostly differ in their highest bits.
+const spread: u64 = 0x9E3779B97F4A7C15
+
 const page: u64 = 4096
 // From one call to the next, so that no two threads write to one cache line.
 const stride: u64 = 128
@@ -132,9 +135,8 @@ export fn run(place: u32 in 0..ranges, thread: u64, target: ptr, context: ptr, f
 /// Runs `target(context)` on this thread, whose OS identifier is `thread`. Returns true if `target` returned. If a
 /// fault ended it, copies the `Call` to `out`. `target` may not call it again.
 export fn run_tick(thread: u64, target: ptr, context: ptr, out: &Call) -> bool {
-  // No more threads run ticks than there are places. The identifiers of threads are neighbors, or four apart on Windows, so
-  // each finds one of its own at once.
-  let near = wrap(thread + thread / 4)
+  // No more threads run ticks than there are places. Most find one of their own at once.
+  let near = wrap(thread * spread) >> 60
   for turn in 0..ranges {
     let place: u32 in 0..places = ranges + u32(wrap(near + turn) & (ranges - 1))
     let call = &Call(call_at(place = place))

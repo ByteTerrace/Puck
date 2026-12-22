@@ -218,7 +218,8 @@ Everything else about the question is as above.
   `source` is the text `W.x` of the port and `number` that of the question. So the same question starts the same world with the same dice.
 - **Start.** After the instant of the question the worker prepares the world from genesis with the plan that `W` has.
   Its first tick is due with the next tick of the world that asked. In play that can be a few instants later. A run of a given number of ticks
-  waits for it. While the node has no place or memory for the world, the question waits, and the node logs it once a minute (`NOD33`).
+  waits for it. While the node has no place or memory for the world, or in play its worlds take more than three quarters of the time,
+  the question waits, and the node logs it once a minute (`NOD33`).
 - **The pattern.** While a port of a running world has `new W.x`, the world of family `W` that runs by itself does not
   tick. It takes every edit, and the started worlds take the same edit at the same instant. Once no port has `new` for it, it ticks.
 - **Its ports.** In a started world, `W.x` names the world that asked if that is of family `W`, or else the one that started that one,
@@ -238,7 +239,7 @@ Everything else about the question is as above.
   the asking world. If that one does not run, it does not either, and keeps its saves.
 - **Recordings.** The recording of a started world plays without the one that asked.
 
-When a node is full, the place of a saved world becomes free with the next save. So the tick at which a waiting question starts its world
+When a node has no place left, that of a saved world becomes free with the next save. So the tick at which a waiting question starts its world
 then depends on the machine.
 
 ### Handing a thing over

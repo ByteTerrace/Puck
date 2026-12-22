@@ -66,6 +66,8 @@ foreign sysv "libc.so.6" {
     argument: ptr,
   ) -> i32 as "pthread_create" version "GLIBC_2.34"
   fn sys_pthread_detach(thread: u64) as "pthread_detach" version "GLIBC_2.34"
+  fn sys_pthread_self() -> u64 as "pthread_self" version "GLIBC_2.2.5"
+  fn sys_pthread_kill(thread: u64, signal: i32) -> i32 as "pthread_kill" version "GLIBC_2.34"
   fn sys_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
   fn sys_sigaction(signal: i32, action: ptr, before: ptr) as "sigaction" version "GLIBC_2.2.5"
 }
@@ -521,14 +523,15 @@ export fn processors() -> u32 {
   return max(many, 1)
 }
 
-/// Returns the Linux thread ID (gettid).
-export fn thread_id() -> u64 { return sys_syscall(186) & 0x7FFFFFFF }
+/// Returns what tells this thread from the others of the process. It asks libc and not the kernel, because every tick
+/// of a world asks (`Faults.run_tick`).
+export fn thread_id() -> u64 { return sys_pthread_self() }
 
 /// Ends the call of `Faults` at `call` if it is behind the step that ended its loop when its thread hears of it
 /// (SIGUSR1). Otherwise the thread goes on, and the caller may ask again.
 export fn stop(call: ptr) {
   let thread = atomic_add(u64, address(Faults.Call(call).thread), 0)
-  if thread != 0 { let _ = sys_syscall(200, wrap(i64(thread)), stop_request) }  // tkill
+  if thread != 0 { let _ = sys_pthread_kill(thread = thread, signal = stop_request) }
 }
 
 /// Wakes up to `count` threads waiting at `at` via `FUTEX_WAKE_PRIVATE` (`0xFFFFFFFF` wakes all).
@@ -655,7 +658,7 @@ export fn end_by_fault(call: ptr) {
   if ended.cause == .memory { signal = segmentation_fault }
   if ended.cause == .division { signal = arithmetic_exception }
   forget_faults(signal = signal)
-  let _ = sys_syscall(200, wrap(i64(thread_id())), signal)             // tkill
+  let _ = sys_pthread_kill(thread = thread_id(), signal = signal)
 }
 
 const action_bytes: u64 = 152      // Size of `struct sigaction`.
