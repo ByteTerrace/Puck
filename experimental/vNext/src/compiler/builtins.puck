@@ -41,6 +41,7 @@ export enum Does: u8 {
   carry = 26     /// Adds or subtracts with a carry.
   ask = 27       /// Asks which processor this is.
   query = 28     /// Goes over a loop alone.
+  grant = 29     /// Has a source of memory give room.
 }
 
 /// What the turns of a loop come to where one stands in the call: `sum(for b in boats { b.cargo })`.
@@ -118,6 +119,7 @@ export const rows: [Row] = [
   Row(text = "floor", is = BuiltIn(does = .whole, op = .floor)),
   Row(text = "length", is = BuiltIn(does = .length, stays = true, reads = true)),
   Row(text = "stack", is = BuiltIn(does = .stack)),
+  Row(text = "room", is = BuiltIn(does = .grant, takes = 2, more = true)),
   Row(text = "size", is = BuiltIn(does = .size)),
   Row(text = "load", is = BuiltIn(does = .load, takes = 2)),
   Row(text = "store", is = BuiltIn(does = .store, takes = 3)),
