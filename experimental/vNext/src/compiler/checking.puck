@@ -510,7 +510,9 @@ export positional fn meant(c: &Checking, node: u32) -> Meaning {
 
 /// Whether a parameter or a variable can have [name]: one of a function stays that of the function before a `(`.
 export positional fn is_free(c: &Checking, name: u32) -> bool {
-  let means = c.meaning(name).means
+  let what = c.meaning(name)
+  // One of a function that the checker did not take too.
+  let means = if what.means == .later then (c.meanings.get(what.was) else what).means else what.means
   return means == .nothing or means == .function
 }
 

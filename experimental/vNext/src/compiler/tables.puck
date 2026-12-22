@@ -15,8 +15,10 @@ import Edited
 import Evaluator
 import Kinds
 import Lists
+import Literals
 import Operators
 import Pir
+import Quotes
 import Records
 import Texts
 import Types
@@ -135,6 +137,24 @@ positional fn column(c: &Checking.Checking, name: u32, kind: Kinds.Kind, count: 
   c.kept.push(&c.module.tables, row)
 }
 
+/// The address of the numbers of the type [of] whose bits stand in [values], as a list gives them. They lie in the
+/// module, once for all lists of the same.
+export positional fn listed(c: &Checking.Checking, of: u32, values: &[u128]) -> Checking.Found {
+  let kind = (c.numbers.get(Records.leaves(&c, of).at) else Checking.Said()).kind
+  let line = stack(Texts.Writer)
+  line.to = c.kept.zeros(length(values) * 40 + 16)
+  line.write(kind.name())
+  for one in values {
+    line.write(" ")
+    Literals.write(w = &line, bits = one, kind = .u128)
+  }
+  let name = Quotes.name_of(&c, "'list", line.written() else "")
+  var at: u32 = 0
+  for k in 0..c.tables.count { if (c.tables.get(k) else Checking.Table()).name == name { at = wrap(k + 1) } }
+  if at == 0 { at = add(&c, name, of, sat(u32(length(values))), values, "") }
+  return first(&c, at)
+}
+
 // ---- Texts
 
 struct Text { run: u32 = 0 at: u32 = 0 }
@@ -215,29 +235,42 @@ positional fn text_at(c: &Checking.Checking, pool: [u8], at: u128, count: u128) 
 
 // ---- How they are read
 
-/// The element [nth] of the table with the number [table] - 1: a number, or a value that takes no work.
-export positional fn element(c: &Checking.Checking, table: u32, nth: Checking.Found) -> Checking.Found {
+/// All that an element of the table with the number [table] - 1 is, for [element].
+export positional fn whole(c: &Checking.Checking, table: u32) -> Records.Member {
+  let of = (c.tables.get(wrap(table - 1)) else Checking.Table()).of
+  return Records.Member(type = Records.said(&c, of), leaves = Pir.Span(count = Records.leaves(&c, of).count))
+}
+
+/// The [part] of the element [nth] of the table with the number [table] - 1. [nth] is a number, or a value that takes
+/// no work.
+export positional fn element(
+  c: &Checking.Checking,
+  table: u32,
+  nth: Checking.Found,
+  part: Records.Member,
+) -> Checking.Found {
   let own = c.tables.get(wrap(table - 1)) else { return Checking.Found() }
   if c.function != nowhere {
     c.outside("a table")
     lay(&c, wrap(table - 1))
   }
-  let all = Records.leaves(&c, own.of)
+  let all = Records.leaves(&c, part.type.type)
   if not c.goes_on() { return Checking.Found() }
   let from = c.parts.count
   var before = Kinds.Kind.none
   for k in 0..all.count {
     let said = c.numbers.get(wrap(all.at + k)) else { break }
-    let one = if c.function == nowhere then known(&c, own, nth, k, said.kind)
-        else if said.kind == .ptr then address(&c, own, nth, k)
-        else number_at(&c, own, nth, k)
+    let at = wrap(part.leaves.at + k)
+    let one = if c.function == nowhere then known(&c, own, nth, at, said.kind)
+        else if said.kind == .ptr then address(&c, own, nth, at)
+        else number_at(&c, own, nth, at)
     var found = if before == .ptr then Operators.into(&c, one, .u64) else one
     found.type = said.type
     if found.kind != said.kind { c.stop("what a table holds", 0) }
     c.kept.push(&c.parts, found)
     before = said.kind
   }
-  if Records.said(&c, own.of).kind == .none { return Records.made(&c, own.of, from) }
+  if part.type.kind == .none { return Records.made(&c, part.type.type, from) }
   return c.parts.pop() else Checking.Found()
 }
 

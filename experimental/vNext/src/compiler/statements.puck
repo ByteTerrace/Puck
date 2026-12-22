@@ -1254,7 +1254,7 @@ positional fn read_each(c: &Checking.Checking, l: &Turns.Loop, at: u32) {
   let own = c.locals.get(at) else { return }
   let from = c.draft.here()
   if l.table != 0 {
-    let one = Tables.element(&c, l.table, c.value(own.value, own.type, from))
+    let one = Tables.element(&c, l.table, c.value(own.value, own.type, from), Tables.whole(&c, l.table))
     if c.goes_on() { bind(&c, l.each, Records.said(&c, l.walks.of), one, false) }
     return
   }
@@ -1349,7 +1349,7 @@ positional fn asking(c: &Checking.Checking, node: u32) -> Rest {
   let found = Expressions.expression(&c, said, Checking.Want())
   if not c.goes_on() { return Rest() }
   let limit = found.range.low
-  if not found.range.is_one() or limit < 1 or limit >= Turns.most_turns {
+  if not found.range.is_one() or limit < 1 or limit > Turns.most_turns {
     c.stop("not proved: a limit for the turns of a loop", node)
     return Rest()
   }

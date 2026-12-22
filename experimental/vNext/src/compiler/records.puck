@@ -90,7 +90,7 @@ export positional fn said(c: &Checking.Checking, type: u32) -> Checking.Said {
 }
 
 /// A member of a type, and which of the numbers of that it is.
-export struct Member { type: Checking.Said leaves: Pir.Span }
+export struct Member { type: Checking.Said = Checking.Said() leaves: Pir.Span = Pir.Span() }
 
 /// The member [name] of [type], or none.
 export positional fn member(c: &Checking.Checking, type: u32, name: [u8]) -> Member? {

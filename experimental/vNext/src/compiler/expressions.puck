@@ -1377,7 +1377,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, node: u32) -> Checkin
       return never(&c, "not proved: a name for each argument", one)
     }
     let is_changed = is_first and c.row(param.type.type).is.form == .reference
-    let found = if is_changed then lent(&c, value, param.type, true) else fitted(&c, value, param.type)
+    let found = if is_changed then lent(&c, value, param.type, true) else passed(&c, value, param.type)
     if not c.goes_on() { return found }
     // Loops of the function that is called may end by the length of a part.
     let is_part = found.fresh and Records.is_view(&c, param.type.type)
@@ -1427,7 +1427,8 @@ positional fn made(c: &Checking.Checking, type: u32, all: u32, argued: bool, nod
   for one in c.members(type) {
     let named: [u8] = if not argued or part == nowhere or c.tree.own_token(part) == none then "" else c.word(part, 0)
     let is_said = part != nowhere and named == (if is_by_order(&c, type) then "" else c.text(one.name))
-    let found = if is_said then fitted(&c, if argued then c.part(part, 0) else part, Records.said(&c, one.type))
+    let to = Records.said(&c, one.type)
+    let found = if is_said then (if argued then passed(&c, c.part(part, 0), to) else fitted(&c, part, to))
         else Records.begun(&c, one)
     if not c.goes_on() { return found }
     if found.gives == .nothing { return never(&c, "not proved: a value for each member", node) }
@@ -1455,8 +1456,14 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   }
   // The code has its number, and the proofs only know what the member may be.
   if what.means == .constant and c.function != nowhere { return never(&c, "members of constants", node) }
-  let found = located(&c, base)
   let name = Records.selected(&c, node)
+  let table = if c.kind(base) == .Element then table(&c, c.part(base, 0)) else 0
+  if table != 0 {
+    // Of an element all is read, but what shows something is read alone.
+    let own = Records.member(&c, Tables.whole(&c, table).type.type, name) else Records.Member()
+    if Records.is_view(&c, own.type.type) { return element_of(&c, table, c.part(base, 1), own) }
+  }
+  let found = located(&c, base)
   if found.gives == .place {
     let own = Places.member(&c, found, name)
     return if own.gives == .nothing then never(&c, "not proved: a member that there is", node) else own
@@ -1605,8 +1612,8 @@ positional fn nested_strides(
   return none
 }
 
-// `rows[i]`: the place of an element of the table with the number [table] - 1.
-positional fn element_of(c: &Checking.Checking, table: u32, node: u32) -> Checking.Found {
+// `rows[i]`: the [part] of an element of the table with the number [table] - 1.
+positional fn element_of(c: &Checking.Checking, table: u32, node: u32, part: Records.Member) -> Checking.Found {
   let outer = c.cuts
   c.cuts = false
   var nth = expression(&c, node, Checking.Want(type = c.plain(.u32), kind = .u32, exact = true))
@@ -1625,13 +1632,13 @@ positional fn element_of(c: &Checking.Checking, table: u32, node: u32) -> Checki
     nth.ease = .always
     nth.fresh = false
   }
-  return Tables.element(&c, table, nth)
+  return Tables.element(&c, table, nth, part)
 }
 
 // `v[i]`: the place of an element.
 positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
   let table = table(&c, c.part(node, 0))
-  if table != 0 { return element_of(&c, table, c.part(node, 1)) }
+  if table != 0 { return element_of(&c, table, c.part(node, 1), Tables.whole(&c, table)) }
   let all = seen(&c, c.part(node, 0))
   if not c.goes_on() { return Checking.Found() }
   let index = c.part(node, 1)
@@ -1828,8 +1835,15 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
   let has_sign = c.kind(inner) == .Unary and c.word(inner, 0) == "&"
   let is_led = has_sign or leads
   let own = if has_sign then c.part(inner, 0) else inner
-  if c.kind(own) == .List { return never(&c, "lists", own) }
   let want = c.row(to.type).is
+  if c.kind(own) == .List {
+    if c.count(own) != 0 or is_led or want.form != .view or want.marks & .sized != .none {
+      return never(&c, if c.function == nowhere then "lists" else "not proved: a list for a parameter or a member", own)
+    }
+    // It lies nowhere.
+    let here = c.draft.here()
+    return Places.view(&c, to.type, c.number(.ptr, 0, here), c.number(.u64, 0, here), false)
+  }
   let from = c.draft.here()
   var found = located(&c, own)
   if not c.goes_on() { return found }
@@ -1864,6 +1878,71 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
   var made = Places.view(&c, to.type, Places.address(&c, all.at), all.length, was_kept)
   made.fresh = true
   return made
+}
+
+// What [node] gives to a parameter or a member of the type [to], where a list can stand for a view of its elements.
+// Numbers that are known lie in the module, and all others in a buffer of the function.
+positional fn passed(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
+  let count = c.count(node)
+  let is_list = c.kind(node) == .List and count > 0 and c.row(to.type).is.form == .view
+  if not is_list or c.function == nowhere { return fitted(&c, node, to) }
+  let want = c.row(to.type).is
+  if want.marks & .writes != .none { return never(&c, "not proved: a list that nobody writes", node) }
+  if c.kind(c.first(node)) == .For { return never(&c, "not proved: a list in a constant", node) }
+  if want.marks & .sized != .none and want.count != count {
+    return never(&c, "not proved: a view of as many elements", node)
+  }
+  if c.row(want.of).traits & .in_place != .none { return never(&c, "lists of what stays in memory", node) }
+  let of = Records.said(&c, want.of)
+  let here = c.draft.here()
+  let calls = c.calls.count
+  let loose = c.loose.count
+  let parts = c.parts.count
+  let run = c.row(c.entered(Types.Type(form = .view, of = of.type))).traits & .run != .none
+  let values: &[u128] = c.kept.zeros(if run then count else 0)
+  var is_known = run
+  var at = c.first(node)
+  for nth in 0..count {
+    if not is_known { break }
+    is_known = Tables.put(&c, values, nth, element_passed(&c, at, of))
+    if not c.goes_on() { return Checking.Found() }
+    at = c.after(node, at)
+  }
+  c.draft.cut(here)
+  c.calls.count = min(c.calls.count, calls)
+  c.loose.count = min(c.loose.count, loose)
+  c.parts.count = min(c.parts.count, parts)
+  if is_known {
+    let lies = Tables.listed(&c, of.type, values)
+    return if c.goes_on() then Places.view(&c, to.type, lies, c.number(.u64, count, c.draft.here()), false) else lies
+  }
+  let size = Records.stride(&c, of.type)
+  let bytes = u64(count) * size
+  if bytes > 1 << 20 { return never(&c, "not proved: a list that has room in a frame", node) }
+  let is_plain = c.row(of.type).traits & (.addressed | .floating) == .none
+  let room = frame(&c, if is_plain then .sim else .node, i64(bytes))
+  let _ = c.draft.constant(.ptr, 0, c.labels.c)
+  at = c.first(node)
+  for nth in 0..count {
+    let value = element_passed(&c, at, of)
+    if not c.goes_on() { return value }
+    Places.write(&c, Places.past(&c, room, sat(nth * size), of.type), value)
+    at = c.after(node, at)
+  }
+  return Places.view(&c, to.type, room, c.number(.u64, count, c.draft.here()), true)
+}
+
+// The same for an element of a list.
+positional fn element_passed(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
+  return nested_passed(&c, node, to) else never(&c, "expressions that are nested too deeply", node)
+}
+
+positional fn nested_passed(
+  c: &Checking.Checking,
+  node: u32,
+  to: Checking.Said,
+) -> Checking.Found depth Checking.most_nested bound Views.most {
+  return passed(&c, node, to)
 }
 
 positional fn is_wrap(c: &Checking.Checking, node: u32) -> bool {

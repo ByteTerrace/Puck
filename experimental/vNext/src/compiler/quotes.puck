@@ -27,15 +27,7 @@ export positional fn kept(c: &Checking.Checking, at: Checking.Found) -> u32 {
 export positional fn text(c: &Checking.Checking, from: u32, keeps: bool) -> u32 {
   let data = &c.module.data
   let bytes = data.items[from..max(from, data.count)] else { return 0 }
-  let number = digest(bytes)
-  let name = room([u8; 21], &c.kept.arena.source) else {
-    c.stop("no room", 0)
-    return 0
-  }
-  let begin = "'text"
-  for k in 0..5 { name[k] = begin[k] }
-  for k in 0..16 { name[5 + k] = "0123456789abcdef"[(number >> (60 - 4 * u64(k))) & 15] }
-  let symbol = c.symbol(c.name(name))
+  let symbol = c.symbol(name_of(&c, "'text", bytes))
   let type = Pir.single(kind = .u8)
   if not keeps or any(for table in c.module.tables.used() { table.name == symbol }) {
     data.count = from
@@ -46,6 +38,18 @@ export positional fn text(c: &Checking.Checking, from: u32, keeps: bool) -> u32 
     )
   }
   return symbol
+}
+
+/// The name of a table that has it from [bytes], behind [begin].
+export positional fn name_of(c: &Checking.Checking, begin: [u8], bytes: [u8]) -> u32 {
+  let number = digest(bytes)
+  let name: &[u8] = c.kept.zeros(length(begin) + 16)
+  for k in 0..min(length(name), length(begin)) { name[k] = begin[k] }
+  for k in 0..16 {
+    let at = length(begin) + k
+    if at < length(name) { name[at] = "0123456789abcdef"[(number >> (60 - 4 * u64(k))) & 15] }
+  }
+  return c.name(name)
 }
 
 // The first 8 bytes of the SHA-256 of [data]. The compiler has no state, so it cannot ask what the processor can do.
