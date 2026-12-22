@@ -24,6 +24,7 @@ import Opens
 import Pir
 import Places
 import Records
+import Rounds
 import Texts
 import Types
 import Views
@@ -69,7 +70,7 @@ export positional fn touch(c: &Checking.Checking, from: u32, node: u32) -> Pir.S
     if is_changed { c.kept.push(&c.touched, k) }
   }
   let all = Pir.Span(at = first, count = sat(c.touched.count - first))
-  if all.count > 0 and c.alone != node { c.stop("not proved: a call by itself where a block changes something", node) }
+  if all.count > 0 and c.alone != node { c.stop(.call_by_itself_where_a_block_changes_something, node) }
   return all
 }
 
@@ -132,6 +133,43 @@ export positional fn tie(c: &Checking.Checking, from: u32, call: u32, changed: P
   }
 }
 
+/// Puts the call of the function [at] in [node], which gets the [Checking.Checking.args] from [from] on and the types
+/// that the run [with] lists for those it leaves open, and returns what it gives. If blocks go along, [handed] is where
+/// they begin in what is handed over, and [changed] says the variables that they assign to.
+export positional fn call(
+  c: &Checking.Checking,
+  at: u32,
+  from: u32,
+  with: u32,
+  handed: u32,
+  changed: Pir.Span,
+  node: u32,
+) -> Checking.Found {
+  let to = c.functions.get(at) else { return Checking.Found() }
+  c.kept.push(&c.calls, at)
+  Opens.compares(&c, at, with, node)
+  Imports.use(&c, at)
+  // Those that the others of its cycle call are given its counts too.
+  let is_again = Rounds.is_within(&c, at)
+  if is_again { Rounds.pass(&c, at) }
+  carry(&c, changed)
+  let reads = Checking.args_of(&c, from, c.args.count)
+  let gives = if with == 0 then to.gives else Records.said(&c, Opens.closed(&c, to.gives.type, with))
+  if not c.goes_on() { return Checking.Found() }
+  var extra = if with == 0 then Pir.Span() else Opens.fillers(&c, with)
+  if handed != nowhere { extra = fill(&c, handed, extra) }
+  let symbol = c.symbol(if is_again then Rounds.again(&c, to.name) else to.name)
+  let row = Pir.Step(op = .call, extra = extra, symbol = symbol, carried = changed.count)
+  let results = Records.fresh(&c, gives, c.labels.r, false)
+  renew(&c, changed)
+  let all_made = Checking.args_of(&c, results.at, c.args.count)
+  let made = all_made[0..results.count] else all_made
+  let step = c.draft.code.append(row, reads, all_made, c.draft.region)
+  if handed != nowhere { tie(&c, handed, step, changed) }
+  c.args.count = min(c.args.count, from)
+  return if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, gives, made, step)
+}
+
 // ---- The blocks
 
 /// Makes a row for the one at [nth] of those that are handed over, and returns its number in
@@ -158,7 +196,7 @@ export positional fn begin(c: &Checking.Checking, nth: u32) -> u32 {
 
 /// Notes the statements at which the block [node] is done with its value, behind [Checking.Checking.hands].
 export positional fn ends(c: &Checking.Checking, node: u32) {
-  nested_ends(&c, node) else { c.stop("statements that are nested too deeply", node) }
+  nested_ends(&c, node) else { c.stop(.deep_statements, node) }
 }
 
 positional fn nested_ends(c: &Checking.Checking, node: u32) depth Checking.most_nested bound Views.most {
@@ -195,23 +233,24 @@ export positional fn stand_for(c: &Checking.Checking, nth: u32) {
   let is_name = c.kind(give.node) == .Name or c.kind(give.node) == .Select
   if (c.blocks.get(at) else Checking.Block()).on != nowhere {
     let has = c.row(Leads.given(&c, give.node))
-    if has.same != c.row(give.type).same { c.stop("not proved: a function of the type that is asked for", give.node) }
+    if has.same != c.row(give.type).same { c.stop(.function_of_the_type_that_is_asked_for, give.node) }
     return
   }
   let what = if is_name then c.meant(give.node) else Checking.Meaning()
-  if what.means == .later { c.stop(c.names.text(what.at), give.node) }
+  if what.means == .later { c.stop(what.why, give.node) }
   let to = c.functions.get(what.at) else Checking.Function(outside = "")
   let parts = takes(&c, give.type)
   let params = c.params_of(to.params)
   if what.means != .function or length(params) != length(parts) {
-    c.stop("not proved: a block or a function for what is handed over", give.node)
+    c.stop(.block_or_a_function_for_what_is_handed_over, give.node)
   }
-  if to.opens.count > 0 { c.stop("handing over functions that leave types open", give.node) }
-  if to.depth != 0 { c.stop("handing over functions whose calls are counted", give.node) }
+  if to.opens.count > 0 { c.stop(.handing_over_functions_that_leave_types_open, give.node) }
+  let own = c.functions.get(c.function) else { return }
+  if own.cycle != 0 and own.cycle == to.cycle { c.stop(.handing_over_functions_whose_calls_are_counted, give.node) }
   let is = c.row(give.type).is
   let does_fit = fits(&c, to.gives.type, is.of)
       and not any(for k in 0..min(length(params), length(parts)) { not fits(&c, parts[k].type, params[k].type.type) })
-  if not does_fit { c.stop("not proved: a function of the type that is asked for", give.node) }
+  if not does_fit { c.stop(.function_of_the_type_that_is_asked_for, give.node) }
   if not c.goes_on() { return }
   let from = c.args.count
   let first = c.block_values.count
@@ -300,7 +339,7 @@ export positional fn share(c: &Checking.Checking, from: u32, end: u32) {
     }
   }
   if any(for one in found.used() { one.local == nowhere }) {
-    c.stop("what a block reads that no variable around it is", give.node)
+    c.stop(.what_a_block_reads_that_no_variable_around_it_is, give.node)
     return
   }
   code.set_reads(call, reads.used())

@@ -44,7 +44,7 @@ export positional fn state(c: &Checking.Checking, at: u32, node: u32) {
     if not is_param {
       let found = Expressions.expression(&c, part, Checking.Want())
       if (found.gives != .whole and found.gives != .number) or found.kind.is_fixed() or not found.range.is_one() {
-        c.stop("a depth of other values", part)
+        c.stop(.depth_of_other_values, part)
       }
       if is_taken { sat(plus -= found.range.low) } else { sat(plus += found.range.low) }
     }
@@ -53,7 +53,7 @@ export positional fn state(c: &Checking.Checking, at: u32, node: u32) {
   own.terms.count = sat(c.terms.count - own.terms.at)
   own.plus = plus
   range = Bounds.result(.add, range, Bounds.exactly(plus))
-  if not range.within(Bounds.between(1, most_open)) { c.stop("not proved: a depth of 1 to 65,536", node) }
+  if not range.within(Bounds.between(1, most_open)) { c.stop(.depth_of_1_to_65536, node) }
   own.counts = own.terms.count == 0
   own.stated = c.part(node, 0)
   own.depth = clamp(u32(clamp(range.high, 0, most_open)))
@@ -81,7 +81,7 @@ export positional fn state_total(c: &Checking.Checking, at: u32, node: u32) {
   let found = Expressions.expression(&c, c.part(node, 0), Checking.Want())
   let is_number = (found.gives == .whole or found.gives == .number) and not found.kind.is_fixed()
   if not is_number or not found.range.is_one() or not found.range.within(Bounds.between(1, greatest(u32))) {
-    c.stop("not proved: a bound of 1 to 4,294,967,295", node)
+    c.stop(.bound_of_1_to_4294967295, node)
   }
   own.total = clamp(u32(clamp(found.range.high, 0, greatest(u32))))
 }
@@ -127,17 +127,17 @@ positional fn hold(c: &Checking.Checking, cycle: u32, count: u32) {
     // They are counted together.
     let is_other = own.counts and (own.depth != most or own.total != total)
     if is_other or (own.total != 0 and own.total != total) {
-      c.stop("not proved: one depth and one bound for calls that go in circles", own.node)
+      c.stop(.one_depth_and_bound, own.node)
     }
     for nth in 0..own.calls.count {
       let call = wrap(own.calls.at + nth)
       let to = c.calls.get(call) else { break }
       if (parts[k] else 0) == 0 or (parts[to] else 0) != (parts[k] else 0) { continue }
       if own.depth == 0 or at(&c, to).depth == 0 {
-        c.stop("not proved: an end of calls that go in circles", own.node)
+        c.stop(.end_of_recursion, own.node)
       }
       if any(for one in c.loose.used() { one == call }) {
-        c.stop("not proved: a call that is nearer to the end of its depth", own.node)
+        c.stop(.nearer_call, own.node)
       }
     }
     each = max(each, made(&c, k, count))
@@ -157,7 +157,7 @@ positional fn hold(c: &Checking.Checking, cycle: u32, count: u32) {
     many = sat(many * each)
     wrap(level += 1)
   }
-  if bounded == 0 and calls > greatest(u32) { c.stop("not proved: at most 4,294,967,295 calls", 0) }
+  if bounded == 0 and calls > greatest(u32) { c.stop(.at_most_4294967295_calls, 0) }
   if bounded != 0 { calls = if bounded == members then u64(total) else sat(calls * (u64(total) + 1)) }
   for k in 0..count {
     let own = &c.functions.items[k] else { break }
