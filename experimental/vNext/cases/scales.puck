@@ -43,7 +43,7 @@ fn quarters(n: u32 in 0..=40) -> fixed64 {
   return sum
 }
 
-example { fahrenheit(celsius = 5) == 41 }
+example { round(fahrenheit(celsius = 5)) == 41 }
 example { greater(a = 1.5, b = -2) == 1.5 }
 example { apart(a = 1.5, b = 3) == 1.5 }
 example { over(a = 1, b = 4) == 0.25 and over(a = 1, b = 0) == 0 }

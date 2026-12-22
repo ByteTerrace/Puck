@@ -861,8 +861,8 @@ positional fn nested_low(
 positional fn call(c: &Checking.Checking, at: u32, node: u32) -> Checking.Found {
   let to = c.functions.get(at) else { return Checking.Found() }
   let all = c.part(node, 1)
-  if c.count(all) != to.params.count { return never(&c, "calls with other arguments", node) }
   if c.function == nowhere { return never(&c, "constants that have to be worked out", node) }
+  if c.count(all) != to.params.count { return never(&c, "calls with other arguments", node) }
   let args = Pir.Span(at = c.args.count, count = to.params.count)
   let outer = c.cuts
   c.cuts = false

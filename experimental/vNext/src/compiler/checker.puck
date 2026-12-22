@@ -9,8 +9,8 @@
 ///     fn @half(%n: u32) -> (u32) effect pure {
 ///       %c = const u32 0
 ///       %c.2 = const u32 2
-///       %q = div %n, %c.2
-///       leave %q
+///       %t = div %n, %c.2
+///       return %t
 ///     }
 ///
 /// and all that is known on the way stands beside the values: `n` lies in 1..=100, so the quotient lies in 0..=50,

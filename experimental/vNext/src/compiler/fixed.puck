@@ -200,6 +200,12 @@ export positional fn extreme(
   return formula(Steps.work(&c, Steps.Made(op = op, kind = a.kind, range = range), a, b))
 }
 
+/// Whether each whole number in [range] is one of [kind], so that a place may take it without a word for that.
+export positional fn takes(kind: Kinds.Kind, range: Bounds.Range) -> bool {
+  let full = Bounds.full(kind)
+  return kind != .unit64 and range.within(Bounds.between(full.low / 65536, full.high / 65536))
+}
+
 /// What `kind(...)` makes of [a], where one of the two types is one of fixed-point numbers.
 export positional fn converted(
   c: &Checking.Checking,
