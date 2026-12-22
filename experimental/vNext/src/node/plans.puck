@@ -630,7 +630,7 @@ export fn shape(p: &Plan, i: u64) -> &[Shape] {
   if let one = &p.asks[k / 2] { return if k % 2 == 0 then one.question.alone() else one.answer.alone() }
   wrap(k -= length(p.asks) * 2)
   if let one = &p.answers[k / 2] { return if k % 2 == 0 then one.question.alone() else one.answer.alone() }
-  return view_from_pointer(&[Shape], null, 0)
+  return []
 }
 
 fn alone(one: &Shape) -> &[Shape] { return view_from_pointer(&[Shape], address(one), 1) }

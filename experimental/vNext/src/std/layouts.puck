@@ -33,6 +33,7 @@ export struct Type {
 }
 /// Layout descriptor type tag. Unsigned integers use an "n" prefix, signed integers an "s" prefix, then bit width.
 export enum Kind: u32 {
+  none = 0             /// no type yet, as new room says it
   truth = 1 n8 = 2 s8 = 3 n16 = 4 s16 = 5 n32 = 6 s32 = 7 n64 = 8 s64 = 9 n128 = 22 s128 = 23 unit64 = 25
   n256 = 28 s256 = 29
   float16 = 13 float32 = 14 fixed64 = 10 fixed32 = 11 snorm16 = 12 vector = 16 array = 17 record = 18 pool = 19
@@ -197,7 +198,8 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Fault {
   let bounded = tag & 255 == 26
   let factual = tag == 27                 // A struct that says facts of its members, which follow it.
   let kind = if bounded then tag >> 8 else if factual then 18 else tag
-  let known = Kind(kind) else { return if r.cut then .cut else .kind }
+  let known = Kind(kind) else .none
+  if known == .none { return if r.cut then .cut else .kind }
   one.from = wrap(length(v.text) - length(r.rest))
   one.bounds = 0
   one.facts = 0

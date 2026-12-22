@@ -462,7 +462,7 @@ export fn shape(of: &Module, like: Shape, parts: [u32], from: &Memory.Source) ->
           and other.each == like.each
           and other.count == like.count
           and other.align == like.align
-          and (rows(of = of.parts.items, span = other.parts) else parts[0..0]) == parts
+          and (rows(of = of.parts.items, span = other.parts) else []) == parts
     } else {
       false
     }
@@ -537,7 +537,7 @@ export fn function(of: &Module, symbol: u32) -> Function? {
 
 /// The values that [step] reads.
 export fn reads(of: &Body, step: Step) -> [u32] {
-  return rows(of = of.operands, span = step.operands) else of.operands[0..0]
+  return rows(of = of.operands, span = step.operands) else []
 }
 
 /// The step after [at] that stands in the same region: past the regions of the step at [at].
