@@ -7,10 +7,26 @@ namespace Puck.Laws;
 /// <summary>
 /// front/checked: the checker written in Puck (<c>src/compiler/checker.puck</c>) gives the PIR and the interface that the one in C# gives, byte for byte, for each module
 /// that it takes. It is given the interfaces of all modules that this one hangs on, as the one in C# makes them. It takes none that the other refuses. What stopped it for
-/// all others is counted by reason. Three modules that import each other are taken whole.
+/// all others is counted by reason. Three modules that import each other are taken whole, and what loses bits in a
+/// type that nobody wrote is refused by both.
 /// </summary>
 static class CheckedLaws {
     static readonly string[] Folders = ["src", "worlds", "cases"];
+
+    /// <summary>Functions with a <c>wrap</c> or a <c>sat</c> that becomes wider than it was worked out (T050), of values and of numbers that are known.</summary>
+    static readonly string[] Narrow = [
+        "fn f(a: u32, b: u32) -> u64 { return wrap(a * b) + 1 }",
+        "fn f(a: u32, b: u32, c: u64) -> bool { return c > wrap(a + b) }",
+        "fn f(a: u32, b: u32) -> u64 { let next = wrap(a + b) return next }",
+        "fn f(a: u32, b: u32 in 0..=9, c: u64) -> u64 { return (a << b) | c }",
+        "fn f(a: u32, c: u64) -> u64 { return ~a & c }",
+        "fn f(a: u32, b: u32, c: u64) -> u64 { return sat(a + b) & c }",
+        "fn f() -> u16 { return clamp(sat(i8(-128) - 127), 0, 3) }",
+        "fn f() -> i32 { return -sat(i8(-128) - 127) }",
+        "fn f(x: i8) -> i32 { let m = min(x, sat(i8(100) + 100)) return m }",
+        "fn f(x: i8) -> i32 { var m = sat(i8(100) + 100) if x > 1 { m = 3 } return m }",
+        "fn f(y: u32) -> u32 { return y & wrap(u8(200) + 100) }",
+    ];
 
     /// <summary>Modules that show each other what the checker in Puck knows: constants with a type and without, structs in structs, functions by name and by order, and calls behind a value.</summary>
     static readonly string[] Together = ["""
@@ -92,6 +108,12 @@ static class CheckedLaws {
             var (pir, face, why, at) = Front.Checked(tree, [.. made.Modules.Values.Select(m => m.Interface).Where(i => i.Module != name)]);
             if (why is null) Compare(source, made, name, pir, face);
             else wrong.Add($"{source.Path}:{source.Position(Math.Min(at, source.Text.Length)).Line}: {why}");
+        }
+        foreach (var text in Narrow) {
+            var source = new Source("narrow.puck", $"module Narrow\n{text}\n");
+            using var tree = Front.Parse(source, new Diagnostics());
+            if (new Session { Uncoded = true }.Check([source]).Diagnostics.All(d => d.Code != "T050")) wrong.Add($"C# takes {text}");
+            if (Front.Checked(tree, []).Why is not { } why || !why.StartsWith("not proved", StringComparison.Ordinal)) wrong.Add($"the checker in Puck does not refuse {text}");
         }
 
         void Compare(Source source, Compiled all, string name, string pir, byte[] face) {

@@ -326,7 +326,7 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   if a.gives == .whole { return c.number(.none, sat(0 - a.range.low), a.after) }
   if a.kind.is_fixed() { return Fixed.signed(&c, .negate, a, node) }
   var zero = c.number(a.kind, 0, a.after)
-  return Numbers.operate(&c, .subtract, zero, a, want, node)
+  return marked(&c, Numbers.operate(&c, .subtract, zero, a, want, node), a.is_cut)
 }
 
 positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
@@ -386,9 +386,7 @@ positional fn operated(
     // The count of a shift says nothing of the number that is shifted: that takes the type of the place.
     a = Numbers.settled(&c, one, want.kind, node)
   }
-  var made = Numbers.operate(&c, op, a, paired.b, want, node)
-  made.is_cut = made.gives == .number and (one.is_cut or two.is_cut)
-  return made
+  return marked(&c, Numbers.operate(&c, op, a, paired.b, want, node), one.is_cut or two.is_cut)
 }
 
 /// Two expressions, of which a number without a type gets that of the other.
@@ -714,14 +712,17 @@ positional fn conversion(
 // [found], whose type the source says there: what a `wrap` lost before that is meant.
 positional fn written(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
   if found.gives == .value and found.fresh {
-    if let known = &c.draft.about.items[found.value] { known.placed = true }
+    if let known = &c.draft.about.items[found.value] {
+      known.placed = true
+      known.is_cut = false
+    }
   }
   var own = found
   own.is_cut = false
   return own
 }
 
-// What a `wrap` or a `sat` gave: nobody asks how much of a number that is known was lost.
+// What a `wrap` gave: nobody asks here how much of a number that is known was lost.
 positional fn lost(found: Checking.Found) -> Checking.Found {
   var own = found
   own.is_cut = found.gives == .number
@@ -754,7 +755,7 @@ positional fn language(
     wrap {
       return lost(wrapped(&c, first, .none, node))
     }
-    sat { return lost(saturated(&c, first, want, node)) }
+    sat { return saturated(&c, first, want, node) }
     extreme {
       var own = want
       own.exact = want.exact and count == 2
@@ -773,7 +774,7 @@ positional fn language(
       let a = expression(&c, first, want)
       if a.gives == .whole { return c.number(.none, max(a.range.low, sat(0 - a.range.low)), a.after) }
       if want.exact and c.range(a).low == Bounds.full(a.kind).low { return never(&c, "`abs` in a wider type", node) }
-      return Numbers.absolute(&c, a, node)
+      return marked(&c, Numbers.absolute(&c, a, node), a.is_cut)
     }
     count {
       let a = expression(&c, first, Checking.Want())
@@ -811,7 +812,7 @@ positional fn extreme(
     paired.a = Operators.into(&c, paired.a, kind)
     paired.b = Operators.into(&c, paired.b, kind)
   }
-  return Numbers.extreme(&c, op, paired.a, paired.b, node)
+  return marked(&c, Numbers.extreme(&c, op, paired.a, paired.b, node), one.is_cut or two.is_cut)
 }
 
 positional fn clamped(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
@@ -840,7 +841,16 @@ positional fn clamped(c: &Checking.Checking, node: u32, want: Checking.Want) -> 
     low = Operators.into(&c, low, kind)
     high = Operators.into(&c, high, kind)
   }
-  return Numbers.limited(&c, value, low, high, node)
+  return marked(&c, Numbers.limited(&c, value, low, high, node), value.is_cut or low.is_cut or high.is_cut)
+}
+
+// [found], made of numbers of which a `wrap` or a `sat` gave one if [is_cut], also where no step reads that one.
+positional fn marked(c: &Checking.Checking, found: Checking.Found, is_cut: bool) -> Checking.Found {
+  if not is_cut or found.kind == .bool { return found }
+  var own = found
+  own.is_cut = true
+  if found.gives == .value { if let known = &c.draft.about.items[found.value] { known.is_cut = true } }
+  return own
 }
 
 positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, node: u32) -> Checking.Found {

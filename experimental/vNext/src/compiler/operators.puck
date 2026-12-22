@@ -34,6 +34,7 @@ export positional fn held(c: &Checking.Checking, a: Checking.Found) -> Checking.
   made.after = c.draft.constant_after(a.after, a.kind, a.range.low, c.labels.c)
   made.gives = .value
   made.value = c.draft.code.result(made.after)
+  if a.is_cut { if let known = &c.draft.about.items[made.value] { known.is_cut = true } }
   return made
 }
 
@@ -108,6 +109,7 @@ positional fn is_cut(c: &Checking.Checking, a: Checking.Found, to: Kinds.Kind) -
     let known = c.draft.known(value)
     let one = code.read_at(at, 0)
     let two = code.read_at(at, 1)
+    if known.is_cut { return true }
     if at == nowhere or known.placed or step.op == .convert or step.op == .wrap { continue }
     if (step.mode == .wrap and not known.fits) or step.op == .complement { return code.type(value).kind != .bool }
     if step.mode == .saturate {
@@ -116,7 +118,8 @@ positional fn is_cut(c: &Checking.Checking, a: Checking.Found, to: Kinds.Kind) -
     }
     if step.op == .bits_and {
       // The low bits are the same in each type.
-      if code.step(code.maker(one)).mode != .saturate and code.step(code.maker(two)).mode != .saturate { continue }
+      let stops = code.step(code.maker(one)).mode == .saturate or code.step(code.maker(two)).mode == .saturate
+      if not stops and not c.draft.known(one).is_cut and not c.draft.known(two).is_cut { continue }
     }
     if step.op == .branch {
       for nth in 0..u32(4) {
