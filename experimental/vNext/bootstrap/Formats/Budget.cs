@@ -7,8 +7,8 @@ public static class Budgets {
     public static ulong Slots(Plan p) => (ulong)PresentSlot.Region((int)p.PresentSize);
 
     /// <summary>Returns the bytes of the copy of the last completed state that a world goes back to after a fault, with an XXH3-128 digest for each page.</summary>
-    public static ulong LastState(Plan p) => p.ArenaSize + (p.ArenaSize / ArenaPage * StateDigest);
-    const uint ArenaPage = 4096, StateDigest = 16;
+    public static ulong LastState(Plan p) => p.ArenaSize + (Round(p.ArenaSize, StateHash.BlockSize) / StateHash.BlockSize * StateDigest);
+    const uint StateDigest = 16;
 
     public static ulong Envs(Plan p) => p.Blocks.Skip(1).Aggregate(0UL, (sum, b) => sum + Round(40 + 8UL * (ulong)(b.Inputs.Count), 8));
 

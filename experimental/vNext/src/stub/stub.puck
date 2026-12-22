@@ -450,7 +450,7 @@ fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
     let mapping = map_node(l = &l, plan = &plan)
     if mapping == null { return u32(Exit.refused) }
     if arena == null {
-      arena_bytes = max(plan.arena, 64)
+      arena_bytes = (min(plan.arena, 0xFFFFF000) + 4095) & 0xFFFFF000      // The next plan may use the rest of the last page.
       arena = Os.reserve(bytes = arena_bytes)
       if arena == null {
         Terminal.say(text = "refused: the OS refused the arena's pages\n")

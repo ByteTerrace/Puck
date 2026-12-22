@@ -10,7 +10,7 @@ export enum Read: u32 { good = 0 unknown = 1 elsewhere = 2 damaged = 3 }
 /// Parsed plan. Views borrow from the input plan bytes, which must outlive this `Plan`.
 export struct Plan {
   node: bool           /// `true` for a node plan, `false` for a world plan
-  arena: u32           /// arena size in bytes (multiple of 4,096)
+  arena: u32           /// arena size in bytes (multiple of 64)
   entry: u32           /// entry block code index (`0xFFFFFFFF` if no block matches the entry index)
   entry_at: u32        /// entry block byte offset within the arena
   run: u32             /// export ordinal of the node's `run` function
@@ -105,7 +105,7 @@ export fn read(file: [u8], platform: u32, plan: &Plan) -> Read {
   let entry = load(u32, fixed[8..])
   plan.run = load(u32, fixed[12..])
   plan.codes = load(u32, fixed[16..])
-  if plan.codes > 4096 or plan.arena == 0 or plan.arena % 4096 != 0 { return .damaged }
+  if plan.codes > 4096 or plan.arena == 0 or plan.arena % 64 != 0 { return .damaged }
   plan.code = r.rest
   let code = stack(Code)
   for i in 0..plan.codes bound 4096 {
