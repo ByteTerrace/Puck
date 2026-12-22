@@ -226,9 +226,6 @@ sealed unsafe class MachineTrials {
             var written = module.Functions.Where(f => own.Contains(f.Name)).ToDictionary(f => f.Name, StringComparer.Ordinal);
             var folded = WorkedOut.In(Plain(module));
             folded = folded with { Functions = folded.Functions.Select(f => written.GetValueOrDefault(f.Name) ?? f).Concat(blocks.Zip(frames, (b, f) => f.Enters(Entry(b.Of), b.Of.Name, platform))).ToArray() };
-            if (Plants.Has(Plants.OtherCode)) {
-                folded = folded with { Functions = folded.Functions.Select(f => f.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal) ? f : f with { Body = f.Body with { Body = f.Body.Body.Select(i => i is Binary { Op: Arith.Add } b ? b with { Op = Arith.Sub } : i).ToArray() } }).ToArray() };
-            }
             string[] entries = [.. blocks.Select(b => Entry(b.Of))];
             var code = Linker.Both(Inliner.Run(folded, entries), [.. entries.Select(e => Thunks.Inbound(e).Name)], new Stages(), executable: true);
             if (code.Alike) return [new(code.Low, 0, blocks, frames)];

@@ -49,22 +49,7 @@ public static unsafe partial class NodeLaws {
             store.Put(c.Products);
             if (Across(store, world, low) is { } wrong) throw new LawFailure($"`{name}`: {wrong}");
         }
-        if (Tier.UpperRuns) Planted();
         Console.WriteLine($"node/ends: 3 sessions recorded at one instruction set, replayed at the other and resumed there{EndLaws.Unrun}");
-    }
-
-    /// <summary>An image for ISA 2 that loses the top bit of one mask must part from the other in the replay.</summary>
-    static void Planted() {
-        var session = new Session();
-        var (right, wrong) = (session.Compile([new Source("hands.puck", Hands)], true), new Session().Compile([new Source("hands.puck", Hands.Replace("extract(deck, held[i])", "extract(deck, held[i] & 0x7FFFFFFFFFFFFFFF)", StringComparison.Ordinal))], true));
-        Assert.True(right.Succeeded && wrong.Succeeded, "both forms of `hands` must compose");
-        using var store = new StoreDirectory();
-        store.Put(right.Products);
-        store.Put(wrong.Products);
-        var world = right.Worlds.Single();
-        var plan = world.Plan with { Code = world.Plan.Code.Select(e => new CodeEntry(e.Image, wrong.Modules["Table"].UpperImage, e.Slots)).ToArray() };
-        store.Put(plan.Encode());
-        Assert.True(Across(store, world with { Plan = plan }, false) is not null, "planted: a replay must find an image for ISA 2 that loses the top bit of a mask");
     }
 
     /// <summary>Records a play, replays it at the other instruction set, and goes on there from its save. Returns the first difference.</summary>

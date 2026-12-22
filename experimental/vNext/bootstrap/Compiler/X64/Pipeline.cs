@@ -350,8 +350,7 @@ public sealed class Pipeline {
     public void Expect(double wrong) {
         // A wrong guess holds dispatch until the jump is judged and the core's Again cycles after, as Missed does. Where dispatch runs ahead of a chain
         // that the jump waits for, as in a loop over the bits of a number, a hold of the Penalty from dispatch is hidden behind work already dispatched.
-        // Fault injection: the Penalty from dispatch (front/usual).
-        owed += wrong * (Plants.Has(Plants.ExpectedFromDispatch) ? Core.Miss.Penalty : Math.Max(Core.Miss.Penalty, judged + Core.Miss.Again - now));
+        owed += wrong * Math.Max(Core.Miss.Penalty, judged + Core.Miss.Again - now);
         if (owed >= 1) {
             var whole = (long)owed;
             owed -= whole;

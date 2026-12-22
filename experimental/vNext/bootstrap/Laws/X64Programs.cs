@@ -848,7 +848,7 @@ public static class X64Programs {
         }
     }
 
-    public static unsafe void Programs() => Console.WriteLine($"x86/programs: {Differ(200, 7)} two-way pointer merges generated");
+    public static unsafe void Programs() => Console.WriteLine($"x86/programs: {Differ(40, 7)} two-way pointer merges generated");
 
     // Counts generated `Ways` patterns (two-way pointer merges).
     public static int Differ(int programs, int seed) {

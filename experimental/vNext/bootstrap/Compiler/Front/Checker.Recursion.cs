@@ -40,10 +40,7 @@ public sealed partial class Checker {
                 locals[p.Name] = p;
                 flow.Assign(p);
             }
-            var apart = Scattered.Value;
-            Scattered.Value = false;
             var value = Fit(stated, Ty.I64);
-            Scattered.Value = apart;
             locals.Clear();
             (where, current, flow) = outer;
             if (value.Type.IsUnknown) return;

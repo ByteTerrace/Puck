@@ -85,7 +85,7 @@ public sealed class Assembler {
         branchesBefore[l.Id] = branches.Count;
         left = default;
         // Code comes here from elsewhere, with whatever its registers hold.
-        if (!Plants.Has(Plants.LabelKeeps)) (holding, read) = (0, code.Count);
+        (holding, read) = (0, code.Count);
     }
 
     /// <summary>Returns whether <paramref name="l"/> has already been bound to a position.</summary>
@@ -251,8 +251,7 @@ public sealed class Assembler {
     int holding, read;
 
     /// <summary>
-    /// Forgets every register that the code emitted since <see cref="read"/> may have written: <see cref="Instruction.Written"/>, which x86/kept holds against the
-    /// table of x86/declared over all code that is emitted.
+    /// Forgets every register that the code emitted since <see cref="read"/> may have written: <see cref="Instruction.Written"/>.
     /// </summary>
     /// <remarks>While the code of the front end's own seed is being made there is nothing to ask, so all registers count as written there.</remarks>
     void Settle() {
@@ -276,10 +275,6 @@ public sealed class Assembler {
     /// still holds <paramref name="v"/> is left as it is, and a number that takes ten bytes is copied from another register that holds it.
     /// </summary>
     public void Move(Gpr d, ulong v) {
-        if (Plants.Has(Plants.NothingKept)) {
-            Number(d, v);
-            return;
-        }
         Settle();
         var (bit, wide) = (1 << (int)d, v > uint.MaxValue && (long)v is not (>= int.MinValue and < 0));
         if ((holding & bit) != 0 && held[(int)d] == v) {

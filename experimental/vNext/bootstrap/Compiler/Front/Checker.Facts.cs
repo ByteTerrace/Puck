@@ -29,13 +29,9 @@ public sealed partial class Checker {
                 locals[v.Name] = v;
                 flow.Assign(v);
             }
-            // A fact is read and never worked out, so its formulas stay whole where all others are cut apart (front/examples).
-            var apart = Scattered.Value;
-            Scattered.Value = false;
             foreach (var clause in all) {
                 Collect(Fit(clause.Nodes[0], Ty.Bool), clause.Nodes[0]);
             }
-            Scattered.Value = apart;
             // They are names here only: a state field called the same must be found again.
             locals.Clear();
             (where, current, flow) = outer;
@@ -140,7 +136,6 @@ public sealed partial class Checker {
             if (f.Parameters.Any(p => Enumerable.Range(0, p.Type.Leaves.Count()).Any(leaf => PlaceIn(p.Type, leaf) is Ty.Plain { IsWhole: true, Type.IsVector: false } t && flow.Of(new Place(p, leaf, 1, -1, t)).IsEmpty))) {
                 return true;
             }
-            if (Plants.Has(Plants.OppositeUnasked)) return false;
             for (var k = 0; k < facts.Count; k++) {
                 flow = new Flow();
                 for (var i = 0; i < facts.Count; i++) {
@@ -301,7 +296,7 @@ public sealed partial class Checker {
         Expr Now(int i) => MemberOf(owner, r, i);
         foreach (var fact in r.Facts) Learned(fact, Now);
         foreach (var fact in r.Facts.Where(f => f.Names.Any(n => n.Of == member))) {
-            if (Holds(Plants.Has(Plants.MemberShort) ? fact with { Plus = fact.Plus - 1 } : fact, i => i == member ? value : Now(i))) continue;
+            if (Holds(fact, i => i == member ? value : Now(i))) continue;
             Broken(left.Span, r, fact, left.Text, Stand(statement, ""));
             return false;
         }
@@ -349,7 +344,7 @@ public sealed partial class Checker {
             // The formula can know more of the sum than its two parts do.
             if (e.Exact is { } plan) made = made with { Range = made.Range.Meet(plan.At(scale)) };
             var (full, whole) = (Range.Of(of), Range.Of(PType.Of(Kind.I64)));
-            return made.Range.Within(full) || (!stored || Plants.Has(Plants.SumUnstopped)) && e.Exact is not null ? made
+            return made.Range.Within(full) || !stored && e.Exact is not null ? made
                 : a.Range.Within(whole) && b.Range.Within(whole) ? new Operate(Ty.I64, op, Mode.Sat, In(a, Ty.I64), In(b, Ty.I64)) { Range = made.Range.Saturate(full) } : null;
         }
     }
@@ -421,7 +416,7 @@ public sealed partial class Checker {
     /// <summary>Takes a fact as known: what it says of the names beside each other, and what that leaves of the range of each.</summary>
     void Learned(Fact fact, Func<int, Expr?> of) {
         if (Sides(fact, of) is not var (a, plus, b)) return;
-        Learn(a, Plants.Has(Plants.FactShort) ? plus + 1 : plus, b);
+        Learn(a, plus, b);
         foreach (var n in fact.Names.Where(n => Math.Abs(n.Times) == 1)) {
             var rest = fact.Names.Where(x => x != n).Aggregate(fact.Plus, (sum, x) => PartOf(x, of)!.Range is var r ? sum + x.Times * (x.Times > 0 ? r.Low : r.High) : sum);
             Refine(LaneOf(LeafOf(of(n.Of)!, n.Leaf)!, n.Lane)!, n.Times > 0 ? new(Range.Any.Low, -rest) : new(rest, Range.Any.High));
@@ -486,7 +481,7 @@ public sealed partial class Checker {
         var blocks = args.OfType<Handed>().Select(Stores).ToList();
         bool Changed(Expr e) => e is Read { Place.Root: var v } && blocks.Any(b => b.Named.Contains(v)) || Escapes.Children(e).Any(Changed);
         var writes = args.Any(a => a is OwnState) || blocks.Any(b => b.State);
-        var known = facts.Where(f => f.OfResult && f.Names.Where(n => n.Of >= 0).All(n => PartOf(n, OfArguments(args)) is { } part && !(writes && InState(part)) && (blocks.Count == 0 || Plants.Has(Plants.BlockUnseen) || !Changed(part)))
+        var known = facts.Where(f => f.OfResult && f.Names.Where(n => n.Of >= 0).All(n => PartOf(n, OfArguments(args)) is { } part && !(writes && InState(part)) && (blocks.Count == 0 || !Changed(part)))
             && f.Names.Where(n => n.Of >= 0).Any(n => PartOf(n, OfArguments(args)) is { } part && (Terms(part) is not null || part.Range.High < part.Type.Domain.High || part.Range.Low > part.Type.Domain.Low))
             || f.OfResult && f.Names.All(n => n.Of < 0)).ToArray();
         if (bare || known.Length == 0) return call;

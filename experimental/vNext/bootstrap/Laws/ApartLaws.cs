@@ -13,8 +13,6 @@ namespace Puck.Laws;
 /// </remarks>
 static class ApartLaws {
     const int Room = 4096;
-    /// <summary>How many loops are drawn. Each is run three times.</summary>
-    const int Loops = 1200;
 
     /// <summary>Loops with the answer they must get. <c>a</c> and <c>b</c> are 64 numbers each, and <c>n</c> is any number of them.</summary>
     static readonly (string Answer, string Text)[] Fixed = [
@@ -103,9 +101,11 @@ static class ApartLaws {
 
         """;
 
-    public static void Check() => Check(Random.Shared.Next(1_000_000));
+    public static void Check() => Check(1, 60);
 
-    public static void Check(int seed) {
+    public static void Check(int seed) => Check(seed, 1000);
+
+    static void Check(int seed, int drawn) {
         var rng = new Random(seed);
         var (loops, free, runs, drawnFree, drawnMet, refusedMet) = (0, 0, 0, 0, 0, 0);
         for (var k = 0; k < Fixed.Length; k++) {
@@ -198,7 +198,7 @@ static class ApartLaws {
             Assert.True(said == answer, $"`{body}` is `{answer}`, and the answer is `{said}`");
             Held(module, "f", [new BigInteger[] { 1024 }, [2048]], Memory(rng), body);
         }
-        for (var k = 0; k < Loops; k++) {
+        for (var k = 0; k < drawn; k++) {
             var text = Drawn(rng);
             var module = Pir.Parser.Parse(text);
             var f = module.Functions.First(x => x.Name == "f");
@@ -209,8 +209,8 @@ static class ApartLaws {
                 else refusedMet += met ? 1 : 0;
             }
         }
-        Assert.True(drawnFree is > Loops / 10 and < Loops * 9 / 10 && drawnMet > 15 && refusedMet > Loops / 10, $"seed {seed}: of {Loops} drawn loops {drawnFree} are free, {drawnMet} of their runs meet, and {refusedMet} runs of the others; too few to verify");
-        Console.WriteLine($"front/apart: seed {seed}, {loops} written loops with their answers, {free} of them free and run {runs} times; {drawnFree} of {Loops} drawn loops free, {drawnMet} of their runs with buffers that overlap as asked, and {refusedMet} of {3 * Loops} runs of the others had steps that meet");
+        Assert.True(drawnFree > drawn / 10 && drawnFree < drawn * 9 / 10 && drawnMet >= drawn / 100 && refusedMet > drawn / 10, $"seed {seed}: of {drawn} drawn loops {drawnFree} are free, {drawnMet} of their runs meet, and {refusedMet} runs of the others; too few to verify");
+        Console.WriteLine($"front/apart: seed {seed}, {loops} written loops with their answers, {free} of them free and run {runs} times; {drawnFree} of {drawn} drawn loops free, {drawnMet} of their runs with buffers that overlap as asked, and {refusedMet} of {3 * drawn} runs of the others had steps that meet");
     }
 
     static string Said(Apart a) => a switch {

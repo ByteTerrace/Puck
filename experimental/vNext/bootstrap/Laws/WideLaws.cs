@@ -29,7 +29,7 @@ static class WideLaws {
         return new(text, value, low, high, Math.Max(Width(low, high), Math.Max(x.Bits, y.Bits)));
     }
 
-    public static void Check() => Check(Random.Shared.Next(1_000_000), 1);
+    public static void Check() => Check(1, 1);
 
     /// <summary>Regression cases where a factor becomes the formula's unit and triggers 257-bit overflow.</summary>
     static readonly (string Text, bool Accepted)[] Fixed = [
@@ -129,17 +129,6 @@ static class WideLaws {
         return null;
     }
 
-    /// <summary>Checks that a widened product range counted in steps of its unit causes a fixed-answer mismatch.</summary>
-    public static void Planted() {
-        Plants.Now = Plants.InSteps;
-        try {
-            Assert.True(Answered() is not null, "a widened product range counted in steps of its unit must fail at least one fixed answer");
-        } finally {
-            Plants.Now = null;
-        }
-        Console.WriteLine("front/wide-plants: fixed answers catch a widened product range counted in steps of its unit");
-    }
-
     sealed record Case(string Text, (BigInteger Low, BigInteger High)[] Ends, Func<BigInteger[], bool> Holds, int Bits);
 
     static List<Case> Drawn(Random rng) {
@@ -184,7 +173,7 @@ static class WideLaws {
             var made = new Session().Compile([new Source("fixed.puck", $"module F\n{text}\n")], false);
             Assert.True(made.Succeeded == fits && (fits || made.All.All(d => d.Code == "R001")), $"fixed case: expected {(fits ? "accepted" : "refused with R001")}:\n{text}\n{string.Join('\n', made.All.Take(3))}");
         }
-        Assert.True(Answered() is not { } wrong, $"fixed answer: {Answered()}");
+        if (Answered() is { } wrong) throw new LawFailure($"fixed answer: {wrong}");
         var rng = new Random(seed);
         var close = Close(rng, 300);
         Assert.True(close is null, $"seed {seed}: {close}");

@@ -117,22 +117,7 @@ Each item still reproduces against `bootstrap/Compiler/` (verified statically; l
     }
     ```
 
-12. **`puckc check` and `front/examples` (`Session { Scattered = true }`) disagree (`R001` / `A004`).** `Refine` and `IsConstant`/`Folded` do not unwrap `Sequence` nodes (`Neighborhoods`).
-
-    ```puck
-    struct Near { index: u32 squared: u64 }
-    fn f(kept: &[Near], written: u32) -> u32 {
-      return if u64(written) < length(kept) then written + 1 else written  // R001 under Scattered
-    }
-    ```
-
-    ```puck
-    struct P { x: u32 }
-    fn make(i: u32 in 0..4) -> P { return P(x = i) }
-    const xs: [u32; 4] = [for i in 0..4 { make(i = i).x }]  // A004 under Scattered
-    ```
-
-13. **`property` cannot generate views of structs (`X003`).** `Products/Trials.cs` `Edges.Makes` allows only scalar integer and fixed-point view elements (`Flocks`, `Neighborhoods`).
+12. **`property` cannot generate views of structs (`X003`).** `Products/Trials.cs` `Edges.Makes` allows only scalar integer and fixed-point view elements (`Flocks`, `Neighborhoods`).
 
     ```puck
     struct P { x: u32 }
@@ -140,6 +125,6 @@ Each item still reproduces against `bootstrap/Compiler/` (verified statically; l
     every(pts: [P]) { f(pts = pts) == length(pts) }  // X003
     ```
 
-14. **`puckc prices` and `--weave` re-interpret per mode and target.** `Products/Usual.cs` runs a fixed 1,000 cases with no step-budget early stop (minimum 100 cases), and `Products/Prices.cs` re-interprets separately for inlined and separate modes and per target instead of timing one trace per target.
+13. **`puckc prices` and `--weave` re-interpret per mode and target.** `Products/Usual.cs` runs a fixed 1,000 cases with no step-budget early stop (minimum 100 cases), and `Products/Prices.cs` re-interprets separately for inlined and separate modes and per target instead of timing one trace per target.
 
-15. **`match` lowers to branch trees, not jump tables.** `Checker.Statements.cs` emits `if`/`else` chains (up to 16 variants) or binary searches over discriminants, with no indirect jump in PIR or `X64/`. Jump tables are needed before starting the Game Boy CPU workload (and the XPBD net remains unbuilt).
+14. **`match` lowers to branch trees, not jump tables.** `Checker.Statements.cs` emits `if`/`else` chains (up to 16 variants) or binary searches over discriminants, with no indirect jump in PIR or `X64/`. Jump tables are needed before starting the Game Boy CPU workload (and the XPBD net remains unbuilt).

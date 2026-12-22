@@ -147,7 +147,7 @@ public sealed partial class Checker {
 
     /// <summary>Takes out what no longer stands where a turn ends or the loop is left.</summary>
     void Stands() {
-        if (standing is var (all, depth) && loops == depth && !flow.Dead) all.RemoveAll(r => !flow.Proves(r.A, r.More - (Plants.Has(Plants.RelationShort) ? 1 : 0), r.B));
+        if (standing is var (all, depth) && loops == depth && !flow.Dead) all.RemoveAll(r => !flow.Proves(r.A, r.More, r.B));
     }
 
     /// <summary>The relations that a turn of the loop leaves standing, tried again without the others until none falls. What the names can be at all says some of them.</summary>
@@ -263,7 +263,7 @@ public sealed partial class Checker {
     /// <summary>Applies post-loop accumulator ranges and propagates their total delta into any enclosing trial.</summary>
     void Reached(Syntax body, List<(Place Of, Range Start)> all, BigInteger turns) {
         var gained = gains.GetValueOrDefault((chosen, body.Span.Start)) ?? [];
-        Reach(flow, all, gained, Plants.Has(Plants.TurnShort) ? BigInteger.Max(0, turns - 1) : turns);
+        Reach(flow, all, gained, turns);
         foreach (var (v, _) in all.Where(a => following?.Contains(a.Of) == true)) {
             var gain = gained.GetValueOrDefault(KeyOf(v), Range.Exactly(0));
             flow.Gain(v, new(turns * BigInteger.Min(0, gain.Low), turns * BigInteger.Max(0, gain.High)));

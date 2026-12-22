@@ -554,13 +554,9 @@ public sealed partial class Emitter {
         var (top, more) = (Fresh(X15), Fresh(X14));
         a.Whole(0x76, top, top, top);
         a.ShiftEach(top, top, 63, true, 8);
-        if (Plants.Has(Plants.TopKept)) {
-            a.Whole(0x3837, more, x, y);
-        } else {
-            a.Whole(0xEF, more, x, top);
-            a.Whole(0xEF, top, y, top);
-            a.Whole(0x3837, more, more, top);
-        }
+        a.Whole(0xEF, more, x, top);
+        a.Whole(0xEF, top, y, top);
+        a.Whole(0x3837, more, more, top);
         if (greatest) {
             a.Blend(to, more, x, y);
         } else {
@@ -663,7 +659,7 @@ public sealed partial class Emitter {
         if (x != to && (y == to || z == to)) {
             var third = y != to;
             (x, y, z) = third ? (z, y, x) : (y, x, z);
-            if (!Plants.Has(Plants.Exchanged)) table = Pir.Ternary.Exchanged(table, third);
+            table = Pir.Ternary.Exchanged(table, third);
         }
         a.Move(to, x);
         a.Ternary(to, y, z, table, o.Kind == Kind.U32 ? 16 : 32, o.Kind == Kind.U64);

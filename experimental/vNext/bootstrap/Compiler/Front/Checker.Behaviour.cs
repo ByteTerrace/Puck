@@ -40,16 +40,6 @@ public sealed partial class Checker {
         return made;
     }
 
-    /// <summary>Forgets what <paramref name="block"/> may change, however often it runs.</summary>
-    void Changed(Syntax block) {
-        // The fault planted here forgets all but the variable that the block writes last.
-        var last = Plants.Has(Plants.LastKept) && Written(block).LastOrDefault() is { Tree: not null } to && Spot(to) is { Type.Pir.IsFloat: false } p ? (p, flow.Of(p)) : ((Place Of, Range Was)?)null;
-        Havoc(block);
-        if (last is var (of, was)) flow.Know(of, was);
-
-        static IEnumerable<Syntax> Written(Syntax s) => s.Nodes.SelectMany(Written).Concat(s.Kind == SyntaxKind.Assign && s.Nodes.Count > 0 ? [s.Nodes[0]] : []);
-    }
-
     /// <summary>Refuses the type of a behaviour where no parameter stands.</summary>
     Ty NotHere(Syntax s) {
         Error("T045", s.Span, new($"`{s.Text}` can only be the type of a function's parameter") {
@@ -94,7 +84,7 @@ public sealed partial class Checker {
         var told = Moves;
         // Any block of the call can run before any other, so each is bound with what all of them may change forgotten.
         foreach (var block in args.Select(x => x.Value).Where(v => v.Kind == SyntaxKind.Handed).Select(v => v.Child(SyntaxKind.Block)).OfType<Syntax>()) {
-            Changed(block);
+            Havoc(block);
         }
         foreach (var (a, i) in args.Select((a, i) => (a, i)).Where(x => types[x.i] is Ty.Behaviour)) {
             values[i] = GivenFor(a.Value, (Ty.Behaviour)types[i], a.Name ?? "", s, writes);
@@ -176,7 +166,7 @@ public sealed partial class Checker {
         }
         var given = tokens.Select((t, i) => new Variable(s.TextOf(t), type.Takes[i].Type, VariableKind.Local, t.Span)).ToArray();
         var all = Accumulators(block);
-        Changed(block);
+        Havoc(block);
         if (writes) {
             flow.Wrote();
         }
@@ -201,7 +191,7 @@ public sealed partial class Checker {
         flow = flowBefore;
         (open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping, alone, statementStart, compound, reached, summing, bare, usual, handing, current.Facts) = outer;
         asItIs = kept;
-        Changed(block);
+        Havoc(block);
         Unfollowed(block, all);
         if (type.Gives != Ty.None && !ends && wrong == wrongs) {
             return Bad("A007", Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), new($"The block for `{name}` of `{callee}` can end without a value") {
