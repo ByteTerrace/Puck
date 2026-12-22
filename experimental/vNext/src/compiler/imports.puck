@@ -148,8 +148,15 @@ positional fn type(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) 
     if Records.is_view(&c, of.type) and not Records.is_by_length(&c, own) { return Known(why = .optional_views) }
     return Known(type = own)
   }
-  let is_one = it.form == .view and it.marks & Interfaces.is_one != 0
-  if it.form == .reference or it.form == .array or (it.form == .view and not is_one) { return beside(&c, it, before) }
+  if it.form == .reference or it.form == .array or (it.form == .view and not is_read(it)) {
+    return beside(&c, it, before)
+  }
+  if is_read(it) and it.marks & Interfaces.is_written == 0 {
+    let of = before[it.of] else Known()
+    let is_struct = of.why == .none and c.row(of.type).is.form == .record
+    if of.why != .none { return of }
+    if is_struct { return Known(type = c.entered(Types.Type(form = .reference, marks = .one, of = of.type))) }
+  }
   let is_compared = it.form == .compared or it.form == .zeroed_and_compared
   let is_zeroed = it.form == .zeroed or it.form == .zeroed_and_compared
   if it.form == .open or is_compared or is_zeroed {
@@ -181,6 +188,9 @@ positional fn type(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) 
 }
 
 // A view, a reference or an array.
+// Whether [it] stands for one value that is read where it lies.
+positional fn is_read(it: Interfaces.Type) -> bool { return it.form == .view and it.marks & Interfaces.is_one != 0 }
+
 positional fn beside(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) -> Known {
   let of = before[it.of] else Known()
   if of.why != .none { return of }

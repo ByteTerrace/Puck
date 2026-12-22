@@ -31,7 +31,7 @@ export struct Loop {
   node: u32
   body: u32
   nth: u32 = 0                 /// Which of the loops of its function it is.
-  limit: i64 in 0..=most_turns  /// The most turns that its step says,
+  limit: i64 in 0..=most_turns  /// The most turns that its step says, or 0 for a `while` without a limit,
   turns: i64 in 0..=most_turns  /// and the most that it can take.
   merged: Pir.Span = Pir.Span()  /// The locals that it takes along, in [Checking.Checking.merged].
   starts: u32 = 0              /// What they stood for in front of it, in [Checking.Checking.ended].
@@ -49,7 +49,7 @@ export struct Loop {
   end: Checking.Found = Checking.Found()    /// where it ends,
   extra: i256 in 0..=1 = 0              /// and 1 if it reaches that.
   is_indexed: bool = false     /// Whether both of those are numbers.
-  narrows: bool = false        /// Whether the end has a name that never changes, of which a turn says something.
+  narrows: bool = false        /// Whether a turn says something of the end: it is the same in each.
   walks: Places.Seen = Places.Seen()  /// What it goes over, if it does not only count,
   over_again: u32 = nowhere    /// or the node that says so, if each turn works that out again,
   table: u32 = 0               /// or 1 more than the number of the table that it goes over,
@@ -60,6 +60,9 @@ export struct Loop {
   over: u32 = nowhere          /// The local that says whether it took too many, if there is something to do about it.
   known: u32 = 0               /// How many rows of [Learned.Learned.memory] there were in front of it.
 }
+
+/// Whether something says how many turns [loop_] can take.
+export positional fn is_limited(loop_: &Loop) -> bool { return loop_.asks == nowhere or loop_.limit != 0 }
 
 positional fn local(c: &Checking.Checking, loop_: &Loop, nth: u32) -> Checking.Local {
   return c.locals.get(c.merged.get(wrap(loop_.merged.at + nth)) else nowhere) else Checking.Local()
@@ -385,6 +388,11 @@ export positional fn pace(c: &Checking.Checking, loop_: &Loop, counter: u32, ahe
 export positional fn gained(c: &Checking.Checking, loop_: &Loop) {
   for k in 0..loop_.merged.count {
     let start = c.ended.get(wrap(loop_.starts + k)) else { return }
+    if not loop_.is_limited() {
+      // As many turns as it likes may add anything.
+      gains(&c, local(&c, &loop_, k).value, none)
+      continue
+    }
     let all = (gain(&c, &loop_, k) else Gains.Gain()).times(loop_.turns)
     gains(&c, local(&c, &loop_, k).value, (gain_of(&c, start.value) else Gains.Gain()).add(all))
   }
