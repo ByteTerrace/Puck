@@ -331,8 +331,9 @@ fn vacate(host: Host, node: &State, scratched: bool, at: u64, count: u64) {
     if spans.all[i].at < at { before = spans.all[i].end }
     if spans.all[i].at == at { found = true }
     if not found { continue }
-    if i + 1 < spans.count and i + 1 < spans_most {
-      spans.all[i] = spans.all[i + 1]
+    let next = i + 1
+    if next < spans.count and next < spans_most {
+      spans.all[i] = spans.all[next]
       after = min(after, spans.all[i].at)
     }
   }
