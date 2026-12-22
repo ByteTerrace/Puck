@@ -3088,7 +3088,11 @@ positional fn nested_kept(
     if not is_same(&c, Optionals.inner(&c, found.type).type, of.type) {
       return never(&c, .value_of_the_type_of_its_place, node)
     }
-    if open { return never(&c, .optional_values, node) }
+    if open {
+      // It goes on as it is, without being packed and opened between.
+      Claims.passes(&c, node)
+      return found
+    }
     return Payloads.repacked(&c, found, type)
   }
   var value = found
