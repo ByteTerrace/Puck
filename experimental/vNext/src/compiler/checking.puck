@@ -78,6 +78,8 @@ export struct Found {
   value: u32 = nowhere   /// In the code, for [Gives.value].
   after: u32 = nowhere   /// The last step of its code, behind which a conversion of it goes.
   is_cut: bool = false   /// Whether a number in it is one that a `wrap` or a `sat` gave.
+  /// The type of its operands, where a sum is worked out in a wider one since it is compared or read as an index.
+  said: Kinds.Kind = .none
   /// The run in [Checking.types] of the digits and the point, for [Gives.fraction], or of a text, for its address
   /// before there is code.
   digits: u32 = 0

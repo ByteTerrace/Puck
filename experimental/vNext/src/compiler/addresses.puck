@@ -111,10 +111,11 @@ positional fn holds(c: &Checking.Checking, all: Places.Seen, type: u32, node: u3
   c.asked = true
   if not Places.is_inside(&c, c.number(.u64, count, nowhere), 0, all.length) {
     if c.fails {
-      Elses.compare(&c, .at_most, c.number(.u64, count, c.draft.here()), all.length)
-    } else {
-      let _ = c.unproved(.view_that_is_long_enough, all.length, node)
+      let least = c.number(.u64, if count == 1 then 0 else count, c.draft.here())
+      Elses.compare(&c, if count == 1 then .less else .at_most, least, all.length)
+      return c.goes_on()
     }
+    let _ = c.unproved(.view_that_is_long_enough, all.length, node)
   }
   return c.goes_on()
 }
@@ -128,27 +129,27 @@ export positional fn loaded(
   from: u32,
   node: u32,
 ) -> Checking.Found {
+  let checks = c.checks.count
+  let own = lies(&c, all, type, node)
   if not c.goes_on() { return Checking.Found() }
-  if all.of == 0 { reach(&c, node) } else if not holds(&c, all, type, node) { return Checking.Found() }
-  var at = all.at
-  if all.is_kept { at.fresh = false }
-  return Places.read(&c, place(&c, at, type), from)
+  return Places.read(&c, place(&c, own.at, type), if c.checks.count == checks then from else c.draft.here())
 }
 
-/// Whether a value of the type [type] can be written where [all] begins. That is asked before the value is worked out.
-export positional fn takes(c: &Checking.Checking, all: Places.Seen, type: u32, node: u32) -> bool {
-  if not c.goes_on() { return false }
-  if all.of == 0 { reach(&c, node) } else if not holds(&c, all, type, node) { return false }
+/// [all] as what a [type] lies in: an address, or a view that is long enough. Where an `else` is around, that is asked.
+export positional fn lies(c: &Checking.Checking, all: Places.Seen, type: u32, node: u32) -> Places.Seen {
+  if not c.goes_on() { return all }
+  let checks = c.checks.count
+  if all.of == 0 { reach(&c, node) } else if not holds(&c, all, type, node) { return all }
+  var own = all
+  if all.is_kept or c.checks.count != checks { own.at.fresh = false }
+  return own
+}
+
+/// Writes [found], a value of the type [type], where [all] begins, of which [lies] said that it holds one.
+export positional fn stored(c: &Checking.Checking, all: Places.Seen, type: u32, found: Checking.Found, node: u32) {
   if all.of != 0 and not all.at.writes { c.stop(.view_that_can_be_written, node) }
-  return c.goes_on()
-}
-
-/// Writes [found], a value of the type [type], where [all] begins, which [takes] it.
-export positional fn stored(c: &Checking.Checking, all: Places.Seen, type: u32, found: Checking.Found) {
   if not c.goes_on() { return }
-  var at = all.at
-  if all.is_kept { at.fresh = false }
-  Places.write(&c, place(&c, at, type), found)
+  Places.write(&c, place(&c, all.at, type), found)
   // It may lie where a place of another type does.
   Places.forget(&c)
 }
