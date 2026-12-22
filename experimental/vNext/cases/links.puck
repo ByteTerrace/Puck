@@ -1,0 +1,33 @@
+/// What a comment names in brackets is a link: a declaration of this module as [Shape], [Shape.side], [grow] or [size],
+/// another module as [Queues], and what that one exports as [Queues.Queue] or [Queues.Queue.count]. A link needs no
+/// import, so nothing of [Queues] is loaded here.
+module Links
+
+// The side in `[square metres]`, as `size[i]` and [a page](https://example.org) are no links, but [size][grow] are two.
+const size: u32 = 4
+
+export enum Phase { idle busy }
+
+/// A square, at first [Phase.idle]. [side] is a member, and so is [Shape.phase].
+export struct Shape {
+  /// At most [size].
+  side: u32 in 0..=9
+  phase: Phase = .idle
+}
+
+state {
+  shape: Shape = Shape(side = 1)  // Changed by [rest], and named [shape], [shape.side] and [State.shape] alike.
+}
+
+/// Returns [s.side] with [by] added, or `none` above [size]. What stands in backticks is only code: `Shape.width`.
+///
+///     let [wide] = grow(s, 1)
+export fn grow(s: &Shape, by: u32 in 0..=4) -> u32? {
+  // No more than [Links.size], see [Integers.ceil_divide].
+  if s.side + by > size { return none }  // [Phase.busy] is not asked.
+  return s.side + by
+}
+
+// `A code span may
+// cross [the] line`, and [own] is a parameter.
+fn rest(own: &State) { own.shape.phase = .busy }

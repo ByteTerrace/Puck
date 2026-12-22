@@ -1083,7 +1083,7 @@ positional fn begun_by(node: &State, x: &World, k: &Kit, ask: &Plans.Ask, place:
   return if w.state != .none and w.by == x.index and w.slot == slot then i else none
 }
 
-// Returns the function of w that ask asks for, which node.worlds[ask.world] has as ask.function, or none.
+// Returns the function of `w` that `ask` asks for, which `node.worlds[ask.world]` has as `ask.function`, or none.
 positional fn function_of(node: &State, w: &World, p: &Plans.Plan, ask: &Plans.Ask) -> u32? {
   let i: u32 in 0..worlds_most = ask.world else { return w.answer_of(&p, &ask) }
   let named = &node.worlds[i]

@@ -6,7 +6,7 @@ using Puck.Pir;
 
 namespace Puck.Compiler;
 
-/// <summary>Renames symbols using resolved references and text matches in comments. Rejects detected changes to code or shader bytes.</summary>
+/// <summary>Renames symbols in code and in the links of comments. Rejects detected changes to code or shader bytes.</summary>
 public sealed partial class ReferencePages {
     readonly Dictionary<string, (Source Source, HashSet<(Span At, string Text)> Edits)> changed = new(StringComparer.Ordinal);
 
@@ -126,7 +126,6 @@ public sealed partial class ReferencePages {
             foreach (var r in n.Page.Notes.Where(r => r.Module == "local" && r.Name == $"{start}")) Edit(source, r.At, now);
             if (n.Item.Kind == SyntaxKind.Parameter) {
                 foreach (var (from, r) in n.Page.In.Where(u => u.Name.Name == n.Path[1] && u.Name.Use == Uses.Calls)) Named_(from, r.At, old, now);
-                Commented(n.Page, Parent(n.Page.Syntax, n.Item), [old], now);
             }
             return;
         }
@@ -134,15 +133,13 @@ public sealed partial class ReferencePages {
         foreach (var (from, r) in n.Page.In.Where(u => Is(n, u.Name))) {
             var text = from.Syntax.Tree.Source.Text;
             if (n.Path.Length == 1) {  // Module name precedes the dot.
-                if (from != n.Page && r.Use != Uses.Mentions && r.At.Start > old.Length && text.AsSpan(r.At.Start - old.Length - 1, old.Length + 1).SequenceEqual(old + ".")) Edit(from.Syntax.Tree.Source, new(r.At.Start - old.Length - 1, r.At.Start - 1), now);
-                else if (r.Use == Uses.Mentions && text.AsSpan(r.At.Start).StartsWith(old + ".")) Edit(from.Syntax.Tree.Source, new(r.At.Start, r.At.Start + old.Length), now);
-                continue;
-            }
-            // Doc comments store the full dotted path; code references store only the trailing segment.
-            var at = r.At.Start;
-            foreach (var part in text.Substring(r.At.Start, r.At.Length).Split('.')) {
-                if (part == old) Edit(from.Syntax.Tree.Source, new(at, at + old.Length), now);
-                at += part.Length + 1;
+                if (r.Use == Uses.Links) {
+                    if (r.Name.Length == 0) Edit(from.Syntax.Tree.Source, r.At, now);
+                } else if (from != n.Page && r.At.Start > old.Length && text.AsSpan(r.At.Start - old.Length - 1, old.Length + 1).SequenceEqual(old + ".")) {
+                    Edit(from.Syntax.Tree.Source, new(r.At.Start - old.Length - 1, r.At.Start - 1), now);
+                }
+            } else if (text.AsSpan(r.At.Start, r.At.Length).SequenceEqual(old)) {
+                Edit(from.Syntax.Tree.Source, r.At, now);
             }
         }
         if (n.Path.Length == 3) {
@@ -196,8 +193,6 @@ public sealed partial class ReferencePages {
         } else if (n.Item.Kind == SyntaxKind.ForeignFunction && !n.Item.Has("as") && Parent(n.Page.Syntax, n.Item).Token(TokenKind.String) is not null) {
             Edit(source, Span.At(n.Item.Span.End), $" as \"{old}\"");  // Preserve the external symbol name in the OS library.
         }
-        foreach (var p in pages.Values) Commented(p, p.Syntax, p == n.Page ? n.Path.Length == 3 ? [$"{n.Path[1]}.{old}"] : [old, $"{p.Name}.{old}"] : n.Path.Length == 1 ? [old] : [string.Join('.', n.Path)], now);
-        if (n.Path.Length == 3) Commented(n.Page, Parent(n.Page.Syntax, n.Item), [old], now);
     }
 
     /// <summary>Returns the values <c>Instance.name</c> that a world exports.</summary>
@@ -217,26 +212,6 @@ public sealed partial class ReferencePages {
         }
     }
 
-    /// <summary>Renames matching backticked paths in single-line comments preceding or inside <paramref name="item"/>.</summary>
-    void Commented(Page p, Syntax item, string[] paths, string now) {
-        var tree = p.Syntax.Tree;
-        for (var i = item.First; i < item.End; i++) {
-            var t = tree.TokenAt(i);
-            var trivia = tree.Source.Text.Substring(t.Start - t.Trivia, t.Trivia);
-            foreach (Match comment in Regex.Matches(trivia, "//[^\n]*")) {
-                foreach (Match code in Regex.Matches(comment.Value, "`[^`]*`")) {
-                    foreach (var path in paths) {
-                        foreach (Match m in Regex.Matches(code.Value, Words.Quoted + $@"|(?<![\w.])(?<name>{Regex.Escape(path)})(?!\w)")) {
-                            if (!m.Groups["name"].Success) continue;
-                            var end = t.Start - t.Trivia + comment.Index + code.Index + m.Index + m.Length;
-                            Edit(tree.Source, new(end - path.Split('.')[^1].Length, end), now);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     /// <summary>Estimates whether a field, member or variant belongs to state in a loaded world (<c>spec/layout.md §5</c>).</summary>
     bool Saved(Named n) {
         var played = tops.Where(t => t.Kind == SyntaxKind.World).SelectMany(w => w.All(SyntaxKind.Instance)).Select(i => Checker.NameOf(i, i.Token(TokenKind.Colon) is null ? 0 : 1)).ToHashSet();
@@ -252,6 +227,12 @@ public sealed partial class ReferencePages {
         return Front.Format(made, d) is { } formatted ? new Source(c.Key, formatted) : made;
     }, StringComparer.Ordinal);
 
+    /// <summary>A session for sources as they will be, where links lead also to modules that a program does not hold.</summary>
+    static Session Afterwards(Dictionary<string, Source> next) {
+        var made = new Session();
+        return new() { Beyond = name => next.Values.FirstOrDefault(s => Regex.IsMatch(s.Text, $@"(?m)^(raw )?(module|interface) {name}\b")) ?? made.Beyond(name) };
+    }
+
     static void Save(string root, Dictionary<string, Source> next) {
         foreach (var (file, source) in next) File.WriteAllText(Path.Combine(root, file), source.Text, new UTF8Encoding(false));
     }
@@ -264,7 +245,7 @@ public sealed partial class ReferencePages {
         Checker.Nameless.Value = true;
         // Each step compiles a whole program twice, so few of them stand in memory beside each other.
         if (!anyway) Parallel.For(0, touched.Count, new ParallelOptions { MaxDegreeOfParallelism = 2 }, i => {
-            var now = new Session().Compile([.. touched[i].Select(s => next.GetValueOrDefault(s.Path, s))], false);
+            var now = Afterwards(next).Compile([.. touched[i].Select(s => next.GetValueOrDefault(s.Path, s))], false);
             why[i] = now.All.Count > 0 ? string.Join('\n', now.All.OrderBy(d => d.Code != "N002").Take(done.Count > 1 ? 60 : 6)) : Codes(new Session().Compile(touched[i], false)).Zip(Codes(now)).FirstOrDefault(c => c.First.Code != c.Second.Code) is { First.Name: { } name } ? $"This rename would change `{name}` code or shader bytes. Check for name capture or name-dependent output." : null;
         });
         if (why.Any(w => w is not null)) {
