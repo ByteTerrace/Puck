@@ -190,7 +190,11 @@ export positional fn absolute(
 ) -> Checking.Found {
   if a.gives == .whole { return c.number(.none, max(a.range.low, sat(0 - a.range.low)), a.after) }
   if want.exact and a.kind.is_integer() and c.range(a).low == Bounds.full(a.kind).low {
-    return never(&c, .abs_in_a_wider_type, node)
+    // The least number of a type has its opposite in the next one.
+    let range = c.range(a)
+    let kind = Numbers.wider(true, range.join(Bounds.exactly(sat(0 - range.low))), want.is_wide)
+    if kind == .none { return never(&c, .abs_in_a_wider_type, node) }
+    return marked(&c, Numbers.absolute(&c, Operators.into(&c, a, kind), node), a.is_cut)
   }
   return marked(&c, Numbers.absolute(&c, a, node), a.is_cut)
 }

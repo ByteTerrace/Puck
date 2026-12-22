@@ -444,7 +444,7 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
     let value = Matches.value_of(&c, at)
     let leaves = if was == .given then false
         else if now.part == .given then may_leave(&c, value)
-        else if ran == .turns then may_return(&c, body(&c, at)) and is_left(&c)
+        else if ran == .turns then may_return(&c, body(&c, at)) and is_left(&c) and has_left(&c, before)
         else may_leave(&c, if ran == .past then past(&c, at) else at) and has_left(&c, before)
     let from = if now.part == .whole then next else at
     if from != nowhere and now.part == .given and c.kind(value) == .Block {
@@ -473,8 +473,13 @@ positional fn has_left(c: &Checking.Checking, before: u32) -> bool {
 
 // Whether `left` may be another number than 0 here.
 positional fn is_left(c: &Checking.Checking) -> bool {
-  let left = (c.locals.get(c.left) else Checking.Local()).value
-  return not c.leaves or c.draft.code.step(c.draft.code.maker(left)).op != .constant
+  return not c.leaves or not is_zero(&c, (c.locals.get(c.left) else Checking.Local()).value)
+}
+
+// Whether [value] is the number 0.
+positional fn is_zero(c: &Checking.Checking, value: u32) -> bool {
+  return c.draft.code.step(c.draft.code.maker(value)).op == .constant
+      and c.draft.known(value).range == Bounds.exactly(0)
 }
 
 positional fn nested(
@@ -591,7 +596,12 @@ positional fn behind(
   let check = c.checks.get(wrap(own.checks.at + nth)) else { return }
   let loops = c.loops
   let merged = written(&c, own.node, c.tree.node(own.node).next, nowhere)
-  let yes = finish(&c, begin(&c), merged)
+  // Behind the check the merged locals lie where it says. All else that it says is learned from [Checking.Check.kept]
+  // below, and only once: a question gives up after so many facts.
+  let one = begin(&c)
+  c.learned.narrow(&c.draft, check.ask, true)
+  var yes = finish(&c, one, merged)
+  yes.kept = Learned.Kept()
   let two = begin(&c)
   c.learned.narrow(&c.draft, check.ask, false)
   nested_block(&c, own.node) else { c.stop(.deep_statements, own.node) }
@@ -862,7 +872,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     if there.gives != .place or not there.writes { c.stop(.place_that_can_be_written, node) }
     if not c.goes_on() { return }
     if Copies.takes(&c, there) {
-      Copies.whole(&c, there, last)
+      Copies.whole(&c, there, if is_located then own.found else Checking.Found(), last)
       return
     }
     let found = fitted(&c, last, Records.said(&c, there.type))
@@ -935,6 +945,7 @@ positional fn nested_if(c: &Checking.Checking, node: u32) depth Checking.most_ne
   if own.region != nowhere { c.draft.region = own.region }
   if binds {
     c.learned.again(&c.draft, own.kept)
+    Expressions.learn(&c, own.there, true)
     bind_asked(&c, asked, own)
   } else {
     Expressions.learn(&c, ask, true)
@@ -1049,8 +1060,15 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
     own.type = Expressions.said(&c, first)
   }
   if not c.goes_on() { return }
-  var found = Expressions.failing(&c, value, own.type)
-  found = Expressions.taken(&c, found, own.type, value)
+  var found = Checking.Found()
+  if Copies.takes(&c, own.there) {
+    let fails = c.fails
+    c.fails = true
+    found = Expressions.located(&c, value)
+    c.fails = fails
+  } else {
+    found = Expressions.taken(&c, Expressions.failing(&c, value, own.type), own.type, value)
+  }
   if Numbers.is_bare(found) { found = Numbers.settled(&c, found, .i32, value) }
   hand_over(&c)
   if not c.goes_on() { return }
@@ -1606,7 +1624,7 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
 positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
   let from = c.draft.here()
   let table = Expressions.table(&c, over)
-  let all = if table == 0 then Expressions.seen(&c, over) else rows(&c, table)
+  let all = if table == 0 then Expressions.seen(&c, over) else Tables.rows(&c, table)
   if not c.goes_on() { return Rest() }
   // A place that takes no code of its own is worked out again in each turn.
   let is_again = all.length.gives == .number and not all.is_kept
@@ -1641,12 +1659,6 @@ positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
   whole.each = c.name(c.word(node, 1))
   whole_loop(&c, &whole)
   return Rest()
-}
-
-// What a loop over the table with the number [table] - 1 goes over.
-positional fn rows(c: &Checking.Checking, table: u32) -> Places.Seen {
-  let of = (c.tables.get(wrap(table - 1)) else Checking.Table()).of
-  return Places.Seen(length = c.number(.u64, Tables.count(&c, table), c.draft.here()), of = of)
 }
 
 // Has the element that the counter [at] says stand for what the loop [l] calls it.
@@ -2144,7 +2156,8 @@ positional fn put_turns(c: &Checking.Checking, l: &Turns.Loop) {
   c.locals.count = min(c.locals.count, locals)
 }
 
-// Has the loop [l] not take along the results that a turn, of which [went] came, leaves as they are.
+// Has the loop [l] not take along the results that a turn, of which [went] came, leaves as they are, nor `left` if
+// nothing leaves the turn. Each turn begins with 0 there, so nobody asks then whether there is another.
 positional fn drop_idle(c: &Checking.Checking, l: &Turns.Loop, went: Went) {
   let first = sat(c.args.count - l.merged.count)
   var count: u32 = 0
@@ -2152,14 +2165,19 @@ positional fn drop_idle(c: &Checking.Checking, l: &Turns.Loop, went: Went) {
     let at = c.merged.get(wrap(l.merged.at + k)) else { return }
     let param = c.args.get(wrap(first + k)) else { return }
     let start = c.ended.get(wrap(l.starts + k)) else { return }
-    if is_result(&c, at) and ended(&c, went, k).value == param {
+    let end = ended(&c, went, k)
+    if is_result(&c, at) and end.value == param {
       c.draft.code.replace(param, start.value)
+      continue
+    }
+    if c.leaves and at == c.left and l.leaves and not went.dead and is_zero(&c, end.value) {
+      l.leaves = false
       continue
     }
     let _ = c.merged.set(index = wrap(l.merged.at + count), item = at)
     let _ = c.args.set(index = wrap(first + count), item = param)
     let _ = c.ended.set(index = wrap(l.starts + count), item = start)
-    let _ = c.ended.set(index = wrap(went.ended + count), item = ended(&c, went, k))
+    let _ = c.ended.set(index = wrap(went.ended + count), item = end)
     if l.gains != nowhere {
       let _ = c.ended.set(index = wrap(l.gains + count), item = c.ended.get(wrap(l.gains + k)) else Checking.End())
     }

@@ -302,11 +302,7 @@ const rows: [Row] = [
   (.bound_of_1_to_4294967295, "not proved: a bound of 1 to 4,294,967,295", true),
   (.bswap_of_other_values, "`bswap` of other values", false),
   (.built_ins, "what the language has by other names", false),
-  (
-    .call_by_itself_where_a_block_changes_something,
-    "not proved: a call by itself where a block changes something",
-    true
-  ),
+  (.call_by_itself_where_a_block_changes_something, "not proved: a call by itself where a block changes something", true),
   (.call_where_several_things_can_fail, "a call of which several things can fail", false),
   (.calls_of_a_function_that_nothing_says, "calls of a function that nothing says", false),
   (.calls_of_other_things, "calls of other things", false),
@@ -351,11 +347,7 @@ const rows: [Row] = [
   (.enum_to_match, "not proved: an enum to match", true),
   (.enums, "enums", false),
   (.enums_that_hold_values, "enums that hold values", false),
-  (
-    .exported_functions_that_are_handed_what_is_no_number,
-    "exported functions that are handed what is no number",
-    false
-  ),
+  (.exported_functions_that_are_handed_what_is_no_number, "exported functions that are handed what is no number", false),
   (.exported_types_of_another_kind, "exported types of another kind", false),
   (.far_places, "places that lie far behind their address", false),
   (.far_steps, "steps of more than 2147483647 bytes", false),

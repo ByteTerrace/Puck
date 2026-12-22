@@ -234,6 +234,15 @@ export positional fn is_at_most(l: &Learned.Learned, d: &Draft.Draft, a: u32, mo
   return is_low(&l, &d, &sum, &quest, most_steps)
 }
 
+/// Whether [b] is at least [least].
+export positional fn is_reached(l: &Learned.Learned, d: &Draft.Draft, least: i256, b: u32) -> bool {
+  let sum = stack(Sum)
+  add_number(&sum, least)
+  gather(&d, &sum, b, -1)
+  let quest = stack(Quest(left = patience))
+  return is_low(&l, &d, &sum, &quest, most_steps)
+}
+
 positional fn proves(l: &Learned.Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) -> bool {
   let sum = stack(Sum)
   gather(&d, &sum, a, 1)

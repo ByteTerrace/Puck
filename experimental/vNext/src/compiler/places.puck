@@ -83,7 +83,8 @@ export positional fn is_inside(c: &Checking.Checking, a: Checking.Found, more: i
   }
   if a.gives == .number {
     let (of, plus) = Learned.term(&c.draft, b.value)
-    return of == nowhere and sat(a.range.low + more) <= plus
+    let least = sat(a.range.low + more)
+    return if of == nowhere then least <= plus else Sums.is_reached(&c.learned, &c.draft, least, b.value)
   }
   if a.gives != .value { return false }
   return Sums.is_below(&c.learned, &c.draft, a.value, more, b.value)
@@ -520,7 +521,7 @@ export positional fn can_write(c: &Checking.Checking, type: u32) -> bool { retur
 
 positional fn nested_writes(c: &Checking.Checking, type: u32) -> bool depth Checking.most_nested bound Views.most {
   let row = c.row(type).is
-  if row.form == .reference or (row.form == .view and row.marks & .writes != .none) { return true }
-  if row.form == .view or row.form == .array { return can_write(&c, row.of) }
+  if Records.may_change(&c, type) or (row.form == .view and row.marks & .writes != .none) { return true }
+  if row.form == .view or row.form == .reference or row.form == .array { return can_write(&c, row.of) }
   return any(for one in c.members(type) { can_write(&c, one.type) })
 }
