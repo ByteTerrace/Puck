@@ -37,6 +37,9 @@ export const kept: u64 = 1 << 22
 // Block sizes and addresses are multiples of [Memory.aligned].
 const aligned: u64 = Memory.aligned
 
+// Up to this many bytes there is a size class for each multiple of [aligned], and a plain loop clears a block.
+const short: u64 = 128
+
 // Segment size and alignment (4 MiB).
 const segment: u64 = 1 << 22
 
@@ -73,7 +76,7 @@ struct Page {
   size: u32          // Block size in bytes; immutable while any block is allocated (read by other threads).
   made: u32          // Blocks carved from this page since it was assigned a size class.
   room: u32          // Maximum blocks this page can hold.
-  class: u32
+  class: u32 in 0..classes
   clean: bool        // True if blocks on [free] are zeroed except for their next-pointer word.
   asleep: bool       // True while removed from its class ring (full and waiting for frees).
   base: ptr          // Start address of the first block in this page.
@@ -92,8 +95,8 @@ struct Segment {
   range: ptr         // Unaligned base pointer returned by [Pages.reserve].
   free: u64          // Bitmask of unassigned pages in this segment.
   warm: u64          // Subset of [free] pages that still hold committed memory.
-  shift: u32         // Log2 page size in bytes (page length is 1 << [shift]).
-  kind: u32
+  shift: u32 in 0..64  // Log2 page size in bytes, from [shift_of].
+  kind: u32 in 0..kinds
 }
 
 // Header page preceding a dedicated large allocation (> [largest] bytes); the block begins at +[Pages.page].
@@ -166,6 +169,8 @@ fn class_of(last: u64 in 0..largest) -> u32 in 0..classes {
   return (top - 1) * 4 + ((units >> (top - 2)) & 3)
 }
 
+property(last: u64 in 0..short) { class_of(last = last) == last / aligned }
+
 fn size_of(class: u32 in 0..classes) -> u32 in 16..=largest {
   if class < 4 { return (class + 1) * 16 }
   return (5 + class % 4) << (class / 4 + 3)
@@ -176,11 +181,11 @@ property(last: u64 in 0..largest) {
   let size = size_of(class = class)
   last < size and size % aligned == 0
   class == 0 or last >= size_of(class = class - 1)
-  size <= max(last + 1 + (aligned - 1), (last + 1) * 5 / 4 + aligned)
+  size <= last + 1 + max(aligned - 1, (last + 1) / 4)
 }
 
 example {
-  size(Page) == page_bytes and size(Segment) <= pages_at
+  size(Page) == page_bytes and size(Segment) <= pages_at and header <= area
   class_of(last = 47) == 2 and size_of(class = 2) == 48
   size_of(class = small_classes - 1) == 8192 and size_of(class = middle_classes - 1) == 65536
   class_of(last = largest - 1) == classes - 1 and size_of(class = classes - 1) == largest
@@ -190,8 +195,11 @@ fn kind_of(class: u32 in 0..classes) -> u32 in 0..kinds {
   return if class < small_classes then 0 else if class < middle_classes then 1 else 2
 }
 
+// Log2 of the page size for [kind]: 64 KiB, 512 KiB or 4 MiB.
+fn shift_of(kind: u32 in 0..kinds) -> u32 in 16..=22 { return 16 + 3 * kind }
+
 // Bitmask of usable page slots for [kind]; bit 0 is excluded for 64 KiB pages because the segment header occupies it.
-fn pages_of(kind: u32) -> u64 { return if kind == 0 then ~1u64 else if kind == 1 then 255 else 1 }
+fn pages_of(kind: u32 in 0..kinds) -> u64 { return if kind == 0 then ~1u64 else if kind == 1 then 255 else 1 }
 
 fn segment_of(at: ptr) -> ptr { return ptr(u64(at) & ~(segment - 1)) }
 
@@ -199,10 +207,11 @@ fn segment_of(at: ptr) -> ptr { return ptr(u64(at) & ~(segment - 1)) }
 fn numbered(home: ptr, index: u64 in 0..64) -> ptr { return home + pages_at + index * page_bytes }
 fn page_of(at: ptr) -> ptr {
   let home = segment_of(at = at)
-  return numbered(home = home, index = ((u64(at) & (segment - 1)) >> (Segment(home).shift & 63)) & 63)
+  return numbered(home = home, index = ((u64(at) & (segment - 1)) >> Segment(home).shift) & 63)
 }
 
-fn range_at(at: ptr) -> ptr { return ptr(wrap(u64(at) - Pages.page)) }
+// Returns the [Large] header of the block at [at], which is also the start of its reservation.
+fn range_at(at: ptr) -> ptr { return at - Pages.page }
 
 // Only the owner edits these lists. [Segment] and [Large] start with identical pairs of links, so both use the same
 // operations. [list] points to the head pointer.
@@ -241,7 +250,7 @@ fn less(of: ptr, bytes: u64) { let _ = atomic_add(u64, address(Heap(of).held), w
 
 // Appends [page] to the tail of its class ring so it accumulates frees before becoming the active head.
 fn join(of: &Heap, page: &Page) {
-  let class = min(page.class, classes - 1)
+  let class = page.class
   let first = of.first[class]
   if first == address(of.nothing) {
     page.next = address(page)
@@ -257,7 +266,7 @@ fn join(of: &Heap, page: &Page) {
 }
 
 fn leave(of: &Heap, page: &Page) {
-  let class = min(page.class, classes - 1)
+  let class = page.class
   let next = page.next
   let prev = page.prev
   Page(prev).next = next
@@ -314,48 +323,52 @@ fn retire(of: &Heap, page: &Page) {
   of.let_go(&page)
 }
 
-// Returns an unlinked empty [page] to its segment, decommitting it if [Heap.idle] would exceed [kept], and releases
-// the segment if all its pages are free and another roomy segment of the same kind exists.
+// Returns an unlinked empty [page] to its segment. If all pages of the segment are free then, and another segment of
+// the kind has a free page too, the segment is released. Otherwise the page stays committed while [Heap.idle] is at
+// most [kept].
 fn let_go(of: &Heap, page: &Page) {
   let home = segment_of(at = address(page))
   let s = &Segment(home)
   let index = (wrap(u64(address(page)) - u64(home) - pages_at) / page_bytes) & 63
-  let list = address(of.roomy[min(s.kind, kinds - 1)])
   if s.free == 0 {
     unlink(list = address(of.full), item = home)
-    link(list = list, item = home)
+    link(list = address(of.roomy[s.kind]), item = home)
   }
   s.free = s.free | (1u64 << index)
+  s.warm = s.warm | (1u64 << index)
+  wrap(of.idle += page.ready)
   page.soiled = max(page.soiled, u64(page.made) * page.size)
-  if wrap(of.idle + page.ready) <= kept {
-    s.warm = s.warm | (1u64 << index)
-    wrap(of.idle += page.ready)
-  } else {
-    of.cool(&page)
+  if s.free == pages_of(kind = s.kind) and (s.next != null or s.prev != null) {
+    of.drop(home)
+  } else if of.idle > kept {
+    of.cool(home = home, index = index)
   }
-  if s.free == pages_of(kind = s.kind) and (s.next != null or s.prev != null) { of.drop(home) }
 }
 
-// Decommitting discards any data from the previous size class.
-fn cool(of: &Heap, page: &Page) {
-  Pages.decommit(by = &Pages.System(of.by), at = page.base, bytes = page.ready)
+// Decommits the warm page at [index] in segment [home]. Its bytes read as zero when they are committed again.
+fn cool(of: &Heap, home: ptr, index: u64 in 0..64) {
+  let s = &Segment(home)
+  let page = &Page(numbered(home = home, index = index))
+  s.warm = s.warm & ~(1u64 << index)
+  wrap(of.idle -= page.ready)
   less(of = address(of), bytes = page.ready)
+  Pages.decommit(by = &Pages.System(of.by), at = page.base, bytes = page.ready)
   page.ready = 0
   page.soiled = 0
 }
 
-// Release an empty segment. Count its header and only those free pages that still have committed memory.
+// Releases a segment whose pages are all free. Only its header and its warm pages still count as committed.
 fn drop(of: &Heap, home: ptr) {
   let s = &Segment(home)
   var warm = s.warm
-  var bytes = header
+  var idle: u64 = 0
   while warm != 0 bound 64 {
-    wrap(bytes += Page(numbered(home = home, index = tzcnt(warm) & 63)).ready)
+    wrap(idle += Page(numbered(home = home, index = tzcnt(warm) & 63)).ready)
     warm = warm & wrap(warm - 1)
   }
-  of.idle = wrap(of.idle + header - bytes)
-  less(of = address(of), bytes = bytes)
-  unlink(list = address(of.roomy[min(s.kind, kinds - 1)]), item = home)
+  wrap(of.idle -= idle)
+  less(of = address(of), bytes = wrap(header + idle))
+  unlink(list = address(of.roomy[s.kind]), item = home)
   Pages.release(by = &Pages.System(of.by), at = s.range, bytes = segment_range)
 }
 
@@ -374,7 +387,7 @@ fn new_segment(of: &Heap, kind: u32 in 0..kinds) -> bool {
   s.heap = address(of)
   s.range = range
   s.free = pages_of(kind = kind)
-  s.shift = 16 + 3 * kind
+  s.shift = shift_of(kind = kind)
   s.kind = kind
   link(list = address(of.roomy[kind]), item = home)
   more(of = address(of), bytes = header)
@@ -399,7 +412,7 @@ fn new_page(of: &Heap, class: u32 in 0..classes) -> bool {
     unlink(list = address(of.roomy[kind]), item = home)
     link(list = address(of.full), item = home)
   }
-  let length = 1u64 << (16 + 3 * kind)
+  let length = 1u64 << shift_of(kind = kind)
   let start = max(wrap(index * length), area)
   let size = size_of(class = class)
   page.free = null
@@ -418,9 +431,9 @@ fn new_page(of: &Heap, class: u32 in 0..classes) -> bool {
 }
 
 // Carves up to [ahead] bytes (at least one block) from [page] onto [Page.free], committing in [commit_step] chunks.
-// Returns `false` if the OS declines memory.
+// The page must have a block left to carve. Returns `false` if the OS declines memory.
 fn extend(of: &Heap, page: &Page) -> bool {
-  let size = u64(max(page.size, 16))
+  let size = u64(size_of(class = page.class))
   let count = clamp(ahead / size, 1, max(sat(page.room - page.made), 1))
   let from = u64(page.made) * size
   let to = wrap(from + count * size)
@@ -467,9 +480,9 @@ fn refill(of: &Heap, class: u32 in 0..classes) -> bool {
   return of.extend(&Page(of.first[class]))
 }
 
-// For [count] up to 128 bytes, the final store can clear up to 15 extra bytes within the aligned block.
+// Up to [short] bytes, the final store can clear up to 15 extra bytes within the aligned block.
 fn clear(at: ptr, count: u64) {
-  if count <= 128 {
+  if count <= short {
     for i in 0..(count + (aligned - 1)) / aligned { store(u32x4, at + i * aligned, (0, 0, 0, 0)) }
     return
   }
@@ -520,9 +533,9 @@ fn give_large(of: &Heap, bytes: u64) -> ptr {
 /// even on a closed heap. Otherwise returns `null` if [of] is closed, [bytes] exceeds [Pages.most] - [Pages.step] or
 /// allocation fails.
 export fn take(of: &Heap, bytes: u64) -> ptr {
-  // Up to 128 bytes the class index is `last` / [aligned], so most requests finish here.
+  // Up to [short] bytes the class index is `last` / [aligned], so most requests finish here.
   let last = wrap(bytes - 1)
-  if last < 128 {
+  if last < short {
     let page = &Page(of.first[last / aligned])
     let block = page.free
     if block != null {
@@ -537,11 +550,12 @@ export fn take(of: &Heap, bytes: u64) -> ptr {
 
 /// Resizes the block at [at] from [had] to [bytes] bytes and returns its address. The block can come from any heap. An
 /// old size of zero requests a new block. A new size of zero frees the block and returns an aligned sentinel. Failure
-/// returns `null` and leaves the block intact.
+/// returns `null` and leaves the block intact. Shrinking within the same side of [largest] cannot fail.
 ///
 /// `room` uses this operation to resize views. The first min([had], [bytes]) bytes keep their values and any new bytes
 /// are zero. The block moves to [of] if it outgrows its capacity or crosses the [largest] threshold. Blocks larger than
-/// 16 bytes also move when the new size uses at most half the capacity. Otherwise the block stays put.
+/// 16 bytes also move when the new size uses at most half the capacity, unless no smaller block is available. Otherwise
+/// the block stays put.
 export fn resize(of: &Heap, at: ptr, had: u64, bytes: u64) -> ptr {
   if bytes == 0 {
     if had != 0 { of.free(at = at, had = had) }
@@ -550,16 +564,19 @@ export fn resize(of: &Heap, at: ptr, had: u64, bytes: u64) -> ptr {
   if had == 0 { return of.take(bytes) }
   let is_long = had > largest
   let size = if is_long then wrap(Large(range_at(at = at)).range - Pages.page) else u64(Page(page_of(at = at)).size)
-  if bytes <= size and (bytes > size / 2 or size == aligned) and (bytes > largest) == is_long {
-    if bytes > had { Bytes.fill(to = at + had, value = 0, count = bytes - had) }
-    return at
+  let fits = bytes <= size and (bytes > largest) == is_long
+  if not fits or (bytes <= size / 2 and size != aligned) {
+    let same = min(had, bytes)
+    let to = of.give(bytes = bytes, from = same)
+    if to != null {
+      Bytes.copy(to = to, from = at, count = same)
+      of.free(at = at, had = had)
+      return to
+    }
+    if not fits { return null }
   }
-  let same = min(had, bytes)
-  let to = of.give(bytes = bytes, from = same)
-  if to == null { return null }
-  Bytes.copy(to = to, from = at, count = same)
-  of.free(at = at, had = had)
-  return to
+  if bytes > had { Bytes.fill(to = at + had, value = 0, count = bytes - had) }
+  return at
 }
 
 /// Frees the block at [at] from any heap. For [had], pass the nonzero byte count last requested from [take] or
@@ -640,13 +657,18 @@ export fn trim(of: &Heap) {
         of.drop(home)
         continue
       }
-      while s.warm != 0 bound 64 {
-        let page = &Page(numbered(home = home, index = tzcnt(s.warm) & 63))
-        wrap(of.idle -= page.ready)
-        of.cool(&page)
-        s.warm = s.warm & wrap(s.warm - 1)
-      }
+      while s.warm != 0 bound 64 { of.cool(home = home, index = tzcnt(s.warm) & 63) }
     }
+  }
+}
+
+// Releases [first] and all segments after it in its list.
+fn release_all(by: &Pages.System, first: ptr) {
+  var at = first
+  while at != null unbounded {
+    let s = &Segment(at)
+    at = s.next
+    by.release(at = s.range, bytes = segment_range)
   }
 }
 
@@ -655,14 +677,8 @@ export fn trim(of: &Heap) {
 export fn close(of: &Heap) {
   if of.by == null { return }
   let by = &Pages.System(of.by)
-  for list in 0..kinds + 1 {
-    var at = if list < kinds then of.roomy[min(list, kinds - 1)] else of.full
-    while at != null unbounded {
-      let s = &Segment(at)
-      at = s.next
-      by.release(at = s.range, bytes = segment_range)
-    }
-  }
+  for kind in 0..kinds { release_all(by = &by, first = of.roomy[kind]) }
+  release_all(by = &by, first = of.full)
   var at = of.large
   while at != null unbounded {
     let item = at

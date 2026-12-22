@@ -29,7 +29,7 @@ static partial class States {
         foreach (var (world, line) in differ) say(was.TryGetValue(world, out var before) ? $"{world} ends in another state: `{before}` before, `{line}` now" : $"{world} is new: `{line}`");
         foreach (var world in gone) say($"{world} is gone");
         if (broken.Length > 0) return false;
-        if (keep) File.WriteAllText(file, $"# The state of each world after {Ticks} ticks with seed 7 and no input: `puckc states --keep` writes this.\n" + string.Concat(now.Values.Order(StringComparer.Ordinal).Select(l => l + "\n")));
+        if (keep) File.WriteAllText(file, $"# What each world holds after {Ticks} ticks with seed 7 and no input, whatever its machine code is: `puckc states --keep` writes this.\n" + string.Concat(now.Values.Order(StringComparer.Ordinal).Select(l => l + "\n")));
         else if (differ.Length + gone.Length == 0) say($"all {now.Count} worlds end in the state that {Board} says");
         return keep || differ.Length + gone.Length == 0;
     }
@@ -77,9 +77,9 @@ static partial class States {
         var wrong = run.StandardError.ReadToEndAsync();
         var said = run.StandardOutput.ReadToEnd();
         run.WaitForExit();
-        return (world, run.ExitCode, [.. End().Matches(said).Select(m => m.Value.Replace(",", ""))], said + wrong.Result);
+        return (world, run.ExitCode, [.. End().Matches(said).Select(m => $"{m.Groups[1].Value} holds {m.Groups[2].Value}")], said + wrong.Result);
     }
 
-    [GeneratedRegex(@"^\w+ tick \d+, state [0-9a-f]+", RegexOptions.Multiline)]
+    [GeneratedRegex(@"^(\w+ tick \d+), state [0-9a-f]+, holds ([0-9a-f]+)", RegexOptions.Multiline)]
     private static partial Regex End();
 }

@@ -15,7 +15,9 @@
 ///     let longer = room([u64; 2 * count], &from, all) else { return none }
 ///
 /// A successful resize preserves the elements that fit and zeroes any new bytes. Use only the returned view, since the
-/// allocation may have moved. A count of zero frees it. On failure the old view remains valid.
+/// allocation may have moved. A count of zero frees it. On failure the old view remains valid. Even a smaller count can
+/// move the view or fail, since a heap may copy it to a smaller block. An empty old view asks for a new allocation, so
+/// a list can start with no memory.
 ///
 /// Every element starts with all bytes zero, even in structs with nonzero defaults. A zeroed view is empty, so an
 /// element can contain views. The data they reference must live as long as the allocation. In a generic function, use
@@ -23,24 +25,28 @@
 ///
 ///     export fn push(to: &Lists.List(T), item: T, from: &Memory.Source) -> bool where T in zeroed {
 ///
-/// Only a `raw` module can construct a source. `room` calls [Source.take] or [Source.resize] by address using the Puck
-/// calling convention. Both take [Source.of] first and return an address aligned to 16 bytes or `null` on failure.
+/// Only a `raw` module can fill in a source, but any module can copy one and `room` accepts the copy. A zeroed source
+/// has no functions to call, so passing it to `room` is a fault rather than `none`.
 ///
-/// Keep the allocator at a fixed address while its source is in use. Freeing an allocation, resetting past it or
-/// closing the allocator invalidates its views. The language does not check these lifetimes. Allocation is a node
-/// operation. Worlds cannot import `raw` modules or store views in `state`.
+/// Only one thread at a time may use a source. Its allocator must stay at a fixed address. Freeing an allocation,
+/// resetting past it or closing the allocator invalidates its views. The language does not check these lifetimes.
+/// Allocation is a node operation. Worlds cannot import `raw` modules or store views in `state`.
 raw module Memory
 
 /// The alignment of every allocation in bytes. No Puck type needs more.
 export const aligned: u64 = 16
 
-/// A source pairs two allocator functions with the context they share.
+/// A source pairs two allocator functions with the context they share. `room` calls them by address using the Puck
+/// calling convention. Both return an address that is a multiple of [aligned], or `null` on failure. The compiler finds
+/// the members by position, so their order is fixed.
 export struct Source {
-  /// The allocation function takes [of] and a byte count and returns the address of a zeroed block or `null`.
+  /// The allocation function takes [of] and a byte count and returns the address of a zeroed block. A request for zero
+  /// bytes also returns a nonzero address if it succeeds.
   take: ptr
   /// The resize function takes [of], the block address and the old and new sizes in bytes. It returns the new address,
-  /// preserving the common prefix and zeroing any extension. A new size of zero frees the block and returns a nonzero
-  /// address. On failure it returns `null` and leaves the block intact.
+  /// preserving the common prefix and zeroing any extension. An old size of zero means that there is no block, so it
+  /// ignores the address and allocates as [take] does. Otherwise a new size of zero frees the block and returns a
+  /// nonzero address. On failure the block stays intact.
   resize: ptr
   /// Both functions take this pointer to the allocator as their first argument.
   of: ptr

@@ -4,10 +4,10 @@
 /// arbitrary order.
 ///
 ///     let arena = stack(Arenas.Arena)
-///     if not Arenas.open(of = &arena, by = &system, most = 1 << 30) { return false }
+///     if not arena.open(by = &system, most = 1 << 30) { return false }
 ///     let nodes = room([Node; count], &arena.source) else { return false }
 ///     ...
-///     Arenas.close(of = &arena)
+///     arena.close()
 ///
 /// [open] reserves a contiguous range of virtual addresses without committing any pages. Compilers and games can
 /// reserve far more space than they need, then grow in place without copying data or chaining blocks. To reduce system
@@ -38,7 +38,7 @@ const aligned: u64 = Memory.aligned
 export const kept: u64 = 1 << 20
 
 // The least and the most bytes that [grow] commits ahead. A single allocation can require more.
-const least_step: u64 = 65536
+const least_step: u64 = Pages.step
 const most_step: u64 = 1 << 22
 
 /// An arena tracks a byte offset within a contiguous range of addresses.
@@ -50,13 +50,13 @@ export struct Arena {
   /// Base address of the allocation range, or `null` when closed.
   base: ptr
   /// The mark: how many bytes are in use, including alignment padding.
-  used: u64 in 0..=1 << 46 = 0
+  used: u64 in 0..=Pages.most = 0
   /// Committed bytes starting at [base] (equal to [most] for [over] arenas).
-  ready: u64 in 0..=1 << 46 = 0
+  ready: u64 in 0..=Pages.most = 0
   /// Reserved capacity in bytes.
-  most: u64 in 0..=1 << 46 = 0
+  most: u64 in 0..=Pages.most = 0
   /// High-water mark of [used] in bytes, useful for sizing [most].
-  peak: u64 in 0..=1 << 46 = 0
+  peak: u64 in 0..=Pages.most = 0
 }
 
 /// Opens [of] by reserving [most] bytes through [by], rounded up to a multiple of [Pages.step]. No pages are committed
@@ -98,7 +98,7 @@ export fn root(by: &Pages.System, most: u64, bytes: u64) -> ptr {
 /// does not fit.
 export fn over(of: &Arena, room: &[u8]) {
   let at = address(room)
-  let skip = wrap(aligned - u64(at) % aligned) % aligned
+  let skip = wrap(0 - u64(at)) % aligned
   if length(room) < skip {
     of.start(base = null, bytes = 0)
   } else {
@@ -116,25 +116,28 @@ fn start(of: &Arena, base: ptr, bytes: u64) {
 /// Returns `true` if [of] has a base address, even if no bytes remain.
 export fn is_open(of: &Arena) -> bool { return of.base != null }
 
-// Move the mark to byte offset [end] and record the peak. Leave both unchanged on failure.
+// Move the mark to byte offset [end] and record the peak. Leave both unchanged on failure. [Arena.ready] never exceeds
+// [Arena.most], so an offset within the committed bytes needs a single comparison.
 fn move_mark(of: &Arena, end: u64) -> bool {
-  if end > of.most or (end > of.ready and not of.grow(end)) { return false }
+  if end > of.ready {
+    if end > of.most or not of.grow(end) { return false }
+  }
   of.used = end
   of.peak = max(of.peak, end)
   return true
 }
 
 // Commit at least [end] bytes in total. Round the growth target up to a multiple of [least_step].
-fn grow(of: &Arena, end: u64 in 0..=1 << 46) -> bool {
-  let ready = of.ready
+fn grow(of: &Arena, end: u64 in 0..=Pages.most) -> bool {
   if of.by == null { return false }
+  let ready = of.ready
   let ahead = max(end, ready + clamp(ready / 2, least_step, most_step))
   // If the extra space is unavailable, retry with just the pages the allocation needs.
   return of.commit(end = ahead, step = least_step) or of.commit(end = end, step = Pages.page)
 }
 
 // Commits pages up to [end] rounded up to power-of-two [step], capped at [Arena.most].
-fn commit(of: &Arena, end: u64 in 0..=1 << 47, step: u64 in 1..=least_step) -> bool {
+fn commit(of: &Arena, end: u64 in 0..=2 * Pages.most, step: u64 in 1..=least_step) -> bool {
   let ready = of.ready
   let to = min((end + (step - 1)) & ~(step - 1), of.most)
   if to <= ready { return false }
@@ -146,10 +149,10 @@ fn commit(of: &Arena, end: u64 in 0..=1 << 47, step: u64 in 1..=least_step) -> b
 /// Allocates [bytes] zeroed bytes on a 16-byte boundary for `room`. Returns `null` if [of] is closed, the request
 /// exceeds capacity or the system cannot commit enough pages. Even a zero-byte request can consume padding.
 export fn take(of: &Arena, bytes: u64) -> ptr {
-  let base = of.base
-  if base == null or bytes > Pages.most { return null }
+  if bytes > Pages.most { return null }
   let start = (of.used + (aligned - 1)) / aligned * aligned
-  return if of.move_mark(start + bytes) then base + start else null
+  // A closed arena has no capacity. Only zero bytes get past its mark, and their address is the `null` base.
+  return if of.move_mark(start + bytes) then of.base + start else null
 }
 
 /// Resizes the allocation at [at] from [had] to [bytes] bytes and returns its address. Pass the address and size from
@@ -160,13 +163,12 @@ export fn take(of: &Arena, bytes: u64) -> ptr {
 /// or shrinks in place. Earlier blocks move only to grow. Their old space remains in use until [reset]. A new size of
 /// zero frees the block but reclaims space only at the mark. `room` uses this operation to resize views.
 export fn resize(of: &Arena, at: ptr, had: u64, bytes: u64) -> ptr {
-  let base = of.base
-  if base == null or bytes > Pages.most or had > Pages.most { return null }
   if at == null or had == 0 { return of.take(bytes) }
-  let start = wrap(u64(at) - u64(base))
+  let start = wrap(u64(at) - u64(of.base))
   let used = of.used
-  if start > used or had > used - start { return null }
-  if start + had == used {
+  // A block must lie below the mark. In a closed arena none does.
+  if bytes > Pages.most or start > used or had > used - start { return null }
+  if had == used - start {
     // Clear the discarded tail before moving the mark so the next allocation sees zeros.
     if bytes < had { Bytes.fill(to = at + bytes, value = 0, count = had - bytes) }
     return if of.move_mark(start + bytes) then at else null
@@ -178,7 +180,7 @@ export fn resize(of: &Arena, at: ptr, had: u64, bytes: u64) -> ptr {
 }
 
 /// Returns the current byte offset in [of]. Pass it to [reset] to discard subsequent allocations.
-export fn mark(of: &Arena) -> u64 in 0..=1 << 46 { return of.used }
+export fn mark(of: &Arena) -> u64 in 0..=Pages.most { return of.used }
 
 /// Rewinds [of] to byte offset [to] and invalidates views into the discarded bytes. Pass a saved [mark]. Zero empties
 /// the arena and would erase the header of a [root] arena. Offsets at or above the mark have no effect. The arena
@@ -197,6 +199,7 @@ export fn reset(of: &Arena, to: u64) {
       of.ready = stay
     }
   }
+  // The mark never exceeds [Arena.ready] and [to] is below both, so `sat` cannot change this count.
   Bytes.fill(to = base + to, value = 0, count = sat(min(used, of.ready) - to))
   of.used = to
 }
@@ -276,7 +279,8 @@ property(seed: u64, steps: u32 in 0..=200, from: u32 in 0..16) {
     arena.resize(at = base + used + 16, had = 1, bytes = 1) == null
   }
   arena.close()
-  not arena.is_open() and arena.take(16) == null
+  not arena.is_open() and arena.take(16) == null and arena.take(0) == null
+  arena.resize(at = base, had = 1, bytes = 1) == null
 }
 
 example {
@@ -316,12 +320,12 @@ export fn close(of: &Arena) {
   let by = of.by
   let most = of.most
   of.start(base = null, bytes = 0)
-  // Release the range last because [root] can place [of] inside it.
-  if base != null and by != null { Pages.release(by = &Pages.System(by), at = base, bytes = most) }
+  // Only an arena from [open] has a system. Release the range last because [root] can place [of] inside it.
+  if by != null { Pages.release(by = &Pages.System(by), at = base, bytes = most) }
 }
 
 /// Returns the number of bytes in use, including padding and space left behind by [resize].
-export fn in_use(of: &Arena) -> u64 in 0..=1 << 46 { return of.used }
+export fn in_use(of: &Arena) -> u64 in 0..=Pages.most { return of.used }
 
 /// Returns the committed byte count for [of] or the usable buffer size for an arena opened with [over].
-export fn held(of: &Arena) -> u64 in 0..=1 << 46 { return of.ready }
+export fn held(of: &Arena) -> u64 in 0..=Pages.most { return of.ready }
