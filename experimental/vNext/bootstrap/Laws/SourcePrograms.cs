@@ -224,10 +224,11 @@ public static class SourcePrograms {
             Line("}");
         }
 
-        // Declare a variable modified only by steps inside loops so its range follows from iteration counts.
+        // Declare a variable modified only by steps inside loops so its range follows from iteration counts. A fixed-point one often starts at an end of its type,
+        // where a step stops.
         void Counter() {
             var (name, type) = ($"n{next++}", Pick("u32", "i64", "fixed64"));
-            Line($"var {name}: {type} = {Pick("0", "3")}");
+            Line($"var {name}: {type} = {(type == "fixed64" ? Pick("0", "3", "140737488355327", "-140737488355327", "-140737488355324") : Pick("0", "3"))}");
             scope.Add((name, type, false));
             counters.Add((name, type));
         }
@@ -235,6 +236,13 @@ public static class SourcePrograms {
         void Statement() {
             if (loops > 0 && counters.Count > 0 && rng.Next(4) == 0) {
                 var (name, type) = counters[rng.Next(counters.Count)];
+                // One step takes back what the other adds, unless one of them stops.
+                if (type == "fixed64" && rng.Next(3) > 0) {
+                    var (by, first) = (Pick("4", "0.5", "100", $"clamp({Value(type, 1)}, 1, 9)"), rng.Next(2) == 0);
+                    Line($"{name} {(first ? "+=" : "-=")} {by}");
+                    Line($"{name} {(first ? "-=" : "+=")} {by}");
+                    return;
+                }
                 Line($"{name} = {name} {(type == "u32" ? "+" : Pick("+", "-"))} {(type == "fixed64" ? $"clamp({Value(type, 1)}, -1, 2) * {Pick("0.625", "1")}" : Pick("1", "2", $"({Value(type, 1)} & 7)"))}");
                 return;
             }
@@ -465,7 +473,7 @@ public static class SourcePrograms {
 
     // Runs 20 programs (10 tick/raw-struct and 10 array-walking), iteratively repaired with compiler edits.
     // The interpreter also runs each one after every pass of the back end, which finds a pass that claims an unproved result (Passes).
-    public static void ProofsHold() => Console.WriteLine($"front/proofs-hold: {Check(10, 3)}");
+    public static void ProofsHold() => Console.WriteLine($"front/proofs-hold: {Check(10, 1)}");
 
     // Checks 2 * programs generated two-module cases for the given seed.
     public static Beliefs Check(int programs, int seed) {
