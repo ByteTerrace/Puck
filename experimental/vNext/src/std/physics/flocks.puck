@@ -707,7 +707,7 @@ export struct Flight {
   /// How much each steering term counts.
   weights: Weights
   /// How far an agent sees, which is the cell width of the grid.
-  width: fixed64 in raw_step..=32768
+  width: fixed64 in SpatialGrid.finest..=SpatialGrid.widest
   /// How many candidates it looks at.
   budget: u32
   /// How many of the nearest it steers by.
@@ -730,7 +730,7 @@ fn agent(
   let a = agents[i]
   let neighbors = stack([Neighbor; flight.kept])
   var n: u64 = 0
-  let work = SpatialGrid.for_each_nearest(
+  let found = SpatialGrid.for_each_nearest(
     origin = a.position,
     radius = flight.width,
     width = flight.width,
@@ -753,7 +753,7 @@ fn agent(
       }
     },
   ) else { return none }
-  if n != work.written or n > length(neighbors) { return none }
+  if n != found or n > length(neighbors) { return none }
   return evaluate(
     own = a.index,
     velocity = velocities[i],
@@ -816,10 +816,12 @@ export fn step(
   let n = length(agents)
   if n > SpatialGrid.max_points { return false }
   let placed = stack([SpatialGrid.CellEntry; n])
-  let cells = stack([SpatialGrid.Cell; n])
-  let count = SpatialGrid.rebuild(points = agents, width = flight.width, placed = placed, cells = cells) else {
-    return false
-  }
+  let cells = SpatialGrid.rebuild(
+    points = agents,
+    width = flight.width,
+    placed = placed,
+    cells = stack([SpatialGrid.Cell; n]),
+  ) else { return false }
   for i in 0..length(agents) {
     let s = agent(
       agents = agents,
@@ -829,7 +831,7 @@ export fn step(
       tick = tick,
       flight = flight,
       placed = placed,
-      cells = cells[0..count],
+      cells = cells,
     ) else { return false }
     let travel: fixed64x3 = s.desired * dt
     moved[i] = SpatialGrid.Point(index = agents[i].index, position = agents[i].position + travel) else { return false }
