@@ -5,13 +5,14 @@
 /// the standard asks (§2.8), so that equal shaders are equal words.
 module ShaderWords
 import Growable
+import Indexes
 import Kinds
 import Lists
-import Maps
 import Memory
 import Pir
 import ShaderCode
 import Spirv
+import Views
 
 /// An input or output of a shader.
 export positional struct Port {
@@ -51,7 +52,7 @@ struct Writer {
   globals: Lists.List(u32)       // types, constants and variables
   code: Lists.List(u32)
   names: Lists.List(u32)         // what the entry point names
-  known: Maps.Index              // the types and constants by where they stand in [globals]
+  known: Indexes.Index           // the types and constants by where they stand in [globals]
   ids: Lists.List(u32)           // the id of each value, or 0
   labels: Lists.List(u32)        // the id of each block, or 0
   next: u32                      // the next id
@@ -95,7 +96,7 @@ positional fn unique(w: &Writer, code: Spirv.Code, operands: [u32]) -> u32 {
   let own: u32 = if u16(code) < u16(Spirv.Code.constant_true) then 0 else 1
   let n = length(operands)
   let head = code.head(n)
-  let next: u32 in 0..=Maps.most = w.globals.count else {
+  let next: u32 in 0..=Indexes.most = w.globals.count else {
     w.full = true
     return 0
   }
@@ -396,7 +397,7 @@ positional fn order_blocks(w: &Writer, g: &ShaderCode.Graph, order: &Lists.List(
       w.put(&path, to)
     }
   }
-  Lists.reverse(items = order.used())
+  Views.reverse(items = order.used())
 }
 
 // ---- the module
