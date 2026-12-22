@@ -504,6 +504,11 @@ export positional fn may_write(c: &Checking.Checking, node: u32) -> bool {
 /// Forgets what every place holds, since nobody knows what is written.
 export positional fn forget(c: &Checking.Checking) { c.learned.wrote(&c.draft, Learned.Spot(), 0) }
 
+/// Notes that something was written to all of the place [at].
+export positional fn wrote(c: &Checking.Checking, at: Checking.Found) {
+  c.learned.wrote(&c.draft, spot(&c, at), c.row(at.type).bytes)
+}
+
 /// Whether a value of [type] lets whoever has it write to memory.
 export positional fn can_write(c: &Checking.Checking, type: u32) -> bool { return nested_writes(&c, type) else true }
 

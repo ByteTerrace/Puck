@@ -834,6 +834,14 @@ positional fn take_apart(c: &Checking.Checking, at: u32) {
     stand(&c, made, number(&c, c.draft.known(made).range.low))
   } else if op == .prove {
     stand(&c, made, parts(&c, one))
+  } else if op == .vector {
+    // [Payloads] has the words of a number, and
+    let words = c.draft.words.count
+    for k in 0..Limbs.words { c.draft.code.room.push(&c.draft.words, code.read_at(at, k)) }
+    stand(&c, made, Number(at = words, count = Limbs.words))
+  } else if op == .extract {
+    // takes one of them.
+    stand(&c, made, of(&c, [word(&c, parts(&c, one), wrap(u32(step.number)))]))
   } else if op == .select {
     let a = parts(&c, two)
     let b = parts(&c, code.read_at(at, 2))
