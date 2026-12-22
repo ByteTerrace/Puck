@@ -443,7 +443,7 @@ positional fn behaviour(c: &Checking.Checking, node: u32) -> Checking.Said {
   let last = c.part(node, max(c.count(node), 1) - 1)
   let parts: &[Types.Part] = c.kept.zeros(c.count(all))
   var gives = Checking.Said()
-  if last != all { gives = nested_given(&c, last) else Checking.Said() }
+  if last != all { gives = nested_said(&c, last) else Checking.Said() }
   if c.kind(wrap(node - 1)) != .Parameter { c.stop("not proved: a type for this place", node) }
   if is_lent(&c, gives.type) { c.stop("not proved: a function that gives a value", node) }
   for k in 0..length(parts) {
@@ -456,13 +456,6 @@ positional fn behaviour(c: &Checking.Checking, node: u32) -> Checking.Said {
   return Checking.Said(
     type = c.entered(Types.Type(form = .behaviour, of = gives.type, parts = types.enter_parts(parts))),
   )
-}
-
-positional fn nested_given(
-  c: &Checking.Checking,
-  node: u32,
-) -> Checking.Said depth Checking.most_nested bound Views.most {
-  return given(&c, node)
 }
 
 // Whether a value of [type] is a place in memory, or holds one.
@@ -2908,7 +2901,7 @@ positional fn nested_kept(
       return never(&c, "not proved: a value of the type of its place", node)
     }
     if open { return never(&c, "optional values", node) }
-    return repacked(&c, found, type)
+    return Payloads.repacked(&c, found, type)
   }
   var value = found
   if of.kind != .none {
@@ -2930,19 +2923,6 @@ positional fn nested_kept(
 positional fn missing(c: &Checking.Checking, type: u32, open: bool) -> Checking.Found {
   if open { return Optionals.nothing(&c, type) }
   return Payloads.filled(&c, type, Types.Part(number = c.limit(0)), Checking.Found())
-}
-
-// [found], which a function gave, as a value of the type [type] that something keeps.
-positional fn repacked(c: &Checking.Checking, found: Checking.Found, type: u32) -> Checking.Found {
-  let own = Optionals.opened(&c, found)
-  let was = c.draft.open()
-  let a = Payloads.filled(&c, type, Payloads.some(&c, type), own.value)
-  let yes = c.draft.shut(was)
-  let _ = c.draft.open()
-  let b = missing(&c, type, false)
-  let no = c.draft.shut(was)
-  if not c.goes_on() { return Checking.Found() }
-  return Optionals.kept(&c, Records.choice(&c, own.there, a, b, yes, no, .guessed))
 }
 
 // The choice [node] of an optional value of [type].

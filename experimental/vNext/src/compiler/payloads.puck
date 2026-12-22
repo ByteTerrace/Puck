@@ -12,6 +12,7 @@ import Bounds
 import Checking
 import Kinds
 import Operators
+import Optionals
 import Pir
 import Records
 import Types
@@ -320,4 +321,17 @@ export positional fn opened(c: &Checking.Checking, found: Checking.Found) -> Che
   there.fresh = true
   c.kept.push(&c.parts, there)
   return Records.made(&c, c.entered(Types.Type(form = .maybe, of = own.type)), from)
+}
+
+/// [found], which a function gave, as a value of the type [type] that something keeps.
+export positional fn repacked(c: &Checking.Checking, found: Checking.Found, type: u32) -> Checking.Found {
+  let own = Optionals.opened(&c, found)
+  let was = c.draft.open()
+  let a = filled(&c, type, some(&c, type), own.value)
+  let yes = c.draft.shut(was)
+  let _ = c.draft.open()
+  let b = filled(&c, type, Types.Part(number = c.limit(0)), Checking.Found())
+  let no = c.draft.shut(was)
+  if not c.goes_on() { return Checking.Found() }
+  return Optionals.kept(&c, Records.choice(&c, own.there, a, b, yes, no, .guessed))
 }
