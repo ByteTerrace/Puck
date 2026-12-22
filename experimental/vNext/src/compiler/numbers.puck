@@ -579,19 +579,18 @@ export positional fn beside(
   return settled(&c, found, wider(kind.is_signed(), found.range, true), node)
 }
 
-/// What `kind(...)` makes of [of], with [mode] for what does not fit.
+/// What `kind(...)` makes of [a], with [mode] for what does not fit. An `else` around says nothing of that: it is asked
+/// for a value that is not there, and not for one that the source says to be another.
 export positional fn converted(
   c: &Checking.Checking,
-  of: Checking.Found,
+  a: Checking.Found,
   kind: Kinds.Kind,
   mode: Pir.Mode,
   node: u32,
 ) -> Checking.Found {
-  var a = of
   if a.kind.is_float() or kind.is_float() { return Reals.converted(&c, a, kind, node) }
   if a.kind.is_fixed() or kind.is_fixed() { return Fixed.converted(&c, a, kind, node) }
   if not c.goes_on() or a.kind == kind { return a }
-  if mode == .proved and a.kind.is_integer() and kind.is_integer() { a = Elses.within(&c, a, Bounds.full(kind)) }
   if (a.kind == .ptr and kind == .u64) or (a.kind == .u64 and kind == .ptr) {
     c.reaches()
     return Operators.convert(&c, .convert, a, kind, Bounds.full(kind))

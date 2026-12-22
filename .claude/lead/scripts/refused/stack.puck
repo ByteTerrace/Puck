@@ -1,0 +1,56 @@
+raw module Scratch
+const size: u32 = 24
+struct A { a: u32 = 3 }
+struct B { a: u32 in 3..=5 }
+// ---
+fn t1(n: u64) -> u64 { let v = stack([u8; n]) return length(v) }
+
+fn t2(n: u64 in 0..=100) -> u64 { let v = stack([u64; n]) return length(v) }
+
+fn t3(n: u64 in 0..=200000) -> u64 { let v = stack([u64; n]) return length(v) }
+
+fn t4(n: u32 in 0..=100) -> u64 { let v = stack([u64; n + 1]) return length(v) }
+
+fn t5(n: i32 in -1..=100) -> u64 { let v = stack([u64; n]) return length(v) }
+
+fn t6(n: u32 in 0..=100) -> u64 { let v = stack([A; n]) return length(v) }
+
+fn t7(n: u32 in 0..=100) -> u64 { let v = stack([B; n]) return length(v) }
+
+fn t8() -> ptr { return stack(0) }
+
+fn t9() -> ptr { return stack(7 / 2) }
+
+fn t10(n: u32 in 1..=100) -> ptr { return stack(n) }
+
+fn t11() -> ptr { return stack(3.5) }
+
+fn t12() -> ptr { return stack(2000000) }
+
+fn t13() -> ptr { return stack(size) }
+
+fn t14() -> ptr { return stack("abc") }
+
+fn t15(n: u8) -> u64 { let v = stack([u8; n]) v[3] = 1 return length(v) }
+
+fn t16(n: u8) -> u64 { let v = stack([u8; float32(n)]) return length(v) }
+
+fn t17(n: u8) -> u64 { let v = stack([u8; 7 / 2]) return length(v) }
+
+fn t18() -> ptr { return stack(-4) }
+
+fn t19() -> ptr { return stack(true) }
+
+fn t20() -> ptr { return stack(4 * 5) }
+
+fn t21() -> ptr { return stack(size + 4) }
+
+fn t22(n: u32 in 0..=0) -> u64 { let v = stack([u64; n]) return length(v) }
+
+fn t23(n: u8) -> u64 { let v = stack([u8; n]) return length(v) + length(v) }
+
+fn t24(n: u8 in 1..=9) -> u8 { let v = stack([u8; n]) v[0] = 4 return v[0] }
+
+fn t25(n: u8 in 1..=9) -> &[u8] { return stack([u8; n]) }
+
+fn t26(n: u32) -> ptr { return stack(u32(7)) }

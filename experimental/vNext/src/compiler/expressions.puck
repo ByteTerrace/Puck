@@ -3233,7 +3233,7 @@ positional fn buffer(c: &Checking.Checking, first: u32, node: u32) -> Checking.F
   let is_type = type != 0
   if not c.goes_on() { return Checking.Found() }
   if not is_type {
-    let like = lying(&c, expression(&c, first, Checking.Want(several = true)))
+    let like = valued(&c, first, expression(&c, first, Checking.Want(several = true)))
     if not c.goes_on() { return like }
     c.draft.cut(from)
     // A number alone says how many bytes there are.
@@ -3508,7 +3508,7 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
     return optional(&c, inner, to) else never(&c, .deep_expressions, node)
   }
   if to.kind == .none {
-    let found = lying(&c, expression(&c, node, Checking.Want(type = to.type, several = true)))
+    let found = valued(&c, node, expression(&c, node, Checking.Want(type = to.type, several = true)))
     if not c.goes_on() or (found.gives == .parts and Records.are_alike(&c, found, to.type)) { return found }
     if found.gives == .parts and c.row(to.type).is.form == .record and Records.stands_for(&c, found.type, to.type) {
       var own = found
@@ -3707,17 +3707,18 @@ positional fn rather(
   c: &Checking.Checking,
   node: u32,
   nth: u32,
-  want: Checking.Want,
+  asks: Checking.Want,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   let from = c.checks.count
   let before = c.draft.here()
-  let is_whole = Optionals.is_one(&c, want.type)
+  var want = asks
+  var is_whole = Optionals.is_one(&c, want.type)
   var place = if is_whole then Optionals.inner(&c, want.type) else Checking.Said(type = want.type, kind = want.kind)
   place.limits = Bounds.full(place.kind)
   // A `wrap` there is one in the type of its operands: what does not fit the place then is what the `else` is for.
-  let one_ = alternative(&c, node, nth)
-  let is_cut = place.kind.is_integer() and is_wrap(&c, ungrouped(&c, one_))
-  let found = failing(&c, one_, if is_cut then Checking.Said() else place)
+  let own_node = alternative(&c, node, nth)
+  let is_cut = place.kind.is_integer() and is_wrap(&c, ungrouped(&c, own_node))
+  let found = failing(&c, own_node, if is_cut then Checking.Said() else place)
   if not c.goes_on() { return found }
   let is_alone = c.checks.count == from
   let is_there = is_alone and not (is_cut and found.kind != place.kind)
@@ -3725,6 +3726,11 @@ positional fn rather(
     return if c.turn.is_tried then Records.anything(&c, found) else never(&c, .something_that_can_fail, node)
   }
   let to = if Optionals.is_one(&c, found.type) then Optionals.inner(&c, found.type) else said_of(found)
+  if c.fails and place.type == 0 and may_miss(&c, ungrouped(&c, c.part(node, 1))) {
+    // The last may be none too, and so may all of it, for which the `else` around is.
+    is_whole = true
+    want = Checking.Want(type = Optionals.type_of(&c, to.type), several = true)
+  }
   if not is_alone or (place.kind != .none and place.kind != to.kind) {
     return checked(&c, node, nth, want, taken(&c, found, place, node), from, before)
   }
@@ -3846,12 +3852,10 @@ export positional fn failing(c: &Checking.Checking, node: u32, to: Checking.Said
   let inner = ungrouped(&c, node)
   let is_optional = Payloads.is_optional(&c, to.type)
   let is_view = Records.is_view(&c, to.type) and not may_miss(&c, inner)
-  // Of `a else b` the second may give none too, for which whoever asked has an answer.
-  let last = if c.kind(inner) == .Instead then missing_type(&c, ungrouped(&c, c.part(inner, 1))) else 0
   var found = if is_optional or is_view then strict_fitted(&c, node, to)
-      else if last != 0 and to.type == 0 then strict(&c, inner, Checking.Want(type = last, several = true))
       else if may_miss(&c, inner) or to.kind == .none or c.kind(inner) == .Instead then alone(&c, node, to)
       else strict_fitted(&c, node, to)
+  if to.type != 0 and c.row(to.type).is.form == .record { found = valued(&c, node, found) }
   c.keeps = outer
   c.fails = fails
   return if c.goes_on() and not is_optional and Payloads.is_optional(&c, found.type) then Payloads.opened(&c, found)
@@ -3886,6 +3890,10 @@ export positional fn taken(
   if not c.goes_on() { return found }
   if not Optionals.is_one(&c, found.type) {
     // A narrower number is converted where it is there: `load(u8, v) else 0` as a u32.
+    if to.type != 0 and to.kind == .none and c.row(to.type).is.form == .record {
+      let is_right = Records.are_alike(&c, found, to.type) or Records.stands_for(&c, found.type, to.type)
+      return if is_right then found else never(&c, .value_of_the_type_of_its_place, node)
+    }
     let differs = found.kind != to.kind and found.kind.is_integer() and to.kind.is_integer()
     if not differs or c.row(found.type).is.form != .plain { return found }
     let fails = c.fails

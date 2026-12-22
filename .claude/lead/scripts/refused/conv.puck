@@ -1,0 +1,53 @@
+raw module Scratch
+fn mu(n: u32) -> u32? { if n > 3 { return none } return n }
+fn mk(n: u32) -> u32 { return n & 3 }
+fn mo(n: u8) -> u32? { if n > 3 { return none } return n }
+struct R { a: u8 b: u32 }
+// ---
+fn i1(n: i64) -> u8 { let x = u8(n) else { return 0 } return x }
+
+fn i2(n: i64) -> u32 { let x: u32 = u8(n) + 1 else { return 0 } return x }
+
+fn i3(n: i64) -> u32 { let x: u32 = u32(n) + 1 else { return 0 } return x }
+
+fn i4(n: i64) -> u32 { let x = mk(n = u32(n)) else { return 0 } return x }
+
+fn i5(n: i64) -> u32 { let x = mo(n = u8(n)) else { return 0 } return x }
+
+fn i6(w: [u8], n: i64, k: u64) -> u32 { let x: u32 = w[k] + u8(n) else { return 0 } return x }
+
+fn i7(w: [u8], n: i64, k: u64) -> u32 { let x: u32 = u32(w[k]) else { return 0 } return x }
+
+fn i8x(w: [u8], n: i64, k: u64) -> u32 { let x: u32 = u8(u16(n)) else { return 0 } return x }
+
+fn i9(w: [i64], k: u64) -> u32 { let x: u32 = u8(w[k]) else { return 0 } return x }
+
+fn j1(n: i64) -> u32 { let x: u32 = min(u8(n), 4) else { return 0 } return x }
+
+fn j2(n: i64) -> bool { let x = u8(n) == 4 else { return false } return x }
+
+fn j3(b: bool, n: i64) -> u32 { let x: u32 = if b then u8(n) else 3 else { return 0 } return x }
+
+fn j4(n: i64) -> R { let x = R(a = u8(n), b = 3) else { return R() } return x }
+
+fn j5(n: i64) -> R { let x = R(a = n, b = 3) else { return R() } return x }
+
+fn j6(v: [u32], n: i64) -> u32 { return v[n] else 0 }
+
+fn j7(v: [u32], n: i64) -> u32 { if let x = v[u64(n)] { return x } return 0 }
+
+fn j8(v: &[u32], n: i64) { v[u64(n)] = 4 else { return } }
+
+fn j9(v: &[u8], n: i64, k: u64) { v[k] = u8(n) else { return } }
+
+fn k1(v: &[u8], n: i64) { v[u64(n)] += 1 else { return } }
+
+fn k2(v: [[u8]], n: i64, k: u64) -> u8 { return v[k][u64(n)] else 0 }
+
+fn k3(v: [u8], n: i64) -> u8 { return v[wrap(u64(n)) + 1] else 0 }
+
+fn k4(v: [u8], n: u64) -> u8 { return v[u32(n)..][0] else 0 }
+
+fn k5(v: [u8], n: u64) -> [u8] { return v[u32(n)..u32(n)] else v }
+
+fn k6(v: [u8], w: [u64], n: u64) -> u8 { return v[u32(w[n])] else 0 }

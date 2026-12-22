@@ -1,0 +1,134 @@
+raw module Scratch
+// ---
+fn a1(a: u32 in 0..=4, b: u32 in 0..=3, v: [u8; 4]) -> u8 {
+  if a + b >= 4 { return 0 }
+  return v[a + b]
+}
+
+fn a2(a: u32 in 0..=4, b: u32 in 0..=3, v: [u8; 4]) -> u8 {
+  if a + b > 4 { return 0 }
+  return v[a + b]
+}
+
+fn a3(a: u32, b: u32 in 0..=3, v: [u8; 4]) -> u8 {
+  if a >= 4 { return 0 }
+  if a + b >= 4 { return 0 }
+  return v[a + b]
+}
+
+fn a4(a: u32 in 0..=9, v: [u8; 4]) -> u8 {
+  for b in 0..a {
+    if a + b >= 4 { break }
+    return v[a + b]
+  }
+  return 1
+}
+
+fn a5(v: [u8; 4], n: u32) -> u8 {
+  var a: u32 = 0
+  var s: u8 = 0
+  for k in 0..n {
+    for b in 0..n {
+      if a + b >= 4 { break }
+      s = v[a + b]
+    }
+    a = sat(a + n)
+  }
+  return s
+}
+
+fn a6(v: [u8; 4], a: u32, b: u32) -> u8 {
+  if u64(a) + u64(b) >= 4 { return 1 }
+  return v[a + b]
+}
+
+fn a7(v: [u8; 4], a: u32, b: u32) -> u8 {
+  if wrap(a + b) >= 4 { return 1 }
+  return v[a + b]
+}
+
+fn a8(v: [u8; 4], a: u32, b: u32) -> u8 {
+  if a + b >= 4 { return 1 }
+  return v[a + b]
+}
+
+fn a9(v: [u8; 4], a: u32, b: u32) -> u8 {
+  if a + b >= 4 { return 1 }
+  return v[a + b + 1]
+}
+
+fn b1(v: [u8; 4], a: u32 in 0..=9, b: u32 in 0..=9) -> u8 {
+  if a + b >= 4 { return 1 }
+  return v[a + b]
+}
+
+fn b2(v: [u8; 4], a: u32 in 0..=9, b: u32 in 0..=9) -> u8 {
+  if a + b >= 4 { return v[a + b] }
+  return 0
+}
+
+fn b3(v: [u8; 4], a: u32 in 0..=9, b: u32 in 0..=9) -> u8 {
+  if a + b < 4 { return v[b + a] }
+  return v[a + b]
+}
+
+fn b4(v: [u8; 4], a: u32 in 0..=9, b: u32 in 0..=9, c: u32 in 0..=2) -> u8 {
+  if a + b + c >= 4 { return 0 }
+  return v[a + b]
+}
+
+fn b5(v: [u8; 4], a: u32 in 0..=9, b: u32 in 0..=9, c: u32 in 0..=2) -> u8 {
+  if a + b >= 3 { return 0 }
+  return v[a + b + c]
+}
+
+fn b6(v: [u8; 4], a: u32 in 0..=9, b: i32 in -2..=9) -> u8 {
+  if i64(a) + b >= 4 { return 0 }
+  return v[a]
+}
+
+fn b7(v: [u8; 4], a: u32 in 0..=9, b: u32 in 0..=9) -> u8 {
+  var x: u32 in 0..=9 = a
+  if x + b >= 4 { return 0 }
+  x = 9
+  return v[x + b]
+}
+
+fn b8(v: [u8; 4], a: u32 in 10..=19, b: u32 in 0..=9) -> u8 {
+  if a - b >= 4 { return 0 }
+  return v[a - b]
+}
+
+fn b9(v: [u8; 4], a: u32 in 10..=19, b: u32 in 0..=9) -> u8 {
+  if a - b >= 4 { return 0 }
+  return v[a - 10]
+}
+
+fn c1(v: [u8; 8], a: u32 in 0..=9, b: u32 in 0..=9) -> u8 {
+  if a + b >= 4 { return 0 }
+  return v[2 * a + 2 * b]
+}
+
+fn c2(v: [u8; 7], a: u32 in 0..=9, b: u32 in 0..=9) -> u8 {
+  if a + b >= 4 { return 0 }
+  return v[2 * a + 2 * b + 1]
+}
+
+fn c3(v: [u8; 4], a: u32 in 0..=9, b: u32 in 0..=9) -> [u8] {
+  if a + b > 4 { return v[0..1] }
+  return v[a..a + b]
+}
+
+fn c4(v: [u8; 4], a: u32 in 0..=9, b: u32 in 0..=9) -> [u8] {
+  if a + b > 5 { return v[0..1] }
+  return v[a..a + b]
+}
+
+fn c5(v: [u8; 4], n: u32) -> u8 {
+  var a: u32 in 0..=9 = 0
+  for k in 0..n {
+    if a + k >= 4 { break }
+    a = 9
+  }
+  return v[a]
+}
