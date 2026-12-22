@@ -56,7 +56,7 @@ static class MemberLaws {
                 int some, ran;
                 try {
                     (some, _, ran) = X64Forms.Ran(seed, 1, w => w == word, Ran);
-                } catch (Exception e) when (e is not LawFailure) {
+                } catch (Exception e) when (!Schedule.Told(e)) {
                     throw new LawFailure($"`{word}` ({op.GetType().Name}.{op}): {Stage(e)} threw {e.GetType().Name}: {e.Message}");
                 }
                 Assert.True(some > 0, $"`{word}` ({op.GetType().Name}.{op}): no form of it parses and verifies, so nothing runs it");

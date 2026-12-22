@@ -142,6 +142,12 @@ public static class Schedule {
         }
     }
 
+    /// <summary>
+    /// Whether a law lets <paramref name="e"/> through as it is and does not tell it as a failure of its own: a failure it has told already, or memory that ran out
+    /// beside other laws, which the run then gives the law alone.
+    /// </summary>
+    public static bool Told(Exception e) => e is LawFailure || e is OutOfMemoryException && Planted != 4;
+
     static bool OutOfMemory(Exception e) => e switch {
         OutOfMemoryException => true,
         AggregateException a => a.InnerExceptions.Any(OutOfMemory),
@@ -150,12 +156,12 @@ public static class Schedule {
 
     /// <summary>
     /// laws/schedule: a run of four made-up laws, one that passes and writes a line that reads like an error, one that runs
-    /// out of memory beside others and passes alone, one that is late beside others and passes, and one that fails. Each
+    /// out of memory beside others, through a catch that tells other exceptions as its failure (<see cref="Told"/>), and passes alone, one that is late beside others and passes, and one that fails. Each
     /// mistake that <see cref="Planted"/> names must make the run say something else.
     /// </summary>
     public static void Hold() {
         if (Wrong() is { } now) throw new LawFailure($"laws/schedule: {now}");
-        foreach (var plant in new[] { 1, 2, 3 }) {
+        foreach (var plant in new[] { 1, 2, 3, 4 }) {
             Schedule.plant.Value = plant;
             try {
                 Assert.True(Wrong() is not null, $"laws/schedule: planted mistake {plant} goes unnoticed");
@@ -163,7 +169,7 @@ public static class Schedule {
                 Schedule.plant.Value = 0;
             }
         }
-        Console.WriteLine("laws/schedule: memory and time beside others, a passing law's own lines and a failure told as they are; 3 planted mistakes noticed");
+        Console.WriteLine("laws/schedule: memory and time beside others, a passing law's own lines and a failure told as they are; 4 planted mistakes noticed");
     }
 
     /// <summary>What is wrong with a run of the made-up laws, or null.</summary>
@@ -174,7 +180,12 @@ public static class Schedule {
         Law[] laws = [
             new("t/fine", () => Console.WriteLine("t/fine: 3 things\nfine.puck:1:1: error D002: written by a law that passes")),
             new("t/memory", () => {
-                if (Interlocked.Increment(ref tries) == 1) throw new OutOfMemoryException("made up");
+                // As a law that tells what the compiler threw: memory that runs out goes through.
+                try {
+                    if (Interlocked.Increment(ref tries) == 1) throw new OutOfMemoryException("made up");
+                } catch (Exception e) when (!Told(e)) {
+                    throw new LawFailure($"it threw: {e.Message}");
+                }
                 Console.WriteLine("t/memory: alone");
             }),
             new("t/late", () => late.Wait(TimeSpan.FromSeconds(5)), Within: 1),

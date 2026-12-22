@@ -264,11 +264,11 @@ public static partial class LocalPlayer {
             Arena.CheckRestore(last.Plan, d => last.Layouts[d], arena);  // As the next start does.
             Console.WriteLine($"{world.World} tick {end.Tick}, state {end.State}, verified checkpoint in {root}");
             // A name says of which population it is by its number.
-            var called = new Dictionary<uint, string>();
+            var called = new Dictionary<ulong, string>();
             foreach (var b in last.Plan.Blocks) {
                 foreach (var (pool, at, way) in Measure.Pools(last.Layouts[b.Layout].Root, LayoutRule.State)) {
                     var text = string.Concat(way.Select(x => x is string key ? $".{key}" : $"[{x}]"))[1..];
-                    called.TryAdd(BinaryPrimitives.ReadUInt32LittleEndian(arena[((int)b.Offset + at + Measure.Number(pool, LayoutRule.State))..]), text);
+                    called.TryAdd(BinaryPrimitives.ReadUInt64LittleEndian(arena[((int)b.Offset + at + Measure.Number(pool, LayoutRule.State))..]), text);
                 }
             }
             foreach (var b in last.Plan.Blocks.Skip(1))
@@ -318,7 +318,7 @@ public static partial class LocalPlayer {
         printed.Clear();
     }
 
-    static void Print(string name, LType type, ReadOnlySpan<byte> bytes, IReadOnlyDictionary<uint, string> called) {
+    static void Print(string name, LType type, ReadOnlySpan<byte> bytes, IReadOnlyDictionary<ulong, string> called) {
         switch (type) {
             case StructType s:
                 var offsets = Measure.Struct(s, LayoutRule.State).Offsets;
@@ -344,7 +344,7 @@ public static partial class LocalPlayer {
                 break;
             case HandleType h:
                 var (place, generation) = (BinaryPrimitives.ReadUInt32LittleEndian(bytes), BinaryPrimitives.ReadUInt32LittleEndian(bytes[4..]));
-                Said($"{name} = {(generation == 0 ? "nobody" : $"{called.GetValueOrDefault(BinaryPrimitives.ReadUInt32LittleEndian(bytes[8..]), h.Pool)}[{place}], generation {generation}")}");
+                Said($"{name} = {(generation == 0 ? "nobody" : $"{called.GetValueOrDefault(BinaryPrimitives.ReadUInt64LittleEndian(bytes[8..]), h.Pool)}[{place}], generation {generation}")}");
                 break;
             case VecType v:
                 var lanes = new string[v.Count];
