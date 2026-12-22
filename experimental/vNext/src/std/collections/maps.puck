@@ -3,6 +3,7 @@
 ///     let prices = stack(Maps.Map(Item, u32))
 ///     if not Rooms.put(into = &prices, key = .Pear, value = 7, from = &arena.source) { return none }
 ///     let price = Maps.get(of = &prices, key = item) else 0
+///     if not Rooms.update(into = &sold, key = item, first = 0, next = (n) { sat(n + 1) }, from = &arena.source) { ... }
 ///
 /// A key is a number, a vector, a `bool`, an enum or a struct of these, and so is a value. The map asks `==` which key
 /// is meant and `hash` where to look for it, so nobody hands it either.
@@ -12,21 +13,19 @@
 /// change what a simulation does. An entry that is taken out leaves a gap, which closes when the room is next full.
 ///
 /// Someone who picks the keys, such as a sender in a network, can pick many that look in the same slots, and each
-/// search then goes past all of them. Before its first key, give such a map a seed that no sender knows:
-///
-///     prices.seed = secret
-///
-/// The seed is 0 otherwise. A map never draws one by itself, so what it does follows from what it was given.
+/// search then goes past all of them. Before its first key, set the seed of such a map to a number that no sender
+/// knows. It is 0 otherwise. A map never draws one by itself, so what it does follows from what it was given.
 ///
 /// Like a list of the module Lists, a map takes the room that its owner gives: a view of entries, and a view of slots
-/// for the index. The functions here say `false` where that room is full. Those of the module Rooms take more from a
-/// source of memory instead. A map lies outside the state.
+/// for the index. The functions here say `false` or `none` where that room is full. Those of the module Rooms take more
+/// from a source of memory instead. A map lies outside the state.
 ///
-/// A text is no value, only a view of bytes that lie elsewhere, so it is no key of a `Map`. For keys that are texts,
-/// use the index by itself. An `Index` holds no keys and no values. It holds numbers, by a hash of the key of each, and
-/// its owner keeps what the numbers stand for, most often the place of an entry in a list of the module Lists:
+/// A text is no value, only a view of bytes that lie elsewhere, so it is no key of a `Map`. An `Index` by itself gives
+/// each text a number, and holds nothing else. Its owner keeps the texts, and compares them:
 ///
-///     let at = Maps.find(of = &names, hash = Maps.hash_text(text = name), same = (n) { equal(n = n, name = name) })
+///     let (next, hash) = (names.count, Maps.hash_text(text = name))
+///     let n = Maps.find_or_insert(into = &index, hash = hash, number = next, same = (n) { equal(n = n, name = name) })
+///     if n == next { ... the name is new, and `next` is the place for it ... }
 ///
 /// Each slot of an index is one `u64`: the high half of the hash, beside the number plus one, or zero where no number
 /// is. A key looks first in the slot that the highest bits of its hash name, then in each next one, until it finds its
@@ -69,8 +68,9 @@ fn is_key(entries: [Entry(K, V)], at: u32, key: K) -> bool where K in any, V in 
   return entry.key == key
 }
 
+// The place of `key` among the entries.
 fn place_of(of: &Map(K, V), key: K) -> u32? where K in any, V in any {
-  let entries = Lists.used(of = &of.entries)
+  let entries = of.entries.items
   return find(of = &of.index, hash = hash(key, of.seed), same = (n) { is_key(entries = entries, at = n, key = key) })
 }
 
@@ -85,7 +85,7 @@ export fn contains(of: &Map(K, V), key: K) -> bool where K in any, V in any {
 /// Returns the value of `key`, or `none` if the map does not hold it.
 export fn get(of: &Map(K, V), key: K) -> V? where K in any, V in any {
   let at = place_of(of = &of, key = key) else { return none }
-  let entry = Lists.get(of = &of.entries, index = at) else { return none }
+  let entry = of.entries.items[at] else { return none }
   return entry.value
 }
 
@@ -93,19 +93,46 @@ export fn get(of: &Map(K, V), key: K) -> V? where K in any, V in any {
 /// `false`, and changes nothing, if a new key finds the room full. Where only gaps are left for it, all entries move
 /// together, which takes time for each of them.
 export fn put(into: &Map(K, V), key: K, value: V) -> bool where K in any, V in any {
-  let entry = Entry(key = key, value = value)
-  if let at = place_of(of = &into, key = key) { return Lists.set(of = &into.entries, index = at, item = entry) }
-  let held = into.index.count
-  if held >= capacity(slots = into.index.slots) { return false }
-  if held < into.entries.count and into.entries.count >= length(into.entries.items) { close_gaps(of = &into) }
-  return append(to = &into, entry = entry)
+  return update(into = &into, key = key, first = value, next = (_) { value })
 }
 
-// Puts an entry whose key is not there at the end.
-fn append(to: &Map(K, V), entry: Entry(K, V)) -> bool where K in any, V in any {
-  let at = to.entries.count
-  if at > most or not Lists.push(to = &to.entries, item = entry) { return false }
-  return insert(into = &to.index, hash = hash(entry.key, to.seed), number = at)
+/// Gives `key` what `next` makes of its value, or of `first` if the map does not hold it. Otherwise it is as `put`.
+export fn update(into: &Map(K, V), key: K, first: V, next: fn(was: V) -> V) -> bool where K in any, V in any {
+  let at = find_or_put(into = &into, key = key, first = first) else append(to = &into, key = key, value = first) else {
+    return false
+  }
+  let entries = into.entries.items
+  entries[at].value = next(was = entries[at].value) else { return false }
+  return true
+}
+
+/// Returns the place of `key` in the room of the entries, where a part of a large value can be changed by itself. A key
+/// that is not there comes last, with the value `first`. Returns `none` if there is no room behind the last entry.
+export fn find_or_put(into: &Map(K, V), key: K, first: V) -> u32? where K in any, V in any {
+  let entries = into.entries.items
+  let at = into.entries.count
+  if at >= length(entries) { return place_of(of = &into, key = key) }
+  let index = &into.index
+  let hash = hash(key, into.seed)
+  let place = find_or_insert(into = &index, hash = hash, number = at, same = (n) {
+    is_key(entries = entries, at = n, key = key)
+  }) else { return none }
+  if place == at {
+    entries[at] = Entry(key = key, value = first)
+    into.entries.count = at + 1
+  }
+  return place
+}
+
+// Closes the gaps and puts an entry whose key is not there at the end.
+fn append(to: &Map(K, V), key: K, value: V) -> u32? where K in any, V in any {
+  let entries = Lists.used(of = &to.entries)
+  if length(entries) == to.index.count { return none }
+  clear(of = &to)
+  for entry in entries {
+    if not entry.gone and find_or_put(into = &to, key = entry.key, first = entry.value) == none { return none }
+  }
+  return find_or_put(into = &to, key = key, first = value)
 }
 
 /// Takes `key` out and returns its value, or returns `none` if the map does not hold it. The others keep their order.
@@ -117,11 +144,7 @@ export fn remove(from: &Map(K, V), key: K) -> V? where K in any, V in any {
   }
   let entry = entries[at] else { return none }
   // The last entry leaves no gap, so a map that is used as a stack never has one.
-  if at + 1 == length(entries) {
-    from.entries.count = at
-  } else {
-    entries[at] = Entry(key = entry.key, value = entry.value, gone = true)
-  }
+  if at + 1 == length(entries) { from.entries.count = at } else { entries[at].gone = true }
   return entry.value
 }
 
@@ -136,13 +159,6 @@ export fn clear(of: &Map(K, V)) where K in any, V in any {
   clear_index(of = &of.index)
 }
 
-// Moves the entries together over the gaps, in their order, and numbers them anew.
-fn close_gaps(of: &Map(K, V)) where K in any, V in any {
-  let entries = Lists.used(of = &of.entries)
-  clear(of = &of)
-  for entry in entries { if not entry.gone and not append(to = &of, entry = entry) { return } }
-}
-
 // Whether the map holds these and no others, in this order, each a key times 256 and its value.
 fn holds(map: &Map(u32x2, u8), held: [u32]) -> bool {
   var next: u32 = 0
@@ -150,7 +166,8 @@ fn holds(map: &Map(u32x2, u8), held: [u32]) -> bool {
   return next == length(held) and next == count(of = &map)
 }
 
-// Each step puts one of eight keys or takes it out, in room for six, and a plain list says what the map must hold.
+// Each step puts one of eight keys, counts it or takes it out, in room for six, and a plain list says what the map must
+// hold.
 property(steps: [u8], seed: u64) {
   let map = stack(Map(u32x2, u8))
   map.entries.items = stack([Entry(u32x2, u8); 6])
@@ -161,7 +178,6 @@ property(steps: [u8], seed: u64) {
   for i in 0..length(steps) {
     let one = u32(steps[i] % 8)
     let key: u32x2 = (one, 7)
-    let value = u8(i & 255)
     let at = Lists.find_index(items = Lists.used(of = &held), predicate = (it) { it / 256 == one }) else held.count
     let was = Lists.get(of = &held, index = at) else 0
     contains(of = &map, key = key) == (at < held.count)
@@ -170,9 +186,12 @@ property(steps: [u8], seed: u64) {
       (remove(from = &map, key = key) else 0) == was % 256
       let _ = Lists.remove_at(from = &held, index = at)
     } else {
+      let counts = steps[i] >= 80
+      let value = if counts then wrap(was + 1) % 256 else u32(i % 256)
       let item = one * 256 + value
       let fits = Lists.set(of = &held, index = at, item = item) or Lists.push(to = &held, item = item)
-      put(into = &map, key = key, value = value) == fits
+      if counts then update(into = &map, key = key, first = 0, next = (n) { wrap(n + 1) }) == fits
+          else put(into = &map, key = key, value = value) == fits
     }
     holds(map = &map, held = Lists.used(of = &held))
   }
@@ -194,60 +213,58 @@ export struct Index {
 /// The greatest number that an index holds.
 export const most: u32 = greatest(u32) - 1
 
-/// Returns whether `slots` can be the room of an index: a power of two of them, from 1 to 2^31.
-export fn fits(slots: [u64]) -> bool { return length(slots) <= 1 << 31 and popcount(length(slots)) == 1 }
-
-/// Returns how many numbers the room `slots` can hold: three quarters of them.
+/// Returns how many numbers the room `slots` can hold: three quarters of them, or none if they are no power of two.
 export fn capacity(slots: [u64]) -> u32 {
   let n = length(slots)
-  return if fits(slots = slots) then n - n / 4 else 0
+  return if popcount(n) == 1 then n - n / 4 else 0
 }
 
-// The slot where a search begins: the highest bits of a hash, or of a word in a slot, as many as name a slot of `slots`.
-// Only its lowest bits count, as many as `length(slots) - 1` has.
-fn home(hash: u64, slots: [u64]) -> u64 { return hash >> ((lzcnt(length(slots)) + 1) & 63) }
+// The slot where a search begins, by a hash or by a word in a slot: as many of the highest bits as name one of `slots`.
+fn home(hash: u64, slots: [u64]) -> u64 in 0..1 << 31 { return u32(hash >> 33) >> (lzcnt(length(slots)) & 31) }
 
 fn number_of(word: u64) -> u32 { return wrap(word - 1) }
 
-struct Slot { at: u64 word: u64 }
+struct Slot { at: u64 in 0..1 << 29 word: u64 }
 
-// Returns the slot of the number that `same` says is meant, or the empty one where the search for it ends, or `none` if
-// it goes past all slots. It asks `same` only of numbers whose hashes have the high half of `hash`. Room that does not
-// fit holds no number, since `capacity` gives it none.
+// Returns the slot of the number that `same` says is meant, or the empty one that ends the search for it, or `none` if
+// there is neither, which is so only in a full room of one or two slots.
 fn search(slots: [u64], hash: u64, same: fn(number: u32) -> bool) -> Slot? {
-  var at = home(hash = hash, slots = slots)
-  for k in 0..length(slots) {
-    at = at & (length(slots) - 1)
-    let word = slots[at] else { return none }
+  let mask: u64 = length(slots) - 1 else { return none }
+  let top = hash >> 32
+  let first = home(hash = hash, slots = slots)
+  for i in first..first + length(slots) {
+    let at = i & mask
+    let word = slots[at]
     if word == 0 { return Slot(at = at, word = word) }
-    if word >> 32 == hash >> 32 and same(number = wrap(word - 1)) { return Slot(at = at, word = word) }
-    at += 1
+    if word >> 32 == top and same(number = number_of(word = word)) { return Slot(at = at, word = word) }
   }
   return none
 }
 
-/// Returns the number of the key that `same` says is meant, or `none`. The index asks `same` only of numbers whose
-/// hashes have the high half of `hash`.
+/// Returns the number of the key that `same` says is meant, or `none`. It asks `same` only of numbers whose hashes have
+/// the high half of `hash`.
 export fn find(of: &Index, hash: u64, same: fn(number: u32) -> bool) -> u32? {
   let slot = search(slots = of.slots, hash = hash, same = same) else { return none }
-  return if slot.word == 0 then none else number_of(word = slot.word)
+  if slot.word == 0 { return none }
+  return number_of(word = slot.word)
 }
 
-// Puts a word that is not there into the first empty slot from its home on.
-fn place(slots: &[u64], word: u64) -> bool {
-  let slot = search(slots = slots, hash = word, same = (n) { false }) else { return false }
-  slots[slot.at] = word else { return false }
-  return true
-}
-
-/// Puts `number` in by `hash`. It does not look for a key that is there already: call `find` first. Returns `false`,
-/// and changes nothing, if the index holds as many numbers as its room can.
-export fn insert(into: &Index, hash: u64, number: u32 in 0..=most) -> bool {
+/// Returns the number that `find` does, or `number`, which it puts in where there is none. Returns `none`, and changes
+/// nothing, if the index holds as many numbers as its room can.
+export fn find_or_insert(into: &Index, hash: u64, number: u32 in 0..=most, same: fn(number: u32) -> bool) -> u32? {
+  let slots = into.slots
+  let slot = search(slots = slots, hash = hash, same = same) else { return none }
+  if slot.word != 0 { return number_of(word = slot.word) }
   let count = into.count
-  if count >= capacity(slots = into.slots) { return false }
-  if not place(slots = into.slots, word = ((hash >> 32) << 32) | (number + 1)) { return false }
+  if count >= capacity(slots = slots) { return none }
+  slots[slot.at] = ((hash >> 32) << 32) | (number + 1) else { return none }
   into.count = count + 1
-  return true
+  return number
+}
+
+/// Puts `number` in by `hash`, as `find_or_insert` does for a key that is known not to be there.
+export fn insert(into: &Index, hash: u64, number: u32 in 0..=most) -> bool {
+  return find_or_insert(into = &into, hash = hash, number = number, same = (_) { false }) != none
 }
 
 /// Takes out the number of the key that `same` says is meant, and returns it, or returns `none`.
@@ -255,20 +272,18 @@ export fn take(from: &Index, hash: u64, same: fn(number: u32) -> bool) -> u32? {
   let slots = from.slots
   let slot = search(slots = slots, hash = hash, same = same) else { return none }
   if slot.word == 0 { return none }
+  let mask: u64 = length(slots) - 1 else { return none }
   // Each number after the gap that may stand in it moves back: one whose search begins at the gap or before it.
-  let mask = wrap(length(slots) - 1)
   var gap = slot.at
-  var next = gap
-  for k in 0..length(slots) {
-    next = wrap(next + 1) & mask
-    let word = slots[next] else { break }
+  for i in slot.at + 1..slot.at + length(slots) {
+    let word = slots[i & mask]
     if word == 0 { break }
-    if (wrap(next - home(hash = word, slots = slots)) & mask) >= (wrap(next - gap) & mask) {
-      slots[gap] = word else { break }
-      gap = next
+    if wrap(i - home(hash = word, slots = slots)) & mask >= wrap(i - gap) {
+      slots[gap & mask] = word
+      gap = i
     }
   }
-  slots[gap] = 0 else { return none }
+  slots[gap & mask] = 0
   from.count -= 1 else { return none }
   return number_of(word = slot.word)
 }
@@ -280,13 +295,19 @@ export fn clear_index(of: &Index) {
   of.count = 0
 }
 
-/// Puts the numbers into `room`, which may not overlap the room of the index, and lets the index hold them there from
-/// now on. Returns `false`, and changes nothing, if `room` cannot be the room of an index or is too small for them. The
-/// old room is the owner's again.
+/// Puts the numbers into `room`, which may not overlap the room now, and lets the index hold them there from now on.
+/// Returns `false`, and changes nothing, if `room` cannot be the room of an index or is too small for them. The old
+/// room is the owner's again.
 export fn move_into(of: &Index, room: &[u64]) -> bool {
-  if not fits(slots = room) or of.count > capacity(slots = room) { return false }
+  let most_held = capacity(slots = room)
+  if most_held == 0 or of.count > most_held { return false }
   for i in 0..length(room) { room[i] = 0 }
-  for word in of.slots { if word != 0 and not place(slots = room, word = word) { return false } }
+  for word in of.slots {
+    if word != 0 {
+      let slot = search(slots = room, hash = word, same = (_) { false }) else { return false }
+      room[slot.at] = word else { return false }
+    }
+  }
   of.slots = room
   return true
 }
@@ -303,12 +324,13 @@ property(steps: [u8]) {
   for step in steps {
     let n = u32(step % 16)
     let bit = 1u32 << n
+    let hash = crowded(n = n)
     if step >= 160 {
-      (take(from = &index, hash = crowded(n = n), same = (it) { it == n }) == n) == (held & bit != 0)
+      (take(from = &index, hash = hash, same = (it) { it == n }) == n) == (held & bit != 0)
       held = held & ~bit
-    } else if held & bit == 0 {
-      let fits = index.count < 12
-      insert(into = &index, hash = crowded(n = n), number = n) == fits
+    } else {
+      let fits = held & bit != 0 or index.count < 12
+      (find_or_insert(into = &index, hash = hash, number = n, same = (it) { it == n }) == n) == fits
       if fits { held = held | bit }
     }
     index.count == popcount(held)
@@ -323,26 +345,35 @@ example {
   capacity(slots = slots[0..0]) == 0
   capacity(slots = slots[0..1]) == 1
   capacity(slots = slots[0..8]) == 6
-  not fits(slots = slots)
 
-  // In larger room every number is found again, and there is room for more.
+  // Each letter gets the place where it first stands.
+  let text = "abacadae"
   let index = stack(Index)
   index.slots = slots[0..8]
-  for i in 0..6u32 { insert(into = &index, hash = hash(i), number = i) }
-  not insert(into = &index, hash = hash(6u32), number = 6)
+  for i in 0..length(text) {
+    let hash = hash_text(text = text[i..i + 1])
+    let n = find_or_insert(into = &index, hash = hash, number = i, same = (n) { (text[n] else 0) == text[i] }) else 9
+    n == (if i % 2 == 0 then 0 else i)
+  }
+
+  // In larger room every number is found again, and there is room for more.
+  insert(into = &index, hash = 9, number = 9)
+  not insert(into = &index, hash = 10, number = 10)
   not move_into(of = &index, room = slots)
   move_into(of = &index, room = stack([u64; 32]))
-  for i in 0..6u32 { find(of = &index, hash = hash(i), same = (n) { n == i }) == i }
-  insert(into = &index, hash = hash(6u32), number = 6)
+  for i in 0..8u32 {
+    if i % 2 == 1 { find(of = &index, hash = hash_text(text = text[i..i + 1]), same = (n) { n == i }) == i }
+  }
+  insert(into = &index, hash = 10, number = 10)
 }
 
 // ---- Hashes
 
 // The first 64 bits after the point of the square roots of 2, 3 and 5, odd: the first words of SHA-512. `hash` begins
 // and multiplies with the first two.
-const first: u64 = Primes.root_fraction(rank = 0, cube = false) | 1
-const second: u64 = Primes.root_fraction(rank = 1, cube = false) | 1
-const third: u64 = Primes.root_fraction(rank = 2, cube = false) | 1
+const root2: u64 = Primes.root_fraction(rank = 0, cube = false) | 1
+const root3: u64 = Primes.root_fraction(rank = 1, cube = false) | 1
+const root5: u64 = Primes.root_fraction(rank = 2, cube = false) | 1
 
 // Both halves of the product, one on the other: the step of wyhash (Wang Yi, 2019).
 fn fold(a: u64, b: u64) -> u64 {
@@ -350,23 +381,35 @@ fn fold(a: u64, b: u64) -> u64 {
   return u64(p >> 64) ^ wrap(u64(p))
 }
 
-/// Returns a hash of the bytes of `text` for an index, as `hash` does of a value. It reads eight bytes at a step.
+/// Returns a hash of the bytes of `text` for an index, as `hash` does of a value. It reads 16 bytes at a step.
 export fn hash_text(text: [u8]) -> u64 { return hash_text_from(text = text, seed = 0) }
 
 /// Returns a hash of the bytes of `text` that begins from `seed`, for an index whose texts someone else picks. From 0
 /// it is that of `hash_text`.
 export fn hash_text_from(text: [u8], seed: u64) -> u64 {
   let n = length(text)
-  let spread = third ^ seed
-  var h = fold(a = n ^ first ^ seed, b = second)
-  for k in 0..n / 8 {
-    let word = load(u64, text[k * 8..k * 8 + 8])
-    h = fold(a = h ^ word, b = spread ^ word)
+  let start = root2 ^ seed
+  var h = wrap(root3 + seed + n * root5)
+  // The last 16 bytes, or two parts of fewer that overlap: no byte outside the text is read, and none is left out.
+  var a: u64 = 0
+  var b: u64 = 0
+  if n >= 8 {
+    a = load(u64, text)
+    b = load(u64, text[n - 8..n])
+    if n > 16 {
+      a = load(u64, text[n - 16..n - 8])
+      for k in 0..(n - 1) / 16 {
+        let part = text[k * 16..k * 16 + 16]
+        h = fold(a = load(u64, part) ^ start, b = load(u64, part[8..]) ^ h)
+      }
+    }
+  } else if n >= 4 {
+    a = load(u32, text)
+    b = load(u32, text[n - 4..n])
+  } else if n > 0 {
+    a = u64(text[0]) | (u64(text[n / 2]) << 8) | (u64(text[n - 1]) << 16)
   }
-  var rest: u64 = 0
-  let tail = n % 8
-  for i in 0..tail { rest = rest | (u64(text[n - tail + i]) << (8 * i)) }
-  return fold(a = h ^ rest ^ second, b = spread)
+  return fold(a = a ^ start, b = b ^ h)
 }
 
 // Worked out by a second program, from the same description.
@@ -374,10 +417,10 @@ example {
   hash(0u64) == 17942633188830440271
   hash(1u64) == 13013529560244343683
   hash(greatest(u64)) == 16298718131249505135
-  hash_text(text = "") == 6087695490903110432
-  hash_text(text = "tick") == 7316363670439671738
-  hash_text(text = "eight by") == 9638077355611520522
-  hash_text(text = "eight byt") == 2159465599561731186
-  hash_text(text = "a much longer name_of_17") == 627739849091691278
+  hash_text(text = "") == hash(0u64)
+  hash_text(text = "tick") == 10139693380348958533
+  hash_text(text = "eight by") == 8222960721167239255
+  hash_text(text = "to") == 6135557238915651137
+  hash_text(text = "a much longer name_of_17") == 12388120203635146039
   hash_text_from(text = "tick", seed = 5) != hash_text(text = "tick")
 }
