@@ -80,6 +80,7 @@ export struct Port {
   tag: u32             /// arena offset of the optional record's tag, known after `dress_port`
   value: u32           /// arena offset of the record itself
   view: ptr            /// opened `Layouts.Layout` pointer, or null before `dress_port`
+  world: u32 export: u32       /// index in the node of the world that `source` names, and of its export, or `none`
 }
 /// A record in the arena that ports of other worlds read.
 export struct Export { key: u32 layout: u32 offset: u32 bytes: u32 }
@@ -94,6 +95,7 @@ export struct Ask {
   source: u32          /// offset of the text "world.export" naming the function
   question_bytes: u32 answer_bytes: u32
   view: ptr            /// opened `Layouts.Layout` pointer of the answer, or null before `dress_ask`
+  world: u32 function: u32     /// index in the node of the world that `source` names, and of its function, or `none`
 }
 /// A function that other worlds ask for. The world header block holds a row for each asker, which is a place of another
 /// world's ask: the 32-byte id of that world, the `u64` number of the question that was decided last, the `u32` place
@@ -106,6 +108,8 @@ export struct Answer {
   question_bytes: u32 answer_bytes: u32
   view: ptr            /// opened `Layouts.Layout` pointer of the question, or null before `dress_answer`
   call: ptr            /// mapped entry that runs the function on a question
+  free: u32            /// first row that no asker has, while the questions of an instant are collected
+  first: u32 open: u32         /// place of the function's first question among those of its world, and their number
 }
 /// Offset of an ask's first record after the id of its world.
 export const record_at: u64 = 32

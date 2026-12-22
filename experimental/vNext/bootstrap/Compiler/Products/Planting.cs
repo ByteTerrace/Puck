@@ -250,9 +250,8 @@ static partial class Planting {
         if (start.Modules.Values.FirstOrDefault(m => m.Source! == at) is not { Examples: not null } product) return null;
         var home = new Made(start, product.Name);
         // Only shaders call the overload of a function that takes float32.
-        static bool Shades(Syntax f) => f.Child(SyntaxKind.Parameters) is { } takes && Within(takes).Any(t => t.Kind == SyntaxKind.NamedType && t.Text.StartsWith("float32", StringComparison.Ordinal));
         var functions = product.Symbol!.Syntax.All(SyntaxKind.Function).Concat(product.Symbol.Syntax.All(SyntaxKind.Constant))
-            .Where(f => f.Declared is { } name && !Shades(f) && !home.Helpers.Contains(f.TextOf(name)) && (only is null || f.TextOf(name) == only)).ToList();
+            .Where(f => f.Declared is { } name && !Reach.Shades(f) && !home.Helpers.Contains(f.TextOf(name)) && (only is null || f.TextOf(name) == only)).ToList();
         var cases = functions.SelectMany(f => Places(f).SelectMany((p, n) => p.Select(m => new Case(f, m, n)))).ToList();
 
         // Every worker keeps a session, which checks again only what a mistake changes, and takes a new one before what that keeps of all of them fills the heap.
@@ -292,7 +291,7 @@ static partial class Planting {
         var named = new HashSet<string>(StringComparer.Ordinal);
         var waiting = new Queue<Syntax>(functions.Where(f => f.Kind == SyntaxKind.Constant));
         while (waiting.TryDequeue(out var of)) {
-            foreach (var name in Within(of).Where(n => n.Kind == SyntaxKind.Name).Select(n => n.Text).Where(named.Add).ToList()) {
+            foreach (var name in Reach.Within(of).Where(n => n.Kind == SyntaxKind.Name).Select(n => n.Text).Where(named.Add).ToList()) {
                 foreach (var f in functions.Where(f => f.Kind == SyntaxKind.Function && f.TextOf(f.Declared!.Value) == name)) waiting.Enqueue(f);
             }
         }
@@ -309,8 +308,6 @@ static partial class Planting {
             + $" ({clock.Elapsed.TotalSeconds:0.0} s)");
         return told.Count;
     }
-
-    static IEnumerable<Syntax> Within(Syntax n) => n.Nodes.SelectMany(Within).Prepend(n);
 
     /// <summary>The source of a module and of all it imports.</summary>
     static List<Source> Needed(IReadOnlyList<Source> sources, Source at) {

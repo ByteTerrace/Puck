@@ -17,6 +17,7 @@ static unsafe class CycleLaws {
     /// <summary>Takes the sizes and the addresses of the text, the names, the calls and the room for the numbers from the table at <c>t</c>.</summary>
     const string Entered = """
         raw module Try
+        import Arenas
         import Cycles
         export fn go(t: ptr) -> i64 {
           let bytes = load(u32, t)
@@ -27,12 +28,12 @@ static unsafe class CycleLaws {
           let named = view_from_pointer([Cycles.Name], load(ptr, t + 24), names)
           let called = view_from_pointer([Cycles.Call], load(ptr, t + 32), calls)
           let cycle = view_from_pointer(&[u32], load(ptr, t + 40), names)
-          let words = load(u32, t + 12)
-          let slotted = load(u32, t + 64)
-          if words > 100000000 or slotted > 100000000 { return -1 }
-          let work = view_from_pointer(&[u32], load(ptr, t + 48), words)
-          let slots = view_from_pointer(&[u64], load(ptr, t + 56), slotted)
-          let count = Cycles.number(text = text, names = named, calls = called, cycle = cycle, work = work, slots = slots) else { return -2 }
+          let room = load(u32, t + 12)
+          if room > 100000000 { return -1 }
+          let arena = stack(Arenas.Arena)
+          Arenas.over(of = &arena, room = view_from_pointer(&[u8], load(ptr, t + 48), room))
+          let count = Cycles.number(text = text, names = named, calls = called, cycle = cycle, from = &arena.source) else { return -2 }
+          Arenas.reset(of = &arena, to = 0)
           return i64(count)
         }
         """;
@@ -55,8 +56,8 @@ static unsafe class CycleLaws {
         // Twice the same name is refused.
         var twice = new Graph(["f", "g", "f"], []);
         Assert.True(Run(native, name, twice).Count == -2, "a name that stands twice is taken");
-        // A word of work short is refused.
-        Assert.True(Run(native, name, Graph.Drawn(new Random(seed), 30, 90), short_: true).Count == -2, "work a word short is taken");
+        // Room that does not hold what the search works in is refused.
+        Assert.True(Run(native, name, Graph.Drawn(new Random(seed), 30, 90), short_: true).Count == -2, "room for half of the work is taken");
         // A chain: each function calls the next and the last one the first, which is one cycle of all of them. The search that the
         // compiler asks takes it on this thread, however small its stack: nothing in it calls itself once for each function.
         var chain = Enumerable.Range(0, Chain).Select(i => $"link{i}").ToList();
@@ -217,11 +218,10 @@ static unsafe class CycleLaws {
             return p;
         }
         try {
-            var slots = 1;
-            while (slots < 2 * names.Length) slots *= 2;
-            var words = 9 * names.Length + 3 * calls.Length + 1 - (short_ ? 1 : 0);
+            // Numbers of 4 bytes, 9 for each name and 3 for each call, at most 4 slots of 8 bytes for each name, and what small lists and maps take at least.
+            var room = short_ ? 18 * names.Length : 4 * (9 * names.Length + 3 * calls.Length) + 32 * names.Length + 1024;
             var (t, source, named, called, numbers) = (Room(80), Room(bytes.Length), Room(names.Length * 8), Room(calls.Length * 16), Room(names.Length * 4));
-            var (work, slotted) = (Room(words * 4), Room(slots * 8));
+            var work = Room(room);
             Marshal.Copy(bytes, 0, source, bytes.Length);
             for (var i = 0; i < names.Length; i++) {
                 Marshal.WriteInt32(named, i * 8, (int)names[i].Item1);
@@ -241,10 +241,8 @@ static unsafe class CycleLaws {
             Marshal.WriteIntPtr(t, 24, named);
             Marshal.WriteIntPtr(t, 32, called);
             Marshal.WriteIntPtr(t, 40, numbers);
-            Marshal.WriteInt32(t, 12, words);
+            Marshal.WriteInt32(t, 12, room);
             Marshal.WriteIntPtr(t, 48, work);
-            Marshal.WriteIntPtr(t, 56, slotted);
-            Marshal.WriteInt32(t, 64, slots);
             var (count, micros) = (0L, double.MaxValue);
             for (var i = 0; i < times; i++) {
                 var clock = Stopwatch.StartNew();

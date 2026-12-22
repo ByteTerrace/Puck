@@ -130,8 +130,8 @@ static class Records {
 
     public static ByteWriter Part(this ByteWriter w, ReadOnlySpan<byte> bytes) => w.U32(bytes.Length).Bytes(bytes);
     public static ReadOnlySpan<byte> Part(this ref ByteReader r) => r.Bytes(r.I32("length"), "part");
-    static ByteWriter Text(this ByteWriter w, string text) => w.Part(Encoding.UTF8.GetBytes(text));
-    static string Text(this ref ByteReader r) => Encoding.UTF8.GetString(r.Part());
+    public static ByteWriter Text(this ByteWriter w, string text) => w.Part(Encoding.UTF8.GetBytes(text));
+    public static string Text(this ref ByteReader r) => Encoding.UTF8.GetString(r.Part());
     static ByteWriter Maybe(this ByteWriter w, string? text) => text is null ? w.U8(0) : w.U8(1).Text(text);
     static string? Maybe(this ref ByteReader r) => r.U8("whether") == 0 ? null : r.Text();
 

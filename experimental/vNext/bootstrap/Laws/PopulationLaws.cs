@@ -639,8 +639,8 @@ static class PopulationLaws {
               let root = v.types[v.root] else { return 3 }
               return (if Layouts.holds(v = &v, block = block) then 1 else 0) + (if root.zeros then 10 else 0)
             }
-            """), Own("node", "layouts"), Own("node", "programs"), Own("node", "reader"), Own("node", "refusals"),
-            .. new[] { "views", "integers", "texts", "sha256", "cpu", "primes" }.Select(n => Own("std", n))]);
+            """), Own("node", "layouts"), Own("node", "programs"), Own("node", "refusals"),
+            .. new[] { "views", "integers", "texts", "sha256", "cpu", "primes", "reader", "measures" }.Select(n => Own("std", n))]);
         Assert.True(judge.All.Count == 0, $"the judge is refused: {string.Join('\n', judge.All.Take(3))}");
         var linked = judge.Linked(Lowering.Lower(judge.Modules["Judge"].Symbol!), ["loads"]);
         return (text, block) => {

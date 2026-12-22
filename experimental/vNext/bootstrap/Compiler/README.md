@@ -34,17 +34,24 @@ is the way in: the caller supplies the buffers.
 
 The rest of the compiler is C# and cannot compile those modules before it can read
 them. So `puckc` is built with a seed, [`front.pir`](../../src/compiler/seed/front.pir):
-the PIR of the four modules as the compiler before made it. [Front.cs](Front/Front.cs)
+the PIR of those modules as the compiler before made it. [Front.cs](Front/Front.cs)
 turns the seed into machine code for the processor at hand at the first use and keeps
 that code in the user's own data, so that later processes start with it.
 
 The search for cycles of calls is one of those modules
 ([Cycles](../../src/compiler/cycles.puck)), and the verifier of PIR and the linker ask
-it through `Recursion.Search`, which the compiler sets when it is loaded. Making the
+it through `Recursion.Search`, which the compiler sets when it is loaded. It works in an
+[arena](../../src/std/arenas.puck) that it opens and closes itself: Front.cs hands it
+the addresses of the system's functions for memory, and no memory. Making the
 seed's machine code asks it too, before that code stands. So `puckc seed` writes a
 second file, [`front.cycles`](../../src/compiler/seed/front.cycles): the answers for
 the seed's own functions, as the compiler before found them. The start is answered
 from that file and from nothing else.
+
+[LayoutWriter](../../src/compiler/layout_writer.puck), another of them, writes the descriptor
+of a layout, by the sizes in [Measures](../../src/std/measures.puck) that the node opens it with.
+[Layout.cs](../Formats/Layout.cs) asks it through `LayoutDescriptor.Writer` and reads
+descriptors back, which refuses one that the writer would not write as it stands.
 
 After a change under `src/compiler`, run `puckc seed` and build again. The old seed
 reads the new sources, so a new word of the language takes two steps: accept both
@@ -116,8 +123,10 @@ assignment does not count. Use `--deeper` for more of the chain.
   Give the sources as they were. With `--recording` it explains the failed tick at the end of the recording. `puckc run` [says the same](Products/Why.Stop.cs) when it happens.
 - Ask about a scalar, a vector or one lane, a record, or a member of an array element
   such as `Eclipse.totals[0].scoops`. A missing optional record gives `none` for
-  its members. Loop iterations start at zero. When one statement
-  writes the same place repeatedly, the answer gives the count and shows an example.
+  its members. When one statement in a loop writes the same place repeatedly, the answer
+  gives the count and shows the last write, with the loop variables of its turn, as in
+  `y = 8, x = 4`. Turns of a loop without a variable count from zero. A turn that wrote
+  nothing is left out. Causes that an earlier part of the answer gave are `(shown above)`.
 - For a population ask for `Meadow.flock.count` or `Meadow.flock[3].at`. A number
   selects the current occupant of a place. Use `Meadow.flock[3:1].at` to follow
   generation 1 of place 3, or `Grove.flock[id].at` if `id` is a saved `flock.Id`

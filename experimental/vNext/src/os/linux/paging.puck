@@ -1,0 +1,15 @@
+/// Memory on Linux: `Pages` asks mmap, mprotect, madvise and munmap of libc.so.6, which the host finds.
+raw module LinuxPaging implements Paging
+import Pages
+
+export fn system(host: Host, to: ptr) -> bool {
+  let s = &Pages.System(to)
+  Pages.linux(
+    to = &s,
+    map = host.sym(library = "libc.so.6", symbol = "mmap"),
+    protect = host.sym(library = "libc.so.6", symbol = "mprotect"),
+    advise = host.sym(library = "libc.so.6", symbol = "madvise"),
+    unmap = host.sym(library = "libc.so.6", symbol = "munmap"),
+  )
+  return s.kind != 0
+}

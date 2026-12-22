@@ -310,9 +310,6 @@ public static class Measure {
     }
 }
 
-/// <summary>Represents a non-zero default-image byte run, optionally repeated <see cref="Count"/> times at <see cref="Stride"/>-byte intervals (stride 0 for a single occurrence).</summary>
-public readonly record struct DefaultRun(int At, byte[] Bytes, int Count, int Stride);
-
 /// <summary>
 /// Describes a block's layout rule, root struct type, computed size/alignment, and canonical default image.
 /// </summary>
@@ -339,10 +336,13 @@ public sealed class LayoutDescriptor {
         }
     }
 
-    /// <summary>Gets the default image encoded as nonzero byte runs, maximal within each plain or repeated region.</summary>
-    public IReadOnlyList<DefaultRun> DefaultRuns => LayoutCodec.Runs(Root, Rule, Defaults);
-
-    public byte[] Encode() => LayoutCodec.Encode(Rule, Root, Size, Align, Defaults);
+    public byte[] Encode() => (Writer ?? throw new InvalidOperationException(
+            "Nothing writes layouts here. The compiler sets `LayoutDescriptor.Writer` when it is loaded (`Puck.Compiler.Front.Serve`); a program that writes layouts without the compiler has to set it too."))(this);
+    /// <summary>
+    /// The writer of descriptors. It is written in Puck (<c>src/compiler/layout_writer.puck</c>) and runs as machine code that the compiler carries, so the compiler
+    /// sets this when it is loaded.
+    /// </summary>
+    public static Func<LayoutDescriptor, byte[]>? Writer { get; set; }
     public Digest Hash => Digest.Of(Encode());
     public static LayoutDescriptor Decode(ReadOnlySpan<byte> bytes) => LayoutCodec.Decode(bytes);
 
@@ -467,151 +467,6 @@ static class LayoutCodec {
     const uint Nothing = 0xFFFFFFFF;
     static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 0x02];
 
-    public static byte[] Encode(LayoutRule rule, StructType rootType, int size, int align, byte[] defaults) {
-        var table = new List<LType>();
-        var index = new Dictionary<LType, int>();
-        int Visit(LType t) {
-            if (index.TryGetValue(t, out var have)) {
-                return have;
-            }
-            switch (t) {
-                case VecType v: Visit(v.Lane); break;
-                case ArrayType a: Visit(a.Element); break;
-                case PoolType p: Visit(p.Element); break;
-                case EnumType e:
-                    Visit(LType.Of(e.Whole));
-                    foreach (var v in e.Values.Where(v => v.Of is not null)) {
-                        Visit(v.Of!);
-                    }
-                    break;
-                case StructType st:
-                    foreach (var f in st.Fields) {
-                        Visit(f.Type);
-                    }
-                    break;
-            }
-            // In an acyclic type graph no child can add its parent during this visit.
-            index[t] = table.Count;
-            table.Add(t);
-            return table.Count - 1;
-        }
-        var root = Visit(rootType);
-        var runs = Runs(rootType, rule, defaults);
-        var w = new ByteWriter().Bytes(Magic).U32((uint)rule).U32(size).U32(align)
-            .U32(table.Count).U32(root).U32(runs.Count);
-        foreach (var t in table) {
-            switch (t) {
-                case ScalarType { Limits: { } b } s: b.Write(w.U8(26).U8((int)s.Kind).Zeros(2), s.Kind); break;
-                case ScalarType s: w.U8((byte)s.Kind).Zeros(3); break;
-                case VecType v: w.U8(16).Zeros(3).U32(index[v.Lane]).U32(v.Count); break;
-                case ArrayType a: w.U8(17).Zeros(3).U32(index[a.Element]).U32(a.Count); break;
-                case StructType st:
-                    w.U8(st.Facts.Count > 0 ? 27 : 18).Zeros(3).U32(st.Fields.Count);
-                    var (_, _, offsets) = Measure.Struct(st, rule);
-                    for (var i = 0; i < st.Fields.Count; i++) {
-                        var f = st.Fields[i];
-                        w.Str(f.Key).Str(f.Name).U32(index[f.Type]).U32(offsets[i]).U16(f.Was.Count);
-                        foreach (var was in f.Was) {
-                            w.Str(was);
-                        }
-                    }
-                    w.U16(st.Retired.Count);
-                    foreach (var r in st.Retired) {
-                        w.Str(r);
-                    }
-                    if (st.Facts.Count > 0) LayoutFact.Write(w, st.Facts);
-                    break;
-                case PoolType p:
-                    w.U8(19).Zeros(3).U32(index[p.Element]).U32(p.Capacity);
-                    Start(w, p.Start);
-                    break;
-                case EnumType e:
-                    w.U8(24).Zeros(3).U32(index[LType.Of(e.Whole)]).U32(e.Set ? 1 : e.Optional ? 3 : e.Holds ? 2 : 0);
-                    foreach (var list in new[] { e.Values, e.Retired }) {
-                        w.U32(list.Count);
-                        foreach (var v in list) {
-                            w.Str(v.Key).U64(unchecked((ulong)v.Number)).U16(v.Was.Count);
-                            foreach (var was in v.Was) {
-                                w.Str(was);
-                            }
-                            if (e.Holds) {
-                                w.U32(v.Of is null ? Nothing : (uint)index[v.Of]);
-                                if (v.Of is not null) {
-                                    w.U32(v.Begins ? 1 : 0);
-                                    Start(w, v.Start);
-                                }
-                                w.U16(v.Bare.Count);
-                                foreach (var bare in v.Bare) {
-                                    w.Str(bare);
-                                }
-                            }
-                        }
-                    }
-                    break;
-                case HandleType h: w.U8(20).Zeros(3).Str(h.Pool).U32(h.Capacity); break;
-            }
-        }
-        foreach (var (at, bytes, times, stride) in runs) {
-            w.U32(at);
-            if (stride == 0) {
-                w.U32(bytes.Length).Bytes(bytes);
-            } else {
-                w.U32((uint)bytes.Length | 0x80000000).U32(times).U32(stride).Bytes(bytes);
-            }
-        }
-        return w.ToArray();
-    }
-
-    /// <summary>
-    /// Encodes the non-zero bytes of <paramref name="image"/> as maximal runs within each plain or repeated region.
-    /// </summary>
-    /// <remarks>
-    /// Arrays with identical non-zero elements emit the first element's runs with a repeat count and stride. Direct arrays of arrays flatten. Arrays inside an element's fields stay literal.
-    /// </remarks>
-    public static List<DefaultRun> Runs(StructType root, LayoutRule rule, byte[] image) {
-        var repeats = new Queue<(int At, int Stride, int Count)>();
-        void Walk(LType t, int at) {
-            if (t is StructType st) {
-                var (_, _, offsets) = Measure.Struct(st, rule);
-                for (var i = 0; i < st.Fields.Count; i++) {
-                    Walk(st.Fields[i].Type, at + offsets[i]);
-                }
-            } else if (t is ArrayType a) {
-                var (element, count) = (a.Element, a.Count);
-                while (element is ArrayType inner) {
-                    (element, count) = (inner.Element, count * inner.Count);
-                }
-                var (size, align) = Measure.Of(element, rule);
-                var stride = Measure.Round(size, align);
-                var all = image.AsSpan(at, count * stride);
-                if (count > 1 && all[..stride].IndexOfAnyExcept((byte)0) >= 0 && all[stride..].SequenceEqual(all[..^stride])) {
-                    repeats.Enqueue((at, stride, count));
-                }
-            }
-        }
-        Walk(root, 0);
-        var runs = new List<DefaultRun>();
-        void Plain(int from, int to, int count, int stride) {
-            for (var i = from; i < to; i++) {
-                var start = i;
-                while (i < to && image[i] != 0) {
-                    i++;
-                }
-                if (i > start) {
-                    runs.Add(new DefaultRun(start, image[start..i], count, stride));
-                }
-            }
-        }
-        var done = 0;
-        while (repeats.TryDequeue(out var r)) {
-            Plain(done, r.At, 1, 0);
-            Plain(r.At, r.At + r.Stride, r.Count, r.Stride);
-            done = r.At + (r.Count * r.Stride);
-        }
-        Plain(done, image.Length, 1, 0);
-        return runs;
-    }
-
     public static LayoutDescriptor Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "LAY01", "layout descriptor");
         Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "LAY02", "Layout descriptor header magic is not `PUCKLAY` version 2. Rebuild with the matching compiler version.");
@@ -691,12 +546,6 @@ static class LayoutCodec {
     }
 
     delegate LType Refer(uint index, string what);
-
-    /// <summary>Writes the value that something begins as, and nothing for one of zeros alone.</summary>
-    static void Start(ByteWriter w, Seq<byte> value) {
-        var bytes = value.All(x => x == 0) ? [] : value.ToArray();
-        w.U32(bytes.Length).Bytes(bytes);
-    }
 
     static Seq<byte> ReadStart(ref ByteReader r, int size, string whose) {
         var length = (int)r.U32("length of a start value");

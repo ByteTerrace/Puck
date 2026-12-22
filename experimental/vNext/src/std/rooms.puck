@@ -1,0 +1,96 @@
+/// Lists and maps that grow by themselves: when the room of one is full, it takes more from a source of memory, such as
+/// an arena, and its owner writes nothing for that.
+///
+///     let names = stack(Lists.List(Name))
+///     let places = stack(Maps.Map)
+///     if not Rooms.push(to = &names, item = name, from = &arena.source) { return none }
+///     if not Rooms.put(into = &places, hash = Maps.hash_text(text = word), number = at, from = &arena.source) { return none }
+///
+/// The list and the map are those of the modules Lists and Maps, and every function there works on them as before. A
+/// list or a map that starts with no room at all gets its first here. A list doubles its room when it is full, so any
+/// number of pushes copy fewer than twice as many elements in all, and the one that was given room last grows where it
+/// lies, with no copy. A map doubles when three quarters of its slots hold a number, and moves into the new room. What
+/// they leave behind in an arena is free when the arena is next reset, and until then a view of it shows the elements
+/// as they were. A heap takes the old room back at once, so a view of a list that has grown since is a view of nothing.
+///
+/// `false` means that nothing changed: the source had no room, or the list has reached the 4,294,967,295 bytes that one
+/// view can show. Functions here are code of a node or of the compiler: a source is no part of a state, and a world
+/// cannot import this module.
+module Rooms
+import Memory
+import Lists
+import Maps
+
+// The least elements that a list gets at first, and the least slots that a map gets.
+const first_room: u64 = 8
+const first_slots: u64 = 16
+
+/// Makes the room of `of` hold `least` elements at least. Returns `false`, and changes nothing, if `from` has no room
+/// for them.
+export fn reserve(of: &Lists.List(T), least: u64, from: &Memory.Source) -> bool where T in zeroed {
+  let items = of.items
+  let have = length(items)
+  if least <= have { return true }
+  // Twice the room, so that pushes copy in all no more than twice what they bring. Where that is refused, as near the
+  // end of the arena, what is needed may still fit.
+  let wanted = max(least, max(have * 2, first_room))
+  if let more = room([T; wanted], &from, items) {
+    of.items = more
+    return true
+  }
+  if wanted == least { return false }
+  let just = room([T; least], &from, items) else { return false }
+  of.items = just
+  return true
+}
+
+/// Puts `item` at the end of `to`, in more room from `from` where its own is full. Returns `false`, and changes
+/// nothing, if there is none.
+export fn push(to: &Lists.List(T), item: T, from: &Memory.Source) -> bool where T in zeroed {
+  if Lists.push(to = &to, item = item) { return true }
+  if not reserve(of = &to, least = u64(to.count) + 1, from = &from) { return false }
+  return Lists.push(to = &to, item = item)
+}
+
+/// Puts all of `items` at the end of `to`, in their order, in more room from `from` where they do not fit. Returns
+/// `false`, and changes nothing, if there is none.
+export fn push_all(to: &Lists.List(T), items: [T], from: &Memory.Source) -> bool where T in zeroed {
+  if not reserve(of = &to, least = u64(to.count) + length(items), from = &from) { return false }
+  return Lists.push_all(to = &to, items = items)
+}
+
+/// Puts `item` at `index` of `to`, and those from there on one place back, in more room from `from` where its own is
+/// full. Returns `false`, and changes nothing, if `index` lies past the end or there is no room.
+export fn insert(to: &Lists.List(T), index: u32, item: T, from: &Memory.Source) -> bool where T in zeroed {
+  if index > to.count { return false }
+  if not reserve(of = &to, least = u64(to.count) + 1, from = &from) { return false }
+  return Lists.insert(to = &to, index = index, item = item)
+}
+
+/// Makes the room of `of` hold `least` numbers at least, in new room from `from` where its own is too small. Returns
+/// `false`, and changes nothing, if there is none or `least` is more than 1,610,612,736, which the largest room holds.
+export fn reserve_numbers(of: &Maps.Map, least: u64, from: &Memory.Source) -> bool {
+  if least <= Maps.capacity(slots = of.slots) { return true }
+  if least > 1610612736 { return false }
+  var slots: u64 in 16..=1 << 31 = first_slots
+  for k in 0..27 {
+    if slots - slots / 4 >= least { break }
+    slots = min(slots * 2, 1 << 31)
+  }
+  let before = of.slots
+  let more = room([u64; slots], &from) else { return false }
+  if not Maps.move_into(of = &of, room = more) { return false }
+  if length(before) != 0 {
+    let _ = room([u64; 0], &from, before) else { return true }
+  }
+  return true
+}
+
+/// Puts `number` into the map by `hash`, in larger room from `from` where its own is full. Like `Maps.insert` it does
+/// not look for a key that is there already: call `Maps.find` first. Returns `false`, and changes nothing, if there is
+/// no room.
+export fn put(into: &Maps.Map, hash: u64, number: u32 in 0..=Maps.most, from: &Memory.Source) -> bool {
+  if Maps.insert(into = &into, hash = hash, number = number) { return true }
+  if not reserve_numbers(of = &into, least = (u64(into.count) + 1) * 2, from = &from) { return false }
+  return Maps.insert(into = &into, hash = hash, number = number)
+}

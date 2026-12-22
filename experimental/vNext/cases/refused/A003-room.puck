@@ -1,0 +1,15 @@
+// edits mend it
+module Wrong
+import Memory
+struct Span { low: u32 = 0 high: u32 = 1 } where low < high
+struct Part { items: [u8] }
+fn spans(from: &Memory.Source) -> bool {
+  // says A003 placeholder "zero is no value of this type"
+  let all = room([Span; 8], &from) else { return false }
+  return length(all) == 8
+}
+fn parts(from: &Memory.Source) -> bool {
+  // says A003 placeholder "A view is good only as long as what it shows"
+  let all = room([Part; 8], &from) else { return false }
+  return length(all) == 8
+}

@@ -24,29 +24,74 @@ internal static partial class Why {
         public bool? Held { get; set; }
         public bool FromPeer { get; init; }
         public Cause?[]? Parts { get; init; }
+        /// <summary>The place in the tick of a node with a site. Every replay of the tick gives it the same number.</summary>
+        public long Number { get; init; }
+        /// <summary>The variable that this node writes.</summary>
+        public Place? Of { get; init; }
+        /// <summary>The value that a branch passed on, where this node adds only the condition of the branch.</summary>
+        public Cause? Passed { get; set; }
+        /// <summary>Gets this cause without the conditions of the branches that passed it on.</summary>
+        public Cause Bare {
+            get {
+                var bare = this;
+                while (bare.Passed is { } passed) bare = passed;
+                return bare;
+            }
+        }
     }
 
     sealed class Branches {
         public long Yes, No;
-        public Cause? FirstYes, FirstNo;
     }
 
-    // Group only one destination of one store during one invocation of one loop. Each member
-    // still has its own value and dependencies. The grouping only changes how they are printed.
-    sealed class Series(Cause? before) {
+    // Group the writes of one place by one assignment during one invocation of a loop, with the loops
+    // inside it. Each member still has its own value and dependencies. The grouping only changes how they are printed.
+    sealed class Series(Instr by, Cause? before, Turns within) {
+        public Instr By { get; } = by;
         public long Count;
         public Cause? Before { get; } = before;
+        /// <summary>The innermost invocation that holds all members.</summary>
+        public Turns Within = within;
+        /// <summary>The innermost invocation that holds the last member.</summary>
+        public Turns Last = within;
         public Branches? Conditions;
-        public bool OnTrue;
-        public Cause? Skipped => OnTrue ? Conditions?.FirstNo : Conditions?.FirstYes;
     }
 
-    sealed class Turns(Loop loop, Function body) {
+    /// <summary>A local during one life, or an address of the arena, with the series of writes that its value can still depend on.</summary>
+    sealed class Place {
+        readonly List<Series> series = [];
+
+        public Series? Written(Instr by, Turns? turns, Cause? before) {
+            // A write outside an inner loop starts the place over for the next invocation of that loop.
+            series.RemoveAll(s => s.Last != turns && (turns is null || s.Last.Shared(turns) == turns));
+            if (turns is null) return null;
+            var found = series.Find(s => ReferenceEquals(s.By, by) && s.Within.Shared(turns) is not null);
+            if (found is null) series.Add(found = new(by, before, turns));
+            found.Within = found.Within.Shared(turns)!;
+            found.Last = turns;
+            found.Count++;
+            return found;
+        }
+    }
+
+    sealed class Turns(Loop loop, object frame, Turns? around, Cause?[] carried) {
         public Loop Loop { get; } = loop;
-        public Function Body { get; } = body;
+        public object Frame { get; } = frame;
+        public Turns? Around { get; } = around;
+        /// <summary>The causes of the carried values at the start of this turn.</summary>
+        public Cause?[] Carried = carried;
         public long Turn;
+        /// <summary>The loop variable and its value, such as <c>x = 7</c>.</summary>
+        public string? Counter;
         public readonly Dictionary<If, Branches> Conditions = new(ReferenceEqualityComparer.Instance);
-        public readonly Dictionary<Pir.Store, Dictionary<int, Series>> Writes = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>Returns the innermost invocation that holds both, or <see langword="null"/>.</summary>
+        public Turns? Shared(Turns other) {
+            for (var a = this; a is not null; a = a.Around)
+                for (var b = other; b is not null; b = b.Around)
+                    if (a == b) return a;
+            return null;
+        }
     }
 
     readonly record struct Origin(string? Name, int Returns, int[]? Arguments, int[]? Results) {
@@ -96,6 +141,8 @@ internal static partial class Why {
         Frame frame = null!;
         Cause? guard;
         public Dictionary<int, Cause> Writes { get; } = [];
+        readonly Dictionary<int, Place> places = [];
+        long numbered;
 
         public void Enter(Interpreter interpreter, Module linked, string name) {
             // Each block has its own interpreter stack. Only arena memory crosses the boundary.
@@ -146,9 +193,34 @@ internal static partial class Why {
 
         Cause Note(Instr i, string text, params Cause?[] why) {
             var site = At(i);
-            return new($"{site}  {text}", [.. why.OfType<Cause>().Distinct()]) { Where = site };
+            return new($"{site}  {text}", [.. why.OfType<Cause>().Distinct()]) { Where = site, Number = ++numbered };
         }
-        string Turn => loops.TryPeek(out var loop) && frame.Script?.Counters.Contains(loop.Loop.Mark.At) != true ? $", iteration {loop.Turn}" : "";
+
+        /// <summary>Notes an assignment to a local. Its marker <paramref name="s"/> also holds the value that it replaces.</summary>
+        Cause Assigned(Select s, string text, params Cause?[] why) {
+            var site = At(s);
+            var old = frame.Of(s.B)?.Bare;
+            var place = old?.Of ?? new Place();
+            var group = place.Written(s, loops.TryPeek(out var turns) && turns.Frame == frame ? turns : null, old);
+            return new($"{site}  {text}{Turn}", [.. why.OfType<Cause>().Distinct()]) {
+                Where = site, Number = ++numbered, Of = place, Group = group, Ordinal = group?.Count ?? 0,
+            };
+        }
+
+        /// <summary>Notes a marked value: what a <c>return</c> gives, or an assignment.</summary>
+        Cause Marked(Select s, bool returned, string text, params Cause?[] why) => returned ? Note(s, text, why) : Assigned(s, text, why);
+
+        /// <summary>The turn of each loop of one function, from the outermost to the innermost.</summary>
+        string Turn {
+            get {
+                var said = "";
+                if (!loops.TryPeek(out var inner)) return said;
+                for (var t = inner; t is not null && t.Frame == inner.Frame; t = t.Around) {
+                    if (frame.Script?.Counters.Contains(t.Loop.Mark.At) != true) said = $", {t.Counter ?? $"iteration {t.Turn}"}{said}";
+                }
+                return said;
+            }
+        }
         bool InArena(int at) => (uint)(at - CallRecords.Begins) < last.Length;
 
         static string Show(PType type, BigInteger[] values) {
@@ -173,8 +245,12 @@ internal static partial class Why {
         static Cause? Vector(Cause?[] parts) => parts.All(v => v == parts[0]) ? parts[0] :
             new Cause(null, [.. parts.OfType<Cause>().Distinct()]) { Parts = parts };
 
-        static Cause? WithGuard(Cause? value, Cause? condition) => value?.Parts is { } parts
-            ? Vector([.. parts.Select(part => Join(part, condition))]) : Join(value, condition);
+        static Cause? WithGuard(Cause? value, Cause? condition) {
+            if (value is null || condition is null || value == condition) return value ?? condition;
+            var made = value.Parts is { } parts ? Vector([.. parts.Select(part => WithGuard(part, condition))])! : new Cause(null, [value, condition]);
+            if (made != condition) made.Passed = value;
+            return made;
+        }
 
         Cause? Read(Load load, int at, BigInteger[] value) {
             var type = load.Result.Type;
@@ -213,18 +289,14 @@ internal static partial class Why {
             var type = s.Stored.Type;
             var old = run.Peek(type, (ulong)address);
             Series? group = null;
-            if (InArena(address) && loops.TryPeek(out var loop)) {
-                if (!loop.Writes.TryGetValue(s, out var byAddress)) loop.Writes.Add(s, byAddress = []);
-                if (!byAddress.TryGetValue(address, out group))
-                    byAddress.Add(address, group = new Series(Writes.GetValueOrDefault(address)));
-                group.Count++;
-                // A surrounding loop can guard the whole invocation. Its individual
-                // decision still led here, but its other turns are not this loop's misses.
+            if (InArena(address)) {
+                if (!places.TryGetValue(address, out var place)) places.Add(address, place = new());
+                group = place.Written(s, loops.TryPeek(out var loop) ? loop : null, Writes.GetValueOrDefault(address));
+                // Count a condition over the invocation that holds all of these writes.
                 // On skipped turns there is no address to inspect. Only a fixed offset
                 // from this function's parameter is known to address the same destination.
-                group.Conditions = guard?.Test is { } test && ReferenceEquals(loop.Body, frame.Body) && frame.Body.Params.Contains(s.Address)
-                    ? loop.Conditions.GetValueOrDefault(test) : null;
-                group.OnTrue = guard?.Held == true;
+                if (group is not null) group.Conditions = guard?.Test is { } test && group.Within.Frame == frame && frame.Body.Params.Contains(s.Address)
+                    ? group.Within.Conditions.GetValueOrDefault(test) : null;
             }
             var kept = false;
             (Kind Kind, int Past)? wide = null;
@@ -250,7 +322,7 @@ internal static partial class Why {
             var caller = frame.Invoked is { } site && InArena(address)
                 ? new Cause(site.ToString(), []) { Where = site } : null;
             var node = new Cause(label, [.. links.Prepend(caller).OfType<Cause>()]) {
-                Group = group, Ordinal = group?.Count ?? 0, Where = At(s),
+                Group = group, Ordinal = group?.Count ?? 0, Where = At(s), Number = ++numbered,
             };
             // A later add can reuse this very place (and word) in the same tick.
             if (removed is { } p && address == CallRecords.Begins + p.Word &&
@@ -340,22 +412,26 @@ internal static partial class Why {
                         if (frame.ScriptAt is { } at && b.Cond.Name.StartsWith("'until", StringComparison.Ordinal)) {
                             WaitTests[at] = guard;
                         }
-                        if (loops.TryPeek(out var turns)) {
+                        for (var turns = loops.TryPeek(out var inner) ? inner : null; turns is not null && turns.Frame == inner!.Frame; turns = turns.Around) {
                             if (!turns.Conditions.TryGetValue(b, out var branches)) turns.Conditions.Add(b, branches = new());
-                            if (held) { branches.Yes++; branches.FirstYes ??= guard; }
-                            else { branches.No++; branches.FirstNo ??= guard; }
+                            if (held) branches.Yes++; else branches.No++;
                             guard.Test = b;
                         }
                         break;
                     case Loop l:
                         scopes.Push(new(frame, guard));
-                        loops.Push(new(l, frame.Body));
-                        frame.Bind(l.Body.Params, l.Inits.Select(frame.Of).ToArray(), l.Index ? 1 : 0);
+                        var starts = l.Inits.Select(frame.Of).ToArray();
+                        loops.Push(new(l, frame, loops.TryPeek(out var around) ? around : null, starts));
+                        frame.Bind(l.Body.Params, starts, l.Index ? 1 : 0);
                         break;
                     case Next n:
-                        var loop = loops.Peek().Loop;
-                        loops.Peek().Turn++;
-                        var carried = n.Values.Select(frame.Of).ToArray();
+                        var turn = loops.Peek();
+                        var loop = turn.Loop;
+                        turn.Turn++;
+                        turn.Counter = null;
+                        // A turn that wrote nothing to a variable is no cause of its value.
+                        var carried = n.Values.Select((v, k) => frame.Of(v) is { } now && now.Bare == turn.Carried[k]?.Bare ? turn.Carried[k] : frame.Of(v)).ToArray();
+                        turn.Carried = carried;
                         scopes.Peek().Outputs = carried;
                         frame.Bind(loop.Body.Params, carried, loop.Index ? 1 : 0);
                         break;
@@ -436,6 +512,10 @@ internal static partial class Why {
                     frame.Values[s.Result.Name] = null;
                     break;
                 }
+                case Select s when s.Result.Name.StartsWith("'for'", StringComparison.Ordinal):
+                    loops.Peek().Counter = $"{s.Result.Name["'for'".Length..].Split('.')[0]} = {Show(s.Result.Type, Get(s.Result))}";
+                    frame.Values[s.Result.Name] = frame.Of(s.A);
+                    break;
                 case Select s when s.Result.Name.StartsWith("'until", StringComparison.Ordinal):
                     frame.Comparisons[s.Result.Name] = frame.Comparisons.GetValueOrDefault(s.Cond.Name, "");
                     frame.Values[s.Result.Name] = frame.Of(s.Cond);
@@ -446,7 +526,7 @@ internal static partial class Why {
                     if (int.Parse(nth, System.Globalization.CultureInfo.InvariantCulture) != PType.WideWords - 1) break;
                     var full = Int.Wrap(many, frame.Words.Select((w, k) => Get(w.Result)[0] << (64 * k)).Aggregate(BigInteger.Zero, (a, b) => a | b));
                     var called = place == "return" ? frame.Result(int.Parse(first, System.Globalization.CultureInfo.InvariantCulture)) : frame.ScriptAt is null ? "" : place + " = ";
-                    var made = Note(i, $"{(called == "" ? "= " : called)}{full}", [.. frame.Words.Select(w => frame.Of(w.A)), guard]);
+                    var made = Marked(s, place == "return", $"{(called == "" ? "= " : called)}{full}", [.. frame.Words.Select(w => frame.Of(w.A)), guard]);
                     foreach (var w in frame.Words) frame.Values[w.Result.Name] = made;
                     frame.Words.Clear();
                     break;
@@ -456,7 +536,8 @@ internal static partial class Why {
                     var member = s.Result.Name.StartsWith(prefix, StringComparison.Ordinal)
                         ? frame.Result(int.Parse(s.Result.Name[prefix.Length..].Split('.')[0], System.Globalization.CultureInfo.InvariantCulture)) : "";
                     if (frame.ScriptAt is not null) member = s.Result.Name["'why'".Length..].Split('.')[0] + " = ";
-                    frame.Values[s.Result.Name] = Note(i, $"{(member == "" ? "= " : member)}{Show(s.Result.Type, Get(s.Result))}", frame.Of(s.A), guard);
+                    frame.Values[s.Result.Name] = Marked(s, s.Result.Name["'why'".Length..].Split('.', '\'')[0] == "return",
+                        $"{(member == "" ? "= " : member)}{Show(s.Result.Type, Get(s.Result))}", frame.Of(s.A), guard);
                     break;
                 case Select s:
                     frame.Values[s.Result.Name] = Join(frame.Of(s.Cond), frame.Of(Get(s.Cond)[0].IsZero ? s.B : s.A));
