@@ -36,6 +36,7 @@ cell trying
 // What a world needs in the index, and what it leaves behind there, until its save is done.
 struct Work {
   name: Records.Name
+  locked: bool         // This process has the lock that keeps others from this world.
   entry: Records.World  // Its next entry.
   files: Files
   older: [u8; 32]      // The checkpoint that leaves the entry.
@@ -64,7 +65,12 @@ example {
 
 /// Records the [boot] record pointer for the running node. A cancelled save can outlive that run, so only the next
 /// [set_boot] call replaces it.
-export fn set_boot(boot: ptr) { State(address(state)).boot = boot }
+export fn set_boot(boot: ptr) {
+  let s = &State(address(state))
+  s.boot = boot
+  // Here, as [save] and [recall] run beside each other.
+  if s.files == null { s.files = Os.reserve(bytes = Boots.worlds_most * per_world * size(Files)) }
+}
 
 /// Marks this launcher as the trial candidate recorded in [record]. Saves [record.trial] and [record.tried] so only
 /// that pair can be promoted later.
@@ -278,23 +284,24 @@ positional fn place(r: &Records.Round) -> Records.Replaced {
 positional fn prepare(one: &Identities.Save, work: &Work, last: bool) -> Identities.Kept {
   let w = &work.entry
   let r = &Records.Round(address(round))
+  work.locked = Cas.can_save(id = work.name.id) and Cas.can_save(id = work.name.maker)
   if one.state == 0 {      // It leaves the index.
     let found = work.name.read_world(&w)
     if found != .whole and found != .missing { return .refused }
     Views.clear(of = w.newer)
+    w.moved = 0
     if found == .whole {
       r.change(&w)
       return .asked
     }
-    delete_files(one.place, &w, w.newer)
+    delete_files(one.place, &work, w.newer)
     return .kept
   }
   // Without the lock of its world another process can have made the same files, so none of them can be deleted.
-  let locked = Cas.can_save(id = work.name.id)
-  if not locked and not last { return .refused }
+  if not work.locked and not last { return .refused }
   let next = if one.loose then .asked else may_follow(&one, &work)
   if next != .asked and not last { return next }
-  if Views.is_zero(of = one.name) and not write_files(&one, &work, locked) { return .refused }
+  if Views.is_zero(of = one.name) and not write_files(&one, &work) { return .refused }
   if one.loose { return .kept }
   if next == .elsewhere {
     say_checkpoint(
@@ -305,10 +312,16 @@ positional fn prepare(one: &Identities.Save, work: &Work, last: bool) -> Identit
     )
   }
   if next != .asked { return next }
+  w.moved = u32((w.asleep != 0) != one.asleep)
+  w.asleep = u32(one.asleep)
+  Views.clear(of = work.aside)
+  if w.newer == one.name {      // It has not ticked since its last save, only fallen asleep.
+    r.change(&w)
+    return .asked
+  }
   work.older = w.older
   // One that the run did not go on from is set aside. The run can also have come to that one again, which mended it.
-  Views.clear(of = work.aside)
-  if w.newer != one.from and w.newer != one.name {
+  if w.newer != one.from {
     work.aside = w.aside
     w.aside = w.newer
   }
@@ -336,7 +349,7 @@ positional fn may_follow(one: &Identities.Save, work: &Work) -> Identities.Kept 
 }
 
 // Writes the snapshot first, then the checkpoint that names it.
-positional fn write_files(one: &Identities.Save, work: &Work, locked: bool) -> bool {
+positional fn write_files(one: &Identities.Save, work: &Work) -> bool {
   let bytes = view_from_pointer([u8], ptr(one.state), one.bytes) else { return false }
   let head = stack([u8; 53])
   Identities.write_snapshot_head(to = head, of = &one.body)
@@ -345,14 +358,14 @@ positional fn write_files(one: &Identities.Save, work: &Work, locked: bool) -> b
   if first == .refused { return false }
   files.id = work.name.id
   files.snapshot = one.body.snapshot
-  files.snapshot_own = locked and first == .made
+  files.snapshot_own = work.locked and first == .made
   let body = view_from_pointer([u8], address(one.body), size(Identities.Checkpoint))
   let second = Cas.put_own(head = "", bytes = body, name = &files.name, flush = .later)
   if second == .refused {
     files.snapshot_own = false      // The index can name a checkpoint that needs this snapshot, so it stays.
     return false
   }
-  files.own = locked and second == .made
+  files.own = work.locked and second == .made
   one.name = files.name
   return true
 }
@@ -360,7 +373,7 @@ positional fn write_files(one: &Identities.Save, work: &Work, locked: bool) -> b
 // Ends the save of a world whose entry counts now. Unless that is on the disk for sure, a crash can bring the entry before
 // back, so what that one names stays.
 positional fn finish(one: &Identities.Save, work: &Work, sure: bool) {
-  if sure { delete_files(one.place, &work.entry, work.older) }
+  if sure and work.locked { delete_files(one.place, &work, work.older) }
   if work.files.own { remember(one.place, work.files) }
   if Views.is_zero(of = work.aside) { return }
   say_checkpoint(
@@ -413,16 +426,24 @@ positional fn names(kept: &Records.World, name: [u8; 32]) -> bool {
   return kept.newer == name or kept.older == name or kept.aside == name
 }
 
-positional fn files_of(place: u32 in 0..4096) -> &[Files] {
+// Returns what a place knows of the files of the world [id]. Those of a world that had the place before stay in the store,
+// where its entry names them.
+positional fn files_of(place: u32 in 0..4096, id: [u8; 32]) -> &[Files] {
   let s = &State(address(state))
-  if s.files == null { s.files = Os.reserve(bytes = Boots.worlds_most * per_world * size(Files)) }
   let count = if s.files == null then 0 else per_world
-  return view_from_pointer(&[Files], s.files + place * per_world * size(Files), count)
+  let files = view_from_pointer(&[Files], s.files + place * per_world * size(Files), count)
+  for k in 0..count {
+    let one = &files[k]
+    if one.stage == .free or one.id == id { continue }
+    if one.stage != .kept { one.delete() }
+    one.stage = .free
+  }
+  return files
 }
 
 // If all of a place are taken, the files are not recorded and stay in the store.
 positional fn remember(place: u32 in 0..4096, new: Files) {
-  let files = files_of(place)
+  let files = files_of(place, new.id)
   for k in 0..length(files) {
     let one = &files[k]
     if one.stage != .free { continue }
@@ -432,10 +453,11 @@ positional fn remember(place: u32 in 0..4096, new: Files) {
   }
 }
 
-// Deletes the files of the checkpoint [goes] at a place, unless its world's entry [now] names it. One without a checkpoint
-// left the index, and all its files go. Busy files are tried again from the stage that failed with a later save.
-positional fn delete_files(place: u32 in 0..4096, now: &Records.World, goes: [u8; 32]) {
-  let files = files_of(place)
+// Deletes the files of the checkpoint [goes] of the world at a place, unless its entry names it. A world whose entry has no
+// checkpoint left the index, and all its files go. Busy files are tried again from the stage that failed with a later save.
+positional fn delete_files(place: u32 in 0..4096, work: &Work, goes: [u8; 32]) {
+  let files = files_of(place, work.name.id)
+  let now = &work.entry
   let left = Views.is_zero(of = now.newer)
   for k in 0..length(files) {
     let one = &files[k]
@@ -455,15 +477,49 @@ positional fn delete(one: &Files) {
   if not one.snapshot_own or Cas.remove_save(name = one.snapshot) { one.stage = .free }
 }
 
+/// Finds the saves of the world [of], which a question wakes: writes its newer and its older checkpoint to [to]. It
+/// comes to [place]. No launch had it since they were made, so the next saves delete them as if this process had made
+/// them.
+export fn recall(of: &Identities.Identity, place: u32 in 0..4096, to: &[[u8; 32]; 2]) -> Records.Found {
+  let work = stack(Work)
+  Records.name_of(of = &of, to = &work.name)
+  lock_record()
+  let ended = Records.finish_round(keeps = true)
+  let found = if ended == .whole then work.name.read_world(&work.entry) else ended
+  unlock_record()
+  if found != .whole { return found }
+  to[0] = work.entry.newer
+  to[1] = work.entry.older
+  let files = &work.files
+  files.stage = .kept
+  files.id = work.name.id
+  files.own = true
+  files.snapshot_own = true
+  let known = files_of(place, files.id)
+  for k in 0..length(known) { known[k].stage = .free }
+  for k in 0..2 {
+    files.name = to[k]
+    if snapshot_of(files.name, files.id, files.snapshot) { remember(place, files) }
+  }
+  return .whole
+}
+
+// Writes the name of the snapshot of the checkpoint name to out. Returns false if the store has no such checkpoint of the
+// world.
+positional fn snapshot_of(name: [u8; 32], world: [u8; 32], out: &[u8; 32]) -> bool {
+  let opened = stack(Texts.Cursor)
+  if Views.is_zero(of = name) or open(name = name, to = &opened) != .good { return false }
+  let whole = Identities.is_checkpoint(bytes = opened.rest, id = world)
+  if whole { out = Identities.Checkpoint(address(opened.rest)).snapshot }
+  Cas.drop(file = opened.rest)
+  return whole
+}
+
 // Returns true if the store holds a verified checkpoint for world and its verified snapshot.
 fn is_whole(name: [u8; 32], world: [u8; 32]) -> bool {
-  let opened = stack(Texts.Cursor)
-  if open(name = name, to = &opened) != .good { return false }
   let snapshot = stack([u8; 32])
-  let whole = Identities.is_checkpoint(bytes = opened.rest, id = world)
-  if whole { snapshot = Identities.Checkpoint(address(opened.rest)).snapshot }
-  Cas.drop(file = opened.rest)
-  if not whole or open(name = snapshot, to = &opened) != .good { return false }
+  let opened = stack(Texts.Cursor)
+  if not snapshot_of(name, world, snapshot) or open(name = snapshot, to = &opened) != .good { return false }
   Cas.drop(file = opened.rest)
   return true
 }

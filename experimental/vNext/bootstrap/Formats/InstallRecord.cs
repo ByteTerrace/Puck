@@ -2,29 +2,36 @@ namespace Puck.Formats;
 
 /// <summary>Represents the launcher's paired install record (<c>install-a</c> and <c>install-b</c>) and the entries of the index of worlds beside it (<c>spec/release.md</c> §4).</summary>
 public sealed record InstallRecord {
-    /// <summary>The entry of one world, paired as the record is: <c>index-a/&lt;maker&gt;/&lt;WorldId&gt;</c> and the same in <c>index-b</c>.</summary>
+    /// <summary>The entry of one world, paired as the record is: <c>index-a/&lt;maker&gt;/&lt;WorldId&gt;</c> and the same in <c>index-b</c>, or in <c>asleep-a</c> and <c>asleep-b</c>.</summary>
     public sealed record World(Identity Of, Digest Newer = default, Digest Older = default, Digest Aside = default) {
-        public const int Size = 16 + 8 + Identity.Size + (4 * 32);
+        public const int Size = 16 + 8 + 8 + Identity.Size + (4 * 32);
         public ulong Number { get; init; } = 1;
+        /// <summary>No launch runs this world until a question wakes it.</summary>
+        public bool Asleep { get; init; }
+        /// <summary>The save that wrote this entry sent the world to sleep or woke it.</summary>
+        public bool Moved { get; init; }
 
-        public byte[] Encode() => Sealed(new ByteWriter().Bytes(Hash.Tag("puck.indexed.v1")).U64(Number).Bytes(Of.Encode()).D(Newer).D(Older).D(Aside));
+        public byte[] Encode() => Sealed(new ByteWriter().Bytes(Hash.Tag("puck.indexed.v2")).U64(Number).U32(Asleep ? 1u : 0).U32(Moved ? 1u : 0).Bytes(Of.Encode()).D(Newer).D(Older).D(Aside));
 
         /// <summary>Decodes an entry as <see cref="InstallRecord.Read"/> does a record.</summary>
         public static World? Read(byte[]? bytes) {
             if (!Whole(bytes, Size)) return null;
             var r = new ByteReader(bytes, "REL17", "index entry");
-            Require.That(r.Bytes(16, "tag").SequenceEqual(Hash.Tag("puck.indexed.v1")), "REL17", "Invalid index entry tag, expected `puck.indexed.v1`");
-            var number = r.U64("number");
-            return new(Identity.Read(ref r), r.D("newer"), r.D("older"), r.D("aside")) { Number = number };
+            Require.That(r.Bytes(16, "tag").SequenceEqual(Hash.Tag("puck.indexed.v2")), "REL17", "Invalid index entry tag, expected `puck.indexed.v2`");
+            var (number, asleep, moved) = (r.U64("number"), r.U32("asleep") != 0, r.U32("moved") != 0);
+            return new(Identity.Read(ref r), r.D("newer"), r.D("older"), r.D("aside")) { Number = number, Asleep = asleep, Moved = moved };
         }
 
         public static World? Newest(byte[]? a, byte[]? b) => InstallRecord.Newest(a, b, Read, w => w.Number);
 
-        public string[] Files(string store) => [.. Indexes.Select(i => Path.Combine(store, i, Of.Maker.ToString(), Of.World.ToString()))];
+        /// <summary>Both files below the store, with <c>?</c> for <c>a</c> and <c>b</c>.</summary>
+        internal string Name => Path.Combine(Asleep ? "asleep-?" : "index-?", Of.Maker.ToString(), Of.World.ToString());
+
+        public string[] Files(string store) => [.. "ab".Select(c => Path.Combine(store, Name.Replace('?', c)))];
     }
 
     public const int Size = 344;
-    static readonly string[] Copies = ["install-a", "install-b"], Indexes = ["index-a", "index-b"];
+    static readonly string[] Copies = ["install-a", "install-b"];
 
     public ulong Number { get; init; } = 1;
     public ulong Sequence { get; init; }
@@ -87,36 +94,35 @@ public sealed record InstallRecord {
         return bytes;
     }
 
-    // The files of the index in store, by their names below index-a or index-b.
-    static IEnumerable<string> Indexed(string store) => Indexes.Select(i => Path.Combine(store, i)).Where(Directory.Exists)
-        .SelectMany(i => Directory.EnumerateFiles(i, "*", SearchOption.AllDirectories).Where(f => Path.GetFileName(f).Length == 64).Select(f => Path.GetRelativePath(i, f))).Distinct();
-
-    static string NameOf(World w) => Path.Combine(w.Of.Maker.ToString(), w.Of.World.ToString());
+    // The names of the entries of the index in store.
+    static IEnumerable<string> Indexed(string store) => new[] { "index-?", "asleep-?" }.SelectMany(n => "ab".Select(c => (n, i: Path.Combine(store, n.Replace('?', c))))).Where(p => Directory.Exists(p.i))
+        .SelectMany(p => Directory.EnumerateFiles(p.i, "*", SearchOption.AllDirectories).Where(f => Path.GetFileName(f).Length == 64).Select(f => Path.Combine(p.n, Path.GetRelativePath(p.i, f)))).Distinct();
 
     /// <summary>Returns the file with the entries of the last save, which count even if they are not all in the index yet.</summary>
     public static string RoundOf(string store) => Path.Combine(store, "round");
 
     /// <summary>Decodes a round, or returns none for one that is missing or damaged. An entry without a newer checkpoint takes its world out of the index.</summary>
-    public static World[] Round(byte[]? bytes) => Whole(bytes, Math.Max(bytes?.Length ?? 0, 48)) && bytes.AsSpan(..16).SequenceEqual(new ByteWriter().Bytes(Hash.Tag("puck.round.v1")).Zeros(2).ToArray())
+    public static World[] Round(byte[]? bytes) => Whole(bytes, Math.Max(bytes?.Length ?? 0, 48)) && bytes.AsSpan(..16).SequenceEqual(new ByteWriter().Bytes(Hash.Tag("puck.round.v2")).Zeros(2).ToArray())
         ? [.. bytes[16..^32].Chunk(World.Size).Select(e => World.Read(e)!)] : [];
 
     /// <summary>Reads the record of <paramref name="store"/> with every world of its index.</summary>
     public static InstallRecord Of(string store) {
         T Found<T>(T? one, string what) where T : class => one ?? throw new Refusal("REL17", $"No valid {what} found in `{store}`; restore it from a backup or restart with `--fresh`");
         var both = Files(store).Select(Bytes).ToArray();
-        var round = Round(Bytes(RoundOf(store))).ToDictionary(NameOf, StringComparer.Ordinal);
+        var round = Round(Bytes(RoundOf(store))).ToDictionary(w => w.Name, StringComparer.Ordinal);
         var worlds = Indexed(store).Union(round.Where(r => !r.Value.Newer.IsZero).Select(r => r.Key)).Select(name => {
-            var copies = Indexes.Select(i => Bytes(Path.Combine(store, i, name))).ToArray();
+            var copies = "ab".Select(c => Bytes(Path.Combine(store, name.Replace('?', c)))).ToArray();
             var last = round.GetValueOrDefault(name);
             return World.Newest(copies[0], copies[1]) is { } held && held.Number >= (last?.Number ?? 0) ? held : Found(last, $"index entry `{name}`");
-        }).Where(w => w != round.GetValueOrDefault(NameOf(w)) || !w.Newer.IsZero);
+        }).GroupBy(w => w.Of.World).Select(w => w.MaxBy(one => one.Number)!)  // One that has just moved can be in both places.
+        .Where(w => w != round.GetValueOrDefault(w.Name) || !w.Newer.IsZero);
         return Found(Newest(both[0], both[1]), "install record") with { Worlds = worlds.OrderBy(w => w.Of.Family, StringComparer.Ordinal).ThenBy(w => w.Of.Nonce, StringComparer.Ordinal).ToArray() };
     }
 
     /// <summary>Makes <paramref name="store"/> hold this record and an index of these worlds alone. Copies that are equal already stay.</summary>
     public void Write(string store) {
-        foreach (var gone in Indexed(store).Except(Worlds.Select(NameOf)).ToArray()) {
-            foreach (var index in Indexes) File.Delete(Path.Combine(store, index, gone));
+        foreach (var gone in Indexed(store).Except(Worlds.Select(w => w.Name)).ToArray()) {
+            foreach (var c in "ab") File.Delete(Path.Combine(store, gone.Replace('?', c)));
         }
         foreach (var (file, bytes) in Files(store).Select(f => (f, Encode())).Concat(Worlds.SelectMany(w => w.Files(store).Select(f => (f, w.Encode()))))) {
             if (Bytes(file) is { } now && now.AsSpan().SequenceEqual(bytes)) continue;

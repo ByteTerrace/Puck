@@ -305,17 +305,17 @@ public sealed record Lease(Digest World, uint Epoch, Digest Holder, ulong FromTi
 
 /// <summary>Represents a saved world checkpoint record.</summary>
 /// <param name="Moment">How many ticks of the world's rate the game had been played for once this tick had come.</param>
-public sealed record Checkpoint(Identity Of, uint Epoch, ulong Tick, ulong Moment, Digest Chain, Digest Plan, Fingerprint State, Digest Snapshot) {
-    static byte[] Tag => [.. Hash.Tag("puck.checkpoint.v4"), 0];
-    public static int Size => Tag.Length + 4 + 8 + 8 + Identity.Size + 32 + 32 + Fingerprint.Size + 32;
-    public byte[] Encode() => new ByteWriter().Bytes(Tag).U32(Epoch).U64(Tick).U64(Moment).Bytes(Of.Encode()).D(Chain).D(Plan).F(State).D(Snapshot).ToArray();
+public sealed record Checkpoint(Identity Of, uint Epoch, ulong Tick, ulong Moment, Digest Chain, Digest Plan, Fingerprint State, Digest Snapshot, ulong Quiet = 0) {
+    static byte[] Tag => [.. Hash.Tag("puck.checkpoint.v5"), 0];
+    public static int Size => Tag.Length + 4 + 8 + 8 + 8 + Identity.Size + 32 + 32 + Fingerprint.Size + 32;
+    public byte[] Encode() => new ByteWriter().Bytes(Tag).U32(Epoch).U64(Tick).U64(Moment).U64(Quiet).Bytes(Of.Encode()).D(Chain).D(Plan).F(State).D(Snapshot).ToArray();
 
     public static Checkpoint Decode(ReadOnlySpan<byte> bytes) {
         Require.That(bytes.Length == Size && bytes[..Tag.Length].SequenceEqual(Tag), "INP01",
-            $"Invalid checkpoint length or tag. Expected {Size} bytes with tag `puck.checkpoint.v4` followed by two zero bytes, received {bytes.Length} {(bytes.Length == 1 ? "byte" : "bytes")}.");
+            $"Invalid checkpoint length or tag. Expected {Size} bytes with tag `puck.checkpoint.v5` followed by two zero bytes, received {bytes.Length} {(bytes.Length == 1 ? "byte" : "bytes")}.");
         var r = new ByteReader(bytes, "INP01", "checkpoint") { Position = Tag.Length };
-        var (epoch, tick, moment) = (r.U32("epoch"), r.U64("tick"), r.U64("moment"));
-        return new Checkpoint(Identity.Read(ref r), epoch, tick, moment, r.D("chain"), r.D("plan"), r.F("state"), r.D("snapshot"));
+        var (epoch, tick, moment, quiet) = (r.U32("epoch"), r.U64("tick"), r.U64("moment"), r.U64("quiet"));
+        return new Checkpoint(Identity.Read(ref r), epoch, tick, moment, r.D("chain"), r.D("plan"), r.F("state"), r.D("snapshot"), quiet);
     }
 }
 
