@@ -11,11 +11,45 @@ export struct Identity {
   family: [u8; 64]     /// 1..=64 UTF-8 bytes without spaces, padded with zeros
   nonce: [u8; 16]      /// nonce drawn at genesis or supplied by the caller
 }
+
 /// 288-byte checkpoint record after a tick; references the arena snapshot by SHA-256 content digest.
 export struct Checkpoint {
   tag: [u8; 20] epoch: u32 tick: u64 identity: Identity
   chain: [u8; 32] plan: [u8; 32] state: [u8; 16] snapshot: [u8; 32]
 }
+
+/// What became of a world in a save.
+export enum Kept: u32 {
+  asked = 0            /// it is still to be saved
+  kept = 1
+  /// the world has no readable entry, writing failed, or another process changed the entry all the time
+  refused = 2
+  elsewhere = 3        /// the entry names a checkpoint that this run did not resume from, and stays
+  unwanted = 4         /// the node withdrew the save, or never wanted this world in it
+}
+
+/// One world in a save (`spec/abi.md` §5).
+export struct Save {
+  body: Checkpoint     /// what is saved; the launcher writes the digest of the snapshot
+  from: [u8; 32]       /// the checkpoint from which the run went on, or zeros for none
+  name: [u8; 32]       /// digest of the checkpoint, which the launcher writes, or zeros while it is not in the store
+  state: u64           /// address of the state, `bytes` bytes
+  bytes: u64
+  place: u32 in 0..4096  /// a number that the world has in every save, and no other world here
+  loose: bool          /// a replay: only the store keeps its checkpoint, and no entry names it
+  answer: Kept
+}
+
+/// Writes the 53 bytes to `to` with which the snapshot of a checkpoint begins. They tell it from that of any other
+/// world or tick with the same state, so that each can be deleted alone.
+export fn write_snapshot_head(to: &[u8; 53], of: &Checkpoint) {
+  let id = stack([u8; 32])
+  of.identity.world_id(id)
+  Views.copy(to = &to[0..13], from = "puck.save.v1\0")
+  Views.copy(to = &to[13..45], from = id)
+  store(u64, to[45..], of.tick)
+}
+
 /// Bit of the flags of a tick record (`spec/input.md` §2): the world took another plan before this tick.
 export const tick_switches: u8 = 1
 /// Bit of the flags of a tick record: the tick failed when it was recorded. No tick follows it in a recording.

@@ -271,6 +271,12 @@ export fn absent() -> bool {
 /// Returns `true` on Windows because `rename` flushes durability directly.
 export fn sync_dir(path: ptr) -> bool { return true }
 
+/// Returns `false` on Windows, where only an administrator can flush a whole volume: each file is flushed by itself.
+export fn syncs_all(path: ptr) -> bool { return false }
+
+/// Does nothing on Windows (`syncs_all`).
+export fn sync_all(path: ptr) -> bool { return true }
+
 /// Returns `false` on Windows.
 export fn no_directory_sync() -> bool { return false }
 

@@ -54,7 +54,8 @@ public static partial class StubLaws {
         ("export fn write(file: u64, bytes: [u8]) -> bool {", "write", "false", "path = null, to = null"),
         ("export fn sync(file: u64) -> bool {", "sync", "false", "path = null, to = null"), ("export fn rename(from: ptr, to: ptr) -> bool {", "rename", "false", "path = from, to = to"),
         ("export fn remove(path: ptr) -> bool {", "remove", "false", "path = path, to = null"), ("export fn create_dir(path: ptr) -> bool {", "mkdir", "false", "path = path, to = null"),
-        ("export fn sync_dir(path: ptr) -> bool {", "syncdir", "false", "path = path, to = null"), ("export fn make_executable(path: ptr) -> bool {", "chmod", "false", "path = path, to = null"),
+        ("export fn sync_dir(path: ptr) -> bool {", "syncdir", "false", "path = path, to = null"), ("export fn sync_all(path: ptr) -> bool {", "syncall", "false", "path = path, to = null"),
+        ("export fn make_executable(path: ptr) -> bool {", "chmod", "false", "path = path, to = null"),
     ];
     // Injects full-disk errors and partial writes through the stub's own OS imports.
     static string Failing => Windows
