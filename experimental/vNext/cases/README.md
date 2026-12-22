@@ -55,6 +55,7 @@ is. Another is a part of one: each of its paragraphs has to read as module items
 | `words.puck` | the words of a language and what each is, looked up in a table | texts in a table, the lookup of a text |
 | `given.puck` | constants worked out from a table and a block, and a missing answer beside a value | constants, behaviour, optional values |
 | `until.puck` | a cast of four pulses that a stagger ends at once, and one that its own time ends | `until` in scripts, with a condition and with a time |
+| `hall.puck` | eight duels at a time, each in a world of its own that ends with its answer | `new` in a port, an exported script |
 | `shore.puck` | a harbor that asks how many boats, how much cargo, whether any, whether all, the least and the most | queries over populations and ranges |
 | `kinds.puck` | the price of each kind of unit and the area of a shape | `match` as a value |
 | `walks.puck` | soundings of a channel walked one by one, in loops and in queries | a loop over the elements of an array, a view and a table |
@@ -62,9 +63,17 @@ is. Another is a part of one: each of its paragraphs has to read as module items
 | `arms.puck` | an answer that may be missing, chosen in one line with `none` on one side | optional results, `if ... then ... else` |
 | `brims.puck` | a difference at the brim of 128 bits, right at every edge | exact arithmetic whose operands and result meet in no one type |
 | `midpoint.puck` | the middle of two indices of a view, `(from + to) / 2` | ranges of a sum |
+| `tested.puck` | rates, halves and bits, each with tests that branch | tests written like any other body |
+| `steps.puck` | the page of an address and what stands before it | addresses that go back |
+| `quarters.puck` | the parts of a text that one division gives | a quotient times what it was divided by |
 | `crews.puck` | camps whose units heal, each by a script of its own | a population in a struct whose members have scripts |
 | `herds.puck` | herds whose moths roam and leave by their own names | a script that takes the name of a member of a population in a struct |
 | `locals.puck` | units that a tick gathers, culls and counts, and forgets when it ends | a population as a local |
 | `rooms.puck` | the words of a text, each counted, however many there are | `room` from a source, `where T in zeroed`, a list and a map that grow |
+| `levels.puck` | the scopes of a program, one within another, in room that a struct brings along | structs that hold views of structs that hold views |
+| `cells.puck` | cells that a loop adds and removes while it goes over them, and strips with a rule | populations in a struct and beside facts, names after a removal |
+| `widths.puck` | sums, differences and products at the edges of their types, right where a step alone would leave the type | exact width |
+| `once.puck` | arguments that count how often they are worked out: once each, however often their value is read | effects in arguments |
+| `scripts.puck` | rides, homes, squads and drawings that wait | `script` in structs, arrays and populations, `wait`, `until`, locals that a wait keeps |
 | `shop.puck` | the prices of items and what stands on each place of the shelves | `Maps.Map(K, V)` with an enum and a struct for keys, a walk in the order in which they came |
 | `fleets.puck` | ships with crews of their own, whose names lead to nobody in another crew | a population in a member of another |

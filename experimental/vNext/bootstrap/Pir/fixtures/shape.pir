@@ -9,7 +9,7 @@ push draw size 32 {
   16 color: float32x4
 }
 
-# tick(self, env), the Puck ABI (spec/abi.md §1). self is shape's block: pos at 0, vel at 16 (layout/slice-shape).
+# tick(self, env), the Puck ABI (spec/abi.md §1). self is shape's block: pos at 0, vel at 16.
 # env is its TickEnv: read[0], at env + 24, points at the seat pad's Stick (x, y snorm16; buttons u16).
 #   vel = vel * drag + steer.dir * accel - clamp(vel, (-unit, -unit), (unit, unit)), unit = 2^-16
 #   pos = clamp(pos + vel, (-1, -1), (1, 1))

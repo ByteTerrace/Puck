@@ -115,7 +115,9 @@ sealed unsafe class MachineTrials {
         // The process starts while the code is made.
         if (idle.IsEmpty) Start();
         // A block's code for this processor has its number, and the one for the other instruction set the same number past all of those.
-        var images = blocks.Select((b, i) => (b.Code, b.Block, i)).GroupBy(b => b.Code, ReferenceEqualityComparer.Instance).AsParallel().SelectMany(g => Image.Of(g.First().Code, [.. g.Select(b => (b.Block, b.i))], blocks.Count)).ToList();
+        // Code that calls a declared interface has no body for it here, and is no machine code.
+        var images = blocks.Select((b, i) => (b.Code, b.Block, i)).Where(b => b.Code.Externals.All(e => e.Convention != Convention.Puck)).GroupBy(b => b.Code, ReferenceEqualityComparer.Instance).AsParallel().SelectMany(g => Image.Of(g.First().Code, [.. g.Select(b => (b.Block, b.i))], blocks.Count)).ToList();
+        if (images.Count == 0) return new Outcome[blocks.Count];
         var isa = new uint[2 * blocks.Count];
         foreach (var image in images) foreach (var (number, _) in image.Blocks) isa[number] = image.Isa;
         var ended = new Outcome[2 * blocks.Count];
@@ -224,9 +226,6 @@ sealed unsafe class MachineTrials {
             var written = module.Functions.Where(f => own.Contains(f.Name)).ToDictionary(f => f.Name, StringComparer.Ordinal);
             var folded = WorkedOut.In(Plain(module));
             folded = folded with { Functions = folded.Functions.Select(f => written.GetValueOrDefault(f.Name) ?? f).Concat(blocks.Zip(frames, (b, f) => f.Enters(Entry(b.Of), b.Of.Name, platform))).ToArray() };
-            if (Plants.Has(Plants.OtherCode)) {
-                folded = folded with { Functions = folded.Functions.Select(f => f.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal) ? f : f with { Body = f.Body with { Body = f.Body.Body.Select(i => i is Binary { Op: Arith.Add } b ? b with { Op = Arith.Sub } : i).ToArray() } }).ToArray() };
-            }
             string[] entries = [.. blocks.Select(b => Entry(b.Of))];
             var code = Linker.Both(Inliner.Run(folded, entries), [.. entries.Select(e => Thunks.Inbound(e).Name)], new Stages(), executable: true);
             if (code.Alike) return [new(code.Low, 0, blocks, frames)];
@@ -238,14 +237,16 @@ sealed unsafe class MachineTrials {
             Isa = isa;
             Executable = (code.Text.Length + Page - 1) / Page * Page;
             var cells = Executable + (code.Tables.Length + Cell - 1) / Cell * Cell;
-            Bytes = new byte[cells + Cell * code.Cells.Count];
+            // The host and the functions of libraries are no part of a trial: a call of one jumps to address 0, and the interpreter says which it is.
+            var nowhere = cells + Cell * code.Cells.Count;
+            Bytes = new byte[nowhere + sizeof(ulong)];
             code.Text.CopyTo(Bytes, 0);
             code.Tables.CopyTo(Bytes, Executable);
             foreach (var x in code.Fixups) {
                 var target = x.Target.Kind switch {
                     SymbolKind.Table => Executable + code.TableOffsets[x.Target.Name],
                     SymbolKind.Cell => cells + Cell * code.Cells.ToList().IndexOf(x.Target.Name),
-                    _ => throw new InvalidOperationException($"a trial cannot reach `{x.Target.Name}`"),
+                    _ => nowhere,
                 };
                 BitConverter.GetBytes(target + x.Past - x.Next).CopyTo(Bytes, x.At);
             }

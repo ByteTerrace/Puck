@@ -32,7 +32,7 @@ internal static partial class Why {
         if (last.Tick > tick) throw new IOException($"The save is at tick {last.Tick}. Give --dice {last.Of.Nonce} or a recording to start earlier.");
         if (last.Plan != world.Plan.Hash)
             throw new IOException($"The save at tick {last.Tick} belongs to another plan. Give the sources at that save. A migration needs its plans and switch tick.");
-        if (last.Of != record.Worlds.Single(w => w.Of.Family == world.World).Of)
+        if (last.Of != LocalPlayer.RowOf(record, world.World)!.Of)
             throw new IOException("The checkpoint belongs to another world. Restore the save or use --dice.");
         return last;
     }
@@ -416,7 +416,7 @@ internal static partial class Why {
             var input = InputOf(now);
             if (input != null || world.Plan.Seats.Count > 0 || world.Plan.Asks.Count > 0) Input(input ?? TickInput.Empty(now));
             try {
-                play.Advance(now, slice is null ? null : Enter, input?.Questions.Count > 0 ? Decide : null, now == startTick + 1 ? added : null);
+                play.Advance(now, slice is null ? null : Enter, input?.Questions.Count > 0 ? Decide : null, now == startTick + 1 ? added : null, world.Plan.Answers.Any(a => a.Later) ? Answered : null);
             } catch (Refusal r) when (r.Code == "fault") {
                 throw new TickFailed(now, r.Text);
             }

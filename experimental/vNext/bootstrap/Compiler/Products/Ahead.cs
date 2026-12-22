@@ -9,8 +9,9 @@ static class Ahead {
     static readonly string[] Modules = ["rates", "chance", "integers", "sorts"];
 
     static readonly Lazy<Thread[]> threads = new(() => {
-        if (Programs.Standard is not { } standard) return [];
-        Thread[] all = [.. Modules.Take(Environment.ProcessorCount - 1).Select(m => new Thread(() => Rehearse([Path.Combine(standard, m + ".puck")], null, null)) { IsBackground = true })];
+        var modules = Programs.StandardModules();
+        if (modules.Count == 0) return [];
+        Thread[] all = [.. Modules.Take(Environment.ProcessorCount - 1).Select(m => new Thread(() => Rehearse([modules[m]], null, null)) { IsBackground = true })];
         foreach (var t in all) t.Start();
         return all;
     });

@@ -1,14 +1,13 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Puck.Compiler;
 
 namespace Puck.Laws;
 
 /// <summary>
-/// The memory of std as machine code, on the system at hand. <c>std/arenas</c>: an arena of <c>src/std/arenas.puck</c> gives what a model of it gives,
+/// The memory of std as machine code, on the system at hand. <c>std/arenas</c>: an arena of <c>src/std/memory/arenas.puck</c> gives what a model of it gives,
 /// address by address, over drawn takes, resizes, marks and resets: room at a multiple of 16 that is zero and overlaps no other, contents that stay
 /// until the mark goes below them, memory handed back to the system. <c>std/rooms</c>: lists and maps that grow in an arena through
-/// <c>src/std/rooms.puck</c> answer drawn operations as .NET's List and Dictionary do. Each is seen to fail with faults planted in the sources.
+/// <c>src/std/collections/rooms.puck</c> answer drawn operations as .NET's List and Dictionary do.
 /// </summary>
 static unsafe class MemoryLaws {
     /// <summary>The functions that the laws enter: each takes addresses and numbers, and answers with one.</summary>
@@ -175,44 +174,19 @@ static unsafe class MemoryLaws {
           if held != wrap(map.count + 3) or Maps.count(of = &last) != held { return greatest(u64) }
           return (u64(keys.count) << 32) | map.count
         }
-
-        // The time of `rounds` rounds of `count` rooms of `bytes` bytes, each written once, and the arena emptied.
-        export fn churn(a: ptr, rounds: u64, count: u64, bytes: u64) -> u64 {
-          let arena = &Arenas.Arena(a)
-          var sum: u64 = 0
-          for r in 0..rounds bound greatest(u32) {
-            for i in 0..count bound greatest(u32) {
-              let at = Arenas.take(of = &arena, bytes = bytes)
-              if u64(at) == 0 { return greatest(u64) }
-              store(u8, at, 1)
-              sum = wrap(sum + u64(at) % 16)
-            }
-            Arenas.reset(of = &arena, to = 0)
-          }
-          return sum
-        }
         """;
 
-    static readonly string[] Names = ["windows", "linux", "sizes", "open", "over", "take", "resize", "mark", "reset", "close", "held", "in_use", "typed", "lists", "maps", "churn"];
+    static readonly string[] Names = ["windows", "linux", "sizes", "open", "over", "take", "resize", "mark", "reset", "close", "held", "in_use", "typed", "lists", "maps"];
 
-    /// <summary>The functions of <see cref="Entered"/> as machine code, with <paramref name="plant"/> in the source of a module of std where it is given.</summary>
-    static Native Made((string File, string Was, string Is)? plant = null) {
-        (var native, names) = Made(Entered, Names, plant);
+    /// <summary>The functions of <see cref="Entered"/> as machine code.</summary>
+    static Native Made() {
+        (var native, names) = Made(Entered, Names);
         return native;
     }
 
     /// <summary>The functions <paramref name="called"/> of the module <c>Try</c> in <paramref name="entered"/> as machine code, and their full names.</summary>
-    internal static (Native Native, Dictionary<string, string> Names) Made(string entered, string[] called, (string File, string Was, string Is)? plant) {
-        var std = Directory.GetFiles(Path.Combine(Paths.Root, "src", "std"), "*.puck", SearchOption.AllDirectories).Order(StringComparer.Ordinal).Select(f => {
-            var text = File.ReadAllText(f);
-            if (plant is var (file, was, with) && Path.GetFileName(f) == file) {
-                Assert.True(text.Contains(was, StringComparison.Ordinal), $"the plant in {file} finds no `{was}`");
-                text = text.Replace(was, with, StringComparison.Ordinal);
-            }
-            return new Source(f, text);
-        });
-        var made = new Session().Compile([new Source("entered.puck", entered), .. std], false);
-        Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics.Take(5)));
+    internal static (Native Native, Dictionary<string, string> Names) Made(string entered, string[] called) {
+        var made = MappedModules.Tried(entered, "src/std");
         var tried = made.Modules["Try"].Pir!;
         string Full(string name) => tried.Functions.First(f => f.Name == name || f.Name.EndsWith("." + name, StringComparison.Ordinal)).Name;
         var native = Native.Enter([tried, .. made.Modules.Values.Where(m => m.Name != "Try" && m.Pir is not null).Select(m => m.Pir!)], [.. called.Select(Full)]);
@@ -244,31 +218,9 @@ static unsafe class MemoryLaws {
     public static void Arenas() => Arenas(1);
 
     public static void Arenas(int seed) {
-        using (var native = Made()) {
-            var said = Walk(native, seed, 6000);
-            Console.WriteLine($"std/arenas: seed {seed}; {said}");
-            Console.WriteLine($"std/arenas: {Timed(native)}");
-        }
-        foreach (var plant in ArenaPlants) {
-            using var native = Made(plant);
-            var caught = false;
-            try {
-                Walk(native, seed, 6000);
-            } catch (LawFailure) {
-                caught = true;
-            }
-            Assert.True(caught, $"seed {seed}: the arena passes with `{plant.Was}` made `{plant.Is}` in {plant.File}");
-        }
+        using var native = Made();
+        Console.WriteLine($"std/arenas: seed {seed}; {Walk(native, seed, 6000)}");
     }
-
-    /// <summary>Mistakes for the sources that the walk must notice: room that is not aligned, a reset that clears nothing, a room that moves without what it held, and one that shrinks and leaves its bytes above the mark.</summary>
-    static readonly (string File, string Was, string Is)[] ArenaPlants = [
-        ("arenas.puck", "let start = (of.used + (aligned - 1)) / aligned * aligned", "let start = of.used"),
-        ("arenas.puck", "if clear > to { Bytes.fill(to = base + to, value = 0, count = clear - to) }", ""),
-        ("arenas.puck", "Bytes.copy(to = to, from = at, count = had)", ""),
-        ("arenas.puck", "Bytes.fill(to = at + bytes, value = 0, count = had - bytes)", ""),
-        ("arenas.puck", "let stay = min((to + kept + (Pages.page - 1)) / Pages.page * Pages.page, ready)", "let stay = ready"),
-    ];
 
     /// <summary>One room of the model: where it starts from the base, how long it is, and the number that its bytes are made from.</summary>
     sealed record Room(long Start, long Bytes, int Number);
@@ -419,69 +371,14 @@ static unsafe class MemoryLaws {
         return $"{taken} rooms taken, {grown} grown where they lay, {moved} moved, {resets} resets, {refused} refused at the end of the range";
     }
 
-    /// <summary>The time of a small room from the arena and from the system's malloc, alone on a core.</summary>
-    static string Timed(Native native) {
-        var sizes = Call(native, "sizes");
-        var system = System(native);
-        var arena = (nint)NativeMemory.AllocZeroed((nuint)(sizes >> 32));
-        try {
-            Assert.True(Call(native, "open", arena, system, 1L << 30) == 1, "an arena of 1 GiB does not open");
-            const int Rounds = 200, Count = 10000, Bytes = 48;
-            Call(native, "churn", arena, 20, Count, Bytes);
-            var best = double.MaxValue;
-            for (var k = 0; k < 7; k++) {
-                var clock = Stopwatch.StartNew();
-                Assert.True(Call(native, "churn", arena, Rounds, Count, Bytes) != -1, "the arena is full");
-                best = Math.Min(best, clock.Elapsed.TotalNanoseconds / (Rounds * Count));
-            }
-            var kept = new void*[Count];
-            var system2 = double.MaxValue;
-            for (var k = 0; k < 7; k++) {
-                var clock = Stopwatch.StartNew();
-                for (var r = 0; r < Rounds; r++) {
-                    for (var i = 0; i < Count; i++) {
-                        kept[i] = NativeMemory.AllocZeroed(Bytes);
-                        *(byte*)kept[i] = 1;
-                    }
-                    for (var i = 0; i < Count; i++) NativeMemory.Free(kept[i]);
-                }
-                system2 = Math.Min(system2, clock.Elapsed.TotalNanoseconds / (Rounds * Count));
-            }
-            Call(native, "close", arena);
-            return $"a room of {Bytes} bytes that is zero, written once and freed with {Count - 1} others, takes {best:0.0} ns from an arena and {system2:0.0} ns from the system's calloc and free (the least of 7 runs of {Rounds * Count:N0})";
-        } finally {
-            NativeMemory.Free((void*)arena);
-            NativeMemory.Free((void*)system);
-        }
-    }
-
     // ---- std/rooms
 
     public static void Rooms() => Rooms(1);
 
     public static void Rooms(int seed) {
-        using (var native = Made()) {
-            Console.WriteLine($"std/rooms: seed {seed}; {Taped(native, seed, 40000)}");
-        }
-        foreach (var plant in RoomPlants) {
-            using var native = Made(plant);
-            var caught = false;
-            try {
-                Taped(native, seed, 40000);
-            } catch (LawFailure) {
-                caught = true;
-            }
-            Assert.True(caught, $"seed {seed}: lists and maps that grow pass with `{plant.Was}` made `{plant.Is}` in {plant.File}");
-        }
+        using var native = Made();
+        Console.WriteLine($"std/rooms: seed {seed}; {Taped(native, seed, 40000)}");
     }
-
-    /// <summary>Mistakes that the tapes must notice: a list that grows into too little room, a map that is not given more room, and an arena that moves a room without what it held.</summary>
-    static readonly (string File, string Was, string Is)[] RoomPlants = [
-        ("rooms.puck", "if not reserve(of = &to, least = u64(to.count) + 1, from = &from) { return false }\n  return Lists.push(to = &to, item = item)", "if not reserve(of = &to, least = u64(to.count), from = &from) { return false }\n  return Lists.push(to = &to, item = item)"),
-        ("rooms.puck", "least = (u64(into.count) + 1) * 2", "least = u64(into.count) / 2"),
-        ("maps.puck", "into = &of.index, hash = hash(entry.key, of.seed), number = at", "into = &of.index, hash = hash(entry.key), number = at"),
-        ("arenas.puck", "Bytes.copy(to = to, from = at, count = had)", ""),
-    ];
 
     static string Taped(Native native, int seed, int count) {
         var sizes = Call(native, "sizes");

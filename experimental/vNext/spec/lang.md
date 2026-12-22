@@ -304,7 +304,7 @@ Ticks, migrations and passes reserve them.
 - `let` binds once. `var` allows reassignment. Supply a type or initial value.
   Every path must assign before reading. `let (s, c) = pair` evaluates once
   and binds lanes or members in order. Use `_` to skip one.
-  Discard an unwanted result with `let _ = f()`.
+  Discard an unwanted result with `let _ = f()`, also one that may be missing.
 - An untyped `let` without `else` of `+`, `-`, `*` and unary `-` over names,
   their lanes, members and elements, and literals, all of one integer type T, whose value may leave T, stands
   for its expression. It works out the value once, where it is made, and each
@@ -601,7 +601,8 @@ from its members. A `raw` module cannot export functions that leave a type open.
 ### A match as a value
 
 A `match` stands where a value does, outside a constant and a shader (`E002`): its value is the last expression of the
-arm that runs, which each arm ends with (`T022`), or it leaves with `return`.
+arm that runs, which each arm ends with (`T022`), or the arm leaves with `return`, `break` or `continue`. Nothing after
+the match runs then, so an arm may leave only where the match is the whole value of its statement.
 
 ```puck
 let price = match kind { worker { 3 } spear { 5 } bow { 9 } }
@@ -795,7 +796,7 @@ Constants can call local simulation functions and imports whose
 [bodies travel](plan.md#1-products-and-their-keys). Each call allows
 4,194,304 steps. A local function may take a constant table as a view, or a block, as in
 `const all = total(v = primes)` and `const even = count(n = 9, that = (i) { i % 2 == 0 })`. Tables and constants may hold vectors or structs.
-See [Angles](../src/std/angles.puck) for a table comprehension.
+See [Angles](../src/std/maths/angles.puck) for a table comprehension.
 
 `next_random(sea)` and `random_at(sea, j)` take [random draws](#random-draws).
 
@@ -873,7 +874,8 @@ Worlds admit none.
 
 ### Memory and processors
 
-- `ptr` converts to and from `u64`. `null` is zero. `stack(64)` gives a zeroed
+- `ptr` converts to and from `u64`. `null` is zero. `p + n` and `p - n` are the
+  addresses `n` bytes after and before `p`, for an integer of any type. `stack(64)` gives a zeroed
   local buffer (1 MiB maximum per buffer). On x86-64 the entire frame,
   including saved registers, return address and outgoing slots, must fit
   a signed 32-bit byte count.
@@ -1094,6 +1096,10 @@ tick { if pressed and not knock.running { knock(at = 2) } }
 - `knock.running` says whether it runs. `knock.ticks_left` is the number of ticks until it goes on, or 0. A function can ask only `running`,
   since `ticks_left` needs the world's tick. A pass reads `shown(knock.running)` and `shown(knock.ticks_left)`.
 
+**What it returns.** A script with a result, such as `script knock(at: u32) -> bool`, returns a value on every path (`A007`). `knock.answer`
+is `none` from its start until it returns. Then it holds the value until the next start, or until `stop()`.
+With `export` [other worlds ask for it](#ports).
+
 **A part that something can end.** `until c { ... } else { ... }` runs its block until `c` holds, and
 `until 3 seconds { ... }` (or `ticks`) until that time is over. The `else` can be left out.
 
@@ -1268,6 +1274,46 @@ tick {
 Each place of the array is an asker with a number of its own, so the `asker` of `cast` counts
 places, not worlds. The compiler refuses a range that is too small for the worlds that it knows.
 
+**Ask for what takes time.** An exported [script](#scripts) answers when it returns.
+
+```puck
+export script carry(who: asker in 0..40, to: u32 in 0..9) -> bool {
+  while floor != to {
+    wait 1 second
+    floor = if floor < to then min(floor + 1, 8) else sat(floor - 1)
+  }
+  return true
+}
+```
+
+- The world that asks declares `input lift: Lift.carry` and reads `lift.answer`, as for a function. `lift.waits` is true until the script
+  has returned. A place has one question at a time: `lift.ask(...)` returns `false` until then, and between two questions `lift.answer` is `none`.
+- The script runs for one asker at a time, and the others wait. When it has returned, a draw decides who is next.
+- Without an `asker`, one place of one world can ask for it.
+- Only other worlds start it, and it ends by returning (`N009`). An `example` starts it with `own.carry(who = 0, to = 3)` and reads `own.carry.answer`.
+- If an edit removes the `wait` at which it stood, it begins again with the same question. What it did to the state until then stays.
+
+**Start a world.** With `new` in the port, each question starts a world of its own, and the world ends with the answer.
+Eight duels go on at a time in this hall:
+
+```puck
+input duels: [Duel.play; 8]                 // port duels from new duel.play
+tick {
+  for i in 0..8 {
+    if let winner = duels[i].answer { wins[winner] = sat(wins[winner] + 1) }
+    if duels[i].ask(red = next, blue = next + 1) { next = (next + 2) % 100 }
+  }
+}
+```
+
+- `duel` is a world like any other, whose exported script or function gets one question. `duels[i].waits` is true while that
+  world runs. Its last tick is the one that answers.
+- It has state and [dice](#random-numbers) of its own, and is saved with the world that asked. The same dice start the same worlds.
+- `port floor from hall.floor` in `duel` reads the hall that started it. It cannot ask that hall: return what the hall needs to know.
+- A started world can start others. `duel` itself does not run, and a port without `new` cannot name it (`W015`).
+- A node has room for 120 worlds. If it is full, the question waits until one ends.
+- A started world whose tick fails stops like any other. `waits` stays true, and your next edit lets it go on.
+
 What both worlds can count on:
 
 - A question is decided once, and its answer arrives once. At equal rates it arrives two
@@ -1343,11 +1389,6 @@ variant and payload. Enums have no ordering.
 more unqualified variants or binds one payload by value (`deck(d)`).
 See [payload references](#proofs-and-lifetimes).
 
-A `match` is also a value, as in `let price = match kind { worker { 3 } bow { 9 } }`:
-each arm ends with its value, or leaves with `return`, `break` or
-`continue`. An arm may leave only where the match is the whole value of its
-statement, since nothing after it runs then.
-
 In state, initialize enums even inside structs. One initializer fills
 nested arrays (`rows: [[At; 4]; 2] = .shelf`). For [migration](layout.md#7-zeroing-and-what-migrations-derive),
 `slot(u8 in 0..4) from deck` retains the payload. `shelf from deck()`
@@ -1417,12 +1458,14 @@ export fn doubled(items: [u32], from: &Memory.Source) -> &[u64]? {
   holds no view (`A003`).
 - `room([T; n], &source, old)` makes the room of `old` as long as `n` says. `old` is a writable view that the same
   source gave. The elements that both lengths have stay, and the rest is zero. Use the new view from then on, since
-  the room may have moved. With an `n` of 0 the source takes the room back. Where the `else` is taken, `old` is as it was.
+  the room may have moved. With an `n` of 0 the source takes the room back: `let _ = room([T; 0], &source, old)`. Where
+  the `else` is taken, `old` is as it was.
 - The view is good until the source takes the room back: an arena when it is reset below the room or closed. The
   checker does not follow this.
-- It is node code. A world, an `example` and a `property` cannot make room (`E002`, `X002`), and a view of it lies in no state.
+- It is node code. A world cannot make room (`E002`), and a view of it lies in no state. A test makes room in an arena
+  over a buffer of its own: `Arenas.over(of = &arena, room = stack([u8; 1024]))`.
 - Any module can call it with a source that it is handed. Only a `raw` module can make a source: the addresses of two
-  functions, and of what they work on ([`Memory`](../src/std/memory.puck)).
+  functions, and of what they work on ([`Memory`](../src/std/memory/memory.puck)).
 
 ### Failure
 
@@ -1431,6 +1474,9 @@ failed access, `view_from_pointer` or range check, or a call returning `none`,
 skips the assignment and enters the block. Leave by `return`, `break` or `continue`. Successful checks hold for
 later statements. Only fallible expressions allow `else`. Returns, conditions and operands behind
 `and`, `or` or `then` require proof.
+
+`let _ = e` waits for no value, so it needs no `else` where `e` is an optional value or a `room`. What `e` reads
+still requires proof.
 
 A call that stands alone, `step(at = i) else { missed = true }`, takes the `else` in its place where a check of it fails. No
 name waits for a value there, so the block need not leave.
@@ -1484,8 +1530,11 @@ lanes before comparing them.
   Also `a % b < b` and `(a & b) <= b`.
   `max(a, b)` keeps any common upper bound. If `a` is below 2ⁿ,
   `(a * b) >> n` is at most `b`, strictly less for positive `b`.
-- Inside `for k in 0..n / 64`, `k * 64 + 64 <= n` holds. This works
-  with `(n - 1) / 64` and other constant block sizes. The
+- What a nonnegative number is divided by, taken as often again, stays
+  within it. With `let n = length(v) / 4`, `2 * n` and `4 * n` are at most the
+  length, as `length(v) / 16 * 16` is, and `n * 3 + i` is less for `i` below
+  `n`. So `k * 64 + 64 <= n` holds inside `for k in 0..n / 64`. The divisor
+  is a constant, and `n >> 2` divides by 4. The
   [iteration limit](#operators-and-loops) is separate.
 - `let s = v[0..n]` gives `length(s) <= n`. A slice retains a length
   bound for a constant start or two offsets from one name (`v[n - 8..n]`).
@@ -1493,10 +1542,20 @@ lanes before comparing them.
 - `wrap` and `sat` establish no relations. A `for` counter retains its
   original bounds only inside the loop.
 
-Bind references, fixed-length views and views containing views only as
-parameters or inferred `let` bindings. A function’s buffers must not
-escape through a return, a store or another argument to the same call.
-Views cannot occur in state, inputs, constants, cells or foreign calls.
+Bind references and fixed-length views only as parameters or inferred `let`
+bindings. A view can lie in a struct, and that struct in what another view
+shows, as deep as you like: `struct Level { rest: [u8] }` and
+`struct Room { levels: &[Level] }`. Views cannot occur in state, inputs,
+constants, cells or foreign calls.
+
+A view must not outlive the buffer that it shows. A function’s buffers must
+not escape through a return, a store or another argument to the same call
+(`E011`), and what a block is given to read in its place ends with the block.
+Of a call the checker sees only the types. It takes the call to return, and to
+store wherever its arguments let it write, any view that it can reach through
+its arguments. With `struct List { items: &[Level] }`, a call
+`push(to = &list, rest = stack([u8; 64]))` is refused where `list` comes from
+the caller.
 
 `if let b = &brick[i]` and `match &key[k].at` bind a struct payload in place
 inside an array or behind a reference. The reference expires on any
@@ -1523,9 +1582,26 @@ names containing underscores. Capitals are exempt.
 Any number of `property` and `example` blocks may follow a function, constant, `script`, `begin` or `tick`
 in any order, with a function’s `workload` blocks last.
 Each test runs alone. In an `example`, `property(...)` calls the nearest preceding
-`property` of the same declaration. Write one condition, assignment, void call, `let` or `for` per line.
-Continue inside brackets or before `and` or `or`. On failure, `else { return }`
-fails the example and `else { return x == 0 }` tests that condition instead.
+`property` of the same declaration.
+
+A test is written like the body of a function that returns a `bool`, with
+`if`, `match`, `while`, `var` and an early `return`. Besides, a line that is a
+condition is tested where it stands: where it does not hold, the test fails
+there. `return x == 0` tests that condition and ends the test, `return true`
+ends it where nothing more is to be tested, and a test that reaches its end
+holds. `let h = half(x = x) else { return }` fails where there is no half.
+Write one condition or statement per line, and continue inside brackets or
+before `and` or `or`. In a `workload`, a condition that does not hold and a
+`return` draw another case.
+
+```puck
+property(x: u32) {
+  if x == 0 { return true }
+  let h = half(x = x) else { return x % 2 == 1 }
+  h < x
+  h * 2 == x
+}
+```
 
 In either block, [`stack(State)` and `stack(Keys.State)`](author.md#give-the-ferry-a-key)
 start local and owner state with defaults. Initialization
@@ -1533,8 +1609,11 @@ runs `begin` with inputs at rest unless it reads an owner or the example
 calls it explicitly. Call only this module’s `begin` and `tick`, passing
 `own` first and every owner input read. Omitted seat inputs are at rest.
 Number inputs read by these calls need defaults. Calls may reach concrete
-modules in the same sources. They exclude host, foreign code, cells,
-interface bindings and optional CPU instructions.
+modules in the same sources, node code among them. They exclude the host,
+the functions of a library, cells, `unbounded` loops and optional CPU
+instructions (`X002`). A call through an address runs the function that lies
+there. A test that reaches the host, a library or an interface in another
+module or through an address ends there and fails.
 
 `property` accepts numbers, vectors, booleans, enums, structs, optional
 values of these types, read-only views of them and [populations](#populations). It draws 400 repeatable cases,

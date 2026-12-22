@@ -10,7 +10,7 @@ namespace Puck.Compiler;
 /// <summary>
 /// The lexer, parser, formatter and the other parts of the compiler that are written in Puck (<c>src/compiler</c>). They run as machine code in this process,
 /// made at the first use from the seed: the PIR of those modules as the compiler before this one made it, kept in
-/// <c>src/compiler/seed/front.pir</c> and renewed by <c>puckc seed</c>.
+/// <c>bootstrap/seed/front.pir</c> and renewed by <c>puckc seed</c>.
 /// </summary>
 public static unsafe partial class Front {
     /// <summary>The functions of <c>src/compiler/front.puck</c> that this class calls.</summary>
@@ -226,7 +226,7 @@ public static unsafe partial class Front {
 
     static string Resource(string name) {
         using var from = typeof(Front).Assembly.GetManifestResourceStream(name)
-            ?? throw new InvalidOperationException($"puckc was built without src/compiler/seed/{name}");
+            ?? throw new InvalidOperationException($"puckc was built without bootstrap/seed/{name}");
         using var reader = new StreamReader(from, Encoding.UTF8);
         return reader.ReadToEnd();
     }
@@ -251,7 +251,7 @@ public static unsafe partial class Front {
         LayoutDescriptor.Checker = LayoutImage;
         Measure.Rules = table => {
             if (made.Value.Measure == 0) {
-                throw new InvalidOperationException("this puckc was built with a seed from before src/std/measures.puck was in it: build it from a tree whose src/compiler/seed is whole");
+                throw new InvalidOperationException("this puckc was built with a seed from before src/std/measures.puck was in it: build it from a tree whose bootstrap/seed is whole");
             }
             fixed (uint* t = table) return ((delegate* unmanaged<nint, long>)made.Value.Measure)((nint)t) == 0;
         };
@@ -300,7 +300,7 @@ public static unsafe partial class Front {
         return (cycle, proved);
     }
 
-    /// <summary>The functions of the system that give and take memory, in the order in which <c>Pages.windows</c> and <c>Pages.linux</c> of <c>src/std/pages.puck</c> take them.</summary>
+    /// <summary>The functions of the system that give and take memory, in the order in which <c>Pages.windows</c> and <c>Pages.linux</c> of <c>src/std/memory/pages.puck</c> take them.</summary>
     static readonly Lazy<nint[]> pages = new(() => {
         var (library, names) = OperatingSystem.IsWindows() ? ("kernel32.dll", new[] { "VirtualAlloc", "VirtualFree" }) : ("libc.so.6", ["mmap", "mprotect", "madvise", "munmap"]);
         var from = NativeLibrary.Load(library);
@@ -312,7 +312,7 @@ public static unsafe partial class Front {
         var numbers = new int[names.Count];
         if (names.Count == 0) return numbers;
         if (made.Value.Cycles == 0) {
-            throw new InvalidOperationException("this puckc was built with a seed from before the search for cycles of calls was in it: build it from a tree whose src/compiler/seed is whole");
+            throw new InvalidOperationException("this puckc was built with a seed from before the search for cycles of calls was in it: build it from a tree whose bootstrap/seed is whole");
         }
         if (names.Count > MostNames || calls.Count > MostCalls) {
             throw new InvalidOperationException($"{names.Count:N0} functions with {calls.Count:N0} calls between them are more than the search for cycles of calls takes ({MostNames:N0} and {MostCalls:N0}, src/compiler/cycles.puck)");
@@ -416,7 +416,7 @@ public static unsafe partial class Front {
 
     /// <summary>
     /// The answers that making the code of <paramref name="seed"/> asks of the search, for both conventions by which a caller enters it, as the text that
-    /// <c>src/compiler/seed/front.cycles</c> holds: a line for each name on a cycle, with the number of its cycle and of the one that is left without the calls of
+    /// <c>bootstrap/seed/front.cycles</c> holds: a line for each name on a cycle, with the number of its cycle and of the one that is left without the calls of
     /// counted names, a tab between them, in the order of the names. A name gets the same line whichever question brings it up; if two questions disagree
     /// about one, the answers cannot be kept by name, and this says so.
     /// </summary>
@@ -477,32 +477,40 @@ public static unsafe partial class Front {
     /// <summary>The keywords of <c>src/compiler/grammar.puck</c> that have one of the roles in <paramref name="role"/> (the bits of its <c>Role</c>), in the table's order.</summary>
     public static string[] Keywords(uint role) => [.. made.Value.Keywords.Where((_, id) => (made.Value.Roles[id] & role) != 0)];
 
-    /// <summary>One value that sources write: how often, and each spelling of it with how often that one is written.</summary>
-    /// <param name="Shape">The shape of the value as <c>Numbers.shape</c> gives it: 0 for 0, 1 for 1, 2 for another single bit, 3 for every bit below one, 4 for none of these.</param>
-    public sealed record Number(ulong Value, int Count, IReadOnlyList<(string Spelling, int Count)> Ways, int Shape = 4);
+    /// <summary>Several uses together: how often those run that were counted, how many uses they are, and of how many nobody counted the runs.</summary>
+    public readonly record struct Sum(ulong Runs, int Count, int Unknown);
 
-    /// <summary>The numbers that sources write, from the most written value on, with how many have a fraction and how many whole ones 64 bits do not hold; neither is among the rows.</summary>
-    /// <param name="Shapes">How many of the numbers are 0, are 1, are another single bit, are every bit below one, and are none of these, in that order.</param>
-    public sealed record Numbers(IReadOnlyList<Number> Rows, int Written, int Fractions, int Wide, IReadOnlyList<int> Shapes);
+    /// <summary>One thing that is used, and the ways to use it, from the one that runs most on: the spellings of a number, or the places of a name.</summary>
+    /// <param name="Worth">The number that it is, or that the caller gave it.</param>
+    /// <param name="Shape">The shape of that number as <c>Uses.shape</c> gives it: 0 for 0, 1 for 1, 2 for another single bit, 3 for every bit below one, 4 for none of these.</param>
+    public sealed record Thing(ulong Worth, Sum All, IReadOnlyList<(string Text, Sum All)> Ways, int Shape = 4);
+
+    /// <summary>The things of a list of uses, from the one that runs most on. Of the numbers in sources it also says how many have a fraction and how many whole ones 64 bits do not hold; neither is among the rows.</summary>
+    /// <param name="Shapes">How many of the uses are of 0, of 1, of another single bit, of every bit below one, and of none of these, in that order.</param>
+    public sealed record Ranked(IReadOnlyList<Thing> Rows, int Uses, int Fractions, int Wide, IReadOnlyList<int> Shapes);
+
+    /// <summary>The bytes of a <c>Uses.Use</c>, and the runs that nobody counted.</summary>
+    const int OneUse = 40;
+    const ulong Uncounted = ulong.MaxValue;
 
     /// <summary>
-    /// Counts the numbers that <paramref name="sources"/> write by what they are worth, so that <c>64</c>, <c>0x40</c> and <c>1 &lt;&lt; 6</c> are one number written
-    /// three ways. The gathering and the counting are <c>src/compiler/numbers.puck</c>; this gives it memory and reads the rows. Sources with a mistake are left out and counted.
+    /// Ranks the numbers that <paramref name="sources"/> write by what they are worth, so that <c>64</c>, <c>0x40</c> and <c>1 &lt;&lt; 6</c> are one number written
+    /// three ways. The gathering and the ranking are <c>src/compiler/uses.puck</c>; this gives it memory and reads the rows. Sources with a mistake are left out and counted.
     /// </summary>
-    public static Numbers Count(IReadOnlyList<Source> sources, out int unread) {
-        const int Written = 24;
+    /// <param name="often">How often what stands at a place of a source runs, or null where nobody counted.</param>
+    public static Ranked Count(IReadOnlyList<Source> sources, Func<Source, int, ulong?> often, out int unread) {
         if (made.Value.Numbers == 0 || made.Value.Tally == 0) {
-            throw Older("numbers.puck");
+            throw Older("uses.puck");
         }
         long bytes = sources.Sum(s => (long)Encoding.UTF8.GetByteCount(s.Text));
         var (listRoom, poolRoom) = ((uint)Math.Min(bytes / 2 + 1024, 50_000_000), (uint)Math.Min(bytes * 2 + 1024, uint.MaxValue));
-        var list = (byte*)NativeMemory.AllocZeroed(listRoom, Written);
+        var list = (byte*)NativeMemory.AllocZeroed(listRoom, OneUse);
         var pool = (byte*)NativeMemory.AllocZeroed(poolRoom);
         uint used = 0, filled = 0, fractions = 0, wide = 0;
         var skipped = 0;
         try {
             foreach (var source in sources) {
-                var told = new Diagnostics();
+                var (told, before) = (new Diagnostics(), used);
                 Read(source, told, false, then: table => {
                     var t = (byte*)table;
                     if (*(uint*)(t + 200) + *(uint*)(t + 204) != 0) return;
@@ -514,6 +522,13 @@ public static unsafe partial class Front {
                     (used, filled, fractions, wide) = (*(uint*)(t + 280), *(uint*)(t + 284), *(uint*)(t + 288), *(uint*)(t + 292));
                 });
                 if (told.Any) skipped++;
+                // Puck counts the bytes of UTF-8 and the places here are characters. The numbers of a sum stand behind it, so the places do not only rise.
+                var text = Encoding.UTF8.GetBytes(source.Text);
+                var plain = text.Length == source.Text.Length;
+                for (var k = before; k < used; k++) {
+                    var at = (int)*(uint*)(list + OneUse * k + 32);
+                    *(ulong*)(list + OneUse * k + 16) = often(source, plain ? at : Encoding.UTF8.GetCharCount(text, 0, at)) ?? Uncounted;
+                }
             }
             unread = skipped;
             return Tallied(list, used, pool, fractions, wide);
@@ -523,51 +538,62 @@ public static unsafe partial class Front {
         }
     }
 
-    /// <summary>
-    /// Counts <paramref name="values"/> by value and by shape as <see cref="Count"/> counts what sources write, for numbers that have no
-    /// spelling, such as those that the code holds. The counting is the same <c>Numbers.tally</c>.
-    /// </summary>
-    public static Numbers Tally(IReadOnlyList<ulong> values) {
-        const int Written = 24;
-        var list = (byte*)NativeMemory.AllocZeroed((nuint)Math.Max(values.Count, 1), Written);
+    /// <summary>Ranks uses of things that have numbers, each with the text of its way, how often it runs or null, and how many uses it stands for.</summary>
+    public static Ranked Tally(IReadOnlyList<(ulong Thing, string Way, ulong? Runs, int Count)> uses) {
+        var texts = new Dictionary<string, (int Number, int At, int Length)>(StringComparer.Ordinal);
+        var all = new ByteWriter();
+        var length = 0;
+        foreach (var way in uses.Select(u => u.Way)) {
+            if (texts.ContainsKey(way)) continue;
+            var text = Encoding.UTF8.GetBytes(way);
+            texts.Add(way, (texts.Count, length, text.Length));
+            all.Bytes(text);
+            length += text.Length;
+        }
+        var list = (byte*)NativeMemory.AllocZeroed((nuint)Math.Max(uses.Count, 1), OneUse);
         try {
-            for (var i = 0; i < values.Count; i++) {
-                // The value stands for its spelling too, so that equal values are one way of writing.
-                (*(ulong*)(list + Written * i), *(ulong*)(list + Written * i + 8)) = (values[i], values[i]);
+            for (var i = 0; i < uses.Count; i++) {
+                var one = list + OneUse * i;
+                var u = uses[i];
+                var (number, at, size) = texts[u.Way];
+                (*(ulong*)one, *(ulong*)(one + 8), *(ulong*)(one + 16)) = (u.Thing, (ulong)number, u.Runs ?? Uncounted);
+                (*(uint*)(one + 24), *(uint*)(one + 28), *(uint*)(one + 36)) = ((uint)at, (uint)size, (uint)u.Count);
             }
-            return Tallied(list, (uint)values.Count, null, 0, 0);
+            fixed (byte* pool = all.ToArray().Append((byte)0).ToArray()) return Tallied(list, (uint)uses.Count, pool, 0, 0);
         } finally {
             NativeMemory.Free(list);
         }
     }
 
-    /// <summary>Counts a list of <c>Numbers.Written</c> and reads the rows. Without a <paramref name="pool"/> the numbers have no spellings.</summary>
-    static Numbers Tallied(byte* list, uint used, byte* pool, uint fractions, uint wide) {
-        const int Row = 24, Way = 12;
+    /// <summary>Ranks a list of <c>Uses.Use</c> and reads the rows.</summary>
+    static Ranked Tallied(byte* list, uint used, byte* pool, uint fractions, uint wide) {
+        const int Row = 40, Way = 24;
         if (made.Value.Tally == 0) {
-            throw Older("numbers.puck");
+            throw Older("uses.puck");
         }
         // One block: the table, then the four buffers to sort in, the rows and the ways, each as long as the list.
         long n = used;
         var scratch = (byte*)NativeMemory.AllocZeroed((nuint)(128 + n * (8 + 4 + 8 + 4 + Row + Way) + 64));
         try {
-            byte* keys = scratch + 128, ids = keys + n * 8, room = ids + n * 4, roomIds = room + n * 8, rows = roomIds + n * 4, ways = rows + n * Row;
+            byte* keys = scratch + 128, room = keys + n * 8, rows = room + n * 8, ways = rows + n * Row, ids = ways + n * Way, roomIds = ids + n * 4;
             *(nint*)scratch = (nint)list;
             (*(nint*)(scratch + 8), *(nint*)(scratch + 16), *(nint*)(scratch + 24), *(nint*)(scratch + 32), *(nint*)(scratch + 40), *(nint*)(scratch + 48)) = ((nint)keys, (nint)ids, (nint)room, (nint)roomIds, (nint)rows, (nint)ways);
             (*(uint*)(scratch + 56), *(uint*)(scratch + 60), *(uint*)(scratch + 64)) = (used, used, used);
-            if (((delegate* unmanaged<nint, long>)made.Value.Tally)((nint)scratch) is < 0 and var refused) throw new InvalidOperationException($"the numbers could not be counted (the front end answered {refused})");
-            var found = new List<Number>();
+            if (((delegate* unmanaged<nint, long>)made.Value.Tally)((nint)scratch) is < 0 and var refused) throw new InvalidOperationException($"the uses could not be ranked (the front end answered {refused})");
+            static Sum Read(byte* at) => new(*(ulong*)at, (int)*(uint*)(at + 8), (int)*(uint*)(at + 12));
+            var found = new List<Thing>();
             for (var k = 0; k < *(uint*)(scratch + 68); k++) {
                 var row = rows + Row * *(uint*)(ids + 4 * k);
-                var (first, count) = (*(uint*)(row + 12), *(uint*)(row + 16));
-                var spelt = new List<(string, int)>();
-                for (var w = first; pool is not null && w < first + count; w++) {
+                var (first, count) = (*(uint*)(row + 24), *(uint*)(row + 28));
+                var by = new List<(string Text, Sum All)>();
+                for (var w = first; w < first + count; w++) {
                     var way = ways + Way * w;
-                    spelt.Add((Encoding.UTF8.GetString(pool + *(uint*)way, (int)*(uint*)(way + 4)), (int)*(uint*)(way + 8)));
+                    by.Add((Encoding.UTF8.GetString(pool + *(uint*)(way + 16), (int)*(uint*)(way + 20)), Read(way)));
                 }
-                found.Add(new(*(ulong*)row, (int)*(uint*)(row + 8), [.. spelt.OrderByDescending(s => s.Item2).ThenBy(s => s.Item1, StringComparer.Ordinal)], row[20]));
+                found.Add(new(*(ulong*)row, Read(row + 8), [.. by.OrderByDescending(s => s.All.Runs).ThenByDescending(s => s.All.Count).ThenBy(s => s.Text, StringComparer.Ordinal)], row[32]));
             }
-            return new(found, (int)used, (int)fractions, (int)wide, [.. Enumerable.Range(0, 5).Select(k => (int)*(uint*)(scratch + 76 + 4 * k))]);
+            var shapes = Enumerable.Range(0, 5).Select(k => (int)*(uint*)(scratch + 76 + 4 * k)).ToArray();
+            return new(found, shapes.Sum(), (int)fractions, (int)wide, shapes);
         } finally {
             NativeMemory.Free(scratch);
         }

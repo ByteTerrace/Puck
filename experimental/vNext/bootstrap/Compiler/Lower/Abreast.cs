@@ -30,10 +30,6 @@ public sealed class Abreast {
     /// <summary>The loop cannot be turned. It is left as it was.</summary>
     sealed class Unfit : Exception;
 
-    static readonly AsyncLocal<bool> left = new();
-    /// <summary>For the law alone: leaves every loop as it is, so that both forms can be priced.</summary>
-    public static bool Left { get => left.Value; set => left.Value = value; }
-
     readonly Module module;
     readonly Function function;
     int copies;
@@ -42,7 +38,7 @@ public sealed class Abreast {
     Abreast(Module module, Function function) => (this.module, this.function) = (module, function);
 
     public static Function Run(Module module, Function f) {
-        if (Left || !Rewrite.All(f.Body).Any(i => i is Loop l && Fits(l))) return f;
+        if (!Rewrite.All(f.Body).Any(i => i is Loop l && Fits(l))) return f;
         // Threaded exits leave a condition where its answer is known, and value numbering drops the checks that hold anyway and hoists what each step would work out again.
         var clean = Values.Run(module, Exits.Run(f), told: true);
         var pass = new Abreast(module, clean);

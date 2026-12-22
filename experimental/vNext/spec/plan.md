@@ -64,13 +64,14 @@ record image, interface and shader digests. Products embed neither
 
 **[Interface](../bootstrap/Compiler/Products/Interface.cs).** In `PUCKIFC`
 version 13 the module name precedes a flags byte (1 raw, 2 implements a
-contract, 4 raw contract, 8 number inputs, 16 lane parameters, 32 `asker` parameters). Include dependent types and
+contract, 4 raw contract, 8 number inputs, 16 lane parameters, 32 `asker` parameters, 64 scripts). Include dependent types and
 their defining modules, inputs, ordered signatures, effects, shader
 restrictions and exported constants. Number inputs come last with their
 defaults. Export position gives the ordinal. [Functions for several types](lang.md#functions-for-several-types)
 record a type parameter name and per-version signatures and effects instead of an ordinal.
 With flag 16, each also records its lane parameter name and each version’s lane count.
-With flag 32, each function records the index of its `asker` parameter plus 1, or 0.
+With flag 32, each function records the index of its `asker` parameter plus 1, or 0. With flag 64, a list of the exported scripts
+follows the exports in the same form. They have no ordinal of their own.
 
 An implementation has its own inputs but binds by the declared interface
 hash, including the interface name. Match function order, signatures and
@@ -92,9 +93,7 @@ relied name = SHA-256(tag("puck.relied.v1") ‖ compiler_id ‖ u32 n ‖ (str q
 
 Code calling a function whose sentence, or for an import whose body, the record lacks is refused (`PIR14`).
 Functions the compiler makes answer to the record of the function they come from. `property` sentences are sampled
-and are no question: nothing takes a fact from them. [`build/relied`](../bootstrap/Laws/ReliedLaws.cs) weakens a
-sentence and keeps the callee's bytes, edits a `property` sentence and edits a body, and requires exactly the keys of
-the relying images to move.
+and are no question: nothing takes a fact from them.
 
 How one function's facts reach another's code, and what keys them:
 
@@ -152,17 +151,17 @@ processor, and nothing in state, input or a recording says what it chose. Refere
 
 | Law | What it holds |
 |---|---|
-| [`x86/ends`](../bootstrap/Laws/EndLaws.cs) | Both codes of a function give what the interpreter gives. The pair made for each module of std, the node and the worlds is what a build for each target alone makes. Plants: a mask that loses its top bit at ISA 2, and a pass that asks and does not say so |
-| [`stub/ends`](../bootstrap/Laws/EndLaws.cs) | The launcher's choice for [ten processors](vectors/cpuid.txt), and for each with one bit less. The bytes that it maps, held to ISA 1 too. Plants: three bits or states that it forgets |
-| [`node/ends`](../bootstrap/Laws/NodeEndLaws.cs) | What was recorded at one instruction set replays at the other to the same checkpoint, and a save made at one goes on at the other. Plant: an image for ISA 2 that is wrong in one bit |
+| [`x86/ends`](../bootstrap/Laws/EndLaws.cs) | Both codes of a function give what the interpreter gives. The pair made for each module of std, the node and the worlds is what a build for each target alone makes. |
+| [`stub/ends`](../bootstrap/Laws/EndLaws.cs) | The launcher's choice for [ten processors](vectors/cpuid.txt), and for each with one bit less. The bytes that it maps, held to ISA 1 too. |
+| [`node/ends`](../bootstrap/Laws/NodeEndLaws.cs) | What was recorded at one instruction set replays at the other to the same checkpoint, and a save made at one goes on at the other. |
 
 A module's checked bodies are dropped once its last 8 builds did not take them. A session keeps at most 32,768 of each
 other piece, then drops that kind.
 
 | Law | What it holds |
 |---|---|
-| [`build/one-function`](../bootstrap/Laws/PiecesLaws.cs) | After each of a row of edits in one session, every message, key and image is what a build from nothing gives that generates code in order. The session begins with the pieces of another one. Five plants must each fail it: inlining replayed without call counts, an emission key without table values, the key of a checked body without what its names mean, a function looked at only once for calls that fold, and comments kept whatever the imports offer |
-| [`front/one-declaration`](../bootstrap/Laws/PiecesLaws.cs) | With each body of std and the worlds touched, each declaration removed and each declared number raised in turn, the check says and makes what a check from nothing does |
+| [`build/one-function`](../bootstrap/Laws/PiecesLaws.cs) | After each of a row of edits in one session, every message, key and image is what a build from nothing gives that generates code in order. The session begins with the pieces of another one. |
+| [`front/one-declaration`](../bootstrap/Laws/PiecesLaws.cs) | With bodies of std and the worlds touched, declarations removed and declared numbers raised, one at a time, the check says and makes what a check from nothing does |
 
 ## 2. The plan's bytes
 
@@ -210,9 +209,10 @@ u32 n   seats               {str key, D command layout, u32 offset in '_world'},
 u32 n   ports               {str key, D record layout, u32 offset, u32 size, str source}, sorted by key
 u32 n   exports             {str key, D record layout, u32 offset, u32 size}, sorted by key
 u32 n   asks                {str key, D question layout, D answer layout, u32 offset, u32 places, u32 stride,
-                             u32 question at, u32 answer at,
+                             u32 question at, u32 answer at, u16 new (1 if each question starts a world),
                              str source}, sorted by key; the last two offsets count from the record
-u32 n   answers             {str key, D question layout, D answer layout, u32 block, u32 ordinal, u32 askers, u32 offset,
+u32 n   answers             {str key, D question layout, D answer layout, u32 block, u32 ordinal, u16 askers,
+                             u16 later (1 for a script, which answers when it returns), u32 offset,
                              u32 stride, u32 answer at}, sorted by key; one row of `stride` bytes for each asker (PLN16)
 u32 n   migrations          {D from (predecessor arena digest), u32 n, ops[n] (§6)}, sorted by 'from'
 ```
@@ -252,7 +252,9 @@ record, and that of an ask to the record after the world.
 
 An answer's `ordinal` names an entry `fn(ptr,ptr,ptr,u32)` that the compiler adds after the
 exports of a module, one for each function with an `asker` parameter. It takes the state of
-the block, the question, the place of the answer and the row, and runs the function.
+the block, the question, the place of the answer and the row, and runs the function. After these entries
+comes one for each exported script, `fn(ptr,ptr,ptr,u32) -> bool`. With a question it starts the script. With a null
+question it writes the optional answer, and returns whether the script still runs.
 
 ## 4. One tick, in order
 
@@ -268,7 +270,8 @@ Use the running plan’s schedule for each tick, including replay.
    at tick 1 or on a successful switch. Decide the questions of the input. Then call
    each available `tick(self, env)` in schedule order. The schedule follows world
    declaration order. A `tick` goes on with the module's [scripts](lang.md#scripts) that are due after its block.
-5. [Number](input.md#asking-for-a-function) the new questions. Hash the arena and extend the chain with the plan that ran and the sealed input.
+5. Keep the answer of a [script](input.md#asking-for-a-function) that returned, and number the new questions. Hash the arena
+   and extend the chain with the plan that ran and the sealed input.
 6. Publish the current present half with the previous half (`layout.md` §10).
 
 ### Loops on several cores

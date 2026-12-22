@@ -88,7 +88,7 @@ off    field
 216    D trial                   zero if none
 248    D manifest                verified release paired with active
 280    D tried                   release paired with trial or with a rolled-back trial; zero if none
-312    120 world entries, 240 bytes each, the first n of them used, sorted by family then nonce:
+312    120 world entries, 240 bytes each, the first n of them used, in the order in which they came:
   0      bytes[144] identity     what the WorldId is made of (spec/input.md §1)
   144    D newer                 checkpoint it goes on from, or zero for genesis
   176    D older                 checkpoint that newer continued, or zero
@@ -161,6 +161,10 @@ A same-stub update writes
 new identities with the release so a full disk cannot separate them. No identity is evicted. At 120 worlds a new
 family blocks the update or, for an already installed release, the launch (`REL33`). Updates count every family,
 including those replaced by recordings for this launch.
+
+A world that a [question started](input.md#a-question-that-starts-a-world) gets its entry with its first checkpoint, and
+`host.forget` removes the entry and the saves that this process made. It boots with the world that it names as `maker`, under that one's
+lock. If the record has no room for it, it is not saved (`REL34`).
 
 Hold `worlds/<WorldId>` for the process lifetime. Allow 0.5 s total for all worlds, skip those held elsewhere and
 exit 3 if all are held. Other lock errors log a warning and the world runs. Retry a missing lock before each

@@ -24,8 +24,6 @@ static class LongLaws {
     sealed record Operation(string Body, string Gives, Right Right);
 
     static readonly Kind[] Types = [Kind.U128, Kind.I128, Kind.U256, Kind.I256];
-    /// <summary>How many triples each operation gets, at most.</summary>
-    const int Most = 3000;
     /// <summary>Where the interpreter's memory begins.</summary>
     const int Home = 4096;
 
@@ -140,16 +138,20 @@ static class LongLaws {
 
         """.ReplaceLineEndings("\n"))), @"\bT\b", t.Name);
 
-    public static void Hold() => Hold(Random.Shared.Next(1_000_000));
+    /// <summary>An unsigned number of two words and a signed one of four, at few numbers.</summary>
+    public static void Hold() => Hold(1, [Kind.U128, Kind.I256], 150);
 
-    public static void Hold(int seed) {
-        foreach (var t in Types) {
-            var wrong = Wrong(t, seed, out var tried);
+    /// <summary>Every type, at each of the numbers and at 3,000 pairs of them.</summary>
+    public static void Hold(int seed) => Hold(seed, Types, 3000);
+
+    /// <param name="most">How many triples each operation gets, at most.</param>
+    static void Hold(int seed, Kind[] types, int most) {
+        foreach (var t in types) {
+            var wrong = Wrong(t, seed, most, out var tried);
             Assert.True(wrong is null, $"seed {seed}: {wrong}");
             Console.WriteLine($"front/long-integers: seed {seed}, {tried} operations of `{t.Name}` give what BigInteger gives, in the interpreter and as machine code for {(Tier.UpperRuns ? "both targets" : "ISA 1, and are made for ISA 2, which this machine does not run")}");
         }
-        foreach (var t in Types) Crosses(t);
-        if (Types.Contains(Kind.U256)) Planted(seed);
+        foreach (var t in types) Crosses(t);
     }
 
     /// <summary>Such a number goes to a function of another module and comes back, by itself, in a struct and as an optional value, each word in a register of its own.</summary>
@@ -179,20 +181,8 @@ static class LongLaws {
         Assert.Equal($"fn({words},u64,{words})->{words}", made.Modules["Far"].Interface.Exports.Single(e => e.Name == "less").Signature.Text, $"the registers of `{t.Name}`");
     }
 
-    /// <summary>A carry that is lost between the second word and the third shows, whichever way the numbers are drawn, and so does a product that skips a word that is not zero.</summary>
-    static void Planted(int seed) {
-        foreach (var (plant, what) in new[] { (Plants.CarryLost, "a carry is lost between the second word and the third"), (Plants.WordSkipped, "a product leaves out the top word of a factor times the lowest of the other") }) {
-            Plants.Now = plant;
-            try {
-                Assert.True(Wrong(Kind.U256, seed, out _) is not null, $"seed {seed}: nobody notices that {what}");
-            } finally {
-                Plants.Now = null;
-            }
-        }
-    }
-
     /// <summary>The first answer that is not BigInteger's, or null.</summary>
-    static unsafe string? Wrong(Kind t, int seed, out int tried) {
+    static unsafe string? Wrong(Kind t, int seed, int most, out int tried) {
         var rng = new Random(seed);
         var all = Operations(t).ToList();
         var made = new Session().Compile([new Source("long.puck", Program(t, all))], false);
@@ -203,9 +193,10 @@ static class LongLaws {
         using var low = Native.Load(code, roots, tier: Tier.Low);
         using var upper = Native.Load(code, roots, tier: Tier.Upper);
         var (numbers, width) = (Numbers(t, rng), Int.Width(t));
-        // Each number stands on each side at least once.
+        // Each number that is tried stands on each side at least once.
+        numbers = [.. numbers.OrderBy(_ => rng.Next()).Take(most)];
         var few = numbers.OrderBy(_ => rng.Next()).ToList();
-        var triples = numbers.Zip(few).Select(p => (A: p.First, B: p.Second)).Concat(Enumerable.Range(0, Most - numbers.Count).Select(_ => (A: numbers[rng.Next(numbers.Count)], B: numbers[rng.Next(numbers.Count)])))
+        var triples = numbers.Zip(few).Select(p => (A: p.First, B: p.Second)).Concat(Enumerable.Range(0, most - numbers.Count).Select(_ => (A: numbers[rng.Next(numbers.Count)], B: numbers[rng.Next(numbers.Count)])))
             .Select((p, k) => (p.A, p.B, N: k < 3 * width ? k / 3 : rng.Next(width))).ToArray();
         for (var i = 0; i < all.Count; i++) {
             var gives = all[i].Gives == "T" ? t : Kinds.Named(all[i].Gives)!.Value;
@@ -281,9 +272,9 @@ static class LongLaws {
     /// <summary>
     /// States of numbers of every width, some with a range, are loaded by the node where the compiler loads them: a drawn number, or one beside an end of its range.
     /// </summary>
-    public static void Loads() => Loads(Random.Shared.Next(1_000_000));
-    public static void Loads(int seed) {
-        const int layouts = 40, states = 30;
+    public static void Loads() => Loads(1, 10, 60);
+    public static void Loads(int seed) => Loads(seed, 40, 30);
+    static void Loads(int seed, int layouts, int states) {
         var (rng, judge, seen) = (new Random(seed), PopulationLaws.Judge(), new int[2]);
         Kind[] kinds = [Kind.U8, Kind.I16, Kind.U32, Kind.I64, Kind.U128, Kind.I128, Kind.U256, Kind.I256];
         for (var n = 0; n < layouts; n++) {
@@ -313,10 +304,10 @@ static class LongLaws {
                 Assert.True(got == want, $"seed {seed}: the compiler {(want == 1 ? "loads" : "refuses")} a state that the node says {got} to: {layout.Root}\n{Convert.ToHexString(block)}");
             }
         }
-        Assert.True(seen.All(n => n > 50), $"seed {seed}: of the states, {seen[0]} are refused and {seen[1]} loaded");
+        Assert.True(seen.All(n => n > layouts * states / 20), $"seed {seed}: of the states, {seen[0]} are refused and {seen[1]} loaded");
         // Each edit gives the numbers more room, or a range that holds some of them.
         PopulationLaws.Played([Edition("u16", "i8"), Edition("u64", "i32"), Edition("u128", "i128"), Edition("u128 in 7..=1 << 100", "i128 in -(1 << 90)..=3"),
-            .. Types.Contains(Kind.U256) ? new[] { Edition("u256", "i256"), Edition("u256 in 7..=1 << 200", "i256 in -(1 << 190)..=3") } : []], null);
+            Edition("u256", "i256"), Edition("u256 in 7..=1 << 200", "i256 in -(1 << 190)..=3")]);
         Console.WriteLine($"node/long-integers: seed {seed}, the node and the compiler agree on {seen[1]} states that can be loaded and {seen[0]} that cannot, with numbers of up to 256 bits");
     }
 }

@@ -38,9 +38,6 @@ public sealed partial class Lowering {
         return (made, l.beliefs);
     }
 
-    /// <summary>Rejects repeated lowering of an Invoke, AtomicUpdate or MemoryRead node within a function, except on loop retests.</summary>
-    public static bool Watched { get; set; }
-
     /// <summary>Lowers, optimizes, and verifies <paramref name="module"/> to PIR (CPU and shader stages).</summary>
     /// <param name="given">World-supplied module numbers, or <see langword="null"/> for defaults.</param>
     /// <param name="stages">Times lowering as <c>lower</c> and the optimizer as <c>optimize</c>, if given.</param>
@@ -563,7 +560,7 @@ public sealed partial class Lowering {
                     break;
                 case Repeat r: {
                     var (merged, outside) = (Merged(r.Body), now.Keys.Where(v => v.Kind == VariableKind.Place).ToHashSet());
-                    Either(Again(r.Condition, met, outside), merged, () => Loop(merged, r.Bound, null, () => Run(r.Body), r.Body.Any(MayLeave), () => Again(r.Condition, null, outside), ends: true), () => { });
+                    Either(Again(r.Condition, outside), merged, () => Loop(merged, r.Bound, null, () => Run(r.Body), r.Body.Any(MayLeave), () => Again(r.Condition, outside), ends: true), () => { });
                     AfterLoop(r.Body);
                     break;
                 }
@@ -797,25 +794,16 @@ public sealed partial class Lowering {
             return values;
         }
 
-        /// <summary>Seen <c>Invoke</c>/<c>AtomicUpdate</c>/<c>MemoryRead</c> nodes when <c>Watched</c> is enabled.</summary>
-        HashSet<Expr>? met = Watched ? new(ReferenceEqualityComparer.Instance) : null;
-
-        /// <summary>Evaluates a loop condition with duplicate checks disabled on retest, clearing loop-local loads before and after.</summary>
-        Value Again(Expr condition, HashSet<Expr>? watched, HashSet<Variable> outside) {
-            var kept = met;
-            met = watched;
+        /// <summary>Evaluates a loop condition, clearing loop-local loads before and after.</summary>
+        Value Again(Expr condition, HashSet<Variable> outside) {
             // Place loads inside the loop do not stay valid across iterations.
             Forget(v => !outside.Contains(v));
             var more = One(condition);
             Forget(v => !outside.Contains(v));
-            met = kept;
             return more;
         }
 
         Value[] Eval(Expr e) {
-            if (met is not null && e is Invoke or AtomicUpdate or MemoryRead && !met!.Add(e)) {
-                throw new InvalidOperationException($"{e.GetType().Name} of type `{e.Type}` would be evaluated twice in `{function.Name}`; bind its value first.");
-            }
             var made = Made(e);
             if (owner.beliefs is { } beliefs && e is not Literal && e.Type.Held is { IsWide: false } t && (t.IsInt || t.IsFixed) && !Unmet(made[0], e)) {
                 // Observe the value without replacing it. A later guard can contradict this range on an unreachable arm.
@@ -1011,7 +999,7 @@ public sealed partial class Lowering {
                     if (a.Over is { } over) {
                         return Known(a) is not { } step ? [Emit(v => new Indexed(v, from, One(a.By), 1) { Of = over.Shape }, "p", PType.Ptr)] : step.Nth == 0 ? [from] : [Emit(v => new Offset(v, from, 0) { Past = [step] }, "p", PType.Ptr)];
                     }
-                    if (a.By is Literal n && n.Range.Low >= 0 && n.Range.Low * a.Stride <= int.MaxValue) {
+                    if (a.By is Literal n && BigInteger.Abs(n.Range.Low * a.Stride) <= int.MaxValue) {
                         return n.Range.Low == 0 ? [from] : [Emit(v => new Offset(v, from, (int)(n.Range.Low * a.Stride)), "p", PType.Ptr)];
                     }
                     var by = One(a.By);

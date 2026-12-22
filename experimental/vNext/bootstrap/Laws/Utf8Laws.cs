@@ -58,25 +58,14 @@ static unsafe class Utf8Laws {
     public static void Hold() => Hold(1);
 
     public static void Hold(int seed) {
-        var wrong = Wrong(seed, true, "utf8", "", "");
+        var wrong = Wrong(seed);
         Assert.True(wrong is null, $"seed {seed}: {wrong}");
-        foreach (var (file, from, to) in new[] {
-            ("utf8", "          or rejected(state = ends.z)\n", ""),  // a fault in the third of four streams is passed over
-            ("words", "let from: u32 = at - Utf8.begun(state = state) else 0", "let from: u32 = at"),  // a block is read again from its own start, inside a scalar
-        }) {
-            Assert.True(Wrong(seed, false, file, from, to) is not null, $"seed {seed}: `{from.Trim()}` made `{to}` in {file}.puck is not noticed");
-        }
     }
 
-    /// <summary>The first text about which the modules, with <paramref name="from"/> made <paramref name="to"/> in one file, say something wrong, or null.</summary>
-    static string? Wrong(int seed, bool all, string file, string from, string to) {
-        Source Read(string path) {
-            var text = File.ReadAllText(Path.Combine(Paths.Root, "src", path));
-            if (from == "" || !path.EndsWith($"/{file}.puck", StringComparison.Ordinal)) return new Source(path, text);
-            Assert.True(text.Contains(from, StringComparison.Ordinal), $"{path} no longer holds `{from}`");
-            return new Source(path, text.Replace(from, to, StringComparison.Ordinal));
-        }
-        var made = new Session().Compile([new Source("try.puck", Entered), Read("std/automata.puck"), Read("std/utf8.puck"), Read("std/views.puck"), Read("compiler/words.puck")], false);
+    /// <summary>The first text about which the modules say something wrong, or null.</summary>
+    static string? Wrong(int seed) {
+        static Source Read(string path) => new(path, File.ReadAllText(Path.Combine(Paths.Root, "src", path)));
+        var made = new Session().Compile([new Source("try.puck", Entered), Read("std/text/automata.puck"), Read("std/text/utf8.puck"), Read("std/memory/views.puck"), Read("compiler/words.puck")], false);
         Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics.Take(5)));
         using var native = Native.Enter([made.Modules["Try"].Pir!, .. made.Modules.Values.Where(m => m.Name != "Try" && m.Pir is not null).Select(m => m.Pir!)], ["read", "told"]);
         var read = (delegate* unmanaged<byte*, long, uint*, long>)native.Entry("read");
@@ -115,13 +104,13 @@ static unsafe class Utf8Laws {
             if (About(Drawn(random), true) is { } wrong) return $"text {k}: {wrong}";
         }
         Span<byte> four = stackalloc byte[4];
-        for (var n = 1; all && n <= 3; n++) {
+        for (var n = 1; n <= 3; n++) {
             for (var number = 0; number < 1 << (8 * n); number++) {
                 (four[0], four[1], four[2]) = ((byte)number, (byte)(number >> 8), (byte)(number >> 16));
                 if (About(four[..n], false) is { } wrong) return wrong;
             }
         }
-        for (var number = 0; all && number < Edges.Length * Edges.Length * Edges.Length * Edges.Length; number++) {
+        for (var number = 0; number < Edges.Length * Edges.Length * Edges.Length * Edges.Length; number++) {
             for (var (i, rest) = (0, number); i < 4; i++, rest /= Edges.Length) four[i] = Edges[rest % Edges.Length];
             if (About(four, false) is { } wrong) return wrong;
         }

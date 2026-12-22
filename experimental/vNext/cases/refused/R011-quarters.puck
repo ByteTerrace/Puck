@@ -1,0 +1,7 @@
+// edits mend it
+module Wrong
+fn past(bytes: [u8]) -> [u8] {
+  let n = length(bytes) / 4
+  // says R011 placeholder "5 * n"
+  return bytes[n..5 * n]
+}

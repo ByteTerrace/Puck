@@ -55,9 +55,38 @@ So the node spends some 0.8 µs an instant on a world beside its code, on one co
 **And in the plan:**
 
 - A port names a family, and is bound to the first world of that family. A hundred rooms of one family need a port that names one of them, and that a tick can bind anew. This is the second question below.
-- The boot record lists every world. Nothing can start or end a world during play.
+- A world that ends during play frees its place, but one that was saved only with the next save, once a minute.
 - An edit of one room changes the plan of all rooms, and one refusal refuses it for all. A node with a hundred worlds has to be able to switch those that belong together and leave the others.
 - Frames show the first world only.
+
+## A question that starts a world
+
+A room, a dungeon or a duel begins with something that it is told, and ends with something that it tells. That is a [question and its answer](../spec/lang.md#ports) with time between them. So a world starts another one by asking it, and hears of its end by the answer. In [`cases/hall.puck`](../cases/hall.puck) eight duels go on at a time, and the only word for it is `new`:
+
+```puck
+world hall {
+  rate 60
+  port duels from new duel.play
+  Hall(duels = duels)
+  budget { cpu 128 KiB, gpu 1 MiB }
+}
+```
+
+Without `new` all eight places ask one `duel`, which then declares `who: asker in 0..8` and plays one after another. The author holds no handle to a world, so none can leak: a world that nobody waits for ends. [The rules](../spec/input.md#a-question-that-starts-a-world) say how it is named, saved and resumed.
+
+What decided the form:
+
+- A crash can fall between any two saves. The question is in the state of the world that asks, so that state alone says which worlds there have to be. The node keeps no list of its own.
+- The name of a world follows from its question. A replay starts the same worlds with the same dice.
+- The node finds a started world by its name, never by the place that asked. A world that several worlds enter can later get its name from a key instead.
+
+**After that**, each on its own:
+
+- `port scores from duels.score`, with `input scores: [u32?; 8]`: place `i` reads the world that place `i` of `duels` started.
+- A way to end a world from outside, for one that has stopped or that nobody wants any more: `duels[i].drop()` takes the question back.
+- A world that several worlds enter and that outlasts each of them, such as a dungeon that somebody returns to or a player who is away. It should leave memory and keep its save. This needs a name that the author chooses, not the number of a question.
+- A started world that asks one that lasts. The row of an asker is never freed today, so the rows would run out (`W015`).
+- A seat that goes with a player from world to world.
 
 ## Two questions for future worlds
 

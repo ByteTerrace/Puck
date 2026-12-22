@@ -172,12 +172,12 @@ W011 A node states how many worlds it holds and how many retiring plans it keeps
 W012 A world that calls an interface instantiates exactly one module that implements it.
 W013 A world runs no `raw` module, and a node entry runs only the raw modules it allows.
 W014 An owner input binds an earlier instance of the module it names, never the instance itself or a later one.
+W015 A world that a port starts with `new` lives for one question: that port names it, and it asks no world that lasts.
 X001.order Put `property` and `example` in any order before `workload`.
 X001.owner Tests follow a function, `tick` or `begin`.
 X001.property Call `property(...)` after its `property` block.
 X001.line Use one assertion per line or combine conditions with `and`.
-X001.statement Use a condition, assignment, void call, `let` or `for` in a test.
-X002 Examples, `property` and `workload` run only simulation code: no host, raw, foreign or cell access.
+X002 Examples, `property` and `workload` run alone: no host, no function of a library, no cell and no instruction that a processor may lack.
 X003 `property` draws numbers, vectors, booleans, enums, structs of them and read-only views of all these; build other values inside it.
 X004 A `property` or `example` block found a case that does not hold.
 X005 `stack(State)` in an example runs `begin` only when it reads no owner; give the owner's state and call `begin` yourself.

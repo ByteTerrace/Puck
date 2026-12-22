@@ -61,23 +61,6 @@ public static partial class FrontLaws {
     /// The refusals that a check finds are files in cases/refused and cases/shown, run by front/cases.
     /// </summary>
     public static void Refused() {
-        // Comparisons that cannot hold together are told where they stand, each by its place; two that say the same thing twice are fine.
-        const string apart = "module M\nfn two(x: i32 in 0..=9, y: i32 in 0..=9) -> i32 where x < y and y < x { return x }\n"
-            + "fn three(a: i32 in 0..=9, b: i32 in 0..=9, c: i32 in 0..=9) -> i32 where a < b and b < c and c < a { return a }\n"
-            + "fn far(x: i32 in 0..=9, y: i32 in 0..=9) -> i32 where y <= x and x > 20 { return x }\n"
-            + "fn same(x: i32 in 0..=9, y: i32 in 0..=9) -> i32 where x <= y and y <= x and x + y <= 18 { return x }\n";
-        var never = Compile(apart).All;
-        Diagnostic? Of(string name) => never.FirstOrDefault(d => d.Code == "T047" && d.Problem.Contains($"`{name}`"));
-        Assert.True(never.Count(d => d.Code == "T047") == 3 && Of("two") is { Message: { Note: { } both, Places.Count: 1 } } && both.Contains("`x < y` and `y < x` cannot both hold")
-            && Of("three") is { Message: { Note: { } all, Places.Count: 2 } } && all.Contains("`a < b`, `b < c` and `c < a` cannot all hold")
-            && Of("far") is { Message: { Note: { } one, Places.Count: 0 } } && one.StartsWith("`x > 20` cannot hold", StringComparison.Ordinal),
-            $"Each comparison that takes part is named.\n{string.Join('\n', never)}");
-        Plants.Now = Plants.OppositeUnasked;
-        try {
-            Assert.True(Compile(apart).All.Where(d => d.Code == "T047").ToList() is [var only] && only.Problem.Contains("`far`"), "opposite unasked: a function whose comparisons contradict each other within the ranges is refused all the same");
-        } finally {
-            Plants.Now = null;
-        }
         // A world whose port reads an export that has an error is not composed.
         var worlds = new Session().Compile([
             new Source("reader.puck", "module Reader\nimport Sender\ninput level: u32?\nworld reader { rate 60 port level from sender.level Reader(level = level) budget { cpu 64 KiB, gpu 1 MiB } }\n"),

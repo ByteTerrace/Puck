@@ -6,7 +6,7 @@ namespace Puck.Formats;
 /// <summary>
 /// Computes the XXH3 128-bit fingerprint with seed 0 and the default secret (xxHash v0.8.3, <c>doc/xxhash_spec.md</c>).
 /// </summary>
-/// <remarks>Reference implementation for <c>src/std/xxh3.puck</c>. Uses wrapping 64-bit arithmetic and little-endian words.</remarks>
+/// <remarks>Reference implementation for <c>src/std/hashing/xxh3.puck</c>. Uses wrapping 64-bit arithmetic and little-endian words.</remarks>
 public static class Xxh3 {
     const ulong Prime32A = 0x9E3779B1, Prime32B = 0x85EBCA77, Prime32C = 0xC2B2AE3D;
     const ulong PrimeA = 0x9E3779B185EBCA87, PrimeB = 0xC2B2AE3D27D4EB4F, PrimeC = 0x165667B19E3779F9, PrimeD = 0x85EBCA77C2B2AE63, PrimeE = 0x27D4EB2F165667C5;

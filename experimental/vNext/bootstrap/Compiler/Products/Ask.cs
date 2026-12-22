@@ -10,6 +10,7 @@ public static class Programs {
         "src/stub/*.puck src/stub/win src/stub/test-root src/std",
         "src/stub/*.puck src/stub/linux src/stub/test-root src/std",
         "src/selector src/std src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck src/stub/http.puck src/stub/records.puck src/stub/terminal.puck src/stub/win",
+        "src/compiler src/std",
     ];
 
     /// <summary>Finds the vNext root or null, searching upward from <paramref name="start"/> (default cwd).</summary>
@@ -26,8 +27,21 @@ public static class Programs {
     /// <summary>Gets the path to <c>src/std</c> found from the working directory or application base, or null.</summary>
     public static string? Standard { get; } = (Home() ?? Home(AppContext.BaseDirectory)) is { } home ? Path.Combine(home, "src", "std") : null;
 
+    /// <summary>Gets the files of <c>src/std</c> as they are now. Its folders sort them for readers: a module is found by its name in any of them.</summary>
+    public static IEnumerable<string> StandardFiles => Standard is null ? [] : Directory.EnumerateFiles(Standard, "*.puck", SearchOption.AllDirectories);
+
+    /// <summary>Gets each file of <c>src/std</c> by the name of its module in lowercase.</summary>
+    internal static Dictionary<string, string> StandardModules() {
+        var files = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var f in StandardFiles) files.TryAdd(Path.GetFileNameWithoutExtension(f), f);
+        return files;
+    }
+
+    /// <summary>Whether <paramref name="file"/>, a full path, lies in <c>src/std</c>.</summary>
+    internal static bool IsStandard(string file) => Standard is not null && file.StartsWith(Standard + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+
     /// <summary>Gets suggested module names from <c>src/std</c> filenames with the first letter capitalized.</summary>
-    public static IEnumerable<string> StandardNames => Standard is null ? [] : Directory.EnumerateFiles(Standard, "*.puck").Select(f => Path.GetFileNameWithoutExtension(f)).Select(n => char.ToUpperInvariant(n[0]) + n[1..]);
+    public static IEnumerable<string> StandardNames => StandardFiles.Select(f => Path.GetFileNameWithoutExtension(f)).Select(n => char.ToUpperInvariant(n[0]) + n[1..]);
 
     public static List<IReadOnlyList<string>> All(string home) {
         IEnumerable<string> Found(string path) => !path.Contains('*') ? [Path.Combine(home, path)] : Directory.GetFiles(Path.Combine(home, Path.GetDirectoryName(path)!), Path.GetFileName(path));
@@ -159,15 +173,8 @@ public sealed partial class ReferencePages {
         return [.. told.OrderBy(t => !t.Opens).Take(2).Select(t => t.Text)];
     }
 
-    /// <summary>Every constant of one number in <paramref name="programs"/>, as <c>Module.name</c>, with what it is worth. Nothing where a program has a mistake.</summary>
-    public static List<(string Name, string Worth)> Worths(IReadOnlyList<IReadOnlyList<string>> programs) {
-        var made = new ReferencePages();
-        if (made.Load(programs, out _) is { Count: > 0 }) return [];
-        return [.. made.pages.Values.Where(p => p.Symbol is not null).SelectMany(p => p.Symbol!.Worth.Select(w => (Name: $"{p.Name}.{w.Key}", Worth: w.Value))).Distinct().OrderBy(w => w.Name, StringComparer.Ordinal)];
-    }
-
     /// <summary>Lists locations matching the name suffix <paramref name="asked"/>. Above 12 matches, omits docs, uses, call and timing details.</summary>
-    public static IReadOnlyList<Diagnostic> Ask(IReadOnlyList<IReadOnlyList<string>> programs, string asked, Action<string> say) {
+    public static IReadOnlyList<Diagnostic> Ask(IReadOnlyList<IReadOnlyList<string>> programs, string asked, Shelf shelf, Action<string> say) {
         var made = new ReferencePages();
         if (made.Load(programs, out var root) is { Count: > 0 } wrong) return wrong;
         var path = asked.Split('.');
@@ -259,6 +266,7 @@ public sealed partial class ReferencePages {
                     say($"    {Where(m.Key, m.Min(u => u.Name.At.Start))}  " + string.Join("; ", m.OrderBy(u => u.Name.At.Start).GroupBy(u => u.Name.Owner).Select(o => $"{(o.Key.Length == 0 ? m.Key.Name : o.Key)} {string.Join(' ', o.Select(u => m.Key.Syntax.Tree.Source.Position(u.Name.At.Start).Line).Distinct())}")));
                 }
             }
+            if (made.RowOf(n, shelf) is { } row) say($"  {row}");
             // A constant that is made of this one stands for it under another name: what uses that constant uses this one too.
             if (n.Path.Length == 2 && n.Item.Kind == SyntaxKind.Constant) {
                 var through = new List<(Named Made, List<(Page From, Reference Name)> Uses)>();

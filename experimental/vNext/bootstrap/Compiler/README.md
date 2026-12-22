@@ -33,7 +33,7 @@ elsewhere in it. The names are the listing's alone: the code is made from the nu
 is the way in: the caller supplies the buffers.
 
 The rest of the compiler is C# and cannot compile those modules before it can read
-them. So `puckc` is built with a seed, [`front.pir`](../../src/compiler/seed/front.pir):
+them. So `puckc` is built with a seed, [`front.pir`](../seed/front.pir):
 the PIR of those modules as the compiler before made it. [Front.cs](Front/Front.cs)
 turns the seed into machine code for the processor at hand at the first use and keeps
 that code in the user's own data, so that later processes start with it.
@@ -41,10 +41,10 @@ that code in the user's own data, so that later processes start with it.
 The search for cycles of calls is one of those modules
 ([Cycles](../../src/compiler/cycles.puck)), and the verifier of PIR and the linker ask
 it through `Recursion.Search`, which the compiler sets when it is loaded. It works in an
-[arena](../../src/std/arenas.puck) that it opens and closes itself: Front.cs hands it
+[arena](../../src/std/memory/arenas.puck) that it opens and closes itself: Front.cs hands it
 the addresses of the system's functions for memory, and no memory. Making the
 seed's machine code asks it too, before that code stands. So `puckc seed` writes a
-second file, [`front.cycles`](../../src/compiler/seed/front.cycles): the answers for
+second file, [`front.cycles`](../seed/front.cycles): the answers for
 the seed's own functions, as the compiler before found them. The start is answered
 from that file and from nothing else.
 
@@ -65,6 +65,13 @@ machine code is being made there is no reader to ask, and every register counts 
 written: the front end loads some numbers again that a register still holds, and no
 other code does.
 
+The files of programs are made there too ([Executables](../../src/compiler/executables.puck),
+[Elf](../../src/compiler/elf.puck), [Pe](../../src/compiler/pe.puck) and
+[Resources](../../src/compiler/resources.puck), as [specified](../../spec/executables.md)).
+[Front.Executables.cs](Front/Front.Executables.cs) hands a linked program over and copies
+the file out of the arena before it closes it. Making the seed's machine code writes no
+such file, so this part needs no answers from before.
+
 [Pir](../../src/compiler/pir.puck) holds PIR as tables: functions, regions, steps and
 values, each a row, and a span of rows where one holds others. The numbers inside a
 function count from its own first row. [PirText](../../src/compiler/pir_text.puck) fills
@@ -81,13 +88,6 @@ them to the [rules of target 1](../../spec/frame.md#2-the-gpu-subset). `Front.Sh
 hands over the text of the module, which the C# verifier has passed. Making the seed's
 machine code writes no shader.
 
-The files of programs are made there too ([Executables](../../src/compiler/executables.puck),
-[Elf](../../src/compiler/elf.puck), [Pe](../../src/compiler/pe.puck) and
-[Resources](../../src/compiler/resources.puck), as [specified](../../spec/executables.md)).
-[Front.Executables.cs](Front/Front.Executables.cs) hands a linked program over and copies
-the file out of the arena before it closes it. Making the seed's machine code writes no
-such file, so this part needs no answers from before.
-
 After a change under `src/compiler`, run `puckc seed` and build again. The old seed
 reads the new sources, so a new word of the language takes two steps: accept both
 spellings and renew the seed, then write the sources with the new one.
@@ -101,34 +101,47 @@ numbers for it (`Words.Diag`). Its words and edits stand in
 [told_words.puck](../../src/compiler/told_words.puck) and [told_grammar.puck](../../src/compiler/told_grammar.puck),
 which write them into [Said](../../src/compiler/said.puck).
 
-## The numbers of a program
+## What a program uses
 
-`puckc numbers` counts the whole numbers that sources write by what they are worth,
-so that `64`, `0x40` and `1 << 6` are one number written three ways, and lists each
-value with its spellings. Two numbers joined by one of `<< >> * + - | &` count as the
-number that they give. It reads the checkout's `src` and `worlds` unless paths are
-given; `--most n` sets how many rows each list shows. Numbers with a fraction and
-files with a mistake are left out and counted. One line says how many of the numbers
-are 0, 1, another single bit or every bit below one: the shapes for which a processor
-has a shorter instruction. A last list names the numbers that more than one constant
-stands for: one thing defined twice, which wants one definition and
+`puckc uses` ranks every function, constant and table by how often all its uses
+together run in a tick, and names the places where most of that happens. Written
+often is not run often: a name with 40 uses can run less than one with a single use
+in a loop. `functions`, `constants` or `tables` narrows the list, paths replace the
+checkout's programs, and `--most n` sets how many rows it shows. A row is one name:
+two constants of the same value are two rows, because they mean two things. The last
+line names what only tests use. `puckc ask <name>` shows the row of one thing beside
+the lines that use it, once `puckc uses` has counted these sources.
+
+The runs are counted and not guessed. Each world plays 120 ticks in the interpreter,
+alone, from its beginning and without input, and the runs of all worlds are added.
+Over 600 ticks, 49 of the first 50 rows are the same. What the node calls of the
+library comes from the [call records](../../spec/budget.md) of the same worlds. A place
+runs as often as its statement, in the code as it is written: a number that the
+compiler takes out of a loop still counts for each turn. A right-hand side of `and`
+counts as often as the left. Nobody counts shaders, what a frame works out, or the
+node's, the launcher's and the compiler's own code: the column `uncounted` holds how
+many uses of a row stand there, and a dash stands where all of them do.
+
+`puckc uses numbers` ranks the whole numbers as sources write them, so that `64`,
+`0x40` and `1 << 6` are one number written three ways. Two numbers joined by one of
+`<< >> * + - | &` count as the number that they give. Numbers with a fraction and
+files with a mistake are left out and counted. The column `made` is how often the
+code holds the number after the passes. A second list names the numbers that more
+than one constant stands for: one thing defined twice, which wants one definition and
 [other names made of it](#puckc), or two things that happen to be equal.
 
-`puckc numbers --made` sets beside what is written the constants that the code holds
-after the passes, by value and by the same shapes, and then counts the emitted
-instructions: each number that an instruction holds, by the 8, 32 or 64 bits that hold
-it; the forms that hold none, such as `xor r, r` for 0, `test r, r`, a scale in `lea`,
-`movzx` and `bzhi`; and the places where a form is longer than the shape of its number
-needs, such as a `movabs` of ten bytes for a number that fits 32 bits or that a
-register holds on every way there, each with a
-function to look at with `puckc ask Module.function --code`. It reads the instructions
-and follows no constant to the one that carries it; it changes no code. `--upper`
-counts the code for the upper target.
+Below that stands what the machine code does with the numbers of each shape: 0, 1,
+another single bit, every bit below one, and the rest. It counts each number that an
+instruction holds, by the 8, 32 or 64 bits that hold it; the forms that hold none,
+such as `xor r, r` for 0, `test r, r`, a scale in `lea`, `movzx` and `bzhi`; and the
+places where a form is longer than its number needs, such as a `movabs` of ten bytes
+for a number that fits 32 bits, each with a function to look at with
+`puckc ask Module.function --code`. It follows no constant to the instruction that
+carries it, and it changes no code. `--upper` counts the code for the upper target.
 
-The gathering and the counting are [Numbers](../../src/compiler/numbers.puck) for what
-is written and [Held](../../src/compiler/held.puck) for what instructions hold. Both
-run through the seed as the front end does. It counts what is written, not what
-runs, and it does not yet see a value that a named constant stands for.
+[Uses](../../src/compiler/uses.puck) gathers the numbers and ranks every list, and
+[Held](../../src/compiler/held.puck) reads what instructions hold. Both run through
+the seed as the front end does.
 
 ## Playing worlds
 
@@ -262,8 +275,7 @@ and not a second time while the register still holds it. Between two
 labels the assembler knows what each general register was loaded with; it
 forgets a register at any instruction that may write it and every register
 at a call. A number of ten bytes that another register holds is copied in
-three. After a label nothing is known, so a way that joins loads again
-(`x86/kept`).
+three. After a label nothing is known, so a way that joins loads again.
 
 Inline only imported [bodies that travel](../../spec/plan.md#1-products-and-their-keys).
 Plans can rebind other imports. Preserve entry frames and unwind data.
@@ -312,7 +324,5 @@ The source limit is 1,048,576 UTF-16 units. A compile reports at most
 
 ## Laws
 
-[`front/examples`](../../README.md#build-and-laws) checks engine sources
-in the interpreter and as native code. Use `puckc check` on [other examples](../../spec/lang.md#documentation).
-Each gets ten million PIR instructions including terminators. Native
-execution charges a region on entry.
+[`front/examples`](../../README.md#build-and-laws) does for the engine's sources what `puckc check` does for [any other](../../spec/lang.md#documentation).
+Each block gets ten million PIR instructions, terminators included. Native execution charges a region on entry.

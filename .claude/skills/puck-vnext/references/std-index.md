@@ -99,10 +99,10 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 
 | Pattern you need | Example to read |
 |---|---|
-| Generic numeric functions (`where T in integer`, `unsigned`, `signed`) | `experimental/vNext/src/std/integers.puck` (`ceil_divide`, `floor_modulo`, `align_up`) |
-| Lane-generic struct and functions (`where N in 2..=3`) | `experimental/vNext/src/std/boxes.puck` (`Box`, `around`, `overlap`, `closest_point`) |
-| Dual fixed-point + `float32` shader overloads | `experimental/vNext/src/std/vectors.puck` (`unit`), `experimental/vNext/src/std/rotations.puck` (`from_axis_angle`, `compose`, `rotate_vector`) |
-| Compile-time lookup table (`[for k in 0..N { ... }]`) | `experimental/vNext/src/std/angles.puck` (`arc`, `slope`), `experimental/vNext/src/std/bits.puck` (`halves`, `thirds`) |
+| Generic numeric functions (`where T in integer`, `unsigned`, `signed`) | `experimental/vNext/src/std/maths/integers.puck` (`ceil_divide`, `floor_modulo`, `align_up`) |
+| Lane-generic struct and functions (`where N in 2..=3`) | `experimental/vNext/src/std/physics/boxes.puck` (`Box`, `around`, `overlap`, `closest_point`) |
+| Dual fixed-point + `float32` shader overloads | `experimental/vNext/src/std/maths/vectors.puck` (`unit`), `experimental/vNext/src/std/maths/rotations.puck` (`from_axis_angle`, `compose`, `rotate_vector`) |
+| Compile-time lookup table (`[for k in 0..N { ... }]`) | `experimental/vNext/src/std/maths/angles.puck` (`arc`, `slope`), `experimental/vNext/src/std/maths/bits.puck` (`halves`, `thirds`) |
 | A table of texts and a lookup by `==` on views | `experimental/vNext/cases/words.puck` (`keywords`, `find`) |
 | A constant made of another, and what `puckc ask` says of it | `experimental/vNext/cases/aliases.puck` (`stub_block`, `in_page`) |
 | A phase of a script that a condition or a time ends (`until`) | `experimental/vNext/cases/until.puck` (`cast`, `hurried`, `patrol`) |
@@ -112,11 +112,11 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 | A script for each member of a population in a struct, also by the member's name | `experimental/vNext/cases/crews.puck` (`heal`), `experimental/vNext/cases/herds.puck` (`roam`) |
 | What a state says of its fields (`state { ... } where ...`) | `experimental/vNext/cases/vault.puck` (`lock`, `settle`) |
 | A constant worked out from a table or a block | `experimental/vNext/cases/given.puck` (`all`, `even`) |
-| Exact `i128` solve with raw conversion (`raw`/`from_raw`) | `experimental/vNext/src/std/segments.puck` (`closest_to_box`, `lane`) |
-| Strong `property` with symmetry + convexity checks | `experimental/vNext/src/std/segments.puck` (`closest_to_box`), `experimental/vNext/src/std/boxes.puck` (`clip_segment`, `intersection`) |
-| `property` checking the `none` branch via `else { return ... }` | `experimental/vNext/src/std/integers.puck` (`align_up`, `lcm`), `experimental/vNext/src/std/vectors.puck` (`unit`) |
-| `workload` block with `Gallery model, not recorded` | `experimental/vNext/src/std/boxes.puck` (`is_empty`, `overlap`, `clip_segment3`) |
-| `workload` block matching recorded world lengths | `experimental/vNext/src/std/views.puck` (`copy`), `experimental/vNext/src/std/integers.puck` (`align_down`) |
-| `u64x4` SIMD loop on byte/integer views | `experimental/vNext/src/std/views.puck` (`long_copy`, `clear`), `experimental/vNext/src/std/sorts.puck` (`deciding`) |
+| Exact `i128` solve with raw conversion (`raw`/`from_raw`) | `experimental/vNext/src/std/physics/segments.puck` (`closest_to_box`, `lane`) |
+| Strong `property` with symmetry + convexity checks | `experimental/vNext/src/std/physics/segments.puck` (`closest_to_box`), `experimental/vNext/src/std/physics/boxes.puck` (`clip_segment`, `intersection`) |
+| `property` checking the `none` branch via `else { return ... }` | `experimental/vNext/src/std/maths/integers.puck` (`align_up`, `lcm`), `experimental/vNext/src/std/maths/vectors.puck` (`unit`) |
+| `workload` block with `Gallery model, not recorded` | `experimental/vNext/src/std/physics/boxes.puck` (`is_empty`, `overlap`, `clip_segment3`) |
+| `workload` block matching recorded world lengths | `experimental/vNext/src/std/memory/views.puck` (`copy`), `experimental/vNext/src/std/maths/integers.puck` (`align_down`) |
+| `u64x4` SIMD loop on byte/integer views | `experimental/vNext/src/std/memory/views.puck` (`long_copy`, `clear`), `experimental/vNext/src/std/collections/sorts.puck` (`deciding`) |
 | `raw module` with `cell` cache and `cpuid`/`xcr0` | `experimental/vNext/src/std/cpu.puck` |
 | Minimal world (`state`, `tick`, `pass`, `example`, owner input) | `experimental/vNext/spec/author.md` (ferry & meadow), `experimental/vNext/worlds/shoal/shoal.puck`, `experimental/vNext/worlds/marks/marks.puck` |

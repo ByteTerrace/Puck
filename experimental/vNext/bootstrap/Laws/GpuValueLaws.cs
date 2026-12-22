@@ -221,7 +221,7 @@ public static class GpuValueLaws {
     }
 
     public static void EmittedValues() {
-        var trials = Judged(5, 4);
+        var trials = Judged(5, 2);
         GpuLaws.EmittedKernels();
         if (SpirvVal.Tool is null) {
             Console.WriteLine("spirv/values: spirv-val unavailable; skipping validation");

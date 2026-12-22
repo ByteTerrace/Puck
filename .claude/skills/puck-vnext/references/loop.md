@@ -6,7 +6,7 @@ Paths below are relative to `experimental/vNext/`. Commands run from `experiment
 
 Before writing code, write down:
 
-- **What is exact** (for example: exact integer arithmetic up to 128 bits, rounded once per lane with RNE as in `experimental/vNext/src/std/segments.puck`) and what tolerates bounded error (such as `Angles.sin` within two `unit64` steps, `experimental/vNext/spec/arithmetic.md` §2).
+- **What is exact** (for example: exact integer arithmetic up to 128 bits, rounded once per lane with RNE as in `experimental/vNext/src/std/physics/segments.puck`) and what tolerates bounded error (such as `Angles.sin` within two `unit64` steps, `experimental/vNext/spec/arithmetic.md` §2).
 - **Declared ranges** on parameters and results that keep intermediates inside `i128` or 256-bit exact formulas without needing silent clamps (`experimental/vNext/spec/lang.md` §4, `experimental/vNext/spec/arithmetic.md` §2).
 - **Tie-breaking** so every machine agrees bit for bit (for example, `Rotations.from_to` chooses the least-aligned axis breaking ties x, y, z; `Segments.closest_to_box` picks the point nearest the segment start).
 - **Failure mode:** return `T?` for real misses or overflows (`Boxes.intersection`, `Integers.align_up`, `Vectors.unit`), never a magic sentinel.
@@ -16,10 +16,10 @@ Before writing code, write down:
 Write the simplest version that follows the math, plus its `property` sentence and targeted `example` blocks.
 
 - **Write `property` sentences that catch real bugs:**
-  - **Algebraic or inverse laws:** `Bits.gather2` checks `spread2(x = gather2(x = x)) == x & fermat(k = 0)`; `Integers.floor_modulo` checks `wrap(q * b + r) == a` (`experimental/vNext/src/std/bits.puck`, `experimental/vNext/src/std/integers.puck`).
-  - **Optimality and convexity:** `Segments.closest_to_box` checks that the squared-distance slope `by · gap` is zero inside or leads away at an end, and no sampled point is nearer (the `property` after `closest_to_box` in `experimental/vNext/src/std/segments.puck`).
+  - **Algebraic or inverse laws:** `Bits.gather2` checks `spread2(x = gather2(x = x)) == x & fermat(k = 0)`; `Integers.floor_modulo` checks `wrap(q * b + r) == a` (`experimental/vNext/src/std/maths/bits.puck`, `experimental/vNext/src/std/maths/integers.puck`).
+  - **Optimality and convexity:** `Segments.closest_to_box` checks that the squared-distance slope `by · gap` is zero inside or leads away at an end, and no sampled point is nearer (the `property` after `closest_to_box` in `experimental/vNext/src/std/physics/segments.puck`).
   - **Mirror and axis symmetry:** mirroring inputs (`-from`, `-by`) and rotating axes (`(y, z, x)`) lets 400 cases judge every face on every case (the same `property`).
-  - **Both branches of `T?`:** use `else { return <miss condition> }` so `property` verifies `none` returns too (`experimental/vNext/src/std/integers.puck:94`, `experimental/vNext/src/std/boxes.puck:51`, `experimental/vNext/src/std/boxes.puck:154`).
+  - **Both branches of `T?`:** use `else { return <miss condition> }` so `property` verifies `none` returns too (`experimental/vNext/src/std/maths/integers.puck:94`, `experimental/vNext/src/std/physics/boxes.puck:51`, `experimental/vNext/src/std/physics/boxes.puck:154`).
 - **Add targeted `example` blocks** for rare or degenerate cases. `property` draws 400 repeatable cases (exhausting single-scalar domains up to 400 values; `experimental/vNext/bootstrap/Compiler/Products/Trials.cs:10,63`). In `Segments.closest_to_box`, dropping 1 or 2 of 6 box faces slipped past 400 draws until symmetry checks and targeted `example`s caught them.
 - Run `puckc check <path>` and `puckc format <path> --check`. The check names each file given that holds no `property` and no `example` (`All checks passed. No tests to run.` proves nothing of the functions), and it makes the code of every module before it says that all checks passed. The first command leaves a process behind for 5 minutes that answers the next ones sooner. Set `PUCK_ALONE=1` when you time a command (`experimental/vNext/bootstrap/Compiler/README.md`).
 
@@ -44,7 +44,7 @@ Keep the exact same signature and `property` sentence (or assert agreement with 
 1. **Algorithm and branch removal** (e.g., exact slope bracketing instead of solving 12 box edges in `Segments.closest_to_box`).
 2. **Narrower arithmetic** (stay within 64 bits where possible; avoid `i128` chains when `u64` suffices).
 3. **Avoid unneeded rounding or checks** (`let` rounds fixed formulas; check if hoisted comparisons let the checker drop duplicate guards).
-4. **Wide chunk loops and overlapping ends** (see `experimental/vNext/src/std/views.puck` `copy`/`clear` and `experimental/vNext/src/std/sorts.puck` `deciding` using `u64x4`).
+4. **Wide chunk loops and overlapping ends** (see `experimental/vNext/src/std/memory/views.puck` `copy`/`clear` and `experimental/vNext/src/std/collections/sorts.puck` `deciding` using `u64x4`).
 
 Re-run `puckc check <path>` after each edit.
 
@@ -71,7 +71,7 @@ What to look for when reading the listing (examples from `experimental/vNext/spe
 - Unexpected jumps on data-dependent paths (branch mispredictions cost 23 cycles in the model, `experimental/vNext/spec/budget.md` §2).
 - Calls that failed to inline (e.g., `Morton.encode3` calling `Bits.spread3`).
 - Slow integer divisions where a shift, multiply, or single-pass formula fits.
-- A form that is longer than its number needs, such as a `movabs` of ten bytes for a number that fits 32 bits: `puckc numbers --made` (`--upper` for the upper target) counts the numbers that the emitted instructions hold, by shape and by the 8, 32 or 64 bits that hold them, and names a function to look at for each such place (`experimental/vNext/bootstrap/Compiler/README.md` §The numbers of a program).
+- A form that is longer than its number needs, such as a `movabs` of ten bytes for a number that fits 32 bits: `puckc uses numbers` (`--upper` for the upper target) counts the numbers that the emitted instructions hold, by shape and by the 8, 32 or 64 bits that hold them, and names a function to look at for each such place (`experimental/vNext/bootstrap/Compiler/README.md` §What a program uses).
 
 **A long loop of a tick** (40 µs or more on one Deck core for the most steps it allows) runs on several cores by itself if its steps are free of each other (`experimental/vNext/spec/plan.md` §4). `puckc ask Module.function <world path>` says how many steps a core takes at a time, or the line that keeps the loop on one core. The usual mend: declare a `stack` buffer that each step uses anew inside the loop, and write results into a buffer that is copied after the loop if a step can `return` or `break`. Check with `puckc run <world path> --ticks n --cores k`: the state is the same for every `k`.
 
@@ -101,7 +101,7 @@ Run from `experimental/vNext/`:
 
 ```text
 dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- front/examples front/refused
-dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- front/proofs-hold usual/records x86/printed
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- front/proofs-hold usual/records
 ```
 
 | Law | Checks |
@@ -113,4 +113,3 @@ dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- 
 | `front/proofs-hold` | Proved-range soundness on generated programs |
 | `usual/records` | World call records, `workload` blocks, and replay agreement |
 | `node/as-written` | Every world ends in the same state in the node and in the interpreter |
-| `x86/printed` | `puckc ask --code` decoder/printer coverage across emitted instructions |

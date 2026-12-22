@@ -27,18 +27,6 @@ public sealed class Pieces {
     readonly Lock gate = new();
     /// <summary>Counts of bodies checked, inlined, and emitted fresh vs. reused from cache since session creation.</summary>
     public int Checks, Inlined, Emitted, KeptChecked, KeptInlined, KeptEmitted;
-    // Fault-injection flags stay scoped to the current async context so parallel tests cannot interfere.
-    static readonly AsyncLocal<bool> alone = new(), unsited = new(), tableless = new(), faceless = new(), unfolded = new();
-    /// <summary>Test-only fault injection: keys a checked body by its own text, omitting what the names in it mean.</summary>
-    public static bool Alone { get => alone.Value; set => alone.Value = value; }
-    /// <summary>Test-only fault injection: reuses cached inlining without verifying callee site counts.</summary>
-    public static bool Unsited { get => unsited.Value; set => unsited.Value = value; }
-    /// <summary>Test-only fault injection: omits table values from the emitter cache key.</summary>
-    public static bool Tableless { get => tableless.Value; set => tableless.Value = value; }
-    /// <summary>Test-only fault injection: looks at no function twice for calls that fold.</summary>
-    public static bool Unfolded { get => unfolded.Value; set => unfolded.Value = value; }
-    /// <summary>Test-only fault injection: keeps what is said of comments whatever the imported modules offer.</summary>
-    public static bool Faceless { get => faceless.Value; set => faceless.Value = value; }
 
     /// <summary>
     /// Call-site record checked by the inliner: callee digest, call-site count and whether it stayed emitted (<see cref="Counted"/> when consulted), and whether the call was inlined.
@@ -194,7 +182,7 @@ public sealed class Pieces {
         foreach (var name in Bodies.Own.Of(f).Uses) {
             text.Append(name).Append(' ');
             if (module.Externals.FirstOrDefault(e => e.Name == name) is { } e) text.Append(Printer.Print(bare with { Externals = new[] { e } }));
-            else if (module.Tables.FirstOrDefault(t => t.Name == name) is { } t) text.Append($"table {t.Element} {(Tableless ? t.Values.Count : string.Join(',', t.Values))}");
+            else if (module.Tables.FirstOrDefault(t => t.Name == name) is { } t) text.Append($"table {t.Element} {string.Join(',', t.Values)}");
             else if (module.Cells.Contains(name)) text.Append("cell");
             else if (module.Functions.FirstOrDefault(g => g.Name == name) is { } g) text.Append($"fn {g.Inbound} {g.Effect}");
             text.Append('\n');

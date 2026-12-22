@@ -5,7 +5,7 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 public static partial class FrontLaws {
-    internal static Compiled Compile(string text, bool scattered = false) => new Session { Scattered = scattered }.Check([new Source("slice.puck", text)]);
+    internal static Compiled Compile(string text) => new Session().Check([new Source("slice.puck", text)]);
 }
 
 public static partial class StubLaws {
@@ -192,17 +192,55 @@ public static class Slices {
     }
 }
 
+/// <summary>What several laws use and one of them makes. A make that fails is tried again: it can run out of memory beside other laws, and not alone.</summary>
+public sealed class Made<T>(Func<T> make) {
+    readonly Lock one = new();
+    (bool Is, T Value) made;
+
+    public T Value {
+        get {
+            lock (one) {
+                if (!made.Is) made = (true, make());
+                return made.Value;
+            }
+        }
+    }
+}
+
 public static class MappedModules {
     // Compiles the full node once.
-    public static Lazy<Compiled> Node { get; } = new(() => new Session().Compile(Sources("src/node", "src/std", "src/os", "src/gpu"), true));
+    public static Made<Compiled> Node { get; } = new(() => new Session().Compile(Sources("src/node", "src/std", "src/os", "src/gpu"), true));
     // Compiled node paired with a headless platform module that opens no display.
-    public static Lazy<(Compiled Node, WorldProduct Product)> Headless { get; } = new(() => {
+    public static Made<(Compiled Node, WorldProduct Product)> Headless { get; } = new(() => {
         var node = LocalPlayer.Node(Paths.Root, headless: true);
         Assert.True(node.Succeeded, $"headless node failed to compose:\n{string.Join("\n", node.Diagnostics)}");
         var product = node.Worlds.Single(w => w.World == (OperatingSystem.IsWindows() ? "Windows" : "Linux"));
         Assert.True(product.Plan.Code.Any(c => c.Image == node.Modules["Headless"].Image), "headless node plan must include the `Headless` module image");
         return (node, product);
     });
+    // Compiles std once, without a world.
+    public static Made<Compiled> Std { get; } = new(() => new Session().Compile(Sources("src/std"), false) is { Succeeded: true } c ? c : throw new LawFailure("std is refused"));
+
+    /// <summary>A text of the module <c>Try</c> compiled with the modules of <paramref name="folder"/> that it imports.</summary>
+    public static Compiled Tried(string text, params string[] folders) {
+        var entered = new Source("entered.puck", text);
+        var made = new Session().Compile(Reached([entered, .. Sources(folders)], "Try"), false);
+        Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics.Take(5)));
+        return made;
+    }
+
+    /// <summary>The named modules of <paramref name="all"/> and every module they import.</summary>
+    public static Source[] Reached(IEnumerable<Source> all, params string[] names) {
+        static IEnumerable<string> Said(Source s, string word) => System.Text.RegularExpressions.Regex.Matches(s.Text, $@"^(?:raw )?{word} (\w+)", System.Text.RegularExpressions.RegexOptions.Multiline).Select(m => m.Groups[1].Value);
+        var by = all.ToDictionary(s => Said(s, "module").First(), StringComparer.Ordinal);
+        var reached = new HashSet<string>(StringComparer.Ordinal);
+        void Reach(string name) {
+            if (by.TryGetValue(name, out var s) && reached.Add(name)) foreach (var import in Said(s, "import")) Reach(import);
+        }
+        foreach (var name in names) Reach(name);
+        return [.. reached.Select(n => by[n])];
+    }
+
     // Loads all source files under the given directories relative to experimental/vNext.
     public static Source[] Sources(params string[] directories) =>
         [.. Files.Find(directories.Select(d => Path.Combine(Paths.Root, d))).Select(f => Files.Read(Paths.Root, f))];

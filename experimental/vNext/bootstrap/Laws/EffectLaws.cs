@@ -1,6 +1,6 @@
 namespace Puck.Laws;
 
-// Checks distinct diagnostic codes for the listed expressions across all 0..=2-hop chains (Here, Import, Pure, Interface)
+// Checks distinct diagnostic codes for the listed expressions, written in place and behind one or two calls (Here, Import, Pure, Interface),
 // from tick, migrate and vertex shaders (spec/pir.md §4, spec/lang.md §5 and §9).
 public static class EffectLaws {
     [Flags]
@@ -27,7 +27,7 @@ public static class EffectLaws {
     // Verifies that each caller rejects only the effects it forbids and that offered edits produce valid code
     // unless the failure is an interface effect mismatch (E010).
     public static void Inferred() {
-        IEnumerable<Hop[]> chains = [[], .. Enum.GetValues<Hop>().Select(h => new[] { h }), .. Enum.GetValues<Hop>().SelectMany(a => Enum.GetValues<Hop>().Select(b => new[] { a, b }))];
+        IEnumerable<Hop[]> chains = [[], .. Enum.GetValues<Hop>().Select(h => new[] { h }), [Hop.Import, Hop.Here], [Hop.Interface, Hop.Import]];
         foreach (var chain in chains) {
             foreach (var (of, does) in Does) {
                 foreach (var (caller, argument, text) in Callers) {

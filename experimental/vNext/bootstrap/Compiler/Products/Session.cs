@@ -17,13 +17,6 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
     /// <summary>Gets all encoded module and world artifacts keyed by content digest.</summary>
     public IEnumerable<KeyValuePair<Digest, byte[]>> Products => Modules.Values.SelectMany(m => m.Bytes).Concat(Worlds.SelectMany(w => w.Bytes)).DistinctBy(p => p.Key);
 
-    /// <summary>Links synthesized example functions with their pure callees without a plan or host.</summary>
-    public Pir.Module ExampleCode(ModuleSymbol examples, out string[] roots) {
-        var pir = Lowering.Lower(examples);
-        roots = [.. pir.Functions.Select(f => f.Name).Where(n => n.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal))];
-        return Linked(pir, roots);
-    }
-
     internal Pir.Module Linked(Pir.Module pir, IReadOnlyList<string> roots) => Bodies.Linked(pir, roots, name => Modules.GetValueOrDefault(name)?.Pir);
 }
 
@@ -32,21 +25,10 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
 public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
     /// <summary>Caches each function's checked body, post-inlining body, and machine code across builds in this session (<see cref="Compiler.Pieces"/>).</summary>
     public Pieces FunctionPieces { get; } = pieces ?? new();
-    /// <summary>Optional subdivision count for range proofs (used by tests; 1 also disables the polynomial rule of <c>spec/lang.md §4</c>).</summary>
-    public int? Pieces { get; init; }
-
-    /// <summary>Test-only fault-injection selector for deferred <c>let</c> bindings; 0 disables injection.</summary>
-    public int LetsPlant { get; init; }
-    /// <summary>Test-only counter for the expressions that the checker binds.</summary>
-    public System.Runtime.CompilerServices.StrongBox<long>? Binds { get; init; }
-    /// <summary>Test-only selector disabling individual range-inference facts by number (<c>front/ranges</c>); 0 disables selection.</summary>
-    public int FactsPlant { get; init; }
     /// <summary>Test-only: receives each check that could reuse cached bodies, with its messages and the same check made from nothing.</summary>
     public Action<ModuleSymbol, IReadOnlyList<Diagnostic>, Func<(ModuleSymbol Module, IReadOnlyList<Diagnostic> Said)>>? Rechecks { get; init; }
     /// <summary>Test-only: generates the code of each module before the next one is checked, and not beside it.</summary>
     public bool InOrder { get; init; }
-    /// <summary>Test-only: emits a preceding statement before each formula operand (matching lowering) to verify values stay preserved.</summary>
-    public bool Scattered { get; init; }
 
     /// <summary>Minimum module cache capacity. Allow twice the current module count to accommodate successive edits.</summary>
     const int MostBuilt = 64;
@@ -116,11 +98,6 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
 
     /// <param name="beside">Whether modules generate their code beside the checks of those that follow.</param>
     Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages, bool checking, bool beside) {
-        Formula.Asked.Value = Pieces;
-        Checker.LetsPlant.Value = LetsPlant;
-        Checker.Binds.Value = Binds;
-        Checker.FactsPlant.Value = FactsPlant;
-        Checker.Scattered.Value = Scattered;
         FunctionPieces.Begin();
         stages ??= new Stages();
         var errors = new Diagnostics();
@@ -283,7 +260,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 return told.All;
             }
             var known = parsed[tree.Source];
-            var offered = Compiler.Pieces.Faceless ? "" : string.Join('\n', tree.Root.Nodes.SelectMany(Checker.ImportsOf).Select(i => i.Name).Distinct()
+            var offered = string.Join('\n', tree.Root.Nodes.SelectMany(Checker.ImportsOf).Select(i => i.Name).Distinct()
                 .Select(i => !faces.TryGetValue(i, out var face) ? $"{i} is unknown" : face is null ? $"{i} is broken" : $"{i} {face.Hash} without {string.Join(' ', face.Untold.Order(StringComparer.Ordinal))}"));
             if (known.Comments is not { } comments || comments.Offered != offered) {
                 var said = new Diagnostics();

@@ -38,8 +38,13 @@ public static partial class LocalPlayer {
         return bytes;
     }
 
-    internal static Checkpoint? Last(string root, InstallRecord record, string family) {
-        var row = record.Worlds.SingleOrDefault(w => w.Of.Family == family);
+    /// <summary>Returns the entry of the world of <paramref name="family"/> whose id begins with <paramref name="id"/>, or without one of the world that runs by itself.</summary>
+    internal static InstallRecord.World? RowOf(InstallRecord record, string family, string id = "") =>
+        record.Worlds.FirstOrDefault(w => w.Of.Family == family && (id.Length == 0 ? !w.Of.Started : w.Of.World.ToString().StartsWith(id, StringComparison.Ordinal)));
+
+    internal static Checkpoint? Last(string root, InstallRecord record, string family, string id = "") => Last(root, RowOf(record, family, id));
+
+    static Checkpoint? Last(string root, InstallRecord.World? row) {
         if (row == null || row.Newer == default) return null;
         // Prefer the newer checkpoint. With a fallback, check its snapshot digest too. Leave both pointers for the node.
         try {
@@ -110,7 +115,7 @@ public static partial class LocalPlayer {
         using var exclusive = Alone(string.Join("` and `", families), root);
         var exists = InstallRecord.Files(root).Any(File.Exists);
         var record = exists ? InstallRecord.Of(root) : new InstallRecord();
-        Require.That(record.Channel == "test" && record.Server == "" && (record.Worlds.Count == 0 || record.Worlds.Select(w => w.Of.Family).Order(StringComparer.Ordinal).SequenceEqual(families)),
+        Require.That(record.Channel == "test" && record.Server == "" && (record.Worlds.Count == 0 || record.Worlds.Where(w => !w.Of.Started).Select(w => w.Of.Family).Order(StringComparer.Ordinal).SequenceEqual(families)),
             "REL17", $"Directory `{root}` is not a local store for world `{string.Join("` and `", families)}`; choose another `--out` directory or pass `--fresh`");
         Require.That(record.Number < ulong.MaxValue, "REL17", "Install record sequence number is exhausted; start a new store directory with `--out`");
         if (fresh || record.Worlds.Count == 0) {
@@ -118,9 +123,10 @@ public static partial class LocalPlayer {
             dice ??= System.Security.Cryptography.RandomNumberGenerator.GetHexString(8, true);
             record = record with { Worlds = families.Select(f => new InstallRecord.World(IdentityOf(f, dice))).ToArray() };
         }
-        var rolled = record.Worlds[0].Of.Nonce.TrimEnd('0').PadLeft(1, '0');
+        var rolled = record.Worlds.First(w => !w.Of.Started).Of.Nonce.TrimEnd('0').PadLeft(1, '0');
         if (dice is not null && dice.TrimEnd('0').PadLeft(1, '0') != rolled) throw new IOException($"Existing world uses dice `{rolled}`; pass `--fresh --dice {dice}` to start a new world");
-        var saved = families.ToDictionary(f => f, f => Last(root, record, f), StringComparer.Ordinal);
+        // A family that a port starts has saves of the worlds that were started alone.
+        var saved = families.ToDictionary(f => f, f => Last(root, record, f) ?? record.Worlds.Where(w => w.Of.Family == f).Select(w => Last(root, w)).FirstOrDefault(c => c is not null), StringComparer.Ordinal);
         Require.That(saved.Values.All(s => (s?.Tick ?? 0) <= ulong.MaxValue - ticks), "NOD17", "Requested tick count would overflow `u64`; pass a smaller `--ticks` value");
         var objects = Path.Combine(root, "objects");
         var session = new Session(shelf) { Cuts = true };
@@ -216,8 +222,9 @@ public static partial class LocalPlayer {
         // The save that each world went on from can be older than the newest one before the run, if the node could not use that one.
         var from = worlds.Select(world => resumed.TryGetValue(world.World, out var name) && Checkpoint.Decode(Save(root, name)) is var save
             ? (save.Tick, Files.LoadPlan(objects, world.World, save.Plan.ToString()).Plan.Rate) : (Tick: 0UL, world.Plan.Rate)).ToArray();
-        // A world that stopped does not take the ticks that end the run.
-        int[] going = [.. Enumerable.Range(0, worlds.Length).Where(i => !stopped.ContainsKey(worlds[i].World))];
+        // A world that stopped does not take the ticks that end the run, and one whose family a port starts has none.
+        var started = latest.Worlds.SelectMany(w => w.Plan.Asks).Where(a => a.New).Select(a => a.Family).ToHashSet(StringComparer.Ordinal);
+        int[] going = [.. Enumerable.Range(0, worlds.Length).Where(i => !stopped.ContainsKey(worlds[i].World) && !started.Contains(worlds[i].World))];
         var played = new ulong[worlds.Length];
         if (ticks != 0 && going.Length > 0) {
             var due = Instants.Due(from);
@@ -226,16 +233,22 @@ public static partial class LocalPlayer {
         foreach (var (world, i) in worlds.Select((w, i) => (w, i))) {
             var end = Last(root, now, world.World);
             // A world that failed in its first tick has nothing to save.
-            if (end == null && stopped.ContainsKey(world.World)) continue;
+            if (end == null && (stopped.ContainsKey(world.World) || started.Contains(world.World))) continue;
             if (end == null) throw new IOException($"World `{world.World}` ended before its first tick and has no save");
-            if (ticks != 0 && !stopped.ContainsKey(world.World) && end.Tick != checked(from[i].Tick + played[i]))
+            if (ticks != 0 && going.Contains(i) && end.Tick != checked(from[i].Tick + played[i]))
                 throw new IOException($"Could not verify a checkpoint of `{world.World}` at the requested tick");
+            Show(world.World, world.World, end);
+        }
+        foreach (var row in now.Worlds.Where(w => w.Of.Started)) {
+            if (Last(root, row) is { } end) Show(row.Of.Family, $"{row.Of.Family} {row.Of.World.ToString()[..8]}", end);
+        }
+        void Show(string family, string title, Checkpoint end) {
             // An edit that the node refused leaves a world on an earlier plan.
-            var last = Files.LoadPlan(objects, world.World, end.Plan.ToString());
+            var last = Files.LoadPlan(objects, family, end.Plan.ToString());
             var arena = PlaySnapshot.Arena(end, Save(root, end.Snapshot));
             Require.That(StateHash.Compute(end.Of.World, end.Tick, last.Plan.SimPlan, arena) == end.State, "NOD17", "Saved state digest does not match checkpoint");
             Arena.CheckRestore(last.Plan, d => last.Layouts[d], arena);  // As the next start does.
-            Console.WriteLine($"{world.World} tick {end.Tick}, state {end.State}, verified checkpoint in {root}");
+            Console.WriteLine($"{title} tick {end.Tick}, state {end.State}, verified checkpoint in {root}");
             // A name says of which population it is by its number.
             var called = new Dictionary<ulong, string>();
             foreach (var b in last.Plan.Blocks) {
@@ -247,9 +260,9 @@ public static partial class LocalPlayer {
             foreach (var b in last.Plan.Blocks.Skip(1))
                 Print(b.Key, last.Layouts[b.Layout].Root, arena.Slice((int)b.Offset, (int)b.Size), called);
             Waiting(end.Tick);
-            if (end.Plan != latest.Worlds.Single(w => w.World == world.World).Plan.Hash) {
+            if (end.Plan != latest.Worlds.Single(w => w.World == family).Plan.Hash) {
                 behind++;
-                Console.Error.WriteLine($"World `{world.World}` does not run your latest edit. The line above with `refused` says why; without one, the play ended first.");
+                Console.Error.WriteLine($"World `{title}` does not run your latest edit. The line above with `refused` says why; without one, the play ended first.");
             }
         }
         if (ticks != 0 && !stopped.IsEmpty) return 1;

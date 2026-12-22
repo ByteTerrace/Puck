@@ -1,0 +1,19 @@
+// edits mend it
+raw module Wrong
+struct Level { rest: [u8] }
+struct Room { levels: &[Level] }
+struct House { rooms: &[Room] }
+fn deep(house: House) -> [u8] {
+  if length(house.rooms) == 0 { return "" }
+  let levels = house.rooms[0].levels
+  if length(levels) == 0 { return "" }
+  return levels[0].rest
+}
+export fn f() -> [u8] {
+  let levels = stack([Level; 1])
+  let rooms = stack([Room; 1])
+  rooms[0].levels = levels
+  levels[0].rest = stack([u8; 64])
+  // says E011 placeholder
+  return deep(house = House(rooms = rooms))
+}

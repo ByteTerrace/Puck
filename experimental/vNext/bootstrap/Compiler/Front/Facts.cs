@@ -5,8 +5,7 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Tracks a variable, lane, view length or multiple of a variable in a range proof.
-/// A negative <see cref="Leaf"/> encodes the negated multiplier on leaf zero. A null <see cref="Root"/> means zero.
+/// Tracks a variable, lane or view length in a range proof. A null <see cref="Root"/> means zero.
 /// </summary>
 readonly record struct Term(Variable? Root, int Leaf, int Lane = -1);
 
@@ -50,9 +49,9 @@ sealed partial class Flow {
     /// <summary>Returns the full unrefined domain of a variable's leaf.</summary>
     static Range Unproved(Variable v, int leaf) => LeafRanges(v.Type).ElementAt(leaf);
 
-    /// <summary>Records <c>a + k &lt;= b</c>, ignoring self-constraints and constraints between a variable and a multiple of itself.</summary>
+    /// <summary>Records <c>a + k &lt;= b</c>, ignoring self-constraints.</summary>
     public void Learn(Term a, BigInteger k, Term b) {
-        if (a != b && !(a.Root == b.Root && (a.Leaf < 0 || b.Leaf < 0))) {
+        if (a != b) {
             facts[(a, b)] = facts.TryGetValue((a, b), out var known) ? BigInteger.Max(known, k) : k;
         }
     }
@@ -85,31 +84,44 @@ sealed partial class Flow {
             if (range.IsEmpty) return Range.Any.Low;
             most += times * (times.Sign > 0 ? range.High : range.Low);
         }
+        // `4 * i - 4 * n` is four times what `i - n` is.
+        if (of.Names.Count > 1 && of.Names.Values.Aggregate(BigInteger.GreatestCommonDivisor) is { IsOne: false } by) {
+            return BigInteger.Min(most, by * Most(Sum.Of(of.Names.Select(n => (n.Key, n.Value / by))), steps));
+        }
+        var pair = false;
         if (of.Names.Count == 2 && of.Names.Where(n => n.Value == 1).ToList() is [var more] && of.Names.Where(n => n.Value == -1).ToList() is [var less]) {
             var (known, apart) = Most(more.Key, less.Key);
-            most = known ? BigInteger.Min(most, -apart) : Range.Any.Low;
+            if (!known) return Range.Any.Low;
+            (most, pair) = (BigInteger.Min(most, -apart), true);
         }
         if (steps == 0) return most;
+        if (of.Names.Count > 1 && !pair) {
+            // What is known of two of the names takes one of them away: of `i + 1 <= n` follows that `i - 2 * n` is at most -1 less one `n`.
+            foreach (var (a, many) in of.Names.Where(n => n.Value.Sign > 0)) {
+                foreach (var (b, few) in of.Names.Where(n => n.Value.Sign < 0)) {
+                    var (known, apart) = Most(a, b);
+                    if (!known) return Range.Any.Low;
+                    var times = BigInteger.Min(many, -few);
+                    if (apart > RangeOf(b).Low - RangeOf(a).High) most = BigInteger.Min(most, Most(Sum.Of(of.Names.Select(n => (n.Key, n.Key == a ? n.Value - times : n.Key == b ? n.Value + times : n.Value))), steps - 1) - times * apart);
+                }
+            }
+        }
         void Beside(Sum known, BigInteger at, int left) {
             if (!known.Names.Any(n => of.Names.TryGetValue(n.Key, out var times) && times == n.Value)) return;
             var rest = of - known;
             if (rest.Names.Count <= left) most = BigInteger.Min(most, at + Most(rest, steps - 1));
         }
         foreach (var (known, at) in sums) Beside(known, at, of.Names.Count);
-        // Between two names the pairs have said all above. Of a longer sum, a pair may put one name in the place of another once, and later only take one away.
-        if (of.Names.Count > 2) {
-            foreach (var (pair, at) in facts) {
-                if (pair.A.Root is not null && pair.B.Root is not null) Beside(Sum.Of(pair.A) - Sum.Of(pair.B), -at, steps == MostSteps ? of.Names.Count : of.Names.Count - 1);
+        // Between two names the pairs have said all above. Of another sum, a pair may put one name in the place of another once, and later only take one away.
+        if (of.Names.Count > 1 && !pair) {
+            foreach (var ((a, b), at) in facts) {
+                if (a.Root is not null && b.Root is not null) Beside(Sum.Of(a) - Sum.Of(b), -at, steps == MostSteps ? of.Names.Count : of.Names.Count - 1);
             }
         }
         return most;
     }
 
-    Range RangeOf(Term t) {
-        var (leaf, times) = t.Leaf < 0 ? (0, -t.Leaf) : (t.Leaf, 1);
-        var one = ranges.TryGetValue((t.Root!, leaf), out var r) ? r : Unproved(t.Root!, leaf);
-        return one.IsEmpty ? one : new(one.Low * times, one.High * times);
-    }
+    Range RangeOf(Term t) => ranges.TryGetValue((t.Root!, t.Leaf), out var r) ? r : Unproved(t.Root!, t.Leaf);
 
     static BigInteger SizeOf(Ty t) => Measure.Of(t.InMemory(), LayoutRule.State).Size;
 
@@ -129,11 +141,11 @@ sealed partial class Flow {
         foreach (var by in a.By.Concat(b.By.Select(x => (x.Of, Stride: -x.Stride))).GroupBy(x => x.Of, x => (BigInteger)x.Stride)) {
             var stride = by.Aggregate(BigInteger.Add);
             if (stride.IsZero) continue;
-            if (by.Key is not { Root: { } root, Leaf: >= 0 and var leaf, Lane: < 0 }) return false;
+            if (by.Key is not { Root: { } root, Leaf: var leaf, Lane: < 0 }) return false;
             var index = ranges.TryGetValue((root, leaf), out var known) ? known : Unproved(root, leaf);
             between = Range.Arith(Arith.Add, between, Range.Arith(Arith.Mul, index, Range.Exactly(stride)));
         }
-        return (Plants.Has(Plants.WriteShort) ? between.Low : between.High) + size <= 0 || between.Low >= other;
+        return between.High + size <= 0 || between.Low >= other;
     }
 
     public void End(Func<Spot, bool> which) {
@@ -148,11 +160,11 @@ sealed partial class Flow {
         return this;
     }
 
-    /// <summary>Drops all places based on or indexed by <paramref name="v"/>. A leaf limits which facts are dropped, except for multiples.</summary>
+    /// <summary>Drops all places based on or indexed by <paramref name="v"/>. A leaf limits which facts are dropped.</summary>
     void Drop(Variable v, int? leaf = null) {
         Changed?.Add((v, leaf));
         End(p => p.Root == v || p.By.Any(b => b.Of.Root == v));
-        bool Is(Term t) => t.Root == v && (leaf is null || t.Leaf == leaf || t.Leaf < 0);
+        bool Is(Term t) => t.Root == v && (leaf is null || t.Leaf == leaf);
         foreach (var k in sums.Keys.Where(k => k.Names.Keys.Any(Is)).ToList()) {
             sums.Remove(k);
         }

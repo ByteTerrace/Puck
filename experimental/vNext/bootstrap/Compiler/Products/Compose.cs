@@ -55,12 +55,12 @@ public static class Composer {
         var asks = w.Asks.OrderBy(a => a.Name, StringComparer.Ordinal).ToList();
         var answers = w.Answers.OrderBy(a => a.Name, StringComparer.Ordinal).ToList();
         Field World() => new("world", new ArrayType(LType.Of(Kind.U8), 32));
-        Field[] Answered(AnswerSymbol a) => a.Record.Find("answer") is >= 0 and var i ? [new Field("answer", a.Record.Members[i].Type.ToLayout())] : [];
+        Field[] Answered(AnswerSymbol a) => a.Record.Find("answer") is >= 0 and var i ? [new Field(Answer.Gives, a.Record.Members[i].Type.ToLayout())] : [];
         var fields = seats.Select(s => new Field($"seat_{s.Name}", s.Name, s.Type.ToLayout(), Seq<string>.Empty))
             .Concat(ports.Select(p => new Field($"port_{p.Name}", p.Name, new StructType(
                 new Field("sender", new ArrayType(LType.Of(Kind.U8), 32)), new Field("sender_tick", LType.Of(Kind.U64)), new Field("record", Ty.Enum.Perhaps(p.Type).ToLayout())), Seq<string>.Empty)))
             .Concat(asks.Select(a => new Field(KeyOf(a.World, a.Export), a.Name, new StructType(World(), new Field("records", new ArrayType(a.Record.ToLayout(), a.Places))), a.Was.Select(w => KeyOf(a.World, w)).ToArray())))
-            .Concat(answers.Select(a => new Field($"answer_{a.Name}", a.Name, new ArrayType(new StructType([World(), new Field("decided", LType.Of(Kind.U64)), new Field("place", LType.Of(Kind.U32)), .. Answered(a)]), (int)a.Askers), a.Was.Select(w => $"answer_{w}").ToArray())));
+            .Concat(answers.Select(a => new Field($"answer_{a.Name}", a.Name, new ArrayType(new StructType([World(), new Field("decided", LType.Of(Kind.U64)), new Field("place", LType.Of(Kind.U32)), .. a.Later ? [new Field(Answer.Runs, LType.Of(Kind.Bool))] : Array.Empty<Field>(), .. Answered(a)]), (int)a.Askers), a.Was.Select(w => $"answer_{w}").ToArray())));
         return (new LayoutDescriptor(LayoutRule.State, new StructType(fields.ToArray())), seats, ports, asks, answers);
     }
 
@@ -157,7 +157,7 @@ public static class Composer {
             if (ticked.TryGetValue((core, cores), out var known)) return known;
             var ticks = world.Instances.Aggregate(0UL, (sum, i) => made[i.Key] is { Tick: not Block.None } m ? X64.Pipeline.Saturated(sum, Timed(m, core, cores).Time("tick", true)) : sum);
             // The longest tick decides a question of every world that can ask.
-            return ticked[(core, cores)] = answers.Aggregate(ticks, (sum, a) => X64.Pipeline.Saturated(sum, (ulong)UInt128.Min((UInt128)Timed(made[a.Instance], core, cores).Time(a.Function + FunctionSymbol.Asked, true) * a.Askers, ulong.MaxValue)));
+            return ticked[(core, cores)] = answers.Aggregate(ticks, (sum, a) => X64.Pipeline.Saturated(sum, (ulong)UInt128.Min((UInt128)Timed(made[a.Instance], core, cores).Time(a.Function + FunctionSymbol.Asked, true) * (a.Later ? 1 + a.Askers : a.Askers), ulong.MaxValue)));
         }
         ulong Deepest(Func<X64.Tiered<X64.MachineCode>, X64.MachineCode> end) {
             var stacks = new Dictionary<X64.PlacedFunction, ulong>(ReferenceEqualityComparer.Instance);
@@ -222,7 +222,7 @@ public static class Composer {
                 Stacked(), world.Bake, world.Targets.ToArray()) {
                 MaxWorlds = node?.Worlds ?? 0, MaxRetiring = node?.Retiring ?? 0, Pools = node?.Pools.ToArray() ?? Seq<NodePool>.Empty,
             }) {
-            Asks = asks.Select(a => new Ask(a.Name, Keep(Carried(a.Record, "question")), Keep(Carried(a.Record, "answer")), (uint)block.Locate(AskKey(a.Name)).Offset, (uint)a.Places, RecordStride(a.Record), CarriedAt(a.Record, "question"), CarriedAt(a.Record, "answer"), $"{a.World}.{a.Export}")).ToArray(),
+            Asks = asks.Select(a => new Ask(a.Name, Keep(Carried(a.Record, "question")), Keep(Carried(a.Record, "answer")), (uint)block.Locate(AskKey(a.Name)).Offset, (uint)a.Places, RecordStride(a.Record), CarriedAt(a.Record, "question"), CarriedAt(a.Record, "answer"), a.New, $"{a.World}.{a.Export}")).ToArray(),
             Answers = answers.Select(Answering).ToArray(),
         };
         Answer Answering(AnswerSymbol a) {
@@ -230,7 +230,7 @@ public static class Composer {
             var (row, m) = ((StructType)((ArrayType)rows).Element, made[a.Instance]);
             var (size, align, offsets) = Measure.Struct(row, LayoutRule.State);
             var ordinal = m.Interface.Exports.Count + m.Interface.Askable.ToList().FindIndex(x => x.Name == a.Function);
-            return new Answer(a.Name, Keep(Carried(a.Record, "question")), Keep(Carried(a.Record, "answer")), (uint)blocks.FindIndex(b => b.Key == a.Instance), (uint)ordinal, a.Askers, (uint)at, (uint)Measure.Round(size, align), offsets.Length > 3 ? (uint)offsets[3] : (uint)size);
+            return new Answer(a.Name, Keep(Carried(a.Record, "question")), Keep(Carried(a.Record, "answer")), (uint)blocks.FindIndex(b => b.Key == a.Instance), (uint)ordinal, a.Askers, a.Later, (uint)at, (uint)Measure.Round(size, align), a.Record.Find("answer") >= 0 ? (uint)offsets[^1] : (uint)size);
         }
         var begins = world.Instances.Select((x, i) => (MigrationOp)new MigrationOp.Begin((uint)i + 1, modules[x.Module].Begin)).Where(b => ((MigrationOp.Begin)b).Ordinal != Block.None).ToArray();
         if (begins.Length > 0) {

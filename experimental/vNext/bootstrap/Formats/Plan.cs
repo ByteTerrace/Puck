@@ -63,7 +63,10 @@ public sealed record PlanExport(string Key, Digest Layout, uint Offset, uint Siz
 /// <param name="Stride">Bytes from one record to the next.</param>
 /// <param name="QuestionAt">Offset in the record of the optional question.</param>
 /// <param name="AnswerAt">Offset in the record of the optional answer.</param>
-public sealed record Ask(string Key, Digest Question, Digest Answer, uint Offset, uint Places, uint Stride, uint QuestionAt, uint AnswerAt, string Source) {
+/// <param name="New">Whether each question starts a world of its own, which ends with the answer.</param>
+public sealed record Ask(string Key, Digest Question, Digest Answer, uint Offset, uint Places, uint Stride, uint QuestionAt, uint AnswerAt, bool New, string Source) {
+    /// <summary>The family that the port names.</summary>
+    public string Family => Source.Split('.')[0];
     /// <summary>Offset of an ask's first record after the bound world's id. Each record begins with the ticks <c>asked</c> and <c>answered</c>, and then <c>waits</c>.</summary>
     public const uint RecordAt = 32, AskedAt = 0, AnsweredAt = 8, WaitsAt = 16;
 }
@@ -71,9 +74,13 @@ public sealed record Ask(string Key, Digest Question, Digest Answer, uint Offset
 /// <param name="Block">Block of the module instance whose state the function takes.</param>
 /// <param name="Ordinal">Export ordinal of the entry that runs the function on a question (<c>spec/abi.md §1</c>).</param>
 /// <param name="Askers">Number of rows.</param>
-public sealed record Answer(string Key, Digest Question, Digest Reply, uint Block, uint Ordinal, uint Askers, uint Offset, uint Stride, uint AnswerAt) {
+/// <param name="Later">Whether a script answers, once it returns. It takes one question at a time.</param>
+public sealed record Answer(string Key, Digest Question, Digest Reply, uint Block, uint Ordinal, uint Askers, bool Later, uint Offset, uint Stride, uint AnswerAt) {
     /// <summary>Offsets in a row, after the asking world's id, of the number of the question that was decided last and of the place that asks, and the first offset that the answer can have.</summary>
     public const uint DecidedAt = 32, PlaceAt = 40, AnswerFrom = 44;
+    /// <summary>In a row of a script, whether it runs for the question decided last.</summary>
+    public const uint RunsAt = 44;
+    public const string Runs = "runs", Gives = "answer";
     /// <summary>Most askers of all functions of a world, and most places of all its asks, because a <see cref="TickInput"/> counts its lists in 16 bits.</summary>
     public const uint Most = ushort.MaxValue;
 }
@@ -208,11 +215,11 @@ public sealed record Plan(
         }
         w.U32(Asks.Count);
         foreach (var a in Asks) {
-            w.Str(a.Key).D(a.Question).D(a.Answer).U32(a.Offset).U32(a.Places).U32(a.Stride).U32(a.QuestionAt).U32(a.AnswerAt).Str(a.Source);
+            w.Str(a.Key).D(a.Question).D(a.Answer).U32(a.Offset).U32(a.Places).U32(a.Stride).U32(a.QuestionAt).U32(a.AnswerAt).U16(a.New ? 1 : 0).Str(a.Source);
         }
         w.U32(Answers.Count);
         foreach (var a in Answers) {
-            w.Str(a.Key).D(a.Question).D(a.Reply).U32(a.Block).U32(a.Ordinal).U32(a.Askers).U32(a.Offset).U32(a.Stride).U32(a.AnswerAt);
+            w.Str(a.Key).D(a.Question).D(a.Reply).U32(a.Block).U32(a.Ordinal).U16((int)a.Askers).U16(a.Later ? 1 : 0).U32(a.Offset).U32(a.Stride).U32(a.AnswerAt);
         }
         w.U32(Migrations.Count);
         foreach (var m in Migrations) {
@@ -323,11 +330,11 @@ public sealed record Plan(
         }
         var asks = new Ask[Count(ref r, "asks")];
         for (var i = 0; i < asks.Length; i++) {
-            asks[i] = new Ask(r.Str("ask key", "PLN99"), r.D("question layout"), r.D("answer layout"), r.U32("ask offset"), r.U32("ask places"), r.U32("ask stride"), r.U32("question offset"), r.U32("answer offset"), r.Str("ask source", "PLN99"));
+            asks[i] = new Ask(r.Str("ask key", "PLN99"), r.D("question layout"), r.D("answer layout"), r.U32("ask offset"), r.U32("ask places"), r.U32("ask stride"), r.U32("question offset"), r.U32("answer offset"), Flag(ref r, "whether an ask starts worlds"), r.Str("ask source", "PLN99"));
         }
         var answers = new Answer[Count(ref r, "answers")];
         for (var i = 0; i < answers.Length; i++) {
-            answers[i] = new Answer(r.Str("answer key", "PLN99"), r.D("question layout"), r.D("answer layout"), r.U32("answer block"), r.U32("answer ordinal"), r.U32("askers"), r.U32("answer rows"), r.U32("answer row stride"), r.U32("answer offset"));
+            answers[i] = new Answer(r.Str("answer key", "PLN99"), r.D("question layout"), r.D("answer layout"), r.U32("answer block"), r.U32("answer ordinal"), r.U16("askers"), Flag(ref r, "whether an answer comes later"), r.U32("answer rows"), r.U32("answer row stride"), r.U32("answer offset"));
         }
         var migrations = new List<MigrationEntry>();
         var nMig = Count(ref r, "migrations");
@@ -395,6 +402,12 @@ public sealed record Plan(
             list[i] = r.U32(what);
         }
         return list;
+    }
+
+    static bool Flag(ref ByteReader r, string what) {
+        var flag = r.U16(what);
+        Require.That(flag <= 1, "PLN99", $"Invalid value {flag} for {what}. Compose the plan again.");
+        return flag == 1;
     }
 
     static Seq<Copy> ReadCopies(ref ByteReader r, string what) {
@@ -484,7 +497,7 @@ public sealed record Plan(
             Require.That(a.Places > 0 && Math.Max(a.QuestionAt, a.AnswerAt) <= a.Stride && a.Offset + (ulong)Ask.RecordAt + (ulong)a.Places * a.Stride <= world.Size, "PLN08", $"Ask `{a.Key}` at offset {a.Offset} exceeds the {world.Size}-byte `_world` block. Compose the plan again.");
         foreach (var a in Answers) {
             Require.That(a.Askers > 0 && a.Block > 0 && a.Block < Blocks.Count, "PLN16", $"Answer `{a.Key}` names block {a.Block} and {a.Askers} askers. It needs a module instance and at least one asker. Compose the plan again.");
-            Require.That(a.AnswerAt >= Answer.AnswerFrom && a.AnswerAt <= a.Stride && a.Offset + (ulong)a.Askers * a.Stride <= world.Size, "PLN08", $"Rows of answer `{a.Key}` at offset {a.Offset} exceed the {world.Size}-byte `_world` block. Compose the plan again.");
+            Require.That(a.AnswerAt >= (a.Later ? Answer.RunsAt + 1 : Answer.AnswerFrom) && a.AnswerAt <= a.Stride && a.Offset + (ulong)a.Askers * a.Stride <= world.Size, "PLN08", $"Rows of answer `{a.Key}` at offset {a.Offset} exceed the {world.Size}-byte `_world` block. Compose the plan again.");
         }
         Sorted("exports", Exports.Select(e => e.Key));
         Sorted("asks", Asks.Select(a => a.Key));

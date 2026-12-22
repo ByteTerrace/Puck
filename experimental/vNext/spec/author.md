@@ -101,7 +101,7 @@ Imagine a stride of one step. Two halves in one [formula](arithmetic.md#fixed-fo
 move the ferry one step. Write `let half = stride / 2` first and `half`
 rounds to zero. Now `half + half` won’t move the ferry.
 
-For speeds below half a step per tick, [`Rates.step`](../src/std/rates.puck)
+For speeds below half a step per tick, [`Rates.step`](../src/std/maths/rates.puck)
 keeps the remainder for later ticks.
 
 ## Give the ferry a key
@@ -561,7 +561,7 @@ example {
 ```
 
 To pick the best-fed rabbit, we hand two rules to
-[`Lists.min_where`](../src/std/lists.puck): `predicate` chooses which rabbits
+[`Lists.min_where`](../src/std/collections/lists.puck): `predicate` chooses which rabbits
 qualify, and `less` orders them. Their blocks exist at compile time, so
 they carry no runtime overhead. You could pick the nearest or oldest rabbit
 the same way by changing `less`.
@@ -702,11 +702,11 @@ byte. An `example` may follow a constant.
 - [`u256` and `i256`](lang.md#integers-of-256-bits) hold the whole product of two `u128`.
 - A struct in `state` can hold a [population](lang.md#populations) of its own,
   as in `camps[3].army`.
-- `puckc numbers` counts the whole numbers that sources write, by value and
-  spelling, and lists the numbers that more than one constant names.
-  `puckc numbers --made` sets beside them the numbers that the code holds
-  after the passes and the form that the machine code gives each shape
-  ([the numbers of a program](../bootstrap/Compiler/README.md#the-numbers-of-a-program)).
+- `puckc uses out/meadow` plays the world and ranks its functions,
+  constants and tables by how often all uses of each run in a tick.
+  `puckc uses numbers` ranks the whole numbers as they are written, with the
+  form that the machine code gives them
+  ([what a program uses](../bootstrap/Compiler/README.md#what-a-program-uses)).
 - `puckc ask Module.function --code out/meadow` lists the machine code of a
   function of your own program, and names the constant that a number in it
   is worth ([puckc](../bootstrap/Compiler/README.md#puckc)).
