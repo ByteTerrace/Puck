@@ -15,6 +15,9 @@
 /// round. `over` makes an arena of room that its owner already has, such as a `stack` buffer: it asks no system and
 /// ends where the room ends.
 ///
+/// `root` makes an arena that lies at the start of its own room, before what it holds. Such an arena is one address:
+/// whoever has that has all of it, and the end of it is one `close`.
+///
 /// Every byte above the mark is zero. So what `take` gives is zero, and what `room` makes of it are values as `stack`
 /// would start them, with no pass over them. `reset` clears what was in use, the system clears what it hands out. All
 /// room starts at a multiple of 16, which every type of the language is aligned to.
@@ -79,6 +82,24 @@ export fn open(of: &Arena, by: &Pages.System, most: u64) -> bool {
   of.most = min(bytes, Pages.most)
   serve(of = &of)
   return true
+}
+
+/// Opens an arena on a range as `open` does and puts it at the start of its own room, followed by zero up to `bytes`
+/// bytes from where it lies. Returns that place, a multiple of `Pages.step`, or null if the system gives no such range
+/// or the arena does not fit into `bytes`. A struct whose first member is an `Arena` lies there whole, and has the
+/// arena in it to take more from. `close` ends all of it; a `reset` below `bytes` would clear the arena itself.
+export fn root(by: &Pages.System, most: u64, bytes: u64) -> ptr {
+  let first = stack(Arena)
+  if bytes < size(Arena) or not open(of = &first, by = &by, most = most) { return null }
+  let at = take(of = &first, bytes = bytes)
+  if u64(at) == 0 {
+    close(of = &first)
+    return null
+  }
+  let own = &Arena(at)
+  own = first
+  serve(of = &own)
+  return at
 }
 
 // Makes the source of `of` ask this module.
@@ -212,12 +233,15 @@ export fn reset(of: &Arena, to: u64) {
 /// nothing then. An arena over its owner's room is only left.
 export fn close(of: &Arena) {
   let base = of.base
-  if u64(base) != 0 and u64(of.by) != 0 { Pages.release(by = &Pages.System(of.by), at = base, bytes = of.most) }
+  let by = of.by
+  let most = of.most
   of.by = null
   of.base = null
   of.used = 0
   of.ready = 0
   of.most = 0
+  // Last, for the arena may lie in the range itself.
+  if u64(base) != 0 and u64(by) != 0 { Pages.release(by = &Pages.System(by), at = base, bytes = most) }
 }
 
 /// Returns how many bytes of `of` are in use.

@@ -1,11 +1,15 @@
 /// The numbers that a program writes, counted by what they are worth: `64`, `0x40` and `1 << 6` are one number written
-/// in three ways. `gather` reads them from one parsed file into a list that the caller keeps, and `tally` counts the
-/// whole list by value and by spelling.
+/// in three ways. `gather` reads them from one tree into a list over many, and `tally` counts the whole list by value
+/// and by spelling. Both take what they need from the source of memory that the caller hands in.
 module Numbers
-import Words
+import Arenas
 import Grammar
+import Lists
+import Memory
+import Rooms
 import Sorts
 import Views
+import Words
 
 /// One number as a source writes it: what it is worth, a hash of its spelling, and where the spelling lies in the pool.
 export struct Written {
@@ -15,14 +19,13 @@ export struct Written {
   length: u32
 }
 
-/// What `gather` leaves: how much of the list and of the pool is in use, how many numbers have a fraction and how many
-/// whole ones 64 bits do not hold (neither is counted by value), and whether a buffer was full.
-export struct Gathered {
-  written: u32
-  pool: u32
+/// What `gather` found: the numbers and the pool of their spellings, how many have a fraction and how many whole ones
+/// 64 bits do not hold. Neither of these is in the list.
+export struct Found {
+  written: Lists.List(Written)
+  pool: Lists.List(u8)
   fractions: u32
   wide: u32
-  overflow: bool
 }
 
 /// The shape of a value, by which a processor has a short instruction for it: nothing, one, a single bit, or every bit
@@ -70,18 +73,17 @@ export struct Way {
   count: u32
 }
 
-/// What `tally` leaves: how many rows and ways it wrote, and whether one of the two lists was full.
-export struct Tallied {
-  rows: u32
-  ways: u32
-  overflow: bool
+/// What `tally` makes of a list: a row for each value, from the most written to the least, the spellings that the rows
+/// name, and how many of the numbers have each `Shape`.
+export struct Counted {
+  rows: [Row]
+  ways: [Way]
+  by_shape: [u32; shapes]
 }
 
 // FNV-1a over 64 bits: the offset and the prime of its definition.
 const hash_start: u64 = 0xCBF29CE484222325
 const hash_prime: u64 = 0x100000001B3
-
-positional fn index(c: i32) -> u32 { return if c >= 0 then u32(c) else 0 }
 
 // What a whole number is worth as it is written, decimal or `0x` hexadecimal, or none where 64 bits do not hold it.
 positional fn worth(text: [u8]) -> u64? {
@@ -117,22 +119,11 @@ positional fn fraction(text: [u8]) -> bool {
   return false
 }
 
-// The digits of the number token `c`, without the type that may follow them.
-positional fn digits(source: [u8], tokens: [Words.Token], c: i32) -> [u8] {
-  if c < 0 { return "" }
-  let t = tokens[index(c)] else { return "" }
-  if t.kind != .Number { return "" }
-  let whole = source[t.start..wrap(t.start + t.length)] else { return "" }
+// The digits of the number token `i`, without the type that may follow them, or no text for a token of another kind.
+positional fn digits(of: &Words.Tokens, i: u32) -> [u8] {
+  if Words.token(of = &of, index = i).kind != .Number { return "" }
+  let whole = Words.text(of = &of, index = i)
   return whole[0..Words.digits_of(number = whole)] else ""
-}
-
-// The number token that the child `c` is: the token itself, or the one token of a node that holds a number. -1 for
-// any other child.
-positional fn number_under(nodes: [Grammar.Node], children: [i32], c: i32) -> i32 {
-  if c >= 0 { return c }
-  let n = nodes[index(~c)] else { return -1 }
-  if n.kind != .Number or n.count != 1 { return -1 }
-  return children[n.children] else -1
 }
 
 // What two whole numbers joined by the operator token give, where that is one number of 64 bits.
@@ -162,258 +153,156 @@ positional fn joined(a: u64, kind: Words.TokenKind, b: u64) -> u64? {
   return none
 }
 
-// Appends `text` to the pool at `used` and mixes it into the hash `h`. Returns the hash, or none if the pool is full.
-positional fn spell(pool: &[u8], used: u32, text: [u8], h: u64) -> u64? {
-  var mixed = h
-  for i in 0..length(text) {
-    let at = u64(used) + i
-    if at >= length(pool) { return none }
-    pool[at] = text[i]
-    mixed = wrap((mixed ^ text[i]) * hash_prime)
-  }
-  return mixed
+// Puts `text` at the end of the pool, and mixes it into the spelling of `one`, the number that is being written.
+positional fn spell(to: &Found, one: &Written, text: [u8], from: &Memory.Source) -> bool {
+  var mixed = one.spelling
+  for i in 0..length(text) { mixed = wrap((mixed ^ text[i]) * hash_prime) }
+  one.spelling = mixed
+  one.length = wrap(one.length + u32(length(text)))
+  return Rooms.push_all(to = &to.pool, items = text, from = &from)
 }
 
-/// Adds the numbers of one parsed file to `out` from entry `written` on, and their spellings to `pool` from byte `used`
-/// on. A number is a number token without its type, or two of them joined by one of `<< >> * + - | &`, which counts as
-/// the one number that it gives.
-export fn gather(
-  source: [u8],
-  tokens: [Words.Token],
-  nodes: [Grammar.Node],
-  children: [i32],
-  out: &[Written],
-  pool: &[u8],
-  written: u32,
-  used: u32,
-) -> Gathered {
-  var count = written
-  var filled = used
-  var fractions: u32 = 0
-  var wide: u32 = 0
-  for i in 0..length(nodes) {
-    let n = nodes[i]
-    var folded = false
-    if n.kind == .Binary and n.count == 3 {
-      let a = children[n.children] else { continue }
-      let op = children[wrap(n.children + 1)] else { continue }
-      let b = children[wrap(n.children + 2)] else { continue }
-      let left = digits(source, tokens, number_under(nodes, children, a))
-      let right = digits(source, tokens, number_under(nodes, children, b))
-      // The tree lists a node after its parts. A number that stands in a node of its own was therefore gathered
-      // just before this sum, and is taken back where the sum counts in its place.
-      let back: u32 = (if a < 0 then 1 else 0) + (if b < 0 then 1 else 0)
-      let last = (a >= 0 or u64(index(~a)) + back == i) and (b >= 0 or u64(index(~b)) + 1 == i)
-      if length(left) > 0 and length(right) > 0 and op >= 0 and last and count >= written + back {
-        let sign = tokens[index(op)] else { continue }
-        let sign_text = source[sign.start..wrap(sign.start + sign.length)] else { continue }
-        if let x = worth(left) {
-          if let y = worth(right) {
-            if let value = joined(x, sign.kind, y) {
-              if back > 0 {
-                count = count - back
-                let first = out[count] else {
-                  return Gathered(written = count, pool = filled, fractions = fractions, wide = wide, overflow = true)
-                }
-                filled = first.text
-              }
-              let h1 = spell(pool, filled, left, hash_start) else {
-                return Gathered(written = count, pool = filled, fractions = fractions, wide = wide, overflow = true)
-              }
-              let mid = wrap(filled + u32(length(left)))
-              let h2 = spell(pool, mid, " ", h1) else {
-                return Gathered(written = count, pool = filled, fractions = fractions, wide = wide, overflow = true)
-              }
-              let h3 = spell(pool, wrap(mid + 1), sign_text, h2) else {
-                return Gathered(written = count, pool = filled, fractions = fractions, wide = wide, overflow = true)
-              }
-              let after = wrap(mid + 1 + u32(length(sign_text)))
-              let h4 = spell(pool, after, " ", h3) else {
-                return Gathered(written = count, pool = filled, fractions = fractions, wide = wide, overflow = true)
-              }
-              let h5 = spell(pool, wrap(after + 1), right, h4) else {
-                return Gathered(written = count, pool = filled, fractions = fractions, wide = wide, overflow = true)
-              }
-              let end = wrap(after + 1 + u32(length(right)))
-              let slot = &out[count] else {
-                return Gathered(written = count, pool = filled, fractions = fractions, wide = wide, overflow = true)
-              }
-              slot.value = value
-              slot.spelling = h5
-              slot.text = filled
-              slot.length = wrap(end - filled)
-              count = wrap(count + 1)
-              filled = end
-              folded = true
-            }
-          }
-        }
-      }
-    }
-    if folded { continue }
-    for k in 0..n.count {
-      let c = children[wrap(n.children + k)] else { break }
-      let text = digits(source, tokens, c)
-      if length(text) == 0 { continue }
-      if fraction(text) {
-        fractions = sat(fractions + 1)
-        continue
-      }
-      let value = worth(text) else {
-        wide = sat(wide + 1)
-        continue
-      }
-      let h = spell(pool, filled, text, hash_start) else {
-        return Gathered(written = count, pool = filled, fractions = fractions, wide = wide, overflow = true)
-      }
-      let slot = &out[count] else {
-        return Gathered(written = count, pool = filled, fractions = fractions, wide = wide, overflow = true)
-      }
-      slot.value = value
-      slot.spelling = h
-      slot.text = filled
-      slot.length = u32(length(text))
-      count = wrap(count + 1)
-      filled = wrap(filled + u32(length(text)))
-    }
-  }
-  return Gathered(written = count, pool = filled, fractions = fractions, wide = wide, overflow = false)
+positional fn begun(to: &Found, value: u64) -> Written {
+  return Written(value = value, spelling = hash_start, text = to.pool.count, length = 0)
 }
 
-/// Counts `written` by value and, within a value, by spelling. `keys`, `ids`, `room` and `room_ids` are room to sort
-/// in, each as long as `written`. Afterwards the first `rows` entries of `ids` name the rows from the most written
-/// value to the least, and `by_shape`, which has an entry for each shape, holds how many numbers of that shape are
-/// written.
-export fn tally(
-  written: [Written],
-  keys: &[u64],
-  ids: &[u32],
-  room: &[u64],
-  room_ids: &[u32],
-  rows: &[Row],
-  ways: &[Way],
-  by_shape: &[u32],
-) -> Tallied {
+// Counts the token `i`, if it is a number.
+positional fn plain(of: &Words.Tokens, i: u32, to: &Found, from: &Memory.Source) -> bool {
+  let text = digits(&of, i)
+  if length(text) == 0 { return true }
+  if fraction(text) {
+    to.fractions = sat(to.fractions + 1)
+    return true
+  }
+  let value = worth(text) else {
+    to.wide = sat(to.wide + 1)
+    return true
+  }
+  let one = stack(Written)
+  one = begun(&to, value)
+  return spell(&to, &one, text, &from) and Rooms.push(to = &to.written, item = one, from = &from)
+}
+
+// What the three tokens from `i` on give, where they are two whole numbers joined by a sign and give one of 64 bits.
+positional fn sum_at(of: &Words.Tokens, i: u32) -> u64? {
+  let a = worth(digits(&of, i)) else { return none }
+  let b = worth(digits(&of, wrap(i + 2))) else { return none }
+  return joined(a, Words.token(of = &of, index = wrap(i + 1)).kind, b)
+}
+
+/// Adds the numbers of `tree` to `to`, in room from `from`, and returns `false` if `from` has too little. A number is a
+/// number token without its type, or two of them joined by one of `<< >> * + - | &`, which counts as the one number
+/// that it gives.
+export fn gather(tree: &Grammar.Tree, to: &Found, from: &Memory.Source) -> bool {
+  let tokens = &tree.tokens
+  var at: u32 = 0
+  // A sum of two numbers is a node of three tokens. The nodes come in the order of the text, and what stands before the next
+  // such sum is counted token by token.
+  for id in 0..length(tree.nodes) {
+    let sum = Grammar.node(of = &tree, id = id)
+    if Grammar.kind(of = &tree, id = id) != .Binary or sum.end != sum.first + 3 or sum.first < at { continue }
+    let value = sum_at(&tokens, sum.first) else { continue }
+    for i in at..sum.first { if not plain(&tokens, i, &to, &from) { return false } }
+    let one = stack(Written)
+    one = begun(&to, value)
+    if not (spell(&to, &one, digits(&tokens, sum.first), &from)
+        and spell(&to, &one, " ", &from)
+        and spell(&to, &one, Words.text(of = &tokens, index = sum.first + 1), &from)
+        and spell(&to, &one, " ", &from)
+        and spell(&to, &one, digits(&tokens, sum.first + 2), &from)
+        and Rooms.push(to = &to.written, item = one, from = &from)) {
+      return false
+    }
+    at = sum.end
+  }
+  for i in at..u32(length(tokens.kinds)) { if not plain(&tokens, i, &to, &from) { return false } }
+  return true
+}
+
+/// Counts `written` by value and, within a value, by spelling into `to`, in room from `from`. Returns `false` if `from`
+/// has too little room.
+export fn tally(written: [Written], to: &Counted, from: &Memory.Source) -> bool {
   let n = length(written)
-  if length(keys) != n or length(ids) != n { return Tallied(rows = 0, ways = 0, overflow = true) }
+  let keys = room([u64; n], &from) else { return false }
+  let ids = room([u32; n], &from) else { return false }
+  let spare = room([u64; n], &from) else { return false }
+  let spare_ids = room([u32; n], &from) else { return false }
   // Two stable sorts: by spelling, then by value, so that equal spellings of one value lie together.
   for i in 0..n {
     keys[i] = written[i].spelling
-    ids[i] = u32(i) else { return Tallied(rows = 0, ways = 0, overflow = true) }
+    ids[i] = i
   }
-  if not Sorts.sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids) {
-    return Tallied(rows = 0, ways = 0, overflow = true)
-  }
+  if not Sorts.sort_by_key(keys = keys, ids = ids, room = spare, room_ids = spare_ids) { return false }
   for i in 0..n {
-    let w = written[ids[i]] else { return Tallied(rows = 0, ways = 0, overflow = true) }
+    let w = written[ids[i]] else { return false }
     keys[i] = w.value
   }
-  if not Sorts.sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids) {
-    return Tallied(rows = 0, ways = 0, overflow = true)
-  }
-  var row_count: u32 = 0
-  var way_count: u32 = 0
-  var last_value: u64 = 0
-  var last_spelling: u64 = 0
+  if not Sorts.sort_by_key(keys = keys, ids = ids, room = spare, room_ids = spare_ids) { return false }
+  let rows = stack(Lists.List(Row))
+  let ways = stack(Lists.List(Way))
+  let before = stack(Written)
   for i in 0..n {
-    let w = written[ids[i]] else { return Tallied(rows = row_count, ways = way_count, overflow = true) }
-    let fresh = i == 0 or w.value != last_value
+    let w = written[ids[i]] else { return false }
+    let fresh = i == 0 or w.value != before.value
     if fresh {
-      let row = &rows[row_count] else { return Tallied(rows = row_count, ways = way_count, overflow = true) }
-      row.value = w.value
-      row.count = 0
-      row.first = way_count
-      row.ways = 0
-      row.shape = shape(value = w.value)
-      row_count = wrap(row_count + 1)
+      let row = Row(value = w.value, count = 0, first = ways.count, ways = 0, shape = shape(value = w.value))
+      if not Rooms.push(to = &rows, item = row, from = &from) { return false }
     }
-    if fresh or w.spelling != last_spelling {
-      let way = &ways[way_count] else { return Tallied(rows = row_count, ways = way_count, overflow = true) }
-      way.text = w.text
-      way.length = w.length
-      way.count = 0
-      way_count = wrap(way_count + 1)
-      let row = &rows[row_count - 1] else { return Tallied(rows = row_count, ways = way_count, overflow = true) }
+    let all_rows = Lists.used(of = &rows)
+    if length(all_rows) == 0 { return false }
+    let row = &all_rows[length(all_rows) - 1]
+    if fresh or w.spelling != before.spelling {
+      let way = Way(text = w.text, length = w.length, count = 0)
+      if not Rooms.push(to = &ways, item = way, from = &from) { return false }
       row.ways = wrap(row.ways + 1)
     }
-    let row = &rows[row_count - 1] else { return Tallied(rows = row_count, ways = way_count, overflow = true) }
     row.count = wrap(row.count + 1)
-    let way = &ways[way_count - 1] else { return Tallied(rows = row_count, ways = way_count, overflow = true) }
+    let all_ways = Lists.used(of = &ways)
+    if length(all_ways) == 0 { return false }
+    let way = &all_ways[length(all_ways) - 1]
     way.count = wrap(way.count + 1)
-    let kind: u8 = u8(row.shape)
-    if kind < length(by_shape) { by_shape[kind] = wrap(by_shape[kind] + 1) }
-    last_value = w.value
-    last_spelling = w.spelling
+    let kind = u8(row.shape)
+    to.by_shape[kind] = wrap(to.by_shape[kind] + 1)
+    before = w
   }
   // The rows by falling count: the key is what the count lacks to the most that a count can be.
-  let order_keys = &keys[0..row_count] else { return Tallied(rows = row_count, ways = way_count, overflow = true) }
-  let order = &ids[0..row_count] else { return Tallied(rows = row_count, ways = way_count, overflow = true) }
-  for r in 0..row_count {
-    let row = rows[r] else { return Tallied(rows = row_count, ways = way_count, overflow = true) }
-    order_keys[r] = greatest(u32) - row.count
+  let made = Lists.used(of = &rows)
+  let many = length(made)
+  let ordered = room([Row; many], &from) else { return false }
+  let order_keys = &keys[0..many] else { return false }
+  let order = &ids[0..many] else { return false }
+  for r in 0..many {
+    order_keys[r] = greatest(u32) - made[r].count
     order[r] = r
   }
-  if not Sorts.sort_by_key(keys = order_keys, ids = order, room = room, room_ids = room_ids) {
-    return Tallied(rows = row_count, ways = way_count, overflow = true)
-  }
-  return Tallied(rows = row_count, ways = way_count, overflow = false)
+  if not Sorts.sort_by_key(keys = order_keys, ids = order, room = spare, room_ids = spare_ids) { return false }
+  for r in 0..many { ordered[r] = made[order[r]] else { return false } }
+  to.rows = ordered
+  to.ways = Lists.used(of = &ways)
+  return true
 }
 
 example {
-  // Tokens 0 to 6: 64, 0x40, 1, <<, 6, 64u8, 0.5.
-  let source = "64 0x40 1 << 6 64u8 0.5"
-  let tokens = stack([Words.Token; 16])
-  let values = stack([u8; 32])
-  let told = stack([Words.Diag; 8])
-  let lexed = Words.scan(source = source, tokens = tokens, values = values, diags = told)
-  let toks = tokens[0..lexed.tokens] else { return false }
-  // The tree, made by hand as the parser lists it: the two numbers of the sum in a node each, the sum over them,
-  // and a file that holds tokens 0, 1, 5 and 6 beside it.
-  let nodes = stack([Grammar.Node; 4])
-  nodes[0] = Grammar.Node(kind = .Number, children = 0, count = 1, first = 2, end = 3)
-  nodes[1] = Grammar.Node(kind = .Number, children = 1, count = 1, first = 4, end = 5)
-  nodes[2] = Grammar.Node(kind = .Binary, children = 2, count = 3, first = 2, end = 5)
-  nodes[3] = Grammar.Node(kind = .File, children = 5, count = 5, first = 0, end = 7)
-  let children = stack([i32; 10])
-  children[0] = 2
-  children[1] = 4
-  children[2] = -1
-  children[3] = 3
-  children[4] = -2
-  children[5] = 0
-  children[6] = 1
-  children[7] = -3
-  children[8] = 5
-  children[9] = 6
-  let out = stack([Written; 16])
-  let pool = stack([u8; 64])
-  let g = gather(
-    source = source,
-    tokens = toks,
-    nodes = nodes,
-    children = children,
-    out = out,
-    pool = pool,
-    written = 0,
-    used = 0,
-  )
-  not g.overflow and g.written == 4 and g.fractions == 1 and g.wide == 0
-  let rows = stack([Row; 8])
-  let ways = stack([Way; 8])
-  let all = out[0..g.written] else { return false }
-  let by_shape = stack([u32; shapes])
-  let t = tally(
-    written = all,
-    keys = stack([u64; 4]),
-    ids = stack([u32; 4]),
-    room = stack([u64; 4]),
-    room_ids = stack([u32; 4]),
-    rows = rows,
-    ways = ways,
-    by_shape = by_shape,
-  )
-  // One value, 64, written four times in three ways: `64` twice, `0x40` and `1 << 6`.
-  not t.overflow and t.rows == 1 and t.ways == 3
-  rows[0].value == 64 and rows[0].count == 4 and rows[0].shape == .power_of_two
-  by_shape[2] == 4 and by_shape[0] == 0
+  let arena = stack(Arenas.Arena)
+  Arenas.over(of = &arena, room = stack([u8; Words.tried]))
+  let made = stack(Grammar.Parsed)
+  let source = "module M\nconst a: [u64; 0x40] = [64, 1 << 6, 64u8, 1 << 6 << 1]\nconst b: fixed64 = 0.5\n"
+  Grammar.read(source = source, to = &made, from = &arena.source) and length(made.told) == 0
+  let found = stack(Found)
+  gather(tree = &made.tree, to = &found, from = &arena.source)
+  found.written.count == 6 and found.fractions == 1 and found.wide == 0
+  let counted = stack(Counted)
+  tally(written = Lists.used(of = &found.written), to = &counted, from = &arena.source)
+  // 64 is written five times in three ways: `64` twice, `0x40`, and `1 << 6` twice, once as a part of a longer sum.
+  let rows = counted.rows
+  let ways = counted.ways
+  let most = rows[0] else { return false }
+  length(rows) == 2 and most.value == 64 and most.count == 5 and most.ways == 3 and most.shape == .power_of_two
+  counted.by_shape[1] == 1 and counted.by_shape[2] == 5
+  let three = ways[most.first..wrap(most.first + most.ways)] else { return false }
+  for way in three {
+    let text = found.pool.items[way.text..wrap(way.text + way.length)] else { return false }
+    text == "64" or text == "0x40" or text == "1 << 6"
+    way.count == (if text == "0x40" then 1 else 2)
+  }
 }

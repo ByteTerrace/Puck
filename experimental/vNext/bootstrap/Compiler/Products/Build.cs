@@ -329,7 +329,7 @@ public static class Builder {
         };
 
         InterfaceExport Shown(FunctionSymbol f, Signature signature) => new(f.Name, signature, f.Parameters.Select(p => symbol.Outward(p.Type)).ToArray(), symbol.Outward(f.Result), f.Effect) {
-            Names = f.Names, Facts = f.Facts, OutsideGpu = f.OutsideGpu?.Type, Asker = f.Asker,
+            Names = f.Names, Facts = f.Facts, OutsideGpu = f.OutsideGpu?.Type, Alone = f.Alone, Asker = f.Asker,
         };
     }
 

@@ -1,134 +1,46 @@
-/// The way into the lexer, parser and formatter for the part of the compiler that is not yet written in Puck. One table
-/// goes in and the counts come back in it, so that the caller needs to know no struct but the ones that it reads.
-///
-/// The table, by byte: 0 the length of the source in bytes (`u32`), 4 the room in elements that every buffer has
-/// (`u32`), then one address each: 8 the source in UTF-8, 16 `Words.Token`, 24 the bytes of decoded values, 32
-/// `Words.Diag` of the lexer (200), 40 `Grammar.Node`, 48 children, 56 `Words.Diag` of the parser (200), 64 to 88
-/// pending, `Grammar.Compound`, doubled and lost, 96 the formatted text, 104 to 152 what the formatter works in, 160
-/// and 168 where a misspelt keyword starts and its number (64 each), 176 muddled spans. It answers at 200 the parser's
-/// mistakes, 204 the lexer's, and from 212 on the counts of tokens, value bytes, nodes, children, compounds, doubled,
-/// lost, meant and muddled, four bytes each. A 1 at 208 asks for the formatted text, a 2 for the tokens alone. What the
-/// mistakes say comes in three buffers: at 296 the address of a pool of bytes and at 320 its room, at 304
-/// `Said.Message` (400) and at 312 `Said.Edit` with their room at 324. It answers at 328 the bytes, at 332 the edits
-/// and at 336 the messages in use. The messages stand in the order of the mistakes: the lexer's, then the parser's.
+/// The way into the part of the compiler that is written in Puck, for the part that is not. Its caller hands over a
+/// source and the functions of the system that give memory, once, and gets the address of what was made: a
+/// `Files.File`, or the `Tally` of this module. Both begin with the arena that holds them, are read in place, and last
+/// until `close`.
 raw module Front
 import Arenas
 import Pages
-import Words
 import Grammar
-import Form
+import Files
 import Numbers
 import Cycles
-import Said
-import ToldWords
-import ToldGrammar
+import Lists
+import Rooms
 
-// The most elements that a caller may give each buffer.
-const most_room: u32 = 3000000
-// The most bytes of source that it reads.
-const most_source: u32 = 100000000
-// The most numbers that one list holds.
-const most_listed: u32 = 50000000
-// What the caller may ask for at byte 208 beside the tree.
-const formatted: u32 = 1
-const only_tokens: u32 = 2
-// The most bytes of words, and the most edits, that the mistakes of one source take.
-const most_said: u32 = 4000000
-// The mistakes that each of the two lists holds.
-const most_told: u32 = 200
+// The most bytes of names that the search for cycles reads.
+const most_text: u32 = 100000000
+// The addresses that a tally of numbers may take, which cost no memory.
+const most_tally: u64 = 1 << 36
+// The most files, and the most numbers, that one tally counts.
+const most_files: u32 = 1000000
+const most_values: u32 = 50000000
 
-/// Reads the source of the table at `t` into tokens and a tree, and formats it if the table asks for that and no
-/// mistake was found. Returns the bytes of formatted text, 0 without one, -1 for a table that asks for too much, -2 for
-/// a count that does not fit its buffer, -3 if the tree and -4 if the formatted text needs more room.
-export fn read(t: ptr) -> i64 {
-  let n = load(u32, t)
-  let m = load(u32, t + 4)
-  if m > most_room or n > most_source { return -1 }
-  let source = view_from_pointer([u8], load(ptr, t + 8), n)
-  let tokens = view_from_pointer(&[Words.Token], load(ptr, t + 16), m)
-  let values = view_from_pointer(&[u8], load(ptr, t + 24), m)
-  let ldiags = view_from_pointer(&[Words.Diag], load(ptr, t + 32), most_told)
-  let lexed = Words.scan(source = source, tokens = tokens, values = values, diags = ldiags)
-  let toks = tokens[0..lexed.tokens] else { return -2 }
-  let lds = ldiags[0..lexed.diags] else { return -2 }
-  store(u32, t + 204, lexed.diags)
-  store(u32, t + 212, lexed.tokens)
-  store(u32, t + 216, lexed.values)
-  // What the mistakes say: the lexer's first, then the parser's, one message for each in the order of the two lists.
-  let pool_room = load(u32, t + 320)
-  let edit_room = load(u32, t + 324)
-  if pool_room > most_said or edit_room > most_said { return -1 }
-  let book = stack(Said.Book)
-  book.pool = view_from_pointer(&[u8], load(ptr, t + 296), pool_room)
-  book.messages = view_from_pointer(&[Said.Message], load(ptr, t + 304), 2 * most_told)
-  book.edits = view_from_pointer(&[Said.Edit], load(ptr, t + 312), edit_room)
-  for i in 0..length(lds) {
-    Said.open(&book)
-    ToldWords.say(b = &book, source = source, tokens = toks, d = lds[i])
+/// Writes a `Pages.System` to `to`, which is zero and has room for one: that of Windows for a `kind` of 1, from
+/// VirtualAlloc and VirtualFree, and that of Linux for 2, from mmap, mprotect, madvise and munmap. It has to stay there
+/// for as long as anything that was made with it.
+export fn system(to: ptr, kind: u32, first: ptr, second: ptr, third: ptr, fourth: ptr) {
+  let made = &Pages.System(to)
+  if kind == 1 {
+    Pages.windows(to = &made, virtual_alloc = first, virtual_free = second)
+  } else {
+    Pages.linux(to = &made, map = first, protect = second, advise = third, unmap = fourth)
   }
-  store(u32, t + 328, book.used)
-  store(u32, t + 332, book.edit_count)
-  store(u32, t + 336, book.message_count)
-  let asked = load(u32, t + 208)
-  if asked == only_tokens { return if lexed.overflow then -3 else if book.overflow then -5 else 0 }
-  let nodes = view_from_pointer(&[Grammar.Node], load(ptr, t + 40), m)
-  let children = view_from_pointer(&[i32], load(ptr, t + 48), m)
-  let gdiags = view_from_pointer(&[Words.Diag], load(ptr, t + 56), most_told)
-  let g = Grammar.parse_whole(
-    source = source,
-    tokens = toks,
-    lex_diags = lds,
-    nodes = nodes,
-    children = children,
-    pending = view_from_pointer(&[i32], load(ptr, t + 64), m),
-    compounds = view_from_pointer(&[Grammar.Compound], load(ptr, t + 72), m),
-    doubled = view_from_pointer(&[u32], load(ptr, t + 80), m),
-    lost = view_from_pointer(&[Grammar.Span], load(ptr, t + 88), m),
-    diags = gdiags,
-    meant_pos = view_from_pointer(&[u32], load(ptr, t + 160), 64),
-    meant_kw = view_from_pointer(&[u8], load(ptr, t + 168), 64),
-    muddled = view_from_pointer(&[Grammar.Span], load(ptr, t + 176), m),
-  )
-  store(u32, t + 200, g.diags)
-  store(u32, t + 220, g.nodes)
-  store(u32, t + 224, g.children)
-  store(u32, t + 228, g.compounds)
-  store(u32, t + 232, g.doubled)
-  store(u32, t + 236, g.lost)
-  store(u32, t + 240, g.meant)
-  store(u32, t + 244, g.muddled)
-  let gds = gdiags[0..g.diags] else { return -2 }
-  for i in 0..length(gds) {
-    Said.open(&book)
-    ToldGrammar.say(b = &book, source = source, tokens = toks, d = gds[i])
-  }
-  store(u32, t + 328, book.used)
-  store(u32, t + 332, book.edit_count)
-  store(u32, t + 336, book.message_count)
-  if book.overflow { return -5 }
-  if g.overflow or lexed.overflow { return -3 }
-  if asked != formatted or g.diags != 0 or lexed.diags != 0 { return 0 }
-  let ns = nodes[0..g.nodes] else { return -2 }
-  let cs = children[0..g.children] else { return -2 }
-  let vs = values[0..lexed.values] else { return -2 }
-  let f = Form.format(
-    source = source,
-    tokens = toks,
-    values = vs,
-    nodes = ns,
-    children = cs,
-    out = view_from_pointer(&[u8], load(ptr, t + 96), m),
-    docs = view_from_pointer(&[Form.Doc], load(ptr, t + 104), m),
-    doc_parts = view_from_pointer(&[u32], load(ptr, t + 112), m),
-    comments = view_from_pointer(&[Form.CommentLine], load(ptr, t + 120), m),
-    work = view_from_pointer(&[Form.Work], load(ptr, t + 128), m),
-    fit_stack = view_from_pointer(&[Form.FitWork], load(ptr, t + 136), m),
-    ends = view_from_pointer(&[i32], load(ptr, t + 144), m),
-    starts = view_from_pointer(&[Form.LineStart], load(ptr, t + 152), m),
-  )
-  if f.overflow { return -4 }
-  return i64(f.written)
 }
+
+/// Reads the `bytes` bytes of UTF-8 at `source` and makes of them what is `asked`, as `Files.read` does, with the
+/// memory of the system `by`. Returns the address of the `Files.File`, or null for a source that is too large or too
+/// deeply nested.
+export fn read(source: ptr, bytes: u32, asked: u32, by: ptr) -> ptr {
+  return Files.read(source = view_from_pointer([u8], source, bytes), asked = Files.Asked(asked), by = &Pages.System(by))
+}
+
+/// Ends what `read`, `count` or `tally` returned: all of its memory goes back to the system.
+export fn close(made: ptr) { Arenas.close(of = &Arenas.Arena(made)) }
 
 /// Writes the spelling of keyword `id` to `to`, which has room for 16 bytes, and after them its roles
 /// (`Grammar.keyword_role`, 4 bytes). Returns the length of the spelling, or 0 for a number that names none.
@@ -143,103 +55,81 @@ export fn keyword(id: u32, to: ptr) -> i64 {
   return i64(length(text))
 }
 
-/// Adds the numbers of the file that `read` has just read into the table at `t` to a list that the caller keeps over
-/// many files. The table goes on from byte 256: the address of the list of `Numbers.Written` and at 264 of the pool of
-/// spellings, at 272 and 276 the room of each, at 280 and 284 how much of each is in use, which this moves on. It adds
-/// at 288 the numbers with a fraction and at 292 the whole ones that 64 bits do not hold. Returns 0, or -3 if the list
-/// or the pool is full.
-export fn numbers(t: ptr) -> i64 {
-  let length = load(u32, t)
-  let token_count = load(u32, t + 212)
-  let node_count = load(u32, t + 220)
-  let child_count = load(u32, t + 224)
-  let list_room = load(u32, t + 272)
-  let pool_room = load(u32, t + 276)
-  if length > most_source
-      or token_count > most_room
-      or node_count > most_room
-      or child_count > most_room
-      or list_room > most_listed {
-    return -1
+/// Numbers that were counted. It lies at the start of its own arena.
+export struct Tally {
+  arena: Arenas.Arena
+  /// What the rows and the ways of `counted` count, and the bytes of the spellings.
+  counted: Numbers.Counted
+  pool: [u8]
+  /// How many numbers there are, how many more have a fraction, and how many more are too large for 64 bits.
+  written: u32
+  fractions: u32
+  wide: u32
+}
+
+/// Counts the numbers of the `many` files whose addresses stand at `files`, each with a tree. Returns the address of
+/// the `Tally`, or null if the system gives no memory.
+export fn count(files: ptr, many: u32, by: ptr) -> ptr {
+  if many > most_files { return null }
+  let place = Arenas.root(by = &Pages.System(by), most = most_tally, bytes = size(Tally))
+  if u64(place) == 0 { return null }
+  let all = view_from_pointer(&[Tally], place, 1)
+  let found = stack(Numbers.Found)
+  var whole = true
+  for i in 0..many {
+    let file = view_from_pointer(&[Files.File], load(ptr, files + 8 * u64(i)), 1)
+    whole = whole and Numbers.gather(tree = &file[0].tree, to = &found, from = &all[0].arena.source)
   }
-  let source = view_from_pointer([u8], load(ptr, t + 8), length)
-  let tokens = view_from_pointer([Words.Token], load(ptr, t + 16), token_count)
-  let nodes = view_from_pointer([Grammar.Node], load(ptr, t + 40), node_count)
-  let children = view_from_pointer([i32], load(ptr, t + 48), child_count)
-  let out = view_from_pointer(&[Numbers.Written], load(ptr, t + 256), list_room)
-  let pool = view_from_pointer(&[u8], load(ptr, t + 264), pool_room)
-  let g = Numbers.gather(
-    source = source,
-    tokens = tokens,
-    nodes = nodes,
-    children = children,
-    out = out,
-    pool = pool,
-    written = load(u32, t + 280),
-    used = load(u32, t + 284),
-  )
-  store(u32, t + 280, g.written)
-  store(u32, t + 284, g.pool)
-  store(u32, t + 288, sat(load(u32, t + 288) + g.fractions))
-  store(u32, t + 292, sat(load(u32, t + 292) + g.wide))
-  return if g.overflow then -3 else 0
+  return counted(of = &all[0], place = place, found = &found, whole = whole)
 }
 
-/// Counts a gathered list by value and spelling. The table at `t`: 0 the address of the list and at 56 its length; 8,
-/// 16, 24 and 32 room to sort in (`u64`, `u32`, `u64`, `u32`, each as long as the list); 40 the rows and at 60 their
-/// room; 48 the ways and at 64 their room. It answers at 68 the rows and at 72 the ways that it wrote; the first of the
-/// `u32` at 16 then name the rows from the most written value on. Returns 0, or -3 if a list is full.
-export fn tally(t: ptr) -> i64 {
-  let n = load(u32, t + 56)
-  let row_room = load(u32, t + 60)
-  let way_room = load(u32, t + 64)
-  if n > most_listed or row_room > most_listed or way_room > most_listed { return -1 }
-  let counted = Numbers.tally(
-    written = view_from_pointer([Numbers.Written], load(ptr, t), n),
-    keys = view_from_pointer(&[u64], load(ptr, t + 8), n),
-    ids = view_from_pointer(&[u32], load(ptr, t + 16), n),
-    room = view_from_pointer(&[u64], load(ptr, t + 24), n),
-    room_ids = view_from_pointer(&[u32], load(ptr, t + 32), n),
-    rows = view_from_pointer(&[Numbers.Row], load(ptr, t + 40), row_room),
-    ways = view_from_pointer(&[Numbers.Way], load(ptr, t + 48), way_room),
-    by_shape = view_from_pointer(&[u32], t + 76, Numbers.shapes),
-  )
-  store(u32, t + 68, counted.rows)
-  store(u32, t + 72, counted.ways)
-  return if counted.overflow then -3 else 0
+/// Counts the `many` numbers of 64 bits that stand at `values` by value and by shape. They have no spelling: equal ones
+/// are one way of writing. Returns what `count` does.
+export fn tally(values: ptr, many: u32, by: ptr) -> ptr {
+  if many > most_values { return null }
+  let place = Arenas.root(by = &Pages.System(by), most = most_tally, bytes = size(Tally))
+  if u64(place) == 0 { return null }
+  let all = view_from_pointer(&[Tally], place, 1)
+  let found = stack(Numbers.Found)
+  let given = view_from_pointer([u64], values, many)
+  var whole = Rooms.reserve(of = &found.written, least = many, from = &all[0].arena.source)
+  for value in given {
+    let one = Numbers.Written(value = value, spelling = value, text = 0, length = 0)
+    whole = whole and Lists.push(to = &found.written, item = one)
+  }
+  return counted(of = &all[0], place = place, found = &found, whole = whole)
 }
 
-/// Numbers the cycles of calls among names for the part of the compiler that is not yet written in Puck
-/// (`Cycles.number`). The table at `t`: 0 the bytes of the text that holds the names, 4 how many names and 8 how many
-/// calls there are, 12 the system (1 for Windows, 2 for Linux; all `u32`), then one address each: 16 the text, 24
-/// `Cycles.Name`, 32 `Cycles.Call`, 40 a `u32` for each name, which gets the number of its cycle or 0, and from 48 on
-/// the functions of the system that `Pages.windows` or `Pages.linux` takes, in their order. What the search works in it
-/// takes from an arena of its own, which this opens and closes. Returns how many cycles there are, -1 for a table that
-/// asks for too much, -2 where the search refuses, for a name that stands twice or outside the text or for want of
-/// memory, and -3 where the system gives no range of addresses.
-export fn cycles(t: ptr) -> i64 {
+// Counts what was found into `of`, which lies at `place`, or closes it.
+fn counted(of: &Tally, place: ptr, found: &Numbers.Found, whole: bool) -> ptr {
+  if whole and Numbers.tally(written = Lists.used(of = &found.written), to = &of.counted, from = &of.arena.source) {
+    of.pool = Lists.used(of = &found.pool)
+    of.written = found.written.count
+    of.fractions = found.fractions
+    of.wide = found.wide
+    return place
+  }
+  Arenas.close(of = &of.arena)
+  return null
+}
+
+/// Numbers the cycles of calls among names (`Cycles.number`). The table at `t`: 0 the bytes of the text that holds the
+/// names, 4 how many names and 8 how many calls there are (all `u32`), then one address each: 16 the text, 24
+/// `Cycles.Name`, 32 `Cycles.Call`, 40 a `u32` for each name, which gets the number of its cycle or 0. What the search
+/// works in lies in an arena from the system `by`, which this opens and closes. Returns how many cycles there are, -1
+/// for a table that asks for too much, -2 where the search refuses, for a name that stands twice or outside the text or
+/// for want of memory, and -3 where the system gives no range of addresses.
+export fn cycles(t: ptr, by: ptr) -> i64 {
   let bytes = load(u32, t)
   let names = load(u32, t + 4)
   let calls = load(u32, t + 8)
-  if names > Cycles.most_names or calls > Cycles.most_calls or bytes > most_source { return -1 }
+  if names > Cycles.most_names or calls > Cycles.most_calls or bytes > most_text { return -1 }
   let text = view_from_pointer([u8], load(ptr, t + 16), bytes)
   let named = view_from_pointer([Cycles.Name], load(ptr, t + 24), names)
   let called = view_from_pointer([Cycles.Call], load(ptr, t + 32), calls)
   let cycle = view_from_pointer(&[u32], load(ptr, t + 40), names)
-  let system = stack(Pages.System)
-  if load(u32, t + 12) == 1 {
-    Pages.windows(to = &system, virtual_alloc = load(ptr, t + 48), virtual_free = load(ptr, t + 56))
-  } else {
-    Pages.linux(
-      to = &system,
-      map = load(ptr, t + 48),
-      protect = load(ptr, t + 56),
-      advise = load(ptr, t + 64),
-      unmap = load(ptr, t + 72),
-    )
-  }
   let arena = stack(Arenas.Arena)
-  if not Arenas.open(of = &arena, by = &system, most = Cycles.most_taken) { return -3 }
+  if not Arenas.open(of = &arena, by = &Pages.System(by), most = Cycles.most_taken) { return -3 }
   var answer: i64 = -2
   if let count = Cycles.number(text = text, names = named, calls = called, cycle = cycle, from = &arena.source) {
     answer = i64(count)

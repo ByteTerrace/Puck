@@ -1404,7 +1404,9 @@ export fn doubled(items: [u32], from: &Memory.Source) -> &[u64]? {
   the room may have moved. With an `n` of 0 the source takes the room back. Where the `else` is taken, `old` is as it was.
 - The view is good until the source takes the room back: an arena when it is reset below the room or closed. The
   checker does not follow this.
-- It is node code. A world, an `example` and a `property` cannot make room (`E002`, `X002`), and a view of it lies in no state.
+- It is node code. A world cannot make room (`E002`), and a view of it lies in no state. An `example` and a `property` can
+  run a function that does, with a source over a `stack` of its own, as long as nothing that it calls reaches the host,
+  foreign code, a cell or an optional CPU instruction (`X002`).
 - Any module can call it with a source that it is handed. Only a `raw` module can make a source: the addresses of two
   functions, and of what they work on ([`Memory`](../src/std/memory.puck)).
 

@@ -1285,7 +1285,7 @@ public sealed partial class Checker {
                 Help = Nearest.To(text, ["win64", "sysv", "c", "puck"]) is { } near ? $"Did you mean `{near}`?" : "Use `c`, `win64`, `sysv`, or `puck`.",
             }, Stand(bad.Span, Nearest.To(text, ["win64", "sysv", "c", "puck"]) ?? "win64"));
         }
-        var library = s.Token(TokenKind.String)?.Value;
+        var library = s.Quoted();
         if (!reachesOs && convention is Convention.SysV or Convention.Win64 && conventionToken is { } ct2) {
             Error("E009", ct2.Span, new($"Calling convention `{text}` requires a program or `os` module") {
                 Note = "Fixed conventions require an entry point, a native library import or a platform implementation.",
@@ -1341,10 +1341,9 @@ public sealed partial class Checker {
                 }, Replace(taken.Span, "at2"));
             }
             var renamed = f.Has("as");
-            var first = f.Token(TokenKind.String);
-            var versioned = f.Has("version") ? f.Token(TokenKind.String, renamed ? 1 : 0) : null;
-            externals.Add(symbol.Name, new ExternalSymbol(symbol.Name, convention, library, renamed ? first?.Value ?? symbol.Name : symbol.Name,
-                versioned?.Value, symbol.Parameters.Select(p => p.Type).ToArray(), symbol.Result,
+            var versioned = f.Has("version") ? f.Quoted(renamed ? 1 : 0) : null;
+            externals.Add(symbol.Name, new ExternalSymbol(symbol.Name, convention, library, renamed ? f.Quoted() ?? symbol.Name : symbol.Name,
+                versioned, symbol.Parameters.Select(p => p.Type).ToArray(), symbol.Result,
                 variadic is not null, Effect.Node, n.Span) { OutsideGpu = "foreign code", Names = variadic is not null || symbol.Names is not { } names ? null : library is null ? names.Prepend("at").ToArray() : names });
         }
     }
@@ -1723,7 +1722,7 @@ public sealed partial class Checker {
 
     /// <summary>How many elements a list, a list made with <c>for</c> or a text has, or null for anything else.</summary>
     BigInteger? CountOf(Syntax filled) {
-        if (filled.Kind == SyntaxKind.Text) return System.Text.Encoding.UTF8.GetByteCount(filled.Tree.TokenAt(filled.First).Value ?? "");
+        if (filled.Kind == SyntaxKind.Text) return System.Text.Encoding.UTF8.GetByteCount(filled.Tree.ValueAt(filled.First) ?? "");
         if (filled.Kind != SyntaxKind.List) return null;
         if (filled.Nodes is not [{ Kind: SyntaxKind.For, Nodes: [var from, var to, ..] } each]) return filled.Nodes.Count;
         return ConstantExpression(from, Ty.U32, "a table's first number") is Literal { Type.IsUnknown: false } first && ConstantExpression(to, Ty.U32, "a table's last number") is Literal { Type.IsUnknown: false } last
@@ -1838,7 +1837,7 @@ public sealed partial class Checker {
     List<Seq<UInt128>[]> RowsOf(Ty.Table t, Syntax s, string of, int? nth = null) {
         var called = nth is { } n ? $"Row {n} of {of}" : char.ToUpperInvariant(of[0]) + of[1..];
         if (s.Kind == SyntaxKind.Text && IsBytes(t.Element)) {
-            var text = s.Tree.TokenAt(s.First).Value ?? "";
+            var text = s.Tree.ValueAt(s.First) ?? "";
             var bytes = System.Text.Encoding.UTF8.GetBytes(text);
             // One character stands for one byte of the source unless the text has escapes or lines; then the whole of it is shown.
             var plain = bytes.Length == text.Length && s.Span.Length == text.Length + 2;

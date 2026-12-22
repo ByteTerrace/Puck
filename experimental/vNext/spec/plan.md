@@ -71,6 +71,7 @@ defaults. Export position gives the ordinal. [Functions for several types](lang.
 record a type parameter name and per-version signatures and effects instead of an ordinal.
 With flag 16, each also records its lane parameter name and each version’s lane count.
 With flag 32, each function records the index of its `asker` parameter plus 1, or 0.
+The 128 bit of a function's effect byte says that it is node code which an `example` of another module can run.
 
 An implementation has its own inputs but binds by the declared interface
 hash, including the interface name. Match function order, signatures and

@@ -19,7 +19,8 @@ public static class Files {
     /// <summary>What each source imports, and the modules and interfaces it declares. A source never changes.</summary>
     static readonly ConditionalWeakTable<Source, List<(bool Import, string Name)>> Named = [];
     static List<(bool Import, string Name)> Names(Source source) {
-        var tokens = Front.Scan(source, new Diagnostics());
+        using var scanned = Front.Scan(source, new Diagnostics());
+        var tokens = scanned.Tokens.ToArray();
         return [.. tokens.Zip(tokens.Skip(1)).Where(t => t.First.Kind == TokenKind.Name && t.Second.Kind == TokenKind.Name)
             .Select(t => (Word: source.Slice(t.First.Span), Name: source.Slice(t.Second.Span))).Where(t => t.Word is "import" or "module" or "interface").Select(t => (t.Word is "import", t.Name))
             // `[T; ..=N]` needs the module that keeps the places of a population.

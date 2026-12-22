@@ -389,6 +389,8 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public string? Node { get; set; }
     /// <summary>Source span and reason for an operation that cannot run in examples, such as an unbounded loop or host call.</summary>
     public (Span At, string Why)? Beyond { get; set; }
+    /// <summary>Whether this is node code that an example can run (<see cref="InterfaceExport.Alone"/>).</summary>
+    public bool Alone => Node is not null && Checker.Beyond(this, []) is null;
     /// <summary>Source span and name of a shader-only intrinsic used by this function, preventing non-shader calls.</summary>
     public (Span Span, string Name)? Shades { get; set; }
     /// <summary>Source span and description of a type or operation outside the GPU subset, if any.</summary>

@@ -13,6 +13,8 @@ public sealed record InterfaceExport(string Name, Signature Signature, Seq<Ty> P
     public Seq<Fact> Facts { get; init; } = Seq<Fact>.Empty;
     /// <summary>Reason this function cannot be called from shaders, or null.</summary>
     public string? OutsideGpu { get; init; }
+    /// <summary>Whether an example can run this function although it is node code: it reaches no host, foreign code, cell or optional instruction.</summary>
+    public bool Alone { get; init; }
     /// <summary>Index of the <c>asker</c> parameter, which lets other worlds ask for this function, or null.</summary>
     public int? Asker { get; init; }
 }
@@ -48,7 +50,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     /// <summary>Header flag bits describing rawness, interface implementation, contract rawness, numeric parameters, lane parameters, and <c>asker</c> parameters.</summary>
     /// <summary>Set in the code of a struct that says facts of its members, which follow it.</summary>
     const int WithFacts = 128;
-    const int IsRaw = 1, Implements = 2, OfRaw = 4, HasNumbers = 8, HasLanes = 16, HasAskers = 32;
+    const int IsRaw = 1, Implements = 2, OfRaw = 4, HasNumbers = 8, HasLanes = 16, HasAskers = 32, RunsAlone = 128;
     bool Asked => exports.Any(e => e.Asker is not null);
     bool Laned => Generics.Any(g => g.Span.Length > 0);
     /// <summary>Seat or owner inputs declared by this module.</summary>
@@ -197,7 +199,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
             foreach (var p in e.Parameters) {
                 rest.U32(Of(p));
             }
-            rest.U32(Of(e.Result)).U8((int)e.Effect).U8(e.Names is null ? 1 : 0);
+            rest.U32(Of(e.Result)).U8((int)e.Effect | (e.Alone ? RunsAlone : 0)).U8(e.Names is null ? 1 : 0);
             WriteNames(rest, e.Names ?? Seq<string>.Empty);
             rest.Str(e.OutsideGpu ?? "");
             WriteFacts(rest, e.Facts);
@@ -288,7 +290,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
             for (var k = r.U32("parameter count"); k > 0; k--) {
                 parameters.Add(At(ref r, table));
             }
-            var export = new InterfaceExport(name, signature, parameters.ToArray(), At(ref r, table), (Effect)r.U8("effect"));
+            var export = new InterfaceExport(name, signature, parameters.ToArray(), At(ref r, table), (Effect)(r.U8("effect") is var effect && effect >= RunsAlone ? effect - RunsAlone : effect)) { Alone = effect >= RunsAlone };
             var positional = r.U8("positional flag") == 1;
             export = export with { Names = ReadNames(ref r) is var names && positional ? null : names, OutsideGpu = r.Str("non-GPU reason", "PLN99") is { Length: > 0 } outside ? outside : null };
             export = export with { Facts = ReadFacts(ref r) };

@@ -622,7 +622,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Finds an operation unavailable to examples and the first call on the path from <paramref name="f"/>, or the operation itself for a direct use.</summary>
-    static (FunctionSymbol In, Span At)? Beyond(FunctionSymbol f, HashSet<FunctionSymbol> seen) =>
+    internal static (FunctionSymbol In, Span At)? Beyond(FunctionSymbol f, HashSet<FunctionSymbol> seen) =>
         f.Beyond is { } reason ? (f, reason.At)
             : f.Calls.Where(c => seen.Add(c.Callee)).Select(c => Beyond(c.Callee, seen) is { } far ? (far.In, c.Span) : ((FunctionSymbol, Span)?)null).FirstOrDefault(x => x is not null);
 
