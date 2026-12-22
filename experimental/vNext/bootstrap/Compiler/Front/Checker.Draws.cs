@@ -25,13 +25,13 @@ public sealed partial class Checker {
         module.Sources.Add(new SourceSymbol(name, earlier.Count > 0 ? earlier[0] : name, timeless, n.Span));
     }
 
-    /// <summary>Checks <c>next(src)</c> or <c>draw(src, j)</c> in <c>begin</c> or <c>tick</c>.</summary>
+    /// <summary>Checks <c>next(src)</c> or <c>draw(src, j)</c> in <c>begin</c>, <c>tick</c> or a script.</summary>
     Expr Drawn(Syntax s, string name, Syntax first, Syntax? index) {
         var counted = name == "next_random";
         if (where != Where.Tick) {
-            return Bad("E005", s.Span, new($"Cannot call `{name}` outside `begin` or `tick`") {
-                Note = "Only `begin` and `tick` can draw from random sources. Functions receive drawn words as arguments.",
-                Help = "Draw in `begin` or `tick` and pass the result, such as `Chance.below(draw = next_random(sea), n = 6)`.",
+            return Bad("E005", s.Span, new($"Cannot call `{name}` outside `begin`, `tick` or a script") {
+                Note = "Only `begin`, `tick` and scripts can draw from random sources. Functions receive drawn words as arguments.",
+                Help = "Draw in `begin`, `tick` or a script and pass the result, such as `Chance.below(draw = next_random(sea), n = 6)`.",
             }, Stand(s.Span, "0"));
         }
         if (first.Kind != SyntaxKind.Name || module.Sources.FirstOrDefault(x => x.Name == first.Text) is not { } source) {

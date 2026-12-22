@@ -112,6 +112,8 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Layou
     public ModuleSymbol? Examples { get; init; }
     /// <summary>Whether this check reused passing tests from the on-disk cache.</summary>
     internal bool TestsCached { get; init; }
+    /// <summary>What the tests of this module can reach, or null for a module without a block.</summary>
+    internal Reach? Reached { get; init; }
     /// <summary>Cross-module queries recorded while checking examples.</summary>
     internal IReadOnlyList<(string Question, Digest Answer)> ExamplesAsked { get; init; } = [];
     /// <summary>Normalized <c>migrate</c> tokens used to derive a per-instance completion marker in the plan (<c>spec/plan.md §6</c>).</summary>
