@@ -45,6 +45,8 @@ static class AbreastLaws {
         (true, "for i in 0..60 { own[i] = if a[i] > 200 and n < 9 then 5 else a[i + 9] }"),
         (false, "for i in 0..60 { let s: i8 = wrap(a[i]) own[i] = if s < 5 then 1 else a[i + 9] }"),
         (true, "for i in 0..60 { own[i] = if m > 3 then a[i + 40] else a[i] }"),
+        // One number that both a branch of the whole block and a mask need.
+        (true, "for i in 0..200 { own[i] = min(if m < 6 then min(a[i], b[i]) else a[i], if m != 6 then n else 9) }"),
         (true, "for y in 0..5 { for x in 0..40 { own[y * 40 + x] = if y > 0 then max(a[y * 40 + x], a[y * 40 + x - 40]) else 7 } }"),
         // A length that is known only when it runs, and two views that may overlap.
         (true, "for i in 0..k { own[i] = a[i] }"),
