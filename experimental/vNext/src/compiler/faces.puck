@@ -247,7 +247,7 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
   let made = stack(Interfaces.Type)
   if row.is.form == .none {
     made.form = .special
-    made.name = "none"
+    made.name = "nothing"
   } else if row.is.form == .plain {
     made.form = if row.is.low == 0 then .number else .ranged
     made.kind = u8(row.is.kind)

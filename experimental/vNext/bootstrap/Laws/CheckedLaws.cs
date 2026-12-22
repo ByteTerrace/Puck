@@ -45,6 +45,8 @@ static class CheckedLaws {
         export positional fn twice(x: i32 in -5..=5) -> i32 in -10..=10 { return x * 2 }
         export fn narrow(x: u8) -> u8 { return x }
         export fn again(x: i32) -> i32 { return x % 3 }
+        export fn idle() { }
+        export fn named(x: u32) { let four = 4 }
         """, """
         module Shop
         import Orders

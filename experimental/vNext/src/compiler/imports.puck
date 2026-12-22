@@ -118,7 +118,7 @@ positional fn type(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) 
     return if of.why == "" then Known(type = Optionals.type_of(&c, of.type)) else of
   }
   // A function that gives nothing gives this.
-  if it.form == .special and it.name == "none" { return Known() }
+  if it.form == .special and it.name == "nothing" { return Known() }
   for one in forms { if one.form == it.form { return Known(why = one.what) } }
   return Known(why = "types of another kind")
 }

@@ -401,7 +401,7 @@ public sealed class Trials {
         if (parts.Count == 0) return new(name, takes, parts, null, false, 1, _ => []);
         var of = Edges.All(parts);
         var whole = all && Edges.Whole(of, () => {
-            var one = new Runner(code, name, takes);
+            using var one = new Runner(code, name, takes);
             for (var n = 0; n < Edges.Few; n++) one.Fails(Edges.Input(parts, n));
             return one.Spent;
         });
@@ -429,7 +429,7 @@ public sealed class Trials {
         return [.. roots.Select((r, i) => (r, i)).AsParallel().AsOrdered().Select(x => {
             var ((code, b), how) = (blocks[x.i], ended[x.i]);
             return (x.r.Key, how.How switch {
-                MachineTrials.Ending.Held => new Tested(null, how.Inputs, b.All),
+                MachineTrials.Ending.Held => new Tested(Claimed(code, b), how.Inputs, b.All),
                 MachineTrials.Ending.Failed => new(Explained(code, b, how.Whole ? Edges.Nth(b.Parts, how.At) : b.Input((int)how.At), how.Isa), how.Inputs, b.All),
                 MachineTrials.Ending.NotRun => Interpreted(code, b),
                 MachineTrials.Ending.Stopped => Stopped(code, b, how.At, how.Isa),
@@ -438,11 +438,23 @@ public sealed class Trials {
         })];
     }
 
+    /// <summary>
+    /// What the interpreter finds wrong with a block that held as machine code, on its first inputs. A <see cref="Prove"/> makes no machine code, so only the
+    /// interpreter meets a claim of the checker that is false. A block that takes more steps than it has shows nothing.
+    /// </summary>
+    static Found? Claimed(Module code, MachineTrials.Block b) {
+        using var one = new Runner(code, b.Name, b.Takes);
+        for (var n = 0; n < (b.Parts.Count == 0 ? 1 : Edges.Few); n++) {
+            if (one.Fails(b.Input(n)) is { } wrong && !one.Exceeded) return wrong with { Stops = $"the interpreter fails this test and the machine code does not, a fault of puckc{(wrong.Stops is { } why ? $" ({why})" : "")}" };
+        }
+        return null;
+    }
+
     static string Code(uint isa) => $"the machine code{(isa == 0 ? "" : $" for ISA {isa}")}";
     static string Differs(uint isa) => $"{Code(isa)} fails this test and the interpreter does not, a fault of puckc";
     /// <summary>What the interpreter says of an input that fails as machine code, made smaller.</summary>
     static Found Explained(Module code, MachineTrials.Block b, BigInteger[][] input, uint isa) {
-        var one = new Runner(code, b.Name, b.Takes);
+        using var one = new Runner(code, b.Name, b.Takes);
         return one.Fails(input) is null ? new(input, 0, Differs(isa), new byte[ExampleReport.Size])
             : one.Fails(one.Smaller(b.Parts, input, now => one.Fails(now) is not null))!;
     }
@@ -462,9 +474,9 @@ public sealed class Trials {
         var found = Parallel.For(0, count, () => new Runner(code, b.Name, b.Takes), (n, state, runner) => {
             if (runner.Fails(Input(n)) is not null) state.Break();
             return runner;
-        }, _ => { });
+        }, runner => runner.Dispose());
         if (found.LowestBreakIteration is not { } first) return new(null, count, b.All);
-        var one = new Runner(code, b.Name, b.Takes);
+        using var one = new Runner(code, b.Name, b.Takes);
         return new(one.Fails(one.Smaller(b.Parts, Input((int)first), now => one.Fails(now) is not null)), count, b.All);
     }
 
@@ -499,7 +511,7 @@ public sealed class Trials {
     }
 
     /// <summary>Per-thread interpreter runner for a single example or property function.</summary>
-    internal sealed class Runner {
+    internal sealed class Runner : IDisposable {
         const int Base = 4096;
         readonly string name;
         readonly Arguments arguments;
@@ -518,6 +530,8 @@ public sealed class Trials {
                 MemoryBase = Base, Watched = name => name == asked, Calling = calling is null ? null : (_, args) => calling(args),
             };
         }
+
+        public void Dispose() => interpreter.Dispose();
 
         /// <summary>Returns how the block fails on an input, or null if it holds.</summary>
         public Found? Fails(BigInteger[][] input) {

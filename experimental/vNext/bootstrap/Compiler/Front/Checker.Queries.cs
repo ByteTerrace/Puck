@@ -170,7 +170,12 @@ public sealed partial class Checker {
         var steps = Match(s, Returns).ToList();
         var first = before ?? [];
         (valuing, before) = (outer, own);
-        if (v.Into is null) return UnknownValue;
+        if (v.Into is null) {
+            // A value that an arm gives was refused where it stands.
+            return ends.Count > 0 ? UnknownValue : Bad("T022", s.Span, new("No arm of this `match` gives it a value") {
+                Help = "End an arm with a value, or let the `match` stand alone as a statement.",
+            }, Stand(s.Span, want is null ? "0" : Zero(want)));
+        }
         flow.Assign(v.Into);
         var value = new Read(Whole(v.Into)) { Range = v.Each ?? v.Into.Type.Domain };
         List<Statement> all = [.. first, new Declare(v.Into), .. steps];

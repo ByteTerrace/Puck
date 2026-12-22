@@ -267,9 +267,8 @@ public sealed partial class Checker {
         if (!flow.Dead && scripting is null && (own is not null || place is Where.Tick or Where.Migrate)) {
             StateKept(Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), $"where {(own is null ? $"`{f.Name}`" : FunctionSymbol.Said(f.Name))} ends", own);
         }
-        if (f.Effect.HasFlag(Effect.Sim) || f.Body.Count > 0 && said.Count > 0) {
-            f.Walked = new(f.Body, new Dictionary<object, Span>(said, ReferenceEqualityComparer.Instance), block.Span);
-        }
+        // Also of an empty body: what is not walked counts as keeping all that it is given.
+        f.Walked = new(f.Body, new Dictionary<object, Span>(said, ReferenceEqualityComparer.Instance), block.Span);
         if (ends) {
             HeldPlaces.Check(f, (span, place, name) => Error("E014", span, name.Length == 0 && place.Of is Ty.Population ? new($"`{place.Text.TrimStart('&')}` may be gone when the call runs: what else it is given may remove members") {
                     Note = "The check does not know which member goes.",
