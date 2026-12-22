@@ -800,6 +800,10 @@ The texts of a table lie once in the module, each row holding where its own begi
 `keywords[i].text` is a view and nothing has an address before the program runs. A table of numbers is read as a view
 of them, as in `w == greeting`.
 
+A member `[T]` of a constant's struct also takes a list, of numbers or of enums that carry nothing, and each row has as
+many as it needs: with `struct Recipe { name: [u8] needs: [Item] }`, one row is
+`Recipe(name = "bread", needs = [.flour, .water])`. `recipes[i].needs` is a view of them. The lists lie beside the texts.
+
 Two views of the same element type are equal if they have as many elements and the same bytes: `keywords[i].text == w`.
 An array or a view of fixed length stands beside a view of any length too, on either side: with `stub: [u8; 32]` and
 `pinned: [u8]`, `m.stub == pinned` is false where `pinned` has another length. Two known lengths that differ are refused (`R011`).
@@ -1445,6 +1449,11 @@ known only when the code runs, as in `stack([u64; length(items)])` after
 limit, and only the part in use is cleared. So a function makes its own
 scratch room and its caller need not know of it. Use state
 element types in simulation. `stack(Cursor)` gives a struct in place. Pass it on as `&cursor`.
+An argument for a parameter `[T]` can be a list, as in `total(of = [a, 2, b])`. Its elements are worked out in their
+order and lie in a buffer of the calling function, as with `stack`. If all are numbers known while compiling, they lie in
+the module. Each element says what `T` is where the function leaves it open. A parameter `&[T]` takes no
+list (`T011`), nor does a shader function.
+
 Raw `view_from_pointer([T], p, n)` and its writable form check the byte count.
 The caller guarantees address, alignment, contents and lifetime.
 `address(v)` recovers the address. On integer views `load` and `store`

@@ -1692,7 +1692,7 @@ public sealed partial class Checker {
         }
         if (!element.IsConstant) {
             Error("T011", s.Nodes[0].Span, new($"Table element type cannot be `{element}`") {
-                Note = "Tables hold numbers, `bool`, enum values, vectors, texts (`[u8]`) and structs of those.",
+                Note = "Tables hold numbers, `bool`, enum values, vectors, texts (`[u8]`), lists of numbers or enums (`[u32]`) and structs of those.",
                 Help = "Use a supported table element type.",
             }, Stand(s.Nodes[0].Span, "u32"));
             return Ty.Unknown;
@@ -1757,7 +1757,7 @@ public sealed partial class Checker {
         }
         if (!type.IsUnknown && !type.IsConstant) {
             Error("T015", s.Nodes[0].Span, new($"Constant cannot have type `{type}`") {
-                Note = "A constant holds no address, no array and no view but a text (`[u8]`).",
+                Note = "A constant holds no address, no array and no view but one of numbers or enums, such as a text (`[u8]`).",
                 Help = "Use a scalar, vector, enum, value struct, or table type instead.",
             }, Stand(s.Nodes[0].Span, "fixed64"));
             type = Ty.Unknown;
@@ -1779,7 +1779,7 @@ public sealed partial class Checker {
         return UnknownValue;
     }
 
-    static bool IsConstant(Expr e) => e is Literal || e is Build b && (b.Type.IsText ? b.Parts is [var at, Literal] && (at is Literal || at is SymbolAddress text && text.Symbol.StartsWith(TextName, StringComparison.Ordinal)) : b.Parts.All(IsConstant));
+    static bool IsConstant(Expr e) => e is Literal || e is Build b && (b.Type.IsRun ? b.Parts is [var at, Literal] && (at is Literal || at is SymbolAddress run && (run.Symbol.StartsWith(TextName, StringComparison.Ordinal) || run.Symbol.StartsWith(ListName, StringComparison.Ordinal))) : b.Parts.All(IsConstant));
 
     // Resolve both indexed reads and address(table) here. Only modules that use the ABI constant emit its bytes.
     Table? ResolveTable(string name, Span use) {
@@ -1980,13 +1980,23 @@ public sealed partial class Checker {
     /// of its own, and one begins in the end of the one before where the bytes are the same.
     /// </summary>
     byte[] Pooled(Ty element, UInt128[][] rows) {
-        var known = strings.ToDictionary(s => TextOf(s.Value), s => System.Text.Encoding.UTF8.GetBytes(s.Key));
+        var known = strings.ToDictionary(s => TextOf(s.Value), s => (Bytes: System.Text.Encoding.UTF8.GetBytes(s.Key), Size: 1));
+        foreach (var t in tables.Values.Where(t => t.Name.StartsWith(ListName, StringComparison.Ordinal))) {
+            known[TextOf(t.Name)] = ([.. t.Values.SelectMany(v => BitConverter.GetBytes(v)[..t.Element.Kind.Size])], t.Element.Kind.Size);
+        }
         int[] starts = [.. element.TextLanes.Select((t, i) => t ? i : -1).Where(i => i >= 0)];
         var pool = new List<byte>();
         var places = new Dictionary<UInt128, int> { [0] = 0 };
         // The longest first, so that a text finds those that it lies in; else in the order of the table.
-        foreach (var id in rows.SelectMany(r => starts.Select(i => r[i])).Where(id => id != 0).Distinct().OrderByDescending(id => known[id].Length)) {
-            var text = known[id];
+        foreach (var id in rows.SelectMany(r => starts.Select(i => r[i])).Where(id => id != 0).Distinct().OrderByDescending(id => known[id].Size == 1 ? known[id].Bytes.Length : int.MaxValue)) {
+            var (text, size) = known[id];
+            if (size > 1) {
+                // Numbers wider than a byte come first, each run at a multiple of their size.
+                while (pool.Count % size != 0) pool.Add(0);
+                places.Add(id, pool.Count);
+                pool.AddRange(text);
+                continue;
+            }
             var at = CollectionsMarshal.AsSpan(pool).IndexOf(text);
             if (at < 0) {
                 var shared = Math.Min(pool.Count, text.Length - 1);
@@ -2026,6 +2036,10 @@ public sealed partial class Checker {
         if (type.IsText) {
             var (at, length) = ((int)numbers.Dequeue(), (int)numbers.Dequeue());
             return View((Ty.View)type, Text(System.Text.Encoding.UTF8.GetString(pool!, at, length)), Number(length));
+        }
+        if (type is Ty.View { IsRun: true } run) {
+            var (at, length, size) = ((int)numbers.Dequeue(), (int)numbers.Dequeue(), run.Element.Held!.Kind.Size);
+            return Run(run, new([.. Enumerable.Range(0, length).Select(k => pool.AsSpan(at + (k * size), size).ToArray().Reverse().Aggregate(UInt128.Zero, (n, b) => n << 8 | b))]));
         }
         return type is Ty.Record { HoldsView: true } r ? new Build(r, r.Members.Select(m => Rebuilt(m.Type, numbers, pool)).ToArray()) : Rebuilt(type, numbers);
     }
@@ -2284,8 +2298,8 @@ public sealed partial class Checker {
         Literal { Type.IsUnknown: false } l => [l.Lanes],
         Build { Type: Ty.Enum } b => [.. b.Parts.Select(p => ((Literal)p).Lanes)],
         Build { Type: Ty.Record r } b => [.. b.Parts.Zip(r.Members, (p, m) => Constants(p, m.Type)).SelectMany(x => x)],
-        // Until its table is laid, a text is the digest in the name of its bytes.
-        Build { Type.IsText: true, Parts: [var at, Literal length] } => [new UInt128[] { at is SymbolAddress a ? TextOf(a.Symbol) : 0 }, length.Lanes],
+        // Until its table is laid, a run is the digest in the name of its bytes.
+        Build { Type.IsRun: true, Parts: [var at, Literal length] } => [new UInt128[] { at is SymbolAddress a ? TextOf(a.Symbol) : 0 }, length.Lanes],
         _ => [.. type.Leaves.Select(l => new Seq<UInt128>(new UInt128[l.Lanes]))],
     };
 
