@@ -11,8 +11,8 @@ A011 The `else` block of a fallible binding must exit on every path with `return
 A012 A `match` statement must list every variant without an `else` arm so new variants surface every match site.
 A013 A local that a script reads after a `wait` is saved until then, so it declares its type, as a state field does.
 D001 A `///` comment documents only a module, an export, an interface or a member; anywhere else, write `//`.
-D002 A name in backticks in a `///` comment resolves to a declaration in scope, an import or the language.
-D003 A code name in a `///` comment is written in backticks.
+D002 A link in a comment, `[name]` or `[Module.name]`, leads to a declaration; what only shows code stands in backticks.
+D003 A code name in a `///` comment is a link, or stands in backticks.
 E001 Floating-point numbers stay out of simulation, `property` and `example`; they belong to shaders, and a shader built-in to a pass.
 E002 Simulation (`tick`, `begin` and `migrate`) runs no node code: no raw memory, host or foreign calls.
 E003 A shader runs only what the GPU subset allows: shader arithmetic, small tables and no node code.

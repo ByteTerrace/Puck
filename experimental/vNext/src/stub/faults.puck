@@ -49,7 +49,7 @@ const protected_call: [u8] = [
   0x53,                                       // push rbx
   0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57,  // push r12, r13, r14, r15
   0x48, 0x83, 0xEC, 0x08,                     // sub rsp, 8
-  0x48, 0x89, 0x27,                           // mov [rdi], rsp          call.stack
+  0x48, 0x89, 0x27,                           // `mov [rdi], rsp`        call.stack
   0x48, 0x8D, 0x05, 0x15, 0x00, 0x00, 0x00,   // lea rax, [rip + 21]     the address after the call
   0x48, 0x89, 0x47, 0x08,                     // mov [rdi + 8], rax      call.resume
   0x48, 0x89, 0xF0,                           // mov rax, rsi            target
@@ -68,7 +68,7 @@ const protected_call: [u8] = [
 
 // Continues behind the running protected call `call` of this thread, as a handler does after a fault.
 const end_call: [u8] = [
-  0x48, 0x8B, 0x27,                           // mov rsp, [rdi]          call.stack
+  0x48, 0x8B, 0x27,                           // `mov rsp, [rdi]`        call.stack
   0xFF, 0x67, 0x08                            // jmp [rdi + 8]           call.resume
 ]
 const end_call_at: u64 = 128                  // Offset of `end_call` in the code page, behind `protected_call`.

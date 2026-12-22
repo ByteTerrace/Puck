@@ -205,8 +205,12 @@ public sealed partial class ReferencePages {
             if (home != there) needs.Add((there, home.Name));
         }
         var leads = led.Select(u => (u.From, u.Name.At)).ToHashSet();
-        foreach (var r in from.Notes.Concat(from.Out.Select(o => o.Name)).Distinct().Where(r => Inside(from, r) && r.Module is not ("local" or "host") && (r.Member is null || r.Use == Uses.Mentions)).ToList()) {
-            if (r.Module.Length == 0 && !moved.Contains(r.Name) && own[r.Name].Any()) {
+        foreach (var r in from.Notes.Concat(from.Out.Select(o => o.Name)).Distinct().Where(r => Inside(from, r) && r.Module is not ("local" or "host") && (r.Member is null || r is { Use: Uses.Links, Name: "state" })).ToList()) {
+            if (r.Use == Uses.Links) {
+                // From outside, a link cannot name what the module keeps for itself.
+                var stays = r.Module.Length == 0 && !moved.Contains(r.Name);
+                if (r.Name.Length > 0) made.Linked(from, r, !stays ? r.Module == to.Name ? "" : r.Module : own[r.Name].Any(i => i.Exported) ? from.Name : null);
+            } else if (r.Module.Length == 0 && !moved.Contains(r.Name) && own[r.Name].Any()) {
                 if (!own[r.Name].First().Exported) look.Add($"{made.Line(from, r.At)}: uses private `{from.Name}.{r.Name}`, which is outside the move; move it too or export it first");
                 if (leads.Contains((from, r.At))) continue;
                 made.Edit(from.Syntax.Tree.Source, Span.At(r.At.Start), $"{from.Name}.");
@@ -221,7 +225,14 @@ public sealed partial class ReferencePages {
             foreach (var l in look) say(l);
             return 1;
         }
-        foreach (var (p, r) in from.In.Where(u => moved.Contains(u.Name.Name) && !Inside(u.From, u.Name) && (u.Name.Member is null || u.Name.Use == Uses.Mentions)).ToList()) {
+        var outside = from.In.Where(u => moved.Contains(u.Name.Name) && !Inside(u.From, u.Name) && u.Name.Member is null).ToList();
+        foreach (var (p, r) in outside) {
+            if (r.Use == Uses.Links) {
+                // Only code exports what it names.
+                var seen = own[r.Name].Any(i => i.Exported) || outside.Any(u => u.Name.Name == r.Name && u.Name.Use != Uses.Links && u.From != to);
+                made.Linked(p, r, p == to ? "" : seen ? to.Name : null);
+                continue;
+            }
             if (p == to) {
                 made.Prefixed(p, r, "");
                 continue;
@@ -236,7 +247,7 @@ public sealed partial class ReferencePages {
         // Remove imports whose recorded uses all move or change targets, unless new references need them.
         foreach (var p in made.pages.Values.Where(p => made.changed.ContainsKey(p.File))) {
             foreach (var i in p.Syntax.All(SyntaxKind.Import)) {
-                var uses = p.Notes.Concat(p.Out.Select(o => o.Name)).Where(r => r.Module == Checker.NameOf(i, 1)).ToList();
+                var uses = p.Notes.Concat(p.Out.Select(o => o.Name)).Where(r => r.Use != Uses.Links && r.Module == Checker.NameOf(i, 1)).ToList();
                 if (uses.Count > 0 && uses.All(r => Inside(p, r) || r.Module == from.Name && moved.Contains(r.Name)) && !needs.Contains((p, Checker.NameOf(i, 1)!))) made.Edit(p.Syntax.Tree.Source, new(i.Span.Start, i.Span.End + 1), "");
             }
         }
@@ -259,10 +270,22 @@ public sealed partial class ReferencePages {
         else Edit(p.Syntax.Tree.Source, Span.At(imports.Count > 0 ? imports[^1].Span.End : p.Syntax.All(SyntaxKind.Takes).Concat(p.Syntax.All(SyntaxKind.Raw)).Select(s => s.Span.End).Append(p.Syntax.Token(TokenKind.Name, 1)!.Value.End).Max()), $"\nimport {name}");
     }
 
-    /// <summary>Replaces the leading module qualifier on a code or doc reference with <paramref name="prefix"/>.</summary>
+    /// <summary>Has the link with <paramref name="r"/> name <paramref name="module"/> first, or no module if that is empty. Without one it becomes plain code.</summary>
+    void Linked(Page p, Reference r, string? module) {
+        var source = p.Syntax.Tree.Source;
+        var (open, close) = (source.Text.LastIndexOf('[', r.At.Start), source.Text.IndexOf(']', r.At.End));
+        if (module is null) {
+            Edit(source, new(open, open + 1), "`");
+            Edit(source, new(close, close + 1), "`");
+        } else if (new Span(open + 1, r.At.Start) is var before && (module.Length > 0 ? module + "." : "") is var now && source.Slice(before) != now) {
+            Edit(source, before, now);
+        }
+    }
+
+    /// <summary>Replaces the module before a name in code with <paramref name="prefix"/>.</summary>
     void Prefixed(Page p, Reference r, string prefix) {
         var (source, was) = (p.Syntax.Tree.Source, r.Module + ".");
-        var start = source.Text.AsSpan(r.At.Start).StartsWith(was) ? r.At.Start : r.At.Start - was.Length;
+        var start = r.At.Start - was.Length;
         if (start >= 0 && source.Text.AsSpan(start).StartsWith(was)) Edit(source, new(start, start + was.Length), prefix);
     }
 
@@ -280,7 +303,7 @@ public sealed partial class ReferencePages {
     /// <summary>Checks affected programs without running examples. Writes despite errors only when <paramref name="partly"/> is true.</summary>
     bool Kept(string root, string what, string run, Page near, List<string> look, bool partly, Action<string> say) {
         var next = Edited();
-        var wrong = loaded.Where(p => p.Any(s => next.ContainsKey(s.Path))).AsParallel().SelectMany(p => new Session().Check([.. p.Select(s => next.GetValueOrDefault(s.Path, s))]).All).Distinct().OrderBy(d => d.Source.Path != near.File).Select(d => $"{d}").Distinct().ToList();
+        var wrong = loaded.Where(p => p.Any(s => next.ContainsKey(s.Path))).AsParallel().SelectMany(p => Afterwards(next).Check([.. p.Select(s => next.GetValueOrDefault(s.Path, s))]).All).Distinct().OrderBy(d => d.Source.Path != near.File).Select(d => $"{d}").Distinct().ToList();
         if (wrong.Count > 0 && !partly) {
             say($"Refused (no files written): {what}\n{string.Join('\n', wrong.Take(6))}");
             return false;

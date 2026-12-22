@@ -63,31 +63,39 @@ public sealed partial class ReferencePages {
     /// <summary>Checks the programs that <see cref="Open"/> read.</summary>
     IReadOnlyList<Diagnostic> Load() {
         var trees = new List<Tree>();
-        var mentions = new List<(string File, string Module, Reference Name)>();
+        var links = new List<(Syntax Top, Reference Name)>();
         IReadOnlyDictionary<string, ModuleInterface?> faces = new Dictionary<string, ModuleInterface?>();
         var session = new Session {
             CheckedTree = (tree, known) => {
                 trees.Add(tree);
                 faces = known;
-                return (module, name) => mentions.Add((tree.Source.Path, module, name));
+                return (top, name) => links.Add((top, name));
             },
         };
-        // A node may name a host that a later program declares. Every other name is of its own program, and what that told is dropped with it.
-        var hosts = new HashSet<(Page Page, Reference Name)>();
+        // A node may name a host that a later program declares, and a link a module that its program does not hold. Every other name is of its own program, and what that told is dropped with it.
+        var later = new HashSet<(Page Page, Reference Name)>();
+        // Worlds and nodes have no page, but their comments link too.
+        var worlds = new Dictionary<(string File, string Name), Page>();
         foreach (var sources in loaded) {
             trees.Clear();
-            mentions.Clear();
+            links.Clear();
             var c = session.Check(sources);
             if (c.All.Count > 0) return c.All;
             var names = new Dictionary<string, List<Page>>(StringComparer.Ordinal);
             var told = new List<(Page Page, Reference Name)>();
             Read(trees, c, faces, names, told);
-            foreach (var (page, name) in told.Concat(mentions.Select(m => (Page: pages[(m.File, m.Module)], m.Name)))) {
-                if (name.Module == "host") hosts.Add((page, name));
+            foreach (var (top, name) in links) {
+                var key = (top.Tree.Source.Path, Checker.NameOf(top, 1)!);
+                var page = pages.GetValueOrDefault(key) ?? (worlds.TryGetValue(key, out var world) ? world : worlds[key] = new Page(key.Path, top));
+                if (name.Module == "local") page.Notes.Add(name);
+                else told.Add((page, name));
+            }
+            foreach (var (page, name) in told) {
+                if (name.Module == "host" || name.Use == Uses.Links && name.Module.Length > 0 && !names.ContainsKey(name.Module)) later.Add((page, name));
                 else Join(page, name, names.GetValueOrDefault);
             }
         }
-        foreach (var (page, name) in hosts) Join(page, name, _ => null);
+        foreach (var (page, name) in later) Join(page, name, m => [.. pages.Values.Where(p => p.Name == m).Take(1)]);
         return [];
     }
 
@@ -130,10 +138,11 @@ public sealed partial class ReferencePages {
         // Resolve `host` references to the `Host` declaration when loaded in the same program set.
         var to = name.Module switch { "" => [from], "host" => pages.Values.Where(p => p.Name == "Host").ToList(), var m => names(m) ?? [] };
         foreach (var p in to) {
-            from.Imports.Add(p);
+            if (name.Use != Uses.Links) from.Imports.Add(p);
             from.Out.Add((p, name));
             p.In.Add((from, name));
         }
     }
-
+    /// <summary>Whether <paramref name="r"/> is what a link leads to, and not a name on the way there.</summary>
+    static bool Ends(Page from, Reference r) => r.Use == Uses.Links && from.Syntax.Tree.Source.Text[r.At.End] == ']';
 }

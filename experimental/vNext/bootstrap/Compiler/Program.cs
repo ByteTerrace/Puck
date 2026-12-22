@@ -44,7 +44,7 @@ public static class Program {
         puckc format <path>... [--check]          Format parsable files in place. --check lists files needing formatting
                                                   and exits with 1 if any need changes. It writes nothing.
         puckc ask <name> [<path>... [--and <path>...]...]
-                                                  Look up a name such as Bytes.copy or copy, its docs, calls and uses.
+                                                  Look up a name such as Bytes.copy or copy, its docs, calls, uses and links.
                                                   Use a module name such as Chance to list its exports in source order.
         puckc ask <Module.function> --code [--upper] [<path>...]
                                                   Print a function's machine code as compiled for the baseline target (Zen 2), each
@@ -63,7 +63,8 @@ public static class Program {
                                                   spec/times.txt beyond noise. --keep updates spec/times.txt.
         puckc rename <name> <new> [<path>... [--and <path>...]...]
                                                   Rename a declaration, parameter (Bytes.copy.count) or local
-                                                  (File.puck:12:7) in place. A module rename can rename its file.
+                                                  (File.puck:12:7) in code and in the links of comments. A module
+                                                  rename can rename its file.
                                                   Detected code or shader changes stop the rename before writing.
         puckc change <function> <parameters> [<path>... [--and <path>...]...]
                                                   Update the parameter list and calls in place, even if errors remain.

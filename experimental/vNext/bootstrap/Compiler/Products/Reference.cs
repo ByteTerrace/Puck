@@ -274,7 +274,7 @@ public sealed partial class ReferencePages {
         var path = result.Text.Split('.');
         var of = Declaring(p, path);
         return of?.Syntax.Nodes.FirstOrDefault(n => n.Kind == SyntaxKind.Enum && n.Declared is { } d && n.TextOf(d) == path[^1]) is { Tree: not null } given
-            ? string.Join('\n', given.All(SyntaxKind.EnumValue).Select(v => $"- `{path[^1]}.{Checker.NameOf(v, 0)}`{(Words.Said(v) is { Length: > 0 } said ? $": {said}" : "")}")) : "";
+            ? string.Join('\n', given.All(SyntaxKind.EnumValue).Select(v => $"- `{path[^1]}.{Checker.NameOf(v, 0)}`{(Prose(of, v, p.Folder) is { Length: > 0 } said ? $": {said}" : "")}")) : "";
     }
 
     readonly Dictionary<(Page, string), Syntax> declarations = [];
@@ -300,18 +300,15 @@ public sealed partial class ReferencePages {
         var source = item.Tree.Source;
         var text = new StringBuilder();
         var start = line.Start;
-        foreach (var (to, note) in p.Out.Where(o => o.Name.Use == Uses.Mentions && o.Name.At.Start >= line.Start && o.Name.At.End <= line.End)
-            .OrderBy(o => o.Name.At.Start)) {
-            if (note.At.Start < start || !declarations.ContainsKey((to, note.Name))) continue;
-            var link = Destination(folder, (to, note.Name), note.Member);
-            var label = source.Slice(note.At);
-            if (to != p && !label.StartsWith(to.Name + ".", StringComparison.Ordinal)) label = $"{to.Name}.{label}";
-            var before = source.Slice(new Span(start, note.At.Start));
-            text.Append(before.EndsWith('`') ? before[..^1] : before + "`");
-            text.Append($"[`{label}`]({link})");
-            start = note.At.End;
-            if (start < line.End && source.Text[start] == '`') start++;
-            else text.Append('`');
+        // A parameter has no place of its own on the page, so its link is shown as code.
+        foreach (var (to, note) in p.Out.Select(o => ((Page?)o.To, o.Name)).Concat(p.Notes.Where(r => r.Module == "local").Select(r => ((Page?)null, r)))
+            .Where(o => o.Item2.At.Start >= line.Start && o.Item2.At.End < line.End && Ends(p, o.Item2)).OrderBy(o => o.Item2.At.Start)) {
+            var open = source.Text.LastIndexOf('[', note.At.Start);
+            if (open < start) continue;
+            var label = $"`{source.Slice(new Span(open + 1, note.At.End))}`";
+            var link = to is null ? null : note.Name.Length == 0 ? Url(Relative(folder, to.PathName)) : declarations.ContainsKey((to, note.Name)) ? Destination(folder, (to, note.Name), note.Member) : null;
+            text.Append(source.Slice(new Span(start, open))).Append(link is null ? label : $"[{label}]({link})");
+            start = note.At.End + 1;
         }
         return text.Append(source.Slice(new Span(start, line.End))).ToString();
     });
@@ -333,10 +330,10 @@ public sealed partial class ReferencePages {
     string Relations(Page page, string name) {
         var from = page.Out.Where(o => o.Name.Owner == name);
         var to = page.In.Where(i => i.Name.Name == name);
-        var uses = from.Where(o => o.Name.Use != Uses.Mentions && exported.ContainsKey((o.To, o.Name.Name))).Select(o => (o.To, o.Name.Name));
-        var used = to.Where(i => i.Name.Use != Uses.Mentions).Select(i => (i.From, i.Name.Owner));
-        var also = from.Where(o => o.Name.Use == Uses.Mentions).Select(o => (o.To, o.Name.Name))
-            .Concat(to.Where(i => i.Name.Use == Uses.Mentions).Select(i => (i.From, i.Name.Owner)));
+        var uses = from.Where(o => o.Name.Use != Uses.Links && exported.ContainsKey((o.To, o.Name.Name))).Select(o => (o.To, o.Name.Name));
+        var used = to.Where(i => i.Name.Use != Uses.Links).Select(i => (i.From, i.Name.Owner));
+        var also = from.Where(o => o.Name.Use == Uses.Links).Select(o => (o.To, o.Name.Name))
+            .Concat(to.Where(i => i.Name.Use == Uses.Links).Select(i => (i.From, i.Name.Owner)));
         return string.Join("\n\n", new[] { Show("Used in worlds", used.Where(u => u.From.Folder.StartsWith("worlds/", StringComparison.Ordinal))),
             Show("Uses", uses), Show("Used by", used.Where(u => !u.From.Folder.StartsWith("worlds/", StringComparison.Ordinal))), Show("See also", also.Except(uses).Except(used)) }.Where(s => s.Length > 0));
 
