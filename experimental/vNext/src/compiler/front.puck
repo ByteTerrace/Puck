@@ -2,75 +2,67 @@
 /// functions of the system that give memory, once, and gets the address of what was made: a `Files.File`, the `Numbers`
 /// or the `Tally` of this module. These, and a `Job`, which the caller makes, begin with the arena that holds what they
 /// say, are read in place, and last until `close`.
+///
+/// What a function is asked with more than a few values stands in a struct of the caller, whose members are, as for any
+/// raw module, where C puts them: a view as an address and a length of 64 bits. The function writes its other answers
+/// beside them.
 raw module Front
-import Assembler
 import Arenas
-import Pages
-import Pieces
-import Pir
-import PirText
-import Grammar
-import Files
-import Uses
+import Assembler
 import Cycles
+import Elf
+import Executables
+import Files
+import Grammar
 import Held
 import Instructions
 import LayoutWriter
 import Listing
 import Lists
 import Measures
+import Pages
+import Pe
+import Pieces
+import Pir
+import PirText
+import Resources
 import Shaders
 import Texts
-import Elf
-import Executables
-import Pe
-import Resources
+import Uses
 
-// The most bytes of names that the search for cycles reads.
-const most_text: u32 = 100000000
 // The addresses that a gathering or a tally may take, which cost no memory.
 const most_tally: u64 = 1 << 36
-// The most files that one gathering reads, and the most uses that one tally ranks.
-const most_files: u32 = 1000000
-const most_uses: u32 = 50000000
-// The most bytes of code that one call reads, the most instructions, and the most functions.
-const most_code: u32 = 100000000
-const most_steps: u32 = 16777216
-const most_functions: u32 = 50000000
 // The addresses that the counting of held numbers may work in: about 200 bytes for each instruction of one function.
 const most_worked: u64 = 1 << 34
-// The most parts of a type that one call measures.
-const most_parts: u32 = 3000000
+// The most addresses that a `Job` uses: a view shows 4 GiB, and a file has less than half of them.
+const most_of_job: u64 = 1 << 33
 
-/// Writes a `Pages.System` to `to`, which is zero and has room for one: that of Windows for a `kind` of 1, from
-/// VirtualAlloc and VirtualFree, and that of Linux for 2, from mmap, mprotect, madvise and munmap. It has to stay there
-/// for as long as anything that was made with it.
-export fn system(to: ptr, kind: u32, first: ptr, second: ptr, third: ptr, fourth: ptr) {
-  let made = &Pages.System(to)
+/// Makes `to` the system that gives memory: Windows for a `kind` of 1, from VirtualAlloc and VirtualFree, and Linux for
+/// 2, from mmap, mprotect, madvise and munmap. It has to stay there for as long as anything that was made with it.
+export fn system(to: &Pages.System, kind: u32, first: ptr, second: ptr, third: ptr, fourth: ptr) {
   if kind == 1 {
-    Pages.windows(to = &made, virtual_alloc = first, virtual_free = second)
+    Pages.windows(to = &to, virtual_alloc = first, virtual_free = second)
   } else {
-    Pages.linux(to = &made, map = first, protect = second, advise = third, unmap = fourth)
+    Pages.linux(to = &to, map = first, protect = second, advise = third, unmap = fourth)
   }
 }
 
-/// Reads the `bytes` bytes of UTF-8 at `source` and makes of them what is `asked`, as `Files.read` does, with the
-/// memory of the system `by`. Returns the address of the `Files.File`, or null for a source that is too large or too
-/// deeply nested.
-export fn read(source: ptr, bytes: u32, asked: u32, by: ptr) -> ptr {
-  return Files.read(source = view_from_pointer([u8], source, bytes), asked = Files.Asked(asked), by = &Pages.System(by))
+/// Reads the UTF-8 in `source` and makes of it what is `asked`, as `Files.read` does. Returns the address of the
+/// `Files.File`, or null for a source that is too large or too deeply nested.
+export fn read(source: [u8], asked: u32, by: &Pages.System) -> ptr {
+  return Files.read(source = source, asked = Files.Asked(asked), by = &by)
 }
 
 /// Ends what `read`, `numbers` or `tally` returned, or a `Job`: all of its memory goes back to the system.
-export fn close(made: ptr) { Arenas.close(of = &Arenas.Arena(made)) }
+export fn close(made: &Arenas.Arena) { Arenas.close(of = &made) }
 
-/// Writes the word `id`, from 0, of the list `list` to `to`, which has room for 16 bytes: the words that no declaration
-/// may be named after for 0, those that begin an item of a module for 1. Returns its length, or 0 past the last.
-export fn keyword(list: u32, id: u32, to: ptr) -> i64 {
+/// Writes the word `id`, from 0, of the list `list` to `to`: the words that no declaration may be named after for 0,
+/// those that begin an item of a module for 1. Returns its length, or 0 past the last.
+export fn keyword(list: u32, id: u32, to: &[u8; 16]) -> i64 {
   var word: [u8] = ""
   if list == 0 and id < length(Grammar.reserved) { word = Grammar.reserved[id] }
   if list == 1 and id < length(Grammar.items) { word = Grammar.items[id] }
-  for i in 0..length(word) { store(u8, to + i, word[i]) }
+  for i in 0..min(length(word), 16) { to[i] = word[i] }
   return i64(length(word))
 }
 
@@ -87,27 +79,33 @@ export struct Numbers {
   wide: u32
 }
 
-/// Gathers the numbers of the `many` files whose addresses stand at `files`, each with a tree (`Uses.gather`). Returns
-/// the address of the `Numbers`, or null if the system gives no memory.
-export fn numbers(files: ptr, many: u32, by: ptr) -> ptr {
-  if many > most_files { return null }
-  let place = Arenas.root(by = &Pages.System(by), most = most_tally, bytes = size(Numbers))
+/// Gathers the numbers of the files at these addresses, each with a tree (`Uses.gather`). Returns the address of the
+/// `Numbers`, or null if the system gives no memory.
+export fn numbers(files: [ptr], by: &Pages.System) -> ptr {
+  let place = Arenas.root(by = &by, most = most_tally, bytes = size(Numbers))
   if u64(place) == 0 { return null }
   let all = view_from_pointer(&[Numbers], place, 1)
-  let from = &all[0].arena.source
+  let made = &all[0]
+  if gathered(files, &made) { return place }
+  Arenas.close(of = &made.arena)
+  return null
+}
+
+positional fn gathered(files: [ptr], to: &Numbers) -> bool {
+  let from = &to.arena.source
   let found = stack(Uses.Found)
-  let ends = room([u32; many], &from) else { return ended(made = place) }
-  for i in 0..many {
-    let file = view_from_pointer(&[Files.File], load(ptr, files + 8 * i), 1)
-    if not Uses.gather(tree = &file[0].tree, to = &found, from = &from) { return ended(made = place) }
+  let ends = room([u32; length(files)], &from) else { return false }
+  for i in 0..length(ends) {
+    let file = view_from_pointer(&[Files.File], files[i], 1)
+    if not Uses.gather(tree = &file[0].tree, to = &found, from = &from) { return false }
     ends[i] = found.uses.count
   }
-  all[0].uses = Lists.used(of = &found.uses)
-  all[0].pool = Lists.used(of = &found.pool)
-  all[0].ends = ends
-  all[0].fractions = found.fractions
-  all[0].wide = found.wide
-  return place
+  to.uses = Lists.used(of = &found.uses)
+  to.pool = Lists.used(of = &found.pool)
+  to.ends = ends
+  to.fractions = found.fractions
+  to.wide = found.wide
+  return true
 }
 
 /// Uses that were ranked. It lies at the start of its own arena.
@@ -116,226 +114,177 @@ export struct Tally {
   ranked: Uses.Ranked
 }
 
-/// Ranks the `many` uses at `uses` by how often they run (`Uses.tally`). Returns the address of the `Tally`, or null if
-/// the system gives no memory.
-export fn tally(uses: ptr, many: u32, by: ptr) -> ptr {
-  if many > most_uses { return null }
-  let place = Arenas.root(by = &Pages.System(by), most = most_tally, bytes = size(Tally))
+/// Ranks `uses` by how often they run (`Uses.tally`). Returns the address of the `Tally`, or null if the system gives
+/// no memory.
+export fn tally(uses: [Uses.Use], by: &Pages.System) -> ptr {
+  let place = Arenas.root(by = &by, most = most_tally, bytes = size(Tally))
   if u64(place) == 0 { return null }
   let all = view_from_pointer(&[Tally], place, 1)
-  let given = view_from_pointer([Uses.Use], uses, many)
-  if not Uses.tally(uses = given, to = &all[0].ranked, from = &all[0].arena.source) { return ended(made = place) }
-  return place
-}
-
-/// Lists the pieces of a flat copy of the intermediate code (`Pieces.gather`). The table at `t`: 0 the operations and
-/// at 32 how many; 8 the operands and at 36 how many; 16 the list of `Uses.Use` to write and at 40 its room; 24 the
-/// members of the pieces and at 44 their room. It answers at 48 and 52 how much of those two it wrote, and at 56 for
-/// how many operations it left pieces out. Returns 0, or -3 if a list is full.
-export fn pieces(t: ptr) -> i64 {
-  let n = load(u32, t + 32)
-  let operand_count = load(u32, t + 36)
-  let list_room = load(u32, t + 40)
-  let member_room = load(u32, t + 44)
-  if n > most_uses or operand_count > most_uses or list_room > most_uses or member_room > most_uses { return -1 }
-  let g = Pieces.gather(
-    nodes = view_from_pointer([Pieces.Node], load(ptr, t), n),
-    operands = view_from_pointer([u32], load(ptr, t + 8), operand_count),
-    out = view_from_pointer(&[Uses.Use], load(ptr, t + 16), list_room),
-    members = view_from_pointer(&[u32], load(ptr, t + 24), member_room),
-  )
-  store(u32, t + 48, g.uses)
-  store(u32, t + 52, g.members)
-  store(u32, t + 56, g.cut)
-  return if g.overflow then -3 else 0
-}
-
-// Ends what could not be made whole.
-fn ended(made: ptr) -> ptr {
-  close(made = made)
+  let made = &all[0]
+  if Uses.tally(uses = uses, to = &made.ranked, from = &made.arena.source) { return place }
+  Arenas.close(of = &made.arena)
   return null
 }
 
-/// Numbers the cycles of calls among names (`Cycles.number`). The table at `t`: 0 the bytes of the text that holds the
-/// names, 4 how many names and 8 how many calls there are (all `u32`), then one address each: 16 the text, 24
-/// `Cycles.Name`, 32 `Cycles.Call`, 40 a `u32` for each name, which gets the number of its cycle or 0. What the search
-/// works in lies in an arena from the system `by`, which this opens and closes. Returns how many cycles there are, -1
-/// for a table that asks for too much, -2 where the search refuses, for a name that stands twice or outside the text or
-/// for want of memory, and -3 where the system gives no range of addresses.
-export fn cycles(t: ptr, by: ptr) -> i64 {
-  let bytes = load(u32, t)
-  let names = load(u32, t + 4)
-  let calls = load(u32, t + 8)
-  if names > Cycles.most_names or calls > Cycles.most_calls or bytes > most_text { return -1 }
-  let text = view_from_pointer([u8], load(ptr, t + 16), bytes)
-  let named = view_from_pointer([Cycles.Name], load(ptr, t + 24), names)
-  let called = view_from_pointer([Cycles.Call], load(ptr, t + 32), calls)
-  let cycle = view_from_pointer(&[u32], load(ptr, t + 40), names)
+/// A flat copy of the intermediate code, and room for its pieces.
+export struct Flat {
+  nodes: [Pieces.Node]
+  operands: [u32]
+  out: &[Uses.Use]
+  members: &[u32]
+  made: Pieces.Gathered
+}
+
+/// Lists the pieces of `of` (`Pieces.gather`).
+export fn pieces(of: &Flat) {
+  of.made = Pieces.gather(nodes = of.nodes, operands = of.operands, out = &of.out, members = &of.members)
+}
+
+/// Calls among names. `cycle` gets for each name the number of its cycle, or 0.
+export struct Calls {
+  text: [u8]
+  names: [Cycles.Name]
+  calls: [Cycles.Call]
+  cycle: &[u32]
+}
+
+/// Numbers the cycles of calls (`Cycles.number`). Returns how many there are, or -1 where the search refuses, for a
+/// name that stands twice or outside the text or for want of memory. What it works in lies in an arena that this opens
+/// and closes.
+export fn cycles(of: &Calls, by: &Pages.System) -> i64 {
   let arena = stack(Arenas.Arena)
-  if not Arenas.open(of = &arena, by = &Pages.System(by), most = Cycles.most_taken) { return -3 }
-  var answer: i64 = -2
-  if let count = Cycles.number(text = text, names = named, calls = called, cycle = cycle, from = &arena.source) {
+  if not Arenas.open(of = &arena, by = &by, most = Cycles.most_taken) { return -1 }
+  var answer: i64 = -1
+  if let count = Cycles.number(
+    text = of.text,
+    names = of.names,
+    calls = of.calls,
+    cycle = &of.cycle,
+    from = &arena.source,
+  ) {
     answer = count
   }
   Arenas.close(of = &arena)
   return answer
 }
 
-// Takes the work for a layout from the table at `t`, or says `false` for one that asks for too much.
-fn layout_room(t: ptr, room: &LayoutWriter.Room) -> bool {
-  let types = load(u32, t + 4)
-  let slots = load(u32, t + 16)
-  let keys = load(u32, t + 88)
-  if types > LayoutWriter.most_types or slots > 2 * LayoutWriter.most_types or keys > 1 << 28 { return false }
-  room.known = view_from_pointer(&[LayoutWriter.Known], load(ptr, t + 48), types)
-  room.index = view_from_pointer(&[u32], load(ptr, t + 56), types)
-  room.levels = view_from_pointer(&[LayoutWriter.Level], load(ptr, t + 64), types)
-  room.slots = view_from_pointer(&[u64], load(ptr, t + 72), slots)
-  room.keys = view_from_pointer(&[u64], load(ptr, t + 80), keys)
-  let uses = load(u32, t) / 4                     // A record names a type in 4 bytes of the draft.
-  room.uses = view_from_pointer(&[u32], load(ptr, t + 96), uses)
-  return true
+/// What a layout descriptor is made of or checked with. `room.type` is the record that is wrong.
+export struct Layout {
+  /// The draft for `layout`, and the descriptor for `layout_check`.
+  text: [u8]
+  /// The default image, or nothing for one of zeros. `layout_check` fills it, and it is all zero before.
+  image: &[u8]
+  out: &[u8]
+  room: LayoutWriter.Room
+  types: u32
+  rule: u32
 }
 
-// What `layout` and `layout_check` answer for a table that asks for too much. A fault is its number below zero.
-const asks_too_much: i64 = -1000
-
-/// Writes a layout descriptor for the part of the compiler that is not yet written in Puck (`LayoutWriter.write`). The
-/// table at `t`: 0 the bytes of the draft, 4 its types, 8 the bytes of the default image or 0 for one of zeros, 12 the
-/// room for the descriptor, 16 the slots, 20 the rule and 88 the slots for keys (all `u32`), then one address each: 24
-/// the draft, 32 the image, 40 the descriptor, 48 `LayoutWriter.Known`, 56 a `u32` and 64 `LayoutWriter.Level` for each
-/// type, 72 the slots and 80 those for keys (`u64`), and 96 a `u32` for each 4 bytes of the draft. Returns the bytes
-/// that the descriptor takes, which can be more than its room and is then cut there, or the number of a
-/// `LayoutWriter.Fault` below zero with the record at 92, or -1000 for a table that asks for too much.
-export fn layout(t: ptr) -> i64 {
-  let draft = load(u32, t)
-  let image = load(u32, t + 8)
-  let written = load(u32, t + 12)
-  if draft > greatest(i32) or image > greatest(i32) or written > greatest(i32) { return asks_too_much }
-  let room = stack(LayoutWriter.Room)
-  if not layout_room(t = t, room = &room) { return asks_too_much }
+/// Writes a layout descriptor (`LayoutWriter.write`). Returns the bytes that it takes, which can be more than its room
+/// and is then cut there, or the number of a `LayoutWriter.Fault` below zero.
+export fn layout(of: &Layout) -> i64 {
   let bytes = LayoutWriter.write(
-    rule = load(u32, t + 20),
-    count = load(u32, t + 4),
-    draft = view_from_pointer([u8], load(ptr, t + 24), draft),
-    image = view_from_pointer([u8], load(ptr, t + 32), image),
-    room = &room,
-    out = view_from_pointer(&[u8], load(ptr, t + 40), written),
-  ) else {
-    store(u32, t + 92, room.type)
-    return -i64(room.fault)
-  }
+    rule = of.rule,
+    count = of.types,
+    draft = of.text,
+    image = of.image,
+    room = &of.room,
+    out = &of.out,
+  ) else { return -i64(of.room.fault) }
   return wrap(i64(bytes))
 }
 
-/// Checks a layout descriptor and says its default value (`LayoutWriter.check`). The table is that of `layout`, with
-/// the descriptor in place of the draft, the types and the size of the image that it says, and at 32 the image, all
-/// zero, which this fills. Returns 0, or as `layout` does what is wrong.
-export fn layout_check(t: ptr) -> i64 {
-  let bytes = load(u32, t)
-  let image = load(u32, t + 8)
-  let written = load(u32, t + 12)
-  if bytes > greatest(i32) or image > greatest(i32) or written > greatest(i32) { return asks_too_much }
-  let room = stack(LayoutWriter.Room)
-  if not layout_room(t = t, room = &room) { return asks_too_much }
-  let fault = LayoutWriter.check(
-    text = view_from_pointer([u8], load(ptr, t + 24), bytes),
-    image = view_from_pointer(&[u8], load(ptr, t + 32), image),
-    room = &room,
-    out = view_from_pointer(&[u8], load(ptr, t + 40), written),
-  )
-  store(u32, t + 92, room.type)
-  return -i64(fault)
+/// Checks a layout descriptor and says its default value (`LayoutWriter.check`). Returns 0, or as `layout` does what is
+/// wrong.
+export fn layout_check(of: &Layout) -> i64 {
+  return -i64(LayoutWriter.check(text = of.text, image = &of.image, room = &of.room, out = &of.out))
 }
 
-/// Reads x86-64 instructions for the part of the compiler that is not yet written in Puck (`Instructions.read_all`).
-/// The table at `t`: 0 the address of the code and at 8 its length, 12 where the first instruction begins, 16 where the
-/// last one ends, 20 how many `Instructions.Step` there is room for and 24 their address. Returns how many it read, or
-/// -1 for a table that asks for too much.
-export fn decode(t: ptr) -> i64 {
-  let bytes = load(u32, t + 8)
-  let room = load(u32, t + 20)
-  if bytes > most_code or room > most_steps { return -1 }
-  let code = view_from_pointer([u8], load(ptr, t), bytes)
-  let to = view_from_pointer(&[Instructions.Step], load(ptr, t + 24), room)
-  let count = Instructions.read_all(code = code, at = load(u32, t + 12), end = load(u32, t + 16), to = to)
-  return i64(min(count, most_steps))
+/// Machine code from `at` to `end`, and room for its instructions.
+export struct Code {
+  code: [u8]
+  to: &[Instructions.Step]
+  at: u32
+  end: u32
 }
 
-/// Finds an instruction by its name (`Listing.find`), whose `length` bytes lie at `name`. Returns the first of its rows
-/// and, 256 times, which of a family it is, or -1 if there is none.
-export fn instruction(name: ptr, length: u32) -> i64 {
-  let found = Listing.find(name = view_from_pointer([u8], name, min(length, most_code))) else { return -1 }
+/// Reads instructions (`Instructions.read_all`), and returns how many.
+export fn decode(of: &Code) -> i64 {
+  return wrap(i64(Instructions.read_all(code = of.code, at = of.at, end = of.end, to = &of.to)))
+}
+
+/// Finds an instruction by its name (`Listing.find`). Returns the first of its rows and, 256 times, which of a family
+/// it is, or -1 if there is none.
+export fn instruction(name: [u8]) -> i64 {
+  let found = Listing.find(name = name) else { return -1 }
   return i64(found.row) | (i64(found.member) << 8)
 }
 
-/// Makes the machine code of a function for the part of the compiler that is not yet written in Puck
-/// (`Assembler.assemble`). The table at `t`: 0 the address of the `Assembler.Note` and at 8 how many there are, 12 how
-/// many labels, 16 the address of a `u32` for each of those, 24 of an `Assembler.Placed` for each note, 32 of the room
-/// for the code and at 40 its bytes, 44 whether the function has VEX throughout. It answers at 48 what the code has to
-/// lie on a multiple of, and at 52 the note that fits no instruction, from 1. Returns the bytes of the code, or -1.
-export fn assemble(t: ptr) -> i64 {
-  let notes = load(u32, t + 8)
-  let labels = load(u32, t + 12)
-  let room = load(u32, t + 40)
-  if notes > most_code or labels > most_code or room > most_code { return -1 }
-  let made = Assembler.assemble(
-    notes = view_from_pointer([Assembler.Note], load(ptr, t), notes),
-    vexed = load(u32, t + 44) != 0,
-    to = view_from_pointer(&[u8], load(ptr, t + 32), room),
-    placed = view_from_pointer(&[Assembler.Placed], load(ptr, t + 24), notes),
-    labels = view_from_pointer(&[u32], load(ptr, t + 16), labels),
+/// The notes of a function, and room for its code. `vexed` says that it has VEX throughout.
+export struct Notes {
+  notes: [Assembler.Note]
+  placed: &[Assembler.Placed]
+  labels: &[u32]
+  to: &[u8]
+  vexed: u32
+  made: Assembler.Finished
+}
+
+/// Makes the machine code of a function (`Assembler.assemble`).
+export fn assemble(of: &Notes) {
+  of.made = Assembler.assemble(
+    notes = of.notes,
+    vexed = of.vexed != 0,
+    to = &of.to,
+    placed = &of.placed,
+    labels = &of.labels,
   )
-  store(u32, t + 48, made.line)
-  store(u32, t + 52, made.wrong)
-  return if made.wrong != 0 then -1 else made.length
 }
 
-/// Prints one instruction for the part of the compiler that is not yet written in Puck (`Listing.write`). The table at
-/// `t`: 0 the address of the `Instructions.Step`, 8 the address of the name that it refers to and at 16 the length of
-/// that, 20 the room for the text and 24 its address, 32 the place in the code that is shown as 0. It answers at 36 the
-/// bytes of the number that the instruction holds (`Listing.number_bytes`). Returns the bytes of the text, -1 for a
-/// table that asks for too much, or -3 if the text needs more room.
-export fn listed(t: ptr) -> i64 {
-  let named = load(u32, t + 16)
-  let written = load(u32, t + 20)
-  if named > most_code or written > most_code { return -1 }
-  let steps = view_from_pointer([Instructions.Step], load(ptr, t), 1)
-  let i = steps[0]
-  store(u32, t + 36, Listing.number_bytes(i = i))
+/// One instruction, the name that it refers to, and room for its text. `origin` is the place in the code that is shown
+/// as 0, and `bytes` gets those of the number that it holds (`Listing.number_bytes`).
+export struct Line {
+  name: [u8]
+  to: &[u8]
+  step: Instructions.Step
+  origin: u32
+  bytes: u32
+}
+
+/// Prints an instruction (`Listing.write`). Returns the bytes of the text, or -1 if that needs more room.
+export fn listed(of: &Line) -> i64 {
+  of.bytes = Listing.number_bytes(i = of.step)
   let w = stack(Texts.Writer)
-  w.to = view_from_pointer(&[u8], load(ptr, t + 24), written)
-  Listing.write(w = &w, i = i, origin = load(u32, t + 32), name = view_from_pointer([u8], load(ptr, t + 8), named))
-  let text = Texts.written(w = &w) else { return -3 }
-  return i64(min(length(text), most_code))
+  w.to = of.to
+  Listing.write(w = &w, i = of.step, origin = of.origin, name = of.name)
+  return if w.full then -1 else wrap(i64(w.used))
 }
 
-/// Counts the numbers that machine code holds for the part of the compiler that is not yet written in Puck
-/// (`Held.count`). The table at `t`: 0 the address of the code and at 8 its length, 16 how many functions there are and
-/// 20 how many `Held.Holder` there is room for, then one address each: 24 a `Held.Span` for each function, 32 the
-/// `Held.Found`, 40 for each function a `u32` for each `Held.Case`, 48 the `Held.Holder`. What the counting works in
-/// lies in an arena from the system `by`, as with `cycles`. Returns how many `Held.Holder` it wrote, -1 for a table
-/// that asks for too much, or -3 for want of room.
-export fn held(t: ptr, by: ptr) -> i64 {
-  let bytes = load(u32, t + 8)
-  let functions = load(u32, t + 16)
-  let holding = load(u32, t + 20)
-  if bytes > most_code or functions > most_functions or holding > most_functions { return -1 }
-  let code = view_from_pointer([u8], load(ptr, t), bytes)
-  let spans = view_from_pointer([Held.Span], load(ptr, t + 24), functions)
-  let longer = view_from_pointer(&[u32], load(ptr, t + 40), functions * Held.cases)
+/// The code of functions, and what is counted in it: `longer` has a number for each `Held.Case` of each function.
+export struct Holding {
+  code: [u8]
+  functions: [Held.Span]
+  longer: &[u32]
+  holders: &[Held.Holder]
+  found: Held.Found
+}
+
+/// Counts the numbers that machine code holds (`Held.count`). What it works in lies in an arena, as with `cycles`.
+/// Returns how many `Held.Holder` it wrote, or -1 for want of room.
+export fn held(of: &Holding, by: &Pages.System) -> i64 {
   let holders = stack(Lists.List(Held.Holder))
-  holders.items = view_from_pointer(&[Held.Holder], load(ptr, t + 48), holding)
+  holders.items = of.holders
   let arena = stack(Arenas.Arena)
-  if not Arenas.open(of = &arena, by = &Pages.System(by), most = most_worked) { return -3 }
+  if not Arenas.open(of = &arena, by = &by, most = most_worked) { return -1 }
+  let functions = of.functions
   var fits = true
-  for k in 0..functions {
-    let own = longer[k * Held.cases..k * Held.cases + Held.cases] else { break }
+  for k in 0..length(functions) {
+    let own = &of.longer[k * Held.cases..k * Held.cases + Held.cases] else { break }
     fits = Held.count(
-      code = code,
-      span = spans[k],
-      found = &Held.Found(load(ptr, t + 32)),
-      longer = own,
+      code = of.code,
+      span = functions[k],
+      found = &of.found,
+      longer = &own,
       holders = &holders,
       from = &arena.source,
     )
@@ -343,240 +292,163 @@ export fn held(t: ptr, by: ptr) -> i64 {
     Arenas.reset(of = &arena, to = 0)
   }
   Arenas.close(of = &arena)
-  return if fits then holders.count else -3
+  return if fits then holders.count else -1
 }
 
-// The questions that `measure` answers.
-const ask_struct: u32 = 0
-const ask_array: u32 = 1
-const ask_vector: u32 = 2
-const ask_shader_vector: u32 = 3
-const ask_tagged: u32 = 4
-const ask_pool: u32 = 5
-const ask_makes: u32 = 6
-// Where the bytes and the alignment of the first part stand in the table.
-const first_part: u32 = 8
-
-/// Says what a type takes of which the parts are known (`Measures`), for the part of the compiler that is not yet
-/// written in Puck. The table at `t` holds `u32`: 0 which question, 1 a count, then from 8 on the bytes and the
-/// alignment of each part. The questions are 0 a struct of that many members, whose places take the place of their
-/// bytes, 1 an array of that many elements, 2 a vector of so many lanes, 3 one in a block for the graphics card, 4 an
-/// enum whose variants hold so many values, 5 a pool of so many slots and 6 one whose members hold pools. It answers at
-/// 2 the bytes and at 3 the alignment, for an enum at 4 where the values begin, and for a pool at 4 where the first
-/// slot is, at 5 the bytes from one to the next, at 6 where the generations begin and at 7 where the number is. Returns
-/// 0, or -1 for a type that no layout has.
-export fn measure(t: ptr) -> i64 {
-  let what = load(u32, t)
-  let count = load(u32, t + 4)
-  let all = stack(Measures.Extent)
-  if what == ask_struct or what == ask_tagged {
-    if count > most_parts { return -1 }
-    for i in 0..count {
-      let at = t + (first_part + 2 * i) * 4
-      let part = extent(at = at) else { return -1 }
-      if what == ask_tagged {
-        Measures.hold(into = &all, part = part)
-      } else {
-        let place = Measures.place(into = &all, part = part) else { return -1 }
-        store(u32, at, place)
-      }
-    }
-    if what == ask_struct {
-      let whole = Measures.closed(members = all) else { return -1 }
-      return answer(t = t, all = whole)
-    }
-    let tagged = Measures.tagged(held = all) else { return -1 }
-    store(u32, t + 16, tagged.room)
-    return answer(t = t, all = tagged.all)
-  }
-  let part = extent(at = t + first_part * 4) else { return -1 }
-  if what == ask_array {
-    let array = Measures.array(of = part, count = count) else { return -1 }
-    return answer(t = t, all = array)
-  }
-  if what == ask_vector or what == ask_shader_vector {
-    let vector = Measures.vector(lane = part, lanes = count, gpu = what == ask_shader_vector) else { return -1 }
-    return answer(t = t, all = vector)
-  }
-  if (what != ask_pool and what != ask_makes) or count > Measures.most_slots { return -1 }
-  let pool = Measures.pool(of = part, slots = count, makes = what == ask_makes) else { return -1 }
-  store(u32, t + 16, pool.first)
-  store(u32, t + 20, pool.step)
-  store(u32, t + 24, Measures.ages(slots = count))
-  store(u32, t + 28, Measures.numbered(slots = count))
-  return answer(t = t, all = pool.all)
+/// What `measure` can be asked: what a struct takes of that many members, whose places then take the place of their
+/// bytes, an array of that many elements, a vector of so many lanes, one in a block for the graphics card, an enum
+/// whose variants hold so many values, a pool of so many slots, and one whose members hold pools.
+export enum Ask: u32 {
+  record = 0
+  array = 1
+  vector = 2
+  shader_vector = 3
+  tagged = 4
+  pool = 5
+  pool_of_pools = 6
 }
 
-fn extent(at: ptr) -> Measures.Extent? {
-  let bytes: u32 in 0..=Measures.most = load(u32, at) else { return none }
-  let align: u32 in 1..=Measures.most_align = load(u32, at + 4) else { return none }
-  return Measures.Extent(bytes = bytes, align = align)
+/// A question about a type of which the parts are known, whose bytes and alignments stand behind it, two `u32` each.
+export struct Question {
+  ask: u32
+  count: u32
+  /// The answer. `first` is where the values of an enum begin or the first slot of a pool, `step` the bytes from one
+  /// slot to the next, `ages` where the generations begin, and `numbered` where the number of the pool is.
+  bytes: u32
+  align: u32
+  first: u32
+  step: u32
+  ages: u32
+  numbered: u32
 }
 
-fn answer(t: ptr, all: Measures.Extent) -> i64 {
-  store(u32, t + 8, all.bytes)
-  store(u32, t + 12, all.align)
+/// Says what a type takes (`Measures`). Returns 0, or -1 for a type that no layout has.
+export fn measure(q: &Question) -> i64 {
+  let ask = Ask(q.ask) else { return -1 }
+  let count = if ask == .record or ask == .tagged then q.count else 1
+  let parts = view_from_pointer(&[u32], address(q) + size(Question), 2 * u64(count)) else { return -1 }
+  let all = measured(&q, ask, &parts) else { return -1 }
+  q.bytes = all.bytes
+  q.align = all.align
   return 0
 }
 
-// A program that is to become a file, for the part of the compiler that is not yet written in Puck. The caller fills in
-// addresses and how many elements lie at each. `make_program` and `stamp_program` answer in `made`, `made_length` and
-// `signed`, and what they answer lies in the arena here until `close`. So a `Job` stays where it is.
-struct Job {
+positional fn measured(q: &Question, ask: Ask, parts: &[u32]) -> Measures.Extent? {
+  if ask == .record or ask == .tagged {
+    let all = stack(Measures.Extent)
+    for i in 0..q.count {
+      let part = extent(parts, i) else { return none }
+      if ask == .tagged {
+        Measures.hold(into = &all, part = part)
+      } else {
+        parts[2 * i] = Measures.place(into = &all, part = part) else { return none }
+      }
+    }
+    if ask == .record { return Measures.closed(members = all) }
+    let tagged = Measures.tagged(held = all) else { return none }
+    q.first = tagged.room
+    return tagged.all
+  }
+  let part = extent(parts, 0) else { return none }
+  if ask == .array { return Measures.array(of = part, count = q.count) }
+  if ask == .vector or ask == .shader_vector {
+    return Measures.vector(lane = part, lanes = q.count, gpu = ask == .shader_vector)
+  }
+  let slots: u32 in 0..=Measures.most_slots = q.count else { return none }
+  let pool = Measures.pool(of = part, slots = slots, makes = ask == .pool_of_pools) else { return none }
+  q.first = pool.first
+  q.step = pool.step
+  q.ages = Measures.ages(slots = slots)
+  q.numbered = Measures.numbered(slots = slots)
+  return pool.all
+}
+
+positional fn extent(parts: [u32], i: u32) -> Measures.Extent? {
+  let bytes: u32 in 0..=Measures.most = parts[2 * u64(i)] else { return none }
+  let align: u32 in 1..=Measures.most_align = parts[2 * u64(i) + 1] else { return none }
+  return Measures.Extent(bytes = bytes, align = align)
+}
+
+/// A file that is to be made. What a function answers lies in the arena here until `close`, so a `Job` stays where it
+/// is.
+export struct Job {
   arena: Arenas.Arena
-  // What `Executables.Image` holds. For `stamp_program` the code is the file.
-  code: ptr
-  constants: ptr
-  functions: ptr
-  names: ptr
-  unwind: ptr
-  returns: ptr
-  imports: ptr
-  texts: ptr
-  fixups: ptr
-  // The six texts of a `Resources.Identity`, one behind the other.
-  identity: ptr
-  // The file, or why there is none.
-  made: ptr
-  made_length: u64
-  code_length: u32
-  constants_length: u32
-  function_count: u32
-  names_length: u32
-  unwind_length: u32
-  return_count: u32
-  import_count: u32
-  texts_length: u32
-  fixup_count: u32
-  // Bytes of data, and where the program is entered.
-  data: u32
-  entry: u32
-  // The bytes of the product, the company, the description, the name of the file, the version and its text.
-  lengths: [u32; 6]
-  // 0 for a program for Linux, else a `Pe.Subsystem`.
+  /// The program. For `stamp_program` its code is the file, and for `make_shader` the text of a module and its names
+  /// are that of the stage.
+  image: Executables.Image
+  who: Resources.Identity
+  /// The file, or why there is none.
+  made: [u8]
+  /// 0 for a program for Linux, else a `Pe.Subsystem`.
   subsystem: u32
-  // Whether the file that `stamp_program` was given is signed.
+  /// Whether the file that `stamp_program` was given is signed.
   signed: u32
 }
 
-// The most addresses that a `Job` uses: a view shows 4 GiB, and a file has less than half of them.
-const most_of_job: u64 = 1 << 33
-// The most places in its code that a program has for an address.
-const most_fixups: u32 = 50000000
-
-// Opens the arena of `job`, with memory from the system `by`, and gives `told` room in it.
-fn open_job(job: &Job, told: &Texts.Writer, by: ptr) -> bool {
-  job.made = null
-  job.made_length = 0
-  if not Arenas.open(of = &job.arena, by = &Pages.System(by), most = most_of_job) { return false }
+// Opens the arena of `job`, and gives `told` room in it.
+positional fn open_job(job: &Job, told: &Texts.Writer, by: &Pages.System) -> bool {
+  job.made = ""
+  if not Arenas.open(of = &job.arena, by = &by, most = most_of_job) { return false }
   told.to = room([u8; 2048], &job.arena.source) else { return false }
   return true
 }
 
-// Answers with `made`, or with what `told` holds where there is none.
-fn close_with(job: &Job, made: [u8], told: &Texts.Writer) -> i64 {
-  if length(made) != 0 {
-    job.made = address(made)
-    job.made_length = length(made)
-    return 0
-  }
-  job.made = address(told.to)
-  job.made_length = told.used
+// Answers with what `told` holds, for there is no file.
+positional fn refused(job: &Job, told: &Texts.Writer) -> i64 {
+  job.made = Texts.written(w = &told) else ""
   return -1
 }
 
-fn identity_of(job: &Job, who: &Resources.Identity) {
-  var at = job.identity
-  who.product = view_from_pointer([u8], at, job.lengths[0])
-  at = at + job.lengths[0]
-  who.company = view_from_pointer([u8], at, job.lengths[1])
-  at = at + job.lengths[1]
-  who.description = view_from_pointer([u8], at, job.lengths[2])
-  at = at + job.lengths[2]
-  who.file = view_from_pointer([u8], at, job.lengths[3])
-  at = at + job.lengths[3]
-  who.version = view_from_pointer([u8], at, job.lengths[4])
-  at = at + job.lengths[4]
-  who.text = view_from_pointer([u8], at, job.lengths[5])
-}
-
-/// Makes the file of a program (`Elf.write`, `Pe.write`) of the `Job` at `t`, with memory from the system `by`. Returns
-/// 0, or -1 without a file: then the answer is the text that says why, which begins with its code, or nothing where the
-/// system gave no memory. `close` comes after it in any case.
-export fn make_program(t: ptr, by: ptr) -> i64 {
-  let job = &Job(t)
+/// Makes the file of a program (`Elf.write`, `Pe.write`). Returns 0, or -1 without a file: then the answer is the text
+/// that says why, which begins with its code, or nothing where the system gave no memory. `close` comes after it in any
+/// case.
+export fn make_program(job: &Job, by: &Pages.System) -> i64 {
   let told = stack(Texts.Writer)
-  if not open_job(job = &job, told = &told, by = by) { return -1 }
-  let functions = job.function_count
-  let imports = job.import_count
-  let fixups = job.fixup_count
-  if functions > Executables.most_functions or imports > Executables.most_imports or fixups > most_fixups {
-    Executables.too_large(told = &told)
-    return close_with(job = &job, made = "", told = &told)
-  }
-  let image = stack(Executables.Image)
-  image.code = view_from_pointer([u8], job.code, job.code_length)
-  image.constants = view_from_pointer([u8], job.constants, job.constants_length)
-  image.data = job.data
-  image.entry = job.entry
-  image.functions = view_from_pointer([Executables.Function], job.functions, functions)
-  image.names = view_from_pointer([u8], job.names, job.names_length)
-  image.unwind = view_from_pointer([u8], job.unwind, job.unwind_length)
-  image.returns = view_from_pointer([u32], job.returns, job.return_count) else { return -1 }
-  image.imports = view_from_pointer([Executables.Import], job.imports, imports)
-  image.texts = view_from_pointer([u8], job.texts, job.texts_length)
-  image.fixups = view_from_pointer([Executables.Fixup], job.fixups, fixups)
+  if not open_job(&job, &told, &by) { return -1 }
+  let image = &job.image
   let from = &job.arena.source
   if job.subsystem == 0 {
-    let file = Elf.write(image = &image, from = &from, told = &told) else {
-      return close_with(job = &job, made = "", told = &told)
-    }
-    return close_with(job = &job, made = file, told = &told)
+    job.made = Elf.write(image = &image, from = &from, told = &told) else { return refused(&job, &told) }
+    return 0
   }
-  let who = stack(Resources.Identity)
-  identity_of(job = &job, who = &who)
   let subsystem = if job.subsystem == 2 then Pe.Subsystem.window else Pe.Subsystem.console
-  let file = Pe.write(image = &image, subsystem = subsystem, who = &who, from = &from, told = &told) else {
-    return close_with(job = &job, made = "", told = &told)
+  job.made = Pe.write(image = &image, subsystem = subsystem, who = &job.who, from = &from, told = &told) else {
+    return refused(&job, &told)
   }
-  return close_with(job = &job, made = file, told = &told)
+  return 0
 }
 
-/// Makes the file that the `Job` at `t` has as its code once more, with another version and without a signature
-/// (`Pe.stamp`). It answers as `make_program` does, and with nothing for a file that Puck did not make so.
-export fn stamp_program(t: ptr, by: ptr) -> i64 {
-  let job = &Job(t)
+/// Makes the file that `job` has as its code once more, with another version and without a signature (`Pe.stamp`). It
+/// answers as `make_program` does, and with nothing for a file that Puck did not make so.
+export fn stamp_program(job: &Job, by: &Pages.System) -> i64 {
   let told = stack(Texts.Writer)
-  if not open_job(job = &job, told = &told, by = by) { return -1 }
-  let who = stack(Resources.Identity)
-  identity_of(job = &job, who = &who)
-  let file = view_from_pointer([u8], job.code, job.code_length)
+  if not open_job(&job, &told, &by) { return -1 }
+  let file = job.image.code
+  let who = &job.who
   let from = &job.arena.source
   job.signed = if Pe.is_signed(file = file) then 1 else 0
-  let stamped = Pe.stamp(file = file, version = who.version, text = who.text, from = &from, told = &told) else {
-    return close_with(job = &job, made = "", told = &told)
+  job.made = Pe.stamp(file = file, version = who.version, text = who.text, from = &from, told = &told) else {
+    return refused(&job, &told)
   }
-  return close_with(job = &job, made = stamped, told = &told)
+  return 0
 }
 
-/// Makes a shader of a module of PIR (`Shaders.write`), with memory from the system `by`. The code of the `Job` at `t`
-/// is the module as text, which the verifier has passed, and its names are the name of the stage. The answer is as that
-/// of `make_program`: the words of a SPIR-V module, or why there are none.
-export fn make_shader(t: ptr, by: ptr) -> i64 {
-  let job = &Job(t)
+/// Makes a shader of a module of PIR (`Shaders.write`) that the verifier has passed. The answer is as that of
+/// `make_program`: the words of a SPIR-V module, or why there are none.
+export fn make_shader(job: &Job, by: &Pages.System) -> i64 {
   let told = stack(Texts.Writer)
-  if not open_job(job = &job, told = &told, by = by) { return -1 }
+  if not open_job(&job, &told, &by) { return -1 }
   let from = &job.arena.source
   let m = stack(Pir.Module)
-  let fault = PirText.read(source = view_from_pointer([u8], job.code, job.code_length), to = &m, from = &from)
+  let fault = PirText.read(source = job.image.code, to = &m, from = &from)
   if fault.wanted != .nothing {
     Texts.write(w = &told, text = "PIR01 The text of the module cannot be read at byte ")
     Texts.write_u64(w = &told, value = fault.at)
-    return close_with(job = &job, made = "", told = &told)
+    return refused(&job, &told)
   }
-  let entry = view_from_pointer([u8], job.names, job.names_length)
-  let words = Shaders.write(of = &m, entry = entry, from = &from, told = &told) else {
-    return close_with(job = &job, made = "", told = &told)
+  let words = Shaders.write(of = &m, entry = job.image.names, from = &from, told = &told) else {
+    return refused(&job, &told)
   }
-  return close_with(job = &job, made = view_from_pointer([u8], address(words), length(words) * 4), told = &told)
+  job.made = view_from_pointer([u8], address(words), length(words) * 4)
+  return 0
 }

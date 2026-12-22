@@ -14,14 +14,14 @@ public sealed record ProgramIdentity(string Product, string Company, string Vers
 
 /// <summary>The files of programs, which <c>src/compiler/elf.puck</c> and <c>pe.puck</c> write. Here is only how a program gets there and a file comes back.</summary>
 public static unsafe partial class Front {
-    /// <summary><c>Job</c> in <c>src/compiler/front.puck</c>, which says what each member is.</summary>
+    /// <summary><c>Front.Job</c>, with the members of its <c>Executables.Image</c> and its <c>Resources.Identity</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
     struct Job {
         public Tree.Arena Arena;
-        public nint Code, Constants, Functions, Names, Unwind, Returns, Imports, Texts, Fixups, Identity, Made;
-        public ulong MadeLength;
-        public int CodeLength, ConstantsLength, FunctionCount, NamesLength, UnwindLength, ReturnCount, ImportCount, TextsLength, FixupCount, Data, Entry;
-        public fixed int Lengths[6];
+        public Tree.View Code, Constants;
+        public int Data, Entry;
+        public Tree.View Functions, Names, Unwind, Returns, Imports, Texts, Fixups;
+        public Tree.View Product, Company, Description, File, Version, VersionText, Made;
         public int Subsystem, Signed;
     }
 
@@ -66,9 +66,8 @@ public static unsafe partial class Front {
         var (allNames, allTexts, allUnwind, allReturns) = (Encoding.ASCII.GetBytes(names.ToString()), texts.ToArray(), unwind.ToArray(), returns.ToArray());
         Job to = default;
         fixed (void* a = code.Text, b = code.Tables, c = functions, d = allNames, e = allUnwind, f = allReturns, g = imports, h = allTexts, i = fixups) {
-            (to.Code, to.Constants, to.Functions, to.Names, to.Unwind, to.Returns, to.Imports, to.Texts, to.Fixups) = ((nint)a, (nint)b, (nint)c, (nint)d, (nint)e, (nint)f, (nint)g, (nint)h, (nint)i);
-            (to.CodeLength, to.ConstantsLength, to.FunctionCount, to.NamesLength, to.UnwindLength) = (code.Text.Length, code.Tables.Length, code.Functions.Count, allNames.Length, allUnwind.Length);
-            (to.ReturnCount, to.ImportCount, to.TextsLength, to.FixupCount) = (allReturns.Length, code.Imports.Count, allTexts.Length, code.Fixups.Count);
+            (to.Code, to.Constants, to.Names, to.Unwind, to.Texts) = (new(a, code.Text.Length), new(b, code.Tables.Length), new(d, allNames.Length), new(e, allUnwind.Length), new(h, allTexts.Length));
+            (to.Functions, to.Returns, to.Imports, to.Fixups) = (new(c, code.Functions.Count), new(f, allReturns.Length), new(g, code.Imports.Count), new(i, code.Fixups.Count));
             (to.Data, to.Entry) = (64 * code.Cells.Count, code.Function(Thunks.ProcessStart).Offset);
             to.Subsystem = platform == ExecutablePlatform.Linux ? 0 : window ? 2 : 3;
             return Done(made.Value.Make, &to, identity) ?? throw new InvalidOperationException("the system gave no memory for the file of a program");
@@ -82,7 +81,7 @@ public static unsafe partial class Front {
     public static byte[]? Stamped(byte[] file, out bool signed, string? version = null, string? text = null) {
         Job to = default;
         fixed (void* a = file) {
-            (to.Code, to.CodeLength) = ((nint)a, file.Length);
+            to.Code = new(a, file.Length);
             var stamped = Done(made.Value.Stamp, &to, version is null ? null : new("", "", version, "", "", text));
             signed = to.Signed != 0;
             return stamped;
@@ -95,7 +94,7 @@ public static unsafe partial class Front {
         Job to = default;
         var (text, name) = (Encoding.UTF8.GetBytes(Printer.Print(module)), Encoding.UTF8.GetBytes(entry));
         fixed (void* a = text, b = name) {
-            (to.Code, to.Names, to.CodeLength, to.NamesLength) = ((nint)a, (nint)b, text.Length, name.Length);
+            (to.Code, to.Names) = (new(a, text.Length), new(b, name.Length));
             return Done(made.Value.Shade, &to, null) ?? throw new InvalidOperationException("the system gave no memory for a shader");
         }
     }
@@ -103,13 +102,15 @@ public static unsafe partial class Front {
     /// <summary>Hands a job over and takes its file, or null without one. What the job says instead of a file is thrown.</summary>
     static byte[]? Done(nint entry, Job* job, ProgramIdentity? who) {
         if (entry == 0) throw Older("executables.puck or shaders.puck");
-        string[] texts = who is null ? [] : [who.Product, who.Company, who.Description, who.FileName, who.Version, who.VersionText ?? who.Version];
-        for (var i = 0; i < texts.Length; i++) job->Lengths[i] = 2 * texts[i].Length;
-        fixed (char* identity = string.Concat(texts)) {
-            job->Identity = (nint)identity;
-            var answer = ((delegate* unmanaged<nint, nint, long>)entry)((nint)job, made.Value.System);
+        fixed (char* product = who?.Product, company = who?.Company, description = who?.Description, file = who?.FileName, version = who?.Version, text = who?.VersionText ?? who?.Version) {
+            if (who is not null) {
+                Tree.View In(char* at, string text) => new(at, 2 * text.Length);
+                (job->Product, job->Company, job->Description, job->File) = (In(product, who.Product), In(company, who.Company), In(description, who.Description), In(file, who.FileName));
+                (job->Version, job->VersionText) = (In(version, who.Version), In(text, who.VersionText ?? who.Version));
+            }
+            var answer = ((delegate* unmanaged<Job*, nint, long>)entry)(job, made.Value.System);
             try {
-                var said = new ReadOnlySpan<byte>((void*)job->Made, checked((int)job->MadeLength));
+                var said = job->Made.Of<byte>();
                 if (answer == 0) return said.ToArray();
                 if (said.IsEmpty) return null;
                 var words = Encoding.UTF8.GetString(said);

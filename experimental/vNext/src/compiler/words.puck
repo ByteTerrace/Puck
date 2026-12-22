@@ -344,14 +344,8 @@ positional fn number(s: &State) {
 positional fn push(s: &State, byte: u8) { Said.add(&s.pool, byte, &s.book) }
 
 positional fn push_scalar(s: &State, scalar: u32 in 0..=0x10FFFF) {
-  if scalar < 0x80 {
-    push(&s, scalar)
-    return
-  }
-  // The first byte says how many follow it with six bits each.
-  let more: u32 = if scalar < 0x800 then 1 else if scalar < 0x10000 then 2 else 3
-  push(&s, ((0xF00 >> (more + 1)) & 0xFF) | ((scalar >> (6 * more)) & 0x3F))
-  for i in 1..=more { push(&s, 0x80 | ((scalar >> (6 * (more - i))) & 0x3F)) }
+  let made = Utf8.encode(scalar = scalar)
+  for i in 0..made.length { push(&s, (made.bytes >> (8 * i)) & 0xFF) }
 }
 
 // Reads the lines between `"""` and `"""`, each without the spaces that stand before the closing one.
