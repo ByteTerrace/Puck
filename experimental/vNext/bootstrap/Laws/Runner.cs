@@ -3,7 +3,8 @@ using System.Runtime.CompilerServices;
 
 namespace Puck.Laws;
 
-public sealed record Law(string Name, Action Check, Action<int>? Sample = null, bool Alone = false, int Within = 60);
+/// <param name="Before">Makes what the law needs, such as a node, before its time of <paramref name="Within"/> seconds begins.</param>
+public sealed record Law(string Name, Action Check, Action<int>? Sample = null, bool Alone = false, int Within = 60, Action? Before = null);
 
 public sealed class LawFailure(string message) : Exception(message) {
     public bool NotRun => Message.StartsWith("not run: ", StringComparison.Ordinal);
@@ -71,6 +72,7 @@ public static class Runner {
         new("node/populations", PopulationLaws.Moves),
         new("stub/ends", EndLaws.Choice),
         new("serve/saves", ServeLaws.Saves),
+        new("laws/limits", Schedule.Limits),
     ];
 
     // Beside the work, with `--all`: what is long, asks for a device, or says what a change costs. None of it holds a landing.
@@ -91,7 +93,7 @@ public static class Runner {
         new("std/p384-references", StdLaws.P384References),
         new("gpu/edits", GpuEdits.Edits),
         new("gpu/values", GpuValueLaws.DeviceValues, seed => GpuValueLaws.OnDevice(seed, 4), Alone: true),
-        new("played/run", PlayedLaws.Played, Alone: true),
+        new("played/run", PlayedLaws.Played, Alone: true, Before: PlayedLaws.Make),
     ];
 
     static IEnumerable<Law> All() {
