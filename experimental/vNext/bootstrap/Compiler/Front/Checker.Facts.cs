@@ -17,7 +17,8 @@ public sealed partial class Checker {
 
     /// <summary>Reads the <c>where</c> clauses that say facts. A name is a parameter, by its place in <paramref name="names"/>, or the result, as −1.</summary>
     /// <param name="inside">Whether the names are the members of a struct.</param>
-    List<Fact> Declared(IEnumerable<Syntax> clauses, IReadOnlyList<Variable> names, Variable? result, bool inside = false) {
+    /// <param name="sites">Takes, for each fact, where its comparison stands.</param>
+    List<Fact> Declared(IEnumerable<Syntax> clauses, IReadOnlyList<Variable> names, Variable? result, bool inside = false, List<Span>? sites = null) {
         var facts = new List<Fact>();
         var all = clauses.Where(c => c.Nodes.Count > 0).ToList();
         if (all.Count == 0) return facts;
@@ -79,6 +80,7 @@ public sealed partial class Checker {
                     NoFact(s, new($"A fact speaks of whole and fixed-point numbers up to 64 bits, and {Quoted(s.Text, "this")} names another") { Help = "Compare the numbers that it is made from." });
                     return;
                 }
+                sites?.Add(s.Span);
                 facts.Add(new Fact(sum.Names.Select(n => new FactName(n.Key.Root == result ? -1 : IndexOf(n.Key.Root!), n.Key.Leaf, (long)n.Value, n.Key.Lane)).OrderBy(n => (n.Of, n.Leaf, n.Lane)).ToArray(), by, s.Text));
             }
             var (left, right) = ((IEnumerable<(Term, BigInteger)>)[.. few, .. more.Select(n => (n.Of, -n.Times))], (IEnumerable<(Term, BigInteger)>)[.. more, .. few.Select(n => (n.Of, -n.Times))]);
@@ -104,18 +106,53 @@ public sealed partial class Checker {
             Error("T047", clauses[0].Span, new($"{FunctionSymbol.Said(f.Name)} is called from outside, where nothing can prove a fact") { Help = "Check its arguments in the body." }, Stand(clauses[0].Span, ""));
             return;
         }
-        var facts = Declared(clauses, f.Parameters, result);
-        // What the ranges alone rule out can never be called.
-        var outer = flow;
-        flow = new Flow();
-        foreach (var fact in facts.Where(x => !x.OfResult)) Learned(fact, OfParameters(f));
-        var never = f.Parameters.Any(p => Enumerable.Range(0, p.Type.Leaves.Count()).Any(leaf => PlaceIn(p.Type, leaf) is Ty.Plain { IsWhole: true, Type.IsVector: false } t && flow.Of(new Place(p, leaf, 1, -1, t)).IsEmpty));
-        flow = outer;
-        if (never) {
-            Error("T047", clauses[0].Span, new($"No arguments of {FunctionSymbol.Said(f.Name)} satisfy its `where`") { Help = "Compare it with the ranges of the parameters." }, Stand(clauses[0].Span, ""));
+        var sites = new List<Span>();
+        var facts = Declared(clauses, f.Parameters, result, sites: sites);
+        // A function that nothing can call is refused here, where its comparisons stand, and not at each call that fails to prove them.
+        var asked = Enumerable.Range(0, facts.Count).Where(i => !facts[i].OfResult).ToList();
+        if (Never(f, [.. asked.Select(i => facts[i])])) {
+            // The fewest that still cannot hold together: one is left out wherever the rest stay impossible without it.
+            foreach (var i in asked.ToList()) {
+                if (asked.Count > 1 && Never(f, [.. asked.Where(k => k != i).Select(k => facts[k])])) asked.Remove(i);
+            }
+            var apart = asked.Select(i => (At: sites[i], facts[i].Said)).DistinctBy(a => a.At).OrderBy(a => a.At.Start).ToList();
+            var said = apart.Select(a => $"`{a.Said}`").ToList();
+            Error("T047", apart[^1].At, new($"No arguments of {FunctionSymbol.Said(f.Name)} satisfy its `where`") {
+                Note = apart.Count == 1 ? $"{said[0]} cannot hold for numbers in the ranges of the parameters."
+                    : $"{string.Join(", ", said.SkipLast(1))} and {said[^1]} cannot {(apart.Count == 2 ? "both" : "all")} hold for numbers in the ranges of the parameters.",
+                Places = [.. apart.SkipLast(1).Select(a => (a.At, "cannot hold together with this"))],
+                Help = "Change one of these comparisons, or widen the range of a parameter.",
+            }, Stand(clauses[0].Span, ""));
             return;
         }
         f.Facts = f.Facts.Concat(facts).ToArray();
+    }
+
+    /// <summary>
+    /// Whether no arguments can meet these facts of the parameters of <paramref name="f"/>: together they leave a parameter no number in its range,
+    /// or all but one of them prove the opposite of that one, as <c>x &lt; y</c> does of <c>y &lt; x</c>.
+    /// </summary>
+    bool Never(FunctionSymbol f, IReadOnlyList<Fact> facts) {
+        var (outer, of) = (flow, OfParameters(f));
+        try {
+            flow = new Flow();
+            foreach (var fact in facts) Learned(fact, of);
+            if (f.Parameters.Any(p => Enumerable.Range(0, p.Type.Leaves.Count()).Any(leaf => PlaceIn(p.Type, leaf) is Ty.Plain { IsWhole: true, Type.IsVector: false } t && flow.Of(new Place(p, leaf, 1, -1, t)).IsEmpty))) {
+                return true;
+            }
+            if (Plants.Has(Plants.OppositeUnasked)) return false;
+            for (var k = 0; k < facts.Count; k++) {
+                flow = new Flow();
+                for (var i = 0; i < facts.Count; i++) {
+                    if (i != k) Learned(facts[i], of);
+                }
+                // A fact says that a sum is at most 0. Among whole numbers and the steps of fixed-point ones, its opposite is that the sum is at least 1.
+                if (Holds(new Fact(facts[k].Names.Select(n => n with { Times = -n.Times }).ToArray(), 1 - facts[k].Plus, facts[k].Said), of)) return true;
+            }
+            return false;
+        } finally {
+            flow = outer;
+        }
     }
 
     // ---- facts of a struct
@@ -141,6 +178,87 @@ public sealed partial class Checker {
             return Seq<Fact>.Empty;
         }
         return made.Facts;
+    }
+
+    // ---- facts of a module's state
+
+    /// <summary>
+    /// Reads what a module says of its state fields beside each other, after the <c>}</c> of its <c>state</c>. The start values have to satisfy it. It is
+    /// known where `begin`, `tick` or a function that takes the state begins, and proved where they end, return or hand the state on; between those places
+    /// the fields may be written one after the other.
+    /// </summary>
+    void FactsOfState(Syntax block) {
+        var clauses = block.Nodes.Where(n => n.Kind == SyntaxKind.Fact).ToList();
+        if (clauses.Count == 0) return;
+        if (module.Raw) {
+            Error("T047", clauses[0].Span, new("The state of a `raw` module can say nothing of its fields") { Note = "Other code may write its memory beside the module's own.", Help = "Ask for it where the fields are read." }, Stand(clauses[0].Span, ""));
+            return;
+        }
+        // In a fact they are names of numbers, as the members of a struct are in its own: no code reads the fields there.
+        var fields = module.Fields.Select((f, i) => new Variable(f.Variable.Name, f.Variable.Type, VariableKind.Local, f.Name, i)).ToArray();
+        if (fields.Any(v => v.Type.IsBroken)) return;
+        var facts = Declared(clauses, fields, null);
+        void Mentioned(Syntax at) {
+            if (at.Kind == SyntaxKind.Name && fields.Any(f => f.Name == at.Text)) {
+                notes.Remove(at.Span);  // It was read as a name of its own while the fact was bound.
+                Noted(at.Span, "", "state", at.Text, Uses.Reads);
+            }
+            foreach (var n in at.Nodes) Mentioned(n);
+        }
+        clauses.ForEach(Mentioned);
+        // A field that is a number is written by name, or through the state as a whole: both are seen. A member of a struct can be written through a reference to the struct.
+        if (facts.FirstOrDefault(f => f.Names.Any(n => n.Leaf != 0 || n.Lane >= 0 || fields[n.Of].Type is not Ty.Plain)) is { } inner) {
+            Error("T047", clauses[0].Span, new($"The state says something of whole fields that are numbers, and `{inner.Said}` names a part of one") { Help = "Say it of a struct's members after the struct, or keep the numbers as fields of their own." }, Stand(clauses[0].Span, ""));
+            return;
+        }
+        if (facts.FirstOrDefault(f => !f.Holds(n => Literals.Value(fields[n.Of].Type.Leaves.ElementAt(n.Leaf).Element, module.Fields[n.Of].Default[n.Leaf][0]))) is { } wrong) {
+            Error("R021", clauses[0].Span, new($"The start values of the state do not satisfy `{wrong.Said}`") { Help = "Give the fields start values that do." }, Stand(clauses[0].Span, ""));
+            return;
+        }
+        module.StateFacts = facts.ToArray();
+    }
+
+    /// <summary>The parameter through which a function has its module's state, where the state says something of its fields.</summary>
+    Variable? StateOf(FunctionSymbol f) => module.StateFacts.Count == 0 ? null : f.Parameters.FirstOrDefault(p => module.IsState(p.Type));
+
+    /// <summary>Whether what the state says names this field.</summary>
+    bool StateNames(Variable field) => module.StateFacts.Any(f => f.Names.Any(n => module.Fields[n.Of].Variable == field));
+
+    /// <summary>The fields as they are now: by their names, or behind a reference to the state.</summary>
+    Func<int, Expr?> StateNow(Expr? own) {
+        if (own is null) return i => ReadPlace(Whole(module.Fields[i].Variable));
+        var state = (Ty.Record)((Ty.Ref)own.Type).Target;
+        return i => MemberOf(Through(state, own, false), state, i);
+    }
+
+    void StateKnown(Variable? own) => StateKnown(own is null ? null : (Expr)new Read(Whole(own)));
+    void StateKept(Span at, string when, Variable? own) => StateKept(at, when, own is null ? null : (Expr)new Read(Whole(own)));
+
+    /// <summary>
+    /// Whether what the state says is proved here of the state that this function has behind a reference, or this place is never reached.
+    /// False for code that has its state by name, where a write keeps what is known of the other fields.
+    /// </summary>
+    bool StateStands() => where == Where.Function && StateOf(current) is { } own && (flow.Dead || module.StateFacts.All(f => Holds(f, StateNow(new Read(Whole(own))))));
+
+    /// <summary>Takes what the state says as known, here.</summary>
+    void StateKnown(Expr? own) {
+        if (module.StateFacts.Count == 0) return;
+        var now = StateNow(own);
+        foreach (var fact in module.StateFacts) Learned(fact, now);
+    }
+
+    /// <summary>Proves what the state says, here, or refuses.</summary>
+    void StateKept(Span at, string when, Expr? own = null) {
+        if (module.StateFacts.Count == 0) return;
+        var now = StateNow(own);
+        foreach (var fact in module.StateFacts) {
+            if (Holds(fact, now)) continue;
+            Error("R021", at, new($"Cannot prove `{fact.Said}` of the state {when}") {
+                Note = "The fields may be written one after the other. Here the module's other code, and the next tick, take what the state says for granted.",
+                Help = "Write the fields so that it holds again, or ask for it first with an `if`.",
+            }, Stand(at, ""));
+            return;
+        }
     }
 
     /// <summary>Finds a struct in <paramref name="type"/> that begins as its own facts forbid, the fact, and the value of an enum that carries it.</summary>

@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R011 placeholder
+fn f(v: [u8; 16], a: u32 in 0..16, b: u32 in 0..16) -> u8 { return if a + b < 16 then v[a + b + 1] else 0 }

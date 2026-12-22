@@ -346,6 +346,10 @@ fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
   64 bits, times constants, and the lengths of views, with `<`, `<=`, `==`,
   `>=` or `>`. Join several with `and`. `all(least <= greatest)` says it of each
   lane of two vectors (`T047`).
+- Comparisons that no arguments can meet together are refused where they stand,
+  as `where x < y and y < x` is, with each comparison that takes part (`T047`).
+  The checker finds those that leave a parameter no number in its range, and
+  those of which one is the opposite of what the others prove.
 - A struct says facts of its own members in a `where` after its `}`, as in
   `struct Span { low: i32 = 0 high: i32 = 0 } where low <= high`. They hold in
   every value of it: proved where one is made and at each write to a member
@@ -363,6 +367,37 @@ fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
 - Facts belong to the signature: other modules see them. A function that is
   called from outside, by a question or by foreign code, cannot have them.
 - `where T in ...` limits a type and comes first, in a `where` of its own.
+
+A module says what always holds between the fields of its state after the `}` of its `state`:
+
+```puck
+state {
+  vault: u32 in 0..=10000 = 10000
+  escrow: u32 in 0..=10000 = 0
+  purse: u32 in 0..=10000 = 0
+} where vault + escrow + purse == 10000
+
+export fn lock(own: &State, pay: u32 in 0..=10000) -> bool {
+  if pay > own.vault or pay > 10000 - own.escrow { return false }
+  own.vault = own.vault - pay
+  own.escrow = own.escrow + pay
+  return true
+}
+```
+
+- It names fields that are whole or fixed-point numbers, as a fact of a struct names its members. The start values
+  satisfy it (`R021`).
+- It is known where `begin`, `tick` and a function that takes `&State` begin, and after a call that was handed the state.
+  It is proved where they and `migrate` end, at each `return`, and before the state is handed to a function (`R021`).
+  Between those places the fields are written one after the other, as in `lock`.
+- A write of a whole-number field as itself plus or minus other names, such as `own.vault = own.vault - pay`, moves
+  what is known of a sum along: the two writes of `lock` give the sum back. The formula has to be exact, so `sat` and
+  `wrap` end it, and so does a fixed-point field.
+- After an `if` it holds if it held where both sides end. A loop that writes one of the fields loses it: the check
+  cannot yet say that it holds at each turn.
+- A script cannot write a field that it names; it calls a function that takes `&State`. A test that sets such a field
+  of a `stack(State)` restores what the state says before it calls a function with it.
+- A `raw` module's state says nothing of its fields (`T047`), since other code may write its memory.
 
 ### Functions that call themselves
 
@@ -519,8 +554,8 @@ fn total(count: u32 in 0..=9) -> u32 {
 `where T in any` says that a function or a struct does not care what `T` is.
 
 ```puck
-export fn place(of: [T], that: fn(it: T) -> bool) -> u32? where T in any {
-  for i in 0..length(of) { if that(it = of[i]) { return i } }
+export fn find_index(items: [T], predicate: fn(it: T) -> bool) -> u32? where T in any {
+  for i in 0..length(items) { if predicate(it = items[i]) { return i } }
   return none
 }
 
@@ -539,7 +574,7 @@ let slot = Lists.find_index(items = units, predicate = (it) { it.owner == 0 }) e
 - Only a result can be `T?` in such a function. In a struct a member can be one,
   but a function that leaves `T` open cannot read it.
 - The function is checked once, where it stands, so its callers never see a
-  mistake inside it. An `property` draws `u32` for `T`, since code that only moves and
+  mistake inside it. A `property` draws `u32` for `T`, since code that only moves and
   compares values treats all types alike.
 - One type parameter, and no other clause beside it but [facts](#facts).
 - Types that lie in memory alike share one copy of the code. It is the code
@@ -551,12 +586,33 @@ A struct can leave a type open too, and is then a struct for each type:
 export struct Queue { items: [T; 32] first: u32 in 0..32 = 0 count: u32 in 0..=32 = 0 } where T in any
 export fn push(to: &Queue(T), it: T) -> bool where T in any { ... }
 
-state { Queues.Queue(s.Queue(Order) }
+state { orders: Queues.Queue(Order) }
 ```
 
 `Queue(Order)` is as any other struct in state, saves, edits and exports. Written as
 `Queue(count = 1, ...)` it takes its type from the place it goes into, or
 from its members. A `raw` module cannot export functions that leave a type open.
+
+### Queries
+
+`count`, `sum`, `any`, `all`, `min` and `max` take a loop and give one answer: what the loop goes over, a `where` that
+picks the steps, and a block whose one value is that of each step.
+
+```puck
+let moored = count(for b in boats where b.moored)
+let tonnage = sum(for b in boats where b.moored { b.cargo })
+let alert = any(for b in boats where b.distress)
+let open = all(for d in depths { d >= 4 })
+let deepest = max(for (id, b) in boats where not b.moored { b.draft }) else 0
+```
+
+- The loop goes over a range, the elements of an array or a view, or the members of a population, as `for` does.
+  Without a block, the value of a step is what it goes over: `sum(for i in 0..8)` is 28.
+- `count` gives a `u32` up to the most steps, and takes no block (`T018`). `any` is `false` and `all` is `true` where no
+  step is picked; `all` needs a block. `sum` takes numbers whose sum over the most steps fits their type (`R001`
+  otherwise: give the block a wider type). `min` and `max` give `T?`, `none` where no step is picked.
+- What the `where` says holds in the block, as `where d > 0 { 100 / d }` needs.
+- A query runs where a loop does, in a function or a tick, and not in a constant or a shader (`E002`).
 
 ### Operators and loops
 
@@ -612,6 +668,12 @@ declares one. Bare integer endpoints give `u32`, or `i32` if either is
 negative. `while c bound N` tests before each iteration. Only node code
 permits `while c unbounded`.
 
+`for d in depths` goes over the elements of an array, a view or a table of
+numbers, first to last. It is `for i in 0..length(depths)` with `d` standing
+for `depths[i]`: it is checked as that loop and compiles to the same code.
+The element is read and not written, and is a value (`T048`): to change an
+element, or to go over structs that hold arrays, count and write `depths[i]`.
+
 `bound N` sets the iteration limit (at most 2³² − 1). A counted loop ends by
 itself and needs none, unless its range allows more iterations than that, as
 `0..n` does for any `n: u64`. Exceeding the limit faults before a counted loop starts or
@@ -661,7 +723,24 @@ For vectors the same three built-ins read all the lanes.
 
 A constant table takes the same lists: `[[u8; wide]; tall]` is a list of rows,
 `[u8; 4]` may be `"WASD"`, and `[for y in 0..3 { [for x in 0..5 { y * x }] }]`
-works out rows. `cave[y][x]` reads one element, in shaders too, and `cave[y]`
+works out rows. A block is a value where a constant takes one, in a table formula, as an element of a list and as the
+whole of a typed constant: its statements run, and its last expression on each way is the value.
+
+```puck
+const squares: [u32; 4] = [for i in 0..4 {
+  let p = primes[i]
+  p * p
+}]
+const largest: u32 = {
+  var most: u32 = 0
+  for i in 0..4 { most = max(most, primes[i]) }
+  most
+}
+```
+
+The compiler runs it as a function of its own, with the counters of the formulas around it as parameters, so a function
+that serves one constant is written in its place. Outside a constant a block has no value (`S001`), and a constant
+without a type is no block (`T022`). `cave[y][x]` reads one element, in shaders too, and `cave[y]`
 is a view of a row where the elements are single values.
 
 A constant table may leave its count to its list, and other constants can take
@@ -868,7 +947,7 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 - A loop costs what the living cost, and a look at one word for each 64 places. A loop that adds members notes their names first.
 - After a removal no reference to a member of that population is used any more (`E014`), since it can be the one that went.
 - Members can have [scripts](#scripts), as in `flock[id].graze(bites = 3)`.
-- A member can hold arrays, such as `Queues.Queue(s.Queue(Order)`. `add(Unit(side = 1))` makes it in its place, and
+- A member can hold arrays, such as `orders: Queues.Queue(Order)`. `add(Unit(side = 1))` makes it in its place, and
   `add(other)` copies one that lies elsewhere. It is not a value then: `for u in units` and `if let u = units[id]` name it where
   it lies, to read, and with `&` to write. So it ends with a removal like any reference,
   and with a call through the input of the module that has it.
@@ -977,6 +1056,32 @@ tick { if pressed and not knock.running { knock(at = 2) } }
   function, is refused (`E016`), but for the members of a population.
 - `knock.running` says whether it runs. `knock.ticks_left` is the number of ticks until it goes on, or 0. A function can ask only `running`,
   since `ticks_left` needs the world's tick. A pass reads `shown(knock.running)` and `shown(knock.ticks_left)`.
+
+**A part that something can end.** `until c { ... } else { ... }` runs its block until `c` holds, and
+`until 3 seconds { ... }` (or `ticks`) until that time is over. The `else` can be left out.
+
+```puck
+script cast() {
+  let before: u32 = pulses
+  until staggered {
+    for i: u32 in 0..4 {
+      wait 0.5 seconds
+      pulses = sat(pulses + 1)
+    }
+  } else {
+    pulses = before
+  }
+}
+```
+
+- The end is asked where the script enters the block, and in every tick in which it waits inside. When it has come,
+  the script leaves the block from wherever it waits, also out of loops and branches, and runs the `else` in that tick.
+  A block that ends by itself skips the `else`.
+- Of several `until` around one `wait`, the outermost is asked first. If it ends, the inner ones and their `else` do not run.
+- The condition is asked again after each `wait`, so a local that it reads is kept like one that code after the `wait`
+  reads, and declares its type (`A013`). A local of the block is gone in the `else`.
+- While a script waits inside an `until`, it goes on every tick to ask, so its `ticks_left` is 1 there.
+- `until` stands only in a script (`E015`).
 
 **One for each.** With a first parameter `car: &Car`, each `Car` in an array of the state has a script of its own.
 
@@ -1444,5 +1549,13 @@ a correction because the checker suppresses dependent diagnostics.
 `puckc explain T011` shows each rejected program and its correction on one
 line. Choose a case such as `puckc explain T011.stack`, or a code with one
 example such as `puckc explain R001`, to see the compiler’s message.
-`front/explained` checks that each [example](../bootstrap/Compiler/Products/Explain.Codes.cs)
-reports only its own code and that the correction passes.
+The examples are files in [explain](../explain/says.txt), built into `puckc`: `says.txt` says what each code
+means, `CODE.puck` is refused and `CODE.fixed.puck` corrects it. `front/explained` checks that each example
+reports only its own code, that the correction passes, and that each file there belongs to an entry.
+
+A file whose comments say what the check says of it is a [case](../cases/README.md): `// says R001` beside a line expects
+that diagnostic there, with how its edit is trusted and texts that it holds, and `// edits mend it` that its edits make a
+program that checks. `puckc check` of a case passes when the check says what the case says, and `--fix` leaves the case as
+it is. `puckc check --each cases` checks each file there as a program of its own, and `puckc check --say <path>` writes what
+the check says into a file. A code block of a page that begins with `module` is a whole program, and `--each` checks it;
+each paragraph of another block has to read as a part of one.

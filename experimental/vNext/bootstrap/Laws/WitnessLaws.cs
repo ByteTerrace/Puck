@@ -150,7 +150,7 @@ static class WitnessLaws {
 
     /// <summary>Calls <paramref name="f"/> <paramref name="runs"/> times, each to at most <paramref name="most"/> expressions, and holds what it computes to its claims. <paramref name="which"/> names the program in a failure.</summary>
     static void Ask(Tally tally, Func<string, ModuleSymbol?> modules, ModuleSymbol module, FunctionSymbol f, int runs, int most, int seed, string which, Func<string> text) {
-        // The last parameter of an example, an `property` or a `workload` is the address of its report.
+        // The last parameter of an example, a `property` or a `workload` is the address of its report.
         var made = new[] { FunctionSymbol.Example, FunctionSymbol.Every, FunctionSymbol.Usual }.Any(k => f.Name.LastIndexOf(FunctionSymbol.Made, StringComparison.Ordinal) is >= 0 and var last && f.Name.AsSpan(last).StartsWith(k));
         var rng = new Random(seed);
         // Each type is as good as another for one that the function leaves open: with a room of its own it moves all that lies behind it.

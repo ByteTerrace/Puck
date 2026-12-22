@@ -1,0 +1,4 @@
+// edits mend it
+module Lift
+// says E004 placeholder, T033 fix
+fn twice(x: fixed64) -> fixed64 { return twice(x) }

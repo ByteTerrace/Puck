@@ -1,0 +1,6 @@
+module Purse
+fn left(bag: u32, taken: u32) -> u32 where taken <= bag { return bag - taken }
+fn after(bag: u32, asked: u32) -> u32 {
+  if asked <= bag { return left(bag = bag, taken = asked) }
+  return 0
+}

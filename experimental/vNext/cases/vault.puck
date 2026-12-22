@@ -1,0 +1,67 @@
+/// A vault that keeps count of its coins in three places. The state says once that none is ever lost, and that the
+/// price window is in order; the functions move coins with two writes each, and the check proves what the state says
+/// where each of them ends.
+module Vault
+
+/// All the coins there are.
+export const total_coins: u32 = 10000
+
+state {
+  // Coins that are free.
+  vault: u32 in 0..=total_coins = total_coins
+  // Coins that a trade holds until it is settled.
+  escrow: u32 in 0..=total_coins = 0
+  // Coins that were paid out.
+  purse: u32 in 0..=total_coins = 0
+  // The lower end of the price window.
+  low: i32 in 0..=1000 = 100
+  // Its upper end.
+  high: i32 in 0..=1000 = 500
+} where vault + escrow + purse == 10000 and low <= high
+
+/// Holds `pay` coins for a trade, or returns `false` if the vault has fewer.
+export fn lock(own: &State, pay: u32 in 0..=total_coins) -> bool {
+  if pay > own.vault or pay > total_coins - own.escrow { return false }
+  own.vault = own.vault - pay
+  own.escrow = own.escrow + pay
+  return true
+}
+
+/// Pays `pay` held coins out, or returns `false` if fewer are held.
+export fn settle(own: &State, pay: u32 in 0..=total_coins) -> bool {
+  if pay > own.escrow or pay > total_coins - own.purse { return false }
+  own.escrow = own.escrow - pay
+  own.purse = own.purse + pay
+  return true
+}
+
+/// Moves the price window up by `step`, or leaves it where it would pass the highest price.
+export fn shift_window(own: &State, step: i32 in 0..=200) {
+  if own.high > 1000 - step { return }
+  own.low = own.low + step
+  own.high = own.high + step
+}
+
+/// Holds and settles one trade.
+export fn trade(own: &State, amount: u32 in 1..=500) -> bool {
+  if not lock(own = &own, pay = amount) { return false }
+  return settle(own = &own, pay = amount)
+}
+
+tick {
+  if vault >= 3 and purse <= total_coins - 3 {
+    vault = vault - 3
+    purse = purse + 3
+  }
+  let done = trade(own = &state, amount = 100)
+}
+
+example {
+  let own = stack(State)
+  lock(own = &own, pay = 250)
+  own.vault == 9750 and own.escrow == 250 and own.purse == 0
+  settle(own = &own, pay = 100)
+  own.escrow == 150 and own.purse == 100
+  shift_window(own = &own, step = 50)
+  own.low == 150 and own.high == 550
+}

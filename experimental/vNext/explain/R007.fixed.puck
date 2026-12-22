@@ -1,0 +1,2 @@
+module Round
+fn whole(x: fixed64 in -1000..=1000) -> i32 { return round(x) }

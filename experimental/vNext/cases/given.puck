@@ -1,4 +1,5 @@
-/// Constants that are worked out from tables and blocks, beside a constant of another's type and a missing answer.
+/// Constants that are worked out from tables and blocks, or are blocks, beside a constant of another's type and a
+/// missing answer.
 module Given
 import Primes
 
@@ -19,6 +20,16 @@ fn count(n: u32 in 0..=9, that: fn(i: u32) -> bool) -> u32 {
 }
 
 const all = total(v = primes)
+// A block is a value where a constant takes one: its last expression, after its statements.
+const squares: [u32; 4] = [for i in 0..4 {
+    let p = primes[i]
+    p * p
+  }]
+const largest: u32 = {
+  var most: u32 = 0
+  for i in 0..4 { most = max(most, primes[i]) }
+  most
+}
 const even = count(n = 9, that = (i) { i % 2 == 0 })
 
 export fn below(n: u64 in 0..100) -> bool { return Primes.previous_prime(n = n) == 2 }
@@ -26,6 +37,9 @@ export fn below(n: u64 in 0..100) -> bool { return Primes.previous_prime(n = n) 
 example {
   in_page == 4095
   all == 17
+  squares[3] == 49
+  squares[1] == 9
+  largest == 7
   even == 5
   below(n = 3)
   not below(n = 4)

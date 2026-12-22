@@ -1,0 +1,12 @@
+// Missing: a block cannot leave with `if i == 3 { return }`.
+module Handed
+fn each(do: fn(i: u32)) { for i in 0..9 { do(i = i) } }
+fn f() -> u32 {
+  var n: u32 = 0
+  each(do = (i) {
+    // says T044 placeholder
+    if i == 3 { return }
+    n = i
+  })
+  return n
+}

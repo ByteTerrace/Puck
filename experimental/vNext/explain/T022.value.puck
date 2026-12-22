@@ -1,0 +1,1 @@
+module Quiet fn tell() { } fn f() -> u32 { let n = tell() return 1 }

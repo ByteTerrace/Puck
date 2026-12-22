@@ -1,0 +1,6 @@
+// Missing: `if let` and `match` cannot be expressions, as in `let goal = if let t = flock[id] then t.at else here`.
+module Flock
+struct Sheep { at: i32 = 0 }
+state { flock: [Sheep; ..=8] leader: flock.Id here: i32 = 0 }
+// says S001 placeholder
+tick { here = if let t = flock[leader] then t.at else here }

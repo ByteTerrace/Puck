@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R017 placeholder
+fn f(e: fixed64) -> bool { let x = e * 0.5 return x == e * 0.5 }

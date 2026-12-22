@@ -273,6 +273,7 @@ public static partial class LocalPlayer {
             }
             foreach (var b in last.Plan.Blocks.Skip(1))
                 Print(b.Key, last.Layouts[b.Layout].Root, arena.Slice((int)b.Offset, (int)b.Size), called);
+            Waiting(end.Tick);
             if (end.Plan != latest.Worlds.Single(w => w.World == world.World).Plan.Hash) {
                 behind++;
                 Console.Error.WriteLine($"World `{world.World}` does not run your latest edit. The line above with `refused` says why; without one, the play ended first.");
@@ -291,6 +292,30 @@ public static partial class LocalPlayer {
     internal static string Number(Kind kind, ReadOnlySpan<byte> bytes) {
         var n = Int.Read(kind, bytes);
         return kind == Kind.Bool ? n.IsZero ? "false" : "true" : Bounds.Spell(kind, n);
+    }
+
+    /// <summary>The lines that <see cref="Print"/> wrote of the world printed last.</summary>
+    static readonly List<string> printed = [];
+
+    static void Said(string line) {
+        Console.WriteLine(line);
+        printed.Add(line);
+    }
+
+    /// <summary>
+    /// Says of each script that has waited at a `wait until` for ten seconds of ticks at 60 a second, or more, when the run ends, since
+    /// when: a condition that never holds keeps it there, and nothing else would say so.
+    /// </summary>
+    static void Waiting(ulong tick) {
+        var due = new Dictionary<string, ulong>();
+        foreach (var line in printed) {
+            if (line.Split(" = ") is [var name, var value] && name.EndsWith(".due", StringComparison.Ordinal) && ulong.TryParse(value, out var n)) due[name[..^4]] = n;
+        }
+        foreach (var line in printed) {
+            if (line.Split(" = ") is not [var name, var at] || !name.EndsWith(".at", StringComparison.Ordinal) || !at.StartsWith("until_", StringComparison.Ordinal)) continue;
+            if (due.TryGetValue(name[..^3], out var since) && since > 0 && tick >= since + 600) Console.WriteLine($"{name[..^3]} has waited at `{at}` since tick {since}, {tick - since} ticks: its condition has not held since then");
+        }
+        printed.Clear();
     }
 
     static void Print(string name, LType type, ReadOnlySpan<byte> bytes, IReadOnlyDictionary<uint, string> called) {
@@ -314,20 +339,20 @@ public static partial class LocalPlayer {
                 for (var i = 0; i < p.Capacity; i++) {
                     if ((bytes[i / 8] >> (i % 8) & 1) != 0) living.Add(i);
                 }
-                Console.WriteLine($"{name}.count = {living.Count}");
+                Said($"{name}.count = {living.Count}");
                 foreach (var i in living) Print($"{name}[{i}]", p.Element, bytes[(pool.Slots + (i * pool.Stride))..], called);
                 break;
             case HandleType h:
                 var (place, generation) = (BinaryPrimitives.ReadUInt32LittleEndian(bytes), BinaryPrimitives.ReadUInt32LittleEndian(bytes[4..]));
-                Console.WriteLine($"{name} = {(generation == 0 ? "nobody" : $"{called.GetValueOrDefault(BinaryPrimitives.ReadUInt32LittleEndian(bytes[8..]), h.Pool)}[{place}], generation {generation}")}");
+                Said($"{name} = {(generation == 0 ? "nobody" : $"{called.GetValueOrDefault(BinaryPrimitives.ReadUInt32LittleEndian(bytes[8..]), h.Pool)}[{place}], generation {generation}")}");
                 break;
             case VecType v:
                 var lanes = new string[v.Count];
                 for (var i = 0; i < lanes.Length; i++) lanes[i] = Number(v.Element, bytes[(i * v.Element.Size)..]);
-                Console.WriteLine($"{name} = ({string.Join(", ", lanes)})");
+                Said($"{name} = ({string.Join(", ", lanes)})");
                 break;
             case ScalarType s:
-                Console.WriteLine($"{name} = {Number(s.Kind, bytes)}");
+                Said($"{name} = {Number(s.Kind, bytes)}");
                 break;
             case EnumType e:
                 var value = Number(e.Whole, bytes);
@@ -336,7 +361,7 @@ public static partial class LocalPlayer {
                     break;
                 }
                 var present = e.Values.FirstOrDefault(v => v.Number.ToString() == value);
-                Console.WriteLine($"{name} = {present?.Key ?? value}");
+                Said($"{name} = {present?.Key ?? value}");
                 if (present?.Of is { } of) Print($"{name}.{present.Key}", of, bytes[Measure.Named(e, LayoutRule.State).Room..], called);
                 break;
         }

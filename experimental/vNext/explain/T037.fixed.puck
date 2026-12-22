@@ -1,0 +1,3 @@
+module Light
+enum Phase { idle busy }
+fn busy(p: Phase) -> bool { return p == .busy }

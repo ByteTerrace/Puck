@@ -1,0 +1,7 @@
+raw module Four
+fn mixed(v: u64x4) -> u64x4 {
+  let room = stack(16)
+  store(u64, room, v.x)
+  return v ^ (v >> 7)
+}
+export fn f(p: [u8; 32]) -> u64 { return mixed(v = load(u64x4, p)).x }

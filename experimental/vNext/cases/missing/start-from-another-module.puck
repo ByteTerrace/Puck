@@ -1,0 +1,12 @@
+// Missing: another module cannot start `Door.knock()` without an exported function that starts it.
+module Hall
+input door: Door
+// says N010 placeholder
+tick { door.knock() }
+
+module Door
+export state { shut: bool = false }
+script knock() {
+  wait 1
+  shut = true
+}

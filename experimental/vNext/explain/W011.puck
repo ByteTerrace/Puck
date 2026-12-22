@@ -1,0 +1,11 @@
+raw module sched
+state { worlds: u32 = 0 }
+export fn run(host: Host, node: &State, boot: ptr) -> u32 { return 0 }
+node Box {
+  os windows
+  rate 60
+  worlds 16
+  retiring 0
+  entry sched()
+  budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }
+}

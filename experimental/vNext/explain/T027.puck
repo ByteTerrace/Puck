@@ -1,0 +1,2 @@
+module Kinds
+enum Place: fixed64 { left = 0 right = 1 }

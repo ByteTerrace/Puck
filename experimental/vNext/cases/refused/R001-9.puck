@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R001 placeholder
+fn f(a: i32x2, b: i32x2) -> bool { return all((abs(a) + a) > wrap(max(a * b, a))) }

@@ -881,14 +881,11 @@ workload(i: u64 in 0..256, tick: u64 in 0..1024, grounded: bool) {
 }
 
 // Deterministic velocities for `SpatialGrid.stress`, within 0.5 m/s per lane.
-const drift: [fixed64x3; 256] = [for k in 0..256 { swirl(k = k) }]
-
-// Returns a velocity within 0.5 m/s in each lane.
-fn swirl(k: u32 in 0..256) -> fixed64x3 {
-  let word = Chance.splitmix64(seed = 0, index = k)
-  let parts: u64x3 = (word, word >> 16, word >> 32)
-  return from_raw(i64(parts & greatest(u16))) - 0.5
-}
+const drift: [fixed64x3; 256] = [for k in 0..256 {
+    let word = Chance.splitmix64(seed = 0, index = k)
+    let parts: u64x3 = (word, word >> 16, word >> 32)
+    from_raw(i64(parts & greatest(u16))) - 0.5
+  }]
 
 /// Advances a flock by one step: rebuilds the spatial grid over `agents` with cell width `width`, queries up to
 /// `budget` candidates within `width` per agent (keeping up to `kept` nearest), runs `evaluate`, and writes updated

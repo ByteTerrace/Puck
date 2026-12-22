@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R002 placeholder
+fn zero(n: i32) -> i32 { if n == 0 { return 0 } let d: i32 in -10..=0 = clamp(n) return 1 / d }

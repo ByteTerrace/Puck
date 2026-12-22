@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+struct Sum { n: u32 in 0..=8 }
+// says R015 placeholder
+fn f(h: [bool; 8]) { var s = Sum(n = 0) for i in 0..8 { s.n += 1 if h[i] { s = Sum(n = 7) } } }

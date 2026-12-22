@@ -1,0 +1,5 @@
+module Half
+fn same(e: fixed64) -> bool {
+  let x = e * 0.5
+  return x == e * 0.5
+}

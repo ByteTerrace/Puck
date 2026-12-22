@@ -1,0 +1,5 @@
+module Power
+fn fifth(x: fixed64) -> fixed64 {
+  let square: fixed64 = x * x
+  return square * square * x
+}

@@ -1,0 +1,2 @@
+module Odd
+fn f(a: u8, b: u8) -> bool { return a != b }

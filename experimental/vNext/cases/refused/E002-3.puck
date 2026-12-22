@@ -1,0 +1,5 @@
+raw module Wrong
+struct Box { view: [u8] }
+// A query runs where a loop does, and no constant asks one.
+// says E002 placeholder
+const n: u32 = count(for i in 0..8 where i > 3)

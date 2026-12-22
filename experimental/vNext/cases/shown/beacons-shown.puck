@@ -1,0 +1,21 @@
+// An interpolated float cannot stand for a fixed-point member: a struct read with `shown` is not compared whole.
+module Court
+struct Light { ink: u32x3 power: fixed64 }
+state { lights: [Light; 2] }
+fn same(a: T, b: T) -> bool where T in any { return a == b }
+pass ink: compute(2) { kernel(i: element_index) -> u32x3 { shown(lights[i].ink) } }
+pass repeated: compute(2) {
+  kernel(i: element_index) -> u32 {
+    return if same(a = ink[i], b = ink[0]) and ink[i] == ink[0] then 1 else 0
+  }
+}
+pass matches: compute(2) {
+  kernel(i: element_index) -> u32 {
+    // says E007 placeholder, E007 placeholder
+    let other = if i == 0 then shown(lights[1]) else shown(lights[0])
+    // says E007 placeholder
+    let equal = same(a = shown(lights[i]), b = other)
+    // says E007 placeholder
+    return if equal and shown(lights[i]) == other then 1 else 0
+  }
+}

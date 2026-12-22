@@ -41,7 +41,8 @@ that it wrote. Everything each law wrote is in `out/laws/said.txt` after the run
 
 | Change | What to run |
 |---|---|
-| What an `property` or `example` would miss | `puckc plant <path>`, which is no law |
+| What a `property` or `example` would miss | `puckc plant <path>`, which is no law |
+| A program and what the check must say of it | a file in [cases](cases/README.md), `puckc check --each cases` and `front/cases` |
 | Checker diagnostics and fixes | `front/refused` and `front/explained` |
 | A rule that gives or narrows a range | `front/ranges-hold` and `front/ranges-plants` |
 | A whole state started over (`own = State()`) | `front/restart` |

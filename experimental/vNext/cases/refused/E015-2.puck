@@ -1,0 +1,6 @@
+// edits mend it
+module Doors
+tick {
+  // says E015 placeholder
+  wait until shut > 1
+}

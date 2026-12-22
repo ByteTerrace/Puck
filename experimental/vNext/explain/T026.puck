@@ -1,0 +1,2 @@
+module Count
+fn bump(n: &u32) { }

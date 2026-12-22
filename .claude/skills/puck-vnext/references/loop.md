@@ -107,6 +107,8 @@ dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- 
 |---|---|
 | `front/examples` | Engine `example` and `property` blocks in both interpreter and native code |
 | `front/refused` | Checker diagnostics and fixes |
+| `front/cases` | Each file under `experimental/vNext/cases` as a program of its own: it says what its `// says` comments say, or checks and its examples hold (`puckc check --each experimental/vNext/cases` does the same) |
+| `front/explained` | Each example under `experimental/vNext/explain` reports only its own code, and its correction passes |
 | `front/proofs-hold` | Proved-range soundness on generated programs |
 | `usual/records` | World call records, `workload` blocks, and replay agreement |
 | `node/as-written` | Every world ends in the same state in the node and in the interpreter |

@@ -1,0 +1,3 @@
+module Tones
+export enum Tone { low high }
+export fn tone() -> Tone { return .low }

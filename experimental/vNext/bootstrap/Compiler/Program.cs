@@ -28,9 +28,14 @@ public static class Program {
                                                   --against finds the first difference in that field through tick n.
                                                   Without a field, tell why the world stopped: the tick that failed, its line
                                                   and the values there.
-        puckc check <path>... [--fix] [--json]    Check sources and run examples and `property` tests. --fix applies
+        puckc check <path>... [--fix] [--json] [--each] [--say]
+                                                  Check sources and run examples and `property` tests. --fix applies
                                                   edits marked as fixes in place, even if errors remain.
                                                   --json prints diagnostics as JSON Lines and omits file update notices.
+                                                  A file with `// says` comments is a case: it passes when the check says
+                                                  what it says, and --fix leaves it. --each checks each file under the
+                                                  paths as a program of its own.
+                                                  --say writes into each file what the check says of it.
         puckc plant <path>... [--only <function>] [--all]
                                                   Plant simple mistakes in the functions that `property` and `example` reach, one at a time, and tell
                                                   which ones no block notices, each with an input that shows it. Exits with 1 if there are any.
@@ -131,6 +136,8 @@ public static class Program {
         string? recording = null, worldName = null;
         string? only = null;
         var runs = Times.Runs;
+        var each = false;
+        var say = false;
         var most = 24;
         var (fresh, frames, headless, dice, listing, upper, weave, low) = (false, false, false, (string?)null, false, false, false, false);
         for (var i = 1; i < args.Length; i++) {
@@ -188,6 +195,8 @@ public static class Program {
                 case "--runs" when args[0] == "times" && i + 1 < args.Length: runs = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
                 case "--most" when args[0] == "numbers" && i + 1 < args.Length && int.TryParse(args[i + 1], out var rows) && rows > 0: most = rows; i++; break;
                 case "--json" when args[0] == "check": json = true; break;
+                case "--each" when args[0] == "check": each = true; break;
+                case "--say" when args[0] == "check": say = true; break;
                 case "--only" when args[0] == "plant" && i + 1 < args.Length: only = args[++i]; break;
                 case "--all" when args[0] == "plant": weave = true; break;
                 case var option when option.StartsWith("--", StringComparison.Ordinal):
@@ -262,6 +271,18 @@ public static class Program {
             }
             Table("The values that are written most:", counted.Rows);
             Table("The values with more than one spelling:", counted.Rows.Where(r => r.Ways.Count > 1));
+            // A number that several constants name is either one thing defined more than once, which wants one definition and
+            // other names made of it, or several things that happen to be equal. Only the author knows which; the list shows where to look.
+            var named = ReferencePages.Worths(paths.Count > 0 ? [paths] : Programs.All(Programs.Home()!)).GroupBy(w => w.Worth).Where(g => g.Count() > 1)
+                .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal).ToList();
+            if (named.Count > 0) {
+                Console.WriteLine();
+                Console.WriteLine($"The numbers that more than one constant names ({named.Count:N0}):");
+                Console.WriteLine($"{"value",18} {"names",9}  constants");
+                foreach (var g in named.Take(most)) {
+                    Console.WriteLine($"{g.Key,18} {g.Count(),9:N0}  {string.Join(", ", g.Take(6).Select(w => w.Name))}{(g.Count() > 6 ? $", and {g.Count() - 6} more" : "")}");
+                }
+            }
             return 0;
         }
         if (args is ["times", ..] && paths.Count == 0) {
@@ -289,6 +310,11 @@ public static class Program {
         var shelf = Shelf.Of(output);
         try {
             if (args[0] == "plant") return Plant(paths, only, weave);
+            if (args[0] == "check" && say) {
+                foreach (var file in Cases.SayEach(paths)) Console.WriteLine($"wrote what the check says into {file}");
+                return 0;
+            }
+            if (args[0] == "check" && each) return Each(paths);
             if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, cores, headless || ticks != 0, frames, low, shelf);
             if (args[0] == "ask" && listing) {
                 return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
@@ -397,6 +423,22 @@ public static class Program {
         }
     }
 
+    /// <summary>Checks each `.puck` file under <paramref name="paths"/> as a program of its own, with the standard modules that it imports, and
+    /// says which do not say or do what they should: a case (<see cref="Cases"/>) what it says, another program that it checks and that
+    /// its examples and properties hold.</summary>
+    static int Each(List<string> paths) {
+        var (files, told) = Cases.Each(paths);
+        var wrong = 0;
+        for (var i = 0; i < files.Count; i++) {
+            if (told[i].Count == 0) continue;
+            wrong++;
+            Console.WriteLine($"{Path.GetRelativePath(Directory.GetCurrentDirectory(), files[i])}:");
+            foreach (var t in told[i]) Console.WriteLine("  " + t.ReplaceLineEndings("\n  "));
+        }
+        Console.WriteLine(wrong == 0 ? $"All {files.Count} programs say and do what they should." : $"{wrong} of {files.Count} programs say or do otherwise.");
+        return wrong == 0 ? 0 : 1;
+    }
+
     static int Plant(List<string> paths, string? only, bool all) {
         var files = Files.Find(paths);
         var root = Files.Root(files);
@@ -407,7 +449,7 @@ public static class Program {
             if (Planting.Say(sources, s, only, all, Console.WriteLine) is { } places) found += places;
             else silent.Add(s.Path);
         }
-        if (silent.Count == asked.Count) throw new IOException(asked.Count == 1 ? $"{silent[0]} has no `property` and no `example`" : "none of these has an `property` or an `example`");
+        if (silent.Count == asked.Count) throw new IOException(asked.Count == 1 ? $"{silent[0]} has no `property` and no `example`" : "none of these has a `property` or an `example`");
         if (silent.Count > 0) Console.WriteLine($"{silent.Count} {(silent.Count == 1 ? "file has" : "files have")} no `property` and no `example`: {string.Join(", ", silent)}");
         return found == 0 ? 0 : 1;
     }
@@ -416,6 +458,15 @@ public static class Program {
         var all = Shelf.Of(sources);
         if (shelf.Take("clean", all) is not null) {
             if (!json) Console.WriteLine("All checks passed. Reused cached results.");
+            return 0;
+        }
+        // A case passes when the check says what it says, and is never edited by --fix.
+        if (sources.Any(Cases.Speaks)) {
+            var told = Cases.Check(sources, new Session(shelf, pieces));
+            foreach (var t in told) Console.WriteLine(t);
+            if (told.Count > 0) return 1;
+            shelf.Keep("clean", all, () => []);
+            if (!json) Console.WriteLine("All checks passed. The case says what the check says of it.");
             return 0;
         }
         // What trials need once is made while the sources are checked.
@@ -427,16 +478,22 @@ public static class Program {
         Diagnostic[] Wrong() => [.. result.All.Count > 0 ? result.All : trials.Try(result), .. result.Remarks];
         int Told(Diagnostic[] wrong) {
             var exit = Report(wrong, json);
-            if (!json && exit == 0) Console.WriteLine(trials.Passed(result));
+            // The code of every module is made before the program is called good, not only what the tests run.
+            if (exit == 0 && result.All.Count == 0 && Cases.Unmade(result) is { Count: > 0 } unmade) {
+                foreach (var line in unmade) Console.Error.WriteLine(line);
+                return 1;
+            }
+            if (!json && exit == 0) Console.WriteLine(trials.Passed(result) + Untested(sources, root));
             else if (!json && trials.Said() is { } said) Console.WriteLine(said);
             return exit;
         }
         if (!fix) {
             var wrong = Wrong();
-            if (wrong.Length == 0) {
+            var told = Told(wrong);
+            if (wrong.Length == 0 && told == 0) {
                 shelf.Keep("clean", all, () => []);
             }
-            return Told(wrong);
+            return told;
         }
         // Re-check until fixed point or round limit because one fix can expose another.
         for (var round = 0; round < 20 && result.Said.Count > 0; round++) {
@@ -454,6 +511,15 @@ public static class Program {
             result = session.Check(sources);
         }
         return Told(Wrong());
+    }
+
+    /// <summary>Names the files given, outside the standard modules, that hold no `property` and no `example`: "All checks passed" says
+    /// nothing of what they do.</summary>
+    static string Untested(List<Source> sources, string root) {
+        var standard = Programs.Standard is { } s ? Path.GetFullPath(s) + Path.DirectorySeparatorChar : null;
+        var bare = sources.Where(s => (standard is null || !Path.GetFullPath(Path.Combine(root, s.Path)).StartsWith(standard, StringComparison.OrdinalIgnoreCase))
+            && !System.Text.RegularExpressions.Regex.IsMatch(s.Text, @"^\s*(example|property)\b", System.Text.RegularExpressions.RegexOptions.Multiline)).Select(s => $"`{s.Path.Replace('\\', '/')}`").ToList();
+        return bare.Count == 0 ? "" : $" {string.Join(", ", bare)} {(bare.Count == 1 ? "has" : "have")} no `property` and no `example`.";
     }
 
     /// <summary>Prints diagnostics as text or JSON Lines (<paramref name="json"/>), returning 1 if any diagnostic is an error and 0 otherwise.</summary>

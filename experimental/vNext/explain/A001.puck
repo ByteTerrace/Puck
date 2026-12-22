@@ -1,0 +1,6 @@
+module Count
+fn last(n: u32) -> u32 {
+  var x: u32
+  if n > 0 { x = n }
+  return x
+}

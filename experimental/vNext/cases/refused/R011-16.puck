@@ -1,0 +1,6 @@
+// edits mend it
+raw module Wrong
+export fn f(to: &[u8], at: u64, text: [u8]) {
+  // says R011 placeholder
+  if at <= length(to) { let room = to[at..] for i in 0..length(text) bound 65536 { room[i] = text[i] } }
+}

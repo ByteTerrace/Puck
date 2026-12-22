@@ -82,10 +82,19 @@ public sealed class Known {
 
     /// <summary>Applies the caller-visible clobbers and return-address pop of an opaque function call.</summary>
     public void Return() {
+        Forget();
+        registers[Rsp] = registers[Rsp] with { By = registers[Rsp].By + 8 };
+    }
+
+    /// <summary>
+    /// Forgets what a call leaves in the registers that it may change, and the flags. A walked callee leaves there what its usual way gives, and that way is
+    /// the one that most of its calls take: a caller's own jump on the result goes by the caller's share instead, as it does after a call that is not walked.
+    /// </summary>
+    public void Forget() {
         foreach (var r in (ReadOnlySpan<Gpr>)[Gpr.Rax, Gpr.Rcx, Gpr.Rdx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9, Gpr.R10, Gpr.R11]) {
             registers[(int)r] = Nobody();
         }
-        (registers[Rsp], Flags) = (registers[Rsp] with { By = registers[Rsp].By + 8 }, null);
+        Flags = null;
     }
 
     /// <summary>Returns the six integer argument registers (<c>rdi</c>, <c>rsi</c>, <c>rdx</c>, <c>rcx</c>, <c>r8</c>, <c>r9</c>) as known constants, limits or unknown markers.</summary>

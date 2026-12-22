@@ -1,0 +1,2 @@
+module Lift
+state { offset fixed64 = 0.1 }

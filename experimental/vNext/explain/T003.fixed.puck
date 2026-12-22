@@ -1,0 +1,2 @@
+module Count
+const count: i32 = 2

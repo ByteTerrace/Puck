@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+fn f(n: u32) -> u32 depth 9 bound 99 { return if n == 0 then 0 else g(n = n / 2) }
+// says E017 placeholder
+fn g(n: u32) -> u32 depth 9 { return f(n = n) }

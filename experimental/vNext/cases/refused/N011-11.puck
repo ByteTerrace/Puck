@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+export struct Writer { to: &[u8] }
+// says N011 placeholder
+export fn f(all: [Writer]) { if length(all) == 0 { return } let to = all[0].to if length(to) > 0 { to[0] = 1 } }

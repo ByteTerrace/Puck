@@ -1,0 +1,141 @@
+/// A spell that takes four pulses to cast. A stagger ends the cast at once, wherever it stands, and a hurried cast ends
+/// itself when its time is over.
+module Channel
+
+// A guard that walks until it is alerted, rests then, and flees from either when it is hurt.
+struct Guard {
+  alert: bool = false
+  hurt: bool = false
+  steps: u32 = 0
+  rests: u32 = 0
+  flees: u32 = 0
+  done: bool = false
+}
+
+state {
+  guards: [Guard; 2]
+  cast_now: bool = false
+  hurry_now: bool = false
+  staggered: bool = false
+  pulses: u32 = 0
+  casts: u32 = 0
+  cancels: u32 = 0
+  late: u32 = 0
+}
+
+script cast() {
+  let before: u32 = pulses
+  until staggered {
+    for i: u32 in 0..4 {
+      wait 3 ticks
+      pulses = sat(pulses + 1)
+    }
+    casts = sat(casts + 1)
+  } else {
+    // What the cast had made is lost: `before` is still what it was when the cast began.
+    pulses = before
+    cancels = sat(cancels + 1)
+  }
+}
+
+// Five ticks for pulses that take three each: the second one never comes.
+script hurried() {
+  until 5 ticks {
+    for i: u32 in 0..4 {
+      wait 3 ticks
+      pulses = sat(pulses + 1)
+    }
+    casts = sat(casts + 1)
+  } else {
+    late = sat(late + 1)
+  }
+}
+
+// One `until` inside another, an `else` that waits, and a `wait until` that the outer one ends.
+script patrol(g: &Guard) {
+  until g.hurt {
+    until g.alert {
+      while true {
+        wait 2 ticks
+        g.steps = sat(g.steps + 1)
+      }
+    } else {
+      wait 3 ticks
+      g.rests = sat(g.rests + 1)
+    }
+    wait until not g.alert
+  } else {
+    g.flees = sat(g.flees + 1)
+  }
+  g.done = true
+}
+
+begin { for i in 0..2 { guards[i].patrol() } }
+
+tick {
+  if cast_now {
+    cast_now = false
+    cast()
+  }
+  if hurry_now {
+    hurry_now = false
+    hurried()
+  }
+}
+
+example {
+  // Nothing ends it: four pulses, three ticks apart.
+  let own = stack(State)
+  own.cast_now = true
+  for i in 0..8 { tick(own = &own) }
+  own.pulses == 2 and own.cast.running
+  for i in 0..6 { tick(own = &own) }
+  own.pulses == 4 and own.casts == 1 and own.cancels == 0 and not own.cast.running
+}
+
+example {
+  // A stagger in the middle of a wait ends it in the tick that follows, and not when the wait is over.
+  let own = stack(State)
+  own.pulses = 7
+  own.cast_now = true
+  for i in 0..5 { tick(own = &own) }
+  own.pulses == 8 and own.cancels == 0
+  own.staggered = true
+  tick(own = &own)
+  own.pulses == 7 and own.cancels == 1 and own.casts == 0 and not own.cast.running
+}
+
+example {
+  // A cast that begins while staggered takes its `else` at once.
+  let own = stack(State)
+  own.staggered = true
+  own.cast_now = true
+  for i in 0..3 { tick(own = &own) }
+  own.pulses == 0 and own.cancels == 1 and not own.cast.running
+}
+
+example {
+  let own = stack(State)
+  own.hurry_now = true
+  for i in 0..5 { tick(own = &own) }
+  own.pulses == 1 and own.late == 0 and own.hurried.running
+  for i in 0..2 { tick(own = &own) }
+  own.pulses == 1 and own.late == 1 and own.casts == 0 and not own.hurried.running
+}
+
+example {
+  // The inner `until` ends the walk, its `else` waits out its three ticks, and the outer one ends the `wait until`.
+  let own = stack(State)
+  for i in 0..5 { tick(own = &own) }
+  own.guards[0].steps == 2 and own.guards[1].steps == 2
+  own.guards[0].alert = true
+  tick(own = &own)
+  own.guards[0].steps == 2 and own.guards[0].rests == 0
+  for i in 0..3 { tick(own = &own) }
+  own.guards[0].rests == 1 and own.guards[0].flees == 0 and own.guards[0].patrol.running
+  own.guards[0].hurt = true
+  tick(own = &own)
+  own.guards[0].flees == 1 and own.guards[0].done and not own.guards[0].patrol.running
+  // The other guard walked on all the while.
+  own.guards[1].steps == 4 and own.guards[1].patrol.running
+}

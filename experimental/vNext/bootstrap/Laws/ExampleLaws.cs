@@ -248,6 +248,10 @@ public static class ExampleLaws {
         File.WriteAllText(file, $"module {module}\nimport Chance\nfn f() {{}}\nexample {{ Chance.below(10, 5) == 0 }}\n");
         var fixedCall = Check("--fix");
         Assert.True(fixedCall.EndsWith("All checks passed. Ran 1 example."), $"`--fix` must skip imported modules’ tests.\n{fixedCall}");
+        // A passing check says which of the files given holds no test: "All checks passed" says nothing of what it does.
+        File.WriteAllText(file, $"module {module}\nfn f() -> u32 {{ return 1 }}\n");
+        var bare = Check();
+        Assert.True(bare.StartsWith("All checks passed.") && bare.EndsWith("has no `property` and no `example`."), $"A module without tests must be named.\n{bare}");
     }
 
     public static void Hold() {

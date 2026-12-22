@@ -1,0 +1,3 @@
+module Pairs
+struct Pair { a: i32 b: i32 }
+fn make() -> Pair { return Pair(a = 1) }

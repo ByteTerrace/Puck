@@ -1,0 +1,7 @@
+// Missing: claims of several on one thing in one tick cannot be decided against one state in one loop.
+module Gems
+state { owner: [u32; 2] }
+tick {
+  // says S001 placeholder
+  for i in 0..2 at once { owner[i] = i }
+}

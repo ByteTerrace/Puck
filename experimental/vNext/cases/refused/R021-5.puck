@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+struct Ends { of: i32x2 = (0, 0) } where of.x <= of.y
+// says R021 placeholder
+fn f(e: Ends, to: i32) -> Ends { var c = e c.of.x = to return c }

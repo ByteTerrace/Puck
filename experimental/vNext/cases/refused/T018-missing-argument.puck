@@ -1,0 +1,4 @@
+module M
+fn f(heat: u8, glow: u8, shield: bool) { }
+// says T018 placeholder "`glow`"
+example { f(heat = 2, shield = true) }

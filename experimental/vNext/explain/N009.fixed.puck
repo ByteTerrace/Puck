@@ -1,0 +1,3 @@
+module Lift
+state { height: fixed64 = 0 }
+fn twice(height: fixed64) -> fixed64 { return height * 2 }

@@ -1,0 +1,13 @@
+// edits mend it
+module Lift
+state {
+  offset: fixed64 = 0.1
+}
+pass paint: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position {
+    // says E007 placeholder
+    (corner(i) + (shown(offset), shown(i)), 0, 1)
+  }
+  fragment -> color0 { (0, 1, 1, 1) }
+  draw 3
+}

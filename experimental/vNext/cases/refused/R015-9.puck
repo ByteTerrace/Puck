@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R015 placeholder
+fn angle(x: unit64) -> unit64 in 0..1 { return x }

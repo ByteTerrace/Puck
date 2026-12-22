@@ -1,0 +1,20 @@
+raw module Lib
+foreign c "libc.so.6" {
+  fn getpid() -> i32
+}
+export fn id() -> i32 { return getpid() }
+raw module sched takes Lib
+import Lib
+state { worlds: u32 = 0 }
+export fn run(host: Host, node: &State, boot: ptr) -> u32 {
+  let id = Lib.id()
+  return 0
+}
+node Box {
+  os linux
+  rate 60
+  worlds 16
+  retiring 2
+  entry sched()
+  budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }
+}

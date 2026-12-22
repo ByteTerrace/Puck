@@ -1,0 +1,10 @@
+module Keys
+export state { held: u8 = 0 }
+module Ferry
+input keys: Keys
+state { x: u8 = 0 }
+begin { x = keys.held }
+example {
+  let own = stack(State)
+  own.x == 0
+}

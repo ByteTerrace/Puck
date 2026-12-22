@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+struct Box { view: [u8] }
+// says T031 placeholder
+export fn f(p: ptr) -> u64 { return length(Box(p).view) }

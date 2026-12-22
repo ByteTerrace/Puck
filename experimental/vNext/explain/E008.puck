@@ -1,0 +1,5 @@
+raw module Main
+foreign c {
+  fn window(handle: ptr, message: u32) -> i64 { return 0 }
+}
+entry(start: ptr) -> u32 { return 0 }

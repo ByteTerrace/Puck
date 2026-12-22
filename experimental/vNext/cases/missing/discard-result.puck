@@ -1,0 +1,5 @@
+// Missing: a result that is not wanted needs `let _ = slip(...)`.
+module Slips
+fn slip(n: u32) -> u32 { return n }
+// says T022 fix
+fn f() { slip(n = 1) }

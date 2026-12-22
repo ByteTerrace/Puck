@@ -1,0 +1,2 @@
+module Logic
+fn inside(n: i32) -> bool { return 0 < n and n < 3 }

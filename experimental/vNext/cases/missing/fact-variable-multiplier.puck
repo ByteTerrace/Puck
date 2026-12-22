@@ -1,0 +1,4 @@
+// Missing: a fact such as `where y * width + x < length(map)` needs a constant in place of `width`.
+module Maps
+// says T047 placeholder, R011 placeholder
+fn at(map: [u8], width: u64, x: u64, y: u64) -> u8 where y * width + x < length(map) { return map[y * width + x] }

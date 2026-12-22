@@ -1,0 +1,9 @@
+// edits mend it
+raw module Wrong
+export fn f(data: [u8]) -> u8 {
+  var v = data
+  var c: u8 = 0
+  // says R011 placeholder
+  for i in 0..length(v) bound 100 { c = v[i] v = data[0..0] }
+  return c
+}

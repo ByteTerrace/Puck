@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R015 placeholder
+fn fade(t: fixed64 in 0..=1) -> fixed64 in 0..=1 { return t * t * t * (t * (t * 6 - 15) + 11) }

@@ -1,7 +1,46 @@
-# Programs that use the parts together
+# Cases
 
-`front/cases` checks each file here and runs its examples. Each is written the way an author of a concept world would,
-and what the language refused on the way stands below with its smallest form.
+A case is a program with what the check must say or do, run by `puckc check`. A new test of the language is a file here.
+`puckc check --each cases` checks each file below as a program of its own, with the standard modules it imports, and
+`front/cases` does the same. A program without `// says` must check, and its examples and properties must hold.
+
+## What a case says
+
+```puck
+// edits mend it
+module Bag
+fn left(bag: u32, taken: u32) -> u32 {
+  return bag - taken // says R001 placeholder "nonnegative"
+}
+```
+
+- `// says R001` after code expects a diagnostic with that code that begins on that line. On a line of its own it speaks of
+  the first line below that is not itself such a line, or of the end of the file. The check must say exactly what the case
+  says: a code that is not said, or said and not given, fails the case.
+- After the code may come how its edit is trusted: `fix` (`--fix` applies it), `suggestion`, `placeholder` or `no edit`.
+  Then texts in double quotes that its problem, note or help holds. Commas separate what one line says.
+- `// edits mend it` asks that the edits of all diagnostics, applied round after round, give a program that checks.
+- Every headline that a case meets is one line without a final period ([messages](../spec/words.md)).
+- `puckc check --say <path>` writes into each file what the check says of it now, keeping the texts in quotes. Read what it
+  wrote before you keep it: it says what is, not what should be.
+
+## Pages
+
+The code blocks of a page are programs too: `--each` takes a `.md` file or a folder of them, and `front/cases` takes `spec`,
+`design` and the README. A block that begins with `module`, after comments, is a whole program and is checked as a case
+is. Another is a part of one: each of its paragraphs has to read as module items, as the members of a `state` or a
+`world`, or as the statements of a function, where `...` stands for code left out. What is wrong is told at the line of the page.
+
+## Where they are
+
+| Folder | What its cases are |
+|---|---|
+| this one | programs written the way an author of a concept world would, which check and whose examples hold |
+| `refused/` | a program that the checker refuses, named by the code that it is for, with how its edits are trusted and that they mend it |
+| `shown/` | what a pass proves of numbers that it reads twice with `latest`, and what it refuses |
+| `missing/` | **what the language lacks**: each file says in its first line what is missing and what the check says of it today. A case there fails the day the gap is mended; whoever mends it moves the file out of `missing/` and takes its `says` away. What no program can show stands on [design/missing.md](../design/missing.md) |
+
+## The programs here
 
 | File | What it is | Parts |
 |---|---|---|
@@ -15,33 +54,9 @@ and what the language refused on the way stands below with its smallest form.
 | `moved.puck` | a write whose right side changes the index that it goes to | behaviour, facts about places |
 | `words.puck` | the words of a language and what each is, looked up in a table | texts in a table, the lookup of a text |
 | `given.puck` | constants worked out from a table and a block, and a missing answer beside a value | constants, behaviour, optional values |
-
-## Refused, though right
-
-| Smallest form | What it says | Whose |
-|---|---|---|
-| `if a == b { return 0 } return if a < b then a + 1 else a - 1` with `a: u32 in 0..4, b: u32 in 0..4` | `R001`: `a - 1` can be negative. The two tests together say `a > b` | facts |
-| `where n <= 70, result <= n` | `S001`: expected `{`. Write `and`; the message could say so | facts |
-| `var goal = s.at` with `at: fixed64x2 in -64..=64`, then `s.at = goal` | `R015`: `var` forgets the range, `let` keeps it | ranges |
-| `each(own = &state, do = (i) { ... })` with a block that touches no field | `T036`: a call cannot take both. With `of = flock` it can | behaviour |
-
-## Missing
-
-- A population in a member of another, such as the crew of each ship in `ships: [Ship; ..=20]`, in a struct with a type left
-  open, and as a local. One in a struct has no members with scripts. `property(camp: &Camp)` draws no camp with an army.
-- `property(of: flock)` draws at most 39 places, so nothing that hangs on the 64 of a word is found by it.
-- A function that only reads its module's state cannot say so: there is `own: &State` and no `own: State`. So each call
-  through an input counts as one that may remove members there: `for u in force.units { force.strength() u.hp }` is `E014`
-  if a unit holds arrays.
-- Members by owner and kind without a look at all of them. `count(of = soldiers, which = (s) { s.side == side })` costs
-  what all the living cost, each time.
-- All decide on one state, then it is applied: written as two loops here. Nothing says that the first writes only what
-  it decides.
-- `if let` and `match` as an expression: `let goal = if let t = flock[id] then t.at else here`.
-- An array with an element for each variant: `fallen[u8(s.side)]` needs a numbered enum.
-- In a pass, `shown(flock.count)` and `shown(flock[shown(leader)])`.
-- The name that a receiver gave, back in the answer of a question.
-- What a population costs beside its loops follows the room for it, not the living: the hash of the state after each
-  tick, and the copy for the screen if a pass shows it.
-- `Meadow` asks with one question for each place. If its sheep could die while a question waits, the answer would meet
-  who came after: the name has to be kept beside the question.
+| `until.puck` | a cast of four pulses that a stagger ends at once, and one that its own time ends | `until` in scripts, with a condition and with a time |
+| `shore.puck` | a harbor that asks how many boats, how much cargo, whether any, whether all, the least and the most | queries over populations and ranges |
+| `walks.puck` | soundings of a channel walked one by one, in loops and in queries | a loop over the elements of an array, a view and a table |
+| `vault.puck` | coins in three places that never add up to more or less, moved with two writes | what a state says of its fields |
+| `arms.puck` | an answer that may be missing, chosen in one line with `none` on one side | optional results, `if ... then ... else` |
+| `midpoint.puck` | the middle of two indices of a view, `(from + to) / 2` | ranges of a sum |

@@ -1,0 +1,10 @@
+module Handed
+fn each(count: u32 in 0..=9, do: fn(i: u32)) { for i in 0..count { do(i = i) } }
+export fn odd(count: u32 in 0..=9) -> u32 {
+  var sum: u32 = 0
+  each(count = count, do = (i) {
+    if i % 2 == 0 { return }
+    sum = wrap(sum + i)
+  })
+  return sum
+}

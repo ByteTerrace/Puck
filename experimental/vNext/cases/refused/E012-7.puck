@@ -1,0 +1,6 @@
+// edits mend it
+module Desk
+struct Seat { name: [u8; 4] score: i64 }
+// says E012 placeholder
+cell context
+fn raise(seat: &Seat, by: i64) { seat.score = wrap(seat.score + by) }

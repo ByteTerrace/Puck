@@ -1,0 +1,2 @@
+module Infer
+fn f() -> u8 { return ~'0' }

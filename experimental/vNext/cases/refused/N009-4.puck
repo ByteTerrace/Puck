@@ -1,0 +1,7 @@
+// edits mend it
+module Lift
+state {
+  height: fixed64 = 0
+}
+// says N009 placeholder
+fn twice(x: fixed64) -> fixed64 { return height * 2 }

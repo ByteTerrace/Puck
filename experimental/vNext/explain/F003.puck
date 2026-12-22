@@ -1,0 +1,2 @@
+module Long
+state { a_name_for_a_state_field_that_runs_on_for_more_than_sixty_four_characters: u8 = 0 }

@@ -1,0 +1,305 @@
+/// Finds things by their keys: the index of a hash map.
+///
+/// A `Map` holds no keys and no values. It holds numbers, by a hash of the key of each, and its owner keeps what the
+/// numbers stand for, most often the place of an entry in a list of the module Lists. So a map serves keys of any type,
+/// a text among them, and its entries stay in the order in which they came, as in Python's dictionaries since 3.6 and
+/// in Rust's indexmap.
+///
+///     let at = Maps.find(of = &names, hash = Maps.hash_text(text = name), same = (n) { equal(n = n, name = name) })
+///
+/// Each slot of the map is one `u64`: the high half of the hash, beside the number plus one, or zero where no number
+/// is. A key looks first in the slot that the highest bits of its hash name, then in each next one, until it finds its
+/// number or an empty slot (linear probing). Numbers whose hashes differ in the high half are passed over without a
+/// call of the rule that `find` takes. The highest bits name the slot at every size, so a map moves into larger room
+/// without the keys. A removal moves later numbers back into the gap and leaves no mark behind (Knuth, The Art of
+/// Computer Programming 3, algorithm 6.4R).
+///
+/// Like a list of the module Lists, a map takes the room that its owner gives, a number of slots that is a power of
+/// two, all of them zero. It is full at three quarters, where a search for a key that is not there reads 8.5 slots on
+/// average, and one that is there 2.5. Its owner then gives it larger room with `move_into`. A map lies outside the
+/// state.
+module Maps
+import Primes
+
+/// The slots of the map, and how many of them hold a number.
+export struct Map {
+  /// The room: a power of two of slots, each zero or the high half of a hash beside a number plus one.
+  slots: &[u64]
+  /// How many slots hold a number.
+  count: u32 = 0
+}
+
+/// The greatest number that a map holds.
+export const most: u32 = greatest(u32) - 1
+
+/// Returns whether `slots` can be the room of a map: a power of two of them, from 1 to 2^31.
+export fn fits(slots: [u64]) -> bool {
+  let n = length(slots)
+  return n > 0 and n <= 1 << 31 and n & (n - 1) == 0
+}
+
+/// Returns how many numbers the room `slots` can hold: three quarters of them.
+export fn capacity(slots: [u64]) -> u32 {
+  if not fits(slots = slots) { return 0 }
+  let n = length(slots)
+  return u32(n - n / 4)
+}
+
+// The slot where a search for a key with this high half of its hash begins, in a room of 2^bits slots.
+fn home(top: u64 in 0..1 << 32, bits: u32 in 0..=31) -> u64 { return top >> (32 - bits) }
+
+// How many bits name a slot of the room `slots`, which fits.
+fn bits_of(slots: [u64]) -> u32 in 0..=31 { return min(sat(63 - lzcnt(length(slots))), 31) }
+
+/// Returns the number of the key that `same` says is meant, or `none`. The map asks `same` only of numbers whose hashes
+/// have the high half of `hash`.
+export fn find(of: &Map, hash: u64, same: fn(number: u32) -> bool) -> u32? {
+  let slots = of.slots
+  let n = length(slots)
+  if n == 0 or not fits(slots = slots) { return none }
+  let mask = n - 1
+  let top = hash >> 32
+  var at = home(top = top, bits = bits_of(slots = slots))
+  for k in 0..length(slots) bound 1 << 31 {
+    let word = slots[at & mask] else { return none }
+    if word == 0 { return none }
+    if word >> 32 == top {
+      let number = u32(word & 0xFFFFFFFF) - 1 else { return none }
+      if same(number = number) { return number }
+    }
+    at = wrap(at + 1) & mask
+  }
+  return none
+}
+
+/// Puts `number` in by `hash`. It does not look for a key that is there already: call `find` first. Returns `false`,
+/// and changes nothing, if the map holds as many numbers as its room can.
+export fn insert(into: &Map, hash: u64, number: u32 in 0..=most) -> bool {
+  let slots = into.slots
+  let n = length(slots)
+  if n == 0 or u64(into.count) + 1 > capacity(slots = slots) { return false }
+  let mask = n - 1
+  let top = hash >> 32
+  var at = home(top = top, bits = bits_of(slots = slots))
+  for k in 0..length(slots) bound 1 << 31 {
+    let word = slots[at & mask] else { return false }
+    if word == 0 {
+      slots[at & mask] = (top << 32) | (u64(number) + 1) else { return false }
+      into.count = wrap(into.count + 1)
+      return true
+    }
+    at = wrap(at + 1) & mask
+  }
+  return false
+}
+
+/// Takes out the number of the key that `same` says is meant, and returns it, or returns `none`.
+export fn remove(from: &Map, hash: u64, same: fn(number: u32) -> bool) -> u32? {
+  let slots = from.slots
+  let n = length(slots)
+  if n == 0 or not fits(slots = slots) { return none }
+  let mask = n - 1
+  let bits = bits_of(slots = slots)
+  let top = hash >> 32
+  var at = home(top = top, bits = bits)
+  var found: u32? = none
+  for k in 0..length(slots) bound 1 << 31 {
+    let word = slots[at & mask] else { return none }
+    if word == 0 { return none }
+    if word >> 32 == top {
+      let number = u32(word & 0xFFFFFFFF) - 1 else { return none }
+      if same(number = number) {
+        found = number
+        break
+      }
+    }
+    at = wrap(at + 1) & mask
+  }
+  let number = found else { return none }
+  // Each number after the gap that may stand in it moves back: one whose search begins at the gap or before it.
+  var gap = at & mask
+  var next = (gap + 1) & mask
+  for k in 0..length(slots) bound 1 << 31 {
+    let word = slots[next] else { break }
+    if word == 0 { break }
+    let begins = home(top = word >> 32, bits = bits)
+    if (wrap(next - begins) & mask) >= (wrap(next - gap) & mask) {
+      slots[gap] = word else { break }
+      gap = next
+    }
+    next = wrap(next + 1) & mask
+  }
+  slots[gap] = 0 else { return none }
+  from.count = from.count - 1 else { return none }
+  return number
+}
+
+/// Takes all numbers out. The room stays.
+export fn clear(of: &Map) {
+  let slots = of.slots
+  for i in 0..length(slots) bound 1 << 31 { slots[i] = 0 else { return } }
+  of.count = 0
+}
+
+/// Puts the numbers into `room`, which may not overlap the room of the map, and lets the map hold them there from now
+/// on. Returns `false`, and changes nothing, if `room` cannot be the room of a map or is too small for them. The old
+/// room is the owner's again.
+export fn move_into(of: &Map, room: &[u64]) -> bool {
+  let size = length(room)
+  if size == 0 or not fits(slots = room) or u64(of.count) > capacity(slots = room) { return false }
+  for i in 0..size bound 1 << 31 { room[i] = 0 else { return false } }
+  let mask = size - 1
+  let bits = bits_of(slots = room)
+  let slots = of.slots
+  for i in 0..length(slots) bound 1 << 31 {
+    let word = slots[i] else { return false }
+    if word != 0 {
+      var at = home(top = word >> 32, bits = bits)
+      for k in 0..length(room) bound 1 << 31 {
+        let there = room[at & mask] else { return false }
+        if there == 0 {
+          room[at & mask] = word else { return false }
+          break
+        }
+        at = wrap(at + 1) & mask
+      }
+    }
+  }
+  of.slots = room
+  return true
+}
+
+// ---- Hashes
+
+// The first 64 bits after the point of the square roots of 2, 3 and 5, odd: the first words of SHA-512.
+const first: u64 = Primes.root_fraction(rank = 0, cube = false) | 1
+const second: u64 = Primes.root_fraction(rank = 1, cube = false) | 1
+const third: u64 = Primes.root_fraction(rank = 2, cube = false) | 1
+
+// Both halves of the product, one on the other: the step of wyhash (Wang Yi, 2019).
+fn fold(a: u64, b: u64) -> u64 {
+  let p = mul_wide(a, b)
+  return u64(p >> 64) ^ u64(p & 0xFFFFFFFFFFFFFFFF)
+}
+
+/// Returns a hash of `value` for a map: each bit of the input changes about half of the high bits of the result.
+export fn hash_u64(value: u64) -> u64 { return fold(a = value ^ first, b = second) }
+
+/// Returns a hash of the bytes of `text` for a map, as `hash_u64` does of a number. It reads eight bytes at a step.
+export fn hash_text(text: [u8]) -> u64 {
+  let n = length(text)
+  var h = fold(a = n ^ first, b = second)
+  for k in 0..n / 8 bound 1 << 29 {
+    let word = load(u64, text[k * 8..k * 8 + 8])
+    h = fold(a = h ^ word, b = third ^ word)
+  }
+  var rest: u64 = 0
+  let tail = n & 7
+  for i in 0..tail bound 8 {
+    let byte = text[n - tail + i] else { break }
+    rest = rest | (u64(byte) << (8 * i))
+  }
+  return fold(a = h ^ rest ^ second, b = third)
+}
+
+example {
+  first == 0x6A09E667F3BCC909
+  second == 0xBB67AE8584CAA73B
+  third == 0x3C6EF372FE94F82B
+}
+
+// Worked out by a second program, from the same description.
+example {
+  hash_u64(value = 0) == 17942633188830440271
+  hash_u64(value = 1) == 13013529560244343683
+  hash_u64(value = greatest(u64)) == 16298718131249505135
+  hash_text(text = "") == 6087695490903110432
+  hash_text(text = "tick") == 7316363670439671738
+  hash_text(text = "eight by") == 9638077355611520522
+  hash_text(text = "eight byt") == 2159465599561731186
+  hash_text(text = "a much longer name_of_17") == 627739849091691278
+}
+
+example {
+  hash_text(text = "tick") != hash_text(text = "tock")
+  hash_text(text = "") != hash_text(text = "\0")
+  hash_text(text = "eight by") != hash_text(text = "eight byt")
+  hash_u64(value = 0) != hash_u64(value = 1)
+}
+
+// ---- Laws of the map
+
+// Keys of 32 bits whose hashes are drawn too: `alike` sends all of them to one slot and one high half, so that each
+// search goes past all others.
+fn kept(keys: [u32], alike: bool, gone: u32) -> bool {
+  let room = stack([u64; 64])
+  let map = stack(Map)
+  map.slots = room
+  let seen = stack([u32; 40])
+  var count: u32 in 0..=40 = 0
+  for i in 0..min(length(keys), 40) {
+    let key = keys[i] else { return false }
+    let hash = if alike then 7 else hash_u64(value = key)
+    if find(of = &map, hash = hash, same = (n) { (seen[n] else 0) == key }) == none and count < 40 {
+      if not insert(into = &map, hash = hash, number = count) { return false }
+      seen[count] = key
+      count += 1
+    }
+  }
+  if map.count != count { return false }
+  // Take one out, then every other key is still found where it was, and that one not.
+  let out = seen[gone % 40] else { return true }
+  if gone % 40 >= count { return true }
+  let hash_out = if alike then 7 else hash_u64(value = out)
+  let taken = remove(from = &map, hash = hash_out, same = (n) { (seen[n] else 0) == out }) else { return false }
+  if taken != gone % 40 { return false }
+  for i in 0..count {
+    let key = seen[i]
+    let hash = if alike then 7 else hash_u64(value = key)
+    if i == taken {
+      if find(of = &map, hash = hash, same = (n) { (seen[n] else 0) == key }) != none { return false }
+    } else {
+      let number = find(of = &map, hash = hash, same = (n) { (seen[n] else 0) == key }) else { return false }
+      if number != i { return false }
+    }
+  }
+  return map.count == count - 1
+}
+
+property(keys: [u32], gone: u32) {
+  kept(keys = keys, alike = false, gone = gone)
+  kept(keys = keys, alike = true, gone = gone)
+}
+
+example {
+  let room = stack([u64; 16])
+  not fits(slots = room[0..0])
+  fits(slots = room[0..1])
+  fits(slots = room[0..2])
+  not fits(slots = room[0..3])
+  capacity(slots = room[0..1]) == 1
+  capacity(slots = room[0..3]) == 0
+  capacity(slots = room) == 12
+}
+
+example {
+  let room = stack([u64; 8])
+  let map = stack(Map)
+  map.slots = room
+  capacity(slots = room) == 6
+  for i in 0..6 { insert(into = &map, hash = hash_u64(value = i * 10), number = i) }
+  not insert(into = &map, hash = hash_u64(value = 99), number = 6)
+  let at = find(of = &map, hash = hash_u64(value = 30), same = (n) { n == 3 }) else { return }
+  at == 3
+  find(of = &map, hash = hash_u64(value = 30), same = (n) { n == 4 }) == none
+
+  // In larger room every number is found again, and there is room for more.
+  let more = stack([u64; 32])
+  move_into(of = &map, room = more)
+  for i in 0..6 { find(of = &map, hash = hash_u64(value = i * 10), same = (n) { n == i }) != none }
+  insert(into = &map, hash = hash_u64(value = 99), number = 6)
+  map.count == 7
+  not move_into(of = &map, room = room[0..3])
+  clear(of = &map)
+  find(of = &map, hash = hash_u64(value = 30), same = (n) { n == 3 }) == none
+}

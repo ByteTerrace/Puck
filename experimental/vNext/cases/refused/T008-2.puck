@@ -1,0 +1,7 @@
+// edits mend it
+module Desk
+struct Seat { name: [ptr; 4] score: i64 }
+state {
+  // says T008 placeholder
+  seats: [Seat; 3] = 0
+}

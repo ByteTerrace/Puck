@@ -1,0 +1,2 @@
+module Small
+fn add(a: fixed32, b: fixed64) -> fixed64 { return a + b }

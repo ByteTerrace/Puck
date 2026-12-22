@@ -1,0 +1,6 @@
+// edits mend it
+module Main
+raw module Kinds
+enum Tone { low }
+// says T029 placeholder
+export const tone: Tone = .low

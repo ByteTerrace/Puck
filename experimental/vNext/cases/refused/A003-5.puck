@@ -1,0 +1,6 @@
+// edits mend it
+module Lift
+state {
+  // says A003 placeholder
+  count: i32
+}
