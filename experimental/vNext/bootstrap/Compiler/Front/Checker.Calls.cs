@@ -235,7 +235,7 @@ public sealed partial class Checker {
             // Where every number that it can be names a variant, it is one.
             if (!number.Range.IsEmpty && number.Range.High - number.Range.Low < e.Values.Count) {
                 var named = e.Values.Select(v => (BigInteger)v.Number).ToHashSet();
-                if (Enumerable.Range(0, (int)(number.Range.High - number.Range.Low) + 1).All(k => named.Contains(number.Range.Low + k) || k > 0 && Plants.Has(Plants.HoleNamed))) {
+                if (Enumerable.Range(0, (int)(number.Range.High - number.Range.Low) + 1).All(k => named.Contains(number.Range.Low + k))) {
                     asked = true;
                     number = In(number, e.Number);
                     return number is Literal l ? new Literal(e, l.Lanes) { Range = l.Range } : new Retyped(e, number) { Range = number.Range };
@@ -485,7 +485,7 @@ public sealed partial class Checker {
         for (var c = counting; c is not null; c = c.Outer) {
             if (f.Parameters.Any(p => p.Name == c.Name)) continue;
             f.Parameters.Add(new Variable(c.Name, new Ty.Plain(PType.U32, new Bounds(c.Turns.Low, c.Turns.High)), VariableKind.Parameter, block.Span, f.Parameters.Count));
-            numbers.Add(Constant(Ty.U32, Plants.Has(Plants.FirstTurn) ? c.Turns.Low : c.Now));
+            numbers.Add(Constant(Ty.U32, c.Now));
         }
         var outer = (current, where, flow, counting, handing);
         // As in a block handed to a function, its last expression on each way is its value.

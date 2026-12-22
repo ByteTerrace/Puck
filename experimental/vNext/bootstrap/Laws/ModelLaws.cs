@@ -17,6 +17,13 @@ public static class ModelLaws {
     }
 
     public static void Model() {
+        Decoded();
+        Products();
+        Reloads();
+    }
+
+    // What each instruction reads, writes and takes.
+    static void Decoded() {
         var wrong = new List<string>();
         void Check(bool holds, string what) {
             if (!holds) wrong.Add(what);
@@ -93,7 +100,7 @@ public static class ModelLaws {
 
     // Measures sustained throughput of whole multiplies (`mulx`, `mul`) beside independent instructions on Zen 4
     // against Steam Machine measurements (`design/zen4/zen4.txt`), running 16 and 48 iterations to cancel startup cost.
-    public static void Products() {
+    static void Products() {
         byte[] mulx = [0xC4, 0x42, 0xB3, 0xF6, 0xD0], mul = [0x49, 0xF7, 0xE0], movRaxR8 = [0x4C, 0x89, 0xC0], movR9R8 = [0x4D, 0x89, 0xC1],
             imul = [0x4D, 0x0F, 0xAF, 0xC8], addRcx = [0x4C, 0x01, 0xC1], addR11 = [0x4D, 0x01, 0xC3], addRsi = [0x4C, 0x01, 0xC6],
             cmovRcx = [0x49, 0x0F, 0x46, 0xC8], cmovR11 = [0x4D, 0x0F, 0x46, 0xD8], shlRcx = [0x48, 0xC1, 0xE1, 0x03], shlR11 = [0x49, 0xC1, 0xE3, 0x03];
@@ -125,13 +132,13 @@ public static class ModelLaws {
             if (Math.Abs(model - machine) > 0.3) wrong.Add($"Zen 4 estimates {what} at {model:0.00} cycles/group vs. {machine:0.00} measured on Steam Machine");
         }
         Assert.True(wrong.Count == 0, $"{wrong.Count} products misestimated:\n{string.Join("\n", wrong)}\nall: {string.Join(", ", seen)}");
-        Console.WriteLine($"x86/products: Zen 4 estimates matched Steam Machine within 0.3 cycles: {string.Join(", ", seen)}");
+        Console.WriteLine($"x86/model: Zen 4 estimates matched Steam Machine within 0.3 cycles: {string.Join(", ", seen)}");
     }
 
     // Measures store-to-load forwarding latency after `n` intervening stores (`design/zen4/zen4.txt`).
     // Zen 4 forwards `mov` for free up to 12 stores back and charges ~6 cycles for folded loads (`and`, `adc`, `mul`).
     // Zen 2 (Steam Deck) forwards both for free up to 6 stores back and charges 6.6-7 cycles from 7 onward.
-    public static void Reloads() {
+    static void Reloads() {
         static byte[] Other(int k) => [0x49, 0x89, 0x48, (byte)(8 * (k + 1))];
         // Each form reads [r8] or, to say what free is, a register: r9, or rax for mulx, which reads rdx and its source alone (high half to rax,
         // low to r11).
@@ -180,6 +187,6 @@ public static class ModelLaws {
             wrong.Add($"Zen 2 estimates `mul [m]` 8 stores back at {paid:0.00} cycles; expected >= 9.6 (6.6+ load + 3 multiply)");
         }
         Assert.True(wrong.Count == 0, $"{wrong.Count} reloads misestimated:\n{string.Join("\n", wrong)}\nall on Zen 4: {string.Join(", ", seen)}");
-        Console.WriteLine($"x86/reloads: Zen 4 reload estimates matched Steam Machine (model, measured): {string.Join(", ", seen)}; Zen 2 free through 6 stores");
+        Console.WriteLine($"x86/model: Zen 4 reload estimates matched Steam Machine (model, measured): {string.Join(", ", seen)}; Zen 2 free through 6 stores");
     }
 }

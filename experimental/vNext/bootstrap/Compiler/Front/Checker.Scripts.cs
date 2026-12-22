@@ -252,7 +252,6 @@ public sealed partial class Checker {
                 ? new Read(Whole(v)) : Zeroed(m.Type)).ToArray()));
         if (!flow.Dead) {
             Expr due = new Operate(Ty.U64, Arith.Add, Mode.Wrap, Clock(script), new Cast(Ty.U64, ConvertOp.Convert, lasts));
-            if (Plants.Has(Plants.WaitShort)) due = new Operate(Ty.U64, Arith.Sub, Mode.Wrap, due, Constant(Ty.U64, 1));
             if (wake is not null) {
                 // Inside an `until` the script goes on in the next tick to be asked, and keeps the tick at which this wait is over.
                 list.Add(new Store(Whole(wake), due) { Start = s.Span.Start });
@@ -546,11 +545,10 @@ public sealed partial class Checker {
         enters.Add(new Store(goes, Constant(Ty.Bool, 1)));
         Statement[] runs = [.. Marks(script), Going];
         Statement[] over = [new Branch(Running, Seq<Statement>.Empty, runs), new Store(goes, Constant(Ty.Bool, 0))];
-        Expr asks = Plants.Has(Plants.UntilUnasked) ? new Logic(true, new Read(goes), Running) : new Read(goes);
         before = [
             new Store(goes, StandsIn(body)),
             new Branch(Running, enters.ToArray(), new Statement[] { new Branch(new Read(goes), taken.ToArray(), Seq<Statement>.Empty) }),
-            new Branch(asks, new Statement[] { new Branch(ended, over, Seq<Statement>.Empty) }, Seq<Statement>.Empty),
+            new Branch(new Read(goes), new Statement[] { new Branch(ended, over, Seq<Statement>.Empty) }, Seq<Statement>.Empty),
         ];
         return new Branch(new Read(goes), then, otherwise);
     }
@@ -740,7 +738,7 @@ public sealed partial class Checker {
     /// <summary>Lowers the row of a member to the tick at which its scripts go on, if one of them is due sooner than the row says.</summary>
     IEnumerable<Statement> Stirs((MemoryRead Crowd, Ty.Population Of, Expr Place) member) {
         var (crowd, p, place) = member;
-        if (ToRows(p) is not { } rows || Plants.Has(Plants.RowUnstirred)) {
+        if (ToRows(p) is not { } rows) {
             yield break;
         }
         foreach (var script in Scripted(p.Element)) {
@@ -757,7 +755,7 @@ public sealed partial class Checker {
     /// <summary>Marks a place as given just now, so that a pass that is under way does not take the member for the one that was due there.</summary>
     IEnumerable<Statement> Comes((MemoryRead Crowd, Ty.Population Of, Expr Place) member) {
         var (crowd, p, place) = member;
-        if (ToRows(p) is not { } rows || Plants.Has(Plants.PlaceUnmarked)) yield break;
+        if (ToRows(p) is not { } rows) yield break;
         var bit = new Operate(Ty.U64, Arith.Shl, Mode.Proved, Constant(Ty.U64, 1), new Cast(Ty.U64, ConvertOp.Convert, new Operate(Ty.U32, Arith.And, Mode.Proved, new Retyped(Ty.U32, place) { Range = place.Range }, Constant(Ty.U32, 63)) { Range = new(0, 63) }) { Range = new(0, 63) }) { Range = Range.Of(PType.Of(Kind.U64)) };
         yield return new MemoryWrite(Ty.U64, RowAt(crowd, rows + (8L * p.Rows), place), new Operate(Ty.U64, Arith.Or, Mode.Proved, new MemoryRead(Ty.U64, RowAt(crowd, rows + (8L * p.Rows), place)) { Viewed = true, Range = Range.Of(PType.Of(Kind.U64)) }, bit) { Range = Range.Of(PType.Of(Kind.U64)) });
     }

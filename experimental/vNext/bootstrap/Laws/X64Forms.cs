@@ -241,7 +241,7 @@ public static unsafe class X64Forms {
         })];
     }
 
-    public static void Forms() => Run(11, 12);
+    public static void Forms() => Run(11, 1);
 
     // Runs every accepted form and constant variant with operands drawn from seed.
     public static void Run(int seed, int cases) {

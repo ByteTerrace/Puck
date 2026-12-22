@@ -27,10 +27,6 @@ public sealed class Cost(MachineCode code, Core core) {
     public int Cores { get; init; } = 1;
     /// <summary>Picoseconds until a helper that sleeps begins its first range (<see cref="Splitting"/>). A tick comes so seldom that its helpers sleep before each.</summary>
     const ulong Waking = 10_000_000;
-    /// <summary>
-    /// Re-walks every loop that may have dropped uncopied exits (<see cref="Turn"/>); the <c>prices/again</c> test verifies estimates match the single-walk path.
-    /// </summary>
-    public bool WalkAgain { get; init; }
     /// <summary>Basic block with decoded steps, longest/usual timings, and successor offsets (or <see cref="Returned"/>).</summary>
     sealed record Block(Instruction[] Steps, Timing[] Forms, Timing[] Usual, int Jumps, int Falls);
     sealed class Loop { public int Head; public ulong Turns; public double? Usual; public int Steps; public HashSet<int> Blocks = [], Latches = []; }
@@ -136,15 +132,14 @@ public sealed class Cost(MachineCode code, Core core) {
             // A jump is met as often as the way to it is taken: each other way before it that does not meet it takes its share away.
             var flipped = new List<(double Share, HashSet<int> Met)>();
             foreach (var at in met.Except(before).Order()) {
-                // Fault injection: every jump is taken as met on each run (front/usual).
-                var reached = Plants.Has(Plants.EveryJumpMet) ? 1 : flipped.Where(f => !f.Met.Contains(at)).Aggregate(1.0, (p, f) => p * (1 - f.Share));
+                var reached = flipped.Where(f => !f.Met.Contains(at)).Aggregate(1.0, (p, f) => p * (1 - f.Share));
                 if (often * reached * shares[at] is var both && both < Least) continue;
                 var (flip, further) = (new Flip(at, way), new HashSet<int>());
                 var other = Guessed(flip, further);
                 flipped.Add((shares[at], further));
                 // What the other way saves counts as what it adds does: the estimate is the mean over the ways, and stays so when a share passes one half
-                // and the ways change places. Fault injection: the saving is dropped (front/usual).
-                more += both * (Plants.Has(Plants.Clamped) ? Math.Max(0, (double)other - took) : (double)other - took) + More(flip, other, further, all, both);
+                // and the ways change places.
+                more += both * ((double)other - took) + More(flip, other, further, all, both);
             }
             return more;
         }
@@ -327,8 +322,7 @@ public sealed class Cost(MachineCode code, Core core) {
                 var flipped = here.Flipped?.Has(last.At) == true;
                 goes = share >= 0.5 != flipped;
                 here.Met?.Add(last.At);
-                // Fault injection: the wrong guesses are charged on the usual way alone (front/usual).
-                if (!flipped || !Plants.Has(Plants.MissedUsualOnly)) here.At.Expect(Math.Min(share, 1 - share));
+                here.At.Expect(Math.Min(share, 1 - share));
             }
             if (goes is null && last.IsConditional && !here.Longest && g.Seldom.Contains(block.Jumps) is var there && there != g.Seldom.Contains(block.Falls)) {
                 goes = !there;
@@ -370,7 +364,7 @@ public sealed class Cost(MachineCode code, Core core) {
         var (begun, mark) = (way.At.Copy(), (journal ??= []).Count);
         keeping++;
         try {
-            if (Rounds(g, loop, way, left, line, true) && !WalkAgain) {
+            if (Rounds(g, loop, way, left, line, true)) {
                 begun.Spend();
                 return;
             }
@@ -573,8 +567,7 @@ public sealed class Cost(MachineCode code, Core core) {
         var (before, met) = (way.At.Cycles, way.Met);
         if (met is not null) way = way with { Met = [] };
         way = way.Logs ? Whole(offset, way with { Spent = null }, line) with { Spent = way.Spent } : Whole(offset, way, line);
-        // Fault injection: the caller decides its jumps by what the callee's usual way returned (front/usual).
-        if (!Plants.Has(Plants.WalkedKnown)) way.At.Known.Forget();
+        way.At.Known.Forget();
         if (way.At.Cycles - before > Long) {
             known[key] = (way.At.Cycles - before, way.Met);
             if (keeping > 0) {

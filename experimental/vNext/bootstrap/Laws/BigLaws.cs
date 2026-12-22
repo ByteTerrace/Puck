@@ -58,9 +58,11 @@ static unsafe class BigLaws {
         }
         """;
 
-    public static void Check() => Check(1);
+    public static void Check() => Check(1, 1000);
 
-    public static void Check(int seed) {
+    public static void Check(int seed) => Check(seed, 20_000);
+
+    static void Check(int seed, int cases) {
         static IEnumerable<string> Under(string folder) => Directory.GetFiles(Path.Combine(Paths.Root, folder), "*.puck", SearchOption.AllDirectories).Order(StringComparer.Ordinal);
         var made = new Session().Compile([new Source("entered.puck", Entered), .. Under("src/std").Select(f => new Source(f, File.ReadAllText(f)))], false);
         Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics.Take(5)));
@@ -72,7 +74,7 @@ static unsafe class BigLaws {
         var back = Words([0, 0, 1UL << 63, (1UL << 63) - 1]);
         var by = Words([1, 0, 1UL << 63]);
         Divided(native, name, back, by, 4, 5, "the case that adds back");
-        for (var k = 0; k < 6000; k++) {
+        for (var k = 0; k < cases; k++) {
             var (a, b) = (Drawn(random), Drawn(random));
             var room = Math.Max(0, Size(a, b) + random.Next(-1, 3));
             var what = $"seed {seed}, case {k}: a = {a}, b = {b}, {room} words";
@@ -103,56 +105,6 @@ static unsafe class BigLaws {
             asked += 12;
         }
         Console.WriteLine($"std/big-integers: seed {seed}; {asked} answers agree with BigInteger, and the divisor is added back where it must be");
-        // How long the two operations that cost most take, beside BigInteger of .NET on the same numbers. The law runs alone for this.
-        var bytes = new byte[Bits / 8];
-        BigInteger Wide(int times) {
-            var n = BigInteger.One;
-            for (var k = 0; k < times; k++) {
-                random.NextBytes(bytes);
-                bytes[^1] |= 0x80;
-                n = k == 0 ? new BigInteger(bytes, isUnsigned: true) : (n << Bits) + new BigInteger(bytes, isUnsigned: true);
-            }
-            return n;
-        }
-        var (x, y, twice) = (Wide(1), Wide(1), Wide(2));
-        var product = (Puck: Nanoseconds(native, name, 2, x, y, 2 * Bits / 64, 0), Net: Nanoseconds(() => _ = x * y));
-        var division = (Puck: Nanoseconds(native, name, 3, twice, y, Bits / 64 + 1, 2 * Bits / 64 + 1), Net: Nanoseconds(() => _ = BigInteger.DivRem(twice, y, out _)));
-        Console.WriteLine($"std/big-integers: of {Bits} bits, a product takes {product.Puck:F0} ns in Puck and {product.Net:F0} ns in .NET; {2 * Bits} bits divided by {Bits} take {division.Puck:F0} ns and {division.Net:F0} ns");
-    }
-
-    /// <summary>The bits of the numbers that are timed.</summary>
-    const int Bits = 4096;
-    /// <summary>The calls of one round of timing, and the rounds of which the best counts.</summary>
-    const int Calls = 2000, Rounds = 9;
-
-    /// <summary>The least time of one run of <paramref name="work"/>, in nanoseconds, over rounds of many runs.</summary>
-    static double Nanoseconds(Action work) {
-        var best = double.MaxValue;
-        for (var round = 0; round < Rounds; round++) {
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            for (var k = 0; k < Calls; k++) work();
-            best = Math.Min(best, clock.Elapsed.TotalNanoseconds / Calls);
-        }
-        return best;
-    }
-
-    /// <summary>The least time of operation <paramref name="op"/> in Puck on one table that is laid once, in nanoseconds.</summary>
-    static double Nanoseconds(Native native, string name, int op, BigInteger a, BigInteger b, int on, int pn) {
-        ulong[] Of(BigInteger n) => Enumerable.Range(0, Words(n)).Select(i => (ulong)((n >> (64 * i)) & ulong.MaxValue)).ToArray();
-        var (aw, bw) = (Of(a), Of(b));
-        var all = (byte*)NativeMemory.AllocZeroed((nuint)(80 + 8 * (aw.Length + bw.Length + on + pn) + 64));
-        try {
-            byte* pa = all + 80, pb = pa + 8 * aw.Length, po = pb + 8 * bw.Length, pp = po + 8 * on;
-            for (var i = 0; i < aw.Length; i++) ((ulong*)pa)[i] = aw[i];
-            for (var i = 0; i < bw.Length; i++) ((ulong*)pb)[i] = bw[i];
-            (*(int*)all, *(int*)(all + 4), *(int*)(all + 8), *(int*)(all + 12), *(int*)(all + 16)) = (op, aw.Length, bw.Length, on, pn);
-            (*(nint*)(all + 32), *(nint*)(all + 40), *(nint*)(all + 48), *(nint*)(all + 56)) = ((nint)pa, (nint)pb, (nint)po, (nint)pp);
-            Assert.True(native.Call(name, (long)all) == 1, $"operation {op} on numbers of {Bits} bits does not fit the room that the timing gives it");
-            var table = (long)all;
-            return Nanoseconds(() => native.Call(name, table));
-        } finally {
-            NativeMemory.Free(all);
-        }
     }
 
     static int Words(BigInteger n) => n.IsZero ? 0 : (int)((n.GetBitLength() + 63) / 64);

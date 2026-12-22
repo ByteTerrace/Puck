@@ -133,7 +133,7 @@ sealed partial class Flow {
             var index = ranges.TryGetValue((root, leaf), out var known) ? known : Unproved(root, leaf);
             between = Range.Arith(Arith.Add, between, Range.Arith(Arith.Mul, index, Range.Exactly(stride)));
         }
-        return (Plants.Has(Plants.WriteShort) ? between.Low : between.High) + size <= 0 || between.Low >= other;
+        return between.High + size <= 0 || between.Low >= other;
     }
 
     public void End(Func<Spot, bool> which) {

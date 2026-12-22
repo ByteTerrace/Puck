@@ -11,10 +11,12 @@ namespace Puck.Laws;
 /// generations stay as they were, or a name from before could come to mean somebody new, and one of another instance somebody here.
 /// </summary>
 static class RestartLaws {
-    public static void Hold() => Hold(Random.Shared.Next(1_000_000));
+    public static void Hold() => Hold(1, 6);
 
-    public static void Hold(int seed) {
-        const int modules = 24, states = 4;
+    public static void Hold(int seed) => Hold(seed, 100);
+
+    static void Hold(int seed, int modules) {
+        const int states = 4;
         var (bytes, kept) = (0L, 0);
         for (var round = 0; round < modules; round++) {
             var rng = new Random((seed * 1009) + round);

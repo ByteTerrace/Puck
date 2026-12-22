@@ -6,16 +6,18 @@ using Puck.Compiler;
 namespace Puck.Laws;
 
 /// <summary>
-/// The front end that puckc reads with is what <c>src/compiler</c> says now, and it reads every file of the tree and 1,500 texts drawn from them,
+/// The front end that puckc reads with is what <c>src/compiler</c> says now, and it reads every file of the tree and texts drawn from them,
 /// whole and broken, without losing or inventing anything.
 /// </summary>
 static class CompilerLaws {
     /// <summary>What is put into a text to break it.</summary>
     static readonly string[] Odd = ["(", ")", "{", "}", "[", "]", ",", "if", "else", "fn", "let", " = ", ":", "->", "..", "// a\n", "\n", "\n\n\n", "state", "tick", "export", "+", "not", "'", "\"", "1", "x", ".", "&", "?", "match", "for", "in", "script", "wait", "é"];
 
-    public static void Same() => Same(1);
+    public static void Same() => Same(1, 150);
 
-    public static void Same(int seed) {
+    public static void Same(int seed) => Same(seed, 3000);
+
+    static void Same(int seed, int drawn) {
         static IEnumerable<string> Under(string folder) => Directory.GetFiles(Path.Combine(Paths.Root, folder), "*.puck", SearchOption.AllDirectories).Order(StringComparer.Ordinal);
         // The front end in Puck that is compared here is the seed that puckc was built with: it has to be what src/compiler says now.
         var grown = Front.Grown(Paths.Root);
@@ -33,10 +35,10 @@ static class CompilerLaws {
         }
         var random = new Random(seed);
         var small = texts.Where(t => t.Text.Length < 9000).ToArray();
-        for (var k = 0; k < 1500; k++) {
+        for (var k = 0; k < drawn; k++) {
             var (_, text) = small[random.Next(small.Length)];
-            var drawn = k % 2 == 0 ? Spaced(text, random) : Broken(text, random);
-            Assert.True(Differs(drawn) is not { } wrong, $"seed {seed}, text {k}: {Differs(drawn)}");
+            var other = k % 2 == 0 ? Spaced(text, random) : Broken(text, random);
+            Assert.True(Differs(other) is not { } wrong, $"seed {seed}, text {k}: {Differs(other)}");
         }
     }
 

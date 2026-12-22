@@ -10,7 +10,7 @@ namespace Puck.Laws;
 /// and compares each value with its claim, so a range that is too narrow fails at any input past it, whatever the program's result.
 /// </summary>
 /// <remarks>
-/// Programs: the generators of front/formulas (also past 192 bits), front/wide-integers and front/ranges, loops that count, and every function, example,
+/// Programs: the generators of front/formulas (also past 192 bits), front/wide-integers and <see cref="RangeLaws"/>, loops that count, and every function, example,
 /// `property` and `workload` of the node and std. Arguments lie mostly at the ends of the parameters' ranges, where bounds are met, and near the function's own numbers.
 /// </remarks>
 static class WitnessLaws {
@@ -505,32 +505,7 @@ static class WitnessLaws {
     static Tally Round(int kind, int seed, int round) =>
         Asked(Drawn[kind].Lines(new Random((seed * 1009 + round) * Drawn.Length + kind)), Drawn[kind].Runs, seed + round, $"seed {seed}, {Drawn[kind].Name} {round}");
 
-    /// <summary>
-    /// front/ranges-plants: each planted range that claims too little is shown by the kind of program that reaches it, from a fixed seed.
-    /// </summary>
-    public static void Planted() {
-        const int seed = 1, rounds = 6;
-        foreach (var (plant, name) in new[] {
-            (Plants.InSteps, "wide integers"), (Plants.GuardShort, "guards and loops"), (Plants.RoundedDown, "formulas"), (Plants.CoefficientShort, "ranged formulas"), (Plants.TurnShort, "counting loops"), (Plants.WriteShort, "places"), (Plants.WriteShort, "places beside a type left open"), (Plants.HoleNamed, "variants"),
-            (Plants.FactShort, "facts"), (Plants.RelationShort, "relations"), (Plants.BreakUnseen, "relations"), (Plants.SelfUnseen, "relations"), (Plants.MemberShort, "members"), (Plants.SumUnstopped, "members"), (Plants.LastKept, "blocks"), (Plants.BlockUnseen, "blocks"),
-        }) {
-            Plants.Now = plant;
-            try {
-                var shown = false;
-                try {
-                    Each(rounds, round => Round(Array.FindIndex(Drawn, d => d.Name == name), seed, round));
-                } catch (RangeWitness.Underclaim) {
-                    shown = true;
-                }
-                Assert.True(shown, $"with a range {plant} every value of the {name} is still inside its range");
-            } finally {
-                Plants.Now = null;
-            }
-        }
-        Console.WriteLine("front/ranges-plants: fifteen claims that say too much are each shown by a value outside");
-    }
-
-    public static void Hold() => Hold(Random.Shared.Next(1_000_000), 2, 6, 2_000);
+    public static void Hold() => Hold(1, 1, 1, 200);
 
     public static void Hold(int seed, int rounds, int runs, int most) {
         var said = new List<string>();

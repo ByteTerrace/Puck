@@ -746,7 +746,7 @@ public sealed partial class Checker {
                     return null;
                 }
                 turn = Flow.Either(turn, flow.Gains);
-                if (s.Kind == SyntaxKind.Continue || !Plants.Has(Plants.BreakUnseen)) Stands();
+                Stands();
                 flow.Dead = true;
                 return s.Kind == SyntaxKind.Break ? new Break() : new Continue();
             case SyntaxKind.Call: return CallStatement(s, result);
@@ -836,7 +836,7 @@ public sealed partial class Checker {
         Expr? value = null;
         // An untyped `let` with `else` whose arithmetic expression may overflow its type must declare the guarded type;
         // without `else` it would become a deferred binding, so adding `else` must not silently change its semantics.
-        if (type is null && s.Kind == SyntaxKind.Let && failing is not null && LetsPlant.Value != 8 && valueNode is { } guarded && s.Token(TokenKind.Name, 1) is { } guard
+        if (type is null && s.Kind == SyntaxKind.Let && failing is not null && valueNode is { } guarded && s.Token(TokenKind.Name, 1) is { } guard
             && s.Child(SyntaxKind.Bindings) is null && Ring(guarded) is { } held && !held.Bounds.Within(Range.Of(held.Type.Pir!))) {
             Error("R001", guarded.Span, new($"An untyped `let` with `else` whose value may overflow `{held.Type}` must declare its type") {
                 Note = $"Without `else`, this `let` is a deferred binding; with `else`, the `else` branch runs if the value overflows `{held.Type}`.",
@@ -847,7 +847,7 @@ public sealed partial class Checker {
             mine.Add(refused);
             return null;
         }
-        if (type is null && s.Kind == SyntaxKind.Let && (failing is null || LetsPlant.Value == 8) && valueNode is { } ring && s.Token(TokenKind.Assign) is not null && s.Child(SyntaxKind.Bindings) is null
+        if (type is null && s.Kind == SyntaxKind.Let && failing is null && valueNode is { } ring && s.Token(TokenKind.Assign) is not null && s.Child(SyntaxKind.Bindings) is null
             && s.Token(TokenKind.Name, 1) is { } called0 && Stands(ring) is { } stood) {
             // An untyped `let` whose arithmetic expression may overflow its type becomes a deferred binding.
             var standing = new Variable(s.TextOf(called0), stood.Type, VariableKind.Local, called0.Span);
@@ -997,7 +997,7 @@ public sealed partial class Checker {
             flow.Move(p, itself, by, value.Range);
             return;
         }
-        if (Escapes.Within(value, e => e is Read { Place: var old } && old.Root == p.Root && old.Leaf < p.Leaf + p.Count && p.Leaf < old.Leaf + old.Count) && !Plants.Has(Plants.SelfUnseen)) {
+        if (Escapes.Within(value, e => e is Read { Place: var old } && old.Root == p.Root && old.Leaf < p.Leaf + p.Count && p.Leaf < old.Leaf + old.Count)) {
             Rewritten(p, value);
             return;
         }
@@ -1878,7 +1878,7 @@ public sealed partial class Checker {
         flow.Know(Whole(counter), trips <= 0 ? Range.Nothing : new Range(first.Range.Low, BigInteger.Min(end.Range.High + extra, first.Range.High + bound) - 1));
         Learn(new Read(Whole(counter)), 1 - extra, new Read(Whole(stop)));
         // Inside the loop body, a non-mutable endpoint must exceed the start (for example, `for i in 0..n` implies `n >= 1`).
-        if (trips > 0 && FactsPlant.Value != 2 && Named(blocks) is { Root.Mutable: false }) {
+        if (trips > 0 && Named(blocks) is { Root.Mutable: false }) {
             Refine(blocks, new(first.Range.Low + 1 - extra, Range.Any.High));
         }
         if (block > 0) {

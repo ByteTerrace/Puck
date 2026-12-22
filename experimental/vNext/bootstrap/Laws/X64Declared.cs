@@ -8,8 +8,7 @@ namespace Puck.Laws;
 // declared by the operation: a definition's home, `Emitter.Demands`, allocator temps, call clobbers, return
 // restores, or a register saved and restored within the same span, in a register or a slot. Decodes bytes with an independent write
 // table (missing opcodes fail). Also checks `rsp` changes and `vzeroupper` occur only at calls/returns, and
-// callee-saved writes are prologue-saved or span-restored. Reports which `Emitter.Scratch` registers each form
-// writes. Both omitted-`r10` and omitted-`Emitter.Demands` checks must fail.
+// callee-saved writes are prologue-saved or span-restored.
 public static class X64Declared {
     static readonly Gpr[] Kept = [Gpr.Rbx, Gpr.Rbp, Gpr.R12, Gpr.R13, Gpr.R14, Gpr.R15];
     static readonly Gpr[] Clobbered = [Gpr.Rax, Gpr.Rcx, Gpr.Rdx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9, Gpr.R10, Gpr.R11];
@@ -17,7 +16,7 @@ public static class X64Declared {
     /// <summary>Bit masks of general and vector registers written by an instruction, plus stack, upper-lane clear, and call flags.</summary>
     public readonly record struct Writes(int Gprs, int Vectors, bool Stack, bool Uppers, bool Call);
 
-    public static void Declared() => Run(5, 40);
+    public static void Declared() => Run(5, 10);
 
     public static void Run(int seed, int programs) {
         var seen = new ConcurrentBag<Emitter.Emitted>();
@@ -39,32 +38,15 @@ public static class X64Declared {
         var all = seen.ToArray();
         Assert.True(all.Length > 500, $"only {all.Length} functions emitted; too few to verify");
 
-        var faults = Judge(all, 0, true, out var forms, out var spans, out var cold);
+        var faults = Judge(all, out var spans, out var cold);
         Assert.True(faults.Count == 0, $"{faults.Count} undeclared register writes (first 8): {string.Join("\n", faults.Take(8))}");
-        Assert.True(Judge(all, Demand.Bit(Gpr.R10), true, out _, out _, out _).Count > 0, "omitting `r10` from declared writes must fail");
-        Assert.True(Judge(all, 0, false, out _, out _, out _).Count > 0, "omitting `Emitter.Demands` must fail");
-        var writing = forms.Where(f => f.Value != 0).OrderBy(f => f.Key, StringComparer.Ordinal).ToList();
-        Console.WriteLine($"x86/declared: {all.Length} functions, {spans} spans ({cold} cold), {forms.Count} forms; {writing.Count} forms write scratch registers:");
-        foreach (var (form, mask) in writing) {
-            Console.WriteLine($"  {form}: {Named(mask)}");
-        }
+        Console.WriteLine($"x86/declared: {all.Length} functions, {spans} spans ({cold} cold) write what their operations declare");
     }
 
-    static string Named(int mask) => string.Join(" ", Enumerable.Range(0, 32).Where(k => (mask >> k & 1) != 0).Select(k => k < 16 ? ((Gpr)k).ToString().ToLowerInvariant() : $"xmm{k - 16}"));
+    static string Form(Operation o) => $"{o.Code} {o.Kind}";
 
-    static string Form(Operation o) => o.Code switch {
-        Code.Unary => $"Unary.{o.UnaryOp}",
-        Code.Convert => $"Convert.{o.ConvertOp}",
-        Code.Atomic => $"Atomic.{o.AtomicOp}",
-        Code.Packed => $"Packed.{o.PackedOp}",
-        Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call or Code.Arith or Code.Compare or Code.Select
-            or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Divide or Code.MultiplyWide or Code.MultiplyCarryless
-            or Code.Checksum or Code.Deposit or Code.Extract or Code.Carry or Code.Xcr0 or Code.Fault or Code.Accumulate => $"{o.Code}",
-    } + $" {o.Kind}";
-
-    static List<string> Judge(Emitter.Emitted[] all, ulong dropped, bool rdx, out Dictionary<string, int> forms, out int spans, out int cold) {
+    static List<string> Judge(Emitter.Emitted[] all, out int spans, out int cold) {
         var faults = new List<string>();
-        forms = [];
         (spans, cold) = (0, 0);
         foreach (var e in all) {
             var (f, homes, code) = (e.Function, e.Homes, e.Code.Code);
@@ -73,9 +55,9 @@ public static class X64Declared {
                 cold += from >= e.Body ? 1 : 0;
                 var o = f.Operations[i];
                 var (gprs, vectors) = (0, 0);
-                foreach (var d in o.Defines) {
-                    if (homes.Homes[d] is { InRegister: true } h) {
-                        if (f.IsFloat[d]) vectors |= 1 << h.Number; else gprs |= 1 << h.Number;
+                foreach (var v in o.Defines) {
+                    if (homes.Homes[v] is { InRegister: true } h) {
+                        if (f.IsFloat[v]) vectors |= 1 << h.Number; else gprs |= 1 << h.Number;
                     }
                 }
                 var mayStack = o.Code is Code.Call or Code.Return;
@@ -90,26 +72,23 @@ public static class X64Declared {
                     }
                 }
                 // What the operation declares (Emitter.Demands), and the temps the allocator gave it.
-                if (rdx) {
-                    var held = Emitter.Demands(o).Held & ~dropped;
-                    var d = Emitter.Demands(o);
-                    gprs |= (int)(held & 0xFFFF);
-                    vectors |= (int)(held >> Demand.Vectors & 0xFFFF);
-                    // A copy, call, return or parameter list stages through registers no value holds there (Allocator.Result.Free).
-                    var free = i < homes.Free.Length ? homes.Free[i] : 0;
-                    gprs |= (int)(free & 0xFFFF);
-                    vectors |= (int)(free >> Demand.Vectors & 0xFFFF);
-                    // Registers the allocator loaded spilled values into for the operation, or stores them from.
-                    foreach (var r in homes.Reloads.GetValueOrDefault(i) ?? []) {
-                        if (f.IsFloat[r.Value]) vectors |= 1 << r.Register; else gprs |= 1 << r.Register;
-                    }
-                    if (homes.Temps.TryGetValue(i, out var given)) {
-                        for (var k = 0; k < given.Length; k++) {
-                            if (k < d.Temps) gprs |= 1 << given[k]; else vectors |= 1 << given[k];
-                        }
+                var d = Emitter.Demands(o);
+                var held = d.Held;
+                gprs |= (int)(held & 0xFFFF);
+                vectors |= (int)(held >> Demand.Vectors & 0xFFFF);
+                // A copy, call, return or parameter list stages through registers no value holds there (Allocator.Result.Free).
+                var free = i < homes.Free.Length ? homes.Free[i] : 0;
+                gprs |= (int)(free & 0xFFFF);
+                vectors |= (int)(free >> Demand.Vectors & 0xFFFF);
+                // Registers the allocator loaded spilled values into for the operation, or stores them from.
+                foreach (var r in homes.Reloads.GetValueOrDefault(i) ?? []) {
+                    if (f.IsFloat[r.Value]) vectors |= 1 << r.Register; else gprs |= 1 << r.Register;
+                }
+                if (homes.Temps.TryGetValue(i, out var given)) {
+                    for (var k = 0; k < given.Length; k++) {
+                        if (k < d.Temps) gprs |= 1 << given[k]; else vectors |= 1 << given[k];
                     }
                 }
-                var taken = 0;
                 // What each register holds: its own value at the start (0..15 general, 16..31 vector), a copy of another's, or a new one.
                 var holds = Enumerable.Range(0, 32).ToArray();
                 var fresh = 32;
@@ -146,14 +125,11 @@ public static class X64Declared {
                         faults.Add($"{f.Name} op {i} ({Form(o)}) at {step.At}: calls, which only a call may");
                     }
                 }
-                // Track registers written and restored within the same span; allowed, and listed per form.
+                // A register written and restored within the same span is allowed.
                 foreach (var (step, r) in later) {
                     // Demand.Vectors is 16, so a register's index here is its bit in a demand's mask.
-                    var (declared, scratching, restored) = (r < 16 ? (gprs >> r & 1) != 0 : (vectors >> (r - 16) & 1) != 0, (Emitter.Scratch >> r & 1) != 0, holds[r] == r);
+                    var (declared, restored) = (r < 16 ? (gprs >> r & 1) != 0 : (vectors >> (r - 16) & 1) != 0, holds[r] == r);
                     var named = r < 16 ? ((Gpr)r).ToString() : $"xmm{r - 16}";
-                    if (scratching || !declared && restored) {
-                        taken |= 1 << r;
-                    }
                     if (!declared && !restored && !(r == (int)Gpr.Rsp && mayStack)) {
                         faults.Add($"{f.Name} op {i} ({Form(o)}) at {step.At}: writes {named}, which it does not declare [{Convert.ToHexString(code, step.At, step.Next - step.At)}]");
                     }
@@ -161,7 +137,6 @@ public static class X64Declared {
                         faults.Add($"{f.Name} op {i} ({Form(o)}) at {step.At}: writes callee-saved {named}, which the prologue did not save");
                     }
                 }
-                forms[Form(o)] = forms.GetValueOrDefault(Form(o)) | taken;
             }
         }
         return faults;

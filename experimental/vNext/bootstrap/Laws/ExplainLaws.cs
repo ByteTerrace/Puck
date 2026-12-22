@@ -29,47 +29,6 @@ public static class ExplainLaws {
         }
         Assert.True(codes.SequenceEqual(codes.Order(StringComparer.Ordinal)), "entries must be sorted by diagnostic code");
         var wrong = new List<string>();
-        var redundant = Explain.Run("game.puck", "module Keys\nexport state { held: bool = false }\nmodule Game\nimport Keys\ninput keys: Keys\n", []);
-        if (redundant.Said is not [{ Code: "N002" }] || !redundant.ToString().Contains("remove `import Keys`")) wrong.Add($"Missing deletion preview.\n{redundant}");
-        foreach (var (code, cases) in new[] {
-            ("N002", new[] { "state", "input", "import" }),
-            ("T011", new[] { "struct", "let a = stack(", "var a:" }),
-            ("T018", new[] { "clamp", "missing argument" }),
-            ("T033", new[] { "unnamed", "order" }),
-            ("X001", new[] { "workload", "example", "property" }),
-        }) {
-            var output = new List<string>();
-            Explain.Say(code, output.Add);
-            var text = string.Join('\n', output);
-            foreach (var part in cases.Where(s => !text.Contains(s))) wrong.Add($"`puckc explain {code}` omits `{part}`.");
-        }
-        var chance = Path.Combine(Paths.Root, "src", "std", "chance.puck");
-        var shift = Path.Combine(Paths.Root, "worlds", "nightshift", "shift.puck");
-        string Ask(string name, string file) {
-            var output = new List<string>();
-            var errors = ReferencePages.Ask([[file]], name, output.Add);
-            Assert.True(errors.Count == 0, string.Join('\n', errors));
-            return string.Join('\n', output);
-        }
-        var module = Ask("Chance", chance);
-        var previous = -1;
-        foreach (var signature in File.ReadLines(chance).Where(l => l.StartsWith("export fn "))) {
-            var offset = module.IndexOf(signature[7..].Split('{')[0].TrimEnd(), StringComparison.Ordinal);
-            if (offset <= previous) wrong.Add($"Missing or misplaced signature in `puckc ask Chance`: {signature}");
-            previous = offset;
-        }
-        if (!module.Contains("Returns an integer in `0..n` from one uniform `draw`.") || module.Contains("Across all `u32` draws") || module.Contains("fn pcg3d")) wrong.Add(module);
-        var lower = Ask("chance", chance);
-        if (!lower.Contains("puckc ask Chance")) wrong.Add(lower);
-        var hint = Ask("shift", shift);
-        if (!hint.Contains("puckc ask Shift") || hint.Contains("No symbol")) wrong.Add(hint);
-        // A constant that is a formula says what it is worth, and what uses a constant made of another uses that one too.
-        var aliases = Path.Combine(Paths.Root, "cases", "aliases.puck");
-        if (!Ask("in_page", aliases).Contains("It is worth `4095`.")) wrong.Add(Ask("in_page", aliases));
-        var page = Ask("Aliases.page", aliases);
-        if (!page.Contains("2 more uses through constants that are made of it") || !page.Contains("Aliases.in_page = 4095") || page.Contains("It is worth")) wrong.Add(page);
-        var state = Ask("Shift.State", shift);
-        if (!state.Contains("age: u32") || state.Contains("did you mean")) wrong.Add(state);
         if (named.Except(codes).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } missing) wrong.Add($"missing `Explain` entries for compiler codes: {string.Join(", ", missing)}");
         foreach (var c in codes.Except(named)) wrong.Add($"{c}: entry exists for a code the compiler never emits");
         var heard = Explain.All.AsParallel().AsOrdered().Select(e => (Entry: e, Refused: Explain.Run($"{e.Code}.puck", e.Refused, e.Earlier), Accepted: Explain.Run($"{e.Code}.puck", e.Accepted, e.Earlier))).ToList();

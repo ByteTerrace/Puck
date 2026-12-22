@@ -52,8 +52,7 @@ public sealed partial class Checker {
         // The first row of each text: that is where the loop leaves.
         var first = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var row = 0; row < table.Count; row++) {
-            if (Plants.Has(Plants.LaterRow)) first[System.Convert.ToHexString(Of(row))] = row;
-            else first.TryAdd(System.Convert.ToHexString(Of(row)), row);
+            first.TryAdd(System.Convert.ToHexString(Of(row)), row);
         }
         var keys = first.Values.Order().Select(row => (Row: row, Word: Word(Of(row)), Length: (ulong)lengths[row])).ToList();
         Slots? made = null;
@@ -125,8 +124,7 @@ public sealed partial class Checker {
             same = new Logic(true, same, new Logic(false, new Comparison(Cmp.Le, count, Number(8)), rest));
         }
         // The loop asks again whether the row is the one, and goes on past it if not: only a start past the row would be wrong.
-        Expr start = In(row, Ty.U32);
-        if (Plants.Has(Plants.RowPast)) start = new Operate(Ty.U32, Arith.Add, Mode.Proved, start, Constant(Ty.U32, 1)) { Range = new(1, slot.Count) };
+        var start = In(row, Ty.U32);
         var answer = new Choose(Ty.U32, new Logic(true, new Comparison(Cmp.Ne, found, Constant(rowType, 0)), same), start, none) { Range = new(0, slot.Count) };
         return new Sequence(steps.ToArray(), answer) { Range = answer.Range };
     }

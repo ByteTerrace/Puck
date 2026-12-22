@@ -13,11 +13,6 @@ namespace Puck.Pir;
 /// Functions handed over come after this (<see cref="Versions"/>): a version still leaves its behaviours open.
 /// </remarks>
 public static class Closed {
-    /// <summary>Test-only mistakes: a stride that leaves out the padding at the end, the last value of two that are compared left out, and a member placed without its alignment.</summary>
-    public static readonly string[] Plants = ["stride without padding", "last value not compared", "member without its alignment"];
-    static readonly AsyncLocal<string?> planted = new();
-    public static string? Plant { get => planted.Value; set => planted.Value = value; }
-
     /// <summary>A version, and the functions of the module that it needs a version of: by their names, the names of the versions, and the types.</summary>
     sealed record One(Function Function, IReadOnlyList<(string Of, string Name, string Root, Seq<Shape> Types)> Needs);
 
@@ -36,9 +31,9 @@ public static class Closed {
             var key = $"{name} {root} {string.Join(' ', types)}";
             One? one;
             lock (known) {
-                if (Plant is not null || !known.TryGetValue(key, out one)) {
+                if (!known.TryGetValue(key, out one)) {
                     one = new Version(f, name, root, types, functions).Run();
-                    if (Plant is null) known.Add(key, one);
+                    known.Add(key, one);
                 }
             }
             foreach (var need in one.Needs) {
@@ -95,7 +90,7 @@ public static class Closed {
             return new Value(name, type);
         }
 
-        int Bytes(Seq<Distance> steps, int more = 0) => steps.Aggregate(more, (n, s) => checked(n + (Plant == Plants[2] && s.Part ? ((Shape.Parts)s.Of.Closed(types)).Each.Take(s.Nth).Sum(e => e.Measure.Size) : s.Bytes(types))));
+        int Bytes(Seq<Distance> steps, int more = 0) => steps.Aggregate(more, (n, s) => checked(n + s.Bytes(types)));
 
         Region Region(Region r) {
             var list = new List<Instr>(r.Body.Count);
@@ -120,7 +115,7 @@ public static class Closed {
                 }
                 case Store { Past.Count: > 0 } s: return [s with { Offset = Bytes(s.Past, s.Offset), Past = [] }];
                 case Offset { Past.Count: > 0 } o: return [o with { Bytes = Bytes(o.Past, o.Bytes), Past = [] }];
-                case Indexed { Of: { } of } x: return [x with { Stride = Plant == Plants[0] ? of.Closed(types).Leaves.Max(l => l.Offset + l.Type.Kind.Size * l.Type.Lanes) : of.Closed(types).Stride, Of = null }];
+                case Indexed { Of: { } of } x: return [x with { Stride = of.Closed(types).Stride, Of = null }];
                 case Select s when s.Result.Type.IsOpen: {
                     var (a, b) = (Parts(s.A), Parts(s.B));
                     return Define(s.Result).Select((v, k) => new Select(v, s.Cond, a[k], b[k]));
@@ -152,7 +147,6 @@ public static class Closed {
                     pairs.Add((x, y));
                 }
             }
-            if (Plant == Plants[1] && pairs.Count > 1) pairs.RemoveAt(pairs.Count - 1);
             Value? all = null;
             for (var k = 0; k < pairs.Count; k++) {
                 var one = pairs.Count == 1 ? c.Result : New($"{c.Result.Name}.is", PType.Bool);

@@ -5,7 +5,7 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 public static partial class FrontLaws {
-    internal static Compiled Compile(string text, bool scattered = false) => new Session { Scattered = scattered }.Check([new Source("slice.puck", text)]);
+    internal static Compiled Compile(string text) => new Session().Check([new Source("slice.puck", text)]);
 }
 
 public static partial class StubLaws {
