@@ -1008,9 +1008,17 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
   if own.type.type == 0 { own.type = Expressions.said_of(found) }
   if c.checks.count > wrap(from + 1) and own.there.gives == .nothing and not is_simple(&c, node) {
     // One block for all of them.
+    found.range = c.range(found)
+    Records.reach(&c, found)
     let kept = Elses.back(&c, from)
     found = Gathers.joined(&c, from, found)
     c.learned.again(&c.draft, kept)
+    for nth in 0..Records.count(found) {
+      let one = Records.leaf(&c, found, nth)
+      if one.gives == .value and one.range.within(c.draft.known(one.value).range) {
+        c.draft.set_range(one.value, one.range)
+      }
+    }
   }
   own.found = found
   own.checks = Pir.Span(at = from, count = sat(c.checks.count - from))
