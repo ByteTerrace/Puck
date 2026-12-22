@@ -107,6 +107,8 @@ a world's arena, that world plays on but saves only at shutdown.
 
 The [scheduler](../src/node/scheduler.puck) allows 768 KiB of stack per world
 (`BUD07`). The table holds [4,096 worlds](../src/std/boots.puck).
+On Windows the launch thread has 1 MiB of stack, so the limit leaves
+256 KiB for the launcher and node below the tick. Helpers also get 1 MiB.
 [Spawn requests](input.md#a-question-that-starts-a-world) wait for space.
 In live play they also wait when existing worlds take over 75% of elapsed
 time. The scheduler uses observed work for this decision.

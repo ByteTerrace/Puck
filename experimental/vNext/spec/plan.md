@@ -165,8 +165,8 @@ Indices start at zero. `0xFFFFFFFF` marks absent code, tick or migration.
 Sorted keys increase strictly. The node compares UTF-8 bytes and the C#
 reader compares UTF-16 code units. They agree on ASCII keys.
 Block keys and `was` lists must be distinct
-(`PLN09`). Blocks fit the arena without overlap (`PLN05`). The first instance
-starts at or beyond byte 64 even when `_world` is empty.
+(`PLN09`). Blocks fit the arena without overlap (`PLN05`). The composer
+starts the first instance at or beyond byte 64 even when `_world` is empty.
 
 A [seat that receives players](input.md#where-a-player-is) is the only seat
 for its answer. The answer is immediate and has one asker per seat place.
@@ -202,7 +202,9 @@ collects the optional answer and returns the running flag.
 
 ## 4. One tick, in order
 
-The [scheduler](../src/node/scheduler.puck) follows this order even on replay.
+The [scheduler](../src/node/scheduler.puck) seals every input at an instant
+before any world ticks. Otherwise ports could read a peer's new state.
+Each world follows this order even on replay.
 
 1. Switch to the prepared plan before sealing input. Migrate into a fresh arena
    unless the worker already did so. On `PLN20`, keep the running plan and arena,
@@ -221,8 +223,9 @@ The [scheduler](../src/node/scheduler.puck) follows this order even on replay.
 
 ### Loops on several cores
 
-One thread runs the schedule. A tick can split independent iterations across
-cores under [PIR §3.9](pir.md#39-steps-on-several-cores) and [ABI §8](abi.md#8-a-loop-on-several-cores).
+Worlds can run concurrently. One thread runs each world's schedule.
+A tick can split independent iterations across cores under
+[PIR §3.9](pir.md#39-steps-on-several-cores) and [ABI §8](abi.md#8-a-loop-on-several-cores).
 
 [Independence](../bootstrap/Compiler/Lower/Apart.cs) allows reads of pre-loop
 state or the iteration's own writes. Carried values may count, reduce integers
@@ -258,11 +261,13 @@ Servers continue. A fixed-tick run continues while any world can tick.
 
 ## 5. Present fields
 
-Each shown field copies `length` bytes from arena `from` to present `to`; both ranges must fit (`PLN08`).
+Each field copies `length` bytes from arena offset `from` to present
+offset `to`. Both ranges must fit (`PLN08`).
 
 ## 6. Migration programs
 
-Validate all writes against candidate arena and all reads against read-only predecessor before running (`PLN11`). Zero gaps and apply candidate defaults.
+Before execution, check writes against the new arena and reads against
+the read-only predecessor (`PLN11`). Zero gaps and apply the new defaults.
 Each program starts with `u32 count`, then `count` operations. Each starts with a
 [little-endian u32 opcode](../src/std/programs.puck) followed by its payload.
 
@@ -283,7 +288,8 @@ Each program starts with `u32 count`, then `count` operations. Each starts with 
 
 Opcode 6 is unused. Only `puckc run` emits `hold`, `gone`, and `mend` (`puck-channel release` refuses them).
 Unchanged recomposed worlds keep their existing plan.
-Emit derived writes ([`layout.md` §7](layout.md#7-zeroing-and-what-migrations-derive)) and clear handles before `call` (only when layout changes with pending `migrate`).
+[Derived writes](layout.md#7-zeroing-and-what-migrations-derive) and handle
+clearing precede `call`. A pending `migrate` runs only on a layout change.
 
 The composer sets `before` to the predecessor plan digest. Equal arena digests
 allow a direct copy. Otherwise the plan needs a migration from the old arena.
