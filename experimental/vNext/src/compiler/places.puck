@@ -77,8 +77,10 @@ export positional fn is_inside(c: &Checking.Checking, a: Checking.Found, more: i
 
 // ---- Places
 
-/// Where the address [address] leads that goes by the name [name].
+/// Where the address [address] leads that goes by the name [name]. In a raw module nobody knows, since threads may
+/// write there at any time.
 export positional fn root(c: &Checking.Checking, name: u32, address: u32) -> u32 {
+  if c.is_raw { return 0 }
   return c.learned.new_spot(&c.draft, Learned.Spot(root = name, value = address))
 }
 
@@ -123,6 +125,13 @@ positional fn moved(c: &Checking.Checking, was: Learned.Spot, bytes: i256, by: u
   own.past = sat(was.past + bytes)
   let count = sat(c.learned.strides.count - by)
   if count > 0 { own.by = Pir.Span(at = by, count = count) }
+  return c.learned.new_spot(&c.draft, own)
+}
+
+/// The spot [bytes] before the spot [at].
+export positional fn before(c: &Checking.Checking, at: u32, bytes: i256) -> u32 {
+  var own = c.learned.spot(at)
+  own.past = sat(own.past - bytes)
   return c.learned.new_spot(&c.draft, own)
 }
 
