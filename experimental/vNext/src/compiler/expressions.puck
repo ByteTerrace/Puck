@@ -2500,6 +2500,7 @@ positional fn element_of(c: &Checking.Checking, table: u32, node: u32, part: Rec
     if not c.goes_on() { return Checking.Found() }
   }
   if Operators.width(nth.kind) > 64 { nth = Operators.turn(&c, nth, .u64) }
+  let is_named = nth.gives != .value or nth.ease == .always
   // Each column is read with the same number.
   if nth.gives == .value and (nth.ease != .always or not c.range(nth).within(ends)) {
     let _ = c.draft.constant(nth.kind, 0, c.labels.c)
@@ -2508,7 +2509,10 @@ positional fn element_of(c: &Checking.Checking, table: u32, node: u32, part: Rec
   }
   nth = Elses.within(&c, nth, ends)
   if not c.goes_on() { return Checking.Found() }
-  return Tables.element(&c, table, nth, part)
+  var own = Tables.element(&c, table, nth, part)
+  // What takes work for its index has a name, by which it is known how long a text is.
+  if own.gives == .parts and is_named { own.fresh = true }
+  return own
 }
 
 // `v[i]`: the place of an element.
@@ -3266,6 +3270,8 @@ positional fn checked(
     c.learned.recall(&c.draft, kept)
     return Optionals.kept(&c, made)
   }
+  // Whether all held is false until then, as the values are zeros.
+  let _ = c.draft.constant_after(c.draft.behind_constants(before), .bool, 0, c.labels.c)
   let made = Gathers.gathered(&c, from, one, Checking.Found(), true)
   c.learned.recall(&c.draft, kept)
   let _ = c.draft.open()
