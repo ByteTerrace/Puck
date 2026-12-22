@@ -93,13 +93,13 @@ export fn init_recording(to: &RecordingHeader, of: &Identity) {
 /// Checks only the checkpoint size, v3 tag and WorldId `id` in `bytes`.
 export fn is_checkpoint(bytes: [u8], id: [u8; 32]) -> bool {
   return length(bytes) == size(Checkpoint)
-      and Views.equal(a = bytes[0..20], b = "puck.checkpoint.v3\0\0")
+      and bytes[0..20] == "puck.checkpoint.v3\0\0"
       and names(identity = bytes[32..176], id = id)
 }
 
 /// Checks that `bytes` starts with the v2 recording tag and has room for the identity.
 export fn is_recording(bytes: [u8]) -> bool {
-  return length(bytes) >= size(RecordingHeader) and Views.equal(a = bytes[0..18], b = "puck.recording.v2\0")
+  return length(bytes) >= size(RecordingHeader) and bytes[0..18] == "puck.recording.v2\0"
 }
 
 /// Checks the v2 recording header and WorldId `id` in `bytes`, leaving tick inputs unchecked.

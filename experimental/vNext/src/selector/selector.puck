@@ -139,8 +139,8 @@ fn begin(start: ptr) -> u32 {
     Terminal.say(text = "refused: invalid or oversized argument\n")
     return 1
   }
-  let alone = Views.equal(a = first, b = "setup")
-  if alone or Views.equal(a = first, b = "install") { return first_install(start = start, alone = alone) }
+  let alone = first == "setup"
+  if alone or first == "install" { return first_install(start = start, alone = alone) }
   if not Terminal.fits(root = first) { return 1 }
   if not Terminal.given(start = start, index = 2) { return launch(root = address(one), server = null) }
   let server = Terminal.argument(start = start, index = 2, to = two) else { return refuse_server() }

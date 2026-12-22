@@ -11,7 +11,6 @@ import Plan
 import Pool
 import Team
 import Texts
-import Views
 
 /// Reason mapping failed, matching numeric PKM codes. Values 1..=14 mirror `Pkm.Refusal`.
 export enum Refusal: u32 {
@@ -169,9 +168,9 @@ fn fill_slots(e: &Entry, entries: &[Entry]) -> Refusal {
         let index = code
         let other = &entries[index] else { return .slot }
         let export = stack(Pkm.Export)
-        if not Views.equal(a = other.image.interface, b = import.interface) { return .interface }
+        if other.image.interface != import.interface { return .interface }
         if not Pkm.export_at(image = &other.image, ordinal = ordinal, export = &export) { return .slot }
-        if not Views.equal(a = export.signature, b = import.signature) { return .signature }
+        if export.signature != import.signature { return .signature }
         to[i] = u64(other.at + export.at)
       }
       cell { to[i] = u64(e.cells + i * 64) }

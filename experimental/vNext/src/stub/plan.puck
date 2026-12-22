@@ -2,7 +2,6 @@
 /// and pool capacities.
 module Plan
 import Texts
-import Views
 
 /// Result of parsing a plan file for the current platform.
 export enum Read: u32 { good = 0 unknown = 1 elsewhere = 2 damaged = 3 }
@@ -150,7 +149,7 @@ fn pools(budget: [u8], plan: &Plan) -> bool {
   for i in 0..count bound 64 {
     let pool = stack(Pool)
     if not next_pool(r = &r, pool = &pool) { return false }
-    if Views.equal(a = pool.name, b = "code") { plan.code_pool = pool.bytes }
+    if pool.name == "code" { plan.code_pool = pool.bytes }
   }
   return true
 }
@@ -177,6 +176,6 @@ export fn pool_bytes(plan: &Plan, index: u32) -> u64? {
   for i in 0..index + 1 bound 64 {
     if not next_pool(r = &r, pool = &pool) { return none }
   }
-  if Views.equal(a = pool.name, b = "code") { return none }
+  if pool.name == "code" { return none }
   return pool.bytes
 }

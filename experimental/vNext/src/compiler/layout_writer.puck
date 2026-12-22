@@ -172,7 +172,7 @@ fn is_key(draft: [u8], at: u32, key: [u8]) -> bool {
   let text = draft[from..from + length(key)] else { return false }
   let size = draft[at..from] else { return false }
   let count = load(u16, size) else { return false }
-  return count == length(key) and Views.equal(a = text, b = key)
+  return count == length(key) and text == key
 }
 
 fn carry_keys(o: &Out, r: &Reader.Cursor, keys: &Keys) -> bool {
@@ -190,7 +190,7 @@ fn carry_bare(o: &Out, r: &Reader.Cursor, was: [u8]) -> u32? {
     Reader.open(r = &earlier, from = was)
     var known = false
     for k in 0..Reader.half(r = &earlier) {
-      if Views.equal(a = Reader.string(r = &earlier), b = key) {
+      if Reader.string(r = &earlier) == key {
         known = true
         break
       }
@@ -434,7 +434,7 @@ fn enum_type(o: &Out, r: &Reader.Cursor, keys: &Keys, known: [Known], index: [u3
       if not carry_key(o = &o, r = &r, keys = &keys) { return false }
       let said: [u8] = if k == 0 then "none" else "some"
       let key = key_at[2..6] else { return refuse(o = &o, why = if form == 3 then .form else .cut) }
-      if form == 3 and (load(u16, key_at) != 4 or not Views.equal(a = key, b = said)) {
+      if form == 3 and (load(u16, key_at) != 4 or key != said) {
         return refuse(o = &o, why = .form)
       }
       let bits = Reader.long(r = &r)
@@ -686,7 +686,7 @@ fn checked(o: &Out, text: [u8], image: &[u8], room: &Room) -> bool {
   let bytes = finish(o = &o, room = &room, types = types, rule = rule, image = image) else { return false }
   let out = o.to
   let again = out[0..bytes] else { return false }
-  return Views.equal(a = again, b = text)
+  return again == text
 }
 
 // Whether each type stands where the walk from the last one down leaves it first, so that none is without use.
@@ -724,7 +724,7 @@ fn in_order(room: &Room, types: u32) -> bool {
 fn is_record(known: [Known], out: [u8], n: u32, text: [u8]) -> bool {
   let one = known[n] else { return false }
   let bytes = out[one.at..one.end] else { return false }
-  return Views.equal(a = bytes, b = text)
+  return bytes == text
 }
 
 // Writes the bytes of `image` that are not zero in runs. The structs are walked down to the arrays: one whose elements
@@ -777,7 +777,7 @@ fn runs_of(o: &Out, known: [Known], levels: &[Level], root: u32, image: [u8], ou
     let element = value[0..step] else { return none }
     let later = value[step..] else { return none }
     let earlier = value[0..one.bytes - step] else { return none }
-    if Views.is_zero(of = element) or not Views.equal(a = later, b = earlier) { continue }
+    if Views.is_zero(of = element) or later != earlier { continue }
     runs = wrap(runs + plain(o = &o, image = image, from = done, to = at, count = 1, step = 0))
     runs = wrap(runs
         + plain(o = &o, image = image, from = at, to = u64(at) + step, count = one.bytes / step, step = step))
@@ -835,7 +835,7 @@ example {
   let out = stack([u8; 160])
   let bytes = write(rule = 1, count = 5, draft = drafted, image = begins, room = &room, out = out) else { return }
   bytes == length(described)
-  Views.equal(a = out[0..length(described)], b = described)
+  out[0..length(described)] == described
 
   // It reads back, with the same value, and a member at another byte is refused.
   let again = stack(Room)
@@ -847,5 +847,5 @@ example {
   again.uses = stack([u32; 8])
   let image = stack([u8; 16])
   check(text = described, image = image, room = &again, out = out) == .none
-  Views.equal(a = image, b = begins)
+  image == begins
 }

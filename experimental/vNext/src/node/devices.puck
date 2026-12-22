@@ -5,7 +5,6 @@ import Gamepads
 import Plans
 import Refusals
 import Texts
-import Views
 
 /// Input event category (`spec/input.md` §7).
 export enum Kind: u16 {
@@ -120,11 +119,11 @@ const places4: [u8; 32] = layout([Gamepads.Gamepad?; 4])
 // Returns 0 for a single Stick, 1..=4 for an optional Stick array, or none for an unsupported seat layout.
 fn places(p: &Plans.Plan, layout: u32) -> u32 in 0..=4? {
   let name = Plans.name(p = &p, at = layout)
-  if Views.equal(a = name, b = one[..]) { return 0 }
-  if Views.equal(a = name, b = places1[..]) { return 1 }
-  if Views.equal(a = name, b = places2[..]) { return 2 }
-  if Views.equal(a = name, b = places3[..]) { return 3 }
-  if Views.equal(a = name, b = places4[..]) { return 4 }
+  if name == one[..] { return 0 }
+  if name == places1[..] { return 1 }
+  if name == places2[..] { return 2 }
+  if name == places3[..] { return 3 }
+  if name == places4[..] { return 4 }
   return none
 }
 

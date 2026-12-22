@@ -259,7 +259,7 @@ export fn pairs(
       if pick == 9 { break }
       let other_key = sweep[next] else { return none }
       if other_key >> 24 > greatest { break }
-      at[pick] = at[pick] + 1 else { return none }
+      at[pick] += 1 else { return none }
       let other = balls[other_key & slot_mask] else { return none }
       if not b.active and not other.active { continue }
       if not Boxes.overlap(a = box, b = bounds(b = other)) { continue }

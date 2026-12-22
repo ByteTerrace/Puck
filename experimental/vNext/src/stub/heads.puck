@@ -9,7 +9,6 @@ import Release
 import Root
 import Sha256
 import Texts
-import Views
 
 /// Verification outcome for a channel head. Values below 100 are the numeric REL code of the refusal.
 export enum Verdict: u32 {
@@ -59,7 +58,7 @@ fn check_signer(root: ptr, server: [u8], m: &Release.Manifest) -> Verdict {
   let c = stack(Release.Certificate)
   var refused = Verdict(u32(Release.certificate(text = text.rest, c = &c))) else .form
   if refused == .accepted {
-    if not Views.equal(a = c.root, b = view_from_pointer([u8], Root.point(), 97)) {
+    if c.root != view_from_pointer([u8], Root.point(), 97) {
       refused = .other_root
     } else if not Release.may_sign(c = &c, channel = m.channel) {
       refused = .no_signer
@@ -90,10 +89,10 @@ export fn accept(
   let refused = Release.manifest(text = head, platform = platform(), m = &m)
   if refused != .none { return Verdict(u32(refused)) else .form }
   // Reject a validly signed head served for a different channel (REL31).
-  if not Views.equal(a = m.channel, b = channel) { return .other_channel }
+  if m.channel != channel { return .other_channel }
   let first = length(pinned) > 0
   // Check the pinned launcher digest before downloading any objects.
-  if first and not (m.has_stub and Views.equal(a = m.stub, b = pinned)) { return .other_stub }
+  if first and not (m.has_stub and m.stub == pinned[..]) { return .other_stub }
   let signer = check_signer(root = root, server = server, m = &m)
   if signer != .accepted { return signer }
   let name = stack([u8; 32])

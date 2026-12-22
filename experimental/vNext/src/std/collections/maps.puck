@@ -323,7 +323,7 @@ export fn take(from: &Index, hash: u64, same: fn(number: u32) -> bool) -> u32? {
     next = wrap(next + 1) & mask
   }
   slots[gap] = 0 else { return none }
-  from.count = from.count - 1 else { return none }
+  from.count -= 1 else { return none }
   return number
 }
 

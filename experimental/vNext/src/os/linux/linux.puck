@@ -4,7 +4,6 @@
 raw module Linux implements Os
 import Devices
 import Texts
-import Views
 
 foreign sysv {
   fn xcb_connect(display: ptr, screen: ptr) -> ptr
@@ -477,7 +476,7 @@ fn hear_devices(w: &Block) {
 // Parses the 1-to-3-digit numeric suffix of a NUL-terminated "event<N>" device name.
 fn event_number(name: [u8]) -> u32? {
   let word = name[0..5] else { return none }
-  if not Views.equal(a = word, b = "event") { return none }
+  if word != "event" { return none }
   var n: u32 = 0
   for i in 5..9 {
     let c = name[i] else { return none }
@@ -759,7 +758,7 @@ fn varies(w: &Block, fd: i32, crtc: u32) -> u64 {
     let named = stack(Property)
     named.id = ids[i]
     if libc_ioctl(at = w.fn_ioctl, fd = fd, request = get_property, arg = address(named)) != 0 { continue }
-    if named.name[11] == '\0' and Views.equal(a = named.name[0..11], b = "VRR_ENABLED") { return values[i] }
+    if named.name[11] == '\0' and named.name[0..11] == "VRR_ENABLED" { return values[i] }
   }
   return 0
 }

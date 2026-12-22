@@ -442,7 +442,7 @@ export fn stamp(file: [u8], version: [u8], text: [u8], from: &Memory.Source, tol
     headers[0].certificates = was.certificates
   }
   let program = file[0..whole] else { return none }
-  if length(same) != whole or not Views.equal(a = program, b = same) { return none }
+  if length(same) != whole or program != same { return none }
   headers[0].checksum = 0
   headers[0].certificates = Directory()
   if length(version) == 0 { return same }

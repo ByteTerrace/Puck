@@ -595,7 +595,7 @@ export fn sweep_moving(
     let farther = i64((i128(whole - s) * free) >> 62)
     // A body that comes nearer goes on until it is within a raw step.
     if farther > 0 and (room.half >= room.now or room.now - sunk > room.step) {
-      s = s + farther else { return .inconclusive(unit_from_raw(s)) }
+      s += farther else { return .inconclusive(unit_from_raw(s)) }
       continue
     }
     var share = s

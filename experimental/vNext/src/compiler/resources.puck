@@ -6,7 +6,6 @@
 module Resources
 import Executables
 import Texts
-import Views
 
 /// The texts that name a program, in UTF-16.
 export struct Identity {

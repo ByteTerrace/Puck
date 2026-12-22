@@ -169,7 +169,7 @@ export fn apply(input: [u8], p: &Plans.Plan, arena: &[u8]) {
     let port = &p.ports[index] else { return }
     let rest = arena[port.offset..] else { return }
     let held = rest[0..32] else { return }
-    if Views.equal(a = held, b = world) { continue }
+    if held == world { continue }
     // Clear the record too, because it came from the world that the port was bound to.
     let whole = rest[0..wrap(u64(port.value) + u64(port.bytes) - u64(port.offset))] else { return }
     Views.clear(of = whole)
