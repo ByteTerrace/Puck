@@ -15,7 +15,7 @@ function puckc { dotnet bootstrap/Compiler/bin/Release/net11.0/puckc.dll @args }
 
 In a Linux shell use `puckc() { dotnet bootstrap/Compiler/bin/Release/net11.0/puckc.dll "$@"; }`.
 
-## Build and check
+## The ferry
 
 Save this as `out/ferry/ferry.puck` in UTF-8. Keep the [example](lang.md#documentation)
 beside the tick it exercises.
@@ -55,10 +55,9 @@ world ferry {
 }
 ```
 
-Run `puckc check out/ferry`. At full input the ferry reaches the bank
-on tick six. Two more ticks test that [`clamp`](lang.md#built-ins) uses
-the field’s inclusive upper bound. Change `..=` to `..` and the example
-fails by one [fixed-point step](arithmetic.md#1-notation). Restore `..=`.
+At full input the ferry reaches the bank on tick six. Two more ticks
+exercise [clamp](lang.md#built-ins) at the inclusive upper bound.
+With `..` in place of `..=`, it stops one [fixed-point step](arithmetic.md#1-notation) short.
 
 `Ferry(helm = pad)` binds the [seat](lang.md#3-seats) to this instance.
 Only `tick` moves the ferry. The [pass](lang.md#passes) can draw several
@@ -85,17 +84,11 @@ With the original stride, run
 The two ticks move `x` to `0.25`. Repeat without `--fresh` to reach `0.5`.
 Use `--headless` for a live edit session and Ctrl+C to save.
 
-### See what a frame costs
-
-`puckc run worlds/pinball --out out/times --fresh --seed 1 --frames 15000` draws 15,000 frames as fast as the card can,
-in a window that stays hidden, and prints what [each pass takes](frame.md#7-the-time-of-each-pass). Run the code before
-a change and after it in turn, several times, and compare the means.
-
 ### Mend a world that stopped
 
 A fault leaves the world at its last completed tick. Other worlds can
-continue. Before editing, use `puckc why out/ferry --out out/ferry-play`
-with the same sources and output directory as the stopped run. Trace a
+continue. `puckc why out/ferry --out out/ferry-play` explains the fault
+using the stopped run's sources and output directory. Trace a
 specific write with [`why`](../bootstrap/Compiler/README.md#asking-why).
 
 Check the reported inputs before raising an iteration limit. A loop that
