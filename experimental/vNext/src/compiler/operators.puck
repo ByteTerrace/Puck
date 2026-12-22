@@ -97,7 +97,7 @@ export positional fn work(c: &Checking.Checking, made: Made, a: Checking.Found, 
 export positional fn into(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) -> Checking.Found {
   if a.kind == kind or not c.goes_on() { return a }
   if width(kind) > width(a.kind) and is_cut(&c, a, kind) {
-    c.stop("not proved: a `wrap` or `sat` in a type that is written there", 0)
+    c.stop(.type_of_a_wrap, 0)
     return a
   }
   if a.gives == .number { return c.number(kind, a.range.low, a.after) }
@@ -232,6 +232,6 @@ export positional fn proved(c: &Checking.Checking, a: Checking.Found, always: bo
   if a.fresh and c.draft.code.step(c.draft.code.maker(a.value)).op == .constant { return a.value }
   let range = c.range(a)
   if not always and (range.is_empty() or Bounds.full(a.kind).within(range)) { return a.value }
-  if range.is_empty() { c.stop("a value where nothing gets to", 0) }
+  if range.is_empty() { c.stop(.value_where_nothing_gets_to, 0) }
   return c.draft.prove(a.value, range, always, after)
 }

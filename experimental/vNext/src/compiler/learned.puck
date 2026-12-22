@@ -40,7 +40,9 @@ export positional struct Row { low: u32 high: u32 gap: i256 up: u32 down: u32 }
 export positional struct Was { value: u32 range: Bounds.Range proved: Bounds.Range seen: u32 }
 
 /// A condition: a comparison of two values, or [Pir.Op.bits_and], [Pir.Op.bits_or] and [Pir.Op.complement] of others.
-export positional struct Ask { op: Pir.Op a: u32 b: u32 }
+/// Or, for [Pir.Op.prove], that [a] and [more] is at most [b], of which one may be 0 instead, for [nowhere]: that says
+/// nothing where it does not hold.
+export positional struct Ask { op: Pir.Op a: u32 b: u32 more: i256 }
 
 /// A condition and whether it holds.
 export positional struct Said { condition: u32 holds: bool }
@@ -650,9 +652,15 @@ positional fn dividing(all: Bounds.Range, by: i256 in 1.., rest: Bounds.Range) -
 
 /// Makes [value] known as the condition [op] of [a] and [b].
 export positional fn ask(l: &Learned, d: &Draft.Draft, value: u32, op: Pir.Op, a: u32, b: u32) {
-  if l.asks.count == 0 { d.code.room.push(&l.asks, (.nothing, 0, 0)) }
+  if l.asks.count == 0 { d.code.room.push(&l.asks, (.nothing, 0, 0, 0)) }
   let known = &d.about.items[value] else { return }
-  known.ask = d.code.room.put(&l.asks, (op, a, b))
+  known.ask = d.code.room.put(&l.asks, (op, a, b, 0))
+}
+
+/// Has [at_most] known where the condition [value] holds.
+export positional fn promise(l: &Learned, d: &Draft.Draft, value: u32, a: u32, more: i256, b: u32) {
+  l.ask(&d, value, .prove, a, b)
+  if let own = &l.asks.items[Draft.known(&d, value).ask] { own.more = more }
 }
 
 /// The comparison that holds where [op] does not.
@@ -674,7 +682,9 @@ export positional fn narrow(l: &Learned, d: &Draft.Draft, condition: u32, holds:
     l.meet(&d, one.condition, Bounds.exactly(if one.holds then 1 else 0))
     if known.ask == 0 { continue }
     let ask = l.asks.get(known.ask) else { continue }
-    if ask.op == .complement {
+    if ask.op == .prove {
+      if one.holds { l.at_most(&d, ask.a, ask.more, ask.b) }
+    } else if ask.op == .complement {
       d.code.room.push(&l.todo, (ask.a, not one.holds))
     } else if ask.op == .bits_and or ask.op == .bits_or {
       if (ask.op == .bits_and) != one.holds { continue }
@@ -704,7 +714,14 @@ positional fn compare(l: &Learned, d: &Draft.Draft, op: Pir.Op, a: u32, b: u32) 
   }
 }
 
-positional fn at_most(l: &Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) {
+/// Learns that [a] and [more] is at most [b], and what that leaves of the range of each. One may be 0 instead, for
+/// [nowhere].
+export positional fn at_most(l: &Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) {
+  if a == nowhere or b == nowhere {
+    if a != nowhere { l.refine(&d, a, Bounds.between(least(i256), sat(0 - more))) }
+    if b != nowhere { l.refine(&d, b, Bounds.between(more, greatest(i256))) }
+    return
+  }
   l.learn(&d, a, more, b)
   let low = l.range(&d, a).low
   l.refine(&d, a, Bounds.between(least(i256), sat(l.range(&d, b).high - more)))

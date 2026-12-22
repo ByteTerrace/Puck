@@ -24,7 +24,7 @@ export positional fn is_one(c: &Checking.Checking, found: Checking.Found) -> boo
 
 // Stops the checker if the module is not raw, and notes that the function works with addresses.
 positional fn reach(c: &Checking.Checking, node: u32) {
-  if not c.is_raw { c.stop("not proved: a raw module around an address", node) }
+  if not c.is_raw { c.stop(.raw_module_around_an_address, node) }
   c.reaches()
 }
 
@@ -39,7 +39,7 @@ export positional fn past(
   if not c.goes_on() { return at }
   reach(&c, node)
   let is_number = by.gives == .whole or by.gives == .number
-  if by.gives != .whole and not by.kind.is_integer() { c.stop("not proved: a number of bytes", node) }
+  if by.gives != .whole and not by.kind.is_integer() { c.stop(.number_of_bytes, node) }
   if not c.goes_on() { return at }
   let from = Operators.held(&c, at)
   var own = from
@@ -47,7 +47,7 @@ export positional fn past(
   if is_number {
     let bytes = if is_before then sat(0 - by.range.low) else by.range.low
     if bytes < -greatest(i32) or bytes > greatest(i32) {
-      c.stop("steps of more than 2147483647 bytes", node)
+      c.stop(.far_steps, node)
       return at
     }
     if bytes == 0 { return own }
@@ -70,7 +70,7 @@ positional fn turned(c: &Checking.Checking, by: Checking.Found, node: u32) -> Ch
   let range = c.range(by)
   let back = Bounds.between(sat(0 - range.high), sat(0 - range.low))
   if not back.join(range).within(Bounds.full(.i64)) {
-    c.stop("steps back by numbers that an `i64` may not hold", node)
+    c.stop(.far_steps_back, node)
     return by
   }
   return Operators.work(&c, Operators.Made(op = .negate, range = back), Operators.into(&c, by, .i64), Checking.Found())
@@ -100,15 +100,15 @@ positional fn holds(c: &Checking.Checking, all: Places.Seen, type: u32, node: u3
   let of = c.row(all.of).is
   let is = c.row(type).is
   if of.form != .plain or of.lanes != 1 or of.low != 0 or not of.kind.is_integer() {
-    c.stop("not proved: a view of whole numbers", node)
+    c.stop(.view_of_whole_numbers, node)
   }
   let is_total = if is.form == .choice then is.marks & .set == .set else is.low == 0 and is.kind.is_integer()
-  if not is_total { c.stop("not proved: a type that all bits are a value of", node) }
+  if not is_total { c.stop(.type_that_all_bits_are_a_value_of, node) }
   if not c.goes_on() { return false }
   let stride = max(Records.stride(&c, all.of), 1)
   let count = (i256(c.row(type).bytes) + (stride - 1)) / stride
   if not Places.is_inside(&c, c.number(.u64, count, nowhere), 0, all.length) {
-    let _ = c.unproved("not proved: a view that is long enough", all.length, node)
+    let _ = c.unproved(.view_that_is_long_enough, all.length, node)
   }
   return c.goes_on()
 }
@@ -133,7 +133,7 @@ export positional fn loaded(
 export positional fn stored(c: &Checking.Checking, all: Places.Seen, type: u32, found: Checking.Found, node: u32) {
   if not c.goes_on() { return }
   if all.of == 0 { reach(&c, node) } else if not holds(&c, all, type, node) { return }
-  if all.of != 0 and not all.at.writes { c.stop("not proved: a view that can be written", node) }
+  if all.of != 0 and not all.at.writes { c.stop(.view_that_can_be_written, node) }
   if not c.goes_on() { return }
   var at = all.at
   if all.is_kept { at.fresh = false }
@@ -146,7 +146,7 @@ export positional fn stored(c: &Checking.Checking, all: Places.Seen, type: u32, 
 export positional fn of_place(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
   if not c.goes_on() { return found }
   reach(&c, node)
-  if found.gives != .place { c.stop("not proved: something that lies in memory", node) }
+  if found.gives != .place { c.stop(.something_that_lies_in_memory, node) }
   if not c.goes_on() { return Checking.Found() }
   var own = Places.address(&c, found)
   own.fresh = own.fresh and c.row(found.type).is.form == .array
@@ -166,10 +166,10 @@ export positional fn of_view(c: &Checking.Checking, all: Places.Seen, node: u32)
 export positional fn of_function(c: &Checking.Checking, at: u32, node: u32) -> Checking.Found {
   reach(&c, node)
   let to = c.functions.get(at) else { return Checking.Found() }
-  if to.node == 0 { c.stop("not proved: a function of this module", node) }
-  if to.gives.type != 0 and not is_word(&c, to.gives.type) { c.stop("addresses of such functions", node) }
+  if to.node == 0 { c.stop(.function_of_this_module, node) }
+  if to.gives.type != 0 and not is_word(&c, to.gives.type) { c.stop(.addresses_of_such_functions, node) }
   for param in c.params_of(to.params) {
-    if not is_word(&c, param.type.type) { c.stop("addresses of such functions", node) }
+    if not is_word(&c, param.type.type) { c.stop(.addresses_of_such_functions, node) }
   }
   if not c.goes_on() { return Checking.Found() }
   let step = Pir.Step(op = .address, symbol = c.symbol(to.name))
@@ -195,7 +195,7 @@ export positional fn view(
   if not c.goes_on() { return Checking.Found() }
   reach(&c, node)
   if c.range(length).high > Records.most_elements(&c, of) {
-    let _ = c.unproved("not proved: as many elements as a view can have", length, node)
+    let _ = c.unproved(.elements_that_a_view_can_have, length, node)
   }
   if not c.goes_on() { return Checking.Found() }
   let type = c.entered(Types.Type(form = .view, marks = if writes then .writes else .none, of = of))
@@ -216,7 +216,7 @@ export positional fn shared(
 ) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
   reach(&c, node)
-  if type.kind != .u32 and type.kind != .u64 { c.stop("not proved: a number of 32 or 64 bits", node) }
+  if type.kind != .u32 and type.kind != .u64 { c.stop(.number_of_32_or_64_bits, node) }
   if not c.goes_on() { return Checking.Found() }
   let to = Operators.held(&c, at)
   let x = Operators.held(&c, one)

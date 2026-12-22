@@ -122,6 +122,20 @@ public static class Bodies {
         };
     }
 
+    /// <summary>The text of a module that has the functions <paramref name="names"/> of others, such as <c>Primes.next</c>, by these names, and all that they call.</summary>
+    internal static string Lent(IReadOnlyList<string> names, Func<string, Module?> find) {
+        var others = new Dictionary<string, Module>(StringComparer.Ordinal);
+        var waiting = new Queue<string>(names.Select(n => n[..n.IndexOf('.')]).Distinct());
+        while (waiting.TryDequeue(out var library)) {
+            if (others.ContainsKey(library) || find(library) is not { } found) continue;
+            others.Add(library, found);
+            foreach (var e in found.Externals.Where(e => e.Convention == Convention.Puck)) waiting.Enqueue(e.Library);
+        }
+        var none = new Module("lent", Seq<PushBlock>.Empty, Seq<Function>.Empty);
+        if (others.Count == 0) return Printer.Print(none);
+        return Printer.Print(Ordered(Versions.Made(Ordered(X64.Linker.Merge([none, .. others.Values]), names), null), names));
+    }
+
     /// <summary>Links items reachable from <paramref name="roots"/> together with imported modules returned by <paramref name="find"/>; includes shader stages when <paramref name="stages"/> is true.</summary>
     public static Module Linked(Module m, IReadOnlyList<string> roots, Func<string, Module?> find, bool stages = false, Versions.Origin? origin = null) {
         m = Ordered(m, roots);

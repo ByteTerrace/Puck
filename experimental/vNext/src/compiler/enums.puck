@@ -38,11 +38,11 @@ export positional fn made(c: &Checking.Checking, type: u32, one: Checking.Found)
 /// The variant [name] of the enum [type], written alone.
 export positional fn named(c: &Checking.Checking, type: u32, name: [u8], node: u32) -> Checking.Found {
   let own = find(&c, type, name) else {
-    c.stop("not proved: a variant of a type that is known", node)
+    c.stop(.variant_of_a_type_that_is_known, node)
     return Checking.Found()
   }
   if own.type != 0 {
-    c.stop("not proved: a value for the variant to hold", node)
+    c.stop(.value_for_the_variant_to_hold, node)
     return Checking.Found()
   }
   if Payloads.is_one(&c, type) { return Payloads.filled(&c, type, own, Checking.Found()) }
@@ -53,7 +53,7 @@ export positional fn named(c: &Checking.Checking, type: u32, name: [u8], node: u
 export positional fn number(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
   let is = c.row(found.type).is
   if is.form != .choice or is.marks & (.set | .numbered) == .none {
-    c.stop("not proved: a value that has a number", node)
+    c.stop(.value_that_has_a_number, node)
     return Checking.Found()
   }
   let one = Records.leaf(&c, found, 0)
@@ -99,7 +99,7 @@ positional fn perhaps(
     found.fresh = false
   }
   if found.gives != .value or found.fresh or (range.within(full) and found.kind != kind) {
-    c.stop("optional values", node)
+    c.stop(.optional_values, node)
     return found
   }
   let from = c.parts.count
@@ -203,7 +203,7 @@ export positional fn operated(
   let is = c.row(a.type).is
   if not c.goes_on() { return Checking.Found() }
   if is.marks & .set == .none or a.gives != .parts or not Records.are_alike(&c, b, a.type) {
-    c.stop("not proved: two sets of the same flags", node)
+    c.stop(.two_sets_of_the_same_flags, node)
     return Checking.Found()
   }
   let x = Records.leaf(&c, a, 0)
@@ -219,7 +219,7 @@ export positional fn operated(
 export positional fn others(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
   let is = c.row(found.type).is
   if is.marks & .set == .none {
-    c.stop("not proved: a set of flags", node)
+    c.stop(.set_of_flags, node)
     return Checking.Found()
   }
   let one = Records.leaf(&c, found, 0)

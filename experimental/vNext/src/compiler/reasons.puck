@@ -1,0 +1,554 @@
+/// Why the checker stops at something. `puckc both` groups what is not taken yet by the words of these.
+///
+/// `.claude/lead/scripts/reasons.py --add` writes both lists: a new reason is a text at the place that stops, and the
+/// script gives it a variant and a row. The numbers mean nothing.
+module Reasons
+
+/// Why the checker stops.
+export enum Reason: u16 {
+  none = 0
+  abs_in_a_wider_type = 1
+  addresses_of_such_functions = 2
+  addresses_of_tables = 3
+  all_of_a_view_as_a_part_of_it = 4
+  arguments_that_agree_on_a_type = 5
+  arm_for_each_variant = 6
+  arrays_that_begin_with_values = 7
+  as_many_elements_as_the_table_has = 8
+  as_many_values_as_it_takes = 9
+  at_most_4294967295_calls = 10
+  behaviours = 11
+  bit_counts_of_other_types = 12
+  bits_of_a_type_that_has_them = 13
+  bits_of_numbers_of_another_type = 14
+  block_of_one_value = 15
+  block_or_a_function_for_what_is_handed_over = 233
+  block_that_leaves = 16
+  blocks_that_are_values = 257
+  bound_of_1_to_4294967295 = 252
+  bswap_of_other_values = 17
+  built_ins = 18
+  call_by_itself_where_a_block_changes_something = 234
+  call_where_several_things_can_fail = 254
+  calls_of_other_things = 19
+  calls_with_blocks_that_are_counted_while_they_run = 235
+  calls_with_other_arguments = 20
+  choices_of_optional_views = 236
+  chosen_types = 21
+  clamp_of_other_types = 22
+  clamp_to_its_place = 23
+  comparing_vectors = 24
+  comparing_views_that_say_how_many_they_show = 237
+  comparing_views_without_the_module_views = 238
+  comparing_what_views_of_other_values_show = 239
+  comparing_what_views_show = 25
+  comparisons_of_optional_values = 26
+  comparisons_of_other_values = 27
+  conditions_of_another_kind = 28
+  constant_that_ends_well = 258
+  constant_with_its_type = 29
+  constant_without_addresses = 30
+  conversion_that_there_is = 31
+  conversions_of_256_bits = 32
+  conversions_of_other_values = 33
+  converted_number_that_fits = 34
+  count_of_a_shift = 35
+  deep_expressions = 37
+  deep_statements = 38
+  deep_types = 39
+  depth_of_1_to_65536 = 40
+  depth_of_other_values = 41
+  division_that_fits = 42
+  divisor_other_than_zero = 43
+  elements_of_other_values = 44
+  elements_that_a_constant_can_hold = 45
+  elements_that_a_view_can_have = 46
+  else_in_another_type = 47
+  else_that_leaves = 48
+  end_of_recursion = 49
+  end_within_its_view = 50
+  ends_of_other_types = 51
+  enum_that_keeps_its_variants = 52
+  enum_to_match = 53
+  enums = 54
+  enums_that_hold_values = 55
+  exported_types_of_another_kind = 56
+  far_places = 57
+  far_steps = 58
+  far_steps_back = 59
+  fixed_point_number = 60
+  floats = 61
+  floats_and_addresses = 62
+  formulas = 63
+  from_1_to_256_variants = 64
+  function_of_the_type_that_is_asked_for = 240
+  function_of_the_value = 65
+  function_of_this_module = 66
+  function_that_gives_a_value = 241
+  function_that_the_module_shows = 67
+  functions_behind_other_values = 68
+  functions_that_take_what_stays_in_memory = 242
+  handed_functions = 69
+  handing_over_functions_that_leave_types_open = 243
+  handing_over_functions_whose_calls_are_counted = 244
+  handing_over_functions_with_a_where = 259
+  import_of_a_module_that_there_is = 70
+  imports = 71
+  in_other_places = 72
+  index_of_0_or_more = 73
+  index_within_its_view = 74
+  isqrt_of_other_values = 75
+  lanes_of_other_values = 253
+  lengths_of_another_kind = 76
+  let_for_a_place = 245
+  limit_for_the_turns_of_a_loop = 77
+  limits_in_their_order = 78
+  limits_without_numbers = 79
+  list = 80
+  list_for_a_parameter_or_a_member = 81
+  list_in_a_constant = 82
+  list_that_has_room_in_a_frame = 83
+  list_that_nobody_writes = 84
+  lists = 85
+  lists_of_what_stays_in_memory = 86
+  loop_around_this = 87
+  loop_that_counts_in_one_type = 88
+  loops_with_a_bound_as_values = 89
+  loops_without_a_limit = 90
+  loops_without_turns = 91
+  loops_without_turns_or_in_memory = 92
+  match_of_one_arm_that_leaves = 93
+  member_of_the_open_type = 94
+  member_that_there_is = 95
+  members_in_their_order = 96
+  members_of_constants = 97
+  members_of_other_values = 98
+  members_that_begin_with_a_text = 99
+  members_with_earlier_names = 100
+  more_than_128_bits = 101
+  more_than_256_bits = 102
+  more_than_64_open_types = 103
+  mul_wide_of_other_values = 104
+  name_and_a_number_of_its_own = 105
+  name_before_its_value = 106
+  name_for_each_argument = 107
+  name_for_each_member = 108
+  name_for_each_value_that_a_block_is_given = 246
+  name_of_its_own = 109
+  name_that_can_be_assigned_to = 110
+  name_that_the_module_shows = 111
+  names_of_other_things = 112
+  nearer_call = 113
+  needless_way_out_of_a_loop = 114
+  no_room = 115
+  nothing_known = 116
+  number_for_each_variant = 117
+  number_of_32_or_64_bits = 118
+  number_of_bytes = 119
+  number_of_its_type = 120
+  number_of_the_type_u64 = 121
+  number_that_has_an_opposite = 122
+  numbers_of_256_bits_that_a_block_takes_or_gives = 247
+  numbers_of_other_types_in_memory = 123
+  of_other_values = 124
+  one_depth_and_bound = 260
+  one_number = 125
+  one_thing_to_make_room_for = 126
+  one_value_without_a_name = 127
+  one_variant_that_holds_a_value = 128
+  operand_without_a_value = 129
+  operands_of_one_type = 130
+  operator_of_its_type = 131
+  operators_of_256_bits = 132
+  operators_of_another_kind = 133
+  operators_of_other_values = 134
+  optional_value_of_another_type = 135
+  optional_values = 136
+  optional_views = 137
+  part_that_begins_before_it_ends = 138
+  parts_up_to_an_element = 139
+  place_that_can_be_written = 140
+  raw_module_around_an_address = 141
+  raw_modules = 142
+  recursion_in_both_ways_of_a_choice = 143
+  references_to_other_values = 144
+  result = 145
+  result_at_each_end = 146
+  result_that_nobody_takes = 147
+  rounded_number_that_fits = 148
+  sat_of_numbers_without_a_type = 149
+  sat_of_other_values = 150
+  set_of_flags = 151
+  shaders = 152
+  signed_number = 153
+  something_that_can_fail = 154
+  something_that_lies_in_memory = 155
+  stack_of_begun_values = 156
+  stack_of_other_values = 157
+  statements_that_nothing_gets_to = 158
+  struct_that_can_be_written = 159
+  struct_that_does_not_hold_itself = 160
+  struct_with_two_members = 161
+  struct_without_views = 162
+  structs_where_numbers_stand = 163
+  structs_without_members = 164
+  sum_in_its_type = 165
+  sum_min_and_max_of_other_values = 166
+  table_of_single_numbers = 167
+  table_where_a_value_stands = 168
+  tables_of_tables = 169
+  two_sets_of_the_same_flags = 170
+  type_for_a_sum_with_else = 171
+  type_for_an_open_one = 172
+  type_for_each_that_is_left_open = 173
+  type_for_the_value_of_a_match = 174
+  type_for_this_place = 175
+  type_of_a_view = 176
+  type_of_a_wrap = 177
+  type_of_which_zero_is_a_value = 178
+  type_or_thing_in_memory = 179
+  type_that_all_bits_are_a_value_of = 180
+  type_that_others_can_name = 181
+  type_to_count_in = 182
+  type_whose_size_is_known = 183
+  type_with_operators = 184
+  type_without_views = 185
+  types_of_another_kind = 186
+  types_with_a_name = 187
+  use_of_the_open_type = 188
+  value = 189
+  value_at_each_end_of_a_block = 248
+  value_at_the_end_of_each_arm = 190
+  value_for_each_member = 191
+  value_for_the_variant_to_hold = 192
+  value_of_some_arm = 193
+  value_of_the_type_of_its_place = 194
+  value_that_can_be_kept = 195
+  value_that_fits_its_place = 196
+  value_that_has_a_number = 197
+  value_that_is_not_none = 198
+  value_that_may_be_none = 199
+  value_where_nothing_gets_to = 200
+  value_within_limits = 201
+  values_in_memory = 202
+  values_of_several_parts = 203
+  values_that_have_an_order = 204
+  values_with_views_that_are_only_read_here = 249
+  values_without_names = 205
+  variable_without_a_value = 206
+  variant_for_each_arm = 207
+  variant_of_a_type_that_is_known = 208
+  variant_that_holds_a_value = 209
+  variant_that_no_other_arm_names = 210
+  variant_without_its_enum = 211
+  variants_with_earlier_names = 212
+  vectors = 213
+  vectors_in_an_enum = 214
+  vectors_with_limits = 215
+  view_of_as_many_elements = 216
+  view_of_the_type_of_its_place = 217
+  view_of_whole_numbers = 218
+  view_that_can_be_written = 219
+  view_that_is_long_enough = 220
+  view_that_stays_inside = 221
+  views = 222
+  views_of_one_type = 250
+  views_of_structs_with_views = 223
+  what_a_block_reads_that_no_variable_around_it_is = 251
+  what_a_function_asks_of_its_arguments = 261
+  what_a_function_promises_of_its_result = 255
+  what_a_table_holds = 224
+  where_clauses = 225
+  where_of_other_sums = 256
+  whole_number_as_an_index = 226
+  words_of_256_bits = 227
+  worked_out_constants = 228
+  worlds = 229
+  wrap_of_a_choice = 230
+  wrap_of_fixed_point_numbers = 231
+  wrap_of_numbers_without_a_type = 232
+}
+
+// The words of a reason. Where it proves, the module is wrong, or the checker does not see that it is right. All else
+// is what the checker cannot do yet.
+positional struct Row { why: Reason words: [u8] proves: bool }
+
+const rows: [Row] = [
+  (.none, "", false),
+  (.abs_in_a_wider_type, "`abs` in a wider type", false),
+  (.addresses_of_such_functions, "addresses of such functions", false),
+  (.addresses_of_tables, "addresses of tables", false),
+  (.all_of_a_view_as_a_part_of_it, "all of a view as a part of it", false),
+  (.arguments_that_agree_on_a_type, "not proved: arguments that agree on a type", true),
+  (.arm_for_each_variant, "not proved: an arm for each variant", true),
+  (.arrays_that_begin_with_values, "arrays that begin with values", false),
+  (.as_many_elements_as_the_table_has, "not proved: as many elements as the table has", true),
+  (.as_many_values_as_it_takes, "not proved: as many values as it takes", true),
+  (.at_most_4294967295_calls, "not proved: at most 4,294,967,295 calls", true),
+  (.behaviours, "behaviours", false),
+  (.bit_counts_of_other_types, "bit counts of other types", false),
+  (.bits_of_a_type_that_has_them, "not proved: the bits of a type that has them", true),
+  (.bits_of_numbers_of_another_type, "bits of numbers of another type", false),
+  (.block_of_one_value, "not proved: a block of one value", true),
+  (.block_or_a_function_for_what_is_handed_over, "not proved: a block or a function for what is handed over", true),
+  (.block_that_leaves, "not proved: a block that leaves", true),
+  (.blocks_that_are_values, "blocks that are values", false),
+  (.bound_of_1_to_4294967295, "not proved: a bound of 1 to 4,294,967,295", true),
+  (.bswap_of_other_values, "`bswap` of other values", false),
+  (.built_ins, "what the language has by other names", false),
+  (
+    .call_by_itself_where_a_block_changes_something,
+    "not proved: a call by itself where a block changes something",
+    true
+  ),
+  (.call_where_several_things_can_fail, "a call of which several things can fail", false),
+  (.calls_of_other_things, "calls of other things", false),
+  (.calls_with_blocks_that_are_counted_while_they_run, "calls with blocks that are counted while they run", false),
+  (.calls_with_other_arguments, "calls with other arguments", false),
+  (.choices_of_optional_views, "choices of optional views", false),
+  (.chosen_types, "types that are chosen", false),
+  (.clamp_of_other_types, "`clamp` between limits of other types", false),
+  (.clamp_to_its_place, "`clamp` to its place", false),
+  (.comparing_vectors, "comparing vectors", false),
+  (.comparing_views_that_say_how_many_they_show, "comparing views that say how many they show", false),
+  (.comparing_views_without_the_module_views, "comparing views without the module `Views`", false),
+  (.comparing_what_views_of_other_values_show, "comparing what views of other values show", false),
+  (.comparing_what_views_show, "comparing what views show", false),
+  (.comparisons_of_optional_values, "comparisons of optional values", false),
+  (.comparisons_of_other_values, "comparisons of other values", false),
+  (.conditions_of_another_kind, "conditions of another kind", false),
+  (.constant_that_ends_well, "not proved: a constant that ends well", true),
+  (.constant_with_its_type, "not proved: a constant with its type", true),
+  (.constant_without_addresses, "not proved: a constant without addresses", true),
+  (.conversion_that_there_is, "not proved: a conversion that there is", true),
+  (.conversions_of_256_bits, "conversions between 256 bits and other values", false),
+  (.conversions_of_other_values, "conversions of other values", false),
+  (.converted_number_that_fits, "not proved: a number that fits the type it is converted to", true),
+  (.count_of_a_shift, "not proved: the count of a shift", true),
+  (.deep_expressions, "expressions that are nested too deeply", false),
+  (.deep_statements, "statements that are nested too deeply", false),
+  (.deep_types, "types that are nested too deeply", false),
+  (.depth_of_1_to_65536, "not proved: a depth of 1 to 65,536", true),
+  (.depth_of_other_values, "a depth of other values", false),
+  (.division_that_fits, "not proved: a division that fits", true),
+  (.divisor_other_than_zero, "not proved: a divisor other than zero", true),
+  (.elements_of_other_values, "elements of other values", false),
+  (.elements_that_a_constant_can_hold, "not proved: elements that a constant can hold", true),
+  (.elements_that_a_view_can_have, "not proved: as many elements as a view can have", true),
+  (.else_in_another_type, "a value with `else` in a place of another type", false),
+  (.else_that_leaves, "not proved: an `else` that leaves", true),
+  (.end_of_recursion, "not proved: an end of calls that go in circles", true),
+  (.end_within_its_view, "not proved: an end within its view", true),
+  (.ends_of_other_types, "ends of other types", false),
+  (.enum_that_keeps_its_variants, "not proved: an enum that keeps its variants", true),
+  (.enum_to_match, "not proved: an enum to match", true),
+  (.enums, "enums", false),
+  (.enums_that_hold_values, "enums that hold values", false),
+  (.exported_types_of_another_kind, "exported types of another kind", false),
+  (.far_places, "places that lie far behind their address", false),
+  (.far_steps, "steps of more than 2147483647 bytes", false),
+  (.far_steps_back, "steps back by numbers that an `i64` may not hold", false),
+  (.fixed_point_number, "not proved: a fixed-point number", true),
+  (.floats, "floating-point numbers", false),
+  (.floats_and_addresses, "floating-point numbers and addresses", false),
+  (.formulas, "formulas", false),
+  (.from_1_to_256_variants, "not proved: from 1 to 256 variants", true),
+  (.function_of_the_type_that_is_asked_for, "not proved: a function of the type that is asked for", true),
+  (.function_of_the_value, "not proved: a function that takes the value before the point", true),
+  (.function_of_this_module, "not proved: a function of this module", true),
+  (.function_that_gives_a_value, "not proved: a function that gives a value", true),
+  (.function_that_the_module_shows, "not proved: a function that the module shows", true),
+  (.functions_behind_other_values, "functions behind other values", false),
+  (.functions_that_take_what_stays_in_memory, "functions that take what stays in memory", false),
+  (.handed_functions, "functions that are handed over", false),
+  (.handing_over_functions_that_leave_types_open, "handing over functions that leave types open", false),
+  (.handing_over_functions_whose_calls_are_counted, "handing over functions whose calls are counted", false),
+  (.handing_over_functions_with_a_where, "handing over functions with a `where`", false),
+  (.import_of_a_module_that_there_is, "not proved: an import of a module that there is", true),
+  (.imports, "imports", false),
+  (.in_other_places, "`&` in other places", false),
+  (.index_of_0_or_more, "not proved: an index of 0 or more", true),
+  (.index_within_its_view, "not proved: an index within its view", true),
+  (.isqrt_of_other_values, "`isqrt` of other values", false),
+  (.lanes_of_other_values, "lanes of other values", false),
+  (.lengths_of_another_kind, "lengths of another kind", false),
+  (.let_for_a_place, "not proved: a `let` for a place", true),
+  (.limit_for_the_turns_of_a_loop, "not proved: a limit for the turns of a loop", true),
+  (.limits_in_their_order, "not proved: limits in their order", true),
+  (.limits_without_numbers, "limits of a type that are no numbers", false),
+  (.list, "not proved: a list", true),
+  (.list_for_a_parameter_or_a_member, "not proved: a list for a parameter or a member", true),
+  (.list_in_a_constant, "not proved: a list in a constant", true),
+  (.list_that_has_room_in_a_frame, "not proved: a list that has room in a frame", true),
+  (.list_that_nobody_writes, "not proved: a list that nobody writes", true),
+  (.lists, "lists", false),
+  (.lists_of_what_stays_in_memory, "lists of what stays in memory", false),
+  (.loop_around_this, "not proved: a loop around this", true),
+  (.loop_that_counts_in_one_type, "not proved: a loop that counts in one type", true),
+  (.loops_with_a_bound_as_values, "loops with a `bound` as values", false),
+  (.loops_without_a_limit, "loops without a limit", false),
+  (.loops_without_turns, "loops that take no turn", false),
+  (.loops_without_turns_or_in_memory, "loops that take no turn, or over what stays in memory", false),
+  (.match_of_one_arm_that_leaves, "a `match` of one arm that leaves", false),
+  (.member_of_the_open_type, "not proved: a member of the open type", true),
+  (.member_that_there_is, "not proved: a member that there is", true),
+  (.members_in_their_order, "not proved: members in their order", true),
+  (.members_of_constants, "members of constants", false),
+  (.members_of_other_values, "members of other values", false),
+  (.members_that_begin_with_a_text, "members that begin with a text", false),
+  (.members_with_earlier_names, "members with earlier names", false),
+  (.more_than_128_bits, "numbers of more than 128 bits", false),
+  (.more_than_256_bits, "numbers of more than 256 bits", false),
+  (.more_than_64_open_types, "more than 64 open types", false),
+  (.mul_wide_of_other_values, "`mul_wide` of other values", false),
+  (.name_and_a_number_of_its_own, "not proved: a name and a number of its own", true),
+  (.name_before_its_value, "a name before its value", false),
+  (.name_for_each_argument, "not proved: a name for each argument", true),
+  (.name_for_each_member, "not proved: a name for each member", true),
+  (.name_for_each_value_that_a_block_is_given, "not proved: a name for each value that a block is given", true),
+  (.name_of_its_own, "not proved: a name of its own", true),
+  (.name_that_can_be_assigned_to, "not proved: a name that can be assigned to", true),
+  (.name_that_the_module_shows, "not proved: a name that the module shows", true),
+  (.names_of_other_things, "names of other things", false),
+  (.nearer_call, "not proved: a call that is nearer to the end of its depth", true),
+  (.needless_way_out_of_a_loop, "what a loop does for too many turns and never takes", false),
+  (.no_room, "no room", false),
+  (.nothing_known, "what no part of the checker knows yet", false),
+  (.number_for_each_variant, "not proved: a number for each variant", true),
+  (.number_of_32_or_64_bits, "not proved: a number of 32 or 64 bits", true),
+  (.number_of_bytes, "not proved: a number of bytes", true),
+  (.number_of_its_type, "not proved: a number of its type", true),
+  (.number_of_the_type_u64, "not proved: a number of the type `u64`", true),
+  (.number_that_has_an_opposite, "not proved: a number that has an opposite", true),
+  (.numbers_of_256_bits_that_a_block_takes_or_gives, "numbers of 256 bits that a block takes or gives", false),
+  (.numbers_of_other_types_in_memory, "numbers of other types in memory", false),
+  (.of_other_values, "`~` of other values", false),
+  (.one_depth_and_bound, "not proved: one depth and one bound for calls that go in circles", true),
+  (.one_number, "not proved: one number", true),
+  (.one_thing_to_make_room_for, "not proved: one thing to make room for", true),
+  (.one_value_without_a_name, "not proved: one value without a name", true),
+  (.one_variant_that_holds_a_value, "not proved: one variant that holds a value", true),
+  (.operand_without_a_value, "an operand without a value", false),
+  (.operands_of_one_type, "not proved: operands of one type", true),
+  (.operator_of_its_type, "not proved: an operator of its type", true),
+  (.operators_of_256_bits, "operators of 256 bits", false),
+  (.operators_of_another_kind, "operators of another kind", false),
+  (.operators_of_other_values, "operators of other values", false),
+  (.optional_value_of_another_type, "an optional value of another type", false),
+  (.optional_values, "optional values", false),
+  (.optional_views, "optional views", false),
+  (.part_that_begins_before_it_ends, "not proved: a part that begins before it ends", true),
+  (.parts_up_to_an_element, "parts up to an element", false),
+  (.place_that_can_be_written, "not proved: a place that can be written", true),
+  (.raw_module_around_an_address, "not proved: a raw module around an address", true),
+  (.raw_modules, "raw modules", false),
+  (.recursion_in_both_ways_of_a_choice, "recursion in both ways of a choice", false),
+  (.references_to_other_values, "references to other values", false),
+  (.result, "not proved: a result", true),
+  (.result_at_each_end, "not proved: a result at each end", true),
+  (.result_that_nobody_takes, "a result that nobody takes", false),
+  (.rounded_number_that_fits, "not proved: a number that fits the type it is rounded in", true),
+  (.sat_of_numbers_without_a_type, "`sat` of numbers without a type", false),
+  (.sat_of_other_values, "`sat` of other values", false),
+  (.set_of_flags, "not proved: a set of flags", true),
+  (.shaders, "shaders", false),
+  (.signed_number, "not proved: a signed number", true),
+  (.something_that_can_fail, "not proved: something before `else` that can fail", true),
+  (.something_that_lies_in_memory, "not proved: something that lies in memory", true),
+  (.stack_of_begun_values, "`stack` of values that do not begin with zeros", false),
+  (.stack_of_other_values, "`stack` of other values", false),
+  (.statements_that_nothing_gets_to, "statements that nothing gets to", false),
+  (.struct_that_can_be_written, "not proved: a struct in memory that can be written", true),
+  (.struct_that_does_not_hold_itself, "not proved: a struct that does not hold itself", true),
+  (.struct_with_two_members, "not proved: a struct with two members", true),
+  (.struct_without_views, "not proved: a struct without views", true),
+  (.structs_where_numbers_stand, "structs where numbers stand", false),
+  (.structs_without_members, "structs without members", false),
+  (.sum_in_its_type, "not proved: a sum in its type", true),
+  (.sum_min_and_max_of_other_values, "`sum`, `min` and `max` of other values", false),
+  (.table_of_single_numbers, "not proved: a table of single numbers", true),
+  (.table_where_a_value_stands, "a table where a value stands", false),
+  (.tables_of_tables, "tables of tables", false),
+  (.two_sets_of_the_same_flags, "not proved: two sets of the same flags", true),
+  (.type_for_a_sum_with_else, "not proved: a type for a sum with `else` that may leave it", true),
+  (.type_for_an_open_one, "not proved: a type that can stand for an open one", true),
+  (.type_for_each_that_is_left_open, "not proved: a type for each that is left open", true),
+  (.type_for_the_value_of_a_match, "not proved: a type for the value of a `match`", true),
+  (.type_for_this_place, "not proved: a type for this place", true),
+  (.type_of_a_view, "not proved: the type of a view", true),
+  (.type_of_a_wrap, "not proved: a `wrap` or `sat` in a type that is written there", true),
+  (.type_of_which_zero_is_a_value, "not proved: a type of which zero is a value", true),
+  (.type_or_thing_in_memory, "not proved: a type, or something that lies in memory", true),
+  (.type_that_all_bits_are_a_value_of, "not proved: a type that all bits are a value of", true),
+  (.type_that_others_can_name, "not proved: a type that others can name", true),
+  (.type_to_count_in, "not proved: a type to count in", true),
+  (.type_whose_size_is_known, "not proved: a type whose size is known", true),
+  (.type_with_operators, "not proved: a type with operators", true),
+  (.type_without_views, "not proved: a type without views", true),
+  (.types_of_another_kind, "types of another kind", false),
+  (.types_with_a_name, "types with a name", false),
+  (.use_of_the_open_type, "not proved: a parameter or a result of the open type", true),
+  (.value, "not proved: a value", true),
+  (.value_at_each_end_of_a_block, "not proved: a value at each end of a block", true),
+  (.value_at_the_end_of_each_arm, "not proved: a value at the end of each arm", true),
+  (.value_for_each_member, "not proved: a value for each member", true),
+  (.value_for_the_variant_to_hold, "not proved: a value for the variant to hold", true),
+  (.value_of_some_arm, "not proved: a value of some arm", true),
+  (.value_of_the_type_of_its_place, "not proved: a value of the type of its place", true),
+  (.value_that_can_be_kept, "not proved: a value that can be kept", true),
+  (.value_that_fits_its_place, "not proved: a value that fits its place", true),
+  (.value_that_has_a_number, "not proved: a value that has a number", true),
+  (.value_that_is_not_none, "not proved: a value that is not none", true),
+  (.value_that_may_be_none, "not proved: a value that may be none", true),
+  (.value_where_nothing_gets_to, "a value where nothing gets to", false),
+  (.value_within_limits, "not proved: a value within the limits of its place", true),
+  (.values_in_memory, "arrays and other values that stay in memory", false),
+  (.values_of_several_parts, "values of several parts", false),
+  (.values_that_have_an_order, "not proved: values that have an order", true),
+  (.values_with_views_that_are_only_read_here, "values with views that are only read here", false),
+  (.values_without_names, "not proved: values without names", true),
+  (.variable_without_a_value, "a variable without a value", false),
+  (.variant_for_each_arm, "not proved: a variant for each arm", true),
+  (.variant_of_a_type_that_is_known, "not proved: a variant of a type that is known", true),
+  (.variant_that_holds_a_value, "not proved: a variant that holds a value", true),
+  (.variant_that_no_other_arm_names, "not proved: a variant that no other arm names", true),
+  (.variant_without_its_enum, "not proved: a variant whose enum is only named where it has to be", true),
+  (.variants_with_earlier_names, "variants with earlier names", false),
+  (.vectors, "vectors", false),
+  (.vectors_in_an_enum, "vectors in an enum", false),
+  (.vectors_with_limits, "vectors with limits", false),
+  (.view_of_as_many_elements, "not proved: a view of as many elements", true),
+  (.view_of_the_type_of_its_place, "not proved: a view of the type of its place", true),
+  (.view_of_whole_numbers, "not proved: a view of whole numbers", true),
+  (.view_that_can_be_written, "not proved: a view that can be written", true),
+  (.view_that_is_long_enough, "not proved: a view that is long enough", true),
+  (.view_that_stays_inside, "not proved: a view of a buffer that nothing outside sees", true),
+  (.views, "views", false),
+  (.views_of_one_type, "not proved: views of one type", true),
+  (.views_of_structs_with_views, "views of structs with views", false),
+  (.what_a_block_reads_that_no_variable_around_it_is, "what a block reads that no variable around it is", false),
+  (.what_a_function_asks_of_its_arguments, "not proved: what a function asks of its arguments", true),
+  (.what_a_function_promises_of_its_result, "not proved: what a function promises of its result", true),
+  (.what_a_table_holds, "what a table holds", false),
+  (.where_clauses, "`where`", false),
+  (.where_of_other_sums, "`where` of other sums", false),
+  (.whole_number_as_an_index, "not proved: a whole number as an index", true),
+  (.words_of_256_bits, "a number of 256 bits before its words", false),
+  (.worked_out_constants, "constants that have to be worked out", false),
+  (.worlds, "worlds", false),
+  (.wrap_of_a_choice, "`wrap` of a choice", false),
+  (.wrap_of_fixed_point_numbers, "`wrap` and `sat` of fixed-point numbers", false),
+  (.wrap_of_numbers_without_a_type, "`wrap` of numbers without a type", false)
+]
+
+/// The words of [why], or nothing for `none`.
+export positional fn words(why: Reason) -> [u8] {
+  for one in rows { if one.why == why { return one.words } }
+  return ""
+}
+
+/// Whether [why] is that something is not proved.
+export positional fn proves(why: Reason) -> bool {
+  for one in rows { if one.why == why { return one.proves } }
+  return false
+}

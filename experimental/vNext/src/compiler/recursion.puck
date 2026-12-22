@@ -3,13 +3,14 @@
 /// it does is known where it stands, before anybody knows which functions lie on a cycle: so `Expressions` notes each
 /// call that is not proved to in [Checking.Checking.loose], and [all] asks only for those that count.
 ///
-/// A depth that is a number, and a `bound`, are counted while the code runs. That code is not made here yet.
+/// A depth that is a number, and a `bound`, are counted while the code runs. [Rounds] makes that code.
 module Recursion
 import Bounds
 import Checking
 import Expressions
 import Kinds
 import Pir
+import Rounds
 
 const nowhere: u32 = Pir.nowhere
 
@@ -26,146 +27,227 @@ export positional fn state(c: &Checking.Checking, at: u32, node: u32) {
   var part = c.part(node, 0)
   while part < end and c.goes_on() bound nowhere {
     let kind = c.kind(part)
-    if (kind == .Binary and c.own(part) == "+") or kind == .Group {
+    if (kind == .Binary and (c.own(part) == "+" or c.own(part) == "-")) or kind == .Group {
       wrap(part += 1)
       continue
     }
     let params = c.params_of(own.params)
+    let is_taken = takes(&c, c.part(node, 0), part)
     var is_param = false
     for nth in 0..length(params) {
       if kind == .Name and params[nth].name == c.name(c.word(part, 0)) and params[nth].type.kind.is_integer() {
         is_param = true
-        c.kept.push(&c.terms, wrap(u32(nth)))
-        range = Bounds.result(.add, range, params[nth].type.limits)
+        c.kept.push(&c.terms, wrap(u32(nth)) | (if is_taken then Checking.is_less else 0))
+        range = Bounds.result(if is_taken then .subtract else .add, range, params[nth].type.limits)
       }
     }
     if not is_param {
       let found = Expressions.expression(&c, part, Checking.Want())
       if (found.gives != .whole and found.gives != .number) or found.kind.is_fixed() or not found.range.is_one() {
-        c.stop("a depth of other values", part)
+        c.stop(.depth_of_other_values, part)
       }
-      plus = sat(plus + found.range.low)
+      if is_taken { sat(plus -= found.range.low) } else { sat(plus += found.range.low) }
     }
     part = c.tree.node(part).next
   }
   own.terms.count = sat(c.terms.count - own.terms.at)
   own.plus = plus
   range = Bounds.result(.add, range, Bounds.exactly(plus))
-  if not range.within(Bounds.between(1, most_open)) { c.stop("not proved: a depth of 1 to 65,536", node) }
-  if own.terms.count == 0 { c.stop("calls that are counted while they run", node) }
+  if not range.within(Bounds.between(1, most_open)) { c.stop(.depth_of_1_to_65536, node) }
+  own.counts = own.terms.count == 0
+  own.stated = c.part(node, 0)
   own.depth = clamp(u32(clamp(range.high, 0, most_open)))
 }
 
-/// Finds the functions among the first [count] that call themselves, holds each to its depth, and notes that for the
+// Whether the sum [whole] takes what its part [at] gives from the rest.
+positional fn takes(c: &Checking.Checking, whole: u32, at: u32) -> bool {
+  var is_taken = false
+  var one = whole
+  while one < at bound nowhere {
+    let second = c.part(one, 1)
+    if c.kind(one) == .Binary and at >= second {
+      is_taken = is_taken != (c.own(one) == "-")
+      one = second
+    } else {
+      one = c.part(one, 0)
+    }
+  }
+  return is_taken
+}
+
+/// Reads the most calls in all that [node] states for the function [at].
+export positional fn state_total(c: &Checking.Checking, at: u32, node: u32) {
+  let own = &c.functions.items[at] else { return }
+  let found = Expressions.expression(&c, c.part(node, 0), Checking.Want())
+  let is_number = (found.gives == .whole or found.gives == .number) and not found.kind.is_fixed()
+  if not is_number or not found.range.is_one() or not found.range.within(Bounds.between(1, greatest(u32))) {
+    c.stop(.bound_of_1_to_4294967295, node)
+  }
+  own.total = clamp(u32(clamp(found.range.high, 0, greatest(u32))))
+}
+
+/// Holds each cycle of calls among the first [count] functions to what its functions state, and notes that for the
 /// code.
 export positional fn all(c: &Checking.Checking, count: u32) {
-  let known = room([bool; count], &c.kept.arena.source) else {
-    c.no_room()
-    return
+  for k in 0..c.cycles.count { if c.goes_on() { hold(&c, k + 1, count) } }
+}
+
+positional fn at(c: &Checking.Checking, number: u32) -> Checking.Function {
+  return c.functions.get(number) else Checking.Function(outside = "")
+}
+
+// Holds the functions of the cycle [cycle], which reach each other, to the numbers and depths that they state.
+positional fn hold(c: &Checking.Checking, cycle: u32, count: u32) {
+  // Those that call each other without a counted call between are of one part, which has a number from 1.
+  let parts: &[u32] = c.kept.zeros(count)
+  var found: u32 = 0
+  for k in 0..count {
+    let own = at(&c, k)
+    if own.cycle != cycle or own.counts or (parts[k] else 1) != 0 { continue }
+    let inside = Rounds.circle(&c, k, count, cycle)
+    if not (inside[k] else false) { continue }
+    wrap(found += 1)
+    for one in 0..count { if (inside[one] else false) { parts[one] = found else { break } } }
   }
-  // Most functions lead to no cycle.
+  var most: u32 = 0
+  var total: u32 = 0
+  for k in 0..count {
+    let own = at(&c, k)
+    if own.cycle != cycle { continue }
+    if own.counts and most == 0 { most = own.depth }
+    if total == 0 { total = own.total }
+  }
+  var each: u64 = 0
+  var counted: u32 = 0
+  var bounded: u32 = 0
+  var members: u32 = 0
+  for k in 0..count {
+    let own = at(&c, k)
+    if own.cycle != cycle { continue }
+    // They are counted together.
+    let is_other = own.counts and (own.depth != most or own.total != total)
+    if is_other or (own.total != 0 and own.total != total) {
+      c.stop(.one_depth_and_bound, own.node)
+    }
+    for nth in 0..own.calls.count {
+      let call = wrap(own.calls.at + nth)
+      let to = c.calls.get(call) else { break }
+      if (parts[k] else 0) == 0 or (parts[to] else 0) != (parts[k] else 0) { continue }
+      if own.depth == 0 or at(&c, to).depth == 0 {
+        c.stop(.end_of_recursion, own.node)
+      }
+      if any(for one in c.loose.used() { one == call }) {
+        c.stop(.nearer_call, own.node)
+      }
+    }
+    each = max(each, made(&c, k, count))
+    wrap(members += 1)
+    if own.counts { wrap(counted += 1) }
+    if own.total != 0 { wrap(bounded += 1) }
+  }
+  if not c.goes_on() { return }
+  let open = opened(&c, cycle, parts)
+  let levels = if counted == 0 then open else if counted == members then u64(most) else sat(open * (u64(most) + 1))
+  // 1 call makes at most `each` more, each of those as many again, and so on for each level.
+  var calls: u64 = if each == 1 then levels else 0
+  var many: u64 = 1
+  var level: u64 = 0
+  while each != 1 and level < levels and calls < greatest(u64) and many > 0 bound nowhere {
+    sat(calls += many)
+    many = sat(many * each)
+    wrap(level += 1)
+  }
+  if bounded == 0 and calls > greatest(u32) { c.stop(.at_most_4294967295_calls, 0) }
+  if bounded != 0 { calls = if bounded == members then u64(total) else sat(calls * (u64(total) + 1)) }
+  for k in 0..count {
+    let own = &c.functions.items[k] else { break }
+    if own.cycle != cycle { continue }
+    if own.outside == "" { own.outside = "recursion" }
+    let row = &c.module.functions.items[k] else { break }
+    row.depth = if own.counts then own.depth else deepest(&c, parts, parts[k] else 0)
+    row.counted = own.counts
+    row.calls = if row.depth == 0 then 0 else calls
+    keep(&c, k)
+  }
+}
+
+// The greatest depth of the functions of the part [part], or 0 for none.
+positional fn deepest(c: &Checking.Checking, parts: [u32], part: u32) -> u32 {
+  var most: u32 = 0
+  for k in 0..u32(min(length(parts), greatest(u32))) {
+    if part != 0 and parts[k] == part { most = max(most, at(&c, k).depth) }
+  }
+  return most
+}
+
+// The most calls that can be open at once from one counted call to the next, of all functions of the cycle [cycle].
+positional fn opened(c: &Checking.Checking, cycle: u32, parts: [u32]) -> u64 {
+  let count = u32(min(length(parts), greatest(u32)))
+  // Those of each function from its own on. A function of a part leads wherever another of it does.
+  let ways: &[u64] = c.kept.zeros(count)
+  var most: u64 = 0
   var changed = true
-  while changed bound greatest(u32) {
+  while changed bound nowhere {
     changed = false
     for k in 0..count {
-      if known[k] or any(for to in calls(&c, k) { to < count and not known[to] }) { continue }
-      known[k] = true
+      let own = at(&c, k)
+      if own.cycle != cycle { continue }
+      let part = parts[k]
+      var further: u64 = 0
+      for one in 0..count {
+        if one != k and (part == 0 or parts[one] != part) { continue }
+        for to in c.calls_of(at(&c, one).calls) {
+          let callee = at(&c, to)
+          if callee.cycle != cycle or callee.counts or (part != 0 and (parts[to] else 0) == part) { continue }
+          further = max(further, ways[to] else 0)
+        }
+      }
+      let way = sat(further + (if part == 0 then 1u32 else deepest(&c, parts, part)))
+      if way == (ways[k] else way) { continue }
+      ways[k] = way else { break }
+      most = max(most, way)
       changed = true
     }
   }
-  for k in 0..count {
-    if known[k] or not c.goes_on() { continue }
-    let inside = cycle(&c, k, count)
-    if not (inside[k] else false) { continue }
-    hold(&c, inside)
-    for at in 0..min(count, u32(min(length(inside), count))) { if inside[at] { known[at] = true } }
-  }
+  return most
 }
 
-positional fn calls(c: &Checking.Checking, at: u32) -> [u32] {
-  return c.calls_of((c.functions.get(at) else Checking.Function(outside = "")).calls)
+// Puts what is said where a call of the function [k] is past its number into the module, if some code says it.
+positional fn keep(c: &Checking.Checking, k: u32) {
+  let own = at(&c, k)
+  if not own.counts and own.total == 0 { return }
+  let cycle = Rounds.of(&c, k)
+  let deep = if own.counts and cycle.depth > 0 then Rounds.text(&c, k, false, false) else 0
+  let many = if own.total > 0 and cycle.total > 0 then Rounds.text(&c, k, true, false) else 0
+  let is_said = any(for one in c.module.steps.used() {
+    one.op == .address and one.symbol != 0 and (one.symbol == deep or one.symbol == many)
+  })
+  if is_said and deep != 0 { let _ = Rounds.text(&c, k, false, true) }
+  if is_said and many != 0 { let _ = Rounds.text(&c, k, true, true) }
 }
 
-// Which of the first [count] functions the function [at] reaches and is reached from.
-positional fn cycle(c: &Checking.Checking, at: u32, count: u32) -> [bool] {
-  let after: &[bool] = c.kept.zeros(count)
-  let before: &[bool] = c.kept.zeros(count)
-  var changed = true
-  while changed bound greatest(u32) {
-    changed = false
-    for k in 0..count {
-      for to in calls(&c, k) {
-        if (k == at or (after[k] else false)) and not (after[to] else true) {
-          after[to] = true else { break }
-          changed = true
-        }
-        if (to == at or (before[to] else false)) and not (before[k] else true) {
-          before[k] = true else { break }
-          changed = true
-        }
-      }
-    }
-  }
-  for k in 0..min(length(after), length(before)) { after[k] = after[k] and before[k] }
-  return after
-}
-
-// Holds the functions [inside], which reach each other, to the depths that they state.
-positional fn hold(c: &Checking.Checking, inside: [bool]) {
-  var depth: u32 = 0
-  var each: u64 = 0
-  for k in 0..u32(min(length(inside), greatest(u32))) {
-    if not inside[k] { continue }
-    let own = c.functions.get(k) else { return }
-    if own.depth == 0 { c.stop("not proved: an end of calls that go in circles", own.node) }
-    for nth in 0..own.calls.count {
-      let at = wrap(own.calls.at + nth)
-      let is_loose = any(for one in c.loose.used() { one == at })
-      let to = c.calls.get(at) else { break }
-      if is_loose and (inside[to] else false) {
-        c.stop("not proved: a call that is nearer to the end of its depth", own.node)
-      }
-    }
-    depth = max(depth, own.depth)
-    each = max(each, made(&c, k, inside))
-  }
-  // 1 call makes at most `each` more, each of those as many again, and so on for each level.
-  var most: u64 = 0
-  var many: u64 = 1
-  for _level in 0..depth bound u32(most_open) {
-    sat(most += many)
-    many = sat(many * each)
-  }
-  if most > greatest(u32) { c.stop("not proved: at most 4,294,967,295 calls", 0) }
-  for k in 0..c.module.functions.count {
-    if not (inside[k] else false) { continue }
-    if let row = &c.module.functions.items[k] {
-      row.depth = depth
-      row.calls = most
-    }
-    if let own = &c.functions.items[k] { if own.outside == "" { own.outside = "recursion" } }
-  }
-}
-
-// How many calls of the functions [inside] one of the function [at] makes at most by itself.
-positional fn made(c: &Checking.Checking, at: u32, inside: [bool]) -> u64 {
+// How many calls of functions of its cycle, which has no bound for them, the function [k] makes at most by itself.
+positional fn made(c: &Checking.Checking, k: u32, count: u32) -> u64 {
   let m = &c.module
   let body = stack(Pir.Body)
-  if not Pir.show(of = &m, function = m.functions.get(at) else Pir.Function(), to = &body) { return 0 }
+  if not Pir.show(of = &m, function = m.functions.get(k) else Pir.Function(), to = &body) { return 0 }
+  let cycle = at(&c, k).cycle
   let regions = body.regions
   let most: &[u64] = c.kept.zeros(length(regions))
   // Those within a region come behind it.
   for back in 0..length(regions) {
-    let k = length(regions) - 1 - back
+    let own = length(regions) - 1 - back
     var sum: u64 = 0
-    var nth = regions[k].first
-    while nth < regions[k].end bound nowhere {
+    var nth = regions[own].first
+    while nth < regions[own].end bound nowhere {
       let step = body.steps[nth] else { break }
       nth = Pir.after(of = &body, at = nth)
       var more: u64 = 0
       if step.op == .call {
-        for to in 0..u32(min(length(inside), greatest(u32))) {
-          if inside[to] and (m.functions.get(to) else Pir.Function()).name == step.symbol { more = 1 }
+        for to in 0..count {
+          let one = at(&c, to)
+          if one.cycle != cycle or one.total != 0 { continue }
+          if (m.functions.get(to) else Pir.Function()).name == step.symbol { more = 1 }
         }
       } else if step.op == .branch {
         more = max(most[step.region] else 0, most[step.other] else 0)
@@ -174,7 +256,7 @@ positional fn made(c: &Checking.Checking, at: u32, inside: [bool]) -> u64 {
       }
       sat(sum += more)
     }
-    most[k] = sum else { break }
+    most[own] = sum else { break }
   }
   return most[0] else 0
 }

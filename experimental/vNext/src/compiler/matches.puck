@@ -18,28 +18,28 @@ export positional fn verify(c: &Checking.Checking, node: u32, found: Checking.Fo
   if not c.goes_on() { return }
   let is = c.row(found.type).is
   if found.gives != .parts or is.form != .choice or is.marks & (.set | .optional) != .none {
-    c.stop(if is.form == .maybe then "not proved: an enum" else "not proved: an enum to match", node)
+    c.stop(if is.form == .maybe then .enum_to_match else .enum_to_match, node)
     return
   }
   var named: u32 = 0
   var part = c.after(node, c.first(node))
   while part != nowhere and c.goes_on() bound nowhere {
-    if c.kind(part) != .Arm { c.stop("not proved: a variant for each arm", part) }
+    if c.kind(part) != .Arm { c.stop(.variant_for_each_arm, part) }
     let from = named
     var one = c.first(part)
     while c.kind(one) == .Name and c.goes_on() bound nowhere {
       let name = c.word(one, 0)
       let own = Enums.find(&c, found.type, name) else Types.Part()
-      if own.name == 0 or is_named(&c, node, one) { c.stop("not proved: a variant that no other arm names", one) }
+      if own.name == 0 or is_named(&c, node, one) { c.stop(.variant_that_no_other_arm_names, one) }
       wrap(named += 1)
       one = c.after(part, one)
       if c.kind(one) == .Bindings and (own.type == 0 or wrap(from + 1) != named) {
-        c.stop("not proved: one variant that holds a value", part)
+        c.stop(.one_variant_that_holds_a_value, part)
       }
     }
     part = c.after(node, part)
   }
-  if named != length(c.variants(found.type)) { c.stop("not proved: an arm for each variant", node) }
+  if named != length(c.variants(found.type)) { c.stop(.arm_for_each_variant, node) }
 }
 
 // Whether the variant [name] is named by an arm of [node] before it.
@@ -129,7 +129,12 @@ export positional fn value_of(c: &Checking.Checking, node: u32) -> u32 {
 
 /// Whether [at] is the last statement of an arm of the `match` [node], whose value that arm has.
 export positional fn is_end(c: &Checking.Checking, node: u32, at: u32) -> bool {
-  if c.kind(at) != .Value or c.kind(node) != .Match { return false }
+  if c.kind(at) != .Value { return false }
+  // The block of a constant ends with its value.
+  if c.kind(node) == .Block and node == (c.functions.get(c.function) else Checking.Function(outside = "")).node {
+    return c.part(node, max(c.count(node), 1) - 1) == at
+  }
+  if c.kind(node) != .Match { return false }
   var part = c.after(node, c.first(node))
   while part != nowhere bound nowhere {
     if last_of(&c, part) == at { return true }

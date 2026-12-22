@@ -30,6 +30,7 @@ export struct Seen {
   length: Checking.Found = Checking.Found()
   of: u32 = 0
   is_kept: bool = false  /// Whether code had to run for it first.
+  is_sized: bool = false  /// Whether its type says how many there are.
 }
 
 // ---- Views
@@ -38,12 +39,14 @@ export struct Seen {
 export positional fn seen(c: &Checking.Checking, found: Checking.Found) -> Seen {
   let row = c.row(found.type).is
   if found.gives == .place and row.form == .array {
-    return Seen(at = found, length = c.number(.u64, row.count, found.after), of = row.of)
+    return Seen(at = found, length = c.number(.u64, row.count, found.after), of = row.of, is_sized = true)
   }
   if found.gives != .parts or row.form != .view { return Seen() }
   var at = Records.leaf(&c, found, 0)
   at.writes = row.marks & .writes != .none
-  if row.marks & .sized != .none { return Seen(at = at, length = c.number(.u64, row.count, found.after), of = row.of) }
+  if row.marks & .sized != .none {
+    return Seen(at = at, length = c.number(.u64, row.count, found.after), of = row.of, is_sized = true)
+  }
   return Seen(at = at, length = Records.leaf(&c, found, 1), of = row.of)
 }
 
@@ -97,7 +100,7 @@ export positional fn past(c: &Checking.Checking, at: Checking.Found, bytes: u32,
   own.kind = .none
   own.type = type
   own.offset = sat(own.offset + bytes)
-  if own.offset > greatest(i32) / 2 { c.stop("places that lie far behind their address", 0) }
+  if own.offset > greatest(i32) / 2 { c.stop(.far_places, 0) }
   return own
 }
 
@@ -234,6 +237,26 @@ export positional fn member(c: &Checking.Checking, at: Checking.Found, name: [u8
   return Checking.Found()
 }
 
+/// Lane [nth] of the vector [found]: the number that lies there, or one that the code takes out of the value.
+export positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32) -> Checking.Found {
+  let kind = c.row(found.type).is.kind
+  if found.gives == .place { return past(&c, found, sat(nth * kind.bytes()), c.plain(kind)) }
+  let whole = Records.leaf(&c, found, 0)
+  if whole.gives != .value or not c.goes_on() {
+    c.stop(.lanes_of_other_values, 0)
+    return Checking.Found()
+  }
+  let made = Operators.put(
+    &c,
+    Operators.Made(op = .extract, range = c.range(whole), early = true),
+    [whole.value],
+    whole,
+    Checking.Found(),
+  )
+  if let step = &c.draft.code.steps.items[c.draft.code.maker(made.value)] { step.number = nth }
+  return made
+}
+
 positional fn aligned(c: &Checking.Checking, at: u32, type: u32) -> u32 {
   let align: u32 in 1..=16 = clamp(c.row(type).align, 1, 16)
   return sat(sat(at + (align - 1)) / align * align)
@@ -281,7 +304,7 @@ positional fn wander(c: &Checking.Checking, at: Checking.Found) depth Checking.m
     return
   }
   if Opens.is_open(&c, at.type) and row.is.form != .reference {
-    c.stop("not proved: a type whose size is known", 0)
+    c.stop(.type_whose_size_is_known, 0)
     return
   }
   let first = c.args.count
@@ -319,7 +342,7 @@ positional fn spread(c: &Checking.Checking, type: u32, at: u32) depth Checking.m
 positional fn offsets(c: &Checking.Checking, at: Checking.Found) {
   c.ways.clear()
   c.path.clear()
-  wander(&c, at) else { c.stop("types that are nested too deeply", 0) }
+  wander(&c, at) else { c.stop(.deep_types, 0) }
 }
 
 // Whether something is known of the number that a place of [type] holds.
@@ -335,9 +358,25 @@ positional fn spot(c: &Checking.Checking, at: Checking.Found) -> Learned.Spot {
   return own
 }
 
-/// What lies at [at], whose own code stands behind the mark [from]. That goes if nothing has to be read.
-export positional fn read(c: &Checking.Checking, at: Checking.Found, from: u32) -> Checking.Found {
-  if at.gives != .place or not c.goes_on() { return at }
+// The type of what lies at [at] for whoever reads it there: a view that can be written is one that is only read where
+// the place itself is.
+positional fn read_type(c: &Checking.Checking, at: Checking.Found) -> u32 {
+  if at.writes or not can_write(&c, at.type) { return at.type }
+  var is = c.row(at.type).is
+  if is.form != .view or can_write(&c, is.of) {
+    c.stop(.values_with_views_that_are_only_read_here, 0)
+    return at.type
+  }
+  is.marks = is.marks & ~.writes
+  return c.entered(is)
+}
+
+/// What lies at [place_], whose own code stands behind the mark [from]. That goes if nothing has to be read.
+export positional fn read(c: &Checking.Checking, place_: Checking.Found, from: u32) -> Checking.Found {
+  if place_.gives != .place or not c.goes_on() { return place_ }
+  var at = place_
+  at.type = read_type(&c, place_)
+  if not c.goes_on() { return Checking.Found() }
   let type = Records.said(&c, at.type)
   let place = spot(&c, at)
   let is_known = counts(&c, at.type)
@@ -397,7 +436,7 @@ export positional fn write(c: &Checking.Checking, at: Checking.Found, found: Che
   if not c.goes_on() { return }
   let values = Records.values(&c, found, false)
   offsets(&c, at)
-  if c.ways.count != values.count { c.stop("arrays and other values that stay in memory", 0) }
+  if c.ways.count != values.count { c.stop(.values_in_memory, 0) }
   if not c.goes_on() { return }
   for nth in 0..values.count {
     let value = c.args.get(wrap(values.at + nth)) else nowhere
@@ -438,22 +477,12 @@ export positional fn may_write(c: &Checking.Checking, node: u32) -> bool {
       let what = c.meaning(c.name(c.word(root, 0)))
       let own = c.locals.get(what.at) else Checking.Local()
       if what.means == .local and c.row(own.type).is.form != .plain { return true }
-    } else if kind == .Invoke and not is_plain(&c, c.part(at, 0)) {
+    } else if kind == .Invoke and not c.built_in(at).stays {
       return true
     }
   }
   return false
 }
-
-// Whether what [node] calls only makes a number of others.
-positional fn is_plain(c: &Checking.Checking, node: u32) -> bool {
-  if c.kind(node) != .Name { return false }
-  let text = c.word(node, 0)
-  if Kinds.named(text = text) != none { return true }
-  return any(for one in plain { one == text })
-}
-
-const plain: [[u8]] = ["min", "max", "clamp", "abs", "wrap", "sat", "length"]
 
 /// Forgets what every place holds, since nobody knows what is written.
 export positional fn forget(c: &Checking.Checking) { c.learned.wrote(&c.draft, Learned.Spot(), 0) }

@@ -13,17 +13,31 @@ namespace Puck.Compiler;
 /// that the compiler before this one made of them: the seed, <c>bootstrap/seed/front.code</c>, which <c>puckc seed</c> renews.
 /// </summary>
 public static unsafe partial class Front {
+    static readonly Lock choice = new();
+    static bool isRead;
+
     /// <summary>The seed that this compiler was built with, or the one in <see cref="From"/>.</summary>
     public static byte[] Seed => seed.Value;
     static readonly Lazy<byte[]> seed = new(() => {
-        if (From is { } file) return File.ReadAllBytes(file);
+        lock (choice) isRead = true;
+        return From is { } file ? File.ReadAllBytes(file) : Built();
+    });
+
+    /// <summary>The seed that this compiler was built with.</summary>
+    internal static byte[] Built() {
         using var from = typeof(Front).Assembly.GetManifestResourceStream("front.code") ?? throw new InvalidOperationException("puckc was built without bootstrap/seed/front.code");
         var all = new byte[from.Length];
         from.ReadExactly(all);
         return all;
-    });
-    /// <summary>The file with the seed that this process reads sources with in place of its own. Set it before the first source is read.</summary>
-    public static string? From { get; set; }
+    }
+
+    /// <summary>The file with the seed that this process reads sources with in place of its own. Nobody can choose one once any thread has begun to read with another.</summary>
+    public static string? From {
+        get;
+        set {
+            lock (choice) field = isRead ? throw new InvalidOperationException("this process already reads sources with another seed") : value;
+        }
+    }
 
     /// <summary>
     /// What the tables of the front end hash from (<c>Pages.System.secret</c>): 0, so that every run of this tool can be repeated, or the number in <see cref="HashedBy"/>.
