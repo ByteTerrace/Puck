@@ -23,6 +23,7 @@
 module Growable
 import Arenas
 import Bits
+import Indexes
 import Memory
 import Lists
 import Maps
@@ -158,9 +159,9 @@ struct Pair { key: u64 = 0 at: u32 = 0 kind: u32 = 0 }
 /// Gives [of] capacity for at least [least] numbers, in new memory from [from] if it has less, and gives the old memory
 /// back. Returns `false`, and changes no number, if there is none. An index that has no slots yet takes
 /// [Memory.Source.secret] as its seed, unless its owner gave it one, and this is the only place where an index gets it.
-export fn reserve_numbers(of: &Maps.Index, least: u64 in 0..=Maps.most, from: &Memory.Source) -> bool {
+export fn reserve_numbers(of: &Indexes.Index, least: u64 in 0..=Indexes.most, from: &Memory.Source) -> bool {
   let before = of.slots
-  if least <= Maps.capacity(slots = before) { return true }
+  if least <= Indexes.capacity(slots = before) { return true }
   if length(before) == 0 and of.seed == 0 { of.seed = from.secret }
   // The least power of two of which three quarters are enough.
   let slots = Bits.ceil_power_of_two(x = max((least * 4 + 2) / 3, first_slots))
@@ -170,44 +171,44 @@ export fn reserve_numbers(of: &Maps.Index, least: u64 in 0..=Maps.most, from: &M
   return true
 }
 
-/// Puts [number] into the index by [hash]. An index that is full takes more memory from [from]. Like [Maps.insert] it
-/// does not look for a key that is there already. Returns `false`, and changes nothing, if there is no memory.
+/// Puts [number] into the index by [hash]. An index that is full takes more memory from [from]. Like [Indexes.insert]
+/// it does not look for a key that is there already. Returns `false`, and changes nothing, if there is no memory.
 export fn put_number(
-  into: &Maps.Index,
+  into: &Indexes.Index,
   hash: fn(seed: u64) -> u64,
-  number: u32 in 0..=Maps.most,
+  number: u32 in 0..=Indexes.most,
   from: &Memory.Source,
 ) -> bool {
   return find_or_insert(into = &into, hash = hash, number = number, same = (_) { false }, from = &from) != none
 }
 
-/// Finds or puts in a number as [Maps.find_or_insert] does. An index that is full takes more memory from [from].
+/// Finds or puts in a number as [Indexes.find_or_insert] does. An index that is full takes more memory from [from].
 /// Returns `none`, and changes nothing, if there is none.
 export fn find_or_insert(
-  into: &Maps.Index,
+  into: &Indexes.Index,
   hash: fn(seed: u64) -> u64,
-  number: u32 in 0..=Maps.most,
+  number: u32 in 0..=Indexes.most,
   same: fn(number: u32) -> bool,
   from: &Memory.Source,
 ) -> u32? {
   if let found = into.find_or_insert(hash = hash, number = number, same = same) { return found }
   // The slots are a power of two, so capacity for one number more than a full index holds is twice its capacity.
-  let least = min(into.count + 1, Maps.most)
+  let least = min(into.count + 1, Indexes.most)
   if not reserve_numbers(of = &into, least = least, from = &from) { return none }
   return if into.insert(hash = hash, number = number) then number else none
 }
 
-/// Finds or puts in the number of the key with the bytes [text] as [Maps.find_or_insert_text] does. An index that is
+/// Finds or puts in the number of the key with the bytes [text] as [Indexes.find_or_insert_text] does. An index that is
 /// full takes more memory from [from]. Returns `none`, and changes nothing, if there is none.
 export fn find_or_insert_text(
-  into: &Maps.Index,
+  into: &Indexes.Index,
   text: [u8],
-  number: u32 in 0..=Maps.most,
+  number: u32 in 0..=Indexes.most,
   same: fn(number: u32) -> bool,
   from: &Memory.Source,
 ) -> u32? {
   if let found = into.find_or_insert_text(text = text, number = number, same = same) { return found }
-  let least = min(into.count + 1, Maps.most)
+  let least = min(into.count + 1, Indexes.most)
   if not reserve_numbers(of = &into, least = least, from = &from) { return none }
   return into.find_or_insert_text(text = text, number = number, same = (_) { false })
 }
@@ -215,7 +216,7 @@ export fn find_or_insert_text(
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
-  let index = stack(Maps.Index)
+  let index = stack(Indexes.Index)
   for i in 0..80u32 {
     let key = i % 40
     find_or_insert(
@@ -266,7 +267,7 @@ export fn find_or_put(
 ) -> u32? where K in zeroed, V in zeroed {
   if let at = into.find_or_put(key = key, first = first) { return at }
   let (used, held) = (into.entries.count, into.index.count)
-  if not reserve_numbers(of = &into.index, least = min(held + 1, Maps.most), from = &from) { return none }
+  if not reserve_numbers(of = &into.index, least = min(held + 1, Indexes.most), from = &from) { return none }
   // [Maps.put] closes the gaps. Where they are no more than a quarter it would soon have to do so again.
   if (used - held) * 4 <= used { let _ = reserve(of = &into.entries, least = used + 1, from = &from) }
   if not into.put(key = key, value = first) { return none }
@@ -303,7 +304,7 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
   let whole = stack(Maps.Map(u32, u32))
   whole.entries.items = stack([Maps.Entry(u32, u32); 1024])
   whole.index.slots = stack([u64; 1024])
-  let index = stack(Maps.Index)
+  let index = stack(Indexes.Index)
   arena.source.secret = seed
   let seen = stack([bool; 300])
   for i in 0..steps {
@@ -322,7 +323,7 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
     } else if kind == 13 {
       let least = u32(draw >> 40) % 400
       fits = reserve_numbers(of = &index, least = least, from = &arena.source)
-      fits == (Maps.capacity(slots = index.slots) >= least)
+      fits == (Indexes.capacity(slots = index.slots) >= least)
     } else if kind == 14 or seen[key] {
       fits = find_or_insert(
         into = &index,

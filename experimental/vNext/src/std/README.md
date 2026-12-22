@@ -21,4 +21,5 @@ Which of two neighbours to take:
   [Lattices](hashing/lattices.puck) gives a number for a place, [Trials](hashing/trials.puck) the numbers of a test,
   and [ElfHashes](hashing/elfhashes.puck) the hash that a file format prescribes.
 - A [list](collections/lists.puck) for what is read in order, a [queue](collections/queues.puck) for what waits its
-  turn, a [map](collections/maps.puck) for what is found by a key.
+  turn, a [map](collections/maps.puck) for what is found by a key. An [index](collections/indexes.puck) finds by a key
+  what already lies in numbered places, and is the one of these that takes texts.
