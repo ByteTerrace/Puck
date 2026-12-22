@@ -1195,12 +1195,12 @@ public sealed partial class Checker {
                 if (!a.Type.Bare.Stands || a.Type.HoldsView) {
                     return a.Type.IsBroken ? UnknownValue : Bad("T011", first.Span, new($"Cannot hash `{a.Type}`") {
                         Note = a.Type.HoldsView ? "A view is an address and a length, and the address is another one in the next run." : $"`hash` takes what `{Anything}` stands for: numbers, vectors, `bool`, enums and structs of these.",
-                        Help = a.Type is Ty.View { Element: Ty.Plain { Type.Kind: Kind.U8 } } ? "Call `Maps.hash_text` for a text." : "Hash the members or elements that say which one it is.",
+                        Help = a.Type is Ty.View { Element: Ty.Plain { Type.Kind: Kind.U8 } } ? "Call `Hashes.of_text` for a text." : "Hash the members or elements that say which one it is.",
                     }, Stand(s.Span, "0"));
                 }
                 Outside(s.Span, "`hash`", Stand(s.Span, "0"));
                 var seed = args.Count == 2 ? Unwrapped(() => Fit(args[1].Value, Ty.U64)) : null;
-                return seed is { Type.IsUnknown: true } ? UnknownValue : new Hashed(a, seed);
+                return seed is { Type.IsUnknown: true } || !Mixes(s) ? UnknownValue : new Hashed(a, seed);
             }
             case "clmul": {
                 if (Arguments(s, [Ty.U64, Ty.U64]) is not [var a, var b]) {

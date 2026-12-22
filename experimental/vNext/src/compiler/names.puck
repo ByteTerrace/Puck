@@ -18,9 +18,9 @@ export const nowhere: u32 = greatest(u32)
 /// The number of the name [text], which stays readable for as long as these do, or [nowhere] if [from] has no room.
 export positional fn number(n: &Names, text: [u8], from: &Memory.Source) -> u32 {
   let next: u32 in 0..=Maps.most = n.texts.count else { return nowhere }
-  let found = Rooms.find_or_insert(
+  let found = Rooms.find_or_insert_text(
     into = &n.index,
-    hash = Maps.hash_text(text = text),
+    text = text,
     number = next,
     same = (k) {
       (n.texts.get(k) else "") == text

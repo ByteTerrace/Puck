@@ -16,5 +16,7 @@ Which of two neighbours to take:
 - Bytes of views that are long, or worked on often: [Views](memory/views.puck). `==` and a loop do for the rest.
   [Bytes](memory/bytes.puck) is for `raw` code that has addresses and no lengths.
 - An arena for what dies together, a [heap](memory/heaps.puck) for what is freed one by one.
+- `hash` and [Hashes](hashing/hashes.puck) to look something up. [Xxh3](hashing/xxh3.puck) to tell data apart in files
+  and states, and [Sha256](hashing/sha256.puck) where someone could gain by two that are alike.
 - A [list](collections/lists.puck) for what is read in order, a [queue](collections/queues.puck) for what waits its
   turn, a [map](collections/maps.puck) for what is found by a key.

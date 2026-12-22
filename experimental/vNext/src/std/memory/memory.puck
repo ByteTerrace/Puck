@@ -50,4 +50,7 @@ export struct Source {
   resize: ptr
   /// Both functions take this pointer to the allocator as their first argument.
   of: ptr
+  /// [Pages.System.secret] of the system that the memory comes from, or zero for a buffer. Tables that grow from this
+  /// source hash their keys from it.
+  secret: u64 = 0
 }

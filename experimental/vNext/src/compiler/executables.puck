@@ -228,7 +228,7 @@ export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, to
       libraries[named] = import.library
       named += 1
     }
-    let slot = known.find_or_insert(hash = Maps.hash_text(text = symbol), number = count, same = (k) {
+    let slot = known.find_or_insert_text(text = symbol, number = count, same = (k) {
       image.text((imports[k] else import).symbol) == symbol and (not folded or (homes[k] else home) == home)
     }) else { return false }
     if slot == count {

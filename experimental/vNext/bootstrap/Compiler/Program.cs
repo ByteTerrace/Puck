@@ -114,6 +114,8 @@ public static class Program {
                                                   --upper tells of the code for the upper target (Zen 4).
         puckc seed                                Write bootstrap/seed/front.code: the machine code of src/compiler, once
                                                   that has made itself again. puckc reads sources with the seed that it was built with, so build it again after.
+        puckc hashes                              Make the seed and play every world twice, with two numbers that the tables of the compiler
+                                                  hash from, and compare: a hash may decide how long something takes and nothing else.
         puckc ahead                               Compile what every first run needs before its world: the launcher, and the
                                                   node with and without a window. Keep it beside puckc, where each command finds it.
                                                   `dotnet build vNext.slnx` runs this.
@@ -377,6 +379,13 @@ public static class Program {
             } finally {
                 File.Delete(trial);
             }
+        }
+        if (args is ["hashes"]) {
+            return Programs.Home() is { } at ? States.Hashes(at, Console.WriteLine) ? 0 : 1 : throw new IOException("puckc hashes must be run inside a Puck vNext checkout");
+        }
+        if (args is ["hashes", var to] && Programs.Home() is { } here) {
+            File.WriteAllBytes(to, Front.Grown(here));
+            return 0;
         }
         if (args is ["states", ..] && paths.Count == 0) {
             return Programs.Home() is { } at ? States.Say(at, fix, Console.WriteLine) ? 0 : 1 : throw new IOException("puckc states must be run inside a Puck vNext checkout");
