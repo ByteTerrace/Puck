@@ -236,7 +236,7 @@ Functions cannot read state fields or inputs by name and may reuse those names; 
   ```
 - `x.f(...)` looks up `f` only in the module declaring the struct or enum
   of `x`. It needs no import. Private functions stay local (`N010`).
-  `orders.push(order)` means `Queues.push(to = &orders, it = order)`.
+  `orders.push(order)` means `Queues.push(to = &orders, item = order)`.
   A first parameter of type `&T` requires writable storage (`N011`, `T026`).
   In a tick, `state.f(...)` passes `&state`.
 - One remaining argument can omit its name, including a block.

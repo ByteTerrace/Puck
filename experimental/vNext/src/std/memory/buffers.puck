@@ -1,0 +1,181 @@
+/// A buffer, such as a `stack` array, that goes on in another source of memory. Where most lists stay short, they lie
+/// on the stack and ask for no other memory, and the few long ones move on by themselves.
+///
+///     let buffer = stack(Buffers.Buffer)
+///     buffer.over(room = stack([u8; 1024]), next = &heap.source)
+///     let names = stack(Lists.List(Name))
+///     if not Growable.push(to = &names, item = name, from = &buffer.source) { return none }
+///     ...
+///     let _ = room([Name; 0], &buffer.source, names.items)
+///
+/// Whatever takes memory from a [Memory.Source] can take it here: `room`, and all that [Growable] lets grow. Each block
+/// comes from the buffer if it fits into what is left of it, and else from the next source. A block that outgrows the
+/// buffer moves there with its bytes. Views of it are then invalid, as with a heap, since the buffer can give its old
+/// place away.
+///
+/// Blocks in the next source belong to that source. In a heap each has to be freed, as the last line above does, which
+/// is right for a block in the buffer too. In an arena they stay until its next reset. The next source never gets an
+/// address in the buffer.
+///
+/// The buffer itself is an arena: only the block that ends at its mark gives its bytes back. One list has the most of
+/// it, as it grows in place there. Nothing in the buffer outlives the function on whose stack it lies.
+///
+/// See `std::pmr::monotonic_buffer_resource` of C++17 and `std.heap.stackFallback` of Zig, which do the same.
+raw module Buffers
+import Arenas
+import Bytes
+import Growable
+import Lists
+import Maps
+import Memory
+import Rings
+
+/// A buffer, and the source that gives what does not fit into it.
+export struct Buffer {
+  /// Pass this source to `room`. It points back to the buffer, so keep the buffer at a fixed address.
+  source: Memory.Source
+  /// The blocks that lie in the buffer.
+  first: Arenas.Arena
+  /// The source of all other blocks.
+  next: Memory.Source
+}
+
+/// Opens [of] over the zeroed bytes of [room], which can be none, and has it go on in [next]. The allocator of [next]
+/// must stay open at its address for as long as [of] is used.
+export fn over(of: &Buffer, room: &[u8], next: &Memory.Source) {
+  of.first.over(room)
+  of.next = next
+  // Tables hash their keys from the same secret wherever they lie.
+  of.source = Memory.Source(take = address(take), resize = address(resize), of = address(of), secret = next.secret)
+}
+
+/// Allocates [bytes] zeroed bytes on a 16-byte boundary for `room`, in the buffer if they fit there. Returns `null` if
+/// the next source has no memory either.
+export fn take(of: &Buffer, bytes: u64) -> ptr {
+  let at = of.first.take(bytes)
+  if at != null { return at }
+  let block = room([u8; bytes], &of.next) else { return null }
+  return address(block)
+}
+
+/// Resizes the block at [at] from [had] to [bytes] bytes and returns its address. An old size of zero requests a new
+/// block, and a new size of zero frees the block. On failure the function returns `null` and leaves the block intact.
+///
+/// The first min([had], [bytes]) bytes keep their values and any new bytes are zero. A block in the buffer stays there
+/// while it fits, and grows in place if it is the last one. `room` uses this operation to resize views.
+export fn resize(of: &Buffer, at: ptr, had: u64, bytes: u64) -> ptr {
+  if had == 0 { return of.take(bytes) }
+  if wrap(u64(at) - u64(of.first.base)) >= of.first.most {
+    let block = view_from_pointer(&[u8], at, had) else { return null }
+    let same = room([u8; bytes], &of.next, block) else { return null }
+    return address(same)
+  }
+  let own = of.first.resize(at = at, had = had, bytes = bytes)
+  if own != null { return own }
+  // Only a block that grows is refused, so all of its bytes move.
+  let block = room([u8; bytes], &of.next) else { return null }
+  Bytes.copy(to = address(block), from = at, count = had)
+  let _ = of.first.resize(at = at, had = had, bytes = 0)
+  return address(block)
+}
+
+// A list, a map and a ring that share a buffer do what they do over an arena alone, wherever the buffer ends.
+property(seed: u64, bytes: u32 in 0..=2048, steps: u32 in 0..=200) {
+  // No value that is put anywhere.
+  let nothing = steps + 1
+  let bytes_here = stack([u8; 2048])[0..bytes]
+  let next = stack(Watch)
+  next.watch(room = stack([u8; 16384]), buffer = bytes_here)
+  let buffer = stack(Buffer)
+  buffer.over(room = bytes_here, next = &next.source)
+  let list = stack(Lists.List(u32))
+  let map = stack(Maps.Map(u32, u32))
+  let ring = stack(Rings.Ring(u32))
+
+  let plain = stack(Arenas.Arena)
+  plain.over(stack([u8; 16384]))
+  let right_list = stack(Lists.List(u32))
+  let right_map = stack(Maps.Map(u32, u32))
+  let right_ring = stack(Rings.Ring(u32))
+
+  for i in 0..steps {
+    let draw = hash(wrap(seed + i))
+    let key: u32 = (draw >> 8) % 64
+    let kind = draw % 8
+    if kind < 2 {
+      Growable.push(to = &list, item = i, from = &buffer.source)
+      Growable.push(to = &right_list, item = i, from = &plain.source)
+    } else if kind < 4 {
+      Growable.put(into = &map, key = key, value = i, from = &buffer.source)
+      Growable.put(into = &right_map, key = key, value = i, from = &plain.source)
+    } else if kind == 4 {
+      (map.remove(key) else nothing) == (right_map.remove(key) else nothing)
+    } else if kind < 7 {
+      Growable.push_ring(to = &ring, item = i, from = &buffer.source)
+      Growable.push_ring(to = &right_ring, item = i, from = &plain.source)
+    } else {
+      (ring.pop() else nothing) == (right_ring.pop() else nothing)
+    }
+    list.used() == right_list.used()
+    map.count() == right_map.count() and (map.get(key) else nothing) == (right_map.get(key) else nothing)
+    ring.count == right_ring.count
+  }
+  for key in 0..64u32 { (map.get(key) else nothing) == (right_map.get(key) else nothing) }
+  for i in 0..ring.count { (ring.get(i) else nothing) == (right_ring.get(i) else nothing) }
+  not next.saw
+}
+
+example {
+  let next = stack(Arenas.Arena)
+  next.over(stack([u8; 96]))
+  let buffer = stack(Buffer)
+  buffer.over(room = stack([u8; 64]), next = &next.source)
+  let list = stack(Lists.List(u32))
+  for i in 0..16u32 { Growable.push(to = &list, item = i, from = &buffer.source) }
+  // The list fills the buffer, and nothing else was asked for memory.
+  length(list.items) == 16 and next.in_use() == 0
+
+  // One more has no place there, and all of them move on. The buffer is empty again.
+  Growable.push(to = &list, item = 16, from = &buffer.source)
+  next.in_use() > 0 and buffer.first.in_use() == 0
+  for i in 0..17u32 { list.get(i) == i }
+
+  // Where neither has the memory, the list stays as it was.
+  while Growable.push(to = &list, item = 0, from = &buffer.source) bound 24 { }
+  let full = list.count
+  not Growable.push(to = &list, item = 1, from = &buffer.source)
+  full == 24 and list.count == full and list.get(16) == 16
+
+  // Freed through the same source, wherever the block lies.
+  buffer.resize(at = address(list.items), had = 96, bytes = 0) != null
+  next.in_use() == 0
+}
+
+// A next source for tests, which notes whether it is ever given an address in the buffer.
+struct Watch {
+  source: Memory.Source
+  arena: Arenas.Arena
+  buffer: ptr
+  length: u64
+  saw: bool
+}
+
+fn watch(of: &Watch, room: &[u8], buffer: &[u8]) {
+  of.arena.over(room)
+  of.buffer = address(buffer)
+  of.length = length(buffer)
+  of.saw = false
+  of.source = Memory.Source(
+    take = address(watched_take),
+    resize = address(watched_resize),
+    of = address(of),
+    secret = 7,
+  )
+}
+
+fn watched_take(of: &Watch, bytes: u64) -> ptr { return of.arena.take(bytes) }
+
+fn watched_resize(of: &Watch, at: ptr, had: u64, bytes: u64) -> ptr {
+  if wrap(u64(at) - u64(of.buffer)) < of.length { of.saw = true }
+  return of.arena.resize(at = at, had = had, bytes = bytes)
+}
