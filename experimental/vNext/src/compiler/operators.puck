@@ -134,6 +134,16 @@ export positional fn beside(
 /// The type [kind] for [a], which it holds, where no type of the source asks for that: an index counts elements, and a
 /// comparison is exact.
 export positional fn turn(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) -> Checking.Found {
+  return turn_in(&c, a, kind, c.range(a))
+}
+
+/// The same for [a] that is said to lie in [range], which can be more than is known by now.
+export positional fn turn_in(
+  c: &Checking.Checking,
+  a: Checking.Found,
+  kind: Kinds.Kind,
+  range: Bounds.Range,
+) -> Checking.Found {
   if a.kind == kind or not c.goes_on() { return a }
   if a.gives == .number { return c.number(kind, a.range.low, a.after) }
   if a.gives != .value { return a }
@@ -144,7 +154,7 @@ export positional fn turn(c: &Checking.Checking, a: Checking.Found, kind: Kinds.
     same.type = c.plain(kind)
     return same
   }
-  return convert(&c, cast(a.kind, kind), a, kind, c.range(a))
+  return converted(&c, cast(a.kind, kind), a, kind, range, range)
 }
 
 // Whether something in [a] lost bits or stopped at an end of its type, and would have been another number in the wider
@@ -253,12 +263,23 @@ export positional fn convert(
   kind: Kinds.Kind,
   range: Bounds.Range,
 ) -> Checking.Found {
+  return converted(&c, op, a, kind, range, c.range(a))
+}
+
+// The same where the code says of [a], if anything, that it lies in [own].
+positional fn converted(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  kind: Kinds.Kind,
+  range: Bounds.Range,
+  own: Bounds.Range,
+) -> Checking.Found {
   let x = held(&c, a)
   var from = x.value
   var after = x.after
-  let own = c.range(x)
   if op == .wrap and a.kind.bytes() <= 16 and own.within(Bounds.full(kind)) {
-    from = proved(&c, x, false, x.after)
+    from = proved_in(&c, x, own, false, x.after)
     if from != x.value { after = c.draft.code.maker(from) }
   }
   let value = c.draft.value(Pir.single(kind = kind), range, c.labels.t)
@@ -279,9 +300,19 @@ export positional fn convert(
 /// The value of [a] with a step that says where it lies, if its type says less or [always]. A number needs none. The
 /// step goes behind the step [after], or behind all others where that is [Pir.nowhere].
 export positional fn proved(c: &Checking.Checking, a: Checking.Found, always: bool, after: u32) -> u32 {
+  return proved_in(&c, a, c.range(a), always, after)
+}
+
+// The same where the step says that [a] lies in [range].
+positional fn proved_in(
+  c: &Checking.Checking,
+  a: Checking.Found,
+  range: Bounds.Range,
+  always: bool,
+  after: u32,
+) -> u32 {
   if a.gives == .number { return held(&c, a).value }
   if a.fresh and c.draft.code.step(c.draft.code.maker(a.value)).op == .constant { return a.value }
-  let range = c.range(a)
   if not always and (range.is_empty() or Bounds.full(a.kind).within(range)) { return a.value }
   if range.is_empty() { c.stop(.value_where_nothing_gets_to, 0) }
   return c.draft.prove(a.value, range, always, after)
