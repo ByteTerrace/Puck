@@ -48,9 +48,10 @@ export struct Block {
 // Initialization and teardown (window thread only).
 
 /// Opens Vulkan on platform window [os] and builds the initial swapchain unless the window is zero-sized or the surface
-/// is lost. Returns [Device.Opened.ready] on success, or the failed initialization stage after cleaning up.
-export fn open(host: Host, g: &Block, os: &[u8; 4096]) -> Device.Opened {
-  let opened = Device.open(host = host, d = &g.device, os = os)
+/// is lost. Returns [Device.Opened.ready] on success, or the failed initialization stage after cleaning up. With
+/// [free], frames wait neither for the display nor for a present before them.
+export fn open(host: Host, g: &Block, os: &[u8; 4096], free: bool) -> Device.Opened {
+  let opened = Device.open(host = host, d = &g.device, os = os, free = free)
   if opened != .ready {
     g.device.close()
     return opened
@@ -59,6 +60,7 @@ export fn open(host: Host, g: &Block, os: &[u8; 4096]) -> Device.Opened {
     g.destroy()
     return .no_objects
   }
+  g.drawing.times.open(host = host, d = &g.device)
   g.pacer.waits = g.device.waits
   g.swapchains.current = none
   g.swapchains.pending = none
@@ -147,7 +149,8 @@ fn spent(g: &Block, host: Host) -> u32 {
 /// Sleeps until the next target frame start timestamp (ns) and returns it, polling present completions while waiting.
 export fn pace(host: Host, g: &Block) -> u64 {
   let said = stack([u64; 3])
-  let known = Os.last_refresh(host = host, os = view_from_pointer(&[u8], g.device.os, 4096), out = said)
+  let known = g.device.mode == .fifo
+      and Os.last_refresh(host = host, os = view_from_pointer(&[u8], g.device.os, 4096), out = said)
       and said[1] <= Pacer.timeout
   g.pacer.display = Pacer.Refresh(at = said[0], cycle = if known then said[1] else 0, varies = said[2])
   let at = g.pacer.next_start(host.now_ns())
@@ -228,6 +231,7 @@ fn acquire(g: &Block, host: Host, r: &Pacer.Record, s: &Slot) -> bool {
     return false
   }
   if g.device.observed(g.device.vk.waitForFences(1, address(s.done), 1, Pacer.timeout)) != .success { return false }
+  g.drawing.times.read(d = &g.device, frame = g.slot)
   r.slot = g.spent(host)
   // This submission waited for its image to come back. Publish that proof even if the next acquire never succeeds.
   g.swapchains.release(s.through)

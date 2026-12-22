@@ -4,7 +4,7 @@
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// [worker] thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
 /// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
-raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, Frames, Gpu, Headless, Identities, Linux, Migrations, Pacer, Plans, PresentSlots, Sets, Snapshots, Swapchains, Vk, Win
+raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, Frames, Gpu, Headless, Identities, Linux, Migrations, Pacer, PassTimes, Plans, PresentSlots, Sets, Snapshots, Swapchains, Vk, Win
 import Boots
 import Bytes
 import Devices
@@ -3812,7 +3812,9 @@ export fn swapchain_thread(host: Host, node: &State, argument: u64) -> u32 {
 /// Runs the platform window thread that owns the window from creation through destruction and spawns the swapchain and
 /// frame threads. [argument] supplies the export ordinal of [run] (low 16 bits).
 export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
-  let why = if Os.windows() then Frames.open(host = host, a = window_area(), ring = events()) else Refusals.Why.none
+  let why = if Os.windows()
+      then Frames.open(host = host, a = window_area(), ring = events(), most = Boots.Boot(boot()).frames)
+      else Refusals.Why.none
   if why != .none {
     give_up(host, &node, why)
   } else if Os.windows() {
@@ -3865,6 +3867,10 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
     )
     if Frames.device_lost(a = window_area()) {
       give_up(host, &node, .gpu_lost)
+      break
+    }
+    if Frames.is_done(a = window_area()) {
+      stop(host = host, node = &node)
       break
     }
     let now = max(drawing, Frames.refused(a = window_area()))

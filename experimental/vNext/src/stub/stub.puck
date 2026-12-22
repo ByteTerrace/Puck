@@ -4,12 +4,13 @@
 /// launcher itself exits with `2` so the selector restarts into a staged launcher. This module is raw because it enters
 /// mapped code and builds raw ABI structures.
 ///
-///     puck run <store> [<server>] [--record] [--follow] [--ticks <n>] [--cores <k>] [--end low]
-///       [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
+///     puck run <store> [<server>] [--record] [--follow] [--ticks <n>] [--frames <n>] [--cores <k>]
+///       [--end low] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 ///
-/// Launches installed worlds using the record's server unless overridden. --cores limits the cores that a tick uses.
-/// --play replays a family from a recording with optional scheduled switches and checkpoint resume. The selector adds
-/// --selected (launcher digest) and --trial for staged trial runs.
+/// Launches installed worlds using the record's server unless overridden. --ticks and --frames end the run after so
+/// many, taken as fast as they come. --cores limits the cores that a tick uses. --play replays a family from a
+/// recording with optional scheduled switches and checkpoint resume. The selector adds --selected (launcher digest) and
+/// --trial for staged trial runs.
 ///
 ///     puck first <store> <server> <channel> <own digest>
 ///
@@ -46,7 +47,7 @@ enum Exit: u32 { good = 0 refused = 1 restart = 2 elsewhere = 3 unshown = 4 unfi
 
 // Parsed launch options. Zeroed server or selected means omitted.
 struct Asked {
-  server: [u8; 64] selected: [u8; 32] flags: u32 ticks: u64 cores: u32
+  server: [u8; 64] selected: [u8; 32] flags: u32 ticks: u64 frames: u64 cores: u32
   played: u32 in 0..=16 plays: [Replays.Play; 16]
 }
 
@@ -78,8 +79,8 @@ fn ended(code: u32, trial: bool) -> u32 {
 fn usage() -> u32 {
   Terminal.say(
     text = """
-    puck run <store> [<server>] [--record] [--follow] [--ticks <n>] [--cores <k>] [--end low]
-      [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
+    puck run <store> [<server>] [--record] [--follow] [--ticks <n>] [--frames <n>] [--cores <k>]
+      [--end low] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 
     """,
   )
@@ -173,6 +174,10 @@ fn set_option(word: [u8], value: [u8], to: &Asked) -> bool {
     to.ticks = Texts.parse_u64(text = value) else 0
     return to.ticks != 0
   }
+  if word == "--frames" and to.frames == 0 {
+    to.frames = Texts.parse_u64(text = value) else 0
+    return to.frames != 0
+  }
   if word == "--cores" and to.cores == 0 {
     to.cores = min((Texts.parse_u64(text = value) else 0), 64)
     return to.cores != 0
@@ -188,7 +193,7 @@ fn read_name(text: [u8], to: &[u8; 32]) -> bool {
 
 // Launch parameters and world rows assembled for the boot record, in pages of its own.
 struct Launch {
-  flags: u32 ticks: u64 reason: u32 sequence: u64 manifest: [u8; 32] node: [u8; 32]
+  flags: u32 ticks: u64 frames: u64 reason: u32 sequence: u64 manifest: [u8; 32] node: [u8; 32]
   worlds: u32 in 0..=Boots.worlds_most rows: [Boots.Entry; Boots.worlds_most]
   order: [u32 in 0..Boots.worlds_most; Boots.worlds_most]      // The rows as the boot record has them.
 }
@@ -209,6 +214,7 @@ fn launch(asked: &Asked, trial: bool) -> u32 {
   let l = &Launch(pages)
   l.flags = asked.flags & ~trying
   l.ticks = asked.ticks
+  l.frames = asked.frames
   l.manifest = r.manifest
   l.sequence = r.sequence
   if trial {
@@ -406,6 +412,7 @@ fn boot(l: &Launch, plays: &[Replays.Play; 16], ordinal: u32) -> ptr {
   b.worlds = count
   b.flags = l.flags
   b.ticks = l.ticks
+  b.frames = l.frames
   for i in 0..count {
     let row = &l.rows[l.order[i]]
     let entry = &b.entries()[i] else { break }

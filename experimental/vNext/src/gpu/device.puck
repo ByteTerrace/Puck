@@ -26,6 +26,7 @@ export struct Block {
   os: ptr                            // Platform window state (4,096 bytes), valid until the worker exits.
   surface: u64                       // Window surface handle; worker writes after open.
   format: Vk.Format                  // Chosen swapchain color format.
+  mode: Vk.PresentModeKHR            // fifo, or immediate where frames do not wait for the display.
   name: [u8; 256]                    // NUL-terminated physical device name.
 }
 
@@ -45,8 +46,8 @@ struct Extensions { count: u32 of: [Vk.ExtensionProperties; most_extensions] }
 
 /// Opens Vulkan 1.3 on platform window [os] and populates [d]. Returns [Opened.ready] on success, or the first stage
 /// that failed ([Opened.no_loader], [Opened.no_instance], [Opened.no_surface], [Opened.no_device], or
-/// [Opened.no_objects]).
-export fn open(host: Host, d: &Block, os: &[u8; 4096]) -> Opened {
+/// [Opened.no_objects]). With [free], frames do not wait for the display if the surface lets them.
+export fn open(host: Host, d: &Block, os: &[u8; 4096], free: bool) -> Opened {
   d.instance.getInstanceProcAddr = Os.vulkan(host = host)
   if d.instance.getInstanceProcAddr == null { return .no_loader }
   let found = stack(Extensions)
@@ -60,7 +61,17 @@ export fn open(host: Host, d: &Block, os: &[u8; 4096]) -> Opened {
   found.count = most_extensions
   let listed = d.instance.enumerateDeviceExtensionProperties(d.physical, null, address(found.count), address(found.of))
   if listed != .success { return .no_objects }
-  d.waits = d.waits and found.has(Vk.KHR_present_id2()) and found.has(Vk.KHR_present_wait2()) and d.surface_waits()
+  d.mode = if free and d.presents_at_once() then .immediate else .fifo
+  if free and d.mode == .fifo {
+    let line = "this window shows no frame before the display takes it, so frames wait for the display"
+    host.log(text = address(line), length = length(line))
+  }
+  // What waits for no display has no present to wait for either.
+  d.waits = d.waits
+      and d.mode == .fifo
+      and found.has(Vk.KHR_present_id2())
+      and found.has(Vk.KHR_present_wait2())
+      and d.surface_waits()
   d.statistics = found.has(Vk.KHR_pipeline_executable_properties())
   return if d.make_device() and d.choose_format() then .ready else .no_objects
 }
@@ -91,6 +102,7 @@ fn compatible(d: &Block) -> bool {
       and d.read_formats(&formats)
       and formats.offers(d.format)
       and (not d.waits or d.surface_waits())
+      and (d.mode == .fifo or d.presents_at_once())
 }
 
 /// Destroys the logical device, surface, and instance after all child objects have been destroyed.
@@ -230,6 +242,15 @@ fn surface_waits(d: &Block) -> bool {
   return d.instance.getPhysicalDeviceSurfaceCapabilities2KHR(d.physical, of, &all) == .success
       and id.presentId2Supported != 0
       and wait.presentWait2Supported != 0
+}
+
+// Returns true if the surface shows a frame at once, in the middle of a refresh.
+fn presents_at_once(d: &Block) -> bool {
+  let modes = stack([Vk.PresentModeKHR; 16])
+  let count = stack([u32; 1])
+  count[0] = length(modes)
+  let read = d.instance.getPhysicalDeviceSurfacePresentModesKHR(d.physical, d.surface, address(count), address(modes))
+  return read == .success and any(for i in 0..min(count[0], length(modes)) { modes[i] == .immediate })
 }
 
 // Creates the Vulkan 1.3 device with synchronization2, dynamic rendering, VK_KHR_swapchain, and detected optional features.

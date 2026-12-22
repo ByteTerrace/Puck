@@ -8,7 +8,7 @@ export fn surface_extension() -> ptr { return "" }
 
 export fn windows() -> bool { return false }
 
-export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]) -> bool { return false }
+export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8], shown: bool) -> bool { return false }
 
 export fn surface(host: Host, os: &[u8; 4096], instance: ptr, gipa: ptr) -> u64? { return none }
 

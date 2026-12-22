@@ -7,7 +7,7 @@ budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }
 ```
 
 The composer enforces `cpu` (§3, `BUD01`) and `gpu` (§4, `BUD02`).
-`bake`, tick, and frame targets are recorded without enforcement. Plans store no tick estimate; only `puckc compose` and `puckc prices` compute one.
+`bake`, tick, and frame targets are recorded without enforcement. `puckc run <world> --frames n` prints what a frame takes on the card at hand beside the frame target ([passes](frame.md#7-the-time-of-each-pass)). Plans store no tick estimate; only `puckc compose` and `puckc prices` compute one.
 
 ## 2. The plan's budget section
 

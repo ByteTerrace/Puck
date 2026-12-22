@@ -6,11 +6,12 @@ raw module Drawing
 import Bytes
 import Device
 import Integers
+import PassTimes
 import PresentSlots
 import Texts
 import Vk
 
-const most_passes: u32 = 16
+const most_passes = PassTimes.most_passes
 const group_size: u32 = 64
 const kernel_mode: u32 = 2
 const frames: u64 = 2                // Frames in flight.
@@ -92,6 +93,7 @@ export struct Block {
   made: Pipelines                    // Scratch array populated while preparing a program.
   programs: [Prepared; 2]
   mismatched: u32                    // Count of frames encountering a mismatched present schema (FRM09).
+  times: PassTimes.Block             // What the passes cost the card; owned by the frame thread.
 }
 
 positional fn say(host: Host, text: [u8]) { host.log(text = address(text), length = length(text)) }
@@ -670,6 +672,9 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
     }
     w.mismatched = wrap(w.mismatched + 1)
   }
+  let t = &w.times
+  t.begin(d = &d, commands = v.commands, frame = v.frame, passes = s.passes)
+  t.mark(d = &d, commands = v.commands, frame = v.frame, entry = PassTimes.whole, edge = .start)
   if s.depth {
     // Require the swapchain to have a depth image before running a depth-testing program.
     if v.depth == 0 { return .no_program }
@@ -697,8 +702,10 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
     for i in 0..min(s.passes, most_passes) {
       let pass = &Pass(pass_at(program = s.program, i = i))
       if pass.depth != kernel_mode { continue }
+      t.mark(d = &d, commands = v.commands, frame = v.frame, entry = i + 1, edge = .start)
       take_up(d = &d, commands = v.commands, point = .compute, pass = &pass, pipeline = s.uses.of[i].handle, a = &a)
       d.vk.cmdDispatch(v.commands, Integers.ceil_divide(a = pass.vertices, b = group_size), 1, 1)
+      t.mark(d = &d, commands = v.commands, frame = v.frame, entry = i + 1, edge = .end)
       let written = stack(Vk.MemoryBarrier2)
       written = Vk.MemoryBarrier2(
         srcStageMask = .compute_shader,
@@ -725,10 +732,13 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
       continue
     }
     if not ready or (pass.shown != nothing and copy.read != .whole) { continue }
+    t.mark(d = &d, commands = v.commands, frame = v.frame, entry = i + 1, edge = .start)
     take_up(d = &d, commands = v.commands, point = .graphics, pass = &pass, pipeline = s.uses.of[i].handle, a = &a)
     d.vk.cmdDraw(v.commands, pass.vertices, pass.instances, 0, 0)
+    t.mark(d = &d, commands = v.commands, frame = v.frame, entry = i + 1, edge = .end)
   }
   d.vk.cmdEndRendering(v.commands)
+  t.mark(d = &d, commands = v.commands, frame = v.frame, entry = PassTimes.whole, edge = .end)
   return if copy.read == .mismatched then .mismatched else .whole
 }
 
@@ -794,6 +804,7 @@ export fn begin_commands(d: &Device.Block, commands: ptr) -> bool {
 
 /// Destroys both program slots, all cached pipelines, buffers, and shared descriptor/pipeline layouts.
 export fn close(d: &Device.Block, w: &Block) {
+  w.times.close(&d)
   for k in 0..2 {
     take_pipelines(d = &d, w = &w, which = k)
     free_buffers(d = &d, s = &w.programs[k])

@@ -78,6 +78,10 @@ export enum PresentModeKHR: i32 { immediate = 0 fifo = 2 }
 
 export enum PrimitiveTopology: i32 { point_list = 0 triangle_list = 3 }
 
+export flags QueryResultFlags: u32 { none = 0 result_64 = 1 with_availability = 4 }
+
+export enum QueryType: i32 { occlusion = 0 timestamp = 2 }
+
 export flags QueueFlags: u32 { none = 0 graphics = 1 compute = 2 }
 
 export enum Result: i32 {
@@ -91,8 +95,8 @@ export flags ShaderStageFlags: u32 { none = 0 vertex = 1 fragment = 0x10 compute
 
 export enum StructureType: i32 {
   application_info = 0 instance_create_info = 1 device_queue_create_info = 2 device_create_info = 3
-  memory_allocate_info = 5 fence_create_info = 8 semaphore_create_info = 9 buffer_create_info = 12
-  image_create_info = 14 image_view_create_info = 15 shader_module_create_info = 16
+  memory_allocate_info = 5 fence_create_info = 8 semaphore_create_info = 9 query_pool_create_info = 11
+  buffer_create_info = 12 image_create_info = 14 image_view_create_info = 15 shader_module_create_info = 16
   pipeline_shader_stage_create_info = 18 pipeline_vertex_input_state_create_info = 19
   pipeline_input_assembly_state_create_info = 20 pipeline_viewport_state_create_info = 22
   pipeline_rasterization_state_create_info = 23 pipeline_multisample_state_create_info = 24
@@ -155,10 +159,52 @@ export struct PhysicalDeviceFeatures {
   inheritedQueries: u32 = 0
 }
 
-// limits is a VkPhysicalDeviceLimits, sparseProperties is a VkPhysicalDeviceSparseProperties.
+// sparseProperties is a VkPhysicalDeviceSparseProperties.
 export struct PhysicalDeviceProperties {
   apiVersion: u32 = 0 driverVersion: u32 = 0 vendorID: u32 = 0 deviceID: u32 = 0 deviceType: i32 = 0
-  deviceName: [u8; 256] pipelineCacheUUID: [u8; 16] limits: [u64; 63] sparseProperties: [u32; 5]
+  deviceName: [u8; 256] pipelineCacheUUID: [u8; 16] limits: PhysicalDeviceLimits sparseProperties: [u32; 5]
+}
+
+export struct PhysicalDeviceLimits {
+  maxImageDimension1D: u32 = 0 maxImageDimension2D: u32 = 0 maxImageDimension3D: u32 = 0 maxImageDimensionCube: u32 = 0
+  maxImageArrayLayers: u32 = 0 maxTexelBufferElements: u32 = 0 maxUniformBufferRange: u32 = 0
+  maxStorageBufferRange: u32 = 0 maxPushConstantsSize: u32 = 0 maxMemoryAllocationCount: u32 = 0
+  maxSamplerAllocationCount: u32 = 0 bufferImageGranularity: u64 = 0 sparseAddressSpaceSize: u64 = 0
+  maxBoundDescriptorSets: u32 = 0 maxPerStageDescriptorSamplers: u32 = 0 maxPerStageDescriptorUniformBuffers: u32 = 0
+  maxPerStageDescriptorStorageBuffers: u32 = 0 maxPerStageDescriptorSampledImages: u32 = 0
+  maxPerStageDescriptorStorageImages: u32 = 0 maxPerStageDescriptorInputAttachments: u32 = 0
+  maxPerStageResources: u32 = 0 maxDescriptorSetSamplers: u32 = 0 maxDescriptorSetUniformBuffers: u32 = 0
+  maxDescriptorSetUniformBuffersDynamic: u32 = 0 maxDescriptorSetStorageBuffers: u32 = 0
+  maxDescriptorSetStorageBuffersDynamic: u32 = 0 maxDescriptorSetSampledImages: u32 = 0
+  maxDescriptorSetStorageImages: u32 = 0 maxDescriptorSetInputAttachments: u32 = 0 maxVertexInputAttributes: u32 = 0
+  maxVertexInputBindings: u32 = 0 maxVertexInputAttributeOffset: u32 = 0 maxVertexInputBindingStride: u32 = 0
+  maxVertexOutputComponents: u32 = 0 maxTessellationGenerationLevel: u32 = 0 maxTessellationPatchSize: u32 = 0
+  maxTessellationControlPerVertexInputComponents: u32 = 0 maxTessellationControlPerVertexOutputComponents: u32 = 0
+  maxTessellationControlPerPatchOutputComponents: u32 = 0 maxTessellationControlTotalOutputComponents: u32 = 0
+  maxTessellationEvaluationInputComponents: u32 = 0 maxTessellationEvaluationOutputComponents: u32 = 0
+  maxGeometryShaderInvocations: u32 = 0 maxGeometryInputComponents: u32 = 0 maxGeometryOutputComponents: u32 = 0
+  maxGeometryOutputVertices: u32 = 0 maxGeometryTotalOutputComponents: u32 = 0 maxFragmentInputComponents: u32 = 0
+  maxFragmentOutputAttachments: u32 = 0 maxFragmentDualSrcAttachments: u32 = 0
+  maxFragmentCombinedOutputResources: u32 = 0 maxComputeSharedMemorySize: u32 = 0 maxComputeWorkGroupCount: [u32; 3]
+  maxComputeWorkGroupInvocations: u32 = 0 maxComputeWorkGroupSize: [u32; 3] subPixelPrecisionBits: u32 = 0
+  subTexelPrecisionBits: u32 = 0 mipmapPrecisionBits: u32 = 0 maxDrawIndexedIndexValue: u32 = 0
+  maxDrawIndirectCount: u32 = 0 maxSamplerLodBias: float32 = 0 maxSamplerAnisotropy: float32 = 0 maxViewports: u32 = 0
+  maxViewportDimensions: [u32; 2] viewportBoundsRange: [float32; 2] viewportSubPixelBits: u32 = 0
+  minMemoryMapAlignment: u64 = 0 minTexelBufferOffsetAlignment: u64 = 0 minUniformBufferOffsetAlignment: u64 = 0
+  minStorageBufferOffsetAlignment: u64 = 0 minTexelOffset: i32 = 0 maxTexelOffset: u32 = 0 minTexelGatherOffset: i32 = 0
+  maxTexelGatherOffset: u32 = 0 minInterpolationOffset: float32 = 0 maxInterpolationOffset: float32 = 0
+  subPixelInterpolationOffsetBits: u32 = 0 maxFramebufferWidth: u32 = 0 maxFramebufferHeight: u32 = 0
+  maxFramebufferLayers: u32 = 0 framebufferColorSampleCounts: SampleCountFlags = .none
+  framebufferDepthSampleCounts: SampleCountFlags = .none framebufferStencilSampleCounts: SampleCountFlags = .none
+  framebufferNoAttachmentsSampleCounts: SampleCountFlags = .none maxColorAttachments: u32 = 0
+  sampledImageColorSampleCounts: SampleCountFlags = .none sampledImageIntegerSampleCounts: SampleCountFlags = .none
+  sampledImageDepthSampleCounts: SampleCountFlags = .none sampledImageStencilSampleCounts: SampleCountFlags = .none
+  storageImageSampleCounts: SampleCountFlags = .none maxSampleMaskWords: u32 = 0 timestampComputeAndGraphics: u32 = 0
+  timestampPeriod: float32 = 0 maxClipDistances: u32 = 0 maxCullDistances: u32 = 0
+  maxCombinedClipAndCullDistances: u32 = 0 discreteQueuePriorities: u32 = 0 pointSizeRange: [float32; 2]
+  lineWidthRange: [float32; 2] pointSizeGranularity: float32 = 0 lineWidthGranularity: float32 = 0 strictLines: u32 = 0
+  standardSampleLocations: u32 = 0 optimalBufferCopyOffsetAlignment: u64 = 0 optimalBufferCopyRowPitchAlignment: u64 = 0
+  nonCoherentAtomSize: u64 = 0
 }
 
 export struct QueueFamilyProperties {
@@ -330,6 +376,11 @@ export struct ImageCreateInfo {
   format: Format = .undefined extent: Extent3D mipLevels: u32 = 0 arrayLayers: u32 = 0 samples: SampleCountFlags = .none
   tiling: i32 = 0 usage: ImageUsageFlags = .none sharingMode: i32 = 0 queueFamilyIndexCount: u32 = 0
   pQueueFamilyIndices: ptr = null initialLayout: ImageLayout = .undefined
+}
+
+export struct QueryPoolCreateInfo {
+  sType: StructureType = .query_pool_create_info pNext: ptr = null flags: u32 = 0 queryType: QueryType = .occlusion
+  queryCount: u32 = 0 pipelineStatistics: u32 = 0
 }
 
 export struct ComputePipelineCreateInfo {
@@ -540,6 +591,12 @@ foreign c {
     pSurfaceFormatCount: ptr,
     pSurfaceFormats: ptr,
   ) -> i32
+  positional fn vkGetPhysicalDeviceSurfacePresentModesKHR(
+    physicalDevice: ptr,
+    surface: u64,
+    pPresentModeCount: ptr,
+    pPresentModes: ptr,
+  ) -> i32
   positional fn vkEnumerateDeviceExtensionProperties(
     physicalDevice: ptr,
     pLayerName: ptr,
@@ -721,6 +778,25 @@ foreign c {
     dynamicOffsetCount: u32,
     pDynamicOffsets: ptr,
   )
+  positional fn vkCreateQueryPool(
+    device: ptr,
+    pCreateInfo: &QueryPoolCreateInfo,
+    pAllocator: ptr,
+    pQueryPool: ptr,
+  ) -> i32
+  positional fn vkDestroyQueryPool(device: ptr, queryPool: u64, pAllocator: ptr)
+  positional fn vkCmdResetQueryPool(commandBuffer: ptr, queryPool: u64, firstQuery: u32, queryCount: u32)
+  positional fn vkCmdWriteTimestamp2(commandBuffer: ptr, stage: PipelineStageFlags2, queryPool: u64, query: u32)
+  positional fn vkGetQueryPoolResults(
+    device: ptr,
+    queryPool: u64,
+    firstQuery: u32,
+    queryCount: u32,
+    dataSize: u64,
+    pData: ptr,
+    stride: u64,
+    flags: QueryResultFlags,
+  ) -> i32
 }
 
 // What a command gives. A number that has no name here is an error that nobody tells from the others.
@@ -854,6 +930,21 @@ export positional fn getPhysicalDeviceSurfaceFormatsKHR(
     pSurfaceFormats,
   ))
 }
+export positional fn getPhysicalDeviceSurfacePresentModesKHR(
+  i: &Instance,
+  physicalDevice: ptr,
+  surface: u64,
+  pPresentModeCount: ptr,
+  pPresentModes: ptr,
+) -> Result {
+  return known(vkGetPhysicalDeviceSurfacePresentModesKHR(
+    i.find("vkGetPhysicalDeviceSurfacePresentModesKHR"),
+    physicalDevice,
+    surface,
+    pPresentModeCount,
+    pPresentModes,
+  ))
+}
 export positional fn enumerateDeviceExtensionProperties(
   i: &Instance,
   physicalDevice: ptr,
@@ -948,10 +1039,15 @@ const commands = [
   "vkAllocateDescriptorSets\0",
   "vkUpdateDescriptorSets\0",
   "vkCmdBindDescriptorSets\0",
+  "vkCreateQueryPool\0",
+  "vkDestroyQueryPool\0",
+  "vkCmdResetQueryPool\0",
+  "vkCmdWriteTimestamp2\0",
+  "vkGetQueryPoolResults\0",
 ]
 
 /// A device and the addresses of its commands, which loadDevice looks up once.
-export struct Device { handle: ptr at: [ptr; 60] }
+export struct Device { handle: ptr at: [ptr; 65] }
 
 export positional fn loadDevice(d: &Device, i: &Instance, device: ptr) {
   d.handle = device
@@ -1289,4 +1385,52 @@ export positional fn cmdBindDescriptorSets(
     dynamicOffsetCount,
     pDynamicOffsets,
   )
+}
+export positional fn createQueryPool(d: &Device, pCreateInfo: QueryPoolCreateInfo, pQueryPool: ptr) -> Result {
+  let own = stack(QueryPoolCreateInfo)
+  own = pCreateInfo
+  return known(vkCreateQueryPool(d.at[60], d.handle, &own, null, pQueryPool))
+}
+export positional fn destroyQueryPool(d: &Device, queryPool: u64) {
+  vkDestroyQueryPool(d.at[61], d.handle, queryPool, null)
+}
+export positional fn cmdResetQueryPool(
+  d: &Device,
+  commandBuffer: ptr,
+  queryPool: u64,
+  firstQuery: u32,
+  queryCount: u32,
+) {
+  vkCmdResetQueryPool(d.at[62], commandBuffer, queryPool, firstQuery, queryCount)
+}
+export positional fn cmdWriteTimestamp2(
+  d: &Device,
+  commandBuffer: ptr,
+  stage: PipelineStageFlags2,
+  queryPool: u64,
+  query: u32,
+) {
+  vkCmdWriteTimestamp2(d.at[63], commandBuffer, stage, queryPool, query)
+}
+export positional fn getQueryPoolResults(
+  d: &Device,
+  queryPool: u64,
+  firstQuery: u32,
+  queryCount: u32,
+  dataSize: u64,
+  pData: ptr,
+  stride: u64,
+  flags: QueryResultFlags,
+) -> Result {
+  return known(vkGetQueryPoolResults(
+    d.at[64],
+    d.handle,
+    queryPool,
+    firstQuery,
+    queryCount,
+    dataSize,
+    pData,
+    stride,
+    flags,
+  ))
 }

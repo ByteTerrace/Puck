@@ -10,7 +10,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
     static readonly (string Name, string Takes, string Gives)[] Host = [
         ("log", "ptr, u64", ""), ("now_ns", "", "u64"), ("sym", "ptr, ptr", "ptr"), ("object", "ptr, ptr", "ptr"), ("wait", "ptr, u32, u64", "u32"), ("wake", "ptr, u32", ""),
     ];
-    static readonly int[] Arity = [0, 2, 3, 9];
+    static readonly int[] Arity = [0, 2, 3, 4, 9];
     static string[] Doors => [.. Host.Select(h => h.Name), "release", "quiescent", .. Arity.Select(n => $"call{n}")];
     // PIR thunks forwarding HostTable entries to host_* imports and C#-to-Puck callN trampolines.
     internal static string HostPir { get; } = Written();
