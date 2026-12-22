@@ -139,7 +139,7 @@ Answer ordinals point to compiler-added entries after module exports: `fn(ptr, p
 ## 4. One tick, in order
 
 Use the running plan's schedule (including replay):
-1. **Switch** to prepared plan `B` before sealing input: run §6 migration into a fresh arena. On `PLN20`, keep running plan/arena, report ([`input.md` §6](input.md#6-prepare-switch-and-report)), and seal input without switching. Co-edited worlds switch atomically.
+1. **Switch** to prepared plan `B` before sealing input: run §6 migration into a fresh arena, unless the worker has filled it for a world that stood still. On `PLN20`, keep running plan/arena, report ([`input.md` §6](input.md#6-prepare-switch-and-report)), and seal input without switching. Co-edited worlds switch atomically.
 2. Save previous present half. Stage `prev` copies into a `_world` copy and validate against world layout before committing.
 3. Apply sealed input to `_world` ([`input.md` §5](input.md#5-ports)).
 4. In schedule order: run `begin(self, env)` named by §6 (tick 1 or switch), decide arrived questions, then run each `tick(self, env)` (followed by its due [scripts](lang.md#scripts)).
@@ -192,10 +192,19 @@ Unchanged recomposed worlds keep their existing plan.
 Emit derived writes ([`layout.md` §7](layout.md#7-zeroing-and-what-migrations-derive)) and clear handles before `call` (only when layout changes with pending `migrate`).
 
 A plan has the migration from the one that it was composed against, and names it as `before`. A world that slept through
-several edits goes from its own plan to today's in steps: each step takes the newest plan on that way with an entry for the
-arena that the world has then, and the world has one tick on it. A step that fails leaves the world on the plan before it,
-with its whole state. A boot schedule and a recording name every step, so there an arena without an entry fails prepare
-(`PLN10`), as it does where the way ends.
+several edits, or that a launch starts from a save of an earlier plan, first brings its state up to today and only then runs.
+Each step takes the newest plan on that way with an entry for the arena that the step before left, and runs its migration.
+The `begin` of a module that a plan on the way added runs at the end of that step, since the next `migrate` can read what it
+wrote. Those of the last plan run in the first tick, as after any switch.
+
+All steps are one switch before one tick. Until then the world does not tick, takes and asks no question, and its ports read
+`none`. If a step fails (`NOD34`), or the way ends before today's plan (`PLN10`), or the first tick fails, nothing of it
+counts: the save stays as it was, the world stands still as a stopped one, its questions wait, and the log says why. The next
+edit tries again. A mended `migrate` reaches such a world only if its plan has an entry for the arena of the save, or for one
+on the way that can be reached. A world that ticks when an edit is refused plays on.
+
+A switch of a boot schedule that comes before the first tick, and each switch of a recording, may span several edits too.
+They are one switch at that tick, and the world waits before it until the worker has the state.
 
 See [arena reuse](abi.md#6-gates-and-retirement-epochs).
 Blocks with `migrate` emit an empty marker entry with `from = SHA-256(tag("puck.migrated.v1") ‖ str block key ‖ UTF-8 migrate tokens)` (space-separated).
