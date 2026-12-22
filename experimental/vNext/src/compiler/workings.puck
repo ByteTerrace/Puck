@@ -1,0 +1,377 @@
+/// Constants that have to be worked out:
+///
+///     const mov: u8 = row_of("mov")
+///     const halves: [u64; 6] = [for k in 0..6 { all / ((1 << (1 << k)) | 1) }]
+///
+/// Such a value is written as if it were a function, `positional fn (k: u32 in 0..6) -> u64 { … }`, and that runs here
+/// ([Interpreter]), once for each turn. The functions that it calls have to be written before, and what these call, and
+/// the constants that all of them name have to be known. [next] says in which order: it follows the names in the
+/// source, so it finds too much at times, and never too little.
+///
+/// The code of other modules comes from whoever checks this one. [asks] says which functions it takes, before anything
+/// is worked out, and he hands over a module that has them and all that they call. What is written here to be run goes
+/// into that one, and [finish] throws it away: then all functions are written again, and the module has nothing of what
+/// was only there to be run.
+module Workings
+import Bounds
+import Checking
+import Expressions
+import Imports
+import Interpreter
+import Kinds
+import Limbs
+import Lists
+import Pir
+import PirText
+import Reasons
+import Records
+import Tables
+import Texts
+import Types
+
+const nowhere: u32 = Pir.nowhere
+
+// The steps that one value may take.
+const patience: u64 = 1 << 22
+
+/// What is to do next: to work out what a function takes and gives, to write its code, or to work out a constant.
+export enum Task { none head write constant }
+export struct Next { task: Task = .none at: u32 = 0 }
+
+// A constant or a function whose names are followed: the next token, that where its body begins, and the end.
+export struct Stand { next: Next = Next() token: u32 = 0 body: u32 = nowhere end: u32 = 0 }
+
+export struct Work {
+  stands: Lists.List(Stand)
+  functions: &[bool]           // Those that were met.
+  constants: &[bool]
+  is_begun: bool
+  own: Pir.Module              // The one that is checked, while [Checking.Checking.module] is what runs.
+  flows: u32
+  seen: u32
+  loose: u32
+  calls: u32
+  closes: u32
+  /// What stopped the checker in the first of the functions that it could not write.
+  why: Reasons.Reason
+  is_barred: bool              // Whether one of the functions works with addresses.
+}
+
+/// The functions of other modules that may run for the constants of this one, each as `Primes.next` in a line.
+export positional fn asks(c: &Checking.Checking) -> [u8] {
+  let w = stack(Work)
+  let line = stack(Texts.Writer)
+  var most: u64 = 0
+  for one in c.functions.used() { if one.node == 0 { most = sat(sat(most + length(c.names.text(one.name))) + 1) } }
+  line.to = c.kept.zeros(most)
+  room(&c, &w)
+  for k in 0..c.constants.count {
+    let own = c.constants.get(k) else { break }
+    if own.is_worked { continue }
+    begin(&c, &w, k)
+    while next(&c, &w).task != .none bound nowhere { }
+  }
+  for k in 0..c.functions.count {
+    if not (w.functions[k] else false) { continue }
+    let one = c.functions.get(k) else { break }
+    if one.node != 0 { continue }
+    line.write(c.names.text(one.name))
+    line.write("\n")
+  }
+  return line.written() else ""
+}
+
+positional fn room(c: &Checking.Checking, w: &Work) {
+  w.functions = c.kept.zeros(c.functions.count)
+  w.constants = c.kept.zeros(c.constants.count)
+}
+
+/// Begins with the constant [at], or with nothing if that was met.
+export positional fn begin(c: &Checking.Checking, w: &Work, at: u32) {
+  w.stands.count = 0
+  meet(&c, &w, Next(task = .constant, at = at))
+}
+
+/// Has the code that runs go into the module that [lent] says, beside the functions of others there.
+export positional fn enter(c: &Checking.Checking, w: &Work, lent: [u8]) {
+  if not w.is_begun {
+    w.is_begun = true
+    room(&c, &w)
+    w.own = c.module
+    let told = stack(Texts.Writer)
+    let text = if lent == "" then "module lent\n" else lent
+    let empty = stack(Pir.Module)
+    c.module = empty
+    if not PirText.read(source = text, to = &c.module, told = &told, from = &c.kept.arena.source) { c.no_room() }
+    again(&c)
+    w.flows = c.flows.count
+    w.seen = c.seen.count
+    w.loose = c.loose.count
+    w.calls = c.calls.count
+    w.closes = c.closes.count
+  }
+}
+
+// Has nothing lie in the module that is written now.
+positional fn again(c: &Checking.Checking) {
+  for k in 0..c.functions.count { if let one = &c.functions.items[k] { one.is_used = false } }
+  for k in 0..c.tables.count { if let one = &c.tables.items[k] { one.is_laid = false } }
+}
+
+positional fn meet(c: &Checking.Checking, w: &Work, it: Next) {
+  let is_function = it.task == .write
+  let met = if is_function then w.functions else w.constants
+  let node = if is_function then (c.functions.get(it.at) else Checking.Function(outside = "")).node
+      else (c.constants.get(it.at) else Checking.Constant()).node
+  if (met[it.at] else true) or (not is_function and (c.constants.get(it.at) else Checking.Constant()).is_worked) {
+    return
+  }
+  met[it.at] = true else { return }
+  // What another module shows has no node.
+  if node == 0 { return }
+  let whole = c.tree.node(node)
+  let body = if is_function then c.child(node, .Block) else nowhere
+  let from = if body == nowhere then nowhere else c.tree.node(body).first
+  c.kept.push(&w.stands, Stand(next = it, token = whole.first, body = from, end = whole.end))
+}
+
+/// What is to do next. What a function calls is written before it, but for those that call it in turn.
+export positional fn next(c: &Checking.Checking, w: &Work) -> Next {
+  while w.stands.count > 0 and c.goes_on() bound nowhere {
+    let own = &w.stands.items[w.stands.count - 1] else { break }
+    let token = own.token
+    let it = own.next
+    if token >= own.end {
+      let _ = w.stands.pop()
+      return it
+    }
+    wrap(own.token += 1)
+    if token == own.body { return Next(task = .head, at = it.at) }
+    if c.tree.tokens.token(token).kind != .Name { continue }
+    let what = meaning(&c, token, own.end)
+    if what.means == .function { meet(&c, &w, Next(task = .write, at = what.at)) }
+    if what.means == .several {
+      // Which version it is depends on the types there, so all of them are met.
+      let many = c.severals.get(what.at) else Checking.Several()
+      for k in 0..many.versions.count {
+        let one = c.versions.get(wrap(many.versions.at + k)) else { break }
+        if one.function != nowhere { meet(&c, &w, Next(task = .write, at = one.function)) }
+      }
+    }
+    if what.means == .constant { meet(&c, &w, Next(task = .constant, at = what.at)) }
+  }
+  return Next()
+}
+
+// What the name that begins with [token] stands for: `next`, or `Primes.next` of another module.
+positional fn meaning(c: &Checking.Checking, token: u32, end: u32) -> Checking.Meaning {
+  let all = &c.tree.tokens
+  let own = c.meaning(c.name(all.text(token)))
+  let last = wrap(token + 2)
+  if own.means != .module or last >= end or all.text(wrap(token + 1)) != "." { return own }
+  return c.meaning(Imports.under(&c, all.text(token), all.text(last)))
+}
+
+/// Notes that the code of the function [at] was written, or what stopped that, which stops nobody who does not call it.
+export positional fn wrote(c: &Checking.Checking, w: &Work, at: u32) {
+  if c.why != .none and w.why == .none { w.why = c.why }
+  c.why = .none
+  let own = c.functions.get(at) else { return }
+  if own.effect == .node { w.is_barred = true }
+  for to in c.calls_of(own.calls) {
+    if (c.functions.get(to) else Checking.Function(outside = "")).effect == .node { w.is_barred = true }
+  }
+}
+
+// ---- One constant
+
+/// A constant that is worked out: where its value stands, the type of that or of each element, and how many there are.
+export struct Job {
+  value: u32
+  type: Checking.Said
+  count: u32
+  /// How many functions it takes: one for all turns of a `for`, or one for each element.
+  parts: u32
+  each: u32            // The `for`, or [nowhere].
+  first: u32           // The number of its first turn.
+  is_table: bool
+  lanes: u32           // How many numbers of PIR a value is.
+  made: &[u128]        // These of all values.
+}
+
+/// Begins to work out the constant [at], which takes [Job.parts] functions.
+export positional fn plan(c: &Checking.Checking, w: &Work, at: u32, to: &Job) {
+  let it = c.constants.get(at) else { return }
+  let says = c.count(it.node) > 1
+  let value = c.part(it.node, if says then 1 else 0)
+  to.value = value
+  to.each = nowhere
+  to.count = 1
+  to.parts = 1
+  if not says {
+    c.stop(.worked_out_constants, value)
+    return
+  }
+  to.is_table = Expressions.is_table(&c, it.node)
+  let type = c.part(it.node, 0)
+  to.type = Expressions.said(&c, if to.is_table then c.part(type, 0) else type)
+  if to.is_table {
+    if c.kind(value) != .List or c.count(value) == 0 { c.stop(.worked_out_constants, value) }
+    to.count = c.count(value)
+    let first = c.first(value)
+    if c.kind(first) == .For {
+      to.each = first
+      let low = bound_of(&c, c.part(first, 0))
+      let high = bound_of(&c, c.part(first, 1))
+      let extra: u32 in 0..=1 = if c.tree.tokens.text(c.tree.node(c.part(first, 0)).end) == "..=" then 1 else 0
+      to.first = u32(low)
+      to.count = sat(sat(high - low) + extra)
+      if c.count(first) != 3 { c.stop(.list, first) }
+    } else {
+      to.parts = to.count
+    }
+    let wants = if c.kind(type) == .ArrayType then bound_of(&c, c.part(type, 1)) else to.count
+    if wants != to.count or to.count == 0 or to.count > Tables.most {
+      c.stop(.as_many_elements_as_the_table_has, value)
+    }
+    if c.goes_on() and not Tables.can_be(&c, to.type.type) {
+      c.stop(.elements_that_a_constant_can_hold, it.node)
+    }
+  }
+  if not c.goes_on() { return }
+  let all = Records.leaves(&c, to.type.type)
+  for nth in 0..all.count {
+    let one = c.numbers.get(wrap(all.at + nth)) else Checking.Said()
+    let own = u64(one.lanes) * Limbs.count(one.kind)
+    wrap(to.lanes += own)
+    let is_known = one.kind.is_integer() or one.kind.is_fixed() or one.kind == .bool
+    if not is_known or (to.is_table and own != 1) { c.stop(.worked_out_constants, value) }
+  }
+  if w.is_barred { c.stop(.constant_without_addresses, value) }
+  if c.goes_on() { to.made = c.kept.zeros(u64(to.count) * to.lanes) }
+}
+
+// The number that [node] says, of the type `u32`.
+positional fn bound_of(c: &Checking.Checking, node: u32) -> u32 {
+  let found = Expressions.fitted(&c, node, Checking.Said(type = c.plain(.u32), kind = .u32, limits = Bounds.full(.u32)))
+  if found.gives != .number { c.stop(.worked_out_constants, node) }
+  return sat(u32(found.range.low))
+}
+
+/// Puts a function for the part [nth] of [job] behind all others, unless its value is known without one. Then it
+/// returns `false`.
+export positional fn open(c: &Checking.Checking, job: &Job, nth: u32) -> bool {
+  var node = job.value
+  var params = Pir.Span(at = c.params.count)
+  if job.each != nowhere {
+    node = c.part(job.each, 2)
+    let turns = i256(job.first) + nth
+    let last = if job.parts == 1 then i256(job.first) + sat(i256(job.count) - 1) else turns
+    let limits = Bounds.Range(low = turns, high = last)
+    let own = Types.Type(form = .plain, kind = .u32, lanes = 1, low = c.limit(limits.low), high = c.limit(limits.high))
+    let type = Checking.Said(type = c.entered(own), kind = .u32, limits = limits)
+    c.kept.push(&c.params, Checking.Param(name = c.name(c.word(job.each, 1)), type = type))
+    params.count = 1
+  } else if job.is_table {
+    node = c.part(job.value, nth)
+    let found = Expressions.fitted(&c, node, job.type)
+    if c.goes_on() and Tables.put(&c, job.made, nth, found) { return false }
+    if c.is_unproved() { return false }
+    c.why = .none
+  }
+  // An expression alone in a block is the value itself.
+  if c.kind(node) == .Block and c.count(node) == 1 and c.kind(c.first(node)) == .Value {
+    node = c.part(c.first(node), 0)
+  }
+  let own = Checking.Function(name = c.name("'value"), node = node, params = params, gives = job.type, outside = "")
+  c.kept.push(&c.functions, own)
+  return true
+}
+
+/// Runs the function for the part [nth] of [job], which was written last.
+export positional fn run(c: &Checking.Checking, w: &Work, job: &Job, nth: u32) {
+  if not c.goes_on() {
+    // Where nothing is proved for all turns together, it may be for each.
+    if job.each != nowhere and job.parts == 1 and job.count > 1 and c.is_unproved() {
+      c.why = .none
+      job.parts = job.count
+    }
+    return
+  }
+  if w.is_barred { c.stop(.constant_without_addresses, job.value) }
+  let r = stack(Interpreter.Run)
+  let from = &c.kept.arena.source
+  r.module = c.module
+  r.memory = []
+  r.given = Pir.Span()
+  if not Interpreter.open(r = &r, from = &from) { c.no_room() }
+  let turns = if job.each != nowhere and job.parts == 1 then job.count else 1
+  for turn in 0..turns {
+    if not c.goes_on() { return }
+    let place = u64(nth) + turn
+    r.left = patience
+    if job.each != nowhere {
+      let to = r.arguments(1, &from) else {
+        c.no_room()
+        return
+      }
+      to[0] = u128(job.first) + place else { return }
+    } else {
+      let _ = r.arguments(0, &from)
+    }
+    var stop = r.enter(sat(c.module.functions.count - 1), &from)
+    if stop == .none { stop = r.go(&from) }
+    let gives = r.handed()
+    if stop != .done or length(gives) != job.lanes {
+      c.stop(told(stop, w.why), job.value)
+      return
+    }
+    for k in 0..length(gives) { job.made[place * job.lanes + k] = gives[k] else { return } }
+  }
+}
+
+// Why a run ended without a value.
+positional fn told(stop: Interpreter.Stop, why: Reasons.Reason) -> Reasons.Reason {
+  if stop == .asks_pointer { return if why != .none then why else .worked_out_constants }
+  if stop == .full { return .no_room }
+  return if stop == .unknown then .worked_out_constants else .constant_that_ends_well
+}
+
+/// Has the constant [at] be what was worked out for [job].
+export positional fn close(c: &Checking.Checking, job: &Job, at: u32) {
+  let row = &c.constants.items[at] else { return }
+  if not c.goes_on() { return }
+  if job.is_table {
+    let table = Tables.add(&c, row.name, job.type.type, job.count, job.made, "")
+    Tables.lay(&c, wrap(table - 1))
+    row.table = table
+    row.type = Tables.type_of(&c, job.type.type, job.count)
+  } else {
+    let bytes: &[u8] = c.kept.zeros(16 * length(job.made))
+    for k in 0..length(job.made) { if let to = &bytes[16 * k..16 * k + 16] { store(u128, to, job.made[k] else 0) } }
+    let start = c.run(bytes)
+    row.found = Records.begun(&c, Types.Part(type = job.type.type, start = start))
+    row.found.fresh = true
+    if row.found.gives == .parts or Records.is_vector(&c, job.type.type) { row.start = start }
+    row.type = job.type
+  }
+  row.is_worked = true
+}
+
+/// Takes all code away that was written to be run, and has the module begin with the tables of its constants.
+export positional fn finish(c: &Checking.Checking, w: &Work) {
+  if not w.is_begun { return }
+  c.module = w.own
+  c.module.tables.count = 0
+  c.module.data.count = 0
+  // What functions handed over went with the module that was thrown away.
+  c.done_fillers = c.module.fillers.count
+  c.done_distances = c.module.distances.count
+  c.flows.count = w.flows
+  c.seen.count = w.seen
+  c.loose.count = w.loose
+  c.calls.count = w.calls
+  c.closes.count = w.closes
+  again(&c)
+  for one in c.constants.used() { if one.node != 0 and one.table != 0 { Tables.lay(&c, wrap(one.table - 1)) } }
+}

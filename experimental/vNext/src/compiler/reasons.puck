@@ -24,9 +24,12 @@ export enum Reason: u16 {
   block_of_one_value = 15
   block_or_a_function_for_what_is_handed_over = 233
   block_that_leaves = 16
+  blocks_that_are_values = 257
+  bound_of_1_to_4294967295 = 252
   bswap_of_other_values = 17
   built_ins = 18
   call_by_itself_where_a_block_changes_something = 234
+  call_where_several_things_can_fail = 254
   calls_of_other_things = 19
   calls_with_blocks_that_are_counted_while_they_run = 235
   calls_with_other_arguments = 20
@@ -42,6 +45,7 @@ export enum Reason: u16 {
   comparisons_of_optional_values = 26
   comparisons_of_other_values = 27
   conditions_of_another_kind = 28
+  constant_that_ends_well = 258
   constant_with_its_type = 29
   constant_without_addresses = 30
   conversion_that_there_is = 31
@@ -49,7 +53,6 @@ export enum Reason: u16 {
   conversions_of_other_values = 33
   converted_number_that_fits = 34
   count_of_a_shift = 35
-  counted_calls = 36
   deep_expressions = 37
   deep_statements = 38
   deep_types = 39
@@ -88,7 +91,7 @@ export enum Reason: u16 {
   handed_functions = 69
   handing_over_functions_that_leave_types_open = 243
   handing_over_functions_whose_calls_are_counted = 244
-  handing_over_functions_with_a_where = 252
+  handing_over_functions_with_a_where = 259
   import_of_a_module_that_there_is = 70
   imports = 71
   in_other_places = 72
@@ -148,6 +151,7 @@ export enum Reason: u16 {
   numbers_of_256_bits_that_a_block_takes_or_gives = 247
   numbers_of_other_types_in_memory = 123
   of_other_values = 124
+  one_depth_and_bound = 260
   one_number = 125
   one_thing_to_make_room_for = 126
   one_value_without_a_name = 127
@@ -251,7 +255,7 @@ export enum Reason: u16 {
   views_of_one_type = 250
   views_of_structs_with_views = 223
   what_a_block_reads_that_no_variable_around_it_is = 251
-  what_a_function_asks_of_its_arguments = 254
+  what_a_function_asks_of_its_arguments = 261
   what_a_function_promises_of_its_result = 255
   what_a_table_holds = 224
   where_clauses = 225
@@ -288,6 +292,8 @@ const rows: [Row] = [
   (.block_of_one_value, "not proved: a block of one value", true),
   (.block_or_a_function_for_what_is_handed_over, "not proved: a block or a function for what is handed over", true),
   (.block_that_leaves, "not proved: a block that leaves", true),
+  (.blocks_that_are_values, "blocks that are values", false),
+  (.bound_of_1_to_4294967295, "not proved: a bound of 1 to 4,294,967,295", true),
   (.bswap_of_other_values, "`bswap` of other values", false),
   (.built_ins, "what the language has by other names", false),
   (
@@ -295,6 +301,7 @@ const rows: [Row] = [
     "not proved: a call by itself where a block changes something",
     true
   ),
+  (.call_where_several_things_can_fail, "a call of which several things can fail", false),
   (.calls_of_other_things, "calls of other things", false),
   (.calls_with_blocks_that_are_counted_while_they_run, "calls with blocks that are counted while they run", false),
   (.calls_with_other_arguments, "calls with other arguments", false),
@@ -310,6 +317,7 @@ const rows: [Row] = [
   (.comparisons_of_optional_values, "comparisons of optional values", false),
   (.comparisons_of_other_values, "comparisons of other values", false),
   (.conditions_of_another_kind, "conditions of another kind", false),
+  (.constant_that_ends_well, "not proved: a constant that ends well", true),
   (.constant_with_its_type, "not proved: a constant with its type", true),
   (.constant_without_addresses, "not proved: a constant without addresses", true),
   (.conversion_that_there_is, "not proved: a conversion that there is", true),
@@ -317,7 +325,6 @@ const rows: [Row] = [
   (.conversions_of_other_values, "conversions of other values", false),
   (.converted_number_that_fits, "not proved: a number that fits the type it is converted to", true),
   (.count_of_a_shift, "not proved: the count of a shift", true),
-  (.counted_calls, "calls that are counted while they run", false),
   (.deep_expressions, "expressions that are nested too deeply", false),
   (.deep_statements, "statements that are nested too deeply", false),
   (.deep_types, "types that are nested too deeply", false),
@@ -416,6 +423,7 @@ const rows: [Row] = [
   (.numbers_of_256_bits_that_a_block_takes_or_gives, "numbers of 256 bits that a block takes or gives", false),
   (.numbers_of_other_types_in_memory, "numbers of other types in memory", false),
   (.of_other_values, "`~` of other values", false),
+  (.one_depth_and_bound, "not proved: one depth and one bound for calls that go in circles", true),
   (.one_number, "not proved: one number", true),
   (.one_thing_to_make_room_for, "not proved: one thing to make room for", true),
   (.one_value_without_a_name, "not proved: one value without a name", true),
