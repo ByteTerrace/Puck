@@ -43,7 +43,7 @@ export positional fn number(
     if steps > full.high or steps < full.low { c.stop("not proved: a number of its type", node) }
     return c.number(kind, steps, found.after)
   }
-  let digits = decimal(&c, found.node)
+  let digits = c.text(found.digits)
   let bits = Literals.read(text = digits, kind = kind) else {
     c.stop("not proved: a number of its type", node)
     return found
@@ -52,13 +52,6 @@ export positional fn number(
   var made = c.number(kind, if found.range.low < 0 then sat(0 - steps) else steps, found.after)
   made.is_formula = not is_step(digits, steps, places(kind))
   return made
-}
-
-// The digits and the point of the number at [node].
-positional fn decimal(c: &Checking.Checking, node: u32) -> [u8] {
-  let text = c.tree.tokens.text(c.tree.node(node).first)
-  for i in 0..length(text) { if text[i] == 'f' or text[i] == 'u' { return text[0..i] } }
-  return text
 }
 
 // Whether [text] is exactly [steps] of 2^-[bits].
@@ -119,6 +112,11 @@ export positional fn operate(
     }
   } else {
     c.stop("not proved: an operator of its type", node)
+  }
+  if a.gives == .number and b.gives == .number {
+    let is_sum = op == .add or op == .subtract
+    if is_sum and range.within(Bounds.full(kind)) { return c.number(kind, range.low, a.after) }
+    c.stop("formulas", node)
   }
   if not c.goes_on() { return a }
   let left = Operators.held(&c, a)

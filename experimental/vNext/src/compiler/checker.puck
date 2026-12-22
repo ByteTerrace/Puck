@@ -35,10 +35,12 @@
 /// memory something lies, reads it and writes it, and `Learned` holds what lies there until something is written. When
 /// all functions are done, [Escapes] follows the addresses through them, so that no view of a buffer leaves its
 /// function.
-/// `Enums` knows what is one of several things: that is one number, in a row of its own so that no arithmetic takes it.
-/// `Variants` makes such a type, and `Matches` says which arm its variants lead to. `Optionals` knows what may be none.
-/// An `else` or an arm that leaves cuts its statement in two: what it is given is worked out first, and stands in
-/// `Checking.valued` until the statement takes it, behind what asks whether the function was left.
+/// What another module shows has a name here too, `Lists.push`, and a row beside those of this module, which [Imports]
+/// makes of the bytes of the other's interface. `Enums` knows what is one of several things: that is one number, in a
+/// row of its own so that no arithmetic takes it. `Variants` makes such a type, and `Matches` says which arm its
+/// variants lead to. `Optionals` knows what may be none. An `else` or an arm that leaves cuts its statement in two:
+/// what it is given is worked out first, and stands in `Checking.valued` until the statement takes it, behind what asks
+/// whether the function was left.
 ///
 /// A new sort of type gets a module of its own beside `Fixed`, what it is made of a form in [Types], and its operators
 /// a line where `Expressions.operated` asks for the kind. A new kind of node gets a line in [Expressions] or
@@ -52,12 +54,14 @@ import Escapes
 import Expressions
 import Grammar
 import Faces
+import Imports
 import Learned
 import Lists
 import Pages
 import Pir
 import Places
 import Records
+import Recursion
 import Statements
 import Structs
 import Types
@@ -79,13 +83,21 @@ export struct Checked {
   at: u32                /// The byte of the source where that was.
 }
 
-/// Checks the module of [tree] with the types of this process. [of] is empty, but for the arena that it lies in, and
-/// [tree] has to stay for as long as it. Returns `false` if the system gives no memory.
-export fn check(of: &Checked, tree: &Grammar.Tree, types: &[Types.Table], by: &Pages.System) -> bool {
+/// Checks the module of [tree] with the types of this process. [shown] are the interfaces of the modules that it
+/// imports and of those that declare a type in these. [of] is empty, but for the arena that it lies in, and [tree] and
+/// [shown] have to stay for as long as it. Returns `false` if the system gives no memory.
+export fn check(
+  of: &Checked,
+  tree: &Grammar.Tree,
+  types: &[Types.Table],
+  shown: [Checking.Shown],
+  by: &Pages.System,
+) -> bool {
   let c = &of.checking
   if not c.draft.code.room.arena.open(by = &by, most = most_drafted) { return false }
   c.tree = tree
   c.types = &types
+  c.shown = shown
   c.function = nowhere
   module(&c)
   if c.goes_on() { Faces.write(&c, &of.interface) }
@@ -121,14 +133,17 @@ positional fn module(c: &Checking.Checking) {
     declare(&c, at)
     at = c.after(own, at)
   }
+  // The functions of other modules stand behind these.
+  let functions = c.functions.count
+  Imports.read(&c)
   Structs.all(&c)
-  for k in 0..c.constants.count { if c.goes_on() { let _ = Expressions.constant(&c, k) } }
-  for k in 0..c.functions.count { if c.goes_on() { signature(&c, k) } }
+  for k in 0..c.constants.count { if c.goes_on() { constant(&c, k) } }
+  for k in 0..functions { if c.goes_on() { signature(&c, k) } }
   let to = stack(Edited.Written)
-  for k in 0..c.functions.count { if c.goes_on() { function(&c, k, &to) } }
-  if c.goes_on() { ends(&c) }
+  for k in 0..functions { if c.goes_on() { function(&c, k, &to) } }
+  if c.goes_on() { Recursion.all(&c, functions) }
   if c.goes_on() { Escapes.all(&c) }
-  if c.goes_on() { effects(&c) }
+  if c.goes_on() { effects(&c, functions) }
 }
 
 // The names that the checker gives to values.
@@ -159,6 +174,8 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   let kind = c.kind(node)
   // Whether what these say holds is asked where they run.
   if kind == .Example { return }
+  if kind == .Import and is_new(&c, node, c.word(node, 1)) { Imports.declare(&c, node) }
+  if kind == .Import { return }
   if kind != .Constant and kind != .Function and kind != .Struct and kind != .Enum {
     c.stop(Expressions.not_yet(kind), node)
     return
@@ -168,11 +185,8 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   let is_positional = c.word(node, from) == "positional"
   let text = c.word(node, from + (if is_positional then 2 else 1))
   let name = c.name(text)
-  let is_taken = kind == .Function and (text == "tick" or text == "migrate")
-  if is_taken or c.meaning(name).means != .nothing {
-    c.stop("not proved: a name of its own", node)
-    return
-  }
+  if kind == .Function and (text == "tick" or text == "migrate") { c.stop("not proved: a name of its own", node) }
+  if not is_new(&c, node, text) { return }
   if kind == .Struct or kind == .Enum {
     let own = Checking.Struct(name = name, node = node, is_exported = is_exported, is_positional = is_positional)
     c.mean(name, .type, c.kept.put(&c.structs, own))
@@ -191,6 +205,22 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   }
 }
 
+// Whether nothing else that the module declares has the name [text], which the item [node] gives.
+positional fn is_new(c: &Checking.Checking, node: u32, text: [u8]) -> bool {
+  let what = c.meaning(c.name(text)).means
+  let is_so = what == .nothing and text != "host_interface_hash"
+  // One of two functions of a name can be for shaders.
+  let is_twin = what == .function and c.kind(node) == .Function
+  if not is_so { c.stop(if is_twin then "shaders" else "not proved: a name of its own", node) }
+  return is_so
+}
+
+positional fn constant(c: &Checking.Checking, at: u32) {
+  let _ = Expressions.constant(&c, at)
+  let own = c.constants.get(at) else { return }
+  if own.is_exported { Structs.shown(&c, own.type.type, own.node) }
+}
+
 // Works out what the function [at] takes and gives.
 positional fn signature(c: &Checking.Checking, at: u32) {
   let own = &c.functions.items[at] else { return }
@@ -207,7 +237,10 @@ positional fn signature(c: &Checking.Checking, at: u32) {
         if own.is_exported { Structs.shown(&c, param.type.type, one) }
         one = c.after(part, one)
       }
-    } else if kind == .Depth or kind == .Bound or kind == .Where or kind == .Fact {
+    } else if kind == .Depth {
+      own.params.count = sat(c.params.count - own.params.at)
+      Recursion.state(&c, at, part)
+    } else if kind == .Bound or kind == .Where or kind == .Fact {
       c.stop(Expressions.not_yet(kind), part)
     } else if kind != .Block {
       own.gives = Expressions.given(&c, part)
@@ -325,49 +358,15 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
 
 // ---- What holds for all functions together
 
-// Calls that go in circles need a depth, which no function here says.
-positional fn ends(c: &Checking.Checking) {
-  let done = room([bool; c.functions.count], &c.kept.arena.source) else {
-    c.stop("no room", 0)
-    return
-  }
+// Adds to each of the [count] functions of the module what those that it calls do, and why no shader can run them.
+positional fn effects(c: &Checking.Checking, count: u32) {
   var changed = true
   while changed bound greatest(u32) {
     changed = false
-    for k in 0..c.functions.count {
-      let own = c.functions.get(k) else { break }
-      if is_done(done, k) or any(for to in c.calls_of(own.calls) { not is_done(done, to) }) { continue }
-      done[k] = true else { break }
-      changed = true
-    }
-  }
-  for k in 0..length(done) {
-    let own = c.functions.get(k) else { break }
-    if not done[k] { c.stop("not proved: an end of calls that go in circles", own.node) }
-  }
-}
-
-positional fn is_done(done: [bool], at: u32) -> bool { return done[at] else true }
-
-// Adds to each function what those that it calls do, and why no shader can run them.
-positional fn effects(c: &Checking.Checking) {
-  var changed = true
-  while changed bound greatest(u32) {
-    changed = false
-    for k in 0..c.functions.count {
-      let own = &c.functions.items[k] else { break }
-      for to in c.calls_of(own.calls) {
-        let callee = c.functions.get(to) else { continue }
-        let effect = Pir.Effect(u8(own.effect) | u8(callee.effect)) else .node
-        if effect != own.effect {
-          own.effect = effect
-          changed = true
-        }
-        if length(own.outside) == 0 and length(callee.outside) > 0 {
-          own.outside = callee.outside
-          changed = true
-        }
-      }
+    for k in 0..count {
+      // Of the reasons, those that the module itself gives count first.
+      if add(&c, k, 0, count) { changed = true }
+      if add(&c, k, count, c.functions.count) { changed = true }
     }
   }
   for k in 0..c.module.functions.count {
@@ -375,4 +374,17 @@ positional fn effects(c: &Checking.Checking) {
     let own = c.functions.get(k) else { break }
     row.effect = own.effect
   }
+}
+
+// Adds that for the function [at] and those from [first] to before [end] that it calls. Returns whether it knew less.
+positional fn add(c: &Checking.Checking, at: u32, first: u32, end: u32) -> bool {
+  let own = &c.functions.items[at] else { return false }
+  let was = own
+  for to in c.calls_of(own.calls) {
+    if to < first or to >= end { continue }
+    let callee = c.functions.get(to) else { continue }
+    own.effect = Pir.Effect(u8(own.effect) | u8(callee.effect)) else .node
+    if own.outside == "" { own.outside = callee.outside }
+  }
+  return own.effect != was.effect or own.outside != was.outside
 }

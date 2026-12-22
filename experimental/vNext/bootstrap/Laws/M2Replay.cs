@@ -60,7 +60,7 @@ public static class M2Replay {
         var (node, product) = MappedModules.Headless.Value;
         using var store = new StoreDirectory();
         store.Put(node.Products.Concat(worlds.SelectMany(w => w.Compiled.Products)));
-        foreach (var leg in legs) store.Put(leg.World.Plan.Encode());
+        foreach (var leg in legs) store.Put([.. leg.World.Plan.Bytes]);
         StubLaws.Install(store.Path, product.Plan, legs[0].World.Plan);
         var recording = Stick();
         var tape = store.Save(recording.Encode());

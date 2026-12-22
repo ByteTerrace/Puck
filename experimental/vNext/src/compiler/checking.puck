@@ -31,6 +31,8 @@ export enum Means: u8 {
   constant = 2   /// [Checking.constants].
   function = 3   /// [Checking.functions].
   type = 4       /// [Checking.structs].
+  module = 5     /// A module that is imported.
+  later = 6      /// Something of another module that the checker cannot do yet, for what [Checking.names] has there.
 }
 
 /// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
@@ -40,7 +42,7 @@ export struct Meaning { name: u32 = 0 was: u32 = 0 means: Means = .nothing at: u
 export enum Gives: u8 {
   nothing = 0
   whole = 1      /// A whole number without a type.
-  fraction = 2   /// A number with a point and without a type, which stands at [Found.node].
+  fraction = 2   /// A number with a point and without a type: [Found.digits].
   number = 3     /// A number of [Found.type].
   value = 4      /// A value of the code.
   parts = 5      /// Several numbers, which stand at [Found.parts].
@@ -63,9 +65,11 @@ export struct Found {
   type: u32 = 0          /// In [Checking.types].
   value: u32 = nowhere   /// In the code, for [Gives.value].
   after: u32 = nowhere   /// The last step of its code, behind which a conversion of it goes.
-  node: u32 = 0
+  is_cut: bool = false   /// Whether a number in it is one that a `wrap` or a `sat` gave.
+  digits: u32 = 0        /// The run in [Checking.types] of the digits and the point, for [Gives.fraction].
   parts: Pir.Span = Pir.Span()  /// In [Checking.parts], for [Gives.parts].
-  range: Bounds.Range = Bounds.Range()  /// Where it lay when it was made. [range] knows more.
+  /// Where it lay when it was made. [range] knows more. Of a fraction this is only its sign.
+  range: Bounds.Range = Bounds.Range()
   /// Whether it is a formula of fixed-point numbers, or a decimal between two steps: exact until a place stores it.
   is_formula: bool = false
   // Of an address and of what lies there.
@@ -131,7 +135,10 @@ export struct Said {
   limits: Bounds.Range = Bounds.any
 }
 
-/// A struct or an enum of the module.
+/// What another module shows, as bytes that [Interfaces] describes.
+export struct Shown { module: [u8] interface: [u8] }
+
+/// A struct or an enum of the module, or one that another module shows, which has no node.
 export struct Struct {
   name: u32 = 0
   node: u32 = 0
@@ -144,12 +151,12 @@ export struct Struct {
 /// The numbers that a value of [type] is, in [Checking.numbers].
 export struct Shape { type: u32 = 0 leaves: Pir.Span = Pir.Span() }
 
-/// A constant of the module.
+/// A constant of the module, or one that another module shows, which has no node.
 export struct Constant {
   name: u32 = 0
   node: u32 = 0
   found: Found = Found()
-  run: u32 = 0             /// The numbers of [found], if it is a value of several: 16 bytes for each.
+  start: u32 = 0           /// The numbers of a constant of several, as [Types.Part.start].
   type: Said = Said()      /// What it declares, if it does.
   is_exported: bool = false
   is_worked: bool = false  /// Whether [found] is known.
@@ -162,7 +169,7 @@ export struct Param { name: u32 = 0 type: Said = Said() }
 /// are only asked for its type.
 export struct Valued { node: u32 into: u32 = nowhere type: Said = Said() is_said: bool = false }
 
-/// A function of the module.
+/// A function of the module, or one that another module shows, which has no node.
 export struct Function {
   name: u32 = 0
   node: u32 = 0
@@ -170,6 +177,7 @@ export struct Function {
   gives: Said = Said()
   is_exported: bool = false
   is_positional: bool = false
+  is_used: bool = false  /// Whether one of another module is among [Pir.Module.externals].
   effect: Pir.Effect = .pure
   outside: [u8]          /// Why no shader can call it, or nothing.
   calls: Pir.Span = Pir.Span()  /// The functions that it calls, in [Checking.calls].
@@ -179,6 +187,10 @@ export struct Function {
   held: Shows = Shows()         /// What may lie in its buffers,
   put: Shows = Shows()          /// and what it may have stored where its parameters lead.
   keeps: Keeps = Keeps()
+  depth: u32 = 0                /// How many of its calls can be open at most, or 0 if it does not say so.
+  /// The depth of one call: the sum of these of its parameters, in [Checking.terms], and [plus].
+  terms: Pir.Span = Pir.Span()
+  plus: i256 = 0
 }
 
 /// Where an address may lead: into a buffer of the function itself, to what a parameter shows, which has the bit of its
@@ -213,6 +225,9 @@ export struct Checking {
   tree: Grammar.Tree
   types: &[Types.Table]
   names: Names.Names
+  shown: [Shown]                 /// What this module may see of others.
+  /// The names of the other modules whose functions and types have names here, those that it imports first.
+  modules: Lists.List(u32)
   meanings: Lists.List(Meaning)
   now: Lists.List(u32)           /// The number of what each name stands for, by the number of the name.
   structs: Lists.List(Struct)
@@ -224,6 +239,8 @@ export struct Checking {
   calls: Lists.List(u32)
   flows: Lists.List(Flow)        /// Where the addresses of all functions go.
   seen: Lists.List(Shows)        /// Where they lead, as far as it is known.
+  loose: Lists.List(u32)         /// Which of [calls] are not proved to get nearer to the end of a [Function.depth].
+  terms: Lists.List(u32)
   module: Pir.Module
   // Of the function that is checked.
   draft: Draft.Draft
@@ -437,6 +454,17 @@ export positional fn forget(c: &Checking, count: u32) {
 /// What [name] stands for.
 export positional fn meaning(c: &Checking, name: u32) -> Meaning {
   return c.meanings.get(c.now.get(name) else 0) else Meaning()
+}
+
+/// What [node] names, which is a name by itself or one of a module that is imported, as `Lists.push`.
+export positional fn meant(c: &Checking, node: u32) -> Meaning {
+  let own = c.meaning(c.name(c.word(node, 0)))
+  let whole = c.tree.node(node)
+  if whole.end == whole.first + 1 { return own }
+  if own.means != .module { return Meaning() }
+  let start = c.tree.tokens.token(whole.first).start
+  let end = c.tree.tokens.token(wrap(whole.end - 1)).end
+  return c.meaning(c.name(c.tree.tokens.source[start..max(start, end)] else ""))
 }
 
 /// Whether a parameter or a variable can have [name]: one of a function stays that of the function before a `(`.

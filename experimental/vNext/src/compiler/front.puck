@@ -7,16 +7,19 @@
 /// raw module, where C puts them: a view as an address and a length of 64 bits. The function writes its other answers
 /// beside them.
 raw module Front
-import Emitter
+import Abreast
+import Apart
 import Arenas
 import Assembler
 import Checker
+import Checking
 import Composer
 import Cycles
 import Deposits
 import Derivation
 import Edited
 import Elf
+import Emitter
 import Executables
 import Files
 import Fingerprints
@@ -53,6 +56,7 @@ import Unused
 import Uses
 import Values
 import Verifier
+import Views
 import Worlds
 
 // The addresses that a gathering or a tally may take, which cost no memory.
@@ -105,15 +109,22 @@ export struct Checked {
 }
 
 /// Has the checker written in Puck check [file], which was read with its tree and has no mistakes, with [types], the
-/// one table that [types] made. Returns the address of what [close] ends, or null if the system gives no memory.
-export fn check(file: &Files.File, types: &[Types.Table], to: &Checked, by: &Pages.System) -> ptr {
+/// one table that [types] made, and [shown], what other modules show. Returns the address of what [close] ends, or null
+/// if the system gives no memory.
+export fn check(
+  file: &Files.File,
+  types: &[Types.Table],
+  shown: [Checking.Shown],
+  to: &Checked,
+  by: &Pages.System,
+) -> ptr {
   let place = Arenas.root(by = &by, most = most_tally, bytes = size(Checker.Checked))
   if u64(place) == 0 { return null }
   let made = &view_from_pointer(&[Checker.Checked], place, 1)[0]
   let c = &made.checking
   let m = &c.module
   let told = stack(Texts.Writer)
-  var is_done = Checker.check(of = &made, tree = &file.tree, types = &types, by = &by)
+  var is_done = Checker.check(of = &made, tree = &file.tree, types = &types, shown = shown, by = &by)
   if is_done and length(made.why) == 0 {
     // A step takes one line, with a name and a number for each value.
     let rows = u64(m.steps.count) + m.operands.count + m.values.count + m.functions.count
@@ -235,10 +246,11 @@ export flags Passes: u32 {
   told = 4096          /// No pass: [Values.Given.told].
   find = 8192          /// No pass: [Values.Given.asks]. The function stays as it is.
   inline = 16384       /// [Inliner.run], over many functions and alone.
+  abreast = 32768      /// [Abreast.run], behind [unroll].
 }
 
 /// What passes work in. It lies at the start of its own arena.
-export struct Worked { code: Edited.Code made: Edited.Written }
+export struct Worked { code: Edited.Code made: Edited.Written loop: Apart.Loop }
 
 /// A function for [passes], and what they make of it.
 export struct Passing {
@@ -263,6 +275,27 @@ export struct Passing {
   found: [u32]         /// What [Values.number] finds.
   says: [Inliner.Says]  /// What is said of each function of `module`, for `inline`.
   module: Pir.Module   /// What `inline` works on.
+  turned: bool         /// Whether `abreast` turned a loop.
+}
+
+// Runs [Abreast] over code whose exits are threaded and whose values are numbered: that leaves a condition where its answer
+// is known, drops the checks that hold anyway and hoists what each turn would work out again.
+positional fn turn_loops(c: &Edited.Code, l: &Apart.Loop, job: &Passing) -> bool {
+  if not Abreast.may_run(&c) { return false }
+  l.forget()
+  let copies = c.copies
+  // The passes behind count their names from the start again.
+  c.copies = 1 << 24
+  Regions.thread(&c)
+  let given = stack(Values.Given)
+  given.rules = view_from_pointer(&[Ruled], job.rules, 1)[0].terms.used()
+  given.tables = job.tables
+  given.told = true
+  Values.number(&c, &given, &l.counting, &l.facts)
+  Unused.remove(&c)
+  let turned = Abreast.run(&c, &l, job.body.params)
+  c.copies = copies
+  return turned
 }
 
 /// Runs passes over a function. Returns `false` if the system gives no memory.
@@ -284,6 +317,7 @@ export fn passes(job: &Passing, by: &Pages.System) -> bool {
   Edited.read(&c, &job.body)
   if which & .carry == .carry { Regions.carry(&c) }
   if which & .unroll == .unroll { Loops.unroll(&c, false) }
+  job.turned = which & .abreast == .abreast and turn_loops(&c, &all.loop, &job)
   if which & .pair == .pair { Loops.unroll(&c, true) }
   if which & .thread == .thread { Regions.thread(&c) }
   if which & .choose == .choose { Regions.choose(&c) }
@@ -296,7 +330,7 @@ export fn passes(job: &Passing, by: &Pages.System) -> bool {
     given.tables = job.tables
     given.told = which & .told == .told
     given.asks = which & .find == .find
-    Values.number(&c, &given, &found)
+    Values.number(&c, &given, &found, &all.loop.facts)
   }
   job.found = found.used()
   if which & .clean == .clean { Unused.remove(&c) }
@@ -853,35 +887,29 @@ export fn finish(of: &Desk, count: u32, used: u32) -> i64 {
   return if of.desk.pool.full then -1 else known
 }
 
-/// What takes the state of one plan to another. It lies at the start of its own arena.
-export struct Carried {
+/// The fields that a `migrate` has to give a value, each with its length in 16 bits. They lie at the start of their own
+/// arena.
+export struct Opened {
   arena: Arenas.Arena
-  derived: Derivation.Derived
+  open: Lists.List(u8)
 }
 
-/// Derives the program that takes the state of the blocks [before] to the blocks [after] ([Derivation.derive]), which
-/// are texts that [Derivation.pass_blocks] writes. Returns the address of the [Carried], or null if the system gives no
-/// memory or a text is no list of blocks.
-export fn derive(before: [u8], after: [u8], cuts: u32, by: &Pages.System) -> ptr {
-  let place = Arenas.root(by = &by, most = most_tally, bytes = size(Carried))
+/// Finds what a `migrate` has to do for a state with the layout [before] in a module whose layout is [after], up to the
+/// first thing that no `migrate` can do. Returns the address of the [Opened], or null if the system gives no memory or
+/// one of the texts is no layout.
+export fn open_fields(before: [u8], after: [u8], by: &Pages.System) -> ptr {
+  let place = Arenas.root(by = &by, most = most_tally, bytes = size(Opened))
   if u64(place) == 0 { return null }
-  let all = view_from_pointer(&[Carried], place, 1)
-  let made = &all[0]
-  let was = stack(Pens.Pen)
-  let now = stack(Pens.Pen)
-  was.read(before, &made.arena.source)
-  now.read(after, &made.arena.source)
-  let blocks = Derivation.pass_blocks(&was, [])
-  let next = Derivation.pass_blocks(&now, [])
-  if was.is_whole()
-      and now.is_whole()
-      and Derivation.derive(
-        before = blocks,
-        after = next,
-        cuts = cuts != 0,
-        to = &made.derived,
-        from = &made.arena.source,
-      ) {
+  let made = &view_from_pointer(&[Opened], place, 1)[0]
+  let derived = stack(Derivation.Derived)
+  if Derivation.derive(
+    before = [Derivation.Block(key = "", at = 0, migrates = false, layout = before)],
+    after = [Derivation.Block(key = "", at = 0, migrates = true, layout = after)],
+    cuts = false,
+    to = &derived,
+    from = &made.arena.source,
+  ) {
+    made.open = derived.open
     return place
   }
   made.arena.close()
@@ -904,6 +932,8 @@ export struct Declared {
   edits: [Said.Edit]
   /// The bytes that they name.
   words: [u8]
+  /// How often the world ticks in a second.
+  rate: u32
   work: Worlds.Work
 }
 
@@ -921,7 +951,10 @@ export fn check_world(homes: [Homed], own: u32, known: [u8], by: &Pages.System) 
       all[i] = Worlds.Home(tree = file[0].tree, at = homes[i].node, words = file[0].words)
     }
     w.homes = all
-    w.take(known)
+    // The check keeps views of the text and opens an interface only when a world names it, which can be in [compose].
+    let kept = room([u8; length(known)], &w.from) else []
+    Views.copy(to = kept, from = known)
+    w.take(kept)
     w.check(own)
     if not w.book.full {
       made.show()
@@ -949,6 +982,7 @@ positional fn show(of: &Declared) {
   of.mistakes = of.work.book.mistakes.used()
   of.edits = of.work.book.edits.used()
   of.words = of.work.book.words.used()
+  of.rate = of.work.world.plan.rate
 }
 
 /// A block of a plan, as a migration program finds it: where it lies in the arena, where its layout descriptor lies

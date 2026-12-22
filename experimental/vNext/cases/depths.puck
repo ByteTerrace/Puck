@@ -1,0 +1,45 @@
+/// Functions that call themselves within a depth that their parameters say. Each call makes it smaller, which is proved
+/// where the call stands, so nothing is counted while they run.
+module Depths
+
+const least: u32 = 2
+
+/// The number of ways up [steps] steps, one or two at a time.
+export fn ways(steps: u32 in 0..=20) -> u32 depth steps + 1 {
+  if steps < least { return 1 }
+  let one = ways(steps = steps - 1)
+  return wrap(one + ways(steps = steps - 2))
+}
+
+/// The greatest common divisor of [a] and [b] by taking away.
+export fn divisor(a: u32 in 0..=99, b: u32 in 0..=99) -> u32 depth a + b + 1 {
+  if a == 0 { return b }
+  if b == 0 { return a }
+  if a < b { return divisor(a = a, b = b - a) } else { return divisor(a = a - b, b = b) }
+}
+
+/// Whether [number] is even, by two functions that call each other.
+export positional fn even(number: u32 in 0..=30) -> bool depth number + 1 {
+  if number == 0 { return true }
+  return odd(number - 1)
+}
+
+positional fn odd(number: u32 in 0..=30) -> bool depth number + 1 {
+  if number == 0 { return false }
+  return even(number - 1)
+}
+
+/// The most that a path through [left] rows of three gathers, where a row gives what the path so far says.
+export fn best(path: u32, left: u32 in 0..=6) -> u32 depth left + 1 {
+  if left == 0 { return path % 100 }
+  var most: u32 = 0
+  for turn: u32 in 0..3 { most = max(most, best(path = wrap(path * 31 + turn), left = left - 1)) }
+  return most
+}
+
+example {
+  ways(steps = 0) == 1 and ways(steps = 5) == 8 and ways(steps = 20) == 10946
+  divisor(a = 48, b = 36) == 12 and divisor(a = 7, b = 0) == 7 and divisor(a = 98, b = 99) == 1
+  even(0) and even(30) and not even(29)
+  best(path = 1, left = 1) == 33
+}

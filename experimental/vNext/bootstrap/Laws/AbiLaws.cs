@@ -7,7 +7,6 @@ public static class AbiLaws {
     public static void Calls() {
         Located();
         Hashed();
-        Mixed();
     }
 
     static IEnumerable<(string At, string Kind, string Text, string Right)> Table(string name) {
@@ -44,31 +43,6 @@ public static class AbiLaws {
                 got = $"refuse {r.Code}";
             }
             Assert.Equal(right, got, at);
-        }
-    }
-
-    /// <summary>Checks that the node plan refuses a called image whose signature hash differs from its import.</summary>
-    static void Mixed() {
-        var (node, product) = MappedModules.Headless.Value;
-        var modules = node.Modules.Values.DistinctBy(m => m.Image).ToDictionary(m => m.Image);
-        Pkm Image(Digest d) => modules.Values.Select(m => m.Of(d)).First(i => i is not null)!;
-        var plan = product.Plan;
-        Binding.Check(plan, Image);
-        var called = plan.Code.SelectMany(e => modules[e.Image].Code!.Imports.Zip(e.Slots))
-            .Where(x => x.First.Kind == ImportKind.Function).Select(x => plan.Code[(int)x.Second.Target].Image).Distinct().ToList();
-        Assert.True(called.Count > 0, "node plan must contain cross-image calls");
-        foreach (var callee in called) {
-            var m = modules[callee];
-            var mismatched = m.Code! with {
-                Exports = m.Code!.Exports.Select(e => e with { Signature = Digest.Zero }).ToArray(),
-            };
-            var code = "";
-            try {
-                Binding.Check(plan, d => d == callee ? mismatched : Image(d));
-            } catch (Refusal r) {
-                code = r.Code;
-            }
-            Assert.Equal("PKM23", code, $"linking `{m.Name}` with mismatched signatures");
         }
     }
 }

@@ -6,7 +6,7 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-/// <summary>x86/abreast: a loop over numbers of 8, 16, 32 or 64 bits that <see cref="Abreast"/> runs in blocks leaves the same bytes as before.</summary>
+/// <summary>x86/abreast: a loop over numbers of 8, 16, 32 or 64 bits that <c>Abreast</c> runs in blocks leaves the same bytes as before.</summary>
 /// <remarks>
 /// Each program reads <c>a</c> and leaves its result there. The interpreter runs it after every pass and the machine code runs it natively. <c>a</c> lies at the
 /// very beginning and at the very end of the interpreter's memory, so a lane that reads past it stops the run.
@@ -162,7 +162,7 @@ static class AbreastLaws {
         foreach (var ((turned, body), root) in Views.Zip(roots)) {
             var alone = module with { Functions = new[] { module.Functions.First(f => f.Name == root) } };
             var ready = Selector.Passes.TakeWhile(p => p.Name != "Abreast").Aggregate(alone.Functions[0], (f, p) => p.Run(module, f, new Asking(Tier.Low)));
-            Assert.True(turned != ReferenceEquals(Abreast.Run(module, ready), ready), $"`{body}` is {(turned ? "not " : "")}turned for {each}\n{Printer.Print(alone)}");
+            Assert.True(turned != ReferenceEquals(Rows.Abreast(module, ready), ready), $"`{body}` is {(turned ? "not " : "")}turned for {each}\n{Printer.Print(alone)}");
             var passes = new Passes(alone);
             foreach (var length in new[] { 0, 1, 31, 32, 33, 64, 65, rng.Next(Size), Size }) {
                 foreach (var last in new[] { true, false }) {
@@ -223,7 +223,7 @@ static class AbreastLaws {
             }
             """);
         var f = module.Functions[0];
-        var made = Abreast.Run(module, f);
+        var made = Rows.Abreast(module, f);
         Assert.True(!ReferenceEquals(made, f), "a loop with a sum under a mask is not turned");
         var memory = new byte[Room];
         new Interpreter(module with { Functions = new[] { made } }, memory).Call("f", [[0], [5]]);
@@ -259,7 +259,7 @@ static class AbreastLaws {
                 }
                 """);
             var f = module.Functions[0];
-            Assert.True(ReferenceEquals(Abreast.Run(module, f), f) != turned, $"a load under a mask, from {pointer} + {from} on for 40 bytes of 100, is {(turned ? "not " : "")}made for all lanes");
+            Assert.True(ReferenceEquals(Rows.Abreast(module, f), f) != turned, $"a load under a mask, from {pointer} + {from} on for 40 bytes of 100, is {(turned ? "not " : "")}made for all lanes");
         }
         foreach (var (turned, pointer, from) in Edges) {
             var module = Pir.Parser.Parse($$"""
@@ -284,7 +284,7 @@ static class AbreastLaws {
                 }
                 """);
             var f = module.Functions[0];
-            Assert.True(ReferenceEquals(Abreast.Run(module, f), f) != turned, $"a store under a mask to {pointer} + {from}, for 40 bytes of 100, {(turned ? "does not write" : "writes")} back what stands there");
+            Assert.True(ReferenceEquals(Rows.Abreast(module, f), f) != turned, $"a store under a mask to {pointer} + {from}, for 40 bytes of 100, {(turned ? "does not write" : "writes")} back what stands there");
         }
     }
 
@@ -346,7 +346,7 @@ static class AbreastLaws {
             var alone = module with { Functions = new[] { f } };
             var ready = f;
             foreach (var (_, pass) in Selector.Passes.TakeWhile(p => p.Name != "Abreast")) ready = pass(module, ready, new Asking(Tier.Low));
-            var turns = !ReferenceEquals(Abreast.Run(module, ready), ready);
+            var turns = !ReferenceEquals(Rows.Abreast(module, ready), ready);
             Assert.True(want is null || want == turns, $"{what} is {(turns ? "" : "not ")}turned\n{Printer.Print(alone)}");
             if (turns) turned++;
             var passes = new Passes(alone);

@@ -178,7 +178,8 @@ positional fn follow(c: &Checking.Checking, at: u32, is_last: bool) -> bool {
       w.into = Checking.Shows()
       let every = Checking.Shows(at = greatest(u64), past = greatest(u64))
       w.callee = Checking.Keeps(gives = every, leaves = every, into = greatest(u64))
-      if let callee = c.functions.items[one.from] { w.callee = callee.keeps }
+      // One of another module may keep all that it is given.
+      if let callee = c.functions.items[one.from] { if callee.node != 0 { w.callee = callee.keeps } }
       continue
     }
     if one.goes == .ends {
