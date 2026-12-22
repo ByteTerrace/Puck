@@ -1,0 +1,568 @@
+/// What statements do. A variable is no place but a name for the value that it stands for just now. Behind an `if`, one
+/// that either way assigned to stands for a result of the branch: [begin] and [finish] stand around the walk along a
+/// way, and [meet] puts two ways together. A loop takes such variables along as the values that its region starts with.
+///
+/// A function ends in one place. Where a `return` stands before other statements, the local `left` says that the
+/// function was left there, and what follows runs only if it was not: so a `return` is an assignment like others.
+module Statements
+import Bounds
+import Checking
+import Draft
+import Edited
+import Expressions
+import Grammar
+import Kinds
+import Learned
+import Numbers
+import Pir
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+// What the local `left` says: that a turn of a loop was left, the loop, or the function.
+const continues: i256 = 1
+const breaks: i256 = 2
+const returns: i256 = 3
+
+// ---- What a part of the tree may do
+
+// Whether the function may be left in [node].
+positional fn may_return(c: &Checking.Checking, node: u32) -> bool {
+  for at in node..max(node, c.tree.node(node).next) { if c.kind(at) == .Return { return true } }
+  return false
+}
+
+// Whether what stands behind [node] may not run after it.
+positional fn may_leave(c: &Checking.Checking, node: u32) -> bool {
+  var loop_end: u32 = 0
+  for at in node..max(node, c.tree.node(node).next) {
+    let kind = c.kind(at)
+    if kind == .Return or ((kind == .Break or kind == .Continue) and at >= loop_end) { return true }
+    if kind == .While or kind == .For { loop_end = max(loop_end, c.tree.node(at).next) }
+  }
+  return false
+}
+
+/// Whether the body [node] of a function needs the local `left`.
+export positional fn needs_left(c: &Checking.Checking, node: u32) -> bool {
+  var loop_end: u32 = 0
+  for block in node..max(node, c.tree.node(node).next) {
+    let kind = c.kind(block)
+    if kind == .While or kind == .For { loop_end = max(loop_end, c.tree.node(block).next) }
+    if kind != .Block { continue }
+    var at = c.first(block)
+    while at != nowhere bound nowhere {
+      let next = c.after(block, at)
+      if (next != nowhere or block < loop_end) and may_leave(&c, at) { return true }
+      at = next
+    }
+  }
+  return false
+}
+
+// The locals that the nodes from [first] to before [end] assign to, in the order of their numbers.
+positional fn written(c: &Checking.Checking, first: u32, end: u32) -> Pir.Span {
+  let from = c.merged.count
+  for k in 0..c.locals.count { if writes(&c, k, first, end) { let _ = Edited.put(&c.merged, k, &c.kept) } }
+  return Pir.Span(at = from, count = sat(c.merged.count - from))
+}
+
+positional fn writes(c: &Checking.Checking, local: u32, first: u32, end: u32) -> bool {
+  for at in first..max(first, end) {
+    let kind = c.kind(at)
+    if kind == .Assign {
+      let what = c.meaning(c.name(c.word(target(&c, at), 0)))
+      if what.means == .local and what.at == local { return true }
+    }
+    if c.leaves and local == 0 and (kind == .Return or kind == .Break or kind == .Continue) { return true }
+    if kind == .Return and c.result == local { return true }
+  }
+  return false
+}
+
+// The place that the assignment [node] writes to.
+positional fn target(c: &Checking.Checking, node: u32) -> u32 {
+  var at = c.part(node, 0)
+  if c.kind(at) == .Invoke { at = c.part(c.part(c.part(at, 1), 0), 0) }
+  return if c.kind(at) == .Binary and c.count(at) == 2 then c.part(at, 0) else at
+}
+
+// ---- Ways
+
+// Where a way began.
+struct Way { was: u32 mark: Learned.Mark saved: u32 meanings: u32 locals: u32 dead: bool }
+
+// What came of a way: its code, what was learned there, and whether nothing gets to its end. What the merged locals
+// stood for there is in [Checking.Checking.ended], from [ended] on.
+struct Went { region: u32 kept: Learned.Kept dead: bool ended: u32 }
+
+// Begins a way of its own from here.
+positional fn begin(c: &Checking.Checking) -> Way {
+  let way = Way(
+    was = c.draft.open(),
+    mark = c.learned.mark(),
+    saved = c.saved.count,
+    meanings = c.meanings.count,
+    locals = c.locals.count,
+    dead = c.dead,
+  )
+  for local in c.locals.used() { let _ = Edited.put(&c.saved, local.value, &c.kept) }
+  return way
+}
+
+// Goes back to where [way] began.
+positional fn finish(c: &Checking.Checking, way: Way, merged: Pir.Span) -> Went {
+  let from = c.ended.count
+  for k in 0..merged.count {
+    let value = (c.locals.get(c.merged.get(wrap(merged.at + k)) else 0) else Checking.Local()).value
+    let end = Checking.End(value = value, range = c.learned.range(&c.draft, value))
+    let _ = Edited.put(&c.ended, end, &c.kept)
+  }
+  let went = Went(
+    region = c.draft.shut(way.was),
+    kept = c.learned.leave(&c.draft, way.mark),
+    dead = c.dead,
+    ended = from,
+  )
+  back(&c, way)
+  return went
+}
+
+positional fn back(c: &Checking.Checking, way: Way) {
+  c.locals.count = min(c.locals.count, way.locals)
+  for k in 0..c.locals.count { set(&c, k, c.saved.get(wrap(way.saved + k)) else nowhere) }
+  c.saved.count = min(c.saved.count, way.saved)
+  c.forget(way.meanings)
+  c.dead = way.dead
+}
+
+// Has the local [at] stand for [value].
+positional fn set(c: &Checking.Checking, at: u32, value: u32) {
+  if let local = &c.locals.items[at] { local.value = value }
+}
+
+positional fn ended(c: &Checking.Checking, went: Went, nth: u32) -> Checking.End {
+  return c.ended.get(wrap(went.ended + nth)) else Checking.End()
+}
+
+// Ends the region of [went] with a step like [row], which reads what the merged locals stood for there and [last], if
+// that is a value.
+positional fn end(c: &Checking.Checking, went: Went, merged: Pir.Span, row: Pir.Step, last: u32) {
+  let from = c.args.count
+  for k in 0..merged.count { let _ = Edited.put(&c.args, ended(&c, went, k).value, &c.kept) }
+  if last != nowhere { let _ = Edited.put(&c.args, last, &c.kept) }
+  let reads = c.args.items[from..max(from, c.args.count)] else { return }
+  c.draft.end(went.region, row, reads)
+  c.args.count = min(c.args.count, from)
+}
+
+// Puts the ways [yes] and [no] behind the condition [ask] into one branch. The merged locals stand for its results.
+positional fn meet(c: &Checking.Checking, ask: u32, merged: Pir.Span, yes: Went, no: Went, answers: Pir.Answers) {
+  if not c.goes_on() { return }
+  let nothing = merged.count == 0 and c.draft.is_idle(no.region)
+  end(&c, yes, merged, Pir.Step(op = .yield), nowhere)
+  end(&c, no, merged, Pir.Step(op = .yield), nowhere)
+  let from = c.args.count
+  let known = c.saved.count
+  for k in 0..merged.count {
+    let at = c.merged.get(wrap(merged.at + k)) else 0
+    let local = c.locals.get(at) else { return }
+    let a = ended(&c, yes, k)
+    let b = ended(&c, no, k)
+    let range = if yes.dead then b.range else if no.dead then a.range else a.range.join(b.range)
+    let value = c.draft.value(c.draft.code.type(local.value), range, local.label)
+    let _ = Edited.put(&c.args, value, &c.kept)
+    let _ = Edited.put(&c.saved, local.value, &c.kept)
+    set(&c, at, value)
+  }
+  let results = c.args.items[from..max(from, c.args.count)] else { return }
+  let _ = c.draft.branch(ask, yes.region, if nothing then nowhere else no.region, results, answers)
+  if yes.dead and no.dead {
+    c.dead = true
+  } else if yes.dead or no.dead {
+    c.learned.again(&c.draft, if yes.dead then no.kept else yes.kept)
+  } else {
+    c.learned.either(&c.draft, yes.kept, no.kept)
+  }
+  for k in 0..merged.count {
+    let value = c.args.get(wrap(from + k)) else { return }
+    let a = ended(&c, yes, k)
+    let b = ended(&c, no, k)
+    if yes.dead or no.dead {
+      let same = if yes.dead then b.value else a.value
+      c.learned.learn(&c.draft, value, 0, same)
+      c.learned.learn(&c.draft, same, 0, value)
+    } else {
+      relate(&c, value, c.saved.get(wrap(known + k)) else nowhere, yes, a.value, no, b.value)
+    }
+  }
+  c.args.count = min(c.args.count, from)
+  c.saved.count = min(c.saved.count, known)
+}
+
+// The most values that one that two ways give is set beside.
+const most_others: u32 = 8
+
+// Learns how [value] lies to others where [a] of the way [yes] and [b] of the way [no], of which it is one, both do.
+positional fn relate(c: &Checking.Checking, value: u32, before: u32, yes: Went, a: u32, no: Went, b: u32) {
+  let others = stack([u32; most_others])
+  var count: u32 in 0..=most_others = 0
+  let x = Learned.term(&c.draft, a).of
+  let y = Learned.term(&c.draft, b).of
+  count = add_other(&others, count, x)
+  count = add_other(&others, count, y)
+  count = add_other(&others, count, Learned.term(&c.draft, before).of)
+  for fact in c.learned.facts.used() {
+    if fact.low == x or fact.low == y { count = add_other(&others, count, fact.high) }
+    if fact.high == x or fact.high == y { count = add_other(&others, count, fact.low) }
+  }
+  for way in 0..2 {
+    let kept = if way == 0 then yes.kept else no.kept
+    let end = if way == 0 then x else y
+    for k in 0..kept.facts.count {
+      let fact = c.learned.kept_facts.get(wrap(kept.facts.at + k)) else { break }
+      if fact.low == end { count = add_other(&others, count, fact.high) }
+      if fact.high == end { count = add_other(&others, count, fact.low) }
+    }
+  }
+  let one = stack([Bounds.Range; most_others])
+  let two = stack([Bounds.Range; most_others])
+  c.learned.beside_all(&c.draft, yes.kept, a, others[0..count], &one)
+  c.learned.beside_all(&c.draft, no.kept, b, others[0..count], &two)
+  for k in 0..count {
+    c.learned.learn(&c.draft, others[k], min(one[k].low, two[k].low), value)
+    c.learned.learn(&c.draft, value, min(one[k].high, two[k].high), others[k])
+  }
+}
+
+positional fn add_other(others: &[u32; most_others], count: u32, value: u32) -> u32 in 0..=most_others {
+  let here = min(count, most_others)
+  if here == most_others or value == nowhere { return here }
+  for k in 0..here { if others[k] == value { return here } }
+  others[here] = value
+  return here + 1
+}
+
+// ---- Statements
+
+/// Walks through the block [node], whose names end with it.
+export positional fn block(c: &Checking.Checking, node: u32) {
+  let meanings = c.meanings.count
+  run(&c, node, c.first(node))
+  c.forget(meanings)
+}
+
+// Walks through the statements of the block [node] from [first] on.
+positional fn run(c: &Checking.Checking, node: u32, first: u32) {
+  var at = first
+  while at != nowhere and c.goes_on() bound nowhere {
+    let next = c.after(node, at)
+    if c.dead {
+      c.stop("statements that nothing gets to", at)
+      return
+    }
+    if next != nowhere and is_answer(&c, node, at) {
+      let from = c.draft.here()
+      let answer = answered(&c, node, at)
+      if not c.goes_on() { return }
+      if answer.ease != .asked {
+        leave(&c, answer)
+        return
+      }
+      c.draft.cut(from)
+    }
+    statement(&c, at)
+    if next != nowhere and c.goes_on() and may_leave(&c, at) {
+      let left = c.locals.get(0) else { return }
+      let zero = c.draft.constant(.u32, 0, c.labels.c)
+      let here = c.draft.put(
+        Pir.Step(op = .equal),
+        [left.value, zero],
+        Pir.single(kind = .bool),
+        Bounds.full(.bool),
+        c.labels.here,
+      )
+      let merged = written(&c, next, c.tree.node(node).next)
+      let way = begin(&c)
+      nested(&c, node, next) else { c.stop("statements that are nested too deeply", next) }
+      let yes = finish(&c, way, merged)
+      // Whoever left does not get to what stands behind here, so that knows all that the way through learned.
+      let past = begin(&c)
+      c.dead = true
+      meet(&c, here, merged, yes, finish(&c, past, merged), .learnt)
+      c.merged.count = min(c.merged.count, merged.at)
+      return
+    }
+    at = next
+  }
+}
+
+positional fn nested(c: &Checking.Checking, node: u32, first: u32) depth 2 * Grammar.max_depth bound Views.most {
+  run(&c, node, first)
+}
+
+// Whether the statements of [node] from [first] on only choose what the function gives: `if a { return x } return y`.
+positional fn is_answer(c: &Checking.Checking, node: u32, first: u32) -> bool {
+  if not c.gives.kind.is_integer() { return false }
+  var at = first
+  while at != nowhere bound nowhere {
+    let next = c.after(node, at)
+    if next == nowhere { return c.kind(at) == .Return and c.count(at) == 1 }
+    let block = c.part(at, 1)
+    let last = c.first(block)
+    if c.kind(at) != .If
+        or c.count(at) != 2
+        or c.kind(c.part(at, 0)) == .Let
+        or c.count(block) != 1
+        or c.kind(last) != .Return
+        or c.count(last) != 1 {
+      return false
+    }
+    at = next
+  }
+  return false
+}
+
+// What such statements give, as if an `if` with values stood there. It is only worth something where both ways can run.
+positional fn answered(c: &Checking.Checking, node: u32, at: u32) -> Checking.Found {
+  if not c.goes_on() { return Checking.Found() }
+  if c.kind(at) == .Return { return Expressions.fitted(&c, c.part(at, 0), c.gives) }
+  return nested_answer(&c, node, at) else Checking.Found(ease = .asked)
+}
+
+positional fn nested_answer(c: &Checking.Checking, node: u32, at: u32) -> Checking.Found depth 2
+    * Grammar.max_depth bound Views.most {
+  let asked = Numbers.held(&c, Expressions.condition(&c, c.part(at, 0)))
+  let yes = begin(&c)
+  Expressions.learn(&c, asked, true)
+  let one = answered(&c, node, c.first(c.part(at, 1)))
+  let first = finish(&c, yes, none)
+  let no = begin(&c)
+  Expressions.learn(&c, asked, false)
+  let two = answered(&c, node, c.after(node, at))
+  let second = finish(&c, no, none)
+  if one.ease == .asked or two.ease == .asked or not c.goes_on() { return Checking.Found(ease = .asked) }
+  let want = Checking.Want(type = c.gives.type, kind = c.gives.kind)
+  return Expressions.choice(&c, asked, one, two, first.region, second.region, want, at)
+}
+
+// No locals that ways merge.
+const none: Pir.Span = Pir.Span()
+
+// Leaves the function with [answer], or without one.
+positional fn leave(c: &Checking.Checking, answer: Checking.Found) {
+  if answer.gives != .nothing { set(&c, c.result, Numbers.held(&c, answer).value) }
+  flag(&c, returns)
+}
+
+// Notes [how] the code is left here.
+positional fn flag(c: &Checking.Checking, how: i256) {
+  if c.leaves { set(&c, 0, c.draft.constant(.u32, how, c.labels.c)) }
+  c.dead = true
+}
+
+positional fn statement(c: &Checking.Checking, node: u32) {
+  let kind = c.kind(node)
+  if kind == .Let or kind == .Var {
+    local(&c, node, kind == .Var)
+  } else if kind == .Assign {
+    assign(&c, node)
+  } else if kind == .If {
+    nested_if(&c, node) else { c.stop("statements that are nested too deeply", node) }
+  } else if kind == .Return {
+    if c.count(node) == 0 {
+      if c.gives.kind != .none { c.stop("not proved: a result", node) }
+      flag(&c, returns)
+    } else {
+      let answer = Expressions.fitted(&c, c.part(node, 0), c.gives)
+      if c.goes_on() { leave(&c, answer) }
+    }
+  } else if kind == .Break {
+    flag(&c, breaks)
+  } else if kind == .Continue {
+    flag(&c, continues)
+  } else if kind == .For {
+    nested_for(&c, node) else { c.stop("statements that are nested too deeply", node) }
+  } else if kind == .While {
+    nested_while(&c, node) else { c.stop("statements that are nested too deeply", node) }
+  } else if kind == .Call or kind == .Value {
+    let found = Expressions.expression(&c, c.part(node, 0), Checking.Want())
+    if found.gives != .nothing { c.stop("a result that nobody takes", node) }
+  } else {
+    c.stop(Expressions.not_yet(kind), node)
+  }
+}
+
+/// Has the name [name] stand for [value], and returns the number of the local.
+export positional fn declare(c: &Checking.Checking, name: u32, type: Checking.Said, value: u32, changes: bool) -> u32 {
+  let own = Checking.Local(label = name, type = type.type, value = value, limits = type.limits, changes = changes)
+  return Edited.put(&c.locals, own, &c.kept)
+}
+
+positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
+  let last = c.part(node, max(c.count(node), 1) - 1)
+  let first = c.first(node)
+  if c.kind(last) == .Block or c.child(node, .Bindings) != nowhere {
+    c.stop(if c.kind(last) == .Block then "a value with `else`" else "values of several parts", node)
+    return
+  }
+  let is_typed = c.kind(first) != .Missing and is_type(c.kind(first))
+  if first == nowhere or (is_typed and first == last) {
+    c.stop("a variable without a value", node)
+    return
+  }
+  let name = c.name(c.word(node, 1))
+  if c.meaning(name).means != .nothing {
+    c.stop("not proved: a name of its own", node)
+    return
+  }
+  var found = Checking.Found()
+  var type = Checking.Said()
+  if is_typed {
+    type = Expressions.said(&c, first)
+    found = Expressions.fitted(&c, last, type)
+  } else {
+    if not changes and is_sum(&c, last) and defers(&c, last, name) { return }
+    if not c.goes_on() { return }
+    found = settling(&c, last)
+    type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
+  }
+  if not c.goes_on() { return }
+  let value = Numbers.held(&c, found).value
+  // The room for a name begins with zeros.
+  let _ = c.draft.constant(type.kind, 0, c.labels.c)
+  if c.names.text(name) != "_" { c.mean(name, .local, declare(&c, name, type, value, changes)) }
+}
+
+positional fn is_type(kind: Grammar.SyntaxKind) -> bool {
+  return kind == .NamedType
+      or kind == .RangedType
+      or kind == .ArrayType
+      or kind == .ViewType
+      or kind == .ReferenceType
+      or kind == .MaybeType
+      or kind == .BehaviourType
+}
+
+// Whether [node] adds, subtracts and multiplies names and numbers and does nothing else.
+positional fn is_sum(c: &Checking.Checking, node: u32) -> bool {
+  for at in node..max(node, c.tree.node(node).next) {
+    let kind = c.kind(at)
+    let own = c.own(at)
+    if kind == .Binary or kind == .Unary {
+      if own != "+" and own != "-" and own != "*" { return false }
+    } else if kind != .Name and kind != .Number and kind != .Group {
+      return false
+    }
+  }
+  return true
+}
+
+// Has [name] stand for the sum [node] if it may leave the type of its operands. Returns `false` where it does not.
+positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
+  let from = c.draft.here()
+  let plain = Expressions.expression(&c, node, Checking.Want())
+  c.draft.cut(from)
+  if c.goes_on() or not c.is_unproved() { return false }
+  c.why = ""
+  let kind = Expressions.widest(&c, node).kind
+  let all = Numbers.held(&c, Expressions.expression(&c, node, Checking.Want(exact = true)))
+  if not c.goes_on() or not kind.is_integer() { return false }
+  let _ = c.draft.constant(all.kind, 0, c.labels.c)
+  let low = Expressions.low(&c, node, kind)
+  let _ = c.draft.constant(kind, 0, c.labels.c)
+  let own = Checking.Local(label = name, type = c.plain(kind), value = all.value, low = low.value)
+  if c.goes_on() { c.mean(name, .local, Edited.put(&c.locals, own, &c.kept)) }
+  return plain.gives == .nothing or c.goes_on()
+}
+
+// What [node] gives to a name without a type: a sum has the type of its operands, though it may be worked out in another.
+positional fn settling(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let from = c.draft.here()
+  let found = Expressions.expression(&c, node, Checking.Want())
+  if c.goes_on() { return if Expressions.is_bare(found) then Numbers.settled(&c, found, .i32, node) else found }
+  let why = c.why
+  let where_ = c.where
+  if not c.is_unproved() { return found }
+  c.why = ""
+  c.draft.cut(from)
+  let kind = Expressions.widest(&c, node).kind
+  let exact = Expressions.expression(&c, node, Checking.Want(exact = true))
+  if not c.goes_on() or not kind.is_integer() or not c.range(exact).within(Bounds.full(kind)) {
+    c.why = why
+    c.where = where_
+    return found
+  }
+  return Numbers.into(&c, exact, kind)
+}
+
+positional fn assign(c: &Checking.Checking, node: u32) {
+  let place = target(&c, node)
+  let last = c.part(node, max(c.count(node), 1) - 1)
+  let what = c.meaning(c.name(c.word(place, 0)))
+  let to = c.locals.get(what.at) else Checking.Local()
+  if c.kind(place) != .Name
+      or what.means != .local
+      or c.kind(last) == .Block
+      or c.tree.node(place).end != c.tree.node(place).first + 1 {
+    c.stop(if c.kind(last) == .Block then "a value with `else`" else "places in memory", node)
+    return
+  }
+  if not to.changes {
+    c.stop("not proved: a name that can be assigned to", node)
+    return
+  }
+  let kind = c.draft.code.type(to.value).kind
+  let found = Expressions.fitted(&c, last, Checking.Said(type = to.type, kind = kind, limits = to.limits))
+  if c.goes_on() { set(&c, what.at, Numbers.held(&c, found).value) }
+}
+
+positional fn nested_if(c: &Checking.Checking, node: u32) depth 2 * Grammar.max_depth bound Views.most {
+  let asked = c.part(node, 0)
+  if c.kind(asked) == .Let {
+    c.stop("optional values", node)
+    return
+  }
+  let ask = Numbers.held(&c, Expressions.condition(&c, asked))
+  if not c.goes_on() { return }
+  let merged = written(&c, c.part(node, 1), c.tree.node(node).next)
+  let one = begin(&c)
+  Expressions.learn(&c, ask, true)
+  block(&c, c.part(node, 1))
+  let yes = finish(&c, one, merged)
+  let two = begin(&c)
+  Expressions.learn(&c, ask, false)
+  let other = c.part(node, 2)
+  if other != nowhere { if c.kind(other) == .If { statement(&c, other) } else { block(&c, other) } }
+  let no = finish(&c, two, merged)
+  meet(&c, ask.value, merged, yes, no, if Expressions.by_data(&c, ask) then .guessed else .learnt)
+  c.merged.count = min(c.merged.count, merged.at)
+}
+
+// ---- Loops
+
+// How a loop goes: its body, what each turn asks, and what is known of the values that it takes along.
+struct Loop {
+  node: u32
+  body: u32
+  merged: Pir.Span
+  most: i256             // The most turns, or 0.
+  limit: i64             // What its step says of them.
+  asks: u32 = nowhere    // The condition of a `while`.
+  counter: u32 = nowhere  // The local of the counter that a `for` adds to itself, or [nowhere].
+  first: i256 = 0        // Where a counter begins that is worked out from the number of the turn,
+  counts: bool = false   // and whether it is.
+  end: u32 = nowhere     // The value where a counter ends.
+  inclusive: bool = false
+  label: u32 = 0
+  type: Checking.Said = Checking.Said()
+  range: Bounds.Range = Bounds.Range()
+}
+
+positional fn nested_for(c: &Checking.Checking, node: u32) depth 2 * Grammar.max_depth bound Views.most {
+  c.stop("loops", node)
+}
+
+positional fn nested_while(c: &Checking.Checking, node: u32) depth 2 * Grammar.max_depth bound Views.most {
+  c.stop("loops", node)
+}

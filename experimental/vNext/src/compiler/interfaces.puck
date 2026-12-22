@@ -1,0 +1,208 @@
+/// What other modules see of one, as bytes: its name, its exported functions with their types, what they may do and why
+/// no shader can call them, and its exported constants. The types come first, each once, and all else names them by
+/// their numbers. A type stands behind those that it is made of.
+module Interfaces
+import Bounds
+import Checking
+import Edited
+import Kinds
+import Lists
+import Literals
+import Pir
+import Texts
+
+const nowhere: u32 = Pir.nowhere
+
+// How the bytes begin.
+const magic: [u8] = "PUCKIFC\r"
+
+// What the byte before a type says of it.
+const plain: u8 = 1
+const special: u8 = 2
+const limited: u8 = 11
+const exact: u8 = 13
+
+// Behind a constant without a type, that it is a whole number.
+const is_whole: u8 = 1
+
+// The number of views that a function keeps, for one whose code did not look at that.
+const keeps_all: u8 = 255
+
+struct Writer {
+  types: Lists.List(u8)
+  entered: Lists.List(Pir.Span)  // Where each type stands in [types].
+  rest: Lists.List(u8)
+}
+
+/// Writes the interface of the module that [c] checked to [to].
+export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
+  let w = stack(Writer)
+  let room = &c.kept
+  word(&w.rest, 0, &room)  // The inputs.
+  word(&w.rest, count(for f in c.functions.used() where f.is_exported), &room)
+  for f in c.functions.used() { if f.is_exported { function(&c, &w, f) } }
+  word(&w.rest, 0, &room)  // The functions that leave a type open,
+  word(&w.rest, 0, &room)  // and the types.
+  constants(&c, &w)
+  Edited.put_all(&to, magic, &room)
+  text(&to, Pir.text(of = &c.module, symbol = c.module.name), &room)
+  byte(&to, 0, &room)
+  word(&to, w.entered.count, &room)
+  Edited.put_all(&to, w.types.used(), &room)
+  Edited.put_all(&to, w.rest.used(), &room)
+}
+
+positional fn byte(to: &Lists.List(u8), value: u8, room: &Edited.Room) { let _ = Edited.put(&to, value, &room) }
+
+positional fn word(to: &Lists.List(u8), value: u32, room: &Edited.Room) { low(&to, value, 4, &room) }
+
+// The lowest [count] bytes of [value].
+positional fn low(to: &Lists.List(u8), value: u128, count: u32 in 0..=16, room: &Edited.Room) {
+  for k in 0..count { byte(&to, wrap(u8(value >> (8 * k))), &room) }
+}
+
+positional fn text(to: &Lists.List(u8), of: [u8], room: &Edited.Room) {
+  low(&to, length(of), 2, &room)
+  Edited.put_all(&to, of, &room)
+}
+
+// ---- Functions
+
+positional fn function(c: &Checking.Checking, w: &Writer, f: Checking.Function) {
+  let room = &c.kept
+  let params = c.params_of(f.params)
+  text(&w.rest, c.names.text(f.name), &room)
+  signature(&w, f, params, &room)
+  word(&w.rest, f.params.count, &room)
+  for one in params { type(&c, &w, one.type) }
+  type(&c, &w, f.gives)
+  byte(&w.rest, u8(f.effect), &room)
+  byte(&w.rest, if f.is_positional then 1 else 0, &room)
+  word(&w.rest, if f.is_positional then 0 else f.params.count, &room)
+  if not f.is_positional { for one in params { text(&w.rest, c.names.text(one.name), &room) } }
+  text(&w.rest, f.outside, &room)
+  byte(&w.rest, 0, &room)  // What `where` says.
+  byte(&w.rest, 0, &room)  // The views that it keeps.
+}
+
+// How the function is called, as `fn(u32,i64)->u32`.
+positional fn signature(w: &Writer, f: Checking.Function, params: [Checking.Param], room: &Edited.Room) {
+  let line = stack(Texts.Writer)
+  line.to = stack([u8; 4096])
+  line.write("fn(")
+  for k in 0..length(params) {
+    if k > 0 { line.write(",") }
+    line.write(params[k].type.kind.name())
+  }
+  line.write(")->")
+  line.write(if f.gives.kind == .none then "()" else f.gives.kind.name())
+  text(&w.rest, line.written() else "", &room)
+}
+
+// ---- Constants
+
+// The exported ones, in the order of their names.
+positional fn constants(c: &Checking.Checking, w: &Writer) {
+  let count = count(for one in c.constants.used() where one.is_exported)
+  word(&w.rest, count, &c.kept)
+  var last: [u8] = ""
+  for _k in 0..count {
+    var next = nowhere
+    var best: [u8] = ""
+    for at in 0..c.constants.count {
+      let one = c.constants.get(at) else { break }
+      let name = c.names.text(one.name)
+      if one.is_exported and comes_before(last, name) and (next == nowhere or comes_before(name, best)) {
+        next = at
+        best = name
+      }
+    }
+    let one = c.constants.get(next) else { return }
+    last = c.names.text(one.name)
+    constant(&c, &w, one)
+  }
+}
+
+positional fn comes_before(a: [u8], b: [u8]) -> bool {
+  for k in 0..min(length(a), length(b)) { if a[k] != b[k] { return a[k] < b[k] } }
+  return length(a) < length(b)
+}
+
+positional fn constant(c: &Checking.Checking, w: &Writer, one: Checking.Constant) {
+  let room = &c.kept
+  text(&w.rest, c.names.text(one.name), &room)
+  if one.type.type != 0 {
+    type(&c, &w, one.type)
+    word(&w.rest, 1, &room)
+    low(&w.rest, Bounds.bits(one.type.kind, one.found.range.low), 16, &room)
+    return
+  }
+  if one.found.gives == .number {
+    type(&c, &w, Checking.Said(type = one.found.type, kind = one.found.kind))
+    word(&w.rest, 1, &room)
+    low(&w.rest, Bounds.bits(one.found.kind, one.found.range.low), 16, &room)
+    return
+  }
+  // One without a type says its number in digits, over 1, and how the source has it.
+  let from = w.types.count
+  byte(&w.types, exact, &room)
+  number(&c, &w.types, one.found.range.low, one.node)
+  text(&w.types, "1", &room)
+  byte(&w.types, is_whole, &room)
+  let value = c.tree.node(c.part(one.node, 0))
+  let first = c.tree.tokens.token(value.first).start
+  let end = c.tree.tokens.token(wrap(value.end - 1)).end
+  text(&w.types, c.tree.tokens.source[first..max(first, end)] else "", &room)
+  text(&w.types, "", &room)
+  word(&w.rest, entered(&w, from, &room), &room)
+  word(&w.rest, 0, &room)
+}
+
+positional fn number(c: &Checking.Checking, to: &Lists.List(u8), value: i256, node: u32) {
+  let line = stack(Texts.Writer)
+  line.to = stack([u8; 80])
+  let kind: Kinds.Kind = if value < 0 then .i128 else .u128
+  if not Bounds.exactly(value).within(Bounds.full(kind)) { c.stop("numbers of more than 128 bits", node) }
+  Literals.write(w = &line, bits = Bounds.bits(kind, value), kind = kind)
+  text(&to, line.written() else "", &c.kept)
+}
+
+// ---- Types
+
+// Writes the number of the type that [of] says, which is entered here if it is new.
+positional fn type(c: &Checking.Checking, w: &Writer, of: Checking.Said) {
+  let room = &c.kept
+  let from = w.types.count
+  if of.kind == .none {
+    byte(&w.types, special, &room)
+    text(&w.types, "none", &room)
+  } else {
+    byte(&w.types, if of.is_limited then limited else plain, &room)
+    byte(&w.types, u8(of.kind), &room)
+    byte(&w.types, 1, &room)
+    if of.is_limited {
+      for end in 0..2 {
+        low(
+          &w.types,
+          Bounds.bits(of.kind, if end == 0 then of.limits.low else of.limits.high),
+          min(of.kind.bytes(), 16),
+          &room,
+        )
+      }
+    }
+  }
+  word(&w.rest, entered(&w, from, &room), &room)
+}
+
+// The number of the type whose bytes stand behind all others from [from] on. If it is there already, they go again.
+positional fn entered(w: &Writer, from: u32, room: &Edited.Room) -> u32 {
+  let own = w.types.items[from..max(from, w.types.count)] else { return 0 }
+  for k in 0..w.entered.count {
+    let span = w.entered.get(k) else { break }
+    if (Pir.rows(of = w.types.items, span = span) else "") == own {
+      w.types.count = min(w.types.count, from)
+      return k
+    }
+  }
+  return Edited.put(&w.entered, Pir.Span(at = from, count = u32(length(own))), &room)
+}

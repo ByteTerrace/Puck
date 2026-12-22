@@ -1,0 +1,342 @@
+/// The module that is checked, as far as it is: its tree, what its names stand for, the code of the function where the
+/// checker stands, and what it knows there. Every part of the checker gets it first, and what a later part has to keep
+/// for the module gets its place here.
+///
+/// Whoever meets what the checker cannot do yet says so with [stop]. The first who does is heard, and after that all of
+/// them return without doing anything, so nobody has to look whether another one stopped.
+module Checking
+import Bounds
+import Draft
+import Edited
+import Grammar
+import Kinds
+import Learned
+import Lists
+import Names
+import Pir
+import Types
+
+/// In place of any number: there is none.
+export const nowhere: u32 = Pir.nowhere
+
+/// What a name stands for: what lies at [Meaning.at] of the list that each names here.
+export enum Means: u8 {
+  nothing = 0
+  local = 1      /// [Checking.locals].
+  constant = 2   /// [Checking.constants].
+  function = 3   /// [Checking.functions].
+  type = 4       /// The number of a type.
+}
+
+/// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
+export struct Meaning { name: u32 = 0 was: u32 = 0 means: Means = .nothing at: u32 = 0 }
+
+/// What an expression gives.
+export enum Gives: u8 {
+  nothing = 0
+  whole = 1      /// A whole number without a type.
+  fraction = 2   /// A number with a point and without a type, which stands at [Found.node].
+  number = 3     /// A number of [Found.type].
+  value = 4      /// A value of the code.
+}
+
+/// Whether what an expression runs can run where nobody asks for it.
+export enum Ease: u8 {
+  asked = 0      /// It cannot.
+  early = 1      /// It can as [Draft.hoist] has it.
+  always = 2     /// It costs nothing, and can as it is.
+}
+
+/// What an expression gives, and what the one around it has to know of that.
+export struct Found {
+  gives: Gives = .nothing
+  ease: Ease = .always
+  fresh: bool = false    /// Whether it is a number or an operator of its own, and no name.
+  kind: Kinds.Kind = .none  /// What the one number of [type] is, or none for a type of several.
+  type: u32 = 0          /// In [Checking.types].
+  value: u32 = nowhere   /// In the code, for [Gives.value].
+  after: u32 = nowhere   /// The last step of its code, behind which a conversion of it goes.
+  node: u32 = 0
+  range: Bounds.Range = Bounds.Range()  /// Where it lay when it was made. [range] knows more.
+}
+
+/// What a place asks of the expression that stands in it.
+export struct Want {
+  type: u32 = 0          /// The type for what has none, or 0.
+  kind: Kinds.Kind = .none
+  /// Whether operators give what numbers without an end would, in a type that holds it, and not that of the operands.
+  exact: bool = false
+  mode: Pir.Mode = .proved  /// What becomes of a sum outside of its type.
+}
+
+/// A parameter, a result, or a name that `let` and `var` make. It stands for one value until another is assigned.
+export struct Local {
+  label: u32 = 0         /// Its name.
+  type: u32 = 0
+  value: u32 = nowhere
+  /// Of one that stands for a sum that may leave [type]: its low bits, which are of that type. [value] is all of the
+  /// sum in a type that holds it.
+  low: u32 = nowhere
+  limits: Bounds.Range = Bounds.any  /// Where every value that it stands for lies.
+  changes: bool = false  /// Whether it can be assigned to.
+}
+
+/// What a local stood for at the end of a way.
+export struct End { value: u32 = nowhere range: Bounds.Range = Bounds.Range() }
+
+/// A type as a declaration says it, with the limits that stand behind it.
+export struct Said {
+  type: u32 = 0
+  kind: Kinds.Kind = .none
+  limits: Bounds.Range = Bounds.any
+  is_limited: bool = false  /// Whether limits stand there.
+}
+
+/// A constant of the module.
+export struct Constant {
+  name: u32 = 0
+  node: u32 = 0
+  found: Found = Found()
+  type: Said = Said()      /// What it declares, if it does.
+  is_exported: bool = false
+  is_worked: bool = false  /// Whether [found] is known.
+}
+
+/// A parameter of a function.
+export struct Param { name: u32 = 0 type: Said = Said() }
+
+/// A function of the module.
+export struct Function {
+  name: u32 = 0
+  node: u32 = 0
+  params: Pir.Span = Pir.Span()  /// In [Checking.params].
+  gives: Said = Said()
+  is_exported: bool = false
+  is_positional: bool = false
+  effect: Pir.Effect = .pure
+  outside: [u8]          /// Why no shader can call it, or nothing.
+  calls: Pir.Span = Pir.Span()  /// The functions that it calls, in [Checking.calls].
+}
+
+export struct Checking {
+  /// Where what lasts as long as the module gets its memory, which holds this struct too. [draft] has another.
+  kept: Edited.Room
+  tree: Grammar.Tree
+  types: &[Types.Table]
+  names: Names.Names
+  meanings: Lists.List(Meaning)
+  now: Lists.List(u32)           /// The number of what each name stands for, by the number of the name.
+  constants: Lists.List(Constant)
+  functions: Lists.List(Function)
+  params: Lists.List(Param)
+  calls: Lists.List(u32)
+  module: Pir.Module
+  // Of the function that is checked.
+  draft: Draft.Draft
+  learned: Learned.Learned
+  locals: Lists.List(Local)
+  function: u32                  /// Its number, or [nowhere] while constants are worked out.
+  gives: Said                    /// What it gives.
+  result: u32                    /// The local for that, or [nowhere].
+  loops: u32                     /// How many loops it had by now.
+  leaves: bool                   /// Whether local 0 says how a block was left.
+  labels: Labels
+  args: Lists.List(u32)          /// What the calls around this place were given by now.
+  widens: Lists.List(u32)        /// The sums that a wider type is still to come to.
+  saved: Lists.List(u32)         /// The values that locals had where the ways began that are walked now.
+  merged: Lists.List(u32)        /// The locals that ways or loops around this place change.
+  ended: Lists.List(End)         /// What they were at the ends of ways.
+  dead: bool                     /// Whether nothing gets here.
+  cuts: bool                     /// Whether a conversion takes the low bits, as it does in a `wrap`.
+  /// Whether a loop is only tried, to see how much its variables change in a turn. No code of that is kept, and a sum
+  /// that is not proved to fit is one that has no end.
+  tries: bool
+  why: [u8]                      /// What stopped the checker, or nothing.
+  where: u32                     /// The node where that was.
+}
+
+/// The numbers of the names that the checker gives by itself.
+export struct Labels {
+  t: u32 c: u32 r: u32 k: u32 left: u32 result: u32 more: u32 any: u32 here: u32 step: u32 turns: u32 next: u32
+  stays: u32 returned: u32 at: u32 over: u32
+}
+
+/// Stops the checker for [why], which the node [at] shows.
+export positional fn stop(c: &Checking, why: [u8], at: u32) {
+  if length(c.why) > 0 { return }
+  c.why = why
+  c.where = at
+}
+
+/// Notes [what] as a reason why no shader can run this function. The first counts.
+export positional fn outside(c: &Checking, what: [u8]) {
+  let own = &c.functions.items[c.function] else { return }
+  if length(own.outside) == 0 { own.outside = what }
+}
+
+/// The number of the name [name] in the module that is made.
+export positional fn symbol(c: &Checking, name: u32) -> u32 {
+  let found = Pir.symbol(of = &c.module, name = c.names.text(name), from = &c.kept.arena.source) else {
+    c.stop("no room", 0)
+    return 0
+  }
+  return found
+}
+
+/// Whether the token [text] stands in [node].
+export positional fn has(c: &Checking, node: u32, text: [u8]) -> bool {
+  let whole = c.tree.node(node)
+  for k in whole.first..max(whole.first, whole.end) { if c.tree.tokens.text(k) == text { return true } }
+  return false
+}
+
+/// Whether what stopped the checker is that it could not prove something.
+export positional fn is_unproved(c: &Checking) -> bool {
+  let why = c.why[0..10] else ""
+  return why == "not proved"
+}
+
+/// Whether the checker goes on.
+export positional fn goes_on(c: &Checking) -> bool {
+  return length(c.why) == 0 and not c.draft.is_full() and not c.kept.full
+}
+
+/// The parameters [Function.params] of a function.
+export positional fn params_of(c: &Checking, span: Pir.Span) -> [Param] {
+  return Pir.rows(of = c.params.items, span = span) else c.params.items[0..0]
+}
+
+/// The functions [Function.calls] of the module that one calls, as often as it does.
+export positional fn calls_of(c: &Checking, span: Pir.Span) -> [u32] {
+  return Pir.rows(of = c.calls.items, span = span) else c.calls.items[0..0]
+}
+
+// ---- The tree
+
+export positional fn kind(c: &Checking, node: u32) -> Grammar.SyntaxKind { return c.tree.kind(node) }
+
+/// The part of [node] at [nth], or [nowhere].
+export positional fn part(c: &Checking, node: u32, nth: u32) -> u32 {
+  let whole = c.tree.node(node)
+  var at = wrap(node + 1)
+  var left = nth
+  while at < whole.next bound nowhere {
+    if left == 0 { return at }
+    left -= 1
+    at = c.tree.node(at).next
+  }
+  return nowhere
+}
+
+/// The part of [node] behind [part], or [nowhere] for the last and in place of the first of none.
+export positional fn after(c: &Checking, node: u32, part: u32) -> u32 {
+  let next = c.tree.node(part).next
+  return if part != nowhere and next < c.tree.node(node).next then next else nowhere
+}
+
+/// The first part of [node], or [nowhere].
+export positional fn first(c: &Checking, node: u32) -> u32 {
+  return if c.tree.node(node).next > wrap(node + 1) then wrap(node + 1) else nowhere
+}
+
+/// How many parts [node] has.
+export positional fn count(c: &Checking, node: u32) -> u32 {
+  var parts: u32 = 0
+  var at = c.first(node)
+  while at != nowhere bound nowhere {
+    wrap(parts += 1)
+    at = c.after(node, at)
+  }
+  return parts
+}
+
+/// The first part of [node] that is a [kind], or [nowhere].
+export positional fn child(c: &Checking, node: u32, kind: Grammar.SyntaxKind) -> u32 {
+  var at = c.first(node)
+  while at != nowhere and c.tree.kind(at) != kind bound nowhere { at = c.after(node, at) }
+  return at
+}
+
+/// The text of the token [at] behind the first one of [node].
+export positional fn word(c: &Checking, node: u32, at: u32) -> [u8] {
+  return c.tree.tokens.text(wrap(c.tree.node(node).first + at))
+}
+
+/// The text of the operator or name that belongs to [node] itself.
+export positional fn own(c: &Checking, node: u32) -> [u8] {
+  let token = c.tree.own_token(node) else { return "" }
+  return c.tree.tokens.text(token)
+}
+
+/// The number of the name [text].
+export positional fn name(c: &Checking, text: [u8]) -> u32 {
+  let number = Names.number(&c.names, text, &c.kept.arena.source)
+  if number == Names.nowhere {
+    c.stop("no room", 0)
+    return 0
+  }
+  return number
+}
+
+// ---- Names
+
+/// Has [name] stand for what lies at [at], until [forget].
+export positional fn mean(c: &Checking, name: u32, means: Means, at: u32) {
+  while c.now.count <= name and c.goes_on() bound nowhere { let _ = Edited.put(&c.now, 0, &c.kept) }
+  if c.meanings.count == 0 { let _ = Edited.put(&c.meanings, Meaning(), &c.kept) }
+  let new = Meaning(name = name, was = c.now.get(name) else 0, means = means, at = at)
+  let _ = c.now.set(index = name, item = Edited.put(&c.meanings, new, &c.kept))
+}
+
+/// Forgets what names were made to stand for since there were [count] of [Checking.meanings].
+export positional fn forget(c: &Checking, count: u32) {
+  while c.meanings.count > max(count, 1) bound nowhere {
+    let last = c.meanings.pop() else { return }
+    let _ = c.now.set(index = last.name, item = last.was)
+  }
+}
+
+/// What [name] stands for.
+export positional fn meaning(c: &Checking, name: u32) -> Meaning {
+  return c.meanings.get(c.now.get(name) else 0) else Meaning()
+}
+
+// ---- Types
+
+/// The type of single numbers of [kind].
+export positional fn plain(c: &Checking, kind: Kinds.Kind) -> u32 {
+  let types = &c.types[0] else { return 0 }
+  return Types.enter(&types, Types.Type(form = .plain, kind = kind, lanes = 1))
+}
+
+/// Where [found] lies, by all that is known here.
+export positional fn range(c: &Checking, found: Found) -> Bounds.Range {
+  return if found.gives == .value then c.learned.range(&c.draft, found.value) else found.range
+}
+
+// ---- What expressions give
+
+/// The number [number] of [kind], or without a type where that is none.
+export positional fn number(c: &Checking, kind: Kinds.Kind, number: i256, after: u32) -> Found {
+  return Found(
+    gives = if kind == .none then .whole else .number,
+    fresh = true,
+    kind = kind,
+    type = if kind == .none then 0 else c.plain(kind),
+    after = after,
+    range = Bounds.exactly(number),
+  )
+}
+
+/// The value [value] of the code, which its last step or a name gives.
+export positional fn value(c: &Checking, value: u32, type: u32, after: u32) -> Found {
+  let kind = c.draft.code.type(value).kind
+  return Found(
+    gives = .value,
+    kind = kind,
+    type = type,
+    value = value,
+    after = after,
+    range = c.draft.known(value).range,
+  )
+}
