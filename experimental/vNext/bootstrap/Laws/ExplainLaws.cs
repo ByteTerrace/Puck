@@ -47,7 +47,7 @@ public static class ExplainLaws {
         var shift = Path.Combine(Paths.Root, "worlds", "nightshift", "shift.puck");
         string Ask(string name, string file) {
             var output = new List<string>();
-            var errors = ReferencePages.Ask([[file]], name, output.Add);
+            var errors = ReferencePages.Ask([[file]], name, new Shelf(Path.Combine(Paths.Root, "out", "kept")), output.Add);
             Assert.True(errors.Count == 0, string.Join('\n', errors));
             return string.Join('\n', output);
         }

@@ -14,11 +14,11 @@
 raw module Front
 import Arenas
 import Pages
+import Uses
 import Words
 import Grammar
 import Form
 import Held
-import Numbers
 import Cycles
 import Instructions
 import LayoutWriter
@@ -155,7 +155,7 @@ export fn keyword(id: u32, to: ptr) -> i64 {
 }
 
 /// Adds the numbers of the file that `read` has just read into the table at `t` to a list that the caller keeps over
-/// many files. The table goes on from byte 256: the address of the list of `Numbers.Written` and at 264 of the pool of
+/// many files. The table goes on from byte 256: the address of the list of `Uses.Use` and at 264 of the pool of
 /// spellings, at 272 and 276 the room of each, at 280 and 284 how much of each is in use, which this moves on. It adds
 /// at 288 the numbers with a fraction and at 292 the whole ones that 64 bits do not hold. Returns 0, or -3 if the list
 /// or the pool is full.
@@ -177,9 +177,9 @@ export fn numbers(t: ptr) -> i64 {
   let tokens = view_from_pointer([Words.Token], load(ptr, t + 16), token_count)
   let nodes = view_from_pointer([Grammar.Node], load(ptr, t + 40), node_count)
   let children = view_from_pointer([i32], load(ptr, t + 48), child_count)
-  let out = view_from_pointer(&[Numbers.Written], load(ptr, t + 256), list_room)
+  let out = view_from_pointer(&[Uses.Use], load(ptr, t + 256), list_room)
   let pool = view_from_pointer(&[u8], load(ptr, t + 264), pool_room)
-  let g = Numbers.gather(
+  let g = Uses.gather(
     source = source,
     tokens = tokens,
     nodes = nodes,
@@ -196,24 +196,24 @@ export fn numbers(t: ptr) -> i64 {
   return if g.overflow then -3 else 0
 }
 
-/// Counts a gathered list by value and spelling. The table at `t`: 0 the address of the list and at 56 its length; 8,
-/// 16, 24 and 32 room to sort in (`u64`, `u32`, `u64`, `u32`, each as long as the list); 40 the rows and at 60 their
-/// room; 48 the ways and at 64 their room. It answers at 68 the rows and at 72 the ways that it wrote; the first of the
-/// `u32` at 16 then name the rows from the most written value on. Returns 0, or -3 if a list is full.
+/// Ranks a list of uses by how often they run (`Uses.tally`). The table at `t`: 0 the address of the list and at 56 its
+/// length; 8, 16, 24 and 32 room to sort in (`u64`, `u32`, `u64`, `u32`, each as long as the list); 40 the rows and at
+/// 60 their room; 48 the ways and at 64 their room. It answers at 68 the rows and at 72 the ways that it wrote; the
+/// first of the `u32` at 16 then name the rows from the one that runs most on. Returns 0, or -3 if a list is full.
 export fn tally(t: ptr) -> i64 {
   let n = load(u32, t + 56)
   let row_room = load(u32, t + 60)
   let way_room = load(u32, t + 64)
   if n > most_listed or row_room > most_listed or way_room > most_listed { return -1 }
-  let counted = Numbers.tally(
-    written = view_from_pointer([Numbers.Written], load(ptr, t), n),
+  let counted = Uses.tally(
+    uses = view_from_pointer([Uses.Use], load(ptr, t), n),
     keys = view_from_pointer(&[u64], load(ptr, t + 8), n),
     ids = view_from_pointer(&[u32], load(ptr, t + 16), n),
     room = view_from_pointer(&[u64], load(ptr, t + 24), n),
     room_ids = view_from_pointer(&[u32], load(ptr, t + 32), n),
-    rows = view_from_pointer(&[Numbers.Row], load(ptr, t + 40), row_room),
-    ways = view_from_pointer(&[Numbers.Way], load(ptr, t + 48), way_room),
-    by_shape = view_from_pointer(&[u32], t + 76, Numbers.shapes),
+    rows = view_from_pointer(&[Uses.Row], load(ptr, t + 40), row_room),
+    ways = view_from_pointer(&[Uses.Way], load(ptr, t + 48), way_room),
+    by_shape = view_from_pointer(&[u32], t + 76, Uses.shapes),
   )
   store(u32, t + 68, counted.rows)
   store(u32, t + 72, counted.ways)
