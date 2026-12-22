@@ -102,6 +102,11 @@ export struct Want {
   kind: Kinds.Kind = .none
   /// Whether operators give what numbers without an end would, in a type that holds it, and not that of the operands.
   exact: bool = false
+  /// Whether they may have 256 bits then, and not only 128, since the place has them.
+  is_wide: bool = false
+  /// Whether it is a sum that is compared, with another one or by an `else` with the ends of its place: `Longs` takes
+  /// one that not even 256 bits hold.
+  is_sum: bool = false
   mode: Pir.Mode = .proved  /// What becomes of a sum outside of its type.
   several: bool = false  /// Whether it can be a value of several numbers.
 }

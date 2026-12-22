@@ -806,7 +806,7 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   if c.goes_on() or not c.is_unproved() { return false }
   c.why = .none
   let kind = Expressions.widest(&c, node).kind
-  let all = Operators.held(&c, Expressions.expression(&c, node, Checking.Want(exact = true)))
+  let all = Operators.held(&c, Expressions.expression(&c, node, Checking.Want(exact = true, is_sum = true)))
   if not c.goes_on() or not kind.is_integer() or not Expressions.is_of_one(&c, node, kind) { return false }
   let _ = c.draft.constant(all.kind, 0, c.labels.c)
   let low = Expressions.low(&c, node, kind)
