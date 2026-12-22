@@ -11,7 +11,7 @@ namespace Puck.Laws;
 
 /// <summary>
 /// <c>vpternlogd</c> and <c>vpternlogq</c>: each table, width and operand order against its meaning (<see cref="Int.Ternary"/>, which the interpreter
-/// runs), and the expressions that <see cref="Compiler.Tables"/> covers with them against the expressions as they were written.
+/// runs), and the expressions that <see cref="Rows.Grouped"/> covers with them against the expressions as they were written.
 /// </summary>
 public static unsafe class TableLaws {
     public static void Tables() {

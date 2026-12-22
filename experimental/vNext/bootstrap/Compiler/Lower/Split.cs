@@ -485,7 +485,7 @@ public sealed class Split {
     BigInteger[]? Known(Dictionary<string, BigInteger[]> known, Value v) => known.GetValueOrDefault(v.Name) ?? (Constant(v) is { } c ? [c] : null);
 
     void Learn(Instr i, Dictionary<string, BigInteger[]> known) {
-        if (!i.Defines.Any(d => known.ContainsKey(d.Name)) && Exits.Folded(i, v => Known(known, v)) is { } values) {
+        if (!i.Defines.Any(d => known.ContainsKey(d.Name)) && WorkedOut.Folded(i, v => Known(known, v)) is { } values) {
             foreach (var (d, v) in i.Defines.Zip(values)) known[d.Name] = v;
         }
     }

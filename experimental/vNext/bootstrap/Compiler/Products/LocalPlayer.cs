@@ -128,8 +128,8 @@ public static partial class LocalPlayer {
         }
         var used = record.Worlds.First(w => !w.Of.Started).Of.Nonce.TrimEnd('0').PadLeft(1, '0');
         if (seed is not null && seed.TrimEnd('0').PadLeft(1, '0') != used) throw new IOException($"Existing world uses seed `{used}`; pass `--fresh --seed {seed}` to start a new world");
-        // A family that a port starts has saves of the worlds that were started alone.
-        var saved = families.ToDictionary(f => f, f => Last(root, record, f) ?? record.Worlds.Where(w => w.Of.Family == f).Select(w => Last(root, w)).FirstOrDefault(c => c is not null), StringComparer.Ordinal);
+        // A family that a port starts has saves of the worlds that were started alone. Those asleep can have an older plan.
+        var saved = families.ToDictionary(f => f, f => Last(root, record, f) ?? record.Worlds.Where(w => w.Of.Family == f).OrderBy(w => w.Asleep).Select(w => Last(root, w)).FirstOrDefault(c => c is not null), StringComparer.Ordinal);
         Require.That(saved.Values.All(s => (s?.Tick ?? 0) <= ulong.MaxValue - ticks), "NOD17", "Requested tick count would overflow `u64`; pass a smaller `--ticks` value");
         var objects = Path.Combine(root, "objects");
         var session = new Session(shelf) { Cuts = true };
@@ -255,9 +255,9 @@ public static partial class LocalPlayer {
             Show(world.World, world.World, end);
         }
         foreach (var row in now.Worlds.Where(w => w.Of.Started)) {
-            if (Last(root, row) is { } end) Show(row.Of.Family, $"{row.Of.Family} {row.Of.World.ToString()[..8]}", end);
+            if (Last(root, row) is { } end) Show(row.Of.Family, $"{row.Of.Family} {row.Of.World.ToString()[..8]}", end, row.Asleep);
         }
-        void Show(string family, string title, Checkpoint end) {
+        void Show(string family, string title, Checkpoint end, bool asleep = false) {
             // An edit that the node refused leaves a world on an earlier plan.
             var last = Files.LoadPlan(objects, family, end.Plan.ToString());
             var arena = PlaySnapshot.Arena(end, Save(root, end.Snapshot));
@@ -275,7 +275,8 @@ public static partial class LocalPlayer {
             foreach (var b in last.Plan.Blocks.Skip(1))
                 Print(b.Key, last.Layouts[b.Layout].Root, arena.Slice((int)b.Offset, (int)b.Size), called);
             Waiting(end.Tick);
-            if (end.Plan != latest.Worlds.Single(w => w.World == family).Plan.Hash) {
+            // One that is asleep takes the edits when a question wakes it.
+            if (!asleep && end.Plan != latest.Worlds.Single(w => w.World == family).Plan.Hash) {
                 behind++;
                 Console.Error.WriteLine($"World `{title}` does not run your latest edit. The line above with `refused` says why; without one, the play ended first.");
             }

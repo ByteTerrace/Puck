@@ -124,7 +124,7 @@ public sealed class Inliner {
         }
         var body = new Body(this, functions[name]) { Asked = pieces is null ? null : [] };
         var run = body.Run();
-        var whole = Unroll.ByTwo(Unroll.Fully(run)).Body;
+        var whole = Rows.WrittenOut(run).Body;
         var leaf = !Rewrite.All(whole).Any(i => i is Loop or Call or CallPointer or Pir.Split);
         made.Add(name, f = (run, Size(leaf ? whole : run.Body), leaf));
         order.Add(name);
@@ -301,7 +301,7 @@ public sealed class Inliner {
             var next = Rewrite.Map(i, Of, v => v, Region);
             next = within is { } call ? next with { Mark = new(call.At, next.Mark.In ?? from, next.Mark.In is null ? next.Mark.At : next.Mark.Of) } : next;
             innermost = outside;
-            if (Exits.Folded(next, Known) is { } values) {
+            if (WorkedOut.Folded(next, Known) is { } values) {
                 foreach (var (result, value) in next.Defines.Zip(values)) {
                     Constant(result, value);
                 }

@@ -198,7 +198,7 @@ public sealed partial class Values {
         }
         BigInteger? Number(Value v) => In(v) is var x && given.GetValueOrDefault(x.Name) is Const own ? own.Result.Type.IsVector || own.Result.Type.IsFloat ? null : Literals.Value(own.Result.Type, own.Lanes[0]) : Constant(Of(x));
         bool Stops() => next.While is { } w && (Number(w) ?? (given.GetValueOrDefault(In(w).Name) is { } test
-            && Exits.Folded(test, v => Number(v) is { } n ? [n] : null) is [[var whole]] ? whole : null)) is { IsZero: true };
+            && WorkedOut.Folded(test, v => Number(v) is { } n ? [n] : null) is [[var whole]] ? whole : null)) is { IsZero: true };
 
         // Evaluate `says` with `x`'s result values bound to `r`'s yielded values.
         T Along<T>(If x, Region r, Func<T> says) {

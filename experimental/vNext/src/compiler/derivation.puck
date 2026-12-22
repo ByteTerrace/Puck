@@ -759,7 +759,7 @@ positional fn value(w: &Work, o: Value, n: Value) -> bool depth deep bound Views
       return true
     }
   } else if was.kind == .pool and now.kind == .pool {
-    // One `repeat` cannot stand in another, so the members of a pool in a member have to stay as they are.
+    // One [repeat] cannot stand in another, so the members of a pool in a member have to stay as they are.
     if not w.repeating or was.of == now.of { return w.pool(o, was, n, now) }
   }
   if w.to.refused != 0 { return false }

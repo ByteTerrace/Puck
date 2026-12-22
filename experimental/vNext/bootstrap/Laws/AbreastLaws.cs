@@ -336,7 +336,7 @@ static class AbreastLaws {
         string[] roots = [.. programs.Select((_, k) => $"f{k}")];
         var module = Inliner.Run(made.Modules["A"].Pir!, roots);
         using var native = Native.Load(module, roots);
-        // Where this processor has ISA 2, the same loops with their logic in tables (Compiler.Tables).
+        // Where this processor has ISA 2, the same loops with their logic in tables (Packed.tabulate).
         using var upper = Tier.UpperRuns ? Native.Load(module, roots, tier: Tier.Upper) : null;
         var (turned, runs) = (0, 0);
         for (var k = 0; k < programs.Count; k++) {
