@@ -480,8 +480,8 @@ public static class Program {
 
     static int Check(List<Source> sources, string root, bool fix, bool json, Shelf shelf, Pieces? pieces) {
         var all = Shelf.Of(sources);
-        if (shelf.Take("clean", all) is not null) {
-            if (!json) Console.WriteLine("All checks passed. Reused cached results.");
+        if (shelf.Take("clean", all) is { } before) {
+            if (!json) Console.WriteLine("All checks passed. Reused cached results." + Encoding.UTF8.GetString(before));
             return 0;
         }
         // A case passes when the check says what it says, and is never edited by --fix.
@@ -499,6 +499,7 @@ public static class Program {
         var result = session.Check(sources);
         // Run examples and property tests once the sources type-check.
         var trials = new Trials();
+        var note = "";
         Diagnostic[] Wrong() => [.. result.All.Count > 0 ? result.All : trials.Try(result), .. result.Remarks];
         int Told(Diagnostic[] wrong) {
             var exit = Report(wrong, json);
@@ -507,7 +508,8 @@ public static class Program {
                 foreach (var line in unmade) Console.Error.WriteLine(line);
                 return 1;
             }
-            if (!json && exit == 0) Console.WriteLine(trials.Passed(result) + Untested(sources, root));
+            if (exit == 0) note = Untested(sources, root) + Reach.Told(result, s => !Standard(s, root));
+            if (!json && exit == 0) Console.WriteLine(trials.Passed(result) + note);
             else if (!json && trials.Said() is { } said) Console.WriteLine(said);
             return exit;
         }
@@ -515,7 +517,7 @@ public static class Program {
             var wrong = Wrong();
             var told = Told(wrong);
             if (wrong.Length == 0 && told == 0) {
-                shelf.Keep("clean", all, () => []);
+                shelf.Keep("clean", all, () => Encoding.UTF8.GetBytes(note));
             }
             return told;
         }
@@ -537,11 +539,13 @@ public static class Program {
         return Told(Wrong());
     }
 
+    static bool Standard(Source s, string root) => Programs.Standard is { } standard
+        && Path.GetFullPath(Path.Combine(root, s.Path)).StartsWith(Path.GetFullPath(standard) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Names the files given, outside the standard modules, that hold no `property` and no `example`: "All checks passed" says
     /// nothing of what they do.</summary>
     static string Untested(List<Source> sources, string root) {
-        var standard = Programs.Standard is { } s ? Path.GetFullPath(s) + Path.DirectorySeparatorChar : null;
-        var bare = sources.Where(s => (standard is null || !Path.GetFullPath(Path.Combine(root, s.Path)).StartsWith(standard, StringComparison.OrdinalIgnoreCase))
+        var bare = sources.Where(s => !Standard(s, root)
             && !System.Text.RegularExpressions.Regex.IsMatch(s.Text, @"^\s*(example|property)\b", System.Text.RegularExpressions.RegexOptions.Multiline)).Select(s => $"`{s.Path.Replace('\\', '/')}`").ToList();
         return bare.Count == 0 ? "" : $" {string.Join(", ", bare)} {(bare.Count == 1 ? "has" : "have")} no `property` and no `example`.";
     }
