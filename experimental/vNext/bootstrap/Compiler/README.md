@@ -92,34 +92,47 @@ numbers for it (`Words.Diag`). Its words and edits stand in
 [told_words.puck](../../src/compiler/told_words.puck) and [told_grammar.puck](../../src/compiler/told_grammar.puck),
 which write them into [Said](../../src/compiler/said.puck).
 
-## The numbers of a program
+## What a program uses
 
-`puckc numbers` counts the whole numbers that sources write by what they are worth,
-so that `64`, `0x40` and `1 << 6` are one number written three ways, and lists each
-value with its spellings. Two numbers joined by one of `<< >> * + - | &` count as the
-number that they give. It reads the checkout's `src` and `worlds` unless paths are
-given; `--most n` sets how many rows each list shows. Numbers with a fraction and
-files with a mistake are left out and counted. One line says how many of the numbers
-are 0, 1, another single bit or every bit below one: the shapes for which a processor
-has a shorter instruction. A last list names the numbers that more than one constant
-stands for: one thing defined twice, which wants one definition and
+`puckc uses` ranks every function, constant and table by how often all its uses
+together run in a tick, and names the places where most of that happens. Written
+often is not run often: a name with 40 uses can run less than one with a single use
+in a loop. `functions`, `constants` or `tables` narrows the list, paths replace the
+checkout's programs, and `--most n` sets how many rows it shows. A row is one name:
+two constants of the same value are two rows, because they mean two things. The last
+line names what only tests use. `puckc ask <name>` shows the row of one thing beside
+the lines that use it, once `puckc uses` has counted these sources.
+
+The runs are counted and not guessed. Each world plays 120 ticks in the interpreter,
+alone, from its beginning and without input, and the runs of all worlds are added.
+Over 600 ticks, 49 of the first 50 rows are the same. What the node calls of the
+library comes from the [call records](../../spec/budget.md) of the same worlds. A place
+runs as often as its statement, in the code as it is written: a number that the
+compiler takes out of a loop still counts for each turn. A right-hand side of `and`
+counts as often as the left. Nobody counts shaders, what a frame works out, or the
+node's, the launcher's and the compiler's own code: the column `uncounted` holds how
+many uses of a row stand there, and a dash stands where all of them do.
+
+`puckc uses numbers` ranks the whole numbers as sources write them, so that `64`,
+`0x40` and `1 << 6` are one number written three ways. Two numbers joined by one of
+`<< >> * + - | &` count as the number that they give. Numbers with a fraction and
+files with a mistake are left out and counted. The column `made` is how often the
+code holds the number after the passes. A second list names the numbers that more
+than one constant stands for: one thing defined twice, which wants one definition and
 [other names made of it](#puckc), or two things that happen to be equal.
 
-`puckc numbers --made` sets beside what is written the constants that the code holds
-after the passes, by value and by the same shapes, and then counts the emitted
-instructions: each number that an instruction holds, by the 8, 32 or 64 bits that hold
-it; the forms that hold none, such as `xor r, r` for 0, `test r, r`, a scale in `lea`,
-`movzx` and `bzhi`; and the places where a form is longer than the shape of its number
-needs, such as a `movabs` of ten bytes for a number that fits 32 bits or that a
-register holds on every way there, each with a
-function to look at with `puckc ask Module.function --code`. It reads the instructions
-and follows no constant to the one that carries it; it changes no code. `--upper`
-counts the code for the upper target.
+Below that stands what the machine code does with the numbers of each shape: 0, 1,
+another single bit, every bit below one, and the rest. It counts each number that an
+instruction holds, by the 8, 32 or 64 bits that hold it; the forms that hold none,
+such as `xor r, r` for 0, `test r, r`, a scale in `lea`, `movzx` and `bzhi`; and the
+places where a form is longer than its number needs, such as a `movabs` of ten bytes
+for a number that fits 32 bits, each with a function to look at with
+`puckc ask Module.function --code`. It follows no constant to the instruction that
+carries it, and it changes no code. `--upper` counts the code for the upper target.
 
-The gathering and the counting are [Numbers](../../src/compiler/numbers.puck) for what
-is written and [Held](../../src/compiler/held.puck) for what instructions hold. Both
-run through the seed as the front end does. It counts what is written, not what
-runs, and it does not yet see a value that a named constant stands for.
+[Uses](../../src/compiler/uses.puck) gathers the numbers and ranks every list, and
+[Held](../../src/compiler/held.puck) reads what instructions hold. Both run through
+the seed as the front end does.
 
 ## Playing worlds
 
