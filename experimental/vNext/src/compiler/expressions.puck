@@ -2691,14 +2691,13 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
       and not c.fails
       and Operators.width(given.kind) <= 64
       and not is_viewed(&c, c.part(node, 0))
-  let known = c.range(given)
   var nth = if is_as_given then given else Operators.turn(&c, given, .u64)
   if not c.goes_on() { return nth }
   c.asked = true
   if not Places.is_inside(&c, nth, 1, all.length) {
     if c.fails {
       Elses.compare(&c, .less, nth, all.length)
-      nth = as_count(&c, given, known)
+      nth = Operators.turn(&c, again(&c, given), .u64)
     } else {
       let _ = c.unproved(.index_within_its_view, nth, index)
     }
@@ -2807,27 +2806,25 @@ positional fn asked_part(c: &Checking.Checking, node: u32, all: Places.Seen, typ
     first.fresh = false
     let _ = c.draft.constant(first.kind, 0, c.labels.c)
   }
-  let from = c.range(first)
   let end = if high == nowhere then all.length else uncounted(&c, high, true)
   if not c.goes_on() { return end }
-  let to = c.range(end)
   c.asked = true
   if high != nowhere and not Places.is_inside(&c, end, 0, all.length) {
-    Elses.compare(&c, .at_most, as_count(&c, end, to), all.length)
+    Elses.compare(&c, .at_most, as_count(&c, end), all.length)
   }
   let more = if high == nowhere or not c.goes_on() then nowhere else beyond(&c, first, low, high)
   if more == nowhere and not Places.is_inside(&c, first, 0, end) {
-    let begin = as_count(&c, first, from)
-    Elses.compare(&c, .at_most, begin, as_count(&c, end, to))
+    let begin = as_count(&c, first)
+    Elses.compare(&c, .at_most, begin, as_count(&c, end))
   }
   if not c.goes_on() { return Checking.Found() }
   let is_all = first.gives == .number and first.range.low == 0
-  let at = if is_all then all.at else Places.address(&c, stepped(&c, all, as_count(&c, first, from), low))
+  let at = if is_all then all.at else Places.address(&c, stepped(&c, all, as_count(&c, first), low))
   var count = Checking.Found()
   if first.gives == .number and end.gives == .number {
     count = c.number(.u64, max(sat(end.range.low - first.range.low), 0), c.draft.here())
   } else if is_all {
-    count = as_count(&c, end, to)
+    count = as_count(&c, end)
   } else {
     if more != nowhere {
       let outer = Elses.aside(&c)
@@ -2836,17 +2833,16 @@ positional fn asked_part(c: &Checking.Checking, node: u32, all: Places.Seen, typ
     } else {
       let range = sizes(&c, first, end, all.length)
       let what = Operators.Made(op = .subtract, range = range, ease = .early, early = true)
-      let last = as_count(&c, end, to)
-      count = Operators.work(&c, what, last, as_count(&c, first, from))
+      let last = as_count(&c, end)
+      count = Operators.work(&c, what, last, as_count(&c, first))
     }
   }
   return Places.view(&c, type, at, count, all.is_kept or takes_work)
 }
 
-// The index [found], which was asked for by now, as a value of the type u64 behind all code that is there. When it was
-// worked out it was [known] to lie there.
-positional fn as_count(c: &Checking.Checking, found: Checking.Found, known: Bounds.Range) -> Checking.Found {
-  return Operators.turn_checked(&c, again(&c, found), .u64, known)
+// The index [found], which was asked for by now, as a value of the type u64 behind all code that is there.
+positional fn as_count(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  return Operators.turn(&c, again(&c, found), .u64)
 }
 
 // What is added to [first], which [low] says, in the sum [node], or [nowhere] if it is no such sum: the `n` of `v[i..i + n]`.
