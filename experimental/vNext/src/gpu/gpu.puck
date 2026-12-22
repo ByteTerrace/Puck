@@ -150,8 +150,7 @@ export fn pace(host: Host, g: &Block) -> u64 {
   let said = stack([u64; 3])
   let known = g.device.mode == .fifo
       and Os.last_refresh(host = host, os = view_from_pointer(&[u8], g.device.os, 4096), out = said)
-      and said[1] <= Pacer.timeout
-  g.pacer.display = Pacer.Refresh(at = said[0], cycle = if known then said[1] else 0, varies = said[2])
+  g.pacer.follow(known = known, said = said)
   let at = g.pacer.next_start(host.now_ns())
   let margin = min(2 * Pacer.wait_slack, g.pacer.display.cycle / 8)
   let whole = g.pacer.display.cycle != 0
