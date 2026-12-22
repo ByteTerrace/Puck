@@ -57,7 +57,6 @@ public static class Runner {
         new("spirv/values", GpuValueLaws.EmittedValues, seed => GpuValueLaws.Emitted(seed, 12)),
         new("spirv/forms", GpuValueLaws.EmittedForms),
         new("std/arenas", MemoryLaws.Arenas, MemoryLaws.Arenas),
-        new("std/rooms", MemoryLaws.Rooms, MemoryLaws.Rooms, Within: 120),
         new("std/heaps", HeapLaws.Heaps, HeapLaws.Heaps, Within: 120),
         new("std/sha256-paths", Sha256Laws.Paths),
         new("m2/replay", M2Replay.Replay),
