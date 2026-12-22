@@ -204,6 +204,10 @@ public static class Plants {
     public const string ArmUnkept = "arm unkept";
     /// <summary>A block in a table formula that is given the first number of its counter at every element (front/given).</summary>
     public const string FirstTurn = "first turn";
+    /// <summary>A label after which the assembler still takes the registers to hold the numbers that the code emitted before it loaded (x86/kept).</summary>
+    public const string LabelKeeps = "label keeps";
+    /// <summary>An assembler that loads every number again, whatever the registers still hold: the code as it was before (x86/kept counts against it).</summary>
+    public const string NothingKept = "nothing kept";
     static readonly AsyncLocal<string?> now = new();
     public static string? Now { get => now.Value; set => now.Value = value; }
     public static bool Has(string plant) => Now == plant;
