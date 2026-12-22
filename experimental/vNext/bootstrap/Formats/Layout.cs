@@ -20,6 +20,8 @@ public sealed class Seq<T> : IEquatable<Seq<T>>, IReadOnlyList<T> {
     System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => items.GetEnumerator();
     public bool Equals(Seq<T>? other) => other is not null && items.AsSpan().SequenceEqual(other.items);
     public override bool Equals(object? obj) => obj is Seq<T> s && Equals(s);
+    public static bool operator ==(Seq<T>? a, Seq<T>? b) => a is null ? b is null : a.Equals(b);
+    public static bool operator !=(Seq<T>? a, Seq<T>? b) => !(a == b);
     public override int GetHashCode() {
         var h = new HashCode();
         foreach (var x in items) {

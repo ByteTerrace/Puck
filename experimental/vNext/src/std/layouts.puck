@@ -150,6 +150,16 @@ export fn open(v: &Layout, types: &[Type], text: [u8]) -> Fault {
   return if length(r.rest) != 0 then .form else .none
 }
 
+/// Returns where the member [member] of the whole value lies in it, or `none` if it has no such member.
+export fn offset_of(v: &Layout, member: u32) -> u32? {
+  let whole = v.types[v.root] else { return none }
+  if member >= whole.count { return none }
+  let r = stack(Reader.Cursor)
+  r.open(v.text[whole.of..] else "")
+  for _ in 0..member { let _ = field(r = &r) }
+  return field(r = &r).offset
+}
+
 struct Field { key: [u8] type: u32 offset: u32 }
 
 // Non-zero default-image run; arrays repeat one element run count times at stride bytes.

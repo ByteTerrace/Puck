@@ -9,6 +9,7 @@
 raw module Front
 import Arenas
 import Assembler
+import Composer
 import Cycles
 import Deposits
 import Derivation
@@ -31,6 +32,7 @@ import Measures
 import Packed
 import Pages
 import Pe
+import Pens
 import Pieces
 import Pir
 import PirText
@@ -670,24 +672,51 @@ export struct Carried {
   derived: Derivation.Derived
 }
 
-/// Derives the program that takes the state of the blocks [before] to the blocks [after] ([Derivation.derive]). Returns
-/// the address of the [Carried], or null if the system gives no memory or a text is no list of blocks.
+/// Derives the program that takes the state of the blocks [before] to the blocks [after] ([Derivation.derive]), which
+/// are texts that [Derivation.pass_blocks] writes. Returns the address of the [Carried], or null if the system gives no
+/// memory or a text is no list of blocks.
 export fn derive(before: [u8], after: [u8], cuts: u32, by: &Pages.System) -> ptr {
   let place = Arenas.root(by = &by, most = most_tally, bytes = size(Carried))
   if u64(place) == 0 { return null }
   let all = view_from_pointer(&[Carried], place, 1)
   let made = &all[0]
-  if Derivation.derive(
-    before = before,
-    after = after,
-    cuts = cuts != 0,
-    to = &made.derived,
-    from = &made.arena.source,
-  ) {
+  let was = stack(Pens.Pen)
+  let now = stack(Pens.Pen)
+  was.read(before, &made.arena.source)
+  now.read(after, &made.arena.source)
+  let blocks = Derivation.pass_blocks(&was, [])
+  let next = Derivation.pass_blocks(&now, [])
+  if was.is_whole()
+      and now.is_whole()
+      and Derivation.derive(
+        before = blocks,
+        after = next,
+        cuts = cuts != 0,
+        to = &made.derived,
+        from = &made.arena.source,
+      ) {
     return place
   }
   made.arena.close()
   return null
+}
+
+/// A plan. It lies at the start of its own arena.
+export struct Planned {
+  arena: Arenas.Arena
+  made: Composer.Composed
+}
+
+/// Composes the world that the node [world] of [file] declares, by the text [order] ([Composer.compose]). Returns the
+/// address of the [Planned], or null if the system gives no memory.
+export fn compose(file: ptr, world: u32, order: [u8], by: &Pages.System) -> ptr {
+  let place = Arenas.root(by = &by, most = most_tally, bytes = size(Planned))
+  if u64(place) == 0 { return null }
+  let all = view_from_pointer(&[Planned], place, 1)
+  let made = &all[0]
+  let source = view_from_pointer(&[Files.File], file, 1)
+  Composer.compose(tree = &source[0].tree, world = world, order = order, to = &made.made, from = &made.arena.source)
+  return place
 }
 
 /// A block of a plan, as a migration program finds it: where it lies in the arena, where its layout descriptor lies
