@@ -237,24 +237,10 @@ export positional fn member(c: &Checking.Checking, at: Checking.Found, name: [u8
   return Checking.Found()
 }
 
-/// Lane [nth] of the vector [found]: the number that lies there, or one that the code takes out of the value.
+/// The place of lane [nth] of the vector that lies at [found].
 export positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32) -> Checking.Found {
   let kind = c.row(found.type).is.kind
-  if found.gives == .place { return past(&c, found, sat(nth * kind.bytes()), c.plain(kind)) }
-  let whole = Records.leaf(&c, found, 0)
-  if whole.gives != .value or not c.goes_on() {
-    c.stop(.lanes_of_other_values, 0)
-    return Checking.Found()
-  }
-  let made = Operators.put(
-    &c,
-    Operators.Made(op = .extract, range = c.range(whole), early = true),
-    [whole.value],
-    whole,
-    Checking.Found(),
-  )
-  if let step = &c.draft.code.steps.items[c.draft.code.maker(made.value)] { step.number = nth }
-  return made
+  return past(&c, found, sat(nth * kind.bytes()), c.plain(kind))
 }
 
 /// The first byte from [at] on where a value of [type] can lie.

@@ -19,6 +19,7 @@ import Bounds
 import Checking
 import Evaluator
 import Kinds
+import Lanes
 import Limbs
 import Numbers
 import Operators
@@ -265,7 +266,7 @@ positional fn nested_equal(
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   if a.gives != .parts { return Numbers.compared(&c, .equal, a, b, node) }
   if is_view(&c, a.type) { c.stop(.comparing_what_views_show, node) }
-  if is_vector(&c, a.type) { c.stop(.comparing_vectors, node) }
+  if Lanes.is_one(&c, a) { return Lanes.compared(&c, .equal, a, b, true, node) }
   if c.row(a.type).is.form != .record { return compared(&c, .equal, a, b) }
   var all = Checking.Found()
   var at: u32 = 0
@@ -397,6 +398,7 @@ export struct Place {
   type: Checking.Said = Checking.Said()
   locals: Pir.Span = Pir.Span()
   changes: bool = false  /// Whether it can be assigned to.
+  lane: u32 = Checking.nowhere  /// The lane of the vector in [locals] that it is, if it is one.
 }
 
 /// The place that [node] names.
@@ -420,6 +422,11 @@ positional fn nested_place(c: &Checking.Checking, node: u32) -> Place depth Chec
   if c.kind(node) != .Select { return Place() }
   let of = place(&c, c.part(node, 0))
   if of.type.type == 0 { return of }
+  let lane = Lanes.nth(selected(&c, node))
+  if lane < Lanes.count(&c, of.type.type) and is_vector(&c, of.type.type) {
+    let kind = c.row(of.type.type).is.kind
+    return Place(type = said(&c, c.plain(kind)), locals = of.locals, changes = of.changes, lane = lane)
+  }
   let own = member(&c, of.type.type, selected(&c, node)) else { return Place() }
   return Place(
     type = own.type,
