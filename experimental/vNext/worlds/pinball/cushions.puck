@@ -3,7 +3,7 @@ module Cushions
 import Sweeps
 
 /// A segment with a circular cross section. Equal ends make a post.
-export struct Rail {
+export positional struct Rail {
   /// First end in table units.
   a: fixed64x2 in -32..=32
   /// Second end in table units.

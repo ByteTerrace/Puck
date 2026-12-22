@@ -102,12 +102,16 @@ public static unsafe partial class Front {
     /// <summary>Hands a job over and takes its file, or null without one. What the job says instead of a file is thrown.</summary>
     static byte[]? Done(nint entry, Job* job, ProgramIdentity? who) {
         if (entry == 0) throw Older("executables.puck or shaders.puck");
-        fixed (char* product = who?.Product, company = who?.Company, description = who?.Description, file = who?.FileName, version = who?.Version, text = who?.VersionText ?? who?.Version) {
-            if (who is not null) {
-                Tree.View In(char* at, string text) => new(at, 2 * text.Length);
-                (job->Product, job->Company, job->Description, job->File) = (In(product, who.Product), In(company, who.Company), In(description, who.Description), In(file, who.FileName));
-                (job->Version, job->VersionText) = (In(version, who.Version), In(text, who.VersionText ?? who.Version));
+        byte[] texts = [.. new[] { who?.Product, who?.Company, who?.Description, who?.FileName, who?.Version, who?.VersionText ?? who?.Version }.SelectMany(x => Encoding.UTF8.GetBytes(x ?? ""))];
+        fixed (byte* at = texts) {
+            var next = at;
+            Tree.View In(string? text) {
+                var bytes = Encoding.UTF8.GetByteCount(text ?? "");
+                next += bytes;
+                return new(next - bytes, bytes);
             }
+            (job->Product, job->Company, job->Description, job->File) = (In(who?.Product), In(who?.Company), In(who?.Description), In(who?.FileName));
+            (job->Version, job->VersionText) = (In(who?.Version), In(who?.VersionText ?? who?.Version));
             var answer = ((delegate* unmanaged<Job*, nint, long>)entry)(job, made.Value.System);
             try {
                 var said = job->Made.Of<byte>();

@@ -3,7 +3,7 @@
 [Vulkan bindings](vulkan.puck) come from [engine.txt](../../bootstrap/Vulkan/engine.txt)
 and the matching SDK registry. Change the list and run
 `dotnet run --project bootstrap/Vulkan -c Release` from `experimental/vNext`.
-Use the generated start functions to set structure types.
+Each structure sets its own type, and every member that a call does not name is zero.
 
 ## Swapchain handoff
 
