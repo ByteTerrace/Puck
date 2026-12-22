@@ -84,6 +84,8 @@ public sealed class Assembler {
         labels[l.Id] = code.Count;
         branchesBefore[l.Id] = branches.Count;
         left = default;
+        // Code comes here from elsewhere, with whatever its registers hold.
+        if (!Plants.Has(Plants.LabelKeeps)) (holding, read) = (0, code.Count);
     }
 
     /// <summary>Returns whether <paramref name="l"/> has already been bound to a position.</summary>
@@ -95,7 +97,11 @@ public sealed class Assembler {
     /// </summary>
     public void Align() => branches.Add((code.Count, null, ToLine));
 
-    public void Jump(Label l) => branches.Add((code.Count, null, l.Id));
+    public void Jump(Label l) {
+        branches.Add((code.Count, null, l.Id));
+        // What follows is reached only through a label.
+        holding = 0;
+    }
     /// <param name="taken">The share of runs that take the jump, when a `workload` block supplies it.</param>
     public void Jump(Cc c, Label l, bool guessed = false, double? taken = null) {
         if (guessed) {
@@ -231,8 +237,116 @@ public sealed class Assembler {
         }
     }
 
-    /// <summary>Loads <paramref name="v"/> without changing flags, preferring zero- or sign-extended 32-bit immediates when possible.</summary>
+    /// <summary>
+    /// The number that each general register in <see cref="holding"/> is known to hold: the one <see cref="Move(Gpr, ulong)"/> loaded into it,
+    /// while no label has been bound and no instruction that may write the register has been emitted since (<see cref="Written"/>).
+    /// </summary>
+    /// <remarks>
+    /// Between two labels code runs in the order it is emitted: a jump leaves it and nothing enters it. So where a register still holds a
+    /// number there, it holds it whenever the code runs, and the number is not loaded a second time. Lane by lane a saturating formula asks
+    /// for the same bound in the same scratch register again and again, each time in ten bytes.
+    /// </remarks>
+    readonly ulong[] held = new ulong[16];
+    /// <summary>The registers <see cref="held"/> speaks of, as a mask, and where the code that has been read for what it writes ends.</summary>
+    int holding, read;
+
+    /// <summary>Forgets every register that the code emitted since <see cref="read"/> may have written.</summary>
+    void Settle() {
+        var bytes = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(code);
+        try {
+            while (holding != 0 && read < bytes.Length) {
+                var i = Instruction.Read(bytes, read);
+                holding &= ~Written(i);
+                read = i.Next;
+            }
+        } catch (Exception e) when (e is InvalidOperationException or IndexOutOfRangeException or ArgumentOutOfRangeException) {
+            // A form that the reader of instructions refuses may write anything.
+            holding = 0;
+        }
+        read = bytes.Length;
+    }
+
+    /// <summary>
+    /// The general registers that <paramref name="i"/> may write, as a mask with <c>rax</c> in bit 0: never fewer than it does write, and all
+    /// of them for a form that is not listed here. x86/kept holds it against the table of x86/declared over all code that is emitted.
+    /// </summary>
+    /// <remarks>
+    /// The whole-number forms are listed by what they write. A vector form is counted as writing every register its operands name by number
+    /// (ModR/M's two and VEX's <c>vvvv</c>), general or not, which is more than it does and costs nothing that matters.
+    /// </remarks>
+    internal static int Written(Instruction i) {
+        const int All = 0xFFFF, Rax = 1, Rdx = 4, Rsp = 16;
+        var (reg, rm) = (1 << i.Reg, i.Memory ? 0 : 1 << i.Rm);
+        var named = reg | rm | (i.Vex || i.Evex ? 1 << i.First : 0);
+        return (i.Map, i.Opcode) switch {
+            _ when i.IsCall => All,
+            // The eight operations of two operands: a comparison writes nothing, the others the operand that bit 1 of the opcode names.
+            (0, < 0x40) when (i.Opcode & 7) < 4 => i.Opcode >> 3 == 7 ? 0 : (i.Opcode & 2) != 0 ? reg : rm,
+            (0, >= 0x50 and < 0x58) => Rsp,
+            (0, >= 0x58 and < 0x60) => rm | Rsp,
+            (0, 0x63 or 0x69 or 0x6B or 0x8A or 0x8B or 0x8D) => reg,
+            (0, 0x80 or 0x81 or 0x83) => i.Extension == 7 ? 0 : rm,
+            (0, 0x84 or 0x85 or 0x90 or 0xC3 or 0xCC or 0xF9) => 0,
+            (0, 0x86 or 0x87) => reg | rm,
+            (0, 0x88 or 0x89 or 0xC1 or 0xD3 or >= 0xB8 and < 0xC0) => rm,
+            (0, 0xC7) when i.Extension == 0 => rm,
+            (0, 0x99) => Rdx,
+            // test; not and neg; the products and quotients of one operand, which write rax and rdx.
+            (0, 0xF6 or 0xF7) => i.Extension < 2 ? 0 : i.Extension < 4 ? rm : Rax | Rdx,
+            (0, 0xFF) when i.Extension < 2 => rm,
+            (0, 0xFF) when i.Extension == 6 => Rsp,
+            (1, >= 0x40 and < 0x50 or 0xAF or 0xB6 or 0xB7 or 0xB8 or 0xBC or 0xBD or 0xBE or 0xBF) => reg,
+            (1, >= 0x90 and < 0xA0 or 0xA4 or 0xAC or 0xAB or 0xAE or 0xB3 or 0xBB or >= 0xC8 and < 0xD0) => rm,
+            (1, 0x1F or 0xA3 or 0xB9) => 0,
+            (1, 0xBA) => i.Extension == 4 ? 0 : rm,
+            // cmpxchg loads rax where it does not store.
+            (1, 0xB0 or 0xB1) => rm | Rax,
+            (1, 0xC1) => reg | rm,
+            (1, >= 0x10 and < 0x18 or >= 0x28 and < 0x30 or >= 0x50 and < 0x80 or 0xC6 or >= 0xD0 and < 0xFF) => named,
+            // andn, bzhi with pdep and pext, and the shifts by a register write their first operand; mulx writes two.
+            (2, 0xF2 or 0xF5 or 0xF7) when i.Vex => reg,
+            (2, 0xF6) when i.Vex => reg | 1 << i.First,
+            (2, _) => named,
+            (3, 0xF0) when i.Vex => reg,
+            // The comparisons of texts (0x60 to 0x63) write rcx.
+            (3, < 0x60 or >= 0x64) => named,
+            _ => All,
+        };
+    }
+
+    /// <summary>
+    /// Loads <paramref name="v"/> without changing flags, preferring zero- or sign-extended 32-bit immediates when possible. A register that
+    /// still holds <paramref name="v"/> is left as it is, and a number that takes ten bytes is copied from another register that holds it.
+    /// </summary>
     public void Move(Gpr d, ulong v) {
+        if (Plants.Has(Plants.NothingKept)) {
+            Number(d, v);
+            return;
+        }
+        Settle();
+        var (bit, wide) = (1 << (int)d, v > uint.MaxValue && (long)v is not (>= int.MinValue and < 0));
+        if ((holding & bit) != 0 && held[(int)d] == v) {
+            return;
+        }
+        if (wide && Holder(v) is { } other) {
+            Move(d, other);
+            (held[(int)d], holding, read) = (v, holding | bit, code.Count);
+            return;
+        }
+        Number(d, v);
+        (held[(int)d], holding, read) = (v, holding | bit, code.Count);
+    }
+
+    /// <summary>The first register that still holds <paramref name="v"/>, if one does.</summary>
+    Gpr? Holder(ulong v) {
+        for (var r = 0; r < 16; r++) {
+            if ((holding >> r & 1) != 0 && held[r] == v) return (Gpr)r;
+        }
+        return null;
+    }
+
+    /// <summary>Writes the shortest move of <paramref name="v"/> into <paramref name="d"/>.</summary>
+    void Number(Gpr d, ulong v) {
         if (v <= uint.MaxValue) {
             Rex(false, 0, 0, (int)d);
             Byte(0xB8 | ((int)d & 7));
@@ -481,7 +595,10 @@ public sealed class Assembler {
 
     // ---- control
 
-    public void Return() => Byte(0xC3);
+    public void Return() {
+        Byte(0xC3);
+        holding = 0;
+    }
     public void Trap() => Byte(0xCC);
     /// <summary>Emits <c>ud1</c> to trap. The memory operand identifies the message, RIP-relative for a symbol.</summary>
     public void Fault(Mem at) => Op(0, false, 1, 0xB9, 0, at);

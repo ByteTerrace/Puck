@@ -79,6 +79,7 @@ public static class Runner {
         new("cores/ranges", CoresLaws.Ranges, seed => CoresLaws.Run(seed, 60)),
         new("cores/machine", CoresLaws.Machine, Within: 180),  // compiles the stub three times and runs up to eight threads: 29 s beside others
         new("x86/unbounded", UnboundedLaws.Kept),
+        new("x86/kept", X64Kept.Kept, X64Kept.Again, Within: 180),  // compiles std twice, the node and the worlds: 25 s alone
         new("x86/faults", X64Faults.Faults),
         new("x86/pure", PureLaws.Emission, Within: 180),  // emits and estimates every std function twice across all dispatch slots: 15 s alone, exceeds 60 s in parallel
         new("x86/lengths", DecodeLaws.Lengths),
