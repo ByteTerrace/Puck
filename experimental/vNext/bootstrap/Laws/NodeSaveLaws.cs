@@ -330,7 +330,7 @@ public static unsafe partial class NodeLaws {
 
         void Happened() => happened[fate] = happened.GetValueOrDefault(fate) + 1;
 
-        Checkpoint AtTick(int w) => new(Of[w], (uint)h.Number($"worlds[{w}]/epoch"), h.Number($"worlds[{w}]/tick"),
+        Checkpoint AtTick(int w) => new(Of[w], (uint)h.Number($"worlds[{w}]/epoch"), h.Number($"worlds[{w}]/tick"), h.Number($"worlds[{w}]/tick") + h.Number($"worlds[{w}]/ahead"),
             h.Digest($"worlds[{w}]/chain"), Running(h, w), h.Fingerprint($"worlds[{w}]/hash"), default);
 
         uint Step(string what, string path, string to) {
@@ -554,7 +554,9 @@ public static unsafe partial class NodeLaws {
             };
             again.Start(Boot([.. Of.Select((o, i) => i == w ? new BootWorld(o, slice.Plan.Hash, tape) : new BootWorld(o, slice.Plan.Hash, Digest.Zero) { Checkpoint = had[1].Newer, Older = had[1].Older })]));
             Assert.Equal(0u, again.Finish(), "replay node exit code");
-            Assert.Equal(Ends(h), Ends(again), "replay checkpoint must match original run");
+            // The replay has not waited while its world was behind, so only the moment of its last tick can differ.
+            Checkpoint End(NodeHost of) => Checkpoint.Decode(store.Get(Digest.Parse(Ends(of), "LAW", "checkpoint"))) with { Moment = 0 };
+            Assert.Equal(End(h), End(again), "replay checkpoint must match original run");
             Assert.Equal(had[0], Lines()[0], "replay must not modify its install record entry");
             Assert.Equal("", string.Join('\n', again.Log.Where(l => l.Contains("did not continue", StringComparison.Ordinal))), "replay must not log save continuation failures");
             Assert.True(had[1] != Lines()[1], "sibling live world should continue saving during replay");

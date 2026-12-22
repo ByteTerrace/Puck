@@ -103,14 +103,13 @@ struct World {
   slot: u32        // Where that question stands in Kit.begun of that world.
   children: u32    // How many places have a world that a question of this one started.
   done: bool       // It has given its answer, and ticks no more.
-  ahead: u64       // Its ticks that the worlds had played before it began, when they were saved (`place_started`).
+  ahead: u64       // How many more ticks of its rate the game has been played for than the world has had (`time`).
   left: u64        // Tick of the world that asked, when this one left. A later save of that one no longer waits for it.
   boot_saves: [[u8; 32]; 2]  // The newer and the older checkpoint of the boot record, or zeros.
   epoch: u32
   current: u32 in 0..3     // Index of the generation whose arena is the world's state.
   tick: u64 chain: [u8; 32] hash: [u8; 16]
-  began: u64 since: u64  // Host timestamp (ns) when tick since + 1 is due, and its anchor tick index.
-  origin: u64      // Computed host timestamp (ns) for tick 0 at the current rate; single word for atomic reads.
+  origin: u64      // The time of the game (ns) for tick 0 at the rate that frames show; single word for atomic reads.
   recording: [u8; 32] played: u64
   generations: [Generation; 3] numbered: u64
   around: [Around; 2]
@@ -182,7 +181,11 @@ state {
   switching: Sets.Set = 0    // Worlds with a candidate that is made, ready or moved.
   called: Sets.Set = 0       // Worlds for which the worker was called, and those that it is not done with.
   busy: Sets.Set = 0
-  times: [u64; worlds_most] = 0     // Host timestamp (ns) of the next tick of each world that is awake.
+  // The game has a time of its own, in nanoseconds of play since it began, which its saves keep. All that ticks at one time
+  // is an instant. The host timestamp of an instant is `zero` + its time.
+  zero: u64 = 0
+  after: u64 = 0             // The next instant does not come before this time.
+  times: [u64; worlds_most] = 0     // The time of the next tick of each world that is awake.
   first: [u64; 64] = 0       // No tick of the 64 worlds of a block comes before this one (`next_instant`).
   ids: [u64; worlds_most] = 0       // The beginning of each world's id and of the name of its family.
   families: [u64; worlds_most] = 0
@@ -1694,7 +1697,7 @@ positional fn end_tick(host: Host, node: &State, w: &World) {
     fail_tick(host, &node, &w)
     return
   }
-  node.due_at(i = i, at = w.due(&w.generations[w.current]))
+  node.due_at(i = i, at = w.time())
   if w.asks != node.asking.has(i) { node.asking.put(i = i, on = w.asks) }
   if node.held.has(i) and w.scheduled == 0 { node.held.drop(i) }
   if length(w.begun_of()) != 0 { node.starting.add(i) }
@@ -1719,7 +1722,7 @@ positional fn finished(node: &State, w: &World) {
 positional fn leave_plan(host: Host, node: &State, w: &World) {
   let a = &w.generations[w.candidate.left]
   let g = &w.generations[w.current]
-  if a.rate != g.rate { node.paced(w = &w, g = &g, at = w.due(&g), t = w.tick) }
+  if a.rate != g.rate { w.origin = w.tick_zero() }
   // Publish the new scene to the frame thread; the plan that was left is freed once frames release it.
   let was = atomic_exchange(u64, address(w.shown), (g.number << 2) | u64(w.current))
   let others = atomic_add(u32, address(node.retiring), 1)
@@ -1735,7 +1738,9 @@ positional fn leave_plan(host: Host, node: &State, w: &World) {
 positional fn fail_tick(host: Host, node: &State, w: &World) {
   w.failed = w.current
   if w.candidate.state == .moved {
+    let due = w.time()
     w.current = w.candidate.left
+    w.postpone(due)      // The plan before can have another rate.
     node.rename()
     w.hash_state(g = &w.generations[w.current], t = w.tick, out = w.hash)
   }
@@ -1775,69 +1780,34 @@ positional fn report_stop(host: Host, node: &State, w: &World) {
 
 // Lets each stopped world try the tick again that failed, after an edit. The cause may lie in another world whose value
 // it read, so a world whose own plan is the same takes part too: once every world with a new plan has completed a tick
-// on it. now is a host timestamp (ns).
-positional fn try_again(node: &State, now: u64) {
+// on it.
+positional fn try_again(node: &State) {
+  var after = node.after
   let moved = stack(Sets.Walk)
   while node.switching.next(&moved) bound worlds_most {
     let w = &node.worlds[moved.at]
-    if w.waits_for_edit() and w.candidate.state == .moved { node.go_on(&w, node.next_world(false), false, now) }
+    if w.candidate.state != .moved { continue }
+    if w.waits_for_edit() { node.go_on(&w, node.after) }
+    if w.state == .active { after = max(after, sat(w.time() + 1)) }
   }
-  let changed: u32 in 0..worlds_most? = node.next_world(true)
-  var other: u32 in 0..worlds_most? = changed
-  if changed == none { other = node.next_world(false) }
   let all = stack(Sets.Walk)
   while node.used.next(&all) bound worlds_most {
     let w = &node.worlds[all.at]
     if not w.waits_for_edit() { continue }
     // A refused plan may have used what this one runs with, and wired it to its own state.
     w.settle(&w.generations[w.current], false)
-    node.go_on(&w, other, changed != none, now)
+    node.go_on(&w, after)
   }
 }
 
-// Lets w tick again, beside another world (`pace_with`).
-positional fn go_on(node: &State, w: &World, other: u32 in 0..worlds_most?, later: bool, now: u64) {
-  node.pace_with(w = &w, other = other, later = later, now = now)
+// Lets w tick again from the first instant that does not come before `time`.
+positional fn go_on(node: &State, w: &World, time: u64) {
+  w.postpone(time)
+  node.paced(&w)
   node.become(&w, .active)
 }
 
 positional fn waits_for_edit(w: &World) -> bool { return w.state == .stopped and not w.damaged }
-
-// Returns the index of the world whose next tick comes first. With moved, returns that of the world whose first tick on a
-// new plan comes last.
-positional fn next_world(node: &State, moved: bool) -> u32 in 0..worlds_most? {
-  var first: u32 in 0..worlds_most? = none
-  var at: u64 = 0
-  let all = stack(Sets.Walk)
-  while node.awake.next(&all) bound worlds_most {
-    let w = &node.worlds[all.at]
-    if moved and w.candidate.state != .moved { continue }
-    let next = w.due(&w.generations[w.current])
-    if first != none and (if moved then next <= at else next >= at) { continue }
-    first = all.at
-    at = next
-  }
-  return first
-}
-
-// Makes the next tick of w due together with the next one of the world with index other, or, with later, one tick of w
-// after it. Without that world it is due now. Worlds of equal rates then tick at one instant, as they do from the start.
-fn pace_with(node: &State, w: &World, other: u32 in 0..worlds_most?, later: bool, now: u64) {
-  let g = &w.generations[w.current]
-  let i = other else {
-    node.paced(w = &w, g = &g, at = now, t = w.tick)
-    return
-  }
-  // Count the ticks of w from the same moment as those of the other world, so that both times are rounded alike.
-  let x = &node.worlds[i]
-  let theirs = max(u64(x.generations[x.current].rate), 1)
-  let own = max(u64(g.rate), 1)
-  let passed: u64 = wrap(x.tick - x.since)
-  let ticks: u64 = wrap(if later then u128(passed) * own / theirs + 1 else (u128(passed) * own + theirs - 1) / theirs)
-  node.paced(w = &w, g = &g, at = wrap(x.began + ticks * 1000000000 / own), t = w.tick)
-  w.began = x.began
-  w.since = wrap(w.tick - ticks)
-}
 
 // Decides whether the node ends without being asked to, also after a world has stopped. Nothing else decides this.
 //
@@ -1936,10 +1906,10 @@ positional fn answers_wait(node: &State) -> bool {
 
 // Switches all worlds of an edit, or none of them. The composer checked their ports and functions against each other, so
 // one world with the edit and one without it need not fit together.
-positional fn switch_together(host: Host, node: &State, now: u64) {
+positional fn switch_together(host: Host, node: &State) {
   if node.failed.any() { return }
   if not node.edits() {
-    if node.again != 0 and atomic_exchange(u32, address(node.again), 0) != 0 { node.try_again(now) }
+    if node.again != 0 and atomic_exchange(u32, address(node.again), 0) != 0 { node.try_again() }
     return
   }
   let waiting = stack(Sets.Walk)
@@ -1973,7 +1943,7 @@ positional fn switch_together(host: Host, node: &State, now: u64) {
     // No tick of its own ends the switch.
     if w.done or w.state == .pattern { leave_plan(host, &node, &w) }
   }
-  if bad == none { node.try_again(now) }
+  if bad == none { node.try_again() }
 }
 
 // Switches w before the tick that its boot schedule names (`spec/release.md` §4).
@@ -2065,15 +2035,15 @@ positional fn move(node: &State, w: &World) {
   let b = &w.generations[w.candidate.generation]
   w.settle(&b, a.around != b.around)
   if a.rate != b.rate {
-    // The next tick is due as it was. Frames still pace the old scene by `origin`, which `advance` moves.
-    w.began = w.due(&a)
-    w.since = w.tick
+    // Its next tick comes with the first instant of the new rate from then on. Frames still pace the old scene by `origin`.
+    w.ahead = wrap(ticks_until(w.time(), b.rate) - w.tick)
   }
   if w.state == .pattern and w.tick == 0 { w.chain_first(&b) }
   w.hash_state(g = &b, t = w.tick, out = w.hash)
   b.state = .running
   w.candidate.left = w.current
   w.current = w.candidate.generation
+  node.due_at(i = w.index, at = w.time())
   node.rename()
   node.hand(&w, .moved)
   node.asking.put(i = w.index, on = w.is_asking())
@@ -2095,19 +2065,37 @@ positional fn settle(w: &World, g: &Generation, fresh: bool) {
 
 // Tick pacing (never observed by simulation ticks).
 
-// Returns the host timestamp (ns) when tick w.tick + 1 is due, anchored to w.began to avoid drift. The anchor of a world
-// that was stopped can lie before its first tick, so the difference wraps.
-positional fn due(w: &World, g: &Generation) -> u64 {
-  let ticks: u64 = wrap(w.tick - w.since)
-  return wrap(w.began + ticks * 1000000000 / max(u64(g.rate), 1))
+// Returns after how many nanoseconds that many ticks of this rate have passed.
+positional fn time_of(ticks: u64, rate: u32) -> u64 {
+  let own = max(u64(rate), 1)
+  return wrap(ticks / own * 1000000000 + ticks % own * 1000000000 / own)
 }
 
-// Re-anchors pacing so tick t + 1 is due at host timestamp at (ns).
-fn paced(node: &State, w: &World, g: &Generation, at: u64, t: u64) {
-  w.began = at
-  w.since = t
-  node.due_at(i = w.index, at = at)
-  w.origin = wrap(at - (t + 1) * 1000000000 / max(u64(g.rate), 1))
+// Returns how many ticks of this rate it takes until `time` nanoseconds have passed.
+positional fn ticks_until(time: u64, rate: u32) -> u64 {
+  return wrap((u128(time) * rate + 999999999) / 1000000000)
+}
+
+positional fn rate_of(w: &World) -> u32 { return w.generations[w.current].rate }
+
+// Returns how many ticks of its rate the game had been played for once the last tick of w had come. Tick t of a world that
+// has ticked since the game began is the t-th.
+positional fn moment(w: &World) -> u64 { return wrap(w.tick + w.ahead) }
+
+// Returns the time of the game when the next tick of w comes. Worlds whose ticks come at one instant, whatever their rates,
+// get the same number, because each is rounded from the exact time.
+positional fn time(w: &World) -> u64 { return time_of(w.moment(), w.rate_of()) }
+
+// Returns the time of the game (ns) for tick 0 of w at its rate.
+positional fn tick_zero(w: &World) -> u64 { return wrap(w.time() - time_of(wrap(w.tick + 1), w.rate_of())) }
+
+// Lets the next tick of w come at the first instant of its rate that does not come before `time`.
+positional fn postpone(w: &World, time: u64) { w.ahead = wrap(ticks_until(time, w.rate_of()) - w.tick) }
+
+// Notes when the next tick of w comes, for the node and for frames.
+positional fn paced(node: &State, w: &World) {
+  node.due_at(i = w.index, at = w.time())
+  w.origin = w.tick_zero()
 }
 
 // Returns true if w has its first plan and has not been activated yet.
@@ -2116,56 +2104,9 @@ positional fn prepared(w: &World) -> bool { return w.state == .preparing and w.c
 // Returns true if w is a world of the boot that is prepared and is to tick.
 positional fn starts(w: &World) -> bool { return prepared(&w) and w.row != 0 and not w.sleeps }
 
-// Returns the tick rate of the plan that w starts with.
-positional fn rate_of(w: &World) -> i64 in 1..=4294967295 {
-  return max(w.generations[w.candidate.generation].rate, 1)
-}
-
-// A moment in the play of the worlds: so many ticks of one with this rate. Tick t + 1 comes after t of them.
-struct Moment { ticks: i64 rate: i64 in 1..=4294967295 }
-
-positional fn is_sooner(a: Moment, b: Moment) -> bool { return a.ticks * b.rate < b.ticks * a.rate }
-
-// Returns when the next tick of w comes.
-positional fn next_of(w: &World) -> Moment { return Moment(ticks = wrap(w.tick + w.ahead), rate = w.rate_of()) }
-
-// Returns when the last tick of w came, or a moment before all others if it has had none.
-positional fn last_of(w: &World) -> Moment {
-  let next = w.next_of()
-  return Moment(ticks = if w.tick == 0 then -1 else wrap(next.ticks - 1), rate = next.rate)
-}
-
-// Returns how many nanoseconds after so many seconds of play m comes.
-positional fn past(m: Moment, seconds: i64) -> u64 {
-  let ticks: u64 = wrap(m.ticks - seconds * m.rate)
-  return wrap(ticks * 1000000000) / u64(m.rate)
-}
-
-// Works out how many of its ticks had passed when each started world began, if it began with the instant after its
-// question. While a world is played it can begin some instants later: then it does not fit, if the rates differ.
-positional fn place_started(node: &State) {
-  var again = true
-  while again bound worlds_most + 1 {      // A world may be started by one that was started itself.
-    again = false
-    let all = stack(Sets.Walk)
-    while node.coming.next(&all) bound worlds_most {
-      let w = &node.worlds[all.at]
-      if not w.starts() or not w.is_started() { continue }
-      let by = node.starter_of(&w) else { continue }
-      let x = &node.worlds[by]
-      let ahead: u64 = wrap((i128(sat(w.number + x.ahead)) * w.rate_of() + x.rate_of() - 1) / x.rate_of())
-      if ahead != w.ahead {
-        w.ahead = ahead
-        again = true
-      }
-    }
-  }
-}
-
-// Activates the worlds of this boot at one instant, once each has its first plan or has failed and `agree` let them.
-// Worlds that resume from saves of one instant are due as far apart as they were when they were saved. A
-// world that retries a busy file (`start_patience`) delays no other and joins later. Returns true while the first tick
-// must wait.
+// Activates the worlds of this boot, once each has its first plan or has failed and `agree` let them. The game goes on as
+// if it had not been closed. A world that retries a busy file (`start_patience`) delays no other and joins later. Returns
+// true while the first tick must wait.
 positional fn starts_together(host: Host, node: &State, now: u64) -> bool {
   if not node.agreed { return true }
   var some = false
@@ -2184,61 +2125,39 @@ positional fn starts_together(host: Host, node: &State, now: u64) -> bool {
 }
 
 positional fn start_boot(host: Host, node: &State, now: u64) {
-  node.place_started()
-  // The saves can be of one instant if the last tick of each world came before the next one of every other.
-  var last = Moment(ticks = -1, rate = 1)
-  var next = Moment(ticks = 9223372036854775807, rate = 1)
-  let all = stack(Sets.Walk)
-  while node.coming.next(&all) bound worlds_most {
-    let w = &node.worlds[all.at]
-    if not w.starts() or w.is_started() { continue }
-    if w.next_of().is_sooner(next) { next = w.next_of() }
-    if last.is_sooner(w.last_of()) { last = w.last_of() }
+  // The game goes on after the last instant that a save tells of.
+  let saved = stack(Sets.Walk)
+  while node.coming.next(&saved) bound worlds_most {
+    let w = &node.worlds[saved.at]
+    if w.starts() and w.tick != 0 { node.after = max(node.after, sat(time_of(wrap(w.moment() - 1), w.rate_of()) + 1)) }
   }
-  let one_instant = last.is_sooner(next)
-  if not one_instant {
-    log(host, "the saves of the worlds are not of one instant, or a world had stopped; all worlds tick now")
-  }
-  let late = stack(Sets.Set)      // The started worlds that go on with the next tick of the one that asked.
-  var first = next                // When the first tick comes.
-  let started = stack(Sets.Walk)
-  while node.coming.next(&started) bound worlds_most {
-    let w = &node.worlds[started.at]
-    if not w.starts() or not w.is_started() { continue }
-    if one_instant and last.is_sooner(w.next_of()) and w.last_of().is_sooner(next) {
-      if w.next_of().is_sooner(first) { first = w.next_of() }
-    } else {
-      late.add(started.at)
-    }
-  }
-  // Worlds that are due together get equal times only if each time is rounded from the same second.
-  let seconds = first.ticks / first.rate
-  let began: u64 = wrap(now - first.past(seconds))
+  var behind = false
   let starting = stack(Sets.Walk)
   while node.coming.next(&starting) bound worlds_most {
     let w = &node.worlds[starting.at]
-    if w.sleeps and prepared(&w) and w.row != 0 { activate(host, &node, &w, now, now) }
-    if not w.starts() or late.has(starting.at) { continue }
-    if not one_instant {
-      activate(host, &node, &w, now, now)
-      continue
+    if not prepared(&w) or w.row == 0 { continue }
+    if w.time() < node.after and not w.sleeps {
+      // A save that was cut short can hold an older state of a started world. `agree` has seen to those.
+      behind = behind or (w.tick != 0 and not w.is_started())
+      w.postpone(node.after)
     }
-    activate(host, &node, &w, now, wrap(began + w.next_of().past(seconds)))
-    w.began = began
-    w.since = wrap(seconds * w.rate_of() - i64(wrap(w.ahead)))
-    node.due_at(i = w.index, at = w.due(&w.generations[w.current]))
+    activate(host, &node, &w, now)
   }
-  let joining = stack(Sets.Walk)
-  while late.next(&joining) bound worlds_most {
-    join_in(host, &node, &node.worlds[joining.at], now)
+  if behind {
+    log(
+      host,
+      "the saves of the worlds are not of one instant, or a world had stopped; those behind go on with the others",
+    )
   }
+  if not node.played { node.zero = wrap(now - node.after) }
 }
 
-// Returns the host timestamp (ns) when the next tick of world i, which is awake, is due, or never while it waits.
+// Returns the time of the next tick of world i, which is awake, or never while it waits.
 positional fn next_due(node: &State, i: u32 in 0..worlds_most) -> u64 {
   return if node.held.has(i) and node.waits(&node.worlds[i]) then never else node.times[i]
 }
 
+// Returns the time of the next instant, or never.
 positional fn next_instant(node: &State) -> u64 {
   var next = never
   for b in 0..64 {
@@ -2256,7 +2175,7 @@ positional fn next_instant(node: &State) -> u64 {
   return next
 }
 
-// Notes when the next tick of world i is due.
+// Notes the time of the next tick of world i.
 fn due_at(node: &State, i: u32 in 0..worlds_most, at: u64) {
   node.times[i] = at
   node.first[i >> 6] = min(node.first[i >> 6], at)
@@ -2271,7 +2190,7 @@ fn due_at(node: &State, i: u32 in 0..worlds_most, at: u64) {
 positional fn attend(host: Host, node: &State, now: u64) -> bool {
   node.link()
   if node.settled != node.linked {
-    settle_patterns(host, &node, now)
+    settle_patterns(host, &node)
     node.link()
     node.settled = node.linked
     // After an edit the question that started a world may be there no more, and its asker does not know the world then.
@@ -2287,7 +2206,8 @@ positional fn attend(host: Host, node: &State, now: u64) -> bool {
     let w = &node.worlds[ready.at]
     if w.row != 0 or not prepared(&w) { continue }
     if node.is_awaited(&w) {
-      join_in(host, &node, &w, now)
+      w.postpone(node.after)
+      activate(host, &node, &w, now)
     } else {
       leave(host, &node, &w)
     }
@@ -2321,7 +2241,7 @@ positional fn attend(host: Host, node: &State, now: u64) -> bool {
 
 // Puts the worlds to sleep of whose family ports start worlds now, and wakes the others. Frames show the first world that
 // runs by itself and does not sleep.
-positional fn settle_patterns(host: Host, node: &State, now: u64) {
+positional fn settle_patterns(host: Host, node: &State) {
   var front: u32 in 0..worlds_most? = none
   let all = stack(Sets.Walk)
   while node.lasting.next(&all) bound worlds_most {
@@ -2336,7 +2256,7 @@ positional fn settle_patterns(host: Host, node: &State, now: u64) {
       node.rename()
     } else if not w.sleeps and w.state == .pattern {
       w.absent = false
-      node.go_on(&w, node.next_world(false), false, now)
+      node.go_on(&w, node.after)
       node.rename()
     }
     if front == none and w.has_state() and w.state != .pattern { front = all.at }
@@ -2444,15 +2364,6 @@ positional fn keep_waiting(host: Host, node: &State, x: &World, why: [u8]) {
   if now < node.short { return }
   node.short = sat(now + short_again)
   say(host, &x, "NOD33 a question waits for the world that it starts, because $", 0, 0, why, "", "")
-}
-
-// Lets w tick from the next instant of the world that asked.
-positional fn join_in(host: Host, node: &State, w: &World, now: u64) {
-  let by = node.starter_of(&w) else { return }
-  activate(host, &node, &w, now, now)
-  var other: u32 in 0..worlds_most? = by
-  if not node.worlds[by].runs() { other = node.next_world(false) }
-  node.pace_with(w = &w, other = other, later = false, now = now)
 }
 
 // Ends w, whose question has its answer or is there no more, and the worlds that it has started. The worker gives back
@@ -2613,10 +2524,14 @@ positional fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
   let ticks = counted()
   for round in 0..8 {
     let began = host.now_ns()
-    switch_together(host, &node, now)
+    switch_together(host, &node)
     if not attend(host, &node, now) { return never }
     let next = node.next_instant()
-    if next == never or (ticks == 0 and next > now) { return next }
+    if next == never { return never }
+    let at: u64 = wrap(node.zero + next)
+    if ticks == 0 and at > now { return at }
+    // All worlds are delayed by the same time, so that they stay as far apart as they are.
+    if sat(now - at) > most_late { let was = atomic_exchange(u64, address(node.zero), wrap(now - next)) }
     // Abort the batch immediately on stop or quit even if additional ticks are due.
     if node.control != .run or load(u32, quit) != 0 { return never }
     // All questions wait while an edit is ready, so that `answers_wait` comes to an end.
@@ -2647,6 +2562,7 @@ positional fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
     node.collect_questions(t)
     run_instant(host, &node, count)
     node.played = node.played or count != 0
+    node.after = sat(next + 1)
     // In the order of the worlds, whichever tick ended first.
     var ended = false
     for k in 0..count {
@@ -2665,18 +2581,8 @@ positional fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
     }
   }
   if ticks != 0 { return 0 }
-  let late = sat(now - node.next_instant())
-  if late > most_late {
-    // All worlds are delayed by the same time, so that they stay as far apart as they are.
-    let all = stack(Sets.Walk)
-    while node.used.next(&all) bound worlds_most {
-      let w = &node.worlds[all.at]
-      w.began = wrap(w.began + late)
-      w.origin = wrap(w.origin + late)
-      node.due_at(i = all.at, at = wrap(node.times[all.at] + late))
-    }
-  }
-  return node.next_instant()
+  let next = node.next_instant()
+  return if next == never then never else wrap(node.zero + next)
 }
 
 // Works out now and then, from what the instants took, whether the worlds leave time for more of them.
@@ -2716,14 +2622,14 @@ positional fn waits(node: &State, w: &World) -> bool {
   return w.scheduled != 0 and w.offer.at == wrap(w.tick + 1) and (w.tick == w.resumed or length(tape(&w)) != 0)
 }
 
-// Activates a prepared first plan, whose first tick is due at host timestamp `at` (ns), and sees to it that it is saved.
-positional fn activate(host: Host, node: &State, w: &World, now: u64, at: u64) {
+// Activates a prepared first plan, and sees to it that the world is saved.
+positional fn activate(host: Host, node: &State, w: &World, now: u64) {
   let first = w.candidate.generation
   let i = w.index
   w.current = first
   w.generations[first].state = .running
   w.hash_state(g = &w.generations[first], t = w.tick, out = w.hash)      // For a fault in the first tick.
-  node.paced(w = &w, g = &w.generations[first], at = at, t = w.tick)
+  node.paced(&w)
   let was = atomic_exchange(u64, address(w.shown), (w.generations[first].number << 2) | u64(first))
   node.saver.at = min(node.saver.at, sat(now + save_every))
   w.done = w.has_answered()
@@ -3031,6 +2937,7 @@ positional fn started(host: Host, node: &State, w: &World, resumes: bool, checkp
   if resumes {
     w.from = checkpoint
     w.epoch = held.epoch
+    w.ahead = wrap(held.moment - t)
     w.chain = held.chain
     w.hash = held.state
     // Advance the replay cursor past ticks already covered by the checkpoint.
@@ -3232,7 +3139,7 @@ export fn scene(node: &State, i: u32, out: &Scene) -> u64 {
   out.frame = g.frame
   out.present = g.present
   out.rate = g.rate
-  out.origin = w.origin
+  out.origin = wrap(atomic_add(u64, address(node.zero), 0) + w.origin)
   return shown >> 2
 }
 
@@ -3507,6 +3414,7 @@ positional fn compose(w: &World, body: &Identities.Checkpoint) {
   body.init_checkpoint(&w.identity)
   body.epoch = w.epoch
   body.tick = w.tick
+  body.moment = w.moment()
   body.chain = w.chain
   body.plan = w.generations[w.current].plan
   body.state = w.hash
