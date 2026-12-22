@@ -89,16 +89,15 @@ export positional fn add(pool: &Pool, a: Whole, b: Whole) -> Whole {
   if b.size == 0 { return a }
   let x = pool.magnitude(a)
   let y = pool.magnitude(b)
-  let count = max(length(x), length(y))
-  if (a.size < 0) == (b.size < 0) {
-    // One word more, for a carry.
-    let room = pool.next(count + 1)
+  let alike = (a.size < 0) == (b.size < 0)
+  // Only a sum of equal signs can have a carry, which takes one word more.
+  let room = pool.next(max(length(x), length(y)) + (if alike then 1 else 0))
+  if alike {
     let _ = BigIntegers.add(a = x, b = y, out = &room)
     return pool.taken(room, a.size < 0)
   }
   // The smaller magnitude is subtracted from the larger one, whose sign the result has. If the first try fails, the
   // second one writes every word of the room again.
-  let room = pool.next(count)
   if BigIntegers.subtract(a = x, b = y, out = &room) { return pool.taken(room, a.size < 0) }
   let _ = BigIntegers.subtract(a = y, b = x, out = &room)
   return pool.taken(room, b.size < 0)
