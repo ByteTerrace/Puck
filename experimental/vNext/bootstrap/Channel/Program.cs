@@ -3,7 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Puck.Crypto;
-using Puck.Executables;
+using Puck.Compiler;
 using Puck.Formats;
 
 namespace Puck.Channel;
@@ -131,7 +131,7 @@ public static class Program {
             var bytes = File.ReadAllBytes(path);
             CheckStub("win", bytes);
             var temporary = path + ".signing";
-            File.WriteAllBytes(temporary, Authenticode.Sign(Path.GetFileName(path), PeSignature.Remove(bytes)!, settings));
+            File.WriteAllBytes(temporary, Authenticode.Sign(Path.GetFileName(path), Front.Stamped(bytes, out _)!, settings));
             File.Move(temporary, path, overwrite: true);
             Console.WriteLine($"signed {path} {Digest.Of(File.ReadAllBytes(path))}");
         }
@@ -171,16 +171,16 @@ public static class Program {
     /// <summary>Refuses stubs containing the public test root (<c>REL22</c>) or Windows stubs missing version/manifest identity (<c>REL24</c>).</summary>
     public static void CheckStub(string platform, byte[] stub) {
         Require.That(stub.AsSpan().IndexOf(EcdsaP384.TestRoot) < 0, "REL22", $"Stub `{platform}` embeds the public test root key. Link it with the owner's root key (`src/stub/root.puck`).");
-        Require.That(platform != "win" || PeIdentity.Read(stub) is not null, "REL24", $"Cannot read the Windows launcher manifest and version for stub `{platform}`. Link it with `--product`, `--company`, and `--version`.");
+        Require.That(platform != "win" || Front.Stamped(stub, out _) is not null, "REL24", $"Cannot read the Windows launcher manifest and version for stub `{platform}`. Link it with `--product`, `--company`, and `--version`.");
     }
 
     /// <summary>
-    /// Stamps a Windows stub identity for a release sequence, encoding sequence bits under <c>0.0.&lt;hi16&gt;.&lt;lo16&gt;</c>
-    /// and sequence/parent prefix in <see cref="ProgramIdentity.VersionText"/>. The manifest names the stub, so the stub cannot include that manifest's digest.
+    /// The version of a Windows stub for a release sequence: the sequence under <c>0.0.&lt;hi16&gt;.&lt;lo16&gt;</c>, and as text with the prefix of the parent.
+    /// The manifest names the stub, so the stub cannot include that manifest's digest.
     /// </summary>
-    public static ProgramIdentity Stamped(ProgramIdentity identity, ulong sequence, Digest parent) {
+    public static (string Version, string Text) VersionOf(ulong sequence, Digest parent) {
         Require.That(sequence <= uint.MaxValue, "REL25", $"Release sequence {sequence} exceeds the Windows version limit of {uint.MaxValue}. Start a new channel.");
-        return identity with { Version = string.Create(CultureInfo.InvariantCulture, $"0.0.{sequence >> 16}.{sequence & 0xFFFF}"), VersionText = string.Create(CultureInfo.InvariantCulture, $"sequence {sequence}, parent {parent.ToString()[..16]}") };
+        return (string.Create(CultureInfo.InvariantCulture, $"0.0.{sequence >> 16}.{sequence & 0xFFFF}"), string.Create(CultureInfo.InvariantCulture, $"sequence {sequence}, parent {parent.ToString()[..16]}"));
     }
 
     /// <summary>
@@ -188,18 +188,18 @@ public static class Program {
     /// </summary>
     /// <remarks>Changing stub bytes forces every player launcher to restart. Signed releases never reuse an unsigned or untrusted prior stub.</remarks>
     static async Task<byte[]> StubFor(ChannelClient client, Manifest? parent, byte[] stub, SigningSettings? signing) {
-        var mine = PeIdentity.Read(stub)!;
         if (parent?.Stubs.FirstOrDefault(s => s.Platform == "win") is { } last) {
             var held = await client.SendAsync("GET", $"/o/{last.Hash}");
             Require.That(held.Status == 200 && Digest.Of(held.Body) == last.Hash, "REL26", $"Cannot retrieve verified prior Windows stub `{last.Hash}`. Check HTTP status `{held.Head.StartLine}` and the content digest.");
-            var signed = PeSignature.Has(held.Body);
-            if (PeIdentity.Read(held.Body) is { } kept && PeIdentity.Stamp(stub, mine with { Version = kept.Version, VersionText = kept.VersionText }).AsSpan().SequenceEqual(PeSignature.Remove(held.Body))
+            // Both with one version, and without a signature.
+            if (Front.Stamped(held.Body, out var signed, "0.0.0.0") is { } kept && kept.AsSpan().SequenceEqual(Front.Stamped(stub, out _, "0.0.0.0"))
                 && (signing is null || signed && Authenticode.Trust(held.Body) == 0)) {
                 return held.Body;
             }
             Require.That(signing is not null || !signed, "REL30", "Refusing to replace a signed Windows stub with an unsigned one. Provide `signing=<settings file>`.");
         }
-        var stamped = PeIdentity.Stamp(stub, Stamped(mine, (parent?.Sequence ?? 0) + 1, parent?.Name ?? Digest.Zero));
+        var (version, text) = VersionOf((parent?.Sequence ?? 0) + 1, parent?.Name ?? Digest.Zero);
+        var stamped = Front.Stamped(stub, out _, version, text)!;
         return signing is null ? stamped : Authenticode.Sign("stub win", stamped, signing);
     }
 

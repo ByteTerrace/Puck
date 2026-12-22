@@ -1,7 +1,6 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
-using Puck.Executables;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -378,32 +377,5 @@ public static class Linker {
         }
         return new Pkm(interfaceHash, text, constants.ToArray(), imports,
             exports.Select((e, i) => code.Function(e.Name) is var f ? new PkmExport((uint)i, (uint)f.Offset, (uint)f.Size, e.Signature.Hash) : null!).ToArray(), rows, (uint)framed.Count);
-    }
-
-    /// <summary>Builds an <see cref="ExecutableImage"/> with relocation records for the executable writers (<c>bootstrap/Executables</c>) to patch.</summary>
-    public static ExecutableImage Executable(MachineCode code, ExecutablePlatform platform) {
-        // Deduplicate loader slots by library and symbol. Fold only the DLL name on Windows. Include the version on Linux.
-        var imports = new List<ExecutableImport>();
-        var offsets = new Dictionary<ExecutableImport, uint>();
-        var slots = new Dictionary<string, uint>(StringComparer.Ordinal);
-        foreach (var e in code.Imports) {
-            var import = new ExecutableImport(e.Library, e.Symbol, e.Version);
-            var key = platform == ExecutablePlatform.Windows ? new ExecutableImport(e.Library.ToLowerInvariant(), e.Symbol) : import;
-            if (offsets.TryAdd(key, (uint)imports.Count * 8)) {
-                imports.Add(import);
-            }
-            slots.Add(e.Name, offsets[key]);
-        }
-        var fixups = code.Fixups.Select(x => x.Target.Kind switch {
-            SymbolKind.Table => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.ReadOnly, (uint)(code.TableOffsets[x.Target.Name] + x.Past)),
-            SymbolKind.Import => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.Import, slots[x.Target.Name]),
-            SymbolKind.Cell => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.Data, (uint)(64 * code.Cells.ToList().IndexOf(x.Target.Name) + x.Past)),
-            SymbolKind.Function => throw new UnreachableException("a call is placed when the module links"),
-        }).ToList();
-        return new ExecutableImage(platform, code.Text, code.Tables, new byte[64 * code.Cells.Count],
-            imports, fixups, (uint)code.Function(Thunks.ProcessStart).Offset,
-            [.. code.Functions.Where(f => f.Unwind is not null).Select(f => new UnwindEntry((uint)f.Offset, (uint)(f.Offset + f.Size), f.Unwind))],
-            Symbols: [.. code.Functions.Select(f => new ExecutableSymbol(f.Name.Replace(' ', ':'), (uint)f.Offset, (uint)f.Size,
-                f.Name == Thunks.ProcessStart ? FrameKind.Entry : f.Unwind is null ? FrameKind.Leaf : FrameKind.Rbp, f.Name == Thunks.ProcessStart || f.Unwind is null ? null : [.. f.Epilogues.Select(e => (uint)e)]))]);
     }
 }

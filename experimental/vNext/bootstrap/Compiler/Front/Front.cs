@@ -8,13 +8,13 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// The lexer, parser and formatter, which are written in Puck (<c>src/compiler</c>). They run as machine code in this process,
+/// The lexer, parser, formatter and the other parts of the compiler that are written in Puck (<c>src/compiler</c>). They run as machine code in this process,
 /// made at the first use from the seed: the PIR of those modules as the compiler before this one made it, kept in
 /// <c>src/compiler/seed/front.pir</c> and renewed by <c>puckc seed</c>.
 /// </summary>
-public static unsafe class Front {
+public static unsafe partial class Front {
     /// <summary>The functions of <c>src/compiler/front.puck</c> that this class calls.</summary>
-    static readonly string[] Called = ["read", "keyword", "numbers", "tally", "cycles", "layout", "decode", "listed", "held", "measure", "layout_check"];
+    static readonly string[] Called = ["read", "keyword", "numbers", "tally", "cycles", "layout", "decode", "listed", "held", "measure", "layout_check", "make_program", "stamp_program", "close_program"];
     /// <summary>The codes of <c>Words.DiagCode</c>, by their number.</summary>
     static readonly string[] Codes = ["L001", "L002", "L003", "L004", "L005", "L006", "L007", "L008", "L009", "L010", "L011", "S001", "S002", "S003", "S004", "S005", "S006", "S007", "S008", "S010"];
     /// <summary>What <c>Front.read</c> holds of each list of mistakes and of misspelt keywords.</summary>
@@ -35,7 +35,7 @@ public static unsafe class Front {
     /// <summary>The seed that this compiler was built with.</summary>
     public static string Seed { get; } = Seeded();
 
-    sealed record Made(Mapped Code, nint Read, string[] Keywords, uint[] Roles, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held, nint Measure, nint LayoutCheck);
+    sealed record Made(Mapped Code, nint Read, string[] Keywords, uint[] Roles, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held, nint Measure, nint LayoutCheck, nint Make, nint Stamp, nint Close);
 
     /// <summary>Whether this code is being run to make the code of the seed, on the thread that asked for it or on one that it started.</summary>
     static readonly AsyncLocal<bool> within = new();
@@ -65,11 +65,11 @@ public static unsafe class Front {
         }
         // Where the function of that place in `Called` is entered, or 0 for a seed from before it.
         nint Entered(int k) => at[k] < 0 ? 0 : code.Base + at[k];
-        return new Made(code, Entered(0), [.. words], [.. roles], Entered(2), Entered(3), Entered(4), Entered(5), Entered(6), Entered(7), Entered(8), Entered(9), Entered(10));
+        return new Made(code, Entered(0), [.. words], [.. roles], Entered(2), Entered(3), Entered(4), Entered(5), Entered(6), Entered(7), Entered(8), Entered(9), Entered(10), Entered(11), Entered(12), Entered(13));
     });
 
     /// <summary>What begins the file of kept machine code, and changes with its form.</summary>
-    static ReadOnlySpan<byte> Mark => "puck front 8\n"u8;
+    static ReadOnlySpan<byte> Mark => "puck front 9\n"u8;
 
     /// <summary>
     /// Where this compiler keeps the machine code of its front end between processes, in the user's own data beside the copy of puckc that
