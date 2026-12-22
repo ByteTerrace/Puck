@@ -8,30 +8,40 @@ namespace Puck.Compiler;
 
 /// <summary>On-disk content-addressed cache of compiled artifacts and passing example results.</summary>
 /// <remarks>Missing, unreadable, or corrupted entries are silently recomputed from source.</remarks>
-public sealed class Shelf(string directory) {
+/// <param name="directory">Where entries are kept.</param>
+/// <param name="ahead">A second directory to take entries from, which is not written, or null.</param>
+public sealed class Shelf(string directory, string? ahead = null) {
     /// <summary>Trim threshold in bytes. Above 256 MiB, try to evict by oldest write time down to 128 MiB.</summary>
     const long Most = 256L << 20;
 
     readonly List<(string File, Func<byte[]> Bytes)> waiting = [];
 
-    /// <summary>Returns a cache under <c>out/kept</c> in the working or compiler checkout, otherwise under <c>kept</c> in <paramref name="output"/>.</summary>
-    public static Shelf Of(string output) => new(Path.Combine((Programs.Home() ?? Programs.Home(AppContext.BaseDirectory)) is { } home ? Path.Combine(home, "out") : output, "kept"));
+    /// <summary>Where <c>puckc ahead</c> keeps what every first run needs: beside the compiler's binaries, in a directory for this build of the compiler.</summary>
+    internal static string Ahead => Path.Combine(AppContext.BaseDirectory, "ahead", CompilerIdentity.Running.ToString());
+
+    /// <summary>Returns a cache under <c>out/kept</c> in the working or compiler checkout, otherwise under <c>kept</c> in <paramref name="output"/>. It also takes what is in <see cref="Ahead"/>.</summary>
+    public static Shelf Of(string output) => new(Path.Combine((Programs.Home() ?? Programs.Home(AppContext.BaseDirectory)) is { } home ? Path.Combine(home, "out") : output, "kept"), Ahead);
 
     // Include the running compiler and runtime identity in filenames so cache keys need not include them.
-    string FileOf(string kind, Digest key) => Path.Combine(directory, Hash.Tagged("puck.kept.v1", new ByteWriter().D(CompilerIdentity.Running).D(key).Str(kind).ToArray()).ToString());
+    static string NameOf(string kind, Digest key) => Hash.Tagged("puck.kept.v1", new ByteWriter().D(CompilerIdentity.Running).D(key).Str(kind).ToArray()).ToString();
 
     // Bind the filename into the checksum so swapped cache files fail verification.
     static Digest Seal(string file, ReadOnlySpan<byte> bytes) => Digest.Of(new ByteWriter().Str(Path.GetFileName(file)).Bytes(bytes).ToArray());
 
     /// <summary>Returns cached bytes for <paramref name="kind"/> and <paramref name="key"/>, or null on miss or error.</summary>
     public byte[]? Take(string kind, Digest key) {
-        var file = FileOf(kind, key);
+        var name = NameOf(kind, key);
+        return Read(Path.Combine(directory, name), true) ?? (ahead is null ? null : Read(Path.Combine(ahead, name), false));
+    }
+
+    /// <param name="touch">Whether to mark the entry as used, for <see cref="Trim"/>.</param>
+    static byte[]? Read(string file, bool touch) {
         try {
             if (!File.Exists(file) || File.ReadAllBytes(file) is not { Length: >= Digest.Size } bytes || Seal(file, bytes.AsSpan(Digest.Size)) != new Digest(bytes.AsSpan(0, Digest.Size))) {
                 return null;
             }
             // Update last-write timestamp at most once per day for LRU eviction.
-            if (File.GetLastWriteTimeUtc(file) is var used && used < DateTime.UtcNow.AddDays(-1)) {
+            if (touch && File.GetLastWriteTimeUtc(file) is var used && used < DateTime.UtcNow.AddDays(-1)) {
                 File.SetLastWriteTimeUtc(file, DateTime.UtcNow);
             }
             return bytes[Digest.Size..];
@@ -42,7 +52,7 @@ public sealed class Shelf(string directory) {
 
     /// <summary>Queues a byte producer for deferred execution by <see cref="Write"/>.</summary>
     public void Keep(string kind, Digest key, Func<byte[]> bytes) {
-        var file = FileOf(kind, key);
+        var file = Path.Combine(directory, NameOf(kind, key));
         lock (waiting) waiting.Add((file, bytes));
     }
 
@@ -120,8 +130,8 @@ static class Records {
 
     public static ByteWriter Part(this ByteWriter w, ReadOnlySpan<byte> bytes) => w.U32(bytes.Length).Bytes(bytes);
     public static ReadOnlySpan<byte> Part(this ref ByteReader r) => r.Bytes(r.I32("length"), "part");
-    static ByteWriter Text(this ByteWriter w, string text) => w.Part(Encoding.UTF8.GetBytes(text));
-    static string Text(this ref ByteReader r) => Encoding.UTF8.GetString(r.Part());
+    public static ByteWriter Text(this ByteWriter w, string text) => w.Part(Encoding.UTF8.GetBytes(text));
+    public static string Text(this ref ByteReader r) => Encoding.UTF8.GetString(r.Part());
     static ByteWriter Maybe(this ByteWriter w, string? text) => text is null ? w.U8(0) : w.U8(1).Text(text);
     static string? Maybe(this ref ByteReader r) => r.U8("whether") == 0 ? null : r.Text();
 

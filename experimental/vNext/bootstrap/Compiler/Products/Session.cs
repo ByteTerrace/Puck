@@ -17,13 +17,6 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
     /// <summary>Gets all encoded module and world artifacts keyed by content digest.</summary>
     public IEnumerable<KeyValuePair<Digest, byte[]>> Products => Modules.Values.SelectMany(m => m.Bytes).Concat(Worlds.SelectMany(w => w.Bytes)).DistinctBy(p => p.Key);
 
-    /// <summary>Links synthesized example functions with their pure callees without a plan or host.</summary>
-    public Pir.Module ExampleCode(ModuleSymbol examples, out string[] roots) {
-        var pir = Lowering.Lower(examples);
-        roots = [.. pir.Functions.Select(f => f.Name).Where(n => n.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal))];
-        return Linked(pir, roots);
-    }
-
     internal Pir.Module Linked(Pir.Module pir, IReadOnlyList<string> roots) => Bodies.Linked(pir, roots, name => Modules.GetValueOrDefault(name)?.Pir);
 }
 
@@ -32,21 +25,10 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
 public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
     /// <summary>Caches each function's checked body, post-inlining body, and machine code across builds in this session (<see cref="Compiler.Pieces"/>).</summary>
     public Pieces FunctionPieces { get; } = pieces ?? new();
-    /// <summary>Optional subdivision count for range proofs (used by tests; 1 also disables the polynomial rule of <c>spec/lang.md §4</c>).</summary>
-    public int? Pieces { get; init; }
-
-    /// <summary>Test-only fault-injection selector for deferred <c>let</c> bindings; 0 disables injection.</summary>
-    public int LetsPlant { get; init; }
-    /// <summary>Test-only counter for the expressions that the checker binds.</summary>
-    public System.Runtime.CompilerServices.StrongBox<long>? Binds { get; init; }
-    /// <summary>Test-only selector disabling individual range-inference facts by number (<c>front/ranges</c>); 0 disables selection.</summary>
-    public int FactsPlant { get; init; }
     /// <summary>Test-only: receives each check that could reuse cached bodies, with its messages and the same check made from nothing.</summary>
     public Action<ModuleSymbol, IReadOnlyList<Diagnostic>, Func<(ModuleSymbol Module, IReadOnlyList<Diagnostic> Said)>>? Rechecks { get; init; }
     /// <summary>Test-only: generates the code of each module before the next one is checked, and not beside it.</summary>
     public bool InOrder { get; init; }
-    /// <summary>Test-only: emits a preceding statement before each formula operand (matching lowering) to verify values stay preserved.</summary>
-    public bool Scattered { get; init; }
 
     /// <summary>Minimum module cache capacity. Allow twice the current module count to accommodate successive edits.</summary>
     const int MostBuilt = 64;
@@ -83,9 +65,21 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         foreach (var (key, whole) in other.built) {
             if (built.TryGetValue(key, out var known) && known.Source == whole.Source) {
                 // What this session said and still has to say of the module's blocks stands.
-                built[key] = whole with { Examples = known.Examples, ExamplesAsked = known.ExamplesAsked, Held = known.Held, Aside = known.Aside, Remark = known.Remark };
+                built[key] = whole with { Examples = known.Examples, Reached = known.Reached, ExamplesAsked = known.ExamplesAsked, Held = known.Held, Aside = known.Aside, Remark = known.Remark };
                 if (latest.GetValueOrDefault(whole.Name)?.TextKey == key) latest[whole.Name] = built[key];
             }
+        }
+    }
+
+    /// <summary>Begins with the modules that <paramref name="first"/> has compiled, so that several sessions compile what they share once. <paramref name="first"/> may compile nothing after this.</summary>
+    /// <remarks>
+    /// Keys are of content, so a module stands here if it has the same text and its imports answer alike. A product from the build cache checks its module
+    /// again on demand with the pieces of <paramref name="first"/>, which no two threads may use at once: this session takes those from the cache itself.
+    /// </remarks>
+    internal void Follow(Session first) {
+        foreach (var (source, tree) in first.parsed) parsed.TryAdd(source, new(tree.Tree, tree.Errors));
+        foreach (var (key, product) in first.built) {
+            if (product.LateSymbol is null) built.TryAdd(key, product);
         }
     }
 
@@ -104,11 +98,6 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
 
     /// <param name="beside">Whether modules generate their code beside the checks of those that follow.</param>
     Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages, bool checking, bool beside) {
-        Formula.Asked.Value = Pieces;
-        Checker.LetsPlant.Value = LetsPlant;
-        Checker.Binds.Value = Binds;
-        Checker.FactsPlant.Value = FactsPlant;
-        Checker.Scattered.Value = Scattered;
         FunctionPieces.Begin();
         stages ??= new Stages();
         var errors = new Diagnostics();
@@ -271,7 +260,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 return told.All;
             }
             var known = parsed[tree.Source];
-            var offered = Compiler.Pieces.Faceless ? "" : string.Join('\n', tree.Root.Nodes.SelectMany(Checker.ImportsOf).Select(i => i.Name).Distinct()
+            var offered = string.Join('\n', tree.Root.Nodes.SelectMany(Checker.ImportsOf).Select(i => i.Name).Distinct()
                 .Select(i => !faces.TryGetValue(i, out var face) ? $"{i} is unknown" : face is null ? $"{i} is broken" : $"{i} {face.Hash} without {string.Join(' ', face.Untold.Order(StringComparer.Ordinal))}"));
             if (known.Comments is not { } comments || comments.Offered != offered) {
                 var said = new Diagnostics();
@@ -581,28 +570,28 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
 
         // Cache passing example runs until the module text, build key, or queried dependencies change.
         ModuleProduct Shown(ModuleProduct p) {
-            p = p with { Examples = null, TestsCached = false, Held = null, ExamplesAsked = [], Aside = [], Migrated = migrate is { } own ? Builder.Tokens(own) : null, Remark = Idle(p) };
+            p = p with { Examples = null, Reached = null, TestsCached = false, Held = null, ExamplesAsked = [], Aside = [], Migrated = migrate is { } own ? Builder.Tokens(own) : null, Remark = Idle(p) };
             if (syntax.Child(SyntaxKind.Example) is null) {
                 return p;
             }
             var (wrong, right) = (new Diagnostics(), Builder.Key(p.BuildKey, Builder.Source(syntax, name, true), []));
-            if (shelf?.Take("right", right) is { } kept && Right(kept) is { } asked) {
-                return p with { ExamplesAsked = asked, TestsCached = (ours || !source.Standard) && syntax.All(SyntaxKind.Example).Any(s => !Checker.IsUsual(s)) };
+            if (shelf?.Take("right", right) is { } kept && Right(kept) is var (asked, reach)) {
+                return p with { ExamplesAsked = asked, Reached = reach, TestsCached = (ours || !source.Standard) && syntax.All(SyntaxKind.Example).Any(s => !Checker.IsUsual(s)) };
             }
             var examples = Examples(wrong, p.Answers);
-            p = p with { Examples = examples, ExamplesAsked = examples!.Asked, Aside = wrong.All };
+            p = p with { Examples = examples, Reached = Reach.Of(examples!), ExamplesAsked = examples!.Asked, Aside = wrong.All };
             if (wrong.Any || shelf is null) {
                 return p;
             }
             var rests = p.ExamplesAsked.Concat(Doors.Calls(examples, imports, below)).ToList();
-            void Keep(bool held) => shelf.Keep("right", right, () => new ByteWriter().U8(held ? 1 : 0).Questions(rests).ToArray());
+            void Keep(bool held) => shelf.Keep("right", right, () => p.Reached!.To(new ByteWriter().U8(held ? 1 : 0).Questions(rests)).ToArray());
             Keep(false);
             return p with { Held = () => Keep(true) };
         }
 
-        (string, Digest)[]? Right(byte[] kept) {
+        ((string, Digest)[] Asked, Reach Reach)? Right(byte[] kept) {
             var r = Records.Reader(kept);
-            return (r.U8("whether they held") != 0 || source.Standard && !ours) && r.Questions() is var asked && Holds(asked) ? asked : null;
+            return (r.U8("whether they held") != 0 || source.Standard && !ours) && r.Questions() is var asked && Holds(asked) ? (asked, Reach.From(ref r)) : null;
         }
     }
 

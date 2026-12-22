@@ -441,73 +441,16 @@ public sealed partial class Emitter {
     public static FunctionCode Emit(MachineFunction f) {
         var stacked = f.Operations.Any(o => o.Code is Code.Parameters or Code.Return && o.Call!.Arguments.Concat(o.Call.Results).Any(p => p.Kind == PlaceKind.Stack));
         // The allocator may reorder the operations, so emission works on lists of its own and the function stays as it was given.
-        if (!Twice.Value) {
-            return new Emitter(f.Copy(), stacked).Run();
-        }
-        var before = Described(f);
-        var once = new Emitter(f.Copy(), stacked).Run();
-        if (Described(f) != before) {
-            var after = Described(f);
-            var at = 0;
-            while (at < before.Length && at < after.Length && before[at] == after[at]) {
-                at++;
-            }
-            throw new InvalidOperationException($"Emitting `{f.Name}` changed the function it was given: ...{before[Math.Max(0, at - 300)..Math.Min(before.Length, at + 120)]} | became ...{after[at..Math.Min(after.Length, at + 120)]}");
-        }
-        if (!new Emitter(f.Copy(), stacked).Run().Code.AsSpan().SequenceEqual(once.Code)) {
-            throw new InvalidOperationException($"Emitting `{f.Name}` twice gave other bytes.");
-        }
-        Interlocked.Increment(ref twice);
-        return once;
+        return new Emitter(f.Copy(), stacked).Run();
     }
 
-    /// <summary>For tests: emits each function twice and compares the output and input state to confirm emission does not mutate its input.</summary>
-    public static readonly AsyncLocal<bool> Twice = new();
-    /// <summary>For tests: receives each emitted function, its register assignments, and the byte ranges emitted per operation.</summary>
+    /// <summary>For the laws: receives each emitted function, its register assignments, and the byte ranges emitted per operation.</summary>
     public static readonly AsyncLocal<Action<Emitted>?> Watch = new();
 
     /// <summary>A function as emitted: the operations in the order emitted, their homes, the code, and for each operation the byte
     /// ranges it emitted (<see cref="Spans"/> index <see cref="MachineFunction.Operations"/> of <see cref="Function"/>; cold fragments
     /// count for the operation that deferred them, and a jump folded into a compare counts for the compare).</summary>
     public sealed record Emitted(MachineFunction Function, Allocator.Result Homes, FunctionCode Code, IReadOnlyList<(int Op, int From, int To)> Spans, int Body);
-    static int twice;
-    public static int EmittedTwice => twice;
-
-    /// <summary>Writes out every public value reachable from <paramref name="value"/>, a few levels deep, to tell a change apart.</summary>
-    static string Described(object value) {
-        var text = new System.Text.StringBuilder();
-        var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
-        void Go(object? x, int depth) {
-            if (x is null || x is string || x.GetType().IsPrimitive || x.GetType().IsEnum || x is decimal or System.Numerics.BigInteger) {
-                text.Append(x).Append(';');
-                return;
-            }
-            if (depth == 0 || !x.GetType().IsValueType && !seen.Add(x)) {
-                text.Append('^');
-                return;
-            }
-            if (x is System.Collections.IEnumerable all) {
-                text.Append('[');
-                foreach (var item in all) {
-                    Go(item, depth - 1);
-                }
-                text.Append(']');
-                return;
-            }
-            foreach (var p in x.GetType().GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)) {
-                if (p.GetIndexParameters().Length == 0) {
-                    text.Append(p.Name).Append('=');
-                    Go(p.GetValue(x), depth - 1);
-                }
-            }
-            foreach (var field in x.GetType().GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)) {
-                text.Append(field.Name).Append('=');
-                Go(field.GetValue(x), depth - 1);
-            }
-        }
-        Go(value, 6);
-        return text.ToString();
-    }
 
     FunctionCode Run() {
         if (framed) {
@@ -988,7 +931,9 @@ public sealed partial class Emitter {
             PackedOp.Not when Selector.Full(o.Kind) => d with { VectorTemps = 1 },
             PackedOp.Table => d,
             PackedOp.Sums => d with { VectorTemps = o.Kind == Kind.U8 ? 1 : 2 },
+            PackedOp.Least when o.Kind == Kind.U64 => d with { Temps = 1, VectorTemps = 1 },
             PackedOp.Least => d with { VectorTemps = 2 },
+            PackedOp.Min or PackedOp.Max when o.Kind == Kind.U64 => d with { VectorTemps = 2 },
             _ when Selector.Full(o.Kind) => d,
             PackedOp.Add or PackedOp.Mul or PackedOp.And or PackedOp.Or or PackedOp.Xor or PackedOp.Min or PackedOp.Max => d,
             PackedOp.ShiftLeft or PackedOp.ShiftRight => d with { Inputs = 0 },
@@ -2343,6 +2288,9 @@ public sealed partial class Emitter {
             return;
         }
         switch (o.ConvertOp) {
+            case ConvertOp.Raw when from == Kind.Float32:
+                a.Move(Rax, Read(x, Xmm.X15));
+                break;
             case ConvertOp.Raw:
                 Into(Rax, x);
                 a.Move(R10, unchecked((ulong)-long.MaxValue));

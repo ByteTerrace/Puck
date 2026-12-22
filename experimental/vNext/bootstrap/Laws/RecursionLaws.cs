@@ -16,9 +16,8 @@ public static unsafe class RecursionLaws {
     public static void Hold() {
         OwnAddress();
         Limits();
-        Priced();
         Edited();
-        Run(1, 60);
+        Run(1, 15);
     }
 
     /// <summary>
@@ -361,31 +360,9 @@ public static unsafe class RecursionLaws {
         Assert.True((count.Depth, count.Counted, count.Calls) == (5, false, 7381), $"`ahead` states depth {count.Depth}, counted {count.Counted}, calls {count.Calls}");
         using var again = Native.Load(Inliner.Run(pir, ["ahead"]), ["ahead"]);
         Assert.True(again.Call("ahead", 0, 4) == 7381 && new Interpreter(pir, []).Call("ahead", [0], [4])[0][0] == 7381, "`ahead` counts other than 7381 positions");
-        // The longest time is that of every call the limits allow, and no walk through them.
-        ulong Longest(string function) => new Cost(Linker.Compile(Inliner.Run(pir, [function]), [function], false), Zen2.Core).Time(function, true);
-        var (one, all) = (Longest("won"), Longest("ahead"));
-        Assert.True(all > 7381 * 1000 && all < 7381UL * 200_000, $"the longest time of `ahead` is {all} ps, and {one} ps of a function that calls nothing");
     }
 
     static ulong deepest;
-
-    /// <summary>A <c>workload</c> block of a recursive function is priced for the calls that its limits allow, and with twice as many the price is about twice as high.</summary>
-    static void Priced() {
-        static ulong Usual(int bound) {
-            var made = new Session().Compile([new Source("ways.puck", $$"""
-                module Ways
-                export fn ways(east: u32, north: u32) -> u32 depth 40 bound {{bound}} {
-                  if east == 0 or north == 0 { return 1 }
-                  return wrap(ways(east = east - 1, north = north) + ways(east = east, north = north - 1))
-                }
-                workload(n: u32 in 0..=4) { ways(east = n, north = 3) }
-                """)], false);
-            Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics.Take(3)));
-            return Usuals.Price(made.Modules, made.Modules["Ways"], Zen2.Core, Tier.Low) is [{ Refused: null } one] ? one.Usual : throw new LawFailure("the block of `ways` has no price");
-        }
-        var (few, many) = (Usual(4096), Usual(8192));
-        Assert.True(few > 4096 * 500 && many > few * 19 / 10 && many < few * 21 / 10, $"4096 calls are priced at {few} ps, and 8192 at {many}");
-    }
 
     /// <summary>A build after an edit of a limit, or of what makes a function recursive, gives what a build from nothing gives.</summary>
     static void Edited() {

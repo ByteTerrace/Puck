@@ -24,7 +24,7 @@ Scalar size and alignment are 1 (`bool` `0` or `1`, `u8`, `i8`),
 | `[T; N]` (`N ≥ 1`) | `N × round(s, a)` | `a` |
 | struct | members in declaration order at `round(previous end, member alignment)`, size `round(end, alignment)` | largest member alignment (1 if empty) |
 | `pool<T, N>` (state format only) | [§3](#3-pools-handles-generations) | `max(8, a)` |
-| `handle<pool>` (state format only) | 12 (`u32 index`, `u32 generation`, `u32 number`) | 4 |
+| `handle<pool>` (state format only) | 16 (`u32 index`, `u32 generation`, `u64 number`) | 8 |
 | enum with payloads or optional value `T?` (state only) | below | below |
 | payload-free enum or flag set (state only) | its underlying integer type (`u8`..`i64`) | its underlying integer type |
 
@@ -37,14 +37,15 @@ to `max(8, a)` and round the size up to that alignment. Zero unused bytes.
 ## 3. Pools, handles, generations
 
 A [population](lang.md#populations) lies in the state as `pool<T, N>`, and the name of a member as a `handle`.
-The [layout format](../bootstrap/Formats/Layout.cs) defines `pool<T, N>` with `W = ceil(N / 64)` and slot stride `round(s, a)`.
+[`Measures`](../src/std/measures.puck) defines `pool<T, N>` with `W = ceil(N / 64)` and slot stride `round(s, a)`.
 
 | Offset | Field |
 |---|---|
 | `0` | `occupancy: [u64; W]`: bit `i % 64` of word `i / 64` is 1 while slot `i` is live; bits `≥ N` are zero |
 | `8W` | `generation: [u32; N]` |
-| `8W + 4N` | `number: u32`: tells the pool from all others of its world |
-| `round(8W + 4N + 4, a)` | `slot: [T; N]` at `slots`. Total pool size is `round(slots + N × stride, max(8, a))` |
+| `round(8W + 4N, 8)` | `number: u64`: tells the pool from all others of its world |
+| `round(8W + 4N, 8) + 8` | `made: u64`, only where the members hold pools: how many pools the pool has made for its members |
+| `round(round(8W + 4N, 8) + 8 + M, a)`, `M` 8 where there is `made`, else 0 | `slot: [T; N]` at `slots`. Total pool size is `round(slots + N × stride, max(8, a))` |
 
 Generations start at zero. The allocation rule picks the lowest free slot
 below generation `0xFFFFFFFF`, sets its bit, increments its generation
@@ -53,12 +54,15 @@ and returns the index and new generation. With no eligible slot it returns
 retiring the slot at `0xFFFFFFFF`.
 
 A live handle `(i, g, n)` names the occupied slot `i` of generation `g ≠ 0`
-in the pool of number `n`. `(0, 0, 0)` is null. A pool gets its number when it begins: the first four bytes of
+in the pool of number `n`. `(0, 0, 0)` is null. A pool that a plan brings gets its number when it begins: its upper 32 bits are the first four bytes of
 `SHA-256("puck.population.v1" ‖ 0 ‖ str instance ‖ way ‖ u64 tick)`, with the oldest key of its module instance and
-the tick whose plan brought it, 0 at genesis. `way` leads from the state to the pool: `str key` for a member and
+the tick whose plan brought it, 0 at genesis, and its lower 32 bits are zero. `way` leads from the state to the pool: `str key` for a member and
 `u32 index` for an element, so `camps[3].army` has another number than `camps[4].army`. A migration carries the number over with the pool. So instances of one
 module tell their members apart, and one that was taken out and comes back is another. In examples the pools of a state
-are numbered from 0 on. The pool can be one of another
+are numbered from 0 on, in the upper half too. A pool in a member of a pool is made when `add` makes the member: its number is
+the number of the pool that holds the member, plus its `made` after one more, so the first is the pool's number plus 1 and
+none is the pool's own. After 2^32 - 1 pools made, `add` gives `none` for good. The restore check refuses a live member whose
+pools have numbers that its pool has not made. A local population, whose number is 0, cannot hold members with pools. The pool can be one of another
 block of the same world. Worlds exchange no handles: [a name](lang.md#populations) means nothing in another world.
 
 Growth zero-extends the pool. [Migration](plan.md#6-migration-programs)
@@ -69,7 +73,7 @@ removed range (`nullh`) so they cannot revive on regrowth.
 
 ```
 off  size  field
-0    8     magic 50 55 43 4B 4C 41 59 01 ("PUCKLAY", version 1; LAY02)
+0    8     magic 50 55 43 4B 4C 41 59 02 ("PUCKLAY", version 2; LAY02)
 8    4     rule: 1 state, 2 gpu
 12   4     size of the block
 16   4     alignment of the block
@@ -174,9 +178,10 @@ instances, state fields and members by key or `was`.
   - A seat or port starts empty, and the next input fills it.
   - An ask keeps its world, and each place keeps its record. If the type of the question or answer changed, a place
     keeps only `answered`, and an open question is withdrawn: `waits` is false, `asked` is `answered`,
-    and no answer comes. It was not decided, for an [edit](input.md#under-an-edit) waits for decided answers.
+    and no answer comes. It was not decided, for an [edit](input.md#under-an-edit) waits for decided answers, or a script
+    works on it, and nobody takes that answer.
     More places start empty, and fewer places withdraw the questions of the others.
-  - Rows keep world, place and `decided`, and lose an answer of another type. Fewer rows are refused (`LAY08`), or
+  - Rows keep world, place, `decided` and `runs`, and lose an answer of another type. Fewer rows are refused (`LAY08`), or
     dropped with a note by `puckc run`.
 - From T to `T?`, initialize `some` and migrate into its payload.
   The reverse requires an authored migration (`LAY08`).
@@ -185,8 +190,8 @@ instances, state fields and members by key or `was`.
   the new payload, then migrate the old one recursively unless its key
   is in `bare`. Enum–integer changes require an authored migration (`LAY08`).
 - A [script](lang.md#scripts) is a field of `due: u64` and an enum `at` of `none`, `start` and one variant for each `wait`, named
-  `<text>_<nth>_of_<count>`. Its variants need no successor. A script goes on where its key is still there and holds no new local.
-  Else it stops, which a `gone` op with `kept` 0 reports in `puckc run`, and other plans refuse with `LAY07`. The field `_clock` of a
+  `<text>_<nth>_of_<count>`. One that returns something also has `answer`, an optional value. The variants need no
+  successor. A script goes on where its key is still there and holds no new local. Else it stops, which a `gone` op with `kept` 0 reports in `puckc run`, and other plans refuse with `LAY07`. The field `_clock` of a
   module whose passes show `left` comes and goes. So does `_due: [u64; n]`, the last field of a module whose populations have scripts
   in their members. For each such population, in the order of the fields, it has a word for each 64 places with a tick before which
   none of their scripts goes on, and then a bit for each place that `add` has given since a tick last looked for scripts there. No
@@ -262,7 +267,7 @@ The slice's `shape` has `pos` and `vel`, both `fixed64x2`, at offsets 0 and 16. 
 32 bytes aligned to 8. All defaults are zero, so there are no default runs. The 98 descriptor bytes are
 
 ```text
-50 55 43 4b 4c 41 59 01 01 00 00 00 20 00 00 00
+50 55 43 4b 4c 41 59 02 01 00 00 00 20 00 00 00
 08 00 00 00 03 00 00 00 02 00 00 00 00 00 00 00
 0a 00 00 00 10 00 00 00 00 00 00 00 02 00 00 00
 12 00 00 00 02 00 00 00 03 00 70 6f 73 03 00 70

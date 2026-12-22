@@ -1,0 +1,316 @@
+/// Text in UTF-8: whether bytes are well formed, where they stop being so, how many scalars they hold, and one scalar.
+///
+/// Well formed are the sequences of RFC 3629 (2003), section 4: one byte below 0x80, or a lead byte and one to three
+/// tails of 0x80 to 0xBF, where the lead narrows its first tail so that no scalar is written longer than it must be (E0
+/// takes A0 to BF, F0 takes 90 to BF), none is a surrogate (ED takes 80 to 9F) and none lies past U+10FFFF (F4 takes 80
+/// to 8F). The leads C0, C1 and F5 to FF begin nothing.
+///
+/// Whether bytes are well formed is asked of an automaton of the module Automata, which takes a byte in one load and
+/// one shift. It has twelve states, as orlp's has (orlp.net/blog/utf8-dfa, 2023): between scalars, a state for coming
+/// in at any byte of well-formed text, and the begun sequences apart by how many bytes they have taken, so that the
+/// place where a sequence began is known when a byte rejects. In front of the automaton go the stretches of ASCII, 32
+/// bytes and then 8 bytes at a test: a byte below 0x80 moves the state between scalars to itself. Long stretches past
+/// ASCII run as four streams side by side, each later one from the coming-in state four bytes early: any four bytes of
+/// well-formed text hold the first byte of a scalar, where the stream falls into step, so the first ill-formed byte is
+/// rejected by the stream that owns it.
+///
+/// One scalar is read by its lead (`decode`), which is what a lexer needs at a single place. An ill-formed sequence
+/// counts byte by byte: its first byte alone is the fault, and reading goes on at the next byte.
+module Utf8
+import Automata
+
+/// One scalar read from bytes: its value, how many bytes it took, and whether they were well formed. An ill-formed byte
+/// has the length 1 and the scalar 0, and past the end the length is 0.
+export struct Scalar {
+  scalar: u32
+  length: u32
+  valid: bool
+}
+
+// The states. `between` is the start and the only end.
+const between: u8 = 0
+// Coming in at any byte of well-formed text: tails pass until a scalar begins.
+const coming: u8 = 1
+// A lead of a sequence of n bytes with k taken, k of n.
+const one_of_two: u8 = 2
+const one_of_three: u8 = 3
+const two_of_three: u8 = 4
+const one_of_four: u8 = 5
+const two_of_four: u8 = 6
+const three_of_four: u8 = 7
+// The four leads that narrow their first tail.
+const lead_e0: u8 = 8
+const lead_ed: u8 = 9
+const lead_f0: u8 = 10
+const lead_f4: u8 = 11
+
+// The state that `byte` moves `state` to, or `Automata.reject`.
+fn move(state: u32 in 0..12, byte: u32 in 0..256) -> u8 {
+  let tail = byte >= 0x80 and byte <= 0xBF
+  if state == between or state == coming {
+    if byte < 0x80 { return between }
+    if tail { return if state == coming then coming else Automata.reject }
+    if byte >= 0xC2 and byte <= 0xDF { return one_of_two }
+    if byte == 0xE0 { return lead_e0 }
+    if byte == 0xED { return lead_ed }
+    if byte >= 0xE1 and byte <= 0xEF { return one_of_three }
+    if byte == 0xF0 { return lead_f0 }
+    if byte >= 0xF1 and byte <= 0xF3 { return one_of_four }
+    if byte == 0xF4 { return lead_f4 }
+    return Automata.reject
+  }
+  if state == lead_e0 { return if byte >= 0xA0 and byte <= 0xBF then two_of_three else Automata.reject }
+  if state == lead_ed { return if byte >= 0x80 and byte <= 0x9F then two_of_three else Automata.reject }
+  if state == lead_f0 { return if byte >= 0x90 and byte <= 0xBF then two_of_four else Automata.reject }
+  if state == lead_f4 { return if byte >= 0x80 and byte <= 0x8F then two_of_four else Automata.reject }
+  if not tail { return Automata.reject }
+  if state == one_of_three { return two_of_three }
+  if state == one_of_four { return two_of_four }
+  if state == two_of_four { return three_of_four }
+  return between
+}
+
+// The moves, a row of 256 for each state.
+const moves: [u8; 3072] = [for i in 0..3072 { move(state = i / 256, byte = i % 256) }]
+
+// The places of the twelve states in a word of 32 bits. `Automata.place` finds them from `moves` alone, in 47,755,244
+// walks: too long for a constant, which is given 4,194,304 steps for a call, and for a program to wait for at its
+// start. So they stand here. The words are worked out from `moves` under them, and if they did not pack `moves`, no
+// word would be made and the example below would fail.
+const placed: [u8; 12] = [2, 16, 13, 7, 30, 9, 15, 0, 22, 19, 26, 20]
+
+/// The word of each byte: a step shifts the word of the byte right by the low 5 bits of the running value.
+export const words: [u32; 256] = [for b in 0..256 {
+    let made = Automata.word(table = moves, symbols = 256, offsets = placed, bits = 32, symbol = b) else 0
+    u32(made & 0xFFFFFFFF)
+  }]
+
+/// The running value between scalars: where a run starts, and where a run of whole scalars ends.
+export const start: u32 = placed[between]
+
+/// The running value for coming in at any byte of well-formed text.
+export const midway: u32 = placed[coming]
+
+// The places that hold a state.
+const live: u32 = {
+  var set: u32 = 0
+  for s in 0..12 { set = set | (1 << (placed[s] & 31)) }
+  set
+}
+
+// How many bytes of a scalar a run has taken, by its place.
+const taken: [u8; 32] = [for p in 0..32 {
+    var bytes: u8 = 0
+    for s in 2..12 {
+      if placed[s] == p {
+        bytes = if s == two_of_three or s == two_of_four then 2 else if s == three_of_four then 3 else 1
+      }
+    }
+    bytes
+  }]
+
+const high: u64 = 0x8080808080808080
+
+example {
+  Automata.packs(table = moves, symbols = 256, offsets = placed, bits = 32)
+  rejected(state = step(state = start, byte = 0x80))
+  begun(state = step(state = step(state = start, byte = 0xF1), byte = 0x80)) == 2
+  whole(state = step(state = step(state = start, byte = 0xC3), byte = 0xA9))
+}
+
+/// Returns the running value after `byte`.
+export fn step(state: u32, byte: u8) -> u32 { return words[byte] >> (state & 31) }
+
+/// Returns whether a run has met a byte that no well-formed text has there. It stays so under every byte.
+export fn rejected(state: u32) -> bool { return (live >> (state & 31)) & 1 == 0 }
+
+/// Returns whether a run stands between scalars.
+export fn whole(state: u32) -> bool { return state & 31 == start }
+
+/// Returns how many bytes of a scalar that is not whole yet a run has taken, 0 between scalars.
+export fn begun(state: u32) -> u32 in 0..=3 { return min(taken[state & 31], 3) }
+
+/// Returns the first place at or after `from` whose byte is past ASCII, or the length of `bytes`.
+export fn past_ascii(bytes: [u8], from: u32) -> u32 {
+  let n = length(bytes)
+  var at: u64 = min(from, n)
+  while at + 32 <= n bound greatest(u32) {
+    let four = load(u64x4, bytes[at..at + 32]) & u64x4(high)
+    if four.x | four.y | four.z | four.w != 0 { break }
+    at = at + 32
+  }
+  while at + 8 <= n bound greatest(u32) {
+    let eight = load(u64, bytes[at..at + 8]) & high
+    if eight != 0 { return u32(at + (tzcnt(eight) >> 3)) }
+    at = at + 8
+  }
+  while at < n bound 8 {
+    if bytes[at] >= 0x80 { break }
+    at = at + 1
+  }
+  return u32(min(at, n))
+}
+
+property(plain: [u8], at: u32 in 0..80, from: u32 in 0..=80) {
+  let text = stack([u8; 80])
+  for i in 0..80 { text[i] = (plain[i] else 0) & 0x7F }
+  text[at] = 0x80
+  past_ascii(bytes = text, from = from) == (if from <= at then at else 80)
+}
+
+// The bytes of a stream when four run side by side, and how early the later three begin.
+const stream: u32 = 64
+const early: u32 = 4
+
+// The place where the first ill-formed sequence of `bytes[at..end]` begins, for a run that stood in `state` before
+// `at`, or none if no byte of them rejects.
+fn fault_in(bytes: [u8], at: u32, end: u32, state: u32) -> u32? {
+  var run = state
+  for i in at..end {
+    let byte = bytes[i] else { return none }
+    let next = step(state = run, byte = byte)
+    if rejected(state = next) {
+      let began: u32 = i - begun(state = run) else 0
+      return began
+    }
+    run = next
+  }
+  return none
+}
+
+/// Returns the place where the first ill-formed sequence of `bytes` begins, or none if they are well formed. A sequence
+/// that the end cuts short begins there too.
+export fn fault(bytes: [u8]) -> u32? {
+  let n = length(bytes)
+  var at: u64 = 0
+  var state = start
+  // Whether the scalar before this place was past ASCII too. A scalar alone among ASCII is read by its lead, and
+  // where they come close the automaton runs.
+  var close = false
+  while at < n bound greatest(u32) {
+    if whole(state = state) {
+      let plain = past_ascii(bytes = bytes, from = u32(at))
+      if plain != at { close = false }
+      at = plain
+      if at >= n { break }
+      if not close {
+        let one = decode(bytes = bytes, at = u32(at))
+        if not one.valid { return u32(at) }
+        at = at + one.length
+        close = true
+        continue
+      }
+    }
+    if at + 4 * stream <= n {
+      // Four streams of 64 bytes, the later three from the coming-in state four bytes before their own.
+      let second = Automata.run32(words = words, packed = midway, bytes = bytes[at + stream - early..at + stream])
+      let third = Automata.run32(
+        words = words,
+        packed = midway,
+        bytes = bytes[at + 2 * stream - early..at + 2 * stream],
+      )
+      let fourth = Automata.run32(
+        words = words,
+        packed = midway,
+        bytes = bytes[at + 3 * stream - early..at + 3 * stream],
+      )
+      let ends = Automata.run_four32(
+        words = words,
+        a = bytes[at..at + stream],
+        b = bytes[at + stream..at + 2 * stream],
+        c = bytes[at + 2 * stream..at + 3 * stream],
+        d = bytes[at + 3 * stream..at + 4 * stream],
+        states = (state, second, third, fourth),
+      ) else { return none }
+      if not (rejected(state = ends.x)
+          or rejected(state = ends.y)
+          or rejected(state = ends.z)
+          or rejected(state = ends.w)) {
+        state = ends.w
+        at = at + 4 * stream
+        continue
+      }
+    }
+    if at >= n { break }
+    var end = n
+    var after = state
+    if at + stream <= n {
+      end = at + stream
+      after = Automata.run32(words = words, packed = state, bytes = bytes[at..at + stream])
+    } else {
+      after = Automata.run32(words = words, packed = state, bytes = bytes[at..])
+    }
+    if rejected(state = after) { return fault_in(bytes = bytes, at = u32(at), end = u32(end), state = state) }
+    state = after
+    at = end
+  }
+  if not whole(state = state) {
+    let cut: u32 = n - begun(state = state) else 0
+    return cut
+  }
+  return none
+}
+
+/// Returns whether `bytes` are well-formed UTF-8.
+export fn valid(bytes: [u8]) -> bool { return fault(bytes = bytes) == none }
+
+/// Reads one scalar at `at`. An ill-formed sequence gives `valid = false` and the length 1, and a place past the end
+/// the length 0.
+export fn decode(bytes: [u8], at: u32) -> Scalar {
+  let b0 = bytes[at] else { return Scalar(scalar = 0, length = 0, valid = false) }
+  if b0 < 0x80 { return Scalar(scalar = b0, length = 1, valid = true) }
+  if b0 >= 0xC2 and b0 <= 0xDF {
+    let b1 = bytes[at + 1] else { return Scalar(scalar = 0, length = 1, valid = false) }
+    if b1 >= 0x80 and b1 <= 0xBF {
+      return Scalar(scalar = ((u32(b0) & 0x1F) << 6) | (u32(b1) & 0x3F), length = 2, valid = true)
+    }
+    return Scalar(scalar = 0, length = 1, valid = false)
+  }
+  if b0 >= 0xE0 and b0 <= 0xEF {
+    let b1 = bytes[at + 1] else { return Scalar(scalar = 0, length = 1, valid = false) }
+    let b2 = bytes[at + 2] else { return Scalar(scalar = 0, length = 1, valid = false) }
+    if b1 < 0x80 or b1 > 0xBF or b2 < 0x80 or b2 > 0xBF { return Scalar(scalar = 0, length = 1, valid = false) }
+    if b0 == 0xE0 and b1 < 0xA0 { return Scalar(scalar = 0, length = 1, valid = false) }
+    if b0 == 0xED and b1 > 0x9F { return Scalar(scalar = 0, length = 1, valid = false) }
+    let s = ((u32(b0) & 0x0F) << 12) | ((u32(b1) & 0x3F) << 6) | (u32(b2) & 0x3F)
+    return Scalar(scalar = s, length = 3, valid = true)
+  }
+  if b0 >= 0xF0 and b0 <= 0xF4 {
+    let b1 = bytes[at + 1] else { return Scalar(scalar = 0, length = 1, valid = false) }
+    let b2 = bytes[at + 2] else { return Scalar(scalar = 0, length = 1, valid = false) }
+    let b3 = bytes[at + 3] else { return Scalar(scalar = 0, length = 1, valid = false) }
+    if b1 < 0x80 or b1 > 0xBF or b2 < 0x80 or b2 > 0xBF or b3 < 0x80 or b3 > 0xBF {
+      return Scalar(scalar = 0, length = 1, valid = false)
+    }
+    if b0 == 0xF0 and b1 < 0x90 { return Scalar(scalar = 0, length = 1, valid = false) }
+    if b0 == 0xF4 and b1 > 0x8F { return Scalar(scalar = 0, length = 1, valid = false) }
+    let s = ((u32(b0) & 0x07) << 18) | ((u32(b1) & 0x3F) << 12) | ((u32(b2) & 0x3F) << 6) | (u32(b3) & 0x3F)
+    return Scalar(scalar = s, length = 4, valid = true)
+  }
+  return Scalar(scalar = 0, length = 1, valid = false)
+}
+
+/// Counts the scalars of `bytes`, each ill-formed byte as one.
+export fn count(bytes: [u8]) -> u32 {
+  let n = length(bytes)
+  var at: u32 = 0
+  var scalars: u32 = 0
+  while at < n bound greatest(u32) {
+    let plain = past_ascii(bytes = bytes, from = at)
+    scalars = wrap(scalars + (plain - at))
+    at = plain
+    if at >= n { break }
+    let read = decode(bytes = bytes, at = at)
+    if read.length == 0 { break }
+    at = wrap(at + read.length)
+    scalars = wrap(scalars + 1)
+  }
+  return scalars
+}
+
+example {
+  count(bytes = "a—b") == 3
+  count(bytes = "²") == 1
+  valid(bytes = "the rain in Spain — mostly — stays: ² ’ 🙂")
+  fault(bytes = "plain text of some length, and past ASCII: é") == none
+}

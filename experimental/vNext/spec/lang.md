@@ -304,7 +304,7 @@ Ticks, migrations and passes reserve them.
 - `let` binds once. `var` allows reassignment. Supply a type or initial value.
   Every path must assign before reading. `let (s, c) = pair` evaluates once
   and binds lanes or members in order. Use `_` to skip one.
-  Discard an unwanted result with `let _ = f()`.
+  Discard an unwanted result with `let _ = f()`, also one that may be missing.
 - An untyped `let` without `else` of `+`, `-`, `*` and unary `-` over names,
   their lanes, members and elements, and literals, all of one integer type T, whose value may leave T, stands
   for its expression. It works out the value once, where it is made, and each
@@ -459,6 +459,7 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in integer {
 | `number` | `integer` and `fractional` |
 | `where T in u32, u64` | the types listed |
 | `any` | [every type of value](#a-type-left-open), with rules of its own |
+| `zeroed` | those of `any` of which all-zero bytes are a value, for [room from a source](#room-from-a-source) |
 
 `fractional` and `number` exclude `float32` if a `T` parameter has a declared range.
 A group leaves out `u256` and `i256` for a function that has vectors of `T`, since there are none of these two.
@@ -563,7 +564,7 @@ let slot = Lists.find_index(items = units, predicate = (it) { it.owner == 0 }) e
 ```
 
 - The body can move a `T`, keep it, return it, hand it on and compare it with
-  `==` and `!=`. It knows no member, no order and no size (`T049`): take a
+  `==` and `!=`, and take its [`hash`](#built-ins). It knows no member, no order and no size (`T049`): take a
   rule as a [behaviour](#behaviour-handed-to-a-function), and room as `room: &[T]`.
 - `T` stands for numbers, vectors, `bool`, enums, names of members and structs
   of these. A struct that holds an array stays in its place (`T011`): pass a
@@ -571,12 +572,16 @@ let slot = Lists.find_index(items = units, predicate = (it) { it.owner == 0 }) e
 - A call finds `T` from its arguments. What a view, a reference or a struct
   holds decides, then the values, which must agree, then the expected result.
   A bare number says nothing (`T041`).
+- `where T in zeroed` stands for fewer types: those of which all-zero bytes are a value. The function can then make
+  [room](#room-from-a-source) of `T`, which it cannot with `any` (`T049`), and a call refuses every other type
+  (`T011`), such as `u32 in 1..`. A function with `any` cannot hand its `T` on to one with `zeroed` (`T011`).
 - Only a result can be `T?` in such a function. In a struct a member can be one,
   but a function that leaves `T` open cannot read it.
 - The function is checked once, where it stands, so its callers never see a
   mistake inside it. A `property` draws `u32` for `T`, since code that only moves and
   compares values treats all types alike.
-- One type parameter, and no other clause beside it but [facts](#facts).
+- `where K in any, V in any` leaves two types open, or more. A call finds each
+  on its own. No clause of another kind stands beside them but [facts](#facts).
 - Types that lie in memory alike share one copy of the code. It is the code
   of the function written out for that type, in shaders too.
 
@@ -589,14 +594,15 @@ export fn push(to: &Queue(T), it: T) -> bool where T in any { ... }
 state { orders: Queues.Queue(Order) }
 ```
 
-`Queue(Order)` is as any other struct in state, saves, edits and exports. Written as
+`Queue(Order)`, or `Table(Item, u32)` for two types, is as any other struct in state, saves, edits and exports. Written as
 `Queue(count = 1, ...)` it takes its type from the place it goes into, or
 from its members. A `raw` module cannot export functions that leave a type open.
 
 ### A match as a value
 
 A `match` stands where a value does, outside a constant and a shader (`E002`): its value is the last expression of the
-arm that runs, which each arm ends with (`T022`), or it leaves with `return`.
+arm that runs, which each arm ends with (`T022`), or the arm leaves with `return`, `break` or `continue`. Nothing after
+the match runs then, so an arm may leave only where the match is the whole value of its statement.
 
 ```puck
 let price = match kind { worker { 3 } spear { 5 } bow { 9 } }
@@ -716,6 +722,16 @@ See [arithmetic](arithmetic.md) for numeric operations, including
 Spell the wide operations `mul_wide`, `add_carry` and `sub_borrow`. `mul_wide` takes two integers of 64 or
 of 128 bits. The other two take `a`, `b` and a boolean `carry` or `borrow`. They return `sum` and
 `carry` or `difference` and `borrow`.
+
+`hash(x)` gives a `u64` for a value of any type that [`any`](#a-type-left-open) stands for, and equal values
+have equal hashes: that of a struct is made of its members in their order, never of the bytes between them. It is
+[the same](arithmetic.md#3-integers) on every machine and in every build. Each bit of `x` changes about half of the
+high bits. `hash(x, seed)` begins from a `u64` that you give, and `hash(x)` from 0. A seed that nobody else knows keeps
+someone who picks the values from picking many with one hash. As a proof of what a value was it is too weak: for that,
+take the module Sha256. It is not in shaders (`E003`).
+
+A map of the module Maps finds its keys by `hash` and `==`. It goes through them in the order in which they came and never
+by a hash, so what a simulation does cannot depend on one.
 
 `clamp(x)` uses the destination’s inclusive lane bounds, including a
 parameter, result or conversion target. Without a narrower range, an
@@ -858,7 +874,8 @@ Worlds admit none.
 
 ### Memory and processors
 
-- `ptr` converts to and from `u64`. `null` is zero. `stack(64)` gives a zeroed
+- `ptr` converts to and from `u64`. `null` is zero. `p + n` and `p - n` are the
+  addresses `n` bytes after and before `p`, for an integer of any type. `stack(64)` gives a zeroed
   local buffer (1 MiB maximum per buffer). On x86-64 the entire frame,
   including saved registers, return address and outgoing slots, must fit
   a signed 32-bit byte count.
@@ -967,7 +984,10 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
   `add(other)` copies one that lies elsewhere. It is not a value then: `for u in units` and `if let u = units[id]` name it where
   it lies, to read, and with `&` to write. So it ends with a removal like any reference,
   and with a call through the input of the module that has it.
-- A population has at most 131,072 members, and no views or populations in them.
+- A population has at most 131,072 members, and no views in them. A member can hold a population of its own, whose members
+  hold none: `ships: [Ship; ..=20]` with `crew: [Sailor; ..=8]` in `Ship` gives each ship a crew. A name of one crew leads
+  to nobody in another, nor in a ship that takes the same place later. The members of such a crew have no scripts (`T048`),
+  and a local population cannot hold such members (`T048`).
 - A struct can have one: `struct Camp { gold: u32 = 40 army: [Unit; ..=100] }` and `camps: [Camp; 8]` give each camp an
   army of its own, so all units of camp 3 are `for unit in camps[3].army`, whatever the other camps have. The type of a
   name is `Camp.army.Id`, or `Kinds.Camp.army.Id` from another module, and a name of one camp leads to nobody in another.
@@ -975,6 +995,8 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
   all of its members. Such a struct lies only in the state. It is not copied whole, since the names of its members are of
   that one alone. Its members have [scripts](#scripts) as those of a population of the state do, `script heal(unit: &Unit)`,
   also in the form that takes the member's name.
+- A block can declare one as a local: `var units: [Unit; ..=8]` begins empty, on the stack, and ends with its block. Its
+  names are of its own type, so none is kept beyond it, and its members cannot have scripts (`T048`), which wait beyond it.
 - A function takes the population itself, by the name of its field: `fn nearest(of: flock) -> flock.Id?` to read, and
   `fn cull(of: &flock)` to change it, called with `of = flock` and `of = &flock`. A member at hand stays at hand beside a
   function that only reads. A block handed to a function neither adds to a population that the call passes nor removes from
@@ -1073,6 +1095,10 @@ tick { if pressed and not knock.running { knock(at = 2) } }
   function, is refused (`E016`), but for the members of a population.
 - `knock.running` says whether it runs. `knock.ticks_left` is the number of ticks until it goes on, or 0. A function can ask only `running`,
   since `ticks_left` needs the world's tick. A pass reads `shown(knock.running)` and `shown(knock.ticks_left)`.
+
+**What it returns.** A script with a result, such as `script knock(at: u32) -> bool`, returns a value on every path (`A007`). `knock.answer`
+is `none` from its start until it returns. Then it holds the value until the next start, or until `stop()`.
+With `export` [other worlds ask for it](#ports).
 
 **A part that something can end.** `until c { ... } else { ... }` runs its block until `c` holds, and
 `until 3 seconds { ... }` (or `ticks`) until that time is over. The `else` can be left out.
@@ -1248,6 +1274,25 @@ tick {
 Each place of the array is an asker with a number of its own, so the `asker` of `cast` counts
 places, not worlds. The compiler refuses a range that is too small for the worlds that it knows.
 
+**Ask for what takes time.** An exported [script](#scripts) answers when it returns.
+
+```puck
+export script carry(who: asker in 0..40, to: u32 in 0..9) -> bool {
+  while floor != to {
+    wait 1 second
+    floor = if floor < to then min(floor + 1, 8) else sat(floor - 1)
+  }
+  return true
+}
+```
+
+- The world that asks declares `input lift: Lift.carry` and reads `lift.answer`, as for a function. `lift.waits` is true until the script
+  has returned. A place has one question at a time: `lift.ask(...)` returns `false` until then, and between two questions `lift.answer` is `none`.
+- The script runs for one asker at a time, and the others wait. When it has returned, a draw decides who is next.
+- Without an `asker`, one place of one world can ask for it.
+- Only other worlds start it, and it ends by returning (`N009`). An `example` starts it with `own.carry(who = 0, to = 3)` and reads `own.carry.answer`.
+- If an edit removes the `wait` at which it stood, it begins again with the same question. What it did to the state until then stays.
+
 What both worlds can count on:
 
 - A question is decided once, and its answer arrives once. At equal rates it arrives two
@@ -1369,6 +1414,38 @@ The caller guarantees address, alignment, contents and lifetime.
 access unaligned little-endian bytes at the start as integers, integer
 vectors, enums or flag sets.
 
+### Room from a source
+
+`room([T; n], &source)` gives a writable view of `n` values of `T`, whose bytes are all zero, in memory that a
+source gives: a `Memory.Source` of [std](../src/std/README.md), such as the member `source` of an arena.
+
+```puck
+module Doubles
+import Memory
+
+/// Returns `items`, each twice as large, in room from `from`, or `none` if that has no room.
+export fn doubled(items: [u32], from: &Memory.Source) -> &[u64]? {
+  let all = room([u64; length(items)], &from) else { return none }
+  for i in 0..length(items) { all[i] = u64(items[i]) * 2 }
+  return all
+}
+```
+
+- A source may have no room, so the call takes an `else`, or stands in `if let` (`T032`). The `else` is also taken
+  where `n` values are more than the 4,294,967,295 bytes of a view.
+- Unlike `stack`, it gives zero bytes and not the defaults of a struct. So zero has to be a value of `T`, and `T`
+  holds no view (`A003`).
+- `room([T; n], &source, old)` makes the room of `old` as long as `n` says. `old` is a writable view that the same
+  source gave. The elements that both lengths have stay, and the rest is zero. Use the new view from then on, since
+  the room may have moved. With an `n` of 0 the source takes the room back: `let _ = room([T; 0], &source, old)`. Where
+  the `else` is taken, `old` is as it was.
+- The view is good until the source takes the room back: an arena when it is reset below the room or closed. The
+  checker does not follow this.
+- It is node code. A world cannot make room (`E002`), and a view of it lies in no state. A test makes room in an arena
+  over a buffer of its own: `Arenas.over(of = &arena, room = stack([u8; 1024]))`.
+- Any module can call it with a source that it is handed. Only a `raw` module can make a source: the addresses of two
+  functions, and of what they work on ([`Memory`](../src/std/memory.puck)).
+
 ### Failure
 
 Prove each access or end the binding or assignment with `else`. The first
@@ -1376,6 +1453,9 @@ failed access, `view_from_pointer` or range check, or a call returning `none`,
 skips the assignment and enters the block. Leave by `return`, `break` or `continue`. Successful checks hold for
 later statements. Only fallible expressions allow `else`. Returns, conditions and operands behind
 `and`, `or` or `then` require proof.
+
+`let _ = e` waits for no value, so it needs no `else` where `e` is an optional value or a `room`. What `e` reads
+still requires proof.
 
 A call that stands alone, `step(at = i) else { missed = true }`, takes the `else` in its place where a check of it fails. No
 name waits for a value there, so the block need not leave.
@@ -1429,8 +1509,11 @@ lanes before comparing them.
   Also `a % b < b` and `(a & b) <= b`.
   `max(a, b)` keeps any common upper bound. If `a` is below 2ⁿ,
   `(a * b) >> n` is at most `b`, strictly less for positive `b`.
-- Inside `for k in 0..n / 64`, `k * 64 + 64 <= n` holds. This works
-  with `(n - 1) / 64` and other constant block sizes. The
+- What a nonnegative number is divided by, taken as often again, stays
+  within it. With `let n = length(v) / 4`, `2 * n` and `4 * n` are at most the
+  length, as `length(v) / 16 * 16` is, and `n * 3 + i` is less for `i` below
+  `n`. So `k * 64 + 64 <= n` holds inside `for k in 0..n / 64`. The divisor
+  is a constant, and `n >> 2` divides by 4. The
   [iteration limit](#operators-and-loops) is separate.
 - `let s = v[0..n]` gives `length(s) <= n`. A slice retains a length
   bound for a constant start or two offsets from one name (`v[n - 8..n]`).
@@ -1438,10 +1521,20 @@ lanes before comparing them.
 - `wrap` and `sat` establish no relations. A `for` counter retains its
   original bounds only inside the loop.
 
-Bind references, fixed-length views and views containing views only as
-parameters or inferred `let` bindings. A function’s buffers must not
-escape through a return, a store or another argument to the same call.
-Views cannot occur in state, inputs, constants, cells or foreign calls.
+Bind references and fixed-length views only as parameters or inferred `let`
+bindings. A view can lie in a struct, and that struct in what another view
+shows, as deep as you like: `struct Level { rest: [u8] }` and
+`struct Room { levels: &[Level] }`. Views cannot occur in state, inputs,
+constants, cells or foreign calls.
+
+A view must not outlive the buffer that it shows. A function’s buffers must
+not escape through a return, a store or another argument to the same call
+(`E011`), and what a block is given to read in its place ends with the block.
+Of a call the checker sees only the types. It takes the call to return, and to
+store wherever its arguments let it write, any view that it can reach through
+its arguments. With `struct List { items: &[Level] }`, a call
+`push(to = &list, rest = stack([u8; 64]))` is refused where `list` comes from
+the caller.
 
 `if let b = &brick[i]` and `match &key[k].at` bind a struct payload in place
 inside an array or behind a reference. The reference expires on any
@@ -1468,9 +1561,26 @@ names containing underscores. Capitals are exempt.
 Any number of `property` and `example` blocks may follow a function, constant, `script`, `begin` or `tick`
 in any order, with a function’s `workload` blocks last.
 Each test runs alone. In an `example`, `property(...)` calls the nearest preceding
-`property` of the same declaration. Write one condition, assignment, void call, `let` or `for` per line.
-Continue inside brackets or before `and` or `or`. On failure, `else { return }`
-fails the example and `else { return x == 0 }` tests that condition instead.
+`property` of the same declaration.
+
+A test is written like the body of a function that returns a `bool`, with
+`if`, `match`, `while`, `var` and an early `return`. Besides, a line that is a
+condition is tested where it stands: where it does not hold, the test fails
+there. `return x == 0` tests that condition and ends the test, `return true`
+ends it where nothing more is to be tested, and a test that reaches its end
+holds. `let h = half(x = x) else { return }` fails where there is no half.
+Write one condition or statement per line, and continue inside brackets or
+before `and` or `or`. In a `workload`, a condition that does not hold and a
+`return` draw another case.
+
+```puck
+property(x: u32) {
+  if x == 0 { return true }
+  let h = half(x = x) else { return x % 2 == 1 }
+  h < x
+  h * 2 == x
+}
+```
 
 In either block, [`stack(State)` and `stack(Keys.State)`](author.md#give-the-ferry-a-key)
 start local and owner state with defaults. Initialization
@@ -1478,8 +1588,11 @@ runs `begin` with inputs at rest unless it reads an owner or the example
 calls it explicitly. Call only this module’s `begin` and `tick`, passing
 `own` first and every owner input read. Omitted seat inputs are at rest.
 Number inputs read by these calls need defaults. Calls may reach concrete
-modules in the same sources. They exclude host, foreign code, cells,
-interface bindings and optional CPU instructions.
+modules in the same sources, node code among them. They exclude the host,
+the functions of a library, cells, `unbounded` loops and optional CPU
+instructions (`X002`). A call through an address runs the function that lies
+there. A test that reaches the host, a library or an interface in another
+module or through an address ends there and fails.
 
 `property` accepts numbers, vectors, booleans, enums, structs, optional
 values of these types, read-only views of them and [populations](#populations). It draws 400 repeatable cases,

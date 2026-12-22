@@ -50,7 +50,7 @@ export fn clear(of: &Queue(T)) where T in any {
 }
 
 // What comes out is what went in, in that order. Taking one after every third moves the start around the end.
-fn in_line(all: [u32]) -> bool {
+property(all: [u32]) {
   let q = stack(Queue(u32))
   var into: u32 = 0
   var out: u32 = 0
@@ -60,25 +60,23 @@ fn in_line(all: [u32]) -> bool {
     if i % 3 == 2 {
       let it = pop(from = &q) else { return false }
       let was = all[out] else { return false }
-      if it != was { return false }
+      it == was
       out = wrap(out + 1)
     }
   }
   for k in 0..q.count {
     let it = peek(of = &q, index = k) else { return false }
     let was = all[out + k] else { return false }
-    if it != was { return false }
+    it == was
   }
   return q.count == wrap(into - out)
 }
 
-property(all: [u32]) { in_line(all = all) }
-
 example {
   let all = stack([u32; 90])
   for i in 0..90 { all[i] = i * i }
-  in_line(all = all)
-  in_line(all = all[0..47])
+  property(all = all)
+  property(all = all[0..47])
 }
 
 example {

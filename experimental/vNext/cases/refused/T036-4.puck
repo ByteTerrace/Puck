@@ -1,0 +1,10 @@
+// edits mend it
+module Lifts
+struct Car { floor: u32 in 0..9 = 0 }
+state { cars: [Car; 2] }
+// says T036 placeholder
+export script ride(car: &Car, to: u32 in 0..9) -> bool {
+  wait 1 second
+  car.floor = to
+  return true
+}

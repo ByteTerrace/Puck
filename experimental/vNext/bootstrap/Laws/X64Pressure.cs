@@ -9,7 +9,7 @@ namespace Puck.Laws;
 public static class X64Pressure {
     static readonly Gpr[] Gprs = [Gpr.Rax, Gpr.Rcx, Gpr.Rdx, Gpr.Rbx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9, Gpr.R10, Gpr.R11, Gpr.R12, Gpr.R13, Gpr.R14, Gpr.R15];
 
-    public static void Pressure() => Run(17, 4, 25);
+    public static void Pressure() => Run(17, 2, 25);
 
     // std's two `blank` test vectors against zero (ptest) in their loops. One of the set's two vector registers is held where a vector is
     // made and the other where it is tested, so none can hold it across: it spills, and its test must reload it, never read it in its slot

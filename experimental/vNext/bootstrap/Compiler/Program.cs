@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.Json;
-using Puck.Executables;
 
 namespace Puck.Compiler;
 
@@ -85,15 +84,18 @@ public static class Program {
                                                   Link one entry module and its imports. Output defaults to the module
                                                   name (.exe on Windows). Only Windows accepts --subsystem (default
                                                   console) and the optional product identity flags.
-        puckc numbers [<path>...] [--most n]      Count the whole numbers that sources write by what they are worth, with each spelling:
-                                                  `64`, `0x40` and `1 << 6` are one number written three ways. Without a path, the checkout's src and worlds.
-        puckc numbers --made [--upper] [<path>...] [--most n]
-                                                  Count the constants of the code after the passes beside the numbers that the sources write, by
-                                                  value and shape, and what the machine code holds of each shape: by the bytes of the number, the
-                                                  forms that hold none (`xor r, r`), and where a form is longer than the shape needs. Without a
-                                                  path, std for the baseline target (Zen 2); --upper counts the code for the upper one (Zen 4).
-        puckc seed                                Write src/compiler/seed/front.pir: the lexer, parser and formatter of src/compiler as this
+        puckc uses [functions|constants|tables] [<path>...] [--most n]
+                                                  Rank what the code names by how often all uses of one thing run in a tick, with the places
+                                                  that use it. Each world plays 120 ticks for it. Without a path, the checkout's programs and worlds.
+        puckc uses numbers [--upper] [<path>...] [--most n]
+                                                  Rank the whole numbers as they are written, with each spelling: `64`, `0x40` and `1 << 6` are one
+                                                  number written three ways. Beside them stands how often the code holds each, and where a form of
+                                                  the machine code is longer than its number needs; --upper counts that code for the upper target (Zen 4).
+        puckc seed                                Write src/compiler/seed/front.pir: the modules of src/compiler as this
                                                   compiler makes them. puckc reads sources with the seed that it was built with, so build it again after.
+        puckc ahead                               Compile what every first run needs before its world: the front end, the launcher, and the
+                                                  node with and without a window. Keep it beside puckc, where each command finds it.
+                                                  `dotnet build vNext.slnx` runs this.
         A path is a .puck file or directory. The default output directory is out. Standard imports load automatically.
         For ask, rename, change, move and reference, separate complete programs with --and. Omitting paths selects
         the checkout's engine programs and worlds. Refactorings can edit those sources, including imported modules.
@@ -145,7 +147,6 @@ public static class Program {
         var each = false;
         var say = false;
         var most = 24;
-        var madeNumbers = false;
         var (fresh, frames, headless, dice, listing, upper, weave, low) = (false, false, false, (string?)null, false, false, false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
@@ -194,14 +195,13 @@ public static class Program {
                 case "--product" or "--company" or "--version" or "--version-text" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
                 case "--code" when args[0] == "ask": listing = true; break;
-                case "--upper" when args[0] is "ask" or "prices" or "numbers": upper = true; break;
-                case "--made" when args[0] == "numbers": madeNumbers = true; break;
+                case "--upper" when args[0] is "ask" or "prices" or "uses": upper = true; break;
                 case "--and" when args[0] is "reference" or "ask" or "rename" or "change" or "move": programs.Add(paths = []); break;
                 case "--check" when args[0] == "format": fix = false; break;
                 case "--keep" when args[0] is "prices" or "times": fix = true; break;
                 case "--weave" when args[0] == "prices": weave = true; break;
                 case "--runs" when args[0] == "times" && i + 1 < args.Length: runs = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
-                case "--most" when args[0] == "numbers" && i + 1 < args.Length && int.TryParse(args[i + 1], out var rows) && rows > 0: most = rows; i++; break;
+                case "--most" when args[0] == "uses" && i + 1 < args.Length && int.TryParse(args[i + 1], out var rows) && rows > 0: most = rows; i++; break;
                 case "--json" when args[0] == "check": json = true; break;
                 case "--each" when args[0] == "check": each = true; break;
                 case "--say" when args[0] == "check": say = true; break;
@@ -229,6 +229,15 @@ public static class Program {
             }
             Console.WriteLine(same ? "The seed is what this compiler makes of src/compiler." : $"wrote {files[0].Path} and {files[1].Path}; build puckc again to use them");
             return 0;
+        }
+        if (args is ["ahead"]) {
+            try {
+                Players.Ahead();
+                return 0;
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException or Formats.Refusal) {
+                Console.Error.WriteLine($"puckc: {e.Message}");
+                return 1;
+            }
         }
         if (args is ["why", ..]) {
             var stop = paths.Count == 1 && ticks == 0 && dice is null && against is null && !deeper;
@@ -260,54 +269,24 @@ public static class Program {
         if (args is ["prices", ..] && weave) {
             return Programs.Home() is { } at ? Report(Prices.Weave(at, paths, upper, Console.WriteLine), false) : throw new IOException("puckc prices must be run inside a Puck vNext checkout");
         }
-        if (args is ["numbers", ..] && upper && !madeNumbers) {
-            Console.Error.WriteLine("puckc: --upper goes with numbers --made (what is written is the same for both targets).");
-            return 2;
-        }
-        if (args is ["numbers", ..] && madeNumbers) {
-            if (paths.Count == 0 && Programs.Standard is null) {
-                Console.Error.WriteLine("puckc: numbers --made needs a path outside the checkout.");
+        if (args is ["uses", ..]) {
+            // A word is a kind, unless a file has its name.
+            var what = paths.Count > 0 && ReferencePages.Kinds.Contains(paths[0]) && !Directory.Exists(paths[0]) && !File.Exists(paths[0]) ? paths[0] : "";
+            if (what.Length > 0) paths.RemoveAt(0);
+            if (upper && what != "numbers") {
+                Console.Error.WriteLine("puckc: --upper goes with `uses numbers` (a name is used as often on both targets).");
                 return 2;
             }
-            return Report(MadeNumbers.Say(paths, upper, most, Console.WriteLine), false);
-        }
-        if (args is ["numbers", ..]) {
-            var given = paths.Count > 0 ? paths : Programs.Home() is { } tree ? [Path.Combine(tree, "src"), Path.Combine(tree, "worlds")] : [];
-            if (given.Count == 0) {
-                Console.Error.WriteLine("puckc: numbers needs a path outside the checkout.");
+            if (paths.FirstOrDefault(p => !File.Exists(p) && !Directory.Exists(p)) is { } none) {
+                Console.Error.WriteLine($"puckc: `{none}` is neither a path nor one of {string.Join(", ", ReferencePages.Kinds.Select(k => $"`{k}`"))}");
                 return 2;
             }
-            var files = Files.Given(given);
-            var counted = Front.Count([.. files.Select(f => Files.Read(Files.Root(files), f))], out var unread);
-            static string Worth(ulong v) => v < 1_000_000_000_000 ? v.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) : $"0x{v:X}";
-            static string Ways(Front.Number n) => string.Join(", ", n.Ways.Take(4).Select(w => $"{w.Spelling} ({w.Count:N0})")) + (n.Ways.Count > 4 ? $", and {n.Ways.Count - 4} more" : "");
-            Console.WriteLine($"{counted.Written:N0} whole numbers in {files.Count - unread:N0} files are {counted.Rows.Count:N0} values; {counted.Rows.Count(r => r.Count == 1):N0} of them are written once.");
-            Console.WriteLine($"Not counted: {counted.Fractions:N0} numbers with a fraction, {counted.Wide:N0} past 64 bits{(unread > 0 ? $", and {unread} files with a mistake" : "")}.");
-            string Share(int k) => $"{100.0 * counted.Shapes[k] / Math.Max(1, counted.Written):F1} %";
-            Console.WriteLine($"By shape: {Share(0)} are 0, {Share(1)} are 1, {Share(2)} another single bit, {Share(3)} every bit below one, {Share(4)} none of these.");
-            void Table(string title, IEnumerable<Front.Number> rows) {
-                Console.WriteLine();
-                Console.WriteLine(title);
-                Console.WriteLine($"{"value",18} {"written",9} {"share",7}  spellings");
-                foreach (var n in rows.Take(most)) {
-                    Console.WriteLine($"{Worth(n.Value),18} {n.Count,9:N0} {100.0 * n.Count / Math.Max(1, counted.Written),6:F1}%  {Ways(n)}");
-                }
+            if (paths.Count == 0 && Programs.Home() is null) {
+                Console.Error.WriteLine("puckc: uses needs a path outside the checkout.");
+                return 2;
             }
-            Table("The values that are written most:", counted.Rows);
-            Table("The values with more than one spelling:", counted.Rows.Where(r => r.Ways.Count > 1));
-            // A number that several constants name is either one thing defined more than once, which wants one definition and
-            // other names made of it, or several things that happen to be equal. Only the author knows which; the list shows where to look.
-            var named = ReferencePages.Worths(paths.Count > 0 ? [paths] : Programs.All(Programs.Home()!)).GroupBy(w => w.Worth).Where(g => g.Count() > 1)
-                .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal).ToList();
-            if (named.Count > 0) {
-                Console.WriteLine();
-                Console.WriteLine($"The numbers that more than one constant names ({named.Count:N0}):");
-                Console.WriteLine($"{"value",18} {"names",9}  constants");
-                foreach (var g in named.Take(most)) {
-                    Console.WriteLine($"{g.Key,18} {g.Count(),9:N0}  {string.Join(", ", g.Take(6).Select(w => w.Name))}{(g.Count() > 6 ? $", and {g.Count() - 6} more" : "")}");
-                }
-            }
-            return 0;
+            IReadOnlyList<IReadOnlyList<string>> of = paths.Count > 0 ? [paths] : Programs.All(Programs.Home()!);
+            return Report(ReferencePages.SayUses(of, paths, what, upper, most, Shelf.Of(output), Console.WriteLine), false);
         }
         if (args is ["times", ..] && paths.Count == 0) {
             return Programs.Home() is { } at ? Times.Say(at, fix, runs, Console.WriteLine) == 0 ? 0 : 1 : throw new IOException("puckc times must be run inside a Puck vNext checkout");
@@ -344,7 +323,7 @@ public static class Program {
                 return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine, listed), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
             }
             if (args[0] == "ask") {
-                return Report(ReferencePages.Ask(programs, asked[0], Console.WriteLine), false);
+                return Report(ReferencePages.Ask(programs, asked[0], shelf, Console.WriteLine), false);
             }
             if (args[0] is "rename" or "change" or "move") {
                 return (args[0] == "rename" ? ReferencePages.Rename : args[0] == "change" ? ReferencePages.Change : (Func<IReadOnlyList<IReadOnlyList<string>>, string, string, Action<string>, int>)ReferencePages.Move)(programs, string.Join(' ', asked[..^1]), asked[^1], Console.WriteLine);
@@ -361,7 +340,7 @@ public static class Program {
                 new Serve(paths, output, Console.WriteLine, shelf).Run(stop.Token);
                 return 0;
             }
-            return Compile(args[0], paths, output, platform, subsystem == "gui" ? PeSubsystem.WindowsGui : PeSubsystem.WindowsConsole, identity, fix, json, shelf, pieces);
+            return Compile(args[0], paths, output, platform, subsystem == "gui", identity, fix, json, shelf, pieces);
         } catch (Exception r) when (r is Formats.Refusal or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) {
             Console.Error.WriteLine($"puckc: {r.Message}");
             return 1;
@@ -370,7 +349,7 @@ public static class Program {
         }
     }
 
-    static int Compile(string verb, List<string> paths, string output, string platform, PeSubsystem subsystem, Dictionary<string, string> identity, bool fix, bool json, Shelf shelf, Pieces? pieces) {
+    static int Compile(string verb, List<string> paths, string output, string platform, bool window, Dictionary<string, string> identity, bool fix, bool json, Shelf shelf, Pieces? pieces) {
         var files = verb == "format" ? Files.Given(paths) : Files.Find(paths);
         var root = Files.Root(files);
         var sources = files.Select(f => Files.Read(root, f)).ToList();
@@ -394,7 +373,7 @@ public static class Program {
             return wrong.Count > 0 ? Report(wrong, false) : other && !fix ? 1 : 0;
         }
         if (verb == "link") {
-            return Link(sources, platform == "windows" ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, subsystem, identity, output == "out" ? null : output);
+            return Link(sources, platform == "windows" ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, window, identity, output == "out" ? null : output);
         }
         var session = Files.Resume(output, shelf, pieces);
         var result = session.Compile(sources, verb == "compose");
@@ -420,30 +399,38 @@ public static class Program {
         return 0;
     }
 
-    internal static int Link(List<Source> sources, ExecutablePlatform platform, PeSubsystem subsystem, Dictionary<string, string> identity, string? output, Shelf? shelf = null) {
-        var result = new Session(shelf).Compile(sources, false);
-        if (result.All.Count > 0) {
-            return Report(result.All, false);
-        }
-        var programs = result.Modules.Values.Where(m => m.Symbol!.Entry is not null).ToList();
-        if (programs.Count != 1) {
-            Console.Error.WriteLine($"puckc: expected 1 program entry point, found {programs.Count}{(programs.Count == 0 ? "" : $" ({string.Join(", ", programs.Select(p => p.Name))})")}");
-            return 1;
-        }
+    internal static int Link(List<Source> sources, ExecutablePlatform platform, bool window, Dictionary<string, string> identity, string? output) {
+        if (Linked(new Session(), sources, platform, window, identity, output) is not var (name, path, bytes)) return 1;
         try {
-            var windows = platform == ExecutablePlatform.Windows;
-            var path = output ?? (windows ? programs[0].Name + ".exe" : programs[0].Name);
-            var image = Builder.Executable(programs[0], result.Modules, platform) with {
-                Subsystem = subsystem,
-                Identity = identity.Count == 0 ? null : new ProgramIdentity(identity["--product"], identity["--company"], identity["--version"], identity.GetValueOrDefault("--description", identity["--product"]), Path.GetFileName(path), identity.GetValueOrDefault("--version-text")),
-            };
-            var bytes = windows ? PeWriter.Write(image) : ElfWriter.Write(image);
-            Files.Program(path, bytes, !windows);
-            Console.WriteLine($"program {programs[0].Name} {Formats.Digest.Of(bytes)} {bytes.Length} bytes, {path}");
+            Files.Program(path, bytes, platform != ExecutablePlatform.Windows);
+            Console.WriteLine($"program {name} {Formats.Digest.Of(bytes)} {bytes.Length} bytes, {path}");
             return 0;
         } catch (Formats.Refusal r) {
             Console.Error.WriteLine($"puckc: {r.Message}");
             return 1;
+        }
+    }
+
+    /// <summary>Links the one program of <paramref name="sources"/> for <paramref name="output"/>, or for a file with the name of its module. Writes no file. Says what is wrong and returns null if there is no program.</summary>
+    internal static (string Name, string Path, byte[] Bytes)? Linked(Session session, IReadOnlyList<Source> sources, ExecutablePlatform platform, bool window, Dictionary<string, string> identity, string? output) {
+        var result = session.Compile(sources, false);
+        if (result.All.Count > 0) {
+            Report(result.All, false);
+            return null;
+        }
+        var programs = result.Modules.Values.Where(m => m.Symbol!.Entry is not null).ToList();
+        if (programs.Count != 1) {
+            Console.Error.WriteLine($"puckc: expected 1 program entry point, found {programs.Count}{(programs.Count == 0 ? "" : $" ({string.Join(", ", programs.Select(p => p.Name))})")}");
+            return null;
+        }
+        try {
+            var windows = platform == ExecutablePlatform.Windows;
+            var path = output ?? (windows ? programs[0].Name + ".exe" : programs[0].Name);
+            var who = identity.Count == 0 ? null : new ProgramIdentity(identity["--product"], identity["--company"], identity["--version"], identity.GetValueOrDefault("--description", identity["--product"]), Path.GetFileName(path), identity.GetValueOrDefault("--version-text"));
+            return (programs[0].Name, path, Front.Executable(Builder.Executable(programs[0], result.Modules, platform), platform, window, who));
+        } catch (Formats.Refusal r) {
+            Console.Error.WriteLine($"puckc: {r.Message}");
+            return null;
         }
     }
 
@@ -480,8 +467,8 @@ public static class Program {
 
     static int Check(List<Source> sources, string root, bool fix, bool json, Shelf shelf, Pieces? pieces) {
         var all = Shelf.Of(sources);
-        if (shelf.Take("clean", all) is not null) {
-            if (!json) Console.WriteLine("All checks passed. Reused cached results.");
+        if (shelf.Take("clean", all) is { } before) {
+            if (!json) Console.WriteLine("All checks passed. Reused cached results." + Encoding.UTF8.GetString(before));
             return 0;
         }
         // A case passes when the check says what it says, and is never edited by --fix.
@@ -499,6 +486,7 @@ public static class Program {
         var result = session.Check(sources);
         // Run examples and property tests once the sources type-check.
         var trials = new Trials();
+        var note = "";
         Diagnostic[] Wrong() => [.. result.All.Count > 0 ? result.All : trials.Try(result), .. result.Remarks];
         int Told(Diagnostic[] wrong) {
             var exit = Report(wrong, json);
@@ -507,7 +495,8 @@ public static class Program {
                 foreach (var line in unmade) Console.Error.WriteLine(line);
                 return 1;
             }
-            if (!json && exit == 0) Console.WriteLine(trials.Passed(result) + Untested(sources, root));
+            if (exit == 0) note = Untested(sources, root) + Reach.Told(result, s => !Standard(s, root));
+            if (!json && exit == 0) Console.WriteLine(trials.Passed(result) + note);
             else if (!json && trials.Said() is { } said) Console.WriteLine(said);
             return exit;
         }
@@ -515,7 +504,7 @@ public static class Program {
             var wrong = Wrong();
             var told = Told(wrong);
             if (wrong.Length == 0 && told == 0) {
-                shelf.Keep("clean", all, () => []);
+                shelf.Keep("clean", all, () => Encoding.UTF8.GetBytes(note));
             }
             return told;
         }
@@ -537,11 +526,13 @@ public static class Program {
         return Told(Wrong());
     }
 
+    static bool Standard(Source s, string root) => Programs.Standard is { } standard
+        && Path.GetFullPath(Path.Combine(root, s.Path)).StartsWith(Path.GetFullPath(standard) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Names the files given, outside the standard modules, that hold no `property` and no `example`: "All checks passed" says
     /// nothing of what they do.</summary>
     static string Untested(List<Source> sources, string root) {
-        var standard = Programs.Standard is { } s ? Path.GetFullPath(s) + Path.DirectorySeparatorChar : null;
-        var bare = sources.Where(s => (standard is null || !Path.GetFullPath(Path.Combine(root, s.Path)).StartsWith(standard, StringComparison.OrdinalIgnoreCase))
+        var bare = sources.Where(s => !Standard(s, root)
             && !System.Text.RegularExpressions.Regex.IsMatch(s.Text, @"^\s*(example|property)\b", System.Text.RegularExpressions.RegexOptions.Multiline)).Select(s => $"`{s.Path.Replace('\\', '/')}`").ToList();
         return bare.Count == 0 ? "" : $" {string.Join(", ", bare)} {(bare.Count == 1 ? "has" : "have")} no `property` and no `example`.";
     }

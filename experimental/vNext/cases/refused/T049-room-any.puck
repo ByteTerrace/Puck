@@ -1,0 +1,7 @@
+module Wrong
+import Memory
+fn copied(items: [T], from: &Memory.Source) -> &[T]? where T in any {
+  // says T049 placeholder "stands for every type" "where T in zeroed"
+  let all = room([T; length(items)], &from) else { return none }
+  return all
+}

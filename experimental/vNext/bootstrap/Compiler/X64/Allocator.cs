@@ -166,7 +166,8 @@ public static class Allocator {
     /// <summary>
     /// Allocates until every reload has a register. Where one finds none, the round reserves a register of its class at that operation for
     /// the next, whose allocation leaves it free there; from round <see cref="LocalRounds"/> on, what was reserved anywhere is reserved
-    /// everywhere, since a register reserved at one operation can spill a value whose reload then fails at another.
+    /// everywhere, since a register reserved at one operation can spill a value whose reload then fails at another. No round reserves a register
+    /// that a temp of the operation has, and an operation with temps keeps out of what is reserved everywhere, so a temp always finds one.
     /// </summary>
     static Result Solved(MachineFunction f) {
         var reserved = new Dictionary<int, ulong>();
@@ -210,7 +211,7 @@ public static class Allocator {
         int[] floats = [.. Enumerable.Range(0, FloatRegisters).Where(x => (narrow >> Demand.Vectors + x & 1) != 0)];
         // A register an operation names is held for its phases: no other value lives there then.
         var named = new Interval?[64];
-        ulong Kept(int i) => reserved.GetValueOrDefault(i) | everywhere;
+        ulong Kept(int i) => reserved.GetValueOrDefault(i) | (demands[i].Temps + demands[i].VectorTemps == 0 ? everywhere : 0);
         for (var i = ops.Count - 1; i >= 0; i--) {
             var d = demands[i];
             var clobbered = d.Clobbered | Kept(i);
@@ -301,14 +302,16 @@ public static class Allocator {
         foreach (var i in intervals.Where(i => one[i.Register] == i.Register && i.Ranges.Count > 0 && homes[i.Register].InRegister)) {
             Hold(i, Of(homes[i.Register].Number, f.IsFloat[i.Register]));
         }
-        foreach (var (t, isFloat, _) in temps) {
+        var lent = new ulong[ops.Count];
+        foreach (var (t, isFloat, op) in temps) {
             Hold(t, Of(homes[t.Register].Number, isFloat));
+            lent[op] |= Of(homes[t.Register].Number, isFloat);
         }
         var values = (ulong[])taken.Clone();
         for (var bit = 0; bit < named.Length; bit++) {
             if (named[bit] is { } n) Hold(n, 1UL << bit);
         }
-        var reloads = Reloads(f, made, demands, taken, never, Kept, saved, out asked);
+        var reloads = Reloads(f, made, demands, taken, lent, never, Kept, saved, out asked);
         // A copy stages through a register no value holds while it runs: a caller-saved one, or a callee-saved one the function saves anyway.
         var spare = (Volatile.Aggregate(0UL, (m, r) => m | Of((int)r, false)) | saved.Aggregate(0UL, (m, r) => m | Of((int)r, false)) | 0xFFFFUL << Demand.Vectors) & ~never;
         var loose = new ulong[ops.Count];
@@ -340,7 +343,7 @@ public static class Allocator {
     /// Copies, calls, returns, parameters and loop back-edges take slots as they are. Where none is free, <paramref name="asked"/> names a register
     /// of the class to reserve at that operation.
     /// </summary>
-    static Dictionary<int, Reload[]> Reloads(MachineFunction f, Home[] homes, Demand[] demands, ulong[] taken, ulong never, Func<int, ulong> kept,
+    static Dictionary<int, Reload[]> Reloads(MachineFunction f, Home[] homes, Demand[] demands, ulong[] taken, ulong[] lent, ulong never, Func<int, ulong> kept,
         SortedSet<Gpr> saved, out Dictionary<int, ulong> asked) {
         var made = new Dictionary<int, Reload[]>();
         asked = [];
@@ -397,8 +400,8 @@ public static class Allocator {
                 var open = free & ~Apart(v);
                 var r = order.Where(x => (prefer & open & Of(x, isFloat)) != 0).Concat(order.Where(x => (open & Of(x, isFloat)) != 0)).Select(x => (int?)x).FirstOrDefault();
                 if (r is not { } got) {
-                    // Reserve the last register of the class that no demand of the operation holds and that is not reserved here already.
-                    var fixedHere = demands[n].Held | kept(n);
+                    // Reserve the last register of the class that no demand and no temp of the operation holds and that is not reserved here already.
+                    var fixedHere = demands[n].Held | lent[n] | kept(n);
                     var spare = order.Reverse().Where(x => (fixedHere & Of(x, isFloat)) == 0).Select(x => (int?)x).FirstOrDefault();
                     if (spare is not { } s) throw new InvalidOperationException($"{f.Name}: operation {n} ({o.Code}) holds every register a reload could take");
                     failed |= Of(s, isFloat);

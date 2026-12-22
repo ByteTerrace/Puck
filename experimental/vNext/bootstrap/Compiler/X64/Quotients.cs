@@ -67,7 +67,7 @@ public sealed partial class Selector {
             Pir.Unary { Op: UnaryOp.Lzcnt or UnaryOp.Tzcnt or UnaryOp.Popcount } u => new(0, u.A.Type.Width),
             Pir.Unary { Op: UnaryOp.Sqrt, A.Type.Kind: Kind.U128 } => new(0, long.MaxValue),
             Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap or ConvertOp.Narrow, A.Type.IsInt: true, Result.Type.IsInt: true } c => Of(c.A) is var r && c.Op == ConvertOp.Narrow ? r.Saturate(all) : Exact(r),
-            Conversion { Op: ConvertOp.Raw } c => Exact(Of(c.A)),
+            Conversion { Op: ConvertOp.Raw, A.Type.IsFloat: false } c => Exact(Of(c.A)),
             _ => all,
         };
     }

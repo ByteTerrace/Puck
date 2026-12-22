@@ -10,8 +10,8 @@ public sealed record PType(Kind Kind, int Lanes = 1) {
     public static PType Of(Kind k) => new(k);
     public static PType Vec(Kind k, int n) => new(k, n);
     /// <summary>The 32 bytes that the compiler runs steps of a loop in, by what one lane holds: <c>u8x32</c>, <c>u16x16</c> or <c>u32x8</c>.</summary>
-    public static PType Full(Kind k) => k is Kind.U8 or Kind.U16 or Kind.U32 ? new(k, 32 / k.Size) : throw new ArgumentOutOfRangeException(nameof(k));
-    public bool IsFull => Kind is Kind.U8 or Kind.U16 or Kind.U32 && Lanes == 32 / Kind.Size;
+    public static PType Full(Kind k) => k is Kind.U8 or Kind.U16 or Kind.U32 or Kind.U64 ? new(k, 32 / k.Size) : throw new ArgumentOutOfRangeException(nameof(k));
+    public bool IsFull => Kind is Kind.U8 or Kind.U16 or Kind.U32 or Kind.U64 && Lanes == 32 / Kind.Size;
     /// <summary>The type that a function leaves open as the <paramref name="at"/>-th <see cref="AnyType"/> among its <see cref="Function.Takes"/>.</summary>
     public static PType Open(int at) => new(Kind.Open) { At = at };
     public bool IsOpen => Kind == Kind.Open;
@@ -229,6 +229,15 @@ public sealed record Compare(Value Result, Cmp Op, Value A, Value B) : Instr {
     public override IEnumerable<Value> Uses => [A, B];
 }
 
+/// <summary>
+/// Hashes the values that hold one value of a type, at least one of which is open. A version of its function has <see cref="Hashing"/> written
+/// out in its place, and code that knows the type has that from the start.
+/// </summary>
+public sealed record HashValues(Value Result, Seq<Value> Of, Value? Seed) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => Seed is null ? Of : Of.Append(Seed);
+}
+
 public sealed record Select(Value Result, Value Cond, Value A, Value B) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [Cond, A, B];
@@ -241,7 +250,7 @@ public sealed record Clamp(Value Result, Value X, Value Lo, Value Hi) : Instr {
 
 /// <summary>
 /// Identifies a numeric conversion: <c>Convert</c> (exact/defined), <c>Round</c>/<c>Floor</c> (fixed-point to integer),
-/// <c>Narrow</c> (saturating), <c>Wrap</c> (low bits), or <c>Raw</c> (bit transfer with the excluded fixed64 minimum clamped).
+/// <c>Narrow</c> (saturating), <c>Wrap</c> (low bits), or <c>Raw</c> (bit transfer with the excluded fixed64 minimum clamped; of a float32, to u32 only).
 /// </summary>
 public enum ConvertOp { Convert, Round, Floor, Narrow, Wrap, Raw }
 

@@ -32,8 +32,9 @@ public sealed partial class Checker {
         ["latest"] = 1, ["shown"] = 1, ["shown_now"] = 1, ["shown_before"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["atomic_exchange"] = 3, ["atomic_add"] = 3, ["atomic_compare_exchange"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
         ["sin_turns"] = 1, ["cos_turns"] = 1, ["angle_turns"] = 1, ["fract"] = 1, ["smoothstep"] = 3, ["pow"] = 2, ["exp"] = 1,
-        ["next_random"] = 1, ["random_at"] = 2, ["rotl"] = 2, ["rotr"] = 2, ["deposit"] = 2, ["extract"] = 2, ["bits"] = 1, ["greatest"] = 1, ["least"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
+        ["next_random"] = 1, ["random_at"] = 2, ["hash"] = 1, ["rotl"] = 2, ["rotr"] = 2, ["deposit"] = 2, ["extract"] = 2, ["bits"] = 1, ["greatest"] = 1, ["least"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
         ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["view_from_pointer"] = 3,
+        ["room"] = 2,
     };
 
     /// <summary>Identifies what a callee name before parentheses resolves to, checked in enum order.</summary>
@@ -234,7 +235,7 @@ public sealed partial class Checker {
             // Where every number that it can be names a variant, it is one.
             if (!number.Range.IsEmpty && number.Range.High - number.Range.Low < e.Values.Count) {
                 var named = e.Values.Select(v => (BigInteger)v.Number).ToHashSet();
-                if (Enumerable.Range(0, (int)(number.Range.High - number.Range.Low) + 1).All(k => named.Contains(number.Range.Low + k) || k > 0 && Plants.Has(Plants.HoleNamed))) {
+                if (Enumerable.Range(0, (int)(number.Range.High - number.Range.Low) + 1).All(k => named.Contains(number.Range.Low + k))) {
                     asked = true;
                     number = In(number, e.Number);
                     return number is Literal l ? new Literal(e, l.Lanes) { Range = l.Range } : new Retyped(e, number) { Range = number.Range };
@@ -415,8 +416,8 @@ public sealed partial class Checker {
         }
         Noted(s.Nodes[0].Span, "", f.Of?.Name ?? f.Name, null, Uses.Calls);
         var types = f.Parameters.Select(p => p.Type).ToList();
-        Ty? with = null;
-        if (f.Any is not null) {
+        Seq<Ty>? with = null;
+        if (f.Any.Count > 0) {
             if (FilledIn(s, f.Name, types, f.Result, want) is not var (closed, given)) return UnknownValue;
             (types, with) = (closed, given);
         }
@@ -484,7 +485,7 @@ public sealed partial class Checker {
         for (var c = counting; c is not null; c = c.Outer) {
             if (f.Parameters.Any(p => p.Name == c.Name)) continue;
             f.Parameters.Add(new Variable(c.Name, new Ty.Plain(PType.U32, new Bounds(c.Turns.Low, c.Turns.High)), VariableKind.Parameter, block.Span, f.Parameters.Count));
-            numbers.Add(Constant(Ty.U32, Plants.Has(Plants.FirstTurn) ? c.Turns.Low : c.Now));
+            numbers.Add(Constant(Ty.U32, c.Now));
         }
         var outer = (current, where, flow, counting, handing);
         // As in a block handed to a function, its last expression on each way is its value.
@@ -607,7 +608,7 @@ public sealed partial class Checker {
 
     /// <summary>Folds a pure constant expression via the interpreter; returns null if it cannot be folded.</summary>
     Expr? Folded(Expr e) {
-        static bool Plain(Expr e) => e is Literal or Operate or Apply or Comparison or Logic or Lanewise or Choose or Limit or Cast or Build or Filled or Retyped or Pick or WideProduct && Escapes.Children(e).All(Plain);
+        static bool Plain(Expr e) => e is Literal or Operate or Apply or Comparison or Logic or Lanewise or Choose or Limit or Cast or Build or Filled or Retyped or Pick or WideProduct or Hashed && Escapes.Children(e).All(Plain);
         if (!Plain(e) || e.Type.InPlace || !e.Type.Leaves.Any() || e.Type.Leaves.Any(l => l.IsFloat || l.Kind == Kind.Ptr)) {
             return null;
         }
@@ -708,7 +709,7 @@ public sealed partial class Checker {
         if (!Counted(s, e.Name, types.Count, types, e.Variadic, e.Names) || !ByName(s, e.Name, e.Names)) {
             return UnknownValue;
         }
-        Node(s.Span, $"`{e.Name}` is a foreign call", true);
+        Node(s.Span, $"`{e.Name}` is a foreign call", e.Library is not null);
         Noted(s.Nodes[0].Span, "", e.Name, null, Uses.Calls);
         var args = Arguments(s, types);
         foreach (var (a, i) in (args ?? Seq<Expr>.Empty).Select((a, i) => (a, i)).Skip(types.Count)) {
@@ -845,7 +846,7 @@ public sealed partial class Checker {
             export = several.Versions.First(v => v.Choice == k).As;
             types = Own(export).ToList();
         }
-        Ty? with = null;
+        Seq<Ty>? with = null;
         if (types.Any(t => t.IsOpen)) {
             if (FilledIn(s, callee.Text, types, export.Result, want) is not var (closed, gives)) {
                 Noted(member.Span, from, name, null, Uses.Calls);
@@ -875,9 +876,6 @@ public sealed partial class Checker {
         current.OutsideCalls.Add((symbol, call));
         current.Effect |= export.Effect;
         current.Node ??= export.Effect == Effect.Node ? $"it calls {FunctionSymbol.Said(symbol.Name)}, which is node code" : null;
-        if (!Effect.Sim.HasFlag(export.Effect)) {
-            current.Beyond ??= (call, $"{FunctionSymbol.Said(symbol.Name)} cannot run in simulation");
-        }
         return symbol;
     }
 
@@ -897,7 +895,7 @@ public sealed partial class Checker {
         var args = ArgumentsOf(s);
         if (r.InPlace) {
             return Bad("T011", s.Span, new($"Cannot construct `{r}` by value because it contains an array") {
-                Help = $"Assign it to a place, as in `camps[i] = {r with { Of = null }}()`, which writes its start value there.",
+                Help = $"Assign it to a place, as in `camps[i] = {r with { Of = [] }}()`, which writes its start value there.",
             }, Stand(s.Span, $"{r}(null)"));
         }
         var parts = new Expr?[r.Members.Count];
@@ -984,7 +982,7 @@ public sealed partial class Checker {
             return message with { Note = $"`length` counts elements, and this value is `{type}`.", Help = $"{(IsImport("Vectors") ? "Use" : "Import `Vectors` and use")} {call} for the length of a vector." };
         }
         var args = ArgumentsOf(s);
-        var need = name == "clamp" && args.Count == 1 ? 1 : BuiltIns.GetValueOrDefault(name, 1);
+        var need = name == "clamp" && args.Count == 1 ? 1 : name == "room" && args.Count == 3 ? 3 : name == "hash" && args.Count == 2 ? 2 : BuiltIns.GetValueOrDefault(name, 1);
         var argumentNames = ArgumentNames.GetValueOrDefault(name);
         if (!Counted(s, name, need, ArgumentTypes.GetValueOrDefault(name), names: name == "atomic_compare_exchange" ? (string?[])[null, .. argumentNames!] : argumentNames) || !ByName(s, name, argumentNames, name == "atomic_compare_exchange" ? 1 : 0)) {
             return UnknownValue;
@@ -1109,6 +1107,19 @@ public sealed partial class Checker {
                 var type = a.Type == Ty.U64 ? Ty.U128 : Ty.I128;
                 return a is Literal && b is Literal ? Constant(type, a.Range.Low * b.Range.Low) : new WideProduct(type, a, b) { Range = Range.Arith(Arith.Mul, a.Range, b.Range) };
             }
+            case "hash": {
+                var a = Unwrapped(() => Bind(first, null));
+                if (a.Type.IsUnknown) return UnknownValue;
+                if (!a.Type.Bare.Stands) {
+                    return a.Type.IsBroken ? UnknownValue : Bad("T011", first.Span, new($"Cannot hash `{a.Type}`") {
+                        Note = a.Type.HoldsView ? "A view is an address and a length, and the address is another one in the next run." : $"`hash` takes what `{Anything}` stands for: numbers, vectors, `bool`, enums and structs of these.",
+                        Help = a.Type is Ty.View { Element: Ty.Plain { Type.Kind: Kind.U8 } } ? "Call `Maps.hash_text` for a text." : "Hash the members or elements that say which one it is.",
+                    }, Stand(s.Span, "0"));
+                }
+                Outside(s.Span, "`hash`", Stand(s.Span, "0"));
+                var seed = args.Count == 2 ? Unwrapped(() => Fit(args[1].Value, Ty.U64)) : null;
+                return seed is { Type.IsUnknown: true } ? UnknownValue : new Hashed(a, seed);
+            }
             case "clmul": {
                 if (Arguments(s, [Ty.U64, Ty.U64]) is not [var a, var b]) {
                     return UnknownValue;
@@ -1204,6 +1215,7 @@ public sealed partial class Checker {
             case "view_from_pointer":
                 NeedsRaw(s.Span, "view_from_pointer", "take a view and slice it instead");
                 return Claimed(s);
+            case "room": return Roomed(s);
             case "load": {
                 var type = MemoryType(first);
                 var from = Unwrapped(() => TableView(args[1].Value) is { } table ? View(table.Type, table.At, table.Length) : Bind(args[1].Value, null));
@@ -1893,7 +1905,7 @@ public sealed partial class Checker {
         if (part.Kind == SyntaxKind.Element && part.Nodes.Count == 2 && outer.Type is Ty.Population p) {
             var index = Index(part, p.Count);
             return index.Type.IsUnknown ? null : outer with {
-                Offset = outer.Offset + (int)OffsetIn(p, MembersAt), Indices = outer.Indices.Append((index, new Ty.View(p.Element, false).Stride)).ToArray(), Type = p.Element, Home = outer, MemberOf = null,
+                Offset = outer.Offset + (int)OffsetIn(p, MembersAt(p)), Indices = outer.Indices.Append((index, new Ty.View(p.Element, false).Stride)).ToArray(), Type = p.Element, Home = outer, MemberOf = null,
             };
         }
         if (part.Kind == SyntaxKind.Select && part.Token(TokenKind.Name) is { } member && Inside(outer, part.TextOf(member), member.Span) is { } inside) {

@@ -312,11 +312,7 @@ Ferry.x = 0.25 after tick 2 (last written at tick 2)
             keys.puck:7  let place = own.key else { return false }  = 0
             keys.puck:4  begin { key = .hook }  Keys.key (tag) = 1 (was 0, tick 1)
             keys.puck:7  let place = own.key else { return false }  1 != 0 was true
-  ferry.puck:19  driving = keys.take(boat = 1)  Ferry.driving = true (was false, tick 1)
-    ferry.puck:19  driving = keys.take(boat = 1)  Keys.take returned true
-      keys.puck:11  return true  = true
-        keys.puck:8  match place {  0 == 0 was true
-  Use --deeper for more.
+  ferry.puck:19  driving = keys.take(boat = 1)  Ferry.driving = true (was false, tick 1) (shown above)
 ```
 
 Restore `helm.left_stick.x * stride` and start fresh to steer again.
@@ -706,11 +702,11 @@ byte. An `example` may follow a constant.
 - [`u256` and `i256`](lang.md#integers-of-256-bits) hold the whole product of two `u128`.
 - A struct in `state` can hold a [population](lang.md#populations) of its own,
   as in `camps[3].army`.
-- `puckc numbers` counts the whole numbers that sources write, by value and
-  spelling, and lists the numbers that more than one constant names.
-  `puckc numbers --made` sets beside them the numbers that the code holds
-  after the passes and the form that the machine code gives each shape
-  ([the numbers of a program](../bootstrap/Compiler/README.md#the-numbers-of-a-program)).
+- `puckc uses out/meadow` plays the world and ranks its functions,
+  constants and tables by how often all uses of each run in a tick.
+  `puckc uses numbers` ranks the whole numbers as they are written, with the
+  form that the machine code gives them
+  ([what a program uses](../bootstrap/Compiler/README.md#what-a-program-uses)).
 - `puckc ask Module.function --code out/meadow` lists the machine code of a
   function of your own program, and names the constant that a number in it
   is worth ([puckc](../bootstrap/Compiler/README.md#puckc)).

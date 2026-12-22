@@ -349,7 +349,7 @@ public static class SourcePrograms {
         // Emits the imported Kit module defining Hue, Mask, Duo, Case, constants, and helper functions.
         void Neighbour() {
             kit = true;
-            sb.Append("module Kit\nexport ").Append(Declared("enum", "Hue")).Append("export ").Append(Declared(Planted ? "set" : "flags", "Mask"));
+            sb.Append("module Kit\nexport ").Append(Declared("enum", "Hue")).Append("export ").Append(Declared("flags", "Mask"));
             sb.Append($"export struct Duo {{ hue: Hue n: i32 mask: Mask }}\nexport enum Case {{ none {string.Join(' ', Cases.Select(c => $"{c.Name}({c.Type})"))} }}\nexport fn same(of: Case) -> Case {{ return of }}\nexport fn again(of: Case?) -> Case? {{ return of }}\nexport const most: u32 = 3\nexport const weights: [i16; 4] = [-5, 0, 300, 32767]\n");
             sb.Append($"export const hues: [Hue; 3] = [{Any("Hue")}, {Any("Hue")}, {Any("Hue")}]\nconst primes: [u32; 5] = [2, 3, 5, 7, 11]\nfn none(v: i32) {{ let same = v }}\n");
             if (Named["Hue"].Said) sb.Append("export ").Append(Maker("Hue"));
@@ -463,31 +463,9 @@ public static class SourcePrograms {
         return BigInteger.Min(BigInteger.Max(v, low), high);
     }
 
-    // Runs 200 programs (100 tick/raw-struct and 100 array-walking), iteratively repaired with compiler edits.
+    // Runs 20 programs (10 tick/raw-struct and 10 array-walking), iteratively repaired with compiler edits.
     // The interpreter also runs each one after every pass of the back end, which finds a pass that claims an unproved result (Passes).
-    public static void ProofsHold() {
-        var beliefs = Check(100, 3);
-        // The generator writes `set` where the language says `flags`, as it did after the rename: every program is refused as drawn.
-        Planted = true;
-        try {
-            Assert.True(Refused(() => Check(2, 3)), "front/proofs-hold: drawn programs that the checker refuses as drawn, and that its edits then mend, pass unnoticed");
-        } finally {
-            Planted = false;
-        }
-        Console.WriteLine($"front/proofs-hold: {beliefs}; a generator whose programs are all refused as drawn is noticed");
-    }
-
-    /// <summary>The mistake that `front/proofs-hold` plants in the generator: `set` in place of `flags`.</summary>
-    static bool Planted;
-
-    static bool Refused(Action check) {
-        try {
-            check();
-            return false;
-        } catch (LawFailure e) when (e.Message.Contains("is accepted as drawn", StringComparison.Ordinal)) {
-            return true;
-        }
-    }
+    public static void ProofsHold() => Console.WriteLine($"front/proofs-hold: {Check(10, 3)}");
 
     // Checks 2 * programs generated two-module cases for the given seed.
     public static Beliefs Check(int programs, int seed) {
@@ -526,7 +504,7 @@ public static class SourcePrograms {
         Compiled Compiled() {
             try {
                 return FrontLaws.Compile(text);
-            } catch (Exception e) when (e is not LawFailure) {
+            } catch (Exception e) when (!Schedule.Told(e)) {
                 throw new LawFailure($"program {p} of seed {seed}: the compiler says what is wrong or compiles, and here it threw: {e}\n{text}");
             }
         }

@@ -40,7 +40,7 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
 
     /// <summary>Returns body queries and current digests for all Puck-convention calls made by <paramref name="of"/>.</summary>
     public static (string Question, Digest Answer)[] Calls(ModuleSymbol of, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyDictionary<string, ModuleProduct> below) =>
-        [.. of.Externals.Where(e => e.Convention == Convention.Puck).Select(e => ($"{e.Library}.{e.Symbol}{Body}", Called(e.Library!, e.Symbol, imports, below))).Where(q => !Relied.Unkeyed.Contains(q.Item1))];
+        [.. of.Externals.Where(e => e.Convention == Convention.Puck).Select(e => ($"{e.Library}.{e.Symbol}{Body}", Called(e.Library!, e.Symbol, imports, below)))];
 
     void Ask(string module, string name) {
         asked.TryAdd((module, name), Answer(module, name, imports, modules, below));

@@ -92,15 +92,24 @@ public static class Restore {
                 break;
             }
             case PoolType p: {
-                var (words, gens, slots, stride, _) = Measure.Pool(p, rule);
+                var (words, gens, numbered, slots, stride, _) = Measure.Pool(p, rule);
                 Cover(covered, at, 8 * words);
-                Cover(covered, at + gens, 4 * p.Capacity + 4);  // And the number of the pool.
+                Cover(covered, at + gens, 4 * p.Capacity);
+                Cover(covered, at + numbered, 8);  // The number of the pool.
+                // A pool whose members hold pools counts those it made, and each has the pool's number and its count, from 1 to that.
+                var (makes, number) = (Measure.Makes(p, rule), BinaryPrimitives.ReadUInt64LittleEndian(b[(at + numbered)..]));
+                var made = makes ? BinaryPrimitives.ReadUInt64LittleEndian(b[(at + Measure.Made(p, rule))..]) : 0;
+                if (makes) Cover(covered, at + Measure.Made(p, rule), 8);
                 for (var i = 0; i < p.Capacity; i++) {
                     var word = BinaryPrimitives.ReadUInt64LittleEndian(b[(at + 8 * (i / 64))..]);
                     var slot = at + slots + i * stride;
                     if ((word >> (i % 64) & 1) != 0) {
                         var generation = at + gens + 4 * i;
                         if (BinaryPrimitives.ReadUInt32LittleEndian(b[generation..]) == 0) Fail(generation, $"occupied pool slot `{i}` has generation zero");
+                        foreach (var (inner, within, _) in makes ? Measure.Pools(p.Element, rule) : []) {
+                            var its = BinaryPrimitives.ReadUInt64LittleEndian(b[(slot + within + Measure.Number(inner, rule))..]);
+                            if (its - number is var count && (count == 0 || count > made)) Fail(slot + within + Measure.Number(inner, rule), $"a pool in slot `{i}` has number `{its}`, which its pool `{number}` has not made: it made {made}");
+                        }
                         Walk(rule, p.Element, b, slot, covered, beyond);
                     } else if (b.Slice(slot, stride).IndexOfAnyExcept((byte)0) >= 0) {
                         Fail(slot, $"free pool slot `{i}` contains nonzero bytes");

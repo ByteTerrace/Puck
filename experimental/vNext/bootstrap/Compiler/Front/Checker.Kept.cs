@@ -240,8 +240,8 @@ public sealed partial class Checker {
         }
         var simulates = kind is "tick" or "begin" or "script";
         var shows = kind is "property" or "example" or "workload" || kind.StartsWith("versions", StringComparison.Ordinal);
-        var key = new StringBuilder("puck.check.v1\n").Append(module.Name).Append(' ').Append(module.Raw).Append(' ').Append(reachesOs).Append(' ').Append(Plants.Now).Append(' ').Append(Nameless.Value)
-            .Append('\n').Append(kind).Append(' ').Append(name).Append(' ').Append(chosen).Append(' ').Append(leftOpen).Append('\n');
+        var key = new StringBuilder("puck.check.v1\n").Append(module.Name).Append(' ').Append(module.Raw).Append(' ').Append(reachesOs).Append(' ').Append(Nameless.Value)
+            .Append('\n').Append(kind).Append(' ').Append(name).Append(' ').Append(chosen).Append(' ').AppendJoin(' ', leftOpen).Append('\n');
         var names = new SortedSet<string>(StringComparer.Ordinal);
         void Read(Syntax s) {
             key.Append(source.Slice(s.Span)).Append('\n');
@@ -265,9 +265,6 @@ public sealed partial class Checker {
         }
         if (kind == "script" && text.Any(Seconds) && !Means(key, ScriptSymbol.Rate)) {
             return null;
-        }
-        if (Pieces.Alone) {
-            return Bodies.Hash(key.ToString());
         }
         foreach (var n in names) {
             if (n == itself) {
@@ -333,7 +330,7 @@ public sealed partial class Checker {
             }
         }
         if (scripts.TryGetValue(n, out var script)) {
-            to.Append("script ").Append(script.Of).Append(' ').Append(string.Join(" and ", script.Facts)).Append('\n');
+            to.Append("script ").Append(script.Of).Append(' ').Append(string.Join(" and ", script.Facts)).Append(' ').Append(script.Exported).Append('\n');
         }
         if (constants.ContainsKey(n)) {
             if (tableTypes.TryGetValue(n, out var element)) {
@@ -353,7 +350,7 @@ public sealed partial class Checker {
         }
         if (module.Declarations.TryGetValue(n, out var type)) {
             to.Append(Builder.Tokens(type));
-            List<Ty?> forms = AnyOf(type) is { } any ? [OpenStruct(n, type, any)] : LanesOfStruct(n, type) is { } laned ? [.. laned.Counts.Select(k => Instance(n, type, laned.Span, k))] : [Own(n, default)];
+            List<Ty?> forms = AnyOf(type) is { Count: > 0 } any ? [OpenStruct(n, type, any)] : LanesOfStruct(n, type) is { } laned ? [.. laned.Counts.Select(k => Instance(n, type, laned.Span, k))] : [Own(n, default)];
             foreach (var one in forms) {
                 if (one is null || !Spell(to.Append('\n'), one)) return false;
             }
@@ -424,7 +421,7 @@ public sealed partial class Checker {
                 if (p.Limits is { } b) to.Append(" in ").Append(b.Low).Append("..=").Append(b.High);
                 return true;
             case Ty.Open o:
-                to.Append("any ").Append(o.Name);
+                to.Append(o.Zeroed ? "zeroed " : "any ").Append(o.At).Append(' ').Append(o.Name);
                 return true;
             case Ty.Special s:
                 to.Append(s.Name);
@@ -447,7 +444,7 @@ public sealed partial class Checker {
             case Ty.Record r:
                 if (r.Facts.Count > 0) to.Append(" where ").Append(string.Join(" and ", r.Facts)).Append(' ');
                 to.Append("struct ").Append(r.Home).Append('.').Append(r.Name);
-                if (r.Of is { } given && !Spell(to.Append('('), given)) return false;
+                if (!r.Of.All(t => Spell(to.Append('('), t))) return false;
                 to.Append(" {");
                 foreach (var m in r.Members) {
                     if (!Spell(to.Append(m.Name).Append(' ').AppendJoin('|', m.Was).Append(": "), m.Type) || !Starts(m.Start)) return false;

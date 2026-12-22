@@ -199,7 +199,10 @@ public static class Arena {
             foreach (var (pool, at, way) in Measure.Pools(d.Root, d.Rule)) {
                 var from = new ByteWriter().Str(b.Was.Count > 0 ? b.Was[0] : b.Key);
                 foreach (var step in way) _ = step is string key ? from.Str(key) : from.U32((uint)step);
-                Hash.Tagged("puck.population.v1", from.U64(tick).ToArray()).Bytes[..4].CopyTo(arena.AsSpan((int)b.Offset + at + Measure.Number(pool, d.Rule)));
+                // A static pool keeps its number in the upper half of 64 bits, with zero below: what a running world numbers from counts up there.
+                var number = (int)b.Offset + at + Measure.Number(pool, d.Rule);
+                arena.AsSpan(number, 4).Clear();
+                Hash.Tagged("puck.population.v1", from.U64(tick).ToArray()).Bytes[..4].CopyTo(arena.AsSpan(number + 4));
             }
         }
     }
@@ -328,7 +331,7 @@ public static class Arena {
 /// <summary>Derives a migration program by comparing the layouts of two plans.</summary>
 /// <summary>The state field of a script (<c>spec/layout.md §7</c>), known by its members and by the keys of its places.</summary>
 public static partial class Scripts {
-    public const string Due = "due", At = "at", Idle = "none", Begins = "start";
+    public const string Due = "due", At = "at", Idle = "none", Begins = "start", Answer = "answer";
     /// <summary>The field in which a module keeps the tick for its passes, if one of them shows how long a script still waits. It comes and goes with that pass.</summary>
     public const string Clock = "_clock";
     /// <summary>
@@ -346,8 +349,8 @@ public static partial class Scripts {
     public static bool Are(StructType a, StructType b) => Places(a) is { } x && Places(b) is { } y && x + y > 0;
 
     /// <summary>Counts the <c>wait</c>s of what has the shape of a script, or returns null for any other struct.</summary>
-    static int? Places(StructType t) => t.Fields is [{ Key: Due }, { Key: At, Type: EnumType { Optional: false, Set: false } at }] && at.Values.Count >= 2
-        && at.Values[0].Key == Idle && at.Values[1].Key == Begins && at.Values.Skip(2).All(v => Place.IsMatch(v.Key)) ? at.Values.Count - 2 : null;
+    static int? Places(StructType t) => t.Fields is [{ Key: Due }, { Key: At, Type: EnumType { Optional: false, Set: false } at }, ..] && (t.Fields.Count == 2 || t.Fields is [_, _, { Key: Answer, Type: EnumType { Optional: true } }])
+        && at.Values.Count >= 2 && at.Values[0].Key == Idle && at.Values[1].Key == Begins && at.Values.Skip(2).All(v => Place.IsMatch(v.Key)) ? at.Values.Count - 2 : null;
 }
 
 public static class Derive {
@@ -504,6 +507,12 @@ public static class Derive {
             } else {
                 ops.Add(new MigrationOp.Repeat(count, stride, Stride(now.Element), 1));
                 ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, Answer.AnswerFrom));
+                // A script that becomes a function keeps its answers, and the other way around.
+                var (had, has) = ((StructType)was.Element, (StructType)now.Element);
+                for (var i = has.Fields.Count - 1; i >= 0 && has.Fields[i].Key is Answer.Runs or Answer.Gives; i--) {
+                    var j = Enumerable.Range(0, had.Fields.Count).FirstOrDefault(k => had.Fields[k].Key == has.Fields[i].Key && had.Fields[k].Type == has.Fields[i].Type, -1);
+                    if (j >= 0) ops.Add(new MigrationOp.CopyBytes((uint)(oAt + Measure.Struct(had, rule).Offsets[j]), (uint)(nAt + Measure.Struct(has, rule).Offsets[i]), (uint)Measure.Of(has.Fields[i].Type, rule).Size));
+                }
             }
             if (now.Count < was.Count) {
                 Require.That(Cuts, "LAY08", $"Function `{f.Name}` takes {now.Count} askers, and earlier saves hold {was.Count}. Keep the range of its `asker` parameter at {was.Count} or more.");
@@ -593,7 +602,9 @@ public static class Derive {
                         ops.Add(new MigrationOp.Shrink((uint)oAt, (uint)op.Capacity, (uint)np.Capacity, $"{instance}/{path}"));
                     }
                     ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)(8 * Math.Min(o1.Words, n1.Words))));
-                    ops.Add(new MigrationOp.CopyBytes((uint)(oAt + Measure.Number(op, rule)), (uint)(nAt + Measure.Number(np, rule)), 4));
+                    ops.Add(new MigrationOp.CopyBytes((uint)(oAt + Measure.Number(op, rule)), (uint)(nAt + Measure.Number(np, rule)), 8));
+                    // What a pool has made goes with it, so that no pool it makes later meets one that it made before.
+                    if (Measure.Makes(op, rule) && Measure.Makes(np, rule)) ops.Add(new MigrationOp.CopyBytes((uint)(oAt + Measure.Made(op, rule)), (uint)(nAt + Measure.Made(np, rule)), 8));
                     // In the last copied occupancy word, the shrink check clears no bits. It refuses any occupied slot being removed.
                     ops.Add(new MigrationOp.CopyBytes((uint)(oAt + o1.Generations), (uint)(nAt + n1.Generations), (uint)(4 * keep)));
                     if (op.Element == np.Element) {
@@ -675,6 +686,7 @@ public static class Derive {
             }
             var ((_, _, held), (size, _, room)) = (Measure.Named(was, rule), Measure.Named(now, rule));
             ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, 8));
+            if (o.Fields.Count > 2 && n.Fields.Count > 2) Value(o.Fields[2].Type, oAt + from[2], n.Fields[2].Type, nAt + to[2], $"{path}/{Scripts.Answer}", dropped);
             foreach (var v in was.Values) {
                 var start = ops.Count;
                 ops.Add(null!);

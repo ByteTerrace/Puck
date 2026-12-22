@@ -118,7 +118,7 @@ sealed partial class Checker {
         }
         // Arguments reading no locals or parameters stay as compile-time constants in the wrapper; all others are passed in,
         // even when their range contains a single value.
-        var drawn = call.Args.Select((a, k) => (a, k)).Where(x => x.a is not Handed && (Plants.Has(Plants.DrawnAsWritten) ? x.a.Exact is null : Roots(x.a).Any())).Select(x => x.k).ToList();
+        var drawn = call.Args.Select((a, k) => (a, k)).Where(x => x.a is not Handed && Roots(x.a).Any()).Select(x => x.k).ToList();
         // A block goes into the wrapper as it is, so the variables around it that it names are passed in under their own names.
         Variable[] around = [.. call.Args.OfType<Handed>().SelectMany(Roots).Distinct().Where(locals.ContainsValue)];
         var copy = new FunctionSymbol(current.Name + FunctionSymbol.Copy, s) { Node = "it is the copy of a call that a `workload` block prices", Result = call.Type };
@@ -153,62 +153,4 @@ sealed partial class Checker {
             .Where(p => !p.PropertyType.IsValueType || typeof(Place).IsAssignableFrom(p.PropertyType)).SelectMany(p => Roots(p.GetValue(e))),
         _ => [],
     };
-}
-
-/// <summary>
-/// Thread-local fault-injection selectors used by compiler tests to verify checks catch deliberate defects.
-/// </summary>
-/// <remarks>Uses <see cref="AsyncLocal{T}"/> so parallel test runs do not observe each other's active fault.</remarks>
-public static class Plants {
-    public const string DrawnAsWritten = "drawn as written", RedrawAsCase = "redraw as a case", Blended = "blended";
-    /// <summary>A walked call whose caller keeps what the callee's usual way left in the registers, and decides its own jumps by it (front/usual).</summary>
-    public const string WalkedKnown = "walked known";
-    /// <summary>A jump's other way that is the cheaper one, whose saving is dropped from the estimate (front/usual).</summary>
-    public const string Clamped = "clamped";
-    /// <summary>A jump's other way weighed as if each run met the jump, also after an earlier way that leaves before it (front/usual).</summary>
-    public const string EveryJumpMet = "every jump met";
-    /// <summary>A jump's expected wrong guesses charged on its usual way alone, not on the way that the walk sends it its other way (front/usual).</summary>
-    public const string MissedUsualOnly = "missed usual only";
-    /// <summary>A jump's expected wrong guesses charged the Penalty from dispatch, not from when the jump is judged (front/usual).</summary>
-    public const string ExpectedFromDispatch = "expected from dispatch";
-    /// <summary>Range-checker fault selectors: unscaled step range, off-by-one <c>&lt;</c> guard, rounded-down upper bound, omitted last Bernstein coefficient, omitted final loop iteration, and a write by index that reaches only the near end of the index's range. <c>LastKept</c>: after a call with a block, the variable that the block writes last counts as unchanged. <c>BlockUnseen</c>: what a fact says of the result beside a variable stands, though a block of the call wrote it.</summary>
-    public const string InSteps = "in steps", GuardShort = "guard short", FactShort = "fact short", RelationShort = "relation short", BreakUnseen = "break unseen", SelfUnseen = "self unseen", MemberShort = "member short", SumUnstopped = "sum unstopped", RoundedDown = "rounded down", CoefficientShort = "coefficient short", TurnShort = "turn short", WriteShort = "write short", HoleNamed = "a hole named", LastKept = "last kept", BlockUnseen = "a block unseen";
-    /// <summary>Faults of scripts: each <c>wait</c> one tick short, and a local that only the next turn of a loop reads not kept (front/scripts-plants).</summary>
-    public const string WaitShort = "wait short", TurnUnkept = "turn unkept";
-    /// <summary>
-    /// What <c>front/scripts-plants</c> plants among the members of a population: a call after which nobody sees to when the script that it started is due, and a
-    /// member that comes during the pass and is taken for the one whose place it has.
-    /// </summary>
-    public const string RowUnstirred = "row unstirred", PlaceUnmarked = "place unmarked";
-    /// <summary>Machine code of trials that subtracts where the function adds (front/examples).</summary>
-    public const string OtherCode = "other code";
-    /// <summary>A pass that asks for the target and does not note it, so that both targets get the code of one (x86/ends).</summary>
-    public const string Unasked = "unasked";
-    /// <summary>Deposits and extracts that take the mask for the bits, in code for ISA 2 alone (front/examples).</summary>
-    public const string Swapped = "swapped";
-    /// <summary>A <c>vpternlog</c> that runs over its second or third input with the table of its first (x86/tables).</summary>
-    public const string Exchanged = "exchanged";
-    /// <summary>A sum of two numbers of 256 bits whose third word does not get the carry of the second (front/long-integers).</summary>
-    public const string CarryLost = "carry lost";
-    /// <summary>A product of many words that leaves out the top word of one factor times the lowest of the other (front/long-integers).</summary>
-    public const string WordSkipped = "word skipped";
-    /// <summary>A lookup of a text in a table that starts its loop one row past the one it found, and one that starts at the last of two rows of one text (front/lookups).</summary>
-    public const string RowPast = "row past", LaterRow = "later row";
-    /// <summary>A function's facts that are held impossible only where they leave a parameter no number, and not where one is the opposite of what the others prove (front/refused).</summary>
-    public const string OppositeUnasked = "opposite unasked";
-    /// <summary>An <c>until</c> that is never asked while its script waits inside it (front/cases, cases/until.puck).</summary>
-    public const string UntilUnasked = "until unasked";
-    /// <summary>A walk over the elements of a view that leaves the first one out (front/queries).</summary>
-    public const string WalkSkips = "walk skips";
-    /// <summary>A missing answer that is equal to every value (front/given).</summary>
-    public const string NoneEqual = "none equal";
-    /// <summary>A query whose `where` picks every step (front/queries).</summary>
-    public const string WhereLost = "where lost";
-    /// <summary>A `match` that is a value and keeps nothing of its last arm (front/queries).</summary>
-    public const string ArmUnkept = "arm unkept";
-    /// <summary>A block in a table formula that is given the first number of its counter at every element (front/given).</summary>
-    public const string FirstTurn = "first turn";
-    static readonly AsyncLocal<string?> now = new();
-    public static string? Now { get => now.Value; set => now.Value = value; }
-    public static bool Has(string plant) => Now == plant;
 }

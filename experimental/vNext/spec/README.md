@@ -8,7 +8,7 @@
 |---|---|
 | [abi.md](abi.md) | Puck ABI, entry points, boot record, foreign thunks, HostTable v1, gates, retirement epochs, data cells, faults |
 | [image.md](image.md) | PKM container, mapped bindings, two-phase `host.map`, unwind, retirement |
-| [executables.md](executables.md) | `ExecutableImage`, ELF64 and PE32+ writers, PE identity and stamping |
+| [executables.md](executables.md) | The model of a program, its ELF64 and PE32+ files, PE identity and stamping |
 | [pir.md](pir.md) | PIR structured SSA (`bootstrap/Pir`), effects, compiler-owned range facts, verifier, SPIR-V lowering |
 | [layout.md](layout.md) | `state` and `gpu` layout rules, `PUCKLAY`, lineage, pools and handles, restore checks, XXH3-128 state hash, present slots |
 | [plan.md](plan.md) | `build_key`, interface hash, `PUCKPLN`, tick sequence, derived and authored migrations |

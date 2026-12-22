@@ -115,7 +115,7 @@ public sealed partial class Checker {
         // What the line gives has to satisfy what the struct says, beside what begins.
         Expr Of(int i) => values[i] ?? Began(r.Members[i].Type, new(r.Members[i].Start ?? r.Members[i].Type.Starts));
         if (r.Facts.FirstOrDefault(f => !Holds(f, i => Of(i))) is { } fact) {
-            Broken(s.Span, r, fact, null, Stand(s.Span, $"{r with { Of = null }}()"));
+            Broken(s.Span, r, fact, null, Stand(s.Span, $"{r with { Of = [] }}()"));
             return null;
         }
         var offsets = Measure.Struct((StructType)r.InMemory(), LayoutRule.State).Offsets;
@@ -150,6 +150,13 @@ public sealed partial class Checker {
             return at => r.Members.SelectMany((m, i) => Beginning(m.Type, m.Start)(To(at, r, i, offsets[i])));
         }
         if (type is Ty.Population) return _ => [];
+        if (type is Ty.Record { HoldsView: true } viewed) {
+            // A view has no literal, and begins as zeros: the members beside it are written one by one.
+            var offsets = Measure.Struct((StructType)viewed.InMemory(), LayoutRule.State).Offsets;
+            var all = new Queue<Seq<UInt128>>(start ?? type.Starts);
+            Writes[] each = [.. viewed.Members.Select(m => Beginning(m.Type, m.Type.Leaves.Select(_ => all.Dequeue()).ToArray()))];
+            return at => viewed.Members.SelectMany((m, i) => each[i](To(at, viewed, i, offsets[i])));
+        }
         Seq<UInt128>[] leaves = [.. start ?? type.Starts];
         return Nothing(leaves) ? _ => [] : at => [new MemoryWrite(type, at, Began(type, new(leaves)))];
     }

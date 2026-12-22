@@ -4,6 +4,9 @@ using Puck.Pir;
 
 namespace Puck.Compiler;
 
+/// <summary>What a view or a reference shows, whether it may write it, and whether it shows <paramref name="One"/> value and no part of an array.</summary>
+public readonly record struct Shows(Ty Of, bool Writes, bool One);
+
 /// <summary>Represents a language type: PIR scalars and vectors, structs, enums, views, tables, and error sentinels.</summary>
 public abstract record Ty {
     public static readonly Ty Bool = new Plain(PType.Bool), Fixed64 = new Plain(PType.Fixed64), Unit64 = new Plain(PType.Of(Kind.Unit64)), Fixed32 = new Plain(PType.Of(Kind.Fixed32)),
@@ -38,13 +41,18 @@ public abstract record Ty {
         Array a => a.Element.HasZero,
         Population => true,
         Enum { Set: false } e => e.Values.Any(v => v.Number.IsZero && v.Of?.HasZero != false),
-        Open => false,
+        Open o => o.Zeroed,
         _ => true,
     };
     public sealed record Special(string Name) : Ty { public override string ToString() => Name; }
     /// <summary>A type that a function or struct leaves open with <c>where T in any</c> (<c>spec/lang.md §4</c>). A value of it only moves and is compared, as one of an enum is.</summary>
     /// <remarks>It counts as one byte wherever a size is asked for: members and elements keep their order at any size, so what is known of them holds. Code takes the sizes from <see cref="Shape"/>.</remarks>
-    public sealed record Open(string Name) : Ty { public override string ToString() => Name; }
+    /// <param name="At">Which of the types that the declaration leaves open it is, counted from 0 in the order of the clauses.</param>
+    public sealed record Open(string Name, int At) : Ty {
+        /// <summary>Gets whether it stands only for types of which all-zero bytes are a value (<c>where T in zeroed</c>), so that room of them can be made.</summary>
+        public bool Zeroed { get; init; }
+        public override string ToString() => Name;
+    }
     /// <summary>Exact rational value of an untyped constant. <paramref name="Long"/> marks decimals with more than nine fractional digits, which round on use rather than inside a formula.</summary>
     /// <param name="Text">The source expression as written.</param>
     /// <param name="Cure">Rewritten declaration that preserves the fraction when integer division truncates, or an empty string.</param>
@@ -76,9 +84,12 @@ public abstract record Ty {
         /// <summary>The module that declares it, once another looks at it.</summary>
         public string Home { get; init; } = "";
         /// <summary>One bit for each place that is taken, how often each was given, the number that tells this population from all others of its world, and the members.</summary>
-        public Record Places => new("Population", [("occupancy", new Array(U64, Rows)), ("generation", new Array(U32, Count)), ("number", U32), ("member", new Array(Element, Count))]);
+        /// A population whose members hold populations counts how many it has made, behind its number.
+        public Record Places => new("Population", Element.IsPeopled
+            ? [("occupancy", new Array(U64, Rows)), ("generation", new Array(U32, Count)), ("number", U64), ("made", U64), ("member", new Array(Element, Count))]
+            : [("occupancy", new Array(U64, Rows)), ("generation", new Array(U32, Count)), ("number", U64), ("member", new Array(Element, Count))]);
         /// <summary>What names one of its members: its place, the generation at which it was given that, and the number of the population.</summary>
-        public static Record Id(string field, int count) => new($"{field}.Id", [("slot", new Plain(PType.U32, new Bounds(0, count - 1))), ("generation", U32), ("population", U32)], "") { Names = (field, count) };
+        public static Record Id(string field, int count) => new($"{field}.Id", [("slot", new Plain(PType.U32, new Bounds(0, count - 1))), ("generation", U32), ("population", U64)], "") { Names = (field, count) };
         /// <summary>Gets the type of a name of one of these members.</summary>
         public Record Name => Id(Field, Count) with { Home = Home };
     }
@@ -116,8 +127,8 @@ public abstract record Ty {
 
     /// <summary>Struct identity includes module, name and shape. <c>Home</c> is empty in the declaring module and null for built-ins.</summary>
     public sealed record Record(string Name, Seq<Member> Members, Seq<string> Retired, string? Home) : Ty {
-        /// <summary>Gets the type that stands for the one that the declaration leaves open: <c>Card</c> in <c>Queue(Card)</c>. In the declaration itself it is <see cref="Open"/>.</summary>
-        public Ty? Of { get; init; }
+        /// <summary>Gets the types that stand for those that the declaration leaves open: <c>Item</c> and <c>u32</c> in <c>Map(Item, u32)</c>. In the declaration itself each is an <see cref="Open"/>.</summary>
+        public Seq<Ty> Of { get; init; } = Seq<Ty>.Empty;
         /// <summary>Gets whether this is the record of an input that asks another world (<c>spec/lang.md §8</c>). It is named after the function and stays in place.</summary>
         public bool Asks { get; init; }
         /// <summary>The field of the population whose members this names and the most it holds, or null (<see cref="Population.Id"/>).</summary>
@@ -126,7 +137,7 @@ public abstract record Ty {
         public Seq<Fact> Facts { get; init; } = Seq<Fact>.Empty;
         public Record(string name, (string Name, Ty Type)[] members, string? home = null)
             : this(name, members.Select(m => new Member(m.Name, m.Type, Seq<string>.Empty)).ToArray(), Seq<string>.Empty, home) { }
-        public override string ToString() => Of is null ? Spell(Home, Name) : $"{Spell(Home, Name)}({Of})";
+        public override string ToString() => Of.Count == 0 ? Spell(Home, Name) : $"{Spell(Home, Name)}({string.Join(", ", Of)})";
         public int Find(string name) => Enumerable.Range(0, Members.Count).FirstOrDefault(i => Members[i].Name == name, -1);
         /// <summary>The layout with what the struct says of its numbers, by the bytes at which they lie.</summary>
         internal StructType Told(StructType st) {
@@ -254,8 +265,8 @@ public abstract record Ty {
 
     /// <summary>Qualifies locally declared types with <paramref name="module"/> for external interfaces.</summary>
     public Ty Homed(string module) => this switch {
-        // The type given to a struct of another module can be one of this module.
-        Record r when r.Home is { Length: 0 } || r.Of is not null => r with { Home = r.Home is { Length: 0 } ? module : r.Home, Of = r.Of?.Homed(module), Members = r.Members.Select(m => m with { Type = m.Type.Homed(module) }).ToArray() },
+        // A type given to a struct of another module can be one of this module.
+        Record r when r.Home is { Length: 0 } || r.Of.Count > 0 => r with { Home = r.Home is { Length: 0 } ? module : r.Home, Of = r.Of.Select(t => t.Homed(module)).ToArray(), Members = r.Members.Select(m => m with { Type = m.Type.Homed(module) }).ToArray() },
         Enum { Optional: true } e => Enum.Perhaps(e.Some.Of!.Homed(module)),
         Enum { Home: "" } e => e with { Home = module, Values = e.Values.Select(v => v with { Of = v.Of?.Homed(module) }).ToArray() },
         Array a => a with { Element = a.Element.Homed(module) },
@@ -272,30 +283,35 @@ public abstract record Ty {
 
     /// <summary>Gets whether this type is or holds one that is left open.</summary>
     public bool IsOpen => this switch {
-        Open => true, Record r => r.Of?.IsOpen == true, Enum e => e.Values.Any(v => v.Of?.IsOpen == true), Array a => a.Element.IsOpen, Table t => t.Element.IsOpen, Ref r => r.Target.IsOpen, View v => v.Element.IsOpen, Maybe m => m.Of.IsOpen,
+        Open => true, Record r => r.Of.Any(t => t.IsOpen), Enum e => e.Values.Any(v => v.Of?.IsOpen == true), Array a => a.Element.IsOpen, Table t => t.Element.IsOpen, Ref r => r.Target.IsOpen, View v => v.Element.IsOpen, Maybe m => m.Of.IsOpen,
         Behaviour b => b.Gives.IsOpen || b.Takes.Any(t => t.Type.IsOpen), _ => false,
     };
 
-    /// <summary>Returns this type with <paramref name="with"/> for the one that is left open.</summary>
-    public Ty Closed(Ty with) => !IsOpen ? this : this switch {
-        Open => with,
-        Record r => r with { Of = r.Of?.Closed(with), Members = r.Members.Select(m => m with { Type = m.Type.Closed(with) }).ToArray(), Facts = Closed(r.Facts, [.. r.Members.Select(m => m.Type)], None, with) },
+    /// <summary>The types that this one leaves open. What a behaviour takes or gives is not looked at, since nothing holds that.</summary>
+    public IEnumerable<Open> Opens => this switch {
+        Open o => [o], Record r => r.Of.SelectMany(t => t.Opens), Enum { Optional: true } e => e.Some.Of!.Opens, Array a => a.Element.Opens, Ref r => r.Target.Opens, View v => v.Element.Opens, Maybe m => m.Of.Opens, _ => [],
+    };
+
+    /// <summary>Returns this type with <paramref name="with"/> for those that are left open, each at its <see cref="Open.At"/>.</summary>
+    public Ty Closed(Seq<Ty> with) => !IsOpen ? this : this switch {
+        Open o => with[o.At],
+        Record r => r with { Of = r.Of.Select(t => t.Closed(with)).ToArray(), Members = r.Members.Select(m => m with { Type = m.Type.Closed(with) }).ToArray(), Facts = Closed(r.Facts, [.. r.Members.Select(m => m.Type)], None, with) },
         Enum { Optional: true } e => Enum.Perhaps(e.Some.Of!.Closed(with)),
         Array a => a with { Element = a.Element.Closed(with) }, Table t => t with { Element = t.Element.Closed(with) }, Ref r => new Ref((Record)r.Target.Closed(with)), View v => v with { Element = v.Element.Closed(with) }, Maybe m => new Maybe(m.Of.Closed(with)),
         Behaviour b => new Behaviour(b.Takes.Select(t => (t.Name, t.Type.Closed(with))).ToArray(), b.Gives.Closed(with)),
         _ => throw new InvalidOperationException($"`{this}` cannot leave a type open"),
     };
 
-    /// <summary>Returns facts about values of the types <paramref name="of"/> and a result with <paramref name="with"/> for the type left open: what they name may be another of the numbers that hold a value.</summary>
-    internal static Seq<Fact> Closed(Seq<Fact> facts, IReadOnlyList<Ty> of, Ty result, Ty with) {
+    /// <summary>Returns facts about values of the types <paramref name="of"/> and a result with <paramref name="with"/> for the types left open: what they name may be another of the numbers that hold a value.</summary>
+    internal static Seq<Fact> Closed(Seq<Fact> facts, IReadOnlyList<Ty> of, Ty result, Seq<Ty> with) {
         return facts.Select(f => f with { Names = f.Names.Select(n => n with { Leaf = LeafIn(n.Of < 0 ? result : of[n.Of], with, n.Leaf) }).ToArray() }).ToArray();
     }
 
-    /// <summary>Which of the values that hold a <paramref name="type"/> value number <paramref name="leaf"/> is once <paramref name="with"/> stands for the type left open.</summary>
-    internal static int LeafIn(Ty type, Ty with, int leaf) {
+    /// <summary>Which of the values that hold a <paramref name="type"/> value number <paramref name="leaf"/> is once <paramref name="with"/> stand for the types left open.</summary>
+    internal static int LeafIn(Ty type, Seq<Ty> with, int leaf) {
         switch (type) {
             case { IsOpen: false } or View or Ref: return leaf;
-            case Open: return leaf == 0 ? 0 : with.Leaves.Count() + leaf - 1;
+            case Open o: return leaf == 0 ? 0 : with[o.At].Leaves.Count() + leaf - 1;
             case Maybe m: return LeafIn(m.Of, with, leaf);
             case Record r: {
                 var before = 0;
@@ -312,7 +328,7 @@ public abstract record Ty {
 
     /// <summary>Gets how this type lies in memory, for code that does not know its names or leaves it open.</summary>
     public Shape Shape => this switch {
-        Open => new Shape.Leaf(PType.Open(0)),
+        Open o => new Shape.Leaf(PType.Open(o.At)),
         Plain { Type.IsWide: true } => new Shape.Parts(Leaves.Select(word => (Shape)new Shape.Leaf(word)).ToArray()),
         Plain p => new Shape.Leaf(p.Type),
         Enum { Holds: false } e => new Shape.Leaf(e.Whole),
@@ -330,7 +346,8 @@ public abstract record Ty {
     public bool Packs => this switch { Enum { Optional: true } e => e.Some.Of!.IsOpen, Record r => r.Members.Any(m => m.Type.Packs), Array a => a.Element.Packs, Maybe m => m.Of.Packs, _ => false };
 
     /// <summary>Gets whether a member of a population can be this: a value, or a struct with arrays of values, which is made and read in its place.</summary>
-    public bool Lodges => IsKept || this is Record { Asks: false } r && r.Members.All(m => m.Type is Array a ? a.Flat.Element.Lodges : m.Type.Lodges);
+    /// A member may hold a population of its own, whose members hold none.
+    public bool Lodges => IsKept || this is Record { Asks: false } r && r.Members.All(m => m.Type is Population p ? p.Element.Lodges && !p.Element.IsPeopled : m.Type is Array a ? a.Flat.Element.Lodges : m.Type.Lodges);
 
     /// <summary>Gets whether this is a population or holds one, whose number and generations outlast its members.</summary>
     public bool IsPeopled => this is Population || this is Array a && a.Element.IsPeopled || this is Record r && r.Members.Any(m => m.Type.IsPeopled);
@@ -373,7 +390,7 @@ public abstract record Ty {
         _ when this == Host || this is Ref or Owner => [PType.Ptr],
         View { Count: not null } => [PType.Ptr],
         View => [PType.Ptr, PType.Of(Kind.U64)],
-        Open => [PType.Open(0)],
+        Open o => [PType.Open(o.At)],
         // An optional view uses ulong.MaxValue for none, beyond every valid length. Other transient optionals add a bool.
         Maybe { Of: View { Count: null } } m => m.Of.Leaves,
         Maybe m => [.. m.Of.Leaves, PType.Bool],
@@ -406,6 +423,12 @@ public abstract record Ty {
     /// <summary>Gets whether this type is or contains a view.</summary>
     public bool HoldsView => this is View || (this is Record r && r.Members.Any(m => m.Type.HoldsView)) || (this is Array a && a.Element.HoldsView);
 
+    /// <summary>Gets the views and references in a value of this type, without those that lie in what they show.</summary>
+    public IEnumerable<Shows> Views => this switch {
+        View v => [new(v.Element, v.Writes, v.One)], Ref r => [new(r.Target, true, true)], Maybe m => m.Of.Views, Array a => a.Element.Views,
+        Record r => r.Members.SelectMany(m => m.Type.Views), _ => [],
+    };
+
     /// <summary>Gets whether this is <c>[u8]</c> to read, as a text literal gives it.</summary>
     public bool IsText => this is View { Writes: false, Count: null, One: false, Element: Plain { Limits: null, Type: { Kind: Kind.U8, IsVector: false } } };
     /// <summary>Gets whether a constant can hold a value of this type: numbers, enums, texts and structs of these.</summary>
@@ -413,8 +436,8 @@ public abstract record Ty {
     /// <summary>For each number that holds a value of this type, whether it says where a text begins. The next one is its length.</summary>
     public IEnumerable<bool> TextLanes => this is Record r ? r.Members.SelectMany(m => m.Type.TextLanes) : IsText ? [true, false] : Enumerable.Repeat(false, Leaves.Sum(l => l.Lanes));
 
-    /// <summary>Gets whether this type is pinned to a single storage location (references, owner inputs, fixed-length views, or views of views) and restricted to parameters and inferred <c>let</c> bindings (<c>spec/lang.md §11</c>).</summary>
-    public bool IsPlace => this is Ref or Owner or View { Count: not null } || (this is View v && v.Element.HoldsView);
+    /// <summary>Gets whether this type is pinned to a single storage location (references, owner inputs, or fixed-length views) and restricted to parameters and inferred <c>let</c> bindings (<c>spec/lang.md §11</c>).</summary>
+    public bool IsPlace => this is Ref or Owner or View { Count: not null };
 
     /// <summary>Gets whether every bit pattern represents a valid value of this type.</summary>
     public bool IsTotal => this switch {

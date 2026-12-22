@@ -1,6 +1,7 @@
 Grammar.arguments'recursive	1	0
 Grammar.arms'recursive	1	0
 Grammar.block'recursive	1	0
+Grammar.bracketed_type'recursive	1	0
 Grammar.climb'recursive	1	2
 Grammar.counted'recursive	1	0
 Grammar.end_statement'recursive	1	0

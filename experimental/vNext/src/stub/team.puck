@@ -1,7 +1,7 @@
-/// Runs the steps of a loop on several threads (`spec/pir.md` §3.9, `spec/abi.md` §8). The thread that comes to the
-/// loop works too, and one loop is worked on at a time: whoever comes to a loop meanwhile runs all of its steps alone,
-/// and so does a loop inside a loop. This module is `raw` because it calls mapped code and shares memory between
-/// threads.
+/// Runs the steps of a loop on several threads (`spec/pir.md` §3.9, `spec/abi.md` §8), and the ticks of several worlds
+/// (`each`). The thread that comes to the loop works too, and one loop is worked on at a time: whoever comes to a loop
+/// meanwhile runs all of its steps alone, and so does a loop inside a loop. This module is `raw` because it calls
+/// mapped code and shares memory between threads.
 raw module Team
 import Os
 import Cpu
@@ -31,13 +31,25 @@ const nothing: u64 = 0xFFFFFFFFFFFFFFFF
 // Each cell is a cache line of its own, so that a claim does not slow a reader of the rest.
 struct Loop { body: ptr context: ptr grain: u64 to: u64 helpers: u32 taken: u32 limit: u32 }
 cell loop
-struct Round { open: u32 asleep: u32 }      // `open` is odd while a loop can be worked on, and grows as it opens and shuts.
+// `open` is odd while a loop can be worked on, and grows as it opens and shuts, and by two as calls can be taken (`each`).
+struct Round { open: u32 asleep: u32 }
 cell round
 cell next                                   // u64: the first step that nobody has claimed
 cell inside                                 // u32: helpers that may be reading the loop or running steps
 cell first                                  // u64: what happened first
 
-foreign puck { fn steps(context: ptr, from: u32, to: u32, place: u32) -> u32 }
+// The calls of `each`. A loop in one of them finds the helpers that have no call left, so the largest world of an instant
+// still gets several cores.
+struct Calls { target: ptr host: ptr own: ptr count: u64 taken: u32 }
+cell calls
+cell calls_open                             // u32: odd while a call can be taken
+cell calls_inside                           // u32: helpers that may be reading `calls` or running a call
+cell next_call                              // u64: the first call that nobody has taken
+
+foreign puck {
+  fn steps(context: ptr, from: u32, to: u32, place: u32) -> u32
+  fn one(host: ptr, own: ptr, i: u32)
+}
 
 /// Sets the cores that a tick may use with the calling thread, 0 for as many as this machine gives. Call it before
 /// `begin`.
@@ -108,6 +120,43 @@ fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
   return if event == nothing then to else u32(min(event / 32, to))
 }
 
+/// Runs `target` with `host`, `own` and each number below `count`, one after another on each of the threads, and
+/// returns once all have returned. They run in no protected call of their own.
+export fn each(count: u32, target: ptr, host: ptr, own: ptr) {
+  let c = &Calls(address(calls))
+  if Loop(address(loop)).helpers == 0 or count < 2 or atomic_exchange(u32, address(c.taken), 1) != 0 {
+    for i in 0..count { one(at = target, host = host, own = own, i = i) }
+    return
+  }
+  c.target = target
+  c.host = host
+  c.own = own
+  c.count = count
+  store(u64, address(next_call), 0)
+  atomic_add(u32, address(calls_open), 1)
+  let r = &Round(address(round))
+  atomic_add(u32, address(r.open), 2)
+  if atomic_add(u32, address(r.asleep), 0) != 0 { Os.wake(at = address(r.open), count = count - 1) }
+  take_calls()
+  atomic_add(u32, address(calls_open), 1)
+  // As in `split`: a helper that comes in after this finds nothing to take.
+  var turns: u32 = 0
+  while atomic_add(u32, address(calls_inside), 0) != 0 unbounded {
+    turns = sat(turns + 1)
+    if turns < 1000 { rest() } else { Os.sleep_ms(milliseconds = 0) }
+  }
+  atomic_exchange(u32, address(c.taken), 0)
+}
+
+fn take_calls() {
+  let c = &Calls(address(calls))
+  while true unbounded {
+    let i = atomic_add(u64, address(next_call), 1)
+    if i >= c.count { return }
+    one(at = c.target, host = c.host, own = c.own, i = wrap(u32(i)))
+  }
+}
+
 // Claims ranges and runs them until none is left or something happened. Ranges are claimed in order, so every range that is
 // not claimed yet lies after the one in which it happened.
 fn work(place: u32 in 0..places, thread: u64) {
@@ -163,6 +212,11 @@ fn help(given: ptr) -> u32 {
   var seen: u32 = 0
   while true unbounded {
     seen = opened(word = open, seen = seen)
+    if atomic_add(u32, address(calls_open), 0) & 1 == 1 {
+      atomic_add(u32, address(calls_inside), 1)
+      if atomic_add(u32, address(calls_open), 0) & 1 == 1 { take_calls() }
+      atomic_add(u32, address(calls_inside), 0xFFFFFFFF)
+    }
     if seen & 1 == 0 { continue }
     // The loop cannot shut for good while a helper is inside. It may have before, and another may be open.
     atomic_add(u32, address(inside), 1)

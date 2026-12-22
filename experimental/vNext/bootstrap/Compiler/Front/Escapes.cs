@@ -8,9 +8,9 @@ namespace Puck.Compiler;
 /// </summary>
 /// <remarks>
 /// Uses flow-insensitive inclusion-based points-to analysis within one function (Andersen, 1994) to track
-/// which local buffers each variable and buffer may reference. Because each place has a single origin
-/// (<see cref="Ty.IsPlace"/>), stores update the targeted origins directly, and calls are assumed to store
-/// any passed view into any writable view-containing argument so no escape summary is needed in interfaces.
+/// which local buffers each variable and buffer may reference. A buffer that holds views has an origin for what
+/// they show, and so on down, however deep views lie in what views show. A call is assumed to return, and to store
+/// wherever it can write, any view that its arguments reach and whose type fits, so no escape summary is needed in interfaces.
 /// </remarks>
 sealed class Escapes {
     /// <summary>Set of local buffers an expression may point into, distinguished by instance rather than size, plus whether it may point outside.</summary>
@@ -99,11 +99,15 @@ sealed class Escapes {
 
     /// <summary>
     /// Walks a block for a behaviour. It becomes a function of its own, so its buffers end with each run: no view of one may be left in a variable or
-    /// a buffer from around it.
+    /// a buffer from around it. What it is given to read in its place may be a buffer of the function that runs it, and is so taken.
     /// </summary>
     void Block(Handed h) {
         var outer = inside;
         inside = new HashSet<Buffer>(ReferenceEqualityComparer.Instance);
+        foreach (var v in h.Takes.Where(v => Views(v.Type))) {
+            if (Of(v).Own.Count == 0) Of(v).Own.Add(new Buffer(0));
+            inside.UnionWith(Of(v).Own);
+        }
         All(h.Body);
         if (checking && inside.Count > 0
             && (h.Around.Any(v => Of(v).Own.Overlaps(inside)) || held.Any(b => !inside.Contains(b.Key) && b.Value.Own.Overlaps(inside)))) {
@@ -126,7 +130,7 @@ sealed class Escapes {
         }
     }
 
-    static bool Views(Ty type) => type.HoldsView || type is Ty.Ref or Ty.Maybe { Of.HoldsView: true };
+    static bool Views(Ty type) => type.Views.Any();
 
     /// <summary>Checks every call in <paramref name="e"/> under the assumption that each call may store passed views into its writable arguments.</summary>
     void Calls(Expr e) {
@@ -142,36 +146,35 @@ sealed class Escapes {
         if (e is not Invoke call) {
             return;
         }
-        foreach (var a in call.Args.Where(a => a.Type is Ty.Ref { Target.HoldsView: true } or Ty.View { Writes: true, Element.HoldsView: true })) {
-            Put(Given(call, OnlyWrites(a.Type is Ty.Ref r ? r.Target : ((Ty.View)a.Type).Element)), Points(a), call, "Call may store a view of a local stack buffer into storage that outlives this function");
+        var reached = call.Args.SelectMany(a => Reached(a.Type, Points(a), true)).ToList();
+        foreach (var (view, origin) in reached.Where(r => r.View is { Writes: true, Of.HoldsView: true })) {
+            Put(Given(reached, view.Of), origin, call, "Call may store a view of a local stack buffer into storage that outlives this function");
         }
     }
 
-    /// <summary>Returns the union of origins a call may return or store: passed views, arrays inside passed places, and views stored in those buffers.</summary>
-    /// <param name="writes">True when the destination accepts only writable views, excluding read-only view arguments.</param>
-    Origin Given(Invoke call, bool writes = false) {
-        var all = new Origin();
-        foreach (var a in call.Args.Where(a => Views(a.Type))) {
-            var origin = Points(a);
-            var element = a.Type is Ty.Ref r ? r.Target : (a.Type as Ty.View)?.Element;
-            // A plain-element view keeps its own origin; a view-containing place can only expose an array inside it.
-            if (!(writes && a.Type is Ty.View { Writes: false }) && (element is null || !element.HoldsView && a.Type is Ty.View || Arrays(element))) {
-                all.Add(origin);
-            }
-            foreach (var b in origin.Own) {
-                all.Add(In(b));
-            }
+    /// <summary>Returns each view that a value of type <paramref name="type"/> leads to, through what its views show, with where it may point. What lies behind a view that only reads is only read.</summary>
+    IEnumerable<(Shows View, Origin At)> Reached(Ty type, Origin from, bool writes) {
+        foreach (var view in type.Views) {
+            var kept = view with { Writes = view.Writes && writes };
+            yield return (kept, from);
+            if (!view.Of.HoldsView) continue;
+            var inner = new Origin { Out = from.Out };
+            foreach (var b in from.Own) inner.Add(In(b));
+            foreach (var deeper in Reached(view.Of, inner, kept.Writes)) yield return deeper;
         }
-        all.Out = true;
+    }
+
+    /// <summary>Returns the union of origins that a view in a value of type <paramref name="to"/> may have if a call made the value from the views that it <paramref name="reached"/>.</summary>
+    static Origin Given(IEnumerable<(Shows View, Origin At)> reached, Ty to) {
+        var all = new Origin { Out = true };
+        foreach (var (view, origin) in reached.Where(r => to.Views.Any(t => (r.View.Writes || !t.Writes) && Fits(r.View, t.Of)))) {
+            all.Add(origin);
+        }
         return all;
     }
 
-    static bool OnlyWrites(Ty type) => type switch {
-        Ty.View v => v.Writes,
-        Ty.Record r => r.Members.All(m => OnlyWrites(m.Type)),
-        Ty.Array a => OnlyWrites(a.Element),
-        _ => !type.HoldsView,
-    };
+    /// <summary>Whether a view of <paramref name="of"/> can be made from <paramref name="view"/>: a part of it, or an array inside what it shows.</summary>
+    static bool Fits(Shows view, Ty of) => !view.One && view.Of.HoldsView == of.HoldsView || Arrays(view.Of);
 
     static bool Arrays(Ty type) => type is Ty.Array || type is Ty.Record r && r.Members.Any(m => Arrays(m.Type));
 
@@ -214,7 +217,7 @@ sealed class Escapes {
                 break;
             }
             case Invoke i when Views(i.Type):
-                return Given(i);
+                return Given(i.Args.SelectMany(a => Reached(a.Type, Points(a), true)), i.Type);
             default:
                 o.Out = true;
                 break;
@@ -229,7 +232,7 @@ sealed class Escapes {
         Operate x => [x.A, x.B], Apply x => [x.A], Comparison x => [x.A, x.B], Logic x => [x.A, x.B], Lanewise x => [x.Each], Choose x => [x.Condition, x.A, x.B], Limit x => [x.X, x.Low, x.High],
         Cast x => [x.A], Build x => x.Parts, Pick x => [x.From], TableRead x => [x.At], MemoryRead x => [x.At], Sequence x => [x.Then], Vouched x => [x.At], Retyped x => [x.A], Limbs x => [x.Of], HeldPlace x => [x.Address], Filled { Holds: { } held } => [held], Taken x => [x.From],
         AtomicUpdate x => x.Expected is null ? [x.At, x.Operand] : [x.At, x.Expected, x.Operand], Advance x => [x.From, x.By], WideProduct x => [x.A, x.B], ShaStep x => x.Words,
-        ChecksumStep x => [x.State, x.Word], DepositStep x => [x.Bits, x.Mask], Draw x => [x.Index],
+        ChecksumStep x => [x.State, x.Word], Hashed x => x.Seed is null ? [x.A] : [x.A, x.Seed], DepositStep x => [x.Bits, x.Mask], Draw x => [x.Index],
         ProcessorQuery x => [x.Leaf, x.Subleaf], CarryStep x => [x.A, x.B, x.In], Corner x => [x.At], Shading x => x.Args, Invoke x => x.Args, _ => [],
     };
 }

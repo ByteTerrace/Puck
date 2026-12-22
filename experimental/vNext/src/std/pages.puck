@@ -1,0 +1,148 @@
+/// Memory from the system, by the page: a range of addresses that holds nothing yet, pages of it that are made to hold
+/// memory and let go again, and the range given back whole. It is what every other way of taking memory in this library
+/// stands on, the arena of the module Arenas first.
+///
+/// The system is asked through the addresses of its own functions, which whoever starts the program finds and puts in a
+/// `System`: VirtualAlloc and VirtualFree on Windows, `mmap`, `mprotect`, `madvise` and `munmap` on Linux. So this
+/// module imports no library, and the same code serves a node, the stub and the compiler. A node finds the functions
+/// with the modules of src/os (WinPaging, LinuxPaging).
+///
+///     let system = stack(Pages.System)
+///     Pages.windows(to = &system, virtual_alloc = alloc, virtual_free = free)
+///     let at = Pages.reserve(by = &system, bytes = 1 << 30)
+///     if not Pages.commit(by = &system, at = at, bytes = 65536) { return false }
+///
+/// A range is reserved in steps of `step` bytes, which is what Windows gives ranges in, and pages are 4,096 bytes on
+/// both systems. Pages that are committed read as zero, also when they were committed before and let go since: both
+/// systems hand out only pages that they have cleared.
+raw module Pages
+
+foreign c {
+  fn virtual_alloc(address: ptr, size: u64, kind: u32, protect: u32) -> ptr
+  fn virtual_free(address: ptr, size: u64, kind: u32) -> i32
+  fn mmap(address: ptr, length: u64, protection: i32, flags: i32, fd: i32, offset: i64) -> ptr
+  fn mprotect(address: ptr, length: u64, protection: i32) -> i32
+  fn madvise(address: ptr, length: u64, advice: i32) -> i32
+  fn munmap(address: ptr, length: u64) -> i32
+}
+
+/// The bytes of a page.
+export const page: u64 = 4096
+
+/// The bytes that the start and the length of a reserved range are multiples of.
+export const step: u64 = 65536
+
+/// The most bytes that one range can have: 2^46, a quarter of the addresses that a program has.
+export const most: u64 = 1 << 46
+
+/// The functions of the system that give and take memory, by their addresses.
+export struct System {
+  /// The system: 1 for Windows, 2 for Linux. With 0, every call here fails or does nothing.
+  kind: u32 = 0
+  /// VirtualAlloc, or `mmap`.
+  first: ptr
+  /// VirtualFree, or `mprotect`.
+  second: ptr
+  /// `madvise`, on Linux.
+  third: ptr
+  /// `munmap`, on Linux.
+  fourth: ptr
+}
+
+/// Makes `to` the system of Windows, by the addresses of VirtualAlloc and VirtualFree of kernel32.dll.
+export fn windows(to: &System, virtual_alloc: ptr, virtual_free: ptr) {
+  to.first = virtual_alloc
+  to.second = virtual_free
+  to.third = null
+  to.fourth = null
+  to.kind = if u64(virtual_alloc) != 0 and u64(virtual_free) != 0 then 1 else 0
+}
+
+/// Makes `to` the system of Linux, by the addresses of `mmap`, `mprotect`, `madvise` and `munmap` of libc.so.6.
+export fn linux(to: &System, map: ptr, protect: ptr, advise: ptr, unmap: ptr) {
+  to.first = map
+  to.second = protect
+  to.third = advise
+  to.fourth = unmap
+  let all = u64(map) != 0 and u64(protect) != 0 and u64(advise) != 0 and u64(unmap) != 0
+  to.kind = if all then 2 else 0
+}
+
+/// Returns `bytes` rounded up to whole steps of a range, or `none` if that is more than a range can have.
+export fn whole(bytes: u64) -> u64? {
+  if bytes > most { return none }
+  return (bytes + (step - 1)) / step * step
+}
+
+/// Reserves a range of `bytes` addresses that holds no memory, and returns where it starts, or null. `bytes` is a
+/// multiple of `step`, and so is the start.
+export fn reserve(by: &System, bytes: u64) -> ptr {
+  if bytes == 0 or bytes > most or bytes % step != 0 { return null }
+  if by.kind == 1 {
+    // MEM_RESERVE, PAGE_NOACCESS. Windows starts every range at a multiple of 65,536.
+    return virtual_alloc(at = by.first, address = null, size = bytes, kind = 0x2000, protect = 1)
+  }
+  if by.kind == 2 {
+    // Linux starts a range at any page, so one step more is asked for, and what lies before the first multiple of a
+    // step and after the range is given back. PROT_NONE; MAP_PRIVATE, MAP_ANONYMOUS and MAP_NORESERVE.
+    let asked = bytes + step
+    let at = mmap(at = by.first, address = null, length = asked, protection = 0, flags = 0x4022, fd = -1, offset = 0)
+    if u64(at) == greatest(u64) or u64(at) == 0 { return null }
+    let before = wrap(step - u64(at) % step) % step
+    let start = at + before
+    if before != 0 { let _ = munmap(at = by.fourth, address = at, length = before) }
+    let after = step - before
+    if after != 0 { let _ = munmap(at = by.fourth, address = start + bytes, length = after) }
+    return start
+  }
+  return null
+}
+
+/// Makes the pages of `bytes` bytes from `at` hold memory that reads as zero and can be written. Both are multiples of
+/// `page`, inside a reserved range. Returns `false` if the system has no memory for them.
+export fn commit(by: &System, at: ptr, bytes: u64) -> bool {
+  if bytes == 0 { return true }
+  if by.kind == 1 {
+    // MEM_COMMIT, PAGE_READWRITE.
+    return u64(virtual_alloc(at = by.first, address = at, size = bytes, kind = 0x1000, protect = 4)) != 0
+  }
+  if by.kind == 2 {
+    // PROT_READ and PROT_WRITE. The memory itself comes with the first write to each page.
+    return mprotect(at = by.second, address = at, length = bytes, protection = 3) == 0
+  }
+  return false
+}
+
+/// Lets the memory of `bytes` bytes from `at` go, and keeps their addresses reserved. What they held is lost: committed
+/// again they read as zero.
+export fn decommit(by: &System, at: ptr, bytes: u64) {
+  if bytes == 0 { return }
+  if by.kind == 1 {
+    // MEM_DECOMMIT.
+    let _ = virtual_free(at = by.second, address = at, size = bytes, kind = 0x4000)
+  } else if by.kind == 2 {
+    // MADV_DONTNEED drops the pages at once, and without access a stray read or write faults.
+    let _ = madvise(at = by.third, address = at, length = bytes, advice = 4)
+    let _ = mprotect(at = by.second, address = at, length = bytes, protection = 0)
+  }
+}
+
+/// Gives the range of `bytes` bytes that `reserve` returned as `at` back to the system, with all memory in it.
+export fn release(by: &System, at: ptr, bytes: u64) {
+  if u64(at) == 0 { return }
+  if by.kind == 1 {
+    // MEM_RELEASE takes the whole range, and no size.
+    let _ = virtual_free(at = by.second, address = at, size = 0, kind = 0x8000)
+  } else if by.kind == 2 {
+    let _ = munmap(at = by.fourth, address = at, length = bytes)
+  }
+}
+
+example {
+  whole(bytes = 0) == 0
+  whole(bytes = 1) == 65536
+  whole(bytes = 65536) == 65536
+  whole(bytes = 65537) == 131072
+  whole(bytes = most) == most
+  whole(bytes = most + 1) == none
+}

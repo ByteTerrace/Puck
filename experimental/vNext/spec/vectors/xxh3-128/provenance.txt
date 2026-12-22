@@ -1,4 +1,4 @@
-Outside references for XXH3's 128-bit form (laws xxh3/reference and std/xxh3), retrieved 2026-12-19.
+Outside references for XXH3's 128-bit form (law std/xxh3), retrieved 2026-12-19.
 
 values.txt
   xxHash v0.8.3 (tag object e626a72bc2321cd320e953a0ccf1584cad60f363), tests/sanity_test_vectors.h: 377 of the 4,161 values its table

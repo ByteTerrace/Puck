@@ -164,7 +164,7 @@ public sealed class Inliner {
         var (changes, before) = (trail.Count, order.Count);
         foreach (var a in kept.Asked) {
             var callee = a.Separate ? default : Make(a.Callee);
-            if (a.Separate ? !(functions.TryGetValue(a.Callee, out var f) && Separate(f)) : digests[a.Callee] != a.Made || a.Counted && !Pieces.Unsited && (sites.GetValueOrDefault(a.Callee) != a.Sites || this.kept.Contains(a.Callee) != a.Kept)) {
+            if (a.Separate ? !(functions.TryGetValue(a.Callee, out var f) && Separate(f)) : digests[a.Callee] != a.Made || a.Counted && (sites.GetValueOrDefault(a.Callee) != a.Sites || this.kept.Contains(a.Callee) != a.Kept)) {
                 for (; trail.Count > changes; trail.RemoveAt(trail.Count - 1)) sites[trail[^1].Callee] = trail[^1].Was;
                 for (; order.Count > before; order.RemoveAt(order.Count - 1)) {
                     made.Remove(order[^1]);

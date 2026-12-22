@@ -80,6 +80,7 @@ export struct Port {
   tag: u32             /// arena offset of the optional record's tag, known after `dress_port`
   value: u32           /// arena offset of the record itself
   view: ptr            /// opened `Layouts.Layout` pointer, or null before `dress_port`
+  world: u32 export: u32       /// index in the node of the world that `source` names, and of its export, or `none`
 }
 /// A record in the arena that ports of other worlds read.
 export struct Export { key: u32 layout: u32 offset: u32 bytes: u32 }
@@ -94,6 +95,7 @@ export struct Ask {
   source: u32          /// offset of the text "world.export" naming the function
   question_bytes: u32 answer_bytes: u32
   view: ptr            /// opened `Layouts.Layout` pointer of the answer, or null before `dress_ask`
+  world: u32 function: u32     /// index in the node of the world that `source` names, and of its function, or `none`
 }
 /// A function that other worlds ask for. The world header block holds a row for each asker, which is a place of another
 /// world's ask: the 32-byte id of that world, the `u64` number of the question that was decided last, the `u32` place
@@ -102,10 +104,14 @@ export struct Answer {
   key: u32 question: u32 answer: u32
   block: u32 ordinal: u32
   askers: u32          /// number of rows
+  later: bool          /// a script answers, once it returns: it takes one question at a time
+  busy: bool           /// the script works on a question, while those of an instant are collected
   offset: u32 stride: u32 answer_at: u32
   question_bytes: u32 answer_bytes: u32
   view: ptr            /// opened `Layouts.Layout` pointer of the question, or null before `dress_answer`
   call: ptr            /// mapped entry that runs the function on a question
+  free: u32            /// first row that no asker has, while the questions of an instant are collected
+  first: u32 open: u32         /// place of the function's first question among those of its world, and their number
 }
 /// Offset of an ask's first record after the id of its world.
 export const record_at: u64 = 32
@@ -122,6 +128,8 @@ export const decided_at: u64 = 32
 export const place_at: u64 = 40
 /// Size of what every row begins with: the id, the number and the place.
 export const row_head: u64 = 44
+/// Offset in a row of a script of whether it runs for the question decided last.
+export const runs_at: u64 = 44
 
 /// Declared memory pool entry in a node plan: sorted index and capacity in bytes.
 export struct Pool { number: u32 bytes: u64 }
@@ -131,6 +139,7 @@ struct Env { tick: u64 world: ptr draws: [u8; 12] zero: u32 inputs: u32 rest: u3
 foreign puck {
   fn beat(self: ptr, env: ptr)
   fn decide(self: ptr, question: ptr, answer: ptr, asker: u32)
+  fn still(self: ptr, question: ptr, answer: ptr, asker: u32) -> bool
 }
 
 /// Returns the upper-bound index memory size (in bytes) required for a valid plan of `length` bytes. Each list's index
@@ -349,7 +358,10 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
     answers[i].answer = passed(p = &p, r = &r, count = 32)
     answers[i].block = Reader.word(r = &r)
     answers[i].ordinal = Reader.word(r = &r)
-    answers[i].askers = Reader.word(r = &r)
+    answers[i].askers = Reader.half(r = &r)
+    let later = Reader.half(r = &r)
+    if later > 1 { return .port }
+    answers[i].later = later == 1
     answers[i].offset = Reader.word(r = &r)
     answers[i].stride = Reader.word(r = &r)
     answers[i].answer_at = Reader.word(r = &r)
@@ -579,7 +591,7 @@ fn placed(p: &Plan) -> Refusals.Why {
     let one = &answers[i]
     askers = sat(askers + one.askers)
     if one.askers == 0 or one.block == 0 or u64(one.block) >= length(p.blocks) { return .port }
-    if u64(one.answer_at) < row_head or one.answer_at > one.stride { return .port }
+    if u64(one.answer_at) < (if one.later then runs_at + 1 else row_head) or one.answer_at > one.stride { return .port }
     if u64(one.offset) + u64(one.askers) * u64(one.stride) > u64(world) { return .outside }
     if i > 0 {
       let key = text(p = &p, at = one.key)
@@ -705,6 +717,37 @@ export fn free_row(answer: &Answer, state: [u8]) -> u32? {
     if Views.is_zero(of = id) { return i }
   }
   return none
+}
+
+/// Returns the row for which the script of `answer` runs, or `none`.
+export fn running(answer: &Answer, state: [u8]) -> u32? {
+  if not answer.later { return none }
+  for i in 0..answer.askers bound 65535 {
+    let row = state[row_at(answer = &answer, row = i)..] else { return none }
+    let runs = row[runs_at] else { return none }
+    if runs != 0 { return i }
+  }
+  return none
+}
+
+/// Returns the answer in `row` to the question decided last, or `none` while a script runs for it, or if an edit
+/// stopped that script. An answer without content has no bytes.
+export fn answer_in(answer: &Answer, row: [u8]) -> [u8]? {
+  let from = row[answer.answer_at..] else { return none }
+  let whole = from[0..answer.answer_bytes] else { return none }
+  let tag = whole[0] else { return whole }
+  if tag == 0 { return none }
+  return whole
+}
+
+/// Returns whether the question `number` of the asker that has `row` is still to be decided: it is newer than the last
+/// one, or it is that one and an edit stopped the script that ran for it.
+export fn is_new(answer: &Answer, row: [u8], number: u64) -> bool {
+  let from = row[decided_at..] else { return false }
+  if length(from) < 8 { return false }
+  let last = load(u64, from)
+  if number != last { return number > last }
+  return answer_in(answer = &answer, row = row) == none
 }
 
 /// Gives row `asker` to a place of `world`, if the row is free.
@@ -901,8 +944,9 @@ export fn start(p: &Plan, t: u64) {
 }
 
 /// Runs the function of answer `i` on `question`, which `asker` asks as its question `number`, and keeps the answer in
-/// that row of `state`. Does nothing if nobody has the row, or if it has a decision for this number already. `room`
-/// holds a copy of the question at the alignment that compiled code reads it with.
+/// that row of `state`. Does nothing if nobody has the row, or if it has a decision for this number already. A script
+/// that runs takes no other question, which stays open and comes again. `room` holds a copy of the question at the
+/// alignment that compiled code reads it with.
 export fn answer(p: &Plan, i: u32, asker: u32, number: u64, question: [u8], room: &[u8], state: &[u8]) {
   let one = &p.answers[i] else { return }
   let block = &p.blocks[one.block] else { return }
@@ -910,8 +954,10 @@ export fn answer(p: &Plan, i: u32, asker: u32, number: u64, question: [u8], room
   let rest = state[row_at(answer = &one, row = asker)..] else { return }
   let row = rest[0..one.stride] else { return }
   if length(row) < row_head or length(room) < length(question) { return }
-  if load(u64, row[decided_at..]) >= number or Views.is_zero(of = row[0..32]) { return }
+  if Views.is_zero(of = row[0..32]) or not is_new(answer = &one, row = row, number = number) { return }
+  if running(answer = &one, state = state) != none { return }
   store(u64, row[decided_at..], number)
+  if one.later { row[runs_at] = 1 else { return } }
   Views.copy(to = room, from = question)
   let place = row[one.answer_at..] else { return }
   let self = state[block.offset..] else { return }
@@ -924,6 +970,24 @@ export fn advance(p: &Plan, t: u64) {
   for i in 0..length(steps) {
     Env(steps[i].env).tick = t
     if steps[i].call != null { beat(at = steps[i].call, self = steps[i].self, env = steps[i].env) }
+  }
+}
+
+/// Keeps the answers of the scripts that returned in this tick, after all steps ran.
+export fn finish(p: &Plan, state: &[u8]) {
+  let answers = p.answers
+  for i in 0..length(answers) {
+    let one = &answers[i]
+    let asker = running(answer = &one, state = state) else { continue }
+    let block = &p.blocks[one.block] else { return }
+    let row = state[row_at(answer = &one, row = asker)..] else { return }
+    let place = row[one.answer_at..] else { return }
+    let self = state[block.offset..] else { return }
+    let runs = still(at = one.call, self = address(self), question = null, answer = address(place), asker = asker)
+    row[runs_at] = if runs then 1 else 0 else { return }
+    if runs or answer_in(answer = &one, row = row) != none or length(row) < row_head { continue }
+    // An edit stopped the script. The question is as good as never decided, also to a world that is resumed later.
+    store(u64, row[decided_at..], sat(load(u64, row[decided_at..]) - 1))
   }
 }
 

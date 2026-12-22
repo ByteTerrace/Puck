@@ -84,6 +84,8 @@ public sealed class Assembler {
         labels[l.Id] = code.Count;
         branchesBefore[l.Id] = branches.Count;
         left = default;
+        // Code comes here from elsewhere, with whatever its registers hold.
+        (holding, read) = (0, code.Count);
     }
 
     /// <summary>Returns whether <paramref name="l"/> has already been bound to a position.</summary>
@@ -95,7 +97,11 @@ public sealed class Assembler {
     /// </summary>
     public void Align() => branches.Add((code.Count, null, ToLine));
 
-    public void Jump(Label l) => branches.Add((code.Count, null, l.Id));
+    public void Jump(Label l) {
+        branches.Add((code.Count, null, l.Id));
+        // What follows is reached only through a label.
+        holding = 0;
+    }
     /// <param name="taken">The share of runs that take the jump, when a `workload` block supplies it.</param>
     public void Jump(Cc c, Label l, bool guessed = false, double? taken = null) {
         if (guessed) {
@@ -231,8 +237,68 @@ public sealed class Assembler {
         }
     }
 
-    /// <summary>Loads <paramref name="v"/> without changing flags, preferring zero- or sign-extended 32-bit immediates when possible.</summary>
+    /// <summary>
+    /// The number that each general register in <see cref="holding"/> is known to hold: the one <see cref="Move(Gpr, ulong)"/> loaded into it,
+    /// while no label has been bound and no instruction that may write the register has been emitted since (<see cref="Instruction.Written"/>).
+    /// </summary>
+    /// <remarks>
+    /// Between two labels code runs in the order it is emitted: a jump leaves it and nothing enters it. So where a register still holds a
+    /// number there, it holds it whenever the code runs, and the number is not loaded a second time. Lane by lane a saturating formula asks
+    /// for the same bound in the same scratch register again and again, each time in ten bytes.
+    /// </remarks>
+    readonly ulong[] held = new ulong[16];
+    /// <summary>The registers <see cref="held"/> speaks of, as a mask, and where the code that has been read for what it writes ends.</summary>
+    int holding, read;
+
+    /// <summary>
+    /// Forgets every register that the code emitted since <see cref="read"/> may have written: <see cref="Instruction.Written"/>.
+    /// </summary>
+    /// <remarks>While the code of the front end's own seed is being made there is nothing to ask, so all registers count as written there.</remarks>
+    void Settle() {
+        const int Most = 32;
+        var bytes = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(code);
+        Span<Instruction.Step> steps = stackalloc Instruction.Step[Most];
+        while (holding != 0 && read < bytes.Length) {
+            // A form that the reader of instructions refuses may write anything.
+            if (Front.Decode(bytes, read, bytes.Length, steps) is not (> 0 and var count)) {
+                holding = 0;
+                break;
+            }
+            foreach (ref readonly var step in steps[..count]) holding &= ~(int)step.Written;
+            read = (int)steps[count - 1].Next;
+        }
+        read = bytes.Length;
+    }
+
+    /// <summary>
+    /// Loads <paramref name="v"/> without changing flags, preferring zero- or sign-extended 32-bit immediates when possible. A register that
+    /// still holds <paramref name="v"/> is left as it is, and a number that takes ten bytes is copied from another register that holds it.
+    /// </summary>
     public void Move(Gpr d, ulong v) {
+        Settle();
+        var (bit, wide) = (1 << (int)d, v > uint.MaxValue && (long)v is not (>= int.MinValue and < 0));
+        if ((holding & bit) != 0 && held[(int)d] == v) {
+            return;
+        }
+        if (wide && Holder(v) is { } other) {
+            Move(d, other);
+            (held[(int)d], holding, read) = (v, holding | bit, code.Count);
+            return;
+        }
+        Number(d, v);
+        (held[(int)d], holding, read) = (v, holding | bit, code.Count);
+    }
+
+    /// <summary>The first register that still holds <paramref name="v"/>, if one does.</summary>
+    Gpr? Holder(ulong v) {
+        for (var r = 0; r < 16; r++) {
+            if ((holding >> r & 1) != 0 && held[r] == v) return (Gpr)r;
+        }
+        return null;
+    }
+
+    /// <summary>Writes the shortest move of <paramref name="v"/> into <paramref name="d"/>.</summary>
+    void Number(Gpr d, ulong v) {
         if (v <= uint.MaxValue) {
             Rex(false, 0, 0, (int)d);
             Byte(0xB8 | ((int)d & 7));
@@ -481,7 +547,10 @@ public sealed class Assembler {
 
     // ---- control
 
-    public void Return() => Byte(0xC3);
+    public void Return() {
+        Byte(0xC3);
+        holding = 0;
+    }
     public void Trap() => Byte(0xCC);
     /// <summary>Emits <c>ud1</c> to trap. The memory operand identifies the message, RIP-relative for a symbol.</summary>
     public void Fault(Mem at) => Op(0, false, 1, 0xB9, 0, at);

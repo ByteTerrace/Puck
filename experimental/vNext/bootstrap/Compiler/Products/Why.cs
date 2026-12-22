@@ -416,7 +416,7 @@ internal static partial class Why {
             var input = InputOf(now);
             if (input != null || world.Plan.Seats.Count > 0 || world.Plan.Asks.Count > 0) Input(input ?? TickInput.Empty(now));
             try {
-                play.Advance(now, slice is null ? null : Enter, input?.Questions.Count > 0 ? Decide : null, now == startTick + 1 ? added : null);
+                play.Advance(now, slice is null ? null : Enter, input?.Questions.Count > 0 ? Decide : null, now == startTick + 1 ? added : null, world.Plan.Answers.Any(a => a.Later) ? Answered : null);
             } catch (Refusal r) when (r.Code == "fault") {
                 throw new TickFailed(now, r.Text);
             }
@@ -481,6 +481,7 @@ internal static partial class Why {
             var visited = new HashSet<(ulong, int)>();
             var lines = deeper ? 80 : 18;
             var remaining = deeper ? 12 : 4;
+            var told = new HashSet<(ulong Tick, long Number)>();
             pending.Enqueue((time, offset));
             while (lines > 0 && remaining > 0 && pending.TryDequeue(out var key)) {
                 if (!visited.Add(key)) continue;
@@ -511,6 +512,7 @@ internal static partial class Why {
                     }
                 }
                 var shown = new HashSet<(Site Site, bool? Held)>();
+                var here = new List<long>();
                 var stack = new Stack<(Cause Cause, int Depth)>();
                 stack.Push((cause, 1));
                 while (lines > 0 && stack.TryPop(out var item)) {
@@ -518,24 +520,32 @@ internal static partial class Why {
                     if (!seen.Add(node)) continue;
                     // Only a final value can depend on the whole loop. An intermediate
                     // read sees a prefix ending at the write from which it took its value.
+                    if (node.Bare is var bare && bare != node && bare.Group is { } earlier && groups.Contains(earlier)) continue;
                     if (node.Group is { } series && !groups.Add(series)) continue;
+                    // An earlier answer can hold this very step of the same tick with its causes.
+                    if (node.Where is { } again && told.Contains((key.Tick, node.Number))) {
+                        if (shown.Add((again, node.Held))) {
+                            say($"{new string(' ', Math.Min(12, depth * 2))}{node.Text} (shown above)");
+                            lines--;
+                        }
+                        continue;
+                    }
                     if (node.Ordinal > 1) {
                         var counts = node == cause && node.Group?.Conditions is { } c ? $", condition true {c.Yes} times and false {c.No} times" : "";
-                        say($"  {node.Ordinal} writes{counts}. Showing the last write.");
+                        say($"{new string(' ', Math.Min(12, depth * 2))}{node.Ordinal} writes{counts}. Showing the last write.");
                         lines--;
                     }
                     if (node.Text is not null && (node.Where is not { } site || shown.Add((site, node.Held)))) {
                         say(new string(' ', Math.Min(12, depth * 2)) + node.Text);
+                        if (node.Number != 0) here.Add(node.Number);
                         lines--;
                         depth++;
                     }
                     if (node.Earlier is { } previous) pending.Enqueue(previous);
                     foreach (var parent in node.Parents.Reverse()) stack.Push((parent, depth));
-                    if (node.Ordinal > 1 && node.Group is { } group) {
-                        if (node == cause && group.Skipped is { } missed) stack.Push((missed, depth));
-                        if (group.Before is { } start) stack.Push((start, depth));
-                    }
+                    if (node.Ordinal > 1 && node.Group?.Before is { } start) stack.Push((start, depth));
                 }
+                told.UnionWith(here.Select(n => (key.Tick, n)));
             }
             if (!deeper && (lines == 0 || remaining == 0 && pending.Count != 0)) say("  Use --deeper for more.");
         }

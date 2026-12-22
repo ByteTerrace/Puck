@@ -8,11 +8,13 @@ namespace Puck.Laws;
 // with MayBe. Check referenced objects, retention of old files and limits on new unreferenced saves.
 // WatchedOs simulates failures at disk calls. No real power loss, display or replication.
 public static unsafe partial class NodeLaws {
-    // Runs Shoal migration/replay checks, then 3 rounds of StoreLife fault injection across all 18 Fates.
+    // Runs Shoal migration/replay checks, then one round of StoreLife's failing disk across all 18 Fates.
     public static void SaveLife() {
         Shoal();
-        SaveLife(2026_12_19, 3);
+        SaveLife(2026_12_19, 1);
     }
+
+    internal static void SaveLife(int seed) => SaveLife(seed, 3);
 
     // Compare the fish world's state block at both checkpoints with uninterrupted PIR execution.
     // Replay the first run, then resume, grow from 8 to 10 fish slots and migrate back to 8.
@@ -227,7 +229,7 @@ public static unsafe partial class NodeLaws {
         // One arena fits the save pool, the other does not. Both play and the smaller one must still save.
         void SmallPool() {
             var budget = Product.Plan.Budget;
-            var pools = budget.Pools.Select(p => p.Name == "saves" ? p with { Bytes = 8192 } : p).ToArray();
+            var pools = budget.Pools.Select(p => p.Name == "saves" ? p with { Bytes = 12288 } : p).ToArray();
             var node = Product with { Plan = Product.Plan with { Budget = budget with { Pools = pools } } };
             using var n = new NodeHost(node, MappedModules.Headless.Value.Node.Products.Concat(Slices.First.Products));
             last.Write(n.Store.Path);

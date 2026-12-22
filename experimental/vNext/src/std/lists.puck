@@ -321,7 +321,7 @@ export fn move_into(of: &List(T), room: &[T]) -> bool where T in any {
 }
 
 // What goes in comes out of the end in turn, and what does not fit changes nothing.
-fn in_turn(all: [u32]) -> bool {
+property(all: [u32]) {
   let room = stack([u32; 8])
   let list = stack(List(u32))
   list.items = room
@@ -329,19 +329,17 @@ fn in_turn(all: [u32]) -> bool {
   for i in 0..min(length(all), 12) {
     let fits = list.count < 8
     let one = all[i] else { return false }
-    if push(to = &list, item = one) != fits { return false }
+    push(to = &list, item = one) == fits
     if fits and pushed < 8 { pushed += 1 }
   }
-  if list.count != pushed { return false }
+  list.count == pushed
   for k in 0..pushed {
     let it = pop(from = &list) else { return false }
     let was = all[pushed - 1 - k] else { return false }
-    if it != was { return false }
+    it == was
   }
   return pop(from = &list) == none
 }
-
-property(all: [u32]) { in_turn(all = all) }
 
 // Taking an element away in place keeps the order of the others, and putting it back where it was gives the same list.
 property(all: [u32], at: u32 in 0..8) {

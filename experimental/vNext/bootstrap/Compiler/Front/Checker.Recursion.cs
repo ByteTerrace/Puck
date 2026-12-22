@@ -40,14 +40,11 @@ public sealed partial class Checker {
                 locals[p.Name] = p;
                 flow.Assign(p);
             }
-            var apart = Scattered.Value;
-            Scattered.Value = false;
             var value = Fit(stated, Ty.I64);
-            Scattered.Value = apart;
             locals.Clear();
             (where, current, flow) = outer;
             if (value.Type.IsUnknown) return;
-            if (Terms(value) is not var (names, plus) || Sum.Of(names) is var sum && sum.Names.Any(n => !f.Parameters.Contains(n.Key.Root!) || n.Key.Leaf < 0 || BigInteger.Abs(n.Value) > int.MaxValue)) {
+            if (Terms(value) is not var (names, plus) || Sum.Of(names) is var sum && sum.Names.Any(n => !f.Parameters.Contains(n.Key.Root!) || BigInteger.Abs(n.Value) > int.MaxValue)) {
                 Error("E017", stated.Span, new($"A depth is a number, or a sum of parameters and numbers") {
                     Note = $"`{stated.Text}` is something else, and nothing could prove that a call makes it smaller.",
                     Help = "Write a number such as `depth 64`, or a formula such as `depth left + 1`.",
@@ -69,7 +66,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Records a call of a function of this module, with all that would speak against it if the function calls the caller again.</summary>
-    CallSite SiteOf(Syntax s, FunctionSymbol f, Ty? with, Seq<Expr>? args) {
+    CallSite SiteOf(Syntax s, FunctionSymbol f, Seq<Ty>? with, Seq<Expr>? args) {
         var site = new CallSite(f, s.Span) { Faults = f.Limits is { Counts: true } && (failing is null || where == Where.Shader) };
         if (handing is not null) {
             site = site with { Refused = InBlock(f) };
@@ -77,8 +74,8 @@ public sealed partial class Checker {
             site = site with { Refused = new($"A recursive call of {FunctionSymbol.Said(f.Name)} cannot hand over a new block") {
                 Note = "Each level would need a copy of the function for its own block.", Help = "Hand on the block that this function was given.",
             } };
-        } else if (with is { IsOpen: true } and not Ty.Open) {
-            site = site with { Refused = new($"A recursive call of {FunctionSymbol.Said(f.Name)} cannot take `{with}` for its type") {
+        } else if (with?.FirstOrDefault(t => t.IsOpen && t is not Ty.Open) is { } larger) {
+            site = site with { Refused = new($"A recursive call of {FunctionSymbol.Said(f.Name)} cannot take `{larger}` for its type") {
                 Note = "Each level would need a copy of the function for a larger type.", Help = "Hand on the type that this function was given.",
             } };
         }

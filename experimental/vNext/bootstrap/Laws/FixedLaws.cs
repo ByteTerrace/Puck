@@ -5,9 +5,8 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 public static class FixedLaws {
-    public static IEnumerable<Law> Tables() {
-        foreach (var name in new[] { "convert", "refuse" })
-            yield return new Law($"fixed/{name}", () => RunTable(Path.Combine(Paths.Vectors, "fixed", name + ".txt")));
+    public static void Tables() {
+        foreach (var name in new[] { "convert", "refuse" }) RunTable(Path.Combine(Paths.Vectors, "fixed", name + ".txt"));
     }
 
     static void RunTable(string file) {

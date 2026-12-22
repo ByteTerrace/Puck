@@ -11,10 +11,12 @@ namespace Puck.Laws;
 /// generations stay as they were, or a name from before could come to mean somebody new, and one of another instance somebody here.
 /// </summary>
 static class RestartLaws {
-    public static void Hold() => Hold(Random.Shared.Next(1_000_000));
+    public static void Hold() => Hold(1, 6);
 
-    public static void Hold(int seed) {
-        const int modules = 24, states = 4;
+    public static void Hold(int seed) => Hold(seed, 100);
+
+    static void Hold(int seed, int modules) {
+        const int states = 4;
         var (bytes, kept) = (0L, 0);
         for (var round = 0; round < modules; round++) {
             var rng = new Random((seed * 1009) + round);
@@ -31,7 +33,7 @@ static class RestartLaws {
                 foreach (var (pool, at, _) in Measure.Pools(layout.Root, layout.Rule)) {
                     Peopled(rng, now.AsSpan(at), pool);
                     // From the first generation up to the number, that included.
-                    var (from, until) = (at + Measure.Pool(pool, layout.Rule).Generations, at + Measure.Number(pool, layout.Rule) + sizeof(uint));
+                    var (from, until) = (at + Measure.Pool(pool, layout.Rule).Generations, at + Measure.Number(pool, layout.Rule) + sizeof(ulong));
                     now.AsSpan(from, until - from).CopyTo(begun.AsSpan(from));
                     kept++;
                 }
@@ -62,8 +64,8 @@ static class RestartLaws {
 
     /// <summary>Makes a population of any bytes one that can be: nobody lives beyond the last place, and the bytes of a place where nobody lives are zero.</summary>
     static void Peopled(Random rng, Span<byte> at, PoolType pool) {
-        var (words, _, slots, stride, size) = Measure.Pool(pool, LayoutRule.State);
-        var number = Measure.Number(pool, LayoutRule.State) + sizeof(uint);
+        var (words, _, _, slots, stride, size) = Measure.Pool(pool, LayoutRule.State);
+        var number = Measure.Number(pool, LayoutRule.State) + sizeof(ulong);
         at[number..slots].Clear();
         for (var place = 0; place < words * 64; place++) {
             var lives = place < pool.Capacity && rng.Next(3) == 0;

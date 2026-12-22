@@ -38,9 +38,6 @@ public sealed partial class Lowering {
         return (made, l.beliefs);
     }
 
-    /// <summary>Rejects repeated lowering of an Invoke, AtomicUpdate or MemoryRead node within a function, except on loop retests.</summary>
-    public static bool Watched { get; set; }
-
     /// <summary>Lowers, optimizes, and verifies <paramref name="module"/> to PIR (CPU and shader stages).</summary>
     /// <param name="given">World-supplied module numbers, or <see langword="null"/> for defaults.</param>
     /// <param name="stages">Times lowering as <c>lower</c> and the optimizer as <c>optimize</c>, if given.</param>
@@ -196,7 +193,7 @@ public sealed partial class Lowering {
         if (cycle is { Bound: > 0 }) b.CallsLeft = b.Parameter($"{FunctionSymbol.Made}calls", PType.Ptr);
         var results = f.Result.Leaves.ToArray();
         b.Run(f.Body);
-        return b.Finish(b.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound, Takes = Taken(f, b.Name), Holds = holds.Any(h => h != default) ? holds : [], Behind = f.Any is null ? [] : Behind(f) };
+        return b.Finish(b.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound, Takes = Taken(f, b.Name), Holds = holds.Any(h => h != default) ? holds : [], Behind = f.Any.Count == 0 ? [] : Behind(f) };
     }
 
     /// <summary>Bytes of the number of calls that are left, which the calls of a cycle count down in the frame of the function that entered it.</summary>
@@ -216,7 +213,7 @@ public sealed partial class Lowering {
             args.Add(left);
         }
         Value[] results = [.. again.Results.Select(t => b.Fresh(t))];
-        b.CallAgain(new Pir.Call(results, again.Name, args.ToArray()) { With = Taken(f, f.Name).Select(t => t is Behaviour takes ? new Filler.Function(takes.Name) : (Filler)new Filler.Type(new Ty.Open(f.Any!).Shape)).ToArray() });
+        b.CallAgain(new Pir.Call(results, again.Name, args.ToArray()) { With = [.. f.Any.Select(t => new Filler.Type(t.Shape)), .. Taken(f, f.Name).OfType<Behaviour>().Select(t => new Filler.Function(t.Name))] });
         return b.Finish(f.Name, again.Results, f.Effect, results) with {
             Inbound = f.Inbound, Takes = Taken(f, f.Name), Holds = again.Holds.Take(given.Count).ToArray(), Behind = again.Behind.Take(given.Count).ToArray(),
         };
@@ -268,6 +265,9 @@ public sealed partial class Lowering {
             Push = Pushes(pass) ? Frame.Name : null,
         };
     }
+
+    /// <summary>Whether <paramref name="s"/> may leave the block that it stands in, so that what follows it there may not run.</summary>
+    internal static bool MayLeave(Statement s) => Body.MayLeave(s);
 
     /// <summary>Lowering state for one function.</summary>
     sealed partial class Body {
@@ -414,7 +414,7 @@ public sealed partial class Lowering {
         internal static bool MayReturn(Statement s) => s is Leave || Inside(s).Any(MayReturn);
 
         /// <summary>True if <paramref name="s"/> may exit its block; inner loop break/continue stay inside.</summary>
-        static bool MayLeave(Statement s) => s is Leave or Break or Continue || Inside(s).Any(s is Branch ? MayLeave : MayReturn);
+        internal static bool MayLeave(Statement s) => s is Leave or Break or Continue || Inside(s).Any(s is Branch ? MayLeave : MayReturn);
 
         /// <summary>True if <paramref name="list"/> needs <c>left</c> (an exit precedes more statements or sits in a loop).</summary>
         static bool NeedsFlag(Seq<Statement> list, bool inLoop) {
@@ -560,7 +560,7 @@ public sealed partial class Lowering {
                     break;
                 case Repeat r: {
                     var (merged, outside) = (Merged(r.Body), now.Keys.Where(v => v.Kind == VariableKind.Place).ToHashSet());
-                    Either(Again(r.Condition, met, outside), merged, () => Loop(merged, r.Bound, null, () => Run(r.Body), r.Body.Any(MayLeave), () => Again(r.Condition, null, outside), ends: true), () => { });
+                    Either(Again(r.Condition, outside), merged, () => Loop(merged, r.Bound, null, () => Run(r.Body), r.Body.Any(MayLeave), () => Again(r.Condition, outside), ends: true), () => { });
                     AfterLoop(r.Body);
                     break;
                 }
@@ -607,7 +607,9 @@ public sealed partial class Lowering {
 
         // A binding or return can reuse a constant, a load or a parameter without emitting any
         // instruction. Give its value a name and the source mark in the explanation copy alone.
-        Value[] Named(Value[] values, string name, Ty type) {
+        // An assignment also gives the values that it replaces, as the second choice, so that the
+        // explanation can follow the writes of one variable.
+        Value[] Named(Value[] values, string name, Ty type, Value[]? replaced = null) {
             if (!owner.explaining) return values;
             var bound = (Value[])values.Clone();
             // A word of a longer number says of which, so that the explanation shows that number.
@@ -617,7 +619,8 @@ public sealed partial class Lowering {
                 if (value.Type.Kind == Kind.Ptr) continue;
                 var yes = Constant(PType.Bool, 1);
                 var label = values.Length == 1 ? name : i < words.Length && words[i] is var (of, word) ? $"{name}'{i - word}'{of.Name}'{word}" : $"{name}'{i}";
-                bound[i] = Emit(v => new Select(v, yes, value, value), "'why'" + label, value.Type);
+                var old = replaced?[i] ?? value;
+                bound[i] = Emit(v => new Select(v, yes, value, old), "'why'" + label, value.Type);
             }
             return bound;
         }
@@ -627,7 +630,8 @@ public sealed partial class Lowering {
             if (owner.explaining && (values.Length == 1 || p.Root.Type is Ty.Plain { Type.IsWide: true }) && p.Root is { Kind: VariableKind.Local, Span.Length: > 0 }
                 && p.Root.Span != function.Syntax.Span && !p.Root.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal)
                 && (!function.Steps || owner.module.Source.Slice(p.Root.Span) == p.Root.Name))
-                values = Named(values, p.Root.Name, p.Root.Type);
+                values = Named(values, p.Root.Name, p.Root.Type, p.Lane >= 0
+                    ? [Emit(v => new Extract(v, all[p.Leaf], p.Lane), p.Root.Name, values[0].Type)] : all[p.Leaf..(p.Leaf + values.Length)]);
             if (owner.explaining && p.Root.Kind == VariableKind.State) {
                 // A borrowed &state sees the same bytes. Reload so a later read follows this assignment,
                 // even when the assigned value was a constant shared by several statements.
@@ -665,13 +669,13 @@ public sealed partial class Lowering {
                 Loop(merged, trips, index => {
                     var step = type == PType.U32 ? index : Emit(v => new Conversion(v, Widens(type) ? ConvertOp.Convert : ConvertOp.Wrap, index), "step", type);
                     now[c.Counter] = [f == 0 ? step : Emit(v => new Binary(v, Arith.Add, add, start, step), c.Counter.Name, type)];
-                }, () => Run(c.Body), leaves, null);
+                }, Turn, leaves, null);
             } else {
                 var (start, end) = (One(c.First), One(c.Last));
                 var any = Emit(v => new Compare(v, c.Inclusive ? Cmp.Le : Cmp.Lt, start, end), "any", PType.Bool);
                 Either(any, merged, () => {
                     now[c.Counter] = [start];
-                    Loop([c.Counter, .. merged], c.Bound, null, () => Run(c.Body), leaves, () => {
+                    Loop([c.Counter, .. merged], c.Bound, null, Turn, leaves, () => {
                         var here = now[c.Counter][0];
                         var next = Emit(v => new Binary(v, Arith.Add, c.Inclusive ? Mode.Wrap : Mode.Proved, here, Constant(type, 1)), c.Counter.Name, type);
                         now[c.Counter] = [next];
@@ -680,6 +684,16 @@ public sealed partial class Lowering {
                 }, () => { });
             }
             AfterLoop(c.Body);
+
+            // The explanation names a turn by the counter that the source declares.
+            void Turn() {
+                if (owner.explaining && c.Counter.Span.Length > 0 && owner.module.Source.Slice(c.Counter.Span) == c.Counter.Name) {
+                    var here = now[c.Counter][0];
+                    var yes = Constant(PType.Bool, 1);
+                    now[c.Counter] = [Emit(v => new Select(v, yes, here, here), "'for'" + c.Counter.Name, here.Type)];
+                }
+                Run(c.Body);
+            }
         }
 
         static bool Widens(PType t) => t.Width > 32;
@@ -780,25 +794,16 @@ public sealed partial class Lowering {
             return values;
         }
 
-        /// <summary>Seen <c>Invoke</c>/<c>AtomicUpdate</c>/<c>MemoryRead</c> nodes when <c>Watched</c> is enabled.</summary>
-        HashSet<Expr>? met = Watched ? new(ReferenceEqualityComparer.Instance) : null;
-
-        /// <summary>Evaluates a loop condition with duplicate checks disabled on retest, clearing loop-local loads before and after.</summary>
-        Value Again(Expr condition, HashSet<Expr>? watched, HashSet<Variable> outside) {
-            var kept = met;
-            met = watched;
+        /// <summary>Evaluates a loop condition, clearing loop-local loads before and after.</summary>
+        Value Again(Expr condition, HashSet<Variable> outside) {
             // Place loads inside the loop do not stay valid across iterations.
             Forget(v => !outside.Contains(v));
             var more = One(condition);
             Forget(v => !outside.Contains(v));
-            met = kept;
             return more;
         }
 
         Value[] Eval(Expr e) {
-            if (met is not null && e is Invoke or AtomicUpdate or MemoryRead && !met!.Add(e)) {
-                throw new InvalidOperationException($"{e.GetType().Name} of type `{e.Type}` would be evaluated twice in `{function.Name}`; bind its value first.");
-            }
             var made = Made(e);
             if (owner.beliefs is { } beliefs && e is not Literal && e.Type.Held is { IsWide: false } t && (t.IsInt || t.IsFixed) && !Unmet(made[0], e)) {
                 // Observe the value without replacing it. A later guard can contradict this range on an unreachable arm.
@@ -994,7 +999,7 @@ public sealed partial class Lowering {
                     if (a.Over is { } over) {
                         return Known(a) is not { } step ? [Emit(v => new Indexed(v, from, One(a.By), 1) { Of = over.Shape }, "p", PType.Ptr)] : step.Nth == 0 ? [from] : [Emit(v => new Offset(v, from, 0) { Past = [step] }, "p", PType.Ptr)];
                     }
-                    if (a.By is Literal n && n.Range.Low >= 0 && n.Range.Low * a.Stride <= int.MaxValue) {
+                    if (a.By is Literal n && BigInteger.Abs(n.Range.Low * a.Stride) <= int.MaxValue) {
                         return n.Range.Low == 0 ? [from] : [Emit(v => new Offset(v, from, (int)(n.Range.Low * a.Stride)), "p", PType.Ptr)];
                     }
                     var by = One(a.By);
@@ -1007,6 +1012,10 @@ public sealed partial class Lowering {
                 case DepositStep d: {
                     var (bits, mask) = (One(d.Bits), One(d.Mask));
                     return [Emit(v => new Deposit(v, bits, mask, d.Extracts), "t", d.Type.Held!)];
+                }
+                case Hashed h: {
+                    var (of, seed) = (Eval(h.A), h.Seed is null ? null : One(h.Seed));
+                    return [of.Any(v => v.Type.IsOpen) ? Emit(v => new HashValues(v, of, seed), "h", PType.Of(Kind.U64)) : Hashing.Of(of, seed, Emit, (type, n) => Constant(type, n))];
                 }
                 case ChecksumStep c: {
                     var (state, word) = (One(c.State), One(c.Word));
@@ -1384,8 +1393,8 @@ public sealed partial class Lowering {
             return values;
         }
 
-        /// <summary>What a call hands over for the type that its callee leaves open.</summary>
-        static Filler[] Given(Ty? with) => with is null ? [] : [new Filler.Type(with.Shape)];
+        /// <summary>What a call hands over for the types that its callee leaves open.</summary>
+        static Filler[] Given(Seq<Ty>? with) => [.. (with ?? []).Select(t => new Filler.Type(t.Shape))];
 
         Value[] Call(Invoke i) {
             if (i.Callee is Callee.Given || i.Args.Any(a => a is Handed)) return Giving(i);

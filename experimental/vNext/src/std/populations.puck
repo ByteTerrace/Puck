@@ -80,16 +80,9 @@ export fn count(occupancy: [u64]) -> u32 {
   return all
 }
 
-property(todo: [u8], size: u32 in 1..=130) { agrees(todo = todo, size = size) }
-
-example {
-  // Words end after 63, 64 and 65 places.
-  for size in 62u32..67 { agrees(todo = "", size = size) }
-}
-
 // Takes and frees places as `todo` says, beside a plain list of who lives where. A number below 160 takes a place, and any
 // other frees the place that it names, if somebody lives there. First all places but one are taken.
-fn agrees(todo: [u8], size: u32 in 1..=130) -> bool {
+property(todo: [u8], size: u32 in 1..=130) {
   let occupancy = stack([u64; 3])
   let generation = stack([u32; 130])
   let given = stack([u32; 130])           // the generation at which who lives there was given it, or 0
@@ -123,17 +116,21 @@ fn agrees(todo: [u8], size: u32 in 1..=130) -> bool {
       // The name of who left stays dead, also when the place is given again.
       if is_live(occupancy = bits, generation = ages, place = place, of = before) { return false }
     }
-    if count(occupancy = bits) != living { return false }
+    count(occupancy = bits) == living
     for i in 0..size {
       let now = given[i]
       let there = is_live(occupancy = bits, generation = ages, place = i, of = if now == 0 then ages[i] else now)
-      if there != (now != 0) { return false }
-      if bodies[i][2] != (if now != 0 then 7 else 0) { return false }
+      there == (now != 0)
+      bodies[i][2] == (if now != 0 then 7 else 0)
       if now > 1 and is_live(occupancy = bits, generation = ages, place = i, of = now - 1) { return false }
     }
     if is_live(occupancy = bits, generation = ages, place = size, of = 0) { return false }
   }
-  return true
+}
+
+example {
+  // Words end after 63, 64 and 65 places.
+  for size in 62u32..67 { property(todo = "", size = size) }
 }
 
 example {

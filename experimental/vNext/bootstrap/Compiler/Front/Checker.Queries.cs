@@ -121,7 +121,7 @@ public sealed partial class Checker {
             ],
         };
         if (kept is not null) adds.Insert(0, kept);
-        return picks is null || Plants.Has(Plants.WhereLost) ? adds.ToArray() : [new Branch(picks, adds.ToArray(), Seq<Statement>.Empty)];
+        return picks is null ? adds.ToArray() : [new Branch(picks, adds.ToArray(), Seq<Statement>.Empty)];
     }
 }
 
@@ -137,6 +137,9 @@ public sealed partial class Checker {
     }
 
     Valuing? valuing;
+
+    /// <summary>The whole value of the statement being checked: only a `match` that stands there may have an arm that leaves.</summary>
+    Span? entire;
 
     /// <summary>The value of a `match` written where a value stands.</summary>
     Expr MatchValue(Syntax s, Ty? want) {
@@ -158,16 +161,25 @@ public sealed partial class Checker {
                     }, Stand(Span.At(block.Span.End - 1), $" {(want is null ? "0" : Zero(want))} "));
             }
         }
-        var (outer, ahead) = (valuing, before);
+        var (outer, own, alone) = (valuing, before, entire == s.Span);
         var v = new Valuing(ends, want);
         (valuing, before) = (v, null);
-        var steps = Match(s, current.Result).ToList();
+        var steps = Match(s, Returns).ToList();
         var first = before ?? [];
-        (valuing, before) = (outer, ahead);
+        (valuing, before) = (outer, own);
         if (v.Into is null) return UnknownValue;
         flow.Assign(v.Into);
         var value = new Read(Whole(v.Into)) { Range = v.Each ?? v.Into.Type.Domain };
-        return new Sequence([.. first, new Declare(v.Into), .. steps], value) { Range = value.Range };
+        List<Statement> all = [.. first, new Declare(v.Into), .. steps];
+        if (!all.Any(Lowering.MayLeave)) return new Sequence(all.ToArray(), value) { Range = value.Range };
+        // What follows an arm that leaves must not run, and only a statement can be passed over: the match runs as one, ahead of this one.
+        if (!alone) {
+            return Bad("T022", s.Span, new("An arm leaves only from a `match` that is the whole value of its statement") {
+                Help = "Give the match a `let` of its own before this statement, and use that name here.",
+            }, Stand(s.Span, want is null ? "0" : Zero(want)));
+        }
+        (this.ahead ?? (before ??= [])).AddRange(all);
+        return value;
     }
 
     /// <summary>The last value of an arm of a `match` that is a value, put into what the match gives.</summary>
@@ -179,7 +191,6 @@ public sealed partial class Checker {
         if (value.Type.Bare != v.Want.Bare) value = Fit(written, v.Want);
         v.Into ??= new Variable($"match{FunctionSymbol.Made}{s.Span.Start}", v.Want, VariableKind.Local, s.Span) { Mutable = true };
         v.Each = v.Each is { } known ? known.Join(value.Range) : value.Range;
-        if (Plants.Has(Plants.ArmUnkept) && v.Ends.Max(e => e.Start) == s.Span.Start) return null;
         return new Store(Whole(v.Into), value);
     }
 }

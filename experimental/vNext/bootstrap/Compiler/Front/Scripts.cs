@@ -12,6 +12,8 @@ public sealed class ScriptSymbol(string name, Syntax syntax) {
     public const string Suffix = FunctionSymbol.Made + "script";
     /// <summary>Members of the state field: the value of the script's clock at which it goes on, and the variant that says where.</summary>
     public const string Due = Scripts.Due, At = Scripts.At;
+    /// <summary>The member of a script that returns something: what it last returned, or none from its start until then.</summary>
+    public const string Answer = Scripts.Answer;
     /// <summary>Variants of a script that does not run, and of one that is started and has not begun.</summary>
     public const string Idle = Scripts.Idle, Begins = Scripts.Begins;
     /// <summary>
@@ -41,6 +43,12 @@ public sealed class ScriptSymbol(string name, Syntax syntax) {
     public Ty.Record? Type { get; set; }
     public Ty.Enum Places => (Ty.Enum)Type!.Members[1].Type;
     public List<(string Name, Ty Type, Span At)> Parameters { get; } = [];
+    /// <summary>What it returns, as state holds it, or <see cref="Ty.None"/>.</summary>
+    public Ty Result { get; set; } = Ty.None;
+    /// <summary>Whether other worlds ask for it. Then only they start it, and its answer is what it returns.</summary>
+    public bool Exported => Syntax.Exported;
+    /// <summary>Index of the <c>asker</c> parameter, or null for a script that one place of one world can ask.</summary>
+    public int? Asker { get; set; }
     /// <summary>What its <c>where</c> says of the parameters. A start proves it. It is asked again when the script begins, since an edit can come between.</summary>
     public Seq<Fact> Facts { get; set; } = Seq<Fact>.Empty;
     /// <summary>
@@ -92,11 +100,9 @@ public sealed partial class Checker {
         foreach (var s in scripts.Values.Where(s => s.Type is null)) {
             s.Type = new Ty.Record(s.Name + ScriptSymbol.Suffix, []);  // While the types that it names are worked out.
             var quiet = Quiet();
-            foreach (var p in (s.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Skip(s.Skips)) {
-                if (p.Token(TokenKind.Name) is { } n && p.Nodes.Count > 0) {
-                    s.Parameters.Add((p.TextOf(n), quiet.Stored(p.Nodes[^1], field: true), n.Span));
-                }
-            }
+            var head = quiet.Head(s);
+            s.Parameters.AddRange(head.Parameters.Select(p => (p.Name, p.Type, p.Span)));
+            (s.Result, s.Asker) = (head.Result, head.Asker);
             if (s.Syntax.Child(SyntaxKind.Block) is { } body) {
                 quiet.Stood(s, body);
             }
@@ -106,7 +112,8 @@ public sealed partial class Checker {
             };
             places.AddRange(s.Stands.Take(ScriptSymbol.Most).Select((w, i) => Holding(w.Key, i + ScriptSymbol.First, w.Locals.Select(l => (l.Member, l.Type)))));
             var at = new Ty.Enum(s.Name + FunctionSymbol.Made + "at", Pir.PType.Of(Kind.U8), false, places.ToArray(), Seq<Ty.Value>.Empty, "");
-            s.Type = new Ty.Record(s.Name + ScriptSymbol.Suffix, [(ScriptSymbol.Due, Ty.U64), (ScriptSymbol.At, at)], "");
+            (string, Ty)[] gives = s.Result != Ty.None && !s.Result.IsBroken && Keeps(s.Result) ? [(ScriptSymbol.Answer, Ty.Enum.Perhaps(s.Result))] : [];
+            s.Type = new Ty.Record(s.Name + ScriptSymbol.Suffix, [(ScriptSymbol.Due, Ty.U64), (ScriptSymbol.At, at), .. gives], "");
         }
 
         static Ty.Value Holding(string key, int number, IEnumerable<(string Name, Ty Type)> held) {
@@ -117,6 +124,18 @@ public sealed partial class Checker {
             var of = new Ty.Record(key + FunctionSymbol.Made + "kept", members, "");
             return new Ty.Value(key, number, Seq<string>.Empty) { Of = of, Start = of.Starts.ToArray() };
         }
+    }
+
+    /// <summary>What a script takes and returns, as state holds it.</summary>
+    FunctionSymbol Head(ScriptSymbol s) {
+        var head = new FunctionSymbol(s.Name, s.Syntax);
+        foreach (var p in (s.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Skip(s.Skips)) {
+            if (p.Token(TokenKind.Name) is { } n && p.Nodes.Count > 0) {
+                head.Parameters.Add(new Variable(p.TextOf(n), (s.Exported ? Asker(head, p) : null) ?? Stored(p.Nodes[^1], field: true), VariableKind.Parameter, n.Span));
+            }
+        }
+        if (ResultNode(s.Syntax) is { } gives) head.Result = Stored(gives, field: true);
+        return head;
     }
 
     /// <summary>
@@ -228,7 +247,7 @@ public sealed partial class Checker {
             var (kept, members) = (new List<ScriptSymbol.Kept>(), new HashSet<string>(StringComparer.Ordinal));
             var from = wait.Has("until") ? wait.Span.Start : wait.Span.End;  // A condition is asked again whenever the script goes on.
             foreach (var l in scope) {
-                bool Reads(Syntax n) => n.Text == l.Name && n.Span.Start < l.End && (n.Span.Start >= from || !Plants.Has(Plants.TurnUnkept) && loops.Skip(l.Loops).Any(o => Again(o, n)));
+                bool Reads(Syntax n) => n.Text == l.Name && n.Span.Start < l.End && (n.Span.Start >= from || loops.Skip(l.Loops).Any(o => Again(o, n)));
                 if (!l.Always && !reads.Exists(Reads)) {
                     continue;
                 }
