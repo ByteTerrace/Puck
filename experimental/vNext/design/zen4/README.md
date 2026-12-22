@@ -11,6 +11,7 @@
 ## Tools and data
 
 - [`probe.py`](probe.py) and [`zen4.txt`](zen4.txt) back `ModelLaws.cs` and `bootstrap/Compiler/X64/Zen4.cs`.
+- [`pipes.py`](pipes.py) and [`pipes.txt`](pipes.txt) say which vector instructions share pipes on the Steam Machine. `Zen4.cs` follows them.
 - [`divide.py`](divide.py), [`divide.txt`](divide.txt), [`invariant.py`](invariant.py), and [`invariant-zen4.txt`](invariant-zen4.txt) back [`../divisors.md`](../divisors.md).
 - [`evex/`](evex/Program.cs) measures each EVEX form that the assembler writes, in cycles. On this PC (7800X3D), twice alike to 0.03:
 
