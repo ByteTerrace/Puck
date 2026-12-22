@@ -10,7 +10,7 @@
 ///     let idle = count(for it in units where it.owner == 0)
 ///
 /// A [List] lives in memory that its owner gives. Where it should take more by itself, call the functions of the module
-/// Rooms on it. Things that wait in line are a queue (Queues), and what comes and goes in a state is a population.
+/// Growable on it. Things that wait in line are a queue (Queues), and what comes and goes in a state is a population.
 module Lists
 import Chance
 

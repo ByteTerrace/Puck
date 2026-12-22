@@ -9,6 +9,7 @@
 /// here, and has changed if it is another number.
 raw module Derivation
 import Bits
+import Growable
 import Kinds
 import Layouts
 import Lists
@@ -18,7 +19,6 @@ import Measures
 import Memory
 import Programs
 import Reader
-import Rooms
 import Texts
 import Views
 
@@ -267,7 +267,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
       }
     }
     to.all = s.since(first)
-    let place = Rooms.find_or_insert_text(
+    let place = Growable.find_or_insert_text(
       into = &w.index,
       text = record,
       number = w.known,
@@ -286,7 +286,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
 
 // The number of [pools]: two types have the same one only if they hold the same pools in the same order.
 positional fn pools_of(w: &Work, pools: Pools) -> u32 {
-  let at = Rooms.find_or_put(into = &w.pools, key = pools, first = true, from = &w.from) else {
+  let at = Growable.find_or_put(into = &w.pools, key = pools, first = true, from = &w.from) else {
     w.short = true
     return 0
   }
@@ -505,13 +505,13 @@ positional fn facts_text(w: &Work, of: Type) -> [u8] {
 // ---- The program
 
 positional fn put(w: &Work, to: &Lists.List(u8), bytes: [u8]) {
-  if not Rooms.push_bytes(to = &to, bytes = bytes, from = &w.from) { w.short = true }
+  if not Growable.push_bytes(to = &to, bytes = bytes, from = &w.from) { w.short = true }
 }
 
 positional fn put_string(w: &Work, to: &Lists.List(u8), text: [u8]) {
   let count = stack([u8; 2])
   store(u16, count, wrap(length(text)))
-  if not Rooms.push_bytes(to = &to, bytes = count, from = &w.from) { w.short = true }
+  if not Growable.push_bytes(to = &to, bytes = count, from = &w.from) { w.short = true }
   w.put(&to, text)
 }
 

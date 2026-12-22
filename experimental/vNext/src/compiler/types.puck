@@ -14,13 +14,13 @@
 /// compared, and never ordered or shown.
 raw module Types
 import Arenas
+import Growable
 import Kinds
 import Lists
 import Maps
 import Measures
 import Pages
 import Pir
-import Rooms
 import Views
 
 /// What a type is. The members of a [Type] mean what is said here in backticks.
@@ -181,8 +181,8 @@ export fn open(by: &Pages.System) -> ptr {
 
 // Enters the type and the run that are none, and the empty run.
 positional fn start(t: &Table) -> bool {
-  let begun = Rooms.push(to = &t.rows, item = Row(is = Type()), from = &t.rows_room.source)
-      and Rooms.push(to = &t.runs, item = "", from = &t.runs_room.source)
+  let begun = Growable.push(to = &t.rows, item = Row(is = Type()), from = &t.rows_room.source)
+      and Growable.push(to = &t.runs, item = "", from = &t.runs_room.source)
   return begun and t.enter_run("") == 1
 }
 
@@ -250,7 +250,7 @@ positional fn placed_run(t: &Table, bytes: [u8]) -> u32 {
   let runs = t.runs.used()
   let next: u32 in 0..=Maps.most = t.runs.count else { return 0 }
   let from = &t.arena.source
-  let number = Rooms.find_or_insert_text(
+  let number = Growable.find_or_insert_text(
     into = &t.runs_index,
     text = bytes,
     number = next,
@@ -269,7 +269,7 @@ positional fn placed_run(t: &Table, bytes: [u8]) -> u32 {
       t.full = true
     }
   }
-  if not Rooms.push(to = &t.runs, item = own, from = &t.runs_room.source) { t.full = true }
+  if not Growable.push(to = &t.runs, item = own, from = &t.runs_room.source) { t.full = true }
   return number
 }
 
@@ -301,7 +301,7 @@ positional fn unspelled(t: &Table, it: Type) -> Type {
 positional fn placed(t: &Table, it: Type, same: u32) -> u32 {
   let rows = t.rows.used()
   let next: u32 in 0..=Maps.most = t.rows.count else { return 0 }
-  let number = Rooms.find_or_insert(
+  let number = Growable.find_or_insert(
     into = &t.rows_index,
     hash = (seed) { hash(it, seed) },
     number = next,
@@ -313,7 +313,7 @@ positional fn placed(t: &Table, it: Type, same: u32) -> u32 {
   if number != next { return number }
   let row = stack(Row(is = it, same = if same == 0 then next else same))
   t.know(&row)
-  if not Rooms.push(to = &t.rows, item = row, from = &t.rows_room.source) { t.full = true }
+  if not Growable.push(to = &t.rows, item = row, from = &t.rows_room.source) { t.full = true }
   return number
 }
 
@@ -355,11 +355,11 @@ positional fn take(row: &Row, extent: Measures.Extent?) {
 
 positional fn leaf(t: &Table, kind: Kinds.Kind, lanes: u8, open: u16) {
   let one = Pir.Type(kind = kind, lanes = lanes, open = open)
-  if not Rooms.push(to = &t.found, item = one, from = &t.arena.source) { t.full = true }
+  if not Growable.push(to = &t.found, item = one, from = &t.arena.source) { t.full = true }
 }
 
 positional fn take_leaves(t: &Table, of: Row) {
-  if not Rooms.push_all(to = &t.found, items = t.leaves(of.leaves), from = &t.arena.source) { t.full = true }
+  if not Growable.push_all(to = &t.found, items = t.leaves(of.leaves), from = &t.arena.source) { t.full = true }
 }
 
 // Whether the whole number in the run [number] is below zero.

@@ -4,12 +4,12 @@
 /// An id is given to what the module names when it is first named. Types and constants that are the same are one, as
 /// the standard asks (§2.8), so that equal shaders are equal words.
 module ShaderWords
+import Growable
 import Kinds
 import Lists
 import Maps
 import Memory
 import Pir
-import Rooms
 import ShaderCode
 import Spirv
 
@@ -75,14 +75,14 @@ positional fn fresh(w: &Writer) -> u32 {
 }
 
 positional fn put(w: &Writer, to: &Lists.List(u32), word: u32) {
-  if not Rooms.push(to = &to, item = word, from = &w.from) { w.full = true }
+  if not Growable.push(to = &to, item = word, from = &w.from) { w.full = true }
 }
 
 // Writes an instruction with [operands] to [to].
 positional fn say(w: &Writer, to: &Lists.List(u32), code: Spirv.Code, operands: [u32]) {
   let head = code.head(length(operands))
-  if not Rooms.push(to = &to, item = head, from = &w.from)
-      or not Rooms.push_all(to = &to, items = operands, from = &w.from) {
+  if not Growable.push(to = &to, item = head, from = &w.from)
+      or not Growable.push_all(to = &to, items = operands, from = &w.from) {
     w.full = true
   }
 }
@@ -99,7 +99,7 @@ positional fn unique(w: &Writer, code: Spirv.Code, operands: [u32]) -> u32 {
     w.full = true
     return 0
   }
-  let at = Rooms.find_or_insert(
+  let at = Growable.find_or_insert(
     into = &w.known,
     hash = (seed) {
       var hash = hash(head, seed)
@@ -142,7 +142,7 @@ positional fn struct_of(w: &Writer, members: [u32]) -> u32 {
   let id = w.fresh()
   w.put(&w.globals, Spirv.head(code = .type_struct, operands = length(members) + 1))
   w.put(&w.globals, id)
-  if not Rooms.push_all(to = &w.globals, items = members, from = &w.from) { w.full = true }
+  if not Growable.push_all(to = &w.globals, items = members, from = &w.from) { w.full = true }
   return id
 }
 
@@ -441,7 +441,7 @@ export fn write(g: &ShaderCode.Graph, outside: &Outside, from: Memory.Source) ->
   w.tell(.function_end, [])
 
   let out = stack(Lists.List(u32))
-  if not Rooms.push_all(to = &out, items = [0x07230203, 0x00010600, 0, w.next, 0], from = &w.from) { return none }
+  if not Growable.push_all(to = &out, items = [0x07230203, 0x00010600, 0, w.next, 0], from = &w.from) { return none }
   w.say(&out, .capability, [1])                // Shader
   if w.wide { w.say(&out, .capability, [11]) }  // Int64
   // The text GLSL.std.450.
@@ -452,7 +452,7 @@ export fn write(g: &ShaderCode.Graph, outside: &Outside, from: Memory.Source) ->
   w.put(&out, entry)
   w.put(&out, 0x6E69616D)      // The text main
   w.put(&out, 0)
-  if not Rooms.push_all(to = &out, items = w.names.used(), from = &w.from) { return none }
+  if not Growable.push_all(to = &out, items = w.names.used(), from = &w.from) { return none }
   if is_fragment {
     w.say(&out, .execution_mode, [entry, 7])   // OriginUpperLeft
     for p in outside.outputs.used() {
@@ -465,9 +465,9 @@ export fn write(g: &ShaderCode.Graph, outside: &Outside, from: Memory.Source) ->
   } else if is_compute {
     w.say(&out, .execution_mode, [entry, 17, outside.local.x, outside.local.y, outside.local.z])   // LocalSize
   }
-  if not Rooms.push_all(to = &out, items = w.notes.used(), from = &w.from)
-      or not Rooms.push_all(to = &out, items = w.globals.used(), from = &w.from)
-      or not Rooms.push_all(to = &out, items = w.code.used(), from = &w.from) {
+  if not Growable.push_all(to = &out, items = w.notes.used(), from = &w.from)
+      or not Growable.push_all(to = &out, items = w.globals.used(), from = &w.from)
+      or not Growable.push_all(to = &out, items = w.code.used(), from = &w.from) {
     return none
   }
   if w.full or g.full { return none }

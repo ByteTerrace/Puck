@@ -1,5 +1,5 @@
 /// A heap allocates blocks that callers can free in any order. Its [Memory.Source] works with `room` and the growing
-/// lists and maps in [Rooms]. For blocks with a common lifetime, use [Arenas] to free them together at lower cost.
+/// lists and maps in [Growable]. For blocks with a common lifetime, use [Arenas] to free them together at lower cost.
 ///
 ///     let heap = stack(Heaps.Heap)
 ///     Heaps.open(of = &heap, by = &system)

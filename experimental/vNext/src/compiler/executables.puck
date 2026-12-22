@@ -7,10 +7,10 @@
 /// with no room, which only counts, so that the second time everything knows where everything else lies. Last they give
 /// the code its addresses ([settle]).
 module Executables
+import Growable
 import Lists
 import Maps
 import Memory
-import Rooms
 import Texts
 import Views
 
@@ -195,7 +195,7 @@ export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, to
     return false
   }
   let known = stack(Maps.Index)
-  if not Rooms.reserve_numbers(of = &known, least = n, from = &from) { return false }
+  if not Growable.reserve_numbers(of = &known, least = n, from = &from) { return false }
   let of = room([u32; n], &from) else { return false }
   let imports = room([Import; n], &from) else { return false }
   let homes = room([u32; n], &from) else { return false }

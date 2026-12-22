@@ -1,10 +1,10 @@
 /// Numbers for names. Every name that a module says, or that the checker gives to a value, has one, so that what is
 /// known by a name lies in a list at that number.
 module Names
+import Growable
 import Lists
 import Maps
 import Memory
-import Rooms
 
 /// The names, by their numbers. Number 0 is the empty name.
 export struct Names {
@@ -18,7 +18,7 @@ export const nowhere: u32 = greatest(u32)
 /// The number of the name [text], which stays readable for as long as these do, or [nowhere] if [from] has no room.
 export positional fn number(n: &Names, text: [u8], from: &Memory.Source) -> u32 {
   let next: u32 in 0..=Maps.most = n.texts.count else { return nowhere }
-  let found = Rooms.find_or_insert_text(
+  let found = Growable.find_or_insert_text(
     into = &n.index,
     text = text,
     number = next,
@@ -27,7 +27,7 @@ export positional fn number(n: &Names, text: [u8], from: &Memory.Source) -> u32 
     },
     from = &from,
   ) else { return nowhere }
-  if found == next and not Rooms.push(to = &n.texts, item = text, from = &from) { return nowhere }
+  if found == next and not Growable.push(to = &n.texts, item = text, from = &from) { return nowhere }
   return found
 }
 

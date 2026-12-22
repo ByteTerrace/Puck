@@ -11,6 +11,7 @@
 /// Whether the types of a step agree is a question for the verifier.
 module PirText
 import Arenas
+import Growable
 import Hashes
 import Kinds
 import Lists
@@ -18,7 +19,6 @@ import Literals
 import Maps
 import Memory
 import Pir
-import Rooms
 import Steps
 import Texts
 
@@ -319,7 +319,7 @@ positional fn type(s: &Scribe, of: Pir.Type) -> Pir.Type {
 
 // Puts [item], which was read, at the end of [to].
 positional fn keep(s: &Scribe, to: &Lists.List(T), item: T) where T in zeroed {
-  if not s.is_writing and not Rooms.push(to = &to, item = item, from = &s.from) { s.miss(.room) }
+  if not s.is_writing and not Growable.push(to = &to, item = item, from = &s.from) { s.miss(.room) }
 }
 
 // The number that the next row of a table gets in a function whose rows [span] has, where [count] rows are there.
@@ -509,7 +509,7 @@ positional fn define(s: &Scribe, number: u32, step: u32, region: u32) {
     s.miss(.room)
     return
   }
-  let found = Rooms.find_or_insert(
+  let found = Growable.find_or_insert(
     into = &s.names,
     hash = (seed) { Hashes.of_text(text = name, seed = wrap(seed + s.order)) },
     number = own,
@@ -521,7 +521,7 @@ positional fn define(s: &Scribe, number: u32, step: u32, region: u32) {
   }
   if found != own { s.miss(.fresh) }
   s.keep(&s.module.values, Pir.Value(name = span, step = step, region = region))
-  if not Rooms.push_all(to = &s.module.names, items = name, from = &s.from) { s.miss(.room) }
+  if not Growable.push_all(to = &s.module.names, items = name, from = &s.from) { s.miss(.room) }
   s.go(wrap(s.at + length(name) + 1))
 }
 
@@ -1011,7 +1011,7 @@ positional fn table(s: &Scribe, at: u32) {
       let own = data[from..from + bytes] else []
       for i in 0..min(length(own), 16) { low[i] = own[i] }
       store(u128, low, s.literal(table.type.kind, load(u128, low)))
-      if not s.is_writing and not Rooms.push_all(to = &s.module.data, items = low[0..bytes], from = &s.from) {
+      if not s.is_writing and not Growable.push_all(to = &s.module.data, items = low[0..bytes], from = &s.from) {
         s.miss(.room)
       }
     })

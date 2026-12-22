@@ -3,8 +3,8 @@
 ///
 ///     let names = stack(Lists.List(Name))
 ///     let prices = stack(Maps.Map(Item, u32))
-///     if not Rooms.push(to = &names, item = name, from = &arena.source) { return none }
-///     if not Rooms.put(into = &prices, key = item, value = 7, from = &arena.source) { return none }
+///     if not Growable.push(to = &names, item = name, from = &arena.source) { return none }
+///     if not Growable.put(into = &prices, key = item, value = 7, from = &arena.source) { return none }
 ///
 /// The list and the map are those of [Lists] and [Maps], and every function there works on them as before. One that
 /// starts empty gets its first memory here. A full list doubles its capacity, so any number of pushes copy fewer than
@@ -20,7 +20,7 @@
 /// view can show ([Views.most]). The list, or what the map holds, is then as it was, though the index of the map may
 /// have grown already. Functions here are code of a node or of the compiler: a source is no part of a state, and a
 /// world cannot import this module.
-module Rooms
+module Growable
 import Arenas
 import Bits
 import Memory
@@ -240,7 +240,9 @@ export fn put(into: &Maps.Map(K, V), key: K, value: V, from: &Memory.Source) -> 
 /// Gives [key] what [next] makes of its value as [Maps.update] does. A map that is full takes more memory from [from].
 /// Returns `false`, and changes nothing that the map holds, if there is none.
 ///
-///     if not Rooms.update(into = &counts, key = word, first = 0, next = (n) { sat(n + 1) }, from = &from) { return none }
+///     if not Growable.update(into = &counts, key = word, first = 0, next = (n) { sat(n + 1) }, from = &from) {
+///       return none
+///     }
 export fn update(
   into: &Maps.Map(K, V),
   key: K,

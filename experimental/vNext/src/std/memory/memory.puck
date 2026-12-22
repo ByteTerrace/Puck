@@ -1,4 +1,4 @@
-/// A [Source] lets `room` allocate and resize views in an arena or a heap. Generic code such as [Rooms] works with
+/// A [Source] lets `room` allocate and resize views in an arena or a heap. Generic code such as [Growable] works with
 /// either allocator.
 ///
 ///     fn squares(count: u32, from: &Memory.Source) -> &[u64]? {

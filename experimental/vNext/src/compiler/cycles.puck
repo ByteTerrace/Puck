@@ -6,9 +6,9 @@
 /// C# takes.
 module Cycles
 import Arenas
+import Growable
 import Maps
 import Memory
-import Rooms
 
 /// Where a name lies in the text: its bytes from [start] up to [end].
 export struct Name { start: u32 = 0 end: u32 = 0 }
@@ -76,7 +76,7 @@ export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], from: 
 
   // Each name by its text.
   let map = stack(Maps.Index)
-  if not Rooms.reserve_numbers(of = &map, least = n, from = &from) { return none }
+  if not Growable.reserve_numbers(of = &map, least = n, from = &from) { return none }
   for i in 0..n {
     cycle[i] = 0
     let key = text[names[i].start..names[i].end] else { return none }

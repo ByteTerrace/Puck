@@ -1,9 +1,9 @@
 /// A map from keys to values, and the index below it that finds things by a hash.
 ///
 ///     let prices = stack(Maps.Map(Item, u32))
-///     if not Rooms.put(into = &prices, key = .Pear, value = 7, from = &arena.source) { return none }
+///     if not Growable.put(into = &prices, key = .Pear, value = 7, from = &arena.source) { return none }
 ///     let price = Maps.get(of = &prices, key = item) else 0
-///     if not Rooms.update(into = &sold, key = item, first = 0, next = (n) { sat(n + 1) }, from = &arena.source) { ... }
+///     if not Growable.update(into = &sold, key = item, first = 0, next = (n) { sat(n + 1) }, from = &arena.source) { ... }
 ///
 /// A key is a number, a vector, a `bool`, an enum or a struct of these. The map asks `==` which key is meant and `hash`
 /// where to look for it, so nobody hands it either. A value is any of these, a view, or a struct that holds some.
@@ -14,12 +14,12 @@
 ///
 /// Someone who picks the keys, such as a sender in a network, can pick many that look in the same slots, and each
 /// search then goes past all of them. Before its first key, set [Index.seed] of such a map to a number that no sender
-/// knows. One that grows from a source of memory takes [Memory.Source.secret] by itself ([Rooms.reserve_numbers]), and
-/// any other has 0. The module Hashes says what a seed protects from and what not.
+/// knows. One that grows from a source of memory takes [Memory.Source.secret] by itself ([Growable.reserve_numbers]),
+/// and any other has 0. The module Hashes says what a seed protects from and what not.
 ///
 /// Like a list of the module Lists, a map takes the memory that its owner gives: a view of entries, and a view of slots
-/// for the index. The functions here say `false` or `none` where that is full. Those of the module Rooms take more from
-/// a source of memory instead. A map lies outside the state.
+/// for the index. The functions here say `false` or `none` where that is full. Those of the module Growable take more
+/// from a source of memory instead. A map lies outside the state.
 ///
 /// A text is a view of bytes that lie elsewhere, and `==` of a key would ask where, so it is no key of a [Map]. An
 /// [Index] by itself gives each text a number, and holds nothing else. Its owner keeps the texts, and compares them:

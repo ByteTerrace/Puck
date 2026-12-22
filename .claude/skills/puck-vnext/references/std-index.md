@@ -76,7 +76,7 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 | `memory.puck` | `Source`, `aligned` | What gives memory. `room([T; count], &source)` takes a zeroed view from any source, or `none`; a third argument makes an earlier view longer. |
 | `arenas.puck` | `Arena`, `open`, `over`, `is_open`, `take`, `resize`, `mark`, `reset`, `close`, `in_use`, `held`, `kept` | Memory that dies together: taking moves one mark, `reset` or `close` frees all at once. The first choice. |
 | `heaps.puck` | `Heap`, `open`, `take`, `resize`, `free`, `trim`, `close`, `held`, `largest`, `kept` | Memory taken and given back block by block, in any order and from any core. |
-| `rooms.puck` | `reserve`, `push`, `push_all`, `insert`; `put`, `update`, `find_or_put`; `reserve_numbers`, `put_number`, `find_or_insert` | Lists, maps and indexes that take more room from a source when they are full. |
+| `growable.puck` | `reserve`, `push`, `push_all`, `insert`; `put`, `update`, `find_or_put`; `reserve_numbers`, `put_number`, `find_or_insert` | Growable lists, maps and indexes: they take more capacity from a source of memory when they are full. |
 | `pages.puck` | `System`, `windows`, `linux`, `reserve`, `commit`, `decommit`, `release`, `whole`, `page`, `step`, `most` | Pages of the system, under arenas and heaps. Seldom needed directly. |
 
 ### Hashing and cryptography

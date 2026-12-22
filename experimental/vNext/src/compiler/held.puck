@@ -2,12 +2,12 @@
 /// the forms that make or use a number without holding it, and the places where a form is longer than its number needs.
 /// It reads instructions and nothing else, so no constant is followed to the instruction that carries it.
 module Held
+import Growable
 import Instructions
 import Listing
 import Lists
 import Maps
 import Memory
-import Rooms
 import Uses
 
 /// A form that is longer than its number needs, by the shape of that or because the function has the number already.
@@ -106,7 +106,7 @@ positional fn join(ways: &[Known], due: &Lists.List(u32), to: u64, now: &Known, 
     was = now
   }
   was.mask = mask
-  return Rooms.push(to = &due, item = wrap(to), from = &from)
+  return Growable.push(to = &due, item = wrap(to), from = &from)
 }
 
 // The place in [steps] of the instruction that begins at [at], or `none`.
@@ -233,7 +233,7 @@ positional fn count_held(
   if not add_holder(&holders, Listing.short_name(i = i), shape) { return false }
   if value == 0 and ((moves(op) and not i.wide) or (op == 0xC7 and not i.memory)) { add(&longer, .zero_moved) }
   if bytes == 8 {
-    let place = Rooms.find_or_insert(
+    let place = Growable.find_or_insert(
       into = &before,
       hash = (seed) { hash(value, seed) },
       number = min(loads.count, Maps.most),
@@ -242,7 +242,7 @@ positional fn count_held(
     ) else { return false }
     if place < loads.count {
       add(&longer, .again)
-    } else if not Rooms.push(to = &loads, item = value, from = &from) {
+    } else if not Growable.push(to = &loads, item = value, from = &from) {
       return false
     }
     if value <= greatest(u32) {
@@ -282,7 +282,7 @@ export fn count(
       sat(found.unread += 1)
       break
     }
-    if not Rooms.push(to = &steps, item = i, from = &from) { return false }
+    if not Growable.push(to = &steps, item = i, from = &from) { return false }
     at = i.next
   }
   let before = stack(Maps.Index)

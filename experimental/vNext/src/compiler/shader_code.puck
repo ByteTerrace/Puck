@@ -7,11 +7,11 @@
 ///
 /// Every function that makes a value puts its nodes at the end of the current block, those of its arguments first.
 module ShaderCode
+import Growable
 import Kinds
 import Lists
 import Memory
 import Pir
-import Rooms
 import Spirv
 
 /// In place of the number of a block: there is none.
@@ -101,7 +101,7 @@ export positional fn refuse(g: &Graph, why: [u8]) { if length(g.refusal) == 0 { 
 
 /// Puts [item] at the end of [to], in room from the source of [g].
 export positional fn keep(g: &Graph, to: &Lists.List(T), item: T) where T in zeroed {
-  if not Rooms.push(to = &to, item = item, from = &g.from) { g.full = true }
+  if not Growable.push(to = &to, item = item, from = &g.from) { g.full = true }
 }
 
 /// Adds an empty block, and returns its number. It is not the current one yet.

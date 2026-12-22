@@ -6,6 +6,7 @@
 /// has a letter in braces for all that is known only there, and [say] has what each letter stands for.
 module Verifier
 import Cycles
+import Growable
 import Kinds
 import Lists
 import Literals
@@ -13,7 +14,6 @@ import Measures
 import Memory
 import Pir
 import PirText
-import Rooms
 import Steps
 import Texts
 
@@ -677,7 +677,7 @@ positional fn forget(c: &Check) {
 }
 
 positional fn add(c: &Check, to: &Lists.List(T), item: T) where T in zeroed {
-  let _ = Rooms.push(to = &to, item = item, from = &c.from)
+  let _ = Growable.push(to = &to, item = item, from = &c.from)
 }
 
 positional fn have_value(c: &Check, number: u32) {
