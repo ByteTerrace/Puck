@@ -760,10 +760,15 @@ public sealed partial class Checker {
     /// <summary>Infers an expression's intrinsic type silently without reporting diagnostics; returns null if untyped.</summary>
     Ty? Own(Syntax s) {
         if (Flexible(s)) return null;
-        var quiet = Quiet();
-        var value = quiet.Bind(s, null);
-        var type = value is ShownStruct seen ? seen.Place.Type : value.Type;
-        return quiet.open ? null : type;
+        if (chain is not var (first, types) || s.First != first) return Asked();
+        return types.TryGetValue((s.End, choosing), out var known) ? known : types[(s.End, choosing)] = Asked();
+
+        Ty? Asked() {
+            var quiet = Quiet();
+            var value = quiet.Bind(s, null);
+            var type = value is ShownStruct seen ? seen.Place.Type : value.Type;
+            return quiet.open ? null : type;
+        }
     }
 
     /// <summary>Returns whether either untyped integer literal is negative.</summary>
@@ -784,7 +789,7 @@ public sealed partial class Checker {
     Checker Quiet(Diagnostics? to = null) {
         var quiet = new Checker(module.Syntax, to ?? new Diagnostics(), doors, module.Previous, null, broken) {
             where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs, chosen = chosen, leftOpen = leftOpen,
-            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, widest = widest, ownState = ownState, tried = showing || tried, choosing = choosing, cuts = cuts, scripts = scripts,
+            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, widest = widest, chain = chain, ownState = ownState, tried = showing || tried, choosing = choosing, cuts = cuts, scripts = scripts,
         };
         // Share signature so decimal inference knows whether `float32` is in scope, but use a fresh function object to isolate calls and effects.
         quiet.current.Result = current.Result;
@@ -1567,6 +1572,80 @@ public sealed partial class Checker {
 
     // ---- Operators
 
+    /// <summary>Takes a reference to <paramref name="inner"/>, or a view of it that writes.</summary>
+    /// <param name="s">What says so: <c>&amp;x</c>, or the <c>x</c> of <c>x.f(...)</c>.</param>
+    /// <param name="writer">The function <c>f</c> that would change <c>x</c>, or null.</param>
+    Expr Address(Syntax s, Syntax inner, Ty? want, string? writer = null) {
+        Expr No(string code, Message why) => Bad(code, s.Span, writer is null ? why : new($"`{writer}` changes what stands before its dot, and {Quoted(inner.Text, "this expression")} cannot be changed here") {
+            Note = $"{why.Problem}.", Help = why.Help ?? why.Note,
+        }, Stand(s.Span, inner.Text));
+        // Bind once because an index expression may contain calls already run by an `else`.
+        var held = where is (Where.Tick or Where.Migrate) && RootOf(inner) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field ? field : null;
+        var passed = inner.Kind is SyntaxKind.Name or SyntaxKind.Part or SyntaxKind.Select or SyntaxKind.Element && !(inner.Kind == SyntaxKind.Name && !locals.ContainsKey(inner.Text) && held is not { Type.InPlace: true }) ? Unwrapped(() => BindPlace(inner, null, writable: true)) : PlaceOf(inner);
+        if (passed is MemoryRead { Type: Ty.Population } crowd) {
+            Turned(inner, Uses.Addresses);
+            return !crowd.Only ? OneOf(crowd, true) : No("N011", new($"Cannot change `{inner.Text}`, which is only read here") { Help = "Give the parameter the type `&" + ((Ty.Population)crowd.Type).Field + "`." });
+        }
+        if (passed is not null && See(passed) is { } seen) {
+            Turned(inner, Uses.Addresses);
+            return seen.Type.Writes ? passed.Type is Ty.View ? passed : View(seen.Type, After(seen.First, seen.At), seen.Length) : No("N011", new($"Cannot take writable reference to read-only view `{seen.Type}`") {
+                Help = "Pass the view without `&` to a read-only parameter, or supply writable storage.",
+            });
+        }
+        if ((InMemory(inner) || held is not null || RootOf(inner).Kind == SyntaxKind.Invoke) && passed is MemoryRead { Type: Ty.Record target } place) {
+            if (place.Only) {
+                // A name for it, to read.
+                return target.InPlace && want is not Ty.Ref ? OneOf(place, false, s.Span) : No("N011", new($"Cannot take writable reference to `{inner.Text}` through a read-only view") {
+                    Help = target.InPlace ? $"It is only read here. Give what it comes from a type with `&`, such as `&{target}`." : "Use a writable view (`&[T]`) to obtain a mutable reference.",
+                });
+            }
+            Turned(inner, Uses.Addresses);
+            if (place.Of is { } lives) {
+                ends = true;
+                return new HeldPlace(new Ty.Ref(target), place.At, lives, inner.Text, s.Span);
+            }
+            return new Retyped(new Ty.Ref(target), place.At);
+        }
+        if (passed is MemoryRead { Type: Ty.Enum { Holds: true } kept, Only: var only } m) {
+            if (only) {
+                return No("N011", new($"Cannot take writable reference to `{inner.Text}` through a read-only view") {
+                    Help = "Use a writable view (`&[T]`) to obtain a mutable reference.",
+                });
+            }
+            if (!kept.Optional) {
+                return No("T026", new($"Cannot take reference to payload enum `{kept}` directly") {
+                    Help = $"Use `match &{inner.Text} {{ ... }}` to bind a reference to a variant payload.",
+                });
+            }
+            if (kept.Some.Of is not Ty.Record there) {
+                return No("T026", new($"Cannot take reference to non-struct optional payload `{kept.Some.Of}`") {
+                    Help = $"Read the value directly and assign `{inner.Text}` whole.",
+                });
+            }
+            Turned(inner, Uses.Addresses);
+            return Once(m.At, at => new Build(new Ty.Maybe(new Ty.Ref(there)), new Expr[] { Held(at, kept, kept.Some, s.Span, inner.Text), new Comparison(Cmp.Ne, m with { Type = kept.Number, At = at }, Constant(kept.Number, 0)) }));
+        }
+        if (held is { Type: Ty.Enum { Holds: true } }) {
+            return No("T026", new($"Cannot take reference to payload in state field `{held.Name}` this way") {
+                Help = $"Pass `{inner.Text}` by value and assign `{held.Name}` whole.",
+            });
+        }
+        if (held is { Type: Ty.Record { InPlace: false } }) {
+            return No("T026", new($"Cannot take reference to by-value struct `{inner.Text}`") {
+                Note = "This state field holds the struct by value.",
+                Help = $"Pass `{inner.Text}` by value and assign the returned struct to `{held.Name}`.",
+            });
+        }
+        if (IsOwnState(s)) {
+            return Bad("T036", s.Span, new("`&state` can only be passed to a function taking `&State`") {
+                Help = "Pass `&state` directly as the `&State` argument of a local function call.",
+            }, Stand(s.Span, "0"));
+        }
+        return Unsaid(inner) ? UnknownValue : No("T026", new($"Cannot take reference `&` to {Quoted(inner.Text, "this expression")}") {
+            Note = "For a struct reference, use a struct in memory, such as an array element.",
+        });
+    }
+
     Expr Unary(Syntax s, Ty? want, bool saturate = false) {
         if (s.Nodes.Count == 0 || s.Operator is not { } op) {
             return UnknownValue;
@@ -1576,73 +1655,7 @@ public sealed partial class Checker {
             var b = Fit(inner, Ty.Bool);
             return b.Type.IsUnknown ? b : b is Literal l ? Constant(Ty.Bool, 1 - (BigInteger)l.Lanes[0]) : new Apply(Ty.Bool, UnaryOp.Not, b);
         }
-        if (op.Kind == TokenKind.Ampersand) {
-            // Bind once because an index expression may contain calls already run by an `else`.
-            var held = where is (Where.Tick or Where.Migrate) && RootOf(inner) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field ? field : null;
-            var passed = inner.Kind is SyntaxKind.Name or SyntaxKind.Part or SyntaxKind.Select or SyntaxKind.Element && !(inner.Kind == SyntaxKind.Name && !locals.ContainsKey(inner.Text) && held is not { Type.InPlace: true }) ? Unwrapped(() => BindPlace(inner, null, writable: true)) : PlaceOf(inner);
-            if (passed is MemoryRead { Type: Ty.Population } crowd) {
-                Turned(inner, Uses.Addresses);
-                return !crowd.Only ? OneOf(crowd, true) : Bad("N011", s.Span, new($"Cannot change `{inner.Text}`, which is only read here") { Help = "Give the parameter the type `&" + ((Ty.Population)crowd.Type).Field + "`." }, Stand(s.Span, inner.Text));
-            }
-            if (passed is not null && See(passed) is { } seen) {
-                Turned(inner, Uses.Addresses);
-                return seen.Type.Writes ? passed.Type is Ty.View ? passed : View(seen.Type, After(seen.First, seen.At), seen.Length) : Bad("N011", s.Span, new($"Cannot take writable reference to read-only view `{seen.Type}`") {
-                    Help = "Pass the view without `&` to a read-only parameter, or supply writable storage.",
-                }, Stand(s.Span, inner.Text));
-            }
-            if ((InMemory(inner) || held is not null || RootOf(inner).Kind == SyntaxKind.Invoke) && passed is MemoryRead { Type: Ty.Record target } place) {
-                if (place.Only) {
-                    // A name for it, to read.
-                    return target.InPlace && want is not Ty.Ref ? OneOf(place, false, s.Span) : Bad("N011", s.Span, new($"Cannot take writable reference to `{inner.Text}` through a read-only view") {
-                        Help = target.InPlace ? $"It is only read here. Give what it comes from a type with `&`, such as `&{target}`." : "Use a writable view (`&[T]`) to obtain a mutable reference.",
-                    }, Stand(s.Span, inner.Text));
-                }
-                Turned(inner, Uses.Addresses);
-                if (place.Of is { } lives) {
-                    ends = true;
-                    return new HeldPlace(new Ty.Ref(target), place.At, lives, inner.Text, s.Span);
-                }
-                return new Retyped(new Ty.Ref(target), place.At);
-            }
-            if (passed is MemoryRead { Type: Ty.Enum { Holds: true } kept, Only: var only } m) {
-                if (only) {
-                    return Bad("N011", s.Span, new($"Cannot take writable reference to `{inner.Text}` through a read-only view") {
-                        Help = "Use a writable view (`&[T]`) to obtain a mutable reference.",
-                    }, Stand(s.Span, inner.Text));
-                }
-                if (!kept.Optional) {
-                    return Bad("T026", s.Span, new($"Cannot take reference to payload enum `{kept}` directly") {
-                        Help = $"Use `match &{inner.Text} {{ ... }}` to bind a reference to a variant payload.",
-                    }, Stand(s.Span, inner.Text));
-                }
-                if (kept.Some.Of is not Ty.Record there) {
-                    return Bad("T026", s.Span, new($"Cannot take reference to non-struct optional payload `{kept.Some.Of}`") {
-                        Help = $"Read the value directly and assign `{inner.Text}` whole.",
-                    }, Stand(s.Span, inner.Text));
-                }
-                Turned(inner, Uses.Addresses);
-                return Once(m.At, at => new Build(new Ty.Maybe(new Ty.Ref(there)), new Expr[] { Held(at, kept, kept.Some, s.Span, inner.Text), new Comparison(Cmp.Ne, m with { Type = kept.Number, At = at }, Constant(kept.Number, 0)) }));
-            }
-            if (held is { Type: Ty.Enum { Holds: true } }) {
-                return Bad("T026", s.Span, new($"Cannot take reference to payload in state field `{held.Name}` this way") {
-                    Help = $"Pass `{inner.Text}` by value and assign `{held.Name}` whole.",
-                }, Stand(s.Span, inner.Text));
-            }
-            if (held is { Type: Ty.Record { InPlace: false } }) {
-                return Bad("T026", s.Span, new($"Cannot take reference to by-value struct `{inner.Text}`") {
-                    Note = "This state field holds the struct by value.",
-                    Help = $"Pass `{inner.Text}` by value and assign the returned struct to `{held.Name}`.",
-                }, Stand(s.Span, inner.Text));
-            }
-            if (IsOwnState(s)) {
-                return Bad("T036", s.Span, new("`&state` can only be passed to a function taking `&State`") {
-                    Help = "Pass `&state` directly as the `&State` argument of a local function call.",
-                }, Stand(s.Span, "0"));
-            }
-            return Unsaid(inner) ? UnknownValue : Bad("T026", s.Span, new($"Cannot take reference `&` to {Quoted(inner.Text, "this expression")}") {
-                Note = "For a struct reference, use a struct in memory, such as an array element.",
-            }, Stand(s.Span, inner.Text));
-        }
+        if (op.Kind == TokenKind.Ampersand) return Address(s, inner, want);
         if (op.Kind == TokenKind.Minus && inner.Kind == SyntaxKind.Number) {
             return Number(inner, want, true);
         }

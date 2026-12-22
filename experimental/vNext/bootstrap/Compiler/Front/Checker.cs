@@ -95,8 +95,9 @@ public sealed partial class Checker {
     /// <param name="settled">True if <c>migrate</c> is finished or has no previous state, skipping its check.</param>
     /// <param name="given">Concrete module number inputs supplied by the world; null leaves them symbolic.</param>
     /// <param name="pieces">Takes each body kept there whose text and names mean what they did, and keeps each body checked without a message.</param>
-    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, bool settled = false, IReadOnlyDictionary<string, ModuleProduct>? below = null, IReadOnlyDictionary<(Digest Body, string Given), BigInteger[][]>? answers = null, Seq<Seq<UInt128>>? given = null, Pieces? pieces = null) {
-        var c = new Checker(syntax, diagnostics, new Doors(imports, known ?? [.. imports.Keys], below), previous, interfaces, broken) { examples = examples, answered = answers, settled = settled, given = given, pieces = pieces };
+    /// <param name="beyond">Finds the interface of a module that is not imported, for a call through a value of its types.</param>
+    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, bool settled = false, IReadOnlyDictionary<string, ModuleProduct>? below = null, IReadOnlyDictionary<(Digest Body, string Given), BigInteger[][]>? answers = null, Seq<Seq<UInt128>>? given = null, Pieces? pieces = null, Func<string, ModuleInterface?>? beyond = null) {
+        var c = new Checker(syntax, diagnostics, new Doors(imports, known ?? [.. imports.Keys], below, beyond), previous, interfaces, broken) { examples = examples, answered = answers, settled = settled, given = given, pieces = pieces };
         c.Module();
         if (!diagnostics.Any && c.untold.Count > 0 && c.lost.Count == 0 && !c.IsBeside) {
             c.module.Silent = c.unsaid ?? (() => throw new InvalidOperationException($"'{c.Text(c.untold[0])}' in {c.module.Name} was refused without a word"));
@@ -105,7 +106,7 @@ public sealed partial class Checker {
         if (previous is null) c.module.Migrate = null;
         c.module.References = c.Owned();
         if (c.took) {
-            c.module.Afresh = () => Check(syntax, new Diagnostics(), imports, previous, interfaces, broken, known, examples, settled, below, answers, given);
+            c.module.Afresh = () => Check(syntax, new Diagnostics(), imports, previous, interfaces, broken, known, examples, settled, below, answers, given, beyond: beyond);
         }
         c.module.Asked = [.. c.doors.Asked];
         return c.module;
@@ -142,7 +143,7 @@ public sealed partial class Checker {
 
     /// <summary>Returns whether any imported module failed to check, exposes only a partial interface, or lacks code needed for constant evaluation.</summary>
     bool IsBeside => codeless || module.Imports.Any(broken.Contains) || doors.Every.Any(d => d.IsPartial);
-    /// <summary>True when a constant requires a function from a module that lacks code due to its own reported errors.</summary>
+    /// <summary>True when something here needs a module that reported errors of its own: a constant its code, a call through a value the functions of its type.</summary>
     bool codeless;
     /// <summary>Deferred callback that reports the first suppressed diagnostic if checking produced no other error.</summary>
     Action? unsaid;

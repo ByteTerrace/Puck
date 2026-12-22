@@ -13,7 +13,7 @@ namespace Puck.Compiler;
 /// </remarks>
 public static class Relied {
     /// <summary>Returns each function's questions and their answers, sorted by question, for the module's functions, tick, begin, migrate, entry and shader stages.</summary>
-    public static IReadOnlyDictionary<string, IReadOnlyList<(string Question, Digest Answer)>> Of(ModuleSymbol m, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyDictionary<string, ModuleProduct> below) {
+    public static IReadOnlyDictionary<string, IReadOnlyList<(string Question, Digest Answer)>> Of(ModuleSymbol m, Func<string, ModuleInterface?> faces, IReadOnlyDictionary<string, ModuleProduct> below) {
         var all = new Dictionary<string, IReadOnlyList<(string, Digest)>>(StringComparer.Ordinal);
         foreach (var f in m.Functions.Concat(new[] { m.Tick, m.Begin, m.Migrate, m.Entry }.OfType<FunctionSymbol>()).Concat(m.Passes.SelectMany(p => p.Stages))) {
             var facts = new SortedDictionary<string, Digest>(StringComparer.Ordinal);
@@ -25,8 +25,8 @@ public static class Relied {
             foreach (var (e, _) in f.OutsideCalls) {
                 if (e.Convention == Convention.Puck && e.Library is { } library) {
                     var named = e.Symbol.Split(FunctionSymbol.Made)[0];
-                    facts[$"{library}.{named}"] = imports.GetValueOrDefault(library)?.HashOf(named) ?? Digest.Zero;
-                    facts[$"{library}.{e.Symbol}()"] = Doors.Called(library, e.Symbol, imports, below);
+                    facts[$"{library}.{named}"] = faces(library)?.HashOf(named) ?? Digest.Zero;
+                    facts[$"{library}.{e.Symbol}()"] = Doors.Called(library, e.Symbol, faces, below);
                 }
             }
             all.TryAdd(f.Name, [.. facts.Select(x => (x.Key, x.Value))]);

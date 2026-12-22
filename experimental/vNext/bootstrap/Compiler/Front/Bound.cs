@@ -479,6 +479,8 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public List<SourceSymbol> Sources { get; } = [];
     public List<ExternalSymbol> Externals { get; } = [];
     public List<string> Imports { get; } = [];
+    /// <summary>Modules that this one does not import and calls through a value of their types, as <c>x.f(...)</c> does.</summary>
+    public List<string> Through { get; } = [];
     /// <summary>Reports a deferred diagnostic or throws if code was rejected without recording one; null when none is pending.</summary>
     public Action? Silent { get; set; }
     /// <summary>Cached constant-evaluation results keyed by function body digest and argument values for reuse across checks.</summary>

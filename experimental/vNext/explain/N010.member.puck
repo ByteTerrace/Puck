@@ -1,0 +1,1 @@
+module Pairs struct Pair { a: i32 b: i32 } fn third(p: Pair) -> i32 { return p.c }

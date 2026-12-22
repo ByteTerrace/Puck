@@ -60,28 +60,60 @@ public sealed partial class ReferencePages {
             made.Edit(old.Tree.Source, old.Span, $"({string.Join(", ", now.Select(Of))})");
         }
         var uses = pages.SelectMany(p => p.In).Where(u => u.Name.Name == f.Path[1] && u.Name.Member is null).Distinct().ToList();
-        foreach (var (from, r) in uses.OrderByDescending(u => u.Name.At.Start)) {
+        // A call that lies in another, in its arguments or before its dot, is the shorter one and comes first.
+        foreach (var ((from, r), call) in uses.Select(u => (u, Call: u.Name.Use == Uses.Calls ? made.Call(u.From, u.Name.At) : null)).OrderBy(u => u.Call?.Span.Length).ThenByDescending(u => u.u.Name.At.Start)) {
             if (r.Use == Uses.Addresses) look.Add($"{made.Line(from, r.At)}: takes the function's address");
-            if (r.Use != Uses.Calls || made.Call(from, r.At) is not { } call || call.Child(SyntaxKind.Arguments) is not { } args) continue;
+            if (call?.Child(SyntaxKind.Arguments) is not { } args) continue;
             var all = args.All(SyntaxKind.Argument).ToList();
-            Syntax Given(string name) => all[0].Token(TokenKind.Assign) is null ? was.IndexOf(name) is >= 0 and var at && at < all.Count ? all[at] : default : all.FirstOrDefault(a => Checker.NameOf(a, 0) == name);
+            // `x` of `x.f(...)` stands for the first parameter, and goes on doing so while that is the first.
+            var x = f.Item.Kind == SyntaxKind.Script ? null : made.Before(from, r);
+            var leads = x is not null && now.Count > 0 && now[0].Name == was[0];
+            if (x is not null) all.Insert(0, x.Value);
+            bool Says(Syntax a) => a.Kind == SyntaxKind.Argument && a.Token(TokenKind.Assign) is not null;
+            Syntax Given(string name) => was.IndexOf(name) is >= 0 and var at && at < all.Count && !Says(all[at]) ? all[at] : all.FirstOrDefault(a => Says(a) && Checker.NameOf(a, 0) == name);
             var named = !f.Item.Positional;
             string? Of(string name) {
                 if (Given(name) is not { Tree: not null } a) return null;
-                var (value, p) = (made.Slice(args.Tree.Source, a.Nodes[^1].Span), was.IndexOf(name));
+                var first = x is { } value0 && a == value0;
+                var (value, p) = (first ? made.Referred(f.Item, a) : made.Slice(args.Tree.Source, a.Nodes[^1].Span), was.IndexOf(name));
                 var (before, type) = (types[p], now.First(n => n.Name == name).Head is var head ? head[(head.IndexOf(':') + 1)..].Trim() : "");
                 // Treat an omitted parameter immediately following a pointer as its element count.
                 var count = p + 1 < was.Count && now.All(n => n.Name != was[p + 1]) && Given(was[p + 1]) is { Tree: not null } c ? c.Nodes[^1].Text : null;
                 if (before == "ptr" && type != "ptr") value = Viewed(a.Nodes[^1], value, type, count);
-                return a.Token(TokenKind.Assign) is null ? value : $"{name} = {value}";
+                return Says(a) || x is not null && named && !(leads && now.Count == 2) ? $"{name} = {value}" : value;
             }
-            var kept = now.Select(p => was.Contains(p.Name) && all.Count > 0 ? Of(p.Name) : named ? $"{p.Name} = {p.Value}" : p.Value).OfType<string>().ToList();
+            var kept = now.Skip(leads ? 1 : 0).Select(p => was.Contains(p.Name) && all.Count > 0 ? Of(p.Name) : named ? $"{p.Name} = {p.Value}" : p.Value).OfType<string>().ToList();
             if (args.Text.Contains("//")) look.Add($"{made.Line(from, r.At)}: check whether the argument rewrite removed a comment");
             if (!was.Where(w => now.Any(p => p.Name == w)).SequenceEqual(now.Select(p => p.Name).Where(was.Contains)) && all.Count(a => Calls(a)) > 1) look.Add($"{made.Line(from, r.At)}: argument evaluation order may have changed");
-            if (was.Except(now.Select(p => p.Name)).Any(w => all.FirstOrDefault(a => Checker.NameOf(a, 0) == w) is { Tree: not null } gone && Calls(gone) && types[was.IndexOf(w) - (was.IndexOf(w) > 0 ? 1 : 0)] != "ptr")) look.Add($"{made.Line(from, r.At)}: removed argument contained a call");
+            if (was.Except(now.Select(p => p.Name)).Any(w => Given(w) is { Tree: not null } gone && Calls(gone) && types[was.IndexOf(w) - (was.IndexOf(w) > 0 ? 1 : 0)] != "ptr")) look.Add($"{made.Line(from, r.At)}: removed argument contained a call");
+            if (x is { } before && !leads) {
+                made.Edit(args.Tree.Source, new(before.Span.Start, r.At.Start), from == f.Page ? "" : $"{r.Module}.");
+                if (from != f.Page) made.Imported(from, r.Module);
+            }
             made.Edit(args.Tree.Source, args.Span, $"({string.Join(", ", kept)})");
         }
         return made.Kept(root, $"{f.Text}{list}", $"change {f.Text} \"{list}\"", f.Page, look, partly: true, say) ? 0 : 1;
+    }
+
+    /// <summary>The value <c>x</c> of a call <c>x.f(...)</c>, or null where the call names the module of <c>f</c> or none.</summary>
+    Syntax? Before(Page p, Reference r) {
+        var text = p.Syntax.Tree.Source.Text.AsSpan(0, r.At.Start);
+        return r.Use == Uses.Calls && text.EndsWith(".") && Call(p, r.At) is { } call && call.Nodes[0] is { Kind: SyntaxKind.Select, Nodes: [var x] } && x.Text != r.Module ? x : null;
+    }
+
+    /// <summary>What stands before the dot of a call of <paramref name="function"/>, as its first argument says it.</summary>
+    string Referred(Syntax function, Syntax x) => (First(function).StartsWith('&') && x.Kind is SyntaxKind.Name or SyntaxKind.Select or SyntaxKind.Element or SyntaxKind.Part ? "&" : "") + Slice(x.Tree.Source, x.Span);
+
+    /// <summary>The type of the first parameter of a function, as it is written.</summary>
+    static string First(Syntax function) => function.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).FirstOrDefault() is { Tree: not null } p ? p.Nodes[^1].Text : "";
+
+    /// <summary>Writes <c>x.f(...)</c> as a call that names its first argument, after <paramref name="module"/>.</summary>
+    void Long(Page p, Reference r, Syntax x, Syntax function, string module) {
+        var (args, names) = (Call(p, r.At)!.Value.Child(SyntaxKind.Arguments)!.Value, function.Child(SyntaxKind.Parameters)!.Value.All(SyntaxKind.Parameter).Select(n => Checker.NameOf(n, 0)).ToList());
+        var (given, says) = (args.All(SyntaxKind.Argument).ToList(), !function.Positional);
+        var alone = given is [var one] && says && one.Token(TokenKind.Assign) is null ? $"{names[1]} = " : "";
+        Edit(args.Tree.Source, Span.At(args.Span.Start + 1), $"{(says ? $"{names[0]} = " : "")}{Referred(function, x)}{(given.Count > 0 ? ", " : "")}{alone}");
+        Edit(args.Tree.Source, new(x.Span.Start, r.At.Start), module);
     }
 
     /// <summary>Adapts pointer arguments to references or views, leaving string literals and null unchanged.</summary>
@@ -165,14 +197,23 @@ public sealed partial class ReferencePages {
         }
         bool Inside(Page p, Reference r) => p == from && moved.SelectMany(m => own[m]).Any(i => Whole(i) is var w && w.Start <= r.At.Start && r.At.End <= w.End);
         var (needs, look) = (new HashSet<(Page, string)>(), new List<string>());
+        // `x.f(...)` finds `f` beside the type of `x`. Where only one of the two moves, the call names the module of `f`.
+        var led = from.In.Select(u => (u.From, u.Name, Of: own[u.Name.Name].FirstOrDefault())).Where(u => u.Of is { Tree: not null, Kind: SyntaxKind.Function }).Select(u => (u.From, u.Name, u.Of, X: made.Before(u.From, u.Name))).Where(u => u.X is not null).ToList();
+        foreach (var (p, r, f, x) in led.Where(u => moved.Contains(u.Name.Name) != moved.Contains(First(u.Of).TrimStart('&').Split('(')[0])).OrderBy(u => u.X!.Value.Span.Length)) {
+            var (home, there) = (moved.Contains(r.Name) ? to : from, Inside(p, r) ? to : p);
+            made.Long(p, r, x!.Value, f, home == there ? "" : $"{home.Name}.");
+            if (home != there) needs.Add((there, home.Name));
+        }
+        var leads = led.Select(u => (u.From, u.Name.At)).ToHashSet();
         foreach (var r in from.Notes.Concat(from.Out.Select(o => o.Name)).Distinct().Where(r => Inside(from, r) && r.Module is not ("local" or "host") && (r.Member is null || r.Use == Uses.Mentions)).ToList()) {
             if (r.Module.Length == 0 && !moved.Contains(r.Name) && own[r.Name].Any()) {
                 if (!own[r.Name].First().Exported) look.Add($"{made.Line(from, r.At)}: uses private `{from.Name}.{r.Name}`, which is outside the move; move it too or export it first");
+                if (leads.Contains((from, r.At))) continue;
                 made.Edit(from.Syntax.Tree.Source, Span.At(r.At.Start), $"{from.Name}.");
                 needs.Add((to, from.Name));
             } else if (r.Module == to.Name) {
                 made.Prefixed(from, r, "");
-            } else if (r.Module.Length > 0) {
+            } else if (r.Module.Length > 0 && made.Before(from, r) is null) {
                 needs.Add((to, r.Module));
             }
         }
@@ -185,16 +226,13 @@ public sealed partial class ReferencePages {
                 made.Prefixed(p, r, "");
                 continue;
             }
-            if (p == from) made.Edit(p.Syntax.Tree.Source, Span.At(r.At.Start), $"{to.Name}."); else made.Prefixed(p, r, $"{to.Name}.");
-            needs.Add((p, to.Name));
+            if (!leads.Contains((p, r.At))) {
+                if (p == from) made.Edit(p.Syntax.Tree.Source, Span.At(r.At.Start), $"{to.Name}."); else made.Prefixed(p, r, $"{to.Name}.");
+                needs.Add((p, to.Name));
+            }
             foreach (var item in own[r.Name].Where(i => !i.Exported)) made.Edit(p.Syntax.Tree.Source, Span.At(item.Span.Start), "export ");
         }
-        foreach (var (p, name) in needs.Distinct().Where(n => n.Item1.Name != n.Item2 && !Checker.ImportsOf(n.Item1.Syntax).Any(i => i.Name == n.Item2))) {
-            var imports = p.Syntax.All(SyntaxKind.Import).ToList();
-            var before = imports.FirstOrDefault(i => string.CompareOrdinal(Checker.NameOf(i, 1), name) > 0);
-            if (before.Tree is not null) made.Edit(p.Syntax.Tree.Source, Span.At(before.Span.Start), $"import {name}\n");
-            else made.Edit(p.Syntax.Tree.Source, Span.At(imports.Count > 0 ? imports[^1].Span.End : p.Syntax.All(SyntaxKind.Takes).Concat(p.Syntax.All(SyntaxKind.Raw)).Select(s => s.Span.End).Append(p.Syntax.Token(TokenKind.Name, 1)!.Value.End).Max()), $"\nimport {name}");
-        }
+        foreach (var (p, name) in needs.Distinct()) made.Imported(p, name);
         // Remove imports whose recorded uses all move or change targets, unless new references need them.
         foreach (var p in made.pages.Values.Where(p => made.changed.ContainsKey(p.File))) {
             foreach (var i in p.Syntax.All(SyntaxKind.Import)) {
@@ -210,6 +248,15 @@ public sealed partial class ReferencePages {
         }));
         made.Edit(to.Syntax.Tree.Source, Span.At(to.Syntax.Span.End), text);
         return made.Kept(root, $"{string.Join(", ", moved.Select(m => $"{from.Name}.{m}"))} to {to.Name}", $"move {asked} {to.Name}", to, look, partly: false, say) ? 0 : 1;
+    }
+
+    /// <summary>Imports a module where it is not imported yet, in the order of the names.</summary>
+    void Imported(Page p, string name) {
+        if (p.Name == name || Checker.ImportsOf(p.Syntax).Any(i => i.Name == name)) return;
+        var imports = p.Syntax.All(SyntaxKind.Import).ToList();
+        var before = imports.FirstOrDefault(i => string.CompareOrdinal(Checker.NameOf(i, 1), name) > 0);
+        if (before.Tree is not null) Edit(p.Syntax.Tree.Source, Span.At(before.Span.Start), $"import {name}\n");
+        else Edit(p.Syntax.Tree.Source, Span.At(imports.Count > 0 ? imports[^1].Span.End : p.Syntax.All(SyntaxKind.Takes).Concat(p.Syntax.All(SyntaxKind.Raw)).Select(s => s.Span.End).Append(p.Syntax.Token(TokenKind.Name, 1)!.Value.End).Max()), $"\nimport {name}");
     }
 
     /// <summary>Replaces the leading module qualifier on a code or doc reference with <paramref name="prefix"/>.</summary>
