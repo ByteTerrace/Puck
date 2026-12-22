@@ -55,13 +55,35 @@ public static class WhyLaws {
             }
             """;
         var game = World(source);
-        Includes(Ask(game, "Moths.safe", 2), "Moths.safe = 68 (was 67, tick 2, iteration 67)", "was 256",
-            "68 writes", "false 188 times", "12 >= 6 was true, iteration 67", "0 >= 6 was false, iteration 68", "glow[1].heat", "case.puck:10");
+        Includes(Ask(game, "Moths.safe", 2), "Moths.safe = 68 (was 67, tick 2, i = 67)",
+            "68 writes", "false 188 times", "12 >= 6 was true, i = 67", "case.puck:11");
         var reversed = World(source.Replace(">= 6 { safe", "< 6 { outage = true } else { safe", StringComparison.Ordinal));
-        Includes(Ask(reversed, "Moths.safe", 2), "68 writes", "true 188 times", "0 < 6 was true, iteration 68", "glow[1].heat");
-        Includes(Ask(game, "Moths.glow[1].heat", 2), "was 11", "iteration 1", "case.puck:10", "outage = true");
+        Includes(Ask(reversed, "Moths.safe", 2), "68 writes", "true 188 times", "12 < 6 was false, i = 67");
+        Includes(Ask(game, "Moths.glow[1].heat", 2), "was 11", "j = 1", "case.puck:10", "outage = true");
         Includes(Ask(game, "Moths.glow[0].heat", 2), "was 0", "case.puck:11");
         Includes(Ask(game, "Moths.glow[1].on", 2), "never written");
+
+        // A turn that writes nothing is no cause, whether the variable is a local or a field and however deep the loops are.
+        foreach (var (before, add, after) in new[] { ("var c: u32 in 0..=120 = 0", "c += 1", "n = c"), ("n = 0", "n += 1", "") }) {
+            var grid = World($$"""
+                module Grid
+                state { a: [[u32; 12]; 10] n: u32 in 0..=120 = 0 }
+                begin { a[3][2] = 1 a[8][4] = 1 }
+                tick {
+                  {{before}}
+                  for y in 0..10 {
+                    for x in 0..12 {
+                      if a[y][x] == 1 { {{add}} }
+                    }
+                  }
+                  {{after}}
+                }
+                world grid { rate 30 Grid() budget { cpu 64 KiB, gpu 1 MiB } }
+                """);
+            var answer = Ask(grid, "Grid.n", 1);
+            Includes(answer, "2 writes", "1 == 1 was true, y = 8, x = 4", "Grid.a[8][4] = 1", $"case.puck:5  {before}");
+            Assert.True(!answer.Contains("was false", StringComparison.Ordinal) && !answer.Contains("at the start", StringComparison.Ordinal), answer);
+        }
     }
 
     /// <summary>A number of 256 bits is one number in an answer, though the code reads, writes and returns its words one by one.</summary>
@@ -81,7 +103,7 @@ public static class WhyLaws {
         Includes(Ask(game, "M.low", 2), "M.low = -63 after tick 2", "M.low = -63 (was -21, tick 2)", "M.low was -21 from tick 1");
         // 9 to the power of 64 is taken modulo 2^256 only one tick later.
         var ninth = System.Numerics.BigInteger.Pow(9, 64);
-        Includes(Ask(game, "M.row[1]", 6), $"M.row[1] = {ninth} (was {System.Numerics.BigInteger.Pow(9, 32)}, tick 6, iteration 1)", $"M.row[1] was {System.Numerics.BigInteger.Pow(9, 32)} from tick 5");
+        Includes(Ask(game, "M.row[1]", 6), $"M.row[1] = {ninth} (was {System.Numerics.BigInteger.Pow(9, 32)}, tick 6, i = 1)", $"M.row[1] was {System.Numerics.BigInteger.Pow(9, 32)} from tick 5");
         var last = Ask(game, "M.last", 6, "--deeper");
         Includes(last, $"halved returned {ninth}", $"= {2 * ninth}");
         Assert.True(!last.Contains(((ulong)(ninth & ulong.MaxValue)).ToString(), StringComparison.Ordinal), last);
@@ -98,7 +120,7 @@ public static class WhyLaws {
                 world m { rate 30 M() budget { cpu 64 KiB, gpu 1 MiB } }
                 """);
             var answer = Ask(game, "M.x[0]", 1, "--dice", "1");
-            Includes(answer, "M.x[0] = 3", "2 writes.", "0 != 3 was true, iteration 0");
+            Includes(answer, "M.x[0] = 3", "2 writes.", "0 != 3 was true, j = 0");
             Assert.True(!answer.Contains("3 != 3 was false", StringComparison.Ordinal), answer);
         }
         Check(inner);
@@ -566,6 +588,21 @@ public static class WhyLaws {
             """);
         Includes(Ask(game, "Door.coins", 2, "--dice", "1"), "Door.coins = 7", "tick 1", "case.puck:12", "age == 1", "case.puck:8", "price = 7");
         Includes(Ask(game, "Door.coins", 4, "--dice", "1"), "last written at tick 3", "case.puck:13", "was 7");
+        // Two values of tick 1 depend on one call. Its causes stand once.
+        var ferry = World("""
+            module Ferry
+            state { x: u32 = 0 driving: bool = false }
+            fn take(boat: u32) -> bool { return boat == 1 }
+            begin { driving = take(boat = 1) }
+            tick {
+              if not driving { return }
+              x = sat(x + 1)
+            }
+            world ferry { rate 30 Ferry() budget { cpu 64 KiB, gpu 1 MiB } }
+            """);
+        var crossed = Ask(ferry, "Ferry.x", 2, "--deeper");
+        Includes(crossed, "Ferry.driving = true (was false, tick 1) (shown above)");
+        Assert.Equal(1, crossed.Split("take returned true").Length - 1, crossed);
         Includes(Ask(game, "Door.empty", 2, "--dice", "1"), "never written");
     }
 

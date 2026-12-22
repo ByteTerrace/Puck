@@ -312,11 +312,7 @@ Ferry.x = 0.25 after tick 2 (last written at tick 2)
             keys.puck:7  let place = own.key else { return false }  = 0
             keys.puck:4  begin { key = .hook }  Keys.key (tag) = 1 (was 0, tick 1)
             keys.puck:7  let place = own.key else { return false }  1 != 0 was true
-  ferry.puck:19  driving = keys.take(boat = 1)  Ferry.driving = true (was false, tick 1)
-    ferry.puck:19  driving = keys.take(boat = 1)  Keys.take returned true
-      keys.puck:11  return true  = true
-        keys.puck:8  match place {  0 == 0 was true
-  Use --deeper for more.
+  ferry.puck:19  driving = keys.take(boat = 1)  Ferry.driving = true (was false, tick 1) (shown above)
 ```
 
 Restore `helm.left_stick.x * stride` and start fresh to steer again.
