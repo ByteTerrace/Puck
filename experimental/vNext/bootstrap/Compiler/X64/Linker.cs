@@ -118,12 +118,12 @@ public static class Linker {
         return making.Alike ? new(low) : new(low, making.Link(roots, code => code.Upper, low.Platforms));
     }
 
-    /// <summary>Makes a function for each target, side by side, or once where nothing was asked of the target.</summary>
+    /// <summary>Makes a function for each target, side by side, or once where nothing was asked of the target. Where only the last pass asked, the others run once.</summary>
     static Tiered<FunctionCode> Ends(Module module, Function f, bool executable, Convention platform) {
         var tier = new Asking(Tier.Low);
         var passed = Selector.Passed(module, f, tier);
         FunctionCode Low() => Emitter.Emit(Selector.Chosen(module, passed, executable, platform));
-        FunctionCode Upper() => Emitter.Emit(Selector.Select(module, f, executable, platform, Tier.Upper));
+        FunctionCode Upper() => Emitter.Emit(Selector.Chosen(module, tier.Early ? Selector.Passed(module, f, new(Tier.Upper)) : Rows.Covered(passed), executable, platform));
         if (!tier.Asked) return new(Low());
         if (Emitter.Watch.Value is not null) return new(Low(), Upper());
         var upper = Task.Run(Upper);

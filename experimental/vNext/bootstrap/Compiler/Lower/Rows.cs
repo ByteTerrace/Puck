@@ -116,8 +116,11 @@ public sealed unsafe partial class Rows {
     public static Function Finished(Module module, Function f, X64.Asking tier, Passes also = 0) {
         var moves = Rewrite.All(f.Body).Any(i => i is Deposit) && !tier.Scatters;
         var (made, finds) = Passed(f, also | Passes.Pair | Passes.Thread | Passes.Choose | (moves ? Passes.Deposit : 0) | Passes.Number | Passes.Clean | Passes.Group | Passes.Widen | Passes.Tabulate, 0, module);
-        return finds && tier.Tables ? Passed(made, Passes.Tabulate | Passes.Tables).Made : made;
+        return finds && tier.Tables ? Covered(made) : made;
     }
+
+    /// <summary>Covers the logic of vectors with tables: the last pass, and the only one that needs nothing but what <see cref="Finished"/> makes for a target without them.</summary>
+    public static Function Covered(Function f) => Passed(f, Passes.Tabulate | Passes.Tables).Made;
 
     /// <summary>Does deposits with plain steps, those with a known mask the <c>Deposits.Way</c> <paramref name="way"/>, or the shortest for 0.</summary>
     public static Function Deposited(Function f, uint way = 0) => Passed(f, Passes.Deposit, way).Made;
