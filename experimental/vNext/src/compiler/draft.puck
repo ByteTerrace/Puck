@@ -51,6 +51,7 @@ export struct Draft {
   constants: Lists.List(Constant)
   around: Lists.List(Around)
   given: Lists.List(Given)
+  named: u32             // How many of the first values had their names before the parameters.
   functions: u32         // How many functions there were, by which [Given.turn] tells them apart.
 }
 
@@ -252,6 +253,9 @@ positional fn owned(d: &Draft, region: u32, by: u32) { if let own = &d.code.regi
 /// are put into [Edited.Code.names].
 export positional fn finish(d: &Draft, params: [u32], names: &Names.Names) {
   wrap(d.functions += 1)
+  // What a result begins with is named before the parameters, of which the first has the lowest number.
+  d.named = params[0] else 0
+  for v in 0..d.named { if not is_twice(&d, v) { d.name(v, &names) } }
   for v in params { d.name(v, &names) }
   var walk = d.code.walk(0)
   while walk.at != nowhere bound nowhere {
@@ -321,7 +325,15 @@ positional fn is_known(d: &Draft, at: u32) -> bool {
 }
 
 positional fn name_nth(d: &Draft, of: Pir.Span, nth: u32, names: &Names.Names) {
-  d.name(d.code.listed(of)[nth] else nowhere, &names)
+  let value = d.code.listed(of)[nth] else nowhere
+  if value >= d.named { d.name(value, &names) }
+}
+
+// Whether a value before [value], which is a constant, is the same one.
+positional fn is_twice(d: &Draft, value: u32) -> bool {
+  let type = d.code.type(value)
+  let number = d.known(value).range.low
+  return any(for v in 0..value { d.code.type(v) == type and d.known(v).range.low == number })
 }
 
 // The first value of a label has it for its name, and those after it a number behind it.

@@ -25,6 +25,12 @@
 /// of fixed-point ones. [Expressions] says what a node gives and [Statements] what it does, with `Turns` for what loops
 /// add up and leave standing. This module goes over the items of a module, and [Faces] writes what others see.
 ///
+/// A struct is no value of its own in the code: it is the numbers that it is made of, one behind the other, and
+/// [Records] makes it of them and takes them out. What an expression gives is one number or a row of `Checking.parts`
+/// for each; a name of several stands for the locals behind it, one for each; and a parameter `p` goes in as `p'0`,
+/// `p'1` and so on. So each number has its own range and its own facts, and all that knows numbers knows members too.
+/// [Structs] works out which types the structs of a module are.
+///
 /// A new sort of type gets a module of its own beside `Fixed`, what it is made of a form in [Types], and its operators
 /// a line where `Expressions.operated` asks for the kind. A new kind of node gets a line in [Expressions] or
 /// [Statements], and its line in the table there of what is not done yet goes. What proves something asks `Learned`,
@@ -40,7 +46,9 @@ import Learned
 import Lists
 import Pages
 import Pir
+import Records
 import Statements
+import Structs
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -102,6 +110,7 @@ positional fn module(c: &Checking.Checking) {
     declare(&c, at)
     at = c.after(own, at)
   }
+  Structs.all(&c)
   for k in 0..c.constants.count { if c.goes_on() { let _ = Expressions.constant(&c, k) } }
   for k in 0..c.functions.count { if c.goes_on() { signature(&c, k) } }
   let to = stack(Edited.Written)
@@ -138,7 +147,7 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   let kind = c.kind(node)
   // Whether what these say holds is asked where they run.
   if kind == .Example { return }
-  if kind != .Constant and kind != .Function {
+  if kind != .Constant and kind != .Function and kind != .Struct {
     c.stop(Expressions.not_yet(kind), node)
     return
   }
@@ -152,7 +161,10 @@ positional fn declare(c: &Checking.Checking, node: u32) {
     c.stop("not proved: a name of its own", node)
     return
   }
-  if kind == .Constant {
+  if kind == .Struct {
+    let own = Checking.Struct(name = name, node = node, is_exported = is_exported, is_positional = is_positional)
+    c.mean(name, .type, c.kept.put(&c.structs, own))
+  } else if kind == .Constant {
     let own = Checking.Constant(name = name, node = node, is_exported = is_exported)
     c.mean(name, .constant, c.kept.put(&c.constants, own))
   } else {
@@ -179,14 +191,16 @@ positional fn signature(c: &Checking.Checking, at: u32) {
       while one != nowhere and c.goes_on() bound nowhere {
         let param = Checking.Param(name = c.name(c.word(one, 0)), type = Expressions.said(&c, c.part(one, 0)))
         c.kept.push(&c.params, param)
-        own.shades(param.type.kind)
+        Records.shades(&c, at, param.type.type)
+        if own.is_exported { Structs.shown(&c, param.type.type, one) }
         one = c.after(part, one)
       }
     } else if kind == .Depth or kind == .Bound or kind == .Where or kind == .Fact {
       c.stop(Expressions.not_yet(kind), part)
     } else if kind != .Block {
       own.gives = Expressions.said(&c, part)
-      own.shades(own.gives.kind)
+      Records.shades(&c, at, own.gives.type)
+      if own.is_exported { Structs.shown(&c, own.gives.type, part) }
     }
     part = c.after(own.node, part)
   }
@@ -211,64 +225,72 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.pairs.count = 0
   c.turn = Checking.Turn()
   c.args.count = 0
+  c.parts.count = 0
+  c.given.count = 0
   c.widens.count = 0
   let meanings = c.meanings.count
   let calls = c.calls.count
   let body = c.child(own.node, .Block)
-  // The first values of a function are its parameters.
-  let first = c.args.count
-  for param in c.params_of(own.params) {
-    let value = d.value(Pir.single(kind = param.type.kind), param.type.limits, param.name)
-    c.kept.push(&c.args, value)
-  }
   c.leaves = Statements.needs_left(&c, body)
   if c.leaves {
     let zero = d.constant(.u32, 0, c.labels.c)
     let _ = Statements.hide(&c, c.labels.left, Checking.Said(type = c.plain(.u32), kind = .u32), zero)
   }
-  if own.gives.kind != .none {
-    c.result = Statements.hide(&c, c.labels.result, own.gives, d.constant(own.gives.kind, 0, c.labels.c))
+  let gives = Records.leaves(&c, own.gives.type)
+  if gives.count > 0 {
+    for nth in 0..gives.count {
+      c.kept.push(&c.args, d.constant((c.numbers.get(wrap(gives.at + nth)) else own.gives).kind, 0, c.labels.c))
+    }
+    let like = Checking.Local(label = c.labels.result, type = own.gives.type, limits = own.gives.limits)
+    c.result = Statements.stand(&c, like, c.args.used())
+    c.args.count = 0
   }
+  for param in c.params_of(own.params) { let _ = Records.fresh(&c, param.type, param.name, true) }
+  let end = c.args.count
+  var next_at: u32 = 0
   for nth in 0..own.params.count {
     let param = c.params.get(wrap(own.params.at + nth)) else { break }
     if not c.is_free(param.name) {
       c.stop("not proved: a name of its own", own.node)
       return
     }
-    c.mean(
-      param.name,
-      .local,
-      Statements.declare(&c, param.name, param.type, c.args.get(wrap(first + nth)) else nowhere, false),
-    )
+    let next = sat(next_at + Records.leaves(&c, param.type.type).count)
+    let values = Checking.args_of(&c, next_at, next)
+    c.mean(param.name, .local, Statements.declare(&c, param.name, param.type, values, false))
+    next_at = next
   }
   Statements.block(&c, body)
   c.forget(meanings)
-  if own.gives.kind != .none and not c.dead { c.stop("not proved: a result at each end", own.node) }
+  if gives.count > 0 and not c.dead { c.stop("not proved: a result at each end", own.node) }
   if not c.goes_on() { return }
-  let params = c.args.items[first..max(first, first + own.params.count)] else { return }
-  let result = (c.locals.get(c.result) else Checking.Local()).value
-  let leave = Pir.Step(op = .leave)
-  if own.gives.kind == .none { d.end(0, leave, d.code.no_values()) } else { d.end(0, leave, [result]) }
+  let params = Checking.args_of(&c, 0, end)
+  let results = Statements.values_of(&c, c.result)
+  for nth in 0..gives.count {
+    c.kept.push(&c.args, (c.locals.get(wrap(results.at + nth)) else Checking.Local()).value)
+  }
+  d.end(0, Pir.Step(op = .leave), Checking.args_of(&c, end, c.args.count))
   d.code.set_params(0, params)
   d.finish(params, &c.names)
   if not d.code.write(&to) { return }
   let row = &c.functions.items[at] else { return }
   row.calls = Pir.Span(at = calls, count = sat(c.calls.count - calls))
-  put(&c, own, &to)
+  put(&c, own, u32(length(params)), &to)
 }
 
-// Puts the code that [to] and the draft hold behind that of the functions before.
-positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Written) {
+// Puts the code that [to] and the draft hold behind that of the functions before. It takes [params] numbers.
+positional fn put(c: &Checking.Checking, own: Checking.Function, params: u32, to: &Edited.Written) {
   let m = &c.module
   let row = stack(Pir.Function)
   row = Pir.begin(of = &m)
   row.name = c.symbol(own.name)
-  for _k in 0..own.params.count { c.kept.push(&m.params, Pir.Param()) }
-  row.params.count = own.params.count
-  if own.gives.kind != .none {
-    c.kept.push(&m.outcomes, Pir.Outcome(type = Pir.single(kind = own.gives.kind)))
-    row.gives.count = 1
+  for _k in 0..params { c.kept.push(&m.params, Pir.Param()) }
+  row.params.count = params
+  let gives = Records.leaves(&c, own.gives.type)
+  for nth in 0..gives.count {
+    let kind = (c.numbers.get(wrap(gives.at + nth)) else own.gives).kind
+    c.kept.push(&m.outcomes, Pir.Outcome(type = Pir.single(kind = kind)))
   }
+  row.gives.count = gives.count
   c.kept.push_all(&m.steps, to.steps.used())
   c.kept.push_all(&m.values, to.values.used())
   c.kept.push_all(&m.regions, to.regions.used())

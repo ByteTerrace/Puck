@@ -10,8 +10,10 @@ import Lists
 import Literals
 import Pens
 import Pir
+import Records
 import Texts
 import Types
+import Views
 
 const nowhere: u32 = Pir.nowhere
 
@@ -34,6 +36,7 @@ export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
     wrap(at += 1)
   }
   f.it.functions = functions
+  f.it.exported = exported(&c, &f)
   constants(&c, &f)
   f.it.types = f.types.items[0..f.types.count] else []
   let pen = stack(Pens.Pen)
@@ -60,18 +63,26 @@ positional fn function(c: &Checking.Checking, f: &Face, of: Checking.Function, t
   to.outside = of.outside
 }
 
-// How the function is called, as `fn(u32,i64)->u32`.
+// How the function is called, as `fn(u32,i64)->u32`: with each number of a parameter and of the result on its own.
 positional fn signature(c: &Checking.Checking, of: Checking.Function, params: [Checking.Param]) -> [u8] {
   let line = stack(Texts.Writer)
   line.to = c.kept.many(4096)
   line.write("fn(")
-  for k in 0..length(params) {
-    if k > 0 { line.write(",") }
-    line.write(word_of(params[k].type.kind))
-  }
+  var before: [u8] = ""
+  for param in params { before = words(&c, &line, param.type.type, before) }
   line.write(")->")
-  line.write(if of.gives.kind == .none then "()" else word_of(of.gives.kind))
+  if words(&c, &line, of.gives.type, "") == "" { line.write("()") }
   return line.written() else ""
+}
+
+// Writes what each number of [type] is handed over as behind [before], and returns what stands before the next one.
+positional fn words(c: &Checking.Checking, line: &Texts.Writer, type: u32, before: [u8]) -> [u8] {
+  let all = Records.leaves(&c, type)
+  for nth in 0..all.count {
+    line.write(if nth == 0 then before else ",")
+    line.write(word_of((c.numbers.get(wrap(all.at + nth)) else Checking.Said()).kind))
+  }
+  return if all.count == 0 then before else ","
 }
 
 // The whole numbers whose bits a number of [kind] is handed over as.
@@ -80,9 +91,29 @@ positional fn word_of(kind: Kinds.Kind) -> [u8] {
   return if kind.bytes() == 16 then "u64,u64" else kind.name()
 }
 
-// ---- Constants
+// ---- Types and constants
 
-// The exported ones, in the order of their names.
+// The exported types, in the order of their names.
+positional fn exported(c: &Checking.Checking, f: &Face) -> [u32] {
+  let all: &[u32] = c.kept.many(count(for one in c.structs.used() where one.is_exported))
+  var last: [u8] = ""
+  for k in 0..length(all) {
+    var next = Checking.Struct()
+    var best: [u8] = ""
+    for one in c.structs.used() {
+      let name = c.names.text(one.name)
+      if one.is_exported and comes_before(last, name) and (best == "" or comes_before(name, best)) {
+        next = one
+        best = name
+      }
+    }
+    last = best
+    all[k] = type(&c, &f, next.type)
+  }
+  return all
+}
+
+// The exported constants, in the order of their names.
 positional fn constants(c: &Checking.Checking, f: &Face) {
   let count = count(for one in c.constants.used() where one.is_exported)
   let all: &[Interfaces.Constant] = c.kept.many(count)
@@ -152,16 +183,11 @@ positional fn exact(c: &Checking.Checking, f: &Face, one: Checking.Constant) -> 
   made.name = "1"
   made.home = line.written() else ""
   made.marks = 1
-  made.low = text(&c, own.name)
+  made.low = c.text(own.name)
   return put(&c, &f, made, at)
 }
 
 // ---- Types
-
-positional fn text(c: &Checking.Checking, run: u32) -> [u8] {
-  let types = &c.types[0] else { return "" }
-  return types.run(run)
-}
 
 // Where the row [at] of `Checking.types` stands in the interface.
 positional fn place(f: &Face, at: u32) -> u32? {
@@ -176,7 +202,9 @@ positional fn put(c: &Checking.Checking, f: &Face, made: Interfaces.Type, at: u3
 }
 
 // The place of the type [of], which is entered here if it is new.
-positional fn type(c: &Checking.Checking, f: &Face, of: u32) -> u32 {
+positional fn type(c: &Checking.Checking, f: &Face, of: u32) -> u32 { return nested_type(&c, &f, of) else 0 }
+
+positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth Checking.most_nested bound Views.most {
   if let known = place(&f, of) { return known }
   let row = c.row(of)
   let made = stack(Interfaces.Type)
@@ -188,11 +216,37 @@ positional fn type(c: &Checking.Checking, f: &Face, of: u32) -> u32 {
     made.kind = u8(row.is.kind)
     made.count = row.is.lanes
     if row.is.low != 0 {
-      made.low = text(&c, row.is.low)[0..row.is.kind.bytes()] else ""
-      made.high = text(&c, row.is.high)[0..row.is.kind.bytes()] else ""
+      made.low = c.text(row.is.low)[0..row.is.kind.bytes()] else ""
+      made.high = c.text(row.is.high)[0..row.is.kind.bytes()] else ""
     }
+  } else if row.is.form == .record {
+    made.home = f.it.module
+    made.name = c.text(row.is.name)
+    made.members = members(&c, &f, of)
+    made.form = if any(for one in made.members where one.begins != 0) then .begun else .record
+    if row.is.marks & .positional == .positional { made.marks = Interfaces.by_order }
   } else {
     c.stop("exported types of another kind", 0)
   }
   return put(&c, &f, made, of)
+}
+
+positional fn members(c: &Checking.Checking, f: &Face, of: u32) -> [Interfaces.Member] {
+  let parts = c.members(of)
+  let all: &[Interfaces.Member] = c.kept.many(length(parts))
+  for k in 0..min(length(all), length(parts)) {
+    let start = c.text(parts[k].start)
+    let lanes: &[Interfaces.Lane] = c.kept.many(length(start) / 16)
+    for nth in 0..length(lanes) {
+      let bits = start[16 * nth..16 * nth + 16] else { break }
+      lanes[nth] = Interfaces.Lane(low = load(u64, bits[0..8]), high = load(u64, bits[8..16]))
+    }
+    all[k] = Interfaces.Member(
+      name = c.text(parts[k].name),
+      type = type(&c, &f, parts[k].type),
+      begins = if start == "" then 0 else 1,
+      lanes = lanes,
+    )
+  }
+  return all
 }

@@ -29,7 +29,7 @@ export enum Means: u8 {
   local = 1      /// [Checking.locals].
   constant = 2   /// [Checking.constants].
   function = 3   /// [Checking.functions].
-  type = 4       /// The number of a type.
+  type = 4       /// [Checking.structs].
 }
 
 /// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
@@ -42,6 +42,7 @@ export enum Gives: u8 {
   fraction = 2   /// A number with a point and without a type, which stands at [Found.node].
   number = 3     /// A number of [Found.type].
   value = 4      /// A value of the code.
+  parts = 5      /// Several numbers, which stand at [Found.parts].
 }
 
 /// Whether what an expression runs can run where nobody asks for it.
@@ -61,6 +62,7 @@ export struct Found {
   value: u32 = nowhere   /// In the code, for [Gives.value].
   after: u32 = nowhere   /// The last step of its code, behind which a conversion of it goes.
   node: u32 = 0
+  parts: Pir.Span = Pir.Span()  /// In [Checking.parts], for [Gives.parts].
   range: Bounds.Range = Bounds.Range()  /// Where it lay when it was made. [range] knows more.
   /// Whether it is a formula of fixed-point numbers, or a decimal between two steps: exact until a place stores it.
   is_formula: bool = false
@@ -73,6 +75,7 @@ export struct Want {
   /// Whether operators give what numbers without an end would, in a type that holds it, and not that of the operands.
   exact: bool = false
   mode: Pir.Mode = .proved  /// What becomes of a sum outside of its type.
+  several: bool = false  /// Whether it can be a value of several numbers.
 }
 
 /// A parameter, a result, or a name that `let` and `var` make. It stands for one value until another is assigned.
@@ -83,6 +86,7 @@ export struct Local {
   /// Of one that stands for a sum that may leave [type]: its low bits, which are of that type. [value] is all of the
   /// sum in a type that holds it.
   low: u32 = nowhere
+  parts: Pir.Span = Pir.Span()  /// The locals behind it that hold its numbers, if it is a value of several.
   limits: Bounds.Range = Bounds.any  /// Where every value that it stands for lies.
   changes: bool = false  /// Whether it can be assigned to.
   is_named: bool = false  /// Whether the source gives it its name.
@@ -116,6 +120,19 @@ export struct Said {
   kind: Kinds.Kind = .none
   limits: Bounds.Range = Bounds.any
 }
+
+/// A struct of the module.
+export struct Struct {
+  name: u32 = 0
+  node: u32 = 0
+  type: u32 = 0          /// In [Checking.types], or 0 while that is worked out.
+  is_exported: bool = false
+  is_positional: bool = false
+  is_begun: bool = false  /// Whether somebody works [type] out.
+}
+
+/// The numbers that a value of [type] is, in [Checking.numbers].
+export struct Shape { type: u32 = 0 leaves: Pir.Span = Pir.Span() }
 
 /// A constant of the module.
 export struct Constant {
@@ -151,6 +168,9 @@ export struct Checking {
   names: Names.Names
   meanings: Lists.List(Meaning)
   now: Lists.List(u32)           /// The number of what each name stands for, by the number of the name.
+  structs: Lists.List(Struct)
+  shapes: Lists.List(Shape)
+  numbers: Lists.List(Said)      /// The numbers of the types in [shapes], each with its type.
   constants: Lists.List(Constant)
   functions: Lists.List(Function)
   params: Lists.List(Param)
@@ -166,6 +186,8 @@ export struct Checking {
   loops: u32                     /// How many loops it had by now.
   leaves: bool                   /// Whether local 0 says how a block was left.
   labels: Labels
+  parts: Lists.List(Found)       /// The numbers of all values of several.
+  given: Lists.List(Found)       /// The members by now of the values that are being made.
   args: Lists.List(u32)          /// What the calls around this place were given by now.
   widens: Lists.List(u32)        /// The sums that a wider type is still to come to.
   saved: Lists.List(u32)         /// The values that locals had where the ways began that are walked now.
@@ -380,13 +402,6 @@ export positional fn target(c: &Checking, node: u32) -> u32 {
   return if c.kind(at) == .Binary and c.count(at) == 2 then c.part(at, 0) else at
 }
 
-/// Whether [node] is the name of the local [at].
-export positional fn names_local(c: &Checking, node: u32, at: u32) -> bool {
-  if c.kind(node) != .Name { return false }
-  let what = c.meaning(c.name(c.word(node, 0)))
-  return what.means == .local and what.at == at
-}
-
 // ---- Types
 
 /// The type of single numbers of [kind].
@@ -408,6 +423,19 @@ export positional fn row(c: &Checking, number: u32) -> Types.Row {
   return types.row(number)
 }
 
+/// The members of the struct [type].
+export positional fn members(c: &Checking, type: u32) -> [Types.Part] {
+  let types = &c.types[0] else { return [] }
+  let is = types.row(type).is
+  return types.parts(if is.form == .record then is.parts else 0)
+}
+
+/// The bytes of the run [number].
+export positional fn text(c: &Checking, number: u32) -> [u8] {
+  let types = &c.types[0] else { return "" }
+  return types.run(number)
+}
+
 /// The number of the run [bytes] in [Checking.types].
 export positional fn run(c: &Checking, bytes: [u8]) -> u32 {
   let types = &c.types[0] else { return 0 }
@@ -421,6 +449,14 @@ export positional fn limit(c: &Checking, value: i256) -> u32 {
   let bytes = stack([u8; 32])
   for k in 0..32 { bytes[k] = wrap(u8(value >> (8 * k))) }
   return c.run(bytes)
+}
+
+/// The number that the run [run] is.
+export positional fn limit_of(c: &Checking, run: u32) -> i256 {
+  var bits: u256 = 0
+  let bytes = c.text(run)
+  for k in 0..min(length(bytes), 32) { bits = bits | (u256(bytes[k]) << (8 * k)) }
+  return wrap(i256(bits))
 }
 
 /// Where [found] lies, by all that is known here.

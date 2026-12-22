@@ -15,6 +15,7 @@ import Kinds
 import Learned
 import Numbers
 import Pir
+import Records
 import Operators
 import Turns
 import Views
@@ -89,14 +90,19 @@ positional fn writes(c: &Checking.Checking, local: u32, first: u32, end: u32, ho
   for at in first..max(first, end) {
     if at >= hole and at < after { continue }
     let kind = c.kind(at)
-    if kind == .Assign and c.names_local(c.target(at), local) { return true }
+    if kind == .Assign and Records.lies_with(&c, c.target(at), local) { return true }
     if c.leaves and local == 0 {
       if kind == .Return or kind == .Break or kind == .Continue { return true }
       if kind == .While and past(&c, at) != nowhere { return true }
     }
-    if kind == .Return and c.result == local { return true }
+    if kind == .Return and is_result(&c, local) { return true }
   }
   return false
+}
+
+positional fn is_result(c: &Checking.Checking, local: u32) -> bool {
+  let parts = (c.locals.get(c.result) else Checking.Local()).parts
+  return if parts.count == 0 then local == c.result else local >= parts.at and local < sat(parts.at + parts.count)
 }
 
 // ---- Ways
@@ -440,9 +446,25 @@ positional fn either(
 // No locals that ways merge.
 const none: Pir.Span = Pir.Span()
 
+/// The locals that hold the numbers of the local [at].
+export positional fn values_of(c: &Checking.Checking, at: u32) -> Pir.Span {
+  let parts = (c.locals.get(at) else Checking.Local()).parts
+  return if parts.count > 0 then parts else Pir.Span(at = at, count = 1)
+}
+
+// Has the locals [to] stand for the numbers that [found] is.
+positional fn keep_in(c: &Checking.Checking, to: Pir.Span, found: Checking.Found) {
+  let from = Records.values(&c, found, false)
+  if not c.goes_on() { return }
+  for nth in 0..min(to.count, from.count) {
+    set(&c, wrap(to.at + nth), c.args.get(wrap(from.at + nth)) else nowhere)
+  }
+  c.args.count = min(c.args.count, from.at)
+}
+
 // Leaves the function with [answer], or without one.
 positional fn leave(c: &Checking.Checking, answer: Checking.Found) {
-  if answer.gives != .nothing { set(&c, c.result, Operators.held(&c, answer).value) }
+  if answer.gives != .nothing { keep_in(&c, values_of(&c, c.result), answer) }
   flag(&c, returns)
 }
 
@@ -463,7 +485,7 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
     nested_if(&c, node) else { c.stop("statements that are nested too deeply", node) }
   } else if kind == .Return {
     if c.count(node) == 0 {
-      if c.gives.kind != .none { c.stop("not proved: a result", node) }
+      if c.gives.type != 0 { c.stop("not proved: a result", node) }
       flag(&c, returns)
     } else {
       let answer = Expressions.fitted(&c, c.part(node, 0), c.gives)
@@ -498,18 +520,36 @@ positional fn second(c: &Checking.Checking, node: u32, rest: Rest) -> Rest {
   return Rest()
 }
 
-/// Has the name [name] stand for [value], and returns the number of the local.
-export positional fn declare(c: &Checking.Checking, name: u32, type: Checking.Said, value: u32, changes: bool) -> u32 {
-  let own = Checking.Local(
-    label = name,
-    type = type.type,
-    value = value,
-    limits = type.limits,
-    changes = changes,
-    is_named = true,
-  )
-  if let f = &c.functions.items[c.function] { f.shades(type.kind) }
-  return c.kept.put(&c.locals, own)
+/// Has the name [name] stand for [values], the numbers of a value of [type], and returns the number of the local.
+export positional fn declare(
+  c: &Checking.Checking,
+  name: u32,
+  type: Checking.Said,
+  values: [u32],
+  changes: bool,
+) -> u32 {
+  Records.shades(&c, c.function, type.type)
+  let own = Checking.Local(label = name, type = type.type, limits = type.limits, changes = changes, is_named = true)
+  return stand(&c, own, values)
+}
+
+/// Makes a local like [like] for [values], with one more for each if its type is of several numbers.
+export positional fn stand(c: &Checking.Checking, like: Checking.Local, values: [u32]) -> u32 {
+  var own = like
+  let is_several = c.row(like.type).is.form == .record
+  let all = if is_several then Records.leaves(&c, like.type) else none
+  if not is_several { own.value = values[0] else nowhere }
+  own.parts = Pir.Span(at = wrap(c.locals.count + 1), count = all.count)
+  let at = c.kept.put(&c.locals, own)
+  own.parts = none
+  for nth in 0..all.count {
+    let one = c.numbers.get(wrap(all.at + nth)) else { break }
+    own.type = one.type
+    own.limits = one.limits
+    own.value = values[nth] else nowhere
+    c.kept.push(&c.locals, own)
+  }
+  return at
 }
 
 /// The number of a local that no source names. Its values go by [label].
@@ -520,8 +560,12 @@ export positional fn hide(c: &Checking.Checking, label: u32, type: Checking.Said
 positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
   let last = c.part(node, max(c.count(node), 1) - 1)
   let first = c.first(node)
-  if c.kind(last) == .Block or c.child(node, .Bindings) != nowhere {
-    c.stop(if c.kind(last) == .Block then "a value with `else`" else "values of several parts", node)
+  if c.kind(last) == .Block {
+    c.stop("a value with `else`", node)
+    return
+  }
+  if c.kind(first) == .Bindings {
+    split(&c, node, changes)
     return
   }
   let is_typed = c.kind(first) != .Missing and is_type(c.kind(first))
@@ -546,10 +590,42 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
     type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
   }
   if not c.goes_on() { return }
-  let value = Operators.held(&c, found).value
+  bind(&c, name, type, found, changes)
+}
+
+// Has [name] stand for [found].
+positional fn bind(c: &Checking.Checking, name: u32, type: Checking.Said, found: Checking.Found, changes: bool) {
+  let values = Records.values(&c, found, false)
+  if not c.goes_on() { return }
   // The room for a name begins with zeros.
-  let _ = c.draft.constant(type.kind, 0, c.labels.c)
-  if c.names.text(name) != "_" { c.mean(name, .local, declare(&c, name, type, value, changes)) }
+  for nth in 0..values.count {
+    let _ = c.draft.constant(Records.leaf(&c, found, nth).kind, 0, c.labels.c)
+  }
+  if c.names.text(name) != "_" {
+    let all = Pir.rows(of = c.args.items, span = values) else c.args.items[0..0]
+    c.mean(name, .local, declare(&c, name, type, all, changes))
+  }
+  c.args.count = min(c.args.count, values.at)
+}
+
+// `let (x, y) = spot`: a name for each member.
+positional fn split(c: &Checking.Checking, node: u32, changes: bool) {
+  let names = c.first(node)
+  let found = Expressions.expression(&c, c.part(node, 1), Checking.Want(several = true))
+  if c.count(node) != 2 or found.gives != .parts { c.stop("values of several parts", node) }
+  if not c.goes_on() { return }
+  let members = c.members(found.type)
+  // The names stand between brackets, with commas between them.
+  if c.tree.node(names).end != c.tree.node(names).first + 2 * length(members) + 1 {
+    c.stop("not proved: a name for each member", node)
+    return
+  }
+  for k in 0..length(members) {
+    let name = c.name(c.word(names, wrap(u32(2 * k + 1))))
+    if not c.is_free(name) { c.stop("not proved: a name of its own", node) }
+    let own = Records.member(&c, found.type, c.text(members[k].name)) else { return }
+    bind(&c, name, own.type, Records.part(&c, found, own), changes)
+  }
 }
 
 positional fn is_type(kind: Grammar.SyntaxKind) -> bool {
@@ -579,7 +655,7 @@ positional fn is_sum(c: &Checking.Checking, node: u32) -> bool {
 // Has [name] stand for the sum [node] if it may leave the type of its operands. Returns `false` where it does not.
 positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   let from = c.draft.here()
-  let plain = Expressions.expression(&c, node, Checking.Want())
+  let plain = Expressions.expression(&c, node, Checking.Want(several = true))
   c.draft.cut(from)
   if c.goes_on() or not c.is_unproved() { return false }
   c.why = ""
@@ -597,7 +673,7 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
 // What [node] gives to a name without a type: a sum has the type of its operands, though it may be worked out in another.
 positional fn settling(c: &Checking.Checking, node: u32) -> Checking.Found {
   let from = c.draft.here()
-  let found = Expressions.expression(&c, node, Checking.Want())
+  let found = Expressions.expression(&c, node, Checking.Want(several = true))
   if c.goes_on() { return if Numbers.is_bare(found) then Numbers.settled(&c, found, .i32, node) else found }
   let why = c.why
   let where_ = c.where
@@ -615,14 +691,9 @@ positional fn settling(c: &Checking.Checking, node: u32) -> Checking.Found {
 }
 
 positional fn assign(c: &Checking.Checking, node: u32) {
-  let place = c.target(node)
+  let to = Records.place(&c, c.target(node))
   let last = c.part(node, max(c.count(node), 1) - 1)
-  let what = c.meaning(c.name(c.word(place, 0)))
-  let to = c.locals.get(what.at) else Checking.Local()
-  if c.kind(place) != .Name
-      or what.means != .local
-      or c.kind(last) == .Block
-      or c.tree.node(place).end != c.tree.node(place).first + 1 {
+  if to.locals.count == 0 or c.kind(last) == .Block {
     c.stop(if c.kind(last) == .Block then "a value with `else`" else "places in memory", node)
     return
   }
@@ -630,9 +701,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     c.stop("not proved: a name that can be assigned to", node)
     return
   }
-  let kind = c.draft.code.type(to.value).kind
-  let found = Expressions.fitted(&c, last, Checking.Said(type = to.type, kind = kind, limits = to.limits))
-  if c.goes_on() { set(&c, what.at, Operators.held(&c, found).value) }
+  keep_in(&c, to.locals, Expressions.fitted(&c, last, to.type))
 }
 
 positional fn nested_if(c: &Checking.Checking, node: u32) depth Checking.most_nested bound Views.most {
@@ -1011,7 +1080,7 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
     }
     if how != .gains { Turns.pace(&c, &l, counter, 0) }
     if not c.is_free(l.name) { c.stop("not proved: a name of its own", l.node) }
-    if c.names.text(l.name) != "_" { c.mean(l.name, .local, declare(&c, l.name, l.type, counter, false)) }
+    if c.names.text(l.name) != "_" { c.mean(l.name, .local, declare(&c, l.name, l.type, [counter], false)) }
   }
   if l.leaves { set(&c, 0, c.draft.constant(.u32, 0, c.labels.c)) }
   if l.asks == nowhere { block(&c, l.body) } else { counts_turn(&c, &l) }

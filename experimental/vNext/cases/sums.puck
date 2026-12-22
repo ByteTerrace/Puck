@@ -33,6 +33,9 @@ fn mixed(sum: u32, byte: u8) -> u32 { return wrap((sum ^ byte) * 16777619) }
 /// The low byte of [n], and what is left of it below [spare].
 fn low(n: i64) -> u8 in 0..spare { return wrap(u8(n)) % 16 }
 
+// The low byte of [n], or of 4294967295 where it is more than that: `wrap` says nothing of what stands in `sat`.
+fn kept(n: u64) -> u8 { return wrap(u8(sat(u32(n)))) }
+
 /// How far [a] and [b] lie from each other.
 fn apart(a: i16, b: i16) -> u32 { return u32(abs(i32(a) - i32(b))) }
 
@@ -53,6 +56,7 @@ example { over(n = -1) == 99 }
 example { turned(word = 0x01020304) == 0x04030201 }
 example { mixed(sum = 2166136261, byte = 97) == 0xE40C292C }
 example { low(n = -1) == 15 }
+example { kept(n = 258) == 2 and kept(n = 0x100000000) == 255 }
 example { apart(a = least(i16), b = greatest(i16)) == 65535 }
 example { width(n = 0) == 0 and width(n = 255) == 8 }
 example { held(n = -4) == 9 and held(n = 100) == 27 }

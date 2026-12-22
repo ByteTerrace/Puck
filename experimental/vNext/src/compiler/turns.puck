@@ -15,6 +15,7 @@ import Checking
 import Edited
 import Learned
 import Pir
+import Records
 
 const nowhere: u32 = Pir.nowhere
 
@@ -92,26 +93,28 @@ positional fn is_counted(c: &Checking.Checking, own: Checking.Local) -> bool {
 // Whether each assignment to the local [at] between [first] and [end] adds something to it: `n = n + a - b`.
 positional fn is_steady(c: &Checking.Checking, at: u32, first: u32, end: u32) -> bool {
   for node in first..max(first, end) {
-    if c.kind(node) == .Assign and c.names_local(c.target(node), at) and not is_step(&c, at, node) { return false }
+    if c.kind(node) == .Assign and Records.names_local(&c, c.target(node), at) and not is_step(&c, at, node) {
+      return false
+    }
   }
   return true
 }
 
 positional fn is_step(c: &Checking.Checking, at: u32, node: u32) -> bool {
   let adds = c.tree.adds(node)
-  if c.kind(c.target(node)) != .Name or c.count(node) != (if adds then 1 else 2) { return false }
-  if not adds and c.kind(c.part(node, 0)) != .Name { return false }
+  if Records.place(&c, c.target(node)).type.kind == .none or c.count(node) != (if adds then 1 else 2) { return false }
+  if not adds and c.kind(c.part(node, 0)) != .Name and c.kind(c.part(node, 0)) != .Select { return false }
   var rest = c.part(node, if adds then 0 else 1)
   var own: u32 = 0
   var terms: u32 = 0
   while true bound nowhere {
     let is_sum = c.kind(rest) == .Binary and c.count(rest) == 2 and (c.own(rest) == "+" or c.own(rest) == "-")
     let term = if is_sum then c.part(rest, 1) else rest
-    if (not is_sum or c.own(rest) == "+") and own == 0 and c.names_local(term, at) {
+    if (not is_sum or c.own(rest) == "+") and own == 0 and Records.names_local(&c, term, at) {
       own = 1
     } else {
       wrap(terms += 1)
-      for part in term..max(term, c.tree.node(term).next) { if c.names_local(part, at) { return false } }
+      for part in term..max(term, c.tree.node(term).next) { if Records.names_local(&c, part, at) { return false } }
     }
     if not is_sum { break }
     rest = c.part(rest, 0)
@@ -216,7 +219,7 @@ positional fn is_asked(c: &Checking.Checking, loop_: &Loop, at: u32) -> bool {
 }
 
 positional fn names(c: &Checking.Checking, node: u32, at: u32) -> bool {
-  return any(for part in node..max(node, c.tree.node(node).next) { c.names_local(part, at) })
+  return any(for part in node..max(node, c.tree.node(node).next) { Records.names_local(&c, part, at) })
 }
 
 // Whether something is known of [value] beside another.
