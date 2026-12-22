@@ -326,63 +326,173 @@ export fn write_decimal(a: [u64], work: &[u64], out: &[u8]) -> u64? {
   return count
 }
 
-// Whether [a] and [b] give back [a] when [b] is added and taken away.
+// The greatest prime of 64 bits. What a number leaves over it takes one line and none of the functions here, so it judges
+// them: an answer with any word wrong leaves something else, but for one in 2⁶⁴.
+const prime: u64 = greatest(u64) - 58
+
+// What [of] leaves over [prime].
+positional fn left(of: [u64]) -> u64 {
+  var rest: u64 = 0
+  for k in 0..length(of) bound 80 { rest = wrap(((u128(rest) << 64) | of[length(of) - 1 - k]) % prime) }
+  return rest
+}
+
+// Whether [do], given room of each length that is full of ones, writes the lowest words of [whole] to it, and says that
+// they are the answer just where all words above them are zero.
+fn cuts(whole: [u64; 80], room: &[u64; 80], do: fn(words: u32 in 0..=80) -> bool) -> bool {
+  for n in 0..81u32 {
+    for i in 0..80 { room[i] = greatest(u64) }
+    if do(words = n) != (top(a = whole, n = 80) <= n) or room[0..n] != whole[0..n] { return false }
+  }
+  return true
+}
+
+property(value: u64) {
+  let whole = stack([u64; 80])
+  let room = stack([u64; 80])
+  whole[0] = value
+  cuts(whole = whole, room = room, do = (n) { set(out = room[0..n], value = value) })
+}
+
+// A view that is drawn has fewer than 40 words, so 80 hold every answer.
 property(a: [u64], b: [u64]) {
-  if length(a) > 64 or length(b) > 64 { return true }
-  let sum = stack([u64; 65])
-  let back = stack([u64; 65])
-  add(a = a, b = b, out = sum)
-  subtract(a = sum, b = b, out = back)
-  return compare(a = back, b = a) == 0
+  let whole = stack([u64; 80])
+  let room = stack([u64; 80])
+  add(a = a, b = b, out = whole)
+  left(whole) == (u128(left(a)) + left(b)) % prime
+  cuts(whole = whole, room = room, do = (n) { add(a = a, b = b, out = room[0..n]) })
+  multiply(a = a, b = b, out = whole)
+  left(whole) == u128(left(a)) * left(b) % prime
+  cuts(whole = whole, room = room, do = (n) { multiply(a = a, b = b, out = room[0..n]) })
 }
 
-// Whether [n] is [d] times the quotient and the remainder, and the remainder is less than [d].
+// The difference with [b] added is [a], also where it is below zero, and only there [a] is the lesser.
+property(a: [u64], b: [u64]) {
+  let whole = stack([u64; 80])
+  let room = stack([u64; 80])
+  let back = stack([u64; 80])
+  let order = compare(a = a, b = b) else { return false }
+  subtract(a = a, b = b, out = whole) == (order >= 0)
+  add(a = whole, b = b, out = back) == (order >= 0)
+  left(back) == left(a)
+  compare(a = b, b = a) == wrap(-order)
+  if order == 0 { left(a) == left(b) }
+  if order >= 0 {
+    cuts(whole = whole, room = room, do = (n) { subtract(a = a, b = b, out = room[0..n]) })
+  } else {
+    for n in 0..80 {
+      not subtract(a = a, b = b, out = back[0..n])
+      back[0..n] == whole[0..n]
+    }
+  }
+}
+
+// [n] is [d] times the quotient and the remainder, which is less than [d]. Room one word short is refused, and longer
+// room is filled with zeros.
 property(n: [u64], d: [u64]) {
-  if length(n) > 32 or length(d) > 32 { return true }
-  let q = stack([u64; 32])
-  let r = stack([u64; 33])
-  if significant(a = d) == 0 { return not divide(n = n, d = d, quotient = q, remainder = r) }
-  divide(n = n, d = d, quotient = q, remainder = r)
-  let product = stack([u64; 65])
-  let whole = stack([u64; 65])
-  multiply(a = q, b = d, out = product)
-  add(a = product, b = r, out = whole)
-  return compare(a = whole, b = n) == 0 and compare(a = r, b = d) == -1
+  let un: u64 in 0..40 = significant(a = n) else { return false }
+  let dn = significant(a = d) else { return false }
+  let q = stack([u64; 42])
+  let r = stack([u64; 42])
+  let whole = stack([u64; 80])
+  if dn == 0 { return not divide(n = n, d = d, quotient = q, remainder = r) }
+  let qn = if un < dn then 0 else un - dn + 1
+  for more in 0..3 {
+    for i in 0..42 {
+      q[i] = greatest(u64)
+      r[i] = greatest(u64)
+    }
+    let quotient = q[0..qn + more]
+    let remainder = r[0..un + 1 + more]
+    divide(n = n, d = d, quotient = quotient, remainder = remainder)
+    multiply(a = quotient, b = d, out = whole)
+    add(a = whole, b = remainder, out = whole)
+    compare(a = whole, b = n) == 0 and compare(a = remainder, b = d) == -1
+  }
+  not divide(n = n, d = d, quotient = q, remainder = r[0..un])
+  if qn > 0 { not divide(n = n, d = d, quotient = q[0..qn - 1], remainder = r) }
 }
 
-// Whether [a] shifted left by [by] and back is [a], and its decimal digits read back as [a].
-property(a: [u64], by: u64 in 0..200) {
-  if length(a) > 16 { return true }
-  let moved = stack([u64; 20])
-  let back = stack([u64; 20])
-  shift_left(a = a, by = by, out = moved)
-  shift_right(a = moved, by = by, out = back)
-  let work = stack([u64; 16])
-  let text = stack([u8; 320])
+property(a: [u64], by: u64 in 1..=greatest(u64), plus: u64) {
+  let whole = stack([u64; 80])
+  let room = stack([u64; 80])
+  multiply_add(a = a, by = by, plus = plus, out = whole)
+  left(whole) == (u128(left(a)) * by + plus) % prime
+  cuts(whole = whole, room = room, do = (n) { multiply_add(a = a, by = by, plus = plus, out = room[0..n]) })
+
+  let an: u64 in 0..40 = significant(a = a) else { return false }
+  let rest = divide_word(a = a, by = by, quotient = whole) else { return false }
+  rest < by
+  multiply_add(a = whole, by = by, plus = rest, out = whole) and compare(a = whole, b = a) == 0
+  if an > 0 { divide_word(a = a, by = by, quotient = whole[0..an - 1]) == none }
+}
+
+// A shift to the left doubles [by] times, and one to the right leaves out what is less than 2 to the power of [by].
+property(a: [u64], by: u64 in 0..1000) {
+  let whole = stack([u64; 80])
+  let room = stack([u64; 80])
+  shift_left(a = a, by = by, out = whole)
+  var power: u64 = 1
+  for _ in 0..by { power = wrap(u128(power) * 2 % prime) }
+  left(whole) == u128(left(a)) * power % prime
+  cuts(whole = whole, room = room, do = (n) { shift_left(a = a, by = by, out = room[0..n]) })
+
+  let rest = stack([u64; 80])
+  shift_right(a = a, by = by, out = whole)
+  cuts(whole = whole, room = room, do = (n) { shift_right(a = a, by = by, out = room[0..n]) })
+  shift_left(a = whole, by = by, out = rest) and subtract(a = a, b = rest, out = rest)
+  let size = bits(a = rest) else { return false }
+  size <= by
+
+  // Without as many bits as it takes, or more, nothing is left, and with one of them a one.
+  shift_right(a = a, by = greatest(u64) - by, out = whole) and top(a = whole, n = 80) == 0
+  let all = bits(a = a) else { return false }
+  shift_right(a = a, by = all, out = whole[0..0])
+  if all > 0 { shift_right(a = a, by = all - 1, out = whole) and top(a = whole, n = 80) == 1 and whole[0] == 1 }
+}
+
+// The digits of [a] are worth [a], the first of them is no zero, and room that is one byte or word short is refused.
+property(a: [u64]) {
+  let work = stack([u64; 40])
+  let whole = stack([u64; 80])
+  let room = stack([u64; 80])
+  let text = stack([u8; 800])
   let count = write_decimal(a = a, work = work, out = text) else { return false }
-  let read = stack([u64; 16])
+  if count == 0 { return false }
   let shown = text[0..count] else { return false }
-  return compare(a = back, b = a) == 0 and read_decimal(text = shown, out = read) and compare(a = read, b = a) == 0
+  var worth: u64 = 0
+  for c in shown {
+    c >= '0' and c <= '9'
+    worth = wrap((u128(worth) * 10 + (c & 15)) % prime)
+  }
+  worth == left(a)
+  text[0] != '0' or count == 1
+  read_decimal(text = shown, out = whole) and compare(a = whole, b = a) == 0
+  cuts(whole = whole, room = room, do = (n) { read_decimal(text = shown, out = room[0..n]) })
+
+  let an: u64 in 0..40 = significant(a = a) else { return false }
+  write_decimal(a = a, work = work[0..an], out = stack([u8; 800])[0..count]) == count
+  write_decimal(a = a, work = work, out = stack([u8; 800])[0..count - 1]) == none
+  if an > 0 { write_decimal(a = a, work = work[0..an - 1], out = stack([u8; 800])) == none }
 }
 
 example {
-  // (2⁶⁴ − 1)² = 2¹²⁸ − 2⁶⁵ + 1.
-  let a = stack([u64; 1])
-  a[0] = greatest(u64)
-  let square = stack([u64; 2])
-  multiply(a = a, b = a, out = square)
-  square[0] == 1 and square[1] == greatest(u64) - 1
-  not multiply(a = square, b = square, out = a)
-  a[0] == 1
+  // Here the guess of a quotient word is one over after both corrections, and the divisor is added back (Warren,
+  // Hacker's Delight, the tests of `divmnu`, in words of 64 bits).
+  let q = stack([u64; 2])
+  let r = stack([u64; 5])
+  let half = 1u64 << 63
+  divide(n = stack([0, 0, half, half - 1]), d = stack([1, 0, half]), quotient = q, remainder = r)
+  q[0] == greatest(u64) - 1 and q[1] == 0
+}
 
-  // 2¹²⁸ in decimal, and back.
+example {
+  // 2¹²⁸ in decimal, and what is no number.
   let power = stack([u64; 3])
-  power[2] = 1
-  bits(a = power) == 129
-  let read = stack([u64; 3])
-  read_decimal(text = "340282366920938463463374607431768211456", out = read)
-  compare(a = read, b = power) == 0
-  write_decimal(a = power, work = read, out = stack([u8; 40])) == 39
-  not read_decimal(text = "340282366920938463463374607431768211456", out = square)
-  not read_decimal(text = "12a", out = read)
+  read_decimal(text = "340282366920938463463374607431768211456", out = power)
+  power[0] == 0 and power[1] == 0 and power[2] == 1
+  write_decimal(a = power, work = stack([u64; 3]), out = stack([u8; 40])) == 39
+  not read_decimal(text = "12a", out = power)
+  not read_decimal(text = "-12", out = power)
+  not read_decimal(text = "", out = power)
 }

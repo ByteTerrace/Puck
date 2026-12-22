@@ -10,7 +10,7 @@ before closing. Only the last close unregisters the class and clears the gate.
 
 ## Events
 
-Each pump borrows a [device ring](../../../spec/input.md#7-device-events).
+Each pump borrows a [device ring](../../../spec/input.md#7-devices-and-players).
 Retry a pending close and the latest size when space returns. Keep a UTF-16
 high surrogate across pumps.
 

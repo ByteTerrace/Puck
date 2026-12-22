@@ -69,7 +69,9 @@ Removing [`migrate`](plan.md#6-migration-programs) too soon lets older saves tak
 
 ## 3. Seats
 
-All inputs bound to `seat pad` share one record type: a state struct without arrays that admits all zeros at rest, or an array of optional records for several players. See [device mappings](input.md#7-device-events).
+All inputs bound to `seat pad` share one record type: a state struct without arrays that admits all zeros at rest, or an array of optional records for several players. See [device mappings](input.md#7-devices-and-players).
+
+`seat pads from enter` also takes the players of the worlds that ask the exported function `enter` ([hand over](#ports)).
 
 ## 4. Values and control
 
@@ -156,7 +158,7 @@ Functions cannot read state fields or inputs by name and may reuse those names; 
 - An untyped `let` (no `else`) of `+ - *` and unary `-` over one integer type `T` whose result may overflow `T` is a deferred binding: computed once where defined, evaluated with exact width (or `wrap`) at each read, and exact in comparisons (e.g. `let d = n - 9` has type `u32` and `d < 0` sees down to −9). Typed `let` or `else` evaluates eagerly.
 - Compound assignments (`+=`, `-=`, `*=`, `/=`) evaluate the place once, read it, then evaluate the RHS; they yield no value.
   `wrap(x += e)` and `sat(x += e)` are statements too: they store what `x = wrap(x + e)` and `x = sat(x + e)` do, as in `sat(node.worlds[by].children += 1)`.
-- Name struct members and call arguments. They are worked out as they are written. In the order of the declaration a call reads the same everywhere, so another order is refused (`T033`), and `puckc check --fix` puts it right. Where a call of a function would pass another value on the way, the order says what comes first, and it stands: `Part(was = r.names(), key = r.string())`. `positional fn` and variadic foreign functions take unnamed args. Built-ins are positional except `atomic_compare_exchange`, `add_carry`, `sub_borrow`, `cpuid`, and SHA steps. Type arguments come first and take no name.
+- Name struct members and call arguments. They are worked out as they are written. In the order of the declaration a call reads the same everywhere, so another order is refused (`T033`), and `puckc check --fix` puts it right. Where a call of a function would pass another value on the way, the order says what comes first, and it stands: `Part(was = r.names(), key = r.string())`. `positional fn` and variadic foreign functions take unnamed args, a block too: `repeat(3, (i) { ... })`. Built-ins are positional except `atomic_compare_exchange`, `add_carry`, `sub_borrow`, `cpuid`, and SHA steps. Type arguments come first and take no name.
 - A `positional struct` takes unnamed members in order (trailing defaults optional). In typed contexts, two or more values in parentheses form one (one unnamed value `Spelling(p)` reads at address `p`, so a `positional struct` needs ≥2 members or a non-`ptr` first member, `T010`).
 
   ```puck
@@ -571,6 +573,7 @@ tick {
 - **Numbers of askers:** `who` is the same for all questions of one place as long as `asker in 0..n` has room for all that ask. Worlds that come and go can be more than that. Then a place can have another number for its next question, and more than `n` at a time wait for their turn. So keep what belongs to a player or a party under a key that the question brings, not under `who`.
 - **Guarantees:** Each question is decided once and answered once (≥ 2 ticks at equal rates; do not depend on latency). Decider processes arrived questions before ticking in a random-drawn order. Co-running worlds save atomically. Questions to stopped/absent worlds wait; pending answers still arrive. Use `T?` results to allow refusals. Test locally with `let net = stack(Tide.cast)` (or `stack([Tide.cast; 40])`). See [wire format](input.md#5-ports).
 - **Hand over:** `input beyond: [enter; room]` ([meadow](../worlds/meadow/meadow.puck)) passes an object to a peer world, freezes it while `waits`, and drops it only after `answer` confirms acceptance. See [format](input.md#5-ports).
+- **Take players along:** In a world with `seat pads from enter`, whoever asks `enter` brings the player at the same place of their own seat, with the device. `enter` answers with `bool` or `T?` (`W017`). If it takes them, they are at `pads[who]` from the next tick on, and `who` stays theirs until they go on to another world in the same way. If every place is taken, the answer is `false` or `none` without a call. While the question waits, their device is at rest but there. The port has as many places as the seat of its own world. The window goes with the first player, and a world with a key [stays awake](input.md#where-a-player-is) for its players.
 - **Edits:** `puckc run` plays worlds [together](../bootstrap/Compiler/README.md#playing-worlds) and applies edits atomically across worlds between ticks (decided answers arrive first). Signature changes withdraw undecided questions (`waits = false`). Rename exports with `export fish = Tide.cast from cast` to preserve asker IDs.
 
 ## 9. Interfaces

@@ -1,0 +1,12 @@
+// edits mend it
+// A block that a function takes by its place goes without a name too, and what stands without the name is read.
+module Each
+
+positional fn each(count: u32 in 0..=5, do: fn(i: u32)) { for i in 0..count { do(i = i) } }
+
+export fn total(count: u32 in 0..=5) -> u32 {
+  var sum: u32 = 0
+  // says T033 suggestion
+  each(count, do = (i) { sum = wrap(sum + i) })
+  return sum
+}

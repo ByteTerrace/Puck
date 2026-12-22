@@ -65,7 +65,7 @@ export positional fn start(c: &Checking.Checking, loop_: &Loop) {
     let own = local(&c, &loop_, k)
     let range = c.learned.range(&c.draft, own.value)
     let steady = own.changes and is_counted(&c, own) and is_steady(&c, at, loop_.body, c.tree.node(loop_.node).next)
-    let _ = Edited.put(&c.ended, Checking.End(value = own.value, range = range, steady = steady), &c.kept)
+    c.kept.push(&c.ended, Checking.End(value = own.value, range = range, steady = steady))
   }
 }
 
@@ -130,7 +130,7 @@ export positional fn begin(c: &Checking.Checking, loop_: &Loop, tries_pairs: boo
     is_tried = c.turn.is_tried or tries_pairs,
   )
   for k in 0..loop_.merged.count {
-    let _ = Edited.put(&c.ended, Checking.End(value = local(&c, &loop_, k).value, range = Bounds.nothing), &c.kept)
+    c.kept.push(&c.ended, Checking.End(value = local(&c, &loop_, k).value, range = Bounds.nothing))
   }
 }
 
@@ -195,8 +195,8 @@ export positional fn pair_up(c: &Checking.Checking, loop_: &Loop) {
       let high = side(&c, beside[b], b < written)
       let gap = c.learned.above(&c.draft, now(&c, low), now(&c, high))
       if gap == least(i256) { continue }
-      let _ = Edited.put(&c.pairs, Checking.Pair(low = low, high = high, gap = gap), &c.kept)
-      if gap > 0 { let _ = Edited.put(&c.pairs, Checking.Pair(low = low, high = high, gap = 0), &c.kept) }
+      c.kept.push(&c.pairs, Checking.Pair(low = low, high = high, gap = gap))
+      if gap > 0 { c.kept.push(&c.pairs, Checking.Pair(low = low, high = high, gap = 0)) }
     }
   }
   loop_.pairs.count = sat(c.pairs.count - loop_.pairs.at)

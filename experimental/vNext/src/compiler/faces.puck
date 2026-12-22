@@ -1,0 +1,198 @@
+/// What other modules see of the module that was checked: its [Interfaces.Interface], made of what [Checking] knows and
+/// written as bytes. The types come first, each once and behind those that it is made of, and all else names them by
+/// their places.
+module Faces
+import Bounds
+import Checking
+import Interfaces
+import Kinds
+import Lists
+import Literals
+import Pens
+import Pir
+import Texts
+import Types
+
+const nowhere: u32 = Pir.nowhere
+
+struct Face {
+  it: Interfaces.Interface
+  types: Lists.List(Interfaces.Type)
+  numbers: Lists.List(u32)  // Which row of `Checking.types` each of them is.
+}
+
+/// Writes the interface of the module that [c] checked to [to].
+export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
+  let f = stack(Face)
+  f.it.module = Pir.text(of = &c.module, symbol = c.module.name)
+  let count = count(for one in c.functions.used() where one.is_exported)
+  let functions: &[Interfaces.Function] = c.kept.many(count)
+  var at: u32 = 0
+  for one in c.functions.used() {
+    if not one.is_exported { continue }
+    function(&c, &f, one, &functions[at]) else { break }
+    wrap(at += 1)
+  }
+  f.it.functions = functions
+  constants(&c, &f)
+  f.it.types = f.types.items[0..f.types.count] else []
+  let pen = stack(Pens.Pen)
+  pen.write(&c.kept.arena.source)
+  if c.goes_on() and not Interfaces.pass(&pen, &f.it) { c.no_room() }
+  to = pen.text
+}
+
+// ---- Functions
+
+positional fn function(c: &Checking.Checking, f: &Face, of: Checking.Function, to: &Interfaces.Function) {
+  let params = c.params_of(of.params)
+  let takes: &[u32] = c.kept.many(length(params))
+  let names: &[[u8]] = c.kept.many(if of.is_positional then 0 else length(params))
+  for k in 0..min(length(takes), length(params)) { takes[k] = type(&c, &f, params[k].type.type) }
+  for k in 0..min(length(names), length(params)) { names[k] = c.names.text(params[k].name) }
+  to.name = c.names.text(of.name)
+  to.signature = signature(&c, of, params)
+  to.takes = takes
+  to.gives = type(&c, &f, of.gives.type)
+  to.effect = u8(of.effect)
+  to.positional = of.is_positional
+  to.names = names
+  to.outside = of.outside
+}
+
+// How the function is called, as `fn(u32,i64)->u32`.
+positional fn signature(c: &Checking.Checking, of: Checking.Function, params: [Checking.Param]) -> [u8] {
+  let line = stack(Texts.Writer)
+  line.to = c.kept.many(4096)
+  line.write("fn(")
+  for k in 0..length(params) {
+    if k > 0 { line.write(",") }
+    line.write(word_of(params[k].type.kind))
+  }
+  line.write(")->")
+  line.write(if of.gives.kind == .none then "()" else word_of(of.gives.kind))
+  return line.written() else ""
+}
+
+// The whole numbers whose bits a number of [kind] is handed over as.
+positional fn word_of(kind: Kinds.Kind) -> [u8] {
+  if kind.is_fixed() { return if kind == .fixed32 then "i32" else "i64" }
+  return if kind.bytes() == 16 then "u64,u64" else kind.name()
+}
+
+// ---- Constants
+
+// The exported ones, in the order of their names.
+positional fn constants(c: &Checking.Checking, f: &Face) {
+  let count = count(for one in c.constants.used() where one.is_exported)
+  let all: &[Interfaces.Constant] = c.kept.many(count)
+  var last: [u8] = ""
+  for k in 0..length(all) {
+    var next = nowhere
+    var best: [u8] = ""
+    for at in 0..c.constants.count {
+      let one = c.constants.get(at) else { break }
+      let name = c.names.text(one.name)
+      if one.is_exported and comes_before(last, name) and (next == nowhere or comes_before(name, best)) {
+        next = at
+        best = name
+      }
+    }
+    let one = c.constants.get(next) else { return }
+    last = best
+    all[k] = constant(&c, &f, one)
+  }
+  f.it.constants = all
+}
+
+positional fn comes_before(a: [u8], b: [u8]) -> bool {
+  for k in 0..min(length(a), length(b)) { if a[k] != b[k] { return a[k] < b[k] } }
+  return length(a) < length(b)
+}
+
+positional fn constant(c: &Checking.Checking, f: &Face, one: Checking.Constant) -> Interfaces.Constant {
+  let name = c.names.text(one.name)
+  let found = one.found
+  if one.type.type == 0 and found.gives != .number {
+    return Interfaces.Constant(name = name, type = exact(&c, &f, one), lanes = [])
+  }
+  let lanes: &[Interfaces.Lane] = c.kept.many(1)
+  if let to = &lanes[0] {
+    let bits = Bounds.bits(found.kind, found.range.low)
+    to = Interfaces.Lane(low = wrap(u64(bits)), high = wrap(u64(bits >> 64)))
+  }
+  return Interfaces.Constant(
+    name = name,
+    type = type(&c, &f, if one.type.type != 0 then one.type.type else found.type),
+    lanes = lanes,
+  )
+}
+
+// The type of a constant without one, which says its number in digits, over 1, and how the source has it.
+positional fn exact(c: &Checking.Checking, f: &Face, one: Checking.Constant) -> u32 {
+  let value = c.tree.node(c.part(one.node, 0))
+  let first = c.tree.tokens.token(value.first).start
+  let end = c.tree.tokens.token(wrap(value.end - 1)).end
+  let own = Types.Type(
+    form = .exact,
+    marks = .whole,
+    low = c.limit(one.found.range.low),
+    name = c.run(c.tree.tokens.source[first..max(first, end)] else ""),
+  )
+  let at = c.entered(own)
+  if let known = place(&f, at) { return known }
+  let line = stack(Texts.Writer)
+  line.to = c.kept.many(80)
+  let number = one.found.range.low
+  let kind: Kinds.Kind = if number < 0 then .i128 else .u128
+  if not Bounds.exactly(number).within(Bounds.full(kind)) { c.stop("numbers of more than 128 bits", one.node) }
+  Literals.write(w = &line, bits = Bounds.bits(kind, number), kind = kind)
+  let made = stack(Interfaces.Type)
+  made.form = .exact
+  made.name = "1"
+  made.home = line.written() else ""
+  made.marks = 1
+  made.low = text(&c, own.name)
+  return put(&c, &f, made, at)
+}
+
+// ---- Types
+
+positional fn text(c: &Checking.Checking, run: u32) -> [u8] {
+  let types = &c.types[0] else { return "" }
+  return types.run(run)
+}
+
+// Where the row [at] of `Checking.types` stands in the interface.
+positional fn place(f: &Face, at: u32) -> u32? {
+  let all = f.numbers.used()
+  for k in 0..length(all) { if all[k] == at { return u32(k) } }
+  return none
+}
+
+positional fn put(c: &Checking.Checking, f: &Face, made: Interfaces.Type, at: u32) -> u32 {
+  c.kept.push(&f.numbers, at)
+  return c.kept.put(&f.types, made)
+}
+
+// The place of the type [of], which is entered here if it is new.
+positional fn type(c: &Checking.Checking, f: &Face, of: u32) -> u32 {
+  if let known = place(&f, of) { return known }
+  let row = c.row(of)
+  let made = stack(Interfaces.Type)
+  if row.is.form == .none {
+    made.form = .special
+    made.name = "none"
+  } else if row.is.form == .plain {
+    made.form = if row.is.low == 0 then .number else .ranged
+    made.kind = u8(row.is.kind)
+    made.count = row.is.lanes
+    if row.is.low != 0 {
+      made.low = text(&c, row.is.low)[0..row.is.kind.bytes()] else ""
+      made.high = text(&c, row.is.high)[0..row.is.kind.bytes()] else ""
+    }
+  } else {
+    c.stop("exported types of another kind", 0)
+  }
+  return put(&c, &f, made, of)
+}

@@ -1,0 +1,171 @@
+/// Records that are written and read by one description.
+///
+/// Such a description is a function that hands each member of a record to a [Pen], in the order of the bytes, and makes
+/// the record of what the pen hands back. A pen that writes hands back what it is given, and one that reads what stands
+/// there. So the order is said in one place, and a member that one side knows the other knows too:
+///
+///     positional fn copy(p: &Pens.Pen, it: Copy) -> Copy {
+///       return Copy(from = p.word(it.from), to = p.word(it.to), bytes = p.word(it.bytes))
+///     }
+///
+/// [write] and [read] say which of the two a pen does. All numbers begin with their lowest byte. What was read shows
+/// the bytes that it was read from, which have to stay where they are.
+module Pens
+import Arenas
+import Lists
+import Memory
+import Reader
+import Rooms
+import Views
+
+/// What writes to the end of [text], in room from [from], or reads what is left of [bytes].
+export struct Pen {
+  from: Memory.Source
+  writes: bool
+  text: Lists.List(u8)
+  bytes: Reader.Cursor
+  short: bool          /// whether there was no more room
+}
+
+/// The bytes of a digest.
+export const digest_bytes: u32 = 32
+
+/// Makes [p] write a text of its own, in room from [from].
+export positional fn write(p: &Pen, from: &Memory.Source) {
+  p = Pen(from = from, writes = true, text = p.text, bytes = p.bytes, short = false)
+  p.bytes.open("")
+  p.text.items = []
+  p.text.count = 0
+}
+
+/// Makes [p] read [bytes]. Its lists take their room from [from].
+export positional fn read(p: &Pen, bytes: [u8], from: &Memory.Source) {
+  p.from = from
+  p.writes = false
+  p.short = false
+  p.bytes.open(bytes)
+}
+
+/// Returns whether all went well: there was room, and nothing was cut off.
+export positional fn is_whole(p: &Pen) -> bool { return not p.short and not p.bytes.cut }
+
+/// Writes [it], or reads as many bytes.
+export positional fn raw_bytes(p: &Pen, it: [u8]) -> [u8] {
+  if not p.writes { return p.bytes.take(length(it)) }
+  if not Rooms.push_bytes(to = &p.text, bytes = it, from = &p.from) { p.short = true }
+  return it
+}
+
+positional fn number(p: &Pen, n: u64, bytes: u64 in 1..=8) -> u64 {
+  let room = stack([u8; 8])
+  store(u64, room, n)
+  let own = room[0..bytes]
+  Views.copy(to = own, from = p.raw_bytes(own))
+  return load(u64, room)
+}
+
+/// Passes a number of 8 bits, and by the names of the others one of 16, of 32 and of 64, and whether something is so,
+/// in 8 bits.
+export positional fn byte(p: &Pen, n: u32) -> u32 { return wrap(p.number(n, 1)) }
+export positional fn half(p: &Pen, n: u32) -> u32 { return wrap(p.number(n, 2)) }
+export positional fn word(p: &Pen, n: u32) -> u32 { return wrap(p.number(n, 4)) }
+export positional fn long(p: &Pen, n: u64) -> u64 { return p.number(n, 8) }
+export positional fn flag(p: &Pen, is: bool) -> bool { return p.byte(if is then 1 else 0) != 0 }
+
+/// Passes a text with its length in 16 bits, and one with its length in 32.
+export positional fn string(p: &Pen, it: [u8]) -> [u8] {
+  let bytes = p.half(clamp(length(it)))
+  return if p.writes then p.raw_bytes(it) else p.bytes.take(bytes)
+}
+export positional fn long_text(p: &Pen, it: [u8]) -> [u8] {
+  let bytes = p.word(clamp(length(it)))
+  return if p.writes then p.raw_bytes(it) else p.bytes.take(bytes)
+}
+
+/// Passes a digest. For an empty text it writes one of zeros.
+export positional fn digest(p: &Pen, it: [u8]) -> [u8] {
+  if not p.writes { return p.bytes.take(digest_bytes) }
+  if it != "" { return p.raw_bytes(it) }
+  let _ = p.raw_bytes(stack([u8; digest_bytes]))
+  return ""
+}
+
+/// Passes how many [items] there are, in 32 bits, and each of them by [each].
+export fn list(p: &Pen, items: [T], each: fn(it: T) -> T) -> [T] where T in zeroed {
+  return p.rows(count = p.word(clamp(length(items))), items = items, each = each)
+}
+
+/// Passes each of the [items] by [each], where their number has gone before. One that reads makes [count] of them.
+export fn rows(p: &Pen, count: u32, items: [T], each: fn(it: T) -> T) -> [T] where T in zeroed {
+  if p.writes {
+    for it in items { let _ = each(it = it) }
+    return items
+  }
+  // Each has a byte at least, so a number that is no count takes no room to speak of.
+  let made = room([T; if count <= length(p.bytes.rest) then count else 0], &p.from) else {
+    p.short = true
+    return []
+  }
+  if length(made) != count { p.bytes.cut = true }
+  for i in 0..length(made) { made[i] = each(it = made[i]) }
+  return made
+}
+
+/// Passes texts as [string] does, their number in 16 bits.
+export positional fn strings(p: &Pen, items: [[u8]]) -> [[u8]] {
+  let count = p.half(clamp(length(items)))
+  if p.writes {
+    for it in items { let _ = p.string(it) }
+    return items
+  }
+  let made = room([[u8]; count], &p.from) else {
+    p.short = true
+    return []
+  }
+  for i in 0..length(made) { made[i] = p.string("") }
+  return made
+}
+
+// Something of every kind, by one description.
+struct Tried { a: u32 b: u32 c: u64 d: bool e: [u8] f: [u8] g: [[u8]] h: [u32] }
+positional fn tried(p: &Pen, it: Tried) -> Tried {
+  return Tried(
+    a = p.byte(it.a),
+    b = p.half(it.b),
+    c = p.long(it.c),
+    d = p.flag(it.d),
+    e = p.string(it.e),
+    f = p.long_text(it.f),
+    g = p.strings(it.g),
+    h = p.list(items = it.h, each = (n) { p.word(n) }),
+  )
+}
+
+const some: [u32] = [3, 1, 4]
+const words: [[u8]] = ["", "one", "two"]
+
+property(a: u8, b: u16, c: u64, d: bool, cut: u8) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let names = room([[u8]; 3], &arena.source) else { return false }
+  for i in 0..3 { names[i] = words[i] }
+  let p = stack(Pen)
+  p.write(&arena.source)
+  let it = tried(&p, Tried(a = a, b = b, c = c, d = d, e = "short", f = "", g = names, h = some))
+  let text = p.text.used()
+  let back = stack(Pen)
+  back.read(text, &arena.source)
+  let read = tried(&back, Tried(a = 0, b = 0, c = 0, d = false, e = "", f = "", g = [], h = []))
+  back.is_whole() and back.bytes.rest == ""
+  (read.a, read.b) == (it.a, it.b)
+  read.c == it.c and read.d == it.d and read.e == it.e and read.f == ""
+  length(read.g) == 3 and length(read.h) == 3
+  all(for i in 0..3 { read.g[i] == words[i] and read.h[i] == some[i] })
+
+  // Of a text that ends too soon it says so.
+  let less = text[0..cut] else { return true }
+  let short = stack(Pen)
+  short.read(less, &arena.source)
+  let _ = tried(&short, Tried(a = 0, b = 0, c = 0, d = false, e = "", f = "", g = [], h = []))
+  length(less) == length(text) or not short.is_whole()
+}

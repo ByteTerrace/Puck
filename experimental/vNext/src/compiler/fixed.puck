@@ -12,7 +12,7 @@ import Checking
 import Kinds
 import Literals
 import Pir
-import Steps
+import Operators
 
 // How many bits of a number of [kind] stand behind the point.
 positional fn places(kind: Kinds.Kind) -> u32 in 16..=62 { return if kind == .unit64 then 62 else 16 }
@@ -121,13 +121,13 @@ export positional fn operate(
     c.stop("not proved: an operator of its type", node)
   }
   if not c.goes_on() { return a }
-  let left = Steps.held(&c, a)
-  let right = Steps.held(&c, b)
+  let left = Operators.held(&c, a)
+  let right = Operators.held(&c, b)
   // What divides has to be known in any case, and what is divided needs no proof.
-  let one = if op == .divide then left.value else Steps.proved(&c, left, false, nowhere)
-  let two = Steps.proved(&c, right, op == .divide, nowhere)
-  let what = Steps.Made(op = op, kind = kind, range = range.saturate(Bounds.full(kind)), ease = .asked)
-  var made = Steps.put(&c, what, [one, two], left, right)
+  let one = if op == .divide then left.value else Operators.proved(&c, left, false, nowhere)
+  let two = Operators.proved(&c, right, op == .divide, nowhere)
+  let what = Operators.Made(op = op, range = range.saturate(Bounds.full(kind)), ease = .asked)
+  var made = Operators.put(&c, what, [one, two], left, right)
   made.is_formula = op != .divide
   return made
 }
@@ -171,9 +171,9 @@ export positional fn signed(c: &Checking.Checking, op: Pir.Op, a: Checking.Found
     let low = if x.low >= 0 then x.low else if x.high <= 0 then turned.low else 0
     range = Bounds.Range(low = low, high = max(x.high, turned.high), nonzero = turned.nonzero)
   }
-  return formula(Steps.work(
+  return formula(Operators.work(
     &c,
-    Steps.Made(op = op, kind = a.kind, range = range.saturate(Bounds.full(a.kind))),
+    Operators.Made(op = op, range = range.saturate(Bounds.full(a.kind))),
     a,
     Checking.Found(),
   ))
@@ -197,7 +197,7 @@ export positional fn extreme(
   if a.kind != b.kind { c.stop("formulas", node) }
   if not stored(&c, a, b, node) { return a }
   let range = Bounds.result(op, c.range(a), c.range(b))
-  return formula(Steps.work(&c, Steps.Made(op = op, kind = a.kind, range = range), a, b))
+  return formula(Operators.work(&c, Operators.Made(op = op, range = range), a, b))
 }
 
 /// Whether each whole number in [range] is one of [kind], so that a place may take it without a word for that.
@@ -241,8 +241,8 @@ export positional fn converted(
   if not c.goes_on() { return a }
   if a.gives == .number { return c.number(kind, range.low, a.after) }
   let early = a.kind.is_integer() or kind != .unit64
-  let what = Steps.Made(op = .convert, kind = kind, range = range, ease = if early then .always else .asked)
-  return Steps.work(&c, what, a, Checking.Found())
+  let what = Operators.Made(op = .convert, kind = kind, range = range, ease = if early then .always else .asked)
+  return Operators.work(&c, what, a, Checking.Found())
 }
 
 /// The steps of [a] as a number, or a number as steps of [kind].
@@ -257,7 +257,7 @@ export positional fn raw(c: &Checking.Checking, a: Checking.Found, kind: Kinds.K
   if a.gives == .number { return c.number(kind, range.low, a.after) }
   let nonzero = x.excludes_zero()
   let all = Bounds.Range(low = range.low, high = range.high, nonzero = nonzero)
-  return Steps.work(&c, Steps.Made(op = .raw, kind = kind, range = all), a, Checking.Found())
+  return Operators.work(&c, Operators.Made(op = .raw, kind = kind, range = all), a, Checking.Found())
 }
 
 /// The whole number that [op] makes of [a], in the type [kind].
@@ -282,5 +282,5 @@ export positional fn whole(
     return c.unproved("not proved: a number that fits the type it is rounded in", fits, node)
   }
   if a.gives == .number { return c.number(kind, range.low, a.after) }
-  return Steps.work(&c, Steps.Made(op = op, kind = kind, range = range, ease = .asked), a, Checking.Found())
+  return Operators.work(&c, Operators.Made(op = op, kind = kind, range = range, ease = .asked), a, Checking.Found())
 }

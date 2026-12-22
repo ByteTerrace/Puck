@@ -15,9 +15,9 @@ public static class Budgets {
     /// <summary>Returns the maximum <c>TickInput</c> size in bytes accepted by <paramref name="p"/>, using <paramref name="layouts"/> for command sizes.</summary>
     public static ulong MaxTickInput(Plan p, Func<Digest, LayoutDescriptor> layouts) {
         ulong size = 8 + 1 + 32 + 2 + 34 * (ulong)(p.Ports.Count + p.Asks.Count);
-        size += 2 + p.Seats.Aggregate(0UL, (s, seat) => s + 4 + (ulong)layouts(seat.Layout).Size);
+        size += 4 + p.Seats.Aggregate(0UL, (s, seat) => s + 4 + 14UL * seat.Count + (ulong)layouts(seat.Layout).Size);
         size += 2 + p.Ports.Aggregate(0UL, (s, x) => s + 14 + x.Size);
-        size += 4 + p.Answers.Aggregate(0UL, (s, x) => s + (ulong)x.Askers * (42 + 18 + (ulong)layouts(x.Question).Size));
+        size += 4 + p.Answers.Aggregate(0UL, (s, x) => s + (ulong)x.Askers * (42 + 26 + (ulong)layouts(x.Question).Size));
         size += 2 + p.Asks.Aggregate(0UL, (s, x) => s + (ulong)x.Places * (18 + (ulong)layouts(x.Answer).Size));
         return size;
     }

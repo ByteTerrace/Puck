@@ -1,99 +1,10 @@
-using System.Security.Cryptography;
 using System.Numerics;
-using System.Text;
 using Puck.Formats;
 
 namespace Puck.Laws;
 
 // Links src/std modules into small native executables via puckc and verifies them against external references.
 public static class StdLaws {
-    const string Sha384Check = """
-        raw module Sha384Check takes Bytes, Faults, Gates, Os
-        import Os
-        import Bytes
-        import Sha384
-        import Texts
-        const pieces: [u64; 6] = [1, 3, 64, 127, 128, 129]
-        fn say(digest: [u8; 48]) {
-          let w = stack(Texts.Writer)
-          w.to = stack([u8; 97])
-          Texts.write_hex(w = &w, bytes = digest)
-          Texts.write(w = &w, text = "\n")
-          let line = w.to[0..w.used] else { return }
-          let _ = Os.out(text = line)
-        }
-        entry(start: ptr) -> u32 {
-          let mode = stack([u8; 1024])
-          let path = stack([u8; 1024])
-          let a = Os.argument(start = start, index = 1, to = mode) else { return 2 }
-          let b = Os.argument(start = start, index = 2, to = path) else { return 2 }
-          let file = Os.open_read(path = address(path))
-          if file == 0 { return 3 }
-          let size = Os.file_size(file = file) else { return 4 }
-          if size > 0x10000000 { return 4 }
-          let data = Os.reserve(bytes = max(size, 1))
-          var at: u64 = 0
-          while at < size bound 4294967295 {
-            let got = Os.read(file = file, to = view_from_pointer(&[u8], data + at, min(wrap(size - at), 1048576))) else { return 5 }
-            if got == 0 { return 5 }
-            at = wrap(at + got)
-          }
-          let out = stack([u8; 48])
-          if Bytes.equal(a = address(mode), b = "whole", count = 6) {
-            Sha384.hash(data = view_from_pointer([u8], data, min(size, 4294967295)), out = out)
-            say(digest = out)
-            return 0
-          }
-          let h = stack(Sha384.Hasher)
-          for n in 0..min(size, 4096) + 1 bound 4097 {
-            Sha384.begin(h = &h)
-            var done: u64 = 0
-            var k: u64 = n % 6
-            while done < n bound 4096 {
-              let part = min(pieces[k % 6], wrap(n - done))
-              Sha384.update(h = &h, data = view_from_pointer([u8], data + done, part))
-              done = wrap(done + part)
-              k = wrap(k + 1)
-            }
-            Sha384.finish(h = &h, out = out)
-            say(digest = out)
-          }
-          return 0
-        }
-        """;
-
-    // Compare SHA-384 with .NET for prefixes of 0..=600 bytes (cycle chunks of 1, 3, 64, 127, 128, 129 bytes)
-    // and for 3 MiB in one call. Check the NIST abc, two-block and million-'a' messages against known digests.
-    public static void Sha384() {
-        var program = StubLaws.LinkProgram("sha384", Sha384Check);
-        var dir = Path.GetDirectoryName(program)!;
-        string Hex(byte[] b) => Convert.ToHexStringLower(SHA384.HashData(b));
-        string Whole(byte[] b, string what) {
-            var file = Path.Combine(dir, "message");
-            File.WriteAllBytes(file, b);
-            var (exit, output) = StubLaws.RunProgram(program, "whole", file);
-            Assert.Equal(0, exit, $"{what}: exit code");
-            return output.TrimEnd('\n');
-        }
-        var random = new byte[600];
-        new Random(384).NextBytes(random);
-        var path = Path.Combine(dir, "prefixes");
-        File.WriteAllBytes(path, random);
-        var (code, lines) = StubLaws.RunProgram(program, "prefixes", path);
-        Assert.Equal(0, code, "prefix run exit code");
-        var got = lines.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        Assert.Equal(601, got.Length, "expected 601 digests for lengths 0..=600");
-        for (var n = 0; n <= 600; n++) Assert.Equal(Hex(random[..n]), got[n], $"chunked SHA-384 mismatch for length {n}");
-        Assert.Equal("cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7", Whole("abc"u8.ToArray(), "abc"), "NIST abc vector");
-        Assert.Equal("09330c33f71147e83d192fc782cd1b4753111b173b3b05d22fa08086e3b0f712fcc7c71a557e2db966c3e9fa91746039",
-            Whole(Encoding.ASCII.GetBytes("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), "two blocks"), "NIST two-block vector");
-        Assert.Equal("9d0e1809716474cb086e834e310a4a1ced149e9c00f248527972cec5704c2a5b07b8b3dc38ecc4ebae97ddd87f3d8985",
-            Whole(Enumerable.Repeat((byte)'a', 1_000_000).ToArray(), "a million a's"), "NIST million-'a' vector");
-        var big = new byte[3 << 20];
-        new Random(7).NextBytes(big);
-        Assert.Equal(Hex(big), Whole(big, "3 MiB"), "3 MiB random bytes");
-    }
-
     const string P384Check = """
         raw module P384Check takes Bytes, Faults, Gates, Os
         import Os

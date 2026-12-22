@@ -3,6 +3,7 @@
 module Devices
 import Gamepads
 import Plans
+import Players
 import Refusals
 import Texts
 
@@ -107,63 +108,58 @@ fn changed(pad: &Pad, event: &Event) {
   }
 }
 
-// Layout digests accepted for device-backed seats: a single Gamepad or 1..=4 optional Gamepad slots.
-const one: [u8; 32] = layout(Gamepads.Gamepad)
-const places1: [u8; 32] = layout([Gamepads.Gamepad?; 1])
-const places2: [u8; 32] = layout([Gamepads.Gamepad?; 2])
-const places3: [u8; 32] = layout([Gamepads.Gamepad?; 3])
-const places4: [u8; 32] = layout([Gamepads.Gamepad?; 4])
-
-// Returns 0 for a single Gamepad, 1..=4 for an array of optional ones, or none for an unsupported seat layout.
-fn places(name: [u8]) -> u32 in 0..=4? {
-  if name == one[..] { return 0 }
-  if name == places1[..] { return 1 }
-  if name == places2[..] { return 2 }
-  if name == places3[..] { return 3 }
-  if name == places4[..] { return 4 }
-  return none
-}
+// What a controller gives.
+const gamepad: [u8; 32] = layout(Gamepads.Gamepad)
 
 /// Returns [Refusals.Why.none] if every seat in [p] accepts controller input, or [Refusals.Why.seat] otherwise.
 export fn reaches(p: &Plans.Plan) -> Refusals.Why {
-  let seats = p.seats
-  for i in 0..length(seats) { let _ = places(name = seats[i].layout.name) else { return .seat } }
-  return .none
+  return if all(for seat in p.seats { seat.record == gamepad[..] }) then .none else .seat
 }
 
-/// Appends the seat-command count and active commands from [state] to [w] in plan seat order. Omits seats of a single
-/// Gamepad that is idle and those of optional ones that are all empty (INP05).
-export fn commands(w: &Texts.Writer, state: &Connected, p: &Plans.Plan) {
+/// Returns true if slot [player] has a device.
+export fn has(state: &Connected, player: u32 in 0..4) -> bool { return state.entries[player].assigned != 0 }
+
+/// Appends the seat commands of [world] to [w] in plan seat order: what the devices of the players give who have a
+/// place there. The device of a player with a bit in [held] is at rest, whatever it does. Omits a seat of a single
+/// record that is all zeros, and one of optional records without a device (INP05).
+export fn commands(
+  w: &Texts.Writer,
+  state: &Connected,
+  players: &Players.Table,
+  world: u32,
+  held: u32,
+  p: &Plans.Plan,
+) {
   let seats = p.seats
   let before = w.used
   w.write_low_bytes(value = 0, count = 2)
   var count: u64 = 0
-  var first: u32 = 0
+  let pads = stack([Pad; 4])
   for i in 0..length(seats) {
-    if first >= 4 { break }
-    let has = places(name = seats[i].layout.name) else 0
-    let end = first + max(has, 1)
+    // The devices of this seat, each at the number of its player.
     var told = false
-    for k in first..min(end, 4) {
-      let pad = &state.entries[k]
-      if pad.assigned != 0 and (has != 0 or pad.x != 0 or pad.y != 0 or pad.buttons != 0) { told = true }
+    for k in 0..4 {
+      let at = &players.places[k]
+      let here = at.mark != 0 and at.world == world and at.seat == i
+      pads[k] = if not here then Pad()
+          else if held & (1 << k) != 0 then Pad(assigned = state.entries[k].assigned)
+          else state.entries[k]
+      let gives = pads[k].x != 0 or pads[k].y != 0 or pads[k].buttons != 0
+      told = told or (pads[k].assigned != 0 and (seats[i].places != 0 or gives))
     }
-    if told {
-      count += 1
-      w.write_low_bytes(value = i, count = 2)
-      let bytes = if has == 0 then size(Gamepads.Gamepad) else size([Gamepads.Gamepad?; 1]) * has
-      w.write_low_bytes(value = bytes, count = 2)
-      for k in first..end {
-        // A place past the last slot is as an empty one.
-        let pad = if k < 4 then state.entries[k] else Pad()
-        // An optional Gamepad begins with 8 bytes that say whether it is there.
-        if has != 0 { w.write_low_bytes(value = pad.assigned, count = 8) }
-        w.write_low_bytes(value = pushed(axis = pad.x), count = 8)
-        w.write_low_bytes(value = pushed(axis = pad.y), count = 8)
-        w.write_low_bytes(value = pad.buttons, count = 8)
-      }
+    if not told { continue }
+    count += 1
+    w.write_low_bytes(value = i, count = 2)
+    w.write_low_bytes(value = seats[i].layout.bytes, count = 2)
+    for place in 0..seats[i].count() bound 65535 {
+      var pad = Pad()
+      for k in 0..4 { if pads[k].assigned != 0 and players.places[k].place == place { pad = pads[k] } }
+      // An optional Gamepad begins with 8 bytes that say whether it is there.
+      if seats[i].places != 0 { w.write_low_bytes(value = pad.assigned, count = 8) }
+      w.write_low_bytes(value = pushed(axis = pad.x), count = 8)
+      w.write_low_bytes(value = pushed(axis = pad.y), count = 8)
+      w.write_low_bytes(value = pad.buttons, count = 8)
     }
-    first = end
   }
   w.to[before] = min(count, 4) else { return }
 }

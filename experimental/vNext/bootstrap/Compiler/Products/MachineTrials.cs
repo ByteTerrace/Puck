@@ -53,9 +53,9 @@ sealed unsafe class MachineTrials {
         return new();
     }
 
-    /// <summary>Ends the children without a batch but for one, for a process that waits long for its next trials.</summary>
-    public static void Rest() {
-        while (idle.Count > 1 && idle.TryTake(out var one)) {
+    /// <summary>Ends the children without a batch but for <paramref name="but"/>, for a process that waits long for its next trials.</summary>
+    public static void Rest(int but = 1) {
+        while (idle.Count > but && idle.TryTake(out var one)) {
             using var child = one.Result.child;
             child.Kill();
         }
@@ -76,16 +76,36 @@ sealed unsafe class MachineTrials {
     /// <summary>The .NET host that runs puckc, by which it starts itself again.</summary>
     internal static string Host { get; } = Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet" ? Environment.ProcessPath! : "dotnet";
 
+    /// <summary>How puckc starts a process of its own, without a window: a <paramref name="program"/> of .NET with <paramref name="args"/>. A fault leaves no dump of it.</summary>
+    /// <param name="stays">Whether it goes on when this process ends.</param>
+    /// <remarks>
+    /// A tool such as `dotnet-trace collect -- dotnet puckc.dll ...` gives the command a port in the environment at which .NET waits to be let go on, before any code runs. The tool lets go
+    /// only the process that it started, so another one with that port would wait for ever, and could not even see that this process has ended.
+    /// </remarks>
+    internal static ProcessStartInfo Itself(string program, IEnumerable<string> args, bool stays = false) {
+        var start = new ProcessStartInfo(Host, [program, .. args]) {
+            UseShellExecute = false, CreateNoWindow = true, Environment = { ["DOTNET_DbgEnableMiniDump"] = "0" },
+        };
+        start.Environment.Remove("DOTNET_DiagnosticPorts");
+        return stays ? start : Along(start);
+    }
+
+    /// <summary>Has the system end the process that is started so when this one ends, however it ends.</summary>
+    internal static ProcessStartInfo Along(ProcessStartInfo start) {
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux()) start.KillOnParentExit = true;
+        return start;
+    }
+
     readonly Process child;
     readonly BlockingCollection<byte[]> said = [];
 
     MachineTrials() {
-        var here = typeof(MachineTrials).Assembly.Location;
-        child = Process.Start(new ProcessStartInfo(Host) {
-            // In the directory of a command, this process would keep Windows from deleting that directory for as long as it lives.
-            ArgumentList = { here, Verb }, WorkingDirectory = AppContext.BaseDirectory, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            Environment = { ["DOTNET_gcServer"] = "0", ["DOTNET_DbgEnableMiniDump"] = "0" },
-        })!;
+        var start = Itself(typeof(MachineTrials).Assembly.Location, [Verb]);
+        start.Environment["DOTNET_gcServer"] = "0";
+        // In the directory of a command, this process would keep Windows from deleting that directory for as long as it lives.
+        start.WorkingDirectory = AppContext.BaseDirectory;
+        start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
+        child = Process.Start(start)!;
         child.ErrorDataReceived += (_, _) => { };
         child.BeginErrorReadLine();
         new Thread(() => {

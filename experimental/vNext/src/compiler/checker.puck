@@ -21,9 +21,9 @@
 /// written and beside each value where it lies, and `Learned` holds what conditions said of values and proves that one
 /// lies below another. [Checking] is the state of it all: names, constants, functions, and what stopped the checker.
 ///
-/// On that, `Steps` puts what an expression needs, `Numbers` knows the operators of whole numbers and `Fixed` those of
-/// fixed-point ones. [Expressions] says what a node gives and [Statements] what it does, with `Turns` for what loops
-/// add up and leave standing. This module goes over the items of a module, and [Interfaces] writes what others see.
+/// On that, `Operators` puts what an expression needs, `Numbers` knows the operators of whole numbers and `Fixed` those
+/// of fixed-point ones. [Expressions] says what a node gives and [Statements] what it does, with `Turns` for what loops
+/// add up and leave standing. This module goes over the items of a module, and [Faces] writes what others see.
 ///
 /// A new sort of type gets a module of its own beside `Fixed`, what it is made of a form in [Types], and its operators
 /// a line where `Expressions.operated` asks for the kind. A new kind of node gets a line in [Expressions] or
@@ -35,7 +35,7 @@ import Draft
 import Edited
 import Expressions
 import Grammar
-import Interfaces
+import Faces
 import Learned
 import Lists
 import Pages
@@ -69,7 +69,7 @@ export fn check(of: &Checked, tree: &Grammar.Tree, types: &[Types.Table], by: &P
   c.types = &types
   c.function = nowhere
   module(&c)
-  if c.goes_on() { Interfaces.write(&c, &of.interface) }
+  if c.goes_on() { Faces.write(&c, &of.interface) }
   if c.kept.full or c.draft.is_full() { c.stop("no room", 0) }
   c.draft.code.room.arena.close()
   of.why = c.why
@@ -154,7 +154,7 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   }
   if kind == .Constant {
     let own = Checking.Constant(name = name, node = node, is_exported = is_exported)
-    c.mean(name, .constant, Edited.put(&c.constants, own, &c.kept))
+    c.mean(name, .constant, c.kept.put(&c.constants, own))
   } else {
     let own = Checking.Function(
       name = name,
@@ -163,7 +163,7 @@ positional fn declare(c: &Checking.Checking, node: u32) {
       is_positional = is_positional,
       outside = "",
     )
-    c.mean(name, .function, Edited.put(&c.functions, own, &c.kept))
+    c.mean(name, .function, c.kept.put(&c.functions, own))
   }
 }
 
@@ -178,7 +178,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
       var one = c.first(part)
       while one != nowhere and c.goes_on() bound nowhere {
         let param = Checking.Param(name = c.name(c.word(one, 0)), type = Expressions.said(&c, c.part(one, 0)))
-        let _ = Edited.put(&c.params, param, &c.kept)
+        c.kept.push(&c.params, param)
         own.shades(param.type.kind)
         one = c.after(part, one)
       }
@@ -219,7 +219,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let first = c.args.count
   for param in c.params_of(own.params) {
     let value = d.value(Pir.single(kind = param.type.kind), param.type.limits, param.name)
-    let _ = Edited.put(&c.args, value, &c.kept)
+    c.kept.push(&c.args, value)
   }
   c.leaves = Statements.needs_left(&c, body)
   if c.leaves {
@@ -263,20 +263,20 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
   let row = stack(Pir.Function)
   row = Pir.begin(of = &m)
   row.name = c.symbol(own.name)
-  for _k in 0..own.params.count { let _ = Edited.put(&m.params, Pir.Param(), &c.kept) }
+  for _k in 0..own.params.count { c.kept.push(&m.params, Pir.Param()) }
   row.params.count = own.params.count
   if own.gives.kind != .none {
-    let _ = Edited.put(&m.outcomes, Pir.Outcome(type = Pir.single(kind = own.gives.kind)), &c.kept)
+    c.kept.push(&m.outcomes, Pir.Outcome(type = Pir.single(kind = own.gives.kind)))
     row.gives.count = 1
   }
-  Edited.put_all(&m.steps, to.steps.used(), &c.kept)
-  Edited.put_all(&m.values, to.values.used(), &c.kept)
-  Edited.put_all(&m.regions, to.regions.used(), &c.kept)
-  Edited.put_all(&m.operands, to.operands.used(), &c.kept)
-  Edited.put_all(&m.numbers, c.draft.code.numbers.used(), &c.kept)
-  Edited.put_all(&m.names, c.draft.code.names.used(), &c.kept)
+  c.kept.push_all(&m.steps, to.steps.used())
+  c.kept.push_all(&m.values, to.values.used())
+  c.kept.push_all(&m.regions, to.regions.used())
+  c.kept.push_all(&m.operands, to.operands.used())
+  c.kept.push_all(&m.numbers, c.draft.code.numbers.used())
+  c.kept.push_all(&m.names, c.draft.code.names.used())
   Pir.finish(of = &m, function = &row)
-  let _ = Edited.put(&m.functions, row, &c.kept)
+  c.kept.push(&m.functions, row)
 }
 
 // ---- What holds for all functions together

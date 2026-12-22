@@ -112,10 +112,9 @@ export struct Turn {
 
 /// A type as a declaration says it, with the limits that stand behind it.
 export struct Said {
-  type: u32 = 0
+  type: u32 = 0          /// In [Checking.types], with its limits.
   kind: Kinds.Kind = .none
   limits: Bounds.Range = Bounds.any
-  is_limited: bool = false  /// Whether limits stand there.
 }
 
 /// A constant of the module.
@@ -195,6 +194,9 @@ export positional fn stop(c: &Checking, why: [u8], at: u32) {
   c.why = why
   c.where = at
 }
+
+/// Stops the checker since a list or a table has no more room.
+export positional fn no_room(c: &Checking) { c.stop("no room", 0) }
 
 /// Notes that no shader can run this function for [what], which says that it is about its body. The first counts.
 export positional fn outside(c: &Checking, what: [u8]) {
@@ -340,10 +342,10 @@ export positional fn name(c: &Checking, text: [u8]) -> u32 {
 
 /// Has [name] stand for what lies at [at], until [forget].
 export positional fn mean(c: &Checking, name: u32, means: Means, at: u32) {
-  while c.now.count <= name and c.goes_on() bound nowhere { let _ = Edited.put(&c.now, 0, &c.kept) }
-  if c.meanings.count == 0 { let _ = Edited.put(&c.meanings, Meaning(), &c.kept) }
+  while c.now.count <= name and c.goes_on() bound nowhere { c.kept.push(&c.now, 0) }
+  if c.meanings.count == 0 { c.kept.push(&c.meanings, Meaning()) }
   let new = Meaning(name = name, was = c.now.get(name) else 0, means = means, at = at)
-  let _ = c.now.set(index = name, item = Edited.put(&c.meanings, new, &c.kept))
+  let _ = c.now.set(index = name, item = c.kept.put(&c.meanings, new))
 }
 
 /// Forgets what names were made to stand for since there were [count] of [Checking.meanings].
@@ -389,8 +391,36 @@ export positional fn names_local(c: &Checking, node: u32, at: u32) -> bool {
 
 /// The type of single numbers of [kind].
 export positional fn plain(c: &Checking, kind: Kinds.Kind) -> u32 {
+  return c.entered(Types.Type(form = .plain, kind = kind, lanes = 1))
+}
+
+/// The number of the type [it] in [Checking.types].
+export positional fn entered(c: &Checking, it: Types.Type) -> u32 {
   let types = &c.types[0] else { return 0 }
-  return Types.enter(&types, Types.Type(form = .plain, kind = kind, lanes = 1))
+  let number = types.enter(it)
+  if number == 0 { c.no_room() }
+  return number
+}
+
+/// The row of the type [number].
+export positional fn row(c: &Checking, number: u32) -> Types.Row {
+  let types = &c.types[0] else { return Types.Row(is = Types.Type()) }
+  return types.row(number)
+}
+
+/// The number of the run [bytes] in [Checking.types].
+export positional fn run(c: &Checking, bytes: [u8]) -> u32 {
+  let types = &c.types[0] else { return 0 }
+  let number = types.enter_run(bytes)
+  if number == 0 { c.no_room() }
+  return number
+}
+
+/// The run of the whole number [value], as [Types.Type.low] has it.
+export positional fn limit(c: &Checking, value: i256) -> u32 {
+  let bytes = stack([u8; 32])
+  for k in 0..32 { bytes[k] = wrap(u8(value >> (8 * k))) }
+  return c.run(bytes)
 }
 
 /// Where [found] lies, by all that is known here.

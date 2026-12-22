@@ -15,7 +15,7 @@ import Kinds
 import Learned
 import Numbers
 import Pir
-import Steps
+import Operators
 import Turns
 import Views
 
@@ -80,7 +80,7 @@ export positional fn needs_left(c: &Checking.Checking, node: u32) -> bool {
 // numbers.
 positional fn written(c: &Checking.Checking, first: u32, end: u32, hole: u32) -> Pir.Span {
   let from = c.merged.count
-  for k in 0..c.locals.count { if writes(&c, k, first, end, hole) { let _ = Edited.put(&c.merged, k, &c.kept) } }
+  for k in 0..c.locals.count { if writes(&c, k, first, end, hole) { c.kept.push(&c.merged, k) } }
   return Pir.Span(at = from, count = sat(c.merged.count - from))
 }
 
@@ -118,7 +118,7 @@ positional fn begin(c: &Checking.Checking) -> Way {
     locals = c.locals.count,
     dead = c.dead,
   )
-  for local in c.locals.used() { let _ = Edited.put(&c.saved, local.value, &c.kept) }
+  for local in c.locals.used() { c.kept.push(&c.saved, local.value) }
   return way
 }
 
@@ -128,7 +128,7 @@ positional fn finish(c: &Checking.Checking, way: Way, merged: Pir.Span) -> Went 
   for k in 0..merged.count {
     let value = (c.locals.get(c.merged.get(wrap(merged.at + k)) else 0) else Checking.Local()).value
     let end = Checking.End(value = value, range = c.learned.range(&c.draft, value))
-    let _ = Edited.put(&c.ended, end, &c.kept)
+    c.kept.push(&c.ended, end)
   }
   let went = Went(
     region = c.draft.shut(way.was),
@@ -161,8 +161,8 @@ positional fn ended(c: &Checking.Checking, went: Went, nth: u32) -> Checking.End
 // that is a value.
 positional fn end(c: &Checking.Checking, went: Went, merged: Pir.Span, row: Pir.Step, last: u32) {
   let from = c.args.count
-  for k in 0..merged.count { let _ = Edited.put(&c.args, ended(&c, went, k).value, &c.kept) }
-  if last != nowhere { let _ = Edited.put(&c.args, last, &c.kept) }
+  for k in 0..merged.count { c.kept.push(&c.args, ended(&c, went, k).value) }
+  if last != nowhere { c.kept.push(&c.args, last) }
   c.draft.end(went.region, row, Checking.args_of(&c, from, c.args.count))
   c.args.count = min(c.args.count, from)
 }
@@ -181,7 +181,7 @@ positional fn gather(c: &Checking.Checking, ask: u32, merged: Pir.Span, yes: Wen
     let b = ended(&c, no, k).range
     let range = if yes.dead then b else if no.dead then a else a.join(b)
     set(&c, at, c.draft.value(c.draft.code.type(local.value), range, local.label))
-    let _ = Edited.put(&c.args, (c.locals.get(at) else local).value, &c.kept)
+    c.kept.push(&c.args, (c.locals.get(at) else local).value)
   }
   let results = Checking.args_of(&c, from, c.args.count)
   let _ = c.draft.branch(ask, yes.region, if nothing then nowhere else no.region, results, answers)
@@ -192,7 +192,7 @@ positional fn gather(c: &Checking.Checking, ask: u32, merged: Pir.Span, yes: Wen
 positional fn meet(c: &Checking.Checking, ask: u32, merged: Pir.Span, yes: Went, no: Went, answers: Pir.Answers) {
   if not c.goes_on() { return }
   let known = c.saved.count
-  for k in 0..merged.count { let _ = Edited.put(&c.saved, current(&c, merged, k), &c.kept) }
+  for k in 0..merged.count { c.kept.push(&c.saved, current(&c, merged, k)) }
   gather(&c, ask, merged, yes, no, answers)
   if yes.dead and no.dead {
     c.dead = true
@@ -409,7 +409,7 @@ positional fn nested_answer(
   node: u32,
   at: u32,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
-  let ask = Steps.held(&c, Expressions.condition(&c, c.part(at, 0)))
+  let ask = Operators.held(&c, Expressions.condition(&c, c.part(at, 0)))
   return either(&c, ask, c.first(c.part(at, 1)), node, c.after(node, at), at)
 }
 
@@ -442,7 +442,7 @@ const none: Pir.Span = Pir.Span()
 
 // Leaves the function with [answer], or without one.
 positional fn leave(c: &Checking.Checking, answer: Checking.Found) {
-  if answer.gives != .nothing { set(&c, c.result, Steps.held(&c, answer).value) }
+  if answer.gives != .nothing { set(&c, c.result, Operators.held(&c, answer).value) }
   flag(&c, returns)
 }
 
@@ -509,16 +509,12 @@ export positional fn declare(c: &Checking.Checking, name: u32, type: Checking.Sa
     is_named = true,
   )
   if let f = &c.functions.items[c.function] { f.shades(type.kind) }
-  return Edited.put(&c.locals, own, &c.kept)
+  return c.kept.put(&c.locals, own)
 }
 
 /// The number of a local that no source names. Its values go by [label].
 export positional fn hide(c: &Checking.Checking, label: u32, type: Checking.Said, value: u32) -> u32 {
-  return Edited.put(
-    &c.locals,
-    Checking.Local(label = label, type = type.type, value = value, limits = type.limits),
-    &c.kept,
-  )
+  return c.kept.put(&c.locals, Checking.Local(label = label, type = type.type, value = value, limits = type.limits))
 }
 
 positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
@@ -550,7 +546,7 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
     type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
   }
   if not c.goes_on() { return }
-  let value = Steps.held(&c, found).value
+  let value = Operators.held(&c, found).value
   // The room for a name begins with zeros.
   let _ = c.draft.constant(type.kind, 0, c.labels.c)
   if c.names.text(name) != "_" { c.mean(name, .local, declare(&c, name, type, value, changes)) }
@@ -588,13 +584,13 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   if c.goes_on() or not c.is_unproved() { return false }
   c.why = ""
   let kind = Expressions.widest(&c, node).kind
-  let all = Steps.held(&c, Expressions.expression(&c, node, Checking.Want(exact = true)))
+  let all = Operators.held(&c, Expressions.expression(&c, node, Checking.Want(exact = true)))
   if not c.goes_on() or not kind.is_integer() { return false }
   let _ = c.draft.constant(all.kind, 0, c.labels.c)
   let low = Expressions.low(&c, node, kind)
   let _ = c.draft.constant(kind, 0, c.labels.c)
   let own = Checking.Local(label = name, type = c.plain(kind), value = all.value, low = low.value)
-  if c.goes_on() { c.mean(name, .local, Edited.put(&c.locals, own, &c.kept)) }
+  if c.goes_on() { c.mean(name, .local, c.kept.put(&c.locals, own)) }
   return plain.gives == .nothing or c.goes_on()
 }
 
@@ -615,7 +611,7 @@ positional fn settling(c: &Checking.Checking, node: u32) -> Checking.Found {
     c.where = where_
     return found
   }
-  return Steps.into(&c, exact, kind)
+  return Operators.into(&c, exact, kind)
 }
 
 positional fn assign(c: &Checking.Checking, node: u32) {
@@ -636,7 +632,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
   }
   let kind = c.draft.code.type(to.value).kind
   let found = Expressions.fitted(&c, last, Checking.Said(type = to.type, kind = kind, limits = to.limits))
-  if c.goes_on() { set(&c, what.at, Steps.held(&c, found).value) }
+  if c.goes_on() { set(&c, what.at, Operators.held(&c, found).value) }
 }
 
 positional fn nested_if(c: &Checking.Checking, node: u32) depth Checking.most_nested bound Views.most {
@@ -645,7 +641,7 @@ positional fn nested_if(c: &Checking.Checking, node: u32) depth Checking.most_ne
     c.stop("optional values", node)
     return
   }
-  let ask = Steps.held(&c, Expressions.condition(&c, asked))
+  let ask = Operators.held(&c, Expressions.condition(&c, asked))
   if not c.goes_on() { return }
   let merged = written(&c, c.part(node, 1), c.tree.node(node).next, nowhere)
   let one = begin(&c)
@@ -743,14 +739,14 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   var to = own.end
   let is_small = first.kind.is_signed() and first.kind.bytes() < 8
   if is_small {
-    to = Steps.into(&c, to, .i64)
+    to = Operators.into(&c, to, .i64)
     from.after = c.draft.here()
-    from = Steps.into(&c, from, .i64)
+    from = Operators.into(&c, from, .i64)
   }
-  let most = Steps.held(&c, c.number(from.kind, limit - extra, c.draft.here()))
-  let one = if is_small then from.value else Steps.proved(&c, from, false, nowhere)
-  let sum = Steps.Made(op = .add, mode = .saturate, kind = from.kind, range = Bounds.full(from.kind))
-  let last = Steps.put(&c, sum, [one, most.value], from, most)
+  let most = Operators.held(&c, c.number(from.kind, limit - extra, c.draft.here()))
+  let one = if is_small then from.value else Operators.proved(&c, from, false, nowhere)
+  let sum = Operators.Made(op = .add, mode = .saturate, range = Bounds.full(from.kind))
+  let last = Operators.put(&c, sum, [one, most.value], from, most)
   exceeded(&c, Numbers.compared(&c, .greater, to, last, node).value, node, nth)
   return Rest(part = .turns, loop_ = own)
 }
@@ -762,7 +758,7 @@ positional fn is_changed(c: &Checking.Checking, name: u32) -> bool {
 
 // [found] as a value of its own.
 positional fn keep(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
-  var kept = Steps.held(&c, found)
+  var kept = Operators.held(&c, found)
   let _ = c.draft.constant_after(kept.after, kept.kind, 0, c.labels.c)
   kept.fresh = false
   kept.after = c.draft.here()
@@ -809,12 +805,12 @@ positional fn message(c: &Checking.Checking, nth: u32, keeps: bool) -> u32 {
   let own = c.functions.get(c.function) else { return 0 }
   let data = &c.module.data
   let from = data.count
-  Edited.put_all(&data, Pir.text(of = &c.module, symbol = c.module.name), &c.kept)
-  Edited.put_all(&data, ".", &c.kept)
-  Edited.put_all(&data, c.names.text(own.name), &c.kept)
-  Edited.put_all(&data, " loop ", &c.kept)
-  Edited.put_number(&data, nth, &c.kept)
-  Edited.put_all(&data, "\0", &c.kept)
+  c.kept.push_all(&data, Pir.text(of = &c.module, symbol = c.module.name))
+  c.kept.push_all(&data, ".")
+  c.kept.push_all(&data, c.names.text(own.name))
+  c.kept.push_all(&data, " loop ")
+  c.kept.put_number(&data, nth)
+  c.kept.push_all(&data, "\0")
   return Expressions.text(&c, from, keeps)
 }
 
@@ -862,12 +858,12 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
   let from = c.merged.count
   let pairs = c.pairs.count
   if l.asks == nowhere {
-    l.first = Steps.held(&c, l.first)
-    if not l.is_indexed { l.end = Steps.held(&c, l.end) }
+    l.first = Operators.held(&c, l.first)
+    if not l.is_indexed { l.end = Operators.held(&c, l.end) }
   }
   l.merged = written(&c, if l.asks == nowhere then l.body else l.node, c.tree.node(l.node).next, past(&c, l.node))
-  if l.count != nowhere { let _ = Edited.put(&c.merged, l.count, &c.kept) }
-  if l.over != nowhere { let _ = Edited.put(&c.merged, l.over, &c.kept) }
+  if l.count != nowhere { c.kept.push(&c.merged, l.count) }
+  if l.over != nowhere { c.kept.push(&c.merged, l.over) }
   l.merged.count = sat(c.merged.count - from)
   l.leaves = l.over != nowhere or may_leave(&c, l.body)
   Turns.start(&c, &l)
@@ -931,7 +927,7 @@ positional fn fresh(c: &Checking.Checking, merged: Pir.Span) {
     let local = c.locals.get(at) else { return }
     let type = c.draft.code.type(local.value)
     let value = c.draft.value(type, local.limits.meet(Bounds.full(type.kind)), local.label)
-    let _ = Edited.put(&c.args, value, &c.kept)
+    c.kept.push(&c.args, value)
     set(&c, at, value)
   }
 }
@@ -978,11 +974,11 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
     if l.is_indexed {
       let range = Bounds.between(0, l.turns - 1)
       let index = c.draft.value(Pir.single(kind = .u32), range, c.labels.k)
-      let _ = Edited.put(&c.args, index, &c.kept)
+      c.kept.push(&c.args, index)
       counter = counted(&c, &l, index, range)
     } else {
       counter = c.draft.value(Pir.single(kind = kind), l.range, l.name)
-      let _ = Edited.put(&c.args, counter, &c.kept)
+      c.kept.push(&c.args, counter)
     }
     if let known = &c.draft.about.items[counter] { known.counts = true }
   }
@@ -999,7 +995,7 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
   }
   if l.asks != nowhere {
     let from = c.draft.here()
-    Expressions.learn(&c, Steps.held(&c, Expressions.condition(&c, l.asks)), true)
+    Expressions.learn(&c, Operators.held(&c, Expressions.condition(&c, l.asks)), true)
     c.draft.cut(from)
     if how != .gains { Turns.reach(&c, &l, l.limit - 1) }
   } else {
@@ -1050,8 +1046,8 @@ positional fn counts_turn(c: &Checking.Checking, l: &Turns.Loop) {
   if l.over == nowhere {
     fault(&c, l.nth, false)
   } else {
-    let _ = Edited.put(&c.merged, 0, &c.kept)
-    let _ = Edited.put(&c.merged, l.over, &c.kept)
+    c.kept.push(&c.merged, 0)
+    c.kept.push(&c.merged, l.over)
     set(&c, l.over, c.draft.constant(.bool, 1, c.labels.c))
     flag(&c, breaks)
   }
@@ -1067,7 +1063,7 @@ positional fn counts_turn(c: &Checking.Checking, l: &Turns.Loop) {
     return
   }
   let rest = written(&c, l.body, c.tree.node(l.body).next, nowhere)
-  let _ = Edited.put(&c.merged, l.count, &c.kept)
+  c.kept.push(&c.merged, l.count)
   let guard = enter(&c, Pir.Span(at = rest.at, count = sat(rest.count + 1)))
   let single = c.draft.constant(.u32, 1, c.labels.c)
   set(&c, l.count, c.draft.put(next, [turns, single], Pir.single(kind = .u32), Bounds.full(.u32), c.labels.t))
@@ -1082,14 +1078,14 @@ positional fn asked(c: &Checking.Checking, l: &Turns.Loop) -> u32 {
   let mark = c.learned.mark()
   let from = c.saved.count
   let args = c.args.count
-  for k in 0..l.merged.count { let _ = Edited.put(&c.saved, current(&c, l.merged, k), &c.kept) }
+  for k in 0..l.merged.count { c.kept.push(&c.saved, current(&c, l.merged, k)) }
   fresh(&c, l.merged)
   for k in 0..l.merged.count {
     c.draft.code.replace(c.args.get(wrap(args + k)) else nowhere, c.saved.get(wrap(from + k)) else nowhere)
   }
   Turns.reach(&c, &l, l.limit)
   Turns.stand(&c, &l)
-  let ask = Steps.held(&c, Expressions.condition(&c, l.asks)).value
+  let ask = Operators.held(&c, Expressions.condition(&c, l.asks)).value
   for k in 0..l.merged.count {
     set(&c, c.merged.get(wrap(l.merged.at + k)) else nowhere, c.saved.get(wrap(from + k)) else nowhere)
   }
@@ -1143,11 +1139,11 @@ positional fn put_turns(c: &Checking.Checking, l: &Turns.Loop) {
       set(&c, more, stays)
     } else {
       set(&c, more, c.draft.constant(.bool, 0, c.labels.c))
-      let _ = Edited.put(&c.merged, more, &c.kept)
-      if counts { let _ = Edited.put(&c.merged, counter, &c.kept) }
+      c.kept.push(&c.merged, more)
+      if counts { c.kept.push(&c.merged, counter) }
       for k in 0..l.merged.count {
         let at = c.merged.get(wrap(l.merged.at + k)) else 0
-        if at != 0 { let _ = Edited.put(&c.merged, at, &c.kept) }
+        if at != 0 { c.kept.push(&c.merged, at) }
       }
       let all = Pir.Span(at = merged, count = sat(c.merged.count - merged))
       let one = begin(&c)
@@ -1160,10 +1156,10 @@ positional fn put_turns(c: &Checking.Checking, l: &Turns.Loop) {
     again(&c, &l, counter, more)
   }
   let reads = c.args.count
-  if counts { let _ = Edited.put(&c.args, (c.locals.get(counter) else Checking.Local()).value, &c.kept) }
-  for k in 0..l.merged.count { let _ = Edited.put(&c.args, current(&c, l.merged, k), &c.kept) }
+  if counts { c.kept.push(&c.args, (c.locals.get(counter) else Checking.Local()).value) }
+  for k in 0..l.merged.count { c.kept.push(&c.args, current(&c, l.merged, k)) }
   let last = (c.locals.get(more) else Checking.Local()).value
-  if last != nowhere { let _ = Edited.put(&c.args, last, &c.kept) }
+  if last != nowhere { c.kept.push(&c.args, last) }
   c.draft.end(
     went.region,
     Pir.Step(op = .next, traits = if last == nowhere then .none else .optional),
@@ -1172,17 +1168,13 @@ positional fn put_turns(c: &Checking.Checking, l: &Turns.Loop) {
   let _ = c.draft.shut(was)
   // What the first turn begins with, and what is there behind the last.
   let first = c.args.count
-  if counts { let _ = Edited.put(&c.args, l.first.value, &c.kept) }
+  if counts { c.kept.push(&c.args, l.first.value) }
   for k in 0..l.merged.count {
-    let _ = Edited.put(&c.args, (c.ended.get(wrap(l.starts + k)) else Checking.End()).value, &c.kept)
+    c.kept.push(&c.args, (c.ended.get(wrap(l.starts + k)) else Checking.End()).value)
   }
   let results = c.args.count
   if counts {
-    let _ = Edited.put(
-      &c.args,
-      c.draft.value(Pir.single(kind = l.type.kind), Bounds.full(l.type.kind), l.name),
-      &c.kept,
-    )
+    c.kept.push(&c.args, c.draft.value(Pir.single(kind = l.type.kind), Bounds.full(l.type.kind), l.name))
   }
   fresh(&c, l.merged)
   let turns = if l.is_indexed then l.turns else if counts then l.limit else l.limit + 1

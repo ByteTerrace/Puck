@@ -426,7 +426,10 @@ public static class Program {
         try {
             File.WriteAllBytes(trial, grown);
             for (var round = 0; round < Rounds; round++) {
-                using var process = System.Diagnostics.Process.Start(MachineTrials.Host, [typeof(Program).Assembly.Location, "seed", trial]);
+                var start = MachineTrials.Itself(typeof(Program).Assembly.Location, ["seed", trial]);
+                // What it says of the sources belongs on this console.
+                start.CreateNoWindow = false;
+                using var process = System.Diagnostics.Process.Start(start)!;
                 process.WaitForExit();
                 if (process.ExitCode == 0) {
                     File.WriteAllBytes(file, File.ReadAllBytes(trial));
@@ -478,11 +481,12 @@ public static class Program {
         foreach (var m in result.Modules.Values) {
             Console.WriteLine($"module {m.Name} {(m.Code is null ? "no image (non-Puck imports require executable linking)" : $"image {m.Image}{(m.UpperImage == m.Image ? "" : $" upper image {m.UpperImage}")}")} interface {m.Interface.Hash} build {m.BuildKey}");
         }
+        static string Tick(ulong longest) => CallTime.Of(longest).Text(n => $"{n:0.0} ns");
         foreach (var w in result.Worlds) {
             Console.WriteLine(w.Plan.Kind == Formats.PlanKind.Node ? $"node {w.World} plan {w.Plan.Hash} (digest in {Path.Combine(output, "w", w.World)}) os {w.Plan.Os.ToString().ToLowerInvariant()}, stack {w.Plan.Budget.StackBytes} bytes, pools (bytes) {string.Join(", ", w.Plan.Budget.Pools.Select(p => $"{p.Name} {p.Bytes}"))}"
-                : $"world {w.World} plan {w.Plan.Hash} (digest in {Path.Combine(output, "w", w.World)}) sim {w.Plan.SimPlan} cpu {w.Plan.Budget.CpuNeed} of {w.Plan.Budget.CpuDeclared} bytes, longest estimated tick {w.Longest(X64.Zen2.Core, 1) / 1000} ns, stack {w.Plan.Budget.StackBytes} bytes");
+                : $"world {w.World} plan {w.Plan.Hash} (digest in {Path.Combine(output, "w", w.World)}) sim {w.Plan.SimPlan} cpu {w.Plan.Budget.CpuNeed} of {w.Plan.Budget.CpuDeclared} bytes, longest estimated tick {Tick(w.Longest(X64.Zen2.Core, 1))}, stack {w.Plan.Budget.StackBytes} bytes");
             foreach (var (key, module, time) in w.Ticks()) {
-                Console.WriteLine($"  {module}{(key == module ? "" : $" of {key}")}: longest estimated tick {time / 1000.0:0.0} ns");
+                Console.WriteLine($"  {module}{(key == module ? "" : $" of {key}")}: longest estimated tick {Tick(time)}");
             }
             foreach (var d in w.Dropped) {
                 Console.WriteLine($"  switching to this plan may drop {d}");

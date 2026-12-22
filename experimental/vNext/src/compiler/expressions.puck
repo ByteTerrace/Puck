@@ -12,8 +12,9 @@ import Kinds
 import Learned
 import Numbers
 import Pir
-import Steps
+import Operators
 import Sha256
+import Types
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -160,7 +161,7 @@ positional fn deferred(
   node: u32,
 ) -> Checking.Found {
   let kind = c.draft.code.type(local.low).kind
-  if c.range(found).within(Bounds.full(kind)) { return Steps.into(&c, found, kind) }
+  if c.range(found).within(Bounds.full(kind)) { return Operators.into(&c, found, kind) }
   return never(&c, "not proved: a sum in its type", node)
 }
 
@@ -214,8 +215,10 @@ export positional fn said(c: &Checking.Checking, node: u32) -> Checking.Said {
   if not kind.is_integer() and not kind.is_fixed() and kind != .bool {
     c.stop("floating-point numbers and addresses", node)
   }
-  let limits = if ranged then ends(&c, node, kind) else Bounds.full(kind)
-  return Checking.Said(type = c.plain(kind), kind = kind, limits = limits, is_limited = ranged)
+  if not ranged { return Checking.Said(type = c.plain(kind), kind = kind, limits = Bounds.full(kind)) }
+  let limits = ends(&c, node, kind)
+  let own = Types.Type(form = .plain, kind = kind, lanes = 1, low = c.limit(limits.low), high = c.limit(limits.high))
+  return Checking.Said(type = c.entered(own), kind = kind, limits = limits)
 }
 
 // The limits that a type of [kind] says at [node].
@@ -274,8 +277,8 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   if text == "~" {
     let b = if Numbers.is_bare(a) and want.kind != .none then Numbers.settled(&c, a, want.kind, node) else a
     if Numbers.is_bare(b) or not b.kind.is_integer() { return never(&c, "`~` of other values", node) }
-    let what = Steps.Made(op = .complement, kind = b.kind, range = Bounds.full(b.kind))
-    return Steps.work(&c, what, b, Checking.Found())
+    let what = Operators.Made(op = .complement, range = Bounds.full(b.kind))
+    return Operators.work(&c, what, b, Checking.Found())
   }
   if a.gives == .fraction {
     var turned = a
@@ -391,11 +394,11 @@ export positional fn learn(c: &Checking.Checking, of: Checking.Found, holds: boo
 // `and` or `or`: the second is only asked where the first says so, or runs all the same where it can.
 positional fn both(c: &Checking.Checking, left: u32, right: u32, is_and: bool) -> Checking.Found {
   let op: Pir.Op = if is_and then .bits_and else .bits_or
-  let a = Steps.held(&c, condition(&c, left))
+  let a = Operators.held(&c, condition(&c, left))
   let mark = c.learned.mark()
   learn(&c, a, is_and)
   let was = c.draft.open()
-  let b = Steps.held(&c, condition(&c, right))
+  let b = Operators.held(&c, condition(&c, right))
   let own = c.draft.shut(was)
   let _ = c.learned.leave(&c.draft, mark)
   if not c.goes_on() { return Checking.Found() }
@@ -437,7 +440,7 @@ positional fn conditional(c: &Checking.Checking, node: u32, want: Checking.Want)
   if asked.gives == .number and c.function == nowhere {
     return expression(&c, c.part(node, if asked.range.low != 0 then 1 else 2), want)
   }
-  let ask = Steps.held(&c, asked)
+  let ask = Operators.held(&c, asked)
   let mark = c.learned.mark()
   learn(&c, ask, true)
   let was = c.draft.open()
@@ -482,22 +485,22 @@ export positional fn choice(
   if want.exact and a.kind.is_integer() and b.kind.is_integer() {
     let kind = Numbers.meeting(&c, a, b)
     if kind == .none { return never(&c, "numbers of more than 128 bits", node) }
-    a = Steps.into(&c, a, kind)
-    b = Steps.into(&c, b, kind)
+    a = Operators.into(&c, a, kind)
+    b = Operators.into(&c, b, kind)
   }
   if a.kind.is_fixed() and not Fixed.stored(&c, a, b, node) { return Checking.Found() }
   let range = a.range.join(b.range)
   let paired = Numbers.common(&c, a, b)
-  a = Steps.held(&c, paired.a)
-  b = Steps.held(&c, paired.b)
+  a = Operators.held(&c, paired.a)
+  b = Operators.held(&c, paired.b)
   if not c.goes_on() { return Checking.Found() }
   if a.kind != b.kind { return never(&c, "not proved: operands of one type", node) }
   if a.ease != .asked and b.ease != .asked {
     c.draft.hoist(yes)
     c.draft.hoist(no)
-    var made = Steps.put(
+    var made = Operators.put(
       &c,
-      Steps.Made(op = .select, kind = a.kind, range = range, early = true),
+      Operators.Made(op = .select, range = range, early = true),
       [ask.value, a.value, b.value],
       a,
       b,
@@ -519,7 +522,7 @@ export positional fn choice(
 export positional fn by_data(c: &Checking.Checking, of: Checking.Found, counts: bool) -> bool {
   if not of.fresh or of.gives != .value { return true }
   c.widens.clear()
-  let _ = Edited.put(&c.widens, of.value, &c.kept)
+  c.kept.push(&c.widens, of.value)
   while c.widens.count > 0 bound nowhere {
     let value = c.widens.pop() else { break }
     let known = c.draft.known(value)
@@ -528,8 +531,8 @@ export positional fn by_data(c: &Checking.Checking, of: Checking.Found, counts: 
     let is_joined = ask.op == .bits_and or ask.op == .bits_or or ask.op == .complement
     if is_joined {
       if known.fresh & 1 == 0 or (ask.op != .complement and known.fresh & 2 == 0) { return true }
-      let _ = Edited.put(&c.widens, ask.a, &c.kept)
-      if ask.op != .complement { let _ = Edited.put(&c.widens, ask.b, &c.kept) }
+      c.kept.push(&c.widens, ask.a)
+      if ask.op != .complement { c.kept.push(&c.widens, ask.b) }
     } else if counts and steady(&c, ask.a, known.fresh & 1 != 0) and steady(&c, ask.b, known.fresh & 2 != 0) {
       continue
     } else if ask.op != .equal and ask.op != .unequal {
@@ -705,8 +708,8 @@ positional fn extreme(
   if want.exact {
     let kind = Numbers.meeting(&c, paired.a, paired.b)
     if kind == .none { return never(&c, "numbers of more than 128 bits", node) }
-    paired.a = Steps.into(&c, paired.a, kind)
-    paired.b = Steps.into(&c, paired.b, kind)
+    paired.a = Operators.into(&c, paired.a, kind)
+    paired.b = Operators.into(&c, paired.b, kind)
   }
   return Numbers.extreme(&c, op, paired.a, paired.b, node)
 }
@@ -732,10 +735,10 @@ positional fn clamped(c: &Checking.Checking, node: u32, want: Checking.Want) -> 
     if not want.exact { return never(&c, "`clamp` between limits of other types", node) }
     let part = Numbers.meeting(&c, value, low)
     if part == .none { return never(&c, "numbers of more than 128 bits", node) }
-    let kind = Numbers.meeting(&c, Steps.into(&c, value, part), high)
+    let kind = Numbers.meeting(&c, Operators.into(&c, value, part), high)
     if kind != value.kind { return never(&c, "`clamp` between limits of other types", node) }
-    low = Steps.into(&c, low, kind)
-    high = Steps.into(&c, high, kind)
+    low = Operators.into(&c, low, kind)
+    high = Operators.into(&c, high, kind)
   }
   return Numbers.limited(&c, value, low, high, node)
 }
@@ -806,8 +809,8 @@ positional fn cut(c: &Checking.Checking, found: Checking.Found, kind: Kinds.Kind
   if Numbers.is_bare(found) or found.gives == .number {
     return c.number(kind, Bounds.cyclic(kind, found.range.low), found.after)
   }
-  if c.range(found).within(Bounds.full(kind)) { return Steps.into(&c, found, kind) }
-  return Steps.convert(&c, .wrap, found, kind, Bounds.full(kind))
+  if c.range(found).within(Bounds.full(kind)) { return Operators.into(&c, found, kind) }
+  return Operators.convert(&c, .wrap, found, kind, Bounds.full(kind))
 }
 
 /// The low bits of what [node] gives. Those of a sum, a product and of bits are made of the low bits of its parts.
@@ -873,16 +876,12 @@ positional fn call(c: &Checking.Checking, at: u32, node: u32) -> Checking.Found 
     if named != (if to.is_positional then "" else c.names.text(param.name)) {
       return never(&c, "not proved: a name for each argument", one)
     }
-    let found = Steps.held(&c, fitted(&c, c.part(one, 0), param.type))
+    let found = Operators.held(&c, fitted(&c, c.part(one, 0), param.type))
     if not c.goes_on() { return found }
-    let _ = Edited.put(
-      &c.args,
-      if found.kind.is_integer() then Steps.proved(&c, found, false, nowhere) else found.value,
-      &c.kept,
-    )
+    c.kept.push(&c.args, if found.kind.is_integer() then Operators.proved(&c, found, false, nowhere) else found.value)
   }
   c.cuts = outer
-  let _ = Edited.put(&c.calls, at, &c.kept)
+  c.kept.push(&c.calls, at)
   let reads = Pir.rows(of = c.args.items, span = args) else c.args.items[0..0]
   let row = Pir.Step(op = .call, symbol = c.symbol(to.name))
   let none = c.draft.code.no_values()
@@ -891,7 +890,7 @@ positional fn call(c: &Checking.Checking, at: u32, node: u32) -> Checking.Found 
     let _ = c.draft.code.append(row, reads, none, c.draft.region)
   } else {
     let made = c.draft.put(row, reads, Pir.single(kind = to.gives.kind), to.gives.limits, c.labels.r)
-    found = c.value(made, to.gives.type, c.draft.code.maker(made))
+    found = c.value(made, c.plain(to.gives.kind), c.draft.code.maker(made))
     found.fresh = true
   }
   found.ease = .asked
@@ -932,10 +931,9 @@ export positional fn text(c: &Checking.Checking, from: u32, keeps: bool) -> u32 
   if not keeps or any(for table in c.module.tables.used() { table.name == symbol }) {
     data.count = from
   } else {
-    let _ = Edited.put(
+    c.kept.push(
       &c.module.tables,
       Pir.Table(name = symbol, type = type, count = u32(min(length(bytes), greatest(u32))), at = from),
-      &c.kept,
     )
   }
   return symbol

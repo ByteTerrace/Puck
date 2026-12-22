@@ -16,6 +16,7 @@ import Literals
 import Maps
 import Measures
 import Memory
+import Pens
 import Programs
 import Reader
 import Rooms
@@ -638,10 +639,16 @@ positional fn begins_well(w: &Work, new: Part, to: Value) -> bool {
 
 // Carries a seat, a port, a question or an answer of the world over whose type changed (`spec/layout.md` §7). Returns
 // `false` for any other member, or if the edit is refused. None of them holds state of a module, so they refuse next to
-// none: seats and ports are filled by the next input, a question keeps its world and is forgotten only if its type
+// none: seats and ports are filled by the next input, a seat keeps who has a place that is still there, a question keeps its world and is forgotten only if its type
 // changed, and the rows of an answer keep who asked and what was decided last.
 positional fn in_flight(w: &Work, o: Value, new: Part, n: Value) -> bool {
-  if starts(new.key, "seat_") or starts(new.key, "port_") { return true }
+  if starts(new.key, "port_") { return true }
+  if starts(new.key, "seat_") {
+    let had = named(w.type(o.of).parts, "players") else { return true }
+    let has = named(w.type(n.of).parts, "players") else { return true }
+    w.copy(o, had.at, n, has.at, min(w.type(had.of).bytes, w.type(has.of).bytes))
+    return true
+  }
   if starts(new.key, "ask_") {
     w.copy(o, 0, n, 0, record_at)
     let records = w.type(o.of).parts[1] else { return true }
@@ -1181,39 +1188,51 @@ positional fn mended(w: &Work, was: Type, n: Value, now: Type) -> bool {
 
 // ---- A whole plan
 
-// The blocks of a plan, from the text that [derive] takes. The table is to have room for the types that they say.
-positional fn blocks_of(w: &Work, text: [u8]) -> &[Part]? {
-  let r = stack(Reader.Cursor)
-  r.open(text)
-  let blocks: &[Part] = w.zeros(r.entries())
-  for i in 0..length(blocks) {
-    let one = Part(
-      key = r.string(),
-      number = r.long(),
-      was = w.next_names(&r),
-      at = r.word(),
-      begins = r.byte() != 0,
-      start = r.bytes(),
+/// A block of a plan and what a migration has to know of it.
+export struct Block {
+  key: [u8]
+  begin: u64 = nothing   /// the export that begins it, or 32 ones
+  was: [[u8]] = []       /// the earlier keys
+  at: u32                /// where it lies in the arena
+  migrates: bool         /// whether it has a `migrate`
+  layout: [u8]           /// the descriptor of its layout
+}
+
+/// Writes or reads blocks.
+export positional fn pass_blocks(p: &Pens.Pen, items: [Block]) -> [Block] {
+  return p.list(items = items, each = (b) {
+    Block(
+      key = p.string(b.key),
+      begin = p.long(b.begin),
+      was = p.strings(b.was),
+      at = p.word(b.at),
+      migrates = p.flag(b.migrates),
+      layout = p.long_text(b.layout),
     )
-    w.most = min(w.most + types_in(one.start), most_types)
-    blocks[i] = one
+  })
+}
+
+// The blocks as the walk takes them. The table is to have room for the types that they say.
+positional fn parts_of(w: &Work, blocks: [Block]) -> &[Part] {
+  let parts: &[Part] = w.zeros(length(blocks))
+  for i in 0..min(length(parts), length(blocks)) {
+    let b = blocks[i]
+    parts[i] = Part(key = b.key, number = b.begin, was = b.was, at = b.at, begins = b.migrates, start = b.layout)
+    w.most = min(w.most + types_in(b.layout), most_types)
   }
-  if r.cut { return none }
-  return blocks
+  return parts
 }
 
 /// Derives the program that takes the state of the blocks [before] to the blocks [after] into [to], with memory from
-/// [from]. Each text has the number of blocks in 32 bits, and for each its key, the export that begins it in 64 bits,
-/// or 32 ones, its earlier keys as a descriptor says them, where it lies in the arena in 32 bits, a byte that is not
-/// zero if it has a `migrate`, and its layout descriptor with the length in 32 bits.
+/// [from].
 ///
 /// [cuts] is an author's own run, which holds or drops what no longer fits and tells of it. Returns `false` if there is
-/// no memory or a text is none, and `true` also where the edit is refused.
-export fn derive(before: [u8], after: [u8], cuts: bool, to: &Derived, from: &Memory.Source) -> bool {
+/// no memory or a layout is none, and `true` also where the edit is refused.
+export fn derive(before: [Block], after: [Block], cuts: bool, to: &Derived, from: &Memory.Source) -> bool {
   let w = stack(Work)
   w.from = from
-  let was = w.blocks_of(before) else { return false }
-  let now = w.blocks_of(after) else { return false }
+  let was = w.parts_of(before)
+  let now = w.parts_of(after)
   w.types = w.zeros(w.most)
   if not w.blocks(was, now, cuts) or w.short { return false }
   to = w.to

@@ -94,7 +94,7 @@ export flags Traits: u8 {
 }
 
 /// What a step does. Its [Step.operands] are named here in their order, and stand in one list whatever they are for.
-/// [text] in PirText has the spelling of each.
+/// `Steps.all` describes each.
 export enum Op: u8 {
   nothing = 0            /// No step: what room from a source holds before one is written there.
   constant = 1           /// Gives the lanes at [Step.extra] in [Body.numbers].
@@ -205,6 +205,21 @@ export enum Op: u8 {
   leave = 96             /// Ends the function with its results.
 }
 
+/// Whether [op] is [first], [last] or one that [Op] has between them.
+export positional fn within(op: Op, first: Op, last: Op) -> bool { return u8(op) >= u8(first) and u8(op) <= u8(last) }
+
+/// Whether [op] makes one number of two, by [Step.mode] where that says anything.
+export positional fn is_binary(op: Op) -> bool { return op.within(.add, .rotate_right) }
+
+/// Whether [op] compares two values.
+export positional fn is_comparison(op: Op) -> bool { return op.within(.equal, .at_least) }
+
+/// Whether the two operands of [op] can trade places. Those of floating-point numbers can too, but for which of two
+/// that are no numbers comes out.
+export positional fn trades(op: Op) -> bool {
+  return op == .add or op == .multiply or op.within(.least, .bits_xor) or op == .equal or op == .unequal
+}
+
 /// A step: one instruction. What it does not use is zero.
 export struct Step {
   op: Op = .nothing
@@ -226,7 +241,7 @@ export struct Step {
   /// How many operands of a [Op.call] the functions among its fillers change. They follow the arguments.
   carried: u32 = 0
   shared: u32 = 0  /// How many of them those functions only read. They come last.
-  /// Where in a source it comes from: a number that only who gave it reads, or 0.
+  /// Where it comes from: a number that only who gave it reads, or 0. In a module it is one of [Module.marks].
   mark: u32 = 0
   number: i64 = 0  /// The number that its [op] speaks of.
 }
@@ -355,6 +370,12 @@ export struct Shape {
   align: u32 = 0  /// The least alignment of the whole in bytes, for one with parts.
 }
 
+/// Where a step comes from: a step of what the module was made of, by a number that only who gave it reads.
+export struct Mark {
+  step: u32 = 0
+  call: u32 = 0  /// The outermost call in whose place the step stands, or 0.
+}
+
 /// A module. [Module.symbols] 0 is the empty name and [Module.shapes] 0 stands for no shape, so that a zero says that
 /// there is none.
 export struct Module {
@@ -384,6 +405,7 @@ export struct Module {
   distances: Lists.List(Distance)
   fillers: Lists.List(Filler)
   names: Lists.List(u8)          /// The bytes of the names of values.
+  marks: Lists.List(Mark)        /// Where steps come from, if anyone asks. The first stands for nowhere.
 }
 
 /// The code of one function, to read. The numbers in it count from the beginning of these views.

@@ -52,12 +52,18 @@ export enum Fault: u32 {
 /// The most types of a draft.
 export const most_types: u32 = 1 << 24
 
+/// What a type takes, as a [Measures.Extent] says it, where zero stands for a type that is not written yet.
+export struct Taken { bytes: u32 in 0..=Measures.most = 0 align: u32 in 0..=Measures.most_align = 0 }
+
+fn taken(all: Measures.Extent) -> Taken { return Taken(bytes = all.bytes, align = all.align) }
+fn extent(of: Taken) -> Measures.Extent { return Measures.Extent(bytes = of.bytes, align = max(of.align, 1)) }
+
 /// What the writer keeps of each type that it wrote: its record in the descriptor, what it takes, and for a struct
 /// where its members begin.
 export struct Known {
   at: u32 = 0
   end: u32 = 0
-  all: Measures.Extent = Measures.Extent()
+  all: Taken = Taken()
   kind: u32 = 0
   of: u32 = 0          /// the element of an array
   count: u32 = 0       /// the members of a struct, or the elements of an array
@@ -266,7 +272,7 @@ positional fn one_type(s: &Work) -> Known {
   if kind == bounded {
     one.kind = tag >> 8
     one.limited = true
-    one.all = s.number(one.kind, .kind)
+    one.all = taken(all = s.number(one.kind, .kind))
     let low = s.carry(one.all.bytes)
     let high = s.carry(one.all.bytes)
     if not has_range(one.kind)
@@ -284,25 +290,25 @@ positional fn one_type(s: &Work) -> Known {
     let of = s.known_at(one.of)
     if kind == vector {
       if Measures.width(kind = of.kind) == 0 { s.refuse(.order) }
-      one.all = s.sized(of.all.vector(lanes = one.count, gpu = s.gpu))
+      one.all = taken(all = s.sized(extent(of = of.all).vector(lanes = one.count, gpu = s.gpu)))
     } else if kind == array {
       if one.count == 0 { s.refuse(.size) }
-      one.all = s.sized(of.all.array(one.count))
+      one.all = taken(all = s.sized(extent(of = of.all).array(one.count)))
       one.makes = of.makes
     } else {
       s.carry_start(of.all.bytes)
-      let laid = of.all.pool(slots = one.count, makes = of.makes) else {
+      let laid = extent(of = of.all).pool(slots = one.count, makes = of.makes) else {
         s.refuse(.size)
         return one
       }
-      one.all = laid.all
+      one.all = taken(all = laid.all)
       one.makes = true
     }
   } else if kind == handle {
     let _ = s.carry_string()
     one.count = s.carry_word()
     if one.count == 0 or one.count > Measures.most_slots { s.refuse(.size) }
-    one.all = Measures.Extent(bytes = Measures.handle_bytes, align = 8)
+    one.all = taken(all = Measures.Extent(bytes = Measures.handle_bytes, align = 8))
   } else if kind == record or kind == factual {
     let members = stack(Measures.Extent)
     one.kind = record
@@ -313,17 +319,17 @@ positional fn one_type(s: &Work) -> Known {
       let _ = s.carry_string()
       let of = s.known_at(s.carry_type())
       let _ = s.take(4)
-      if let at = members.place(of.all) { s.put_word(at) } else { s.refuse(.size) }
+      if let at = members.place(extent(of = of.all)) { s.put_word(at) } else { s.refuse(.size) }
       s.carry_keys()
       one.makes = one.makes or of.makes
     })
     s.carry_keys()
     if kind == factual { s.carry_facts(one) }
-    one.all = s.sized(members.closed())
+    one.all = taken(all = s.sized(members.closed()))
   } else if kind == named {
-    one.all = s.enum_type()
+    one.all = taken(all = s.enum_type())
   } else {
-    one.all = s.number(kind, .form)
+    one.all = taken(all = s.number(kind, .form))
   }
   return one
 }
@@ -446,14 +452,14 @@ positional fn enum_type(s: &Work) -> Measures.Extent {
           if s.carry_word() > 1 { s.refuse(.form) }
           s.carry_start(of.all.bytes)
           holds = true
-          held.hold(of.all)
+          held.hold(extent(of = of.all))
         }
         if s.carry_bare(was) > 0 { bare = true }
       }
     })
   }
   if form == 2 and not holds and not bare { s.refuse(.form) }
-  if not holds { return under.all }
+  if not holds { return extent(of = under.all) }
   let all = held.tagged() else { return s.sized(none) }
   if under.kind != 2 { s.refuse(.size) }
   return all.all
@@ -663,7 +669,7 @@ positional fn write_runs(s: &Work, root: u32, image: [u8]) {
     // The element of an array of arrays is that of the innermost.
     var of = one
     while of.kind == array bound most_types { of = s.known_at(of.of) }
-    let step = of.all.stride()
+    let step = extent(of = of.all).stride()
     let end = at + one.all.bytes
     let value = image[at..end] else ""
     let element = value[0..step] else ""

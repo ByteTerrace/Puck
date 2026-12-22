@@ -6,7 +6,7 @@ namespace Puck.Compiler;
 
 /// <summary>
 /// Tells a function what every call of it hands over: where all arguments of a parameter lie in a smaller range than its type has, the function begins
-/// with a proof of that range.
+/// with a proof of that range, and its loops have the limits that follow (<see cref="LoopLimits"/>).
 /// </summary>
 /// <remarks>
 /// Interprocedural range propagation (Callahan, Cooper, Kennedy, and Torczon, <i>Interprocedural Constant Propagation</i>, 1986, with ranges for constants).
@@ -21,10 +21,15 @@ static class ArgumentRanges {
         List<string> Callees(Function f) => [.. Bodies.Own.Of(f).Sites.Calls.Select(c => c.Callee).Where(functions.ContainsKey)];
         foreach (var callee in m.Functions.SelectMany(Callees)) callers[callee]++;
         var given = new Dictionary<string, Range[]>(StringComparer.Ordinal);
+        var known = new Dictionary<string, Dictionary<string, Range>>(StringComparer.Ordinal);
         var ready = new Queue<string>(callers.Where(c => c.Value == 0).Select(c => c.Key));
         while (ready.TryDequeue(out var name)) {
             var f = functions[name];
-            if (given.TryGetValue(name, out var ranges) && !kept.Contains(name)) functions[name] = f = Told(f, ranges);
+            if (given.TryGetValue(name, out var ranges) && !kept.Contains(name)) {
+                // A view's length keeps its name, so a loop over the view is told the range by that.
+                known[name] = f.Params.Zip(ranges).Where(g => !g.Second.IsEmpty).ToDictionary(g => g.First.Name, g => g.Second, StringComparer.Ordinal);
+                functions[name] = f = Told(f, ranges);
+            }
             if (Callees(f) is not { Count: > 0 } callees) continue;
             var bounds = Selector.Bounds(m, f);
             foreach (var c in Rewrite.All(f.Body).OfType<Call>().Where(c => functions.TryGetValue(c.Callee, out var g) && !kept.Contains(c.Callee) && Told(g))) {
@@ -37,7 +42,7 @@ static class ArgumentRanges {
                 if (--callers[callee] == 0) ready.Enqueue(callee);
             }
         }
-        return m with { Functions = m.Functions.Select(f => functions[f.Name]).ToArray() };
+        return m with { Functions = m.Functions.Select(f => LoopLimits.Run(m, functions[f.Name], known.GetValueOrDefault(f.Name))).ToArray() };
     }
 
     static bool Counts(PType t) => t.IsInt;

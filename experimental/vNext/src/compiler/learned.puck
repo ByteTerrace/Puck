@@ -160,7 +160,7 @@ positional fn is_sum(op: Pir.Op) -> bool {
 positional fn set(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
   let known = &d.about.items[value] else { return }
   if known.range != range {
-    let _ = Edited.put(&l.changed, (value, known.range, known.seen), &d.code.room)
+    d.code.room.push(&l.changed, (value, known.range, known.seen))
     known.range = range
   }
   known.seen = l.changes
@@ -218,7 +218,7 @@ positional fn reach(l: &Learned, d: &Draft.Draft, value: u32, far: i256) {
   if known.turn == l.turn and known.way >= far { return }
   known.turn = l.turn
   known.way = far
-  let _ = Edited.put(&l.way, value, &d.code.room)
+  d.code.room.push(&l.way, value)
 }
 
 /// The most that is known of how much greater [b] is than [a]. In code that nothing reaches it is any number.
@@ -328,14 +328,14 @@ export positional fn leave(l: &Learned, d: &Draft.Draft, to: Mark) -> Kept {
   let room = &d.code.room
   for k in to.facts..max(l.facts.count, to.facts) {
     let fact = l.facts.get(k) else { break }
-    let _ = Edited.put(&l.kept_facts, fact, &room)
+    room.push(&l.kept_facts, fact)
   }
   l.facts.count = min(l.facts.count, to.facts)
   while l.changed.count > to.changed bound nowhere {
     let was = l.changed.pop() else { break }
     let known = &d.about.items[was.value] else { break }
     // The last of the changes comes first here, so that is the one that counts.
-    let _ = Edited.put(&l.kept_ranges, (was.value, known.range, known.seen), &room)
+    room.push(&l.kept_ranges, (was.value, known.range, known.seen))
     known.range = was.range
     known.seen = was.seen
   }
@@ -348,7 +348,7 @@ export positional fn leave(l: &Learned, d: &Draft.Draft, to: Mark) -> Kept {
 export positional fn again(l: &Learned, d: &Draft.Draft, kept: Kept) {
   for k in 0..kept.facts.count {
     let fact = l.kept_facts.get(wrap(kept.facts.at + k)) else { break }
-    let _ = Edited.put(&l.facts, fact, &d.code.room)
+    d.code.room.push(&l.facts, fact)
   }
   for k in 0..kept.ranges.count {
     let one = l.kept_ranges.get(wrap(kept.ranges.at + k)) else { break }
@@ -364,7 +364,7 @@ export positional fn either(l: &Learned, d: &Draft.Draft, a: Kept, b: Kept) {
     for m in 0..b.facts.count {
       let other = l.kept_facts.get(wrap(b.facts.at + m)) else { break }
       if other.low == fact.low and other.high == fact.high {
-        let _ = Edited.put(&l.facts, (fact.low, fact.high, min(fact.gap, other.gap)), &d.code.room)
+        d.code.room.push(&l.facts, (fact.low, fact.high, min(fact.gap, other.gap)))
       }
     }
   }
@@ -402,7 +402,7 @@ export positional fn learn(l: &Learned, d: &Draft.Draft, a: u32, more: i256, b: 
   let x = term(&d, a)
   let y = term(&d, b)
   if x.of == nowhere or y.of == nowhere or x.of == y.of { return }
-  let _ = Edited.put(&l.facts, (x.of, y.of, sat(sat(x.plus + more) - y.plus)), &d.code.room)
+  d.code.room.push(&l.facts, (x.of, y.of, sat(sat(x.plus + more) - y.plus)))
   wrap(l.changes += 1)
 }
 
@@ -461,9 +461,9 @@ positional fn pass(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range
 
 /// Makes [value] known as the condition [op] of [a] and [b].
 export positional fn ask(l: &Learned, d: &Draft.Draft, value: u32, op: Pir.Op, a: u32, b: u32) {
-  if l.asks.count == 0 { let _ = Edited.put(&l.asks, (.nothing, 0, 0), &d.code.room) }
+  if l.asks.count == 0 { d.code.room.push(&l.asks, (.nothing, 0, 0)) }
   let known = &d.about.items[value] else { return }
-  known.ask = Edited.put(&l.asks, (op, a, b), &d.code.room)
+  known.ask = d.code.room.put(&l.asks, (op, a, b))
 }
 
 /// The comparison that holds where [op] does not.
@@ -478,7 +478,7 @@ export positional fn opposite(op: Pir.Op) -> Pir.Op {
 /// Learns what it says that [condition] holds, or that it does not.
 export positional fn narrow(l: &Learned, d: &Draft.Draft, condition: u32, holds: bool) {
   l.todo.clear()
-  let _ = Edited.put(&l.todo, (condition, holds), &d.code.room)
+  d.code.room.push(&l.todo, (condition, holds))
   while l.todo.count > 0 bound nowhere {
     let one = l.todo.pop() else { return }
     let known = Draft.known(&d, one.condition)
@@ -486,11 +486,11 @@ export positional fn narrow(l: &Learned, d: &Draft.Draft, condition: u32, holds:
     if known.ask == 0 { continue }
     let ask = l.asks.get(known.ask) else { continue }
     if ask.op == .complement {
-      let _ = Edited.put(&l.todo, (ask.a, not one.holds), &d.code.room)
+      d.code.room.push(&l.todo, (ask.a, not one.holds))
     } else if ask.op == .bits_and or ask.op == .bits_or {
       if (ask.op == .bits_and) != one.holds { continue }
-      let _ = Edited.put(&l.todo, (ask.b, one.holds), &d.code.room)
-      let _ = Edited.put(&l.todo, (ask.a, one.holds), &d.code.room)
+      d.code.room.push(&l.todo, (ask.b, one.holds))
+      d.code.room.push(&l.todo, (ask.a, one.holds))
     } else {
       l.compare(&d, if one.holds then ask.op else opposite(ask.op), ask.a, ask.b)
     }

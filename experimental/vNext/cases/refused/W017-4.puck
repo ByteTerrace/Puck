@@ -1,0 +1,18 @@
+// A script answers later, and a player goes over at once.
+module Rooms
+import Gamepads
+input pads: [Gamepads.Gamepad?; 4]
+export state { here: u32 = 0 }
+export script enter(who: asker in 0..4) -> bool {
+  wait 1 second
+  return who < 4
+}
+tick { for i in 0..4 { if let _ = pads[i] { here = sat(here + 1) } } }
+world town {
+  rate 60
+  // says W017 placeholder
+  seat pads from enter
+  Rooms(pads = pads)
+  export enter = Rooms.enter
+  budget { cpu 8 KiB, gpu 1 MiB }
+}

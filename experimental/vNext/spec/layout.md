@@ -142,12 +142,14 @@ stores each instance key and its `was` list.
 
 The arena ends with the last block, rounded up to 64 bytes. Gaps are zero.
 
-1. At offset zero, `_world` holds seat commands, [ports, asks and rows of answers](input.md#5-ports),
+1. At offset zero, `_world` holds seats, [ports, asks and rows of answers](input.md#5-ports),
    each by key, then `prev` shadows in plan order. Only the keys carry `seat_`, `port_`, `ask_`
    or `answer_` prefixes. Display names stay unchanged. Each `prev_<i>` takes its source field’s
    path as name and its type. All defaults are zero. The key of an ask is `ask_<n>_<world>_<export>`, with
    the length n of the world's name, so an ask outlives the name of its port. An export of a function
    takes [earlier names](lang.md#ports) with `from`, and the asks for it follow.
+   A seat is a struct of its command, `record`, and of a `u64` for each place, `players`, with the
+   [mark](input.md#where-a-player-is) of the player who has it. Modules see the command.
 2. Module instance blocks follow in plan order at 64-byte boundaries.
 
 ## 7. Zeroing, and what migrations derive
@@ -171,7 +173,7 @@ instances, state fields and members by key or `was`.
   that excludes zero needs a default. Handles follow pool renames.
 - A pool inside the member of another keeps its members only as they are.
   A change to them requires an authored migration (`LAY08`).
-- In `_world`, reset changed seats and ports. Preserve the destination and
+- In `_world`, reset changed seats and ports, but keep the marks of the places that a seat still has. Preserve the destination and
   surviving ask slots. A signature change keeps `answered`, sets `asked`
   equal to it and clears `waits`. Added slots start empty. Removing slots
   withdraws their questions. See [edit order](input.md#under-an-edit).

@@ -61,7 +61,7 @@ const optional: u32 = 1
 /// Begins a function: what the last one held is gone.
 export positional fn begin(d: &Draft, to: &Edited.Written) {
   d.code.room.arena.reset(0)
-  d.code.forget(&to)
+  d.code.forget(&to, false)
   empty(&d.about)
   empty(&d.constants)
   empty(&d.around)
@@ -81,9 +81,9 @@ export positional fn is_full(d: &Draft) -> bool { return d.code.room.full }
 
 /// A new value of [type] that lies in [range], and goes by [label].
 export positional fn value(d: &Draft, type: Pir.Type, range: Bounds.Range, label: u32) -> u32 {
-  let _ = Edited.put(&d.about, Known(range = range, label = label), &d.code.room)
-  let _ = Edited.put(&d.code.notes, Edited.Note(), &d.code.room)
-  return Edited.put(&d.code.values, Pir.Value(type = type, step = nowhere), &d.code.room)
+  d.code.room.push(&d.about, Known(range = range, label = label))
+  d.code.room.push(&d.code.notes, Edited.Note())
+  return d.code.room.put(&d.code.values, Pir.Value(type = type, step = nowhere))
 }
 
 /// What is known of [value].
@@ -165,8 +165,8 @@ export positional fn prove(d: &Draft, value: u32, range: Bounds.Range, always: b
   let known = d.known(value)
   let type = d.code.type(value)
   let at = d.code.numbers.count
-  let _ = Edited.put(&d.code.numbers, wrap(u128(range.low)), &d.code.room)
-  let _ = Edited.put(&d.code.numbers, wrap(u128(range.high)), &d.code.room)
+  d.code.room.push(&d.code.numbers, wrap(u128(range.low)))
+  d.code.room.push(&d.code.numbers, wrap(u128(range.high)))
   let traits: Pir.Traits = if range.excludes_zero() and range.low <= 0 and range.high >= 0 then .nonzero else .none
   let extra = Pir.Span(at = at, count = 2)
   let row = Pir.Step(op = .prove, traits = traits, extra = extra, mark = if always then 0 else optional)
@@ -260,7 +260,7 @@ export positional fn finish(d: &Draft, params: [u32], names: &Names.Names) {
     let step = d.code.step(at)
     let here = d.around.items[wrap(d.around.count - 1)] else Around(region = nowhere, constants = 0)
     if here.region != place.region {
-      let _ = Edited.put(&d.around, Around(region = place.region, constants = d.constants.count), &d.code.room)
+      d.code.room.push(&d.around, Around(region = place.region, constants = d.constants.count))
     }
     if step.region == 0 or not walk.done { d.code.settle(at) }
     if step.op == .loop and not walk.done {
@@ -316,7 +316,7 @@ positional fn is_known(d: &Draft, at: u32) -> bool {
       return true
     }
   }
-  let _ = Edited.put(&d.constants, Constant(type = type, at = step.extra.at, value = value), &d.code.room)
+  d.code.room.push(&d.constants, Constant(type = type, at = step.extra.at, value = value))
   return false
 }
 
@@ -329,7 +329,7 @@ positional fn name(d: &Draft, value: u32, names: &Names.Names) {
   let label = d.known(value).label
   let room = &d.code.room
   while d.given.count <= label and not room.full bound nowhere {
-    let _ = Edited.put(&d.given, Given(turn = 0, count = 0), &room)
+    room.push(&d.given, Given(turn = 0, count = 0))
   }
   let given = &d.given.items[label] else { return }
   if given.turn != d.functions {
@@ -340,10 +340,10 @@ positional fn name(d: &Draft, value: u32, names: &Names.Names) {
   let count = given.count
   let to = &d.code.names
   let at = to.count
-  Edited.put_all(&to, names.text(label), &room)
+  room.push_all(&to, names.text(label))
   if count > 1 {
-    Edited.put_all(&to, ".", &room)
-    Edited.put_number(&to, count, &room)
+    room.push_all(&to, ".")
+    room.put_number(&to, count)
   }
   let row = &d.code.values.items[value] else { return }
   row.name = Pir.Span(at = at, count = wrap(to.count - at))
