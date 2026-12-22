@@ -1,0 +1,18 @@
+/// Vectors: 2 to 4 numbers of one type that are one value of the code. As a type, a vector is one of several numbers of
+/// which [Records.leaves] has only one, so that members, parameters, results and variables take it as they take a
+/// struct.
+module Lanes
+import Kinds
+import Pir
+
+/// The vector type that [text] names, such as `u32x3`, or one of a single lane if it names none.
+export positional fn named(text: [u8]) -> Pir.Type {
+  let one = Pir.single(kind = .none)
+  let count = length(text)
+  if count < 4 { return one }
+  let last = text[count - 1]
+  if text[count - 2] != 'x' or last < '2' or last > '4' { return one }
+  let kind = Kinds.named(text = text[0..count - 2]) else { return one }
+  if kind == .ptr or kind == .open or kind == .snorm16 or kind == .float16 or kind.bytes() > 16 { return one }
+  return Pir.vector(kind = kind, lanes = last - '0')
+}

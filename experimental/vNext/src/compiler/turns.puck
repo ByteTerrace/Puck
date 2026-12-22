@@ -52,6 +52,7 @@ export struct Loop {
   narrows: bool = false        /// Whether the end has a name that never changes, of which a turn says something.
   walks: Places.Seen = Places.Seen()  /// What it goes over, if it does not only count,
   over_again: u32 = nowhere    /// or the node that says so, if each turn works that out again,
+  table: u32 = 0               /// or 1 more than the number of the table that it goes over,
   each: u32 = 0                /// and what an element is called.
   // Of one that asks.
   asks: u32 = nowhere          /// Its condition.

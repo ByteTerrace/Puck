@@ -1,0 +1,85 @@
+/// What an `else` is there for. Where one stands around, what has to be proved elsewhere is asked: an index within its
+/// view, a sum in its type, a number within the limits of its place. All code behind such a [Checking.Check] runs only
+/// where it holds, and so stands in a region of its own:
+///
+///     let x = v[i] else { return 0 }     // %ok = less %i, %v'1
+///     return x + 1                       // if %ok {} else { return 0 }, and the rest where nothing left.
+///
+/// Whoever works out the value of a place with an `else` sets [Checking.Checking.fails] around it, and then ends the
+/// regions of the checks: [Statements] puts the rest of the block in them, and `Gathers` ends them at once, for a value
+/// that the ways give.
+module Elses
+import Bounds
+import Checking
+import Kinds
+import Learned
+import Operators
+import Pir
+
+const nowhere: u32 = Pir.nowhere
+
+/// Goes on only where [ask] holds.
+export positional fn require(c: &Checking.Checking, ask: Checking.Found) {
+  if not c.goes_on() { return }
+  let own = Operators.held(&c, ask)
+  let mark = c.learned.mark()
+  c.learned.narrow(&c.draft, own.value, true)
+  let was = c.draft.open()
+  c.kept.push(&c.checks, Checking.Check(ask = own.value, was = was, region = c.draft.region, mark = mark))
+}
+
+/// Goes on only where the comparison [op] of [a] and [b] holds, which are of one type.
+export positional fn compare(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: Checking.Found) {
+  if not c.goes_on() { return }
+  let x = Operators.held(&c, a)
+  let y = Operators.held(&c, b)
+  let what = Operators.Made(op = op, range = Bounds.full(.bool), early = true)
+  let ask = Operators.put(&c, what, [x.value, y.value], x, y)
+  c.learned.ask(&c.draft, ask.value, op, x.value, y.value)
+  require(&c, ask)
+}
+
+/// [a], and where an `else` is around that is taken if [a] does not lie in [ends].
+export positional fn within(c: &Checking.Checking, a: Checking.Found, ends: Bounds.Range) -> Checking.Found {
+  if not c.fails or a.gives != .value or not c.goes_on() { return a }
+  let range = c.range(a)
+  if range.within(ends) { return a }
+  var own = a
+  own.fresh = false
+  if range.low < ends.low { compare(&c, .at_least, own, c.number(a.kind, ends.low, c.draft.here())) }
+  if range.high > ends.high { compare(&c, .at_most, own, c.number(a.kind, ends.high, c.draft.here())) }
+  own.after = c.draft.here()
+  return own
+}
+
+/// What was asked for in code of which nothing is kept, where no `else` is meant.
+export positional struct Outer { fails: bool tries: bool }
+
+/// Has nothing lead to an `else`, for code of which nothing is kept. [speak] ends that.
+export positional fn hush(c: &Checking.Checking) -> Outer {
+  let was = Outer(c.fails, c.tries)
+  if c.fails { c.tries = true }
+  c.fails = false
+  return was
+}
+
+export positional fn speak(c: &Checking.Checking, was: Outer) {
+  c.fails = was.fails
+  c.tries = was.tries
+}
+
+/// Has nothing lead to the `else` around, for code that does not always run. What this returns goes back into
+/// [Checking.Checking.fails] behind it.
+export positional fn aside(c: &Checking.Checking) -> bool {
+  let was = c.fails
+  c.fails = false
+  return was
+}
+
+/// Goes back to where nothing of the checks from [from] on was asked, and forgets what they said. What is known where
+/// all hold is returned.
+export positional fn back(c: &Checking.Checking, from: u32) -> Learned.Kept {
+  let first = c.checks.get(from) else { return Learned.Kept() }
+  c.draft.region = first.was
+  return c.learned.leave(&c.draft, first.mark)
+}

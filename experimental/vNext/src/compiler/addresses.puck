@@ -1,0 +1,244 @@
+/// What the language does with addresses by names of its own: it reads and writes numbers at them, goes on from them,
+/// and makes views of them. Only a raw module has an address by itself, and there other threads may write what lies
+/// behind one, so nothing is known of it from one read to the next.
+///
+///     fn second(p: ptr) -> u32 { return load(u32, p + 4) }    // load u32, %p + 4
+///     fn first(v: [u8; 8]) -> u32 { return load(u32, v) }     // load u32, %v
+///
+/// A number can be read out of a view of others too, in every module, as long as the view is proved to be long enough.
+module Addresses
+import Bounds
+import Checking
+import Operators
+import Pir
+import Places
+import Records
+import Types
+
+const nowhere: u32 = Pir.nowhere
+
+/// Whether [found] is an address by itself.
+export positional fn is_one(c: &Checking.Checking, found: Checking.Found) -> bool {
+  return found.kind == .ptr and (found.gives == .value or found.gives == .number)
+}
+
+// Stops the checker if the module is not raw, and notes that the function works with addresses.
+positional fn reach(c: &Checking.Checking, node: u32) {
+  if not c.is_raw { c.stop("not proved: a raw module around an address", node) }
+  c.reaches()
+}
+
+/// The address [by] bytes behind [at], or before it if it [is_before].
+export positional fn past(
+  c: &Checking.Checking,
+  at: Checking.Found,
+  by: Checking.Found,
+  is_before: bool,
+  node: u32,
+) -> Checking.Found {
+  if not c.goes_on() { return at }
+  reach(&c, node)
+  let is_number = by.gives == .whole or by.gives == .number
+  if by.gives != .whole and not by.kind.is_integer() { c.stop("not proved: a number of bytes", node) }
+  if not c.goes_on() { return at }
+  let from = Operators.held(&c, at)
+  var own = from
+  own.spot = 0
+  if is_number {
+    let bytes = if is_before then sat(0 - by.range.low) else by.range.low
+    if bytes < -greatest(i32) or bytes > greatest(i32) {
+      c.stop("steps of more than 2147483647 bytes", node)
+      return at
+    }
+    if bytes == 0 { return own }
+    let step = Pir.Step(op = .offset, number = i64(bytes))
+    own.value = c.draft.put(step, [from.value], Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+  } else {
+    let count = if is_before then turned(&c, by, node) else by
+    if not c.goes_on() { return at }
+    let step = Pir.Step(op = .index, number = 1)
+    own.value = c.draft.put(step, [from.value, count.value], Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+    if from.ease != .always or count.ease != .always { own.ease = .asked }
+  }
+  own.after = c.draft.code.maker(own.value)
+  own.fresh = true
+  return own
+}
+
+// The value [by] with the other sign.
+positional fn turned(c: &Checking.Checking, by: Checking.Found, node: u32) -> Checking.Found {
+  let range = c.range(by)
+  let back = Bounds.between(sat(0 - range.high), sat(0 - range.low))
+  if not back.join(range).within(Bounds.full(.i64)) {
+    c.stop("steps back by numbers that an `i64` may not hold", node)
+    return by
+  }
+  return Operators.work(&c, Operators.Made(op = .negate, range = back), Operators.into(&c, by, .i64), Checking.Found())
+}
+
+// The place of a [type] at [at]. A step of a number of bytes that only this place takes becomes a part of it.
+positional fn place(c: &Checking.Checking, at: Checking.Found, type: u32) -> Checking.Found {
+  var own = Operators.held(&c, at)
+  let maker = c.draft.code.maker(own.value)
+  let step = c.draft.code.step(maker)
+  if own.fresh and step.op == .offset and step.number >= 0 and step.number <= greatest(i32) / 2 {
+    let base = c.draft.code.read_at(maker, 0)
+    c.draft.code.remove(maker)
+    own.value = base
+    own.spot = Places.before(&c, own.spot, step.number)
+    own.offset = u32(step.number)
+    own.after = c.draft.here()
+  }
+  own.gives = .place
+  own.kind = .none
+  own.type = type
+  return own
+}
+
+// Whether [all] is a view of whole numbers that is proved to hold a [type], of which all bits are a value.
+positional fn holds(c: &Checking.Checking, all: Places.Seen, type: u32, node: u32) -> bool {
+  let of = c.row(all.of).is
+  let is = c.row(type).is
+  if of.form != .plain or of.lanes != 1 or of.low != 0 or not of.kind.is_integer() {
+    c.stop("not proved: a view of whole numbers", node)
+  }
+  let is_total = if is.form == .choice then is.marks & .set == .set else is.low == 0 and is.kind.is_integer()
+  if not is_total { c.stop("not proved: a type that all bits are a value of", node) }
+  if not c.goes_on() { return false }
+  let stride = max(Records.stride(&c, all.of), 1)
+  let count = (i256(c.row(type).bytes) + (stride - 1)) / stride
+  if not Places.is_inside(&c, c.number(.u64, count, nowhere), 0, all.length) {
+    let _ = c.unproved("not proved: a view that is long enough", all.length, node)
+  }
+  return c.goes_on()
+}
+
+/// What `load` reads: a [type] where [all] begins, whose own code stands behind the mark [from]. That is a view, or an
+/// address alone where it shows no type.
+export positional fn loaded(
+  c: &Checking.Checking,
+  all: Places.Seen,
+  type: u32,
+  from: u32,
+  node: u32,
+) -> Checking.Found {
+  if not c.goes_on() { return Checking.Found() }
+  if all.of == 0 { reach(&c, node) } else if not holds(&c, all, type, node) { return Checking.Found() }
+  var at = all.at
+  if all.is_kept { at.fresh = false }
+  return Places.read(&c, place(&c, at, type), from)
+}
+
+/// Writes [found], a value of the type [type], where [all] begins.
+export positional fn stored(c: &Checking.Checking, all: Places.Seen, type: u32, found: Checking.Found, node: u32) {
+  if not c.goes_on() { return }
+  if all.of == 0 { reach(&c, node) } else if not holds(&c, all, type, node) { return }
+  if all.of != 0 and not all.at.writes { c.stop("not proved: a view that can be written", node) }
+  if not c.goes_on() { return }
+  var at = all.at
+  if all.is_kept { at.fresh = false }
+  Places.write(&c, place(&c, at, type), found)
+  // It may lie where a place of another type does.
+  Places.forget(&c)
+}
+
+/// The address of the place [found].
+export positional fn of_place(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
+  if not c.goes_on() { return found }
+  reach(&c, node)
+  if found.gives != .place { c.stop("not proved: something that lies in memory", node) }
+  if not c.goes_on() { return Checking.Found() }
+  var own = Places.address(&c, found)
+  own.fresh = own.fresh and c.row(found.type).is.form == .array
+  return own
+}
+
+/// The address where the view [all] begins.
+export positional fn of_view(c: &Checking.Checking, all: Places.Seen, node: u32) -> Checking.Found {
+  if not c.goes_on() { return Checking.Found() }
+  reach(&c, node)
+  var own = all.at
+  if all.is_kept { own.fresh = false }
+  return own
+}
+
+/// The address of the function [at] of this module, if each of its numbers fits a register.
+export positional fn of_function(c: &Checking.Checking, at: u32, node: u32) -> Checking.Found {
+  reach(&c, node)
+  let to = c.functions.get(at) else { return Checking.Found() }
+  if to.node == 0 { c.stop("not proved: a function of this module", node) }
+  if to.gives.type != 0 and not is_word(&c, to.gives.type) { c.stop("addresses of such functions", node) }
+  for param in c.params_of(to.params) {
+    if not is_word(&c, param.type.type) { c.stop("addresses of such functions", node) }
+  }
+  if not c.goes_on() { return Checking.Found() }
+  let step = Pir.Step(op = .address, symbol = c.symbol(to.name))
+  let value = c.draft.put(step, c.draft.code.no_values(), Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+  return c.value(value, c.plain(.ptr), c.draft.code.maker(value))
+}
+
+positional fn is_word(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  let is_plain = is.form == .plain and is.lanes == 1 and (is.kind.is_integer() or is.kind == .bool or is.kind == .ptr)
+  return is.form == .reference or (is_plain and is.kind.bytes() <= 8)
+}
+
+/// The view of the [length] elements of [of] from the address [at] on, which can be written if it [writes].
+export positional fn view(
+  c: &Checking.Checking,
+  of: u32,
+  writes: bool,
+  at: Checking.Found,
+  length: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  if not c.goes_on() { return Checking.Found() }
+  reach(&c, node)
+  if c.range(length).high > Records.most_elements(&c, of) {
+    let _ = c.unproved("not proved: as many elements as a view can have", length, node)
+  }
+  if not c.goes_on() { return Checking.Found() }
+  let type = c.entered(Types.Type(form = .view, marks = if writes then .writes else .none, of = of))
+  var from = at
+  from.writes = writes
+  return Places.view(&c, type, from, length, false)
+}
+
+/// What a step like [op] does in one go to the number of [type] at [at], which threads share, with [one], and what was
+/// there before.
+export positional fn shared(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  type: Checking.Said,
+  at: Checking.Found,
+  one: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  if not c.goes_on() { return Checking.Found() }
+  reach(&c, node)
+  if type.kind != .u32 and type.kind != .u64 { c.stop("not proved: a number of 32 or 64 bits", node) }
+  if not c.goes_on() { return Checking.Found() }
+  let to = Operators.held(&c, at)
+  let x = Operators.held(&c, one)
+  let step = Pir.Step(op = op)
+  let is = Pir.single(kind = type.kind)
+  let value = c.draft.put(step, [to.value, x.value], is, Bounds.full(type.kind), c.name("was"))
+  var own = c.value(value, type.type, c.draft.code.maker(value))
+  own.ease = .asked
+  return own
+}
+
+/// How many bytes the [length] elements of a view of [of] have.
+export positional fn size(c: &Checking.Checking, length: Checking.Found, of: u32) -> Checking.Found {
+  let stride = Records.stride(&c, of)
+  if not c.goes_on() or stride == 1 { return length }
+  if length.gives == .number { return c.number(.u64, sat(length.range.low * stride), length.after) }
+  let from = c.range(length)
+  let range = Bounds.Range(low = sat(from.low * stride), high = sat(from.high * stride), nonzero = from.nonzero)
+  return Operators.work(
+    &c,
+    Operators.Made(op = .multiply, range = range, ease = .asked),
+    length,
+    c.number(.u64, stride, c.draft.here()),
+  )
+}

@@ -66,7 +66,9 @@ export struct Found {
   value: u32 = nowhere   /// In the code, for [Gives.value].
   after: u32 = nowhere   /// The last step of its code, behind which a conversion of it goes.
   is_cut: bool = false   /// Whether a number in it is one that a `wrap` or a `sat` gave.
-  digits: u32 = 0        /// The run in [Checking.types] of the digits and the point, for [Gives.fraction].
+  /// The run in [Checking.types] of the digits and the point, for [Gives.fraction], or of a text, for its address
+  /// before there is code.
+  digits: u32 = 0
   parts: Pir.Span = Pir.Span()  /// In [Checking.parts], for [Gives.parts].
   /// Where it lay when it was made. [range] knows more. Of a fraction this is only its sign.
   range: Bounds.Range = Bounds.Range()
@@ -75,6 +77,7 @@ export struct Found {
   // Of an address and of what lies there.
   spot: u32 = 0          /// Where it leads, in [Learned.Learned.spots].
   offset: u32 = 0
+  over: Pir.Distance = Pir.Distance()  /// In place of [offset], if that hangs on an open type.
   writes: bool = false   /// Whether it can be written.
 }
 
@@ -128,10 +131,22 @@ export struct Turn {
   is_tried: bool = false  /// Whether the pairs of this loop or of one around it are on trial.
 }
 
+/// A condition behind which code runs only if it holds, where an `else` is there for that. [Elses] has more.
+export struct Check {
+  ask: u32                       /// The value of the condition, which stands
+  was: u32                       /// in this region,
+  region: u32                    /// and the one for what is behind it.
+  mark: Learned.Mark             /// How much was known before it was asked,
+  kept: Learned.Kept = Learned.Kept()  /// and what is known behind it, once that was taken back.
+}
+
 /// A type as a declaration says it, with the limits that stand behind it.
 export struct Said {
   type: u32 = 0          /// In [Checking.types], with its limits.
+  /// What the one number of it is, or none for a type of several and for a vector. A vector among the
+  /// [Checking.numbers] says here what each of its [lanes] is.
   kind: Kinds.Kind = .none
+  lanes: u8 = 1
   limits: Bounds.Range = Bounds.any
 }
 
@@ -158,25 +173,51 @@ export struct Constant {
   found: Found = Found()
   start: u32 = 0           /// The numbers of a constant of several, as [Types.Part.start].
   type: Said = Said()      /// What it declares, if it does.
+  table: u32 = 0           /// 1 more than the number of its elements in [Checking.tables], if it is a table.
   is_exported: bool = false
   is_worked: bool = false  /// Whether [found] is known.
+}
+
+/// The numbers at one place in all elements of a table, which are a table of the module.
+export struct Column { name: u32 = 0 kind: Kinds.Kind = .none range: Bounds.Range = Bounds.Range() }
+
+/// A constant of many elements.
+export struct Table {
+  name: u32 = 0
+  of: u32 = 0              /// The type of an element.
+  count: u32 = 0           /// How many there are.
+  /// The bits of each number of the first element, then those of the second one and so on. The address of a text is
+  /// where it begins in [pool].
+  values: [u128] = []
+  pool: [u8] = ""
+  text: u32 = 0            /// The name of [pool] in the module.
+  columns: [Column] = []
+  is_laid: bool = false    /// Whether the module has them.
 }
 
 /// A parameter of a function.
 export struct Param { name: u32 = 0 type: Said = Said() }
 
-/// A `match` that is the value of a statement, and the local that its arms put that into. While that is [nowhere] they
-/// are only asked for its type.
-export struct Valued { node: u32 into: u32 = nowhere type: Said = Said() is_said: bool = false }
+/// That something in a call gives [type] for the open type with the number [open], and whether that has to be [exactly]
+/// it.
+export struct Says { open: u32 = 0 type: u32 = 0 exactly: bool = false }
 
-/// An element or a part of a view that code asks for before it goes there: `&v[i] else { return }`. All that stands
-/// before the question was worked out by then, and is what it is behind it.
-export struct Test {
-  at: Found = Found()      /// Where the view begins,
-  length: Found = Found()  /// and how many elements it has, each of the type [of].
-  of: u32 = 0
-  low: Found = Found()     /// The element, or the first one of the part,
-  high: Found = Found()    /// and the end of that.
+/// That the function [by] has [of] of this module work with [type] for the open one with the number [open], in [node].
+export struct Closes { by: u32 of: u32 open: u32 type: u32 node: u32 }
+
+/// Where a number of a value lies in memory: [offset] bytes behind what [past] says, in [Pir.Module.distances].
+export struct Way { offset: u32 = 0 past: Pir.Span = Pir.Span() }
+
+/// A `match` that is the value of a statement, and the local that its arms put that into. While that is [nowhere] they
+/// are only asked for its type. Of the block of an `else`, the value in front of it, and the checks that lead there.
+export struct Valued {
+  node: u32
+  into: u32 = nowhere
+  type: Said = Said()
+  is_said: bool = false
+  found: Found = Found()
+  there: Found = Found()         /// The place in memory that it goes to, if it goes to one.
+  checks: Pir.Span = Pir.Span()  /// In [Checking.checks].
 }
 
 /// A function of the module, or one that another module shows, which has no node.
@@ -184,6 +225,8 @@ export struct Function {
   name: u32 = 0
   node: u32 = 0
   params: Pir.Span = Pir.Span()  /// In [Checking.params].
+  opens: Pir.Span = Pir.Span()   /// The types that it leaves open, in [Checking.opens].
+  compares: u64 = 0              /// A bit for each of these whose values it compares.
   gives: Said = Said()
   is_exported: bool = false
   is_positional: bool = false
@@ -248,8 +291,12 @@ export struct Checking {
   shapes: Lists.List(Shape)
   numbers: Lists.List(Said)      /// The numbers of the types in [shapes], each with its type.
   constants: Lists.List(Constant)
+  tables: Lists.List(Table)
   functions: Lists.List(Function)
   params: Lists.List(Param)
+  opens: Lists.List(u32)         /// The open types of functions, each at its number from the first of its function on.
+  says: Lists.List(Says)         /// What the calls around this place say of the types that are open there.
+  closes: Lists.List(Closes)
   calls: Lists.List(u32)
   flows: Lists.List(Flow)        /// Where the addresses of all functions go.
   seen: Lists.List(Shows)        /// Where they lead, as far as it is known.
@@ -263,6 +310,10 @@ export struct Checking {
   function: u32                  /// Its number, or [nowhere] while constants are worked out.
   gives: Said                    /// What it gives.
   result: u32                    /// The local for that, or [nowhere].
+  fillers: u32                   /// Where those of its calls begin, in [Pir.Module.fillers].
+  distances: u32                 /// The same of [Pir.Module.distances].
+  ways: Lists.List(Way)          /// Where the numbers of the value lie that is read or written.
+  path: Lists.List(Pir.Distance)  /// The open structs around the one of them that is looked for.
   loops: u32                     /// How many loops it had by now.
   is_raw: bool                   /// Whether this is a raw module, which alone may have addresses.
   leaves: bool                   /// Whether local 0 says how a block was left.
@@ -279,10 +330,11 @@ export struct Checking {
   pairs: Lists.List(Pair)        /// What the loops around this place leave standing.
   turn: Turn
   valued: Lists.List(Valued)     /// The `match`es that are the values of the statements around this place.
-  tests: Lists.List(Test)        /// What was asked of views in the statements around this place.
   dead: bool                     /// Whether nothing gets here.
   cuts: bool                     /// Whether a conversion takes the low bits, as it does in a `wrap`.
   keeps: bool                    /// Whether an `else` is around, so that each part that takes work has a variable.
+  fails: bool                    /// Whether what cannot be proved leads to an `else`.
+  checks: Lists.List(Check)      /// What was asked for that, of the values that are worked out now.
   /// Whether a loop is only tried, to see how much its variables change in a turn. No code of that is kept, and a sum
   /// that is not proved to fit is one that has no end.
   tries: bool
@@ -359,7 +411,7 @@ export positional fn unproved(c: &Checking, why: [u8], like: Found, at: u32) -> 
   var any = like
   any.gives = .value
   any.range = Bounds.full(like.kind)
-  any.value = c.draft.value(Pir.single(kind = like.kind), any.range, c.labels.t)
+  any.value = c.draft.value(c.held_as(like.kind, like.type), any.range, c.labels.t)
   return any
 }
 
@@ -492,15 +544,21 @@ export positional fn meant(c: &Checking, node: u32) -> Meaning {
   let own = c.meaning(c.name(c.word(node, 0)))
   let whole = c.tree.node(node)
   if whole.end == whole.first + 1 { return own }
+  // `Queue(Card)` has its types behind the name.
+  let is_given = c.kind(node) == .NamedType and whole.next > wrap(node + 1)
+  let last = if is_given then wrap(c.tree.node(wrap(node + 1)).first - 1) else whole.end
+  if last == whole.first + 1 { return own }
   if own.means != .module { return Meaning() }
   let start = c.tree.tokens.token(whole.first).start
-  let end = c.tree.tokens.token(wrap(whole.end - 1)).end
+  let end = c.tree.tokens.token(wrap(last - 1)).end
   return c.meaning(c.name(c.tree.tokens.source[start..max(start, end)] else ""))
 }
 
 /// Whether a parameter or a variable can have [name]: one of a function stays that of the function before a `(`.
 export positional fn is_free(c: &Checking, name: u32) -> bool {
-  let means = c.meaning(name).means
+  let what = c.meaning(name)
+  // One of a function that the checker did not take too.
+  let means = if what.means == .later then (c.meanings.get(what.was) else what).means else what.means
   return means == .nothing or means == .function
 }
 
@@ -510,10 +568,11 @@ export positional fn called(c: &Checking, name: u32) -> Meaning {
   return if what.means == .local then (c.meanings.get(what.was) else what) else what
 }
 
-/// The place that the assignment [node] writes to.
+/// The place that the assignment [node] writes to: `x` in `x = 1`, `x += 1` and `wrap(x += 1)`, and `Slot(p)` in
+/// `Slot(p) = one`, which alone has a value behind a call.
 export positional fn target(c: &Checking, node: u32) -> u32 {
   var at = c.part(node, 0)
-  if c.kind(at) == .Invoke { at = c.part(c.part(c.part(at, 1), 0), 0) }
+  if c.kind(at) == .Invoke and c.count(node) == 1 { at = c.part(c.part(c.part(at, 1), 0), 0) }
   return if c.kind(at) == .Binary and c.count(at) == 2 then c.part(at, 0) else at
 }
 
@@ -522,6 +581,11 @@ export positional fn target(c: &Checking, node: u32) -> u32 {
 /// The type of single numbers of [kind].
 export positional fn plain(c: &Checking, kind: Kinds.Kind) -> u32 {
   return c.entered(Types.Type(form = .plain, kind = kind, lanes = 1))
+}
+
+/// The type of what a value of [type] is.
+export positional fn plain_of(c: &Checking, type: Pir.Type) -> u32 {
+  return c.entered(Types.Type(form = .plain, kind = type.kind, lanes = type.lanes))
 }
 
 /// The number of the type [it] in [Checking.types].
@@ -600,6 +664,27 @@ export positional fn number(c: &Checking, kind: Kinds.Kind, number: i256, after:
     fresh = true,
     kind = kind,
     type = if kind == .none then 0 else c.plain(kind),
+    after = after,
+    range = Bounds.exactly(number),
+  )
+}
+
+/// What the code has a number, or a vector of numbers, of [kind] as. The row of [type] says how many lanes it has, or
+/// which open type it is.
+export positional fn held_as(c: &Checking, kind: Kinds.Kind, type: u32) -> Pir.Type {
+  let is = c.row(type).is
+  if kind == .open { return Pir.Type(kind = .open, lanes = 1, open = wrap(u16(is.count))) }
+  return Pir.vector(kind = kind, lanes = if is.form == .plain then clamp(is.lanes, 1, 32) else 1)
+}
+
+/// The constant [number] of what [like] says, which may be an open type.
+export positional fn begun(c: &Checking, like: Said, number: i256, after: u32) -> Found {
+  if like.kind != .open { return c.number(like.kind, number, after) }
+  return Found(
+    gives = .number,
+    fresh = true,
+    kind = .open,
+    type = like.type,
     after = after,
     range = Bounds.exactly(number),
   )

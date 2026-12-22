@@ -61,7 +61,10 @@ export positional fn note(c: &Checking.Checking) {
 
 const nowhere: u32 = Pir.nowhere
 
-positional fn is_address(c: &Checking.Checking, value: u32) -> bool { return c.draft.code.type(value).kind == .ptr }
+positional fn is_address(c: &Checking.Checking, value: u32) -> bool {
+  let kind = c.draft.code.type(value).kind
+  return kind == .ptr or kind == .open
+}
 
 // Notes that what is at [from] goes to [to]. All but one that begins with a parameter or a call speaks of addresses.
 positional fn put(c: &Checking.Checking, goes: Checking.Goes, from: u32, to: u32) {
@@ -123,11 +126,8 @@ positional fn called(c: &Checking.Checking, at: u32) {
 
 // The function that goes by the name [symbol] in the module that is made.
 positional fn named(c: &Checking.Checking, symbol: u32) -> u32 {
-  for k in 0..c.functions.count {
-    let own = c.functions.get(k) else { break }
-    if c.symbol(own.name) == symbol { return k }
-  }
-  return nowhere
+  let what = c.called(c.name(Pir.text(of = &c.module, symbol = symbol)))
+  return if what.means == .function then what.at else nowhere
 }
 
 // ---- What holds for all functions together
