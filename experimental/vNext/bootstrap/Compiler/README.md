@@ -90,6 +90,18 @@ decision tick.
 `--against` stops at the first difference even if values later agree.
 Prefix a directory named in hex with `./` to distinguish it from a seed.
 
+## Renaming
+
+`rename`, `move` and `change` check every program of the checkout, the old
+text and the new, without machine code. Modules and references come from the
+cache, so only what an edit reaches is checked again. A rename is written if
+the new text checks and [nothing but names](Products/Unnamed.cs) differs: the
+PIR of each function, what passes show, and what a save can read. A move is
+held to the same, wherever its functions now stand. A change alters calls on
+purpose, so it is checked and not compared. Not compared: the words of a
+stop, links and test blocks (they are checked), the machine code, and the
+text outside `.puck`, whose places a rename lists.
+
 ## What the next process finds
 
 [Cache](Products/Shelf.cs) entries in `out/kept` use

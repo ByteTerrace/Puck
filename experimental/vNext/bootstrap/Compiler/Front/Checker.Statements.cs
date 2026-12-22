@@ -1755,9 +1755,6 @@ public sealed partial class Checker {
         return statements;
     }
 
-    /// <summary>Omits module and function names from loop fault messages when comparing builds with renamed symbols.</summary>
-    internal static readonly AsyncLocal<bool> Nameless = new();
-
     /// <summary>
     /// Returns the handler executed when a loop exceeds its iteration limit (its <c>else</c> branch, or a fault
     /// identified by module, function, and loop index rather than line number so comments do not alter output).
@@ -1774,7 +1771,7 @@ public sealed partial class Checker {
         }
         current.Effect |= Effect.Sim;
         current.OutsideGpu ??= (s.Span, "a loop that may fault at its iteration limit");
-        return new Statement[] { new Fault(Text(Nameless.Value ? "a loop\0" : $"{module.Name}.{current.Name} loop {nth}\0")) };
+        return new Statement[] { new Fault(Text($"{module.Name}.{current.Name} loop {nth}\0")) };
     }
 
     /// <summary>Counters of the enclosing <c>for</c> loops for the statement currently being checked.</summary>
@@ -2027,7 +2024,7 @@ public sealed partial class Checker {
                 bool Misses(Syntax arm) => Ungroup(arm) is var inner && (inner is { Kind: SyntaxKind.Name, Text: "none" } && Find("none") is null
                     || inner is { Kind: SyntaxKind.Conditional, Nodes.Count: 3 } && inner.Nodes.Skip(1).Any(Misses));
                 var answer = node.Kind is SyntaxKind.Invoke or SyntaxKind.Instead || KeptIn(node) is not null ? Opened(BindPlace(node, maybe.Of))
-                    : Ungroup(node) is { Kind: SyntaxKind.Conditional } choice && Misses(node) && maybe.Of.IsKept ? Opened(Perhaps(choice, Ty.Enum.Perhaps(maybe.Of))) : null;
+                    : Ungroup(node) is { Kind: SyntaxKind.Conditional } choice && Misses(node) && maybe.Of.IsKept && !maybe.Of.IsBroken ? Opened(Perhaps(choice, Ty.Enum.Perhaps(maybe.Of))) : null;
                 if (answer is { Type: Ty.Maybe } && Same(answer.Type, maybe) && Passes(answer, maybe.Of)) {
                     var passes = new Leave(answer);  // Propagates `none` directly from the callee.
                     said[passes] = node.Span;

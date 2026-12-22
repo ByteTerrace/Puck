@@ -105,9 +105,6 @@ public sealed partial class Checker {
         // Draft checks still inspect `migrate`, but have no prior layout to compile it against.
         if (previous is null) c.module.Migrate = null;
         c.module.References = c.Owned();
-        if (c.took) {
-            c.module.Afresh = () => Check(syntax, new Diagnostics(), imports, previous, interfaces, broken, known, examples, settled, below, answers, given, beyond: beyond);
-        }
         c.module.Asked = [.. c.doors.Asked];
         return c.module;
     }
