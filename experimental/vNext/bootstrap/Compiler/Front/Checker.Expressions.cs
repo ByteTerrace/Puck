@@ -454,9 +454,6 @@ public sealed partial class Checker {
         var whole = hex || !text.Contains('.');
         // Defer non-numeric context mismatch to the caller rather than reporting a bogus literal type.
         var type = said?.Pir ?? (want?.Pir is { } w && w.IsNumeric ? w.Element : (want is null ? Alone(s) : whole ? Ty.I32 : InFloats ? Ty.Float32 : Ty.Fixed64).Pir!);
-        if (!whole) {
-            module.Decimals[s.Span] = new Ty.Plain(type);
-        }
         if (hex) {
             var digits = new string([.. text.Skip(2).TakeWhile(char.IsAsciiHexDigit)]);
             // A leading zero keeps the number positive.

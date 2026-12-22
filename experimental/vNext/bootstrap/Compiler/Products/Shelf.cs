@@ -162,11 +162,11 @@ static class Records {
         .Each(p.Shaders, static (w, x) => w.D(x.Key).Part(x.Value)).Each(p.Bodies, static (w, x) => w.Text(x.Key).D(x.Value)).Each(p.Bytes, static (w, x) => w.D(x.Key).Part(x.Value))
         .Maybe(p.Implements).Each(p.Takes, static (w, x) => w.Text(x)).U8(p.Travels ? 1 : 0).Each(p.Relied, static (w, x) => w.Text(x.Key).Questions(x.Value)).Text(Printer.Print(p.Pir!)).ToArray();
 
-    /// <summary>Deserializes a cached <see cref="ModuleProduct"/>, or returns null if <paramref name="holds"/> rejects its recorded queries.</summary>
-    public static ModuleProduct? Product(byte[] bytes, Func<IReadOnlyList<(string, Digest)>, bool> holds) {
+    /// <summary>Deserializes a cached <see cref="ModuleProduct"/>, or returns null if <paramref name="holds"/> rejects its recorded queries, those of code generation only where <paramref name="coded"/> is set.</summary>
+    public static ModuleProduct? Product(byte[] bytes, Func<IReadOnlyList<(string, Digest)>, bool> holds, bool coded = true) {
         var r = Reader(bytes);
         var (asked, calls) = (r.Questions(), r.Questions());
-        if (!holds(asked) || !holds(calls)) {
+        if (!holds(asked) || coded && !holds(calls)) {
             return null;
         }
         var (name, face, image, upper) = (r.Text(), ModuleInterface.Decode(r.Part()), r.D("image"), r.D("upper image"));
@@ -188,6 +188,12 @@ static class Records {
         var pir = r.Part().ToArray();
         return p with { LatePir = Builder.Once(() => Pir.Parser.Parse(Encoding.UTF8.GetString(pir))), LateCode = Late(p.Image), LateUpperCode = Late(p.UpperImage) };
         Func<Pkm>? Late(Digest name) => name.IsZero ? null : Builder.Once(() => Pkm.Decode(p.Bytes[name]));
+    }
+
+    public static byte[] Of(IReadOnlyCollection<Reference> names) => new ByteWriter().Each(names, static (w, n) => w.Text(n.Owner).Text(n.Module).Text(n.Name).Maybe(n.Member).U8((int)n.Use).I32(n.At.Start).I32(n.At.End)).ToArray();
+    public static Reference[] Names(byte[] bytes) {
+        var r = Reader(bytes);
+        return r.Each(static (ref ByteReader r) => new Reference(r.Text(), r.Text(), r.Text(), r.Maybe(), (Uses)r.U8("use"), new(r.I32("start"), r.I32("end"))));
     }
 
     /// <summary>Serializes machine code for both targets, or once where they share it, without source-line mappings (used only by <c>ask</c>).</summary>

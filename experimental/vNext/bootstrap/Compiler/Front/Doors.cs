@@ -24,8 +24,13 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
 
     /// <summary>Returns whether a previously recorded query still produces the same digest.</summary>
     public static bool Holds((string Question, Digest Answer) q, Func<string, ModuleInterface?> faces, IReadOnlyCollection<string> modules, IReadOnlyDictionary<string, ModuleProduct>? below) {
-        var dot = q.Question.IndexOf('.', StringComparison.Ordinal);
-        return Answer(q.Question[..dot], q.Question[(dot + 1)..], faces, modules, below) == q.Answer;
+        return Answer(q.Question, faces, modules, below) == q.Answer;
+    }
+
+    /// <summary>Returns the digest that answers a recorded query now.</summary>
+    internal static Digest Answer(string question, Func<string, ModuleInterface?> faces, IReadOnlyCollection<string> modules, IReadOnlyDictionary<string, ModuleProduct>? below) {
+        var dot = question.IndexOf('.', StringComparison.Ordinal);
+        return Answer(question[..dot], question[(dot + 1)..], faces, modules, below);
     }
 
     static Digest Answer(string module, string name, Func<string, ModuleInterface?> faces, IReadOnlyCollection<string> modules, IReadOnlyDictionary<string, ModuleProduct>? below) =>

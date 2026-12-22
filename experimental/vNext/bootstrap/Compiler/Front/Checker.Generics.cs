@@ -395,9 +395,6 @@ public sealed partial class Checker {
             foreach (var (at, note) in one.By.notes) {
                 notes.TryAdd(at, note);
             }
-            foreach (var (at, type) in one.By.module.Decimals) {
-                module.Decimals.TryAdd(at, type);
-            }
             // Diagnostics outside this item are reported at their own declarations.
             found.AddRange(one.By.diagnostics.All.Where(d => d.Source == source && item.Span.Start <= d.Span.Start && d.Span.End <= item.Span.End).Select(d => (one.Choice, d)));
         }

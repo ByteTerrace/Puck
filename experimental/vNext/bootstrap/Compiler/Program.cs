@@ -65,7 +65,8 @@ public static class Program {
                                                   Rename a declaration, parameter (Bytes.copy.count) or local
                                                   (File.puck:12:7) in code and in the links of comments. A module
                                                   rename can rename its file.
-                                                  Detected code or shader changes stop the rename before writing.
+                                                  Nothing is written if more than names would change: what a
+                                                  function does, what a pass shows, or what a save can read.
         puckc change <function> <parameters> [<path>... [--and <path>...]...]
                                                   Update the parameter list and calls in place, even if errors remain.
                                                   Quote the whole list, e.g. "(to: &[u8], count: u64 = 4)". Give each
@@ -344,7 +345,7 @@ public static class Program {
                 return Report(ReferencePages.Ask(programs, asked[0], shelf, Console.WriteLine), false);
             }
             if (args[0] is "rename" or "change" or "move") {
-                return (args[0] == "rename" ? ReferencePages.Rename : args[0] == "change" ? ReferencePages.Change : (Func<IReadOnlyList<IReadOnlyList<string>>, string, string, Action<string>, int>)ReferencePages.Move)(programs, string.Join(' ', asked[..^1]), asked[^1], Console.WriteLine);
+                return (args[0] == "rename" ? ReferencePages.Rename : args[0] == "change" ? ReferencePages.Change : (Func<IReadOnlyList<IReadOnlyList<string>>, string, string, Shelf, Pieces?, Action<string>, int>)ReferencePages.Move)(programs, string.Join(' ', asked[..^1]), asked[^1], shelf, pieces, Console.WriteLine);
             }
             if (args[0] == "reference") {
                 return Report(ReferencePages.Write(programs, output, p => Console.WriteLine($"wrote {p}")), false);

@@ -25,8 +25,8 @@ public sealed partial class ReferencePages {
 
     /// <summary>Rewrites a function's parameter list to <paramref name="list"/> and updates call sites in place.</summary>
     /// <remarks>Supply a parenthesized list with a colon per parameter and a value for each new argument. Omissions remove parameters. Saves edits even if rechecking finds errors.</remarks>
-    public static int Change(IReadOnlyList<IReadOnlyList<string>> programs, string asked, string list, Action<string> say) {
-        var made = new ReferencePages();
+    public static int Change(IReadOnlyList<IReadOnlyList<string>> programs, string asked, string list, Shelf shelf, Pieces? pieces, Action<string> say) {
+        var made = new ReferencePages { Uncoded = true, Shelf = shelf, Pieces = pieces };
         if (made.Load(programs, out var root) is { Count: > 0 } wrong) {
             foreach (var d in wrong) say($"{d}");
             return 1;
@@ -40,7 +40,7 @@ public sealed partial class ReferencePages {
             say("Write the parameters as in the declaration, for example `(a: u32, b: fixed64 = 0)`. No files changed.");
             return 1;
         }
-        var pages = made.pages.Values.Where(p => p == f.Page || p.Symbol?.Implements is { } i && (i == f.Page.Name || i == f.Page.Symbol?.Implements) || p.Name == f.Page.Symbol?.Implements).ToList();
+        var pages = made.pages.Values.Where(p => p == f.Page || p.Product?.Implements is { } i && (i == f.Page.Name || i == f.Page.Product?.Implements) || p.Name == f.Page.Product?.Implements).ToList();
         var was = f.Item.Child(SyntaxKind.Parameters)!.Value.All(SyntaxKind.Parameter).Select(p => Checker.NameOf(p, 0)!).ToList();
         if (made.Head(f.Item).SequenceEqual(now.Select(n => n.Head))) {
             say($"`{f.Text}` already has these parameters; no files changed");
@@ -92,7 +92,7 @@ public sealed partial class ReferencePages {
             }
             made.Edit(args.Tree.Source, args.Span, $"({string.Join(", ", kept)})");
         }
-        return made.Kept(root, $"{f.Text}{list}", $"change {f.Text} \"{list}\"", f.Page, look, partly: true, say) ? 0 : 1;
+        return made.Kept(root, $"{f.Text}{list}", $"change {f.Text} \"{list}\"", f.Page, look, null, say) ? 0 : 1;
     }
 
     /// <summary>The value <c>x</c> of a call <c>x.f(...)</c>, or null where the call names the module of <c>f</c> or none.</summary>
@@ -163,8 +163,8 @@ public sealed partial class ReferencePages {
     }
 
     /// <summary>Moves declarations with adjacent leading comments, following examples and exclusive helpers. Writes only if affected programs pass rechecking.</summary>
-    public static int Move(IReadOnlyList<IReadOnlyList<string>> programs, string asked, string into, Action<string> say) {
-        var made = new ReferencePages();
+    public static int Move(IReadOnlyList<IReadOnlyList<string>> programs, string asked, string into, Shelf shelf, Pieces? pieces, Action<string> say) {
+        var made = new ReferencePages { Uncoded = true, Shelf = shelf, Pieces = pieces };
         if (made.Load(programs, out var root) is { Count: > 0 } wrong) {
             foreach (var d in wrong) say($"{d}");
             return 1;
@@ -258,7 +258,7 @@ public sealed partial class ReferencePages {
             return $"\n\n{words}";
         }));
         made.Edit(to.Syntax.Tree.Source, Span.At(to.Syntax.Span.End), text);
-        return made.Kept(root, $"{string.Join(", ", moved.Select(m => $"{from.Name}.{m}"))} to {to.Name}", $"move {asked} {to.Name}", to, look, partly: false, say) ? 0 : 1;
+        return made.Kept(root, $"{string.Join(", ", moved.Select(m => $"{from.Name}.{m}"))} to {to.Name}", $"move {asked} {to.Name}", to, look, [from, to], say) ? 0 : 1;
     }
 
     /// <summary>Imports a module where it is not imported yet, in the order of the names.</summary>
@@ -300,11 +300,18 @@ public sealed partial class ReferencePages {
         return new(start, last);
     }
 
-    /// <summary>Checks affected programs without running examples. Writes despite errors only when <paramref name="partly"/> is true.</summary>
-    bool Kept(string root, string what, string run, Page near, List<string> look, bool partly, Action<string> say) {
+    /// <summary>
+    /// Checks affected programs without running examples. A move, which names the modules it goes between as <paramref name="moved"/>, is written only without errors and
+    /// if each function means the same as before. A change alters what calls do, so nothing is compared, and it is written with its errors told.
+    /// </summary>
+    bool Kept(string root, string what, string run, Page near, List<string> look, IReadOnlyCollection<Page>? moved, Action<string> say) {
         var next = Edited();
-        var wrong = loaded.Where(p => p.Any(s => next.ContainsKey(s.Path))).AsParallel().SelectMany(p => Afterwards(next).Check([.. p.Select(s => next.GetValueOrDefault(s.Path, s))]).All).Distinct().OrderBy(d => d.Source.Path != near.File).Select(d => $"{d}").Distinct().ToList();
-        if (wrong.Count > 0 && !partly) {
+        var wrong = Afterwards(next, moved, out var changes).OrderBy(d => d.Code != "N013").ThenBy(d => d.Source.Path != near.File).Select(d => $"{d}").Distinct().ToList();
+        if (changes is not null) {
+            say($"Refused (no files written): {what}\nThis move would change what the code does: {changes}");
+            return false;
+        }
+        if (wrong.Count > 0 && moved is not null) {
             say($"Refused (no files written): {what}\n{string.Join('\n', wrong.Take(6))}");
             return false;
         }
