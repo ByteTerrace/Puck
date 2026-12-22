@@ -133,7 +133,10 @@ positional fn exactly(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: C
   }
   if a.gives != .value or b.gives != .value { return made }
   if op == .multiply and a.value == b.value { return made.meet(Bounds.between(0, greatest(i256))) }
-  return if op == .subtract then made.meet(c.learned.apart(&c.draft, a.value, b.value)) else made
+  if op == .subtract { return made.meet(c.learned.apart(&c.draft, a.value, b.value)) }
+  if op != .add or made.within(Bounds.full(a.kind)) { return made }
+  let both = made.meet(c.learned.together(&c.draft, a.value, b.value))
+  return if both.is_empty() then made else both
 }
 
 // The numbers that a middle lies between, if [low] is there, and how much less than [high] it is.

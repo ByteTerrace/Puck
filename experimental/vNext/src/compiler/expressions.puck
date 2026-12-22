@@ -2362,7 +2362,20 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
 positional fn stepped(c: &Checking.Checking, all: Places.Seen, nth: Checking.Found, index: u32) -> Checking.Found {
   let from = Places.begin(&c, all.at)
   var plus: i256? = none
-  if nth.gives != .number { plus = strides(&c, index, Records.stride(&c, all.of)) }
+  if nth.gives != .number {
+    let far = Records.stride(&c, all.of)
+    let count = c.learned.strides.count
+    plus = strides(&c, index, far)
+    if plus == none and nth.gives == .value {
+      // What has no name goes by the value that it is.
+      c.learned.strides.count = min(c.learned.strides.count, count)
+      let own = Learned.term(&c.draft, nth.value)
+      if own.of != nowhere {
+        c.draft.code.room.push(&c.learned.strides, Learned.Stride(own.of | Learned.is_value, own.of, far))
+        plus = sat(own.plus * far)
+      }
+    }
+  }
   return Places.step(&c, all.at, nth, all.of, from, plus)
 }
 
@@ -3131,7 +3144,10 @@ export positional fn taken(
   }
   let fails = c.fails
   c.fails = true
-  let value = Numbers.placed(&c, own.value, to, node)
+  // It is only converted where it is there.
+  var one = own.value
+  one.after = c.draft.here()
+  let value = Numbers.placed(&c, one, to, node)
   c.fails = fails
   return value
 }
