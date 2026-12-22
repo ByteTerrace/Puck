@@ -2,7 +2,8 @@
 
 `front.code` holds the parts of the compiler that are written in Puck (`src/compiler`, with
 what they use of `src/std`) as machine code: for the baseline target (Zen 2), with the
-functions that `front.puck` exports entered by the conventions of Linux and of Windows. `puckc`
+functions that `front.puck` exports entered by the conventions of Linux and of Windows. Behind it
+stands `shader_math.puck` as PIR text, which shaders take their arithmetic from. `puckc`
 is built with it, and reads every source by it. The form is in
 [Front.cs](../Compiler/Front/Front.cs), beside `Mark`, which changes with it.
 

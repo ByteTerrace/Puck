@@ -91,7 +91,10 @@ The text has no source marks and no measurements of workloads, so neither do the
 [Shaders](../../src/compiler/shaders.puck) turns a stage in that form into SPIR-V.
 It lays every call in place and takes the steps in the order of the text, without
 calling itself, as a graph of blocks and values
-([ShaderCode](../../src/compiler/shader_code.puck)).
+([ShaderCode](../../src/compiler/shader_code.puck)). What shaders have no instruction for,
+such as fixed-point products and numbers of 128 bits, are functions of
+[ShaderMath](../../src/compiler/shader_math.puck), which it finds by the word of the step and
+the kinds. The seed holds them as PIR text, and `Front.Shader` puts that behind the module.
 [ShaderWords](../../src/compiler/shader_words.puck) writes the graph as words, and
 [ShaderRules](../../src/compiler/shader_rules.puck) reads those words again and holds
 them to the [rules of target 1](../../spec/frame.md#2-the-gpu-subset). `Front.Shader`

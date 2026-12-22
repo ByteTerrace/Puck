@@ -29,6 +29,9 @@ public static unsafe partial class Front {
     /// <summary>The code, where <c>read</c> and the functions after it in <see cref="Called"/> are entered in it, the keywords with their roles, and the <c>Pages.System</c> that all memory comes from, which stays for as long as the process.</summary>
     sealed record Made(Mapped Code, nint Read, nint Close, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held, nint Measure, nint LayoutCheck, nint Make, nint Stamp, nint Shade, nint Pieces, nint Instruction, nint Assemble, string[] Keywords, uint[] Roles, nint System);
 
+    /// <summary>The functions of <c>src/compiler/shader_math.puck</c> as the text of PIR, once <see cref="made"/> has read the seed, or null for a seed from before them.</summary>
+    static string? lacking;
+
     static readonly Lazy<Made> made = new(() => {
         if (!(Avx2.IsSupported && Bmi2.X64.IsSupported && Fma.IsSupported && Lzcnt.X64.IsSupported)) {
             throw new PlatformNotSupportedException("puckc reads sources with code that needs a 64-bit x86 processor with AVX2, BMI2, FMA and LZCNT (spec/abi.md §1)");
@@ -45,6 +48,7 @@ public static unsafe partial class Front {
             at.Add(name, OperatingSystem.IsWindows() ? windows : linux);
         }
         var code = Mapped.Settled(file.ReadBytes(text), file.ReadBytes(tables));
+        lacking = file.BaseStream.Position < file.BaseStream.Length ? file.ReadString() : null;
         // Where the function of that place in `Called` is entered, or 0 for a seed from before it.
         nint Entered(int k) => at.TryGetValue(Called[k], out var place) ? code.Base + place : 0;
         var keyword = (delegate* unmanaged<long, nint, long>)Entered(3);
@@ -365,6 +369,9 @@ public static unsafe partial class Front {
         }
         to.Write(mapped.Text);
         to.Write(code.Tables);
+        // Without its first line, which names a module, the text goes on where that of a shader ends.
+        var math = Printer.Print(Linker.Merge([new("", [], []), made.Modules["ShaderMath"].Pir!]));
+        to.Write(math[(math.IndexOf('\n') + 1)..]);
         return file.ToArray();
     }
 
