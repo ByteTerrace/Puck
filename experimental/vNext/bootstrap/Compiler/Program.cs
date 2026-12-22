@@ -6,7 +6,7 @@ namespace Puck.Compiler;
 /// <summary>Command-line entry point for <c>puckc</c>.</summary>
 public static class Program {
     const string Usage = """
-        puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--cores k] [--seed s] [--frames]
+        puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--cores k] [--seed s] [--frames [n]]
                                                   [--end low]
                                                   Play the worlds of these paths together and watch edits. --headless
                                                   plays without a window until Ctrl+C. --ticks n advances the fastest
@@ -17,6 +17,8 @@ public static class Program {
                                                   Resume from <dir>/run/<world>[+<world>...].
                                                   --fresh replaces that save. Use --fresh --seed s to repeat a run
                                                   (1 to 32 hex digits). --frames includes healthy 300-frame reports.
+                                                  --frames n draws n frames as fast as the card can, in a window that
+                                                  stays hidden, tells what each pass took on the card, and ends.
                                                   --end low runs the code that every processor can run,
                                                   also where this one has code of its own.
         puckc why <path> <instance.field> --tick n [--seed s] [--deeper] [--against <seed|path>]
@@ -65,7 +67,8 @@ public static class Program {
                                                   Rename a declaration, parameter (Bytes.copy.count) or local
                                                   (File.puck:12:7) in code and in the links of comments. A module
                                                   rename can rename its file.
-                                                  Detected code or shader changes stop the rename before writing.
+                                                  Nothing is written if more than names would change: what a
+                                                  function does, what a pass shows, or what a save can read.
         puckc change <function> <parameters> [<path>... [--and <path>...]...]
                                                   Update the parameter list and calls in place, even if errors remain.
                                                   Quote the whole list, e.g. "(to: &[u8], count: u64 = 4)". Give each
@@ -100,6 +103,12 @@ public static class Program {
                                                   List each place whose code is that expression, such as "max(x, y) - min(x, y)", with how often
                                                   it runs, what it costs on Zen 2 (--upper: Zen 4) and the machine code that it becomes. The
                                                   letters a to k are constants, the others any values.
+        puckc facts ["<condition>"] [--by <column>] [--upper] [<path>...] [--most n]
+                                                  Tell of functions as machine code: what one costs in a tick, its size, registers, spills, calls,
+                                                  the checks that nothing proved and its dear instructions, ranked by the first or by a column. A
+                                                  condition such as "leaf and spills > 0" or "Lists and checks" narrows them, and lists the source
+                                                  lines of checks and dear instructions that it names. An unknown word lists the columns.
+                                                  --upper tells of the code for the upper target (Zen 4).
         puckc seed                                Write bootstrap/seed/front.code: the machine code of src/compiler, once
                                                   that has made itself again. puckc reads sources with the seed that it was built with, so build it again after.
         puckc ahead                               Compile what every first run needs before its world: the launcher, and the
@@ -146,7 +155,7 @@ public static class Program {
         var programs = new List<List<string>> { paths };
         var (output, platform, subsystem, fix, json) = ("out", "", "", args is ["format", ..], false);
         var identity = new Dictionary<string, string>(StringComparer.Ordinal);
-        ulong ticks = 0;
+        ulong ticks = 0, drawn = 0;
         uint cores = 0;
         bool deeper = false;
         string? against = null;
@@ -156,11 +165,21 @@ public static class Program {
         var each = false;
         var say = false;
         var most = 24;
+        string? by = null;
         var (fresh, frames, headless, seed, listing, upper, weave, low) = (false, false, false, (string?)null, false, false, false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
                 case "--fresh" when args[0] == "run": fresh = true; break;
-                case "--frames" when args[0] == "run": frames = true; break;
+                case "--frames" when args[0] == "run":
+                    frames = true;
+                    if (i + 1 < args.Length && ulong.TryParse(args[i + 1], out drawn)) {
+                        if (drawn == 0) {
+                            Console.Error.WriteLine("puckc: --frames requires a positive integer or none");
+                            return 2;
+                        }
+                        i++;
+                    }
+                    break;
                 case "--headless" when args[0] == "run": headless = true; break;
                 case "--deeper" when args[0] == "why": deeper = true; break;
                 case "--against" when args[0] == "why" && i + 1 < args.Length: against = args[++i]; break;
@@ -204,13 +223,14 @@ public static class Program {
                 case "--product" or "--company" or "--version" or "--version-text" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
                 case "--code" when args[0] == "ask": listing = true; break;
-                case "--upper" when args[0] is "ask" or "prices" or "uses" or "find": upper = true; break;
+                case "--upper" when args[0] is "ask" or "prices" or "uses" or "find" or "facts": upper = true; break;
                 case "--and" when args[0] is "reference" or "ask" or "rename" or "change" or "move": programs.Add(paths = []); break;
                 case "--check" when args[0] == "format": fix = false; break;
                 case "--keep" when args[0] is "prices" or "times": fix = true; break;
                 case "--weave" when args[0] == "prices": weave = true; break;
                 case "--runs" when args[0] == "times" && i + 1 < args.Length: runs = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
-                case "--most" when args[0] is "uses" or "find" && i + 1 < args.Length && int.TryParse(args[i + 1], out var rows) && rows > 0: most = rows; i++; break;
+                case "--by" when args[0] == "facts" && i + 1 < args.Length: by = args[++i]; break;
+                case "--most" when args[0] is "uses" or "find" or "facts" && i + 1 < args.Length && int.TryParse(args[i + 1], out var rows) && rows > 0: most = rows; i++; break;
                 case "--json" when args[0] == "check": json = true; break;
                 case "--each" when args[0] == "check": each = true; break;
                 case "--say" when args[0] == "check": say = true; break;
@@ -306,6 +326,17 @@ public static class Program {
                 return 2;
             }
         }
+        if (args is ["facts", ..]) {
+            // The condition is the one argument that is no path. A word that looks like a path is a mistake in one.
+            var others = paths.Where(p => !File.Exists(p) && !Directory.Exists(p)).ToList();
+            if (others.Count > 1 || others.Any(p => p.Contains('/') || p.Contains('\\') || p.EndsWith(".puck", StringComparison.Ordinal)) || paths.Count == others.Count && Programs.Home() is null) {
+                Console.Error.WriteLine(others.Count > 0 ? $"puckc: there is no {string.Join(" and no ", others)} here. facts takes paths and one condition in quotes." : "puckc: facts needs a path outside the checkout.");
+                return 2;
+            }
+            var condition = others is [var said] ? said : "";
+            paths.RemoveAll(others.Contains);
+            return FactsTable.Say(paths.Count > 0 ? [paths] : Programs.All(Programs.Home()!), paths.Count == 0, condition, by, upper, most, Shelf.Of(output), Console.WriteLine, s => Console.Error.WriteLine($"puckc: {s}"), d => Report(d, false));
+        }
         if (args is ["times", ..] && paths.Count == 0) {
             return Programs.Home() is { } at ? Times.Say(at, fix, runs, Console.WriteLine) == 0 ? 0 : 1 : throw new IOException("puckc times must be run inside a Puck vNext checkout");
         }
@@ -336,7 +367,11 @@ public static class Program {
                 return 0;
             }
             if (args[0] == "check" && each) return Each(paths);
-            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, seed, ticks, cores, headless || ticks != 0, frames, low, shelf);
+            if (drawn != 0 && (headless || ticks != 0)) {
+                Console.Error.WriteLine("puckc: --frames n needs a window, so it goes with neither --headless nor --ticks");
+                return 2;
+            }
+            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, seed, ticks, cores, headless || ticks != 0, frames && drawn == 0, drawn, low, shelf);
             if (args[0] == "ask" && listing) {
                 return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine, listed), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
             }
@@ -344,7 +379,7 @@ public static class Program {
                 return Report(ReferencePages.Ask(programs, asked[0], shelf, Console.WriteLine), false);
             }
             if (args[0] is "rename" or "change" or "move") {
-                return (args[0] == "rename" ? ReferencePages.Rename : args[0] == "change" ? ReferencePages.Change : (Func<IReadOnlyList<IReadOnlyList<string>>, string, string, Action<string>, int>)ReferencePages.Move)(programs, string.Join(' ', asked[..^1]), asked[^1], Console.WriteLine);
+                return (args[0] == "rename" ? ReferencePages.Rename : args[0] == "change" ? ReferencePages.Change : (Func<IReadOnlyList<IReadOnlyList<string>>, string, string, Shelf, Pieces?, Action<string>, int>)ReferencePages.Move)(programs, string.Join(' ', asked[..^1]), asked[^1], shelf, pieces, Console.WriteLine);
             }
             if (args[0] == "reference") {
                 return Report(ReferencePages.Write(programs, output, p => Console.WriteLine($"wrote {p}")), false);

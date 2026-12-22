@@ -28,10 +28,10 @@ fn upper(a: u64, b: u64) -> u64 { return mul_wide(a, b) >> 64 }
 // Returns 1 / n! scaled by 2^64.
 fn part(n: u32 in 2..=17) -> u64 {
   var product: u128 = 1
-  for i in 2..n + 1 { product = wrap(product * i) }
+  for i in 2..n + 1 { wrap(product *= i) }
   return wrap(u64((1 << 64) / max(product, 1)))
 }
-// Horner coefficients 1/12! .. 1/2! for e^-u (u <= 1/4). What is left out adds less than 2^-54, and the doublings of `bend`
+// Horner coefficients 1/12! .. 1/2! for e^-u (u <= 1/4). What is left out adds less than 2^-54, and the doublings of [bend]
 // leave less than 2^-59 of it.
 const decay: [u64; 11] = [for i in 0..11 { part(n = 12 - i) }]
 // At t = v^2 < 1/4, the first omitted terms of cos(v) and sin(v)/v are below 2^-70.
@@ -145,12 +145,12 @@ fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1
   )
 }
 
-/// Returns the updated spring after one tick of tracking `target` at `ticks_per_second` ticks per second. Pass the
-/// returned state to the next tick; parameters may change each tick. `frequency_hz` sets natural frequency in Hz
-/// (minimum 0.01, step capped just below 2 radians). `response` scales response to target changes (`0` starts from
+/// Returns the updated spring after one tick of tracking [target] at [ticks_per_second] ticks per second. Pass the
+/// returned state to the next tick; parameters may change each tick. [frequency_hz] sets natural frequency in Hz
+/// (minimum 0.01, step capped just below 2 radians). [response] scales response to target changes (`0` starts from
 /// rest, `1` leads, negative pulls back).
 ///
-/// For a step from rest with `response` = 0, ideal overshoot at `bounce` 0, 0.5, and 0.9 is about 0, 1/6, and 3/4. With
+/// For a step from rest with [response] = 0, ideal overshoot at [bounce] 0, 0.5, and 0.9 is about 0, 1/6, and 3/4. With
 /// no bounce or step cap, about 1/70 of the gap remains after `1 / frequency_hz` seconds.
 export fn follow(
   spring: Spring(N),

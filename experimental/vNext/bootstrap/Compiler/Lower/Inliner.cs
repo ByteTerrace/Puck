@@ -62,7 +62,7 @@ public sealed class Inliner {
         if (keep is null && CallRecords.Recorded is null) {
             inliner.pieces = pieces;
         }
-        var done = Reached(m with { Functions = m.Functions.Select(f => inliner.Make(f.Name).Function).ToArray() }, roots);
+        var done = ArgumentRanges.Run(Reached(m with { Functions = m.Functions.Select(f => inliner.Make(f.Name).Function).ToArray() }, roots), inliner.kept);
         Verifier.Verify(done);
         return done;
     }
@@ -246,6 +246,8 @@ public sealed class Inliner {
         public List<Pieces.Asked>? Asked { get; init; }
         /// <summary>Source mark of the outermost inlined call currently being spliced.</summary>
         Mark? within;
+        /// <summary>The function whose body is being spliced.</summary>
+        string? from;
         bool innermost;
 
         public Function Run() => Optimizer.Clean(f with { Body = Region(f.Body) });
@@ -297,7 +299,7 @@ public sealed class Inliner {
                 innermost = !Rewrite.All(loop.Body).Any(x => x is Loop);
             }
             var next = Rewrite.Map(i, Of, v => v, Region);
-            next = within is { } call ? next with { Mark = call } : next;
+            next = within is { } call ? next with { Mark = new(call.At, next.Mark.In ?? from, next.Mark.In is null ? next.Mark.At : next.Mark.Of) } : next;
             innermost = outside;
             if (Exits.Folded(next, Known) is { } values) {
                 foreach (var (result, value) in next.Defines.Zip(values)) {
@@ -357,10 +359,11 @@ public sealed class Inliner {
                     given[p.Name] = known;
                 }
             }
-            var outside = within;
+            var outside = (within, from);
             within ??= c.Mark;
+            from = c.Callee;
             Splice(callee.Function.Body.Body.Select(i => Rewrite.Renamed(i, given, suffix)).ToArray(), c.Results);
-            within = outside;
+            (within, from) = outside;
         }
 
         /// <summary>Emits <paramref name="body"/> without its terminator, mapping <paramref name="results"/> to the terminator's operands.</summary>

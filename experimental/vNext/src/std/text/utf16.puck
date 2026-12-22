@@ -5,28 +5,28 @@
 module Utf16
 import Utf8
 
-/// Writes `text` into `to` and returns what it wrote, or `none` where `text` is ill formed or `to` too short.
+/// Writes [text] into [to] and returns what it wrote, or `none` where [text] is ill formed or [to] too short.
 export fn from_utf8(text: [u8], to: &[u16]) -> [u16]? {
   var at: u32 = 0
   var n: u32 = 0
   while at < length(text) bound greatest(u32) {
     let one = Utf8.decode(bytes = text, at = at)
     if not one.valid { return none }
-    at = wrap(at + one.length)
+    wrap(at += one.length)
     var unit = one.scalar
     if unit >= 0x10000 {
       to[n] = u16(0xD7C0 + ((unit >> 10) & 0x7FF)) else { return none }
-      n = wrap(n + 1)
+      wrap(n += 1)
       unit = 0xDC00 | (unit & 0x3FF)
     }
     to[n] = u16(unit) else { return none }
-    n = wrap(n + 1)
+    wrap(n += 1)
   }
   let written = to[0..n] else { return none }
   return written
 }
 
-/// Writes `units` into `to` and returns what it wrote, or `none` where `units` are ill formed or `to` too short.
+/// Writes [units] into [to] and returns what it wrote, or `none` where [units] are ill formed or [to] too short.
 export fn to_utf8(units: [u16], to: &[u8]) -> [u8]? {
   var n: u32 = 0
   var high: u32 = 0      // the first half of a pair that waits for its second, or 0
@@ -41,7 +41,7 @@ export fn to_utf8(units: [u16], to: &[u8]) -> [u8]? {
     high = 0
     for i in 0..one.length {
       to[n] = u8((one.bytes >> (8 * i)) & 0xFF) else { return none }
-      n = wrap(n + 1)
+      wrap(n += 1)
     }
   }
   if high != 0 { return none }

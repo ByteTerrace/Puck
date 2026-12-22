@@ -56,10 +56,10 @@ export struct Steering {
 // One raw fixed64 step (2^-16).
 const raw_step: fixed64 = from_raw(1)
 
-// The most that `divided` takes in a lane, in raw steps.
+// The most that [divided] takes in a lane, in raw steps.
 const furthest = 1 << 46
 
-// `m` raw steps with the sign of `x`.
+// [m] raw steps with the sign of [x].
 positional fn signed(m: i64 in 0..=one_raw, x: i64) -> fixed64 in -1..=1 { return from_raw(if x < 0 then -m else m) }
 
 // `x * 2^32 / d` rounded to nearest, ties to even. Because `d >= |x| * 2^16`, the magnitude never exceeds 1.0, so `min`
@@ -80,22 +80,22 @@ positional fn length_of(v: i64x3 in -furthest..=furthest) -> u128 in 0..=1 << 63
   return if radicand - root * root > root then root + 1 else root
 }
 
-// The unit direction of `v`, or zero for a zero vector: each lane is `x * 2^32 / d` rounded ties-to-even, where `d` is
-// `length_of(v)`. `divided` gives the same and is several times as fast.
+// The unit direction of [v], or zero for a zero vector: each lane is `x * 2^32 / d` rounded ties-to-even, where `d` is
+// `length_of(v)`. [divided] gives the same and is several times as fast.
 positional fn divided_wide(v: i64x3 in -furthest..=furthest) -> fixed64x3 in -1..=1 {
   let d = length_of(v)
   if d == 0 { return (0, 0, 0) }
   return (lane(v.x, d), lane(v.y, d), lane(v.z, d))
 }
 
-// How far an estimate of `estimated` may lie from the exact quotient, in its own steps: 2^-46 of a raw step.
+// How far an estimate of [estimated] may lie from the exact quotient, in its own steps: 2^-46 of a raw step.
 const margin = 1 << 35
 
-// The smallest magnitude of the largest lane that `estimated` takes.
+// The smallest magnitude of the largest lane that [estimated] takes.
 const least = 1 << 12
 
-// Estimates the quotients `x * 2^32 / d` of `divided_wide` for lanes without their signs, with 46 bits after the point,
-// from 30 bits of each lane. The largest lane is at least `least`. Each estimate is less than `margin` away from its quotient.
+// Estimates the quotients `x * 2^32 / d` of [divided_wide] for lanes without their signs, with 46 bits after the point,
+// from 30 bits of each lane. The largest lane is at least [least]. Each estimate is less than [margin] away from its quotient.
 //
 // Proof. Take a lane `x`, and let the largest lane `m` have `b` bits. The exact quotient is `T = x * 2^32 / d`, and
 // `t = x * 2^16 / sqrt(S)` is what it would be without the rounding of `d`. Let `u = x * 2^(30 - b)` for each lane, so that
@@ -110,19 +110,19 @@ const least = 1 << 12
 // 4. From below, where `u >= 1`: `P > (u - 1) * (2^62 / N - 1) > t * 2^46 - 2^62 / N - u`, with `N >= 2^29` and `u < 2^30`, so
 //    `P - t * 2^46 > -1.13 * 2^33`. Where `u < 1`, `P` is 0 and `t * 2^46 < 2^62 / N <= 2^33`.
 // 5. `d` is at most 1/2 away from `D = 2^16 * sqrt(S)`, so `|T - t| = x * 2^32 * |D - d| / (d * D) <= t / (2 * d) <= 2^15 / d`.
-//    `sqrt(S)` is at least `least`, so `d >= 2^28 - 1/2`, and `|T - t| * 2^46 <= 2^61 / d < 1.01 * 2^33`.
-// Together `|P - T * 2^46| < 3.75 * 2^33`, and `margin` is `4 * 2^33`.
+//    `sqrt(S)` is at least [least], so `d >= 2^28 - 1/2`, and `|T - t| * 2^46 <= 2^61 / d < 1.01 * 2^33`.
+// Together `|P - T * 2^46| < 3.75 * 2^33`, and [margin] is `4 * 2^33`.
 positional fn estimated(a: u64x3 in 0..=furthest) -> u64x3 in 0..=1 << 63 {
   let p = (a << min(lzcnt(a.x | a.y | a.z), 51)) >> 34
   return p * ((1 << 62) / max(isqrt(sum(p * p)), 1 << 29))
 }
 
-// Returns `divided_wide(v)`, for every input. Each estimate moves up by half a raw step and `margin`: its integer part is
-// then the quotient rounded to nearest, unless a tie lies at most `margin` above or less than `margin` below the estimate,
+// Returns `divided_wide(v)`, for every input. Each estimate moves up by half a raw step and [margin]: its integer part is
+// then the quotient rounded to nearest, unless a tie lies at most [margin] above or less than [margin] below the estimate,
 // and its fraction is then below `2 * margin`, which is 2^36 of 2^46. Where no tie is that near, the estimate and the exact
-// quotient lie between the same two ties, because they are less than `margin` apart. So they round to the same integer, and
+// quotient lie between the same two ties, because they are less than [margin] apart. So they round to the same integer, and
 // the quotient is no tie itself. Where one is, which is one direction in some three hundred, and for vectors shorter than
-// `least`, `divided_wide` gives the answer.
+// [least], [divided_wide] gives the answer.
 positional fn divided(v: i64x3 in -furthest..=furthest) -> fixed64x3 in -1..=1 {
   let a = u64(abs(v))
   if all(a < least) { return divided_wide(v) }
@@ -133,9 +133,9 @@ positional fn divided(v: i64x3 in -furthest..=furthest) -> fixed64x3 in -1..=1 {
   return (signed(m.x, v.x), signed(m.y, v.y), signed(m.z, v.z))
 }
 
-// A vector whose first lane lies beside a tie: `x * 2^17 / sqrt(S)` is the odd number `2 * half + 1`, but for `away`, which
+// A vector whose first lane lies beside a tie: `x * 2^17 / sqrt(S)` is the odd number `2 * half + 1`, but for [away], which
 // lengthens the last lane. The squares of the other two come within 2^26 of the `S` that makes it a tie, so with a lane of 46
-// bits and `away` 0 the quotient lies some 2^-50 of a raw step beside it.
+// bits and [away] 0 the quotient lies some 2^-50 of a raw step beside it.
 fn tied(
   x: u64 in 1..=furthest,
   half: u32 in 0..65536,
@@ -167,7 +167,7 @@ property(x: u64 in 1..=furthest, half: u32 in 37837..65536, away: i64 in -(1 << 
   holds((-v.z, v.y, v.x))
 }
 
-// The same for lengths as `normalize_or_zero` gives them, whose largest lane has 46 bits, and for those of `project_direction`.
+// The same for lengths as [normalize_or_zero] gives them, whose largest lane has 46 bits, and for those of [project_direction].
 property(x: u64 in 1 << 45..=furthest, half: u32 in 37837..65536, away: i64 in -(1 << 36)..=1 << 36) {
   holds(tied(x = x, half = half, away = away))
 }
@@ -187,13 +187,13 @@ example {
   divided((0, 0, 0)) == 0
 }
 
-// The leading zeros of the largest lane of `v`, each without its sign.
+// The leading zeros of the largest lane of [v], each without its sign.
 positional fn lead_of(v: fixed64x3) -> i64 in 0..=64 {
   let a = u64(abs(raw(v)))
   return lzcnt(a.x | a.y | a.z)
 }
 
-// `v` in raw steps, shifted so that the leading bit of its largest lane, which has `lead` zeros above it, sits at bit 45: to
+// [v] in raw steps, shifted so that the leading bit of its largest lane, which has [lead] zeros above it, sits at bit 45: to
 // the right rounded with ties to even. Rounding reaches at most 2^46, so `clamp` never clamps.
 fn landed(v: fixed64x3, lead: i64 in 0..=64) -> i64x3 in -furthest..=furthest {
   let x = raw(v)
@@ -206,7 +206,7 @@ fn landed(v: fixed64x3, lead: i64 in 0..=64) -> i64x3 in -furthest..=furthest {
   return clamp(floor + up, -furthest, furthest)
 }
 
-/// Returns the unit direction of `v`, or zero if `v` is zero, matching FixedVector3.Normalize: scales the lanes so the
+/// Returns the unit direction of [v], or zero if [v] is zero, matching FixedVector3.Normalize: scales the lanes so the
 /// largest magnitude's leading bit sits at bit 45, then divides by their rounded length.
 export fn normalize_or_zero(v: fixed64x3) -> fixed64x3 in -1..=1 {
   if v == 0 { return (0, 0, 0) }
@@ -237,19 +237,19 @@ example {
 // ground normal and nearby neighbor offsets within a few meters.
 workload(v: fixed64x3 in -4..=4) { normalize_or_zero(v = v) }
 
-// Subtracts the projection of `v` onto unit `axis`, rounding both the dot product and scaled axis.
+// Subtracts the projection of [v] onto unit [axis], rounding both the dot product and scaled axis.
 fn rejected(v: fixed64x3, axis: fixed64x3 in -1..=1) -> fixed64x3 {
   let along: fixed64 = sum(v * axis)
   let across: fixed64x3 = axis * along
   return v - across
 }
 
-/// Returns the unit direction of `v` projected onto the plane perpendicular to unit `normal`, or the unit direction of
-/// `v` when `normal` is zero. Returns zero if `v` is zero or parallel to `normal`.
+/// Returns the unit direction of [v] projected onto the plane perpendicular to unit [normal], or the unit direction of
+/// [v] when [normal] is zero. Returns zero if [v] is zero or parallel to [normal].
 export fn project_direction(v: fixed64x3, normal: fixed64x3 in -1..=1) -> fixed64x3 in -1..=1 {
   let unit = normalize_or_zero(v = v)
   if normal == 0 { return unit }
-  // Inlined copy of `rejected` so the checker preserves lane range proofs for `divided`.
+  // Inlined copy of [rejected] so the checker preserves lane range proofs for [divided].
   let along: fixed64 = sum(unit * normal)
   let across: fixed64x3 = normal * along
   let r = unit - across
@@ -259,7 +259,7 @@ export fn project_direction(v: fixed64x3, normal: fixed64x3 in -1..=1) -> fixed6
 property(v: fixed64x3, n: fixed64x3 in -1..=1, grounded: bool) {
   let normal: fixed64x3 = if grounded then (0, 1, 0) else normalize_or_zero(v = n)
   let p = project_direction(v = v, normal = normal)
-  // Unit length, or zero when `v` is zero or parallel to `normal`. Exact on (0, 1, 0); on tilted planes, rounding the
+  // Unit length, or zero when [v] is zero or parallel to `normal`. Exact on (0, 1, 0); on tilted planes, rounding the
   // rejection before normalization leaves an error bounded by 4 raw steps divided by the rejection length.
   p == 0 or abs(sum(p * p) - 1) < 0.00005
   v == 0 or normal == 0 or p != 0 or abs(sum(normalize_or_zero(v = v) * normal)) > 0.999
@@ -282,15 +282,15 @@ example {
 // neighbor offsets onto the ground tangent plane.
 workload(v: fixed64x3 in -4..=4) { project_direction(v = v, normal = (0, 1, 0)) }
 
-// The coordinate axis of the unordered pair of slots `a` and `b`. Matches FixedFlockSteering.IndexPhase truncated to u32 with
+// The coordinate axis of the unordered pair of slots [a] and [b]. Matches FixedFlockSteering.IndexPhase truncated to u32 with
 // generation and ordinal set to 0.
 fn axis_of(a: u32, b: u32) -> fixed64x3 in 0..=1 {
   return axes[wrap(min(a, b) * 0x9E3779B9 + max(a, b) * 0x85EBCA6B) % 3]
 }
 const axes: [fixed64x3 in 0..=1; 3] = [(1, 0, 0), (0, 1, 0), (0, 0, 1)]
 
-/// Returns the antisymmetric separation direction for coincident slots `own` and `other` within the plane perpendicular
-/// to unit `normal`, selecting a coordinate axis from the unordered pair.
+/// Returns the antisymmetric separation direction for coincident slots [own] and [other] within the plane perpendicular
+/// to unit [normal], selecting a coordinate axis from the unordered pair.
 export fn coincident_separation(own: u32, other: u32, normal: fixed64x3 in -1..=1) -> fixed64x3 in -1..=1 {
   var way = project_direction(v = axis_of(a = own, b = other), normal = normal)
   if way == 0 { way = tangent(normal = normal) }
@@ -300,7 +300,7 @@ export fn coincident_separation(own: u32, other: u32, normal: fixed64x3 in -1..=
 property(a: u32 in 0..64, b: u32 in 0..64, n: fixed64x3 in -1..=1, grounded: bool) {
   let normal: fixed64x3 = if grounded then (0, 1, 0) else normalize_or_zero(v = n)
   let w = coincident_separation(own = a, other = b, normal = normal)
-  // Pairs receive opposite unit directions in the plane, matching `project_direction`'s rounding bound.
+  // Pairs receive opposite unit directions in the plane, matching [project_direction]'s rounding bound.
   a == b or w == -coincident_separation(own = b, other = a, normal = normal)
   abs(sum(w * w) - 1) < 0.00005
   not grounded or w.y == 0
@@ -313,7 +313,7 @@ example {
   coincident_separation(own = 1, other = 0, normal = (0, 0, 0)) == (0, 0, -1)
   coincident_separation(own = 0, other = 2, normal = (0, 0, 0)) == (1, 0, 0)
   coincident_separation(own = 1, other = 3, normal = (0, 0, 0)) == (0, 1, 0)
-  // Pair axis equals `normal`, so fallback uses `tangent` crossed with the smallest lane (x first).
+  // Pair axis equals `normal`, so fallback uses [tangent] crossed with the smallest lane (x first).
   coincident_separation(own = 1, other = 3, normal = (0, 1, 0)) == (0, 0, -1)
   coincident_separation(own = 3, other = 2, normal = (0, 1, 0)) == (0, 0, 1)
 }
@@ -325,7 +325,7 @@ workload(own: u32 in 0..4096, other: u32 in 0..4096, grounded: bool) {
   coincident_separation(own = own, other = other, normal = normal)
 }
 
-// Returns a unit vector perpendicular to `normal`, crossing with its smallest-magnitude axis (x, y, then z).
+// Returns a unit vector perpendicular to [normal], crossing with its smallest-magnitude axis (x, y, then z).
 fn tangent(normal: fixed64x3 in -1..=1) -> fixed64x3 in -1..=1 {
   let a = abs(normal)
   if a.x <= a.y and a.x <= a.z { return normalize_or_zero(v = (0, normal.z, -normal.y)) }
@@ -357,7 +357,7 @@ workload(
   m.add(v = v, weight = 1)
 }
 
-// Divides `total` by `weight` rounded ties-to-even. Because a weighted mean lies within its inputs' range, `sat` never
+// Divides [total] by [weight] rounded ties-to-even. Because a weighted mean lies within its inputs' range, `sat` never
 // clamps below 2^32 neighbors.
 positional fn mean_lane(total: i128, weight: i128 in 1..) -> fixed64 {
   return from_raw(sat(i64(Integers.nearest_divide(a = total, b = weight))))
@@ -391,7 +391,7 @@ workload(
 
 // ---- steering
 
-/// Returns `v` with length capped at 1 along its direction. Vectors longer than 1 are truncated toward zero per lane so
+/// Returns [v] with length capped at 1 along its direction. Vectors longer than 1 are truncated toward zero per lane so
 /// the squared length never exceeds 1.
 export fn clamp_length(v: fixed64x3) -> fixed64x3 {
   if sum(v * v) <= 1 { return v }
@@ -425,8 +425,8 @@ example {
 // length at most 1 before capping.
 workload(v: fixed64x3 in -2..=2) { clamp_length(v = v) }
 
-/// Blends neighbor `preference` with the unit directions of `goal` (scaled by `goal_weight`) and `velocity` (scaled by
-/// `inertia`), projected onto the plane perpendicular to `plane` when nonzero, and caps the result length at 1.
+/// Blends neighbor [preference] with the unit directions of [goal] (scaled by [goal_weight]) and [velocity] (scaled by
+/// [inertia]), projected onto the plane perpendicular to [plane] when nonzero, and caps the result length at 1.
 export fn blend(
   preference: fixed64x3,
   velocity: fixed64x3,
@@ -508,8 +508,8 @@ workload(preference: fixed64x3 in -1..=1, velocity: fixed64x3 in -1..=1, goal: f
   blend(preference = preference, velocity = velocity, goal = goal, plane = (0, 1, 0), goal_weight = 1, inertia = 1)
 }
 
-/// Computes flock steering for observer `own` from `neighbors` using `weights`, returning each component and the blend
-/// with `goal` and `velocity` (projected onto the plane perpendicular to `plane` when nonzero).
+/// Computes flock steering for observer [own] from [neighbors] using [weights], returning each component and the blend
+/// with [goal] and [velocity] (projected onto the plane perpendicular to [plane] when nonzero).
 export fn evaluate(
   own: u32,
   velocity: fixed64x3,
@@ -599,11 +599,12 @@ property(
 // Expected outputs from FixedFlockSteering for a four-neighbor scene, which includes one coincident neighbor and the
 // observer itself.
 example {
-  let scene = stack([Neighbor; 4])
-  scene[0] = Neighbor(index = 1, offset = (1, 0, 0), velocity = (0, 0, 1), cohesion = 1, alignment = 1)
-  scene[1] = Neighbor(index = 2, offset = (0, 0, 0), velocity = (1, 0, 0), cohesion = 0.5, alignment = 1)
-  scene[2] = Neighbor(index = 3, offset = (-3, 0, 4), velocity = (0, 0, -1), cohesion = 0, alignment = 0.5)
-  scene[3] = Neighbor(index = 0, offset = (5, 0, 5), velocity = (1, 0, 1), cohesion = 1, alignment = 1)
+  let scene = stack([
+    Neighbor(index = 1, offset = (1, 0, 0), velocity = (0, 0, 1), cohesion = 1, alignment = 1),
+    Neighbor(index = 2, offset = (0, 0, 0), velocity = (1, 0, 0), cohesion = 0.5, alignment = 1),
+    Neighbor(index = 3, offset = (-3, 0, 4), velocity = (0, 0, -1), cohesion = 0, alignment = 0.5),
+    Neighbor(index = 0, offset = (5, 0, 5), velocity = (1, 0, 1), cohesion = 1, alignment = 1)
+  ])
   let w = Weights(radius = 2, separation = 1, alignment = 0.5, cohesion = 1, goal = 1, inertia = 0.25)
   let s = evaluate(own = 0, velocity = (0, 0, 1), goal = (1, 0, 0), plane = (0, 1, 0), neighbors = scene, weights = w)
   raw(s.separation) == (10923, 0, 0)
@@ -714,7 +715,7 @@ export struct Flight {
   kept: u32 in 1..=64
 }
 
-// Steers agent `i` by its neighbors in the grid, or returns `none` if the grid is not of these agents.
+// Steers agent [i] by its neighbors in the grid, or returns `none` if the grid is not of these agents.
 fn agent(
   agents: [SpatialGrid.Point],
   i: u64,
@@ -766,7 +767,7 @@ fn agent(
 
 // Gallery model, not recorded: matches the per-agent step shape in
 // `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:77` (budget 32, 16 nearest within 20 m, all weights 1)
-// over `SpatialGrid.stress` (256 agents in one cell), with neighbor velocities within 0.5 m/s per lane.
+// over [SpatialGrid.stress] (256 agents in one cell), with neighbor velocities within 0.5 m/s per lane.
 workload(i: u64 in 0..256, tick: u64 in 0..1024, grounded: bool) {
   let agents = stack([SpatialGrid.Point; 256])
   let placed = stack([SpatialGrid.CellEntry; 256])
@@ -778,8 +779,7 @@ workload(i: u64 in 0..256, tick: u64 in 0..1024, grounded: bool) {
     velocities[k] = drift[k]
     cohesion[k] = if k % 3 == 0 then 0 else 1
   }
-  let cells = stack([SpatialGrid.Cell; 1])
-  cells[0] = SpatialGrid.stress_cells[0]
+  let cells = stack([SpatialGrid.stress_cells[0]])
   agent(
     agents = agents,
     i = i,
@@ -792,17 +792,17 @@ workload(i: u64 in 0..256, tick: u64 in 0..1024, grounded: bool) {
   )
 }
 
-// Deterministic velocities for `SpatialGrid.stress`, within 0.5 m/s per lane.
+// Deterministic velocities for [SpatialGrid.stress], within 0.5 m/s per lane.
 const drift: [fixed64x3; 256] = [for k in 0..256 {
     let word = Chance.splitmix64(seed = 0, index = k)
     let parts: u64x3 = (word, word >> 16, word >> 32)
     from_raw(i64(parts & greatest(u16))) - 0.5
   }]
 
-/// Advances a flock by one step: rebuilds the spatial grid over `agents`, steers each by its neighbors with `evaluate`,
-/// and writes updated positions and velocities to `moved` and `steered` using timestep `dt`. Each agent's slot must
-/// match its position in `agents`, `velocities`, and `cohesion`. `tick` advances each query's sample ordinal. Returns
-/// `false` if there are more than `SpatialGrid.max_points` agents, any buffer is too short or grid construction fails.
+/// Advances a flock by one step: rebuilds the spatial grid over [agents], steers each by its neighbors with [evaluate],
+/// and writes updated positions and velocities to [moved] and [steered] using timestep [dt]. Each agent's slot must
+/// match its position in [agents], [velocities], and [cohesion]. [tick] advances each query's sample ordinal. Returns
+/// `false` if there are more than [SpatialGrid.max_points] agents, any buffer is too short or grid construction fails.
 export fn step(
   agents: [SpatialGrid.Point],
   velocities: [fixed64x3],
@@ -860,7 +860,7 @@ fn stressed(grounded: bool) -> Flight {
   )
 }
 
-// Runs `steps` flock steps on `count` agents (16-wide 1 m grid or coincident at origin) and returns the FNV-1a hash of final
+// Runs [steps] flock steps on [count] agents (16-wide 1 m grid or coincident at origin) and returns the FNV-1a hash of final
 // positions and velocities.
 fn stress(count: u32 in 1..=256, steps: u32 in 0..=16, together: bool, grounded: bool) -> u64 {
   let agents = stack([SpatialGrid.Point; 256])
@@ -906,7 +906,7 @@ positional fn draw(d: &Draws) -> u64 {
   return Chance.splitmix64(seed = d.seed, index = index)
 }
 
-// Generates a signed `bits`-bit raw fixed64 value centered at zero, returning 0 one time in eight.
+// Generates a signed [bits]-bit raw fixed64 value centered at zero, returning 0 one time in eight.
 positional fn small(d: &Draws, bits: u64 in 2..=62) -> fixed64 {
   let r = d.draw()
   if r & 7 == 0 { return 0 }
@@ -944,7 +944,7 @@ positional fn mixed(h: u64, v: fixed64x3) -> u64 {
   return Chance.fnv(hash = y, word = wrap(u64(raw(v.z))))
 }
 
-// Returns the FNV-1a hash that 400 runs of `case` mix from the stream `d` with this seed.
+// Returns the FNV-1a hash that 400 runs of [case] mix from the stream [d] with this seed.
 fn trials(d: &Draws, seed: u64, case: fn(h: u64) -> u64) -> u64 {
   d.seed = seed
   d.count = 0
@@ -953,7 +953,7 @@ fn trials(d: &Draws, seed: u64, case: fn(h: u64) -> u64) -> u64 {
   return h
 }
 
-// Mixes what `evaluate` gives for a drawn scene of up to 16 neighbors.
+// Mixes what [evaluate] gives for a drawn scene of up to 16 neighbors.
 positional fn evaluated(h: u64, d: &Draws) -> u64 {
   let own = d.draw() % 8
   let many = d.draw() % 17
@@ -990,7 +990,7 @@ positional fn evaluated(h: u64, d: &Draws) -> u64 {
   return mixed(mixed(mixed(mixed(h, s.separation), s.alignment), s.cohesion), s.desired)
 }
 
-// Returns the length of `normalize_or_zero(v)` projected onto the plane perpendicular to `normal`, before final normalization.
+// Returns the length of `normalize_or_zero(v)` projected onto the plane perpendicular to [normal], before final normalization.
 fn rejection(v: fixed64x3, normal: fixed64x3 in -1..=1) -> fixed64 {
   let r = rejected(v = normalize_or_zero(v = v), axis = normal)
   return sqrt(sum(r * r))

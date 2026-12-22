@@ -1,5 +1,5 @@
 /// Runs the steps of a loop on several threads (`spec/pir.md` §3.9, `spec/abi.md` §8), and the ticks of several worlds
-/// (`each`). The thread that comes to the loop works too, and one loop is worked on at a time: whoever comes to a loop
+/// ([each]). The thread that comes to the loop works too, and one loop is worked on at a time: whoever comes to a loop
 /// meanwhile runs all of its steps alone, and so does a loop inside a loop. This module is `raw` because it calls
 /// mapped code and shares memory between threads.
 raw module Team
@@ -23,7 +23,7 @@ const split_signature: [u8; 32] = [
   56, 207, 16, 71, 36, 6
 ]
 
-// What happened first, by step (`Faults.per_step`): `32 * step` for a step that left the loop, `32 * step + 16 + place` for
+// What happened first, by step ([Faults.per_step]): `32 * step` for a step that left the loop, `32 * step + 16 + place` for
 // a range from `step` that faulted at `place`. That place runs no other range of the loop, so its last call is the one of
 // this fault.
 const nothing: u64 = greatest(u64)
@@ -31,19 +31,19 @@ const nothing: u64 = greatest(u64)
 // Each cell is a cache line of its own, so that a claim does not slow a reader of the rest.
 struct Loop { body: ptr context: ptr grain: u64 to: u64 helpers: u32 taken: u32 limit: u32 }
 cell loop
-// `open` is odd while a loop can be worked on, and grows as it opens and shuts, and by two as calls can be taken (`each`).
+// [open] is odd while a loop can be worked on, and grows as it opens and shuts, and by two as calls can be taken ([each]).
 struct Round { open: u32 asleep: u32 }
 cell round
 cell next                                   // u64: the first step that nobody has claimed
 cell inside                                 // u32: helpers that may be reading the loop or running steps
 cell first                                  // u64: what happened first
 
-// The calls of `each`. A loop in one of them finds the helpers that have no call left, so the largest world of an instant
+// The calls of [each]. A loop in one of them finds the helpers that have no call left, so the largest world of an instant
 // still gets several cores.
 struct Calls { target: ptr host: ptr own: ptr count: u64 taken: u32 }
 cell calls
 cell calls_open                             // u32: odd while a call can be taken
-cell calls_inside                           // u32: helpers that may be reading `calls` or running a call
+cell calls_inside                           // u32: helpers that may be reading [calls] or running a call
 cell next_call                              // u64: the first call that nobody has taken
 
 foreign puck {
@@ -55,11 +55,11 @@ foreign puck {
 positional fn seen(at: ptr) -> u32 { return atomic_add(u32, at, 0) }
 
 /// Sets the cores that a tick may use with the calling thread, 0 for as many as this machine gives. Call it before
-/// `begin`.
+/// [begin].
 export fn limit(cores: u32) { Loop(address(loop)).limit = cores }
 
-/// Starts up to `helpers` threads with a stack of `stack` bytes each, and returns how many help. A second call starts
-/// none. `Faults.begin` has to run first.
+/// Starts up to [helpers] threads with a stack of [stack] bytes each, and returns how many help. A second call starts
+/// none. [Faults.begin] has to run first.
 export fn begin(helpers: u32, stack: u64) -> u32 {
   let l = &Loop(address(loop))
   if l.helpers != 0 { return l.helpers }
@@ -77,12 +77,12 @@ export fn begin(helpers: u32, stack: u64) -> u32 {
 }
 
 /// Returns the address of the function that runs the steps of a loop, for the slot of an image that asks for one with
-/// `signature`, or null if this is another.
+/// [signature], or null if this is another.
 export fn entry_point(signature: [u8]) -> ptr {
   return if signature == split_signature then address(split) else null
 }
 
-// Runs the steps from..to of a loop with `body`, about `grain` at a time. Returns the first step that left the loop, or `to`.
+// Runs the steps from..to of a loop with [body], about [grain] at a time. Returns the first step that left the loop, or [to].
 // All ranges have ended by then, so that nobody finds half a loop done: not a save, a hash, or the next world.
 fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
   let l = &Loop(address(loop))
@@ -114,7 +114,7 @@ fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
   return if event == nothing then to else u32(min(event / 32, to))
 }
 
-/// Runs `target` with `host`, `own` and each number below `count`, one after another on each of the threads, and
+/// Runs [target] with [host], [own] and each number below [count], one after another on each of the threads, and
 /// returns once all have returned. They run in no protected call of their own.
 export fn each(count: u32, target: ptr, host: ptr, own: ptr) {
   let c = &Calls(address(calls))
@@ -133,18 +133,18 @@ export fn each(count: u32, target: ptr, host: ptr, own: ptr) {
   if seen(address(r.asleep)) != 0 { Os.wake(at = address(r.open), count = count - 1) }
   take_calls()
   atomic_add(u32, address(calls_open), 1)
-  // As in `split`: a helper that comes in after this finds nothing to take.
+  // As in [split]: a helper that comes in after this finds nothing to take.
   drain(address(calls_inside), false)
   atomic_exchange(u32, address(c.taken), 0)
 }
 
-// Waits until the count of helpers in `word` is 0. With `hurries` it stops the ranges behind a step that ended the loop.
+// Waits until the count of helpers in [word] is 0. With [hurries] it stops the ranges behind a step that ended the loop.
 positional fn drain(word: ptr, hurries: bool) {
   var turns: u32 = 0
   var until: u64 = greatest(u64)
   while seen(word) != 0 unbounded {
     if hurries and load(u64, address(first)) != nothing { until = hurry(from = 1, to = places, until = until) }
-    turns = sat(turns + 1)
+    sat(turns += 1)
     if turns < 1000 { rest() } else { Os.sleep_ms(milliseconds = 0) }
   }
 }
@@ -182,7 +182,7 @@ fn work(place: u32 in 0..places, thread: u64) {
   }
 }
 
-// Stops the ranges at the places from..to that are behind the step that ended the loop, once `until` has come, and returns
+// Stops the ranges at the places from..to that are behind the step that ended the loop, once [until] has come, and returns
 // when to look again. The greatest number stands for a first look.
 fn hurry(from: u32 in 0..places, to: u32 in 0..=places, until: u64) -> u64 {
   let now = Os.now_ns()
@@ -205,7 +205,7 @@ fn happened(event: u64) {
   }
 }
 
-// A helper's thread, for the life of the process. `given` is its place.
+// A helper's thread, for the life of the process. [given] is its place.
 fn help(given: ptr) -> u32 {
   let place: u32 in 0..places = u64(given) & 15
   let thread = Os.thread_id()
@@ -236,7 +236,7 @@ fn help(given: ptr) -> u32 {
   return 0
 }
 
-// Waits until the word is not `last` any more, and returns it.
+// Waits until the word is not [last] any more, and returns it.
 fn opened(word: ptr, last: u32) -> u32 {
   let asleep = address(Round(address(round)).asleep)
   let until = wrap(Os.now_ns() + patience)

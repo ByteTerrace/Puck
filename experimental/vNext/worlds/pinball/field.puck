@@ -133,7 +133,7 @@ fn impact(ball: Ball, touch: Sweeps.Hit, id: u32) -> Ball {
   return b
 }
 
-// What the ball meets of a rail or a bat from the share `done` of the tick on. Shares are of the whole tick.
+// What the ball meets of a rail or a bat from the share [done] of the tick on. Shares are of the whole tick.
 fn cast(ball: Ball, i: u32, left: Bat, right: Bat, done: unit64 in 0..=1) -> Sweeps.SweepResult {
   if i < arms { return rails[i].cast(at = ball.p, by = ball.v * (1 - done), radius = radius) }
   let bat = if i == arms then left else right
@@ -181,7 +181,7 @@ fn slice(ball: Ball, left: Bat, right: Bat) -> Ball {
     done = first
   }
   // Keep the last safe position even at a seam with several simultaneous contacts.
-  b.spent = sat(b.spent + 1)
+  sat(b.spent += 1)
   return b
 }
 

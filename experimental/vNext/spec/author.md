@@ -85,6 +85,12 @@ With the original stride, run
 The two ticks move `x` to `0.25`. Repeat without `--fresh` to reach `0.5`.
 Use `--headless` for a live edit session and Ctrl+C to save.
 
+### See what a frame costs
+
+`puckc run worlds/pinball --out out/times --fresh --seed 1 --frames 15000` draws 15,000 frames as fast as the card can,
+in a window that stays hidden, and prints what [each pass takes](frame.md#7-the-time-of-each-pass). Run the code before
+a change and after it in turn, several times, and compare the means.
+
 ### Mend a world that stopped
 
 A fault leaves the world at its last completed tick. Other worlds can

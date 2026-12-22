@@ -25,6 +25,7 @@ public static unsafe class GpuEdits {
     }
     // Check drawing_number after 40 replacements on the stand-in and compare live handle counts at edits 3 and 40.
     // Three bad edits must retain scene 40, log FRM10 once per reason and allow edit 44. No pixels are read.
+    // At last the passes take the times that the stand-in gives them.
     public static void Edits() {
         using var s = new GpuStandIn();
         var slice = World.Frame!.Encode();
@@ -39,7 +40,7 @@ public static unsafe class GpuEdits {
         Assert.Equal(8, Measure.Of(drawing.Type, LayoutRule.State).Size, "drawing_number field size in bytes");
         *(ulong*)(area + layout.Locate("os").Offset) = (1280UL << 32) | 720;
         Publish(region, 1);
-        Assert.Equal(0L, s.Call("Frames", "open", s.Table, area, 0) & 0xFFFF, "Frames.open must succeed with Refusals.Why == 0");
+        Assert.Equal(0L, s.Call("Frames", "open", s.Table, area, 0, 0) & 0xFFFF, "Frames.open must succeed with Refusals.Why == 0");
         ulong Drawn(int scene, nint program) {
             // Use the hash of the program digest as a synthetic schema in both the frame request and the slots.
             var named = Digest.Of(new ReadOnlySpan<byte>((void*)program, 32));
@@ -81,5 +82,12 @@ public static unsafe class GpuEdits {
         var kernel = new FramePass(pass.Vertex, Digest.Zero, 777, 1, FramePass.Nothing);
         Assert.Equal(46UL, Drawn(46, With(kernel, kernel, pass)), "compute followed by compute and draw");
         Assert.True(s.Dispatches >= 2, "both dispatches must be recorded");
+        // The card's clock starts anew on the way, and each command takes a known time of it.
+        for (var f = 0; f < 700; f++) s.Call("Frames", "frame", s.Table, area, 46, region, schema, s.Room(32), 16, 60, 0);
+        static string Took(uint steps) => string.Join('/', Enumerable.Repeat((steps * 2 / 1000.0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture), 3));
+        const uint kernels = GpuStandIn.DispatchSteps, draws = GpuStandIn.DrawSteps;
+        var times = $"us middle/mean/longest: 0 {Took(kernels)} 1 {Took(kernels)} 2 {Took(draws)} all {Took(kernels + kernels + GpuStandIn.ClearSteps + draws)}";
+        var told = s.Lines.Last(l => l.StartsWith("log passes: ", StringComparison.Ordinal));
+        Assert.Equal($"log passes: 300 frames of {Convert.ToHexStringLower(new ReadOnlySpan<byte>((void*)schema, 4))}, {times}", told, "the time of each pass");
     }
 }

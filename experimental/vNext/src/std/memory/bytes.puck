@@ -1,13 +1,13 @@
 /// Bytes at addresses, with nothing that checks them: for `raw` code that is handed a pointer. Where a view knows how
 /// long it is, take Views and Texts. Counts are in bytes. Keep each loop within 2^32 - 1 iterations, including byte
-/// scans in `c_string_length` and `compare`.
+/// scans in [c_string_length] and [compare].
 raw module Bytes
 
 // Loop iteration limit and 0x0101010101010101 byte-broadcast mask.
 const most: u32 = greatest(u32)
 const ones: u64 = greatest(u64) / greatest(u8)
 
-/// Copies `count` bytes from `from` to `to`. On overlap, `to` must lie at or below `from`.
+/// Copies [count] bytes from [from] to [to]. On overlap, [to] must lie at or below [from].
 export fn copy(to: ptr, from: ptr, count: u64) {
   // Load the trailing chunk before writing to preserve overlapping regions.
   if count >= 16 {
@@ -44,7 +44,7 @@ property(n: u32 in 0..=50) {
   }
 }
 
-/// Fills `count` bytes at `to` with `value`.
+/// Fills [count] bytes at [to] with [value].
 export fn fill(to: ptr, value: u8, count: u64) {
   let eight = value * ones
   let words = count / 8
@@ -58,7 +58,7 @@ property(n: u32 in 0..=100) {
   for i in 0..104 { load(u8, some + i) == (if i >= 1 and i <= n then 7 else 0) }
 }
 
-/// Returns `true` if `count` bytes at `a` and `b` match.
+/// Returns `true` if [count] bytes at [a] and [b] match.
 export fn equal(a: ptr, b: ptr, count: u64) -> bool {
   let words = count / 8
   for i in 0..words bound most { if load(u64, a + i * 8) != load(u64, b + i * 8) { return false } }
@@ -77,7 +77,7 @@ property(n: u32 in 0..=40, bit: u32 in 0..8) {
   }
 }
 
-/// Returns `true` if `count` bytes at `from` are all zero.
+/// Returns `true` if [count] bytes at [from] are all zero.
 export fn is_zero(from: ptr, count: u64) -> bool {
   let words = count / 8
   for i in 0..words bound most { if load(u64, from + i * 8) != 0 { return false } }
@@ -95,7 +95,7 @@ property(n: u32 in 0..=40, bit: u32 in 0..8) {
   }
 }
 
-/// Compares `a_count` unsigned bytes at `a` with `b_count` at `b`, returning `-1`, `0`, or `1` (shorter prefix first).
+/// Compares [a_count] unsigned bytes at [a] with [b_count] at [b], returning `-1`, `0`, or `1` (shorter prefix first).
 export fn compare(a: ptr, a_count: u64, b: ptr, b_count: u64) -> i32 in -1..=1 {
   for i in 0..min(a_count, b_count) bound most {
     let x = load(u8, a + i)
@@ -127,7 +127,7 @@ example {
   compare(a = "ab", a_count = 2, b = "abc", b_count = 2) == 0
 }
 
-/// Returns the byte length of NUL-terminated `text`, or `limit` if no zero appears within `limit` bytes.
+/// Returns the byte length of NUL-terminated [text], or [limit] if no zero appears within [limit] bytes.
 export fn c_string_length(text: ptr, limit: u64) -> u64 in 0..=limit {
   for i in 0..limit bound most { if load(u8, text + i) == '\0' { return i } }
   return limit
@@ -141,8 +141,8 @@ property(n: u32 in 0..=40) {
   for limit in 0..=41 { c_string_length(text = text, limit = limit) == min(limit, n) }
 }
 
-/// Copies `text` to `to + at` until zero or 65,536 bytes. Appends zero and returns its offset from `to`. Allow room for
-/// the terminator and follow `copy`'s overlap rule.
+/// Copies [text] to `to + at` until zero or 65,536 bytes. Appends zero and returns its offset from [to]. Allow room for
+/// the terminator and follow [copy]'s overlap rule.
 export fn append_c_string(to: ptr, at: u32, text: ptr) -> u64 {
   let n = c_string_length(text = text, limit = 65536)
   copy(to = to + at, from = text, count = n)
@@ -163,8 +163,8 @@ fn nibble(c: u8) -> u32 {
   return 16
 }
 
-/// Decodes lowercase hex digits at `from` into `count` bytes at `to`, reading `2 * count` digits. Always writes all
-/// `count` bytes; discard them when this returns `false` on an invalid digit.
+/// Decodes lowercase hex digits at [from] into [count] bytes at [to], reading `2 * count` digits. Always writes all
+/// [count] bytes; discard them when this returns `false` on an invalid digit.
 export fn decode_hex(to: ptr, from: ptr, count: u32) -> bool {
   var good = true
   for i in 0..count {
@@ -193,7 +193,7 @@ example {
   equal(a = bytes, b = "Puc", count = 4)
 }
 
-/// Formats `value` as 1-20 ASCII decimal digits plus a zero byte at `to`, returning the digit count.
+/// Formats [value] as 1-20 ASCII decimal digits plus a zero byte at [to], returning the digit count.
 export fn write_decimal(to: ptr, value: u64) -> u64 in 0..=20 {
   let scratch = stack(24)
   var n: u64 in 0..=20 = 0
@@ -229,7 +229,7 @@ example {
   write_decimal(to = text, value = 0) == 1
 }
 
-/// Borrows bytes at `p` up to the first zero or 65,536 bytes, whichever comes first. Returns an empty view for null.
+/// Borrows bytes at [p] up to the first zero or 65,536 bytes, whichever comes first. Returns an empty view for null.
 export fn borrow_c_string(p: ptr) -> [u8] {
   if p == null { return "" }
   return view_from_pointer([u8], p, c_string_length(text = p, limit = 65536))

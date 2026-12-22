@@ -1,5 +1,5 @@
 /// Memory that is taken and given back block by block, of any size and in any order: a heap. It serves the same
-/// `Memory.Source` as an arena, so `room`, the lists and maps of the module Rooms and whatever else is handed a source
+/// [Memory.Source] as an arena, so `room`, the lists and maps of the module Rooms and whatever else is handed a source
 /// work on it as they are.
 ///
 ///     let heap = stack(Heaps.Heap)
@@ -16,11 +16,11 @@
 ///
 /// The design is that of mimalloc: Leijen, Zorn and de Moura, Mimalloc: Free List Sharding in Action (2019). Sizes fall
 /// into classes, four for each doubling, so a block is at most a quarter longer than what was asked, or 15 bytes. A
-/// page holds blocks of one class and has three lists of free blocks: the one that `take` pops, the one that its own
-/// core frees onto, and the one that other cores push onto. `take` looks at the other two only when the first is empty,
+/// page holds blocks of one class and has three lists of free blocks: the one that [take] pops, the one that its own
+/// core frees onto, and the one that other cores push onto. [take] looks at the other two only when the first is empty,
 /// so the usual case has one test, and the third list is taken over whole, in one atomic exchange. Pages lie in
 /// segments of 4 MiB that start at a multiple of 4 MiB, so an address says which page a block is in. Blocks of more
-/// than `largest` bytes come straight from the system, each a range of its own.
+/// than [largest] bytes come straight from the system, each a range of its own.
 ///
 /// A page with no free block leaves the list of its class and sleeps, so no search passes through full pages. The word
 /// that other cores push onto says so, and the core whose block replaces that word tells the heap. mimalloc hands the
@@ -46,7 +46,7 @@ const segment: u64 = 1 << 22
 // The addresses that hold a segment wherever the system puts them.
 const segment_range: u64 = 2 * segment - Pages.step
 
-// Where the blocks begin in a segment: the first step is for its header, a `Segment` and 64 of `Page`.
+// Where the blocks begin in a segment: the first step is for its header, a [Segment] and 64 of [Page].
 const area: u64 = Pages.step
 const pages_at: u64 = 128
 const page_bytes: u64 = 128
@@ -68,8 +68,8 @@ const sleeping: u64 = 1
 
 // A page of blocks of one size. Its first 64 bytes are used by the heap's own core only.
 struct Page {
-  free: ptr          // The blocks that `take` pops, each with the address of the next in its first word.
-  local: ptr         // The blocks that the own core has freed since `free` was filled.
+  free: ptr          // The blocks that [take] pops, each with the address of the next in its first word.
+  local: ptr         // The blocks that the own core has freed since [free] was filled.
   next: ptr          // The pages of one class, in a ring.
   prev: ptr
   used: u32          // Blocks that are out, those among them that other cores have pushed and nobody has collected.
@@ -77,17 +77,17 @@ struct Page {
   made: u32          // Blocks that have been on a free list since the page got its class.
   room: u32          // Blocks that the page has room for.
   class: u32
-  clean: bool        // Whether the blocks on `free` are zero but for their first word.
+  clean: bool        // Whether the blocks on [free] are zero but for their first word.
   asleep: bool       // Whether the page is out of the ring of its class.
   base: ptr          // Where the first block lies.
-  shared: u64        // The blocks that other cores have freed, or `sleeping`.
+  shared: u64        // The blocks that other cores have freed, or [sleeping].
   told: ptr          // The next page on `woken` of the heap.
   ready: u64         // Bytes from there that hold memory.
   soiled: u64        // Bytes from there that may not be zero, from what the page held before.
   rest: [u64; 4]
 }
 
-// The start of a segment: what `link` and `unlink` need, and which of its pages are free.
+// The start of a segment: what [link] and [unlink] need, and which of its pages are free.
 struct Segment {
   next: ptr
   prev: ptr
@@ -99,7 +99,7 @@ struct Segment {
   kind: u32
 }
 
-// The first page of the range of a block that is longer than `largest`. The block begins after it.
+// The first page of the range of a block that is longer than [largest]. The block begins after it.
 struct Large {
   next: ptr
   prev: ptr
@@ -112,19 +112,19 @@ struct Large {
 export struct Heap {
   /// What `room` takes: the functions of this module, and this heap.
   source: Memory.Source
-  /// The system that gives the memory, a `Pages.System`, or null in a heap that is closed.
+  /// The system that gives the memory, a [Pages.System], or null in a heap that is closed.
   by: ptr
-  /// The page of each class that is taken from, or the address of `nothing`.
+  /// The page of each class that is taken from, or the address of [nothing].
   first: [ptr; classes]
   /// The segments that have a free page, by the kind of their pages.
   roomy: [ptr; kinds]
   /// The segments that have none.
   full: ptr
-  /// The blocks of more than `largest` bytes.
+  /// The blocks of more than [largest] bytes.
   large: ptr
   /// Bytes of memory in the free pages.
   idle: u64
-  /// A page with no block, so that `take` needs no test for a class without a page.
+  /// A page with no block, so that [take] needs no test for a class without a page.
   nothing: [u64; page_bytes / 8]
   /// Keeps what other cores write away from what this one reads all the time.
   before: [u64; 8]
@@ -138,7 +138,7 @@ export struct Heap {
   after: [u64; 8]
 }
 
-/// Makes `of` an empty heap that takes its memory from the system `by`, which has to stay where it is while the heap is
+/// Makes [of] an empty heap that takes its memory from the system [by], which has to stay where it is while the heap is
 /// open. Nothing is asked of the system yet.
 export fn open(of: &Heap, by: &Pages.System) {
   of.empty()
@@ -148,7 +148,7 @@ export fn open(of: &Heap, by: &Pages.System) {
   of.source.of = address(of)
 }
 
-// Makes `of` a heap that has nothing and asks nobody.
+// Makes [of] a heap that has nothing and asks nobody.
 fn empty(of: &Heap) {
   of.by = null
   for class in 0..classes { of.first[class] = address(of.nothing) }
@@ -200,7 +200,7 @@ fn pages_of(kind: u32) -> u64 { return if kind == 0 then ~1u64 else if kind == 1
 
 fn segment_of(at: ptr) -> ptr { return ptr(u64(at) & ~(segment - 1)) }
 
-// The page of the block at `at`, or of the segment `home` with a number.
+// The page of the block at `at`, or of the segment [home] with a number.
 fn numbered(home: ptr, index: u64 in 0..64) -> ptr { return home + pages_at + index * page_bytes }
 fn page_of(at: ptr) -> ptr {
   let home = segment_of(at = at)
@@ -210,7 +210,7 @@ fn page_of(at: ptr) -> ptr {
 // Where the range of a long block begins.
 fn range_at(at: ptr) -> ptr { return ptr(wrap(u64(at) - Pages.page)) }
 
-// Lists that one core uses, of segments and of long blocks: both begin with `next` and `prev`. `list` is where the
+// Lists that one core uses, of segments and of long blocks: both begin with `next` and `prev`. [list] is where the
 // address of the first lies.
 fn link(list: ptr, item: ptr) {
   let first = load(ptr, list)
@@ -228,8 +228,8 @@ fn unlink(list: ptr, item: ptr) {
 }
 
 // Lists that any core pushes onto and one takes over whole, so that no item is on its way off while another comes: with
-// that, a compare and exchange is enough (Treiber, 1986). `link` is the word of the item that leads to the next one, and
-// the list holds its address. Returns what `onto` held.
+// that, a compare and exchange is enough (Treiber, 1986). [link] is the word of the item that leads to the next one, and
+// the list holds its address. Returns what [onto] held.
 fn push(onto: ptr, link: ptr) -> u64 {
   var seen = load(u64, onto)
   while true unbounded {
@@ -273,7 +273,7 @@ fn leave(of: &Heap, page: &Page) {
   }
 }
 
-// Takes over what other cores have freed in `page`.
+// Takes over what other cores have freed in [page].
 fn collect(page: &Page) {
   if page.shared <= sleeping { return }
   let list = atomic_exchange(u64, address(page.shared), 0)
@@ -281,11 +281,11 @@ fn collect(page: &Page) {
   var count: u32 = 1
   while load(u64, ptr(last)) != 0 unbounded {
     last = load(u64, ptr(last))
-    count = wrap(count + 1)
+    wrap(count += 1)
   }
   store(ptr, ptr(last), page.local)
   page.local = ptr(list)
-  page.used = wrap(page.used - count)
+  wrap(page.used -= count)
 }
 
 // Takes in what other cores have told: pages that have free blocks again, and long blocks to give back.
@@ -336,7 +336,7 @@ fn let_go(of: &Heap, page: &Page) {
   page.soiled = max(page.soiled, u64(page.made) * page.size)
   if wrap(of.idle + page.ready) <= kept {
     s.warm = s.warm | (1u64 << index)
-    of.idle = wrap(of.idle + page.ready)
+    wrap(of.idle += page.ready)
   } else {
     of.cool(&page)
   }
@@ -357,7 +357,7 @@ fn drop(of: &Heap, home: ptr) {
   var warm = s.warm
   var bytes = header
   while warm != 0 bound 64 {
-    bytes = wrap(bytes + Page(numbered(home = home, index = tzcnt(warm) & 63)).ready)
+    wrap(bytes += Page(numbered(home = home, index = tzcnt(warm) & 63)).ready)
     warm = warm & wrap(warm - 1)
   }
   of.idle = wrap(of.idle + header - bytes)
@@ -399,7 +399,7 @@ fn new_page(of: &Heap, class: u32 in 0..classes) -> bool {
   let index = u64(tzcnt(from)) & 63
   let bit = 1u64 << index
   let page = &Page(numbered(home = home, index = index))
-  if s.warm & bit != 0 { of.idle = wrap(of.idle - page.ready) }
+  if s.warm & bit != 0 { wrap(of.idle -= page.ready) }
   s.warm = s.warm & ~bit
   s.free = s.free & ~bit
   if s.free == 0 {
@@ -424,7 +424,7 @@ fn new_page(of: &Heap, class: u32 in 0..classes) -> bool {
   return true
 }
 
-// Puts blocks that were not used yet on the free list of `page`, which is empty. Returns `false` if the system has no
+// Puts blocks that were not used yet on the free list of [page], which is empty. Returns `false` if the system has no
 // memory for them.
 fn extend(of: &Heap, page: &Page) -> bool {
   let size = u64(max(page.size, 16))
@@ -443,7 +443,7 @@ fn extend(of: &Heap, page: &Page) -> bool {
   store(ptr, start + (count - 1) * size, null)
   page.free = start
   page.clean = from >= page.soiled
-  page.made = wrap(page.made + u32(count))
+  wrap(page.made += u32(count))
   return true
 }
 
@@ -474,7 +474,7 @@ fn refill(of: &Heap, class: u32 in 0..classes) -> bool {
   return of.extend(&Page(of.first[class]))
 }
 
-// Makes `count` bytes from `at` zero, and up to 15 more to a multiple of 16, which are the block's.
+// Makes [count] bytes from [at] zero, and up to 15 more to a multiple of 16, which are the block's.
 fn clear(at: ptr, count: u64) {
   if count <= 128 {
     for i in 0..(count + (aligned - 1)) / aligned { store(u32x4, at + i * aligned, (0, 0, 0, 0)) }
@@ -484,7 +484,7 @@ fn clear(at: ptr, count: u64) {
   Views.clear(of = all)
 }
 
-// Gives a block of `bytes` bytes, zero from the byte `from` on: what lies before is for the caller to write.
+// Gives a block of [bytes] bytes, zero from the byte [from] on: what lies before is for the caller to write.
 fn give(of: &Heap, bytes: u64, from: u64) -> ptr {
   let last = wrap(bytes - 1)
   if last >= largest { return of.give_large(bytes) }
@@ -493,7 +493,7 @@ fn give(of: &Heap, bytes: u64, from: u64) -> ptr {
   let page = &Page(of.first[class])
   let block = page.free
   page.free = load(ptr, block)
-  page.used = wrap(page.used + 1)
+  wrap(page.used += 1)
   if page.clean {
     store(u64, block, 0)
   } else {
@@ -503,7 +503,7 @@ fn give(of: &Heap, bytes: u64, from: u64) -> ptr {
   return block
 }
 
-// Gives a range of the system as a block of more than `largest` bytes. For no bytes it gives an address that nothing
+// Gives a range of the system as a block of more than [largest] bytes. For no bytes it gives an address that nothing
 // lies at.
 fn give_large(of: &Heap, bytes: u64) -> ptr {
   if bytes == 0 { return ptr(aligned) }
@@ -524,7 +524,7 @@ fn give_large(of: &Heap, bytes: u64) -> ptr {
   return item + Pages.page
 }
 
-/// Gives `bytes` bytes that are zero and start at a multiple of 16, or null if the system has no memory for them or the
+/// Gives [bytes] bytes that are zero and start at a multiple of 16, or null if the system has no memory for them or the
 /// heap is closed. This is what `room` asks of the heap's source for a new view.
 export fn take(of: &Heap, bytes: u64) -> ptr {
   // Up to 128 bytes the class is the number of whole sixteens before the last byte, and most calls end here.
@@ -534,7 +534,7 @@ export fn take(of: &Heap, bytes: u64) -> ptr {
     let block = page.free
     if block != null {
       page.free = load(ptr, block)
-      page.used = wrap(page.used + 1)
+      wrap(page.used += 1)
       for i in 0..last / aligned + 1 { store(u32x4, block + i * aligned, (0, 0, 0, 0)) }
       return block
     }
@@ -542,10 +542,10 @@ export fn take(of: &Heap, bytes: u64) -> ptr {
   return of.give(bytes = bytes, from = 0)
 }
 
-/// Makes the block of `had` bytes at `at`, which this function or `take` gave through any heap, one of `bytes` bytes,
+/// Makes the block of [had] bytes at [at], which this function or [take] gave through any heap, one of [bytes] bytes,
 /// and returns where it lies then, or null if the system has no memory for that, in which case nothing changed. The
 /// first `min(had, bytes)` bytes stay as they were and the rest is zero. A block stays where it is if it is long enough
-/// and more than half of it is in use then. With `bytes` zero it is freed. This is what `room` asks of the heap's
+/// and more than half of it is in use then. With [bytes] zero it is freed. This is what `room` asks of the heap's
 /// source for a view that it had before.
 export fn resize(of: &Heap, at: ptr, had: u64, bytes: u64) -> ptr {
   if bytes == 0 {
@@ -567,7 +567,7 @@ export fn resize(of: &Heap, at: ptr, had: u64, bytes: u64) -> ptr {
   return to
 }
 
-/// Frees the block of `had` bytes at `at`, which `take` or `resize` gave through any heap. `had` is not zero.
+/// Frees the block of [had] bytes at [at], which [take] or [resize] gave through any heap. [had] is not zero.
 export fn free(of: &Heap, at: ptr, had: u64) {
   if had > largest {
     of.free_large(at)
@@ -613,7 +613,7 @@ fn free_large(of: &Heap, at: ptr) {
   let _ = push(onto = address(Heap(heap).returned), link = address(Large(item).told))
 }
 
-/// Gives all memory in which no block lies back to the system, also what `take` keeps at hand for the next blocks. For
+/// Gives all memory in which no block lies back to the system, also what [take] keeps at hand for the next blocks. For
 /// a core that has nothing to do for a while. A heap with no block out holds nothing then.
 export fn trim(of: &Heap) {
   of.hear()
@@ -645,7 +645,7 @@ export fn trim(of: &Heap) {
       }
       while s.warm != 0 bound 64 {
         let page = &Page(numbered(home = home, index = tzcnt(s.warm) & 63))
-        of.idle = wrap(of.idle - page.ready)
+        wrap(of.idle -= page.ready)
         of.cool(&page)
         s.warm = s.warm & wrap(s.warm - 1)
       }

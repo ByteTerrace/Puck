@@ -20,10 +20,7 @@ public static class StateHash {
 public static class Restore {
     /// <summary>Finds what is wrong with a value of a layout: the number of a <c>Layouts.Wrong</c>, or 0, where it lies and the keys that lead to it.</summary>
     public delegate (int Wrong, int At, string Path) Finder(byte[] layout, ReadOnlySpan<byte> value);
-    /// <summary>Clears each name in a value whose place lies beyond its pool.</summary>
-    public delegate void Forgetter(byte[] layout, Span<byte> value);
     public static Finder? Finds { get; set; }
-    public static Forgetter? Forgets { get; set; }
 
     /// <summary>What each <c>Layouts.Wrong</c> says.</summary>
     static readonly string[] Reasons = [
@@ -38,17 +35,6 @@ public static class Restore {
         throw new Refusal("LAY10", $"{(path.Length > 0 ? $"Field `{path}`: l" : "L")}ayout mismatch at byte {at}, {Reasons[wrong]}. Check the bytes against the layout.") {
             At = (at, Reasons[wrong]), Path = path.Length > 0 ? path : null,
         };
-    }
-
-    /// <summary>Clears each name in an otherwise valid block whose place lies beyond its pool.</summary>
-    public static void Forget(LayoutDescriptor d, Span<byte> block) => LayoutDescriptor.Given(Forgets)(d.Text, block);
-
-    /// <summary>Returns whether <paramref name="bytes"/> are a value of <paramref name="type"/>.</summary>
-    public static bool Fits(LayoutRule rule, LType type, ReadOnlySpan<byte> bytes) {
-        var alone = new LayoutDescriptor(rule, new StructType(new Field("value", type)));
-        Span<byte> value = new byte[alone.Size];
-        bytes.CopyTo(value);
-        return LayoutDescriptor.Given(Finds)(alone.Text, value).Wrong == 0;
     }
 }
 

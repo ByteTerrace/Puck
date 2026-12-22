@@ -14,7 +14,7 @@ cell region
 
 positional fn pages(bytes: u64) -> u64 in 0..=1048576 { return clamp(Integers.ceil_divide(a = bytes, b = 4096)) }
 
-/// Reserves the code pool sized to `bytes` (rounded up to 4 KiB pages, capped at 4 GiB), or keeps any existing pool.
+/// Reserves the code pool sized to [bytes] (rounded up to 4 KiB pages, capped at 4 GiB), or keeps any existing pool.
 /// Returns `false` if OS reservation fails.
 export fn init(bytes: u64) -> bool {
   let r = &Region(address(region))
@@ -36,7 +36,7 @@ fn lock(r: &Region) {
 
 fn unlock(r: &Region) { atomic_exchange(u32, address(r.lock), 0) }
 
-/// Allocates and commits a contiguous run of zeroed, writable pages covering `bytes` (minimum 1 page when `bytes` is
+/// Allocates and commits a contiguous run of zeroed, writable pages covering [bytes] (minimum 1 page when [bytes] is
 /// `0`). Returns `null` if full or commit fails.
 export fn take(bytes: u32) -> ptr {
   let r = &Region(address(region))
@@ -74,7 +74,7 @@ export fn in_use() -> u64 {
   return n * 4096
 }
 
-/// Decommits and frees pages previously returned by `take` for `bytes`.
+/// Decommits and frees pages previously returned by [take] for [bytes].
 export fn give(at: ptr, bytes: u32) {
   let r = &Region(address(region))
   let want = max(pages(bytes), 1)

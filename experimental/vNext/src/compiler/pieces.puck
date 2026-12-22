@@ -1,7 +1,7 @@
 /// The small pieces that intermediate code is made of. A piece is an operation with some of the operations that make
 /// its operands, two to six together, where nothing else uses what they work out in between: a better sequence for the
-/// piece could stand in its place. Names, and which register or line holds a value, are no part of a piece. `gather`
-/// lists every piece of a flat copy of the code, and `Uses.tally` counts the list.
+/// piece could stand in its place. Names, and which register or line holds a value, are no part of a piece. [gather]
+/// lists every piece of a flat copy of the code, and [Uses.tally] counts the list.
 module Pieces
 
 import Uses
@@ -20,7 +20,7 @@ export enum Role: u8 {
 /// One operation. Operations stand in the order of the code, so each comes after those that make its operands.
 export struct Node {
   kind: u64        /// What it does and with which types: equal numbers mean the same.
-  runs: u64        /// How often it runs, in the unit of `Uses.Use`.
+  runs: u64        /// How often it runs, in the unit of [Uses.Use].
   first: u32       /// Its operands stand from here on in the list of operands.
   count: u32
   region: u32      /// The stretch of code, without a branch, that it stands in.
@@ -33,11 +33,11 @@ export struct Node {
 /// is a value that no operation of the list makes.
 export const outside: u32 = 1 << 31
 
-/// What `gather` leaves: how much of both lists is in use, how many operations had more operands around them than it
+/// What [gather] leaves: how much of both lists is in use, how many operations had more operands around them than it
 /// looks at, and whether a list was full.
 export struct Gathered { uses: u32 members: u32 cut: u32 overflow: bool }
 
-// The most operations around one that `gather` looks at.
+// The most operations around one that [gather] looks at.
 const around: u32 = 48
 
 // An operand of the piece that comes from outside of it, for the hash of a part.
@@ -48,7 +48,7 @@ fn mix(h: u64, with: u64) -> u64 {
   return x ^ (x >> 32)
 }
 
-// The place of `number` among the first `count` of `of`.
+// The place of [number] among the first [count] of [of].
 fn find(of: [u32], count: u32, number: u32) -> u32? {
   for i in 0..count {
     let one = of[i] else { return none }
@@ -57,7 +57,7 @@ fn find(of: [u32], count: u32, number: u32) -> u32? {
   return none
 }
 
-// The hash of a piece, or `none` if something that it works out in between is used outside of it. `members` are its
+// The hash of a piece, or `none` if something that it works out in between is used outside of it. [members] are its
 // operations in the order of the code, so the last is the one whose result the piece gives.
 fn hash(nodes: [Node], operands: [u32], members: [u32]) -> u64? {
   let size = u32(length(members)) else { return none }
@@ -80,7 +80,7 @@ fn hash(nodes: [Node], operands: [u32], members: [u32]) -> u64? {
         } else if let at = find(of = members, count = size, number = from / 4) {
           if at < 6 {
             part = mix(h = parts[at], with = u64(from % 4))
-            used[at] = wrap(used[at] + 1)
+            wrap(used[at] += 1)
           }
         }
       }
@@ -173,8 +173,8 @@ fn part_of(nodes: [Node], members: [u32], parts: [u64], from: u32) -> u64 {
   return mix(h = part, with = u64(from % 4))
 }
 
-/// Lists every piece of `nodes`. Each becomes one entry of `out` whose thing is a hash of the piece, whose way is the
-/// function, and whose text says which of `members` are its operations, in the order of the code.
+/// Lists every piece of [nodes]. Each becomes one entry of [out] whose thing is a hash of the piece, whose way is the
+/// function, and whose text says which of [members] are its operations, in the order of the code.
 export fn gather(nodes: [Node], operands: [u32], out: &[Uses.Use], members: &[u32]) -> Gathered {
   var g = Gathered(uses = 0, members = 0, cut = 0, overflow = false)
   let near = stack([u32; 48])
@@ -238,14 +238,14 @@ export fn gather(nodes: [Node], operands: [u32], out: &[Uses.Use], members: &[u3
             slot.length = size
             slot.at = chosen[0]
             slot.count = 1
-            g.uses = wrap(g.uses + 1)
+            wrap(g.uses += 1)
             for i in 0..size {
               if g.members >= length(members) {
                 g.overflow = true
                 return g
               }
               members[g.members] = sorted[i]
-              g.members = wrap(g.members + 1)
+              wrap(g.members += 1)
             }
           }
         }
@@ -264,7 +264,7 @@ export fn gather(nodes: [Node], operands: [u32], out: &[Uses.Use], members: &[u3
         size = size - 1
       }
     }
-    if full { g.cut = wrap(g.cut + 1) }
+    if full { wrap(g.cut += 1) }
   }
   return g
 }

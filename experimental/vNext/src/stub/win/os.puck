@@ -100,8 +100,8 @@ export const system = "win"
 /// What the names of programs end in.
 export const suffix = ".exe"
 
-// Converts UTF-8 to UTF-16, both with a NUL at the end. Returns the address of `to`, or null if `text` is ill formed or
-// `to` too short.
+// Converts UTF-8 to UTF-16, both with a NUL at the end. Returns the address of [to], or null if [text] is ill formed or
+// [to] too short.
 positional fn wide(text: ptr, to: &[u16]) -> ptr {
   let units = Utf16.from_utf8(text = Bytes.borrow_c_string(p = text), to = &to) else { return null }
   to[length(units)] = '\0' else { return null }
@@ -119,7 +119,7 @@ positional fn path_units(text: ptr, to: &[u16; 1024]) -> u32 in 0..=1024 {
 }
 
 // Converts UTF-16 with a NUL among its first 1,024 units to UTF-8 with a NUL, and returns it without the NUL. Returns
-// `none` if it is ill formed or `to` too short.
+// `none` if it is ill formed or [to] too short.
 positional fn narrow(units: ptr, to: &[u8]) -> [u8]? {
   var n: u32 = 0
   while load(u16, units + n * 2) != '\0' bound 1023 else { return none } { n += 1 }
@@ -145,14 +145,14 @@ fn write_all(handle: ptr, bytes: [u8]) -> bool {
 const standard_output: u32 = 0xFFFFFFF5
 const standard_error: u32 = 0xFFFFFFF4
 
-/// Writes `text` to standard output. Returns `false` if the write fails.
+/// Writes [text] to standard output. Returns `false` if the write fails.
 export fn out(text: [u8]) -> bool { return write_all(handle = GetStdHandle(which = standard_output), bytes = text) }
 
 foreign win64 { fn message_box(owner: ptr, text: ptr, caption: ptr, style: u32) }
 
 fn user32(name: ptr) -> ptr { return symbol(library = "user32.dll", name = name) }
 
-/// Reports `text` to standard output, falling back to a Win32 message box when no console output is available.
+/// Reports [text] to standard output, falling back to a Win32 message box when no console output is available.
 export fn report(text: [u8]) {
   if out(text = text) { return }
   let show = user32(name = "MessageBoxW")
@@ -197,18 +197,18 @@ export fn open_append(path: ptr) -> u64 {
 /// on failure.
 export fn open_over(path: ptr) -> u64 { return opened(path = path, access = 0xC0000000, share = 7, disposition = 4) }
 
-/// Opens or creates a file with an exclusive lock released automatically on close or exit. On `0`, `in_use` reports
+/// Opens or creates a file with an exclusive lock released automatically on close or exit. On `0`, [in_use] reports
 /// whether another process holds the file.
 export fn lock_file(path: ptr) -> u64 { return opened(path = path, access = 0xC0000000, share = 0, disposition = 4) }
 
-/// Calls `lock_file` and sets `made[0]` to `true` only if this call created the file.
+/// Calls [lock_file] and sets `made[0]` to `true` only if this call created the file.
 export fn first_lock(path: ptr, made: &[bool; 1]) -> u64 {
   let file = lock_file(path = path)
   made[0] = file != 0 and GetLastError() == 0
   return file
 }
 
-/// Opens or creates a file with a shared lock (mutually exclusive with `lock_file`). Returns `0` on failure; `in_use`
+/// Opens or creates a file with a shared lock (mutually exclusive with [lock_file]). Returns `0` on failure; [in_use]
 /// then reports contention.
 export fn share_file(path: ptr) -> u64 { return opened(path = path, access = 0x80000000, share = 1, disposition = 4) }
 
@@ -218,7 +218,7 @@ export fn file_size(file: u64) -> u64? {
   return if GetFileSizeEx(handle = ptr(file), size = size) == 0 then none else load(u64, size)
 }
 
-/// Reads up to `min(length(to), 1048576)` bytes from `file`. Returns `0` at EOF or `none` on error.
+/// Reads up to `min(length(to), 1048576)` bytes from [file]. Returns `0` at EOF or `none` on error.
 export fn read(file: u64, to: &[u8]) -> u64? {
   let got = stack(8)
   let room = u32(min(length(to), 1048576))
@@ -226,7 +226,7 @@ export fn read(file: u64, to: &[u8]) -> u64? {
   return u64(load(u32, got))
 }
 
-/// Writes all `bytes` to `file` in chunks of up to 1 MiB. Returns `false` on error (partial writes are possible).
+/// Writes all [bytes] to [file] in chunks of up to 1 MiB. Returns `false` on error (partial writes are possible).
 export fn write(file: u64, bytes: [u8]) -> bool { return write_all(handle = ptr(file), bytes = bytes) }
 
 /// Flushes file data and metadata to disk. Returns `false` on failure.
@@ -237,7 +237,8 @@ export fn close(file: u64) { CloseHandle(handle = ptr(file)) }
 // FILE_RENAME_INFO.
 struct Renaming { replaces: u64 folder: ptr bytes: u32 name: [u16; 1024] }
 
-/// Renames `from` over `to` and flushes, returning `false` on failure. Fails if another process holds `to` open.
+/// Renames [from] over [to] and flushes, returning `false` on failure, also if the file is at [to] and only the flush
+/// failed. Fails if another process holds [to] open.
 export fn rename(from: ptr, to: ptr) -> bool {
   // FileRenameInfo works across Windows filesystems. The flush makes the rename durable; write-through covers a writer
   // that dies before the flush.
@@ -268,13 +269,13 @@ export fn absent() -> bool {
   return code == 2 or code == 3
 }
 
-/// Returns `true` on Windows because `rename` flushes durability directly.
+/// Returns `true` on Windows because [rename] flushes durability directly.
 export fn sync_dir(path: ptr) -> bool { return true }
 
 /// Returns `false` on Windows, where only an administrator can flush a whole volume: each file is flushed by itself.
 export fn syncs_all(path: ptr) -> bool { return false }
 
-/// Does nothing on Windows (`syncs_all`).
+/// Does nothing on Windows ([syncs_all]).
 export fn sync_all(path: ptr) -> bool { return true }
 
 /// Returns `false` on Windows.
@@ -283,7 +284,7 @@ export fn no_directory_sync() -> bool { return false }
 /// Returns `false` on Windows.
 export fn no_locks() -> bool { return false }
 
-// Calls `does` with `path` in UTF-16, or returns false if it is no path.
+// Calls [does] with [path] in UTF-16, or returns false if it is no path.
 fn at_path(path: ptr, does: fn(name: ptr) -> i32) -> bool {
   let name = stack([u16; 1024])
   return path_units(path, name) != 0 and does(name = address(name)) != 0
@@ -296,7 +297,7 @@ foreign puck { fn visit_file(given: ptr, name: ptr) }
 // WIN32_FIND_DATAW.
 struct FoundFile { attributes: u32 times: [u32; 6] sizes: [u32; 4] name: [u16; 260] short_name: [u16; 14] }
 
-/// Calls `visit` with `given` and the name of each entry in `path` (up to 700 bytes) that is not a directory. `visit`
+/// Calls [visit] with [given] and the name of each entry in [path] (up to 700 bytes) that is not a directory. [visit]
 /// may delete the file. Returns `false` if the names could not all be read. A directory that is not there has none.
 export fn each_file(path: ptr, given: ptr, visit: ptr) -> bool {
   let name = stack([u8; 1024])
@@ -324,10 +325,10 @@ export fn create_dir(path: ptr) -> bool {
 
 export fn remove_dir(path: ptr) -> bool { return at_path(path = path, does = (name) { RemoveDirectoryW(path = name) }) }
 
-/// Creates directory `path`, returning `true` if created or already existing (`ERROR_ALREADY_EXISTS = 183`).
+/// Creates directory [path], returning `true` if created or already existing (`ERROR_ALREADY_EXISTS = 183`).
 export fn make_dir(path: ptr) -> bool { return create_dir(path = path) or GetLastError() == 183 }
 
-/// Allocates zeroed read-write pages via `VirtualAlloc`. Returns null on failure.
+/// Allocates zeroed read-write pages via [VirtualAlloc]. Returns null on failure.
 export fn reserve(bytes: u64) -> ptr { return VirtualAlloc(address = null, size = bytes, kind = 0x3000, protect = 4) }
 
 /// Changes page protection to read-execute (`PAGE_EXECUTE_READ`) or read-only (`PAGE_READONLY`), never both writable
@@ -338,19 +339,19 @@ export fn protect(at: ptr, bytes: u64, executable: bool) -> bool {
       and (not executable or FlushInstructionCache(process = GetCurrentProcess(), address = at, size = bytes) != 0)
 }
 
-/// Releases memory previously returned by `reserve` or `reserve_space`.
+/// Releases memory previously returned by [reserve] or [reserve_space].
 export fn release(at: ptr) { VirtualFree(address = at, size = 0, kind = 0x8000) }
 
-/// Registers `count` x64 unwind table rows for mapped code at `base`. Returns `true` when `count` is `0`, or `false` if
+/// Registers [count] x64 unwind table rows for mapped code at [base]. Returns `true` when [count] is `0`, or `false` if
 /// registration fails.
 export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool {
   return count == 0 or RtlAddFunctionTable(rows = rows, count = count, base = u64(base)) & 255 != 0
 }
 
-/// Unregisters the unwind table previously added at `rows` before unmapping its code. Returns `false` on failure.
+/// Unregisters the unwind table previously added at [rows] before unmapping its code. Returns `false` on failure.
 export fn remove_unwind(rows: ptr) -> bool { return RtlDeleteFunctionTable(rows = rows) & 255 != 0 }
 
-/// Reserves uncommitted virtual address space for use with `commit_pages`. Returns null on failure.
+/// Reserves uncommitted virtual address space for use with [commit_pages]. Returns null on failure.
 export fn reserve_space(bytes: u64) -> ptr {
   return VirtualAlloc(address = null, size = bytes, kind = 0x2000, protect = 1)
 }
@@ -380,14 +381,14 @@ export fn open_socket() -> u64 {
   return 0
 }
 
-/// Connects `s` to the IPv4 address at `to`. Returns `false` on failure, or while the connection is under way
-/// (`unfinished`).
+/// Connects [s] to the IPv4 address at [to]. Returns `false` on failure, or while the connection is under way
+/// ([unfinished]).
 export fn connect(s: u64, to: ptr) -> bool { return winsock_connect(s = s, address = to, length = 16) == 0 }
 
 /// Returns `true` if the last call on a socket would have had to wait (`WSAEWOULDBLOCK`).
 export fn unfinished() -> bool { return WSAGetLastError() == 10035 }
 
-/// Returns `true` if the connection of `s` that was under way stands (`SO_ERROR`).
+/// Returns `true` if the connection of [s] that was under way stands (`SO_ERROR`).
 export fn connected(s: u64) -> bool {
   let failed = stack(8)
   let length = stack(8)
@@ -396,7 +397,7 @@ export fn connected(s: u64) -> bool {
       and load(i32, failed) == 0
 }
 
-/// Waits up to `milliseconds` until `s` can send, or else until it has something to receive. Returns whether it can, or
+/// Waits up to [milliseconds] until [s] can send, or else until it has something to receive. Returns whether it can, or
 /// `none` on failure.
 export fn poll(s: u64, sends: bool, milliseconds: u32 in 0..=1000) -> bool? {
   let one = stack(16)
@@ -406,12 +407,12 @@ export fn poll(s: u64, sends: bool, milliseconds: u32 in 0..=1000) -> bool? {
   return if got < 0 then none else got > 0
 }
 
-/// Sends the first of `bytes` that fit on socket `s`, and returns how many, or a number below 1 on failure.
+/// Sends the first of [bytes] that fit on socket [s], and returns how many, or a number below 1 on failure.
 export fn send(s: u64, bytes: [u8]) -> i64 {
   return winsock_send(s = s, bytes = address(bytes), count = i32(min(length(bytes), 1048576)), flags = 0)
 }
 
-/// Receives available bytes into `to` (up to 1 MiB), and returns how many, or a number below 1 at the end or on
+/// Receives available bytes into [to] (up to 1 MiB), and returns how many, or a number below 1 at the end or on
 /// failure.
 export fn receive(s: u64, to: &[u8]) -> i64 {
   return recv(s = s, bytes = address(to), count = i32(min(length(to), 1048576)), flags = 0)
@@ -432,7 +433,7 @@ export fn now_ns() -> u64 {
 
 foreign win64 { fn gen_random(algorithm: ptr, bytes: ptr, count: u32, flags: u32) -> i32 }
 
-/// Fills `to` with OS cryptographic random bytes via BCryptGenRandom. Returns `false` on failure.
+/// Fills [to] with OS cryptographic random bytes via BCryptGenRandom. Returns `false` on failure.
 export fn random(to: &[u8]) -> bool {
   let gen = symbol(library = "bcrypt.dll", name = "BCryptGenRandom")
   return gen != null and gen_random(at = gen, algorithm = null, bytes = address(to), count = length(to), flags = 2) == 0
@@ -440,7 +441,7 @@ export fn random(to: &[u8]) -> bool {
 
 export fn sleep_ms(milliseconds: u32) { Sleep(milliseconds = milliseconds) }
 
-/// Resolves exported symbol `name` from system library `library` (System32 only; rejects paths). Returns null on
+/// Resolves exported symbol [name] from system library [library] (System32 only; rejects paths). Returns null on
 /// failure.
 export fn symbol(library: ptr, name: ptr) -> ptr {
   // Reject separators and drive letters so LOAD_LIBRARY_SEARCH_SYSTEM32 (0x800) always restricts lookup to System32.
@@ -451,7 +452,7 @@ export fn symbol(library: ptr, name: ptr) -> ptr {
   return if opened == null then null else GetProcAddress(library = opened, name = name)
 }
 
-/// Parses command-line argument `index` (0-based, NUL-terminated in `to`) and returns its UTF-8 slice without the NUL,
+/// Parses command-line argument [index] (0-based, NUL-terminated in [to]) and returns its UTF-8 slice without the NUL,
 /// or `none` if absent. Returns the full 1,024-byte slice without a NUL if it overflows or is invalid UTF-16.
 export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
   // Follows Microsoft C runtime quoting rules: backslashes are paired only before quotes; argv[0] takes no escapes.
@@ -502,7 +503,7 @@ foreign win64 {
   fn thread_start(block: ptr) -> u32 { return body(at = load(ptr, block), argument = load(ptr, block + 8)) }
 }
 
-/// Starts a detached thread calling `start(given)` with a reserved stack of `stack` bytes. Returns `false` on failure.
+/// Starts a detached thread calling `start(given)` with a reserved stack of [stack] bytes. Returns `false` on failure.
 export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
   let block = reserve(bytes = 16)
   if block == null { return false }
@@ -523,14 +524,14 @@ export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
 
 cell stopping                             // u32: a thread stops another, which so cannot stop it meanwhile
 
-// Returns the start of the memory that was reserved together with `at`, or null.
+// Returns the start of the memory that was reserved together with [at], or null.
 fn reserved_with(at: ptr) -> ptr {
   let information = stack(48)                                      // MEMORY_BASIC_INFORMATION: AllocationBase at +8
   return if VirtualQuery(address = at, information = information, size = 48) == 0 then null
       else load(ptr, information + 8)
 }
 
-/// Ends the call of `Faults` at `call` if it is behind the step that ended its loop and its thread is in mapped code.
+/// Ends the call of [Faults] at [call] if it is behind the step that ended its loop and its thread is in mapped code.
 /// Otherwise the thread goes on, and the caller may ask again. Elsewhere, as in an OS handler, the thread may hold a
 /// lock.
 export fn stop(call: ptr) {
@@ -573,7 +574,7 @@ export enum Waited: u32 {
   late = 2
 }
 
-/// Waits while the `u32` at `at` equals `expected`, up to `timeout` nanoseconds (rounded up to milliseconds, capped at
+/// Waits while the `u32` at [at] equals [expected], up to [timeout] nanoseconds (rounded up to milliseconds, capped at
 /// `0xFFFFFFFE` ms; `0xFFFFFFFFFFFFFFFF` for no timeout).
 export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
   if load(u32, at) != expected { return .differed }
@@ -586,7 +587,7 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
       else .late
 }
 
-/// Spawns `path` with `arguments`, each NUL-terminated, inheriting standard streams, and waits for exit. Returns the
+/// Spawns [path] with [arguments], each NUL-terminated, inheriting standard streams, and waits for exit. Returns the
 /// child's exit code (NTSTATUS on crash), or `none` if launching failed.
 export fn run_program(path: ptr, arguments: [u8]) -> u32? {
   // UTF-8 command line (first 32 KiB) followed by UTF-16 conversion buffer (64 KiB).
@@ -664,7 +665,7 @@ fn quote(line: ptr, from: u64, text: ptr) -> u64 {
   return at
 }
 
-/// Writes the NUL-terminated UTF-8 path of the running executable into `to` and returns its slice without the NUL, or
+/// Writes the NUL-terminated UTF-8 path of the running executable into [to] and returns its slice without the NUL, or
 /// returns `none` on failure or overflow.
 export fn own_path(to: &[u8; 1024]) -> [u8]? {
   let units = stack([u16; 1024])
@@ -679,7 +680,7 @@ foreign win64 { fn win_verify_trust(window: ptr, action: ptr, data: ptr) -> u32 
 const generic_verify: [u8] = [107, 197, 170, 0, 68, 205, 208, 17, 140, 194, 0, 192, 79, 194, 149, 238]
 const unsigned: u32 = 0x800B0100
 
-// Checks Authenticode signature offline (no UI, no revocation checks). Returns 0 if trusted, or for example `unsigned`.
+// Checks Authenticode signature offline (no UI, no revocation checks). Returns 0 if trusted, or for example [unsigned].
 fn signature_of(path: ptr) -> u32 {
   let verify = symbol(library = "wintrust.dll", name = "WinVerifyTrust")
   if verify == null { return 0x800B0001 }                       // TRUST_E_PROVIDER_UNKNOWN
@@ -702,7 +703,7 @@ fn signature_of(path: ptr) -> u32 {
   return status
 }
 
-/// Returns `none` if `path` matches the launcher's offline WinVerifyTrust status, or the status code if rejected.
+/// Returns `none` if [path] matches the launcher's offline WinVerifyTrust status, or the status code if rejected.
 /// Unsigned launchers (`0x800B0100`) permit any successor; see `spec/release.md` §5.
 export fn unfit_to_follow(path: ptr) -> u32? {
   let own = own_path(to = stack([u8; 1024])) else { return 0x800B0003 }               // TRUST_E_SUBJECT_FORM_UNKNOWN
@@ -761,7 +762,7 @@ enum Exception: u32 {
 }
 
 foreign win64 {
-  // Hears the exceptions of the processor (winnt.h). In a protected call (`Faults`) the thread continues behind that
+  // Hears the exceptions of the processor (winnt.h). In a protected call ([Faults]) the thread continues behind that
   // call. Otherwise Windows ends the process.
   fn exception_raised(given: ptr) -> i32 {
     // EXCEPTION_POINTERS holds the EXCEPTION_RECORD and the CONTEXT.
@@ -871,7 +872,7 @@ fn report_fault(fault: &Faults.Call) {
   let _ = write_all(handle = GetStdHandle(which = standard_error), bytes = line)
 }
 
-/// Reports the fault that ended the protected call `call` (`Faults.Call`), and ends the process.
+/// Reports the fault that ended the protected call [call] ([Faults.Call]), and ends the process.
 export fn end_by_fault(call: ptr) {
   let ended = &Faults.Call(call)
   report_fault(fault = &ended)
@@ -912,7 +913,7 @@ export fn quit_ended() {
   WakeByAddressAll(at = ended)
 }
 
-/// Wakes one thread waiting at `at` when `count` is `1`, or all waiters for any other value (including `0`).
+/// Wakes one thread waiting at [at] when [count] is `1`, or all waiters for any other value (including `0`).
 export fn wake(at: ptr, count: u32) {
   if count == 1 { WakeByAddressSingle(at = at) } else { WakeByAddressAll(at = at) }
 }
@@ -985,72 +986,73 @@ foreign win64 {
   fn gate63(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(63, a, b, c, d, e, f) }
 }
 
-/// Returns the OS-callable trampoline address for gate `index`, or null if `index > 63`.
+/// Returns the OS-callable trampoline address for gate [index], or null if `index > 63`.
 export fn gate_address(index: u32) -> ptr {
-  let all = stack([ptr; 64])
-  all[0] = address(gate0)
-  all[1] = address(gate1)
-  all[2] = address(gate2)
-  all[3] = address(gate3)
-  all[4] = address(gate4)
-  all[5] = address(gate5)
-  all[6] = address(gate6)
-  all[7] = address(gate7)
-  all[8] = address(gate8)
-  all[9] = address(gate9)
-  all[10] = address(gate10)
-  all[11] = address(gate11)
-  all[12] = address(gate12)
-  all[13] = address(gate13)
-  all[14] = address(gate14)
-  all[15] = address(gate15)
-  all[16] = address(gate16)
-  all[17] = address(gate17)
-  all[18] = address(gate18)
-  all[19] = address(gate19)
-  all[20] = address(gate20)
-  all[21] = address(gate21)
-  all[22] = address(gate22)
-  all[23] = address(gate23)
-  all[24] = address(gate24)
-  all[25] = address(gate25)
-  all[26] = address(gate26)
-  all[27] = address(gate27)
-  all[28] = address(gate28)
-  all[29] = address(gate29)
-  all[30] = address(gate30)
-  all[31] = address(gate31)
-  all[32] = address(gate32)
-  all[33] = address(gate33)
-  all[34] = address(gate34)
-  all[35] = address(gate35)
-  all[36] = address(gate36)
-  all[37] = address(gate37)
-  all[38] = address(gate38)
-  all[39] = address(gate39)
-  all[40] = address(gate40)
-  all[41] = address(gate41)
-  all[42] = address(gate42)
-  all[43] = address(gate43)
-  all[44] = address(gate44)
-  all[45] = address(gate45)
-  all[46] = address(gate46)
-  all[47] = address(gate47)
-  all[48] = address(gate48)
-  all[49] = address(gate49)
-  all[50] = address(gate50)
-  all[51] = address(gate51)
-  all[52] = address(gate52)
-  all[53] = address(gate53)
-  all[54] = address(gate54)
-  all[55] = address(gate55)
-  all[56] = address(gate56)
-  all[57] = address(gate57)
-  all[58] = address(gate58)
-  all[59] = address(gate59)
-  all[60] = address(gate60)
-  all[61] = address(gate61)
-  all[62] = address(gate62)
-  all[63] = address(gate63)
+  let all = stack([
+    address(gate0),
+    address(gate1),
+    address(gate2),
+    address(gate3),
+    address(gate4),
+    address(gate5),
+    address(gate6),
+    address(gate7),
+    address(gate8),
+    address(gate9),
+    address(gate10),
+    address(gate11),
+    address(gate12),
+    address(gate13),
+    address(gate14),
+    address(gate15),
+    address(gate16),
+    address(gate17),
+    address(gate18),
+    address(gate19),
+    address(gate20),
+    address(gate21),
+    address(gate22),
+    address(gate23),
+    address(gate24),
+    address(gate25),
+    address(gate26),
+    address(gate27),
+    address(gate28),
+    address(gate29),
+    address(gate30),
+    address(gate31),
+    address(gate32),
+    address(gate33),
+    address(gate34),
+    address(gate35),
+    address(gate36),
+    address(gate37),
+    address(gate38),
+    address(gate39),
+    address(gate40),
+    address(gate41),
+    address(gate42),
+    address(gate43),
+    address(gate44),
+    address(gate45),
+    address(gate46),
+    address(gate47),
+    address(gate48),
+    address(gate49),
+    address(gate50),
+    address(gate51),
+    address(gate52),
+    address(gate53),
+    address(gate54),
+    address(gate55),
+    address(gate56),
+    address(gate57),
+    address(gate58),
+    address(gate59),
+    address(gate60),
+    address(gate61),
+    address(gate62),
+    address(gate63)
+  ])
   return all[index] else null
 }

@@ -22,11 +22,11 @@ import Texts
 
 // SHA-256(tag("puck.host.v1") || table text), spec/abi.md §5.
 const interface: [u8] = [
-  12, 113, 52, 184, 123, 171, 202, 158, 166, 40, 21, 179, 222, 22, 140, 106, 191, 241, 100, 57, 41, 0, 42, 104, 228, 67,
-  209, 254, 4, 200, 29, 198
+  151, 53, 25, 253, 142, 15, 71, 109, 108, 13, 202, 156, 170, 164, 200, 103, 172, 217, 111, 175, 235, 149, 117, 5, 216,
+  97, 132, 139, 197, 91, 159, 224
 ]
 
-const entry_count: u32 = 33
+const entry_count: u32 = 32
 
 struct State {
   next: ptr            // 32-byte digest of the plan that run swaps to on return code 1.
@@ -60,7 +60,7 @@ struct Retired { mapping: u64 epoch: u64 }
 
 foreign puck { fn worker(host: ptr, arena: ptr, argument: u64) -> u32 }
 
-/// Makes `directory` the store and allocates and initializes the host function table. Returns `null` if the OS refuses
+/// Makes [directory] the store and allocates and initializes the host function table. Returns `null` if the OS refuses
 /// to reserve the 24 KiB block or the memory for protected calls, or to protect the table page.
 export fn table(directory: ptr) -> ptr {
   if not prepare_calls() { return null }
@@ -107,7 +107,6 @@ export fn table(directory: ptr) -> ptr {
   entries[29] = address(team)
   entries[30] = address(attempt)
   entries[31] = address(each)
-  entries[32] = address(forget)
   if not Os.protect(at = t, bytes = 4096, executable = false) { return null }
   Cas.set_root(at = directory)
   let s = &State(address(state))
@@ -123,7 +122,7 @@ export fn table(directory: ptr) -> ptr {
   return t
 }
 
-/// Reserves the memory that protected calls need (`Faults`). Returns `false` if the OS refuses it.
+/// Reserves the memory that protected calls need ([Faults]). Returns `false` if the OS refuses it.
 export fn prepare_calls() -> bool {
   let memory = Os.reserve(bytes = Faults.room)
   if memory == null { return false }
@@ -131,7 +130,7 @@ export fn prepare_calls() -> bool {
   return Os.protect(at = memory, bytes = Faults.code_room, executable = true)
 }
 
-/// Maps code images for `plan` (`Map.map`). On `Pkm.Refusal.unverified`, fetches the missing or corrupt images from the
+/// Maps code images for [plan] ([Map.map]). On [Pkm.Refusal.unverified], fetches the missing or corrupt images from the
 /// channel and retries once.
 export fn map_code(file: [u8], plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
   let refused = Map.map(file = file, plan = &plan, out = out)
@@ -394,7 +393,7 @@ fn worker_loop(record: ptr) -> u32 {
   return 0
 }
 
-/// Records the initial running node plan `mapping`, its entry `code` index, and its entry state `block`.
+/// Records the initial running node plan [mapping], its entry [code] index, and its entry state [block].
 export fn begin(mapping: ptr, code: u32, block: ptr) {
   let r = &Run(address(run))
   r.mapping = mapping
@@ -403,7 +402,7 @@ export fn begin(mapping: ptr, code: u32, block: ptr) {
 }
 
 /// Closes all gates and waits until no gate call is pinned and no worker remains starting or running. A worker blocked
-/// in `wait` is not waited for, although it keeps a return address into the node (`spec/abi.md` §6).
+/// in [wait] is not waited for, although it keeps a return address into the node (`spec/abi.md` §6).
 export fn swap_begin() {
   Gates.close_all()
   while Gates.pinned() != 0 unbounded { Os.sleep_ms(milliseconds = 1) }
@@ -412,7 +411,7 @@ export fn swap_begin() {
   }
 }
 
-/// Activates the new plan (`begin`), resets all gates to closed, and wakes parked workers to enter the new node.
+/// Activates the new plan ([begin]), resets all gates to closed, and wakes parked workers to enter the new node.
 export fn swap_end(mapping: ptr, code: u32, block: ptr) {
   begin(mapping = mapping, code = code, block = block)
   Gates.reset()
@@ -471,13 +470,10 @@ fn ready() { Saves.ready() }
 // quit: returns the OS quit-signal cell address.
 fn quit() -> ptr { return Os.quit_cell() }
 
-// save: saves `count` worlds as of one instant and answers each (`Saves.save`).
+// save: saves [count] worlds as of one instant and answers each ([Saves.save]).
 fn save(worlds: ptr, count: u32, wanted: ptr) {
   Saves.save(worlds = view_from_pointer(&[Identities.Save], worlds, min(count, Boots.worlds_most)), wanted = wanted)
 }
-
-// forget: takes worlds that questions started out of the index, with their saves (`Saves.forget`).
-fn forget(identities: ptr) { Saves.forget(gone = view_from_pointer(&[u64], identities, Boots.worlds_most)) }
 
 // saved: opens a local save or recording without network access. Sets *view and *length until release().
 // Returns 0 if verified, 1 if absent, 2 if hash verification failed, or 4 if unreadable.
@@ -487,7 +483,7 @@ fn saved(digest: ptr, view: ptr, length: ptr) -> u32 {
   return handed(result = result, file = opened.rest, view = view, length = length)
 }
 
-// edit: opens a view of the file `edit` in the store, in which the composer names the plan that each world is to take.
+// edit: opens a view of the file [edit] in the store, in which the composer names the plan that each world is to take.
 // Returns 0 if read, 1 if there is none, or 4 if it is unreadable now or longer than 64 KiB.
 fn edit(view: ptr, length: ptr) -> u32 {
   let path = Cas.path_of(after = "/edit", name = "", out = stack([u8; 1024]))
@@ -507,18 +503,18 @@ fn team(helpers: u32, stack: u64) -> u32 {
   return Team.begin(helpers = helpers, stack = stack)
 }
 
-// The bytes at `text` that `attempt` may write.
+// The bytes at `text` that [attempt] may write.
 const fault_text_most: u64 = 256
 
-// each: runs target(host, own, i) for every i below count, on the thread that called `run` and its helpers, and returns
+// each: runs target(host, own, i) for every i below count, on the thread that called [run] and its helpers, and returns
 // once all have returned.
 fn each(count: u32, target: ptr, host: ptr, own: ptr) {
   Team.each(count = count, target = target, host = host, own = own)
 }
 
-// attempt: runs target(context) in a protected call (`Faults`), on the thread that called `run` or one that runs a call of
-// `each`. Returns 0 if target returned. If a fault in the code of `plan` ended it, writes what happened to the 256 bytes at
-// `text` and returns their count. A fault in other code, such as the node's own, ends the process.
+// attempt: runs target(context) in a protected call ([Faults]), on the thread that called [run] or one that runs a call of
+// [each]. Returns 0 if target returned. If a fault in the code of [plan] ended it, writes what happened to the 256 bytes at
+// [text] and returns their count. A fault in other code, such as the node's own, ends the process.
 fn attempt(plan: u64, target: ptr, context: ptr, text: ptr) -> u32 {
   let ended = stack(Faults.Call)
   if Faults.run_tick(thread = Os.thread_id(), target = target, context = context, out = &ended) { return 0 }

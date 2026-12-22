@@ -1,8 +1,8 @@
 /// Operating-system contract used by the node and GPU, implemented per platform under src/os/linux, src/os/win, and
 /// src/os/headless.
 ///
-/// Every call taking an os buffer shares the same caller-owned 4,096-byte buffer, zero-initialized before `open`. Only
-/// one thread calls these functions, except `surface` and `last_refresh`.
+/// Every call taking an os buffer shares the same caller-owned 4,096-byte buffer, zero-initialized before [open]. Only
+/// one thread calls these functions, except [surface] and [last_refresh].
 interface Os platform {
   /// Returns the address of vkGetInstanceProcAddr, or null when Vulkan is unavailable.
   fn vulkan(host: Host) -> ptr
@@ -10,13 +10,14 @@ interface Os platform {
   fn surface_extension() -> ptr
   /// Returns true when the platform supports windows; otherwise the node runs worlds without rendering.
   fn windows() -> bool
-  /// Opens a window with a client area of `width` by `height` pixels and a `title` of at most 255 bytes, and
-  /// initializes gamepad input. Returns `false` if the platform cannot open the window.
-  fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]) -> bool
-  /// Creates a Vulkan surface for the window using `instance` and `gipa` (vkGetInstanceProcAddr). Returns `none` if
+  /// Opens a window with a client area of [width] by [height] pixels and a [title] of at most 255 bytes, and
+  /// initializes gamepad input. Unless it is to be [shown] it stays hidden, where the platform draws to such a window.
+  /// Returns `false` if the platform cannot open the window.
+  fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8], shown: bool) -> bool
+  /// Creates a Vulkan surface for the window using [instance] and [gipa] (vkGetInstanceProcAddr). Returns `none` if
   /// surface creation fails.
   fn surface(host: Host, os: &[u8; 4096], instance: ptr, gipa: ptr) -> u64?
-  /// Appends pending window and device events to the node's Devices.Ring at `ring`, returning true if any event was
+  /// Appends pending window and device events to the node's Devices.Ring at [ring], returning true if any event was
   /// written.
   fn pump(host: Host, os: &[u8; 4096], ring: ptr) -> bool
   /// Returns the window's client-area size in pixels, with width in the high 32 bits and height in the low 32 bits.
@@ -24,6 +25,6 @@ interface Os platform {
   /// Closes the window and input devices. Call only after nothing renders to the window anymore.
   fn close(host: Host, os: &[u8; 4096])
   /// Writes the display's last refresh timestamp (ns), refresh cycle (ns), and variable-refresh flag (0 or 1) into
-  /// `out` without blocking, for the frame thread to query before each frame. Returns false when unavailable.
+  /// [out] without blocking, for the frame thread to query before each frame. Returns false when unavailable.
   fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool
 }

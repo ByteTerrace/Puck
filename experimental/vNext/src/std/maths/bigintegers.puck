@@ -5,8 +5,8 @@
 /// Words above a view's end count as zero, and so do zero words at its top: `[5]` and `[5, 0, 0]` are one number. Each
 /// function that writes a number says whether the answer fitted in its room. One that did not leaves the answer's
 /// lowest words there, as arithmetic over that many words wraps. An answer must not share words with what it is worked
-/// out from. A view of more than `most_words` words is refused. A number below zero is the caller's: as words of a
-/// fixed count, it is what `subtract` from zero gives.
+/// out from. A view of more than [most_words] words is refused. A number below zero is the caller's: as words of a
+/// fixed count, it is what [subtract] from zero gives.
 module BigIntegers
 
 /// The most words of a view here: 2²⁴ words, of 2³⁰ bits.
@@ -16,10 +16,10 @@ export const most_words: u64 = 16777216
 const tens: u64 = 10000000000000000000
 const digits: u64 = 19
 
-// The word of `of` at `at`, or 0 above its end.
+// The word of [of] at [at], or 0 above its end.
 positional fn word(of: [u64], at: u64) -> u64 { return of[at] else 0 }
 
-// The words of `a` up to `n`, with the zero words at its top left out.
+// The words of [a] up to [n], with the zero words at its top left out.
 fn top(a: [u64], n: u64 in 0..=most_words) -> u64 in 0..=most_words {
   var k: u64 in 0..=most_words = n
   while k > 0 bound most_words {
@@ -29,25 +29,25 @@ fn top(a: [u64], n: u64 in 0..=most_words) -> u64 in 0..=most_words {
   return 0
 }
 
-// The word at `at` of `of` with the word below it, from bit `from` of that one on, as one word.
+// The word at [at] of [of] with the word below it, from bit [from] of that one on, as one word.
 fn shifted(of: [u64], at: u64, from: u64 in 0..=64) -> u64 {
   let below = if at == 0 then 0 else word(of, at - 1)
   return wrap(((u128(word(of, at)) << 64) | below) >> from)
 }
 
-/// How many words `a` takes, without the zero words at its top, or `none` if it is longer than `most_words`.
+/// How many words [a] takes, without the zero words at its top, or `none` if it is longer than [most_words].
 export fn significant(a: [u64]) -> u64 in 0..=most_words? {
   return if length(a) > most_words then none else top(a = a, n = length(a))
 }
 
-/// How many bits `a` takes, without the zero bits at its top, or `none` if it is longer than `most_words`.
+/// How many bits [a] takes, without the zero bits at its top, or `none` if it is longer than [most_words].
 export fn bits(a: [u64]) -> u64 in 0..=most_words * 64? {
   let n = significant(a = a) else { return none }
   if n == 0 { return 0 }
   return (n - 1) * 64 + (64 - lzcnt(word(a, n - 1)))
 }
 
-/// Whether `a` is less than `b` (-1), equal to it (0) or greater (1), or `none` if either is longer than `most_words`.
+/// Whether [a] is less than [b] (-1), equal to it (0) or greater (1), or `none` if either is longer than [most_words].
 export fn compare(a: [u64], b: [u64]) -> i32? {
   let an = significant(a = a) else { return none }
   let bn = significant(a = b) else { return none }
@@ -61,7 +61,7 @@ export fn compare(a: [u64], b: [u64]) -> i32? {
   return 0
 }
 
-/// Writes `value` to `out`. False if `out` is too short for it.
+/// Writes [value] to [out]. False if [out] is too short for it.
 export fn set(out: &[u64], value: u64) -> bool {
   let n = length(out)
   if n > most_words { return false }
@@ -69,7 +69,7 @@ export fn set(out: &[u64], value: u64) -> bool {
   return n > 0 or value == 0
 }
 
-/// Writes `a + b` to `out`. False if it does not fit.
+/// Writes `a + b` to [out]. False if it does not fit.
 export fn add(a: [u64], b: [u64], out: &[u64]) -> bool {
   let n = length(out)
   let an = significant(a = a) else { return false }
@@ -84,7 +84,7 @@ export fn add(a: [u64], b: [u64], out: &[u64]) -> bool {
   return not carry and max(an, bn) <= n
 }
 
-/// Writes `a - b` to `out`. False if `b` is greater than `a`, or if the difference does not fit.
+/// Writes `a - b` to [out]. False if [b] is greater than [a], or if the difference does not fit.
 export fn subtract(a: [u64], b: [u64], out: &[u64]) -> bool {
   let n = length(out)
   let an = significant(a = a) else { return false }
@@ -106,7 +106,7 @@ export fn subtract(a: [u64], b: [u64], out: &[u64]) -> bool {
   return not borrow and not over
 }
 
-/// Writes `a * b` to `out`, which must share no words with `a` or `b`. False if it does not fit.
+/// Writes `a * b` to [out], which must share no words with [a] or [b]. False if it does not fit.
 export fn multiply(a: [u64], b: [u64], out: &[u64]) -> bool {
   let n = length(out)
   let an = significant(a = a) else { return false }
@@ -128,7 +128,7 @@ export fn multiply(a: [u64], b: [u64], out: &[u64]) -> bool {
   return not dropped and an + bn - 1 <= n
 }
 
-/// Writes `a * by + plus` to `out`, which may be `a` itself. False if it does not fit.
+/// Writes `a * by + plus` to [out], which may be [a] itself. False if it does not fit.
 export fn multiply_add(a: [u64], by: u64, plus: u64, out: &[u64]) -> bool {
   let n = length(out)
   let an = significant(a = a) else { return false }
@@ -142,7 +142,7 @@ export fn multiply_add(a: [u64], by: u64, plus: u64, out: &[u64]) -> bool {
   return carry == 0 and (an <= n or by == 0)
 }
 
-/// Writes `a / by` to `quotient` and returns the remainder, or `none` if `quotient` is shorter than `a` without its
+/// Writes `a / by` to [quotient] and returns the remainder, or `none` if [quotient] is shorter than [a] without its
 /// zero words at the top.
 export fn divide_word(a: [u64], by: u64 in 1..=greatest(u64), quotient: &[u64]) -> u64? {
   let n = length(quotient)
@@ -158,9 +158,9 @@ export fn divide_word(a: [u64], by: u64 in 1..=greatest(u64), quotient: &[u64]) 
   return rest
 }
 
-/// Writes `n / d` to `quotient` and `n % d` to `remainder` (Knuth, TAOCP vol. 2, §4.3.1, algorithm D), which must share
-/// no words with each other or with `n` or `d`. `remainder` is also the room of the work: it takes a word more than `n`
-/// without its zero words at the top. False if `d` is zero or the room is short.
+/// Writes `n / d` to [quotient] and `n % d` to [remainder] (Knuth, TAOCP vol. 2, §4.3.1, algorithm D), which must share
+/// no words with each other or with [n] or [d]. [remainder] is also the room of the work: it takes a word more than [n]
+/// without its zero words at the top. False if [d] is zero or the room is short.
 export fn divide(n: [u64], d: [u64], quotient: &[u64], remainder: &[u64]) -> bool {
   let qn = length(quotient)
   let rn = length(remainder)
@@ -190,7 +190,7 @@ export fn divide(n: [u64], d: [u64], quotient: &[u64], remainder: &[u64]) -> boo
   // The words of the shifted divisor.
   let v1 = shifted(of = d, at = dn - 1, from = from)
   let v2 = shifted(of = d, at = dn - 2, from = from)
-  // Never: the top word of `d` is not zero.
+  // Never: the top word of [d] is not zero.
   if v1 == 0 { return false }
   for k in 0..un - dn + 1 {
     let j = un - dn - k
@@ -208,8 +208,8 @@ export fn divide(n: [u64], d: [u64], quotient: &[u64], remainder: &[u64]) -> boo
     for _ in 0..2 {
       if rest >> 64 != 0 { break }
       if mul_wide(guess, v2) <= ((rest << 64) | u128(word(remainder, j + dn - 2))) { break }
-      guess = wrap(guess - 1)
-      rest = wrap(rest + u128(v1))
+      wrap(guess -= 1)
+      wrap(rest += u128(v1))
     }
     // Takes the guess times the divisor away, and adds the divisor back once if that went below zero.
     var carry: u64 = 0
@@ -223,7 +223,7 @@ export fn divide(n: [u64], d: [u64], quotient: &[u64], remainder: &[u64]) -> boo
     let last = sub_borrow(a = high, b = carry, borrow = false)
     remainder[j + dn] = last.difference else { return false }
     if last.borrow {
-      guess = wrap(guess - 1)
+      wrap(guess -= 1)
       var back = false
       for i in 0..dn {
         let v = shifted(of = d, at = i, from = from)
@@ -243,7 +243,7 @@ export fn divide(n: [u64], d: [u64], quotient: &[u64], remainder: &[u64]) -> boo
   return true
 }
 
-/// Writes `a` times 2 to the power of `by` to `out`. False if it does not fit.
+/// Writes [a] times 2 to the power of [by] to [out]. False if it does not fit.
 export fn shift_left(a: [u64], by: u64, out: &[u64]) -> bool {
   let n = length(out)
   let size = bits(a = a) else { return false }
@@ -257,7 +257,7 @@ export fn shift_left(a: [u64], by: u64, out: &[u64]) -> bool {
   return size == 0 or by <= n * 64 - size
 }
 
-/// Writes `a` over 2 to the power of `by`, rounded down, to `out`. False if it does not fit.
+/// Writes [a] over 2 to the power of [by], rounded down, to [out]. False if it does not fit.
 export fn shift_right(a: [u64], by: u64, out: &[u64]) -> bool {
   let n = length(out)
   let size = bits(a = a) else { return false }
@@ -270,8 +270,8 @@ export fn shift_right(a: [u64], by: u64, out: &[u64]) -> bool {
   return size <= by or size - by <= n * 64
 }
 
-/// Writes the number that the decimal digits of `text` say to `out`. False if `text` is empty or has anything but
-/// digits, and then `out` holds nothing of use, or if the number does not fit.
+/// Writes the number that the decimal digits of [text] say to [out]. False if [text] is empty or has anything but
+/// digits, and then [out] holds nothing of use, or if the number does not fit.
 export fn read_decimal(text: [u8], out: &[u64]) -> bool {
   let n = length(out)
   let count = length(text)
@@ -295,8 +295,8 @@ export fn read_decimal(text: [u8], out: &[u64]) -> bool {
   return fits
 }
 
-/// Writes the decimal digits of `a` to the start of `out` and returns how many there are, working in `work`, which
-/// takes as many words as `a` without its zero words at the top. `none` if `work` or `out` is short.
+/// Writes the decimal digits of [a] to the start of [out] and returns how many there are, working in [work], which
+/// takes as many words as [a] without its zero words at the top. `none` if [work] or [out] is short.
 export fn write_decimal(a: [u64], work: &[u64], out: &[u8]) -> u64? {
   let an = significant(a = a) else { return none }
   let wn = length(work)
@@ -326,7 +326,7 @@ export fn write_decimal(a: [u64], work: &[u64], out: &[u8]) -> u64? {
   return count
 }
 
-// Whether `a` and `b` give back `a` when `b` is added and taken away.
+// Whether [a] and [b] give back [a] when [b] is added and taken away.
 property(a: [u64], b: [u64]) {
   if length(a) > 64 or length(b) > 64 { return true }
   let sum = stack([u64; 65])
@@ -336,7 +336,7 @@ property(a: [u64], b: [u64]) {
   return compare(a = back, b = a) == 0
 }
 
-// Whether `n` is `d` times the quotient and the remainder, and the remainder is less than `d`.
+// Whether [n] is [d] times the quotient and the remainder, and the remainder is less than [d].
 property(n: [u64], d: [u64]) {
   if length(n) > 32 or length(d) > 32 { return true }
   let q = stack([u64; 32])
@@ -350,7 +350,7 @@ property(n: [u64], d: [u64]) {
   return compare(a = whole, b = n) == 0 and compare(a = r, b = d) == -1
 }
 
-// Whether `a` shifted left by `by` and back is `a`, and its decimal digits read back as `a`.
+// Whether [a] shifted left by [by] and back is [a], and its decimal digits read back as [a].
 property(a: [u64], by: u64 in 0..200) {
   if length(a) > 16 { return true }
   let moved = stack([u64; 20])

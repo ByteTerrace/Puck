@@ -1,10 +1,11 @@
 /// Opens, validates, indexes, and executes world or node plans (`spec/plan.md`). Raw module because compiled ticks take
 /// raw addresses (`spec/abi.md` §1) and callers supply index memory.
 ///
-/// All indexed views reference the caller's plan bytes, which must remain valid for the lifetime of the `Plan`.
+/// All indexed views reference the caller's plan bytes, which must remain valid for the lifetime of the [Plan].
 raw module Plans
 import Bytes
 import Layouts
+import Origins
 import Programs
 import Reader
 import Refusals
@@ -18,7 +19,7 @@ export enum Kind: u32 { none = 0 world = 1 node = 2 }
 /// Sentinel index indicating an absent code image, export ordinal, or block.
 export const none: u32 = 0xffffffff
 
-/// Opened plan index. Byte-offset fields (`u32`) are measured from the start of `bytes`.
+/// Opened plan index. Byte-offset fields (`u32`) are measured from the start of [bytes].
 export struct Plan {
   bytes: [u8]
   kind: Kind
@@ -43,12 +44,12 @@ export struct Plan {
 export struct Shape {
   name: [u8]           /// digest of its content
   bytes: u32           /// size of its values, known once the layout is fetched
-  view: ptr            /// opened `Layouts.Layout` pointer, or null before that
+  view: ptr            /// opened [Layouts.Layout] pointer, or null before that
 }
 /// Code image entry and its import binding slot list.
 export struct Code {
   image: [u8]
-  upper: [u8]          /// image for processors with instruction set 2, or empty where `image` serves them too
+  upper: [u8]          /// image for processors with instruction set 2, or empty where [image] serves them too
   slots: u32 slot_count: u32
   sealed: u32
 }
@@ -56,11 +57,11 @@ export struct Code {
 export struct Block {
   key: u32 aliases: u32
   layout: Shape
-  root: u32            /// offset of the oldest key: the first earlier key, or `key` (`spec/arithmetic.md` §4)
+  root: u32            /// offset of the oldest key: the first earlier key, or [key] (`spec/arithmetic.md` §4)
   offset: u32 bytes: u32
   code: u32 tick: u32 migrate: u32
   inputs: u32 input_count: u32
-  carry: ptr           /// mapped `migrate` function pointer, or null if absent
+  carry: ptr           /// mapped [migrate] function pointer, or null if absent
   pending: u32
 }
 /// One module instance's execution entry in the tick schedule.
@@ -79,9 +80,9 @@ export struct Port {
   key: [u8] layout: Shape offset: u32
   bytes: u32           /// size of the record in bytes
   source: [u8]         /// the text "world.export" naming what it reads
-  tag: u32             /// arena offset of the optional record's tag, known after `dress`
+  tag: u32             /// arena offset of the optional record's tag, known after [dress]
   value: u32           /// arena offset of the record itself
-  world: u32 export: u32       /// index in the node of the world that `source` names, and of its export, or `none`
+  world: u32 export: u32       /// index in the node of the world that [source] names, and of its export, or `none`
 }
 /// A record in the arena that ports of other worlds read.
 export struct Export { key: [u8] layout: [u8] offset: u32 bytes: u32 }
@@ -94,9 +95,10 @@ export struct Ask {
   places: u32 stride: u32              /// number of records, and bytes from one to the next
   question_at: u32 answer_at: u32      /// offsets of the optional question and answer in a record
   new: bool            /// each question starts a world of its own
-  first: u32           /// with `new`: place in the plan's list of started worlds of the one for the first record
+  key_at: u32 key_bytes: u32           /// where the optional question has the key of the world that it goes to, if any
+  first: u32           /// if it [begins] worlds: place of the first record in the list that [starts] counts
   source: [u8]         /// the text "world.export" naming the function
-  world: u32 function: u32     /// index in the node of the world that `source` names, and of its function, or `none`
+  world: u32 function: u32     /// index in the node of the world that [source] names, and of its function, or `none`
 }
 /// A function that other worlds ask for. The world header block holds a row for each asker, which is a place of another
 /// world's ask: the 32-byte id of that world, the `u64` number of the question that was decided last, the `u32` place
@@ -109,7 +111,8 @@ export struct Answer {
   busy: bool           /// the script works on a question, while those of an instant are collected
   offset: u32 stride: u32 answer_at: u32
   call: ptr            /// mapped entry that runs the function on a question
-  free: u32            /// first row that no asker has, while the questions of an instant are collected
+  /// Which rows are looked at next for new askers, while the questions of an instant are collected.
+  rank: u32 next: u32
   first: u32 open: u32         /// place of the function's first question among those of its world, and their number
 }
 /// Offset of an ask's first record after the id of its world.
@@ -141,8 +144,8 @@ foreign puck {
   fn still(self: ptr, question: ptr, answer: ptr, asker: u32) -> bool
 }
 
-/// Returns the upper-bound index memory size (in bytes) required for a valid plan of `length` bytes. Each list's index
-/// entries fit within four times the wire bytes of the entries they describe (each `Step` pairs with a `Block`).
+/// Returns the upper-bound index memory size (in bytes) required for a valid plan of [length] bytes. Each list's index
+/// entries fit within four times the wire bytes of the entries they describe (each [Step] pairs with a [Block]).
 export fn room(length: u64) -> u64 { return wrap(length * 4 + 64) }
 
 // Bump-allocates count bytes (8-byte aligned, zeroed) from p's index buffer.
@@ -151,7 +154,7 @@ fn more(p: &Plan, count: u64) -> ptr? {
   if some > p.spare_bytes { return none }
   let at = p.spare
   p.spare = at + some
-  p.spare_bytes = wrap(p.spare_bytes - some)
+  wrap(p.spare_bytes -= some)
   Bytes.fill(to = at, value = 0, count = some)
   return at
 }
@@ -185,7 +188,7 @@ fn word(p: &Plan, list: u32, i: u32) -> u32 {
   return some
 }
 
-/// Returns the length-prefixed UTF-8 slice at byte offset `at` in `p.bytes`.
+/// Returns the length-prefixed UTF-8 slice at byte offset [at] in [p.bytes].
 export fn text(p: &Plan, at: u32) -> [u8] {
   let r = stack(Reader.Cursor)
   r.open(p.from(at))
@@ -194,7 +197,7 @@ export fn text(p: &Plan, at: u32) -> [u8] {
 
 // Parsing and format validation.
 
-/// Parses `bytes` into `p` using `memory` (sized by `room`) and runs all self-contained `spec/plan.md` §7 checks.
+/// Parses [bytes] into [p] using [memory] (sized by [room]) and runs all self-contained `spec/plan.md` §7 checks.
 export fn open(p: &Plan, bytes: [u8], memory: ptr) -> Refusals.Why {
   p.bytes = bytes
   p.spare = memory
@@ -343,8 +346,11 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
     let new = r.half()
     if new > 1 { return .port }
     asks[i].new = new == 1
+    asks[i].key_at = r.word()
+    asks[i].key_bytes = r.word()
+    if asks[i].new and asks[i].key_bytes != 0 { return .port }
     asks[i].first = started
-    if asks[i].new { started = sat(started + asks[i].places) }
+    if asks[i].begins() { sat(started += asks[i].places) }
     asks[i].source = r.string()
   }
 
@@ -370,24 +376,22 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
 
   p.program_count = r.entries()
   p.programs = r.rest
-  let op = stack(Programs.Op)
   for i in 0..p.program_count {
     let origin = r.take(32)
-    for k in 0..Reader.entries(r = &r) {
-      Programs.next(r = &r, op = &op)
-      if not op.writes(p.arena) { return .migration }
-      if op.act == .call {
-        let block = &blocks[op.block] else { return .migration }
-        if block.migrate == none { return .migration }
-      }
-      if op.act == .begin and (op.block == 0 or u64(op.block) >= length(blocks)) {
-        return .migration
-      }
-    }
+    let program = Programs.take_program(r = &r, arena = p.arena, takes = (act, block) {
+      p.has_place(act = act, block = block)
+    })
+    if length(program) == 0 { return .migration }
     if i > 0 and not Views.is_less(a = last, b = origin) { return .unsorted }
     last = origin
   }
   return .none
+}
+
+// Whether a step of a migration program can be for [block].
+fn has_place(p: &Plan, act: Programs.Act, block: u32) -> bool {
+  let one = &p.blocks[block] else { return false }
+  return if act == .call then one.migrate != none else act != .begin or block > 0
 }
 
 fn budget(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
@@ -501,7 +505,7 @@ fn sealable(p: &Plan) -> bool {
       }
     }
     if sealed == 0 { break }
-    left = wrap(left - sealed)
+    wrap(left -= sealed)
   }
   return left == 0
 }
@@ -568,7 +572,7 @@ fn placed(p: &Plan) -> Refusals.Why {
   var places: u64 = 0
   for i in 0..length(asks) {
     let one = &asks[i]
-    places = sat(places + one.places)
+    sat(places += one.places)
     if one.places == 0 or max(one.question_at, one.answer_at) > one.stride { return .port }
     if u64(one.offset) + record_at + u64(one.places) * one.stride > world { return .outside }
     if i > 0 and not Views.is_less(a = asks[i - 1].key, b = one.key) { return .unsorted }
@@ -577,7 +581,7 @@ fn placed(p: &Plan) -> Refusals.Why {
   var askers: u64 = 0
   for i in 0..length(answers) {
     let one = &answers[i]
-    askers = sat(askers + one.askers)
+    sat(askers += one.askers)
     if one.askers == 0 or one.block == 0 or u64(one.block) >= length(p.blocks) { return .port }
     if u64(one.answer_at) < (if one.later then runs_at + 1 else row_head) or one.answer_at > one.stride { return .port }
     if u64(one.offset) + u64(one.askers) * u64(one.stride) > u64(world) { return .outside }
@@ -598,7 +602,7 @@ fn inside(r: &Reader.Cursor, source: u32, to: u32) -> bool {
 
 // Plan query helpers.
 
-/// Looks up pool `key` in `p` and writes its index and byte size to `out` (`out.bytes == 0` when absent).
+/// Looks up pool [key] in [p] and writes its index and byte size to [out] (`out.bytes == 0` when absent).
 export fn pool(p: &Plan, key: [u8], out: &Pool) {
   let r = stack(Reader.Cursor)
   r.open(p.pools)
@@ -613,18 +617,18 @@ export fn pool(p: &Plan, key: [u8], out: &Pool) {
   }
 }
 
-/// Returns layout `i` of those that a world opens to run `p`, or an empty view past the last: those of the blocks, of
+/// Returns layout [i] of those that a world opens to run [p], or an empty view past the last: those of the blocks, of
 /// the seats' commands and the ports' records, and of the question and the answer of each ask and function.
 export fn shape(p: &Plan, i: u64) -> &[Shape] {
   var k = i
   if let one = &p.blocks[k] { return one.layout.alone() }
-  k = wrap(k - length(p.blocks))
+  wrap(k -= length(p.blocks))
   if let one = &p.seats[k] { return one.layout.alone() }
-  k = wrap(k - length(p.seats))
+  wrap(k -= length(p.seats))
   if let one = &p.ports[k] { return one.layout.alone() }
-  k = wrap(k - length(p.ports))
+  wrap(k -= length(p.ports))
   if let one = &p.asks[k / 2] { return if k % 2 == 0 then one.question.alone() else one.answer.alone() }
-  k = wrap(k - length(p.asks) * 2)
+  wrap(k -= length(p.asks) * 2)
   if let one = &p.answers[k / 2] { return if k % 2 == 0 then one.question.alone() else one.answer.alone() }
   return view_from_pointer(&[Shape], null, 0)
 }
@@ -662,6 +666,7 @@ export fn dress(p: &Plan) -> Refusals.Why {
     let ask = &asks[i]
     let end = max(u64(ask.question_at) + ask.question.bytes, u64(ask.answer_at) + ask.answer.bytes)
     if max(end, ask_head) > ask.stride { return .outside }
+    if ask.key_bytes != 0 and u64(ask.key_at) + ask.key_bytes > ask.question.bytes { return .outside }
   }
   let answers = p.answers
   for i in 0..length(answers) {
@@ -670,7 +675,7 @@ export fn dress(p: &Plan) -> Refusals.Why {
   return .none
 }
 
-/// Returns the index of the function that `p` answers for other worlds with this key and these 32-byte layout digests
+/// Returns the index of the function that [p] answers for other worlds with this key and these 32-byte layout digests
 /// of question and answer, or `none`.
 export fn answered(p: &Plan, key: [u8], question: [u8], answer: [u8]) -> u32? {
   let answers = p.answers
@@ -682,7 +687,7 @@ export fn answered(p: &Plan, key: [u8], question: [u8], answer: [u8]) -> u32? {
   return none
 }
 
-/// Returns whether row `row` of `state` is the one of this place of `world`.
+/// Returns whether row [row] of [state] is the one of this place of [world].
 export fn is_row_of(answer: &Answer, state: [u8], row: u32, world: [u8; 32], place: u32) -> bool {
   if row >= answer.askers { return false }
   let rest = state[answer.row_at(row)..] else { return false }
@@ -690,8 +695,8 @@ export fn is_row_of(answer: &Answer, state: [u8], row: u32, world: [u8; 32], pla
   return load(u32, head[place_at..]) == place and head[0..32] == world
 }
 
-/// Returns the row of `state` in which `answer` keeps this place of `world`, or `none` if it has not asked yet. Looks
-/// at row `near` first, because places that ask together get neighboring rows.
+/// Returns the row of [state] in which [answer] keeps this place of [world], or `none` if it has not asked yet. Looks
+/// at row [near] first, because places that ask together get neighboring rows.
 export fn row_of(answer: &Answer, state: [u8], world: [u8; 32], place: u32, near: u32) -> u32? {
   if answer.is_row_of(state = state, row = near, world = world, place = place) { return near }
   for i in 0..answer.askers bound 65535 {
@@ -700,18 +705,7 @@ export fn row_of(answer: &Answer, state: [u8], world: [u8; 32], place: u32, near
   return none
 }
 
-/// Returns the first row of `state` that no asker has taken, or `none`. All rows after it are free too, because an
-/// asker keeps its row.
-export fn free_row(answer: &Answer, state: [u8]) -> u32? {
-  for i in 0..answer.askers bound 65535 {
-    let row = state[answer.row_at(i)..] else { return none }
-    let id = row[0..32] else { return none }
-    if Views.is_zero(of = id) { return i }
-  }
-  return none
-}
-
-/// Returns the row for which the script of `answer` runs, or `none`.
+/// Returns the row for which the script of [answer] runs, or `none`.
 export fn running(answer: &Answer, state: [u8]) -> u32? {
   if not answer.later { return none }
   for i in 0..answer.askers bound 65535 {
@@ -722,7 +716,7 @@ export fn running(answer: &Answer, state: [u8]) -> u32? {
   return none
 }
 
-/// Returns the answer in `row` to the question decided last, or `none` while a script runs for it, or if an edit
+/// Returns the answer in [row] to the question decided last, or `none` while a script runs for it, or if an edit
 /// stopped that script. An answer without content has no bytes.
 export fn answer_in(answer: &Answer, row: [u8]) -> [u8]? {
   let whole = row[answer.answer_at..answer.answer_at + answer.answer.bytes] else { return none }
@@ -731,7 +725,7 @@ export fn answer_in(answer: &Answer, row: [u8]) -> [u8]? {
   return whole
 }
 
-/// Returns whether the question `number` of the asker that has `row` is still to be decided: it is newer than the last
+/// Returns whether the question [number] of the asker that has [row] is still to be decided: it is newer than the last
 /// one, or it is that one and an edit stopped the script that ran for it.
 export fn is_new(answer: &Answer, row: [u8], number: u64) -> bool {
   let from = row[decided_at..] else { return false }
@@ -741,34 +735,58 @@ export fn is_new(answer: &Answer, row: [u8], number: u64) -> bool {
   return answer.answer_in(row) == none
 }
 
-/// Gives row `asker` to a place of `world`, if the row is free.
+/// Gives row [asker] to a place of [world], whoever had it before.
 export fn join(answer: &Answer, state: &[u8], asker: u32, world: [u8; 32], place: u32) {
   if asker >= answer.askers { return }
   let rest = state[answer.row_at(asker)..] else { return }
-  let head = rest[0..row_head] else { return }
-  if not Views.is_zero(of = head[0..32]) { return }
+  let head = rest[0..answer.stride] else { return }
+  if length(head) < row_head { return }
+  Views.clear(of = head)
   Views.copy(to = head, from = world)
   store(u32, head[place_at..], place)
 }
 
-/// Returns how many places of `p` start a world with their questions (at most 65535 in an opened plan).
+example {
+  // A row keeps nothing of the asker that had it before.
+  let one = stack(Answer)
+  one.askers = 2
+  one.stride = 48
+  one.answer_at = 44
+  let state = stack([u8; 96])
+  let world = stack([u8; 32])
+  world[0] = 7
+  one.join(state = state, asker = 1, world = world, place = 3)
+  let first: u32? = one.row_of(state = state, world = world, place = 3, near = 0)
+  store(u64, state[48 + decided_at..], 9)
+  world[0] = 8
+  one.join(state = state, asker = 1, world = world, place = 4)
+  let row = state[48..96]
+  (first else 0) == 1
+      and (one.row_of(state = state, world = world, place = 4, near = 0) else 0) == 1
+      and one.is_new(row = row, number = 1)
+}
+
+/// Returns whether questions of [ask] start worlds: one for each question, or one for each key.
+export fn begins(ask: &Ask) -> bool { return ask.new or ask.key_bytes != 0 }
+
+/// Returns how many places of [p] can start a world with a question (at most 65535 in an opened plan).
 export fn starts(p: &Plan) -> u32 in 0..=65535 {
   let asks = p.asks
   let last = &asks[wrap(length(asks) - 1)] else { return 0 }
-  return min(if last.new then sat(last.first + last.places) else last.first, 65535)
+  return min(if last.begins() then sat(last.first + last.places) else last.first, 65535)
 }
 
-/// Returns the arena offset of the record of a place of `ask`.
+/// Returns the arena offset of the record of a place of [ask].
 export fn place_of(ask: &Ask, place: u32) -> u64 {
   return u64(ask.offset) + record_at + u64(place) * ask.stride
 }
 
-/// Returns the arena offset of a row of `answer`.
+/// Returns the arena offset of a row of [answer].
 export fn row_at(answer: &Answer, row: u32) -> u64 {
   return u64(answer.offset) + u64(row) * u64(answer.stride)
 }
 
-/// Returns the export of `p` with this key and 32-byte layout digest, or `none`.
+/// Returns the export of [p] with this key and 32-byte layout digest, or `none`.
 export fn exported(p: &Plan, key: [u8], layout: [u8]) -> u32? {
   let exports = p.exports
   for i in 0..length(exports) {
@@ -779,7 +797,7 @@ export fn exported(p: &Plan, key: [u8], layout: [u8]) -> u32? {
   return none
 }
 
-/// Validates `command` bytes against `seat`'s opened layout.
+/// Validates [command] bytes against [seat]'s opened layout.
 export fn accepts(p: &Plan, seat: u32, command: [u8]) -> Refusals.Why {
   let one = &p.seats[seat] else { return .absent }
   if length(command) != u64(one.layout.bytes) { return .command_size }
@@ -792,20 +810,20 @@ fn holds(shape: &Shape, value: [u8]) -> Refusals.Why {
   return if layout[0].holds(value) then .none else .command_value
 }
 
-/// Validates `record` bytes against `port`'s opened layout.
+/// Validates [record] bytes against [port]'s opened layout.
 export fn takes(p: &Plan, port: u32, record: [u8]) -> Refusals.Why {
   let one = &p.ports[port] else { return .absent }
   if length(record) != u64(one.bytes) { return .record_size }
   return one.layout.holds(record)
 }
 
-/// Validates `question` bytes against the question of answer `i`.
+/// Validates [question] bytes against the question of answer [i].
 export fn takes_question(p: &Plan, i: u32, question: [u8]) -> Refusals.Why {
   let one = &p.answers[i] else { return .absent }
   return one.question.some(question)
 }
 
-/// Validates `answer` bytes against the answer of ask `i`.
+/// Validates [answer] bytes against the answer of ask [i].
 export fn takes_answer(p: &Plan, i: u32, answer: [u8]) -> Refusals.Why {
   let one = &p.asks[i] else { return .absent }
   return one.answer.some(answer)
@@ -827,15 +845,15 @@ export fn input_most(p: &Plan) -> u64 {
   for i in 0..length(seats) { most = most + 4 + u64(seats[i].layout.bytes) }
   let asks = p.asks
   for i in 0..length(asks) { most += 34 }
-  for i in 0..length(asks) { most = sat(most + sat((18 + u64(asks[i].answer.bytes)) * asks[i].places)) }
+  for i in 0..length(asks) { sat(most += sat((18 + u64(asks[i].answer.bytes)) * asks[i].places)) }
   let answers = p.answers
   for i in 0..length(answers) {
-    most = sat(most + sat((60 + u64(answers[i].question.bytes)) * answers[i].askers))
+    sat(most += sat((60 + u64(answers[i].question.bytes)) * answers[i].askers))
   }
   return most
 }
 
-/// Returns the migration program slice whose source arena digest equals `origin`, or `none` if absent.
+/// Returns the migration program slice whose source arena digest equals [origin], or `none` if absent.
 export fn program(p: &Plan, origin: [u8]) -> [u8]? {
   let r = stack(Reader.Cursor)
   let op = stack(Programs.Op)
@@ -852,7 +870,7 @@ export fn program(p: &Plan, origin: [u8]) -> [u8]? {
   return none
 }
 
-/// Computes the SHA-256 digests for `p`'s simulation section, presentation section, and arena layout (`spec/plan.md`
+/// Computes the SHA-256 digests for [p]'s simulation section, presentation section, and arena layout (`spec/plan.md`
 /// §2, §3).
 export fn digests(p: &Plan, simulated: &[u8; 32], present: &[u8; 32], arena: &[u8; 32]) {
   let h = stack(Sha256.Hasher)
@@ -898,8 +916,8 @@ export fn surroundings(p: &Plan) -> u64 {
   return total
 }
 
-/// Initializes each step's state pointer relative to `base` and TickEnv layout inside `envs` (`surroundings` bytes),
-/// with each instance's draw words for the 32-byte WorldId at `world`.
+/// Initializes each step's state pointer relative to [base] and TickEnv layout inside [envs] ([surroundings] bytes),
+/// with each instance's draw words for the 32-byte WorldId at [world].
 export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
   let steps = p.steps
   var at = envs
@@ -909,7 +927,7 @@ export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
     steps[i].env = at
     Env(at).tick = 0
     Env(at).world = world
-    Programs.draws(out = &Env(at).draws, world = view_from_pointer([u8], world, 32), instance = p.text(block.root))
+    Origins.draws(out = &Env(at).draws, world = view_from_pointer([u8], world, 32), instance = p.text(block.root))
     Env(at).zero = 0
     Env(at).inputs = block.input_count
     Env(at).rest = 0
@@ -921,14 +939,14 @@ export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
   }
 }
 
-/// Returns the step index executing `block`, or `none` if no step references that block.
+/// Returns the step index executing [block], or `none` if no step references that block.
 export fn step_of(p: &Plan, block: u32) -> u64? {
   let steps = p.steps
   for i in 0..length(steps) { if steps[i].block == block { return i } }
   return none
 }
 
-/// Runs `begin` of every step before tick 1, and of newly added steps at tick `t` after a switch.
+/// Runs `begin` of every step before tick 1, and of newly added steps at tick [t] after a switch.
 export fn start(p: &Plan, t: u64) {
   let steps = p.steps
   for i in 0..length(steps) {
@@ -939,9 +957,9 @@ export fn start(p: &Plan, t: u64) {
   }
 }
 
-/// Runs the function of answer `i` on `question`, which `asker` asks as its question `number`, and keeps the answer in
-/// that row of `state`. Does nothing if nobody has the row, or if it has a decision for this number already. A script
-/// that runs takes no other question, which stays open and comes again. `room` holds a copy of the question at the
+/// Runs the function of answer [i] on [question], which [asker] asks as its question [number], and keeps the answer in
+/// that row of [state]. Does nothing if nobody has the row, or if it has a decision for this number already. A script
+/// that runs takes no other question, which stays open and comes again. [room] holds a copy of the question at the
 /// alignment that compiled code reads it with.
 export fn answer(p: &Plan, i: u32, asker: u32, number: u64, question: [u8], room: &[u8], state: &[u8]) {
   let one = &p.answers[i] else { return }
@@ -960,7 +978,7 @@ export fn answer(p: &Plan, i: u32, asker: u32, number: u64, question: [u8], room
   decide(at = one.call, self = address(self), question = address(room), answer = address(place), asker = asker)
 }
 
-/// Runs tick `t` across all steps in plan order.
+/// Runs tick [t] across all steps in plan order.
 export fn advance(p: &Plan, t: u64) {
   let steps = p.steps
   for i in 0..length(steps) {
@@ -987,7 +1005,7 @@ export fn finish(p: &Plan, state: &[u8]) {
   }
 }
 
-/// Numbers the questions that tick `t` asked, once all its steps ran. A module only sets that the ask waits.
+/// Numbers the questions that tick [t] asked, once all its steps ran. A module only sets that the ask waits.
 export fn number(p: &Plan, t: u64, state: &[u8]) {
   let asks = p.asks
   for i in 0..length(asks) {
@@ -999,7 +1017,7 @@ export fn number(p: &Plan, t: u64, state: &[u8]) {
   }
 }
 
-/// Stages previous-tick copies from `state` into `to` and validates `to` against `world`. Returns `false` if any
+/// Stages previous-tick copies from [state] into [to] and validates [to] against [world]. Returns `false` if any
 /// destination value violates its declared range or layout invariant.
 export fn shadows(list: [u8], state: [u8], world: &Layouts.Layout, to: &[u8]) -> bool {
   Views.copy(to = to, from = state)
@@ -1007,8 +1025,8 @@ export fn shadows(list: [u8], state: [u8], world: &Layouts.Layout, to: &[u8]) ->
   return world.holds(to)
 }
 
-/// Applies a list of (source offset, destination offset, byte count) little-endian `u32` copy triples from `source` to
-/// `to`.
+/// Applies a list of (source offset, destination offset, byte count) little-endian `u32` copy triples from [source] to
+/// [to].
 export fn copies(list: [u8], source: [u8], to: &[u8]) {
   var rest = list
   while length(rest) >= 12 bound 4294967295 {

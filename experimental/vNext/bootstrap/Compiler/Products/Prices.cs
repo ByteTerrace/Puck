@@ -269,10 +269,8 @@ public static class Prices {
 
     static Price Of(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.MachineCode code, string function, X64.Core core) {
         (double Time, bool IsUnknown, bool IsTurned) Run(bool longest, ulong? elements, double? turns = null) {
-            var costs = new Dictionary<string, Cost>(StringComparer.Ordinal);
-            Cost Of(ModuleProduct m) => costs.TryGetValue(m.Name, out var c) ? c : costs[m.Name] = new(m.Machine!, core) { Elements = elements, Turns = turns, Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
-            var cost = costs[module.Name] = new(code, core) { Elements = elements, Turns = turns, Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
-            return (Nanoseconds(cost.Time(function, longest)), cost.IsUnknown || costs.Values.Any(c => c.IsUnknown), costs.Values.Any(c => c.IsTurned));
+            var cost = Cost.Of(code, core, modules, elements: elements, turns: turns);
+            return (Nanoseconds(cost.Time(function, longest)), cost.IsUnknown, cost.IsTurned);
         }
         Time Of(bool longest) {
             var once = Run(longest, null);

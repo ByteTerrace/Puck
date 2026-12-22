@@ -64,6 +64,7 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 | `reader.puck` | `Cursor`, `open`, `take`, `skip`, `byte`, `half`, `word`, `long`, `string`, `skip_string`, `entries` | Little-endian reads in order; `Cursor.cut` says once whether the input was too short. |
 | `measures.puck` | `Extent`, `width`, `vector`, `array`, `place`, `closed`, `tagged`, `pool` | Sizes, alignments and places of the types in a layout. For the compiler and the node. |
 | `layouts.puck` | `Layout`, `Kind`, `Fault`, `Wrong`, `Walk`, `room`, `open`, `defaults`, `holds`, `mistake`, `way`, `forget`, `kept`, `renew` | Opens the description of a state, writes its default bytes, and says what is wrong with bytes from outside, where, and in which member. For the compiler and the node. |
+| `programs.puck` | `Act`, `Op`, `every`, `next`, `writes`, `take_program`, `cuts`, `reads`, `run` | Reads and runs the program that carries a saved state over to a new layout. For the compiler and the node. |
 | `texts.puck` | `Cursor`, `Writer`, `read_until`, `consume_prefix`, `read_bytes`, `read_u32`, `parse_u64`, `write`, `write_low_bytes`, `write_u64`, `write_fixed64`, `parse_fixed64`, `write_hex`, `written` | Bounds-checked text parsing and formatting into byte views. |
 | `bytes.puck` | `copy`, `fill`, `equal`, `is_zero`, `compare`, `c_string_length`, `append_c_string`, `decode_hex`, `write_decimal`, `borrow_c_string` | **Raw-pointer unchecked ops** (raw node/stub code only; prefer `Views` and `Texts` where lengths are known). |
 

@@ -121,7 +121,7 @@ export positional struct Value {
 }
 
 /// The tokens of one source: the kind and the place of each by its number, 9 bytes in all, the last of the kind
-/// `TokenKind.End`. What stands between two tokens is known from their places, and the few that have a value are listed
+/// [TokenKind.End]. What stands between two tokens is known from their places, and the few that have a value are listed
 /// in their order.
 export struct Tokens {
   source: [u8]
@@ -131,13 +131,13 @@ export struct Tokens {
   pool: [u8]
 }
 
-/// What `scan` makes of a source.
+/// What [scan] makes of a source.
 export struct Scanned {
   tokens: Tokens
   book: Said.Book
 }
 
-/// Returns the token `index`, and past the last one that again, which ends the source.
+/// Returns the token [index], and past the last one that again, which ends the source.
 export fn token(of: &Tokens, index: u32) -> Token {
   let count = min(length(of.kinds), length(of.places))
   if count == 0 { return (.End, 0, 0) }
@@ -146,29 +146,29 @@ export fn token(of: &Tokens, index: u32) -> Token {
   return (of.kinds[i], at.start, wrap(at.start + at.length))
 }
 
-/// Returns the byte after the token before `index`, where the spaces and comments that precede it begin.
+/// Returns the byte after the token before [index], where the spaces and comments that precede it begin.
 export fn gap(of: &Tokens, index: u32) -> u32 {
   let before = of.places[index - 1] else { return 0 }
   return wrap(before.start + before.length)
 }
 
-/// Returns the spaces and comments before the token `index`.
+/// Returns the spaces and comments before the token [index].
 export fn trivia(of: &Tokens, index: u32) -> [u8] {
   return of.source[of.gap(index)..token(of = &of, index = index).start] else ""
 }
 
-/// Returns whether the token `index` begins a line.
+/// Returns whether the token [index] begins a line.
 export fn begins_line(of: &Tokens, index: u32) -> bool {
   return any(for byte in of.trivia(index) where byte == '\n')
 }
 
-/// Returns the bytes of the token `index` as the source has them.
+/// Returns the bytes of the token [index] as the source has them.
 export fn text(of: &Tokens, index: u32) -> [u8] {
   let one = of.token(index)
   return of.source[one.start..one.end] else ""
 }
 
-/// Returns the decoded value of the token `index`, or an empty text for a token without one.
+/// Returns the decoded value of the token [index], or an empty text for a token without one.
 export fn value(of: &Tokens, index: u32) -> [u8] {
   let values = of.values
   var low: u32 = 0
@@ -220,17 +220,17 @@ positional fn is(c: u8, class: Class) -> bool { return classes[c] & class != .no
 
 positional fn byte_at(source: [u8], i: u32) -> u8 { return source[i] else 0 }
 
-// The byte `ahead` of where the scan stands, or 0 past the end.
+// The byte [ahead] of where the scan stands, or 0 past the end.
 positional fn byte(s: &State, ahead: u32) -> u8 { return s.source[s.at + ahead] else 0 }
 
-// The first place from `from` on whose byte is none of `class`.
+// The first place from [from] on whose byte is none of [class].
 positional fn past(source: [u8], from: u32, class: Class) -> u32 {
   var at = from
   while at < length(source) and is(source[at], class) bound Views.most { at += 1 }
   return at
 }
 
-// The end of the line that `from` stands in.
+// The end of the line that [from] stands in.
 positional fn line_end(source: [u8], from: u32) -> u32 {
   var at = from
   while at < length(source) and source[at] != '\n' bound Views.most { at += 1 }
@@ -264,7 +264,7 @@ positional fn is_space(scalar: u32) -> bool {
 // The numeric types that may follow a number, as in `0.1fixed64` or `5u8`.
 const suffixes: [u8] = "u8 u16 u32 u64 u128 u256 i8 i16 i32 i64 i128 i256 fixed32 fixed64 unit64 float32"
 
-/// Returns the numeric prefix length of `number`, excluding any recognized type suffix.
+/// Returns the numeric prefix length of [number], excluding any recognized type suffix.
 export fn digits_of(number: [u8]) -> u32 where result <= length(number) {
   let n: u32 = length(number)
   let hex = n >= 2 and number[0] == '0' and number[1] | 0x20 == 'x'
@@ -353,7 +353,7 @@ positional fn lines(s: &State) {
   let start = s.at
   s.at = wrap(start + 3)
   var first = past(source, s.at, .space)
-  if byte_at(source, first) == '\r' { first = wrap(first + 1) }
+  if byte_at(source, first) == '\r' { wrap(first += 1) }
   let last = closing(source, first) else {
     s.book.tell(
       .L003,
@@ -365,7 +365,7 @@ positional fn lines(s: &State) {
     )
     return
   }
-  first = wrap(first + 1)
+  wrap(first += 1)
   let close = past(source, last, .blank)
   let margin = wrap(close - last)
   s.at = wrap(close + 3)
@@ -400,7 +400,7 @@ positional fn lines(s: &State) {
   }
 }
 
-// Where the line begins that `"""` closes, if the one that ends at `from` is the opening line.
+// Where the line begins that `"""` closes, if the one that ends at [from] is the opening line.
 positional fn closing(source: [u8], from: u32) -> u32? {
   var end = from
   while byte_at(source, end) == '\n' bound Views.most {
@@ -412,14 +412,14 @@ positional fn closing(source: [u8], from: u32) -> u32? {
   return none
 }
 
-// Reads what a backslash begins, in a literal between two of `quote`.
+// Reads what a backslash begins, in a literal between two of [quote].
 positional fn escape(s: &State, quote: u8) {
   let slash = s.at
   s.at = wrap(slash + 1)
   let c = s.byte(0)
   var valid = c == quote or c == 'n' or c == 'r' or c == 't' or c == '0' or c == '\\'
   let size = max(Utf8.decode(bytes = s.source, at = s.at).length, 1)
-  s.at = wrap(s.at + size)
+  wrap(s.at += size)
   if c == 'u' and s.byte(0) == '{' {
     let digits = wrap(s.at + 1)
     s.at = past(s.source, digits, .hex)
@@ -430,7 +430,7 @@ positional fn escape(s: &State, quote: u8) {
     }
     if s.at > digits and s.byte(0) == '}' and scalar <= 0x10FFFF and (scalar < 0xD800 or scalar > 0xDFFF) {
       s.push_scalar(scalar)
-      s.at = wrap(s.at + 1)
+      wrap(s.at += 1)
       return
     }
   }
@@ -483,7 +483,7 @@ positional fn quoted(s: &State) {
       s.escape(quote)
       continue
     }
-    s.at = wrap(s.at + 1)
+    wrap(s.at += 1)
     s.push(c)
     if letter and (c < 32 or c == 127) {
       s.book.number = c
@@ -498,7 +498,7 @@ positional fn quoted(s: &State) {
     }
   }
   if s.byte(0) == quote {
-    s.at = wrap(s.at + 1)
+    wrap(s.at += 1)
     if letter { s.letter_worth(start, worth, told) }
   } else if letter {
     s.book.mistakes.count = told
@@ -528,7 +528,7 @@ positional fn quoted(s: &State) {
   }
 }
 
-// Takes back the mistakes of single signs and numbers on the line before `at`, where a string without an end begins:
+// Takes back the mistakes of single signs and numbers on the line before [at], where a string without an end begins:
 // they are more likely words of a string that ends there.
 positional fn forget_line(s: &State, at: u32) {
   var line = at
@@ -544,8 +544,8 @@ positional fn forget_line(s: &State, at: u32) {
   s.book.mistakes.count = kept
 }
 
-// Puts the decimal digits of the letter that began at `start` in the place of what the pool has from `worth` on, or
-// nothing if one more mistake than `told` was told.
+// Puts the decimal digits of the letter that began at [start] in the place of what the pool has from [worth] on, or
+// nothing if one more mistake than [told] was told.
 positional fn letter_worth(s: &State, start: u32, worth: u32, told: u32) {
   let close = s.at
   let pool: [u8] = s.pool.items
@@ -583,7 +583,7 @@ positional fn letter_worth(s: &State, start: u32, worth: u32, told: u32) {
       s.at,
       "Character literal cannot have a type suffix\nhelp: Convert it explicitly, such as `{a}({b})`.\nsuggestion: {a}({b})",
       if Near.holds(suffixes, suffix) then suffix else "u8",
-      (s.source[start..close] else ""),
+      s.source[start..close] else "",
     )
   } else {
     if byte >= 100 { s.push('0' + byte / 100) }
@@ -633,7 +633,7 @@ positional fn sign_or_name(s: &State) -> TokenKind {
     return kind
   }
   s.at = wrap(start + max(Utf8.decode(bytes = s.source, at = start).length, 1))
-  let meant = meant_by((s.source[start..s.at] else ""))
+  let meant = meant_by(s.source[start..s.at] else "")
   s.book.tell(
     .L001,
     start,
@@ -649,19 +649,19 @@ positional fn sign_or_name(s: &State) -> TokenKind {
   return .Unknown
 }
 
-// Whether a `!` at `at` follows a value, so that it may mean `!=` and not `not`.
+// Whether a `!` at [at] follows a value, so that it may mean `!=` and not `not`.
 positional fn after_value(source: [u8], at: u32) -> bool {
   var end = at
   while end > 0 and byte_at(source, end - 1) == ' ' bound Views.most { end = end - 1 }
   var from = end
   while from > 0 and is(byte_at(source, from - 1), .word) bound Views.most { from = from - 1 }
-  if from == end { return Near.holds(") ] \" '", (source[end - 1..end] else "")) }
-  return not Near.holds("and or not if then else while return in bound match", (source[from..end] else ""))
+  if from == end { return Near.holds(") ] \" '", source[end - 1..end] else "") }
+  return not Near.holds("and or not if then else while return in bound match", source[from..end] else "")
 }
 
 // ---- Bytes that no text has, and marks that turn the direction of text
 
-// An automaton of the module Automata finds the marks of `is_bidi` in bytes: U+061C is D8 9C, U+200E and U+200F are
+// An automaton of the module Automata finds the marks of [is_bidi] in bytes: U+061C is D8 9C, U+200E and U+200F are
 // E2 80 8E and 8F, U+202A to U+202E are E2 80 AA to AE, and U+2066 to U+2069 are E2 81 A6 to A9. D8 and E2 are leads
 // and never tails, so the three bytes stand at the start of a scalar wherever they stand, in ill-formed text too.
 const idle: u8 = 0
@@ -700,7 +700,7 @@ const turn_found: u32 = turn_places[turned]
 // The bytes that the two automata take before they are asked what they met.
 const block: u32 = 64
 
-// Reads scalars from `from` until `end` is reached or passed, tells each ill-formed byte (L007) and each mark that
+// Reads scalars from [from] until [end] is reached or passed, tells each ill-formed byte (L007) and each mark that
 // turns the direction of text (L005), and returns where it stopped.
 positional fn tell_scalars(source: [u8], book: &Said.Book, from: u32, end: u32) -> u32 {
   var at = from
@@ -783,28 +783,28 @@ positional fn finds_token(s: &State) -> bool {
   while s.at < length(s.source) bound Views.most {
     let c = s.byte(0)
     if is(c, .gap) {
-      s.at = wrap(s.at + 1)
+      wrap(s.at += 1)
     } else if c == '/' and s.byte(1) == '/' {
       s.at = line_end(s.source, s.at)
     } else {
       if c < 0x80 { return true }
       let one = Utf8.decode(bytes = s.source, at = s.at)
       if not one.valid or not is_space(one.scalar) { return true }
-      s.at = wrap(s.at + one.length)
+      wrap(s.at += one.length)
     }
   }
   return false
 }
 
-// A token has at least a byte, so the room that `scan` takes holds one for each and the last.
+// A token has at least a byte, so the room that [scan] takes holds one for each and the last.
 positional fn put(s: &State, kind: TokenKind, start: u32) {
   s.kinds[s.count] = kind else { return }
   s.places[s.count] = (start, wrap(s.at - start)) else { return }
-  s.count = wrap(s.count + 1)
+  wrap(s.count += 1)
 }
 
-/// Scans `source` into `to`, in room from `from`, and ends the tokens with one of the kind `TokenKind.End`. Returns
-/// `false` if `from` has too little room.
+/// Scans [source] into [to], in room from [from], and ends the tokens with one of the kind [TokenKind.End]. Returns
+/// `false` if [from] has too little room.
 export fn scan(source: [u8], to: &Scanned, from: &Memory.Source) -> bool {
   let s = stack(State)
   s.source = source
@@ -838,7 +838,7 @@ export fn scan(source: [u8], to: &Scanned, from: &Memory.Source) -> bool {
 /// The bytes of room that the examples of the front end work in.
 export const tried: u64 = 65536
 
-// Whether the tokens of `text` lie one after another to its end, with nothing but spaces and comments between them.
+// Whether the tokens of [text] lie one after another to its end, with nothing but spaces and comments between them.
 fn check_lossless(text: [u8]) -> bool {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; tried]))
@@ -860,7 +860,7 @@ fn check_lossless(text: [u8]) -> bool {
 
 property(text: [u8]) { check_lossless(text = text) }
 
-// Whether the token `index` of `src` is of the kind `kind` and lies where the other two say.
+// Whether the token [index] of `src` is of the kind [kind] and lies where the other two say.
 fn lies(of: &Tokens, index: u32, kind: TokenKind, start: u32, length: u32) -> bool {
   return of.token(index) == Token(kind, start, wrap(start + length))
 }
@@ -901,12 +901,12 @@ example {
   digits_of(number = "123xyz") == 3
 }
 
-// Whether the token `index` of `made` is of the kind `kind`.
+// Whether the token [index] of [made] is of the kind [kind].
 fn kind_is(made: &Scanned, index: u32, kind: TokenKind) -> bool {
   return made.tokens.token(index).kind == kind
 }
 
-// Whether the mistake `index` of `made`, from 0, is a `code`.
+// Whether the mistake [index] of [made], from 0, is a [code].
 fn told_is(made: &Scanned, index: u32, code: Said.Code) -> bool {
   let one = made.book.mistakes.get(index) else { return false }
   return one.code == code

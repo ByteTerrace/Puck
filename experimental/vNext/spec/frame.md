@@ -188,3 +188,24 @@ frame start. Clamp to zero. Convert to units of 1/65,536 tick at the world
 rate capped at 1,000 Hz. [Slot](layout.md#10-present-blocks-and-snapshot-tags)
 `t` holds ticks `t − 1` and `t` and serves times from `t` to `t + 1`.
 That extra tick of delay lets the frame interpolate between published states.
+
+## 7. The time of each pass
+
+Every build measures, for it waits for nothing and allocates nothing: [PassTimes](../src/gpu/passtimes.puck) has the card write
+two timestamps around the commands of each pass, and two around the whole frame with its clears and barriers. All are
+written at `ALL_COMMANDS`, so the time of a pass runs from the end of all work before it to the end of its own, and
+passes that overlap are not counted twice. The timestamps of a frame are read when its fence has signalled, two frames
+later, and a pass that was not drawn has none. A queue without timestamps is told of once and has no times.
+
+With each report about 300 frames the node logs `passes:`, the first eight digits of the present schema, and for each
+pass by its number, then for `all`, the middle, the mean and the longest time in microseconds. `puckc run --frames`
+gives the passes their names and puts the world's [frame budget](budget.md#1-what-a-world-declares) beside them. No pass has a budget of its own.
+
+`puckc run <world> --frames n` draws n frames in a hidden window, without a wait for the display (present mode
+`IMMEDIATE`), prints a table and ends. Compare changes with it. In a play the display sets the pace, the card lowers
+its clock (an RTX 4070 to 210 of 2,940 MHz), and the same pass takes four to six times as long.
+
+- An RTX 4070 writes the timestamps of draws in steps of 1.024 µs. The mean of many frames is finer than that, and
+  the middle is not.
+- Timestamps between draws change how that card draws. With them a frame takes less time (nightshift 14.1 µs for 16.0,
+  pinball 13.8 for 17.1). Compare times of passes only with times taken the same way.

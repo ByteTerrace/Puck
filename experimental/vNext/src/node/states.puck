@@ -8,16 +8,16 @@ import Xxh3
 
 const digest: u64 = 16       // An XXH3-128 value.
 
-/// Returns the bytes that the copies of an arena of `arena` bytes need: its last hashed state, and the digest of each
+/// Returns the bytes that the copies of an arena of [arena] bytes need: its last hashed state, and the digest of each
 /// of its pages.
 export fn room(arena: u32) -> u64 { return arena + digests_room(arena = arena) }
 
-/// Returns the bytes for the digests of the pages of an arena of `arena` bytes.
+/// Returns the bytes for the digests of the pages of an arena of [arena] bytes.
 export fn digests_room(arena: u32) -> u64 in 0..=16777216 { return Fingerprints.pages(bytes = arena) * digest }
 
-/// Writes the fingerprint of `arena` at tick `t` to `out`, as `Fingerprints.state` does. Copies each page whose digest
-/// is not the one in `digests` to `last`, so that both describe `arena` afterwards. All zeros in `digests` stand for no
-/// page. A copy of `last` that is under way in `copying` keeps the pages of the state before.
+/// Writes the fingerprint of [arena] at tick [t] to [out], as [Fingerprints.state] does. Copies each page whose digest
+/// is not the one in [digests] to [last], so that both describe [arena] afterwards. All zeros in [digests] stand for no
+/// page. A copy of [last] that is under way in [copying] keeps the pages of the state before.
 export fn hash(
   world: [u8; 32],
   t: u64,
@@ -46,8 +46,8 @@ export fn hash(
   h.finish(out)
 }
 
-/// Restores `arena` to the state that `hash` saw last, from `last` and `digests`. Returns the number of pages that had
-/// changed since, or `none` if a page in `last` has changed too, so that the state is lost.
+/// Restores [arena] to the state that [hash] saw last, from [last] and [digests]. Returns the number of pages that had
+/// changed since, or `none` if a page in [last] has changed too, so that the state is lost.
 export fn restore(arena: &[u8], last: [u8], digests: [u8]) -> u32? {
   let part = stack([u8; 16])
   var changed: u32 = 0

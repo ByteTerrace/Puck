@@ -1,6 +1,6 @@
-/// Spatial grid for bounded local perception: `rebuild` places points into uniform cells ordered by cell and slot, and
-/// `query` samples the 27 neighboring cells under an inspection budget and retains the nearest points. Matches the old
-/// engine's FixedSpatialNeighborhood over `Sorts.sort_by_key`.
+/// Spatial grid for bounded local perception: [rebuild] places points into uniform cells ordered by cell and slot, and
+/// [query] samples the 27 neighboring cells under an inspection budget and retains the nearest points. Matches the old
+/// engine's FixedSpatialNeighborhood over [Sorts.sort_by_key].
 module SpatialGrid
 import Chance
 import Sorts
@@ -9,7 +9,7 @@ import Sorts
 export const finest = 0.0009765625
 /// The greatest width of a cell. Squared raw distances within a radius up to it fit in u64 (at most 2^62).
 export const widest = 32768
-/// The most points that `rebuild` places.
+/// The most points that [rebuild] places.
 export const max_points = 4096
 // Cell coordinates stay within 2^58 however fine the cells are, so the cells beside one are found without a check.
 const far = 1 << 58
@@ -42,7 +42,7 @@ export struct Cell {
   count: u32
 }
 
-/// Retained neighbor from `query`, with its slot and exact squared distance in raw steps squared.
+/// Retained neighbor from [query], with its slot and exact squared distance in raw steps squared.
 export struct Neighbor {
   /// Neighbor slot.
   index: u32
@@ -63,15 +63,15 @@ fn before(a: i64x3, b: i64x3) -> bool {
   return a.z < b.z
 }
 
-/// Places `points` into cells of size `width` inside `placed`, sorted by cell x, y, z, then slot, and writes the
-/// occupied cells to `cells` in the same order. Returns these cells, or `none` if `points` exceeds `max_points`
-/// entries, `placed` or `cells` is shorter than `points`, or the packed slot and cell-spread key exceeds 64 bits. Slots
+/// Places [points] into cells of size [width] inside [placed], sorted by cell x, y, z, then slot, and writes the
+/// occupied cells to [cells] in the same order. Returns these cells, or `none` if [points] exceeds [max_points]
+/// entries, [placed] or [cells] is shorter than [points], or the packed slot and cell-spread key exceeds 64 bits. Slots
 /// must be unique.
 export fn rebuild(points: [Point], width: fixed64 in finest..=widest, placed: &[CellEntry], cells: &[Cell]) -> [Cell]? {
   let n = length(points)
   if n == 0 { return cells[0..0] }
   if n > max_points or length(placed) < n or length(cells) < n { return none }
-  // Compute cell coordinate bounds and maximum slot; cache each point's cell in `placed`.
+  // Compute cell coordinate bounds and maximum slot; cache each point's cell in [placed].
   var low = cell(at = points[0].position, width = width)
   var high = low
   var top: u32 = 0
@@ -98,21 +98,19 @@ export fn rebuild(points: [Point], width: fixed64 in finest..=widest, placed: &[
     ids[i] = i
   }
   if not Sorts.sort_by_key(keys = keys, ids = ids, room = stack([u64; n]), room_ids = stack([u32; n])) { return none }
-  // Write `placed` in sorted key order, decoding each cell coordinate from its key, and the run of each cell.
+  // Write [placed] in sorted key order, decoding each cell coordinate from its key, and the run of each cell.
   let mask = (u64x3(1) << (wide & 63)) - 1
   var count: u64 = 0
-  var start: u32 = 0
-  var last = low
   for k in 0..length(points) {
     let p = points[ids[k]] else { return none }
     let here = wrap(low + i64((u64x3(keys[k]) >> shift) & mask))
     placed[k] = CellEntry(cell = here, index = p.index, position = p.position)
-    if k > 0 and here == last { continue }
-    if k > 0 { cells[count - 1].count = k - start else { return none } }
+    if let last = &cells[wrap(count - 1)] {
+      if here == last.key { continue }
+      last.count = k - last.start else { return none }
+    }
     cells[count] = Cell(key = here, start = k, count = n - k)
     count += 1
-    start = k
-    last = here
   }
   return cells[0..count]
 }
@@ -141,11 +139,12 @@ property(seed: u64, n: u32 in 1..=48, width: fixed64 in 0.25..=8, spread: fixed6
 }
 
 example {
-  let points = stack([Point; 4])
-  points[0] = Point(index = 3, position = (25, 0, 0))
-  points[1] = Point(index = 0, position = (-0.5, 1, 2))
-  points[2] = Point(index = 2, position = (0, 0, 0))
-  points[3] = Point(index = 1, position = (19.75, 0, 0))
+  let points = stack([
+    Point(index = 3, position = (25, 0, 0)),
+    Point(index = 0, position = (-0.5, 1, 2)),
+    Point(index = 2, position = (0, 0, 0)),
+    Point(index = 1, position = (19.75, 0, 0))
+  ])
   let placed = stack([CellEntry; 4])
   let cells = rebuild(points = points, width = 20, placed = placed, cells = stack([Cell; 4])) else { return }
   length(cells) == 3
@@ -157,7 +156,7 @@ example {
 
 // Gallery model, not recorded: matches the rebuild in `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:70`,
 // which places creatures spaced 1 m apart into 20 m cells (all in one cell, so slot order). Uses the first 64 points
-// of `stress` (one quarter of its 256) to keep the baseline fast; the baseline entry for `rebuild` adds a per-point
+// of [stress] (one quarter of its 256) to keep the baseline fast; the baseline entry for [rebuild] adds a per-point
 // cost.
 workload(n: u64 in 64..=64) {
   let points = stack([Point; 64])
@@ -165,8 +164,8 @@ workload(n: u64 in 64..=64) {
   rebuild(points = points[0..n], width = 20, placed = stack([CellEntry; 64]), cells = stack([Cell; 64]))
 }
 
-// Index of the first of the sorted `cells`, from `from` on, that does not precede `key`. Strides double and then halve,
-// so a cell near `from` is found in a few. A view of cells holds fewer than 2^27, at 32 bytes or more each.
+// Index of the first of the sorted [cells], from [from] on, that does not precede [key]. Strides double and then halve,
+// so a cell near [from] is found in a few. A view of cells holds fewer than 2^27, at 32 bytes or more each.
 fn reach(cells: [Cell], from: u64, key: i64x3) -> u64? {
   var low = from
   var high = from
@@ -175,8 +174,8 @@ fn reach(cells: [Cell], from: u64, key: i64x3) -> u64? {
     let c = cells[high]
     if not before(a = c.key, b = key) { break }
     low = high + 1
-    high = sat(high + stride)
-    stride = sat(stride * 2)
+    sat(high += stride)
+    sat(stride *= 2)
   }
   high = min(high, length(cells))
   while low < high bound 27 else { return none } {
@@ -187,7 +186,7 @@ fn reach(cells: [Cell], from: u64, key: i64x3) -> u64? {
   return low
 }
 
-// Returns exact squared distance between `a` and `b` in raw steps, or `none` if it exceeds raw radius `r`.
+// Returns exact squared distance between [a] and [b] in raw steps, or `none` if it exceeds raw radius [r].
 fn within(a: fixed64x3, b: fixed64x3, r: u64 in 0..=1 << 31) -> u64? {
   let apart = wrap(u64(max(raw(a), raw(b)) - min(raw(a), raw(b))))
   if any(apart > r) { return none }
@@ -201,7 +200,7 @@ fn nearer(a: Neighbor, b: Neighbor) -> bool {
       or (a.distance_squared_raw == b.distance_squared_raw and a.index < b.index)
 }
 
-// Inserts `c` into the sorted prefix `kept[0..written]`, keeping at most `length(kept)` entries. Returns the new count.
+// Inserts [c] into the sorted prefix `kept[0..written]`, keeping at most `length(kept)` entries. Returns the new count.
 fn retain(kept: &[Neighbor], written: u64, c: Neighbor) -> u64 {
   var at = written
   if at >= length(kept) {
@@ -223,7 +222,7 @@ fn retain(kept: &[Neighbor], written: u64, c: Neighbor) -> u64 {
 // The occupied ones of the 27 cells about a center, and how many points they hold.
 struct Gathered { seen: u32 in 0..=27 available: u32 }
 
-// Writes the occupied ones of the 27 cells about `center` into `near`, in order: x, y, then z.
+// Writes the occupied ones of the 27 cells about [center] into [near], in order: x, y, then z.
 fn gather(cells: [Cell], center: i64x3 in -far..=far, near: &[Cell; 27]) -> Gathered? {
   var seen: u32 = 0
   var available: u32 = 0
@@ -238,7 +237,7 @@ fn gather(cells: [Cell], center: i64x3 in -far..=far, near: &[Cell; 27]) -> Gath
         if before(a = first + (0, 0, 2), b = c.key) { break }
         near[seen] = c
         seen += 1
-        available = sat(available + c.count)
+        sat(available += c.count)
         at += 1
       }
     }
@@ -251,7 +250,7 @@ property(seed: u64, center: i64x3 in -(1 << 57)..=1 << 57) {
   let count = settled(cells = cells, center = center, seed = seed)
   let near = stack([Cell; 27])
   let got = gather(cells = cells[0..count], center = center, near = near) else { return false }
-  // The cells beside `center` in the same order.
+  // The cells beside [center] in the same order.
   var seen: u32 in 0..=27 = 0
   for c in cells[0..count] {
     if any(c.key < center - 1) or any(c.key > center + 1) { continue }
@@ -261,17 +260,17 @@ property(seed: u64, center: i64x3 in -(1 << 57)..=1 << 57) {
   seen == got.seen and got.available == sum(for c in near[0..got.seen] { u64(c.count) })
 }
 
-// The place after `at` among the first `seen`, around from the last to the first.
+// The place after [at] among the first [seen], around from the last to the first.
 fn following(at: u32 in 0..27, seen: u32 in 0..=27) -> u32 in 0..27 {
   let next = at + 1
   return if next < seen then next else 0
 }
 
-/// Samples up to `budget` points across the 27 cells around `origin` and writes the nearest within `radius` into
-/// `found` (ascending squared distance, then slot), skipping `excluded`. Expects `placed` and `cells` from `rebuild`
-/// for cell size `width`. `ordinal` rotates the scan: its remainder by the occupied cell count selects the starting
-/// cell, and its quotient offsets the starting point in each cell. Returns how many it found, or `none` if `radius`
-/// exceeds `width` or `placed` and `cells` are inconsistent.
+/// Samples up to [budget] points across the 27 cells around [origin] and writes the nearest within [radius] into
+/// [found] (ascending squared distance, then slot), skipping [excluded]. Expects [placed] and [cells] from [rebuild]
+/// for cell size [width]. [ordinal] rotates the scan: its remainder by the occupied cell count selects the starting
+/// cell, and its quotient offsets the starting point in each cell. Returns how many it found, or `none` if [radius]
+/// exceeds [width] or [placed] and [cells] are inconsistent.
 export fn query(
   origin: fixed64x3,
   radius: fixed64 in 0..=widest,
@@ -394,12 +393,11 @@ example {
 }
 
 // Gallery model, not recorded: matches the query shape of `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:77`
-// (budget 32, 16 nearest within 20 m), using the 256-point `stress` layout packed into one cell by `rebuild`.
+// (budget 32, 16 nearest within 20 m), using the 256-point [stress] layout packed into one cell by [rebuild].
 workload(at: u32 in 0..256, ordinal: u64 in 0..65536) {
   let placed = stack([CellEntry; 256])
   for i in 0..256 { placed[i] = stress_placed[i] }
-  let cells = stack([Cell; 1])
-  cells[0] = stress_cells[0]
+  let cells = stack([stress_cells[0]])
   let me = stress[at]
   query(
     origin = me.position,
@@ -414,9 +412,9 @@ workload(at: u32 in 0..256, ordinal: u64 in 0..65536) {
   )
 }
 
-/// Finds what `query` finds and gives it to `each`, the nearest first: the slot, and the squared distance in raw steps
-/// squared. It keeps up to `kept` points, and needs no buffer from its caller. Returns how many it gave, or `none`
-/// where `query` does, before `each` has run.
+/// Finds what [query] finds and gives it to [each], the nearest first: the slot, and the squared distance in raw steps
+/// squared. It keeps up to [kept] points, and needs no buffer from its caller. Returns how many it gave, or `none`
+/// where [query] does, before [each] has run.
 export fn for_each_nearest(
   origin: fixed64x3,
   radius: fixed64 in 0..=widest,
@@ -449,8 +447,7 @@ export fn for_each_nearest(
 workload(at: u32 in 0..256, ordinal: u64 in 0..65536) {
   let placed = stack([CellEntry; 256])
   for i in 0..256 { placed[i] = stress_placed[i] }
-  let cells = stack([Cell; 1])
-  cells[0] = stress_cells[0]
+  let cells = stack([stress_cells[0]])
   let me = stress[at]
   let sum = stack([u32; 1])
   for_each_nearest(
@@ -463,7 +460,7 @@ workload(at: u32 in 0..256, ordinal: u64 in 0..65536) {
     placed = placed,
     cells = cells,
     kept = 16,
-    each = (index, _) { sum[0] = wrap(sum[0] + index) },
+    each = (index, _) { wrap(sum[0] += index) },
   )
 }
 
@@ -471,16 +468,16 @@ workload(at: u32 in 0..256, ordinal: u64 in 0..65536) {
 /// 0, 0) for cell width 20 m.
 export const stress: [Point; 256] = [for i in 0..256 { knot(i = i) }]
 
-/// Precomputed `rebuild` output for `stress`, in slot order inside cell (0, 0, 0).
+/// Precomputed [rebuild] output for [stress], in slot order inside cell (0, 0, 0).
 export const stress_placed: [CellEntry; 256] = [for i in 0..256 {
     let k = knot(i = i)
     CellEntry(cell = (0, 0, 0), index = k.index, position = k.position)
   }]
 
-/// Single occupied cell covering all 256 entries of `stress_placed`.
+/// Single occupied cell covering all 256 entries of [stress_placed].
 export const stress_cells: [Cell] = [Cell(key = (0, 0, 0), start = 0, count = 256)]
 
-// Places point `i` on a 16x16 grid with deterministic 0..=0.5 m jitter in x and z.
+// Places point [i] on a 16x16 grid with deterministic 0..=0.5 m jitter in x and z.
 fn knot(i: u32 in 0..256) -> Point {
   let w = mixed(x = i)
   let row = i / 16
@@ -490,7 +487,7 @@ fn knot(i: u32 in 0..256) -> Point {
 
 // ---- test helpers
 
-// Fills `cells` with some of the 125 about `center`, in order. One column in four is empty and one in four full.
+// Fills [cells] with some of the 125 about [center], in order. One column in four is empty and one in four full.
 fn settled(cells: &[Cell; 125], center: i64x3 in -(1 << 57)..=1 << 57, seed: u64) -> u32 in 0..=125 {
   var count: u32 in 0..=125 = 0
   for i in 0..125 {
@@ -505,13 +502,13 @@ fn settled(cells: &[Cell; 125], center: i64x3 in -(1 << 57)..=1 << 57, seed: u64
 
 fn mixed(x: u64) -> u64 { return Chance.splitmix64(seed = x, index = 0) }
 
-// Maps `word` uniformly into `[-spread, spread]` in raw fixed64 steps.
+// Maps [word] uniformly into `[-spread, spread]` in raw fixed64 steps.
 fn drawn(word: u64, spread: fixed64 in 0.5..=40) -> fixed64 {
   let s = u64(raw(spread))
   return from_raw(i64(word % (2 * s + 1)) - i64(s))
 }
 
-// Fills `points` within `[-spread, spread]` per axis, rotating slot indices by `seed`.
+// Fills [points] within `[-spread, spread]` per axis, rotating slot indices by [seed].
 fn scatter(points: &[Point], seed: u64, spread: fixed64 in 0.5..=40) {
   for i in 0..length(points) {
     let w = mixed(x = wrap(seed + i * 3))
@@ -534,7 +531,7 @@ fn comes_before(a: CellEntry, b: CellEntry) -> bool {
 // A neighbor behind all others.
 const worst: Neighbor = Neighbor(index = greatest(u32), distance_squared_raw = greatest(u64))
 
-// What `query` should tell of `p`, or `none` for `me` itself and beyond the radius. No point is scattered farther than 40 m.
+// What [query] should tell of [p], or `none` for [me] itself and beyond the radius. No point is scattered farther than 40 m.
 fn seen_from(me: Point, p: Point, radius: fixed64) -> Neighbor? {
   let by = raw(clamp(p.position, -40, 40)) - raw(clamp(me.position, -40, 40))
   let squared = u64(sum(by * by))
@@ -542,7 +539,7 @@ fn seen_from(me: Point, p: Point, radius: fixed64) -> Neighbor? {
   return Neighbor(index = p.index, distance_squared_raw = squared)
 }
 
-// Places `points` and asks for the nearest to the point `at` within one cell's width.
+// Places [points] and asks for the nearest to the point [at] within one cell's width.
 fn asked(
   points: [Point],
   width: fixed64 in finest..=widest,

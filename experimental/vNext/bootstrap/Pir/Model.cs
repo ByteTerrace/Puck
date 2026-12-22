@@ -62,7 +62,10 @@ public enum Stage { None, Vertex, Fragment, Compute }
 public sealed record Region(Seq<Value> Params, Seq<Instr> Body);
 
 /// <summary>Stores a diagnostic source position excluded from instruction equality and hashing.</summary>
-public readonly record struct Mark(int At) {
+/// <param name="At">The statement. For an instruction that stands in a caller of its function, the statement of that call.</param>
+/// <param name="In">The function that wrote an instruction which stands in a caller, or null.</param>
+/// <param name="Of">The statement of that function.</param>
+public readonly record struct Mark(int At, string? In = null, int Of = 0) {
     public bool Equals(Mark other) => true;
     public override int GetHashCode() => 0;
 }

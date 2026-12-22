@@ -43,11 +43,11 @@ fn wins(stones: u64) -> bool {
   return false
 }
 
-// Returns the board after a stone at `place`, as the other side sees it.
+// Returns the board after a stone at [place], as the other side sees it.
 fn moved(on: Board, place: u64) -> Board { return Board(own = on.other, other = on.own | place) }
 
-/// Returns what `on` is worth to the side that moves next if both sides look `ahead` moves ahead. A win counts more the
-/// sooner it comes. The caller asks only whether the worth lies above `low` and below `high`, and gets one of the two
+/// Returns what [on] is worth to the side that moves next if both sides look [ahead] moves ahead. A win counts more the
+/// sooner it comes. The caller asks only whether the worth lies above [low] and below [high], and gets one of the two
 /// otherwise, so the search ends at the first move that is good enough (alpha-beta; Knuth and Moore, 1975).
 export fn worth(
   on: Board,
@@ -95,7 +95,7 @@ fn looked_through(on: Board, ahead: u32 in 0..=foresight) -> i32 in -2000..=2000
   return if best == -2000 then 0 else best
 }
 
-// Returns a board after up to `stones` moves in columns that the digits of `by` choose.
+// Returns a board after up to [stones] moves in columns that the digits of [by] choose.
 fn drawn(by: u64, stones: u32 in 0..=21) -> Board {
   var on = Board()
   for i in 0..stones {
@@ -111,7 +111,7 @@ property(by: u64, stones: u32 in 0..=21, ahead: u32 in 0..=3) {
   worth(on = on, ahead = ahead, low = -2000, high = 2000) == looked_through(on = on, ahead = ahead)
 }
 
-// Returns the column that is chosen after moves in the columns of `text`. Both count from 1, and 0 is no column.
+// Returns the column that is chosen after moves in the columns of [text]. Both count from 1, and 0 is no column.
 fn answer(text: [u8], ahead: u32 in 1..=foresight) -> u32 {
   var on = Board()
   for i in 0..length(text) bound 42 {

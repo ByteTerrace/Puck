@@ -378,8 +378,7 @@ internal static partial class Why {
                 var before = Files.LoadPlan(Path.Combine(root, "objects"), world.World, saved.Plan.ToString());
                 if (before.Plan.ArenaDigest != world.Plan.ArenaDigest) {
                     var program = world.Plan.MigrationFrom(before.Plan.ArenaDigest)!;
-                    arena = Arena.Migrate(program, arena, world.Plan, world.Layout, saved.Tick + 1);
-                    added.UnionWith(program.OfType<MigrationOp.Begin>().Select(b => world.Plan.Blocks[(int)b.Block]));
+                    arena = Arena.Migrate(program, arena, world.Plan, world.Layout, saved.Tick + 1, added);
                 }
                 arena.CopyTo(Memory);
                 now = startTick = saved.Tick;

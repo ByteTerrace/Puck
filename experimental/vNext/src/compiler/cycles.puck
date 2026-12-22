@@ -10,25 +10,25 @@ import Maps
 import Memory
 import Rooms
 
-/// Where a name lies in the text: its bytes from `start` up to `end`.
+/// Where a name lies in the text: its bytes from [start] up to [end].
 export struct Name { start: u32 = 0 end: u32 = 0 }
 
-/// A call of the function named `callee` from the one named `caller`.
+/// A call of the function named [callee] from the one named [caller].
 export struct Call { caller: Name callee: Name }
 
-/// The most names that `number` takes.
+/// The most names that [number] takes.
 export const most_names: u32 = 65536
 
-/// The most calls that `number` takes.
+/// The most calls that [number] takes.
 export const most_calls: u32 = 131072
 
-// What the search knows of a name. `waiting`, `next` and `above` are places counted from 1, and 0 is none.
+// What the search knows of a name. [waiting], [next] and [above] are places counted from 1, and 0 is none.
 struct Node {
   // When the search reached it, from 1, or 0 before.
   order: u32
-  // The least `order` of the names still open that its calls reach.
+  // The least [order] of the names still open that its calls reach.
   lowest: u32
-  // The part that it lies in is not known yet, and before it the search reached `waiting`, which is open too.
+  // The part that it lies in is not known yet, and before it the search reached [waiting], which is open too.
   open: bool
   waiting: u32
   // It calls itself.
@@ -39,17 +39,17 @@ struct Node {
   above: u32
 }
 
-// A call of the name at `to`, and the edge of the next call of the same caller, counted from 1.
+// A call of the name at [to], and the edge of the next call of the same caller, counted from 1.
 struct Edge { to: u32 next: u32 }
 
-/// The most bytes that `number` takes from its source: a node for each name and an edge for each call, a map that is
+/// The most bytes that [number] takes from its source: a node for each name and an edge for each call, a map that is
 /// rounded up to a power of two, at most twice as many slots as the most names, and 16 bytes for the start of each.
 export const most_taken: u64 = size(Node) * u64(most_names)
     + size(Edge) * u64(most_calls)
     + 8 * 2 * u64(most_names)
     + 16 * 16
 
-// The place of the name with the bytes `key`, or `none`.
+// The place of the name with the bytes [key], or `none`.
 positional fn place_of(map: &Maps.Index, text: [u8], names: [Name], key: [u8]) -> u32? {
   return map.find(hash = Maps.hash_text(text = key), same = (place) {
     let name = names[place] else Name()
@@ -57,17 +57,17 @@ positional fn place_of(map: &Maps.Index, text: [u8], names: [Name], key: [u8]) -
   })
 }
 
-/// Gives each name that lies on a cycle of calls the number of its cycle in `cycle`, counting from 1, and each other
+/// Gives each name that lies on a cycle of calls the number of its cycle in [cycle], counting from 1, and each other
 /// name 0. Two names lie on one cycle if each reaches the other through calls, and one alone if it calls itself. Cycles
 /// are numbered as the search finishes them, which begins at each name in turn that it has not reached yet and follows
-/// the calls of each name in their order. Calls of names that are not among `names`, or that lie outside `text`, are
+/// the calls of each name in their order. Calls of names that are not among [names], or that lie outside [text], are
 /// left out.
 ///
-/// What the search works in it takes from `from`, such as the source of an arena, which its caller resets or closes
+/// What the search works in it takes from [from], such as the source of an arena, which its caller resets or closes
 /// afterwards. So it takes next to nothing of the stack, however many names there are.
 ///
-/// Returns how many cycles there are, or `none` if a name stands twice among `names` or outside `text`, if `cycle` is
-/// short, if `from` has no room, or if there are more than `most_names` names or `most_calls` calls.
+/// Returns how many cycles there are, or `none` if a name stands twice among [names] or outside [text], if [cycle] is
+/// short, if [from] has no room, or if there are more than [most_names] names or [most_calls] calls.
 export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], from: &Memory.Source) -> u32? {
   let n = length(names)
   if n > most_names or length(calls) > most_calls or length(cycle) < n { return none }
@@ -111,7 +111,7 @@ export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], from: 
     while new != 0 or at != 0 bound 2 * (most_names + most_calls) {
       if new != 0 {
         let node = &nodes[new - 1] else { return none }
-        reached = wrap(reached + 1)
+        wrap(reached += 1)
         node.order = reached
         node.lowest = reached
         node.open = true
@@ -133,7 +133,7 @@ export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], from: 
         // The names that are still open from this one on are a part that each reaches the other in, and a cycle if it
         // has more than one or the one calls itself.
         let is_cycle = node.itself or last != at
-        if is_cycle { count = wrap(count + 1) }
+        if is_cycle { wrap(count += 1) }
         for _ in 0..n {
           let member = last
           let one = &nodes[member - 1] else { return none }
@@ -157,17 +157,19 @@ export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], from: 
 example {
   // f calls g and g calls f; h calls itself; k calls f and something unknown.
   let text = "f g h k x"
-  let names = stack([Name; 4])
-  names[0] = Name(start = 0, end = 1)
-  names[1] = Name(start = 2, end = 3)
-  names[2] = Name(start = 4, end = 5)
-  names[3] = Name(start = 6, end = 7)
-  let calls = stack([Call; 5])
-  calls[0] = Call(caller = names[0], callee = names[1])
-  calls[1] = Call(caller = names[1], callee = names[0])
-  calls[2] = Call(caller = names[2], callee = names[2])
-  calls[3] = Call(caller = names[3], callee = names[0])
-  calls[4] = Call(caller = names[3], callee = Name(start = 8, end = 9))
+  let names = stack([
+    Name(start = 0, end = 1),
+    Name(start = 2, end = 3),
+    Name(start = 4, end = 5),
+    Name(start = 6, end = 7)
+  ])
+  let calls = stack([
+    Call(caller = names[0], callee = names[1]),
+    Call(caller = names[1], callee = names[0]),
+    Call(caller = names[2], callee = names[2]),
+    Call(caller = names[3], callee = names[0]),
+    Call(caller = names[3], callee = Name(start = 8, end = 9))
+  ])
   let cycle = stack([u32; 4])
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1024]))

@@ -83,6 +83,8 @@ public static partial class StubLaws {
         foreach (var (head, name, refused, paths) in Writes) {
             text = Once(text, head, $"{head}\n  let fate = step(what = \"{name}\", {paths}, count = 0){(name == "write" ? "\n  if fate == 3 { halved(file = file, bytes = address(bytes), count = length(bytes) / 2) }" : "")}\n  if fate != 0 {{\n    refuse()\n    return {refused}\n  }}\n ");
         }
+        // Windows flushes a rename before it ends, so one that has moved the file can still fail.
+        if (!Windows) text = Once(text, "sys_rename(from = from, to = to) == 0", "sys_rename(from = from, to = to) == 0 and step(what = \"moved\", path = to, to = null, count = 0) == 0");
         text = Once(text, "export fn out(text: [u8]) -> bool {", "export fn out(text: [u8]) -> bool {\n  if step(what = \"said\", path = address(text), to = null, count = length(text)) != 0 { return true }\n ");
         return text + $$"""
 

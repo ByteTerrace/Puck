@@ -253,6 +253,7 @@ public static class PiecesLaws {
             yield return "asked " + string.Join(' ', m.Asked);
             yield return "imports " + string.Join(' ', m.Externals.Select(e => $"{e.Name} {e.Symbol} {e.Effect} {e.Span}"));
             yield return "tables " + string.Join(' ', m.Tables.Select(t => $"{t.Name} {t.Element} {string.Join(',', t.Values)}"));
+            yield return "names " + string.Join(' ', m.References);
             foreach (var f in m.Functions.Concat(new[] { m.Begin, m.Tick, m.Migrate, m.Entry }.OfType<FunctionSymbol>())) {
                 yield return $"{f.Name} {f.Effect} {f.Node} {f.Beyond} {f.Shades} {f.OutsideGpu} {f.Result} {string.Join(' ', f.Parameters.Select(p => $"{p.Name}: {p.Type} at {p.Span}"))} calls {string.Join(' ', f.Calls.Select(c => $"{c.Callee.Name} {c.Callee.Effect} {c.Span}"))}"
                     + $" outside {string.Join(' ', f.OutsideCalls.Select(c => $"{c.Callee.Name} {c.Callee.Span} {c.Span}"))} lets {string.Join(' ', f.Lets.Select(v => $"{v.Name}: {v.Type} at {v.Span}"))}";

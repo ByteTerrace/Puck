@@ -30,6 +30,10 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
     /// <summary>Test-only: generates the code of each module before the next one is checked, and not beside it.</summary>
     public bool InOrder { get; init; }
 
+    /// <summary>Leaves each module at its PIR, without machine code and shaders, for one who asks only what its names and functions mean.</summary>
+    /// <remarks>Then no body that a module calls has a part in it, unless a constant of it ran one, which <see cref="ModuleProduct.Asked"/> says.</remarks>
+    internal bool Uncoded { get; init; }
+
     /// <summary>Minimum module cache capacity. Allow twice the current module count to accommodate successive edits.</summary>
     const int MostBuilt = 64;
     /// <summary>The module products to keep at least. A session that checks one edit after the other and goes back to none of them needs few.</summary>
@@ -76,15 +80,28 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
     }
 
     /// <summary>Begins with the modules that <paramref name="first"/> has compiled, so that several sessions compile what they share once. <paramref name="first"/> may compile nothing after this.</summary>
+    /// <param name="alone">Whether this session is the only one that follows and has the pieces of <paramref name="first"/> itself.</param>
     /// <remarks>
     /// Keys are of content, so a module stands here if it has the same text and its imports answer alike. A product from the build cache checks its module
     /// again on demand with the pieces of <paramref name="first"/>, which no two threads may use at once: this session takes those from the cache itself.
     /// </remarks>
-    internal void Follow(Session first) {
+    internal void Follow(Session first, bool alone = false) {
         foreach (var (source, tree) in first.parsed) parsed.TryAdd(source, new(tree.Tree, tree.Errors));
         foreach (var (key, product) in first.built) {
-            if (product.LateSymbol is null) built.TryAdd(key, product);
+            if (alone || product.LateSymbol is null) built.TryAdd(key, product);
         }
+        if (alone) {
+            foreach (var (name, product) in first.latest) latest.TryAdd(name, product);
+        }
+    }
+
+    /// <summary>The references of a module's code and of its blocks, with their places in its source as it stands. The build cache keeps them, so that a module is not checked for them alone.</summary>
+    internal IReadOnlyCollection<Reference> NamesOf(ModuleProduct p) {
+        var key = Builder.Key(p.BuildKey, Bodies.Hash($"{p.Name} {p.Source!.Path}\n{p.Source.Text}"), p.ExamplesAsked);
+        if (shelf?.Take("names", key) is { } kept) return Records.Names(kept);
+        Reference[] names = [.. p.Symbol!.References.Concat((p.Examples ?? p.LateExamples?.Invoke())?.References ?? []).Distinct()];
+        shelf?.Keep("names", key, () => Records.Of(names));
+        return names;
     }
 
     readonly HashSet<(string Path, string Code, string Of)> told = [];
@@ -208,7 +225,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         }
         rebuilt.AddRange(changes.Where(c => c.Differs).Select(c => c.Now.Name).Distinct());
         foreach (var (made, _, _) in changes.Where(c => c.Fresh)) {
-            shelf?.Keep("module", made.TextKey, () => Records.Of(made));
+            shelf?.Keep(Uncoded ? Bare : "module", made.TextKey, () => Records.Of(made));
         }
         foreach (var (name, i) in declared) {
             faces.TryAdd(name, i.Face);
@@ -336,6 +353,9 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         return new Compiled([.. said[true]], products, planned, rebuilt, stages) { Words = [.. said[false].Where(d => !d.Remark)], Remarks = [.. said[false].Where(d => d.Remark), .. products.Values.Select(p => p.Remark).OfType<Diagnostic>()] };
     }
 
+    /// <summary>The kind of the products in the build cache that have no code.</summary>
+    const string Bare = "bare module";
+
     /// <summary>A product of a build, the last one of its module before it, and whether this build made it.</summary>
     readonly record struct Change(ModuleProduct Now, ModuleProduct? Before, bool Fresh = false) {
         public bool Differs => Before is null || !Now.Bytes.Keys.ToHashSet().SetEquals(Before.Bytes.Keys);
@@ -434,9 +454,9 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
             changes.Add(new(known, latest.GetValueOrDefault(name) ?? known));  // An edit that is taken back changes the module as well.
             return Standing(known);
         }
-        if (!unbuilt && shelf?.Take("module", key) is { } kept && Records.Product(kept, Holds) is { } taken) {
+        if (!unbuilt && (Kept("module") ?? (Uncoded ? Kept(Bare) : null)) is { } taken) {
             changes.Add(new(taken, latest.GetValueOrDefault(name) ?? taken));
-            return Used(Shown(Builder.Coded(Moved(taken) with { TextKey = key }, below, stages, shelf, FunctionPieces)));
+            return Used(Shown(Builder.Coded(Moved(taken) with { TextKey = key }, below, stages, shelf!, FunctionPieces)));
         }
         var symbol = Checked("check", d, latest.GetValueOrDefault(name)?.Answers);
         if (!brokenHere && !d.Any && !(syntax.Child(SyntaxKind.Migrate) is not null && previous is null)) {  // what a migrate finds is not known without the layout before
@@ -477,6 +497,13 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
 
         // Finds the interface of any module or declared interface that has been checked.
         ModuleInterface? Face(string of) => declared.TryGetValue(of, out var face) ? face.Face : faces.GetValueOrDefault(of);
+
+        // Finds this module in the build cache.
+        ModuleProduct? Kept(string kind) => shelf?.Take(kind, key) is { } kept ? Records.Product(kept, Holds, !Uncoded) is { } taken ? Rehashed(taken) : null : null;
+
+        // Digests of bodies hold names, so they can change where nothing else does.
+        ModuleProduct Rehashed(ModuleProduct p) => !Uncoded || Holds(p.Calls) ? p
+            : p with { Calls = [.. p.Calls.Select(q => (q.Question, Doors.Answer(q.Question, Face, names, below)))], Bodies = Bodies.Of(p.Pir!, e => Builder.BodyOf(e, below)) };
 
         // Checks this module, taking what the session kept of its functions.
         ModuleSymbol Checked(string stage, Diagnostics to, IReadOnlyDictionary<(Digest, string), System.Numerics.BigInteger[][]>? answers, bool examples = false, Seq<Seq<UInt128>>? given = null) {
@@ -521,7 +548,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         // Build from the checked symbol, reusing machine code and shaders whose dependency digests still match.
         ModuleProduct? Made(ModuleSymbol of, ModuleProduct? before) {
             try {
-                var made = Builder.Build(With(of, null), Face, stages, implemented, below, before, shelf, pieces: FunctionPieces, beside: beside) with { Symbol = of };
+                var made = Builder.Build(With(of, null), Face, stages, implemented, below, before, shelf, pieces: FunctionPieces, beside: beside, coded: !Uncoded) with { Symbol = of };
                 var calls = Doors.Calls(of, Face, below);
                 made = made with { Source = source, Asked = of.Asked, Calls = calls, Answers = of.Answers, TextKey = key, BuildKey = Builder.Key(shelf?.Compiler ?? CompilerIdentity.Own, text, from.Concat(of.Asked).Concat(calls).Concat(Relied.Keyed(shelf?.Compiler ?? CompilerIdentity.Own, made.Relied))) };
                 changes.Add(new(made, before, true));
@@ -535,7 +562,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         // Reuse cached products unless a called function or imported interface changed.
         ModuleProduct? Standing(ModuleProduct p) {
             p = Placed(p);
-            return Holds(p.Calls) ? p
+            return Uncoded ? Rehashed(p) is var now && now == p ? p : Used(now) : Holds(p.Calls) ? p
                 : Made(p.Symbol!, p) is { } again ? Used(Shown(again)) : null;
         }
 
@@ -575,7 +602,8 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
 
         // Cache passing example runs until the module text, build key, or queried dependencies change.
         ModuleProduct Shown(ModuleProduct p) {
-            p = p with { Examples = null, Reached = null, TestsCached = false, Held = null, ExamplesAsked = [], Aside = [], Migrated = migrate is { } own ? Builder.Tokens(own) : null, Remark = Idle(p) };
+            p = p with { Examples = null, Reached = null, TestsCached = false, Held = null, ExamplesAsked = [], Aside = [], Migrated = migrate is { } own ? Builder.Tokens(own) : null, Remark = Idle(p),
+                LateExamples = () => Examples(new Diagnostics(), p.Answers) };
             if (syntax.Child(SyntaxKind.Example) is null) {
                 return p;
             }
@@ -588,15 +616,18 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
             if (wrong.Any || shelf is null) {
                 return p;
             }
-            var rests = p.ExamplesAsked.Concat(Doors.Calls(examples, Face, below)).ToList();
-            void Keep(bool held) => shelf.Keep("right", right, () => p.Reached!.To(new ByteWriter().U8(held ? 1 : 0).Questions(rests)).ToArray());
+            var (asks, calls) = (p.ExamplesAsked, Doors.Calls(examples, Face, below));
+            void Keep(bool held) => shelf.Keep("right", right, () => p.Reached!.To(new ByteWriter().U8(held ? 1 : 0).Questions(asks).Questions(calls)).ToArray());
             Keep(false);
             return p with { Held = () => Keep(true) };
         }
 
         ((string, Digest)[] Asked, Reach Reach)? Right(byte[] kept) {
+            // Whether the blocks hold hangs on what they call, and what their names mean does not.
             var r = Records.Reader(kept);
-            return (r.U8("whether they held") != 0 || source.Standard && !ours) && r.Questions() is var asked && Holds(asked) ? (asked, Reach.From(ref r)) : null;
+            var (held, asked, calls) = (r.U8("whether they held") != 0 || source.Standard && !ours, r.Questions(), r.Questions());
+            return Uncoded ? Holds(asked) ? (asked, Reach.From(ref r)) : null
+                : held && Holds(asked) && Holds(calls) ? ([.. asked, .. calls], Reach.From(ref r)) : null;
         }
     }
 

@@ -1,4 +1,4 @@
-/// Writes the code of a shader (ShaderCode) as a module of SPIR-V 1.6 for Vulkan 1.3: one entry point `main`, whose
+/// Writes the code of a shader (ShaderCode) as a module of SPIR-V 1.6 for Vulkan 1.3: one entry point [main], whose
 /// interface names every global variable that it uses.
 ///
 /// An id is given to what the module names when it is first named. Types and constants that are the same are one, as
@@ -16,7 +16,7 @@ import Spirv
 /// An input or output of a shader.
 export positional struct Port {
   type: Pir.Type
-  built_in: u32        /// The number of the built-in value that it is, or `ShaderCode.nowhere` for one at a location.
+  built_in: u32        /// The number of the built-in value that it is, or [ShaderCode.nowhere] for one at a location.
   location: u32 = 0
 }
 
@@ -51,7 +51,7 @@ struct Writer {
   globals: Lists.List(u32)       // types, constants and variables
   code: Lists.List(u32)
   names: Lists.List(u32)         // what the entry point names
-  known: Maps.Index              // the types and constants by where they stand in `globals`
+  known: Maps.Index              // the types and constants by where they stand in [globals]
   ids: Lists.List(u32)           // the id of each value, or 0
   labels: Lists.List(u32)        // the id of each block, or 0
   next: u32                      // the next id
@@ -59,7 +59,7 @@ struct Writer {
   wide: bool                     // whether there are integers of 64 bits
   signed_pair: u32               // the structs that stand for numbers of 128 bits, or 0
   unsigned_pair: u32
-  inputs: u32                    // where the variables of each sort begin among `names`
+  inputs: u32                    // where the variables of each sort begin among [names]
   outputs: u32
   push: u32                      // the variables of the push block and the two buffers, or 0
   shown: u32
@@ -78,7 +78,7 @@ positional fn put(w: &Writer, to: &Lists.List(u32), word: u32) {
   if not Rooms.push(to = &to, item = word, from = &w.from) { w.full = true }
 }
 
-// Writes an instruction with `operands` to `to`.
+// Writes an instruction with [operands] to [to].
 positional fn say(w: &Writer, to: &Lists.List(u32), code: Spirv.Code, operands: [u32]) {
   let head = code.head(length(operands))
   if not Rooms.push(to = &to, item = head, from = &w.from)
@@ -89,7 +89,7 @@ positional fn say(w: &Writer, to: &Lists.List(u32), code: Spirv.Code, operands: 
 
 // ---- types and constants
 
-// The id of the type or constant that `code` makes of `operands`, among which its own id stands as 0: first for a type
+// The id of the type or constant that [code] makes of [operands], among which its own id stands as 0: first for a type
 // and second for a constant. It is written if the module does not have it yet.
 positional fn unique(w: &Writer, code: Spirv.Code, operands: [u32]) -> u32 {
   let own: u32 = if u16(code) < u16(Spirv.Code.constant_true) then 0 else 1
@@ -108,7 +108,7 @@ positional fn unique(w: &Writer, code: Spirv.Code, operands: [u32]) -> u32 {
   return id
 }
 
-// Whether the instruction at `at` of `words` is that with `head` and `operands`, but for its id at `own`.
+// Whether the instruction at [at] of [words] is that with [head] and [operands], but for its id at [own].
 positional fn is_same(words: [u32], at: u32, own: u32, head: u32, operands: [u32]) -> bool {
   let first = words[at] else { return false }
   if first != head { return false }
@@ -160,7 +160,7 @@ positional fn constant(w: &Writer, type: Pir.Type, bits: u64) -> u32 {
   return w.unique(.constant, [own, 0, wrap(bits), wrap(bits >> 32)])
 }
 
-// The constant `n` of an `i32`, by which a member of a block is chosen.
+// The constant [n] of an `i32`, by which a member of a block is chosen.
 positional fn member(w: &Writer, n: u32) -> u32 { return w.unique(.constant, [w.integer(32, true), 0, n]) }
 
 // The id of a value.
@@ -182,7 +182,7 @@ positional fn value_id(w: &Writer, g: &ShaderCode.Graph, v: u32) -> u32 {
   return w.named(&w.ids, v)
 }
 
-// The id at `number` of `list`, which it gets here if it has none.
+// The id at [number] of [list], which it gets here if it has none.
 positional fn named(w: &Writer, list: &Lists.List(u32), number: u32) -> u32 {
   let known = list.items[number] else { return 0 }
   if known != 0 { return known }
@@ -252,7 +252,7 @@ positional fn buffer(w: &Writer, binding: u32, is_first: bool, writes: bool) -> 
 // Writes an instruction to the code.
 positional fn tell(w: &Writer, code: Spirv.Code, operands: [u32]) { w.say(&w.code, code, operands) }
 
-// Begins an instruction in the code, whose words follow by `more` and are counted by `close`.
+// Begins an instruction in the code, whose words follow by [more] and are counted by [close].
 positional fn open(w: &Writer, code: Spirv.Code) -> u32 {
   let at = w.code.count
   w.put(&w.code, code.head(0))
@@ -266,7 +266,7 @@ positional fn close(w: &Writer, at: u32) {
   let _ = w.code.set(index = at, item = wrap(head + (w.code.count - at - 1) * 65536))
 }
 
-// The address of the part `first` of `base`, and in that of `second` if it is not 0.
+// The address of the part [first] of [base], and in that of [second] if it is not 0.
 positional fn chain(w: &Writer, type: u32, base: u32, first: u32, second: u32) -> u32 {
   let id = w.fresh()
   if second == 0 {
@@ -277,14 +277,14 @@ positional fn chain(w: &Writer, type: u32, base: u32, first: u32, second: u32) -
   return id
 }
 
-// The address of the word at the value `index` of a buffer.
+// The address of the word at the value [index] of a buffer.
 positional fn word_place(w: &Writer, g: &ShaderCode.Graph, base: u32, index: u32) -> u32 {
   let pointed = w.pointer(storage_buffer, w.type_id(ShaderCode.u32_type))
   let first = w.member(0)
   return w.chain(pointed, base, first, w.value_id(&g, index))
 }
 
-// Writes the load of the value `out` from `address`.
+// Writes the load of the value [out] from [address].
 positional fn load_from(w: &Writer, g: &ShaderCode.Graph, out: u32, address: u32) {
   w.tell(.load, [w.type_id(g.type_of(out)), w.value_id(&g, out), address])
 }
@@ -360,7 +360,7 @@ positional fn block(w: &Writer, g: &ShaderCode.Graph, number: u32) {
   }
 }
 
-// Puts the blocks that the first one leads to into `order`, each before those that it leads to where no loop goes back:
+// Puts the blocks that the first one leads to into [order], each before those that it leads to where no loop goes back:
 // the other way round from the order in which a walk that goes deep first leaves them.
 positional fn order_blocks(w: &Writer, g: &ShaderCode.Graph, order: &Lists.List(u32)) {
   let seen = stack(Lists.List(u32))
@@ -378,7 +378,7 @@ positional fn order_blocks(w: &Writer, g: &ShaderCode.Graph, order: &Lists.List(
         else if taken == 1 and b.exit == .branch then b.other
         else ShaderCode.nowhere
     if to == ShaderCode.nowhere {
-      path.count = sat(path.count - 1)
+      sat(path.count -= 1)
       w.put(&order, at)
     } else if seen.get(to) == 0 {
       w.put(&path, to)
@@ -391,7 +391,7 @@ positional fn order_blocks(w: &Writer, g: &ShaderCode.Graph, order: &Lists.List(
 
 const main: [u8] = "main"
 
-/// Writes the shader `g` with what `outside` says to words in room from `from`, or returns `none` if there is not
+/// Writes the shader [g] with what [outside] says to words in room from [from], or returns `none` if there is not
 /// enough.
 export fn write(g: &ShaderCode.Graph, outside: &Outside, from: Memory.Source) -> [u32]? {
   let w = stack(Writer)

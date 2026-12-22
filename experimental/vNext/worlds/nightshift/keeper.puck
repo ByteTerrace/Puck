@@ -109,7 +109,7 @@ tick {
     if beetles.crossed(at = from, to = pos) and not shield {
       if bag > 0 {
         bag -= 1
-        broken = sat(broken + 1)
+        sat(broken += 1)
       }
       heat = max(heat - 180, 0)
       stun()

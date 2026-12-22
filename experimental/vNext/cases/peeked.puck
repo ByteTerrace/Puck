@@ -41,7 +41,7 @@ property(source: [u8], i: u32 in 0..40, most: u32 in 0..40) {
   at_or(source = source, i = i, most = most, without = 7) == (if i < min(length(source), most) then source[i] else 7)
 }
 
-// Where `s` is not 0, `det` is not either.
+// Where `s` is not 0, [det] is not either.
 fn ratio(det: i64 in 0..=10, a: i64 in 0..=10) -> i64 {
   let s = if det > 0 then a else 0
   if s == 0 { return 0 }

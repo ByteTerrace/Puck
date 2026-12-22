@@ -1,6 +1,6 @@
-/// What a program uses, how often it is written and how often that runs. `tally` ranks a list of uses by their runs: of
+/// What a program uses, how often it is written and how often that runs. [tally] ranks a list of uses by their runs: of
 /// each thing the places that use it, or of each number the ways to write it. `64`, `0x40` and `1 << 6` are one number
-/// written in three ways, and `gather` reads such numbers from one tree into a list over many. Which name means what,
+/// written in three ways, and [gather] reads such numbers from one tree into a list over many. Which name means what,
 /// and how often a place runs, the caller knows. Both take what they need from the source of memory that they are
 /// given.
 module Uses
@@ -17,7 +17,7 @@ import Words
 export struct Use {
   thing: u64           /// What is used: a number for each name, or what a written number is worth.
   way: u64             /// Tells apart the ways to use it: a hash of the spelling, or a number for each place.
-  runs: u64            /// How often it runs, in any unit, or `uncounted`.
+  runs: u64            /// How often it runs, in any unit, or [uncounted].
   text: u32            /// Where the text of the way lies in the pool.
   length: u32          /// The bytes of that text.
   at: u32              /// The byte of the source at which it begins.
@@ -27,7 +27,7 @@ export struct Use {
 /// The runs of a use of which nobody counted them.
 export const uncounted: u64 = greatest(u64)
 
-/// What `gather` found: the numbers and the pool of their spellings, how many have a fraction and how many whole ones
+/// What [gather] found: the numbers and the pool of their spellings, how many have a fraction and how many whole ones
 /// 64 bits do not hold. Neither of these is in the list.
 export struct Found {
   uses: Lists.List(Use)
@@ -49,7 +49,7 @@ export enum Shape: u8 {
 /// How many shapes there are.
 export const shapes: u32 = 5
 
-/// The shape of `value`.
+/// The shape of [value].
 export fn shape(value: u64) -> Shape {
   if value == 0 { return .zero }
   if value == 1 { return .one }
@@ -76,9 +76,9 @@ export struct Sum {
 export struct Row {
   thing: u64
   sum: Sum
-  first: u32           /// Its `ways` ways stand from here on in the list of ways.
+  first: u32           /// Its [ways] ways stand from here on in the list of ways.
   ways: u32
-  shape: Shape         /// The shape of `thing` as a number.
+  shape: Shape         /// The shape of [thing] as a number.
 }
 
 /// One way to use a thing, and its text in the pool.
@@ -88,8 +88,8 @@ export struct Way {
   length: u32
 }
 
-/// What `tally` makes of a list: a row for each thing, from the one that runs most on, and of those that run as often
-/// from the one with most uses on, the ways that the rows name, and how many uses are of a thing with each `Shape`.
+/// What [tally] makes of a list: a row for each thing, from the one that runs most on, and of those that run as often
+/// from the one with most uses on, the ways that the rows name, and how many uses are of a thing with each [Shape].
 export struct Ranked {
   rows: [Row]
   ways: [Way]
@@ -114,7 +114,7 @@ positional fn worth(text: [u8]) -> u64? {
   return value
 }
 
-// The digits of the number token `i`, without the type that may follow them, or no text for a token of another kind.
+// The digits of the number token [i], without the type that may follow them, or no text for a token of another kind.
 positional fn digits(of: &Words.Tokens, i: u32) -> [u8] {
   if of.token(i).kind != .Number { return "" }
   let whole = of.text(i)
@@ -146,8 +146,8 @@ positional fn spell(to: &Found, text: [u8], from: &Memory.Source) -> bool {
   return Rooms.push_bytes(to = &to.pool, bytes = text, from = &from)
 }
 
-// Adds a number that is worth `value` and stands at the byte `at` of the source. Its spelling is what the pool has from
-// `start` on.
+// Adds a number that is worth [value] and stands at the byte [at] of the source. Its spelling is what the pool has from
+// [start] on.
 positional fn add_number(to: &Found, value: u64, at: u32, start: u32, from: &Memory.Source) -> bool {
   let text = to.pool.used()[start..to.pool.count] else { return false }
   let way = Maps.hash_text(text = text)
@@ -155,30 +155,30 @@ positional fn add_number(to: &Found, value: u64, at: u32, start: u32, from: &Mem
   return Rooms.push(to = &to.uses, item = one, from = &from)
 }
 
-// Adds the token `i`, if it is a number.
+// Adds the token [i], if it is a number.
 positional fn plain(of: &Words.Tokens, i: u32, to: &Found, from: &Memory.Source) -> bool {
   let text = digits(&of, i)
   if text == "" { return true }
   if any(for byte in text where byte == '.') {
-    to.fractions = sat(to.fractions + 1)
+    sat(to.fractions += 1)
     return true
   }
   let value = worth(text) else {
-    to.wide = sat(to.wide + 1)
+    sat(to.wide += 1)
     return true
   }
   let start = to.pool.count
   return to.spell(text, &from) and to.add_number(value, of.token(i).start, start, &from)
 }
 
-// What the three tokens from `i` on give, where they are two whole numbers joined by a sign and give one of 64 bits.
+// What the three tokens from [i] on give, where they are two whole numbers joined by a sign and give one of 64 bits.
 positional fn sum_at(of: &Words.Tokens, i: u32) -> u64? {
   let a = worth(digits(&of, i)) else { return none }
   let b = worth(digits(&of, wrap(i + 2))) else { return none }
   return joined(a, of.token(wrap(i + 1)).kind, b)
 }
 
-/// Adds the numbers of `tree` to `to`, in room from `from`, and returns `false` if `from` has too little. A number is a
+/// Adds the numbers of [tree] to [to], in room from [from], and returns `false` if [from] has too little. A number is a
 /// number token without its type, or two of them joined by one of `<< >> * + - | &`, which counts as the one number
 /// that it gives.
 export fn gather(tree: &Grammar.Tree, to: &Found, from: &Memory.Source) -> bool {
@@ -207,15 +207,15 @@ export fn gather(tree: &Grammar.Tree, to: &Found, from: &Memory.Source) -> bool 
 
 // Adds one use to others.
 fn add(to: &Sum, use: Use) {
-  to.count = wrap(to.count + use.count)
+  wrap(to.count += use.count)
   if use.runs == uncounted {
-    to.unknown = wrap(to.unknown + use.count)
+    wrap(to.unknown += use.count)
   } else {
-    to.runs = sat(to.runs + use.runs)
+    sat(to.runs += use.runs)
   }
 }
 
-/// Counts `uses` by thing and, within a thing, by way into `to`, in room from `from`. Returns `false` if `from` has too
+/// Counts [uses] by thing and, within a thing, by way into [to], in room from [from]. Returns `false` if [from] has too
 /// little room.
 export fn tally(uses: [Use], to: &Ranked, from: &Memory.Source) -> bool {
   let n = length(uses)
@@ -247,13 +247,13 @@ export fn tally(uses: [Use], to: &Ranked, from: &Memory.Source) -> bool {
     if fresh or use.way != last.way {
       let way = Way(sum = nothing, text = use.text, length = use.length)
       if not Rooms.push(to = &ways, item = way, from = &from) { return false }
-      row.ways = wrap(row.ways + 1)
+      wrap(row.ways += 1)
     }
     let way = &ways.items[ways.count - 1] else { return false }
     row.sum.add(use)
     way.sum.add(use)
     let kind = u8(row.shape)
-    to.by_shape[kind] = wrap(to.by_shape[kind] + use.count)
+    wrap(to.by_shape[kind] += use.count)
     last = use
   }
   to.rows = rows.used()
@@ -298,12 +298,13 @@ example {
 example {
   // Thing 7 stands at three places and runs 5 times; thing 9 stands at one and runs 100 times, and so comes first. What
   // a use with a count of 0 brings are runs alone.
-  let uses = stack([Use; 5])
-  uses[0] = Use(thing = 7, way = 1, runs = 2, text = 0, length = 0, at = 0)
-  uses[1] = Use(thing = 7, way = 2, runs = uncounted, text = 0, length = 0, at = 0)
-  uses[2] = Use(thing = 9, way = 1, runs = 60, text = 0, length = 0, at = 0)
-  uses[3] = Use(thing = 7, way = 1, runs = 3, text = 0, length = 0, at = 0)
-  uses[4] = Use(thing = 9, way = 3, runs = 40, text = 0, length = 0, at = 0, count = 0)
+  let uses = stack([
+    Use(thing = 7, way = 1, runs = 2, text = 0, length = 0, at = 0),
+    Use(thing = 7, way = 2, runs = uncounted, text = 0, length = 0, at = 0),
+    Use(thing = 9, way = 1, runs = 60, text = 0, length = 0, at = 0),
+    Use(thing = 7, way = 1, runs = 3, text = 0, length = 0, at = 0),
+    Use(thing = 9, way = 3, runs = 40, text = 0, length = 0, at = 0, count = 0)
+  ])
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
   let ranked = stack(Ranked)

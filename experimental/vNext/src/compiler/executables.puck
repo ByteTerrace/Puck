@@ -3,9 +3,9 @@
 /// and the module Pe the one that Windows starts.
 ///
 /// Both files are the same few parts under other names, so both writers go the same way. They bind the imports, which
-/// gives each function of the system one slot (`bind`). Then they write the whole file to a `Tape`, twice: first to one
+/// gives each function of the system one slot ([bind]). Then they write the whole file to a [Tape], twice: first to one
 /// with no room, which only counts, so that the second time everything knows where everything else lies. Last they give
-/// the code its addresses (`settle`).
+/// the code its addresses ([settle]).
 module Executables
 import Lists
 import Maps
@@ -23,10 +23,10 @@ export const most_imports: u32 = 1 << 20
 /// The most bytes that a program can take in memory: code reaches everything with a signed distance of 32 bits.
 export const most_bytes: u64 = 2147479551
 
-/// A run of elements in one of the pools of an `Image`.
+/// A run of elements in one of the pools of an [Image].
 export struct Run { start: u32 = 0 count: u32 = 0 }
 
-/// A function in the code, which spans the bytes from `begin` on.
+/// A function in the code, which spans the bytes from [begin] on.
 export struct Function {
   begin: u32
   size: u32
@@ -46,8 +46,8 @@ export struct Import { library: Run symbol: Run version: Run }
 /// What a place in the code leads to.
 export enum Target: u32 { code = 0 constants = 1 data = 2 import = 3 }
 
-/// Four bytes of the code at `at` that say how far the target lies from the place `next`, where the instruction ends.
-/// `offset` is the byte that is meant in the section of the target, or the number of an import.
+/// Four bytes of the code at [at] that say how far the target lies from the place [next], where the instruction ends.
+/// [offset] is the byte that is meant in the section of the target, or the number of an import.
 export struct Fixup { at: u32 next: u32 target: Target offset: u32 }
 
 /// What the compiler hands over. Imports may repeat.
@@ -71,21 +71,21 @@ export struct Image {
   fixups: [Fixup]
 }
 
-/// Returns the text that `run` names, or an empty one if it leaves the pool.
+/// Returns the text that [run] names, or an empty one if it leaves the pool.
 export fn text(of: &Image, run: Run) -> [u8] {
   return of.texts[run.start..run.start + run.count] else ""
 }
 
 // ---- What is not known before it is written
 
-/// Bytes written one after the other. What does not fit in `to` is counted and not written, so a tape with no room says
+/// Bytes written one after the other. What does not fit in [to] is counted and not written, so a tape with no room says
 /// how much a second one needs.
 export struct Tape {
   to: &[u8]
   used: u64 in 0..=far = 0
 }
 
-/// Writes `bytes`.
+/// Writes [bytes].
 export fn put(t: &Tape, bytes: [u8]) {
   let used = t.used
   t.skip(length(bytes))
@@ -93,20 +93,20 @@ export fn put(t: &Tape, bytes: [u8]) {
   Views.copy(to = room, from = bytes)
 }
 
-/// Writes the low `count` bytes of `value`, the lowest first.
+/// Writes the low [count] bytes of [value], the lowest first.
 export positional fn put_low(t: &Tape, value: i64, count: u32 in 0..=8) {
   let bytes = stack([u8; 8])
   store(i64, bytes, value)
   t.put(bytes[0..count])
 }
 
-/// Leaves `count` bytes as they are. The room of a tape is zero from the start.
+/// Leaves [count] bytes as they are. The room of a tape is zero from the start.
 export fn skip(t: &Tape, count: u64) { t.used = min(t.used + count, far) }
 
-/// Leaves zero bytes up to the next multiple of `to`.
+/// Leaves zero bytes up to the next multiple of [to].
 export fn align(t: &Tape, to: u64 in 1..=4096) { t.used = up(x = t.used, to = to) }
 
-/// Writes the low `count` bytes of `value` at `at`, over what was written there.
+/// Writes the low [count] bytes of [value] at [at], over what was written there.
 export fn patch(t: &Tape, at: u64 in 0..=far, value: i64, count: u32 in 0..=8) {
   let used = t.used
   t.used = at
@@ -114,10 +114,10 @@ export fn patch(t: &Tape, at: u64 in 0..=far, value: i64, count: u32 in 0..=8) {
   t.used = used
 }
 
-/// The furthest place that anything here says. No file reaches it, since `most_bytes` is far less.
+/// The furthest place that anything here says. No file reaches it, since [most_bytes] is far less.
 export const far: u64 = 1 << 40
 
-/// Returns `x` rounded up to a multiple of `to`, or `far` if that is less.
+/// Returns [x] rounded up to a multiple of [to], or [far] if that is less.
 export fn up(x: u64, to: u64 in 1..=4096) -> u64 in 0..=far {
   let past = sat(x + (to - 1))
   return min(past - past % to, far)
@@ -161,12 +161,12 @@ export struct Slots {
   libraries: &[Run]
 }
 
-// Whether `name` has a character, and none but the printable ones of ASCII without the space.
+// Whether [name] has a character, and none but the printable ones of ASCII without the space.
 fn is_name(name: [u8]) -> bool { return name != "" and all(for c in name { c > ' ' and c <= '~' }) }
 
 positional fn small(c: u8) -> u8 { return if c >= 'A' and c <= 'Z' then c + ('a' - 'A') else c }
 
-// Whether two names are the same, with `folded` also if they differ in capitals.
+// Whether two names are the same, with [folded] also if they differ in capitals.
 fn same_name(a: [u8], b: [u8], folded: bool) -> bool {
   if not folded or length(a) != length(b) { return a == b }
   return all(for i in 0..length(a) { small(a[i]) == small(b[i]) })
@@ -182,11 +182,11 @@ example {
 }
 
 /// Gives each function of the system one slot, however often it is imported. Windows reads the name of a library
-/// without regard to capitals (`folded`) and looks for a function in its library alone. Linux looks for a name in all
+/// without regard to capitals ([folded]) and looks for a function in its library alone. Linux looks for a name in all
 /// libraries, so there it can stand for one function only.
 ///
-/// Returns `false` for an import that no file can hold and for too much of anything, which it tells to `told`, and if
-/// `from` has no room.
+/// Returns `false` for an import that no file can hold and for too much of anything, which it tells to [told], and if
+/// [from] has no room.
 export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, told: &Texts.Writer) -> bool {
   let given = image.imports
   let n = length(given)
@@ -268,7 +268,7 @@ export struct Places {
   data: u64
 }
 
-/// Writes the distances of all fixups of `image` into `code`, its code in the file. Returns `false`, and tells it, for
+/// Writes the distances of all fixups of [image] into [code], its code in the file. Returns `false`, and tells it, for
 /// a fixup that leaves its section and for an entry outside the code: then the compiler is wrong, and not the program.
 export fn settle(image: &Image, code: &[u8], at: Places, slots: &Slots, told: &Texts.Writer) -> bool {
   let most = length(code)

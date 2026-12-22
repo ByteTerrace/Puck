@@ -122,7 +122,8 @@ public sealed class Pieces {
         var key = EmitKey(module, f, platform);
         var marks = Marks(f);
         lock (gate) {
-            if (emitted.TryGetValue(key, out var hit)) {
+            // The places in a Work are not moved.
+            if (emitted.TryGetValue(key, out var hit) && (hit.Code.Low.Work is null || hit.Marks.SequenceEqual(marks))) {
                 KeptEmitted++;
                 if (hit.Marks.SequenceEqual(marks)) return hit.Code;
                 var low = Moved(hit.Code.Low, hit.Marks, marks);

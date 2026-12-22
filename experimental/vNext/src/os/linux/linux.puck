@@ -123,7 +123,7 @@ const doubled: u32 = 0x20
 struct XcbSurface { type: u32 next: ptr flags: u32 connection: ptr window: u32 }
 const type_xcb_surface: u32 = 1000005000
 
-// Pending window close state until the event ring has room; `told` prevents duplicate close notifications.
+// Pending window close state until the event ring has room; [told] prevents duplicate close notifications.
 enum Close { none asked destroyed lost told }
 struct Range { low: i32 high: i32 }
 const none: i32 = -1                     // unopened file descriptor
@@ -133,7 +133,7 @@ struct PadFile {
   device: u32            // event device number (/dev/input/event<N>)
   told: bool             // last connection state sent to the node (true while reported present)
   steam: bool
-  axes: [Range; 4]       // of the four in `axes`
+  axes: [Range; 4]       // of the four in [axes]
 }
 
 // Per-window state stored in the caller's zero-initialized 4,096-byte buffer.
@@ -145,21 +145,21 @@ struct Block {
   width: u32
   height: u32
   close: Close
-  ring: ptr              // Devices.Ring pointer set during `pump`
+  ring: ptr              // Devices.Ring pointer set during [pump]
   started: u64           // `now_ns` at open
-  time: u32              // ms since then at the start of this `pump`, for its events
+  time: u32              // ms since then at the start of this [pump], for its events
   pads: [PadFile; 4]
   watch: i32             // inotify fd watching /dev/input, or `none`
   randr_event: u32       // RandR first event code, 0 if unavailable
-  display_dirty: bool    // true if window/RandR geometry changed since `read_display`
+  display_dirty: bool    // true if window/RandR geometry changed since [read_display]
   cards: [i32; 4]        // fds for /dev/dri/card0..=card3, or `none`
-  card: u32              // index into `cards` driving the window; written before `cycle`
+  card: u32              // index into [cards] driving the window; written before [cycle]
   crtc: u32              // active CRTC id on that card,
   pipe: u32              // and its vblank pipe index
-  pumps: u32             // pump count; `varies` is re-read every 256th pump (~1 s), as no event reports a change
+  pumps: u32             // pump count; [varies] is re-read every 256th pump (~1 s), as no event reports a change
   varies: u64            // VRR_ENABLED value (0 or 1)
   cycle: u64             // ns per refresh from mode timing, 0 if unknown; published last
-  fn_open: ptr           // library entry points resolved once in `open`
+  fn_open: ptr           // library entry points resolved once in [open]
   fn_poll: ptr
   fn_error: ptr
   fn_flush: ptr
@@ -175,12 +175,12 @@ positional fn randr(host: Host, symbol: ptr) -> ptr {
 }
 positional fn libc(host: Host, symbol: ptr) -> ptr { return host.sym(library = "libc.so.6", symbol = symbol) }
 
-// Returns what the server answers to `cookie`, or null. The caller frees it.
+// Returns what the server answers to [cookie], or null. The caller frees it.
 positional fn answer(w: &Block, reply: ptr, cookie: u32) -> ptr {
   return xcb_reply(at = reply, c = w.conn, cookie = cookie, e = null)
 }
 
-// Asks the device `fd` to fill `arg`. Returns false if it refuses.
+// Asks the device [fd] to fill [arg]. Returns false if it refuses.
 positional fn ask(w: &Block, fd: i32, request: u64, arg: ptr) -> bool {
   return libc_ioctl(at = w.fn_ioctl, fd = fd, request = request, arg = arg) >= 0
 }
@@ -191,8 +191,9 @@ export fn surface_extension() -> ptr { return "VK_KHR_xcb_surface" }
 
 export fn windows() -> bool { return true }
 
-// Connects to the X server named by DISPLAY, maps a window, and opens gamepads.
-export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]) -> bool {
+// Connects to the X server named by DISPLAY, maps a window, and opens gamepads. The window is always shown: no driver
+// was tried yet with one that is not mapped.
+export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8], shown: bool) -> bool {
   let connect = xcb(host, "xcb_connect")
   if connect == null { return false }
   let c = xcb_connect(at = connect, display = null, screen = null)
@@ -230,9 +231,7 @@ fn make_window(host: Host, w: &Block) {
   let screen = &XScreen(xcb_setup_roots_iterator(at = xcb(host, "xcb_setup_roots_iterator"), setup = setup))
   w.root = screen.root
   w.window = xcb_generate_id(at = xcb(host, "xcb_generate_id"), c = w.conn)
-  let values = stack([u32; 2])
-  values[0] = screen.black
-  values[1] = hears_structure | hears_exposure
+  let values = stack([screen.black, hears_structure | hears_exposure])
   xcb_create_window(
     at = xcb(host, "xcb_create_window"),
     c = w.conn,
@@ -279,8 +278,7 @@ fn describe_window(host: Host, w: &Block, title: [u8]) {
 }
 
 positional fn set_number(host: Host, w: &Block, name: [u8], type: Atom, value: u32) {
-  let one = stack([u32; 1])
-  one[0] = value
+  let one = stack([value])
   xcb_change_property(
     at = xcb(host, "xcb_change_property"),
     c = w.conn,
@@ -346,7 +344,7 @@ export fn pump(host: Host, os: &[u8; 4096], ring: ptr) -> bool {
   w.ring = ring
   w.time = wrap(u32(wrap(host.now_ns() - w.started) / 1000000))
   pump_window(host = host, w = &w)
-  w.pumps = wrap(w.pumps + 1)
+  wrap(w.pumps += 1)
   if w.display_dirty { read_display(host = host, w = &w) }
   if w.cycle != 0 and w.pumps & 255 == 0 { w.varies = varies(w = &w, fd = w.cards[w.card & 3], crtc = w.crtc) }
   w.pump_pads()
@@ -603,7 +601,7 @@ export fn close(host: Host, os: &[u8; 4096]) {
   w.conn = null
 }
 
-// Queries the last completed vblank via DRM_IOCTL_WAIT_VBLANK, using the same clock as `host.now_ns` (1 us, and 30 us
+// Queries the last completed vblank via DRM_IOCTL_WAIT_VBLANK, using the same clock as [host.now_ns] (1 us, and 30 us
 // at most on Steam Machine).
 export fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool {
   let w = &Block(address(os))
@@ -683,7 +681,7 @@ fn list_crtcs(w: &Block, fd: i32, crtcs: &[u32; 32]) -> u32 {
   return min(ask.counts[1], 32)
 }
 
-// Returns the CRTC driving `plug`, or 0 if none.
+// Returns the CRTC driving [plug], or 0 if none.
 fn crtc_of(w: &Block, fd: i32, plug: u32) -> u32 {
   if plug == 0 { return 0 }
   let ask = stack(Connector)
@@ -694,7 +692,7 @@ fn crtc_of(w: &Block, fd: i32, plug: u32) -> u32 {
   return if w.ask(fd, get_encoder, address(by)) then by.crtc else 0
 }
 
-// Returns the refresh cycle (ns) for the mode currently driven by `crtc`.
+// Returns the refresh cycle (ns) for the mode currently driven by [crtc].
 fn mode_cycle(w: &Block, fd: i32, crtc: u32) -> u64? {
   let ask = stack(Crtc)
   ask.id = crtc
@@ -743,7 +741,7 @@ fn varies(w: &Block, fd: i32, crtc: u32) -> u64 {
   return 0
 }
 
-// Copies the name of the monitor under the window center (or the first active monitor) into `room`. X servers and KWin
+// Copies the name of the monitor under the window center (or the first active monitor) into [room]. X servers and KWin
 // XWayland match DRM connector names; nested gamescope reports its own name. Returns empty without RandR.
 fn monitor_name(host: Host, w: &Block, room: &[u8; 32]) -> [u8] {
   if w.randr_event == 0 { return "" }
@@ -817,14 +815,14 @@ fn connector(w: &Block, card: u32, called: [u8]) -> u32 {
   return wrap(u32(id))
 }
 
-// Returns a slice over the NUL-terminated string at `p`, capped at 31 bytes.
+// Returns a slice over the NUL-terminated string at [p], capped at 31 bytes.
 fn text_at(p: ptr) -> [u8] {
   var count: u64 = 0
   while count < 31 and load(u8, p + count) != '\0' bound 32 { count += 1 }
   return view_from_pointer([u8], p, min(count, 31))
 }
 
-// Reads the number that stands before the next `end` in `r`.
+// Reads the number that stands before the next [end] in [r].
 fn decimal(r: &Texts.Cursor, end: u8) -> u64? {
   let digits = r.read_until(end) else { return none }
   return Texts.parse_u64(text = digits)

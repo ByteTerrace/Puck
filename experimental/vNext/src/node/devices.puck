@@ -10,36 +10,36 @@ import Texts
 export enum Kind: u16 {
   none = 0 axis = 1 button = 2 key = 3 text = 4 pointer = 5 pointer_button = 6 window = 7 pad = 8
 }
-/// Window event code stored in `Event.code` when `Event.kind` is `Kind.window`.
+/// Window event code stored in [Event.code] when [Event.kind] is [Kind.window].
 export enum Told: u16 { size = 1 close = 2 }
 
-/// Raw event pushed by the platform thread into `Ring`.
+/// Raw event pushed by the platform thread into [Ring].
 export struct Event {
   kind: Kind
-  code: u16            /// axis (0=x, 1=y), evdev button code (`0x130..0x140`), or `Told` value
+  code: u16            /// axis (0=x, 1=y), evdev button code (`0x130..0x140`), or [Told] value
   device: u32          /// platform-assigned device identifier
   value: i32           /// axis in `-32767..=32767`; button `1` down / `0` up; pad `1` connected / `0` disconnected
   time: u32            /// event timestamp in milliseconds (used only for latency measurement)
 }
-/// Single-producer single-consumer event ring (platform writes `written` and `events`; tick thread writes `read`).
+/// Single-producer single-consumer event ring (platform writes [written] and [events]; tick thread writes [read]).
 export struct Ring { capacity: u32 zero: u32 written: u64 read: u64 rest: [u64; 5] events: [Event; 1024] }
 /// Active controller slots tracked by the tick thread.
 export struct Connected { entries: [Pad; 4] }
-/// State of one controller slot: `assigned` is 1 while a device occupies it, and an empty slot is all zeros.
+/// State of one controller slot: [assigned] is 1 while a device occupies it, and an empty slot is all zeros.
 export struct Pad { x: i16 = 0 y: i16 = 0 buttons: u16 = 0 assigned: u16 = 0 device: u32 = 0 }
 
-/// Sets `ring.capacity` to `1024`.
+/// Sets [ring.capacity] to `1024`.
 export fn open(ring: &Ring) { ring.capacity = 1024 }
 
-/// Appends one event to `ring`. Returns `false` if full. Call only from the platform thread.
+/// Appends one event to [ring]. Returns `false` if full. Call only from the platform thread.
 export fn put(ring: &Ring, kind: Kind, code: u16, device: u32, value: i32, time: u32) -> bool {
   if wrap(ring.written - ring.read) >= 1024 { return false }
   ring.events[ring.written & 1023] = Event(kind = kind, code = code, device = device, value = value, time = time)
-  ring.written = wrap(ring.written + 1)
+  wrap(ring.written += 1)
   return true
 }
 
-/// Drains queued events from `ring` into `state` (at most 1,024 per call) and returns `true` if a window close event
+/// Drains queued events from [ring] into [state] (at most 1,024 per call) and returns `true` if a window close event
 /// was seen.
 export fn take(ring: &Ring, state: &Connected) -> bool {
   var closing = false
@@ -47,7 +47,7 @@ export fn take(ring: &Ring, state: &Connected) -> bool {
     let event = &ring.events[ring.read & 1023]
     if event.kind == .window and event.code == u16(Told.close) { closing = true }
     if event.kind == .axis or event.kind == .button or event.kind == .pad { state.turn(&event) }
-    ring.read = wrap(ring.read + 1)
+    wrap(ring.read += 1)
   }
   return closing
 }
@@ -124,14 +124,14 @@ fn places(name: [u8]) -> u32 in 0..=4? {
   return none
 }
 
-/// Returns `Refusals.Why.none` if every seat in `p` accepts controller input, or `Refusals.Why.seat` otherwise.
+/// Returns [Refusals.Why.none] if every seat in [p] accepts controller input, or [Refusals.Why.seat] otherwise.
 export fn reaches(p: &Plans.Plan) -> Refusals.Why {
   let seats = p.seats
   for i in 0..length(seats) { let _ = places(name = seats[i].layout.name) else { return .seat } }
   return .none
 }
 
-/// Appends the seat-command count and active commands from `state` to `w` in plan seat order. Omits seats of a single
+/// Appends the seat-command count and active commands from [state] to [w] in plan seat order. Omits seats of a single
 /// Gamepad that is idle and those of optional ones that are all empty (INP05).
 export fn commands(w: &Texts.Writer, state: &Connected, p: &Plans.Plan) {
   let seats = p.seats

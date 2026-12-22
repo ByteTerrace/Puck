@@ -72,8 +72,8 @@ On decode failure the node logs `ABI06` and returns 5. Families and all starting
 ```
 Boot, 8-aligned
 off       field
-0         u32 version = 4
-4         u32 size                104 + 280 n + 40 s, s the scheduled switches across all worlds
+0         u32 version = 5
+4         u32 size                112 + 280 n + 40 s, s the scheduled switches across all worlds
 8         u32 reason              1 fresh, 2 restart, 3 switch ('run' returned 1; arena reused in place)
 12        u32 run ordinal         export ordinal 'run' was entered by (spec/plan.md §2)
 16        u64 sequence            accepted manifest sequence (spec/release.md §3)
@@ -82,7 +82,8 @@ off       field
 88        u32 n                   world count
 92        u32 flags               bit 0 'record' (spec/input.md §2), bit 1 'follow': the worlds take the plans that host.edit names; all other bits zero
 96        u64 ticks               ticks the fastest world takes, with no clock, before the node ends; 0 until it is quit
-104       n world entries, 280 bytes each, sorted by family then nonce, each once:
+104       u64 frames              frames the window draws, without a wait for the display, before the node ends; 0 until it is quit
+112       n world entries, 280 bytes each, sorted by family then nonce, each once:
   0       D   plan                starting world plan hash
   32      D   recording           recording hash (spec/input.md §2), or zero for live devices
   64      bytes[144] identity     what the WorldId is made of (spec/input.md §1)
@@ -142,11 +143,11 @@ off        field
 40         u32  isa = 1
 44         u32  page size = 4096
 48         u32  capabilities: bit 0 'maps code'
-52         u32  n = 33
+52         u32  n = 32
 56 + 8i    ptr  entry i
 ```
 
-Hash all 33 ASCII lines in index order as `<i> <name> <signature>\n`, including the final LF. Before calling even
+Hash all 32 ASCII lines in index order as `<i> <name> <signature>\n`, including the final LF. Before calling even
 `log`, compare the digest to the compiler's `host_interface_hash`. On mismatch return 5 (`ABI01`).
 
 | i | Entry | Signature | Contract |
@@ -177,13 +178,12 @@ Hash all 33 ASCII lines in index order as `<i> <name> <signature>\n`, including 
 | 23 | `cpu()` | `fn()->u64` | Bit 0 reports SHA extensions. Bits 32–39 hold the instruction set whose images the stub maps (§1), which the node logs. |
 | 24 | `ready()` | `fn()->()` | Report health once under `release.md` §4's lost-save rule. Only a trial starts promotion on a separate thread. |
 | 25 | `quit()` | `fn()->ptr` | stub quit cell: `u32` at 0 becomes 1 on termination (`SIGTERM`/`SIGINT`/`SIGHUP` on Linux; console `Ctrl+C`/close/logoff/shutdown, the end of the session or `Local\puck-quit-<pid>` on Windows); optional `u32*` at 8 is incremented and woken |
-| 26 | `save(worlds, count, wanted)` | `fn(ptr,u32,ptr)->()` | `count` worlds as of one instant, 392 bytes each (below), `u32*` (1 wanted, 2 set by the stub before it moves an entry, 0 no longer wanted) or 0 for the last save of the run → stores their snapshots and checkpoints, updates their entries in the index, and writes each answer (`spec/release.md` §4) |
+| 26 | `save(worlds, count, wanted)` | `fn(ptr,u32,ptr)->()` | `count` worlds as of one instant, 392 bytes each (below), `u32*` (1 wanted, 2 set by the stub before the save counts, 0 no longer wanted) or 0 for the last save of the run → stores their snapshots and checkpoints, changes their entries in the index [all together or none](release.md#installed-worlds-and-replays), and writes each answer |
 | 27 | `saved(digest, view, length)` | `fn(ptr,ptr,ptr)->u32` | digest, `ptr*` out view, `u64*` out length → a verified read-only view of a save or recording of this machine's own, until `release`. Never asks the network: 0 whole, 1 absent, 2 damaged, 4 not readable now |
 | 28 | `edit(view, length)` | `fn(ptr,ptr)->u32` | `ptr*` out view, `u64*` out length → a read-only view, until `release`, of the file `edit` in the store: a line `<family> <plan digest>` for each world, replaced as a whole when its objects are stored. 0 read, 1 absent, 4 not readable now or over 64 KiB |
 | 29 | `team(helpers, stack)` | `fn(u32,u64)->u32` | Before `seal`, starts up to `helpers` threads of `stack` bytes that run the steps of a loop with the thread that comes to it (§8), no more than the machine has cores to give. Returns how many help, 0 if a tick runs its loops alone. |
 | 30 | `attempt(plan, target, context, text)` | `fn(u64,ptr,ptr,ptr)->u32` | Runs `target(context)` of type `fn(ptr)->()` as a [protected call](#9-a-fault-in-the-code-of-a-world), on the thread that called `run` or on one that runs a call of `each`. Returns 0 if `target` returned. If a fault in the code of the mapped plan `plan` ended it, writes UTF-8 text that says what happened to the 256 bytes at `text` and returns its length. Calls do not nest. |
 | 31 | `each(count, target, host, own)` | `fn(u32,ptr,ptr,ptr)->()` | Runs `target(host, own, i)` of type `fn(ptr,ptr,u32)->()` for every `i` below `count`, on the thread that called `run` and the helpers of `team`, and returns once all have returned (§8). |
-| 32 | `forget(identities)` | `fn(ptr)->()` | 4,096 `u64`, by the place of a world, each 0 or the address of an identity → takes these worlds, which questions started, out of the [index](release.md#installed-worlds-and-replays), with the saves of them that this process made. The address of each that is no longer there becomes 0 |
 
 A world in `save`:
 
@@ -191,7 +191,8 @@ A world in `save`:
 0          bytes[296] body       the checkpoint; the stub fills in the last 32, the name of the snapshot
 296        D from                the checkpoint that the run went on from, or zero for genesis
 328        D name                the stub writes the name of the checkpoint once it is in the store
-360        ptr state             the arena
+360        ptr state             the arena, or null for a world that is over: it leaves the index, with the saves of it that
+                                 this process made
 368        u64 length            its bytes
 376        u32 place             below 4096: the same in every save of this world, and no other world's
 380        u8  loose             1 for a replay, whose checkpoint is stored and enters no index

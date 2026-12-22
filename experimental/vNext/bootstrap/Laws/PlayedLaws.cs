@@ -45,6 +45,7 @@ public static class PlayedLaws {
             } while (took[^1] is < 299 or > 301 && took.Count < 8 && from.Groups[3].Value != "variable");
             Console.WriteLine($"300 frames took {string.Join(", then ", took)} refreshes ({from.Groups[3].Value} display)");
             Assert.True(took[^1] is >= 299 and <= 301 || from.Groups[3].Value == "variable", $"expected 300 frames in 299..=301 refreshes, got {string.Join(", then ", took)}");
+            run.Next(@"^passes: \d+ frames of [0-9a-f]{8}, us middle/mean/longest: 0 [\d./]+ all [\d./]+$");
             tick = run.Ends(screen);
         }
         using (var run = new Run(screen, store)) {

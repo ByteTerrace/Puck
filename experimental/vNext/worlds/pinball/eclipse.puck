@@ -125,34 +125,34 @@ property(right: bool) {
 
 fn collect(own: &State, ball: Field.Ball, gold: bool) -> Field.Ball {
   let t = &own.totals[own.player]
-  t.spent = sat(t.spent + ball.spent)
-  if ball.struck { t.strokes = sat(t.strokes + 1) }
+  sat(t.spent += ball.spent)
+  if ball.struck { sat(t.strokes += 1) }
   let paired = own.multiball.running
   var award: u32 = 0
   for i in 0..Field.bumpers {
     let bit = 1u32 << i
     if (ball.hits & bit) == 0 { continue }
-    t.switches = sat(t.switches + 1)
+    sat(t.switches += 1)
     own.flash[i] = glow
     let sun = i < sun_bumpers
     award += (if sun then sun_points else top_points) * (if paired then 3 else 1)
     if sun and not paired { own.lamps = own.lamps | bit }
   }
   if ball.sunk {
-    t.scoops = sat(t.scoops + 1)
+    sat(t.scoops += 1)
     if paired {
       award += jackpot_points
-      t.jackpots = sat(t.jackpots + 1)
+      sat(t.jackpots += 1)
     } else if own.lamps == both_lit {
       award += eclipse_points
       own.lamps = 0
       own.multiball()
-      t.eclipses = sat(t.eclipses + 1)
+      sat(t.eclipses += 1)
     } else {
       award += scoop_points
     }
   }
-  own.score = sat(own.score + award)
+  sat(own.score += award)
   if not ball.sunk { return ball }
   var exit = eject(right = gold)
   exit.v = (exit.v.x, 0.8 + abs(ball.v.y) * 0.125)
@@ -185,8 +185,8 @@ example {
 
 fn drain(own: &State) {
   let t = &own.totals[own.player]
-  t.balls = sat(t.balls + 1)
-  t.ticks = sat(t.ticks + own.age)
+  sat(t.balls += 1)
+  sat(t.ticks += own.age)
   t.shortest = if t.shortest == 0 then own.age else min(t.shortest, own.age)
   t.longest = max(t.longest, own.age)
   own.live = false
@@ -195,8 +195,8 @@ fn drain(own: &State) {
   own.stock = max(own.stock - 1, 0)
   if own.stock == 0 {
     own.best = max(own.score, own.best)
-    t.rounds = sat(t.rounds + 1)
-    t.points = sat(t.points + own.score)
+    sat(t.rounds += 1)
+    sat(t.points += own.score)
   }
   own.serve()
 }
@@ -255,7 +255,7 @@ tick {
     charge = 0
     live = true
   }
-  age = sat(age + 1)
+  sat(age += 1)
   let pair = multiball.running
   for (id, m) in &balls {
     let gold = m.gold

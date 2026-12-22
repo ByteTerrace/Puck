@@ -15,7 +15,7 @@
 /// well-formed text hold the first byte of a scalar, where the stream falls into step, so the first ill-formed byte is
 /// rejected by the stream that owns it.
 ///
-/// One scalar is read by its lead (`decode`), which is what a lexer needs at a single place. An ill-formed sequence
+/// One scalar is read by its lead ([decode]), which is what a lexer needs at a single place. An ill-formed sequence
 /// counts byte by byte: its first byte alone is the fault, and reading goes on at the next byte.
 module Utf8
 import Automata
@@ -28,7 +28,7 @@ export struct Scalar {
   valid: bool
 }
 
-// The states. `between` is the start and the only end.
+// The states. [between] is the start and the only end.
 const between: u8 = 0
 // Coming in at any byte of well-formed text: tails pass until a scalar begins.
 const coming: u8 = 1
@@ -45,7 +45,7 @@ const lead_ed: u8 = 9
 const lead_f0: u8 = 10
 const lead_f4: u8 = 11
 
-// The state that `byte` moves `state` to, or `Automata.reject`.
+// The state that [byte] moves [state] to, or [Automata.reject].
 fn move(state: u32 in 0..12, byte: u32 in 0..256) -> u8 {
   if state == between or state == coming {
     if byte < 0x80 { return between }
@@ -72,9 +72,9 @@ const after_tail: [u8; 12] = [
 // The moves, a row of 256 for each state.
 const moves: [u8; 3072] = [for i in 0..3072 { move(state = i / 256, byte = i % 256) }]
 
-// The places of the twelve states in a word of 32 bits. `Automata.place` finds them from `moves` alone, in 47,755,244
+// The places of the twelve states in a word of 32 bits. [Automata.place] finds them from [moves] alone, in 47,755,244
 // walks: too long for a constant, which is given 4,194,304 steps for a call, and for a program to wait for at its
-// start. So they stand here. The words are worked out from `moves` under them, and if they did not pack `moves`, no
+// start. So they stand here. The words are worked out from [moves] under them, and if they did not pack [moves], no
 // word would be made and the example below would fail.
 const placed: [u8; 12] = [2, 16, 13, 7, 30, 9, 15, 0, 22, 19, 26, 20]
 
@@ -115,7 +115,7 @@ example {
   whole(state = step(state = step(state = start, byte = 0xC3), byte = 0xA9))
 }
 
-/// Returns the running value after `byte`.
+/// Returns the running value after [byte].
 export fn step(state: u32, byte: u8) -> u32 { return words[byte] >> (state & 31) }
 
 /// Returns whether a run has met a byte that no well-formed text has there. It stays so under every byte.
@@ -127,7 +127,7 @@ export fn whole(state: u32) -> bool { return state & 31 == start }
 /// Returns how many bytes of a scalar that is not whole yet a run has taken, 0 between scalars.
 export fn begun(state: u32) -> u32 in 0..=3 { return min(taken[state & 31], 3) }
 
-/// Returns the first place at or after `from` whose byte is past ASCII, or the length of `bytes`.
+/// Returns the first place at or after [from] whose byte is past ASCII, or the length of [bytes].
 export fn past_ascii(bytes: [u8], from: u32) -> u32 {
   let n = length(bytes)
   var at: u64 = min(from, n)
@@ -162,8 +162,8 @@ const early: u32 = 4
 // The state of a later stream, from the bytes in front of its own.
 fn come_in(before: [u8]) -> u32 { return Automata.run(words = words, packed = midway, bytes = before) }
 
-// The place where the first ill-formed sequence of `bytes[at..end]` begins, for a run that stood in `state` before
-// `at`, or none if no byte of them rejects.
+// The place where the first ill-formed sequence of `bytes[at..end]` begins, for a run that stood in [state] before
+// [at], or none if no byte of them rejects.
 fn fault_in(bytes: [u8], at: u32, end: u32, state: u32) -> u32? {
   var run = state
   for i in at..end {
@@ -178,7 +178,7 @@ fn fault_in(bytes: [u8], at: u32, end: u32, state: u32) -> u32? {
   return none
 }
 
-/// Returns the place where the first ill-formed sequence of `bytes` begins, or none if they are well formed. A sequence
+/// Returns the place where the first ill-formed sequence of [bytes] begins, or none if they are well formed. A sequence
 /// that the end cuts short begins there too.
 export fn fault(bytes: [u8]) -> u32? {
   let n = length(bytes)
@@ -236,10 +236,10 @@ export fn fault(bytes: [u8]) -> u32? {
   return cut
 }
 
-/// Returns whether `bytes` are well-formed UTF-8.
+/// Returns whether [bytes] are well-formed UTF-8.
 export fn valid(bytes: [u8]) -> bool { return fault(bytes = bytes) == none }
 
-/// Reads one scalar at `at`. An ill-formed sequence gives `valid = false` and the length 1, and a place past the end
+/// Reads one scalar at [at]. An ill-formed sequence gives `valid = false` and the length 1, and a place past the end
 /// the length 0.
 export fn decode(bytes: [u8], at: u32) -> Scalar {
   let b0 = bytes[at] else { return Scalar(scalar = 0, length = 0, valid = false) }
@@ -267,13 +267,13 @@ export fn decode(bytes: [u8], at: u32) -> Scalar {
   return Scalar(scalar = s, length = 4, valid = true)
 }
 
-/// The bytes of one scalar, the first of them lowest in `bytes`.
+/// The bytes of one scalar, the first of them lowest in [bytes].
 export struct Encoded {
   bytes: u32
   length: u32 in 1..=4
 }
 
-/// Returns `scalar` in UTF-8. One that is no scalar, a surrogate, is written as if it were.
+/// Returns [scalar] in UTF-8. One that is no scalar, a surrogate, is written as if it were.
 export fn encode(scalar: u32 in 0..0x110000) -> Encoded {
   if scalar < 0x80 { return Encoded(bytes = scalar, length = 1) }
   // Six bits for each tail, the last of them highest.
@@ -287,7 +287,7 @@ export fn encode(scalar: u32 in 0..0x110000) -> Encoded {
   )
 }
 
-// What `encode` writes, `decode` reads.
+// What [encode] writes, [decode] reads.
 property(scalar: u32 in 0..0x110000) {
   let made = encode(scalar = scalar)
   let bytes = stack([u8; 4])
@@ -304,20 +304,20 @@ positional fn is_tail(byte: u8) -> bool { return byte & 0xC0 == 0x80 }
 
 fn ill_formed() -> Scalar { return Scalar(scalar = 0, length = 1, valid = false) }
 
-/// Counts the scalars of `bytes`, each ill-formed byte as one.
+/// Counts the scalars of [bytes], each ill-formed byte as one.
 export fn count(bytes: [u8]) -> u32 {
   let n = length(bytes)
   var at: u32 = 0
   var scalars: u32 = 0
   while at < n bound greatest(u32) {
     let plain = past_ascii(bytes = bytes, from = at)
-    scalars = wrap(scalars + (plain - at))
+    wrap(scalars += plain - at)
     at = plain
     if at >= n { break }
     let read = decode(bytes = bytes, at = at)
     if read.length == 0 { break }
-    at = wrap(at + read.length)
-    scalars = wrap(scalars + 1)
+    wrap(at += read.length)
+    wrap(scalars += 1)
   }
   return scalars
 }

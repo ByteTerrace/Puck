@@ -22,6 +22,7 @@ public static class Runner {
         new("node/as-written", NodeLaws.AsWritten, Within: 120),
         new("cores/machine", CoresLaws.Machine, Within: 180),
         new("front/cases", CaseLaws.Hold),
+        new("front/rename", RenameLaws.Hold),
         new("front/examples", ExampleLaws.Hold, Within: 180),
         new("front/refused", FrontLaws.Refused),
         new("front/explained", ExplainLaws.Explained),

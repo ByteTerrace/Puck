@@ -11,14 +11,14 @@ import Views
 /// A word by where it first stands in the text, and how often the text has it.
 export struct Word { start: u32 = 0 end: u32 = 0 times: u32 = 0 }
 
-// Whether the word at `place` of `words` is `spelled`.
+// Whether the word at [place] of [words] is [spelled].
 fn is_word(text: [u8], words: [Word], place: u32, spelled: [u8]) -> bool {
   let word = words[place] else { return false }
   let bytes = text[word.start..word.end] else { return false }
   return Views.equal(a = bytes, b = spelled)
 }
 
-// Counts the word from `start` up to `end` of `text`. Returns `false` if there is no room.
+// Counts the word from [start] up to [end] of [text]. Returns `false` if there is no room.
 fn count_word(
   text: [u8],
   start: u32,
@@ -43,8 +43,8 @@ fn count_word(
   return true
 }
 
-/// Puts each word of `text`, which spaces part, once into `words`, in the order in which they first stand there.
-/// `words` is empty before. Returns `false` if `from` has no room for them.
+/// Puts each word of [text], which spaces part, once into [words], in the order in which they first stand there.
+/// [words] is empty before. Returns `false` if [from] has no room for them.
 export fn count_words(text: [u8], words: &Lists.List(Word), from: &Memory.Source) -> bool {
   let places = stack(Maps.Index)
   var start: u32 = 0
@@ -62,7 +62,7 @@ export fn count_words(text: [u8], words: &Lists.List(Word), from: &Memory.Source
       or count_word(text = text, start = start, end = end, words = &words, places = &places, from = &from)
 }
 
-/// Returns the items of `items` that `that` holds for, in room from `from`, or `none` if it has no room.
+/// Returns the items of [items] that [that] holds for, in room from [from], or `none` if it has no room.
 export fn chosen(items: [T], that: fn(it: T) -> bool, from: &Memory.Source) -> &[T]? where T in zeroed {
   let all = room([T; length(items)], &from) else { return none }
   var count: u64 = 0
@@ -77,7 +77,7 @@ export fn chosen(items: [T], that: fn(it: T) -> bool, from: &Memory.Source) -> &
   return kept
 }
 
-/// Returns the words that `text` has more than once, in room from `from`, or `none` if it has no room.
+/// Returns the words that [text] has more than once, in room from [from], or `none` if it has no room.
 export fn repeated(text: [u8], from: &Memory.Source) -> &[Word]? {
   let words = stack(Lists.List(Word))
   if not count_words(text = text, words = &words, from = &from) { return none }

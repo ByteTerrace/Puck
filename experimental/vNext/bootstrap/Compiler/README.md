@@ -50,6 +50,17 @@ with what the front end makes of the sources, before calls are inlined, where op
 stand the other way round and values that are equal are one. So a place that says the same in
 other operations is not found.
 
+## What a function is like
+
+`puckc facts "leaf and spills > 0" --by bytes src/std` prints a row for each function
+that the condition holds for. An unknown word lists the columns. A question that names
+`checks` or `dear` shows their source lines, and one that names `same` or `alike` the
+functions whose code differs in names only, or in names and numbers. A function that
+every caller has the body of is told as it would stand alone: `in its callers`. A time
+holds that of what the function calls, so rows cannot be added. `~` says that nobody
+knows how often a loop turns and 100 are taken. The reference shows the machine code of
+each function of the library that calls nothing and has at most 40 instructions.
+
 ## Playing worlds
 
 Worlds in a run share a store and [switch together](../../spec/lang.md#ports).
@@ -78,6 +89,18 @@ decision tick.
 
 `--against` stops at the first difference even if values later agree.
 Prefix a directory named in hex with `./` to distinguish it from a seed.
+
+## Renaming
+
+`rename`, `move` and `change` check every program of the checkout, the old
+text and the new, without machine code. Modules and references come from the
+cache, so only what an edit reaches is checked again. A rename is written if
+the new text checks and [nothing but names](Products/Unnamed.cs) differs: the
+PIR of each function, what passes show, and what a save can read. A move is
+held to the same, wherever its functions now stand. A change alters calls on
+purpose, so it is checked and not compared. Not compared: the words of a
+stop, links and test blocks (they are checked), the machine code, and the
+text outside `.puck`, whose places a rename lists.
 
 ## What the next process finds
 

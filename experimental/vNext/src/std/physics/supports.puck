@@ -24,8 +24,8 @@ export struct Cylinder {
   half_height: fixed64 in 0..=reach
 }
 
-/// A superellipsoid swept along y: points where |x / e.x|^p + |y / e.y|^p + |z / e.z|^p <= 1 for `extent` e and
-/// `exponent` p, Minkowski-summed with a vertical segment of half-length `along`.
+/// A superellipsoid swept along y: points where |x / e.x|^p + |y / e.y|^p + |z / e.z|^p <= 1 for [extent] e and
+/// [exponent] p, Minkowski-summed with a vertical segment of half-length [along].
 export struct Superellipsoid {
   /// The extent along each axis.
   extent: fixed64x3 in 0..=half_reach
@@ -49,7 +49,7 @@ export enum Core {
   superellipsoid(Superellipsoid)
 }
 
-/// Returns the point of `core` farthest along `direction`, with each lane within 1 raw step of exact. Ties return the
+/// Returns the point of [core] farthest along [direction], with each lane within 1 raw step of exact. Ties return the
 /// midpoint of any perpendicular face, edge, or rim, and a zero direction returns the origin. Point, box, rod, and
 /// cylinder cores return the exact point rounded once.
 export fn support(core: Core, direction: fixed64x3 in -way..=way) -> fixed64x3 in -reach..=reach {
@@ -79,12 +79,12 @@ property(
   flat: i64x2 in -64..=64,
 ) {
   let s = core.support(toward)
-  // No sampled core point (far or nearby direction) lies farther along `toward` by more than 1 raw step per lane.
+  // No sampled core point (far or nearby direction) lies farther along [toward] by more than 1 raw step per lane.
   let near = clamp(toward + nudge, -way, way)
   ahead(toward = toward, s = s, o = core.support(other))
   ahead(toward = toward, s = s, o = core.support(near))
   ahead(toward = near, s = core.support(near), o = s)
-  // Negating `toward` negates the result; swapping x and z swaps them in the result.
+  // Negating [toward] negates the result; swapping x and z swaps them in the result.
   core.support(-toward) == -s
   core.mirrored().support((toward.z, toward.y, toward.x)) == (s.z, s.y, s.x)
   // For an ellipse (exponent = 2, z = 0), support equals the circle support scaled by the extents.
@@ -120,7 +120,7 @@ workload(toward: fixed64x3 in -1..=1, e: u32 in 0..=3) {
   )
 }
 
-// `of` with the sign of `by` in each lane, and 0 where `by` is 0.
+// [of] with the sign of [by] in each lane, and 0 where [by] is 0.
 fn signed(of: fixed64x3 in 0..=reach, by: fixed64x3) -> fixed64x3 in -reach..=reach {
   return (lane(of = of.x, by = by.x), lane(of = of.y, by = by.y), lane(of = of.z, by = by.z))
 }
@@ -129,7 +129,7 @@ fn lane(of: fixed64 in 0..=reach, by: fixed64) -> fixed64 in -reach..=reach {
 }
 
 // Superellipsoid support. With per-lane `c = |toward| * e`, `w = c / max(c)`, and `q = p / (p - 1)`, each lane without
-// the sweep is `e * w^(q - 1) / (sum(w^q))^(1 / p)` with the sign of `toward`. Computing powers via base-2 logs keeps
+// the sweep is `e * w^(q - 1) / (sum(w^q))^(1 / p)` with the sign of [toward]. Computing powers via base-2 logs keeps
 // every exponent <= 0.
 fn lobe(s: Superellipsoid, toward: fixed64x3 in -way..=way) -> fixed64x3 in -reach..=reach {
   let e = s.extent
@@ -153,7 +153,7 @@ fn lobe(s: Superellipsoid, toward: fixed64x3 in -way..=way) -> fixed64x3 in -rea
   return signed(of = (x, y + s.along, z), by = toward)
 }
 
-// log2(c / top) in 2^-56 steps, or sentinel `one_log` (> 0) when `c` is zero or rounds to zero.
+// log2(c / top) in 2^-56 steps, or sentinel [one_log] (> 0) when [c] is zero or rounds to zero.
 fn logarithm(c: i64 in 0..=1 << 54, top: i64 in 1..=1 << 54) -> i64 {
   // Every lane satisfies c <= top; a ratio rounding to 0 has no finite logarithm.
   let q: i128 in 1..=1 << 62 = Integers.nearest_divide(a = i128(c) << 62, b = i128(top)) else { return one_log }
@@ -183,7 +183,7 @@ fn sized(
   return from_raw(size)
 }
 
-// `core` with x and z changed for each other.
+// [core] with x and z changed for each other.
 fn mirrored(core: Core) -> Core {
   return match core {
     point { core }
@@ -200,7 +200,7 @@ fn mirrored(core: Core) -> Core {
   }
 }
 
-// Returns true if `s` is at least as far along `toward` as `o`, allowing 1 raw step of error per lane in each point.
+// Returns true if [s] is at least as far along [toward] as [o], allowing 1 raw step of error per lane in each point.
 fn ahead(toward: fixed64x3 in -way..=way, s: fixed64x3 in -reach..=reach, o: fixed64x3 in -reach..=reach) -> bool {
   return sum(raw(toward) * raw(s - o)) >= -2 * sum(abs(raw(toward)))
 }

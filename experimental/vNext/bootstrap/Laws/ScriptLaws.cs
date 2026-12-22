@@ -737,7 +737,7 @@ static unsafe class ScriptLaws {
             Assert.Equal(at ?? Scripts.Idle, places.Values[after.At].Key, $"{which}: where the script stands");
             Assert.Equal(at is null ? 0 : before.Due, after.Due, $"{which}: when it goes on");
             if (at == "ticks_1_of_1") Assert.Equal(before.K, after.K, $"{which}: the local that it keeps");
-            Assert.Equal(at is null, program.Any(op => op is MigrationOp.Gone), $"{which}: whether the author is told of a script that stops");
+            Assert.Equal(at is null, MigrationProgram.Cuts(now.Plan), $"{which}: whether the author is told of a script that stops");
             // A plan for players.
             var strict = new Session();
             strict.Accept(old);

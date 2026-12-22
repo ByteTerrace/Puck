@@ -108,7 +108,7 @@ public sealed partial class Checker {
         }
         static bool Says(Syntax s, string name) => s.Kind == SyntaxKind.Name && s.Text == name || s.Nodes.Any(n => Says(n, name));
         // Fields with broken types were already reported at their declarations.
-        var open = Derive.Open(previous, state);
+        var open = Front.Open(previous, state);
         var missing = module.Fields.Where(x => open.Contains(x.Variable.Name) && !x.Variable.Type.IsUnknown && !(x.Variable.Type.InPlace ? Says(b, x.Variable.Name) : last.Assigned(x.Variable))).ToList();
         if (missing.Count > 0) {
             var text = string.Concat(missing.SelectMany(m => Carries(m, previous)).Select(line => $" {line}"));
@@ -175,7 +175,7 @@ public sealed partial class Checker {
 
     /// <summary>Builds or replaces a migration as a placeholder. The author must choose how to convert live state.</summary>
     internal static Edit SuggestMigration(ModuleSymbol symbol, LayoutDescriptor previous) {
-        var open = Derive.Open(previous, symbol.State!);
+        var open = Front.Open(previous, symbol.State!);
         var text = $"migrate {{\n{string.Join('\n', symbol.Fields.Where(f => open.Contains(f.Variable.Name)).SelectMany(f => Carries(f, previous)).Select(line => "  " + line))}\n}}";
         return symbol.Syntax.Child(SyntaxKind.Migrate) is { } done ? new Edit(done.Span, text, Trust: Trust.Placeholder)
             : new Edit(Span.At((symbol.Tick?.Syntax ?? symbol.Syntax.Child(SyntaxKind.State)!.Value).Span.End), $"\n{text}\n", Trust: Trust.Placeholder);
@@ -1167,17 +1167,20 @@ public sealed partial class Checker {
     /// </summary>
     /// <remarks>Downgrades trust from <see cref="Trust.Fix"/> to <see cref="Trust.Suggestion"/> when the target contains a call, since duplicating it would repeat side effects.</remarks>
     Edit[] Lengthened(Syntax s, Edit[] fix) {
-        var (place, value) = (s.Nodes[0], s.Nodes[1]);
-        var right = value.Nodes[^1];
+        var (place, value, sum) = (s.Nodes[0], s.Nodes[1], s.Sum!.Value);
+        var right = sum.Nodes[^1];
         if (fix.All(e => e.Span.Start >= right.Span.Start || e.Span.Start == s.Span.Start && e.Text.Length == 0)) {
             return fix;
         }
         if (fix is not [var only]) {
             return [];
         }
-        var tail = $" {value.TextOf(value.Operator!.Value)} {(right.Kind is SyntaxKind.Binary or SyntaxKind.Conditional ? $"({right.Text})" : right.Text)}";
-        var now = only.Span == value.Span ? only.Text.Replace(value.Text, place.Text + tail, StringComparison.Ordinal)
-            : only.Span.End <= place.Span.End ? place.Text[..(only.Span.Start - place.Span.Start)] + only.Text + place.Text[(only.Span.End - place.Span.Start)..] + tail : null;
+        var tail = $" {sum.TextOf(sum.Operator!.Value)} {(right.Kind is SyntaxKind.Binary or SyntaxKind.Conditional ? $"({right.Text})" : right.Text)}";
+        // The call around the sum stays, unless the edit is of the call.
+        string Cut(string text) => value.Text.Replace(sum.Text, text, StringComparison.Ordinal);
+        var now = only.Span == value.Span ? only.Text.Replace(sum.Text, place.Text + tail, StringComparison.Ordinal)
+            : only.Span == sum.Span ? Cut(only.Text.Replace(sum.Text, place.Text + tail, StringComparison.Ordinal))
+            : only.Span.Start >= place.Span.Start && only.Span.End <= place.Span.End ? Cut(place.Text[..(only.Span.Start - place.Span.Start)] + only.Text + place.Text[(only.Span.End - place.Span.Start)..] + tail) : null;
         return now is null ? [] : [new(value.Span, $"{place.Text} = {now}", place.Holds(SyntaxKind.Invoke) && only.Trust == Trust.Fix ? Trust.Suggestion : only.Trust)];
     }
 
@@ -1317,7 +1320,8 @@ public sealed partial class Checker {
         if (root.Kind != SyntaxKind.Name) {
             if (!Unsaid(s)) {  // Skip if the base type came from a module that failed to check.
                 Error("N011", s.Span, new("Assignment target must be a state field, `var`, or memory location") {
-                    Help = "Assign to a `var`, a state field in `begin`, `tick`, or `migrate`, or writable memory.",
+                    Help = root is { Kind: SyntaxKind.Element, Nodes: [var of, _] } && Quietly(of, null).Type.Pir is { IsVector: true }
+                        ? $"Assign a lane by its name, such as `{of.Text}.x`." : "Assign to a `var`, a state field in `begin`, `tick`, or `migrate`, or writable memory.",
                 }, Stand(statement.Span, ""));
             }
             return null;
@@ -1755,9 +1759,6 @@ public sealed partial class Checker {
         return statements;
     }
 
-    /// <summary>Omits module and function names from loop fault messages when comparing builds with renamed symbols.</summary>
-    internal static readonly AsyncLocal<bool> Nameless = new();
-
     /// <summary>
     /// Returns the handler executed when a loop exceeds its iteration limit (its <c>else</c> branch, or a fault
     /// identified by module, function, and loop index rather than line number so comments do not alter output).
@@ -1774,7 +1775,7 @@ public sealed partial class Checker {
         }
         current.Effect |= Effect.Sim;
         current.OutsideGpu ??= (s.Span, "a loop that may fault at its iteration limit");
-        return new Statement[] { new Fault(Text(Nameless.Value ? "a loop\0" : $"{module.Name}.{current.Name} loop {nth}\0")) };
+        return new Statement[] { new Fault(Text($"{module.Name}.{current.Name} loop {nth}\0")) };
     }
 
     /// <summary>Counters of the enclosing <c>for</c> loops for the statement currently being checked.</summary>
@@ -2020,14 +2021,14 @@ public sealed partial class Checker {
                 flow.Dead = true;
                 if (node is { Kind: SyntaxKind.Name, Text: "none" } && Find("none") is null) {
                     return new Leave(maybe.Of is Ty.View ? new Build(maybe, new Expr[] { Constant(Ty.Ptr, 0), Number(ulong.MaxValue) })
-                        : new Build(maybe, maybe.Leaves.Select(l => (Expr)new Literal(new Ty.Plain(l), Enumerable.Repeat(UInt128.Zero, l.Lanes).ToArray())).ToArray()));
+                        : None(maybe));
                 }
                 // `return if x > 0 then x else none`: a choice with `none` on one side is a value that may be missing. It is bound
                 // as a local of the result's type would take it, so that the type reaches both sides, and given as that local would be.
                 bool Misses(Syntax arm) => Ungroup(arm) is var inner && (inner is { Kind: SyntaxKind.Name, Text: "none" } && Find("none") is null
                     || inner is { Kind: SyntaxKind.Conditional, Nodes.Count: 3 } && inner.Nodes.Skip(1).Any(Misses));
                 var answer = node.Kind is SyntaxKind.Invoke or SyntaxKind.Instead || KeptIn(node) is not null ? Opened(BindPlace(node, maybe.Of))
-                    : Ungroup(node) is { Kind: SyntaxKind.Conditional } choice && Misses(node) && maybe.Of.IsKept ? Opened(Perhaps(choice, Ty.Enum.Perhaps(maybe.Of))) : null;
+                    : Ungroup(node) is { Kind: SyntaxKind.Conditional } choice && Misses(node) && maybe.Of.IsKept && !maybe.Of.IsBroken ? Opened(Perhaps(choice, Ty.Enum.Perhaps(maybe.Of))) : null;
                 if (answer is { Type: Ty.Maybe } && Same(answer.Type, maybe) && Passes(answer, maybe.Of)) {
                     var passes = new Leave(answer);  // Propagates `none` directly from the callee.
                     said[passes] = node.Span;

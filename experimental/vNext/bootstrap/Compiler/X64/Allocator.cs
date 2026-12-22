@@ -65,7 +65,7 @@ public static class Allocator {
         }
         var shapes = new Shape[f.Slots.Count];
         for (var v = 0; v < shapes.Length; v++) shapes[v] = new((byte)f.Slots[v], f.IsFloat[v] ? (byte)1 : (byte)0);
-        return Front.Place(steps, CollectionsMarshal.AsSpan(operands), shapes, f.Labels, (uint)(Narrow.Value ?? uint.MaxValue), c => {
+        return Front.Settled(steps, CollectionsMarshal.AsSpan(operands), shapes, f.Labels, (uint)(Narrow.Value ?? uint.MaxValue), c => {
             if (c.Fault != 0) {
                 throw new InvalidOperationException($"{f.Name}: " + c.Fault switch {
                     1 => "no memory to choose registers in", 2 => $"operation {c.Step} ({ops[c.Step].Code}) has no register free for a temp",

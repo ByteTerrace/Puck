@@ -1,13 +1,10 @@
-/// Executes a validated migration program (`spec/plan.md` §6) from a read-only source arena into a default-initialized
-/// target arena. Raw module because compiled `migrate` blocks take raw addresses.
+/// Runs a migration program ([Programs.run]) for a plan of the node. Raw module because compiled `migrate` blocks take
+/// raw addresses.
 raw module Migrations
 import Layouts
-import Measures
 import Plans
 import Programs
-import Reader
 import Texts
-import Views
 
 /// Execution context passed to compiled `migrate` code (`spec/abi.md` §1) and buffer descriptor for refusal messages.
 export struct Env { tick: u64 world: ptr reason: ptr length: u32 zero: u32 }
@@ -16,264 +13,34 @@ const reason_most: u64 = 256
 
 foreign puck { fn carry(before: ptr, after: ptr, env: ptr) -> u32 }
 
-/// Runs `program` (previously validated by `Programs.reads`) from `before` into `after`, updating `p` step flags and
-/// writing clamping/truncation notes (up to 256 bytes) into `env.reason`. Returns `false` on failure with any refusal
-/// reason in `env.reason`; `before` is never modified.
+/// Runs [program] (previously validated by [Programs.reads]) from [before] into [after], updating [p] step flags and
+/// writing clamping/truncation notes (up to 256 bytes) into [env.reason]. Returns `false` on failure with any refusal
+/// reason in [env.reason]; [before] is never modified.
 export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &Env) -> bool {
-  let r = stack(Reader.Cursor)
-  let op = stack(Programs.Op)
-  r.open(program)
-  var left = r.entries()
-  var skipped: u32 = 0
-  // Active repeat loop state: saved cursor, ops per iteration, remaining ops in current iteration, iterations left,
-  // strides.
-  var again: [u8] = ""
-  var inside: u32 = 0
-  var ops: u32 = 0
-  var turns: u32 = 0
-  var from_step: u64 = 0
-  var to_step: u64 = 0
-  var from_past: u64 = 0
-  var to_past: u64 = 0
-  // The place that the turn at hand stands for, and where the bits are that say whether it is taken.
-  var place: u32 = 0
-  var living = Programs.every
-  let notes = stack(Notes)
-  while left > 0 or inside > 0 or turns > 0 bound 4294967295 {
-    if inside == 0 and turns > 0 {
-      turns -= 1
-      r.rest = again
-      inside = ops
-      from_past = wrap(from_past + from_step)
-      to_past = wrap(to_past + to_step)
-      place = wrap(place + 1)
-      if vacant(before = before, living = living, place = place) { skipped = ops }
-    }
-    if inside > 0 {
-      inside -= 1
-    } else {
-      left = sat(left - 1)
-      from_past = 0
-      to_past = 0
-    }
-    Programs.next(r = &r, op = &op)
-    if skipped > 0 {
-      skipped -= 1
-      continue
-    }
-    let from = before[wrap(op.from + from_past)..] else { return false }
-    let to = after[wrap(op.to + to_past)..] else { return false }
-    match op.act {
-      none { return false }
-      unless { if number(of = from, count = op.count) != op.number { skipped = op.ops } }
-      put { Views.copy(to = to, from = op.bytes) }
-      repeat {
-        again = r.rest
-        ops = op.ops
-        inside = op.ops
-        left = sat(left - op.ops)
-        turns = sat(op.count - 1)
-        from_step = op.from_step
-        to_step = op.to_step
-        place = 0
-        living = op.living
-        if vacant(before = before, living = living, place = 0) { skipped = ops }
-      }
-      copy {
-        let part = from[0..op.count] else { return false }
-        Views.copy(to = to, from = part)
-      }
-      sext, zext { widen(to = to, from = from, op = &op) }
-      shrink {
-        for slot in op.limit..op.count {
-          let live = load(u64, from[u64(slot / 64) * 8..]) else { return false }
-          if (live >> (slot & 63)) & 1 != 0 {
-            env.shrunk(op = &op, slot = slot)
-            return false
-          }
-        }
-      }
-      nullh {
-        let block = &p.blocks[op.block] else { return false }
-        let own = &after[block.offset..block.offset + block.bytes] else { return false }
-        let layout = view_from_pointer(&[Layouts.Layout], block.layout.view, 1)
-        Layouts.forget(types = layout[0].types, text = layout[0].text, block = own)
-      }
-      begin {
-        let step = p.step_of(op.block) else { return false }
-        p.steps[step].fresh = 1 else { return false }
-      }
-      hold {
-        for i in 0..op.count {
-          let held = to[i * op.narrow..i * op.narrow + op.narrow] else { return false }
-          let below = not Measures.ordered(a = op.low, b = held, signed = op.signed)
-          if below or not Measures.ordered(a = held, b = op.high, signed = op.signed) {
-            let end = if below then op.low else op.high
-            notes.note(op = &op, count = 1, was = held, now = end)
-            Views.copy(to = held, from = end)
-          }
-        }
-      }
-      gone {
-        var count: u64 = 0
-        for i in 0..op.count {
-          let element = from[i * length(op.bytes)..][0..length(op.bytes)] else { return false }
-          if element != op.bytes { count += 1 }
-        }
-        if count > 0 { notes.note(op = &op, count = count, was = "", now = "") }
-      }
-      mend {
-        let value = &to[0..length(op.low)] else { return false }
-        if not Layouts.kept(facts = op.bytes, block = value) {
-          notes.note(op = &op, count = 1, was = "", now = "")
-          Layouts.renew(facts = op.bytes, block = value, start = op.low)
-        }
-      }
-      call {
-        let block = &p.blocks[op.block] else { return false }
-        let own = after[block.offset..] else { return false }
-        env.length = 0
-        if carry(at = block.carry, before = address(from), after = address(own), env = &env) != 0 { return false }
-      }
-    }
+  let told = stack(Texts.Writer)
+  told.to = view_from_pointer(&[u8], env.reason, reason_most)
+  let done = Programs.run(program = program, before = before, after = after, told = &told, rest = (act, block, from) {
+    rest(p = &p, before = before, after = after, env = &env, act = act, block = block, from = from)
+  })
+  // The `migrate` of a module that refuses has given its own reason.
+  if done or told.used > 0 { env.length = wrap(u32(told.used)) }
+  return done
+}
+
+fn rest(p: &Plans.Plan, before: [u8], after: &[u8], env: &Env, act: Programs.Act, block: u32, from: u32) -> bool {
+  let one = &p.blocks[block] else { return false }
+  if act == .begin {
+    let step = p.step_of(block) else { return false }
+    p.steps[step].fresh = 1 else { return false }
+    return true
   }
-  env.told(&notes)
-  return true
-}
-
-// Returns true if a turn is for a slot of a pool that nobody has.
-fn vacant(before: [u8], living: u32, place: u32) -> bool {
-  if living == Programs.every { return false }
-  let part = before[living + u64(place / 8)] else { return true }
-  return (part >> (place & 7)) & 1 == 0
-}
-
-// Summary of values clamped or array elements dropped for one narrowed field.
-struct Note {
-  act: Programs.Act path: [u8] count: u64
-  was: u64 now: u64    // Original and clamped value when count == 1 and plain is true.
-  plain: bool          // True for an integer field of at most 8 bytes.
-  signed: bool
-  within: [u8] kept: u32
-}
-struct Notes { of: [Note; 8] used: u32 others: bool }
-
-// Aggregates notes by action, kept count, and field path across loop iterations.
-fn note(notes: &Notes, op: &Programs.Op, count: u64, was: [u8], now: [u8]) {
-  for i in 0..8 {
-    let one = &notes.of[i]
-    if i >= notes.used {
-      notes.used = i + 1
-      one = Note(
-        act = op.act,
-        path = op.path,
-        count = 0,
-        was = extended(of = was, signed = op.signed),
-        now = extended(of = now, signed = op.signed),
-        plain = op.act == .hold and op.whole and op.narrow <= 8,
-        signed = op.signed,
-        within = op.within,
-        kept = op.limit,
-      )
-    }
-    if one.act == op.act and one.kept == op.limit and one.path == op.path {
-      one.count = wrap(one.count + count)
-      return
-    }
+  let own = &after[one.offset..one.offset + one.bytes] else { return false }
+  if act == .nullh {
+    let layout = view_from_pointer(&[Layouts.Layout], one.layout.view, 1)
+    Layouts.forget(types = layout[0].types, text = layout[0].text, block = own)
+    return true
   }
-  notes.others = true
-}
-
-fn extended(of: [u8], signed: bool) -> u64 {
-  let n = u32(min(length(of), 8))
-  let past = min(64 - n * 8, 63)
-  let bits = number(of = of, count = n) << past
-  return if signed then wrap(u64(wrap(i64(bits)) >> past)) else bits >> past
-}
-
-// Formats collected narrowing notes into env.reason, appending "\nand others" when truncated.
-fn told(env: &Env, notes: &Notes) {
-  let w = stack(Texts.Writer)
-  w.to = view_from_pointer(&[u8], env.reason, reason_most - 16)
-  for i in 0..8 {
-    if i >= notes.used { break }
-    let one = &notes.of[i]
-    let line = stack(Texts.Writer)
-    line.to = stack([u8; 240])
-    if w.used > 0 { say(&line, "\n") }
-    say(&line, one.path)
-    say(&line, ": ")
-    if one.count == 1 and one.plain {
-      put_whole(w = &line, value = one.was, signed = one.signed)
-      say(&line, " held at ")
-      put_whole(w = &line, value = one.now, signed = one.signed)
-    } else {
-      line.write_u64(one.count)
-      if one.act == .mend {
-        say(&line, " started over, breaking ")
-        say(&line, one.within)
-      } else if one.act != .gone {
-        say(&line, " held in ")
-        say(&line, one.within)
-      } else if one.kept == 0 {
-        // A script that stood at a `wait` which the new plan no longer has.
-        say(&line, " stopped, since the wait is gone")
-      } else {
-        say(&line, " behind the first ")
-        line.write_u64(one.kept)
-        say(&line, if one.count == 1 then " is gone" else " are gone")
-      }
-    }
-    let text = line.written() else {
-      notes.others = true
-      continue
-    }
-    say(&w, text)
-  }
-  if w.full { notes.others = true }
-  if notes.others {
-    w.full = false
-    w.to = view_from_pointer(&[u8], env.reason, reason_most)
-    say(&w, "\nand others")
-  }
-  env.length = wrap(w.used)
-}
-
-positional fn say(w: &Texts.Writer, text: [u8]) { w.write(text) }
-
-fn put_whole(w: &Texts.Writer, value: u64, signed: bool) {
-  let below = signed and value >> 63 == 1
-  if below { say(&w, "-") }
-  w.write_u64(if below then wrap(0 - value) else value)
-}
-
-// Reads a little-endian integer of `count` bytes (up to 8) from `of`.
-fn number(of: [u8], count: u32) -> u64 {
-  let bytes = stack([u8; 8])
-  Views.copy(to = bytes[0..min(count, 8)], from = of)
-  return load(u64, bytes)
-}
-
-fn widen(to: &[u8], from: [u8], op: &Programs.Op) {
-  let value = stack([u8; Layouts.widest])
-  for i in 0..op.count {
-    let part = from[i * op.narrow..i * op.narrow + op.narrow] else { return }
-    let highest = part[wrap(length(part) - 1)] else { return }
-    let fill: u64 = if op.act == .sext and highest >= 128 then greatest(u64) else 0
-    for word in 0..Layouts.widest / 8 { store(u64, value[word * 8..], fill) }
-    Views.copy(to = value, from = part)
-    let out = to[i * op.wide..i * op.wide + op.wide] else { return }
-    Views.copy(to = out, from = value)
-  }
-}
-
-fn shrunk(env: &Env, op: &Programs.Op, slot: u32) {
-  let w = stack(Texts.Writer)
-  w.to = view_from_pointer(&[u8], env.reason, reason_most)
-  say(&w, op.path)
-  say(&w, " has room for ")
-  w.write_u64(op.limit)
-  say(&w, " now, and a member lives at place ")
-  w.write_u64(slot)
-  env.length = wrap(u32(w.used))
+  let had = before[from..] else { return false }
+  env.length = 0
+  return carry(at = one.carry, before = address(had), after = address(own), env = &env) == 0
 }

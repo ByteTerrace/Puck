@@ -69,13 +69,13 @@ export fn explain(text: [u8]) {
   e.plain_used = append(to = &e.plain, used = 0, text = text)
 }
 
-/// Writes the refusal `text` to stdout and the log, and stores what the player reads about it.
+/// Writes the refusal [text] to stdout and the log, and stores what the player reads about it.
 export fn refuse(text: [u8], plain: [u8]) {
   say(text = text)
   explain(text = plain)
 }
 
-/// Records player-facing `plain` text (up to 2,048 bytes) and log detail `line` (up to 1,024 bytes) for the current
+/// Records player-facing [plain] text (up to 2,048 bytes) and log detail [line] (up to 1,024 bytes) for the current
 /// refusal.
 export fn because(plain: [u8], line: [u8]) {
   let at = ending_at()
@@ -86,7 +86,7 @@ export fn because(plain: [u8], line: [u8]) {
   e.plain_used = append(to = &e.plain, used = 0, text = plain)
 }
 
-/// Returns `true` if a refusal line has been recorded since the last `forget`.
+/// Returns `true` if a refusal line has been recorded since the last [forget].
 export fn refused() -> bool {
   let at = ending_at()
   return at != null and Ending(at).line_used > 0
@@ -95,17 +95,17 @@ export fn refused() -> bool {
 /// Clears the recorded refusal line and player-facing explanation.
 export fn forget() { because(plain = "", line = "") }
 
-/// Returns `true` if exit `code` indicates that the OS ended the program: an NTSTATUS `>= 0xC0000000` on Windows except
+/// Returns `true` if exit [code] indicates that the OS ended the program: an NTSTATUS `>= 0xC0000000` on Windows except
 /// `STATUS_CONTROL_C_EXIT` (`0xC000013A`), or `0xFFFFFFFF` after a signal on Linux.
 export fn crashed(code: u32) -> bool { return code >= 0xC0000000 and code != 0xC000013A }
 
-// Returns the text in `w`, also where the rest of it did not fit.
+// Returns the text in [w], also where the rest of it did not fit.
 positional fn so_far(w: &Texts.Writer) -> [u8] {
   let to = w.to
   return to[0..min(w.used, length(to))]
 }
 
-/// Displays a message box explaining exit `code` (player text, log path, and diagnostic detail), logs it, and clears
+/// Displays a message box explaining exit [code] (player text, log path, and diagnostic detail), logs it, and clears
 /// the recorded refusal.
 export fn tell_end(code: u32) {
   let at = ending_at()
@@ -144,7 +144,7 @@ export fn tell_end(code: u32) {
   Os.report(text = so_far(&w))
 }
 
-/// Joins the local store via `Cas.enter` and opens its log file, writing a startup line containing `who` and the Unix
+/// Joins the local store via [Cas.enter] and opens its log file, writing a startup line containing [who] and the Unix
 /// timestamp. Returns `false` and records a refusal if the filesystem cannot sync directories or lock files.
 export fn enter(create: bool, who: [u8]) -> bool {
   match Cas.enter(create = create) {
@@ -203,7 +203,7 @@ fn open_log() {
   e.log = Os.open_append(path = path)
 }
 
-/// Writes `text` to the store log file only, without printing to stdout.
+/// Writes [text] to the store log file only, without printing to stdout.
 export fn note(text: [u8]) {
   let at = ending_at()
   if at != null { Ending(at).log_line(text = text, ends = false) }
@@ -247,15 +247,15 @@ fn log_line(e: &Ending, text: [u8], ends: bool) {
 // What the OS gave this program at its start.
 cell started
 
-/// Takes `start`, which the entry got from the OS and which leads to the arguments.
+/// Takes [start], which the entry got from the OS and which leads to the arguments.
 export fn begin(start: ptr) { store(ptr, address(started), start) }
 
-/// Returns `true` if command-line argument `index` (0-based; `1` is the first argument) is present.
+/// Returns `true` if command-line argument [index] (0-based; `1` is the first argument) is present.
 export fn given(index: u32) -> bool {
   return Os.argument(start = load(ptr, address(started)), index = index, to = stack([u8; 1024])) != none
 }
 
-/// Reads command-line argument `index` (0-based; `1` is the first argument) into `to`, returning the slice before its
+/// Reads command-line argument [index] (0-based; `1` is the first argument) into [to], returning the slice before its
 /// NUL terminator. Returns `none` if absent, `>= 1,024` bytes, or invalid UTF-16 on Windows.
 export fn argument(index: u32, to: &[u8; 1024]) -> [u8]? {
   let text = Os.argument(start = load(ptr, address(started)), index = index, to = &to) else { return none }
@@ -263,12 +263,12 @@ export fn argument(index: u32, to: &[u8; 1024]) -> [u8]? {
   return text
 }
 
-/// Decodes 64 lowercase hexadecimal digits from `text` into `to`. Returns `false` if length or digits are invalid.
+/// Decodes 64 lowercase hexadecimal digits from [text] into [to]. Returns `false` if length or digits are invalid.
 export fn read_name(text: [u8], to: &[u8; 32]) -> bool {
   return length(text) == 64 and Bytes.decode_hex(to = address(to), from = address(text), count = 32)
 }
 
-/// Makes the directory `root` (NUL-terminated) the store of this process (`Cas.set_root`). Logs a refusal and returns
+/// Makes the directory [root] (NUL-terminated) the store of this process ([Cas.set_root]). Logs a refusal and returns
 /// `false` unless it has 1..=512 bytes, so that the paths in it fit in 1,024-byte buffers.
 export fn take_store(root: [u8]) -> bool {
   Cas.set_root(at = address(root))
@@ -281,7 +281,7 @@ export fn take_store(root: [u8]) -> bool {
 }
 
 cell writing
-/// Writes `text` to stdout and the log file under a mutex, so lines from different threads do not mix. With `newline`,
+/// Writes [text] to stdout and the log file under a mutex, so lines from different threads do not mix. With [newline],
 /// the added newline is a second write to stdout.
 export fn write(text: [u8], newline: bool) {
   // Drepper's second mutex (Futexes Are Tricky, 2011, section 5): 0 free, 1 held, 2 held and waited for.
@@ -320,10 +320,10 @@ fn remember(text: [u8], newline: bool) {
 
 export fn say(text: [u8]) { write(text = text, newline = false) }
 
-/// Writes the slice accumulated in `w` atomically via `write`.
+/// Writes the slice accumulated in [w] atomically via [write].
 export fn say_written(w: &Texts.Writer) { say(text = so_far(&w)) }
 
-/// Writes `before`, lowercase hex bytes of `name`, and `after` in a single atomic write.
+/// Writes [before], lowercase hex bytes of [name], and [after] in a single atomic write.
 export fn say_name(before: [u8], name: [u8], after: [u8]) {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 1024])
@@ -333,7 +333,7 @@ export fn say_name(before: [u8], name: [u8], after: [u8]) {
   say_written(w = &w)
 }
 
-/// Writes `before`, decimal `number`, and `after` in a single atomic write.
+/// Writes [before], decimal [number], and [after] in a single atomic write.
 export fn say_number(before: [u8], number: u64, after: [u8]) {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 1024])
@@ -343,7 +343,7 @@ export fn say_number(before: [u8], number: u64, after: [u8]) {
   say_written(w = &w)
 }
 
-/// Writes `text`, optional parenthesized `Cas.failure` details, and `after`, setting a disk-error explanation if a
+/// Writes [text], optional parenthesized [Cas.failure] details, and [after], setting a disk-error explanation if a
 /// store failure string was present.
 export fn say_failure(text: [u8], after: [u8]) {
   let w = stack(Texts.Writer)

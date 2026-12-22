@@ -1,4 +1,4 @@
-/// What gives room: a `Source` is the one thing that code needs in order to take memory, whoever gives it. An arena has
+/// What gives room: a [Source] is the one thing that code needs in order to take memory, whoever gives it. An arena has
 /// one, a heap has one, and a function that is handed a source works with either.
 ///
 ///     fn squares(count: u32, from: &Memory.Source) -> &[u64]? {
@@ -41,9 +41,9 @@ export const aligned: u64 = 16
 
 /// What gives room: two functions by their addresses, and what they work on.
 export struct Source {
-  /// The function that gives new room: it takes `of` and a number of bytes, and returns an address.
+  /// The function that gives new room: it takes [of] and a number of bytes, and returns an address.
   take: ptr
-  /// The function that makes room longer or shorter, or takes it back: it takes `of`, the address of the room, the
+  /// The function that makes room longer or shorter, or takes it back: it takes [of], the address of the room, the
   /// bytes that it had and the bytes that it is to have, and returns an address.
   resize: ptr
   /// What both functions take first: the arena or the heap that this is the source of.

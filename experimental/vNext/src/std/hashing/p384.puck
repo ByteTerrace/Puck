@@ -43,7 +43,7 @@ const n_half: [u64; 6] = [for i in 0..6 { (n_words[i] >> 1) | (if i < 5 then n_w
 // doubling 1 as often again gives the factor that brings any other number there by one multiplication.
 const bits_of_number: u32 = 384
 
-// Returns word `i` of `number`, whose most significant word stands first, times 2^times modulo `m`.
+// Returns word [i] of [number], whose most significant word stands first, times 2^times modulo [m].
 fn doubled(number: [u64; 6], times: u32 in 0..=2 * bits_of_number, m: [u64; 6], i: u32 in 0..6) -> u64 {
   let now = stack([u64; 6])
   let twice = stack([u64; 6])
@@ -68,7 +68,7 @@ const n_minus2: [u64; 6] = [for i in 0..6 { wrap(n_words[i] - (if i == 0 then 2 
 // Newton's method doubles correct bits each iteration (6 iterations for 64 bits). Its negative cancels t[0] in mont.
 fn minus_inverse(of: u64) -> u64 {
   var x: u64 = 1
-  for i in 0..6 { x = wrap(x * (2 - of * x)) }
+  for i in 0..6 { wrap(x *= 2 - of * x) }
   return wrap(0 - x)
 }
 const p_inverse: u64 = minus_inverse(of = p_words[0])
@@ -298,11 +298,11 @@ fn point(key: [u8; 97], out: &Point) -> bool {
   return left == right
 }
 
-/// Returns `true` if `key` is a valid 97-byte SEC1 uncompressed point on P-384.
+/// Returns `true` if [key] is a valid 97-byte SEC1 uncompressed point on P-384.
 export fn on_curve(key: [u8; 97]) -> bool { return point(key = key, out = stack(Point)) }
 
-/// Returns `Signature.out_of_range` if either scalar is zero or at least the curve order. Otherwise returns
-/// `Signature.high_s` if the second scalar exceeds half the order, or `Signature.valid`.
+/// Returns [Signature.out_of_range] if either scalar is zero or at least the curve order. Otherwise returns
+/// [Signature.high_s] if the second scalar exceeds half the order, or [Signature.valid].
 export fn check_signature(signature: [u8; 96]) -> Signature {
   let r = stack([u64; 6])
   let s = stack([u64; 6])
@@ -314,7 +314,7 @@ export fn check_signature(signature: [u8; 96]) -> Signature {
   return if below(a = n_half, b = s) then .high_s else .valid
 }
 
-/// Verifies a low-S P-384 signature of `message` with SHA-384. Returns `false` for an invalid key or signature.
+/// Verifies a low-S P-384 signature of [message] with SHA-384. Returns `false` for an invalid key or signature.
 export fn verify(message: [u8], signature: [u8; 96], key: [u8; 97]) -> bool {
   let q = stack(Point)
   if check_signature(signature = signature) != .valid or not point(key = key, out = &q) { return false }

@@ -31,7 +31,7 @@ export enum Why: u32 {
   world_failed = 6032  // The world in the window stopped, and nobody is there to edit it.
 }
 
-/// Appends the formatted refusal code and ASCII explanation for `why` to `w` (for example, "PLN04 the tick rate does
+/// Appends the formatted refusal code and ASCII explanation for [why] to [w] (for example, "PLN04 the tick rate does
 /// not divide 50400; choose a tick rate such as 30, 60 or 120").
 export fn explain(w: &Texts.Writer, why: Why) {
   let families: [u8] = "???PLNLAYINPBUDPKMNOD"

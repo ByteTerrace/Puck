@@ -1,5 +1,5 @@
 /// Writes the machine code of a function from notes: one for each instruction, in the order of the code, and one for
-/// each place that a jump leads to. An instruction is noted by the first of its rows in `Instructions.rows` and its
+/// each place that a jump leads to. An instruction is noted by the first of its rows in [Instructions.rows] and its
 /// operands, and takes the first row of that name that they fit.
 ///
 /// Jumps begin short and grow where they do not reach (Szymanski, Assembling Code for Machines with Span-Dependent
@@ -10,11 +10,11 @@ import Instructions
 /// What a note asks for.
 export enum What: u8 {
   instruction = 0
-  jump = 1             /// An instruction that leads to `Note.label`, in its shorter or its longer form.
-  bind = 2             /// The label `Note.label` is here. A `Note.number` other than 0 says that a loop begins.
+  jump = 1             /// An instruction that leads to [Note.label], in its shorter or its longer form.
+  bind = 2             /// The label [Note.label] is here. A [Note.number] other than 0 says that a loop begins.
   align = 3            /// A loop follows: at 16 bytes, and in one line of 64 if it is at most 40 bytes long.
-  load = 4             /// `Note.a` is to hold `Note.number`. Nothing, if it does already.
-  sign = 5             /// The flags are to tell the sign of `Note.a`. Nothing, if they do already.
+  load = 4             /// [Note.a] is to hold [Note.number]. Nothing, if it does already.
+  sign = 5             /// The flags are to tell the sign of [Note.a]. Nothing, if they do already.
 }
 
 /// The place of an operand that lies in memory. A general register is its number, and a vector register that and 16.
@@ -29,12 +29,12 @@ export struct Note {
   row: u8 = 0          /// The first row of its name,
   member: u8 = 0       /// and which of the family there it is.
   size: u8 = 4         /// The bytes that it works on, or those of its vectors.
-  a: u8 = 0            /// The operands but the number, as many as `count` says.
+  a: u8 = 0            /// The operands but the number, as many as [count] says.
   b: u8 = 0
   c: u8 = 0
   count: u8 = 0
-  base: u8 = 0         /// `Instructions.no_register` for memory beside the code, which the caller fills in.
-  index: u8 = 255      /// `Instructions.no_register` if there is none.
+  base: u8 = 0         /// [Instructions.no_register] for memory beside the code, which the caller fills in.
+  index: u8 = 255      /// [Instructions.no_register] if there is none.
   scale: u8 = 1
   numbered: bool = false         /// Whether a number is among the operands.
 }
@@ -72,7 +72,7 @@ struct Tape { to: &[u8] used: u32 }
 
 positional fn put(t: &Tape, byte: u8) {
   if t.used < length(t.to) { t.to[t.used] = byte }
-  t.used = sat(t.used + 1)
+  sat(t.used += 1)
 }
 
 positional fn put_number(t: &Tape, value: i64, count: u8) {
@@ -92,7 +92,7 @@ struct Fields {
   memory: bool = false
 }
 
-// Puts the operands of `n` in the fields of `r`, or returns `none` if they do not fit.
+// Puts the operands of [n] in the fields of [r], or returns `none` if they do not fit.
 positional fn fit(r: Instructions.Row, n: Note) -> Fields? {
   if (if r.size == 0 or r.size == '0' then n.size != 4 and n.size != 8 else r.size <= '9' and r.size & 15 != n.size) {
     return none
@@ -126,7 +126,7 @@ positional fn fit(r: Instructions.Row, n: Note) -> Fields? {
   return if taken == n.count and numbered == n.numbered then f else none
 }
 
-// Writes ModR/M and what belongs to it, with `reg` in its reg field. A displacement of one byte counts in `unit`s, which
+// Writes ModR/M and what belongs to it, with [reg] in its reg field. A displacement of one byte counts in [unit]s, which
 // are the bytes of a vector with EVEX (Intel SDM Vol. 2, §2.7.5). Returns where the distance to memory beside the code
 // lies, or 0.
 positional fn put_fields(t: &Tape, reg: u8, f: Fields, n: Note, unit: u8) -> u32 {
@@ -160,7 +160,7 @@ positional fn put_fields(t: &Tape, reg: u8, f: Fields, n: Note, unit: u8) -> u32
   return 0
 }
 
-// Writes `n` as the row `r` says, with `f` in its fields. A `vexed` function has VEX wherever there is a form with it.
+// Writes `n` as the row [r] says, with [f] in its fields. A [vexed] function has VEX wherever there is a form with it.
 // Returns where the distance to what lies beside the code begins, or 0.
 positional fn put_instruction(t: &Tape, r: Instructions.Row, note: Note, f: Fields, vexed: bool) -> u32 {
   var n = note
@@ -211,11 +211,11 @@ positional fn put_instruction(t: &Tape, r: Instructions.Row, note: Note, f: Fiel
 struct Left {
   numbers: [u64; 16]   // By register the number in it,
   holding: u32         // if its bit is set.
-  sign: u8             // The register whose sign the flags tell, or `Instructions.no_register`, and its bytes.
+  sign: u8             // The register whose sign the flags tell, or [Instructions.no_register], and its bytes.
   size: u8
 }
 
-// Writes `n` as the first row of its name that it fits, and notes what that leaves behind. Returns where the distance to
+// Writes [n] as the first row of its name that it fits, and notes what that leaves behind. Returns where the distance to
 // what lies beside the code begins, or `none` if it fits no row.
 positional fn put_note(t: &Tape, left: &Left, n: Note, vexed: bool) -> u32? {
   let first = Instructions.rows[n.row] else { return none }
@@ -237,7 +237,7 @@ positional fn put_note(t: &Tape, left: &Left, n: Note, vexed: bool) -> u32? {
   return none
 }
 
-// Puts `number` in the register `to`, if it does not hold it yet: in five bytes, in seven with its sign, and otherwise
+// Puts [number] in the register [to], if it does not hold it yet: in five bytes, in seven with its sign, and otherwise
 // from another register that holds it or in ten.
 positional fn put_load(t: &Tape, left: &Left, to: u8, number: i64) {
   let bits: u64 = wrap(number)
@@ -269,8 +269,8 @@ const idle: [i64] = [0x90, 0x9066, 0x1F0F, 0x401F0F, 0x441F0F, 0x441F0F66, 0x801
 const short_loop: u32 = 40
 const line: u32 = 64
 
-// How long the loop is that follows the alignment at `i`, up to its last jump back, or 0 if it is longer than
-// `short_loop` or none.
+// How long the loop is that follows the alignment at [i], up to its last jump back, or 0 if it is longer than
+// [short_loop] or none.
 positional fn loop_length(notes: [Note], placed: &[Placed], i: u32) -> u32 {
   var last: u32 = 0
   var all: u32 = 0
@@ -284,15 +284,15 @@ positional fn loop_length(notes: [Note], placed: &[Placed], i: u32) -> u32 {
         if last == 0 { return 0 }
       }
     }
-    all = sat(all + placed[k].size)
+    sat(all += placed[k].size)
     if all > short_loop { return 0 }
     if k == last { return all }
   }
   return 0
 }
 
-/// Writes the code of `notes` to `to`, and to `placed` where that of each lies. A `vexed` function has VEX wherever
-/// there is a form with it. In `labels`, which has room for each, it keeps the notes that bind them.
+/// Writes the code of [notes] to [to], and to [placed] where that of each lies. A [vexed] function has VEX wherever
+/// there is a form with it. In [labels], which has room for each, it keeps the notes that bind them.
 export fn assemble(notes: [Note], vexed: bool, to: &[u8], placed: &[Placed], labels: &[u32]) -> Finished {
   let count = min(length(notes), length(placed))
   let t = stack(Tape)
@@ -336,7 +336,7 @@ export fn assemble(notes: [Note], vexed: bool, to: &[u8], placed: &[Placed], lab
         placed[i].size = if loop > rest then gap + rest else gap
         if loop > 0 { made.line = line }
       }
-      at = sat(at + placed[i].size)
+      sat(at += placed[i].size)
     }
     made.length = at
     var grown = false
@@ -374,7 +374,7 @@ export fn assemble(notes: [Note], vexed: bool, to: &[u8], placed: &[Placed], lab
       let r = Instructions.rows[n.row + (if p.size > 2 then 1 else 0)] else { return made }
       let _ = t.put_instruction(r, n, Fields(), false)
     } else {
-      raw = sat(raw - p.size)
+      sat(raw -= p.size)
       for b: u32 in 0..p.size {
         let past = p.size - 1 - b
         let byte = to[u64(raw) + past] else { return made }
@@ -391,12 +391,13 @@ example { size(Note) == 32 }
 
 // add rax, qword ptr [rbp + rcx], with the base and the index in each other's place; and a loop of add ecx, -1; jne; jmp.
 example {
-  let notes: &[Note] = stack([Note; 5])
-  notes[0] = Note(size = 8, b = memory, count = 2, base = 5, index = 1)
-  notes[1] = Note(number = 1, what = .bind)
-  notes[2] = Note(number = -1, a = 1, count = 1, numbered = true)
-  notes[3] = Note(what = .jump, row = first_of("j$c"), member = 5)
-  notes[4] = Note(what = .jump, row = jmp)
+  let notes: &[Note] = stack([
+    Note(size = 8, b = memory, count = 2, base = 5, index = 1),
+    Note(number = 1, what = .bind),
+    Note(number = -1, a = 1, count = 1, numbered = true),
+    Note(what = .jump, row = first_of("j$c"), member = 5),
+    Note(what = .jump, row = jmp)
+  ])
   let to = stack([u8; 64])
   let placed = stack([Placed; 5])
   let made = assemble(notes = notes, vexed = false, to = to, placed = placed, labels = stack([u32; 1]))

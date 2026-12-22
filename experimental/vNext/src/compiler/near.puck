@@ -1,12 +1,12 @@
 /// The word that a misspelt one most likely means. The words to choose from stand in one text with a space between
-/// them, as in "let var", or the caller goes through its own table and keeps what is `closer`.
+/// them, as in "let var", or the caller goes through its own table and keeps what is [closer].
 module Near
 import Views
 
 // A longer word is near nothing.
 const longest: u32 = 24
 
-/// Returns where the word ends that begins at `from` in `words`.
+/// Returns where the word ends that begins at [from] in [words].
 export positional fn end_of(words: [u8], from: u64) -> u64 where from <= length(words)
     and from <= result
     and result <= length(words) {
@@ -15,7 +15,7 @@ export positional fn end_of(words: [u8], from: u64) -> u64 where from <= length(
   return end
 }
 
-/// Returns whether `word` is one of `words`.
+/// Returns whether [word] is one of [words].
 export positional fn holds(words: [u8], word: [u8]) -> bool {
   var at: u64 = 0
   while at < length(words) bound Views.most {
@@ -26,7 +26,7 @@ export positional fn holds(words: [u8], word: [u8]) -> bool {
   return false
 }
 
-// The distance of `a` and `b` in single edits, where two neighbours that changed places count as one (restricted
+// The distance of [a] and [b] in single edits, where two neighbours that changed places count as one (restricted
 // Damerau-Levenshtein).
 positional fn distance(a: [u8], b: [u8]) -> u32 {
   if length(a) > longest or length(b) > longest { return Views.most }
@@ -54,7 +54,7 @@ positional fn shared(a: [u8], b: [u8]) -> u64 {
   return n
 }
 
-/// Returns whether `word` can mean `a`, and more likely than `b`, which it can mean too or which is empty. It can mean
+/// Returns whether [word] can mean [a], and more likely than [b], which it can mean too or which is empty. It can mean
 /// what is at most a third of the longer of the two in single edits away, or one. Among equals the one that shares the
 /// longest start with it is closer, and then the first by its bytes.
 export positional fn closer(word: [u8], a: [u8], b: [u8]) -> bool {
@@ -65,7 +65,7 @@ export positional fn closer(word: [u8], a: [u8], b: [u8]) -> bool {
   return if alike == shared(word, b) then Views.is_less(a = a, b = b) else alike > shared(word, b)
 }
 
-/// Returns the one of `words` that `word` most likely means, or no text.
+/// Returns the one of [words] that [word] most likely means, or no text.
 export positional fn nearest(word: [u8], words: [u8]) -> [u8] {
   var best: [u8] = ""
   var at: u64 = 0

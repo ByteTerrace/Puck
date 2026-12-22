@@ -90,11 +90,10 @@ Adopt its chain and epoch. Continue at `tick + 1`.
   try `older`. Stop if no save restores. Never silently restart a played world.
 - On a held file, network failure or shortage of pages or pool space, retry for up to 15 s.
   Then stop with both saves intact. Falling back on a transient error could fork the world.
-- Before ticking, reconcile [questions](#asking-for-a-function) with the rows that answer them.
-  An answer missing from the deciding world puts the asker ahead. A decision numbered
-  beyond the asker's saved tick puts the deciding world ahead. Roll the leading world back
-  one save, to genesis if it has only its first save. If that still fails to reconcile
-  them, log the mismatch and continue.
+- A save [holds all worlds or none](release.md#installed-worlds-and-replays), so they resume at one
+  instant. If one falls back to `older`, roll back every world whose last tick came after that
+  instant, one save, to genesis if it has only its first save. Where that is not enough, log the
+  mismatch and continue.
 - The game has one clock, in nanoseconds of play. The tick with `moment` `m` comes `(m - 1) / rate`
   seconds after the game began, so a world that has ticked since then has `m = t`.
   The game goes on after the last saved instant. A world whose next tick would come before
@@ -137,8 +136,8 @@ round(40, a)      T?   record       (`none` before the first sample; the value b
 ### Asking for a function
 
 A port that asks has one or more **places**, as many as the module's input declares, and each
-place has one question at a time. An **asker** is one place of one world. The deciding world has a
-row for each asker, up to the range of the function's `asker` parameter.
+place has one question at a time. An **asker** is one place of one world. The deciding world has as
+many rows as the range of the function's `asker` parameter, and an asker has one while it needs it.
 
 ```
 ask, in the asking world                     row, in the deciding world
@@ -165,14 +164,17 @@ redeclaration of a port.
 2. At its next instant the deciding world takes questions with `asked > decided`,
    grouped by function. Shuffle each group each tick so no asker always comes first.
    Use Fisher–Yates with the low 64 bits of XXH3-128 over the deciding world's ID,
-   tick and list index (both `u64`). Each new asker keeps the first free row.
-   Its index is `asker`. With no row, wait.
+   tick and list index (both `u64`). A new asker gets a row, whose index is `asker`. With no row, wait.
 3. A script takes only the first question while idle. Other questions wait even
    if sealed together. Keep `runs` until the tick in which the script returns.
    If an edit stops it, clear `runs` and set `decided` to the question number
    minus one so the question comes again.
 4. At its next instant the asker accepts a matching decision (`decided == asked`)
    with a result if required. Copy the number to `answered` and clear `waits`.
+
+A row has to stay only from the decision until its asker has the answer. A new asker gets
+a free row first, then one of a world that is gone, then any other that need not stay.
+The input names the row, and a row that is given away keeps nothing of its last asker.
 
 The next question acknowledges the last answer. At equal rates a question from tick `t`
 normally gets its answer at `t + 2`. A question waits across saves if the peer stops
@@ -192,11 +194,12 @@ SHA-256(tag("puck.started.v1") ‖ maker ‖ u32 length of source ‖ u32 place 
   and resumes ticking when no port starts worlds from it.
 - The first tick comes with the [next instant](#4-lease-and-checkpoint) of its own rate. Fixed runs wait for preparation.
   Live play may defer the start for lack of space or when worlds use over 75% of the time.
-- Resolve ports through the maker and its ancestors first, then standalone worlds.
-- Stop ticking on the answer. Remove the world and its descendants when the question closes.
+- Resolve ports and asks through the maker and its ancestors first, then standalone worlds.
+- Stop ticking on the answer. Remove the world and its descendants when the question closes,
+  and with them the questions that they have open.
 
 The first save adds the world to the [index](release.md#4-the-install-record-and-the-selector).
-Keep it there until the maker saves without the question. A crash can separate the saves.
+The save in which the maker no longer has the question takes it out.
 
 | Maker's save | Started world's save | On resume |
 |---|---|---|
@@ -206,6 +209,20 @@ Keep it there until the maker saves without the question. A crash can separate t
 
 If the maker cannot run, keep the saves and wait. A recording still plays alone.
 
+### A world for each key
+
+A question to a world [with a key](lang.md#ports) goes to the world whose nonce is the
+first 16 bytes of this digest. The key is the parameter's bytes in the question. The
+maker is the standalone world of the family, which serves as a pattern as above.
+
+```
+SHA-256(tag("puck.keyed.v1") ‖ key)
+```
+
+The first question with a key starts its world as `new` does. This world stays after
+the answer, and a start resumes it without a question. The asker keeps no route to it:
+the question names it.
+
 ### Handing a thing over
 
 Use a question for a transfer. A sample can skip the tick of the handover.
@@ -213,8 +230,8 @@ In the [meadow](../worlds/meadow/meadow.puck), the receiving world accepts a she
 or refuses it. The sender drops its copy only on acceptance. Give the sheep a stable
 identity if a third world follows it. The seat stays with the sender.
 
-The row and question number suppress repeats. [Reconcile saves](#4-lease-and-checkpoint)
-before either world ticks. Independent rollback on two machines can still lose the sheep
+The row and question number suppress repeats, and both worlds [resume](#4-lease-and-checkpoint)
+at one instant. Independent rollback on two machines can still lose the sheep
 if the receiver has acknowledged it without saving.
 
 ### Under an edit

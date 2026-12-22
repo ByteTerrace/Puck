@@ -75,6 +75,9 @@ const usable: u32 = Machine.vectors | (0xFFFF - (1 << 4) - (1 << 5))
 const most_rounds: u32 = 12
 const local_rounds: u32 = 6
 
+// How many points ahead a reload looks for a register that stays free.
+const far: u64 = 63
+
 // Above this many steps nothing is tried in another order.
 const most_reordered: u64 = 8192
 
@@ -111,6 +114,8 @@ struct Work {
   taken: &[u32]        // By point the registers that hold something,
   fixed: &[u32]        // and among them those that the step takes for itself.
   kept: &[u32]         // By step the registers that stay free there for reloads.
+  stays: &[u32]       // By register the value, and 1, that lives in the frame and still is in it.
+  targets: &[bool]     // By label whether something goes there.
   placed: Lists.List(u32)        // The values with a register that may still be needed.
   allowed: u32
   temps: u32           // The number of the first value that is a register for a step.
@@ -338,6 +343,8 @@ positional fn scan(w: &Work) {
   let values = w.values
   for v in 0..length(values) { values[v].own = 0 }
   w.made.slots = 0
+  w.made.saved = 0
+  for s in steps { w.made.saved = w.made.saved | s.reading | s.writing }
   for turn in 0..2 {
     w.placed.count = 0
     for first in w.starting {
@@ -353,6 +360,7 @@ positional fn scan(w: &Work) {
   for v in 0..length(values) {
     let one = w.value(values[v].one)
     values[v].own = one.own
+    w.made.saved = w.made.saved | one.own
     values[v].slot = one.slot
   }
 }
@@ -376,15 +384,16 @@ positional fn is_listed(w: &Work, first: u32, v: u32) -> bool {
   return any(for k in min(first, length(listed))..length(listed) where listed[k].value == v)
 }
 
-// Lists the values in the frame that `s` takes only in registers, those that it reads first.
+// Lists the values in the frame that `s` takes only in registers: those that it reads and that still are in one, the
+// others that it reads, and then those that it writes.
 positional fn list(w: &Work, s: Machine.Step) {
   let first = w.made.reloads.count
   let used = s.used(&w.f)
   let defined = s.defined(&w.f)
-  for turn in 0..2 {
-    for o in if turn == 0 then used else defined {
-      if o.asks & .register == .none or o.value >= w.temps or w.value(o.value).own != 0 { continue }
-      if w.is_listed(first, o.value) { continue }
+  for turn in 0..3 {
+    for o in if turn < 2 then used else defined {
+      if o.asks & .register == .none or not w.in_slot(o.value) or w.is_listed(first, o.value) { continue }
+      if turn == 0 and w.still(o.value) == 0 { continue }
       let before = any(for u in used where u.value == o.value)
       let after = any(for d in defined where d.value == o.value)
       w.add(&w.made.reloads, Reload(o.value, Machine.nothing, before, after))
@@ -392,64 +401,124 @@ positional fn list(w: &Work, s: Machine.Step) {
   }
 }
 
+// The register that the value `v` still is in, though it lives in the frame, or 0.
+positional fn still(w: &Work, v: u32) -> u32 {
+  var own: u32 = 0
+  for r in 0..32 { if (w.stays[r] else 0) == wrap(v + 1) { own = 1 << r } }
+  return own
+}
+
+// Forgets what is in the registers `taken`.
+positional fn lose(w: &Work, taken: u32) {
+  let stays = w.stays
+  for r in 0..min(length(stays), 32) { if taken & (1 << r) != 0 { stays[r] = 0 } }
+}
+
+// The one among the registers `open` in which a value stays the longest behind the step `n`: one that nothing else
+// takes soon, none that holds another value if there is a choice, and even less one that the function would have to
+// save for this.
+positional fn longest(w: &Work, open: u32, n: u32) -> u32 {
+  var others: u32 = 0
+  for r in 0..32 { if (w.stays[r] else 0) != 0 { others = others | (1 << r) } }
+  let saves = open & ~(preserved & ~w.made.saved)
+  var left = if saves != 0 then saves else open
+  if left & ~others != 0 { left = left & ~others }
+  let ahead = w.taken[2 * u64(n) + 1..] else w.taken[0..0]
+  for k in 0..min(length(ahead), far) {
+    let next = left & ~ahead[k]
+    if next == 0 { break }
+    left = next
+  }
+  return pick(left, false)
+}
+
 // Names a register for each value in the frame that a step takes only in one. Where none is free, it keeps one free
-// there for the next round. Returns whether all have one.
+// there for the next round. Returns whether all have one. Up to the next copy, call, jump or label that something goes
+// to, a value is not read again from its slot as long as nothing takes the register that it had.
 positional fn reload(w: &Work) -> bool {
   let steps = w.f.steps
   let made = &w.made
   var fits = true
   made.temps.count = 0
   made.reloads.count = 0
+  w.lose(greatest(u32))
   for n in 0..length(steps) {
     let s = steps[n]
     let given = &made.given[n] else { return false }
     let first = made.reloads.count
     let kept = w.kept[n] else 0
-    var taken = s.reading | s.writing | kept
+    var held = s.reading | s.writing | kept
     given.temps = made.temps.count
     given.reloads = first
+    given.count = 0
     for _ in 0..u32(s.temps) + s.vector_temps {
       let temp = w.value(sat(w.temps + made.temps.count)).own
-      taken = taken | temp
+      held = held | temp
       w.add(&made.temps, wrap(tzcnt(temp)))
     }
-    if made.slots > 0 and not s.what.takes_slots() { w.list(s) }
+    if made.slots == 0 or (s.what == .label and not (w.targets[s.label] else true)) { continue }
+    if s.what.takes_slots() or s.what == .label or s.what == .jump {
+      w.lose(greatest(u32))
+      continue
+    }
+    let (reading, writing) = (w.taken[2 * n] else 0, w.taken[2 * n + 1] else 0)
+    w.lose((reading & ~kept) | s.reading | s.writing)
+    w.list(s)
     given.count = sat(made.reloads.count - first)
     // The registers still free while the step reads, and while it writes.
-    var before = (usable & w.allowed & ~(w.taken[2 * n] else 0)) | kept
-    var after = (usable & w.allowed & ~(w.taken[2 * n + 1] else 0)) | kept
-    // What the step writes may take the register of what it reads first, as it does where that is needed no longer.
-    var near = Machine.nothing
-    if let u = s.used(&w.f)[0] { near = u.value }
+    var before = (usable & w.allowed & ~reading) | kept
+    var after = (usable & w.allowed & ~writing) | kept
+    let defined = s.defined(&w.f)
+    let used = s.used(&w.f)
     var failed: u32 = 0
     for k in first..made.reloads.count {
       let r = &made.reloads.items[k] else { return false }
       let all = w.value(r.value).shape.registers()
       var open = all & (if r.before then before else all) & (if r.after then after else all)
       // Not those of what is read after it was written, or of what is written before it is read.
-      let defined = s.defined(&w.f)
       for i in 0..min(length(defined), 2) {
         let d = defined[i].value
-        for u in s.used(&w.f) {
+        for u in used {
           if u.asks & (if i == 0 then .after_first else .after_second) == .none { continue }
           if d == r.value { open = open & ~w.during(first, u.value) }
           if u.value == r.value { open = open & ~w.during(first, d) }
         }
       }
-      let same = if r.before then 0 else open & w.during(first, near)
-      let mine = pick(if same != 0 then same else open, false)
-      if mine != 0 {
-        r.register = wrap(tzcnt(mine))
-        if r.before { before = before & ~mine }
-        if r.after { after = after & ~mine }
+      // The one that it still is in. What is only written may take the one that the first input was read into.
+      var near = w.still(r.value)
+      if not r.before {
+        near = 0
+        if let u = used[0] { if w.in_slot(u.value) { near = w.during(first, u.value) } }
+      }
+      let mine = if open & near != 0 then open & near else w.longest(open, wrap(n))
+      if mine == 0 {
+        let next = pick(usable & all & ~held, true)
+        if next == 0 { w.fail(.reload, wrap(n)) }
+        failed = failed | next
         continue
       }
-      let next = pick(usable & all & ~taken, true)
-      if next == 0 { w.fail(.reload, wrap(n)) }
-      failed = failed | next
-      fits = false
+      r.register = wrap(tzcnt(mine))
+      made.saved = made.saved | mine
+      if r.before { before = before & ~mine }
+      if r.after { after = after & ~mine }
     }
-    w.kept[n] = kept | failed else { return false }
+    if failed != 0 {
+      w.kept[n] = kept | failed else { return false }
+      fits = false
+      continue
+    }
+    for k in first..made.reloads.count {
+      if let r = &made.reloads.items[k] { r.before = r.before and w.still(r.value) != r.own() }
+    }
+    w.lose(writing & ~kept)
+    for d in defined { w.lose(w.still(d.value)) }
+    for k in first..made.reloads.count {
+      let r = made.reloads.items[k] else { return false }
+      w.lose(r.own() | w.still(r.value))
+      // A branch may be left out, and its reloads with it.
+      if s.what == .branch or writing & ~kept & r.own() != 0 { continue }
+      w.stays[r.register] = wrap(r.value + 1) else { return false }
+    }
   }
   return fits
 }
@@ -512,6 +581,9 @@ positional fn begin(w: &Work) -> bool {
   w.kept = room([u32; length(steps)], &from) else { return false }
   w.made.homes = room([Home; w.temps], &from) else { return false }
   w.made.given = room([Given; length(steps)], &from) else { return false }
+  w.stays = room([u32; 32], &from) else { return false }
+  w.targets = room([bool; w.f.labels], &from) else { return false }
+  for s in steps { if s.what.jumps() { w.targets[s.label] = true else { return false } } }
   // The link with the number 0 is none.
   w.add(&w.links, Link(to = 0, next = 0, tie = .wish))
   var v = w.temps
@@ -533,11 +605,11 @@ positional fn begin(w: &Work) -> bool {
 
 // Chooses for the steps of `f` as they stand. Of the registers it uses those in `allowed`.
 positional fn solve(f: &Machine.Function, allowed: u32, to: &Choice, from: &Memory.Source) {
+  to.fault = .room
   let w = stack(Work)
   w.f = f
   w.from = from
   w.allowed = allowed
-  to.fault = .room
   if not w.begin() { return }
   w.wishes()
   w.join()
@@ -569,11 +641,8 @@ positional fn solve(f: &Machine.Function, allowed: u32, to: &Choice, from: &Memo
   if w.full or w.lives.full { return }
   if not fits { w.fail(.rounds, 0) }
 
-  for s in steps { made.saved = made.saved | s.reading | s.writing }
-  for r in made.reloads.used() { made.saved = made.saved | r.own() }
   for v in 0..length(w.values) {
     let own = w.values[v] else { return }
-    made.saved = made.saved | own.own
     if v >= w.temps { continue }
     if own.one == v and own.own == 0 { made.spilled = sat(made.spilled + w.life(wrap(v)).uses) }
     let number: u32 = if own.own != 0 then wrap(tzcnt(own.own)) else own.slot

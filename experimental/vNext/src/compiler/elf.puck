@@ -132,7 +132,7 @@ enum Name: u32 {
   titles = 17
 }
 
-// What the table of sections says of each part, whatever the program: `link` is the part that it refers to, and `entry`
+// What the table of sections says of each part, whatever the program: [link] is the part that it refers to, and [entry]
 // the size of an element.
 positional struct Form {
   title: [u8]
@@ -226,7 +226,7 @@ positional fn next_page(f: &File, part: Name) {
   f.next(part)
 }
 
-// Moves the tape on by the `bytes` of a record and returns where it belongs.
+// Moves the tape on by the [bytes] of a record and returns where it belongs.
 positional fn place(f: &File, bytes: u32 in 0..=64) -> ptr {
   let at = f.tape.used
   f.tape.skip(bytes)
@@ -234,7 +234,7 @@ positional fn place(f: &File, bytes: u32 in 0..=64) -> ptr {
   return address(room)
 }
 
-// Writes `text` with a zero byte behind it, and returns where it lies in the part.
+// Writes [text] with a zero byte behind it, and returns where it lies in the part.
 positional fn put_string(f: &File, text: [u8]) -> u32 {
   let at = sat(f.tape.used - f.at(f.part))
   f.tape.put(text)
@@ -266,7 +266,7 @@ positional fn put_needs(f: &File, image: &Executables.Image) -> u32 {
   for p in 0..length(pairs) {
     let library = pairs[p].library
     if any(for one in pairs[0..p] { one.library == library }) { continue }
-    libraries = wrap(libraries + 1)
+    wrap(libraries += 1)
     var left = count(for one in pairs where one.library == library)
     let past = size(Need) + size(Version) * left
     let last = f.tape.used + past == f.end_of(.needs)
@@ -275,7 +275,7 @@ positional fn put_needs(f: &File, image: &Executables.Image) -> u32 {
     for q in p..length(pairs) {
       let one = pairs[q]
       if one.library != library { continue }
-      left = sat(left - 1)
+      sat(left -= 1)
       Version(f.place(size(Version))) = Version(
         hash = hash_of(image.text(one.version)),
         number = clamp(q + 2),
@@ -307,7 +307,7 @@ const after_return = [0x0Bu8]
 // The entry of the program has no caller.
 const outermost = [0x07u8, 16]
 
-// Moves the place that the next operations speak of on by `by` bytes of code.
+// Moves the place that the next operations speak of on by [by] bytes of code.
 positional fn advance(t: &Executables.Tape, by: u32) {
   if by < 64 {
     t.put_low(0x40 | by, 1)
@@ -549,9 +549,9 @@ positional fn put_headers(f: &File, entry: u32) {
   f.load(.stack, .read | .write, 0, 0, 0, 16)
 }
 
-/// Makes the file of the program `image`. Everything that it needs and the file itself is room from `from`, and the
-/// file is what was taken last. Returns `none` for a program that has no such file, which it tells to `told`, and if
-/// `from` has no room, which it does not tell.
+/// Makes the file of the program [image]. Everything that it needs and the file itself is room from [from], and the
+/// file is what was taken last. Returns `none` for a program that has no such file, which it tells to [told], and if
+/// [from] has no room, which it does not tell.
 export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Writer) -> &[u8]? {
   let slots = stack(Executables.Slots)
   if not slots.bind(image = &image, folded = false, from = &from, told = &told) { return none }

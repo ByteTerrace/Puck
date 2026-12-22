@@ -117,7 +117,7 @@ static class RuleLaws {
         BigInteger Number(PType t) {
             var (low, high) = Ends(t);
             var one = rng.Next(5) switch {
-                0 => rng.Next(4),
+                0 => rng.Next(-1, 4),
                 1 => rng.Next(-9, 70),
                 2 => t.IsFixed ? BigInteger.One << Fixed.Bits(t.Kind) : (BigInteger.One << rng.Next(t.Width)) - rng.Next(2),
                 3 => -(BigInteger.One << rng.Next(t.Width)),

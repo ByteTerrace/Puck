@@ -64,7 +64,11 @@ public sealed record PlanExport(string Key, Digest Layout, uint Offset, uint Siz
 /// <param name="QuestionAt">Offset in the record of the optional question.</param>
 /// <param name="AnswerAt">Offset in the record of the optional answer.</param>
 /// <param name="New">Whether each question starts a world of its own, which ends with the answer.</param>
-public sealed record Ask(string Key, Digest Question, Digest Answer, uint Offset, uint Places, uint Stride, uint QuestionAt, uint AnswerAt, bool New, string Source) {
+/// <param name="KeyAt">Offset in the optional question of the key of the world that it goes to.</param>
+/// <param name="KeyBytes">Size of that key, or 0 if the family has one world, or one for each question.</param>
+public sealed record Ask(string Key, Digest Question, Digest Answer, uint Offset, uint Places, uint Stride, uint QuestionAt, uint AnswerAt, bool New, uint KeyAt, uint KeyBytes, string Source) {
+    /// <summary>Whether questions start worlds, so that the family's own world only gives them their plan.</summary>
+    public bool Begins => New || KeyBytes > 0;
     /// <summary>The family that the port names.</summary>
     public string Family => Source.Split('.')[0];
     /// <summary>Offset of an ask's first record after the bound world's id. Each record begins with the ticks <c>asked</c> and <c>answered</c>, and then <c>waits</c>.</summary>
@@ -84,9 +88,9 @@ public sealed record Answer(string Key, Digest Question, Digest Reply, uint Bloc
     /// <summary>Most askers of all functions of a world, and most places of all its asks, because a <see cref="TickInput"/> counts its lists in 16 bits.</summary>
     public const uint Most = ushort.MaxValue;
 }
-public sealed record MigrationEntry(Digest From, Seq<MigrationOp> Program) {
+public sealed record MigrationEntry(Digest From, Seq<byte> Program) {
     /// <summary>Marks a block that ran this migration or began afterwards. The marker names no source arena and contains no operations.</summary>
-    public static MigrationEntry Done(string block, string migrate) => new(Hash.Tagged("puck.migrated.v1", new ByteWriter().Str(block).Bytes(Encoding.UTF8.GetBytes(migrate)).ToArray()), Seq<MigrationOp>.Empty);
+    public static MigrationEntry Done(string block, string migrate) => new(Hash.Tagged("puck.migrated.v1", new ByteWriter().Str(block).Bytes(Encoding.UTF8.GetBytes(migrate)).ToArray()), MigrationProgram.Empty);
 }
 
 /// <summary>Defines declared tick and frame time limits (in nanoseconds) for a device profile.</summary>
@@ -141,9 +145,6 @@ public sealed record Plan(
 
     public Digest Hash => Digest.Of(Encode());
 
-    /// <summary>Gets initializer calls listed in the genesis migration entry (keyed by <see cref="Digest.Zero"/>).</summary>
-    public IEnumerable<MigrationOp.Begin> Begins => Migrations.FirstOrDefault(m => m.From == Digest.Zero)?.Program.OfType<MigrationOp.Begin>() ?? [];
-
     public Digest SimPlan => Formats.Hash.Tagged("puck.simplan.v1", new ByteWriter().U32((uint)Kind).U32((uint)Os).Bytes(SimSection()).ToArray());
 
     public Digest PresentSchema => Formats.Hash.Tagged("puck.present.v1", PresentSection());
@@ -152,7 +153,7 @@ public sealed record Plan(
     /// Returns the migration program from arena digest <paramref name="from"/>, or <see langword="null"/> if the arena layout is unchanged.
     /// </summary>
     /// <remarks>Throws <c>PLN10</c> if the arena changes and no migration entry matches <paramref name="from"/>.</remarks>
-    public Seq<MigrationOp>? MigrationFrom(Digest from) {
+    public Seq<byte>? MigrationFrom(Digest from) {
         if (from == ArenaDigest) {
             return null;
         }
@@ -215,7 +216,7 @@ public sealed record Plan(
         }
         w.U32(Asks.Count);
         foreach (var a in Asks) {
-            w.Str(a.Key).D(a.Question).D(a.Answer).U32(a.Offset).U32(a.Places).U32(a.Stride).U32(a.QuestionAt).U32(a.AnswerAt).U16(a.New ? 1 : 0).Str(a.Source);
+            w.Str(a.Key).D(a.Question).D(a.Answer).U32(a.Offset).U32(a.Places).U32(a.Stride).U32(a.QuestionAt).U32(a.AnswerAt).U16(a.New ? 1 : 0).U32(a.KeyAt).U32(a.KeyBytes).Str(a.Source);
         }
         w.U32(Answers.Count);
         foreach (var a in Answers) {
@@ -224,7 +225,7 @@ public sealed record Plan(
         w.U32(Migrations.Count);
         foreach (var m in Migrations) {
             w.D(m.From);
-            MigrationOp.Write(w, m.Program);
+            w.Bytes(m.Program.ToArray());
         }
         return w.ToArray();
     }
@@ -330,7 +331,7 @@ public sealed record Plan(
         }
         var asks = new Ask[Count(ref r, "asks")];
         for (var i = 0; i < asks.Length; i++) {
-            asks[i] = new Ask(r.Str("ask key", "PLN99"), r.D("question layout"), r.D("answer layout"), r.U32("ask offset"), r.U32("ask places"), r.U32("ask stride"), r.U32("question offset"), r.U32("answer offset"), Flag(ref r, "whether an ask starts worlds"), r.Str("ask source", "PLN99"));
+            asks[i] = new Ask(r.Str("ask key", "PLN99"), r.D("question layout"), r.D("answer layout"), r.U32("ask offset"), r.U32("ask places"), r.U32("ask stride"), r.U32("question offset"), r.U32("answer offset"), Flag(ref r, "whether an ask starts worlds"), r.U32("key offset"), r.U32("key size"), r.Str("ask source", "PLN99"));
         }
         var answers = new Answer[Count(ref r, "answers")];
         for (var i = 0; i < answers.Length; i++) {
@@ -340,7 +341,7 @@ public sealed record Plan(
         var nMig = Count(ref r, "migrations");
         for (var i = 0; i < nMig; i++) {
             var from = r.D("migration from");
-            migrations.Add(new MigrationEntry(from, MigrationOp.Read(ref r)));
+            migrations.Add(new MigrationEntry(from, MigrationProgram.Read(ref r, arena, blocks.ToArray())));
         }
         Require.That(r.Position == 32 + simSize, "PLN99", $"Simulation section ended at byte {r.Position}, expected {32 + simSize}. Compose the plan again.");
         var pSize = r.U32("present size");
@@ -513,9 +514,6 @@ public sealed record Plan(
         for (var i = 1; i < PresentFields.Count; i++) {
             Require.That(PresentFields[i].To > PresentFields[i - 1].To, "PLN09", $"Present fields are unsorted or contain duplicate destination offset {PresentFields[i].To}. Compose the plan again.");
         }
-        foreach (var m in Migrations) {
-            MigrationOp.Check(m.Program, this);
-        }
     }
 
     /// <summary>Validates the sizes of seats, ports, exports, asks and answers once layout descriptors are loaded.</summary>
@@ -534,6 +532,7 @@ public sealed record Plan(
                 $"Port `{p.Key}` at offset {p.Offset} exceeds the {Blocks[0].Size}-byte `_world` block. Compose the plan again.");
         }
         foreach (var a in Asks) {
+            Require.That(a.KeyBytes == 0 || !a.New && (ulong)a.KeyAt + a.KeyBytes <= (ulong)layouts(a.Question).Size, "PLN16", $"Ask `{a.Key}` has a key of {a.KeyBytes} bytes at {a.KeyAt} that its question does not hold. Compose the plan again.");
             Require.That(Math.Max((long)a.QuestionAt + layouts(a.Question).Size, (long)a.AnswerAt + layouts(a.Answer).Size) <= a.Stride, "PLN08",
                 $"Question or answer of ask `{a.Key}` exceeds its {a.Stride}-byte record. Compose the plan again.");
         }

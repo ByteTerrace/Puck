@@ -82,7 +82,7 @@ struct Headers {
 
 flags Traits: u32 { none = 0 code = 0x20 data = 0x40 execute = 0x20000000 read = 0x40000000 write = 0x80000000 }
 
-// `size` bytes of memory from `at` on, from `held` bytes of the file from `offset` on.
+// [size] bytes of memory from [at] on, from [held] bytes of the file from [offset] on.
 struct Section {
   name: u64 = 0
   size: u32 = 0
@@ -142,7 +142,7 @@ positional fn end(f: &File) {
 positional fn next(f: &File, name: [u8], traits: Traits) -> u32 {
   f.end()
   f.sections[f.count] = Section(
-    name = (load(u64, name) else 0),
+    name = load(u64, name) else 0,
     at = clamp(f.at),
     offset = clamp(f.tape.used),
     traits = traits,
@@ -156,7 +156,7 @@ positional fn place(f: &File) -> u32 {
   return wrap(last.at + f.tape.used - last.offset)
 }
 
-// What was written from `at` on, or nothing.
+// What was written from [at] on, or nothing.
 positional fn since(f: &File, at: u32) -> Directory {
   let size = sat(f.place() - at)
   return if size == 0 then Directory() else Directory(at = at, size = size)
@@ -213,7 +213,7 @@ positional fn put_imports(f: &File, image: &Executables.Image, slots: &Executabl
       for k in 0..length(imports) {
         if (library[k] else 0) != l { continue }
         if round == 0 { slots.places[k] = f.place() else { return } }
-        t.put_low((f.symbol_at[k] else 0), 8)
+        t.put_low(f.symbol_at[k] else 0, 8)
       }
       t.skip(8)
     }
@@ -224,9 +224,9 @@ positional fn put_imports(f: &File, image: &Executables.Image, slots: &Executabl
   for l in 0..length(libraries) {
     t.put_low(wrap(i64(row + rows)), 4)              // Where its names lie
     t.skip(8)                                        // No time and no chain
-    t.put_low((f.library_at[l] else 0), 4)           // Where its own name does
+    t.put_low(f.library_at[l] else 0, 4)           // Where its own name does
     t.put_low(wrap(i64(row)), 4)                     // Where its slots do
-    row = wrap(row + 8 * (u64(count(for home in library where home == l)) + 1))
+    wrap(row += 8 * (u64(count(for home in library where home == l)) + 1))
   }
   t.skip(20)
   f.imports = f.since(libraries_at)
@@ -244,7 +244,7 @@ positional fn put_imports(f: &File, image: &Executables.Image, slots: &Executabl
   }
 }
 
-// Writes the last section, the resources that say `who` the program is if that names its file, and ends it.
+// Writes the last section, the resources that say [who] the program is if that names its file, and ends it.
 positional fn put_identity(f: &File, who: &Resources.Identity) {
   if who.file != "" {
     let at = f.next(".rsrc\0\0\0", .data | .read)
@@ -282,9 +282,9 @@ positional fn put_sections(f: &File, image: &Executables.Image, slots: &Executab
   f.put_identity(&who)
 }
 
-/// Makes the file of the program `image`, which says who it is if `who` names its file. Everything that it needs and
-/// the file itself is room from `from`, and the file is what was taken last. Returns `none` for a program that has no
-/// such file, which it tells to `told`, and if `from` has no room, which it does not tell.
+/// Makes the file of the program [image], which says who it is if [who] names its file. Everything that it needs and
+/// the file itself is room from [from], and the file is what was taken last. Returns `none` for a program that has no
+/// such file, which it tells to [told], and if [from] has no room, which it does not tell.
 export fn write(
   image: &Executables.Image,
   subsystem: Subsystem,
@@ -316,7 +316,7 @@ export fn write(
 
 // ---- A file that is already there
 
-// Returns how many bytes of `file` are the program: all, or those before its certificates, which are the last thing in
+// Returns how many bytes of [file] are the program: all, or those before its certificates, which are the last thing in
 // a signed file. Returns `none` where what stands there is no row of certificates up to the end.
 fn program_bytes(file: [u8], certificates: Directory) -> u64? {
   if certificates == Directory() { return length(file) }
@@ -336,7 +336,7 @@ fn program_bytes(file: [u8], certificates: Directory) -> u64? {
   return start
 }
 
-// Returns the headers of `file` if they lie where `write` puts them.
+// Returns the headers of [file] if they lie where [write] puts them.
 positional fn headers_of(file: [u8]) -> Headers? {
   let before = file[0..file_page] else { return none }
   if load(u32, before[0x3C..]) != headers_at { return none }
@@ -344,22 +344,22 @@ positional fn headers_of(file: [u8]) -> Headers? {
   return if headers.signature == 0x00004550 and headers.magic == 0x020B then headers else none
 }
 
-// Returns row `i` of the table of the sections.
+// Returns row [i] of the table of the sections.
 positional fn row_of(file: [u8], i: u32) -> [u8]? {
   let at = sections_at + size(Section) * i
   let row = file[at..at + size(Section)] else { return none }
   return row
 }
 
-/// Returns whether `file`, a program with the headers of `write`, has certificates. It does not say what they are
+/// Returns whether [file], a program with the headers of [write], has certificates. It does not say what they are
 /// worth.
 export fn is_signed(file: [u8]) -> bool {
   let was = headers_of(file) else { return false }
   return was.certificates != Directory()
 }
 
-// Makes the file of the program in `file` once more, with the identity `who`: with the same sections before the last,
-// the same entry and the same directories. Everything else is as `write` makes it, whatever `file` holds there.
+// Makes the file of the program in [file] once more, with the identity [who]: with the same sections before the last,
+// the same entry and the same directories. Everything else is as [write] makes it, whatever [file] holds there.
 positional fn remake(file: [u8], who: &Resources.Identity, from: &Memory.Source) -> &[u8]? {
   let was = headers_of(file) else { return none }
   let count = was.section_count
@@ -385,9 +385,9 @@ positional fn remake(file: [u8], who: &Resources.Identity, from: &Memory.Source)
   return f.tape.to
 }
 
-/// Makes `file`, a program that `write` made with an identity and that may be signed since, once more without a
-/// signature, and with the version that `version` and `text` say unless `version` is empty. Returns `none` for any
-/// other file, and for a version that cannot be, which it tells to `told`, and if `from` has no room.
+/// Makes [file], a program that [write] made with an identity and that may be signed since, once more without a
+/// signature, and with the version that [version] and [text] say unless [version] is empty. Returns `none` for any
+/// other file, and for a version that cannot be, which it tells to [told], and if [from] has no room.
 export fn stamp(file: [u8], version: [u8], text: [u8], from: &Memory.Source, told: &Texts.Writer) -> &[u8]? {
   let was = headers_of(file) else { return none }
   let whole = program_bytes(file = file, certificates = was.certificates) else { return none }
@@ -399,7 +399,7 @@ export fn stamp(file: [u8], version: [u8], text: [u8], from: &Memory.Source, tol
   let who = stack(Resources.Identity)
   if not Resources.read(section = held, who = &who, from = &from) { return none }
 
-  // It is a file of `write` if it comes out the same, but for what a signature changes in the headers.
+  // It is a file of [write] if it comes out the same, but for what a signature changes in the headers.
   let same = remake(file, &who, &from) else { return none }
   let headers = address(same) + headers_at
   if whole != length(file) {

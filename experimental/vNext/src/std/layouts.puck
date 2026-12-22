@@ -6,19 +6,20 @@ import Views
 import Integers
 import Measures
 
-/// Opened layout descriptor. `text` must remain valid for the lifetime of the `Layout`.
+/// Opened layout descriptor. [text] must remain valid for the lifetime of the [Layout].
 export struct Layout {
   bytes: u32           /// total value size in bytes
   align: u32
   types: &[Type]       /// constituent types in topological order (children before parents)
-  root: u32            /// index of the root struct type in `types` (always the last entry)
+  root: u32            /// index of the root struct type in [types] (always the last entry)
   text: [u8]           /// backing descriptor bytes referenced by all offsets
   image: [u8]          // Non-zero default-image runs encoded as (offset, length[, count, stride], bytes).
   runs: u32
 }
-/// One type node within an opened `Layout`.
+/// One type node within an opened [Layout].
 export struct Type {
   kind: Kind bytes: u32 align: u32
+  from: u32            /// descriptor offset of what follows its kind
   bounds: u32          // Descriptor offset of inclusive (low, high) byte ends, or 0 if unbounded.
   names: u32           // Descriptor offset of enum variant lists when discriminants are non-contiguous, or 0.
   held: u32            // Descriptor offset of enum variant lists when any variant carries a payload, or 0.
@@ -78,13 +79,13 @@ export struct Mistake {
 export const widest: u32 = 32
 const deepest: u32 = 16
 
-/// Returns the upper-bound memory size (in bytes) required to open a layout descriptor of `length` bytes, a multiple of
+/// Returns the upper-bound memory size (in bytes) required to open a layout descriptor of [length] bytes, a multiple of
 /// 8.
 export fn room(length: u64 in 0..=greatest(u32)) -> u64 {
   return Integers.align_down(x = size(Layout) + length / 4 * size(Type) + 7, to = 8)
 }
 
-// Bytes of a number of `kind`; 0 for composite types and floats (disallowed in state).
+// Bytes of a number of [kind]; 0 for composite types and floats (disallowed in state).
 fn width(kind: u32) -> u32 in 0..=32 {
   return if kind == u32(Kind.float16) or kind == u32(Kind.float32) then 0 else Measures.width(kind = kind)
 }
@@ -94,17 +95,18 @@ fn extent(of: Type) -> Measures.Extent? {
   let align: u32 in 1..=Measures.most_align = of.align else { return none }
   return Measures.Extent(bytes = bytes, align = align)
 }
-fn stride(of: Type) -> u32 {
+/// Returns the bytes from one element of the type to the next.
+export fn stride(of: Type) -> u32 {
   let all = of.extent() else { return 0 }
   return all.stride()
 }
 // Bytes of a pool before its slots, with its number, and with the count of the pools that it made if its members hold
-// pools (`makes`).
+// pools ([makes]).
 fn heads(slots: u32 in 0..=Measures.most_slots, makes: bool) -> u32 {
   return Measures.numbered(slots = slots) + (if makes then 16 else 8)
 }
 
-/// Parses layout descriptor `text` into `v` using `types` (at least `length(text) / 4` elements).
+/// Parses layout descriptor [text] into [v] using [types] (at least `length(text) / 4` elements).
 export fn open(v: &Layout, types: &[Type], text: [u8]) -> Fault {
   let r = stack(Reader.Cursor)
   r.open(text)
@@ -196,6 +198,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Fault {
   let factual = tag == 27                 // A struct that says facts of its members, which follow it.
   let kind = if bounded then tag >> 8 else if factual then 18 else tag
   let known = Kind(kind) else { return if r.cut then .cut else .kind }
+  one.from = wrap(length(v.text) - length(r.rest))
   one.bounds = 0
   one.facts = 0
   one.zeros = true
@@ -263,7 +266,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Fault {
         let number = r.long()
         if number == 0 { one.zeros = true }
         if number != one.count { one.names = lists }
-        one.count = wrap(one.count + 1)
+        wrap(one.count += 1)
         pass_names(r = &r)
         if form >= 2 and list == 0 {
           let inner = held(r = &r)
@@ -340,7 +343,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Fault {
   let all = Measures.closed(members = members) else { return .size }
   one.bytes = all.bytes
   one.align = all.align
-  one.depth = wrap(one.depth + 1)
+  wrap(one.depth += 1)
   if factual {
     one.facts = wrap(length(v.text) - length(r.rest))
     if not pass_facts(r = &r, bytes = one.bytes) { return .kind }
@@ -350,7 +353,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Fault {
   return if one.depth > deepest then .deep else .none
 }
 
-// Reads past the facts of a struct of `bytes`, and returns whether each names numbers within it.
+// Reads past the facts of a struct of [bytes], and returns whether each names numbers within it.
 fn pass_facts(r: &Reader.Cursor, bytes: u32) -> bool {
   let count = r.half()
   for i in 0..count {
@@ -376,7 +379,7 @@ fn term(r: &Reader.Cursor) -> Term {
   return Term(at = at, bytes = bytes, signed = signed, times = wrap(r.long()))
 }
 
-// The number that a term names in `block`.
+// The number that a term names in [block].
 fn number_at(block: [u8], one: Term) -> i128 {
   let whole = stack([u8; 8])
   let from = block[one.at..] else { return 0 }
@@ -389,7 +392,7 @@ fn number_at(block: [u8], one: Term) -> i128 {
   return if one.signed then high >> past else bits
 }
 
-/// Returns `true` if all `facts` that a struct says hold in `block`, a value of it. Each adds up numbers of the struct,
+/// Returns `true` if all [facts] that a struct says hold in [block], a value of it. Each adds up numbers of the struct,
 /// each times a factor, and a constant, to at most 0 (`spec/layout.md` §4).
 export fn kept(facts: [u8], block: [u8]) -> bool {
   let r = stack(Reader.Cursor)
@@ -400,14 +403,14 @@ export fn kept(facts: [u8], block: [u8]) -> bool {
     var sum: i128 = wrap((u128(high) << 64) | low)
     for k in 0..r.half() {
       let one = term(r = &r)
-      sum = wrap(sum + number_at(block = block, one = one) * one.times)
+      wrap(sum += number_at(block = block, one = one) * one.times)
     }
     if sum > 0 { return false }
   }
   return true
 }
 
-/// Gives each number that `facts` name in `block` the one that it has in `start`.
+/// Gives each number that [facts] name in [block] the one that it has in [start].
 export fn renew(facts: [u8], block: &[u8], start: [u8]) {
   let r = stack(Reader.Cursor)
   r.open(facts)
@@ -439,17 +442,23 @@ export struct Walk {
 /// Bytes that the longest way to a member takes: a key for each level, with a `/` after it.
 export const longest_way: u32 = (deepest + 1) * 65
 
-/// Begins a walk over `block`, a value of the last of `types`. `text` is the descriptor of the types.
+/// Begins a walk over [block], a value of the last of [types]. [text] is the descriptor of the types.
 export fn begin(w: &Walk, types: [Type], text: [u8], block: [u8]) {
   w.types = types
   w.text = text
   w.block = block
   w.depth = 0
   w.broken = Mistake(why = .none, at = 0)
-  w.enter(type = wrap(u32(length(types)) - 1), at = 0)
+  let root: u32 = wrap(u32(length(types)) - 1)
+  w.enter(type = root, at = 0)
+  w.type = root
+  w.at = 0
+  let whole = types[root] else { return }
+  // Neither lanes nor the slots of a pool elsewhere are values to walk.
+  if whole.kind == .vector or whole.kind == .handle { w.levels[0].left = 0 }
 }
 
-/// Writes the keys of the members that lead to `mistake`, with `/` between them, to `out`, and returns their bytes.
+/// Writes the keys of the members that lead to [mistake], with `/` between them, to [out], and returns their bytes.
 export fn way(w: &Walk, mistake: Mistake, out: &[u8; longest_way]) -> u32 in 0..=longest_way {
   var at: u32 in 0..=longest_way = 0
   for k in 0..min(mistake.levels, deepest + 1) {
@@ -521,7 +530,7 @@ export fn advance(w: &Walk) -> bool {
       w.depth = depth - 1
       continue
     }
-    level.left = wrap(level.left - 1)
+    wrap(level.left -= 1)
     let whole = types[level.type] else { return false }
     var type = whole.of
     var at = level.at
@@ -529,11 +538,11 @@ export fn advance(w: &Walk) -> bool {
       let part = field(r = &level.fields)
       level.key = part.key
       type = part.type
-      at = wrap(at + part.offset)
+      wrap(at += part.offset)
     }
     if whole.kind == .named {
       type = level.inner
-      at = wrap(at + whole.room)
+      wrap(at += whole.room)
     }
     let one = types[type] else { return false }
     if whole.kind == .array or whole.kind == .pool {
@@ -574,7 +583,7 @@ fn peopled(pool: [u8], slots: u32) -> Mistake {
   return Mistake(why = .none, at = 0)
 }
 
-/// Clears each name in `block`, a value of the last of `types`, whose place lies beyond its pool. `text` is the
+/// Clears each name in [block], a value of the last of [types], whose place lies beyond its pool. [text] is the
 /// descriptor of the types.
 export fn forget(types: [Type], text: [u8], block: &[u8]) {
   let w = stack(Walk)
@@ -587,8 +596,8 @@ export fn forget(types: [Type], text: [u8], block: &[u8]) {
   }
 }
 
-/// Applies the layout's non-zero default runs over a zeroed `block`. Returns `false` if the result does not hold a
-/// valid value for `v`.
+/// Applies the layout's non-zero default runs over a zeroed [block]. Returns `false` if the result does not hold a
+/// valid value for [v].
 export fn defaults(v: &Layout, block: &[u8]) -> bool {
   let r = stack(Reader.Cursor)
   r.open(v.image)
@@ -602,21 +611,24 @@ export fn defaults(v: &Layout, block: &[u8]) -> bool {
   return v.holds(block)
 }
 
-/// Returns `true` if `block` holds a valid value for `v`: booleans in `0..=1`, no minimum signed fixed-point values,
+/// Returns `true` if [block] holds a valid value for [v]: booleans in `0..=1`, no minimum signed fixed-point values,
 /// valid enum discriminants, in-range bounded values, what structs say of their members, and zeroed padding bytes.
 export fn holds(v: &Layout, block: [u8]) -> bool {
   let w = stack(Walk)
   return mistake(types = v.types, text = v.text, block = block, w = &w).why == .none
 }
 
-/// Finds the first thing for which `block` is no value of the last of `types` (`holds`). `text` is the descriptor of
-/// the types, and `w` then stands where the mistake lies (`way`).
+/// Finds the first thing for which [block] is no value of the last of [types] ([holds]). [text] is the descriptor of
+/// the types, and [w] then stands where the mistake lies ([way]).
 export fn mistake(types: [Type], text: [u8], block: [u8], w: &Walk) -> Mistake {
   let whole = types[wrap(u32(length(types)) - 1)] else { return Mistake(why = .size, at = 0) }
   if length(block) != whole.bytes { return Mistake(why = .size, at = 0) }
   w.begin(types = types, text = text, block = block)
   var covered: u64 = 0
-  while w.advance() bound 4294967295 {
+  // A struct and an array are given out only as what they hold, and any other value also as itself.
+  var itself = whole.kind != .record and whole.kind != .array
+  while itself or w.advance() bound 4294967295 {
+    itself = false
     if w.broken.why != .none { return w.broken }
     let one = types[w.type] else { return w.here(.size) }
     let between = block[covered..w.at] else { return w.here(.size) }
@@ -659,7 +671,7 @@ fn holds_pools(types: [Type], k: u32) -> bool {
   return one.pools
 }
 
-// Whether the pool of `slots` at which `w` stands has a number that the pool around it has given, if one is: that one's
+// Whether the pool of [slots] at which [w] stands has a number that the pool around it has given, if one is: that one's
 // own number and then 1 to as many as it made (`spec/layout.md` §3).
 fn is_made(w: &Walk, slots: u32 in 0..=Measures.most_slots) -> bool {
   let its = number_at_place(block = w.block, at = w.at + u64(Measures.numbered(slots = slots)))
@@ -679,16 +691,16 @@ fn number_at_place(block: [u8], at: u64 in 0..1 << 40) -> u64 {
   return load(u64, bytes)
 }
 
-// What is wrong with the current leaf of `w`.
+// What is wrong with the current leaf of [w].
 fn here(w: &Walk, why: Wrong) -> Mistake { return Mistake(why = why, at = w.at, levels = w.depth + 1) }
 
-// The first byte of `block` at or after `from` that is not zero.
+// The first byte of [block] at or after [from] that is not zero.
 fn stray(block: [u8], from: u64) -> Mistake {
   let at = min(for i in from..length(block) where block[i] != 0) else from
   return Mistake(why = .padding, at = wrap(at))
 }
 
-// Why `number` is no value of `part`, a type of the descriptor `text` that is a number.
+// Why [number] is no value of [part], a type of the descriptor [text] that is a number.
 fn unfit(text: [u8], part: Type, number: [u8]) -> Wrong {
   if not Measures.allowed(kind = u32(part.kind), number = number) { return .number }
   if part.kind == .named and not is_name(text = text, one = part, value = number) { return .variant }

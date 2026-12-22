@@ -1,5 +1,5 @@
-/// Sequential little-endian binary reader. Reading past the end sets `Cursor.cut`, empties `Cursor.rest`, and returns
-/// zero or empty for all subsequent reads so callers can check `Cursor.cut` once per record.
+/// Sequential little-endian binary reader. Reading past the end sets [Cursor.cut], empties [Cursor.rest], and returns
+/// zero or empty for all subsequent reads so callers can check [Cursor.cut] once per record.
 module Reader
 
 export struct Cursor {
@@ -9,13 +9,13 @@ export struct Cursor {
 
 const shown_bytes: [u8] = [2, 0, 'a', 'b', 99]
 
-/// Initializes `r` at the start of `from` with `r.cut` cleared.
+/// Initializes [r] at the start of [from] with [r.cut] cleared.
 export fn open(r: &Cursor, from: [u8]) {
   r.rest = from
   r.cut = false
 }
 
-/// Returns the next `count` bytes and advances `r`, or sets `r.cut` and returns an empty slice if fewer remain.
+/// Returns the next [count] bytes and advances [r], or sets [r.cut] and returns an empty slice if fewer remain.
 export fn take(r: &Cursor, count: u64) -> [u8] {
   let rest = r.rest
   if count > length(rest) {
@@ -27,7 +27,7 @@ export fn take(r: &Cursor, count: u64) -> [u8] {
   return rest[0..count]
 }
 
-/// Advances `r` past `count` bytes, setting `r.cut` if fewer remain.
+/// Advances [r] past [count] bytes, setting [r.cut] if fewer remain.
 export fn skip(r: &Cursor, count: u64) { let _ = r.take(count) }
 
 /// Reads the next unsigned byte (`u8`) widened to `u32`, or `0` if truncated.
@@ -50,16 +50,16 @@ export fn long(r: &Cursor) -> u64 {
   return load(u64, r.take(size(u64))) else 0
 }
 
-/// Reads a `u16` length-prefixed byte slice from `r`.
+/// Reads a `u16` length-prefixed byte slice from [r].
 export fn string(r: &Cursor) -> [u8] { return r.take(r.half()) }
 
-/// Skips a `u16` length-prefixed byte slice in `r`.
+/// Skips a `u16` length-prefixed byte slice in [r].
 export fn skip_string(r: &Cursor) { r.skip(r.half()) }
 
-/// Reads a `u32` length-prefixed byte slice from `r`.
+/// Reads a `u32` length-prefixed byte slice from [r].
 export fn bytes(r: &Cursor) -> [u8] { return r.take(r.word()) }
 
-/// Reads a `u32` entry count. Sets `r.cut` and returns `0` immediately if the count exceeds remaining bytes.
+/// Reads a `u32` entry count. Sets [r.cut] and returns `0` immediately if the count exceeds remaining bytes.
 export fn entries(r: &Cursor) -> u32 {
   let n = r.word()
   if n <= length(r.rest) { return n }

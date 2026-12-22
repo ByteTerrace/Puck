@@ -1,4 +1,4 @@
-/// Formats the tree of `Grammar.parse` into canonical text of 120 columns, counted in characters.
+/// Formats the tree of [Grammar.parse] into canonical text of 120 columns, counted in characters.
 ///
 /// That takes two steps (Wadler, "A prettier printer", and Oppen, "Prettyprinting"). The first goes over the tree and
 /// puts down a document: the tokens and the comments in the order of the text, and between them where a line may end,
@@ -32,7 +32,7 @@ enum Op {
   Note      // a comment at the end of a line, before the token `wide`
   Item      // where the item begins whose first token is `start`
   Shift     // from here on lines begin `start` columns further in, or out where that wraps
-  Group     // up to its `End` all stands on one line if it fits, unless `flag` says that it is broken
+  Group     // up to its [End] all stands on one line if it fits, unless `flag` says that it is broken
   Member    // a group that has to fit with the comment `///` after it
   Hugged    // the arguments of a call whose last one is a block: if they fit, on one line up to that block
   End
@@ -71,7 +71,7 @@ struct Formatter {
   // The page, and where the writer stands on it.
   out: Lists.List(u8)
   frames: Lists.List(Frame)   // the groups around the one that it is in
-  ahead: Lists.List(Frame)    // the same for `fits`, which looks ahead
+  ahead: Lists.List(Frame)    // the same for [fits], which looks ahead
   starts: &[Start]            // by the first token of an item
   begins: u32?                // the item that begins with the next word
   note: Doc?                  // the comment for the end of this line
@@ -82,8 +82,8 @@ struct Formatter {
   filled: u32                 // the columns of the comment `///` that is not at its end yet
 }
 
-// A node in a node, or a token of it that lies in none of them, which has the kind `Missing`: its tokens from `first` to
-// before `end`, and the first node after it.
+// A node in a node, or a token of it that lies in none of them, which has the kind `Missing`: its tokens from [first] to
+// before [end], and the first node after it.
 positional struct Part {
   kind: Grammar.SyntaxKind
   node: u32
@@ -102,13 +102,13 @@ positional fn sign(fm: &Formatter, i: u32) -> Words.TokenKind { return fm.tree.t
 positional fn trivia(fm: &Formatter, i: u32) -> [u8] { return fm.tree.tokens.trivia(i) }
 positional fn fresh(fm: &Formatter, i: u32) -> bool { return fm.tree.tokens.begins_line(i) }
 
-// Whether a comment stands somewhere between the tokens from `first` to before `end`.
+// Whether a comment stands somewhere between the tokens from [first] to before [end].
 positional fn commented(fm: &Formatter, first: u32, end: u32) -> bool {
   for i in sat(first + 1)..end { for byte in fm.trivia(i) { if byte == '/' { return true } } }
   return false
 }
 
-// The part of the node `id` after `last`, in the order of the text. A node with no token in it is left out.
+// The part of the node [id] after [last], in the order of the text. A node with no token in it is left out.
 positional fn next_part(fm: &Formatter, id: u32, last: Part) -> Part? {
   let whole = fm.node(id)
   let at = last.end
@@ -124,7 +124,7 @@ positional fn next_part(fm: &Formatter, id: u32, last: Part) -> Part? {
   return if at < whole.end then Part(.Missing, 0, at, wrap(at + 1), part) else none
 }
 
-// The first part of the node `id`, and no part for one without any.
+// The first part of the node [id], and no part for one without any.
 positional fn first_part(fm: &Formatter, id: u32) -> Part {
   let first = fm.node(id).first
   // The sum in an assignment such as `+=` is no part of its own: the place, the sign, the `=` and the value are.
@@ -142,7 +142,7 @@ positional fn mark(fm: &Formatter, op: Op, flag: bool) { fm.put((op, flag)) }
 positional fn space(fm: &Formatter) { fm.mark(.Space, false) }
 positional fn shift(fm: &Formatter, by: i32) { fm.put((.Shift, false, wrap(by))) }
 
-// Begins a group, which `finish` ends. How it is written may be known only then.
+// Begins a group, which [finish] ends. How it is written may be known only then.
 positional fn begin_group(fm: &Formatter) -> u32 {
   fm.mark(.Group, false)
   return wrap(fm.docs.count - 1)
@@ -157,7 +157,7 @@ positional fn after_remark(fm: &Formatter) -> bool {
   return last.op == .Remark
 }
 
-// Puts down the comment that begins at the byte `from` of what stands before the token `i`, and returns where it ends.
+// Puts down the comment that begins at the byte [from] of what stands before the token [i], and returns where it ends.
 positional fn comment(fm: &Formatter, op: Op, i: u32, from: u32) -> u32 {
   let text = fm.trivia(i)
   var end = from
@@ -172,8 +172,8 @@ positional fn comment(fm: &Formatter, op: Op, i: u32, from: u32) -> u32 {
   return end
 }
 
-// Puts down the comments above the token `i`. An empty line before the first of them stays where `leads` says so, and
-// one after the last where `trails` does.
+// Puts down the comments above the token [i]. An empty line before the first of them stays where [leads] says so, and
+// one after the last where [trails] does.
 positional fn above(fm: &Formatter, i: u32, leads: bool, trails: bool) {
   let text = fm.trivia(i)
   var at: u32 = 0
@@ -188,14 +188,14 @@ positional fn above(fm: &Formatter, i: u32, leads: bool, trails: bool) {
       any = true
       lines = 0
     } else {
-      if text[at] == '\n' { lines = sat(lines + 1) }
+      if text[at] == '\n' { sat(lines += 1) }
       at += 1
     }
   }
   if trails and any and lines > 1 { fm.mark(.Blank, false) }
 }
 
-// Puts down the comment that stands after the token `i` on its line, as `op`.
+// Puts down the comment that stands after the token [i] on its line, as [op].
 positional fn beside(fm: &Formatter, i: u32, op: Op) {
   let next = wrap(i + 1)
   let text = fm.trivia(next)
@@ -208,7 +208,7 @@ positional fn beside(fm: &Formatter, i: u32, op: Op) {
   }
 }
 
-// Puts down the token `i` with the comment beside it.
+// Puts down the token [i] with the comment beside it.
 positional fn bare(fm: &Formatter, i: u32) {
   let text = fm.tree.tokens.text(i)
   if begins(text, "\"\"\"") {
@@ -225,13 +225,13 @@ positional fn token(fm: &Formatter, i: u32) {
   fm.bare(i)
 }
 
-// Whether what ends before the token `i` is the last of its list, whether or not a comma follows.
+// Whether what ends before the token [i] is the last of its list, whether or not a comma follows.
 positional fn ends_list(fm: &Formatter, i: u32) -> bool {
   let next = fm.sign(if fm.sign(i) == .Comma then wrap(i + 1) else i)
   return next == .CloseParen or next == .CloseBracket or next == .CloseBrace
 }
 
-// Puts down the comma `i`. After the last of a list it goes, but not the comments at it.
+// Puts down the comma [i]. After the last of a list it goes, but not the comments at it.
 positional fn comma(fm: &Formatter, i: u32, leads: bool) {
   if not fm.ends_list(i) {
     fm.token(i)
@@ -241,18 +241,18 @@ positional fn comma(fm: &Formatter, i: u32, leads: bool) {
   fm.beside(i, if fm.after_remark() then .Remark else .Note)
 }
 
-// Ends the line before the token `i`, and keeps one empty line there.
+// Ends the line before the token [i], and keeps one empty line there.
 positional fn next_line(fm: &Formatter, i: u32) {
   fm.mark(.Break, true)
   var lines: u32 = 0
   for byte in fm.trivia(i) {
     if byte == '/' and lines > 0 { break }
-    if byte == '\n' { lines = sat(lines + 1) }
+    if byte == '\n' { sat(lines += 1) }
   }
   if lines > 1 { fm.mark(.Blank, false) }
 }
 
-// Says that an item ends before the token `end` which began with the token `first`.
+// Says that an item ends before the token [end] which began with the token [first].
 positional fn ends_at(fm: &Formatter, end: u32, first: u32) {
   let ends = fm.ends
   if end < length(ends) { ends[end] = wrap(first + 1) }
@@ -268,7 +268,7 @@ positional fn part(fm: &Formatter, one: Part) {
   if one.kind == .Missing { token(&fm, one.first) } else { tree(&fm, one.node) }
 }
 
-// Puts down the node `id`.
+// Puts down the node [id].
 positional fn tree(fm: &Formatter, id: u32) { fm.nested(id) else { fm.full = true } }
 
 // The parser nests at most `max_depth` expressions, types and statements, each of a few nodes.
@@ -301,7 +301,7 @@ positional fn nested(fm: &Formatter, id: u32) depth 10 * Grammar.max_depth bound
   }
 }
 
-// Whether a node of the kind `one` begins with a value and goes on with a member, a call or an index of it.
+// Whether a node of the kind [one] begins with a value and goes on with a member, a call or an index of it.
 positional fn goes_on(one: Grammar.SyntaxKind) -> bool {
   return one == .Select or one == .Invoke or one == .Element or one == .Part
 }
@@ -311,7 +311,7 @@ positional fn goes_on(one: Grammar.SyntaxKind) -> bool {
 positional fn going_on(fm: &Formatter, id: u32) {
   // Each of these nodes begins with the one after it.
   var at = id
-  while goes_on(fm.kind(at)) bound Views.most { at = wrap(at + 1) }
+  while goes_on(fm.kind(at)) bound Views.most { wrap(at += 1) }
   tree(&fm, at)
   while at > id bound Views.most {
     at = at - 1
@@ -323,7 +323,7 @@ positional fn going_on(fm: &Formatter, id: u32) {
   }
 }
 
-// Whether a space stands between two neighbours in a node of the kind `within`.
+// Whether a space stands between two neighbours in a node of the kind [within].
 positional fn spaced(fm: &Formatter, within: Grammar.SyntaxKind, a: Part, b: Part) -> bool {
   let left = fm.sign(a.first)
   let right = fm.sign(b.first)
@@ -337,7 +337,8 @@ positional fn spaced(fm: &Formatter, within: Grammar.SyntaxKind, a: Part, b: Par
   if right == .Dot and b.kind == .Missing { return false }
   if b.kind == .Arguments or b.kind == .Parameters { return false }
   if within == .EnumValue or within == .Lineage or within == .Arm { return right != .OpenParen }
-  if within == .Assign { return not lone or right != .Assign }
+  // The name of an argument is a token, and what `+=` adds to a node.
+  if within == .Assign or within == .Argument { return not lone or left == .Name or right != .Assign }
   if within == .Unary { return left == .Name }
   if within == .NamedType { return left == .Comma }
   return within != .ReferenceType
@@ -376,7 +377,7 @@ positional fn plain(fm: &Formatter, id: u32) {
   }
 }
 
-// Puts down what stands in the braces of the node `id`, from the one at `open` on, and returns the one that closes them.
+// Puts down what stands in the braces of the node [id], from the one at [open] on, and returns the one that closes them.
 // Where the author began a line, a line begins, and then the groups around the body are broken too.
 positional fn body(fm: &Formatter, id: u32, open: Part) -> Part {
   let within = fm.kind(id)
@@ -407,7 +408,7 @@ positional fn body(fm: &Formatter, id: u32, open: Part) -> Part {
   fm.shift(-2)
   fm.mark(.Break, true)
   fm.bare(one.first)
-  if broken or fm.opened != before or fm.commented(open.first, one.end) { fm.opened = wrap(fm.opened + 1) }
+  if broken or fm.opened != before or fm.commented(open.first, one.end) { wrap(fm.opened += 1) }
   return one
 }
 
@@ -434,7 +435,7 @@ positional fn chain(fm: &Formatter, id: u32) {
 }
 
 // Puts down a list in brackets. Broken, each element stands on a line of its own, with a comma after the last one where
-// `ends` says so, or as many on a line as fit where it is `packed`.
+// [ends] says so, or as many on a line as fit where it is [packed].
 positional fn several(fm: &Formatter, id: u32, ends: bool, packed: bool, broken: bool) {
   let whole = fm.node(id)
   let close = wrap(whole.end - 1)
@@ -463,7 +464,8 @@ positional fn several(fm: &Formatter, id: u32, ends: bool, packed: bool, broken:
     earlier = fm.opened
     fm.part(one)
     if own != 0 { fm.finish(own, .Group, fm.commented(wrap(one.first - 1), wrap(one.first + 1))) }
-    handed = one.kind == .Argument and fm.kind(wrap(one.node + 1)) == .Handed
+    let given = fm.kind(wrap(one.node + 1))
+    handed = one.kind == .Argument and (given == .Handed or given == .Match)
     hands = hands or handed
     if ends and fm.ends_list(one.end) and fm.sign(one.first) != .Ellipsis { fm.mark(.Comma, false) }
   }
@@ -512,7 +514,7 @@ positional fn operators(fm: &Formatter, id: u32) {
   let same = fm.level(id)
   // The first operand, in the innermost of the nodes: each begins with the one after it.
   var at = wrap(id + 1)
-  while fm.kind(at) == .Binary and fm.level(at) == same bound Views.most { at = wrap(at + 1) }
+  while fm.kind(at) == .Binary and fm.level(at) == same bound Views.most { wrap(at += 1) }
   let group = fm.begin_group()
   tree(&fm, at)
   fm.shift(4)
@@ -563,12 +565,12 @@ positional fn choice(fm: &Formatter, id: u32) {
 positional fn begins(text: [u8], with: [u8]) -> bool { return (text[0..length(with)] else "") == with }
 positional fn is_doc(text: [u8]) -> bool { return begins(text, "///") }
 
-// The bytes of the source that `one` stands for.
+// The bytes of the source that [one] stands for.
 positional fn said(fm: &Formatter, one: Doc) -> [u8] {
   return fm.tree.tokens.source[one.start..one.start + one.length] else ""
 }
 
-// The columns before the comment `note` at the end of a line: as many as in the source, and two at least.
+// The columns before the comment [note] at the end of a line: as many as in the source, and two at least.
 positional fn before_note(fm: &Formatter, note: Doc) -> u32 {
   return max(2, wrap(note.start - fm.tree.tokens.gap(note.wide)))
 }
@@ -581,7 +583,7 @@ positional fn byte(fm: &Formatter, one: u8) {
 }
 positional fn spaces(fm: &Formatter, count: u32) { for _ in 0..count { fm.byte(' ') } }
 
-// Writes `text`, `wide` columns, on a line that begins `by` columns in.
+// Writes [text], [wide] columns, on a line that begins [by] columns in.
 positional fn write(fm: &Formatter, text: [u8], wide: u32, by: u32) {
   // Nothing but a comma may follow a comment on its line.
   if fm.note != none and text != "," { fm.new_line() }
@@ -596,15 +598,15 @@ positional fn write(fm: &Formatter, text: [u8], wide: u32, by: u32) {
   }
   fm.begins = none
   fm.bytes(text)
-  fm.column = wrap(fm.column + wide)
+  wrap(fm.column += wide)
 }
 
 // Ends the line, if anything is written on it.
 positional fn new_line(fm: &Formatter) {
   if not fm.written and fm.note == none { return }
   while fm.out.count > fm.line and fm.out.get(fm.out.count - 1) == ' ' bound Views.most {
-    fm.out.count = wrap(fm.out.count - 1)
-    fm.column = wrap(fm.column - 1)
+    wrap(fm.out.count -= 1)
+    wrap(fm.column -= 1)
   }
   if let note = fm.note {
     fm.note = none
@@ -670,7 +672,7 @@ positional fn fill(fm: &Formatter, text: [u8], by: u32) {
     }
     fm.byte(' ')
     fm.bytes(word)
-    fm.filled = wrap(fm.filled + wide)
+    wrap(fm.filled += wide)
   }
 }
 
@@ -679,7 +681,7 @@ positional fn end_filled(fm: &Formatter) {
   fm.filled = 0
 }
 
-// Writes the comment at `at` in the document on lines of its own.
+// Writes the comment at [at] in the document on lines of its own.
 positional fn remark(fm: &Formatter, at: u32, by: u32) {
   let docs = fm.docs.used()
   let one = docs[at] else { return }
@@ -700,7 +702,7 @@ positional fn remark(fm: &Formatter, at: u32, by: u32) {
   fm.line = fm.out.count
 }
 
-// Writes the string over several lines that is the token `i`. Its lines begin where the line does that it stands on.
+// Writes the string over several lines that is the token [i]. Its lines begin where the line does that it stands on.
 positional fn write_text(fm: &Formatter, i: u32, by: u32) {
   fm.write("\"\"\"", 3, by)
   let rest = stack(Texts.Cursor)
@@ -724,13 +726,13 @@ positional fn write_text(fm: &Formatter, i: u32, by: u32) {
   fm.write("\"\"\"", 3, by)
 }
 
-// How the group `one` in `around` is written, where `fits` says that it fits.
+// How the group [one] in [around] is written, where [fits] says that it fits.
 positional fn frame(around: Frame, one: Doc, fits: bool) -> Frame {
   if one.op == .Hugged { return (around.by, around.flat and fits, fits) }
   return (around.by, not one.flag and (around.flat or fits))
 }
 
-// Whether the group at `at` fits on the line, with what follows it up to where that can end.
+// Whether the group at [at] fits on the line, with what follows it up to where that can end.
 positional fn fits(fm: &Formatter, at: u32, by: u32) -> bool {
   let docs = fm.docs.used()
   let around = fm.frames.used()
@@ -744,18 +746,18 @@ positional fn fits(fm: &Formatter, at: u32, by: u32) -> bool {
     match one.op {
       Word {
         if noted and not one.flag { return true }
-        left = wrap(left - one.wide)
+        wrap(left -= one.wide)
       }
       Space {
         if noted { return true }
-        left = wrap(left - 1)
+        wrap(left -= 1)
       }
       Text { return false }
       Break {
         if not here.flat and not here.hugged { return true }
-        if one.flag { left = wrap(left - 1) }
+        if one.flag { wrap(left -= 1) }
       }
-      Comma { if not here.flat and not here.hugged { left = wrap(left - 1) } }
+      Comma { if not here.flat and not here.hugged { wrap(left -= 1) } }
       Note {
         let text = fm.said(one)
         if group.op == .Member and is_doc(text) {
@@ -772,7 +774,7 @@ positional fn fits(fm: &Formatter, at: u32, by: u32) -> bool {
         if let last = fm.ahead.pop() {
           here = last
         } else {
-          out = wrap(out - 1)
+          wrap(out -= 1)
           here = around[out] else { return true }
         }
       }
@@ -806,7 +808,7 @@ positional fn write_all(fm: &Formatter) {
       // A second comment for the end of a line, such as after a comma that went, has a line of its own.
       Note { if fm.note == none { fm.note = one } else { fm.remark(at, here.by) } }
       Item { fm.begins = one.start }
-      Shift { if not here.hugged { here.by = wrap(here.by + one.start) } }
+      Shift { if not here.hugged { wrap(here.by += one.start) } }
       Group, Member, Hugged {
         if not Rooms.push(to = &fm.frames, item = here, from = &fm.from) { fm.full = true }
         let open = one.flag or (here.flat and one.op != .Hugged)
@@ -817,13 +819,13 @@ positional fn write_all(fm: &Formatter) {
   }
   fm.new_line()
   while fm.out.get(wrap(fm.out.count - 1)) == '\n' bound Views.most {
-    fm.out.count = wrap(fm.out.count - 1)
+    wrap(fm.out.count -= 1)
   }
   fm.byte('\n')
 }
 
-/// Returns the text of `tree`, whose source has no mistake, as it should be written, in room from `from`, or `none` if
-/// `from` has too little room.
+/// Returns the text of [tree], whose source has no mistake, as it should be written, in room from [from], or `none` if
+/// [from] has too little room.
 export fn format(tree: &Grammar.Tree, from: &Memory.Source) -> [u8]? {
   let fm = stack(Formatter)
   fm.tree = tree
@@ -844,7 +846,7 @@ export fn format(tree: &Grammar.Tree, from: &Memory.Source) -> [u8]? {
 
 // ---- examples
 
-// Scans, parses and formats `source`, or gives `none` where it has a mistake or the room is too small.
+// Scans, parses and formats [source], or gives `none` where it has a mistake or the room is too small.
 positional fn formatted(source: [u8], from: &Memory.Source) -> [u8]? {
   let made = stack(Grammar.Parsed)
   if not Grammar.read(source = source, to = &made, from = &from) or made.book.mistakes.count != 0 { return none }

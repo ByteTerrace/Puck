@@ -15,19 +15,19 @@ export const head: u64 = 9
 // Offset of the flags in a tick record, behind the tick.
 const flags_at: u64 = 8
 
-/// Returns `true` if the tick of `record` failed when it was recorded, so that it is the last one.
+/// Returns `true` if the tick of [record] failed when it was recorded, so that it is the last one.
 export fn has_failed(record: [u8]) -> bool {
   let flags = record[flags_at] else { return false }
   return flags & Identities.tick_failed != 0
 }
 
-/// Sets in the first `head` bytes of `record` that its tick failed.
+/// Sets in the first [head] bytes of [record] that its tick failed.
 export fn mark_failed(record: &[u8]) {
   let flags = record[flags_at] else { return }
   record[flags_at] = flags | Identities.tick_failed else { return }
 }
 
-/// Writes the header for tick `t` into `w`, optionally carrying a 32-byte switch `plan` digest (or empty for none). The
+/// Writes the header for tick [t] into [w], optionally carrying a 32-byte switch [plan] digest (or empty for none). The
 /// lists follow: routes, seat commands, samples, new askers, questions and answers, each with its count prefixed.
 export fn begin(w: &Texts.Writer, t: u64, plan: [u8]) {
   w.write_low_bytes(value = t, count = 8)
@@ -35,12 +35,12 @@ export fn begin(w: &Texts.Writer, t: u64, plan: [u8]) {
   w.write(plan)
 }
 
-/// Validates the TickInput for tick `t` at `r` against `p`'s seats and ports (`spec/input.md`). When `alone` is `true`
-/// (replay recordings), rejects any plan-switch flag (`Refusals.Why.not_recorded`) and accepts a tick that failed.
+/// Validates the TickInput for tick [t] at [r] against [p]'s seats and ports (`spec/input.md`). When [alone] is `true`
+/// (replay recordings), rejects any plan-switch flag ([Refusals.Why.not_recorded]) and accepts a tick that failed.
 export fn read(r: &Reader.Cursor, t: u64, p: &Plans.Plan, alone: bool) -> Refusals.Why {
   let tick = r.long()
   let flags = r.byte()
-  // Only the last record of a recording can have failed. `recorded` checks its place.
+  // Only the last record of a recording can have failed. [recorded] checks its place.
   if flags > (if alone then Identities.tick_switches | Identities.tick_failed else Identities.tick_switches) {
     return .flags
   }
@@ -122,7 +122,7 @@ export fn read(r: &Reader.Cursor, t: u64, p: &Plans.Plan, alone: bool) -> Refusa
   return if tick != t then .tick else .none
 }
 
-/// Validates that `input` is a well-formed TickInput for tick `t` with no trailing bytes.
+/// Validates that [input] is a well-formed TickInput for tick [t] with no trailing bytes.
 export fn check(input: [u8], t: u64, p: &Plans.Plan) -> Refusals.Why {
   let r = stack(Reader.Cursor)
   r.open(input)
@@ -130,7 +130,7 @@ export fn check(input: [u8], t: u64, p: &Plans.Plan) -> Refusals.Why {
   return if why == .none and length(r.rest) != 0 then .input_rest else why
 }
 
-// Zero-fills every seat region in `arena` according to `p`, and the answers that the last tick saw (`spec/input.md` §5).
+// Zero-fills every seat region in [arena] according to [p], and the answers that the last tick saw (`spec/input.md` §5).
 fn neutral(p: &Plans.Plan, arena: &[u8]) {
   for seat in p.seats {
     let place = arena[seat.offset..seat.offset + seat.layout.bytes] else { return }
@@ -146,14 +146,14 @@ fn neutral(p: &Plans.Plan, arena: &[u8]) {
   }
 }
 
-// Opens `r` at the lists of a validated `input`.
+// Opens [r] at the lists of a validated [input].
 fn open_lists(r: &Reader.Cursor, input: [u8]) {
   r.open(input)
   r.skip(8)
   if r.byte() == Identities.tick_switches { r.skip(32) }
 }
 
-/// Applies a validated `input` to `arena` (`spec/input.md` §5), except its questions: zero-fills seats without
+/// Applies a validated [input] to [arena] (`spec/input.md` §5), except its questions: zero-fills seats without
 /// commands, binds routed ports, stores samples and answers, and gives new askers their rows. A port without a sample
 /// keeps its last one.
 export fn apply(input: [u8], p: &Plans.Plan, arena: &[u8]) {
@@ -216,7 +216,7 @@ export fn apply(input: [u8], p: &Plans.Plan, arena: &[u8]) {
   }
 }
 
-// Skips a list whose entries have `front` bytes, the length of the rest, and the rest.
+// Skips a list whose entries have [front] bytes, the length of the rest, and the rest.
 fn skip_values(r: &Reader.Cursor, front: u64) {
   for i in 0..Reader.half(r = &r) {
     r.skip(front)
@@ -238,8 +238,8 @@ fn skip_to_questions(r: &Reader.Cursor) {
 // The bytes before the length of a question or an answer: index, asker or place, and number.
 const value_front: u64 = 14
 
-/// Runs the functions that the questions of a validated `input` ask for, one after another in their order
-/// (`spec/input.md` §5). `room` holds one question at a time.
+/// Runs the functions that the questions of a validated [input] ask for, one after another in their order
+/// (`spec/input.md` §5). [room] holds one question at a time.
 export fn decide(input: [u8], p: &Plans.Plan, arena: &[u8], room: &[u8]) {
   if length(p.answers) == 0 { return }
   let r = stack(Reader.Cursor)
@@ -256,8 +256,8 @@ export fn decide(input: [u8], p: &Plans.Plan, arena: &[u8], room: &[u8]) {
 
 // Recording validation and extraction (`spec/input.md` §2).
 
-/// Validates recording `tape` header, world identity `world`, and every record after tick `after` and before tick
-/// `until` against `p`, which plays them. Other ticks belong to the plans of other switches.
+/// Validates recording [tape] header, world identity [world], and every record after tick [after] and before tick
+/// [until] against [p], which plays them. Other ticks belong to the plans of other switches.
 export fn recorded(tape: [u8], world: [u8; 32], p: &Plans.Plan, after: u64, until: u64) -> Refusals.Why {
   if not Identities.is_recording(bytes = tape) { return .input_cut }
   if not Identities.is_recording_of(bytes = tape, id = world) { return .recording }
@@ -281,7 +281,7 @@ export fn recorded(tape: [u8], world: [u8; 32], p: &Plans.Plan, after: u64, unti
   return .none
 }
 
-/// Returns the lists of the tick record starting at `tape`, which has no switch: all of the record after its `head`.
+/// Returns the lists of the tick record starting at [tape], which has no switch: all of the record after its [head].
 export fn lists(tape: [u8]) -> [u8] {
   let all = tape[head..] else { return "" }
   let r = stack(Reader.Cursor)

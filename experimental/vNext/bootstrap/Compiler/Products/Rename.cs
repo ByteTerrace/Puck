@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Puck.Formats;
@@ -6,13 +5,13 @@ using Puck.Pir;
 
 namespace Puck.Compiler;
 
-/// <summary>Renames symbols in code and in the links of comments. Rejects detected changes to code or shader bytes.</summary>
+/// <summary>Renames symbols in code and in the links of comments. Rejects a rename after which anything but a name differs.</summary>
 public sealed partial class ReferencePages {
     readonly Dictionary<string, (Source Source, HashSet<(Span At, string Text)> Edits)> changed = new(StringComparer.Ordinal);
 
-    void Edit(Source source, Span at, string text) {
+    bool Edit(Source source, Span at, string text) {
         if (!changed.TryGetValue(source.Path, out var c)) changed.Add(source.Path, c = (source, []));
-        c.Edits.Add((at, text));
+        return c.Edits.Add((at, text));
     }
 
     /// <summary>
@@ -20,8 +19,8 @@ public sealed partial class ReferencePages {
     /// <c>all @file</c> reads many renames, one <c>name new</c> on each line, all as the names stand before the first of them. <c>anyway @file</c>
     /// writes them without a check, so that what it leaves can be mended by hand after <c>puckc check</c>.
     /// </summary>
-    public static int Rename(IReadOnlyList<IReadOnlyList<string>> programs, string asked, string now, Action<string> say) {
-        var made = new ReferencePages();
+    public static int Rename(IReadOnlyList<IReadOnlyList<string>> programs, string asked, string now, Shelf shelf, Pieces? pieces, Action<string> say) {
+        var made = new ReferencePages { Uncoded = true, Shelf = shelf, Pieces = pieces };
         if (made.Load(programs, out var root) is { Count: > 0 } wrong) {
             foreach (var d in wrong) say($"{d}");
             return 1;
@@ -77,7 +76,7 @@ public sealed partial class ReferencePages {
             return null;
         }
         // Rename matching module items in the interface and its implementations together.
-        var also = of.Path.Length < 2 ? [] : pages.Values.Where(p => p != of.Page && (p.Symbol?.Implements is { } i && (i == of.Page.Name || i == of.Page.Symbol?.Implements) || p.Name == of.Page.Symbol?.Implements)).ToList();
+        var also = of.Path.Length < 2 ? [] : pages.Values.Where(p => p != of.Page && (p.Product?.Implements is { } i && (i == of.Page.Name || i == of.Page.Product?.Implements) || p.Name == of.Page.Product?.Implements)).ToList();
         if (of.Path.Length == 3 && Saved(of) && of.Page.In.Any(u => Is(of, u.Name) && u.From.Syntax.Child(SyntaxKind.Migrate) is { } m && m.Span.Start <= u.Name.At.Start && u.Name.At.End <= m.Span.End)) {
             say($"Rename canceled. Changing `{of.Text}` would alter a `migrate` block and could rerun it on upgraded saves. Keep the migration unchanged while older saves still need it.");
             return null;
@@ -126,6 +125,13 @@ public sealed partial class ReferencePages {
             foreach (var r in n.Page.Notes.Where(r => r.Module == "local" && r.Name == $"{start}")) Edit(source, r.At, now);
             if (n.Item.Kind == SyntaxKind.Parameter) {
                 foreach (var (from, r) in n.Page.In.Where(u => u.Name.Name == n.Path[1] && u.Name.Use == Uses.Calls)) Named_(from, r.At, old, now);
+                foreach (var (from, r) in n.Page.In.Where(u => u.Name.Name == $"{n.Path[1]}.question" && u.Name.Member == old)) Edit(from.Syntax.Tree.Source, r.At, now);
+                // The key of a world has one name, in its head and in each function that it exports.
+                foreach (var top in tops.Where(t => t.Kind == SyntaxKind.World && Checker.NameOf(t, 3) == old)) {
+                    var exported = Exported(top).Select(e => (Of(top, e.Nodes[0].Text), e.TextOf(e.Token(TokenKind.Name)!.Value))).ToHashSet();
+                    if (!exported.Contains((n.Page.Name, n.Path[1])) || !Edit(top.Tree.Source, top.Token(TokenKind.Name, 3)!.Value.Span, now)) continue;
+                    foreach (var other in Names(parameters: true).Where(x => x.Path.Length == 4 && x.Path[3] == old && exported.Contains((x.Page.Name, x.Path[1]))).ToList()) Renamed(other, now);
+                }
             }
             return;
         }
@@ -175,7 +181,7 @@ public sealed partial class ReferencePages {
             // Update the state fields and functions of this module that worlds export.
             foreach (var top in tops.Where(t => t.Kind == SyntaxKind.World)) {
                 foreach (var e in Exported(top).Where(e => e.TextOf(e.Token(TokenKind.Name)!.Value) == old)) {
-                    if (top.All(SyntaxKind.Instance).Any(i => Checker.NameOf(i, 0) == e.Nodes[0].Text && Checker.NameOf(i, i.Token(TokenKind.Colon) is null ? 0 : 1) == n.Page.Name)) Edit(top.Tree.Source, e.Token(TokenKind.Name)!.Value.Span, now);
+                    if (Of(top, e.Nodes[0].Text) == n.Page.Name) Edit(top.Tree.Source, e.Token(TokenKind.Name)!.Value.Span, now);
                 }
             }
         }
@@ -195,6 +201,9 @@ public sealed partial class ReferencePages {
         }
     }
 
+    /// <summary>The module of an instance of a world.</summary>
+    static string? Of(Syntax world, string instance) => world.All(SyntaxKind.Instance).FirstOrDefault(i => Checker.NameOf(i, 0) == instance) is { } i ? Checker.NameOf(i, i.Token(TokenKind.Colon) is null ? 0 : 1) : null;
+
     /// <summary>Returns the values <c>Instance.name</c> that a world exports.</summary>
     static IEnumerable<Syntax> Exported(Syntax world) => world.All(SyntaxKind.Export).Select(WorldChecker.ValueOf).Where(v => v is { Kind: SyntaxKind.Select, Nodes: [{ Kind: SyntaxKind.Name }] } && v.Token(TokenKind.Name) is not null);
 
@@ -212,11 +221,18 @@ public sealed partial class ReferencePages {
         }
     }
 
+    /// <summary>The modules that a loaded world plays.</summary>
+    HashSet<string> Stateful => tops.Where(t => t.Kind == SyntaxKind.World).SelectMany(w => w.All(SyntaxKind.Instance)).Select(i => Checker.NameOf(i, i.Token(TokenKind.Colon) is null ? 0 : 1)!).ToHashSet(StringComparer.Ordinal);
+
     /// <summary>Estimates whether a field, member or variant belongs to state in a loaded world (<c>spec/layout.md §5</c>).</summary>
     bool Saved(Named n) {
-        var played = tops.Where(t => t.Kind == SyntaxKind.World).SelectMany(w => w.All(SyntaxKind.Instance)).Select(i => Checker.NameOf(i, i.Token(TokenKind.Colon) is null ? 0 : 1)).ToHashSet();
-        bool Holds(Ty t) => t switch { Ty.Record r => (r.Home is "" or null ? null : r.Home, r.Name) is var (home, name) && name == n.Path[1] && (home ?? n.Page.Name) == n.Page.Name || r.Members.Any(m => Holds(m.Type)), Ty.Enum e => e.Name == n.Path[1], Ty.Array a => Holds(a.Element), _ => false };
-        return pages.Values.Any(p => played.Contains(p.Name) && p.Symbol is { } s && (p == n.Page && n.Path[1] == "state" || s.Fields.Any(f => Holds(f.Variable.Type))));
+        bool Its(string name, string? home, string at) => name == n.Path[1] && (home is "" or null ? at : home) == n.Page.Name;
+        bool Holds(Ty t, string at) => t switch {
+            Ty.Record r => Its(r.Name, r.Home, at) || r.Members.Any(m => Holds(m.Type, at)), Ty.Enum e => Its(e.Name, e.Home, at) || e.Values.Any(v => v.Of is { } of && Holds(of, at)),
+            Ty.Array a => Holds(a.Element, at), Ty.Population p => Holds(p.Element, at), Ty.Maybe m => Holds(m.Of, at), _ => false,
+        };
+        var played = Stateful;
+        return pages.Values.Any(p => played.Contains(p.Name) && p.Symbol is { } s && (p == n.Page && n.Path[1] == "state" || s.Fields.Any(f => Holds(f.Variable.Type, p.Name))));
     }
 
     /// <summary>Applies queued edits and formats each modified source file when it parses cleanly.</summary>
@@ -227,29 +243,39 @@ public sealed partial class ReferencePages {
         return Front.Format(made, d) is { } formatted ? new Source(c.Key, formatted) : made;
     }, StringComparer.Ordinal);
 
-    /// <summary>A session for sources as they will be, where links lead also to modules that a program does not hold.</summary>
-    static Session Afterwards(Dictionary<string, Source> next) {
-        var made = new Session();
-        return new() { Beyond = name => next.Values.FirstOrDefault(s => Regex.IsMatch(s.Text, $@"(?m)^(raw )?(module|interface) {name}\b")) ?? made.Beyond(name) };
+    /// <summary>
+    /// Checks the programs that hold an edited source as they will be, each module once, and gives their messages. Without any, <paramref name="changes"/> says
+    /// what is no longer the same in one, where nothing may be: see <see cref="Unnamed"/> for what that leaves out. <paramref name="moved"/> are modules between which functions move.
+    /// </summary>
+    List<Diagnostic> Afterwards(Dictionary<string, Source> next, IReadOnlyCollection<Page>? moved, out string? changes) {
+        // Links lead also to modules that a program does not hold.
+        var standard = new Session();
+        var after = new Session(Shelf, session.FunctionPieces) {
+            Uncoded = true, Beyond = name => next.Values.FirstOrDefault(s => Regex.IsMatch(s.Text, $@"(?m)^(raw )?(module|interface) {name}\b")) ?? standard.Beyond(name),
+        };
+        after.Follow(session, alone: true);
+        var programs = loaded.Zip(compiled).Where(p => p.First.Any(s => next.ContainsKey(s.Path))).Select(p => (Was: p.First, Now: p.First.Select(s => next.GetValueOrDefault(s.Path, s)).ToList(), Before: p.Second)).ToList();
+        var made = programs.Select(p => after.Check(p.Now)).ToList();
+        var wrong = made.SelectMany(c => c.All).Distinct().ToList();
+        changes = null;
+        if (wrong.Count > 0 || moved is null) return wrong;
+        var places = moved.Select(p => $"{p.File} {tops.Where(t => t.Tree.Source.Path == p.File && t.Kind is SyntaxKind.Module or SyntaxKind.Interface).Select(t => t.Span.Start).Distinct().Order().ToList().IndexOf(p.Syntax.Span.Start)}").ToList();
+        changes = programs.Zip(made).Select(p => Unnamed.Changed(p.First.Before, p.First.Was, p.Second, p.First.Now, places, Stateful)).FirstOrDefault(c => c is not null);
+        return wrong;
     }
 
     static void Save(string root, Dictionary<string, Source> next) {
         foreach (var (file, source) in next) File.WriteAllText(Path.Combine(root, file), source.Text, new UTF8Encoding(false));
     }
 
-    /// <summary>Checks affected programs and compares available code digests before writing. A later I/O failure can leave partial changes.</summary>
+    /// <summary>Checks the programs that hold an edited source, and that they mean the same, before writing. A later I/O failure can leave partial changes.</summary>
     bool Written(string root, string what, List<(Named Of, string Now)> done, bool anyway, Action<string> say) {
         var next = Edited();
-        var touched = loaded.Where(p => p.Any(s => next.ContainsKey(s.Path))).ToList();
-        var why = new string?[touched.Count];
-        Checker.Nameless.Value = true;
-        // Each step compiles a whole program twice, so few of them stand in memory beside each other.
-        if (!anyway) Parallel.For(0, touched.Count, new ParallelOptions { MaxDegreeOfParallelism = 2 }, i => {
-            var now = Afterwards(next).Compile([.. touched[i].Select(s => next.GetValueOrDefault(s.Path, s))], false);
-            why[i] = now.All.Count > 0 ? string.Join('\n', now.All.OrderBy(d => d.Code != "N002").Take(done.Count > 1 ? 60 : 6)) : Codes(new Session().Compile(touched[i], false)).Zip(Codes(now)).FirstOrDefault(c => c.First.Code != c.Second.Code) is { First.Name: { } name } ? $"This rename would change `{name}` code or shader bytes. Check for name capture or name-dependent output." : null;
-        });
-        if (why.Any(w => w is not null)) {
-            say($"Refused (no files written): {what}\n{string.Join('\n', why.OfType<string>().SelectMany(w => w.Split('\n')).Distinct())}");
+        string? changes = null;
+        var wrong = anyway ? [] : Afterwards(next, [], out changes);
+        if (wrong.Count > 0 || changes is not null) {
+            var why = wrong.OrderBy(d => d.Code != "N002").Select(d => $"{d}").Distinct().Take(done.Count > 1 ? 60 : 6);
+            say($"Refused (no files written): {what}\n{string.Join('\n', changes is null ? why : [$"This rename would change more than names: {changes}"])}");
             return false;
         }
         foreach (var (of, now) in done.Where(d => d.Of.Path.Length == 1)) {
@@ -278,28 +304,4 @@ public sealed partial class ReferencePages {
         }
         return true;
     }
-
-    /// <summary>Hashes image text and constants or available executable bytes, plus shaders, in source order. An entryless program can use standalone code and tables.</summary>
-    static IEnumerable<(string Name, string Code)> Codes(Compiled c) => c.Modules.Values.OrderBy(m => m.Symbol!.Source.Path, StringComparer.Ordinal).ThenBy(m => m.Symbol!.Syntax.Span.Start).Select(m => {
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        if (m.Code is { } image) {
-            hash.AppendData(image.Text);
-            hash.AppendData(image.Const);
-        } else if (m.Symbol!.Entry is not null) {
-            foreach (var platform in new[] { ExecutablePlatform.Windows, ExecutablePlatform.Linux }) {
-                try {
-                    hash.AppendData(Front.Executable(Builder.Executable(m, c.Modules, platform), platform));
-                } catch (Refusal) { }  // Skip refused links, including incompatible OS targets.
-            }
-        } else if (c.Modules.Values.All(x => x.Symbol!.Entry is null)) {
-            var code = X64.Linker.Compile(m.Pir!, [.. m.Pir!.Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu).Select(f => f.Name)], true, m.Pir.Externals.FirstOrDefault(e => e.Convention != Convention.Puck)?.Convention);
-            hash.AppendData(code.Text);
-            hash.AppendData(code.Tables);
-        }
-        foreach (var pass in m.Passes) {
-            hash.AppendData(m.Bytes[pass.Vertex]);
-            if (!pass.Fragment.IsZero) hash.AppendData(m.Bytes[pass.Fragment]);
-        }
-        return (m.Name, Convert.ToHexString(hash.GetHashAndReset()));
-    });
 }

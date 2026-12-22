@@ -72,7 +72,7 @@ public sealed partial class Checker {
             var (kept, at) = Keep(new Read(Whole(count)));
             const uint Own = (1 << ScriptSymbol.DrawBits) - 1;
             var past = new Branch(scripting?.Of is null ? new Comparison(Cmp.Eq, at, Constant(Ty.U32, uint.MaxValue)) : new Comparison(Cmp.Eq, new Operate(Ty.U32, Arith.And, Mode.Proved, at, Constant(Ty.U32, Own)), Constant(Ty.U32, Own)),
-                new Statement[] { new Fault(Text(Nameless.Value ? "a draw\0" : $"{module.Name}.{current.Name} draws {source.Name}\0")) }, Seq<Statement>.Empty);
+                new Statement[] { new Fault(Text($"{module.Name}.{current.Name} draws {source.Name}\0")) }, Seq<Statement>.Empty);
             var step = new Store(Whole(count), new Operate(Ty.U32, Arith.Add, Mode.Wrap, at, Constant(Ty.U32, 1)));
             return new Sequence(new Statement[] { kept, past, step }, new Draw(source, at, s.Span));
         }
