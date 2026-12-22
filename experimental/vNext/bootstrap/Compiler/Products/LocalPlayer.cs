@@ -161,7 +161,8 @@ public static partial class LocalPlayer {
         });
         using var stop = new CancellationTokenSource();
         using var process = new Process {
-            StartInfo = new ProcessStartInfo(launcher, ["run", root, "--follow", .. ticks == 0 ? Array.Empty<string>() : ["--ticks", $"{ticks}"], .. drawn == 0 ? Array.Empty<string>() : ["--frames", $"{drawn}"], .. cores == 0 ? Array.Empty<string>() : ["--cores", $"{cores}"], .. low ? ["--end", "low"] : Array.Empty<string>()]) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true },
+            // If this process is ended, the launcher ends too, instead of playing on with nobody to tell it of edits.
+            StartInfo = MachineTrials.Along(new ProcessStartInfo(launcher, ["run", root, "--follow", .. ticks == 0 ? Array.Empty<string>() : ["--ticks", $"{ticks}"], .. drawn == 0 ? Array.Empty<string>() : ["--frames", $"{drawn}"], .. cores == 0 ? Array.Empty<string>() : ["--cores", $"{cores}"], .. low ? ["--end", "low"] : Array.Empty<string>()]) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true }),
             EnableRaisingEvents = true
         };
         process.Exited += (_, _) => stop.Cancel();

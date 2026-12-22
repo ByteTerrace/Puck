@@ -147,7 +147,7 @@ public sealed partial record Facts(FunctionFacts[] All, string[] Worlds, string[
         /// <summary>One function of <paramref name="linked"/> as it would stand alone, with the bodies of what it calls.</summary>
         MachineCode Alone(Module linked, string name) => Linker.Compile(Inliner.Run(WorkedOut.In(Bodies.Ordered(linked, [name])), [name]), [name], false, tier: tier);
 
-        /// <summary>All that ran of a module together, called as the world or the node calls it, so that a function knows the ranges that its callers give it (<see cref="ArgumentRanges"/>). Null where nothing calls it from outside.</summary>
+        /// <summary>All that ran of a module together, called as the world or the node calls it, so that a function knows the ranges that its callers give it (<see cref="Inliner"/>). Null where nothing calls it from outside.</summary>
         MachineCode? Whole(Often.Ran ran) => ran.Outside.Keys.ToArray() is { Length: > 0 } roots ? Linker.Compile(Inliner.Run(WorkedOut.In(Bodies.Ordered(ran.Code, roots)), roots), roots, false, tier: tier) : null;
 
         /// <summary>The module that <paramref name="name"/>, seen from <paramref name="of"/>, is written in.</summary>

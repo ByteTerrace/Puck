@@ -8,7 +8,8 @@
 /// Then each function that is left is told what all calls of it hand over: where a parameter always lies in a smaller
 /// range than that of its type, the function begins with a proof of this (Callahan, Cooper, Kennedy and Torczon,
 /// Interprocedural Constant Propagation, 1986, with ranges for constants). A division of an `i128` by what is always
-/// one positive word is one instruction then.
+/// one positive word is one instruction then. What is known of the start and the end of a counter says how often a loop
+/// can turn at most: the front end only knows how long any view can be, and not that all calls give `of[0..count]`.
 module Inliner
 import Edited
 import Evaluator
@@ -139,6 +140,7 @@ positional fn list(c: &Edited.Code, m: &Pir.Module, all: &[Own], order: &Lists.L
 positional fn tell(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, all: &[Own], order: [u32]) {
   let given = stack(Lists.List(Ranges.Range))
   let facts = stack(Facts.Facts)
+  let slots = stack(Lists.List(Edited.Slot))
   let body = stack(Pir.Body)
   for i in 0..length(order) {
     let own = &all[order[length(order) - 1 - i]] else { return }
@@ -147,6 +149,7 @@ positional fn tell(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, all: &[
     Edited.forget(&c, &to, true)
     c.read(&body)
     facts.about.count = 0
+    facts.reach(c.values.count, &c.room)
     let before = c.steps.count
     let first = c.ends(0).first
     if own.given != 0 {
@@ -155,6 +158,7 @@ positional fn tell(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, all: &[
         let type = c.type(param)
         let full = Ranges.full(type) else { continue }
         let range = given.get(own.given - 1 + k) else { continue }
+        facts.lies(&c, param, range)
         // The length of a view stays the parameter that the view names.
         if range.is_empty() or (full.within(range) and not range.nonzero) { continue }
         if any(for p in body.params { p.holds != 0 and p.times == k }) { continue }
@@ -187,6 +191,17 @@ positional fn tell(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, all: &[
           had = had.join(range)
         }
       }
+    }
+    for at in c.order(0) {
+      let step = c.step(at)
+      if step.op != .loop or c.step(c.ends(step.region).last).traits & .optional != .optional { continue }
+      slots.count = 0
+      c.slots(at, &slots)
+      let turns: u32 = facts.turns(&c, at, slots.used()) else { continue }
+      if step.number != 0 and turns >= step.number { continue }
+      let row = &c.steps.items[at] else { return }
+      row.number = turns
+      c.changed = true
     }
     if c.changed { write(&c, &to, &m, wrap(own.row - 1)) }
   }

@@ -1,0 +1,31 @@
+// A function that takes its arguments by their place takes a block by its place too, first, last and between others. `(i)` before a `{` is no value in brackets.
+module ByPlace
+
+positional fn each(count: u32 in 0..=5, do: fn(i: u32)) { for i in 0..count { do(i = i) } }
+positional fn folded(step: fn(sum: u32, i: u32) -> u32, count: u32 in 0..=5) -> u32 {
+  var sum: u32 = 0
+  for i in 0..count { sum = step(sum = sum, i = i) }
+  return sum
+}
+positional fn picked(count: u32 in 0..=5, keeps: fn(i: u32) -> bool, value: fn(i: u32) -> u32, without: u32) -> u32 {
+  for i in 0..count { if keeps(i = i) { return value(i = i) } }
+  return without
+}
+positional fn twice(do: fn()) {
+  do()
+  do()
+}
+
+fn sum_below(count: u32 in 0..=5) -> u32 {
+  var sum: u32 = 0
+  each(count, (i) { sum = wrap(sum + i) })
+  each((count), (_) { sum = wrap(sum + 1) })
+  twice(() { sum = wrap(sum + 100) })
+  return sum
+}
+example {
+  sum_below(count = 4) == 210
+  folded((sum, i) { wrap(sum * 2 + i) }, 4) == 11
+  picked(5, (i) { i > 2 }, (i) { wrap(i * 10) }, 7) == 30
+  picked(2, (i) { i > 2 }, (i) { wrap(i * 10) }, (7)) == 7
+}

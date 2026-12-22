@@ -41,6 +41,9 @@ export struct Facts {
   known: Lists.List(Fact)  /// What holds here. One who learns it for a region takes it back behind that.
   tops: u32                // How many values have an [About.top].
   left: u32                // How many steps [turning] may still look at for one question.
+  next: u32                // What [turns] asks of: the value that the next turn gets for a counter,
+  gain: i128               // how much more that is where the loop goes on, or -1 where that is not one number,
+  proved: bool             // and whether the sum is proved to fit.
 }
 
 // ---- Values
@@ -454,6 +457,36 @@ positional fn gained(
 // A comparison with something from outside of a loop. [ends] is one for a way that takes no other turn.
 struct Asked { op: Pir.Op = .nothing limit: u32 = nowhere ends: bool = false }
 
+/// The most turns of the loop [at], which carries [slots], that the range of a counter allows: the condition for
+/// another turn holds it below an end. `none` where that says nothing.
+export positional fn turns(f: &Facts, c: &Edited.Code, at: u32, slots: [Edited.Slot]) -> i256? {
+  let condition = c.end_read(c.step(at).region, u32(length(slots)))
+  var most: i256? = none
+  for one in slots {
+    let full = Ranges.full(c.type(one.param)) else { continue }
+    // The counter is compared behind its step, or before it as in `for i in a..=b`.
+    for compared in stack([one.next, one.param]) {
+      f.next = one.next
+      f.gain = 0
+      f.proved = true
+      f.left = most_steps
+      let asks = f.asked(&c, at, condition, compared, deepest)
+      let more = f.gain
+      if (asks.op != .less and asks.op != .at_most) or more <= 0 { continue }
+      let start = f.range(&c, one.start)
+      let end = f.range(&c, asks.limit)
+      if start.is_empty() or end.is_empty() { continue }
+      let last = sat(end.high + (if compared == one.param then more else 0))
+      let past = sat(last + (if asks.op == .at_most then 1 else 0))
+      // One that wraps would begin again below the end, also from a start that lies above it.
+      if not f.proved and sat(max(sat(past - 1), start.high) + more) > full.high { continue }
+      let count = max(1, sat(sat(past - start.low) + (more - 1)) / more)
+      most = min(count, most else count)
+    }
+  }
+  return most
+}
+
 // What the condition [goes] of the loop [at] asks on every way of [value], what the next turn gets, or of the turn that
 // is counted for [Pir.nowhere].
 positional fn asked(
@@ -480,11 +513,18 @@ positional fn asked(
   }
   let first = c.read_at(maker, 0)
   let limit = c.read_at(maker, 1)
+  if step.op == .bits_and {
+    let one = f.asked(&c, at, first, value, left - 1)
+    let two = f.asked(&c, at, limit, value, left - 1)
+    return if two.ends or one.op == .nothing then two else one
+  }
   if not step.op.is_comparison() or not is_word(c.type(first)) {
     return Asked()
   }
   let body = c.step(at).region
-  if c.within(c.maker(limit), body) or any(for p in c.params(body) { p == limit }) { return Asked() }
+  if (c.within(c.maker(limit), body) and constant(&c, limit) == none) or any(for p in c.params(body) { p == limit }) {
+    return Asked()
+  }
   if value != nowhere {
     if f.on_way(value) != f.on_way(first) { return Asked() }
   } else {
@@ -492,5 +532,17 @@ positional fn asked(
     if c.step(sum).op != .add or c.read_at(sum, 0) != (c.params(body)[0] else nowhere) { return Asked() }
     if (f.number_on_way(&c, c.read_at(sum, 1)) else 0) != 1 { return Asked() }
   }
+  if value != nowhere { f.step_on(&c, at) }
   return Asked(op = step.op, limit = limit)
+}
+
+// Notes how much more [Facts.next] is than the parameter of its counter, on this way through the loop [at].
+positional fn step_on(f: &Facts, c: &Edited.Code, at: u32) {
+  let sum = f.within(&c, at, f.next)
+  let by = f.number_on_way(&c, c.read_at(sum, 1)) else -1
+  let more = if c.step(sum).op == .add then max(-1, by) else -1
+  let slot = Edited.place_in(c.reads(c.ends(c.step(at).region).last), f.next)
+  let begins = c.read_at(sum, 0) == (c.carried(at)[slot] else nowhere)
+  f.gain = if begins and (f.gain == 0 or f.gain == more) then more else -1
+  f.proved = f.proved and c.step(sum).mode == .proved
 }

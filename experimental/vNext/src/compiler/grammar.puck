@@ -421,7 +421,8 @@ positional fn waits_within(p: &Parser) -> bool {
   return false
 }
 
-// Whether a block with names for its parameters begins here: `(a, b) {`.
+// Whether a block with names for its parameters begins here: `(a, b) {`. Among arguments no value in brackets has a `{`
+// behind it.
 positional fn starts_handed(p: &Parser) -> bool {
   if p.kind != .OpenParen { return false }
   var i = wrap(p.at + 1)
@@ -1154,7 +1155,11 @@ positional fn arguments(p: &Parser, claims: bool) {
       continue
     }
     let before = p.kind_at(wrap(p.at - 1))
-    if (before == .Assign or before == .OpenParen) and p.starts_handed() { p.handed() } else { p.given() }
+    if (before == .Assign or before == .OpenParen or before == .Comma) and p.starts_handed() {
+      p.handed()
+    } else {
+      p.given()
+    }
     p.close(one, .Argument)
     if p.ends_arguments() or (p.kind != .Comma and not p.starts_expr()) { break }
     p.need(.Comma)

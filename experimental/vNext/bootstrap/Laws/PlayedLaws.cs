@@ -8,6 +8,13 @@ namespace Puck.Laws;
 public static class PlayedLaws {
     const string Report = @"^frames: 300 in .* (?<refreshes>\d+) refreshes; shown tick \d+ pos (-?\d+) (-?\d+); .*; display (\w+) ", Saved = @": checkpoint [0-9a-f]+ after tick (\d+)";
 
+    /// <summary>Waits for the desktop, and makes the node, the world and the launcher, none of which is what <see cref="Played"/> is timed for.</summary>
+    public static void Make() {
+        using var screen = Screen.Here();
+        _ = (screen.Node, Slices.First);
+        StubLaws.Make();
+    }
+
     /// <summary>
     /// Drive the stick, then check the triangle centroid against the logged position within 1.5 pixels per axis
     /// after release and restart. Check the resume tick and, on fixed refresh displays, 300-frame pacing and that the node

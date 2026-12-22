@@ -88,6 +88,7 @@ struct Sheet {
   name: [u8]
   implements: [u8]     // The interface that it implements, if it does.
   binding: [u8]        // The digest by which others import it.
+  face: [u8]           // Its interface.
   state: [u8]          // The descriptor of its state.
   image: [u8]
   upper: [u8]
@@ -115,6 +116,7 @@ positional fn sheet(p: &Pens.Pen, it: Sheet) -> Sheet {
     name = p.string(it.name),
     implements = p.string(it.implements),
     binding = p.digest(it.binding),
+    face = p.long_text(it.face),
     state = p.long_text(it.state),
     image = p.digest(it.image),
     upper = p.digest(it.upper),
