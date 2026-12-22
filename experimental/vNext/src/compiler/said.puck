@@ -114,7 +114,7 @@ export positional fn put(b: &Book, text: [u8]) {
     b.full = true
     return
   }
-  if b.messages.count == 0 or not Rooms.push_all(to = &b.pool, items = text, from = &b.from) {
+  if b.messages.count == 0 or not Rooms.push_bytes(to = &b.pool, bytes = text, from = &b.from) {
     b.full = true
     return
   }

@@ -122,20 +122,19 @@ struct Formatter {
 }
 
 const bf_node: u8 = 0
-const bf_token: u8 = 1
-const bf_body: u8 = 2
-const bf_several: u8 = 3
-const bf_words: u8 = 4
-const bf_lines: u8 = 5
-const bf_chain: u8 = 6
-const bf_operators: u8 = 7
-const bf_choice: u8 = 8
-const bf_cond: u8 = 9
-const bf_instead: u8 = 10
-const bf_if: u8 = 11
-const bf_module: u8 = 12
-const bf_singleton_list: u8 = 13
-const bf_handed_args: u8 = 14
+const bf_body: u8 = 1
+const bf_several: u8 = 2
+const bf_words: u8 = 3
+const bf_lines: u8 = 4
+const bf_chain: u8 = 5
+const bf_operators: u8 = 6
+const bf_choice: u8 = 7
+const bf_cond: u8 = 8
+const bf_instead: u8 = 9
+const bf_if: u8 = 10
+const bf_module: u8 = 11
+const bf_singleton_list: u8 = 12
+const bf_handed_args: u8 = 13
 
 // ---- small value & text helpers
 
@@ -144,7 +143,7 @@ positional fn to_u32(x: i32) -> u32 { return if x >= 0 then u32(x) else 0 }
 positional fn eq(a: [u8], b: [u8]) -> bool { return Views.equal(a = a, b = b) }
 positional fn cols(bytes: [u8]) -> u32 { return Utf8.count(bytes = bytes) }
 positional fn tok(fm: &Formatter, i: u32) -> Words.Token { return Words.token(of = &fm.tree.tokens, index = i) }
-positional fn tkind(fm: &Formatter, i: u32) -> Words.TokenKind { return tok(&fm, i).kind }
+positional fn tkind(fm: &Formatter, i: u32) -> Words.TokenKind { return fm.tree.tokens.kinds[i] else .End }
 positional fn trivia(fm: &Formatter, i: u32) -> [u8] { return Words.trivia(of = &fm.tree.tokens, index = i) }
 positional fn gap(fm: &Formatter, i: u32) -> u32 { return Words.gap(of = &fm.tree.tokens, index = i) }
 positional fn find_byte(bytes: [u8], b: u8) -> i32 {
@@ -211,6 +210,39 @@ positional fn set_end(fm: &Formatter, tok_i: u32, first: u32) {
 
 // ---- arena & stack writers
 
+// Every list that takes one element at a time has room for one more whenever one is written. So the write comes first, and
+// only the one that fills its list goes on to `widen`, when nothing that was written has to be kept any more.
+positional fn is_full(list: &Lists.List(T)) -> bool where T in any { return list.count >= length(list.items) }
+positional fn wide(list: &Lists.List(T), from: &Memory.Source) -> bool where T in zeroed {
+  return Rooms.reserve(of = &list, least = u64(list.count) + 1, from = &from)
+}
+// Gives each list that is full more room.
+positional fn widen(fm: &Formatter) {
+  let wider = wide(&fm.docs, &fm.from)
+      and wide(&fm.doc_parts, &fm.from)
+      and wide(&fm.out, &fm.from)
+      and wide(&fm.emit, &fm.from)
+      and wide(&fm.parts, &fm.from)
+      and wide(&fm.frames, &fm.from)
+      and wide(&fm.comments, &fm.from)
+      and wide(&fm.starts, &fm.from)
+      and wide(&fm.work, &fm.from)
+      and wide(&fm.fit_stack, &fm.from)
+  if not wider { fm.full = true }
+}
+// Gives the lists that grow with the source more room than nearly every source needs, so that they need not move. Room
+// that is not written to costs no time.
+positional fn begin_lists(fm: &Formatter) {
+  let n = u64(fm.count) + 16
+  let begun = Rooms.reserve(of = &fm.docs, least = 4 * n, from = &fm.from)
+      and Rooms.reserve(of = &fm.doc_parts, least = 4 * n, from = &fm.from)
+      and Rooms.reserve(of = &fm.out, least = 2 * length(fm.source), from = &fm.from)
+      and Rooms.reserve(of = &fm.starts, least = n, from = &fm.from)
+      and Rooms.reserve(of = &fm.work, least = n, from = &fm.from)
+  if not begun { fm.full = true }
+  widen(&fm)
+}
+
 positional fn doc(
   fm: &Formatter,
   kind: DocKind,
@@ -223,7 +255,8 @@ positional fn doc(
 ) -> u32 {
   let id = fm.docs.count
   let one = Doc(kind = kind, flag = flag, shared = shared, start = start, len = len, aux = aux, first = first)
-  if not Rooms.push(to = &fm.docs, item = one, from = &fm.from) { fm.full = true }
+  if not Lists.push(to = &fm.docs, item = one) { fm.full = true }
+  if is_full(&fm.docs) { widen(&fm) }
   return id
 }
 positional fn w_word(fm: &Formatter, start: u32, len: u32) -> u32 {
@@ -245,7 +278,8 @@ positional fn w_either(fm: &Formatter, first: u32, other: u32) -> u32 {
 positional fn w_item(fm: &Formatter, first: u32) -> u32 { return doc(&fm, .Item, false, false, first, 0, 0, -1) }
 positional fn w_empty(fm: &Formatter) -> u32 { return doc(&fm, .Run, false, false, fm.doc_parts.count, 0, 0, -1) }
 positional fn part_id(fm: &Formatter, v: u32) {
-  if not Rooms.push(to = &fm.doc_parts, item = v, from = &fm.from) { fm.full = true }
+  if not Lists.push(to = &fm.doc_parts, item = v) { fm.full = true }
+  if is_full(&fm.doc_parts) { widen(&fm) }
 }
 positional fn w_run2(fm: &Formatter, a: u32, b: u32) -> u32 {
   let s = fm.doc_parts.count
@@ -278,11 +312,13 @@ positional fn w_emit_one(fm: &Formatter, start_idx: u32) -> u32 {
   return if count == 1 then emit_at(&fm, start_idx) else w_emit_run(&fm, start_idx, count)
 }
 positional fn emit(fm: &Formatter, v: u32) {
-  if not Rooms.push(to = &fm.emit, item = v, from = &fm.from) { fm.full = true }
+  if not Lists.push(to = &fm.emit, item = v) { fm.full = true }
+  if is_full(&fm.emit) { widen(&fm) }
 }
 positional fn add_comment(fm: &Formatter, start: u32, len: u32, blank: bool) {
   let one = CommentLine(start = start, len = len, blank = blank)
-  if not Rooms.push(to = &fm.comments, item = one, from = &fm.from) { fm.full = true }
+  if not Lists.push(to = &fm.comments, item = one) { fm.full = true }
+  if is_full(&fm.comments) { widen(&fm) }
 }
 positional fn mk_bf(kind: u8, node: u32, ps: u32, pc: u32) -> BuildFrame {
   return BuildFrame(
@@ -300,22 +336,23 @@ positional fn mk_bf(kind: u8, node: u32, ps: u32, pc: u32) -> BuildFrame {
   )
 }
 positional fn push_bf(fm: &Formatter, f: BuildFrame) {
-  if not Rooms.push(to = &fm.frames, item = f, from = &fm.from) { fm.full = true }
+  if not Lists.push(to = &fm.frames, item = f) { fm.full = true }
+  if is_full(&fm.frames) { widen(&fm) }
 }
 positional fn set_bf(fm: &Formatter, top: u32, f: BuildFrame) {
   let _ = Lists.set(of = &fm.frames, index = top, item = f)
 }
 positional fn pop_bf(fm: &Formatter, top: u32) { fm.frames.count = top }
-positional fn call_part(fm: &Formatter, top: u32, f: BuildFrame, next: u8, p: Part, want_above: bool) {
+// Goes on with the frame `top`, at the step `next`, once the document of `p` stands in `last_doc`: at once for a token, and
+// after a frame of its own for a node. A step does nothing after it.
+positional fn call_part(fm: &Formatter, top: u32, f: BuildFrame, next: u8, p: Part) {
   var nf = f
   nf.phase = next
   set_bf(&fm, top, nf)
   if p.node >= 0 {
     push_bf(&fm, mk_bf(bf_node, to_u32(p.node), 0, 0))
   } else {
-    var tf = mk_bf(bf_token, p.first, 0, 0)
-    tf.flag = want_above
-    push_bf(&fm, tf)
+    fm.last_doc = build_tok(&fm, p.first, true)
   }
 }
 // Puts the nodes from `node` to before `next` and the tokens from `first` to before `end` that lie in none of them on the
@@ -334,7 +371,8 @@ positional fn collect_between(fm: &Formatter, node: u32, next: u32, first: u32, 
     } else {
       at = wrap(at + 1)
     }
-    if not Rooms.push(to = &fm.parts, item = part, from = &fm.from) { fm.full = true }
+    if not Lists.push(to = &fm.parts, item = part) { fm.full = true }
+    if is_full(&fm.parts) { widen(&fm) }
   }
 }
 
@@ -486,10 +524,12 @@ positional fn word_bytes(fm: &Formatter, d: Doc) -> [u8] {
   return fm.source[d.start..wrap(d.start + d.len)] else ""
 }
 positional fn wr_raw(fm: &Formatter, bytes: [u8]) {
-  if not Rooms.push_all(to = &fm.out, items = bytes, from = &fm.from) { fm.full = true }
+  if not Rooms.push_bytes(to = &fm.out, bytes = bytes, from = &fm.from) { fm.full = true }
+  if is_full(&fm.out) { widen(&fm) }
 }
 positional fn wr_byte(fm: &Formatter, b: u8) {
-  if not Rooms.push(to = &fm.out, item = b, from = &fm.from) { fm.full = true }
+  if not Lists.push(to = &fm.out, item = b) { fm.full = true }
+  if is_full(&fm.out) { widen(&fm) }
 }
 positional fn wr_spaces(fm: &Formatter, count: u32) {
   for i in 0..count { wr_byte(&fm, ' ') }
@@ -535,7 +575,7 @@ positional fn doc_line(fm: &Formatter, text: [u8], by: u32) {
   wr_byte(&fm, '\n')
 }
 positional fn run_on(fm: &Formatter, text: [u8]) {
-  if not Rooms.push_all(to = &fm.run, items = text, from = &fm.from) { fm.full = true }
+  if not Rooms.push_bytes(to = &fm.run, bytes = text, from = &fm.from) { fm.full = true }
 }
 // Writes `count` lines of a doc comment, their words filled into lines of the page. An empty line and one that is indented
 // stay as they are.
@@ -584,7 +624,7 @@ positional fn move_doc_up(fm: &Formatter, se: LineStart) {
   fm.aside.count = 0
   let written = Lists.used(of = &fm.out)
   let text = written[from..length(written)] else { return }
-  if not Rooms.push_all(to = &fm.aside, items = text, from = &fm.from) {
+  if not Rooms.push_bytes(to = &fm.aside, bytes = text, from = &fm.from) {
     fm.full = true
     return
   }
@@ -658,7 +698,8 @@ positional fn write_text(fm: &Formatter, text: [u8], by: u32) {
   if fm.has_begins {
     if not fm.written {
       let one = LineStart(token = fm.begins, line = fm.line, indent = by)
-      if not Rooms.push(to = &fm.starts, item = one, from = &fm.from) { fm.full = true }
+      if not Lists.push(to = &fm.starts, item = one) { fm.full = true }
+      if is_full(&fm.starts) { widen(&fm) }
     }
     fm.has_begins = false
   }
@@ -672,7 +713,8 @@ positional fn write_text(fm: &Formatter, text: [u8], by: u32) {
 }
 // Puts `doc` on the stack of what is still to be measured.
 positional fn measure(fm: &Formatter, flat: bool, doc: u32) {
-  if not Rooms.push(to = &fm.fit_stack, item = FitWork(flat = flat, doc = doc), from = &fm.from) { fm.full = true }
+  if not Lists.push(to = &fm.fit_stack, item = FitWork(flat = flat, doc = doc)) { fm.full = true }
+  if is_full(&fm.fit_stack) { widen(&fm) }
 }
 positional fn fits(fm: &Formatter, of: u32, by: u32, shared: bool) -> bool {
   let work = fm.work.items
@@ -731,15 +773,9 @@ positional fn fits(fm: &Formatter, of: u32, by: u32, shared: bool) -> bool {
 // ---- tree-to-doc builder step functions
 
 positional fn build_tok(fm: &Formatter, token: u32, want_above: bool) -> u32 {
-  var has_ov = false
-  var ov: u32 = 0
-  if want_above {
-    let o = over_comment(&fm, token)
-    if o >= 0 {
-      has_ov = true
-      ov = to_u32(o)
-    }
-  }
+  let above = if want_above then over_comment(&fm, token) else -1
+  let has_ov = above >= 0
+  let ov = to_u32(above)
   let t = tok(&fm, token)
   let raw = fm.source[t.start..wrap(t.start + t.length)] else ""
   let main = if t.kind == .String and is_triple(raw) then doc(&fm, .BlockText, false, false, token, 0, 0, -1)
@@ -810,10 +846,10 @@ positional fn step_handed_args(fm: &Formatter, top: u32, f: BuildFrame) {
       return
     }
     cur.out_start = head
-    call_part(&fm, top, cur, 3, lp, true)
+    call_part(&fm, top, cur, 3, lp)
   } else if cur.phase == 3 {
     cur.idx = fm.last_doc
-    call_part(&fm, top, cur, 4, part_at(&fm, wrap(cur.pstart + cur.count - 1)), true)
+    call_part(&fm, top, cur, 4, part_at(&fm, wrap(cur.pstart + cur.count - 1)))
   } else {
     let first = if cur.aux2 > 1 then w_run4(&fm, cur.out_start, w_sp(&fm), cur.idx, fm.last_doc)
         else w_run3(&fm, cur.out_start, cur.idx, fm.last_doc)
@@ -959,37 +995,23 @@ positional fn step_node(fm: &Formatter, top: u32, f: BuildFrame) {
 
 positional fn step_words(fm: &Formatter, top: u32, f: BuildFrame) {
   var cur = f
-  if cur.phase == 0 {
-    cur.out_start = fm.emit.count
-    cur.idx = 0
-    cur.phase = 1
-    set_bf(&fm, top, cur)
-  } else if cur.phase == 1 {
-    if cur.idx >= cur.count {
-      fm.last_doc = w_emit_one(&fm, cur.out_start)
-      fm.emit.count = cur.out_start
-      pop_bf(&fm, top)
+  if cur.phase == 0 { cur.out_start = fm.emit.count } else { emit(&fm, fm.last_doc) }
+  let within = kind_at(&fm, cur.node)
+  while cur.idx < cur.count bound Views.most {
+    let pp = part_at(&fm, wrap(cur.pstart + cur.idx))
+    if cur.idx > 0 and not cur.flag {
+      if gap_between(&fm, within, part_at(&fm, wrap(cur.pstart + cur.idx - 1)), pp) == 0 { emit(&fm, w_sp(&fm)) }
+    }
+    cur.idx = wrap(cur.idx + 1)
+    if pp.node >= 0 {
+      call_part(&fm, top, cur, 1, pp)
       return
     }
-    let within = kind_at(&fm, cur.node)
-    if cur.idx > 0 and not cur.flag {
-      if gap_between(
-        &fm,
-        within,
-        part_at(&fm, wrap(cur.pstart + cur.idx - 1)),
-        part_at(&fm, wrap(cur.pstart + cur.idx)),
-      ) == 0 {
-        emit(&fm, w_sp(&fm))
-      }
-    }
-    let pp = part_at(&fm, wrap(cur.pstart + cur.idx))
-    cur.idx = wrap(cur.idx + 1)
-    call_part(&fm, top, cur, 2, pp, true)
-  } else {
-    emit(&fm, fm.last_doc)
-    cur.phase = 1
-    set_bf(&fm, top, cur)
+    emit(&fm, build_tok(&fm, pp.first, true))
   }
+  fm.last_doc = w_emit_one(&fm, cur.out_start)
+  fm.emit.count = cur.out_start
+  pop_bf(&fm, top)
 }
 
 positional fn step_lines(fm: &Formatter, top: u32, f: BuildFrame) {
@@ -1012,7 +1034,7 @@ positional fn step_lines(fm: &Formatter, top: u32, f: BuildFrame) {
     set_end(&fm, pp.last, pp.first)
     emit(&fm, w_item(&fm, pp.first))
     cur.idx = wrap(cur.idx + 1)
-    call_part(&fm, top, cur, 2, pp, true)
+    call_part(&fm, top, cur, 2, pp)
   } else {
     emit(&fm, fm.last_doc)
     cur.phase = 1
@@ -1103,7 +1125,7 @@ positional fn step_if_chain(fm: &Formatter, top: u32, f: BuildFrame) {
       push_bf(&fm, mk_bf(if sk == .Block then bf_body else bf_chain, cid, bps, bpc))
     } else {
       cur.flag = false
-      call_part(&fm, top, cur, 2, pp, true)
+      call_part(&fm, top, cur, 2, pp)
     }
   } else {
     if cur.flag { fm.parts.count = cur.aux2 }
@@ -1182,7 +1204,7 @@ positional fn step_body(fm: &Formatter, top: u32, f: BuildFrame) {
     } else {
       cur.aux2 = if ci > 0 and on_nl(&fm, pp.first) then next_line_doc(&fm, pp.first) else w_brk(&fm, true)
       set_end(&fm, pp.last, pp.first)
-      call_part(&fm, top, cur, 2, pp, true)
+      call_part(&fm, top, cur, 2, pp)
     }
   } else {
     let ci = sat(cur.idx - 1)
@@ -1251,7 +1273,7 @@ positional fn step_several(fm: &Formatter, top: u32, f: BuildFrame) {
       }
       set_bf(&fm, top, cur)
     } else {
-      call_part(&fm, top, cur, 2, pp, true)
+      call_part(&fm, top, cur, 2, pp)
     }
   } else {
     let ci = sat(cur.idx - 1)
@@ -1269,7 +1291,7 @@ positional fn step_several(fm: &Formatter, top: u32, f: BuildFrame) {
 
 positional fn step_singleton_list(fm: &Formatter, top: u32, f: BuildFrame) {
   if f.phase == 0 {
-    call_part(&fm, top, f, 1, part_at(&fm, wrap(f.pstart + 1)), true)
+    call_part(&fm, top, f, 1, part_at(&fm, wrap(f.pstart + 1)))
     return
   }
   let p0 = part_at(&fm, f.pstart).first
@@ -1298,12 +1320,12 @@ positional fn step_operators(fm: &Formatter, top: u32, f: BuildFrame) {
       push_bf(&fm, mk_bf(bf_words, cur.aux2, ps, pc))
     } else {
       cur.idx = ps
-      call_part(&fm, top, cur, 2, part_at(&fm, wrap(ps + 2)), true)
+      call_part(&fm, top, cur, 2, part_at(&fm, wrap(ps + 2)))
     }
   } else if cur.phase == 2 {
     emit(&fm, fm.last_doc)
     emit(&fm, w_sp(&fm))
-    call_part(&fm, top, cur, 3, part_at(&fm, wrap(cur.idx + 1)), true)
+    call_part(&fm, top, cur, 3, part_at(&fm, wrap(cur.idx + 1)))
   } else if cur.phase == 3 {
     emit(&fm, fm.last_doc)
     emit(&fm, if cur.aux == Grammar.compares then w_sp(&fm) else w_brk(&fm, true))
@@ -1318,7 +1340,7 @@ positional fn step_operators(fm: &Formatter, top: u32, f: BuildFrame) {
         return
       }
     }
-    call_part(&fm, top, cur, 4, lp, true)
+    call_part(&fm, top, cur, 4, lp)
   } else {
     let ec = fm.emit.count - cur.out_start else 0
     let made = Lists.used(of = &fm.emit)
@@ -1341,11 +1363,11 @@ positional fn step_cond_choice(fm: &Formatter, top: u32, f: BuildFrame) {
   if cur.kind == bf_cond {
     if cur.phase == 0 {
       cur.out_start = fm.emit.count
-      call_part(&fm, top, cur, 1, part_at(&fm, cur.pstart), true)
+      call_part(&fm, top, cur, 1, part_at(&fm, cur.pstart))
     } else if cur.phase == 1 {
       emit(&fm, fm.last_doc)
       emit(&fm, w_sp(&fm))
-      call_part(&fm, top, cur, 2, part_at(&fm, wrap(cur.pstart + 1)), true)
+      call_part(&fm, top, cur, 2, part_at(&fm, wrap(cur.pstart + 1)))
     } else if cur.phase == 2 {
       emit(&fm, fm.last_doc)
       cur.phase = 3
@@ -1364,16 +1386,16 @@ positional fn step_cond_choice(fm: &Formatter, top: u32, f: BuildFrame) {
   if cur.phase == 0 {
     cur.out_start = fm.emit.count
     cur.before_open = fm.parts.count
-    call_part(&fm, top, cur, 1, part_at(&fm, wrap(cur.pstart + 2)), true)
+    call_part(&fm, top, cur, 1, part_at(&fm, wrap(cur.pstart + 2)))
   } else if cur.phase == 10 {
-    call_part(&fm, top, cur, 1, part_at(&fm, wrap(cur.pstart + 2)), true)
+    call_part(&fm, top, cur, 1, part_at(&fm, wrap(cur.pstart + 2)))
   } else if cur.phase == 1 {
     cur.aux = fm.last_doc
-    call_part(&fm, top, cur, 2, part_at(&fm, wrap(cur.pstart + 3)), true)
+    call_part(&fm, top, cur, 2, part_at(&fm, wrap(cur.pstart + 3)))
   } else if cur.phase == 2 {
     emit(&fm, w_group(&fm, w_run4(&fm, w_brk(&fm, true), cur.aux, w_sp(&fm), fm.last_doc), false, false))
     emit(&fm, w_brk(&fm, true))
-    call_part(&fm, top, cur, 3, part_at(&fm, wrap(cur.pstart + 4)), true)
+    call_part(&fm, top, cur, 3, part_at(&fm, wrap(cur.pstart + 4)))
   } else if cur.phase == 3 {
     emit(&fm, fm.last_doc)
     emit(&fm, w_sp(&fm))
@@ -1385,14 +1407,14 @@ positional fn step_cond_choice(fm: &Formatter, top: u32, f: BuildFrame) {
       cur.count = ipc
       cur.aux2 = ips
       cur.flag = true
-      call_part(&fm, top, cur, 4, part_at(&fm, ips), true)
+      call_part(&fm, top, cur, 4, part_at(&fm, ips))
     } else {
-      call_part(&fm, top, cur, 6, p5, true)
+      call_part(&fm, top, cur, 6, p5)
     }
   } else if cur.phase == 4 {
     emit(&fm, fm.last_doc)
     emit(&fm, w_sp(&fm))
-    call_part(&fm, top, cur, 5, part_at(&fm, wrap(cur.pstart + 1)), true)
+    call_part(&fm, top, cur, 5, part_at(&fm, wrap(cur.pstart + 1)))
   } else if cur.phase == 5 {
     emit(&fm, fm.last_doc)
     cur.phase = 10
@@ -1410,13 +1432,13 @@ positional fn step_cond_choice(fm: &Formatter, top: u32, f: BuildFrame) {
 positional fn step_instead(fm: &Formatter, top: u32, f: BuildFrame) {
   var cur = f
   if cur.phase == 0 {
-    call_part(&fm, top, cur, 1, part_at(&fm, cur.pstart), true)
+    call_part(&fm, top, cur, 1, part_at(&fm, cur.pstart))
   } else if cur.phase == 1 {
     cur.aux = fm.last_doc
-    call_part(&fm, top, cur, 2, part_at(&fm, wrap(cur.pstart + 1)), true)
+    call_part(&fm, top, cur, 2, part_at(&fm, wrap(cur.pstart + 1)))
   } else if cur.phase == 2 {
     cur.aux2 = fm.last_doc
-    call_part(&fm, top, cur, 3, part_at(&fm, wrap(cur.pstart + 2)), true)
+    call_part(&fm, top, cur, 3, part_at(&fm, wrap(cur.pstart + 2)))
   } else {
     let quad = w_run4(&fm, w_brk(&fm, true), cur.aux2, w_sp(&fm), fm.last_doc)
     let open = has_comment(&fm, part_at(&fm, cur.pstart).first, part_at(&fm, wrap(cur.pstart + 2)).last)
@@ -1430,10 +1452,7 @@ positional fn build_root(fm: &Formatter, root_id: u32) -> u32 {
   while fm.frames.count > 0 and not fm.full bound Views.most {
     let top = fm.frames.count - 1
     let f = Lists.get(of = &fm.frames, index = top) else { return fm.last_doc }
-    if f.kind == bf_token {
-      fm.last_doc = build_tok(&fm, f.node, f.flag)
-      pop_bf(&fm, top)
-    } else if f.kind == bf_node {
+    if f.kind == bf_node {
       step_node(&fm, top, f)
     } else if f.kind == bf_words {
       step_words(&fm, top, f)
@@ -1491,9 +1510,8 @@ positional fn render_block_text(fm: &Formatter, start: u32, indent: u32) {
 
 // Puts `doc` on the stack of what is still to be written.
 positional fn write_later(fm: &Formatter, indent: u32, flat: bool, doc: u32) {
-  if not Rooms.push(to = &fm.work, item = Work(indent = indent, flat = flat, doc = doc), from = &fm.from) {
-    fm.full = true
-  }
+  if not Lists.push(to = &fm.work, item = Work(indent = indent, flat = flat, doc = doc)) { fm.full = true }
+  if is_full(&fm.work) { widen(&fm) }
 }
 
 positional fn render(fm: &Formatter, root_doc: u32) {
@@ -1570,6 +1588,7 @@ export fn format(tree: &Grammar.Tree, from: &Memory.Source) -> [u8]? {
   let ends = room([i32; fm.count], &from) else { return none }
   for i in 0..length(ends) { ends[i] = -1 }
   fm.ends = ends
+  begin_lists(&fm)
   let root = build_root(&fm, 0)
   render(&fm, root)
   if fm.full { return none }

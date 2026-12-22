@@ -159,7 +159,7 @@ positional fn spell(to: &Found, one: &Written, text: [u8], from: &Memory.Source)
   for i in 0..length(text) { mixed = wrap((mixed ^ text[i]) * hash_prime) }
   one.spelling = mixed
   one.length = wrap(one.length + u32(length(text)))
-  return Rooms.push_all(to = &to.pool, items = text, from = &from)
+  return Rooms.push_bytes(to = &to.pool, bytes = text, from = &from)
 }
 
 positional fn begun(to: &Found, value: u64) -> Written {

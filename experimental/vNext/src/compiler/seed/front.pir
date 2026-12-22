@@ -52,6 +52,8 @@ table @Form.'text980c7d2af4b5a3f4 u8 [70, 111, 114, 109, 46, 102, 105, 116, 115,
 
 table @Form.'textf3b59b978a3f3c4d u8 [70, 111, 114, 109, 46, 97, 114, 103, 95, 101, 110, 100, 115, 95, 104, 97, 110, 100, 101, 100, 32, 108, 111, 111, 112, 32, 49, 0]
 
+table @Form.'text31b1fb251bbf3e84 u8 [70, 111, 114, 109, 46, 115, 116, 101, 112, 95, 119, 111, 114, 100, 115, 32, 108, 111, 111, 112, 32, 49, 0]
+
 table @Form.'text0364f70a5091f7a9 u8 [70, 111, 114, 109, 46, 98, 117, 105, 108, 100, 95, 114, 111, 111, 116, 32, 108, 111, 111, 112, 32, 49, 0]
 
 table @Form.'textb6d267efe80a3dbc u8 [34, 34, 34]
@@ -1351,45 +1353,89 @@ fn @tally(%values: ptr, %many: u32, %by: ptr) -> (ptr) effect node {
       %t.4 = convert u64, %many
       %t.5 = convert u64, %many
       %t.6 = prove %t.5, 0, 50000000
-      %r.2 = call @Rooms.reserve'u64.u64.u32.u32(%p, %t.6, %r) -> (bool)
+      %c.i1 = const u32 0
+      %c.2.i1 = const bool false
+      %t.2.i1 = load u64, %p + 8
+      %t.3.i1 = le %t.6, %t.2.i1
+      %left.i1, %result.i1 = if guessed %t.3.i1 -> (u32, bool) {
+        %c.5.i1 = const bool true
+        %c.6.i1 = const u32 3
+        yield %c.6.i1, %c.5.i1
+      } else {
+        yield %c.i1, %c.2.i1
+      }
+      %here.i1 = eq %left.i1, %c.i1
+      %result.4.i1 = if %here.i1 -> (bool) {
+        %c.7.i1 = const u64 2
+        %t.4.i1 = mul %t.2.i1, %c.7.i1
+        %c.8.i1 = const u64 8
+        %t.5.i1 = max %t.4.i1, %c.8.i1
+        %t.6.i1 = max %t.6, %t.5.i1
+        %t.7.i1 = prove %t.6.i1, 8, 18446744073709551615
+        %r.i1 = call @Rooms.moved'u64.u64.u32.u32(%p, %t.7.i1, %r) -> (bool)
+        %left.2.i1, %result.2.i1 = if guessed %r.i1 -> (u32, bool) {
+          %c.9.i1 = const bool true
+          %c.10.i1 = const u32 3
+          yield %c.10.i1, %c.9.i1
+        } else {
+          yield %left.i1, %result.i1
+        }
+        %here.2.i1 = eq %left.2.i1, %c.i1
+        %result.3.i1 = if %here.2.i1 -> (bool) {
+          %t.8.i1 = ne %t.6.i1, %t.6
+          %t.9.i1 = if %t.8.i1 -> (bool) {
+            %least.2.i1 = prove %t.6, 1, 18446744073709551615
+            %r.2.i1 = call @Rooms.moved'u64.u64.u32.u32(%p, %least.2.i1, %r) -> (bool)
+            yield %r.2.i1
+          } else {
+            yield %c.2.i1
+          }
+          yield %t.9.i1
+        } else {
+          yield %result.2.i1
+        }
+        yield %result.3.i1
+      } else {
+        yield %result.i1
+      }
       %c.10 = const bool false
       %any = lt %c.7, %t.4
       %whole.3 = if %any -> (bool) {
-        %at'4946.3, %whole.2 = loop bound 50000000 ends carry(%at'4946: u64 = %c.7, %whole: bool = %r.2) -> (u64, bool) {
+        %at'4946.3, %whole.2 = loop bound 50000000 ends carry(%at'4946: u64 = %c.7, %whole: bool = %result.4.i1) -> (u64, bool) {
           %p.2 = index %values, %at'4946, 8
           %t.7 = load u64, %p.2 + 0
           %t.8 = if %whole -> (bool) {
-            %c.i1 = const u32 0
-            %c.2.i1 = const bool false
-            %t.i1 = load u32, %p + 16
-            %t.2.i1 = load ptr, %p + 0
-            %t.3.i1 = load u64, %p + 8
-            %t.4.i1 = prove %t.3.i1, 0, 4294967295
-            %t.5.i1 = wrap u32, %t.4.i1
-            %t.6.i1 = ge %t.i1, %t.5.i1
-            %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
-              %c.5.i1 = const u32 3
-              yield %c.5.i1, %c.2.i1
+            %c.i2 = const u32 0
+            %c.2.i2 = const bool false
+            %t.i2 = load u32, %p + 16
+            %t.2.i2 = load ptr, %p + 0
+            %t.3.i2 = load u64, %p + 8
+            %t.4.i2 = prove %t.3.i2, 0, 4294967295
+            %t.5.i2 = wrap u32, %t.4.i2
+            %t.6.i2 = ge %t.i2, %t.5.i2
+            %left.i2, %result.i2 = if guessed %t.6.i2 -> (u32, bool) {
+              %c.5.i2 = const u32 3
+              yield %c.5.i2, %c.2.i2
             } else {
-              yield %c.i1, %c.2.i1
+              yield %c.i2, %c.2.i2
             }
-            %here.i1 = eq %left.i1, %c.i1
-            %result.2.i1 = if %here.i1 -> (bool) {
-              %t.7.i1 = convert u64, %t.i1
-              %p.i1 = index %t.2.i1, %t.7.i1, 24
-              store %t.7, %p.i1 + 0
-              store %t.7, %p.i1 + 8
-              store %c, %p.i1 + 16
-              store %c, %p.i1 + 20
-              %c.6.i1 = const u32 1
-              %t.8.i1 = add %t.i1, %c.6.i1
-              store %t.8.i1, %p + 16
-              %c.7.i1 = const bool true
-              yield %c.7.i1
+            %here.i2 = eq %left.i2, %c.i2
+            %result.2.i2 = if %here.i2 -> (bool) {
+              %t.7.i2 = convert u64, %t.i2
+              %p.i2 = index %t.2.i2, %t.7.i2, 24
+              store %t.7, %p.i2 + 0
+              store %t.7, %p.i2 + 8
+              store %c, %p.i2 + 16
+              store %c, %p.i2 + 20
+              %c.6.i2 = const u32 1
+              %t.8.i2 = add %t.i2, %c.6.i2
+              store %t.8.i2, %p + 16
+              %c.7.i2 = const bool true
+              yield %c.7.i2
             } else {
-              yield %result.i1
+              yield %result.i2
             }
-            yield %result.2.i1
+            yield %result.2.i2
           } else {
             yield %c.10
           }
@@ -1399,7 +1445,7 @@ fn @tally(%values: ptr, %many: u32, %by: ptr) -> (ptr) effect node {
         }
         yield %whole.2
       } else {
-        yield %r.2
+        yield %result.4.i1
       }
       %r.4 = call @counted(%r, %r, %p, %whole.3) -> (ptr)
       yield %r.4
@@ -6838,151 +6884,508 @@ fn @Form.part_at(%fm: ptr 576, %i: u32) -> (u32, u32, i32) effect sim {
   return %kept, %kept.2, %kept.3
 }
 
-fn @Form.w_run2(%fm: ptr 576, %a: u32, %b: u32) -> (u32) effect node {
-  %c = const u32 0
-  %p = offset %fm + 320
-  %t = load u32, %p + 16
-  %p.i1 = offset %fm + 320
-  %p.2.i1 = offset %fm + 200
-  %r.i1 = call @Rooms.push'u32(%p.i1, %a, %p.2.i1) -> (bool)
-  %t.i1 = not %r.i1
-  if guessed %t.i1 {
-    %c.i1 = const bool true
-    store %c.i1, %fm + 572
+fn @Form.widen(%fm: ptr 576) -> () effect node {
+  %p = offset %fm + 296
+  %p.2 = offset %fm + 200
+  %t.i1 = load u32, %p + 16
+  %t.2.i1 = convert u64, %t.i1
+  %c.2.i1 = const u64 1
+  %t.3.i1 = add %t.2.i1, %c.2.i1
+  %t.4.i1 = prove %t.3.i1, 1, 4294967296
+  %c.i2 = const u32 0
+  %c.2.i2 = const bool false
+  %t.2.i2 = load u64, %p + 8
+  %t.3.i2 = le %t.4.i1, %t.2.i2
+  %left.i2, %result.i2 = if guessed %t.3.i2 -> (u32, bool) {
+    %c.5.i2 = const bool true
+    %c.6.i2 = const u32 3
+    yield %c.6.i2, %c.5.i2
+  } else {
+    yield %c.i2, %c.2.i2
+  }
+  %here.i2 = eq %left.i2, %c.i2
+  %result.4.i2 = if %here.i2 -> (bool) {
+    %c.7.i2 = const u64 2
+    %t.4.i2 = mul %t.2.i2, %c.7.i2
+    %c.8.i2 = const u64 8
+    %t.5.i2 = max %t.4.i2, %c.8.i2
+    %t.6.i2 = max %t.4.i1, %t.5.i2
+    %t.7.i2 = prove %t.6.i2, 8, 18446744073709551615
+    %r.i2 = call @Rooms.moved'u8.bool.bool.u32.u32.u32.i32(%p, %t.7.i2, %p.2) -> (bool)
+    %left.2.i2, %result.2.i2 = if guessed %r.i2 -> (u32, bool) {
+      %c.9.i2 = const bool true
+      %c.10.i2 = const u32 3
+      yield %c.10.i2, %c.9.i2
+    } else {
+      yield %left.i2, %result.i2
+    }
+    %here.2.i2 = eq %left.2.i2, %c.i2
+    %result.3.i2 = if %here.2.i2 -> (bool) {
+      %t.8.i2 = ne %t.6.i2, %t.4.i1
+      %t.9.i2 = if %t.8.i2 -> (bool) {
+        %least.2.i2 = prove %t.4.i1, 1, 18446744073709551615
+        %r.2.i2 = call @Rooms.moved'u8.bool.bool.u32.u32.u32.i32(%p, %least.2.i2, %p.2) -> (bool)
+        yield %r.2.i2
+      } else {
+        yield %c.2.i2
+      }
+      yield %t.9.i2
+    } else {
+      yield %result.2.i2
+    }
+    yield %result.3.i2
+  } else {
+    yield %result.i2
+  }
+  %c = const bool false
+  %t = if %result.4.i2 -> (bool) {
+    %p.3 = offset %fm + 320
+    %p.4 = offset %fm + 200
+    %t.i3 = load u32, %p.3 + 16
+    %t.2.i3 = convert u64, %t.i3
+    %c.2.i3 = const u64 1
+    %t.3.i3 = add %t.2.i3, %c.2.i3
+    %t.4.i3 = prove %t.3.i3, 1, 4294967296
+    %r.i3 = call @Rooms.reserve'u32(%p.3, %t.4.i3, %p.4) -> (bool)
+    yield %r.i3
+  } else {
+    yield %c
+  }
+  %t.2 = if %t -> (bool) {
+    %p.5 = offset %fm + 224
+    %p.6 = offset %fm + 200
+    %t.i4 = load u32, %p.5 + 16
+    %t.2.i4 = convert u64, %t.i4
+    %c.2.i4 = const u64 1
+    %t.3.i4 = add %t.2.i4, %c.2.i4
+    %t.4.i4 = prove %t.3.i4, 1, 4294967296
+    %r.i4 = call @Rooms.reserve'u8(%p.5, %t.4.i4, %p.6) -> (bool)
+    yield %r.i4
+  } else {
+    yield %c
+  }
+  %t.3 = if %t.2 -> (bool) {
+    %p.7 = offset %fm + 504
+    %p.8 = offset %fm + 200
+    %t.i5 = load u32, %p.7 + 16
+    %t.2.i5 = convert u64, %t.i5
+    %c.2.i5 = const u64 1
+    %t.3.i5 = add %t.2.i5, %c.2.i5
+    %t.4.i5 = prove %t.3.i5, 1, 4294967296
+    %r.i5 = call @Rooms.reserve'u32(%p.7, %t.4.i5, %p.8) -> (bool)
+    yield %r.i5
+  } else {
+    yield %c
+  }
+  %t.4 = if %t.3 -> (bool) {
+    %p.9 = offset %fm + 480
+    %p.10 = offset %fm + 200
+    %t.i6 = load u32, %p.9 + 16
+    %t.2.i6 = convert u64, %t.i6
+    %c.2.i6 = const u64 1
+    %t.3.i6 = add %t.2.i6, %c.2.i6
+    %t.4.i6 = prove %t.3.i6, 1, 4294967296
+    %c.i7 = const u32 0
+    %c.2.i7 = const bool false
+    %t.2.i7 = load u64, %p.9 + 8
+    %t.3.i7 = le %t.4.i6, %t.2.i7
+    %left.i7, %result.i7 = if guessed %t.3.i7 -> (u32, bool) {
+      %c.5.i7 = const bool true
+      %c.6.i7 = const u32 3
+      yield %c.6.i7, %c.5.i7
+    } else {
+      yield %c.i7, %c.2.i7
+    }
+    %here.i7 = eq %left.i7, %c.i7
+    %result.4.i7 = if %here.i7 -> (bool) {
+      %c.7.i7 = const u64 2
+      %t.4.i7 = mul %t.2.i7, %c.7.i7
+      %c.8.i7 = const u64 8
+      %t.5.i7 = max %t.4.i7, %c.8.i7
+      %t.6.i7 = max %t.4.i6, %t.5.i7
+      %t.7.i7 = prove %t.6.i7, 8, 18446744073709551615
+      %r.i7 = call @Rooms.moved'u32.u32.i32(%p.9, %t.7.i7, %p.10) -> (bool)
+      %left.2.i7, %result.2.i7 = if guessed %r.i7 -> (u32, bool) {
+        %c.9.i7 = const bool true
+        %c.10.i7 = const u32 3
+        yield %c.10.i7, %c.9.i7
+      } else {
+        yield %left.i7, %result.i7
+      }
+      %here.2.i7 = eq %left.2.i7, %c.i7
+      %result.3.i7 = if %here.2.i7 -> (bool) {
+        %t.8.i7 = ne %t.6.i7, %t.4.i6
+        %t.9.i7 = if %t.8.i7 -> (bool) {
+          %least.2.i7 = prove %t.4.i6, 1, 18446744073709551615
+          %r.2.i7 = call @Rooms.moved'u32.u32.i32(%p.9, %least.2.i7, %p.10) -> (bool)
+          yield %r.2.i7
+        } else {
+          yield %c.2.i7
+        }
+        yield %t.9.i7
+      } else {
+        yield %result.2.i7
+      }
+      yield %result.3.i7
+    } else {
+      yield %result.i7
+    }
+    yield %result.4.i7
+  } else {
+    yield %c
+  }
+  %t.5 = if %t.4 -> (bool) {
+    %p.11 = offset %fm + 456
+    %p.12 = offset %fm + 200
+    %t.i8 = load u32, %p.11 + 16
+    %t.2.i8 = convert u64, %t.i8
+    %c.2.i8 = const u64 1
+    %t.3.i8 = add %t.2.i8, %c.2.i8
+    %t.4.i8 = prove %t.3.i8, 1, 4294967296
+    %c.i9 = const u32 0
+    %c.2.i9 = const bool false
+    %t.2.i9 = load u64, %p.11 + 8
+    %t.3.i9 = le %t.4.i8, %t.2.i9
+    %left.i9, %result.i9 = if guessed %t.3.i9 -> (u32, bool) {
+      %c.5.i9 = const bool true
+      %c.6.i9 = const u32 3
+      yield %c.6.i9, %c.5.i9
+    } else {
+      yield %c.i9, %c.2.i9
+    }
+    %here.i9 = eq %left.i9, %c.i9
+    %result.4.i9 = if %here.i9 -> (bool) {
+      %c.7.i9 = const u64 2
+      %t.4.i9 = mul %t.2.i9, %c.7.i9
+      %c.8.i9 = const u64 8
+      %t.5.i9 = max %t.4.i9, %c.8.i9
+      %t.6.i9 = max %t.4.i8, %t.5.i9
+      %t.7.i9 = prove %t.6.i9, 8, 18446744073709551615
+      %r.i9 = call @Rooms.moved'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.11, %t.7.i9, %p.12) -> (bool)
+      %left.2.i9, %result.2.i9 = if guessed %r.i9 -> (u32, bool) {
+        %c.9.i9 = const bool true
+        %c.10.i9 = const u32 3
+        yield %c.10.i9, %c.9.i9
+      } else {
+        yield %left.i9, %result.i9
+      }
+      %here.2.i9 = eq %left.2.i9, %c.i9
+      %result.3.i9 = if %here.2.i9 -> (bool) {
+        %t.8.i9 = ne %t.6.i9, %t.4.i8
+        %t.9.i9 = if %t.8.i9 -> (bool) {
+          %least.2.i9 = prove %t.4.i8, 1, 18446744073709551615
+          %r.2.i9 = call @Rooms.moved'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.11, %least.2.i9, %p.12) -> (bool)
+          yield %r.2.i9
+        } else {
+          yield %c.2.i9
+        }
+        yield %t.9.i9
+      } else {
+        yield %result.2.i9
+      }
+      yield %result.3.i9
+    } else {
+      yield %result.i9
+    }
+    yield %result.4.i9
+  } else {
+    yield %c
+  }
+  %t.6 = if %t.5 -> (bool) {
+    %p.13 = offset %fm + 344
+    %p.14 = offset %fm + 200
+    %t.i10 = load u32, %p.13 + 16
+    %t.2.i10 = convert u64, %t.i10
+    %c.2.i10 = const u64 1
+    %t.3.i10 = add %t.2.i10, %c.2.i10
+    %t.4.i10 = prove %t.3.i10, 1, 4294967296
+    %c.i11 = const u32 0
+    %c.2.i11 = const bool false
+    %t.2.i11 = load u64, %p.13 + 8
+    %t.3.i11 = le %t.4.i10, %t.2.i11
+    %left.i11, %result.i11 = if guessed %t.3.i11 -> (u32, bool) {
+      %c.5.i11 = const bool true
+      %c.6.i11 = const u32 3
+      yield %c.6.i11, %c.5.i11
+    } else {
+      yield %c.i11, %c.2.i11
+    }
+    %here.i11 = eq %left.i11, %c.i11
+    %result.4.i11 = if %here.i11 -> (bool) {
+      %c.7.i11 = const u64 2
+      %t.4.i11 = mul %t.2.i11, %c.7.i11
+      %c.8.i11 = const u64 8
+      %t.5.i11 = max %t.4.i11, %c.8.i11
+      %t.6.i11 = max %t.4.i10, %t.5.i11
+      %t.7.i11 = prove %t.6.i11, 8, 18446744073709551615
+      %r.i11 = call @Rooms.moved'u32.u32.bool(%p.13, %t.7.i11, %p.14) -> (bool)
+      %left.2.i11, %result.2.i11 = if guessed %r.i11 -> (u32, bool) {
+        %c.9.i11 = const bool true
+        %c.10.i11 = const u32 3
+        yield %c.10.i11, %c.9.i11
+      } else {
+        yield %left.i11, %result.i11
+      }
+      %here.2.i11 = eq %left.2.i11, %c.i11
+      %result.3.i11 = if %here.2.i11 -> (bool) {
+        %t.8.i11 = ne %t.6.i11, %t.4.i10
+        %t.9.i11 = if %t.8.i11 -> (bool) {
+          %least.2.i11 = prove %t.4.i10, 1, 18446744073709551615
+          %r.2.i11 = call @Rooms.moved'u32.u32.bool(%p.13, %least.2.i11, %p.14) -> (bool)
+          yield %r.2.i11
+        } else {
+          yield %c.2.i11
+        }
+        yield %t.9.i11
+      } else {
+        yield %result.2.i11
+      }
+      yield %result.3.i11
+    } else {
+      yield %result.i11
+    }
+    yield %result.4.i11
+  } else {
+    yield %c
+  }
+  %t.7 = if %t.6 -> (bool) {
+    %p.15 = offset %fm + 432
+    %p.16 = offset %fm + 200
+    %t.i12 = load u32, %p.15 + 16
+    %t.2.i12 = convert u64, %t.i12
+    %c.2.i12 = const u64 1
+    %t.3.i12 = add %t.2.i12, %c.2.i12
+    %t.4.i12 = prove %t.3.i12, 1, 4294967296
+    %r.i12 = call @Rooms.reserve'u32.u32.u32(%p.15, %t.4.i12, %p.16) -> (bool)
+    yield %r.i12
+  } else {
+    yield %c
+  }
+  %t.8 = if %t.7 -> (bool) {
+    %p.17 = offset %fm + 368
+    %p.18 = offset %fm + 200
+    %t.i13 = load u32, %p.17 + 16
+    %t.2.i13 = convert u64, %t.i13
+    %c.2.i13 = const u64 1
+    %t.3.i13 = add %t.2.i13, %c.2.i13
+    %t.4.i13 = prove %t.3.i13, 1, 4294967296
+    %c.i14 = const u32 0
+    %c.2.i14 = const bool false
+    %t.2.i14 = load u64, %p.17 + 8
+    %t.3.i14 = le %t.4.i13, %t.2.i14
+    %left.i14, %result.i14 = if guessed %t.3.i14 -> (u32, bool) {
+      %c.5.i14 = const bool true
+      %c.6.i14 = const u32 3
+      yield %c.6.i14, %c.5.i14
+    } else {
+      yield %c.i14, %c.2.i14
+    }
+    %here.i14 = eq %left.i14, %c.i14
+    %result.4.i14 = if %here.i14 -> (bool) {
+      %c.7.i14 = const u64 2
+      %t.4.i14 = mul %t.2.i14, %c.7.i14
+      %c.8.i14 = const u64 8
+      %t.5.i14 = max %t.4.i14, %c.8.i14
+      %t.6.i14 = max %t.4.i13, %t.5.i14
+      %t.7.i14 = prove %t.6.i14, 8, 18446744073709551615
+      %r.i14 = call @Rooms.moved'u32.bool.u32(%p.17, %t.7.i14, %p.18) -> (bool)
+      %left.2.i14, %result.2.i14 = if guessed %r.i14 -> (u32, bool) {
+        %c.9.i14 = const bool true
+        %c.10.i14 = const u32 3
+        yield %c.10.i14, %c.9.i14
+      } else {
+        yield %left.i14, %result.i14
+      }
+      %here.2.i14 = eq %left.2.i14, %c.i14
+      %result.3.i14 = if %here.2.i14 -> (bool) {
+        %t.8.i14 = ne %t.6.i14, %t.4.i13
+        %t.9.i14 = if %t.8.i14 -> (bool) {
+          %least.2.i14 = prove %t.4.i13, 1, 18446744073709551615
+          %r.2.i14 = call @Rooms.moved'u32.bool.u32(%p.17, %least.2.i14, %p.18) -> (bool)
+          yield %r.2.i14
+        } else {
+          yield %c.2.i14
+        }
+        yield %t.9.i14
+      } else {
+        yield %result.2.i14
+      }
+      yield %result.3.i14
+    } else {
+      yield %result.i14
+    }
+    yield %result.4.i14
+  } else {
+    yield %c
+  }
+  %t.9 = if %t.8 -> (bool) {
+    %p.19 = offset %fm + 392
+    %p.20 = offset %fm + 200
+    %t.i15 = load u32, %p.19 + 16
+    %t.2.i15 = convert u64, %t.i15
+    %c.2.i15 = const u64 1
+    %t.3.i15 = add %t.2.i15, %c.2.i15
+    %t.4.i15 = prove %t.3.i15, 1, 4294967296
+    %c.i16 = const u32 0
+    %c.2.i16 = const bool false
+    %t.2.i16 = load u64, %p.19 + 8
+    %t.3.i16 = le %t.4.i15, %t.2.i16
+    %left.i16, %result.i16 = if guessed %t.3.i16 -> (u32, bool) {
+      %c.5.i16 = const bool true
+      %c.6.i16 = const u32 3
+      yield %c.6.i16, %c.5.i16
+    } else {
+      yield %c.i16, %c.2.i16
+    }
+    %here.i16 = eq %left.i16, %c.i16
+    %result.4.i16 = if %here.i16 -> (bool) {
+      %c.7.i16 = const u64 2
+      %t.4.i16 = mul %t.2.i16, %c.7.i16
+      %c.8.i16 = const u64 8
+      %t.5.i16 = max %t.4.i16, %c.8.i16
+      %t.6.i16 = max %t.4.i15, %t.5.i16
+      %t.7.i16 = prove %t.6.i16, 8, 18446744073709551615
+      %r.i16 = call @Rooms.moved'bool.u32(%p.19, %t.7.i16, %p.20) -> (bool)
+      %left.2.i16, %result.2.i16 = if guessed %r.i16 -> (u32, bool) {
+        %c.9.i16 = const bool true
+        %c.10.i16 = const u32 3
+        yield %c.10.i16, %c.9.i16
+      } else {
+        yield %left.i16, %result.i16
+      }
+      %here.2.i16 = eq %left.2.i16, %c.i16
+      %result.3.i16 = if %here.2.i16 -> (bool) {
+        %t.8.i16 = ne %t.6.i16, %t.4.i15
+        %t.9.i16 = if %t.8.i16 -> (bool) {
+          %least.2.i16 = prove %t.4.i15, 1, 18446744073709551615
+          %r.2.i16 = call @Rooms.moved'bool.u32(%p.19, %least.2.i16, %p.20) -> (bool)
+          yield %r.2.i16
+        } else {
+          yield %c.2.i16
+        }
+        yield %t.9.i16
+      } else {
+        yield %result.2.i16
+      }
+      yield %result.3.i16
+    } else {
+      yield %result.i16
+    }
+    yield %result.4.i16
+  } else {
+    yield %c
+  }
+  %t.10 = not %t.9
+  if guessed %t.10 {
+    %c.2 = const bool true
+    store %c.2, %fm + 572
     yield
   }
-  %p.i2 = offset %fm + 320
-  %p.2.i2 = offset %fm + 200
-  %r.i2 = call @Rooms.push'u32(%p.i2, %b, %p.2.i2) -> (bool)
-  %t.i2 = not %r.i2
-  if guessed %t.i2 {
-    %c.i2 = const bool true
-    store %c.i2, %fm + 572
-    yield
-  }
-  %c.2 = const u8 3
-  %c.3 = const bool false
-  %c.4 = const u32 2
-  %c.5 = const i32 -1
-  %p.i3 = offset %fm + 296
-  %t.i3 = load u32, %p.i3 + 16
-  %p.2.i3 = offset %fm + 296
-  %p.3.i3 = offset %fm + 200
-  %r.i3 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i3, %c.2, %c.3, %c.3, %t, %c.4, %c, %c.5, %p.3.i3) -> (bool)
-  %t.2.i3 = not %r.i3
-  if guessed %t.2.i3 {
-    %c.5.i3 = const bool true
-    store %c.5.i3, %fm + 572
-    yield
-  }
-  return %t.i3
+  return
 }
 
-fn @Form.w_run3(%fm: ptr 576, %a: u32, %b: u32, %c.2: u32) -> (u32) effect node {
-  %c = const u32 0
-  %p = offset %fm + 320
+fn @Form.doc(%fm: ptr 576, %kind: u8, %flag: bool, %shared: bool, %start: u32, %len: u32, %aux: u32, %first: i32) -> (u32) effect node {
+  %p = offset %fm + 296
   %t = load u32, %p + 16
-  %p.i1 = offset %fm + 320
-  %p.2.i1 = offset %fm + 200
-  %r.i1 = call @Rooms.push'u32(%p.i1, %a, %p.2.i1) -> (bool)
-  %t.i1 = not %r.i1
-  if guessed %t.i1 {
-    %c.i1 = const bool true
-    store %c.i1, %fm + 572
+  %p.2 = offset %fm + 296
+  %c.i1 = const u32 0
+  %c.2.i1 = const bool false
+  %t.i1 = load u32, %p.2 + 16
+  %t.2.i1 = load ptr, %p.2 + 0
+  %t.3.i1 = load u64, %p.2 + 8
+  %t.4.i1 = prove %t.3.i1, 0, 4294967295
+  %t.5.i1 = wrap u32, %t.4.i1
+  %t.6.i1 = ge %t.i1, %t.5.i1
+  %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
+    %c.5.i1 = const u32 3
+    yield %c.5.i1, %c.2.i1
+  } else {
+    yield %c.i1, %c.2.i1
+  }
+  %here.i1 = eq %left.i1, %c.i1
+  %result.2.i1 = if %here.i1 -> (bool) {
+    %t.7.i1 = convert u64, %t.i1
+    %p.i1 = index %t.2.i1, %t.7.i1, 20
+    store %kind, %p.i1 + 0
+    store %flag, %p.i1 + 1
+    store %shared, %p.i1 + 2
+    store %start, %p.i1 + 4
+    store %len, %p.i1 + 8
+    store %aux, %p.i1 + 12
+    store %first, %p.i1 + 16
+    %c.6.i1 = const u32 1
+    %t.8.i1 = add %t.i1, %c.6.i1
+    store %t.8.i1, %p.2 + 16
+    %c.7.i1 = const bool true
+    yield %c.7.i1
+  } else {
+    yield %result.i1
+  }
+  %t.2 = not %result.2.i1
+  if guessed %t.2 {
+    %c.5 = const bool true
+    store %c.5, %fm + 572
     yield
   }
-  %p.i2 = offset %fm + 320
-  %p.2.i2 = offset %fm + 200
-  %r.i2 = call @Rooms.push'u32(%p.i2, %b, %p.2.i2) -> (bool)
-  %t.i2 = not %r.i2
-  if guessed %t.i2 {
-    %c.i2 = const bool true
-    store %c.i2, %fm + 572
+  %p.3 = offset %fm + 296
+  %t.i2 = load u32, %p.3 + 16
+  %t.3.i2 = load u64, %p.3 + 8
+  %t.4.i2 = prove %t.3.i2, 0, 4294967295
+  %t.5.i2 = wrap u32, %t.4.i2
+  %t.6.i2 = ge %t.i2, %t.5.i2
+  if guessed %t.6.i2 {
+    call @Form.widen(%fm)
     yield
   }
-  %p.i3 = offset %fm + 320
-  %p.2.i3 = offset %fm + 200
-  %r.i3 = call @Rooms.push'u32(%p.i3, %c.2, %p.2.i3) -> (bool)
-  %t.i3 = not %r.i3
-  if guessed %t.i3 {
-    %c.i3 = const bool true
-    store %c.i3, %fm + 572
-    yield
-  }
-  %c.3 = const u8 3
-  %c.4 = const bool false
-  %c.5 = const u32 3
-  %c.6 = const i32 -1
-  %p.i4 = offset %fm + 296
-  %t.i4 = load u32, %p.i4 + 16
-  %p.2.i4 = offset %fm + 296
-  %p.3.i4 = offset %fm + 200
-  %r.i4 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i4, %c.3, %c.4, %c.4, %t, %c.5, %c, %c.6, %p.3.i4) -> (bool)
-  %t.2.i4 = not %r.i4
-  if guessed %t.2.i4 {
-    %c.5.i4 = const bool true
-    store %c.5.i4, %fm + 572
-    yield
-  }
-  return %t.i4
+  return %t
 }
 
-fn @Form.w_run4(%fm: ptr 576, %a: u32, %b: u32, %c.2: u32, %d: u32) -> (u32) effect node {
-  %c = const u32 0
+fn @Form.part_id(%fm: ptr 576, %v: u32) -> () effect node {
   %p = offset %fm + 320
-  %t = load u32, %p + 16
-  %p.i1 = offset %fm + 320
-  %p.2.i1 = offset %fm + 200
-  %r.i1 = call @Rooms.push'u32(%p.i1, %a, %p.2.i1) -> (bool)
-  %t.i1 = not %r.i1
-  if guessed %t.i1 {
-    %c.i1 = const bool true
-    store %c.i1, %fm + 572
+  %c.i1 = const u32 0
+  %c.2.i1 = const bool false
+  %t.i1 = load u32, %p + 16
+  %t.2.i1 = load ptr, %p + 0
+  %t.3.i1 = load u64, %p + 8
+  %t.4.i1 = prove %t.3.i1, 0, 4294967295
+  %t.5.i1 = wrap u32, %t.4.i1
+  %t.6.i1 = ge %t.i1, %t.5.i1
+  %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
+    %c.5.i1 = const u32 3
+    yield %c.5.i1, %c.2.i1
+  } else {
+    yield %c.i1, %c.2.i1
+  }
+  %here.i1 = eq %left.i1, %c.i1
+  %result.2.i1 = if %here.i1 -> (bool) {
+    %t.7.i1 = convert u64, %t.i1
+    %p.i1 = index %t.2.i1, %t.7.i1, 4
+    store %v, %p.i1 + 0
+    %c.6.i1 = const u32 1
+    %t.8.i1 = add %t.i1, %c.6.i1
+    store %t.8.i1, %p + 16
+    %c.7.i1 = const bool true
+    yield %c.7.i1
+  } else {
+    yield %result.i1
+  }
+  %t = not %result.2.i1
+  if guessed %t {
+    %c = const bool true
+    store %c, %fm + 572
     yield
   }
-  %p.i2 = offset %fm + 320
-  %p.2.i2 = offset %fm + 200
-  %r.i2 = call @Rooms.push'u32(%p.i2, %b, %p.2.i2) -> (bool)
-  %t.i2 = not %r.i2
-  if guessed %t.i2 {
-    %c.i2 = const bool true
-    store %c.i2, %fm + 572
+  %p.2 = offset %fm + 320
+  %t.i2 = load u32, %p.2 + 16
+  %t.3.i2 = load u64, %p.2 + 8
+  %t.4.i2 = prove %t.3.i2, 0, 4294967295
+  %t.5.i2 = wrap u32, %t.4.i2
+  %t.6.i2 = ge %t.i2, %t.5.i2
+  if guessed %t.6.i2 {
+    call @Form.widen(%fm)
     yield
   }
-  %p.i3 = offset %fm + 320
-  %p.2.i3 = offset %fm + 200
-  %r.i3 = call @Rooms.push'u32(%p.i3, %c.2, %p.2.i3) -> (bool)
-  %t.i3 = not %r.i3
-  if guessed %t.i3 {
-    %c.i3 = const bool true
-    store %c.i3, %fm + 572
-    yield
-  }
-  %p.i4 = offset %fm + 320
-  %p.2.i4 = offset %fm + 200
-  %r.i4 = call @Rooms.push'u32(%p.i4, %d, %p.2.i4) -> (bool)
-  %t.i4 = not %r.i4
-  if guessed %t.i4 {
-    %c.i4 = const bool true
-    store %c.i4, %fm + 572
-    yield
-  }
-  %c.3 = const u8 3
-  %c.4 = const bool false
-  %c.5 = const u32 4
-  %c.6 = const i32 -1
-  %p.i5 = offset %fm + 296
-  %t.i5 = load u32, %p.i5 + 16
-  %p.2.i5 = offset %fm + 296
-  %p.3.i5 = offset %fm + 200
-  %r.i5 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i5, %c.3, %c.4, %c.4, %t, %c.5, %c, %c.6, %p.3.i5) -> (bool)
-  %t.2.i5 = not %r.i5
-  if guessed %t.2.i5 {
-    %c.5.i5 = const bool true
-    store %c.5.i5, %fm + 572
-    yield
-  }
-  return %t.i5
+  return
 }
 
 fn @Form.w_emit_run(%fm: ptr 576, %start_idx: u32, %count: u32) -> (u32) effect node {
@@ -7006,15 +7409,7 @@ fn @Form.w_emit_run(%fm: ptr 576, %start_idx: u32, %count: u32) -> (u32) effect 
       } else {
         yield %c.i1
       }
-      %p.i2 = offset %fm + 320
-      %p.2.i2 = offset %fm + 200
-      %r.i2 = call @Rooms.push'u32(%p.i2, %kept.i1, %p.2.i2) -> (bool)
-      %t.i2 = not %r.i2
-      if guessed %t.i2 {
-        %c.i2 = const bool true
-        store %c.i2, %fm + 572
-        yield
-      }
+      call @Form.part_id(%fm, %kept.i1)
       %c.2 = const u32 1
       %i.2 = add %i, %c.2
       %more = lt %i.2, %count
@@ -7025,18 +7420,8 @@ fn @Form.w_emit_run(%fm: ptr 576, %start_idx: u32, %count: u32) -> (u32) effect 
   %c.3 = const u8 3
   %c.4 = const bool false
   %c.5 = const i32 -1
-  %p.i3 = offset %fm + 296
-  %t.i3 = load u32, %p.i3 + 16
-  %p.2.i3 = offset %fm + 296
-  %p.3.i3 = offset %fm + 200
-  %r.i3 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i3, %c.3, %c.4, %c.4, %t, %count, %c, %c.5, %p.3.i3) -> (bool)
-  %t.2.i3 = not %r.i3
-  if guessed %t.2.i3 {
-    %c.5.i3 = const bool true
-    store %c.5.i3, %fm + 572
-    yield
-  }
-  return %t.i3
+  %r.2 = call @Form.doc(%fm, %c.3, %c.4, %c.4, %t, %count, %c, %c.5) -> (u32)
+  return %r.2
 }
 
 fn @Form.w_emit_one(%fm: ptr 576, %start_idx: u32) -> (u32) effect node {
@@ -7079,7 +7464,163 @@ fn @Form.w_emit_one(%fm: ptr 576, %start_idx: u32) -> (u32) effect node {
   return %t.9
 }
 
-fn @Form.call_part(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3: u32, %f'4: u32, %f'5: u32, %f'6: u32, %f'7: u32, %f'8: u32, %f'9: u32, %f'10: u32, %next: u8, %p'0: u32, %p'1: u32, %p'2: i32, %want_above: bool) -> () effect node {
+fn @Form.emit(%fm: ptr 576, %v: u32) -> () effect node {
+  %p = offset %fm + 504
+  %c.i1 = const u32 0
+  %c.2.i1 = const bool false
+  %t.i1 = load u32, %p + 16
+  %t.2.i1 = load ptr, %p + 0
+  %t.3.i1 = load u64, %p + 8
+  %t.4.i1 = prove %t.3.i1, 0, 4294967295
+  %t.5.i1 = wrap u32, %t.4.i1
+  %t.6.i1 = ge %t.i1, %t.5.i1
+  %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
+    %c.5.i1 = const u32 3
+    yield %c.5.i1, %c.2.i1
+  } else {
+    yield %c.i1, %c.2.i1
+  }
+  %here.i1 = eq %left.i1, %c.i1
+  %result.2.i1 = if %here.i1 -> (bool) {
+    %t.7.i1 = convert u64, %t.i1
+    %p.i1 = index %t.2.i1, %t.7.i1, 4
+    store %v, %p.i1 + 0
+    %c.6.i1 = const u32 1
+    %t.8.i1 = add %t.i1, %c.6.i1
+    store %t.8.i1, %p + 16
+    %c.7.i1 = const bool true
+    yield %c.7.i1
+  } else {
+    yield %result.i1
+  }
+  %t = not %result.2.i1
+  if guessed %t {
+    %c = const bool true
+    store %c, %fm + 572
+    yield
+  }
+  %p.2 = offset %fm + 504
+  %t.i2 = load u32, %p.2 + 16
+  %t.3.i2 = load u64, %p.2 + 8
+  %t.4.i2 = prove %t.3.i2, 0, 4294967295
+  %t.5.i2 = wrap u32, %t.4.i2
+  %t.6.i2 = ge %t.i2, %t.5.i2
+  if guessed %t.6.i2 {
+    call @Form.widen(%fm)
+    yield
+  }
+  return
+}
+
+fn @Form.add_comment(%fm: ptr 576, %start: u32, %len: u32, %blank: bool) -> () effect node {
+  %p = offset %fm + 344
+  %c.i1 = const u32 0
+  %c.2.i1 = const bool false
+  %t.i1 = load u32, %p + 16
+  %t.2.i1 = load ptr, %p + 0
+  %t.3.i1 = load u64, %p + 8
+  %t.4.i1 = prove %t.3.i1, 0, 4294967295
+  %t.5.i1 = wrap u32, %t.4.i1
+  %t.6.i1 = ge %t.i1, %t.5.i1
+  %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
+    %c.5.i1 = const u32 3
+    yield %c.5.i1, %c.2.i1
+  } else {
+    yield %c.i1, %c.2.i1
+  }
+  %here.i1 = eq %left.i1, %c.i1
+  %result.2.i1 = if %here.i1 -> (bool) {
+    %t.7.i1 = convert u64, %t.i1
+    %p.i1 = index %t.2.i1, %t.7.i1, 12
+    store %start, %p.i1 + 0
+    store %len, %p.i1 + 4
+    store %blank, %p.i1 + 8
+    %c.6.i1 = const u32 1
+    %t.8.i1 = add %t.i1, %c.6.i1
+    store %t.8.i1, %p + 16
+    %c.7.i1 = const bool true
+    yield %c.7.i1
+  } else {
+    yield %result.i1
+  }
+  %t = not %result.2.i1
+  if guessed %t {
+    %c.3 = const bool true
+    store %c.3, %fm + 572
+    yield
+  }
+  %p.2 = offset %fm + 344
+  %t.i2 = load u32, %p.2 + 16
+  %t.3.i2 = load u64, %p.2 + 8
+  %t.4.i2 = prove %t.3.i2, 0, 4294967295
+  %t.5.i2 = wrap u32, %t.4.i2
+  %t.6.i2 = ge %t.i2, %t.5.i2
+  if guessed %t.6.i2 {
+    call @Form.widen(%fm)
+    yield
+  }
+  return
+}
+
+fn @Form.push_bf(%fm: ptr 576, %f'0: u8, %f'1: u8, %f'2: bool, %f'3: u32, %f'4: u32, %f'5: u32, %f'6: u32, %f'7: u32, %f'8: u32, %f'9: u32, %f'10: u32) -> () effect node {
+  %p = offset %fm + 456
+  %c.i1 = const u32 0
+  %c.2.i1 = const bool false
+  %t.i1 = load u32, %p + 16
+  %t.2.i1 = load ptr, %p + 0
+  %t.3.i1 = load u64, %p + 8
+  %t.4.i1 = prove %t.3.i1, 0, 4294967295
+  %t.5.i1 = wrap u32, %t.4.i1
+  %t.6.i1 = ge %t.i1, %t.5.i1
+  %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
+    %c.5.i1 = const u32 3
+    yield %c.5.i1, %c.2.i1
+  } else {
+    yield %c.i1, %c.2.i1
+  }
+  %here.i1 = eq %left.i1, %c.i1
+  %result.2.i1 = if %here.i1 -> (bool) {
+    %t.7.i1 = convert u64, %t.i1
+    %p.i1 = index %t.2.i1, %t.7.i1, 36
+    store %f'0, %p.i1 + 0
+    store %f'1, %p.i1 + 1
+    store %f'2, %p.i1 + 2
+    store %f'3, %p.i1 + 4
+    store %f'4, %p.i1 + 8
+    store %f'5, %p.i1 + 12
+    store %f'6, %p.i1 + 16
+    store %f'7, %p.i1 + 20
+    store %f'8, %p.i1 + 24
+    store %f'9, %p.i1 + 28
+    store %f'10, %p.i1 + 32
+    %c.6.i1 = const u32 1
+    %t.8.i1 = add %t.i1, %c.6.i1
+    store %t.8.i1, %p + 16
+    %c.7.i1 = const bool true
+    yield %c.7.i1
+  } else {
+    yield %result.i1
+  }
+  %t = not %result.2.i1
+  if guessed %t {
+    %c = const bool true
+    store %c, %fm + 572
+    yield
+  }
+  %p.2 = offset %fm + 456
+  %t.i2 = load u32, %p.2 + 16
+  %t.3.i2 = load u64, %p.2 + 8
+  %t.4.i2 = prove %t.3.i2, 0, 4294967295
+  %t.5.i2 = wrap u32, %t.4.i2
+  %t.6.i2 = ge %t.i2, %t.5.i2
+  if guessed %t.6.i2 {
+    call @Form.widen(%fm)
+    yield
+  }
+  return
+}
+
+fn @Form.call_part(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3: u32, %f'4: u32, %f'5: u32, %f'6: u32, %f'7: u32, %f'8: u32, %f'9: u32, %f'10: u32, %next: u8, %p'0: u32, %p'1: u32, %p'2: i32) -> () effect node {
   %c = const u8 0
   %c.3 = const u32 0
   %p.i1 = offset %fm + 456
@@ -7096,29 +7637,12 @@ fn @Form.call_part(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3
     %c.i3 = const u8 0
     %c.2.i3 = const bool false
     %c.3.i3 = const u32 0
-    %p.i4 = offset %fm + 456
-    %p.2.i4 = offset %fm + 200
-    %r.i4 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i4, %c, %c.i3, %c.2.i3, %t.3.i2, %c.3.i3, %c.3.i3, %c.3.i3, %c.3, %c.3, %c.3.i3, %c.3.i3, %p.2.i4) -> (bool)
-    %t.i4 = not %r.i4
-    if guessed %t.i4 {
-      %c.i4 = const bool true
-      store %c.i4, %fm + 572
-      yield
-    }
+    call @Form.push_bf(%fm, %c, %c.i3, %c.2.i3, %t.3.i2, %c.3.i3, %c.3.i3, %c.3.i3, %c.3, %c.3, %c.3.i3, %c.3.i3)
     yield
   } else {
-    %c.5 = const u8 1
-    %c.i5 = const u8 0
-    %c.3.i5 = const u32 0
-    %p.i6 = offset %fm + 456
-    %p.2.i6 = offset %fm + 200
-    %r.i6 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i6, %c.5, %c.i5, %want_above, %p'0, %c.3.i5, %c.3.i5, %c.3.i5, %c.3, %c.3, %c.3.i5, %c.3.i5, %p.2.i6) -> (bool)
-    %t.i6 = not %r.i6
-    if guessed %t.i6 {
-      %c.i6 = const bool true
-      store %c.i6, %fm + 572
-      yield
-    }
+    %c.5 = const bool true
+    %r.13 = call @Form.build_tok(%fm, %p'0, %c.5) -> (u32)
+    store %r.13, %fm + 568
     yield
   }
   return
@@ -7201,256 +7725,49 @@ fn @Form.collect_between(%fm: ptr 576, %node: u32, %next: u32, %first: u32, %end
       %here.2 = eq %left.3, %c
       if %here.2 {
         %p.2 = offset %fm + 480
-        %p.3 = offset %fm + 200
         %c.i4 = const u32 0
         %c.2.i4 = const bool false
-        %c.i1.i4 = const u32 0
-        %c.2.i1.i4 = const bool false
-        %t.i1.i4 = load u32, %p.2 + 16
-        %t.2.i1.i4 = load ptr, %p.2 + 0
-        %t.3.i1.i4 = load u64, %p.2 + 8
-        %t.4.i1.i4 = prove %t.3.i1.i4, 0, 4294967295
-        %t.5.i1.i4 = wrap u32, %t.4.i1.i4
-        %t.6.i1.i4 = ge %t.i1.i4, %t.5.i1.i4
-        %left.i1.i4, %result.i1.i4 = if guessed %t.6.i1.i4 -> (u32, bool) {
-          %c.5.i1.i4 = const u32 3
-          yield %c.5.i1.i4, %c.2.i1.i4
-        } else {
-          yield %c.i1.i4, %c.2.i1.i4
-        }
-        %here.i1.i4 = eq %left.i1.i4, %c.i1.i4
-        %result.2.i1.i4 = if %here.i1.i4 -> (bool) {
-          %t.7.i1.i4 = convert u64, %t.i1.i4
-          %p.i1.i4 = index %t.2.i1.i4, %t.7.i1.i4, 12
-          store %part.4, %p.i1.i4 + 0
-          store %part.5, %p.i1.i4 + 4
-          store %part.6, %p.i1.i4 + 8
-          %c.6.i1.i4 = const u32 1
-          %t.8.i1.i4 = add %t.i1.i4, %c.6.i1.i4
-          store %t.8.i1.i4, %p.2 + 16
-          %c.7.i1.i4 = const bool true
-          yield %c.7.i1.i4
-        } else {
-          yield %result.i1.i4
-        }
-        %left.i4, %result.i4 = if guessed %result.2.i1.i4 -> (u32, bool) {
-          %c.3.i4 = const bool true
-          %c.4.i4 = const u32 3
-          yield %c.4.i4, %c.3.i4
+        %t.i4 = load u32, %p.2 + 16
+        %t.2.i4 = load ptr, %p.2 + 0
+        %t.3.i4 = load u64, %p.2 + 8
+        %t.4.i4 = prove %t.3.i4, 0, 4294967295
+        %t.5.i4 = wrap u32, %t.4.i4
+        %t.6.i4 = ge %t.i4, %t.5.i4
+        %left.i4, %result.i4 = if guessed %t.6.i4 -> (u32, bool) {
+          %c.5.i4 = const u32 3
+          yield %c.5.i4, %c.2.i4
         } else {
           yield %c.i4, %c.2.i4
         }
         %here.i4 = eq %left.i4, %c.i4
-        %result.4.i4 = if %here.i4 -> (bool) {
-          %t.i4 = load u32, %p.2 + 16
-          %t.2.i4 = convert u64, %t.i4
-          %c.5.i4 = const u64 1
-          %t.3.i4 = add %t.2.i4, %c.5.i4
-          %t.4.i4 = prove %t.3.i4, 1, 4294967296
-          %c.i2.i4 = const u32 0
-          %c.2.i2.i4 = const bool false
-          %t.i2.i4 = load ptr, %p.2 + 0
-          %t.2.i2.i4 = load u64, %p.2 + 8
-          %c.3.i2.i4 = const ptr null
-          %c.4.i2.i4 = const u64 0
-          %t.3.i2.i4 = le %t.4.i4, %t.2.i2.i4
-          %left.i2.i4, %result.i2.i4 = if guessed %t.3.i2.i4 -> (u32, bool) {
-            %c.5.i2.i4 = const bool true
-            %c.6.i2.i4 = const u32 3
-            yield %c.6.i2.i4, %c.5.i2.i4
-          } else {
-            yield %c.i2.i4, %c.2.i2.i4
-          }
-          %here.i2.i4 = eq %left.i2.i4, %c.i2.i4
-          %result.14.i2.i4 = if %here.i2.i4 -> (bool) {
-            %c.7.i2.i4 = const u64 2
-            %t.4.i2.i4 = mul %t.2.i2.i4, %c.7.i2.i4
-            %c.8.i2.i4 = const u64 8
-            %t.5.i2.i4 = max %t.4.i2.i4, %c.8.i2.i4
-            %t.6.i2.i4 = max %t.4.i4, %t.5.i2.i4
-            %c.9.i2.i4 = const u64 4294967295
-            %t.7.i2.i4 = le %t.6.i2.i4, %c.9.i2.i4
-            %more.7.i2.i4, %more.8.i2.i4, %there.4.i2.i4 = if %t.7.i2.i4 -> (ptr, u64, bool) {
-              %p.i2.i4 = index %c.3.i2.i4, %t.2.i2.i4, 12
-              %t.8.i2.i4 = convert u64, %p.i2.i4
-              %t.9.i2.i4 = le %t.8.i2.i4, %c.9.i2.i4
-              %more.5.i2.i4, %more.6.i2.i4, %there.3.i2.i4 = if %t.9.i2.i4 -> (ptr, u64, bool) {
-                %p.2.i2.i4 = index %c.3.i2.i4, %t.6.i2.i4, 12
-                %t.10.i2.i4 = convert u64, %p.2.i2.i4
-                %t.11.i2.i4 = le %t.10.i2.i4, %c.9.i2.i4
-                %more.3.i2.i4, %more.4.i2.i4, %there.2.i2.i4 = if %t.11.i2.i4 -> (ptr, u64, bool) {
-                  %t.12.i2.i4 = load ptr, %p.3 + 8
-                  %t.13.i2.i4 = load ptr, %p.3 + 16
-                  %t.14.i2.i4 = prove %t.8.i2.i4, 0, 4294967295
-                  %t.15.i2.i4 = prove %t.10.i2.i4, 0, 4294967295
-                  %r.i2.i4 = callptr puck %t.12.i2.i4(%t.13.i2.i4, %t.i2.i4, %t.14.i2.i4, %t.15.i2.i4) -> (ptr)
-                  %t.16.i2.i4 = convert u64, %r.i2.i4
-                  %t.17.i2.i4 = ne %t.16.i2.i4, %c.4.i2.i4
-                  %more.i2.i4, %more.2.i2.i4, %there.i2.i4 = if %t.17.i2.i4 -> (ptr, u64, bool) {
-                    %c.10.i2.i4 = const bool true
-                    yield %r.i2.i4, %t.6.i2.i4, %c.10.i2.i4
-                  } else {
-                    yield %c.3.i2.i4, %c.4.i2.i4, %c.2.i2.i4
-                  }
-                  yield %more.i2.i4, %more.2.i2.i4, %there.i2.i4
-                } else {
-                  yield %c.3.i2.i4, %c.4.i2.i4, %c.2.i2.i4
-                }
-                yield %more.3.i2.i4, %more.4.i2.i4, %there.2.i2.i4
-              } else {
-                yield %c.3.i2.i4, %c.4.i2.i4, %c.2.i2.i4
-              }
-              yield %more.5.i2.i4, %more.6.i2.i4, %there.3.i2.i4
-            } else {
-              yield %c.3.i2.i4, %c.4.i2.i4, %c.2.i2.i4
-            }
-            %left.2.i2.i4, %result.2.i2.i4 = if %there.4.i2.i4 -> (u32, bool) {
-              store %more.7.i2.i4, %p.2 + 0
-              store %more.8.i2.i4, %p.2 + 8
-              %c.11.i2.i4 = const bool true
-              %c.12.i2.i4 = const u32 3
-              yield %c.12.i2.i4, %c.11.i2.i4
-            } else {
-              yield %left.i2.i4, %result.i2.i4
-            }
-            %here.2.i2.i4 = eq %left.2.i2.i4, %c.i2.i4
-            %result.13.i2.i4 = if %here.2.i2.i4 -> (bool) {
-              %t.18.i2.i4 = eq %t.6.i2.i4, %t.4.i4
-              %left.3.i2.i4, %result.3.i2.i4 = if %t.18.i2.i4 -> (u32, bool) {
-                %c.13.i2.i4 = const u32 3
-                yield %c.13.i2.i4, %c.2.i2.i4
-              } else {
-                yield %left.2.i2.i4, %result.2.i2.i4
-              }
-              %here.3.i2.i4 = eq %left.3.i2.i4, %c.i2.i4
-              %result.12.i2.i4 = if %here.3.i2.i4 -> (bool) {
-                %t.19.i2.i4 = le %t.4.i4, %c.9.i2.i4
-                %left.4.i2.i4, %result.4.i2.i4 = if %t.19.i2.i4 -> (u32, bool) {
-                  yield %left.3.i2.i4, %result.3.i2.i4
-                } else {
-                  %c.14.i2.i4 = const u32 3
-                  yield %c.14.i2.i4, %c.2.i2.i4
-                }
-                %here.4.i2.i4 = eq %left.4.i2.i4, %c.i2.i4
-                %result.11.i2.i4 = if %here.4.i2.i4 -> (bool) {
-                  %p.3.i2.i4 = index %c.3.i2.i4, %t.2.i2.i4, 12
-                  %t.20.i2.i4 = convert u64, %p.3.i2.i4
-                  %t.21.i2.i4 = le %t.20.i2.i4, %c.9.i2.i4
-                  %left.5.i2.i4, %result.5.i2.i4 = if %t.21.i2.i4 -> (u32, bool) {
-                    yield %left.4.i2.i4, %result.4.i2.i4
-                  } else {
-                    %c.15.i2.i4 = const u32 3
-                    yield %c.15.i2.i4, %c.2.i2.i4
-                  }
-                  %here.5.i2.i4 = eq %left.5.i2.i4, %c.i2.i4
-                  %result.10.i2.i4 = if %here.5.i2.i4 -> (bool) {
-                    %p.4.i2.i4 = index %c.3.i2.i4, %t.4.i4, 12
-                    %t.22.i2.i4 = convert u64, %p.4.i2.i4
-                    %t.23.i2.i4 = le %t.22.i2.i4, %c.9.i2.i4
-                    %left.6.i2.i4, %result.6.i2.i4 = if %t.23.i2.i4 -> (u32, bool) {
-                      yield %left.5.i2.i4, %result.5.i2.i4
-                    } else {
-                      %c.16.i2.i4 = const u32 3
-                      yield %c.16.i2.i4, %c.2.i2.i4
-                    }
-                    %here.6.i2.i4 = eq %left.6.i2.i4, %c.i2.i4
-                    %result.9.i2.i4 = if %here.6.i2.i4 -> (bool) {
-                      %t.24.i2.i4 = load ptr, %p.3 + 8
-                      %t.25.i2.i4 = load ptr, %p.3 + 16
-                      %t.26.i2.i4 = prove %t.20.i2.i4, 0, 4294967295
-                      %t.27.i2.i4 = prove %t.22.i2.i4, 0, 4294967295
-                      %r.2.i2.i4 = callptr puck %t.24.i2.i4(%t.25.i2.i4, %t.i2.i4, %t.26.i2.i4, %t.27.i2.i4) -> (ptr)
-                      %t.28.i2.i4 = convert u64, %r.2.i2.i4
-                      %t.29.i2.i4 = ne %t.28.i2.i4, %c.4.i2.i4
-                      %left.7.i2.i4, %result.7.i2.i4 = if %t.29.i2.i4 -> (u32, bool) {
-                        yield %left.6.i2.i4, %result.6.i2.i4
-                      } else {
-                        %c.17.i2.i4 = const u32 3
-                        yield %c.17.i2.i4, %c.2.i2.i4
-                      }
-                      %here.7.i2.i4 = eq %left.7.i2.i4, %c.i2.i4
-                      %result.8.i2.i4 = if %here.7.i2.i4 -> (bool) {
-                        store %r.2.i2.i4, %p.2 + 0
-                        store %t.4.i4, %p.2 + 8
-                        %c.18.i2.i4 = const bool true
-                        yield %c.18.i2.i4
-                      } else {
-                        yield %result.7.i2.i4
-                      }
-                      yield %result.8.i2.i4
-                    } else {
-                      yield %result.6.i2.i4
-                    }
-                    yield %result.9.i2.i4
-                  } else {
-                    yield %result.5.i2.i4
-                  }
-                  yield %result.10.i2.i4
-                } else {
-                  yield %result.4.i2.i4
-                }
-                yield %result.11.i2.i4
-              } else {
-                yield %result.3.i2.i4
-              }
-              yield %result.12.i2.i4
-            } else {
-              yield %result.2.i2.i4
-            }
-            yield %result.13.i2.i4
-          } else {
-            yield %result.i2.i4
-          }
-          %t.5.i4 = not %result.14.i2.i4
-          %left.2.i4, %result.2.i4 = if guessed %t.5.i4 -> (u32, bool) {
-            %c.6.i4 = const u32 3
-            yield %c.6.i4, %c.2.i4
-          } else {
-            yield %left.i4, %result.i4
-          }
-          %here.2.i4 = eq %left.2.i4, %c.i4
-          %result.3.i4 = if %here.2.i4 -> (bool) {
-            %c.i3.i4 = const u32 0
-            %c.2.i3.i4 = const bool false
-            %t.i3.i4 = load u32, %p.2 + 16
-            %t.2.i3.i4 = load ptr, %p.2 + 0
-            %t.3.i3.i4 = load u64, %p.2 + 8
-            %t.4.i3.i4 = prove %t.3.i3.i4, 0, 4294967295
-            %t.5.i3.i4 = wrap u32, %t.4.i3.i4
-            %t.6.i3.i4 = ge %t.i3.i4, %t.5.i3.i4
-            %left.i3.i4, %result.i3.i4 = if guessed %t.6.i3.i4 -> (u32, bool) {
-              %c.5.i3.i4 = const u32 3
-              yield %c.5.i3.i4, %c.2.i3.i4
-            } else {
-              yield %c.i3.i4, %c.2.i3.i4
-            }
-            %here.i3.i4 = eq %left.i3.i4, %c.i3.i4
-            %result.2.i3.i4 = if %here.i3.i4 -> (bool) {
-              %t.7.i3.i4 = convert u64, %t.i3.i4
-              %p.i3.i4 = index %t.2.i3.i4, %t.7.i3.i4, 12
-              store %part.4, %p.i3.i4 + 0
-              store %part.5, %p.i3.i4 + 4
-              store %part.6, %p.i3.i4 + 8
-              %c.6.i3.i4 = const u32 1
-              %t.8.i3.i4 = add %t.i3.i4, %c.6.i3.i4
-              store %t.8.i3.i4, %p.2 + 16
-              %c.7.i3.i4 = const bool true
-              yield %c.7.i3.i4
-            } else {
-              yield %result.i3.i4
-            }
-            yield %result.2.i3.i4
-          } else {
-            yield %result.2.i4
-          }
-          yield %result.3.i4
+        %result.2.i4 = if %here.i4 -> (bool) {
+          %t.7.i4 = convert u64, %t.i4
+          %p.i4 = index %t.2.i4, %t.7.i4, 12
+          store %part.4, %p.i4 + 0
+          store %part.5, %p.i4 + 4
+          store %part.6, %p.i4 + 8
+          %c.6.i4 = const u32 1
+          %t.8.i4 = add %t.i4, %c.6.i4
+          store %t.8.i4, %p.2 + 16
+          %c.7.i4 = const bool true
+          yield %c.7.i4
         } else {
           yield %result.i4
         }
-        %t.17 = not %result.4.i4
+        %t.17 = not %result.2.i4
         if guessed %t.17 {
           %c.6 = const bool true
           store %c.6, %fm + 572
+          yield
+        }
+        %p.3 = offset %fm + 480
+        %t.i5 = load u32, %p.3 + 16
+        %t.3.i5 = load u64, %p.3 + 8
+        %t.4.i5 = prove %t.3.i5, 0, 4294967295
+        %t.5.i5 = wrap u32, %t.4.i5
+        %t.6.i5 = ge %t.i5, %t.5.i5
+        if guessed %t.6.i5 {
+          call @Form.widen(%fm)
           yield
         }
         yield
@@ -7750,19 +8067,9 @@ fn @Form.next_line_doc(%fm: ptr 576, %token: u32) -> (u32) effect node {
     %c.2.i3 = const u8 7
     %c.3.i3 = const bool false
     %c.4.i3 = const i32 -1
-    %p.i1.i3 = offset %fm + 296
-    %t.i1.i3 = load u32, %p.i1.i3 + 16
-    %p.2.i1.i3 = offset %fm + 296
-    %p.3.i1.i3 = offset %fm + 200
-    %r.i1.i3 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i3, %c.2.i3, %c.6, %c.3.i3, %c.i3, %c.i3, %c.i3, %c.4.i3, %p.3.i1.i3) -> (bool)
-    %t.2.i1.i3 = not %r.i1.i3
-    if guessed %t.2.i1.i3 {
-      %c.5.i1.i3 = const bool true
-      store %c.5.i1.i3, %fm + 572
-      yield
-    }
+    %r.i3 = call @Form.doc(%fm, %c.2.i3, %c.6, %c.3.i3, %c.i3, %c.i3, %c.i3, %c.4.i3) -> (u32)
     %c.7 = const u32 3
-    yield %c.7, %t.i1.i3
+    yield %c.7, %r.i3
   } else {
     yield %c, %c
   }
@@ -7811,18 +8118,8 @@ fn @Form.next_line_doc(%fm: ptr 576, %token: u32) -> (u32) effect node {
     %c.2.i6 = const u8 7
     %c.3.i6 = const bool false
     %c.4.i6 = const i32 -1
-    %p.i1.i6 = offset %fm + 296
-    %t.i1.i6 = load u32, %p.i1.i6 + 16
-    %p.2.i1.i6 = offset %fm + 296
-    %p.3.i1.i6 = offset %fm + 200
-    %r.i1.i6 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i6, %c.2.i6, %r.10, %c.3.i6, %c.i6, %c.i6, %c.i6, %c.4.i6, %p.3.i1.i6) -> (bool)
-    %t.2.i1.i6 = not %r.i1.i6
-    if guessed %t.2.i1.i6 {
-      %c.5.i1.i6 = const bool true
-      store %c.5.i1.i6, %fm + 572
-      yield
-    }
-    yield %t.i1.i6
+    %r.i6 = call @Form.doc(%fm, %c.2.i6, %r.10, %c.3.i6, %c.i6, %c.i6, %c.i6, %c.4.i6) -> (u32)
+    yield %r.i6
   } else {
     yield %result
   }
@@ -8077,15 +8374,7 @@ fn @Form.over_comment(%fm: ptr 576, %token: u32) -> (i32) effect node {
             }
             %r.14 = call @Form.trim_end(%kept.10, %kept.11) -> (u32)
             %r.15 = call @Form.has_blank(%kept.12, %kept.13) -> (bool)
-            %p.i8 = offset %fm + 344
-            %p.2.i8 = offset %fm + 200
-            %r.i8 = call @Rooms.push'u32.u32.bool(%p.i8, %t.28, %r.14, %r.15, %p.2.i8) -> (bool)
-            %t.i8 = not %r.i8
-            if guessed %t.i8 {
-              %c.3.i8 = const bool true
-              store %c.3.i8, %fm + 572
-              yield
-            }
+            call @Form.add_comment(%fm, %t.28, %r.14, %r.15)
             %t.56 = add.wrap %t.28, %t.40
             yield %t.56
           } else {
@@ -8163,23 +8452,13 @@ fn @Form.over_comment(%fm: ptr 576, %token: u32) -> (i32) effect node {
       %c.23 = const bool false
       %kept.19 = prove %kept.14, 1, 4294967295
       %c.24 = const i32 -1
-      %p.i9 = offset %fm + 296
-      %t.i9 = load u32, %p.i9 + 16
-      %p.2.i9 = offset %fm + 296
-      %p.3.i9 = offset %fm + 200
-      %r.i9 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i9, %c.22, %r.16, %c.23, %t.15, %kept.19, %c, %c.24, %p.3.i9) -> (bool)
-      %t.2.i9 = not %r.i9
-      if guessed %t.2.i9 {
-        %c.5.i9 = const bool true
-        store %c.5.i9, %fm + 572
-        yield
-      }
-      %c.2.i10 = const u32 2147483647
-      %t.i10 = le %t.i9, %c.2.i10
-      %t.2.i10 = wrap i32, %t.i9
-      %c.3.i10 = const i32 2147483647
-      %t.3.i10 = select %t.i10, %t.2.i10, %c.3.i10
-      yield %t.3.i10
+      %r.17 = call @Form.doc(%fm, %c.22, %r.16, %c.23, %t.15, %kept.19, %c, %c.24) -> (u32)
+      %c.2.i8 = const u32 2147483647
+      %t.i8 = le %r.17, %c.2.i8
+      %t.2.i8 = wrap i32, %r.17
+      %c.3.i8 = const i32 2147483647
+      %t.3.i8 = select %t.i8, %t.2.i8, %c.3.i8
+      yield %t.3.i8
     } else {
       yield %result.3
     }
@@ -8398,23 +8677,13 @@ fn @Form.after_note(%fm: ptr 576, %token: u32) -> (i32) effect node {
       %c.16 = const u32 2
       %t.49 = max %c.16, %t.3.i6
       %t.50 = prove %t.49, 2, 4294967295
-      %p.i7 = offset %fm + 296
-      %t.i7 = load u32, %p.i7 + 16
-      %p.2.i7 = offset %fm + 296
-      %p.3.i7 = offset %fm + 200
-      %r.i7 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i7, %c.14, %c.15, %c.15, %t.28, %r.11, %t.50, %kept.11, %p.3.i7) -> (bool)
-      %t.2.i7 = not %r.i7
-      if guessed %t.2.i7 {
-        %c.5.i7 = const bool true
-        store %c.5.i7, %fm + 572
-        yield
-      }
-      %c.2.i8 = const u32 2147483647
-      %t.i8 = le %t.i7, %c.2.i8
-      %t.2.i8 = wrap i32, %t.i7
-      %c.3.i8 = const i32 2147483647
-      %t.3.i8 = select %t.i8, %t.2.i8, %c.3.i8
-      yield %t.3.i8
+      %r.12 = call @Form.doc(%fm, %c.14, %c.15, %c.15, %t.28, %r.11, %t.50, %kept.11) -> (u32)
+      %c.2.i7 = const u32 2147483647
+      %t.i7 = le %r.12, %c.2.i7
+      %t.2.i7 = wrap i32, %r.12
+      %c.3.i7 = const i32 2147483647
+      %t.3.i7 = select %t.i7, %t.2.i7, %c.3.i7
+      yield %t.3.i7
     } else {
       yield %result.2
     }
@@ -8462,15 +8731,7 @@ fn @Form.over_closing(%fm: ptr 576, %has_comma: bool, %comma_tok: u32, %close_to
       } else {
         yield %c.3.i2, %c.3.i2
       }
-      %p.i3 = offset %fm + 344
-      %p.2.i3 = offset %fm + 200
-      %r.i3 = call @Rooms.push'u32.u32.bool(%p.i3, %kept.4.i2, %kept.5.i2, %c.3, %p.2.i3) -> (bool)
-      %t.i3 = not %r.i3
-      if guessed %t.i3 {
-        %c.3.i3 = const bool true
-        store %c.3.i3, %fm + 572
-        yield
-      }
+      call @Form.add_comment(%fm, %kept.4.i2, %kept.5.i2, %c.3)
       yield
     }
     yield
@@ -8498,23 +8759,13 @@ fn @Form.over_closing(%fm: ptr 576, %has_comma: bool, %comma_tok: u32, %close_to
     %c.7 = const u8 10
     %kept.2 = prove %kept, 1, 4294967295
     %c.8 = const i32 -1
-    %p.i4 = offset %fm + 296
-    %t.i4 = load u32, %p.i4 + 16
-    %p.2.i4 = offset %fm + 296
-    %p.3.i4 = offset %fm + 200
-    %r.i4 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i4, %c.7, %c.3, %c.3, %t, %kept.2, %c.2, %c.8, %p.3.i4) -> (bool)
-    %t.2.i4 = not %r.i4
-    if guessed %t.2.i4 {
-      %c.5.i4 = const bool true
-      store %c.5.i4, %fm + 572
-      yield
-    }
-    %c.2.i5 = const u32 2147483647
-    %t.i5 = le %t.i4, %c.2.i5
-    %t.2.i5 = wrap i32, %t.i4
-    %c.3.i5 = const i32 2147483647
-    %t.3.i5 = select %t.i5, %t.2.i5, %c.3.i5
-    yield %t.3.i5
+    %r.13 = call @Form.doc(%fm, %c.7, %c.3, %c.3, %t, %kept.2, %c.2, %c.8) -> (u32)
+    %c.2.i3 = const u32 2147483647
+    %t.i3 = le %r.13, %c.2.i3
+    %t.2.i3 = wrap i32, %r.13
+    %c.3.i3 = const i32 2147483647
+    %t.3.i3 = select %t.i3, %t.2.i3, %c.3.i3
+    yield %t.3.i3
   }
   return %t.13
 }
@@ -8622,81 +8873,68 @@ fn @Form.op_level(%fm: ptr 576, %node_id: u32) -> (u32) effect sim {
   }
   %here = eq %left, %c
   %result.2 = if %here -> (u32) {
-    %p.i1.i2 = offset %fm + 16
-    %c.i3 = const u32 0
-    %c.2.i3 = const u8 0
-    %t.i3 = load ptr, %p.i1.i2 + 16
-    %t.2.i3 = load u64, %p.i1.i2 + 24
-    %t.4.i3 = load u64, %p.i1.i2 + 40
-    %t.5.i3 = prove %t.2.i3, 0, 4294967295
-    %t.6.i3 = wrap u32, %t.5.i3
-    %t.7.i3 = lt %convert.2.i1, %t.6.i3
-    %t.8.i3 = wrap u32, %t.4.i3
-    %t.9.i3 = lt %convert.2.i1, %t.8.i3
-    %t.10.i3 = and %t.7.i3, %t.9.i3
-    %left.i3, %result.i3 = if guessed %t.10.i3 -> (u32, u8) {
-      %t.14.i3 = convert u64, %convert.2.i1
-      %p.2.i3 = index %t.i3, %t.14.i3, 1
-      %t.15.i3 = load u8, %p.2.i3 + 0
-      %c.5.i3 = const u32 3
-      yield %c.5.i3, %t.15.i3
+    %c.i2 = const u8 0
+    %p.i2 = offset %fm + 16
+    %t.i2 = load ptr, %p.i2 + 16
+    %t.2.i2 = load u64, %p.i2 + 24
+    %t.3.i2 = convert u64, %convert.2.i1
+    %t.4.i2 = lt %t.3.i2, %t.2.i2
+    %kept.i2 = if %t.4.i2 -> (u8) {
+      %t.5.i2 = convert u64, %convert.2.i1
+      %p.2.i2 = index %t.i2, %t.5.i2, 1
+      %t.6.i2 = load u8, %p.2.i2 + 0
+      yield %t.6.i2
     } else {
-      yield %c.i3, %c.2.i3
-    }
-    %here.i3 = eq %left.i3, %c.i3
-    %result.4.i3 = if %here.i3 -> (u8) {
-      yield %c.2.i3
-    } else {
-      yield %result.i3
+      yield %c.i2
     }
     %p.2 = offset %fm + 16
-    %c.i4 = const u32 0
-    %c.2.i4 = const ptr null
-    %c.3.i4 = const u64 0
-    %t.i4 = load ptr, %p.2 + 32
-    %t.2.i4 = load u64, %p.2 + 40
-    %t.3.i4 = convert u64, %convert.2.i1
-    %t.4.i4 = lt %t.3.i4, %t.2.i4
-    %left.i4, %result.i4, %result.2.i4 = if %t.4.i4 -> (u32, ptr, u64) {
-      yield %c.i4, %c.2.i4, %c.3.i4
+    %c.i3 = const u32 0
+    %c.2.i3 = const ptr null
+    %c.3.i3 = const u64 0
+    %t.i3 = load ptr, %p.2 + 32
+    %t.2.i3 = load u64, %p.2 + 40
+    %t.3.i3 = convert u64, %convert.2.i1
+    %t.4.i3 = lt %t.3.i3, %t.2.i3
+    %left.i3, %result.i3, %result.2.i3 = if %t.4.i3 -> (u32, ptr, u64) {
+      yield %c.i3, %c.2.i3, %c.3.i3
     } else {
-      %c.4.i4 = const u32 3
-      yield %c.4.i4, %c.2.i4, %c.3.i4
+      %c.4.i3 = const u32 3
+      yield %c.4.i3, %c.2.i3, %c.3.i3
     }
-    %here.i4 = eq %left.i4, %c.i4
-    %result.3.i4, %result.4.i4 = if %here.i4 -> (ptr, u64) {
-      %t.5.i4 = convert u64, %convert.2.i1
-      %p.i4 = index %t.i4, %t.5.i4, 8
-      %t.6.i4 = load u32, %p.i4 + 0
-      %t.7.i4 = load u32, %p.i4 + 4
-      %t.8.i4 = load ptr, %p.2 + 0
-      %t.9.i4 = load u64, %p.2 + 8
-      %t.10.i4 = add.wrap %t.6.i4, %t.7.i4
-      %t.11.i4 = convert u64, %t.10.i4
-      %t.12.i4 = le %t.11.i4, %t.9.i4
-      %kept.3.i4, %kept.4.i4 = if %t.12.i4 -> (ptr, u64) {
-        %t.13.i4 = convert u64, %t.6.i4
-        %t.14.i4 = convert u64, %t.10.i4
-        %t.15.i4 = le %t.13.i4, %t.14.i4
-        %kept.i4, %kept.2.i4 = if %t.15.i4 -> (ptr, u64) {
-          %t.16.i4 = convert u64, %t.6.i4
-          %p.2.i4 = index %t.8.i4, %t.16.i4, 1
-          %t.17.i4 = convert u64, %t.10.i4
-          %t.18.i4 = convert u64, %t.6.i4
-          %t.19.i4 = sub %t.17.i4, %t.18.i4
-          yield %p.2.i4, %t.19.i4
+    %here.i3 = eq %left.i3, %c.i3
+    %result.3.i3, %result.4.i3 = if %here.i3 -> (ptr, u64) {
+      %t.5.i3 = convert u64, %convert.2.i1
+      %p.i3 = index %t.i3, %t.5.i3, 8
+      %t.6.i3 = load u32, %p.i3 + 0
+      %t.7.i3 = load u32, %p.i3 + 4
+      %t.8.i3 = load ptr, %p.2 + 0
+      %t.9.i3 = load u64, %p.2 + 8
+      %t.10.i3 = add.wrap %t.6.i3, %t.7.i3
+      %t.11.i3 = convert u64, %t.10.i3
+      %t.12.i3 = le %t.11.i3, %t.9.i3
+      %kept.3.i3, %kept.4.i3 = if %t.12.i3 -> (ptr, u64) {
+        %t.13.i3 = convert u64, %t.6.i3
+        %t.14.i3 = convert u64, %t.10.i3
+        %t.15.i3 = le %t.13.i3, %t.14.i3
+        %kept.i3, %kept.2.i3 = if %t.15.i3 -> (ptr, u64) {
+          %t.16.i3 = convert u64, %t.6.i3
+          %p.2.i3 = index %t.8.i3, %t.16.i3, 1
+          %t.17.i3 = convert u64, %t.10.i3
+          %t.18.i3 = convert u64, %t.6.i3
+          %t.19.i3 = sub %t.17.i3, %t.18.i3
+          yield %p.2.i3, %t.19.i3
         } else {
-          yield %c.2.i4, %c.3.i4
+          yield %c.2.i3, %c.3.i3
         }
-        yield %kept.i4, %kept.2.i4
+        yield %kept.i3, %kept.2.i3
       } else {
-        yield %c.2.i4, %c.3.i4
+        yield %c.2.i3, %c.3.i3
       }
-      yield %kept.3.i4, %kept.4.i4
+      yield %kept.3.i3, %kept.4.i3
     } else {
-      yield %result.i4, %result.2.i4
+      yield %result.i3, %result.2.i3
     }
-    %r.6 = call @Grammar.precedence(%result.4.i3, %result.3.i4, %result.4.i4) -> (u32)
+    %r.6 = call @Grammar.precedence(%kept.i2, %result.3.i3, %result.4.i3) -> (u32)
     yield %r.6
   } else {
     yield %result
@@ -8704,26 +8942,72 @@ fn @Form.op_level(%fm: ptr 576, %node_id: u32) -> (u32) effect sim {
   return %result.2
 }
 
-fn @Form.wr_spaces(%fm: ptr 576, %count: u32) -> () effect node {
-  %c = const u32 0
-  %any = lt %c, %count
-  if %any {
-    %i.3 = loop bound 4294967295 ends carry(%i: u32 = %c) -> (u32) {
-      %c.2 = const u8 32
-      %p.i1 = offset %fm + 224
-      %p.2.i1 = offset %fm + 200
-      %r.i1 = call @Rooms.push'u8(%p.i1, %c.2, %p.2.i1) -> (bool)
-      %t.i1 = not %r.i1
-      if guessed %t.i1 {
-        %c.i1 = const bool true
-        store %c.i1, %fm + 572
-        yield
-      }
-      %c.3 = const u32 1
-      %i.2 = add %i, %c.3
-      %more = lt %i.2, %count
-      next %i.2 while %more
-    }
+fn @Form.wr_raw(%fm: ptr 576, %bytes'0: ptr 1 by %bytes'1, %bytes'1: u64) -> () effect node {
+  %p = offset %fm + 224
+  %p.2 = offset %fm + 200
+  %r = call @Rooms.push_bytes(%p, %bytes'0, %bytes'1, %p.2) -> (bool)
+  %t = not %r
+  if guessed %t {
+    %c = const bool true
+    store %c, %fm + 572
+    yield
+  }
+  %p.3 = offset %fm + 224
+  %t.i1 = load u32, %p.3 + 16
+  %t.3.i1 = load u64, %p.3 + 8
+  %t.4.i1 = prove %t.3.i1, 0, 4294967295
+  %t.5.i1 = wrap u32, %t.4.i1
+  %t.6.i1 = ge %t.i1, %t.5.i1
+  if guessed %t.6.i1 {
+    call @Form.widen(%fm)
+    yield
+  }
+  return
+}
+
+fn @Form.wr_byte(%fm: ptr 576, %b: u8) -> () effect node {
+  %p = offset %fm + 224
+  %c.i1 = const u32 0
+  %c.2.i1 = const bool false
+  %t.i1 = load u32, %p + 16
+  %t.2.i1 = load ptr, %p + 0
+  %t.3.i1 = load u64, %p + 8
+  %t.4.i1 = prove %t.3.i1, 0, 4294967295
+  %t.5.i1 = wrap u32, %t.4.i1
+  %t.6.i1 = ge %t.i1, %t.5.i1
+  %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
+    %c.5.i1 = const u32 3
+    yield %c.5.i1, %c.2.i1
+  } else {
+    yield %c.i1, %c.2.i1
+  }
+  %here.i1 = eq %left.i1, %c.i1
+  %result.2.i1 = if %here.i1 -> (bool) {
+    %t.7.i1 = convert u64, %t.i1
+    %p.i1 = index %t.2.i1, %t.7.i1, 1
+    store %b, %p.i1 + 0
+    %c.6.i1 = const u32 1
+    %t.8.i1 = add %t.i1, %c.6.i1
+    store %t.8.i1, %p + 16
+    %c.7.i1 = const bool true
+    yield %c.7.i1
+  } else {
+    yield %result.i1
+  }
+  %t = not %result.2.i1
+  if guessed %t {
+    %c = const bool true
+    store %c, %fm + 572
+    yield
+  }
+  %p.2 = offset %fm + 224
+  %t.i2 = load u32, %p.2 + 16
+  %t.3.i2 = load u64, %p.2 + 8
+  %t.4.i2 = prove %t.3.i2, 0, 4294967295
+  %t.5.i2 = wrap u32, %t.4.i2
+  %t.6.i2 = ge %t.i2, %t.5.i2
+  if guessed %t.6.i2 {
+    call @Form.widen(%fm)
     yield
   }
   return
@@ -8773,26 +9057,23 @@ fn @Form.end_run(%fm: ptr 576, %by: u32) -> () effect node {
 }
 
 fn @Form.doc_line(%fm: ptr 576, %text'0: ptr 1 by %text'1, %text'1: u64, %by: u32) -> () effect node {
-  call @Form.wr_spaces(%fm, %by)
-  %p.i1 = offset %fm + 224
-  %p.2.i1 = offset %fm + 200
-  %r.i1 = call @Rooms.push_all'u8(%p.i1, %text'0, %text'1, %p.2.i1) -> (bool)
-  %t.i1 = not %r.i1
-  if guessed %t.i1 {
-    %c.i1 = const bool true
-    store %c.i1, %fm + 572
+  %fm.i1 = offset %fm + 0 holds 576
+  %c.i1 = const u32 0
+  %any.i1 = lt %c.i1, %by
+  if %any.i1 {
+    %i.3.i1 = loop bound 4294967295 ends carry(%i.i1: u32 = %c.i1) -> (u32) {
+      %c.2.i1 = const u8 32
+      call @Form.wr_byte(%fm.i1, %c.2.i1)
+      %c.3.i1 = const u32 1
+      %i.2.i1 = add %i.i1, %c.3.i1
+      %more.i1 = lt %i.2.i1, %by
+      next %i.2.i1 while %more.i1
+    }
     yield
   }
+  call @Form.wr_raw(%fm, %text'0, %text'1)
   %c = const u8 10
-  %p.i2 = offset %fm + 224
-  %p.2.i2 = offset %fm + 200
-  %r.i2 = call @Rooms.push'u8(%p.i2, %c, %p.2.i2) -> (bool)
-  %t.i2 = not %r.i2
-  if guessed %t.i2 {
-    %c.i2 = const bool true
-    store %c.i2, %fm + 572
-    yield
-  }
+  call @Form.wr_byte(%fm, %c)
   return
 }
 
@@ -9075,7 +9356,7 @@ fn @Form.fill_doc(%fm: ptr 576, %cstart: u32, %count: u32, %by: u32) -> () effec
                 %t.77 = select %t.75, %c.18, %c.19
                 %p.i5 = offset %fm + 272
                 %p.2.i5 = offset %fm + 200
-                %r.i5 = call @Rooms.push_all'u8(%p.i5, %t.76, %t.77, %p.2.i5) -> (bool)
+                %r.i5 = call @Rooms.push_bytes(%p.i5, %t.76, %t.77, %p.2.i5) -> (bool)
                 %t.i5 = not %r.i5
                 if guessed %t.i5 {
                   %c.i5 = const bool true
@@ -9084,7 +9365,7 @@ fn @Form.fill_doc(%fm: ptr 576, %cstart: u32, %count: u32, %by: u32) -> () effec
                 }
                 %p.i6 = offset %fm + 272
                 %p.2.i6 = offset %fm + 200
-                %r.i6 = call @Rooms.push_all'u8(%p.i6, %kept.8, %kept.9, %p.2.i6) -> (bool)
+                %r.i6 = call @Rooms.push_bytes(%p.i6, %kept.8, %kept.9, %p.2.i6) -> (bool)
                 %t.i6 = not %r.i6
                 if guessed %t.i6 {
                   %c.i6 = const bool true
@@ -9692,43 +9973,35 @@ fn @Form.new_line(%fm: ptr 576) -> () effect node {
           %t.3.i7 = load u32, %fm.i7 + 544
           %t.4.i7 = load u32, %fm.i7 + 548
           %c.5.i7 = const bool false
-          %p.i3.i7 = offset %fm.i7 + 344
-          %p.2.i3.i7 = offset %fm.i7 + 200
-          %r.i3.i7 = call @Rooms.push'u32.u32.bool(%p.i3.i7, %t.3.i7, %t.4.i7, %c.5.i7, %p.2.i3.i7) -> (bool)
-          %t.i3.i7 = not %r.i3.i7
-          if guessed %t.i3.i7 {
-            %c.3.i3.i7 = const bool true
-            store %c.3.i3.i7, %fm.i7 + 572
-            yield
-          }
+          call @Form.add_comment(%fm.i7, %t.3.i7, %t.4.i7, %c.5.i7)
           %c.6.i7 = const u32 1
           call @Form.fill_doc(%fm.i7, %t.2.i7, %c.6.i7, %result.7.2.i6)
           %p.5.i7 = offset %fm.i7 + 248
           store %c.i7, %p.5.i7 + 16
           %p.6.i7 = offset %fm.i7 + 224
-          %c.i4.i7 = const u32 0
-          %c.2.i4.i7 = const ptr null
-          %c.3.i4.i7 = const u64 0
-          %t.i4.i7 = load ptr, %p.6.i7 + 0
-          %t.2.i4.i7 = load u64, %p.6.i7 + 8
-          %t.3.i4.i7 = load u32, %p.6.i7 + 16
-          %t.4.i4.i7 = convert u64, %t.3.i4.i7
-          %t.5.i4.i7 = le %t.4.i4.i7, %t.2.i4.i7
-          %left.i4.i7, %result.i4.i7, %result.2.i4.i7 = if %t.5.i4.i7 -> (u32, ptr, u64) {
-            yield %c.i4.i7, %c.2.i4.i7, %c.3.i4.i7
+          %c.i3.i7 = const u32 0
+          %c.2.i3.i7 = const ptr null
+          %c.3.i3.i7 = const u64 0
+          %t.i3.i7 = load ptr, %p.6.i7 + 0
+          %t.2.i3.i7 = load u64, %p.6.i7 + 8
+          %t.3.i3.i7 = load u32, %p.6.i7 + 16
+          %t.4.i3.i7 = convert u64, %t.3.i3.i7
+          %t.5.i3.i7 = le %t.4.i3.i7, %t.2.i3.i7
+          %left.i3.i7, %result.i3.i7, %result.2.i3.i7 = if %t.5.i3.i7 -> (u32, ptr, u64) {
+            yield %c.i3.i7, %c.2.i3.i7, %c.3.i3.i7
           } else {
-            %c.4.i4.i7 = const u32 3
-            yield %c.4.i4.i7, %t.i4.i7, %c.3.i4.i7
+            %c.4.i3.i7 = const u32 3
+            yield %c.4.i3.i7, %t.i3.i7, %c.3.i3.i7
           }
-          %here.i4.i7 = eq %left.i4.i7, %c.i4.i7
-          %result.3.i4.i7, %result.4.i4.i7 = if %here.i4.i7 -> (ptr, u64) {
-            %t.6.i4.i7 = convert u64, %t.3.i4.i7
-            yield %t.i4.i7, %t.6.i4.i7
+          %here.i3.i7 = eq %left.i3.i7, %c.i3.i7
+          %result.3.i3.i7, %result.4.i3.i7 = if %here.i3.i7 -> (ptr, u64) {
+            %t.6.i3.i7 = convert u64, %t.3.i3.i7
+            yield %t.i3.i7, %t.6.i3.i7
           } else {
-            yield %result.i4.i7, %result.2.i4.i7
+            yield %result.i3.i7, %result.2.i3.i7
           }
           %t.5.i7 = convert u64, %t.i7
-          %t.6.i7 = le %t.5.i7, %result.4.i4.i7
+          %t.6.i7 = le %t.5.i7, %result.4.i3.i7
           %left.i7 = if %t.6.i7 -> (u32) {
             yield %c.i7
           } else {
@@ -9738,12 +10011,12 @@ fn @Form.new_line(%fm: ptr 576) -> () effect node {
           %here.i7 = eq %left.i7, %c.i7
           if %here.i7 {
             %t.7.i7 = convert u64, %t.i7
-            %p.7.i7 = index %result.3.i4.i7, %t.7.i7, 1
+            %p.7.i7 = index %result.3.i3.i7, %t.7.i7, 1
             %t.8.i7 = convert u64, %t.i7
-            %t.9.i7 = sub %result.4.i4.i7, %t.8.i7
+            %t.9.i7 = sub %result.4.i3.i7, %t.8.i7
             %p.8.i7 = offset %fm.i7 + 248
             %p.9.i7 = offset %fm.i7 + 200
-            %r.6.i7 = call @Rooms.push_all'u8(%p.8.i7, %p.7.i7, %t.9.i7, %p.9.i7) -> (bool)
+            %r.6.i7 = call @Rooms.push_bytes(%p.8.i7, %p.7.i7, %t.9.i7, %p.9.i7) -> (bool)
             %t.10.i7 = not %r.6.i7
             %left.2.i7 = if guessed %t.10.i7 -> (u32) {
               %c.8.i7 = const bool true
@@ -9758,7 +10031,7 @@ fn @Form.new_line(%fm: ptr 576) -> () effect node {
               %t.11.i7 = prove %t.9.i7, 0, 4294967295
               %t.12.i7 = wrap u32, %t.11.i7
               %t.13.i7 = convert u64, %result.7.1.i6
-              %t.14.i7 = le %t.13.i7, %result.4.i4.i7
+              %t.14.i7 = le %t.13.i7, %result.4.i3.i7
               %left.3.i7 = if %t.14.i7 -> (u32) {
                 yield %left.2.i7
               } else {
@@ -9768,9 +10041,9 @@ fn @Form.new_line(%fm: ptr 576) -> () effect node {
               %here.3.i7 = eq %left.3.i7, %c.i7
               if %here.3.i7 {
                 %t.15.i7 = convert u64, %result.7.1.i6
-                %p.10.i7 = index %result.3.i4.i7, %t.15.i7, 1
+                %p.10.i7 = index %result.3.i3.i7, %t.15.i7, 1
                 %t.16.i7 = convert u64, %result.7.1.i6
-                %t.17.i7 = sub %result.4.i4.i7, %t.16.i7
+                %t.17.i7 = sub %result.4.i3.i7, %t.16.i7
                 %t.18.i7 = convert i64, %t.i7
                 %t.19.i7 = convert i64, %result.7.1.i6
                 %t.20.i7 = sub %t.18.i7, %t.19.i7
@@ -9852,12 +10125,35 @@ fn @Form.new_line(%fm: ptr 576) -> () effect node {
                 if %here.6.i7 {
                   %t.39.i7 = convert u64, %t.12.i7
                   %p.14.i7 = offset %fm.i7 + 248
+                  %c.i4.i7 = const u32 0
+                  %c.2.i4.i7 = const ptr null
+                  %c.3.i4.i7 = const u64 0
+                  %t.i4.i7 = load ptr, %p.14.i7 + 0
+                  %t.2.i4.i7 = load u64, %p.14.i7 + 8
+                  %t.3.i4.i7 = load u32, %p.14.i7 + 16
+                  %t.4.i4.i7 = convert u64, %t.3.i4.i7
+                  %t.5.i4.i7 = le %t.4.i4.i7, %t.2.i4.i7
+                  %left.i4.i7, %result.i4.i7, %result.2.i4.i7 = if %t.5.i4.i7 -> (u32, ptr, u64) {
+                    yield %c.i4.i7, %c.2.i4.i7, %c.3.i4.i7
+                  } else {
+                    %c.4.i4.i7 = const u32 3
+                    yield %c.4.i4.i7, %t.i4.i7, %c.3.i4.i7
+                  }
+                  %here.i4.i7 = eq %left.i4.i7, %c.i4.i7
+                  %result.3.i4.i7, %result.4.i4.i7 = if %here.i4.i7 -> (ptr, u64) {
+                    %t.6.i4.i7 = convert u64, %t.3.i4.i7
+                    yield %t.i4.i7, %t.6.i4.i7
+                  } else {
+                    yield %result.i4.i7, %result.2.i4.i7
+                  }
+                  call @Views.copy(%p.10.i7, %t.39.i7, %result.3.i4.i7, %result.4.i4.i7)
+                  %p.15.i7 = offset %fm.i7 + 432
                   %c.i5.i7 = const u32 0
                   %c.2.i5.i7 = const ptr null
                   %c.3.i5.i7 = const u64 0
-                  %t.i5.i7 = load ptr, %p.14.i7 + 0
-                  %t.2.i5.i7 = load u64, %p.14.i7 + 8
-                  %t.3.i5.i7 = load u32, %p.14.i7 + 16
+                  %t.i5.i7 = load ptr, %p.15.i7 + 0
+                  %t.2.i5.i7 = load u64, %p.15.i7 + 8
+                  %t.3.i5.i7 = load u32, %p.15.i7 + 16
                   %t.4.i5.i7 = convert u64, %t.3.i5.i7
                   %t.5.i5.i7 = le %t.4.i5.i7, %t.2.i5.i7
                   %left.i5.i7, %result.i5.i7, %result.2.i5.i7 = if %t.5.i5.i7 -> (u32, ptr, u64) {
@@ -9873,33 +10169,10 @@ fn @Form.new_line(%fm: ptr 576) -> () effect node {
                   } else {
                     yield %result.i5.i7, %result.2.i5.i7
                   }
-                  call @Views.copy(%p.10.i7, %t.39.i7, %result.3.i5.i7, %result.4.i5.i7)
-                  %p.15.i7 = offset %fm.i7 + 432
-                  %c.i6.i7 = const u32 0
-                  %c.2.i6.i7 = const ptr null
-                  %c.3.i6.i7 = const u64 0
-                  %t.i6.i7 = load ptr, %p.15.i7 + 0
-                  %t.2.i6.i7 = load u64, %p.15.i7 + 8
-                  %t.3.i6.i7 = load u32, %p.15.i7 + 16
-                  %t.4.i6.i7 = convert u64, %t.3.i6.i7
-                  %t.5.i6.i7 = le %t.4.i6.i7, %t.2.i6.i7
-                  %left.i6.i7, %result.i6.i7, %result.2.i6.i7 = if %t.5.i6.i7 -> (u32, ptr, u64) {
-                    yield %c.i6.i7, %c.2.i6.i7, %c.3.i6.i7
-                  } else {
-                    %c.4.i6.i7 = const u32 3
-                    yield %c.4.i6.i7, %t.i6.i7, %c.3.i6.i7
-                  }
-                  %here.i6.i7 = eq %left.i6.i7, %c.i6.i7
-                  %result.3.i6.i7, %result.4.i6.i7 = if %here.i6.i7 -> (ptr, u64) {
-                    %t.6.i6.i7 = convert u64, %t.3.i6.i7
-                    yield %t.i6.i7, %t.6.i6.i7
-                  } else {
-                    yield %result.i6.i7, %result.2.i6.i7
-                  }
-                  %any.i7 = lt %c.3.i7, %result.4.i6.i7
+                  %any.i7 = lt %c.3.i7, %result.4.i5.i7
                   if %any.i7 {
                     %s.3.i7 = loop bound 357913941 ends carry(%s.i7: u64 = %c.3.i7) -> (u64) {
-                      %p.16.i7 = index %result.3.i6.i7, %s.i7, 12
+                      %p.16.i7 = index %result.3.i5.i7, %s.i7, 12
                       %t.40.i7 = load u32, %p.16.i7 + 4
                       %t.41.i7 = gt %t.40.i7, %result.7.1.i6
                       if guessed %t.41.i7 {
@@ -9909,7 +10182,7 @@ fn @Form.new_line(%fm: ptr 576) -> () effect node {
                       }
                       %c.18.i7 = const u64 1
                       %s.2.i7 = add %s.i7, %c.18.i7
-                      %more.2.i7 = lt %s.2.i7, %result.4.i6.i7
+                      %more.2.i7 = lt %s.2.i7, %result.4.i5.i7
                       next %s.2.i7 while %more.2.i7
                     }
                     yield
@@ -9927,16 +10200,21 @@ fn @Form.new_line(%fm: ptr 576) -> () effect node {
         yield %left.6
       } else {
         %t.58 = load u32, %fm + 552
-        call @Form.wr_spaces(%fm, %t.58)
-        %p.i8 = offset %fm + 224
-        %p.2.i8 = offset %fm + 200
-        %r.i8 = call @Rooms.push_all'u8(%p.i8, %kept.4, %kept.5, %p.2.i8) -> (bool)
-        %t.i8 = not %r.i8
-        if guessed %t.i8 {
-          %c.i8 = const bool true
-          store %c.i8, %fm + 572
+        %fm.i8 = offset %fm + 0 holds 576
+        %c.i8 = const u32 0
+        %any.i8 = lt %c.i8, %t.58
+        if %any.i8 {
+          %i.3.i8 = loop bound 4294967295 ends carry(%i.i8: u32 = %c.i8) -> (u32) {
+            %c.2.i8 = const u8 32
+            call @Form.wr_byte(%fm.i8, %c.2.i8)
+            %c.3.i8 = const u32 1
+            %i.2.i8 = add %i.i8, %c.3.i8
+            %more.i8 = lt %i.2.i8, %t.58
+            next %i.2.i8 while %more.i8
+          }
           yield
         }
+        call @Form.wr_raw(%fm, %kept.4, %kept.5)
         %t.59 = load u32, %fm + 536
         %t.60 = load u32, %fm + 552
         %t.61 = add.wrap %t.59, %t.60
@@ -9953,15 +10231,7 @@ fn @Form.new_line(%fm: ptr 576) -> () effect node {
       %c.i9 = const bool false
       store %c.i9, %fm + 541
       %c.2.i9 = const u8 10
-      %p.i1.i9 = offset %fm + 224
-      %p.2.i1.i9 = offset %fm + 200
-      %r.i1.i9 = call @Rooms.push'u8(%p.i1.i9, %c.2.i9, %p.2.i1.i9) -> (bool)
-      %t.i1.i9 = not %r.i1.i9
-      if guessed %t.i1.i9 {
-        %c.i1.i9 = const bool true
-        store %c.i1.i9, %fm + 572
-        yield
-      }
+      call @Form.wr_byte(%fm, %c.2.i9)
       %p.i9 = offset %fm + 224
       %t.i9 = load u32, %p.i9 + 16
       store %t.i9, %fm + 532
@@ -10015,15 +10285,7 @@ fn @Form.emit_above(%fm: ptr 576, %cstart: u32, %count: u32, %trail_blank: bool,
         %t.14 = and %t.12, %t.13
         if guessed %t.14 {
           %c.8 = const u8 10
-          %p.i1 = offset %fm + 224
-          %p.2.i1 = offset %fm + 200
-          %r.i1 = call @Rooms.push'u8(%p.i1, %c.8, %p.2.i1) -> (bool)
-          %t.i1 = not %r.i1
-          if guessed %t.i1 {
-            %c.i1 = const bool true
-            store %c.i1, %fm + 572
-            yield
-          }
+          call @Form.wr_byte(%fm, %c.8)
           yield
         }
         %t.15 = load ptr, %fm + 0
@@ -10050,34 +10312,34 @@ fn @Form.emit_above(%fm: ptr 576, %cstart: u32, %count: u32, %trail_blank: bool,
           yield %c.4, %c.5
         }
         %t.27 = add %i, %c.3
-        %c.i2 = const bool false
-        %c.2.i2 = const u64 3
-        %t.i2 = ge %kept.4, %c.2.i2
-        %t.4.i2 = if %t.i2 -> (bool) {
-          %t.2.i2 = load u8, %kept.3 + 0
-          %c.3.i2 = const u8 47
-          %t.3.i2 = eq %t.2.i2, %c.3.i2
-          yield %t.3.i2
+        %c.i1 = const bool false
+        %c.2.i1 = const u64 3
+        %t.i1 = ge %kept.4, %c.2.i1
+        %t.4.i1 = if %t.i1 -> (bool) {
+          %t.2.i1 = load u8, %kept.3 + 0
+          %c.3.i1 = const u8 47
+          %t.3.i1 = eq %t.2.i1, %c.3.i1
+          yield %t.3.i1
         } else {
-          yield %c.i2
+          yield %c.i1
         }
-        %t.7.i2 = if %t.4.i2 -> (bool) {
-          %t.5.i2 = load u8, %kept.3 + 1
-          %c.4.i2 = const u8 47
-          %t.6.i2 = eq %t.5.i2, %c.4.i2
-          yield %t.6.i2
+        %t.7.i1 = if %t.4.i1 -> (bool) {
+          %t.5.i1 = load u8, %kept.3 + 1
+          %c.4.i1 = const u8 47
+          %t.6.i1 = eq %t.5.i1, %c.4.i1
+          yield %t.6.i1
         } else {
-          yield %c.i2
+          yield %c.i1
         }
-        %t.10.i2 = if %t.7.i2 -> (bool) {
-          %t.8.i2 = load u8, %kept.3 + 2
-          %c.5.i2 = const u8 47
-          %t.9.i2 = eq %t.8.i2, %c.5.i2
-          yield %t.9.i2
+        %t.10.i1 = if %t.7.i1 -> (bool) {
+          %t.8.i1 = load u8, %kept.3 + 2
+          %c.5.i1 = const u8 47
+          %t.9.i1 = eq %t.8.i1, %c.5.i1
+          yield %t.9.i1
         } else {
-          yield %c.i2
+          yield %c.i1
         }
-        %left.9, %end.7 = if guessed %t.10.i2 -> (u32, u32) {
+        %left.9, %end.7 = if guessed %t.10.i1 -> (u32, u32) {
           %t.28 = lt %t.27, %count
           %end.6 = if %t.28 -> (u32) {
             %end.5, %turns.4 = loop bound 4294967296 ends carry(%end: u32 = %t.27, %turns.2: u32 = %c) -> (u32, u32) {
@@ -10131,34 +10393,34 @@ fn @Form.emit_above(%fm: ptr 576, %cstart: u32, %count: u32, %trail_blank: bool,
                   %c.10 = const bool true
                   yield %c.10
                 } else {
-                  %c.i3 = const bool false
-                  %c.2.i3 = const u64 3
-                  %t.i3 = ge %kept.8, %c.2.i3
-                  %t.4.i3 = if %t.i3 -> (bool) {
-                    %t.2.i3 = load u8, %kept.7 + 0
-                    %c.3.i3 = const u8 47
-                    %t.3.i3 = eq %t.2.i3, %c.3.i3
-                    yield %t.3.i3
+                  %c.i2 = const bool false
+                  %c.2.i2 = const u64 3
+                  %t.i2 = ge %kept.8, %c.2.i2
+                  %t.4.i2 = if %t.i2 -> (bool) {
+                    %t.2.i2 = load u8, %kept.7 + 0
+                    %c.3.i2 = const u8 47
+                    %t.3.i2 = eq %t.2.i2, %c.3.i2
+                    yield %t.3.i2
                   } else {
-                    yield %c.i3
+                    yield %c.i2
                   }
-                  %t.7.i3 = if %t.4.i3 -> (bool) {
-                    %t.5.i3 = load u8, %kept.7 + 1
-                    %c.4.i3 = const u8 47
-                    %t.6.i3 = eq %t.5.i3, %c.4.i3
-                    yield %t.6.i3
+                  %t.7.i2 = if %t.4.i2 -> (bool) {
+                    %t.5.i2 = load u8, %kept.7 + 1
+                    %c.4.i2 = const u8 47
+                    %t.6.i2 = eq %t.5.i2, %c.4.i2
+                    yield %t.6.i2
                   } else {
-                    yield %c.i3
+                    yield %c.i2
                   }
-                  %t.10.i3 = if %t.7.i3 -> (bool) {
-                    %t.8.i3 = load u8, %kept.7 + 2
-                    %c.5.i3 = const u8 47
-                    %t.9.i3 = eq %t.8.i3, %c.5.i3
-                    yield %t.9.i3
+                  %t.10.i2 = if %t.7.i2 -> (bool) {
+                    %t.8.i2 = load u8, %kept.7 + 2
+                    %c.5.i2 = const u8 47
+                    %t.9.i2 = eq %t.8.i2, %c.5.i2
+                    yield %t.9.i2
                   } else {
-                    yield %c.i3
+                    yield %c.i2
                   }
-                  %t.50 = not %t.10.i3
+                  %t.50 = not %t.10.i2
                   yield %t.50
                 }
                 %left.5 = if guessed %t.51 -> (u32) {
@@ -10220,15 +10482,7 @@ fn @Form.emit_above(%fm: ptr 576, %cstart: u32, %count: u32, %trail_blank: bool,
   }
   if guessed %trail_blank {
     %c.15 = const u8 10
-    %p.i4 = offset %fm + 224
-    %p.2.i4 = offset %fm + 200
-    %r.i4 = call @Rooms.push'u8(%p.i4, %c.15, %p.2.i4) -> (bool)
-    %t.i4 = not %r.i4
-    if guessed %t.i4 {
-      %c.i4 = const bool true
-      store %c.i4, %fm + 572
-      yield
-    }
+    call @Form.wr_byte(%fm, %c.15)
     yield
   }
   %p.7 = offset %fm + 224
@@ -10336,12 +10590,49 @@ fn @Form.write_text(%fm: ptr 576, %text'0: ptr 1 by %text'1, %text'1: u64, %by: 
         %t.10 = load u32, %fm + 564
         %t.11 = load u32, %fm + 532
         %p.2 = offset %fm + 432
-        %p.3 = offset %fm + 200
-        %r.3 = call @Rooms.push'u32.u32.u32(%p.2, %t.10, %t.11, %by, %p.3) -> (bool)
-        %t.12 = not %r.3
+        %c.i3 = const u32 0
+        %c.2.i3 = const bool false
+        %t.i3 = load u32, %p.2 + 16
+        %t.2.i3 = load ptr, %p.2 + 0
+        %t.3.i3 = load u64, %p.2 + 8
+        %t.4.i3 = prove %t.3.i3, 0, 4294967295
+        %t.5.i3 = wrap u32, %t.4.i3
+        %t.6.i3 = ge %t.i3, %t.5.i3
+        %left.i3, %result.i3 = if guessed %t.6.i3 -> (u32, bool) {
+          %c.5.i3 = const u32 3
+          yield %c.5.i3, %c.2.i3
+        } else {
+          yield %c.i3, %c.2.i3
+        }
+        %here.i3 = eq %left.i3, %c.i3
+        %result.2.i3 = if %here.i3 -> (bool) {
+          %t.7.i3 = convert u64, %t.i3
+          %p.i3 = index %t.2.i3, %t.7.i3, 12
+          store %t.10, %p.i3 + 0
+          store %t.11, %p.i3 + 4
+          store %by, %p.i3 + 8
+          %c.6.i3 = const u32 1
+          %t.8.i3 = add %t.i3, %c.6.i3
+          store %t.8.i3, %p.2 + 16
+          %c.7.i3 = const bool true
+          yield %c.7.i3
+        } else {
+          yield %result.i3
+        }
+        %t.12 = not %result.2.i3
         if guessed %t.12 {
           %c.5 = const bool true
           store %c.5, %fm + 572
+          yield
+        }
+        %p.3 = offset %fm + 432
+        %t.i4 = load u32, %p.3 + 16
+        %t.3.i4 = load u64, %p.3 + 8
+        %t.4.i4 = prove %t.3.i4, 0, 4294967295
+        %t.5.i4 = wrap u32, %t.4.i4
+        %t.6.i4 = ge %t.i4, %t.5.i4
+        if guessed %t.6.i4 {
+          call @Form.widen(%fm)
           yield
         }
         yield
@@ -10355,22 +10646,76 @@ fn @Form.write_text(%fm: ptr 576, %text'0: ptr 1 by %text'1, %text'1: u64, %by: 
       store %by, %fm + 536
       %c.6 = const bool true
       store %c.6, %fm + 540
-      call @Form.wr_spaces(%fm, %by)
+      %fm.i5 = offset %fm + 0 holds 576
+      %c.i5 = const u32 0
+      %any.i5 = lt %c.i5, %by
+      if %any.i5 {
+        %i.3.i5 = loop bound 4294967295 ends carry(%i.i5: u32 = %c.i5) -> (u32) {
+          %c.2.i5 = const u8 32
+          call @Form.wr_byte(%fm.i5, %c.2.i5)
+          %c.3.i5 = const u32 1
+          %i.2.i5 = add %i.i5, %c.3.i5
+          %more.i5 = lt %i.2.i5, %by
+          next %i.2.i5 while %more.i5
+        }
+        yield
+      }
       yield
     }
-    %p.i3 = offset %fm + 224
-    %p.2.i3 = offset %fm + 200
-    %r.i3 = call @Rooms.push_all'u8(%p.i3, %text'0, %text'1, %p.2.i3) -> (bool)
-    %t.i3 = not %r.i3
-    if guessed %t.i3 {
-      %c.i3 = const bool true
-      store %c.i3, %fm + 572
-      yield
-    }
+    call @Form.wr_raw(%fm, %text'0, %text'1)
     %t.15 = load u32, %fm + 536
-    %r.i4 = call @Utf8.count(%text'0, %text'1) -> (u32)
-    %t.16 = add.wrap %t.15, %r.i4
+    %r.i6 = call @Utf8.count(%text'0, %text'1) -> (u32)
+    %t.16 = add.wrap %t.15, %r.i6
     store %t.16, %fm + 536
+    yield
+  }
+  return
+}
+
+fn @Form.measure(%fm: ptr 576, %flat: bool, %doc: u32) -> () effect node {
+  %p = offset %fm + 392
+  %c.i1 = const u32 0
+  %c.2.i1 = const bool false
+  %t.i1 = load u32, %p + 16
+  %t.2.i1 = load ptr, %p + 0
+  %t.3.i1 = load u64, %p + 8
+  %t.4.i1 = prove %t.3.i1, 0, 4294967295
+  %t.5.i1 = wrap u32, %t.4.i1
+  %t.6.i1 = ge %t.i1, %t.5.i1
+  %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
+    %c.5.i1 = const u32 3
+    yield %c.5.i1, %c.2.i1
+  } else {
+    yield %c.i1, %c.2.i1
+  }
+  %here.i1 = eq %left.i1, %c.i1
+  %result.2.i1 = if %here.i1 -> (bool) {
+    %t.7.i1 = convert u64, %t.i1
+    %p.i1 = index %t.2.i1, %t.7.i1, 8
+    store %flat, %p.i1 + 0
+    store %doc, %p.i1 + 4
+    %c.6.i1 = const u32 1
+    %t.8.i1 = add %t.i1, %c.6.i1
+    store %t.8.i1, %p + 16
+    %c.7.i1 = const bool true
+    yield %c.7.i1
+  } else {
+    yield %result.i1
+  }
+  %t = not %result.2.i1
+  if guessed %t {
+    %c = const bool true
+    store %c, %fm + 572
+    yield
+  }
+  %p.2 = offset %fm + 392
+  %t.i2 = load u32, %p.2 + 16
+  %t.3.i2 = load u64, %p.2 + 8
+  %t.4.i2 = prove %t.3.i2, 0, 4294967295
+  %t.5.i2 = wrap u32, %t.4.i2
+  %t.6.i2 = ge %t.i2, %t.5.i2
+  if guessed %t.6.i2 {
+    call @Form.widen(%fm)
     yield
   }
   return
@@ -10403,24 +10748,16 @@ fn @Form.fits(%fm: ptr 576, %of: u32, %by: u32, %shared: bool) -> (bool) effect 
   %p = offset %fm + 392
   store %c, %p + 16
   %c.7 = const bool true
-  %p.i3 = offset %fm + 392
-  %p.2.i3 = offset %fm + 200
-  %r.i3 = call @Rooms.push'bool.u32(%p.i3, %c.7, %of, %p.2.i3) -> (bool)
-  %t.i3 = not %r.i3
-  if guessed %t.i3 {
-    %c.i3 = const bool true
-    store %c.i3, %fm + 572
-    yield
-  }
+  call @Form.measure(%fm, %c.7, %of)
   %p.2 = offset %fm + 368
   %t.9 = load u32, %p.2 + 16
-  %c.2.i4 = const u32 2147483647
-  %t.i4 = le %t.9, %c.2.i4
-  %t.2.i4 = wrap i32, %t.9
-  %c.3.i4 = const i32 2147483647
-  %t.3.i4 = select %t.i4, %t.2.i4, %c.3.i4
+  %c.2.i3 = const u32 2147483647
+  %t.i3 = le %t.9, %c.2.i3
+  %t.2.i3 = wrap i32, %t.9
+  %c.3.i3 = const i32 2147483647
+  %t.3.i3 = select %t.i3, %t.2.i3, %c.3.i3
   %c.8 = const i32 1
-  %t.10 = sub.wrap %t.3.i4, %c.8
+  %t.10 = sub.wrap %t.3.i3, %c.8
   %t.11 = ge %t.8, %c.6
   %left.49, %result.31 = if %t.11 -> (u32, bool) {
     %left.47, %result.30, %left.48, %ended.9, %wi.7, %turns.7 = loop bound 4294967296 ends carry(%left: u32 = %c, %result: bool = %c.2, %left.2: i32 = %t.8, %ended: bool = %c.2, %wi: i32 = %t.10, %turns: u32 = %c) -> (u32, bool, i32, bool, i32, u32) {
@@ -10447,12 +10784,12 @@ fn @Form.fits(%fm: ptr 576, %of: u32, %by: u32, %shared: bool) -> (bool) effect 
         %here = eq %left.3, %c
         %left.5, %result.4, %wi.4 = if %here -> (u32, bool, i32) {
           %wi.2 = prove %wi, 0, 2147483647
-          %c.i5 = const u32 0
-          %c.2.i5 = const i32 0
-          %t.i5 = ge %wi.2, %c.2.i5
-          %t.2.i5 = wrap u32, %wi.2
-          %t.3.i5 = select %t.i5, %t.2.i5, %c.i5
-          %t.17 = convert u64, %t.3.i5
+          %c.i4 = const u32 0
+          %c.2.i4 = const i32 0
+          %t.i4 = ge %wi.2, %c.2.i4
+          %t.2.i4 = wrap u32, %wi.2
+          %t.3.i4 = select %t.i4, %t.2.i4, %c.i4
+          %t.17 = convert u64, %t.3.i4
           %t.18 = lt %t.17, %t.2
           %left.4, %result.3 = if %t.18 -> (u32, bool) {
             yield %left.3, %result.2
@@ -10462,20 +10799,12 @@ fn @Form.fits(%fm: ptr 576, %of: u32, %by: u32, %shared: bool) -> (bool) effect 
           }
           %here.2 = eq %left.4, %c
           %wi.3 = if %here.2 -> (i32) {
-            %t.19 = convert u64, %t.3.i5
+            %t.19 = convert u64, %t.3.i4
             %p.5 = index %t, %t.19, 12
             %t.21 = load bool, %p.5 + 4
             %t.22 = load u32, %p.5 + 8
             %t.23 = sub %wi, %c.8
-            %p.i6 = offset %fm + 392
-            %p.2.i6 = offset %fm + 200
-            %r.i6 = call @Rooms.push'bool.u32(%p.i6, %t.21, %t.22, %p.2.i6) -> (bool)
-            %t.i6 = not %r.i6
-            if guessed %t.i6 {
-              %c.i6 = const bool true
-              store %c.i6, %fm + 572
-              yield
-            }
+            call @Form.measure(%fm, %t.21, %t.22)
             yield %t.23
           } else {
             yield %wi
@@ -10491,50 +10820,50 @@ fn @Form.fits(%fm: ptr 576, %of: u32, %by: u32, %shared: bool) -> (bool) effect 
       %here.3 = eq %left.6, %c
       %left.44, %result.28, %left.45, %ended.7 = if %here.3 -> (u32, bool, i32, bool) {
         %p.6 = offset %fm + 392
-        %c.i7 = const u32 0
-        %c.2.0.i7 = const bool false
-        %c.2.1.i7 = const u32 0
-        %c.3.i7 = const bool false
-        %t.i7 = load u32, %p.6 + 16
-        %t.2.i7 = eq %t.i7, %c.i7
-        %left.i7, %result.0.i7, %result.1.i7, %result.2.i7 = if %t.2.i7 -> (u32, bool, u32, bool) {
-          %c.4.i7 = const u32 3
-          yield %c.4.i7, %c.2.0.i7, %c.2.1.i7, %c.3.i7
+        %c.i5 = const u32 0
+        %c.2.0.i5 = const bool false
+        %c.2.1.i5 = const u32 0
+        %c.3.i5 = const bool false
+        %t.i5 = load u32, %p.6 + 16
+        %t.2.i5 = eq %t.i5, %c.i5
+        %left.i5, %result.0.i5, %result.1.i5, %result.2.i5 = if %t.2.i5 -> (u32, bool, u32, bool) {
+          %c.4.i5 = const u32 3
+          yield %c.4.i5, %c.2.0.i5, %c.2.1.i5, %c.3.i5
         } else {
-          yield %c.i7, %c.2.0.i7, %c.2.1.i7, %c.3.i7
+          yield %c.i5, %c.2.0.i5, %c.2.1.i5, %c.3.i5
         }
-        %here.i7 = eq %left.i7, %c.i7
-        %result.7.0.i7, %result.7.1.i7, %result.8.i7 = if %here.i7 -> (bool, u32, bool) {
-          %t.3.i7 = load ptr, %p.6 + 0
-          %t.4.i7 = load u64, %p.6 + 8
-          %c.7.i7 = const u32 1
-          %t.5.i7 = sub %t.i7, %c.7.i7
-          %t.6.i7 = convert u64, %t.5.i7
-          %t.7.i7 = lt %t.6.i7, %t.4.i7
-          %left.2.i7, %result.3.0.i7, %result.3.1.i7, %result.4.i7 = if %t.7.i7 -> (u32, bool, u32, bool) {
-            yield %left.i7, %result.0.i7, %result.1.i7, %result.2.i7
+        %here.i5 = eq %left.i5, %c.i5
+        %result.7.0.i5, %result.7.1.i5, %result.8.i5 = if %here.i5 -> (bool, u32, bool) {
+          %t.3.i5 = load ptr, %p.6 + 0
+          %t.4.i5 = load u64, %p.6 + 8
+          %c.7.i5 = const u32 1
+          %t.5.i5 = sub %t.i5, %c.7.i5
+          %t.6.i5 = convert u64, %t.5.i5
+          %t.7.i5 = lt %t.6.i5, %t.4.i5
+          %left.2.i5, %result.3.0.i5, %result.3.1.i5, %result.4.i5 = if %t.7.i5 -> (u32, bool, u32, bool) {
+            yield %left.i5, %result.0.i5, %result.1.i5, %result.2.i5
           } else {
-            %c.8.i7 = const u32 3
-            yield %c.8.i7, %c.2.0.i7, %c.2.1.i7, %c.3.i7
+            %c.8.i5 = const u32 3
+            yield %c.8.i5, %c.2.0.i5, %c.2.1.i5, %c.3.i5
           }
-          %here.2.i7 = eq %left.2.i7, %c.i7
-          %result.5.0.i7, %result.5.1.i7, %result.6.i7 = if %here.2.i7 -> (bool, u32, bool) {
-            %t.8.i7 = convert u64, %t.5.i7
-            %p.i7 = index %t.3.i7, %t.8.i7, 8
-            %t.9.0.i7 = load bool, %p.i7 + 0
-            %t.9.1.i7 = load u32, %p.i7 + 4
-            %t.10.i7 = sub %t.i7, %c.7.i7
-            store %t.10.i7, %p.6 + 16
-            %c.9.i7 = const bool true
-            yield %t.9.0.i7, %t.9.1.i7, %c.9.i7
+          %here.2.i5 = eq %left.2.i5, %c.i5
+          %result.5.0.i5, %result.5.1.i5, %result.6.i5 = if %here.2.i5 -> (bool, u32, bool) {
+            %t.8.i5 = convert u64, %t.5.i5
+            %p.i5 = index %t.3.i5, %t.8.i5, 8
+            %t.9.0.i5 = load bool, %p.i5 + 0
+            %t.9.1.i5 = load u32, %p.i5 + 4
+            %t.10.i5 = sub %t.i5, %c.7.i5
+            store %t.10.i5, %p.6 + 16
+            %c.9.i5 = const bool true
+            yield %t.9.0.i5, %t.9.1.i5, %c.9.i5
           } else {
-            yield %result.3.0.i7, %result.3.1.i7, %result.4.i7
+            yield %result.3.0.i5, %result.3.1.i5, %result.4.i5
           }
-          yield %result.5.0.i7, %result.5.1.i7, %result.6.i7
+          yield %result.5.0.i5, %result.5.1.i5, %result.6.i5
         } else {
-          yield %result.0.i7, %result.1.i7, %result.2.i7
+          yield %result.0.i5, %result.1.i5, %result.2.i5
         }
-        %left.7, %result.6 = if %result.8.i7 -> (u32, bool) {
+        %left.7, %result.6 = if %result.8.i5 -> (u32, bool) {
           yield %left.6, %result.5
         } else {
           %c.13 = const u32 3
@@ -10542,91 +10871,91 @@ fn @Form.fits(%fm: ptr 576, %of: u32, %by: u32, %shared: bool) -> (bool) effect 
         }
         %here.4 = eq %left.7, %c
         %left.42, %result.27, %left.43, %ended.6 = if %here.4 -> (u32, bool, i32, bool) {
-          %c.i8 = const u8 0
-          %c.2.i8 = const bool false
-          %c.3.i8 = const u32 0
-          %t.i8 = load ptr, %fm + 296
-          %t.2.i8 = load u64, %fm + 304
-          %t.3.i8 = convert u64, %result.7.1.i7
-          %t.4.i8 = lt %t.3.i8, %t.2.i8
-          %kept.i8, %kept.2.i8, %kept.4.i8, %kept.5.i8, %kept.6.i8 = if %t.4.i8 -> (u8, bool, u32, u32, u32) {
-            %t.5.i8 = convert u64, %result.7.1.i7
-            %p.i8 = index %t.i8, %t.5.i8, 20
-            %t.6.i8 = load u8, %p.i8 + 0
-            %t.7.i8 = load bool, %p.i8 + 1
-            %t.9.i8 = load u32, %p.i8 + 4
-            %t.10.i8 = load u32, %p.i8 + 8
-            %t.11.i8 = load u32, %p.i8 + 12
-            yield %t.6.i8, %t.7.i8, %t.9.i8, %t.10.i8, %t.11.i8
+          %c.i6 = const u8 0
+          %c.2.i6 = const bool false
+          %c.3.i6 = const u32 0
+          %t.i6 = load ptr, %fm + 296
+          %t.2.i6 = load u64, %fm + 304
+          %t.3.i6 = convert u64, %result.7.1.i5
+          %t.4.i6 = lt %t.3.i6, %t.2.i6
+          %kept.i6, %kept.2.i6, %kept.4.i6, %kept.5.i6, %kept.6.i6 = if %t.4.i6 -> (u8, bool, u32, u32, u32) {
+            %t.5.i6 = convert u64, %result.7.1.i5
+            %p.i6 = index %t.i6, %t.5.i6, 20
+            %t.6.i6 = load u8, %p.i6 + 0
+            %t.7.i6 = load bool, %p.i6 + 1
+            %t.9.i6 = load u32, %p.i6 + 4
+            %t.10.i6 = load u32, %p.i6 + 8
+            %t.11.i6 = load u32, %p.i6 + 12
+            yield %t.6.i6, %t.7.i6, %t.9.i6, %t.10.i6, %t.11.i6
           } else {
-            yield %c.i8, %c.2.i8, %c.3.i8, %c.3.i8, %c.3.i8
+            yield %c.i6, %c.2.i6, %c.3.i6, %c.3.i6, %c.3.i6
           }
           %c.14 = const u8 0
-          %t.24 = eq %kept.i8, %c.14
+          %t.24 = eq %kept.i6, %c.14
           %left.40, %result.26, %left.41, %ended.5 = if %t.24 -> (u32, bool, i32, bool) {
-            %c.i9 = const u32 0
-            %c.2.i9 = const ptr null
-            %c.3.i9 = const u64 0
-            %c.4.i9 = const u32 1
-            %t.i9 = eq %kept.6.i8, %c.4.i9
-            %left.i9, %result.i9, %result.2.i9 = if %t.i9 -> (u32, ptr, u64) {
-              %p.i9 = address @Form.'text36a9e7f1c95b82ff
-              %c.5.i9 = const u64 1
-              %c.6.i9 = const u32 3
-              yield %c.6.i9, %p.i9, %c.5.i9
+            %c.i7 = const u32 0
+            %c.2.i7 = const ptr null
+            %c.3.i7 = const u64 0
+            %c.4.i7 = const u32 1
+            %t.i7 = eq %kept.6.i6, %c.4.i7
+            %left.i7, %result.i7, %result.2.i7 = if %t.i7 -> (u32, ptr, u64) {
+              %p.i7 = address @Form.'text36a9e7f1c95b82ff
+              %c.5.i7 = const u64 1
+              %c.6.i7 = const u32 3
+              yield %c.6.i7, %p.i7, %c.5.i7
             } else {
-              yield %c.i9, %c.2.i9, %c.3.i9
+              yield %c.i7, %c.2.i7, %c.3.i7
             }
-            %here.i9 = eq %left.i9, %c.i9
-            %result.7.i9, %result.8.i9 = if %here.i9 -> (ptr, u64) {
-              %c.7.i9 = const u32 2
-              %t.2.i9 = eq %kept.6.i8, %c.7.i9
-              %left.2.i9, %result.3.i9, %result.4.i9 = if %t.2.i9 -> (u32, ptr, u64) {
-                %p.2.i9 = address @Form.'textd03502c43d74a30b
-                %c.8.i9 = const u64 1
-                %c.9.i9 = const u32 3
-                yield %c.9.i9, %p.2.i9, %c.8.i9
+            %here.i7 = eq %left.i7, %c.i7
+            %result.7.i7, %result.8.i7 = if %here.i7 -> (ptr, u64) {
+              %c.7.i7 = const u32 2
+              %t.2.i7 = eq %kept.6.i6, %c.7.i7
+              %left.2.i7, %result.3.i7, %result.4.i7 = if %t.2.i7 -> (u32, ptr, u64) {
+                %p.2.i7 = address @Form.'textd03502c43d74a30b
+                %c.8.i7 = const u64 1
+                %c.9.i7 = const u32 3
+                yield %c.9.i7, %p.2.i7, %c.8.i7
               } else {
-                yield %left.i9, %result.i9, %result.2.i9
+                yield %left.i7, %result.i7, %result.2.i7
               }
-              %here.2.i9 = eq %left.2.i9, %c.i9
-              %result.5.i9, %result.6.i9 = if %here.2.i9 -> (ptr, u64) {
-                %t.3.i9 = load ptr, %fm + 0
-                %t.4.i9 = load u64, %fm + 8
-                %t.5.i9 = add.wrap %kept.4.i8, %kept.5.i8
-                %t.6.i9 = convert u64, %t.5.i9
-                %t.7.i9 = le %t.6.i9, %t.4.i9
-                %kept.3.i9, %kept.4.i9 = if %t.7.i9 -> (ptr, u64) {
-                  %t.8.i9 = convert u64, %kept.4.i8
-                  %t.9.i9 = convert u64, %t.5.i9
-                  %t.10.i9 = le %t.8.i9, %t.9.i9
-                  %kept.i9, %kept.2.i9 = if %t.10.i9 -> (ptr, u64) {
-                    %t.11.i9 = convert u64, %kept.4.i8
-                    %p.3.i9 = index %t.3.i9, %t.11.i9, 1
-                    %t.12.i9 = convert u64, %t.5.i9
-                    %t.13.i9 = convert u64, %kept.4.i8
-                    %t.14.i9 = sub %t.12.i9, %t.13.i9
-                    yield %p.3.i9, %t.14.i9
+              %here.2.i7 = eq %left.2.i7, %c.i7
+              %result.5.i7, %result.6.i7 = if %here.2.i7 -> (ptr, u64) {
+                %t.3.i7 = load ptr, %fm + 0
+                %t.4.i7 = load u64, %fm + 8
+                %t.5.i7 = add.wrap %kept.4.i6, %kept.5.i6
+                %t.6.i7 = convert u64, %t.5.i7
+                %t.7.i7 = le %t.6.i7, %t.4.i7
+                %kept.3.i7, %kept.4.i7 = if %t.7.i7 -> (ptr, u64) {
+                  %t.8.i7 = convert u64, %kept.4.i6
+                  %t.9.i7 = convert u64, %t.5.i7
+                  %t.10.i7 = le %t.8.i7, %t.9.i7
+                  %kept.i7, %kept.2.i7 = if %t.10.i7 -> (ptr, u64) {
+                    %t.11.i7 = convert u64, %kept.4.i6
+                    %p.3.i7 = index %t.3.i7, %t.11.i7, 1
+                    %t.12.i7 = convert u64, %t.5.i7
+                    %t.13.i7 = convert u64, %kept.4.i6
+                    %t.14.i7 = sub %t.12.i7, %t.13.i7
+                    yield %p.3.i7, %t.14.i7
                   } else {
-                    yield %c.2.i9, %c.3.i9
+                    yield %c.2.i7, %c.3.i7
                   }
-                  yield %kept.i9, %kept.2.i9
+                  yield %kept.i7, %kept.2.i7
                 } else {
-                  yield %c.2.i9, %c.3.i9
+                  yield %c.2.i7, %c.3.i7
                 }
-                yield %kept.3.i9, %kept.4.i9
+                yield %kept.3.i7, %kept.4.i7
               } else {
-                yield %result.3.i9, %result.4.i9
+                yield %result.3.i7, %result.4.i7
               }
-              yield %result.5.i9, %result.6.i9
+              yield %result.5.i7, %result.6.i7
             } else {
-              yield %result.i9, %result.2.i9
+              yield %result.i7, %result.2.i7
             }
             %t.26 = if %ended -> (bool) {
               %p.7 = address @Form.'textd03502c43d74a30b
               %c.15 = const u64 1
-              %r.i10 = call @Views.equal(%result.7.i9, %result.8.i9, %p.7, %c.15) -> (bool)
-              %t.25 = not %r.i10
+              %r.i8 = call @Views.equal(%result.7.i7, %result.8.i7, %p.7, %c.15) -> (bool)
+              %t.25 = not %r.i8
               yield %t.25
             } else {
               yield %c.2
@@ -10639,14 +10968,14 @@ fn @Form.fits(%fm: ptr 576, %of: u32, %by: u32, %shared: bool) -> (bool) effect 
             }
             %here.5 = eq %left.8, %c
             %left.10 = if %here.5 -> (i32) {
-              %r.i11 = call @Utf8.count(%result.7.i9, %result.8.i9) -> (u32)
-              %c.2.i12 = const u32 2147483647
-              %t.i12 = le %r.i11, %c.2.i12
-              %t.2.i12 = wrap i32, %r.i11
-              %c.3.i12 = const i32 2147483647
-              %t.3.i12 = select %t.i12, %t.2.i12, %c.3.i12
+              %r.i9 = call @Utf8.count(%result.7.i7, %result.8.i7) -> (u32)
+              %c.2.i10 = const u32 2147483647
+              %t.i10 = le %r.i9, %c.2.i10
+              %t.2.i10 = wrap i32, %r.i9
+              %c.3.i10 = const i32 2147483647
+              %t.3.i10 = select %t.i10, %t.2.i10, %c.3.i10
               %left.9 = prove %left.2, 0, 2147483647
-              %t.27 = sub.sat %left.9, %t.3.i12
+              %t.27 = sub.sat %left.9, %t.3.i10
               yield %t.27
             } else {
               yield %left.2
@@ -10654,28 +10983,28 @@ fn @Form.fits(%fm: ptr 576, %of: u32, %by: u32, %shared: bool) -> (bool) effect 
             yield %left.8, %result.7, %left.10, %ended
           } else {
             %c.17 = const u8 1
-            %t.28 = eq %kept.i8, %c.17
+            %t.28 = eq %kept.i6, %c.17
             %left.38, %result.25, %left.39, %ended.4 = if %t.28 -> (u32, bool, i32, bool) {
               %c.18 = const u32 3
               yield %c.18, %c.2, %left.2, %ended
             } else {
               %c.19 = const u8 8
-              %t.29 = eq %kept.i8, %c.19
+              %t.29 = eq %kept.i6, %c.19
               %left.36, %result.24, %left.37, %ended.3 = if %t.29 -> (u32, bool, i32, bool) {
                 %t.30 = load ptr, %fm + 0
                 %t.31 = load u64, %fm + 8
-                %t.32 = add.wrap %kept.4.i8, %kept.5.i8
+                %t.32 = add.wrap %kept.4.i6, %kept.5.i6
                 %t.33 = convert u64, %t.32
                 %t.34 = le %t.33, %t.31
                 %kept.3, %kept.4 = if %t.34 -> (ptr, u64) {
-                  %t.35 = convert u64, %kept.4.i8
+                  %t.35 = convert u64, %kept.4.i6
                   %t.36 = convert u64, %t.32
                   %t.37 = le %t.35, %t.36
                   %kept, %kept.2 = if %t.37 -> (ptr, u64) {
-                    %t.38 = convert u64, %kept.4.i8
+                    %t.38 = convert u64, %kept.4.i6
                     %p.8 = index %t.30, %t.38, 1
                     %t.39 = convert u64, %t.32
-                    %t.40 = convert u64, %kept.4.i8
+                    %t.40 = convert u64, %kept.4.i6
                     %t.41 = sub %t.39, %t.40
                     yield %p.8, %t.41
                   } else {
@@ -10686,46 +11015,46 @@ fn @Form.fits(%fm: ptr 576, %of: u32, %by: u32, %shared: bool) -> (bool) effect 
                   yield %c.3, %c.4
                 }
                 %t.42 = if %shared -> (bool) {
-                  %c.i13 = const bool false
-                  %c.2.i13 = const u64 3
-                  %t.i13 = ge %kept.4, %c.2.i13
-                  %t.4.i13 = if %t.i13 -> (bool) {
-                    %t.2.i13 = load u8, %kept.3 + 0
-                    %c.3.i13 = const u8 47
-                    %t.3.i13 = eq %t.2.i13, %c.3.i13
-                    yield %t.3.i13
+                  %c.i11 = const bool false
+                  %c.2.i11 = const u64 3
+                  %t.i11 = ge %kept.4, %c.2.i11
+                  %t.4.i11 = if %t.i11 -> (bool) {
+                    %t.2.i11 = load u8, %kept.3 + 0
+                    %c.3.i11 = const u8 47
+                    %t.3.i11 = eq %t.2.i11, %c.3.i11
+                    yield %t.3.i11
                   } else {
-                    yield %c.i13
+                    yield %c.i11
                   }
-                  %t.7.i13 = if %t.4.i13 -> (bool) {
-                    %t.5.i13 = load u8, %kept.3 + 1
-                    %c.4.i13 = const u8 47
-                    %t.6.i13 = eq %t.5.i13, %c.4.i13
-                    yield %t.6.i13
+                  %t.7.i11 = if %t.4.i11 -> (bool) {
+                    %t.5.i11 = load u8, %kept.3 + 1
+                    %c.4.i11 = const u8 47
+                    %t.6.i11 = eq %t.5.i11, %c.4.i11
+                    yield %t.6.i11
                   } else {
-                    yield %c.i13
+                    yield %c.i11
                   }
-                  %t.10.i13 = if %t.7.i13 -> (bool) {
-                    %t.8.i13 = load u8, %kept.3 + 2
-                    %c.5.i13 = const u8 47
-                    %t.9.i13 = eq %t.8.i13, %c.5.i13
-                    yield %t.9.i13
+                  %t.10.i11 = if %t.7.i11 -> (bool) {
+                    %t.8.i11 = load u8, %kept.3 + 2
+                    %c.5.i11 = const u8 47
+                    %t.9.i11 = eq %t.8.i11, %c.5.i11
+                    yield %t.9.i11
                   } else {
-                    yield %c.i13
+                    yield %c.i11
                   }
-                  yield %t.10.i13
+                  yield %t.10.i11
                 } else {
                   yield %c.2
                 }
                 %left.11, %result.8 = if guessed %t.42 -> (u32, bool) {
-                  %r.i14 = call @Utf8.count(%kept.3, %kept.4) -> (u32)
-                  %t.43 = add.sat %kept.6.i8, %r.i14
-                  %c.2.i15 = const u32 2147483647
-                  %t.i15 = le %t.43, %c.2.i15
-                  %t.2.i15 = wrap i32, %t.43
-                  %c.3.i15 = const i32 2147483647
-                  %t.3.i15 = select %t.i15, %t.2.i15, %c.3.i15
-                  %t.44 = ge %left.2, %t.3.i15
+                  %r.i12 = call @Utf8.count(%kept.3, %kept.4) -> (u32)
+                  %t.43 = add.sat %kept.6.i6, %r.i12
+                  %c.2.i13 = const u32 2147483647
+                  %t.i13 = le %t.43, %c.2.i13
+                  %t.2.i13 = wrap i32, %t.43
+                  %c.3.i13 = const i32 2147483647
+                  %t.3.i13 = select %t.i13, %t.2.i13, %c.3.i13
+                  %t.44 = ge %left.2, %t.3.i13
                   %c.20 = const u32 3
                   yield %c.20, %t.44
                 } else {
@@ -10740,9 +11069,9 @@ fn @Form.fits(%fm: ptr 576, %of: u32, %by: u32, %shared: bool) -> (bool) effect 
                 yield %left.11, %result.8, %left.2, %ended.2
               } else {
                 %c.21 = const u8 2
-                %t.45 = eq %kept.i8, %c.21
+                %t.45 = eq %kept.i6, %c.21
                 %left.34, %result.23, %left.35 = if %t.45 -> (u32, bool, i32) {
-                  %t.46 = not %result.7.0.i7
+                  %t.46 = not %result.7.0.i5
                   %left.12 = if guessed %t.46 -> (i32) {
                     %t.47 = sub %left.2, %c.8
                     yield %t.47
@@ -10752,11 +11081,11 @@ fn @Form.fits(%fm: ptr 576, %of: u32, %by: u32, %shared: bool) -> (bool) effect 
                   yield %left.7, %result.6, %left.12
                 } else {
                   %c.22 = const u8 3
-                  %t.48 = eq %kept.i8, %c.22
+                  %t.48 = eq %kept.i6, %c.22
                   %left.32, %result.22, %left.33 = if %t.48 -> (u32, bool, i32) {
-                    %t.49 = gt %kept.5.i8, %c
+                    %t.49 = gt %kept.5.i6, %c
                     %left.16, %result.13 = if %t.49 -> (u32, bool) {
-                      %left.15, %result.12, %k.3, %turns.4 = loop bound 4294967296 ends carry(%left.13: u32 = %left.7, %result.9: bool = %result.6, %k: u32 = %kept.5.i8, %turns.2: u32 = %c) -> (u32, bool, u32, u32) {
+                      %left.15, %result.12, %k.3, %turns.4 = loop bound 4294967296 ends carry(%left.13: u32 = %left.7, %result.9: bool = %result.6, %k: u32 = %kept.5.i6, %turns.2: u32 = %c) -> (u32, bool, u32, u32) {
                         %t.50 = eq %turns.2, %c.9
                         if %t.50 {
                           %p.9 = address @Form.'textd8d75f579efad730
@@ -10765,7 +11094,7 @@ fn @Form.fits(%fm: ptr 576, %of: u32, %by: u32, %shared: bool) -> (bool) effect 
                         }
                         %t.51 = add.wrap %turns.2, %c.10
                         %t.52 = sub %k, %c.10
-                        %t.53 = add.wrap %kept.4.i8, %t.52
+                        %t.53 = add.wrap %kept.4.i6, %t.52
                         %t.54 = convert u64, %t.53
                         %t.55 = lt %t.54, %t.4
                         %left.14, %result.10 = if %t.55 -> (u32, bool) {
@@ -10779,15 +11108,7 @@ fn @Form.fits(%fm: ptr 576, %of: u32, %by: u32, %shared: bool) -> (bool) effect 
                           %t.56 = convert u64, %t.53
                           %p.10 = index %t.3, %t.56, 4
                           %t.57 = load u32, %p.10 + 0
-                          %p.i16 = offset %fm + 392
-                          %p.2.i16 = offset %fm + 200
-                          %r.i16 = call @Rooms.push'bool.u32(%p.i16, %result.7.0.i7, %t.57, %p.2.i16) -> (bool)
-                          %t.i16 = not %r.i16
-                          if guessed %t.i16 {
-                            %c.i16 = const bool true
-                            store %c.i16, %fm + 572
-                            yield
-                          }
+                          call @Form.measure(%fm, %result.7.0.i5, %t.57)
                           yield
                         }
                         %c.24 = const u32 2
@@ -10810,54 +11131,30 @@ fn @Form.fits(%fm: ptr 576, %of: u32, %by: u32, %shared: bool) -> (bool) effect 
                     yield %left.17, %result.13, %left.2
                   } else {
                     %c.26 = const u8 4
-                    %t.59 = eq %kept.i8, %c.26
+                    %t.59 = eq %kept.i6, %c.26
                     %left.30, %result.21, %left.31 = if %t.59 -> (u32, bool, i32) {
-                      %p.i17 = offset %fm + 392
-                      %p.2.i17 = offset %fm + 200
-                      %r.i17 = call @Rooms.push'bool.u32(%p.i17, %result.7.0.i7, %kept.5.i8, %p.2.i17) -> (bool)
-                      %t.i17 = not %r.i17
-                      if guessed %t.i17 {
-                        %c.i17 = const bool true
-                        store %c.i17, %fm + 572
-                        yield
-                      }
+                      call @Form.measure(%fm, %result.7.0.i5, %kept.5.i6)
                       yield %left.7, %result.6, %left.2
                     } else {
                       %c.27 = const u8 5
-                      %t.60 = eq %kept.i8, %c.27
+                      %t.60 = eq %kept.i6, %c.27
                       %left.28, %result.20, %left.29 = if %t.60 -> (u32, bool, i32) {
-                        %t.61 = not %kept.2.i8
-                        %t.62 = and %result.7.0.i7, %t.61
-                        %p.i18 = offset %fm + 392
-                        %p.2.i18 = offset %fm + 200
-                        %r.i18 = call @Rooms.push'bool.u32(%p.i18, %t.62, %kept.5.i8, %p.2.i18) -> (bool)
-                        %t.i18 = not %r.i18
-                        if guessed %t.i18 {
-                          %c.i18 = const bool true
-                          store %c.i18, %fm + 572
-                          yield
-                        }
+                        %t.61 = not %kept.2.i6
+                        %t.62 = and %result.7.0.i5, %t.61
+                        call @Form.measure(%fm, %t.62, %kept.5.i6)
                         yield %left.7, %result.6, %left.2
                       } else {
                         %c.28 = const u8 11
-                        %t.63 = eq %kept.i8, %c.28
+                        %t.63 = eq %kept.i6, %c.28
                         %left.26, %result.19, %left.27 = if %t.63 -> (u32, bool, i32) {
-                          %p.i19 = offset %fm + 392
-                          %p.2.i19 = offset %fm + 200
-                          %r.i19 = call @Rooms.push'bool.u32(%p.i19, %result.7.0.i7, %kept.4.i8, %p.2.i19) -> (bool)
-                          %t.i19 = not %r.i19
-                          if guessed %t.i19 {
-                            %c.i19 = const bool true
-                            store %c.i19, %fm + 572
-                            yield
-                          }
+                          call @Form.measure(%fm, %result.7.0.i5, %kept.4.i6)
                           yield %left.7, %result.6, %left.2
                         } else {
                           %c.29 = const u8 6
-                          %t.64 = eq %kept.i8, %c.29
+                          %t.64 = eq %kept.i6, %c.29
                           %left.24, %result.18, %left.25 = if %t.64 -> (u32, bool, i32) {
-                            %left.19, %result.14, %left.20 = if guessed %result.7.0.i7 -> (u32, bool, i32) {
-                              %left.18 = if guessed %kept.2.i8 -> (i32) {
+                            %left.19, %result.14, %left.20 = if guessed %result.7.0.i5 -> (u32, bool, i32) {
+                              %left.18 = if guessed %kept.2.i6 -> (i32) {
                                 %t.65 = sub %left.2, %c.8
                                 yield %t.65
                               } else {
@@ -10871,7 +11168,7 @@ fn @Form.fits(%fm: ptr 576, %of: u32, %by: u32, %shared: bool) -> (bool) effect 
                             yield %left.19, %result.14, %left.20
                           } else {
                             %c.31 = const u8 10
-                            %t.66 = eq %kept.i8, %c.31
+                            %t.66 = eq %kept.i6, %c.31
                             %left.23, %result.17 = if %t.66 -> (u32, bool) {
                               %t.67 = ne %wi.5, %t.10
                               %left.21, %result.15 = if %t.67 -> (u32, bool) {
@@ -10883,7 +11180,7 @@ fn @Form.fits(%fm: ptr 576, %of: u32, %by: u32, %shared: bool) -> (bool) effect 
                               yield %left.21, %result.15
                             } else {
                               %c.33 = const u8 7
-                              %t.68 = eq %kept.i8, %c.33
+                              %t.68 = eq %kept.i6, %c.33
                               %left.22, %result.16 = if %t.68 -> (u32, bool) {
                                 %c.34 = const u32 3
                                 yield %c.34, %c.7
@@ -10946,27 +11243,21 @@ fn @Form.fits(%fm: ptr 576, %of: u32, %by: u32, %shared: bool) -> (bool) effect 
 
 fn @Form.build_tok(%fm: ptr 576, %token: u32, %want_above: bool) -> (u32) effect node {
   %c = const u32 0
-  %c.2 = const bool false
-  %has_ov.2, %ov.2 = if guessed %want_above -> (bool, u32) {
+  %c.2 = const i32 0
+  %t = if guessed %want_above -> (i32) {
     %r = call @Form.over_comment(%fm, %token) -> (i32)
-    %c.3 = const i32 0
-    %t = ge %r, %c.3
-    %has_ov, %ov = if guessed %t -> (bool, u32) {
-      %c.4 = const bool true
-      %r.2 = prove %r, 0, 2147483647
-      %c.i1 = const u32 0
-      %c.2.i1 = const i32 0
-      %t.i1 = ge %r.2, %c.2.i1
-      %t.2.i1 = wrap u32, %r.2
-      %t.3.i1 = select %t.i1, %t.2.i1, %c.i1
-      yield %c.4, %t.3.i1
-    } else {
-      yield %c.2, %c
-    }
-    yield %has_ov, %ov
+    yield %r
   } else {
-    yield %c.2, %c
+    %c.3 = const i32 -1
+    yield %c.3
   }
+  %t.2 = ge %t, %c.2
+  %c.4 = const bool false
+  %c.i1 = const u32 0
+  %c.2.i1 = const i32 0
+  %t.i1 = ge %t, %c.2.i1
+  %t.2.i1 = wrap u32, %t
+  %t.3.i1 = select %t.i1, %t.2.i1, %c.i1
   %p.i2 = offset %fm + 16
   %c.i3 = const u32 0
   %c.2.i3 = const u8 0
@@ -11014,22 +11305,22 @@ fn @Form.build_tok(%fm: ptr 576, %token: u32, %want_above: bool) -> (u32) effect
   }
   %c.6 = const ptr null
   %c.7 = const u64 0
-  %t.2 = load ptr, %fm + 0
-  %t.3 = load u64, %fm + 8
-  %t.4 = add.wrap %result.5.i3, %result.6.i3
-  %t.5 = convert u64, %t.4
-  %t.6 = le %t.5, %t.3
-  %kept.3, %kept.4 = if %t.6 -> (ptr, u64) {
-    %t.7 = convert u64, %result.5.i3
-    %t.8 = convert u64, %t.4
-    %t.9 = le %t.7, %t.8
-    %kept, %kept.2 = if %t.9 -> (ptr, u64) {
-      %t.10 = convert u64, %result.5.i3
-      %p = index %t.2, %t.10, 1
-      %t.11 = convert u64, %t.4
-      %t.12 = convert u64, %result.5.i3
-      %t.13 = sub %t.11, %t.12
-      yield %p, %t.13
+  %t.3 = load ptr, %fm + 0
+  %t.4 = load u64, %fm + 8
+  %t.5 = add.wrap %result.5.i3, %result.6.i3
+  %t.6 = convert u64, %t.5
+  %t.7 = le %t.6, %t.4
+  %kept.3, %kept.4 = if %t.7 -> (ptr, u64) {
+    %t.8 = convert u64, %result.5.i3
+    %t.9 = convert u64, %t.5
+    %t.10 = le %t.8, %t.9
+    %kept, %kept.2 = if %t.10 -> (ptr, u64) {
+      %t.11 = convert u64, %result.5.i3
+      %p = index %t.3, %t.11, 1
+      %t.12 = convert u64, %t.5
+      %t.13 = convert u64, %result.5.i3
+      %t.14 = sub %t.12, %t.13
+      yield %p, %t.14
     } else {
       yield %c.6, %c.7
     }
@@ -11038,8 +11329,8 @@ fn @Form.build_tok(%fm: ptr 576, %token: u32, %want_above: bool) -> (u32) effect
     yield %c.6, %c.7
   }
   %c.8 = const u8 3
-  %t.14 = eq %result.4.i3, %c.8
-  %t.15 = if %t.14 -> (bool) {
+  %t.15 = eq %result.4.i3, %c.8
+  %t.16 = if %t.15 -> (bool) {
     %c.i4 = const bool false
     %c.2.i4 = const u64 3
     %t.i4 = ge %kept.4, %c.2.i4
@@ -11069,84 +11360,91 @@ fn @Form.build_tok(%fm: ptr 576, %token: u32, %want_above: bool) -> (u32) effect
     }
     yield %t.10.i4
   } else {
-    yield %c.2
+    yield %c.4
   }
-  %t.16 = if guessed %t.15 -> (u32) {
+  %t.17 = if guessed %t.16 -> (u32) {
     %c.9 = const u8 1
     %c.10 = const i32 -1
-    %p.i5 = offset %fm + 296
-    %t.i5 = load u32, %p.i5 + 16
-    %p.2.i5 = offset %fm + 296
-    %p.3.i5 = offset %fm + 200
-    %r.i5 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i5, %c.9, %c.2, %c.2, %token, %c, %c, %c.10, %p.3.i5) -> (bool)
-    %t.2.i5 = not %r.i5
-    if guessed %t.2.i5 {
-      %c.5.i5 = const bool true
-      store %c.5.i5, %fm + 572
-      yield
-    }
-    yield %t.i5
+    %r.7 = call @Form.doc(%fm, %c.9, %c.4, %c.4, %token, %c, %c, %c.10) -> (u32)
+    yield %r.7
   } else {
-    %c.i6 = const u32 0
-    %c.2.i6 = const u8 0
-    %c.3.i6 = const bool false
-    %c.4.i6 = const i32 -1
-    %p.i1.i6 = offset %fm + 296
-    %t.i1.i6 = load u32, %p.i1.i6 + 16
-    %p.2.i1.i6 = offset %fm + 296
-    %p.3.i1.i6 = offset %fm + 200
-    %r.i1.i6 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i6, %c.2.i6, %c.3.i6, %c.3.i6, %result.5.i3, %result.6.i3, %c.i6, %c.4.i6, %p.3.i1.i6) -> (bool)
-    %t.2.i1.i6 = not %r.i1.i6
-    if guessed %t.2.i1.i6 {
-      %c.5.i1.i6 = const bool true
-      store %c.5.i1.i6, %fm + 572
-      yield
-    }
-    yield %t.i1.i6
+    %c.i5 = const u32 0
+    %c.2.i5 = const u8 0
+    %c.3.i5 = const bool false
+    %c.4.i5 = const i32 -1
+    %r.i5 = call @Form.doc(%fm, %c.2.i5, %c.3.i5, %c.3.i5, %result.5.i3, %result.6.i3, %c.i5, %c.4.i5) -> (u32)
+    yield %r.i5
   }
-  %r.10 = call @Form.after_note(%fm, %token) -> (i32)
-  %c.11 = const i32 0
-  %t.17 = not %has_ov.2
-  %t.18 = lt %r.10, %c.11
-  %t.19 = and %t.17, %t.18
-  %left, %result = if guessed %t.19 -> (u32, u32) {
-    %c.12 = const u32 3
-    yield %c.12, %t.16
+  %r.9 = call @Form.after_note(%fm, %token) -> (i32)
+  %t.18 = not %t.2
+  %t.19 = lt %r.9, %c.2
+  %t.20 = and %t.18, %t.19
+  %left, %result = if guessed %t.20 -> (u32, u32) {
+    %c.11 = const u32 3
+    yield %c.11, %t.17
   } else {
     yield %c, %c
   }
   %here = eq %left, %c
   %result.4 = if %here -> (u32) {
-    %t.20 = ge %r.10, %c.11
-    %t.21 = and %has_ov.2, %t.20
-    %left.2, %result.2 = if guessed %t.21 -> (u32, u32) {
-      %r.11 = prove %r.10, 0, 2147483647
+    %t.21 = ge %r.9, %c.2
+    %t.22 = and %t.2, %t.21
+    %left.2, %result.2 = if guessed %t.22 -> (u32, u32) {
+      %r.10 = prove %r.9, 0, 2147483647
+      %c.i6 = const u32 0
+      %c.2.i6 = const i32 0
+      %t.i6 = ge %r.10, %c.2.i6
+      %t.2.i6 = wrap u32, %r.10
+      %t.3.i6 = select %t.i6, %t.2.i6, %c.i6
       %c.i7 = const u32 0
-      %c.2.i7 = const i32 0
-      %t.i7 = ge %r.11, %c.2.i7
-      %t.2.i7 = wrap u32, %r.11
-      %t.3.i7 = select %t.i7, %t.2.i7, %c.i7
-      %r.13 = call @Form.w_run3(%fm, %ov.2, %t.16, %t.3.i7) -> (u32)
-      %c.13 = const u32 3
-      yield %c.13, %r.13
+      %p.i7 = offset %fm + 320
+      %t.i7 = load u32, %p.i7 + 16
+      call @Form.part_id(%fm, %t.3.i1)
+      call @Form.part_id(%fm, %t.17)
+      call @Form.part_id(%fm, %t.3.i6)
+      %c.3.i7 = const u8 3
+      %c.4.i7 = const bool false
+      %c.5.i7 = const u32 3
+      %c.6.i7 = const i32 -1
+      %r.i7 = call @Form.doc(%fm, %c.3.i7, %c.4.i7, %c.4.i7, %t.i7, %c.5.i7, %c.i7, %c.6.i7) -> (u32)
+      %c.12 = const u32 3
+      yield %c.12, %r.i7
     } else {
       yield %left, %result
     }
     %here.2 = eq %left.2, %c
     %result.3 = if %here.2 -> (u32) {
-      %t.22 = if guessed %has_ov.2 -> (u32) {
-        %r.14 = call @Form.w_run2(%fm, %ov.2, %t.16) -> (u32)
-        yield %r.14
-      } else {
+      %t.23 = if guessed %t.2 -> (u32) {
         %c.i8 = const u32 0
-        %c.2.i8 = const i32 0
-        %t.i8 = ge %r.10, %c.2.i8
-        %t.2.i8 = wrap u32, %r.10
-        %t.3.i8 = select %t.i8, %t.2.i8, %c.i8
-        %r.16 = call @Form.w_run2(%fm, %t.16, %t.3.i8) -> (u32)
-        yield %r.16
+        %p.i8 = offset %fm + 320
+        %t.i8 = load u32, %p.i8 + 16
+        call @Form.part_id(%fm, %t.3.i1)
+        call @Form.part_id(%fm, %t.17)
+        %c.2.i8 = const u8 3
+        %c.3.i8 = const bool false
+        %c.4.i8 = const u32 2
+        %c.5.i8 = const i32 -1
+        %r.i8 = call @Form.doc(%fm, %c.2.i8, %c.3.i8, %c.3.i8, %t.i8, %c.4.i8, %c.i8, %c.5.i8) -> (u32)
+        yield %r.i8
+      } else {
+        %c.i9 = const u32 0
+        %c.2.i9 = const i32 0
+        %t.i9 = ge %r.9, %c.2.i9
+        %t.2.i9 = wrap u32, %r.9
+        %t.3.i9 = select %t.i9, %t.2.i9, %c.i9
+        %c.i10 = const u32 0
+        %p.i10 = offset %fm + 320
+        %t.i10 = load u32, %p.i10 + 16
+        call @Form.part_id(%fm, %t.17)
+        call @Form.part_id(%fm, %t.3.i9)
+        %c.2.i10 = const u8 3
+        %c.3.i10 = const bool false
+        %c.4.i10 = const u32 2
+        %c.5.i10 = const i32 -1
+        %r.i10 = call @Form.doc(%fm, %c.2.i10, %c.3.i10, %c.3.i10, %t.i10, %c.4.i10, %c.i10, %c.5.i10) -> (u32)
+        yield %r.i10
       }
-      yield %t.22
+      yield %t.23
     } else {
       yield %result.2
     }
@@ -11262,669 +11560,6 @@ fn @Form.arg_ends_handed(%fm: ptr 576, %node_id: u32) -> (bool) effect sim {
   return %result.6
 }
 
-fn @Form.push_node_dispatch(%fm: ptr 576, %f'0: u8, %f'1: u8, %f'2: bool, %f'3: u32, %f'4: u32, %f'5: u32, %f'6: u32, %f'7: u32, %f'8: u32, %f'9: u32, %f'10: u32, %kind: u8, %ps: u32, %pc: u32) -> () effect node {
-  %c = const u8 0
-  %t = eq %kind, %c
-  if %t {
-    %c.2 = const u8 5
-    %c.i1 = const u8 0
-    %c.2.i1 = const bool false
-    %c.3.i1 = const u32 0
-    %p.i2 = offset %fm + 456
-    %p.2.i2 = offset %fm + 200
-    %r.i2 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i2, %c.2, %c.i1, %c.2.i1, %f'3, %c.3.i1, %c.3.i1, %c.3.i1, %pc, %ps, %c.3.i1, %c.3.i1, %p.2.i2) -> (bool)
-    %t.i2 = not %r.i2
-    if guessed %t.i2 {
-      %c.i2 = const bool true
-      store %c.i2, %fm + 572
-      yield
-    }
-    yield
-  } else {
-    %c.3 = const u8 1
-    %t.2 = eq %kind, %c.3
-    if %t.2 {
-      %c.4 = const u8 12
-      %c.i3 = const u8 0
-      %c.2.i3 = const bool false
-      %c.3.i3 = const u32 0
-      %p.i4 = offset %fm + 456
-      %p.2.i4 = offset %fm + 200
-      %r.i4 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i4, %c.4, %c.i3, %c.2.i3, %f'3, %c.3.i3, %c.3.i3, %c.3.i3, %pc, %ps, %c.3.i3, %c.3.i3, %p.2.i4) -> (bool)
-      %t.i4 = not %r.i4
-      if guessed %t.i4 {
-        %c.i4 = const bool true
-        store %c.i4, %fm + 572
-        yield
-      }
-      yield
-    } else {
-      %c.5 = const u8 57
-      %t.3 = eq %kind, %c.5
-      if %t.3 {
-        %c.6 = const u8 11
-        %c.i5 = const u8 0
-        %c.2.i5 = const bool false
-        %c.3.i5 = const u32 0
-        %t.4 = load u32, %fm + 528
-        %p.i6 = offset %fm + 456
-        %p.2.i6 = offset %fm + 200
-        %r.i6 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i6, %c.6, %c.i5, %c.2.i5, %f'3, %c.3.i5, %c.3.i5, %c.3.i5, %pc, %ps, %c.3.i5, %t.4, %p.2.i6) -> (bool)
-        %t.i6 = not %r.i6
-        if guessed %t.i6 {
-          %c.i6 = const bool true
-          store %c.i6, %fm + 572
-          yield
-        }
-        yield
-      } else {
-        %c.9 = const u8 74
-        %t.5 = eq %kind, %c.9
-        if %t.5 {
-          %c.10 = const u8 7
-          %c.i7 = const u8 0
-          %c.2.i7 = const bool false
-          %c.3.i7 = const u32 0
-          %p.i8 = offset %fm + 456
-          %p.2.i8 = offset %fm + 200
-          %r.i8 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i8, %c.10, %c.i7, %c.2.i7, %f'3, %c.3.i7, %c.3.i7, %c.3.i7, %pc, %ps, %c.3.i7, %c.3.i7, %p.2.i8) -> (bool)
-          %t.i8 = not %r.i8
-          if guessed %t.i8 {
-            %c.i8 = const bool true
-            store %c.i8, %fm + 572
-            yield
-          }
-          yield
-        } else {
-          %c.11 = const u8 75
-          %t.6 = eq %kind, %c.11
-          if %t.6 {
-            %c.12 = const u8 9
-            %c.i9 = const u8 0
-            %c.2.i9 = const bool false
-            %c.3.i9 = const u32 0
-            %p.i10 = offset %fm + 456
-            %p.2.i10 = offset %fm + 200
-            %r.i10 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i10, %c.12, %c.i9, %c.2.i9, %f'3, %c.3.i9, %c.3.i9, %c.3.i9, %pc, %ps, %c.3.i9, %c.3.i9, %p.2.i10) -> (bool)
-            %t.i10 = not %r.i10
-            if guessed %t.i10 {
-              %c.i10 = const bool true
-              store %c.i10, %fm + 572
-              yield
-            }
-            yield
-          } else {
-            %c.13 = const u8 76
-            %t.7 = eq %kind, %c.13
-            if %t.7 {
-              %c.14 = const u8 10
-              %c.i11 = const u8 0
-              %c.2.i11 = const bool false
-              %c.3.i11 = const u32 0
-              %p.i12 = offset %fm + 456
-              %p.2.i12 = offset %fm + 200
-              %r.i12 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i12, %c.14, %c.i11, %c.2.i11, %f'3, %c.3.i11, %c.3.i11, %c.3.i11, %pc, %ps, %c.3.i11, %c.3.i11, %p.2.i12) -> (bool)
-              %t.i12 = not %r.i12
-              if guessed %t.i12 {
-                %c.i12 = const bool true
-                store %c.i12, %fm + 572
-                yield
-              }
-              yield
-            } else {
-              %c.15 = const u8 78
-              %t.8 = eq %kind, %c.15
-              %c.16 = const u32 3
-              %t.9 = eq %pc, %c.16
-              %t.10 = and %t.8, %t.9
-              %c.17 = const bool false
-              %t.12 = if %t.10 -> (bool) {
-                %c.18 = const u32 1
-                %t.11 = add.wrap %ps, %c.18
-                %r.67, %r.68, %r.69 = call @Form.part_at(%fm, %t.11) -> (u32, u32, i32)
-                %fm.i13 = offset %fm + 0 holds 576
-                %c.i13 = const u32 0
-                %c.2.i13 = const bool false
-                %c.3.i13 = const i32 0
-                %t.i13 = lt %r.69, %c.3.i13
-                %left.i13, %result.i13 = if guessed %t.i13 -> (u32, bool) {
-                  %c.4.i13 = const u32 3
-                  yield %c.4.i13, %c.2.i13
-                } else {
-                  yield %c.i13, %c.2.i13
-                }
-                %here.i13 = eq %left.i13, %c.i13
-                %result.2.i13 = if %here.i13 -> (bool) {
-                  %p.i13 = offset %fm.i13 + 480
-                  %t.2.i13 = load u32, %p.i13 + 16
-                  %p'2.2.i13 = prove %r.69, 0, 2147483647
-                  %c.i1.i13 = const u32 0
-                  %c.2.i1.i13 = const i32 0
-                  %t.i1.i13 = ge %p'2.2.i13, %c.2.i1.i13
-                  %t.2.i1.i13 = wrap u32, %p'2.2.i13
-                  %t.3.i1.i13 = select %t.i1.i13, %t.2.i1.i13, %c.i1.i13
-                  %r.2.i13 = call @Form.collect(%fm.i13, %t.3.i1.i13) -> (u32)
-                  %any.i13 = lt %c.i13, %r.2.i13
-                  %nodes.4.i13, %named.5.i13 = if %any.i13 -> (u32, bool) {
-                    %i.3.i13, %nodes.3.i13, %named.4.i13 = loop bound 4294967295 ends carry(%i.i13: u32 = %c.i13, %nodes.i13: u32 = %c.i13, %named.i13: bool = %c.2.i13) -> (u32, u32, bool) {
-                      %t.3.i13 = add.wrap %t.2.i13, %i.i13
-                      %c.i2.i13 = const u32 0
-                      %t.i2.i13 = load ptr, %fm.i13 + 480
-                      %t.2.i2.i13 = load u64, %fm.i13 + 488
-                      %c.5.i2.i13 = const i32 -1
-                      %t.3.i2.i13 = convert u64, %t.3.i13
-                      %t.4.i2.i13 = lt %t.3.i2.i13, %t.2.i2.i13
-                      %kept.i2.i13, %kept.3.i2.i13 = if %t.4.i2.i13 -> (u32, i32) {
-                        %t.5.i2.i13 = convert u64, %t.3.i13
-                        %p.i2.i13 = index %t.i2.i13, %t.5.i2.i13, 12
-                        %t.6.i2.i13 = load u32, %p.i2.i13 + 0
-                        %t.8.i2.i13 = load i32, %p.i2.i13 + 8
-                        yield %t.6.i2.i13, %t.8.i2.i13
-                      } else {
-                        yield %c.i2.i13, %c.5.i2.i13
-                      }
-                      %t.4.i13 = ge %kept.3.i2.i13, %c.3.i13
-                      %nodes.2.i13, %named.3.i13 = if guessed %t.4.i13 -> (u32, bool) {
-                        %c.5.i13 = const u32 1
-                        %t.5.i13 = add.wrap %nodes.i13, %c.5.i13
-                        yield %t.5.i13, %named.i13
-                      } else {
-                        %p.i1.i3.i13 = offset %fm.i13 + 16
-                        %c.i4.i13 = const u32 0
-                        %c.2.i4.i13 = const u8 0
-                        %t.i4.i13 = load ptr, %p.i1.i3.i13 + 16
-                        %t.2.i4.i13 = load u64, %p.i1.i3.i13 + 24
-                        %t.4.i4.i13 = load u64, %p.i1.i3.i13 + 40
-                        %t.5.i4.i13 = prove %t.2.i4.i13, 0, 4294967295
-                        %t.6.i4.i13 = wrap u32, %t.5.i4.i13
-                        %t.7.i4.i13 = lt %kept.i2.i13, %t.6.i4.i13
-                        %t.8.i4.i13 = wrap u32, %t.4.i4.i13
-                        %t.9.i4.i13 = lt %kept.i2.i13, %t.8.i4.i13
-                        %t.10.i4.i13 = and %t.7.i4.i13, %t.9.i4.i13
-                        %left.i4.i13, %result.i4.i13 = if guessed %t.10.i4.i13 -> (u32, u8) {
-                          %t.14.i4.i13 = convert u64, %kept.i2.i13
-                          %p.2.i4.i13 = index %t.i4.i13, %t.14.i4.i13, 1
-                          %t.15.i4.i13 = load u8, %p.2.i4.i13 + 0
-                          %c.5.i4.i13 = const u32 3
-                          yield %c.5.i4.i13, %t.15.i4.i13
-                        } else {
-                          yield %c.i4.i13, %c.2.i4.i13
-                        }
-                        %here.i4.i13 = eq %left.i4.i13, %c.i4.i13
-                        %result.4.i4.i13 = if %here.i4.i13 -> (u8) {
-                          yield %c.2.i4.i13
-                        } else {
-                          yield %result.i4.i13
-                        }
-                        %c.6.i13 = const u8 21
-                        %t.6.i13 = eq %result.4.i4.i13, %c.6.i13
-                        %named.2.i13 = if %t.6.i13 -> (bool) {
-                          %c.7.i13 = const bool true
-                          yield %c.7.i13
-                        } else {
-                          yield %named.i13
-                        }
-                        yield %nodes.i13, %named.2.i13
-                      }
-                      %c.8.i13 = const u32 1
-                      %i.2.i13 = add %i.i13, %c.8.i13
-                      %more.i13 = lt %i.2.i13, %r.2.i13
-                      next %i.2.i13, %nodes.2.i13, %named.3.i13 while %more.i13
-                    }
-                    yield %nodes.3.i13, %named.4.i13
-                  } else {
-                    yield %c.i13, %c.2.i13
-                  }
-                  %p.2.i13 = offset %fm.i13 + 480
-                  store %t.2.i13, %p.2.i13 + 16
-                  %c.9.i13 = const u32 1
-                  %t.7.i13 = eq %nodes.4.i13, %c.9.i13
-                  %t.8.i13 = not %named.5.i13
-                  %t.9.i13 = and %t.7.i13, %t.8.i13
-                  yield %t.9.i13
-                } else {
-                  yield %result.i13
-                }
-                yield %result.2.i13
-              } else {
-                yield %c.17
-              }
-              if guessed %t.12 {
-                %c.19 = const u8 4
-                %pc.2 = prove %pc, 3, 3
-                %c.i14 = const u8 0
-                %c.3.i14 = const u32 0
-                %c.21 = const bool true
-                %p.i15 = offset %fm + 456
-                %p.2.i15 = offset %fm + 200
-                %r.i15 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i15, %c.19, %c.i14, %c.21, %f'3, %c.3.i14, %c.3.i14, %c.3.i14, %pc.2, %ps, %c.3.i14, %c.3.i14, %p.2.i15) -> (bool)
-                %t.i15 = not %r.i15
-                if guessed %t.i15 {
-                  %c.i15 = const bool true
-                  store %c.i15, %fm + 572
-                  yield
-                }
-                yield
-              } else {
-                %t.13 = eq %kind, %c.15
-                %t.14 = if %t.13 -> (bool) {
-                  %fm.i16 = offset %fm + 0 holds 576
-                  %c.i16 = const u32 0
-                  %c.2.i16 = const bool false
-                  %any.i16 = lt %c.i16, %pc
-                  %left.4.i16, %result.5.i16 = if %any.i16 -> (u32, bool) {
-                    %k.4.i16, %left.3.i16, %result.4.i16 = loop bound 4294967295 ends carry(%k.i16: u32 = %c.i16, %left.i16: u32 = %c.i16, %result.i16: bool = %c.2.i16) -> (u32, u32, bool) {
-                      %t.i16 = add.wrap %ps, %k.i16
-                      %t.i1.i16 = load ptr, %fm.i16 + 480
-                      %t.2.i1.i16 = load u64, %fm.i16 + 488
-                      %c.5.i1.i16 = const i32 -1
-                      %t.3.i1.i16 = convert u64, %t.i16
-                      %t.4.i1.i16 = lt %t.3.i1.i16, %t.2.i1.i16
-                      %kept.3.i1.i16 = if %t.4.i1.i16 -> (i32) {
-                        %t.5.i1.i16 = convert u64, %t.i16
-                        %p.i1.i16 = index %t.i1.i16, %t.5.i1.i16, 12
-                        %t.8.i1.i16 = load i32, %p.i1.i16 + 8
-                        yield %t.8.i1.i16
-                      } else {
-                        yield %c.5.i1.i16
-                      }
-                      %c.3.i16 = const i32 0
-                      %t.2.i16 = ge %kept.3.i1.i16, %c.3.i16
-                      %t.3.i16 = if %t.2.i16 -> (bool) {
-                        %r.4.i16 = prove %kept.3.i1.i16, 0, 2147483647
-                        %c.i2.i16 = const u32 0
-                        %c.2.i2.i16 = const i32 0
-                        %t.i2.i16 = ge %r.4.i16, %c.2.i2.i16
-                        %t.2.i2.i16 = wrap u32, %r.4.i16
-                        %t.3.i2.i16 = select %t.i2.i16, %t.2.i2.i16, %c.i2.i16
-                        %r.6.i16 = call @Form.arg_ends_handed(%fm.i16, %t.3.i2.i16) -> (bool)
-                        yield %r.6.i16
-                      } else {
-                        yield %c.2.i16
-                      }
-                      %left.2.i16, %result.2.i16 = if guessed %t.3.i16 -> (u32, bool) {
-                        %c.4.i16 = const bool true
-                        %c.5.i16 = const u32 3
-                        yield %c.5.i16, %c.4.i16
-                      } else {
-                        yield %c.i16, %result.i16
-                      }
-                      %c.6.i16 = const u32 2
-                      %stays.i16 = lt %left.2.i16, %c.6.i16
-                      %more.2.i16, %k.3.i16, %result.3.i16 = if %stays.i16 -> (bool, u32, bool) {
-                        %c.7.i16 = const u32 1
-                        %k.2.i16 = add %k.i16, %c.7.i16
-                        %more.i16 = lt %k.2.i16, %pc
-                        yield %more.i16, %k.2.i16, %result.2.i16
-                      } else {
-                        yield %c.2.i16, %k.i16, %result.2.i16
-                      }
-                      next %k.3.i16, %left.2.i16, %result.3.i16 while %more.2.i16
-                    }
-                    yield %left.3.i16, %result.4.i16
-                  } else {
-                    yield %c.i16, %c.2.i16
-                  }
-                  %c.8.i16 = const u32 3
-                  %returned.i16 = eq %left.4.i16, %c.8.i16
-                  %left.5.i16 = select %returned.i16, %c.8.i16, %c.i16
-                  %here.i16 = eq %left.5.i16, %c.i16
-                  %result.6.i16 = if %here.i16 -> (bool) {
-                    yield %c.2.i16
-                  } else {
-                    yield %result.5.i16
-                  }
-                  yield %result.6.i16
-                } else {
-                  yield %c.17
-                }
-                if guessed %t.14 {
-                  %c.22 = const u8 14
-                  %c.i17 = const u8 0
-                  %c.2.i17 = const bool false
-                  %c.3.i17 = const u32 0
-                  %p.i18 = offset %fm + 456
-                  %p.2.i18 = offset %fm + 200
-                  %r.i18 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i18, %c.22, %c.i17, %c.2.i17, %f'3, %c.3.i17, %c.3.i17, %c.3.i17, %pc, %ps, %c.3.i17, %c.3.i17, %p.2.i18) -> (bool)
-                  %t.i18 = not %r.i18
-                  if guessed %t.i18 {
-                    %c.i18 = const bool true
-                    store %c.i18, %fm + 572
-                    yield
-                  }
-                  yield
-                } else {
-                  %t.15 = eq %kind, %c.15
-                  %c.23 = const u8 21
-                  %t.16 = eq %kind, %c.23
-                  %t.17 = or %t.15, %t.16
-                  if %t.17 {
-                    %c.24 = const u8 3
-                    %c.i19 = const u8 0
-                    %c.2.i19 = const bool false
-                    %c.3.i19 = const u32 0
-                    %c.26 = const u32 1
-                    %p.i20 = offset %fm + 456
-                    %p.2.i20 = offset %fm + 200
-                    %r.i20 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i20, %c.24, %c.i19, %c.2.i19, %f'3, %c.26, %c.3.i19, %c.3.i19, %pc, %ps, %c.3.i19, %c.3.i19, %p.2.i20) -> (bool)
-                    %t.i20 = not %r.i20
-                    if guessed %t.i20 {
-                      %c.i20 = const bool true
-                      store %c.i20, %fm + 572
-                      yield
-                    }
-                    yield
-                  } else {
-                    %c.27 = const u8 84
-                    %t.18 = eq %kind, %c.27
-                    %c.28 = const u32 4
-                    %t.19 = eq %pc, %c.28
-                    %t.20 = and %t.18, %t.19
-                    %t.23 = if %t.20 -> (bool) {
-                      %c.29 = const u32 2
-                      %t.21 = add.wrap %ps, %c.29
-                      %r.105, %r.106, %r.107 = call @Form.part_at(%fm, %t.21) -> (u32, u32, i32)
-                      %p.i1.i21 = offset %fm + 16
-                      %c.i22 = const u32 0
-                      %c.2.i22 = const u8 0
-                      %t.i22 = load ptr, %p.i1.i21 + 16
-                      %t.2.i22 = load u64, %p.i1.i21 + 24
-                      %t.4.i22 = load u64, %p.i1.i21 + 40
-                      %t.5.i22 = prove %t.2.i22, 0, 4294967295
-                      %t.6.i22 = wrap u32, %t.5.i22
-                      %t.7.i22 = lt %r.105, %t.6.i22
-                      %t.8.i22 = wrap u32, %t.4.i22
-                      %t.9.i22 = lt %r.105, %t.8.i22
-                      %t.10.i22 = and %t.7.i22, %t.9.i22
-                      %left.i22, %result.i22 = if guessed %t.10.i22 -> (u32, u8) {
-                        %t.14.i22 = convert u64, %r.105
-                        %p.2.i22 = index %t.i22, %t.14.i22, 1
-                        %t.15.i22 = load u8, %p.2.i22 + 0
-                        %c.5.i22 = const u32 3
-                        yield %c.5.i22, %t.15.i22
-                      } else {
-                        yield %c.i22, %c.2.i22
-                      }
-                      %here.i22 = eq %left.i22, %c.i22
-                      %result.4.i22 = if %here.i22 -> (u8) {
-                        yield %c.2.i22
-                      } else {
-                        yield %result.i22
-                      }
-                      %c.30 = const u8 11
-                      %t.22 = eq %result.4.i22, %c.30
-                      yield %t.22
-                    } else {
-                      yield %c.17
-                    }
-                    if %t.23 {
-                      %c.31 = const u8 13
-                      %pc.3 = prove %pc, 4, 4
-                      %c.i23 = const u8 0
-                      %c.2.i23 = const bool false
-                      %c.3.i23 = const u32 0
-                      %p.i24 = offset %fm + 456
-                      %p.2.i24 = offset %fm + 200
-                      %r.i24 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i24, %c.31, %c.i23, %c.2.i23, %f'3, %c.3.i23, %c.3.i23, %c.3.i23, %pc.3, %ps, %c.3.i23, %c.3.i23, %p.2.i24) -> (bool)
-                      %t.i24 = not %r.i24
-                      if guessed %t.i24 {
-                        %c.i24 = const bool true
-                        store %c.i24, %fm + 572
-                        yield
-                      }
-                      yield
-                    } else {
-                      %t.24 = eq %kind, %c.27
-                      if %t.24 {
-                        %c.32 = const u32 0
-                        %c.33 = const bool true
-                        %any = lt %c.32, %pc
-                        %sub.4, %all_rows.5, %has_invoke.5 = if %any -> (u32, bool, bool) {
-                          %k.3, %sub.3, %all_rows.4, %has_invoke.4 = loop bound 4294967295 ends carry(%k: u32 = %c.32, %sub: u32 = %c.32, %all_rows: bool = %c.33, %has_invoke: bool = %c.17) -> (u32, u32, bool, bool) {
-                            %t.25 = add.wrap %ps, %k
-                            %t.i25 = load ptr, %fm + 480
-                            %t.2.i25 = load u64, %fm + 488
-                            %c.5.i25 = const i32 -1
-                            %t.3.i25 = convert u64, %t.25
-                            %t.4.i25 = lt %t.3.i25, %t.2.i25
-                            %kept.3.i25 = if %t.4.i25 -> (i32) {
-                              %t.5.i25 = convert u64, %t.25
-                              %p.i25 = index %t.i25, %t.5.i25, 12
-                              %t.8.i25 = load i32, %p.i25 + 8
-                              yield %t.8.i25
-                            } else {
-                              yield %c.5.i25
-                            }
-                            %c.34 = const i32 0
-                            %t.26 = ge %kept.3.i25, %c.34
-                            %sub.2, %all_rows.3, %has_invoke.3 = if guessed %t.26 -> (u32, bool, bool) {
-                              %c.35 = const u32 1
-                              %t.27 = add.wrap %sub, %c.35
-                              %r.123 = prove %kept.3.i25, 0, 2147483647
-                              %c.i26 = const u32 0
-                              %c.2.i26 = const i32 0
-                              %t.i26 = ge %r.123, %c.2.i26
-                              %t.2.i26 = wrap u32, %r.123
-                              %t.3.i26 = select %t.i26, %t.2.i26, %c.i26
-                              %p.i27 = offset %fm + 16
-                              %c.2.i1.i27 = const u8 94
-                              %t.i1.i27 = load ptr, %p.i27 + 80
-                              %t.2.i1.i27 = load u64, %p.i27 + 88
-                              %t.3.i1.i27 = convert u64, %t.3.i26
-                              %t.4.i1.i27 = lt %t.3.i1.i27, %t.2.i1.i27
-                              %kept.i1.i27 = if %t.4.i1.i27 -> (u8) {
-                                %t.5.i1.i27 = convert u64, %t.3.i26
-                                %p.i1.i27 = index %t.i1.i27, %t.5.i1.i27, 1
-                                %t.6.i1.i27 = load u8, %p.i1.i27 + 0
-                                yield %t.6.i1.i27
-                              } else {
-                                yield %c.2.i1.i27
-                              }
-                              %c.36 = const u8 72
-                              %t.28 = ne %kept.i1.i27, %c.36
-                              %t.29 = ne %kept.i1.i27, %c.27
-                              %t.30 = and %t.28, %t.29
-                              %all_rows.2 = if %t.30 -> (bool) {
-                                yield %c.17
-                              } else {
-                                yield %all_rows
-                              }
-                              %c.37 = const u8 77
-                              %t.31 = eq %kept.i1.i27, %c.37
-                              %has_invoke.2 = if %t.31 -> (bool) {
-                                yield %c.33
-                              } else {
-                                yield %has_invoke
-                              }
-                              yield %t.27, %all_rows.2, %has_invoke.2
-                            } else {
-                              yield %sub, %all_rows, %has_invoke
-                            }
-                            %c.38 = const u32 1
-                            %k.2 = add %k, %c.38
-                            %more = lt %k.2, %pc
-                            next %k.2, %sub.2, %all_rows.3, %has_invoke.3 while %more
-                          }
-                          yield %sub.3, %all_rows.4, %has_invoke.4
-                        } else {
-                          yield %c.32, %c.33, %c.17
-                        }
-                        %c.39 = const u8 3
-                        %c.i28 = const u8 0
-                        %c.2.i28 = const bool false
-                        %c.3.i28 = const u32 0
-                        %c.40 = const u32 1
-                        %t.32 = gt %sub.4, %c.40
-                        %t.33 = and %t.32, %all_rows.5
-                        %nf.23, %nf.24, %nf.25, %nf.26, %nf.27, %nf.28, %nf.29, %nf.30, %nf.31, %nf.32, %nf.33 = if guessed %t.33 -> (u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
-                          %t.34 = gt %pc, %c.40
-                          %t.36 = if %t.34 -> (bool) {
-                            %t.35 = add.wrap %ps, %c.40
-                            %r.137, %r.138, %r.139 = call @Form.part_at(%fm, %t.35) -> (u32, u32, i32)
-                            %p.i1.i29 = offset %fm + 16
-                            %c.i30 = const u32 0
-                            %c.2.i30 = const ptr null
-                            %c.3.i30 = const u64 0
-                            %t.i30 = load ptr, %p.i1.i29 + 32
-                            %t.2.i30 = load u64, %p.i1.i29 + 40
-                            %t.3.i30 = convert u64, %r.137
-                            %t.4.i30 = lt %t.3.i30, %t.2.i30
-                            %left.i30, %result.i30, %result.2.i30 = if %t.4.i30 -> (u32, ptr, u64) {
-                              yield %c.i30, %c.2.i30, %c.3.i30
-                            } else {
-                              %c.4.i30 = const u32 3
-                              yield %c.4.i30, %c.2.i30, %c.3.i30
-                            }
-                            %here.i30 = eq %left.i30, %c.i30
-                            %result.3.i30, %result.4.i30 = if %here.i30 -> (ptr, u64) {
-                              %t.5.i30 = convert u64, %r.137
-                              %p.i30 = index %t.i30, %t.5.i30, 8
-                              %t.6.i30 = load u32, %p.i30 + 0
-                              %t.8.i30 = load ptr, %p.i1.i29 + 0
-                              %t.9.i30 = load u64, %p.i1.i29 + 8
-                              %index.2.i30 = prove %r.137, 0, 536870910
-                              %c.i1.i30 = const u32 0
-                              %t.i1.i30 = eq %index.2.i30, %c.i1.i30
-                              %left.i1.i30, %result.i1.i30 = if %t.i1.i30 -> (u32, u32) {
-                                %c.2.i1.i30 = const u32 3
-                                yield %c.2.i1.i30, %c.i1.i30
-                              } else {
-                                yield %c.i1.i30, %c.i1.i30
-                              }
-                              %here.i1.i30 = eq %left.i1.i30, %c.i1.i30
-                              %result.4.i1.i30 = if %here.i1.i30 -> (u32) {
-                                %t.2.i1.i30 = load ptr, %p.i1.i29 + 32
-                                %t.3.i1.i30 = load u64, %p.i1.i29 + 40
-                                %c.5.i1.i30 = const u32 1
-                                %t.4.i1.i30 = sub %index.2.i30, %c.5.i1.i30
-                                %t.5.i1.i30 = convert u64, %t.4.i1.i30
-                                %t.6.i1.i30 = lt %t.5.i1.i30, %t.3.i1.i30
-                                %left.2.i1.i30, %result.2.i1.i30 = if %t.6.i1.i30 -> (u32, u32) {
-                                  yield %left.i1.i30, %result.i1.i30
-                                } else {
-                                  %c.6.i1.i30 = const u32 3
-                                  yield %c.6.i1.i30, %c.i1.i30
-                                }
-                                %here.2.i1.i30 = eq %left.2.i1.i30, %c.i1.i30
-                                %result.3.i1.i30 = if %here.2.i1.i30 -> (u32) {
-                                  %t.7.i1.i30 = convert u64, %t.4.i1.i30
-                                  %p.i1.i30 = index %t.2.i1.i30, %t.7.i1.i30, 8
-                                  %t.8.i1.i30 = load u32, %p.i1.i30 + 0
-                                  %t.9.i1.i30 = load u32, %p.i1.i30 + 4
-                                  %t.10.i1.i30 = add.wrap %t.8.i1.i30, %t.9.i1.i30
-                                  yield %t.10.i1.i30
-                                } else {
-                                  yield %result.2.i1.i30
-                                }
-                                yield %result.3.i1.i30
-                              } else {
-                                yield %result.i1.i30
-                              }
-                              %t.10.i30 = convert u64, %t.6.i30
-                              %t.11.i30 = le %t.10.i30, %t.9.i30
-                              %kept.3.i30, %kept.4.i30 = if %t.11.i30 -> (ptr, u64) {
-                                %t.12.i30 = convert u64, %result.4.i1.i30
-                                %t.13.i30 = convert u64, %t.6.i30
-                                %t.14.i30 = le %t.12.i30, %t.13.i30
-                                %kept.i30, %kept.2.i30 = if %t.14.i30 -> (ptr, u64) {
-                                  %t.15.i30 = convert u64, %result.4.i1.i30
-                                  %p.2.i30 = index %t.8.i30, %t.15.i30, 1
-                                  %t.16.i30 = convert u64, %t.6.i30
-                                  %t.17.i30 = convert u64, %result.4.i1.i30
-                                  %t.18.i30 = sub %t.16.i30, %t.17.i30
-                                  yield %p.2.i30, %t.18.i30
-                                } else {
-                                  yield %c.2.i30, %c.3.i30
-                                }
-                                yield %kept.i30, %kept.2.i30
-                              } else {
-                                yield %c.2.i30, %c.3.i30
-                              }
-                              yield %kept.3.i30, %kept.4.i30
-                            } else {
-                              yield %result.i30, %result.2.i30
-                            }
-                            %c.2.i29 = const u8 10
-                            %r.3.i29 = call @Form.find_byte(%result.3.i30, %result.4.i30, %c.2.i29) -> (i32)
-                            %c.3.i29 = const i32 0
-                            %t.i29 = ge %r.3.i29, %c.3.i29
-                            yield %t.i29
-                          } else {
-                            yield %c.17
-                          }
-                          %nf, %nf.2, %nf.3, %nf.4, %nf.5, %nf.6, %nf.7, %nf.8, %nf.9, %nf.10, %nf.11 = if guessed %t.36 -> (u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
-                            yield %c.39, %c.i28, %c.2.i28, %f'3, %c.40, %c.40, %c.3.i28, %pc, %ps, %c.3.i28, %c.3.i28
-                          } else {
-                            yield %c.39, %c.i28, %c.2.i28, %f'3, %c.40, %c.3.i28, %c.3.i28, %pc, %ps, %c.3.i28, %c.3.i28
-                          }
-                          yield %nf, %nf.2, %nf.3, %nf.4, %nf.5, %nf.6, %nf.7, %nf.8, %nf.9, %nf.10, %nf.11
-                        } else {
-                          %t.37 = not %has_invoke.5
-                          %nf.12, %nf.13, %nf.14, %nf.15, %nf.16, %nf.17, %nf.18, %nf.19, %nf.20, %nf.21, %nf.22 = if guessed %t.37 -> (u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
-                            yield %c.39, %c.i28, %c.33, %f'3, %c.3.i28, %c.3.i28, %c.3.i28, %pc, %ps, %c.3.i28, %c.3.i28
-                          } else {
-                            yield %c.39, %c.i28, %c.2.i28, %f'3, %c.3.i28, %c.3.i28, %c.3.i28, %pc, %ps, %c.3.i28, %c.3.i28
-                          }
-                          yield %nf.12, %nf.13, %nf.14, %nf.15, %nf.16, %nf.17, %nf.18, %nf.19, %nf.20, %nf.21, %nf.22
-                        }
-                        %p.i31 = offset %fm + 456
-                        %p.2.i31 = offset %fm + 200
-                        %r.i31 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i31, %nf.23, %nf.24, %nf.25, %nf.26, %nf.27, %nf.28, %nf.29, %nf.30, %nf.31, %nf.32, %nf.33, %p.2.i31) -> (bool)
-                        %t.i31 = not %r.i31
-                        if guessed %t.i31 {
-                          %c.i31 = const bool true
-                          store %c.i31, %fm + 572
-                          yield
-                        }
-                        yield
-                      } else {
-                        %c.41 = const u8 83
-                        %t.38 = eq %kind, %c.41
-                        if %t.38 {
-                          %t.39 = eq %pc, %c.16
-                          %c.42 = const u8 4
-                          %c.43 = const u8 3
-                          %t.40 = select %t.39, %c.42, %c.43
-                          %t.41 = prove %t.40, 3, 4
-                          %c.i32 = const u8 0
-                          %c.3.i32 = const u32 0
-                          %t.42 = eq %pc, %c.16
-                          %p.i33 = offset %fm + 456
-                          %p.2.i33 = offset %fm + 200
-                          %r.i33 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i33, %t.41, %c.i32, %t.42, %f'3, %c.3.i32, %c.3.i32, %c.3.i32, %pc, %ps, %c.3.i32, %c.3.i32, %p.2.i33) -> (bool)
-                          %t.i33 = not %r.i33
-                          if guessed %t.i33 {
-                            %c.i33 = const bool true
-                            store %c.i33, %fm + 572
-                            yield
-                          }
-                          yield
-                        }
-                        yield
-                      }
-                      yield
-                    }
-                    yield
-                  }
-                  yield
-                }
-                yield
-              }
-              yield
-            }
-            yield
-          }
-          yield
-        }
-        yield
-      }
-      yield
-    }
-    yield
-  }
-  return
-}
-
 fn @Form.step_node(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3: u32, %f'4: u32, %f'5: u32, %f'6: u32, %f'7: u32, %f'8: u32, %f'9: u32, %f'10: u32) -> () effect node {
   %c = const u32 0
   %c.2 = const u8 0
@@ -12018,7 +11653,544 @@ fn @Form.step_node(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3
     %t.20 = eq %kept.i1.i1, %c.12
     %t.21 = or %t.19, %t.20
     %left = if %t.21 -> (u32) {
-      call @Form.push_node_dispatch(%fm, %f'0, %c.4, %f'2, %f'3, %f'4, %f'5, %f'6, %r.2, %t.2, %f'9, %f'10, %kept.i1.i1, %t.2, %r.2)
+      %fm.i4 = offset %fm + 0 holds 576
+      %c.i4 = const u8 0
+      %t.i4 = eq %kept.i1.i1, %c.i4
+      if %t.i4 {
+        %c.2.i4 = const u8 4
+        %c.i1.i4 = const u8 0
+        %c.2.i1.i4 = const bool false
+        %c.3.i1.i4 = const u32 0
+        call @Form.push_bf(%fm.i4, %c.2.i4, %c.i1.i4, %c.2.i1.i4, %f'3, %c.3.i1.i4, %c.3.i1.i4, %c.3.i1.i4, %r.2, %t.2, %c.3.i1.i4, %c.3.i1.i4)
+        yield
+      } else {
+        %c.3.i4 = const u8 1
+        %t.2.i4 = eq %kept.i1.i1, %c.3.i4
+        if %t.2.i4 {
+          %c.4.i4 = const u8 11
+          %c.i2.i4 = const u8 0
+          %c.2.i2.i4 = const bool false
+          %c.3.i2.i4 = const u32 0
+          call @Form.push_bf(%fm.i4, %c.4.i4, %c.i2.i4, %c.2.i2.i4, %f'3, %c.3.i2.i4, %c.3.i2.i4, %c.3.i2.i4, %r.2, %t.2, %c.3.i2.i4, %c.3.i2.i4)
+          yield
+        } else {
+          %c.5.i4 = const u8 57
+          %t.3.i4 = eq %kept.i1.i1, %c.5.i4
+          if %t.3.i4 {
+            %c.6.i4 = const u8 10
+            %c.i3.i4 = const u8 0
+            %c.2.i3.i4 = const bool false
+            %c.3.i3.i4 = const u32 0
+            %t.4.i4 = load u32, %fm.i4 + 528
+            call @Form.push_bf(%fm.i4, %c.6.i4, %c.i3.i4, %c.2.i3.i4, %f'3, %c.3.i3.i4, %c.3.i3.i4, %c.3.i3.i4, %r.2, %t.2, %c.3.i3.i4, %t.4.i4)
+            yield
+          } else {
+            %c.9.i4 = const u8 74
+            %t.5.i4 = eq %kept.i1.i1, %c.9.i4
+            if %t.5.i4 {
+              %c.10.i4 = const u8 6
+              %c.i4.i4 = const u8 0
+              %c.2.i4.i4 = const bool false
+              %c.3.i4.i4 = const u32 0
+              call @Form.push_bf(%fm.i4, %c.10.i4, %c.i4.i4, %c.2.i4.i4, %f'3, %c.3.i4.i4, %c.3.i4.i4, %c.3.i4.i4, %r.2, %t.2, %c.3.i4.i4, %c.3.i4.i4)
+              yield
+            } else {
+              %c.11.i4 = const u8 75
+              %t.6.i4 = eq %kept.i1.i1, %c.11.i4
+              if %t.6.i4 {
+                %c.12.i4 = const u8 8
+                %c.i5.i4 = const u8 0
+                %c.2.i5.i4 = const bool false
+                %c.3.i5.i4 = const u32 0
+                call @Form.push_bf(%fm.i4, %c.12.i4, %c.i5.i4, %c.2.i5.i4, %f'3, %c.3.i5.i4, %c.3.i5.i4, %c.3.i5.i4, %r.2, %t.2, %c.3.i5.i4, %c.3.i5.i4)
+                yield
+              } else {
+                %c.13.i4 = const u8 76
+                %t.7.i4 = eq %kept.i1.i1, %c.13.i4
+                if %t.7.i4 {
+                  %c.14.i4 = const u8 9
+                  %c.i6.i4 = const u8 0
+                  %c.2.i6.i4 = const bool false
+                  %c.3.i6.i4 = const u32 0
+                  call @Form.push_bf(%fm.i4, %c.14.i4, %c.i6.i4, %c.2.i6.i4, %f'3, %c.3.i6.i4, %c.3.i6.i4, %c.3.i6.i4, %r.2, %t.2, %c.3.i6.i4, %c.3.i6.i4)
+                  yield
+                } else {
+                  %c.15.i4 = const u8 78
+                  %t.8.i4 = eq %kept.i1.i1, %c.15.i4
+                  %c.16.i4 = const u32 3
+                  %t.9.i4 = eq %r.2, %c.16.i4
+                  %t.10.i4 = and %t.8.i4, %t.9.i4
+                  %c.17.i4 = const bool false
+                  %t.12.i4 = if %t.10.i4 -> (bool) {
+                    %c.18.i4 = const u32 1
+                    %t.11.i4 = add.wrap %t.2, %c.18.i4
+                    %r.67.i4, %r.68.i4, %r.69.i4 = call @Form.part_at(%fm.i4, %t.11.i4) -> (u32, u32, i32)
+                    %fm.i7.i4 = offset %fm.i4 + 0 holds 576
+                    %c.i7.i4 = const u32 0
+                    %c.2.i7.i4 = const bool false
+                    %c.3.i7.i4 = const i32 0
+                    %t.i7.i4 = lt %r.69.i4, %c.3.i7.i4
+                    %left.i7.i4, %result.i7.i4 = if guessed %t.i7.i4 -> (u32, bool) {
+                      %c.4.i7.i4 = const u32 3
+                      yield %c.4.i7.i4, %c.2.i7.i4
+                    } else {
+                      yield %c.i7.i4, %c.2.i7.i4
+                    }
+                    %here.i7.i4 = eq %left.i7.i4, %c.i7.i4
+                    %result.2.i7.i4 = if %here.i7.i4 -> (bool) {
+                      %p.i7.i4 = offset %fm.i7.i4 + 480
+                      %t.2.i7.i4 = load u32, %p.i7.i4 + 16
+                      %p'2.2.i7.i4 = prove %r.69.i4, 0, 2147483647
+                      %c.i1.i7.i4 = const u32 0
+                      %c.2.i1.i7.i4 = const i32 0
+                      %t.i1.i7.i4 = ge %p'2.2.i7.i4, %c.2.i1.i7.i4
+                      %t.2.i1.i7.i4 = wrap u32, %p'2.2.i7.i4
+                      %t.3.i1.i7.i4 = select %t.i1.i7.i4, %t.2.i1.i7.i4, %c.i1.i7.i4
+                      %r.2.i7.i4 = call @Form.collect(%fm.i7.i4, %t.3.i1.i7.i4) -> (u32)
+                      %any.i7.i4 = lt %c.i7.i4, %r.2.i7.i4
+                      %nodes.4.i7.i4, %named.5.i7.i4 = if %any.i7.i4 -> (u32, bool) {
+                        %i.3.i7.i4, %nodes.3.i7.i4, %named.4.i7.i4 = loop bound 4294967295 ends carry(%i.i7.i4: u32 = %c.i7.i4, %nodes.i7.i4: u32 = %c.i7.i4, %named.i7.i4: bool = %c.2.i7.i4) -> (u32, u32, bool) {
+                          %t.3.i7.i4 = add.wrap %t.2.i7.i4, %i.i7.i4
+                          %c.i2.i7.i4 = const u32 0
+                          %t.i2.i7.i4 = load ptr, %fm.i7.i4 + 480
+                          %t.2.i2.i7.i4 = load u64, %fm.i7.i4 + 488
+                          %c.5.i2.i7.i4 = const i32 -1
+                          %t.3.i2.i7.i4 = convert u64, %t.3.i7.i4
+                          %t.4.i2.i7.i4 = lt %t.3.i2.i7.i4, %t.2.i2.i7.i4
+                          %kept.i2.i7.i4, %kept.3.i2.i7.i4 = if %t.4.i2.i7.i4 -> (u32, i32) {
+                            %t.5.i2.i7.i4 = convert u64, %t.3.i7.i4
+                            %p.i2.i7.i4 = index %t.i2.i7.i4, %t.5.i2.i7.i4, 12
+                            %t.6.i2.i7.i4 = load u32, %p.i2.i7.i4 + 0
+                            %t.8.i2.i7.i4 = load i32, %p.i2.i7.i4 + 8
+                            yield %t.6.i2.i7.i4, %t.8.i2.i7.i4
+                          } else {
+                            yield %c.i2.i7.i4, %c.5.i2.i7.i4
+                          }
+                          %t.4.i7.i4 = ge %kept.3.i2.i7.i4, %c.3.i7.i4
+                          %nodes.2.i7.i4, %named.3.i7.i4 = if guessed %t.4.i7.i4 -> (u32, bool) {
+                            %c.5.i7.i4 = const u32 1
+                            %t.5.i7.i4 = add.wrap %nodes.i7.i4, %c.5.i7.i4
+                            yield %t.5.i7.i4, %named.i7.i4
+                          } else {
+                            %c.i3.i7.i4 = const u8 0
+                            %p.i3.i7.i4 = offset %fm.i7.i4 + 16
+                            %t.i3.i7.i4 = load ptr, %p.i3.i7.i4 + 16
+                            %t.2.i3.i7.i4 = load u64, %p.i3.i7.i4 + 24
+                            %t.3.i3.i7.i4 = convert u64, %kept.i2.i7.i4
+                            %t.4.i3.i7.i4 = lt %t.3.i3.i7.i4, %t.2.i3.i7.i4
+                            %kept.i3.i7.i4 = if %t.4.i3.i7.i4 -> (u8) {
+                              %t.5.i3.i7.i4 = convert u64, %kept.i2.i7.i4
+                              %p.2.i3.i7.i4 = index %t.i3.i7.i4, %t.5.i3.i7.i4, 1
+                              %t.6.i3.i7.i4 = load u8, %p.2.i3.i7.i4 + 0
+                              yield %t.6.i3.i7.i4
+                            } else {
+                              yield %c.i3.i7.i4
+                            }
+                            %c.6.i7.i4 = const u8 21
+                            %t.6.i7.i4 = eq %kept.i3.i7.i4, %c.6.i7.i4
+                            %named.2.i7.i4 = if %t.6.i7.i4 -> (bool) {
+                              %c.7.i7.i4 = const bool true
+                              yield %c.7.i7.i4
+                            } else {
+                              yield %named.i7.i4
+                            }
+                            yield %nodes.i7.i4, %named.2.i7.i4
+                          }
+                          %c.8.i7.i4 = const u32 1
+                          %i.2.i7.i4 = add %i.i7.i4, %c.8.i7.i4
+                          %more.i7.i4 = lt %i.2.i7.i4, %r.2.i7.i4
+                          next %i.2.i7.i4, %nodes.2.i7.i4, %named.3.i7.i4 while %more.i7.i4
+                        }
+                        yield %nodes.3.i7.i4, %named.4.i7.i4
+                      } else {
+                        yield %c.i7.i4, %c.2.i7.i4
+                      }
+                      %p.2.i7.i4 = offset %fm.i7.i4 + 480
+                      store %t.2.i7.i4, %p.2.i7.i4 + 16
+                      %c.9.i7.i4 = const u32 1
+                      %t.7.i7.i4 = eq %nodes.4.i7.i4, %c.9.i7.i4
+                      %t.8.i7.i4 = not %named.5.i7.i4
+                      %t.9.i7.i4 = and %t.7.i7.i4, %t.8.i7.i4
+                      yield %t.9.i7.i4
+                    } else {
+                      yield %result.i7.i4
+                    }
+                    yield %result.2.i7.i4
+                  } else {
+                    yield %c.17.i4
+                  }
+                  if guessed %t.12.i4 {
+                    %c.19.i4 = const u8 3
+                    %pc.2.i4 = prove %r.2, 3, 3
+                    %c.i8.i4 = const u8 0
+                    %c.3.i8.i4 = const u32 0
+                    %c.21.i4 = const bool true
+                    call @Form.push_bf(%fm.i4, %c.19.i4, %c.i8.i4, %c.21.i4, %f'3, %c.3.i8.i4, %c.3.i8.i4, %c.3.i8.i4, %pc.2.i4, %t.2, %c.3.i8.i4, %c.3.i8.i4)
+                    yield
+                  } else {
+                    %t.13.i4 = eq %kept.i1.i1, %c.15.i4
+                    %t.14.i4 = if %t.13.i4 -> (bool) {
+                      %fm.i9.i4 = offset %fm.i4 + 0 holds 576
+                      %c.i9.i4 = const u32 0
+                      %c.2.i9.i4 = const bool false
+                      %any.i9.i4 = lt %c.i9.i4, %r.2
+                      %left.4.i9.i4, %result.5.i9.i4 = if %any.i9.i4 -> (u32, bool) {
+                        %k.4.i9.i4, %left.3.i9.i4, %result.4.i9.i4 = loop bound 4294967295 ends carry(%k.i9.i4: u32 = %c.i9.i4, %left.i9.i4: u32 = %c.i9.i4, %result.i9.i4: bool = %c.2.i9.i4) -> (u32, u32, bool) {
+                          %t.i9.i4 = add.wrap %t.2, %k.i9.i4
+                          %t.i1.i9.i4 = load ptr, %fm.i9.i4 + 480
+                          %t.2.i1.i9.i4 = load u64, %fm.i9.i4 + 488
+                          %c.5.i1.i9.i4 = const i32 -1
+                          %t.3.i1.i9.i4 = convert u64, %t.i9.i4
+                          %t.4.i1.i9.i4 = lt %t.3.i1.i9.i4, %t.2.i1.i9.i4
+                          %kept.3.i1.i9.i4 = if %t.4.i1.i9.i4 -> (i32) {
+                            %t.5.i1.i9.i4 = convert u64, %t.i9.i4
+                            %p.i1.i9.i4 = index %t.i1.i9.i4, %t.5.i1.i9.i4, 12
+                            %t.8.i1.i9.i4 = load i32, %p.i1.i9.i4 + 8
+                            yield %t.8.i1.i9.i4
+                          } else {
+                            yield %c.5.i1.i9.i4
+                          }
+                          %c.3.i9.i4 = const i32 0
+                          %t.2.i9.i4 = ge %kept.3.i1.i9.i4, %c.3.i9.i4
+                          %t.3.i9.i4 = if %t.2.i9.i4 -> (bool) {
+                            %r.4.i9.i4 = prove %kept.3.i1.i9.i4, 0, 2147483647
+                            %c.i2.i9.i4 = const u32 0
+                            %c.2.i2.i9.i4 = const i32 0
+                            %t.i2.i9.i4 = ge %r.4.i9.i4, %c.2.i2.i9.i4
+                            %t.2.i2.i9.i4 = wrap u32, %r.4.i9.i4
+                            %t.3.i2.i9.i4 = select %t.i2.i9.i4, %t.2.i2.i9.i4, %c.i2.i9.i4
+                            %r.6.i9.i4 = call @Form.arg_ends_handed(%fm.i9.i4, %t.3.i2.i9.i4) -> (bool)
+                            yield %r.6.i9.i4
+                          } else {
+                            yield %c.2.i9.i4
+                          }
+                          %left.2.i9.i4, %result.2.i9.i4 = if guessed %t.3.i9.i4 -> (u32, bool) {
+                            %c.4.i9.i4 = const bool true
+                            %c.5.i9.i4 = const u32 3
+                            yield %c.5.i9.i4, %c.4.i9.i4
+                          } else {
+                            yield %c.i9.i4, %result.i9.i4
+                          }
+                          %c.6.i9.i4 = const u32 2
+                          %stays.i9.i4 = lt %left.2.i9.i4, %c.6.i9.i4
+                          %more.2.i9.i4, %k.3.i9.i4, %result.3.i9.i4 = if %stays.i9.i4 -> (bool, u32, bool) {
+                            %c.7.i9.i4 = const u32 1
+                            %k.2.i9.i4 = add %k.i9.i4, %c.7.i9.i4
+                            %more.i9.i4 = lt %k.2.i9.i4, %r.2
+                            yield %more.i9.i4, %k.2.i9.i4, %result.2.i9.i4
+                          } else {
+                            yield %c.2.i9.i4, %k.i9.i4, %result.2.i9.i4
+                          }
+                          next %k.3.i9.i4, %left.2.i9.i4, %result.3.i9.i4 while %more.2.i9.i4
+                        }
+                        yield %left.3.i9.i4, %result.4.i9.i4
+                      } else {
+                        yield %c.i9.i4, %c.2.i9.i4
+                      }
+                      %c.8.i9.i4 = const u32 3
+                      %returned.i9.i4 = eq %left.4.i9.i4, %c.8.i9.i4
+                      %left.5.i9.i4 = select %returned.i9.i4, %c.8.i9.i4, %c.i9.i4
+                      %here.i9.i4 = eq %left.5.i9.i4, %c.i9.i4
+                      %result.6.i9.i4 = if %here.i9.i4 -> (bool) {
+                        yield %c.2.i9.i4
+                      } else {
+                        yield %result.5.i9.i4
+                      }
+                      yield %result.6.i9.i4
+                    } else {
+                      yield %c.17.i4
+                    }
+                    if guessed %t.14.i4 {
+                      %c.22.i4 = const u8 13
+                      %c.i10.i4 = const u8 0
+                      %c.2.i10.i4 = const bool false
+                      %c.3.i10.i4 = const u32 0
+                      call @Form.push_bf(%fm.i4, %c.22.i4, %c.i10.i4, %c.2.i10.i4, %f'3, %c.3.i10.i4, %c.3.i10.i4, %c.3.i10.i4, %r.2, %t.2, %c.3.i10.i4, %c.3.i10.i4)
+                      yield
+                    } else {
+                      %t.15.i4 = eq %kept.i1.i1, %c.15.i4
+                      %c.23.i4 = const u8 21
+                      %t.16.i4 = eq %kept.i1.i1, %c.23.i4
+                      %t.17.i4 = or %t.15.i4, %t.16.i4
+                      if %t.17.i4 {
+                        %c.24.i4 = const u8 2
+                        %c.i11.i4 = const u8 0
+                        %c.2.i11.i4 = const bool false
+                        %c.3.i11.i4 = const u32 0
+                        %c.26.i4 = const u32 1
+                        call @Form.push_bf(%fm.i4, %c.24.i4, %c.i11.i4, %c.2.i11.i4, %f'3, %c.26.i4, %c.3.i11.i4, %c.3.i11.i4, %r.2, %t.2, %c.3.i11.i4, %c.3.i11.i4)
+                        yield
+                      } else {
+                        %c.27.i4 = const u8 84
+                        %t.18.i4 = eq %kept.i1.i1, %c.27.i4
+                        %c.28.i4 = const u32 4
+                        %t.19.i4 = eq %r.2, %c.28.i4
+                        %t.20.i4 = and %t.18.i4, %t.19.i4
+                        %t.23.i4 = if %t.20.i4 -> (bool) {
+                          %c.29.i4 = const u32 2
+                          %t.21.i4 = add.wrap %t.2, %c.29.i4
+                          %r.105.i4, %r.106.i4, %r.107.i4 = call @Form.part_at(%fm.i4, %t.21.i4) -> (u32, u32, i32)
+                          %c.i12.i4 = const u8 0
+                          %p.i12.i4 = offset %fm.i4 + 16
+                          %t.i12.i4 = load ptr, %p.i12.i4 + 16
+                          %t.2.i12.i4 = load u64, %p.i12.i4 + 24
+                          %t.3.i12.i4 = convert u64, %r.105.i4
+                          %t.4.i12.i4 = lt %t.3.i12.i4, %t.2.i12.i4
+                          %kept.i12.i4 = if %t.4.i12.i4 -> (u8) {
+                            %t.5.i12.i4 = convert u64, %r.105.i4
+                            %p.2.i12.i4 = index %t.i12.i4, %t.5.i12.i4, 1
+                            %t.6.i12.i4 = load u8, %p.2.i12.i4 + 0
+                            yield %t.6.i12.i4
+                          } else {
+                            yield %c.i12.i4
+                          }
+                          %c.30.i4 = const u8 11
+                          %t.22.i4 = eq %kept.i12.i4, %c.30.i4
+                          yield %t.22.i4
+                        } else {
+                          yield %c.17.i4
+                        }
+                        if %t.23.i4 {
+                          %c.31.i4 = const u8 12
+                          %pc.3.i4 = prove %r.2, 4, 4
+                          %c.i13.i4 = const u8 0
+                          %c.2.i13.i4 = const bool false
+                          %c.3.i13.i4 = const u32 0
+                          call @Form.push_bf(%fm.i4, %c.31.i4, %c.i13.i4, %c.2.i13.i4, %f'3, %c.3.i13.i4, %c.3.i13.i4, %c.3.i13.i4, %pc.3.i4, %t.2, %c.3.i13.i4, %c.3.i13.i4)
+                          yield
+                        } else {
+                          %t.24.i4 = eq %kept.i1.i1, %c.27.i4
+                          if %t.24.i4 {
+                            %c.32.i4 = const u32 0
+                            %c.33.i4 = const bool true
+                            %any.i4 = lt %c.32.i4, %r.2
+                            %sub.4.i4, %all_rows.5.i4, %has_invoke.5.i4 = if %any.i4 -> (u32, bool, bool) {
+                              %k.3.i4, %sub.3.i4, %all_rows.4.i4, %has_invoke.4.i4 = loop bound 4294967295 ends carry(%k.i4: u32 = %c.32.i4, %sub.i4: u32 = %c.32.i4, %all_rows.i4: bool = %c.33.i4, %has_invoke.i4: bool = %c.17.i4) -> (u32, u32, bool, bool) {
+                                %t.25.i4 = add.wrap %t.2, %k.i4
+                                %t.i14.i4 = load ptr, %fm.i4 + 480
+                                %t.2.i14.i4 = load u64, %fm.i4 + 488
+                                %c.5.i14.i4 = const i32 -1
+                                %t.3.i14.i4 = convert u64, %t.25.i4
+                                %t.4.i14.i4 = lt %t.3.i14.i4, %t.2.i14.i4
+                                %kept.3.i14.i4 = if %t.4.i14.i4 -> (i32) {
+                                  %t.5.i14.i4 = convert u64, %t.25.i4
+                                  %p.i14.i4 = index %t.i14.i4, %t.5.i14.i4, 12
+                                  %t.8.i14.i4 = load i32, %p.i14.i4 + 8
+                                  yield %t.8.i14.i4
+                                } else {
+                                  yield %c.5.i14.i4
+                                }
+                                %c.34.i4 = const i32 0
+                                %t.26.i4 = ge %kept.3.i14.i4, %c.34.i4
+                                %sub.2.i4, %all_rows.3.i4, %has_invoke.3.i4 = if guessed %t.26.i4 -> (u32, bool, bool) {
+                                  %c.35.i4 = const u32 1
+                                  %t.27.i4 = add.wrap %sub.i4, %c.35.i4
+                                  %r.123.i4 = prove %kept.3.i14.i4, 0, 2147483647
+                                  %c.i15.i4 = const u32 0
+                                  %c.2.i15.i4 = const i32 0
+                                  %t.i15.i4 = ge %r.123.i4, %c.2.i15.i4
+                                  %t.2.i15.i4 = wrap u32, %r.123.i4
+                                  %t.3.i15.i4 = select %t.i15.i4, %t.2.i15.i4, %c.i15.i4
+                                  %p.i16.i4 = offset %fm.i4 + 16
+                                  %c.2.i1.i16.i4 = const u8 94
+                                  %t.i1.i16.i4 = load ptr, %p.i16.i4 + 80
+                                  %t.2.i1.i16.i4 = load u64, %p.i16.i4 + 88
+                                  %t.3.i1.i16.i4 = convert u64, %t.3.i15.i4
+                                  %t.4.i1.i16.i4 = lt %t.3.i1.i16.i4, %t.2.i1.i16.i4
+                                  %kept.i1.i16.i4 = if %t.4.i1.i16.i4 -> (u8) {
+                                    %t.5.i1.i16.i4 = convert u64, %t.3.i15.i4
+                                    %p.i1.i16.i4 = index %t.i1.i16.i4, %t.5.i1.i16.i4, 1
+                                    %t.6.i1.i16.i4 = load u8, %p.i1.i16.i4 + 0
+                                    yield %t.6.i1.i16.i4
+                                  } else {
+                                    yield %c.2.i1.i16.i4
+                                  }
+                                  %c.36.i4 = const u8 72
+                                  %t.28.i4 = ne %kept.i1.i16.i4, %c.36.i4
+                                  %t.29.i4 = ne %kept.i1.i16.i4, %c.27.i4
+                                  %t.30.i4 = and %t.28.i4, %t.29.i4
+                                  %all_rows.2.i4 = if %t.30.i4 -> (bool) {
+                                    yield %c.17.i4
+                                  } else {
+                                    yield %all_rows.i4
+                                  }
+                                  %c.37.i4 = const u8 77
+                                  %t.31.i4 = eq %kept.i1.i16.i4, %c.37.i4
+                                  %has_invoke.2.i4 = if %t.31.i4 -> (bool) {
+                                    yield %c.33.i4
+                                  } else {
+                                    yield %has_invoke.i4
+                                  }
+                                  yield %t.27.i4, %all_rows.2.i4, %has_invoke.2.i4
+                                } else {
+                                  yield %sub.i4, %all_rows.i4, %has_invoke.i4
+                                }
+                                %c.38.i4 = const u32 1
+                                %k.2.i4 = add %k.i4, %c.38.i4
+                                %more.i4 = lt %k.2.i4, %r.2
+                                next %k.2.i4, %sub.2.i4, %all_rows.3.i4, %has_invoke.3.i4 while %more.i4
+                              }
+                              yield %sub.3.i4, %all_rows.4.i4, %has_invoke.4.i4
+                            } else {
+                              yield %c.32.i4, %c.33.i4, %c.17.i4
+                            }
+                            %c.39.i4 = const u8 2
+                            %c.i17.i4 = const u8 0
+                            %c.2.i17.i4 = const bool false
+                            %c.3.i17.i4 = const u32 0
+                            %c.40.i4 = const u32 1
+                            %t.32.i4 = gt %sub.4.i4, %c.40.i4
+                            %t.33.i4 = and %t.32.i4, %all_rows.5.i4
+                            %nf.23.i4, %nf.24.i4, %nf.25.i4, %nf.26.i4, %nf.27.i4, %nf.28.i4, %nf.29.i4, %nf.30.i4, %nf.31.i4, %nf.32.i4, %nf.33.i4 = if guessed %t.33.i4 -> (u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
+                              %t.34.i4 = gt %r.2, %c.40.i4
+                              %t.36.i4 = if %t.34.i4 -> (bool) {
+                                %t.35.i4 = add.wrap %t.2, %c.40.i4
+                                %r.137.i4, %r.138.i4, %r.139.i4 = call @Form.part_at(%fm.i4, %t.35.i4) -> (u32, u32, i32)
+                                %p.i1.i18.i4 = offset %fm.i4 + 16
+                                %c.i19.i4 = const u32 0
+                                %c.2.i19.i4 = const ptr null
+                                %c.3.i19.i4 = const u64 0
+                                %t.i19.i4 = load ptr, %p.i1.i18.i4 + 32
+                                %t.2.i19.i4 = load u64, %p.i1.i18.i4 + 40
+                                %t.3.i19.i4 = convert u64, %r.137.i4
+                                %t.4.i19.i4 = lt %t.3.i19.i4, %t.2.i19.i4
+                                %left.i19.i4, %result.i19.i4, %result.2.i19.i4 = if %t.4.i19.i4 -> (u32, ptr, u64) {
+                                  yield %c.i19.i4, %c.2.i19.i4, %c.3.i19.i4
+                                } else {
+                                  %c.4.i19.i4 = const u32 3
+                                  yield %c.4.i19.i4, %c.2.i19.i4, %c.3.i19.i4
+                                }
+                                %here.i19.i4 = eq %left.i19.i4, %c.i19.i4
+                                %result.3.i19.i4, %result.4.i19.i4 = if %here.i19.i4 -> (ptr, u64) {
+                                  %t.5.i19.i4 = convert u64, %r.137.i4
+                                  %p.i19.i4 = index %t.i19.i4, %t.5.i19.i4, 8
+                                  %t.6.i19.i4 = load u32, %p.i19.i4 + 0
+                                  %t.8.i19.i4 = load ptr, %p.i1.i18.i4 + 0
+                                  %t.9.i19.i4 = load u64, %p.i1.i18.i4 + 8
+                                  %index.2.i19.i4 = prove %r.137.i4, 0, 536870910
+                                  %c.i1.i19.i4 = const u32 0
+                                  %t.i1.i19.i4 = eq %index.2.i19.i4, %c.i1.i19.i4
+                                  %left.i1.i19.i4, %result.i1.i19.i4 = if %t.i1.i19.i4 -> (u32, u32) {
+                                    %c.2.i1.i19.i4 = const u32 3
+                                    yield %c.2.i1.i19.i4, %c.i1.i19.i4
+                                  } else {
+                                    yield %c.i1.i19.i4, %c.i1.i19.i4
+                                  }
+                                  %here.i1.i19.i4 = eq %left.i1.i19.i4, %c.i1.i19.i4
+                                  %result.4.i1.i19.i4 = if %here.i1.i19.i4 -> (u32) {
+                                    %t.2.i1.i19.i4 = load ptr, %p.i1.i18.i4 + 32
+                                    %t.3.i1.i19.i4 = load u64, %p.i1.i18.i4 + 40
+                                    %c.5.i1.i19.i4 = const u32 1
+                                    %t.4.i1.i19.i4 = sub %index.2.i19.i4, %c.5.i1.i19.i4
+                                    %t.5.i1.i19.i4 = convert u64, %t.4.i1.i19.i4
+                                    %t.6.i1.i19.i4 = lt %t.5.i1.i19.i4, %t.3.i1.i19.i4
+                                    %left.2.i1.i19.i4, %result.2.i1.i19.i4 = if %t.6.i1.i19.i4 -> (u32, u32) {
+                                      yield %left.i1.i19.i4, %result.i1.i19.i4
+                                    } else {
+                                      %c.6.i1.i19.i4 = const u32 3
+                                      yield %c.6.i1.i19.i4, %c.i1.i19.i4
+                                    }
+                                    %here.2.i1.i19.i4 = eq %left.2.i1.i19.i4, %c.i1.i19.i4
+                                    %result.3.i1.i19.i4 = if %here.2.i1.i19.i4 -> (u32) {
+                                      %t.7.i1.i19.i4 = convert u64, %t.4.i1.i19.i4
+                                      %p.i1.i19.i4 = index %t.2.i1.i19.i4, %t.7.i1.i19.i4, 8
+                                      %t.8.i1.i19.i4 = load u32, %p.i1.i19.i4 + 0
+                                      %t.9.i1.i19.i4 = load u32, %p.i1.i19.i4 + 4
+                                      %t.10.i1.i19.i4 = add.wrap %t.8.i1.i19.i4, %t.9.i1.i19.i4
+                                      yield %t.10.i1.i19.i4
+                                    } else {
+                                      yield %result.2.i1.i19.i4
+                                    }
+                                    yield %result.3.i1.i19.i4
+                                  } else {
+                                    yield %result.i1.i19.i4
+                                  }
+                                  %t.10.i19.i4 = convert u64, %t.6.i19.i4
+                                  %t.11.i19.i4 = le %t.10.i19.i4, %t.9.i19.i4
+                                  %kept.3.i19.i4, %kept.4.i19.i4 = if %t.11.i19.i4 -> (ptr, u64) {
+                                    %t.12.i19.i4 = convert u64, %result.4.i1.i19.i4
+                                    %t.13.i19.i4 = convert u64, %t.6.i19.i4
+                                    %t.14.i19.i4 = le %t.12.i19.i4, %t.13.i19.i4
+                                    %kept.i19.i4, %kept.2.i19.i4 = if %t.14.i19.i4 -> (ptr, u64) {
+                                      %t.15.i19.i4 = convert u64, %result.4.i1.i19.i4
+                                      %p.2.i19.i4 = index %t.8.i19.i4, %t.15.i19.i4, 1
+                                      %t.16.i19.i4 = convert u64, %t.6.i19.i4
+                                      %t.17.i19.i4 = convert u64, %result.4.i1.i19.i4
+                                      %t.18.i19.i4 = sub %t.16.i19.i4, %t.17.i19.i4
+                                      yield %p.2.i19.i4, %t.18.i19.i4
+                                    } else {
+                                      yield %c.2.i19.i4, %c.3.i19.i4
+                                    }
+                                    yield %kept.i19.i4, %kept.2.i19.i4
+                                  } else {
+                                    yield %c.2.i19.i4, %c.3.i19.i4
+                                  }
+                                  yield %kept.3.i19.i4, %kept.4.i19.i4
+                                } else {
+                                  yield %result.i19.i4, %result.2.i19.i4
+                                }
+                                %c.2.i18.i4 = const u8 10
+                                %r.3.i18.i4 = call @Form.find_byte(%result.3.i19.i4, %result.4.i19.i4, %c.2.i18.i4) -> (i32)
+                                %c.3.i18.i4 = const i32 0
+                                %t.i18.i4 = ge %r.3.i18.i4, %c.3.i18.i4
+                                yield %t.i18.i4
+                              } else {
+                                yield %c.17.i4
+                              }
+                              %nf.i4, %nf.2.i4, %nf.3.i4, %nf.4.i4, %nf.5.i4, %nf.6.i4, %nf.7.i4, %nf.8.i4, %nf.9.i4, %nf.10.i4, %nf.11.i4 = if guessed %t.36.i4 -> (u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
+                                yield %c.39.i4, %c.i17.i4, %c.2.i17.i4, %f'3, %c.40.i4, %c.40.i4, %c.3.i17.i4, %r.2, %t.2, %c.3.i17.i4, %c.3.i17.i4
+                              } else {
+                                yield %c.39.i4, %c.i17.i4, %c.2.i17.i4, %f'3, %c.40.i4, %c.3.i17.i4, %c.3.i17.i4, %r.2, %t.2, %c.3.i17.i4, %c.3.i17.i4
+                              }
+                              yield %nf.i4, %nf.2.i4, %nf.3.i4, %nf.4.i4, %nf.5.i4, %nf.6.i4, %nf.7.i4, %nf.8.i4, %nf.9.i4, %nf.10.i4, %nf.11.i4
+                            } else {
+                              %t.37.i4 = not %has_invoke.5.i4
+                              %nf.12.i4, %nf.13.i4, %nf.14.i4, %nf.15.i4, %nf.16.i4, %nf.17.i4, %nf.18.i4, %nf.19.i4, %nf.20.i4, %nf.21.i4, %nf.22.i4 = if guessed %t.37.i4 -> (u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
+                                yield %c.39.i4, %c.i17.i4, %c.33.i4, %f'3, %c.3.i17.i4, %c.3.i17.i4, %c.3.i17.i4, %r.2, %t.2, %c.3.i17.i4, %c.3.i17.i4
+                              } else {
+                                yield %c.39.i4, %c.i17.i4, %c.2.i17.i4, %f'3, %c.3.i17.i4, %c.3.i17.i4, %c.3.i17.i4, %r.2, %t.2, %c.3.i17.i4, %c.3.i17.i4
+                              }
+                              yield %nf.12.i4, %nf.13.i4, %nf.14.i4, %nf.15.i4, %nf.16.i4, %nf.17.i4, %nf.18.i4, %nf.19.i4, %nf.20.i4, %nf.21.i4, %nf.22.i4
+                            }
+                            call @Form.push_bf(%fm.i4, %nf.23.i4, %nf.24.i4, %nf.25.i4, %nf.26.i4, %nf.27.i4, %nf.28.i4, %nf.29.i4, %nf.30.i4, %nf.31.i4, %nf.32.i4, %nf.33.i4)
+                            yield
+                          } else {
+                            %c.41.i4 = const u8 83
+                            %t.38.i4 = eq %kept.i1.i1, %c.41.i4
+                            if %t.38.i4 {
+                              %t.39.i4 = eq %r.2, %c.16.i4
+                              %c.42.i4 = const u8 3
+                              %c.43.i4 = const u8 2
+                              %t.40.i4 = select %t.39.i4, %c.42.i4, %c.43.i4
+                              %t.41.i4 = prove %t.40.i4, 2, 3
+                              %c.i20.i4 = const u8 0
+                              %c.3.i20.i4 = const u32 0
+                              %t.42.i4 = eq %r.2, %c.16.i4
+                              call @Form.push_bf(%fm.i4, %t.41.i4, %c.i20.i4, %t.42.i4, %f'3, %c.3.i20.i4, %c.3.i20.i4, %c.3.i20.i4, %r.2, %t.2, %c.3.i20.i4, %c.3.i20.i4)
+                              yield
+                            }
+                            yield
+                          }
+                          yield
+                        }
+                        yield
+                      }
+                      yield
+                    }
+                    yield
+                  }
+                  yield
+                }
+                yield
+              }
+              yield
+            }
+            yield
+          }
+          yield
+        }
+        yield
+      }
       %c.13 = const u32 3
       yield %c.13
     } else {
@@ -12032,54 +12204,41 @@ fn @Form.step_node(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3
       %open_i.4, %after_i.5 = if %any -> (i32, i32) {
         %k.5, %open_i.3, %after_i.4 = loop bound 4294967295 ends carry(%k: u32 = %c, %open_i: i32 = %c.14, %after_i: i32 = %c.14) -> (u32, i32, i32) {
           %t.22 = add.wrap %t.2, %k
-          %c.i4 = const u32 0
-          %t.i4 = load ptr, %fm + 480
-          %t.2.i4 = load u64, %fm + 488
-          %c.5.i4 = const i32 -1
-          %t.3.i4 = convert u64, %t.22
-          %t.4.i4 = lt %t.3.i4, %t.2.i4
-          %kept.i4, %kept.3.i4 = if %t.4.i4 -> (u32, i32) {
-            %t.5.i4 = convert u64, %t.22
-            %p.i4 = index %t.i4, %t.5.i4, 12
-            %t.6.i4 = load u32, %p.i4 + 0
-            %t.8.i4 = load i32, %p.i4 + 8
-            yield %t.6.i4, %t.8.i4
+          %c.i5 = const u32 0
+          %t.i5 = load ptr, %fm + 480
+          %t.2.i5 = load u64, %fm + 488
+          %c.5.i5 = const i32 -1
+          %t.3.i5 = convert u64, %t.22
+          %t.4.i5 = lt %t.3.i5, %t.2.i5
+          %kept.i5, %kept.3.i5 = if %t.4.i5 -> (u32, i32) {
+            %t.5.i5 = convert u64, %t.22
+            %p.i5 = index %t.i5, %t.5.i5, 12
+            %t.6.i5 = load u32, %p.i5 + 0
+            %t.8.i5 = load i32, %p.i5 + 8
+            yield %t.6.i5, %t.8.i5
           } else {
-            yield %c.i4, %c.5.i4
+            yield %c.i5, %c.5.i5
           }
           %t.23 = lt %open_i, %c.15
-          %t.24 = lt %kept.3.i4, %c.15
+          %t.24 = lt %kept.3.i5, %c.15
           %t.25 = and %t.23, %t.24
           %t.27 = if %t.25 -> (bool) {
-            %p.i1.i5 = offset %fm + 16
-            %c.i6 = const u32 0
-            %c.2.i6 = const u8 0
-            %t.i6 = load ptr, %p.i1.i5 + 16
-            %t.2.i6 = load u64, %p.i1.i5 + 24
-            %t.4.i6 = load u64, %p.i1.i5 + 40
-            %t.5.i6 = prove %t.2.i6, 0, 4294967295
-            %t.6.i6 = wrap u32, %t.5.i6
-            %t.7.i6 = lt %kept.i4, %t.6.i6
-            %t.8.i6 = wrap u32, %t.4.i6
-            %t.9.i6 = lt %kept.i4, %t.8.i6
-            %t.10.i6 = and %t.7.i6, %t.9.i6
-            %left.i6, %result.i6 = if guessed %t.10.i6 -> (u32, u8) {
-              %t.14.i6 = convert u64, %kept.i4
-              %p.2.i6 = index %t.i6, %t.14.i6, 1
-              %t.15.i6 = load u8, %p.2.i6 + 0
-              %c.5.i6 = const u32 3
-              yield %c.5.i6, %t.15.i6
+            %c.i6 = const u8 0
+            %p.i6 = offset %fm + 16
+            %t.i6 = load ptr, %p.i6 + 16
+            %t.2.i6 = load u64, %p.i6 + 24
+            %t.3.i6 = convert u64, %kept.i5
+            %t.4.i6 = lt %t.3.i6, %t.2.i6
+            %kept.i6 = if %t.4.i6 -> (u8) {
+              %t.5.i6 = convert u64, %kept.i5
+              %p.2.i6 = index %t.i6, %t.5.i6, 1
+              %t.6.i6 = load u8, %p.2.i6 + 0
+              yield %t.6.i6
             } else {
-              yield %c.i6, %c.2.i6
-            }
-            %here.i6 = eq %left.i6, %c.i6
-            %result.4.i6 = if %here.i6 -> (u8) {
-              yield %c.2.i6
-            } else {
-              yield %result.i6
+              yield %c.i6
             }
             %c.16 = const u8 7
-            %t.26 = eq %result.4.i6, %c.16
+            %t.26 = eq %kept.i6, %c.16
             yield %t.26
           } else {
             yield %c.3
@@ -12098,10 +12257,10 @@ fn @Form.step_node(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3
           %t.28 = ge %open_i.2, %c.15
           %t.29 = lt %after_i, %c.15
           %t.30 = and %t.28, %t.29
-          %t.31 = ge %kept.3.i4, %c.15
+          %t.31 = ge %kept.3.i5, %c.15
           %t.32 = and %t.30, %t.31
           %after_i.3 = if guessed %t.32 -> (i32) {
-            %r.8 = prove %kept.3.i4, 0, 2147483647
+            %r.8 = prove %kept.3.i5, 0, 2147483647
             %c.i8 = const u32 0
             %c.2.i8 = const i32 0
             %t.i8 = ge %r.8, %c.2.i8
@@ -12217,37 +12376,21 @@ fn @Form.step_node(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3
         }
         %t.41 = gt %t.3.i11, %c
         if guessed %t.41 {
-          %c.21 = const u8 4
+          %c.21 = const u8 3
           %r.14 = prove %t.3.i11, 1, 4294967295
           %c.i15 = const u8 0
           %c.2.i15 = const bool false
           %c.3.i15 = const u32 0
-          %p.i16 = offset %fm + 456
-          %p.2.i16 = offset %fm + 200
-          %r.i16 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i16, %c.21, %c.i15, %c.2.i15, %f'3, %c.3.i15, %c.3.i15, %c.3.i15, %r.14, %t.2, %c.3.i15, %c.3.i15, %p.2.i16) -> (bool)
-          %t.i16 = not %r.i16
-          if guessed %t.i16 {
-            %c.i16 = const bool true
-            store %c.i16, %fm + 572
-            yield
-          }
+          call @Form.push_bf(%fm, %c.21, %c.i15, %c.2.i15, %f'3, %c.3.i15, %c.3.i15, %c.3.i15, %r.14, %t.2, %c.3.i15, %c.3.i15)
           yield
         }
         yield
       } else {
-        %c.22 = const u8 4
-        %c.i17 = const u8 0
-        %c.2.i17 = const bool false
-        %c.3.i17 = const u32 0
-        %p.i18 = offset %fm + 456
-        %p.2.i18 = offset %fm + 200
-        %r.i18 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i18, %c.22, %c.i17, %c.2.i17, %f'3, %c.3.i17, %c.3.i17, %c.3.i17, %r.2, %t.2, %c.3.i17, %c.3.i17, %p.2.i18) -> (bool)
-        %t.i18 = not %r.i18
-        if guessed %t.i18 {
-          %c.i18 = const bool true
-          store %c.i18, %fm + 572
-          yield
-        }
+        %c.22 = const u8 3
+        %c.i16 = const u8 0
+        %c.2.i16 = const bool false
+        %c.3.i16 = const u32 0
+        call @Form.push_bf(%fm, %c.22, %c.i16, %c.2.i16, %f'3, %c.3.i16, %c.3.i16, %c.3.i16, %r.2, %t.2, %c.3.i16, %c.3.i16)
         yield
       }
       yield
@@ -12259,8 +12402,8 @@ fn @Form.step_node(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3
     if %t.42 {
       %p.3 = offset %fm + 480
       store %f'8, %p.3 + 16
-      %p.i19 = offset %fm + 456
-      store %top, %p.i19 + 16
+      %p.i17 = offset %fm + 456
+      store %top, %p.i17 + 16
       yield
     } else {
       %c.24 = const u8 2
@@ -12269,80 +12412,54 @@ fn @Form.step_node(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3
         %t.44 = gt %f'4, %c
         if guessed %t.44 {
           %t.45 = load u32, %fm + 568
-          %p.i20 = offset %fm + 504
-          %p.2.i20 = offset %fm + 200
-          %r.i20 = call @Rooms.push'u32(%p.i20, %t.45, %p.2.i20) -> (bool)
-          %t.i20 = not %r.i20
-          if guessed %t.i20 {
-            %c.i20 = const bool true
-            store %c.i20, %fm + 572
-            yield
-          }
-          %c.i21 = const u32 0
-          %c.2.i21 = const u8 0
-          %c.3.i21 = const bool false
-          %c.4.i21 = const u32 1
-          %c.5.i21 = const i32 -1
-          %p.i1.i21 = offset %fm + 296
-          %t.i1.i21 = load u32, %p.i1.i21 + 16
-          %p.2.i1.i21 = offset %fm + 296
-          %p.3.i1.i21 = offset %fm + 200
-          %r.i1.i21 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i21, %c.2.i21, %c.3.i21, %c.3.i21, %c.i21, %c.4.i21, %c.4.i21, %c.5.i21, %p.3.i1.i21) -> (bool)
-          %t.2.i1.i21 = not %r.i1.i21
-          if guessed %t.2.i1.i21 {
-            %c.5.i1.i21 = const bool true
-            store %c.5.i1.i21, %fm + 572
-            yield
-          }
-          %p.i22 = offset %fm + 504
-          %p.2.i22 = offset %fm + 200
-          %r.i22 = call @Rooms.push'u32(%p.i22, %t.i1.i21, %p.2.i22) -> (bool)
-          %t.i22 = not %r.i22
-          if guessed %t.i22 {
-            %c.i22 = const bool true
-            store %c.i22, %fm + 572
-            yield
-          }
+          call @Form.emit(%fm, %t.45)
+          %c.i18 = const u32 0
+          %c.2.i18 = const u8 0
+          %c.3.i18 = const bool false
+          %c.4.i18 = const u32 1
+          %c.5.i18 = const i32 -1
+          %r.i18 = call @Form.doc(%fm, %c.2.i18, %c.3.i18, %c.3.i18, %c.i18, %c.4.i18, %c.4.i18, %c.5.i18) -> (u32)
+          call @Form.emit(%fm, %r.i18)
           yield
         }
         %c.25 = const u8 3
-        %p.i23 = offset %fm + 456
-        %c.i24 = const u32 0
-        %t.i24 = load u32, %p.i23 + 16
-        %t.2.i24 = ge %top, %t.i24
-        %left.i24 = if guessed %t.2.i24 -> (u32) {
-          %c.3.i24 = const u32 3
-          yield %c.3.i24
+        %p.i19 = offset %fm + 456
+        %c.i20 = const u32 0
+        %t.i20 = load u32, %p.i19 + 16
+        %t.2.i20 = ge %top, %t.i20
+        %left.i20 = if guessed %t.2.i20 -> (u32) {
+          %c.3.i20 = const u32 3
+          yield %c.3.i20
         } else {
-          yield %c.i24
+          yield %c.i20
         }
-        %here.i24 = eq %left.i24, %c.i24
-        if %here.i24 {
-          %t.3.i24 = load ptr, %p.i23 + 0
-          %t.4.i24 = load u64, %p.i23 + 8
-          %t.5.i24 = convert u64, %top
-          %t.6.i24 = lt %t.5.i24, %t.4.i24
-          %left.2.i24 = if %t.6.i24 -> (u32) {
-            yield %left.i24
+        %here.i20 = eq %left.i20, %c.i20
+        if %here.i20 {
+          %t.3.i20 = load ptr, %p.i19 + 0
+          %t.4.i20 = load u64, %p.i19 + 8
+          %t.5.i20 = convert u64, %top
+          %t.6.i20 = lt %t.5.i20, %t.4.i20
+          %left.2.i20 = if %t.6.i20 -> (u32) {
+            yield %left.i20
           } else {
-            %c.6.i24 = const u32 3
-            yield %c.6.i24
+            %c.6.i20 = const u32 3
+            yield %c.6.i20
           }
-          %here.2.i24 = eq %left.2.i24, %c.i24
-          if %here.2.i24 {
-            %t.7.i24 = convert u64, %top
-            %p.i24 = index %t.3.i24, %t.7.i24, 36
-            store %f'0, %p.i24 + 0
-            store %c.25, %p.i24 + 1
-            store %f'2, %p.i24 + 2
-            store %f'3, %p.i24 + 4
-            store %f'4, %p.i24 + 8
-            store %f'5, %p.i24 + 12
-            store %f'6, %p.i24 + 16
-            store %f'7, %p.i24 + 20
-            store %f'8, %p.i24 + 24
-            store %f'9, %p.i24 + 28
-            store %f'10, %p.i24 + 32
+          %here.2.i20 = eq %left.2.i20, %c.i20
+          if %here.2.i20 {
+            %t.7.i20 = convert u64, %top
+            %p.i20 = index %t.3.i20, %t.7.i20, 36
+            store %f'0, %p.i20 + 0
+            store %c.25, %p.i20 + 1
+            store %f'2, %p.i20 + 2
+            store %f'3, %p.i20 + 4
+            store %f'4, %p.i20 + 8
+            store %f'5, %p.i20 + 12
+            store %f'6, %p.i20 + 16
+            store %f'7, %p.i20 + 20
+            store %f'8, %p.i20 + 24
+            store %f'9, %p.i20 + 28
+            store %f'10, %p.i20 + 32
             yield
           }
           yield
@@ -12360,18 +12477,10 @@ fn @Form.step_node(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3
           yield %c
         }
         %t.52 = add.wrap %f'8, %f'4
-        %c.i25 = const u8 0
-        %c.2.i25 = const bool false
-        %c.3.i25 = const u32 0
-        %p.i26 = offset %fm + 456
-        %p.2.i26 = offset %fm + 200
-        %r.i26 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i26, %c.24, %c.i25, %c.2.i25, %f'3, %c.3.i25, %c.3.i25, %c.3.i25, %kept, %t.52, %c.3.i25, %c.3.i25, %p.2.i26) -> (bool)
-        %t.i26 = not %r.i26
-        if guessed %t.i26 {
-          %c.i26 = const bool true
-          store %c.i26, %fm + 572
-          yield
-        }
+        %c.i21 = const u8 0
+        %c.2.i21 = const bool false
+        %c.3.i21 = const u32 0
+        call @Form.push_bf(%fm, %c.23, %c.i21, %c.2.i21, %f'3, %c.3.i21, %c.3.i21, %c.3.i21, %kept, %t.52, %c.3.i21, %c.3.i21)
         yield
       } else {
         %c.27 = const u8 3
@@ -12380,94 +12489,58 @@ fn @Form.step_node(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3
           %t.54 = load u32, %fm + 568
           %t.55 = load u32, %fm + 528
           %t.56 = gt %t.55, %f'10
-          %c.i27 = const u32 0
-          %c.2.i27 = const u8 5
-          %c.3.i27 = const i32 -1
-          %p.i1.i27 = offset %fm + 296
-          %t.i1.i27 = load u32, %p.i1.i27 + 16
-          %p.2.i1.i27 = offset %fm + 296
-          %p.3.i1.i27 = offset %fm + 200
-          %r.i1.i27 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i27, %c.2.i27, %t.56, %c.3, %c.i27, %t.54, %c.i27, %c.3.i27, %p.3.i1.i27) -> (bool)
-          %t.2.i1.i27 = not %r.i1.i27
-          if guessed %t.2.i1.i27 {
-            %c.5.i1.i27 = const bool true
-            store %c.5.i1.i27, %fm + 572
-            yield
-          }
-          %p.i28 = offset %fm + 504
-          %p.2.i28 = offset %fm + 200
-          %r.i28 = call @Rooms.push'u32(%p.i28, %t.i1.i27, %p.2.i28) -> (bool)
-          %t.i28 = not %r.i28
-          if guessed %t.i28 {
-            %c.i28 = const bool true
-            store %c.i28, %fm + 572
-            yield
-          }
+          %c.i22 = const u32 0
+          %c.2.i22 = const u8 5
+          %c.3.i22 = const i32 -1
+          %r.i22 = call @Form.doc(%fm, %c.2.i22, %t.56, %c.3, %c.i22, %t.54, %c.i22, %c.3.i22) -> (u32)
+          call @Form.emit(%fm, %r.i22)
           %t.57 = lt %f'5, %f'7
           if guessed %t.57 {
-            %c.i29 = const u32 0
-            %c.2.i29 = const u8 0
-            %c.3.i29 = const bool false
-            %c.4.i29 = const u32 1
-            %c.5.i29 = const i32 -1
-            %p.i1.i29 = offset %fm + 296
-            %t.i1.i29 = load u32, %p.i1.i29 + 16
-            %p.2.i1.i29 = offset %fm + 296
-            %p.3.i1.i29 = offset %fm + 200
-            %r.i1.i29 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i29, %c.2.i29, %c.3.i29, %c.3.i29, %c.i29, %c.4.i29, %c.4.i29, %c.5.i29, %p.3.i1.i29) -> (bool)
-            %t.2.i1.i29 = not %r.i1.i29
-            if guessed %t.2.i1.i29 {
-              %c.5.i1.i29 = const bool true
-              store %c.5.i1.i29, %fm + 572
-              yield
-            }
-            %p.i30 = offset %fm + 504
-            %p.2.i30 = offset %fm + 200
-            %r.i30 = call @Rooms.push'u32(%p.i30, %t.i1.i29, %p.2.i30) -> (bool)
-            %t.i30 = not %r.i30
-            if guessed %t.i30 {
-              %c.i30 = const bool true
-              store %c.i30, %fm + 572
-              yield
-            }
+            %c.i23 = const u32 0
+            %c.2.i23 = const u8 0
+            %c.3.i23 = const bool false
+            %c.4.i23 = const u32 1
+            %c.5.i23 = const i32 -1
+            %r.i23 = call @Form.doc(%fm, %c.2.i23, %c.3.i23, %c.3.i23, %c.i23, %c.4.i23, %c.4.i23, %c.5.i23) -> (u32)
+            call @Form.emit(%fm, %r.i23)
             %c.28 = const u8 4
-            %p.i31 = offset %fm + 456
-            %c.i32 = const u32 0
-            %t.i32 = load u32, %p.i31 + 16
-            %t.2.i32 = ge %top, %t.i32
-            %left.i32 = if guessed %t.2.i32 -> (u32) {
-              %c.3.i32 = const u32 3
-              yield %c.3.i32
+            %p.i24 = offset %fm + 456
+            %c.i25 = const u32 0
+            %t.i25 = load u32, %p.i24 + 16
+            %t.2.i25 = ge %top, %t.i25
+            %left.i25 = if guessed %t.2.i25 -> (u32) {
+              %c.3.i25 = const u32 3
+              yield %c.3.i25
             } else {
-              yield %c.i32
+              yield %c.i25
             }
-            %here.i32 = eq %left.i32, %c.i32
-            if %here.i32 {
-              %t.3.i32 = load ptr, %p.i31 + 0
-              %t.4.i32 = load u64, %p.i31 + 8
-              %t.5.i32 = convert u64, %top
-              %t.6.i32 = lt %t.5.i32, %t.4.i32
-              %left.2.i32 = if %t.6.i32 -> (u32) {
-                yield %left.i32
+            %here.i25 = eq %left.i25, %c.i25
+            if %here.i25 {
+              %t.3.i25 = load ptr, %p.i24 + 0
+              %t.4.i25 = load u64, %p.i24 + 8
+              %t.5.i25 = convert u64, %top
+              %t.6.i25 = lt %t.5.i25, %t.4.i25
+              %left.2.i25 = if %t.6.i25 -> (u32) {
+                yield %left.i25
               } else {
-                %c.6.i32 = const u32 3
-                yield %c.6.i32
+                %c.6.i25 = const u32 3
+                yield %c.6.i25
               }
-              %here.2.i32 = eq %left.2.i32, %c.i32
-              if %here.2.i32 {
-                %t.7.i32 = convert u64, %top
-                %p.i32 = index %t.3.i32, %t.7.i32, 36
-                store %f'0, %p.i32 + 0
-                store %c.28, %p.i32 + 1
-                store %f'2, %p.i32 + 2
-                store %f'3, %p.i32 + 4
-                store %f'4, %p.i32 + 8
-                store %f'5, %p.i32 + 12
-                store %f'6, %p.i32 + 16
-                store %f'7, %p.i32 + 20
-                store %f'8, %p.i32 + 24
-                store %f'9, %p.i32 + 28
-                store %f'10, %p.i32 + 32
+              %here.2.i25 = eq %left.2.i25, %c.i25
+              if %here.2.i25 {
+                %t.7.i25 = convert u64, %top
+                %p.i25 = index %t.3.i25, %t.7.i25, 36
+                store %f'0, %p.i25 + 0
+                store %c.28, %p.i25 + 1
+                store %f'2, %p.i25 + 2
+                store %f'3, %p.i25 + 4
+                store %f'4, %p.i25 + 8
+                store %f'5, %p.i25 + 12
+                store %f'6, %p.i25 + 16
+                store %f'7, %p.i25 + 20
+                store %f'8, %p.i25 + 24
+                store %f'9, %p.i25 + 28
+                store %f'10, %p.i25 + 32
                 yield
               }
               yield
@@ -12475,18 +12548,10 @@ fn @Form.step_node(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3
             %t.58 = add.wrap %f'8, %f'5
             %t.59 = sub %f'7, %f'5
             %t.60 = prove %t.59, 1, 4294967295
-            %c.i33 = const u8 0
-            %c.2.i33 = const bool false
-            %c.3.i33 = const u32 0
-            %p.i34 = offset %fm + 456
-            %p.2.i34 = offset %fm + 200
-            %r.i34 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i34, %c.28, %c.i33, %c.2.i33, %f'3, %c.3.i33, %c.3.i33, %c.3.i33, %t.60, %t.58, %c.3.i33, %c.3.i33, %p.2.i34) -> (bool)
-            %t.i34 = not %r.i34
-            if guessed %t.i34 {
-              %c.i34 = const bool true
-              store %c.i34, %fm + 572
-              yield
-            }
+            %c.i26 = const u8 0
+            %c.2.i26 = const bool false
+            %c.3.i26 = const u32 0
+            call @Form.push_bf(%fm, %c.27, %c.i26, %c.2.i26, %f'3, %c.3.i26, %c.3.i26, %c.3.i26, %t.60, %t.58, %c.3.i26, %c.3.i26)
             yield
           } else {
             %r.62 = call @Form.w_emit_one(%fm, %f'9) -> (u32)
@@ -12495,22 +12560,14 @@ fn @Form.step_node(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3
             store %f'9, %p.4 + 16
             %p.5 = offset %fm + 480
             store %f'8, %p.5 + 16
-            %p.i35 = offset %fm + 456
-            store %top, %p.i35 + 16
+            %p.i27 = offset %fm + 456
+            store %top, %p.i27 + 16
             yield
           }
           yield
         } else {
           %t.61 = load u32, %fm + 568
-          %p.i36 = offset %fm + 504
-          %p.2.i36 = offset %fm + 200
-          %r.i36 = call @Rooms.push'u32(%p.i36, %t.61, %p.2.i36) -> (bool)
-          %t.i36 = not %r.i36
-          if guessed %t.i36 {
-            %c.i36 = const bool true
-            store %c.i36, %fm + 572
-            yield
-          }
+          call @Form.emit(%fm, %t.61)
           %p.6 = offset %fm + 504
           %t.62 = load u32, %p.6 + 16
           %t.63 = convert i64, %t.62
@@ -12531,518 +12588,8 @@ fn @Form.step_node(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3
           store %f'9, %p.7 + 16
           %p.8 = offset %fm + 480
           store %f'8, %p.8 + 16
-          %p.i37 = offset %fm + 456
-          store %top, %p.i37 + 16
-          yield
-        }
-        yield
-      }
-      yield
-    }
-    yield
-  }
-  return
-}
-
-fn @Form.step_words(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3: u32, %f'4: u32, %f'5: u32, %f'6: u32, %f'7: u32, %f'8: u32, %f'9: u32, %f'10: u32) -> () effect node {
-  %c = const u32 0
-  %c.2 = const u8 0
-  %t = eq %f'1, %c.2
-  if %t {
-    %p = offset %fm + 504
-    %t.2 = load u32, %p + 16
-    %c.4 = const u8 1
-    %p.i1 = offset %fm + 456
-    %c.i2 = const u32 0
-    %t.i2 = load u32, %p.i1 + 16
-    %t.2.i2 = ge %top, %t.i2
-    %left.i2 = if guessed %t.2.i2 -> (u32) {
-      %c.3.i2 = const u32 3
-      yield %c.3.i2
-    } else {
-      yield %c.i2
-    }
-    %here.i2 = eq %left.i2, %c.i2
-    if %here.i2 {
-      %t.3.i2 = load ptr, %p.i1 + 0
-      %t.4.i2 = load u64, %p.i1 + 8
-      %t.5.i2 = convert u64, %top
-      %t.6.i2 = lt %t.5.i2, %t.4.i2
-      %left.2.i2 = if %t.6.i2 -> (u32) {
-        yield %left.i2
-      } else {
-        %c.6.i2 = const u32 3
-        yield %c.6.i2
-      }
-      %here.2.i2 = eq %left.2.i2, %c.i2
-      if %here.2.i2 {
-        %t.7.i2 = convert u64, %top
-        %p.i2 = index %t.3.i2, %t.7.i2, 36
-        store %f'0, %p.i2 + 0
-        store %c.4, %p.i2 + 1
-        store %f'2, %p.i2 + 2
-        store %f'3, %p.i2 + 4
-        store %f'4, %p.i2 + 8
-        store %f'5, %p.i2 + 12
-        store %c, %p.i2 + 16
-        store %f'7, %p.i2 + 20
-        store %f'8, %p.i2 + 24
-        store %t.2, %p.i2 + 28
-        store %f'10, %p.i2 + 32
-        yield
-      }
-      yield
-    }
-    yield
-  } else {
-    %c.5 = const u8 1
-    %t.3 = eq %f'1, %c.5
-    if %t.3 {
-      %t.4 = ge %f'6, %f'7
-      %left = if guessed %t.4 -> (u32) {
-        %r = call @Form.w_emit_one(%fm, %f'9) -> (u32)
-        store %r, %fm + 568
-        %p.2 = offset %fm + 504
-        store %f'9, %p.2 + 16
-        %p.i3 = offset %fm + 456
-        store %top, %p.i3 + 16
-        %c.6 = const u32 3
-        yield %c.6
-      } else {
-        yield %c
-      }
-      %here = eq %left, %c
-      if %here {
-        %p.i4 = offset %fm + 16
-        %c.2.i1.i4 = const u8 94
-        %t.i1.i4 = load ptr, %p.i4 + 80
-        %t.2.i1.i4 = load u64, %p.i4 + 88
-        %t.3.i1.i4 = convert u64, %f'3
-        %t.4.i1.i4 = lt %t.3.i1.i4, %t.2.i1.i4
-        %kept.i1.i4 = if %t.4.i1.i4 -> (u8) {
-          %t.5.i1.i4 = convert u64, %f'3
-          %p.i1.i4 = index %t.i1.i4, %t.5.i1.i4, 1
-          %t.6.i1.i4 = load u8, %p.i1.i4 + 0
-          yield %t.6.i1.i4
-        } else {
-          yield %c.2.i1.i4
-        }
-        %t.5 = gt %f'6, %c
-        %t.6 = not %f'2
-        %t.7 = and %t.5, %t.6
-        if guessed %t.7 {
-          %t.8 = add.wrap %f'8, %f'6
-          %c.7 = const u32 1
-          %t.9 = sub.wrap %t.8, %c.7
-          %r.3, %r.4, %r.5 = call @Form.part_at(%fm, %t.9) -> (u32, u32, i32)
-          %t.10 = add.wrap %f'8, %f'6
-          %r.6, %r.7, %r.8 = call @Form.part_at(%fm, %t.10) -> (u32, u32, i32)
-          %c.i5 = const u32 0
-          %c.2.i5 = const i32 0
-          %c.3.i5 = const u8 87
-          %t.i5 = eq %kept.i1.i4, %c.3.i5
-          %c.4.i5 = const bool false
-          %t.3.i5 = if %t.i5 -> (bool) {
-            %p.i1.i1.i5 = offset %fm + 16
-            %c.i2.i5 = const u32 0
-            %c.2.i2.i5 = const u8 0
-            %t.i2.i5 = load ptr, %p.i1.i1.i5 + 16
-            %t.2.i2.i5 = load u64, %p.i1.i1.i5 + 24
-            %t.4.i2.i5 = load u64, %p.i1.i1.i5 + 40
-            %t.5.i2.i5 = prove %t.2.i2.i5, 0, 4294967295
-            %t.6.i2.i5 = wrap u32, %t.5.i2.i5
-            %t.7.i2.i5 = lt %r.4, %t.6.i2.i5
-            %t.8.i2.i5 = wrap u32, %t.4.i2.i5
-            %t.9.i2.i5 = lt %r.4, %t.8.i2.i5
-            %t.10.i2.i5 = and %t.7.i2.i5, %t.9.i2.i5
-            %left.i2.i5, %result.i2.i5 = if guessed %t.10.i2.i5 -> (u32, u8) {
-              %t.14.i2.i5 = convert u64, %r.4
-              %p.2.i2.i5 = index %t.i2.i5, %t.14.i2.i5, 1
-              %t.15.i2.i5 = load u8, %p.2.i2.i5 + 0
-              %c.5.i2.i5 = const u32 3
-              yield %c.5.i2.i5, %t.15.i2.i5
-            } else {
-              yield %c.i2.i5, %c.2.i2.i5
-            }
-            %here.i2.i5 = eq %left.i2.i5, %c.i2.i5
-            %result.4.i2.i5 = if %here.i2.i5 -> (u8) {
-              yield %c.2.i2.i5
-            } else {
-              yield %result.i2.i5
-            }
-            %c.5.i5 = const u8 1
-            %t.2.i5 = eq %result.4.i2.i5, %c.5.i5
-            yield %t.2.i5
-          } else {
-            yield %c.4.i5
-          }
-          %t.4.i5 = lt %r.5, %c.2.i5
-          %t.5.i5 = and %t.3.i5, %t.4.i5
-          %left.i5, %result.i5 = if guessed %t.5.i5 -> (u32, i32) {
-            %c.6.i5 = const u32 3
-            yield %c.6.i5, %c.2.i5
-          } else {
-            yield %c.i5, %c.2.i5
-          }
-          %here.i5 = eq %left.i5, %c.i5
-          %result.13.i5 = if %here.i5 -> (i32) {
-            %t.6.i5 = lt %r.5, %c.2.i5
-            %t.8.i5 = if %t.6.i5 -> (bool) {
-              %p.i1.i3.i5 = offset %fm + 16
-              %c.i4.i5 = const u32 0
-              %c.2.i4.i5 = const u8 0
-              %t.i4.i5 = load ptr, %p.i1.i3.i5 + 16
-              %t.2.i4.i5 = load u64, %p.i1.i3.i5 + 24
-              %t.4.i4.i5 = load u64, %p.i1.i3.i5 + 40
-              %t.5.i4.i5 = prove %t.2.i4.i5, 0, 4294967295
-              %t.6.i4.i5 = wrap u32, %t.5.i4.i5
-              %t.7.i4.i5 = lt %r.3, %t.6.i4.i5
-              %t.8.i4.i5 = wrap u32, %t.4.i4.i5
-              %t.9.i4.i5 = lt %r.3, %t.8.i4.i5
-              %t.10.i4.i5 = and %t.7.i4.i5, %t.9.i4.i5
-              %left.i4.i5, %result.i4.i5 = if guessed %t.10.i4.i5 -> (u32, u8) {
-                %t.14.i4.i5 = convert u64, %r.3
-                %p.2.i4.i5 = index %t.i4.i5, %t.14.i4.i5, 1
-                %t.15.i4.i5 = load u8, %p.2.i4.i5 + 0
-                %c.5.i4.i5 = const u32 3
-                yield %c.5.i4.i5, %t.15.i4.i5
-              } else {
-                yield %c.i4.i5, %c.2.i4.i5
-              }
-              %here.i4.i5 = eq %left.i4.i5, %c.i4.i5
-              %result.4.i4.i5 = if %here.i4.i5 -> (u8) {
-                yield %c.2.i4.i5
-              } else {
-                yield %result.i4.i5
-              }
-              %c.7.i5 = const u8 13
-              %t.7.i5 = eq %result.4.i4.i5, %c.7.i5
-              yield %t.7.i5
-            } else {
-              yield %c.4.i5
-            }
-            %left.2.i5, %result.2.i5 = if guessed %t.8.i5 -> (u32, i32) {
-              %c.8.i5 = const u32 3
-              yield %c.8.i5, %c.2.i5
-            } else {
-              yield %left.i5, %result.i5
-            }
-            %here.2.i5 = eq %left.2.i5, %c.i5
-            %result.12.i5 = if %here.2.i5 -> (i32) {
-              %p.i1.i5.i5 = offset %fm + 16
-              %c.i6.i5 = const u32 0
-              %c.2.i6.i5 = const u8 0
-              %t.i6.i5 = load ptr, %p.i1.i5.i5 + 16
-              %t.2.i6.i5 = load u64, %p.i1.i5.i5 + 24
-              %t.4.i6.i5 = load u64, %p.i1.i5.i5 + 40
-              %t.5.i6.i5 = prove %t.2.i6.i5, 0, 4294967295
-              %t.6.i6.i5 = wrap u32, %t.5.i6.i5
-              %t.7.i6.i5 = lt %r.6, %t.6.i6.i5
-              %t.8.i6.i5 = wrap u32, %t.4.i6.i5
-              %t.9.i6.i5 = lt %r.6, %t.8.i6.i5
-              %t.10.i6.i5 = and %t.7.i6.i5, %t.9.i6.i5
-              %left.i6.i5, %result.i6.i5 = if guessed %t.10.i6.i5 -> (u32, u8) {
-                %t.14.i6.i5 = convert u64, %r.6
-                %p.2.i6.i5 = index %t.i6.i5, %t.14.i6.i5, 1
-                %t.15.i6.i5 = load u8, %p.2.i6.i5 + 0
-                %c.5.i6.i5 = const u32 3
-                yield %c.5.i6.i5, %t.15.i6.i5
-              } else {
-                yield %c.i6.i5, %c.2.i6.i5
-              }
-              %here.i6.i5 = eq %left.i6.i5, %c.i6.i5
-              %result.4.i6.i5 = if %here.i6.i5 -> (u8) {
-                yield %c.2.i6.i5
-              } else {
-                yield %result.i6.i5
-              }
-              %c.10.i5 = const u8 11
-              %t.9.i5 = eq %result.4.i6.i5, %c.10.i5
-              %c.11.i5 = const u8 12
-              %t.10.i5 = eq %result.4.i6.i5, %c.11.i5
-              %t.11.i5 = or %t.9.i5, %t.10.i5
-              %c.12.i5 = const u8 13
-              %t.12.i5 = eq %result.4.i6.i5, %c.12.i5
-              %t.13.i5 = or %t.11.i5, %t.12.i5
-              %c.13.i5 = const u8 20
-              %t.14.i5 = eq %result.4.i6.i5, %c.13.i5
-              %t.15.i5 = or %t.13.i5, %t.14.i5
-              %c.14.i5 = const u8 6
-              %t.16.i5 = eq %result.4.i6.i5, %c.14.i5
-              %t.17.i5 = or %t.15.i5, %t.16.i5
-              %c.15.i5 = const u8 10
-              %t.18.i5 = eq %result.4.i6.i5, %c.15.i5
-              %t.19.i5 = or %t.17.i5, %t.18.i5
-              %c.16.i5 = const u8 15
-              %t.20.i5 = eq %result.4.i6.i5, %c.16.i5
-              %t.21.i5 = or %t.19.i5, %t.20.i5
-              %c.17.i5 = const u8 16
-              %t.22.i5 = eq %result.4.i6.i5, %c.17.i5
-              %t.23.i5 = or %t.21.i5, %t.22.i5
-              %left.3.i5, %result.3.i5 = if %t.23.i5 -> (u32, i32) {
-                %c.18.i5 = const i32 -1
-                %c.19.i5 = const u32 3
-                yield %c.19.i5, %c.18.i5
-              } else {
-                yield %left.2.i5, %result.2.i5
-              }
-              %here.3.i5 = eq %left.3.i5, %c.i5
-              %result.11.i5 = if %here.3.i5 -> (i32) {
-                %p.i1.i7.i5 = offset %fm + 16
-                %c.i8.i5 = const u32 0
-                %c.2.i8.i5 = const u8 0
-                %t.i8.i5 = load ptr, %p.i1.i7.i5 + 16
-                %t.2.i8.i5 = load u64, %p.i1.i7.i5 + 24
-                %t.4.i8.i5 = load u64, %p.i1.i7.i5 + 40
-                %t.5.i8.i5 = prove %t.2.i8.i5, 0, 4294967295
-                %t.6.i8.i5 = wrap u32, %t.5.i8.i5
-                %t.7.i8.i5 = lt %r.3, %t.6.i8.i5
-                %t.8.i8.i5 = wrap u32, %t.4.i8.i5
-                %t.9.i8.i5 = lt %r.3, %t.8.i8.i5
-                %t.10.i8.i5 = and %t.7.i8.i5, %t.9.i8.i5
-                %left.i8.i5, %result.i8.i5 = if guessed %t.10.i8.i5 -> (u32, u8) {
-                  %t.14.i8.i5 = convert u64, %r.3
-                  %p.2.i8.i5 = index %t.i8.i5, %t.14.i8.i5, 1
-                  %t.15.i8.i5 = load u8, %p.2.i8.i5 + 0
-                  %c.5.i8.i5 = const u32 3
-                  yield %c.5.i8.i5, %t.15.i8.i5
-                } else {
-                  yield %c.i8.i5, %c.2.i8.i5
-                }
-                %here.i8.i5 = eq %left.i8.i5, %c.i8.i5
-                %result.4.i8.i5 = if %here.i8.i5 -> (u8) {
-                  yield %c.2.i8.i5
-                } else {
-                  yield %result.i8.i5
-                }
-                %t.24.i5 = lt %r.5, %c.2.i5
-                %c.20.i5 = const u8 5
-                %t.25.i5 = eq %result.4.i8.i5, %c.20.i5
-                %c.21.i5 = const u8 9
-                %t.26.i5 = eq %result.4.i8.i5, %c.21.i5
-                %t.27.i5 = or %t.25.i5, %t.26.i5
-                %c.22.i5 = const u8 14
-                %t.28.i5 = eq %result.4.i8.i5, %c.22.i5
-                %t.29.i5 = or %t.27.i5, %t.28.i5
-                %t.30.i5 = eq %result.4.i8.i5, %c.16.i5
-                %t.31.i5 = or %t.29.i5, %t.30.i5
-                %t.32.i5 = eq %result.4.i8.i5, %c.17.i5
-                %t.33.i5 = or %t.31.i5, %t.32.i5
-                %t.34.i5 = and %t.24.i5, %t.33.i5
-                %left.4.i5, %result.4.i5 = if guessed %t.34.i5 -> (u32, i32) {
-                  %c.23.i5 = const i32 -1
-                  %c.24.i5 = const u32 3
-                  yield %c.24.i5, %c.23.i5
-                } else {
-                  yield %left.3.i5, %result.3.i5
-                }
-                %here.4.i5 = eq %left.4.i5, %c.i5
-                %result.10.i5 = if %here.4.i5 -> (i32) {
-                  %t.35.i5 = eq %result.4.i6.i5, %c.22.i5
-                  %t.36.i5 = lt %r.8, %c.2.i5
-                  %t.37.i5 = and %t.35.i5, %t.36.i5
-                  %left.5.i5, %result.5.i5 = if guessed %t.37.i5 -> (u32, i32) {
-                    %c.25.i5 = const i32 -1
-                    %c.26.i5 = const u32 3
-                    yield %c.26.i5, %c.25.i5
-                  } else {
-                    yield %left.4.i5, %result.4.i5
-                  }
-                  %here.5.i5 = eq %left.5.i5, %c.i5
-                  %result.9.i5 = if %here.5.i5 -> (i32) {
-                    %t.38.i5 = ge %r.8, %c.2.i5
-                    %left.7.i5, %result.7.i5 = if guessed %t.38.i5 -> (u32, i32) {
-                      %b'2.2.i5 = prove %r.8, 0, 2147483647
-                      %c.i9.i5 = const u32 0
-                      %c.2.i9.i5 = const i32 0
-                      %t.i9.i5 = ge %b'2.2.i5, %c.2.i9.i5
-                      %t.2.i9.i5 = wrap u32, %b'2.2.i5
-                      %t.3.i9.i5 = select %t.i9.i5, %t.2.i9.i5, %c.i9.i5
-                      %p.i10.i5 = offset %fm + 16
-                      %c.2.i1.i10.i5 = const u8 94
-                      %t.i1.i10.i5 = load ptr, %p.i10.i5 + 80
-                      %t.2.i1.i10.i5 = load u64, %p.i10.i5 + 88
-                      %t.3.i1.i10.i5 = convert u64, %t.3.i9.i5
-                      %t.4.i1.i10.i5 = lt %t.3.i1.i10.i5, %t.2.i1.i10.i5
-                      %kept.i1.i10.i5 = if %t.4.i1.i10.i5 -> (u8) {
-                        %t.5.i1.i10.i5 = convert u64, %t.3.i9.i5
-                        %p.i1.i10.i5 = index %t.i1.i10.i5, %t.5.i1.i10.i5, 1
-                        %t.6.i1.i10.i5 = load u8, %p.i1.i10.i5 + 0
-                        yield %t.6.i1.i10.i5
-                      } else {
-                        yield %c.2.i1.i10.i5
-                      }
-                      %c.27.i5 = const u8 78
-                      %t.39.i5 = eq %kept.i1.i10.i5, %c.27.i5
-                      %c.28.i5 = const u8 21
-                      %t.40.i5 = eq %kept.i1.i10.i5, %c.28.i5
-                      %t.41.i5 = or %t.39.i5, %t.40.i5
-                      %left.6.i5, %result.6.i5 = if %t.41.i5 -> (u32, i32) {
-                        %c.29.i5 = const i32 -1
-                        %c.30.i5 = const u32 3
-                        yield %c.30.i5, %c.29.i5
-                      } else {
-                        yield %left.5.i5, %result.5.i5
-                      }
-                      yield %left.6.i5, %result.6.i5
-                    } else {
-                      yield %left.5.i5, %result.5.i5
-                    }
-                    %here.6.i5 = eq %left.7.i5, %c.i5
-                    %result.8.i5 = if %here.6.i5 -> (i32) {
-                      %t.42.i5 = eq %kept.i1.i4, %c.22.i5
-                      %c.31.i5 = const u8 8
-                      %t.43.i5 = eq %kept.i1.i4, %c.31.i5
-                      %t.44.i5 = or %t.42.i5, %t.43.i5
-                      %c.32.i5 = const u8 61
-                      %t.45.i5 = eq %kept.i1.i4, %c.32.i5
-                      %t.46.i5 = or %t.44.i5, %t.45.i5
-                      %t.47.i5 = eq %result.4.i6.i5, %c.20.i5
-                      %t.48.i5 = and %t.46.i5, %t.47.i5
-                      %c.33.i5 = const i32 -1
-                      %c.34.i5 = const u8 56
-                      %t.49.i5 = eq %kept.i1.i4, %c.34.i5
-                      %c.35.i5 = const u8 21
-                      %t.50.i5 = eq %result.4.i6.i5, %c.35.i5
-                      %t.51.i5 = and %t.49.i5, %t.50.i5
-                      %t.52.i5 = lt %r.5, %c.2.i5
-                      %t.53.i5 = and %t.51.i5, %t.52.i5
-                      %c.36.i5 = const u8 90
-                      %t.54.i5 = eq %kept.i1.i4, %c.36.i5
-                      %t.55.i5 = or %t.53.i5, %t.54.i5
-                      %c.37.i5 = const u8 81
-                      %t.56.i5 = eq %kept.i1.i4, %c.37.i5
-                      %t.57.i5 = or %t.55.i5, %t.56.i5
-                      %c.38.i5 = const u8 82
-                      %t.58.i5 = eq %kept.i1.i4, %c.38.i5
-                      %t.59.i5 = or %t.57.i5, %t.58.i5
-                      %c.39.i5 = const u8 73
-                      %t.60.i5 = eq %kept.i1.i4, %c.39.i5
-                      %c.40.i5 = const u8 1
-                      %t.61.i5 = ne %result.4.i8.i5, %c.40.i5
-                      %t.62.i5 = and %t.60.i5, %t.61.i5
-                      %t.63.i5 = or %t.59.i5, %t.62.i5
-                      %c.41.i5 = const u8 86
-                      %t.64.i5 = eq %kept.i1.i4, %c.41.i5
-                      %t.65.i5 = ne %result.4.i8.i5, %c.10.i5
-                      %t.66.i5 = and %t.64.i5, %t.65.i5
-                      %t.67.i5 = or %t.63.i5, %t.66.i5
-                      %t.68.i5 = select %t.67.i5, %c.33.i5, %c.2.i5
-                      %t.69.i5 = select %t.48.i5, %c.33.i5, %t.68.i5
-                      yield %t.69.i5
-                    } else {
-                      yield %result.7.i5
-                    }
-                    yield %result.8.i5
-                  } else {
-                    yield %result.5.i5
-                  }
-                  yield %result.9.i5
-                } else {
-                  yield %result.4.i5
-                }
-                yield %result.10.i5
-              } else {
-                yield %result.3.i5
-              }
-              yield %result.11.i5
-            } else {
-              yield %result.2.i5
-            }
-            yield %result.12.i5
-          } else {
-            yield %result.i5
-          }
-          %c.8 = const i32 0
-          %t.11 = eq %result.13.i5, %c.8
-          if %t.11 {
-            %c.i6 = const u32 0
-            %c.2.i6 = const u8 0
-            %c.3.i6 = const bool false
-            %c.4.i6 = const u32 1
-            %c.5.i6 = const i32 -1
-            %p.i1.i6 = offset %fm + 296
-            %t.i1.i6 = load u32, %p.i1.i6 + 16
-            %p.2.i1.i6 = offset %fm + 296
-            %p.3.i1.i6 = offset %fm + 200
-            %r.i1.i6 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i6, %c.2.i6, %c.3.i6, %c.3.i6, %c.i6, %c.4.i6, %c.4.i6, %c.5.i6, %p.3.i1.i6) -> (bool)
-            %t.2.i1.i6 = not %r.i1.i6
-            if guessed %t.2.i1.i6 {
-              %c.5.i1.i6 = const bool true
-              store %c.5.i1.i6, %fm + 572
-              yield
-            }
-            %p.i7 = offset %fm + 504
-            %p.2.i7 = offset %fm + 200
-            %r.i7 = call @Rooms.push'u32(%p.i7, %t.i1.i6, %p.2.i7) -> (bool)
-            %t.i7 = not %r.i7
-            if guessed %t.i7 {
-              %c.i7 = const bool true
-              store %c.i7, %fm + 572
-              yield
-            }
-            yield
-          }
-          yield
-        }
-        %t.12 = add.wrap %f'8, %f'6
-        %r.11, %r.12, %r.13 = call @Form.part_at(%fm, %t.12) -> (u32, u32, i32)
-        %c.10 = const u32 1
-        %t.13 = add %f'6, %c.10
-        %c.11 = const u8 2
-        %c.12 = const bool true
-        call @Form.call_part(%fm, %top, %f'0, %f'1, %f'2, %f'3, %f'4, %f'5, %t.13, %f'7, %f'8, %f'9, %f'10, %c.11, %r.11, %r.12, %r.13, %c.12)
-        yield
-      }
-      yield
-    } else {
-      %t.14 = load u32, %fm + 568
-      %p.i8 = offset %fm + 504
-      %p.2.i8 = offset %fm + 200
-      %r.i8 = call @Rooms.push'u32(%p.i8, %t.14, %p.2.i8) -> (bool)
-      %t.i8 = not %r.i8
-      if guessed %t.i8 {
-        %c.i8 = const bool true
-        store %c.i8, %fm + 572
-        yield
-      }
-      %p.i9 = offset %fm + 456
-      %c.i10 = const u32 0
-      %t.i10 = load u32, %p.i9 + 16
-      %t.2.i10 = ge %top, %t.i10
-      %left.i10 = if guessed %t.2.i10 -> (u32) {
-        %c.3.i10 = const u32 3
-        yield %c.3.i10
-      } else {
-        yield %c.i10
-      }
-      %here.i10 = eq %left.i10, %c.i10
-      if %here.i10 {
-        %t.3.i10 = load ptr, %p.i9 + 0
-        %t.4.i10 = load u64, %p.i9 + 8
-        %t.5.i10 = convert u64, %top
-        %t.6.i10 = lt %t.5.i10, %t.4.i10
-        %left.2.i10 = if %t.6.i10 -> (u32) {
-          yield %left.i10
-        } else {
-          %c.6.i10 = const u32 3
-          yield %c.6.i10
-        }
-        %here.2.i10 = eq %left.2.i10, %c.i10
-        if %here.2.i10 {
-          %t.7.i10 = convert u64, %top
-          %p.i10 = index %t.3.i10, %t.7.i10, 36
-          store %f'0, %p.i10 + 0
-          store %c.5, %p.i10 + 1
-          store %f'2, %p.i10 + 2
-          store %f'3, %p.i10 + 4
-          store %f'4, %p.i10 + 8
-          store %f'5, %p.i10 + 12
-          store %f'6, %p.i10 + 16
-          store %f'7, %p.i10 + 20
-          store %f'8, %p.i10 + 24
-          store %f'9, %p.i10 + 28
-          store %f'10, %p.i10 + 32
+          %p.i28 = offset %fm + 456
+          store %top, %p.i28 + 16
           yield
         }
         yield
@@ -13069,18 +12616,8 @@ fn @Form.step_body(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3
       %p.i1 = offset %fm + 320
       %t.i1 = load u32, %p.i1 + 16
       %c.4.i1 = const i32 -1
-      %p.i1.i1 = offset %fm + 296
-      %t.i1.i1 = load u32, %p.i1.i1 + 16
-      %p.2.i1.i1 = offset %fm + 296
-      %p.3.i1.i1 = offset %fm + 200
-      %r.i1.i1 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i1, %c.2.i1, %c.3.i1, %c.3.i1, %t.i1, %c.i1, %c.i1, %c.4.i1, %p.3.i1.i1) -> (bool)
-      %t.2.i1.i1 = not %r.i1.i1
-      if guessed %t.2.i1.i1 {
-        %c.5.i1.i1 = const bool true
-        store %c.5.i1.i1, %fm + 572
-        yield
-      }
-      store %t.i1.i1, %fm + 568
+      %r.i1 = call @Form.doc(%fm, %c.2.i1, %c.3.i1, %c.3.i1, %t.i1, %c.i1, %c.i1, %c.4.i1) -> (u32)
+      store %r.i1, %fm + 568
       %p.i2 = offset %fm + 456
       store %top, %p.i2 + 16
       %c.5 = const u32 3
@@ -13472,41 +13009,15 @@ fn @Form.step_body(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3
           %c.2.i15 = const u8 7
           %c.3.i15 = const bool false
           %c.4.i15 = const i32 -1
-          %p.i1.i15 = offset %fm + 296
-          %t.i1.i15 = load u32, %p.i1.i15 + 16
-          %p.2.i1.i15 = offset %fm + 296
-          %p.3.i1.i15 = offset %fm + 200
-          %r.i1.i15 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i15, %c.2.i15, %t.36, %c.3.i15, %c.i15, %c.i15, %c.i15, %c.4.i15, %p.3.i1.i15) -> (bool)
-          %t.2.i1.i15 = not %r.i1.i15
-          if guessed %t.2.i1.i15 {
-            %c.5.i1.i15 = const bool true
-            store %c.5.i1.i15, %fm + 572
-            yield
-          }
-          %p.i16 = offset %fm + 504
-          %p.2.i16 = offset %fm + 200
-          %r.i16 = call @Rooms.push'u32(%p.i16, %t.i1.i15, %p.2.i16) -> (bool)
-          %t.i16 = not %r.i16
-          if guessed %t.i16 {
-            %c.i16 = const bool true
-            store %c.i16, %fm + 572
-            yield
-          }
+          %r.i15 = call @Form.doc(%fm, %c.2.i15, %t.36, %c.3.i15, %c.i15, %c.i15, %c.i15, %c.4.i15) -> (u32)
+          call @Form.emit(%fm, %r.i15)
           %r.37 = prove %r.26, 0, 2147483647
-          %c.i17 = const u32 0
-          %c.2.i17 = const i32 0
-          %t.i17 = ge %r.37, %c.2.i17
-          %t.2.i17 = wrap u32, %r.37
-          %t.3.i17 = select %t.i17, %t.2.i17, %c.i17
-          %p.i18 = offset %fm + 504
-          %p.2.i18 = offset %fm + 200
-          %r.i18 = call @Rooms.push'u32(%p.i18, %t.3.i17, %p.2.i18) -> (bool)
-          %t.i18 = not %r.i18
-          if guessed %t.i18 {
-            %c.i18 = const bool true
-            store %c.i18, %fm + 572
-            yield
-          }
+          %c.i16 = const u32 0
+          %c.2.i16 = const i32 0
+          %t.i16 = ge %r.37, %c.2.i16
+          %t.2.i16 = wrap u32, %r.37
+          %t.3.i16 = select %t.i16, %t.2.i16, %c.i16
+          call @Form.emit(%fm, %t.3.i16)
           yield
         }
         %t.39 = if %cur.14 -> (bool) {
@@ -13542,41 +13053,32 @@ fn @Form.step_body(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3
         %r.40, %r.41, %r.42 = call @Form.part_at(%fm, %cur.20) -> (u32, u32, i32)
         %c.23 = const bool true
         %r.43 = call @Form.build_tok(%fm, %r.40, %c.23) -> (u32)
-        %c.i19 = const u32 0
-        %c.2.i19 = const u8 4
-        %c.3.i19 = const bool false
-        %c.4.i19 = const i32 -1
-        %p.i1.i19 = offset %fm + 296
-        %t.i1.i19 = load u32, %p.i1.i19 + 16
-        %p.2.i1.i19 = offset %fm + 296
-        %p.3.i1.i19 = offset %fm + 200
-        %r.i1.i19 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i19, %c.2.i19, %c.3.i19, %c.3.i19, %c.16, %r.39, %c.i19, %c.4.i19, %p.3.i1.i19) -> (bool)
-        %t.2.i1.i19 = not %r.i1.i19
-        if guessed %t.2.i1.i19 {
-          %c.5.i1.i19 = const bool true
-          store %c.5.i1.i19, %fm + 572
-          yield
-        }
-        %c.i20 = const u32 0
-        %c.2.i20 = const u8 6
-        %c.3.i20 = const bool false
-        %c.4.i20 = const i32 -1
-        %p.i1.i20 = offset %fm + 296
-        %t.i1.i20 = load u32, %p.i1.i20 + 16
-        %p.2.i1.i20 = offset %fm + 296
-        %p.3.i1.i20 = offset %fm + 200
-        %r.i1.i20 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i20, %c.2.i20, %c.23, %c.3.i20, %c.i20, %c.i20, %c.i20, %c.4.i20, %p.3.i1.i20) -> (bool)
-        %t.2.i1.i20 = not %r.i1.i20
-        if guessed %t.2.i1.i20 {
-          %c.5.i1.i20 = const bool true
-          store %c.5.i1.i20, %fm + 572
-          yield
-        }
+        %c.i17 = const u32 0
+        %c.2.i17 = const u8 4
+        %c.3.i17 = const bool false
+        %c.4.i17 = const i32 -1
+        %r.i17 = call @Form.doc(%fm, %c.2.i17, %c.3.i17, %c.3.i17, %c.16, %r.39, %c.i17, %c.4.i17) -> (u32)
+        %c.i18 = const u32 0
+        %c.2.i18 = const u8 6
+        %c.3.i18 = const bool false
+        %c.4.i18 = const i32 -1
+        %r.i18 = call @Form.doc(%fm, %c.2.i18, %c.23, %c.3.i18, %c.i18, %c.i18, %c.i18, %c.4.i18) -> (u32)
         %r.46 = call @Form.build_tok(%fm, %r.20, %c.3) -> (u32)
-        %r.47 = call @Form.w_run4(%fm, %r.43, %t.i1.i19, %t.i1.i20, %r.46) -> (u32)
-        store %r.47, %fm + 568
-        %p.i21 = offset %fm + 456
-        store %top, %p.i21 + 16
+        %c.i19 = const u32 0
+        %p.i19 = offset %fm + 320
+        %t.i19 = load u32, %p.i19 + 16
+        call @Form.part_id(%fm, %r.43)
+        call @Form.part_id(%fm, %r.i17)
+        call @Form.part_id(%fm, %r.i18)
+        call @Form.part_id(%fm, %r.46)
+        %c.3.i19 = const u8 3
+        %c.4.i19 = const bool false
+        %c.5.i19 = const u32 4
+        %c.6.i19 = const i32 -1
+        %r.i19 = call @Form.doc(%fm, %c.3.i19, %c.4.i19, %c.4.i19, %t.i19, %c.5.i19, %c.i19, %c.6.i19) -> (u32)
+        store %r.i19, %fm + 568
+        %p.i20 = offset %fm + 456
+        store %top, %p.i20 + 16
         %c.24 = const u32 3
         yield %c.24
       } else {
@@ -13593,31 +13095,23 @@ fn @Form.step_body(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3
         %t.52 = lt %r.50, %c.26
         if guessed %t.52 {
           %cur.23 = prove %cur.18, 0, 4294967292
+          %c.2.i21 = const u32 2147483647
+          %t.i21 = le %cur.23, %c.2.i21
+          %t.2.i21 = wrap i32, %cur.23
+          %c.3.i21 = const i32 2147483647
+          %t.3.i21 = select %t.i21, %t.2.i21, %c.3.i21
           %c.2.i22 = const u32 2147483647
-          %t.i22 = le %cur.23, %c.2.i22
-          %t.2.i22 = wrap i32, %cur.23
+          %t.i22 = le %cur.16, %c.2.i22
+          %t.2.i22 = wrap i32, %cur.16
           %c.3.i22 = const i32 2147483647
           %t.3.i22 = select %t.i22, %t.2.i22, %c.3.i22
-          %c.2.i23 = const u32 2147483647
-          %t.i23 = le %cur.16, %c.2.i23
-          %t.2.i23 = wrap i32, %cur.16
-          %c.3.i23 = const i32 2147483647
-          %t.3.i23 = select %t.i23, %t.2.i23, %c.3.i23
           %c.27 = const i32 1
-          %t.53 = sub.wrap %t.3.i23, %c.27
-          %t.54 = lt %t.3.i22, %t.53
+          %t.53 = sub.wrap %t.3.i22, %c.27
+          %t.54 = lt %t.3.i21, %t.53
           if guessed %t.54 {
             %c.28 = const bool true
             %r.53 = call @Form.build_tok(%fm, %r.48, %c.28) -> (u32)
-            %p.i24 = offset %fm + 504
-            %p.2.i24 = offset %fm + 200
-            %r.i24 = call @Rooms.push'u32(%p.i24, %r.53, %p.2.i24) -> (bool)
-            %t.i24 = not %r.i24
-            if guessed %t.i24 {
-              %c.i24 = const bool true
-              store %c.i24, %fm + 572
-              yield
-            }
+            call @Form.emit(%fm, %r.53)
             yield
           } else {
             %r.54 = call @Form.after_note(%fm, %r.48) -> (i32)
@@ -13631,61 +13125,53 @@ fn @Form.step_body(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3
             }
             if guessed %t.57 {
               %r.56 = prove %r.54, 0, 2147483647
-              %c.i25 = const u32 0
-              %c.2.i25 = const i32 0
-              %t.i25 = ge %r.56, %c.2.i25
-              %t.2.i25 = wrap u32, %r.56
-              %t.3.i25 = select %t.i25, %t.2.i25, %c.i25
-              %p.i26 = offset %fm + 504
-              %p.2.i26 = offset %fm + 200
-              %r.i26 = call @Rooms.push'u32(%p.i26, %t.3.i25, %p.2.i26) -> (bool)
-              %t.i26 = not %r.i26
-              if guessed %t.i26 {
-                %c.i26 = const bool true
-                store %c.i26, %fm + 572
-                yield
-              }
+              %c.i23 = const u32 0
+              %c.2.i23 = const i32 0
+              %t.i23 = ge %r.56, %c.2.i23
+              %t.2.i23 = wrap u32, %r.56
+              %t.3.i23 = select %t.i23, %t.2.i23, %c.i23
+              call @Form.emit(%fm, %t.3.i23)
               yield
             }
             yield
           }
-          %p.i27 = offset %fm + 456
-          %c.i28 = const u32 0
-          %t.i28 = load u32, %p.i27 + 16
-          %t.2.i28 = ge %top, %t.i28
-          %left.i28 = if guessed %t.2.i28 -> (u32) {
-            %c.3.i28 = const u32 3
-            yield %c.3.i28
+          %p.i24 = offset %fm + 456
+          %c.i25 = const u32 0
+          %t.i25 = load u32, %p.i24 + 16
+          %t.2.i25 = ge %top, %t.i25
+          %left.i25 = if guessed %t.2.i25 -> (u32) {
+            %c.3.i25 = const u32 3
+            yield %c.3.i25
           } else {
-            yield %c.i28
+            yield %c.i25
           }
-          %here.i28 = eq %left.i28, %c.i28
-          if %here.i28 {
-            %t.3.i28 = load ptr, %p.i27 + 0
-            %t.4.i28 = load u64, %p.i27 + 8
-            %t.5.i28 = convert u64, %top
-            %t.6.i28 = lt %t.5.i28, %t.4.i28
-            %left.2.i28 = if %t.6.i28 -> (u32) {
-              yield %left.i28
+          %here.i25 = eq %left.i25, %c.i25
+          if %here.i25 {
+            %t.3.i25 = load ptr, %p.i24 + 0
+            %t.4.i25 = load u64, %p.i24 + 8
+            %t.5.i25 = convert u64, %top
+            %t.6.i25 = lt %t.5.i25, %t.4.i25
+            %left.2.i25 = if %t.6.i25 -> (u32) {
+              yield %left.i25
             } else {
-              %c.6.i28 = const u32 3
-              yield %c.6.i28
+              %c.6.i25 = const u32 3
+              yield %c.6.i25
             }
-            %here.2.i28 = eq %left.2.i28, %c.i28
-            if %here.2.i28 {
-              %t.7.i28 = convert u64, %top
-              %p.i28 = index %t.3.i28, %t.7.i28, 36
-              store %cur.12, %p.i28 + 0
-              store %cur.13, %p.i28 + 1
-              store %cur.14, %p.i28 + 2
-              store %cur.15, %p.i28 + 4
-              store %cur.16, %p.i28 + 8
-              store %cur.17, %p.i28 + 12
-              store %t.51, %p.i28 + 16
-              store %cur.19, %p.i28 + 20
-              store %cur.20, %p.i28 + 24
-              store %cur.21, %p.i28 + 28
-              store %cur.22, %p.i28 + 32
+            %here.2.i25 = eq %left.2.i25, %c.i25
+            if %here.2.i25 {
+              %t.7.i25 = convert u64, %top
+              %p.i25 = index %t.3.i25, %t.7.i25, 36
+              store %cur.12, %p.i25 + 0
+              store %cur.13, %p.i25 + 1
+              store %cur.14, %p.i25 + 2
+              store %cur.15, %p.i25 + 4
+              store %cur.16, %p.i25 + 8
+              store %cur.17, %p.i25 + 12
+              store %t.51, %p.i25 + 16
+              store %cur.19, %p.i25 + 20
+              store %cur.20, %p.i25 + 24
+              store %cur.21, %p.i25 + 28
+              store %cur.22, %p.i25 + 32
               yield
             }
             yield
@@ -13694,94 +13180,94 @@ fn @Form.step_body(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3
         } else {
           %t.58 = gt %cur.18, %c
           %t.59 = if %t.58 -> (bool) {
-            %p.i1.i29 = offset %fm + 16
-            %c.i30 = const u32 0
-            %c.2.i30 = const ptr null
-            %c.3.i30 = const u64 0
-            %t.i30 = load ptr, %p.i1.i29 + 32
-            %t.2.i30 = load u64, %p.i1.i29 + 40
-            %t.3.i30 = convert u64, %r.48
-            %t.4.i30 = lt %t.3.i30, %t.2.i30
-            %left.i30, %result.i30, %result.2.i30 = if %t.4.i30 -> (u32, ptr, u64) {
-              yield %c.i30, %c.2.i30, %c.3.i30
+            %p.i1.i26 = offset %fm + 16
+            %c.i27 = const u32 0
+            %c.2.i27 = const ptr null
+            %c.3.i27 = const u64 0
+            %t.i27 = load ptr, %p.i1.i26 + 32
+            %t.2.i27 = load u64, %p.i1.i26 + 40
+            %t.3.i27 = convert u64, %r.48
+            %t.4.i27 = lt %t.3.i27, %t.2.i27
+            %left.i27, %result.i27, %result.2.i27 = if %t.4.i27 -> (u32, ptr, u64) {
+              yield %c.i27, %c.2.i27, %c.3.i27
             } else {
-              %c.4.i30 = const u32 3
-              yield %c.4.i30, %c.2.i30, %c.3.i30
+              %c.4.i27 = const u32 3
+              yield %c.4.i27, %c.2.i27, %c.3.i27
             }
-            %here.i30 = eq %left.i30, %c.i30
-            %result.3.i30, %result.4.i30 = if %here.i30 -> (ptr, u64) {
-              %t.5.i30 = convert u64, %r.48
-              %p.i30 = index %t.i30, %t.5.i30, 8
-              %t.6.i30 = load u32, %p.i30 + 0
-              %t.8.i30 = load ptr, %p.i1.i29 + 0
-              %t.9.i30 = load u64, %p.i1.i29 + 8
-              %index.2.i30 = prove %r.48, 0, 536870910
-              %c.i1.i30 = const u32 0
-              %t.i1.i30 = eq %index.2.i30, %c.i1.i30
-              %left.i1.i30, %result.i1.i30 = if %t.i1.i30 -> (u32, u32) {
-                %c.2.i1.i30 = const u32 3
-                yield %c.2.i1.i30, %c.i1.i30
+            %here.i27 = eq %left.i27, %c.i27
+            %result.3.i27, %result.4.i27 = if %here.i27 -> (ptr, u64) {
+              %t.5.i27 = convert u64, %r.48
+              %p.i27 = index %t.i27, %t.5.i27, 8
+              %t.6.i27 = load u32, %p.i27 + 0
+              %t.8.i27 = load ptr, %p.i1.i26 + 0
+              %t.9.i27 = load u64, %p.i1.i26 + 8
+              %index.2.i27 = prove %r.48, 0, 536870910
+              %c.i1.i27 = const u32 0
+              %t.i1.i27 = eq %index.2.i27, %c.i1.i27
+              %left.i1.i27, %result.i1.i27 = if %t.i1.i27 -> (u32, u32) {
+                %c.2.i1.i27 = const u32 3
+                yield %c.2.i1.i27, %c.i1.i27
               } else {
-                yield %c.i1.i30, %c.i1.i30
+                yield %c.i1.i27, %c.i1.i27
               }
-              %here.i1.i30 = eq %left.i1.i30, %c.i1.i30
-              %result.4.i1.i30 = if %here.i1.i30 -> (u32) {
-                %t.2.i1.i30 = load ptr, %p.i1.i29 + 32
-                %t.3.i1.i30 = load u64, %p.i1.i29 + 40
-                %c.5.i1.i30 = const u32 1
-                %t.4.i1.i30 = sub %index.2.i30, %c.5.i1.i30
-                %t.5.i1.i30 = convert u64, %t.4.i1.i30
-                %t.6.i1.i30 = lt %t.5.i1.i30, %t.3.i1.i30
-                %left.2.i1.i30, %result.2.i1.i30 = if %t.6.i1.i30 -> (u32, u32) {
-                  yield %left.i1.i30, %result.i1.i30
+              %here.i1.i27 = eq %left.i1.i27, %c.i1.i27
+              %result.4.i1.i27 = if %here.i1.i27 -> (u32) {
+                %t.2.i1.i27 = load ptr, %p.i1.i26 + 32
+                %t.3.i1.i27 = load u64, %p.i1.i26 + 40
+                %c.5.i1.i27 = const u32 1
+                %t.4.i1.i27 = sub %index.2.i27, %c.5.i1.i27
+                %t.5.i1.i27 = convert u64, %t.4.i1.i27
+                %t.6.i1.i27 = lt %t.5.i1.i27, %t.3.i1.i27
+                %left.2.i1.i27, %result.2.i1.i27 = if %t.6.i1.i27 -> (u32, u32) {
+                  yield %left.i1.i27, %result.i1.i27
                 } else {
-                  %c.6.i1.i30 = const u32 3
-                  yield %c.6.i1.i30, %c.i1.i30
+                  %c.6.i1.i27 = const u32 3
+                  yield %c.6.i1.i27, %c.i1.i27
                 }
-                %here.2.i1.i30 = eq %left.2.i1.i30, %c.i1.i30
-                %result.3.i1.i30 = if %here.2.i1.i30 -> (u32) {
-                  %t.7.i1.i30 = convert u64, %t.4.i1.i30
-                  %p.i1.i30 = index %t.2.i1.i30, %t.7.i1.i30, 8
-                  %t.8.i1.i30 = load u32, %p.i1.i30 + 0
-                  %t.9.i1.i30 = load u32, %p.i1.i30 + 4
-                  %t.10.i1.i30 = add.wrap %t.8.i1.i30, %t.9.i1.i30
-                  yield %t.10.i1.i30
+                %here.2.i1.i27 = eq %left.2.i1.i27, %c.i1.i27
+                %result.3.i1.i27 = if %here.2.i1.i27 -> (u32) {
+                  %t.7.i1.i27 = convert u64, %t.4.i1.i27
+                  %p.i1.i27 = index %t.2.i1.i27, %t.7.i1.i27, 8
+                  %t.8.i1.i27 = load u32, %p.i1.i27 + 0
+                  %t.9.i1.i27 = load u32, %p.i1.i27 + 4
+                  %t.10.i1.i27 = add.wrap %t.8.i1.i27, %t.9.i1.i27
+                  yield %t.10.i1.i27
                 } else {
-                  yield %result.2.i1.i30
+                  yield %result.2.i1.i27
                 }
-                yield %result.3.i1.i30
+                yield %result.3.i1.i27
               } else {
-                yield %result.i1.i30
+                yield %result.i1.i27
               }
-              %t.10.i30 = convert u64, %t.6.i30
-              %t.11.i30 = le %t.10.i30, %t.9.i30
-              %kept.3.i30, %kept.4.i30 = if %t.11.i30 -> (ptr, u64) {
-                %t.12.i30 = convert u64, %result.4.i1.i30
-                %t.13.i30 = convert u64, %t.6.i30
-                %t.14.i30 = le %t.12.i30, %t.13.i30
-                %kept.i30, %kept.2.i30 = if %t.14.i30 -> (ptr, u64) {
-                  %t.15.i30 = convert u64, %result.4.i1.i30
-                  %p.2.i30 = index %t.8.i30, %t.15.i30, 1
-                  %t.16.i30 = convert u64, %t.6.i30
-                  %t.17.i30 = convert u64, %result.4.i1.i30
-                  %t.18.i30 = sub %t.16.i30, %t.17.i30
-                  yield %p.2.i30, %t.18.i30
+              %t.10.i27 = convert u64, %t.6.i27
+              %t.11.i27 = le %t.10.i27, %t.9.i27
+              %kept.3.i27, %kept.4.i27 = if %t.11.i27 -> (ptr, u64) {
+                %t.12.i27 = convert u64, %result.4.i1.i27
+                %t.13.i27 = convert u64, %t.6.i27
+                %t.14.i27 = le %t.12.i27, %t.13.i27
+                %kept.i27, %kept.2.i27 = if %t.14.i27 -> (ptr, u64) {
+                  %t.15.i27 = convert u64, %result.4.i1.i27
+                  %p.2.i27 = index %t.8.i27, %t.15.i27, 1
+                  %t.16.i27 = convert u64, %t.6.i27
+                  %t.17.i27 = convert u64, %result.4.i1.i27
+                  %t.18.i27 = sub %t.16.i27, %t.17.i27
+                  yield %p.2.i27, %t.18.i27
                 } else {
-                  yield %c.2.i30, %c.3.i30
+                  yield %c.2.i27, %c.3.i27
                 }
-                yield %kept.i30, %kept.2.i30
+                yield %kept.i27, %kept.2.i27
               } else {
-                yield %c.2.i30, %c.3.i30
+                yield %c.2.i27, %c.3.i27
               }
-              yield %kept.3.i30, %kept.4.i30
+              yield %kept.3.i27, %kept.4.i27
             } else {
-              yield %result.i30, %result.2.i30
+              yield %result.i27, %result.2.i27
             }
-            %c.2.i29 = const u8 10
-            %r.3.i29 = call @Form.find_byte(%result.3.i30, %result.4.i30, %c.2.i29) -> (i32)
-            %c.3.i29 = const i32 0
-            %t.i29 = ge %r.3.i29, %c.3.i29
-            yield %t.i29
+            %c.2.i26 = const u8 10
+            %r.3.i26 = call @Form.find_byte(%result.3.i27, %result.4.i27, %c.2.i26) -> (i32)
+            %c.3.i26 = const i32 0
+            %t.i26 = ge %r.3.i26, %c.3.i26
+            yield %t.i26
           } else {
             yield %c.3
           }
@@ -13790,213 +13276,166 @@ fn @Form.step_body(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3
             yield %r.59
           } else {
             %c.29 = const bool true
-            %c.i31 = const u32 0
-            %c.2.i31 = const u8 6
-            %c.3.i31 = const bool false
-            %c.4.i31 = const i32 -1
-            %p.i1.i31 = offset %fm + 296
-            %t.i1.i31 = load u32, %p.i1.i31 + 16
-            %p.2.i1.i31 = offset %fm + 296
-            %p.3.i1.i31 = offset %fm + 200
-            %r.i1.i31 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i31, %c.2.i31, %c.29, %c.3.i31, %c.i31, %c.i31, %c.i31, %c.4.i31, %p.3.i1.i31) -> (bool)
-            %t.2.i1.i31 = not %r.i1.i31
-            if guessed %t.2.i1.i31 {
-              %c.5.i1.i31 = const bool true
-              store %c.5.i1.i31, %fm + 572
-              yield
-            }
-            yield %t.i1.i31
+            %c.i28 = const u32 0
+            %c.2.i28 = const u8 6
+            %c.3.i28 = const bool false
+            %c.4.i28 = const i32 -1
+            %r.i28 = call @Form.doc(%fm, %c.2.i28, %c.29, %c.3.i28, %c.i28, %c.i28, %c.i28, %c.4.i28) -> (u32)
+            yield %r.i28
           }
-          %t.i32 = load ptr, %fm + 416
-          %t.2.i32 = load u64, %fm + 424
-          %t.3.i32 = prove %t.2.i32, 0, 1073741823
-          %t.4.i32 = wrap u32, %t.3.i32
-          %t.5.i32 = lt %r.49, %t.4.i32
-          if guessed %t.5.i32 {
-            %t.6.i32 = convert u64, %r.49
-            %p.i32 = index %t.i32, %t.6.i32, 4
-            %c.2.i1.i32 = const u32 2147483647
-            %t.i1.i32 = le %r.48, %c.2.i1.i32
-            %t.2.i1.i32 = wrap i32, %r.48
-            %c.3.i1.i32 = const i32 2147483647
-            %t.3.i1.i32 = select %t.i1.i32, %t.2.i1.i32, %c.3.i1.i32
-            store %t.3.i1.i32, %p.i32 + 0
+          %t.i29 = load ptr, %fm + 416
+          %t.2.i29 = load u64, %fm + 424
+          %t.3.i29 = prove %t.2.i29, 0, 1073741823
+          %t.4.i29 = wrap u32, %t.3.i29
+          %t.5.i29 = lt %r.49, %t.4.i29
+          if guessed %t.5.i29 {
+            %t.6.i29 = convert u64, %r.49
+            %p.i29 = index %t.i29, %t.6.i29, 4
+            %c.2.i1.i29 = const u32 2147483647
+            %t.i1.i29 = le %r.48, %c.2.i1.i29
+            %t.2.i1.i29 = wrap i32, %r.48
+            %c.3.i1.i29 = const i32 2147483647
+            %t.3.i1.i29 = select %t.i1.i29, %t.2.i1.i29, %c.3.i1.i29
+            store %t.3.i1.i29, %p.i29 + 0
             yield
           }
           %c.30 = const u8 2
-          %c.31 = const bool true
-          call @Form.call_part(%fm, %top, %cur.12, %cur.13, %cur.14, %cur.15, %cur.16, %t.60, %t.51, %cur.19, %cur.20, %cur.21, %cur.22, %c.30, %r.48, %r.49, %r.50, %c.31)
+          call @Form.call_part(%fm, %top, %cur.12, %cur.13, %cur.14, %cur.15, %cur.16, %t.60, %t.51, %cur.19, %cur.20, %cur.21, %cur.22, %c.30, %r.48, %r.49, %r.50)
           yield
         }
         yield
       }
       yield
     } else {
-      %c.32 = const u32 1
-      %t.61 = sub.sat %cur.18, %c.32
-      %t.62 = add.wrap %cur.20, %c.32
+      %c.31 = const u32 1
+      %t.61 = sub.sat %cur.18, %c.31
+      %t.62 = add.wrap %cur.20, %c.31
       %t.63 = add.wrap %t.62, %t.61
       %r.61, %r.62, %r.63 = call @Form.part_at(%fm, %t.63) -> (u32, u32, i32)
-      %c.i33 = const u32 0
-      %c.2.i33 = const u8 9
-      %c.3.i33 = const bool false
-      %c.4.i33 = const i32 -1
-      %p.i1.i33 = offset %fm + 296
-      %t.i1.i33 = load u32, %p.i1.i33 + 16
-      %p.2.i1.i33 = offset %fm + 296
-      %p.3.i1.i33 = offset %fm + 200
-      %r.i1.i33 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i33, %c.2.i33, %c.3.i33, %c.3.i33, %r.61, %c.i33, %c.i33, %c.4.i33, %p.3.i1.i33) -> (bool)
-      %t.2.i1.i33 = not %r.i1.i33
-      if guessed %t.2.i1.i33 {
-        %c.5.i1.i33 = const bool true
-        store %c.5.i1.i33, %fm + 572
-        yield
-      }
+      %c.i30 = const u32 0
+      %c.2.i30 = const u8 9
+      %c.3.i30 = const bool false
+      %c.4.i30 = const i32 -1
+      %r.i30 = call @Form.doc(%fm, %c.2.i30, %c.3.i30, %c.3.i30, %r.61, %c.i30, %c.i30, %c.4.i30) -> (u32)
       %t.64 = load u32, %fm + 568
-      %r.65 = call @Form.w_run3(%fm, %cur.17, %t.i1.i33, %t.64) -> (u32)
-      %c.34 = const u8 11
-      %t.65 = eq %kept.i1.i12, %c.34
-      %c.35 = const u8 13
-      %t.66 = eq %kept.i1.i12, %c.35
+      %c.i31 = const u32 0
+      %p.i31 = offset %fm + 320
+      %t.i31 = load u32, %p.i31 + 16
+      call @Form.part_id(%fm, %cur.17)
+      call @Form.part_id(%fm, %r.i30)
+      call @Form.part_id(%fm, %t.64)
+      %c.3.i31 = const u8 3
+      %c.4.i31 = const bool false
+      %c.5.i31 = const u32 3
+      %c.6.i31 = const i32 -1
+      %r.i31 = call @Form.doc(%fm, %c.3.i31, %c.4.i31, %c.4.i31, %t.i31, %c.5.i31, %c.i31, %c.6.i31) -> (u32)
+      %c.33 = const u8 11
+      %t.65 = eq %kept.i1.i12, %c.33
+      %c.34 = const u8 13
+      %t.66 = eq %kept.i1.i12, %c.34
       %t.67 = or %t.65, %t.66
-      %c.36 = const u8 6
-      %t.68 = eq %kept.i1.i12, %c.36
+      %c.35 = const u8 6
+      %t.68 = eq %kept.i1.i12, %c.35
       %t.69 = or %t.67, %t.68
       %t.70 = gt %t.61, %c
       %t.71 = and %t.69, %t.70
       %t.73 = if %t.71 -> (bool) {
-        %c.i34 = const u8 0
-        %t.i34 = load ptr, %fm + 296
-        %t.2.i34 = load u64, %fm + 304
-        %t.3.i34 = convert u64, %cur.17
-        %t.4.i34 = lt %t.3.i34, %t.2.i34
-        %kept.i34 = if %t.4.i34 -> (u8) {
-          %t.5.i34 = convert u64, %cur.17
-          %p.i34 = index %t.i34, %t.5.i34, 20
-          %t.6.i34 = load u8, %p.i34 + 0
-          yield %t.6.i34
+        %c.i32 = const u8 0
+        %t.i32 = load ptr, %fm + 296
+        %t.2.i32 = load u64, %fm + 304
+        %t.3.i32 = convert u64, %cur.17
+        %t.4.i32 = lt %t.3.i32, %t.2.i32
+        %kept.i32 = if %t.4.i32 -> (u8) {
+          %t.5.i32 = convert u64, %cur.17
+          %p.i32 = index %t.i32, %t.5.i32, 20
+          %t.6.i32 = load u8, %p.i32 + 0
+          yield %t.6.i32
         } else {
-          yield %c.i34
+          yield %c.i32
         }
-        %t.72 = eq %kept.i34, %c.36
+        %t.72 = eq %kept.i32, %c.35
         yield %t.72
       } else {
         yield %c.3
       }
       %idoc = if guessed %t.73 -> (u32) {
-        %c.37 = const bool true
-        %c.i35 = const u32 0
-        %c.2.i35 = const u8 5
-        %c.3.i35 = const i32 -1
-        %p.i1.i35 = offset %fm + 296
-        %t.i1.i35 = load u32, %p.i1.i35 + 16
-        %p.2.i1.i35 = offset %fm + 296
-        %p.3.i1.i35 = offset %fm + 200
-        %r.i1.i35 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i35, %c.2.i35, %c.3, %c.37, %c.i35, %r.65, %c.i35, %c.3.i35, %p.3.i1.i35) -> (bool)
-        %t.2.i1.i35 = not %r.i1.i35
-        if guessed %t.2.i1.i35 {
-          %c.5.i1.i35 = const bool true
-          store %c.5.i1.i35, %fm + 572
-          yield
-        }
-        yield %t.i1.i35
+        %c.36 = const bool true
+        %c.i33 = const u32 0
+        %c.2.i33 = const u8 5
+        %c.3.i33 = const i32 -1
+        %r.i33 = call @Form.doc(%fm, %c.2.i33, %c.3, %c.36, %c.i33, %r.i31, %c.i33, %c.3.i33) -> (u32)
+        yield %r.i33
       } else {
-        yield %r.65
+        yield %r.i31
       }
-      %p.i36 = offset %fm + 504
-      %p.2.i36 = offset %fm + 200
-      %r.i36 = call @Rooms.push'u32(%p.i36, %idoc, %p.2.i36) -> (bool)
-      %t.i36 = not %r.i36
-      if guessed %t.i36 {
-        %c.i36 = const bool true
-        store %c.i36, %fm + 572
-        yield
-      }
-      %c.38 = const u8 39
-      %t.74 = eq %kept.i1.i12, %c.38
+      call @Form.emit(%fm, %idoc)
+      %c.37 = const u8 39
+      %t.74 = eq %kept.i1.i12, %c.37
       %t.78 = if %t.74 -> (bool) {
         %t.75 = prove %t.61, 0, 4294967294
-        %c.2.i37 = const u32 2147483647
-        %t.i37 = le %t.75, %c.2.i37
-        %t.2.i37 = wrap i32, %t.75
-        %c.3.i37 = const i32 2147483647
-        %t.3.i37 = select %t.i37, %t.2.i37, %c.3.i37
-        %c.2.i38 = const u32 2147483647
-        %t.i38 = le %cur.16, %c.2.i38
-        %t.2.i38 = wrap i32, %cur.16
-        %c.3.i38 = const i32 2147483647
-        %t.3.i38 = select %t.i38, %t.2.i38, %c.3.i38
-        %c.39 = const i32 1
-        %t.76 = sub.wrap %t.3.i38, %c.39
-        %t.77 = eq %t.3.i37, %t.76
+        %c.2.i34 = const u32 2147483647
+        %t.i34 = le %t.75, %c.2.i34
+        %t.2.i34 = wrap i32, %t.75
+        %c.3.i34 = const i32 2147483647
+        %t.3.i34 = select %t.i34, %t.2.i34, %c.3.i34
+        %c.2.i35 = const u32 2147483647
+        %t.i35 = le %cur.16, %c.2.i35
+        %t.2.i35 = wrap i32, %cur.16
+        %c.3.i35 = const i32 2147483647
+        %t.3.i35 = select %t.i35, %t.2.i35, %c.3.i35
+        %c.38 = const i32 1
+        %t.76 = sub.wrap %t.3.i35, %c.38
+        %t.77 = eq %t.3.i34, %t.76
         yield %t.77
       } else {
         yield %c.3
       }
       if %t.78 {
-        %c.i39 = const u32 0
-        %c.2.i39 = const u8 2
-        %c.3.i39 = const bool false
-        %c.4.i39 = const i32 -1
-        %p.i1.i39 = offset %fm + 296
-        %t.i1.i39 = load u32, %p.i1.i39 + 16
-        %p.2.i1.i39 = offset %fm + 296
-        %p.3.i1.i39 = offset %fm + 200
-        %r.i1.i39 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i39, %c.2.i39, %c.3.i39, %c.3.i39, %c.i39, %c.i39, %c.i39, %c.4.i39, %p.3.i1.i39) -> (bool)
-        %t.2.i1.i39 = not %r.i1.i39
-        if guessed %t.2.i1.i39 {
-          %c.5.i1.i39 = const bool true
-          store %c.5.i1.i39, %fm + 572
-          yield
-        }
-        %p.i40 = offset %fm + 504
-        %p.2.i40 = offset %fm + 200
-        %r.i40 = call @Rooms.push'u32(%p.i40, %t.i1.i39, %p.2.i40) -> (bool)
-        %t.i40 = not %r.i40
-        if guessed %t.i40 {
-          %c.i40 = const bool true
-          store %c.i40, %fm + 572
-          yield
-        }
+        %c.i36 = const u32 0
+        %c.2.i36 = const u8 2
+        %c.3.i36 = const bool false
+        %c.4.i36 = const i32 -1
+        %r.i36 = call @Form.doc(%fm, %c.2.i36, %c.3.i36, %c.3.i36, %c.i36, %c.i36, %c.i36, %c.4.i36) -> (u32)
+        call @Form.emit(%fm, %r.i36)
         yield
       }
-      %p.i41 = offset %fm + 456
-      %c.i42 = const u32 0
-      %t.i42 = load u32, %p.i41 + 16
-      %t.2.i42 = ge %top, %t.i42
-      %left.i42 = if guessed %t.2.i42 -> (u32) {
-        %c.3.i42 = const u32 3
-        yield %c.3.i42
+      %p.i37 = offset %fm + 456
+      %c.i38 = const u32 0
+      %t.i38 = load u32, %p.i37 + 16
+      %t.2.i38 = ge %top, %t.i38
+      %left.i38 = if guessed %t.2.i38 -> (u32) {
+        %c.3.i38 = const u32 3
+        yield %c.3.i38
       } else {
-        yield %c.i42
+        yield %c.i38
       }
-      %here.i42 = eq %left.i42, %c.i42
-      if %here.i42 {
-        %t.3.i42 = load ptr, %p.i41 + 0
-        %t.4.i42 = load u64, %p.i41 + 8
-        %t.5.i42 = convert u64, %top
-        %t.6.i42 = lt %t.5.i42, %t.4.i42
-        %left.2.i42 = if %t.6.i42 -> (u32) {
-          yield %left.i42
+      %here.i38 = eq %left.i38, %c.i38
+      if %here.i38 {
+        %t.3.i38 = load ptr, %p.i37 + 0
+        %t.4.i38 = load u64, %p.i37 + 8
+        %t.5.i38 = convert u64, %top
+        %t.6.i38 = lt %t.5.i38, %t.4.i38
+        %left.2.i38 = if %t.6.i38 -> (u32) {
+          yield %left.i38
         } else {
-          %c.6.i42 = const u32 3
-          yield %c.6.i42
+          %c.6.i38 = const u32 3
+          yield %c.6.i38
         }
-        %here.2.i42 = eq %left.2.i42, %c.i42
-        if %here.2.i42 {
-          %t.7.i42 = convert u64, %top
-          %p.i42 = index %t.3.i42, %t.7.i42, 36
-          store %cur.12, %p.i42 + 0
-          store %c.17, %p.i42 + 1
-          store %cur.14, %p.i42 + 2
-          store %cur.15, %p.i42 + 4
-          store %cur.16, %p.i42 + 8
-          store %cur.17, %p.i42 + 12
-          store %cur.18, %p.i42 + 16
-          store %cur.19, %p.i42 + 20
-          store %cur.20, %p.i42 + 24
-          store %cur.21, %p.i42 + 28
-          store %cur.22, %p.i42 + 32
+        %here.2.i38 = eq %left.2.i38, %c.i38
+        if %here.2.i38 {
+          %t.7.i38 = convert u64, %top
+          %p.i38 = index %t.3.i38, %t.7.i38, 36
+          store %cur.12, %p.i38 + 0
+          store %c.17, %p.i38 + 1
+          store %cur.14, %p.i38 + 2
+          store %cur.15, %p.i38 + 4
+          store %cur.16, %p.i38 + 8
+          store %cur.17, %p.i38 + 12
+          store %cur.18, %p.i38 + 16
+          store %cur.19, %p.i38 + 20
+          store %cur.20, %p.i38 + 24
+          store %cur.21, %p.i38 + 28
+          store %cur.22, %p.i38 + 32
           yield
         }
         yield
@@ -14023,18 +13462,8 @@ fn @Form.step_several(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %
       %p.i1 = offset %fm + 320
       %t.i1 = load u32, %p.i1 + 16
       %c.4.i1 = const i32 -1
-      %p.i1.i1 = offset %fm + 296
-      %t.i1.i1 = load u32, %p.i1.i1 + 16
-      %p.2.i1.i1 = offset %fm + 296
-      %p.3.i1.i1 = offset %fm + 200
-      %r.i1.i1 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i1, %c.2.i1, %c.3.i1, %c.3.i1, %t.i1, %c.i1, %c.i1, %c.4.i1, %p.3.i1.i1) -> (bool)
-      %t.2.i1.i1 = not %r.i1.i1
-      if guessed %t.2.i1.i1 {
-        %c.5.i1.i1 = const bool true
-        store %c.5.i1.i1, %fm + 572
-        yield
-      }
-      store %t.i1.i1, %fm + 568
+      %r.i1 = call @Form.doc(%fm, %c.2.i1, %c.3.i1, %c.3.i1, %t.i1, %c.i1, %c.i1, %c.4.i1) -> (u32)
+      store %r.i1, %fm + 568
       %p.i2 = offset %fm + 456
       store %top, %p.i2 + 16
       %c.5 = const u32 3
@@ -14070,35 +13499,22 @@ fn @Form.step_several(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %
           }
           %t.6 = lt %kept.3.i3, %c.7
           %t.8 = if %t.6 -> (bool) {
-            %p.i1.i4 = offset %fm + 16
-            %c.i5 = const u32 0
-            %c.2.i5 = const u8 0
-            %t.i5 = load ptr, %p.i1.i4 + 16
-            %t.2.i5 = load u64, %p.i1.i4 + 24
-            %t.4.i5 = load u64, %p.i1.i4 + 40
-            %t.5.i5 = prove %t.2.i5, 0, 4294967295
-            %t.6.i5 = wrap u32, %t.5.i5
-            %t.7.i5 = lt %kept.i3, %t.6.i5
-            %t.8.i5 = wrap u32, %t.4.i5
-            %t.9.i5 = lt %kept.i3, %t.8.i5
-            %t.10.i5 = and %t.7.i5, %t.9.i5
-            %left.i5, %result.i5 = if guessed %t.10.i5 -> (u32, u8) {
-              %t.14.i5 = convert u64, %kept.i3
-              %p.2.i5 = index %t.i5, %t.14.i5, 1
-              %t.15.i5 = load u8, %p.2.i5 + 0
-              %c.5.i5 = const u32 3
-              yield %c.5.i5, %t.15.i5
+            %c.i4 = const u8 0
+            %p.i4 = offset %fm + 16
+            %t.i4 = load ptr, %p.i4 + 16
+            %t.2.i4 = load u64, %p.i4 + 24
+            %t.3.i4 = convert u64, %kept.i3
+            %t.4.i4 = lt %t.3.i4, %t.2.i4
+            %kept.i4 = if %t.4.i4 -> (u8) {
+              %t.5.i4 = convert u64, %kept.i3
+              %p.2.i4 = index %t.i4, %t.5.i4, 1
+              %t.6.i4 = load u8, %p.2.i4 + 0
+              yield %t.6.i4
             } else {
-              yield %c.i5, %c.2.i5
-            }
-            %here.i5 = eq %left.i5, %c.i5
-            %result.4.i5 = if %here.i5 -> (u8) {
-              yield %c.2.i5
-            } else {
-              yield %result.i5
+              yield %c.i4
             }
             %c.9 = const u8 11
-            %t.7 = eq %result.4.i5, %c.9
+            %t.7 = eq %kept.i4, %c.9
             yield %t.7
           } else {
             yield %c.3
@@ -14106,12 +13522,12 @@ fn @Form.step_several(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %
           %t.9 = not %t.8
           %fin.2 = if guessed %t.9 -> (i32) {
             %k.2 = prove %k, 0, 4294967292
-            %c.2.i6 = const u32 2147483647
-            %t.i6 = le %k.2, %c.2.i6
-            %t.2.i6 = wrap i32, %k.2
-            %c.3.i6 = const i32 2147483647
-            %t.3.i6 = select %t.i6, %t.2.i6, %c.3.i6
-            yield %t.3.i6
+            %c.2.i5 = const u32 2147483647
+            %t.i5 = le %k.2, %c.2.i5
+            %t.2.i5 = wrap i32, %k.2
+            %c.3.i5 = const i32 2147483647
+            %t.3.i5 = select %t.i5, %t.2.i5, %c.3.i5
+            yield %t.3.i5
           } else {
             yield %fin
           }
@@ -14125,51 +13541,51 @@ fn @Form.step_several(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %
       }
       %c.10 = const i32 1
       %t.10 = add.wrap %fin.4, %c.10
-      %c.i7 = const u32 0
-      %c.2.i7 = const i32 0
-      %t.i7 = ge %t.10, %c.2.i7
-      %t.2.i7 = wrap u32, %t.10
-      %t.3.i7 = select %t.i7, %t.2.i7, %c.i7
+      %c.i6 = const u32 0
+      %c.2.i6 = const i32 0
+      %t.i6 = ge %t.10, %c.2.i6
+      %t.2.i6 = wrap u32, %t.10
+      %t.3.i6 = select %t.i6, %t.2.i6, %c.i6
       %p = offset %fm + 504
       %t.11 = load u32, %p + 16
       %c.11 = const u8 1
-      %p.i8 = offset %fm + 456
-      %c.i9 = const u32 0
-      %t.i9 = load u32, %p.i8 + 16
-      %t.2.i9 = ge %top, %t.i9
-      %left.i9 = if guessed %t.2.i9 -> (u32) {
-        %c.3.i9 = const u32 3
-        yield %c.3.i9
+      %p.i7 = offset %fm + 456
+      %c.i8 = const u32 0
+      %t.i8 = load u32, %p.i7 + 16
+      %t.2.i8 = ge %top, %t.i8
+      %left.i8 = if guessed %t.2.i8 -> (u32) {
+        %c.3.i8 = const u32 3
+        yield %c.3.i8
       } else {
-        yield %c.i9
+        yield %c.i8
       }
-      %here.i9 = eq %left.i9, %c.i9
-      if %here.i9 {
-        %t.3.i9 = load ptr, %p.i8 + 0
-        %t.4.i9 = load u64, %p.i8 + 8
-        %t.5.i9 = convert u64, %top
-        %t.6.i9 = lt %t.5.i9, %t.4.i9
-        %left.2.i9 = if %t.6.i9 -> (u32) {
-          yield %left.i9
+      %here.i8 = eq %left.i8, %c.i8
+      if %here.i8 {
+        %t.3.i8 = load ptr, %p.i7 + 0
+        %t.4.i8 = load u64, %p.i7 + 8
+        %t.5.i8 = convert u64, %top
+        %t.6.i8 = lt %t.5.i8, %t.4.i8
+        %left.2.i8 = if %t.6.i8 -> (u32) {
+          yield %left.i8
         } else {
-          %c.6.i9 = const u32 3
-          yield %c.6.i9
+          %c.6.i8 = const u32 3
+          yield %c.6.i8
         }
-        %here.2.i9 = eq %left.2.i9, %c.i9
-        if %here.2.i9 {
-          %t.7.i9 = convert u64, %top
-          %p.i9 = index %t.3.i9, %t.7.i9, 36
-          store %f'0, %p.i9 + 0
-          store %c.11, %p.i9 + 1
-          store %f'2, %p.i9 + 2
-          store %f'3, %p.i9 + 4
-          store %f'4, %p.i9 + 8
-          store %f'5, %p.i9 + 12
-          store %c, %p.i9 + 16
-          store %f'7, %p.i9 + 20
-          store %f'8, %p.i9 + 24
-          store %t.11, %p.i9 + 28
-          store %t.3.i7, %p.i9 + 32
+        %here.2.i8 = eq %left.2.i8, %c.i8
+        if %here.2.i8 {
+          %t.7.i8 = convert u64, %top
+          %p.i8 = index %t.3.i8, %t.7.i8, 36
+          store %f'0, %p.i8 + 0
+          store %c.11, %p.i8 + 1
+          store %f'2, %p.i8 + 2
+          store %f'3, %p.i8 + 4
+          store %f'4, %p.i8 + 8
+          store %f'5, %p.i8 + 12
+          store %c, %p.i8 + 16
+          store %f'7, %p.i8 + 20
+          store %f'8, %p.i8 + 24
+          store %t.11, %p.i8 + 28
+          store %t.3.i6, %p.i8 + 32
           yield
         }
         yield
@@ -14208,45 +13624,19 @@ fn @Form.step_several(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %
         %c.17 = const i32 0
         %t.24 = ge %r.17, %c.17
         if guessed %t.24 {
-          %c.i10 = const u32 0
-          %c.2.i10 = const u8 7
-          %c.3.i10 = const bool false
-          %c.4.i10 = const i32 -1
-          %p.i1.i10 = offset %fm + 296
-          %t.i1.i10 = load u32, %p.i1.i10 + 16
-          %p.2.i1.i10 = offset %fm + 296
-          %p.3.i1.i10 = offset %fm + 200
-          %r.i1.i10 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i10, %c.2.i10, %c.3, %c.3.i10, %c.i10, %c.i10, %c.i10, %c.4.i10, %p.3.i1.i10) -> (bool)
-          %t.2.i1.i10 = not %r.i1.i10
-          if guessed %t.2.i1.i10 {
-            %c.5.i1.i10 = const bool true
-            store %c.5.i1.i10, %fm + 572
-            yield
-          }
-          %p.i11 = offset %fm + 504
-          %p.2.i11 = offset %fm + 200
-          %r.i11 = call @Rooms.push'u32(%p.i11, %t.i1.i10, %p.2.i11) -> (bool)
-          %t.i11 = not %r.i11
-          if guessed %t.i11 {
-            %c.i11 = const bool true
-            store %c.i11, %fm + 572
-            yield
-          }
+          %c.i9 = const u32 0
+          %c.2.i9 = const u8 7
+          %c.3.i9 = const bool false
+          %c.4.i9 = const i32 -1
+          %r.i9 = call @Form.doc(%fm, %c.2.i9, %c.3, %c.3.i9, %c.i9, %c.i9, %c.i9, %c.4.i9) -> (u32)
+          call @Form.emit(%fm, %r.i9)
           %r.19 = prove %r.17, 0, 2147483647
-          %c.i12 = const u32 0
-          %c.2.i12 = const i32 0
-          %t.i12 = ge %r.19, %c.2.i12
-          %t.2.i12 = wrap u32, %r.19
-          %t.3.i12 = select %t.i12, %t.2.i12, %c.i12
-          %p.i13 = offset %fm + 504
-          %p.2.i13 = offset %fm + 200
-          %r.i13 = call @Rooms.push'u32(%p.i13, %t.3.i12, %p.2.i13) -> (bool)
-          %t.i13 = not %r.i13
-          if guessed %t.i13 {
-            %c.i13 = const bool true
-            store %c.i13, %fm + 572
-            yield
-          }
+          %c.i10 = const u32 0
+          %c.2.i10 = const i32 0
+          %t.i10 = ge %r.19, %c.2.i10
+          %t.2.i10 = wrap u32, %r.19
+          %t.3.i10 = select %t.i10, %t.2.i10, %c.i10
+          call @Form.emit(%fm, %t.3.i10)
           yield
         }
         %p.2 = offset %fm + 504
@@ -14274,63 +13664,53 @@ fn @Form.step_several(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %
         }
         %t.34 = eq %kept, %c
         %t.35 = if %t.34 -> (u32) {
-          %r.24 = call @Form.w_run2(%fm, %r.21, %r.22) -> (u32)
-          yield %r.24
+          %c.i11 = const u32 0
+          %p.i11 = offset %fm + 320
+          %t.i11 = load u32, %p.i11 + 16
+          call @Form.part_id(%fm, %r.21)
+          call @Form.part_id(%fm, %r.22)
+          %c.2.i11 = const u8 3
+          %c.3.i11 = const bool false
+          %c.4.i11 = const u32 2
+          %c.5.i11 = const i32 -1
+          %r.i11 = call @Form.doc(%fm, %c.2.i11, %c.3.i11, %c.3.i11, %t.i11, %c.4.i11, %c.i11, %c.5.i11) -> (u32)
+          yield %r.i11
         } else {
           %kept.2 = prove %kept, 1, 4294967295
           %r.25 = call @Form.w_emit_run(%fm, %f'9, %kept.2) -> (u32)
+          %c.i12 = const u32 0
+          %c.2.i12 = const u8 4
+          %c.3.i12 = const bool false
+          %c.4.i12 = const i32 -1
+          %r.i12 = call @Form.doc(%fm, %c.2.i12, %c.3.i12, %c.3.i12, %c.15, %r.25, %c.i12, %c.4.i12) -> (u32)
+          %c.i13 = const u32 0
+          %c.2.i13 = const u8 6
+          %c.3.i13 = const bool false
+          %c.4.i13 = const i32 -1
+          %r.i13 = call @Form.doc(%fm, %c.2.i13, %c.3, %c.3.i13, %c.i13, %c.i13, %c.i13, %c.4.i13) -> (u32)
           %c.i14 = const u32 0
-          %c.2.i14 = const u8 4
-          %c.3.i14 = const bool false
-          %c.4.i14 = const i32 -1
-          %p.i1.i14 = offset %fm + 296
-          %t.i1.i14 = load u32, %p.i1.i14 + 16
-          %p.2.i1.i14 = offset %fm + 296
-          %p.3.i1.i14 = offset %fm + 200
-          %r.i1.i14 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i14, %c.2.i14, %c.3.i14, %c.3.i14, %c.15, %r.25, %c.i14, %c.4.i14, %p.3.i1.i14) -> (bool)
-          %t.2.i1.i14 = not %r.i1.i14
-          if guessed %t.2.i1.i14 {
-            %c.5.i1.i14 = const bool true
-            store %c.5.i1.i14, %fm + 572
-            yield
-          }
-          %c.i15 = const u32 0
-          %c.2.i15 = const u8 6
-          %c.3.i15 = const bool false
-          %c.4.i15 = const i32 -1
-          %p.i1.i15 = offset %fm + 296
-          %t.i1.i15 = load u32, %p.i1.i15 + 16
-          %p.2.i1.i15 = offset %fm + 296
-          %p.3.i1.i15 = offset %fm + 200
-          %r.i1.i15 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i15, %c.2.i15, %c.3, %c.3.i15, %c.i15, %c.i15, %c.i15, %c.4.i15, %p.3.i1.i15) -> (bool)
-          %t.2.i1.i15 = not %r.i1.i15
-          if guessed %t.2.i1.i15 {
-            %c.5.i1.i15 = const bool true
-            store %c.5.i1.i15, %fm + 572
-            yield
-          }
-          %r.28 = call @Form.w_run4(%fm, %r.21, %t.i1.i14, %t.i1.i15, %r.22) -> (u32)
-          yield %r.28
+          %p.i14 = offset %fm + 320
+          %t.i14 = load u32, %p.i14 + 16
+          call @Form.part_id(%fm, %r.21)
+          call @Form.part_id(%fm, %r.i12)
+          call @Form.part_id(%fm, %r.i13)
+          call @Form.part_id(%fm, %r.22)
+          %c.3.i14 = const u8 3
+          %c.4.i14 = const bool false
+          %c.5.i14 = const u32 4
+          %c.6.i14 = const i32 -1
+          %r.i14 = call @Form.doc(%fm, %c.3.i14, %c.4.i14, %c.4.i14, %t.i14, %c.5.i14, %c.i14, %c.6.i14) -> (u32)
+          yield %r.i14
         }
-        %c.i16 = const u32 0
-        %c.2.i16 = const u8 5
-        %c.3.i16 = const i32 -1
-        %p.i1.i16 = offset %fm + 296
-        %t.i1.i16 = load u32, %p.i1.i16 + 16
-        %p.2.i1.i16 = offset %fm + 296
-        %p.3.i1.i16 = offset %fm + 200
-        %r.i1.i16 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i16, %c.2.i16, %t.33, %c.3, %c.i16, %t.35, %c.i16, %c.3.i16, %p.3.i1.i16) -> (bool)
-        %t.2.i1.i16 = not %r.i1.i16
-        if guessed %t.2.i1.i16 {
-          %c.5.i1.i16 = const bool true
-          store %c.5.i1.i16, %fm + 572
-          yield
-        }
-        store %t.i1.i16, %fm + 568
+        %c.i15 = const u32 0
+        %c.2.i15 = const u8 5
+        %c.3.i15 = const i32 -1
+        %r.i15 = call @Form.doc(%fm, %c.2.i15, %t.33, %c.3, %c.i15, %t.35, %c.i15, %c.3.i15) -> (u32)
+        store %r.i15, %fm + 568
         %p.3 = offset %fm + 504
         store %f'9, %p.3 + 16
-        %p.i17 = offset %fm + 456
-        store %top, %p.i17 + 16
+        %p.i16 = offset %fm + 456
+        store %top, %p.i16 + 16
         %c.19 = const u32 3
         yield %c.19
       } else {
@@ -14345,66 +13725,45 @@ fn @Form.step_several(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %
         %t.38 = add %f'6, %c.16
         %t.39 = lt %r.32, %c.20
         %t.41 = if %t.39 -> (bool) {
-          %p.i1.i18 = offset %fm + 16
-          %c.i19 = const u32 0
-          %c.2.i19 = const u8 0
-          %t.i19 = load ptr, %p.i1.i18 + 16
-          %t.2.i19 = load u64, %p.i1.i18 + 24
-          %t.4.i19 = load u64, %p.i1.i18 + 40
-          %t.5.i19 = prove %t.2.i19, 0, 4294967295
-          %t.6.i19 = wrap u32, %t.5.i19
-          %t.7.i19 = lt %r.30, %t.6.i19
-          %t.8.i19 = wrap u32, %t.4.i19
-          %t.9.i19 = lt %r.30, %t.8.i19
-          %t.10.i19 = and %t.7.i19, %t.9.i19
-          %left.i19, %result.i19 = if guessed %t.10.i19 -> (u32, u8) {
-            %t.14.i19 = convert u64, %r.30
-            %p.2.i19 = index %t.i19, %t.14.i19, 1
-            %t.15.i19 = load u8, %p.2.i19 + 0
-            %c.5.i19 = const u32 3
-            yield %c.5.i19, %t.15.i19
+          %c.i17 = const u8 0
+          %p.i17 = offset %fm + 16
+          %t.i17 = load ptr, %p.i17 + 16
+          %t.2.i17 = load u64, %p.i17 + 24
+          %t.3.i17 = convert u64, %r.30
+          %t.4.i17 = lt %t.3.i17, %t.2.i17
+          %kept.i17 = if %t.4.i17 -> (u8) {
+            %t.5.i17 = convert u64, %r.30
+            %p.2.i17 = index %t.i17, %t.5.i17, 1
+            %t.6.i17 = load u8, %p.2.i17 + 0
+            yield %t.6.i17
           } else {
-            yield %c.i19, %c.2.i19
-          }
-          %here.i19 = eq %left.i19, %c.i19
-          %result.4.i19 = if %here.i19 -> (u8) {
-            yield %c.2.i19
-          } else {
-            yield %result.i19
+            yield %c.i17
           }
           %c.21 = const u8 11
-          %t.40 = eq %result.4.i19, %c.21
+          %t.40 = eq %kept.i17, %c.21
           yield %t.40
         } else {
           yield %c.3
         }
         if guessed %t.41 {
           %f'6.2 = prove %f'6, 0, 4294967292
-          %c.2.i20 = const u32 2147483647
-          %t.i20 = le %f'6.2, %c.2.i20
-          %t.2.i20 = wrap i32, %f'6.2
-          %c.3.i20 = const i32 2147483647
-          %t.3.i20 = select %t.i20, %t.2.i20, %c.3.i20
-          %c.2.i21 = const u32 2147483647
-          %t.i21 = le %f'10, %c.2.i21
-          %t.2.i21 = wrap i32, %f'10
-          %c.3.i21 = const i32 2147483647
-          %t.3.i21 = select %t.i21, %t.2.i21, %c.3.i21
+          %c.2.i18 = const u32 2147483647
+          %t.i18 = le %f'6.2, %c.2.i18
+          %t.2.i18 = wrap i32, %f'6.2
+          %c.3.i18 = const i32 2147483647
+          %t.3.i18 = select %t.i18, %t.2.i18, %c.3.i18
+          %c.2.i19 = const u32 2147483647
+          %t.i19 = le %f'10, %c.2.i19
+          %t.2.i19 = wrap i32, %f'10
+          %c.3.i19 = const i32 2147483647
+          %t.3.i19 = select %t.i19, %t.2.i19, %c.3.i19
           %c.22 = const i32 1
-          %t.42 = sub.wrap %t.3.i21, %c.22
-          %t.43 = lt %t.3.i20, %t.42
+          %t.42 = sub.wrap %t.3.i19, %c.22
+          %t.43 = lt %t.3.i18, %t.42
           if guessed %t.43 {
             %c.23 = const bool true
             %r.36 = call @Form.build_tok(%fm, %r.30, %c.23) -> (u32)
-            %p.i22 = offset %fm + 504
-            %p.2.i22 = offset %fm + 200
-            %r.i22 = call @Rooms.push'u32(%p.i22, %r.36, %p.2.i22) -> (bool)
-            %t.i22 = not %r.i22
-            if guessed %t.i22 {
-              %c.i22 = const bool true
-              store %c.i22, %fm + 572
-              yield
-            }
+            call @Form.emit(%fm, %r.36)
             yield
           } else {
             %r.37 = call @Form.after_note(%fm, %r.30) -> (i32)
@@ -14418,61 +13777,53 @@ fn @Form.step_several(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %
             }
             if guessed %t.46 {
               %r.39 = prove %r.37, 0, 2147483647
-              %c.i23 = const u32 0
-              %c.2.i23 = const i32 0
-              %t.i23 = ge %r.39, %c.2.i23
-              %t.2.i23 = wrap u32, %r.39
-              %t.3.i23 = select %t.i23, %t.2.i23, %c.i23
-              %p.i24 = offset %fm + 504
-              %p.2.i24 = offset %fm + 200
-              %r.i24 = call @Rooms.push'u32(%p.i24, %t.3.i23, %p.2.i24) -> (bool)
-              %t.i24 = not %r.i24
-              if guessed %t.i24 {
-                %c.i24 = const bool true
-                store %c.i24, %fm + 572
-                yield
-              }
+              %c.i20 = const u32 0
+              %c.2.i20 = const i32 0
+              %t.i20 = ge %r.39, %c.2.i20
+              %t.2.i20 = wrap u32, %r.39
+              %t.3.i20 = select %t.i20, %t.2.i20, %c.i20
+              call @Form.emit(%fm, %t.3.i20)
               yield
             }
             yield
           }
-          %p.i25 = offset %fm + 456
-          %c.i26 = const u32 0
-          %t.i26 = load u32, %p.i25 + 16
-          %t.2.i26 = ge %top, %t.i26
-          %left.i26 = if guessed %t.2.i26 -> (u32) {
-            %c.3.i26 = const u32 3
-            yield %c.3.i26
+          %p.i21 = offset %fm + 456
+          %c.i22 = const u32 0
+          %t.i22 = load u32, %p.i21 + 16
+          %t.2.i22 = ge %top, %t.i22
+          %left.i22 = if guessed %t.2.i22 -> (u32) {
+            %c.3.i22 = const u32 3
+            yield %c.3.i22
           } else {
-            yield %c.i26
+            yield %c.i22
           }
-          %here.i26 = eq %left.i26, %c.i26
-          if %here.i26 {
-            %t.3.i26 = load ptr, %p.i25 + 0
-            %t.4.i26 = load u64, %p.i25 + 8
-            %t.5.i26 = convert u64, %top
-            %t.6.i26 = lt %t.5.i26, %t.4.i26
-            %left.2.i26 = if %t.6.i26 -> (u32) {
-              yield %left.i26
+          %here.i22 = eq %left.i22, %c.i22
+          if %here.i22 {
+            %t.3.i22 = load ptr, %p.i21 + 0
+            %t.4.i22 = load u64, %p.i21 + 8
+            %t.5.i22 = convert u64, %top
+            %t.6.i22 = lt %t.5.i22, %t.4.i22
+            %left.2.i22 = if %t.6.i22 -> (u32) {
+              yield %left.i22
             } else {
-              %c.6.i26 = const u32 3
-              yield %c.6.i26
+              %c.6.i22 = const u32 3
+              yield %c.6.i22
             }
-            %here.2.i26 = eq %left.2.i26, %c.i26
-            if %here.2.i26 {
-              %t.7.i26 = convert u64, %top
-              %p.i26 = index %t.3.i26, %t.7.i26, 36
-              store %f'0, %p.i26 + 0
-              store %f'1, %p.i26 + 1
-              store %f'2, %p.i26 + 2
-              store %f'3, %p.i26 + 4
-              store %f'4, %p.i26 + 8
-              store %f'5, %p.i26 + 12
-              store %t.38, %p.i26 + 16
-              store %f'7, %p.i26 + 20
-              store %f'8, %p.i26 + 24
-              store %f'9, %p.i26 + 28
-              store %f'10, %p.i26 + 32
+            %here.2.i22 = eq %left.2.i22, %c.i22
+            if %here.2.i22 {
+              %t.7.i22 = convert u64, %top
+              %p.i22 = index %t.3.i22, %t.7.i22, 36
+              store %f'0, %p.i22 + 0
+              store %f'1, %p.i22 + 1
+              store %f'2, %p.i22 + 2
+              store %f'3, %p.i22 + 4
+              store %f'4, %p.i22 + 8
+              store %f'5, %p.i22 + 12
+              store %t.38, %p.i22 + 16
+              store %f'7, %p.i22 + 20
+              store %f'8, %p.i22 + 24
+              store %f'9, %p.i22 + 28
+              store %f'10, %p.i22 + 32
               yield
             }
             yield
@@ -14480,857 +13831,220 @@ fn @Form.step_several(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %
           yield
         } else {
           %c.24 = const u8 2
-          %c.25 = const bool true
-          call @Form.call_part(%fm, %top, %f'0, %f'1, %f'2, %f'3, %f'4, %f'5, %t.38, %f'7, %f'8, %f'9, %f'10, %c.24, %r.30, %r.31, %r.32, %c.25)
+          call @Form.call_part(%fm, %top, %f'0, %f'1, %f'2, %f'3, %f'4, %f'5, %t.38, %f'7, %f'8, %f'9, %f'10, %c.24, %r.30, %r.31, %r.32)
           yield
         }
         yield
       }
       yield
     } else {
-      %c.26 = const u32 1
-      %t.47 = sub.sat %f'6, %c.26
-      %t.48 = add.wrap %f'8, %c.26
+      %c.25 = const u32 1
+      %t.47 = sub.sat %f'6, %c.25
+      %t.48 = add.wrap %f'8, %c.25
       %t.49 = add.wrap %t.48, %t.47
       %r.41, %r.42, %r.43 = call @Form.part_at(%fm, %t.49) -> (u32, u32, i32)
-      %c.27 = const i32 0
+      %c.26 = const i32 0
       %t.50 = ne %t.47, %c
-      %c.i27 = const u32 0
-      %c.2.i27 = const u8 6
-      %c.3.i27 = const bool false
-      %c.4.i27 = const i32 -1
-      %p.i1.i27 = offset %fm + 296
-      %t.i1.i27 = load u32, %p.i1.i27 + 16
-      %p.2.i1.i27 = offset %fm + 296
-      %p.3.i1.i27 = offset %fm + 200
-      %r.i1.i27 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i27, %c.2.i27, %t.50, %c.3.i27, %c.i27, %c.i27, %c.i27, %c.4.i27, %p.3.i1.i27) -> (bool)
-      %t.2.i1.i27 = not %r.i1.i27
-      if guessed %t.2.i1.i27 {
-        %c.5.i1.i27 = const bool true
-        store %c.5.i1.i27, %fm + 572
-        yield
-      }
+      %c.i23 = const u32 0
+      %c.2.i23 = const u8 6
+      %c.3.i23 = const bool false
+      %c.4.i23 = const i32 -1
+      %r.i23 = call @Form.doc(%fm, %c.2.i23, %t.50, %c.3.i23, %c.i23, %c.i23, %c.i23, %c.4.i23) -> (u32)
       %t.51 = load u32, %fm + 568
-      %r.45 = call @Form.w_run2(%fm, %t.i1.i27, %t.51) -> (u32)
+      %c.i24 = const u32 0
+      %p.i24 = offset %fm + 320
+      %t.i24 = load u32, %p.i24 + 16
+      call @Form.part_id(%fm, %r.i23)
+      call @Form.part_id(%fm, %t.51)
+      %c.2.i24 = const u8 3
+      %c.3.i24 = const bool false
+      %c.4.i24 = const u32 2
+      %c.5.i24 = const i32 -1
+      %r.i24 = call @Form.doc(%fm, %c.2.i24, %c.3.i24, %c.3.i24, %t.i24, %c.4.i24, %c.i24, %c.5.i24) -> (u32)
       %t.52 = gt %t.47, %c
       %t.53 = and %f'2, %t.52
       %idoc = if guessed %t.53 -> (u32) {
-        %p.i28 = offset %fm + 16
-        %c.i29 = const u32 0
-        %c.2.i29 = const ptr null
-        %c.3.i29 = const u64 0
-        %t.i29 = load ptr, %p.i28 + 32
-        %t.2.i29 = load u64, %p.i28 + 40
-        %t.3.i29 = convert u64, %r.41
-        %t.4.i29 = lt %t.3.i29, %t.2.i29
-        %left.i29, %result.i29, %result.2.i29 = if %t.4.i29 -> (u32, ptr, u64) {
-          yield %c.i29, %c.2.i29, %c.3.i29
+        %p.i25 = offset %fm + 16
+        %c.i26 = const u32 0
+        %c.2.i26 = const ptr null
+        %c.3.i26 = const u64 0
+        %t.i26 = load ptr, %p.i25 + 32
+        %t.2.i26 = load u64, %p.i25 + 40
+        %t.3.i26 = convert u64, %r.41
+        %t.4.i26 = lt %t.3.i26, %t.2.i26
+        %left.i26, %result.i26, %result.2.i26 = if %t.4.i26 -> (u32, ptr, u64) {
+          yield %c.i26, %c.2.i26, %c.3.i26
         } else {
-          %c.4.i29 = const u32 3
-          yield %c.4.i29, %c.2.i29, %c.3.i29
+          %c.4.i26 = const u32 3
+          yield %c.4.i26, %c.2.i26, %c.3.i26
         }
-        %here.i29 = eq %left.i29, %c.i29
-        %result.3.i29, %result.4.i29 = if %here.i29 -> (ptr, u64) {
-          %t.5.i29 = convert u64, %r.41
-          %p.i29 = index %t.i29, %t.5.i29, 8
-          %t.6.i29 = load u32, %p.i29 + 0
-          %t.8.i29 = load ptr, %p.i28 + 0
-          %t.9.i29 = load u64, %p.i28 + 8
-          %index.2.i29 = prove %r.41, 0, 536870910
-          %c.i1.i29 = const u32 0
-          %t.i1.i29 = eq %index.2.i29, %c.i1.i29
-          %left.i1.i29, %result.i1.i29 = if %t.i1.i29 -> (u32, u32) {
-            %c.2.i1.i29 = const u32 3
-            yield %c.2.i1.i29, %c.i1.i29
+        %here.i26 = eq %left.i26, %c.i26
+        %result.3.i26, %result.4.i26 = if %here.i26 -> (ptr, u64) {
+          %t.5.i26 = convert u64, %r.41
+          %p.i26 = index %t.i26, %t.5.i26, 8
+          %t.6.i26 = load u32, %p.i26 + 0
+          %t.8.i26 = load ptr, %p.i25 + 0
+          %t.9.i26 = load u64, %p.i25 + 8
+          %index.2.i26 = prove %r.41, 0, 536870910
+          %c.i1.i26 = const u32 0
+          %t.i1.i26 = eq %index.2.i26, %c.i1.i26
+          %left.i1.i26, %result.i1.i26 = if %t.i1.i26 -> (u32, u32) {
+            %c.2.i1.i26 = const u32 3
+            yield %c.2.i1.i26, %c.i1.i26
           } else {
-            yield %c.i1.i29, %c.i1.i29
+            yield %c.i1.i26, %c.i1.i26
           }
-          %here.i1.i29 = eq %left.i1.i29, %c.i1.i29
-          %result.4.i1.i29 = if %here.i1.i29 -> (u32) {
-            %t.2.i1.i29 = load ptr, %p.i28 + 32
-            %t.3.i1.i29 = load u64, %p.i28 + 40
-            %c.5.i1.i29 = const u32 1
-            %t.4.i1.i29 = sub %index.2.i29, %c.5.i1.i29
-            %t.5.i1.i29 = convert u64, %t.4.i1.i29
-            %t.6.i1.i29 = lt %t.5.i1.i29, %t.3.i1.i29
-            %left.2.i1.i29, %result.2.i1.i29 = if %t.6.i1.i29 -> (u32, u32) {
-              yield %left.i1.i29, %result.i1.i29
+          %here.i1.i26 = eq %left.i1.i26, %c.i1.i26
+          %result.4.i1.i26 = if %here.i1.i26 -> (u32) {
+            %t.2.i1.i26 = load ptr, %p.i25 + 32
+            %t.3.i1.i26 = load u64, %p.i25 + 40
+            %c.5.i1.i26 = const u32 1
+            %t.4.i1.i26 = sub %index.2.i26, %c.5.i1.i26
+            %t.5.i1.i26 = convert u64, %t.4.i1.i26
+            %t.6.i1.i26 = lt %t.5.i1.i26, %t.3.i1.i26
+            %left.2.i1.i26, %result.2.i1.i26 = if %t.6.i1.i26 -> (u32, u32) {
+              yield %left.i1.i26, %result.i1.i26
             } else {
-              %c.6.i1.i29 = const u32 3
-              yield %c.6.i1.i29, %c.i1.i29
+              %c.6.i1.i26 = const u32 3
+              yield %c.6.i1.i26, %c.i1.i26
             }
-            %here.2.i1.i29 = eq %left.2.i1.i29, %c.i1.i29
-            %result.3.i1.i29 = if %here.2.i1.i29 -> (u32) {
-              %t.7.i1.i29 = convert u64, %t.4.i1.i29
-              %p.i1.i29 = index %t.2.i1.i29, %t.7.i1.i29, 8
-              %t.8.i1.i29 = load u32, %p.i1.i29 + 0
-              %t.9.i1.i29 = load u32, %p.i1.i29 + 4
-              %t.10.i1.i29 = add.wrap %t.8.i1.i29, %t.9.i1.i29
-              yield %t.10.i1.i29
+            %here.2.i1.i26 = eq %left.2.i1.i26, %c.i1.i26
+            %result.3.i1.i26 = if %here.2.i1.i26 -> (u32) {
+              %t.7.i1.i26 = convert u64, %t.4.i1.i26
+              %p.i1.i26 = index %t.2.i1.i26, %t.7.i1.i26, 8
+              %t.8.i1.i26 = load u32, %p.i1.i26 + 0
+              %t.9.i1.i26 = load u32, %p.i1.i26 + 4
+              %t.10.i1.i26 = add.wrap %t.8.i1.i26, %t.9.i1.i26
+              yield %t.10.i1.i26
             } else {
-              yield %result.2.i1.i29
+              yield %result.2.i1.i26
             }
-            yield %result.3.i1.i29
+            yield %result.3.i1.i26
           } else {
-            yield %result.i1.i29
+            yield %result.i1.i26
           }
-          %t.10.i29 = convert u64, %t.6.i29
-          %t.11.i29 = le %t.10.i29, %t.9.i29
-          %kept.3.i29, %kept.4.i29 = if %t.11.i29 -> (ptr, u64) {
-            %t.12.i29 = convert u64, %result.4.i1.i29
-            %t.13.i29 = convert u64, %t.6.i29
-            %t.14.i29 = le %t.12.i29, %t.13.i29
-            %kept.i29, %kept.2.i29 = if %t.14.i29 -> (ptr, u64) {
-              %t.15.i29 = convert u64, %result.4.i1.i29
-              %p.2.i29 = index %t.8.i29, %t.15.i29, 1
-              %t.16.i29 = convert u64, %t.6.i29
-              %t.17.i29 = convert u64, %result.4.i1.i29
-              %t.18.i29 = sub %t.16.i29, %t.17.i29
-              yield %p.2.i29, %t.18.i29
+          %t.10.i26 = convert u64, %t.6.i26
+          %t.11.i26 = le %t.10.i26, %t.9.i26
+          %kept.3.i26, %kept.4.i26 = if %t.11.i26 -> (ptr, u64) {
+            %t.12.i26 = convert u64, %result.4.i1.i26
+            %t.13.i26 = convert u64, %t.6.i26
+            %t.14.i26 = le %t.12.i26, %t.13.i26
+            %kept.i26, %kept.2.i26 = if %t.14.i26 -> (ptr, u64) {
+              %t.15.i26 = convert u64, %result.4.i1.i26
+              %p.2.i26 = index %t.8.i26, %t.15.i26, 1
+              %t.16.i26 = convert u64, %t.6.i26
+              %t.17.i26 = convert u64, %result.4.i1.i26
+              %t.18.i26 = sub %t.16.i26, %t.17.i26
+              yield %p.2.i26, %t.18.i26
             } else {
-              yield %c.2.i29, %c.3.i29
+              yield %c.2.i26, %c.3.i26
             }
-            yield %kept.i29, %kept.2.i29
+            yield %kept.i26, %kept.2.i26
           } else {
-            yield %c.2.i29, %c.3.i29
+            yield %c.2.i26, %c.3.i26
           }
-          yield %kept.3.i29, %kept.4.i29
+          yield %kept.3.i26, %kept.4.i26
         } else {
-          yield %result.i29, %result.2.i29
+          yield %result.i26, %result.2.i26
         }
-        %r.48 = call @Form.find_cc(%result.3.i29, %result.4.i29) -> (i32)
-        %t.54 = ge %r.48, %c.27
-        %c.i30 = const u32 0
-        %c.2.i30 = const u8 5
-        %c.3.i30 = const i32 -1
-        %p.i1.i30 = offset %fm + 296
-        %t.i1.i30 = load u32, %p.i1.i30 + 16
-        %p.2.i1.i30 = offset %fm + 296
-        %p.3.i1.i30 = offset %fm + 200
-        %r.i1.i30 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i30, %c.2.i30, %t.54, %c.3, %c.i30, %r.45, %c.i30, %c.3.i30, %p.3.i1.i30) -> (bool)
-        %t.2.i1.i30 = not %r.i1.i30
-        if guessed %t.2.i1.i30 {
-          %c.5.i1.i30 = const bool true
-          store %c.5.i1.i30, %fm + 572
-          yield
-        }
-        yield %t.i1.i30
+        %r.48 = call @Form.find_cc(%result.3.i26, %result.4.i26) -> (i32)
+        %t.54 = ge %r.48, %c.26
+        %c.i27 = const u32 0
+        %c.2.i27 = const u8 5
+        %c.3.i27 = const i32 -1
+        %r.i27 = call @Form.doc(%fm, %c.2.i27, %t.54, %c.3, %c.i27, %r.i24, %c.i27, %c.3.i27) -> (u32)
+        yield %r.i27
       } else {
-        yield %r.45
+        yield %r.i24
       }
-      %p.i31 = offset %fm + 504
-      %p.2.i31 = offset %fm + 200
-      %r.i31 = call @Rooms.push'u32(%p.i31, %idoc, %p.2.i31) -> (bool)
-      %t.i31 = not %r.i31
-      if guessed %t.i31 {
-        %c.i31 = const bool true
-        store %c.i31, %fm + 572
-        yield
-      }
+      call @Form.emit(%fm, %idoc)
       %t.55 = ne %f'4, %c
       %t.59 = if %t.55 -> (bool) {
         %t.56 = prove %t.47, 0, 4294967294
-        %c.2.i32 = const u32 2147483647
-        %t.i32 = le %t.56, %c.2.i32
-        %t.2.i32 = wrap i32, %t.56
-        %c.3.i32 = const i32 2147483647
-        %t.3.i32 = select %t.i32, %t.2.i32, %c.3.i32
-        %c.2.i33 = const u32 2147483647
-        %t.i33 = le %f'10, %c.2.i33
-        %t.2.i33 = wrap i32, %f'10
-        %c.3.i33 = const i32 2147483647
-        %t.3.i33 = select %t.i33, %t.2.i33, %c.3.i33
-        %c.28 = const i32 1
-        %t.57 = sub.wrap %t.3.i33, %c.28
-        %t.58 = eq %t.3.i32, %t.57
+        %c.2.i28 = const u32 2147483647
+        %t.i28 = le %t.56, %c.2.i28
+        %t.2.i28 = wrap i32, %t.56
+        %c.3.i28 = const i32 2147483647
+        %t.3.i28 = select %t.i28, %t.2.i28, %c.3.i28
+        %c.2.i29 = const u32 2147483647
+        %t.i29 = le %f'10, %c.2.i29
+        %t.2.i29 = wrap i32, %f'10
+        %c.3.i29 = const i32 2147483647
+        %t.3.i29 = select %t.i29, %t.2.i29, %c.3.i29
+        %c.27 = const i32 1
+        %t.57 = sub.wrap %t.3.i29, %c.27
+        %t.58 = eq %t.3.i28, %t.57
         yield %t.58
       } else {
         yield %c.3
       }
       %t.61 = if %t.59 -> (bool) {
-        %p.i1.i34 = offset %fm + 16
-        %c.i35 = const u32 0
-        %c.2.i35 = const u8 0
-        %t.i35 = load ptr, %p.i1.i34 + 16
-        %t.2.i35 = load u64, %p.i1.i34 + 24
-        %t.4.i35 = load u64, %p.i1.i34 + 40
-        %t.5.i35 = prove %t.2.i35, 0, 4294967295
-        %t.6.i35 = wrap u32, %t.5.i35
-        %t.7.i35 = lt %r.41, %t.6.i35
-        %t.8.i35 = wrap u32, %t.4.i35
-        %t.9.i35 = lt %r.41, %t.8.i35
-        %t.10.i35 = and %t.7.i35, %t.9.i35
-        %left.i35, %result.i35 = if guessed %t.10.i35 -> (u32, u8) {
-          %t.14.i35 = convert u64, %r.41
-          %p.2.i35 = index %t.i35, %t.14.i35, 1
-          %t.15.i35 = load u8, %p.2.i35 + 0
-          %c.5.i35 = const u32 3
-          yield %c.5.i35, %t.15.i35
+        %c.i30 = const u8 0
+        %p.i30 = offset %fm + 16
+        %t.i30 = load ptr, %p.i30 + 16
+        %t.2.i30 = load u64, %p.i30 + 24
+        %t.3.i30 = convert u64, %r.41
+        %t.4.i30 = lt %t.3.i30, %t.2.i30
+        %kept.i30 = if %t.4.i30 -> (u8) {
+          %t.5.i30 = convert u64, %r.41
+          %p.2.i30 = index %t.i30, %t.5.i30, 1
+          %t.6.i30 = load u8, %p.2.i30 + 0
+          yield %t.6.i30
         } else {
-          yield %c.i35, %c.2.i35
+          yield %c.i30
         }
-        %here.i35 = eq %left.i35, %c.i35
-        %result.4.i35 = if %here.i35 -> (u8) {
-          yield %c.2.i35
-        } else {
-          yield %result.i35
-        }
-        %c.29 = const u8 17
-        %t.60 = ne %result.4.i35, %c.29
+        %c.28 = const u8 17
+        %t.60 = ne %kept.i30, %c.28
         yield %t.60
       } else {
         yield %c.3
       }
       if %t.61 {
-        %c.i36 = const u32 0
-        %c.2.i36 = const u8 2
-        %c.3.i36 = const bool false
-        %c.4.i36 = const i32 -1
-        %p.i1.i36 = offset %fm + 296
-        %t.i1.i36 = load u32, %p.i1.i36 + 16
-        %p.2.i1.i36 = offset %fm + 296
-        %p.3.i1.i36 = offset %fm + 200
-        %r.i1.i36 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i36, %c.2.i36, %c.3.i36, %c.3.i36, %c.i36, %c.i36, %c.i36, %c.4.i36, %p.3.i1.i36) -> (bool)
-        %t.2.i1.i36 = not %r.i1.i36
-        if guessed %t.2.i1.i36 {
-          %c.5.i1.i36 = const bool true
-          store %c.5.i1.i36, %fm + 572
-          yield
-        }
-        %p.i37 = offset %fm + 504
-        %p.2.i37 = offset %fm + 200
-        %r.i37 = call @Rooms.push'u32(%p.i37, %t.i1.i36, %p.2.i37) -> (bool)
-        %t.i37 = not %r.i37
-        if guessed %t.i37 {
-          %c.i37 = const bool true
-          store %c.i37, %fm + 572
-          yield
-        }
+        %c.i31 = const u32 0
+        %c.2.i31 = const u8 2
+        %c.3.i31 = const bool false
+        %c.4.i31 = const i32 -1
+        %r.i31 = call @Form.doc(%fm, %c.2.i31, %c.3.i31, %c.3.i31, %c.i31, %c.i31, %c.i31, %c.4.i31) -> (u32)
+        call @Form.emit(%fm, %r.i31)
         yield
       }
-      %p.i38 = offset %fm + 456
-      %c.i39 = const u32 0
-      %t.i39 = load u32, %p.i38 + 16
-      %t.2.i39 = ge %top, %t.i39
-      %left.i39 = if guessed %t.2.i39 -> (u32) {
-        %c.3.i39 = const u32 3
-        yield %c.3.i39
+      %p.i32 = offset %fm + 456
+      %c.i33 = const u32 0
+      %t.i33 = load u32, %p.i32 + 16
+      %t.2.i33 = ge %top, %t.i33
+      %left.i33 = if guessed %t.2.i33 -> (u32) {
+        %c.3.i33 = const u32 3
+        yield %c.3.i33
       } else {
-        yield %c.i39
+        yield %c.i33
       }
-      %here.i39 = eq %left.i39, %c.i39
-      if %here.i39 {
-        %t.3.i39 = load ptr, %p.i38 + 0
-        %t.4.i39 = load u64, %p.i38 + 8
-        %t.5.i39 = convert u64, %top
-        %t.6.i39 = lt %t.5.i39, %t.4.i39
-        %left.2.i39 = if %t.6.i39 -> (u32) {
-          yield %left.i39
+      %here.i33 = eq %left.i33, %c.i33
+      if %here.i33 {
+        %t.3.i33 = load ptr, %p.i32 + 0
+        %t.4.i33 = load u64, %p.i32 + 8
+        %t.5.i33 = convert u64, %top
+        %t.6.i33 = lt %t.5.i33, %t.4.i33
+        %left.2.i33 = if %t.6.i33 -> (u32) {
+          yield %left.i33
         } else {
-          %c.6.i39 = const u32 3
-          yield %c.6.i39
+          %c.6.i33 = const u32 3
+          yield %c.6.i33
         }
-        %here.2.i39 = eq %left.2.i39, %c.i39
-        if %here.2.i39 {
-          %t.7.i39 = convert u64, %top
-          %p.i39 = index %t.3.i39, %t.7.i39, 36
-          store %f'0, %p.i39 + 0
-          store %c.12, %p.i39 + 1
-          store %f'2, %p.i39 + 2
-          store %f'3, %p.i39 + 4
-          store %f'4, %p.i39 + 8
-          store %f'5, %p.i39 + 12
-          store %f'6, %p.i39 + 16
-          store %f'7, %p.i39 + 20
-          store %f'8, %p.i39 + 24
-          store %f'9, %p.i39 + 28
-          store %f'10, %p.i39 + 32
-          yield
-        }
-        yield
-      }
-      yield
-    }
-    yield
-  }
-  return
-}
-
-fn @Form.step_cond_choice(%fm: ptr 576, %top: u32, %f'0: u8, %f'1: u8, %f'2: bool, %f'3: u32, %f'4: u32, %f'5: u32, %f'6: u32, %f'7: u32, %f'8: u32, %f'9: u32, %f'10: u32) -> () effect node {
-  %c = const u32 0
-  %c.2 = const u8 0
-  %c.3 = const bool false
-  %c.4 = const u8 9
-  %t = eq %f'0, %c.4
-  %left, %cur.34, %cur.35, %cur.36, %cur.37, %cur.38, %cur.39, %cur.40, %cur.41, %cur.42, %cur.43, %cur.44 = if %t -> (u32, u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
-    %t.2 = eq %f'1, %c.2
-    %cur.23, %cur.24, %cur.25, %cur.26, %cur.27, %cur.28, %cur.29, %cur.30, %cur.31, %cur.32, %cur.33 = if %t.2 -> (u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
-      %p = offset %fm + 504
-      %t.3 = load u32, %p + 16
-      %c.5 = const u8 1
-      %r, %r.2, %r.3 = call @Form.part_at(%fm, %f'8) -> (u32, u32, i32)
-      %c.6 = const bool true
-      call @Form.call_part(%fm, %top, %f'0, %f'1, %f'2, %f'3, %f'4, %f'5, %f'6, %f'7, %f'8, %t.3, %f'10, %c.5, %r, %r.2, %r.3, %c.6)
-      yield %f'0, %f'1, %f'2, %f'3, %f'4, %f'5, %f'6, %f'7, %f'8, %t.3, %f'10
-    } else {
-      %c.7 = const u8 1
-      %t.4 = eq %f'1, %c.7
-      %cur.12, %cur.13, %cur.14, %cur.15, %cur.16, %cur.17, %cur.18, %cur.19, %cur.20, %cur.21, %cur.22 = if %t.4 -> (u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
-        %t.5 = load u32, %fm + 568
-        %p.i1 = offset %fm + 504
-        %p.2.i1 = offset %fm + 200
-        %r.i1 = call @Rooms.push'u32(%p.i1, %t.5, %p.2.i1) -> (bool)
-        %t.i1 = not %r.i1
-        if guessed %t.i1 {
-          %c.i1 = const bool true
-          store %c.i1, %fm + 572
-          yield
-        }
-        %c.i2 = const u32 0
-        %c.2.i2 = const u8 0
-        %c.3.i2 = const bool false
-        %c.4.i2 = const u32 1
-        %c.5.i2 = const i32 -1
-        %p.i1.i2 = offset %fm + 296
-        %t.i1.i2 = load u32, %p.i1.i2 + 16
-        %p.2.i1.i2 = offset %fm + 296
-        %p.3.i1.i2 = offset %fm + 200
-        %r.i1.i2 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i2, %c.2.i2, %c.3.i2, %c.3.i2, %c.i2, %c.4.i2, %c.4.i2, %c.5.i2, %p.3.i1.i2) -> (bool)
-        %t.2.i1.i2 = not %r.i1.i2
-        if guessed %t.2.i1.i2 {
-          %c.5.i1.i2 = const bool true
-          store %c.5.i1.i2, %fm + 572
-          yield
-        }
-        %p.i3 = offset %fm + 504
-        %p.2.i3 = offset %fm + 200
-        %r.i3 = call @Rooms.push'u32(%p.i3, %t.i1.i2, %p.2.i3) -> (bool)
-        %t.i3 = not %r.i3
-        if guessed %t.i3 {
-          %c.i3 = const bool true
-          store %c.i3, %fm + 572
-          yield
-        }
-        %c.8 = const u8 2
-        %c.9 = const u32 1
-        %t.6 = add.wrap %f'8, %c.9
-        %r.5, %r.6, %r.7 = call @Form.part_at(%fm, %t.6) -> (u32, u32, i32)
-        %c.10 = const bool true
-        call @Form.call_part(%fm, %top, %f'0, %f'1, %f'2, %f'3, %f'4, %f'5, %f'6, %f'7, %f'8, %f'9, %f'10, %c.8, %r.5, %r.6, %r.7, %c.10)
-        yield %f'0, %f'1, %f'2, %f'3, %f'4, %f'5, %f'6, %f'7, %f'8, %f'9, %f'10
-      } else {
-        %c.11 = const u8 2
-        %t.7 = eq %f'1, %c.11
-        %cur, %cur.2, %cur.3, %cur.4, %cur.5, %cur.6, %cur.7, %cur.8, %cur.9, %cur.10, %cur.11 = if %t.7 -> (u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
-          %t.8 = load u32, %fm + 568
-          %p.i4 = offset %fm + 504
-          %p.2.i4 = offset %fm + 200
-          %r.i4 = call @Rooms.push'u32(%p.i4, %t.8, %p.2.i4) -> (bool)
-          %t.i4 = not %r.i4
-          if guessed %t.i4 {
-            %c.i4 = const bool true
-            store %c.i4, %fm + 572
-            yield
-          }
-          %c.12 = const u8 3
-          %p.i5 = offset %fm + 456
-          %c.i6 = const u32 0
-          %t.i6 = load u32, %p.i5 + 16
-          %t.2.i6 = ge %top, %t.i6
-          %left.i6 = if guessed %t.2.i6 -> (u32) {
-            %c.3.i6 = const u32 3
-            yield %c.3.i6
-          } else {
-            yield %c.i6
-          }
-          %here.i6 = eq %left.i6, %c.i6
-          if %here.i6 {
-            %t.3.i6 = load ptr, %p.i5 + 0
-            %t.4.i6 = load u64, %p.i5 + 8
-            %t.5.i6 = convert u64, %top
-            %t.6.i6 = lt %t.5.i6, %t.4.i6
-            %left.2.i6 = if %t.6.i6 -> (u32) {
-              yield %left.i6
-            } else {
-              %c.6.i6 = const u32 3
-              yield %c.6.i6
-            }
-            %here.2.i6 = eq %left.2.i6, %c.i6
-            if %here.2.i6 {
-              %t.7.i6 = convert u64, %top
-              %p.i6 = index %t.3.i6, %t.7.i6, 36
-              store %f'0, %p.i6 + 0
-              store %c.12, %p.i6 + 1
-              store %f'2, %p.i6 + 2
-              store %f'3, %p.i6 + 4
-              store %f'4, %p.i6 + 8
-              store %f'5, %p.i6 + 12
-              store %f'6, %p.i6 + 16
-              store %f'7, %p.i6 + 20
-              store %f'8, %p.i6 + 24
-              store %f'9, %p.i6 + 28
-              store %f'10, %p.i6 + 32
-              yield
-            }
-            yield
-          }
-          %c.13 = const u8 8
-          %c.i7 = const u8 0
-          %c.2.i7 = const bool false
-          %c.3.i7 = const u32 0
-          %p.i8 = offset %fm + 456
-          %p.2.i8 = offset %fm + 200
-          %r.i8 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i8, %c.13, %c.i7, %c.2.i7, %f'3, %c.3.i7, %c.3.i7, %c.3.i7, %f'7, %f'8, %c.3.i7, %c.3.i7, %p.2.i8) -> (bool)
-          %t.i8 = not %r.i8
-          if guessed %t.i8 {
-            %c.i8 = const bool true
-            store %c.i8, %fm + 572
-            yield
-          }
-          yield %f'0, %c.12, %f'2, %f'3, %f'4, %f'5, %f'6, %f'7, %f'8, %f'9, %f'10
-        } else {
-          %c.14 = const u32 4
-          %t.9 = load u32, %fm + 568
-          %c.i9 = const u32 0
-          %c.2.i9 = const u8 4
-          %c.3.i9 = const bool false
-          %c.4.i9 = const i32 -1
-          %p.i1.i9 = offset %fm + 296
-          %t.i1.i9 = load u32, %p.i1.i9 + 16
-          %p.2.i1.i9 = offset %fm + 296
-          %p.3.i1.i9 = offset %fm + 200
-          %r.i1.i9 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i9, %c.2.i9, %c.3.i9, %c.3.i9, %c.14, %t.9, %c.i9, %c.4.i9, %p.3.i1.i9) -> (bool)
-          %t.2.i1.i9 = not %r.i1.i9
-          if guessed %t.2.i1.i9 {
-            %c.5.i1.i9 = const bool true
-            store %c.5.i1.i9, %fm + 572
-            yield
-          }
-          %p.i10 = offset %fm + 504
-          %p.2.i10 = offset %fm + 200
-          %r.i10 = call @Rooms.push'u32(%p.i10, %t.i1.i9, %p.2.i10) -> (bool)
-          %t.i10 = not %r.i10
-          if guessed %t.i10 {
-            %c.i10 = const bool true
-            store %c.i10, %fm + 572
-            yield
-          }
-          %r.20, %r.21, %r.22 = call @Form.part_at(%fm, %f'8) -> (u32, u32, i32)
-          %t.10 = add.wrap %f'8, %f'7
-          %c.15 = const u32 1
-          %t.11 = sub.wrap %t.10, %c.15
-          %r.23, %r.24, %r.25 = call @Form.part_at(%fm, %t.11) -> (u32, u32, i32)
-          %r.26 = call @Form.has_comment(%fm, %r.20, %r.24) -> (bool)
-          %p.2 = offset %fm + 504
-          %t.12 = load u32, %p.2 + 16
-          %t.13 = convert i64, %t.12
-          %t.14 = convert i64, %f'9
-          %t.15 = sub %t.13, %t.14
-          %c.16 = const i64 0
-          %t.16 = ge %t.15, %c.16
-          %kept = if %t.16 -> (u32) {
-            %t.17 = prove %t.15, 0, 4294967295
-            %t.18 = wrap u32, %t.17
-            yield %t.18
-          } else {
-            yield %c
-          }
-          %r.27 = call @Form.w_emit_run(%fm, %f'9, %kept) -> (u32)
-          %c.i11 = const u32 0
-          %c.2.i11 = const u8 5
-          %c.3.i11 = const i32 -1
-          %p.i1.i11 = offset %fm + 296
-          %t.i1.i11 = load u32, %p.i1.i11 + 16
-          %p.2.i1.i11 = offset %fm + 296
-          %p.3.i1.i11 = offset %fm + 200
-          %r.i1.i11 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i11, %c.2.i11, %r.26, %c.3, %c.i11, %r.27, %c.i11, %c.3.i11, %p.3.i1.i11) -> (bool)
-          %t.2.i1.i11 = not %r.i1.i11
-          if guessed %t.2.i1.i11 {
-            %c.5.i1.i11 = const bool true
-            store %c.5.i1.i11, %fm + 572
-            yield
-          }
-          store %t.i1.i11, %fm + 568
-          %p.3 = offset %fm + 504
-          store %f'9, %p.3 + 16
-          %p.i12 = offset %fm + 456
-          store %top, %p.i12 + 16
-          yield %f'0, %f'1, %f'2, %f'3, %f'4, %f'5, %f'6, %f'7, %f'8, %f'9, %f'10
-        }
-        yield %cur, %cur.2, %cur.3, %cur.4, %cur.5, %cur.6, %cur.7, %cur.8, %cur.9, %cur.10, %cur.11
-      }
-      yield %cur.12, %cur.13, %cur.14, %cur.15, %cur.16, %cur.17, %cur.18, %cur.19, %cur.20, %cur.21, %cur.22
-    }
-    %c.17 = const u32 3
-    yield %c.17, %cur.23, %cur.24, %cur.25, %cur.26, %cur.27, %cur.28, %cur.29, %cur.30, %cur.31, %cur.32, %cur.33
-  } else {
-    yield %c, %f'0, %f'1, %f'2, %f'3, %f'4, %f'5, %f'6, %f'7, %f'8, %f'9, %f'10
-  }
-  %here = eq %left, %c
-  if %here {
-    %t.19 = eq %cur.35, %c.2
-    if %t.19 {
-      %p.4 = offset %fm + 504
-      %t.20 = load u32, %p.4 + 16
-      %p.5 = offset %fm + 480
-      %t.21 = load u32, %p.5 + 16
-      %c.18 = const u8 1
-      %c.19 = const u32 2
-      %t.22 = add.wrap %cur.42, %c.19
-      %r.29, %r.30, %r.31 = call @Form.part_at(%fm, %t.22) -> (u32, u32, i32)
-      %c.20 = const bool true
-      call @Form.call_part(%fm, %top, %cur.34, %cur.35, %cur.36, %cur.37, %cur.38, %cur.39, %cur.40, %cur.41, %cur.42, %t.20, %t.21, %c.18, %r.29, %r.30, %r.31, %c.20)
-      yield
-    } else {
-      %c.21 = const u8 10
-      %t.23 = eq %cur.35, %c.21
-      if %t.23 {
-        %c.22 = const u8 1
-        %c.23 = const u32 2
-        %t.24 = add.wrap %cur.42, %c.23
-        %r.32, %r.33, %r.34 = call @Form.part_at(%fm, %t.24) -> (u32, u32, i32)
-        %c.24 = const bool true
-        call @Form.call_part(%fm, %top, %cur.34, %cur.35, %cur.36, %cur.37, %cur.38, %cur.39, %cur.40, %cur.41, %cur.42, %cur.43, %cur.44, %c.22, %r.32, %r.33, %r.34, %c.24)
-        yield
-      } else {
-        %c.25 = const u8 1
-        %t.25 = eq %cur.35, %c.25
-        if %t.25 {
-          %t.26 = load u32, %fm + 568
-          %c.26 = const u8 2
-          %c.27 = const u32 3
-          %t.27 = add.wrap %cur.42, %c.27
-          %r.35, %r.36, %r.37 = call @Form.part_at(%fm, %t.27) -> (u32, u32, i32)
-          %c.28 = const bool true
-          call @Form.call_part(%fm, %top, %cur.34, %cur.35, %cur.36, %cur.37, %t.26, %cur.39, %cur.40, %cur.41, %cur.42, %cur.43, %cur.44, %c.26, %r.35, %r.36, %r.37, %c.28)
-          yield
-        } else {
-          %c.29 = const u8 2
-          %t.28 = eq %cur.35, %c.29
-          if %t.28 {
-            %c.30 = const bool true
-            %c.i13 = const u32 0
-            %c.2.i13 = const u8 6
-            %c.3.i13 = const bool false
-            %c.4.i13 = const i32 -1
-            %p.i1.i13 = offset %fm + 296
-            %t.i1.i13 = load u32, %p.i1.i13 + 16
-            %p.2.i1.i13 = offset %fm + 296
-            %p.3.i1.i13 = offset %fm + 200
-            %r.i1.i13 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i13, %c.2.i13, %c.30, %c.3.i13, %c.i13, %c.i13, %c.i13, %c.4.i13, %p.3.i1.i13) -> (bool)
-            %t.2.i1.i13 = not %r.i1.i13
-            if guessed %t.2.i1.i13 {
-              %c.5.i1.i13 = const bool true
-              store %c.5.i1.i13, %fm + 572
-              yield
-            }
-            %c.i14 = const u32 0
-            %c.2.i14 = const u8 0
-            %c.3.i14 = const bool false
-            %c.4.i14 = const u32 1
-            %c.5.i14 = const i32 -1
-            %p.i1.i14 = offset %fm + 296
-            %t.i1.i14 = load u32, %p.i1.i14 + 16
-            %p.2.i1.i14 = offset %fm + 296
-            %p.3.i1.i14 = offset %fm + 200
-            %r.i1.i14 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i14, %c.2.i14, %c.3.i14, %c.3.i14, %c.i14, %c.4.i14, %c.4.i14, %c.5.i14, %p.3.i1.i14) -> (bool)
-            %t.2.i1.i14 = not %r.i1.i14
-            if guessed %t.2.i1.i14 {
-              %c.5.i1.i14 = const bool true
-              store %c.5.i1.i14, %fm + 572
-              yield
-            }
-            %t.29 = load u32, %fm + 568
-            %r.40 = call @Form.w_run4(%fm, %t.i1.i13, %cur.38, %t.i1.i14, %t.29) -> (u32)
-            %c.i15 = const u32 0
-            %c.2.i15 = const u8 5
-            %c.3.i15 = const i32 -1
-            %p.i1.i15 = offset %fm + 296
-            %t.i1.i15 = load u32, %p.i1.i15 + 16
-            %p.2.i1.i15 = offset %fm + 296
-            %p.3.i1.i15 = offset %fm + 200
-            %r.i1.i15 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i15, %c.2.i15, %c.3, %c.3, %c.i15, %r.40, %c.i15, %c.3.i15, %p.3.i1.i15) -> (bool)
-            %t.2.i1.i15 = not %r.i1.i15
-            if guessed %t.2.i1.i15 {
-              %c.5.i1.i15 = const bool true
-              store %c.5.i1.i15, %fm + 572
-              yield
-            }
-            %p.i16 = offset %fm + 504
-            %p.2.i16 = offset %fm + 200
-            %r.i16 = call @Rooms.push'u32(%p.i16, %t.i1.i15, %p.2.i16) -> (bool)
-            %t.i16 = not %r.i16
-            if guessed %t.i16 {
-              %c.i16 = const bool true
-              store %c.i16, %fm + 572
-              yield
-            }
-            %c.i17 = const u32 0
-            %c.2.i17 = const u8 6
-            %c.3.i17 = const bool false
-            %c.4.i17 = const i32 -1
-            %p.i1.i17 = offset %fm + 296
-            %t.i1.i17 = load u32, %p.i1.i17 + 16
-            %p.2.i1.i17 = offset %fm + 296
-            %p.3.i1.i17 = offset %fm + 200
-            %r.i1.i17 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i17, %c.2.i17, %c.30, %c.3.i17, %c.i17, %c.i17, %c.i17, %c.4.i17, %p.3.i1.i17) -> (bool)
-            %t.2.i1.i17 = not %r.i1.i17
-            if guessed %t.2.i1.i17 {
-              %c.5.i1.i17 = const bool true
-              store %c.5.i1.i17, %fm + 572
-              yield
-            }
-            %p.i18 = offset %fm + 504
-            %p.2.i18 = offset %fm + 200
-            %r.i18 = call @Rooms.push'u32(%p.i18, %t.i1.i17, %p.2.i18) -> (bool)
-            %t.i18 = not %r.i18
-            if guessed %t.i18 {
-              %c.i18 = const bool true
-              store %c.i18, %fm + 572
-              yield
-            }
-            %c.31 = const u8 3
-            %c.32 = const u32 4
-            %t.30 = add.wrap %cur.42, %c.32
-            %r.43, %r.44, %r.45 = call @Form.part_at(%fm, %t.30) -> (u32, u32, i32)
-            call @Form.call_part(%fm, %top, %cur.34, %cur.35, %cur.36, %cur.37, %cur.38, %cur.39, %cur.40, %cur.41, %cur.42, %cur.43, %cur.44, %c.31, %r.43, %r.44, %r.45, %c.30)
-            yield
-          } else {
-            %c.33 = const u8 3
-            %t.31 = eq %cur.35, %c.33
-            if %t.31 {
-              %t.32 = load u32, %fm + 568
-              %p.i19 = offset %fm + 504
-              %p.2.i19 = offset %fm + 200
-              %r.i19 = call @Rooms.push'u32(%p.i19, %t.32, %p.2.i19) -> (bool)
-              %t.i19 = not %r.i19
-              if guessed %t.i19 {
-                %c.i19 = const bool true
-                store %c.i19, %fm + 572
-                yield
-              }
-              %c.i20 = const u32 0
-              %c.2.i20 = const u8 0
-              %c.3.i20 = const bool false
-              %c.4.i20 = const u32 1
-              %c.5.i20 = const i32 -1
-              %p.i1.i20 = offset %fm + 296
-              %t.i1.i20 = load u32, %p.i1.i20 + 16
-              %p.2.i1.i20 = offset %fm + 296
-              %p.3.i1.i20 = offset %fm + 200
-              %r.i1.i20 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i20, %c.2.i20, %c.3.i20, %c.3.i20, %c.i20, %c.4.i20, %c.4.i20, %c.5.i20, %p.3.i1.i20) -> (bool)
-              %t.2.i1.i20 = not %r.i1.i20
-              if guessed %t.2.i1.i20 {
-                %c.5.i1.i20 = const bool true
-                store %c.5.i1.i20, %fm + 572
-                yield
-              }
-              %p.i21 = offset %fm + 504
-              %p.2.i21 = offset %fm + 200
-              %r.i21 = call @Rooms.push'u32(%p.i21, %t.i1.i20, %p.2.i21) -> (bool)
-              %t.i21 = not %r.i21
-              if guessed %t.i21 {
-                %c.i21 = const bool true
-                store %c.i21, %fm + 572
-                yield
-              }
-              %c.34 = const u32 5
-              %t.33 = add.wrap %cur.42, %c.34
-              %r.47, %r.48, %r.49 = call @Form.part_at(%fm, %t.33) -> (u32, u32, i32)
-              %c.35 = const i32 0
-              %t.34 = ge %r.49, %c.35
-              %t.36 = if %t.34 -> (bool) {
-                %r.50 = prove %r.49, 0, 2147483647
-                %c.i22 = const u32 0
-                %c.2.i22 = const i32 0
-                %t.i22 = ge %r.50, %c.2.i22
-                %t.2.i22 = wrap u32, %r.50
-                %t.3.i22 = select %t.i22, %t.2.i22, %c.i22
-                %p.i23 = offset %fm + 16
-                %c.2.i1.i23 = const u8 94
-                %t.i1.i23 = load ptr, %p.i23 + 80
-                %t.2.i1.i23 = load u64, %p.i23 + 88
-                %t.3.i1.i23 = convert u64, %t.3.i22
-                %t.4.i1.i23 = lt %t.3.i1.i23, %t.2.i1.i23
-                %kept.i1.i23 = if %t.4.i1.i23 -> (u8) {
-                  %t.5.i1.i23 = convert u64, %t.3.i22
-                  %p.i1.i23 = index %t.i1.i23, %t.5.i1.i23, 1
-                  %t.6.i1.i23 = load u8, %p.i1.i23 + 0
-                  yield %t.6.i1.i23
-                } else {
-                  yield %c.2.i1.i23
-                }
-                %c.36 = const u8 75
-                %t.35 = eq %kept.i1.i23, %c.36
-                yield %t.35
-              } else {
-                yield %c.3
-              }
-              if guessed %t.36 {
-                %p.6 = offset %fm + 480
-                %t.37 = load u32, %p.6 + 16
-                %r.53 = prove %r.49, 0, 2147483647
-                %c.i24 = const u32 0
-                %c.2.i24 = const i32 0
-                %t.i24 = ge %r.53, %c.2.i24
-                %t.2.i24 = wrap u32, %r.53
-                %t.3.i24 = select %t.i24, %t.2.i24, %c.i24
-                %r.55 = call @Form.collect(%fm, %t.3.i24) -> (u32)
-                %c.37 = const bool true
-                %c.38 = const u8 4
-                %r.56, %r.57, %r.58 = call @Form.part_at(%fm, %t.37) -> (u32, u32, i32)
-                call @Form.call_part(%fm, %top, %cur.34, %cur.35, %c.37, %cur.37, %cur.38, %t.37, %cur.40, %r.55, %t.37, %cur.43, %cur.44, %c.38, %r.56, %r.57, %r.58, %c.37)
-                yield
-              } else {
-                %c.39 = const u8 6
-                %c.40 = const bool true
-                call @Form.call_part(%fm, %top, %cur.34, %cur.35, %cur.36, %cur.37, %cur.38, %cur.39, %cur.40, %cur.41, %cur.42, %cur.43, %cur.44, %c.39, %r.47, %r.48, %r.49, %c.40)
-                yield
-              }
-              yield
-            } else {
-              %c.41 = const u8 4
-              %t.38 = eq %cur.35, %c.41
-              if %t.38 {
-                %t.39 = load u32, %fm + 568
-                %p.i25 = offset %fm + 504
-                %p.2.i25 = offset %fm + 200
-                %r.i25 = call @Rooms.push'u32(%p.i25, %t.39, %p.2.i25) -> (bool)
-                %t.i25 = not %r.i25
-                if guessed %t.i25 {
-                  %c.i25 = const bool true
-                  store %c.i25, %fm + 572
-                  yield
-                }
-                %c.i26 = const u32 0
-                %c.2.i26 = const u8 0
-                %c.3.i26 = const bool false
-                %c.4.i26 = const u32 1
-                %c.5.i26 = const i32 -1
-                %p.i1.i26 = offset %fm + 296
-                %t.i1.i26 = load u32, %p.i1.i26 + 16
-                %p.2.i1.i26 = offset %fm + 296
-                %p.3.i1.i26 = offset %fm + 200
-                %r.i1.i26 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i26, %c.2.i26, %c.3.i26, %c.3.i26, %c.i26, %c.4.i26, %c.4.i26, %c.5.i26, %p.3.i1.i26) -> (bool)
-                %t.2.i1.i26 = not %r.i1.i26
-                if guessed %t.2.i1.i26 {
-                  %c.5.i1.i26 = const bool true
-                  store %c.5.i1.i26, %fm + 572
-                  yield
-                }
-                %p.i27 = offset %fm + 504
-                %p.2.i27 = offset %fm + 200
-                %r.i27 = call @Rooms.push'u32(%p.i27, %t.i1.i26, %p.2.i27) -> (bool)
-                %t.i27 = not %r.i27
-                if guessed %t.i27 {
-                  %c.i27 = const bool true
-                  store %c.i27, %fm + 572
-                  yield
-                }
-                %c.42 = const u8 5
-                %c.43 = const u32 1
-                %t.40 = add.wrap %cur.42, %c.43
-                %r.60, %r.61, %r.62 = call @Form.part_at(%fm, %t.40) -> (u32, u32, i32)
-                %c.44 = const bool true
-                call @Form.call_part(%fm, %top, %cur.34, %cur.35, %cur.36, %cur.37, %cur.38, %cur.39, %cur.40, %cur.41, %cur.42, %cur.43, %cur.44, %c.42, %r.60, %r.61, %r.62, %c.44)
-                yield
-              } else {
-                %c.45 = const u8 5
-                %t.41 = eq %cur.35, %c.45
-                if %t.41 {
-                  %t.42 = load u32, %fm + 568
-                  %p.i28 = offset %fm + 504
-                  %p.2.i28 = offset %fm + 200
-                  %r.i28 = call @Rooms.push'u32(%p.i28, %t.42, %p.2.i28) -> (bool)
-                  %t.i28 = not %r.i28
-                  if guessed %t.i28 {
-                    %c.i28 = const bool true
-                    store %c.i28, %fm + 572
-                    yield
-                  }
-                  %p.i29 = offset %fm + 456
-                  %c.i30 = const u32 0
-                  %t.i30 = load u32, %p.i29 + 16
-                  %t.2.i30 = ge %top, %t.i30
-                  %left.i30 = if guessed %t.2.i30 -> (u32) {
-                    %c.3.i30 = const u32 3
-                    yield %c.3.i30
-                  } else {
-                    yield %c.i30
-                  }
-                  %here.i30 = eq %left.i30, %c.i30
-                  if %here.i30 {
-                    %t.3.i30 = load ptr, %p.i29 + 0
-                    %t.4.i30 = load u64, %p.i29 + 8
-                    %t.5.i30 = convert u64, %top
-                    %t.6.i30 = lt %t.5.i30, %t.4.i30
-                    %left.2.i30 = if %t.6.i30 -> (u32) {
-                      yield %left.i30
-                    } else {
-                      %c.6.i30 = const u32 3
-                      yield %c.6.i30
-                    }
-                    %here.2.i30 = eq %left.2.i30, %c.i30
-                    if %here.2.i30 {
-                      %t.7.i30 = convert u64, %top
-                      %p.i30 = index %t.3.i30, %t.7.i30, 36
-                      store %cur.34, %p.i30 + 0
-                      store %c.21, %p.i30 + 1
-                      store %cur.36, %p.i30 + 2
-                      store %cur.37, %p.i30 + 4
-                      store %cur.38, %p.i30 + 8
-                      store %cur.39, %p.i30 + 12
-                      store %cur.40, %p.i30 + 16
-                      store %cur.41, %p.i30 + 20
-                      store %cur.42, %p.i30 + 24
-                      store %cur.43, %p.i30 + 28
-                      store %cur.44, %p.i30 + 32
-                      yield
-                    }
-                    yield
-                  }
-                  yield
-                } else {
-                  %t.43 = load u32, %fm + 568
-                  %p.i31 = offset %fm + 504
-                  %p.2.i31 = offset %fm + 200
-                  %r.i31 = call @Rooms.push'u32(%p.i31, %t.43, %p.2.i31) -> (bool)
-                  %t.i31 = not %r.i31
-                  if guessed %t.i31 {
-                    %c.i31 = const bool true
-                    store %c.i31, %fm + 572
-                    yield
-                  }
-                  %p.7 = offset %fm + 504
-                  %t.44 = load u32, %p.7 + 16
-                  %t.45 = convert i64, %t.44
-                  %t.46 = convert i64, %cur.43
-                  %t.47 = sub %t.45, %t.46
-                  %c.46 = const i64 0
-                  %t.48 = ge %t.47, %c.46
-                  %kept.2 = if %t.48 -> (u32) {
-                    %t.49 = prove %t.47, 0, 4294967295
-                    %t.50 = wrap u32, %t.49
-                    yield %t.50
-                  } else {
-                    yield %c
-                  }
-                  %r.63 = call @Form.w_emit_run(%fm, %cur.43, %kept.2) -> (u32)
-                  store %r.63, %fm + 568
-                  %p.8 = offset %fm + 504
-                  store %cur.43, %p.8 + 16
-                  %p.9 = offset %fm + 480
-                  store %cur.44, %p.9 + 16
-                  %p.i32 = offset %fm + 456
-                  store %top, %p.i32 + 16
-                  yield
-                }
-                yield
-              }
-              yield
-            }
-            yield
-          }
+        %here.2.i33 = eq %left.2.i33, %c.i33
+        if %here.2.i33 {
+          %t.7.i33 = convert u64, %top
+          %p.i33 = index %t.3.i33, %t.7.i33, 36
+          store %f'0, %p.i33 + 0
+          store %c.12, %p.i33 + 1
+          store %f'2, %p.i33 + 2
+          store %f'3, %p.i33 + 4
+          store %f'4, %p.i33 + 8
+          store %f'5, %p.i33 + 12
+          store %f'6, %p.i33 + 16
+          store %f'7, %p.i33 + 20
+          store %f'8, %p.i33 + 24
+          store %f'9, %p.i33 + 28
+          store %f'10, %p.i33 + 32
           yield
         }
         yield
@@ -15348,15 +14062,7 @@ fn @Form.build_root(%fm: ptr 576, %root_id: u32) -> (u32) effect node {
   %c.i1 = const u8 0
   %c.2.i1 = const bool false
   %c.3.i1 = const u32 0
-  %p.i2 = offset %fm + 456
-  %p.2.i2 = offset %fm + 200
-  %r.i2 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i2, %c.2, %c.i1, %c.2.i1, %root_id, %c.3.i1, %c.3.i1, %c.3.i1, %c, %c, %c.3.i1, %c.3.i1, %p.2.i2) -> (bool)
-  %t.i2 = not %r.i2
-  if guessed %t.i2 {
-    %c.i2 = const bool true
-    store %c.i2, %fm + 572
-    yield
-  }
+  call @Form.push_bf(%fm, %c.2, %c.i1, %c.2.i1, %root_id, %c.3.i1, %c.3.i1, %c.3.i1, %c, %c, %c.3.i1, %c.3.i1)
   %p = offset %fm + 456
   %t = load u32, %p + 16
   %t.2 = gt %t, %c
@@ -15384,64 +14090,64 @@ fn @Form.build_root(%fm: ptr 576, %root_id: u32) -> (u32) effect node {
       %t.9 = sub %t.8, %c.5
       %p.4 = offset %fm + 456
       %t.10 = prove %t.9, 0, 4294967294
-      %c.i3 = const u32 0
-      %c.2.0.i3 = const u8 0
-      %c.2.1.i3 = const u8 0
-      %c.2.2.i3 = const bool false
-      %c.2.3.i3 = const u32 0
-      %c.2.4.i3 = const u32 0
-      %c.2.5.i3 = const u32 0
-      %c.2.6.i3 = const u32 0
-      %c.2.7.i3 = const u32 0
-      %c.2.8.i3 = const u32 0
-      %c.2.9.i3 = const u32 0
-      %c.2.10.i3 = const u32 0
-      %c.3.i3 = const bool false
-      %t.i3 = load u32, %p.4 + 16
-      %t.2.i3 = ge %t.10, %t.i3
-      %left.i3, %result.0.i3, %result.1.i3, %result.2..i3, %result.3..i3, %result.4..i3, %result.5..i3, %result.6..i3, %result.7..i3, %result.8..i3, %result.9.i3, %result.10.i3, %result.2.i3 = if guessed %t.2.i3 -> (u32, u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32, bool) {
-        %c.4.i3 = const u32 3
-        yield %c.4.i3, %c.2.0.i3, %c.2.1.i3, %c.2.2.i3, %c.2.3.i3, %c.2.4.i3, %c.2.5.i3, %c.2.6.i3, %c.2.7.i3, %c.2.8.i3, %c.2.9.i3, %c.2.10.i3, %c.3.i3
+      %c.i2 = const u32 0
+      %c.2.0.i2 = const u8 0
+      %c.2.1.i2 = const u8 0
+      %c.2.2.i2 = const bool false
+      %c.2.3.i2 = const u32 0
+      %c.2.4.i2 = const u32 0
+      %c.2.5.i2 = const u32 0
+      %c.2.6.i2 = const u32 0
+      %c.2.7.i2 = const u32 0
+      %c.2.8.i2 = const u32 0
+      %c.2.9.i2 = const u32 0
+      %c.2.10.i2 = const u32 0
+      %c.3.i2 = const bool false
+      %t.i2 = load u32, %p.4 + 16
+      %t.2.i2 = ge %t.10, %t.i2
+      %left.i2, %result.0.i2, %result.1.i2, %result.2..i2, %result.3..i2, %result.4..i2, %result.5..i2, %result.6..i2, %result.7..i2, %result.8..i2, %result.9.i2, %result.10.i2, %result.2.i2 = if guessed %t.2.i2 -> (u32, u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32, bool) {
+        %c.4.i2 = const u32 3
+        yield %c.4.i2, %c.2.0.i2, %c.2.1.i2, %c.2.2.i2, %c.2.3.i2, %c.2.4.i2, %c.2.5.i2, %c.2.6.i2, %c.2.7.i2, %c.2.8.i2, %c.2.9.i2, %c.2.10.i2, %c.3.i2
       } else {
-        yield %c.i3, %c.2.0.i3, %c.2.1.i3, %c.2.2.i3, %c.2.3.i3, %c.2.4.i3, %c.2.5.i3, %c.2.6.i3, %c.2.7.i3, %c.2.8.i3, %c.2.9.i3, %c.2.10.i3, %c.3.i3
+        yield %c.i2, %c.2.0.i2, %c.2.1.i2, %c.2.2.i2, %c.2.3.i2, %c.2.4.i2, %c.2.5.i2, %c.2.6.i2, %c.2.7.i2, %c.2.8.i2, %c.2.9.i2, %c.2.10.i2, %c.3.i2
       }
-      %here.i3 = eq %left.i3, %c.i3
-      %result.7.0.i3, %result.7.1.i3, %result.7.2.i3, %result.7.3.i3, %result.7.4.i3, %result.7.5.i3, %result.7.6.i3, %result.7.7.i3, %result.7.8.i3, %result.7.9.i3, %result.7.10.i3, %result.8.i3 = if %here.i3 -> (u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32, bool) {
-        %t.3.i3 = load ptr, %p.4 + 0
-        %t.4.i3 = load u64, %p.4 + 8
-        %t.5.i3 = convert u64, %t.10
-        %t.6.i3 = lt %t.5.i3, %t.4.i3
-        %left.2.i3, %result.3.0.i3, %result.3.1.i3, %result.3.2.i3, %result.3.3.i3, %result.3.4.i3, %result.3.5.i3, %result.3.6.i3, %result.3.7.i3, %result.3.8.i3, %result.3.9.i3, %result.3.10.i3, %result.4.i3 = if %t.6.i3 -> (u32, u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32, bool) {
-          yield %left.i3, %result.0.i3, %result.1.i3, %result.2..i3, %result.3..i3, %result.4..i3, %result.5..i3, %result.6..i3, %result.7..i3, %result.8..i3, %result.9.i3, %result.10.i3, %result.2.i3
+      %here.i2 = eq %left.i2, %c.i2
+      %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2, %result.8.i2 = if %here.i2 -> (u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32, bool) {
+        %t.3.i2 = load ptr, %p.4 + 0
+        %t.4.i2 = load u64, %p.4 + 8
+        %t.5.i2 = convert u64, %t.10
+        %t.6.i2 = lt %t.5.i2, %t.4.i2
+        %left.2.i2, %result.3.0.i2, %result.3.1.i2, %result.3.2.i2, %result.3.3.i2, %result.3.4.i2, %result.3.5.i2, %result.3.6.i2, %result.3.7.i2, %result.3.8.i2, %result.3.9.i2, %result.3.10.i2, %result.4.i2 = if %t.6.i2 -> (u32, u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32, bool) {
+          yield %left.i2, %result.0.i2, %result.1.i2, %result.2..i2, %result.3..i2, %result.4..i2, %result.5..i2, %result.6..i2, %result.7..i2, %result.8..i2, %result.9.i2, %result.10.i2, %result.2.i2
         } else {
-          %c.7.i3 = const u32 3
-          yield %c.7.i3, %c.2.0.i3, %c.2.1.i3, %c.2.2.i3, %c.2.3.i3, %c.2.4.i3, %c.2.5.i3, %c.2.6.i3, %c.2.7.i3, %c.2.8.i3, %c.2.9.i3, %c.2.10.i3, %c.3.i3
+          %c.7.i2 = const u32 3
+          yield %c.7.i2, %c.2.0.i2, %c.2.1.i2, %c.2.2.i2, %c.2.3.i2, %c.2.4.i2, %c.2.5.i2, %c.2.6.i2, %c.2.7.i2, %c.2.8.i2, %c.2.9.i2, %c.2.10.i2, %c.3.i2
         }
-        %here.2.i3 = eq %left.2.i3, %c.i3
-        %result.5.0.i3, %result.5.1.i3, %result.5.2.i3, %result.5.3.i3, %result.5.4.i3, %result.5.5.i3, %result.5.6.i3, %result.5.7.i3, %result.5.8.i3, %result.5.9.i3, %result.5.10.i3, %result.6.i3 = if %here.2.i3 -> (u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32, bool) {
-          %t.7.i3 = convert u64, %t.10
-          %p.i3 = index %t.3.i3, %t.7.i3, 36
-          %t.8.0.i3 = load u8, %p.i3 + 0
-          %t.8.1.i3 = load u8, %p.i3 + 1
-          %t.8.2.i3 = load bool, %p.i3 + 2
-          %t.8.3.i3 = load u32, %p.i3 + 4
-          %t.8.4.i3 = load u32, %p.i3 + 8
-          %t.8.5.i3 = load u32, %p.i3 + 12
-          %t.8.6.i3 = load u32, %p.i3 + 16
-          %t.8.7.i3 = load u32, %p.i3 + 20
-          %t.8.8.i3 = load u32, %p.i3 + 24
-          %t.8.9.i3 = load u32, %p.i3 + 28
-          %t.8.10.i3 = load u32, %p.i3 + 32
-          %c.8.i3 = const bool true
-          yield %t.8.0.i3, %t.8.1.i3, %t.8.2.i3, %t.8.3.i3, %t.8.4.i3, %t.8.5.i3, %t.8.6.i3, %t.8.7.i3, %t.8.8.i3, %t.8.9.i3, %t.8.10.i3, %c.8.i3
+        %here.2.i2 = eq %left.2.i2, %c.i2
+        %result.5.0.i2, %result.5.1.i2, %result.5.2.i2, %result.5.3.i2, %result.5.4.i2, %result.5.5.i2, %result.5.6.i2, %result.5.7.i2, %result.5.8.i2, %result.5.9.i2, %result.5.10.i2, %result.6.i2 = if %here.2.i2 -> (u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32, bool) {
+          %t.7.i2 = convert u64, %t.10
+          %p.i2 = index %t.3.i2, %t.7.i2, 36
+          %t.8.0.i2 = load u8, %p.i2 + 0
+          %t.8.1.i2 = load u8, %p.i2 + 1
+          %t.8.2.i2 = load bool, %p.i2 + 2
+          %t.8.3.i2 = load u32, %p.i2 + 4
+          %t.8.4.i2 = load u32, %p.i2 + 8
+          %t.8.5.i2 = load u32, %p.i2 + 12
+          %t.8.6.i2 = load u32, %p.i2 + 16
+          %t.8.7.i2 = load u32, %p.i2 + 20
+          %t.8.8.i2 = load u32, %p.i2 + 24
+          %t.8.9.i2 = load u32, %p.i2 + 28
+          %t.8.10.i2 = load u32, %p.i2 + 32
+          %c.8.i2 = const bool true
+          yield %t.8.0.i2, %t.8.1.i2, %t.8.2.i2, %t.8.3.i2, %t.8.4.i2, %t.8.5.i2, %t.8.6.i2, %t.8.7.i2, %t.8.8.i2, %t.8.9.i2, %t.8.10.i2, %c.8.i2
         } else {
-          yield %result.3.0.i3, %result.3.1.i3, %result.3.2.i3, %result.3.3.i3, %result.3.4.i3, %result.3.5.i3, %result.3.6.i3, %result.3.7.i3, %result.3.8.i3, %result.3.9.i3, %result.3.10.i3, %result.4.i3
+          yield %result.3.0.i2, %result.3.1.i2, %result.3.2.i2, %result.3.3.i2, %result.3.4.i2, %result.3.5.i2, %result.3.6.i2, %result.3.7.i2, %result.3.8.i2, %result.3.9.i2, %result.3.10.i2, %result.4.i2
         }
-        yield %result.5.0.i3, %result.5.1.i3, %result.5.2.i3, %result.5.3.i3, %result.5.4.i3, %result.5.5.i3, %result.5.6.i3, %result.5.7.i3, %result.5.8.i3, %result.5.9.i3, %result.5.10.i3, %result.6.i3
+        yield %result.5.0.i2, %result.5.1.i2, %result.5.2.i2, %result.5.3.i2, %result.5.4.i2, %result.5.5.i2, %result.5.6.i2, %result.5.7.i2, %result.5.8.i2, %result.5.9.i2, %result.5.10.i2, %result.6.i2
       } else {
-        yield %result.0.i3, %result.1.i3, %result.2..i3, %result.3..i3, %result.4..i3, %result.5..i3, %result.6..i3, %result.7..i3, %result.8..i3, %result.9.i3, %result.10.i3, %result.2.i3
+        yield %result.0.i2, %result.1.i2, %result.2..i2, %result.3..i2, %result.4..i2, %result.5..i2, %result.6..i2, %result.7..i2, %result.8..i2, %result.9.i2, %result.10.i2, %result.2.i2
       }
-      %left.2, %result.2 = if %result.8.i3 -> (u32, u32) {
+      %left.2, %result.2 = if %result.8.i2 -> (u32, u32) {
         yield %c, %result
       } else {
         %t.11 = load u32, %fm + 568
@@ -15450,244 +14156,597 @@ fn @Form.build_root(%fm: ptr 576, %root_id: u32) -> (u32) effect node {
       }
       %here = eq %left.2, %c
       if %here {
-        %c.7 = const u8 1
-        %t.12 = eq %result.7.0.i3, %c.7
+        %t.12 = eq %result.7.0.i2, %c.2
         if %t.12 {
-          %r.24 = call @Form.build_tok(%fm, %result.7.3.i3, %result.7.2.i3) -> (u32)
-          store %r.24, %fm + 568
           %t.13 = prove %t.9, 0, 4294967294
-          %p.i4 = offset %fm + 456
-          store %t.13, %p.i4 + 16
+          call @Form.step_node(%fm, %t.13, %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2)
           yield
         } else {
-          %t.14 = eq %result.7.0.i3, %c.2
+          %c.7 = const u8 3
+          %t.14 = eq %result.7.0.i2, %c.7
           if %t.14 {
             %t.15 = prove %t.9, 0, 4294967294
-            call @Form.step_node(%fm, %t.15, %result.7.0.i3, %result.7.1.i3, %result.7.2.i3, %result.7.3.i3, %result.7.4.i3, %result.7.5.i3, %result.7.6.i3, %result.7.7.i3, %result.7.8.i3, %result.7.9.i3, %result.7.10.i3)
+            %fm.i3 = offset %fm + 0 holds 576
+            %c.i3 = const u32 0
+            %c.2.i3 = const u8 0
+            %c.3.i3 = const bool false
+            %t.i3 = eq %result.7.1.i2, %c.2.i3
+            %cur.i3, %cur.2.i3, %cur.3.i3, %cur.4.i3, %cur.5.i3, %cur.6.i3, %cur.7.i3, %cur.8.i3, %cur.9.i3, %cur.10.i3, %cur.11.i3 = if %t.i3 -> (u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
+              %p.i3 = offset %fm.i3 + 504
+              %t.2.i3 = load u32, %p.i3 + 16
+              yield %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %t.2.i3, %result.7.10.i2
+            } else {
+              %t.3.i3 = load u32, %fm.i3 + 568
+              call @Form.emit(%fm.i3, %t.3.i3)
+              yield %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2
+            }
+            %p.i1.i3 = offset %fm.i3 + 16
+            %c.2.i1.i1.i3 = const u8 94
+            %t.i1.i1.i3 = load ptr, %p.i1.i3 + 80
+            %t.2.i1.i1.i3 = load u64, %p.i1.i3 + 88
+            %t.3.i1.i1.i3 = convert u64, %cur.4.i3
+            %t.4.i1.i1.i3 = lt %t.3.i1.i1.i3, %t.2.i1.i1.i3
+            %kept.i1.i1.i3 = if %t.4.i1.i1.i3 -> (u8) {
+              %t.5.i1.i1.i3 = convert u64, %cur.4.i3
+              %p.i1.i1.i3 = index %t.i1.i1.i3, %t.5.i1.i1.i3, 1
+              %t.6.i1.i1.i3 = load u8, %p.i1.i1.i3 + 0
+              yield %t.6.i1.i1.i3
+            } else {
+              yield %c.2.i1.i1.i3
+            }
+            %t.4.i3 = lt %cur.7.i3, %cur.8.i3
+            %left.4.i3, %cur.54.i3 = if %t.4.i3 -> (u32, u32) {
+              %left.3.i3, %cur.34.i3, %cur.35.i3, %cur.36.i3, %cur.37.i3, %cur.38.i3, %cur.39.i3, %cur.40.i3, %cur.41.i3, %cur.42.i3, %cur.43.i3, %cur.44.i3, %turns.3.i3 = loop bound 4294967296 ends carry(%left.i3: u32 = %c.i3, %cur.12.i3: u8 = %cur.i3, %cur.13.i3: u8 = %cur.2.i3, %cur.14.i3: bool = %cur.3.i3, %cur.15.i3: u32 = %cur.4.i3, %cur.16.i3: u32 = %cur.5.i3, %cur.17.i3: u32 = %cur.6.i3, %cur.18.i3: u32 = %cur.7.i3, %cur.19.i3: u32 = %cur.8.i3, %cur.20.i3: u32 = %cur.9.i3, %cur.21.i3: u32 = %cur.10.i3, %cur.22.i3: u32 = %cur.11.i3, %turns.i3: u32 = %c.i3) -> (u32, u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32, u32) {
+                %c.4.i3 = const u32 4294967295
+                %t.5.i3 = eq %turns.i3, %c.4.i3
+                if %t.5.i3 {
+                  %p.2.i3 = address @Form.'text31b1fb251bbf3e84
+                  fault %p.2.i3
+                  yield
+                }
+                %c.5.i3 = const u32 1
+                %t.6.i3 = add.wrap %turns.i3, %c.5.i3
+                %t.7.i3 = add.wrap %cur.20.i3, %cur.18.i3
+                %c.i2.i3 = const u32 0
+                %t.i2.i3 = load ptr, %fm.i3 + 480
+                %t.2.i2.i3 = load u64, %fm.i3 + 488
+                %c.5.i2.i3 = const i32 -1
+                %t.3.i2.i3 = convert u64, %t.7.i3
+                %t.4.i2.i3 = lt %t.3.i2.i3, %t.2.i2.i3
+                %kept.i2.i3, %kept.2.i2.i3, %kept.3.i2.i3 = if %t.4.i2.i3 -> (u32, u32, i32) {
+                  %t.5.i2.i3 = convert u64, %t.7.i3
+                  %p.i2.i3 = index %t.i2.i3, %t.5.i2.i3, 12
+                  %t.6.i2.i3 = load u32, %p.i2.i3 + 0
+                  %t.7.i2.i3 = load u32, %p.i2.i3 + 4
+                  %t.8.i2.i3 = load i32, %p.i2.i3 + 8
+                  yield %t.6.i2.i3, %t.7.i2.i3, %t.8.i2.i3
+                } else {
+                  yield %c.i2.i3, %c.i2.i3, %c.5.i2.i3
+                }
+                %c.6.i3 = const i32 0
+                %t.8.i3 = gt %cur.18.i3, %c.i3
+                %t.9.i3 = not %cur.14.i3
+                %t.10.i3 = and %t.8.i3, %t.9.i3
+                if guessed %t.10.i3 {
+                  %t.11.i3 = add.wrap %cur.20.i3, %cur.18.i3
+                  %t.12.i3 = sub.wrap %t.11.i3, %c.5.i3
+                  %c.i3.i3 = const u32 0
+                  %t.i3.i3 = load ptr, %fm.i3 + 480
+                  %t.2.i3.i3 = load u64, %fm.i3 + 488
+                  %c.5.i3.i3 = const i32 -1
+                  %t.3.i3.i3 = convert u64, %t.12.i3
+                  %t.4.i3.i3 = lt %t.3.i3.i3, %t.2.i3.i3
+                  %kept.i3.i3, %kept.2.i3.i3, %kept.3.i3.i3 = if %t.4.i3.i3 -> (u32, u32, i32) {
+                    %t.5.i3.i3 = convert u64, %t.12.i3
+                    %p.i3.i3 = index %t.i3.i3, %t.5.i3.i3, 12
+                    %t.6.i3.i3 = load u32, %p.i3.i3 + 0
+                    %t.7.i3.i3 = load u32, %p.i3.i3 + 4
+                    %t.8.i3.i3 = load i32, %p.i3.i3 + 8
+                    yield %t.6.i3.i3, %t.7.i3.i3, %t.8.i3.i3
+                  } else {
+                    yield %c.i3.i3, %c.i3.i3, %c.5.i3.i3
+                  }
+                  %c.i4.i3 = const u32 0
+                  %c.2.i4.i3 = const i32 0
+                  %c.3.i4.i3 = const u8 87
+                  %t.i4.i3 = eq %kept.i1.i1.i3, %c.3.i4.i3
+                  %c.4.i4.i3 = const bool false
+                  %t.3.i4.i3 = if %t.i4.i3 -> (bool) {
+                    %c.i1.i4.i3 = const u8 0
+                    %p.i1.i4.i3 = offset %fm.i3 + 16
+                    %t.i1.i4.i3 = load ptr, %p.i1.i4.i3 + 16
+                    %t.2.i1.i4.i3 = load u64, %p.i1.i4.i3 + 24
+                    %t.3.i1.i4.i3 = convert u64, %kept.2.i3.i3
+                    %t.4.i1.i4.i3 = lt %t.3.i1.i4.i3, %t.2.i1.i4.i3
+                    %kept.i1.i4.i3 = if %t.4.i1.i4.i3 -> (u8) {
+                      %t.5.i1.i4.i3 = convert u64, %kept.2.i3.i3
+                      %p.2.i1.i4.i3 = index %t.i1.i4.i3, %t.5.i1.i4.i3, 1
+                      %t.6.i1.i4.i3 = load u8, %p.2.i1.i4.i3 + 0
+                      yield %t.6.i1.i4.i3
+                    } else {
+                      yield %c.i1.i4.i3
+                    }
+                    %c.5.i4.i3 = const u8 1
+                    %t.2.i4.i3 = eq %kept.i1.i4.i3, %c.5.i4.i3
+                    yield %t.2.i4.i3
+                  } else {
+                    yield %c.4.i4.i3
+                  }
+                  %t.4.i4.i3 = lt %kept.3.i3.i3, %c.2.i4.i3
+                  %t.5.i4.i3 = and %t.3.i4.i3, %t.4.i4.i3
+                  %left.i4.i3, %result.i4.i3 = if guessed %t.5.i4.i3 -> (u32, i32) {
+                    %c.6.i4.i3 = const u32 3
+                    yield %c.6.i4.i3, %c.2.i4.i3
+                  } else {
+                    yield %c.i4.i3, %c.2.i4.i3
+                  }
+                  %here.i4.i3 = eq %left.i4.i3, %c.i4.i3
+                  %result.13.i4.i3 = if %here.i4.i3 -> (i32) {
+                    %t.6.i4.i3 = lt %kept.3.i3.i3, %c.2.i4.i3
+                    %t.8.i4.i3 = if %t.6.i4.i3 -> (bool) {
+                      %c.i2.i4.i3 = const u8 0
+                      %p.i2.i4.i3 = offset %fm.i3 + 16
+                      %t.i2.i4.i3 = load ptr, %p.i2.i4.i3 + 16
+                      %t.2.i2.i4.i3 = load u64, %p.i2.i4.i3 + 24
+                      %t.3.i2.i4.i3 = convert u64, %kept.i3.i3
+                      %t.4.i2.i4.i3 = lt %t.3.i2.i4.i3, %t.2.i2.i4.i3
+                      %kept.i2.i4.i3 = if %t.4.i2.i4.i3 -> (u8) {
+                        %t.5.i2.i4.i3 = convert u64, %kept.i3.i3
+                        %p.2.i2.i4.i3 = index %t.i2.i4.i3, %t.5.i2.i4.i3, 1
+                        %t.6.i2.i4.i3 = load u8, %p.2.i2.i4.i3 + 0
+                        yield %t.6.i2.i4.i3
+                      } else {
+                        yield %c.i2.i4.i3
+                      }
+                      %c.7.i4.i3 = const u8 13
+                      %t.7.i4.i3 = eq %kept.i2.i4.i3, %c.7.i4.i3
+                      yield %t.7.i4.i3
+                    } else {
+                      yield %c.4.i4.i3
+                    }
+                    %left.2.i4.i3, %result.2.i4.i3 = if guessed %t.8.i4.i3 -> (u32, i32) {
+                      %c.8.i4.i3 = const u32 3
+                      yield %c.8.i4.i3, %c.2.i4.i3
+                    } else {
+                      yield %left.i4.i3, %result.i4.i3
+                    }
+                    %here.2.i4.i3 = eq %left.2.i4.i3, %c.i4.i3
+                    %result.12.i4.i3 = if %here.2.i4.i3 -> (i32) {
+                      %c.i3.i4.i3 = const u8 0
+                      %p.i3.i4.i3 = offset %fm.i3 + 16
+                      %t.i3.i4.i3 = load ptr, %p.i3.i4.i3 + 16
+                      %t.2.i3.i4.i3 = load u64, %p.i3.i4.i3 + 24
+                      %t.3.i3.i4.i3 = convert u64, %kept.i2.i3
+                      %t.4.i3.i4.i3 = lt %t.3.i3.i4.i3, %t.2.i3.i4.i3
+                      %kept.i3.i4.i3 = if %t.4.i3.i4.i3 -> (u8) {
+                        %t.5.i3.i4.i3 = convert u64, %kept.i2.i3
+                        %p.2.i3.i4.i3 = index %t.i3.i4.i3, %t.5.i3.i4.i3, 1
+                        %t.6.i3.i4.i3 = load u8, %p.2.i3.i4.i3 + 0
+                        yield %t.6.i3.i4.i3
+                      } else {
+                        yield %c.i3.i4.i3
+                      }
+                      %c.10.i4.i3 = const u8 11
+                      %t.9.i4.i3 = eq %kept.i3.i4.i3, %c.10.i4.i3
+                      %c.11.i4.i3 = const u8 12
+                      %t.10.i4.i3 = eq %kept.i3.i4.i3, %c.11.i4.i3
+                      %t.11.i4.i3 = or %t.9.i4.i3, %t.10.i4.i3
+                      %c.12.i4.i3 = const u8 13
+                      %t.12.i4.i3 = eq %kept.i3.i4.i3, %c.12.i4.i3
+                      %t.13.i4.i3 = or %t.11.i4.i3, %t.12.i4.i3
+                      %c.13.i4.i3 = const u8 20
+                      %t.14.i4.i3 = eq %kept.i3.i4.i3, %c.13.i4.i3
+                      %t.15.i4.i3 = or %t.13.i4.i3, %t.14.i4.i3
+                      %c.14.i4.i3 = const u8 6
+                      %t.16.i4.i3 = eq %kept.i3.i4.i3, %c.14.i4.i3
+                      %t.17.i4.i3 = or %t.15.i4.i3, %t.16.i4.i3
+                      %c.15.i4.i3 = const u8 10
+                      %t.18.i4.i3 = eq %kept.i3.i4.i3, %c.15.i4.i3
+                      %t.19.i4.i3 = or %t.17.i4.i3, %t.18.i4.i3
+                      %c.16.i4.i3 = const u8 15
+                      %t.20.i4.i3 = eq %kept.i3.i4.i3, %c.16.i4.i3
+                      %t.21.i4.i3 = or %t.19.i4.i3, %t.20.i4.i3
+                      %c.17.i4.i3 = const u8 16
+                      %t.22.i4.i3 = eq %kept.i3.i4.i3, %c.17.i4.i3
+                      %t.23.i4.i3 = or %t.21.i4.i3, %t.22.i4.i3
+                      %left.3.i4.i3, %result.3.i4.i3 = if %t.23.i4.i3 -> (u32, i32) {
+                        %c.18.i4.i3 = const i32 -1
+                        %c.19.i4.i3 = const u32 3
+                        yield %c.19.i4.i3, %c.18.i4.i3
+                      } else {
+                        yield %left.2.i4.i3, %result.2.i4.i3
+                      }
+                      %here.3.i4.i3 = eq %left.3.i4.i3, %c.i4.i3
+                      %result.11.i4.i3 = if %here.3.i4.i3 -> (i32) {
+                        %c.i4.i4.i3 = const u8 0
+                        %p.i4.i4.i3 = offset %fm.i3 + 16
+                        %t.i4.i4.i3 = load ptr, %p.i4.i4.i3 + 16
+                        %t.2.i4.i4.i3 = load u64, %p.i4.i4.i3 + 24
+                        %t.3.i4.i4.i3 = convert u64, %kept.i3.i3
+                        %t.4.i4.i4.i3 = lt %t.3.i4.i4.i3, %t.2.i4.i4.i3
+                        %kept.i4.i4.i3 = if %t.4.i4.i4.i3 -> (u8) {
+                          %t.5.i4.i4.i3 = convert u64, %kept.i3.i3
+                          %p.2.i4.i4.i3 = index %t.i4.i4.i3, %t.5.i4.i4.i3, 1
+                          %t.6.i4.i4.i3 = load u8, %p.2.i4.i4.i3 + 0
+                          yield %t.6.i4.i4.i3
+                        } else {
+                          yield %c.i4.i4.i3
+                        }
+                        %t.24.i4.i3 = lt %kept.3.i3.i3, %c.2.i4.i3
+                        %c.20.i4.i3 = const u8 5
+                        %t.25.i4.i3 = eq %kept.i4.i4.i3, %c.20.i4.i3
+                        %c.21.i4.i3 = const u8 9
+                        %t.26.i4.i3 = eq %kept.i4.i4.i3, %c.21.i4.i3
+                        %t.27.i4.i3 = or %t.25.i4.i3, %t.26.i4.i3
+                        %c.22.i4.i3 = const u8 14
+                        %t.28.i4.i3 = eq %kept.i4.i4.i3, %c.22.i4.i3
+                        %t.29.i4.i3 = or %t.27.i4.i3, %t.28.i4.i3
+                        %t.30.i4.i3 = eq %kept.i4.i4.i3, %c.16.i4.i3
+                        %t.31.i4.i3 = or %t.29.i4.i3, %t.30.i4.i3
+                        %t.32.i4.i3 = eq %kept.i4.i4.i3, %c.17.i4.i3
+                        %t.33.i4.i3 = or %t.31.i4.i3, %t.32.i4.i3
+                        %t.34.i4.i3 = and %t.24.i4.i3, %t.33.i4.i3
+                        %left.4.i4.i3, %result.4.i4.i3 = if guessed %t.34.i4.i3 -> (u32, i32) {
+                          %c.23.i4.i3 = const i32 -1
+                          %c.24.i4.i3 = const u32 3
+                          yield %c.24.i4.i3, %c.23.i4.i3
+                        } else {
+                          yield %left.3.i4.i3, %result.3.i4.i3
+                        }
+                        %here.4.i4.i3 = eq %left.4.i4.i3, %c.i4.i3
+                        %result.10.i4.i3 = if %here.4.i4.i3 -> (i32) {
+                          %t.35.i4.i3 = eq %kept.i3.i4.i3, %c.22.i4.i3
+                          %t.36.i4.i3 = lt %kept.3.i2.i3, %c.2.i4.i3
+                          %t.37.i4.i3 = and %t.35.i4.i3, %t.36.i4.i3
+                          %left.5.i4.i3, %result.5.i4.i3 = if guessed %t.37.i4.i3 -> (u32, i32) {
+                            %c.25.i4.i3 = const i32 -1
+                            %c.26.i4.i3 = const u32 3
+                            yield %c.26.i4.i3, %c.25.i4.i3
+                          } else {
+                            yield %left.4.i4.i3, %result.4.i4.i3
+                          }
+                          %here.5.i4.i3 = eq %left.5.i4.i3, %c.i4.i3
+                          %result.9.i4.i3 = if %here.5.i4.i3 -> (i32) {
+                            %t.38.i4.i3 = ge %kept.3.i2.i3, %c.2.i4.i3
+                            %left.7.i4.i3, %result.7.i4.i3 = if guessed %t.38.i4.i3 -> (u32, i32) {
+                              %b'2.2.i4.i3 = prove %kept.3.i2.i3, 0, 2147483647
+                              %c.i5.i4.i3 = const u32 0
+                              %c.2.i5.i4.i3 = const i32 0
+                              %t.i5.i4.i3 = ge %b'2.2.i4.i3, %c.2.i5.i4.i3
+                              %t.2.i5.i4.i3 = wrap u32, %b'2.2.i4.i3
+                              %t.3.i5.i4.i3 = select %t.i5.i4.i3, %t.2.i5.i4.i3, %c.i5.i4.i3
+                              %p.i6.i4.i3 = offset %fm.i3 + 16
+                              %c.2.i1.i6.i4.i3 = const u8 94
+                              %t.i1.i6.i4.i3 = load ptr, %p.i6.i4.i3 + 80
+                              %t.2.i1.i6.i4.i3 = load u64, %p.i6.i4.i3 + 88
+                              %t.3.i1.i6.i4.i3 = convert u64, %t.3.i5.i4.i3
+                              %t.4.i1.i6.i4.i3 = lt %t.3.i1.i6.i4.i3, %t.2.i1.i6.i4.i3
+                              %kept.i1.i6.i4.i3 = if %t.4.i1.i6.i4.i3 -> (u8) {
+                                %t.5.i1.i6.i4.i3 = convert u64, %t.3.i5.i4.i3
+                                %p.i1.i6.i4.i3 = index %t.i1.i6.i4.i3, %t.5.i1.i6.i4.i3, 1
+                                %t.6.i1.i6.i4.i3 = load u8, %p.i1.i6.i4.i3 + 0
+                                yield %t.6.i1.i6.i4.i3
+                              } else {
+                                yield %c.2.i1.i6.i4.i3
+                              }
+                              %c.27.i4.i3 = const u8 78
+                              %t.39.i4.i3 = eq %kept.i1.i6.i4.i3, %c.27.i4.i3
+                              %c.28.i4.i3 = const u8 21
+                              %t.40.i4.i3 = eq %kept.i1.i6.i4.i3, %c.28.i4.i3
+                              %t.41.i4.i3 = or %t.39.i4.i3, %t.40.i4.i3
+                              %left.6.i4.i3, %result.6.i4.i3 = if %t.41.i4.i3 -> (u32, i32) {
+                                %c.29.i4.i3 = const i32 -1
+                                %c.30.i4.i3 = const u32 3
+                                yield %c.30.i4.i3, %c.29.i4.i3
+                              } else {
+                                yield %left.5.i4.i3, %result.5.i4.i3
+                              }
+                              yield %left.6.i4.i3, %result.6.i4.i3
+                            } else {
+                              yield %left.5.i4.i3, %result.5.i4.i3
+                            }
+                            %here.6.i4.i3 = eq %left.7.i4.i3, %c.i4.i3
+                            %result.8.i4.i3 = if %here.6.i4.i3 -> (i32) {
+                              %t.42.i4.i3 = eq %kept.i1.i1.i3, %c.22.i4.i3
+                              %c.31.i4.i3 = const u8 8
+                              %t.43.i4.i3 = eq %kept.i1.i1.i3, %c.31.i4.i3
+                              %t.44.i4.i3 = or %t.42.i4.i3, %t.43.i4.i3
+                              %c.32.i4.i3 = const u8 61
+                              %t.45.i4.i3 = eq %kept.i1.i1.i3, %c.32.i4.i3
+                              %t.46.i4.i3 = or %t.44.i4.i3, %t.45.i4.i3
+                              %t.47.i4.i3 = eq %kept.i3.i4.i3, %c.20.i4.i3
+                              %t.48.i4.i3 = and %t.46.i4.i3, %t.47.i4.i3
+                              %c.33.i4.i3 = const i32 -1
+                              %c.34.i4.i3 = const u8 56
+                              %t.49.i4.i3 = eq %kept.i1.i1.i3, %c.34.i4.i3
+                              %c.35.i4.i3 = const u8 21
+                              %t.50.i4.i3 = eq %kept.i3.i4.i3, %c.35.i4.i3
+                              %t.51.i4.i3 = and %t.49.i4.i3, %t.50.i4.i3
+                              %t.52.i4.i3 = lt %kept.3.i3.i3, %c.2.i4.i3
+                              %t.53.i4.i3 = and %t.51.i4.i3, %t.52.i4.i3
+                              %c.36.i4.i3 = const u8 90
+                              %t.54.i4.i3 = eq %kept.i1.i1.i3, %c.36.i4.i3
+                              %t.55.i4.i3 = or %t.53.i4.i3, %t.54.i4.i3
+                              %c.37.i4.i3 = const u8 81
+                              %t.56.i4.i3 = eq %kept.i1.i1.i3, %c.37.i4.i3
+                              %t.57.i4.i3 = or %t.55.i4.i3, %t.56.i4.i3
+                              %c.38.i4.i3 = const u8 82
+                              %t.58.i4.i3 = eq %kept.i1.i1.i3, %c.38.i4.i3
+                              %t.59.i4.i3 = or %t.57.i4.i3, %t.58.i4.i3
+                              %c.39.i4.i3 = const u8 73
+                              %t.60.i4.i3 = eq %kept.i1.i1.i3, %c.39.i4.i3
+                              %c.40.i4.i3 = const u8 1
+                              %t.61.i4.i3 = ne %kept.i4.i4.i3, %c.40.i4.i3
+                              %t.62.i4.i3 = and %t.60.i4.i3, %t.61.i4.i3
+                              %t.63.i4.i3 = or %t.59.i4.i3, %t.62.i4.i3
+                              %c.41.i4.i3 = const u8 86
+                              %t.64.i4.i3 = eq %kept.i1.i1.i3, %c.41.i4.i3
+                              %t.65.i4.i3 = ne %kept.i4.i4.i3, %c.10.i4.i3
+                              %t.66.i4.i3 = and %t.64.i4.i3, %t.65.i4.i3
+                              %t.67.i4.i3 = or %t.63.i4.i3, %t.66.i4.i3
+                              %t.68.i4.i3 = select %t.67.i4.i3, %c.33.i4.i3, %c.2.i4.i3
+                              %t.69.i4.i3 = select %t.48.i4.i3, %c.33.i4.i3, %t.68.i4.i3
+                              yield %t.69.i4.i3
+                            } else {
+                              yield %result.7.i4.i3
+                            }
+                            yield %result.8.i4.i3
+                          } else {
+                            yield %result.5.i4.i3
+                          }
+                          yield %result.9.i4.i3
+                        } else {
+                          yield %result.4.i4.i3
+                        }
+                        yield %result.10.i4.i3
+                      } else {
+                        yield %result.3.i4.i3
+                      }
+                      yield %result.11.i4.i3
+                    } else {
+                      yield %result.2.i4.i3
+                    }
+                    yield %result.12.i4.i3
+                  } else {
+                    yield %result.i4.i3
+                  }
+                  %t.13.i3 = eq %result.13.i4.i3, %c.6.i3
+                  if %t.13.i3 {
+                    %c.i5.i3 = const u32 0
+                    %c.2.i5.i3 = const u8 0
+                    %c.3.i5.i3 = const bool false
+                    %c.4.i5.i3 = const u32 1
+                    %c.5.i5.i3 = const i32 -1
+                    %r.i5.i3 = call @Form.doc(%fm.i3, %c.2.i5.i3, %c.3.i5.i3, %c.3.i5.i3, %c.i5.i3, %c.4.i5.i3, %c.4.i5.i3, %c.5.i5.i3) -> (u32)
+                    call @Form.emit(%fm.i3, %r.i5.i3)
+                    yield
+                  }
+                  yield
+                }
+                %t.14.i3 = add %cur.18.i3, %c.5.i3
+                %t.15.i3 = ge %kept.3.i2.i3, %c.6.i3
+                %left.2.i3 = if guessed %t.15.i3 -> (u32) {
+                  %c.7.i3 = const u8 1
+                  call @Form.call_part(%fm.i3, %t.15, %cur.12.i3, %cur.13.i3, %cur.14.i3, %cur.15.i3, %cur.16.i3, %cur.17.i3, %t.14.i3, %cur.19.i3, %cur.20.i3, %cur.21.i3, %cur.22.i3, %c.7.i3, %kept.i2.i3, %kept.2.i2.i3, %kept.3.i2.i3)
+                  %c.8.i3 = const u32 3
+                  yield %c.8.i3
+                } else {
+                  yield %c.i3
+                }
+                %here.i3 = eq %left.2.i3, %c.i3
+                if %here.i3 {
+                  %c.9.i3 = const bool true
+                  %r.10.i3 = call @Form.build_tok(%fm.i3, %kept.i2.i3, %c.9.i3) -> (u32)
+                  call @Form.emit(%fm.i3, %r.10.i3)
+                  yield
+                }
+                %c.10.i3 = const u32 2
+                %stays.i3 = lt %left.2.i3, %c.10.i3
+                %more.i3, %cur.23.i3, %cur.24.i3, %cur.25.i3, %cur.26.i3, %cur.27.i3, %cur.28.i3, %cur.29.i3, %cur.30.i3, %cur.31.i3, %cur.32.i3, %cur.33.i3, %turns.2.i3 = if %stays.i3 -> (bool, u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32, u32) {
+                  %t.16.i3 = lt %t.14.i3, %cur.19.i3
+                  yield %t.16.i3, %cur.12.i3, %cur.13.i3, %cur.14.i3, %cur.15.i3, %cur.16.i3, %cur.17.i3, %t.14.i3, %cur.19.i3, %cur.20.i3, %cur.21.i3, %cur.22.i3, %t.6.i3
+                } else {
+                  yield %c.3.i3, %cur.12.i3, %cur.13.i3, %cur.14.i3, %cur.15.i3, %cur.16.i3, %cur.17.i3, %t.14.i3, %cur.19.i3, %cur.20.i3, %cur.21.i3, %cur.22.i3, %t.6.i3
+                }
+                next %left.2.i3, %cur.23.i3, %cur.24.i3, %cur.25.i3, %cur.26.i3, %cur.27.i3, %cur.28.i3, %cur.29.i3, %cur.30.i3, %cur.31.i3, %cur.32.i3, %cur.33.i3, %turns.2.i3 while %more.i3
+              }
+              yield %left.3.i3, %cur.43.i3
+            } else {
+              yield %c.i3, %cur.10.i3
+            }
+            %c.11.i3 = const u32 3
+            %returned.i3 = eq %left.4.i3, %c.11.i3
+            %left.5.i3 = select %returned.i3, %c.11.i3, %c.i3
+            %here.2.i3 = eq %left.5.i3, %c.i3
+            if %here.2.i3 {
+              %r.11.i3 = call @Form.w_emit_one(%fm.i3, %cur.54.i3) -> (u32)
+              store %r.11.i3, %fm.i3 + 568
+              %p.3.i3 = offset %fm.i3 + 504
+              store %cur.54.i3, %p.3.i3 + 16
+              %p.i6.i3 = offset %fm.i3 + 456
+              store %t.15, %p.i6.i3 + 16
+              yield
+            }
             yield
           } else {
             %c.8 = const u8 4
-            %t.16 = eq %result.7.0.i3, %c.8
+            %t.16 = eq %result.7.0.i2, %c.8
             if %t.16 {
               %t.17 = prove %t.9, 0, 4294967294
-              call @Form.step_words(%fm, %t.17, %result.7.0.i3, %result.7.1.i3, %result.7.2.i3, %result.7.3.i3, %result.7.4.i3, %result.7.5.i3, %result.7.6.i3, %result.7.7.i3, %result.7.8.i3, %result.7.9.i3, %result.7.10.i3)
-              yield
-            } else {
-              %c.9 = const u8 5
-              %t.18 = eq %result.7.0.i3, %c.9
-              if %t.18 {
-                %t.19 = prove %t.9, 0, 4294967294
-                %c.i5 = const u32 0
-                %c.2.i5 = const u8 0
-                %t.i5 = eq %result.7.1.i3, %c.2.i5
-                if %t.i5 {
-                  %p.i5 = offset %fm + 504
-                  %t.2.i5 = load u32, %p.i5 + 16
-                  %c.4.i5 = const u8 1
-                  %p.i1.i5 = offset %fm + 456
-                  %c.i2.i5 = const u32 0
-                  %t.i2.i5 = load u32, %p.i1.i5 + 16
-                  %t.2.i2.i5 = ge %t.19, %t.i2.i5
-                  %left.i2.i5 = if guessed %t.2.i2.i5 -> (u32) {
-                    %c.3.i2.i5 = const u32 3
-                    yield %c.3.i2.i5
+              %c.i4 = const u32 0
+              %c.2.i4 = const u8 0
+              %t.i4 = eq %result.7.1.i2, %c.2.i4
+              if %t.i4 {
+                %p.i4 = offset %fm + 504
+                %t.2.i4 = load u32, %p.i4 + 16
+                %c.4.i4 = const u8 1
+                %p.i1.i4 = offset %fm + 456
+                %c.i2.i4 = const u32 0
+                %t.i2.i4 = load u32, %p.i1.i4 + 16
+                %t.2.i2.i4 = ge %t.17, %t.i2.i4
+                %left.i2.i4 = if guessed %t.2.i2.i4 -> (u32) {
+                  %c.3.i2.i4 = const u32 3
+                  yield %c.3.i2.i4
+                } else {
+                  yield %c.i2.i4
+                }
+                %here.i2.i4 = eq %left.i2.i4, %c.i2.i4
+                if %here.i2.i4 {
+                  %t.3.i2.i4 = load ptr, %p.i1.i4 + 0
+                  %t.4.i2.i4 = load u64, %p.i1.i4 + 8
+                  %t.5.i2.i4 = convert u64, %t.17
+                  %t.6.i2.i4 = lt %t.5.i2.i4, %t.4.i2.i4
+                  %left.2.i2.i4 = if %t.6.i2.i4 -> (u32) {
+                    yield %left.i2.i4
                   } else {
-                    yield %c.i2.i5
+                    %c.6.i2.i4 = const u32 3
+                    yield %c.6.i2.i4
                   }
-                  %here.i2.i5 = eq %left.i2.i5, %c.i2.i5
-                  if %here.i2.i5 {
-                    %t.3.i2.i5 = load ptr, %p.i1.i5 + 0
-                    %t.4.i2.i5 = load u64, %p.i1.i5 + 8
-                    %t.5.i2.i5 = convert u64, %t.19
-                    %t.6.i2.i5 = lt %t.5.i2.i5, %t.4.i2.i5
-                    %left.2.i2.i5 = if %t.6.i2.i5 -> (u32) {
-                      yield %left.i2.i5
+                  %here.2.i2.i4 = eq %left.2.i2.i4, %c.i2.i4
+                  if %here.2.i2.i4 {
+                    %t.7.i2.i4 = convert u64, %t.17
+                    %p.i2.i4 = index %t.3.i2.i4, %t.7.i2.i4, 36
+                    store %result.7.0.i2, %p.i2.i4 + 0
+                    store %c.4.i4, %p.i2.i4 + 1
+                    store %result.7.2.i2, %p.i2.i4 + 2
+                    store %result.7.3.i2, %p.i2.i4 + 4
+                    store %result.7.4.i2, %p.i2.i4 + 8
+                    store %result.7.5.i2, %p.i2.i4 + 12
+                    store %c.i4, %p.i2.i4 + 16
+                    store %result.7.7.i2, %p.i2.i4 + 20
+                    store %result.7.8.i2, %p.i2.i4 + 24
+                    store %t.2.i4, %p.i2.i4 + 28
+                    store %result.7.10.i2, %p.i2.i4 + 32
+                    yield
+                  }
+                  yield
+                }
+                yield
+              } else {
+                %c.5.i4 = const u8 1
+                %t.3.i4 = eq %result.7.1.i2, %c.5.i4
+                if %t.3.i4 {
+                  %t.4.i4 = ge %result.7.6.i2, %result.7.7.i2
+                  %left.i4 = if guessed %t.4.i4 -> (u32) {
+                    %p.2.i4 = offset %fm + 504
+                    %t.5.i4 = load u32, %p.2.i4 + 16
+                    %t.6.i4 = convert i64, %t.5.i4
+                    %t.7.i4 = convert i64, %result.7.9.i2
+                    %t.8.i4 = sub %t.6.i4, %t.7.i4
+                    %c.6.i4 = const i64 0
+                    %t.9.i4 = ge %t.8.i4, %c.6.i4
+                    %kept.i4 = if %t.9.i4 -> (u32) {
+                      %t.10.i4 = prove %t.8.i4, 0, 4294967295
+                      %t.11.i4 = wrap u32, %t.10.i4
+                      yield %t.11.i4
                     } else {
-                      %c.6.i2.i5 = const u32 3
-                      yield %c.6.i2.i5
+                      yield %c.i4
                     }
-                    %here.2.i2.i5 = eq %left.2.i2.i5, %c.i2.i5
-                    if %here.2.i2.i5 {
-                      %t.7.i2.i5 = convert u64, %t.19
-                      %p.i2.i5 = index %t.3.i2.i5, %t.7.i2.i5, 36
-                      store %result.7.0.i3, %p.i2.i5 + 0
-                      store %c.4.i5, %p.i2.i5 + 1
-                      store %result.7.2.i3, %p.i2.i5 + 2
-                      store %result.7.3.i3, %p.i2.i5 + 4
-                      store %result.7.4.i3, %p.i2.i5 + 8
-                      store %result.7.5.i3, %p.i2.i5 + 12
-                      store %c.i5, %p.i2.i5 + 16
-                      store %result.7.7.i3, %p.i2.i5 + 20
-                      store %result.7.8.i3, %p.i2.i5 + 24
-                      store %t.2.i5, %p.i2.i5 + 28
-                      store %result.7.10.i3, %p.i2.i5 + 32
+                    %r.i4 = call @Form.w_emit_run(%fm, %result.7.9.i2, %kept.i4) -> (u32)
+                    store %r.i4, %fm + 568
+                    %p.3.i4 = offset %fm + 504
+                    store %result.7.9.i2, %p.3.i4 + 16
+                    %p.i3.i4 = offset %fm + 456
+                    store %t.17, %p.i3.i4 + 16
+                    %c.7.i4 = const u32 3
+                    yield %c.7.i4
+                  } else {
+                    yield %c.i4
+                  }
+                  %here.i4 = eq %left.i4, %c.i4
+                  if %here.i4 {
+                    %t.12.i4 = add.wrap %result.7.8.i2, %result.7.6.i2
+                    %c.i5 = const u32 0
+                    %t.i5 = load ptr, %fm + 480
+                    %t.2.i5 = load u64, %fm + 488
+                    %c.5.i5 = const i32 -1
+                    %t.3.i5 = convert u64, %t.12.i4
+                    %t.4.i5 = lt %t.3.i5, %t.2.i5
+                    %kept.i5, %kept.2.i5, %kept.3.i5 = if %t.4.i5 -> (u32, u32, i32) {
+                      %t.5.i5 = convert u64, %t.12.i4
+                      %p.i5 = index %t.i5, %t.5.i5, 12
+                      %t.6.i5 = load u32, %p.i5 + 0
+                      %t.7.i5 = load u32, %p.i5 + 4
+                      %t.8.i5 = load i32, %p.i5 + 8
+                      yield %t.6.i5, %t.7.i5, %t.8.i5
+                    } else {
+                      yield %c.i5, %c.i5, %c.5.i5
+                    }
+                    %t.13.i4 = gt %result.7.6.i2, %c.i4
+                    if guessed %t.13.i4 {
+                      %r.5.i4 = call @Form.next_line_doc(%fm, %kept.i5) -> (u32)
+                      call @Form.emit(%fm, %r.5.i4)
                       yield
                     }
+                    %t.i4.i4 = load ptr, %fm + 416
+                    %t.2.i4.i4 = load u64, %fm + 424
+                    %t.3.i4.i4 = prove %t.2.i4.i4, 0, 1073741823
+                    %t.4.i4.i4 = wrap u32, %t.3.i4.i4
+                    %t.5.i4.i4 = lt %kept.2.i5, %t.4.i4.i4
+                    if guessed %t.5.i4.i4 {
+                      %t.6.i4.i4 = convert u64, %kept.2.i5
+                      %p.i4.i4 = index %t.i4.i4, %t.6.i4.i4, 4
+                      %c.2.i1.i4.i4 = const u32 2147483647
+                      %t.i1.i4.i4 = le %kept.i5, %c.2.i1.i4.i4
+                      %t.2.i1.i4.i4 = wrap i32, %kept.i5
+                      %c.3.i1.i4.i4 = const i32 2147483647
+                      %t.3.i1.i4.i4 = select %t.i1.i4.i4, %t.2.i1.i4.i4, %c.3.i1.i4.i4
+                      store %t.3.i1.i4.i4, %p.i4.i4 + 0
+                      yield
+                    }
+                    %c.i5.i4 = const u32 0
+                    %c.2.i5.i4 = const u8 9
+                    %c.3.i5.i4 = const bool false
+                    %c.4.i5.i4 = const i32 -1
+                    %r.i5.i4 = call @Form.doc(%fm, %c.2.i5.i4, %c.3.i5.i4, %c.3.i5.i4, %kept.i5, %c.i5.i4, %c.i5.i4, %c.4.i5.i4) -> (u32)
+                    call @Form.emit(%fm, %r.i5.i4)
+                    %c.9.i4 = const u32 1
+                    %t.14.i4 = add %result.7.6.i2, %c.9.i4
+                    %c.10.i4 = const u8 2
+                    call @Form.call_part(%fm, %t.17, %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %t.14.i4, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2, %c.10.i4, %kept.i5, %kept.2.i5, %kept.3.i5)
                     yield
                   }
                   yield
                 } else {
-                  %c.5.i5 = const u8 1
-                  %t.3.i5 = eq %result.7.1.i3, %c.5.i5
-                  if %t.3.i5 {
-                    %t.4.i5 = ge %result.7.6.i3, %result.7.7.i3
-                    %left.i5 = if guessed %t.4.i5 -> (u32) {
-                      %p.2.i5 = offset %fm + 504
-                      %t.5.i5 = load u32, %p.2.i5 + 16
-                      %t.6.i5 = convert i64, %t.5.i5
-                      %t.7.i5 = convert i64, %result.7.9.i3
-                      %t.8.i5 = sub %t.6.i5, %t.7.i5
-                      %c.6.i5 = const i64 0
-                      %t.9.i5 = ge %t.8.i5, %c.6.i5
-                      %kept.i5 = if %t.9.i5 -> (u32) {
-                        %t.10.i5 = prove %t.8.i5, 0, 4294967295
-                        %t.11.i5 = wrap u32, %t.10.i5
-                        yield %t.11.i5
-                      } else {
-                        yield %c.i5
-                      }
-                      %r.i5 = call @Form.w_emit_run(%fm, %result.7.9.i3, %kept.i5) -> (u32)
-                      store %r.i5, %fm + 568
-                      %p.3.i5 = offset %fm + 504
-                      store %result.7.9.i3, %p.3.i5 + 16
-                      %p.i3.i5 = offset %fm + 456
-                      store %t.19, %p.i3.i5 + 16
-                      %c.7.i5 = const u32 3
-                      yield %c.7.i5
-                    } else {
-                      yield %c.i5
-                    }
-                    %here.i5 = eq %left.i5, %c.i5
-                    if %here.i5 {
-                      %t.12.i5 = add.wrap %result.7.8.i3, %result.7.6.i3
-                      %c.i6 = const u32 0
-                      %t.i6 = load ptr, %fm + 480
-                      %t.2.i6 = load u64, %fm + 488
-                      %c.5.i6 = const i32 -1
-                      %t.3.i6 = convert u64, %t.12.i5
-                      %t.4.i6 = lt %t.3.i6, %t.2.i6
-                      %kept.i6, %kept.2.i6, %kept.3.i6 = if %t.4.i6 -> (u32, u32, i32) {
-                        %t.5.i6 = convert u64, %t.12.i5
-                        %p.i6 = index %t.i6, %t.5.i6, 12
-                        %t.6.i6 = load u32, %p.i6 + 0
-                        %t.7.i6 = load u32, %p.i6 + 4
-                        %t.8.i6 = load i32, %p.i6 + 8
-                        yield %t.6.i6, %t.7.i6, %t.8.i6
-                      } else {
-                        yield %c.i6, %c.i6, %c.5.i6
-                      }
-                      %t.13.i5 = gt %result.7.6.i3, %c.i5
-                      if guessed %t.13.i5 {
-                        %r.5.i5 = call @Form.next_line_doc(%fm, %kept.i6) -> (u32)
-                        %p.i4.i5 = offset %fm + 504
-                        %p.2.i4.i5 = offset %fm + 200
-                        %r.i4.i5 = call @Rooms.push'u32(%p.i4.i5, %r.5.i5, %p.2.i4.i5) -> (bool)
-                        %t.i4.i5 = not %r.i4.i5
-                        if guessed %t.i4.i5 {
-                          %c.i4.i5 = const bool true
-                          store %c.i4.i5, %fm + 572
-                          yield
-                        }
-                        yield
-                      }
-                      %t.i5.i5 = load ptr, %fm + 416
-                      %t.2.i5.i5 = load u64, %fm + 424
-                      %t.3.i5.i5 = prove %t.2.i5.i5, 0, 1073741823
-                      %t.4.i5.i5 = wrap u32, %t.3.i5.i5
-                      %t.5.i5.i5 = lt %kept.2.i6, %t.4.i5.i5
-                      if guessed %t.5.i5.i5 {
-                        %t.6.i5.i5 = convert u64, %kept.2.i6
-                        %p.i5.i5 = index %t.i5.i5, %t.6.i5.i5, 4
-                        %c.2.i1.i5.i5 = const u32 2147483647
-                        %t.i1.i5.i5 = le %kept.i6, %c.2.i1.i5.i5
-                        %t.2.i1.i5.i5 = wrap i32, %kept.i6
-                        %c.3.i1.i5.i5 = const i32 2147483647
-                        %t.3.i1.i5.i5 = select %t.i1.i5.i5, %t.2.i1.i5.i5, %c.3.i1.i5.i5
-                        store %t.3.i1.i5.i5, %p.i5.i5 + 0
-                        yield
-                      }
-                      %c.i6.i5 = const u32 0
-                      %c.2.i6.i5 = const u8 9
-                      %c.3.i6.i5 = const bool false
-                      %c.4.i6.i5 = const i32 -1
-                      %p.i1.i6.i5 = offset %fm + 296
-                      %t.i1.i6.i5 = load u32, %p.i1.i6.i5 + 16
-                      %p.2.i1.i6.i5 = offset %fm + 296
-                      %p.3.i1.i6.i5 = offset %fm + 200
-                      %r.i1.i6.i5 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i6.i5, %c.2.i6.i5, %c.3.i6.i5, %c.3.i6.i5, %kept.i6, %c.i6.i5, %c.i6.i5, %c.4.i6.i5, %p.3.i1.i6.i5) -> (bool)
-                      %t.2.i1.i6.i5 = not %r.i1.i6.i5
-                      if guessed %t.2.i1.i6.i5 {
-                        %c.5.i1.i6.i5 = const bool true
-                        store %c.5.i1.i6.i5, %fm + 572
-                        yield
-                      }
-                      %p.i7.i5 = offset %fm + 504
-                      %p.2.i7.i5 = offset %fm + 200
-                      %r.i7.i5 = call @Rooms.push'u32(%p.i7.i5, %t.i1.i6.i5, %p.2.i7.i5) -> (bool)
-                      %t.i7.i5 = not %r.i7.i5
-                      if guessed %t.i7.i5 {
-                        %c.i7.i5 = const bool true
-                        store %c.i7.i5, %fm + 572
-                        yield
-                      }
-                      %c.9.i5 = const u32 1
-                      %t.14.i5 = add %result.7.6.i3, %c.9.i5
-                      %c.10.i5 = const u8 2
-                      %c.11.i5 = const bool true
-                      call @Form.call_part(%fm, %t.19, %result.7.0.i3, %result.7.1.i3, %result.7.2.i3, %result.7.3.i3, %result.7.4.i3, %result.7.5.i3, %t.14.i5, %result.7.7.i3, %result.7.8.i3, %result.7.9.i3, %result.7.10.i3, %c.10.i5, %kept.i6, %kept.2.i6, %kept.3.i6, %c.11.i5)
-                      yield
-                    }
-                    yield
+                  %t.15.i4 = load u32, %fm + 568
+                  call @Form.emit(%fm, %t.15.i4)
+                  %p.i6.i4 = offset %fm + 456
+                  %c.i7.i4 = const u32 0
+                  %t.i7.i4 = load u32, %p.i6.i4 + 16
+                  %t.2.i7.i4 = ge %t.17, %t.i7.i4
+                  %left.i7.i4 = if guessed %t.2.i7.i4 -> (u32) {
+                    %c.3.i7.i4 = const u32 3
+                    yield %c.3.i7.i4
                   } else {
-                    %t.15.i5 = load u32, %fm + 568
-                    %p.i8.i5 = offset %fm + 504
-                    %p.2.i8.i5 = offset %fm + 200
-                    %r.i8.i5 = call @Rooms.push'u32(%p.i8.i5, %t.15.i5, %p.2.i8.i5) -> (bool)
-                    %t.i8.i5 = not %r.i8.i5
-                    if guessed %t.i8.i5 {
-                      %c.i8.i5 = const bool true
-                      store %c.i8.i5, %fm + 572
-                      yield
-                    }
-                    %p.i9.i5 = offset %fm + 456
-                    %c.i10.i5 = const u32 0
-                    %t.i10.i5 = load u32, %p.i9.i5 + 16
-                    %t.2.i10.i5 = ge %t.19, %t.i10.i5
-                    %left.i10.i5 = if guessed %t.2.i10.i5 -> (u32) {
-                      %c.3.i10.i5 = const u32 3
-                      yield %c.3.i10.i5
+                    yield %c.i7.i4
+                  }
+                  %here.i7.i4 = eq %left.i7.i4, %c.i7.i4
+                  if %here.i7.i4 {
+                    %t.3.i7.i4 = load ptr, %p.i6.i4 + 0
+                    %t.4.i7.i4 = load u64, %p.i6.i4 + 8
+                    %t.5.i7.i4 = convert u64, %t.17
+                    %t.6.i7.i4 = lt %t.5.i7.i4, %t.4.i7.i4
+                    %left.2.i7.i4 = if %t.6.i7.i4 -> (u32) {
+                      yield %left.i7.i4
                     } else {
-                      yield %c.i10.i5
+                      %c.6.i7.i4 = const u32 3
+                      yield %c.6.i7.i4
                     }
-                    %here.i10.i5 = eq %left.i10.i5, %c.i10.i5
-                    if %here.i10.i5 {
-                      %t.3.i10.i5 = load ptr, %p.i9.i5 + 0
-                      %t.4.i10.i5 = load u64, %p.i9.i5 + 8
-                      %t.5.i10.i5 = convert u64, %t.19
-                      %t.6.i10.i5 = lt %t.5.i10.i5, %t.4.i10.i5
-                      %left.2.i10.i5 = if %t.6.i10.i5 -> (u32) {
-                        yield %left.i10.i5
-                      } else {
-                        %c.6.i10.i5 = const u32 3
-                        yield %c.6.i10.i5
-                      }
-                      %here.2.i10.i5 = eq %left.2.i10.i5, %c.i10.i5
-                      if %here.2.i10.i5 {
-                        %t.7.i10.i5 = convert u64, %t.19
-                        %p.i10.i5 = index %t.3.i10.i5, %t.7.i10.i5, 36
-                        store %result.7.0.i3, %p.i10.i5 + 0
-                        store %c.5.i5, %p.i10.i5 + 1
-                        store %result.7.2.i3, %p.i10.i5 + 2
-                        store %result.7.3.i3, %p.i10.i5 + 4
-                        store %result.7.4.i3, %p.i10.i5 + 8
-                        store %result.7.5.i3, %p.i10.i5 + 12
-                        store %result.7.6.i3, %p.i10.i5 + 16
-                        store %result.7.7.i3, %p.i10.i5 + 20
-                        store %result.7.8.i3, %p.i10.i5 + 24
-                        store %result.7.9.i3, %p.i10.i5 + 28
-                        store %result.7.10.i3, %p.i10.i5 + 32
-                        yield
-                      }
+                    %here.2.i7.i4 = eq %left.2.i7.i4, %c.i7.i4
+                    if %here.2.i7.i4 {
+                      %t.7.i7.i4 = convert u64, %t.17
+                      %p.i7.i4 = index %t.3.i7.i4, %t.7.i7.i4, 36
+                      store %result.7.0.i2, %p.i7.i4 + 0
+                      store %c.5.i4, %p.i7.i4 + 1
+                      store %result.7.2.i2, %p.i7.i4 + 2
+                      store %result.7.3.i2, %p.i7.i4 + 4
+                      store %result.7.4.i2, %p.i7.i4 + 8
+                      store %result.7.5.i2, %p.i7.i4 + 12
+                      store %result.7.6.i2, %p.i7.i4 + 16
+                      store %result.7.7.i2, %p.i7.i4 + 20
+                      store %result.7.8.i2, %p.i7.i4 + 24
+                      store %result.7.9.i2, %p.i7.i4 + 28
+                      store %result.7.10.i2, %p.i7.i4 + 32
                       yield
                     }
                     yield
@@ -15695,1125 +14754,1024 @@ fn @Form.build_root(%fm: ptr 576, %root_id: u32) -> (u32) effect node {
                   yield
                 }
                 yield
-              } else {
-                %c.10 = const u8 12
-                %t.20 = eq %result.7.0.i3, %c.10
-                if %t.20 {
-                  %t.21 = prove %t.9, 0, 4294967294
-                  %fm.i7 = offset %fm + 0 holds 576
-                  %c.i7 = const u32 0
-                  %c.2.i7 = const u8 0
-                  %c.3.i7 = const bool false
-                  %t.i7 = eq %result.7.1.i3, %c.2.i7
-                  if %t.i7 {
-                    %any.i7 = lt %c.i7, %result.7.7.i3
-                    %items_at.6.i7 = if %any.i7 -> (u32) {
-                      %k.4.i7, %items_at.5.i7 = loop bound 4294967295 ends carry(%k.i7: u32 = %c.i7, %items_at.i7: u32 = %result.7.7.i3) -> (u32, u32) {
-                        %t.2.i7 = add.wrap %result.7.8.i3, %k.i7
-                        %t.i1.i7 = load ptr, %fm.i7 + 480
-                        %t.2.i1.i7 = load u64, %fm.i7 + 488
-                        %c.5.i1.i7 = const i32 -1
-                        %t.3.i1.i7 = convert u64, %t.2.i7
-                        %t.4.i1.i7 = lt %t.3.i1.i7, %t.2.i1.i7
-                        %kept.3.i1.i7 = if %t.4.i1.i7 -> (i32) {
-                          %t.5.i1.i7 = convert u64, %t.2.i7
-                          %p.i1.i7 = index %t.i1.i7, %t.5.i1.i7, 12
-                          %t.8.i1.i7 = load i32, %p.i1.i7 + 8
-                          yield %t.8.i1.i7
-                        } else {
-                          yield %c.5.i1.i7
-                        }
-                        %c.4.i7 = const i32 0
-                        %t.3.i7 = ge %kept.3.i1.i7, %c.4.i7
-                        %left.3.i7, %items_at.3.i7 = if guessed %t.3.i7 -> (u32, u32) {
-                          %r.4.i7 = prove %kept.3.i1.i7, 0, 2147483647
-                          %c.i2.i7 = const u32 0
-                          %c.2.i2.i7 = const i32 0
-                          %t.i2.i7 = ge %r.4.i7, %c.2.i2.i7
-                          %t.2.i2.i7 = wrap u32, %r.4.i7
-                          %t.3.i2.i7 = select %t.i2.i7, %t.2.i2.i7, %c.i2.i7
-                          %p.i3.i7 = offset %fm.i7 + 16
-                          %c.2.i1.i3.i7 = const u8 94
-                          %t.i1.i3.i7 = load ptr, %p.i3.i7 + 80
-                          %t.2.i1.i3.i7 = load u64, %p.i3.i7 + 88
-                          %t.3.i1.i3.i7 = convert u64, %t.3.i2.i7
-                          %t.4.i1.i3.i7 = lt %t.3.i1.i3.i7, %t.2.i1.i3.i7
-                          %kept.i1.i3.i7 = if %t.4.i1.i3.i7 -> (u8) {
-                            %t.5.i1.i3.i7 = convert u64, %t.3.i2.i7
-                            %p.i1.i3.i7 = index %t.i1.i3.i7, %t.5.i1.i3.i7, 1
-                            %t.6.i1.i3.i7 = load u8, %p.i1.i3.i7 + 0
-                            yield %t.6.i1.i3.i7
-                          } else {
-                            yield %c.2.i1.i3.i7
-                          }
-                          %c.5.i7 = const u8 2
-                          %t.4.i7 = ne %kept.i1.i3.i7, %c.5.i7
-                          %c.6.i7 = const u8 3
-                          %t.5.i7 = ne %kept.i1.i3.i7, %c.6.i7
-                          %t.6.i7 = and %t.4.i7, %t.5.i7
-                          %left.2.i7, %items_at.2.i7 = if %t.6.i7 -> (u32, u32) {
-                            %c.7.i7 = const u32 2
-                            yield %c.7.i7, %k.i7
-                          } else {
-                            yield %c.i7, %items_at.i7
-                          }
-                          yield %left.2.i7, %items_at.2.i7
-                        } else {
-                          yield %c.i7, %items_at.i7
-                        }
-                        %c.8.i7 = const u32 2
-                        %stays.i7 = lt %left.3.i7, %c.8.i7
-                        %more.2.i7, %k.3.i7, %items_at.4.i7 = if %stays.i7 -> (bool, u32, u32) {
-                          %c.9.i7 = const u32 1
-                          %k.2.i7 = add %k.i7, %c.9.i7
-                          %more.i7 = lt %k.2.i7, %result.7.7.i3
-                          yield %more.i7, %k.2.i7, %items_at.3.i7
-                        } else {
-                          yield %c.3.i7, %k.i7, %items_at.3.i7
-                        }
-                        next %k.3.i7, %items_at.4.i7 while %more.2.i7
+              }
+              yield
+            } else {
+              %c.9 = const u8 11
+              %t.18 = eq %result.7.0.i2, %c.9
+              if %t.18 {
+                %t.19 = prove %t.9, 0, 4294967294
+                %fm.i6 = offset %fm + 0 holds 576
+                %c.i6 = const u32 0
+                %c.2.i6 = const u8 0
+                %c.3.i6 = const bool false
+                %t.i6 = eq %result.7.1.i2, %c.2.i6
+                if %t.i6 {
+                  %any.i6 = lt %c.i6, %result.7.7.i2
+                  %items_at.6.i6 = if %any.i6 -> (u32) {
+                    %k.4.i6, %items_at.5.i6 = loop bound 4294967295 ends carry(%k.i6: u32 = %c.i6, %items_at.i6: u32 = %result.7.7.i2) -> (u32, u32) {
+                      %t.2.i6 = add.wrap %result.7.8.i2, %k.i6
+                      %t.i1.i6 = load ptr, %fm.i6 + 480
+                      %t.2.i1.i6 = load u64, %fm.i6 + 488
+                      %c.5.i1.i6 = const i32 -1
+                      %t.3.i1.i6 = convert u64, %t.2.i6
+                      %t.4.i1.i6 = lt %t.3.i1.i6, %t.2.i1.i6
+                      %kept.3.i1.i6 = if %t.4.i1.i6 -> (i32) {
+                        %t.5.i1.i6 = convert u64, %t.2.i6
+                        %p.i1.i6 = index %t.i1.i6, %t.5.i1.i6, 12
+                        %t.8.i1.i6 = load i32, %p.i1.i6 + 8
+                        yield %t.8.i1.i6
+                      } else {
+                        yield %c.5.i1.i6
                       }
-                      yield %items_at.5.i7
-                    } else {
-                      yield %result.7.7.i3
+                      %c.4.i6 = const i32 0
+                      %t.3.i6 = ge %kept.3.i1.i6, %c.4.i6
+                      %left.3.i6, %items_at.3.i6 = if guessed %t.3.i6 -> (u32, u32) {
+                        %r.4.i6 = prove %kept.3.i1.i6, 0, 2147483647
+                        %c.i2.i6 = const u32 0
+                        %c.2.i2.i6 = const i32 0
+                        %t.i2.i6 = ge %r.4.i6, %c.2.i2.i6
+                        %t.2.i2.i6 = wrap u32, %r.4.i6
+                        %t.3.i2.i6 = select %t.i2.i6, %t.2.i2.i6, %c.i2.i6
+                        %p.i3.i6 = offset %fm.i6 + 16
+                        %c.2.i1.i3.i6 = const u8 94
+                        %t.i1.i3.i6 = load ptr, %p.i3.i6 + 80
+                        %t.2.i1.i3.i6 = load u64, %p.i3.i6 + 88
+                        %t.3.i1.i3.i6 = convert u64, %t.3.i2.i6
+                        %t.4.i1.i3.i6 = lt %t.3.i1.i3.i6, %t.2.i1.i3.i6
+                        %kept.i1.i3.i6 = if %t.4.i1.i3.i6 -> (u8) {
+                          %t.5.i1.i3.i6 = convert u64, %t.3.i2.i6
+                          %p.i1.i3.i6 = index %t.i1.i3.i6, %t.5.i1.i3.i6, 1
+                          %t.6.i1.i3.i6 = load u8, %p.i1.i3.i6 + 0
+                          yield %t.6.i1.i3.i6
+                        } else {
+                          yield %c.2.i1.i3.i6
+                        }
+                        %c.5.i6 = const u8 2
+                        %t.4.i6 = ne %kept.i1.i3.i6, %c.5.i6
+                        %c.6.i6 = const u8 3
+                        %t.5.i6 = ne %kept.i1.i3.i6, %c.6.i6
+                        %t.6.i6 = and %t.4.i6, %t.5.i6
+                        %left.2.i6, %items_at.2.i6 = if %t.6.i6 -> (u32, u32) {
+                          %c.7.i6 = const u32 2
+                          yield %c.7.i6, %k.i6
+                        } else {
+                          yield %c.i6, %items_at.i6
+                        }
+                        yield %left.2.i6, %items_at.2.i6
+                      } else {
+                        yield %c.i6, %items_at.i6
+                      }
+                      %c.8.i6 = const u32 2
+                      %stays.i6 = lt %left.3.i6, %c.8.i6
+                      %more.2.i6, %k.3.i6, %items_at.4.i6 = if %stays.i6 -> (bool, u32, u32) {
+                        %c.9.i6 = const u32 1
+                        %k.2.i6 = add %k.i6, %c.9.i6
+                        %more.i6 = lt %k.2.i6, %result.7.7.i2
+                        yield %more.i6, %k.2.i6, %items_at.3.i6
+                      } else {
+                        yield %c.3.i6, %k.i6, %items_at.3.i6
+                      }
+                      next %k.3.i6, %items_at.4.i6 while %more.2.i6
                     }
-                    %t.7.i7 = gt %items_at.6.i7, %c.i7
-                    if guessed %t.7.i7 {
-                      %t.8.i7 = add.wrap %result.7.8.i3, %items_at.6.i7
-                      %c.10.i7 = const u32 1
-                      %t.9.i7 = sub.wrap %t.8.i7, %c.10.i7
+                    yield %items_at.5.i6
+                  } else {
+                    yield %result.7.7.i2
+                  }
+                  %t.7.i6 = gt %items_at.6.i6, %c.i6
+                  if guessed %t.7.i6 {
+                    %t.8.i6 = add.wrap %result.7.8.i2, %items_at.6.i6
+                    %c.10.i6 = const u32 1
+                    %t.9.i6 = sub.wrap %t.8.i6, %c.10.i6
+                    %c.i7 = const u32 0
+                    %t.i7 = load ptr, %fm.i6 + 480
+                    %t.2.i7 = load u64, %fm.i6 + 488
+                    %t.3.i7 = convert u64, %t.9.i6
+                    %t.4.i7 = lt %t.3.i7, %t.2.i7
+                    %kept.2.i7 = if %t.4.i7 -> (u32) {
+                      %t.5.i7 = convert u64, %t.9.i6
+                      %p.i7 = index %t.i7, %t.5.i7, 12
+                      %t.7.i7 = load u32, %p.i7 + 4
+                      yield %t.7.i7
+                    } else {
+                      yield %c.i7
+                    }
+                    %p.i4.i6 = offset %fm.i6 + 16
+                    %c.i5.i6 = const u32 0
+                    %t.i5.i6 = load ptr, %p.i4.i6 + 96
+                    %t.2.i5.i6 = load u64, %p.i4.i6 + 104
+                    %t.3.i5.i6 = convert u64, %result.7.3.i2
+                    %t.4.i5.i6 = lt %t.3.i5.i6, %t.2.i5.i6
+                    %kept.2.i5.i6 = if %t.4.i5.i6 -> (u32) {
+                      %t.5.i5.i6 = convert u64, %result.7.3.i2
+                      %p.i5.i6 = index %t.i5.i6, %t.5.i5.i6, 12
+                      %t.7.i5.i6 = load u32, %p.i5.i6 + 4
+                      yield %t.7.i5.i6
+                    } else {
+                      yield %c.i5.i6
+                    }
+                    %t.i6.i6 = load ptr, %fm.i6 + 416
+                    %t.2.i6.i6 = load u64, %fm.i6 + 424
+                    %t.3.i6.i6 = prove %t.2.i6.i6, 0, 1073741823
+                    %t.4.i6.i6 = wrap u32, %t.3.i6.i6
+                    %t.5.i6.i6 = lt %kept.2.i7, %t.4.i6.i6
+                    if guessed %t.5.i6.i6 {
+                      %t.6.i6.i6 = convert u64, %kept.2.i7
+                      %p.i6.i6 = index %t.i6.i6, %t.6.i6.i6, 4
+                      %c.2.i1.i6.i6 = const u32 2147483647
+                      %t.i1.i6.i6 = le %kept.2.i5.i6, %c.2.i1.i6.i6
+                      %t.2.i1.i6.i6 = wrap i32, %kept.2.i5.i6
+                      %c.3.i1.i6.i6 = const i32 2147483647
+                      %t.3.i1.i6.i6 = select %t.i1.i6.i6, %t.2.i1.i6.i6, %c.3.i1.i6.i6
+                      store %t.3.i1.i6.i6, %p.i6.i6 + 0
+                      yield
+                    }
+                    yield
+                  }
+                  %p.i6 = offset %fm.i6 + 504
+                  %t.10.i6 = load u32, %p.i6 + 16
+                  %c.11.i6 = const u8 1
+                  %p.i7.i6 = offset %fm.i6 + 456
+                  %c.i8.i6 = const u32 0
+                  %t.i8.i6 = load u32, %p.i7.i6 + 16
+                  %t.2.i8.i6 = ge %t.19, %t.i8.i6
+                  %left.i8.i6 = if guessed %t.2.i8.i6 -> (u32) {
+                    %c.3.i8.i6 = const u32 3
+                    yield %c.3.i8.i6
+                  } else {
+                    yield %c.i8.i6
+                  }
+                  %here.i8.i6 = eq %left.i8.i6, %c.i8.i6
+                  if %here.i8.i6 {
+                    %t.3.i8.i6 = load ptr, %p.i7.i6 + 0
+                    %t.4.i8.i6 = load u64, %p.i7.i6 + 8
+                    %t.5.i8.i6 = convert u64, %t.19
+                    %t.6.i8.i6 = lt %t.5.i8.i6, %t.4.i8.i6
+                    %left.2.i8.i6 = if %t.6.i8.i6 -> (u32) {
+                      yield %left.i8.i6
+                    } else {
+                      %c.6.i8.i6 = const u32 3
+                      yield %c.6.i8.i6
+                    }
+                    %here.2.i8.i6 = eq %left.2.i8.i6, %c.i8.i6
+                    if %here.2.i8.i6 {
+                      %t.7.i8.i6 = convert u64, %t.19
+                      %p.i8.i6 = index %t.3.i8.i6, %t.7.i8.i6, 36
+                      store %result.7.0.i2, %p.i8.i6 + 0
+                      store %c.11.i6, %p.i8.i6 + 1
+                      store %result.7.2.i2, %p.i8.i6 + 2
+                      store %result.7.3.i2, %p.i8.i6 + 4
+                      store %items_at.6.i6, %p.i8.i6 + 8
+                      store %result.7.5.i2, %p.i8.i6 + 12
+                      store %result.7.6.i2, %p.i8.i6 + 16
+                      store %result.7.7.i2, %p.i8.i6 + 20
+                      store %result.7.8.i2, %p.i8.i6 + 24
+                      store %t.10.i6, %p.i8.i6 + 28
+                      store %result.7.10.i2, %p.i8.i6 + 32
+                      yield
+                    }
+                    yield
+                  }
+                  %c.12.i6 = const u8 3
+                  %c.i9.i6 = const u8 0
+                  %c.2.i9.i6 = const bool false
+                  %c.3.i9.i6 = const u32 0
+                  call @Form.push_bf(%fm.i6, %c.12.i6, %c.i9.i6, %c.2.i9.i6, %result.7.3.i2, %c.3.i9.i6, %c.3.i9.i6, %c.3.i9.i6, %items_at.6.i6, %result.7.8.i2, %c.3.i9.i6, %c.3.i9.i6)
+                  yield
+                } else {
+                  %c.13.i6 = const u8 1
+                  %t.11.i6 = eq %result.7.1.i2, %c.13.i6
+                  if %t.11.i6 {
+                    %t.12.i6 = load u32, %fm.i6 + 568
+                    call @Form.emit(%fm.i6, %t.12.i6)
+                    %t.13.i6 = eq %result.7.4.i2, %result.7.7.i2
+                    if %t.13.i6 {
+                      %p.2.i6 = offset %fm.i6 + 504
+                      store %result.7.9.i2, %p.2.i6 + 16
+                      %p.i10.i6 = offset %fm.i6 + 456
+                      store %t.19, %p.i10.i6 + 16
+                      yield
+                    } else {
+                      %t.14.i6 = add.wrap %result.7.8.i2, %result.7.4.i2
                       %c.i8 = const u32 0
-                      %t.i8 = load ptr, %fm.i7 + 480
-                      %t.2.i8 = load u64, %fm.i7 + 488
-                      %t.3.i8 = convert u64, %t.9.i7
+                      %t.i8 = load ptr, %fm.i6 + 480
+                      %t.2.i8 = load u64, %fm.i6 + 488
+                      %t.3.i8 = convert u64, %t.14.i6
                       %t.4.i8 = lt %t.3.i8, %t.2.i8
-                      %kept.2.i8 = if %t.4.i8 -> (u32) {
-                        %t.5.i8 = convert u64, %t.9.i7
+                      %kept.i8 = if %t.4.i8 -> (u32) {
+                        %t.5.i8 = convert u64, %t.14.i6
                         %p.i8 = index %t.i8, %t.5.i8, 12
-                        %t.7.i8 = load u32, %p.i8 + 4
-                        yield %t.7.i8
+                        %t.6.i8 = load u32, %p.i8 + 0
+                        yield %t.6.i8
                       } else {
                         yield %c.i8
                       }
-                      %p.i4.i7 = offset %fm.i7 + 16
-                      %c.i5.i7 = const u32 0
-                      %t.i5.i7 = load ptr, %p.i4.i7 + 96
-                      %t.2.i5.i7 = load u64, %p.i4.i7 + 104
-                      %t.3.i5.i7 = convert u64, %result.7.3.i3
-                      %t.4.i5.i7 = lt %t.3.i5.i7, %t.2.i5.i7
-                      %kept.2.i5.i7 = if %t.4.i5.i7 -> (u32) {
-                        %t.5.i5.i7 = convert u64, %result.7.3.i3
-                        %p.i5.i7 = index %t.i5.i7, %t.5.i5.i7, 12
-                        %t.7.i5.i7 = load u32, %p.i5.i7 + 4
-                        yield %t.7.i5.i7
+                      %r.27.i6 = call @Form.next_line_doc(%fm.i6, %kept.i8) -> (u32)
+                      call @Form.emit(%fm.i6, %r.27.i6)
+                      %c.14.i6 = const u8 2
+                      %p.i11.i6 = offset %fm.i6 + 456
+                      %c.i12.i6 = const u32 0
+                      %t.i12.i6 = load u32, %p.i11.i6 + 16
+                      %t.2.i12.i6 = ge %t.19, %t.i12.i6
+                      %left.i12.i6 = if guessed %t.2.i12.i6 -> (u32) {
+                        %c.3.i12.i6 = const u32 3
+                        yield %c.3.i12.i6
                       } else {
-                        yield %c.i5.i7
+                        yield %c.i12.i6
                       }
-                      %t.i6.i7 = load ptr, %fm.i7 + 416
-                      %t.2.i6.i7 = load u64, %fm.i7 + 424
-                      %t.3.i6.i7 = prove %t.2.i6.i7, 0, 1073741823
-                      %t.4.i6.i7 = wrap u32, %t.3.i6.i7
-                      %t.5.i6.i7 = lt %kept.2.i8, %t.4.i6.i7
-                      if guessed %t.5.i6.i7 {
-                        %t.6.i6.i7 = convert u64, %kept.2.i8
-                        %p.i6.i7 = index %t.i6.i7, %t.6.i6.i7, 4
-                        %c.2.i1.i6.i7 = const u32 2147483647
-                        %t.i1.i6.i7 = le %kept.2.i5.i7, %c.2.i1.i6.i7
-                        %t.2.i1.i6.i7 = wrap i32, %kept.2.i5.i7
-                        %c.3.i1.i6.i7 = const i32 2147483647
-                        %t.3.i1.i6.i7 = select %t.i1.i6.i7, %t.2.i1.i6.i7, %c.3.i1.i6.i7
-                        store %t.3.i1.i6.i7, %p.i6.i7 + 0
+                      %here.i12.i6 = eq %left.i12.i6, %c.i12.i6
+                      if %here.i12.i6 {
+                        %t.3.i12.i6 = load ptr, %p.i11.i6 + 0
+                        %t.4.i12.i6 = load u64, %p.i11.i6 + 8
+                        %t.5.i12.i6 = convert u64, %t.19
+                        %t.6.i12.i6 = lt %t.5.i12.i6, %t.4.i12.i6
+                        %left.2.i12.i6 = if %t.6.i12.i6 -> (u32) {
+                          yield %left.i12.i6
+                        } else {
+                          %c.6.i12.i6 = const u32 3
+                          yield %c.6.i12.i6
+                        }
+                        %here.2.i12.i6 = eq %left.2.i12.i6, %c.i12.i6
+                        if %here.2.i12.i6 {
+                          %t.7.i12.i6 = convert u64, %t.19
+                          %p.i12.i6 = index %t.3.i12.i6, %t.7.i12.i6, 36
+                          store %result.7.0.i2, %p.i12.i6 + 0
+                          store %c.14.i6, %p.i12.i6 + 1
+                          store %result.7.2.i2, %p.i12.i6 + 2
+                          store %result.7.3.i2, %p.i12.i6 + 4
+                          store %result.7.4.i2, %p.i12.i6 + 8
+                          store %result.7.5.i2, %p.i12.i6 + 12
+                          store %result.7.6.i2, %p.i12.i6 + 16
+                          store %result.7.7.i2, %p.i12.i6 + 20
+                          store %result.7.8.i2, %p.i12.i6 + 24
+                          store %result.7.9.i2, %p.i12.i6 + 28
+                          store %result.7.10.i2, %p.i12.i6 + 32
+                          yield
+                        }
                         yield
                       }
-                      yield
-                    }
-                    %p.i7 = offset %fm.i7 + 504
-                    %t.10.i7 = load u32, %p.i7 + 16
-                    %c.11.i7 = const u8 1
-                    %p.i7.i7 = offset %fm.i7 + 456
-                    %c.i8.i7 = const u32 0
-                    %t.i8.i7 = load u32, %p.i7.i7 + 16
-                    %t.2.i8.i7 = ge %t.21, %t.i8.i7
-                    %left.i8.i7 = if guessed %t.2.i8.i7 -> (u32) {
-                      %c.3.i8.i7 = const u32 3
-                      yield %c.3.i8.i7
-                    } else {
-                      yield %c.i8.i7
-                    }
-                    %here.i8.i7 = eq %left.i8.i7, %c.i8.i7
-                    if %here.i8.i7 {
-                      %t.3.i8.i7 = load ptr, %p.i7.i7 + 0
-                      %t.4.i8.i7 = load u64, %p.i7.i7 + 8
-                      %t.5.i8.i7 = convert u64, %t.21
-                      %t.6.i8.i7 = lt %t.5.i8.i7, %t.4.i8.i7
-                      %left.2.i8.i7 = if %t.6.i8.i7 -> (u32) {
-                        yield %left.i8.i7
+                      %t.15.i6 = convert i64, %result.7.7.i2
+                      %t.16.i6 = convert i64, %result.7.4.i2
+                      %t.17.i6 = sub %t.15.i6, %t.16.i6
+                      %c.15.i6 = const i64 0
+                      %t.18.i6 = ge %t.17.i6, %c.15.i6
+                      %kept.i6 = if %t.18.i6 -> (u32) {
+                        %t.19.i6 = prove %t.17.i6, 0, 4294967295
+                        %t.20.i6 = wrap u32, %t.19.i6
+                        yield %t.20.i6
                       } else {
-                        %c.6.i8.i7 = const u32 3
-                        yield %c.6.i8.i7
+                        yield %c.i6
                       }
-                      %here.2.i8.i7 = eq %left.2.i8.i7, %c.i8.i7
-                      if %here.2.i8.i7 {
-                        %t.7.i8.i7 = convert u64, %t.21
-                        %p.i8.i7 = index %t.3.i8.i7, %t.7.i8.i7, 36
-                        store %result.7.0.i3, %p.i8.i7 + 0
-                        store %c.11.i7, %p.i8.i7 + 1
-                        store %result.7.2.i3, %p.i8.i7 + 2
-                        store %result.7.3.i3, %p.i8.i7 + 4
-                        store %items_at.6.i7, %p.i8.i7 + 8
-                        store %result.7.5.i3, %p.i8.i7 + 12
-                        store %result.7.6.i3, %p.i8.i7 + 16
-                        store %result.7.7.i3, %p.i8.i7 + 20
-                        store %result.7.8.i3, %p.i8.i7 + 24
-                        store %t.10.i7, %p.i8.i7 + 28
-                        store %result.7.10.i3, %p.i8.i7 + 32
-                        yield
-                      }
-                      yield
-                    }
-                    %c.12.i7 = const u8 4
-                    %c.i9.i7 = const u8 0
-                    %c.2.i9.i7 = const bool false
-                    %c.3.i9.i7 = const u32 0
-                    %p.i10.i7 = offset %fm.i7 + 456
-                    %p.2.i10.i7 = offset %fm.i7 + 200
-                    %r.i10.i7 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i10.i7, %c.12.i7, %c.i9.i7, %c.2.i9.i7, %result.7.3.i3, %c.3.i9.i7, %c.3.i9.i7, %c.3.i9.i7, %items_at.6.i7, %result.7.8.i3, %c.3.i9.i7, %c.3.i9.i7, %p.2.i10.i7) -> (bool)
-                    %t.i10.i7 = not %r.i10.i7
-                    if guessed %t.i10.i7 {
-                      %c.i10.i7 = const bool true
-                      store %c.i10.i7, %fm.i7 + 572
+                      %c.16.i6 = const u8 4
+                      %t.21.i6 = add.wrap %result.7.8.i2, %result.7.4.i2
+                      %c.i13.i6 = const u8 0
+                      %c.2.i13.i6 = const bool false
+                      %c.3.i13.i6 = const u32 0
+                      call @Form.push_bf(%fm.i6, %c.16.i6, %c.i13.i6, %c.2.i13.i6, %result.7.3.i2, %c.3.i13.i6, %c.3.i13.i6, %c.3.i13.i6, %kept.i6, %t.21.i6, %c.3.i13.i6, %c.3.i13.i6)
                       yield
                     }
                     yield
                   } else {
-                    %c.13.i7 = const u8 1
-                    %t.11.i7 = eq %result.7.1.i3, %c.13.i7
-                    if %t.11.i7 {
-                      %t.12.i7 = load u32, %fm.i7 + 568
-                      %p.i11.i7 = offset %fm.i7 + 504
-                      %p.2.i11.i7 = offset %fm.i7 + 200
-                      %r.i11.i7 = call @Rooms.push'u32(%p.i11.i7, %t.12.i7, %p.2.i11.i7) -> (bool)
-                      %t.i11.i7 = not %r.i11.i7
-                      if guessed %t.i11.i7 {
-                        %c.i11.i7 = const bool true
-                        store %c.i11.i7, %fm.i7 + 572
+                    %t.22.i6 = load u32, %fm.i6 + 568
+                    call @Form.emit(%fm.i6, %t.22.i6)
+                    %p.3.i6 = offset %fm.i6 + 504
+                    %t.23.i6 = load u32, %p.3.i6 + 16
+                    %t.24.i6 = convert i64, %t.23.i6
+                    %t.25.i6 = convert i64, %result.7.9.i2
+                    %t.26.i6 = sub %t.24.i6, %t.25.i6
+                    %c.17.i6 = const i64 0
+                    %t.27.i6 = ge %t.26.i6, %c.17.i6
+                    %kept.2.i6 = if %t.27.i6 -> (u32) {
+                      %t.28.i6 = prove %t.26.i6, 0, 4294967295
+                      %t.29.i6 = wrap u32, %t.28.i6
+                      yield %t.29.i6
+                    } else {
+                      yield %c.i6
+                    }
+                    %r.39.i6 = call @Form.w_emit_run(%fm.i6, %result.7.9.i2, %kept.2.i6) -> (u32)
+                    store %r.39.i6, %fm.i6 + 568
+                    %p.4.i6 = offset %fm.i6 + 504
+                    store %result.7.9.i2, %p.4.i6 + 16
+                    %p.i14.i6 = offset %fm.i6 + 456
+                    store %t.19, %p.i14.i6 + 16
+                    yield
+                  }
+                  yield
+                }
+                yield
+              } else {
+                %c.10 = const u8 10
+                %t.20 = eq %result.7.0.i2, %c.10
+                %c.11 = const u8 5
+                %t.21 = eq %result.7.0.i2, %c.11
+                %t.22 = or %t.20, %t.21
+                if %t.22 {
+                  %t.23 = prove %t.9, 0, 4294967294
+                  %c.i9 = const u32 0
+                  %c.2.i9 = const u8 0
+                  %c.3.i9 = const bool false
+                  %c.4.i9 = const u8 10
+                  %t.i9 = eq %result.7.0.i2, %c.4.i9
+                  %left.i9, %cur.12.i9, %cur.13.i9, %cur.14.i9, %cur.15.i9, %cur.16.i9, %cur.17.i9, %cur.18.i9, %cur.19.i9, %cur.20.i9, %cur.21.i9, %cur.22.i9 = if %t.i9 -> (u32, u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
+                    %t.2.i9 = eq %result.7.1.i2, %c.2.i9
+                    %cur.i9, %cur.2.i9, %cur.3.i9, %cur.4.i9, %cur.5.i9, %cur.6.i9, %cur.7.i9, %cur.8.i9, %cur.9.i9, %cur.10.i9, %cur.11.i9 = if %t.2.i9 -> (u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
+                      %c.5.i9 = const u8 1
+                      %p.i1.i9 = offset %fm + 456
+                      %c.i2.i9 = const u32 0
+                      %t.i2.i9 = load u32, %p.i1.i9 + 16
+                      %t.2.i2.i9 = ge %t.23, %t.i2.i9
+                      %left.i2.i9 = if guessed %t.2.i2.i9 -> (u32) {
+                        %c.3.i2.i9 = const u32 3
+                        yield %c.3.i2.i9
+                      } else {
+                        yield %c.i2.i9
+                      }
+                      %here.i2.i9 = eq %left.i2.i9, %c.i2.i9
+                      if %here.i2.i9 {
+                        %t.3.i2.i9 = load ptr, %p.i1.i9 + 0
+                        %t.4.i2.i9 = load u64, %p.i1.i9 + 8
+                        %t.5.i2.i9 = convert u64, %t.23
+                        %t.6.i2.i9 = lt %t.5.i2.i9, %t.4.i2.i9
+                        %left.2.i2.i9 = if %t.6.i2.i9 -> (u32) {
+                          yield %left.i2.i9
+                        } else {
+                          %c.6.i2.i9 = const u32 3
+                          yield %c.6.i2.i9
+                        }
+                        %here.2.i2.i9 = eq %left.2.i2.i9, %c.i2.i9
+                        if %here.2.i2.i9 {
+                          %t.7.i2.i9 = convert u64, %t.23
+                          %p.i2.i9 = index %t.3.i2.i9, %t.7.i2.i9, 36
+                          store %result.7.0.i2, %p.i2.i9 + 0
+                          store %c.5.i9, %p.i2.i9 + 1
+                          store %result.7.2.i2, %p.i2.i9 + 2
+                          store %result.7.3.i2, %p.i2.i9 + 4
+                          store %result.7.4.i2, %p.i2.i9 + 8
+                          store %result.7.5.i2, %p.i2.i9 + 12
+                          store %result.7.6.i2, %p.i2.i9 + 16
+                          store %result.7.7.i2, %p.i2.i9 + 20
+                          store %result.7.8.i2, %p.i2.i9 + 24
+                          store %result.7.9.i2, %p.i2.i9 + 28
+                          store %result.7.10.i2, %p.i2.i9 + 32
+                          yield
+                        }
                         yield
                       }
-                      %t.13.i7 = eq %result.7.4.i3, %result.7.7.i3
-                      if %t.13.i7 {
-                        %p.2.i7 = offset %fm.i7 + 504
-                        store %result.7.9.i3, %p.2.i7 + 16
-                        %p.i12.i7 = offset %fm.i7 + 456
-                        store %t.21, %p.i12.i7 + 16
-                        yield
+                      %c.6.i9 = const u8 5
+                      %c.i3.i9 = const u8 0
+                      %c.2.i3.i9 = const bool false
+                      %c.3.i3.i9 = const u32 0
+                      call @Form.push_bf(%fm, %c.6.i9, %c.i3.i9, %c.2.i3.i9, %result.7.3.i2, %c.3.i3.i9, %c.3.i3.i9, %c.3.i3.i9, %result.7.7.i2, %result.7.8.i2, %c.3.i3.i9, %c.3.i3.i9)
+                      yield %result.7.0.i2, %c.5.i9, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2
+                    } else {
+                      %t.3.i9 = load u32, %fm + 568
+                      %t.4.i9 = load u32, %fm + 528
+                      %t.5.i9 = gt %t.4.i9, %result.7.10.i2
+                      %c.i4.i9 = const u32 0
+                      %c.2.i4.i9 = const u8 5
+                      %c.3.i4.i9 = const i32 -1
+                      %r.i4.i9 = call @Form.doc(%fm, %c.2.i4.i9, %t.5.i9, %c.3.i9, %c.i4.i9, %t.3.i9, %c.i4.i9, %c.3.i4.i9) -> (u32)
+                      store %r.i4.i9, %fm + 568
+                      %p.i5.i9 = offset %fm + 456
+                      store %t.23, %p.i5.i9 + 16
+                      yield %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2
+                    }
+                    %c.7.i9 = const u32 3
+                    yield %c.7.i9, %cur.i9, %cur.2.i9, %cur.3.i9, %cur.4.i9, %cur.5.i9, %cur.6.i9, %cur.7.i9, %cur.8.i9, %cur.9.i9, %cur.10.i9, %cur.11.i9
+                  } else {
+                    yield %c.i9, %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2
+                  }
+                  %here.i9 = eq %left.i9, %c.i9
+                  if %here.i9 {
+                    %t.6.i9 = eq %cur.13.i9, %c.2.i9
+                    if %t.6.i9 {
+                      %p.i9 = offset %fm + 504
+                      %t.7.i9 = load u32, %p.i9 + 16
+                      %c.8.i9 = const u8 1
+                      %p.i6.i9 = offset %fm + 456
+                      %c.i7.i9 = const u32 0
+                      %t.i7.i9 = load u32, %p.i6.i9 + 16
+                      %t.2.i7.i9 = ge %t.23, %t.i7.i9
+                      %left.i7.i9 = if guessed %t.2.i7.i9 -> (u32) {
+                        %c.3.i7.i9 = const u32 3
+                        yield %c.3.i7.i9
                       } else {
-                        %t.14.i7 = add.wrap %result.7.8.i3, %result.7.4.i3
-                        %c.i9 = const u32 0
-                        %t.i9 = load ptr, %fm.i7 + 480
-                        %t.2.i9 = load u64, %fm.i7 + 488
-                        %t.3.i9 = convert u64, %t.14.i7
-                        %t.4.i9 = lt %t.3.i9, %t.2.i9
-                        %kept.i9 = if %t.4.i9 -> (u32) {
-                          %t.5.i9 = convert u64, %t.14.i7
-                          %p.i9 = index %t.i9, %t.5.i9, 12
-                          %t.6.i9 = load u32, %p.i9 + 0
-                          yield %t.6.i9
+                        yield %c.i7.i9
+                      }
+                      %here.i7.i9 = eq %left.i7.i9, %c.i7.i9
+                      if %here.i7.i9 {
+                        %t.3.i7.i9 = load ptr, %p.i6.i9 + 0
+                        %t.4.i7.i9 = load u64, %p.i6.i9 + 8
+                        %t.5.i7.i9 = convert u64, %t.23
+                        %t.6.i7.i9 = lt %t.5.i7.i9, %t.4.i7.i9
+                        %left.2.i7.i9 = if %t.6.i7.i9 -> (u32) {
+                          yield %left.i7.i9
                         } else {
-                          yield %c.i9
+                          %c.6.i7.i9 = const u32 3
+                          yield %c.6.i7.i9
                         }
-                        %r.27.i7 = call @Form.next_line_doc(%fm.i7, %kept.i9) -> (u32)
-                        %p.i13.i7 = offset %fm.i7 + 504
-                        %p.2.i13.i7 = offset %fm.i7 + 200
-                        %r.i13.i7 = call @Rooms.push'u32(%p.i13.i7, %r.27.i7, %p.2.i13.i7) -> (bool)
-                        %t.i13.i7 = not %r.i13.i7
-                        if guessed %t.i13.i7 {
-                          %c.i13.i7 = const bool true
-                          store %c.i13.i7, %fm.i7 + 572
-                          yield
-                        }
-                        %c.14.i7 = const u8 2
-                        %p.i14.i7 = offset %fm.i7 + 456
-                        %c.i15.i7 = const u32 0
-                        %t.i15.i7 = load u32, %p.i14.i7 + 16
-                        %t.2.i15.i7 = ge %t.21, %t.i15.i7
-                        %left.i15.i7 = if guessed %t.2.i15.i7 -> (u32) {
-                          %c.3.i15.i7 = const u32 3
-                          yield %c.3.i15.i7
-                        } else {
-                          yield %c.i15.i7
-                        }
-                        %here.i15.i7 = eq %left.i15.i7, %c.i15.i7
-                        if %here.i15.i7 {
-                          %t.3.i15.i7 = load ptr, %p.i14.i7 + 0
-                          %t.4.i15.i7 = load u64, %p.i14.i7 + 8
-                          %t.5.i15.i7 = convert u64, %t.21
-                          %t.6.i15.i7 = lt %t.5.i15.i7, %t.4.i15.i7
-                          %left.2.i15.i7 = if %t.6.i15.i7 -> (u32) {
-                            yield %left.i15.i7
-                          } else {
-                            %c.6.i15.i7 = const u32 3
-                            yield %c.6.i15.i7
-                          }
-                          %here.2.i15.i7 = eq %left.2.i15.i7, %c.i15.i7
-                          if %here.2.i15.i7 {
-                            %t.7.i15.i7 = convert u64, %t.21
-                            %p.i15.i7 = index %t.3.i15.i7, %t.7.i15.i7, 36
-                            store %result.7.0.i3, %p.i15.i7 + 0
-                            store %c.14.i7, %p.i15.i7 + 1
-                            store %result.7.2.i3, %p.i15.i7 + 2
-                            store %result.7.3.i3, %p.i15.i7 + 4
-                            store %result.7.4.i3, %p.i15.i7 + 8
-                            store %result.7.5.i3, %p.i15.i7 + 12
-                            store %result.7.6.i3, %p.i15.i7 + 16
-                            store %result.7.7.i3, %p.i15.i7 + 20
-                            store %result.7.8.i3, %p.i15.i7 + 24
-                            store %result.7.9.i3, %p.i15.i7 + 28
-                            store %result.7.10.i3, %p.i15.i7 + 32
-                            yield
-                          }
-                          yield
-                        }
-                        %t.15.i7 = convert i64, %result.7.7.i3
-                        %t.16.i7 = convert i64, %result.7.4.i3
-                        %t.17.i7 = sub %t.15.i7, %t.16.i7
-                        %c.15.i7 = const i64 0
-                        %t.18.i7 = ge %t.17.i7, %c.15.i7
-                        %kept.i7 = if %t.18.i7 -> (u32) {
-                          %t.19.i7 = prove %t.17.i7, 0, 4294967295
-                          %t.20.i7 = wrap u32, %t.19.i7
-                          yield %t.20.i7
-                        } else {
-                          yield %c.i7
-                        }
-                        %c.16.i7 = const u8 5
-                        %t.21.i7 = add.wrap %result.7.8.i3, %result.7.4.i3
-                        %c.i16.i7 = const u8 0
-                        %c.2.i16.i7 = const bool false
-                        %c.3.i16.i7 = const u32 0
-                        %p.i17.i7 = offset %fm.i7 + 456
-                        %p.2.i17.i7 = offset %fm.i7 + 200
-                        %r.i17.i7 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i17.i7, %c.16.i7, %c.i16.i7, %c.2.i16.i7, %result.7.3.i3, %c.3.i16.i7, %c.3.i16.i7, %c.3.i16.i7, %kept.i7, %t.21.i7, %c.3.i16.i7, %c.3.i16.i7, %p.2.i17.i7) -> (bool)
-                        %t.i17.i7 = not %r.i17.i7
-                        if guessed %t.i17.i7 {
-                          %c.i17.i7 = const bool true
-                          store %c.i17.i7, %fm.i7 + 572
+                        %here.2.i7.i9 = eq %left.2.i7.i9, %c.i7.i9
+                        if %here.2.i7.i9 {
+                          %t.7.i7.i9 = convert u64, %t.23
+                          %p.i7.i9 = index %t.3.i7.i9, %t.7.i7.i9, 36
+                          store %cur.12.i9, %p.i7.i9 + 0
+                          store %c.8.i9, %p.i7.i9 + 1
+                          store %cur.14.i9, %p.i7.i9 + 2
+                          store %cur.15.i9, %p.i7.i9 + 4
+                          store %cur.16.i9, %p.i7.i9 + 8
+                          store %cur.17.i9, %p.i7.i9 + 12
+                          store %c.i9, %p.i7.i9 + 16
+                          store %cur.19.i9, %p.i7.i9 + 20
+                          store %cur.20.i9, %p.i7.i9 + 24
+                          store %t.7.i9, %p.i7.i9 + 28
+                          store %cur.22.i9, %p.i7.i9 + 32
                           yield
                         }
                         yield
                       }
                       yield
                     } else {
-                      %t.22.i7 = load u32, %fm.i7 + 568
-                      %p.i18.i7 = offset %fm.i7 + 504
-                      %p.2.i18.i7 = offset %fm.i7 + 200
-                      %r.i18.i7 = call @Rooms.push'u32(%p.i18.i7, %t.22.i7, %p.2.i18.i7) -> (bool)
-                      %t.i18.i7 = not %r.i18.i7
-                      if guessed %t.i18.i7 {
-                        %c.i18.i7 = const bool true
-                        store %c.i18.i7, %fm.i7 + 572
+                      %c.9.i9 = const u8 1
+                      %t.8.i9 = eq %cur.13.i9, %c.9.i9
+                      if %t.8.i9 {
+                        %t.9.i9 = ge %cur.18.i9, %cur.19.i9
+                        %left.2.i9 = if guessed %t.9.i9 -> (u32) {
+                          %p.2.i9 = offset %fm + 504
+                          %t.10.i9 = load u32, %p.2.i9 + 16
+                          %t.11.i9 = convert i64, %t.10.i9
+                          %t.12.i9 = convert i64, %cur.21.i9
+                          %t.13.i9 = sub %t.11.i9, %t.12.i9
+                          %c.10.i9 = const i64 0
+                          %t.14.i9 = ge %t.13.i9, %c.10.i9
+                          %kept.i9 = if %t.14.i9 -> (u32) {
+                            %t.15.i9 = prove %t.13.i9, 0, 4294967295
+                            %t.16.i9 = wrap u32, %t.15.i9
+                            yield %t.16.i9
+                          } else {
+                            yield %c.i9
+                          }
+                          %r.13.i9 = call @Form.w_emit_run(%fm, %cur.21.i9, %kept.i9) -> (u32)
+                          store %r.13.i9, %fm + 568
+                          %p.3.i9 = offset %fm + 504
+                          store %cur.21.i9, %p.3.i9 + 16
+                          %p.i8.i9 = offset %fm + 456
+                          store %t.23, %p.i8.i9 + 16
+                          %c.11.i9 = const u32 3
+                          yield %c.11.i9
+                        } else {
+                          yield %left.i9
+                        }
+                        %here.2.i9 = eq %left.2.i9, %c.i9
+                        if %here.2.i9 {
+                          %t.17.i9 = gt %cur.18.i9, %c.i9
+                          if guessed %t.17.i9 {
+                            %c.i9.i9 = const u32 0
+                            %c.2.i9.i9 = const u8 0
+                            %c.3.i9.i9 = const bool false
+                            %c.4.i9.i9 = const u32 1
+                            %c.5.i9.i9 = const i32 -1
+                            %r.i9.i9 = call @Form.doc(%fm, %c.2.i9.i9, %c.3.i9.i9, %c.3.i9.i9, %c.i9.i9, %c.4.i9.i9, %c.4.i9.i9, %c.5.i9.i9) -> (u32)
+                            call @Form.emit(%fm, %r.i9.i9)
+                            yield
+                          }
+                          %t.18.i9 = add.wrap %cur.20.i9, %cur.18.i9
+                          %c.i10 = const u32 0
+                          %t.i10 = load ptr, %fm + 480
+                          %t.2.i10 = load u64, %fm + 488
+                          %c.5.i10 = const i32 -1
+                          %t.3.i10 = convert u64, %t.18.i9
+                          %t.4.i10 = lt %t.3.i10, %t.2.i10
+                          %kept.i10, %kept.2.i10, %kept.3.i10 = if %t.4.i10 -> (u32, u32, i32) {
+                            %t.5.i10 = convert u64, %t.18.i9
+                            %p.i10 = index %t.i10, %t.5.i10, 12
+                            %t.6.i10 = load u32, %p.i10 + 0
+                            %t.7.i10 = load u32, %p.i10 + 4
+                            %t.8.i10 = load i32, %p.i10 + 8
+                            yield %t.6.i10, %t.7.i10, %t.8.i10
+                          } else {
+                            yield %c.i10, %c.i10, %c.5.i10
+                          }
+                          %c.12.i9 = const i32 0
+                          %c.13.i9 = const u32 1
+                          %t.19.i9 = add %cur.18.i9, %c.13.i9
+                          %t.20.i9 = ge %kept.3.i10, %c.12.i9
+                          %t.21.i9 = if guessed %t.20.i9 -> (u8) {
+                            %r.18.i9 = prove %kept.3.i10, 0, 2147483647
+                            %c.i10.i9 = const u32 0
+                            %c.2.i10.i9 = const i32 0
+                            %t.i10.i9 = ge %r.18.i9, %c.2.i10.i9
+                            %t.2.i10.i9 = wrap u32, %r.18.i9
+                            %t.3.i10.i9 = select %t.i10.i9, %t.2.i10.i9, %c.i10.i9
+                            %p.i11.i9 = offset %fm + 16
+                            %c.2.i1.i11.i9 = const u8 94
+                            %t.i1.i11.i9 = load ptr, %p.i11.i9 + 80
+                            %t.2.i1.i11.i9 = load u64, %p.i11.i9 + 88
+                            %t.3.i1.i11.i9 = convert u64, %t.3.i10.i9
+                            %t.4.i1.i11.i9 = lt %t.3.i1.i11.i9, %t.2.i1.i11.i9
+                            %kept.i1.i11.i9 = if %t.4.i1.i11.i9 -> (u8) {
+                              %t.5.i1.i11.i9 = convert u64, %t.3.i10.i9
+                              %p.i1.i11.i9 = index %t.i1.i11.i9, %t.5.i1.i11.i9, 1
+                              %t.6.i1.i11.i9 = load u8, %p.i1.i11.i9 + 0
+                              yield %t.6.i1.i11.i9
+                            } else {
+                              yield %c.2.i1.i11.i9
+                            }
+                            yield %kept.i1.i11.i9
+                          } else {
+                            %c.14.i9 = const u8 93
+                            yield %c.14.i9
+                          }
+                          %t.22.i9 = ge %kept.3.i10, %c.12.i9
+                          %c.15.i9 = const u8 52
+                          %t.23.i9 = eq %t.21.i9, %c.15.i9
+                          %t.24.i9 = gt %cur.18.i9, %c.i9
+                          %c.16.i9 = const u8 57
+                          %t.25.i9 = eq %t.21.i9, %c.16.i9
+                          %t.26.i9 = and %t.24.i9, %t.25.i9
+                          %t.27.i9 = or %t.23.i9, %t.26.i9
+                          %t.28.i9 = and %t.22.i9, %t.27.i9
+                          if guessed %t.28.i9 {
+                            %r.21.i9 = prove %kept.3.i10, 0, 2147483647
+                            %c.i12.i9 = const u32 0
+                            %c.2.i12.i9 = const i32 0
+                            %t.i12.i9 = ge %r.21.i9, %c.2.i12.i9
+                            %t.2.i12.i9 = wrap u32, %r.21.i9
+                            %t.3.i12.i9 = select %t.i12.i9, %t.2.i12.i9, %c.i12.i9
+                            %p.4.i9 = offset %fm + 480
+                            %t.29.i9 = load u32, %p.4.i9 + 16
+                            %r.23.i9 = call @Form.collect(%fm, %t.3.i12.i9) -> (u32)
+                            %c.17.i9 = const bool true
+                            %c.18.i9 = const u8 2
+                            %p.i13.i9 = offset %fm + 456
+                            %c.i14.i9 = const u32 0
+                            %t.i14.i9 = load u32, %p.i13.i9 + 16
+                            %t.2.i14.i9 = ge %t.23, %t.i14.i9
+                            %left.i14.i9 = if guessed %t.2.i14.i9 -> (u32) {
+                              %c.3.i14.i9 = const u32 3
+                              yield %c.3.i14.i9
+                            } else {
+                              yield %c.i14.i9
+                            }
+                            %here.i14.i9 = eq %left.i14.i9, %c.i14.i9
+                            if %here.i14.i9 {
+                              %t.3.i14.i9 = load ptr, %p.i13.i9 + 0
+                              %t.4.i14.i9 = load u64, %p.i13.i9 + 8
+                              %t.5.i14.i9 = convert u64, %t.23
+                              %t.6.i14.i9 = lt %t.5.i14.i9, %t.4.i14.i9
+                              %left.2.i14.i9 = if %t.6.i14.i9 -> (u32) {
+                                yield %left.i14.i9
+                              } else {
+                                %c.6.i14.i9 = const u32 3
+                                yield %c.6.i14.i9
+                              }
+                              %here.2.i14.i9 = eq %left.2.i14.i9, %c.i14.i9
+                              if %here.2.i14.i9 {
+                                %t.7.i14.i9 = convert u64, %t.23
+                                %p.i14.i9 = index %t.3.i14.i9, %t.7.i14.i9, 36
+                                store %cur.12.i9, %p.i14.i9 + 0
+                                store %c.18.i9, %p.i14.i9 + 1
+                                store %c.17.i9, %p.i14.i9 + 2
+                                store %cur.15.i9, %p.i14.i9 + 4
+                                store %cur.16.i9, %p.i14.i9 + 8
+                                store %t.29.i9, %p.i14.i9 + 12
+                                store %t.19.i9, %p.i14.i9 + 16
+                                store %cur.19.i9, %p.i14.i9 + 20
+                                store %cur.20.i9, %p.i14.i9 + 24
+                                store %cur.21.i9, %p.i14.i9 + 28
+                                store %cur.22.i9, %p.i14.i9 + 32
+                                yield
+                              }
+                              yield
+                            }
+                            %t.30.i9 = eq %t.21.i9, %c.15.i9
+                            %c.19.i9 = const u8 5
+                            %t.31.i9 = select %t.30.i9, %c.9.i9, %c.19.i9
+                            %t.32.i9 = prove %t.31.i9, 1, 5
+                            %c.i15.i9 = const u8 0
+                            %c.2.i15.i9 = const bool false
+                            %c.3.i15.i9 = const u32 0
+                            call @Form.push_bf(%fm, %t.32.i9, %c.i15.i9, %c.2.i15.i9, %t.3.i12.i9, %c.3.i15.i9, %c.3.i15.i9, %c.3.i15.i9, %r.23.i9, %t.29.i9, %c.3.i15.i9, %c.3.i15.i9)
+                            yield
+                          } else {
+                            %c.20.i9 = const u8 2
+                            call @Form.call_part(%fm, %t.23, %cur.12.i9, %cur.13.i9, %c.3.i9, %cur.15.i9, %cur.16.i9, %cur.17.i9, %t.19.i9, %cur.19.i9, %cur.20.i9, %cur.21.i9, %cur.22.i9, %c.20.i9, %kept.i10, %kept.2.i10, %kept.3.i10)
+                            yield
+                          }
+                          yield
+                        }
+                        yield
+                      } else {
+                        if guessed %cur.14.i9 {
+                          %p.5.i9 = offset %fm + 480
+                          store %cur.17.i9, %p.5.i9 + 16
+                          yield
+                        }
+                        %t.33.i9 = load u32, %fm + 568
+                        call @Form.emit(%fm, %t.33.i9)
+                        %p.i16.i9 = offset %fm + 456
+                        %c.i17.i9 = const u32 0
+                        %t.i17.i9 = load u32, %p.i16.i9 + 16
+                        %t.2.i17.i9 = ge %t.23, %t.i17.i9
+                        %left.i17.i9 = if guessed %t.2.i17.i9 -> (u32) {
+                          %c.3.i17.i9 = const u32 3
+                          yield %c.3.i17.i9
+                        } else {
+                          yield %c.i17.i9
+                        }
+                        %here.i17.i9 = eq %left.i17.i9, %c.i17.i9
+                        if %here.i17.i9 {
+                          %t.3.i17.i9 = load ptr, %p.i16.i9 + 0
+                          %t.4.i17.i9 = load u64, %p.i16.i9 + 8
+                          %t.5.i17.i9 = convert u64, %t.23
+                          %t.6.i17.i9 = lt %t.5.i17.i9, %t.4.i17.i9
+                          %left.2.i17.i9 = if %t.6.i17.i9 -> (u32) {
+                            yield %left.i17.i9
+                          } else {
+                            %c.6.i17.i9 = const u32 3
+                            yield %c.6.i17.i9
+                          }
+                          %here.2.i17.i9 = eq %left.2.i17.i9, %c.i17.i9
+                          if %here.2.i17.i9 {
+                            %t.7.i17.i9 = convert u64, %t.23
+                            %p.i17.i9 = index %t.3.i17.i9, %t.7.i17.i9, 36
+                            store %cur.12.i9, %p.i17.i9 + 0
+                            store %c.9.i9, %p.i17.i9 + 1
+                            store %cur.14.i9, %p.i17.i9 + 2
+                            store %cur.15.i9, %p.i17.i9 + 4
+                            store %cur.16.i9, %p.i17.i9 + 8
+                            store %cur.17.i9, %p.i17.i9 + 12
+                            store %cur.18.i9, %p.i17.i9 + 16
+                            store %cur.19.i9, %p.i17.i9 + 20
+                            store %cur.20.i9, %p.i17.i9 + 24
+                            store %cur.21.i9, %p.i17.i9 + 28
+                            store %cur.22.i9, %p.i17.i9 + 32
+                            yield
+                          }
+                          yield
+                        }
                         yield
                       }
-                      %p.3.i7 = offset %fm.i7 + 504
-                      %t.23.i7 = load u32, %p.3.i7 + 16
-                      %t.24.i7 = convert i64, %t.23.i7
-                      %t.25.i7 = convert i64, %result.7.9.i3
-                      %t.26.i7 = sub %t.24.i7, %t.25.i7
-                      %c.17.i7 = const i64 0
-                      %t.27.i7 = ge %t.26.i7, %c.17.i7
-                      %kept.2.i7 = if %t.27.i7 -> (u32) {
-                        %t.28.i7 = prove %t.26.i7, 0, 4294967295
-                        %t.29.i7 = wrap u32, %t.28.i7
-                        yield %t.29.i7
-                      } else {
-                        yield %c.i7
-                      }
-                      %r.39.i7 = call @Form.w_emit_run(%fm.i7, %result.7.9.i3, %kept.2.i7) -> (u32)
-                      store %r.39.i7, %fm.i7 + 568
-                      %p.4.i7 = offset %fm.i7 + 504
-                      store %result.7.9.i3, %p.4.i7 + 16
-                      %p.i19.i7 = offset %fm.i7 + 456
-                      store %t.21, %p.i19.i7 + 16
                       yield
                     }
                     yield
                   }
                   yield
                 } else {
-                  %c.11 = const u8 11
-                  %t.22 = eq %result.7.0.i3, %c.11
-                  %c.12 = const u8 6
-                  %t.23 = eq %result.7.0.i3, %c.12
-                  %t.24 = or %t.22, %t.23
+                  %c.12 = const u8 1
+                  %t.24 = eq %result.7.0.i2, %c.12
                   if %t.24 {
                     %t.25 = prove %t.9, 0, 4294967294
-                    %c.i10 = const u32 0
-                    %c.2.i10 = const u8 0
-                    %c.3.i10 = const bool false
-                    %c.4.i10 = const u8 11
-                    %t.i10 = eq %result.7.0.i3, %c.4.i10
-                    %left.i10, %cur.12.i10, %cur.13.i10, %cur.14.i10, %cur.15.i10, %cur.16.i10, %cur.17.i10, %cur.18.i10, %cur.19.i10, %cur.20.i10, %cur.21.i10, %cur.22.i10 = if %t.i10 -> (u32, u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
-                      %t.2.i10 = eq %result.7.1.i3, %c.2.i10
-                      %cur.i10, %cur.2.i10, %cur.3.i10, %cur.4.i10, %cur.5.i10, %cur.6.i10, %cur.7.i10, %cur.8.i10, %cur.9.i10, %cur.10.i10, %cur.11.i10 = if %t.2.i10 -> (u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
-                        %c.5.i10 = const u8 1
-                        %p.i1.i10 = offset %fm + 456
-                        %c.i2.i10 = const u32 0
-                        %t.i2.i10 = load u32, %p.i1.i10 + 16
-                        %t.2.i2.i10 = ge %t.25, %t.i2.i10
-                        %left.i2.i10 = if guessed %t.2.i2.i10 -> (u32) {
-                          %c.3.i2.i10 = const u32 3
-                          yield %c.3.i2.i10
-                        } else {
-                          yield %c.i2.i10
-                        }
-                        %here.i2.i10 = eq %left.i2.i10, %c.i2.i10
-                        if %here.i2.i10 {
-                          %t.3.i2.i10 = load ptr, %p.i1.i10 + 0
-                          %t.4.i2.i10 = load u64, %p.i1.i10 + 8
-                          %t.5.i2.i10 = convert u64, %t.25
-                          %t.6.i2.i10 = lt %t.5.i2.i10, %t.4.i2.i10
-                          %left.2.i2.i10 = if %t.6.i2.i10 -> (u32) {
-                            yield %left.i2.i10
-                          } else {
-                            %c.6.i2.i10 = const u32 3
-                            yield %c.6.i2.i10
-                          }
-                          %here.2.i2.i10 = eq %left.2.i2.i10, %c.i2.i10
-                          if %here.2.i2.i10 {
-                            %t.7.i2.i10 = convert u64, %t.25
-                            %p.i2.i10 = index %t.3.i2.i10, %t.7.i2.i10, 36
-                            store %result.7.0.i3, %p.i2.i10 + 0
-                            store %c.5.i10, %p.i2.i10 + 1
-                            store %result.7.2.i3, %p.i2.i10 + 2
-                            store %result.7.3.i3, %p.i2.i10 + 4
-                            store %result.7.4.i3, %p.i2.i10 + 8
-                            store %result.7.5.i3, %p.i2.i10 + 12
-                            store %result.7.6.i3, %p.i2.i10 + 16
-                            store %result.7.7.i3, %p.i2.i10 + 20
-                            store %result.7.8.i3, %p.i2.i10 + 24
-                            store %result.7.9.i3, %p.i2.i10 + 28
-                            store %result.7.10.i3, %p.i2.i10 + 32
-                            yield
-                          }
-                          yield
-                        }
-                        %c.6.i10 = const u8 6
-                        %c.i3.i10 = const u8 0
-                        %c.2.i3.i10 = const bool false
-                        %c.3.i3.i10 = const u32 0
-                        %p.i4.i10 = offset %fm + 456
-                        %p.2.i4.i10 = offset %fm + 200
-                        %r.i4.i10 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i4.i10, %c.6.i10, %c.i3.i10, %c.2.i3.i10, %result.7.3.i3, %c.3.i3.i10, %c.3.i3.i10, %c.3.i3.i10, %result.7.7.i3, %result.7.8.i3, %c.3.i3.i10, %c.3.i3.i10, %p.2.i4.i10) -> (bool)
-                        %t.i4.i10 = not %r.i4.i10
-                        if guessed %t.i4.i10 {
-                          %c.i4.i10 = const bool true
-                          store %c.i4.i10, %fm + 572
-                          yield
-                        }
-                        yield %result.7.0.i3, %c.5.i10, %result.7.2.i3, %result.7.3.i3, %result.7.4.i3, %result.7.5.i3, %result.7.6.i3, %result.7.7.i3, %result.7.8.i3, %result.7.9.i3, %result.7.10.i3
-                      } else {
-                        %t.3.i10 = load u32, %fm + 568
-                        %t.4.i10 = load u32, %fm + 528
-                        %t.5.i10 = gt %t.4.i10, %result.7.10.i3
-                        %c.i5.i10 = const u32 0
-                        %c.2.i5.i10 = const u8 5
-                        %c.3.i5.i10 = const i32 -1
-                        %p.i1.i5.i10 = offset %fm + 296
-                        %t.i1.i5.i10 = load u32, %p.i1.i5.i10 + 16
-                        %p.2.i1.i5.i10 = offset %fm + 296
-                        %p.3.i1.i5.i10 = offset %fm + 200
-                        %r.i1.i5.i10 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i5.i10, %c.2.i5.i10, %t.5.i10, %c.3.i10, %c.i5.i10, %t.3.i10, %c.i5.i10, %c.3.i5.i10, %p.3.i1.i5.i10) -> (bool)
-                        %t.2.i1.i5.i10 = not %r.i1.i5.i10
-                        if guessed %t.2.i1.i5.i10 {
-                          %c.5.i1.i5.i10 = const bool true
-                          store %c.5.i1.i5.i10, %fm + 572
-                          yield
-                        }
-                        store %t.i1.i5.i10, %fm + 568
-                        %p.i6.i10 = offset %fm + 456
-                        store %t.25, %p.i6.i10 + 16
-                        yield %result.7.0.i3, %result.7.1.i3, %result.7.2.i3, %result.7.3.i3, %result.7.4.i3, %result.7.5.i3, %result.7.6.i3, %result.7.7.i3, %result.7.8.i3, %result.7.9.i3, %result.7.10.i3
-                      }
-                      %c.7.i10 = const u32 3
-                      yield %c.7.i10, %cur.i10, %cur.2.i10, %cur.3.i10, %cur.4.i10, %cur.5.i10, %cur.6.i10, %cur.7.i10, %cur.8.i10, %cur.9.i10, %cur.10.i10, %cur.11.i10
-                    } else {
-                      yield %c.i10, %result.7.0.i3, %result.7.1.i3, %result.7.2.i3, %result.7.3.i3, %result.7.4.i3, %result.7.5.i3, %result.7.6.i3, %result.7.7.i3, %result.7.8.i3, %result.7.9.i3, %result.7.10.i3
-                    }
-                    %here.i10 = eq %left.i10, %c.i10
-                    if %here.i10 {
-                      %t.6.i10 = eq %cur.13.i10, %c.2.i10
-                      if %t.6.i10 {
-                        %p.i10 = offset %fm + 504
-                        %t.7.i10 = load u32, %p.i10 + 16
-                        %c.8.i10 = const u8 1
-                        %p.i7.i10 = offset %fm + 456
-                        %c.i8.i10 = const u32 0
-                        %t.i8.i10 = load u32, %p.i7.i10 + 16
-                        %t.2.i8.i10 = ge %t.25, %t.i8.i10
-                        %left.i8.i10 = if guessed %t.2.i8.i10 -> (u32) {
-                          %c.3.i8.i10 = const u32 3
-                          yield %c.3.i8.i10
-                        } else {
-                          yield %c.i8.i10
-                        }
-                        %here.i8.i10 = eq %left.i8.i10, %c.i8.i10
-                        if %here.i8.i10 {
-                          %t.3.i8.i10 = load ptr, %p.i7.i10 + 0
-                          %t.4.i8.i10 = load u64, %p.i7.i10 + 8
-                          %t.5.i8.i10 = convert u64, %t.25
-                          %t.6.i8.i10 = lt %t.5.i8.i10, %t.4.i8.i10
-                          %left.2.i8.i10 = if %t.6.i8.i10 -> (u32) {
-                            yield %left.i8.i10
-                          } else {
-                            %c.6.i8.i10 = const u32 3
-                            yield %c.6.i8.i10
-                          }
-                          %here.2.i8.i10 = eq %left.2.i8.i10, %c.i8.i10
-                          if %here.2.i8.i10 {
-                            %t.7.i8.i10 = convert u64, %t.25
-                            %p.i8.i10 = index %t.3.i8.i10, %t.7.i8.i10, 36
-                            store %cur.12.i10, %p.i8.i10 + 0
-                            store %c.8.i10, %p.i8.i10 + 1
-                            store %cur.14.i10, %p.i8.i10 + 2
-                            store %cur.15.i10, %p.i8.i10 + 4
-                            store %cur.16.i10, %p.i8.i10 + 8
-                            store %cur.17.i10, %p.i8.i10 + 12
-                            store %c.i10, %p.i8.i10 + 16
-                            store %cur.19.i10, %p.i8.i10 + 20
-                            store %cur.20.i10, %p.i8.i10 + 24
-                            store %t.7.i10, %p.i8.i10 + 28
-                            store %cur.22.i10, %p.i8.i10 + 32
-                            yield
-                          }
-                          yield
-                        }
-                        yield
-                      } else {
-                        %c.9.i10 = const u8 1
-                        %t.8.i10 = eq %cur.13.i10, %c.9.i10
-                        if %t.8.i10 {
-                          %t.9.i10 = ge %cur.18.i10, %cur.19.i10
-                          %left.2.i10 = if guessed %t.9.i10 -> (u32) {
-                            %p.2.i10 = offset %fm + 504
-                            %t.10.i10 = load u32, %p.2.i10 + 16
-                            %t.11.i10 = convert i64, %t.10.i10
-                            %t.12.i10 = convert i64, %cur.21.i10
-                            %t.13.i10 = sub %t.11.i10, %t.12.i10
-                            %c.10.i10 = const i64 0
-                            %t.14.i10 = ge %t.13.i10, %c.10.i10
-                            %kept.i10 = if %t.14.i10 -> (u32) {
-                              %t.15.i10 = prove %t.13.i10, 0, 4294967295
-                              %t.16.i10 = wrap u32, %t.15.i10
-                              yield %t.16.i10
-                            } else {
-                              yield %c.i10
-                            }
-                            %r.13.i10 = call @Form.w_emit_run(%fm, %cur.21.i10, %kept.i10) -> (u32)
-                            store %r.13.i10, %fm + 568
-                            %p.3.i10 = offset %fm + 504
-                            store %cur.21.i10, %p.3.i10 + 16
-                            %p.i9.i10 = offset %fm + 456
-                            store %t.25, %p.i9.i10 + 16
-                            %c.11.i10 = const u32 3
-                            yield %c.11.i10
-                          } else {
-                            yield %left.i10
-                          }
-                          %here.2.i10 = eq %left.2.i10, %c.i10
-                          if %here.2.i10 {
-                            %t.17.i10 = gt %cur.18.i10, %c.i10
-                            if guessed %t.17.i10 {
-                              %c.i10.i10 = const u32 0
-                              %c.2.i10.i10 = const u8 0
-                              %c.3.i10.i10 = const bool false
-                              %c.4.i10.i10 = const u32 1
-                              %c.5.i10.i10 = const i32 -1
-                              %p.i1.i10.i10 = offset %fm + 296
-                              %t.i1.i10.i10 = load u32, %p.i1.i10.i10 + 16
-                              %p.2.i1.i10.i10 = offset %fm + 296
-                              %p.3.i1.i10.i10 = offset %fm + 200
-                              %r.i1.i10.i10 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i10.i10, %c.2.i10.i10, %c.3.i10.i10, %c.3.i10.i10, %c.i10.i10, %c.4.i10.i10, %c.4.i10.i10, %c.5.i10.i10, %p.3.i1.i10.i10) -> (bool)
-                              %t.2.i1.i10.i10 = not %r.i1.i10.i10
-                              if guessed %t.2.i1.i10.i10 {
-                                %c.5.i1.i10.i10 = const bool true
-                                store %c.5.i1.i10.i10, %fm + 572
-                                yield
-                              }
-                              %p.i11.i10 = offset %fm + 504
-                              %p.2.i11.i10 = offset %fm + 200
-                              %r.i11.i10 = call @Rooms.push'u32(%p.i11.i10, %t.i1.i10.i10, %p.2.i11.i10) -> (bool)
-                              %t.i11.i10 = not %r.i11.i10
-                              if guessed %t.i11.i10 {
-                                %c.i11.i10 = const bool true
-                                store %c.i11.i10, %fm + 572
-                                yield
-                              }
-                              yield
-                            }
-                            %t.18.i10 = add.wrap %cur.20.i10, %cur.18.i10
-                            %c.i11 = const u32 0
-                            %t.i11 = load ptr, %fm + 480
-                            %t.2.i11 = load u64, %fm + 488
-                            %c.5.i11 = const i32 -1
-                            %t.3.i11 = convert u64, %t.18.i10
-                            %t.4.i11 = lt %t.3.i11, %t.2.i11
-                            %kept.i11, %kept.2.i11, %kept.3.i11 = if %t.4.i11 -> (u32, u32, i32) {
-                              %t.5.i11 = convert u64, %t.18.i10
-                              %p.i11 = index %t.i11, %t.5.i11, 12
-                              %t.6.i11 = load u32, %p.i11 + 0
-                              %t.7.i11 = load u32, %p.i11 + 4
-                              %t.8.i11 = load i32, %p.i11 + 8
-                              yield %t.6.i11, %t.7.i11, %t.8.i11
-                            } else {
-                              yield %c.i11, %c.i11, %c.5.i11
-                            }
-                            %c.12.i10 = const i32 0
-                            %c.13.i10 = const u32 1
-                            %t.19.i10 = add %cur.18.i10, %c.13.i10
-                            %t.20.i10 = ge %kept.3.i11, %c.12.i10
-                            %t.21.i10 = if guessed %t.20.i10 -> (u8) {
-                              %r.18.i10 = prove %kept.3.i11, 0, 2147483647
-                              %c.i12.i10 = const u32 0
-                              %c.2.i12.i10 = const i32 0
-                              %t.i12.i10 = ge %r.18.i10, %c.2.i12.i10
-                              %t.2.i12.i10 = wrap u32, %r.18.i10
-                              %t.3.i12.i10 = select %t.i12.i10, %t.2.i12.i10, %c.i12.i10
-                              %p.i13.i10 = offset %fm + 16
-                              %c.2.i1.i13.i10 = const u8 94
-                              %t.i1.i13.i10 = load ptr, %p.i13.i10 + 80
-                              %t.2.i1.i13.i10 = load u64, %p.i13.i10 + 88
-                              %t.3.i1.i13.i10 = convert u64, %t.3.i12.i10
-                              %t.4.i1.i13.i10 = lt %t.3.i1.i13.i10, %t.2.i1.i13.i10
-                              %kept.i1.i13.i10 = if %t.4.i1.i13.i10 -> (u8) {
-                                %t.5.i1.i13.i10 = convert u64, %t.3.i12.i10
-                                %p.i1.i13.i10 = index %t.i1.i13.i10, %t.5.i1.i13.i10, 1
-                                %t.6.i1.i13.i10 = load u8, %p.i1.i13.i10 + 0
-                                yield %t.6.i1.i13.i10
-                              } else {
-                                yield %c.2.i1.i13.i10
-                              }
-                              yield %kept.i1.i13.i10
-                            } else {
-                              %c.14.i10 = const u8 93
-                              yield %c.14.i10
-                            }
-                            %t.22.i10 = ge %kept.3.i11, %c.12.i10
-                            %c.15.i10 = const u8 52
-                            %t.23.i10 = eq %t.21.i10, %c.15.i10
-                            %t.24.i10 = gt %cur.18.i10, %c.i10
-                            %c.16.i10 = const u8 57
-                            %t.25.i10 = eq %t.21.i10, %c.16.i10
-                            %t.26.i10 = and %t.24.i10, %t.25.i10
-                            %t.27.i10 = or %t.23.i10, %t.26.i10
-                            %t.28.i10 = and %t.22.i10, %t.27.i10
-                            if guessed %t.28.i10 {
-                              %r.21.i10 = prove %kept.3.i11, 0, 2147483647
-                              %c.i14.i10 = const u32 0
-                              %c.2.i14.i10 = const i32 0
-                              %t.i14.i10 = ge %r.21.i10, %c.2.i14.i10
-                              %t.2.i14.i10 = wrap u32, %r.21.i10
-                              %t.3.i14.i10 = select %t.i14.i10, %t.2.i14.i10, %c.i14.i10
-                              %p.4.i10 = offset %fm + 480
-                              %t.29.i10 = load u32, %p.4.i10 + 16
-                              %r.23.i10 = call @Form.collect(%fm, %t.3.i14.i10) -> (u32)
-                              %c.17.i10 = const bool true
-                              %c.18.i10 = const u8 2
-                              %p.i15.i10 = offset %fm + 456
-                              %c.i16.i10 = const u32 0
-                              %t.i16.i10 = load u32, %p.i15.i10 + 16
-                              %t.2.i16.i10 = ge %t.25, %t.i16.i10
-                              %left.i16.i10 = if guessed %t.2.i16.i10 -> (u32) {
-                                %c.3.i16.i10 = const u32 3
-                                yield %c.3.i16.i10
-                              } else {
-                                yield %c.i16.i10
-                              }
-                              %here.i16.i10 = eq %left.i16.i10, %c.i16.i10
-                              if %here.i16.i10 {
-                                %t.3.i16.i10 = load ptr, %p.i15.i10 + 0
-                                %t.4.i16.i10 = load u64, %p.i15.i10 + 8
-                                %t.5.i16.i10 = convert u64, %t.25
-                                %t.6.i16.i10 = lt %t.5.i16.i10, %t.4.i16.i10
-                                %left.2.i16.i10 = if %t.6.i16.i10 -> (u32) {
-                                  yield %left.i16.i10
-                                } else {
-                                  %c.6.i16.i10 = const u32 3
-                                  yield %c.6.i16.i10
-                                }
-                                %here.2.i16.i10 = eq %left.2.i16.i10, %c.i16.i10
-                                if %here.2.i16.i10 {
-                                  %t.7.i16.i10 = convert u64, %t.25
-                                  %p.i16.i10 = index %t.3.i16.i10, %t.7.i16.i10, 36
-                                  store %cur.12.i10, %p.i16.i10 + 0
-                                  store %c.18.i10, %p.i16.i10 + 1
-                                  store %c.17.i10, %p.i16.i10 + 2
-                                  store %cur.15.i10, %p.i16.i10 + 4
-                                  store %cur.16.i10, %p.i16.i10 + 8
-                                  store %t.29.i10, %p.i16.i10 + 12
-                                  store %t.19.i10, %p.i16.i10 + 16
-                                  store %cur.19.i10, %p.i16.i10 + 20
-                                  store %cur.20.i10, %p.i16.i10 + 24
-                                  store %cur.21.i10, %p.i16.i10 + 28
-                                  store %cur.22.i10, %p.i16.i10 + 32
-                                  yield
-                                }
-                                yield
-                              }
-                              %t.30.i10 = eq %t.21.i10, %c.15.i10
-                              %c.19.i10 = const u8 6
-                              %t.31.i10 = select %t.30.i10, %c.18.i10, %c.19.i10
-                              %t.32.i10 = prove %t.31.i10, 2, 6
-                              %c.i17.i10 = const u8 0
-                              %c.2.i17.i10 = const bool false
-                              %c.3.i17.i10 = const u32 0
-                              %p.i18.i10 = offset %fm + 456
-                              %p.2.i18.i10 = offset %fm + 200
-                              %r.i18.i10 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i18.i10, %t.32.i10, %c.i17.i10, %c.2.i17.i10, %t.3.i14.i10, %c.3.i17.i10, %c.3.i17.i10, %c.3.i17.i10, %r.23.i10, %t.29.i10, %c.3.i17.i10, %c.3.i17.i10, %p.2.i18.i10) -> (bool)
-                              %t.i18.i10 = not %r.i18.i10
-                              if guessed %t.i18.i10 {
-                                %c.i18.i10 = const bool true
-                                store %c.i18.i10, %fm + 572
-                                yield
-                              }
-                              yield
-                            } else {
-                              %c.20.i10 = const u8 2
-                              %c.21.i10 = const bool true
-                              call @Form.call_part(%fm, %t.25, %cur.12.i10, %cur.13.i10, %c.3.i10, %cur.15.i10, %cur.16.i10, %cur.17.i10, %t.19.i10, %cur.19.i10, %cur.20.i10, %cur.21.i10, %cur.22.i10, %c.20.i10, %kept.i11, %kept.2.i11, %kept.3.i11, %c.21.i10)
-                              yield
-                            }
-                            yield
-                          }
-                          yield
-                        } else {
-                          if guessed %cur.14.i10 {
-                            %p.5.i10 = offset %fm + 480
-                            store %cur.17.i10, %p.5.i10 + 16
-                            yield
-                          }
-                          %t.33.i10 = load u32, %fm + 568
-                          %p.i19.i10 = offset %fm + 504
-                          %p.2.i19.i10 = offset %fm + 200
-                          %r.i19.i10 = call @Rooms.push'u32(%p.i19.i10, %t.33.i10, %p.2.i19.i10) -> (bool)
-                          %t.i19.i10 = not %r.i19.i10
-                          if guessed %t.i19.i10 {
-                            %c.i19.i10 = const bool true
-                            store %c.i19.i10, %fm + 572
-                            yield
-                          }
-                          %p.i20.i10 = offset %fm + 456
-                          %c.i21.i10 = const u32 0
-                          %t.i21.i10 = load u32, %p.i20.i10 + 16
-                          %t.2.i21.i10 = ge %t.25, %t.i21.i10
-                          %left.i21.i10 = if guessed %t.2.i21.i10 -> (u32) {
-                            %c.3.i21.i10 = const u32 3
-                            yield %c.3.i21.i10
-                          } else {
-                            yield %c.i21.i10
-                          }
-                          %here.i21.i10 = eq %left.i21.i10, %c.i21.i10
-                          if %here.i21.i10 {
-                            %t.3.i21.i10 = load ptr, %p.i20.i10 + 0
-                            %t.4.i21.i10 = load u64, %p.i20.i10 + 8
-                            %t.5.i21.i10 = convert u64, %t.25
-                            %t.6.i21.i10 = lt %t.5.i21.i10, %t.4.i21.i10
-                            %left.2.i21.i10 = if %t.6.i21.i10 -> (u32) {
-                              yield %left.i21.i10
-                            } else {
-                              %c.6.i21.i10 = const u32 3
-                              yield %c.6.i21.i10
-                            }
-                            %here.2.i21.i10 = eq %left.2.i21.i10, %c.i21.i10
-                            if %here.2.i21.i10 {
-                              %t.7.i21.i10 = convert u64, %t.25
-                              %p.i21.i10 = index %t.3.i21.i10, %t.7.i21.i10, 36
-                              store %cur.12.i10, %p.i21.i10 + 0
-                              store %c.9.i10, %p.i21.i10 + 1
-                              store %cur.14.i10, %p.i21.i10 + 2
-                              store %cur.15.i10, %p.i21.i10 + 4
-                              store %cur.16.i10, %p.i21.i10 + 8
-                              store %cur.17.i10, %p.i21.i10 + 12
-                              store %cur.18.i10, %p.i21.i10 + 16
-                              store %cur.19.i10, %p.i21.i10 + 20
-                              store %cur.20.i10, %p.i21.i10 + 24
-                              store %cur.21.i10, %p.i21.i10 + 28
-                              store %cur.22.i10, %p.i21.i10 + 32
-                              yield
-                            }
-                            yield
-                          }
-                          yield
-                        }
-                        yield
-                      }
-                      yield
-                    }
+                    call @Form.step_body(%fm, %t.25, %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2)
                     yield
                   } else {
                     %c.13 = const u8 2
-                    %t.26 = eq %result.7.0.i3, %c.13
+                    %t.26 = eq %result.7.0.i2, %c.13
                     if %t.26 {
                       %t.27 = prove %t.9, 0, 4294967294
-                      call @Form.step_body(%fm, %t.27, %result.7.0.i3, %result.7.1.i3, %result.7.2.i3, %result.7.3.i3, %result.7.4.i3, %result.7.5.i3, %result.7.6.i3, %result.7.7.i3, %result.7.8.i3, %result.7.9.i3, %result.7.10.i3)
+                      call @Form.step_several(%fm, %t.27, %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2)
                       yield
                     } else {
-                      %c.14 = const u8 3
-                      %t.28 = eq %result.7.0.i3, %c.14
+                      %c.14 = const u8 12
+                      %t.28 = eq %result.7.0.i2, %c.14
                       if %t.28 {
                         %t.29 = prove %t.9, 0, 4294967294
-                        call @Form.step_several(%fm, %t.29, %result.7.0.i3, %result.7.1.i3, %result.7.2.i3, %result.7.3.i3, %result.7.4.i3, %result.7.5.i3, %result.7.6.i3, %result.7.7.i3, %result.7.8.i3, %result.7.9.i3, %result.7.10.i3)
+                        %c.i11 = const u32 0
+                        %c.2.i11 = const u8 0
+                        %t.i11 = eq %result.7.1.i2, %c.2.i11
+                        %left.i11 = if %t.i11 -> (u32) {
+                          %c.3.i11 = const u8 1
+                          %c.4.i11 = const u32 1
+                          %t.2.i11 = add.wrap %result.7.8.i2, %c.4.i11
+                          %c.i12 = const u32 0
+                          %t.i12 = load ptr, %fm + 480
+                          %t.2.i12 = load u64, %fm + 488
+                          %c.5.i12 = const i32 -1
+                          %t.3.i12 = convert u64, %t.2.i11
+                          %t.4.i12 = lt %t.3.i12, %t.2.i12
+                          %kept.i12, %kept.2.i12, %kept.3.i12 = if %t.4.i12 -> (u32, u32, i32) {
+                            %t.5.i12 = convert u64, %t.2.i11
+                            %p.i12 = index %t.i12, %t.5.i12, 12
+                            %t.6.i12 = load u32, %p.i12 + 0
+                            %t.7.i12 = load u32, %p.i12 + 4
+                            %t.8.i12 = load i32, %p.i12 + 8
+                            yield %t.6.i12, %t.7.i12, %t.8.i12
+                          } else {
+                            yield %c.i12, %c.i12, %c.5.i12
+                          }
+                          call @Form.call_part(%fm, %t.29, %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2, %c.3.i11, %kept.i12, %kept.2.i12, %kept.3.i12)
+                          %c.5.i11 = const u32 3
+                          yield %c.5.i11
+                        } else {
+                          yield %c.i11
+                        }
+                        %here.i11 = eq %left.i11, %c.i11
+                        if %here.i11 {
+                          %c.i13 = const u32 0
+                          %t.i13 = load ptr, %fm + 480
+                          %t.2.i13 = load u64, %fm + 488
+                          %t.3.i13 = convert u64, %result.7.8.i2
+                          %t.4.i13 = lt %t.3.i13, %t.2.i13
+                          %kept.i13 = if %t.4.i13 -> (u32) {
+                            %t.5.i13 = convert u64, %result.7.8.i2
+                            %p.i13 = index %t.i13, %t.5.i13, 12
+                            %t.6.i13 = load u32, %p.i13 + 0
+                            yield %t.6.i13
+                          } else {
+                            yield %c.i13
+                          }
+                          %c.6.i11 = const u32 2
+                          %t.3.i11 = add.wrap %result.7.8.i2, %c.6.i11
+                          %c.i14 = const u32 0
+                          %t.i14 = load ptr, %fm + 480
+                          %t.2.i14 = load u64, %fm + 488
+                          %t.3.i14 = convert u64, %t.3.i11
+                          %t.4.i14 = lt %t.3.i14, %t.2.i14
+                          %kept.i14 = if %t.4.i14 -> (u32) {
+                            %t.5.i14 = convert u64, %t.3.i11
+                            %p.i14 = index %t.i14, %t.5.i14, 12
+                            %t.6.i14 = load u32, %p.i14 + 0
+                            yield %t.6.i14
+                          } else {
+                            yield %c.i14
+                          }
+                          %c.7.i11 = const u32 3
+                          %t.4.i11 = add.wrap %result.7.8.i2, %c.7.i11
+                          %c.i15 = const u32 0
+                          %t.i15 = load ptr, %fm + 480
+                          %t.2.i15 = load u64, %fm + 488
+                          %t.3.i15 = convert u64, %t.4.i11
+                          %t.4.i15 = lt %t.3.i15, %t.2.i15
+                          %kept.i15 = if %t.4.i15 -> (u32) {
+                            %t.5.i15 = convert u64, %t.4.i11
+                            %p.i15 = index %t.i15, %t.5.i15, 12
+                            %t.6.i15 = load u32, %p.i15 + 0
+                            yield %t.6.i15
+                          } else {
+                            yield %c.i15
+                          }
+                          %c.8.i11 = const bool false
+                          %c.i1.i11 = const u32 0
+                          %c.2.i1.i11 = const u8 6
+                          %c.3.i1.i11 = const bool false
+                          %c.4.i1.i11 = const i32 -1
+                          %r.i1.i11 = call @Form.doc(%fm, %c.2.i1.i11, %c.8.i11, %c.3.i1.i11, %c.i1.i11, %c.i1.i11, %c.i1.i11, %c.4.i1.i11) -> (u32)
+                          %t.5.i11 = load u32, %fm + 568
+                          %c.9.i11 = const bool true
+                          %r.14.i11 = call @Form.build_tok(%fm, %kept.i14, %c.9.i11) -> (u32)
+                          %c.i2.i11 = const u32 0
+                          %p.i2.i11 = offset %fm + 320
+                          %t.i2.i11 = load u32, %p.i2.i11 + 16
+                          call @Form.part_id(%fm, %r.i1.i11)
+                          call @Form.part_id(%fm, %t.5.i11)
+                          call @Form.part_id(%fm, %r.14.i11)
+                          %c.3.i2.i11 = const u8 3
+                          %c.4.i2.i11 = const bool false
+                          %c.5.i2.i11 = const u32 3
+                          %c.6.i2.i11 = const i32 -1
+                          %r.i2.i11 = call @Form.doc(%fm, %c.3.i2.i11, %c.4.i2.i11, %c.4.i2.i11, %t.i2.i11, %c.5.i2.i11, %c.i2.i11, %c.6.i2.i11) -> (u32)
+                          %r.16.i11 = call @Form.build_tok(%fm, %kept.i13, %c.9.i11) -> (u32)
+                          %c.i3.i11 = const u32 0
+                          %c.2.i3.i11 = const u8 4
+                          %c.3.i3.i11 = const bool false
+                          %c.4.i3.i11 = const i32 -1
+                          %r.i3.i11 = call @Form.doc(%fm, %c.2.i3.i11, %c.3.i3.i11, %c.3.i3.i11, %c.6.i11, %r.i2.i11, %c.i3.i11, %c.4.i3.i11) -> (u32)
+                          %c.i4.i11 = const u32 0
+                          %c.2.i4.i11 = const u8 6
+                          %c.3.i4.i11 = const bool false
+                          %c.4.i4.i11 = const i32 -1
+                          %r.i4.i11 = call @Form.doc(%fm, %c.2.i4.i11, %c.8.i11, %c.3.i4.i11, %c.i4.i11, %c.i4.i11, %c.i4.i11, %c.4.i4.i11) -> (u32)
+                          %r.19.i11 = call @Form.build_tok(%fm, %kept.i15, %c.9.i11) -> (u32)
+                          %c.i5.i11 = const u32 0
+                          %p.i5.i11 = offset %fm + 320
+                          %t.i5.i11 = load u32, %p.i5.i11 + 16
+                          call @Form.part_id(%fm, %r.16.i11)
+                          call @Form.part_id(%fm, %r.i3.i11)
+                          call @Form.part_id(%fm, %r.i4.i11)
+                          call @Form.part_id(%fm, %r.19.i11)
+                          %c.3.i5.i11 = const u8 3
+                          %c.4.i5.i11 = const bool false
+                          %c.5.i5.i11 = const u32 4
+                          %c.6.i5.i11 = const i32 -1
+                          %r.i5.i11 = call @Form.doc(%fm, %c.3.i5.i11, %c.4.i5.i11, %c.4.i5.i11, %t.i5.i11, %c.5.i5.i11, %c.i5.i11, %c.6.i5.i11) -> (u32)
+                          %r.21.i11 = call @Form.has_comment(%fm, %kept.i13, %kept.i15) -> (bool)
+                          %c.i6.i11 = const u32 0
+                          %c.2.i6.i11 = const u8 5
+                          %c.3.i6.i11 = const i32 -1
+                          %r.i6.i11 = call @Form.doc(%fm, %c.2.i6.i11, %r.21.i11, %c.8.i11, %c.i6.i11, %r.i5.i11, %c.i6.i11, %c.3.i6.i11) -> (u32)
+                          store %r.i6.i11, %fm + 568
+                          %p.i7.i11 = offset %fm + 456
+                          store %t.29, %p.i7.i11 + 16
+                          yield
+                        }
                         yield
                       } else {
-                        %c.15 = const u8 13
-                        %t.30 = eq %result.7.0.i3, %c.15
+                        %c.15 = const u8 6
+                        %t.30 = eq %result.7.0.i2, %c.15
                         if %t.30 {
                           %t.31 = prove %t.9, 0, 4294967294
-                          %c.i12 = const u32 0
-                          %c.2.i12 = const u8 0
-                          %t.i12 = eq %result.7.1.i3, %c.2.i12
-                          %left.i12 = if %t.i12 -> (u32) {
-                            %c.3.i12 = const u8 1
-                            %c.4.i12 = const u32 1
-                            %t.2.i12 = add.wrap %result.7.8.i3, %c.4.i12
-                            %c.i13 = const u32 0
-                            %t.i13 = load ptr, %fm + 480
-                            %t.2.i13 = load u64, %fm + 488
-                            %c.5.i13 = const i32 -1
-                            %t.3.i13 = convert u64, %t.2.i12
-                            %t.4.i13 = lt %t.3.i13, %t.2.i13
-                            %kept.i13, %kept.2.i13, %kept.3.i13 = if %t.4.i13 -> (u32, u32, i32) {
-                              %t.5.i13 = convert u64, %t.2.i12
-                              %p.i13 = index %t.i13, %t.5.i13, 12
-                              %t.6.i13 = load u32, %p.i13 + 0
-                              %t.7.i13 = load u32, %p.i13 + 4
-                              %t.8.i13 = load i32, %p.i13 + 8
-                              yield %t.6.i13, %t.7.i13, %t.8.i13
+                          %fm.i16 = offset %fm + 0 holds 576
+                          %c.i16 = const u32 0
+                          %c.2.i16 = const u8 0
+                          %c.3.i16 = const bool false
+                          %t.i16 = eq %result.7.1.i2, %c.2.i16
+                          if %t.i16 {
+                            %r.i16 = call @Form.op_level(%fm.i16, %result.7.3.i2) -> (u32)
+                            %p.i16 = offset %fm.i16 + 504
+                            %t.2.i16 = load u32, %p.i16 + 16
+                            %c.4.i16 = const u8 1
+                            %p.i1.i16 = offset %fm.i16 + 456
+                            %c.i2.i16 = const u32 0
+                            %t.i2.i16 = load u32, %p.i1.i16 + 16
+                            %t.2.i2.i16 = ge %t.31, %t.i2.i16
+                            %left.i2.i16 = if guessed %t.2.i2.i16 -> (u32) {
+                              %c.3.i2.i16 = const u32 3
+                              yield %c.3.i2.i16
                             } else {
-                              yield %c.i13, %c.i13, %c.5.i13
+                              yield %c.i2.i16
                             }
-                            %c.5.i12 = const bool true
-                            call @Form.call_part(%fm, %t.31, %result.7.0.i3, %result.7.1.i3, %result.7.2.i3, %result.7.3.i3, %result.7.4.i3, %result.7.5.i3, %result.7.6.i3, %result.7.7.i3, %result.7.8.i3, %result.7.9.i3, %result.7.10.i3, %c.3.i12, %kept.i13, %kept.2.i13, %kept.3.i13, %c.5.i12)
-                            %c.6.i12 = const u32 3
-                            yield %c.6.i12
-                          } else {
-                            yield %c.i12
-                          }
-                          %here.i12 = eq %left.i12, %c.i12
-                          if %here.i12 {
-                            %c.i14 = const u32 0
-                            %t.i14 = load ptr, %fm + 480
-                            %t.2.i14 = load u64, %fm + 488
-                            %t.3.i14 = convert u64, %result.7.8.i3
-                            %t.4.i14 = lt %t.3.i14, %t.2.i14
-                            %kept.i14 = if %t.4.i14 -> (u32) {
-                              %t.5.i14 = convert u64, %result.7.8.i3
-                              %p.i14 = index %t.i14, %t.5.i14, 12
-                              %t.6.i14 = load u32, %p.i14 + 0
-                              yield %t.6.i14
-                            } else {
-                              yield %c.i14
-                            }
-                            %c.7.i12 = const u32 2
-                            %t.3.i12 = add.wrap %result.7.8.i3, %c.7.i12
-                            %c.i15 = const u32 0
-                            %t.i15 = load ptr, %fm + 480
-                            %t.2.i15 = load u64, %fm + 488
-                            %t.3.i15 = convert u64, %t.3.i12
-                            %t.4.i15 = lt %t.3.i15, %t.2.i15
-                            %kept.i15 = if %t.4.i15 -> (u32) {
-                              %t.5.i15 = convert u64, %t.3.i12
-                              %p.i15 = index %t.i15, %t.5.i15, 12
-                              %t.6.i15 = load u32, %p.i15 + 0
-                              yield %t.6.i15
-                            } else {
-                              yield %c.i15
-                            }
-                            %c.8.i12 = const u32 3
-                            %t.4.i12 = add.wrap %result.7.8.i3, %c.8.i12
-                            %c.i16 = const u32 0
-                            %t.i16 = load ptr, %fm + 480
-                            %t.2.i16 = load u64, %fm + 488
-                            %t.3.i16 = convert u64, %t.4.i12
-                            %t.4.i16 = lt %t.3.i16, %t.2.i16
-                            %kept.i16 = if %t.4.i16 -> (u32) {
-                              %t.5.i16 = convert u64, %t.4.i12
-                              %p.i16 = index %t.i16, %t.5.i16, 12
-                              %t.6.i16 = load u32, %p.i16 + 0
-                              yield %t.6.i16
-                            } else {
-                              yield %c.i16
-                            }
-                            %c.9.i12 = const bool false
-                            %c.i1.i12 = const u32 0
-                            %c.2.i1.i12 = const u8 6
-                            %c.3.i1.i12 = const bool false
-                            %c.4.i1.i12 = const i32 -1
-                            %p.i1.i1.i12 = offset %fm + 296
-                            %t.i1.i1.i12 = load u32, %p.i1.i1.i12 + 16
-                            %p.2.i1.i1.i12 = offset %fm + 296
-                            %p.3.i1.i1.i12 = offset %fm + 200
-                            %r.i1.i1.i12 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i1.i12, %c.2.i1.i12, %c.9.i12, %c.3.i1.i12, %c.i1.i12, %c.i1.i12, %c.i1.i12, %c.4.i1.i12, %p.3.i1.i1.i12) -> (bool)
-                            %t.2.i1.i1.i12 = not %r.i1.i1.i12
-                            if guessed %t.2.i1.i1.i12 {
-                              %c.5.i1.i1.i12 = const bool true
-                              store %c.5.i1.i1.i12, %fm + 572
+                            %here.i2.i16 = eq %left.i2.i16, %c.i2.i16
+                            if %here.i2.i16 {
+                              %t.3.i2.i16 = load ptr, %p.i1.i16 + 0
+                              %t.4.i2.i16 = load u64, %p.i1.i16 + 8
+                              %t.5.i2.i16 = convert u64, %t.31
+                              %t.6.i2.i16 = lt %t.5.i2.i16, %t.4.i2.i16
+                              %left.2.i2.i16 = if %t.6.i2.i16 -> (u32) {
+                                yield %left.i2.i16
+                              } else {
+                                %c.6.i2.i16 = const u32 3
+                                yield %c.6.i2.i16
+                              }
+                              %here.2.i2.i16 = eq %left.2.i2.i16, %c.i2.i16
+                              if %here.2.i2.i16 {
+                                %t.7.i2.i16 = convert u64, %t.31
+                                %p.i2.i16 = index %t.3.i2.i16, %t.7.i2.i16, 36
+                                store %result.7.0.i2, %p.i2.i16 + 0
+                                store %c.4.i16, %p.i2.i16 + 1
+                                store %result.7.2.i2, %p.i2.i16 + 2
+                                store %result.7.3.i2, %p.i2.i16 + 4
+                                store %r.i16, %p.i2.i16 + 8
+                                store %result.7.3.i2, %p.i2.i16 + 12
+                                store %result.7.6.i2, %p.i2.i16 + 16
+                                store %result.7.7.i2, %p.i2.i16 + 20
+                                store %result.7.8.i2, %p.i2.i16 + 24
+                                store %t.2.i16, %p.i2.i16 + 28
+                                store %result.7.10.i2, %p.i2.i16 + 32
+                                yield
+                              }
                               yield
                             }
-                            %t.5.i12 = load u32, %fm + 568
-                            %c.10.i12 = const bool true
-                            %r.14.i12 = call @Form.build_tok(%fm, %kept.i15, %c.10.i12) -> (u32)
-                            %r.15.i12 = call @Form.w_run3(%fm, %t.i1.i1.i12, %t.5.i12, %r.14.i12) -> (u32)
-                            %r.16.i12 = call @Form.build_tok(%fm, %kept.i14, %c.10.i12) -> (u32)
-                            %c.i2.i12 = const u32 0
-                            %c.2.i2.i12 = const u8 4
-                            %c.3.i2.i12 = const bool false
-                            %c.4.i2.i12 = const i32 -1
-                            %p.i1.i2.i12 = offset %fm + 296
-                            %t.i1.i2.i12 = load u32, %p.i1.i2.i12 + 16
-                            %p.2.i1.i2.i12 = offset %fm + 296
-                            %p.3.i1.i2.i12 = offset %fm + 200
-                            %r.i1.i2.i12 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i2.i12, %c.2.i2.i12, %c.3.i2.i12, %c.3.i2.i12, %c.7.i12, %r.15.i12, %c.i2.i12, %c.4.i2.i12, %p.3.i1.i2.i12) -> (bool)
-                            %t.2.i1.i2.i12 = not %r.i1.i2.i12
-                            if guessed %t.2.i1.i2.i12 {
-                              %c.5.i1.i2.i12 = const bool true
-                              store %c.5.i1.i2.i12, %fm + 572
-                              yield
-                            }
-                            %c.i3.i12 = const u32 0
-                            %c.2.i3.i12 = const u8 6
-                            %c.3.i3.i12 = const bool false
-                            %c.4.i3.i12 = const i32 -1
-                            %p.i1.i3.i12 = offset %fm + 296
-                            %t.i1.i3.i12 = load u32, %p.i1.i3.i12 + 16
-                            %p.2.i1.i3.i12 = offset %fm + 296
-                            %p.3.i1.i3.i12 = offset %fm + 200
-                            %r.i1.i3.i12 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i3.i12, %c.2.i3.i12, %c.9.i12, %c.3.i3.i12, %c.i3.i12, %c.i3.i12, %c.i3.i12, %c.4.i3.i12, %p.3.i1.i3.i12) -> (bool)
-                            %t.2.i1.i3.i12 = not %r.i1.i3.i12
-                            if guessed %t.2.i1.i3.i12 {
-                              %c.5.i1.i3.i12 = const bool true
-                              store %c.5.i1.i3.i12, %fm + 572
-                              yield
-                            }
-                            %r.19.i12 = call @Form.build_tok(%fm, %kept.i16, %c.10.i12) -> (u32)
-                            %r.20.i12 = call @Form.w_run4(%fm, %r.16.i12, %t.i1.i2.i12, %t.i1.i3.i12, %r.19.i12) -> (u32)
-                            %r.21.i12 = call @Form.has_comment(%fm, %kept.i14, %kept.i16) -> (bool)
-                            %c.i4.i12 = const u32 0
-                            %c.2.i4.i12 = const u8 5
-                            %c.3.i4.i12 = const i32 -1
-                            %p.i1.i4.i12 = offset %fm + 296
-                            %t.i1.i4.i12 = load u32, %p.i1.i4.i12 + 16
-                            %p.2.i1.i4.i12 = offset %fm + 296
-                            %p.3.i1.i4.i12 = offset %fm + 200
-                            %r.i1.i4.i12 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i4.i12, %c.2.i4.i12, %r.21.i12, %c.9.i12, %c.i4.i12, %r.20.i12, %c.i4.i12, %c.3.i4.i12, %p.3.i1.i4.i12) -> (bool)
-                            %t.2.i1.i4.i12 = not %r.i1.i4.i12
-                            if guessed %t.2.i1.i4.i12 {
-                              %c.5.i1.i4.i12 = const bool true
-                              store %c.5.i1.i4.i12, %fm + 572
-                              yield
-                            }
-                            store %t.i1.i4.i12, %fm + 568
-                            %p.i5.i12 = offset %fm + 456
-                            store %t.31, %p.i5.i12 + 16
                             yield
-                          }
-                          yield
-                        } else {
-                          %c.16 = const u8 7
-                          %t.32 = eq %result.7.0.i3, %c.16
-                          if %t.32 {
-                            %t.33 = prove %t.9, 0, 4294967294
-                            %fm.i17 = offset %fm + 0 holds 576
-                            %c.i17 = const u32 0
-                            %c.2.i17 = const u8 0
-                            %c.3.i17 = const bool false
-                            %t.i17 = eq %result.7.1.i3, %c.2.i17
-                            if %t.i17 {
-                              %r.i17 = call @Form.op_level(%fm.i17, %result.7.3.i3) -> (u32)
-                              %p.i17 = offset %fm.i17 + 504
-                              %t.2.i17 = load u32, %p.i17 + 16
-                              %c.4.i17 = const u8 1
-                              %p.i1.i17 = offset %fm.i17 + 456
-                              %c.i2.i17 = const u32 0
-                              %t.i2.i17 = load u32, %p.i1.i17 + 16
-                              %t.2.i2.i17 = ge %t.33, %t.i2.i17
-                              %left.i2.i17 = if guessed %t.2.i2.i17 -> (u32) {
-                                %c.3.i2.i17 = const u32 3
-                                yield %c.3.i2.i17
-                              } else {
-                                yield %c.i2.i17
-                              }
-                              %here.i2.i17 = eq %left.i2.i17, %c.i2.i17
-                              if %here.i2.i17 {
-                                %t.3.i2.i17 = load ptr, %p.i1.i17 + 0
-                                %t.4.i2.i17 = load u64, %p.i1.i17 + 8
-                                %t.5.i2.i17 = convert u64, %t.33
-                                %t.6.i2.i17 = lt %t.5.i2.i17, %t.4.i2.i17
-                                %left.2.i2.i17 = if %t.6.i2.i17 -> (u32) {
-                                  yield %left.i2.i17
+                          } else {
+                            %c.5.i16 = const u8 1
+                            %t.3.i16 = eq %result.7.1.i2, %c.5.i16
+                            if %t.3.i16 {
+                              %p.2.i16 = offset %fm.i16 + 480
+                              %t.4.i16 = load u32, %p.2.i16 + 16
+                              %r.2.i16 = call @Form.collect(%fm.i16, %result.7.5.i2) -> (u32)
+                              %c.6.i16 = const u32 3
+                              %t.5.i16 = lt %r.2.i16, %c.6.i16
+                              if guessed %t.5.i16 {
+                                %c.7.i16 = const u8 4
+                                %p.i3.i16 = offset %fm.i16 + 456
+                                %c.i4.i16 = const u32 0
+                                %t.i4.i16 = load u32, %p.i3.i16 + 16
+                                %t.2.i4.i16 = ge %t.31, %t.i4.i16
+                                %left.i4.i16 = if guessed %t.2.i4.i16 -> (u32) {
+                                  %c.3.i4.i16 = const u32 3
+                                  yield %c.3.i4.i16
                                 } else {
-                                  %c.6.i2.i17 = const u32 3
-                                  yield %c.6.i2.i17
+                                  yield %c.i4.i16
                                 }
-                                %here.2.i2.i17 = eq %left.2.i2.i17, %c.i2.i17
-                                if %here.2.i2.i17 {
-                                  %t.7.i2.i17 = convert u64, %t.33
-                                  %p.i2.i17 = index %t.3.i2.i17, %t.7.i2.i17, 36
-                                  store %result.7.0.i3, %p.i2.i17 + 0
-                                  store %c.4.i17, %p.i2.i17 + 1
-                                  store %result.7.2.i3, %p.i2.i17 + 2
-                                  store %result.7.3.i3, %p.i2.i17 + 4
-                                  store %r.i17, %p.i2.i17 + 8
-                                  store %result.7.3.i3, %p.i2.i17 + 12
-                                  store %result.7.6.i3, %p.i2.i17 + 16
-                                  store %result.7.7.i3, %p.i2.i17 + 20
-                                  store %result.7.8.i3, %p.i2.i17 + 24
-                                  store %t.2.i17, %p.i2.i17 + 28
-                                  store %result.7.10.i3, %p.i2.i17 + 32
+                                %here.i4.i16 = eq %left.i4.i16, %c.i4.i16
+                                if %here.i4.i16 {
+                                  %t.3.i4.i16 = load ptr, %p.i3.i16 + 0
+                                  %t.4.i4.i16 = load u64, %p.i3.i16 + 8
+                                  %t.5.i4.i16 = convert u64, %t.31
+                                  %t.6.i4.i16 = lt %t.5.i4.i16, %t.4.i4.i16
+                                  %left.2.i4.i16 = if %t.6.i4.i16 -> (u32) {
+                                    yield %left.i4.i16
+                                  } else {
+                                    %c.6.i4.i16 = const u32 3
+                                    yield %c.6.i4.i16
+                                  }
+                                  %here.2.i4.i16 = eq %left.2.i4.i16, %c.i4.i16
+                                  if %here.2.i4.i16 {
+                                    %t.7.i4.i16 = convert u64, %t.31
+                                    %p.i4.i16 = index %t.3.i4.i16, %t.7.i4.i16, 36
+                                    store %result.7.0.i2, %p.i4.i16 + 0
+                                    store %c.7.i16, %p.i4.i16 + 1
+                                    store %result.7.2.i2, %p.i4.i16 + 2
+                                    store %result.7.3.i2, %p.i4.i16 + 4
+                                    store %result.7.4.i2, %p.i4.i16 + 8
+                                    store %result.7.5.i2, %p.i4.i16 + 12
+                                    store %result.7.6.i2, %p.i4.i16 + 16
+                                    store %result.7.7.i2, %p.i4.i16 + 20
+                                    store %result.7.8.i2, %p.i4.i16 + 24
+                                    store %result.7.9.i2, %p.i4.i16 + 28
+                                    store %result.7.10.i2, %p.i4.i16 + 32
+                                    yield
+                                  }
                                   yield
                                 }
+                                %c.8.i16 = const u8 3
+                                %r.3.i16 = prove %r.2.i16, 0, 2
+                                %c.i5.i16 = const u8 0
+                                %c.2.i5.i16 = const bool false
+                                %c.3.i5.i16 = const u32 0
+                                call @Form.push_bf(%fm.i16, %c.8.i16, %c.i5.i16, %c.2.i5.i16, %result.7.5.i2, %c.3.i5.i16, %c.3.i5.i16, %c.3.i5.i16, %r.3.i16, %t.4.i16, %c.3.i5.i16, %c.3.i5.i16)
+                                yield
+                              } else {
+                                %c.9.i16 = const u8 2
+                                %c.10.i16 = const u32 2
+                                %t.6.i16 = add.wrap %t.4.i16, %c.10.i16
+                                %c.i17 = const u32 0
+                                %t.i17 = load ptr, %fm.i16 + 480
+                                %t.2.i17 = load u64, %fm.i16 + 488
+                                %c.5.i17 = const i32 -1
+                                %t.3.i17 = convert u64, %t.6.i16
+                                %t.4.i17 = lt %t.3.i17, %t.2.i17
+                                %kept.i17, %kept.2.i17, %kept.3.i17 = if %t.4.i17 -> (u32, u32, i32) {
+                                  %t.5.i17 = convert u64, %t.6.i16
+                                  %p.i17 = index %t.i17, %t.5.i17, 12
+                                  %t.6.i17 = load u32, %p.i17 + 0
+                                  %t.7.i17 = load u32, %p.i17 + 4
+                                  %t.8.i17 = load i32, %p.i17 + 8
+                                  yield %t.6.i17, %t.7.i17, %t.8.i17
+                                } else {
+                                  yield %c.i17, %c.i17, %c.5.i17
+                                }
+                                call @Form.call_part(%fm.i16, %t.31, %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %t.4.i16, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2, %c.9.i16, %kept.i17, %kept.2.i17, %kept.3.i17)
                                 yield
                               }
                               yield
                             } else {
-                              %c.5.i17 = const u8 1
-                              %t.3.i17 = eq %result.7.1.i3, %c.5.i17
-                              if %t.3.i17 {
-                                %p.2.i17 = offset %fm.i17 + 480
-                                %t.4.i17 = load u32, %p.2.i17 + 16
-                                %r.2.i17 = call @Form.collect(%fm.i17, %result.7.5.i3) -> (u32)
-                                %c.6.i17 = const u32 3
-                                %t.5.i17 = lt %r.2.i17, %c.6.i17
-                                if guessed %t.5.i17 {
-                                  %c.7.i17 = const u8 4
-                                  %p.i3.i17 = offset %fm.i17 + 456
-                                  %c.i4.i17 = const u32 0
-                                  %t.i4.i17 = load u32, %p.i3.i17 + 16
-                                  %t.2.i4.i17 = ge %t.33, %t.i4.i17
-                                  %left.i4.i17 = if guessed %t.2.i4.i17 -> (u32) {
-                                    %c.3.i4.i17 = const u32 3
-                                    yield %c.3.i4.i17
-                                  } else {
-                                    yield %c.i4.i17
-                                  }
-                                  %here.i4.i17 = eq %left.i4.i17, %c.i4.i17
-                                  if %here.i4.i17 {
-                                    %t.3.i4.i17 = load ptr, %p.i3.i17 + 0
-                                    %t.4.i4.i17 = load u64, %p.i3.i17 + 8
-                                    %t.5.i4.i17 = convert u64, %t.33
-                                    %t.6.i4.i17 = lt %t.5.i4.i17, %t.4.i4.i17
-                                    %left.2.i4.i17 = if %t.6.i4.i17 -> (u32) {
-                                      yield %left.i4.i17
-                                    } else {
-                                      %c.6.i4.i17 = const u32 3
-                                      yield %c.6.i4.i17
-                                    }
-                                    %here.2.i4.i17 = eq %left.2.i4.i17, %c.i4.i17
-                                    if %here.2.i4.i17 {
-                                      %t.7.i4.i17 = convert u64, %t.33
-                                      %p.i4.i17 = index %t.3.i4.i17, %t.7.i4.i17, 36
-                                      store %result.7.0.i3, %p.i4.i17 + 0
-                                      store %c.7.i17, %p.i4.i17 + 1
-                                      store %result.7.2.i3, %p.i4.i17 + 2
-                                      store %result.7.3.i3, %p.i4.i17 + 4
-                                      store %result.7.4.i3, %p.i4.i17 + 8
-                                      store %result.7.5.i3, %p.i4.i17 + 12
-                                      store %result.7.6.i3, %p.i4.i17 + 16
-                                      store %result.7.7.i3, %p.i4.i17 + 20
-                                      store %result.7.8.i3, %p.i4.i17 + 24
-                                      store %result.7.9.i3, %p.i4.i17 + 28
-                                      store %result.7.10.i3, %p.i4.i17 + 32
-                                      yield
-                                    }
-                                    yield
-                                  }
-                                  %r.3.i17 = prove %r.2.i17, 0, 2
-                                  %c.i5.i17 = const u8 0
-                                  %c.2.i5.i17 = const bool false
-                                  %c.3.i5.i17 = const u32 0
-                                  %p.i6.i17 = offset %fm.i17 + 456
-                                  %p.2.i6.i17 = offset %fm.i17 + 200
-                                  %r.i6.i17 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i6.i17, %c.7.i17, %c.i5.i17, %c.2.i5.i17, %result.7.5.i3, %c.3.i5.i17, %c.3.i5.i17, %c.3.i5.i17, %r.3.i17, %t.4.i17, %c.3.i5.i17, %c.3.i5.i17, %p.2.i6.i17) -> (bool)
-                                  %t.i6.i17 = not %r.i6.i17
-                                  if guessed %t.i6.i17 {
-                                    %c.i6.i17 = const bool true
-                                    store %c.i6.i17, %fm.i17 + 572
-                                    yield
-                                  }
-                                  yield
+                              %c.11.i16 = const u8 2
+                              %t.7.i16 = eq %result.7.1.i2, %c.11.i16
+                              if %t.7.i16 {
+                                %t.8.i16 = load u32, %fm.i16 + 568
+                                call @Form.emit(%fm.i16, %t.8.i16)
+                                %c.i6.i16 = const u32 0
+                                %c.2.i6.i16 = const u8 0
+                                %c.3.i6.i16 = const bool false
+                                %c.4.i6.i16 = const u32 1
+                                %c.5.i6.i16 = const i32 -1
+                                %r.i6.i16 = call @Form.doc(%fm.i16, %c.2.i6.i16, %c.3.i6.i16, %c.3.i6.i16, %c.i6.i16, %c.4.i6.i16, %c.4.i6.i16, %c.5.i6.i16) -> (u32)
+                                call @Form.emit(%fm.i16, %r.i6.i16)
+                                %c.12.i16 = const u8 3
+                                %c.13.i16 = const u32 1
+                                %t.9.i16 = add.wrap %result.7.6.i2, %c.13.i16
+                                %c.i18 = const u32 0
+                                %t.i18 = load ptr, %fm.i16 + 480
+                                %t.2.i18 = load u64, %fm.i16 + 488
+                                %c.5.i18 = const i32 -1
+                                %t.3.i18 = convert u64, %t.9.i16
+                                %t.4.i18 = lt %t.3.i18, %t.2.i18
+                                %kept.i18, %kept.2.i18, %kept.3.i18 = if %t.4.i18 -> (u32, u32, i32) {
+                                  %t.5.i18 = convert u64, %t.9.i16
+                                  %p.i18 = index %t.i18, %t.5.i18, 12
+                                  %t.6.i18 = load u32, %p.i18 + 0
+                                  %t.7.i18 = load u32, %p.i18 + 4
+                                  %t.8.i18 = load i32, %p.i18 + 8
+                                  yield %t.6.i18, %t.7.i18, %t.8.i18
                                 } else {
-                                  %c.8.i17 = const u8 2
-                                  %c.9.i17 = const u32 2
-                                  %t.6.i17 = add.wrap %t.4.i17, %c.9.i17
-                                  %c.i18 = const u32 0
-                                  %t.i18 = load ptr, %fm.i17 + 480
-                                  %t.2.i18 = load u64, %fm.i17 + 488
-                                  %c.5.i18 = const i32 -1
-                                  %t.3.i18 = convert u64, %t.6.i17
-                                  %t.4.i18 = lt %t.3.i18, %t.2.i18
-                                  %kept.i18, %kept.2.i18, %kept.3.i18 = if %t.4.i18 -> (u32, u32, i32) {
-                                    %t.5.i18 = convert u64, %t.6.i17
-                                    %p.i18 = index %t.i18, %t.5.i18, 12
-                                    %t.6.i18 = load u32, %p.i18 + 0
-                                    %t.7.i18 = load u32, %p.i18 + 4
-                                    %t.8.i18 = load i32, %p.i18 + 8
-                                    yield %t.6.i18, %t.7.i18, %t.8.i18
-                                  } else {
-                                    yield %c.i18, %c.i18, %c.5.i18
-                                  }
-                                  %c.10.i17 = const bool true
-                                  call @Form.call_part(%fm.i17, %t.33, %result.7.0.i3, %result.7.1.i3, %result.7.2.i3, %result.7.3.i3, %result.7.4.i3, %result.7.5.i3, %t.4.i17, %result.7.7.i3, %result.7.8.i3, %result.7.9.i3, %result.7.10.i3, %c.8.i17, %kept.i18, %kept.2.i18, %kept.3.i18, %c.10.i17)
-                                  yield
+                                  yield %c.i18, %c.i18, %c.5.i18
                                 }
+                                call @Form.call_part(%fm.i16, %t.31, %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2, %c.12.i16, %kept.i18, %kept.2.i18, %kept.3.i18)
                                 yield
                               } else {
-                                %c.11.i17 = const u8 2
-                                %t.7.i17 = eq %result.7.1.i3, %c.11.i17
-                                if %t.7.i17 {
-                                  %t.8.i17 = load u32, %fm.i17 + 568
-                                  %p.i7.i17 = offset %fm.i17 + 504
-                                  %p.2.i7.i17 = offset %fm.i17 + 200
-                                  %r.i7.i17 = call @Rooms.push'u32(%p.i7.i17, %t.8.i17, %p.2.i7.i17) -> (bool)
-                                  %t.i7.i17 = not %r.i7.i17
-                                  if guessed %t.i7.i17 {
-                                    %c.i7.i17 = const bool true
-                                    store %c.i7.i17, %fm.i17 + 572
-                                    yield
+                                %c.14.i16 = const u8 3
+                                %t.10.i16 = eq %result.7.1.i2, %c.14.i16
+                                if %t.10.i16 {
+                                  %t.11.i16 = load u32, %fm.i16 + 568
+                                  call @Form.emit(%fm.i16, %t.11.i16)
+                                  %c.15.i16 = const u32 4
+                                  %t.12.i16 = eq %result.7.4.i2, %c.15.i16
+                                  %t.13.i16 = if %t.12.i16 -> (u32) {
+                                    %c.i7.i16 = const u32 0
+                                    %c.2.i7.i16 = const u8 0
+                                    %c.3.i7.i16 = const bool false
+                                    %c.4.i7.i16 = const u32 1
+                                    %c.5.i7.i16 = const i32 -1
+                                    %r.i7.i16 = call @Form.doc(%fm.i16, %c.2.i7.i16, %c.3.i7.i16, %c.3.i7.i16, %c.i7.i16, %c.4.i7.i16, %c.4.i7.i16, %c.5.i7.i16) -> (u32)
+                                    yield %r.i7.i16
+                                  } else {
+                                    %c.16.i16 = const bool true
+                                    %c.i8.i16 = const u32 0
+                                    %c.2.i8.i16 = const u8 6
+                                    %c.3.i8.i16 = const bool false
+                                    %c.4.i8.i16 = const i32 -1
+                                    %r.i8.i16 = call @Form.doc(%fm.i16, %c.2.i8.i16, %c.16.i16, %c.3.i8.i16, %c.i8.i16, %c.i8.i16, %c.i8.i16, %c.4.i8.i16) -> (u32)
+                                    yield %r.i8.i16
                                   }
-                                  %c.i8.i17 = const u32 0
-                                  %c.2.i8.i17 = const u8 0
-                                  %c.3.i8.i17 = const bool false
-                                  %c.4.i8.i17 = const u32 1
-                                  %c.5.i8.i17 = const i32 -1
-                                  %p.i1.i8.i17 = offset %fm.i17 + 296
-                                  %t.i1.i8.i17 = load u32, %p.i1.i8.i17 + 16
-                                  %p.2.i1.i8.i17 = offset %fm.i17 + 296
-                                  %p.3.i1.i8.i17 = offset %fm.i17 + 200
-                                  %r.i1.i8.i17 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i8.i17, %c.2.i8.i17, %c.3.i8.i17, %c.3.i8.i17, %c.i8.i17, %c.4.i8.i17, %c.4.i8.i17, %c.5.i8.i17, %p.3.i1.i8.i17) -> (bool)
-                                  %t.2.i1.i8.i17 = not %r.i1.i8.i17
-                                  if guessed %t.2.i1.i8.i17 {
-                                    %c.5.i1.i8.i17 = const bool true
-                                    store %c.5.i1.i8.i17, %fm.i17 + 572
-                                    yield
-                                  }
-                                  %p.i9.i17 = offset %fm.i17 + 504
-                                  %p.2.i9.i17 = offset %fm.i17 + 200
-                                  %r.i9.i17 = call @Rooms.push'u32(%p.i9.i17, %t.i1.i8.i17, %p.2.i9.i17) -> (bool)
-                                  %t.i9.i17 = not %r.i9.i17
-                                  if guessed %t.i9.i17 {
-                                    %c.i9.i17 = const bool true
-                                    store %c.i9.i17, %fm.i17 + 572
-                                    yield
-                                  }
-                                  %c.12.i17 = const u8 3
-                                  %c.13.i17 = const u32 1
-                                  %t.9.i17 = add.wrap %result.7.6.i3, %c.13.i17
+                                  call @Form.emit(%fm.i16, %t.13.i16)
                                   %c.i19 = const u32 0
-                                  %t.i19 = load ptr, %fm.i17 + 480
-                                  %t.2.i19 = load u64, %fm.i17 + 488
+                                  %t.i19 = load ptr, %fm.i16 + 480
+                                  %t.2.i19 = load u64, %fm.i16 + 488
                                   %c.5.i19 = const i32 -1
-                                  %t.3.i19 = convert u64, %t.9.i17
+                                  %t.3.i19 = convert u64, %result.7.6.i2
                                   %t.4.i19 = lt %t.3.i19, %t.2.i19
                                   %kept.i19, %kept.2.i19, %kept.3.i19 = if %t.4.i19 -> (u32, u32, i32) {
-                                    %t.5.i19 = convert u64, %t.9.i17
+                                    %t.5.i19 = convert u64, %result.7.6.i2
                                     %p.i19 = index %t.i19, %t.5.i19, 12
                                     %t.6.i19 = load u32, %p.i19 + 0
                                     %t.7.i19 = load u32, %p.i19 + 4
@@ -16822,318 +15780,785 @@ fn @Form.build_root(%fm: ptr 576, %root_id: u32) -> (u32) effect node {
                                   } else {
                                     yield %c.i19, %c.i19, %c.5.i19
                                   }
-                                  %c.14.i17 = const bool true
-                                  call @Form.call_part(%fm.i17, %t.33, %result.7.0.i3, %result.7.1.i3, %result.7.2.i3, %result.7.3.i3, %result.7.4.i3, %result.7.5.i3, %result.7.6.i3, %result.7.7.i3, %result.7.8.i3, %result.7.9.i3, %result.7.10.i3, %c.12.i17, %kept.i19, %kept.2.i19, %kept.3.i19, %c.14.i17)
+                                  %c.17.i16 = const i32 0
+                                  %p.3.i16 = offset %fm.i16 + 480
+                                  store %result.7.6.i2, %p.3.i16 + 16
+                                  %t.14.i16 = ge %kept.3.i19, %c.17.i16
+                                  %left.2.i16, %cur.23.i16, %cur.24.i16, %cur.25.i16, %cur.26.i16, %cur.27.i16, %cur.28.i16, %cur.29.i16, %cur.30.i16, %cur.31.i16, %cur.32.i16, %cur.33.i16 = if guessed %t.14.i16 -> (u32, u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
+                                    %r.27.i16 = prove %kept.3.i19, 0, 2147483647
+                                    %c.i9.i16 = const u32 0
+                                    %c.2.i9.i16 = const i32 0
+                                    %t.i9.i16 = ge %r.27.i16, %c.2.i9.i16
+                                    %t.2.i9.i16 = wrap u32, %r.27.i16
+                                    %t.3.i9.i16 = select %t.i9.i16, %t.2.i9.i16, %c.i9.i16
+                                    %p.i10.i16 = offset %fm.i16 + 16
+                                    %c.2.i1.i10.i16 = const u8 94
+                                    %t.i1.i10.i16 = load ptr, %p.i10.i16 + 80
+                                    %t.2.i1.i10.i16 = load u64, %p.i10.i16 + 88
+                                    %t.3.i1.i10.i16 = convert u64, %t.3.i9.i16
+                                    %t.4.i1.i10.i16 = lt %t.3.i1.i10.i16, %t.2.i1.i10.i16
+                                    %kept.i1.i10.i16 = if %t.4.i1.i10.i16 -> (u8) {
+                                      %t.5.i1.i10.i16 = convert u64, %t.3.i9.i16
+                                      %p.i1.i10.i16 = index %t.i1.i10.i16, %t.5.i1.i10.i16, 1
+                                      %t.6.i1.i10.i16 = load u8, %p.i1.i10.i16 + 0
+                                      yield %t.6.i1.i10.i16
+                                    } else {
+                                      yield %c.2.i1.i10.i16
+                                    }
+                                    %c.18.i16 = const u8 74
+                                    %t.15.i16 = eq %kept.i1.i10.i16, %c.18.i16
+                                    %t.17.i16 = if %t.15.i16 -> (bool) {
+                                      %r.30.i16 = call @Form.op_level(%fm.i16, %t.3.i9.i16) -> (u32)
+                                      %t.16.i16 = eq %r.30.i16, %result.7.4.i2
+                                      yield %t.16.i16
+                                    } else {
+                                      yield %c.3.i16
+                                    }
+                                    %left.i16, %cur.12.i16, %cur.13.i16, %cur.14.i16, %cur.15.i16, %cur.16.i16, %cur.17.i16, %cur.18.i16, %cur.19.i16, %cur.20.i16, %cur.21.i16, %cur.22.i16 = if %t.17.i16 -> (u32, u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
+                                      %p.i11.i16 = offset %fm.i16 + 456
+                                      %c.i12.i16 = const u32 0
+                                      %t.i12.i16 = load u32, %p.i11.i16 + 16
+                                      %t.2.i12.i16 = ge %t.31, %t.i12.i16
+                                      %left.i12.i16 = if guessed %t.2.i12.i16 -> (u32) {
+                                        %c.3.i12.i16 = const u32 3
+                                        yield %c.3.i12.i16
+                                      } else {
+                                        yield %c.i12.i16
+                                      }
+                                      %here.i12.i16 = eq %left.i12.i16, %c.i12.i16
+                                      if %here.i12.i16 {
+                                        %t.3.i12.i16 = load ptr, %p.i11.i16 + 0
+                                        %t.4.i12.i16 = load u64, %p.i11.i16 + 8
+                                        %t.5.i12.i16 = convert u64, %t.31
+                                        %t.6.i12.i16 = lt %t.5.i12.i16, %t.4.i12.i16
+                                        %left.2.i12.i16 = if %t.6.i12.i16 -> (u32) {
+                                          yield %left.i12.i16
+                                        } else {
+                                          %c.6.i12.i16 = const u32 3
+                                          yield %c.6.i12.i16
+                                        }
+                                        %here.2.i12.i16 = eq %left.2.i12.i16, %c.i12.i16
+                                        if %here.2.i12.i16 {
+                                          %t.7.i12.i16 = convert u64, %t.31
+                                          %p.i12.i16 = index %t.3.i12.i16, %t.7.i12.i16, 36
+                                          store %result.7.0.i2, %p.i12.i16 + 0
+                                          store %c.5.i16, %p.i12.i16 + 1
+                                          store %result.7.2.i2, %p.i12.i16 + 2
+                                          store %result.7.3.i2, %p.i12.i16 + 4
+                                          store %result.7.4.i2, %p.i12.i16 + 8
+                                          store %t.3.i9.i16, %p.i12.i16 + 12
+                                          store %result.7.6.i2, %p.i12.i16 + 16
+                                          store %result.7.7.i2, %p.i12.i16 + 20
+                                          store %result.7.8.i2, %p.i12.i16 + 24
+                                          store %result.7.9.i2, %p.i12.i16 + 28
+                                          store %result.7.10.i2, %p.i12.i16 + 32
+                                          yield
+                                        }
+                                        yield
+                                      }
+                                      %c.19.i16 = const u32 3
+                                      yield %c.19.i16, %result.7.0.i2, %c.5.i16, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %t.3.i9.i16, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2
+                                    } else {
+                                      yield %c.i16, %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2
+                                    }
+                                    yield %left.i16, %cur.12.i16, %cur.13.i16, %cur.14.i16, %cur.15.i16, %cur.16.i16, %cur.17.i16, %cur.18.i16, %cur.19.i16, %cur.20.i16, %cur.21.i16, %cur.22.i16
+                                  } else {
+                                    yield %c.i16, %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2
+                                  }
+                                  %here.i16 = eq %left.2.i16, %c.i16
+                                  if %here.i16 {
+                                    %c.20.i16 = const u8 4
+                                    call @Form.call_part(%fm.i16, %t.31, %cur.23.i16, %cur.24.i16, %cur.25.i16, %cur.26.i16, %cur.27.i16, %cur.28.i16, %cur.29.i16, %cur.30.i16, %cur.31.i16, %cur.32.i16, %cur.33.i16, %c.20.i16, %kept.i19, %kept.2.i19, %kept.3.i19)
+                                    yield
+                                  }
                                   yield
                                 } else {
-                                  %c.15.i17 = const u8 3
-                                  %t.10.i17 = eq %result.7.1.i3, %c.15.i17
-                                  if %t.10.i17 {
-                                    %t.11.i17 = load u32, %fm.i17 + 568
-                                    %p.i10.i17 = offset %fm.i17 + 504
-                                    %p.2.i10.i17 = offset %fm.i17 + 200
-                                    %r.i10.i17 = call @Rooms.push'u32(%p.i10.i17, %t.11.i17, %p.2.i10.i17) -> (bool)
-                                    %t.i10.i17 = not %r.i10.i17
-                                    if guessed %t.i10.i17 {
-                                      %c.i10.i17 = const bool true
-                                      store %c.i10.i17, %fm.i17 + 572
-                                      yield
+                                  %p.4.i16 = offset %fm.i16 + 504
+                                  %t.18.i16 = load u32, %p.4.i16 + 16
+                                  %t.19.i16 = convert i64, %t.18.i16
+                                  %t.20.i16 = convert i64, %result.7.9.i2
+                                  %t.21.i16 = sub %t.19.i16, %t.20.i16
+                                  %c.21.i16 = const i64 0
+                                  %t.22.i16 = ge %t.21.i16, %c.21.i16
+                                  %kept.i16 = if %t.22.i16 -> (u32) {
+                                    %t.23.i16 = prove %t.21.i16, 0, 4294967295
+                                    %t.24.i16 = wrap u32, %t.23.i16
+                                    yield %t.24.i16
+                                  } else {
+                                    yield %c.i16
+                                  }
+                                  %p.5.i16 = offset %fm.i16 + 504
+                                  %c.i13.i16 = const u32 0
+                                  %c.2.i13.i16 = const ptr null
+                                  %c.3.i13.i16 = const u64 0
+                                  %t.i13.i16 = load ptr, %p.5.i16 + 0
+                                  %t.2.i13.i16 = load u64, %p.5.i16 + 8
+                                  %t.3.i13.i16 = load u32, %p.5.i16 + 16
+                                  %t.4.i13.i16 = convert u64, %t.3.i13.i16
+                                  %t.5.i13.i16 = le %t.4.i13.i16, %t.2.i13.i16
+                                  %left.i13.i16, %result.i13.i16, %result.2.i13.i16 = if %t.5.i13.i16 -> (u32, ptr, u64) {
+                                    yield %c.i13.i16, %c.2.i13.i16, %c.3.i13.i16
+                                  } else {
+                                    %c.4.i13.i16 = const u32 3
+                                    yield %c.4.i13.i16, %t.i13.i16, %c.3.i13.i16
+                                  }
+                                  %here.i13.i16 = eq %left.i13.i16, %c.i13.i16
+                                  %result.3.i13.i16, %result.4.i13.i16 = if %here.i13.i16 -> (ptr, u64) {
+                                    %t.6.i13.i16 = convert u64, %t.3.i13.i16
+                                    yield %t.i13.i16, %t.6.i13.i16
+                                  } else {
+                                    yield %result.i13.i16, %result.2.i13.i16
+                                  }
+                                  %r.33.i16 = prove %result.4.i13.i16, 0, 1073741823
+                                  %t.25.i16 = wrap u32, %r.33.i16
+                                  %t.26.i16 = min %result.7.9.i2, %t.25.i16
+                                  %t.27.i16 = convert u64, %t.26.i16
+                                  %p.6.i16 = index %result.3.i13.i16, %t.27.i16, 4
+                                  %t.28.i16 = convert u64, %t.26.i16
+                                  %t.29.i16 = sub %result.4.i13.i16, %t.28.i16
+                                  %items'0.i14.i16 = offset %p.6.i16 + 0 holds 4 by %t.29.i16
+                                  %c.i14.i16 = const u64 0
+                                  %c.2.i14.i16 = const u64 2
+                                  %t.i14.i16 = div %t.29.i16, %c.2.i14.i16
+                                  %any.i14.i16 = lt %c.i14.i16, %t.i14.i16
+                                  if %any.i14.i16 {
+                                    %i.3.i14.i16 = loop bound 2147483647 ends carry(%i.i14.i16: u64 = %c.i14.i16) -> (u64) {
+                                      %p.i14.i16 = index %items'0.i14.i16, %i.i14.i16, 4
+                                      %t.2.i14.i16 = load u32, %p.i14.i16 + 0
+                                      %p.2.i14.i16 = index %items'0.i14.i16, %i.i14.i16, 4
+                                      %c.4.i14.i16 = const u64 1
+                                      %t.3.i14.i16 = sub %t.29.i16, %c.4.i14.i16
+                                      %t.4.i14.i16 = sub %t.3.i14.i16, %i.i14.i16
+                                      %p.3.i14.i16 = index %items'0.i14.i16, %t.4.i14.i16, 4
+                                      %t.5.i14.i16 = load u32, %p.3.i14.i16 + 0
+                                      store %t.5.i14.i16, %p.2.i14.i16 + 0
+                                      %t.6.i14.i16 = sub %t.29.i16, %c.4.i14.i16
+                                      %t.7.i14.i16 = sub %t.6.i14.i16, %i.i14.i16
+                                      %p.4.i14.i16 = index %items'0.i14.i16, %t.7.i14.i16, 4
+                                      store %t.2.i14.i16, %p.4.i14.i16 + 0
+                                      %i.2.i14.i16 = add %i.i14.i16, %c.4.i14.i16
+                                      %more.i14.i16 = lt %i.2.i14.i16, %t.i14.i16
+                                      next %i.2.i14.i16 while %more.i14.i16
                                     }
-                                    %c.16.i17 = const u32 4
-                                    %t.12.i17 = eq %result.7.4.i3, %c.16.i17
-                                    %t.13.i17 = if %t.12.i17 -> (u32) {
-                                      %c.i11.i17 = const u32 0
-                                      %c.2.i11.i17 = const u8 0
-                                      %c.3.i11.i17 = const bool false
-                                      %c.4.i11.i17 = const u32 1
-                                      %c.5.i11.i17 = const i32 -1
-                                      %p.i1.i11.i17 = offset %fm.i17 + 296
-                                      %t.i1.i11.i17 = load u32, %p.i1.i11.i17 + 16
-                                      %p.2.i1.i11.i17 = offset %fm.i17 + 296
-                                      %p.3.i1.i11.i17 = offset %fm.i17 + 200
-                                      %r.i1.i11.i17 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i11.i17, %c.2.i11.i17, %c.3.i11.i17, %c.3.i11.i17, %c.i11.i17, %c.4.i11.i17, %c.4.i11.i17, %c.5.i11.i17, %p.3.i1.i11.i17) -> (bool)
-                                      %t.2.i1.i11.i17 = not %r.i1.i11.i17
-                                      if guessed %t.2.i1.i11.i17 {
-                                        %c.5.i1.i11.i17 = const bool true
-                                        store %c.5.i1.i11.i17, %fm.i17 + 572
+                                    yield
+                                  }
+                                  %c.i20 = const u32 0
+                                  %t.i20 = load ptr, %fm.i16 + 480
+                                  %t.2.i20 = load u64, %fm.i16 + 488
+                                  %t.3.i20 = convert u64, %result.7.8.i2
+                                  %t.4.i20 = lt %t.3.i20, %t.2.i20
+                                  %kept.i20 = if %t.4.i20 -> (u32) {
+                                    %t.5.i20 = convert u64, %result.7.8.i2
+                                    %p.i20 = index %t.i20, %t.5.i20, 12
+                                    %t.6.i20 = load u32, %p.i20 + 0
+                                    yield %t.6.i20
+                                  } else {
+                                    yield %c.i20
+                                  }
+                                  %t.30.i16 = add.wrap %result.7.8.i2, %result.7.7.i2
+                                  %c.24.i16 = const u32 1
+                                  %t.31.i16 = sub.wrap %t.30.i16, %c.24.i16
+                                  %c.i21 = const u32 0
+                                  %t.i21 = load ptr, %fm.i16 + 480
+                                  %t.2.i21 = load u64, %fm.i16 + 488
+                                  %t.3.i21 = convert u64, %t.31.i16
+                                  %t.4.i21 = lt %t.3.i21, %t.2.i21
+                                  %kept.2.i21 = if %t.4.i21 -> (u32) {
+                                    %t.5.i21 = convert u64, %t.31.i16
+                                    %p.i21 = index %t.i21, %t.5.i21, 12
+                                    %t.7.i21 = load u32, %p.i21 + 4
+                                    yield %t.7.i21
+                                  } else {
+                                    yield %c.i21
+                                  }
+                                  %r.40.i16 = call @Form.has_comment(%fm.i16, %kept.i20, %kept.2.i21) -> (bool)
+                                  %t.32.i16 = load u32, %fm.i16 + 568
+                                  %c.25.i16 = const u32 4
+                                  %r.41.i16 = call @Form.w_emit_run(%fm.i16, %result.7.9.i2, %kept.i16) -> (u32)
+                                  %c.i15.i16 = const u32 0
+                                  %c.2.i15.i16 = const u8 4
+                                  %c.3.i15.i16 = const bool false
+                                  %c.4.i15.i16 = const i32 -1
+                                  %r.i15.i16 = call @Form.doc(%fm.i16, %c.2.i15.i16, %c.3.i15.i16, %c.3.i15.i16, %c.25.i16, %r.41.i16, %c.i15.i16, %c.4.i15.i16) -> (u32)
+                                  %c.i16.i16 = const u32 0
+                                  %p.i16.i16 = offset %fm.i16 + 320
+                                  %t.i16.i16 = load u32, %p.i16.i16 + 16
+                                  call @Form.part_id(%fm.i16, %t.32.i16)
+                                  call @Form.part_id(%fm.i16, %r.i15.i16)
+                                  %c.2.i16.i16 = const u8 3
+                                  %c.3.i16.i16 = const bool false
+                                  %c.4.i16.i16 = const u32 2
+                                  %c.5.i16.i16 = const i32 -1
+                                  %r.i16.i16 = call @Form.doc(%fm.i16, %c.2.i16.i16, %c.3.i16.i16, %c.3.i16.i16, %t.i16.i16, %c.4.i16.i16, %c.i16.i16, %c.5.i16.i16) -> (u32)
+                                  %c.i17.i16 = const u32 0
+                                  %c.2.i17.i16 = const u8 5
+                                  %c.3.i17.i16 = const i32 -1
+                                  %r.i17.i16 = call @Form.doc(%fm.i16, %c.2.i17.i16, %r.40.i16, %c.3.i16, %c.i17.i16, %r.i16.i16, %c.i17.i16, %c.3.i17.i16) -> (u32)
+                                  store %r.i17.i16, %fm.i16 + 568
+                                  %p.7.i16 = offset %fm.i16 + 504
+                                  store %result.7.9.i2, %p.7.i16 + 16
+                                  %p.i18.i16 = offset %fm.i16 + 456
+                                  store %t.31, %p.i18.i16 + 16
+                                  yield
+                                }
+                                yield
+                              }
+                              yield
+                            }
+                            yield
+                          }
+                          yield
+                        } else {
+                          %c.16 = const u8 8
+                          %t.32 = eq %result.7.0.i2, %c.16
+                          %c.17 = const u8 7
+                          %t.33 = eq %result.7.0.i2, %c.17
+                          %t.34 = or %t.32, %t.33
+                          if %t.34 {
+                            %t.35 = prove %t.9, 0, 4294967294
+                            %c.i22 = const u32 0
+                            %c.2.i22 = const u8 0
+                            %c.3.i22 = const bool false
+                            %c.4.i22 = const u8 8
+                            %t.i22 = eq %result.7.0.i2, %c.4.i22
+                            %left.i22, %cur.34.i22, %cur.35.i22, %cur.36.i22, %cur.37.i22, %cur.38.i22, %cur.39.i22, %cur.40.i22, %cur.41.i22, %cur.42.i22, %cur.43.i22, %cur.44.i22 = if %t.i22 -> (u32, u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
+                              %t.2.i22 = eq %result.7.1.i2, %c.2.i22
+                              %cur.23.i22, %cur.24.i22, %cur.25.i22, %cur.26.i22, %cur.27.i22, %cur.28.i22, %cur.29.i22, %cur.30.i22, %cur.31.i22, %cur.32.i22, %cur.33.i22 = if %t.2.i22 -> (u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
+                                %p.i22 = offset %fm + 504
+                                %t.3.i22 = load u32, %p.i22 + 16
+                                %c.5.i22 = const u8 1
+                                %c.i23 = const u32 0
+                                %t.i23 = load ptr, %fm + 480
+                                %t.2.i23 = load u64, %fm + 488
+                                %c.5.i23 = const i32 -1
+                                %t.3.i23 = convert u64, %result.7.8.i2
+                                %t.4.i23 = lt %t.3.i23, %t.2.i23
+                                %kept.i23, %kept.2.i23, %kept.3.i23 = if %t.4.i23 -> (u32, u32, i32) {
+                                  %t.5.i23 = convert u64, %result.7.8.i2
+                                  %p.i23 = index %t.i23, %t.5.i23, 12
+                                  %t.6.i23 = load u32, %p.i23 + 0
+                                  %t.7.i23 = load u32, %p.i23 + 4
+                                  %t.8.i23 = load i32, %p.i23 + 8
+                                  yield %t.6.i23, %t.7.i23, %t.8.i23
+                                } else {
+                                  yield %c.i23, %c.i23, %c.5.i23
+                                }
+                                call @Form.call_part(%fm, %t.35, %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %t.3.i22, %result.7.10.i2, %c.5.i22, %kept.i23, %kept.2.i23, %kept.3.i23)
+                                yield %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %t.3.i22, %result.7.10.i2
+                              } else {
+                                %c.6.i22 = const u8 1
+                                %t.4.i22 = eq %result.7.1.i2, %c.6.i22
+                                %cur.12.i22, %cur.13.i22, %cur.14.i22, %cur.15.i22, %cur.16.i22, %cur.17.i22, %cur.18.i22, %cur.19.i22, %cur.20.i22, %cur.21.i22, %cur.22.i22 = if %t.4.i22 -> (u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
+                                  %t.5.i22 = load u32, %fm + 568
+                                  call @Form.emit(%fm, %t.5.i22)
+                                  %c.i1.i22 = const u32 0
+                                  %c.2.i1.i22 = const u8 0
+                                  %c.3.i1.i22 = const bool false
+                                  %c.4.i1.i22 = const u32 1
+                                  %c.5.i1.i22 = const i32 -1
+                                  %r.i1.i22 = call @Form.doc(%fm, %c.2.i1.i22, %c.3.i1.i22, %c.3.i1.i22, %c.i1.i22, %c.4.i1.i22, %c.4.i1.i22, %c.5.i1.i22) -> (u32)
+                                  call @Form.emit(%fm, %r.i1.i22)
+                                  %c.7.i22 = const u8 2
+                                  %c.8.i22 = const u32 1
+                                  %t.6.i22 = add.wrap %result.7.8.i2, %c.8.i22
+                                  %c.i24 = const u32 0
+                                  %t.i24 = load ptr, %fm + 480
+                                  %t.2.i24 = load u64, %fm + 488
+                                  %c.5.i24 = const i32 -1
+                                  %t.3.i24 = convert u64, %t.6.i22
+                                  %t.4.i24 = lt %t.3.i24, %t.2.i24
+                                  %kept.i24, %kept.2.i24, %kept.3.i24 = if %t.4.i24 -> (u32, u32, i32) {
+                                    %t.5.i24 = convert u64, %t.6.i22
+                                    %p.i24 = index %t.i24, %t.5.i24, 12
+                                    %t.6.i24 = load u32, %p.i24 + 0
+                                    %t.7.i24 = load u32, %p.i24 + 4
+                                    %t.8.i24 = load i32, %p.i24 + 8
+                                    yield %t.6.i24, %t.7.i24, %t.8.i24
+                                  } else {
+                                    yield %c.i24, %c.i24, %c.5.i24
+                                  }
+                                  call @Form.call_part(%fm, %t.35, %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2, %c.7.i22, %kept.i24, %kept.2.i24, %kept.3.i24)
+                                  yield %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2
+                                } else {
+                                  %c.9.i22 = const u8 2
+                                  %t.7.i22 = eq %result.7.1.i2, %c.9.i22
+                                  %cur.i22, %cur.2.i22, %cur.3.i22, %cur.4.i22, %cur.5.i22, %cur.6.i22, %cur.7.i22, %cur.8.i22, %cur.9.i22, %cur.10.i22, %cur.11.i22 = if %t.7.i22 -> (u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
+                                    %t.8.i22 = load u32, %fm + 568
+                                    call @Form.emit(%fm, %t.8.i22)
+                                    %c.10.i22 = const u8 3
+                                    %p.i2.i22 = offset %fm + 456
+                                    %c.i3.i22 = const u32 0
+                                    %t.i3.i22 = load u32, %p.i2.i22 + 16
+                                    %t.2.i3.i22 = ge %t.35, %t.i3.i22
+                                    %left.i3.i22 = if guessed %t.2.i3.i22 -> (u32) {
+                                      %c.3.i3.i22 = const u32 3
+                                      yield %c.3.i3.i22
+                                    } else {
+                                      yield %c.i3.i22
+                                    }
+                                    %here.i3.i22 = eq %left.i3.i22, %c.i3.i22
+                                    if %here.i3.i22 {
+                                      %t.3.i3.i22 = load ptr, %p.i2.i22 + 0
+                                      %t.4.i3.i22 = load u64, %p.i2.i22 + 8
+                                      %t.5.i3.i22 = convert u64, %t.35
+                                      %t.6.i3.i22 = lt %t.5.i3.i22, %t.4.i3.i22
+                                      %left.2.i3.i22 = if %t.6.i3.i22 -> (u32) {
+                                        yield %left.i3.i22
+                                      } else {
+                                        %c.6.i3.i22 = const u32 3
+                                        yield %c.6.i3.i22
+                                      }
+                                      %here.2.i3.i22 = eq %left.2.i3.i22, %c.i3.i22
+                                      if %here.2.i3.i22 {
+                                        %t.7.i3.i22 = convert u64, %t.35
+                                        %p.i3.i22 = index %t.3.i3.i22, %t.7.i3.i22, 36
+                                        store %result.7.0.i2, %p.i3.i22 + 0
+                                        store %c.10.i22, %p.i3.i22 + 1
+                                        store %result.7.2.i2, %p.i3.i22 + 2
+                                        store %result.7.3.i2, %p.i3.i22 + 4
+                                        store %result.7.4.i2, %p.i3.i22 + 8
+                                        store %result.7.5.i2, %p.i3.i22 + 12
+                                        store %result.7.6.i2, %p.i3.i22 + 16
+                                        store %result.7.7.i2, %p.i3.i22 + 20
+                                        store %result.7.8.i2, %p.i3.i22 + 24
+                                        store %result.7.9.i2, %p.i3.i22 + 28
+                                        store %result.7.10.i2, %p.i3.i22 + 32
                                         yield
                                       }
-                                      yield %t.i1.i11.i17
-                                    } else {
-                                      %c.17.i17 = const bool true
-                                      %c.i12.i17 = const u32 0
-                                      %c.2.i12.i17 = const u8 6
-                                      %c.3.i12.i17 = const bool false
-                                      %c.4.i12.i17 = const i32 -1
-                                      %p.i1.i12.i17 = offset %fm.i17 + 296
-                                      %t.i1.i12.i17 = load u32, %p.i1.i12.i17 + 16
-                                      %p.2.i1.i12.i17 = offset %fm.i17 + 296
-                                      %p.3.i1.i12.i17 = offset %fm.i17 + 200
-                                      %r.i1.i12.i17 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i12.i17, %c.2.i12.i17, %c.17.i17, %c.3.i12.i17, %c.i12.i17, %c.i12.i17, %c.i12.i17, %c.4.i12.i17, %p.3.i1.i12.i17) -> (bool)
-                                      %t.2.i1.i12.i17 = not %r.i1.i12.i17
-                                      if guessed %t.2.i1.i12.i17 {
-                                        %c.5.i1.i12.i17 = const bool true
-                                        store %c.5.i1.i12.i17, %fm.i17 + 572
-                                        yield
-                                      }
-                                      yield %t.i1.i12.i17
-                                    }
-                                    %p.i13.i17 = offset %fm.i17 + 504
-                                    %p.2.i13.i17 = offset %fm.i17 + 200
-                                    %r.i13.i17 = call @Rooms.push'u32(%p.i13.i17, %t.13.i17, %p.2.i13.i17) -> (bool)
-                                    %t.i13.i17 = not %r.i13.i17
-                                    if guessed %t.i13.i17 {
-                                      %c.i13.i17 = const bool true
-                                      store %c.i13.i17, %fm.i17 + 572
                                       yield
                                     }
-                                    %c.i20 = const u32 0
-                                    %t.i20 = load ptr, %fm.i17 + 480
-                                    %t.2.i20 = load u64, %fm.i17 + 488
-                                    %c.5.i20 = const i32 -1
-                                    %t.3.i20 = convert u64, %result.7.6.i3
-                                    %t.4.i20 = lt %t.3.i20, %t.2.i20
-                                    %kept.i20, %kept.2.i20, %kept.3.i20 = if %t.4.i20 -> (u32, u32, i32) {
-                                      %t.5.i20 = convert u64, %result.7.6.i3
-                                      %p.i20 = index %t.i20, %t.5.i20, 12
-                                      %t.6.i20 = load u32, %p.i20 + 0
-                                      %t.7.i20 = load u32, %p.i20 + 4
-                                      %t.8.i20 = load i32, %p.i20 + 8
-                                      yield %t.6.i20, %t.7.i20, %t.8.i20
+                                    %c.11.i22 = const u8 7
+                                    %c.i4.i22 = const u8 0
+                                    %c.2.i4.i22 = const bool false
+                                    %c.3.i4.i22 = const u32 0
+                                    call @Form.push_bf(%fm, %c.11.i22, %c.i4.i22, %c.2.i4.i22, %result.7.3.i2, %c.3.i4.i22, %c.3.i4.i22, %c.3.i4.i22, %result.7.7.i2, %result.7.8.i2, %c.3.i4.i22, %c.3.i4.i22)
+                                    yield %result.7.0.i2, %c.10.i22, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2
+                                  } else {
+                                    %c.12.i22 = const u32 4
+                                    %t.9.i22 = load u32, %fm + 568
+                                    %c.i5.i22 = const u32 0
+                                    %c.2.i5.i22 = const u8 4
+                                    %c.3.i5.i22 = const bool false
+                                    %c.4.i5.i22 = const i32 -1
+                                    %r.i5.i22 = call @Form.doc(%fm, %c.2.i5.i22, %c.3.i5.i22, %c.3.i5.i22, %c.12.i22, %t.9.i22, %c.i5.i22, %c.4.i5.i22) -> (u32)
+                                    call @Form.emit(%fm, %r.i5.i22)
+                                    %c.i25 = const u32 0
+                                    %t.i25 = load ptr, %fm + 480
+                                    %t.2.i25 = load u64, %fm + 488
+                                    %t.3.i25 = convert u64, %result.7.8.i2
+                                    %t.4.i25 = lt %t.3.i25, %t.2.i25
+                                    %kept.i25 = if %t.4.i25 -> (u32) {
+                                      %t.5.i25 = convert u64, %result.7.8.i2
+                                      %p.i25 = index %t.i25, %t.5.i25, 12
+                                      %t.6.i25 = load u32, %p.i25 + 0
+                                      yield %t.6.i25
                                     } else {
-                                      yield %c.i20, %c.i20, %c.5.i20
+                                      yield %c.i25
                                     }
-                                    %c.18.i17 = const i32 0
-                                    %p.3.i17 = offset %fm.i17 + 480
-                                    store %result.7.6.i3, %p.3.i17 + 16
-                                    %t.14.i17 = ge %kept.3.i20, %c.18.i17
-                                    %left.2.i17, %cur.23.i17, %cur.24.i17, %cur.25.i17, %cur.26.i17, %cur.27.i17, %cur.28.i17, %cur.29.i17, %cur.30.i17, %cur.31.i17, %cur.32.i17, %cur.33.i17 = if guessed %t.14.i17 -> (u32, u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
-                                      %r.27.i17 = prove %kept.3.i20, 0, 2147483647
-                                      %c.i14.i17 = const u32 0
-                                      %c.2.i14.i17 = const i32 0
-                                      %t.i14.i17 = ge %r.27.i17, %c.2.i14.i17
-                                      %t.2.i14.i17 = wrap u32, %r.27.i17
-                                      %t.3.i14.i17 = select %t.i14.i17, %t.2.i14.i17, %c.i14.i17
-                                      %p.i15.i17 = offset %fm.i17 + 16
-                                      %c.2.i1.i15.i17 = const u8 94
-                                      %t.i1.i15.i17 = load ptr, %p.i15.i17 + 80
-                                      %t.2.i1.i15.i17 = load u64, %p.i15.i17 + 88
-                                      %t.3.i1.i15.i17 = convert u64, %t.3.i14.i17
-                                      %t.4.i1.i15.i17 = lt %t.3.i1.i15.i17, %t.2.i1.i15.i17
-                                      %kept.i1.i15.i17 = if %t.4.i1.i15.i17 -> (u8) {
-                                        %t.5.i1.i15.i17 = convert u64, %t.3.i14.i17
-                                        %p.i1.i15.i17 = index %t.i1.i15.i17, %t.5.i1.i15.i17, 1
-                                        %t.6.i1.i15.i17 = load u8, %p.i1.i15.i17 + 0
-                                        yield %t.6.i1.i15.i17
+                                    %t.10.i22 = add.wrap %result.7.8.i2, %result.7.7.i2
+                                    %c.13.i22 = const u32 1
+                                    %t.11.i22 = sub.wrap %t.10.i22, %c.13.i22
+                                    %c.i26 = const u32 0
+                                    %t.i26 = load ptr, %fm + 480
+                                    %t.2.i26 = load u64, %fm + 488
+                                    %t.3.i26 = convert u64, %t.11.i22
+                                    %t.4.i26 = lt %t.3.i26, %t.2.i26
+                                    %kept.2.i26 = if %t.4.i26 -> (u32) {
+                                      %t.5.i26 = convert u64, %t.11.i22
+                                      %p.i26 = index %t.i26, %t.5.i26, 12
+                                      %t.7.i26 = load u32, %p.i26 + 4
+                                      yield %t.7.i26
+                                    } else {
+                                      yield %c.i26
+                                    }
+                                    %r.26.i22 = call @Form.has_comment(%fm, %kept.i25, %kept.2.i26) -> (bool)
+                                    %p.2.i22 = offset %fm + 504
+                                    %t.12.i22 = load u32, %p.2.i22 + 16
+                                    %t.13.i22 = convert i64, %t.12.i22
+                                    %t.14.i22 = convert i64, %result.7.9.i2
+                                    %t.15.i22 = sub %t.13.i22, %t.14.i22
+                                    %c.14.i22 = const i64 0
+                                    %t.16.i22 = ge %t.15.i22, %c.14.i22
+                                    %kept.i22 = if %t.16.i22 -> (u32) {
+                                      %t.17.i22 = prove %t.15.i22, 0, 4294967295
+                                      %t.18.i22 = wrap u32, %t.17.i22
+                                      yield %t.18.i22
+                                    } else {
+                                      yield %c.i22
+                                    }
+                                    %r.27.i22 = call @Form.w_emit_run(%fm, %result.7.9.i2, %kept.i22) -> (u32)
+                                    %c.i6.i22 = const u32 0
+                                    %c.2.i6.i22 = const u8 5
+                                    %c.3.i6.i22 = const i32 -1
+                                    %r.i6.i22 = call @Form.doc(%fm, %c.2.i6.i22, %r.26.i22, %c.3.i22, %c.i6.i22, %r.27.i22, %c.i6.i22, %c.3.i6.i22) -> (u32)
+                                    store %r.i6.i22, %fm + 568
+                                    %p.3.i22 = offset %fm + 504
+                                    store %result.7.9.i2, %p.3.i22 + 16
+                                    %p.i7.i22 = offset %fm + 456
+                                    store %t.35, %p.i7.i22 + 16
+                                    yield %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2
+                                  }
+                                  yield %cur.i22, %cur.2.i22, %cur.3.i22, %cur.4.i22, %cur.5.i22, %cur.6.i22, %cur.7.i22, %cur.8.i22, %cur.9.i22, %cur.10.i22, %cur.11.i22
+                                }
+                                yield %cur.12.i22, %cur.13.i22, %cur.14.i22, %cur.15.i22, %cur.16.i22, %cur.17.i22, %cur.18.i22, %cur.19.i22, %cur.20.i22, %cur.21.i22, %cur.22.i22
+                              }
+                              %c.15.i22 = const u32 3
+                              yield %c.15.i22, %cur.23.i22, %cur.24.i22, %cur.25.i22, %cur.26.i22, %cur.27.i22, %cur.28.i22, %cur.29.i22, %cur.30.i22, %cur.31.i22, %cur.32.i22, %cur.33.i22
+                            } else {
+                              yield %c.i22, %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2
+                            }
+                            %here.i22 = eq %left.i22, %c.i22
+                            if %here.i22 {
+                              %t.19.i22 = eq %cur.35.i22, %c.2.i22
+                              if %t.19.i22 {
+                                %p.4.i22 = offset %fm + 504
+                                %t.20.i22 = load u32, %p.4.i22 + 16
+                                %p.5.i22 = offset %fm + 480
+                                %t.21.i22 = load u32, %p.5.i22 + 16
+                                %c.16.i22 = const u8 1
+                                %c.17.i22 = const u32 2
+                                %t.22.i22 = add.wrap %cur.42.i22, %c.17.i22
+                                %c.i27 = const u32 0
+                                %t.i27 = load ptr, %fm + 480
+                                %t.2.i27 = load u64, %fm + 488
+                                %c.5.i27 = const i32 -1
+                                %t.3.i27 = convert u64, %t.22.i22
+                                %t.4.i27 = lt %t.3.i27, %t.2.i27
+                                %kept.i27, %kept.2.i27, %kept.3.i27 = if %t.4.i27 -> (u32, u32, i32) {
+                                  %t.5.i27 = convert u64, %t.22.i22
+                                  %p.i27 = index %t.i27, %t.5.i27, 12
+                                  %t.6.i27 = load u32, %p.i27 + 0
+                                  %t.7.i27 = load u32, %p.i27 + 4
+                                  %t.8.i27 = load i32, %p.i27 + 8
+                                  yield %t.6.i27, %t.7.i27, %t.8.i27
+                                } else {
+                                  yield %c.i27, %c.i27, %c.5.i27
+                                }
+                                call @Form.call_part(%fm, %t.35, %cur.34.i22, %cur.35.i22, %cur.36.i22, %cur.37.i22, %cur.38.i22, %cur.39.i22, %cur.40.i22, %cur.41.i22, %cur.42.i22, %t.20.i22, %t.21.i22, %c.16.i22, %kept.i27, %kept.2.i27, %kept.3.i27)
+                                yield
+                              } else {
+                                %c.18.i22 = const u8 10
+                                %t.23.i22 = eq %cur.35.i22, %c.18.i22
+                                if %t.23.i22 {
+                                  %c.19.i22 = const u8 1
+                                  %c.20.i22 = const u32 2
+                                  %t.24.i22 = add.wrap %cur.42.i22, %c.20.i22
+                                  %c.i28 = const u32 0
+                                  %t.i28 = load ptr, %fm + 480
+                                  %t.2.i28 = load u64, %fm + 488
+                                  %c.5.i28 = const i32 -1
+                                  %t.3.i28 = convert u64, %t.24.i22
+                                  %t.4.i28 = lt %t.3.i28, %t.2.i28
+                                  %kept.i28, %kept.2.i28, %kept.3.i28 = if %t.4.i28 -> (u32, u32, i32) {
+                                    %t.5.i28 = convert u64, %t.24.i22
+                                    %p.i28 = index %t.i28, %t.5.i28, 12
+                                    %t.6.i28 = load u32, %p.i28 + 0
+                                    %t.7.i28 = load u32, %p.i28 + 4
+                                    %t.8.i28 = load i32, %p.i28 + 8
+                                    yield %t.6.i28, %t.7.i28, %t.8.i28
+                                  } else {
+                                    yield %c.i28, %c.i28, %c.5.i28
+                                  }
+                                  call @Form.call_part(%fm, %t.35, %cur.34.i22, %cur.35.i22, %cur.36.i22, %cur.37.i22, %cur.38.i22, %cur.39.i22, %cur.40.i22, %cur.41.i22, %cur.42.i22, %cur.43.i22, %cur.44.i22, %c.19.i22, %kept.i28, %kept.2.i28, %kept.3.i28)
+                                  yield
+                                } else {
+                                  %c.21.i22 = const u8 1
+                                  %t.25.i22 = eq %cur.35.i22, %c.21.i22
+                                  if %t.25.i22 {
+                                    %t.26.i22 = load u32, %fm + 568
+                                    %c.22.i22 = const u8 2
+                                    %c.23.i22 = const u32 3
+                                    %t.27.i22 = add.wrap %cur.42.i22, %c.23.i22
+                                    %c.i29 = const u32 0
+                                    %t.i29 = load ptr, %fm + 480
+                                    %t.2.i29 = load u64, %fm + 488
+                                    %c.5.i29 = const i32 -1
+                                    %t.3.i29 = convert u64, %t.27.i22
+                                    %t.4.i29 = lt %t.3.i29, %t.2.i29
+                                    %kept.i29, %kept.2.i29, %kept.3.i29 = if %t.4.i29 -> (u32, u32, i32) {
+                                      %t.5.i29 = convert u64, %t.27.i22
+                                      %p.i29 = index %t.i29, %t.5.i29, 12
+                                      %t.6.i29 = load u32, %p.i29 + 0
+                                      %t.7.i29 = load u32, %p.i29 + 4
+                                      %t.8.i29 = load i32, %p.i29 + 8
+                                      yield %t.6.i29, %t.7.i29, %t.8.i29
+                                    } else {
+                                      yield %c.i29, %c.i29, %c.5.i29
+                                    }
+                                    call @Form.call_part(%fm, %t.35, %cur.34.i22, %cur.35.i22, %cur.36.i22, %cur.37.i22, %t.26.i22, %cur.39.i22, %cur.40.i22, %cur.41.i22, %cur.42.i22, %cur.43.i22, %cur.44.i22, %c.22.i22, %kept.i29, %kept.2.i29, %kept.3.i29)
+                                    yield
+                                  } else {
+                                    %c.24.i22 = const u8 2
+                                    %t.28.i22 = eq %cur.35.i22, %c.24.i22
+                                    if %t.28.i22 {
+                                      %c.25.i22 = const bool true
+                                      %c.i8.i22 = const u32 0
+                                      %c.2.i8.i22 = const u8 6
+                                      %c.3.i8.i22 = const bool false
+                                      %c.4.i8.i22 = const i32 -1
+                                      %r.i8.i22 = call @Form.doc(%fm, %c.2.i8.i22, %c.25.i22, %c.3.i8.i22, %c.i8.i22, %c.i8.i22, %c.i8.i22, %c.4.i8.i22) -> (u32)
+                                      %c.i9.i22 = const u32 0
+                                      %c.2.i9.i22 = const u8 0
+                                      %c.3.i9.i22 = const bool false
+                                      %c.4.i9.i22 = const u32 1
+                                      %c.5.i9.i22 = const i32 -1
+                                      %r.i9.i22 = call @Form.doc(%fm, %c.2.i9.i22, %c.3.i9.i22, %c.3.i9.i22, %c.i9.i22, %c.4.i9.i22, %c.4.i9.i22, %c.5.i9.i22) -> (u32)
+                                      %t.29.i22 = load u32, %fm + 568
+                                      %c.i10.i22 = const u32 0
+                                      %p.i10.i22 = offset %fm + 320
+                                      %t.i10.i22 = load u32, %p.i10.i22 + 16
+                                      call @Form.part_id(%fm, %r.i8.i22)
+                                      call @Form.part_id(%fm, %cur.38.i22)
+                                      call @Form.part_id(%fm, %r.i9.i22)
+                                      call @Form.part_id(%fm, %t.29.i22)
+                                      %c.3.i10.i22 = const u8 3
+                                      %c.4.i10.i22 = const bool false
+                                      %c.5.i10.i22 = const u32 4
+                                      %c.6.i10.i22 = const i32 -1
+                                      %r.i10.i22 = call @Form.doc(%fm, %c.3.i10.i22, %c.4.i10.i22, %c.4.i10.i22, %t.i10.i22, %c.5.i10.i22, %c.i10.i22, %c.6.i10.i22) -> (u32)
+                                      %c.i11.i22 = const u32 0
+                                      %c.2.i11.i22 = const u8 5
+                                      %c.3.i11.i22 = const i32 -1
+                                      %r.i11.i22 = call @Form.doc(%fm, %c.2.i11.i22, %c.3.i22, %c.3.i22, %c.i11.i22, %r.i10.i22, %c.i11.i22, %c.3.i11.i22) -> (u32)
+                                      call @Form.emit(%fm, %r.i11.i22)
+                                      %c.i12.i22 = const u32 0
+                                      %c.2.i12.i22 = const u8 6
+                                      %c.3.i12.i22 = const bool false
+                                      %c.4.i12.i22 = const i32 -1
+                                      %r.i12.i22 = call @Form.doc(%fm, %c.2.i12.i22, %c.25.i22, %c.3.i12.i22, %c.i12.i22, %c.i12.i22, %c.i12.i22, %c.4.i12.i22) -> (u32)
+                                      call @Form.emit(%fm, %r.i12.i22)
+                                      %c.26.i22 = const u8 3
+                                      %c.27.i22 = const u32 4
+                                      %t.30.i22 = add.wrap %cur.42.i22, %c.27.i22
+                                      %c.i30 = const u32 0
+                                      %t.i30 = load ptr, %fm + 480
+                                      %t.2.i30 = load u64, %fm + 488
+                                      %c.5.i30 = const i32 -1
+                                      %t.3.i30 = convert u64, %t.30.i22
+                                      %t.4.i30 = lt %t.3.i30, %t.2.i30
+                                      %kept.i30, %kept.2.i30, %kept.3.i30 = if %t.4.i30 -> (u32, u32, i32) {
+                                        %t.5.i30 = convert u64, %t.30.i22
+                                        %p.i30 = index %t.i30, %t.5.i30, 12
+                                        %t.6.i30 = load u32, %p.i30 + 0
+                                        %t.7.i30 = load u32, %p.i30 + 4
+                                        %t.8.i30 = load i32, %p.i30 + 8
+                                        yield %t.6.i30, %t.7.i30, %t.8.i30
                                       } else {
-                                        yield %c.2.i1.i15.i17
+                                        yield %c.i30, %c.i30, %c.5.i30
                                       }
-                                      %c.19.i17 = const u8 74
-                                      %t.15.i17 = eq %kept.i1.i15.i17, %c.19.i17
-                                      %t.17.i17 = if %t.15.i17 -> (bool) {
-                                        %r.30.i17 = call @Form.op_level(%fm.i17, %t.3.i14.i17) -> (u32)
-                                        %t.16.i17 = eq %r.30.i17, %result.7.4.i3
-                                        yield %t.16.i17
-                                      } else {
-                                        yield %c.3.i17
-                                      }
-                                      %left.i17, %cur.12.i17, %cur.13.i17, %cur.14.i17, %cur.15.i17, %cur.16.i17, %cur.17.i17, %cur.18.i17, %cur.19.i17, %cur.20.i17, %cur.21.i17, %cur.22.i17 = if %t.17.i17 -> (u32, u8, u8, bool, u32, u32, u32, u32, u32, u32, u32, u32) {
-                                        %p.i16.i17 = offset %fm.i17 + 456
-                                        %c.i17.i17 = const u32 0
-                                        %t.i17.i17 = load u32, %p.i16.i17 + 16
-                                        %t.2.i17.i17 = ge %t.33, %t.i17.i17
-                                        %left.i17.i17 = if guessed %t.2.i17.i17 -> (u32) {
-                                          %c.3.i17.i17 = const u32 3
-                                          yield %c.3.i17.i17
+                                      call @Form.call_part(%fm, %t.35, %cur.34.i22, %cur.35.i22, %cur.36.i22, %cur.37.i22, %cur.38.i22, %cur.39.i22, %cur.40.i22, %cur.41.i22, %cur.42.i22, %cur.43.i22, %cur.44.i22, %c.26.i22, %kept.i30, %kept.2.i30, %kept.3.i30)
+                                      yield
+                                    } else {
+                                      %c.28.i22 = const u8 3
+                                      %t.31.i22 = eq %cur.35.i22, %c.28.i22
+                                      if %t.31.i22 {
+                                        %t.32.i22 = load u32, %fm + 568
+                                        call @Form.emit(%fm, %t.32.i22)
+                                        %c.i13.i22 = const u32 0
+                                        %c.2.i13.i22 = const u8 0
+                                        %c.3.i13.i22 = const bool false
+                                        %c.4.i13.i22 = const u32 1
+                                        %c.5.i13.i22 = const i32 -1
+                                        %r.i13.i22 = call @Form.doc(%fm, %c.2.i13.i22, %c.3.i13.i22, %c.3.i13.i22, %c.i13.i22, %c.4.i13.i22, %c.4.i13.i22, %c.5.i13.i22) -> (u32)
+                                        call @Form.emit(%fm, %r.i13.i22)
+                                        %c.29.i22 = const u32 5
+                                        %t.33.i22 = add.wrap %cur.42.i22, %c.29.i22
+                                        %c.i31 = const u32 0
+                                        %t.i31 = load ptr, %fm + 480
+                                        %t.2.i31 = load u64, %fm + 488
+                                        %c.5.i31 = const i32 -1
+                                        %t.3.i31 = convert u64, %t.33.i22
+                                        %t.4.i31 = lt %t.3.i31, %t.2.i31
+                                        %kept.i31, %kept.2.i31, %kept.3.i31 = if %t.4.i31 -> (u32, u32, i32) {
+                                          %t.5.i31 = convert u64, %t.33.i22
+                                          %p.i31 = index %t.i31, %t.5.i31, 12
+                                          %t.6.i31 = load u32, %p.i31 + 0
+                                          %t.7.i31 = load u32, %p.i31 + 4
+                                          %t.8.i31 = load i32, %p.i31 + 8
+                                          yield %t.6.i31, %t.7.i31, %t.8.i31
                                         } else {
-                                          yield %c.i17.i17
+                                          yield %c.i31, %c.i31, %c.5.i31
                                         }
-                                        %here.i17.i17 = eq %left.i17.i17, %c.i17.i17
-                                        if %here.i17.i17 {
-                                          %t.3.i17.i17 = load ptr, %p.i16.i17 + 0
-                                          %t.4.i17.i17 = load u64, %p.i16.i17 + 8
-                                          %t.5.i17.i17 = convert u64, %t.33
-                                          %t.6.i17.i17 = lt %t.5.i17.i17, %t.4.i17.i17
-                                          %left.2.i17.i17 = if %t.6.i17.i17 -> (u32) {
-                                            yield %left.i17.i17
+                                        %c.30.i22 = const i32 0
+                                        %t.34.i22 = ge %kept.3.i31, %c.30.i22
+                                        %t.36.i22 = if %t.34.i22 -> (bool) {
+                                          %r.50.i22 = prove %kept.3.i31, 0, 2147483647
+                                          %c.i14.i22 = const u32 0
+                                          %c.2.i14.i22 = const i32 0
+                                          %t.i14.i22 = ge %r.50.i22, %c.2.i14.i22
+                                          %t.2.i14.i22 = wrap u32, %r.50.i22
+                                          %t.3.i14.i22 = select %t.i14.i22, %t.2.i14.i22, %c.i14.i22
+                                          %p.i15.i22 = offset %fm + 16
+                                          %c.2.i1.i15.i22 = const u8 94
+                                          %t.i1.i15.i22 = load ptr, %p.i15.i22 + 80
+                                          %t.2.i1.i15.i22 = load u64, %p.i15.i22 + 88
+                                          %t.3.i1.i15.i22 = convert u64, %t.3.i14.i22
+                                          %t.4.i1.i15.i22 = lt %t.3.i1.i15.i22, %t.2.i1.i15.i22
+                                          %kept.i1.i15.i22 = if %t.4.i1.i15.i22 -> (u8) {
+                                            %t.5.i1.i15.i22 = convert u64, %t.3.i14.i22
+                                            %p.i1.i15.i22 = index %t.i1.i15.i22, %t.5.i1.i15.i22, 1
+                                            %t.6.i1.i15.i22 = load u8, %p.i1.i15.i22 + 0
+                                            yield %t.6.i1.i15.i22
                                           } else {
-                                            %c.6.i17.i17 = const u32 3
-                                            yield %c.6.i17.i17
+                                            yield %c.2.i1.i15.i22
                                           }
-                                          %here.2.i17.i17 = eq %left.2.i17.i17, %c.i17.i17
-                                          if %here.2.i17.i17 {
-                                            %t.7.i17.i17 = convert u64, %t.33
-                                            %p.i17.i17 = index %t.3.i17.i17, %t.7.i17.i17, 36
-                                            store %result.7.0.i3, %p.i17.i17 + 0
-                                            store %c.5.i17, %p.i17.i17 + 1
-                                            store %result.7.2.i3, %p.i17.i17 + 2
-                                            store %result.7.3.i3, %p.i17.i17 + 4
-                                            store %result.7.4.i3, %p.i17.i17 + 8
-                                            store %t.3.i14.i17, %p.i17.i17 + 12
-                                            store %result.7.6.i3, %p.i17.i17 + 16
-                                            store %result.7.7.i3, %p.i17.i17 + 20
-                                            store %result.7.8.i3, %p.i17.i17 + 24
-                                            store %result.7.9.i3, %p.i17.i17 + 28
-                                            store %result.7.10.i3, %p.i17.i17 + 32
+                                          %c.31.i22 = const u8 75
+                                          %t.35.i22 = eq %kept.i1.i15.i22, %c.31.i22
+                                          yield %t.35.i22
+                                        } else {
+                                          yield %c.3.i22
+                                        }
+                                        if guessed %t.36.i22 {
+                                          %p.6.i22 = offset %fm + 480
+                                          %t.37.i22 = load u32, %p.6.i22 + 16
+                                          %r.53.i22 = prove %kept.3.i31, 0, 2147483647
+                                          %c.i16.i22 = const u32 0
+                                          %c.2.i16.i22 = const i32 0
+                                          %t.i16.i22 = ge %r.53.i22, %c.2.i16.i22
+                                          %t.2.i16.i22 = wrap u32, %r.53.i22
+                                          %t.3.i16.i22 = select %t.i16.i22, %t.2.i16.i22, %c.i16.i22
+                                          %r.55.i22 = call @Form.collect(%fm, %t.3.i16.i22) -> (u32)
+                                          %c.32.i22 = const bool true
+                                          %c.33.i22 = const u8 4
+                                          %c.i32 = const u32 0
+                                          %t.i32 = load ptr, %fm + 480
+                                          %t.2.i32 = load u64, %fm + 488
+                                          %c.5.i32 = const i32 -1
+                                          %t.3.i32 = convert u64, %t.37.i22
+                                          %t.4.i32 = lt %t.3.i32, %t.2.i32
+                                          %kept.i32, %kept.2.i32, %kept.3.i32 = if %t.4.i32 -> (u32, u32, i32) {
+                                            %t.5.i32 = convert u64, %t.37.i22
+                                            %p.i32 = index %t.i32, %t.5.i32, 12
+                                            %t.6.i32 = load u32, %p.i32 + 0
+                                            %t.7.i32 = load u32, %p.i32 + 4
+                                            %t.8.i32 = load i32, %p.i32 + 8
+                                            yield %t.6.i32, %t.7.i32, %t.8.i32
+                                          } else {
+                                            yield %c.i32, %c.i32, %c.5.i32
+                                          }
+                                          call @Form.call_part(%fm, %t.35, %cur.34.i22, %cur.35.i22, %c.32.i22, %cur.37.i22, %cur.38.i22, %t.37.i22, %cur.40.i22, %r.55.i22, %t.37.i22, %cur.43.i22, %cur.44.i22, %c.33.i22, %kept.i32, %kept.2.i32, %kept.3.i32)
+                                          yield
+                                        } else {
+                                          %c.34.i22 = const u8 6
+                                          call @Form.call_part(%fm, %t.35, %cur.34.i22, %cur.35.i22, %cur.36.i22, %cur.37.i22, %cur.38.i22, %cur.39.i22, %cur.40.i22, %cur.41.i22, %cur.42.i22, %cur.43.i22, %cur.44.i22, %c.34.i22, %kept.i31, %kept.2.i31, %kept.3.i31)
+                                          yield
+                                        }
+                                        yield
+                                      } else {
+                                        %c.35.i22 = const u8 4
+                                        %t.38.i22 = eq %cur.35.i22, %c.35.i22
+                                        if %t.38.i22 {
+                                          %t.39.i22 = load u32, %fm + 568
+                                          call @Form.emit(%fm, %t.39.i22)
+                                          %c.i17.i22 = const u32 0
+                                          %c.2.i17.i22 = const u8 0
+                                          %c.3.i17.i22 = const bool false
+                                          %c.4.i17.i22 = const u32 1
+                                          %c.5.i17.i22 = const i32 -1
+                                          %r.i17.i22 = call @Form.doc(%fm, %c.2.i17.i22, %c.3.i17.i22, %c.3.i17.i22, %c.i17.i22, %c.4.i17.i22, %c.4.i17.i22, %c.5.i17.i22) -> (u32)
+                                          call @Form.emit(%fm, %r.i17.i22)
+                                          %c.36.i22 = const u8 5
+                                          %c.37.i22 = const u32 1
+                                          %t.40.i22 = add.wrap %cur.42.i22, %c.37.i22
+                                          %c.i33 = const u32 0
+                                          %t.i33 = load ptr, %fm + 480
+                                          %t.2.i33 = load u64, %fm + 488
+                                          %c.5.i33 = const i32 -1
+                                          %t.3.i33 = convert u64, %t.40.i22
+                                          %t.4.i33 = lt %t.3.i33, %t.2.i33
+                                          %kept.i33, %kept.2.i33, %kept.3.i33 = if %t.4.i33 -> (u32, u32, i32) {
+                                            %t.5.i33 = convert u64, %t.40.i22
+                                            %p.i33 = index %t.i33, %t.5.i33, 12
+                                            %t.6.i33 = load u32, %p.i33 + 0
+                                            %t.7.i33 = load u32, %p.i33 + 4
+                                            %t.8.i33 = load i32, %p.i33 + 8
+                                            yield %t.6.i33, %t.7.i33, %t.8.i33
+                                          } else {
+                                            yield %c.i33, %c.i33, %c.5.i33
+                                          }
+                                          call @Form.call_part(%fm, %t.35, %cur.34.i22, %cur.35.i22, %cur.36.i22, %cur.37.i22, %cur.38.i22, %cur.39.i22, %cur.40.i22, %cur.41.i22, %cur.42.i22, %cur.43.i22, %cur.44.i22, %c.36.i22, %kept.i33, %kept.2.i33, %kept.3.i33)
+                                          yield
+                                        } else {
+                                          %c.38.i22 = const u8 5
+                                          %t.41.i22 = eq %cur.35.i22, %c.38.i22
+                                          if %t.41.i22 {
+                                            %t.42.i22 = load u32, %fm + 568
+                                            call @Form.emit(%fm, %t.42.i22)
+                                            %p.i18.i22 = offset %fm + 456
+                                            %c.i19.i22 = const u32 0
+                                            %t.i19.i22 = load u32, %p.i18.i22 + 16
+                                            %t.2.i19.i22 = ge %t.35, %t.i19.i22
+                                            %left.i19.i22 = if guessed %t.2.i19.i22 -> (u32) {
+                                              %c.3.i19.i22 = const u32 3
+                                              yield %c.3.i19.i22
+                                            } else {
+                                              yield %c.i19.i22
+                                            }
+                                            %here.i19.i22 = eq %left.i19.i22, %c.i19.i22
+                                            if %here.i19.i22 {
+                                              %t.3.i19.i22 = load ptr, %p.i18.i22 + 0
+                                              %t.4.i19.i22 = load u64, %p.i18.i22 + 8
+                                              %t.5.i19.i22 = convert u64, %t.35
+                                              %t.6.i19.i22 = lt %t.5.i19.i22, %t.4.i19.i22
+                                              %left.2.i19.i22 = if %t.6.i19.i22 -> (u32) {
+                                                yield %left.i19.i22
+                                              } else {
+                                                %c.6.i19.i22 = const u32 3
+                                                yield %c.6.i19.i22
+                                              }
+                                              %here.2.i19.i22 = eq %left.2.i19.i22, %c.i19.i22
+                                              if %here.2.i19.i22 {
+                                                %t.7.i19.i22 = convert u64, %t.35
+                                                %p.i19.i22 = index %t.3.i19.i22, %t.7.i19.i22, 36
+                                                store %cur.34.i22, %p.i19.i22 + 0
+                                                store %c.18.i22, %p.i19.i22 + 1
+                                                store %cur.36.i22, %p.i19.i22 + 2
+                                                store %cur.37.i22, %p.i19.i22 + 4
+                                                store %cur.38.i22, %p.i19.i22 + 8
+                                                store %cur.39.i22, %p.i19.i22 + 12
+                                                store %cur.40.i22, %p.i19.i22 + 16
+                                                store %cur.41.i22, %p.i19.i22 + 20
+                                                store %cur.42.i22, %p.i19.i22 + 24
+                                                store %cur.43.i22, %p.i19.i22 + 28
+                                                store %cur.44.i22, %p.i19.i22 + 32
+                                                yield
+                                              }
+                                              yield
+                                            }
+                                            yield
+                                          } else {
+                                            %t.43.i22 = load u32, %fm + 568
+                                            call @Form.emit(%fm, %t.43.i22)
+                                            %p.7.i22 = offset %fm + 504
+                                            %t.44.i22 = load u32, %p.7.i22 + 16
+                                            %t.45.i22 = convert i64, %t.44.i22
+                                            %t.46.i22 = convert i64, %cur.43.i22
+                                            %t.47.i22 = sub %t.45.i22, %t.46.i22
+                                            %c.39.i22 = const i64 0
+                                            %t.48.i22 = ge %t.47.i22, %c.39.i22
+                                            %kept.2.i22 = if %t.48.i22 -> (u32) {
+                                              %t.49.i22 = prove %t.47.i22, 0, 4294967295
+                                              %t.50.i22 = wrap u32, %t.49.i22
+                                              yield %t.50.i22
+                                            } else {
+                                              yield %c.i22
+                                            }
+                                            %r.63.i22 = call @Form.w_emit_run(%fm, %cur.43.i22, %kept.2.i22) -> (u32)
+                                            store %r.63.i22, %fm + 568
+                                            %p.8.i22 = offset %fm + 504
+                                            store %cur.43.i22, %p.8.i22 + 16
+                                            %p.9.i22 = offset %fm + 480
+                                            store %cur.44.i22, %p.9.i22 + 16
+                                            %p.i20.i22 = offset %fm + 456
+                                            store %t.35, %p.i20.i22 + 16
                                             yield
                                           }
                                           yield
                                         }
-                                        %c.20.i17 = const u32 3
-                                        yield %c.20.i17, %result.7.0.i3, %c.5.i17, %result.7.2.i3, %result.7.3.i3, %result.7.4.i3, %t.3.i14.i17, %result.7.6.i3, %result.7.7.i3, %result.7.8.i3, %result.7.9.i3, %result.7.10.i3
-                                      } else {
-                                        yield %c.i17, %result.7.0.i3, %result.7.1.i3, %result.7.2.i3, %result.7.3.i3, %result.7.4.i3, %result.7.5.i3, %result.7.6.i3, %result.7.7.i3, %result.7.8.i3, %result.7.9.i3, %result.7.10.i3
-                                      }
-                                      yield %left.i17, %cur.12.i17, %cur.13.i17, %cur.14.i17, %cur.15.i17, %cur.16.i17, %cur.17.i17, %cur.18.i17, %cur.19.i17, %cur.20.i17, %cur.21.i17, %cur.22.i17
-                                    } else {
-                                      yield %c.i17, %result.7.0.i3, %result.7.1.i3, %result.7.2.i3, %result.7.3.i3, %result.7.4.i3, %result.7.5.i3, %result.7.6.i3, %result.7.7.i3, %result.7.8.i3, %result.7.9.i3, %result.7.10.i3
-                                    }
-                                    %here.i17 = eq %left.2.i17, %c.i17
-                                    if %here.i17 {
-                                      %c.21.i17 = const u8 4
-                                      %c.22.i17 = const bool true
-                                      call @Form.call_part(%fm.i17, %t.33, %cur.23.i17, %cur.24.i17, %cur.25.i17, %cur.26.i17, %cur.27.i17, %cur.28.i17, %cur.29.i17, %cur.30.i17, %cur.31.i17, %cur.32.i17, %cur.33.i17, %c.21.i17, %kept.i20, %kept.2.i20, %kept.3.i20, %c.22.i17)
-                                      yield
-                                    }
-                                    yield
-                                  } else {
-                                    %p.4.i17 = offset %fm.i17 + 504
-                                    %t.18.i17 = load u32, %p.4.i17 + 16
-                                    %t.19.i17 = convert i64, %t.18.i17
-                                    %t.20.i17 = convert i64, %result.7.9.i3
-                                    %t.21.i17 = sub %t.19.i17, %t.20.i17
-                                    %c.23.i17 = const i64 0
-                                    %t.22.i17 = ge %t.21.i17, %c.23.i17
-                                    %kept.i17 = if %t.22.i17 -> (u32) {
-                                      %t.23.i17 = prove %t.21.i17, 0, 4294967295
-                                      %t.24.i17 = wrap u32, %t.23.i17
-                                      yield %t.24.i17
-                                    } else {
-                                      yield %c.i17
-                                    }
-                                    %p.5.i17 = offset %fm.i17 + 504
-                                    %c.i18.i17 = const u32 0
-                                    %c.2.i18.i17 = const ptr null
-                                    %c.3.i18.i17 = const u64 0
-                                    %t.i18.i17 = load ptr, %p.5.i17 + 0
-                                    %t.2.i18.i17 = load u64, %p.5.i17 + 8
-                                    %t.3.i18.i17 = load u32, %p.5.i17 + 16
-                                    %t.4.i18.i17 = convert u64, %t.3.i18.i17
-                                    %t.5.i18.i17 = le %t.4.i18.i17, %t.2.i18.i17
-                                    %left.i18.i17, %result.i18.i17, %result.2.i18.i17 = if %t.5.i18.i17 -> (u32, ptr, u64) {
-                                      yield %c.i18.i17, %c.2.i18.i17, %c.3.i18.i17
-                                    } else {
-                                      %c.4.i18.i17 = const u32 3
-                                      yield %c.4.i18.i17, %t.i18.i17, %c.3.i18.i17
-                                    }
-                                    %here.i18.i17 = eq %left.i18.i17, %c.i18.i17
-                                    %result.3.i18.i17, %result.4.i18.i17 = if %here.i18.i17 -> (ptr, u64) {
-                                      %t.6.i18.i17 = convert u64, %t.3.i18.i17
-                                      yield %t.i18.i17, %t.6.i18.i17
-                                    } else {
-                                      yield %result.i18.i17, %result.2.i18.i17
-                                    }
-                                    %r.33.i17 = prove %result.4.i18.i17, 0, 1073741823
-                                    %t.25.i17 = wrap u32, %r.33.i17
-                                    %t.26.i17 = min %result.7.9.i3, %t.25.i17
-                                    %t.27.i17 = convert u64, %t.26.i17
-                                    %p.6.i17 = index %result.3.i18.i17, %t.27.i17, 4
-                                    %t.28.i17 = convert u64, %t.26.i17
-                                    %t.29.i17 = sub %result.4.i18.i17, %t.28.i17
-                                    %items'0.i19.i17 = offset %p.6.i17 + 0 holds 4 by %t.29.i17
-                                    %c.i19.i17 = const u64 0
-                                    %c.2.i19.i17 = const u64 2
-                                    %t.i19.i17 = div %t.29.i17, %c.2.i19.i17
-                                    %any.i19.i17 = lt %c.i19.i17, %t.i19.i17
-                                    if %any.i19.i17 {
-                                      %i.3.i19.i17 = loop bound 2147483647 ends carry(%i.i19.i17: u64 = %c.i19.i17) -> (u64) {
-                                        %p.i19.i17 = index %items'0.i19.i17, %i.i19.i17, 4
-                                        %t.2.i19.i17 = load u32, %p.i19.i17 + 0
-                                        %p.2.i19.i17 = index %items'0.i19.i17, %i.i19.i17, 4
-                                        %c.4.i19.i17 = const u64 1
-                                        %t.3.i19.i17 = sub %t.29.i17, %c.4.i19.i17
-                                        %t.4.i19.i17 = sub %t.3.i19.i17, %i.i19.i17
-                                        %p.3.i19.i17 = index %items'0.i19.i17, %t.4.i19.i17, 4
-                                        %t.5.i19.i17 = load u32, %p.3.i19.i17 + 0
-                                        store %t.5.i19.i17, %p.2.i19.i17 + 0
-                                        %t.6.i19.i17 = sub %t.29.i17, %c.4.i19.i17
-                                        %t.7.i19.i17 = sub %t.6.i19.i17, %i.i19.i17
-                                        %p.4.i19.i17 = index %items'0.i19.i17, %t.7.i19.i17, 4
-                                        store %t.2.i19.i17, %p.4.i19.i17 + 0
-                                        %i.2.i19.i17 = add %i.i19.i17, %c.4.i19.i17
-                                        %more.i19.i17 = lt %i.2.i19.i17, %t.i19.i17
-                                        next %i.2.i19.i17 while %more.i19.i17
+                                        yield
                                       }
                                       yield
                                     }
-                                    %c.i21 = const u32 0
-                                    %t.i21 = load ptr, %fm.i17 + 480
-                                    %t.2.i21 = load u64, %fm.i17 + 488
-                                    %t.3.i21 = convert u64, %result.7.8.i3
-                                    %t.4.i21 = lt %t.3.i21, %t.2.i21
-                                    %kept.i21 = if %t.4.i21 -> (u32) {
-                                      %t.5.i21 = convert u64, %result.7.8.i3
-                                      %p.i21 = index %t.i21, %t.5.i21, 12
-                                      %t.6.i21 = load u32, %p.i21 + 0
-                                      yield %t.6.i21
-                                    } else {
-                                      yield %c.i21
-                                    }
-                                    %t.30.i17 = add.wrap %result.7.8.i3, %result.7.7.i3
-                                    %c.26.i17 = const u32 1
-                                    %t.31.i17 = sub.wrap %t.30.i17, %c.26.i17
-                                    %c.i22 = const u32 0
-                                    %t.i22 = load ptr, %fm.i17 + 480
-                                    %t.2.i22 = load u64, %fm.i17 + 488
-                                    %t.3.i22 = convert u64, %t.31.i17
-                                    %t.4.i22 = lt %t.3.i22, %t.2.i22
-                                    %kept.2.i22 = if %t.4.i22 -> (u32) {
-                                      %t.5.i22 = convert u64, %t.31.i17
-                                      %p.i22 = index %t.i22, %t.5.i22, 12
-                                      %t.7.i22 = load u32, %p.i22 + 4
-                                      yield %t.7.i22
-                                    } else {
-                                      yield %c.i22
-                                    }
-                                    %r.40.i17 = call @Form.has_comment(%fm.i17, %kept.i21, %kept.2.i22) -> (bool)
-                                    %t.32.i17 = load u32, %fm.i17 + 568
-                                    %c.27.i17 = const u32 4
-                                    %r.41.i17 = call @Form.w_emit_run(%fm.i17, %result.7.9.i3, %kept.i17) -> (u32)
-                                    %c.i20.i17 = const u32 0
-                                    %c.2.i20.i17 = const u8 4
-                                    %c.3.i20.i17 = const bool false
-                                    %c.4.i20.i17 = const i32 -1
-                                    %p.i1.i20.i17 = offset %fm.i17 + 296
-                                    %t.i1.i20.i17 = load u32, %p.i1.i20.i17 + 16
-                                    %p.2.i1.i20.i17 = offset %fm.i17 + 296
-                                    %p.3.i1.i20.i17 = offset %fm.i17 + 200
-                                    %r.i1.i20.i17 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i20.i17, %c.2.i20.i17, %c.3.i20.i17, %c.3.i20.i17, %c.27.i17, %r.41.i17, %c.i20.i17, %c.4.i20.i17, %p.3.i1.i20.i17) -> (bool)
-                                    %t.2.i1.i20.i17 = not %r.i1.i20.i17
-                                    if guessed %t.2.i1.i20.i17 {
-                                      %c.5.i1.i20.i17 = const bool true
-                                      store %c.5.i1.i20.i17, %fm.i17 + 572
-                                      yield
-                                    }
-                                    %r.43.i17 = call @Form.w_run2(%fm.i17, %t.32.i17, %t.i1.i20.i17) -> (u32)
-                                    %c.i21.i17 = const u32 0
-                                    %c.2.i21.i17 = const u8 5
-                                    %c.3.i21.i17 = const i32 -1
-                                    %p.i1.i21.i17 = offset %fm.i17 + 296
-                                    %t.i1.i21.i17 = load u32, %p.i1.i21.i17 + 16
-                                    %p.2.i1.i21.i17 = offset %fm.i17 + 296
-                                    %p.3.i1.i21.i17 = offset %fm.i17 + 200
-                                    %r.i1.i21.i17 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i21.i17, %c.2.i21.i17, %r.40.i17, %c.3.i17, %c.i21.i17, %r.43.i17, %c.i21.i17, %c.3.i21.i17, %p.3.i1.i21.i17) -> (bool)
-                                    %t.2.i1.i21.i17 = not %r.i1.i21.i17
-                                    if guessed %t.2.i1.i21.i17 {
-                                      %c.5.i1.i21.i17 = const bool true
-                                      store %c.5.i1.i21.i17, %fm.i17 + 572
-                                      yield
-                                    }
-                                    store %t.i1.i21.i17, %fm.i17 + 568
-                                    %p.7.i17 = offset %fm.i17 + 504
-                                    store %result.7.9.i3, %p.7.i17 + 16
-                                    %p.i22.i17 = offset %fm.i17 + 456
-                                    store %t.33, %p.i22.i17 + 16
                                     yield
                                   }
                                   yield
@@ -17144,196 +16569,486 @@ fn @Form.build_root(%fm: ptr 576, %root_id: u32) -> (u32) effect node {
                             }
                             yield
                           } else {
-                            %c.17 = const u8 9
-                            %t.34 = eq %result.7.0.i3, %c.17
-                            %c.18 = const u8 8
-                            %t.35 = eq %result.7.0.i3, %c.18
-                            %t.36 = or %t.34, %t.35
+                            %c.18 = const u8 9
+                            %t.36 = eq %result.7.0.i2, %c.18
                             if %t.36 {
                               %t.37 = prove %t.9, 0, 4294967294
-                              call @Form.step_cond_choice(%fm, %t.37, %result.7.0.i3, %result.7.1.i3, %result.7.2.i3, %result.7.3.i3, %result.7.4.i3, %result.7.5.i3, %result.7.6.i3, %result.7.7.i3, %result.7.8.i3, %result.7.9.i3, %result.7.10.i3)
-                              yield
-                            } else {
-                              %c.19 = const u8 10
-                              %t.38 = eq %result.7.0.i3, %c.19
-                              if %t.38 {
-                                %t.39 = prove %t.9, 0, 4294967294
-                                %c.i23 = const u8 0
-                                %c.2.i23 = const bool false
-                                %t.i23 = eq %result.7.1.i3, %c.i23
-                                if %t.i23 {
-                                  %c.4.i23 = const u8 1
-                                  %c.i24 = const u32 0
-                                  %t.i24 = load ptr, %fm + 480
-                                  %t.2.i24 = load u64, %fm + 488
-                                  %c.5.i24 = const i32 -1
-                                  %t.3.i24 = convert u64, %result.7.8.i3
-                                  %t.4.i24 = lt %t.3.i24, %t.2.i24
-                                  %kept.i24, %kept.2.i24, %kept.3.i24 = if %t.4.i24 -> (u32, u32, i32) {
-                                    %t.5.i24 = convert u64, %result.7.8.i3
-                                    %p.i24 = index %t.i24, %t.5.i24, 12
-                                    %t.6.i24 = load u32, %p.i24 + 0
-                                    %t.7.i24 = load u32, %p.i24 + 4
-                                    %t.8.i24 = load i32, %p.i24 + 8
-                                    yield %t.6.i24, %t.7.i24, %t.8.i24
+                              %c.i34 = const u8 0
+                              %c.2.i34 = const bool false
+                              %t.i34 = eq %result.7.1.i2, %c.i34
+                              if %t.i34 {
+                                %c.4.i34 = const u8 1
+                                %c.i35 = const u32 0
+                                %t.i35 = load ptr, %fm + 480
+                                %t.2.i35 = load u64, %fm + 488
+                                %c.5.i35 = const i32 -1
+                                %t.3.i35 = convert u64, %result.7.8.i2
+                                %t.4.i35 = lt %t.3.i35, %t.2.i35
+                                %kept.i35, %kept.2.i35, %kept.3.i35 = if %t.4.i35 -> (u32, u32, i32) {
+                                  %t.5.i35 = convert u64, %result.7.8.i2
+                                  %p.i35 = index %t.i35, %t.5.i35, 12
+                                  %t.6.i35 = load u32, %p.i35 + 0
+                                  %t.7.i35 = load u32, %p.i35 + 4
+                                  %t.8.i35 = load i32, %p.i35 + 8
+                                  yield %t.6.i35, %t.7.i35, %t.8.i35
+                                } else {
+                                  yield %c.i35, %c.i35, %c.5.i35
+                                }
+                                call @Form.call_part(%fm, %t.37, %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2, %c.4.i34, %kept.i35, %kept.2.i35, %kept.3.i35)
+                                yield
+                              } else {
+                                %c.5.i34 = const u8 1
+                                %t.2.i34 = eq %result.7.1.i2, %c.5.i34
+                                if %t.2.i34 {
+                                  %t.3.i34 = load u32, %fm + 568
+                                  %c.6.i34 = const u8 2
+                                  %c.7.i34 = const u32 1
+                                  %t.4.i34 = add.wrap %result.7.8.i2, %c.7.i34
+                                  %c.i36 = const u32 0
+                                  %t.i36 = load ptr, %fm + 480
+                                  %t.2.i36 = load u64, %fm + 488
+                                  %c.5.i36 = const i32 -1
+                                  %t.3.i36 = convert u64, %t.4.i34
+                                  %t.4.i36 = lt %t.3.i36, %t.2.i36
+                                  %kept.i36, %kept.2.i36, %kept.3.i36 = if %t.4.i36 -> (u32, u32, i32) {
+                                    %t.5.i36 = convert u64, %t.4.i34
+                                    %p.i36 = index %t.i36, %t.5.i36, 12
+                                    %t.6.i36 = load u32, %p.i36 + 0
+                                    %t.7.i36 = load u32, %p.i36 + 4
+                                    %t.8.i36 = load i32, %p.i36 + 8
+                                    yield %t.6.i36, %t.7.i36, %t.8.i36
                                   } else {
-                                    yield %c.i24, %c.i24, %c.5.i24
+                                    yield %c.i36, %c.i36, %c.5.i36
                                   }
-                                  %c.5.i23 = const bool true
-                                  call @Form.call_part(%fm, %t.39, %result.7.0.i3, %result.7.1.i3, %result.7.2.i3, %result.7.3.i3, %result.7.4.i3, %result.7.5.i3, %result.7.6.i3, %result.7.7.i3, %result.7.8.i3, %result.7.9.i3, %result.7.10.i3, %c.4.i23, %kept.i24, %kept.2.i24, %kept.3.i24, %c.5.i23)
+                                  call @Form.call_part(%fm, %t.37, %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %t.3.i34, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2, %c.6.i34, %kept.i36, %kept.2.i36, %kept.3.i36)
                                   yield
                                 } else {
-                                  %c.6.i23 = const u8 1
-                                  %t.2.i23 = eq %result.7.1.i3, %c.6.i23
-                                  if %t.2.i23 {
-                                    %t.3.i23 = load u32, %fm + 568
-                                    %c.7.i23 = const u8 2
-                                    %c.8.i23 = const u32 1
-                                    %t.4.i23 = add.wrap %result.7.8.i3, %c.8.i23
-                                    %c.i25 = const u32 0
-                                    %t.i25 = load ptr, %fm + 480
-                                    %t.2.i25 = load u64, %fm + 488
-                                    %c.5.i25 = const i32 -1
-                                    %t.3.i25 = convert u64, %t.4.i23
-                                    %t.4.i25 = lt %t.3.i25, %t.2.i25
-                                    %kept.i25, %kept.2.i25, %kept.3.i25 = if %t.4.i25 -> (u32, u32, i32) {
-                                      %t.5.i25 = convert u64, %t.4.i23
-                                      %p.i25 = index %t.i25, %t.5.i25, 12
-                                      %t.6.i25 = load u32, %p.i25 + 0
-                                      %t.7.i25 = load u32, %p.i25 + 4
-                                      %t.8.i25 = load i32, %p.i25 + 8
-                                      yield %t.6.i25, %t.7.i25, %t.8.i25
+                                  %c.8.i34 = const u8 2
+                                  %t.5.i34 = eq %result.7.1.i2, %c.8.i34
+                                  if %t.5.i34 {
+                                    %t.6.i34 = load u32, %fm + 568
+                                    %c.9.i34 = const u8 3
+                                    %c.10.i34 = const u32 2
+                                    %t.7.i34 = add.wrap %result.7.8.i2, %c.10.i34
+                                    %c.i37 = const u32 0
+                                    %t.i37 = load ptr, %fm + 480
+                                    %t.2.i37 = load u64, %fm + 488
+                                    %c.5.i37 = const i32 -1
+                                    %t.3.i37 = convert u64, %t.7.i34
+                                    %t.4.i37 = lt %t.3.i37, %t.2.i37
+                                    %kept.i37, %kept.2.i37, %kept.3.i37 = if %t.4.i37 -> (u32, u32, i32) {
+                                      %t.5.i37 = convert u64, %t.7.i34
+                                      %p.i37 = index %t.i37, %t.5.i37, 12
+                                      %t.6.i37 = load u32, %p.i37 + 0
+                                      %t.7.i37 = load u32, %p.i37 + 4
+                                      %t.8.i37 = load i32, %p.i37 + 8
+                                      yield %t.6.i37, %t.7.i37, %t.8.i37
                                     } else {
-                                      yield %c.i25, %c.i25, %c.5.i25
+                                      yield %c.i37, %c.i37, %c.5.i37
                                     }
-                                    %c.9.i23 = const bool true
-                                    call @Form.call_part(%fm, %t.39, %result.7.0.i3, %result.7.1.i3, %result.7.2.i3, %result.7.3.i3, %t.3.i23, %result.7.5.i3, %result.7.6.i3, %result.7.7.i3, %result.7.8.i3, %result.7.9.i3, %result.7.10.i3, %c.7.i23, %kept.i25, %kept.2.i25, %kept.3.i25, %c.9.i23)
+                                    call @Form.call_part(%fm, %t.37, %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %t.6.i34, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2, %c.9.i34, %kept.i37, %kept.2.i37, %kept.3.i37)
                                     yield
                                   } else {
-                                    %c.10.i23 = const u8 2
-                                    %t.5.i23 = eq %result.7.1.i3, %c.10.i23
-                                    if %t.5.i23 {
-                                      %t.6.i23 = load u32, %fm + 568
-                                      %c.11.i23 = const u8 3
-                                      %c.12.i23 = const u32 2
-                                      %t.7.i23 = add.wrap %result.7.8.i3, %c.12.i23
-                                      %c.i26 = const u32 0
-                                      %t.i26 = load ptr, %fm + 480
-                                      %t.2.i26 = load u64, %fm + 488
-                                      %c.5.i26 = const i32 -1
-                                      %t.3.i26 = convert u64, %t.7.i23
-                                      %t.4.i26 = lt %t.3.i26, %t.2.i26
-                                      %kept.i26, %kept.2.i26, %kept.3.i26 = if %t.4.i26 -> (u32, u32, i32) {
-                                        %t.5.i26 = convert u64, %t.7.i23
-                                        %p.i26 = index %t.i26, %t.5.i26, 12
-                                        %t.6.i26 = load u32, %p.i26 + 0
-                                        %t.7.i26 = load u32, %p.i26 + 4
-                                        %t.8.i26 = load i32, %p.i26 + 8
-                                        yield %t.6.i26, %t.7.i26, %t.8.i26
+                                    %c.11.i34 = const bool true
+                                    %c.i1.i34 = const u32 0
+                                    %c.2.i1.i34 = const u8 6
+                                    %c.3.i1.i34 = const bool false
+                                    %c.4.i1.i34 = const i32 -1
+                                    %r.i1.i34 = call @Form.doc(%fm, %c.2.i1.i34, %c.11.i34, %c.3.i1.i34, %c.i1.i34, %c.i1.i34, %c.i1.i34, %c.4.i1.i34) -> (u32)
+                                    %c.i2.i34 = const u32 0
+                                    %c.2.i2.i34 = const u8 0
+                                    %c.3.i2.i34 = const bool false
+                                    %c.4.i2.i34 = const u32 1
+                                    %c.5.i2.i34 = const i32 -1
+                                    %r.i2.i34 = call @Form.doc(%fm, %c.2.i2.i34, %c.3.i2.i34, %c.3.i2.i34, %c.i2.i34, %c.4.i2.i34, %c.4.i2.i34, %c.5.i2.i34) -> (u32)
+                                    %t.8.i34 = load u32, %fm + 568
+                                    %c.i3.i34 = const u32 0
+                                    %p.i3.i34 = offset %fm + 320
+                                    %t.i3.i34 = load u32, %p.i3.i34 + 16
+                                    call @Form.part_id(%fm, %r.i1.i34)
+                                    call @Form.part_id(%fm, %result.7.5.i2)
+                                    call @Form.part_id(%fm, %r.i2.i34)
+                                    call @Form.part_id(%fm, %t.8.i34)
+                                    %c.3.i3.i34 = const u8 3
+                                    %c.4.i3.i34 = const bool false
+                                    %c.5.i3.i34 = const u32 4
+                                    %c.6.i3.i34 = const i32 -1
+                                    %r.i3.i34 = call @Form.doc(%fm, %c.3.i3.i34, %c.4.i3.i34, %c.4.i3.i34, %t.i3.i34, %c.5.i3.i34, %c.i3.i34, %c.6.i3.i34) -> (u32)
+                                    %c.i38 = const u32 0
+                                    %t.i38 = load ptr, %fm + 480
+                                    %t.2.i38 = load u64, %fm + 488
+                                    %t.3.i38 = convert u64, %result.7.8.i2
+                                    %t.4.i38 = lt %t.3.i38, %t.2.i38
+                                    %kept.i38 = if %t.4.i38 -> (u32) {
+                                      %t.5.i38 = convert u64, %result.7.8.i2
+                                      %p.i38 = index %t.i38, %t.5.i38, 12
+                                      %t.6.i38 = load u32, %p.i38 + 0
+                                      yield %t.6.i38
+                                    } else {
+                                      yield %c.i38
+                                    }
+                                    %c.12.i34 = const u32 2
+                                    %t.9.i34 = add.wrap %result.7.8.i2, %c.12.i34
+                                    %c.i39 = const u32 0
+                                    %t.i39 = load ptr, %fm + 480
+                                    %t.2.i39 = load u64, %fm + 488
+                                    %t.3.i39 = convert u64, %t.9.i34
+                                    %t.4.i39 = lt %t.3.i39, %t.2.i39
+                                    %kept.2.i39 = if %t.4.i39 -> (u32) {
+                                      %t.5.i39 = convert u64, %t.9.i34
+                                      %p.i39 = index %t.i39, %t.5.i39, 12
+                                      %t.7.i39 = load u32, %p.i39 + 4
+                                      yield %t.7.i39
+                                    } else {
+                                      yield %c.i39
+                                    }
+                                    %r.19.i34 = call @Form.has_comment(%fm, %kept.i38, %kept.2.i39) -> (bool)
+                                    %c.13.i34 = const u32 4
+                                    %c.i4.i34 = const u32 0
+                                    %c.2.i4.i34 = const u8 4
+                                    %c.3.i4.i34 = const bool false
+                                    %c.4.i4.i34 = const i32 -1
+                                    %r.i4.i34 = call @Form.doc(%fm, %c.2.i4.i34, %c.3.i4.i34, %c.3.i4.i34, %c.13.i34, %r.i3.i34, %c.i4.i34, %c.4.i4.i34) -> (u32)
+                                    %c.i5.i34 = const u32 0
+                                    %p.i5.i34 = offset %fm + 320
+                                    %t.i5.i34 = load u32, %p.i5.i34 + 16
+                                    call @Form.part_id(%fm, %result.7.4.i2)
+                                    call @Form.part_id(%fm, %r.i4.i34)
+                                    %c.2.i5.i34 = const u8 3
+                                    %c.3.i5.i34 = const bool false
+                                    %c.4.i5.i34 = const u32 2
+                                    %c.5.i5.i34 = const i32 -1
+                                    %r.i5.i34 = call @Form.doc(%fm, %c.2.i5.i34, %c.3.i5.i34, %c.3.i5.i34, %t.i5.i34, %c.4.i5.i34, %c.i5.i34, %c.5.i5.i34) -> (u32)
+                                    %c.i6.i34 = const u32 0
+                                    %c.2.i6.i34 = const u8 5
+                                    %c.3.i6.i34 = const i32 -1
+                                    %r.i6.i34 = call @Form.doc(%fm, %c.2.i6.i34, %r.19.i34, %c.2.i34, %c.i6.i34, %r.i5.i34, %c.i6.i34, %c.3.i6.i34) -> (u32)
+                                    store %r.i6.i34, %fm + 568
+                                    %p.i7.i34 = offset %fm + 456
+                                    store %t.37, %p.i7.i34 + 16
+                                    yield
+                                  }
+                                  yield
+                                }
+                                yield
+                              }
+                              yield
+                            } else {
+                              %c.19 = const u8 13
+                              %t.38 = eq %result.7.0.i2, %c.19
+                              if %t.38 {
+                                %t.39 = prove %t.9, 0, 4294967294
+                                %fm.i40 = offset %fm + 0 holds 576
+                                %c.i40 = const u32 0
+                                %c.2.i40 = const u8 0
+                                %t.i40 = eq %result.7.1.i2, %c.2.i40
+                                if %t.i40 {
+                                  %t.2.i40 = load u32, %fm.i40 + 528
+                                  %c.4.i40 = const u8 1
+                                  %p.i1.i40 = offset %fm.i40 + 456
+                                  %c.i2.i40 = const u32 0
+                                  %t.i2.i40 = load u32, %p.i1.i40 + 16
+                                  %t.2.i2.i40 = ge %t.39, %t.i2.i40
+                                  %left.i2.i40 = if guessed %t.2.i2.i40 -> (u32) {
+                                    %c.3.i2.i40 = const u32 3
+                                    yield %c.3.i2.i40
+                                  } else {
+                                    yield %c.i2.i40
+                                  }
+                                  %here.i2.i40 = eq %left.i2.i40, %c.i2.i40
+                                  if %here.i2.i40 {
+                                    %t.3.i2.i40 = load ptr, %p.i1.i40 + 0
+                                    %t.4.i2.i40 = load u64, %p.i1.i40 + 8
+                                    %t.5.i2.i40 = convert u64, %t.39
+                                    %t.6.i2.i40 = lt %t.5.i2.i40, %t.4.i2.i40
+                                    %left.2.i2.i40 = if %t.6.i2.i40 -> (u32) {
+                                      yield %left.i2.i40
+                                    } else {
+                                      %c.6.i2.i40 = const u32 3
+                                      yield %c.6.i2.i40
+                                    }
+                                    %here.2.i2.i40 = eq %left.2.i2.i40, %c.i2.i40
+                                    if %here.2.i2.i40 {
+                                      %t.7.i2.i40 = convert u64, %t.39
+                                      %p.i2.i40 = index %t.3.i2.i40, %t.7.i2.i40, 36
+                                      store %result.7.0.i2, %p.i2.i40 + 0
+                                      store %c.4.i40, %p.i2.i40 + 1
+                                      store %result.7.2.i2, %p.i2.i40 + 2
+                                      store %result.7.3.i2, %p.i2.i40 + 4
+                                      store %result.7.4.i2, %p.i2.i40 + 8
+                                      store %result.7.5.i2, %p.i2.i40 + 12
+                                      store %result.7.6.i2, %p.i2.i40 + 16
+                                      store %result.7.7.i2, %p.i2.i40 + 20
+                                      store %result.7.8.i2, %p.i2.i40 + 24
+                                      store %result.7.9.i2, %p.i2.i40 + 28
+                                      store %t.2.i40, %p.i2.i40 + 32
+                                      yield
+                                    }
+                                    yield
+                                  }
+                                  %c.5.i40 = const u8 2
+                                  %c.i3.i40 = const u8 0
+                                  %c.2.i3.i40 = const bool false
+                                  %c.3.i3.i40 = const u32 0
+                                  %c.6.i40 = const u32 1
+                                  call @Form.push_bf(%fm.i40, %c.5.i40, %c.i3.i40, %c.2.i3.i40, %result.7.3.i2, %c.6.i40, %c.3.i3.i40, %c.3.i3.i40, %result.7.7.i2, %result.7.8.i2, %c.3.i3.i40, %c.3.i3.i40)
+                                  yield
+                                } else {
+                                  %c.7.i40 = const u8 1
+                                  %t.3.i40 = eq %result.7.1.i2, %c.7.i40
+                                  if %t.3.i40 {
+                                    %t.4.i40 = load u32, %fm.i40 + 568
+                                    %t.5.i40 = load u32, %fm.i40 + 528
+                                    %t.6.i40 = eq %t.5.i40, %result.7.10.i2
+                                    %left.i40 = if %t.6.i40 -> (u32) {
+                                      %p.i4.i40 = offset %fm.i40 + 456
+                                      store %t.39, %p.i4.i40 + 16
+                                      %c.8.i40 = const u32 3
+                                      yield %c.8.i40
+                                    } else {
+                                      yield %c.i40
+                                    }
+                                    %here.i40 = eq %left.i40, %c.i40
+                                    if %here.i40 {
+                                      %t.7.i40 = load ptr, %fm.i40 + 296
+                                      %t.8.i40 = load u64, %fm.i40 + 304
+                                      %t.9.i40 = convert u64, %t.4.i40
+                                      %t.10.i40 = lt %t.9.i40, %t.8.i40
+                                      %left.2.i40 = if %t.10.i40 -> (u32) {
+                                        yield %left.i40
                                       } else {
-                                        yield %c.i26, %c.i26, %c.5.i26
+                                        %c.11.i40 = const bool true
+                                        store %c.11.i40, %fm.i40 + 572
+                                        %p.i5.i40 = offset %fm.i40 + 456
+                                        store %t.39, %p.i5.i40 + 16
+                                        %c.12.i40 = const u32 3
+                                        yield %c.12.i40
                                       }
-                                      %c.13.i23 = const bool true
-                                      call @Form.call_part(%fm, %t.39, %result.7.0.i3, %result.7.1.i3, %result.7.2.i3, %result.7.3.i3, %result.7.4.i3, %t.6.i23, %result.7.6.i3, %result.7.7.i3, %result.7.8.i3, %result.7.9.i3, %result.7.10.i3, %c.11.i23, %kept.i26, %kept.2.i26, %kept.3.i26, %c.13.i23)
+                                      %here.2.i40 = eq %left.2.i40, %c.i40
+                                      if %here.2.i40 {
+                                        %t.11.i40 = convert u64, %t.4.i40
+                                        %p.i40 = index %t.7.i40, %t.11.i40, 20
+                                        %c.13.i40 = const bool true
+                                        store %c.13.i40, %p.i40 + 1
+                                        %any.i40 = lt %c.i40, %result.7.7.i2
+                                        %last.4.i40 = if %any.i40 -> (u32) {
+                                          %k.3.i40, %last.3.i40 = loop bound 4294967295 ends carry(%k.i40: u32 = %c.i40, %last.i40: u32 = %c.i40) -> (u32, u32) {
+                                            %t.12.i40 = add.wrap %result.7.8.i2, %k.i40
+                                            %t.i6.i40 = load ptr, %fm.i40 + 480
+                                            %t.2.i6.i40 = load u64, %fm.i40 + 488
+                                            %c.5.i6.i40 = const i32 -1
+                                            %t.3.i6.i40 = convert u64, %t.12.i40
+                                            %t.4.i6.i40 = lt %t.3.i6.i40, %t.2.i6.i40
+                                            %kept.3.i6.i40 = if %t.4.i6.i40 -> (i32) {
+                                              %t.5.i6.i40 = convert u64, %t.12.i40
+                                              %p.i6.i40 = index %t.i6.i40, %t.5.i6.i40, 12
+                                              %t.8.i6.i40 = load i32, %p.i6.i40 + 8
+                                              yield %t.8.i6.i40
+                                            } else {
+                                              yield %c.5.i6.i40
+                                            }
+                                            %c.14.i40 = const i32 0
+                                            %t.13.i40 = ge %kept.3.i6.i40, %c.14.i40
+                                            %last.2.i40 = if guessed %t.13.i40 -> (u32) {
+                                              yield %k.i40
+                                            } else {
+                                              yield %last.i40
+                                            }
+                                            %c.15.i40 = const u32 1
+                                            %k.2.i40 = add %k.i40, %c.15.i40
+                                            %more.i40 = lt %k.2.i40, %result.7.7.i2
+                                            next %k.2.i40, %last.2.i40 while %more.i40
+                                          }
+                                          yield %last.3.i40
+                                        } else {
+                                          yield %c.i40
+                                        }
+                                        %t.14.i40 = load u32, %fm.i40 + 528
+                                        %c.16.i40 = const u8 2
+                                        %p.i7.i40 = offset %fm.i40 + 456
+                                        %c.i8.i40 = const u32 0
+                                        %t.i8.i40 = load u32, %p.i7.i40 + 16
+                                        %t.2.i8.i40 = ge %t.39, %t.i8.i40
+                                        %left.i8.i40 = if guessed %t.2.i8.i40 -> (u32) {
+                                          %c.3.i8.i40 = const u32 3
+                                          yield %c.3.i8.i40
+                                        } else {
+                                          yield %c.i8.i40
+                                        }
+                                        %here.i8.i40 = eq %left.i8.i40, %c.i8.i40
+                                        if %here.i8.i40 {
+                                          %t.3.i8.i40 = load ptr, %p.i7.i40 + 0
+                                          %t.4.i8.i40 = load u64, %p.i7.i40 + 8
+                                          %t.5.i8.i40 = convert u64, %t.39
+                                          %t.6.i8.i40 = lt %t.5.i8.i40, %t.4.i8.i40
+                                          %left.2.i8.i40 = if %t.6.i8.i40 -> (u32) {
+                                            yield %left.i8.i40
+                                          } else {
+                                            %c.6.i8.i40 = const u32 3
+                                            yield %c.6.i8.i40
+                                          }
+                                          %here.2.i8.i40 = eq %left.2.i8.i40, %c.i8.i40
+                                          if %here.2.i8.i40 {
+                                            %t.7.i8.i40 = convert u64, %t.39
+                                            %p.i8.i40 = index %t.3.i8.i40, %t.7.i8.i40, 36
+                                            store %result.7.0.i2, %p.i8.i40 + 0
+                                            store %c.16.i40, %p.i8.i40 + 1
+                                            store %result.7.2.i2, %p.i8.i40 + 2
+                                            store %result.7.3.i2, %p.i8.i40 + 4
+                                            store %t.4.i40, %p.i8.i40 + 8
+                                            store %last.4.i40, %p.i8.i40 + 12
+                                            store %result.7.6.i2, %p.i8.i40 + 16
+                                            store %result.7.7.i2, %p.i8.i40 + 20
+                                            store %result.7.8.i2, %p.i8.i40 + 24
+                                            store %result.7.9.i2, %p.i8.i40 + 28
+                                            store %t.14.i40, %p.i8.i40 + 32
+                                            yield
+                                          }
+                                          yield
+                                        }
+                                        %c.17.i40 = const u8 3
+                                        %c.i9.i40 = const u8 0
+                                        %c.2.i9.i40 = const bool false
+                                        %c.3.i9.i40 = const u32 0
+                                        call @Form.push_bf(%fm.i40, %c.17.i40, %c.i9.i40, %c.2.i9.i40, %result.7.3.i2, %c.3.i9.i40, %c.3.i9.i40, %c.3.i9.i40, %last.4.i40, %result.7.8.i2, %c.3.i9.i40, %c.3.i9.i40)
+                                        yield
+                                      }
+                                      yield
+                                    }
+                                    yield
+                                  } else {
+                                    %c.18.i40 = const u8 2
+                                    %t.15.i40 = eq %result.7.1.i2, %c.18.i40
+                                    if %t.15.i40 {
+                                      %t.16.i40 = load u32, %fm.i40 + 568
+                                      %t.17.i40 = add.wrap %result.7.8.i2, %result.7.5.i2
+                                      %c.i41 = const u32 0
+                                      %t.i41 = load ptr, %fm.i40 + 480
+                                      %t.2.i41 = load u64, %fm.i40 + 488
+                                      %c.5.i41 = const i32 -1
+                                      %t.3.i41 = convert u64, %t.17.i40
+                                      %t.4.i41 = lt %t.3.i41, %t.2.i41
+                                      %kept.i41, %kept.2.i41, %kept.3.i41 = if %t.4.i41 -> (u32, u32, i32) {
+                                        %t.5.i41 = convert u64, %t.17.i40
+                                        %p.i41 = index %t.i41, %t.5.i41, 12
+                                        %t.6.i41 = load u32, %p.i41 + 0
+                                        %t.7.i41 = load u32, %p.i41 + 4
+                                        %t.8.i41 = load i32, %p.i41 + 8
+                                        yield %t.6.i41, %t.7.i41, %t.8.i41
+                                      } else {
+                                        yield %c.i41, %c.i41, %c.5.i41
+                                      }
+                                      %c.19.i40 = const i32 0
+                                      %t.18.i40 = load u32, %fm.i40 + 528
+                                      %t.19.i40 = gt %t.18.i40, %result.7.10.i2
+                                      %t.20.i40 = lt %kept.3.i41, %c.19.i40
+                                      %t.21.i40 = or %t.19.i40, %t.20.i40
+                                      %t.23.i40 = if %t.21.i40 -> (bool) {
+                                        %c.20.i40 = const bool true
+                                        yield %c.20.i40
+                                      } else {
+                                        %r.29.i40 = prove %kept.3.i41, 0, 2147483647
+                                        %c.i10.i40 = const u32 0
+                                        %c.2.i10.i40 = const i32 0
+                                        %t.i10.i40 = ge %r.29.i40, %c.2.i10.i40
+                                        %t.2.i10.i40 = wrap u32, %r.29.i40
+                                        %t.3.i10.i40 = select %t.i10.i40, %t.2.i10.i40, %c.i10.i40
+                                        %r.31.i40 = call @Form.arg_ends_handed(%fm.i40, %t.3.i10.i40) -> (bool)
+                                        %t.22.i40 = not %r.31.i40
+                                        yield %t.22.i40
+                                      }
+                                      %left.4.i40 = if guessed %t.23.i40 -> (u32) {
+                                        store %result.7.4.i2, %fm.i40 + 568
+                                        %p.i11.i40 = offset %fm.i40 + 456
+                                        store %t.39, %p.i11.i40 + 16
+                                        %c.21.i40 = const u32 3
+                                        yield %c.21.i40
+                                      } else {
+                                        yield %c.i40
+                                      }
+                                      %here.3.i40 = eq %left.4.i40, %c.i40
+                                      if %here.3.i40 {
+                                        %c.22.i40 = const u8 3
+                                        call @Form.call_part(%fm.i40, %t.39, %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %result.7.6.i2, %result.7.7.i2, %result.7.8.i2, %t.16.i40, %result.7.10.i2, %c.22.i40, %kept.i41, %kept.2.i41, %kept.3.i41)
+                                        yield
+                                      }
                                       yield
                                     } else {
-                                      %c.14.i23 = const bool true
-                                      %c.i1.i23 = const u32 0
-                                      %c.2.i1.i23 = const u8 6
-                                      %c.3.i1.i23 = const bool false
-                                      %c.4.i1.i23 = const i32 -1
-                                      %p.i1.i1.i23 = offset %fm + 296
-                                      %t.i1.i1.i23 = load u32, %p.i1.i1.i23 + 16
-                                      %p.2.i1.i1.i23 = offset %fm + 296
-                                      %p.3.i1.i1.i23 = offset %fm + 200
-                                      %r.i1.i1.i23 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i1.i23, %c.2.i1.i23, %c.14.i23, %c.3.i1.i23, %c.i1.i23, %c.i1.i23, %c.i1.i23, %c.4.i1.i23, %p.3.i1.i1.i23) -> (bool)
-                                      %t.2.i1.i1.i23 = not %r.i1.i1.i23
-                                      if guessed %t.2.i1.i1.i23 {
-                                        %c.5.i1.i1.i23 = const bool true
-                                        store %c.5.i1.i1.i23, %fm + 572
+                                      %c.23.i40 = const u8 3
+                                      %t.24.i40 = eq %result.7.1.i2, %c.23.i40
+                                      if %t.24.i40 {
+                                        %t.25.i40 = load u32, %fm.i40 + 568
+                                        %c.24.i40 = const u8 4
+                                        %t.26.i40 = add.wrap %result.7.8.i2, %result.7.7.i2
+                                        %c.25.i40 = const u32 1
+                                        %t.27.i40 = sub.wrap %t.26.i40, %c.25.i40
+                                        %c.i42 = const u32 0
+                                        %t.i42 = load ptr, %fm.i40 + 480
+                                        %t.2.i42 = load u64, %fm.i40 + 488
+                                        %c.5.i42 = const i32 -1
+                                        %t.3.i42 = convert u64, %t.27.i40
+                                        %t.4.i42 = lt %t.3.i42, %t.2.i42
+                                        %kept.i42, %kept.2.i42, %kept.3.i42 = if %t.4.i42 -> (u32, u32, i32) {
+                                          %t.5.i42 = convert u64, %t.27.i40
+                                          %p.i42 = index %t.i42, %t.5.i42, 12
+                                          %t.6.i42 = load u32, %p.i42 + 0
+                                          %t.7.i42 = load u32, %p.i42 + 4
+                                          %t.8.i42 = load i32, %p.i42 + 8
+                                          yield %t.6.i42, %t.7.i42, %t.8.i42
+                                        } else {
+                                          yield %c.i42, %c.i42, %c.5.i42
+                                        }
+                                        call @Form.call_part(%fm.i40, %t.39, %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.7.3.i2, %result.7.4.i2, %result.7.5.i2, %t.25.i40, %result.7.7.i2, %result.7.8.i2, %result.7.9.i2, %result.7.10.i2, %c.24.i40, %kept.i42, %kept.2.i42, %kept.3.i42)
                                         yield
-                                      }
-                                      %c.i2.i23 = const u32 0
-                                      %c.2.i2.i23 = const u8 0
-                                      %c.3.i2.i23 = const bool false
-                                      %c.4.i2.i23 = const u32 1
-                                      %c.5.i2.i23 = const i32 -1
-                                      %p.i1.i2.i23 = offset %fm + 296
-                                      %t.i1.i2.i23 = load u32, %p.i1.i2.i23 + 16
-                                      %p.2.i1.i2.i23 = offset %fm + 296
-                                      %p.3.i1.i2.i23 = offset %fm + 200
-                                      %r.i1.i2.i23 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i2.i23, %c.2.i2.i23, %c.3.i2.i23, %c.3.i2.i23, %c.i2.i23, %c.4.i2.i23, %c.4.i2.i23, %c.5.i2.i23, %p.3.i1.i2.i23) -> (bool)
-                                      %t.2.i1.i2.i23 = not %r.i1.i2.i23
-                                      if guessed %t.2.i1.i2.i23 {
-                                        %c.5.i1.i2.i23 = const bool true
-                                        store %c.5.i1.i2.i23, %fm + 572
-                                        yield
-                                      }
-                                      %t.8.i23 = load u32, %fm + 568
-                                      %r.12.i23 = call @Form.w_run4(%fm, %t.i1.i1.i23, %result.7.5.i3, %t.i1.i2.i23, %t.8.i23) -> (u32)
-                                      %c.i27 = const u32 0
-                                      %t.i27 = load ptr, %fm + 480
-                                      %t.2.i27 = load u64, %fm + 488
-                                      %t.3.i27 = convert u64, %result.7.8.i3
-                                      %t.4.i27 = lt %t.3.i27, %t.2.i27
-                                      %kept.i27 = if %t.4.i27 -> (u32) {
-                                        %t.5.i27 = convert u64, %result.7.8.i3
-                                        %p.i27 = index %t.i27, %t.5.i27, 12
-                                        %t.6.i27 = load u32, %p.i27 + 0
-                                        yield %t.6.i27
                                       } else {
-                                        yield %c.i27
-                                      }
-                                      %c.15.i23 = const u32 2
-                                      %t.9.i23 = add.wrap %result.7.8.i3, %c.15.i23
-                                      %c.i28 = const u32 0
-                                      %t.i28 = load ptr, %fm + 480
-                                      %t.2.i28 = load u64, %fm + 488
-                                      %t.3.i28 = convert u64, %t.9.i23
-                                      %t.4.i28 = lt %t.3.i28, %t.2.i28
-                                      %kept.2.i28 = if %t.4.i28 -> (u32) {
-                                        %t.5.i28 = convert u64, %t.9.i23
-                                        %p.i28 = index %t.i28, %t.5.i28, 12
-                                        %t.7.i28 = load u32, %p.i28 + 4
-                                        yield %t.7.i28
-                                      } else {
-                                        yield %c.i28
-                                      }
-                                      %r.19.i23 = call @Form.has_comment(%fm, %kept.i27, %kept.2.i28) -> (bool)
-                                      %c.16.i23 = const u32 4
-                                      %c.i3.i23 = const u32 0
-                                      %c.2.i3.i23 = const u8 4
-                                      %c.3.i3.i23 = const bool false
-                                      %c.4.i3.i23 = const i32 -1
-                                      %p.i1.i3.i23 = offset %fm + 296
-                                      %t.i1.i3.i23 = load u32, %p.i1.i3.i23 + 16
-                                      %p.2.i1.i3.i23 = offset %fm + 296
-                                      %p.3.i1.i3.i23 = offset %fm + 200
-                                      %r.i1.i3.i23 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i3.i23, %c.2.i3.i23, %c.3.i3.i23, %c.3.i3.i23, %c.16.i23, %r.12.i23, %c.i3.i23, %c.4.i3.i23, %p.3.i1.i3.i23) -> (bool)
-                                      %t.2.i1.i3.i23 = not %r.i1.i3.i23
-                                      if guessed %t.2.i1.i3.i23 {
-                                        %c.5.i1.i3.i23 = const bool true
-                                        store %c.5.i1.i3.i23, %fm + 572
+                                        %c.26.i40 = const u32 1
+                                        %t.28.i40 = gt %result.7.5.i2, %c.26.i40
+                                        %t.31.i40 = if guessed %t.28.i40 -> (u32) {
+                                          %c.i12.i40 = const u32 0
+                                          %c.2.i12.i40 = const u8 0
+                                          %c.3.i12.i40 = const bool false
+                                          %c.4.i12.i40 = const u32 1
+                                          %c.5.i12.i40 = const i32 -1
+                                          %r.i12.i40 = call @Form.doc(%fm.i40, %c.2.i12.i40, %c.3.i12.i40, %c.3.i12.i40, %c.i12.i40, %c.4.i12.i40, %c.4.i12.i40, %c.5.i12.i40) -> (u32)
+                                          %t.29.i40 = load u32, %fm.i40 + 568
+                                          %c.i13.i40 = const u32 0
+                                          %p.i13.i40 = offset %fm.i40 + 320
+                                          %t.i13.i40 = load u32, %p.i13.i40 + 16
+                                          call @Form.part_id(%fm.i40, %result.7.9.i2)
+                                          call @Form.part_id(%fm.i40, %r.i12.i40)
+                                          call @Form.part_id(%fm.i40, %result.7.6.i2)
+                                          call @Form.part_id(%fm.i40, %t.29.i40)
+                                          %c.3.i13.i40 = const u8 3
+                                          %c.4.i13.i40 = const bool false
+                                          %c.5.i13.i40 = const u32 4
+                                          %c.6.i13.i40 = const i32 -1
+                                          %r.i13.i40 = call @Form.doc(%fm.i40, %c.3.i13.i40, %c.4.i13.i40, %c.4.i13.i40, %t.i13.i40, %c.5.i13.i40, %c.i13.i40, %c.6.i13.i40) -> (u32)
+                                          yield %r.i13.i40
+                                        } else {
+                                          %t.30.i40 = load u32, %fm.i40 + 568
+                                          %c.i14.i40 = const u32 0
+                                          %p.i14.i40 = offset %fm.i40 + 320
+                                          %t.i14.i40 = load u32, %p.i14.i40 + 16
+                                          call @Form.part_id(%fm.i40, %result.7.9.i2)
+                                          call @Form.part_id(%fm.i40, %result.7.6.i2)
+                                          call @Form.part_id(%fm.i40, %t.30.i40)
+                                          %c.3.i14.i40 = const u8 3
+                                          %c.4.i14.i40 = const bool false
+                                          %c.5.i14.i40 = const u32 3
+                                          %c.6.i14.i40 = const i32 -1
+                                          %r.i14.i40 = call @Form.doc(%fm.i40, %c.3.i14.i40, %c.4.i14.i40, %c.4.i14.i40, %t.i14.i40, %c.5.i14.i40, %c.i14.i40, %c.6.i14.i40) -> (u32)
+                                          yield %r.i14.i40
+                                        }
+                                        %c.i15.i40 = const u32 0
+                                        %c.2.i15.i40 = const u8 11
+                                        %c.3.i15.i40 = const bool false
+                                        %c.4.i15.i40 = const i32 -1
+                                        %r.i15.i40 = call @Form.doc(%fm.i40, %c.2.i15.i40, %c.3.i15.i40, %c.3.i15.i40, %t.31.i40, %result.7.4.i2, %c.i15.i40, %c.4.i15.i40) -> (u32)
+                                        store %r.i15.i40, %fm.i40 + 568
+                                        %p.i16.i40 = offset %fm.i40 + 456
+                                        store %t.39, %p.i16.i40 + 16
                                         yield
                                       }
-                                      %r.21.i23 = call @Form.w_run2(%fm, %result.7.4.i3, %t.i1.i3.i23) -> (u32)
-                                      %c.i4.i23 = const u32 0
-                                      %c.2.i4.i23 = const u8 5
-                                      %c.3.i4.i23 = const i32 -1
-                                      %p.i1.i4.i23 = offset %fm + 296
-                                      %t.i1.i4.i23 = load u32, %p.i1.i4.i23 + 16
-                                      %p.2.i1.i4.i23 = offset %fm + 296
-                                      %p.3.i1.i4.i23 = offset %fm + 200
-                                      %r.i1.i4.i23 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i4.i23, %c.2.i4.i23, %r.19.i23, %c.2.i23, %c.i4.i23, %r.21.i23, %c.i4.i23, %c.3.i4.i23, %p.3.i1.i4.i23) -> (bool)
-                                      %t.2.i1.i4.i23 = not %r.i1.i4.i23
-                                      if guessed %t.2.i1.i4.i23 {
-                                        %c.5.i1.i4.i23 = const bool true
-                                        store %c.5.i1.i4.i23, %fm + 572
-                                        yield
-                                      }
-                                      store %t.i1.i4.i23, %fm + 568
-                                      %p.i5.i23 = offset %fm + 456
-                                      store %t.39, %p.i5.i23 + 16
                                       yield
                                     }
                                     yield
@@ -17342,351 +17057,9 @@ fn @Form.build_root(%fm: ptr 576, %root_id: u32) -> (u32) effect node {
                                 }
                                 yield
                               } else {
-                                %c.20 = const u8 14
-                                %t.40 = eq %result.7.0.i3, %c.20
-                                if %t.40 {
-                                  %t.41 = prove %t.9, 0, 4294967294
-                                  %fm.i29 = offset %fm + 0 holds 576
-                                  %c.i29 = const u32 0
-                                  %c.2.i29 = const u8 0
-                                  %t.i29 = eq %result.7.1.i3, %c.2.i29
-                                  if %t.i29 {
-                                    %t.2.i29 = load u32, %fm.i29 + 528
-                                    %c.4.i29 = const u8 1
-                                    %p.i1.i29 = offset %fm.i29 + 456
-                                    %c.i2.i29 = const u32 0
-                                    %t.i2.i29 = load u32, %p.i1.i29 + 16
-                                    %t.2.i2.i29 = ge %t.41, %t.i2.i29
-                                    %left.i2.i29 = if guessed %t.2.i2.i29 -> (u32) {
-                                      %c.3.i2.i29 = const u32 3
-                                      yield %c.3.i2.i29
-                                    } else {
-                                      yield %c.i2.i29
-                                    }
-                                    %here.i2.i29 = eq %left.i2.i29, %c.i2.i29
-                                    if %here.i2.i29 {
-                                      %t.3.i2.i29 = load ptr, %p.i1.i29 + 0
-                                      %t.4.i2.i29 = load u64, %p.i1.i29 + 8
-                                      %t.5.i2.i29 = convert u64, %t.41
-                                      %t.6.i2.i29 = lt %t.5.i2.i29, %t.4.i2.i29
-                                      %left.2.i2.i29 = if %t.6.i2.i29 -> (u32) {
-                                        yield %left.i2.i29
-                                      } else {
-                                        %c.6.i2.i29 = const u32 3
-                                        yield %c.6.i2.i29
-                                      }
-                                      %here.2.i2.i29 = eq %left.2.i2.i29, %c.i2.i29
-                                      if %here.2.i2.i29 {
-                                        %t.7.i2.i29 = convert u64, %t.41
-                                        %p.i2.i29 = index %t.3.i2.i29, %t.7.i2.i29, 36
-                                        store %result.7.0.i3, %p.i2.i29 + 0
-                                        store %c.4.i29, %p.i2.i29 + 1
-                                        store %result.7.2.i3, %p.i2.i29 + 2
-                                        store %result.7.3.i3, %p.i2.i29 + 4
-                                        store %result.7.4.i3, %p.i2.i29 + 8
-                                        store %result.7.5.i3, %p.i2.i29 + 12
-                                        store %result.7.6.i3, %p.i2.i29 + 16
-                                        store %result.7.7.i3, %p.i2.i29 + 20
-                                        store %result.7.8.i3, %p.i2.i29 + 24
-                                        store %result.7.9.i3, %p.i2.i29 + 28
-                                        store %t.2.i29, %p.i2.i29 + 32
-                                        yield
-                                      }
-                                      yield
-                                    }
-                                    %c.5.i29 = const u8 3
-                                    %c.i3.i29 = const u8 0
-                                    %c.2.i3.i29 = const bool false
-                                    %c.3.i3.i29 = const u32 0
-                                    %c.6.i29 = const u32 1
-                                    %p.i4.i29 = offset %fm.i29 + 456
-                                    %p.2.i4.i29 = offset %fm.i29 + 200
-                                    %r.i4.i29 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i4.i29, %c.5.i29, %c.i3.i29, %c.2.i3.i29, %result.7.3.i3, %c.6.i29, %c.3.i3.i29, %c.3.i3.i29, %result.7.7.i3, %result.7.8.i3, %c.3.i3.i29, %c.3.i3.i29, %p.2.i4.i29) -> (bool)
-                                    %t.i4.i29 = not %r.i4.i29
-                                    if guessed %t.i4.i29 {
-                                      %c.i4.i29 = const bool true
-                                      store %c.i4.i29, %fm.i29 + 572
-                                      yield
-                                    }
-                                    yield
-                                  } else {
-                                    %c.7.i29 = const u8 1
-                                    %t.3.i29 = eq %result.7.1.i3, %c.7.i29
-                                    if %t.3.i29 {
-                                      %t.4.i29 = load u32, %fm.i29 + 568
-                                      %t.5.i29 = load u32, %fm.i29 + 528
-                                      %t.6.i29 = eq %t.5.i29, %result.7.10.i3
-                                      %left.i29 = if %t.6.i29 -> (u32) {
-                                        %p.i5.i29 = offset %fm.i29 + 456
-                                        store %t.41, %p.i5.i29 + 16
-                                        %c.8.i29 = const u32 3
-                                        yield %c.8.i29
-                                      } else {
-                                        yield %c.i29
-                                      }
-                                      %here.i29 = eq %left.i29, %c.i29
-                                      if %here.i29 {
-                                        %t.7.i29 = load ptr, %fm.i29 + 296
-                                        %t.8.i29 = load u64, %fm.i29 + 304
-                                        %t.9.i29 = convert u64, %t.4.i29
-                                        %t.10.i29 = lt %t.9.i29, %t.8.i29
-                                        %left.2.i29 = if %t.10.i29 -> (u32) {
-                                          yield %left.i29
-                                        } else {
-                                          %c.11.i29 = const bool true
-                                          store %c.11.i29, %fm.i29 + 572
-                                          %p.i6.i29 = offset %fm.i29 + 456
-                                          store %t.41, %p.i6.i29 + 16
-                                          %c.12.i29 = const u32 3
-                                          yield %c.12.i29
-                                        }
-                                        %here.2.i29 = eq %left.2.i29, %c.i29
-                                        if %here.2.i29 {
-                                          %t.11.i29 = convert u64, %t.4.i29
-                                          %p.i29 = index %t.7.i29, %t.11.i29, 20
-                                          %c.13.i29 = const bool true
-                                          store %c.13.i29, %p.i29 + 1
-                                          %any.i29 = lt %c.i29, %result.7.7.i3
-                                          %last.4.i29 = if %any.i29 -> (u32) {
-                                            %k.3.i29, %last.3.i29 = loop bound 4294967295 ends carry(%k.i29: u32 = %c.i29, %last.i29: u32 = %c.i29) -> (u32, u32) {
-                                              %t.12.i29 = add.wrap %result.7.8.i3, %k.i29
-                                              %t.i7.i29 = load ptr, %fm.i29 + 480
-                                              %t.2.i7.i29 = load u64, %fm.i29 + 488
-                                              %c.5.i7.i29 = const i32 -1
-                                              %t.3.i7.i29 = convert u64, %t.12.i29
-                                              %t.4.i7.i29 = lt %t.3.i7.i29, %t.2.i7.i29
-                                              %kept.3.i7.i29 = if %t.4.i7.i29 -> (i32) {
-                                                %t.5.i7.i29 = convert u64, %t.12.i29
-                                                %p.i7.i29 = index %t.i7.i29, %t.5.i7.i29, 12
-                                                %t.8.i7.i29 = load i32, %p.i7.i29 + 8
-                                                yield %t.8.i7.i29
-                                              } else {
-                                                yield %c.5.i7.i29
-                                              }
-                                              %c.14.i29 = const i32 0
-                                              %t.13.i29 = ge %kept.3.i7.i29, %c.14.i29
-                                              %last.2.i29 = if guessed %t.13.i29 -> (u32) {
-                                                yield %k.i29
-                                              } else {
-                                                yield %last.i29
-                                              }
-                                              %c.15.i29 = const u32 1
-                                              %k.2.i29 = add %k.i29, %c.15.i29
-                                              %more.i29 = lt %k.2.i29, %result.7.7.i3
-                                              next %k.2.i29, %last.2.i29 while %more.i29
-                                            }
-                                            yield %last.3.i29
-                                          } else {
-                                            yield %c.i29
-                                          }
-                                          %t.14.i29 = load u32, %fm.i29 + 528
-                                          %c.16.i29 = const u8 2
-                                          %p.i8.i29 = offset %fm.i29 + 456
-                                          %c.i9.i29 = const u32 0
-                                          %t.i9.i29 = load u32, %p.i8.i29 + 16
-                                          %t.2.i9.i29 = ge %t.41, %t.i9.i29
-                                          %left.i9.i29 = if guessed %t.2.i9.i29 -> (u32) {
-                                            %c.3.i9.i29 = const u32 3
-                                            yield %c.3.i9.i29
-                                          } else {
-                                            yield %c.i9.i29
-                                          }
-                                          %here.i9.i29 = eq %left.i9.i29, %c.i9.i29
-                                          if %here.i9.i29 {
-                                            %t.3.i9.i29 = load ptr, %p.i8.i29 + 0
-                                            %t.4.i9.i29 = load u64, %p.i8.i29 + 8
-                                            %t.5.i9.i29 = convert u64, %t.41
-                                            %t.6.i9.i29 = lt %t.5.i9.i29, %t.4.i9.i29
-                                            %left.2.i9.i29 = if %t.6.i9.i29 -> (u32) {
-                                              yield %left.i9.i29
-                                            } else {
-                                              %c.6.i9.i29 = const u32 3
-                                              yield %c.6.i9.i29
-                                            }
-                                            %here.2.i9.i29 = eq %left.2.i9.i29, %c.i9.i29
-                                            if %here.2.i9.i29 {
-                                              %t.7.i9.i29 = convert u64, %t.41
-                                              %p.i9.i29 = index %t.3.i9.i29, %t.7.i9.i29, 36
-                                              store %result.7.0.i3, %p.i9.i29 + 0
-                                              store %c.16.i29, %p.i9.i29 + 1
-                                              store %result.7.2.i3, %p.i9.i29 + 2
-                                              store %result.7.3.i3, %p.i9.i29 + 4
-                                              store %t.4.i29, %p.i9.i29 + 8
-                                              store %last.4.i29, %p.i9.i29 + 12
-                                              store %result.7.6.i3, %p.i9.i29 + 16
-                                              store %result.7.7.i3, %p.i9.i29 + 20
-                                              store %result.7.8.i3, %p.i9.i29 + 24
-                                              store %result.7.9.i3, %p.i9.i29 + 28
-                                              store %t.14.i29, %p.i9.i29 + 32
-                                              yield
-                                            }
-                                            yield
-                                          }
-                                          %c.17.i29 = const u8 4
-                                          %c.i10.i29 = const u8 0
-                                          %c.2.i10.i29 = const bool false
-                                          %c.3.i10.i29 = const u32 0
-                                          %p.i11.i29 = offset %fm.i29 + 456
-                                          %p.2.i11.i29 = offset %fm.i29 + 200
-                                          %r.i11.i29 = call @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%p.i11.i29, %c.17.i29, %c.i10.i29, %c.2.i10.i29, %result.7.3.i3, %c.3.i10.i29, %c.3.i10.i29, %c.3.i10.i29, %last.4.i29, %result.7.8.i3, %c.3.i10.i29, %c.3.i10.i29, %p.2.i11.i29) -> (bool)
-                                          %t.i11.i29 = not %r.i11.i29
-                                          if guessed %t.i11.i29 {
-                                            %c.i11.i29 = const bool true
-                                            store %c.i11.i29, %fm.i29 + 572
-                                            yield
-                                          }
-                                          yield
-                                        }
-                                        yield
-                                      }
-                                      yield
-                                    } else {
-                                      %c.18.i29 = const u8 2
-                                      %t.15.i29 = eq %result.7.1.i3, %c.18.i29
-                                      if %t.15.i29 {
-                                        %t.16.i29 = load u32, %fm.i29 + 568
-                                        %t.17.i29 = add.wrap %result.7.8.i3, %result.7.5.i3
-                                        %c.i30 = const u32 0
-                                        %t.i30 = load ptr, %fm.i29 + 480
-                                        %t.2.i30 = load u64, %fm.i29 + 488
-                                        %c.5.i30 = const i32 -1
-                                        %t.3.i30 = convert u64, %t.17.i29
-                                        %t.4.i30 = lt %t.3.i30, %t.2.i30
-                                        %kept.i30, %kept.2.i30, %kept.3.i30 = if %t.4.i30 -> (u32, u32, i32) {
-                                          %t.5.i30 = convert u64, %t.17.i29
-                                          %p.i30 = index %t.i30, %t.5.i30, 12
-                                          %t.6.i30 = load u32, %p.i30 + 0
-                                          %t.7.i30 = load u32, %p.i30 + 4
-                                          %t.8.i30 = load i32, %p.i30 + 8
-                                          yield %t.6.i30, %t.7.i30, %t.8.i30
-                                        } else {
-                                          yield %c.i30, %c.i30, %c.5.i30
-                                        }
-                                        %c.19.i29 = const i32 0
-                                        %t.18.i29 = load u32, %fm.i29 + 528
-                                        %t.19.i29 = gt %t.18.i29, %result.7.10.i3
-                                        %t.20.i29 = lt %kept.3.i30, %c.19.i29
-                                        %t.21.i29 = or %t.19.i29, %t.20.i29
-                                        %t.23.i29 = if %t.21.i29 -> (bool) {
-                                          %c.20.i29 = const bool true
-                                          yield %c.20.i29
-                                        } else {
-                                          %r.29.i29 = prove %kept.3.i30, 0, 2147483647
-                                          %c.i12.i29 = const u32 0
-                                          %c.2.i12.i29 = const i32 0
-                                          %t.i12.i29 = ge %r.29.i29, %c.2.i12.i29
-                                          %t.2.i12.i29 = wrap u32, %r.29.i29
-                                          %t.3.i12.i29 = select %t.i12.i29, %t.2.i12.i29, %c.i12.i29
-                                          %r.31.i29 = call @Form.arg_ends_handed(%fm.i29, %t.3.i12.i29) -> (bool)
-                                          %t.22.i29 = not %r.31.i29
-                                          yield %t.22.i29
-                                        }
-                                        %left.4.i29 = if guessed %t.23.i29 -> (u32) {
-                                          store %result.7.4.i3, %fm.i29 + 568
-                                          %p.i13.i29 = offset %fm.i29 + 456
-                                          store %t.41, %p.i13.i29 + 16
-                                          %c.21.i29 = const u32 3
-                                          yield %c.21.i29
-                                        } else {
-                                          yield %c.i29
-                                        }
-                                        %here.3.i29 = eq %left.4.i29, %c.i29
-                                        if %here.3.i29 {
-                                          %c.22.i29 = const u8 3
-                                          %c.23.i29 = const bool true
-                                          call @Form.call_part(%fm.i29, %t.41, %result.7.0.i3, %result.7.1.i3, %result.7.2.i3, %result.7.3.i3, %result.7.4.i3, %result.7.5.i3, %result.7.6.i3, %result.7.7.i3, %result.7.8.i3, %t.16.i29, %result.7.10.i3, %c.22.i29, %kept.i30, %kept.2.i30, %kept.3.i30, %c.23.i29)
-                                          yield
-                                        }
-                                        yield
-                                      } else {
-                                        %c.24.i29 = const u8 3
-                                        %t.24.i29 = eq %result.7.1.i3, %c.24.i29
-                                        if %t.24.i29 {
-                                          %t.25.i29 = load u32, %fm.i29 + 568
-                                          %c.25.i29 = const u8 4
-                                          %t.26.i29 = add.wrap %result.7.8.i3, %result.7.7.i3
-                                          %c.26.i29 = const u32 1
-                                          %t.27.i29 = sub.wrap %t.26.i29, %c.26.i29
-                                          %c.i31 = const u32 0
-                                          %t.i31 = load ptr, %fm.i29 + 480
-                                          %t.2.i31 = load u64, %fm.i29 + 488
-                                          %c.5.i31 = const i32 -1
-                                          %t.3.i31 = convert u64, %t.27.i29
-                                          %t.4.i31 = lt %t.3.i31, %t.2.i31
-                                          %kept.i31, %kept.2.i31, %kept.3.i31 = if %t.4.i31 -> (u32, u32, i32) {
-                                            %t.5.i31 = convert u64, %t.27.i29
-                                            %p.i31 = index %t.i31, %t.5.i31, 12
-                                            %t.6.i31 = load u32, %p.i31 + 0
-                                            %t.7.i31 = load u32, %p.i31 + 4
-                                            %t.8.i31 = load i32, %p.i31 + 8
-                                            yield %t.6.i31, %t.7.i31, %t.8.i31
-                                          } else {
-                                            yield %c.i31, %c.i31, %c.5.i31
-                                          }
-                                          %c.27.i29 = const bool true
-                                          call @Form.call_part(%fm.i29, %t.41, %result.7.0.i3, %result.7.1.i3, %result.7.2.i3, %result.7.3.i3, %result.7.4.i3, %result.7.5.i3, %t.25.i29, %result.7.7.i3, %result.7.8.i3, %result.7.9.i3, %result.7.10.i3, %c.25.i29, %kept.i31, %kept.2.i31, %kept.3.i31, %c.27.i29)
-                                          yield
-                                        } else {
-                                          %c.28.i29 = const u32 1
-                                          %t.28.i29 = gt %result.7.5.i3, %c.28.i29
-                                          %t.31.i29 = if guessed %t.28.i29 -> (u32) {
-                                            %c.i14.i29 = const u32 0
-                                            %c.2.i14.i29 = const u8 0
-                                            %c.3.i14.i29 = const bool false
-                                            %c.4.i14.i29 = const u32 1
-                                            %c.5.i14.i29 = const i32 -1
-                                            %p.i1.i14.i29 = offset %fm.i29 + 296
-                                            %t.i1.i14.i29 = load u32, %p.i1.i14.i29 + 16
-                                            %p.2.i1.i14.i29 = offset %fm.i29 + 296
-                                            %p.3.i1.i14.i29 = offset %fm.i29 + 200
-                                            %r.i1.i14.i29 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i14.i29, %c.2.i14.i29, %c.3.i14.i29, %c.3.i14.i29, %c.i14.i29, %c.4.i14.i29, %c.4.i14.i29, %c.5.i14.i29, %p.3.i1.i14.i29) -> (bool)
-                                            %t.2.i1.i14.i29 = not %r.i1.i14.i29
-                                            if guessed %t.2.i1.i14.i29 {
-                                              %c.5.i1.i14.i29 = const bool true
-                                              store %c.5.i1.i14.i29, %fm.i29 + 572
-                                              yield
-                                            }
-                                            %t.29.i29 = load u32, %fm.i29 + 568
-                                            %r.36.i29 = call @Form.w_run4(%fm.i29, %result.7.9.i3, %t.i1.i14.i29, %result.7.6.i3, %t.29.i29) -> (u32)
-                                            yield %r.36.i29
-                                          } else {
-                                            %t.30.i29 = load u32, %fm.i29 + 568
-                                            %r.37.i29 = call @Form.w_run3(%fm.i29, %result.7.9.i3, %result.7.6.i3, %t.30.i29) -> (u32)
-                                            yield %r.37.i29
-                                          }
-                                          %c.i15.i29 = const u32 0
-                                          %c.2.i15.i29 = const u8 11
-                                          %c.3.i15.i29 = const bool false
-                                          %c.4.i15.i29 = const i32 -1
-                                          %p.i1.i15.i29 = offset %fm.i29 + 296
-                                          %t.i1.i15.i29 = load u32, %p.i1.i15.i29 + 16
-                                          %p.2.i1.i15.i29 = offset %fm.i29 + 296
-                                          %p.3.i1.i15.i29 = offset %fm.i29 + 200
-                                          %r.i1.i15.i29 = call @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%p.2.i1.i15.i29, %c.2.i15.i29, %c.3.i15.i29, %c.3.i15.i29, %t.31.i29, %result.7.4.i3, %c.i15.i29, %c.4.i15.i29, %p.3.i1.i15.i29) -> (bool)
-                                          %t.2.i1.i15.i29 = not %r.i1.i15.i29
-                                          if guessed %t.2.i1.i15.i29 {
-                                            %c.5.i1.i15.i29 = const bool true
-                                            store %c.5.i1.i15.i29, %fm.i29 + 572
-                                            yield
-                                          }
-                                          store %t.i1.i15.i29, %fm.i29 + 568
-                                          %p.i16.i29 = offset %fm.i29 + 456
-                                          store %t.41, %p.i16.i29 + 16
-                                          yield
-                                        }
-                                        yield
-                                      }
-                                      yield
-                                    }
-                                    yield
-                                  }
-                                  yield
-                                } else {
-                                  %t.42 = prove %t.9, 0, 4294967294
-                                  %p.i32 = offset %fm + 456
-                                  store %t.42, %p.i32 + 16
-                                  yield
-                                }
+                                %t.40 = prove %t.9, 0, 4294967294
+                                %p.i43 = offset %fm + 456
+                                store %t.40, %p.i43 + 16
                                 yield
                               }
                               yield
@@ -17713,20 +17086,20 @@ fn @Form.build_root(%fm: ptr 576, %root_id: u32) -> (u32) effect node {
         }
         yield
       }
-      %c.21 = const u32 2
-      %stays = lt %left.2, %c.21
+      %c.20 = const u32 2
+      %stays = lt %left.2, %c.20
       %more, %result.3, %turns.2 = if %stays -> (bool, u32, u32) {
         %p.5 = offset %fm + 456
-        %t.43 = load u32, %p.5 + 16
-        %t.44 = gt %t.43, %c
-        %t.47 = if %t.44 -> (bool) {
-          %t.45 = load bool, %fm + 572
-          %t.46 = not %t.45
-          yield %t.46
+        %t.41 = load u32, %p.5 + 16
+        %t.42 = gt %t.41, %c
+        %t.45 = if %t.42 -> (bool) {
+          %t.43 = load bool, %fm + 572
+          %t.44 = not %t.43
+          yield %t.44
         } else {
           yield %c.3
         }
-        yield %t.47, %result.2, %t.7
+        yield %t.45, %result.2, %t.7
       } else {
         yield %c.3, %result.2, %t.7
       }
@@ -17736,31 +17109,73 @@ fn @Form.build_root(%fm: ptr 576, %root_id: u32) -> (u32) effect node {
   } else {
     yield %c, %c
   }
-  %c.22 = const u32 3
-  %returned = eq %left.4, %c.22
-  %left.5 = select %returned, %c.22, %c
+  %c.21 = const u32 3
+  %returned = eq %left.4, %c.21
+  %left.5 = select %returned, %c.21, %c
   %here.2 = eq %left.5, %c
   %result.6 = if %here.2 -> (u32) {
-    %t.48 = load u32, %fm + 568
-    yield %t.48
+    %t.46 = load u32, %fm + 568
+    yield %t.46
   } else {
     yield %result.5
   }
   return %result.6
 }
 
+fn @Form.write_later(%fm: ptr 576, %indent: u32, %flat: bool, %doc: u32) -> () effect node {
+  %p = offset %fm + 368
+  %c.i1 = const u32 0
+  %c.2.i1 = const bool false
+  %t.i1 = load u32, %p + 16
+  %t.2.i1 = load ptr, %p + 0
+  %t.3.i1 = load u64, %p + 8
+  %t.4.i1 = prove %t.3.i1, 0, 4294967295
+  %t.5.i1 = wrap u32, %t.4.i1
+  %t.6.i1 = ge %t.i1, %t.5.i1
+  %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
+    %c.5.i1 = const u32 3
+    yield %c.5.i1, %c.2.i1
+  } else {
+    yield %c.i1, %c.2.i1
+  }
+  %here.i1 = eq %left.i1, %c.i1
+  %result.2.i1 = if %here.i1 -> (bool) {
+    %t.7.i1 = convert u64, %t.i1
+    %p.i1 = index %t.2.i1, %t.7.i1, 12
+    store %indent, %p.i1 + 0
+    store %flat, %p.i1 + 4
+    store %doc, %p.i1 + 8
+    %c.6.i1 = const u32 1
+    %t.8.i1 = add %t.i1, %c.6.i1
+    store %t.8.i1, %p + 16
+    %c.7.i1 = const bool true
+    yield %c.7.i1
+  } else {
+    yield %result.i1
+  }
+  %t = not %result.2.i1
+  if guessed %t {
+    %c = const bool true
+    store %c, %fm + 572
+    yield
+  }
+  %p.2 = offset %fm + 368
+  %t.i2 = load u32, %p.2 + 16
+  %t.3.i2 = load u64, %p.2 + 8
+  %t.4.i2 = prove %t.3.i2, 0, 4294967295
+  %t.5.i2 = wrap u32, %t.4.i2
+  %t.6.i2 = ge %t.i2, %t.5.i2
+  if guessed %t.6.i2 {
+    call @Form.widen(%fm)
+    yield
+  }
+  return
+}
+
 fn @Form.render(%fm: ptr 576, %root_doc: u32) -> () effect node {
   %c = const u32 0
   %c.2 = const bool false
-  %p.i1 = offset %fm + 368
-  %p.2.i1 = offset %fm + 200
-  %r.i1 = call @Rooms.push'u32.bool.u32(%p.i1, %c, %c.2, %root_doc, %p.2.i1) -> (bool)
-  %t.i1 = not %r.i1
-  if guessed %t.i1 {
-    %c.i1 = const bool true
-    store %c.i1, %fm + 572
-    yield
-  }
+  call @Form.write_later(%fm, %c, %c.2, %root_doc)
   %c.3 = const bool true
   %turns.7 = loop bound 4294967296 ends carry(%turns: u32 = %c) -> (u32) {
     %c.4 = const u32 4294967295
@@ -17773,52 +17188,52 @@ fn @Form.render(%fm: ptr 576, %root_doc: u32) -> () effect node {
     %c.5 = const u32 1
     %t.2 = add.wrap %turns, %c.5
     %p.2 = offset %fm + 368
-    %c.i2 = const u32 0
-    %c.2.0.i2 = const u32 0
-    %c.2.1.i2 = const bool false
-    %c.2.2.i2 = const u32 0
-    %c.3.i2 = const bool false
-    %t.i2 = load u32, %p.2 + 16
-    %t.2.i2 = eq %t.i2, %c.i2
-    %left.i2, %result.0.i2, %result.1.i2, %result.2..i2, %result.2.i2 = if %t.2.i2 -> (u32, u32, bool, u32, bool) {
-      %c.4.i2 = const u32 3
-      yield %c.4.i2, %c.2.0.i2, %c.2.1.i2, %c.2.2.i2, %c.3.i2
+    %c.i1 = const u32 0
+    %c.2.0.i1 = const u32 0
+    %c.2.1.i1 = const bool false
+    %c.2.2.i1 = const u32 0
+    %c.3.i1 = const bool false
+    %t.i1 = load u32, %p.2 + 16
+    %t.2.i1 = eq %t.i1, %c.i1
+    %left.i1, %result.0.i1, %result.1.i1, %result.2..i1, %result.2.i1 = if %t.2.i1 -> (u32, u32, bool, u32, bool) {
+      %c.4.i1 = const u32 3
+      yield %c.4.i1, %c.2.0.i1, %c.2.1.i1, %c.2.2.i1, %c.3.i1
     } else {
-      yield %c.i2, %c.2.0.i2, %c.2.1.i2, %c.2.2.i2, %c.3.i2
+      yield %c.i1, %c.2.0.i1, %c.2.1.i1, %c.2.2.i1, %c.3.i1
     }
-    %here.i2 = eq %left.i2, %c.i2
-    %result.7.0.i2, %result.7.1.i2, %result.7.2.i2, %result.8.i2 = if %here.i2 -> (u32, bool, u32, bool) {
-      %t.3.i2 = load ptr, %p.2 + 0
-      %t.4.i2 = load u64, %p.2 + 8
-      %c.7.i2 = const u32 1
-      %t.5.i2 = sub %t.i2, %c.7.i2
-      %t.6.i2 = convert u64, %t.5.i2
-      %t.7.i2 = lt %t.6.i2, %t.4.i2
-      %left.2.i2, %result.3.0.i2, %result.3.1.i2, %result.3.2.i2, %result.4.i2 = if %t.7.i2 -> (u32, u32, bool, u32, bool) {
-        yield %left.i2, %result.0.i2, %result.1.i2, %result.2..i2, %result.2.i2
+    %here.i1 = eq %left.i1, %c.i1
+    %result.7.0.i1, %result.7.1.i1, %result.7.2.i1, %result.8.i1 = if %here.i1 -> (u32, bool, u32, bool) {
+      %t.3.i1 = load ptr, %p.2 + 0
+      %t.4.i1 = load u64, %p.2 + 8
+      %c.7.i1 = const u32 1
+      %t.5.i1 = sub %t.i1, %c.7.i1
+      %t.6.i1 = convert u64, %t.5.i1
+      %t.7.i1 = lt %t.6.i1, %t.4.i1
+      %left.2.i1, %result.3.0.i1, %result.3.1.i1, %result.3.2.i1, %result.4.i1 = if %t.7.i1 -> (u32, u32, bool, u32, bool) {
+        yield %left.i1, %result.0.i1, %result.1.i1, %result.2..i1, %result.2.i1
       } else {
-        %c.8.i2 = const u32 3
-        yield %c.8.i2, %c.2.0.i2, %c.2.1.i2, %c.2.2.i2, %c.3.i2
+        %c.8.i1 = const u32 3
+        yield %c.8.i1, %c.2.0.i1, %c.2.1.i1, %c.2.2.i1, %c.3.i1
       }
-      %here.2.i2 = eq %left.2.i2, %c.i2
-      %result.5.0.i2, %result.5.1.i2, %result.5.2.i2, %result.6.i2 = if %here.2.i2 -> (u32, bool, u32, bool) {
-        %t.8.i2 = convert u64, %t.5.i2
-        %p.i2 = index %t.3.i2, %t.8.i2, 12
-        %t.9.0.i2 = load u32, %p.i2 + 0
-        %t.9.1.i2 = load bool, %p.i2 + 4
-        %t.9.2.i2 = load u32, %p.i2 + 8
-        %t.10.i2 = sub %t.i2, %c.7.i2
-        store %t.10.i2, %p.2 + 16
-        %c.9.i2 = const bool true
-        yield %t.9.0.i2, %t.9.1.i2, %t.9.2.i2, %c.9.i2
+      %here.2.i1 = eq %left.2.i1, %c.i1
+      %result.5.0.i1, %result.5.1.i1, %result.5.2.i1, %result.6.i1 = if %here.2.i1 -> (u32, bool, u32, bool) {
+        %t.8.i1 = convert u64, %t.5.i1
+        %p.i1 = index %t.3.i1, %t.8.i1, 12
+        %t.9.0.i1 = load u32, %p.i1 + 0
+        %t.9.1.i1 = load bool, %p.i1 + 4
+        %t.9.2.i1 = load u32, %p.i1 + 8
+        %t.10.i1 = sub %t.i1, %c.7.i1
+        store %t.10.i1, %p.2 + 16
+        %c.9.i1 = const bool true
+        yield %t.9.0.i1, %t.9.1.i1, %t.9.2.i1, %c.9.i1
       } else {
-        yield %result.3.0.i2, %result.3.1.i2, %result.3.2.i2, %result.4.i2
+        yield %result.3.0.i1, %result.3.1.i1, %result.3.2.i1, %result.4.i1
       }
-      yield %result.5.0.i2, %result.5.1.i2, %result.5.2.i2, %result.6.i2
+      yield %result.5.0.i1, %result.5.1.i1, %result.5.2.i1, %result.6.i1
     } else {
-      yield %result.0.i2, %result.1.i2, %result.2..i2, %result.2.i2
+      yield %result.0.i1, %result.1.i1, %result.2..i1, %result.2.i1
     }
-    %left.2 = if %result.8.i2 -> (u32) {
+    %left.2 = if %result.8.i1 -> (u32) {
       yield %c
     } else {
       %c.6 = const u32 2
@@ -17826,270 +17241,251 @@ fn @Form.render(%fm: ptr 576, %root_doc: u32) -> () effect node {
     }
     %here = eq %left.2, %c
     %left.11 = if %here -> (u32) {
-      %c.i3 = const u8 0
-      %c.2.i3 = const bool false
-      %c.3.i3 = const u32 0
-      %t.i3 = load ptr, %fm + 296
-      %t.2.i3 = load u64, %fm + 304
-      %c.7.i3 = const i32 -1
-      %t.3.i3 = convert u64, %result.7.2.i2
-      %t.4.i3 = lt %t.3.i3, %t.2.i3
-      %kept.i3, %kept.2.i3, %kept.3.i3, %kept.4.i3, %kept.5.i3, %kept.6.i3, %kept.7.i3 = if %t.4.i3 -> (u8, bool, bool, u32, u32, u32, i32) {
-        %t.5.i3 = convert u64, %result.7.2.i2
-        %p.i3 = index %t.i3, %t.5.i3, 20
-        %t.6.i3 = load u8, %p.i3 + 0
-        %t.7.i3 = load bool, %p.i3 + 1
-        %t.8.i3 = load bool, %p.i3 + 2
-        %t.9.i3 = load u32, %p.i3 + 4
-        %t.10.i3 = load u32, %p.i3 + 8
-        %t.11.i3 = load u32, %p.i3 + 12
-        %t.12.i3 = load i32, %p.i3 + 16
-        yield %t.6.i3, %t.7.i3, %t.8.i3, %t.9.i3, %t.10.i3, %t.11.i3, %t.12.i3
+      %c.i2 = const u8 0
+      %c.2.i2 = const bool false
+      %c.3.i2 = const u32 0
+      %t.i2 = load ptr, %fm + 296
+      %t.2.i2 = load u64, %fm + 304
+      %c.7.i2 = const i32 -1
+      %t.3.i2 = convert u64, %result.7.2.i1
+      %t.4.i2 = lt %t.3.i2, %t.2.i2
+      %kept.i2, %kept.2.i2, %kept.3.i2, %kept.4.i2, %kept.5.i2, %kept.6.i2, %kept.7.i2 = if %t.4.i2 -> (u8, bool, bool, u32, u32, u32, i32) {
+        %t.5.i2 = convert u64, %result.7.2.i1
+        %p.i2 = index %t.i2, %t.5.i2, 20
+        %t.6.i2 = load u8, %p.i2 + 0
+        %t.7.i2 = load bool, %p.i2 + 1
+        %t.8.i2 = load bool, %p.i2 + 2
+        %t.9.i2 = load u32, %p.i2 + 4
+        %t.10.i2 = load u32, %p.i2 + 8
+        %t.11.i2 = load u32, %p.i2 + 12
+        %t.12.i2 = load i32, %p.i2 + 16
+        yield %t.6.i2, %t.7.i2, %t.8.i2, %t.9.i2, %t.10.i2, %t.11.i2, %t.12.i2
       } else {
-        yield %c.i3, %c.2.i3, %c.2.i3, %c.3.i3, %c.3.i3, %c.3.i3, %c.7.i3
+        yield %c.i2, %c.2.i2, %c.2.i2, %c.3.i2, %c.3.i2, %c.3.i2, %c.7.i2
       }
       %c.7 = const u8 0
-      %t.3 = eq %kept.i3, %c.7
+      %t.3 = eq %kept.i2, %c.7
       %left.10 = if %t.3 -> (u32) {
-        %c.i4 = const u32 0
-        %c.2.i4 = const ptr null
-        %c.3.i4 = const u64 0
-        %c.4.i4 = const u32 1
-        %t.i4 = eq %kept.6.i3, %c.4.i4
-        %left.i4, %result.i4, %result.2.i4 = if %t.i4 -> (u32, ptr, u64) {
-          %p.i4 = address @Form.'text36a9e7f1c95b82ff
-          %c.5.i4 = const u64 1
-          %c.6.i4 = const u32 3
-          yield %c.6.i4, %p.i4, %c.5.i4
+        %c.i3 = const u32 0
+        %c.2.i3 = const ptr null
+        %c.3.i3 = const u64 0
+        %c.4.i3 = const u32 1
+        %t.i3 = eq %kept.6.i2, %c.4.i3
+        %left.i3, %result.i3, %result.2.i3 = if %t.i3 -> (u32, ptr, u64) {
+          %p.i3 = address @Form.'text36a9e7f1c95b82ff
+          %c.5.i3 = const u64 1
+          %c.6.i3 = const u32 3
+          yield %c.6.i3, %p.i3, %c.5.i3
         } else {
-          yield %c.i4, %c.2.i4, %c.3.i4
+          yield %c.i3, %c.2.i3, %c.3.i3
         }
-        %here.i4 = eq %left.i4, %c.i4
-        %result.7.i4, %result.8.i4 = if %here.i4 -> (ptr, u64) {
-          %c.7.i4 = const u32 2
-          %t.2.i4 = eq %kept.6.i3, %c.7.i4
-          %left.2.i4, %result.3.i4, %result.4.i4 = if %t.2.i4 -> (u32, ptr, u64) {
-            %p.2.i4 = address @Form.'textd03502c43d74a30b
-            %c.8.i4 = const u64 1
-            %c.9.i4 = const u32 3
-            yield %c.9.i4, %p.2.i4, %c.8.i4
+        %here.i3 = eq %left.i3, %c.i3
+        %result.7.i3, %result.8.i3 = if %here.i3 -> (ptr, u64) {
+          %c.7.i3 = const u32 2
+          %t.2.i3 = eq %kept.6.i2, %c.7.i3
+          %left.2.i3, %result.3.i3, %result.4.i3 = if %t.2.i3 -> (u32, ptr, u64) {
+            %p.2.i3 = address @Form.'textd03502c43d74a30b
+            %c.8.i3 = const u64 1
+            %c.9.i3 = const u32 3
+            yield %c.9.i3, %p.2.i3, %c.8.i3
           } else {
-            yield %left.i4, %result.i4, %result.2.i4
+            yield %left.i3, %result.i3, %result.2.i3
           }
-          %here.2.i4 = eq %left.2.i4, %c.i4
-          %result.5.i4, %result.6.i4 = if %here.2.i4 -> (ptr, u64) {
-            %t.3.i4 = load ptr, %fm + 0
-            %t.4.i4 = load u64, %fm + 8
-            %t.5.i4 = add.wrap %kept.4.i3, %kept.5.i3
-            %t.6.i4 = convert u64, %t.5.i4
-            %t.7.i4 = le %t.6.i4, %t.4.i4
-            %kept.3.i4, %kept.4.i4 = if %t.7.i4 -> (ptr, u64) {
-              %t.8.i4 = convert u64, %kept.4.i3
-              %t.9.i4 = convert u64, %t.5.i4
-              %t.10.i4 = le %t.8.i4, %t.9.i4
-              %kept.i4, %kept.2.i4 = if %t.10.i4 -> (ptr, u64) {
-                %t.11.i4 = convert u64, %kept.4.i3
-                %p.3.i4 = index %t.3.i4, %t.11.i4, 1
-                %t.12.i4 = convert u64, %t.5.i4
-                %t.13.i4 = convert u64, %kept.4.i3
-                %t.14.i4 = sub %t.12.i4, %t.13.i4
-                yield %p.3.i4, %t.14.i4
+          %here.2.i3 = eq %left.2.i3, %c.i3
+          %result.5.i3, %result.6.i3 = if %here.2.i3 -> (ptr, u64) {
+            %t.3.i3 = load ptr, %fm + 0
+            %t.4.i3 = load u64, %fm + 8
+            %t.5.i3 = add.wrap %kept.4.i2, %kept.5.i2
+            %t.6.i3 = convert u64, %t.5.i3
+            %t.7.i3 = le %t.6.i3, %t.4.i3
+            %kept.3.i3, %kept.4.i3 = if %t.7.i3 -> (ptr, u64) {
+              %t.8.i3 = convert u64, %kept.4.i2
+              %t.9.i3 = convert u64, %t.5.i3
+              %t.10.i3 = le %t.8.i3, %t.9.i3
+              %kept.i3, %kept.2.i3 = if %t.10.i3 -> (ptr, u64) {
+                %t.11.i3 = convert u64, %kept.4.i2
+                %p.3.i3 = index %t.3.i3, %t.11.i3, 1
+                %t.12.i3 = convert u64, %t.5.i3
+                %t.13.i3 = convert u64, %kept.4.i2
+                %t.14.i3 = sub %t.12.i3, %t.13.i3
+                yield %p.3.i3, %t.14.i3
               } else {
-                yield %c.2.i4, %c.3.i4
+                yield %c.2.i3, %c.3.i3
               }
-              yield %kept.i4, %kept.2.i4
+              yield %kept.i3, %kept.2.i3
             } else {
-              yield %c.2.i4, %c.3.i4
+              yield %c.2.i3, %c.3.i3
             }
-            yield %kept.3.i4, %kept.4.i4
+            yield %kept.3.i3, %kept.4.i3
           } else {
-            yield %result.3.i4, %result.4.i4
+            yield %result.3.i3, %result.4.i3
           }
-          yield %result.5.i4, %result.6.i4
+          yield %result.5.i3, %result.6.i3
         } else {
-          yield %result.i4, %result.2.i4
+          yield %result.i3, %result.2.i3
         }
-        call @Form.write_text(%fm, %result.7.i4, %result.8.i4, %result.7.0.i2)
+        call @Form.write_text(%fm, %result.7.i3, %result.8.i3, %result.7.0.i1)
         yield %left.2
       } else {
         %c.9 = const u8 1
-        %t.4 = eq %kept.i3, %c.9
+        %t.4 = eq %kept.i2, %c.9
         %left.9 = if %t.4 -> (u32) {
-          %fm.i5 = offset %fm + 0 holds 576
-          %c.i5 = const u32 0
-          %p.i5 = address @Form.'textb6d267efe80a3dbc
-          %c.2.i5 = const u64 3
-          call @Form.write_text(%fm.i5, %p.i5, %c.2.i5, %result.7.0.i2)
-          %p.2.i5 = offset %fm.i5 + 16
-          %r.i5, %r.2.i5 = call @Words.value(%p.2.i5, %kept.4.i3) -> (ptr, u64)
-          %c.4.i5 = const u64 0
-          %r.3.i5 = prove %r.2.i5, 0, 4294967295
-          %t.i5 = wrap u32, %r.3.i5
-          %c.5.i5 = const bool true
-          %p.12.i5, %turns.6.i5 = loop bound 4294967296 ends carry(%p.3.i5: u32 = %c.i5, %turns.i5: u32 = %c.i5) -> (u32, u32) {
-            %c.6.i5 = const u32 4294967295
-            %t.2.i5 = eq %turns.i5, %c.6.i5
-            if %t.2.i5 {
-              %p.4.i5 = address @Form.'text272b7b412a507342
-              fault %p.4.i5
+          %fm.i4 = offset %fm + 0 holds 576
+          %c.i4 = const u32 0
+          %p.i4 = address @Form.'textb6d267efe80a3dbc
+          %c.2.i4 = const u64 3
+          call @Form.write_text(%fm.i4, %p.i4, %c.2.i4, %result.7.0.i1)
+          %p.2.i4 = offset %fm.i4 + 16
+          %r.i4, %r.2.i4 = call @Words.value(%p.2.i4, %kept.4.i2) -> (ptr, u64)
+          %c.4.i4 = const u64 0
+          %r.3.i4 = prove %r.2.i4, 0, 4294967295
+          %t.i4 = wrap u32, %r.3.i4
+          %c.5.i4 = const bool true
+          %p.12.i4, %turns.6.i4 = loop bound 4294967296 ends carry(%p.3.i4: u32 = %c.i4, %turns.i4: u32 = %c.i4) -> (u32, u32) {
+            %c.6.i4 = const u32 4294967295
+            %t.2.i4 = eq %turns.i4, %c.6.i4
+            if %t.2.i4 {
+              %p.4.i4 = address @Form.'text272b7b412a507342
+              fault %p.4.i4
               yield
             }
-            %c.7.i5 = const u32 1
-            %t.3.i5 = add.wrap %turns.i5, %c.7.i5
-            %t.4.i5 = lt %p.3.i5, %t.i5
-            %c.8.i5 = const bool false
-            %t.8.i5 = if %t.4.i5 -> (bool) {
-              %t.5.i5 = convert u64, %p.3.i5
-              %p.5.i5 = index %r.i5, %t.5.i5, 1
-              %t.6.i5 = load u8, %p.5.i5 + 0
-              %c.9.i5 = const u8 10
-              %t.7.i5 = ne %t.6.i5, %c.9.i5
-              yield %t.7.i5
+            %c.7.i4 = const u32 1
+            %t.3.i4 = add.wrap %turns.i4, %c.7.i4
+            %t.4.i4 = lt %p.3.i4, %t.i4
+            %c.8.i4 = const bool false
+            %t.8.i4 = if %t.4.i4 -> (bool) {
+              %t.5.i4 = convert u64, %p.3.i4
+              %p.5.i4 = index %r.i4, %t.5.i4, 1
+              %t.6.i4 = load u8, %p.5.i4 + 0
+              %c.9.i4 = const u8 10
+              %t.7.i4 = ne %t.6.i4, %c.9.i4
+              yield %t.7.i4
             } else {
-              yield %c.8.i5
+              yield %c.8.i4
             }
-            %e.3.i5 = if %t.8.i5 -> (u32) {
-              %e.2.i5, %turns.3.i5 = loop bound 4294967296 ends carry(%e.i5: u32 = %p.3.i5, %turns.2.i5: u32 = %c.i5) -> (u32, u32) {
-                %t.9.i5 = eq %turns.2.i5, %c.6.i5
-                if %t.9.i5 {
-                  %p.6.i5 = address @Form.'text73c01b05b95df2e2
-                  fault %p.6.i5
+            %e.3.i4 = if %t.8.i4 -> (u32) {
+              %e.2.i4, %turns.3.i4 = loop bound 4294967296 ends carry(%e.i4: u32 = %p.3.i4, %turns.2.i4: u32 = %c.i4) -> (u32, u32) {
+                %t.9.i4 = eq %turns.2.i4, %c.6.i4
+                if %t.9.i4 {
+                  %p.6.i4 = address @Form.'text73c01b05b95df2e2
+                  fault %p.6.i4
                   yield
                 }
-                %t.10.i5 = add.wrap %turns.2.i5, %c.7.i5
-                %t.11.i5 = add %e.i5, %c.7.i5
-                %t.12.i5 = lt %t.11.i5, %t.i5
-                %t.16.i5 = if %t.12.i5 -> (bool) {
-                  %t.13.i5 = convert u64, %t.11.i5
-                  %p.7.i5 = index %r.i5, %t.13.i5, 1
-                  %t.14.i5 = load u8, %p.7.i5 + 0
-                  %c.10.i5 = const u8 10
-                  %t.15.i5 = ne %t.14.i5, %c.10.i5
-                  yield %t.15.i5
+                %t.10.i4 = add.wrap %turns.2.i4, %c.7.i4
+                %t.11.i4 = add %e.i4, %c.7.i4
+                %t.12.i4 = lt %t.11.i4, %t.i4
+                %t.16.i4 = if %t.12.i4 -> (bool) {
+                  %t.13.i4 = convert u64, %t.11.i4
+                  %p.7.i4 = index %r.i4, %t.13.i4, 1
+                  %t.14.i4 = load u8, %p.7.i4 + 0
+                  %c.10.i4 = const u8 10
+                  %t.15.i4 = ne %t.14.i4, %c.10.i4
+                  yield %t.15.i4
                 } else {
-                  yield %c.8.i5
+                  yield %c.8.i4
                 }
-                next %t.11.i5, %t.10.i5 while %t.16.i5
+                next %t.11.i4, %t.10.i4 while %t.16.i4
               }
-              yield %e.2.i5
+              yield %e.2.i4
             } else {
-              yield %p.3.i5
+              yield %p.3.i4
             }
-            %c.11.i5 = const u8 10
-            %p.i1.i5 = offset %fm.i5 + 224
-            %p.2.i1.i5 = offset %fm.i5 + 200
-            %r.i1.i5 = call @Rooms.push'u8(%p.i1.i5, %c.11.i5, %p.2.i1.i5) -> (bool)
-            %t.i1.i5 = not %r.i1.i5
-            if guessed %t.i1.i5 {
-              %c.i1.i5 = const bool true
-              store %c.i1.i5, %fm.i5 + 572
-              yield
-            }
-            %t.17.i5 = convert u64, %p.3.i5
-            %p.8.i5 = index %r.i5, %t.17.i5, 1
-            %t.18.i5 = convert u64, %e.3.i5
-            %t.19.i5 = convert u64, %p.3.i5
-            %t.20.i5 = sub %t.18.i5, %t.19.i5
-            %t.21.i5 = gt %t.20.i5, %c.4.i5
-            if guessed %t.21.i5 {
-              call @Form.wr_spaces(%fm.i5, %result.7.0.i2)
-              %p.i2.i5 = offset %fm.i5 + 224
-              %p.2.i2.i5 = offset %fm.i5 + 200
-              %r.i2.i5 = call @Rooms.push_all'u8(%p.i2.i5, %p.8.i5, %t.20.i5, %p.2.i2.i5) -> (bool)
-              %t.i2.i5 = not %r.i2.i5
-              if guessed %t.i2.i5 {
-                %c.i2.i5 = const bool true
-                store %c.i2.i5, %fm.i5 + 572
+            %c.11.i4 = const u8 10
+            call @Form.wr_byte(%fm.i4, %c.11.i4)
+            %t.17.i4 = convert u64, %p.3.i4
+            %p.8.i4 = index %r.i4, %t.17.i4, 1
+            %t.18.i4 = convert u64, %e.3.i4
+            %t.19.i4 = convert u64, %p.3.i4
+            %t.20.i4 = sub %t.18.i4, %t.19.i4
+            %t.21.i4 = gt %t.20.i4, %c.4.i4
+            if guessed %t.21.i4 {
+              %fm.i1.i4 = offset %fm.i4 + 0 holds 576
+              %c.i1.i4 = const u32 0
+              %any.i1.i4 = lt %c.i1.i4, %result.7.0.i1
+              if %any.i1.i4 {
+                %i.3.i1.i4 = loop bound 4294967295 ends carry(%i.i1.i4: u32 = %c.i1.i4) -> (u32) {
+                  %c.2.i1.i4 = const u8 32
+                  call @Form.wr_byte(%fm.i1.i4, %c.2.i1.i4)
+                  %c.3.i1.i4 = const u32 1
+                  %i.2.i1.i4 = add %i.i1.i4, %c.3.i1.i4
+                  %more.i1.i4 = lt %i.2.i1.i4, %result.7.0.i1
+                  next %i.2.i1.i4 while %more.i1.i4
+                }
                 yield
               }
+              call @Form.wr_raw(%fm.i4, %p.8.i4, %t.20.i4)
               yield
             }
-            %t.22.i5 = gt %t.20.i5, %c.4.i5
-            %t.26.i5 = if %t.22.i5 -> (bool) {
-              %c.12.i5 = const u64 1
-              %t.23.i5 = sub %t.20.i5, %c.12.i5
-              %p.9.i5 = index %p.8.i5, %t.23.i5, 1
-              %t.24.i5 = load u8, %p.9.i5 + 0
-              %c.13.i5 = const u8 13
-              %t.25.i5 = eq %t.24.i5, %c.13.i5
-              yield %t.25.i5
+            %t.22.i4 = gt %t.20.i4, %c.4.i4
+            %t.26.i4 = if %t.22.i4 -> (bool) {
+              %c.12.i4 = const u64 1
+              %t.23.i4 = sub %t.20.i4, %c.12.i4
+              %p.9.i4 = index %p.8.i4, %t.23.i4, 1
+              %t.24.i4 = load u8, %p.9.i4 + 0
+              %c.13.i4 = const u8 13
+              %t.25.i4 = eq %t.24.i4, %c.13.i4
+              yield %t.25.i4
             } else {
-              yield %c.8.i5
+              yield %c.8.i4
             }
-            if guessed %t.26.i5 {
-              %c.14.i5 = const u8 13
-              %p.i3.i5 = offset %fm.i5 + 224
-              %p.2.i3.i5 = offset %fm.i5 + 200
-              %r.i3.i5 = call @Rooms.push'u8(%p.i3.i5, %c.14.i5, %p.2.i3.i5) -> (bool)
-              %t.i3.i5 = not %r.i3.i5
-              if guessed %t.i3.i5 {
-                %c.i3.i5 = const bool true
-                store %c.i3.i5, %fm.i5 + 572
-                yield
-              }
+            if guessed %t.26.i4 {
+              %c.14.i4 = const u8 13
+              call @Form.wr_byte(%fm.i4, %c.14.i4)
               yield
             }
-            %t.27.i5 = ge %e.3.i5, %t.i5
-            %left.2.i5 = if guessed %t.27.i5 -> (u32) {
-              %c.15.i5 = const u32 2
-              yield %c.15.i5
+            %t.27.i4 = ge %e.3.i4, %t.i4
+            %left.2.i4 = if guessed %t.27.i4 -> (u32) {
+              %c.15.i4 = const u32 2
+              yield %c.15.i4
             } else {
-              yield %c.i5
+              yield %c.i4
             }
-            %here.i5 = eq %left.2.i5, %c.i5
-            %p.10.i5 = if %here.i5 -> (u32) {
-              %t.28.i5 = add %e.3.i5, %c.7.i5
-              yield %t.28.i5
+            %here.i4 = eq %left.2.i4, %c.i4
+            %p.10.i4 = if %here.i4 -> (u32) {
+              %t.28.i4 = add %e.3.i4, %c.7.i4
+              yield %t.28.i4
             } else {
-              yield %p.3.i5
+              yield %p.3.i4
             }
-            %c.16.i5 = const u32 2
-            %stays.i5 = lt %left.2.i5, %c.16.i5
-            %more.i5, %p.11.i5, %turns.5.i5 = if %stays.i5 -> (bool, u32, u32) {
-              yield %c.5.i5, %p.10.i5, %t.3.i5
+            %c.16.i4 = const u32 2
+            %stays.i4 = lt %left.2.i4, %c.16.i4
+            %more.i4, %p.11.i4, %turns.5.i4 = if %stays.i4 -> (bool, u32, u32) {
+              yield %c.5.i4, %p.10.i4, %t.3.i4
             } else {
-              yield %c.8.i5, %p.10.i5, %t.3.i5
+              yield %c.8.i4, %p.10.i4, %t.3.i4
             }
-            next %p.11.i5, %turns.5.i5 while %more.i5
+            next %p.11.i4, %turns.5.i4 while %more.i4
           }
-          %c.17.i5 = const u8 10
-          %p.i4.i5 = offset %fm.i5 + 224
-          %p.2.i4.i5 = offset %fm.i5 + 200
-          %r.i4.i5 = call @Rooms.push'u8(%p.i4.i5, %c.17.i5, %p.2.i4.i5) -> (bool)
-          %t.i4.i5 = not %r.i4.i5
-          if guessed %t.i4.i5 {
-            %c.i4.i5 = const bool true
-            store %c.i4.i5, %fm.i5 + 572
-            yield
-          }
-          %p.14.i5 = offset %fm.i5 + 224
-          %t.29.i5 = load u32, %p.14.i5 + 16
-          store %t.29.i5, %fm.i5 + 532
-          store %c.i5, %fm.i5 + 536
-          %c.18.i5 = const bool false
-          store %c.18.i5, %fm.i5 + 540
-          %p.15.i5 = address @Form.'textb6d267efe80a3dbc
-          call @Form.write_text(%fm.i5, %p.15.i5, %c.2.i5, %result.7.0.i2)
+          %c.17.i4 = const u8 10
+          call @Form.wr_byte(%fm.i4, %c.17.i4)
+          %p.14.i4 = offset %fm.i4 + 224
+          %t.29.i4 = load u32, %p.14.i4 + 16
+          store %t.29.i4, %fm.i4 + 532
+          store %c.i4, %fm.i4 + 536
+          %c.18.i4 = const bool false
+          store %c.18.i4, %fm.i4 + 540
+          %p.15.i4 = address @Form.'textb6d267efe80a3dbc
+          call @Form.write_text(%fm.i4, %p.15.i4, %c.2.i4, %result.7.0.i1)
           yield %left.2
         } else {
           %c.10 = const u8 2
-          %t.5 = eq %kept.i3, %c.10
+          %t.5 = eq %kept.i2, %c.10
           %left.8 = if %t.5 -> (u32) {
-            %t.6 = not %result.7.1.i2
+            %t.6 = not %result.7.1.i1
             if guessed %t.6 {
               %p.3 = address @Form.'textd03502c43d74a30b
               %c.11 = const u64 1
-              call @Form.write_text(%fm, %p.3, %c.11, %result.7.0.i2)
+              call @Form.write_text(%fm, %p.3, %c.11, %result.7.0.i1)
               yield
             }
             yield %left.2
           } else {
             %c.12 = const u8 3
-            %t.7 = eq %kept.i3, %c.12
+            %t.7 = eq %kept.i2, %c.12
             %left.7 = if %t.7 -> (u32) {
-              %t.8 = gt %kept.5.i3, %c
+              %t.8 = gt %kept.5.i2, %c
               if %t.8 {
-                %k.3, %turns.4 = loop bound 4294967296 ends carry(%k: u32 = %kept.5.i3, %turns.2: u32 = %c) -> (u32, u32) {
+                %k.3, %turns.4 = loop bound 4294967296 ends carry(%k: u32 = %kept.5.i2, %turns.2: u32 = %c) -> (u32, u32) {
                   %t.9 = eq %turns.2, %c.4
                   if %t.9 {
                     %p.4 = address @Form.'textccdd541c30c3a4e8
@@ -18100,7 +17496,7 @@ fn @Form.render(%fm: ptr 576, %root_doc: u32) -> () effect node {
                   %t.11 = sub %k, %c.5
                   %t.12 = load ptr, %fm + 320
                   %t.13 = load u64, %fm + 328
-                  %t.14 = add.wrap %kept.4.i3, %t.11
+                  %t.14 = add.wrap %kept.4.i2, %t.11
                   %t.15 = convert u64, %t.14
                   %t.16 = lt %t.15, %t.13
                   %left.4 = if %t.16 -> (u32) {
@@ -18114,15 +17510,7 @@ fn @Form.render(%fm: ptr 576, %root_doc: u32) -> () effect node {
                     %t.17 = convert u64, %t.14
                     %p.5 = index %t.12, %t.17, 4
                     %t.18 = load u32, %p.5 + 0
-                    %p.i6 = offset %fm + 368
-                    %p.2.i6 = offset %fm + 200
-                    %r.i6 = call @Rooms.push'u32.bool.u32(%p.i6, %result.7.0.i2, %result.7.1.i2, %t.18, %p.2.i6) -> (bool)
-                    %t.i6 = not %r.i6
-                    if guessed %t.i6 {
-                      %c.i6 = const bool true
-                      store %c.i6, %fm + 572
-                      yield
-                    }
+                    call @Form.write_later(%fm, %result.7.0.i1, %result.7.1.i1, %t.18)
                     yield
                   }
                   %c.16 = const u32 2
@@ -18140,70 +17528,46 @@ fn @Form.render(%fm: ptr 576, %root_doc: u32) -> () effect node {
               yield %c
             } else {
               %c.17 = const u8 4
-              %t.20 = eq %kept.i3, %c.17
+              %t.20 = eq %kept.i2, %c.17
               if %t.20 {
-                %t.21 = add.wrap %result.7.0.i2, %kept.4.i3
-                %p.i7 = offset %fm + 368
-                %p.2.i7 = offset %fm + 200
-                %r.i7 = call @Rooms.push'u32.bool.u32(%p.i7, %t.21, %result.7.1.i2, %kept.5.i3, %p.2.i7) -> (bool)
-                %t.i7 = not %r.i7
-                if guessed %t.i7 {
-                  %c.i7 = const bool true
-                  store %c.i7, %fm + 572
-                  yield
-                }
+                %t.21 = add.wrap %result.7.0.i1, %kept.4.i2
+                call @Form.write_later(%fm, %t.21, %result.7.1.i1, %kept.5.i2)
                 yield
               } else {
                 %c.18 = const u8 5
-                %t.22 = eq %kept.i3, %c.18
+                %t.22 = eq %kept.i2, %c.18
                 if %t.22 {
-                  %t.23 = not %kept.2.i3
+                  %t.23 = not %kept.2.i2
                   %t.25 = if %t.23 -> (bool) {
-                    %t.24 = if %result.7.1.i2 -> (bool) {
+                    %t.24 = if %result.7.1.i1 -> (bool) {
                       yield %c.3
                     } else {
-                      %r.14 = call @Form.fits(%fm, %kept.5.i3, %result.7.0.i2, %kept.3.i3) -> (bool)
+                      %r.14 = call @Form.fits(%fm, %kept.5.i2, %result.7.0.i1, %kept.3.i2) -> (bool)
                       yield %r.14
                     }
                     yield %t.24
                   } else {
                     yield %c.2
                   }
-                  %p.i8 = offset %fm + 368
-                  %p.2.i8 = offset %fm + 200
-                  %r.i8 = call @Rooms.push'u32.bool.u32(%p.i8, %result.7.0.i2, %t.25, %kept.5.i3, %p.2.i8) -> (bool)
-                  %t.i8 = not %r.i8
-                  if guessed %t.i8 {
-                    %c.i8 = const bool true
-                    store %c.i8, %fm + 572
-                    yield
-                  }
+                  call @Form.write_later(%fm, %result.7.0.i1, %t.25, %kept.5.i2)
                   yield
                 } else {
                   %c.19 = const u8 11
-                  %t.26 = eq %kept.i3, %c.19
+                  %t.26 = eq %kept.i2, %c.19
                   if %t.26 {
-                    %r.15 = call @Form.fits(%fm, %kept.4.i3, %result.7.0.i2, %c.2) -> (bool)
-                    %t.27 = select %r.15, %kept.4.i3, %kept.5.i3
-                    %p.i9 = offset %fm + 368
-                    %p.2.i9 = offset %fm + 200
-                    %r.i9 = call @Rooms.push'u32.bool.u32(%p.i9, %result.7.0.i2, %result.7.1.i2, %t.27, %p.2.i9) -> (bool)
-                    %t.i9 = not %r.i9
-                    if guessed %t.i9 {
-                      %c.i9 = const bool true
-                      store %c.i9, %fm + 572
-                      yield
-                    }
+                    %r.15 = call @Form.fits(%fm, %kept.4.i2, %result.7.0.i1, %c.2) -> (bool)
+                    %t.27 = select %r.15, %kept.4.i2, %kept.5.i2
+                    call @Form.write_later(%fm, %result.7.0.i1, %result.7.1.i1, %t.27)
                     yield
                   } else {
                     %c.20 = const u8 6
-                    %t.28 = eq %kept.i3, %c.20
+                    %t.28 = eq %kept.i2, %c.20
                     if %t.28 {
-                      if guessed %result.7.1.i2 {
-                        if guessed %kept.2.i3 {
+                      if guessed %result.7.1.i1 {
+                        if guessed %kept.2.i2 {
                           %p.6 = address @Form.'text36a9e7f1c95b82ff
                           %c.21 = const u64 1
-                          call @Form.write_text(%fm, %p.6, %c.21, %result.7.0.i2)
+                          call @Form.write_text(%fm, %p.6, %c.21, %result.7.0.i1)
                           yield
                         }
                         yield
@@ -18214,20 +17578,12 @@ fn @Form.render(%fm: ptr 576, %root_doc: u32) -> () effect node {
                       yield
                     } else {
                       %c.22 = const u8 7
-                      %t.29 = eq %kept.i3, %c.22
+                      %t.29 = eq %kept.i2, %c.22
                       if %t.29 {
                         call @Form.new_line(%fm)
-                        if guessed %kept.2.i3 {
+                        if guessed %kept.2.i2 {
                           %c.23 = const u8 10
-                          %p.i10 = offset %fm + 224
-                          %p.2.i10 = offset %fm + 200
-                          %r.i10 = call @Rooms.push'u8(%p.i10, %c.23, %p.2.i10) -> (bool)
-                          %t.i10 = not %r.i10
-                          if guessed %t.i10 {
-                            %c.i10 = const bool true
-                            store %c.i10, %fm + 572
-                            yield
-                          }
+                          call @Form.wr_byte(%fm, %c.23)
                           %p.7 = offset %fm + 224
                           %t.30 = load u32, %p.7 + 16
                           store %t.30, %fm + 532
@@ -18236,45 +17592,37 @@ fn @Form.render(%fm: ptr 576, %root_doc: u32) -> () effect node {
                         yield
                       } else {
                         %c.24 = const u8 8
-                        %t.31 = eq %kept.i3, %c.24
+                        %t.31 = eq %kept.i2, %c.24
                         if %t.31 {
                           %t.32 = load bool, %fm + 541
                           %t.33 = not %t.32
                           if guessed %t.33 {
                             store %c.3, %fm + 541
-                            store %kept.4.i3, %fm + 544
-                            store %kept.5.i3, %fm + 548
-                            store %kept.6.i3, %fm + 552
-                            store %kept.7.i3, %fm + 556
+                            store %kept.4.i2, %fm + 544
+                            store %kept.5.i2, %fm + 548
+                            store %kept.6.i2, %fm + 552
+                            store %kept.7.i2, %fm + 556
                             yield
                           } else {
                             %p.8 = offset %fm + 344
                             %t.34 = load u32, %p.8 + 16
-                            %p.i11 = offset %fm + 344
-                            %p.2.i11 = offset %fm + 200
-                            %r.i11 = call @Rooms.push'u32.u32.bool(%p.i11, %kept.4.i3, %kept.5.i3, %c.2, %p.2.i11) -> (bool)
-                            %t.i11 = not %r.i11
-                            if guessed %t.i11 {
-                              %c.3.i11 = const bool true
-                              store %c.3.i11, %fm + 572
-                              yield
-                            }
-                            call @Form.emit_above(%fm, %t.34, %c.5, %c.2, %result.7.0.i2)
+                            call @Form.add_comment(%fm, %kept.4.i2, %kept.5.i2, %c.2)
+                            call @Form.emit_above(%fm, %t.34, %c.5, %c.2, %result.7.0.i1)
                             yield
                           }
                           yield
                         } else {
                           %c.25 = const u8 9
-                          %t.35 = eq %kept.i3, %c.25
+                          %t.35 = eq %kept.i2, %c.25
                           if %t.35 {
                             store %c.3, %fm + 560
-                            store %kept.4.i3, %fm + 564
+                            store %kept.4.i2, %fm + 564
                             yield
                           } else {
                             %c.26 = const u8 10
-                            %t.36 = eq %kept.i3, %c.26
+                            %t.36 = eq %kept.i2, %c.26
                             if %t.36 {
-                              call @Form.emit_above(%fm, %kept.4.i3, %kept.5.i3, %kept.2.i3, %result.7.0.i2)
+                              call @Form.emit_above(%fm, %kept.4.i2, %kept.5.i2, %kept.2.i2, %result.7.0.i1)
                               yield
                             }
                             yield
@@ -18373,15 +17721,7 @@ fn @Form.render(%fm: ptr 576, %root_doc: u32) -> () effect node {
     yield
   }
   %c.36 = const u8 10
-  %p.i12 = offset %fm + 224
-  %p.2.i12 = offset %fm + 200
-  %r.i12 = call @Rooms.push'u8(%p.i12, %c.36, %p.2.i12) -> (bool)
-  %t.i12 = not %r.i12
-  if guessed %t.i12 {
-    %c.i12 = const bool true
-    store %c.i12, %fm + 572
-    yield
-  }
+  call @Form.wr_byte(%fm, %c.36)
   return
 }
 
@@ -18494,6 +17834,152 @@ fn @Form.format(%tree: ptr 176, %from: ptr 24) -> (ptr, u64) effect node {
       }
       store %r, %p + 416
       store %t.41, %p + 424
+      %t.i1 = load u32, %p + 192
+      %t.2.i1 = convert u64, %t.i1
+      %c.i1 = const u64 16
+      %t.3.i1 = add %t.2.i1, %c.i1
+      %p.i1 = offset %p + 296
+      %c.3.i1 = const u64 4
+      %t.4.i1 = mul %c.3.i1, %t.3.i1
+      %t.5.i1 = prove %t.4.i1, 64, 17179869244
+      %p.2.i1 = offset %p + 200
+      %c.i1.i1 = const u32 0
+      %c.2.i1.i1 = const bool false
+      %t.2.i1.i1 = load u64, %p.i1 + 8
+      %t.3.i1.i1 = le %t.5.i1, %t.2.i1.i1
+      %left.i1.i1, %result.i1.i1 = if guessed %t.3.i1.i1 -> (u32, bool) {
+        %c.5.i1.i1 = const bool true
+        %c.6.i1.i1 = const u32 3
+        yield %c.6.i1.i1, %c.5.i1.i1
+      } else {
+        yield %c.i1.i1, %c.2.i1.i1
+      }
+      %here.i1.i1 = eq %left.i1.i1, %c.i1.i1
+      %result.4.i1.i1 = if %here.i1.i1 -> (bool) {
+        %c.7.i1.i1 = const u64 2
+        %t.4.i1.i1 = mul %t.2.i1.i1, %c.7.i1.i1
+        %c.8.i1.i1 = const u64 8
+        %t.5.i1.i1 = max %t.4.i1.i1, %c.8.i1.i1
+        %t.6.i1.i1 = max %t.5.i1, %t.5.i1.i1
+        %t.7.i1.i1 = prove %t.6.i1.i1, 8, 18446744073709551615
+        %r.i1.i1 = call @Rooms.moved'u8.bool.bool.u32.u32.u32.i32(%p.i1, %t.7.i1.i1, %p.2.i1) -> (bool)
+        %left.2.i1.i1, %result.2.i1.i1 = if guessed %r.i1.i1 -> (u32, bool) {
+          %c.9.i1.i1 = const bool true
+          %c.10.i1.i1 = const u32 3
+          yield %c.10.i1.i1, %c.9.i1.i1
+        } else {
+          yield %left.i1.i1, %result.i1.i1
+        }
+        %here.2.i1.i1 = eq %left.2.i1.i1, %c.i1.i1
+        %result.3.i1.i1 = if %here.2.i1.i1 -> (bool) {
+          %t.8.i1.i1 = ne %t.6.i1.i1, %t.5.i1
+          %t.9.i1.i1 = if %t.8.i1.i1 -> (bool) {
+            %least.2.i1.i1 = prove %t.5.i1, 1, 18446744073709551615
+            %r.2.i1.i1 = call @Rooms.moved'u8.bool.bool.u32.u32.u32.i32(%p.i1, %least.2.i1.i1, %p.2.i1) -> (bool)
+            yield %r.2.i1.i1
+          } else {
+            yield %c.2.i1.i1
+          }
+          yield %t.9.i1.i1
+        } else {
+          yield %result.2.i1.i1
+        }
+        yield %result.3.i1.i1
+      } else {
+        yield %result.i1.i1
+      }
+      %c.4.i1 = const bool false
+      %t.8.i1 = if %result.4.i1.i1 -> (bool) {
+        %p.3.i1 = offset %p + 320
+        %t.6.i1 = mul %c.3.i1, %t.3.i1
+        %t.7.i1 = prove %t.6.i1, 64, 17179869244
+        %p.4.i1 = offset %p + 200
+        %r.2.i1 = call @Rooms.reserve'u32(%p.3.i1, %t.7.i1, %p.4.i1) -> (bool)
+        yield %r.2.i1
+      } else {
+        yield %c.4.i1
+      }
+      %t.13.i1 = if %t.8.i1 -> (bool) {
+        %p.5.i1 = offset %p + 224
+        %c.5.i1 = const u64 2
+        %t.10.i1 = load u64, %p + 8
+        %t.11.i1 = mul %c.5.i1, %t.10.i1
+        %t.12.i1 = prove %t.11.i1, 0, 8589934590
+        %p.6.i1 = offset %p + 200
+        %r.3.i1 = call @Rooms.reserve'u8(%p.5.i1, %t.12.i1, %p.6.i1) -> (bool)
+        yield %r.3.i1
+      } else {
+        yield %c.4.i1
+      }
+      %t.15.i1 = if %t.13.i1 -> (bool) {
+        %p.7.i1 = offset %p + 432
+        %t.14.i1 = prove %t.3.i1, 16, 4294967311
+        %p.8.i1 = offset %p + 200
+        %r.4.i1 = call @Rooms.reserve'u32.u32.u32(%p.7.i1, %t.14.i1, %p.8.i1) -> (bool)
+        yield %r.4.i1
+      } else {
+        yield %c.4.i1
+      }
+      %t.17.i1 = if %t.15.i1 -> (bool) {
+        %p.9.i1 = offset %p + 368
+        %t.16.i1 = prove %t.3.i1, 16, 4294967311
+        %p.10.i1 = offset %p + 200
+        %c.i2.i1 = const u32 0
+        %c.2.i2.i1 = const bool false
+        %t.2.i2.i1 = load u64, %p.9.i1 + 8
+        %t.3.i2.i1 = le %t.16.i1, %t.2.i2.i1
+        %left.i2.i1, %result.i2.i1 = if guessed %t.3.i2.i1 -> (u32, bool) {
+          %c.5.i2.i1 = const bool true
+          %c.6.i2.i1 = const u32 3
+          yield %c.6.i2.i1, %c.5.i2.i1
+        } else {
+          yield %c.i2.i1, %c.2.i2.i1
+        }
+        %here.i2.i1 = eq %left.i2.i1, %c.i2.i1
+        %result.4.i2.i1 = if %here.i2.i1 -> (bool) {
+          %c.7.i2.i1 = const u64 2
+          %t.4.i2.i1 = mul %t.2.i2.i1, %c.7.i2.i1
+          %c.8.i2.i1 = const u64 8
+          %t.5.i2.i1 = max %t.4.i2.i1, %c.8.i2.i1
+          %t.6.i2.i1 = max %t.16.i1, %t.5.i2.i1
+          %t.7.i2.i1 = prove %t.6.i2.i1, 8, 18446744073709551615
+          %r.i2.i1 = call @Rooms.moved'u32.bool.u32(%p.9.i1, %t.7.i2.i1, %p.10.i1) -> (bool)
+          %left.2.i2.i1, %result.2.i2.i1 = if guessed %r.i2.i1 -> (u32, bool) {
+            %c.9.i2.i1 = const bool true
+            %c.10.i2.i1 = const u32 3
+            yield %c.10.i2.i1, %c.9.i2.i1
+          } else {
+            yield %left.i2.i1, %result.i2.i1
+          }
+          %here.2.i2.i1 = eq %left.2.i2.i1, %c.i2.i1
+          %result.3.i2.i1 = if %here.2.i2.i1 -> (bool) {
+            %t.8.i2.i1 = ne %t.6.i2.i1, %t.16.i1
+            %t.9.i2.i1 = if %t.8.i2.i1 -> (bool) {
+              %least.2.i2.i1 = prove %t.16.i1, 1, 18446744073709551615
+              %r.2.i2.i1 = call @Rooms.moved'u32.bool.u32(%p.9.i1, %least.2.i2.i1, %p.10.i1) -> (bool)
+              yield %r.2.i2.i1
+            } else {
+              yield %c.2.i2.i1
+            }
+            yield %t.9.i2.i1
+          } else {
+            yield %result.2.i2.i1
+          }
+          yield %result.3.i2.i1
+        } else {
+          yield %result.i2.i1
+        }
+        yield %result.4.i2.i1
+      } else {
+        yield %c.4.i1
+      }
+      %t.18.i1 = not %t.17.i1
+      if guessed %t.18.i1 {
+        %c.7.i1 = const bool true
+        store %c.7.i1, %p + 572
+        yield
+      }
+      call @Form.widen(%p)
       %r.2 = call @Form.build_root(%p, %c) -> (u32)
       call @Form.render(%p, %r.2)
       %t.42 = load bool, %p + 572
@@ -18507,28 +17993,28 @@ fn @Form.format(%tree: ptr 176, %from: ptr 24) -> (ptr, u64) effect node {
       %here.3 = eq %left.3, %c
       %result.7, %result.8 = if %here.3 -> (ptr, u64) {
         %p.3 = offset %p + 224
-        %c.i1 = const u32 0
-        %c.2.i1 = const ptr null
-        %c.3.i1 = const u64 0
-        %t.i1 = load ptr, %p.3 + 0
-        %t.2.i1 = load u64, %p.3 + 8
-        %t.3.i1 = load u32, %p.3 + 16
-        %t.4.i1 = convert u64, %t.3.i1
-        %t.5.i1 = le %t.4.i1, %t.2.i1
-        %left.i1, %result.i1, %result.2.i1 = if %t.5.i1 -> (u32, ptr, u64) {
-          yield %c.i1, %c.2.i1, %c.3.i1
+        %c.i2 = const u32 0
+        %c.2.i2 = const ptr null
+        %c.3.i2 = const u64 0
+        %t.i2 = load ptr, %p.3 + 0
+        %t.2.i2 = load u64, %p.3 + 8
+        %t.3.i2 = load u32, %p.3 + 16
+        %t.4.i2 = convert u64, %t.3.i2
+        %t.5.i2 = le %t.4.i2, %t.2.i2
+        %left.i2, %result.i2, %result.2.i2 = if %t.5.i2 -> (u32, ptr, u64) {
+          yield %c.i2, %c.2.i2, %c.3.i2
         } else {
-          %c.4.i1 = const u32 3
-          yield %c.4.i1, %t.i1, %c.3.i1
+          %c.4.i2 = const u32 3
+          yield %c.4.i2, %t.i2, %c.3.i2
         }
-        %here.i1 = eq %left.i1, %c.i1
-        %result.3.i1, %result.4.i1 = if %here.i1 -> (ptr, u64) {
-          %t.6.i1 = convert u64, %t.3.i1
-          yield %t.i1, %t.6.i1
+        %here.i2 = eq %left.i2, %c.i2
+        %result.3.i2, %result.4.i2 = if %here.i2 -> (ptr, u64) {
+          %t.6.i2 = convert u64, %t.3.i2
+          yield %t.i2, %t.6.i2
         } else {
-          yield %result.i1, %result.2.i1
+          yield %result.i2, %result.2.i2
         }
-        yield %result.3.i1, %result.4.i1
+        yield %result.3.i2, %result.4.i2
       } else {
         yield %result.5, %result.6
       }
@@ -19397,10 +18883,7 @@ fn @Grammar.set_meant(%p: ptr 392, %start: u32, %kw: u8) -> () effect node {
         %t.4.i1 = prove %t.3.i1, 1, 4294967296
         %c.i2.i1 = const u32 0
         %c.2.i2.i1 = const bool false
-        %t.i2.i1 = load ptr, %p.6 + 0
         %t.2.i2.i1 = load u64, %p.6 + 8
-        %c.3.i2.i1 = const ptr null
-        %c.4.i2.i1 = const u64 0
         %t.3.i2.i1 = le %t.4.i1, %t.2.i2.i1
         %left.i2.i1, %result.i2.i1 = if guessed %t.3.i2.i1 -> (u32, bool) {
           %c.5.i2.i1 = const bool true
@@ -19410,146 +18893,40 @@ fn @Grammar.set_meant(%p: ptr 392, %start: u32, %kw: u8) -> () effect node {
           yield %c.i2.i1, %c.2.i2.i1
         }
         %here.i2.i1 = eq %left.i2.i1, %c.i2.i1
-        %result.14.i2.i1 = if %here.i2.i1 -> (bool) {
+        %result.4.i2.i1 = if %here.i2.i1 -> (bool) {
           %c.7.i2.i1 = const u64 2
           %t.4.i2.i1 = mul %t.2.i2.i1, %c.7.i2.i1
           %c.8.i2.i1 = const u64 8
           %t.5.i2.i1 = max %t.4.i2.i1, %c.8.i2.i1
           %t.6.i2.i1 = max %t.4.i1, %t.5.i2.i1
-          %c.9.i2.i1 = const u64 4294967295
-          %t.7.i2.i1 = le %t.6.i2.i1, %c.9.i2.i1
-          %more.7.i2.i1, %more.8.i2.i1, %there.4.i2.i1 = if %t.7.i2.i1 -> (ptr, u64, bool) {
-            %p.i2.i1 = index %c.3.i2.i1, %t.2.i2.i1, 8
-            %t.8.i2.i1 = convert u64, %p.i2.i1
-            %t.9.i2.i1 = le %t.8.i2.i1, %c.9.i2.i1
-            %more.5.i2.i1, %more.6.i2.i1, %there.3.i2.i1 = if %t.9.i2.i1 -> (ptr, u64, bool) {
-              %p.2.i2.i1 = index %c.3.i2.i1, %t.6.i2.i1, 8
-              %t.10.i2.i1 = convert u64, %p.2.i2.i1
-              %t.11.i2.i1 = le %t.10.i2.i1, %c.9.i2.i1
-              %more.3.i2.i1, %more.4.i2.i1, %there.2.i2.i1 = if %t.11.i2.i1 -> (ptr, u64, bool) {
-                %t.12.i2.i1 = load ptr, %p.7 + 8
-                %t.13.i2.i1 = load ptr, %p.7 + 16
-                %t.14.i2.i1 = prove %t.8.i2.i1, 0, 4294967295
-                %t.15.i2.i1 = prove %t.10.i2.i1, 0, 4294967295
-                %r.i2.i1 = callptr puck %t.12.i2.i1(%t.13.i2.i1, %t.i2.i1, %t.14.i2.i1, %t.15.i2.i1) -> (ptr)
-                %t.16.i2.i1 = convert u64, %r.i2.i1
-                %t.17.i2.i1 = ne %t.16.i2.i1, %c.4.i2.i1
-                %more.i2.i1, %more.2.i2.i1, %there.i2.i1 = if %t.17.i2.i1 -> (ptr, u64, bool) {
-                  %c.10.i2.i1 = const bool true
-                  yield %r.i2.i1, %t.6.i2.i1, %c.10.i2.i1
-                } else {
-                  yield %c.3.i2.i1, %c.4.i2.i1, %c.2.i2.i1
-                }
-                yield %more.i2.i1, %more.2.i2.i1, %there.i2.i1
-              } else {
-                yield %c.3.i2.i1, %c.4.i2.i1, %c.2.i2.i1
-              }
-              yield %more.3.i2.i1, %more.4.i2.i1, %there.2.i2.i1
-            } else {
-              yield %c.3.i2.i1, %c.4.i2.i1, %c.2.i2.i1
-            }
-            yield %more.5.i2.i1, %more.6.i2.i1, %there.3.i2.i1
-          } else {
-            yield %c.3.i2.i1, %c.4.i2.i1, %c.2.i2.i1
-          }
-          %left.2.i2.i1, %result.2.i2.i1 = if %there.4.i2.i1 -> (u32, bool) {
-            store %more.7.i2.i1, %p.6 + 0
-            store %more.8.i2.i1, %p.6 + 8
-            %c.11.i2.i1 = const bool true
-            %c.12.i2.i1 = const u32 3
-            yield %c.12.i2.i1, %c.11.i2.i1
+          %t.7.i2.i1 = prove %t.6.i2.i1, 8, 18446744073709551615
+          %r.i2.i1 = call @Rooms.moved'u32.u8(%p.6, %t.7.i2.i1, %p.7) -> (bool)
+          %left.2.i2.i1, %result.2.i2.i1 = if guessed %r.i2.i1 -> (u32, bool) {
+            %c.9.i2.i1 = const bool true
+            %c.10.i2.i1 = const u32 3
+            yield %c.10.i2.i1, %c.9.i2.i1
           } else {
             yield %left.i2.i1, %result.i2.i1
           }
           %here.2.i2.i1 = eq %left.2.i2.i1, %c.i2.i1
-          %result.13.i2.i1 = if %here.2.i2.i1 -> (bool) {
-            %t.18.i2.i1 = eq %t.6.i2.i1, %t.4.i1
-            %left.3.i2.i1, %result.3.i2.i1 = if %t.18.i2.i1 -> (u32, bool) {
-              %c.13.i2.i1 = const u32 3
-              yield %c.13.i2.i1, %c.2.i2.i1
+          %result.3.i2.i1 = if %here.2.i2.i1 -> (bool) {
+            %t.8.i2.i1 = ne %t.6.i2.i1, %t.4.i1
+            %t.9.i2.i1 = if %t.8.i2.i1 -> (bool) {
+              %least.2.i2.i1 = prove %t.4.i1, 1, 18446744073709551615
+              %r.2.i2.i1 = call @Rooms.moved'u32.u8(%p.6, %least.2.i2.i1, %p.7) -> (bool)
+              yield %r.2.i2.i1
             } else {
-              yield %left.2.i2.i1, %result.2.i2.i1
+              yield %c.2.i2.i1
             }
-            %here.3.i2.i1 = eq %left.3.i2.i1, %c.i2.i1
-            %result.12.i2.i1 = if %here.3.i2.i1 -> (bool) {
-              %t.19.i2.i1 = le %t.4.i1, %c.9.i2.i1
-              %left.4.i2.i1, %result.4.i2.i1 = if %t.19.i2.i1 -> (u32, bool) {
-                yield %left.3.i2.i1, %result.3.i2.i1
-              } else {
-                %c.14.i2.i1 = const u32 3
-                yield %c.14.i2.i1, %c.2.i2.i1
-              }
-              %here.4.i2.i1 = eq %left.4.i2.i1, %c.i2.i1
-              %result.11.i2.i1 = if %here.4.i2.i1 -> (bool) {
-                %p.3.i2.i1 = index %c.3.i2.i1, %t.2.i2.i1, 8
-                %t.20.i2.i1 = convert u64, %p.3.i2.i1
-                %t.21.i2.i1 = le %t.20.i2.i1, %c.9.i2.i1
-                %left.5.i2.i1, %result.5.i2.i1 = if %t.21.i2.i1 -> (u32, bool) {
-                  yield %left.4.i2.i1, %result.4.i2.i1
-                } else {
-                  %c.15.i2.i1 = const u32 3
-                  yield %c.15.i2.i1, %c.2.i2.i1
-                }
-                %here.5.i2.i1 = eq %left.5.i2.i1, %c.i2.i1
-                %result.10.i2.i1 = if %here.5.i2.i1 -> (bool) {
-                  %p.4.i2.i1 = index %c.3.i2.i1, %t.4.i1, 8
-                  %t.22.i2.i1 = convert u64, %p.4.i2.i1
-                  %t.23.i2.i1 = le %t.22.i2.i1, %c.9.i2.i1
-                  %left.6.i2.i1, %result.6.i2.i1 = if %t.23.i2.i1 -> (u32, bool) {
-                    yield %left.5.i2.i1, %result.5.i2.i1
-                  } else {
-                    %c.16.i2.i1 = const u32 3
-                    yield %c.16.i2.i1, %c.2.i2.i1
-                  }
-                  %here.6.i2.i1 = eq %left.6.i2.i1, %c.i2.i1
-                  %result.9.i2.i1 = if %here.6.i2.i1 -> (bool) {
-                    %t.24.i2.i1 = load ptr, %p.7 + 8
-                    %t.25.i2.i1 = load ptr, %p.7 + 16
-                    %t.26.i2.i1 = prove %t.20.i2.i1, 0, 4294967295
-                    %t.27.i2.i1 = prove %t.22.i2.i1, 0, 4294967295
-                    %r.2.i2.i1 = callptr puck %t.24.i2.i1(%t.25.i2.i1, %t.i2.i1, %t.26.i2.i1, %t.27.i2.i1) -> (ptr)
-                    %t.28.i2.i1 = convert u64, %r.2.i2.i1
-                    %t.29.i2.i1 = ne %t.28.i2.i1, %c.4.i2.i1
-                    %left.7.i2.i1, %result.7.i2.i1 = if %t.29.i2.i1 -> (u32, bool) {
-                      yield %left.6.i2.i1, %result.6.i2.i1
-                    } else {
-                      %c.17.i2.i1 = const u32 3
-                      yield %c.17.i2.i1, %c.2.i2.i1
-                    }
-                    %here.7.i2.i1 = eq %left.7.i2.i1, %c.i2.i1
-                    %result.8.i2.i1 = if %here.7.i2.i1 -> (bool) {
-                      store %r.2.i2.i1, %p.6 + 0
-                      store %t.4.i1, %p.6 + 8
-                      %c.18.i2.i1 = const bool true
-                      yield %c.18.i2.i1
-                    } else {
-                      yield %result.7.i2.i1
-                    }
-                    yield %result.8.i2.i1
-                  } else {
-                    yield %result.6.i2.i1
-                  }
-                  yield %result.9.i2.i1
-                } else {
-                  yield %result.5.i2.i1
-                }
-                yield %result.10.i2.i1
-              } else {
-                yield %result.4.i2.i1
-              }
-              yield %result.11.i2.i1
-            } else {
-              yield %result.3.i2.i1
-            }
-            yield %result.12.i2.i1
+            yield %t.9.i2.i1
           } else {
             yield %result.2.i2.i1
           }
-          yield %result.13.i2.i1
+          yield %result.3.i2.i1
         } else {
           yield %result.i2.i1
         }
-        %t.5.i1 = not %result.14.i2.i1
+        %t.5.i1 = not %result.4.i2.i1
         %left.2.i1, %result.2.i1 = if guessed %t.5.i1 -> (u32, bool) {
           %c.6.i1 = const u32 3
           yield %c.6.i1, %c.2.i1
@@ -38992,10 +38369,7 @@ fn @Held.count_held(%found: ptr 104, %longer'0: ptr 4 by %longer'1, %longer'1: u
               %t.4.i11 = prove %t.3.i11, 1, 4294967296
               %c.i2.i11 = const u32 0
               %c.2.i2.i11 = const bool false
-              %t.i2.i11 = load ptr, %loads + 0
               %t.2.i2.i11 = load u64, %loads + 8
-              %c.3.i2.i11 = const ptr null
-              %c.4.i2.i11 = const u64 0
               %t.3.i2.i11 = le %t.4.i11, %t.2.i2.i11
               %left.i2.i11, %result.i2.i11 = if guessed %t.3.i2.i11 -> (u32, bool) {
                 %c.5.i2.i11 = const bool true
@@ -39005,146 +38379,40 @@ fn @Held.count_held(%found: ptr 104, %longer'0: ptr 4 by %longer'1, %longer'1: u
                 yield %c.i2.i11, %c.2.i2.i11
               }
               %here.i2.i11 = eq %left.i2.i11, %c.i2.i11
-              %result.14.i2.i11 = if %here.i2.i11 -> (bool) {
+              %result.4.i2.i11 = if %here.i2.i11 -> (bool) {
                 %c.7.i2.i11 = const u64 2
                 %t.4.i2.i11 = mul %t.2.i2.i11, %c.7.i2.i11
                 %c.8.i2.i11 = const u64 8
                 %t.5.i2.i11 = max %t.4.i2.i11, %c.8.i2.i11
                 %t.6.i2.i11 = max %t.4.i11, %t.5.i2.i11
-                %c.9.i2.i11 = const u64 4294967295
-                %t.7.i2.i11 = le %t.6.i2.i11, %c.9.i2.i11
-                %more.7.i2.i11, %more.8.i2.i11, %there.4.i2.i11 = if %t.7.i2.i11 -> (ptr, u64, bool) {
-                  %p.i2.i11 = index %c.3.i2.i11, %t.2.i2.i11, 8
-                  %t.8.i2.i11 = convert u64, %p.i2.i11
-                  %t.9.i2.i11 = le %t.8.i2.i11, %c.9.i2.i11
-                  %more.5.i2.i11, %more.6.i2.i11, %there.3.i2.i11 = if %t.9.i2.i11 -> (ptr, u64, bool) {
-                    %p.2.i2.i11 = index %c.3.i2.i11, %t.6.i2.i11, 8
-                    %t.10.i2.i11 = convert u64, %p.2.i2.i11
-                    %t.11.i2.i11 = le %t.10.i2.i11, %c.9.i2.i11
-                    %more.3.i2.i11, %more.4.i2.i11, %there.2.i2.i11 = if %t.11.i2.i11 -> (ptr, u64, bool) {
-                      %t.12.i2.i11 = load ptr, %from + 8
-                      %t.13.i2.i11 = load ptr, %from + 16
-                      %t.14.i2.i11 = prove %t.8.i2.i11, 0, 4294967295
-                      %t.15.i2.i11 = prove %t.10.i2.i11, 0, 4294967295
-                      %r.i2.i11 = callptr puck %t.12.i2.i11(%t.13.i2.i11, %t.i2.i11, %t.14.i2.i11, %t.15.i2.i11) -> (ptr)
-                      %t.16.i2.i11 = convert u64, %r.i2.i11
-                      %t.17.i2.i11 = ne %t.16.i2.i11, %c.4.i2.i11
-                      %more.i2.i11, %more.2.i2.i11, %there.i2.i11 = if %t.17.i2.i11 -> (ptr, u64, bool) {
-                        %c.10.i2.i11 = const bool true
-                        yield %r.i2.i11, %t.6.i2.i11, %c.10.i2.i11
-                      } else {
-                        yield %c.3.i2.i11, %c.4.i2.i11, %c.2.i2.i11
-                      }
-                      yield %more.i2.i11, %more.2.i2.i11, %there.i2.i11
-                    } else {
-                      yield %c.3.i2.i11, %c.4.i2.i11, %c.2.i2.i11
-                    }
-                    yield %more.3.i2.i11, %more.4.i2.i11, %there.2.i2.i11
-                  } else {
-                    yield %c.3.i2.i11, %c.4.i2.i11, %c.2.i2.i11
-                  }
-                  yield %more.5.i2.i11, %more.6.i2.i11, %there.3.i2.i11
-                } else {
-                  yield %c.3.i2.i11, %c.4.i2.i11, %c.2.i2.i11
-                }
-                %left.2.i2.i11, %result.2.i2.i11 = if %there.4.i2.i11 -> (u32, bool) {
-                  store %more.7.i2.i11, %loads + 0
-                  store %more.8.i2.i11, %loads + 8
-                  %c.11.i2.i11 = const bool true
-                  %c.12.i2.i11 = const u32 3
-                  yield %c.12.i2.i11, %c.11.i2.i11
+                %t.7.i2.i11 = prove %t.6.i2.i11, 8, 18446744073709551615
+                %r.i2.i11 = call @Rooms.moved'u64(%loads, %t.7.i2.i11, %from) -> (bool)
+                %left.2.i2.i11, %result.2.i2.i11 = if guessed %r.i2.i11 -> (u32, bool) {
+                  %c.9.i2.i11 = const bool true
+                  %c.10.i2.i11 = const u32 3
+                  yield %c.10.i2.i11, %c.9.i2.i11
                 } else {
                   yield %left.i2.i11, %result.i2.i11
                 }
                 %here.2.i2.i11 = eq %left.2.i2.i11, %c.i2.i11
-                %result.13.i2.i11 = if %here.2.i2.i11 -> (bool) {
-                  %t.18.i2.i11 = eq %t.6.i2.i11, %t.4.i11
-                  %left.3.i2.i11, %result.3.i2.i11 = if %t.18.i2.i11 -> (u32, bool) {
-                    %c.13.i2.i11 = const u32 3
-                    yield %c.13.i2.i11, %c.2.i2.i11
+                %result.3.i2.i11 = if %here.2.i2.i11 -> (bool) {
+                  %t.8.i2.i11 = ne %t.6.i2.i11, %t.4.i11
+                  %t.9.i2.i11 = if %t.8.i2.i11 -> (bool) {
+                    %least.2.i2.i11 = prove %t.4.i11, 1, 18446744073709551615
+                    %r.2.i2.i11 = call @Rooms.moved'u64(%loads, %least.2.i2.i11, %from) -> (bool)
+                    yield %r.2.i2.i11
                   } else {
-                    yield %left.2.i2.i11, %result.2.i2.i11
+                    yield %c.2.i2.i11
                   }
-                  %here.3.i2.i11 = eq %left.3.i2.i11, %c.i2.i11
-                  %result.12.i2.i11 = if %here.3.i2.i11 -> (bool) {
-                    %t.19.i2.i11 = le %t.4.i11, %c.9.i2.i11
-                    %left.4.i2.i11, %result.4.i2.i11 = if %t.19.i2.i11 -> (u32, bool) {
-                      yield %left.3.i2.i11, %result.3.i2.i11
-                    } else {
-                      %c.14.i2.i11 = const u32 3
-                      yield %c.14.i2.i11, %c.2.i2.i11
-                    }
-                    %here.4.i2.i11 = eq %left.4.i2.i11, %c.i2.i11
-                    %result.11.i2.i11 = if %here.4.i2.i11 -> (bool) {
-                      %p.3.i2.i11 = index %c.3.i2.i11, %t.2.i2.i11, 8
-                      %t.20.i2.i11 = convert u64, %p.3.i2.i11
-                      %t.21.i2.i11 = le %t.20.i2.i11, %c.9.i2.i11
-                      %left.5.i2.i11, %result.5.i2.i11 = if %t.21.i2.i11 -> (u32, bool) {
-                        yield %left.4.i2.i11, %result.4.i2.i11
-                      } else {
-                        %c.15.i2.i11 = const u32 3
-                        yield %c.15.i2.i11, %c.2.i2.i11
-                      }
-                      %here.5.i2.i11 = eq %left.5.i2.i11, %c.i2.i11
-                      %result.10.i2.i11 = if %here.5.i2.i11 -> (bool) {
-                        %p.4.i2.i11 = index %c.3.i2.i11, %t.4.i11, 8
-                        %t.22.i2.i11 = convert u64, %p.4.i2.i11
-                        %t.23.i2.i11 = le %t.22.i2.i11, %c.9.i2.i11
-                        %left.6.i2.i11, %result.6.i2.i11 = if %t.23.i2.i11 -> (u32, bool) {
-                          yield %left.5.i2.i11, %result.5.i2.i11
-                        } else {
-                          %c.16.i2.i11 = const u32 3
-                          yield %c.16.i2.i11, %c.2.i2.i11
-                        }
-                        %here.6.i2.i11 = eq %left.6.i2.i11, %c.i2.i11
-                        %result.9.i2.i11 = if %here.6.i2.i11 -> (bool) {
-                          %t.24.i2.i11 = load ptr, %from + 8
-                          %t.25.i2.i11 = load ptr, %from + 16
-                          %t.26.i2.i11 = prove %t.20.i2.i11, 0, 4294967295
-                          %t.27.i2.i11 = prove %t.22.i2.i11, 0, 4294967295
-                          %r.2.i2.i11 = callptr puck %t.24.i2.i11(%t.25.i2.i11, %t.i2.i11, %t.26.i2.i11, %t.27.i2.i11) -> (ptr)
-                          %t.28.i2.i11 = convert u64, %r.2.i2.i11
-                          %t.29.i2.i11 = ne %t.28.i2.i11, %c.4.i2.i11
-                          %left.7.i2.i11, %result.7.i2.i11 = if %t.29.i2.i11 -> (u32, bool) {
-                            yield %left.6.i2.i11, %result.6.i2.i11
-                          } else {
-                            %c.17.i2.i11 = const u32 3
-                            yield %c.17.i2.i11, %c.2.i2.i11
-                          }
-                          %here.7.i2.i11 = eq %left.7.i2.i11, %c.i2.i11
-                          %result.8.i2.i11 = if %here.7.i2.i11 -> (bool) {
-                            store %r.2.i2.i11, %loads + 0
-                            store %t.4.i11, %loads + 8
-                            %c.18.i2.i11 = const bool true
-                            yield %c.18.i2.i11
-                          } else {
-                            yield %result.7.i2.i11
-                          }
-                          yield %result.8.i2.i11
-                        } else {
-                          yield %result.6.i2.i11
-                        }
-                        yield %result.9.i2.i11
-                      } else {
-                        yield %result.5.i2.i11
-                      }
-                      yield %result.10.i2.i11
-                    } else {
-                      yield %result.4.i2.i11
-                    }
-                    yield %result.11.i2.i11
-                  } else {
-                    yield %result.3.i2.i11
-                  }
-                  yield %result.12.i2.i11
+                  yield %t.9.i2.i11
                 } else {
                   yield %result.2.i2.i11
                 }
-                yield %result.13.i2.i11
+                yield %result.3.i2.i11
               } else {
                 yield %result.i2.i11
               }
-              %t.5.i11 = not %result.14.i2.i11
+              %t.5.i11 = not %result.4.i2.i11
               %left.2.i11, %result.2.i11 = if guessed %t.5.i11 -> (u32, bool) {
                 %c.6.i11 = const u32 3
                 yield %c.6.i11, %c.2.i11
@@ -39676,10 +38944,7 @@ fn @Held.count(%code'0: ptr 1 by %code'1, %code'1: u64, %span'0: u32, %span'1: u
           %t.4.i1 = prove %t.3.i1, 1, 4294967296
           %c.i2.i1 = const u32 0
           %c.2.i2.i1 = const bool false
-          %t.i2.i1 = load ptr, %p + 0
           %t.2.i2.i1 = load u64, %p + 8
-          %c.3.i2.i1 = const ptr null
-          %c.4.i2.i1 = const u64 0
           %t.3.i2.i1 = le %t.4.i1, %t.2.i2.i1
           %left.i2.i1, %result.i2.i1 = if guessed %t.3.i2.i1 -> (u32, bool) {
             %c.5.i2.i1 = const bool true
@@ -39689,146 +38954,40 @@ fn @Held.count(%code'0: ptr 1 by %code'1, %code'1: u64, %span'0: u32, %span'1: u
             yield %c.i2.i1, %c.2.i2.i1
           }
           %here.i2.i1 = eq %left.i2.i1, %c.i2.i1
-          %result.14.i2.i1 = if %here.i2.i1 -> (bool) {
+          %result.4.i2.i1 = if %here.i2.i1 -> (bool) {
             %c.7.i2.i1 = const u64 2
             %t.4.i2.i1 = mul %t.2.i2.i1, %c.7.i2.i1
             %c.8.i2.i1 = const u64 8
             %t.5.i2.i1 = max %t.4.i2.i1, %c.8.i2.i1
             %t.6.i2.i1 = max %t.4.i1, %t.5.i2.i1
-            %c.9.i2.i1 = const u64 4294967295
-            %t.7.i2.i1 = le %t.6.i2.i1, %c.9.i2.i1
-            %more.7.i2.i1, %more.8.i2.i1, %there.4.i2.i1 = if %t.7.i2.i1 -> (ptr, u64, bool) {
-              %p.i2.i1 = index %c.3.i2.i1, %t.2.i2.i1, 48
-              %t.8.i2.i1 = convert u64, %p.i2.i1
-              %t.9.i2.i1 = le %t.8.i2.i1, %c.9.i2.i1
-              %more.5.i2.i1, %more.6.i2.i1, %there.3.i2.i1 = if %t.9.i2.i1 -> (ptr, u64, bool) {
-                %p.2.i2.i1 = index %c.3.i2.i1, %t.6.i2.i1, 48
-                %t.10.i2.i1 = convert u64, %p.2.i2.i1
-                %t.11.i2.i1 = le %t.10.i2.i1, %c.9.i2.i1
-                %more.3.i2.i1, %more.4.i2.i1, %there.2.i2.i1 = if %t.11.i2.i1 -> (ptr, u64, bool) {
-                  %t.12.i2.i1 = load ptr, %from + 8
-                  %t.13.i2.i1 = load ptr, %from + 16
-                  %t.14.i2.i1 = prove %t.8.i2.i1, 0, 4294967295
-                  %t.15.i2.i1 = prove %t.10.i2.i1, 0, 4294967295
-                  %r.i2.i1 = callptr puck %t.12.i2.i1(%t.13.i2.i1, %t.i2.i1, %t.14.i2.i1, %t.15.i2.i1) -> (ptr)
-                  %t.16.i2.i1 = convert u64, %r.i2.i1
-                  %t.17.i2.i1 = ne %t.16.i2.i1, %c.4.i2.i1
-                  %more.i2.i1, %more.2.i2.i1, %there.i2.i1 = if %t.17.i2.i1 -> (ptr, u64, bool) {
-                    %c.10.i2.i1 = const bool true
-                    yield %r.i2.i1, %t.6.i2.i1, %c.10.i2.i1
-                  } else {
-                    yield %c.3.i2.i1, %c.4.i2.i1, %c.2.i2.i1
-                  }
-                  yield %more.i2.i1, %more.2.i2.i1, %there.i2.i1
-                } else {
-                  yield %c.3.i2.i1, %c.4.i2.i1, %c.2.i2.i1
-                }
-                yield %more.3.i2.i1, %more.4.i2.i1, %there.2.i2.i1
-              } else {
-                yield %c.3.i2.i1, %c.4.i2.i1, %c.2.i2.i1
-              }
-              yield %more.5.i2.i1, %more.6.i2.i1, %there.3.i2.i1
-            } else {
-              yield %c.3.i2.i1, %c.4.i2.i1, %c.2.i2.i1
-            }
-            %left.2.i2.i1, %result.2.i2.i1 = if %there.4.i2.i1 -> (u32, bool) {
-              store %more.7.i2.i1, %p + 0
-              store %more.8.i2.i1, %p + 8
-              %c.11.i2.i1 = const bool true
-              %c.12.i2.i1 = const u32 3
-              yield %c.12.i2.i1, %c.11.i2.i1
+            %t.7.i2.i1 = prove %t.6.i2.i1, 8, 18446744073709551615
+            %r.i2.i1 = call @Rooms.moved'i64.i64.u32.u32.u32.u8.u8.u8.u8.u8.u8.u8.u8.u8.u8.bool.bool.bool.bool(%p, %t.7.i2.i1, %from) -> (bool)
+            %left.2.i2.i1, %result.2.i2.i1 = if guessed %r.i2.i1 -> (u32, bool) {
+              %c.9.i2.i1 = const bool true
+              %c.10.i2.i1 = const u32 3
+              yield %c.10.i2.i1, %c.9.i2.i1
             } else {
               yield %left.i2.i1, %result.i2.i1
             }
             %here.2.i2.i1 = eq %left.2.i2.i1, %c.i2.i1
-            %result.13.i2.i1 = if %here.2.i2.i1 -> (bool) {
-              %t.18.i2.i1 = eq %t.6.i2.i1, %t.4.i1
-              %left.3.i2.i1, %result.3.i2.i1 = if %t.18.i2.i1 -> (u32, bool) {
-                %c.13.i2.i1 = const u32 3
-                yield %c.13.i2.i1, %c.2.i2.i1
+            %result.3.i2.i1 = if %here.2.i2.i1 -> (bool) {
+              %t.8.i2.i1 = ne %t.6.i2.i1, %t.4.i1
+              %t.9.i2.i1 = if %t.8.i2.i1 -> (bool) {
+                %least.2.i2.i1 = prove %t.4.i1, 1, 18446744073709551615
+                %r.2.i2.i1 = call @Rooms.moved'i64.i64.u32.u32.u32.u8.u8.u8.u8.u8.u8.u8.u8.u8.u8.bool.bool.bool.bool(%p, %least.2.i2.i1, %from) -> (bool)
+                yield %r.2.i2.i1
               } else {
-                yield %left.2.i2.i1, %result.2.i2.i1
+                yield %c.2.i2.i1
               }
-              %here.3.i2.i1 = eq %left.3.i2.i1, %c.i2.i1
-              %result.12.i2.i1 = if %here.3.i2.i1 -> (bool) {
-                %t.19.i2.i1 = le %t.4.i1, %c.9.i2.i1
-                %left.4.i2.i1, %result.4.i2.i1 = if %t.19.i2.i1 -> (u32, bool) {
-                  yield %left.3.i2.i1, %result.3.i2.i1
-                } else {
-                  %c.14.i2.i1 = const u32 3
-                  yield %c.14.i2.i1, %c.2.i2.i1
-                }
-                %here.4.i2.i1 = eq %left.4.i2.i1, %c.i2.i1
-                %result.11.i2.i1 = if %here.4.i2.i1 -> (bool) {
-                  %p.3.i2.i1 = index %c.3.i2.i1, %t.2.i2.i1, 48
-                  %t.20.i2.i1 = convert u64, %p.3.i2.i1
-                  %t.21.i2.i1 = le %t.20.i2.i1, %c.9.i2.i1
-                  %left.5.i2.i1, %result.5.i2.i1 = if %t.21.i2.i1 -> (u32, bool) {
-                    yield %left.4.i2.i1, %result.4.i2.i1
-                  } else {
-                    %c.15.i2.i1 = const u32 3
-                    yield %c.15.i2.i1, %c.2.i2.i1
-                  }
-                  %here.5.i2.i1 = eq %left.5.i2.i1, %c.i2.i1
-                  %result.10.i2.i1 = if %here.5.i2.i1 -> (bool) {
-                    %p.4.i2.i1 = index %c.3.i2.i1, %t.4.i1, 48
-                    %t.22.i2.i1 = convert u64, %p.4.i2.i1
-                    %t.23.i2.i1 = le %t.22.i2.i1, %c.9.i2.i1
-                    %left.6.i2.i1, %result.6.i2.i1 = if %t.23.i2.i1 -> (u32, bool) {
-                      yield %left.5.i2.i1, %result.5.i2.i1
-                    } else {
-                      %c.16.i2.i1 = const u32 3
-                      yield %c.16.i2.i1, %c.2.i2.i1
-                    }
-                    %here.6.i2.i1 = eq %left.6.i2.i1, %c.i2.i1
-                    %result.9.i2.i1 = if %here.6.i2.i1 -> (bool) {
-                      %t.24.i2.i1 = load ptr, %from + 8
-                      %t.25.i2.i1 = load ptr, %from + 16
-                      %t.26.i2.i1 = prove %t.20.i2.i1, 0, 4294967295
-                      %t.27.i2.i1 = prove %t.22.i2.i1, 0, 4294967295
-                      %r.2.i2.i1 = callptr puck %t.24.i2.i1(%t.25.i2.i1, %t.i2.i1, %t.26.i2.i1, %t.27.i2.i1) -> (ptr)
-                      %t.28.i2.i1 = convert u64, %r.2.i2.i1
-                      %t.29.i2.i1 = ne %t.28.i2.i1, %c.4.i2.i1
-                      %left.7.i2.i1, %result.7.i2.i1 = if %t.29.i2.i1 -> (u32, bool) {
-                        yield %left.6.i2.i1, %result.6.i2.i1
-                      } else {
-                        %c.17.i2.i1 = const u32 3
-                        yield %c.17.i2.i1, %c.2.i2.i1
-                      }
-                      %here.7.i2.i1 = eq %left.7.i2.i1, %c.i2.i1
-                      %result.8.i2.i1 = if %here.7.i2.i1 -> (bool) {
-                        store %r.2.i2.i1, %p + 0
-                        store %t.4.i1, %p + 8
-                        %c.18.i2.i1 = const bool true
-                        yield %c.18.i2.i1
-                      } else {
-                        yield %result.7.i2.i1
-                      }
-                      yield %result.8.i2.i1
-                    } else {
-                      yield %result.6.i2.i1
-                    }
-                    yield %result.9.i2.i1
-                  } else {
-                    yield %result.5.i2.i1
-                  }
-                  yield %result.10.i2.i1
-                } else {
-                  yield %result.4.i2.i1
-                }
-                yield %result.11.i2.i1
-              } else {
-                yield %result.3.i2.i1
-              }
-              yield %result.12.i2.i1
+              yield %t.9.i2.i1
             } else {
               yield %result.2.i2.i1
             }
-            yield %result.13.i2.i1
+            yield %result.3.i2.i1
           } else {
             yield %result.i2.i1
           }
-          %t.5.i1 = not %result.14.i2.i1
+          %t.5.i1 = not %result.4.i2.i1
           %left.2.i1, %result.2.i1 = if guessed %t.5.i1 -> (u32, bool) {
             %c.6.i1 = const u32 3
             yield %c.6.i1, %c.2.i1
@@ -51002,7 +50161,7 @@ fn @Numbers.spell(%to: ptr 56, %one: ptr 24, %text'0: ptr 1 by %text'1, %text'1:
   %t.8 = add.wrap %t.6, %t.7
   store %t.8, %one + 20
   %p.2 = offset %to + 24
-  %r = call @Rooms.push_all'u8(%p.2, %text'0, %text'1, %from) -> (bool)
+  %r = call @Rooms.push_bytes(%p.2, %text'0, %text'1, %from) -> (bool)
   return %r
 }
 
@@ -51932,10 +51091,7 @@ fn @Numbers.tally(%written'0: ptr 24 by %written'1, %written'1: u64, %to: ptr 56
                           %t.4.i2 = prove %t.3.i2, 1, 4294967296
                           %c.i2.i2 = const u32 0
                           %c.2.i2.i2 = const bool false
-                          %t.i2.i2 = load ptr, %p.7 + 0
                           %t.2.i2.i2 = load u64, %p.7 + 8
-                          %c.3.i2.i2 = const ptr null
-                          %c.4.i2.i2 = const u64 0
                           %t.3.i2.i2 = le %t.4.i2, %t.2.i2.i2
                           %left.i2.i2, %result.i2.i2 = if guessed %t.3.i2.i2 -> (u32, bool) {
                             %c.5.i2.i2 = const bool true
@@ -51945,146 +51101,40 @@ fn @Numbers.tally(%written'0: ptr 24 by %written'1, %written'1: u64, %to: ptr 56
                             yield %c.i2.i2, %c.2.i2.i2
                           }
                           %here.i2.i2 = eq %left.i2.i2, %c.i2.i2
-                          %result.14.i2.i2 = if %here.i2.i2 -> (bool) {
+                          %result.4.i2.i2 = if %here.i2.i2 -> (bool) {
                             %c.7.i2.i2 = const u64 2
                             %t.4.i2.i2 = mul %t.2.i2.i2, %c.7.i2.i2
                             %c.8.i2.i2 = const u64 8
                             %t.5.i2.i2 = max %t.4.i2.i2, %c.8.i2.i2
                             %t.6.i2.i2 = max %t.4.i2, %t.5.i2.i2
-                            %c.9.i2.i2 = const u64 4294967295
-                            %t.7.i2.i2 = le %t.6.i2.i2, %c.9.i2.i2
-                            %more.7.i2.i2, %more.8.i2.i2, %there.4.i2.i2 = if %t.7.i2.i2 -> (ptr, u64, bool) {
-                              %p.i2.i2 = index %c.3.i2.i2, %t.2.i2.i2, 24
-                              %t.8.i2.i2 = convert u64, %p.i2.i2
-                              %t.9.i2.i2 = le %t.8.i2.i2, %c.9.i2.i2
-                              %more.5.i2.i2, %more.6.i2.i2, %there.3.i2.i2 = if %t.9.i2.i2 -> (ptr, u64, bool) {
-                                %p.2.i2.i2 = index %c.3.i2.i2, %t.6.i2.i2, 24
-                                %t.10.i2.i2 = convert u64, %p.2.i2.i2
-                                %t.11.i2.i2 = le %t.10.i2.i2, %c.9.i2.i2
-                                %more.3.i2.i2, %more.4.i2.i2, %there.2.i2.i2 = if %t.11.i2.i2 -> (ptr, u64, bool) {
-                                  %t.12.i2.i2 = load ptr, %from + 8
-                                  %t.13.i2.i2 = load ptr, %from + 16
-                                  %t.14.i2.i2 = prove %t.8.i2.i2, 0, 4294967295
-                                  %t.15.i2.i2 = prove %t.10.i2.i2, 0, 4294967295
-                                  %r.i2.i2 = callptr puck %t.12.i2.i2(%t.13.i2.i2, %t.i2.i2, %t.14.i2.i2, %t.15.i2.i2) -> (ptr)
-                                  %t.16.i2.i2 = convert u64, %r.i2.i2
-                                  %t.17.i2.i2 = ne %t.16.i2.i2, %c.4.i2.i2
-                                  %more.i2.i2, %more.2.i2.i2, %there.i2.i2 = if %t.17.i2.i2 -> (ptr, u64, bool) {
-                                    %c.10.i2.i2 = const bool true
-                                    yield %r.i2.i2, %t.6.i2.i2, %c.10.i2.i2
-                                  } else {
-                                    yield %c.3.i2.i2, %c.4.i2.i2, %c.2.i2.i2
-                                  }
-                                  yield %more.i2.i2, %more.2.i2.i2, %there.i2.i2
-                                } else {
-                                  yield %c.3.i2.i2, %c.4.i2.i2, %c.2.i2.i2
-                                }
-                                yield %more.3.i2.i2, %more.4.i2.i2, %there.2.i2.i2
-                              } else {
-                                yield %c.3.i2.i2, %c.4.i2.i2, %c.2.i2.i2
-                              }
-                              yield %more.5.i2.i2, %more.6.i2.i2, %there.3.i2.i2
-                            } else {
-                              yield %c.3.i2.i2, %c.4.i2.i2, %c.2.i2.i2
-                            }
-                            %left.2.i2.i2, %result.2.i2.i2 = if %there.4.i2.i2 -> (u32, bool) {
-                              store %more.7.i2.i2, %p.7 + 0
-                              store %more.8.i2.i2, %p.7 + 8
-                              %c.11.i2.i2 = const bool true
-                              %c.12.i2.i2 = const u32 3
-                              yield %c.12.i2.i2, %c.11.i2.i2
+                            %t.7.i2.i2 = prove %t.6.i2.i2, 8, 18446744073709551615
+                            %r.i2.i2 = call @Rooms.moved'u64.u32.u32.u32.u8(%p.7, %t.7.i2.i2, %from) -> (bool)
+                            %left.2.i2.i2, %result.2.i2.i2 = if guessed %r.i2.i2 -> (u32, bool) {
+                              %c.9.i2.i2 = const bool true
+                              %c.10.i2.i2 = const u32 3
+                              yield %c.10.i2.i2, %c.9.i2.i2
                             } else {
                               yield %left.i2.i2, %result.i2.i2
                             }
                             %here.2.i2.i2 = eq %left.2.i2.i2, %c.i2.i2
-                            %result.13.i2.i2 = if %here.2.i2.i2 -> (bool) {
-                              %t.18.i2.i2 = eq %t.6.i2.i2, %t.4.i2
-                              %left.3.i2.i2, %result.3.i2.i2 = if %t.18.i2.i2 -> (u32, bool) {
-                                %c.13.i2.i2 = const u32 3
-                                yield %c.13.i2.i2, %c.2.i2.i2
+                            %result.3.i2.i2 = if %here.2.i2.i2 -> (bool) {
+                              %t.8.i2.i2 = ne %t.6.i2.i2, %t.4.i2
+                              %t.9.i2.i2 = if %t.8.i2.i2 -> (bool) {
+                                %least.2.i2.i2 = prove %t.4.i2, 1, 18446744073709551615
+                                %r.2.i2.i2 = call @Rooms.moved'u64.u32.u32.u32.u8(%p.7, %least.2.i2.i2, %from) -> (bool)
+                                yield %r.2.i2.i2
                               } else {
-                                yield %left.2.i2.i2, %result.2.i2.i2
+                                yield %c.2.i2.i2
                               }
-                              %here.3.i2.i2 = eq %left.3.i2.i2, %c.i2.i2
-                              %result.12.i2.i2 = if %here.3.i2.i2 -> (bool) {
-                                %t.19.i2.i2 = le %t.4.i2, %c.9.i2.i2
-                                %left.4.i2.i2, %result.4.i2.i2 = if %t.19.i2.i2 -> (u32, bool) {
-                                  yield %left.3.i2.i2, %result.3.i2.i2
-                                } else {
-                                  %c.14.i2.i2 = const u32 3
-                                  yield %c.14.i2.i2, %c.2.i2.i2
-                                }
-                                %here.4.i2.i2 = eq %left.4.i2.i2, %c.i2.i2
-                                %result.11.i2.i2 = if %here.4.i2.i2 -> (bool) {
-                                  %p.3.i2.i2 = index %c.3.i2.i2, %t.2.i2.i2, 24
-                                  %t.20.i2.i2 = convert u64, %p.3.i2.i2
-                                  %t.21.i2.i2 = le %t.20.i2.i2, %c.9.i2.i2
-                                  %left.5.i2.i2, %result.5.i2.i2 = if %t.21.i2.i2 -> (u32, bool) {
-                                    yield %left.4.i2.i2, %result.4.i2.i2
-                                  } else {
-                                    %c.15.i2.i2 = const u32 3
-                                    yield %c.15.i2.i2, %c.2.i2.i2
-                                  }
-                                  %here.5.i2.i2 = eq %left.5.i2.i2, %c.i2.i2
-                                  %result.10.i2.i2 = if %here.5.i2.i2 -> (bool) {
-                                    %p.4.i2.i2 = index %c.3.i2.i2, %t.4.i2, 24
-                                    %t.22.i2.i2 = convert u64, %p.4.i2.i2
-                                    %t.23.i2.i2 = le %t.22.i2.i2, %c.9.i2.i2
-                                    %left.6.i2.i2, %result.6.i2.i2 = if %t.23.i2.i2 -> (u32, bool) {
-                                      yield %left.5.i2.i2, %result.5.i2.i2
-                                    } else {
-                                      %c.16.i2.i2 = const u32 3
-                                      yield %c.16.i2.i2, %c.2.i2.i2
-                                    }
-                                    %here.6.i2.i2 = eq %left.6.i2.i2, %c.i2.i2
-                                    %result.9.i2.i2 = if %here.6.i2.i2 -> (bool) {
-                                      %t.24.i2.i2 = load ptr, %from + 8
-                                      %t.25.i2.i2 = load ptr, %from + 16
-                                      %t.26.i2.i2 = prove %t.20.i2.i2, 0, 4294967295
-                                      %t.27.i2.i2 = prove %t.22.i2.i2, 0, 4294967295
-                                      %r.2.i2.i2 = callptr puck %t.24.i2.i2(%t.25.i2.i2, %t.i2.i2, %t.26.i2.i2, %t.27.i2.i2) -> (ptr)
-                                      %t.28.i2.i2 = convert u64, %r.2.i2.i2
-                                      %t.29.i2.i2 = ne %t.28.i2.i2, %c.4.i2.i2
-                                      %left.7.i2.i2, %result.7.i2.i2 = if %t.29.i2.i2 -> (u32, bool) {
-                                        yield %left.6.i2.i2, %result.6.i2.i2
-                                      } else {
-                                        %c.17.i2.i2 = const u32 3
-                                        yield %c.17.i2.i2, %c.2.i2.i2
-                                      }
-                                      %here.7.i2.i2 = eq %left.7.i2.i2, %c.i2.i2
-                                      %result.8.i2.i2 = if %here.7.i2.i2 -> (bool) {
-                                        store %r.2.i2.i2, %p.7 + 0
-                                        store %t.4.i2, %p.7 + 8
-                                        %c.18.i2.i2 = const bool true
-                                        yield %c.18.i2.i2
-                                      } else {
-                                        yield %result.7.i2.i2
-                                      }
-                                      yield %result.8.i2.i2
-                                    } else {
-                                      yield %result.6.i2.i2
-                                    }
-                                    yield %result.9.i2.i2
-                                  } else {
-                                    yield %result.5.i2.i2
-                                  }
-                                  yield %result.10.i2.i2
-                                } else {
-                                  yield %result.4.i2.i2
-                                }
-                                yield %result.11.i2.i2
-                              } else {
-                                yield %result.3.i2.i2
-                              }
-                              yield %result.12.i2.i2
+                              yield %t.9.i2.i2
                             } else {
                               yield %result.2.i2.i2
                             }
-                            yield %result.13.i2.i2
+                            yield %result.3.i2.i2
                           } else {
                             yield %result.i2.i2
                           }
-                          %t.5.i2 = not %result.14.i2.i2
+                          %t.5.i2 = not %result.4.i2.i2
                           %left.2.i2, %result.2.i2 = if guessed %t.5.i2 -> (u32, bool) {
                             %c.6.i2 = const u32 3
                             yield %c.6.i2, %c.2.i2
@@ -52615,6 +51665,74 @@ fn @Reader.skip_string(%r: ptr 24) -> () effect sim {
   return
 }
 
+fn @Rooms.push_bytes(%to: ptr 24, %bytes'0: ptr 1 by %bytes'1, %bytes'1: u64, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %t = load u32, %to + 16
+  %t.2 = convert u64, %t
+  %t.3 = add %t.2, %bytes'1
+  %t.4 = prove %t.3, 0, 8589934590
+  %r = call @Rooms.reserve'u8(%to, %t.4, %from) -> (bool)
+  %t.5 = not %r
+  %left, %result = if guessed %t.5 -> (u32, bool) {
+    %c.3 = const u32 3
+    yield %c.3, %c.2
+  } else {
+    yield %c, %c.2
+  }
+  %here = eq %left, %c
+  %result.6 = if %here -> (bool) {
+    %t.6 = load ptr, %to + 0
+    %t.7 = load u64, %to + 8
+    %t.8 = convert u64, %t
+    %t.9 = le %t.8, %t.7
+    %left.2, %result.2 = if %t.9 -> (u32, bool) {
+      yield %left, %result
+    } else {
+      %c.6 = const u32 3
+      yield %c.6, %c.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.5 = if %here.2 -> (bool) {
+      %t.10 = convert u64, %t
+      %p = index %t.6, %t.10, 1
+      %t.11 = convert u64, %t
+      %t.12 = sub %t.7, %t.11
+      %bytes'1.2 = prove %bytes'1, 0, 4294967295
+      %t.13 = wrap u32, %bytes'1.2
+      %t.14 = convert u64, %t
+      %t.15 = convert u64, %t.13
+      %t.16 = add %t.14, %t.15
+      %c.7 = const u64 4294967295
+      %t.17 = le %t.16, %c.7
+      %left.3, %result.3 = if %t.17 -> (u32, bool) {
+        yield %left.2, %result.2
+      } else {
+        %c.8 = const u32 3
+        yield %c.8, %c.2
+      }
+      %here.3 = eq %left.3, %c
+      %result.4 = if %here.3 -> (bool) {
+        %t.18 = prove %t.16, 0, 4294967295
+        %t.19 = wrap u32, %t.18
+        call @Views.copy(%p, %t.12, %bytes'0, %bytes'1)
+        store %t.19, %to + 16
+        %c.9 = const bool true
+        yield %c.9
+      } else {
+        yield %result.3
+      }
+      yield %result.4
+    } else {
+      yield %result.2
+    }
+    yield %result.5
+  } else {
+    yield %result
+  }
+  return %result.6
+}
+
 fn @Rooms.reserve_numbers(%of: ptr 24, %least: u64, %from: ptr 24) -> (bool) effect node {
   %c = const u32 0
   %c.2 = const bool false
@@ -53019,10 +52137,7 @@ fn @Said.open(%b: ptr 104) -> () effect node {
     %t.4.i1 = prove %t.3.i1, 1, 4294967296
     %c.i2.i1 = const u32 0
     %c.2.i2.i1 = const bool false
-    %t.i2.i1 = load ptr, %p.2 + 0
     %t.2.i2.i1 = load u64, %p.2 + 8
-    %c.3.i2.i1 = const ptr null
-    %c.4.i2.i1 = const u64 0
     %t.3.i2.i1 = le %t.4.i1, %t.2.i2.i1
     %left.i2.i1, %result.i2.i1 = if guessed %t.3.i2.i1 -> (u32, bool) {
       %c.5.i2.i1 = const bool true
@@ -53032,146 +52147,40 @@ fn @Said.open(%b: ptr 104) -> () effect node {
       yield %c.i2.i1, %c.2.i2.i1
     }
     %here.i2.i1 = eq %left.i2.i1, %c.i2.i1
-    %result.14.i2.i1 = if %here.i2.i1 -> (bool) {
+    %result.4.i2.i1 = if %here.i2.i1 -> (bool) {
       %c.7.i2.i1 = const u64 2
       %t.4.i2.i1 = mul %t.2.i2.i1, %c.7.i2.i1
       %c.8.i2.i1 = const u64 8
       %t.5.i2.i1 = max %t.4.i2.i1, %c.8.i2.i1
       %t.6.i2.i1 = max %t.4.i1, %t.5.i2.i1
-      %c.9.i2.i1 = const u64 4294967295
-      %t.7.i2.i1 = le %t.6.i2.i1, %c.9.i2.i1
-      %more.7.i2.i1, %more.8.i2.i1, %there.4.i2.i1 = if %t.7.i2.i1 -> (ptr, u64, bool) {
-        %p.i2.i1 = index %c.3.i2.i1, %t.2.i2.i1, 40
-        %t.8.i2.i1 = convert u64, %p.i2.i1
-        %t.9.i2.i1 = le %t.8.i2.i1, %c.9.i2.i1
-        %more.5.i2.i1, %more.6.i2.i1, %there.3.i2.i1 = if %t.9.i2.i1 -> (ptr, u64, bool) {
-          %p.2.i2.i1 = index %c.3.i2.i1, %t.6.i2.i1, 40
-          %t.10.i2.i1 = convert u64, %p.2.i2.i1
-          %t.11.i2.i1 = le %t.10.i2.i1, %c.9.i2.i1
-          %more.3.i2.i1, %more.4.i2.i1, %there.2.i2.i1 = if %t.11.i2.i1 -> (ptr, u64, bool) {
-            %t.12.i2.i1 = load ptr, %p.3 + 8
-            %t.13.i2.i1 = load ptr, %p.3 + 16
-            %t.14.i2.i1 = prove %t.8.i2.i1, 0, 4294967295
-            %t.15.i2.i1 = prove %t.10.i2.i1, 0, 4294967295
-            %r.i2.i1 = callptr puck %t.12.i2.i1(%t.13.i2.i1, %t.i2.i1, %t.14.i2.i1, %t.15.i2.i1) -> (ptr)
-            %t.16.i2.i1 = convert u64, %r.i2.i1
-            %t.17.i2.i1 = ne %t.16.i2.i1, %c.4.i2.i1
-            %more.i2.i1, %more.2.i2.i1, %there.i2.i1 = if %t.17.i2.i1 -> (ptr, u64, bool) {
-              %c.10.i2.i1 = const bool true
-              yield %r.i2.i1, %t.6.i2.i1, %c.10.i2.i1
-            } else {
-              yield %c.3.i2.i1, %c.4.i2.i1, %c.2.i2.i1
-            }
-            yield %more.i2.i1, %more.2.i2.i1, %there.i2.i1
-          } else {
-            yield %c.3.i2.i1, %c.4.i2.i1, %c.2.i2.i1
-          }
-          yield %more.3.i2.i1, %more.4.i2.i1, %there.2.i2.i1
-        } else {
-          yield %c.3.i2.i1, %c.4.i2.i1, %c.2.i2.i1
-        }
-        yield %more.5.i2.i1, %more.6.i2.i1, %there.3.i2.i1
-      } else {
-        yield %c.3.i2.i1, %c.4.i2.i1, %c.2.i2.i1
-      }
-      %left.2.i2.i1, %result.2.i2.i1 = if %there.4.i2.i1 -> (u32, bool) {
-        store %more.7.i2.i1, %p.2 + 0
-        store %more.8.i2.i1, %p.2 + 8
-        %c.11.i2.i1 = const bool true
-        %c.12.i2.i1 = const u32 3
-        yield %c.12.i2.i1, %c.11.i2.i1
+      %t.7.i2.i1 = prove %t.6.i2.i1, 8, 18446744073709551615
+      %r.i2.i1 = call @Rooms.moved'u32.u32.u32.u32.u32.u32.u32.u32.u32.u32(%p.2, %t.7.i2.i1, %p.3) -> (bool)
+      %left.2.i2.i1, %result.2.i2.i1 = if guessed %r.i2.i1 -> (u32, bool) {
+        %c.9.i2.i1 = const bool true
+        %c.10.i2.i1 = const u32 3
+        yield %c.10.i2.i1, %c.9.i2.i1
       } else {
         yield %left.i2.i1, %result.i2.i1
       }
       %here.2.i2.i1 = eq %left.2.i2.i1, %c.i2.i1
-      %result.13.i2.i1 = if %here.2.i2.i1 -> (bool) {
-        %t.18.i2.i1 = eq %t.6.i2.i1, %t.4.i1
-        %left.3.i2.i1, %result.3.i2.i1 = if %t.18.i2.i1 -> (u32, bool) {
-          %c.13.i2.i1 = const u32 3
-          yield %c.13.i2.i1, %c.2.i2.i1
+      %result.3.i2.i1 = if %here.2.i2.i1 -> (bool) {
+        %t.8.i2.i1 = ne %t.6.i2.i1, %t.4.i1
+        %t.9.i2.i1 = if %t.8.i2.i1 -> (bool) {
+          %least.2.i2.i1 = prove %t.4.i1, 1, 18446744073709551615
+          %r.2.i2.i1 = call @Rooms.moved'u32.u32.u32.u32.u32.u32.u32.u32.u32.u32(%p.2, %least.2.i2.i1, %p.3) -> (bool)
+          yield %r.2.i2.i1
         } else {
-          yield %left.2.i2.i1, %result.2.i2.i1
+          yield %c.2.i2.i1
         }
-        %here.3.i2.i1 = eq %left.3.i2.i1, %c.i2.i1
-        %result.12.i2.i1 = if %here.3.i2.i1 -> (bool) {
-          %t.19.i2.i1 = le %t.4.i1, %c.9.i2.i1
-          %left.4.i2.i1, %result.4.i2.i1 = if %t.19.i2.i1 -> (u32, bool) {
-            yield %left.3.i2.i1, %result.3.i2.i1
-          } else {
-            %c.14.i2.i1 = const u32 3
-            yield %c.14.i2.i1, %c.2.i2.i1
-          }
-          %here.4.i2.i1 = eq %left.4.i2.i1, %c.i2.i1
-          %result.11.i2.i1 = if %here.4.i2.i1 -> (bool) {
-            %p.3.i2.i1 = index %c.3.i2.i1, %t.2.i2.i1, 40
-            %t.20.i2.i1 = convert u64, %p.3.i2.i1
-            %t.21.i2.i1 = le %t.20.i2.i1, %c.9.i2.i1
-            %left.5.i2.i1, %result.5.i2.i1 = if %t.21.i2.i1 -> (u32, bool) {
-              yield %left.4.i2.i1, %result.4.i2.i1
-            } else {
-              %c.15.i2.i1 = const u32 3
-              yield %c.15.i2.i1, %c.2.i2.i1
-            }
-            %here.5.i2.i1 = eq %left.5.i2.i1, %c.i2.i1
-            %result.10.i2.i1 = if %here.5.i2.i1 -> (bool) {
-              %p.4.i2.i1 = index %c.3.i2.i1, %t.4.i1, 40
-              %t.22.i2.i1 = convert u64, %p.4.i2.i1
-              %t.23.i2.i1 = le %t.22.i2.i1, %c.9.i2.i1
-              %left.6.i2.i1, %result.6.i2.i1 = if %t.23.i2.i1 -> (u32, bool) {
-                yield %left.5.i2.i1, %result.5.i2.i1
-              } else {
-                %c.16.i2.i1 = const u32 3
-                yield %c.16.i2.i1, %c.2.i2.i1
-              }
-              %here.6.i2.i1 = eq %left.6.i2.i1, %c.i2.i1
-              %result.9.i2.i1 = if %here.6.i2.i1 -> (bool) {
-                %t.24.i2.i1 = load ptr, %p.3 + 8
-                %t.25.i2.i1 = load ptr, %p.3 + 16
-                %t.26.i2.i1 = prove %t.20.i2.i1, 0, 4294967295
-                %t.27.i2.i1 = prove %t.22.i2.i1, 0, 4294967295
-                %r.2.i2.i1 = callptr puck %t.24.i2.i1(%t.25.i2.i1, %t.i2.i1, %t.26.i2.i1, %t.27.i2.i1) -> (ptr)
-                %t.28.i2.i1 = convert u64, %r.2.i2.i1
-                %t.29.i2.i1 = ne %t.28.i2.i1, %c.4.i2.i1
-                %left.7.i2.i1, %result.7.i2.i1 = if %t.29.i2.i1 -> (u32, bool) {
-                  yield %left.6.i2.i1, %result.6.i2.i1
-                } else {
-                  %c.17.i2.i1 = const u32 3
-                  yield %c.17.i2.i1, %c.2.i2.i1
-                }
-                %here.7.i2.i1 = eq %left.7.i2.i1, %c.i2.i1
-                %result.8.i2.i1 = if %here.7.i2.i1 -> (bool) {
-                  store %r.2.i2.i1, %p.2 + 0
-                  store %t.4.i1, %p.2 + 8
-                  %c.18.i2.i1 = const bool true
-                  yield %c.18.i2.i1
-                } else {
-                  yield %result.7.i2.i1
-                }
-                yield %result.8.i2.i1
-              } else {
-                yield %result.6.i2.i1
-              }
-              yield %result.9.i2.i1
-            } else {
-              yield %result.5.i2.i1
-            }
-            yield %result.10.i2.i1
-          } else {
-            yield %result.4.i2.i1
-          }
-          yield %result.11.i2.i1
-        } else {
-          yield %result.3.i2.i1
-        }
-        yield %result.12.i2.i1
+        yield %t.9.i2.i1
       } else {
         yield %result.2.i2.i1
       }
-      yield %result.13.i2.i1
+      yield %result.3.i2.i1
     } else {
       yield %result.i2.i1
     }
-    %t.5.i1 = not %result.14.i2.i1
+    %t.5.i1 = not %result.4.i2.i1
     %left.2.i1, %result.2.i1 = if guessed %t.5.i1 -> (u32, bool) {
       %c.6.i1 = const u32 3
       yield %c.6.i1, %c.2.i1
@@ -53371,10 +52380,7 @@ fn @Said.edit(%b: ptr 104, %start: u32, %end: u32, %trust: u8) -> () effect node
       %t.4.i1 = prove %t.3.i1, 1, 4294967296
       %c.i2.i1 = const u32 0
       %c.2.i2.i1 = const bool false
-      %t.i2.i1 = load ptr, %p.2 + 0
       %t.2.i2.i1 = load u64, %p.2 + 8
-      %c.3.i2.i1 = const ptr null
-      %c.4.i2.i1 = const u64 0
       %t.3.i2.i1 = le %t.4.i1, %t.2.i2.i1
       %left.i2.i1, %result.i2.i1 = if guessed %t.3.i2.i1 -> (u32, bool) {
         %c.5.i2.i1 = const bool true
@@ -53384,146 +52390,40 @@ fn @Said.edit(%b: ptr 104, %start: u32, %end: u32, %trust: u8) -> () effect node
         yield %c.i2.i1, %c.2.i2.i1
       }
       %here.i2.i1 = eq %left.i2.i1, %c.i2.i1
-      %result.14.i2.i1 = if %here.i2.i1 -> (bool) {
+      %result.4.i2.i1 = if %here.i2.i1 -> (bool) {
         %c.7.i2.i1 = const u64 2
         %t.4.i2.i1 = mul %t.2.i2.i1, %c.7.i2.i1
         %c.8.i2.i1 = const u64 8
         %t.5.i2.i1 = max %t.4.i2.i1, %c.8.i2.i1
         %t.6.i2.i1 = max %t.4.i1, %t.5.i2.i1
-        %c.9.i2.i1 = const u64 4294967295
-        %t.7.i2.i1 = le %t.6.i2.i1, %c.9.i2.i1
-        %more.7.i2.i1, %more.8.i2.i1, %there.4.i2.i1 = if %t.7.i2.i1 -> (ptr, u64, bool) {
-          %p.i2.i1 = index %c.3.i2.i1, %t.2.i2.i1, 20
-          %t.8.i2.i1 = convert u64, %p.i2.i1
-          %t.9.i2.i1 = le %t.8.i2.i1, %c.9.i2.i1
-          %more.5.i2.i1, %more.6.i2.i1, %there.3.i2.i1 = if %t.9.i2.i1 -> (ptr, u64, bool) {
-            %p.2.i2.i1 = index %c.3.i2.i1, %t.6.i2.i1, 20
-            %t.10.i2.i1 = convert u64, %p.2.i2.i1
-            %t.11.i2.i1 = le %t.10.i2.i1, %c.9.i2.i1
-            %more.3.i2.i1, %more.4.i2.i1, %there.2.i2.i1 = if %t.11.i2.i1 -> (ptr, u64, bool) {
-              %t.12.i2.i1 = load ptr, %p.3 + 8
-              %t.13.i2.i1 = load ptr, %p.3 + 16
-              %t.14.i2.i1 = prove %t.8.i2.i1, 0, 4294967295
-              %t.15.i2.i1 = prove %t.10.i2.i1, 0, 4294967295
-              %r.i2.i1 = callptr puck %t.12.i2.i1(%t.13.i2.i1, %t.i2.i1, %t.14.i2.i1, %t.15.i2.i1) -> (ptr)
-              %t.16.i2.i1 = convert u64, %r.i2.i1
-              %t.17.i2.i1 = ne %t.16.i2.i1, %c.4.i2.i1
-              %more.i2.i1, %more.2.i2.i1, %there.i2.i1 = if %t.17.i2.i1 -> (ptr, u64, bool) {
-                %c.10.i2.i1 = const bool true
-                yield %r.i2.i1, %t.6.i2.i1, %c.10.i2.i1
-              } else {
-                yield %c.3.i2.i1, %c.4.i2.i1, %c.2.i2.i1
-              }
-              yield %more.i2.i1, %more.2.i2.i1, %there.i2.i1
-            } else {
-              yield %c.3.i2.i1, %c.4.i2.i1, %c.2.i2.i1
-            }
-            yield %more.3.i2.i1, %more.4.i2.i1, %there.2.i2.i1
-          } else {
-            yield %c.3.i2.i1, %c.4.i2.i1, %c.2.i2.i1
-          }
-          yield %more.5.i2.i1, %more.6.i2.i1, %there.3.i2.i1
-        } else {
-          yield %c.3.i2.i1, %c.4.i2.i1, %c.2.i2.i1
-        }
-        %left.2.i2.i1, %result.2.i2.i1 = if %there.4.i2.i1 -> (u32, bool) {
-          store %more.7.i2.i1, %p.2 + 0
-          store %more.8.i2.i1, %p.2 + 8
-          %c.11.i2.i1 = const bool true
-          %c.12.i2.i1 = const u32 3
-          yield %c.12.i2.i1, %c.11.i2.i1
+        %t.7.i2.i1 = prove %t.6.i2.i1, 8, 18446744073709551615
+        %r.i2.i1 = call @Rooms.moved'u32.u32.u32.u32.u8(%p.2, %t.7.i2.i1, %p.3) -> (bool)
+        %left.2.i2.i1, %result.2.i2.i1 = if guessed %r.i2.i1 -> (u32, bool) {
+          %c.9.i2.i1 = const bool true
+          %c.10.i2.i1 = const u32 3
+          yield %c.10.i2.i1, %c.9.i2.i1
         } else {
           yield %left.i2.i1, %result.i2.i1
         }
         %here.2.i2.i1 = eq %left.2.i2.i1, %c.i2.i1
-        %result.13.i2.i1 = if %here.2.i2.i1 -> (bool) {
-          %t.18.i2.i1 = eq %t.6.i2.i1, %t.4.i1
-          %left.3.i2.i1, %result.3.i2.i1 = if %t.18.i2.i1 -> (u32, bool) {
-            %c.13.i2.i1 = const u32 3
-            yield %c.13.i2.i1, %c.2.i2.i1
+        %result.3.i2.i1 = if %here.2.i2.i1 -> (bool) {
+          %t.8.i2.i1 = ne %t.6.i2.i1, %t.4.i1
+          %t.9.i2.i1 = if %t.8.i2.i1 -> (bool) {
+            %least.2.i2.i1 = prove %t.4.i1, 1, 18446744073709551615
+            %r.2.i2.i1 = call @Rooms.moved'u32.u32.u32.u32.u8(%p.2, %least.2.i2.i1, %p.3) -> (bool)
+            yield %r.2.i2.i1
           } else {
-            yield %left.2.i2.i1, %result.2.i2.i1
+            yield %c.2.i2.i1
           }
-          %here.3.i2.i1 = eq %left.3.i2.i1, %c.i2.i1
-          %result.12.i2.i1 = if %here.3.i2.i1 -> (bool) {
-            %t.19.i2.i1 = le %t.4.i1, %c.9.i2.i1
-            %left.4.i2.i1, %result.4.i2.i1 = if %t.19.i2.i1 -> (u32, bool) {
-              yield %left.3.i2.i1, %result.3.i2.i1
-            } else {
-              %c.14.i2.i1 = const u32 3
-              yield %c.14.i2.i1, %c.2.i2.i1
-            }
-            %here.4.i2.i1 = eq %left.4.i2.i1, %c.i2.i1
-            %result.11.i2.i1 = if %here.4.i2.i1 -> (bool) {
-              %p.3.i2.i1 = index %c.3.i2.i1, %t.2.i2.i1, 20
-              %t.20.i2.i1 = convert u64, %p.3.i2.i1
-              %t.21.i2.i1 = le %t.20.i2.i1, %c.9.i2.i1
-              %left.5.i2.i1, %result.5.i2.i1 = if %t.21.i2.i1 -> (u32, bool) {
-                yield %left.4.i2.i1, %result.4.i2.i1
-              } else {
-                %c.15.i2.i1 = const u32 3
-                yield %c.15.i2.i1, %c.2.i2.i1
-              }
-              %here.5.i2.i1 = eq %left.5.i2.i1, %c.i2.i1
-              %result.10.i2.i1 = if %here.5.i2.i1 -> (bool) {
-                %p.4.i2.i1 = index %c.3.i2.i1, %t.4.i1, 20
-                %t.22.i2.i1 = convert u64, %p.4.i2.i1
-                %t.23.i2.i1 = le %t.22.i2.i1, %c.9.i2.i1
-                %left.6.i2.i1, %result.6.i2.i1 = if %t.23.i2.i1 -> (u32, bool) {
-                  yield %left.5.i2.i1, %result.5.i2.i1
-                } else {
-                  %c.16.i2.i1 = const u32 3
-                  yield %c.16.i2.i1, %c.2.i2.i1
-                }
-                %here.6.i2.i1 = eq %left.6.i2.i1, %c.i2.i1
-                %result.9.i2.i1 = if %here.6.i2.i1 -> (bool) {
-                  %t.24.i2.i1 = load ptr, %p.3 + 8
-                  %t.25.i2.i1 = load ptr, %p.3 + 16
-                  %t.26.i2.i1 = prove %t.20.i2.i1, 0, 4294967295
-                  %t.27.i2.i1 = prove %t.22.i2.i1, 0, 4294967295
-                  %r.2.i2.i1 = callptr puck %t.24.i2.i1(%t.25.i2.i1, %t.i2.i1, %t.26.i2.i1, %t.27.i2.i1) -> (ptr)
-                  %t.28.i2.i1 = convert u64, %r.2.i2.i1
-                  %t.29.i2.i1 = ne %t.28.i2.i1, %c.4.i2.i1
-                  %left.7.i2.i1, %result.7.i2.i1 = if %t.29.i2.i1 -> (u32, bool) {
-                    yield %left.6.i2.i1, %result.6.i2.i1
-                  } else {
-                    %c.17.i2.i1 = const u32 3
-                    yield %c.17.i2.i1, %c.2.i2.i1
-                  }
-                  %here.7.i2.i1 = eq %left.7.i2.i1, %c.i2.i1
-                  %result.8.i2.i1 = if %here.7.i2.i1 -> (bool) {
-                    store %r.2.i2.i1, %p.2 + 0
-                    store %t.4.i1, %p.2 + 8
-                    %c.18.i2.i1 = const bool true
-                    yield %c.18.i2.i1
-                  } else {
-                    yield %result.7.i2.i1
-                  }
-                  yield %result.8.i2.i1
-                } else {
-                  yield %result.6.i2.i1
-                }
-                yield %result.9.i2.i1
-              } else {
-                yield %result.5.i2.i1
-              }
-              yield %result.10.i2.i1
-            } else {
-              yield %result.4.i2.i1
-            }
-            yield %result.11.i2.i1
-          } else {
-            yield %result.3.i2.i1
-          }
-          yield %result.12.i2.i1
+          yield %t.9.i2.i1
         } else {
           yield %result.2.i2.i1
         }
-        yield %result.13.i2.i1
+        yield %result.3.i2.i1
       } else {
         yield %result.i2.i1
       }
-      %t.5.i1 = not %result.14.i2.i1
+      %t.5.i1 = not %result.4.i2.i1
       %left.2.i1, %result.2.i1 = if guessed %t.5.i1 -> (u32, bool) {
         %c.6.i1 = const u32 3
         yield %c.6.i1, %c.2.i1
@@ -53642,7 +52542,7 @@ fn @Said.put(%b: ptr 104, %text'0: ptr 1 by %text'1, %text'1: u64) -> () effect 
     yield %c.3
   } else {
     %p.2 = offset %b + 72
-    %r = call @Rooms.push_all'u8(%b, %text'0, %text'1, %p.2) -> (bool)
+    %r = call @Rooms.push_bytes(%b, %text'0, %text'1, %p.2) -> (bool)
     %t.4 = not %r
     yield %t.4
   }
@@ -63726,8 +62626,52 @@ fn @Words.tell(%to: ptr 24, %d'0: u8, %d'1: u8, %d'2: u32, %d'3: u32, %d'4: u32,
         %c.5.i1 = const u64 1
         %t.3.i1 = add %t.2.i1, %c.5.i1
         %t.4.i1 = prove %t.3.i1, 1, 4294967296
-        %r.2.i1 = call @Rooms.reserve'u8.u8.u32.u32.u32.u32(%to, %t.4.i1, %from) -> (bool)
-        %t.5.i1 = not %r.2.i1
+        %c.i2.i1 = const u32 0
+        %c.2.i2.i1 = const bool false
+        %t.2.i2.i1 = load u64, %to + 8
+        %t.3.i2.i1 = le %t.4.i1, %t.2.i2.i1
+        %left.i2.i1, %result.i2.i1 = if guessed %t.3.i2.i1 -> (u32, bool) {
+          %c.5.i2.i1 = const bool true
+          %c.6.i2.i1 = const u32 3
+          yield %c.6.i2.i1, %c.5.i2.i1
+        } else {
+          yield %c.i2.i1, %c.2.i2.i1
+        }
+        %here.i2.i1 = eq %left.i2.i1, %c.i2.i1
+        %result.4.i2.i1 = if %here.i2.i1 -> (bool) {
+          %c.7.i2.i1 = const u64 2
+          %t.4.i2.i1 = mul %t.2.i2.i1, %c.7.i2.i1
+          %c.8.i2.i1 = const u64 8
+          %t.5.i2.i1 = max %t.4.i2.i1, %c.8.i2.i1
+          %t.6.i2.i1 = max %t.4.i1, %t.5.i2.i1
+          %t.7.i2.i1 = prove %t.6.i2.i1, 8, 18446744073709551615
+          %r.i2.i1 = call @Rooms.moved'u8.u8.u32.u32.u32.u32(%to, %t.7.i2.i1, %from) -> (bool)
+          %left.2.i2.i1, %result.2.i2.i1 = if guessed %r.i2.i1 -> (u32, bool) {
+            %c.9.i2.i1 = const bool true
+            %c.10.i2.i1 = const u32 3
+            yield %c.10.i2.i1, %c.9.i2.i1
+          } else {
+            yield %left.i2.i1, %result.i2.i1
+          }
+          %here.2.i2.i1 = eq %left.2.i2.i1, %c.i2.i1
+          %result.3.i2.i1 = if %here.2.i2.i1 -> (bool) {
+            %t.8.i2.i1 = ne %t.6.i2.i1, %t.4.i1
+            %t.9.i2.i1 = if %t.8.i2.i1 -> (bool) {
+              %least.2.i2.i1 = prove %t.4.i1, 1, 18446744073709551615
+              %r.2.i2.i1 = call @Rooms.moved'u8.u8.u32.u32.u32.u32(%to, %least.2.i2.i1, %from) -> (bool)
+              yield %r.2.i2.i1
+            } else {
+              yield %c.2.i2.i1
+            }
+            yield %t.9.i2.i1
+          } else {
+            yield %result.2.i2.i1
+          }
+          yield %result.3.i2.i1
+        } else {
+          yield %result.i2.i1
+        }
+        %t.5.i1 = not %result.4.i2.i1
         %left.2.i1, %result.2.i1 = if guessed %t.5.i1 -> (u32, bool) {
           %c.6.i1 = const u32 3
           yield %c.6.i1, %c.2.i1
@@ -63736,39 +62680,39 @@ fn @Words.tell(%to: ptr 24, %d'0: u8, %d'1: u8, %d'2: u32, %d'3: u32, %d'4: u32,
         }
         %here.2.i1 = eq %left.2.i1, %c.i1
         %result.3.i1 = if %here.2.i1 -> (bool) {
-          %c.i2.i1 = const u32 0
-          %c.2.i2.i1 = const bool false
-          %t.i2.i1 = load u32, %to + 16
-          %t.2.i2.i1 = load ptr, %to + 0
-          %t.3.i2.i1 = load u64, %to + 8
-          %t.4.i2.i1 = prove %t.3.i2.i1, 0, 4294967295
-          %t.5.i2.i1 = wrap u32, %t.4.i2.i1
-          %t.6.i2.i1 = ge %t.i2.i1, %t.5.i2.i1
-          %left.i2.i1, %result.i2.i1 = if guessed %t.6.i2.i1 -> (u32, bool) {
-            %c.5.i2.i1 = const u32 3
-            yield %c.5.i2.i1, %c.2.i2.i1
+          %c.i3.i1 = const u32 0
+          %c.2.i3.i1 = const bool false
+          %t.i3.i1 = load u32, %to + 16
+          %t.2.i3.i1 = load ptr, %to + 0
+          %t.3.i3.i1 = load u64, %to + 8
+          %t.4.i3.i1 = prove %t.3.i3.i1, 0, 4294967295
+          %t.5.i3.i1 = wrap u32, %t.4.i3.i1
+          %t.6.i3.i1 = ge %t.i3.i1, %t.5.i3.i1
+          %left.i3.i1, %result.i3.i1 = if guessed %t.6.i3.i1 -> (u32, bool) {
+            %c.5.i3.i1 = const u32 3
+            yield %c.5.i3.i1, %c.2.i3.i1
           } else {
-            yield %c.i2.i1, %c.2.i2.i1
+            yield %c.i3.i1, %c.2.i3.i1
           }
-          %here.i2.i1 = eq %left.i2.i1, %c.i2.i1
-          %result.2.i2.i1 = if %here.i2.i1 -> (bool) {
-            %t.7.i2.i1 = convert u64, %t.i2.i1
-            %p.i2.i1 = index %t.2.i2.i1, %t.7.i2.i1, 20
-            store %d'0, %p.i2.i1 + 0
-            store %d'1, %p.i2.i1 + 1
-            store %d'2, %p.i2.i1 + 4
-            store %d'3, %p.i2.i1 + 8
-            store %d'4, %p.i2.i1 + 12
-            store %d'5, %p.i2.i1 + 16
-            %c.6.i2.i1 = const u32 1
-            %t.8.i2.i1 = add %t.i2.i1, %c.6.i2.i1
-            store %t.8.i2.i1, %to + 16
-            %c.7.i2.i1 = const bool true
-            yield %c.7.i2.i1
+          %here.i3.i1 = eq %left.i3.i1, %c.i3.i1
+          %result.2.i3.i1 = if %here.i3.i1 -> (bool) {
+            %t.7.i3.i1 = convert u64, %t.i3.i1
+            %p.i3.i1 = index %t.2.i3.i1, %t.7.i3.i1, 20
+            store %d'0, %p.i3.i1 + 0
+            store %d'1, %p.i3.i1 + 1
+            store %d'2, %p.i3.i1 + 4
+            store %d'3, %p.i3.i1 + 8
+            store %d'4, %p.i3.i1 + 12
+            store %d'5, %p.i3.i1 + 16
+            %c.6.i3.i1 = const u32 1
+            %t.8.i3.i1 = add %t.i3.i1, %c.6.i3.i1
+            store %t.8.i3.i1, %to + 16
+            %c.7.i3.i1 = const bool true
+            yield %c.7.i3.i1
           } else {
-            yield %result.i2.i1
+            yield %result.i3.i1
           }
-          yield %result.2.i2.i1
+          yield %result.2.i3.i1
         } else {
           yield %result.2.i1
         }
@@ -68811,171 +67755,10 @@ fn @Words.scan(%source'0: ptr 1 by %source'1, %source'1: u64, %to: ptr 96, %from
   return %result.12
 }
 
-fn @Rooms.reserve'u64.u64.u32.u32(%of: ptr 24, %least: u64, %from: ptr 24) -> (bool) effect node {
-  %c = const u32 0
-  %c.2 = const bool false
-  %t = load ptr, %of + 0
-  %t.2 = load u64, %of + 8
-  %c.3 = const ptr null
-  %c.4 = const u64 0
-  %t.3 = le %least, %t.2
-  %left, %result = if guessed %t.3 -> (u32, bool) {
-    %c.5 = const bool true
-    %c.6 = const u32 3
-    yield %c.6, %c.5
-  } else {
-    yield %c, %c.2
-  }
-  %here = eq %left, %c
-  %result.14 = if %here -> (bool) {
-    %c.7 = const u64 2
-    %t.4 = mul %t.2, %c.7
-    %c.8 = const u64 8
-    %t.5 = max %t.4, %c.8
-    %t.6 = max %least, %t.5
-    %c.9 = const u64 4294967295
-    %t.7 = le %t.6, %c.9
-    %more.7, %more.8, %there.4 = if %t.7 -> (ptr, u64, bool) {
-      %p = index %c.3, %t.2, 24
-      %t.8 = convert u64, %p
-      %t.9 = le %t.8, %c.9
-      %more.5, %more.6, %there.3 = if %t.9 -> (ptr, u64, bool) {
-        %p.2 = index %c.3, %t.6, 24
-        %t.10 = convert u64, %p.2
-        %t.11 = le %t.10, %c.9
-        %more.3, %more.4, %there.2 = if %t.11 -> (ptr, u64, bool) {
-          %t.12 = load ptr, %from + 8
-          %t.13 = load ptr, %from + 16
-          %t.14 = prove %t.8, 0, 4294967295
-          %t.15 = prove %t.10, 0, 4294967295
-          %r = callptr puck %t.12(%t.13, %t, %t.14, %t.15) -> (ptr)
-          %t.16 = convert u64, %r
-          %t.17 = ne %t.16, %c.4
-          %more, %more.2, %there = if %t.17 -> (ptr, u64, bool) {
-            %c.10 = const bool true
-            yield %r, %t.6, %c.10
-          } else {
-            yield %c.3, %c.4, %c.2
-          }
-          yield %more, %more.2, %there
-        } else {
-          yield %c.3, %c.4, %c.2
-        }
-        yield %more.3, %more.4, %there.2
-      } else {
-        yield %c.3, %c.4, %c.2
-      }
-      yield %more.5, %more.6, %there.3
-    } else {
-      yield %c.3, %c.4, %c.2
-    }
-    %left.2, %result.2 = if %there.4 -> (u32, bool) {
-      store %more.7, %of + 0
-      store %more.8, %of + 8
-      %c.11 = const bool true
-      %c.12 = const u32 3
-      yield %c.12, %c.11
-    } else {
-      yield %left, %result
-    }
-    %here.2 = eq %left.2, %c
-    %result.13 = if %here.2 -> (bool) {
-      %t.18 = eq %t.6, %least
-      %left.3, %result.3 = if %t.18 -> (u32, bool) {
-        %c.13 = const u32 3
-        yield %c.13, %c.2
-      } else {
-        yield %left.2, %result.2
-      }
-      %here.3 = eq %left.3, %c
-      %result.12 = if %here.3 -> (bool) {
-        %t.19 = le %least, %c.9
-        %left.4, %result.4 = if %t.19 -> (u32, bool) {
-          yield %left.3, %result.3
-        } else {
-          %c.14 = const u32 3
-          yield %c.14, %c.2
-        }
-        %here.4 = eq %left.4, %c
-        %result.11 = if %here.4 -> (bool) {
-          %p.3 = index %c.3, %t.2, 24
-          %t.20 = convert u64, %p.3
-          %t.21 = le %t.20, %c.9
-          %left.5, %result.5 = if %t.21 -> (u32, bool) {
-            yield %left.4, %result.4
-          } else {
-            %c.15 = const u32 3
-            yield %c.15, %c.2
-          }
-          %here.5 = eq %left.5, %c
-          %result.10 = if %here.5 -> (bool) {
-            %p.4 = index %c.3, %least, 24
-            %t.22 = convert u64, %p.4
-            %t.23 = le %t.22, %c.9
-            %left.6, %result.6 = if %t.23 -> (u32, bool) {
-              yield %left.5, %result.5
-            } else {
-              %c.16 = const u32 3
-              yield %c.16, %c.2
-            }
-            %here.6 = eq %left.6, %c
-            %result.9 = if %here.6 -> (bool) {
-              %t.24 = load ptr, %from + 8
-              %t.25 = load ptr, %from + 16
-              %t.26 = prove %t.20, 0, 4294967295
-              %t.27 = prove %t.22, 0, 4294967295
-              %r.2 = callptr puck %t.24(%t.25, %t, %t.26, %t.27) -> (ptr)
-              %t.28 = convert u64, %r.2
-              %t.29 = ne %t.28, %c.4
-              %left.7, %result.7 = if %t.29 -> (u32, bool) {
-                yield %left.6, %result.6
-              } else {
-                %c.17 = const u32 3
-                yield %c.17, %c.2
-              }
-              %here.7 = eq %left.7, %c
-              %result.8 = if %here.7 -> (bool) {
-                store %r.2, %of + 0
-                store %least, %of + 8
-                %c.18 = const bool true
-                yield %c.18
-              } else {
-                yield %result.7
-              }
-              yield %result.8
-            } else {
-              yield %result.6
-            }
-            yield %result.9
-          } else {
-            yield %result.5
-          }
-          yield %result.10
-        } else {
-          yield %result.4
-        }
-        yield %result.11
-      } else {
-        yield %result.3
-      }
-      yield %result.12
-    } else {
-      yield %result.2
-    }
-    yield %result.13
-  } else {
-    yield %result
-  }
-  return %result.14
-}
-
 fn @Rooms.reserve'u32(%of: ptr 24, %least: u64, %from: ptr 24) -> (bool) effect node {
   %c = const u32 0
   %c.2 = const bool false
-  %t = load ptr, %of + 0
   %t.2 = load u64, %of + 8
-  %c.3 = const ptr null
-  %c.4 = const u64 0
   %t.3 = le %least, %t.2
   %left, %result = if guessed %t.3 -> (u32, bool) {
     %c.5 = const bool true
@@ -68985,146 +67768,40 @@ fn @Rooms.reserve'u32(%of: ptr 24, %least: u64, %from: ptr 24) -> (bool) effect 
     yield %c, %c.2
   }
   %here = eq %left, %c
-  %result.14 = if %here -> (bool) {
+  %result.4 = if %here -> (bool) {
     %c.7 = const u64 2
     %t.4 = mul %t.2, %c.7
     %c.8 = const u64 8
     %t.5 = max %t.4, %c.8
     %t.6 = max %least, %t.5
-    %c.9 = const u64 4294967295
-    %t.7 = le %t.6, %c.9
-    %more.7, %more.8, %there.4 = if %t.7 -> (ptr, u64, bool) {
-      %p = index %c.3, %t.2, 4
-      %t.8 = convert u64, %p
-      %t.9 = le %t.8, %c.9
-      %more.5, %more.6, %there.3 = if %t.9 -> (ptr, u64, bool) {
-        %p.2 = index %c.3, %t.6, 4
-        %t.10 = convert u64, %p.2
-        %t.11 = le %t.10, %c.9
-        %more.3, %more.4, %there.2 = if %t.11 -> (ptr, u64, bool) {
-          %t.12 = load ptr, %from + 8
-          %t.13 = load ptr, %from + 16
-          %t.14 = prove %t.8, 0, 4294967295
-          %t.15 = prove %t.10, 0, 4294967295
-          %r = callptr puck %t.12(%t.13, %t, %t.14, %t.15) -> (ptr)
-          %t.16 = convert u64, %r
-          %t.17 = ne %t.16, %c.4
-          %more, %more.2, %there = if %t.17 -> (ptr, u64, bool) {
-            %c.10 = const bool true
-            yield %r, %t.6, %c.10
-          } else {
-            yield %c.3, %c.4, %c.2
-          }
-          yield %more, %more.2, %there
-        } else {
-          yield %c.3, %c.4, %c.2
-        }
-        yield %more.3, %more.4, %there.2
-      } else {
-        yield %c.3, %c.4, %c.2
-      }
-      yield %more.5, %more.6, %there.3
-    } else {
-      yield %c.3, %c.4, %c.2
-    }
-    %left.2, %result.2 = if %there.4 -> (u32, bool) {
-      store %more.7, %of + 0
-      store %more.8, %of + 8
-      %c.11 = const bool true
-      %c.12 = const u32 3
-      yield %c.12, %c.11
+    %t.7 = prove %t.6, 8, 18446744073709551615
+    %r = call @Rooms.moved'u32(%of, %t.7, %from) -> (bool)
+    %left.2, %result.2 = if guessed %r -> (u32, bool) {
+      %c.9 = const bool true
+      %c.10 = const u32 3
+      yield %c.10, %c.9
     } else {
       yield %left, %result
     }
     %here.2 = eq %left.2, %c
-    %result.13 = if %here.2 -> (bool) {
-      %t.18 = eq %t.6, %least
-      %left.3, %result.3 = if %t.18 -> (u32, bool) {
-        %c.13 = const u32 3
-        yield %c.13, %c.2
+    %result.3 = if %here.2 -> (bool) {
+      %t.8 = ne %t.6, %least
+      %t.9 = if %t.8 -> (bool) {
+        %least.2 = prove %least, 1, 18446744073709551615
+        %r.2 = call @Rooms.moved'u32(%of, %least.2, %from) -> (bool)
+        yield %r.2
       } else {
-        yield %left.2, %result.2
+        yield %c.2
       }
-      %here.3 = eq %left.3, %c
-      %result.12 = if %here.3 -> (bool) {
-        %t.19 = le %least, %c.9
-        %left.4, %result.4 = if %t.19 -> (u32, bool) {
-          yield %left.3, %result.3
-        } else {
-          %c.14 = const u32 3
-          yield %c.14, %c.2
-        }
-        %here.4 = eq %left.4, %c
-        %result.11 = if %here.4 -> (bool) {
-          %p.3 = index %c.3, %t.2, 4
-          %t.20 = convert u64, %p.3
-          %t.21 = le %t.20, %c.9
-          %left.5, %result.5 = if %t.21 -> (u32, bool) {
-            yield %left.4, %result.4
-          } else {
-            %c.15 = const u32 3
-            yield %c.15, %c.2
-          }
-          %here.5 = eq %left.5, %c
-          %result.10 = if %here.5 -> (bool) {
-            %p.4 = index %c.3, %least, 4
-            %t.22 = convert u64, %p.4
-            %t.23 = le %t.22, %c.9
-            %left.6, %result.6 = if %t.23 -> (u32, bool) {
-              yield %left.5, %result.5
-            } else {
-              %c.16 = const u32 3
-              yield %c.16, %c.2
-            }
-            %here.6 = eq %left.6, %c
-            %result.9 = if %here.6 -> (bool) {
-              %t.24 = load ptr, %from + 8
-              %t.25 = load ptr, %from + 16
-              %t.26 = prove %t.20, 0, 4294967295
-              %t.27 = prove %t.22, 0, 4294967295
-              %r.2 = callptr puck %t.24(%t.25, %t, %t.26, %t.27) -> (ptr)
-              %t.28 = convert u64, %r.2
-              %t.29 = ne %t.28, %c.4
-              %left.7, %result.7 = if %t.29 -> (u32, bool) {
-                yield %left.6, %result.6
-              } else {
-                %c.17 = const u32 3
-                yield %c.17, %c.2
-              }
-              %here.7 = eq %left.7, %c
-              %result.8 = if %here.7 -> (bool) {
-                store %r.2, %of + 0
-                store %least, %of + 8
-                %c.18 = const bool true
-                yield %c.18
-              } else {
-                yield %result.7
-              }
-              yield %result.8
-            } else {
-              yield %result.6
-            }
-            yield %result.9
-          } else {
-            yield %result.5
-          }
-          yield %result.10
-        } else {
-          yield %result.4
-        }
-        yield %result.11
-      } else {
-        yield %result.3
-      }
-      yield %result.12
+      yield %t.9
     } else {
       yield %result.2
     }
-    yield %result.13
+    yield %result.3
   } else {
     yield %result
   }
-  return %result.14
+  return %result.4
 }
 
 fn @Rooms.push_all'u8.u8.u32.u32.u32.u32(%to: ptr 24, %items'0: ptr 20 by %items'1, %items'1: u64, %from: ptr 24) -> (bool) effect node {
@@ -69134,8 +67811,52 @@ fn @Rooms.push_all'u8.u8.u32.u32.u32.u32(%to: ptr 24, %items'0: ptr 20 by %items
   %t.2 = convert u64, %t
   %t.3 = add %t.2, %items'1
   %t.4 = prove %t.3, 0, 8589934590
-  %r = call @Rooms.reserve'u8.u8.u32.u32.u32.u32(%to, %t.4, %from) -> (bool)
-  %t.5 = not %r
+  %c.i1 = const u32 0
+  %c.2.i1 = const bool false
+  %t.2.i1 = load u64, %to + 8
+  %t.3.i1 = le %t.4, %t.2.i1
+  %left.i1, %result.i1 = if guessed %t.3.i1 -> (u32, bool) {
+    %c.5.i1 = const bool true
+    %c.6.i1 = const u32 3
+    yield %c.6.i1, %c.5.i1
+  } else {
+    yield %c.i1, %c.2.i1
+  }
+  %here.i1 = eq %left.i1, %c.i1
+  %result.4.i1 = if %here.i1 -> (bool) {
+    %c.7.i1 = const u64 2
+    %t.4.i1 = mul %t.2.i1, %c.7.i1
+    %c.8.i1 = const u64 8
+    %t.5.i1 = max %t.4.i1, %c.8.i1
+    %t.6.i1 = max %t.4, %t.5.i1
+    %t.7.i1 = prove %t.6.i1, 8, 18446744073709551615
+    %r.i1 = call @Rooms.moved'u8.u8.u32.u32.u32.u32(%to, %t.7.i1, %from) -> (bool)
+    %left.2.i1, %result.2.i1 = if guessed %r.i1 -> (u32, bool) {
+      %c.9.i1 = const bool true
+      %c.10.i1 = const u32 3
+      yield %c.10.i1, %c.9.i1
+    } else {
+      yield %left.i1, %result.i1
+    }
+    %here.2.i1 = eq %left.2.i1, %c.i1
+    %result.3.i1 = if %here.2.i1 -> (bool) {
+      %t.8.i1 = ne %t.6.i1, %t.4
+      %t.9.i1 = if %t.8.i1 -> (bool) {
+        %least.2.i1 = prove %t.4, 1, 18446744073709551615
+        %r.2.i1 = call @Rooms.moved'u8.u8.u32.u32.u32.u32(%to, %least.2.i1, %from) -> (bool)
+        yield %r.2.i1
+      } else {
+        yield %c.2.i1
+      }
+      yield %t.9.i1
+    } else {
+      yield %result.2.i1
+    }
+    yield %result.3.i1
+  } else {
+    yield %result.i1
+  }
+  %t.5 = not %result.4.i1
   %left, %result = if guessed %t.5 -> (u32, bool) {
     %c.3 = const u32 3
     yield %c.3, %c.2
@@ -69144,93 +67865,93 @@ fn @Rooms.push_all'u8.u8.u32.u32.u32.u32(%to: ptr 24, %items'0: ptr 20 by %items
   }
   %here = eq %left, %c
   %result.2 = if %here -> (bool) {
-    %to.i1 = offset %to + 0 holds 24
-    %items'0.i1 = offset %items'0 + 0 holds 20 by %items'1
-    %c.i1 = const u32 0
-    %c.2.i1 = const bool false
-    %t.i1 = load u32, %to.i1 + 16
-    %t.2.i1 = load ptr, %to.i1 + 0
-    %t.3.i1 = load u64, %to.i1 + 8
-    %c.4.i1 = const u64 0
-    %t.4.i1 = convert u64, %t.i1
-    %t.5.i1 = add %t.4.i1, %items'1
-    %t.6.i1 = gt %t.5.i1, %t.3.i1
-    %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
-      %c.5.i1 = const u32 3
-      yield %c.5.i1, %c.2.i1
+    %to.i2 = offset %to + 0 holds 24
+    %items'0.i2 = offset %items'0 + 0 holds 20 by %items'1
+    %c.i2 = const u32 0
+    %c.2.i2 = const bool false
+    %t.i2 = load u32, %to.i2 + 16
+    %t.2.i2 = load ptr, %to.i2 + 0
+    %t.3.i2 = load u64, %to.i2 + 8
+    %c.4.i2 = const u64 0
+    %t.4.i2 = convert u64, %t.i2
+    %t.5.i2 = add %t.4.i2, %items'1
+    %t.6.i2 = gt %t.5.i2, %t.3.i2
+    %left.i2, %result.i2 = if guessed %t.6.i2 -> (u32, bool) {
+      %c.5.i2 = const u32 3
+      yield %c.5.i2, %c.2.i2
     } else {
-      yield %c.i1, %c.2.i1
+      yield %c.i2, %c.2.i2
     }
-    %here.i1 = eq %left.i1, %c.i1
-    %result.8.i1 = if %here.i1 -> (bool) {
-      %any.i1 = lt %c.4.i1, %items'1
-      %left.5.i1, %result.6.i1 = if %any.i1 -> (u32, bool) {
-        %i.5.i1, %left.4.i1, %result.5.i1 = loop bound 4294967295 ends carry(%i.i1: u64 = %c.4.i1, %left.2.i1: u32 = %left.i1, %result.2.i1: bool = %result.i1) -> (u64, u32, bool) {
-          %i.2.i1 = prove %i.i1, 0, 4294967294
-          %t.7.i1 = wrap u32, %i.2.i1
-          %t.8.i1 = add %t.i1, %t.7.i1
-          %t.9.i1 = convert u64, %t.8.i1
-          %t.10.i1 = lt %t.9.i1, %t.3.i1
-          %left.3.i1, %result.3.i1 = if %t.10.i1 -> (u32, bool) {
-            yield %c.i1, %result.2.i1
+    %here.i2 = eq %left.i2, %c.i2
+    %result.8.i2 = if %here.i2 -> (bool) {
+      %any.i2 = lt %c.4.i2, %items'1
+      %left.5.i2, %result.6.i2 = if %any.i2 -> (u32, bool) {
+        %i.5.i2, %left.4.i2, %result.5.i2 = loop bound 4294967295 ends carry(%i.i2: u64 = %c.4.i2, %left.2.i2: u32 = %left.i2, %result.2.i2: bool = %result.i2) -> (u64, u32, bool) {
+          %i.2.i2 = prove %i.i2, 0, 4294967294
+          %t.7.i2 = wrap u32, %i.2.i2
+          %t.8.i2 = add %t.i2, %t.7.i2
+          %t.9.i2 = convert u64, %t.8.i2
+          %t.10.i2 = lt %t.9.i2, %t.3.i2
+          %left.3.i2, %result.3.i2 = if %t.10.i2 -> (u32, bool) {
+            yield %c.i2, %result.2.i2
           } else {
-            %c.6.i1 = const u32 3
-            yield %c.6.i1, %c.2.i1
+            %c.6.i2 = const u32 3
+            yield %c.6.i2, %c.2.i2
           }
-          %here.2.i1 = eq %left.3.i1, %c.i1
-          if %here.2.i1 {
-            %p.i1 = index %items'0.i1, %i.i1, 20
-            %t.11.0.i1 = load u8, %p.i1 + 0
-            %t.11.1.i1 = load u8, %p.i1 + 1
-            %t.11.2.i1 = load u32, %p.i1 + 4
-            %t.11.3.i1 = load u32, %p.i1 + 8
-            %t.11.4.i1 = load u32, %p.i1 + 12
-            %t.11.5.i1 = load u32, %p.i1 + 16
-            %t.12.i1 = convert u64, %t.8.i1
-            %p.2.i1 = index %t.2.i1, %t.12.i1, 20
-            store %t.11.0.i1, %p.2.i1 + 0
-            store %t.11.1.i1, %p.2.i1 + 1
-            store %t.11.2.i1, %p.2.i1 + 4
-            store %t.11.3.i1, %p.2.i1 + 8
-            store %t.11.4.i1, %p.2.i1 + 12
-            store %t.11.5.i1, %p.2.i1 + 16
+          %here.2.i2 = eq %left.3.i2, %c.i2
+          if %here.2.i2 {
+            %p.i2 = index %items'0.i2, %i.i2, 20
+            %t.11.0.i2 = load u8, %p.i2 + 0
+            %t.11.1.i2 = load u8, %p.i2 + 1
+            %t.11.2.i2 = load u32, %p.i2 + 4
+            %t.11.3.i2 = load u32, %p.i2 + 8
+            %t.11.4.i2 = load u32, %p.i2 + 12
+            %t.11.5.i2 = load u32, %p.i2 + 16
+            %t.12.i2 = convert u64, %t.8.i2
+            %p.2.i2 = index %t.2.i2, %t.12.i2, 20
+            store %t.11.0.i2, %p.2.i2 + 0
+            store %t.11.1.i2, %p.2.i2 + 1
+            store %t.11.2.i2, %p.2.i2 + 4
+            store %t.11.3.i2, %p.2.i2 + 8
+            store %t.11.4.i2, %p.2.i2 + 12
+            store %t.11.5.i2, %p.2.i2 + 16
             yield
           }
-          %c.8.i1 = const u32 2
-          %stays.i1 = lt %left.3.i1, %c.8.i1
-          %more.2.i1, %i.4.i1, %result.4.i1 = if %stays.i1 -> (bool, u64, bool) {
-            %c.9.i1 = const u64 1
-            %i.3.i1 = add %i.i1, %c.9.i1
-            %more.i1 = lt %i.3.i1, %items'1
-            yield %more.i1, %i.3.i1, %result.3.i1
+          %c.8.i2 = const u32 2
+          %stays.i2 = lt %left.3.i2, %c.8.i2
+          %more.2.i2, %i.4.i2, %result.4.i2 = if %stays.i2 -> (bool, u64, bool) {
+            %c.9.i2 = const u64 1
+            %i.3.i2 = add %i.i2, %c.9.i2
+            %more.i2 = lt %i.3.i2, %items'1
+            yield %more.i2, %i.3.i2, %result.3.i2
           } else {
-            yield %c.2.i1, %i.i1, %result.3.i1
+            yield %c.2.i2, %i.i2, %result.3.i2
           }
-          next %i.4.i1, %left.3.i1, %result.4.i1 while %more.2.i1
+          next %i.4.i2, %left.3.i2, %result.4.i2 while %more.2.i2
         }
-        yield %left.4.i1, %result.5.i1
+        yield %left.4.i2, %result.5.i2
       } else {
-        yield %left.i1, %result.i1
+        yield %left.i2, %result.i2
       }
-      %c.10.i1 = const u32 3
-      %returned.i1 = eq %left.5.i1, %c.10.i1
-      %left.6.i1 = select %returned.i1, %c.10.i1, %c.i1
-      %here.3.i1 = eq %left.6.i1, %c.i1
-      %result.7.i1 = if %here.3.i1 -> (bool) {
-        %items'1.2.i1 = prove %items'1, 0, 4294967295
-        %t.13.i1 = wrap u32, %items'1.2.i1
-        %t.14.i1 = add %t.i1, %t.13.i1
-        store %t.14.i1, %to.i1 + 16
-        %c.11.i1 = const bool true
-        yield %c.11.i1
+      %c.10.i2 = const u32 3
+      %returned.i2 = eq %left.5.i2, %c.10.i2
+      %left.6.i2 = select %returned.i2, %c.10.i2, %c.i2
+      %here.3.i2 = eq %left.6.i2, %c.i2
+      %result.7.i2 = if %here.3.i2 -> (bool) {
+        %items'1.2.i2 = prove %items'1, 0, 4294967295
+        %t.13.i2 = wrap u32, %items'1.2.i2
+        %t.14.i2 = add %t.i2, %t.13.i2
+        store %t.14.i2, %to.i2 + 16
+        %c.11.i2 = const bool true
+        yield %c.11.i2
       } else {
-        yield %result.6.i1
+        yield %result.6.i2
       }
-      yield %result.7.i1
+      yield %result.7.i2
     } else {
-      yield %result.i1
+      yield %result.i2
     }
-    yield %result.8.i1
+    yield %result.8.i2
   } else {
     yield %result
   }
@@ -69453,7 +68174,155 @@ fn @Files.kept'u32.u32.u32(%items'0: ptr 12 by %items'1, %items'1: u64, %own: pt
   return %result.11, %result.12
 }
 
-fn @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%to: ptr 24, %item.0: u8, %item.1: bool, %item.2: bool, %item.3: u32, %item.4: u32, %item.5: u32, %item.6: i32, %from: ptr 24) -> (bool) effect node {
+fn @Rooms.reserve'u8(%of: ptr 24, %least: u64, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %t.2 = load u64, %of + 8
+  %t.3 = le %least, %t.2
+  %left, %result = if guessed %t.3 -> (u32, bool) {
+    %c.5 = const bool true
+    %c.6 = const u32 3
+    yield %c.6, %c.5
+  } else {
+    yield %c, %c.2
+  }
+  %here = eq %left, %c
+  %result.4 = if %here -> (bool) {
+    %c.7 = const u64 2
+    %t.4 = mul %t.2, %c.7
+    %c.8 = const u64 8
+    %t.5 = max %t.4, %c.8
+    %t.6 = max %least, %t.5
+    %t.7 = prove %t.6, 8, 18446744073709551615
+    %r = call @Rooms.moved'u8(%of, %t.7, %from) -> (bool)
+    %left.2, %result.2 = if guessed %r -> (u32, bool) {
+      %c.9 = const bool true
+      %c.10 = const u32 3
+      yield %c.10, %c.9
+    } else {
+      yield %left, %result
+    }
+    %here.2 = eq %left.2, %c
+    %result.3 = if %here.2 -> (bool) {
+      %t.8 = ne %t.6, %least
+      %t.9 = if %t.8 -> (bool) {
+        %least.2 = prove %least, 1, 18446744073709551615
+        %r.2 = call @Rooms.moved'u8(%of, %least.2, %from) -> (bool)
+        yield %r.2
+      } else {
+        yield %c.2
+      }
+      yield %t.9
+    } else {
+      yield %result.2
+    }
+    yield %result.3
+  } else {
+    yield %result
+  }
+  return %result.4
+}
+
+fn @Rooms.reserve'u32.u32.u32(%of: ptr 24, %least: u64, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %t.2 = load u64, %of + 8
+  %t.3 = le %least, %t.2
+  %left, %result = if guessed %t.3 -> (u32, bool) {
+    %c.5 = const bool true
+    %c.6 = const u32 3
+    yield %c.6, %c.5
+  } else {
+    yield %c, %c.2
+  }
+  %here = eq %left, %c
+  %result.4 = if %here -> (bool) {
+    %c.7 = const u64 2
+    %t.4 = mul %t.2, %c.7
+    %c.8 = const u64 8
+    %t.5 = max %t.4, %c.8
+    %t.6 = max %least, %t.5
+    %t.7 = prove %t.6, 8, 18446744073709551615
+    %r = call @Rooms.moved'u32.u32.u32(%of, %t.7, %from) -> (bool)
+    %left.2, %result.2 = if guessed %r -> (u32, bool) {
+      %c.9 = const bool true
+      %c.10 = const u32 3
+      yield %c.10, %c.9
+    } else {
+      yield %left, %result
+    }
+    %here.2 = eq %left.2, %c
+    %result.3 = if %here.2 -> (bool) {
+      %t.8 = ne %t.6, %least
+      %t.9 = if %t.8 -> (bool) {
+        %least.2 = prove %least, 1, 18446744073709551615
+        %r.2 = call @Rooms.moved'u32.u32.u32(%of, %least.2, %from) -> (bool)
+        yield %r.2
+      } else {
+        yield %c.2
+      }
+      yield %t.9
+    } else {
+      yield %result.2
+    }
+    yield %result.3
+  } else {
+    yield %result
+  }
+  return %result.4
+}
+
+fn @Lists.set'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%of: ptr 24, %index: u32, %item.0: u8, %item.1: u8, %item.2: bool, %item.3: u32, %item.4: u32, %item.5: u32, %item.6: u32, %item.7: u32, %item.8: u32, %item.9: u32, %item.10: u32) -> (bool) effect sim {
+  %c = const u32 0
+  %c.2 = const bool false
+  %t = load u32, %of + 16
+  %t.2 = ge %index, %t
+  %left, %result = if guessed %t.2 -> (u32, bool) {
+    %c.3 = const u32 3
+    yield %c.3, %c.2
+  } else {
+    yield %c, %c.2
+  }
+  %here = eq %left, %c
+  %result.4 = if %here -> (bool) {
+    %t.3 = load ptr, %of + 0
+    %t.4 = load u64, %of + 8
+    %t.5 = convert u64, %index
+    %t.6 = lt %t.5, %t.4
+    %left.2, %result.2 = if %t.6 -> (u32, bool) {
+      yield %left, %result
+    } else {
+      %c.6 = const u32 3
+      yield %c.6, %c.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.3 = if %here.2 -> (bool) {
+      %t.7 = convert u64, %index
+      %p = index %t.3, %t.7, 36
+      store %item.0, %p + 0
+      store %item.1, %p + 1
+      store %item.2, %p + 2
+      store %item.3, %p + 4
+      store %item.4, %p + 8
+      store %item.5, %p + 12
+      store %item.6, %p + 16
+      store %item.7, %p + 20
+      store %item.8, %p + 24
+      store %item.9, %p + 28
+      store %item.10, %p + 32
+      %c.7 = const bool true
+      yield %c.7
+    } else {
+      yield %result.2
+    }
+    yield %result.3
+  } else {
+    yield %result
+  }
+  return %result.4
+}
+
+fn @Rooms.push'u32.u32(%to: ptr 24, %item.0: u32, %item.1: u32, %from: ptr 24) -> (bool) effect node {
   %c = const u32 0
   %c.2 = const bool false
   %c.i1 = const u32 0
@@ -69473,14 +68342,9 @@ fn @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%to: ptr 24, %item.0: u8, %item.1: b
   %here.i1 = eq %left.i1, %c.i1
   %result.2.i1 = if %here.i1 -> (bool) {
     %t.7.i1 = convert u64, %t.i1
-    %p.i1 = index %t.2.i1, %t.7.i1, 20
+    %p.i1 = index %t.2.i1, %t.7.i1, 8
     store %item.0, %p.i1 + 0
-    store %item.1, %p.i1 + 1
-    store %item.2, %p.i1 + 2
-    store %item.3, %p.i1 + 4
-    store %item.4, %p.i1 + 8
-    store %item.5, %p.i1 + 12
-    store %item.6, %p.i1 + 16
+    store %item.1, %p.i1 + 4
     %c.6.i1 = const u32 1
     %t.8.i1 = add %t.i1, %c.6.i1
     store %t.8.i1, %to + 16
@@ -69505,10 +68369,7 @@ fn @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%to: ptr 24, %item.0: u8, %item.1: b
     %t.4 = prove %t.3, 1, 4294967296
     %c.i2 = const u32 0
     %c.2.i2 = const bool false
-    %t.i2 = load ptr, %to + 0
     %t.2.i2 = load u64, %to + 8
-    %c.3.i2 = const ptr null
-    %c.4.i2 = const u64 0
     %t.3.i2 = le %t.4, %t.2.i2
     %left.i2, %result.i2 = if guessed %t.3.i2 -> (u32, bool) {
       %c.5.i2 = const bool true
@@ -69518,146 +68379,40 @@ fn @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%to: ptr 24, %item.0: u8, %item.1: b
       yield %c.i2, %c.2.i2
     }
     %here.i2 = eq %left.i2, %c.i2
-    %result.14.i2 = if %here.i2 -> (bool) {
+    %result.4.i2 = if %here.i2 -> (bool) {
       %c.7.i2 = const u64 2
       %t.4.i2 = mul %t.2.i2, %c.7.i2
       %c.8.i2 = const u64 8
       %t.5.i2 = max %t.4.i2, %c.8.i2
       %t.6.i2 = max %t.4, %t.5.i2
-      %c.9.i2 = const u64 4294967295
-      %t.7.i2 = le %t.6.i2, %c.9.i2
-      %more.7.i2, %more.8.i2, %there.4.i2 = if %t.7.i2 -> (ptr, u64, bool) {
-        %p.i2 = index %c.3.i2, %t.2.i2, 20
-        %t.8.i2 = convert u64, %p.i2
-        %t.9.i2 = le %t.8.i2, %c.9.i2
-        %more.5.i2, %more.6.i2, %there.3.i2 = if %t.9.i2 -> (ptr, u64, bool) {
-          %p.2.i2 = index %c.3.i2, %t.6.i2, 20
-          %t.10.i2 = convert u64, %p.2.i2
-          %t.11.i2 = le %t.10.i2, %c.9.i2
-          %more.3.i2, %more.4.i2, %there.2.i2 = if %t.11.i2 -> (ptr, u64, bool) {
-            %t.12.i2 = load ptr, %from + 8
-            %t.13.i2 = load ptr, %from + 16
-            %t.14.i2 = prove %t.8.i2, 0, 4294967295
-            %t.15.i2 = prove %t.10.i2, 0, 4294967295
-            %r.i2 = callptr puck %t.12.i2(%t.13.i2, %t.i2, %t.14.i2, %t.15.i2) -> (ptr)
-            %t.16.i2 = convert u64, %r.i2
-            %t.17.i2 = ne %t.16.i2, %c.4.i2
-            %more.i2, %more.2.i2, %there.i2 = if %t.17.i2 -> (ptr, u64, bool) {
-              %c.10.i2 = const bool true
-              yield %r.i2, %t.6.i2, %c.10.i2
-            } else {
-              yield %c.3.i2, %c.4.i2, %c.2.i2
-            }
-            yield %more.i2, %more.2.i2, %there.i2
-          } else {
-            yield %c.3.i2, %c.4.i2, %c.2.i2
-          }
-          yield %more.3.i2, %more.4.i2, %there.2.i2
-        } else {
-          yield %c.3.i2, %c.4.i2, %c.2.i2
-        }
-        yield %more.5.i2, %more.6.i2, %there.3.i2
-      } else {
-        yield %c.3.i2, %c.4.i2, %c.2.i2
-      }
-      %left.2.i2, %result.2.i2 = if %there.4.i2 -> (u32, bool) {
-        store %more.7.i2, %to + 0
-        store %more.8.i2, %to + 8
-        %c.11.i2 = const bool true
-        %c.12.i2 = const u32 3
-        yield %c.12.i2, %c.11.i2
+      %t.7.i2 = prove %t.6.i2, 8, 18446744073709551615
+      %r.i2 = call @Rooms.moved'u32.u32(%to, %t.7.i2, %from) -> (bool)
+      %left.2.i2, %result.2.i2 = if guessed %r.i2 -> (u32, bool) {
+        %c.9.i2 = const bool true
+        %c.10.i2 = const u32 3
+        yield %c.10.i2, %c.9.i2
       } else {
         yield %left.i2, %result.i2
       }
       %here.2.i2 = eq %left.2.i2, %c.i2
-      %result.13.i2 = if %here.2.i2 -> (bool) {
-        %t.18.i2 = eq %t.6.i2, %t.4
-        %left.3.i2, %result.3.i2 = if %t.18.i2 -> (u32, bool) {
-          %c.13.i2 = const u32 3
-          yield %c.13.i2, %c.2.i2
+      %result.3.i2 = if %here.2.i2 -> (bool) {
+        %t.8.i2 = ne %t.6.i2, %t.4
+        %t.9.i2 = if %t.8.i2 -> (bool) {
+          %least.2.i2 = prove %t.4, 1, 18446744073709551615
+          %r.2.i2 = call @Rooms.moved'u32.u32(%to, %least.2.i2, %from) -> (bool)
+          yield %r.2.i2
         } else {
-          yield %left.2.i2, %result.2.i2
+          yield %c.2.i2
         }
-        %here.3.i2 = eq %left.3.i2, %c.i2
-        %result.12.i2 = if %here.3.i2 -> (bool) {
-          %t.19.i2 = le %t.4, %c.9.i2
-          %left.4.i2, %result.4.i2 = if %t.19.i2 -> (u32, bool) {
-            yield %left.3.i2, %result.3.i2
-          } else {
-            %c.14.i2 = const u32 3
-            yield %c.14.i2, %c.2.i2
-          }
-          %here.4.i2 = eq %left.4.i2, %c.i2
-          %result.11.i2 = if %here.4.i2 -> (bool) {
-            %p.3.i2 = index %c.3.i2, %t.2.i2, 20
-            %t.20.i2 = convert u64, %p.3.i2
-            %t.21.i2 = le %t.20.i2, %c.9.i2
-            %left.5.i2, %result.5.i2 = if %t.21.i2 -> (u32, bool) {
-              yield %left.4.i2, %result.4.i2
-            } else {
-              %c.15.i2 = const u32 3
-              yield %c.15.i2, %c.2.i2
-            }
-            %here.5.i2 = eq %left.5.i2, %c.i2
-            %result.10.i2 = if %here.5.i2 -> (bool) {
-              %p.4.i2 = index %c.3.i2, %t.4, 20
-              %t.22.i2 = convert u64, %p.4.i2
-              %t.23.i2 = le %t.22.i2, %c.9.i2
-              %left.6.i2, %result.6.i2 = if %t.23.i2 -> (u32, bool) {
-                yield %left.5.i2, %result.5.i2
-              } else {
-                %c.16.i2 = const u32 3
-                yield %c.16.i2, %c.2.i2
-              }
-              %here.6.i2 = eq %left.6.i2, %c.i2
-              %result.9.i2 = if %here.6.i2 -> (bool) {
-                %t.24.i2 = load ptr, %from + 8
-                %t.25.i2 = load ptr, %from + 16
-                %t.26.i2 = prove %t.20.i2, 0, 4294967295
-                %t.27.i2 = prove %t.22.i2, 0, 4294967295
-                %r.2.i2 = callptr puck %t.24.i2(%t.25.i2, %t.i2, %t.26.i2, %t.27.i2) -> (ptr)
-                %t.28.i2 = convert u64, %r.2.i2
-                %t.29.i2 = ne %t.28.i2, %c.4.i2
-                %left.7.i2, %result.7.i2 = if %t.29.i2 -> (u32, bool) {
-                  yield %left.6.i2, %result.6.i2
-                } else {
-                  %c.17.i2 = const u32 3
-                  yield %c.17.i2, %c.2.i2
-                }
-                %here.7.i2 = eq %left.7.i2, %c.i2
-                %result.8.i2 = if %here.7.i2 -> (bool) {
-                  store %r.2.i2, %to + 0
-                  store %t.4, %to + 8
-                  %c.18.i2 = const bool true
-                  yield %c.18.i2
-                } else {
-                  yield %result.7.i2
-                }
-                yield %result.8.i2
-              } else {
-                yield %result.6.i2
-              }
-              yield %result.9.i2
-            } else {
-              yield %result.5.i2
-            }
-            yield %result.10.i2
-          } else {
-            yield %result.4.i2
-          }
-          yield %result.11.i2
-        } else {
-          yield %result.3.i2
-        }
-        yield %result.12.i2
+        yield %t.9.i2
       } else {
         yield %result.2.i2
       }
-      yield %result.13.i2
+      yield %result.3.i2
     } else {
       yield %result.i2
     }
-    %t.5 = not %result.14.i2
+    %t.5 = not %result.4.i2
     %left.2, %result.2 = if guessed %t.5 -> (u32, bool) {
       %c.6 = const u32 3
       yield %c.6, %c.2
@@ -69683,14 +68438,287 @@ fn @Rooms.push'u8.bool.bool.u32.u32.u32.i32(%to: ptr 24, %item.0: u8, %item.1: b
       %here.i3 = eq %left.i3, %c.i3
       %result.2.i3 = if %here.i3 -> (bool) {
         %t.7.i3 = convert u64, %t.i3
-        %p.i3 = index %t.2.i3, %t.7.i3, 20
+        %p.i3 = index %t.2.i3, %t.7.i3, 8
         store %item.0, %p.i3 + 0
-        store %item.1, %p.i3 + 1
-        store %item.2, %p.i3 + 2
-        store %item.3, %p.i3 + 4
-        store %item.4, %p.i3 + 8
-        store %item.5, %p.i3 + 12
-        store %item.6, %p.i3 + 16
+        store %item.1, %p.i3 + 4
+        %c.6.i3 = const u32 1
+        %t.8.i3 = add %t.i3, %c.6.i3
+        store %t.8.i3, %to + 16
+        %c.7.i3 = const bool true
+        yield %c.7.i3
+      } else {
+        yield %result.i3
+      }
+      yield %result.2.i3
+    } else {
+      yield %result.2
+    }
+    yield %result.3
+  } else {
+    yield %result
+  }
+  return %result.4
+}
+
+fn @Rooms.push'i32(%to: ptr 24, %item: i32, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %c.i1 = const u32 0
+  %c.2.i1 = const bool false
+  %t.i1 = load u32, %to + 16
+  %t.2.i1 = load ptr, %to + 0
+  %t.3.i1 = load u64, %to + 8
+  %t.4.i1 = prove %t.3.i1, 0, 4294967295
+  %t.5.i1 = wrap u32, %t.4.i1
+  %t.6.i1 = ge %t.i1, %t.5.i1
+  %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
+    %c.5.i1 = const u32 3
+    yield %c.5.i1, %c.2.i1
+  } else {
+    yield %c.i1, %c.2.i1
+  }
+  %here.i1 = eq %left.i1, %c.i1
+  %result.2.i1 = if %here.i1 -> (bool) {
+    %t.7.i1 = convert u64, %t.i1
+    %p.i1 = index %t.2.i1, %t.7.i1, 4
+    store %item, %p.i1 + 0
+    %c.6.i1 = const u32 1
+    %t.8.i1 = add %t.i1, %c.6.i1
+    store %t.8.i1, %to + 16
+    %c.7.i1 = const bool true
+    yield %c.7.i1
+  } else {
+    yield %result.i1
+  }
+  %left, %result = if guessed %result.2.i1 -> (u32, bool) {
+    %c.3 = const bool true
+    %c.4 = const u32 3
+    yield %c.4, %c.3
+  } else {
+    yield %c, %c.2
+  }
+  %here = eq %left, %c
+  %result.4 = if %here -> (bool) {
+    %t = load u32, %to + 16
+    %t.2 = convert u64, %t
+    %c.5 = const u64 1
+    %t.3 = add %t.2, %c.5
+    %t.4 = prove %t.3, 1, 4294967296
+    %c.i2 = const u32 0
+    %c.2.i2 = const bool false
+    %t.2.i2 = load u64, %to + 8
+    %t.3.i2 = le %t.4, %t.2.i2
+    %left.i2, %result.i2 = if guessed %t.3.i2 -> (u32, bool) {
+      %c.5.i2 = const bool true
+      %c.6.i2 = const u32 3
+      yield %c.6.i2, %c.5.i2
+    } else {
+      yield %c.i2, %c.2.i2
+    }
+    %here.i2 = eq %left.i2, %c.i2
+    %result.4.i2 = if %here.i2 -> (bool) {
+      %c.7.i2 = const u64 2
+      %t.4.i2 = mul %t.2.i2, %c.7.i2
+      %c.8.i2 = const u64 8
+      %t.5.i2 = max %t.4.i2, %c.8.i2
+      %t.6.i2 = max %t.4, %t.5.i2
+      %t.7.i2 = prove %t.6.i2, 8, 18446744073709551615
+      %r.i2 = call @Rooms.moved'i32(%to, %t.7.i2, %from) -> (bool)
+      %left.2.i2, %result.2.i2 = if guessed %r.i2 -> (u32, bool) {
+        %c.9.i2 = const bool true
+        %c.10.i2 = const u32 3
+        yield %c.10.i2, %c.9.i2
+      } else {
+        yield %left.i2, %result.i2
+      }
+      %here.2.i2 = eq %left.2.i2, %c.i2
+      %result.3.i2 = if %here.2.i2 -> (bool) {
+        %t.8.i2 = ne %t.6.i2, %t.4
+        %t.9.i2 = if %t.8.i2 -> (bool) {
+          %least.2.i2 = prove %t.4, 1, 18446744073709551615
+          %r.2.i2 = call @Rooms.moved'i32(%to, %least.2.i2, %from) -> (bool)
+          yield %r.2.i2
+        } else {
+          yield %c.2.i2
+        }
+        yield %t.9.i2
+      } else {
+        yield %result.2.i2
+      }
+      yield %result.3.i2
+    } else {
+      yield %result.i2
+    }
+    %t.5 = not %result.4.i2
+    %left.2, %result.2 = if guessed %t.5 -> (u32, bool) {
+      %c.6 = const u32 3
+      yield %c.6, %c.2
+    } else {
+      yield %left, %result
+    }
+    %here.2 = eq %left.2, %c
+    %result.3 = if %here.2 -> (bool) {
+      %c.i3 = const u32 0
+      %c.2.i3 = const bool false
+      %t.i3 = load u32, %to + 16
+      %t.2.i3 = load ptr, %to + 0
+      %t.3.i3 = load u64, %to + 8
+      %t.4.i3 = prove %t.3.i3, 0, 4294967295
+      %t.5.i3 = wrap u32, %t.4.i3
+      %t.6.i3 = ge %t.i3, %t.5.i3
+      %left.i3, %result.i3 = if guessed %t.6.i3 -> (u32, bool) {
+        %c.5.i3 = const u32 3
+        yield %c.5.i3, %c.2.i3
+      } else {
+        yield %c.i3, %c.2.i3
+      }
+      %here.i3 = eq %left.i3, %c.i3
+      %result.2.i3 = if %here.i3 -> (bool) {
+        %t.7.i3 = convert u64, %t.i3
+        %p.i3 = index %t.2.i3, %t.7.i3, 4
+        store %item, %p.i3 + 0
+        %c.6.i3 = const u32 1
+        %t.8.i3 = add %t.i3, %c.6.i3
+        store %t.8.i3, %to + 16
+        %c.7.i3 = const bool true
+        yield %c.7.i3
+      } else {
+        yield %result.i3
+      }
+      yield %result.2.i3
+    } else {
+      yield %result.2
+    }
+    yield %result.3
+  } else {
+    yield %result
+  }
+  return %result.4
+}
+
+fn @Rooms.push'u8.u32.u32.u32(%to: ptr 24, %item.0: u8, %item.1: u32, %item.2: u32, %item.3: u32, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %c.i1 = const u32 0
+  %c.2.i1 = const bool false
+  %t.i1 = load u32, %to + 16
+  %t.2.i1 = load ptr, %to + 0
+  %t.3.i1 = load u64, %to + 8
+  %t.4.i1 = prove %t.3.i1, 0, 4294967295
+  %t.5.i1 = wrap u32, %t.4.i1
+  %t.6.i1 = ge %t.i1, %t.5.i1
+  %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
+    %c.5.i1 = const u32 3
+    yield %c.5.i1, %c.2.i1
+  } else {
+    yield %c.i1, %c.2.i1
+  }
+  %here.i1 = eq %left.i1, %c.i1
+  %result.2.i1 = if %here.i1 -> (bool) {
+    %t.7.i1 = convert u64, %t.i1
+    %p.i1 = index %t.2.i1, %t.7.i1, 16
+    store %item.0, %p.i1 + 0
+    store %item.1, %p.i1 + 4
+    store %item.2, %p.i1 + 8
+    store %item.3, %p.i1 + 12
+    %c.6.i1 = const u32 1
+    %t.8.i1 = add %t.i1, %c.6.i1
+    store %t.8.i1, %to + 16
+    %c.7.i1 = const bool true
+    yield %c.7.i1
+  } else {
+    yield %result.i1
+  }
+  %left, %result = if guessed %result.2.i1 -> (u32, bool) {
+    %c.3 = const bool true
+    %c.4 = const u32 3
+    yield %c.4, %c.3
+  } else {
+    yield %c, %c.2
+  }
+  %here = eq %left, %c
+  %result.4 = if %here -> (bool) {
+    %t = load u32, %to + 16
+    %t.2 = convert u64, %t
+    %c.5 = const u64 1
+    %t.3 = add %t.2, %c.5
+    %t.4 = prove %t.3, 1, 4294967296
+    %c.i2 = const u32 0
+    %c.2.i2 = const bool false
+    %t.2.i2 = load u64, %to + 8
+    %t.3.i2 = le %t.4, %t.2.i2
+    %left.i2, %result.i2 = if guessed %t.3.i2 -> (u32, bool) {
+      %c.5.i2 = const bool true
+      %c.6.i2 = const u32 3
+      yield %c.6.i2, %c.5.i2
+    } else {
+      yield %c.i2, %c.2.i2
+    }
+    %here.i2 = eq %left.i2, %c.i2
+    %result.4.i2 = if %here.i2 -> (bool) {
+      %c.7.i2 = const u64 2
+      %t.4.i2 = mul %t.2.i2, %c.7.i2
+      %c.8.i2 = const u64 8
+      %t.5.i2 = max %t.4.i2, %c.8.i2
+      %t.6.i2 = max %t.4, %t.5.i2
+      %t.7.i2 = prove %t.6.i2, 8, 18446744073709551615
+      %r.i2 = call @Rooms.moved'u8.u32.u32.u32(%to, %t.7.i2, %from) -> (bool)
+      %left.2.i2, %result.2.i2 = if guessed %r.i2 -> (u32, bool) {
+        %c.9.i2 = const bool true
+        %c.10.i2 = const u32 3
+        yield %c.10.i2, %c.9.i2
+      } else {
+        yield %left.i2, %result.i2
+      }
+      %here.2.i2 = eq %left.2.i2, %c.i2
+      %result.3.i2 = if %here.2.i2 -> (bool) {
+        %t.8.i2 = ne %t.6.i2, %t.4
+        %t.9.i2 = if %t.8.i2 -> (bool) {
+          %least.2.i2 = prove %t.4, 1, 18446744073709551615
+          %r.2.i2 = call @Rooms.moved'u8.u32.u32.u32(%to, %least.2.i2, %from) -> (bool)
+          yield %r.2.i2
+        } else {
+          yield %c.2.i2
+        }
+        yield %t.9.i2
+      } else {
+        yield %result.2.i2
+      }
+      yield %result.3.i2
+    } else {
+      yield %result.i2
+    }
+    %t.5 = not %result.4.i2
+    %left.2, %result.2 = if guessed %t.5 -> (u32, bool) {
+      %c.6 = const u32 3
+      yield %c.6, %c.2
+    } else {
+      yield %left, %result
+    }
+    %here.2 = eq %left.2, %c
+    %result.3 = if %here.2 -> (bool) {
+      %c.i3 = const u32 0
+      %c.2.i3 = const bool false
+      %t.i3 = load u32, %to + 16
+      %t.2.i3 = load ptr, %to + 0
+      %t.3.i3 = load u64, %to + 8
+      %t.4.i3 = prove %t.3.i3, 0, 4294967295
+      %t.5.i3 = wrap u32, %t.4.i3
+      %t.6.i3 = ge %t.i3, %t.5.i3
+      %left.i3, %result.i3 = if guessed %t.6.i3 -> (u32, bool) {
+        %c.5.i3 = const u32 3
+        yield %c.5.i3, %c.2.i3
+      } else {
+        yield %c.i3, %c.2.i3
+      }
+      %here.i3 = eq %left.i3, %c.i3
+      %result.2.i3 = if %here.i3 -> (bool) {
+        %t.7.i3 = convert u64, %t.i3
+        %p.i3 = index %t.2.i3, %t.7.i3, 16
+        store %item.0, %p.i3 + 0
+        store %item.1, %p.i3 + 4
+        store %item.2, %p.i3 + 8
+        store %item.3, %p.i3 + 12
         %c.6.i3 = const u32 1
         %t.8.i3 = add %t.i3, %c.6.i3
         store %t.8.i3, %to + 16
@@ -69802,7 +68830,149 @@ fn @Rooms.push'u32(%to: ptr 24, %item: u32, %from: ptr 24) -> (bool) effect node
   return %result.4
 }
 
-fn @Rooms.push'u32.u32.bool(%to: ptr 24, %item.0: u32, %item.1: u32, %item.2: bool, %from: ptr 24) -> (bool) effect node {
+fn @Rooms.push'u64.u64.u32.u32(%to: ptr 24, %item.0: u64, %item.1: u64, %item.2: u32, %item.3: u32, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %c.i1 = const u32 0
+  %c.2.i1 = const bool false
+  %t.i1 = load u32, %to + 16
+  %t.2.i1 = load ptr, %to + 0
+  %t.3.i1 = load u64, %to + 8
+  %t.4.i1 = prove %t.3.i1, 0, 4294967295
+  %t.5.i1 = wrap u32, %t.4.i1
+  %t.6.i1 = ge %t.i1, %t.5.i1
+  %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
+    %c.5.i1 = const u32 3
+    yield %c.5.i1, %c.2.i1
+  } else {
+    yield %c.i1, %c.2.i1
+  }
+  %here.i1 = eq %left.i1, %c.i1
+  %result.2.i1 = if %here.i1 -> (bool) {
+    %t.7.i1 = convert u64, %t.i1
+    %p.i1 = index %t.2.i1, %t.7.i1, 24
+    store %item.0, %p.i1 + 0
+    store %item.1, %p.i1 + 8
+    store %item.2, %p.i1 + 16
+    store %item.3, %p.i1 + 20
+    %c.6.i1 = const u32 1
+    %t.8.i1 = add %t.i1, %c.6.i1
+    store %t.8.i1, %to + 16
+    %c.7.i1 = const bool true
+    yield %c.7.i1
+  } else {
+    yield %result.i1
+  }
+  %left, %result = if guessed %result.2.i1 -> (u32, bool) {
+    %c.3 = const bool true
+    %c.4 = const u32 3
+    yield %c.4, %c.3
+  } else {
+    yield %c, %c.2
+  }
+  %here = eq %left, %c
+  %result.4 = if %here -> (bool) {
+    %t = load u32, %to + 16
+    %t.2 = convert u64, %t
+    %c.5 = const u64 1
+    %t.3 = add %t.2, %c.5
+    %t.4 = prove %t.3, 1, 4294967296
+    %c.i2 = const u32 0
+    %c.2.i2 = const bool false
+    %t.2.i2 = load u64, %to + 8
+    %t.3.i2 = le %t.4, %t.2.i2
+    %left.i2, %result.i2 = if guessed %t.3.i2 -> (u32, bool) {
+      %c.5.i2 = const bool true
+      %c.6.i2 = const u32 3
+      yield %c.6.i2, %c.5.i2
+    } else {
+      yield %c.i2, %c.2.i2
+    }
+    %here.i2 = eq %left.i2, %c.i2
+    %result.4.i2 = if %here.i2 -> (bool) {
+      %c.7.i2 = const u64 2
+      %t.4.i2 = mul %t.2.i2, %c.7.i2
+      %c.8.i2 = const u64 8
+      %t.5.i2 = max %t.4.i2, %c.8.i2
+      %t.6.i2 = max %t.4, %t.5.i2
+      %t.7.i2 = prove %t.6.i2, 8, 18446744073709551615
+      %r.i2 = call @Rooms.moved'u64.u64.u32.u32(%to, %t.7.i2, %from) -> (bool)
+      %left.2.i2, %result.2.i2 = if guessed %r.i2 -> (u32, bool) {
+        %c.9.i2 = const bool true
+        %c.10.i2 = const u32 3
+        yield %c.10.i2, %c.9.i2
+      } else {
+        yield %left.i2, %result.i2
+      }
+      %here.2.i2 = eq %left.2.i2, %c.i2
+      %result.3.i2 = if %here.2.i2 -> (bool) {
+        %t.8.i2 = ne %t.6.i2, %t.4
+        %t.9.i2 = if %t.8.i2 -> (bool) {
+          %least.2.i2 = prove %t.4, 1, 18446744073709551615
+          %r.2.i2 = call @Rooms.moved'u64.u64.u32.u32(%to, %least.2.i2, %from) -> (bool)
+          yield %r.2.i2
+        } else {
+          yield %c.2.i2
+        }
+        yield %t.9.i2
+      } else {
+        yield %result.2.i2
+      }
+      yield %result.3.i2
+    } else {
+      yield %result.i2
+    }
+    %t.5 = not %result.4.i2
+    %left.2, %result.2 = if guessed %t.5 -> (u32, bool) {
+      %c.6 = const u32 3
+      yield %c.6, %c.2
+    } else {
+      yield %left, %result
+    }
+    %here.2 = eq %left.2, %c
+    %result.3 = if %here.2 -> (bool) {
+      %c.i3 = const u32 0
+      %c.2.i3 = const bool false
+      %t.i3 = load u32, %to + 16
+      %t.2.i3 = load ptr, %to + 0
+      %t.3.i3 = load u64, %to + 8
+      %t.4.i3 = prove %t.3.i3, 0, 4294967295
+      %t.5.i3 = wrap u32, %t.4.i3
+      %t.6.i3 = ge %t.i3, %t.5.i3
+      %left.i3, %result.i3 = if guessed %t.6.i3 -> (u32, bool) {
+        %c.5.i3 = const u32 3
+        yield %c.5.i3, %c.2.i3
+      } else {
+        yield %c.i3, %c.2.i3
+      }
+      %here.i3 = eq %left.i3, %c.i3
+      %result.2.i3 = if %here.i3 -> (bool) {
+        %t.7.i3 = convert u64, %t.i3
+        %p.i3 = index %t.2.i3, %t.7.i3, 24
+        store %item.0, %p.i3 + 0
+        store %item.1, %p.i3 + 8
+        store %item.2, %p.i3 + 16
+        store %item.3, %p.i3 + 20
+        %c.6.i3 = const u32 1
+        %t.8.i3 = add %t.i3, %c.6.i3
+        store %t.8.i3, %to + 16
+        %c.7.i3 = const bool true
+        yield %c.7.i3
+      } else {
+        yield %result.i3
+      }
+      yield %result.2.i3
+    } else {
+      yield %result.2
+    }
+    yield %result.3
+  } else {
+    yield %result
+  }
+  return %result.4
+}
+
+fn @Rooms.push'u32.u32.u32(%to: ptr 24, %item.0: u32, %item.1: u32, %item.2: u32, %from: ptr 24) -> (bool) effect node {
   %c = const u32 0
   %c.2 = const bool false
   %c.i1 = const u32 0
@@ -69848,161 +69018,8 @@ fn @Rooms.push'u32.u32.bool(%to: ptr 24, %item.0: u32, %item.1: u32, %item.2: bo
     %c.5 = const u64 1
     %t.3 = add %t.2, %c.5
     %t.4 = prove %t.3, 1, 4294967296
-    %c.i2 = const u32 0
-    %c.2.i2 = const bool false
-    %t.i2 = load ptr, %to + 0
-    %t.2.i2 = load u64, %to + 8
-    %c.3.i2 = const ptr null
-    %c.4.i2 = const u64 0
-    %t.3.i2 = le %t.4, %t.2.i2
-    %left.i2, %result.i2 = if guessed %t.3.i2 -> (u32, bool) {
-      %c.5.i2 = const bool true
-      %c.6.i2 = const u32 3
-      yield %c.6.i2, %c.5.i2
-    } else {
-      yield %c.i2, %c.2.i2
-    }
-    %here.i2 = eq %left.i2, %c.i2
-    %result.14.i2 = if %here.i2 -> (bool) {
-      %c.7.i2 = const u64 2
-      %t.4.i2 = mul %t.2.i2, %c.7.i2
-      %c.8.i2 = const u64 8
-      %t.5.i2 = max %t.4.i2, %c.8.i2
-      %t.6.i2 = max %t.4, %t.5.i2
-      %c.9.i2 = const u64 4294967295
-      %t.7.i2 = le %t.6.i2, %c.9.i2
-      %more.7.i2, %more.8.i2, %there.4.i2 = if %t.7.i2 -> (ptr, u64, bool) {
-        %p.i2 = index %c.3.i2, %t.2.i2, 12
-        %t.8.i2 = convert u64, %p.i2
-        %t.9.i2 = le %t.8.i2, %c.9.i2
-        %more.5.i2, %more.6.i2, %there.3.i2 = if %t.9.i2 -> (ptr, u64, bool) {
-          %p.2.i2 = index %c.3.i2, %t.6.i2, 12
-          %t.10.i2 = convert u64, %p.2.i2
-          %t.11.i2 = le %t.10.i2, %c.9.i2
-          %more.3.i2, %more.4.i2, %there.2.i2 = if %t.11.i2 -> (ptr, u64, bool) {
-            %t.12.i2 = load ptr, %from + 8
-            %t.13.i2 = load ptr, %from + 16
-            %t.14.i2 = prove %t.8.i2, 0, 4294967295
-            %t.15.i2 = prove %t.10.i2, 0, 4294967295
-            %r.i2 = callptr puck %t.12.i2(%t.13.i2, %t.i2, %t.14.i2, %t.15.i2) -> (ptr)
-            %t.16.i2 = convert u64, %r.i2
-            %t.17.i2 = ne %t.16.i2, %c.4.i2
-            %more.i2, %more.2.i2, %there.i2 = if %t.17.i2 -> (ptr, u64, bool) {
-              %c.10.i2 = const bool true
-              yield %r.i2, %t.6.i2, %c.10.i2
-            } else {
-              yield %c.3.i2, %c.4.i2, %c.2.i2
-            }
-            yield %more.i2, %more.2.i2, %there.i2
-          } else {
-            yield %c.3.i2, %c.4.i2, %c.2.i2
-          }
-          yield %more.3.i2, %more.4.i2, %there.2.i2
-        } else {
-          yield %c.3.i2, %c.4.i2, %c.2.i2
-        }
-        yield %more.5.i2, %more.6.i2, %there.3.i2
-      } else {
-        yield %c.3.i2, %c.4.i2, %c.2.i2
-      }
-      %left.2.i2, %result.2.i2 = if %there.4.i2 -> (u32, bool) {
-        store %more.7.i2, %to + 0
-        store %more.8.i2, %to + 8
-        %c.11.i2 = const bool true
-        %c.12.i2 = const u32 3
-        yield %c.12.i2, %c.11.i2
-      } else {
-        yield %left.i2, %result.i2
-      }
-      %here.2.i2 = eq %left.2.i2, %c.i2
-      %result.13.i2 = if %here.2.i2 -> (bool) {
-        %t.18.i2 = eq %t.6.i2, %t.4
-        %left.3.i2, %result.3.i2 = if %t.18.i2 -> (u32, bool) {
-          %c.13.i2 = const u32 3
-          yield %c.13.i2, %c.2.i2
-        } else {
-          yield %left.2.i2, %result.2.i2
-        }
-        %here.3.i2 = eq %left.3.i2, %c.i2
-        %result.12.i2 = if %here.3.i2 -> (bool) {
-          %t.19.i2 = le %t.4, %c.9.i2
-          %left.4.i2, %result.4.i2 = if %t.19.i2 -> (u32, bool) {
-            yield %left.3.i2, %result.3.i2
-          } else {
-            %c.14.i2 = const u32 3
-            yield %c.14.i2, %c.2.i2
-          }
-          %here.4.i2 = eq %left.4.i2, %c.i2
-          %result.11.i2 = if %here.4.i2 -> (bool) {
-            %p.3.i2 = index %c.3.i2, %t.2.i2, 12
-            %t.20.i2 = convert u64, %p.3.i2
-            %t.21.i2 = le %t.20.i2, %c.9.i2
-            %left.5.i2, %result.5.i2 = if %t.21.i2 -> (u32, bool) {
-              yield %left.4.i2, %result.4.i2
-            } else {
-              %c.15.i2 = const u32 3
-              yield %c.15.i2, %c.2.i2
-            }
-            %here.5.i2 = eq %left.5.i2, %c.i2
-            %result.10.i2 = if %here.5.i2 -> (bool) {
-              %p.4.i2 = index %c.3.i2, %t.4, 12
-              %t.22.i2 = convert u64, %p.4.i2
-              %t.23.i2 = le %t.22.i2, %c.9.i2
-              %left.6.i2, %result.6.i2 = if %t.23.i2 -> (u32, bool) {
-                yield %left.5.i2, %result.5.i2
-              } else {
-                %c.16.i2 = const u32 3
-                yield %c.16.i2, %c.2.i2
-              }
-              %here.6.i2 = eq %left.6.i2, %c.i2
-              %result.9.i2 = if %here.6.i2 -> (bool) {
-                %t.24.i2 = load ptr, %from + 8
-                %t.25.i2 = load ptr, %from + 16
-                %t.26.i2 = prove %t.20.i2, 0, 4294967295
-                %t.27.i2 = prove %t.22.i2, 0, 4294967295
-                %r.2.i2 = callptr puck %t.24.i2(%t.25.i2, %t.i2, %t.26.i2, %t.27.i2) -> (ptr)
-                %t.28.i2 = convert u64, %r.2.i2
-                %t.29.i2 = ne %t.28.i2, %c.4.i2
-                %left.7.i2, %result.7.i2 = if %t.29.i2 -> (u32, bool) {
-                  yield %left.6.i2, %result.6.i2
-                } else {
-                  %c.17.i2 = const u32 3
-                  yield %c.17.i2, %c.2.i2
-                }
-                %here.7.i2 = eq %left.7.i2, %c.i2
-                %result.8.i2 = if %here.7.i2 -> (bool) {
-                  store %r.2.i2, %to + 0
-                  store %t.4, %to + 8
-                  %c.18.i2 = const bool true
-                  yield %c.18.i2
-                } else {
-                  yield %result.7.i2
-                }
-                yield %result.8.i2
-              } else {
-                yield %result.6.i2
-              }
-              yield %result.9.i2
-            } else {
-              yield %result.5.i2
-            }
-            yield %result.10.i2
-          } else {
-            yield %result.4.i2
-          }
-          yield %result.11.i2
-        } else {
-          yield %result.3.i2
-        }
-        yield %result.12.i2
-      } else {
-        yield %result.2.i2
-      }
-      yield %result.13.i2
-    } else {
-      yield %result.i2
-    }
-    %t.5 = not %result.14.i2
+    %r.2 = call @Rooms.reserve'u32.u32.u32(%to, %t.4, %from) -> (bool)
+    %t.5 = not %r.2
     %left.2, %result.2 = if guessed %t.5 -> (u32, bool) {
       %c.6 = const u32 3
       yield %c.6, %c.2
@@ -70011,36 +69028,36 @@ fn @Rooms.push'u32.u32.bool(%to: ptr 24, %item.0: u32, %item.1: u32, %item.2: bo
     }
     %here.2 = eq %left.2, %c
     %result.3 = if %here.2 -> (bool) {
-      %c.i3 = const u32 0
-      %c.2.i3 = const bool false
-      %t.i3 = load u32, %to + 16
-      %t.2.i3 = load ptr, %to + 0
-      %t.3.i3 = load u64, %to + 8
-      %t.4.i3 = prove %t.3.i3, 0, 4294967295
-      %t.5.i3 = wrap u32, %t.4.i3
-      %t.6.i3 = ge %t.i3, %t.5.i3
-      %left.i3, %result.i3 = if guessed %t.6.i3 -> (u32, bool) {
-        %c.5.i3 = const u32 3
-        yield %c.5.i3, %c.2.i3
+      %c.i2 = const u32 0
+      %c.2.i2 = const bool false
+      %t.i2 = load u32, %to + 16
+      %t.2.i2 = load ptr, %to + 0
+      %t.3.i2 = load u64, %to + 8
+      %t.4.i2 = prove %t.3.i2, 0, 4294967295
+      %t.5.i2 = wrap u32, %t.4.i2
+      %t.6.i2 = ge %t.i2, %t.5.i2
+      %left.i2, %result.i2 = if guessed %t.6.i2 -> (u32, bool) {
+        %c.5.i2 = const u32 3
+        yield %c.5.i2, %c.2.i2
       } else {
-        yield %c.i3, %c.2.i3
+        yield %c.i2, %c.2.i2
       }
-      %here.i3 = eq %left.i3, %c.i3
-      %result.2.i3 = if %here.i3 -> (bool) {
-        %t.7.i3 = convert u64, %t.i3
-        %p.i3 = index %t.2.i3, %t.7.i3, 12
-        store %item.0, %p.i3 + 0
-        store %item.1, %p.i3 + 4
-        store %item.2, %p.i3 + 8
-        %c.6.i3 = const u32 1
-        %t.8.i3 = add %t.i3, %c.6.i3
-        store %t.8.i3, %to + 16
-        %c.7.i3 = const bool true
-        yield %c.7.i3
+      %here.i2 = eq %left.i2, %c.i2
+      %result.2.i2 = if %here.i2 -> (bool) {
+        %t.7.i2 = convert u64, %t.i2
+        %p.i2 = index %t.2.i2, %t.7.i2, 12
+        store %item.0, %p.i2 + 0
+        store %item.1, %p.i2 + 4
+        store %item.2, %p.i2 + 8
+        %c.6.i2 = const u32 1
+        %t.8.i2 = add %t.i2, %c.6.i2
+        store %t.8.i2, %to + 16
+        %c.7.i2 = const bool true
+        yield %c.7.i2
       } else {
-        yield %result.i3
+        yield %result.i2
       }
-      yield %result.2.i3
+      yield %result.2.i2
     } else {
       yield %result.2
     }
@@ -70049,421 +69066,6 @@ fn @Rooms.push'u32.u32.bool(%to: ptr 24, %item.0: u32, %item.1: u32, %item.2: bo
     yield %result
   }
   return %result.4
-}
-
-fn @Rooms.push'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%to: ptr 24, %item.0: u8, %item.1: u8, %item.2: bool, %item.3: u32, %item.4: u32, %item.5: u32, %item.6: u32, %item.7: u32, %item.8: u32, %item.9: u32, %item.10: u32, %from: ptr 24) -> (bool) effect node {
-  %c = const u32 0
-  %c.2 = const bool false
-  %c.i1 = const u32 0
-  %c.2.i1 = const bool false
-  %t.i1 = load u32, %to + 16
-  %t.2.i1 = load ptr, %to + 0
-  %t.3.i1 = load u64, %to + 8
-  %t.4.i1 = prove %t.3.i1, 0, 4294967295
-  %t.5.i1 = wrap u32, %t.4.i1
-  %t.6.i1 = ge %t.i1, %t.5.i1
-  %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
-    %c.5.i1 = const u32 3
-    yield %c.5.i1, %c.2.i1
-  } else {
-    yield %c.i1, %c.2.i1
-  }
-  %here.i1 = eq %left.i1, %c.i1
-  %result.2.i1 = if %here.i1 -> (bool) {
-    %t.7.i1 = convert u64, %t.i1
-    %p.i1 = index %t.2.i1, %t.7.i1, 36
-    store %item.0, %p.i1 + 0
-    store %item.1, %p.i1 + 1
-    store %item.2, %p.i1 + 2
-    store %item.3, %p.i1 + 4
-    store %item.4, %p.i1 + 8
-    store %item.5, %p.i1 + 12
-    store %item.6, %p.i1 + 16
-    store %item.7, %p.i1 + 20
-    store %item.8, %p.i1 + 24
-    store %item.9, %p.i1 + 28
-    store %item.10, %p.i1 + 32
-    %c.6.i1 = const u32 1
-    %t.8.i1 = add %t.i1, %c.6.i1
-    store %t.8.i1, %to + 16
-    %c.7.i1 = const bool true
-    yield %c.7.i1
-  } else {
-    yield %result.i1
-  }
-  %left, %result = if guessed %result.2.i1 -> (u32, bool) {
-    %c.3 = const bool true
-    %c.4 = const u32 3
-    yield %c.4, %c.3
-  } else {
-    yield %c, %c.2
-  }
-  %here = eq %left, %c
-  %result.4 = if %here -> (bool) {
-    %t = load u32, %to + 16
-    %t.2 = convert u64, %t
-    %c.5 = const u64 1
-    %t.3 = add %t.2, %c.5
-    %t.4 = prove %t.3, 1, 4294967296
-    %c.i2 = const u32 0
-    %c.2.i2 = const bool false
-    %t.i2 = load ptr, %to + 0
-    %t.2.i2 = load u64, %to + 8
-    %c.3.i2 = const ptr null
-    %c.4.i2 = const u64 0
-    %t.3.i2 = le %t.4, %t.2.i2
-    %left.i2, %result.i2 = if guessed %t.3.i2 -> (u32, bool) {
-      %c.5.i2 = const bool true
-      %c.6.i2 = const u32 3
-      yield %c.6.i2, %c.5.i2
-    } else {
-      yield %c.i2, %c.2.i2
-    }
-    %here.i2 = eq %left.i2, %c.i2
-    %result.14.i2 = if %here.i2 -> (bool) {
-      %c.7.i2 = const u64 2
-      %t.4.i2 = mul %t.2.i2, %c.7.i2
-      %c.8.i2 = const u64 8
-      %t.5.i2 = max %t.4.i2, %c.8.i2
-      %t.6.i2 = max %t.4, %t.5.i2
-      %c.9.i2 = const u64 4294967295
-      %t.7.i2 = le %t.6.i2, %c.9.i2
-      %more.7.i2, %more.8.i2, %there.4.i2 = if %t.7.i2 -> (ptr, u64, bool) {
-        %p.i2 = index %c.3.i2, %t.2.i2, 36
-        %t.8.i2 = convert u64, %p.i2
-        %t.9.i2 = le %t.8.i2, %c.9.i2
-        %more.5.i2, %more.6.i2, %there.3.i2 = if %t.9.i2 -> (ptr, u64, bool) {
-          %p.2.i2 = index %c.3.i2, %t.6.i2, 36
-          %t.10.i2 = convert u64, %p.2.i2
-          %t.11.i2 = le %t.10.i2, %c.9.i2
-          %more.3.i2, %more.4.i2, %there.2.i2 = if %t.11.i2 -> (ptr, u64, bool) {
-            %t.12.i2 = load ptr, %from + 8
-            %t.13.i2 = load ptr, %from + 16
-            %t.14.i2 = prove %t.8.i2, 0, 4294967295
-            %t.15.i2 = prove %t.10.i2, 0, 4294967295
-            %r.i2 = callptr puck %t.12.i2(%t.13.i2, %t.i2, %t.14.i2, %t.15.i2) -> (ptr)
-            %t.16.i2 = convert u64, %r.i2
-            %t.17.i2 = ne %t.16.i2, %c.4.i2
-            %more.i2, %more.2.i2, %there.i2 = if %t.17.i2 -> (ptr, u64, bool) {
-              %c.10.i2 = const bool true
-              yield %r.i2, %t.6.i2, %c.10.i2
-            } else {
-              yield %c.3.i2, %c.4.i2, %c.2.i2
-            }
-            yield %more.i2, %more.2.i2, %there.i2
-          } else {
-            yield %c.3.i2, %c.4.i2, %c.2.i2
-          }
-          yield %more.3.i2, %more.4.i2, %there.2.i2
-        } else {
-          yield %c.3.i2, %c.4.i2, %c.2.i2
-        }
-        yield %more.5.i2, %more.6.i2, %there.3.i2
-      } else {
-        yield %c.3.i2, %c.4.i2, %c.2.i2
-      }
-      %left.2.i2, %result.2.i2 = if %there.4.i2 -> (u32, bool) {
-        store %more.7.i2, %to + 0
-        store %more.8.i2, %to + 8
-        %c.11.i2 = const bool true
-        %c.12.i2 = const u32 3
-        yield %c.12.i2, %c.11.i2
-      } else {
-        yield %left.i2, %result.i2
-      }
-      %here.2.i2 = eq %left.2.i2, %c.i2
-      %result.13.i2 = if %here.2.i2 -> (bool) {
-        %t.18.i2 = eq %t.6.i2, %t.4
-        %left.3.i2, %result.3.i2 = if %t.18.i2 -> (u32, bool) {
-          %c.13.i2 = const u32 3
-          yield %c.13.i2, %c.2.i2
-        } else {
-          yield %left.2.i2, %result.2.i2
-        }
-        %here.3.i2 = eq %left.3.i2, %c.i2
-        %result.12.i2 = if %here.3.i2 -> (bool) {
-          %t.19.i2 = le %t.4, %c.9.i2
-          %left.4.i2, %result.4.i2 = if %t.19.i2 -> (u32, bool) {
-            yield %left.3.i2, %result.3.i2
-          } else {
-            %c.14.i2 = const u32 3
-            yield %c.14.i2, %c.2.i2
-          }
-          %here.4.i2 = eq %left.4.i2, %c.i2
-          %result.11.i2 = if %here.4.i2 -> (bool) {
-            %p.3.i2 = index %c.3.i2, %t.2.i2, 36
-            %t.20.i2 = convert u64, %p.3.i2
-            %t.21.i2 = le %t.20.i2, %c.9.i2
-            %left.5.i2, %result.5.i2 = if %t.21.i2 -> (u32, bool) {
-              yield %left.4.i2, %result.4.i2
-            } else {
-              %c.15.i2 = const u32 3
-              yield %c.15.i2, %c.2.i2
-            }
-            %here.5.i2 = eq %left.5.i2, %c.i2
-            %result.10.i2 = if %here.5.i2 -> (bool) {
-              %p.4.i2 = index %c.3.i2, %t.4, 36
-              %t.22.i2 = convert u64, %p.4.i2
-              %t.23.i2 = le %t.22.i2, %c.9.i2
-              %left.6.i2, %result.6.i2 = if %t.23.i2 -> (u32, bool) {
-                yield %left.5.i2, %result.5.i2
-              } else {
-                %c.16.i2 = const u32 3
-                yield %c.16.i2, %c.2.i2
-              }
-              %here.6.i2 = eq %left.6.i2, %c.i2
-              %result.9.i2 = if %here.6.i2 -> (bool) {
-                %t.24.i2 = load ptr, %from + 8
-                %t.25.i2 = load ptr, %from + 16
-                %t.26.i2 = prove %t.20.i2, 0, 4294967295
-                %t.27.i2 = prove %t.22.i2, 0, 4294967295
-                %r.2.i2 = callptr puck %t.24.i2(%t.25.i2, %t.i2, %t.26.i2, %t.27.i2) -> (ptr)
-                %t.28.i2 = convert u64, %r.2.i2
-                %t.29.i2 = ne %t.28.i2, %c.4.i2
-                %left.7.i2, %result.7.i2 = if %t.29.i2 -> (u32, bool) {
-                  yield %left.6.i2, %result.6.i2
-                } else {
-                  %c.17.i2 = const u32 3
-                  yield %c.17.i2, %c.2.i2
-                }
-                %here.7.i2 = eq %left.7.i2, %c.i2
-                %result.8.i2 = if %here.7.i2 -> (bool) {
-                  store %r.2.i2, %to + 0
-                  store %t.4, %to + 8
-                  %c.18.i2 = const bool true
-                  yield %c.18.i2
-                } else {
-                  yield %result.7.i2
-                }
-                yield %result.8.i2
-              } else {
-                yield %result.6.i2
-              }
-              yield %result.9.i2
-            } else {
-              yield %result.5.i2
-            }
-            yield %result.10.i2
-          } else {
-            yield %result.4.i2
-          }
-          yield %result.11.i2
-        } else {
-          yield %result.3.i2
-        }
-        yield %result.12.i2
-      } else {
-        yield %result.2.i2
-      }
-      yield %result.13.i2
-    } else {
-      yield %result.i2
-    }
-    %t.5 = not %result.14.i2
-    %left.2, %result.2 = if guessed %t.5 -> (u32, bool) {
-      %c.6 = const u32 3
-      yield %c.6, %c.2
-    } else {
-      yield %left, %result
-    }
-    %here.2 = eq %left.2, %c
-    %result.3 = if %here.2 -> (bool) {
-      %c.i3 = const u32 0
-      %c.2.i3 = const bool false
-      %t.i3 = load u32, %to + 16
-      %t.2.i3 = load ptr, %to + 0
-      %t.3.i3 = load u64, %to + 8
-      %t.4.i3 = prove %t.3.i3, 0, 4294967295
-      %t.5.i3 = wrap u32, %t.4.i3
-      %t.6.i3 = ge %t.i3, %t.5.i3
-      %left.i3, %result.i3 = if guessed %t.6.i3 -> (u32, bool) {
-        %c.5.i3 = const u32 3
-        yield %c.5.i3, %c.2.i3
-      } else {
-        yield %c.i3, %c.2.i3
-      }
-      %here.i3 = eq %left.i3, %c.i3
-      %result.2.i3 = if %here.i3 -> (bool) {
-        %t.7.i3 = convert u64, %t.i3
-        %p.i3 = index %t.2.i3, %t.7.i3, 36
-        store %item.0, %p.i3 + 0
-        store %item.1, %p.i3 + 1
-        store %item.2, %p.i3 + 2
-        store %item.3, %p.i3 + 4
-        store %item.4, %p.i3 + 8
-        store %item.5, %p.i3 + 12
-        store %item.6, %p.i3 + 16
-        store %item.7, %p.i3 + 20
-        store %item.8, %p.i3 + 24
-        store %item.9, %p.i3 + 28
-        store %item.10, %p.i3 + 32
-        %c.6.i3 = const u32 1
-        %t.8.i3 = add %t.i3, %c.6.i3
-        store %t.8.i3, %to + 16
-        %c.7.i3 = const bool true
-        yield %c.7.i3
-      } else {
-        yield %result.i3
-      }
-      yield %result.2.i3
-    } else {
-      yield %result.2
-    }
-    yield %result.3
-  } else {
-    yield %result
-  }
-  return %result.4
-}
-
-fn @Lists.set'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%of: ptr 24, %index: u32, %item.0: u8, %item.1: u8, %item.2: bool, %item.3: u32, %item.4: u32, %item.5: u32, %item.6: u32, %item.7: u32, %item.8: u32, %item.9: u32, %item.10: u32) -> (bool) effect sim {
-  %c = const u32 0
-  %c.2 = const bool false
-  %t = load u32, %of + 16
-  %t.2 = ge %index, %t
-  %left, %result = if guessed %t.2 -> (u32, bool) {
-    %c.3 = const u32 3
-    yield %c.3, %c.2
-  } else {
-    yield %c, %c.2
-  }
-  %here = eq %left, %c
-  %result.4 = if %here -> (bool) {
-    %t.3 = load ptr, %of + 0
-    %t.4 = load u64, %of + 8
-    %t.5 = convert u64, %index
-    %t.6 = lt %t.5, %t.4
-    %left.2, %result.2 = if %t.6 -> (u32, bool) {
-      yield %left, %result
-    } else {
-      %c.6 = const u32 3
-      yield %c.6, %c.2
-    }
-    %here.2 = eq %left.2, %c
-    %result.3 = if %here.2 -> (bool) {
-      %t.7 = convert u64, %index
-      %p = index %t.3, %t.7, 36
-      store %item.0, %p + 0
-      store %item.1, %p + 1
-      store %item.2, %p + 2
-      store %item.3, %p + 4
-      store %item.4, %p + 8
-      store %item.5, %p + 12
-      store %item.6, %p + 16
-      store %item.7, %p + 20
-      store %item.8, %p + 24
-      store %item.9, %p + 28
-      store %item.10, %p + 32
-      %c.7 = const bool true
-      yield %c.7
-    } else {
-      yield %result.2
-    }
-    yield %result.3
-  } else {
-    yield %result
-  }
-  return %result.4
-}
-
-fn @Rooms.push_all'u8(%to: ptr 24, %items'0: ptr 1 by %items'1, %items'1: u64, %from: ptr 24) -> (bool) effect node {
-  %c = const u32 0
-  %c.2 = const bool false
-  %t = load u32, %to + 16
-  %t.2 = convert u64, %t
-  %t.3 = add %t.2, %items'1
-  %t.4 = prove %t.3, 0, 8589934590
-  %r = call @Rooms.reserve'u8(%to, %t.4, %from) -> (bool)
-  %t.5 = not %r
-  %left, %result = if guessed %t.5 -> (u32, bool) {
-    %c.3 = const u32 3
-    yield %c.3, %c.2
-  } else {
-    yield %c, %c.2
-  }
-  %here = eq %left, %c
-  %result.2 = if %here -> (bool) {
-    %to.i1 = offset %to + 0 holds 24
-    %items'0.i1 = offset %items'0 + 0 holds 1 by %items'1
-    %c.i1 = const u32 0
-    %c.2.i1 = const bool false
-    %t.i1 = load u32, %to.i1 + 16
-    %t.2.i1 = load ptr, %to.i1 + 0
-    %t.3.i1 = load u64, %to.i1 + 8
-    %c.4.i1 = const u64 0
-    %t.4.i1 = convert u64, %t.i1
-    %t.5.i1 = add %t.4.i1, %items'1
-    %t.6.i1 = gt %t.5.i1, %t.3.i1
-    %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
-      %c.5.i1 = const u32 3
-      yield %c.5.i1, %c.2.i1
-    } else {
-      yield %c.i1, %c.2.i1
-    }
-    %here.i1 = eq %left.i1, %c.i1
-    %result.8.i1 = if %here.i1 -> (bool) {
-      %any.i1 = lt %c.4.i1, %items'1
-      %left.5.i1, %result.6.i1 = if %any.i1 -> (u32, bool) {
-        %i.5.i1, %left.4.i1, %result.5.i1 = loop bound 4294967295 ends carry(%i.i1: u64 = %c.4.i1, %left.2.i1: u32 = %left.i1, %result.2.i1: bool = %result.i1) -> (u64, u32, bool) {
-          %i.2.i1 = prove %i.i1, 0, 4294967294
-          %t.7.i1 = wrap u32, %i.2.i1
-          %t.8.i1 = add %t.i1, %t.7.i1
-          %t.9.i1 = convert u64, %t.8.i1
-          %t.10.i1 = lt %t.9.i1, %t.3.i1
-          %left.3.i1, %result.3.i1 = if %t.10.i1 -> (u32, bool) {
-            yield %c.i1, %result.2.i1
-          } else {
-            %c.6.i1 = const u32 3
-            yield %c.6.i1, %c.2.i1
-          }
-          %here.2.i1 = eq %left.3.i1, %c.i1
-          if %here.2.i1 {
-            %p.i1 = index %items'0.i1, %i.i1, 1
-            %t.11.i1 = load u8, %p.i1 + 0
-            %t.12.i1 = convert u64, %t.8.i1
-            %p.2.i1 = index %t.2.i1, %t.12.i1, 1
-            store %t.11.i1, %p.2.i1 + 0
-            yield
-          }
-          %c.8.i1 = const u32 2
-          %stays.i1 = lt %left.3.i1, %c.8.i1
-          %more.2.i1, %i.4.i1, %result.4.i1 = if %stays.i1 -> (bool, u64, bool) {
-            %c.9.i1 = const u64 1
-            %i.3.i1 = add %i.i1, %c.9.i1
-            %more.i1 = lt %i.3.i1, %items'1
-            yield %more.i1, %i.3.i1, %result.3.i1
-          } else {
-            yield %c.2.i1, %i.i1, %result.3.i1
-          }
-          next %i.4.i1, %left.3.i1, %result.4.i1 while %more.2.i1
-        }
-        yield %left.4.i1, %result.5.i1
-      } else {
-        yield %left.i1, %result.i1
-      }
-      %c.10.i1 = const u32 3
-      %returned.i1 = eq %left.5.i1, %c.10.i1
-      %left.6.i1 = select %returned.i1, %c.10.i1, %c.i1
-      %here.3.i1 = eq %left.6.i1, %c.i1
-      %result.7.i1 = if %here.3.i1 -> (bool) {
-        %items'1.2.i1 = prove %items'1, 0, 4294967295
-        %t.13.i1 = wrap u32, %items'1.2.i1
-        %t.14.i1 = add %t.i1, %t.13.i1
-        store %t.14.i1, %to.i1 + 16
-        %c.11.i1 = const bool true
-        yield %c.11.i1
-      } else {
-        yield %result.6.i1
-      }
-      yield %result.7.i1
-    } else {
-      yield %result.i1
-    }
-    yield %result.8.i1
-  } else {
-    yield %result
-  }
-  return %result.2
 }
 
 fn @Rooms.push'u8(%to: ptr 24, %item: u8, %from: ptr 24) -> (bool) effect node {
@@ -70558,1906 +69160,1524 @@ fn @Rooms.push'u8(%to: ptr 24, %item: u8, %from: ptr 24) -> (bool) effect node {
   return %result.4
 }
 
-fn @Rooms.push'u32.u32.u32(%to: ptr 24, %item.0: u32, %item.1: u32, %item.2: u32, %from: ptr 24) -> (bool) effect node {
+fn @Rooms.moved'u64.u64.u32.u32(%of: ptr 24, %count: u64, %from: ptr 24) -> (bool) effect node {
   %c = const u32 0
   %c.2 = const bool false
-  %c.i1 = const u32 0
-  %c.2.i1 = const bool false
-  %t.i1 = load u32, %to + 16
-  %t.2.i1 = load ptr, %to + 0
-  %t.3.i1 = load u64, %to + 8
-  %t.4.i1 = prove %t.3.i1, 0, 4294967295
-  %t.5.i1 = wrap u32, %t.4.i1
-  %t.6.i1 = ge %t.i1, %t.5.i1
-  %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
-    %c.5.i1 = const u32 3
-    yield %c.5.i1, %c.2.i1
+  %c.3 = const u64 4294967295
+  %t = le %count, %c.3
+  %left, %result = if %t -> (u32, bool) {
+    yield %c, %c.2
   } else {
-    yield %c.i1, %c.2.i1
-  }
-  %here.i1 = eq %left.i1, %c.i1
-  %result.2.i1 = if %here.i1 -> (bool) {
-    %t.7.i1 = convert u64, %t.i1
-    %p.i1 = index %t.2.i1, %t.7.i1, 12
-    store %item.0, %p.i1 + 0
-    store %item.1, %p.i1 + 4
-    store %item.2, %p.i1 + 8
-    %c.6.i1 = const u32 1
-    %t.8.i1 = add %t.i1, %c.6.i1
-    store %t.8.i1, %to + 16
-    %c.7.i1 = const bool true
-    yield %c.7.i1
-  } else {
-    yield %result.i1
-  }
-  %left, %result = if guessed %result.2.i1 -> (u32, bool) {
-    %c.3 = const bool true
     %c.4 = const u32 3
-    yield %c.4, %c.3
-  } else {
-    yield %c, %c.2
+    yield %c.4, %c.2
   }
   %here = eq %left, %c
-  %result.4 = if %here -> (bool) {
-    %t = load u32, %to + 16
-    %t.2 = convert u64, %t
-    %c.5 = const u64 1
-    %t.3 = add %t.2, %c.5
-    %t.4 = prove %t.3, 1, 4294967296
-    %c.i2 = const u32 0
-    %c.2.i2 = const bool false
-    %t.i2 = load ptr, %to + 0
-    %t.2.i2 = load u64, %to + 8
-    %c.3.i2 = const ptr null
-    %c.4.i2 = const u64 0
-    %t.3.i2 = le %t.4, %t.2.i2
-    %left.i2, %result.i2 = if guessed %t.3.i2 -> (u32, bool) {
-      %c.5.i2 = const bool true
-      %c.6.i2 = const u32 3
-      yield %c.6.i2, %c.5.i2
-    } else {
-      yield %c.i2, %c.2.i2
-    }
-    %here.i2 = eq %left.i2, %c.i2
-    %result.14.i2 = if %here.i2 -> (bool) {
-      %c.7.i2 = const u64 2
-      %t.4.i2 = mul %t.2.i2, %c.7.i2
-      %c.8.i2 = const u64 8
-      %t.5.i2 = max %t.4.i2, %c.8.i2
-      %t.6.i2 = max %t.4, %t.5.i2
-      %c.9.i2 = const u64 4294967295
-      %t.7.i2 = le %t.6.i2, %c.9.i2
-      %more.7.i2, %more.8.i2, %there.4.i2 = if %t.7.i2 -> (ptr, u64, bool) {
-        %p.i2 = index %c.3.i2, %t.2.i2, 12
-        %t.8.i2 = convert u64, %p.i2
-        %t.9.i2 = le %t.8.i2, %c.9.i2
-        %more.5.i2, %more.6.i2, %there.3.i2 = if %t.9.i2 -> (ptr, u64, bool) {
-          %p.2.i2 = index %c.3.i2, %t.6.i2, 12
-          %t.10.i2 = convert u64, %p.2.i2
-          %t.11.i2 = le %t.10.i2, %c.9.i2
-          %more.3.i2, %more.4.i2, %there.2.i2 = if %t.11.i2 -> (ptr, u64, bool) {
-            %t.12.i2 = load ptr, %from + 8
-            %t.13.i2 = load ptr, %from + 16
-            %t.14.i2 = prove %t.8.i2, 0, 4294967295
-            %t.15.i2 = prove %t.10.i2, 0, 4294967295
-            %r.i2 = callptr puck %t.12.i2(%t.13.i2, %t.i2, %t.14.i2, %t.15.i2) -> (ptr)
-            %t.16.i2 = convert u64, %r.i2
-            %t.17.i2 = ne %t.16.i2, %c.4.i2
-            %more.i2, %more.2.i2, %there.i2 = if %t.17.i2 -> (ptr, u64, bool) {
-              %c.10.i2 = const bool true
-              yield %r.i2, %t.6.i2, %c.10.i2
-            } else {
-              yield %c.3.i2, %c.4.i2, %c.2.i2
-            }
-            yield %more.i2, %more.2.i2, %there.i2
-          } else {
-            yield %c.3.i2, %c.4.i2, %c.2.i2
-          }
-          yield %more.3.i2, %more.4.i2, %there.2.i2
-        } else {
-          yield %c.3.i2, %c.4.i2, %c.2.i2
-        }
-        yield %more.5.i2, %more.6.i2, %there.3.i2
-      } else {
-        yield %c.3.i2, %c.4.i2, %c.2.i2
-      }
-      %left.2.i2, %result.2.i2 = if %there.4.i2 -> (u32, bool) {
-        store %more.7.i2, %to + 0
-        store %more.8.i2, %to + 8
-        %c.11.i2 = const bool true
-        %c.12.i2 = const u32 3
-        yield %c.12.i2, %c.11.i2
-      } else {
-        yield %left.i2, %result.i2
-      }
-      %here.2.i2 = eq %left.2.i2, %c.i2
-      %result.13.i2 = if %here.2.i2 -> (bool) {
-        %t.18.i2 = eq %t.6.i2, %t.4
-        %left.3.i2, %result.3.i2 = if %t.18.i2 -> (u32, bool) {
-          %c.13.i2 = const u32 3
-          yield %c.13.i2, %c.2.i2
-        } else {
-          yield %left.2.i2, %result.2.i2
-        }
-        %here.3.i2 = eq %left.3.i2, %c.i2
-        %result.12.i2 = if %here.3.i2 -> (bool) {
-          %t.19.i2 = le %t.4, %c.9.i2
-          %left.4.i2, %result.4.i2 = if %t.19.i2 -> (u32, bool) {
-            yield %left.3.i2, %result.3.i2
-          } else {
-            %c.14.i2 = const u32 3
-            yield %c.14.i2, %c.2.i2
-          }
-          %here.4.i2 = eq %left.4.i2, %c.i2
-          %result.11.i2 = if %here.4.i2 -> (bool) {
-            %p.3.i2 = index %c.3.i2, %t.2.i2, 12
-            %t.20.i2 = convert u64, %p.3.i2
-            %t.21.i2 = le %t.20.i2, %c.9.i2
-            %left.5.i2, %result.5.i2 = if %t.21.i2 -> (u32, bool) {
-              yield %left.4.i2, %result.4.i2
-            } else {
-              %c.15.i2 = const u32 3
-              yield %c.15.i2, %c.2.i2
-            }
-            %here.5.i2 = eq %left.5.i2, %c.i2
-            %result.10.i2 = if %here.5.i2 -> (bool) {
-              %p.4.i2 = index %c.3.i2, %t.4, 12
-              %t.22.i2 = convert u64, %p.4.i2
-              %t.23.i2 = le %t.22.i2, %c.9.i2
-              %left.6.i2, %result.6.i2 = if %t.23.i2 -> (u32, bool) {
-                yield %left.5.i2, %result.5.i2
-              } else {
-                %c.16.i2 = const u32 3
-                yield %c.16.i2, %c.2.i2
-              }
-              %here.6.i2 = eq %left.6.i2, %c.i2
-              %result.9.i2 = if %here.6.i2 -> (bool) {
-                %t.24.i2 = load ptr, %from + 8
-                %t.25.i2 = load ptr, %from + 16
-                %t.26.i2 = prove %t.20.i2, 0, 4294967295
-                %t.27.i2 = prove %t.22.i2, 0, 4294967295
-                %r.2.i2 = callptr puck %t.24.i2(%t.25.i2, %t.i2, %t.26.i2, %t.27.i2) -> (ptr)
-                %t.28.i2 = convert u64, %r.2.i2
-                %t.29.i2 = ne %t.28.i2, %c.4.i2
-                %left.7.i2, %result.7.i2 = if %t.29.i2 -> (u32, bool) {
-                  yield %left.6.i2, %result.6.i2
-                } else {
-                  %c.17.i2 = const u32 3
-                  yield %c.17.i2, %c.2.i2
-                }
-                %here.7.i2 = eq %left.7.i2, %c.i2
-                %result.8.i2 = if %here.7.i2 -> (bool) {
-                  store %r.2.i2, %to + 0
-                  store %t.4, %to + 8
-                  %c.18.i2 = const bool true
-                  yield %c.18.i2
-                } else {
-                  yield %result.7.i2
-                }
-                yield %result.8.i2
-              } else {
-                yield %result.6.i2
-              }
-              yield %result.9.i2
-            } else {
-              yield %result.5.i2
-            }
-            yield %result.10.i2
-          } else {
-            yield %result.4.i2
-          }
-          yield %result.11.i2
-        } else {
-          yield %result.3.i2
-        }
-        yield %result.12.i2
-      } else {
-        yield %result.2.i2
-      }
-      yield %result.13.i2
-    } else {
-      yield %result.i2
-    }
-    %t.5 = not %result.14.i2
-    %left.2, %result.2 = if guessed %t.5 -> (u32, bool) {
-      %c.6 = const u32 3
-      yield %c.6, %c.2
-    } else {
+  %result.8 = if %here -> (bool) {
+    %t.2 = load ptr, %of + 0
+    %t.3 = load u64, %of + 8
+    %c.5 = const ptr null
+    %c.6 = const u64 0
+    %p = index %c.5, %t.3, 24
+    %t.4 = convert u64, %p
+    %t.5 = le %t.4, %c.3
+    %left.2, %result.2 = if %t.5 -> (u32, bool) {
       yield %left, %result
+    } else {
+      %c.7 = const u32 3
+      yield %c.7, %c.2
     }
     %here.2 = eq %left.2, %c
-    %result.3 = if %here.2 -> (bool) {
-      %c.i3 = const u32 0
-      %c.2.i3 = const bool false
-      %t.i3 = load u32, %to + 16
-      %t.2.i3 = load ptr, %to + 0
-      %t.3.i3 = load u64, %to + 8
-      %t.4.i3 = prove %t.3.i3, 0, 4294967295
-      %t.5.i3 = wrap u32, %t.4.i3
-      %t.6.i3 = ge %t.i3, %t.5.i3
-      %left.i3, %result.i3 = if guessed %t.6.i3 -> (u32, bool) {
-        %c.5.i3 = const u32 3
-        yield %c.5.i3, %c.2.i3
-      } else {
-        yield %c.i3, %c.2.i3
-      }
-      %here.i3 = eq %left.i3, %c.i3
-      %result.2.i3 = if %here.i3 -> (bool) {
-        %t.7.i3 = convert u64, %t.i3
-        %p.i3 = index %t.2.i3, %t.7.i3, 12
-        store %item.0, %p.i3 + 0
-        store %item.1, %p.i3 + 4
-        store %item.2, %p.i3 + 8
-        %c.6.i3 = const u32 1
-        %t.8.i3 = add %t.i3, %c.6.i3
-        store %t.8.i3, %to + 16
-        %c.7.i3 = const bool true
-        yield %c.7.i3
-      } else {
-        yield %result.i3
-      }
-      yield %result.2.i3
-    } else {
-      yield %result.2
-    }
-    yield %result.3
-  } else {
-    yield %result
-  }
-  return %result.4
-}
-
-fn @Rooms.push'bool.u32(%to: ptr 24, %item.0: bool, %item.1: u32, %from: ptr 24) -> (bool) effect node {
-  %c = const u32 0
-  %c.2 = const bool false
-  %c.i1 = const u32 0
-  %c.2.i1 = const bool false
-  %t.i1 = load u32, %to + 16
-  %t.2.i1 = load ptr, %to + 0
-  %t.3.i1 = load u64, %to + 8
-  %t.4.i1 = prove %t.3.i1, 0, 4294967295
-  %t.5.i1 = wrap u32, %t.4.i1
-  %t.6.i1 = ge %t.i1, %t.5.i1
-  %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
-    %c.5.i1 = const u32 3
-    yield %c.5.i1, %c.2.i1
-  } else {
-    yield %c.i1, %c.2.i1
-  }
-  %here.i1 = eq %left.i1, %c.i1
-  %result.2.i1 = if %here.i1 -> (bool) {
-    %t.7.i1 = convert u64, %t.i1
-    %p.i1 = index %t.2.i1, %t.7.i1, 8
-    store %item.0, %p.i1 + 0
-    store %item.1, %p.i1 + 4
-    %c.6.i1 = const u32 1
-    %t.8.i1 = add %t.i1, %c.6.i1
-    store %t.8.i1, %to + 16
-    %c.7.i1 = const bool true
-    yield %c.7.i1
-  } else {
-    yield %result.i1
-  }
-  %left, %result = if guessed %result.2.i1 -> (u32, bool) {
-    %c.3 = const bool true
-    %c.4 = const u32 3
-    yield %c.4, %c.3
-  } else {
-    yield %c, %c.2
-  }
-  %here = eq %left, %c
-  %result.4 = if %here -> (bool) {
-    %t = load u32, %to + 16
-    %t.2 = convert u64, %t
-    %c.5 = const u64 1
-    %t.3 = add %t.2, %c.5
-    %t.4 = prove %t.3, 1, 4294967296
-    %c.i2 = const u32 0
-    %c.2.i2 = const bool false
-    %t.i2 = load ptr, %to + 0
-    %t.2.i2 = load u64, %to + 8
-    %c.3.i2 = const ptr null
-    %c.4.i2 = const u64 0
-    %t.3.i2 = le %t.4, %t.2.i2
-    %left.i2, %result.i2 = if guessed %t.3.i2 -> (u32, bool) {
-      %c.5.i2 = const bool true
-      %c.6.i2 = const u32 3
-      yield %c.6.i2, %c.5.i2
-    } else {
-      yield %c.i2, %c.2.i2
-    }
-    %here.i2 = eq %left.i2, %c.i2
-    %result.14.i2 = if %here.i2 -> (bool) {
-      %c.7.i2 = const u64 2
-      %t.4.i2 = mul %t.2.i2, %c.7.i2
-      %c.8.i2 = const u64 8
-      %t.5.i2 = max %t.4.i2, %c.8.i2
-      %t.6.i2 = max %t.4, %t.5.i2
-      %c.9.i2 = const u64 4294967295
-      %t.7.i2 = le %t.6.i2, %c.9.i2
-      %more.7.i2, %more.8.i2, %there.4.i2 = if %t.7.i2 -> (ptr, u64, bool) {
-        %p.i2 = index %c.3.i2, %t.2.i2, 8
-        %t.8.i2 = convert u64, %p.i2
-        %t.9.i2 = le %t.8.i2, %c.9.i2
-        %more.5.i2, %more.6.i2, %there.3.i2 = if %t.9.i2 -> (ptr, u64, bool) {
-          %p.2.i2 = index %c.3.i2, %t.6.i2, 8
-          %t.10.i2 = convert u64, %p.2.i2
-          %t.11.i2 = le %t.10.i2, %c.9.i2
-          %more.3.i2, %more.4.i2, %there.2.i2 = if %t.11.i2 -> (ptr, u64, bool) {
-            %t.12.i2 = load ptr, %from + 8
-            %t.13.i2 = load ptr, %from + 16
-            %t.14.i2 = prove %t.8.i2, 0, 4294967295
-            %t.15.i2 = prove %t.10.i2, 0, 4294967295
-            %r.i2 = callptr puck %t.12.i2(%t.13.i2, %t.i2, %t.14.i2, %t.15.i2) -> (ptr)
-            %t.16.i2 = convert u64, %r.i2
-            %t.17.i2 = ne %t.16.i2, %c.4.i2
-            %more.i2, %more.2.i2, %there.i2 = if %t.17.i2 -> (ptr, u64, bool) {
-              %c.10.i2 = const bool true
-              yield %r.i2, %t.6.i2, %c.10.i2
-            } else {
-              yield %c.3.i2, %c.4.i2, %c.2.i2
-            }
-            yield %more.i2, %more.2.i2, %there.i2
-          } else {
-            yield %c.3.i2, %c.4.i2, %c.2.i2
-          }
-          yield %more.3.i2, %more.4.i2, %there.2.i2
-        } else {
-          yield %c.3.i2, %c.4.i2, %c.2.i2
-        }
-        yield %more.5.i2, %more.6.i2, %there.3.i2
-      } else {
-        yield %c.3.i2, %c.4.i2, %c.2.i2
-      }
-      %left.2.i2, %result.2.i2 = if %there.4.i2 -> (u32, bool) {
-        store %more.7.i2, %to + 0
-        store %more.8.i2, %to + 8
-        %c.11.i2 = const bool true
-        %c.12.i2 = const u32 3
-        yield %c.12.i2, %c.11.i2
-      } else {
-        yield %left.i2, %result.i2
-      }
-      %here.2.i2 = eq %left.2.i2, %c.i2
-      %result.13.i2 = if %here.2.i2 -> (bool) {
-        %t.18.i2 = eq %t.6.i2, %t.4
-        %left.3.i2, %result.3.i2 = if %t.18.i2 -> (u32, bool) {
-          %c.13.i2 = const u32 3
-          yield %c.13.i2, %c.2.i2
-        } else {
-          yield %left.2.i2, %result.2.i2
-        }
-        %here.3.i2 = eq %left.3.i2, %c.i2
-        %result.12.i2 = if %here.3.i2 -> (bool) {
-          %t.19.i2 = le %t.4, %c.9.i2
-          %left.4.i2, %result.4.i2 = if %t.19.i2 -> (u32, bool) {
-            yield %left.3.i2, %result.3.i2
-          } else {
-            %c.14.i2 = const u32 3
-            yield %c.14.i2, %c.2.i2
-          }
-          %here.4.i2 = eq %left.4.i2, %c.i2
-          %result.11.i2 = if %here.4.i2 -> (bool) {
-            %p.3.i2 = index %c.3.i2, %t.2.i2, 8
-            %t.20.i2 = convert u64, %p.3.i2
-            %t.21.i2 = le %t.20.i2, %c.9.i2
-            %left.5.i2, %result.5.i2 = if %t.21.i2 -> (u32, bool) {
-              yield %left.4.i2, %result.4.i2
-            } else {
-              %c.15.i2 = const u32 3
-              yield %c.15.i2, %c.2.i2
-            }
-            %here.5.i2 = eq %left.5.i2, %c.i2
-            %result.10.i2 = if %here.5.i2 -> (bool) {
-              %p.4.i2 = index %c.3.i2, %t.4, 8
-              %t.22.i2 = convert u64, %p.4.i2
-              %t.23.i2 = le %t.22.i2, %c.9.i2
-              %left.6.i2, %result.6.i2 = if %t.23.i2 -> (u32, bool) {
-                yield %left.5.i2, %result.5.i2
-              } else {
-                %c.16.i2 = const u32 3
-                yield %c.16.i2, %c.2.i2
-              }
-              %here.6.i2 = eq %left.6.i2, %c.i2
-              %result.9.i2 = if %here.6.i2 -> (bool) {
-                %t.24.i2 = load ptr, %from + 8
-                %t.25.i2 = load ptr, %from + 16
-                %t.26.i2 = prove %t.20.i2, 0, 4294967295
-                %t.27.i2 = prove %t.22.i2, 0, 4294967295
-                %r.2.i2 = callptr puck %t.24.i2(%t.25.i2, %t.i2, %t.26.i2, %t.27.i2) -> (ptr)
-                %t.28.i2 = convert u64, %r.2.i2
-                %t.29.i2 = ne %t.28.i2, %c.4.i2
-                %left.7.i2, %result.7.i2 = if %t.29.i2 -> (u32, bool) {
-                  yield %left.6.i2, %result.6.i2
-                } else {
-                  %c.17.i2 = const u32 3
-                  yield %c.17.i2, %c.2.i2
-                }
-                %here.7.i2 = eq %left.7.i2, %c.i2
-                %result.8.i2 = if %here.7.i2 -> (bool) {
-                  store %r.2.i2, %to + 0
-                  store %t.4, %to + 8
-                  %c.18.i2 = const bool true
-                  yield %c.18.i2
-                } else {
-                  yield %result.7.i2
-                }
-                yield %result.8.i2
-              } else {
-                yield %result.6.i2
-              }
-              yield %result.9.i2
-            } else {
-              yield %result.5.i2
-            }
-            yield %result.10.i2
-          } else {
-            yield %result.4.i2
-          }
-          yield %result.11.i2
-        } else {
-          yield %result.3.i2
-        }
-        yield %result.12.i2
-      } else {
-        yield %result.2.i2
-      }
-      yield %result.13.i2
-    } else {
-      yield %result.i2
-    }
-    %t.5 = not %result.14.i2
-    %left.2, %result.2 = if guessed %t.5 -> (u32, bool) {
-      %c.6 = const u32 3
-      yield %c.6, %c.2
-    } else {
-      yield %left, %result
-    }
-    %here.2 = eq %left.2, %c
-    %result.3 = if %here.2 -> (bool) {
-      %c.i3 = const u32 0
-      %c.2.i3 = const bool false
-      %t.i3 = load u32, %to + 16
-      %t.2.i3 = load ptr, %to + 0
-      %t.3.i3 = load u64, %to + 8
-      %t.4.i3 = prove %t.3.i3, 0, 4294967295
-      %t.5.i3 = wrap u32, %t.4.i3
-      %t.6.i3 = ge %t.i3, %t.5.i3
-      %left.i3, %result.i3 = if guessed %t.6.i3 -> (u32, bool) {
-        %c.5.i3 = const u32 3
-        yield %c.5.i3, %c.2.i3
-      } else {
-        yield %c.i3, %c.2.i3
-      }
-      %here.i3 = eq %left.i3, %c.i3
-      %result.2.i3 = if %here.i3 -> (bool) {
-        %t.7.i3 = convert u64, %t.i3
-        %p.i3 = index %t.2.i3, %t.7.i3, 8
-        store %item.0, %p.i3 + 0
-        store %item.1, %p.i3 + 4
-        %c.6.i3 = const u32 1
-        %t.8.i3 = add %t.i3, %c.6.i3
-        store %t.8.i3, %to + 16
-        %c.7.i3 = const bool true
-        yield %c.7.i3
-      } else {
-        yield %result.i3
-      }
-      yield %result.2.i3
-    } else {
-      yield %result.2
-    }
-    yield %result.3
-  } else {
-    yield %result
-  }
-  return %result.4
-}
-
-fn @Rooms.push'u32.bool.u32(%to: ptr 24, %item.0: u32, %item.1: bool, %item.2: u32, %from: ptr 24) -> (bool) effect node {
-  %c = const u32 0
-  %c.2 = const bool false
-  %c.i1 = const u32 0
-  %c.2.i1 = const bool false
-  %t.i1 = load u32, %to + 16
-  %t.2.i1 = load ptr, %to + 0
-  %t.3.i1 = load u64, %to + 8
-  %t.4.i1 = prove %t.3.i1, 0, 4294967295
-  %t.5.i1 = wrap u32, %t.4.i1
-  %t.6.i1 = ge %t.i1, %t.5.i1
-  %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
-    %c.5.i1 = const u32 3
-    yield %c.5.i1, %c.2.i1
-  } else {
-    yield %c.i1, %c.2.i1
-  }
-  %here.i1 = eq %left.i1, %c.i1
-  %result.2.i1 = if %here.i1 -> (bool) {
-    %t.7.i1 = convert u64, %t.i1
-    %p.i1 = index %t.2.i1, %t.7.i1, 12
-    store %item.0, %p.i1 + 0
-    store %item.1, %p.i1 + 4
-    store %item.2, %p.i1 + 8
-    %c.6.i1 = const u32 1
-    %t.8.i1 = add %t.i1, %c.6.i1
-    store %t.8.i1, %to + 16
-    %c.7.i1 = const bool true
-    yield %c.7.i1
-  } else {
-    yield %result.i1
-  }
-  %left, %result = if guessed %result.2.i1 -> (u32, bool) {
-    %c.3 = const bool true
-    %c.4 = const u32 3
-    yield %c.4, %c.3
-  } else {
-    yield %c, %c.2
-  }
-  %here = eq %left, %c
-  %result.4 = if %here -> (bool) {
-    %t = load u32, %to + 16
-    %t.2 = convert u64, %t
-    %c.5 = const u64 1
-    %t.3 = add %t.2, %c.5
-    %t.4 = prove %t.3, 1, 4294967296
-    %c.i2 = const u32 0
-    %c.2.i2 = const bool false
-    %t.i2 = load ptr, %to + 0
-    %t.2.i2 = load u64, %to + 8
-    %c.3.i2 = const ptr null
-    %c.4.i2 = const u64 0
-    %t.3.i2 = le %t.4, %t.2.i2
-    %left.i2, %result.i2 = if guessed %t.3.i2 -> (u32, bool) {
-      %c.5.i2 = const bool true
-      %c.6.i2 = const u32 3
-      yield %c.6.i2, %c.5.i2
-    } else {
-      yield %c.i2, %c.2.i2
-    }
-    %here.i2 = eq %left.i2, %c.i2
-    %result.14.i2 = if %here.i2 -> (bool) {
-      %c.7.i2 = const u64 2
-      %t.4.i2 = mul %t.2.i2, %c.7.i2
-      %c.8.i2 = const u64 8
-      %t.5.i2 = max %t.4.i2, %c.8.i2
-      %t.6.i2 = max %t.4, %t.5.i2
-      %c.9.i2 = const u64 4294967295
-      %t.7.i2 = le %t.6.i2, %c.9.i2
-      %more.7.i2, %more.8.i2, %there.4.i2 = if %t.7.i2 -> (ptr, u64, bool) {
-        %p.i2 = index %c.3.i2, %t.2.i2, 12
-        %t.8.i2 = convert u64, %p.i2
-        %t.9.i2 = le %t.8.i2, %c.9.i2
-        %more.5.i2, %more.6.i2, %there.3.i2 = if %t.9.i2 -> (ptr, u64, bool) {
-          %p.2.i2 = index %c.3.i2, %t.6.i2, 12
-          %t.10.i2 = convert u64, %p.2.i2
-          %t.11.i2 = le %t.10.i2, %c.9.i2
-          %more.3.i2, %more.4.i2, %there.2.i2 = if %t.11.i2 -> (ptr, u64, bool) {
-            %t.12.i2 = load ptr, %from + 8
-            %t.13.i2 = load ptr, %from + 16
-            %t.14.i2 = prove %t.8.i2, 0, 4294967295
-            %t.15.i2 = prove %t.10.i2, 0, 4294967295
-            %r.i2 = callptr puck %t.12.i2(%t.13.i2, %t.i2, %t.14.i2, %t.15.i2) -> (ptr)
-            %t.16.i2 = convert u64, %r.i2
-            %t.17.i2 = ne %t.16.i2, %c.4.i2
-            %more.i2, %more.2.i2, %there.i2 = if %t.17.i2 -> (ptr, u64, bool) {
-              %c.10.i2 = const bool true
-              yield %r.i2, %t.6.i2, %c.10.i2
-            } else {
-              yield %c.3.i2, %c.4.i2, %c.2.i2
-            }
-            yield %more.i2, %more.2.i2, %there.i2
-          } else {
-            yield %c.3.i2, %c.4.i2, %c.2.i2
-          }
-          yield %more.3.i2, %more.4.i2, %there.2.i2
-        } else {
-          yield %c.3.i2, %c.4.i2, %c.2.i2
-        }
-        yield %more.5.i2, %more.6.i2, %there.3.i2
-      } else {
-        yield %c.3.i2, %c.4.i2, %c.2.i2
-      }
-      %left.2.i2, %result.2.i2 = if %there.4.i2 -> (u32, bool) {
-        store %more.7.i2, %to + 0
-        store %more.8.i2, %to + 8
-        %c.11.i2 = const bool true
-        %c.12.i2 = const u32 3
-        yield %c.12.i2, %c.11.i2
-      } else {
-        yield %left.i2, %result.i2
-      }
-      %here.2.i2 = eq %left.2.i2, %c.i2
-      %result.13.i2 = if %here.2.i2 -> (bool) {
-        %t.18.i2 = eq %t.6.i2, %t.4
-        %left.3.i2, %result.3.i2 = if %t.18.i2 -> (u32, bool) {
-          %c.13.i2 = const u32 3
-          yield %c.13.i2, %c.2.i2
-        } else {
-          yield %left.2.i2, %result.2.i2
-        }
-        %here.3.i2 = eq %left.3.i2, %c.i2
-        %result.12.i2 = if %here.3.i2 -> (bool) {
-          %t.19.i2 = le %t.4, %c.9.i2
-          %left.4.i2, %result.4.i2 = if %t.19.i2 -> (u32, bool) {
-            yield %left.3.i2, %result.3.i2
-          } else {
-            %c.14.i2 = const u32 3
-            yield %c.14.i2, %c.2.i2
-          }
-          %here.4.i2 = eq %left.4.i2, %c.i2
-          %result.11.i2 = if %here.4.i2 -> (bool) {
-            %p.3.i2 = index %c.3.i2, %t.2.i2, 12
-            %t.20.i2 = convert u64, %p.3.i2
-            %t.21.i2 = le %t.20.i2, %c.9.i2
-            %left.5.i2, %result.5.i2 = if %t.21.i2 -> (u32, bool) {
-              yield %left.4.i2, %result.4.i2
-            } else {
-              %c.15.i2 = const u32 3
-              yield %c.15.i2, %c.2.i2
-            }
-            %here.5.i2 = eq %left.5.i2, %c.i2
-            %result.10.i2 = if %here.5.i2 -> (bool) {
-              %p.4.i2 = index %c.3.i2, %t.4, 12
-              %t.22.i2 = convert u64, %p.4.i2
-              %t.23.i2 = le %t.22.i2, %c.9.i2
-              %left.6.i2, %result.6.i2 = if %t.23.i2 -> (u32, bool) {
-                yield %left.5.i2, %result.5.i2
-              } else {
-                %c.16.i2 = const u32 3
-                yield %c.16.i2, %c.2.i2
-              }
-              %here.6.i2 = eq %left.6.i2, %c.i2
-              %result.9.i2 = if %here.6.i2 -> (bool) {
-                %t.24.i2 = load ptr, %from + 8
-                %t.25.i2 = load ptr, %from + 16
-                %t.26.i2 = prove %t.20.i2, 0, 4294967295
-                %t.27.i2 = prove %t.22.i2, 0, 4294967295
-                %r.2.i2 = callptr puck %t.24.i2(%t.25.i2, %t.i2, %t.26.i2, %t.27.i2) -> (ptr)
-                %t.28.i2 = convert u64, %r.2.i2
-                %t.29.i2 = ne %t.28.i2, %c.4.i2
-                %left.7.i2, %result.7.i2 = if %t.29.i2 -> (u32, bool) {
-                  yield %left.6.i2, %result.6.i2
-                } else {
-                  %c.17.i2 = const u32 3
-                  yield %c.17.i2, %c.2.i2
-                }
-                %here.7.i2 = eq %left.7.i2, %c.i2
-                %result.8.i2 = if %here.7.i2 -> (bool) {
-                  store %r.2.i2, %to + 0
-                  store %t.4, %to + 8
-                  %c.18.i2 = const bool true
-                  yield %c.18.i2
-                } else {
-                  yield %result.7.i2
-                }
-                yield %result.8.i2
-              } else {
-                yield %result.6.i2
-              }
-              yield %result.9.i2
-            } else {
-              yield %result.5.i2
-            }
-            yield %result.10.i2
-          } else {
-            yield %result.4.i2
-          }
-          yield %result.11.i2
-        } else {
-          yield %result.3.i2
-        }
-        yield %result.12.i2
-      } else {
-        yield %result.2.i2
-      }
-      yield %result.13.i2
-    } else {
-      yield %result.i2
-    }
-    %t.5 = not %result.14.i2
-    %left.2, %result.2 = if guessed %t.5 -> (u32, bool) {
-      %c.6 = const u32 3
-      yield %c.6, %c.2
-    } else {
-      yield %left, %result
-    }
-    %here.2 = eq %left.2, %c
-    %result.3 = if %here.2 -> (bool) {
-      %c.i3 = const u32 0
-      %c.2.i3 = const bool false
-      %t.i3 = load u32, %to + 16
-      %t.2.i3 = load ptr, %to + 0
-      %t.3.i3 = load u64, %to + 8
-      %t.4.i3 = prove %t.3.i3, 0, 4294967295
-      %t.5.i3 = wrap u32, %t.4.i3
-      %t.6.i3 = ge %t.i3, %t.5.i3
-      %left.i3, %result.i3 = if guessed %t.6.i3 -> (u32, bool) {
-        %c.5.i3 = const u32 3
-        yield %c.5.i3, %c.2.i3
-      } else {
-        yield %c.i3, %c.2.i3
-      }
-      %here.i3 = eq %left.i3, %c.i3
-      %result.2.i3 = if %here.i3 -> (bool) {
-        %t.7.i3 = convert u64, %t.i3
-        %p.i3 = index %t.2.i3, %t.7.i3, 12
-        store %item.0, %p.i3 + 0
-        store %item.1, %p.i3 + 4
-        store %item.2, %p.i3 + 8
-        %c.6.i3 = const u32 1
-        %t.8.i3 = add %t.i3, %c.6.i3
-        store %t.8.i3, %to + 16
-        %c.7.i3 = const bool true
-        yield %c.7.i3
-      } else {
-        yield %result.i3
-      }
-      yield %result.2.i3
-    } else {
-      yield %result.2
-    }
-    yield %result.3
-  } else {
-    yield %result
-  }
-  return %result.4
-}
-
-fn @Rooms.push'u32.u32(%to: ptr 24, %item.0: u32, %item.1: u32, %from: ptr 24) -> (bool) effect node {
-  %c = const u32 0
-  %c.2 = const bool false
-  %c.i1 = const u32 0
-  %c.2.i1 = const bool false
-  %t.i1 = load u32, %to + 16
-  %t.2.i1 = load ptr, %to + 0
-  %t.3.i1 = load u64, %to + 8
-  %t.4.i1 = prove %t.3.i1, 0, 4294967295
-  %t.5.i1 = wrap u32, %t.4.i1
-  %t.6.i1 = ge %t.i1, %t.5.i1
-  %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
-    %c.5.i1 = const u32 3
-    yield %c.5.i1, %c.2.i1
-  } else {
-    yield %c.i1, %c.2.i1
-  }
-  %here.i1 = eq %left.i1, %c.i1
-  %result.2.i1 = if %here.i1 -> (bool) {
-    %t.7.i1 = convert u64, %t.i1
-    %p.i1 = index %t.2.i1, %t.7.i1, 8
-    store %item.0, %p.i1 + 0
-    store %item.1, %p.i1 + 4
-    %c.6.i1 = const u32 1
-    %t.8.i1 = add %t.i1, %c.6.i1
-    store %t.8.i1, %to + 16
-    %c.7.i1 = const bool true
-    yield %c.7.i1
-  } else {
-    yield %result.i1
-  }
-  %left, %result = if guessed %result.2.i1 -> (u32, bool) {
-    %c.3 = const bool true
-    %c.4 = const u32 3
-    yield %c.4, %c.3
-  } else {
-    yield %c, %c.2
-  }
-  %here = eq %left, %c
-  %result.4 = if %here -> (bool) {
-    %t = load u32, %to + 16
-    %t.2 = convert u64, %t
-    %c.5 = const u64 1
-    %t.3 = add %t.2, %c.5
-    %t.4 = prove %t.3, 1, 4294967296
-    %c.i2 = const u32 0
-    %c.2.i2 = const bool false
-    %t.i2 = load ptr, %to + 0
-    %t.2.i2 = load u64, %to + 8
-    %c.3.i2 = const ptr null
-    %c.4.i2 = const u64 0
-    %t.3.i2 = le %t.4, %t.2.i2
-    %left.i2, %result.i2 = if guessed %t.3.i2 -> (u32, bool) {
-      %c.5.i2 = const bool true
-      %c.6.i2 = const u32 3
-      yield %c.6.i2, %c.5.i2
-    } else {
-      yield %c.i2, %c.2.i2
-    }
-    %here.i2 = eq %left.i2, %c.i2
-    %result.14.i2 = if %here.i2 -> (bool) {
-      %c.7.i2 = const u64 2
-      %t.4.i2 = mul %t.2.i2, %c.7.i2
-      %c.8.i2 = const u64 8
-      %t.5.i2 = max %t.4.i2, %c.8.i2
-      %t.6.i2 = max %t.4, %t.5.i2
-      %c.9.i2 = const u64 4294967295
-      %t.7.i2 = le %t.6.i2, %c.9.i2
-      %more.7.i2, %more.8.i2, %there.4.i2 = if %t.7.i2 -> (ptr, u64, bool) {
-        %p.i2 = index %c.3.i2, %t.2.i2, 8
-        %t.8.i2 = convert u64, %p.i2
-        %t.9.i2 = le %t.8.i2, %c.9.i2
-        %more.5.i2, %more.6.i2, %there.3.i2 = if %t.9.i2 -> (ptr, u64, bool) {
-          %p.2.i2 = index %c.3.i2, %t.6.i2, 8
-          %t.10.i2 = convert u64, %p.2.i2
-          %t.11.i2 = le %t.10.i2, %c.9.i2
-          %more.3.i2, %more.4.i2, %there.2.i2 = if %t.11.i2 -> (ptr, u64, bool) {
-            %t.12.i2 = load ptr, %from + 8
-            %t.13.i2 = load ptr, %from + 16
-            %t.14.i2 = prove %t.8.i2, 0, 4294967295
-            %t.15.i2 = prove %t.10.i2, 0, 4294967295
-            %r.i2 = callptr puck %t.12.i2(%t.13.i2, %t.i2, %t.14.i2, %t.15.i2) -> (ptr)
-            %t.16.i2 = convert u64, %r.i2
-            %t.17.i2 = ne %t.16.i2, %c.4.i2
-            %more.i2, %more.2.i2, %there.i2 = if %t.17.i2 -> (ptr, u64, bool) {
-              %c.10.i2 = const bool true
-              yield %r.i2, %t.6.i2, %c.10.i2
-            } else {
-              yield %c.3.i2, %c.4.i2, %c.2.i2
-            }
-            yield %more.i2, %more.2.i2, %there.i2
-          } else {
-            yield %c.3.i2, %c.4.i2, %c.2.i2
-          }
-          yield %more.3.i2, %more.4.i2, %there.2.i2
-        } else {
-          yield %c.3.i2, %c.4.i2, %c.2.i2
-        }
-        yield %more.5.i2, %more.6.i2, %there.3.i2
-      } else {
-        yield %c.3.i2, %c.4.i2, %c.2.i2
-      }
-      %left.2.i2, %result.2.i2 = if %there.4.i2 -> (u32, bool) {
-        store %more.7.i2, %to + 0
-        store %more.8.i2, %to + 8
-        %c.11.i2 = const bool true
-        %c.12.i2 = const u32 3
-        yield %c.12.i2, %c.11.i2
-      } else {
-        yield %left.i2, %result.i2
-      }
-      %here.2.i2 = eq %left.2.i2, %c.i2
-      %result.13.i2 = if %here.2.i2 -> (bool) {
-        %t.18.i2 = eq %t.6.i2, %t.4
-        %left.3.i2, %result.3.i2 = if %t.18.i2 -> (u32, bool) {
-          %c.13.i2 = const u32 3
-          yield %c.13.i2, %c.2.i2
-        } else {
-          yield %left.2.i2, %result.2.i2
-        }
-        %here.3.i2 = eq %left.3.i2, %c.i2
-        %result.12.i2 = if %here.3.i2 -> (bool) {
-          %t.19.i2 = le %t.4, %c.9.i2
-          %left.4.i2, %result.4.i2 = if %t.19.i2 -> (u32, bool) {
-            yield %left.3.i2, %result.3.i2
-          } else {
-            %c.14.i2 = const u32 3
-            yield %c.14.i2, %c.2.i2
-          }
-          %here.4.i2 = eq %left.4.i2, %c.i2
-          %result.11.i2 = if %here.4.i2 -> (bool) {
-            %p.3.i2 = index %c.3.i2, %t.2.i2, 8
-            %t.20.i2 = convert u64, %p.3.i2
-            %t.21.i2 = le %t.20.i2, %c.9.i2
-            %left.5.i2, %result.5.i2 = if %t.21.i2 -> (u32, bool) {
-              yield %left.4.i2, %result.4.i2
-            } else {
-              %c.15.i2 = const u32 3
-              yield %c.15.i2, %c.2.i2
-            }
-            %here.5.i2 = eq %left.5.i2, %c.i2
-            %result.10.i2 = if %here.5.i2 -> (bool) {
-              %p.4.i2 = index %c.3.i2, %t.4, 8
-              %t.22.i2 = convert u64, %p.4.i2
-              %t.23.i2 = le %t.22.i2, %c.9.i2
-              %left.6.i2, %result.6.i2 = if %t.23.i2 -> (u32, bool) {
-                yield %left.5.i2, %result.5.i2
-              } else {
-                %c.16.i2 = const u32 3
-                yield %c.16.i2, %c.2.i2
-              }
-              %here.6.i2 = eq %left.6.i2, %c.i2
-              %result.9.i2 = if %here.6.i2 -> (bool) {
-                %t.24.i2 = load ptr, %from + 8
-                %t.25.i2 = load ptr, %from + 16
-                %t.26.i2 = prove %t.20.i2, 0, 4294967295
-                %t.27.i2 = prove %t.22.i2, 0, 4294967295
-                %r.2.i2 = callptr puck %t.24.i2(%t.25.i2, %t.i2, %t.26.i2, %t.27.i2) -> (ptr)
-                %t.28.i2 = convert u64, %r.2.i2
-                %t.29.i2 = ne %t.28.i2, %c.4.i2
-                %left.7.i2, %result.7.i2 = if %t.29.i2 -> (u32, bool) {
-                  yield %left.6.i2, %result.6.i2
-                } else {
-                  %c.17.i2 = const u32 3
-                  yield %c.17.i2, %c.2.i2
-                }
-                %here.7.i2 = eq %left.7.i2, %c.i2
-                %result.8.i2 = if %here.7.i2 -> (bool) {
-                  store %r.2.i2, %to + 0
-                  store %t.4, %to + 8
-                  %c.18.i2 = const bool true
-                  yield %c.18.i2
-                } else {
-                  yield %result.7.i2
-                }
-                yield %result.8.i2
-              } else {
-                yield %result.6.i2
-              }
-              yield %result.9.i2
-            } else {
-              yield %result.5.i2
-            }
-            yield %result.10.i2
-          } else {
-            yield %result.4.i2
-          }
-          yield %result.11.i2
-        } else {
-          yield %result.3.i2
-        }
-        yield %result.12.i2
-      } else {
-        yield %result.2.i2
-      }
-      yield %result.13.i2
-    } else {
-      yield %result.i2
-    }
-    %t.5 = not %result.14.i2
-    %left.2, %result.2 = if guessed %t.5 -> (u32, bool) {
-      %c.6 = const u32 3
-      yield %c.6, %c.2
-    } else {
-      yield %left, %result
-    }
-    %here.2 = eq %left.2, %c
-    %result.3 = if %here.2 -> (bool) {
-      %c.i3 = const u32 0
-      %c.2.i3 = const bool false
-      %t.i3 = load u32, %to + 16
-      %t.2.i3 = load ptr, %to + 0
-      %t.3.i3 = load u64, %to + 8
-      %t.4.i3 = prove %t.3.i3, 0, 4294967295
-      %t.5.i3 = wrap u32, %t.4.i3
-      %t.6.i3 = ge %t.i3, %t.5.i3
-      %left.i3, %result.i3 = if guessed %t.6.i3 -> (u32, bool) {
-        %c.5.i3 = const u32 3
-        yield %c.5.i3, %c.2.i3
-      } else {
-        yield %c.i3, %c.2.i3
-      }
-      %here.i3 = eq %left.i3, %c.i3
-      %result.2.i3 = if %here.i3 -> (bool) {
-        %t.7.i3 = convert u64, %t.i3
-        %p.i3 = index %t.2.i3, %t.7.i3, 8
-        store %item.0, %p.i3 + 0
-        store %item.1, %p.i3 + 4
-        %c.6.i3 = const u32 1
-        %t.8.i3 = add %t.i3, %c.6.i3
-        store %t.8.i3, %to + 16
-        %c.7.i3 = const bool true
-        yield %c.7.i3
-      } else {
-        yield %result.i3
-      }
-      yield %result.2.i3
-    } else {
-      yield %result.2
-    }
-    yield %result.3
-  } else {
-    yield %result
-  }
-  return %result.4
-}
-
-fn @Rooms.push'i32(%to: ptr 24, %item: i32, %from: ptr 24) -> (bool) effect node {
-  %c = const u32 0
-  %c.2 = const bool false
-  %c.i1 = const u32 0
-  %c.2.i1 = const bool false
-  %t.i1 = load u32, %to + 16
-  %t.2.i1 = load ptr, %to + 0
-  %t.3.i1 = load u64, %to + 8
-  %t.4.i1 = prove %t.3.i1, 0, 4294967295
-  %t.5.i1 = wrap u32, %t.4.i1
-  %t.6.i1 = ge %t.i1, %t.5.i1
-  %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
-    %c.5.i1 = const u32 3
-    yield %c.5.i1, %c.2.i1
-  } else {
-    yield %c.i1, %c.2.i1
-  }
-  %here.i1 = eq %left.i1, %c.i1
-  %result.2.i1 = if %here.i1 -> (bool) {
-    %t.7.i1 = convert u64, %t.i1
-    %p.i1 = index %t.2.i1, %t.7.i1, 4
-    store %item, %p.i1 + 0
-    %c.6.i1 = const u32 1
-    %t.8.i1 = add %t.i1, %c.6.i1
-    store %t.8.i1, %to + 16
-    %c.7.i1 = const bool true
-    yield %c.7.i1
-  } else {
-    yield %result.i1
-  }
-  %left, %result = if guessed %result.2.i1 -> (u32, bool) {
-    %c.3 = const bool true
-    %c.4 = const u32 3
-    yield %c.4, %c.3
-  } else {
-    yield %c, %c.2
-  }
-  %here = eq %left, %c
-  %result.4 = if %here -> (bool) {
-    %t = load u32, %to + 16
-    %t.2 = convert u64, %t
-    %c.5 = const u64 1
-    %t.3 = add %t.2, %c.5
-    %t.4 = prove %t.3, 1, 4294967296
-    %c.i2 = const u32 0
-    %c.2.i2 = const bool false
-    %t.i2 = load ptr, %to + 0
-    %t.2.i2 = load u64, %to + 8
-    %c.3.i2 = const ptr null
-    %c.4.i2 = const u64 0
-    %t.3.i2 = le %t.4, %t.2.i2
-    %left.i2, %result.i2 = if guessed %t.3.i2 -> (u32, bool) {
-      %c.5.i2 = const bool true
-      %c.6.i2 = const u32 3
-      yield %c.6.i2, %c.5.i2
-    } else {
-      yield %c.i2, %c.2.i2
-    }
-    %here.i2 = eq %left.i2, %c.i2
-    %result.14.i2 = if %here.i2 -> (bool) {
-      %c.7.i2 = const u64 2
-      %t.4.i2 = mul %t.2.i2, %c.7.i2
-      %c.8.i2 = const u64 8
-      %t.5.i2 = max %t.4.i2, %c.8.i2
-      %t.6.i2 = max %t.4, %t.5.i2
-      %c.9.i2 = const u64 4294967295
-      %t.7.i2 = le %t.6.i2, %c.9.i2
-      %more.7.i2, %more.8.i2, %there.4.i2 = if %t.7.i2 -> (ptr, u64, bool) {
-        %p.i2 = index %c.3.i2, %t.2.i2, 4
-        %t.8.i2 = convert u64, %p.i2
-        %t.9.i2 = le %t.8.i2, %c.9.i2
-        %more.5.i2, %more.6.i2, %there.3.i2 = if %t.9.i2 -> (ptr, u64, bool) {
-          %p.2.i2 = index %c.3.i2, %t.6.i2, 4
-          %t.10.i2 = convert u64, %p.2.i2
-          %t.11.i2 = le %t.10.i2, %c.9.i2
-          %more.3.i2, %more.4.i2, %there.2.i2 = if %t.11.i2 -> (ptr, u64, bool) {
-            %t.12.i2 = load ptr, %from + 8
-            %t.13.i2 = load ptr, %from + 16
-            %t.14.i2 = prove %t.8.i2, 0, 4294967295
-            %t.15.i2 = prove %t.10.i2, 0, 4294967295
-            %r.i2 = callptr puck %t.12.i2(%t.13.i2, %t.i2, %t.14.i2, %t.15.i2) -> (ptr)
-            %t.16.i2 = convert u64, %r.i2
-            %t.17.i2 = ne %t.16.i2, %c.4.i2
-            %more.i2, %more.2.i2, %there.i2 = if %t.17.i2 -> (ptr, u64, bool) {
-              %c.10.i2 = const bool true
-              yield %r.i2, %t.6.i2, %c.10.i2
-            } else {
-              yield %c.3.i2, %c.4.i2, %c.2.i2
-            }
-            yield %more.i2, %more.2.i2, %there.i2
-          } else {
-            yield %c.3.i2, %c.4.i2, %c.2.i2
-          }
-          yield %more.3.i2, %more.4.i2, %there.2.i2
-        } else {
-          yield %c.3.i2, %c.4.i2, %c.2.i2
-        }
-        yield %more.5.i2, %more.6.i2, %there.3.i2
-      } else {
-        yield %c.3.i2, %c.4.i2, %c.2.i2
-      }
-      %left.2.i2, %result.2.i2 = if %there.4.i2 -> (u32, bool) {
-        store %more.7.i2, %to + 0
-        store %more.8.i2, %to + 8
-        %c.11.i2 = const bool true
-        %c.12.i2 = const u32 3
-        yield %c.12.i2, %c.11.i2
-      } else {
-        yield %left.i2, %result.i2
-      }
-      %here.2.i2 = eq %left.2.i2, %c.i2
-      %result.13.i2 = if %here.2.i2 -> (bool) {
-        %t.18.i2 = eq %t.6.i2, %t.4
-        %left.3.i2, %result.3.i2 = if %t.18.i2 -> (u32, bool) {
-          %c.13.i2 = const u32 3
-          yield %c.13.i2, %c.2.i2
-        } else {
-          yield %left.2.i2, %result.2.i2
-        }
-        %here.3.i2 = eq %left.3.i2, %c.i2
-        %result.12.i2 = if %here.3.i2 -> (bool) {
-          %t.19.i2 = le %t.4, %c.9.i2
-          %left.4.i2, %result.4.i2 = if %t.19.i2 -> (u32, bool) {
-            yield %left.3.i2, %result.3.i2
-          } else {
-            %c.14.i2 = const u32 3
-            yield %c.14.i2, %c.2.i2
-          }
-          %here.4.i2 = eq %left.4.i2, %c.i2
-          %result.11.i2 = if %here.4.i2 -> (bool) {
-            %p.3.i2 = index %c.3.i2, %t.2.i2, 4
-            %t.20.i2 = convert u64, %p.3.i2
-            %t.21.i2 = le %t.20.i2, %c.9.i2
-            %left.5.i2, %result.5.i2 = if %t.21.i2 -> (u32, bool) {
-              yield %left.4.i2, %result.4.i2
-            } else {
-              %c.15.i2 = const u32 3
-              yield %c.15.i2, %c.2.i2
-            }
-            %here.5.i2 = eq %left.5.i2, %c.i2
-            %result.10.i2 = if %here.5.i2 -> (bool) {
-              %p.4.i2 = index %c.3.i2, %t.4, 4
-              %t.22.i2 = convert u64, %p.4.i2
-              %t.23.i2 = le %t.22.i2, %c.9.i2
-              %left.6.i2, %result.6.i2 = if %t.23.i2 -> (u32, bool) {
-                yield %left.5.i2, %result.5.i2
-              } else {
-                %c.16.i2 = const u32 3
-                yield %c.16.i2, %c.2.i2
-              }
-              %here.6.i2 = eq %left.6.i2, %c.i2
-              %result.9.i2 = if %here.6.i2 -> (bool) {
-                %t.24.i2 = load ptr, %from + 8
-                %t.25.i2 = load ptr, %from + 16
-                %t.26.i2 = prove %t.20.i2, 0, 4294967295
-                %t.27.i2 = prove %t.22.i2, 0, 4294967295
-                %r.2.i2 = callptr puck %t.24.i2(%t.25.i2, %t.i2, %t.26.i2, %t.27.i2) -> (ptr)
-                %t.28.i2 = convert u64, %r.2.i2
-                %t.29.i2 = ne %t.28.i2, %c.4.i2
-                %left.7.i2, %result.7.i2 = if %t.29.i2 -> (u32, bool) {
-                  yield %left.6.i2, %result.6.i2
-                } else {
-                  %c.17.i2 = const u32 3
-                  yield %c.17.i2, %c.2.i2
-                }
-                %here.7.i2 = eq %left.7.i2, %c.i2
-                %result.8.i2 = if %here.7.i2 -> (bool) {
-                  store %r.2.i2, %to + 0
-                  store %t.4, %to + 8
-                  %c.18.i2 = const bool true
-                  yield %c.18.i2
-                } else {
-                  yield %result.7.i2
-                }
-                yield %result.8.i2
-              } else {
-                yield %result.6.i2
-              }
-              yield %result.9.i2
-            } else {
-              yield %result.5.i2
-            }
-            yield %result.10.i2
-          } else {
-            yield %result.4.i2
-          }
-          yield %result.11.i2
-        } else {
-          yield %result.3.i2
-        }
-        yield %result.12.i2
-      } else {
-        yield %result.2.i2
-      }
-      yield %result.13.i2
-    } else {
-      yield %result.i2
-    }
-    %t.5 = not %result.14.i2
-    %left.2, %result.2 = if guessed %t.5 -> (u32, bool) {
-      %c.6 = const u32 3
-      yield %c.6, %c.2
-    } else {
-      yield %left, %result
-    }
-    %here.2 = eq %left.2, %c
-    %result.3 = if %here.2 -> (bool) {
-      %c.i3 = const u32 0
-      %c.2.i3 = const bool false
-      %t.i3 = load u32, %to + 16
-      %t.2.i3 = load ptr, %to + 0
-      %t.3.i3 = load u64, %to + 8
-      %t.4.i3 = prove %t.3.i3, 0, 4294967295
-      %t.5.i3 = wrap u32, %t.4.i3
-      %t.6.i3 = ge %t.i3, %t.5.i3
-      %left.i3, %result.i3 = if guessed %t.6.i3 -> (u32, bool) {
-        %c.5.i3 = const u32 3
-        yield %c.5.i3, %c.2.i3
-      } else {
-        yield %c.i3, %c.2.i3
-      }
-      %here.i3 = eq %left.i3, %c.i3
-      %result.2.i3 = if %here.i3 -> (bool) {
-        %t.7.i3 = convert u64, %t.i3
-        %p.i3 = index %t.2.i3, %t.7.i3, 4
-        store %item, %p.i3 + 0
-        %c.6.i3 = const u32 1
-        %t.8.i3 = add %t.i3, %c.6.i3
-        store %t.8.i3, %to + 16
-        %c.7.i3 = const bool true
-        yield %c.7.i3
-      } else {
-        yield %result.i3
-      }
-      yield %result.2.i3
-    } else {
-      yield %result.2
-    }
-    yield %result.3
-  } else {
-    yield %result
-  }
-  return %result.4
-}
-
-fn @Rooms.push'u8.u32.u32.u32(%to: ptr 24, %item.0: u8, %item.1: u32, %item.2: u32, %item.3: u32, %from: ptr 24) -> (bool) effect node {
-  %c = const u32 0
-  %c.2 = const bool false
-  %c.i1 = const u32 0
-  %c.2.i1 = const bool false
-  %t.i1 = load u32, %to + 16
-  %t.2.i1 = load ptr, %to + 0
-  %t.3.i1 = load u64, %to + 8
-  %t.4.i1 = prove %t.3.i1, 0, 4294967295
-  %t.5.i1 = wrap u32, %t.4.i1
-  %t.6.i1 = ge %t.i1, %t.5.i1
-  %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
-    %c.5.i1 = const u32 3
-    yield %c.5.i1, %c.2.i1
-  } else {
-    yield %c.i1, %c.2.i1
-  }
-  %here.i1 = eq %left.i1, %c.i1
-  %result.2.i1 = if %here.i1 -> (bool) {
-    %t.7.i1 = convert u64, %t.i1
-    %p.i1 = index %t.2.i1, %t.7.i1, 16
-    store %item.0, %p.i1 + 0
-    store %item.1, %p.i1 + 4
-    store %item.2, %p.i1 + 8
-    store %item.3, %p.i1 + 12
-    %c.6.i1 = const u32 1
-    %t.8.i1 = add %t.i1, %c.6.i1
-    store %t.8.i1, %to + 16
-    %c.7.i1 = const bool true
-    yield %c.7.i1
-  } else {
-    yield %result.i1
-  }
-  %left, %result = if guessed %result.2.i1 -> (u32, bool) {
-    %c.3 = const bool true
-    %c.4 = const u32 3
-    yield %c.4, %c.3
-  } else {
-    yield %c, %c.2
-  }
-  %here = eq %left, %c
-  %result.4 = if %here -> (bool) {
-    %t = load u32, %to + 16
-    %t.2 = convert u64, %t
-    %c.5 = const u64 1
-    %t.3 = add %t.2, %c.5
-    %t.4 = prove %t.3, 1, 4294967296
-    %c.i2 = const u32 0
-    %c.2.i2 = const bool false
-    %t.i2 = load ptr, %to + 0
-    %t.2.i2 = load u64, %to + 8
-    %c.3.i2 = const ptr null
-    %c.4.i2 = const u64 0
-    %t.3.i2 = le %t.4, %t.2.i2
-    %left.i2, %result.i2 = if guessed %t.3.i2 -> (u32, bool) {
-      %c.5.i2 = const bool true
-      %c.6.i2 = const u32 3
-      yield %c.6.i2, %c.5.i2
-    } else {
-      yield %c.i2, %c.2.i2
-    }
-    %here.i2 = eq %left.i2, %c.i2
-    %result.14.i2 = if %here.i2 -> (bool) {
-      %c.7.i2 = const u64 2
-      %t.4.i2 = mul %t.2.i2, %c.7.i2
-      %c.8.i2 = const u64 8
-      %t.5.i2 = max %t.4.i2, %c.8.i2
-      %t.6.i2 = max %t.4, %t.5.i2
-      %c.9.i2 = const u64 4294967295
-      %t.7.i2 = le %t.6.i2, %c.9.i2
-      %more.7.i2, %more.8.i2, %there.4.i2 = if %t.7.i2 -> (ptr, u64, bool) {
-        %p.i2 = index %c.3.i2, %t.2.i2, 16
-        %t.8.i2 = convert u64, %p.i2
-        %t.9.i2 = le %t.8.i2, %c.9.i2
-        %more.5.i2, %more.6.i2, %there.3.i2 = if %t.9.i2 -> (ptr, u64, bool) {
-          %p.2.i2 = index %c.3.i2, %t.6.i2, 16
-          %t.10.i2 = convert u64, %p.2.i2
-          %t.11.i2 = le %t.10.i2, %c.9.i2
-          %more.3.i2, %more.4.i2, %there.2.i2 = if %t.11.i2 -> (ptr, u64, bool) {
-            %t.12.i2 = load ptr, %from + 8
-            %t.13.i2 = load ptr, %from + 16
-            %t.14.i2 = prove %t.8.i2, 0, 4294967295
-            %t.15.i2 = prove %t.10.i2, 0, 4294967295
-            %r.i2 = callptr puck %t.12.i2(%t.13.i2, %t.i2, %t.14.i2, %t.15.i2) -> (ptr)
-            %t.16.i2 = convert u64, %r.i2
-            %t.17.i2 = ne %t.16.i2, %c.4.i2
-            %more.i2, %more.2.i2, %there.i2 = if %t.17.i2 -> (ptr, u64, bool) {
-              %c.10.i2 = const bool true
-              yield %r.i2, %t.6.i2, %c.10.i2
-            } else {
-              yield %c.3.i2, %c.4.i2, %c.2.i2
-            }
-            yield %more.i2, %more.2.i2, %there.i2
-          } else {
-            yield %c.3.i2, %c.4.i2, %c.2.i2
-          }
-          yield %more.3.i2, %more.4.i2, %there.2.i2
-        } else {
-          yield %c.3.i2, %c.4.i2, %c.2.i2
-        }
-        yield %more.5.i2, %more.6.i2, %there.3.i2
-      } else {
-        yield %c.3.i2, %c.4.i2, %c.2.i2
-      }
-      %left.2.i2, %result.2.i2 = if %there.4.i2 -> (u32, bool) {
-        store %more.7.i2, %to + 0
-        store %more.8.i2, %to + 8
-        %c.11.i2 = const bool true
-        %c.12.i2 = const u32 3
-        yield %c.12.i2, %c.11.i2
-      } else {
-        yield %left.i2, %result.i2
-      }
-      %here.2.i2 = eq %left.2.i2, %c.i2
-      %result.13.i2 = if %here.2.i2 -> (bool) {
-        %t.18.i2 = eq %t.6.i2, %t.4
-        %left.3.i2, %result.3.i2 = if %t.18.i2 -> (u32, bool) {
-          %c.13.i2 = const u32 3
-          yield %c.13.i2, %c.2.i2
-        } else {
-          yield %left.2.i2, %result.2.i2
-        }
-        %here.3.i2 = eq %left.3.i2, %c.i2
-        %result.12.i2 = if %here.3.i2 -> (bool) {
-          %t.19.i2 = le %t.4, %c.9.i2
-          %left.4.i2, %result.4.i2 = if %t.19.i2 -> (u32, bool) {
-            yield %left.3.i2, %result.3.i2
-          } else {
-            %c.14.i2 = const u32 3
-            yield %c.14.i2, %c.2.i2
-          }
-          %here.4.i2 = eq %left.4.i2, %c.i2
-          %result.11.i2 = if %here.4.i2 -> (bool) {
-            %p.3.i2 = index %c.3.i2, %t.2.i2, 16
-            %t.20.i2 = convert u64, %p.3.i2
-            %t.21.i2 = le %t.20.i2, %c.9.i2
-            %left.5.i2, %result.5.i2 = if %t.21.i2 -> (u32, bool) {
-              yield %left.4.i2, %result.4.i2
-            } else {
-              %c.15.i2 = const u32 3
-              yield %c.15.i2, %c.2.i2
-            }
-            %here.5.i2 = eq %left.5.i2, %c.i2
-            %result.10.i2 = if %here.5.i2 -> (bool) {
-              %p.4.i2 = index %c.3.i2, %t.4, 16
-              %t.22.i2 = convert u64, %p.4.i2
-              %t.23.i2 = le %t.22.i2, %c.9.i2
-              %left.6.i2, %result.6.i2 = if %t.23.i2 -> (u32, bool) {
-                yield %left.5.i2, %result.5.i2
-              } else {
-                %c.16.i2 = const u32 3
-                yield %c.16.i2, %c.2.i2
-              }
-              %here.6.i2 = eq %left.6.i2, %c.i2
-              %result.9.i2 = if %here.6.i2 -> (bool) {
-                %t.24.i2 = load ptr, %from + 8
-                %t.25.i2 = load ptr, %from + 16
-                %t.26.i2 = prove %t.20.i2, 0, 4294967295
-                %t.27.i2 = prove %t.22.i2, 0, 4294967295
-                %r.2.i2 = callptr puck %t.24.i2(%t.25.i2, %t.i2, %t.26.i2, %t.27.i2) -> (ptr)
-                %t.28.i2 = convert u64, %r.2.i2
-                %t.29.i2 = ne %t.28.i2, %c.4.i2
-                %left.7.i2, %result.7.i2 = if %t.29.i2 -> (u32, bool) {
-                  yield %left.6.i2, %result.6.i2
-                } else {
-                  %c.17.i2 = const u32 3
-                  yield %c.17.i2, %c.2.i2
-                }
-                %here.7.i2 = eq %left.7.i2, %c.i2
-                %result.8.i2 = if %here.7.i2 -> (bool) {
-                  store %r.2.i2, %to + 0
-                  store %t.4, %to + 8
-                  %c.18.i2 = const bool true
-                  yield %c.18.i2
-                } else {
-                  yield %result.7.i2
-                }
-                yield %result.8.i2
-              } else {
-                yield %result.6.i2
-              }
-              yield %result.9.i2
-            } else {
-              yield %result.5.i2
-            }
-            yield %result.10.i2
-          } else {
-            yield %result.4.i2
-          }
-          yield %result.11.i2
-        } else {
-          yield %result.3.i2
-        }
-        yield %result.12.i2
-      } else {
-        yield %result.2.i2
-      }
-      yield %result.13.i2
-    } else {
-      yield %result.i2
-    }
-    %t.5 = not %result.14.i2
-    %left.2, %result.2 = if guessed %t.5 -> (u32, bool) {
-      %c.6 = const u32 3
-      yield %c.6, %c.2
-    } else {
-      yield %left, %result
-    }
-    %here.2 = eq %left.2, %c
-    %result.3 = if %here.2 -> (bool) {
-      %c.i3 = const u32 0
-      %c.2.i3 = const bool false
-      %t.i3 = load u32, %to + 16
-      %t.2.i3 = load ptr, %to + 0
-      %t.3.i3 = load u64, %to + 8
-      %t.4.i3 = prove %t.3.i3, 0, 4294967295
-      %t.5.i3 = wrap u32, %t.4.i3
-      %t.6.i3 = ge %t.i3, %t.5.i3
-      %left.i3, %result.i3 = if guessed %t.6.i3 -> (u32, bool) {
-        %c.5.i3 = const u32 3
-        yield %c.5.i3, %c.2.i3
-      } else {
-        yield %c.i3, %c.2.i3
-      }
-      %here.i3 = eq %left.i3, %c.i3
-      %result.2.i3 = if %here.i3 -> (bool) {
-        %t.7.i3 = convert u64, %t.i3
-        %p.i3 = index %t.2.i3, %t.7.i3, 16
-        store %item.0, %p.i3 + 0
-        store %item.1, %p.i3 + 4
-        store %item.2, %p.i3 + 8
-        store %item.3, %p.i3 + 12
-        %c.6.i3 = const u32 1
-        %t.8.i3 = add %t.i3, %c.6.i3
-        store %t.8.i3, %to + 16
-        %c.7.i3 = const bool true
-        yield %c.7.i3
-      } else {
-        yield %result.i3
-      }
-      yield %result.2.i3
-    } else {
-      yield %result.2
-    }
-    yield %result.3
-  } else {
-    yield %result
-  }
-  return %result.4
-}
-
-fn @Rooms.push'u64.u64.u32.u32(%to: ptr 24, %item.0: u64, %item.1: u64, %item.2: u32, %item.3: u32, %from: ptr 24) -> (bool) effect node {
-  %c = const u32 0
-  %c.2 = const bool false
-  %c.i1 = const u32 0
-  %c.2.i1 = const bool false
-  %t.i1 = load u32, %to + 16
-  %t.2.i1 = load ptr, %to + 0
-  %t.3.i1 = load u64, %to + 8
-  %t.4.i1 = prove %t.3.i1, 0, 4294967295
-  %t.5.i1 = wrap u32, %t.4.i1
-  %t.6.i1 = ge %t.i1, %t.5.i1
-  %left.i1, %result.i1 = if guessed %t.6.i1 -> (u32, bool) {
-    %c.5.i1 = const u32 3
-    yield %c.5.i1, %c.2.i1
-  } else {
-    yield %c.i1, %c.2.i1
-  }
-  %here.i1 = eq %left.i1, %c.i1
-  %result.2.i1 = if %here.i1 -> (bool) {
-    %t.7.i1 = convert u64, %t.i1
-    %p.i1 = index %t.2.i1, %t.7.i1, 24
-    store %item.0, %p.i1 + 0
-    store %item.1, %p.i1 + 8
-    store %item.2, %p.i1 + 16
-    store %item.3, %p.i1 + 20
-    %c.6.i1 = const u32 1
-    %t.8.i1 = add %t.i1, %c.6.i1
-    store %t.8.i1, %to + 16
-    %c.7.i1 = const bool true
-    yield %c.7.i1
-  } else {
-    yield %result.i1
-  }
-  %left, %result = if guessed %result.2.i1 -> (u32, bool) {
-    %c.3 = const bool true
-    %c.4 = const u32 3
-    yield %c.4, %c.3
-  } else {
-    yield %c, %c.2
-  }
-  %here = eq %left, %c
-  %result.4 = if %here -> (bool) {
-    %t = load u32, %to + 16
-    %t.2 = convert u64, %t
-    %c.5 = const u64 1
-    %t.3 = add %t.2, %c.5
-    %t.4 = prove %t.3, 1, 4294967296
-    %r.2 = call @Rooms.reserve'u64.u64.u32.u32(%to, %t.4, %from) -> (bool)
-    %t.5 = not %r.2
-    %left.2, %result.2 = if guessed %t.5 -> (u32, bool) {
-      %c.6 = const u32 3
-      yield %c.6, %c.2
-    } else {
-      yield %left, %result
-    }
-    %here.2 = eq %left.2, %c
-    %result.3 = if %here.2 -> (bool) {
-      %c.i2 = const u32 0
-      %c.2.i2 = const bool false
-      %t.i2 = load u32, %to + 16
-      %t.2.i2 = load ptr, %to + 0
-      %t.3.i2 = load u64, %to + 8
-      %t.4.i2 = prove %t.3.i2, 0, 4294967295
-      %t.5.i2 = wrap u32, %t.4.i2
-      %t.6.i2 = ge %t.i2, %t.5.i2
-      %left.i2, %result.i2 = if guessed %t.6.i2 -> (u32, bool) {
-        %c.5.i2 = const u32 3
-        yield %c.5.i2, %c.2.i2
-      } else {
-        yield %c.i2, %c.2.i2
-      }
-      %here.i2 = eq %left.i2, %c.i2
-      %result.2.i2 = if %here.i2 -> (bool) {
-        %t.7.i2 = convert u64, %t.i2
-        %p.i2 = index %t.2.i2, %t.7.i2, 24
-        store %item.0, %p.i2 + 0
-        store %item.1, %p.i2 + 8
-        store %item.2, %p.i2 + 16
-        store %item.3, %p.i2 + 20
-        %c.6.i2 = const u32 1
-        %t.8.i2 = add %t.i2, %c.6.i2
-        store %t.8.i2, %to + 16
-        %c.7.i2 = const bool true
-        yield %c.7.i2
-      } else {
-        yield %result.i2
-      }
-      yield %result.2.i2
-    } else {
-      yield %result.2
-    }
-    yield %result.3
-  } else {
-    yield %result
-  }
-  return %result.4
-}
-
-fn @Rooms.reserve'u8.u8.u32.u32.u32.u32(%of: ptr 24, %least: u64, %from: ptr 24) -> (bool) effect node {
-  %c = const u32 0
-  %c.2 = const bool false
-  %t = load ptr, %of + 0
-  %t.2 = load u64, %of + 8
-  %c.3 = const ptr null
-  %c.4 = const u64 0
-  %t.3 = le %least, %t.2
-  %left, %result = if guessed %t.3 -> (u32, bool) {
-    %c.5 = const bool true
-    %c.6 = const u32 3
-    yield %c.6, %c.5
-  } else {
-    yield %c, %c.2
-  }
-  %here = eq %left, %c
-  %result.14 = if %here -> (bool) {
-    %c.7 = const u64 2
-    %t.4 = mul %t.2, %c.7
-    %c.8 = const u64 8
-    %t.5 = max %t.4, %c.8
-    %t.6 = max %least, %t.5
-    %c.9 = const u64 4294967295
-    %t.7 = le %t.6, %c.9
-    %more.7, %more.8, %there.4 = if %t.7 -> (ptr, u64, bool) {
-      %p = index %c.3, %t.2, 20
-      %t.8 = convert u64, %p
-      %t.9 = le %t.8, %c.9
-      %more.5, %more.6, %there.3 = if %t.9 -> (ptr, u64, bool) {
-        %p.2 = index %c.3, %t.6, 20
-        %t.10 = convert u64, %p.2
-        %t.11 = le %t.10, %c.9
-        %more.3, %more.4, %there.2 = if %t.11 -> (ptr, u64, bool) {
-          %t.12 = load ptr, %from + 8
-          %t.13 = load ptr, %from + 16
-          %t.14 = prove %t.8, 0, 4294967295
-          %t.15 = prove %t.10, 0, 4294967295
-          %r = callptr puck %t.12(%t.13, %t, %t.14, %t.15) -> (ptr)
-          %t.16 = convert u64, %r
-          %t.17 = ne %t.16, %c.4
-          %more, %more.2, %there = if %t.17 -> (ptr, u64, bool) {
-            %c.10 = const bool true
-            yield %r, %t.6, %c.10
-          } else {
-            yield %c.3, %c.4, %c.2
-          }
-          yield %more, %more.2, %there
-        } else {
-          yield %c.3, %c.4, %c.2
-        }
-        yield %more.3, %more.4, %there.2
-      } else {
-        yield %c.3, %c.4, %c.2
-      }
-      yield %more.5, %more.6, %there.3
-    } else {
-      yield %c.3, %c.4, %c.2
-    }
-    %left.2, %result.2 = if %there.4 -> (u32, bool) {
-      store %more.7, %of + 0
-      store %more.8, %of + 8
-      %c.11 = const bool true
-      %c.12 = const u32 3
-      yield %c.12, %c.11
-    } else {
-      yield %left, %result
-    }
-    %here.2 = eq %left.2, %c
-    %result.13 = if %here.2 -> (bool) {
-      %t.18 = eq %t.6, %least
-      %left.3, %result.3 = if %t.18 -> (u32, bool) {
-        %c.13 = const u32 3
-        yield %c.13, %c.2
-      } else {
+    %result.7 = if %here.2 -> (bool) {
+      %p.2 = index %c.5, %count, 24
+      %t.6 = convert u64, %p.2
+      %t.7 = le %t.6, %c.3
+      %left.3, %result.3 = if %t.7 -> (u32, bool) {
         yield %left.2, %result.2
+      } else {
+        %c.8 = const u32 3
+        yield %c.8, %c.2
       }
       %here.3 = eq %left.3, %c
-      %result.12 = if %here.3 -> (bool) {
-        %t.19 = le %least, %c.9
-        %left.4, %result.4 = if %t.19 -> (u32, bool) {
+      %result.6 = if %here.3 -> (bool) {
+        %t.8 = load ptr, %from + 8
+        %t.9 = load ptr, %from + 16
+        %t.10 = prove %t.4, 0, 4294967295
+        %t.11 = prove %t.6, 0, 4294967295
+        %r = callptr puck %t.8(%t.9, %t.2, %t.10, %t.11) -> (ptr)
+        %t.12 = convert u64, %r
+        %t.13 = ne %t.12, %c.6
+        %left.4, %result.4 = if %t.13 -> (u32, bool) {
           yield %left.3, %result.3
         } else {
-          %c.14 = const u32 3
-          yield %c.14, %c.2
+          %c.9 = const u32 3
+          yield %c.9, %c.2
         }
         %here.4 = eq %left.4, %c
-        %result.11 = if %here.4 -> (bool) {
-          %p.3 = index %c.3, %t.2, 20
-          %t.20 = convert u64, %p.3
-          %t.21 = le %t.20, %c.9
-          %left.5, %result.5 = if %t.21 -> (u32, bool) {
-            yield %left.4, %result.4
-          } else {
-            %c.15 = const u32 3
-            yield %c.15, %c.2
-          }
-          %here.5 = eq %left.5, %c
-          %result.10 = if %here.5 -> (bool) {
-            %p.4 = index %c.3, %least, 20
-            %t.22 = convert u64, %p.4
-            %t.23 = le %t.22, %c.9
-            %left.6, %result.6 = if %t.23 -> (u32, bool) {
-              yield %left.5, %result.5
-            } else {
-              %c.16 = const u32 3
-              yield %c.16, %c.2
-            }
-            %here.6 = eq %left.6, %c
-            %result.9 = if %here.6 -> (bool) {
-              %t.24 = load ptr, %from + 8
-              %t.25 = load ptr, %from + 16
-              %t.26 = prove %t.20, 0, 4294967295
-              %t.27 = prove %t.22, 0, 4294967295
-              %r.2 = callptr puck %t.24(%t.25, %t, %t.26, %t.27) -> (ptr)
-              %t.28 = convert u64, %r.2
-              %t.29 = ne %t.28, %c.4
-              %left.7, %result.7 = if %t.29 -> (u32, bool) {
-                yield %left.6, %result.6
-              } else {
-                %c.17 = const u32 3
-                yield %c.17, %c.2
-              }
-              %here.7 = eq %left.7, %c
-              %result.8 = if %here.7 -> (bool) {
-                store %r.2, %of + 0
-                store %least, %of + 8
-                %c.18 = const bool true
-                yield %c.18
-              } else {
-                yield %result.7
-              }
-              yield %result.8
-            } else {
-              yield %result.6
-            }
-            yield %result.9
-          } else {
-            yield %result.5
-          }
-          yield %result.10
+        %result.5 = if %here.4 -> (bool) {
+          store %r, %of + 0
+          store %count, %of + 8
+          %c.10 = const bool true
+          yield %c.10
         } else {
           yield %result.4
         }
-        yield %result.11
+        yield %result.5
       } else {
         yield %result.3
       }
-      yield %result.12
+      yield %result.6
     } else {
       yield %result.2
     }
-    yield %result.13
+    yield %result.7
   } else {
     yield %result
   }
-  return %result.14
+  return %result.8
 }
 
-fn @Rooms.reserve'u8(%of: ptr 24, %least: u64, %from: ptr 24) -> (bool) effect node {
+fn @Rooms.moved'u32(%of: ptr 24, %count: u64, %from: ptr 24) -> (bool) effect node {
   %c = const u32 0
   %c.2 = const bool false
-  %t = load ptr, %of + 0
-  %t.2 = load u64, %of + 8
-  %c.3 = const ptr null
-  %c.4 = const u64 0
-  %t.3 = le %least, %t.2
-  %left, %result = if guessed %t.3 -> (u32, bool) {
-    %c.5 = const bool true
-    %c.6 = const u32 3
-    yield %c.6, %c.5
-  } else {
+  %c.3 = const u64 4294967295
+  %t = le %count, %c.3
+  %left, %result = if %t -> (u32, bool) {
     yield %c, %c.2
+  } else {
+    %c.4 = const u32 3
+    yield %c.4, %c.2
   }
   %here = eq %left, %c
-  %result.14 = if %here -> (bool) {
-    %c.7 = const u64 2
-    %t.4 = mul %t.2, %c.7
-    %c.8 = const u64 8
-    %t.5 = max %t.4, %c.8
-    %t.6 = max %least, %t.5
-    %c.9 = const u64 4294967295
-    %t.7 = le %t.6, %c.9
-    %more.7, %more.8, %there.4 = if %t.7 -> (ptr, u64, bool) {
-      %p = index %c.3, %t.2, 1
-      %t.8 = convert u64, %p
-      %t.9 = le %t.8, %c.9
-      %more.5, %more.6, %there.3 = if %t.9 -> (ptr, u64, bool) {
-        %p.2 = index %c.3, %t.6, 1
-        %t.10 = convert u64, %p.2
-        %t.11 = le %t.10, %c.9
-        %more.3, %more.4, %there.2 = if %t.11 -> (ptr, u64, bool) {
-          %t.12 = load ptr, %from + 8
-          %t.13 = load ptr, %from + 16
-          %t.14 = prove %t.8, 0, 4294967295
-          %t.15 = prove %t.10, 0, 4294967295
-          %r = callptr puck %t.12(%t.13, %t, %t.14, %t.15) -> (ptr)
-          %t.16 = convert u64, %r
-          %t.17 = ne %t.16, %c.4
-          %more, %more.2, %there = if %t.17 -> (ptr, u64, bool) {
-            %c.10 = const bool true
-            yield %r, %t.6, %c.10
-          } else {
-            yield %c.3, %c.4, %c.2
-          }
-          yield %more, %more.2, %there
-        } else {
-          yield %c.3, %c.4, %c.2
-        }
-        yield %more.3, %more.4, %there.2
-      } else {
-        yield %c.3, %c.4, %c.2
-      }
-      yield %more.5, %more.6, %there.3
-    } else {
-      yield %c.3, %c.4, %c.2
-    }
-    %left.2, %result.2 = if %there.4 -> (u32, bool) {
-      store %more.7, %of + 0
-      store %more.8, %of + 8
-      %c.11 = const bool true
-      %c.12 = const u32 3
-      yield %c.12, %c.11
-    } else {
+  %result.8 = if %here -> (bool) {
+    %t.2 = load ptr, %of + 0
+    %t.3 = load u64, %of + 8
+    %c.5 = const ptr null
+    %c.6 = const u64 0
+    %p = index %c.5, %t.3, 4
+    %t.4 = convert u64, %p
+    %t.5 = le %t.4, %c.3
+    %left.2, %result.2 = if %t.5 -> (u32, bool) {
       yield %left, %result
+    } else {
+      %c.7 = const u32 3
+      yield %c.7, %c.2
     }
     %here.2 = eq %left.2, %c
-    %result.13 = if %here.2 -> (bool) {
-      %t.18 = eq %t.6, %least
-      %left.3, %result.3 = if %t.18 -> (u32, bool) {
-        %c.13 = const u32 3
-        yield %c.13, %c.2
-      } else {
+    %result.7 = if %here.2 -> (bool) {
+      %p.2 = index %c.5, %count, 4
+      %t.6 = convert u64, %p.2
+      %t.7 = le %t.6, %c.3
+      %left.3, %result.3 = if %t.7 -> (u32, bool) {
         yield %left.2, %result.2
+      } else {
+        %c.8 = const u32 3
+        yield %c.8, %c.2
       }
       %here.3 = eq %left.3, %c
-      %result.12 = if %here.3 -> (bool) {
-        %t.19 = le %least, %c.9
-        %left.4, %result.4 = if %t.19 -> (u32, bool) {
+      %result.6 = if %here.3 -> (bool) {
+        %t.8 = load ptr, %from + 8
+        %t.9 = load ptr, %from + 16
+        %t.10 = prove %t.4, 0, 4294967295
+        %t.11 = prove %t.6, 0, 4294967295
+        %r = callptr puck %t.8(%t.9, %t.2, %t.10, %t.11) -> (ptr)
+        %t.12 = convert u64, %r
+        %t.13 = ne %t.12, %c.6
+        %left.4, %result.4 = if %t.13 -> (u32, bool) {
           yield %left.3, %result.3
         } else {
-          %c.14 = const u32 3
-          yield %c.14, %c.2
+          %c.9 = const u32 3
+          yield %c.9, %c.2
         }
         %here.4 = eq %left.4, %c
-        %result.11 = if %here.4 -> (bool) {
-          %p.3 = index %c.3, %t.2, 1
-          %t.20 = convert u64, %p.3
-          %t.21 = le %t.20, %c.9
-          %left.5, %result.5 = if %t.21 -> (u32, bool) {
-            yield %left.4, %result.4
-          } else {
-            %c.15 = const u32 3
-            yield %c.15, %c.2
-          }
-          %here.5 = eq %left.5, %c
-          %result.10 = if %here.5 -> (bool) {
-            %p.4 = index %c.3, %least, 1
-            %t.22 = convert u64, %p.4
-            %t.23 = le %t.22, %c.9
-            %left.6, %result.6 = if %t.23 -> (u32, bool) {
-              yield %left.5, %result.5
-            } else {
-              %c.16 = const u32 3
-              yield %c.16, %c.2
-            }
-            %here.6 = eq %left.6, %c
-            %result.9 = if %here.6 -> (bool) {
-              %t.24 = load ptr, %from + 8
-              %t.25 = load ptr, %from + 16
-              %t.26 = prove %t.20, 0, 4294967295
-              %t.27 = prove %t.22, 0, 4294967295
-              %r.2 = callptr puck %t.24(%t.25, %t, %t.26, %t.27) -> (ptr)
-              %t.28 = convert u64, %r.2
-              %t.29 = ne %t.28, %c.4
-              %left.7, %result.7 = if %t.29 -> (u32, bool) {
-                yield %left.6, %result.6
-              } else {
-                %c.17 = const u32 3
-                yield %c.17, %c.2
-              }
-              %here.7 = eq %left.7, %c
-              %result.8 = if %here.7 -> (bool) {
-                store %r.2, %of + 0
-                store %least, %of + 8
-                %c.18 = const bool true
-                yield %c.18
-              } else {
-                yield %result.7
-              }
-              yield %result.8
-            } else {
-              yield %result.6
-            }
-            yield %result.9
-          } else {
-            yield %result.5
-          }
-          yield %result.10
+        %result.5 = if %here.4 -> (bool) {
+          store %r, %of + 0
+          store %count, %of + 8
+          %c.10 = const bool true
+          yield %c.10
         } else {
           yield %result.4
         }
-        yield %result.11
+        yield %result.5
       } else {
         yield %result.3
       }
-      yield %result.12
+      yield %result.6
     } else {
       yield %result.2
     }
-    yield %result.13
+    yield %result.7
   } else {
     yield %result
   }
-  return %result.14
+  return %result.8
+}
+
+fn @Rooms.moved'u8.bool.bool.u32.u32.u32.i32(%of: ptr 24, %count: u64, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %c.3 = const u64 4294967295
+  %t = le %count, %c.3
+  %left, %result = if %t -> (u32, bool) {
+    yield %c, %c.2
+  } else {
+    %c.4 = const u32 3
+    yield %c.4, %c.2
+  }
+  %here = eq %left, %c
+  %result.8 = if %here -> (bool) {
+    %t.2 = load ptr, %of + 0
+    %t.3 = load u64, %of + 8
+    %c.5 = const ptr null
+    %c.6 = const u64 0
+    %p = index %c.5, %t.3, 20
+    %t.4 = convert u64, %p
+    %t.5 = le %t.4, %c.3
+    %left.2, %result.2 = if %t.5 -> (u32, bool) {
+      yield %left, %result
+    } else {
+      %c.7 = const u32 3
+      yield %c.7, %c.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.7 = if %here.2 -> (bool) {
+      %p.2 = index %c.5, %count, 20
+      %t.6 = convert u64, %p.2
+      %t.7 = le %t.6, %c.3
+      %left.3, %result.3 = if %t.7 -> (u32, bool) {
+        yield %left.2, %result.2
+      } else {
+        %c.8 = const u32 3
+        yield %c.8, %c.2
+      }
+      %here.3 = eq %left.3, %c
+      %result.6 = if %here.3 -> (bool) {
+        %t.8 = load ptr, %from + 8
+        %t.9 = load ptr, %from + 16
+        %t.10 = prove %t.4, 0, 4294967295
+        %t.11 = prove %t.6, 0, 4294967295
+        %r = callptr puck %t.8(%t.9, %t.2, %t.10, %t.11) -> (ptr)
+        %t.12 = convert u64, %r
+        %t.13 = ne %t.12, %c.6
+        %left.4, %result.4 = if %t.13 -> (u32, bool) {
+          yield %left.3, %result.3
+        } else {
+          %c.9 = const u32 3
+          yield %c.9, %c.2
+        }
+        %here.4 = eq %left.4, %c
+        %result.5 = if %here.4 -> (bool) {
+          store %r, %of + 0
+          store %count, %of + 8
+          %c.10 = const bool true
+          yield %c.10
+        } else {
+          yield %result.4
+        }
+        yield %result.5
+      } else {
+        yield %result.3
+      }
+      yield %result.6
+    } else {
+      yield %result.2
+    }
+    yield %result.7
+  } else {
+    yield %result
+  }
+  return %result.8
+}
+
+fn @Rooms.moved'u8(%of: ptr 24, %count: u64, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %c.3 = const u64 4294967295
+  %t = le %count, %c.3
+  %left, %result = if %t -> (u32, bool) {
+    yield %c, %c.2
+  } else {
+    %c.4 = const u32 3
+    yield %c.4, %c.2
+  }
+  %here = eq %left, %c
+  %result.8 = if %here -> (bool) {
+    %t.2 = load ptr, %of + 0
+    %t.3 = load u64, %of + 8
+    %c.5 = const ptr null
+    %c.6 = const u64 0
+    %p = index %c.5, %t.3, 1
+    %t.4 = convert u64, %p
+    %t.5 = le %t.4, %c.3
+    %left.2, %result.2 = if %t.5 -> (u32, bool) {
+      yield %left, %result
+    } else {
+      %c.7 = const u32 3
+      yield %c.7, %c.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.7 = if %here.2 -> (bool) {
+      %p.2 = index %c.5, %count, 1
+      %t.6 = convert u64, %p.2
+      %t.7 = le %t.6, %c.3
+      %left.3, %result.3 = if %t.7 -> (u32, bool) {
+        yield %left.2, %result.2
+      } else {
+        %c.8 = const u32 3
+        yield %c.8, %c.2
+      }
+      %here.3 = eq %left.3, %c
+      %result.6 = if %here.3 -> (bool) {
+        %t.8 = load ptr, %from + 8
+        %t.9 = load ptr, %from + 16
+        %t.10 = prove %t.4, 0, 4294967295
+        %t.11 = prove %t.6, 0, 4294967295
+        %r = callptr puck %t.8(%t.9, %t.2, %t.10, %t.11) -> (ptr)
+        %t.12 = convert u64, %r
+        %t.13 = ne %t.12, %c.6
+        %left.4, %result.4 = if %t.13 -> (u32, bool) {
+          yield %left.3, %result.3
+        } else {
+          %c.9 = const u32 3
+          yield %c.9, %c.2
+        }
+        %here.4 = eq %left.4, %c
+        %result.5 = if %here.4 -> (bool) {
+          store %r, %of + 0
+          store %count, %of + 8
+          %c.10 = const bool true
+          yield %c.10
+        } else {
+          yield %result.4
+        }
+        yield %result.5
+      } else {
+        yield %result.3
+      }
+      yield %result.6
+    } else {
+      yield %result.2
+    }
+    yield %result.7
+  } else {
+    yield %result
+  }
+  return %result.8
+}
+
+fn @Rooms.moved'u32.u32.u32(%of: ptr 24, %count: u64, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %c.3 = const u64 4294967295
+  %t = le %count, %c.3
+  %left, %result = if %t -> (u32, bool) {
+    yield %c, %c.2
+  } else {
+    %c.4 = const u32 3
+    yield %c.4, %c.2
+  }
+  %here = eq %left, %c
+  %result.8 = if %here -> (bool) {
+    %t.2 = load ptr, %of + 0
+    %t.3 = load u64, %of + 8
+    %c.5 = const ptr null
+    %c.6 = const u64 0
+    %p = index %c.5, %t.3, 12
+    %t.4 = convert u64, %p
+    %t.5 = le %t.4, %c.3
+    %left.2, %result.2 = if %t.5 -> (u32, bool) {
+      yield %left, %result
+    } else {
+      %c.7 = const u32 3
+      yield %c.7, %c.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.7 = if %here.2 -> (bool) {
+      %p.2 = index %c.5, %count, 12
+      %t.6 = convert u64, %p.2
+      %t.7 = le %t.6, %c.3
+      %left.3, %result.3 = if %t.7 -> (u32, bool) {
+        yield %left.2, %result.2
+      } else {
+        %c.8 = const u32 3
+        yield %c.8, %c.2
+      }
+      %here.3 = eq %left.3, %c
+      %result.6 = if %here.3 -> (bool) {
+        %t.8 = load ptr, %from + 8
+        %t.9 = load ptr, %from + 16
+        %t.10 = prove %t.4, 0, 4294967295
+        %t.11 = prove %t.6, 0, 4294967295
+        %r = callptr puck %t.8(%t.9, %t.2, %t.10, %t.11) -> (ptr)
+        %t.12 = convert u64, %r
+        %t.13 = ne %t.12, %c.6
+        %left.4, %result.4 = if %t.13 -> (u32, bool) {
+          yield %left.3, %result.3
+        } else {
+          %c.9 = const u32 3
+          yield %c.9, %c.2
+        }
+        %here.4 = eq %left.4, %c
+        %result.5 = if %here.4 -> (bool) {
+          store %r, %of + 0
+          store %count, %of + 8
+          %c.10 = const bool true
+          yield %c.10
+        } else {
+          yield %result.4
+        }
+        yield %result.5
+      } else {
+        yield %result.3
+      }
+      yield %result.6
+    } else {
+      yield %result.2
+    }
+    yield %result.7
+  } else {
+    yield %result
+  }
+  return %result.8
+}
+
+fn @Rooms.moved'u32.bool.u32(%of: ptr 24, %count: u64, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %c.3 = const u64 4294967295
+  %t = le %count, %c.3
+  %left, %result = if %t -> (u32, bool) {
+    yield %c, %c.2
+  } else {
+    %c.4 = const u32 3
+    yield %c.4, %c.2
+  }
+  %here = eq %left, %c
+  %result.8 = if %here -> (bool) {
+    %t.2 = load ptr, %of + 0
+    %t.3 = load u64, %of + 8
+    %c.5 = const ptr null
+    %c.6 = const u64 0
+    %p = index %c.5, %t.3, 12
+    %t.4 = convert u64, %p
+    %t.5 = le %t.4, %c.3
+    %left.2, %result.2 = if %t.5 -> (u32, bool) {
+      yield %left, %result
+    } else {
+      %c.7 = const u32 3
+      yield %c.7, %c.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.7 = if %here.2 -> (bool) {
+      %p.2 = index %c.5, %count, 12
+      %t.6 = convert u64, %p.2
+      %t.7 = le %t.6, %c.3
+      %left.3, %result.3 = if %t.7 -> (u32, bool) {
+        yield %left.2, %result.2
+      } else {
+        %c.8 = const u32 3
+        yield %c.8, %c.2
+      }
+      %here.3 = eq %left.3, %c
+      %result.6 = if %here.3 -> (bool) {
+        %t.8 = load ptr, %from + 8
+        %t.9 = load ptr, %from + 16
+        %t.10 = prove %t.4, 0, 4294967295
+        %t.11 = prove %t.6, 0, 4294967295
+        %r = callptr puck %t.8(%t.9, %t.2, %t.10, %t.11) -> (ptr)
+        %t.12 = convert u64, %r
+        %t.13 = ne %t.12, %c.6
+        %left.4, %result.4 = if %t.13 -> (u32, bool) {
+          yield %left.3, %result.3
+        } else {
+          %c.9 = const u32 3
+          yield %c.9, %c.2
+        }
+        %here.4 = eq %left.4, %c
+        %result.5 = if %here.4 -> (bool) {
+          store %r, %of + 0
+          store %count, %of + 8
+          %c.10 = const bool true
+          yield %c.10
+        } else {
+          yield %result.4
+        }
+        yield %result.5
+      } else {
+        yield %result.3
+      }
+      yield %result.6
+    } else {
+      yield %result.2
+    }
+    yield %result.7
+  } else {
+    yield %result
+  }
+  return %result.8
+}
+
+fn @Rooms.moved'u8.u8.u32.u32.u32.u32(%of: ptr 24, %count: u64, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %c.3 = const u64 4294967295
+  %t = le %count, %c.3
+  %left, %result = if %t -> (u32, bool) {
+    yield %c, %c.2
+  } else {
+    %c.4 = const u32 3
+    yield %c.4, %c.2
+  }
+  %here = eq %left, %c
+  %result.8 = if %here -> (bool) {
+    %t.2 = load ptr, %of + 0
+    %t.3 = load u64, %of + 8
+    %c.5 = const ptr null
+    %c.6 = const u64 0
+    %p = index %c.5, %t.3, 20
+    %t.4 = convert u64, %p
+    %t.5 = le %t.4, %c.3
+    %left.2, %result.2 = if %t.5 -> (u32, bool) {
+      yield %left, %result
+    } else {
+      %c.7 = const u32 3
+      yield %c.7, %c.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.7 = if %here.2 -> (bool) {
+      %p.2 = index %c.5, %count, 20
+      %t.6 = convert u64, %p.2
+      %t.7 = le %t.6, %c.3
+      %left.3, %result.3 = if %t.7 -> (u32, bool) {
+        yield %left.2, %result.2
+      } else {
+        %c.8 = const u32 3
+        yield %c.8, %c.2
+      }
+      %here.3 = eq %left.3, %c
+      %result.6 = if %here.3 -> (bool) {
+        %t.8 = load ptr, %from + 8
+        %t.9 = load ptr, %from + 16
+        %t.10 = prove %t.4, 0, 4294967295
+        %t.11 = prove %t.6, 0, 4294967295
+        %r = callptr puck %t.8(%t.9, %t.2, %t.10, %t.11) -> (ptr)
+        %t.12 = convert u64, %r
+        %t.13 = ne %t.12, %c.6
+        %left.4, %result.4 = if %t.13 -> (u32, bool) {
+          yield %left.3, %result.3
+        } else {
+          %c.9 = const u32 3
+          yield %c.9, %c.2
+        }
+        %here.4 = eq %left.4, %c
+        %result.5 = if %here.4 -> (bool) {
+          store %r, %of + 0
+          store %count, %of + 8
+          %c.10 = const bool true
+          yield %c.10
+        } else {
+          yield %result.4
+        }
+        yield %result.5
+      } else {
+        yield %result.3
+      }
+      yield %result.6
+    } else {
+      yield %result.2
+    }
+    yield %result.7
+  } else {
+    yield %result
+  }
+  return %result.8
+}
+
+fn @Rooms.moved'u32.u32.i32(%of: ptr 24, %count: u64, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %c.3 = const u64 4294967295
+  %t = le %count, %c.3
+  %left, %result = if %t -> (u32, bool) {
+    yield %c, %c.2
+  } else {
+    %c.4 = const u32 3
+    yield %c.4, %c.2
+  }
+  %here = eq %left, %c
+  %result.8 = if %here -> (bool) {
+    %t.2 = load ptr, %of + 0
+    %t.3 = load u64, %of + 8
+    %c.5 = const ptr null
+    %c.6 = const u64 0
+    %p = index %c.5, %t.3, 12
+    %t.4 = convert u64, %p
+    %t.5 = le %t.4, %c.3
+    %left.2, %result.2 = if %t.5 -> (u32, bool) {
+      yield %left, %result
+    } else {
+      %c.7 = const u32 3
+      yield %c.7, %c.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.7 = if %here.2 -> (bool) {
+      %p.2 = index %c.5, %count, 12
+      %t.6 = convert u64, %p.2
+      %t.7 = le %t.6, %c.3
+      %left.3, %result.3 = if %t.7 -> (u32, bool) {
+        yield %left.2, %result.2
+      } else {
+        %c.8 = const u32 3
+        yield %c.8, %c.2
+      }
+      %here.3 = eq %left.3, %c
+      %result.6 = if %here.3 -> (bool) {
+        %t.8 = load ptr, %from + 8
+        %t.9 = load ptr, %from + 16
+        %t.10 = prove %t.4, 0, 4294967295
+        %t.11 = prove %t.6, 0, 4294967295
+        %r = callptr puck %t.8(%t.9, %t.2, %t.10, %t.11) -> (ptr)
+        %t.12 = convert u64, %r
+        %t.13 = ne %t.12, %c.6
+        %left.4, %result.4 = if %t.13 -> (u32, bool) {
+          yield %left.3, %result.3
+        } else {
+          %c.9 = const u32 3
+          yield %c.9, %c.2
+        }
+        %here.4 = eq %left.4, %c
+        %result.5 = if %here.4 -> (bool) {
+          store %r, %of + 0
+          store %count, %of + 8
+          %c.10 = const bool true
+          yield %c.10
+        } else {
+          yield %result.4
+        }
+        yield %result.5
+      } else {
+        yield %result.3
+      }
+      yield %result.6
+    } else {
+      yield %result.2
+    }
+    yield %result.7
+  } else {
+    yield %result
+  }
+  return %result.8
+}
+
+fn @Rooms.moved'u8.u8.bool.u32.u32.u32.u32.u32.u32.u32.u32(%of: ptr 24, %count: u64, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %c.3 = const u64 4294967295
+  %t = le %count, %c.3
+  %left, %result = if %t -> (u32, bool) {
+    yield %c, %c.2
+  } else {
+    %c.4 = const u32 3
+    yield %c.4, %c.2
+  }
+  %here = eq %left, %c
+  %result.8 = if %here -> (bool) {
+    %t.2 = load ptr, %of + 0
+    %t.3 = load u64, %of + 8
+    %c.5 = const ptr null
+    %c.6 = const u64 0
+    %p = index %c.5, %t.3, 36
+    %t.4 = convert u64, %p
+    %t.5 = le %t.4, %c.3
+    %left.2, %result.2 = if %t.5 -> (u32, bool) {
+      yield %left, %result
+    } else {
+      %c.7 = const u32 3
+      yield %c.7, %c.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.7 = if %here.2 -> (bool) {
+      %p.2 = index %c.5, %count, 36
+      %t.6 = convert u64, %p.2
+      %t.7 = le %t.6, %c.3
+      %left.3, %result.3 = if %t.7 -> (u32, bool) {
+        yield %left.2, %result.2
+      } else {
+        %c.8 = const u32 3
+        yield %c.8, %c.2
+      }
+      %here.3 = eq %left.3, %c
+      %result.6 = if %here.3 -> (bool) {
+        %t.8 = load ptr, %from + 8
+        %t.9 = load ptr, %from + 16
+        %t.10 = prove %t.4, 0, 4294967295
+        %t.11 = prove %t.6, 0, 4294967295
+        %r = callptr puck %t.8(%t.9, %t.2, %t.10, %t.11) -> (ptr)
+        %t.12 = convert u64, %r
+        %t.13 = ne %t.12, %c.6
+        %left.4, %result.4 = if %t.13 -> (u32, bool) {
+          yield %left.3, %result.3
+        } else {
+          %c.9 = const u32 3
+          yield %c.9, %c.2
+        }
+        %here.4 = eq %left.4, %c
+        %result.5 = if %here.4 -> (bool) {
+          store %r, %of + 0
+          store %count, %of + 8
+          %c.10 = const bool true
+          yield %c.10
+        } else {
+          yield %result.4
+        }
+        yield %result.5
+      } else {
+        yield %result.3
+      }
+      yield %result.6
+    } else {
+      yield %result.2
+    }
+    yield %result.7
+  } else {
+    yield %result
+  }
+  return %result.8
+}
+
+fn @Rooms.moved'u32.u32.bool(%of: ptr 24, %count: u64, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %c.3 = const u64 4294967295
+  %t = le %count, %c.3
+  %left, %result = if %t -> (u32, bool) {
+    yield %c, %c.2
+  } else {
+    %c.4 = const u32 3
+    yield %c.4, %c.2
+  }
+  %here = eq %left, %c
+  %result.8 = if %here -> (bool) {
+    %t.2 = load ptr, %of + 0
+    %t.3 = load u64, %of + 8
+    %c.5 = const ptr null
+    %c.6 = const u64 0
+    %p = index %c.5, %t.3, 12
+    %t.4 = convert u64, %p
+    %t.5 = le %t.4, %c.3
+    %left.2, %result.2 = if %t.5 -> (u32, bool) {
+      yield %left, %result
+    } else {
+      %c.7 = const u32 3
+      yield %c.7, %c.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.7 = if %here.2 -> (bool) {
+      %p.2 = index %c.5, %count, 12
+      %t.6 = convert u64, %p.2
+      %t.7 = le %t.6, %c.3
+      %left.3, %result.3 = if %t.7 -> (u32, bool) {
+        yield %left.2, %result.2
+      } else {
+        %c.8 = const u32 3
+        yield %c.8, %c.2
+      }
+      %here.3 = eq %left.3, %c
+      %result.6 = if %here.3 -> (bool) {
+        %t.8 = load ptr, %from + 8
+        %t.9 = load ptr, %from + 16
+        %t.10 = prove %t.4, 0, 4294967295
+        %t.11 = prove %t.6, 0, 4294967295
+        %r = callptr puck %t.8(%t.9, %t.2, %t.10, %t.11) -> (ptr)
+        %t.12 = convert u64, %r
+        %t.13 = ne %t.12, %c.6
+        %left.4, %result.4 = if %t.13 -> (u32, bool) {
+          yield %left.3, %result.3
+        } else {
+          %c.9 = const u32 3
+          yield %c.9, %c.2
+        }
+        %here.4 = eq %left.4, %c
+        %result.5 = if %here.4 -> (bool) {
+          store %r, %of + 0
+          store %count, %of + 8
+          %c.10 = const bool true
+          yield %c.10
+        } else {
+          yield %result.4
+        }
+        yield %result.5
+      } else {
+        yield %result.3
+      }
+      yield %result.6
+    } else {
+      yield %result.2
+    }
+    yield %result.7
+  } else {
+    yield %result
+  }
+  return %result.8
+}
+
+fn @Rooms.moved'bool.u32(%of: ptr 24, %count: u64, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %c.3 = const u64 4294967295
+  %t = le %count, %c.3
+  %left, %result = if %t -> (u32, bool) {
+    yield %c, %c.2
+  } else {
+    %c.4 = const u32 3
+    yield %c.4, %c.2
+  }
+  %here = eq %left, %c
+  %result.8 = if %here -> (bool) {
+    %t.2 = load ptr, %of + 0
+    %t.3 = load u64, %of + 8
+    %c.5 = const ptr null
+    %c.6 = const u64 0
+    %p = index %c.5, %t.3, 8
+    %t.4 = convert u64, %p
+    %t.5 = le %t.4, %c.3
+    %left.2, %result.2 = if %t.5 -> (u32, bool) {
+      yield %left, %result
+    } else {
+      %c.7 = const u32 3
+      yield %c.7, %c.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.7 = if %here.2 -> (bool) {
+      %p.2 = index %c.5, %count, 8
+      %t.6 = convert u64, %p.2
+      %t.7 = le %t.6, %c.3
+      %left.3, %result.3 = if %t.7 -> (u32, bool) {
+        yield %left.2, %result.2
+      } else {
+        %c.8 = const u32 3
+        yield %c.8, %c.2
+      }
+      %here.3 = eq %left.3, %c
+      %result.6 = if %here.3 -> (bool) {
+        %t.8 = load ptr, %from + 8
+        %t.9 = load ptr, %from + 16
+        %t.10 = prove %t.4, 0, 4294967295
+        %t.11 = prove %t.6, 0, 4294967295
+        %r = callptr puck %t.8(%t.9, %t.2, %t.10, %t.11) -> (ptr)
+        %t.12 = convert u64, %r
+        %t.13 = ne %t.12, %c.6
+        %left.4, %result.4 = if %t.13 -> (u32, bool) {
+          yield %left.3, %result.3
+        } else {
+          %c.9 = const u32 3
+          yield %c.9, %c.2
+        }
+        %here.4 = eq %left.4, %c
+        %result.5 = if %here.4 -> (bool) {
+          store %r, %of + 0
+          store %count, %of + 8
+          %c.10 = const bool true
+          yield %c.10
+        } else {
+          yield %result.4
+        }
+        yield %result.5
+      } else {
+        yield %result.3
+      }
+      yield %result.6
+    } else {
+      yield %result.2
+    }
+    yield %result.7
+  } else {
+    yield %result
+  }
+  return %result.8
+}
+
+fn @Rooms.moved'u32.u8(%of: ptr 24, %count: u64, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %c.3 = const u64 4294967295
+  %t = le %count, %c.3
+  %left, %result = if %t -> (u32, bool) {
+    yield %c, %c.2
+  } else {
+    %c.4 = const u32 3
+    yield %c.4, %c.2
+  }
+  %here = eq %left, %c
+  %result.8 = if %here -> (bool) {
+    %t.2 = load ptr, %of + 0
+    %t.3 = load u64, %of + 8
+    %c.5 = const ptr null
+    %c.6 = const u64 0
+    %p = index %c.5, %t.3, 8
+    %t.4 = convert u64, %p
+    %t.5 = le %t.4, %c.3
+    %left.2, %result.2 = if %t.5 -> (u32, bool) {
+      yield %left, %result
+    } else {
+      %c.7 = const u32 3
+      yield %c.7, %c.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.7 = if %here.2 -> (bool) {
+      %p.2 = index %c.5, %count, 8
+      %t.6 = convert u64, %p.2
+      %t.7 = le %t.6, %c.3
+      %left.3, %result.3 = if %t.7 -> (u32, bool) {
+        yield %left.2, %result.2
+      } else {
+        %c.8 = const u32 3
+        yield %c.8, %c.2
+      }
+      %here.3 = eq %left.3, %c
+      %result.6 = if %here.3 -> (bool) {
+        %t.8 = load ptr, %from + 8
+        %t.9 = load ptr, %from + 16
+        %t.10 = prove %t.4, 0, 4294967295
+        %t.11 = prove %t.6, 0, 4294967295
+        %r = callptr puck %t.8(%t.9, %t.2, %t.10, %t.11) -> (ptr)
+        %t.12 = convert u64, %r
+        %t.13 = ne %t.12, %c.6
+        %left.4, %result.4 = if %t.13 -> (u32, bool) {
+          yield %left.3, %result.3
+        } else {
+          %c.9 = const u32 3
+          yield %c.9, %c.2
+        }
+        %here.4 = eq %left.4, %c
+        %result.5 = if %here.4 -> (bool) {
+          store %r, %of + 0
+          store %count, %of + 8
+          %c.10 = const bool true
+          yield %c.10
+        } else {
+          yield %result.4
+        }
+        yield %result.5
+      } else {
+        yield %result.3
+      }
+      yield %result.6
+    } else {
+      yield %result.2
+    }
+    yield %result.7
+  } else {
+    yield %result
+  }
+  return %result.8
+}
+
+fn @Rooms.moved'u32.u32(%of: ptr 24, %count: u64, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %c.3 = const u64 4294967295
+  %t = le %count, %c.3
+  %left, %result = if %t -> (u32, bool) {
+    yield %c, %c.2
+  } else {
+    %c.4 = const u32 3
+    yield %c.4, %c.2
+  }
+  %here = eq %left, %c
+  %result.8 = if %here -> (bool) {
+    %t.2 = load ptr, %of + 0
+    %t.3 = load u64, %of + 8
+    %c.5 = const ptr null
+    %c.6 = const u64 0
+    %p = index %c.5, %t.3, 8
+    %t.4 = convert u64, %p
+    %t.5 = le %t.4, %c.3
+    %left.2, %result.2 = if %t.5 -> (u32, bool) {
+      yield %left, %result
+    } else {
+      %c.7 = const u32 3
+      yield %c.7, %c.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.7 = if %here.2 -> (bool) {
+      %p.2 = index %c.5, %count, 8
+      %t.6 = convert u64, %p.2
+      %t.7 = le %t.6, %c.3
+      %left.3, %result.3 = if %t.7 -> (u32, bool) {
+        yield %left.2, %result.2
+      } else {
+        %c.8 = const u32 3
+        yield %c.8, %c.2
+      }
+      %here.3 = eq %left.3, %c
+      %result.6 = if %here.3 -> (bool) {
+        %t.8 = load ptr, %from + 8
+        %t.9 = load ptr, %from + 16
+        %t.10 = prove %t.4, 0, 4294967295
+        %t.11 = prove %t.6, 0, 4294967295
+        %r = callptr puck %t.8(%t.9, %t.2, %t.10, %t.11) -> (ptr)
+        %t.12 = convert u64, %r
+        %t.13 = ne %t.12, %c.6
+        %left.4, %result.4 = if %t.13 -> (u32, bool) {
+          yield %left.3, %result.3
+        } else {
+          %c.9 = const u32 3
+          yield %c.9, %c.2
+        }
+        %here.4 = eq %left.4, %c
+        %result.5 = if %here.4 -> (bool) {
+          store %r, %of + 0
+          store %count, %of + 8
+          %c.10 = const bool true
+          yield %c.10
+        } else {
+          yield %result.4
+        }
+        yield %result.5
+      } else {
+        yield %result.3
+      }
+      yield %result.6
+    } else {
+      yield %result.2
+    }
+    yield %result.7
+  } else {
+    yield %result
+  }
+  return %result.8
+}
+
+fn @Rooms.moved'i32(%of: ptr 24, %count: u64, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %c.3 = const u64 4294967295
+  %t = le %count, %c.3
+  %left, %result = if %t -> (u32, bool) {
+    yield %c, %c.2
+  } else {
+    %c.4 = const u32 3
+    yield %c.4, %c.2
+  }
+  %here = eq %left, %c
+  %result.8 = if %here -> (bool) {
+    %t.2 = load ptr, %of + 0
+    %t.3 = load u64, %of + 8
+    %c.5 = const ptr null
+    %c.6 = const u64 0
+    %p = index %c.5, %t.3, 4
+    %t.4 = convert u64, %p
+    %t.5 = le %t.4, %c.3
+    %left.2, %result.2 = if %t.5 -> (u32, bool) {
+      yield %left, %result
+    } else {
+      %c.7 = const u32 3
+      yield %c.7, %c.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.7 = if %here.2 -> (bool) {
+      %p.2 = index %c.5, %count, 4
+      %t.6 = convert u64, %p.2
+      %t.7 = le %t.6, %c.3
+      %left.3, %result.3 = if %t.7 -> (u32, bool) {
+        yield %left.2, %result.2
+      } else {
+        %c.8 = const u32 3
+        yield %c.8, %c.2
+      }
+      %here.3 = eq %left.3, %c
+      %result.6 = if %here.3 -> (bool) {
+        %t.8 = load ptr, %from + 8
+        %t.9 = load ptr, %from + 16
+        %t.10 = prove %t.4, 0, 4294967295
+        %t.11 = prove %t.6, 0, 4294967295
+        %r = callptr puck %t.8(%t.9, %t.2, %t.10, %t.11) -> (ptr)
+        %t.12 = convert u64, %r
+        %t.13 = ne %t.12, %c.6
+        %left.4, %result.4 = if %t.13 -> (u32, bool) {
+          yield %left.3, %result.3
+        } else {
+          %c.9 = const u32 3
+          yield %c.9, %c.2
+        }
+        %here.4 = eq %left.4, %c
+        %result.5 = if %here.4 -> (bool) {
+          store %r, %of + 0
+          store %count, %of + 8
+          %c.10 = const bool true
+          yield %c.10
+        } else {
+          yield %result.4
+        }
+        yield %result.5
+      } else {
+        yield %result.3
+      }
+      yield %result.6
+    } else {
+      yield %result.2
+    }
+    yield %result.7
+  } else {
+    yield %result
+  }
+  return %result.8
+}
+
+fn @Rooms.moved'u8.u32.u32.u32(%of: ptr 24, %count: u64, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %c.3 = const u64 4294967295
+  %t = le %count, %c.3
+  %left, %result = if %t -> (u32, bool) {
+    yield %c, %c.2
+  } else {
+    %c.4 = const u32 3
+    yield %c.4, %c.2
+  }
+  %here = eq %left, %c
+  %result.8 = if %here -> (bool) {
+    %t.2 = load ptr, %of + 0
+    %t.3 = load u64, %of + 8
+    %c.5 = const ptr null
+    %c.6 = const u64 0
+    %p = index %c.5, %t.3, 16
+    %t.4 = convert u64, %p
+    %t.5 = le %t.4, %c.3
+    %left.2, %result.2 = if %t.5 -> (u32, bool) {
+      yield %left, %result
+    } else {
+      %c.7 = const u32 3
+      yield %c.7, %c.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.7 = if %here.2 -> (bool) {
+      %p.2 = index %c.5, %count, 16
+      %t.6 = convert u64, %p.2
+      %t.7 = le %t.6, %c.3
+      %left.3, %result.3 = if %t.7 -> (u32, bool) {
+        yield %left.2, %result.2
+      } else {
+        %c.8 = const u32 3
+        yield %c.8, %c.2
+      }
+      %here.3 = eq %left.3, %c
+      %result.6 = if %here.3 -> (bool) {
+        %t.8 = load ptr, %from + 8
+        %t.9 = load ptr, %from + 16
+        %t.10 = prove %t.4, 0, 4294967295
+        %t.11 = prove %t.6, 0, 4294967295
+        %r = callptr puck %t.8(%t.9, %t.2, %t.10, %t.11) -> (ptr)
+        %t.12 = convert u64, %r
+        %t.13 = ne %t.12, %c.6
+        %left.4, %result.4 = if %t.13 -> (u32, bool) {
+          yield %left.3, %result.3
+        } else {
+          %c.9 = const u32 3
+          yield %c.9, %c.2
+        }
+        %here.4 = eq %left.4, %c
+        %result.5 = if %here.4 -> (bool) {
+          store %r, %of + 0
+          store %count, %of + 8
+          %c.10 = const bool true
+          yield %c.10
+        } else {
+          yield %result.4
+        }
+        yield %result.5
+      } else {
+        yield %result.3
+      }
+      yield %result.6
+    } else {
+      yield %result.2
+    }
+    yield %result.7
+  } else {
+    yield %result
+  }
+  return %result.8
+}
+
+fn @Rooms.moved'u64(%of: ptr 24, %count: u64, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %c.3 = const u64 4294967295
+  %t = le %count, %c.3
+  %left, %result = if %t -> (u32, bool) {
+    yield %c, %c.2
+  } else {
+    %c.4 = const u32 3
+    yield %c.4, %c.2
+  }
+  %here = eq %left, %c
+  %result.8 = if %here -> (bool) {
+    %t.2 = load ptr, %of + 0
+    %t.3 = load u64, %of + 8
+    %c.5 = const ptr null
+    %c.6 = const u64 0
+    %p = index %c.5, %t.3, 8
+    %t.4 = convert u64, %p
+    %t.5 = le %t.4, %c.3
+    %left.2, %result.2 = if %t.5 -> (u32, bool) {
+      yield %left, %result
+    } else {
+      %c.7 = const u32 3
+      yield %c.7, %c.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.7 = if %here.2 -> (bool) {
+      %p.2 = index %c.5, %count, 8
+      %t.6 = convert u64, %p.2
+      %t.7 = le %t.6, %c.3
+      %left.3, %result.3 = if %t.7 -> (u32, bool) {
+        yield %left.2, %result.2
+      } else {
+        %c.8 = const u32 3
+        yield %c.8, %c.2
+      }
+      %here.3 = eq %left.3, %c
+      %result.6 = if %here.3 -> (bool) {
+        %t.8 = load ptr, %from + 8
+        %t.9 = load ptr, %from + 16
+        %t.10 = prove %t.4, 0, 4294967295
+        %t.11 = prove %t.6, 0, 4294967295
+        %r = callptr puck %t.8(%t.9, %t.2, %t.10, %t.11) -> (ptr)
+        %t.12 = convert u64, %r
+        %t.13 = ne %t.12, %c.6
+        %left.4, %result.4 = if %t.13 -> (u32, bool) {
+          yield %left.3, %result.3
+        } else {
+          %c.9 = const u32 3
+          yield %c.9, %c.2
+        }
+        %here.4 = eq %left.4, %c
+        %result.5 = if %here.4 -> (bool) {
+          store %r, %of + 0
+          store %count, %of + 8
+          %c.10 = const bool true
+          yield %c.10
+        } else {
+          yield %result.4
+        }
+        yield %result.5
+      } else {
+        yield %result.3
+      }
+      yield %result.6
+    } else {
+      yield %result.2
+    }
+    yield %result.7
+  } else {
+    yield %result
+  }
+  return %result.8
+}
+
+fn @Rooms.moved'i64.i64.u32.u32.u32.u8.u8.u8.u8.u8.u8.u8.u8.u8.u8.bool.bool.bool.bool(%of: ptr 24, %count: u64, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %c.3 = const u64 4294967295
+  %t = le %count, %c.3
+  %left, %result = if %t -> (u32, bool) {
+    yield %c, %c.2
+  } else {
+    %c.4 = const u32 3
+    yield %c.4, %c.2
+  }
+  %here = eq %left, %c
+  %result.8 = if %here -> (bool) {
+    %t.2 = load ptr, %of + 0
+    %t.3 = load u64, %of + 8
+    %c.5 = const ptr null
+    %c.6 = const u64 0
+    %p = index %c.5, %t.3, 48
+    %t.4 = convert u64, %p
+    %t.5 = le %t.4, %c.3
+    %left.2, %result.2 = if %t.5 -> (u32, bool) {
+      yield %left, %result
+    } else {
+      %c.7 = const u32 3
+      yield %c.7, %c.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.7 = if %here.2 -> (bool) {
+      %p.2 = index %c.5, %count, 48
+      %t.6 = convert u64, %p.2
+      %t.7 = le %t.6, %c.3
+      %left.3, %result.3 = if %t.7 -> (u32, bool) {
+        yield %left.2, %result.2
+      } else {
+        %c.8 = const u32 3
+        yield %c.8, %c.2
+      }
+      %here.3 = eq %left.3, %c
+      %result.6 = if %here.3 -> (bool) {
+        %t.8 = load ptr, %from + 8
+        %t.9 = load ptr, %from + 16
+        %t.10 = prove %t.4, 0, 4294967295
+        %t.11 = prove %t.6, 0, 4294967295
+        %r = callptr puck %t.8(%t.9, %t.2, %t.10, %t.11) -> (ptr)
+        %t.12 = convert u64, %r
+        %t.13 = ne %t.12, %c.6
+        %left.4, %result.4 = if %t.13 -> (u32, bool) {
+          yield %left.3, %result.3
+        } else {
+          %c.9 = const u32 3
+          yield %c.9, %c.2
+        }
+        %here.4 = eq %left.4, %c
+        %result.5 = if %here.4 -> (bool) {
+          store %r, %of + 0
+          store %count, %of + 8
+          %c.10 = const bool true
+          yield %c.10
+        } else {
+          yield %result.4
+        }
+        yield %result.5
+      } else {
+        yield %result.3
+      }
+      yield %result.6
+    } else {
+      yield %result.2
+    }
+    yield %result.7
+  } else {
+    yield %result
+  }
+  return %result.8
+}
+
+fn @Rooms.moved'u64.u32.u32.u32.u8(%of: ptr 24, %count: u64, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %c.3 = const u64 4294967295
+  %t = le %count, %c.3
+  %left, %result = if %t -> (u32, bool) {
+    yield %c, %c.2
+  } else {
+    %c.4 = const u32 3
+    yield %c.4, %c.2
+  }
+  %here = eq %left, %c
+  %result.8 = if %here -> (bool) {
+    %t.2 = load ptr, %of + 0
+    %t.3 = load u64, %of + 8
+    %c.5 = const ptr null
+    %c.6 = const u64 0
+    %p = index %c.5, %t.3, 24
+    %t.4 = convert u64, %p
+    %t.5 = le %t.4, %c.3
+    %left.2, %result.2 = if %t.5 -> (u32, bool) {
+      yield %left, %result
+    } else {
+      %c.7 = const u32 3
+      yield %c.7, %c.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.7 = if %here.2 -> (bool) {
+      %p.2 = index %c.5, %count, 24
+      %t.6 = convert u64, %p.2
+      %t.7 = le %t.6, %c.3
+      %left.3, %result.3 = if %t.7 -> (u32, bool) {
+        yield %left.2, %result.2
+      } else {
+        %c.8 = const u32 3
+        yield %c.8, %c.2
+      }
+      %here.3 = eq %left.3, %c
+      %result.6 = if %here.3 -> (bool) {
+        %t.8 = load ptr, %from + 8
+        %t.9 = load ptr, %from + 16
+        %t.10 = prove %t.4, 0, 4294967295
+        %t.11 = prove %t.6, 0, 4294967295
+        %r = callptr puck %t.8(%t.9, %t.2, %t.10, %t.11) -> (ptr)
+        %t.12 = convert u64, %r
+        %t.13 = ne %t.12, %c.6
+        %left.4, %result.4 = if %t.13 -> (u32, bool) {
+          yield %left.3, %result.3
+        } else {
+          %c.9 = const u32 3
+          yield %c.9, %c.2
+        }
+        %here.4 = eq %left.4, %c
+        %result.5 = if %here.4 -> (bool) {
+          store %r, %of + 0
+          store %count, %of + 8
+          %c.10 = const bool true
+          yield %c.10
+        } else {
+          yield %result.4
+        }
+        yield %result.5
+      } else {
+        yield %result.3
+      }
+      yield %result.6
+    } else {
+      yield %result.2
+    }
+    yield %result.7
+  } else {
+    yield %result
+  }
+  return %result.8
+}
+
+fn @Rooms.moved'u32.u32.u32.u32.u32.u32.u32.u32.u32.u32(%of: ptr 24, %count: u64, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %c.3 = const u64 4294967295
+  %t = le %count, %c.3
+  %left, %result = if %t -> (u32, bool) {
+    yield %c, %c.2
+  } else {
+    %c.4 = const u32 3
+    yield %c.4, %c.2
+  }
+  %here = eq %left, %c
+  %result.8 = if %here -> (bool) {
+    %t.2 = load ptr, %of + 0
+    %t.3 = load u64, %of + 8
+    %c.5 = const ptr null
+    %c.6 = const u64 0
+    %p = index %c.5, %t.3, 40
+    %t.4 = convert u64, %p
+    %t.5 = le %t.4, %c.3
+    %left.2, %result.2 = if %t.5 -> (u32, bool) {
+      yield %left, %result
+    } else {
+      %c.7 = const u32 3
+      yield %c.7, %c.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.7 = if %here.2 -> (bool) {
+      %p.2 = index %c.5, %count, 40
+      %t.6 = convert u64, %p.2
+      %t.7 = le %t.6, %c.3
+      %left.3, %result.3 = if %t.7 -> (u32, bool) {
+        yield %left.2, %result.2
+      } else {
+        %c.8 = const u32 3
+        yield %c.8, %c.2
+      }
+      %here.3 = eq %left.3, %c
+      %result.6 = if %here.3 -> (bool) {
+        %t.8 = load ptr, %from + 8
+        %t.9 = load ptr, %from + 16
+        %t.10 = prove %t.4, 0, 4294967295
+        %t.11 = prove %t.6, 0, 4294967295
+        %r = callptr puck %t.8(%t.9, %t.2, %t.10, %t.11) -> (ptr)
+        %t.12 = convert u64, %r
+        %t.13 = ne %t.12, %c.6
+        %left.4, %result.4 = if %t.13 -> (u32, bool) {
+          yield %left.3, %result.3
+        } else {
+          %c.9 = const u32 3
+          yield %c.9, %c.2
+        }
+        %here.4 = eq %left.4, %c
+        %result.5 = if %here.4 -> (bool) {
+          store %r, %of + 0
+          store %count, %of + 8
+          %c.10 = const bool true
+          yield %c.10
+        } else {
+          yield %result.4
+        }
+        yield %result.5
+      } else {
+        yield %result.3
+      }
+      yield %result.6
+    } else {
+      yield %result.2
+    }
+    yield %result.7
+  } else {
+    yield %result
+  }
+  return %result.8
+}
+
+fn @Rooms.moved'u32.u32.u32.u32.u8(%of: ptr 24, %count: u64, %from: ptr 24) -> (bool) effect node {
+  %c = const u32 0
+  %c.2 = const bool false
+  %c.3 = const u64 4294967295
+  %t = le %count, %c.3
+  %left, %result = if %t -> (u32, bool) {
+    yield %c, %c.2
+  } else {
+    %c.4 = const u32 3
+    yield %c.4, %c.2
+  }
+  %here = eq %left, %c
+  %result.8 = if %here -> (bool) {
+    %t.2 = load ptr, %of + 0
+    %t.3 = load u64, %of + 8
+    %c.5 = const ptr null
+    %c.6 = const u64 0
+    %p = index %c.5, %t.3, 20
+    %t.4 = convert u64, %p
+    %t.5 = le %t.4, %c.3
+    %left.2, %result.2 = if %t.5 -> (u32, bool) {
+      yield %left, %result
+    } else {
+      %c.7 = const u32 3
+      yield %c.7, %c.2
+    }
+    %here.2 = eq %left.2, %c
+    %result.7 = if %here.2 -> (bool) {
+      %p.2 = index %c.5, %count, 20
+      %t.6 = convert u64, %p.2
+      %t.7 = le %t.6, %c.3
+      %left.3, %result.3 = if %t.7 -> (u32, bool) {
+        yield %left.2, %result.2
+      } else {
+        %c.8 = const u32 3
+        yield %c.8, %c.2
+      }
+      %here.3 = eq %left.3, %c
+      %result.6 = if %here.3 -> (bool) {
+        %t.8 = load ptr, %from + 8
+        %t.9 = load ptr, %from + 16
+        %t.10 = prove %t.4, 0, 4294967295
+        %t.11 = prove %t.6, 0, 4294967295
+        %r = callptr puck %t.8(%t.9, %t.2, %t.10, %t.11) -> (ptr)
+        %t.12 = convert u64, %r
+        %t.13 = ne %t.12, %c.6
+        %left.4, %result.4 = if %t.13 -> (u32, bool) {
+          yield %left.3, %result.3
+        } else {
+          %c.9 = const u32 3
+          yield %c.9, %c.2
+        }
+        %here.4 = eq %left.4, %c
+        %result.5 = if %here.4 -> (bool) {
+          store %r, %of + 0
+          store %count, %of + 8
+          %c.10 = const bool true
+          yield %c.10
+        } else {
+          yield %result.4
+        }
+        yield %result.5
+      } else {
+        yield %result.3
+      }
+      yield %result.6
+    } else {
+      yield %result.2
+    }
+    yield %result.7
+  } else {
+    yield %result
+  }
+  return %result.8
 }
 
 fn @Maps.find'Cycles.place_of'block1(%of: ptr 24, %hash: u64, %with.1: ptr, %with.2: u64, %with.3: ptr, %with.4: u64, %with.5: ptr, %with.6: u64) -> (u32, bool) effect sim {
