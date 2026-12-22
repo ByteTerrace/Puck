@@ -54,13 +54,13 @@ fn gain(at: ptr, bits: u64) {
 
 /// Adds place i if `on`, and removes it otherwise.
 export fn put(to: &Set, i: u32 in 0..most, on: bool) {
-  if on { add(to = &to, i = i) } else { drop(from = &to, i = i) }
+  if on { to.add(i) } else { to.drop(i) }
 }
 
 /// Returns true if the set has a member.
 export fn any(of: &Set) -> bool {
   let walk = stack(Walk)
-  return next(of = &of, walk = &walk)
+  return of.next(&walk)
 }
 
 /// Goes on to the next member, in the order of the places. Returns false after the last one. A member that is added or
@@ -97,25 +97,25 @@ export fn free(of: &Set) -> u32 in 0..most? {
 /// Removes all members, while no other thread changes the set.
 export fn clear(of: &Set) {
   let walk = stack(Walk)
-  while next(of = &of, walk = &walk) bound most { of.words[walk.at >> 6] = 0 }
+  while of.next(&walk) bound most { of.words[walk.at >> 6] = 0 }
 }
 
 // A walk finds what was added and not removed, in order.
 property(a: u32 in 0..most, b: u32 in 0..most, gone: u32 in 0..most) {
   let set = stack(Set)
-  add(to = &set, i = gone)
-  add(to = &set, i = a)
-  add(to = &set, i = b)
-  drop(from = &set, i = gone)
+  set.add(gone)
+  set.add(a)
+  set.add(b)
+  set.drop(gone)
   let walk = stack(Walk)
   var found: u32 = 0
-  while next(of = &set, walk = &walk) bound 4 {
+  while set.next(&walk) bound 4 {
     found += 1
-    (walk.at == a or walk.at == b) and walk.at != gone and has(of = &set, i = walk.at)
+    (walk.at == a or walk.at == b) and walk.at != gone and set.has(walk.at)
   }
   found == (if a == gone then 0 else 1) + (if b == gone or b == a then 0 else 1)
-  any(of = &set) == (found != 0)
-  (free(of = &set) else 0) == (if min(a, b) != 0 or gone == 0 then 0 else if max(a, b) == 1 and gone != 1 then 2 else 1)
-  clear(of = &set)
-  not any(of = &set)
+  set.any() == (found != 0)
+  (set.free() else 0) == (if min(a, b) != 0 or gone == 0 then 0 else if max(a, b) == 1 and gone != 1 then 2 else 1)
+  set.clear()
+  not set.any()
 }

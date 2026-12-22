@@ -54,7 +54,7 @@ export fn take(bytes: u32) -> ptr {
       break
     }
   }
-  unlock(r = &r)
+  r.unlock()
   if found != null and not Os.commit_pages(at = found, bytes = want * 4096) {
     give(at = found, bytes = bytes)
     return null
@@ -70,7 +70,7 @@ export fn in_use() -> u64 {
   let r = &Region(address(region))
   lock(r = &r)
   let n = sum(for page in view_from_pointer([u8], r.used, r.pages) { u64(page) })
-  unlock(r = &r)
+  r.unlock()
   return n * 4096
 }
 
@@ -83,5 +83,5 @@ export fn give(at: ptr, bytes: u32) {
   lock(r = &r)
   let used = view_from_pointer(&[u8], r.used, r.pages)
   for p in first..sat(first + want) bound 1048576 { used[p] = 0 else { break } }
-  unlock(r = &r)
+  r.unlock()
 }

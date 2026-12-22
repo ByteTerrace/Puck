@@ -44,7 +44,7 @@ fn seek(glow: [[u8 in 0..=Light.power; width]; height], p: fixed64x3, roll: u32)
     return (dx, dy, 0)
   }
   if glow[y][x] == Light.power {
-    let c = Greenhouse.center(of = at)
+    let c = at.center()
     return (c.y - p.y, p.x - c.x, 0)
   }
   let west = glow[y][x - 1] else 0
@@ -140,7 +140,7 @@ tick {
     }
   }
   if turns == 0 or shift.age % 6 == 0 {
-    if steer(own = &state, glow = light.glow[..], seed = next_random(flight)) { turns = sat(turns + 1) }
+    if state.steer(glow = light.glow[..], seed = next_random(flight)) { turns = sat(turns + 1) }
   }
   safe = 0
   for i in 0..count {

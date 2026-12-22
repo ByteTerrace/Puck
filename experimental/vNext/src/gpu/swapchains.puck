@@ -78,8 +78,7 @@ export struct Block {
 /// or `none` if unchanged (when not `forced`), zero-sized, or creation failed.
 export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
   let said = stack(size(Vk.SurfaceCapabilitiesKHR))
-  let result = Vk.getPhysicalDeviceSurfaceCapabilitiesKHR(
-    i = &d.instance,
+  let result = d.instance.getPhysicalDeviceSurfaceCapabilitiesKHR(
     physicalDevice = d.physical,
     surface = d.surface,
     pSurfaceCapabilities = &Vk.SurfaceCapabilitiesKHR(said),
@@ -88,15 +87,15 @@ export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
     lose_surface(d = &d, s = &s)
     return none
   }
-  if result != .success { return retry(s = &s, forced = forced) }
+  if result != .success { return s.retry(forced) }
   let own = Vk.SurfaceCapabilitiesKHR(said).currentExtent.width != 0xFFFFFFFF      // Otherwise the surface accepts the swapchain extent (defaults to 640x360).
   let width = if own then Vk.SurfaceCapabilitiesKHR(said).currentExtent.width else 640
   let height = if own then Vk.SurfaceCapabilitiesKHR(said).currentExtent.height else 360
-  if width == 0 or height == 0 { return retry(s = &s, forced = forced) }
+  if width == 0 or height == 0 { return s.retry(forced) }
   if before != none and not forced and s.chains[before & 3].width == width and s.chains[before & 3].height == height {
     return none
   }
-  var k = free_place(s = &s)
+  var k = s.free_place()
   if k == none {
     // Retire an unused fourth chain before retrying without assuming older presents completed.
     if before != none and s.chains[before & 3].last == 0 {
@@ -105,7 +104,7 @@ export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
     }
     // Defer until the next frame completes when an active chain may soon free a slot.
     if not s.replacing and not s.chains[before & 3].blocked {
-      return retry(s = &s, forced = forced)
+      return s.retry(forced)
     }
     k = take_oldest(d = &d, s = &s)
     if k == none { return none }
@@ -123,7 +122,7 @@ export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
   )
   if made == .error_surface_lost_khr { lose_surface(d = &d, s = &s) }
   if made == .error_native_window_in_use_khr { detach(d = &d, s = &s) }
-  if Device.observed(d = &d, result = made) != .success { return none }
+  if d.observed(made) != .success { return none }
   s.replacing = false
   s.chains[k & 3].state = .live
   atomic_exchange(u32, address(s.builds), wrap(s.builds + 1))
@@ -135,7 +134,7 @@ fn detach(d: &Device.Block, s: &Block) {
   for i in 0..4 {
     if s.chains[i].state == .free { continue }
     let idle = Vk.queueWaitIdle(d = &d.vk, queue = d.queue)
-    s.detached = Device.observed(d = &d, result = idle) == .success
+    s.detached = d.observed(idle) == .success
     return
   }
 }
@@ -158,7 +157,7 @@ fn take_oldest(d: &Device.Block, s: &Block) -> u32 {
   if oldest == none { return none }
   // No subsequent acquire can retire this chain; wait for idle before destroying.
   let idle = Vk.deviceWaitIdle(d = &d.vk)
-  if Device.observed(d = &d, result = idle) != .success { return none }
+  if d.observed(idle) != .success { return none }
   destroy(d = &d, s = &s, c = &s.chains[oldest & 3])
   s.retired = wrap(s.retired + 1)
   return oldest
@@ -202,14 +201,14 @@ fn make(
     clear(d = &d, c = &c)
     return got
   }
-  if d.depth and not Device.make_depth(d = &d, width = width, height = height, out = &c.depth) {
+  if d.depth and not d.make_depth(width = width, height = height, out = &c.depth) {
     clear(d = &d, c = &c)
     return .not_ready
   }
   let semaphore = stack(size(Vk.SemaphoreCreateInfo))
   Vk.startSemaphoreCreateInfo(s = &Vk.SemaphoreCreateInfo(semaphore))
   for i in 0..min(images, most_images) {
-    if not Device.make_view(d = &d, image = c.images[i], out = address(c.views[i])) {
+    if not d.make_view(image = c.images[i], out = address(c.views[i])) {
       clear(d = &d, c = &c)
       return .not_ready
     }
@@ -244,7 +243,7 @@ fn describe(
   width: u32,
   height: u32,
 ) {
-  Vk.startSwapchainCreateInfoKHR(s = &info)
+  info.startSwapchainCreateInfoKHR()
   if d.waits {
     info.flags = .present_id_2 | .present_wait_2
   }
@@ -280,7 +279,7 @@ export fn give_depth(d: &Device.Block, s: &Block) -> bool {
   d.depth = true
   for i in 0..4 {
     if s.chains[i].state != .live or s.chains[i].depth.image != 0 { continue }
-    if not Device.make_depth(d = &d, width = s.chains[i].width, height = s.chains[i].height, out = &s.chains[i].depth) {
+    if not d.make_depth(width = s.chains[i].width, height = s.chains[i].height, out = &s.chains[i].depth) {
       return false
     }
   }
@@ -299,7 +298,7 @@ fn clear(d: &Device.Block, c: &Chain) {
     Vk.destroyImageView(d = &d.vk, imageView = c.views[i])
     Vk.destroySemaphore(d = &d.vk, semaphore = c.semaphores[i])
   }
-  Device.free_depth(d = &d, depth = &c.depth)
+  d.free_depth(&c.depth)
   Vk.destroySwapchainKHR(d = &d.vk, swapchain = c.handle)
   c.state = .free
 }
@@ -309,7 +308,7 @@ fn release_surface(d: &Device.Block, s: &Block, surface: u64) {
   for i in 0..4 {
     if s.chains[i].state != .free and s.chains[i].surface == surface { return }
   }
-  Vk.destroySurfaceKHR(i = &d.instance, surface = surface)
+  d.instance.destroySurfaceKHR(surface)
 }
 
 fn lose_surface(d: &Device.Block, s: &Block) {
@@ -384,7 +383,7 @@ export fn take_built(s: &Block) {
   }
   s.current = s.pending
   s.pending = none
-  if s.detached { release(s = &s, through = greatest(u64)) }
+  if s.detached { s.release(greatest(u64)) }
 }
 
 // Restores a deferred rebuild request without downgrading a forced rebuild to a size check.

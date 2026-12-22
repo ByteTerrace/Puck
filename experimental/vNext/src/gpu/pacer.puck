@@ -160,7 +160,7 @@ export fn waited(p: &Block, id: u64, from: u64, now: u64, done: bool) {
     return
   }
   let since = if wrap(now - from) >= 100000 then now else max(p.asked, p.records[id & 63].presented)
-  if wrap(now - since) < p.display.cycle { took_effect(p = &p, id = id, since = since, at = now) }
+  if wrap(now - since) < p.display.cycle { p.took_effect(id = id, since = since, at = now) }
   p.seen = max(p.seen, id)
   p.asked = 0
 }
@@ -193,12 +193,12 @@ fn took_effect(p: &Block, id: u64, since: u64, at: u64) {
   let late = p.doubt
   if late != 0 {
     p.lead = wrap(p.lead + late_step)
-    move(r = &p.records[r], holds = wrap(p.records[r].holds + late * cycle))
+    p.records[r].move(wrap(p.records[r].holds + late * cycle))
     for i in 1..8 {
       let after = wrap(id + i)
       let held = wrap(p.records[wrap(after - 1) & 63].holds + cycle)
       if after <= p.presented and wrap(p.records[after & 63].holds + cycle / 2) < held {
-        move(r = &p.records[after & 63], holds = held)
+        p.records[after & 63].move(held)
       }
     }
     // Shift the queued next frame's predicted refresh as well.
@@ -222,10 +222,7 @@ export fn presented(p: &Block, id: u64, now: u64) {
   let holds = p.records[id & 63].holds
   if holds != 0 and now > holds {
     p.lead = wrap(p.lead + late_step)
-    move(
-      r = &p.records[id & 63],
-      holds = wrap(holds + (wrap(now - holds) / max(p.display.cycle, 1) + 1) * p.display.cycle),
-    )
+    p.records[id & 63].move(wrap(holds + (wrap(now - holds) / max(p.display.cycle, 1) + 1) * p.display.cycle))
   }
   p.lead = wrap(p.lead - sat(p.lead - p.display.cycle / 2) / 4096)
   if id % epoch == 0 and p.lately != 0 {

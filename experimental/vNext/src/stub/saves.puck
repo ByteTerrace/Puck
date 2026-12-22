@@ -148,7 +148,7 @@ fn promote() -> bool {
 fn promote_once() -> Records.Replaced {
   let mine = &Trying(address(trying))
   let r = stack(Records.Record)
-  if Records.read(to = &r) != .whole { return .refused }
+  if r.read() != .whole { return .refused }
   // Do not promote if this trial already settled or was replaced by a different staged trial.
   if Views.is_zero(of = r.trial) or r.trial != mine.stub or r.tried != mine.release { return .kept }
   r.previous = r.active
@@ -161,7 +161,7 @@ fn promote_once() -> Records.Replaced {
     r.tried = 0
     r.tried_sequence = 0
   }
-  let code = Records.replace(r = &r)
+  let code = r.replace()
   if code == .kept { Terminal.say_name(before = "promoted the trial stub ", name = r.active, after = "\n") }
   return code
 }
@@ -238,18 +238,18 @@ export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u
   }
   name = new.name
   if atomic_compare_exchange(u32, at = wanted, expected = 1, value = 2) != 1 {
-    let _ = discard(new = &new)
+    let _ = new.discard()
     return .unwanted
   }
   lock_record()
   code = publish(of = &part.identity, at = &new.at, from = from, name = new.name, how = if told then .quiet else .said)
   // If disk durability is indeterminate, this save may already be live in the index; retain the pair until settled.
   if code == .unsure {
-    code = if place_of(new = &new) == .newest then .kept else .refused
-  } else if code != .kept and discard(new = &new) {
+    code = if new.place_of() == .newest then .kept else .refused
+  } else if code != .kept and new.discard() {
     code = .kept
   }
-  if code == .kept { remember(new = &new) }
+  if code == .kept { new.remember() }
   unlock_record()
   s.told = code != .kept
   return code
@@ -268,7 +268,7 @@ fn write_pair(body: ptr, snapshot: [u8], new: &Save) -> bool {
 
 // Removes a cancelled or failed save pair only when the index proves it is absent. Returns true if it is now newest.
 fn discard(new: &Save) -> bool {
-  let place = place_of(new = &new)
+  let place = new.place_of()
   if place == .none and new.own and Cas.remove_save(name = new.name) and new.snapshot_own {
     let _ = Cas.remove_save(name = new.snapshot)
   }
@@ -280,7 +280,7 @@ enum Place { newest unread none behind }
 
 fn place_of(new: &Save) -> Place {
   let now = stack(Records.World)
-  let found = Records.read_world(name = &new.at, to = &now)
+  let found = new.at.read_world(&now)
   if found != .whole { return if found == .missing then .none else .unread }
   return if now.newer == new.name then .newest else if names(&now, new.name) then .behind else .none
 }
@@ -306,13 +306,13 @@ fn remember(new: &Save) {
 /// Takes the world `of`, which a question started and which is gone, out of the index, and deletes the saves of it that
 /// this process made. A world that is not there counts as taken out.
 export fn forget(of: &Identities.Identity) -> Kept {
-  if not Identities.is_started(of = &of) { return .refused }
+  if not of.is_started() { return .refused }
   let at = stack(Records.Name)
   Records.name_of(of = &of, to = &at)
   let was = stack(Records.World)
   lock_record()
-  let found = Records.read_world(name = &at, to = &was)
-  let gone = found == .missing or (found == .whole and Records.remove_world(name = &at))
+  let found = at.read_world(&was)
+  let gone = found == .missing or (found == .whole and at.remove_world())
   if gone { delete_displaced(at = &at, goes = &was, stays = stack(Records.World)) }
   unlock_record()
   return if gone then .kept else .refused
@@ -351,8 +351,8 @@ enum Keeping { said quiet asked }
 // aside. The first checkpoint of a world of that a question started gives it an entry.
 fn keep_checkpoint(of: &Identities.Identity, at: &Records.Name, from: [u8; 32], name: [u8; 32], how: Keeping) -> Kept {
   let now = stack(Records.World)
-  let found = Records.read_world(name = &at, to = &now)
-  if found == .missing and Identities.is_started(of = &of) and Views.is_zero(of = from) {
+  let found = at.read_world(&now)
+  if found == .missing and of.is_started() and Views.is_zero(of = from) {
     now.identity = of
   } else if found != .whole {
     if how == .said { refuse_change() }
@@ -384,7 +384,7 @@ fn keep_checkpoint(of: &Identities.Identity, at: &Records.Name, from: [u8; 32], 
   now.older = from
   let set_aside = not Views.is_zero(of = dropped)
   let whole = set_aside and is_whole(name = dropped, world = at.id)
-  let code = Records.replace_world(name = &at, r = &now)
+  let code = at.replace_world(&now)
   if code == .changed { return .changed }
   if code != .kept {
     if how == .said { refuse_change() }
@@ -427,10 +427,10 @@ export fn open(name: [u8; 32], to: &Texts.Cursor) -> Cas.Result {
 fn say_checkpoint(before: [u8], name: [u8; 32], world: [u8; 32], after: [u8]) {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 512])
-  Texts.write(w = &w, text = before)
-  Texts.write_hex(w = &w, bytes = name)
-  Texts.write(w = &w, text = " of world ")
-  Texts.write_hex(w = &w, bytes = world[0..4])
-  Texts.write(w = &w, text = after)
+  w.write(before)
+  w.write_hex(name)
+  w.write(" of world ")
+  w.write_hex(world[0..4])
+  w.write(after)
   Terminal.say_written(w = &w)
 }

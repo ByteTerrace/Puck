@@ -145,8 +145,8 @@ export fn transition(d: &Device.Block, commands: ptr, image: u64, before: Access
     d = &d,
     commands = commands,
     image = image,
-    before = scope_of(a = before),
-    after = scope_of(a = after),
+    before = before.scope_of(),
+    after = after.scope_of(),
     aspect = if after == .depth_test then .depth else .color,
     a = &ImageBarrier(stack(size(ImageBarrier))),
   )
@@ -161,7 +161,7 @@ fn barrier(
   aspect: Vk.ImageAspectFlags,
   a: &ImageBarrier,
 ) {
-  Vk.startImageMemoryBarrier2(s = &a.barrier)
+  a.barrier.startImageMemoryBarrier2()
   a.barrier.srcStageMask = before.stage
   a.barrier.srcAccessMask = before.access
   a.barrier.dstStageMask = after.stage
@@ -174,7 +174,7 @@ fn barrier(
   a.barrier.subresourceRange.aspectMask = aspect
   a.barrier.subresourceRange.levelCount = 1
   a.barrier.subresourceRange.layerCount = 1
-  Vk.startDependencyInfo(s = &a.dependency)
+  a.dependency.startDependencyInfo()
   a.dependency.imageMemoryBarrierCount = 1
   a.dependency.pImageMemoryBarriers = address(a.barrier)
   Vk.cmdPipelineBarrier2(d = &d.vk, commandBuffer = commands, pDependencyInfo = &a.dependency)
@@ -304,8 +304,7 @@ fn make_buffer(d: &Device.Block, set: u64, binding: u32, bytes: u64, buffer: ptr
     pMemoryRequirements = &Vk.MemoryRequirements(needs),
   )
   // Prefer non-device-local host-coherent memory; Vulkan guarantees at least one host-visible coherent type.
-  if not Device.allocate(
-    d = &d,
+  if not d.allocate(
     needs = &Vk.MemoryRequirements(needs),
     wants = if mapped == null then .device_local else .host_visible | .host_coherent,
     rather_not = if mapped == null then .host_visible else .device_local,
@@ -419,9 +418,9 @@ fn pipeline_for(
   let how = if pass.depth == kernel_mode then 16
       else if not deep then u32(pass.blend)
       else u64(pass.blend) | 4 | (u64(pass.depth & 1) << 3)
-  if find(among = &w.made, pass = &pass, how = how, out = &out)
-      or find(among = &w.programs[0].uses, pass = &pass, how = how, out = &out)
-      or find(among = &w.programs[1].uses, pass = &pass, how = how, out = &out) {
+  if w.made.find(pass = &pass, how = how, out = &out)
+      or w.programs[0].uses.find(pass = &pass, how = how, out = &out)
+      or w.programs[1].uses.find(pass = &pass, how = how, out = &out) {
     return .ready
   }
   let made = stack(8)
@@ -474,9 +473,7 @@ fn holds(among: &Pipelines, handle: u64) -> bool {
 fn take_pipelines(d: &Device.Block, w: &Block, which: u32) {
   for i in 0..most_passes {
     let handle = w.programs[which & 1].uses.of[i].handle
-    if handle == 0
-        or holds(among = &w.made, handle = handle)
-        or holds(among = &w.programs[wrap(which + 1) & 1].uses, handle = handle) {
+    if handle == 0 or w.made.holds(handle) or w.programs[wrap(which + 1) & 1].uses.holds(handle) {
       continue
     }
     Vk.destroyPipeline(d = &d.vk, pipeline = handle)
@@ -499,7 +496,7 @@ fn make_pipeline(
 ) -> bool {
   if not shader(host = host, d = &d, digest = address(pass.vertex), out = address(a.modules[0])) { return false }
   if pass.depth == kernel_mode {
-    Vk.startComputePipelineCreateInfo(s = &a.compute)
+    a.compute.startComputePipelineCreateInfo()
     use_module(s = &a.compute.stage, stage = .compute, code = a.modules[0])
     a.compute.layout = layout
     a.compute.basePipelineIndex = -1
@@ -520,16 +517,16 @@ fn make_pipeline(
   }
   use_module(s = &a.stages[0], stage = .vertex, code = a.modules[0])
   use_module(s = &a.stages[1], stage = .fragment, code = a.modules[1])
-  fixed_state(a = &a)
-  meeting(a = &a, pass = &pass)
+  a.fixed_state()
+  a.meeting(&pass)
   a.format = d.format
-  Vk.startPipelineRenderingCreateInfo(s = &a.rendering)
+  a.rendering.startPipelineRenderingCreateInfo()
   a.rendering.colorAttachmentCount = 1
   a.rendering.pColorAttachmentFormats = address(a.format)
   // Dynamic rendering requires every pipeline in a depth-attached pass to declare depthAttachmentFormat even when depth
   // testing is disabled.
   if deep { a.rendering.depthAttachmentFormat = Device.depth_format }
-  Vk.startGraphicsPipelineCreateInfo(s = &a.info)
+  a.info.startGraphicsPipelineCreateInfo()
   a.info.pNext = address(a.rendering)
   if d.statistics { a.info.flags = .capture_statistics_khr }
   a.info.stageCount = 2
@@ -557,7 +554,7 @@ fn make_pipeline(
 }
 
 fn use_module(s: &Vk.PipelineShaderStageCreateInfo, stage: Vk.ShaderStageFlags, code: u64) {
-  Vk.startPipelineShaderStageCreateInfo(s = &s)
+  s.startPipelineShaderStageCreateInfo()
   s.stage = stage
   s.module = code
   s.pName = "main"
@@ -565,23 +562,23 @@ fn use_module(s: &Vk.PipelineShaderStageCreateInfo, stage: Vk.ShaderStageFlags, 
 
 // Shared fixed-function state: vertex-bufferless triangle list, dynamic viewport/scissor, no culling, 1 sample.
 fn fixed_state(a: &PipelineCall) {
-  Vk.startPipelineVertexInputStateCreateInfo(s = &a.vertex_input)
-  Vk.startPipelineInputAssemblyStateCreateInfo(s = &a.assembly)
+  a.vertex_input.startPipelineVertexInputStateCreateInfo()
+  a.assembly.startPipelineInputAssemblyStateCreateInfo()
   a.assembly.topology = .triangle_list
-  Vk.startPipelineViewportStateCreateInfo(s = &a.viewport)
+  a.viewport.startPipelineViewportStateCreateInfo()
   a.viewport.viewportCount = 1
   a.viewport.scissorCount = 1
-  Vk.startPipelineRasterizationStateCreateInfo(s = &a.raster)
+  a.raster.startPipelineRasterizationStateCreateInfo()
   a.raster.lineWidth = 1.0
-  Vk.startPipelineMultisampleStateCreateInfo(s = &a.multisample)
+  a.multisample.startPipelineMultisampleStateCreateInfo()
   a.multisample.rasterizationSamples = .count_1
   a.attachment.colorWriteMask = .r | .g | .b | .a
-  Vk.startPipelineColorBlendStateCreateInfo(s = &a.blend)
+  a.blend.startPipelineColorBlendStateCreateInfo()
   a.blend.attachmentCount = 1
   a.blend.pAttachments = address(a.attachment)
   a.states[0] = .viewport
   a.states[1] = .scissor
-  Vk.startPipelineDynamicStateCreateInfo(s = &a.dynamic)
+  a.dynamic.startPipelineDynamicStateCreateInfo()
   a.dynamic.dynamicStateCount = 2
   a.dynamic.pDynamicStates = address(a.states)
 }
@@ -589,7 +586,7 @@ fn fixed_state(a: &PipelineCall) {
 // Reverse-Z depth test (0 is infinitely far; greater_or_equal lets later passes overwrite coplanar geometry).
 // Blended passes disable depth writes so geometry drawn later remains visible.
 fn meeting(a: &PipelineCall, pass: &Pass) {
-  Vk.startPipelineDepthStencilStateCreateInfo(s = &a.depth)
+  a.depth.startPipelineDepthStencilStateCreateInfo()
   if pass.depth != 0 {
     a.depth.depthTestEnable = 1
     a.depth.depthWriteEnable = if pass.blend == .none then 1 else 0
@@ -617,7 +614,7 @@ struct StatisticsCall {
 
 // Returns true if any driver statistic for pipeline reports register spilling or scratch usage (FRM02).
 fn spilled(host: Host, d: &Device.Block, pipeline: u64, pass: u32, a: &StatisticsCall) -> bool {
-  Vk.startPipelineInfoKHR(s = &a.pipeline)
+  a.pipeline.startPipelineInfoKHR()
   a.pipeline.pipeline = pipeline
   a.count = 0
   let _ = Vk.getPipelineExecutablePropertiesKHR(
@@ -629,7 +626,7 @@ fn spilled(host: Host, d: &Device.Block, pipeline: u64, pass: u32, a: &Statistic
   let executables = min(a.count, 4)
   var bad = false
   for x in 0..executables {
-    Vk.startPipelineExecutableInfoKHR(s = &a.executable)
+    a.executable.startPipelineExecutableInfoKHR()
     a.executable.pipeline = pipeline
     a.executable.executableIndex = x
     a.count = 0
@@ -641,7 +638,7 @@ fn spilled(host: Host, d: &Device.Block, pipeline: u64, pass: u32, a: &Statistic
     )
     let n = min(a.count, most_statistics)
     a.count = n
-    for i in 0..n { Vk.startPipelineExecutableStatisticKHR(s = &a.of[i]) }
+    for i in 0..n { a.of[i].startPipelineExecutableStatisticKHR() }
     let _ = Vk.getPipelineExecutableStatisticsKHR(
       d = &d.vk,
       pExecutableInfo = &a.executable,
@@ -860,12 +857,11 @@ fn snapshot(s: &Prepared, region: ptr, at: u64, into: ptr, copy: &Slot) {
     let latest = PresentSlots.Region(region).latest
     let n = latest >> 2
     if n == 0 { return }
-    copy.read = read_slot(s = &s, region = region, i = latest & 3, n = n, into = into, copy = &copy)
+    copy.read = s.read_slot(region = region, i = latest & 3, n = n, into = into, copy = &copy)
     if copy.read == .whole and at >> 16 < copy.tick {
       // Try the other two slots for publication n - 1 unless overwritten by a newer tick.
       for k in 1..3 {
-        if read_slot(
-          s = &s,
+        if s.read_slot(
           region = region,
           i = wrap((latest & 3) + k),
           n = wrap(n - 1),
@@ -949,7 +945,7 @@ fn record(
   a: &FrameCall,
 ) -> Drawn {
   let room = wrap(shown_room(fields = s.fields) * (v.frame & 1))
-  snapshot(s = &s, region = region, at = at, into = if s.bytes == null then null else s.bytes + room, copy = &a.copy)
+  s.snapshot(region = region, at = at, into = if s.bytes == null then null else s.bytes + room, copy = &a.copy)
   // Interpolate relative to the slot actually read, even if newer ticks published concurrently.
   let from = wrap(a.copy.tick << 16)
   let alpha = u32(min(sat(at - from), 65536))
@@ -981,7 +977,7 @@ fn record(
     for i in 0..min(s.passes, most_passes) {
       let pass = pass_at(program = s.program, i = i)
       if Pass(pass).depth != kernel_mode { continue }
-      offsets(a = &a, pass = &Pass(pass), base = base, half = half)
+      a.offsets(pass = &Pass(pass), base = base, half = half)
       dispatch(d = &d, w = &w, commands = v.commands, pass = &Pass(pass), through = &s.uses.of[i], a = &a)
       a.push.work = wrap(a.push.work + Pass(pass).vertices * Pass(pass).instances)
     }
@@ -998,7 +994,7 @@ fn record(
       continue
     }
     if not ready or (Pass(pass).shown != nothing and a.copy.read != .whole) { continue }
-    offsets(a = &a, pass = &Pass(pass), base = base, half = half)
+    a.offsets(pass = &Pass(pass), base = base, half = half)
     draw(d = &d, w = &w, commands = v.commands, pass = &Pass(pass), through = &s.uses.of[i], a = &a)
   }
   Vk.cmdEndRendering(d = &d.vk, commandBuffer = v.commands)
@@ -1007,13 +1003,13 @@ fn record(
 
 // Begins dynamic rendering covering the entire view image, cleared to the program's clear color.
 fn begin_rendering(d: &Device.Block, v: &View, deep: bool, program: ptr, a: &FrameCall) {
-  Vk.startRenderingAttachmentInfo(s = &a.color)
+  a.color.startRenderingAttachmentInfo()
   a.color.imageView = v.view
   a.color.imageLayout = .color_attachment_optimal
   a.color.loadOp = .clear
   a.color.storeOp = .store
   for c in 0..4 { a.color.clearValue.color.float32[c] = Program(program).clear[c] }
-  Vk.startRenderingInfo(s = &a.rendering)
+  a.rendering.startRenderingInfo()
   a.rendering.renderArea.extent.width = v.width
   a.rendering.renderArea.extent.height = v.height
   a.rendering.layerCount = 1
@@ -1021,7 +1017,7 @@ fn begin_rendering(d: &Device.Block, v: &View, deep: bool, program: ptr, a: &Fra
   a.rendering.pColorAttachments = address(a.color)
   // Reverse-Z depth clears to 0 (infinitely far) and is not stored after the frame.
   if deep {
-    Vk.startRenderingAttachmentInfo(s = &a.depth)
+    a.depth.startRenderingAttachmentInfo()
     a.depth.imageView = v.depth_view
     a.depth.imageLayout = .depth_attachment_optimal
     a.depth.loadOp = .clear
@@ -1080,12 +1076,12 @@ fn dispatch(d: &Device.Block, w: &Block, commands: ptr, pass: &Pass, through: &P
     groupCountY = 1,
     groupCountZ = 1,
   )
-  Vk.startMemoryBarrier2(s = &a.written)
+  a.written.startMemoryBarrier2()
   a.written.srcStageMask = .compute_shader
   a.written.srcAccessMask = .shader_storage_write
   a.written.dstStageMask = .compute_shader | .vertex_shader | .fragment_shader
   a.written.dstAccessMask = .shader_storage_read
-  Vk.startDependencyInfo(s = &a.ready)
+  a.ready.startDependencyInfo()
   a.ready.memoryBarrierCount = 1
   a.ready.pMemoryBarriers = address(a.written)
   Vk.cmdPipelineBarrier2(d = &d.vk, commandBuffer = commands, pDependencyInfo = &a.ready)

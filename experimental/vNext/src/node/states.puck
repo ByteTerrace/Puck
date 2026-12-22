@@ -35,15 +35,15 @@ export fn hash(
   for i in 0..count {
     let now = Fingerprints.page_of(all = arena, i = i)
     Xxh3.hash(data = now, out = part)
-    Xxh3.update(h = &h, data = part)
+    h.update(part)
     let before = digests[i * digest..][0..digest] else { continue }
     if before == part[..] { continue }
     let to = last[i * Fingerprints.page..][0..length(now)] else { continue }
-    Snapshots.keep(s = &copying, changing = to)
+    copying.keep(to)
     Views.copy(to = to, from = now)
     Views.copy(to = before, from = part)
   }
-  Xxh3.finish(h = &h, out = out)
+  h.finish(out)
 }
 
 /// Restores `arena` to the state that `hash` saw last, from `last` and `digests`. Returns the number of pages that had

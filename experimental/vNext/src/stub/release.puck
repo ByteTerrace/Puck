@@ -58,33 +58,33 @@ positional fn refuse(l: &Lines, by: Refusal) { if l.refused == .none { l.refused
 fn open(l: &Lines, text: [u8], title: [u8]) {
   l.after.rest = text
   let n = length(text)
-  if any(for c in text { c > '~' or (c < ' ' and c != '\n') }) { refuse(&l, .byte) }
-  if n == 0 or text[n - 1] != '\n' { refuse(&l, .ended) }
-  if n > 0 and text[0] == '\n' { refuse(&l, .byte) }
-  if any(for i in 1..n where text[i] == '\n' { text[i - 1] == '\n' or text[i - 1] == ' ' }) { refuse(&l, .byte) }
-  take(&l, title)
-  if length(l.line.rest) > 0 { refuse(&l, .form) }
+  if any(for c in text { c > '~' or (c < ' ' and c != '\n') }) { l.refuse(.byte) }
+  if n == 0 or text[n - 1] != '\n' { l.refuse(.ended) }
+  if n > 0 and text[0] == '\n' { l.refuse(.byte) }
+  if any(for i in 1..n where text[i] == '\n' { text[i - 1] == '\n' or text[i - 1] == ' ' }) { l.refuse(.byte) }
+  l.take(title)
+  if length(l.line.rest) > 0 { l.refuse(.form) }
 }
 
 // Goes to the next line, which has to start with key.
 positional fn take(l: &Lines, key: [u8]) {
-  l.line.rest = Texts.read_until(r = &l.after, delimiter = '\n') else {
+  l.line.rest = l.after.read_until('\n') else {
     l.line.rest = ""
-    refuse(&l, .ended)
+    l.refuse(.ended)
     return
   }
-  if not Texts.consume_prefix(r = &l.line, prefix = key) { refuse(&l, .form) }
+  if not l.line.consume_prefix(key) { l.refuse(.form) }
 }
 
 positional fn is_next(l: &Lines, key: [u8]) -> bool {
   let ahead = stack(Texts.Cursor)
   ahead.rest = l.after.rest
-  return l.refused == .none and Texts.consume_prefix(r = &ahead, prefix = key)
+  return l.refused == .none and ahead.consume_prefix(key)
 }
 
 positional fn word(l: &Lines) -> [u8] {
-  let text = Texts.read_until(r = &l.line, delimiter = ' ') else {
-    refuse(&l, .form)
+  let text = l.line.read_until(' ') else {
+    l.refuse(.form)
     return ""
   }
   return text
@@ -92,19 +92,19 @@ positional fn word(l: &Lines) -> [u8] {
 
 positional fn last(l: &Lines) -> [u8] {
   let text = l.line.rest
-  if any(for c in text { c == ' ' }) { refuse(&l, .form) }
+  if any(for c in text { c == ' ' }) { l.refuse(.form) }
   return text
 }
 
 // Returns the one word of the next line behind key.
 positional fn one(l: &Lines, key: [u8]) -> [u8] {
-  take(&l, key)
-  return last(&l)
+  l.take(key)
+  return l.last()
 }
 
 positional fn number(l: &Lines, text: [u8]) -> u64 {
   let n = Texts.parse_u64(text = text) else {
-    refuse(&l, .number)
+    l.refuse(.number)
     return 0
   }
   return n
@@ -123,21 +123,21 @@ positional fn so_far(l: &Lines, whole: [u8]) -> [u8] {
 
 // Reads a key or a signature of P-384.
 fn curve_line(l: &Lines, key: [u8], to: &[u8]) {
-  take(&l, key)
-  let scheme = word(&l)
-  let text = last(&l)
-  if scheme != "ecdsa-p384-sha384" { refuse(&l, .scheme) }
-  if not unhex(text, &to) { refuse(&l, .hash) }
+  l.take(key)
+  let scheme = l.word()
+  let text = l.last()
+  if scheme != "ecdsa-p384-sha384" { l.refuse(.scheme) }
+  if not unhex(text, &to) { l.refuse(.hash) }
 }
 
 fn public_key(l: &Lines, key: [u8], to: &[u8; 97]) {
-  curve_line(l = &l, key = key, to = &to)
-  if l.refused == .none and not P384.on_curve(key = to) { refuse(&l, .key) }
+  l.curve_line(key = key, to = &to)
+  if l.refused == .none and not P384.on_curve(key = to) { l.refuse(.key) }
 }
 
 // Reads the signature in the last line, checks its P-384 range, and rejects high-S signatures.
 fn signature(l: &Lines, to: &[u8; 96]) -> Refusal {
-  curve_line(l = &l, key = "signature ", to = &to)
+  l.curve_line(key = "signature ", to = &to)
   if l.refused != .none { return l.refused }
   return match P384.check_signature(signature = to) {
     valid { if length(l.after.rest) == 0 then .none else .form }
@@ -151,19 +151,19 @@ fn roles(l: &Lines, key: [u8], m: &Manifest) {
   let hash = stack([u8; 32])
   let worlds = key == "world "
   var previous: [u8] = ""
-  while is_next(&l, key) bound 1048576 {
-    take(&l, key)
-    let name = word(&l)
-    let digits = word(&l)
-    let bytes = last(&l)
+  while l.is_next(key) bound 1048576 {
+    l.take(key)
+    let name = l.word()
+    let digits = l.word()
+    let bytes = l.last()
     if worlds {
-      if length(name) == 0 or length(name) > 64 { refuse(&l, .form) }
+      if length(name) == 0 or length(name) > 64 { l.refuse(.form) }
     } else if name != "win" and name != "linux" {
-      refuse(&l, .platform)
+      l.refuse(.platform)
     }
-    if not unhex(digits, hash) { refuse(&l, .hash) }
-    let _ = number(&l, bytes)
-    if not Views.is_less(a = previous, b = name) { refuse(&l, .unsorted) }
+    if not unhex(digits, hash) { l.refuse(.hash) }
+    let _ = l.number(bytes)
+    if not Views.is_less(a = previous, b = name) { l.refuse(.unsorted) }
     previous = name
     if key == "stub " and name == Os.system {
       m.stub = hash
@@ -177,74 +177,74 @@ fn objects(l: &Lines, roled: [u8]) {
   let hash = stack([u8; 32])
   var previous: [u8] = ""
   var twice = false
-  while is_next(&l, "object ") bound 1048576 {
-    take(&l, "object ")
-    let digits = word(&l)
-    let bytes = last(&l)
-    if not unhex(digits, hash) { refuse(&l, .hash) }
-    let _ = number(&l, bytes)
-    if not Views.is_less(a = previous, b = digits) { refuse(&l, .unsorted) }
+  while l.is_next("object ") bound 1048576 {
+    l.take("object ")
+    let digits = l.word()
+    let bytes = l.last()
+    if not unhex(digits, hash) { l.refuse(.hash) }
+    let _ = l.number(bytes)
+    if not Views.is_less(a = previous, b = digits) { l.refuse(.unsorted) }
     previous = digits
     let r = stack(Texts.Cursor)
     let role = stack(Listed)
     r.rest = roled
     while next_listed(r = &r, to = &role) bound 1048576 { if role.digits == digits { twice = true } }
   }
-  if twice { refuse(&l, .unsorted) }
+  if twice { l.refuse(.unsorted) }
 }
 
 /// Parses a manifest from `text` into `m`. Returned views borrow from `text`.
 export fn manifest(text: [u8], m: &Manifest) -> Refusal {
   let l = stack(Lines)
-  open(l = &l, text = text, title = "puck-release 1")
-  m.channel = one(&l, "channel ")
-  if not Http.is_channel(text = m.channel) { refuse(&l, .channel) }
-  let sequence = one(&l, "sequence ")
-  m.sequence = number(&l, sequence)
-  let parent = one(&l, "parent ")
-  if not unhex(parent, m.parent) { refuse(&l, .hash) }
-  if m.sequence == 0 or (m.sequence == 1) != Views.is_zero(of = m.parent) { refuse(&l, .parent) }
+  l.open(text = text, title = "puck-release 1")
+  m.channel = l.one("channel ")
+  if not Http.is_channel(text = m.channel) { l.refuse(.channel) }
+  let sequence = l.one("sequence ")
+  m.sequence = l.number(sequence)
+  let parent = l.one("parent ")
+  if not unhex(parent, m.parent) { l.refuse(.hash) }
+  if m.sequence == 0 or (m.sequence == 1) != Views.is_zero(of = m.parent) { l.refuse(.parent) }
   let lines = l.after.rest
   m.has_stub = false
-  roles(l = &l, key = "stub ", m = &m)
-  roles(l = &l, key = "node ", m = &m)
-  roles(l = &l, key = "world ", m = &m)
-  let roled = so_far(&l, lines)
-  objects(l = &l, roled = roled)
-  m.listed = so_far(&l, lines)
-  let signer = one(&l, "signer ")
-  if not unhex(signer, m.signer) { refuse(&l, .hash) }
-  m.signed = so_far(&l, text)
-  return signature(l = &l, to = &m.signature)
+  l.roles(key = "stub ", m = &m)
+  l.roles(key = "node ", m = &m)
+  l.roles(key = "world ", m = &m)
+  let roled = l.so_far(lines)
+  l.objects(roled)
+  m.listed = l.so_far(lines)
+  let signer = l.one("signer ")
+  if not unhex(signer, m.signer) { l.refuse(.hash) }
+  m.signed = l.so_far(text)
+  return l.signature(&m.signature)
 }
 
 /// Parses a signer certificate from `text` into `c`. Returned views borrow from `text`.
 export fn certificate(text: [u8], c: &Certificate) -> Refusal {
   let l = stack(Lines)
-  open(l = &l, text = text, title = "puck-cert 1")
-  public_key(l = &l, key = "key ", to = &c.key)
-  c.channels = one(&l, "channels ")
+  l.open(text = text, title = "puck-cert 1")
+  l.public_key(key = "key ", to = &c.key)
+  c.channels = l.one("channels ")
   var previous: [u8] = ""
   let r = stack(Texts.Cursor)
   r.rest = c.channels
   while length(r.rest) > 0 bound 4294967295 {
     let channel = next_channel(&r)
-    if not Http.is_channel(text = channel) { refuse(&l, .channel) }
-    if not Views.is_less(a = previous, b = channel) { refuse(&l, .unsorted) }
+    if not Http.is_channel(text = channel) { l.refuse(.channel) }
+    if not Views.is_less(a = previous, b = channel) { l.refuse(.unsorted) }
     previous = channel
   }
   let channels = c.channels
-  if length(channels) == 0 or channels[length(channels) - 1] == ',' { refuse(&l, .channel) }
-  let not_after = one(&l, "not-after ")
-  c.not_after = number(&l, not_after)
-  public_key(l = &l, key = "root ", to = &c.root)
-  c.signed = so_far(&l, text)
-  return signature(l = &l, to = &c.signature)
+  if length(channels) == 0 or channels[length(channels) - 1] == ',' { l.refuse(.channel) }
+  let not_after = l.one("not-after ")
+  c.not_after = l.number(not_after)
+  l.public_key(key = "root ", to = &c.root)
+  c.signed = l.so_far(text)
+  return l.signature(&c.signature)
 }
 
 positional fn next_channel(r: &Texts.Cursor) -> [u8] {
   let names = r.rest
-  let name = Texts.read_until(r = &r, delimiter = ',') else {
+  let name = r.read_until(',') else {
     r.rest = ""
     return names
   }
@@ -267,11 +267,11 @@ struct Listed { kind: [u8] name: [u8] digits: [u8] size: [u8] }
 // Reads the next line of an accepted manifest, "" for each word that it lacks. Returns false after the last line.
 fn next_listed(r: &Texts.Cursor, to: &Listed) -> bool {
   let line = stack(Texts.Cursor)
-  line.rest = Texts.read_until(r = &r, delimiter = '\n') else { return false }
-  to.kind = Texts.read_until(r = &line, delimiter = ' ') else ""
+  line.rest = r.read_until('\n') else { return false }
+  to.kind = line.read_until(' ') else ""
   to.name = ""
-  if to.kind != "object" { to.name = Texts.read_until(r = &line, delimiter = ' ') else "" }
-  to.digits = Texts.read_until(r = &line, delimiter = ' ') else ""
+  if to.kind != "object" { to.name = line.read_until(' ') else "" }
+  to.digits = line.read_until(' ') else ""
   to.size = line.rest
   return true
 }

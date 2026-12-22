@@ -19,14 +19,14 @@ export fn page_of(all: [u8], i: u64 in 0..=1048575) -> [u8] {
 /// order (`Xxh3.update`), and then `Xxh3.finish`.
 export fn begin(h: &Xxh3.Hasher, world: [u8; 32], t: u64, simulation: [u8; 32], count: u32) {
   let part = stack([u8; 8])
-  Xxh3.begin(h = &h)
-  Xxh3.update(h = &h, data = "puck.state.v2\0")
-  Xxh3.update(h = &h, data = world)
+  h.begin()
+  h.update("puck.state.v2\0")
+  h.update(world)
   store(u64, part, t)
-  Xxh3.update(h = &h, data = part)
-  Xxh3.update(h = &h, data = simulation)
+  h.update(part)
+  h.update(simulation)
   store(u32, part, count)
-  Xxh3.update(h = &h, data = part[0..4])
+  h.update(part[0..4])
 }
 
 /// Writes the fingerprint of `arena` at tick `t` to `out`. An arena has fewer than 2^32 bytes.
@@ -37,7 +37,7 @@ export fn state(world: [u8; 32], t: u64, simulation: [u8; 32], arena: [u8], out:
   begin(h = &h, world = world, t = t, simulation = simulation, count = count)
   for i in 0..count {
     Xxh3.hash(data = page_of(all = arena, i = i), out = part)
-    Xxh3.update(h = &h, data = part)
+    h.update(part)
   }
-  Xxh3.finish(h = &h, out = out)
+  h.finish(out)
 }

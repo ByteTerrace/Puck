@@ -23,7 +23,7 @@ tick {
     for i in 0..6 { fuel[i] = 0 }
   } else if shift.phase == .working and shift.age % Shift.interval == 0 {
     // A surge blows one cell in a powered socket.
-    surge(own = &state, first = Chance.below(draw = next_random(storm), n = 6))
+    state.surge(Chance.below(draw = next_random(storm), n = 6))
   }
 }
 
@@ -42,7 +42,7 @@ example {
   let own = stack(State)
   own.fuel[1] = 2
   own.fuel[4] = 2
-  surge(own = &own, first = 5)
+  own.surge(5)
   own.fuel[1] == 1 and own.fuel[4] == 2 and own.outages == 1
 }
 
@@ -69,9 +69,9 @@ export fn feed(own: &State, at: fixed64x2, carried: u8 in 0..=4) -> u8 in 0..=ca
 
 example {
   let own = stack(State)
-  feed(own = &own, at = (18.5, 15.5), carried = 1) == 1
+  own.feed(at = (18.5, 15.5), carried = 1) == 1
   own.fuel[4] == 1
-  feed(own = &own, at = (18.5, 15.5), carried = 4) == 1
-  feed(own = &own, at = (18.5, 15.5), carried = 2) == 0
+  own.feed(at = (18.5, 15.5), carried = 4) == 1
+  own.feed(at = (18.5, 15.5), carried = 2) == 0
   own.fuel[4] == 2
 }

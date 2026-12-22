@@ -66,7 +66,7 @@ export fn support(core: Core, direction: fixed64x3 in -way..=way) -> fixed64x3 i
       let level = signed(of = (0, c.half_height, 0), by = direction)
       (rim.x, level.y, rim.y)
     }
-    superellipsoid(s) { lobe(s = s, toward = direction) }
+    superellipsoid(s) { s.lobe(direction) }
   }
 }
 
@@ -78,15 +78,15 @@ property(
   size: fixed64x2 in 0..=half_reach,
   flat: i64x2 in -64..=64,
 ) {
-  let s = support(core = core, direction = toward)
+  let s = core.support(toward)
   // No sampled core point (far or nearby direction) lies farther along `toward` by more than 1 raw step per lane.
   let near = clamp(toward + nudge, -way, way)
-  ahead(toward = toward, s = s, o = support(core = core, direction = other))
-  ahead(toward = toward, s = s, o = support(core = core, direction = near))
-  ahead(toward = near, s = support(core = core, direction = near), o = s)
+  ahead(toward = toward, s = s, o = core.support(other))
+  ahead(toward = toward, s = s, o = core.support(near))
+  ahead(toward = near, s = core.support(near), o = s)
   // Negating `toward` negates the result; swapping x and z swaps them in the result.
-  support(core = core, direction = -toward) == -s
-  support(core = mirrored(core = core), direction = (toward.z, toward.y, toward.x)) == (s.z, s.y, s.x)
+  core.support(-toward) == -s
+  core.mirrored().support((toward.z, toward.y, toward.x)) == (s.z, s.y, s.x)
   // For an ellipse (exponent = 2, z = 0), support equals the circle support scaled by the extents.
   let lump = Superellipsoid(extent = (size.x, size.y, 0), exponent = 2, along = 0)
   let out = support(core = .superellipsoid(lump), direction = (from_raw(flat.x), from_raw(flat.y), 0))
@@ -97,17 +97,17 @@ property(
 
 example {
   let box = Core.box((1, 2, 3))
-  support(core = box, direction = (1, -1, 0)) == (1, -2, 0)
-  support(core = box, direction = (0, 0, 0)) == (0, 0, 0)
+  box.support((1, -1, 0)) == (1, -2, 0)
+  box.support((0, 0, 0)) == (0, 0, 0)
   support(core = .rod(2), direction = (5, 1, 5)) == (0, 2, 0)
   let drum = Cylinder(radius = 1, half_height = 2)
   support(core = .cylinder(drum), direction = (3, 1, 4)) == (from_raw(39322), 2, from_raw(52429))
   let ball = Core.superellipsoid(Superellipsoid(extent = (1, 1, 1), exponent = 2, along = 0.5))
-  support(core = ball, direction = (0, 3, 0)) == (0, 1.5, 0)
-  support(core = ball, direction = (3, 0, 4)) == (from_raw(39322), 0, from_raw(52429))
+  ball.support((0, 3, 0)) == (0, 1.5, 0)
+  ball.support((3, 0, 4)) == (from_raw(39322), 0, from_raw(52429))
   // High exponent approaches a cube: along (1, 1, 1), each lane is 3^(-1/64) ≈ 64420.6 raw steps.
   let cube = Core.superellipsoid(Superellipsoid(extent = (1, 1, 1), exponent = 64, along = 0))
-  support(core = cube, direction = (1, 1, 1)) == fixed64x3(from_raw(64421))
+  cube.support((1, 1, 1)) == fixed64x3(from_raw(64421))
 }
 
 // Gallery model, not recorded: superellipsoids with exponents 2, 3, 4, and 8 (worlds/gallery/shapes.md:308) and

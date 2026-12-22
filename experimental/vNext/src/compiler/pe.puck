@@ -158,7 +158,7 @@ fn begin_file(p: &Plan, subsystem: Subsystem, entry: u32, from: &Memory.Source) 
   store(u32, base + 0x3C, u32(headers_at))
   let table = view_from_pointer(&[Section], base + sections_at, count)
   for i in 0..count { table[i] = sections[i] else { return none } }
-  let code = section(p = &p, number = 0)
+  let code = p.section(0)
   let headers = view_from_pointer(&[Headers], base + headers_at, 1)
   headers[0] = Headers(
     section_count = clamp(count),
@@ -177,11 +177,11 @@ fn begin_file(p: &Plan, subsystem: Subsystem, entry: u32, from: &Memory.Source) 
 fn add_identity(p: &Plan, who: &Resources.Identity) -> u32 {
   let measured = stack(Executables.Tape)
   Resources.write(t = &measured, who = &who, at = 0)
-  return add(p = &p, name = ".rsrc\0\0\0", size = measured.used, traits = .data | .read)
+  return p.add(name = ".rsrc\0\0\0", size = measured.used, traits = .data | .read)
 }
 
 fn put_identity(p: &Plan, file: &[u8], number: u32, who: &Resources.Identity) {
-  let part = section(p = &p, number = number)
+  let part = p.section(number)
   let t = stack(Executables.Tape)
   t.to = bytes(file = &file, of = part)
   Resources.write(t = &t, who = &who, at = part.at)
@@ -199,17 +199,17 @@ fn put_names(
   libraries: &[u32],
 ) {
   for k in 0..length(imports) {
-    let import = Executables.import_of(image = &image, slots = &slots, slot = k)
-    Executables.align(t = &t, to = 2)
+    let import = image.import_of(slots = &slots, slot = k)
+    t.align(2)
     imports[k] = clamp(t.used)
-    Executables.put_number(t = &t, value = 0, count = 2)
-    Executables.put(t = &t, bytes = Executables.text(of = &image, run = import.symbol))
-    Executables.put_number(t = &t, value = 0, count = 1)
+    t.put_number(value = 0, count = 2)
+    t.put(image.text(import.symbol))
+    t.put_number(value = 0, count = 1)
   }
   for l in 0..length(libraries) {
     libraries[l] = clamp(t.used)
-    Executables.put(t = &t, bytes = Executables.library_name(image = &image, slots = &slots, number = l))
-    Executables.put_number(t = &t, value = 0, count = 1)
+    t.put(image.library_name(slots = &slots, number = l))
+    t.put_number(value = 0, count = 1)
   }
 }
 
@@ -224,9 +224,9 @@ export fn write(
   told: &Texts.Writer,
 ) -> &[u8]? {
   let named = length(who.file) != 0
-  if named and not Resources.is_whole(who = &who, told = &told) { return none }
+  if named and not who.is_whole(&told) { return none }
   let slots = stack(Executables.Slots)
-  if not Executables.bind(to = &slots, image = &image, folded = true, from = &from, told = &told) { return none }
+  if not slots.bind(image = &image, folded = true, from = &from, told = &told) { return none }
   let functions = image.functions
   let s = length(functions)
   let n = slots.count
@@ -255,25 +255,25 @@ export fn write(
   let p = stack(Plan)
   p.sections = room([Section; most_sections], &from) else { return none }
   p.at = page
-  let code = add(p = &p, name = ".text\0\0\0", size = length(image.code), traits = .code | .execute | .read)
-  let read_only = add(p = &p, name = ".rdata\0\0", size = measured.used, traits = .data | .read)
-  let data = add(p = &p, name = ".data\0\0\0", size = image.data, traits = .data | .read | .write)
-  let unwinding = add(p = &p, name = ".pdata\0\0", size = size(Unwinding) * u64(framed), traits = .data | .read)
-  let unwind = add(p = &p, name = ".xdata\0\0", size = length(image.unwind), traits = .data | .read)
-  let resources = if named then add_identity(p = &p, who = &who) else most_sections
+  let code = p.add(name = ".text\0\0\0", size = length(image.code), traits = .code | .execute | .read)
+  let read_only = p.add(name = ".rdata\0\0", size = measured.used, traits = .data | .read)
+  let data = p.add(name = ".data\0\0\0", size = image.data, traits = .data | .read | .write)
+  let unwinding = p.add(name = ".pdata\0\0", size = size(Unwinding) * u64(framed), traits = .data | .read)
+  let unwind = p.add(name = ".xdata\0\0", size = length(image.unwind), traits = .data | .read)
+  let resources = if named then p.add_identity(&who) else most_sections
   if p.at >= Executables.most_bytes {
     Executables.too_large(told = &told)
     return none
   }
-  let code_part = section(p = &p, number = code)
+  let code_part = p.section(code)
   let entry = sat(code_part.at + image.entry)
-  let file = begin_file(p = &p, subsystem = subsystem, entry = entry, from = &from) else { return none }
+  let file = p.begin_file(subsystem = subsystem, entry = entry, from = &from) else { return none }
   // Now each says where it lies in the file.
-  let code_bytes = bytes(file = &file, of = section(p = &p, number = code))
-  let read_only_part = section(p = &p, number = read_only)
-  let data_part = section(p = &p, number = data)
-  let unwinding_part = section(p = &p, number = unwinding)
-  let unwind_part = section(p = &p, number = unwind)
+  let code_bytes = bytes(file = &file, of = p.section(code))
+  let read_only_part = p.section(read_only)
+  let data_part = p.section(data)
+  let unwinding_part = p.section(unwinding)
+  let unwind_part = p.section(unwind)
   let base = address(file)
   let headers = view_from_pointer(&[Headers], address(file) + headers_at, 1)
   let header = &headers[0]
@@ -340,7 +340,7 @@ export fn write(
   Views.copy(to = bytes(file = &file, of = unwind_part), from = image.unwind)
   if framed != 0 { header.exceptions = Directory(at = unwinding_part.at, size = unwinding_part.size) }
 
-  if named { put_identity(p = &p, file = &file, number = resources, who = &who) }
+  if named { p.put_identity(file = &file, number = resources, who = &who) }
   return file
 }
 
@@ -397,13 +397,13 @@ fn remake(file: [u8], who: &Resources.Identity, from: &Memory.Source) -> &[u8]? 
     let at = sections_at + size(Section) * i
     let row = file[at..at + size(Section)] else { return none }
     let of = view_from_pointer([Section], address(row), 1)[0]
-    let _ = add(p = &p, name = row, size = of.size, traits = of.traits)
+    let _ = p.add(name = row, size = of.size, traits = of.traits)
   }
-  let resources = add_identity(p = &p, who = &who)
+  let resources = p.add_identity(&who)
   if p.at >= Executables.most_bytes { return none }
-  let made = begin_file(p = &p, subsystem = was.subsystem, entry = was.entry, from = &from) else { return none }
+  let made = p.begin_file(subsystem = was.subsystem, entry = was.entry, from = &from) else { return none }
   for i in 0..count - 1 {
-    let of = section(p = &p, number = i)
+    let of = p.section(i)
     let start = of.offset
     let held = file[start..start + of.size] else { return none }
     Views.copy(to = bytes(file = &made, of = of), from = held)
@@ -412,7 +412,7 @@ fn remake(file: [u8], who: &Resources.Identity, from: &Memory.Source) -> &[u8]? 
   headers[0].imports = was.imports
   headers[0].exceptions = was.exceptions
   headers[0].slots = was.slots
-  put_identity(p = &p, file = &made, number = resources, who = &who)
+  p.put_identity(file = &made, number = resources, who = &who)
   return made
 }
 
@@ -448,6 +448,6 @@ export fn stamp(file: [u8], version: [u8], text: [u8], from: &Memory.Source, tol
   if length(version) == 0 { return same }
   who.version = version
   who.text = text
-  if not Resources.is_whole(who = &who, told = &told) { return none }
+  if not who.is_whole(&told) { return none }
   return remake(file = same, who = &who, from = &from)
 }

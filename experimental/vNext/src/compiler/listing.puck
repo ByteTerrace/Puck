@@ -4,7 +4,7 @@ module Listing
 import Instructions
 import Texts
 
-positional fn say(w: &Texts.Writer, text: [u8]) { Texts.write(w = &w, text = text) }
+positional fn say(w: &Texts.Writer, text: [u8]) { w.write(text) }
 
 // The members of the families in the names of the table, each family behind its letter.
 const members = [
@@ -42,7 +42,7 @@ positional fn put_member(w: &Texts.Writer, row: Instructions.Row, member: u8) {
         if own[0] == letter { say(&w, word(own, 1 + u32(member))) }
       }
     } else if letter != '$' and letter != 0 {
-      Texts.write_low_bytes(w = &w, value = letter, count = 1)
+      w.write_low_bytes(value = letter, count = 1)
     }
     family = letter == '$'
   }
@@ -73,7 +73,7 @@ export fn find(name: [u8]) -> Named? {
       w.to = stack([u8; 32])
       w.used = 0
       put_member(&w, row, m)
-      let own = Texts.written(w = &w) else { return none }
+      let own = w.written() else { return none }
       if own == name { return Named(row = i, member = m) }
     }
   }
@@ -113,7 +113,7 @@ positional fn put_offset(w: &Texts.Writer, value: u64) {
 positional fn put_number(w: &Texts.Writer, value: i64, size: u8) {
   if value > -4096 and value < 4096 {
     if value < 0 { say(&w, "-") }
-    Texts.write_u64(w = &w, value = u64(abs(value)))
+    w.write_u64(u64(abs(value)))
     return
   }
   let whole: u64 = wrap(u64(value))
@@ -127,10 +127,10 @@ positional fn put_number(w: &Texts.Writer, value: i64, size: u8) {
 positional fn put_register(w: &Texts.Writer, number: u8, bytes: u8, vector: bool) {
   if vector {
     say(&w, if bytes == 32 then "ymm" else if bytes == 64 then "zmm" else "xmm")
-    Texts.write_u64(w = &w, value = number)
+    w.write_u64(number)
   } else if number >= 8 {
     say(&w, "r")
-    Texts.write_u64(w = &w, value = number)
+    w.write_u64(number)
     say(&w, if bytes == 1 then "b" else if bytes == 2 then "w" else if bytes == 4 then "d" else "")
   } else if bytes == 1 {
     say(&w, word(low_names, number))
@@ -151,7 +151,7 @@ positional fn put_memory(w: &Texts.Writer, i: Instructions.Step, bytes: u8, orig
   if bytes > 0 {
     // From 16 bytes on by the vector of that length.
     if bytes >= 16 {
-      Texts.write_low_bytes(w = &w, value = if bytes == 16 then 'x' else if bytes == 32 then 'y' else 'z', count = 1)
+      w.write_low_bytes(value = if bytes == 16 then 'x' else if bytes == 32 then 'y' else 'z', count = 1)
     }
     say(
       &w,
@@ -172,7 +172,7 @@ positional fn put_memory(w: &Texts.Writer, i: Instructions.Step, bytes: u8, orig
     if i.index != Instructions.no_register {
       say(&w, " + ")
       if i.scale > 1 {
-        Texts.write_u64(w = &w, value = i.scale)
+        w.write_u64(i.scale)
         say(&w, "*")
       }
       put_register(&w, i.index, 8, false)
@@ -213,9 +213,9 @@ export fn write(w: &Texts.Writer, i: Instructions.Step, origin: u32, name: [u8])
     } else if field == 'i' {
       put_number(&w, i.immediate, i.size)
     } else if field == 'u' {
-      Texts.write_u64(w = &w, value = wrap(u64(i.immediate)) & 0xFF)
+      w.write_u64(wrap(u64(i.immediate)) & 0xFF)
     } else if field == 't' {
-      put_place(&w, Instructions.target(of = i), origin, name)
+      put_place(&w, i.target(), origin, name)
     } else {
       let number = if field == 'r' then i.reg
           else if field == 'v' then i.first
@@ -233,7 +233,7 @@ positional fn prints(i: Instructions.Step, text: [u8]) -> bool {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 64])
   write(w = &w, i = i, origin = 5, name = "")
-  let all = Texts.written(w = &w) else { return false }
+  let all = w.written() else { return false }
   return all == text
 }
 example {

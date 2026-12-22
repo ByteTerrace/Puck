@@ -179,23 +179,22 @@ export fn sort_by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32])
   let n = length(keys)
   let all = Pairs(keys = keys, ids = ids) else { return false }
   if n > few and min(length(room), length(room_ids)) < n { return false }
-  if (n <= 4 or near(keys = keys)) and insert(all = all) { return true }
-  if n <= few { return rank(all = all, room = Pairs(keys = stack([u64; n]), ids = stack([u32; n]))) }
+  if (n <= 4 or near(keys = keys)) and all.insert() { return true }
+  if n <= few { return all.rank(Pairs(keys = stack([u64; n]), ids = stack([u32; n]))) }
   let other = room[0..n] else { return false }
   let other_ids = room_ids[0..n] else { return false }
   let spare = Pairs(keys = other, ids = other_ids)
   var left = deciding(keys = keys)
-  if n <= few_beside_bits + popcount(left) { return rank(all = all, room = spare) }
+  if n <= few_beside_bits + popcount(left) { return all.rank(spare) }
   var away = false
   while left != 0 bound 8 {
     let first = tzcnt(left) & 63
     left = left & ~(255 << first)
-    let done = if away then scatter(from = spare, to = all, first = first)
-        else scatter(from = all, to = spare, first = first)
+    let done = if away then spare.scatter(to = all, first = first) else all.scatter(to = spare, first = first)
     if not done { return false }
     away = not away
   }
-  return not away or copy(from = spare, to = all)
+  return not away or spare.copy(all)
 }
 
 // Without room, up to `few` keys are sorted and more are left as they were. With it, each key comes with its id, in
@@ -310,7 +309,7 @@ fn rank(all: Pairs, room: Pairs) -> bool {
     room.keys[place] = keys[i] else { return false }
     room.ids[place] = all.ids[i]
   }
-  return copy(from = room, to = all)
+  return room.copy(all)
 }
 
 // Keep varying bits unless they match or invert a bit one, two or three places higher. Any difference in such a

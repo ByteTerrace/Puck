@@ -197,38 +197,38 @@ export fn read(text: [u8], to: &Lists.List(Term), from: &Memory.Source) -> u32? 
   rest.rest = text
   while length(rest.rest) != 0 bound Pir.nowhere {
     var more: [u8] = ", "
-    if not (Texts.consume_prefix(r = &rest, prefix = " => ") or Texts.consume_prefix(r = &rest, prefix = " when ")) {
-      more = Texts.read_bytes(r = &rest, count = 1) else { break }
+    if not (rest.consume_prefix(" => ") or rest.consume_prefix(" when ")) {
+      more = rest.read_bytes(1) else { break }
       if more == "\n" { more = if length(rest.rest) == 0 then "" else ")\n  rule(" }
     }
     let _ = Rooms.push_bytes(to = &source, bytes = more, from = &from)
   }
   let _ = Rooms.push_bytes(to = &source, bytes = ")\n}\n", from = &from)
   let made = stack(Grammar.Parsed)
-  if not Grammar.read(source = Lists.used(of = &source), to = &made, from = &from) { return 0 }
-  if let first = Lists.get(of = &made.book.mistakes, index = 0) { return first.start }
+  if not Grammar.read(source = source.used(), to = &made, from = &from) { return 0 }
+  if let first = made.book.mistakes.get(0) { return first.start }
   let tree = &made.tree
   // How many terms stand before each node. What only holds others together is no term.
   let before = room([u32; length(tree.kinds) + 1], &from) else { return 0 }
   for id in 0..length(before) {
     before[id] = to.count
-    let node = Grammar.node(of = &tree, id = id)
+    let node = tree.node(id)
     let kind = tree.kinds[id] else { break }
-    let called = id != 0 and Grammar.kind(of = &tree, id = wrap(id - 1)) == .Invoke
+    let called = id != 0 and tree.kind(wrap(id - 1)) == .Invoke
     let said = kind == .Number or kind == .Unary or kind == .Binary or kind == .Conditional or kind == .Invoke
     if not said and (kind != .Name or called) { continue }
     var at = node.first
-    if kind == .Binary { at = Grammar.own_token(of = &tree, id = id) else { return 0 } }
-    let word = Words.text(of = &tree.tokens, index = at)
+    if kind == .Binary { at = tree.own_token(id) else { return 0 } }
+    let word = tree.tokens.text(at)
     var term = meant(word = word, unary = kind == .Unary) else {
-      return Words.token(of = &tree.tokens, index = at).start
+      return tree.tokens.token(at).start
     }
     term.size = id
     if not Rooms.push(to = &to, item = term, from = &from) { return 0 }
   }
-  let terms = Lists.used(of = &to)
+  let terms = to.used()
   for k in 0..u32(length(terms)) {
-    let next = before[Grammar.node(of = &tree, id = terms[k].size).next] else { return 0 }
+    let next = before[tree.node(terms[k].size).next] else { return 0 }
     terms[k].size = wrap(next - k)
   }
   for k in 0..u32(length(terms)) {
@@ -269,7 +269,7 @@ fn meant(word: [u8], unary: bool) -> Term? {
     let rest = stack(Texts.Cursor)
     rest.rest = named[n].words
     for i in 0..length(named[n].words) {
-      let one = Texts.read_until(r = &rest, delimiter = ' ') else { break }
+      let one = rest.read_until(' ') else { break }
       if one != word { continue }
       term.is = named[n].is
       if term.is == .step {
@@ -373,7 +373,7 @@ fn fits(left: [Term], nodes: [Node], root: u32, turns: u32, found: &Found) -> bo
     var part = k + 1
     for p in 0..term.parts {
       if part >= most { return false }
-      found.at[part] = operand(of = node, nth = if other then 1 - min(p, 1) else p)
+      found.at[part] = node.operand(if other then 1 - min(p, 1) else p)
       let below = left[part] else { return false }
       part = wrap(part + below.size)
     }
@@ -427,12 +427,12 @@ export fn replace(terms: [Term], rule: u32, nodes: &[Node], count: u32, root: u3
   }
   for i in 0..letters {
     let one = nodes[found.letters[i]] else { continue }
-    let sort = Kinds.sort(of = one.kind)
+    let sort = one.kind.sort()
     let plain = one.kind == .bool or sort == .unsigned or sort == .signed
     if not (plain or work.any or (work.exact and (sort == .fixed or sort == .normal))) { return Pir.nowhere }
   }
   let made = given(side = terms[right..], found = found, work = &work) else { return Pir.nowhere }
-  let node = typed(of = made, kind = was.kind, wraps = false, work = &work) else { return Pir.nowhere }
+  let node = made.typed(kind = was.kind, wraps = false, work = &work) else { return Pir.nowhere }
   let one = nodes[node] else { return Pir.nowhere }
   return if one.kind == was.kind then node else Pir.nowhere
 }
@@ -442,8 +442,8 @@ export fn replace(terms: [Term], rule: u32, nodes: &[Node], count: u32, root: u3
 struct Limits { low: i128 high: i128 }
 
 fn limits(of: Kinds.Kind) -> Limits? {
-  let bits = 8 * Kinds.bytes(of = of)
-  let sort = Kinds.sort(of = of)
+  let bits = 8 * of.bytes()
+  let sort = of.sort()
   if of == .bool { return Limits(low = 0, high = 1) }
   if bits == 0 or bits > 128 or sort == .other or sort == .floating { return none }
   if sort == .unsigned { return Limits(low = 0, high = ones(count = min(bits, 127))) }
@@ -477,13 +477,13 @@ fn typed(of: Given, kind: Kinds.Kind, wraps: bool, work: &Work) -> u32? {
   let all = limits(of = kind) else { return none }
   var number = of.number
   if wraps and (number < all.low or number > all.high) {
-    let bits = 8 * Kinds.bytes(of = kind)
+    let bits = 8 * kind.bytes()
     if bits > 64 { return none }
     number = number & ones(count = bits)
     if number > all.high { number = wrap(number - ones(count = bits) - 1) }
   }
   if number < all.low or number > all.high { return none }
-  return push(work = &work, op = .constant, kind = kind, a = 0, number = number)
+  return work.push(op = .constant, kind = kind, a = 0, number = number)
 }
 
 // The node `of` in the type `kind`, or as many of its bits as that has.
@@ -493,18 +493,18 @@ fn into(of: u32, kind: Kinds.Kind, work: &Work) -> u32? {
     let now = work.nodes[at] else { return none }
     let from = now.kind
     if from == kind { return at }
-    let wide = Kinds.bytes(of = kind)
-    let sort = Kinds.sort(of = from)
+    let wide = kind.bytes()
+    let sort = from.sort()
     var next = kind
     var op: Pir.Op = .wrap
     if sort == .fixed or sort == .normal {
       op = .raw
-      next = whole(bytes = Kinds.bytes(of = from), signed = true)
-    } else if Kinds.bytes(of = from) < wide {
+      next = whole(bytes = from.bytes(), signed = true)
+    } else if from.bytes() < wide {
       op = .convert
       if sort == .signed { next = whole(bytes = wide, signed = true) }
     }
-    at = push(work = &work, op = op, kind = next, a = at, number = 0) else { return none }
+    at = work.push(op = op, kind = next, a = at, number = 0) else { return none }
   }
   return none
 }
@@ -532,7 +532,7 @@ fn given(side: [Term], found: Found, work: &Work) -> Given? {
       parts[p] = all[next] else { return none }
       next = wrap(next + below.size)
     }
-    all[k] = one(term = term, a = parts[0], b = parts[1], c = parts[2], found = found, work = &work) else {
+    all[k] = term.one(a = parts[0], b = parts[1], c = parts[2], found = found, work = &work) else {
       return none
     }
   }
@@ -559,9 +559,9 @@ fn one(term: Term, a: Given, b: Given, c: Given, found: Found, work: &Work) -> G
         low = x,
         high = x,
       )
-  let bits = 8 * Kinds.bytes(of = node.kind)
+  let bits = 8 * node.kind.bytes()
   match term.is {
-    step { return step(term = term, a = a, b = b, c = c, found = found, work = &work) }
+    step { return term.step(a = a, b = b, c = c, found = found, work = &work) }
     type {
       let made = into(of = a.node, kind = term.kind, work = &work) else { return none }
       return Given(node = made, number = 0)
@@ -594,7 +594,7 @@ fn one(term: Term, a: Given, b: Given, c: Given, found: Found, work: &Work) -> G
       let all = limits(of = node.kind) else { return none }
       return if bits > 64 then none else number(value = all.high)
     }
-    unsigned { return is(truth = Kinds.sort(of = node.kind) == .unsigned) }
+    unsigned { return is(truth = node.kind.sort() == .unsigned) }
     exact {
       work.exact = true
       return is(truth = true)
@@ -603,7 +603,7 @@ fn one(term: Term, a: Given, b: Given, c: Given, found: Found, work: &Work) -> G
       work.any = true
       return is(truth = true)
     }
-    one { return number(value = if Kinds.is_fixed(of = node.kind) then 1i128 << Kinds.fraction(of = node.kind) else 1) }
+    one { return number(value = if node.kind.is_fixed() then 1i128 << node.kind.fraction() else 1) }
     odd { return is(truth = x & 1 == 1) }
     power { return is(truth = x > 0 and x & (x - 1) == 0) }
     log, fill {
@@ -627,13 +627,13 @@ fn step(term: Term, a: Given, b: Given, c: Given, found: Found, work: &Work) -> 
       else c.node
   let typing = work.nodes[first] else { return none }
   let kind = typing.kind
-  let ours = typed(of = a, kind = kind, wraps = term.wraps, work = &work) else { return none }
+  let ours = a.typed(kind = kind, wraps = term.wraps, work = &work) else { return none }
   var second: u32 = 0
   var third: u32 = 0
-  if term.parts > 1 { second = typed(of = b, kind = kind, wraps = term.wraps, work = &work) else { return none } }
-  if term.parts > 2 { third = typed(of = c, kind = kind, wraps = term.wraps, work = &work) else { return none } }
+  if term.parts > 1 { second = b.typed(kind = kind, wraps = term.wraps, work = &work) else { return none } }
+  if term.parts > 2 { third = c.typed(kind = kind, wraps = term.wraps, work = &work) else { return none } }
   let compares = u8(op) >= u8(Pir.Op.equal) and u8(op) <= u8(Pir.Op.at_least)
-  let made = push(work = &work, op = op, kind = if compares then .bool else kind, a = ours, number = 0) else {
+  let made = work.push(op = op, kind = if compares then .bool else kind, a = ours, number = 0) else {
     return none
   }
   let node = &work.nodes[made] else { return none }
@@ -681,7 +681,7 @@ fn worked(op: Pir.Op, a: i128, b: i128) -> i128? {
 
 example {
   let arena = stack(Arenas.Arena)
-  Arenas.over(of = &arena, room = stack([u8; 600000]))
+  arena.over(stack([u8; 600000]))
   let terms = stack(Lists.List(Term))
   read(text = table, to = &terms, from = &arena.source) == none
 }
