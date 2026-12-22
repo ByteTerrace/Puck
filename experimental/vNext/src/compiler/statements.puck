@@ -239,28 +239,30 @@ positional fn gather(c: &Checking.Checking, ask: u32, merged: Pir.Span, yes: Wen
   c.args.count = min(c.args.count, from)
 }
 
-// [merged] without `left` if it is on both ways what it was before, since what would leave had nothing to do.
-positional fn without_left(c: &Checking.Checking, merged: Pir.Span, yes: Went, no: Went) -> Pir.Span {
-  if not c.leaves { return merged }
-  let before = (c.locals.get(c.left) else Checking.Local()).value
+// [merged] without `left` and the results if they are on both ways what they were before, since what would leave had
+// nothing to do.
+positional fn without_idle(c: &Checking.Checking, merged: Pir.Span, yes: Went, no: Went) -> Pir.Span {
+  var count: u32 = 0
   for k in 0..merged.count {
-    if c.merged.get(wrap(merged.at + k)) != c.left { continue }
-    if ended(&c, yes, k).value != before or ended(&c, no, k).value != before { return merged }
-    for nth in k + 1..merged.count {
-      let next = c.merged.get(wrap(merged.at + nth)) else { break }
-      let _ = c.merged.set(index = wrap(merged.at + nth - 1), item = next)
-      let _ = c.ended.set(index = wrap(yes.ended + nth - 1), item = ended(&c, yes, nth))
-      let _ = c.ended.set(index = wrap(no.ended + nth - 1), item = ended(&c, no, nth))
+    let at = c.merged.get(wrap(merged.at + k)) else { break }
+    let a = ended(&c, yes, k)
+    let b = ended(&c, no, k)
+    if (c.leaves and at == c.left) or is_result(&c, at) {
+      let before = (c.locals.get(at) else Checking.Local()).value
+      if a.value == before and b.value == before { continue }
     }
-    return Pir.Span(at = merged.at, count = sat(merged.count - 1))
+    let _ = c.merged.set(index = wrap(merged.at + count), item = at)
+    let _ = c.ended.set(index = wrap(yes.ended + count), item = a)
+    let _ = c.ended.set(index = wrap(no.ended + count), item = b)
+    wrap(count += 1)
   }
-  return merged
+  return Pir.Span(at = merged.at, count = count)
 }
 
 // The same, and what is known where the two ways meet.
 positional fn meet(c: &Checking.Checking, ask: u32, all: Pir.Span, yes: Went, no: Went, answers: Pir.Answers) {
   if not c.goes_on() { return }
-  let merged = without_left(&c, all, yes, no)
+  let merged = without_idle(&c, all, yes, no)
   let known = c.saved.count
   for k in 0..merged.count { c.kept.push(&c.saved, current(&c, merged, k)) }
   gather(&c, ask, merged, yes, no, answers)
@@ -2053,6 +2055,7 @@ positional fn put_turns(c: &Checking.Checking, l: &Turns.Loop) {
     return
   }
   if not c.goes_on() { return }
+  drop_idle(&c, &l, went)
   let params = Pir.Span(at = l.params, count = sat(c.args.count - l.params))
   // Behind the body it is asked whether there is another turn, but not of who left the loop.
   let was = c.draft.shut(went.region)
@@ -2118,6 +2121,31 @@ positional fn put_turns(c: &Checking.Checking, l: &Turns.Loop) {
   c.args.count = min(c.args.count, args)
   c.merged.count = min(c.merged.count, merged)
   c.locals.count = min(c.locals.count, locals)
+}
+
+// Has the loop [l] not take along the results that a turn, of which [went] came, leaves as they are.
+positional fn drop_idle(c: &Checking.Checking, l: &Turns.Loop, went: Went) {
+  let first = sat(c.args.count - l.merged.count)
+  var count: u32 = 0
+  for k in 0..l.merged.count {
+    let at = c.merged.get(wrap(l.merged.at + k)) else { return }
+    let param = c.args.get(wrap(first + k)) else { return }
+    let start = c.ended.get(wrap(l.starts + k)) else { return }
+    if is_result(&c, at) and ended(&c, went, k).value == param {
+      c.draft.code.replace(param, start.value)
+      continue
+    }
+    let _ = c.merged.set(index = wrap(l.merged.at + count), item = at)
+    let _ = c.args.set(index = wrap(first + count), item = param)
+    let _ = c.ended.set(index = wrap(l.starts + count), item = start)
+    let _ = c.ended.set(index = wrap(went.ended + count), item = ended(&c, went, k))
+    if l.gains != nowhere {
+      let _ = c.ended.set(index = wrap(l.gains + count), item = c.ended.get(wrap(l.gains + k)) else Checking.End())
+    }
+    wrap(count += 1)
+  }
+  l.merged.count = count
+  c.args.count = min(c.args.count, sat(first + count))
 }
 
 // Asks behind a turn whether there is another, and has the local [more] say so. The local [counter] goes on.
