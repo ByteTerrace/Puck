@@ -17,6 +17,7 @@ import Elf
 import Executables
 import Files
 import Fingerprints
+import Formulas
 import Grammar
 import Held
 import Instructions
@@ -603,6 +604,36 @@ export fn make_shader(job: &Job, by: &Pages.System) -> i64 {
   }
   job.made = view_from_pointer([u8], address(words), length(words) * 4)
   return 0
+}
+
+/// Where formulas are worked out, with room for the nodes of one. It lies at the start of its own arena.
+export struct Desk {
+  arena: Arenas.Arena
+  nodes: &[Formulas.Node]
+  desk: Formulas.Desk
+}
+
+/// Makes a [Desk] for formulas of up to [nodes] nodes. Returns its address, or null if the system gives no memory.
+export fn desk(nodes: u32, by: &Pages.System) -> ptr {
+  let place = Arenas.root(by = &by, most = most_tally, bytes = size(Desk))
+  if u64(place) == 0 { return null }
+  let made = &view_from_pointer(&[Desk], place, 1)[0]
+  if made.desk.open(nodes = nodes, from = &made.arena.source) {
+    made.nodes = made.desk.nodes
+    return place
+  }
+  made.arena.close()
+  return null
+}
+
+/// Works out the step and the range of the formula that the first [count] nodes are, whose numbers take the first
+/// [used] words ([Formulas.finish]). Returns what that does, or -1 for want of room.
+export fn finish(of: &Desk, count: u32, used: u32) -> i64 {
+  of.desk.pool.used = used
+  of.desk.pool.full = false
+  of.desk.nodes = &of.nodes[0..count] else { return -1 }
+  let known = of.desk.finish()
+  return if of.desk.pool.full then -1 else known
 }
 
 /// What takes the state of one plan to another. It lies at the start of its own arena.

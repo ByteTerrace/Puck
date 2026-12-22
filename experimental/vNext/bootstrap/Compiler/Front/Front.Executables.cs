@@ -70,7 +70,7 @@ public static unsafe partial class Front {
             (to.Functions, to.Returns, to.Imports, to.Fixups) = (new(c, code.Functions.Count), new(f, allReturns.Length), new(g, code.Imports.Count), new(i, code.Fixups.Count));
             (to.Data, to.Entry) = (64 * code.Cells.Count, code.Function(Thunks.ProcessStart).Offset);
             to.Subsystem = platform == ExecutablePlatform.Linux ? 0 : window ? 2 : 3;
-            return Done(made.Value.Make, &to, identity) ?? throw new InvalidOperationException("the system gave no memory for the file of a program");
+            return Done(Entered("make_program"), &to, identity) ?? throw new InvalidOperationException("the system gave no memory for the file of a program");
         }
     }
 
@@ -82,7 +82,7 @@ public static unsafe partial class Front {
         Job to = default;
         fixed (void* a = file) {
             to.Code = new(a, file.Length);
-            var stamped = Done(made.Value.Stamp, &to, version is null ? null : new("", "", version, "", "", text));
+            var stamped = Done(Entered("stamp_program"), &to, version is null ? null : new("", "", version, "", "", text));
             signed = to.Signed != 0;
             return stamped;
         }
@@ -92,10 +92,10 @@ public static unsafe partial class Front {
     public static byte[] Shader(Module module, string entry) {
         Verifier.Verify(module);
         Job to = default;
-        var (text, name) = (Encoding.UTF8.GetBytes(Printer.Print(module) + (made.Value.Shade == 0 ? null : lacking ?? throw Older("shader_math.puck"))), Encoding.UTF8.GetBytes(entry));
+        var (text, name) = (Encoding.UTF8.GetBytes(Printer.Print(module) + (Entered("make_shader") == 0 ? null : lacking ?? throw Older("shader_math.puck"))), Encoding.UTF8.GetBytes(entry));
         fixed (void* a = text, b = name) {
             (to.Code, to.Names) = (new(a, text.Length), new(b, name.Length));
-            return Done(made.Value.Shade, &to, null) ?? throw new InvalidOperationException("the system gave no memory for a shader");
+            return Done(Entered("make_shader"), &to, null) ?? throw new InvalidOperationException("the system gave no memory for a shader");
         }
     }
 

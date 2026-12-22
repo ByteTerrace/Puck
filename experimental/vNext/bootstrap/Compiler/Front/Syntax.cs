@@ -25,9 +25,9 @@ public enum SyntaxKind : byte {
 public sealed unsafe class Tree : IDisposable {
     [StructLayout(LayoutKind.Sequential)]
     internal readonly struct View(void* at, long length) {
-        readonly void* at = at;
+        public readonly void* At = at;
         readonly long length = length;
-        public ReadOnlySpan<T> Of<T>() where T : unmanaged => new(at, checked((int)length));
+        public ReadOnlySpan<T> Of<T>() where T : unmanaged => new(At, checked((int)length));
     }
     /// <summary><c>Arenas.Arena</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
