@@ -131,16 +131,22 @@ public static class Program {
         if (args is [Standby.Verb, var original, var at, .. var checkedThere]) {
             return Standby.Stay(original, at, checkedThere);
         }
-        // Before any thread reads a source, since what `Ahead` begins reads some.
-        if (Trial(args) is { } trial) Front.From = trial;
-        var directory = Environment.CurrentDirectory;
-        if (Standby.Answer(args, directory, Console.Out, Console.Error) is { } answered) {
-            return answered;
+        // Of what the system refuses a command says so. An exception that nobody takes would end in an abort, and the system would write a dump of a gigabyte.
+        try {
+            // Before any thread reads a source, since what `Ahead` begins reads some.
+            if (Trial(args) is { } trial) Front.From = trial;
+            var directory = Environment.CurrentDirectory;
+            if (Standby.Answer(args, directory, Console.Out, Console.Error) is { } answered) {
+                return answered;
+            }
+            if (args is [not ("format" or "explain" or "times" or "prices" or "states"), _, ..]) Ahead.Start();
+            var exit = Run(args);
+            if (exit != Misused) Standby.Leave(args, directory);
+            return exit;
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or Formats.Refusal or System.ComponentModel.Win32Exception) {
+            Console.Error.WriteLine(e is FileNotFoundException { FileName: null } ? "puckc: the folder that it works in is gone" : $"puckc: {e.Message}");
+            return 1;
         }
-        if (args is [not ("format" or "explain" or "times" or "prices" or "states"), _, ..]) Ahead.Start();
-        var exit = Run(args);
-        if (exit != Misused) Standby.Leave(args, directory);
-        return exit;
     }
 
     /// <summary>What names the file with the seed on trial to the process that `puckc both` starts.</summary>
@@ -262,7 +268,12 @@ public static class Program {
                 Console.Error.WriteLine("puckc: seed runs inside the checkout, where src/compiler is.");
                 return 2;
             }
-            return Seed(tree, paths.Count == 1 ? paths[0] : null);
+            try {
+                return Seed(tree, paths.Count == 1 ? paths[0] : null);
+            } catch (InvalidOperationException e) {
+                Console.Error.WriteLine($"puckc: there is no seed to make: {e.Message}");
+                return 1;
+            }
         }
         if (args is ["ahead"]) {
             try {
@@ -301,7 +312,7 @@ public static class Program {
             return 2;
         }
         if (args is ["prices", ..] && weave) {
-            return Programs.Home() is { } at ? Report(Prices.Weave(at, paths, upper, Console.WriteLine), false) : throw new IOException("puckc prices must be run inside a Puck vNext checkout");
+            return Programs.Home() is { } at ? Report(Prices.Weave(at, paths, upper, Console.WriteLine), false) : throw new IOException("prices must be run inside a Puck vNext checkout");
         }
 
         if (args is ["uses", ..]) {
@@ -353,7 +364,7 @@ public static class Program {
             return FactsTable.Say(paths.Count > 0 ? [paths] : Programs.All(Programs.Home()!), paths.Count == 0, condition, by, upper, most, Shelf.Of(output), Console.WriteLine, s => Console.Error.WriteLine($"puckc: {s}"), d => Report(d, false));
         }
         if (args is ["both", ..]) {
-            if (Programs.Home() is not { } at) throw new IOException("puckc both must be run inside a Puck vNext checkout");
+            if (Programs.Home() is not { } at) throw new IOException("both must be run inside a Puck vNext checkout");
             if (Front.From is not null) {
                 return Both.Say(at, args[1..], Shelf.Of(output), Console.WriteLine) ? 0 : 1;
             }
@@ -379,13 +390,13 @@ public static class Program {
             }
         }
         if (args is ["states", ..] && paths.Count == 0) {
-            return Programs.Home() is { } at ? States.Say(at, fix, Console.WriteLine) ? 0 : 1 : throw new IOException("puckc states must be run inside a Puck vNext checkout");
+            return Programs.Home() is { } at ? States.Say(at, fix, Console.WriteLine) ? 0 : 1 : throw new IOException("states must be run inside a Puck vNext checkout");
         }
         if (args is ["times", ..] && paths.Count == 0) {
-            return Programs.Home() is { } at ? Times.Say(at, fix, runs, Console.WriteLine) == 0 ? 0 : 1 : throw new IOException("puckc times must be run inside a Puck vNext checkout");
+            return Programs.Home() is { } at ? Times.Say(at, fix, runs, Console.WriteLine) == 0 ? 0 : 1 : throw new IOException("times must be run inside a Puck vNext checkout");
         }
         if (args is ["prices", ..] && paths.Count == 0) {
-            return Programs.Home() is { } at ? Report(Prices.Say(at, fix, Console.WriteLine), false) : throw new IOException("puckc prices must be run inside a Puck vNext checkout");
+            return Programs.Home() is { } at ? Report(Prices.Say(at, fix, Console.WriteLine), false) : throw new IOException("prices must be run inside a Puck vNext checkout");
         }
         if (args.Length == 0 || args[0] is not ("run" or "plant" or "ask" or "rename" or "change" or "move" or "check" or "format" or "reference" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
             Console.Error.WriteLine(Usage);
