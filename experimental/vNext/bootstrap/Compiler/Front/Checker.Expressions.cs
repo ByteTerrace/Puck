@@ -1099,7 +1099,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         // Collect local and imported enums declaring this variant for the suggestion.
-        var could = module.Declarations.Keys.Select(k => (Text: k, Type: Own(k, s.Span))).Concat(doors.Every.SelectMany(i => i.Types.Select(t => (Text: $"{t}", Type: (Ty?)t))))
+        var could = module.Declarations.Keys.Select(k => (Text: k, Type: Own(k, s.Span))).Concat(doors.Shown.Select(t => (Text: $"{t}", Type: (Ty?)t)))
             .Where(x => x.Type is Ty.Enum of && of.Find(s.TextOf(name)) is not null).Select(x => x.Text).Distinct().ToList();
         return Bad("T037", s.Span, want is null or Ty.Plain { Type.IsNumeric: true } ? new($"Cannot infer enum type for `{s.Text}`") {
                 Help = want is not null ? "Use a value of the expected numeric type." : could.Count == 1 ? $"Qualify it as `{could[0]}{s.Text}`." : "Write the intended enum name before the dot.",
