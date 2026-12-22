@@ -19,6 +19,7 @@ import Handed
 import Kinds
 import Leads
 import Locals
+import Lanes
 import Learned
 import Matches
 import Natives
@@ -753,6 +754,10 @@ positional fn split(c: &Checking.Checking, node: u32, changes: bool) {
     c.stop(.values_of_several_parts, node)
   }
   if not c.goes_on() { return }
+  if Lanes.is_one(&c, found) {
+    apart(&c, names, found, changes)
+    return
+  }
   let members = c.members(found.type)
   // The names stand between brackets, with commas between them.
   if c.tree.node(names).end != c.tree.node(names).first + 2 * length(members) + 1 {
@@ -764,6 +769,27 @@ positional fn split(c: &Checking.Checking, node: u32, changes: bool) {
     if not c.is_free(name) { c.stop(.name_of_its_own, node) }
     let own = Records.member(&c, found.type, c.text(members[k].name)) else { return }
     Locals.bind(&c, name, own.type, Records.part(&c, found, own), changes)
+  }
+}
+
+// `let (x, y) = v`: a name for each lane.
+positional fn apart(c: &Checking.Checking, names: u32, found: Checking.Found, changes: bool) {
+  let count = Lanes.count(&c, found.type)
+  if c.tree.node(names).end != c.tree.node(names).first + 2 * count + 1 {
+    c.stop(.name_for_each_member, names)
+    return
+  }
+  var whole = Lanes.opened(&c, found)
+  // It is a value of its own before anybody takes a lane of it.
+  whole.fresh = false
+  let one = Lanes.closed(&c, whole)
+  Records.zero(&c, whole)
+  for k in 0..count {
+    let name = c.name(c.word(names, wrap(2 * k + 1)))
+    if c.names.text(name) == "_" { continue }
+    if not c.is_free(name) { c.stop(.name_of_its_own, names) }
+    let part = Lanes.lane(&c, one, k)
+    Locals.bind(&c, name, Records.said(&c, part.type), part, changes)
   }
 }
 
@@ -804,7 +830,15 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     c.stop(.name_that_can_be_assigned_to, node)
     return
   }
-  keep_in(&c, to.locals, fitted(&c, last, to.type))
+  let found = fitted(&c, last, to.type)
+  if to.lane == nowhere {
+    keep_in(&c, to.locals, found)
+    return
+  }
+  let whole = c.locals.get(to.locals.at) else { return }
+  if not c.goes_on() { return }
+  let was = Lanes.closed(&c, c.value(whole.value, whole.type, c.draft.here()))
+  keep_in(&c, to.locals, Lanes.with(&c, was, to.lane, found, whole.label))
 }
 
 positional fn nested_if(c: &Checking.Checking, node: u32) depth Checking.most_nested bound Views.most {
