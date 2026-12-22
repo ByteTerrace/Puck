@@ -11,6 +11,7 @@ module Payloads
 import Bounds
 import Checking
 import Kinds
+import Limbs
 import Operators
 import Optionals
 import Pir
@@ -171,6 +172,14 @@ export positional fn filled(
     let bytes = one.kind.bytes()
     let plain = unsigned(bytes)
     let held = c.args.get(wrap(values.at + nth)) else nowhere
+    if Limbs.is_wide(one.kind) {
+      for k in 0..Limbs.words {
+        let row = Pir.Step(op = .extract, number = k)
+        let part = c.draft.put(row, [held], Pir.single(kind = .u64), Bounds.full(.u64), c.labels.t)
+        join(&c, from, wrap(at + 8 * k), part, kind)
+      }
+      continue
+    }
     var value = held
     if one.kind == .bool {
       let yes = constant(&c, plain, 1)
@@ -218,13 +227,15 @@ positional fn word(
   var bits: u64 = 0
   for k in 0..Records.count(found) {
     let one = Records.leaf(&c, found, k)
-    let all = Bounds.bits(one.kind, one.range.low)
     let at: u32 = wrap(room + offset(&c, type, k))
-    for half in 0..(if one.kind.bytes() == 16 then 2u32 else 1) {
+    let all = Bounds.bits(one.kind, one.range.low)
+    let is_wide = Limbs.is_wide(one.kind)
+    for half in 0..(if is_wide then Limbs.words else if one.kind.bytes() == 16 then 2u32 else 1) {
       let own: u32 = wrap(at + 8 * half)
       let size = max(kind.bytes(), 1)
       if own / size != nth { continue }
-      bits = bits | (wrap(u64(all >> (64 * half))) << ((8 * (own % size)) & 63))
+      let part = if is_wide then Limbs.word_of(one.range.low, half) else wrap(u64(all >> (64 * min(half, 1))))
+      bits = bits | (part << ((8 * (own % size)) & 63))
     }
   }
   return bits
@@ -300,6 +311,11 @@ positional fn number(c: &Checking.Checking, found: Checking.Found, at: u32, kind
     return cast(&c, proved, kind, .raw)
   }
   if kind.bytes() < 16 { return bits(&c, found, at, kind) }
+  if Limbs.is_wide(kind) {
+    let words = stack([u32; Limbs.words])
+    for k in 0..Limbs.words { words[k] = bits(&c, found, wrap(at + 8 * k), .u64) }
+    return c.draft.put(Pir.Step(op = .vector), words, Pir.single(kind = kind), Bounds.full(kind), c.labels.t)
+  }
   let low = cast(&c, bits(&c, found, at, .u64), .u128, .convert)
   let high = cast(&c, bits(&c, found, wrap(at + 8), .u64), .u128, .convert)
   let up = work(&c, .shift_left, high, constant(&c, .u128, 64), .u128)

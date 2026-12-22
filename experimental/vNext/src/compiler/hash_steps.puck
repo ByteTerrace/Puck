@@ -1,0 +1,170 @@
+/// What `hash` makes of a value: its bytes one after the other in words of 64 bits, which [Hashes.begin] and
+/// [Hashes.mix] make one number of. Every program that has that module finds them, without an import.
+///
+///     hash(a, seed)     // %h = call Hashes.begin(%seed); %h'1 = call Hashes.mix(%h, %a, %seed)
+///
+/// Of a value of an open type only the code for each type knows the bytes, so that gets one step for all of it.
+module HashSteps
+import Bounds
+import Checking
+import Imports
+import Kinds
+import Operators
+import Pir
+import Records
+
+// A hash that is being made: the function that puts a word into it, what it is by now, its seed, and the word that is
+// not in it yet, of which [filled] bytes are there.
+struct Work { mix: u32 = 0 hash: u32 = 0 seed: u32 = 0 word: u32 = Pir.nowhere filled: u32 = 0 }
+
+positional fn constant(c: &Checking.Checking, kind: Kinds.Kind, number: i256) -> u32 {
+  return c.draft.constant(kind, number, c.labels.c)
+}
+
+positional fn put(c: &Checking.Checking, op: Pir.Op, reads: [u32], type: Pir.Type) -> u32 {
+  return c.draft.put(Pir.Step(op = op), reads, type, Bounds.full(type.kind), c.name("h"))
+}
+
+// The operator [op] of [a] and [b], which gives what is of the type of [a].
+positional fn work(c: &Checking.Checking, op: Pir.Op, a: u32, b: u32) -> u32 {
+  return put(&c, op, [a, b], c.draft.code.type(a))
+}
+
+// [a] as a [kind].
+positional fn turned(c: &Checking.Checking, op: Pir.Op, a: u32, kind: Kinds.Kind) -> u32 {
+  return put(&c, op, [a], Pir.single(kind = kind))
+}
+
+// The number of the function [name] of the module Hashes, which the function that is checked calls, or [Pir.nowhere] if
+// there is none that takes [count] words and gives one.
+positional fn step_of(c: &Checking.Checking, name: [u8], count: u32, node: u32) -> u32 {
+  let is_own = c.module.name == c.symbol(c.name("Hashes"))
+  let what = c.called(if is_own then c.name(name) else Imports.under(&c, "Hashes", name))
+  let to = c.functions.get(what.at) else Checking.Function(outside = "")
+  let word = c.plain(.u64)
+  let params = c.params_of(to.params)
+  let takes = length(params) == count and all(for one in params { one.type.type == word })
+  if what.means != .function or not takes or to.gives.type != word {
+    c.stop(.hashing_without_the_module_hashes, node)
+    return Pir.nowhere
+  }
+  c.kept.push(&c.calls, what.at)
+  Imports.use(&c, what.at)
+  return what.at
+}
+
+// What the function [at] makes of the words [reads].
+positional fn called(c: &Checking.Checking, at: u32, reads: [u32]) -> u32 {
+  let to = c.functions.get(at) else Checking.Function(outside = "")
+  let step = Pir.Step(op = .call, symbol = c.symbol(to.name))
+  let made = c.draft.put(step, reads, Pir.single(kind = .u64), Bounds.full(.u64), c.name("h"))
+  c.kept.push(&c.calling, Checking.Called(step = c.draft.code.maker(made), at = at))
+  return made
+}
+
+// Puts [word] into the hash.
+positional fn mix(c: &Checking.Checking, w: &Work, word: u32) {
+  w.hash = called(&c, w.mix, [w.hash, word, w.seed])
+}
+
+// Takes the [bytes] low bytes of the word [bits], which has nothing above them.
+positional fn take(c: &Checking.Checking, w: &Work, bits: u32, bytes: u32) {
+  if w.word != Pir.nowhere and sat(w.filled + bytes) <= 8 {
+    let by = constant(&c, .u64, 8 * i256(w.filled))
+    let step = Pir.Step(op = .shift_left, mode = .wrap)
+    let above = c.draft.put(step, [bits, by], Pir.single(kind = .u64), Bounds.full(.u64), c.name("h"))
+    w.word = work(&c, .bits_or, w.word, above)
+    w.filled = sat(w.filled + bytes)
+    return
+  }
+  if w.word != Pir.nowhere { mix(&c, &w, w.word) }
+  w.word = bits
+  w.filled = bytes
+}
+
+// The `i64` that [value] is as steps, as a word.
+positional fn steps(c: &Checking.Checking, value: u32) -> u32 {
+  return turned(&c, .wrap, turned(&c, .raw, value, .i64), .u64)
+}
+
+// Takes the one number [value].
+positional fn number(c: &Checking.Checking, w: &Work, value: u32, node: u32) {
+  let kind = c.draft.code.type(value).kind
+  if kind == .bool {
+    let one = constant(&c, .u64, 1)
+    take(&c, &w, put(&c, .select, [value, one, constant(&c, .u64, 0)], Pir.single(kind = .u64)), 1)
+  } else if kind == .u128 or kind == .i128 {
+    let all = if kind == .u128 then value else turned(&c, .wrap, value, .u128)
+    let low = turned(&c, .wrap, all, .u64)
+    let high = turned(&c, .wrap, work(&c, .shift_right, all, constant(&c, .u128, 64)), .u64)
+    take(&c, &w, low, 8)
+    take(&c, &w, high, 8)
+  } else if kind == .fixed64 or kind == .unit64 {
+    take(&c, &w, steps(&c, value), 8)
+  } else if kind == .fixed32 {
+    let all = steps(&c, turned(&c, .convert, value, .fixed64))
+    take(&c, &w, work(&c, .bits_and, all, constant(&c, .u64, greatest(u32))), 4)
+  } else if kind.is_integer() and kind.bytes() <= 8 {
+    let bytes = kind.bytes()
+    let same: Kinds.Kind = if bytes == 1 then .u8 else if bytes == 2 then .u16 else if bytes == 4 then .u32 else .u64
+    let plain = if kind.is_signed() then turned(&c, .wrap, value, same) else value
+    take(&c, &w, if bytes == 8 then plain else turned(&c, .convert, plain, .u64), bytes)
+  } else {
+    c.stop(.built_ins, node)
+  }
+}
+
+/// The hash of [found], with [seed] in it if that is a number.
+export positional fn of(
+  c: &Checking.Checking,
+  found: Checking.Found,
+  seed: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  let traits = c.row(found.type).traits
+  if traits & .stands == .none or traits & .holds_view != .none { c.stop(.type_without_views, node) }
+  if not c.goes_on() { return Checking.Found() }
+  c.outside("`hash`")
+  let begins = step_of(&c, "begin", 1, node)
+  let mixes = step_of(&c, "mix", 3, node)
+  if not c.goes_on() { return Checking.Found() }
+  let is_early = Records.is_early(&c, found) and seed.ease != .asked
+  let has_seed = seed.gives != .nothing
+  let first = c.args.count
+  let all = Records.values(&c, found, false)
+  let by = if has_seed then Operators.held(&c, seed).value else Pir.nowhere
+  var made: u32 = Pir.nowhere
+  let is_open = any(for value in Checking.args_of(&c, first, c.args.count) { c.draft.code.type(value).kind == .open })
+  if is_open {
+    if has_seed { c.kept.push(&c.args, by) }
+    let step = Pir.Step(op = .hash_values, traits = if has_seed then .optional else .none)
+    let reads = Checking.args_of(&c, first, c.args.count)
+    made = c.draft.put(step, reads, Pir.single(kind = .u64), Bounds.full(.u64), c.name("h"))
+  } else {
+    let w = stack(Work())
+    w.mix = mixes
+    w.seed = if has_seed then by else constant(&c, .u64, 0)
+    w.hash = called(&c, begins, [w.seed])
+    for nth in 0..all.count {
+      let value = c.args.get(wrap(all.at + nth)) else { break }
+      let type = c.draft.code.type(value)
+      if type.lanes <= 1 {
+        number(&c, &w, value, node)
+        continue
+      }
+      for lane in 0..type.lanes {
+        let step = Pir.Step(op = .extract, number = lane)
+        let own = c.draft.put(step, [value], type.lane(), Bounds.full(type.kind), c.name("h"))
+        number(&c, &w, own, node)
+      }
+    }
+    mix(&c, &w, if w.word == Pir.nowhere then constant(&c, .u64, 0) else w.word)
+    made = w.hash
+  }
+  c.args.count = min(c.args.count, first)
+  if not c.goes_on() { return Checking.Found() }
+  var own = c.value(made, c.plain(.u64), c.draft.code.maker(made))
+  own.fresh = true
+  own.ease = if is_early then Operators.Made(op = .bits_xor, range = Bounds.full(.u64)).ease else .asked
+  return own
+}

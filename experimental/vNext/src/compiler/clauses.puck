@@ -185,7 +185,7 @@ positional fn atom(c: &Checking.Checking, own: &Checking.Function, node: u32) ->
     leaf = one.leaves.at
   }
   let kind = Records.said(&c, type).kind
-  let is_right = if is_length then Records.is_view(&c, type) else kind.is_integer() and kind.bytes() <= 8
+  let is_right = if is_length then Records.is_view(&c, type) else kind.is_integer()
   if not is_right { c.stop(.where_of_other_sums, node) }
   return Side(of = Checking.Claimed(of = of, leaf = sat(leaf + (if is_length then 1 else 0))))
 }

@@ -53,7 +53,10 @@ export positional struct Mark { facts: u32 changed: u32 memory: u32 names: u32 }
 /// What was known only behind a condition, for [again].
 export struct Kept { facts: Pir.Span = Pir.Span() ranges: Pir.Span = Pir.Span() memory: Pir.Span = Pir.Span() }
 
-/// [times] bytes for each that the name [name] counts, which is now [value].
+/// What the name of a value has more than its number.
+export const is_value: u32 = 1 << 31
+
+/// [times] bytes for each that the name [name] counts, which is now [value]. What has no name goes by its value.
 export positional struct Stride { name: u32 value: u32 times: i256 }
 
 /// A place in memory: [past] bytes behind the address [value] that the name [root] stands for, and the [Stride]s [by]
@@ -196,7 +199,10 @@ positional fn again_worked(l: &Learned, d: &Draft.Draft, value: u32) -> Bounds.R
   } else if step.operands.count == 2 and step.mode == .proved and is_whole(&d, value) and is_sum(step.op) {
     let a = again_worked(&l, &d, first) else { return known.range }
     let b = again_worked(&l, &d, d.code.read_at(at, 1)) else { return known.range }
-    if (step.op != .divide and step.op != .remainder) or b.excludes_zero() { made = Bounds.result(step.op, a, b) }
+    if (step.op != .divide and step.op != .remainder) or b.excludes_zero() {
+      let kind = d.code.type(value).kind
+      made = Bounds.made(step.op, a, kind, b, kind)
+    }
   }
   let now = known.range.meet(made)
   l.set(&d, value, now)
@@ -428,6 +434,25 @@ export positional fn proves_sum(l: &Learned, d: &Draft.Draft, a: u32, more: i256
 
 struct Halves { a: Term b: Term }
 
+/// Between which numbers `a + b` lies by what is known of another sum of the two.
+export positional fn together(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> Bounds.Range {
+  let x = term(&d, a)
+  let y = term(&d, b)
+  var all = Bounds.any
+  if x.of == nowhere or y.of == nowhere { return all }
+  for k in 0..l.facts.count {
+    let fact = l.facts.get(k) else { break }
+    for nth in 0..2 {
+      let value = plain(&d, if nth == 0 then fact.low else fact.high)
+      let own = halves(&d, value, .add) else { continue }
+      if not ((own.a.of == x.of and own.b.of == y.of) or (own.a.of == y.of and own.b.of == x.of)) { continue }
+      let more = sat(sat(x.plus + y.plus) - sat(own.a.plus + own.b.plus))
+      all = all.meet(Bounds.result(.add, l.range(&d, value), Bounds.exactly(more)))
+    }
+  }
+  return all
+}
+
 // The two values that the exact sum or difference [value] is made of.
 positional fn halves(d: &Draft.Draft, value: u32, op: Pir.Op) -> Halves? {
   let at = d.code.maker(value)
@@ -607,13 +632,22 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
     } else if step.op == .subtract {
       l.learn(&d, second, now.low, first)
       l.learn(&d, first, sat(0 - now.high), second)
+      // What is taken away is no more than what it is taken from less what is left.
+      l.meet(&d, second, Bounds.between(least(i256), sat(l.range(&d, first).high - now.low)))
       return
     } else if step.op == .remainder and two.is_one() and two.low > 0 and one.low >= 0 {
       now = dividing(one, max(two.low, 1), now)
       at = first
     } else if step.op == .remainder and (now.low > 0 or now.high < 0) {
       // What is left is less than the divisor, and has the sign of what was divided.
-      if two.low >= 0 { l.meet(&d, second, Bounds.between(2, greatest(i256))) }
+      if two.low >= 0 {
+        var by = second
+        l.meet(&d, by, Bounds.between(2, greatest(i256)))
+        while d.code.step(d.code.maker(by)).op == .prove bound 64 {
+          by = d.code.read_at(d.code.maker(by), 0)
+          l.meet(&d, by, Bounds.between(2, greatest(i256)))
+        }
+      }
       now = if now.low > 0 then Bounds.between(1, greatest(i256)) else Bounds.between(least(i256), -1)
       at = first
     } else {

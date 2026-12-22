@@ -6,9 +6,9 @@
 /// C# takes.
 module Cycles
 import Arenas
+import Growable
 import Maps
 import Memory
-import Rooms
 
 /// Where a name lies in the text: its bytes from [start] up to [end].
 export struct Name { start: u32 = 0 end: u32 = 0 }
@@ -49,12 +49,14 @@ export const most_taken: u64 = size(Node) * u64(most_names)
     + 8 * 2 * u64(most_names)
     + 16 * 16
 
+positional fn is_name(text: [u8], names: [Name], place: u32, key: [u8]) -> bool {
+  let name = names[place] else { return false }
+  return (text[name.start..name.end] else "") == key
+}
+
 // The place of the name with the bytes [key], or `none`.
 positional fn place_of(map: &Maps.Index, text: [u8], names: [Name], key: [u8]) -> u32? {
-  return map.find(hash = Maps.hash_text(text = key), same = (place) {
-    let name = names[place] else Name()
-    (text[name.start..name.end] else "") == key
-  })
+  return map.find_text(text = key, same = (place) { is_name(text, names, place, key) })
 }
 
 /// Gives each name that lies on a cycle of calls the number of its cycle in [cycle], counting from 1, and each other
@@ -74,12 +76,13 @@ export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], from: 
 
   // Each name by its text.
   let map = stack(Maps.Index)
-  if not Rooms.reserve_numbers(of = &map, least = n, from = &from) { return none }
+  if not Growable.reserve_numbers(of = &map, least = n, from = &from) { return none }
   for i in 0..n {
     cycle[i] = 0
     let key = text[names[i].start..names[i].end] else { return none }
-    if place_of(&map, text, names, key) != none { return none }
-    if not map.insert(hash = Maps.hash_text(text = key), number = i) { return none }
+    if map.find_or_insert_text(text = key, number = i, same = (place) { is_name(text, names, place, key) }) != i {
+      return none
+    }
   }
 
   // The calls between names. The last is hung on its caller first, so the first is the first there.

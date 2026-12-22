@@ -161,8 +161,9 @@ All codes, `R011`/`R012`/`R017`/`T002`/`T019`, `X001`–`X010`, and source citat
 | Bounds-checked view copy/clear/equal, `u64x4` loops | `views.puck` |
 | Search, count, shuffle and sort anything by a rule | `lists.puck`, `sorts.puck` (`sort`) |
 | A queue of any struct in state | `queues.puck` |
-| A list that grows in room that its owner gives, and a hash map that finds its entries by key | `lists.puck` (`List`), `maps.puck` (`Map`) |
-| Unsigned integers of any size, as views of 64-bit words | `bigintegers.puck` |
+| A list in memory that its owner gives, and a hash map that finds its entries by key | `lists.puck` (`List`), `maps.puck` (`Map`) |
+| The same list and map, growing by themselves from an arena or a heap | `growable.puck` |
+| Unsigned integers of up to 16,384 bits, as views of 64-bit words | `bigintegers.puck` |
 | A table of texts and a lookup in it | `experimental/vNext/cases/words.puck` |
 | Stable sort over parallel `keys`/`ids` views | `sorts.puck` (`sort_by_key`) |
 

@@ -1,11 +1,11 @@
-/// Division of integers with each way of rounding, high halves of products, multiples, divisors, and modular inverses.
+/// Integer division with each way of rounding, high halves of products, multiples, divisors, and modular inverses.
 module Integers
 
 // ---- division
 
 /// Returns `a / b` rounded up.
 export fn ceil_divide(a: T in 0.., b: T in 1..) -> T in 0..=a where T in integer {
-  // Not `(a + b - 1) / b`, whose sum may not fit.
+  // Not `(a + b - 1) / b`, whose sum can overflow.
   if a == 0 { return 0 }
   return (a - 1) / b + 1
 }
@@ -22,13 +22,13 @@ export fn floor_divide(a: T, b: T in 1..) -> T where T in integer {
 
 example { floor_divide(a = -7i32, b = 2) == -4 }
 
-/// Returns `a / b` rounded to the nearest whole number, halves to the even one.
+/// Returns `a / b` rounded to the nearest integer, ties to even.
 export fn nearest_divide(a: T, b: T in 1..) -> T where T in signed {
   let q = a / b
   let r = abs(a % b)
   let away: T = if a < 0 then -1 else 1
-  // An odd quotient adds 1 to the remainder, so a tie goes on to the even neighbor. Nothing wraps: the quotient changes
-  // only beside a remainder, so [b] is at least 2, and the quotient at most half of [a].
+  // An odd quotient adds 1 to the remainder, so a tie moves on to the even neighbor. The sum cannot wrap: the quotient
+  // changes only if there is a remainder, so [b] is at least 2 and |q| at most half of |a|.
   return if r + (q & 1) > b - r then wrap(q + away) else q
 }
 
@@ -46,11 +46,11 @@ example {
   nearest_divide(a = -8i32, b = 3) == -3
 }
 
-/// Returns what [floor_divide] leaves of [a]: the remainder that is never negative, also for negative [a].
+/// Returns the remainder of [floor_divide], which is never negative, also for negative [a].
 export fn floor_modulo(a: T, b: T in 1..) -> T in 0..b where T in integer {
   let r = a % b
   if r >= 0 { return r }
-  // The sum is at least 1, since `r > -b`. The checker does not know that, and `max` tells it.
+  // The sum is at least 1, since `r > -b`. The checker cannot derive that, so `max` states it.
   return max(r + b, 0)
 }
 
@@ -59,18 +59,19 @@ property(a: T, b: T in 1..) {
   r >= 0 and r < b
   let q = floor_divide(a = a, b = b)
   q == a / b or q == (a / b - 1)
-  wrap(q * b + r) == a
+  q * b + r == a
 }
 
 example { floor_modulo(a = -1i32, b = 24) == 23 }
 
-// Gallery model, not recorded: the gallery's day is 7 hours, 6 minutes and 47 seconds (worlds/gallery/day.puck:2),
-// and its clock counts seconds (worlds/gallery/shapes.puck:1823): a world asks where in the day it stands, once a tick.
-workload day(seconds: i64 in 0..=1000000000) { floor_modulo(a = seconds, b = 25607) }
+// Gallery model, not recorded: once per tick, a world converts its clock in seconds (worlds/gallery/shapes.puck:1823)
+// to the time of a day that lasts 7 hours, 6 minutes and 47 seconds (worlds/gallery/day.puck:2).
+workload day(seconds: i64 in 0..=1000000000) { floor_modulo(a = seconds, b = (7 * 60 + 6) * 60 + 47) }
 
 // ---- products
 
-/// Returns the high 64 bits of `a * b`. For [a] and [b] read as fractions of 2^64 that is their product, rounded down.
+/// Returns the high 64 bits of `a * b`. If [a] and [b] are fractions in steps of 2^-64, that is their product, rounded
+/// down.
 export fn high_product(a: u64, b: u64) -> u64 { return mul_wide(a, b) >> 64 }
 
 property(a: u64, b: u64) {
@@ -117,27 +118,28 @@ example {
 // Returns [x] without its factors of 2.
 fn odd(x: T in 1..) -> T where T in unsigned { return x >> tzcnt(x) }
 
-/// Returns the greatest common divisor of [a] and [b]. If one of them is 0, that is the other one.
+/// Returns the greatest common divisor of [a] and [b]. If one of them is 0, that is the other.
 export fn gcd(a: T, b: T) -> T where T in unsigned {
   if a == 0 { return b }
   if b == 0 { return a }
-  // The difference of two odd numbers is even, so each step at least halves `x + y` (Stein, 1967).
+  // The difference of two odd numbers is even, so each step at least halves `x + y` (Stein, 1967). The sum begins below
+  // 2 to the power of `bits(T) + 1` and is never less than 2, which gives the bound.
   var x = odd(x = a)
   var y = odd(x = b)
   while x != y bound bits(T) {
-    let (above, below) = (wrap(y - x), wrap(x - y))
-    let more = y > x
+    let (forward, backward) = (wrap(y - x), wrap(x - y))
+    let distance = if y > x then forward else backward
     x = min(x, y)
-    // Both differences end in as many zeros, so the count need not wait for the choice (Lemire, 2013). Neither is 0.
-    // The checker does not know that, and the mask tells it.
-    y = (if more then above else below) >> (tzcnt(above) & (bits(T) - 1))
+    // Both differences have as many trailing zeros, so the count need not wait for the choice (Lemire, 2013). Neither
+    // is 0. The checker cannot derive that, so the mask states it.
+    y = distance >> (tzcnt(forward) & (bits(T) - 1))
   }
   return x << tzcnt(a | b)
 }
 
 property(a: T, b: T) {
   let d = gcd(a = a, b = b)
-  // Euclid's step keeps the divisor and makes b smaller, down to 0.
+  // Euclid's step keeps the greatest common divisor and reduces b, down to 0.
   d == (if b == 0 then a else gcd(a = b, b = a % b))
 }
 
@@ -147,6 +149,7 @@ example { gcd(a = 12u32, b = 18) == 6 }
 export fn lcm(a: T, b: T) -> T? where T in unsigned {
   let d = gcd(a = a, b = b)
   if d == 0 { return 0 }
+  // Division comes first, since `a * b` can overflow where the multiple fits.
   let times = a / d
   let m: T = times * b else { return none }
   return m
@@ -163,11 +166,12 @@ example {
   lcm(a = 200u8, b = 3) == none
 }
 
-/// Returns the number that gives 1 when `wrap` multiplies it by [n], which has to be odd: an even [n] has none, and the
-/// answer then means nothing. A multiple of [n] times this number is that multiple divided by [n], without a division.
+/// Returns the inverse of an odd [n] modulo 2 to the power of `bits(T)`: `wrap` of their product is 1. An even [n] has
+/// no inverse, and the result is meaningless. `wrap` of a multiple of [n] times the inverse is that multiple divided by
+/// [n], without a division.
 export fn inverse_mod_power_of_two(n: T) -> T where T in unsigned {
-  // The low 5 bits of the start are right (Montgomery). Each step squares the error, which doubles their number, to
-  // `5 * bits(T) / 4` after the last (Hurchalla, 2022).
+  // The low 5 bits of the start are correct (Montgomery). Each step squares the error, which doubles the number of
+  // correct bits, up to `5 * bits(T) / 4` after the last (Hurchalla, 2022).
   var x: T = wrap(3 * n) ^ 2
   var wrong: T = wrap(1 - n * x)
   for _ in 0..tzcnt(bits(T)) - 2 {

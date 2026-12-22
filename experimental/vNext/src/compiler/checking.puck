@@ -14,6 +14,7 @@ import Grammar
 import Kinds
 import Learned
 import Lists
+import Maps
 import Names
 import Pir
 import Reasons
@@ -78,6 +79,8 @@ export struct Found {
   value: u32 = nowhere   /// In the code, for [Gives.value].
   after: u32 = nowhere   /// The last step of its code, behind which a conversion of it goes.
   is_cut: bool = false   /// Whether a number in it is one that a `wrap` or a `sat` gave.
+  /// The type of its operands, where a sum is worked out in a wider one since it is compared or read as an index.
+  said: Kinds.Kind = .none
   /// The run in [Checking.types] of the digits and the point, for [Gives.fraction], or of a text, for its address
   /// before there is code.
   digits: u32 = 0
@@ -99,6 +102,11 @@ export struct Want {
   kind: Kinds.Kind = .none
   /// Whether operators give what numbers without an end would, in a type that holds it, and not that of the operands.
   exact: bool = false
+  /// Whether they may have 256 bits then, and not only 128, since the place has them.
+  is_wide: bool = false
+  /// Whether it is a sum that is compared, with another one or by an `else` with the ends of its place: `Longs` takes
+  /// one that not even 256 bits hold.
+  is_sum: bool = false
   mode: Pir.Mode = .proved  /// What becomes of a sum outside of its type.
   several: bool = false  /// Whether it can be a value of several numbers.
   is_base: bool = false  /// Whether only one member of it is asked for.
@@ -209,7 +217,12 @@ export struct Table {
 }
 
 /// A parameter of a function.
-export struct Param { name: u32 = 0 type: Said = Said() }
+export struct Param {
+  name: u32 = 0
+  type: Said = Said()
+  lent: u32 = 0    /// The first of the buffers that it shows, one behind the other,
+  levels: u32 = 0  /// and how many there are.
+}
 
 /// That something in a call gives [type] for the open type with the number [open], and whether that has to be [exactly]
 /// it.
@@ -281,10 +294,13 @@ export struct Function {
   calls: Pir.Span = Pir.Span()  /// The functions that it calls, in [Checking.calls].
   // What [Escapes] finds.
   flows: Pir.Span = Pir.Span()  /// Where its addresses go, in [Checking.flows].
-  seen: Pir.Span = Pir.Span()   /// Where each of its values and then of its variables leads, in [Checking.seen].
-  held: Shows = Shows()         /// What may lie in its buffers,
-  put: Shows = Shows()          /// and what it may have stored where its parameters lead.
-  keeps: Keeps = Keeps()
+  /// In [Checking.origins]: what lies in the [lends] buffers that its parameters show, what it gives, what it leaves in
+  /// room that it takes, what lies in its own [buffers], and then where its values and variables lead.
+  leads_to: Pir.Span = Pir.Span()
+  lends: u32 in 0..=64 = 0
+  buffers: u32 in 0..=64 = 0
+  moved: u32 = 0                /// The last turn in which it was found to keep more.
+  is_bare: bool = false         /// Whether it works with addresses, so that it counts as keeping all.
   depth: u32 = 0                /// How many of its calls can be open at most, or 0 if it does not say so.
   /// The depth of one call: the sum of these of its parameters, in [Checking.terms], and [plus]. Those that are taken
   /// from it have [is_less] too.
@@ -331,28 +347,57 @@ export struct Cycle { depth: u32 = 0 total: u32 = 0 }
 /// Stands in [Checking.terms] beside the number of a parameter that is taken from a depth.
 export const is_less: u32 = 0x80000000
 
-/// Where an address may lead: into a buffer of the function itself, to what a parameter shows, which has the bit of its
-/// number in [at], or to what views there show, with the bit in [past].
-export struct Shows { own: bool = false at: u64 = 0 past: u64 = 0 }
+/// Where an address may lead: into the buffers of the function itself and into those that its parameters show, each
+/// with a bit, and [out], to what lies behind all of them.
+export struct Origin { own: u64 = 0 lent: u64 = 0 out: bool = false }
 
-/// What a function may keep of its parameters: in what it gives, and in what those show whose bits [into] has.
-export struct Keeps { gives: Shows = Shows() leaves: Shows = Shows() into: u64 = 0 }
-
-/// What a [Flow] says of the value [Flow.from].
+/// What a [Flow] says of the value or place with the number [Flow.from].
 export enum Goes: u8 {
-  given = 0     /// It is of the parameter with the number [Flow.to].
-  made = 1      /// It is a new buffer.
-  same = 2      /// [Flow.to] may lead where it leads.
-  read = 3      /// [Flow.to] is read there.
-  stored = 4    /// It is stored where [Flow.to] leads.
-  left = 5      /// The function gives it.
-  called = 6    /// It is the number of a function that is called with what comes now, up to [ends].
-  argued = 7    /// It goes to the parameter with the number [Flow.to].
-  answered = 8  /// The call gives it.
-  ends = 9      /// The call is done.
+  lent = 0     /// It leads to the buffer [Flow.to] of what the parameters show.
+  made = 1     /// It leads to the buffer [Flow.to] of the function.
+  out = 2      /// It leads elsewhere.
+  same = 3     /// [Flow.to] may lead where it leads.
+  read = 4     /// [Flow.to] is read there.
+  stored = 5   /// It is stored where [Flow.to] leads.
+  left = 6     /// The function gives it.
+  passed = 7   /// A block gives it to [Flow.to], but for its own buffers, which [Flow.by] of [Checking.insides] has.
+  within = 8   /// It goes out of a block, so it may not lead into its buffers.
+  ended = 9    /// A block ends, and nothing that lies outside of it may lead into its buffers.
+  /// From here on stand the places of a call by the function [Flow.by], and [Flow.to] of [Checking.calls_to].
+  called = 10
 }
 
-export positional struct Flow { goes: Goes from: u32 to: u32 }
+/// Where addresses go.
+export struct Flow { goes: Goes from: u32 = 0 to: u32 = 0 by: u32 = nowhere }
+
+/// What becomes of the view at the place [Tie.from] of a call.
+export enum Ends: u8 {
+  stored = 0   /// It is stored where the place [Tie.to] leads.
+  given = 1    /// The call gives it, at that place.
+  kept = 2     /// It is left in room that the function takes,
+  found = 3    /// or in some that it finds elsewhere, which only one that is known not to is free of.
+  taken = 4    /// Whatever the function takes memory of is stored where the place [Tie.to] leads.
+}
+/// One of these, if the buffers [bit] lie in what the function that is called keeps at [row], or if it keeps all.
+export struct Tie { ends: Ends from: u32 = 0 to: u32 = 0 row: u32 = 0 bit: u64 = 0 }
+
+/// A function with the types of a run, and what is known of its calls: the [Tie]s, and the places.
+export struct Signature { by: u32 = 0 with: u32 = 0 }
+export struct Ties { at: u32 = 0 count: u32 = 0 }
+
+/// Two types of a call, and whether the function is not known.
+export struct Fitting { from: u32 = 0 to: u32 = 0 is_given: bool = false }
+/// Which of the views on the way through a value of the first type fit where the other shows them, a bit for each
+/// depth.
+export struct Fit {
+  gives: u64 = 0    /// in a value of the other,
+  behind: u64 = 0   /// behind one of its views,
+  left: u64 = 0     /// behind what one that writes shows,
+  at: u32 = 0       /// and from here on in [Checking.masks] in what each of its views shows.
+}
+
+/// That the step [step] calls the function [at] with the types of the run [with] for those that it leaves open.
+export struct Called { step: u32 at: u32 with: u32 = 0 }
 
 /// That the variable with the name [name], or a number of it, was [value] at some time.
 export positional struct Named { name: u32 value: u32 }
@@ -387,7 +432,14 @@ export struct Checking {
   closes: Lists.List(Closes)
   calls: Lists.List(u32)
   flows: Lists.List(Flow)        /// Where the addresses of all functions go.
-  seen: Lists.List(Shows)        /// Where they lead, as far as it is known.
+  insides: Lists.List(u64)       /// The buffers of blocks that are handed over.
+  origins: Lists.List(Origin)    /// Where they lead, as far as it is known.
+  levels: Lists.List(u32)        /// How many views lead through each type, and one more, where that was asked.
+  calls_to: Lists.List(Ties)     /// For each [Goes.called] what the function does with the places.
+  ties: Lists.List(Tie)
+  agreed: Maps.Map(Signature, Ties)
+  masks: Lists.List(u64)
+  fits: Maps.Map(Fitting, Fit)
   loose: Lists.List(u32)         /// Which of [calls] are not proved to get nearer to the end of a [Function.depth].
   terms: Lists.List(u32)
   claims: Lists.List(Claim)
@@ -418,6 +470,8 @@ export struct Checking {
   given: Lists.List(Found)       /// The members by now of the values that are being made.
   args: Lists.List(u32)          /// What the calls around this place were given by now.
   named: Lists.List(Named)       /// What its variables were by now.
+  calling: Lists.List(Called)     /// Its calls of functions that have a name. The last one of a step counts.
+  bares: Lists.List(u32)         /// The addresses it read that are no view's.
   widens: Lists.List(u32)        /// The sums that a wider type is still to come to.
   saved: Lists.List(u32)         /// The values that locals had where the ways began that are walked now.
   merged: Lists.List(u32)        /// The locals that ways or loops around this place change.
@@ -483,8 +537,16 @@ export positional fn outside(c: &Checking, what: [u8]) {
   if length(own.outside) == 0 { own.outside = what }
 }
 
+/// Notes that the function that is checked does what only code outside of a simulation may do.
+export positional fn leaves_simulation(c: &Checking) {
+  if let own = &c.functions.items[c.function] { own.effect = .node }
+}
+
 /// Notes that the function that is checked works with addresses, or names one.
-export positional fn reaches(c: &Checking) { if let own = &c.functions.items[c.function] { own.effect = .node } }
+export positional fn reaches(c: &Checking) {
+  c.leaves_simulation()
+  if let own = &c.functions.items[c.function] { own.is_bare = true }
+}
 
 /// Notes for [f] if no shader has numbers of [kind], of which it has some.
 export positional fn shades(f: &Function, kind: Kinds.Kind) {

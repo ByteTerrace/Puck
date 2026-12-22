@@ -15,12 +15,12 @@
 module Worlds
 import Blueprints
 import Grammar
+import Growable
 import Interfaces
 import Lists
 import Memory
 import Near
 import Pens
-import Rooms
 import Said
 import Texts
 import Views
@@ -114,13 +114,13 @@ positional fn zeros(w: &Work, count: u64) -> &[T] where T in zeroed {
 
 // Puts [item] at the end of [to].
 positional fn push(w: &Work, to: &Lists.List(T), item: T) where T in zeroed {
-  if not Rooms.push(to = &to, item = item, from = &w.from) { w.book.full = true }
+  if not Growable.push(to = &to, item = item, from = &w.from) { w.book.full = true }
 }
 
 /// The [parts] as one text.
 export positional fn text(w: &Work, parts: [[u8]]) -> [u8] {
   let all = stack(Lists.List(u8))
-  for part in parts { if not Rooms.push_bytes(to = &all, bytes = part, from = &w.from) { w.book.full = true } }
+  for part in parts { if not Growable.push_bytes(to = &all, bytes = part, from = &w.from) { w.book.full = true } }
   return all.used()
 }
 

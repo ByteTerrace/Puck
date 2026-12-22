@@ -317,7 +317,7 @@ static partial class Planting {
         while (waiting.TryDequeue(out var s)) {
             if (needed.Contains(s)) continue;
             needed.Add(s);
-            var imports = modules.Where(m => m.Source == s).SelectMany(m => Checker.ImportsOf(m.Module)).Select(i => i.Name).Append(Checker.ViewsIn).ToHashSet(StringComparer.Ordinal);
+            var imports = modules.Where(m => m.Source == s).SelectMany(m => Checker.ImportsOf(m.Module)).Select(i => i.Name).Append(Checker.ViewsIn).Append(Hashing.In).ToHashSet(StringComparer.Ordinal);
             foreach (var m in modules.Where(m => imports.Contains(m.Name))) waiting.Enqueue(m.Source);
         }
         return needed;

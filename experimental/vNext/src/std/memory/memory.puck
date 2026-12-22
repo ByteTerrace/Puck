@@ -1,4 +1,4 @@
-/// A [Source] lets `room` allocate and resize views in an arena or a heap. Generic code such as [Rooms] works with
+/// A [Source] lets `room` allocate and resize views in an arena or a heap. Generic code such as [Growable] works with
 /// either allocator.
 ///
 ///     fn squares(count: u32, from: &Memory.Source) -> &[u64]? {
@@ -16,8 +16,9 @@
 ///
 /// A successful resize preserves the elements that fit and zeroes any new bytes. Use only the returned view, since the
 /// allocation may have moved. A count of zero frees it. On failure the old view remains valid. Even a smaller count can
-/// move the view or fail, since a heap may copy it to a smaller block. An empty old view asks for a new allocation, so
-/// a list can start with no memory.
+/// move the view, since a heap may copy it to a smaller block, and it can fail where a block of more than
+/// [Heaps.largest] bytes shrinks to that or less. An empty old view asks for a new allocation, so a list can start with
+/// no memory.
 ///
 /// Every element starts with all bytes zero, even in structs with nonzero defaults. A zeroed view is empty, so an
 /// element can contain views. The data they reference must live as long as the allocation. In a generic function, use
@@ -50,4 +51,7 @@ export struct Source {
   resize: ptr
   /// Both functions take this pointer to the allocator as their first argument.
   of: ptr
+  /// [Pages.System.secret] of the system that the memory comes from, or zero for a buffer. Tables that grow from this
+  /// source hash their keys from it.
+  secret: u64 = 0
 }

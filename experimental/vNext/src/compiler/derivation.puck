@@ -9,6 +9,7 @@
 /// here, and has changed if it is another number.
 raw module Derivation
 import Bits
+import Growable
 import Kinds
 import Layouts
 import Lists
@@ -18,7 +19,6 @@ import Measures
 import Memory
 import Programs
 import Reader
-import Rooms
 import Texts
 import Views
 
@@ -97,9 +97,14 @@ struct Type {
   retired: [[u8]] = []   // The keys that a struct retired.
   start: [u8] = ""       // What a member of a pool begins as.
   name: [u8] = ""        // The key of the pool of a handle.
-  pools: u64 = 0         // A hash of the pools in it, in their order, or 0 if there is none.
+  pools: u32 = 0         // The number of the pools in it ([pools_of]), or 0 if there is none.
   facts: [u8] = ""       // What a struct says of its members, as the descriptor does.
 }
+
+// The pools in a type: one pool, those of an element as many times as an array has it, or those of the members of a
+// struct up to one of them and those of that member.
+enum Holder: u8 { pool = 0 array = 1 record = 2 }
+struct Pools { by: Holder first: u32 second: u32 = 0 }
 
 // Where a value lies in its arena, and the bytes that it begins as, with what follows them there.
 struct Value { of: u32 at: u32 begins: [u8] }
@@ -113,6 +118,7 @@ struct Work {
   known: u32 in 0..=Maps.most   // How many types there are, and how many of them the new plan has.
   fresh: u32
   index: Maps.Index      // The types by their records.
+  pools: Maps.Map(Pools, bool)   // The pools that types hold. The place of each, plus one, is its number.
   instance: [u8]         // The key of the block, unless it is the world's own.
   here: [u8]             // The way that the walk has gone in it.
   way: [u8]              // The way to what is refused.
@@ -219,19 +225,21 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
       record = record,
     ))
     let first = s.used
-    if one.kind == .array and under.pools != 0 { to.pools = hash(under.pools, one.count) }
+    if one.kind == .array and under.pools != 0 {
+      to.pools = w.pools_of(Pools(by = .array, first = under.pools, second = one.count))
+    }
     if one.kind == .handle { to.name = s.r.string() }
     if one.kind == .pool {
       s.r.skip(4)
       to.start = w.begun(s.r.bytes(), under.bytes)
-      to.pools = hash(w.known)
+      to.pools = w.pools_of(Pools(by = .pool, first = w.known))
     }
     if one.kind == .record {
       for _ in 0..s.r.entries() {
         let part = stack(Part(key = s.r.string(), name = s.r.string(), of = s.next_type(), at = s.r.word()))
         part.was = w.next_names(&s.r)
         let pools = w.type(part.of).pools
-        if pools != 0 { to.pools = hash(pools, to.pools) }
+        if pools != 0 { to.pools = w.pools_of(Pools(by = .record, first = to.pools, second = pools)) }
         s.add(part)
       }
       to.parts = s.since(first)
@@ -259,9 +267,9 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
       }
     }
     to.all = s.since(first)
-    let place = Rooms.find_or_insert(
+    let place = Growable.find_or_insert_text(
       into = &w.index,
-      hash = Maps.hash_text(text = record),
+      text = record,
       number = w.known,
       same = (n) { w.type(n).record == record },
       from = &w.from,
@@ -274,6 +282,15 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
   }
   let root = places[l.root] else { return none }
   return root
+}
+
+// The number of [pools]: two types have the same one only if they hold the same pools in the same order.
+positional fn pools_of(w: &Work, pools: Pools) -> u32 {
+  let at = Growable.find_or_put(into = &w.pools, key = pools, first = true, from = &w.from) else {
+    w.short = true
+    return 0
+  }
+  return wrap(at + 1)
 }
 
 // What a value of so many bytes begins as, where a descriptor leaves it out if it is all zeros.
@@ -488,13 +505,13 @@ positional fn facts_text(w: &Work, of: Type) -> [u8] {
 // ---- The program
 
 positional fn put(w: &Work, to: &Lists.List(u8), bytes: [u8]) {
-  if not Rooms.push_bytes(to = &to, bytes = bytes, from = &w.from) { w.short = true }
+  if not Growable.push_bytes(to = &to, bytes = bytes, from = &w.from) { w.short = true }
 }
 
 positional fn put_string(w: &Work, to: &Lists.List(u8), text: [u8]) {
   let count = stack([u8; 2])
   store(u16, count, wrap(length(text)))
-  if not Rooms.push_bytes(to = &to, bytes = count, from = &w.from) { w.short = true }
+  if not Growable.push_bytes(to = &to, bytes = count, from = &w.from) { w.short = true }
   w.put(&to, text)
 }
 

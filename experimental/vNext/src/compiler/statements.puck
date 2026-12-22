@@ -831,7 +831,7 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   if c.goes_on() or not c.is_unproved() { return false }
   c.why = .none
   let kind = Expressions.widest(&c, node).kind
-  let all = Operators.held(&c, Expressions.expression(&c, node, Checking.Want(exact = true)))
+  let all = Operators.held(&c, Expressions.expression(&c, node, Checking.Want(exact = true, is_sum = true)))
   if not c.goes_on() or not kind.is_integer() or not Expressions.is_of_one(&c, node, kind) { return false }
   let _ = c.draft.constant(all.kind, 0, c.labels.c)
   let low = Expressions.low(&c, node, kind)
@@ -1053,12 +1053,14 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
     found.range = c.range(found)
     Records.reach(&c, found)
     let kept = Elses.back(&c, from)
-    let all = Gathers.gathered(&c, from, found, Checking.Found(), true, c.name("kept"))
-    let mark = c.learned.mark()
-    Elses.require(&c, all.there)
+    found = Gathers.joined(&c, from, found)
     c.learned.again(&c.draft, kept)
-    if let one = &c.checks.items[from] { one.mark = mark }
-    found = all.value
+    for nth in 0..Records.count(found) {
+      let one = Records.leaf(&c, found, nth)
+      if one.gives == .value and one.range.within(c.draft.known(one.value).range) {
+        c.draft.set_range(one.value, one.range)
+      }
+    }
   }
   own.found = found
   own.checks = Pir.Span(at = from, count = sat(c.checks.count - from))

@@ -12,7 +12,7 @@ export const capacity: u32 = 32
 
 /// Things that wait, the first at `items[head]` and each next one place on, around the end.
 export struct Queue {
-  /// The room. Only [count] of them from [head] on wait.
+  /// The memory of the queue. Only [count] of them from [head] on wait.
   items: [T; capacity]
   /// Place of the one that waits longest.
   head: u32 in 0..capacity = 0

@@ -4,10 +4,10 @@
 module Words
 import Arenas
 import Automata
+import Growable
 import Lists
 import Memory
 import Near
-import Rooms
 import Said
 import Utf8
 import Views

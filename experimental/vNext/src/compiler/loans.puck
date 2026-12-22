@@ -1,0 +1,149 @@
+/// What a function keeps of the views that it is given. What a parameter shows counts as a buffer, one for each view on
+/// the way to the last thing that it leads to:
+///
+///     fn put(to: &[[u8]], one: [u8])   // The slices that `to` shows are one, their bytes another, those of `one` a third.
+///
+/// [Escapes] finds out where each of them ends up. Here is how that is asked, and how modules say it to each other.
+module Loans
+import Checking
+import Interfaces
+import Lists
+import Pir
+import Views
+
+/// How many buffers of a function are told apart, of its own and of its parameters.
+export const most_apart: u32 = 64
+
+// ---- Buffers
+
+/// The bit of the buffer [nth]. All that are too many share the last one.
+export positional fn bit(nth: u32) -> u64 { return u64(1) << min(nth, most_apart - 1) }
+
+/// How many views lead from a value of [type] to the last thing that it shows. One that is left open can hold a view.
+export positional fn levels(c: &Checking.Checking, type: u32) -> u32 {
+  let known = c.levels.get(type) else 0
+  if known != 0 { return known - 1 }
+  let count = nested_levels(&c, type) else most_apart
+  for _ in c.levels.count..max(c.levels.count, sat(type + 1)) { c.kept.push(&c.levels, 0) }
+  let _ = c.levels.set(index = type, item = sat(count + 1))
+  return count
+}
+
+positional fn nested_levels(c: &Checking.Checking, type: u32) -> u32 depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .open { return 1 }
+  if is.form == .view or is.form == .reference { return sat(levels(&c, is.of) + 1) }
+  if is.form == .maybe or is.form == .array { return levels(&c, is.of) }
+  var most: u32 = 0
+  if is.form == .record { for one in c.members(type) { most = max(most, levels(&c, one.type)) } }
+  if is.form == .choice and is.marks & .optional != .none {
+    for one in c.variants(type) { most = max(most, levels(&c, one.type)) }
+  }
+  return most
+}
+
+/// Whether a value of [type] may hold a view.
+export positional fn views(c: &Checking.Checking, type: u32) -> bool { return levels(&c, type) != 0 }
+
+/// Gives the parameters [Checking.Function.params] of the function [at] their buffers, and returns how many there are.
+export positional fn lend(c: &Checking.Checking, at: u32) -> u32 {
+  let own = c.functions.get(at) else { return 0 }
+  var count: u32 = 0
+  for k in 0..own.params.count {
+    let param = &c.params.items[wrap(own.params.at + k)] else { break }
+    let is = c.row(param.type.type).is
+    param.lent = count
+    // Of a parameter that is a function this is what that gives.
+    param.levels = levels(&c, if is.form == .behaviour then is.of else param.type.type)
+    count = sat(count + param.levels)
+  }
+  if let row = &c.functions.items[at] { row.lends = min(count, most_apart) }
+  return count
+}
+
+/// Makes room for what [Checking.Function.leads_to] says, with [count] values.
+export positional fn open(c: &Checking.Checking, row: &Checking.Function, lends: u32, buffers: u32, count: u32) {
+  row.lends = min(lends, most_apart)
+  row.buffers = min(buffers, most_apart)
+  row.leads_to = Pir.Span(at = c.origins.count, count = sat(sat(row.lends + row.buffers + 2) + count))
+  for _ in 0..row.leads_to.count { c.kept.push(&c.origins, Checking.Origin()) }
+  // Each buffer that a parameter shows lies in the one before.
+  for k in 0..row.params.count {
+    let param = c.params.get(wrap(row.params.at + k)) else { break }
+    for deep in 1..clamp(param.levels, 1, most_apart) {
+      let last = sat(param.lent + (deep - 1))
+      if last >= row.lends { break }
+      if let held = &c.origins.items[wrap(row.leads_to.at + last)] { held.lent = held.lent | bit(sat(last + 1)) }
+    }
+  }
+}
+
+// ---- What a function keeps
+
+/// Where in [Checking.Function.leads_to] stands what a function gives, and then what it leaves in room that it takes.
+export positional fn result(lends: u32) -> u32 { return lends }
+export positional fn room_of(lends: u32) -> u32 { return sat(lends + 1) }
+
+/// Whether the function [own] counts as keeping all that it is given: it works with addresses, or its code is
+/// elsewhere.
+export positional fn is_bare(own: &Checking.Function) -> bool {
+  return own.leads_to.count == 0 or (own.is_bare and own.lends != 0)
+}
+
+// In place of a parameter in an [Interfaces.Kept]: what the function gives, and room that it takes.
+const result_there: u32 = 255
+const room_there: u32 = 254
+
+// The place [at] of the parameter [into], as the number of its buffer or in place of one.
+positional fn row_of(c: &Checking.Checking, params: Pir.Span, lends: u32, into: u32, at: u32) -> u32? {
+  if into == result_there { return result(lends) }
+  if into == room_there { return room_of(lends) }
+  if into >= params.count { return none }
+  let param = c.params.get(wrap(params.at + into)) else { return none }
+  return if at < param.levels then sat(param.lent + at) else none
+}
+
+/// Says in [to] which views the function [at] keeps, in the order of [Interfaces.Kept].
+export positional fn show(c: &Checking.Checking, at: u32, to: &Interfaces.Function) {
+  let own = c.functions.get(at) else { return }
+  to.keeping = Interfaces.keeps_all
+  if own.is_bare and own.lends != 0 { return }
+  let all = stack(Lists.List(Interfaces.Kept))
+  let count = min(own.params.count, room_there)
+  for of in 0..count {
+    let from = c.params.get(wrap(own.params.at + of)) else Checking.Param()
+    for deep in 0..from.levels {
+      for k in 0..count + 2 {
+        let into = if k < count then k else if k == count then room_there else result_there
+        let levels = if k < count then (c.params.get(wrap(own.params.at + k)) else Checking.Param()).levels else 1
+        for place in 0..levels {
+          // What a parameter shows stands there from the start.
+          if into == of and deep == place + 1 { continue }
+          let row = row_of(&c, own.params, own.lends, into, place) else { continue }
+          let held = c.origins.get(wrap(own.leads_to.at + row)) else { continue }
+          if held.lent & bit(sat(from.lent + deep)) != 0 {
+            c.kept.push(&all, Interfaces.Kept(of = of, deep = deep, into = into, at = place))
+          }
+        }
+      }
+    }
+  }
+  if all.count >= Interfaces.keeps_all { return }
+  to.keeping = all.count
+  to.keeps = all.used()
+}
+
+/// Notes of the function [at], which is of another module, that it [keeps] these views, [keeping] of them.
+export positional fn take(c: &Checking.Checking, at: u32, keeping: u32, keeps: [Interfaces.Kept]) {
+  let lends = lend(&c, at)
+  let row = &c.functions.items[at] else { return }
+  row.is_bare = keeping == Interfaces.keeps_all or lends > most_apart
+  open(&c, &row, lends, 0, 0)
+  for one in keeps {
+    let from = c.params.get(wrap(row.params.at + one.of)) else { continue }
+    let to = row_of(&c, row.params, row.lends, one.into, one.at) else { continue }
+    if let held = &c.origins.items[wrap(row.leads_to.at + to)] {
+      held.lent = held.lent | bit(sat(from.lent + one.deep))
+    }
+  }
+}

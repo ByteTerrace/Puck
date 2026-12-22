@@ -11,6 +11,7 @@ import Checking
 import Kinds
 import Lanes
 import Leads
+import Opens
 import Payloads
 import Optionals
 import Pir
@@ -275,6 +276,11 @@ export positional fn takes(c: &Checking.Checking, to: u32, given: u32) -> bool {
     if is.form != .view or (has.form != .view and has.form != .array) { break }
     a = is.of
     b = has.of
+  }
+  // The limits of a number itself are proved of the argument, whatever they are.
+  if c.row(a).is.form == .plain and c.row(a).is.kind == c.row(b).is.kind {
+    a = Opens.bare(&c, a)
+    b = Opens.bare(&c, b)
   }
   return c.row(a).same == c.row(b).same
 }

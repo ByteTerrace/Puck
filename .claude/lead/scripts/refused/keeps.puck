@@ -1,0 +1,162 @@
+raw module T
+import Lists
+import Memory
+import Growable
+export struct Box { v: [u8] = "" }
+export struct Named { name: [u8; 64] v: [u8] = "" }
+export struct Room { items: Lists.List([u8]) boxes: &[Box] from: Memory.Source }
+export struct Deep { rooms: &[Room] at: ptr }
+export struct Plain { boxes: &[Box] one: Box }
+struct Pool { items: [u8] }
+positional fn first(a: [u8], b: [u8]) -> [u8] { if length(a) > 3 { return a } return b }
+positional fn put(b: &Box, v: [u8]) { b.v = v }
+positional fn swap(p: &Plain) { let b = &p.boxes if length(b) > 1 { b[0] = b[1] } }
+positional fn part(n: &Named) { n.v = n.name }
+positional fn size(v: [u8]) -> u64 { return length(v) }
+positional fn change(it: T, by: fn(it: T) -> T) -> T where T in any { return by(it = it) }
+positional fn add(r: &Room, v: [u8]) -> bool { return Growable.push(to = &r.items, item = v, from = &r.from) }
+positional fn set(x: &[T], y: T) where T in any { if length(x) > 0 { x[0] = y } }
+positional fn pick(x: [T], y: T) -> T where T in any { return x[0] else y }
+// ---
+export positional fn a0(r: &Room, v: [u8]) -> bool { return Growable.push(to = &r.items, item = v, from = &r.from) }
+
+export positional fn a1(r: &Room, v: [u8]) -> bool { return r.items.push(v) }
+
+export positional fn a2(r: &Room) -> [u8] { return r.items.items[0] else "" }
+
+export positional fn a3(d: &Deep, v: [u8]) { let r = &d.rooms if length(r) > 0 { let _ = add(&r[0], v) } }
+
+export positional fn a4(d: &Deep) -> [u8] { let r = &d.rooms if length(r) > 0 { let _ = add(&r[0], "") } return "" }
+
+export positional fn a5(p: &Plain) { swap(&p) }
+
+export positional fn a6(p: &Plain) -> [u8] { swap(&p) return p.one.v }
+
+export positional fn a7(n: &Named) -> [u8] { part(&n) return n.v }
+
+export positional fn a8(v: [u8], w: [u8]) -> [u8] { return change(Box(v = v), (it) { Box(v = first(it.v, w)) }).v }
+
+export positional fn a9(v: [u8]) -> [u8] { let b = stack(Box) put(&b, v) return b.v }
+
+export positional fn b0(v: [u8], b: &Box) { let _ = change(Box(v = v), (it) { put(&b, it.v) it }) }
+
+export positional fn b1(v: [u8], b: &Box) -> [u8] { return change(Box(v = v), (it) { put(&b, it.v) it }).v }
+
+export positional fn b3(b: &Named) -> [u8] { return b.name[0..8] }
+
+export positional fn b4(b: &Named) -> &[u8] { return &b.name[0..8] }
+
+export positional fn b6(v: [Box]) -> [u8] { for one in v { if size(one.v) > 4 { return one.v } } return "" }
+
+export positional fn b7(p: &Plain, q: &Plain) { p.boxes = &q.boxes }
+
+export positional fn b8(p: &Plain, q: &Plain) { p.boxes = &q.boxes swap(&p) }
+
+export positional fn b9(d: &Deep, r: &Room) { let l = &d.rooms if length(l) > 0 { l[0].boxes = &r.boxes } }
+
+export positional fn c2(x: &[Box], y: [u8]) { set(&x, Box(v = y)) }
+
+export positional fn c3(x: [Box], y: [u8]) -> [u8] { return pick(x, Box(v = y)).v }
+
+export positional fn c4(v: [u8]) -> [u8]? { if size(v) > 4 { return v } return none }
+
+export positional fn c5(r: &Room) -> &[Box] { return &r.boxes }
+
+export positional fn c6(b: &Box, at: ptr) { b.v = view_from_pointer([u8], at, 4) }
+
+export positional fn c7(r: &Room, n: u32) -> &[u8] { return room([u8; n], &r.from) else [] }
+
+export positional fn c8(r: &Room, v: [u8]) -> bool { return Lists.push(&r.items, v) }
+
+export positional fn c9(r: &Room) -> [u8] { let _ = add(&r, "x") return r.items.items[0] else "" }
+
+export positional fn d0(r: &Room, x: [Box]) { for one in x { let _ = add(&r, one.v) } }
+
+fn e0() -> [u8] { let own = stack([u8; 8]) return own }
+
+fn e1(b: &Box) { let own = stack([u8; 8]) b.v = own }
+
+fn e2(b: &Box) { let own = stack([u8; 8]) put(&b, own) }
+
+fn e3(p: &Plain) { let own = stack([u8; 8]) let b = &p.boxes if length(b) > 0 { b[0].v = own } }
+
+fn e4(p: &Plain) { let own = stack([u8; 8]) let b = &p.boxes set(&b, Box(v = own)) }
+
+fn e5(d: &Deep) { let own = stack([Box; 2]) let r = &d.rooms if length(r) > 0 { r[0].boxes = &own } }
+
+fn e6() -> [u8] { let own = stack([u8; 8]) return change(Box(v = own), (it) { it }).v }
+
+fn e7(v: [u8]) -> [u8] { return change(Box(v = v), (_) { let own = stack([u8; 8]) Box(v = own) }).v }
+
+fn e8(v: [u8]) -> u64 { var kept = v  let _ = change(3u32, (it) { let own = stack([u8; 8]) kept = own it }) return length(kept) }
+
+fn e9(v: [u8]) -> u64 { let b = stack(Box) let _ = change(3u32, (it) { let own = stack([u8; 8]) b.v = own it }) return length(b.v) }
+
+fn f0(b: &Box, own: [u8]) { let mine = stack([u8; 8]) let _ = change(3u32, (it) { b.v = mine it }) }
+
+fn f1(r: &Room) -> bool { let own = stack([u8; 8]) return add(&r, own) }
+
+fn f2(r: &Room) -> bool { let own = stack([u8; 8]) return Growable.push(to = &r.items, item = own, from = &r.from) }
+
+fn f3(r: &Room) -> bool { let own = stack([u8; 8]) return r.items.push(own) }
+
+fn f4(from: &Memory.Source) -> bool { let own = stack([u8; 8]) let list = stack(Lists.List([u8])) return Growable.push(to = &list, item = own, from = &from) }
+
+fn f5() -> bool { let own = stack([u8; 8]) let list = stack(Lists.List([u8])) list.items = stack([[u8]; 4]) return list.push(own) }
+
+fn f6() -> [u8] { let own = stack([u8; 8]) let list = stack(Lists.List([u8])) list.items = stack([[u8]; 4]) let _ = list.push(own) return list.items[0] else "" }
+
+fn f7(from: &Memory.Source) -> [u8] { let own = stack([u8; 8]) let b = room([Box; 2], &from) else { return "" } b[0].v = own return "" }
+
+fn f8() -> [u8] { let own = stack(Named) part(&own) return own.v }
+
+fn f9() -> [u8] { let own = stack([u8; 8]) let p = stack(Plain) p.one.v = own swap(&p) return p.one.v }
+
+fn g0(v: [u8]) -> [u8] { let own = stack([u8; 8]) let p = stack(Plain) p.boxes = stack([Box; 2]) p.boxes[0].v = own  p.one.v = v return p.one.v }
+
+fn g1(v: [u8]) -> [u8] { let own = stack([u8; 8]) var x = v while size(x) > 3 bound 4 { x = own } return x }
+
+fn g2(v: [u8]) -> [u8] { let own = stack([u8; 8]) let x = first(v, own) return x[0..1] else "" }
+
+fn g3(v: [u8]) -> [u8] { let own = stack([u8; 8]) return if size(v) > 2 then v else own }
+
+fn g4() -> [u8]? { let own = stack([u8; 8]) return own }
+
+fn g5() -> Box { let own = stack([u8; 8]) return Box(v = own) }
+
+fn g6(x: &[[u8]]) { let own = stack([u8; 8]) set(&x, own) }
+
+fn g7(x: &[[u8]]) { let own = stack([u8; 8]) if length(x) > 0 { x[0] = own } }
+
+fn g8() -> u32 { let own = stack([u32; 8]) return pick(own, 3) }
+
+fn g9(v: [u8]) -> [u8] { let own = stack([Box; 2]) return pick(own, Box(v = v)).v }
+
+fn h0(v: [u8]) -> Box { let own = stack([u8; 2]) let all = stack([Box; 2]) all[1].v = own return pick(all, Box(v = v)) }
+
+fn h1(v: [u8]) -> [u8] { let own = stack([u8; 8]) return a(v, own, 3) }
+positional fn a(v: [u8], w: [u8], n: u32) -> [u8] { if n < 1 { return v } return b(w, v, n - 1) }
+positional fn b(v: [u8], w: [u8], n: u32) -> [u8] { return first(v, w) }
+
+fn h2(x: &Box) { let own = stack([u8; 8]) let y = &x change2(&y, own) }
+positional fn change2(b: &Box, v: [u8]) { put(&b, v) }
+
+fn h3(b: &Box, at: ptr) { let own = stack([u8; 8]) b.v = own }
+
+fn h4(b: &Box) { let own = stack([u8; 8]) let _ = change(Box(v = own), (it) { put(&b, it.v) it }) }
+
+fn h5(from: &Memory.Source, v: [u8]) -> [u8] { let list = stack(Lists.List([u8])) let own = stack([u8; 2]) let _ = Growable.push(to = &list, item = v, from = &from) return own[0..1] }
+
+fn h6(x: T) -> T where T in any { let own = stack([u8; 8]) return change(x, (it) { let _ = own[1] it }) }
+
+fn h7(v: [Box]) -> Box? { let own = stack([Box; 1]) own[0] = v[0] else { return none } return pick(own, Box()) }
+
+fn h8(v: [Box]) -> [Box] { let own = stack([Box; 1]) own[0] = v[0] else { return [] } return own }
+
+fn i0(from: &Memory.Source) -> u64 { let own = stack([u8; 8]) let b = stack([Box; 2]) b[0].v = own let all = room([Box; 4], &from, b) else { return 0 } return length(all) }
+
+export positional fn i1(r: &Room, b: &[Box], n: u32) -> &[Box] { return room([Box; n], &r.from, b) else [] }
+
+fn i2(r: &Room) -> bool { let own = stack([u8; 8]) let b = room([Box; 2], &r.from) else { return false } return put(&b[0], own) }
+
+fn i3(r: &Room, v: [u8]) -> bool { let b = room([Box; 2], &r.from) else { return false } b[0].v = v r.boxes = b return true }

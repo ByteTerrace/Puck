@@ -9,9 +9,9 @@
 /// Whether a plan holds together is not asked here.
 module Blueprints
 import Arenas
+import Growable
 import Pens
 import Programs
-import Rooms
 
 /// What a plan is for.
 export enum Kind: u32 { none = 0 world = 1 node = 2 }

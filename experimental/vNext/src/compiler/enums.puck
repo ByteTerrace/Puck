@@ -11,6 +11,7 @@ import Checking
 import Kinds
 import Numbers
 import Operators
+import Optionals
 import Payloads
 import Pir
 import Records
@@ -92,22 +93,24 @@ positional fn perhaps(
   let kind = c.row(type).is.kind
   let full = Bounds.full(kind)
   var found = number
-  // What only its own code may work out is put into a variable. Another operator is written for each question, which
-  // is not done yet, and neither is a number that has to be proved again for each.
-  if found.gives == .value and found.ease == .asked {
-    let _ = c.draft.constant(found.kind, 0, c.labels.c)
-    found.fresh = false
-  }
-  if found.gives != .value or found.fresh or (range.within(full) and found.kind != kind) {
+  if found.gives != .value {
     c.stop(.optional_values, node)
     return found
+  }
+  if range.within(full) { found = Operators.into(&c, found, kind) }
+  // What only its own code may work out is put into a variable, and so is what takes work: each question asks it.
+  if found.ease == .asked {
+    let _ = c.draft.constant(found.kind, 0, c.labels.c)
+    found.fresh = false
+  } else if found.fresh {
+    found = Optionals.stored(&c, found)
+    found.fresh = false
   }
   let from = c.parts.count
   var there = Checking.Found()
   if range.within(full) {
-    let one = Operators.into(&c, found, kind)
-    c.kept.push(&c.parts, Payloads.apart(&c, one, range))
-    there = names_one(&c, type, one, false, node)
+    c.kept.push(&c.parts, Payloads.apart(&c, found, range))
+    there = names_one(&c, type, found, false, node)
   } else {
     c.kept.push(&c.parts, Payloads.apart(&c, Operators.convert(&c, .wrap, again(&c, found), kind, full), full))
     if range.high > full.high { there = beyond(&c, .at_most, found, full.high, node) }
