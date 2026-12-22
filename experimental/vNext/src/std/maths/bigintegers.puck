@@ -417,7 +417,7 @@ export fn divide_word(a: [u64], by: u64 in 1..=greatest(u64), quotient: &[u64]) 
   let z = &quotient[0..an]
   for i in an..n { quotient[i] = 0 }
   if an == 0 { return 0 }
-  // [reciprocal] is a division too, so it pays from three words on.
+  // [reciprocal] is a division too: it pays from about five words on, and sooner on Zen 2, whose division is slower.
   if an == 1 {
     let low = x[0]
     z[0] = low / by
