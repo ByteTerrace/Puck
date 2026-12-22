@@ -1,0 +1,1 @@
+module M enum K { a b } fn f(k: K) -> u32 { return match k { a { 1 } b { } } }

@@ -163,6 +163,10 @@ public static class Plants {
     public const string DrawnAsWritten = "drawn as written", RedrawAsCase = "redraw as a case", Blended = "blended";
     /// <summary>A walked call whose caller keeps what the callee's usual way left in the registers, and decides its own jumps by it (front/usual).</summary>
     public const string WalkedKnown = "walked known";
+    /// <summary>A jump's other way that is the cheaper one, whose saving is dropped from the estimate (front/usual).</summary>
+    public const string Clamped = "clamped";
+    /// <summary>A jump's other way weighed as if each run met the jump, also after an earlier way that leaves before it (front/usual).</summary>
+    public const string EveryJumpMet = "every jump met";
     /// <summary>Range-checker fault selectors: unscaled step range, off-by-one <c>&lt;</c> guard, rounded-down upper bound, omitted last Bernstein coefficient, omitted final loop iteration, and a write by index that reaches only the near end of the index's range. <c>LastKept</c>: after a call with a block, the variable that the block writes last counts as unchanged. <c>BlockUnseen</c>: what a fact says of the result beside a variable stands, though a block of the call wrote it.</summary>
     public const string InSteps = "in steps", GuardShort = "guard short", FactShort = "fact short", RelationShort = "relation short", BreakUnseen = "break unseen", SelfUnseen = "self unseen", MemberShort = "member short", SumUnstopped = "sum unstopped", RoundedDown = "rounded down", CoefficientShort = "coefficient short", TurnShort = "turn short", WriteShort = "write short", HoleNamed = "a hole named", LastKept = "last kept", BlockUnseen = "a block unseen";
     /// <summary>Faults of scripts: each <c>wait</c> one tick short, and a local that only the next turn of a loop reads not kept (front/scripts-plants).</summary>
@@ -196,6 +200,8 @@ public static class Plants {
     public const string NoneEqual = "none equal";
     /// <summary>A query whose `where` picks every step (front/queries).</summary>
     public const string WhereLost = "where lost";
+    /// <summary>A `match` that is a value and keeps nothing of its last arm (front/queries).</summary>
+    public const string ArmUnkept = "arm unkept";
     /// <summary>A block in a table formula that is given the first number of its counter at every element (front/given).</summary>
     public const string FirstTurn = "first turn";
     static readonly AsyncLocal<string?> now = new();

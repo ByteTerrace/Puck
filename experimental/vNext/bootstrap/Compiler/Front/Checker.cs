@@ -1068,6 +1068,7 @@ public sealed partial class Checker {
             if (value is { Type: { IsUnknown: false, HoldsView: false } type } known && IsConstant(known) && type.Pir is { IsVector: false, IsWide: false } scalar
                 && Constants(known, type) is { Length: 1 } lanes && lanes[0] is { Count: 1 } words) {
                 module.Worth[name] = Pir.Literals.Print(scalar, words[0]);
+                module.WorthBits[name] = (scalar, words[0]);
             }
         }
         foreach (var f in module.Functions.Where(Crosses)) {

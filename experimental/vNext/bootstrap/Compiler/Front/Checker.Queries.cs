@@ -124,3 +124,62 @@ public sealed partial class Checker {
         return picks is null || Plants.Has(Plants.WhereLost) ? adds.ToArray() : [new Branch(picks, adds.ToArray(), Seq<Statement>.Empty)];
     }
 }
+
+// `match` as a value: `let price = match kind { worker { 3 } spear { 5 } bow { 9 } }`. The match is bound as the
+// statement that it is, and the last expression of each arm goes into a local that is the value.
+public sealed partial class Checker {
+    /// <summary>The match whose arms are being checked as a value: the last value of each arm, by its place, and the local that they go into.</summary>
+    sealed class Valuing(HashSet<Span> ends, Ty? want) {
+        public HashSet<Span> Ends { get; } = ends;
+        public Ty? Want { get; set; } = want;
+        public Variable? Into;
+        public Range? Each;
+    }
+
+    Valuing? valuing;
+
+    /// <summary>The value of a `match` written where a value stands.</summary>
+    Expr MatchValue(Syntax s, Ty? want) {
+        if (where is Where.Shader or Where.Constant) {
+            return Bad("E002", s.Span, new("A `match` is a value in a function or a tick") { Help = "Write it in a function, and call that." }, Stand(s.Span, "0"));
+        }
+        var arms = s.Nodes.Where(n => n.Kind is SyntaxKind.Arm or SyntaxKind.Otherwise).ToList();
+        var ends = new HashSet<Span>();
+        foreach (var arm in arms) {
+            if (arm.Child(SyntaxKind.Block) is not { } block) continue;
+            // A struct: an arm without statements has no last one.
+            Syntax? last = block.Nodes.Count > 0 ? block.Nodes[^1] : null;
+            switch (last?.Kind) {
+                case SyntaxKind.Value: ends.Add(last!.Value.Span); break;
+                case SyntaxKind.Return or SyntaxKind.Break or SyntaxKind.Continue: break;
+                default:
+                    return Bad("T022", block.Span, new("Each arm of a `match` that is a value ends with its value") {
+                        Help = "End the arm with the value that the match has there, or leave with `return`.",
+                    }, Stand(Span.At(block.Span.End - 1), $" {(want is null ? "0" : Zero(want))} "));
+            }
+        }
+        var (outer, ahead) = (valuing, before);
+        var v = new Valuing(ends, want);
+        (valuing, before) = (v, null);
+        var steps = Match(s, current.Result).ToList();
+        var first = before ?? [];
+        (valuing, before) = (outer, ahead);
+        if (v.Into is null) return UnknownValue;
+        flow.Assign(v.Into);
+        var value = new Read(Whole(v.Into)) { Range = v.Each ?? v.Into.Type.Domain };
+        return new Sequence([.. first, new Declare(v.Into), .. steps], value) { Range = value.Range };
+    }
+
+    /// <summary>The last value of an arm of a `match` that is a value, put into what the match gives.</summary>
+    Statement? ArmValue(Valuing v, Syntax s) {
+        if (s.Nodes is not [var written]) return null;
+        var value = v.Want is null ? Bind(written, null) : Fit(written, v.Want);
+        if (value.Type.IsUnknown) return null;
+        v.Want ??= value.Type is Ty.Plain p ? p.Bare : value.Type;
+        if (value.Type.Bare != v.Want.Bare) value = Fit(written, v.Want);
+        v.Into ??= new Variable($"match{FunctionSymbol.Made}{s.Span.Start}", v.Want, VariableKind.Local, s.Span) { Mutable = true };
+        v.Each = v.Each is { } known ? known.Join(value.Range) : value.Range;
+        if (Plants.Has(Plants.ArmUnkept) && v.Ends.Max(e => e.Start) == s.Span.Start) return null;
+        return new Store(Whole(v.Into), value);
+    }
+}

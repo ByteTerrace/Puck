@@ -126,6 +126,7 @@ T020 Only arrays, views and vectors are indexed or sliced.
 T021 A struct value names every member without a default, and a world binds each input once.
 T022.value An expression with no value cannot be used where a value is required.
 T022.block A constant whose value is a block says its type: its last expression gives the value.
+T022.arm Each arm of a `match` that is a value ends with its value.
 T024 Atomic operations work on `u32` and `u64`, or an enum or flag set backed by either; `add` only on the integers.
 T025 Each function in an interface implementation must match the interface's parameters and return type.
 T026 A reference `&T` is to a struct, an array or a view, and is passed, never stored where it could outlive what it names.

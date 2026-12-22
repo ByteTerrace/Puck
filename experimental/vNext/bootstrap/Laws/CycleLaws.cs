@@ -7,9 +7,11 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 /// <summary>
-/// The cycles of calls that <c>src/compiler/cycles.puck</c> finds over names in a text are the ones that <see cref="Recursion.Cycles"/> finds, with the same
-/// numbers: on drawn call graphs with names of every length, calls of names that are not there, functions that call themselves, and one large graph, which
-/// both also time.
+/// The cycles of calls that <c>src/compiler/cycles.puck</c> finds over names in a text are the right ones. There is no second search to hold it against:
+/// the compiler's own search is this one. So drawn call graphs with names of every length, calls of names that are not there and functions that call
+/// themselves are judged by what a cycle is: two names lie on one exactly when each reaches the other through calls, and a name alone on one exactly when
+/// it calls itself. Then the search as the compiler asks it (<see cref="Recursion"/>) takes a chain of 20,000 functions on a thread as it comes, the
+/// compiler takes a module of 6,000 that each call the next, and one large graph is timed.
 /// </summary>
 static unsafe class CycleLaws {
     /// <summary>Takes the sizes and the addresses of the text, the names, the calls and the room for the numbers from the table at <c>t</c>.</summary>
@@ -37,27 +39,7 @@ static unsafe class CycleLaws {
 
     public static void Check() => Check(1);
 
-    /// <summary>
-    /// The stack of the thread on which the two are compared. The search in Puck takes its memory from the caller. The one in C# calls
-    /// itself once for each function of a chain, 4,400 deep for the large graph, and a thread of the runner has 1 MB on Windows.
-    /// </summary>
-    const int Stack = 64 << 20;
-
     public static void Check(int seed) {
-        Exception? thrown = null;
-        var thread = new Thread(() => {
-            try {
-                Checked(seed);
-            } catch (Exception e) {
-                thrown = e;
-            }
-        }, Stack);
-        thread.Start();
-        thread.Join();
-        if (thrown is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(thrown).Throw();
-    }
-
-    static void Checked(int seed) {
         static IEnumerable<string> Under(string folder) => Directory.GetFiles(Path.Combine(Paths.Root, folder), "*.puck", SearchOption.AllDirectories).Order(StringComparer.Ordinal);
         var made = new Session().Compile([new Source("entered.puck", Entered), .. Under("src/std").Concat(Under("src/compiler")).Select(f => new Source(f, File.ReadAllText(f)))], false);
         Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics.Take(5)));
@@ -75,26 +57,32 @@ static unsafe class CycleLaws {
         Assert.True(Run(native, name, twice).Count == -2, "a name that stands twice is taken");
         // A word of work short is refused.
         Assert.True(Run(native, name, Graph.Drawn(new Random(seed), 30, 90), short_: true).Count == -2, "work a word short is taken");
+        // A chain: each function calls the next and the last one the first, which is one cycle of all of them. The search that the
+        // compiler asks takes it on this thread, however small its stack: nothing in it calls itself once for each function.
+        var chain = Enumerable.Range(0, Chain).Select(i => $"link{i}").ToList();
+        var links = new Recursion(chain, f => [chain[(int.Parse(f.AsSpan(4), System.Globalization.CultureInfo.InvariantCulture) + 1) % Chain]], _ => false);
+        Assert.True(chain.All(f => links.Cycle(f) == 1 && links.Proved(f) == 1), $"a chain of {Chain} functions that closes is one cycle");
+        var open = new Recursion(chain, f => f == chain[^1] ? [] : [chain[int.Parse(f.AsSpan(4), System.Globalization.CultureInfo.InvariantCulture) + 1]], _ => false);
+        Assert.True(open.IsEmpty, $"a chain of {Chain} functions that does not close has no cycle");
+        // And the compiler takes a module of such a chain whole: nothing on the way of a module calls itself once for each function of it.
+        var text = new StringBuilder("module Chain\n");
+        for (var i = 0; i < Whole - 1; i++) text.Append($"fn a{i}(x: u8) -> u8 {{ return a{i + 1}(x = x) }}\n");
+        text.Append($"fn a{Whole - 1}(x: u8) -> u8 {{ return x }}\nexport fn first(x: u8) -> u8 {{ return a0(x = x) }}\n");
+        var whole = new Session().Compile([new Source("chain.puck", text.ToString())], false);
+        Assert.True(whole.Succeeded, $"a module of {Whole} functions that each call the next: {string.Join('\n', whole.Diagnostics.Take(3))}");
         var large = Graph.Drawn(new Random(seed), 20000, 60000);
-        cycles += Agree(native, name, large, $"seed {seed}, the large graph");
-        var (puck, sharp) = (Run(native, name, large, 20).Micros, Timed(() => Recursion.Cycles(large.Names, large.Next)));
-        Console.WriteLine($"compiler/cycles: seed {seed}; {graphs + 1} graphs agree on {cycles} cycles. {large.Names.Count} names and {large.Calls.Count} calls take {puck:0} us in Puck and {sharp:0} us in C#");
+        var (count, _, micros) = Run(native, name, large, 20);
+        Assert.True(count >= 0, $"seed {seed}, the large graph: refused with {count}");
+        Console.WriteLine($"compiler/cycles: seed {seed}; {graphs} graphs have the cycles that reaching each other gives, {cycles} in all; chains of {Chain} take no stack, nor does a module of {Whole}. {large.Names.Count} names and {large.Calls.Count} calls take {micros:0} us");
     }
 
-    static double Timed(Action run) {
-        var best = double.MaxValue;
-        for (var i = 0; i < 20; i++) {
-            var clock = Stopwatch.StartNew();
-            run();
-            best = Math.Min(best, clock.Elapsed.TotalMicroseconds);
-        }
-        return best;
-    }
+    /// <summary>The functions of the chain: more than a thread of 1 MB holds calls of a search that calls itself for each.</summary>
+    const int Chain = 20000;
+    /// <summary>The functions of the chain that the compiler takes as a module: fewer, as it takes seconds, and still more than such a thread held.</summary>
+    const int Whole = 6000;
 
     /// <summary>Names, and calls between them by name: a callee may be no name of the graph.</summary>
     sealed record Graph(List<string> Names, List<(string Caller, string Callee)> Calls) {
-        readonly ILookup<string, string> next = Calls.ToLookup(c => c.Caller, c => c.Callee, StringComparer.Ordinal);
-
         public static Graph Drawn(Random random, int names, int calls) {
             var all = Enumerable.Range(0, names).Select(i => random.Next(4) switch {
                 0 => $"f{i}",
@@ -110,21 +98,34 @@ static unsafe class CycleLaws {
             }
             return new(all, edges);
         }
-
-        public IEnumerable<string> Next(string name) => next[name];
     }
 
-    /// <summary>The numbers both give the names, and how many cycles there are.</summary>
+    /// <summary>Holds the numbers that the search gives against what each name reaches, and returns how many cycles there are.</summary>
     static int Agree(Native native, string name, Graph graph, string what) {
-        var cycles = Recursion.Cycles(graph.Names, graph.Next);
         var (count, numbers, _) = Run(native, name, graph);
         Assert.True(count >= 0, $"{what}: refused with {count}");
-        for (var i = 0; i < graph.Names.Count; i++) {
-            var expected = cycles.GetValueOrDefault(graph.Names[i]);
-            Assert.True(numbers[i] == expected, $"{what}: `{graph.Names[i]}` is on cycle {numbers[i]} in Puck and on {expected} in C#");
+        var n = graph.Names.Count;
+        var place = Enumerable.Range(0, n).ToDictionary(i => graph.Names[i], StringComparer.Ordinal);
+        // Which name reaches which through one call or more (Warshall, 1962).
+        var reaches = new bool[n, n];
+        foreach (var (caller, callee) in graph.Calls) {
+            if (place.TryGetValue(callee, out var to)) reaches[place[caller], to] = true;
         }
-        var most = cycles.Count == 0 ? 0 : cycles.Values.Max();
-        Assert.True(count == most, $"{what}: {count} cycles in Puck and {most} in C#");
+        for (var k = 0; k < n; k++) {
+            for (var i = 0; i < n; i++) {
+                if (!reaches[i, k]) continue;
+                for (var j = 0; j < n; j++) reaches[i, j] |= reaches[k, j];
+            }
+        }
+        for (var i = 0; i < n; i++) {
+            Assert.True(numbers[i] != 0 == reaches[i, i], $"{what}: `{graph.Names[i]}` is on cycle {numbers[i]} and {(reaches[i, i] ? "reaches" : "does not reach")} itself");
+            for (var j = 0; j < i; j++) {
+                var together = reaches[i, j] && reaches[j, i];
+                Assert.True((numbers[i] != 0 && numbers[i] == numbers[j]) == together, $"{what}: `{graph.Names[i]}` and `{graph.Names[j]}` are on cycles {numbers[i]} and {numbers[j]} and {(together ? "reach" : "do not reach")} each other");
+            }
+        }
+        var found = numbers.Where(x => x != 0).Distinct().Count();
+        Assert.True(count == found && numbers.All(x => x <= count), $"{what}: it counts {count} cycles and numbers {found}");
         return (int)count;
     }
 

@@ -71,8 +71,27 @@ public static class Bodies {
             }
             return text.ToString();
         }
+        // What a function calls is done before it, from a list and not by a call for each function of a chain, which
+        // for a chain of thousands would not fit the stack. A cycle waits for what its functions call outside it.
+        var waiting = new Stack<Function>();
         foreach (var f in m.Functions) {
-            One(f);
+            waiting.Push(f);
+            while (waiting.Count > 0) {
+                var next = waiting.Peek();
+                if (bodies.ContainsKey(next.Name)) {
+                    waiting.Pop();
+                    continue;
+                }
+                var cycle = recursion.Cycle(next.Name);
+                var first = (cycle == 0 ? [next] : cycles[cycle]).SelectMany(Uses)
+                    .Where(name => functions.ContainsKey(name) && !bodies.ContainsKey(name) && (cycle == 0 || recursion.Cycle(name) != cycle)).Distinct(StringComparer.Ordinal).ToList();
+                if (first.Count == 0) {
+                    waiting.Pop();
+                    One(next);
+                } else {
+                    foreach (var name in first) waiting.Push(functions[name]);
+                }
+            }
         }
         return bodies;
     }

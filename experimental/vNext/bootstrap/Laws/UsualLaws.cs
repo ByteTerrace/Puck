@@ -3,7 +3,7 @@ using Puck.Compiler;
 namespace Puck.Laws;
 
 // Verifies `workload` block timing (spec/lang.md, "Documentation"): constant call arguments are inlined,
-// drawn parameters stay dynamic, and loop iterations follow sampled cases. Each of 4 injected faults must fail.
+// drawn parameters stay dynamic, and loop iterations follow sampled cases. Each of 6 injected faults must fail.
 public static class UsualLaws {
     // `apart` divides by `to` unless a constant `to` folds to a mask. `near` pairs a sampled branch condition with a loop so it stays a jump.
     const string Text = """
@@ -88,6 +88,37 @@ public static class UsualLaws {
         workload seldom(y: u64 in 0..1000) { choose(y = y, z = y / 999) }
 
         workload always(y: u64 in 0..1000) { choose(y = y, z = y / 999 + 1) }
+
+        // Twelve divisions taken in 45 and in 55 of a hundred cases: the two cost a tenth of the divisions apart, not half of them, when the share passes
+        // one half and the dear way becomes the usual one.
+        fn split(x: u64, dear: bool) -> u64 {
+          if dear {
+            var s = x
+            for i in 0..12 { s = wrap(s + x / (s % 7 + 3)) }
+            return s
+          }
+          return wrap(x + 1)
+        }
+
+        workload under(x: u64 in 0..1000) { split(x = x, dear = x < 450) }
+
+        workload over(x: u64 in 0..1000) { split(x = x, dear = x < 550) }
+
+        workload cheap(x: u64 in 0..1000) { split(x = x, dear = x < 1) }
+
+        workload dear(x: u64 in 0..1000) { split(x = x, dear = x < 999) }
+
+        // Half the cases leave at the first test and a quarter at the second; the last quarter takes the divisions. What the first way saves is
+        // not saved again by the second, which those runs never meet.
+        fn exits(x: u64) -> u64 {
+          if x % 2 == 0 { return x }
+          if x % 4 == 1 { return wrap(x + 1) }
+          var s = x
+          for i in 0..12 { s = wrap(s + x / (s % 7 + 3)) }
+          return s
+        }
+
+        workload(x: u64 in 0..1000) { exits(x = x) }
         """;
 
     static Dictionary<string, Usuals.Priced> Priced() {
@@ -120,12 +151,18 @@ public static class UsualLaws {
         var apart = Apart();
         var (seldom, always) = (apart["choose seldom"], apart["choose always"]);
         if (seldom.Usual * 3 > always.Usual * 2) return $"divisions taken once in a thousand cases cost `choose` {seldom.Usual} ps, against {always.Usual} ps when they are always taken";
+        // The estimate is the mean over the ways: it moves with the share, and does not jump where the usual way changes.
+        var (under, over, cheap, dear) = (all["split under"].Usual, all["split over"].Usual, all["split cheap"].Usual, all["split dear"].Usual);
+        // A quarter of the divisions, near enough.
+        var exits = all["exits"].Usual;
+        if (exits < 0.15 * dear || exits > 0.4 * dear) return $"`exits` costs {exits} ps, with the divisions in a quarter of its cases; `split` with them always costs {dear} ps";
+        if (dear <= cheap || (double)over - under > 0.3 * (dear - cheap)) return $"`split` costs {under} ps with the divisions in 45 cases of a hundred and {over} ps with them in 55, and {cheap} to {dear} ps from none to all";
         return "";
     }
 
     public static void Usual() {
         Assert.Equal("", Wrong(), "usual blocks");
-        foreach (var plant in new[] { Plants.DrawnAsWritten, Plants.RedrawAsCase, Plants.Blended, Plants.WalkedKnown }) {
+        foreach (var plant in new[] { Plants.DrawnAsWritten, Plants.RedrawAsCase, Plants.Blended, Plants.WalkedKnown, Plants.Clamped, Plants.EveryJumpMet }) {
             Plants.Now = plant;
             try {
                 Assert.True(Wrong() != "", $"test did not catch injected fault: {plant}");
@@ -133,6 +170,6 @@ public static class UsualLaws {
                 Plants.Now = null;
             }
         }
-        Console.WriteLine($"front/usual: 8 blocks estimated independently; 4 injected faults caught");
+        Console.WriteLine($"front/usual: 13 blocks estimated independently; 6 injected faults caught");
     }
 }
