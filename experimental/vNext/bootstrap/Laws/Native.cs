@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Puck.Compiler;
 using Puck.Compiler.X64;
 using Puck.Formats;
 using Puck.Pir;
@@ -39,7 +40,8 @@ public sealed unsafe partial class Native : IDisposable {
 
     // Links modules once and returns a factory that maps a fresh set of data cells per instance.
     public static Func<Native> Linked(IReadOnlyList<Module> modules, string[] roots) {
-        var whole = Linker.Merge(modules);
+        // A function that takes behaviour has no code before a version of it is made for each caller.
+        var whole = Bodies.Linked(Linker.Merge(modules), roots, _ => null);
         var code = Linker.Compile(whole, roots, true);
         var takes = Takes(whole);
         return () => new Native(takes, code, code.Imports.ToDictionary(i => i.Name, i => NativeLibrary.GetExport(NativeLibrary.Load(i.Library), i.Symbol)));
