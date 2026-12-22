@@ -66,7 +66,8 @@ MARK = re.compile(r'^(<<<<<<<|>>>>>>>) ', re.M)
 CALL = re.compile(r'\b(?:stop|never|unproved|later|Known|Later)\(|\bwhy = ')
 ENUM = re.compile(r'(export enum Reason: u16 \{\n)(.*?)(^\}\n)', re.S | re.M)
 ROWS = re.compile(r'(const rows: \[Row\] = \[\n)(.*?)(^\]\n)', re.S | re.M)
-ROW = re.compile(r'^\s*\(\.(\w+), ("(?:[^"\\]|\\.)*"), (true|false)\)', re.M)
+# The formatter breaks a row that is too long over several lines.
+ROW = re.compile(r'\(\s*\.(\w+),\s*("[^"]*"),\s*(?:true|false)\s*\)')
 
 
 def read(path):
@@ -128,6 +129,10 @@ class Reasons:
             # Of two branches that each took the same number, the second one gets another.
             if m[1] not in self.numbers and int(m[2]) not in self.numbers.values():
                 self.numbers[m[1]] = int(m[2])
+        # A variant without a row would be lost without a word.
+        lost = set(re.findall(r'^\s*(\w+) = \d+', ENUM.search(text)[2], re.M)) - set(self.names.values())
+        if lost:
+            raise SystemExit(f'reasons.py: no row was found for {", ".join(sorted(lost))}')
 
     def add(self, words):
         name = variant(words)

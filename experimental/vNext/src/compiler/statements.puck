@@ -21,6 +21,7 @@ import Leads
 import Locals
 import Learned
 import Matches
+import Natives
 import Numbers
 import Pir
 import Places
@@ -1381,12 +1382,12 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   let nth = c.loops
   var first = if is_typed then Expressions.fitted(&c, low, type) else Expressions.expression(&c, low, Checking.Want())
   var end = if is_typed then Expressions.fitted(&c, high, type)
-      else Expressions.expression(&c, high, Expressions.beside(Checking.Want(), first))
+      else Expressions.expression(&c, high, Natives.beside(Checking.Want(), first))
   if not is_typed {
     if Numbers.is_bare(first) and Numbers.is_bare(end) {
       first = Numbers.settled(&c, first, if min(first.range.low, end.range.low) < 0 then .i32 else .u32, low)
     }
-    let both = Expressions.pair(&c, first, end, false, high)
+    let both = Natives.pair(&c, first, end, false, high)
     first = both.a
     end = both.b
     type = Checking.Said(type = first.type, kind = first.kind, limits = Bounds.full(first.kind))
