@@ -15,6 +15,7 @@ import Checking
 import Evaluator
 import Interfaces
 import Kinds
+import Optionals
 import Pens
 import Pir
 import Records
@@ -48,7 +49,7 @@ positional fn see(c: &Checking.Checking, module: u32) {
 /// The number of the name `home.name`.
 export positional fn under(c: &Checking.Checking, home: [u8], name: [u8]) -> u32 {
   let line = stack(Texts.Writer)
-  line.to = c.kept.many(length(home) + length(name) + 1)
+  line.to = c.kept.zeros(length(home) + length(name) + 1)
   line.write(home)
   line.write(".")
   line.write(name)
@@ -67,7 +68,7 @@ positional fn show(c: &Checking.Checking, one: Checking.Shown) {
     return
   }
   let all = face.types
-  let types: &[Known] = c.kept.many(length(all))
+  let types: &[Known] = c.kept.zeros(length(all))
   for k in 0..min(length(types), length(all)) { types[k] = type(&c, all[k], types[0..k]) }
   for it in face.exported {
     let name = under(&c, one.module, all[it].name else "")
@@ -93,7 +94,7 @@ positional fn later(c: &Checking.Checking, name: u32, why: [u8]) {
 struct Later { form: Interfaces.Form what: [u8] }
 
 const forms: [Later] = [
-  Later(form = .named, what = "enums"),
+  Later(form = .named, what = "optional values"),
   Later(form = .optional, what = "optional values"),
   Later(form = .view, what = "views"),
   Later(form = .reference, what = "references"),
@@ -111,6 +112,11 @@ const forms: [Later] = [
 positional fn type(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) -> Known {
   if it.form == .number or it.form == .ranged { return plain(&c, it) }
   if it.form == .record or it.form == .begun { return record(&c, it, before) }
+  if it.form == .named and it.marks != Interfaces.is_optional { return choice(&c, it) }
+  if it.form == .optional {
+    let of = before[it.of] else Known()
+    return if of.why == "" then Known(type = Optionals.type_of(&c, of.type)) else of
+  }
   // A function that gives nothing gives this.
   if it.form == .special and it.name == "none" { return Known() }
   for one in forms { if one.form == it.form { return Known(why = one.what) } }
@@ -146,7 +152,7 @@ positional fn record(c: &Checking.Checking, it: Interfaces.Type, before: [Known]
     return Known(why = "members with earlier names")
   }
   if it.home == "" { return Known(why = "types of another kind") }
-  let parts: &[Types.Part] = c.kept.many(length(it.members))
+  let parts: &[Types.Part] = c.kept.zeros(length(it.members))
   for k in 0..min(length(parts), length(it.members)) {
     let one = it.members[k]
     let own = before[one.type] else Known()
@@ -167,9 +173,41 @@ positional fn record(c: &Checking.Checking, it: Interfaces.Type, before: [Known]
   )
 }
 
+// An enum or a set of flags.
+positional fn choice(c: &Checking.Checking, it: Interfaces.Type) -> Known {
+  if any(for one in it.variants { one.type != 0 }) { return Known(why = "enums that hold values") }
+  if any(for one in it.variants { length(one.was) > 0 }) { return Known(why = "variants with earlier names") }
+  if it.home == "" { return Known(why = "types of another kind") }
+  let parts = variants(&c, it.variants)
+  let retired = variants(&c, it.retired)
+  see(&c, c.name(it.home))
+  let types = &c.types[0] else { return Known() }
+  return Known(
+    type = c.entered(Types.Type(
+      form = .choice,
+      kind = kind_of(it.kind),
+      marks = if it.marks == Interfaces.is_set then .set
+          else if it.marks == Interfaces.is_numbered then .numbered
+          else .none,
+      name = c.run(it.name),
+      home = c.run(it.home),
+      parts = types.enter_parts(parts),
+      retired = types.enter_parts(retired),
+    )),
+  )
+}
+
+positional fn variants(c: &Checking.Checking, all: [Interfaces.Variant]) -> [Types.Part] {
+  let parts: &[Types.Part] = c.kept.zeros(length(all))
+  for k in 0..min(length(parts), length(all)) {
+    parts[k] = Types.Part(name = c.run(all[k].name), number = c.limit(all[k].number))
+  }
+  return parts
+}
+
 // The run of [lanes], as [Types.Part.start].
 positional fn run(c: &Checking.Checking, lanes: [Interfaces.Lane]) -> u32 {
-  let bytes: &[u8] = c.kept.many(16 * length(lanes))
+  let bytes: &[u8] = c.kept.zeros(16 * length(lanes))
   for k in 0..length(lanes) {
     let to = &bytes[16 * k..16 * k + 16] else { break }
     store(u64, to[0..8], lanes[k].low)
@@ -198,6 +236,10 @@ positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function
   )
   for k in 0..length(it.takes) {
     let type = (types[it.takes[k]] else Known()).type
+    if Optionals.is_one(&c, type) {
+      later(&c, name, "optional values")
+      return
+    }
     c.kept.push(&c.params, Checking.Param(name = c.name(it.names[k] else ""), type = Records.said(&c, type)))
   }
   c.mean(name, .function, c.kept.put(&c.functions, own))

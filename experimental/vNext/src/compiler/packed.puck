@@ -49,11 +49,10 @@ struct Windows { all: Lists.List(Window) members: &[Member] }
 /// alone or write alone, with no access between them but those of other windows. It reads and writes the same bytes. In
 /// code of a node the four lanes are then one access, whose lanes have no order among them (`spec/pir.md` §3.4).
 export positional fn widen(c: &Edited.Code) {
-  let room = &c.room.arena.source
   let order = c.order(0)
   if not any(for at in order { is_of_lanes(&c, at) }) { return }
   // 1 for a word that only fills lanes of vectors of four, 2 for one that something else reads too.
-  let fills = room([u8; c.values.count], &room) else { return }
+  let fills: &[u8] = c.room.zeros(c.values.count)
   for at in order {
     let whole = c.step(at).op == .vector
     let made = c.type(c.result(at))
@@ -64,7 +63,7 @@ export positional fn widen(c: &Edited.Code) {
     }
   }
   let w = stack(Windows)
-  w.members = room([Member; c.steps.count], &room) else { return }
+  w.members = c.room.zeros(c.steps.count)
   for region in 0..c.regions.count {
     gather(&c, &w, region, true, fills)
     gather(&c, &w, region, false, fills)
@@ -428,12 +427,11 @@ export positional fn tabulate(c: &Edited.Code, has: bool) -> bool {
   let order = c.order(0)
   if not any(for at in order { is_bitwise(&c, at) }) { return false }
   c.copies = 0
-  let room = &c.room.arena.source
   let l = stack(Logic)
   // The tables of an operation are fewer than its inputs. Each is a new value, and so is each of a try.
-  l.uses = room([u32; c.values.count], &room) else { return false }
-  l.nodes = room([u32; c.values.count], &room) else { return false }
-  l.free = room([bool; c.values.count], &room) else { return false }
+  l.uses = c.room.zeros(c.values.count)
+  l.nodes = c.room.zeros(c.values.count)
+  l.free = c.room.zeros(c.values.count)
   c.room.push(&l.groups, Group())
   for at in order { for v in c.reads(at) { if v < length(l.uses) { wrap(l.uses[v] += 1) } } }
   find_free(&c, &l.free)
@@ -808,8 +806,8 @@ positional fn find_free(c: &Edited.Code, free: &[bool]) {
   // The steps in their order, to go through them from the last to the first: what reads a mask comes behind it.
   let order = c.order(0)
   var found = false
-  let absorbed = room([bool; length(free)], &c.room.arena.source) else { return }
-  let halves = room([bool; c.steps.count], &c.room.arena.source) else { return }
+  let absorbed: &[bool] = c.room.zeros(length(free))
+  let halves: &[bool] = c.room.zeros(c.steps.count)
   for at in order {
     let step = c.step(at)
     let type = c.type(c.result(at))
@@ -827,7 +825,7 @@ positional fn find_free(c: &Edited.Code, free: &[bool]) {
     }
   }
   if not found { return }
-  let kept = room([bool; length(free)], &c.room.arena.source) else { return }
+  let kept: &[bool] = c.room.zeros(length(free))
   for k in 0..length(order) {
     let at = order[length(order) - 1 - k]
     let value = c.result(at)

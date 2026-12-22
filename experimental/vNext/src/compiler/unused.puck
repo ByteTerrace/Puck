@@ -24,10 +24,9 @@ export positional fn acts(c: &Edited.Code, at: u32) -> bool {
 
 /// Takes out all steps in [c] whose results nothing needs, and the results that branches and loops then give nobody.
 export positional fn remove(c: &Edited.Code) {
-  let room = &c.room.arena.source
   let n = stack(Needed)
-  n.steps = room([bool; c.steps.count], &room) else { return }
-  n.values = room([bool; c.values.count], &room) else { return }
+  n.steps = c.room.zeros(c.steps.count)
+  n.values = c.room.zeros(c.values.count)
   let order = c.order(0)
   for at in order { if acts(&c, at) { need(&c, &n, at) } }
   for k in 0..nowhere {

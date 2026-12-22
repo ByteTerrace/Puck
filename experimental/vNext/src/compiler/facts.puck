@@ -353,6 +353,10 @@ positional fn goes_on(f: &Facts, c: &Edited.Code, at: u32, p: u32, next: u32, st
   let condition = c.end_read(c.step(at).region, c.step(at).operands.count)
   let asks = f.asked(&c, at, condition, next, deepest)
   if asks.limit == nowhere { return }
+  // One that is another number each turn says nothing of the turn before.
+  let body = c.step(at).region
+  let moves = c.within(c.maker(asks.limit), body) and constant(&c, asks.limit) == none
+  if moves or any(for one in c.params(body) { one == asks.limit }) { return }
   let limit = f.term(&c, c.stand(asks.limit))
   if (f.decided(asks.op, start, limit, not c.type(p).kind.is_signed()) else false) {
     f.compare(asks.op, Term(of = p), limit, &c.room)
@@ -454,7 +458,7 @@ positional fn gained(
   return unknown
 }
 
-// A comparison with something from outside of a loop. [ends] is one for a way that takes no other turn.
+// A comparison that a loop goes on by. [ends] is one for a way that takes no other turn.
 struct Asked { op: Pir.Op = .nothing limit: u32 = nowhere ends: bool = false }
 
 /// The most turns of the loop [at], which carries [slots], that the range of a counter allows: the condition for
@@ -522,9 +526,6 @@ positional fn asked(
     return Asked()
   }
   let body = c.step(at).region
-  if (c.within(c.maker(limit), body) and constant(&c, limit) == none) or any(for p in c.params(body) { p == limit }) {
-    return Asked()
-  }
   if value != nowhere {
     if f.on_way(value) != f.on_way(first) { return Asked() }
   } else {

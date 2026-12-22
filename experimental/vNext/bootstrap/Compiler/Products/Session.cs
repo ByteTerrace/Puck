@@ -27,8 +27,10 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
     public Pieces FunctionPieces { get; } = pieces ?? new();
     /// <summary>Test-only: receives each check that could reuse cached bodies, with its messages and the same check made from nothing.</summary>
     public Action<ModuleSymbol, IReadOnlyList<Diagnostic>, Func<(ModuleSymbol Module, IReadOnlyList<Diagnostic> Said)>>? Rechecks { get; init; }
-    /// <summary>Test-only: receives each world that was composed, what <see cref="Orders"/> says for it, and its plan.</summary>
-    internal Action<WorldSymbol, byte[], byte[]>? Composed { get; init; }
+    /// <summary>Test-only: receives each world that was composed, the modules, the worlds, what <see cref="Orders"/> says for it, and its plan or what was found.</summary>
+    internal Action<Syntax, IReadOnlyDictionary<string, ModuleInterface?>, IReadOnlyDictionary<string, Syntax>, byte[], WorldProduct?, Diagnostics>? Composed { get; init; }
+    /// <summary>Test-only: receives each world that was checked, the modules, the worlds, and what was found.</summary>
+    internal Action<Syntax, IReadOnlyDictionary<string, ModuleInterface?>, IReadOnlyDictionary<string, Syntax>, Diagnostics>? CheckedWorld { get; init; }
     /// <summary>Test-only: generates the code of each module before the next one is checked, and not beside it.</summary>
     public bool InOrder { get; init; }
 
@@ -253,6 +255,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
             }
             var d = new Diagnostics();
             checkedWorlds.Add((name, stages.Run("check", () => WorldChecker.Check(syntax, d, faces, worlds))));
+            CheckedWorld?.Invoke(syntax, faces, worlds, d);
             errors.AddRange(d.All);
         }
         if (compose && !errors.Any) {
@@ -268,9 +271,10 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                         d.Add(no.Code, world.Source, i.Span, no.Text);
                     }
                 }
-                if (!d.Any && stages.Run("link", () => Composer.Compose(world, products, made, old, d, Cuts)) is { } plan) {
-                    planned.Add(plan);
-                    Composed?.Invoke(world, Orders.Of(world, products, made, old.FirstOrDefault(), Cuts), plan.Plan.Encode());
+                if (!d.Any) {
+                    var plan = stages.Run("link", () => Composer.Compose(world, products, made, old, d, Cuts));
+                    if (plan is not null) planned.Add(plan);
+                    Composed?.Invoke(world.Syntax, faces, worlds, Orders.Of(world, products, made, old.FirstOrDefault(), Cuts), plan, d);
                 }
                 errors.AddRange(d.All);
             }
