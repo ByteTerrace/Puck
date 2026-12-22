@@ -10,9 +10,10 @@ public sealed record WorldProduct(string World, Plan Plan, FrameProgram? Frame, 
     public IReadOnlyDictionary<string, string> Modules { get; init; } = new Dictionary<string, string>();
     /// <summary>Compiled module of each instance key, specialized with the numbers that the world supplies. Empty for a plan that was loaded.</summary>
     public IReadOnlyDictionary<string, ModuleProduct> Made { get; init; } = new Dictionary<string, ModuleProduct>();
-    /// <summary>Estimates the longest tick in picoseconds of each ticking instance with number inputs, including defaults, on the Steam Deck.</summary>
+    /// <summary>Estimates the longest tick of each ticking instance with number inputs, including defaults, on the Steam Deck, as <see cref="Longest"/> does.</summary>
     public Func<IReadOnlyList<(string Key, string Module, ulong Time)>> Ticks { get; init; } = () => [];
-    /// <summary>Estimates the longest tick in picoseconds on a core, once for each. The usual one is what a play says (<see cref="Usuals.Ticked"/>).</summary>
+    /// <summary>Estimates the longest tick in picoseconds on a core, once for each, or <c>ulong.MaxValue</c> where nobody knows how often a loop or a recursion in it goes on. The usual
+    /// one is what a play says (<see cref="Usuals.Ticked"/>).</summary>
     /// <remarks>No plan holds an estimate. It takes longer than all the rest of an edit, so only a command that prints one makes it.</remarks>
     public Func<X64.Core, int, ulong> Longest { get; init; } = (_, _) => 0;
     public LayoutDescriptor Layout(Digest hash) => Layouts.TryGetValue(hash, out var d) ? d : throw new KeyNotFoundException($"Plan for world `{World}` does not reference layout `{hash}`");
@@ -146,18 +147,22 @@ public static class Composer {
         }
         // Aggregate tick time and stack depth across bound callees (spec/budget.md §2).
         ModuleProduct? Bound(ModuleProduct m, Pir.External e) => modules.Values.FirstOrDefault(x => x.Name == e.Library || x.Implements == e.Library) is { } x ? Target(m, x.Interface.BindingHash) : null;
-        // Memoize the estimated tick per kind and number of cores.
-        var timed = new Dictionary<(X64.Core, int), Dictionary<ModuleProduct, Cost>>();
+        // Memoize the longest time per function, kind and number of cores. Each is asked with estimators of its own, which say whether it has a limit.
+        var timed = new Dictionary<ModuleProduct, Dictionary<(string, X64.Core, int), ulong>>(ReferenceEqualityComparer.Instance);
         var ticked = new Dictionary<(X64.Core, int), ulong>();
-        Cost Timed(ModuleProduct m, X64.Core core, int cores = 1) {
-            var costs = timed.TryGetValue((core, cores), out var known) ? known : timed[(core, cores)] = new(ReferenceEqualityComparer.Instance);
-            return costs.TryGetValue(m, out var cost) ? cost : costs[m] = new(m.Machine!, core) { Cores = cores, Others = e => Bound(m, e) is { } x ? Timed(x, core, cores) : null };
+        ulong Timed(ModuleProduct m, string function, X64.Core core, int cores) {
+            var times = timed.TryGetValue(m, out var all) ? all : timed[m] = [];
+            if (times.TryGetValue((function, core, cores), out var known)) return known;
+            var costs = new Dictionary<ModuleProduct, Cost>(ReferenceEqualityComparer.Instance);
+            Cost Of(ModuleProduct m) => costs.TryGetValue(m, out var cost) ? cost : costs[m] = new(m.Machine!, core) { Cores = cores, Others = e => Bound(m, e) is { } x ? Of(x) : null };
+            var time = Of(m).Time(function, true);
+            return times[(function, core, cores)] = Of(m).IsEndless ? ulong.MaxValue : time;
         }
         ulong Longest(X64.Core core, int cores) {
             if (ticked.TryGetValue((core, cores), out var known)) return known;
-            var ticks = world.Instances.Aggregate(0UL, (sum, i) => made[i.Key] is { Tick: not Block.None } m ? X64.Pipeline.Saturated(sum, Timed(m, core, cores).Time("tick", true)) : sum);
+            var ticks = world.Instances.Aggregate(0UL, (sum, i) => made[i.Key] is { Tick: not Block.None } m ? X64.Pipeline.Saturated(sum, Timed(m, "tick", core, cores)) : sum);
             // The longest tick decides a question of every world that can ask.
-            return ticked[(core, cores)] = answers.Aggregate(ticks, (sum, a) => X64.Pipeline.Saturated(sum, (ulong)UInt128.Min((UInt128)Timed(made[a.Instance], core, cores).Time(a.Function + FunctionSymbol.Asked, true) * (a.Later ? 1 + a.Askers : a.Askers), ulong.MaxValue)));
+            return ticked[(core, cores)] = answers.Aggregate(ticks, (sum, a) => X64.Pipeline.Saturated(sum, (ulong)UInt128.Min((UInt128)Timed(made[a.Instance], a.Function + FunctionSymbol.Asked, core, cores) * (a.Later ? 1 + a.Askers : a.Askers), ulong.MaxValue)));
         }
         ulong Deepest(Func<X64.Tiered<X64.MachineCode>, X64.MachineCode> end) {
             var stacks = new Dictionary<X64.PlacedFunction, ulong>(ReferenceEqualityComparer.Instance);
@@ -269,7 +274,7 @@ public static class Composer {
         return new WorldProduct(world.Name, plan, frame, bytes, layouts) {
             Made = made,
             Dropped = dropped, Modules = world.Instances.ToDictionary(i => i.Key, i => i.Module, StringComparer.Ordinal),
-            Ticks = () => world.Instances.Where(i => made[i.Key] is { Tick: not Block.None, Interface.Numbers.Count: > 0 }).Select(i => (i.Key, i.Module, Timed(made[i.Key], X64.Zen2.Core).Time("tick", true))).ToArray(),
+            Ticks = () => world.Instances.Where(i => made[i.Key] is { Tick: not Block.None, Interface.Numbers.Count: > 0 }).Select(i => (i.Key, i.Module, Timed(made[i.Key], "tick", X64.Zen2.Core, 1))).ToArray(),
             Longest = Longest,
         };
     }
