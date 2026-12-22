@@ -65,7 +65,6 @@ export struct Query {
   mark: Learned.Mark = Learned.Mark(0, 0, 0, 0)
   picked: Learned.Mark = Learned.Mark(0, 0, 0, 0)
   picks: Checking.Found = Checking.Found()  /// What `where` asks.
-  guesses: bool = false      /// Whether that hangs on data.
   inner: u32 = nowhere       /// The region of a turn, around what `where` picks.
   meanings: u32 = 0
   locals: u32 = 0
@@ -230,7 +229,7 @@ export positional fn close(
     c.draft.end(no, Pir.Step(op = .yield), rows(&c, q.into.value, q.seen.value))
     now = c.draft.value(type, Bounds.full(kind), label)
     saw = if is_two then c.draft.value(bools, Bounds.full(.bool), second) else nowhere
-    let _ = c.draft.branch(q.picks.value, yes, no, rows(&c, now, saw), if q.guesses then .guessed else .learnt)
+    let _ = c.draft.branch(q.picks.value, yes, no, rows(&c, now, saw), .learnt)
   }
   let from = c.args.count
   var last = nowhere
