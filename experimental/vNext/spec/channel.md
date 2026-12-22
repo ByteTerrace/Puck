@@ -21,7 +21,7 @@ Keep this transport on a trusted LAN.
 | plain | `200` with the head manifest and `ETag: "<name>"`, or `404` when empty |
 | `If-None-Match: "<name>"` and `Prefer: wait=25` | holds up to 25 s until the head changes (`200`), else `304 Not Modified` with `ETag: "<name>"` and `Preference-Applied: wait=25` |
 
-Clients verify every head ([release §3](release.md)). Without a wait, a matching tag gives `304` immediately.
+Without a wait, a matching tag gives `304` immediately.
 
 ## 3. Publishing a head: `PUT /c/<channel>/head`
 
@@ -46,10 +46,10 @@ against the new parent.
 | `HEAD` | `200` with `Content-Length` and no body, or `404` |
 | `PUT` | hashes the body: `201` stored, `200` already present, `422` hash mismatch, `413` over limit |
 
-The stub uses these rules when fetching into its local store. What it keeps of its own goes to `saves/` and is never fetched or served ([release §4](release.md)).
+The stub uses these rules when fetching into its local store.
 
 - Connect, send and receive waits share 10 s per request. Each poll costs at most 100 ms even across suspension.
-  A long poll adds its wait until the first byte arrives. Receiving earns back time at 4 KiB/s up to 10 s.
+  Receiving earns back time at 4 KiB/s up to 10 s.
   Progress has no total deadline. A stalled pre-launch check falls back to the installed release.
 - Refuse lengths over the manifest size (1 MiB for unsized manifests and certificates) before keeping bytes.
   Hash each download before publishing it. Even with an unchanged head, recheck stored bytes against their names
@@ -89,6 +89,6 @@ the channel (`REL11`–`REL13`). A consumer must also match the key it computed 
 - `POST` stores one [report](input.md#6-prepare-switch-and-report). Return
   `201` with `Location: /r/<channel>/<n>` in arrival order starting at 1.
 - `GET /r/<channel>/<n>` returns that report.
-- `GET /r/<channel>?after=<n>` returns `200` and a sequence of
-  `report <number> <length>\n<bytes>`. With `Prefer: wait=25`, wait up to
-  25 seconds and return `204` if nothing arrives.
+- `GET /r/<channel>` (default `after=0`) or `GET /r/<channel>?after=<n>` returns `200` and a sequence of
+  `report <number> <length>\n<bytes>`, or `204` when none follow. With `Prefer: wait=25`, wait up to
+  25 seconds before returning `204`.
