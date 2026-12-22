@@ -131,6 +131,8 @@ public static class Program {
         if (args is [Standby.Verb, var original, var at, .. var checkedThere]) {
             return Standby.Stay(original, at, checkedThere);
         }
+        // Before any thread reads a source, since what `Ahead` begins reads some.
+        if (Trial(args) is { } trial) Front.From = trial;
         var directory = Environment.CurrentDirectory;
         if (Standby.Answer(args, directory, Console.Out, Console.Error) is { } answered) {
             return answered;
@@ -140,6 +142,16 @@ public static class Program {
         if (exit != Misused) Standby.Leave(args, directory);
         return exit;
     }
+
+    /// <summary>What names the file with the seed on trial to the process that `puckc both` starts.</summary>
+    const string OnTrial = "PUCK_BOTH";
+
+    /// <summary>The file with the seed on trial that a process is started to work with, by `puckc both` or `puckc seed`, or null in any other.</summary>
+    static string? Trial(string[] args) => args switch {
+        ["both", ..] when Environment.GetEnvironmentVariable(OnTrial) is { Length: > 0 } file => file,
+        ["seed", var file] => file,
+        _ => null,
+    };
 
     /// <summary>The exit code for a command line that means nothing.</summary>
     const int Misused = 2;
@@ -342,20 +354,23 @@ public static class Program {
         }
         if (args is ["both", ..]) {
             if (Programs.Home() is not { } at) throw new IOException("puckc both must be run inside a Puck vNext checkout");
-            const string With = "PUCK_BOTH";
-            if (Environment.GetEnvironmentVariable(With) is { Length: > 0 } made) {
-                Front.From = made;
+            if (Front.From is not null) {
                 return Both.Say(at, args[1..], Shelf.Of(output), Console.WriteLine) ? 0 : 1;
             }
             // The checker as its source is now, so that nobody makes a seed to see what a change does.
             var trial = Path.GetTempFileName();
             try {
                 var kept = Shelf.Of(output);
-                File.WriteAllBytes(trial, Front.Grown(at, kept));
+                try {
+                    File.WriteAllBytes(trial, Front.Grown(at, kept));
+                } catch (InvalidOperationException e) {
+                    Console.Error.WriteLine($"puckc: there is no checker to run: {e.Message}");
+                    return 1;
+                }
                 if (!Both.Ready(at, kept, Console.WriteLine)) return 1;
                 var start = MachineTrials.Itself(typeof(Program).Assembly.Location, args);
                 start.CreateNoWindow = false;
-                start.Environment[With] = trial;
+                start.Environment[OnTrial] = trial;
                 using var process = System.Diagnostics.Process.Start(start)!;
                 process.WaitForExit();
                 return process.ExitCode;
@@ -439,7 +454,6 @@ public static class Program {
     static int Seed(string tree, string? trial) {
         const int Another = 3, Rounds = 5;
         if (trial is not null) {
-            Front.From = trial;
             var next = Front.Grown(tree);
             if (next.AsSpan().SequenceEqual(Front.Seed)) return 0;
             File.WriteAllBytes(trial, next);
