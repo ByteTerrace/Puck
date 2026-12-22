@@ -3,8 +3,8 @@
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, `divide` lines the bits of all quotients/divisions,
 # at relative source offsets, one after the other where several stand at one offset.
-world nightshift, code 35aada21d5b39e4a44836762a92f2084eac5434f803e206b403b76c794acd47b
-machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
+world nightshift, code 1b754a2f2b2ce3d83bb7c0064e68c1b142a618772c1cb4d414527769cd175427
+machine AMD Custom CPU 1772, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Bits.bit_length'u128 0.00 a tick, 1 calls (x)
   1459166279268040704 × 1
