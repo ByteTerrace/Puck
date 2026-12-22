@@ -45,8 +45,8 @@ export fn gather2(x: u64) -> u32 { return u32(extract(x, evens)) }
 
 property(x: u64) { spread2(x = gather2(x = x)) == x & evens }
 
-// What `deposit` and `extract` do, bit by bit: set bit i of the mask corresponds to bit n of the packed word, where n is
-// the number of set bits below i.
+// What `deposit` and `extract` do, bit by bit: set bit i of the mask corresponds to bit n of the packed word, where n
+// is the number of set bits below i.
 property(x: u64, mask: u64) {
   let spread = deposit(x, mask)
   let packed = extract(x, mask)
