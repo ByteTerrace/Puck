@@ -27,7 +27,7 @@ sequence <n>                      decimal without leading zeros, ≥ 1 (REL04)
 parent <hash>                     64 zeros at sequence 1, else previous manifest hash (REL08)
 stub <platform> <hash> <size>     one per supported platform, sorted bytewise: linux, win (REL07)
 node <platform> <hash> <size>     one node plan per supported platform, sorted bytewise
-world <family> <hash> <size>      1..64-byte family, sorted, at most 48 worlds (REL32)
+world <family> <hash> <size>      1..64-byte family, sorted, at most 120 worlds (REL32)
 object <hash> <size>              deduplicated transitive closure of stubs and plans (excluding role lines/cert), sorted
 signer <hash>                     signer certificate hash (§2)
 signature ecdsa-p384-sha384 <192 hex>   over every byte through signer's trailing LF
