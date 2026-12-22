@@ -185,6 +185,17 @@ export positional fn held(c: &Checking.Checking, found: Checking.Found) -> Check
   return made(&c, found.type, from)
 }
 
+/// The constant [found] where it is named behind the step [after]: what it is of gets its steps where one reads it.
+export positional fn behind(c: &Checking.Checking, found: Checking.Found, after: u32) -> Checking.Found {
+  let from = c.parts.count
+  for nth in 0..count(found) {
+    var one = leaf(&c, found, nth)
+    one.after = after
+    c.kept.push(&c.parts, one)
+  }
+  return made(&c, found.type, from)
+}
+
 /// Puts the values of the numbers that [found] is behind [Checking.Checking.args], and returns where they stand there.
 /// Where they go to a call, they are [proved].
 export positional fn values(c: &Checking.Checking, found: Checking.Found, proved: bool) -> Pir.Span {
