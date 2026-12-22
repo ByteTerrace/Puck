@@ -1,0 +1,58 @@
+/// Whole numbers: what fits by the limits that parameters, results and constants say, and what is said to wrap, to stop
+/// at the ends of its type, or to go into another type.
+module Sums
+
+/// The most that [charged] gives.
+export const most: u32 in 1..=5000 = 40 * 25
+
+const spare = 1 << 4
+
+/// Half of [n], which fits since [n] does.
+export fn half(n: u32 in 1..=100) -> u32 in 0..=50 { return n / 2 }
+
+/// [charge] and [more], but no more than [most].
+export fn charged(charge: u32 in 0..=most, more: u32) -> u32 in 0..=most { return min(sat(charge + more), most) }
+
+/// The middle of [low] and [high], in a type that has room for their sum.
+export fn middle(low: i32, high: i32) -> i32 { return i32((i64(low) + high) / 2) }
+
+/// What is left of [n] over whole hundreds, from 0 on also below 0.
+fn over(n: i32) -> i32 in 0..100 {
+  let rest = n % 100
+  return if rest < 0 then rest + 100 else rest
+}
+
+/// The bytes of [word] in the other order.
+export fn turned(word: u32) -> u32 {
+  return (word << 24) | ((word & 0xFF00) << 8) | ((word >> 8) & 0xFF00) | (word >> 24)
+}
+
+/// One step of a sum over bytes, which leaves its type and is cut.
+fn mixed(sum: u32, byte: u8) -> u32 { return wrap((sum ^ byte) * 16777619) }
+
+/// The low byte of [n], and what is left of it below [spare].
+fn low(n: i64) -> u8 in 0..spare { return wrap(u8(n)) % 16 }
+
+/// How far [a] and [b] lie from each other.
+fn apart(a: i16, b: i16) -> u32 { return u32(abs(i32(a) - i32(b))) }
+
+/// How many bits [n] takes.
+fn width(n: u32) -> u32 in 0..=32 { return 32 - lzcnt(n) }
+
+/// [n] in 3..=9, and twice that.
+fn held(n: i32) -> i32 in 9..=27 {
+  let kept = clamp(n, 3, 9)
+  return 2 * kept + kept
+}
+
+example { half(n = 9) == 4 }
+example { charged(charge = 990, more = 20) == most }
+example { charged(charge = 990, more = greatest(u32)) == most }
+example { middle(low = greatest(i32) - 2, high = greatest(i32)) == greatest(i32) - 1 }
+example { over(n = -1) == 99 }
+example { turned(word = 0x01020304) == 0x04030201 }
+example { mixed(sum = 2166136261, byte = 97) == 0xE40C292C }
+example { low(n = -1) == 15 }
+example { apart(a = least(i16), b = greatest(i16)) == 65535 }
+example { width(n = 0) == 0 and width(n = 255) == 8 }
+example { held(n = -4) == 9 and held(n = 100) == 27 }

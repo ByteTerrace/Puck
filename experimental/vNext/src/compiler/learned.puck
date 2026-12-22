@@ -114,6 +114,12 @@ positional fn is_whole(d: &Draft.Draft, value: u32) -> bool {
   return type.lanes == 1 and type.kind.is_integer()
 }
 
+// Whether [value] is a number that counts steps: a whole one, or a fixed-point one.
+positional fn is_counted(d: &Draft.Draft, value: u32) -> bool {
+  let type = d.code.type(value)
+  return type.lanes == 1 and (type.kind.is_integer() or type.kind.is_fixed())
+}
+
 // Whether [step] gives the number that it reads, which lies in [from], in another type.
 positional fn keeps(d: &Draft.Draft, step: Pir.Step, from: Bounds.Range, made: u32) -> bool {
   return (step.op == .convert or step.op == .wrap)
@@ -166,7 +172,7 @@ positional fn set(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range)
 // `value + plus <= of`, or if not [above] which lies below, so that `of + plus <= value`.
 positional fn beside(d: &Draft.Draft, value: u32, nth: u32 in 0..2, above: bool) -> Term? {
   let at = d.code.maker(value)
-  if at == nowhere or not is_whole(&d, value) { return none }
+  if at == nowhere or not is_counted(&d, value) { return none }
   let step = d.code.step(at)
   let own = d.code.read_at(at, nth)
   let a = Draft.known(&d, own).range
@@ -174,7 +180,11 @@ positional fn beside(d: &Draft.Draft, value: u32, nth: u32 in 0..2, above: bool)
   let op = step.op
   if op == .clamp and nth == 0 { return Term(d.code.read_at(at, if above then 2 else 1), 0) }
   if (above and op == .least) or (not above and op == .greatest) { return Term(own, 0) }
-  if step.operands.count != 2 or a.is_empty() or b.is_empty() or is_whole(&d, own) != true { return none }
+  if step.operands.count != 2 or a.is_empty() or b.is_empty() or is_counted(&d, own) != true { return none }
+  if not is_whole(&d, value) {
+    // It is not above or below what is subtracted.
+    return if op == .subtract and nth == 1 then none else beside_fixed(&d, value, own, b, op, above)
+  }
   if op == .add and step.mode == .proved { return Term(own, if above then sat(0 - b.high) else b.low) }
   if op == .add and step.mode == .saturate and not above and b.low >= 0 { return Term(own, 0) }
   if op == .subtract and nth == 0 {
@@ -185,6 +195,18 @@ positional fn beside(d: &Draft.Draft, value: u32, nth: u32 in 0..2, above: bool)
   if op == .bits_and { return Term(own, 0) }
   if nth == 0 and (op == .divide or op == .remainder or op == .shift_right) { return Term(own, 0) }
   return if op == .remainder and b.low > 0 then Term(own, 1) else none
+}
+
+// The same for the sum of fixed-point numbers that [op] makes of [own] and what lies in [by]. It stops at the ends of
+// its type, so where it may get there it is only known to go no further than it should, and no other way.
+positional fn beside_fixed(d: &Draft.Draft, value: u32, own: u32, by: Bounds.Range, op: Pir.Op, above: bool) -> Term? {
+  if op != .add and op != .subtract { return none }
+  let added = if op == .add then by else Bounds.between(sat(0 - by.high), sat(0 - by.low))
+  let ends = Bounds.result(.add, Draft.known(&d, own).range, added)
+  let is_exact = ends.within(Bounds.full(d.code.type(value).kind))
+  let low = if is_exact then added.low else min(0, added.low)
+  let high = if is_exact then added.high else max(0, added.high)
+  return Term(own, if above then sat(0 - high) else low)
 }
 
 // The most steps that one question looks at.
@@ -418,7 +440,21 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
       now = if now.low > 0 then Bounds.between(1, greatest(i256)) else Bounds.between(least(i256), -1)
       at = first
     } else {
+      l.pass(&d, at, now)
       return
+    }
+  }
+}
+
+// Has what [value] was made from be no less than its least number where it lies above it, and no more than its greatest
+// where it lies below: `n & 7` is no more than `n`, so where that is not 0 neither is `n`.
+positional fn pass(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
+  for nth in 0..2 {
+    if let up = beside(&d, value, nth, true) {
+      l.meet(&d, plain(&d, up.of), Bounds.between(sat(range.low + up.plus), greatest(i256)))
+    }
+    if let down = beside(&d, value, nth, false) {
+      l.meet(&d, plain(&d, down.of), Bounds.between(least(i256), sat(range.high - down.plus)))
     }
   }
 }
@@ -463,7 +499,7 @@ export positional fn narrow(l: &Learned, d: &Draft.Draft, condition: u32, holds:
 
 // Learns that the comparison [op] of [a] and [b] holds.
 positional fn compare(l: &Learned, d: &Draft.Draft, op: Pir.Op, a: u32, b: u32) {
-  if not is_whole(&d, a) or not is_whole(&d, b) { return }
+  if d.code.type(a) != d.code.type(b) or not is_counted(&d, a) { return }
   if op == .greater or op == .at_least {
     l.at_most(&d, b, if op == .greater then 1 else 0, a)
   } else if op != .unequal {

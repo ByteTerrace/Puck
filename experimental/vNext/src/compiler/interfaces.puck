@@ -92,11 +92,17 @@ positional fn signature(w: &Writer, f: Checking.Function, params: [Checking.Para
   line.write("fn(")
   for k in 0..length(params) {
     if k > 0 { line.write(",") }
-    line.write(params[k].type.kind.name())
+    line.write(word_of(params[k].type.kind))
   }
   line.write(")->")
-  line.write(if f.gives.kind == .none then "()" else f.gives.kind.name())
+  line.write(if f.gives.kind == .none then "()" else word_of(f.gives.kind))
   text(&w.rest, line.written() else "", &room)
+}
+
+// The whole numbers whose bits a number of [kind] is handed over as.
+positional fn word_of(kind: Kinds.Kind) -> [u8] {
+  if kind.is_fixed() { return if kind == .fixed32 then "i32" else "i64" }
+  return if kind.bytes() == 16 then "u64,u64" else kind.name()
 }
 
 // ---- Constants

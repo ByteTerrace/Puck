@@ -64,7 +64,7 @@ export positional fn start(c: &Checking.Checking, loop_: &Loop) {
     let at = c.merged.get(wrap(loop_.merged.at + k)) else 0
     let own = local(&c, &loop_, k)
     let range = c.learned.range(&c.draft, own.value)
-    let steady = own.changes and is_whole(&c, own) and is_steady(&c, at, loop_.body, c.tree.node(loop_.node).next)
+    let steady = own.changes and is_counted(&c, own) and is_steady(&c, at, loop_.body, c.tree.node(loop_.node).next)
     let _ = Edited.put(&c.ended, Checking.End(value = own.value, range = range, steady = steady), &c.kept)
   }
 }
@@ -81,6 +81,12 @@ export positional fn is_worthwhile(c: &Checking.Checking, loop_: &Loop) -> bool 
 positional fn is_whole(c: &Checking.Checking, own: Checking.Local) -> bool {
   let type = c.draft.code.type(own.value)
   return own.value != nowhere and type.lanes == 1 and type.kind.is_integer()
+}
+
+// The same for a number that counts steps, as a fixed-point one does too.
+positional fn is_counted(c: &Checking.Checking, own: Checking.Local) -> bool {
+  let type = c.draft.code.type(own.value)
+  return is_whole(&c, own) or (own.value != nowhere and type.lanes == 1 and type.kind.is_fixed())
 }
 
 // Whether each assignment to the local [at] between [first] and [end] adds something to it: `n = n + a - b`.
@@ -135,7 +141,7 @@ export positional fn note(c: &Checking.Checking) {
     for k in 0..turn.merged.count {
       let own = c.locals.get(c.merged.get(wrap(turn.merged.at + k)) else nowhere) else Checking.Local()
       let end = &c.ended.items[wrap(turn.ended + k)] else { return }
-      if own.changes and is_whole(&c, own) {
+      if own.changes and is_counted(&c, own) {
         end.range = end.range.join(c.learned.apart(&c.draft, own.value, end.value))
       }
     }

@@ -15,18 +15,20 @@
 ///
 /// and all that is known on the way stands beside the values: `n` lies in 1..=100, so the quotient lies in 0..=50,
 /// which is what the result asks for. There is one walk over the tree, no tree of its own beside it, and nothing that
-/// would lower one. A step is written where its expression is met, in the order in which the program runs. The parts,
-/// from the bottom up:
+/// would lower one. A step is written where its expression is met, in the order in which the program runs.
 ///
-/// - [Bounds] knows ranges of whole numbers, and what each operator makes of them. - [Draft] holds the code of the
-/// function that is written, and beside each value where it lies. - [Learned] holds what conditions said of values, and
-/// proves that one lies below another. - [Checking] is the state of it all: names, constants, functions, and what
-/// stopped the checker. - [Numbers] is all that differs by the kind of a number: which type an operator works in, and
-/// what becomes of it. - [Expressions] says what a node gives, and [Statements] what it does. - This module goes over
-/// the items of a module, and [Interfaces] writes what others see of it.
+/// Below, `Bounds` knows ranges and what each operator makes of them, `Draft` holds the code of the function that is
+/// written and beside each value where it lies, and `Learned` holds what conditions said of values and proves that one
+/// lies below another. [Checking] is the state of it all: names, constants, functions, and what stopped the checker.
 ///
-/// What is about a new sort of type goes into a module of its own beside [Numbers]. A new kind of node gets a line in
-/// [Expressions] or [Statements], and the line for it in the table of what is not done yet goes.
+/// On that, `Steps` puts what an expression needs, `Numbers` knows the operators of whole numbers and `Fixed` those of
+/// fixed-point ones. [Expressions] says what a node gives and [Statements] what it does, with `Turns` for what loops
+/// add up and leave standing. This module goes over the items of a module, and [Interfaces] writes what others see.
+///
+/// A new sort of type gets a module of its own beside `Fixed`, what it is made of a form in [Types], and its operators
+/// a line where `Expressions.operated` asks for the kind. A new kind of node gets a line in [Expressions] or
+/// [Statements], and its line in the table there of what is not done yet goes. What proves something asks `Learned`,
+/// and what cannot be proved says so with `Checking.unproved` and nowhere else.
 module Checker
 import Checking
 import Draft
@@ -177,12 +179,14 @@ positional fn signature(c: &Checking.Checking, at: u32) {
       while one != nowhere and c.goes_on() bound nowhere {
         let param = Checking.Param(name = c.name(c.word(one, 0)), type = Expressions.said(&c, c.part(one, 0)))
         let _ = Edited.put(&c.params, param, &c.kept)
+        own.shades(param.type.kind)
         one = c.after(part, one)
       }
     } else if kind == .Depth or kind == .Bound or kind == .Where or kind == .Fact {
       c.stop(Expressions.not_yet(kind), part)
     } else if kind != .Block {
       own.gives = Expressions.said(&c, part)
+      own.shades(own.gives.kind)
     }
     part = c.after(own.node, part)
   }
@@ -227,7 +231,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   }
   for nth in 0..own.params.count {
     let param = c.params.get(wrap(own.params.at + nth)) else { break }
-    if c.meaning(param.name).means != .nothing {
+    if not c.is_free(param.name) {
       c.stop("not proved: a name of its own", own.node)
       return
     }

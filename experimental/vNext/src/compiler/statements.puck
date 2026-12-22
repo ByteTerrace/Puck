@@ -15,6 +15,7 @@ import Kinds
 import Learned
 import Numbers
 import Pir
+import Steps
 import Turns
 import Views
 
@@ -366,14 +367,18 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
   }
 }
 
-positional fn nested(c: &Checking.Checking, node: u32, first: u32, rest: Rest) depth 2
-    * Grammar.max_depth bound Views.most {
+positional fn nested(
+  c: &Checking.Checking,
+  node: u32,
+  first: u32,
+  rest: Rest,
+) depth Checking.most_nested bound Views.most {
   run(&c, node, first, rest)
 }
 
 // Whether the statements of [node] from [first] on only choose what the function gives: `if a { return x } return y`.
 positional fn is_answer(c: &Checking.Checking, node: u32, first: u32) -> bool {
-  if not c.gives.kind.is_integer() { return false }
+  if not c.gives.kind.is_integer() and not c.gives.kind.is_fixed() { return false }
   var at = first
   while at != nowhere bound nowhere {
     let next = c.after(node, at)
@@ -399,9 +404,12 @@ positional fn answered(c: &Checking.Checking, node: u32, at: u32) -> Checking.Fo
   return nested_answer(&c, node, at) else Checking.Found(ease = .asked)
 }
 
-positional fn nested_answer(c: &Checking.Checking, node: u32, at: u32) -> Checking.Found depth 2
-    * Grammar.max_depth bound Views.most {
-  let ask = Numbers.held(&c, Expressions.condition(&c, c.part(at, 0)))
+positional fn nested_answer(
+  c: &Checking.Checking,
+  node: u32,
+  at: u32,
+) -> Checking.Found depth Checking.most_nested bound Views.most {
+  let ask = Steps.held(&c, Expressions.condition(&c, c.part(at, 0)))
   return either(&c, ask, c.first(c.part(at, 1)), node, c.after(node, at), at)
 }
 
@@ -434,7 +442,7 @@ const none: Pir.Span = Pir.Span()
 
 // Leaves the function with [answer], or without one.
 positional fn leave(c: &Checking.Checking, answer: Checking.Found) {
-  if answer.gives != .nothing { set(&c, c.result, Numbers.held(&c, answer).value) }
+  if answer.gives != .nothing { set(&c, c.result, Steps.held(&c, answer).value) }
   flag(&c, returns)
 }
 
@@ -500,6 +508,7 @@ export positional fn declare(c: &Checking.Checking, name: u32, type: Checking.Sa
     changes = changes,
     is_named = true,
   )
+  if let f = &c.functions.items[c.function] { f.shades(type.kind) }
   return Edited.put(&c.locals, own, &c.kept)
 }
 
@@ -525,7 +534,7 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
     return
   }
   let name = c.name(c.word(node, 1))
-  if c.meaning(name).means != .nothing {
+  if not c.is_free(name) {
     c.stop("not proved: a name of its own", node)
     return
   }
@@ -541,7 +550,7 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
     type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
   }
   if not c.goes_on() { return }
-  let value = Numbers.held(&c, found).value
+  let value = Steps.held(&c, found).value
   // The room for a name begins with zeros.
   let _ = c.draft.constant(type.kind, 0, c.labels.c)
   if c.names.text(name) != "_" { c.mean(name, .local, declare(&c, name, type, value, changes)) }
@@ -579,7 +588,7 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   if c.goes_on() or not c.is_unproved() { return false }
   c.why = ""
   let kind = Expressions.widest(&c, node).kind
-  let all = Numbers.held(&c, Expressions.expression(&c, node, Checking.Want(exact = true)))
+  let all = Steps.held(&c, Expressions.expression(&c, node, Checking.Want(exact = true)))
   if not c.goes_on() or not kind.is_integer() { return false }
   let _ = c.draft.constant(all.kind, 0, c.labels.c)
   let low = Expressions.low(&c, node, kind)
@@ -593,7 +602,7 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
 positional fn settling(c: &Checking.Checking, node: u32) -> Checking.Found {
   let from = c.draft.here()
   let found = Expressions.expression(&c, node, Checking.Want())
-  if c.goes_on() { return if Expressions.is_bare(found) then Numbers.settled(&c, found, .i32, node) else found }
+  if c.goes_on() { return if Numbers.is_bare(found) then Numbers.settled(&c, found, .i32, node) else found }
   let why = c.why
   let where_ = c.where
   if not c.is_unproved() { return found }
@@ -606,7 +615,7 @@ positional fn settling(c: &Checking.Checking, node: u32) -> Checking.Found {
     c.where = where_
     return found
   }
-  return Numbers.into(&c, exact, kind)
+  return Steps.into(&c, exact, kind)
 }
 
 positional fn assign(c: &Checking.Checking, node: u32) {
@@ -627,16 +636,16 @@ positional fn assign(c: &Checking.Checking, node: u32) {
   }
   let kind = c.draft.code.type(to.value).kind
   let found = Expressions.fitted(&c, last, Checking.Said(type = to.type, kind = kind, limits = to.limits))
-  if c.goes_on() { set(&c, what.at, Numbers.held(&c, found).value) }
+  if c.goes_on() { set(&c, what.at, Steps.held(&c, found).value) }
 }
 
-positional fn nested_if(c: &Checking.Checking, node: u32) depth 2 * Grammar.max_depth bound Views.most {
+positional fn nested_if(c: &Checking.Checking, node: u32) depth Checking.most_nested bound Views.most {
   let asked = c.part(node, 0)
   if c.kind(asked) == .Let {
     c.stop("optional values", node)
     return
   }
-  let ask = Numbers.held(&c, Expressions.condition(&c, asked))
+  let ask = Steps.held(&c, Expressions.condition(&c, asked))
   if not c.goes_on() { return }
   let merged = written(&c, c.part(node, 1), c.tree.node(node).next, nowhere)
   let one = begin(&c)
@@ -676,7 +685,7 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   var end = if is_typed then Expressions.fitted(&c, high, type)
       else Expressions.expression(&c, high, Expressions.beside(Checking.Want(), first))
   if not is_typed {
-    if Expressions.is_bare(first) and Expressions.is_bare(end) {
+    if Numbers.is_bare(first) and Numbers.is_bare(end) {
       first = Numbers.settled(&c, first, if min(first.range.low, end.range.low) < 0 then .i32 else .u32, low)
     }
     let both = Expressions.pair(&c, first, end, false, high)
@@ -701,10 +710,12 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
     c.stop("not proved: a limit for the turns of a loop", node)
     return Rest()
   }
-  if (is_known and trips <= 0) or (trips <= limit and past(&c, node) != nowhere) {
-    c.stop("loops that take no turn, or say what to do if they take too many and cannot", node)
-    return Rest()
+  // Both leave code out that [may_return] and [writes] have counted on.
+  if is_known and trips <= 0 { c.stop("loops that take no turn", node) }
+  if trips <= limit and past(&c, node) != nowhere {
+    c.stop("what a loop does for too many turns and never takes", node)
   }
+  if not c.goes_on() { return Rest() }
   var own = Turns.Loop(
     node = node,
     body = body(&c, node),
@@ -732,14 +743,14 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   var to = own.end
   let is_small = first.kind.is_signed() and first.kind.bytes() < 8
   if is_small {
-    to = Numbers.into(&c, to, .i64)
+    to = Steps.into(&c, to, .i64)
     from.after = c.draft.here()
-    from = Numbers.into(&c, from, .i64)
+    from = Steps.into(&c, from, .i64)
   }
-  let most = Numbers.held(&c, c.number(from.kind, limit - extra, c.draft.here()))
-  let one = if is_small then from.value else Numbers.proved(&c, from, false, nowhere)
-  let sum = Numbers.Made(op = .add, mode = .saturate, kind = from.kind, range = Bounds.full(from.kind))
-  let last = Numbers.put(&c, sum, [one, most.value], from, most)
+  let most = Steps.held(&c, c.number(from.kind, limit - extra, c.draft.here()))
+  let one = if is_small then from.value else Steps.proved(&c, from, false, nowhere)
+  let sum = Steps.Made(op = .add, mode = .saturate, kind = from.kind, range = Bounds.full(from.kind))
+  let last = Steps.put(&c, sum, [one, most.value], from, most)
   exceeded(&c, Numbers.compared(&c, .greater, to, last, node).value, node, nth)
   return Rest(part = .turns, loop_ = own)
 }
@@ -751,8 +762,8 @@ positional fn is_changed(c: &Checking.Checking, name: u32) -> bool {
 
 // [found] as a value of its own.
 positional fn keep(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
-  var kept = Numbers.held(&c, found)
-  let _ = c.draft.constant(kept.kind, 0, c.labels.c)
+  var kept = Steps.held(&c, found)
+  let _ = c.draft.constant_after(kept.after, kept.kind, 0, c.labels.c)
   kept.fresh = false
   kept.after = c.draft.here()
   return kept
@@ -777,7 +788,7 @@ positional fn exceeded(c: &Checking.Checking, ask: u32, node: u32, nth: u32) {
   if merged.count > 0 { c.merged.count = min(c.merged.count, merged.at) }
 }
 
-positional fn nested_block(c: &Checking.Checking, node: u32) depth 2 * Grammar.max_depth bound Views.most {
+positional fn nested_block(c: &Checking.Checking, node: u32) depth Checking.most_nested bound Views.most {
   block(&c, node)
 }
 
@@ -851,8 +862,8 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
   let from = c.merged.count
   let pairs = c.pairs.count
   if l.asks == nowhere {
-    l.first = Numbers.held(&c, l.first)
-    if not l.is_indexed { l.end = Numbers.held(&c, l.end) }
+    l.first = Steps.held(&c, l.first)
+    if not l.is_indexed { l.end = Steps.held(&c, l.end) }
   }
   l.merged = written(&c, if l.asks == nowhere then l.body else l.node, c.tree.node(l.node).next, past(&c, l.node))
   if l.count != nowhere { let _ = Edited.put(&c.merged, l.count, &c.kept) }
@@ -947,8 +958,11 @@ positional fn try_turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> bool
   return false
 }
 
-positional fn nested_turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went depth 2
-    * Grammar.max_depth bound Views.most {
+positional fn nested_turn(
+  c: &Checking.Checking,
+  l: &Turns.Loop,
+  how: Walk,
+) -> Went depth Checking.most_nested bound Views.most {
   return turn(&c, &l, how)
 }
 
@@ -985,7 +999,7 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
   }
   if l.asks != nowhere {
     let from = c.draft.here()
-    Expressions.learn(&c, Numbers.held(&c, Expressions.condition(&c, l.asks)), true)
+    Expressions.learn(&c, Steps.held(&c, Expressions.condition(&c, l.asks)), true)
     c.draft.cut(from)
     if how != .gains { Turns.reach(&c, &l, l.limit - 1) }
   } else {
@@ -1000,7 +1014,7 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
       }
     }
     if how != .gains { Turns.pace(&c, &l, counter, 0) }
-    if c.meaning(l.name).means != .nothing { c.stop("not proved: a name of its own", l.node) }
+    if not c.is_free(l.name) { c.stop("not proved: a name of its own", l.node) }
     if c.names.text(l.name) != "_" { c.mean(l.name, .local, declare(&c, l.name, l.type, counter, false)) }
   }
   if l.leaves { set(&c, 0, c.draft.constant(.u32, 0, c.labels.c)) }
@@ -1075,7 +1089,7 @@ positional fn asked(c: &Checking.Checking, l: &Turns.Loop) -> u32 {
   }
   Turns.reach(&c, &l, l.limit)
   Turns.stand(&c, &l)
-  let ask = Numbers.held(&c, Expressions.condition(&c, l.asks)).value
+  let ask = Steps.held(&c, Expressions.condition(&c, l.asks)).value
   for k in 0..l.merged.count {
     set(&c, c.merged.get(wrap(l.merged.at + k)) else nowhere, c.saved.get(wrap(from + k)) else nowhere)
   }

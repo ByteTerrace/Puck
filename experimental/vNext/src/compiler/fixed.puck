@@ -1,0 +1,280 @@
+/// Fixed-point numbers while a module is checked (`spec/arithmetic.md` §2). They count in steps, and so do their
+/// ranges: 2^16 of them make the number 1, and 2^62 of `unit64`.
+///
+/// What an operator gives is exact until it is stored. One operator of stored numbers is one step of PIR, which rounds
+/// and stops at the ends of its type by itself. An operator of what another one gave is a formula, which is rounded
+/// once at its end: [Checking.Found.is_formula] tells of those, and [stored] is the one place that turns them away. So
+/// what works formulas out, with the bounds that `Formulas` finds and the words that the C# makes in
+/// `bootstrap/Compiler/Lower/Formulas.cs`, begins there.
+module Fixed
+import Bounds
+import Checking
+import Kinds
+import Literals
+import Pir
+import Steps
+
+// How many bits of a number of [kind] stand behind the point.
+positional fn places(kind: Kinds.Kind) -> u32 in 16..=62 { return if kind == .unit64 then 62 else 16 }
+
+// [n] / 2^[bits], rounded to the nearest number, and from the middle to the even one.
+positional fn nearest(n: i256, bits: u32 in 1..=127) -> i256 {
+  let below = n >> bits
+  let rest = n - (below << bits) else { return below }
+  let half = 1i256 << (bits - 1)
+  return if rest > half or (rest == half and below & 1 != 0) then sat(below + 1) else below
+}
+
+/// The number without a type [found] as one of [kind], rounded to a step.
+export positional fn number(
+  c: &Checking.Checking,
+  found: Checking.Found,
+  kind: Kinds.Kind,
+  node: u32,
+) -> Checking.Found {
+  let full = Bounds.full(kind)
+  if found.gives == .whole {
+    if not found.range.within(Bounds.between(least(i64), greatest(i64))) {
+      c.stop("not proved: a number of its type", node)
+      return found
+    }
+    let steps = clamp(found.range.low, least(i64), greatest(i64)) << places(kind)
+    // The only `unit64` that a clamp makes: 2 is its end.
+    if steps > full.high or steps < full.low { c.stop("not proved: a number of its type", node) }
+    return c.number(kind, steps, found.after)
+  }
+  let digits = decimal(&c, found.node)
+  let bits = Literals.read(text = digits, kind = kind) else {
+    c.stop("not proved: a number of its type", node)
+    return found
+  }
+  let steps = i256(Bounds.cyclic(kind, bits))
+  var made = c.number(kind, if found.range.low < 0 then sat(0 - steps) else steps, found.after)
+  made.is_formula = not is_step(digits, steps, places(kind))
+  return made
+}
+
+// The digits and the point of the number at [node].
+positional fn decimal(c: &Checking.Checking, node: u32) -> [u8] {
+  let text = c.tree.tokens.text(c.tree.node(node).first)
+  for i in 0..length(text) { if text[i] == 'f' or text[i] == 'u' { return text[0..i] } }
+  return text
+}
+
+// Whether [text] is exactly [steps] of 2^-[bits].
+positional fn is_step(text: [u8], steps: i256, bits: u32 in 0..=62) -> bool {
+  var number: i256 = 0
+  var tens: i256 = 1
+  var is_behind = false
+  for byte in text {
+    if byte == '.' {
+      is_behind = true
+    } else if byte != '_' {
+      number = clamp(number, 0, 1i256 << 180) * 10 + (i256(byte) - '0')
+      if is_behind { tens = clamp(tens, 1, 1i256 << 180) * 10 }
+    }
+  }
+  return number < 1i256 << 180 and tens < 1i256 << 180 and clamp(number, 0, 1i256 << 180) << bits == sat(steps * tens)
+}
+
+/// Whether all of [a] and [b] are stored numbers, and not formulas that are still exact.
+export positional fn stored(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) -> bool {
+  if a.is_formula or b.is_formula { c.stop("formulas", node) }
+  if a.kind == .fixed32 or b.kind == .fixed32 { c.stop("not proved: a type with operators", node) }
+  return c.goes_on()
+}
+
+/// The operator [op] of two numbers, of which one is a fixed-point number at least.
+export positional fn operate(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  want: Checking.Want,
+  node: u32,
+) -> Checking.Found {
+  if not a.kind.is_fixed() or not b.kind.is_fixed() { c.stop("formulas", node) }
+  if want.mode != .proved { c.stop("`wrap` and `sat` of fixed-point numbers", node) }
+  if not stored(&c, a, b, node) { return a }
+  let kind = if a.kind == b.kind then a.kind else .fixed64
+  if a.kind != b.kind and op != .multiply { c.stop("not proved: operands of one type", node) }
+  let x = c.range(a)
+  let y = c.range(b)
+  var range = Bounds.full(kind)
+  if op == .divide {
+    if b.gives == .number { c.stop("formulas", node) }
+    if not y.excludes_zero() { return c.unproved("not proved: a divisor that is not 0", a, node) }
+    range = quotient(kind, x, y)
+  } else if op == .multiply {
+    let all = Bounds.result(op, x, y)
+    let bits: u32 in 16..=62 = if a.kind == b.kind then places(kind) else 62
+    range = Bounds.between(nearest(all.low, bits), nearest(all.high, bits))
+    if a.gives == .value and a.value == b.value { range = range.meet(Bounds.between(0, greatest(i256))) }
+  } else if op == .add or op == .subtract {
+    range = Bounds.result(op, x, y)
+    if op == .subtract and a.gives == .value and b.gives == .value {
+      let known = range.meet(c.learned.apart(&c.draft, a.value, b.value))
+      if known.within(Bounds.full(kind)) and not range.within(Bounds.full(kind)) { c.stop("formulas", node) }
+      range = known
+    }
+  } else {
+    c.stop("not proved: an operator of its type", node)
+  }
+  if not c.goes_on() { return a }
+  let left = Steps.held(&c, a)
+  let right = Steps.held(&c, b)
+  // What divides has to be known in any case, and what is divided needs no proof.
+  let one = if op == .divide then left.value else Steps.proved(&c, left, false, nowhere)
+  let two = Steps.proved(&c, right, op == .divide, nowhere)
+  let what = Steps.Made(op = op, kind = kind, range = range.saturate(Bounds.full(kind)), ease = .asked)
+  var made = Steps.put(&c, what, [one, two], left, right)
+  made.is_formula = op != .divide
+  return made
+}
+
+const nowhere: u32 = Pir.nowhere
+
+// Between which steps of [kind] the quotient of [x] and [y] lies.
+positional fn quotient(kind: Kinds.Kind, x: Bounds.Range, y: Bounds.Range) -> Bounds.Range {
+  if x.is_empty() or y.is_empty() { return Bounds.nothing }
+  if y.low <= 0 and y.high >= 0 { return Bounds.full(kind) }
+  var made = Bounds.nothing
+  for k in 0..4 {
+    let n = if k & 1 == 0 then x.low else x.high
+    let d = if k & 2 == 0 then y.low else y.high
+    let over = clamp(n, least(i64), greatest(i64)) << places(kind)
+    let under = clamp(d, least(i64), greatest(i64))
+    made = made.join(Bounds.exactly(divided(if d < 0 then 0 - over else over, max(abs(under), 1))))
+  }
+  return Bounds.between(made.low, made.high)
+}
+
+// [n] / [d], rounded to the nearest number, and from the middle to the even one.
+positional fn divided(n: i256 in -(1 << 126)..=1 << 126, d: i256 in 1..=1 << 64) -> i256 {
+  let toward = n / d
+  let below = if toward * d > n then toward - 1 else toward
+  let rest = 2 * (n - below * d)
+  return if rest > d or (rest == d and below & 1 != 0) then below + 1 else below
+}
+
+/// [a] with its sign changed, or without one, by [op].
+export positional fn signed(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, node: u32) -> Checking.Found {
+  if not stored(&c, a, a, node) { return a }
+  if a.gives != .value {
+    c.stop("formulas", node)
+    return a
+  }
+  let x = c.range(a)
+  let turned = Bounds.Range(low = sat(0 - x.high), high = sat(0 - x.low), nonzero = x.excludes_zero())
+  var range = turned
+  if op == .absolute {
+    let low = if x.low >= 0 then x.low else if x.high <= 0 then turned.low else 0
+    range = Bounds.Range(low = low, high = max(x.high, turned.high), nonzero = turned.nonzero)
+  }
+  return formula(Steps.work(
+    &c,
+    Steps.Made(op = op, kind = a.kind, range = range.saturate(Bounds.full(a.kind))),
+    a,
+    Checking.Found(),
+  ))
+}
+
+/// [found] as what an operator gave, which is exact until it is stored.
+export positional fn formula(found: Checking.Found) -> Checking.Found {
+  var made = found
+  made.is_formula = true
+  return made
+}
+
+/// The smaller or the greater of two, by [op].
+export positional fn extreme(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  if a.kind != b.kind { c.stop("formulas", node) }
+  if not stored(&c, a, b, node) { return a }
+  let range = Bounds.result(op, c.range(a), c.range(b))
+  return formula(Steps.work(&c, Steps.Made(op = op, kind = a.kind, range = range), a, b))
+}
+
+/// What `kind(...)` makes of [a], where one of the two types is one of fixed-point numbers.
+export positional fn converted(
+  c: &Checking.Checking,
+  a: Checking.Found,
+  kind: Kinds.Kind,
+  node: u32,
+) -> Checking.Found {
+  if not c.goes_on() or a.kind == kind {
+    if a.is_formula and a.gives == .value { c.stop("formulas", node) }
+    var same = a
+    same.is_formula = false
+    return same
+  }
+  if a.is_formula { c.stop("formulas", node) }
+  let x = c.range(a)
+  let full = Bounds.full(kind)
+  var range = x
+  if a.kind.is_integer() and kind != .unit64 {
+    let near = x.meet(Bounds.between(-(1i256 << 64), 1i256 << 64))
+    range = Bounds.between(sat(near.low * 65536), sat(near.high * 65536)).saturate(full)
+  } else if a.kind == .unit64 and kind == .fixed64 {
+    range = Bounds.between(nearest(x.low, 46), nearest(x.high, 46))
+  } else if a.kind == .fixed64 and kind == .unit64 {
+    if not x.within(Bounds.between(-131072, 131071)) {
+      return c.unproved("not proved: a number that fits the type it is converted to", a, node)
+    }
+    range = Bounds.between(sat(x.low * (1i256 << 46)), sat(x.high * (1i256 << 46)))
+  } else if a.kind == .fixed64 and kind == .fixed32 {
+    range = x.saturate(full)
+  } else if a.kind != .fixed32 or kind != .fixed64 {
+    c.stop("not proved: a conversion that there is", node)
+  }
+  if not c.goes_on() { return a }
+  if a.gives == .number { return c.number(kind, range.low, a.after) }
+  let early = a.kind.is_integer() or kind != .unit64
+  let what = Steps.Made(op = .convert, kind = kind, range = range, ease = if early then .always else .asked)
+  return Steps.work(&c, what, a, Checking.Found())
+}
+
+/// The steps of [a] as a number, or a number as steps of [kind].
+export positional fn raw(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind, node: u32) -> Checking.Found {
+  if not stored(&c, a, a, node) { return a }
+  if (if kind == .i64 then not a.kind.is_fixed() else a.kind != .i64) {
+    c.stop("not proved: the bits of a type that has them", node)
+    return a
+  }
+  let x = c.range(a)
+  let range = if kind == .fixed64 then x.saturate(Bounds.full(kind)) else x
+  if a.gives == .number { return c.number(kind, range.low, a.after) }
+  let nonzero = x.excludes_zero()
+  let all = Bounds.Range(low = range.low, high = range.high, nonzero = nonzero)
+  return Steps.work(&c, Steps.Made(op = .raw, kind = kind, range = all), a, Checking.Found())
+}
+
+/// The whole number that [op] makes of [a], in the type [kind].
+export positional fn whole(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  kind: Kinds.Kind,
+  node: u32,
+) -> Checking.Found {
+  if not a.kind.is_fixed() { c.stop("not proved: a fixed-point number", node) }
+  if a.is_formula { c.stop("formulas", node) }
+  if not c.goes_on() { return a }
+  let bits = places(a.kind)
+  let x = c.range(a)
+  let range = if op == .round then Bounds.between(nearest(x.low, bits), nearest(x.high, bits))
+      else Bounds.between(x.low >> bits, x.high >> bits)
+  if not range.within(Bounds.full(kind)) {
+    var fits = a
+    fits.kind = kind
+    fits.type = c.plain(kind)
+    return c.unproved("not proved: a number that fits the type it is rounded in", fits, node)
+  }
+  if a.gives == .number { return c.number(kind, range.low, a.after) }
+  return Steps.work(&c, Steps.Made(op = op, kind = kind, range = range, ease = .asked), a, Checking.Found())
+}
