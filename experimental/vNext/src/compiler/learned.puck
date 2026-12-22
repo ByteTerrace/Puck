@@ -956,10 +956,12 @@ positional fn are_apart(l: &Learned, d: &Draft.Draft, a: Spot, size: u32, b: Spo
   return sat(between.high + size) <= 0 or between.low >= other
 }
 
-/// Knows again what places held where [kept] was taken back.
+/// Knows again what places held where [kept] was taken back. What was known before by the same name stays, since what
+/// says that the value read later is the same number went with [kept].
 export positional fn recall(l: &Learned, d: &Draft.Draft, kept: Kept) {
   for k in 0..kept.memory.count {
     let one = l.kept_memory.get(wrap(kept.memory.at + k)) else { break }
+    if one.name != 0 and any(for had in l.seen() { had.name == one.name and not had.is_gone }) { continue }
     d.code.room.push(&l.memory, one)
   }
 }
