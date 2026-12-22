@@ -29,6 +29,7 @@ import Numbers
 import Pir
 import Places
 import Records
+import Reports
 import Operators
 import Payloads
 import Optionals
@@ -65,22 +66,37 @@ positional fn is_inner(c: &Checking.Checking, node: u32, at: u32) -> bool {
   return any(for one in node..max(node, at) { is_loop(&c, one) and at < c.tree.node(one).next and at >= body(&c, one) })
 }
 
+// Whether the function is left at [at]: a `return`, or a line of a test that does not hold.
+positional fn is_exit(c: &Checking.Checking, at: u32) -> bool {
+  return c.kind(at) == .Return or Reports.is_claim(&c, at)
+}
+
 // Whether the function may be left in [node].
 positional fn may_return(c: &Checking.Checking, node: u32) -> bool {
-  return any(for at in node..max(node, c.tree.node(node).next) { c.kind(at) == .Return })
+  var inner: u32 = 0
+  for at in node..max(node, c.tree.node(node).next) {
+    if c.kind(at) == .Handed { inner = max(inner, c.tree.node(at).next) }
+    if at >= inner and is_exit(&c, at) { return true }
+  }
+  return false
 }
 
 // Whether what stands behind [node] may not run after it.
 positional fn may_leave(c: &Checking.Checking, node: u32) -> bool {
+  var inner: u32 = 0
   for at in node..max(node, c.tree.node(node).next) {
     let kind = c.kind(at)
-    if kind == .Return or ((kind == .Break or kind == .Continue) and not is_inner(&c, node, at)) { return true }
+    if kind == .Handed { inner = max(inner, c.tree.node(at).next) }
+    if at < inner { continue }
+    if is_exit(&c, at) or ((kind == .Break or kind == .Continue) and not is_inner(&c, node, at)) { return true }
   }
   return false
 }
 
 /// Whether the body [node] of a function needs the local `left`.
 export positional fn needs_left(c: &Checking.Checking, node: u32) -> bool {
+  // Behind its last line a test says that it holds.
+  if c.test.sort != .none and node == c.test.block and may_return(&c, node) { return true }
   var inner: u32 = 0
   for block in node..max(node, c.tree.node(node).next) {
     if c.kind(block) == .Handed { inner = max(inner, c.tree.node(block).next) }
@@ -108,6 +124,17 @@ positional fn written(c: &Checking.Checking, first: u32, end: u32, hole: u32) ->
   return Pir.Span(at = from, count = sat(c.merged.count - from))
 }
 
+// The same for what stands from [first] on to the end of the block [node]. Behind its last line a test is left.
+positional fn left_to(c: &Checking.Checking, node: u32, first: u32, hole: u32) -> Pir.Span {
+  let end = c.tree.node(node).next
+  if node != c.test.block { return written(&c, first, end, hole) }
+  let from = c.merged.count
+  for k in 0..c.locals.count {
+    if (c.leaves and k == c.left) or is_result(&c, k) or writes(&c, k, first, end, hole) { c.kept.push(&c.merged, k) }
+  }
+  return Pir.Span(at = from, count = sat(c.merged.count - from))
+}
+
 positional fn writes(c: &Checking.Checking, local: u32, first: u32, end: u32, hole: u32) -> bool {
   let after = if hole == nowhere then nowhere else c.tree.node(hole).next
   // What leaves something in a block that is handed over leaves nothing out here.
@@ -121,10 +148,10 @@ positional fn writes(c: &Checking.Checking, local: u32, first: u32, end: u32, ho
     let ends = (kind == .Value or kind == .Call) and Handed.is_end(&c, at)
     if ends and (is_result(&c, local) or (c.leaves and local == c.left)) { return true }
     if c.leaves and local == c.left {
-      if kind == .Return or kind == .Break or kind == .Continue { return true }
+      if is_exit(&c, at) or kind == .Break or kind == .Continue { return true }
       if kind == .While and past(&c, at) != nowhere { return true }
     }
-    if kind == .Return and is_result(&c, local) { return true }
+    if is_result(&c, local) and is_exit(&c, at) { return true }
     if kind == .Value
         and any(for one in c.valued.used() { is_in(&c, one.into, local) and Matches.is_end(&c, one.node, at) }) {
       return true
@@ -417,6 +444,7 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
     }
     let asks = now.part == .past
     if next != nowhere
+        and not Reports.is_on(&c)
         and (if asks then is_choice(&c, past(&c, at)) and is_answer(&c, node, next) else is_answer(&c, node, at)) {
       let from = c.draft.here()
       let handed = c.gives_over.count
@@ -433,10 +461,12 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
       c.gives_over.count = min(c.gives_over.count, handed)
     }
     let was = now.part
+    if was == .whole and Reports.is_on(&c) { Reports.begin(&c, node, at) }
     let before = (c.locals.get(c.left) else Checking.Local()).value
     now = if was == .whole then statement(&c, at) else second(&c, at, now)
     hand_over(&c)
     if not c.goes_on() { return }
+    if now.part == .whole and Reports.is_on(&c) { Reports.names(&c, at) }
     let ran: Part = if was != .whole then was
         else if now.part == .past or (is_loop(&c, at) and now.part == .whole) then .turns
         else if now.part == .turns then .past
@@ -451,19 +481,20 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
       behind(&c, node, at, now, 0) else { c.stop(.deep_statements, from) }
       return
     }
-    if from != nowhere and leaves {
+    if (from != nowhere or (node == c.test.block and not c.dead)) and leaves {
       let start = if now.part == .whole then next
           else if now.part == .past then past(&c, at)
           else if now.part == .given then at
           else body(&c, at)
       let hole = if now.part == .past then body(&c, at) else if now.part == .given then value else nowhere
-      let guard = enter(&c, written(&c, start, c.tree.node(node).next, hole))
+      let guard = enter(&c, left_to(&c, node, start, hole))
       nested(&c, node, from, now) else { c.stop(.deep_statements, from) }
       leave_it(&c, guard)
       return
     }
     at = from
   }
+  if node == c.test.block and c.goes_on() and not c.dead { leave(&c, c.number(.u32, 0, c.draft.here())) }
 }
 
 // Whether something since wrote `left`, which was [before]. An `else` that nothing leads to does not.
@@ -604,7 +635,7 @@ positional fn behind(
   yes.kept = Learned.Kept()
   let two = begin(&c)
   c.learned.narrow(&c.draft, check.ask, false)
-  nested_block(&c, own.node) else { c.stop(.deep_statements, own.node) }
+  otherwise(&c, own.node)
   if not c.dead { c.stop(.block_that_leaves, own.node) }
   let no = finish(&c, two, merged)
   meet(&c, check.ask, merged, yes, no, .learnt)
@@ -612,11 +643,19 @@ positional fn behind(
   if not c.goes_on() { return }
   let is_last = wrap(nth + 1) == own.checks.count
   if not is_last { c.loops = loops }
-  let guard = enter(&c, written(&c, at, c.tree.node(node).next, if is_last then own.node else nowhere))
+  let guard = enter(&c, left_to(&c, node, at, if is_last then own.node else nowhere))
   c.draft.region = check.region
   c.learned.again(&c.draft, check.kept)
   behind(&c, node, at, rest, wrap(nth + 1))
   leave_it(&c, guard)
+}
+
+// Walks through the block [node] of an `else` behind something that can fail.
+positional fn otherwise(c: &Checking.Checking, node: u32) {
+  let outer = c.test.elses
+  c.test.elses = 1
+  nested_block(&c, node) else { c.stop(.deep_statements, node) }
+  c.test.elses = outer
 }
 
 // Whether the block [node] of an `else` does nothing but leave, with what is there anyway.
@@ -674,7 +713,11 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
     if c.kind(value) == .Block { refused(&c, node, value) } else { work_out(&c, node, value) }
     return Rest(part = .given)
   }
-  if kind == .Let or kind == .Var {
+  if node == c.test.last {
+    measured(&c, node)
+  } else if Reports.is_on(&c) and is_exit(&c, node) and not is_end(&c, node) {
+    claim(&c, node)
+  } else if kind == .Let or kind == .Var {
     local(&c, node, kind == .Var)
   } else if kind == .Assign {
     assign(&c, node)
@@ -700,8 +743,7 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
     return asking(&c, node)
   } else if kind == .Match {
     matched(&c, node) else { c.stop(.deep_statements, node) }
-  } else if kind == .Value
-      and Matches.is_end(&c, (c.valued.get(wrap(c.valued.count - 1)) else Checking.Valued(node = 0)).node, node) {
+  } else if kind == .Value and is_end(&c, node) {
     end_arm(&c, node)
   } else if (kind == .Call or kind == .Value) and c.part(node, 1) != nowhere {
     guarded(&c, node, c.part(node, 1))
@@ -715,6 +757,85 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
     c.stop(Expressions.not_yet(kind), node)
   }
   return Rest()
+}
+
+// Whether [node] ends an arm of the innermost `match` that is a value.
+positional fn is_end(c: &Checking.Checking, node: u32) -> bool {
+  return Matches.is_end(&c, (c.valued.get(wrap(c.valued.count - 1)) else Checking.Valued(node = 0)).node, node)
+}
+
+// ---- Tests
+
+// Does the line [node] of a test, which says what has to hold there. If that does not, the test is left with the number
+// of the line. A `return` says it too, and then the test holds. The one of an `else` may say nothing, and fails.
+positional fn claim(c: &Checking.Checking, node: u32) {
+  let said = c.first(node)
+  let line = c.number(.u32, Reports.line(&c, node), c.draft.here())
+  if said == nowhere {
+    if c.test.elses == 0 and c.test.sort != .workload { c.stop(.condition_behind_the_return_of_a_test, node) }
+    leave(&c, line)
+    return
+  }
+  let ask = asked_line(&c, Expressions.ungrouped(&c, said))
+  hand_over(&c)
+  if not c.goes_on() { return }
+  let merged = Pir.Span(at = c.merged.count, count = 2)
+  c.kept.push(&c.merged, c.left)
+  c.kept.push(&c.merged, c.result)
+  let one = begin(&c)
+  Expressions.learn(&c, ask, true)
+  let yes = finish(&c, one, merged)
+  let two = begin(&c)
+  let inner = Expressions.ungrouped(&c, said)
+  if c.kind(inner) == .Binary and c.tree.tokens.text(c.tree.node(c.first(inner)).end) == "==" {
+    Reports.sides(&c, ask.value)
+  }
+  leave(&c, line)
+  let no = finish(&c, two, merged)
+  // A line holds, whatever it hangs on.
+  meet(&c, ask.value, merged, yes, no, .learnt)
+  if c.kind(node) == .Return {
+    let guard = enter(&c, merged)
+    leave(&c, c.number(.u32, if c.test.sort == .workload then 1 else 0, c.draft.here()))
+    leave_it(&c, guard)
+  }
+  c.merged.count = min(c.merged.count, merged.at)
+}
+
+// The condition [node] of a line. `property(...)` holds for these values if it gives 0.
+positional fn asked_line(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not Reports.is_property(&c, node) { return Operators.held(&c, Expressions.condition(&c, node)) }
+  if c.test.asks.means == .nothing { c.stop(.property_before_the_example_that_asks_it, node) }
+  let gives = Expressions.expression(&c, node, Checking.Want())
+  if not c.goes_on() { return Checking.Found() }
+  let holds = test(&c, .equal, gives.value, c.draft.constant(.u32, 0, c.labels.c), c.labels.t)
+  return c.value(holds, c.plain(.bool), c.draft.here())
+}
+
+// Does the last line [node] of a `workload`, which makes the call that is measured. A type in front of it says which
+// version of a function that is.
+positional fn measured(c: &Checking.Checking, node: u32) {
+  let last = c.part(node, max(c.count(node), 1) - 1)
+  let first = c.first(node)
+  var want = Checking.Want(several = true)
+  if c.kind(node) == .Let and first != last and Expressions.is_type(c.kind(first)) {
+    let type = Expressions.said(&c, first)
+    want.type = type.type
+    want.kind = type.kind
+  }
+  let call = Expressions.ungrouped(&c, last)
+  let to = if c.kind(call) == .Invoke then Leads.target(&c, call) else Checking.Meaning()
+  let own = c.called(c.test.of)
+  if to.means != own.means or to.at != own.at { c.stop(.workload_that_ends_with_its_call, node) }
+  c.test.call = call
+  let _ = Expressions.expression(&c, call, want)
+  if c.goes_on() { leave(&c, c.number(.u32, 0, c.draft.here())) }
+}
+
+/// Has the function that is checked be the copy of the call that a `workload` measures.
+export positional fn copied(c: &Checking.Checking) {
+  let found = Expressions.call_measured(&c)
+  if c.goes_on() and found.gives != .nothing { keep_in(&c, values_of(&c, c.result), found) }
 }
 
 // The one expression that the statement [node] works out, or [nowhere]. Only there a call can stand whose blocks change
@@ -927,7 +1048,7 @@ positional fn guarded(c: &Checking.Checking, node: u32, other: u32) {
   let yes = finish(&c, one, merged)
   let two = begin(&c)
   c.learned.narrow(&c.draft, check.ask, false)
-  nested_block(&c, other) else { c.stop(.deep_statements, other) }
+  otherwise(&c, other)
   let no = finish(&c, two, merged)
   meet(&c, check.ask, merged, yes, no, .learnt)
   c.merged.count = min(c.merged.count, merged.at)
@@ -1030,7 +1151,7 @@ positional fn unused(c: &Checking.Checking, node: u32) {
   if not c.goes_on() { return }
   let ended = c.ended.count
   let way = begin(&c)
-  nested_block(&c, node) else { c.stop(.deep_statements, node) }
+  otherwise(&c, node)
   let _ = c.draft.shut(way.was)
   let _ = c.learned.leave(&c.draft, way.mark)
   back(&c, way)
@@ -1446,8 +1567,10 @@ positional fn handed(c: &Checking.Checking, nth: u32) {
     cuts = c.cuts,
     keeps = c.keeps,
     fails = c.fails,
+    test = c.test,
   )
   let way = begin(&c)
+  c.test = Checking.Test()
   c.inside = c.draft.code.values.count
   c.turn = Checking.Turn()
   c.cuts = false
@@ -1485,6 +1608,7 @@ positional fn handed(c: &Checking.Checking, nth: u32) {
   c.cuts = outer.cuts
   c.keeps = outer.keeps
   c.fails = outer.fails
+  c.test = outer.test
   c.merged.count = min(c.merged.count, merged.at)
 }
 
@@ -1501,6 +1625,7 @@ struct Around {
   cuts: bool
   keeps: bool
   fails: bool
+  test: Checking.Test
 }
 
 // Has the names before the block of [give] stand for what its callee gives it: `(k, _) { ... }`.
@@ -1705,7 +1830,7 @@ positional fn exceeded(c: &Checking.Checking, ask: u32, node: u32, nth: u32) {
   if does == nowhere {
     fault(&c, nth, true)
   } else {
-    nested_block(&c, does) else { c.stop(.deep_statements, does) }
+    otherwise(&c, does)
   }
   if not c.dead { c.stop(.else_that_leaves, node) }
   let yes = finish(&c, one, merged)
@@ -1966,7 +2091,10 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
   }
   if l.leaves { set(&c, c.left, c.draft.constant(.u32, 0, c.labels.c)) }
   if l.walks.of != 0 { read_each(&c, &l, counts) }
+  let is_told = how == .code and l.asks == nowhere and l.walks.of == 0
+  let told = if is_told then Reports.counter(&c, counter) else nowhere
   if l.asks == nowhere { block(&c, l.body) } else { counts_turn(&c, &l) }
+  Reports.place(&c, told)
   if not c.dead { Turns.note(&c) }
   let went = finish(&c, way, l.merged)
   c.turn = outer

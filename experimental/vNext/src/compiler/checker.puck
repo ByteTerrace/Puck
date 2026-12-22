@@ -46,12 +46,14 @@
 /// and its line in the table there of what is not done yet goes. What proves something asks `Learned`, and what cannot
 /// be proved says so with `Checking.unproved` and nowhere else.
 module Checker
+import Bounds
 import Checking
 import Claims
 import Clauses
 import Draft
 import Edited
 import Escapes
+import Examples
 import Expressions
 import Grammar
 import Faces
@@ -100,14 +102,16 @@ export struct Checked {
 
 /// Checks the module of [tree] with the types of this process. [shown] are the interfaces of the modules that it
 /// imports and of those that declare a type in these, and [lent] is the text of a module with the functions that the
-/// constants take, or nothing before somebody knows of these. [of] is empty, but for the arena that it lies in, and
-/// [tree] and [shown] have to stay for as long as it. Returns `false` if the system gives no memory.
+/// constants take, or nothing before somebody knows of these. With [tests] each `example`, `property` and `workload` is
+/// checked too, and becomes a function behind all others ([Examples]). [of] is empty, but for the arena that it lies
+/// in, and [tree] and [shown] have to stay for as long as it. Returns `false` if the system gives no memory.
 export fn check(
   of: &Checked,
   tree: &Grammar.Tree,
   types: &[Types.Table],
   shown: [Checking.Shown],
   lent: [u8],
+  tests: bool,
   by: &Pages.System,
 ) -> bool {
   let c = &of.checking
@@ -115,11 +119,13 @@ export fn check(
   c.tree = tree
   c.types = &types
   c.shown = shown
+  c.test = Checking.Test()
   c.function = nowhere
   c.chosen = nowhere
   of.asks = module(&c, lent)
   let _ = c.is_done(0, false)
   if c.stops.count == 0 { Faces.write(&c, &of.interface) }
+  if tests and of.asks == "" { examine(&c) }
   let first = c.stops.get(0) else Checking.Stop(why = c.why, where = c.where)
   c.why = first.why
   c.where = first.where
@@ -341,7 +347,7 @@ positional fn labels(c: &Checking.Checking) {
 // Notes what the item [node] declares.
 positional fn declare(c: &Checking.Checking, node: u32) {
   let kind = c.kind(node)
-  // Whether what examples say holds is asked where they run, and that the module is raw is known.
+  // Tests come last, and that the module is raw is known.
   if kind == .Example or kind == .Raw { return }
   if kind == .Import and is_new(&c, node, c.word(node, 1)) { Imports.declare(&c, node) }
   if kind == .Import { return }
@@ -593,12 +599,16 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let meanings = c.meanings.count
   let calls = c.calls.count
   Versions.again(&c, at)
-  let is_value = c.kind(own.node) != .Function
+  let is_value = c.kind(own.node) != .Function and c.kind(own.node) != .Example
   let body = if is_value then own.node else c.child(own.node, .Block)
   Opens.again(&c, own.opens)
   Statements.make_room(&c, body, own.gives)
   let gives = Records.leaves(&c, own.gives.type)
   for param in c.params_of(own.params) { let _ = Records.fresh(&c, param.type, param.name, true) }
+  if own.is_test {
+    c.test.report = c.draft.value(Pir.single(kind = .ptr), Bounds.any, c.name("example.report"))
+    c.kept.push(&c.args, c.test.report)
+  }
   Rounds.begin(&c)
   let end = c.args.count
   var next_at: u32 = 0
@@ -614,7 +624,13 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     next_at = next
   }
   Claims.begin(&c)
-  if is_value { Statements.value(&c, body) } else { Statements.block(&c, body) }
+  if c.test.sort == .copy {
+    Statements.copied(&c)
+  } else if is_value {
+    Statements.value(&c, body)
+  } else {
+    Statements.block(&c, body)
+  }
   c.forget(meanings)
   if c.kept.full or c.draft.is_full() { c.no_room() }
   if gives.count > 0 and not c.dead and not is_value { c.stop(.result_at_each_end, own.node) }
@@ -676,6 +692,52 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.inside = 0
 }
 
+// Checks the tests of the module, and puts their functions behind all others. Nobody calls them and they show nothing to
+// anyone, so that this changes nothing for the module.
+positional fn examine(c: &Checking.Checking) {
+  let is_whole = c.stops.count == 0
+  let to = stack(Edited.Written)
+  Examples.spread(&c, c.functions.count)
+  Examples.declare(&c, c.child(0, .Module))
+  var next: u32 = 0
+  while next < c.tests.count bound nowhere {
+    let test = c.tests.get(next) else { break }
+    wrap(next += 1)
+    let meanings = c.meanings.count
+    let count = c.module.functions.count
+    let calls = c.calls.count
+    let made = c.made.count
+    Examples.begin(&c, test)
+    if test.sort != .copy {
+      signature(&c, test.function)
+      Examples.complete(&c, test)
+    }
+    c.test.block = c.child(test.node, .Block)
+    if c.goes_on() { function(&c, test.function, &to) }
+    let own = c.functions.get(test.function) else { break }
+    if c.goes_on() and Examples.reaches(&c, test.function) { c.stop(.what_no_test_can_do, test.node) }
+    if c.goes_on() and is_whole { Escapes.again(&c, test.function) }
+    c.test = Checking.Test()
+    c.forget(meanings)
+    if c.is_done(own.name, false) {
+      for k in made..max(made, c.made.count) {
+        let one = c.made.get(k) else { break }
+        c.kept.push(&c.module.functions, one.row)
+      }
+      if is_whole and add(&c, test.function, 0, c.functions.count) {
+        let effect = (c.functions.get(test.function) else own).effect
+        for k in count..max(count, c.module.functions.count) {
+          if let row = &c.module.functions.items[k] { row.effect = effect }
+        }
+      }
+    } else {
+      c.module.functions.count = min(c.module.functions.count, count)
+      c.calls.count = min(c.calls.count, calls)
+    }
+    c.made.count = min(c.made.count, made)
+  }
+}
+
 // Puts the code that [to] and the draft hold behind that of the functions before, as that of the function [name], which
 // is [own] or stands for it.
 positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Written, name: u32) {
@@ -702,6 +764,7 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
       for _ in 1..Limbs.count(kind) { c.kept.push(&m.params, Pir.Param()) }
     }
   }
+  if own.is_test { c.kept.push(&m.params, Pir.Param()) }
   let at_cycle = if name == own.name then 0 else own.cycle
   let cycle = c.cycles.get(wrap(at_cycle - 1)) else Checking.Cycle()
   let others = m.params.items[first..max(first, m.params.count)] else []

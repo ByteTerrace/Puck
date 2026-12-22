@@ -45,6 +45,7 @@ export enum Reason: u16 {
   comparing_what_views_show = 25
   comparisons_of_optional_values = 26
   comparisons_of_other_values = 27
+  condition_behind_the_return_of_a_test = 270
   conditions_of_another_kind = 28
   constant_that_ends_well = 253
   constant_with_its_type = 29
@@ -86,6 +87,7 @@ export enum Reason: u16 {
   function_of_the_type_that_is_asked_for = 240
   function_of_the_value = 65
   function_of_this_module = 66
+  function_or_constant_before_its_tests = 271
   function_that_gives_a_value = 241
   function_that_the_module_shows = 67
   functions_behind_other_values = 68
@@ -107,6 +109,7 @@ export enum Reason: u16 {
   limit_for_the_turns_of_a_loop = 77
   limits_in_their_order = 78
   limits_without_numbers = 79
+  line_for_each_statement_of_a_test = 272
   list = 80
   list_for_a_parameter_or_a_member = 81
   list_in_a_constant = 82
@@ -138,6 +141,7 @@ export enum Reason: u16 {
   name_for_each_argument = 107
   name_for_each_member = 108
   name_for_each_value_that_a_block_is_given = 246
+  name_for_each_workload = 273
   name_of_its_own = 109
   name_that_can_be_assigned_to = 110
   name_that_the_module_shows = 111
@@ -172,6 +176,7 @@ export enum Reason: u16 {
   part_that_begins_before_it_ends = 138
   parts_up_to_an_element = 139
   place_that_can_be_written = 140
+  property_before_the_example_that_asks_it = 274
   raw_module_around_an_address = 141
   raw_modules = 142
   recursion_in_both_ways_of_a_choice = 143
@@ -213,6 +218,7 @@ export enum Reason: u16 {
   type_of_which_zero_is_a_value = 178
   type_or_thing_in_memory = 179
   type_that_all_bits_are_a_value_of = 180
+  type_that_can_be_drawn = 275
   type_that_others_can_name = 181
   type_to_count_in = 182
   type_whose_size_is_known = 183
@@ -264,11 +270,14 @@ export enum Reason: u16 {
   what_a_function_promises_of_its_result = 255
   what_a_struct_says_of_its_members = 264
   what_a_table_holds = 224
+  what_no_test_can_do = 276
   where_clauses = 225
   where_of_other_sums = 256
   whole_number_as_an_index = 226
   words_of_256_bits = 227
   worked_out_constants = 228
+  workload_behind_all_other_tests = 277
+  workload_that_ends_with_its_call = 278
   worlds = 229
   wrap_of_a_choice = 230
   wrap_of_fixed_point_numbers = 231
@@ -323,6 +332,7 @@ const rows: [Row] = [
   (.comparing_what_views_show, "comparing what views show", false),
   (.comparisons_of_optional_values, "comparisons of optional values", false),
   (.comparisons_of_other_values, "comparisons of other values", false),
+  (.condition_behind_the_return_of_a_test, "not proved: a condition behind the `return` of a test", true),
   (.conditions_of_another_kind, "conditions of another kind", false),
   (.constant_that_ends_well, "not proved: a constant that ends well", true),
   (.constant_with_its_type, "not proved: a constant with its type", true),
@@ -368,6 +378,7 @@ const rows: [Row] = [
   (.function_of_the_type_that_is_asked_for, "not proved: a function of the type that is asked for", true),
   (.function_of_the_value, "not proved: a function that takes the value before the point", true),
   (.function_of_this_module, "not proved: a function of this module", true),
+  (.function_or_constant_before_its_tests, "not proved: a function or a constant before its tests", true),
   (.function_that_gives_a_value, "not proved: a function that gives a value", true),
   (.function_that_the_module_shows, "not proved: a function that the module shows", true),
   (.functions_behind_other_values, "functions behind other values", false),
@@ -389,6 +400,7 @@ const rows: [Row] = [
   (.limit_for_the_turns_of_a_loop, "not proved: a limit for the turns of a loop", true),
   (.limits_in_their_order, "not proved: limits in their order", true),
   (.limits_without_numbers, "limits of a type that are no numbers", false),
+  (.line_for_each_statement_of_a_test, "not proved: a line for each statement of a test", true),
   (.list, "not proved: a list", true),
   (.list_for_a_parameter_or_a_member, "not proved: a list for a parameter or a member", true),
   (.list_in_a_constant, "not proved: a list in a constant", true),
@@ -420,6 +432,7 @@ const rows: [Row] = [
   (.name_for_each_argument, "not proved: a name for each argument", true),
   (.name_for_each_member, "not proved: a name for each member", true),
   (.name_for_each_value_that_a_block_is_given, "not proved: a name for each value that a block is given", true),
+  (.name_for_each_workload, "not proved: a name for each `workload` of a function", true),
   (.name_of_its_own, "not proved: a name of its own", true),
   (.name_that_can_be_assigned_to, "not proved: a name that can be assigned to", true),
   (.name_that_the_module_shows, "not proved: a name that the module shows", true),
@@ -454,6 +467,7 @@ const rows: [Row] = [
   (.part_that_begins_before_it_ends, "not proved: a part that begins before it ends", true),
   (.parts_up_to_an_element, "parts up to an element", false),
   (.place_that_can_be_written, "not proved: a place that can be written", true),
+  (.property_before_the_example_that_asks_it, "not proved: a `property` before the `example` that asks it", true),
   (.raw_module_around_an_address, "not proved: a raw module around an address", true),
   (.raw_modules, "raw modules", false),
   (.recursion_in_both_ways_of_a_choice, "recursion in both ways of a choice", false),
@@ -495,6 +509,7 @@ const rows: [Row] = [
   (.type_of_which_zero_is_a_value, "not proved: a type of which zero is a value", true),
   (.type_or_thing_in_memory, "not proved: a type, or something that lies in memory", true),
   (.type_that_all_bits_are_a_value_of, "not proved: a type that all bits are a value of", true),
+  (.type_that_can_be_drawn, "not proved: a type whose values can be drawn", true),
   (.type_that_others_can_name, "not proved: a type that others can name", true),
   (.type_to_count_in, "not proved: a type to count in", true),
   (.type_whose_size_is_known, "not proved: a type whose size is known", true),
@@ -546,11 +561,14 @@ const rows: [Row] = [
   (.what_a_function_promises_of_its_result, "not proved: what a function promises of its result", true),
   (.what_a_struct_says_of_its_members, "not proved: what a struct says of its members", true),
   (.what_a_table_holds, "what a table holds", false),
+  (.what_no_test_can_do, "what no test can do", false),
   (.where_clauses, "`where`", false),
   (.where_of_other_sums, "`where` of other sums", false),
   (.whole_number_as_an_index, "not proved: a whole number as an index", true),
   (.words_of_256_bits, "a number of 256 bits before its words", false),
   (.worked_out_constants, "constants that have to be worked out", false),
+  (.workload_behind_all_other_tests, "not proved: a `workload` behind all other tests", true),
+  (.workload_that_ends_with_its_call, "not proved: a `workload` that ends with the call of its function", true),
   (.worlds, "worlds", false),
   (.wrap_of_a_choice, "`wrap` of a choice", false),
   (.wrap_of_fixed_point_numbers, "`wrap` and `sat` of fixed-point numbers", false),

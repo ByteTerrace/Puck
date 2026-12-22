@@ -205,24 +205,8 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   let after = c.draft.here()
   if what.means == .local {
     let local = c.locals.get(what.at) else { return Checking.Found() }
-    if local.parts.count > 0 {
-      let from = c.parts.count
-      let forgets = Enums.is_choice(&c, local.type)
-      for nth in 0..local.parts.count {
-        let own = c.locals.get(wrap(local.parts.at + nth)) else { break }
-        var one = c.value(own.value, own.type, after)
-        if one.kind == .ptr { one.spot = Places.root(&c, own.own, own.value) }
-        if forgets { one.range = Bounds.full(one.kind) }
-        c.kept.push(&c.parts, one)
-      }
-      return Records.made(&c, local.type, from)
-    }
-    if local.value == nowhere { return never(&c, .name_before_its_value, node) }
-    let found = c.value(
-      local.value,
-      if local.low == nowhere then local.type else c.plain(c.draft.code.type(local.value).kind),
-      after,
-    )
+    if local.parts.count == 0 and local.value == nowhere { return never(&c, .name_before_its_value, node) }
+    let found = local_named(&c, what.at, after)
     if local.low == nowhere { return found }
     let is_small = c.draft.code.type(local.low).kind.bytes() <= 16
     if want.exact and not want.is_wide and not want.is_sum and is_small and found.kind.bytes() > 16 {
@@ -251,6 +235,25 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     return c.number(.ptr, 0, after)
   }
   return never(&c, .names_of_other_things, node)
+}
+
+// What the local [at] stands for, for code behind the step [after].
+positional fn local_named(c: &Checking.Checking, at: u32, after: u32) -> Checking.Found {
+  let local = c.locals.get(at) else { return Checking.Found() }
+  if local.parts.count == 0 {
+    let type = if local.low == nowhere then local.type else c.plain(c.draft.code.type(local.value).kind)
+    return c.value(local.value, type, after)
+  }
+  let from = c.parts.count
+  let forgets = Enums.is_choice(&c, local.type)
+  for nth in 0..local.parts.count {
+    let own = c.locals.get(wrap(local.parts.at + nth)) else { break }
+    var one = c.value(own.value, own.type, after)
+    if one.kind == .ptr { one.spot = Places.root(&c, own.own, own.value) }
+    if forgets { one.range = Bounds.full(one.kind) }
+    c.kept.push(&c.parts, one)
+  }
+  return Records.made(&c, local.type, from)
 }
 
 // What the name of a sum that may leave its type stands for where the type counts.
@@ -2238,8 +2241,12 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   if sat(c.count(all) + led) != to.params.count { return never(&c, .calls_with_other_arguments, node) }
   let from = c.args.count
   let outer = c.cuts
-  let with = if to.opens.count == 0 then 0 else types_for(&c, to, x, want, node)
+  let is_measured = node == c.test.call
+  let with = if is_measured and c.test.sort == .copy then c.test.with
+      else if to.opens.count == 0 then 0
+      else types_for(&c, to, x, want, node)
   if not c.goes_on() { return Checking.Found() }
+  if is_measured and c.test.sort == .workload { return sampled(&c, at, x, with, node) }
   let own = c.functions.get(c.function) else Checking.Function(outside = "")
   let handed = c.gives_over.count
   let hands = any(for param in c.params_of(to.params) { Handed.is_one(&c, param.type.type) })
@@ -2269,7 +2276,10 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
     }
     // The value before the point is handed over as `&x` where that is what the function takes.
     let is_changed = is_first and Records.may_change(&c, type.type)
-    let found = if is_changed then lent(&c, value, type, true) else passed(&c, value, type)
+    let is_drawn = is_measured and nth < 64 and (c.test.drawn >> nth) & 1 != 0
+    let found = if is_drawn then local_named(&c, c.meaning(param.name).at, c.draft.here())
+        else if is_changed then lent(&c, value, type, true)
+        else passed(&c, value, type)
     if not c.goes_on() { return found }
     if asks { c.kept.push(&c.given, found) } else { hand(&c, found, type, hands) }
     for k in 0..to.terms.count {
@@ -2304,7 +2314,82 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   // With the arguments in it, the depth of the one called has to be less than that of the caller.
   let is_nearer = to.terms.count == own.terms.count and nearer < own.plus - clamp(to.plus, 0, 65536)
   if to.depth != 0 and not c.tries and not is_nearer { c.kept.push(&c.loose, c.calls.count) }
+  if to.is_test { c.kept.push(&c.args, c.test.report) }
   return Handed.call(&c, at, from, with, if hands then handed else nowhere, changed, node)
+}
+
+// ---- The call that a `workload` measures
+
+// Has the call [node] of the function [at] be one of a copy, a function of its own that makes this call. It takes the
+// arguments that hang on what was drawn, but not where those lie, which is nothing that the function may know. All others
+// are written into it, as a program would.
+positional fn sampled(c: &Checking.Checking, at: u32, x: u32, with: u32, node: u32) -> Checking.Found {
+  let to = c.functions.get(at) else { return Checking.Found() }
+  let all = c.part(node, 1)
+  let led: u32 = if x == nowhere then 0 else 1
+  let from = c.args.count
+  let first = c.params.count
+  var copy = c.test
+  copy.sort = .copy
+  copy.callee = at
+  copy.before = x
+  copy.with = with
+  if to.params.count > 64 { return never(&c, .calls_with_other_arguments, node) }
+  for nth in 0..to.params.count {
+    let param = c.params.get(wrap(to.params.at + nth)) else { break }
+    let value = if nth < led then x else c.part(c.part(all, sat(nth - led)), 0)
+    let type = if with == 0 then param.type else Records.said(&c, Opens.closed(&c, param.type.type, with))
+    if Handed.is_one(&c, type.type) or not is_prepared(&c, value) { continue }
+    if nth < 64 { copy.drawn = copy.drawn | (1 << nth) }
+    let is_changed = nth < led and Records.may_change(&c, type.type)
+    hand(&c, if is_changed then lent(&c, value, type, true) else passed(&c, value, type), type, false)
+    if not c.goes_on() { return Checking.Found() }
+    c.kept.push(&c.params, Checking.Param(name = param.name, type = type))
+  }
+  // A block goes into the copy as it is, so that this takes the variables around it that it names.
+  for nth in 0..c.count(all) {
+    let value = c.part(c.part(all, nth), 0)
+    if c.kind(value) != .Handed { continue }
+    for one in value..max(value, c.tree.node(value).next) {
+      if c.kind(one) != .Name { continue }
+      let name = c.name(c.word(one, 0))
+      let what = c.meaning(name)
+      let taken = c.params.items[first..max(first, c.params.count)] else []
+      if what.means != .local or any(for param in taken { param.name == name }) { continue }
+      let type = Records.said(&c, (c.locals.get(what.at) else Checking.Local()).type)
+      hand(&c, local_named(&c, what.at, c.draft.here()), type, false)
+      c.kept.push(&c.params, Checking.Param(name = name, type = type))
+    }
+  }
+  let gives = if with == 0 then to.gives else Records.said(&c, Opens.closed(&c, to.gives.type, with))
+  let own = c.functions.get(c.function) else { return Checking.Found() }
+  copy.function = c.kept.put(
+    &c.functions,
+    Checking.Function(
+      name = Handed.joined(&c, c.names.text(own.name), "'call", ""),
+      node = node,
+      params = Pir.Span(at = first, count = sat(c.params.count - first)),
+      gives = gives,
+      is_said = true,
+      effect = .node,
+      outside = "",
+    ),
+  )
+  c.kept.push(&c.tests, copy)
+  return Handed.call(&c, copy.function, from, 0, nowhere, Pir.Span(), node)
+}
+
+// Whether the argument [node] is worked out before the call is measured: it names something that only the `workload` has,
+// or makes room, which is no part of the call.
+positional fn is_prepared(c: &Checking.Checking, node: u32) -> bool {
+  return any(for one in node..max(node, c.tree.node(node).next) {
+    c.kind(one) == .Name and (c.word(one, 0) == "stack" or c.meaning(c.name(c.word(one, 0))).means == .local)
+  })
+}
+
+/// What the call gives that the copy which is checked makes.
+export positional fn call_measured(c: &Checking.Checking) -> Checking.Found {
+  return call(&c, c.test.callee, c.test.before, Checking.Want(several = true), c.test.call)
 }
 
 // A call of the foreign function [at], whose first argument says where it lies.

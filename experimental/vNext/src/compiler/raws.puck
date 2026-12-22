@@ -52,6 +52,7 @@ export positional fn cell(c: &Checking.Checking, at: u32) -> Checking.Found {
 /// What the foreign function [to] gives. Its address and its arguments are the [Checking.Checking.args] from [from] on.
 export positional fn call(c: &Checking.Checking, to: Checking.Foreign, from: u32) -> Checking.Found {
   c.reaches()
+  c.leaves_tests()
   Places.forget(&c)
   let reads = Checking.args_of(&c, from, c.args.count)
   let results = Records.fresh(&c, to.gives, c.labels.r, false)

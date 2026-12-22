@@ -118,7 +118,8 @@ export struct Checked {
 
 /// Has the checker written in Puck check [file], which was read with its tree and has no mistakes, with [types], the
 /// one table that [types] made, [shown], what other modules show, and [lent], the code of those that [Checked.asks]
-/// asked for, or nothing at first. Returns the address of what [close] ends, or null if the system gives no memory.
+/// asked for, or nothing at first. With [tests] the text has a function for each `example`, `property` and `workload`
+/// too. Returns the address of what [close] ends, or null if the system gives no memory.
 export fn check(
   file: &Files.File,
   types: &[Types.Table],
@@ -126,6 +127,7 @@ export fn check(
   to: &Checked,
   by: &Pages.System,
   lent: [u8],
+  tests: bool,
 ) -> ptr {
   let place = Arenas.root(by = &by, most = most_tally, bytes = size(Checker.Checked))
   if u64(place) == 0 { return null }
@@ -133,7 +135,15 @@ export fn check(
   let c = &made.checking
   let m = &c.module
   let told = stack(Texts.Writer)
-  var is_done = Checker.check(of = &made, tree = &file.tree, types = &types, shown = shown, lent = lent, by = &by)
+  var is_done = Checker.check(
+    of = &made,
+    tree = &file.tree,
+    types = &types,
+    shown = shown,
+    lent = lent,
+    tests = tests,
+    by = &by,
+  )
   if is_done {
     // A step takes one line, with a name and a number for each value.
     let rows = u64(m.steps.count) + m.operands.count + m.values.count + m.functions.count
