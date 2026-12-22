@@ -37750,7 +37750,7 @@ fn @LayoutWriter.plain(%o: ptr 24, %image'0: ptr 1 by %image'1, %image'1: u64, %
               %runs.2 = if guessed %t.10 -> (u32) {
                 %p.3 = index %p, %start, 1
                 %t.11 = sub %i, %start
-                %t.12 = add.wrap %from, %start
+                %t.12 = add %from, %start
                 %t.13 = wrap u32, %t.12
                 call @LayoutWriter.put_word(%o, %t.13)
                 %t.14 = prove %t.11, 0, 4294967294

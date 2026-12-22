@@ -1833,7 +1833,7 @@ public sealed partial class Checker {
             bound = (long)BigInteger.Max(1, trips);
         }
         List<Statement>? asked = null;
-        var blocks = end;
+        var until = end;
         if (trips > bound) {
             // Test end > sat_add(start, bound - extra) once before entering so subtraction cannot overflow signed types.
             (var one, first) = Keep(first);
@@ -1845,7 +1845,7 @@ public sealed partial class Checker {
         } else if (s.Nodes[^2].Kind == SyntaxKind.Block) {
             Otherwise(s.Nodes[^2], result);
         }
-        return Counted(s.TextOf(n), n.Span, bare ? n.End : null, body, result, first, end, blocks, extra, trips, bound, asked);
+        return Counted(s.TextOf(n), n.Span, bare ? n.End : null, body, result, first, end, until, extra, trips, bound, asked);
     }
 
     /// <summary>
@@ -1853,16 +1853,11 @@ public sealed partial class Checker {
     /// ends are known, and what a walk over the elements of a view counts with. <paramref name="walks"/> names the element of a walk
     /// for the body and gives the statement that reads it at the start of each turn.
     /// </summary>
-    Statement? Counted(string name, Span named, int? bareEnd, Syntax body, Ty result, Expr first, Expr end, Expr blocks, int extra, BigInteger trips, long bound, List<Statement>? asked,
+    Statement? Counted(string name, Span named, int? bareEnd, Syntax body, Ty result, Expr first, Expr end, Expr until, int extra, BigInteger trips, long bound, List<Statement>? asked,
         Func<Variable, (Variable Each, Statement Reads)>? walks = null) {
         // Capture the range endpoint once before entry so mutations inside the body cannot affect it.
         var stop = new Variable("stop", end.Type, VariableKind.Local, named);
         Become(Whole(stop), end);
-        // For non-negative x / per, record stop * per <= x (negative division rounds toward zero, above x / per).
-        var block = Unled(blocks) is Operate { Op: Arith.Div, A.Range.Low.Sign: >= 0 } div && Unled(div.B) is Literal { Range.Low: var per } && per > 1 && per <= int.MaxValue ? (int)per : 0;
-        if (block > 0 && Linear(((Operate)Unled(blocks)).A) is var (whole, past)) {
-            flow.Learn(new Term(stop, -block), -past, whole);
-        }
         var all = Accumulators(body);
         var relations = Relations(body);
         Havoc(body);
@@ -1878,11 +1873,8 @@ public sealed partial class Checker {
         flow.Know(Whole(counter), trips <= 0 ? Range.Nothing : new Range(first.Range.Low, BigInteger.Min(end.Range.High + extra, first.Range.High + bound) - 1));
         Learn(new Read(Whole(counter)), 1 - extra, new Read(Whole(stop)));
         // Inside the loop body, a non-mutable endpoint must exceed the start (for example, `for i in 0..n` implies `n >= 1`).
-        if (trips > 0 && FactsPlant.Value != 2 && Named(blocks) is { Root.Mutable: false }) {
-            Refine(blocks, new(first.Range.Low + 1 - extra, Range.Any.High));
-        }
-        if (block > 0) {
-            flow.Learn(new Term(counter, -block), block * (1 - extra), new Term(stop, -block));
+        if (trips > 0 && FactsPlant.Value != 2 && Named(until) is { Root.Mutable: false }) {
+            Refine(until, new(first.Range.Low + 1 - extra, Range.Any.High));
         }
         // A walk reads its element first in each turn; the name of the element is known to the body from here on.
         var walked = walks?.Invoke(counter);

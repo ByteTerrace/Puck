@@ -1468,8 +1468,11 @@ lanes before comparing them.
   Also `a % b < b` and `(a & b) <= b`.
   `max(a, b)` keeps any common upper bound. If `a` is below 2ⁿ,
   `(a * b) >> n` is at most `b`, strictly less for positive `b`.
-- Inside `for k in 0..n / 64`, `k * 64 + 64 <= n` holds. This works
-  with `(n - 1) / 64` and other constant block sizes. The
+- What a nonnegative number is divided by, taken as often again, stays
+  within it. With `let n = length(v) / 4`, `2 * n` and `4 * n` are at most the
+  length, as `length(v) / 16 * 16` is, and `n * 3 + i` is less for `i` below
+  `n`. So `k * 64 + 64 <= n` holds inside `for k in 0..n / 64`. The divisor
+  is a constant, and `n >> 2` divides by 4. The
   [iteration limit](#operators-and-loops) is separate.
 - `let s = v[0..n]` gives `length(s) <= n`. A slice retains a length
   bound for a constant start or two offsets from one name (`v[n - 8..n]`).
