@@ -141,6 +141,17 @@ export fn find_or_insert(
   return if Maps.insert(into = &into, hash = hash, number = number) then number else none
 }
 
+example {
+  let arena = stack(Arenas.Arena)
+  Arenas.over(of = &arena, room = stack([u8; 4096]))
+  let index = stack(Maps.Index)
+  for i in 0..80u32 {
+    let key = i % 40
+    find_or_insert(into = &index, hash = hash(key), number = i, same = (n) { n == key }, from = &arena.source) == key
+  }
+  index.count == 40
+}
+
 /// Gives `key` the value `value` as `Maps.put` does, in more room from `from` where that of the map is full. Returns
 /// `false`, and changes nothing that the map holds, if there is none.
 export fn put(into: &Maps.Map(K, V), key: K, value: V, from: &Memory.Source) -> bool where K in zeroed, V in zeroed {

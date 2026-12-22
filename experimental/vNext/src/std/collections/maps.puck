@@ -421,6 +421,7 @@ example {
   hash_text(text = "tick") == 10139693380348958533
   hash_text(text = "eight by") == 8222960721167239255
   hash_text(text = "to") == 6135557238915651137
-  hash_text(text = "a much longer name_of_17") == 12388120203635146039
-  hash_text_from(text = "tick", seed = 5) != hash_text(text = "tick")
+  hash_text(text = "sixteen letters!") == 9299276879072562068
+  hash_text(text = "a name of 34 bytes, two and a half") == 16462824246344354820
+  hash_text_from(text = "tick", seed = 5) == 4339010268005457345
 }
