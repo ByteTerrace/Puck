@@ -1,13 +1,13 @@
-/// The way into the part of the compiler that is written in Puck, for the part that is not. Its caller hands over a
-/// source and the functions of the system that give memory, once, and gets the address of what was made: a
-/// `Files.File`, or the `Tally` of this module. Both begin with the arena that holds them, are read in place, and last
-/// until `close`.
+/// The way into the parts of the compiler that are written in Puck, for the part that is not. Its caller hands over the
+/// functions of the system that give memory, once, and gets the address of what was made: a `Files.File`, the `Numbers`
+/// or the `Tally` of this module. These, and a `Job`, which the caller makes, begin with the arena that holds what they
+/// say, are read in place, and last until `close`.
 raw module Front
 import Arenas
 import Pages
 import Grammar
 import Files
-import Numbers
+import Uses
 import Cycles
 import Held
 import Instructions
@@ -15,16 +15,19 @@ import LayoutWriter
 import Listing
 import Lists
 import Measures
-import Rooms
 import Texts
+import Elf
+import Executables
+import Pe
+import Resources
 
 // The most bytes of names that the search for cycles reads.
 const most_text: u32 = 100000000
-// The addresses that a tally of numbers may take, which cost no memory.
+// The addresses that a gathering or a tally may take, which cost no memory.
 const most_tally: u64 = 1 << 36
-// The most files, and the most numbers, that one tally counts.
+// The most files that one gathering reads, and the most uses that one tally ranks.
 const most_files: u32 = 1000000
-const most_values: u32 = 50000000
+const most_uses: u32 = 50000000
 // The most bytes of code that one call reads, the most instructions, and the most functions.
 const most_code: u32 = 100000000
 const most_steps: u32 = 16777216
@@ -53,7 +56,7 @@ export fn read(source: ptr, bytes: u32, asked: u32, by: ptr) -> ptr {
   return Files.read(source = view_from_pointer([u8], source, bytes), asked = Files.Asked(asked), by = &Pages.System(by))
 }
 
-/// Ends what `read`, `count` or `tally` returned: all of its memory goes back to the system.
+/// Ends what `read`, `numbers` or `tally` returned, or a `Job`: all of its memory goes back to the system.
 export fn close(made: ptr) { Arenas.close(of = &Arenas.Arena(made)) }
 
 /// Writes the spelling of keyword `id` to `to`, which has room for 16 bytes, and after them its roles
@@ -69,61 +72,63 @@ export fn keyword(id: u32, to: ptr) -> i64 {
   return i64(length(text))
 }
 
-/// Numbers that were counted. It lies at the start of its own arena.
-export struct Tally {
+/// The numbers of several files, gathered. It lies at the start of its own arena.
+export struct Numbers {
   arena: Arenas.Arena
-  /// What the rows and the ways of `counted` count, and the bytes of the spellings.
-  counted: Numbers.Counted
+  /// The numbers in the order of the files, whose runs nobody has counted yet, and the bytes of their spellings.
+  uses: [Uses.Use]
   pool: [u8]
-  /// How many numbers there are, how many more have a fraction, and how many more are too large for 64 bits.
-  written: u32
+  /// How many of `uses` there are up to the end of each file.
+  ends: [u32]
+  /// How many more numbers have a fraction, and how many are too large for 64 bits.
   fractions: u32
   wide: u32
 }
 
-/// Counts the numbers of the `many` files whose addresses stand at `files`, each with a tree. Returns the address of
-/// the `Tally`, or null if the system gives no memory.
-export fn count(files: ptr, many: u32, by: ptr) -> ptr {
+/// Gathers the numbers of the `many` files whose addresses stand at `files`, each with a tree (`Uses.gather`). Returns
+/// the address of the `Numbers`, or null if the system gives no memory.
+export fn numbers(files: ptr, many: u32, by: ptr) -> ptr {
   if many > most_files { return null }
-  let place = Arenas.root(by = &Pages.System(by), most = most_tally, bytes = size(Tally))
+  let place = Arenas.root(by = &Pages.System(by), most = most_tally, bytes = size(Numbers))
   if u64(place) == 0 { return null }
-  let all = view_from_pointer(&[Tally], place, 1)
-  let found = stack(Numbers.Found)
-  var whole = true
+  let all = view_from_pointer(&[Numbers], place, 1)
+  let from = &all[0].arena.source
+  let found = stack(Uses.Found)
+  let ends = room([u32; many], &from) else { return ended(made = place) }
   for i in 0..many {
     let file = view_from_pointer(&[Files.File], load(ptr, files + 8 * u64(i)), 1)
-    whole = whole and Numbers.gather(tree = &file[0].tree, to = &found, from = &all[0].arena.source)
+    if not Uses.gather(tree = &file[0].tree, to = &found, from = &from) { return ended(made = place) }
+    ends[i] = found.uses.count
   }
-  return counted(of = &all[0], place = place, found = &found, whole = whole)
+  all[0].uses = Lists.used(of = &found.uses)
+  all[0].pool = Lists.used(of = &found.pool)
+  all[0].ends = ends
+  all[0].fractions = found.fractions
+  all[0].wide = found.wide
+  return place
 }
 
-/// Counts the `many` numbers of 64 bits that stand at `values` by value and by shape. They have no spelling: equal ones
-/// are one way of writing. Returns what `count` does.
-export fn tally(values: ptr, many: u32, by: ptr) -> ptr {
-  if many > most_values { return null }
+/// Uses that were ranked. It lies at the start of its own arena.
+export struct Tally {
+  arena: Arenas.Arena
+  ranked: Uses.Ranked
+}
+
+/// Ranks the `many` uses at `uses` by how often they run (`Uses.tally`). Returns the address of the `Tally`, or null if
+/// the system gives no memory.
+export fn tally(uses: ptr, many: u32, by: ptr) -> ptr {
+  if many > most_uses { return null }
   let place = Arenas.root(by = &Pages.System(by), most = most_tally, bytes = size(Tally))
   if u64(place) == 0 { return null }
   let all = view_from_pointer(&[Tally], place, 1)
-  let found = stack(Numbers.Found)
-  let given = view_from_pointer([u64], values, many)
-  var whole = Rooms.reserve(of = &found.written, least = many, from = &all[0].arena.source)
-  for value in given {
-    let one = Numbers.Written(value = value, spelling = value, text = 0, length = 0)
-    whole = whole and Lists.push(to = &found.written, item = one)
-  }
-  return counted(of = &all[0], place = place, found = &found, whole = whole)
+  let given = view_from_pointer([Uses.Use], uses, many)
+  if not Uses.tally(uses = given, to = &all[0].ranked, from = &all[0].arena.source) { return ended(made = place) }
+  return place
 }
 
-// Counts what was found into `of`, which lies at `place`, or closes it.
-fn counted(of: &Tally, place: ptr, found: &Numbers.Found, whole: bool) -> ptr {
-  if whole and Numbers.tally(written = Lists.used(of = &found.written), to = &of.counted, from = &of.arena.source) {
-    of.pool = Lists.used(of = &found.pool)
-    of.written = found.written.count
-    of.fractions = found.fractions
-    of.wide = found.wide
-    return place
-  }
-  Arenas.close(of = &of.arena)
+// Ends what could not be made whole.
+fn ended(made: ptr) -> ptr {
+  close(made = made)
   return null
 }
 
@@ -368,4 +373,144 @@ fn answer(t: ptr, all: Measures.Extent) -> i64 {
   store(u32, t + 8, all.bytes)
   store(u32, t + 12, all.align)
   return 0
+}
+
+// A program that is to become a file, for the part of the compiler that is not yet written in Puck. The caller fills in
+// addresses and how many elements lie at each. `make_program` and `stamp_program` answer in `made`, `made_length` and
+// `signed`, and what they answer lies in the arena here until `close`. So a `Job` stays where it is.
+struct Job {
+  arena: Arenas.Arena
+  // What `Executables.Image` holds. For `stamp_program` the code is the file.
+  code: ptr
+  constants: ptr
+  functions: ptr
+  names: ptr
+  unwind: ptr
+  returns: ptr
+  imports: ptr
+  texts: ptr
+  fixups: ptr
+  // The six texts of a `Resources.Identity`, one behind the other.
+  identity: ptr
+  // The file, or why there is none.
+  made: ptr
+  made_length: u64
+  code_length: u32
+  constants_length: u32
+  function_count: u32
+  names_length: u32
+  unwind_length: u32
+  return_count: u32
+  import_count: u32
+  texts_length: u32
+  fixup_count: u32
+  // Bytes of data, and where the program is entered.
+  data: u32
+  entry: u32
+  // The bytes of the product, the company, the description, the name of the file, the version and its text.
+  lengths: [u32; 6]
+  // 0 for a program for Linux, else a `Pe.Subsystem`.
+  subsystem: u32
+  // Whether the file that `stamp_program` was given is signed.
+  signed: u32
+}
+
+// The most addresses that a `Job` uses: a view shows 4 GiB, and a file has less than half of them.
+const most_of_job: u64 = 1 << 33
+// The most places in its code that a program has for an address.
+const most_fixups: u32 = 50000000
+
+// Opens the arena of `job`, with memory from the system `by`, and gives `told` room in it.
+fn open_job(job: &Job, told: &Texts.Writer, by: ptr) -> bool {
+  job.made = null
+  job.made_length = 0
+  if not Arenas.open(of = &job.arena, by = &Pages.System(by), most = most_of_job) { return false }
+  told.to = room([u8; 2048], &job.arena.source) else { return false }
+  return true
+}
+
+// Answers with `made`, or with what `told` holds where there is none.
+fn close_with(job: &Job, made: [u8], told: &Texts.Writer) -> i64 {
+  if length(made) != 0 {
+    job.made = address(made)
+    job.made_length = length(made)
+    return 0
+  }
+  job.made = address(told.to)
+  job.made_length = told.used
+  return -1
+}
+
+fn identity_of(job: &Job, who: &Resources.Identity) {
+  var at = job.identity
+  who.product = view_from_pointer([u8], at, job.lengths[0])
+  at = at + job.lengths[0]
+  who.company = view_from_pointer([u8], at, job.lengths[1])
+  at = at + job.lengths[1]
+  who.description = view_from_pointer([u8], at, job.lengths[2])
+  at = at + job.lengths[2]
+  who.file = view_from_pointer([u8], at, job.lengths[3])
+  at = at + job.lengths[3]
+  who.version = view_from_pointer([u8], at, job.lengths[4])
+  at = at + job.lengths[4]
+  who.text = view_from_pointer([u8], at, job.lengths[5])
+}
+
+/// Makes the file of a program (`Elf.write`, `Pe.write`) of the `Job` at `t`, with memory from the system `by`. Returns
+/// 0, or -1 without a file: then the answer is the text that says why, which begins with its code, or nothing where the
+/// system gave no memory. `close` comes after it in any case.
+export fn make_program(t: ptr, by: ptr) -> i64 {
+  let job = &Job(t)
+  let told = stack(Texts.Writer)
+  if not open_job(job = &job, told = &told, by = by) { return -1 }
+  let functions = job.function_count
+  let imports = job.import_count
+  let fixups = job.fixup_count
+  if functions > Executables.most_functions or imports > Executables.most_imports or fixups > most_fixups {
+    Executables.too_large(told = &told)
+    return close_with(job = &job, made = "", told = &told)
+  }
+  let image = stack(Executables.Image)
+  image.code = view_from_pointer([u8], job.code, job.code_length)
+  image.constants = view_from_pointer([u8], job.constants, job.constants_length)
+  image.data = job.data
+  image.entry = job.entry
+  image.functions = view_from_pointer([Executables.Function], job.functions, functions)
+  image.names = view_from_pointer([u8], job.names, job.names_length)
+  image.unwind = view_from_pointer([u8], job.unwind, job.unwind_length)
+  image.returns = view_from_pointer([u32], job.returns, job.return_count) else { return -1 }
+  image.imports = view_from_pointer([Executables.Import], job.imports, imports)
+  image.texts = view_from_pointer([u8], job.texts, job.texts_length)
+  image.fixups = view_from_pointer([Executables.Fixup], job.fixups, fixups)
+  let from = &job.arena.source
+  if job.subsystem == 0 {
+    let file = Elf.write(image = &image, from = &from, told = &told) else {
+      return close_with(job = &job, made = "", told = &told)
+    }
+    return close_with(job = &job, made = file, told = &told)
+  }
+  let who = stack(Resources.Identity)
+  identity_of(job = &job, who = &who)
+  let subsystem = if job.subsystem == 2 then Pe.Subsystem.window else Pe.Subsystem.console
+  let file = Pe.write(image = &image, subsystem = subsystem, who = &who, from = &from, told = &told) else {
+    return close_with(job = &job, made = "", told = &told)
+  }
+  return close_with(job = &job, made = file, told = &told)
+}
+
+/// Makes the file that the `Job` at `t` has as its code once more, with another version and without a signature
+/// (`Pe.stamp`). It answers as `make_program` does, and with nothing for a file that Puck did not make so.
+export fn stamp_program(t: ptr, by: ptr) -> i64 {
+  let job = &Job(t)
+  let told = stack(Texts.Writer)
+  if not open_job(job = &job, told = &told, by = by) { return -1 }
+  let who = stack(Resources.Identity)
+  identity_of(job = &job, who = &who)
+  let file = view_from_pointer([u8], job.code, job.code_length)
+  let from = &job.arena.source
+  job.signed = if Pe.is_signed(file = file) then 1 else 0
+  let stamped = Pe.stamp(file = file, version = who.version, text = who.text, from = &from, told = &told) else {
+    return close_with(job = &job, made = "", told = &told)
+  }
+  return close_with(job = &job, made = stamped, told = &told)
 }

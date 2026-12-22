@@ -240,7 +240,7 @@ public sealed partial class Checker {
         }
         var simulates = kind is "tick" or "begin" or "script";
         var shows = kind is "property" or "example" or "workload" || kind.StartsWith("versions", StringComparison.Ordinal);
-        var key = new StringBuilder("puck.check.v1\n").Append(module.Name).Append(' ').Append(module.Raw).Append(' ').Append(reachesOs).Append(' ').Append(Plants.Now).Append(' ').Append(Nameless.Value)
+        var key = new StringBuilder("puck.check.v1\n").Append(module.Name).Append(' ').Append(module.Raw).Append(' ').Append(reachesOs).Append(' ').Append(Nameless.Value)
             .Append('\n').Append(kind).Append(' ').Append(name).Append(' ').Append(chosen).Append(' ').AppendJoin(' ', leftOpen).Append('\n');
         var names = new SortedSet<string>(StringComparer.Ordinal);
         void Read(Syntax s) {
@@ -265,9 +265,6 @@ public sealed partial class Checker {
         }
         if (kind == "script" && text.Any(Seconds) && !Means(key, ScriptSymbol.Rate)) {
             return null;
-        }
-        if (Pieces.Alone) {
-            return Bodies.Hash(key.ToString());
         }
         foreach (var n in names) {
             if (n == itself) {
@@ -333,7 +330,7 @@ public sealed partial class Checker {
             }
         }
         if (scripts.TryGetValue(n, out var script)) {
-            to.Append("script ").Append(script.Of).Append(' ').Append(string.Join(" and ", script.Facts)).Append('\n');
+            to.Append("script ").Append(script.Of).Append(' ').Append(string.Join(" and ", script.Facts)).Append(' ').Append(script.Exported).Append('\n');
         }
         if (constants.ContainsKey(n)) {
             if (tableTypes.TryGetValue(n, out var element)) {

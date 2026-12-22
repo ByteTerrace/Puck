@@ -1,5 +1,4 @@
 // edits mend it
-raw module Wrong
-struct Box { view: [u8] }
-// says T026 placeholder
-struct All { boxes: &[Box] }
+module Wrong
+// says T026 placeholder "without a length"
+struct Box { view: &[u8; 4] }

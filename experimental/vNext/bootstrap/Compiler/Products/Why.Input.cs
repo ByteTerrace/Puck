@@ -89,8 +89,11 @@ internal static partial class Why {
                 var answer = world.Plan.Answers[q.Answer];
                 int row = Row(answer, q.Asker);
                 var decided = Memory.AsSpan(row + (int)Answer.DecidedAt);
-                if (BinaryPrimitives.ReadUInt64LittleEndian(decided) >= q.Number || Memory.AsSpan(row, 32).IndexOfAnyExcept((byte)0) < 0) continue;
+                var last = BinaryPrimitives.ReadUInt64LittleEndian(decided);
+                var again = last == q.Number && answer.AnswerAt < answer.Stride && Memory[row + answer.AnswerAt] == 0;
+                if (last >= q.Number && !again || Memory.AsSpan(row, 32).IndexOfAnyExcept((byte)0) < 0 || Running(answer).Any()) continue;
                 BinaryPrimitives.WriteUInt64LittleEndian(decided, q.Number);
+                if (answer.Later) Memory[row + Answer.RunsAt] = 1;
                 var block = world.Plan.Blocks[(int)answer.Block];
                 var step = steps.Single(s => s.Block == block);
                 var name = world.Made[block.Key].Roots[(int)answer.Ordinal];
@@ -104,6 +107,26 @@ internal static partial class Why {
                 }
                 step.Run.Steps = 1_000_000_000;
                 step.Run.Call(name, [[step.Self], [CallRecords.Begins + room], [CallRecords.Begins + row + answer.AnswerAt], [q.Asker]]);
+            }
+        }
+
+        // The rows whose question a script works on: one at most.
+        IEnumerable<uint> Running(Answer answer) => !answer.Later ? [] : Enumerable.Range(0, (int)answer.Askers).Select(i => (uint)i).Where(i => Memory[Row(answer, i) + Answer.RunsAt] != 0);
+
+        // After the ticks a script that has returned gives its answer to the one who asked.
+        void Answered(IReadOnlyList<CallRecords.Step> steps) {
+            foreach (var answer in world.Plan.Answers) {
+                foreach (var i in Running(answer).ToList()) {
+                    var block = world.Plan.Blocks[(int)answer.Block];
+                    var step = steps.Single(s => s.Block == block);
+                    var (row, name) = (Row(answer, i), world.Made[block.Key].Roots[(int)answer.Ordinal]);
+                    if (slice is not null) Enter(step, name);
+                    step.Run.Steps = 1_000_000_000;
+                    var runs = step.Run.Call(name, [[step.Self], [0], [CallRecords.Begins + row + answer.AnswerAt], [i]]);
+                    Memory[row + Answer.RunsAt] = (byte)runs[0][0];
+                    var decided = Memory.AsSpan(row + (int)Answer.DecidedAt);
+                    if (runs[0][0] == 0 && Memory[row + answer.AnswerAt] == 0) BinaryPrimitives.WriteUInt64LittleEndian(decided, BinaryPrimitives.ReadUInt64LittleEndian(decided) - 1);
+                }
             }
         }
     }

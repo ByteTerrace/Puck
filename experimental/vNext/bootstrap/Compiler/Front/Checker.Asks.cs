@@ -59,33 +59,52 @@ public sealed partial class Checker {
             f.Asker = null;
             return;
         }
-        var wrong = f.Parameters.Where((p, i) => i != 0 && i != f.Asker && !p.Type.IsUnknown && !p.Type.IsKept).Select(p => (p.Type, p.Span, What: $"Parameter `{p.Name}`"))
+        if (!Crosses(f, f.Parameters.Where((_, i) => i != 0 && i != f.Asker))) f.Asker = null;
+    }
+
+    /// <summary>Checks an exported script, which other worlds ask for: it belongs to the module, returns something, and that and what it takes can cross between worlds.</summary>
+    void Askable(ScriptSymbol s, FunctionSymbol head) {
+        var name = s.Syntax.Declared!.Value.Span;
+        if (s.Of is { } each) {
+            Error("T036", name, new($"Other worlds cannot ask for script `{s.Name}`, which each `{each}` has") { Help = $"Export a script or a function of the module, and start `{s.Name}` there." }, Stand(new Span(s.Syntax.Span.Start, s.Syntax.Span.Start + "export ".Length), ""));
+        } else if (head.Result == Ty.None) {
+            Error("T036", name, new($"Script `{s.Name}` is exported but returns nothing") {
+                Note = "Other worlds ask for it, and its answer tells them that it has ended.",
+                Help = "Give it a result, such as `-> bool`.",
+            }, Stand(Span.At(s.Syntax.Child(SyntaxKind.Parameters)?.Span.End ?? name.End), " -> bool"));
+        } else {
+            Crosses(head, head.Parameters.Where((_, i) => i != head.Asker));
+        }
+    }
+
+    /// <summary>Checks that what a function or script takes from another world and gives back can cross between worlds.</summary>
+    bool Crosses(FunctionSymbol f, IEnumerable<Variable> takes) {
+        var said = diagnostics.All.Count;
+        var wrong = takes.Where(p => !p.Type.IsUnknown && !p.Type.IsKept).Select(p => (p.Type, p.Span, What: $"Parameter `{p.Name}`"))
             .Concat(f.Result != Ty.None && !f.Result.IsBroken && !ModuleInterface.Stored(f.Result).IsKept ? [(f.Result, ResultNode(f.Syntax)!.Value.Span, "Result")] : []).ToList();
         foreach (var (type, span, what) in wrong) {
             Error("T036", span, new($"{what} of type `{type}` cannot cross between worlds") {
-                Note = $"{FunctionSymbol.Said(f.Name)} has an `asker` parameter, so other worlds can ask for it.",
+                Note = $"Other worlds can ask for {FunctionSymbol.Said(f.Name)}.",
                 Help = "Use a number, vector, `bool`, enum or a struct of them without an array.",
             }, Stand(span, "u32"));
         }
-        foreach (var p in f.Parameters.Where((p, i) => i != 0 && i != f.Asker && !GoesNameless(p.Type))) {
+        foreach (var p in takes.Where(p => !GoesNameless(p.Type))) {
             Error("T048", p.Span, new($"Parameter `{p.Name}` of type `{p.Type}` cannot cross between worlds without the name that a variant in it holds") {
                 Help = "Give the variant a value without a name.",
             }, Stand(p.Span, "u32"));
-            f.Asker = null;
         }
         if (f.Result.HoldsName) {
             Error("T048", ResultNode(f.Syntax)!.Value.Span, new($"An answer to another world cannot hold the name of a member, as `{f.Result}` does") {
                 Note = "It names a member of a population in this world, and there it would name another or nobody.",
                 Help = "Answer whether it was done, or with a number that this world knows it by.",
             }, Stand(ResultNode(f.Syntax)!.Value.Span, "bool"));
-            f.Asker = null;
         }
-        if (wrong.Count > 0) f.Asker = null;
+        return diagnostics.All.Count == said;
     }
 
     /// <summary>Returns whether an input's type names a function of its own module, alone or as the element of an array.</summary>
     static bool AsksOwn(Syntax of, Syntax? s) => s is { Kind: SyntaxKind.ArrayType, Nodes: [var each, ..] } ? AsksOwn(of, each) : s is { Kind: SyntaxKind.NamedType or SyntaxKind.Name } named && named.Token(TokenKind.Dot) is null
-        && of.All(SyntaxKind.Function).Any(f => f.Declared is { } n && f.TextOf(n) == named.Text);
+        && of.All(SyntaxKind.Function).Concat(of.All(SyntaxKind.Script)).Any(f => f.Declared is { } n && f.TextOf(n) == named.Text);
 
     /// <summary>
     /// Returns the type of an input or a <c>stack</c> buffer that asks for a function, such as <c>Tide.cast</c> or <c>[Tide.cast; 40]</c>, or null for any other type.
@@ -99,6 +118,10 @@ public sealed partial class Checker {
             return null;
         }
         if (named.Token(TokenKind.Dot) is null) {
+            if (scripts.GetValueOrDefault(named.Text) is { Exported: true, Of: null } script) {
+                Noted(named.Span, "", script.Name, null, Uses.Types);
+                return ModuleInterface.Asks(script.Name, [.. script.Parameters.Where((_, i) => i != script.Asker).Select(p => (p.Name, p.Type))], script.Result, "");
+            }
             if (!functions.TryGetValue(named.Text, out var own) || own.Syntax.Span.Length == 0) {
                 return null;
             }
@@ -114,7 +137,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>The record of an ask for an askable function of this module, which a world of the same kind decides.</summary>
-    static Ty.Record Line(FunctionSymbol own) => ModuleInterface.Asks(own.Name, [.. own.Parameters.Select(p => (p.Name, p.Type))], own.Asker!.Value, own.Result, "");
+    static Ty.Record Line(FunctionSymbol own) => ModuleInterface.Asks(own.Name, [.. own.Parameters.Where((_, i) => i != 0 && i != own.Asker).Select(p => (p.Name, p.Type))], own.Result, "");
 
     Ty Places(Ty.Record record, BigInteger n, Syntax length) {
         if (n >= 1 && n <= Formats.Answer.Most) {
@@ -239,6 +262,35 @@ public sealed partial class Checker {
             body.Add(new MemoryWrite(held, new Read(Whole(takes[2])), new Filled(held, held.Some, value)));
             entry.Body = body.ToArray();
         }
+        module.Functions.Add(entry);
+    }
+
+    /// <summary>
+    /// Adds the entry <c>fn(own, question, answer, asker) -&gt; bool</c> of a script that other worlds ask for (<c>spec/abi.md §1</c>). It starts the script with a
+    /// question. Without one it writes the optional answer, and returns whether the script still runs.
+    /// </summary>
+    void Entered(ScriptSymbol s) {
+        if (s.Of is not null || s.Type!.Find(ScriptSymbol.Answer) is not (>= 0 and var gives) || s.Parameters.Any(p => p.Type.IsBroken) || OwnState() is not { } state) {
+            return;
+        }
+        var entry = new FunctionSymbol(s.Name + FunctionSymbol.Asked, s.Syntax) { Effect = Effect.Sim, Result = Ty.Bool };
+        Variable[] takes = [new("own", new Ty.Ref(state), VariableKind.Parameter, default), new("question", Ty.Ptr, VariableKind.Parameter, default, 1),
+            new("answer", Ty.Ptr, VariableKind.Parameter, default, 2), new("asker", Ty.U32, VariableKind.Parameter, default, 3)];
+        entry.Parameters.AddRange(takes);
+        Expr Taken(int i) => new Read(Whole(takes[i]));
+        Expr Mine(int member) => Past(Taken(0), Offset(state, state.Find(s.Name)) + Offset(s.Type!, member));
+        var given = s.Parameters.Where((_, i) => i != s.Asker).ToList();
+        var question = new Ty.Record("question", [.. given.Select(p => (p.Name, p.Type))]);
+        var room = given.Count == 0 ? 0 : Ty.Enum.Perhaps(question).Placed.Room;
+        var begins = s.Places.Values[1];
+        var args = s.Parameters.Select((p, i) => i == s.Asker ? Taken(3) : new MemoryRead(p.Type, Past(Member(question, p.Name, Taken(1)), room))).ToArray();
+        var starts = Held(s, Constant(Ty.U64, 0), begins.Of is Ty.Record of ? new Filled(s.Places, begins, new Build(of, args)) : Worded(s.Places, s.Places.Worded(begins, [])));
+        var held = s.Type.Members[gives].Type;
+        entry.Body = new Statement[] {
+            new Branch(new Comparison(Cmp.Ne, new Cast(Ty.U64, ConvertOp.Convert, Taken(1)), Constant(Ty.U64, 0)), new Statement[] { new MemoryWrite(s.Type, Mine(0), starts), new Leave(Truth(true)) }, Seq<Statement>.Empty),
+            new MemoryWrite(held, Taken(2), new MemoryRead(held, Mine(gives)) { Viewed = true }),
+            new Leave(new Comparison(Cmp.Ne, new MemoryRead(PlaceType, Mine(1)) { Viewed = true }, Constant(PlaceType, 0))),
+        };
         module.Functions.Add(entry);
     }
 }

@@ -8,8 +8,7 @@ forms. Each form declares what it takes (`Demand`), and the laws check that the 
 
 ## What is built
 
-- **Laws.** x86/moves (parallel moves), x86/declared (every register a span writes is declared, cold fragments too), x86/demands
-  (random demands drawn per operation must hold), x86/pressure (the x86/programs programs with 1 to 3 general and 1 or 2 vector registers,
+- **Laws.** x86/moves (parallel moves), x86/declared (every register a span writes is declared, cold fragments too), x86/pressure (the x86/programs programs with 1 to 3 general and 1 or 2 vector registers,
   and random register-only operands).
 - **Parallel moves** (`ParallelMove`, in Emitter.cs). They break general cycles by `xchg`, and other cycles through a slot. They stage
   through `Spare` registers and borrow one into the slot when none is free: one no move names, or else one no move still to come reads,
@@ -113,5 +112,3 @@ In the slower rows:
    - P3, if P2 leaves Rotations.compose short: its two halves, the Hamilton product and the normalization (rotations.puck lines 55 and 56).
 7. **The calling convention on both ends, after the allocator.** Stage 1: i32x4 and i64x4 held whole, the u64x4 forcing rule and R013
    dropped, vzeroupper moved to the thunks, PUCKIFC 14. Then stage 2.
-
-On the Deck, x86/pure (from the tip) holds alone in 15 s but ran past its 60 s inside the parallel quick set.

@@ -40,14 +40,11 @@ public sealed partial class Checker {
                 locals[p.Name] = p;
                 flow.Assign(p);
             }
-            var apart = Scattered.Value;
-            Scattered.Value = false;
             var value = Fit(stated, Ty.I64);
-            Scattered.Value = apart;
             locals.Clear();
             (where, current, flow) = outer;
             if (value.Type.IsUnknown) return;
-            if (Terms(value) is not var (names, plus) || Sum.Of(names) is var sum && sum.Names.Any(n => !f.Parameters.Contains(n.Key.Root!) || n.Key.Leaf < 0 || BigInteger.Abs(n.Value) > int.MaxValue)) {
+            if (Terms(value) is not var (names, plus) || Sum.Of(names) is var sum && sum.Names.Any(n => !f.Parameters.Contains(n.Key.Root!) || BigInteger.Abs(n.Value) > int.MaxValue)) {
                 Error("E017", stated.Span, new($"A depth is a number, or a sum of parameters and numbers") {
                     Note = $"`{stated.Text}` is something else, and nothing could prove that a call makes it smaller.",
                     Help = "Write a number such as `depth 64`, or a formula such as `depth left + 1`.",

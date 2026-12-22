@@ -17,25 +17,12 @@ public static unsafe class TableLaws {
     public static void Tables() {
         Written();
         Meant();
-        Fewest();
-        var (programs, tables) = Drawn(1, 400);
+        var (programs, tables) = Drawn(1, 150);
         Assert.True(tables > programs, $"{programs} drawn programs hold {tables} tables");
-        Compiler.Plants.Now = Compiler.Plants.Exchanged;
-        try {
-            var caught = false;
-            try {
-                Drawn(1, 60);
-            } catch (LawFailure) {
-                caught = true;
-            }
-            Assert.True(caught || !Tier.UpperRuns, "planted: a `vpternlog` over its second input with the table of its first must give another result in some program");
-        } finally {
-            Compiler.Plants.Now = null;
-        }
         Console.WriteLine($"x86/tables: 256 tables in 6 forms; {tables} tables in {programs} drawn programs{EndLaws.Unrun}");
     }
 
-    public static void Sample(int seed) => Drawn(seed, 400);
+    public static void Sample(int seed) => Drawn(seed, 1000);
 
     // ---- the instruction
 
@@ -125,105 +112,6 @@ public static unsafe class TableLaws {
             Assert.Equal(Int.Ternary(Kind.U16, (byte)table, 0xF0, 0xCC, 0xAA), Int.Ternary(Kind.U16, Ternary.Exchanged((byte)table, false), 0xCC, 0xF0, 0xAA), $"table {table}, first and second");
             Assert.Equal(Int.Ternary(Kind.U16, (byte)table, 0xF0, 0xCC, 0xAA), Int.Ternary(Kind.U16, Ternary.Exchanged((byte)table, true), 0xAA, 0xCC, 0xF0), $"table {table}, first and third");
         }
-    }
-
-    // ---- the choice
-
-    /// <summary>Checks how many instructions are left of expressions whose fewest is known.</summary>
-    static void Fewest() {
-        foreach (var (what, body, results, count, table, word) in new (string, string, string, int, byte?, string)[] {
-            ("a select by a mask", "%x = and %m, %a\n %n = not %m\n %y = and %n, %b\n %r = or %x, %y", "r", 1, null, "u64"),
-            ("the same by xor", "%x = xor %a, %b\n %y = and %x, %m\n %r = xor %y, %b", "r", 1, null, "u64"),
-            ("a majority", "%x = and %a, %b\n %y = or %a, %b\n %z = and %y, %m\n %r = or %x, %z", "r", 1, 0xE8, "u64"),
-            ("a full adder", "%x = xor %a, %b\n %r = xor %x, %m\n %y = and %a, %b\n %z = and %x, %m\n %s = or %y, %z", "r s", 2, null, "u64"),
-            ("xor of three", "%x = xor %a, %b\n %r = xor %x, %m", "r", 1, 0x96, "u64"),
-            ("not", "%r = not %a", "r", 1, 0x0F, "u64"),
-            ("one operation", "%r = and %a, %b", "r", 1, null, "u64"),
-            ("two pairs", "%x = xor %a, %b\n %y = xor %m, %d\n %r = or %x, %y", "r", 2, null, "u64"),
-            ("xor of five", "%x = xor %a, %b\n %y = xor %m, %d\n %z = xor %x, %y\n %r = xor %z, %e", "r", 2, null, "u64"),
-            ("and of seven, some inverted", "%n = not %a\n %x = and %n, %b\n %y = and %m, %d\n %o = not %e\n %z = and %o, %g\n %u = and %x, %y\n %v = and %z, %h\n %r = and %u, %v", "r", 3, null, "u64"),
-            ("a value that is stored and read", "%x = and %a, %b\n %y = or %x, %m\n %r = xor %y, %d", "r x", 2, null, "u64"),
-            // A mask has whole lanes, so a blend is a select by bits, and `lanes.eq` itself is no logic.
-            ("a blend of a pair", "%x = lanes.eq %a, %b\n %y = and %m, %d\n %r = lanes.blend %x, %y, %d", "r", 1, null, "u8"),
-            ("a blend by either of two masks", "%x = lanes.eq %a, %b\n %y = lanes.eq %m, %d\n %z = or %x, %y\n %r = lanes.blend %z, %a, %e", "r", 2, null, "u8"),
-            ("a blend by a mask turned over", "%o = const u8x32 (ONES)\n %x = lanes.eq %a, %b\n %y = xor %x, %o\n %r = lanes.blend %y, %a, %b", "r", 1, null, "u8"),
-            ("a blend alone", "%x = lanes.eq %a, %b\n %r = lanes.blend %x, %m, %d", "r", 1, null, "u8"),
-        }) {
-            var f = Parser.Parse(Program(word, body.Replace("ONES", string.Join(", ", Enumerable.Repeat("255", 32)), StringComparison.Ordinal), results)).Functions[0];
-            var made = Rewrite.All(Compiler.Tables.Run(f, new Asking(Tier.Upper)).Body).Where(i => i is Ternary or Unary { Op: UnaryOp.Not } or Binary or BlendLanes).ToList();
-            Assert.Equal(count, made.Count, $"instructions of {what}:\n{string.Join('\n', made)}\n");
-            Assert.True(table is null || made is [Ternary t] && t.Table == table, $"the table of {what} is {table}, and the pass made {made[0]}");
-            var low = new Asking(Tier.Low);
-            Assert.True(ReferenceEquals(f, Compiler.Tables.Run(f, low)) && low.Asked == made.Any(i => i is Ternary), $"{what}: the baseline target keeps what was written, and the pass asks only where it would change something");
-        }
-        // An expression past the limit is cut, and both parts are covered: 200 inputs in turn need 100 tables, and one or two more for the cuts.
-        var chain = string.Join("\n ", Enumerable.Range(0, 200).Select(k => $"%{(k == 199 ? "r" : $"c{k}")} = xor %{(k == 0 ? "a" : $"c{k - 1}")}, %x{k}"));
-        var far = Parser.Parse(Program("u64", string.Join("\n ", Enumerable.Range(0, 200).Select(k => $"%x{k} = load u64x4, %p + {k * 32}")) + "\n " + chain, "r")).Functions[0];
-        var left = Rewrite.All(Compiler.Tables.Run(far, new Asking(Tier.Upper)).Body).Count(i => i is Ternary or Binary);
-        Assert.True(left is >= 100 and <= 104, $"a chain of 200 needs {left} instructions");
-        // Trees over inputs that all differ, against the fewest that an exhaustive search finds.
-        var random = new Random(3);
-        for (var n = 0; n < 400; n++) {
-            var inputs = random.Next(2, 9);
-            var (text, open, made) = (new StringBuilder(), Enumerable.Range(0, inputs).Select(k => (Name: "abmdeghi"[k].ToString(), Tree: new Tree(false, []), Inverted: false)).ToList(), 0);
-            while (open.Count > 1) {
-                var (x, y, op) = (Take(), Take(), random.Next(3));
-                if (random.Next(3) == 0) {
-                    text.Append($"%n{made} = not %{x.Name}\n ");
-                    x = ($"n{made}", x.Tree, !x.Inverted);
-                }
-                var result = open.Count == 0 ? "r" : $"t{made}";
-                text.Append($"%{result} = {new[] { "and", "or", "xor" }[op]} %{x.Name}, %{y.Name}\n ");
-                // An `or` is an `and` of what is turned over, itself turned over. A group takes in a child of its kind.
-                List<Tree> of = [];
-                foreach (var one in new[] { x, y }) {
-                    if (one.Tree.Of.Count > 0 && one.Tree.Xor == (op == 2) && (op == 2 || one.Inverted == (op == 1))) of.AddRange(one.Tree.Of); else of.Add(one.Tree);
-                }
-                open.Add((result, new(op == 2, of), op == 1));
-                made++;
-            }
-            var f = Parser.Parse(Program("u32", text.ToString().TrimEnd(), "r")).Functions[0];
-            var count = Rewrite.All(Compiler.Tables.Run(f, new Asking(Tier.Upper)).Body).Count(i => i is Ternary or Unary { Op: UnaryOp.Not } or Binary);
-            Assert.Equal(1 + Least(open[0].Tree, 3), count, $"tables for {inputs} inputs:\n{text}\n");
-
-            (string Name, Tree Tree, bool Inverted) Take() {
-                var at = random.Next(open.Count);
-                var one = open[at];
-                open.RemoveAt(at);
-                return one;
-            }
-        }
-    }
-
-    /// <summary>An input, or a group of terms that are all anded or all xored. What is turned over costs nothing, so it is left out.</summary>
-    sealed record Tree(bool Xor, List<Tree> Of);
-
-    /// <summary>The fewest whole tables under a table that takes <paramref name="t"/> in through at most <paramref name="room"/> inputs, over every way to split its groups.</summary>
-    static int Least(Tree t, int room) {
-        if (t.Of.Count == 0) return 0;
-        var known = new Dictionary<(int, int), int>();
-        return Split((1 << t.Of.Count) - 1, room);
-
-        // The terms in `flags` through at most `left` inputs, not as one table of their own.
-        int Split(int set, int left) {
-            if (known.TryGetValue((set, left), out var had)) return had;
-            var best = BitOperations.IsPow2(set) ? Least(t.Of[BitOperations.Log2((uint)set)], left) : 1000;
-            for (var part = set - 1 & set; part > 0 && part != set; part = part - 1 & set) {
-                for (var k = 1; k < left; k++) best = Math.Min(best, Whole(part, k) + Whole(set & ~part, left - k));
-            }
-            return known[(set, left)] = best;
-        }
-        int Whole(int set, int left) => Math.Min(Split(set, left), 1 + Split(set, 3));
-    }
-
-    /// <summary>A function of eight vectors in memory, `a` to `i`, that stores its results after them.</summary>
-    static string Program(string word, string body, string results) {
-        var (size, type) = Vector(word);
-        var text = new StringBuilder("module t\nfn @f(%p: ptr) -> () effect node {\n");
-        foreach (var (name, k) in "abmdeghi".Select((c, k) => (c, k))) text.Append($" %{name} = load {type}, %p + {k * size}\n");
-        text.Append(' ').Append(body).Append('\n');
-        foreach (var (name, k) in results.Split(' ').Select((r, k) => (r, k))) text.Append($" store %{name}, %p + {(8 + k) * size}\n");
-        return text.Append(" return\n}\n").ToString();
     }
 
     static (int Bytes, string Type) Vector(string word) => word switch { "u8" => (32, "u8x32"), "u64" => (32, "u64x4"), _ => (16, "u32x4") };

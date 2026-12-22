@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using Puck.Executables;
+using Puck.Compiler;
 using Puck.Formats;
 
 namespace Puck.Channel;
@@ -76,7 +76,7 @@ public static class Authenticode {
             p.WaitForExit();
             Require.That(p.ExitCode == 0, "REL28", $"SignTool returned `{p.ExitCode}`{(p.ExitCode == 2 ? " (warning, such as a failed time stamp)" : "")} for `{name}`. Review the SignTool output:\n{said.Trim()}");
             var signed = File.ReadAllBytes(path);
-            Require.That(PeSignature.Has(signed) && PeSignature.Remove(signed) is { } body && body.AsSpan().SequenceEqual(program), "REL28", $"SignTool exited with `0` for `{name}`, but the output file does not match the input program plus an Authenticode signature.");
+            Require.That(Front.Stamped(signed, out var has) is { } body && has && body.AsSpan().SequenceEqual(program), "REL28", $"SignTool exited with `0` for `{name}`, but the output file does not match the input program plus an Authenticode signature.");
             var status = Trust(path);
             Require.That(status == 0, "REL27", $"Windows does not trust the signature on `{name}` (`0x{status:x8}`: {Marshal.GetPInvokeErrorMessage(unchecked((int)status))}). Check the Windows trust status and certificate chain.");
             return signed;

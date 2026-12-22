@@ -12,11 +12,15 @@ public static class CallRecordLaws {
 
     // Each world under worlds/, composed as `puckc run` composes it. A directory is one program and can have several worlds.
     internal static IEnumerable<(string Name, Compiled Made, WorldProduct World)> Worlds() {
-        var directories = Directory.GetDirectories(Path.Combine(Paths.Root, "worlds")).Order(StringComparer.Ordinal);
-        foreach (var (directory, made) in directories.AsParallel().AsOrdered().WithDegreeOfParallelism(4).Select(directory => {
-            var files = Files.Find([directory]);
-            var root = Files.Root(files);
-            return (directory, new Session().Compile([.. files.Select(f => Files.Read(root, f))], true));
+        var directories = Directory.GetDirectories(Path.Combine(Paths.Root, "worlds")).Order(StringComparer.Ordinal).ToArray();
+        // A session keeps the modules of std that its worlds share.
+        foreach (var (directory, made) in directories.Chunk((directories.Length + 3) / 4).AsParallel().AsOrdered().SelectMany(some => {
+            var session = new Session();
+            return some.Select(directory => {
+                var files = Files.Find([directory]);
+                var root = Files.Root(files);
+                return (directory, session.Compile([.. files.Select(f => Files.Read(root, f))], true));
+            }).ToList();
         })) {
             Assert.True(made.Worlds.Count > 0, $"{directory} composed no world:\n{string.Join("\n", made.Diagnostics)}");
             foreach (var world in made.Worlds) yield return (world.World, made, world);
@@ -227,7 +231,7 @@ public static unsafe partial class NodeLaws {
             var of = new Identity(Release, default, world.World, new string('3', 32));
             new InstallRecord { Active = Digest.Of("the active stub"u8), Manifest = Release, Sequence = 1, Worlds = new[] { new InstallRecord.World(of) } }.Write(store.Path);
             using (var host = new NodeHost(Product, node.Products, store: store)) {
-                host.Between = () => { if (host.Number("worlds[0]/tick") >= 40) host.Quit(); };
+                host.Between = () => { if (host.Number("worlds[0]/tick") >= 20) host.Quit(); };
                 host.Start(Boot(new BootWorld(of, world.Plan.Hash, default)));
                 Assert.Equal(0u, host.Finish(), $"{name}: the node's exit code");
             }

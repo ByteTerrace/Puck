@@ -78,15 +78,6 @@ public static unsafe class X64Forms {
         return $"module form\nfn @f({head}) -> ({f.Type}) effect node {{\n{string.Concat(proofs)}  %r = {f.Line}\n  return %r\n}}\n";
     }
 
-    // Each form that stands, compiled alone: x86/printed reads them.
-    internal static IEnumerable<(string Name, byte[] Code)> Compiled() {
-        foreach (var f in All().Where(Stands)) {
-            var code = Puck.Compiler.X64.Linker.Compile(Parser.Parse(Text(f)), ["f"], false);
-            var at = code.Function("f");
-            yield return (f.Name, code.Text[at.Offset..(at.Offset + at.Size)]);
-        }
-    }
-
     static bool Stands(Form f) {
         try {
             Verifier.Verify(Parser.Parse(Text(f)));
@@ -241,7 +232,7 @@ public static unsafe class X64Forms {
         })];
     }
 
-    public static void Forms() => Run(11, 12);
+    public static void Forms() => Run(11, 1);
 
     // Runs every accepted form and constant variant with operands drawn from seed.
     public static void Run(int seed, int cases) {

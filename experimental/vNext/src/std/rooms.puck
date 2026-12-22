@@ -18,6 +18,7 @@
 /// view can show. Functions here are code of a node or of the compiler: a source is no part of a state, and a world
 /// cannot import this module.
 module Rooms
+import Arenas
 import Memory
 import Lists
 import Maps
@@ -52,6 +53,19 @@ export fn push(to: &Lists.List(T), item: T, from: &Memory.Source) -> bool where 
   if Lists.push(to = &to, item = item) { return true }
   if not reserve(of = &to, least = u64(to.count) + 1, from = &from) { return false }
   return Lists.push(to = &to, item = item)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  Arenas.over(of = &arena, room = stack([u8; 256]))
+  let list = stack(Lists.List(u32))
+  for i in 0..40u32 { push(to = &list, item = i, from = &arena.source) }
+  let last = Lists.get(of = &list, index = 39) else { return }
+  last == 39
+  // The arena has no more than this, and a push that finds no room leaves the list as it was.
+  for i in 40..64u32 { push(to = &list, item = i, from = &arena.source) }
+  not push(to = &list, item = 64, from = &arena.source)
+  list.count == 64
 }
 
 /// Puts all of `items` at the end of `to`, in their order, in more room from `from` where they do not fit. Returns
@@ -105,9 +119,7 @@ export fn reserve_numbers(of: &Maps.Index, least: u64, from: &Memory.Source) -> 
   let before = of.slots
   let more = room([u64; slots], &from) else { return false }
   if not Maps.move_into(of = &of, room = more) { return false }
-  if length(before) != 0 {
-    let _ = room([u64; 0], &from, before) else { return true }
-  }
+  if length(before) != 0 { let _ = room([u64; 0], &from, before) }
   return true
 }
 
@@ -135,4 +147,15 @@ export fn put(into: &Maps.Map(K, V), key: K, value: V, from: &Memory.Source) -> 
     }
   }
   return Maps.put(into = &into, key = key, value = value)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  Arenas.over(of = &arena, room = stack([u8; 4096]))
+  let map = stack(Maps.Map(u32, u32))
+  for i in 0..60u32 { put(into = &map, key = i, value = i * 3, from = &arena.source) }
+  for i in 0..60u32 {
+    let found = Maps.get(of = &map, key = i) else { return }
+    found == i * 3
+  }
 }

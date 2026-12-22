@@ -71,7 +71,7 @@ What to look for when reading the listing (examples from `experimental/vNext/spe
 - Unexpected jumps on data-dependent paths (branch mispredictions cost 23 cycles in the model, `experimental/vNext/spec/budget.md` §2).
 - Calls that failed to inline (e.g., `Morton.encode3` calling `Bits.spread3`).
 - Slow integer divisions where a shift, multiply, or single-pass formula fits.
-- A form that is longer than its number needs, such as a `movabs` of ten bytes for a number that fits 32 bits: `puckc numbers --made` (`--upper` for the upper target) counts the numbers that the emitted instructions hold, by shape and by the 8, 32 or 64 bits that hold them, and names a function to look at for each such place (`experimental/vNext/bootstrap/Compiler/README.md` §The numbers of a program).
+- A form that is longer than its number needs, such as a `movabs` of ten bytes for a number that fits 32 bits: `puckc uses numbers` (`--upper` for the upper target) counts the numbers that the emitted instructions hold, by shape and by the 8, 32 or 64 bits that hold them, and names a function to look at for each such place (`experimental/vNext/bootstrap/Compiler/README.md` §What a program uses).
 
 **A long loop of a tick** (40 µs or more on one Deck core for the most steps it allows) runs on several cores by itself if its steps are free of each other (`experimental/vNext/spec/plan.md` §4). `puckc ask Module.function <world path>` says how many steps a core takes at a time, or the line that keeps the loop on one core. The usual mend: declare a `stack` buffer that each step uses anew inside the loop, and write results into a buffer that is copied after the loop if a step can `return` or `break`. Check with `puckc run <world path> --ticks n --cores k`: the state is the same for every `k`.
 
@@ -101,7 +101,7 @@ Run from `experimental/vNext/`:
 
 ```text
 dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- front/examples front/refused
-dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- front/proofs-hold usual/records x86/printed
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- front/proofs-hold usual/records
 ```
 
 | Law | Checks |
@@ -113,4 +113,3 @@ dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- 
 | `front/proofs-hold` | Proved-range soundness on generated programs |
 | `usual/records` | World call records, `workload` blocks, and replay agreement |
 | `node/as-written` | Every world ends in the same state in the node and in the interpreter |
-| `x86/printed` | `puckc ask --code` decoder/printer coverage across emitted instructions |

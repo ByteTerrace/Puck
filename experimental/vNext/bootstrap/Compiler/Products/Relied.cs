@@ -12,14 +12,6 @@ namespace Puck.Compiler;
 /// <c>property</c> properties are sampled rather than proved and never appear as dependencies.
 /// </remarks>
 public static class Relied {
-    // Fault-injection flags stay scoped to the current async context so parallel tests cannot interfere.
-    static readonly AsyncLocal<IReadOnlySet<string>?> forgotten = new(), unkeyed = new();
-    static readonly IReadOnlySet<string> None = new HashSet<string>();
-    /// <summary>Test-only fault injection: omits listed queries from each function's record so emission rejects calls that rely on them.</summary>
-    public static IReadOnlySet<string> Forgotten { get => forgotten.Value ?? None; set => forgotten.Value = value; }
-    /// <summary>Test-only fault injection: omits listed queries from build keys and reuse checks while keeping them in the records.</summary>
-    public static IReadOnlySet<string> Unkeyed { get => unkeyed.Value ?? None; set => unkeyed.Value = value; }
-
     /// <summary>Returns each function's questions and their answers, sorted by question, for the module's functions, tick, begin, migrate, entry and shader stages.</summary>
     public static IReadOnlyDictionary<string, IReadOnlyList<(string Question, Digest Answer)>> Of(ModuleSymbol m, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyDictionary<string, ModuleProduct> below) {
         var all = new Dictionary<string, IReadOnlyList<(string, Digest)>>(StringComparer.Ordinal);
@@ -37,14 +29,14 @@ public static class Relied {
                     facts[$"{library}.{e.Symbol}()"] = Doors.Called(library, e.Symbol, imports, below);
                 }
             }
-            all.TryAdd(f.Name, [.. facts.Where(x => !Forgotten.Contains(x.Key)).Select(x => (x.Key, x.Value))]);
+            all.TryAdd(f.Name, [.. facts.Select(x => (x.Key, x.Value))]);
         }
         return all;
     }
 
     /// <summary>Returns a local function's signature encoded as an interface entry, including ranges, result bound, and effect.</summary>
     public static Digest Sentence(ModuleSymbol m, FunctionSymbol f) => new ModuleInterface(m.Name, Seq<(string, Ty)>.Empty,
-        new[] { new InterfaceExport(f.Name, Signature.Of([], []), f.Parameters.Select(p => m.Outward(p.Type)).ToArray(), m.Outward(f.Result), f.Effect) { Names = f.Names, Facts = f.Facts, OutsideGpu = f.OutsideGpu?.Type, Alone = f.Alone, Asker = f.Asker } },
+        new[] { new InterfaceExport(f.Name, Signature.Of([], []), f.Parameters.Select(p => m.Outward(p.Type)).ToArray(), m.Outward(f.Result), f.Effect) { Names = f.Names, Facts = f.Facts, OutsideGpu = f.OutsideGpu?.Type, Asker = f.Asker } },
         Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty, m.Raw).Hash;
 
     /// <summary>One function's record: SHA-256(tag("puck.relied.v1") ‖ compiler_id ‖ u32 n ‖ (str question ‖ D answer)*n).</summary>
@@ -58,7 +50,7 @@ public static class Relied {
 
     /// <summary>Pairs for the build key, one <c>relied name</c> per function in declaration order.</summary>
     public static IEnumerable<(string Name, Digest Of)> Keyed(Digest compiler, IReadOnlyDictionary<string, IReadOnlyList<(string Question, Digest Answer)>> relied) =>
-        relied.Select(r => ($"relied {r.Key}", Hash(compiler, [.. r.Value.Where(x => !Unkeyed.Contains(x.Question))])));
+        relied.Select(r => ($"relied {r.Key}", Hash(compiler, r.Value)));
 
     /// <summary>
     /// Rejects code that would rely on a callee fact missing from its function's dependency record (<c>PIR14</c>).

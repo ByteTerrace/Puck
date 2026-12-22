@@ -198,10 +198,5 @@ public static class StdLaws {
         Assert.True(byRule.Count < cases.Count / 2, "expected fewer than half the cases to be upstream-valid high-S rejections");
     }
 
-    internal static Dictionary<string, Pir.Module> StdModules() {
-        var dir = Path.Combine(Paths.Root, "src", "std");
-        var c = new Compiler.Session().Compile([.. Directory.GetFiles(dir, "*.puck").Order(StringComparer.Ordinal).Select(f => new Compiler.Source(Path.GetFileName(f), File.ReadAllText(f)))], false);
-        Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
-        return c.Modules.Values.ToDictionary(m => m.Name, m => m.Pir!, StringComparer.Ordinal);
-    }
+    internal static Dictionary<string, Pir.Module> StdModules() => MappedModules.Std.Value.Modules.Values.ToDictionary(m => m.Name, m => m.Pir!, StringComparer.Ordinal);
 }

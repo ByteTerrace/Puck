@@ -442,7 +442,7 @@ const keywords = [
   Keyword(text = "usual", role = .workload),
   Keyword(text = "typical", role = .workload),
   Keyword(text = "profile", role = .workload),
-  Keyword(text = "script", role = .item),
+  Keyword(text = "script", role = .item | .exported),
   Keyword(text = "kernel", role = .pass_item)
 ]
 const kw_count: u8 = length(keywords)
@@ -2389,6 +2389,19 @@ positional fn p_plan(p: &Parser, is_node: bool) {
   close(&p, m, if is_node then .Node else .World)
 }
 
+positional fn p_script(p: &Parser, m: u32) {
+  take(&p)
+  name(&p, .n_script)
+  p_params(&p)
+  p_result(&p)
+  p_lineage(&p, .l_script_earlier, false)
+  p_facts(&p)
+  p.scripted = true
+  block(&p)
+  p.scripted = false
+  close(&p, m, .Script)
+}
+
 positional fn p_exp(p: &Parser, m: u32) {
   if is_at(&p, "export") {
     take(&p)
@@ -2411,6 +2424,8 @@ positional fn p_exp(p: &Parser, m: u32) {
     p_fields(&p, m, eq(w, "state"))
   } else if eq(w, "enum") or eq(w, "flags") {
     p_enum(&p, m)
+  } else if eq(w, "script") {
+    p_script(&p, m)
   } else {
     p_fn_hdr(&p, .n_function)
     p_params(&p)
@@ -2481,16 +2496,6 @@ positional fn p_items(p: &Parser) {
             else if eq(w, "migrate") then .Migrate
             else .Example,
       )
-    } else if eq(w, "script") {
-      take(&p)
-      name(&p, .n_script)
-      p_params(&p)
-      p_lineage(&p, .l_script_earlier, false)
-      p_facts(&p)
-      p.scripted = true
-      block(&p)
-      p.scripted = false
-      close(&p, m, .Script)
     } else if eq(w, "foreign") {
       p_foreign(&p)
     } else if eq(w, "entry") {

@@ -63,8 +63,8 @@ public sealed partial class Checker {
         Expr? Given(int i) => ReadPlace(Whole(given[i]));
         var asks = script.Facts.Select(f => (Statement)new Branch(Asked(f, Given)!, Seq<Statement>.Empty, new Statement[] { Rests(script), new Leave(null) })).ToArray();
         foreach (var f in script.Facts) Learned(f, Given);
-        var body = Statements(block, Ty.None).ToList();
-        if (!flow.Dead) {
+        var body = Statements(block, script.Result).ToList();
+        if (!flow.Dead && script.Result == Ty.None) {
             body.Add(Rests(script));
         }
         given.ForEach(Retire);
@@ -131,7 +131,13 @@ public sealed partial class Checker {
             : new Store(Field(script), value)
         : new Branch(new Comparison(Cmp.Eq, new MemoryRead(Ty.U64, Itself(script, 0)) { Viewed = true }, Constant(Ty.U64, ScriptSymbol.Runs)), new Statement[] { new MemoryWrite(script.Type!, Itself(script, 0), value) }, Seq<Statement>.Empty);
 
-    static Expr Rested(ScriptSymbol script) => new Build(script.Type!, new[] { Constant(Ty.U64, 0), Worded(script.Places, script.Places.Worded(script.Places.Values[0], [])) });
+    static Expr Rested(ScriptSymbol script, Expr? answer = null) => Held(script, Constant(Ty.U64, 0), Worded(script.Places, script.Places.Worded(script.Places.Values[0], [])), answer);
+    /// <summary>What the state holds of a script: when it goes on, where it stands, and once it has returned what it gave.</summary>
+    static Expr Held(ScriptSymbol script, Expr due, Expr at, Expr? answer = null) {
+        if (script.Type!.Find(ScriptSymbol.Answer) is not (>= 0 and var i)) return new Build(script.Type, new[] { due, at });
+        var gives = (Ty.Enum)script.Type.Members[i].Type;
+        return new Build(script.Type, new[] { due, at, answer is null ? Worded(gives, gives.Worded(gives.Values[0], [])) : new Filled(gives, gives.Some, answer) });
+    }
     /// <summary>Marks a script that can be started over while it runs as this run's own, once it goes on. A script that only waits, or asks in vain, writes nothing.</summary>
     IEnumerable<Statement> Marks(ScriptSymbol script) => script.Of is null ? Restarts ? [new Store(Member(Field(script), script.Type!, 0), Constant(Ty.U64, ScriptSymbol.Runs))] : [] : [new MemoryWrite(Ty.U64, Itself(script, 0), Constant(Ty.U64, ScriptSymbol.Runs))];
 
@@ -216,6 +222,9 @@ public sealed partial class Checker {
         return false;
     }
 
+    /// <summary>What a <c>return</c> gives where the checker is now.</summary>
+    Ty Returns => scripting?.Result ?? current.Result;
+
     /// <summary>Checks a <c>wait</c>: what is written before the script stops there, and what is read when it goes on.</summary>
     void Wait(Syntax s, List<Statement> list, ref int guarded) {
         if (!CanWait(s) || s.Nodes.Count == 0) {
@@ -223,6 +232,10 @@ public sealed partial class Checker {
         }
         var script = scripting!;
         var number = script.Stands.FindIndex(w => w.Wait.Span.Start == s.Span.Start);
+        if (number < 0 && valuing is not null) {
+            Error("E015", s.Span, new("A script cannot wait inside a `match` that is a value") { Help = "Give the arms a local to assign to, and write the `match` as a statement." }, Stand(s.Span, ""));
+            return;
+        }
         if (number is < 0 or >= ScriptSymbol.Most) {
             Error("T010", s.Span, new($"Script `{script.Name}` exceeds the limit of {ScriptSymbol.Most} `wait` statements") { Help = "Split it into two scripts, of which one starts the other." }, Stand(s.Span, ""));
             return;
@@ -252,13 +265,12 @@ public sealed partial class Checker {
                 ? new Read(Whole(v)) : Zeroed(m.Type)).ToArray()));
         if (!flow.Dead) {
             Expr due = new Operate(Ty.U64, Arith.Add, Mode.Wrap, Clock(script), new Cast(Ty.U64, ConvertOp.Convert, lasts));
-            if (Plants.Has(Plants.WaitShort)) due = new Operate(Ty.U64, Arith.Sub, Mode.Wrap, due, Constant(Ty.U64, 1));
             if (wake is not null) {
                 // Inside an `until` the script goes on in the next tick to be asked, and keeps the tick at which this wait is over.
                 list.Add(new Store(Whole(wake), due) { Start = s.Span.Start });
                 due = new Operate(Ty.U64, Arith.Add, Mode.Wrap, Clock(script), Constant(Ty.U64, 1));
             }
-            var stands = Set(script, new Build(script.Type!, new[] { due, holds }));
+            var stands = Set(script, Held(script, due, holds));
             stands.Start = s.Span.Start;
             list.Add(stands);
             list.Add(new Leave(null) { Start = s.Span.Start });
@@ -273,7 +285,7 @@ public sealed partial class Checker {
                 ? new Read(Whole(v)) : Zeroed(m.Type)).ToArray()));
             var next = new Operate(Ty.U64, Arith.Add, Mode.Wrap, Clock(script), Constant(Ty.U64, 1));
             goes.AddRange(Marks(script));
-            goes.Add(new Branch(new Comparison(Cmp.Lt, Clock(script), new Read(Whole(wake))), new Statement[] { Set(script, new Build(script.Type!, new Expr[] { next, still })), new Leave(null) }, Seq<Statement>.Empty));
+            goes.Add(new Branch(new Comparison(Cmp.Lt, Clock(script), new Read(Whole(wake))), new Statement[] { Set(script, Held(script, next, still)), new Leave(null) }, Seq<Statement>.Empty));
         }
         var writes = until && Changes(s.Nodes[0]);
         if (!until || writes) goes.AddRange(Marks(script));
@@ -546,11 +558,10 @@ public sealed partial class Checker {
         enters.Add(new Store(goes, Constant(Ty.Bool, 1)));
         Statement[] runs = [.. Marks(script), Going];
         Statement[] over = [new Branch(Running, Seq<Statement>.Empty, runs), new Store(goes, Constant(Ty.Bool, 0))];
-        Expr asks = Plants.Has(Plants.UntilUnasked) ? new Logic(true, new Read(goes), Running) : new Read(goes);
         before = [
             new Store(goes, StandsIn(body)),
             new Branch(Running, enters.ToArray(), new Statement[] { new Branch(new Read(goes), taken.ToArray(), Seq<Statement>.Empty) }),
-            new Branch(asks, new Statement[] { new Branch(ended, over, Seq<Statement>.Empty) }, Seq<Statement>.Empty),
+            new Branch(new Read(goes), new Statement[] { new Branch(ended, over, Seq<Statement>.Empty) }, Seq<Statement>.Empty),
         ];
         return new Branch(new Read(goes), then, otherwise);
     }
@@ -740,7 +751,7 @@ public sealed partial class Checker {
     /// <summary>Lowers the row of a member to the tick at which its scripts go on, if one of them is due sooner than the row says.</summary>
     IEnumerable<Statement> Stirs((MemoryRead Crowd, Ty.Population Of, Expr Place) member) {
         var (crowd, p, place) = member;
-        if (ToRows(p) is not { } rows || Plants.Has(Plants.RowUnstirred)) {
+        if (ToRows(p) is not { } rows) {
             yield break;
         }
         foreach (var script in Scripted(p.Element)) {
@@ -757,7 +768,7 @@ public sealed partial class Checker {
     /// <summary>Marks a place as given just now, so that a pass that is under way does not take the member for the one that was due there.</summary>
     IEnumerable<Statement> Comes((MemoryRead Crowd, Ty.Population Of, Expr Place) member) {
         var (crowd, p, place) = member;
-        if (ToRows(p) is not { } rows || Plants.Has(Plants.PlaceUnmarked)) yield break;
+        if (ToRows(p) is not { } rows) yield break;
         var bit = new Operate(Ty.U64, Arith.Shl, Mode.Proved, Constant(Ty.U64, 1), new Cast(Ty.U64, ConvertOp.Convert, new Operate(Ty.U32, Arith.And, Mode.Proved, new Retyped(Ty.U32, place) { Range = place.Range }, Constant(Ty.U32, 63)) { Range = new(0, 63) }) { Range = new(0, 63) }) { Range = Range.Of(PType.Of(Kind.U64)) };
         yield return new MemoryWrite(Ty.U64, RowAt(crowd, rows + (8L * p.Rows), place), new Operate(Ty.U64, Arith.Or, Mode.Proved, new MemoryRead(Ty.U64, RowAt(crowd, rows + (8L * p.Rows), place)) { Viewed = true, Range = Range.Of(PType.Of(Kind.U64)) }, bit) { Range = Range.Of(PType.Of(Kind.U64)) });
     }
@@ -814,8 +825,8 @@ public sealed partial class Checker {
             default:
                 return Bad("N010", span, new($"Script `{called}` has no member `{name}`") {
                     Owner = called, Name = name,
-                    Note = "It has `running`, `left` and `stop()`.",
-                    Help = Nearest.To(name, ["running", "ticks_left", "stop"]) is { } near ? $"Did you mean `{near}`?" : null,
+                    Note = $"It has `running`, `left`{(type.Members.Count > 2 ? ", `answer`" : "")} and `stop()`.",
+                    Help = Nearest.To(name, ["running", "ticks_left", "answer", "stop"]) is { } near ? $"Did you mean `{near}`?" : null,
                 }, Stand(all, "false"));
         }
     }
@@ -905,6 +916,13 @@ public sealed partial class Checker {
             }, Stand(call.Span, ""));
             return null;
         }
+        if (script.Exported && !showing) {
+            Error("N009", at.Span, new($"This module cannot {(stops ? "stop" : "start")} `{script.Name}`, which it exports") {
+                Note = "It runs for the world that asked, and what it returns is the answer.",
+                Help = stops ? "Set a state field, and let the script look at it and return." : "Ask for it from another world, or start a script without `export` here.",
+            }, Stand(call.Span, ""));
+            return null;
+        }
         var types = stops ? [] : script.Parameters.Select(p => p.Type).ToArray();
         var names = new Seq<string>(stops ? [] : script.Parameters.Select(p => p.Name));
         if (!Counted(call, call.Nodes[0].Text, types.Length, types, names: names) || !ByName(call, call.Nodes[0].Text, names) || types.Any(t => !Keeps(t)) || Arguments(call, types) is not { } args || !stops && !Satisfies(call, script.Name, script.Facts, args)) {
@@ -919,8 +937,8 @@ public sealed partial class Checker {
             return null;
         }
         var start = script.Places.Values[1];
-        var value = stops ? Rested(script) : new Build(script.Type!, new[] { Constant(Ty.U64, 0),
-            start.Of is Ty.Record of ? new Filled(script.Places, start, new Build(of, args)) : Worded(script.Places, script.Places.Worded(start, [])) });
+        var value = stops ? Rested(script) : Held(script, Constant(Ty.U64, 0),
+            start.Of is Ty.Record of ? new Filled(script.Places, start, new Build(of, args)) : Worded(script.Places, script.Places.Worded(start, [])));
         var (to, there) = OfNobody(() => Storing(call.Span, () => Lying(at)));
         if (to is MemoryRead { Only: true }) {
             Error("N011", at.Span, new($"Cannot {(stops ? "stop" : "start")} `{script.Name}` through a read-only view") { Help = "Take the state as `&State`." }, Stand(call.Span, ""));

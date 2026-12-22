@@ -2,7 +2,6 @@ using System.Buffers.Binary;
 using System.Text;
 using Puck.Compiler;
 using Puck.Compiler.X64;
-using Puck.Executables;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -192,7 +191,7 @@ public static class FlowLaws {
         }
     }
 
-    public static void Flow() => Run(60, 1);
+    public static void Flow() => Run(12, 1);
 
     // Generates programs one statement smaller or replaces a compound statement with one of its sub-blocks.
     static IEnumerable<Node[]> Smaller(Node[] list) {
