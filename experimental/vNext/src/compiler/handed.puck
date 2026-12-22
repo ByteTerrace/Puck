@@ -170,6 +170,7 @@ export positional fn call(
   let all_made = Checking.args_of(&c, results.at, c.args.count)
   let made = all_made[0..results.count] else all_made
   let step = c.draft.code.append(row, reads, all_made, c.draft.region)
+  c.kept.push(&c.calling, Checking.Called(step = step, at = at, with = with))
   if handed != nowhere { tie(&c, handed, step, changed) }
   var found = if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, gives, made, step)
   if to.claims.count > 0 { found = Claims.known(&c, args, found) }
@@ -279,6 +280,7 @@ export positional fn stand_for(c: &Checking.Checking, nth: u32) {
   let results = Records.fresh(&c, to.gives, c.labels.r, false)
   let made = Pir.rows(of = c.args.items, span = results) else c.args.items[0..0]
   let step = c.draft.code.append(Pir.Step(op = .call, symbol = c.symbol(to.name)), reads, made, c.draft.region)
+  c.kept.push(&c.calling, Checking.Called(step = step, at = what.at))
   var answers = results
   if is_packed {
     answers = Records.values(&c, Payloads.repacked(&c, Records.given(&c, to.gives, made, step), is.of), false)

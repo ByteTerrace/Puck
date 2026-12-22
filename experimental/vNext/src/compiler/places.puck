@@ -400,6 +400,8 @@ export positional fn read(c: &Checking.Checking, place_: Checking.Found, from: u
   if not c.goes_on() { return Checking.Found() }
   offsets(&c, at)
   let parts = c.parts.count
+  let has = c.row(at.type)
+  let is_bare = has.traits & (.holds_view | .open) == .none and has.is.form != .reference
   for nth in 0..all.count {
     let own = c.numbers.get(wrap(all.at + nth)) else { break }
     let way = c.ways.get(nth) else Checking.Way()
@@ -407,6 +409,7 @@ export positional fn read(c: &Checking.Checking, place_: Checking.Found, from: u
     let value = c.draft.put(step, [at.value], c.held_as(own.kind, own.type), own.limits, c.labels.t)
     var found = c.value(value, own.type, c.draft.code.maker(value))
     found.ease = .asked
+    if own.kind == .ptr and is_bare { c.kept.push(&c.bares, value) }
     c.kept.push(&c.parts, found)
   }
   if type.kind == .none { return Records.made(&c, at.type, parts) }

@@ -10,6 +10,7 @@ import Interfaces
 import Kinds
 import Lists
 import Literals
+import Loans
 import Pens
 import Pir
 import Records
@@ -33,9 +34,12 @@ export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
   let count = count(for one in c.functions.used() where one.is_exported)
   let functions: &[Interfaces.Function] = c.kept.zeros(count)
   var at: u32 = 0
-  for one in c.functions.used() {
+  for k in 0..c.functions.count {
+    let one = c.functions.get(k) else { break }
     if not one.is_exported { continue }
-    function(&c, &f, one, &functions[at]) else { break }
+    let made = &functions[at] else { break }
+    function(&c, &f, one, &made)
+    Loans.show(&c, k, &made)
     wrap(at += 1)
   }
   f.it.functions = functions
@@ -105,6 +109,12 @@ positional fn signature(c: &Checking.Checking, of: Checking.Function, params: [C
 
 // Writes what each number of [type] is handed over as behind [before], and returns what stands before the next one.
 positional fn words(c: &Checking.Checking, line: &Texts.Writer, type: u32, before: [u8]) -> [u8] {
+  if c.row(type).is.form == .behaviour { return before }
+  if not crosses(&c, type) {
+    line.write(before)
+    line.write("i32")
+    return ","
+  }
   let all = Records.leaves(&c, type)
   for nth in 0..all.count {
     let own = c.numbers.get(wrap(all.at + nth)) else Checking.Said()
@@ -116,10 +126,24 @@ positional fn words(c: &Checking.Checking, line: &Texts.Writer, type: u32, befor
   return if all.count == 0 then before else ","
 }
 
+// Whether a value of [type] can be handed over by its numbers. One that cannot counts as an `i32` there.
+positional fn crosses(c: &Checking.Checking, type: u32) -> bool { return nested_crosses(&c, type) else false }
+
+positional fn nested_crosses(c: &Checking.Checking, type: u32) -> bool depth Checking.most_nested bound Views.most {
+  let row = c.row(type)
+  if row.is.form == .plain { return row.is.kind != .float16 }
+  if row.is.form == .record {
+    return row.traits & (.in_place | .holds_view) == .none
+        and not any(for one in c.members(type) { not crosses(&c, one.type) })
+  }
+  if row.is.form == .maybe { return crosses(&c, row.is.of) }
+  return row.is.form == .none or row.is.form == .choice or row.is.form == .view or row.is.form == .reference
+}
+
 // The whole numbers whose bits a number of [kind] is handed over as.
 positional fn word_of(kind: Kinds.Kind) -> [u8] {
   if kind.is_fixed() { return if kind == .fixed32 then "i32" else "i64" }
-  return if kind.bytes() == 16 then "u64,u64" else kind.name()
+  return if kind.bytes() == 32 then "u64,u64,u64,u64" else if kind.bytes() == 16 then "u64,u64" else kind.name()
 }
 
 // ---- Types and constants
@@ -286,10 +310,16 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
       made.low = c.text(row.is.low)[0..row.is.kind.bytes()] else ""
       made.high = c.text(row.is.high)[0..row.is.kind.bytes()] else ""
     }
+  } else if row.is.form == .record and row.is.given != 0 {
+    var bare = row.is
+    bare.given = 0
+    made.form = .given
+    made.of = type(&c, &f, c.entered(bare))
+    made.given = given(&c, &f, row.is.given)
   } else if row.is.form == .record {
     made.home = if c.text(row.is.home) == "" then f.it.module else c.text(row.is.home)
     made.name = c.text(row.is.name)
-    made.members = members(&c, &f, of)
+    made.members = members(&c, &f, row.is.parts)
     made.form = if any(for one in made.members where one.begins != 0) then .begun else .record
     if row.is.marks & .positional == .positional { made.marks = Interfaces.by_order }
   } else if row.is.form == .choice {
@@ -309,10 +339,34 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
   } else if row.is.form == .maybe {
     made.form = .optional
     made.of = type(&c, &f, row.is.of)
+  } else if row.is.form == .view or row.is.form == .reference or row.is.form == .array {
+    made.of = type(&c, &f, row.is.of)
+    made.form = if row.is.form == .view then .view else if row.is.form == .array then .array else .reference
+    made.count = row.is.count
+    if row.is.form == .view {
+      let writes = if row.is.marks & .writes != .none then Interfaces.is_written else 0
+      made.marks = writes | (if row.is.marks & .one != .none then Interfaces.is_one else 0)
+    }
+  } else if row.is.form == .table {
+    made.form = .table
+    made.of = type(&c, &f, row.is.of)
+    made.count = row.is.count
+  } else if row.is.form == .behaviour {
+    made.form = .behaviour
+    made.members = members(&c, &f, row.is.parts)
+    made.of = type(&c, &f, row.is.of)
   } else {
     c.stop(.exported_types_of_another_kind, 0)
   }
   return put(&c, &f, made, of)
+}
+
+positional fn given(c: &Checking.Checking, f: &Face, run: u32) -> [u32] {
+  let types = &c.types[0] else { return [] }
+  let these = types.types(run)
+  let all: &[u32] = c.kept.zeros(length(these))
+  for k in 0..min(length(all), length(these)) { all[k] = type(&c, &f, these[k]) }
+  return all
 }
 
 positional fn variants(c: &Checking.Checking, f: &Face, run: u32) -> [Interfaces.Variant] {
@@ -332,8 +386,9 @@ positional fn variants(c: &Checking.Checking, f: &Face, run: u32) -> [Interfaces
   return all
 }
 
-positional fn members(c: &Checking.Checking, f: &Face, of: u32) -> [Interfaces.Member] {
-  let parts = c.members(of)
+positional fn members(c: &Checking.Checking, f: &Face, run: u32) -> [Interfaces.Member] {
+  let types = &c.types[0] else { return [] }
+  let parts = types.parts(run)
   let all: &[Interfaces.Member] = c.kept.zeros(length(parts))
   for k in 0..min(length(all), length(parts)) {
     all[k] = Interfaces.Member(
