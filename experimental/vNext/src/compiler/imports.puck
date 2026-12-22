@@ -15,6 +15,7 @@ import Checking
 import Evaluator
 import Interfaces
 import Kinds
+import Opens
 import Optionals
 import Pens
 import Pir
@@ -77,7 +78,7 @@ positional fn show(c: &Checking.Checking, one: Checking.Shown) {
     later(&c, name, own.why)
   }
   for it in face.functions { function(&c, under(&c, one.module, it.name), it, types) }
-  for it in face.generics { later(&c, under(&c, one.module, it.name), "open types") }
+  for it in face.generics { later(&c, under(&c, one.module, it.name), "types that are chosen") }
   for it in face.constants {
     let of = all[it.type] else { break }
     constant(&c, under(&c, one.module, it.name), it, types[it.type] else Known(), of)
@@ -102,14 +103,13 @@ const forms: [Later] = [
   Later(form = .member, what = "worlds"),
   Later(form = .owner, what = "worlds"),
   Later(form = .asking, what = "worlds"),
-  Later(form = .behaviour, what = "functions that are handed over"),
-  Later(form = .given, what = "open types")
+  Later(form = .behaviour, what = "functions that are handed over")
 ]
 
 // The type [it], which is made of those in [before].
 positional fn type(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) -> Known {
   if it.form == .number or it.form == .ranged { return plain(&c, it) }
-  if it.form == .record or it.form == .begun { return record(&c, it, before) }
+  if it.form == .record or it.form == .begun or it.form == .given { return record(&c, it, before) }
   if it.form == .named and it.marks != Interfaces.is_optional { return choice(&c, it) }
   if it.form == .optional {
     let of = before[it.of] else Known()
@@ -120,6 +120,12 @@ positional fn type(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) 
   }
   let is_one = it.form == .view and it.marks & Interfaces.is_one != 0
   if it.form == .reference or it.form == .array or (it.form == .view and not is_one) { return beside(&c, it, before) }
+  let is_compared = it.form == .compared or it.form == .zeroed_and_compared
+  let is_zeroed = it.form == .zeroed or it.form == .zeroed_and_compared
+  if it.form == .open or is_compared or is_zeroed {
+    let marks: Types.Marks = (if is_compared then .compared else .none) | (if is_zeroed then .zeroed else .none)
+    return Known(type = c.entered(Types.Type(form = .open, count = it.count, name = c.run(it.name), marks = marks)))
+  }
   // A function that gives nothing gives this.
   if it.form == .special and it.name == "nothing" { return Known() }
   for one in forms { if one.form == it.form { return Known(why = one.what) } }
@@ -181,11 +187,18 @@ positional fn record(c: &Checking.Checking, it: Interfaces.Type, before: [Known]
     let start = if one.begins == 0 then 0 else run(&c, one.lanes)
     parts[k] = Types.Part(name = c.run(one.name), type = own.type, start = start)
   }
+  let given: &[u32] = c.kept.zeros(length(it.given))
+  for k in 0..min(length(given), length(it.given)) {
+    let own = before[it.given[k]] else Known()
+    if own.why != "" { return own }
+    given[k] = own.type
+  }
   see(&c, c.name(it.home))
   let types = &c.types[0] else { return Known() }
   return Known(
     type = c.entered(Types.Type(
       form = .record,
+      given = if length(given) == 0 then 0 else types.enter_types(given),
       marks = if it.marks & Interfaces.by_order != 0 then .positional else .none,
       name = c.run(it.name),
       home = c.run(it.home),
@@ -247,9 +260,10 @@ positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function
   if why == "" and effect != .pure and effect != .sim and effect != .node { why = "shaders" }
   later(&c, name, why)
   if why != "" { return }
-  let own = Checking.Function(
+  var own = Checking.Function(
     name = name,
     params = Pir.Span(at = c.params.count, count = wrap(u32(length(it.takes)))),
+    opens = Pir.Span(at = c.opens.count),
     gives = Records.said(&c, gives.type),
     is_positional = it.positional,
     effect = effect,
@@ -262,7 +276,10 @@ positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function
       return
     }
     c.kept.push(&c.params, Checking.Param(name = c.name(it.names[k] else ""), type = Records.said(&c, type)))
+    Opens.note(&c, type, own.opens.at)
   }
+  Opens.note(&c, gives.type, own.opens.at)
+  own.opens.count = sat(c.opens.count - own.opens.at)
   c.mean(name, .function, c.kept.put(&c.functions, own))
 }
 
@@ -295,7 +312,8 @@ positional fn types(c: &Checking.Checking, type: u32) {
   let all = Records.leaves(&c, type)
   for nth in 0..all.count {
     let one = c.numbers.get(wrap(all.at + nth)) else { break }
-    c.kept.push(&c.module.types, Pir.single(kind = one.kind))
+    let open = if one.kind == .open then wrap(u16(c.row(one.type).is.count)) else 0
+    c.kept.push(&c.module.types, if one.kind == .open then Pir.Type(kind = .open, open = open) else Pir.single(kind = one.kind))
   }
 }
 

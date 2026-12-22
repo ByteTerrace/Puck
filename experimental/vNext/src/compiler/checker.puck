@@ -308,6 +308,11 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.function = at
   c.gives = own.gives
   c.result = nowhere
+  // What the calls of a function handed over that was given up goes.
+  let last = c.module.functions.get(sat(c.module.functions.count - 1)) else Pir.Function()
+  c.fillers = if c.module.functions.count == 0 then 0 else sat(last.fillers.at + last.fillers.count)
+  c.module.fillers.count = min(c.module.fillers.count, c.fillers)
+  c.says.count = 0
   c.loops = 0
   c.dead = false
   c.locals.count = 0
@@ -379,6 +384,7 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
   let row = stack(Pir.Function)
   row = Pir.begin(of = &m)
   row.name = c.symbol(own.name)
+  row.fillers.at = c.fillers
   let first = m.params.count
   for param in c.params_of(own.params) {
     let is = c.row(param.type.type).is

@@ -1448,6 +1448,7 @@ positional fn try_turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> bool
   let loops = c.loops
   let args = c.args.count
   let merged = c.merged.count
+  let fillers = c.module.fillers.count
   let from = c.draft.here()
   c.tries = how == .gains
   c.gained.clear()
@@ -1457,6 +1458,7 @@ positional fn try_turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> bool
   let _ = c.functions.set(index = c.function, item = own)
   c.calls.count = min(c.calls.count, calls)
   c.loops = loops
+  c.module.fillers.count = min(c.module.fillers.count, fillers)
   c.args.count = min(c.args.count, args)
   c.merged.count = min(c.merged.count, merged)
   if c.goes_on() { return true }

@@ -44,7 +44,9 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   row.is_begun = true
   // Those that are named in it come first.
   for node in own.node..max(own.node, c.tree.node(own.node).next) {
-    if c.kind(node) != .NamedType { continue }
+    // Those that are given to another stand there as names.
+    let kind = c.kind(node)
+    if kind != .NamedType and kind != .Name { continue }
     let what = c.meant(node)
     if what.means == .type { known(&c, what.at) }
   }
