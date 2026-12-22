@@ -1039,7 +1039,6 @@ positional fn label_of(c: &Checking.Checking, node: u32) -> u32 {
 // The type of the first value that an arm of [node] ends with. Nothing is kept of the code.
 positional fn type_of(c: &Checking.Checking, node: u32) -> Checking.Said {
   let own = c.functions.get(c.function) else { return Checking.Said() }
-  let found = Expressions.expression(&c, c.first(node), Checking.Want(several = true))
   let part = Matches.valued(&c, node)
   if part == nowhere { return Checking.Said() }
   let calls = c.calls.count
@@ -1047,7 +1046,7 @@ positional fn type_of(c: &Checking.Checking, node: u32) -> Checking.Said {
   let from = c.draft.here()
   c.kept.push(&c.valued, Checking.Valued(node = node))
   let way = begin(&c)
-  arm(&c, node, part, found)
+  arm(&c, node, part, Expressions.expression(&c, c.first(node), Checking.Want(several = true)))
   let _ = finish(&c, way, none)
   let type = (c.valued.pop() else Checking.Valued(node = node)).type
   c.draft.cut(from)

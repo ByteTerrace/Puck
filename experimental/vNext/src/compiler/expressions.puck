@@ -304,6 +304,8 @@ positional fn count_of(c: &Checking.Checking, node: u32, most: u32) -> u32 {
 export positional fn given(c: &Checking.Checking, node: u32) -> Checking.Said {
   if c.kind(node) != .MaybeType { return said(&c, node) }
   let of = said(&c, c.part(node, 0))
+  // The length of such a view says whether it is one.
+  if c.goes_on() and Records.is_view(&c, of.type) { c.stop("optional views", node) }
   return if c.goes_on() then Checking.Said(type = Optionals.type_of(&c, of.type)) else of
 }
 
