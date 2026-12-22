@@ -90,13 +90,11 @@ export positional fn operate(
       c.stop(.more_than_128_bits, node)
       return Checking.Found()
     }
-    Operators.meets(&c, a, Operators.said(b))
-    Operators.meets(&c, b, Operators.said(a))
     let is_cut = a.kind != b.kind and (Operators.is_cut(&c, a, both) or Operators.is_cut(&c, b, both))
     let kind = if Operators.width(Operators.said(a)) >= Operators.width(Operators.said(b)) then Operators.said(a)
         else Operators.said(b)
-    a = Operators.turn(&c, a, both)
-    b = Operators.turn(&c, b, both)
+    a = Operators.beside(&c, left, right, both)
+    b = Operators.beside(&c, right, left, both)
     let made = whole(&c, op, a, b, want, node)
     return exact(&c, made, if own.shifts then Operators.said(left) else kind, is_cut)
   } else if own.shifts {
@@ -367,10 +365,8 @@ export positional fn compared(
     if both != a.kind and both != b.kind {
       c.outside("comparisons that require a wider integer type in the function body")
     }
-    Operators.meets(&c, a, Operators.said(b))
-    Operators.meets(&c, b, Operators.said(a))
-    a = Operators.turn(&c, a, both)
-    b = Operators.turn(&c, b, both)
+    a = Operators.beside(&c, left, right, both)
+    b = Operators.beside(&c, right, left, both)
   }
   if a.kind.is_fixed() {
     // Beside a stored number a constant is what storing it gives.

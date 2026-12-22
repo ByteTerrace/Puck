@@ -111,6 +111,17 @@ export positional fn meets(c: &Checking.Checking, a: Checking.Found, kind: Kinds
   if width(kind) > width(said(a)) and is_cut(&c, a, kind) { c.stop(.type_of_a_wrap, 0) }
 }
 
+/// [a] in the type [kind], in which it meets [b].
+export positional fn beside(
+  c: &Checking.Checking,
+  a: Checking.Found,
+  b: Checking.Found,
+  kind: Kinds.Kind,
+) -> Checking.Found {
+  meets(&c, a, said(b))
+  return turn(&c, a, kind)
+}
+
 /// The type [kind] for [a], which it holds, where no type of the source asks for that: an index counts elements, and a
 /// comparison is exact.
 export positional fn turn(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) -> Checking.Found {
