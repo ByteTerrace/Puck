@@ -93,7 +93,7 @@ public sealed record InstallRecord {
 
     /// <summary>Reads the record of <paramref name="store"/> with every world of its index.</summary>
     public static InstallRecord Of(string store) {
-        T Found<T>(T? one, string what) where T : class => one ?? throw new Refusal("REL17", $"No valid {what} found in `{store}`");
+        T Found<T>(T? one, string what) where T : class => one ?? throw new Refusal("REL17", $"No valid {what} found in `{store}`; restore it from a backup or restart with `--fresh`");
         var both = Files(store).Select(Bytes).ToArray();
         var worlds = Indexed(store).Select(name => Indexes.Select(i => Bytes(Path.Combine(store, i, name))).ToArray() is var copies ? Found(World.Newest(copies[0], copies[1]), $"index entry `{name}`") : null!);
         return Found(Newest(both[0], both[1]), "install record") with { Worlds = worlds.OrderBy(w => w.Of.Family, StringComparer.Ordinal).ThenBy(w => w.Of.Nonce, StringComparer.Ordinal).ToArray() };

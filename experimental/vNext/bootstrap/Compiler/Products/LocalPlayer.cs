@@ -113,7 +113,10 @@ public static partial class LocalPlayer {
         var root = Directory.CreateDirectory(Path.Combine(output, "run", string.Join('+', families))).FullName;
         using var exclusive = Alone(string.Join("` and `", families), root);
         var exists = InstallRecord.Files(root).Any(File.Exists);
-        var record = exists ? InstallRecord.Of(root) : new InstallRecord();
+        var record = new InstallRecord();
+        try {
+            if (exists) record = InstallRecord.Of(root);
+        } catch (Refusal) when (fresh) { } // damaged, or of another version: --fresh replaces it
         Require.That(record.Channel == "test" && record.Server == "" && (record.Worlds.Count == 0 || record.Worlds.Where(w => !w.Of.Started).Select(w => w.Of.Family).Order(StringComparer.Ordinal).SequenceEqual(families)),
             "REL17", $"Directory `{root}` is not a local store for world `{string.Join("` and `", families)}`; choose another `--out` directory or pass `--fresh`");
         Require.That(record.Number < ulong.MaxValue, "REL17", "Install record sequence number is exhausted; start a new store directory with `--out`");
