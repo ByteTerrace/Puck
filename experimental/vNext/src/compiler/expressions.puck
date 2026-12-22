@@ -347,8 +347,6 @@ positional fn count_of(c: &Checking.Checking, node: u32, most: u32) -> u32 {
 export positional fn given(c: &Checking.Checking, node: u32) -> Checking.Said {
   if c.kind(node) != .MaybeType { return said(&c, node) }
   let of = named_type(&c, c.part(node, 0))
-  // The length of such a view says whether it is one.
-  if c.goes_on() and Records.is_view(&c, of.type) { c.stop("optional views", node) }
   return if c.goes_on() then Checking.Said(type = Optionals.type_of(&c, of.type)) else of
 }
 
@@ -1785,6 +1783,7 @@ positional fn optional(
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   if Optionals.is_none(&c, node) { return Optionals.nothing(&c, to.type) }
   let of = Optionals.inner(&c, to.type)
+  if misses(&c, node) and Records.is_view(&c, of.type) { return never(&c, "choices of optional views", node) }
   if misses(&c, node) { return kept(&c, node, Payloads.optional_type(&c, of.type, node), true) }
   if c.kind(node) == .Instead and may_miss(&c, ungrouped(&c, c.part(node, 1))) {
     return instead(&c, node, Checking.Want(type = to.type, several = true))

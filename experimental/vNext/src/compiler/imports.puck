@@ -114,9 +114,9 @@ positional fn type(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) 
   if it.form == .optional {
     let of = before[it.of] else Known()
     if of.why != "" { return of }
-    // The length of such a view says whether it is one.
-    if Records.is_view(&c, of.type) { return Known(why = "optional views") }
-    return Known(type = Optionals.type_of(&c, of.type))
+    let own = Optionals.type_of(&c, of.type)
+    if Records.is_view(&c, of.type) and not Records.is_by_length(&c, own) { return Known(why = "optional views") }
+    return Known(type = own)
   }
   let is_one = it.form == .view and it.marks & Interfaces.is_one != 0
   if it.form == .reference or it.form == .array or (it.form == .view and not is_one) { return beside(&c, it, before) }
