@@ -199,18 +199,16 @@ export fn from_vector(v: fixed64x2) -> unit64? {
   return unit_from_raw(raw(if v.y < 0 then -c else c) & (turn - 1))
 }
 
-property(v: fixed64x2 in -100000000000000..=100000000000000) { leads(v = v) }
-
-example {
-  // Each slope of the table.
-  for k in 0..65 { leads(v = (64000000000000, fixed64(k) * 1000000000000)) }
-}
-
 // Whether the angle of `v` leads from the x axis to `v`. Far out it has to be right to a step or two of `unit64`.
-fn leads(v: fixed64x2 in -100000000000000..=100000000000000) -> bool {
+property(v: fixed64x2 in -100000000000000..=100000000000000) {
   let a = from_vector(v = v) else { return v == (0, 0) }
   let (s, c) = sincos(turns = a)
   return a >= 0 and a < 1 and v.x * c + v.y * s > 0 and abs(v.x * s - v.y * c) < 0.001
+}
+
+example {
+  // Each slope of the table.
+  for k in 0..65 { property(v = (64000000000000, fixed64(k) * 1000000000000)) }
 }
 
 /// Returns the counterclockwise angle of `v` from positive x in `0..1` turns for shaders, or `none` if `v` is zero.

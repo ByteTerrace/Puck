@@ -393,7 +393,7 @@ public sealed partial class Checker {
                 Wait(s, list, ref guarded);
                 continue;
             }
-            if (!showing && s.Kind == SyntaxKind.Match) {
+            if (s.Kind == SyntaxKind.Match) {
                 list.AddRange(Match(s, result));
             } else {
                 var priorStart = statementStart;
@@ -413,7 +413,7 @@ public sealed partial class Checker {
                 if (made is not null) {
                     list.Add(made);
                 }
-                foreach (var v in mine.Skip(showing && otherwises == 0 && current.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) ? kept : mine.Count).Where(v => v.Type.Held is { Kind: not (Kind.Ptr or Kind.Bool) }).Take(ExampleReport.MostLets - current.Lets.Count)) {
+                foreach (var v in mine.Skip(showing && otherwises == 0 && current.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) ? kept : mine.Count).Where(v => !v.Mutable && v.Type.Held is { Kind: not (Kind.Ptr or Kind.Bool) }).Take(ExampleReport.MostLets - current.Lets.Count)) {
                     list.Add(Report(ExampleReport.Lets + ExampleReport.Let * current.Lets.Count, new Read(Whole(v))));
                     current.Lets.Add(v);
                 }
@@ -607,7 +607,7 @@ public sealed partial class Checker {
                 ticks = null;
             }
             showing = false;
-            f.Body = f.Body.Append(new Leave(Constant(Ty.U32, 0))).ToArray();
+            if (!last.Dead) f.Body = f.Body.Append(new Leave(Constant(Ty.U32, 0))).ToArray();
         });
         f.Result = Ty.U32;
         if (Beyond(f, []) is { } far) {
@@ -635,6 +635,11 @@ public sealed partial class Checker {
         if (said.Kind == SyntaxKind.Invoke && (said.Nodes[0].Text is "store" or "tick" or "begin" || Started(said) is not null || Quietly(said, null).Type == Ty.None)) {
             return CallAlone(s);
         }
+        return Tested(s, said);
+    }
+
+    /// <summary>Lets a test go on where the condition <paramref name="said"/> holds, and end at the line of <paramref name="s"/> where it does not.</summary>
+    Statement? Tested(Syntax s, Syntax said) {
         var holds = Adds(said) ? Arrived(said) ?? UnknownValue : Fit(said, Ty.Bool);
         Narrow(holds, true);
         // Payload enums have no single scalar representation to print in the failure report.
@@ -647,6 +652,27 @@ public sealed partial class Checker {
                     Report(ExampleReport.Left, a), Report(ExampleReport.Right, b), new Leave(Line(s)) });
         }
         return holds.Type.IsUnknown ? null : new Branch(holds, Seq<Statement>.Empty, new Statement[] { new Leave(Line(s)) });
+    }
+
+    /// <summary>
+    /// Checks a <c>return</c> of a test: the condition that it gives holds, or the test fails at this line. The <c>else</c> of a check that failed may
+    /// give none and fails so. A <c>workload</c> block that returns draws another case, since only its last line makes the call.
+    /// </summary>
+    Statement? Ended(Syntax s) {
+        var holds = s.Nodes.Count == 0 ? null : Tested(s, s.Nodes[0]);
+        flow.Dead = true;
+        if (s.Nodes.Count == 0) {
+            if (otherwises == 0 && usual is null) {
+                Error("A007", s.Span, new("`return` is missing a condition") {
+                    Note = "A test holds where the condition that it returns holds.",
+                    Help = "Return `true` where there is nothing more to test.",
+                }, StandAt(s.Span.End, " true"));
+            }
+            return new Leave(Line(s));
+        }
+        if (holds is null) return null;
+        (before ??= []).Add(holds);
+        return new Leave(Constant(Ty.U32, usual is null ? 0 : 1));
     }
 
     /// <summary>Checks an <c>property(...)</c> call inside an <c>example</c> block against the preceding <c>property</c> declaration.</summary>
@@ -685,24 +711,8 @@ public sealed partial class Checker {
         if (showing && usual is { } last && s.Span == last.Call && s.Kind is SyntaxKind.Call or SyntaxKind.Value or SyntaxKind.Let) {
             return UsualCall(s);
         }
-        if (showing && s.Kind is not (SyntaxKind.Let or SyntaxKind.Assign)) {
-            if (otherwises > 0 && s.Kind == SyntaxKind.Return) {
-                // A bare return or false reports this line as the failure. Only true reports success.
-                var so = s.Nodes.Count == 0 ? null : Fit(s.Nodes[0], Ty.Bool);
-                flow.Dead = true;
-                return new Leave(so is null || so.Type.IsUnknown ? Line(s) : new Choose(Ty.U32, so, Constant(Ty.U32, 0), Line(s)));
-            }
-            if (s.Kind is SyntaxKind.Call or SyntaxKind.Value && s.Child(SyntaxKind.Block) is null) {
-                return Claim(s);
-            }
-            if (s.Kind == SyntaxKind.For) {
-                return For(s, result);
-            }
-            Error("X001", s.Span, new("Unsupported statement in `example` or `property`") {
-                Note = "Allowed statements are boolean assertions, `let`, assignments, void calls, and `for` loops over them.",
-            }, Stand(s.Span, ""));
-            return null;
-        }
+        if (showing && s.Kind == SyntaxKind.Return) return Ended(s);
+        if (showing && s.Kind is SyntaxKind.Call or SyntaxKind.Value && s.Child(SyntaxKind.Block) is null) return Claim(s);
         if (Hands(s, result)) return Give(s, result);
         switch (s.Kind) {
             case SyntaxKind.Let or SyntaxKind.Var or SyntaxKind.Assign: {

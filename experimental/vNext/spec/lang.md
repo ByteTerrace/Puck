@@ -1521,9 +1521,26 @@ names containing underscores. Capitals are exempt.
 Any number of `property` and `example` blocks may follow a function, constant, `script`, `begin` or `tick`
 in any order, with a function’s `workload` blocks last.
 Each test runs alone. In an `example`, `property(...)` calls the nearest preceding
-`property` of the same declaration. Write one condition, assignment, void call, `let` or `for` per line.
-Continue inside brackets or before `and` or `or`. On failure, `else { return }`
-fails the example and `else { return x == 0 }` tests that condition instead.
+`property` of the same declaration.
+
+A test is written like the body of a function that returns a `bool`, with
+`if`, `match`, `while`, `var` and an early `return`. Besides, a line that is a
+condition is tested where it stands: where it does not hold, the test fails
+there. `return x == 0` tests that condition and ends the test, `return true`
+ends it where nothing more is to be tested, and a test that reaches its end
+holds. `let h = half(x = x) else { return }` fails where there is no half.
+Write one condition or statement per line, and continue inside brackets or
+before `and` or `or`. In a `workload`, a condition that does not hold and a
+`return` draw another case.
+
+```puck
+property(x: u32) {
+  if x == 0 { return true }
+  let h = half(x = x) else { return x % 2 == 1 }
+  h < x
+  h * 2 == x
+}
+```
 
 In either block, [`stack(State)` and `stack(Keys.State)`](author.md#give-the-ferry-a-key)
 start local and owner state with defaults. Initialization

@@ -176,7 +176,6 @@ X001.order Put `property` and `example` in any order before `workload`.
 X001.owner Tests follow a function, `tick` or `begin`.
 X001.property Call `property(...)` after its `property` block.
 X001.line Use one assertion per line or combine conditions with `and`.
-X001.statement Use a condition, assignment, void call, `let` or `for` in a test.
 X002 Examples, `property` and `workload` run only simulation code: no host, raw, foreign or cell access.
 X003 `property` draws numbers, vectors, booleans, enums, structs of them and read-only views of all these; build other values inside it.
 X004 A `property` or `example` block found a case that does not hold.
