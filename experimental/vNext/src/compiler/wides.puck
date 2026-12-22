@@ -162,7 +162,17 @@ positional fn whole(c: &Checking.Checking, value: u32) -> Number {
 positional fn parts(c: &Checking.Checking, value: u32) -> Number {
   let at = c.draft.apart.get(value) else 0
   if at == 0 { c.stop(.words_of_256_bits, 0) }
-  return Number(at = sat(at - 1), count = Limbs.words)
+  return Number(at = sat(at - 1), count = max(c.draft.known(value).words, Limbs.words))
+}
+
+// [a] with as many words as [count] says, which has a sign if it [is_signed].
+positional fn extended(c: &Checking.Checking, a: Number, count: u32, is_signed: bool) -> Number {
+  if a.count >= count { return a }
+  let rest = if is_signed then sign_of(&c, a) else constant(&c, .u64, 0)
+  let all = stack([u32; 8])
+  let most = min(count, 8)
+  for k in 0..most { all[k] = if k < a.count then word(&c, a, k) else rest }
+  return of(&c, all[0..most])
 }
 
 // Adds or subtracts, from the lowest word up. A word of [b] that is [nowhere] is zero.
@@ -657,10 +667,12 @@ positional fn operated(c: &Checking.Checking, at: u32, step: Pir.Step, signed: b
     let known: i256? = if is_known then c.draft.known(two).range.low else none
     return shifted(&c, op, whole(&c, one), count, known, signed)
   }
-  let a = whole(&c, one)
-  let b = whole(&c, two)
   let a_signed = signed and reach.a.low < 0
   let b_signed = signed and reach.b.low < 0
+  let count = clamp(c.draft.known(c.draft.code.result(at)).words, 4, 8)
+  let is_product = op == .multiply
+  let a = extended(&c, whole(&c, one), if is_product then 4 else count, a_signed)
+  let b = extended(&c, whole(&c, two), if is_product then 4 else count, b_signed)
   if op == .bits_and or op == .bits_or or op == .bits_xor {
     let all = stack([u32; 4])
     for k in 0..4 { all[k] = term(&c, op, word(&c, a, k), word(&c, b, k)) }
@@ -673,7 +685,7 @@ positional fn operated(c: &Checking.Checking, at: u32, step: Pir.Step, signed: b
   }
   if op == .multiply {
     if step.mode == .saturate { return held_product(&c, a, b, signed) }
-    return product(&c, a, b, 4, a_signed, b_signed)
+    return product(&c, a, b, count, a_signed, b_signed)
   }
   if op == .divide or op == .remainder {
     return quotient_of(&c, op, a, b, is_constant(&c, two), reach, signed)
@@ -702,7 +714,7 @@ positional fn converted(c: &Checking.Checking, at: u32, op: Pir.Op, value: u32, 
       x = choose(&c, compare(&c, .less, x, low, signed, ends.low < 0), low, x)
     }
   }
-  if Limbs.is_wide(to) { return x }
+  if Limbs.is_wide(to) { return Number(at = x.at, count = Limbs.words, is_positive = x.is_positive) }
   let low = word(&c, x, 0)
   if to.bytes() < 16 { return of(&c, [cast(&c, low, to)]) }
   return of(&c, [cast(&c, pair(&c, low, word(&c, x, 1), .i128), to)])
@@ -802,6 +814,16 @@ positional fn hands_on(op: Pir.Op) -> bool {
   return op == .call or op == .branch or op == .loop or op == .yield or op == .next or op == .leave
 }
 
+// Whether the constant [value] of the step [at] is the upper end of a `clamp` that comes next, which makes its words
+// where it asks for them.
+positional fn is_upper_end(c: &Checking.Checking, at: u32, value: u32) -> bool {
+  let code = &c.draft.code
+  var next = code.place(at).after
+  while next != nowhere and code.step(next).op == .constant bound nowhere { next = code.place(next).after }
+  if next == nowhere or code.step(next).op != .clamp { return false }
+  return code.read_at(next, 2) == value and code.read_at(next, 1) != value and code.read_at(next, 0) != value
+}
+
 positional fn take_apart(c: &Checking.Checking, at: u32) {
   let code = &c.draft.code
   let step = code.step(at)
@@ -831,9 +853,18 @@ positional fn take_apart(c: &Checking.Checking, at: u32) {
     }
     if not wide { stand(&c, made, of(&c, to)) }
   } else if op == .constant {
+    if is_upper_end(&c, at, made) { return }
     stand(&c, made, number(&c, c.draft.known(made).range.low))
   } else if op == .prove {
     stand(&c, made, parts(&c, one))
+  } else if op == .vector {
+    // [Payloads] has the words of a number, and
+    let words = c.draft.words.count
+    for k in 0..Limbs.words { c.draft.code.room.push(&c.draft.words, code.read_at(at, k)) }
+    stand(&c, made, Number(at = words, count = Limbs.words))
+  } else if op == .extract {
+    // takes one of them.
+    stand(&c, made, of(&c, [word(&c, parts(&c, one), wrap(u32(step.number)))]))
   } else if op == .select {
     let a = parts(&c, two)
     let b = parts(&c, code.read_at(at, 2))
@@ -843,17 +874,35 @@ positional fn take_apart(c: &Checking.Checking, at: u32) {
   } else if op.is_comparison() {
     let reach = c.draft.reach(at)
     let signed = kind(&c, one).is_signed() and not (reach.a.low >= 0 and reach.b.low >= 0)
-    let a = whole(&c, one)
-    let b = whole(&c, two)
-    stand(&c, made, of(&c, [compare(&c, op, a, b, signed, signed)]))
+    let x = whole(&c, one)
+    let y = whole(&c, two)
+    if x.count > Limbs.words or y.count > Limbs.words or kind(&c, one) != kind(&c, two) {
+      // Numbers of any types, of which each has a sign of its own.
+      let x_signed = reach.a.low < 0
+      let y_signed = reach.b.low < 0
+      let count = max(x.count, y.count)
+      let a = extended(&c, x, count, x_signed)
+      let b = extended(&c, y, count, y_signed)
+      stand(&c, made, of(&c, [compare(&c, op, a, b, x_signed, y_signed)]))
+    } else {
+      stand(&c, made, of(&c, [compare(&c, op, x, y, signed, signed)]))
+    }
   } else if op == .convert or op == .wrap or op == .narrow {
     stand(&c, made, converted(&c, at, op, one, kind(&c, made)))
   } else if op == .clamp {
     let signed = kind(&c, one).is_signed()
     let x = whole(&c, one)
     let low = whole(&c, two)
-    let high = whole(&c, code.read_at(at, 2))
-    stand(&c, made, extreme(&c, .least, extreme(&c, .greatest, x, low, signed), high, signed))
+    let first = extreme(&c, .greatest, x, low, signed)
+    // Nobody asks for the words of the upper end before that.
+    let end = code.read_at(at, 2)
+    let is_left = is_constant(&c, end) and Limbs.is_wide(kind(&c, end))
+    let high = if is_left then number(&c, c.draft.known(end).range.low) else whole(&c, end)
+    if is_left {
+      stand(&c, end, high)
+      code.remove(code.maker(end))
+    }
+    stand(&c, made, extreme(&c, .least, first, high, signed))
   } else if op == .complement {
     let a = parts(&c, one)
     let to = stack([u32; 4])

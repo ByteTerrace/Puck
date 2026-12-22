@@ -1,0 +1,216 @@
+/// Sums of several values, each times a number, and whether one is at most 0 by what is known of others: of `k <
+/// length(v) / 16` follows that `k * 16 + 16 <= length(v)`, and of `i < rows` and `rows + n <= length(v)` that `i + n
+/// <= length(v)`.
+///
+/// Each fact of [Learned.Learned.facts] says that some sum is at most 0. Taking it away as often as it takes a value
+/// out of the sum in question leaves a sum that is no less, and is asked in turn, a few times over: the step of Fourier
+/// and Motzkin. What two values say of each other alone [Learned.proves] knows, and better.
+module Sums
+import Draft
+import Learned
+import Pir
+
+const nowhere: u32 = Pir.nowhere
+
+// The most values of a sum.
+const most_parts: u32 = 6
+
+// The most sums that one question looks at.
+const patience: u32 = 60
+
+// The most facts that are taken away one after the other.
+const most_steps: u32 = 4
+
+// How deep the sums within a sum are looked at.
+const most_nested: u32 = 8
+
+// The greatest number that is kept. Beyond it nobody knows whether a sum of a few still fits.
+const far: i256 = 1 << 160
+
+positional struct Part { of: u32 times: i256 }
+
+struct Sum {
+  parts: [Part; most_parts]
+  count: u32 in 0..=most_parts
+  plus: i256
+  fails: bool  // Whether it has more than there is room for.
+}
+
+struct Quest { left: u32 in 0..=patience }
+
+// Adds [times] times the value [of].
+positional fn add(to: &Sum, of: u32, times: i256) {
+  if times < -far or times > far { to.fails = true }
+  for k in 0..to.count {
+    if to.parts[k].of != of { continue }
+    let all = sat(to.parts[k].times + times)
+    to.parts[k].times = all
+    if all < -far or all > far { to.fails = true }
+    if all == 0 {
+      let last = sat(to.count - 1)
+      to.parts[k] = to.parts[last]
+      to.count = last
+    }
+    return
+  }
+  if times == 0 { return }
+  to.parts[to.count] = Part(of, times) else {
+    to.fails = true
+    return
+  }
+  to.count = min(to.count, most_parts - 1) + 1
+}
+
+positional fn add_number(to: &Sum, number: i256) {
+  to.plus = sat(to.plus + number)
+  if to.plus < -far or to.plus > far { to.fails = true }
+}
+
+// Adds [times] times [value], as the values and the number that it is made of.
+positional fn gather(d: &Draft.Draft, to: &Sum, value: u32, times: i256) { nested(&d, &to, value, times, most_nested) }
+
+positional fn nested(d: &Draft.Draft, to: &Sum, value: u32, times: i256, left: u32 in 0..=most_nested) depth 9 {
+  let (of, plus) = Learned.term(&d, value)
+  add_number(&to, sat(plus * times))
+  if of == nowhere or to.fails { return }
+  let maker = d.code.maker(of)
+  let step = d.code.step(maker)
+  if left == 0 or maker == nowhere or not Learned.is_whole(&d, of) or not Draft.is_exact(step) {
+    add(&to, of, times)
+    return
+  }
+  let first = d.code.read_at(maker, 0)
+  let second = d.code.read_at(maker, 1)
+  if step.op == .add or step.op == .subtract {
+    nested(&d, &to, first, times, left - 1)
+    nested(&d, &to, second, if step.op == .add then times else sat(0 - times), left - 1)
+    return
+  }
+  if step.op == .multiply {
+    let one = Draft.known(&d, first).range
+    let two = Draft.known(&d, second).range
+    if two.is_one() {
+      nested(&d, &to, first, sat(times * two.low), left - 1)
+      return
+    }
+    if one.is_one() {
+      nested(&d, &to, second, sat(times * one.low), left - 1)
+      return
+    }
+  }
+  add(&to, of, times)
+}
+
+// How often [of] is in [all].
+positional fn times_of(all: &Sum, of: u32) -> i256 {
+  for k in 0..all.count { if all.parts[k].of == of { return all.parts[k].times } }
+  return 0
+}
+
+// Whether [sum] is at most 0.
+positional fn is_low(
+  l: &Learned.Learned,
+  d: &Draft.Draft,
+  sum: &Sum,
+  quest: &Quest,
+  steps: u32 in 0..=most_steps,
+) -> bool depth 5 bound 4096 {
+  if sum.fails or quest.left == 0 { return false }
+  quest.left = sat(quest.left - 1)
+  var most = sum.plus
+  for part in sum.parts[0..sum.count] {
+    let range = l.proved(&d, part.of)
+    if range.is_empty() { return true }
+    most = sat(most + sat(part.times * (if part.times > 0 then range.high else range.low)))
+  }
+  if most <= 0 { return true }
+  if steps == 0 or sum.count == 0 { return false }
+  let rest = stack(Sum)
+  for k in 0..sum.count {
+    if quest.left == 0 { return false }
+    let part = sum.parts[k]
+    // `4 * (n / 4)` is at most `n`, and at least `n - 3`.
+    if let whole = quotient(&d, part.of) {
+      if whole.times > 0 and part.times % whole.times == 0 {
+        let times = part.times / whole.times
+        rest = sum
+        add(&rest, part.of, sat(0 - part.times))
+        gather(&d, &rest, whole.of, times)
+        if times < 0 { add_number(&rest, sat(sat(0 - times) * sat(whole.times - 1))) }
+        if is_low(&l, &d, &rest, &quest, steps - 1) { return true }
+      }
+    }
+    for nth in 0..2 {
+      let next = Learned.beside(&d, part.of, nth, part.times > 0) else { continue }
+      rest = sum
+      add(&rest, part.of, sat(0 - part.times))
+      gather(&d, &rest, next.of, part.times)
+      add_number(&rest, sat(0 - sat(next.plus * part.times)))
+      if rest.count <= sum.count and is_low(&l, &d, &rest, &quest, steps - 1) { return true }
+    }
+  }
+  for k in 0..l.facts.count {
+    let fact = l.facts.get(k) else { break }
+    if quest.left == 0 { return false }
+    let takes = times_of(&sum, fact.low) > 0 or times_of(&sum, fact.high) < 0
+    if not takes and not is_sum(&d, fact.low) and not is_sum(&d, fact.high) { continue }
+    // low + gap - high is at most 0.
+    let known = stack(Sum)
+    gather(&d, &known, fact.low, 1)
+    gather(&d, &known, fact.high, -1)
+    add_number(&known, fact.gap)
+    if known.fails { continue }
+    var times: i256 = 0
+    for part in known.parts[0..known.count] {
+      let own = max(times_of(&sum, part.of), -far)
+      if part.times == 0 or own % part.times != 0 { continue }
+      let often = own / part.times
+      if often > 0 and (times == 0 or often < times) { times = often }
+    }
+    if times == 0 { continue }
+    rest = sum
+    for part in known.parts[0..known.count] { add(&rest, part.of, sat(0 - sat(part.times * times))) }
+    add_number(&rest, sat(0 - sat(known.plus * times)))
+    if rest.count <= sum.count and is_low(&l, &d, &rest, &quest, steps - 1) { return true }
+  }
+  return false
+}
+
+positional fn is_sum(d: &Draft.Draft, value: u32) -> bool {
+  let step = d.code.step(d.code.maker(value))
+  return step.op == .add or step.op == .subtract or step.op == .multiply
+}
+
+// What [value] is a part of, and which, if it is a number that is not negative divided by a constant.
+positional fn quotient(d: &Draft.Draft, value: u32) -> Part? {
+  let maker = d.code.maker(value)
+  if maker == nowhere or not Learned.is_whole(&d, value) { return none }
+  let op = d.code.step(maker).op
+  if op != .divide and op != .shift_right { return none }
+  let first = d.code.read_at(maker, 0)
+  let by = Draft.known(&d, d.code.read_at(maker, 1)).range
+  if Draft.known(&d, first).range.low < 0 or not by.is_one() or by.low < 0 { return none }
+  if op == .shift_right { return Part(first, 1i256 << clamp(by.low, 0, 128)) }
+  return if by.low > 0 then Part(first, by.low) else none
+}
+
+/// Whether [a] and [more] is at most [b]. What lies below both of two numbers lies below the lesser of them too.
+export positional fn is_below(l: &Learned.Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) -> bool {
+  if l.proves(&d, a, more, b) or proves(&l, &d, a, more, b) { return true }
+  let maker = d.code.maker(Learned.plain(&d, b))
+  if maker == nowhere or d.code.step(maker).op != .least or not Learned.is_whole(&d, b) { return false }
+  let one = d.code.read_at(maker, 0)
+  let two = d.code.read_at(maker, 1)
+  return (l.proves(&d, a, more, one) or proves(&l, &d, a, more, one))
+      and (l.proves(&d, a, more, two) or proves(&l, &d, a, more, two))
+}
+
+positional fn proves(l: &Learned.Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) -> bool {
+  let sum = stack(Sum)
+  gather(&d, &sum, a, 1)
+  gather(&d, &sum, b, -1)
+  add_number(&sum, more)
+  // Of two values that stand alone all is said by now.
+  let quest = stack(Quest(left = patience))
+  return is_low(&l, &d, &sum, &quest, most_steps)
+}

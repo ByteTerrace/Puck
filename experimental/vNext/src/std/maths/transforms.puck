@@ -1,11 +1,15 @@
-/// Rigid 3D local coordinate frames (translation and rotation) inside a parent frame.
+/// Rigid 3D coordinate frames, each with its place and rotation in a parent frame.
 module Transforms
 import Rotations
 import Vectors
 
-/// A local 3D coordinate frame with origin [position] and orientation [rotation] in its parent frame (defaults to
-/// identity).
-export struct Transform { position: fixed64x3 = (0, 0, 0) from at rotation: unit64x4 = (0, 0, 0, 1) from turn }
+/// A local 3D coordinate frame in its parent frame, the identity by default.
+export struct Transform {
+  /// The origin of the frame in parent coordinates.
+  position: fixed64x3 = (0, 0, 0) from at
+  /// The unit quaternion that rotates the local axes into parent coordinates.
+  rotation: unit64x4 = (0, 0, 0, 1) from turn
+}
 
 /// Rotates local point [v] by [p.rotation] and adds [p.position] to get parent coordinates. Use
 /// [Rotations.rotate_vector] alone for velocities. In shaders, subtract the camera origin from [p.position] inside
@@ -54,7 +58,7 @@ export fn direction_to_local(p: Transform, d: unit64x3) -> unit64x3 {
   return Transform(position = p.position, rotation = Rotations.inverse(q = p.rotation)).direction_to_parent(d)
 }
 
-// A direction turns as a point does, wherever the frame is, and comes back.
+// A direction rotates as a point does, whatever the position of the frame, and comes back.
 property(axis: fixed64x3, turns: unit64, at: fixed64x3, way: fixed64x3) {
   let q = Rotations.from_axis_angle(axis = axis, turns = turns) else { return Vectors.magnitude(v = axis) == 0 }
   let d = Vectors.unit(v = way) else { return Vectors.magnitude(v = way) == 0 }
@@ -79,7 +83,7 @@ export fn compose(a: Transform, b: Transform) -> Transform {
   )
 }
 
-// A point of `a` comes out as it does out of `a` and then out of `b`, and the inverse takes it in again.
+// The composed frame maps a point as the child and then the parent do, and its inverse maps it back.
 property(
   p: fixed64x3,
   s: unit64,
@@ -107,16 +111,17 @@ example {
   two.compose(two).position == (0, 0, 0)
 }
 
-/// Returns the inverse of frame [p], expressing the parent frame in [p]'s local coordinates.
+/// Returns the parent frame in the local coordinates of [p].
 export fn inverse(p: Transform) -> Transform {
   return Transform(position = p.point_to_local((0, 0, 0)), rotation = Rotations.inverse(q = p.rotation))
 }
 
-/// Returns the place that is a share [t] of the way from [a] to [b]. The origin goes straight, and the frame turns the
-/// shorter way about one axis. Over a quarter turn it is never a degree ahead of an even turn or behind it.
+/// Interpolates from [a] to [b] by the fraction [t]. The origin moves in a straight line, and the frame turns the
+/// shorter way about one axis. Over a quarter turn it stays within one degree of a turn at constant speed. At a half
+/// turn the sign of the quaternion of [b] selects the direction.
 export fn mix(a: Transform, b: Transform, t: unit64 in 0..=1) -> Transform {
   let end = if sum(a.rotation * b.rotation) < 0 then -b.rotation else b.rotation
-  // The two are at most a half turn apart, so their mix is not zero.
+  // Unit quaternions whose dot product is not negative have a mix of length at least sqrt(1/2), so it is never zero.
   let turn = Vectors.unit(v = a.rotation * (1 - t) + end * t) else { return a }
   return Transform(position = a.position * (1 - t) + b.position * t, rotation = turn)
 }
@@ -139,10 +144,10 @@ property(
   let end = b.point_to_parent(v)
   Vectors.distance(a = a.mix(b = b, t = 0).point_to_parent(v), b = from) < 0.0001
   Vectors.distance(a = a.mix(b = b, t = 1).point_to_parent(v), b = end) < 0.0001
-  // The way back leads through the same places.
+  // The way back passes through the same frames.
   let there = a.mix(b = b, t = t)
   Vectors.distance(a = there.point_to_parent(v), b = b.mix(b = a, t = 1 - t).point_to_parent(v)) < 0.001
-  // The turn to the middle, made twice, is the whole turn, and is itself a quarter turn at most.
+  // Half of the turn, applied twice, is the whole turn, and it is a quarter turn at most.
   let half = Rotations.compose(a = Rotations.inverse(q = one), b = a.mix(b = b, t = 0.5).rotation)
   let turned = Rotations.rotate_vector(q = half, v = Rotations.rotate_vector(q = half, v = from - at))
   Vectors.distance(a = turned, b = end - to) < 0.001
@@ -158,8 +163,8 @@ example {
   )
   let out = half.point_to_parent((1, 0, 0)) - Rotations.rotate_vector(q = eighth, v = (1, 0, 0))
   out == (2, 0, 0)
-  // The same turn with the other sign is the same way.
+  // A quaternion and its negative are the same rotation.
   Transform().mix(b = Transform(rotation = -quarter), t = 0.5).rotation == half.rotation
-  // Of the two ways of a half turn it goes the one that the sign of `b` says.
+  // At a half turn the sign of the second quaternion selects the direction.
   Transform().mix(b = Transform(rotation = (0, 0, 1, 0)), t = 0.5).rotation.z > 0
 }

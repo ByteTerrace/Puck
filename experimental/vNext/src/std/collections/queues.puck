@@ -1,26 +1,26 @@
-/// A queue of up to 32 things of one type: what comes first is served first. It lies in state as any struct does.
+/// A first-in, first-out queue of up to 32 items of one type. It lies in state as any struct does.
 ///
 ///     struct Order { unit: u8 = 0 cell: u16 = 0 }
 ///     state { orders: Queues.Queue(Order) }
 ///     tick { let next = Queues.pop(from = &orders) else { return } }
 ///
-/// What leaves from the middle too, or has a name that others keep, is a member of a population instead.
+/// For items that leave from the middle, or that others refer to by name, use a population instead.
 module Queues
 
-/// How many things a queue holds.
+/// The capacity of a queue.
 export const capacity: u32 = 32
 
-/// Things that wait, the first at `items[head]` and each next one place on, around the end.
+/// A ring buffer: the oldest item is at [Queue.head], and each next one is one index further, wrapping at the end.
 export struct Queue {
-  /// The memory of the queue. Only [count] of them from [head] on wait.
+  /// The memory of the queue. Only the [Queue.count] items from [Queue.head] on are queued.
   items: [T; capacity]
-  /// Place of the one that waits longest.
+  /// Index of the oldest item.
   head: u32 in 0..capacity = 0
-  /// How many wait.
+  /// Number of queued items.
   count: u32 in 0..=capacity = 0
 } where T in any
 
-/// Puts [item] at the end. Returns `false`, and changes nothing, if the queue is full.
+/// Appends [item]. Returns `false`, and changes nothing, if the queue is full.
 export fn push(to: &Queue(T), item: T) -> bool where T in any {
   let count = to.count
   if count >= capacity { return false }
@@ -29,7 +29,7 @@ export fn push(to: &Queue(T), item: T) -> bool where T in any {
   return true
 }
 
-/// Takes the one that waits longest, or returns `none`.
+/// Removes and returns the oldest item, or returns `none` if the queue is empty.
 export fn pop(from: &Queue(T)) -> T? where T in any {
   let count = from.count
   if count == 0 { return none }
@@ -39,31 +39,36 @@ export fn pop(from: &Queue(T)) -> T? where T in any {
   return it
 }
 
-/// Returns the one that is [index] in line, `0` for the next to be served, or `none`.
+/// Returns the item at [index] without removing it, where `0` is the oldest, or `none` past the last item.
 export fn peek(of: &Queue(T), index: u32) -> T? where T in any {
   if index >= of.count { return none }
   return of.items[(of.head + index) % capacity]
 }
 
-/// Sends everything away.
+/// Removes all items. Their memory keeps its contents.
 export fn clear(of: &Queue(T)) where T in any {
   of.head = 0
   of.count = 0
 }
 
-// The numbers from 0 on go in, one at each step below 160, and come out in that order, one at each other step.
+// Pushes the numbers from 0 on, one at each step below 160, and pops at each other step. More pushes than pops let the
+// queue fill up.
 property(steps: [u8]) {
   let q = stack(Queue(u32))
   var first: u32 = 0
   for step in steps {
-    let next: u32 = first + q.count else { return false }
+    let before = q.count
+    let next: u32 = first + before else { return false }
     if step < 160 {
-      let fits = q.count < capacity
-      q.push(next) == fits
+      q.push(next) == (before < capacity)
+      q.count == min(before + 1, capacity)
+    } else if before == 0 {
+      q.pop() == none
+      q.count == 0
     } else {
-      let waits = q.count > 0
-      (q.pop() == first) == waits
-      first = if waits then wrap(first + 1) else first
+      q.pop() == first
+      q.count == before - 1
+      first = wrap(first + 1)
     }
     for k in 0..q.count { q.peek(k) == wrap(first + k) }
     q.peek(q.count) == none
