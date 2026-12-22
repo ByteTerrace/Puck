@@ -48,6 +48,8 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     /// <summary>Header flag bits describing rawness, interface implementation, contract rawness, numeric parameters, lane parameters, and <c>asker</c> parameters.</summary>
     /// <summary>Set in the code of a struct that says facts of its members, which follow it.</summary>
     const int WithFacts = 128;
+    /// <summary>Set in the code of a struct whose values are written by the order of its members.</summary>
+    const int ByOrder = 64;
     const int IsRaw = 1, Implements = 2, OfRaw = 4, HasNumbers = 8, HasLanes = 16, HasAskers = 32, HasScripts = 64;
     bool Asked => Askable.Any(e => e.Asker is not null);
     bool Laned => Generics.Any(g => g.Span.Length > 0);
@@ -143,7 +145,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 case Ty.Record r: {
                     var members = r.Members.Select(m => Of(m.Type)).ToList();
                     var begins = r.Members.Any(m => m.Start is not null);
-                    table.U8((r.Asks ? 14 : begins ? 10 : 3) | (r.Facts.Count > 0 ? WithFacts : 0)).Str(r.Home ?? "").Str(r.Name).U32(members.Count);
+                    table.U8((r.Asks ? 14 : begins ? 10 : 3) | (r.Facts.Count > 0 ? WithFacts : 0) | (r.Positional ? ByOrder : 0)).Str(r.Home ?? "").Str(r.Name).U32(members.Count);
                     foreach (var (m, type) in r.Members.Zip(members)) {
                         WriteNames(table.Str(m.Name).U32(type), m.Was);
                         if (begins) {
@@ -373,8 +375,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 for (var n = r.U32("count of types given"); n > 0; n--) given.Add(At(ref r, table));
                 return into is not null ? into with { Of = given.ToArray() } : throw new Refusal("PLN99", $"Type given before byte {r.Position} does not go into a struct; recompile the module");
             }
-            case var said and (3 or 10 or 14 or 3 | WithFacts or 10 | WithFacts or 14 | WithFacts): {
-                var form = said & ~WithFacts;
+            case var said when (said & ~(WithFacts | ByOrder)) is var form and (3 or 10 or 14): {
                 var (home, name) = (Home(r.Str("struct module", "PLN99")), r.Str("struct name", "PLN99"));
                 var members = new List<Ty.Member>();
                 for (var n = r.U32("member count"); n > 0; n--) {
@@ -385,7 +386,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                     }
                     members.Add(member);
                 }
-                return new Ty.Record(name, members.ToArray(), ReadNames(ref r), home) { Asks = form == 14, Facts = said == form ? Seq<Fact>.Empty : ReadFacts(ref r) };
+                return new Ty.Record(name, members.ToArray(), ReadNames(ref r), home) { Asks = form == 14, Positional = (said & ByOrder) != 0, Facts = (said & WithFacts) == 0 ? Seq<Fact>.Empty : ReadFacts(ref r) };
             }
             case 4: {
                 var (home, name) = (Home(r.Str("enum module", "PLN99")), r.Str("enum name", "PLN99"));

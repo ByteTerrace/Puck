@@ -125,15 +125,19 @@ two constants of the same value are two rows, because they mean two things. The 
 line names what only tests use. `puckc ask <name>` shows the row of one thing beside
 the lines that use it, once `puckc uses` has counted these sources.
 
-The runs are counted and not guessed. Each world plays 120 ticks in the interpreter,
-alone, from its beginning and without input, and the runs of all worlds are added.
-Over 600 ticks, 49 of the first 50 rows are the same. What the node calls of the
-library comes from the [call records](../../spec/budget.md) of the same worlds. A place
-runs as often as its statement, in the code as it is written: a number that the
-compiler takes out of a loop still counts for each turn. A right-hand side of `and`
-counts as often as the left. Nobody counts shaders, what a frame works out, or the
-node's, the launcher's and the compiler's own code: the column `uncounted` holds how
-many uses of a row stand there, and a dash stands where all of them do.
+The runs are counted and not guessed, for two jobs that cannot be added, so each has
+its own list. In the first every world plays 120 ticks in the interpreter, alone,
+from its beginning and without input, and the runs of all worlds are added. Over 600
+ticks, 49 of the first 50 rows are the same. What the node calls of the library comes
+from the [call records](../../spec/budget.md) of the same worlds. In the second the
+compiler's modules in Puck read and format each file of the library once.
+
+A place runs as often as its statement, in the code as it is written: a number that
+the compiler takes out of a loop still counts for each turn, and what stands behind
+an `and` or in a later arm of an `else if` counts as often as the first condition.
+Nobody counts shaders, what a frame works out, the node's and the launcher's own
+code, or the compiler's other jobs: the column `uncounted` holds how many uses of a
+row stand there, and a dash stands where all of them do.
 
 `puckc uses numbers` ranks the whole numbers as sources write them, so that `64`,
 `0x40` and `1 << 6` are one number written three ways. Two numbers joined by one of
@@ -156,6 +160,24 @@ carries it, and it changes no code. `--upper` counts the code for the upper targ
 [Held](../../src/compiler/held.puck) reads what instructions hold. Both run through
 the seed as the front end does.
 
+`puckc uses pieces` ranks small pieces of the [intermediate code](#puckc) by the cycles
+that all places of one take in a tick: which computation the code does most, whatever
+its functions and variables are called. A piece is two to six operations with one
+result, whose values in between nothing else uses. Two places are the same piece when
+their operations and types agree. Operands have no names, and a constant is only its
+kind: 0, 1, -1, another single bit, a mask of low bits, or any other. The code is what
+the machine-code selector gets, after inlining and the passes. What the selector makes
+one instruction of counts as one operation: a shuffle with its lane reads, and
+`low(a) * low(b)`, the product of the low halves of two lanes.
+
+A piece can lie in another, so the table gives each operation to one piece: first to
+the one that takes the most cycles, then to the one that takes most of the rest. The
+cycles of its rows can be added. Runs are counted, from the same plays and call records
+as above. Cycles are not measured: the price model times each piece alone, from its
+operands to its result, on Zen 2 and Zen 4, and code around a piece runs at the same
+time. The table leaves out the compiler's own code, and pieces with more than one
+result.
+
 ## Playing worlds
 
 For [live edits and headless play](../../spec/author.md#change-speed-during-a-crossing),
@@ -176,7 +198,7 @@ takes no edits. It exits with 1 if a world stopped.
 
 ## Asking why
 
-Run `puckc why worlds/nightshift Keeper.heat --tick 2 --dice 1234` to see the last
+Run `puckc why worlds/nightshift Keeper.heat --tick 2 --seed 1234` to see the last
 assignment, its conditions and the values they used. The tick is absolute, starting
 at 1. An assignment counts even when it writes the same value. An unexecuted
 assignment does not count. Use `--deeper` for more of the chain.
@@ -203,15 +225,15 @@ assignment does not count. Use `--deeper` for more of the chain.
 - Compute results live for a frame. Asking about a pass names its kernel
   location and the local state fields it samples. Ask about those fields to
   follow their writes at a tick.
-- Give `--against` a second dice value or a directory of edited sources. Comparison
+- Give `--against` a second seed or a directory of edited sources. Comparison
   begins at the initial state and stops at the first tick when the selected values
   differ, even if they agree again later. Prefix a directory named in hex with `./`.
   For edited sources the compiler also looks for an executed line in the chain that
   is missing from the other version. It searches up to 16 ticks on that path, or
-  64 with `--deeper`. A comparison from the start needs dice or recorded inputs
+  64 with `--deeper`. A comparison from the start needs a seed or recorded inputs
   if there is a save.
-- Use `--dice` to start fresh. Without it the command reads the last local save under
-  `--out` (default `out`), or starts with dice `0` if there is none. It leaves the
+- Use `--seed` to start fresh. Without it the command reads the last local save under
+  `--out` (default `out`), or starts with seed `0` if there is none. It leaves the
   save alone. A value already present in a save can only be traced back to the save.
   Replaying an edit across a migration needs the old sources and the switch tick.
 - `--recording file` plays [recorded inputs](../../spec/input.md) with their own

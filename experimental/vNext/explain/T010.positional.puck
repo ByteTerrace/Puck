@@ -1,0 +1,1 @@
+module Tables positional struct Size { bytes: u32 } const page: Size = Size(4096)

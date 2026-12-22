@@ -25,6 +25,8 @@ public sealed class Interpreter(Module module, byte[] memory) {
     public Action<Instr, BigInteger[]>? Valued { get; init; }
     /// <summary>Gets an optional callback invoked before each direct call with the callee name and arguments.</summary>
     public Action<string, BigInteger[][]>? Calling { get; init; }
+    /// <summary>Answers a call through a pointer that names no function of the module, by its address and arguments, or gives null for one that it does not know either.</summary>
+    public Func<BigInteger, BigInteger[][], BigInteger[][]?>? Outside { get; init; }
     /// <summary>Gets an optional callback invoked for each executed <c>if</c> with whether its condition held.</summary>
     public Action<If, bool>? Chose { get; init; }
     /// <summary>Gets an optional callback invoked for each single-lane integer division or remainder with its quotient.</summary>
@@ -231,9 +233,14 @@ public sealed class Interpreter(Module module, byte[] memory) {
                     Iterate(l, now, [.. l.Inits.Select(v => env[v.Name])]);
                     continue;
                 case CallPointer c: {
+                    BigInteger[][] args = [.. c.Args.Select(v => env[v.Name])];
                     var at = env[c.Target.Name][0] - Entries;
+                    if ((at < 0 || at >= module.Functions.Count) && Outside?.Invoke(env[c.Target.Name][0], args) is { } given) {
+                        Assign(c.Results, given, env);
+                        break;
+                    }
                     if (at < 0 || at >= module.Functions.Count) throw new InvalidOperationException($"no function of the program lies at the address {env[c.Target.Name][0]} that is called");
-                    now = Begin(module.Functions[(int)at].Name, [.. c.Args.Select(v => env[v.Name])], c, now);
+                    now = Begin(module.Functions[(int)at].Name, args, c, now);
                     continue;
                 }
                 case Call c: {

@@ -8,8 +8,10 @@ namespace Puck.Compiler;
 public sealed partial class Checker {
     internal readonly record struct Argument(string? Name, Syntax Value, Syntax Node);
 
+    /// <summary>What a call is given, or the parts of a tuple that stands for one.</summary>
     internal static List<Argument> ArgumentsOf(Syntax call) {
         var list = new List<Argument>();
+        if (call.Kind == SyntaxKind.Group) list.AddRange(call.Nodes.Select(n => new Argument(null, n, n)));
         foreach (var a in call.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument) ?? []) {
             list.Add(new Argument(a.Token(TokenKind.Assign) is not null ? NameOf(a, 0) : null, a.Nodes[^1], a));
         }
@@ -259,7 +261,7 @@ public sealed partial class Checker {
         if (type is not Ty.Record r) {
             return UnknownValue;
         }
-        if (ArgumentsOf(s) is [var only] && (only.Name is null || r.InPlace || r.Find(only.Name) < 0)
+        if (ArgumentsOf(s) is [var only] && (only.Name is null ? AtAddress(s, r) : r.InPlace || r.Find(only.Name) < 0)
             && (only.Name is null ? Unwrapped(() => Bind(only.Value, Ty.Ptr)) : Quietly(only.Value, Ty.Ptr)) is var at
             && (at.Type == Ty.Ptr || only.Name is null && at.Type.IsUnknown)) {
             if (only.Name is not null) {
@@ -275,6 +277,9 @@ public sealed partial class Checker {
         }
         return RecordValue(s, r);
     }
+
+    /// <summary>Whether <paramref name="s"/> reads <paramref name="r"/> at an address: one value without a name, which a positional struct takes for its first member unless it is a <c>ptr</c>.</summary>
+    bool AtAddress(Syntax s, Ty.Record r) => ArgumentsOf(s) is [{ Name: null, Value: var at }] && (!r.Positional || Quietly(at, Ty.Ptr).Type == Ty.Ptr);
 
     /// <summary>Builds a range-compressed test checking whether <paramref name="n"/> equals any variant number of <paramref name="e"/>.</summary>
     static Expr HasName(Ty.Enum e, Expr n) {
@@ -300,7 +305,7 @@ public sealed partial class Checker {
         if (args.Count == need || (more && args.Count > need)) {
             return true;
         }
-        var list = s.Child(SyntaxKind.Arguments)!.Value;
+        var list = s.Child(SyntaxKind.Arguments) ?? s;
         if (names is not null && args.Count > need && args.All(a => a.Name is not null) && args.FirstOrDefault(a => !names.Contains(a.Name)) is { Name: { } surplus } over) {
             Error("T033", over.Node.Span, new($"`{name}` has no parameter `{surplus}`") {
                 Name = surplus, Note = $"Parameters are {string.Join(", ", names.Select(n => $"`{n}`"))}.",
@@ -912,13 +917,7 @@ public sealed partial class Checker {
             }
         }
         var missing = Enumerable.Range(0, parts.Length).Where(i => parts[i] is null && !r.Members[i].Type.IsBroken).Select(i => r.Members[i]).ToList();
-        if (missing.Count > 0) {
-            var list = s.Child(SyntaxKind.Arguments)!.Value;
-            return Bad("T021", s.Span, new($"`{r}` is missing initializer for {string.Join(", ", missing.Select(m => $"`{m.Name}`"))}") {
-                Help = $"Supply {string.Join(", ", missing.Select(m => $"`{m.Name} = ...`"))}.",
-            },
-                StandAt(list.Span.End - 1, (args.Count > 0 ? ", " : "") + string.Join(", ", missing.Select(m => $"{m.Name} = {Zero(m.Type)}"))));
-        }
+        if (missing.Count > 0) return Lacking(s, r, missing, "");
         if (bad || parts.Contains(null)) return UnknownValue;
         var whole = new Build(r, parts.Select(p => p!).ToArray());
         foreach (var fact in r.Facts) {
@@ -929,9 +928,26 @@ public sealed partial class Checker {
         return whole;
     }
 
-    /// <summary>Goes over the members that a call names to make a struct: each is there, once and in order. Returns false after a message.</summary>
+    /// <summary>Refuses a struct value that leaves out members which have no default.</summary>
+    Expr Lacking(Syntax s, Ty.Record r, List<Ty.Member> missing, string or) => Bad("T021", s.Span, new($"`{r}` is missing initializer for {string.Join(", ", missing.Select(m => $"`{m.Name}`"))}") {
+        Help = $"{(r.Positional ? $"Give its members in this order: {string.Join(", ", r.Members.Select(m => $"`{m.Name}`"))}" : $"Supply {string.Join(", ", missing.Select(m => $"`{m.Name} = ...`"))}")}{or}.",
+    }, StandAt(s.Span.End - 1, (ArgumentsOf(s).Count > 0 ? ", " : "") + (r.Positional ? Zeros(r, ArgumentsOf(s).Count) : string.Join(", ", missing.Select(m => $"{m.Name} = {Zero(m.Type)}")))));
+
+    /// <summary>Goes over the members that a call names or counts to make a struct: each is there, once and in order. Returns false after a message.</summary>
     bool Members(Syntax s, Ty.Record r, Func<Argument, int, bool> free, Action<Argument, int> give) {
         var args = ArgumentsOf(s);
+        if (r.Positional) {
+            var order = r.Members.Take(args.Count).Select(m => args.Find(a => a.Name == m.Name)).ToList();
+            if (args.Count > 0 && order.Count == args.Count && order.TrueForAll(a => a.Name is not null)) {
+                var trust = !order.SequenceEqual(args) && args.Any(a => Acts(a.Value)) ? Trust.Placeholder : Trust.Fix;
+                Error("T033", s.Span, new($"`{r}` takes its members by their order, without names") { Help = "Leave out the names." }, [.. args.Zip(order, (to, from) => new Edit(to.Node.Span, from.Value.Text, trust))]);
+            } else {
+                ByName(s, $"{r}", null);
+            }
+            if (args.Count > r.Members.Count && !Counted(s, $"{r}", r.Members.Count)) return false;
+            for (var i = 0; i < args.Count; i++) give(args[i], i);
+            return true;
+        }
         foreach (var a in args) {
             var i = a.Name is null ? -1 : r.Find(a.Name);
             if (i < 0 || !free(a, i)) {

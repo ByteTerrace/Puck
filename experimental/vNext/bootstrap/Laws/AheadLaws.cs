@@ -27,7 +27,7 @@ public static class AheadLaws {
 
         void First(string name, bool makes) {
             var at = Checkout(name);
-            Puckc(at, "run", "worlds/small", "--fresh", "--dice", "1", "--ticks", "1");
+            Puckc(at, "run", "worlds/small", "--fresh", "--seed", "1", "--ticks", "1");
             // What a command makes, it keeps in its checkout, and the front end's code in the user's data.
             var own = new Shelf(Path.Combine(at, "out", "kept"));
             foreach (var (kind, sources) in Needed(true)) {
