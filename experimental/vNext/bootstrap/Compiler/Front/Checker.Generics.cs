@@ -543,7 +543,7 @@ public sealed partial class Checker {
     /// reporting an error if none or multiple match.
     /// </summary>
     Choice? Found(Syntax s, string name, (string Type, string Span) of, IReadOnlyDictionary<Choice, (Ty[] Parameters, Ty Result)> heads, Ty? want) {
-        var args = ArgumentsOf(s);
+        var args = InOrder(s);
         var left = heads.Keys.ToList();
         bool Tells(int i) => heads.Values.Any(h => !Takes(h.Parameters[i], heads[left[0]].Parameters[i]));
         (Syntax At, Ty Type, int Index)? wrong = null;

@@ -429,7 +429,7 @@ public sealed partial class Checker {
             Error("T049", s.Span, new($"A constant cannot call `{name}`, which leaves a type open") { Help = "Work the value out in a function where it is used." }, Stand(s.Span, "0"));
             return null;
         }
-        if (GivenBy(s, name, [.. types.Zip(ArgumentsOf(s), (t, a) => (t, a.Value))], result, want) is not { } with) {
+        if (GivenBy(s, name, [.. types.Zip(InOrder(s), (t, a) => (t, a.Value))], result, want) is not { } with) {
             return null;
         }
         // The version works on such values, also where this function only passes a view of them.
