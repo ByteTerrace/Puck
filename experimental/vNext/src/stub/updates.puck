@@ -145,12 +145,7 @@ fn publish(was: &Records.Record, text: [u8], m: &Release.Manifest, name: [u8; 32
     // Give the release its worlds first, so that a full disk cannot leave it without them. A world that no release has
     // yet harms nobody.
     let worlds = stack(Records.List)
-    if not give_worlds(
-      text = text,
-      plays = view_from_pointer(&[Replays.Play], null, 0),
-      after = goes_on,
-      to = &worlds,
-    ) {
+    if not give_worlds(text = text, plays = [], after = goes_on, to = &worlds) {
       return true
     }
     worlds.drop()

@@ -224,6 +224,7 @@ public static class Composer {
             }) {
             Asks = asks.Select(a => new Ask(a.Name, Keep(Carried(a.Record, "question")), Keep(Carried(a.Record, "answer")), (uint)block.Locate(AskKey(a.Name)).Offset, (uint)a.Places, RecordStride(a.Record), CarriedAt(a.Record, "question"), CarriedAt(a.Record, "answer"), a.New, a.Key.At, a.Key.Bytes, $"{a.World}.{a.Export}")).ToArray(),
             Answers = answers.Select(Answering).ToArray(),
+            Rest = world.Rest,
         };
         Answer Answering(AnswerSymbol a) {
             var (at, rows) = block.Locate($"answer_{a.Name}");
@@ -258,7 +259,7 @@ public static class Composer {
         if (diagnostics.Any) {
             return null;
         }
-        plan = plan with { Migrations = migrations.OrderBy(m => m.From.ToString(), StringComparer.Ordinal).ToArray() };
+        plan = plan with { Before = predecessors.Count > 0 ? predecessors[0].Plan.Hash : Digest.Zero, Migrations = migrations.OrderBy(m => m.From.ToString(), StringComparer.Ordinal).ToArray() };
         // Nodes declare fixed pools upfront (spec/budget.md §5), so no derived CPU/GPU need is computed.
         plan = node is not null ? plan : plan with { Budget = plan.Budget with { CpuNeed = Budgets.CpuNeed(plan, predecessors.Select(p => p.Plan), d => all[d]), GpuNeed = Budgets.GpuNeed(plan) } };
         plan = predecessors.Select(p => p.Plan).FirstOrDefault(p => Alone(p).Hash == Alone(plan).Hash) ?? plan;
@@ -272,7 +273,7 @@ public static class Composer {
     }
 
     /// <summary>Returns a plan without what its predecessors add: the memory beside them and the migrations from them. An unchanged world keeps its plan, so that a node has nothing to switch to.</summary>
-    static Plan Alone(Plan plan) => plan with { Budget = plan.Budget with { CpuNeed = 0 }, Migrations = plan.Migrations.Where(m => m.From == Digest.Zero || m.Program == MigrationProgram.Empty).ToArray() };
+    static Plan Alone(Plan plan) => plan with { Before = Digest.Zero, Budget = plan.Budget with { CpuNeed = 0 }, Migrations = plan.Migrations.Where(m => m.From == Digest.Zero || m.Program == MigrationProgram.Empty).ToArray() };
 
     /// <summary>Returns the first module without a loadable image along PIR external references. Type-only imports are excluded.</summary>
     static string? Native(ModuleProduct m, IReadOnlyDictionary<string, ModuleProduct> modules) =>

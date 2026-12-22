@@ -90,13 +90,14 @@ internal sealed class MadeNumbers {
         var by = new Dictionary<(string Mnemonic, int Shape), int>();
         foreach (var m in modules) {
             if ((upper ? m.Machines?.Upper : m.Machines?.Low) is not { } code) continue;
-            var (longer, holders) = Front.Holding(code.Text, code.Functions, ref found);
+            PlacedFunction[] standing = [.. code.Standing];
+            var (longer, holders) = Front.Holding(code.Text, standing, ref found);
             foreach (var h in holders) by[(h.Mnemonic, h.Shape)] = by.GetValueOrDefault((h.Mnemonic, h.Shape)) + h.Count;
-            for (var f = 0; f < code.Functions.Count; f++) {
+            for (var f = 0; f < standing.Length; f++) {
                 placed++;
-                bytes += code.Functions[f].Size;
+                bytes += standing[f].Size;
                 for (var c = 0; c < Front.Cases; c++) {
-                    if (longer[Front.Cases * f + c] is > 0 and var times) longs[c][$"{m.Name}.{code.Functions[f].Name}"] = (int)times;
+                    if (longer[Front.Cases * f + c] is > 0 and var times) longs[c][$"{m.Name}.{standing[f].Name}"] = (int)times;
                 }
             }
         }

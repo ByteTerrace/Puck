@@ -597,15 +597,12 @@ positional fn moving(c: &Edited.Code, w: &Work, line: Facts.Line, left: u32 in 0
 
 positional fn enter_loop(c: &Edited.Code, w: &Work, at: u32) -> u32 {
   let step = c.step(at)
-  let params = c.params(step.region)
-  let index = wrap(u32(length(params)) - step.operands.count)
   let walk = Walk(step = at, before = wrap(inner(&w)), counters = w.counters.count)
-  for k in 0..length(params) {
-    let p = params[k]
+  for p in c.params(step.region) {
     if step.number <= 1 or not Facts.is_word(c.type(p)) { continue }
     var one = Counter(value = p, start = Facts.Line(), step = 1)
-    if k >= index {
-      let slot = wrap(u32(k) - index)
+    let slot = Edited.place_in(c.carried(at), p)
+    if slot != nowhere {
       one.step = step_of(&c, step.region, p, c.end_read(step.region, slot)) else { continue }
       one.start = line_of(&c, &w, c.read_at(at, slot))
     }

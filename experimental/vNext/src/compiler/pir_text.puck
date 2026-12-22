@@ -1155,7 +1155,7 @@ positional fn table(s: &Scribe, at: u32) {
     let rows = s.several(span = Pir.Span(count = table.count), do = (k) {
       let from = table.at + k * bytes
       let data = s.module.data.used()
-      let own = data[from..from + bytes] else low[0..0]
+      let own = data[from..from + bytes] else []
       for i in 0..min(length(own), 16) { low[i] = own[i] }
       store(u128, low, s.literal(table.type.kind, load(u128, low)))
       if not s.is_writing and not Rooms.push_all(to = &s.module.data, items = low[0..bytes], from = &s.from) {

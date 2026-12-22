@@ -1,0 +1,11 @@
+// edits mend it
+module Wrong
+fn made(n: u8) -> u64 {
+  // says T001 placeholder "`[u8]`"
+  let texts: &[[u8]] = stack(["a", n])
+  // says T002 placeholder
+  let bytes: &[u8] = stack([1, 300])
+  // says T001 placeholder
+  let wide: [u32] = stack([u8; 4])
+  return length(texts) + length(bytes) + length(wide)
+}

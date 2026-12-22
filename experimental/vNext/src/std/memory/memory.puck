@@ -14,8 +14,9 @@
 ///     let longer = room([u64; 2 * count], &from, all) else { return none }
 ///
 /// The first elements stay, the rest are zero, and the old view is not to be used again, since the room may have moved.
-/// With a count of zero the room is given back. A type takes part if all-zero bytes are a value of it, and a function
-/// that leaves its type open says so in its header:
+/// With a count of zero the room is given back. A type takes part if all-zero bytes are a value of it. A struct that
+/// holds views does, for a view of zeros shows nothing, and what is stored there has to live as long as the room. A
+/// function that leaves its type open says so in its header:
 ///
 ///     export fn push(to: &Lists.List(T), item: T, from: &Memory.Source) -> bool where T in zeroed {
 ///

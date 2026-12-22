@@ -17,7 +17,7 @@ public static unsafe partial class Front {
     static nint Rules(string? text = null) {
         var bytes = text is null ? null : System.Text.Encoding.UTF8.GetBytes(text);
         fixed (byte* at = bytes) {
-            var all = ((delegate* unmanaged<byte*, long, nint, nint>)made.Value.Rules)(at, bytes?.Length ?? 0, made.Value.System);
+            var all = ((delegate* unmanaged<byte*, long, nint, nint>)Entered("rules"))(at, bytes?.Length ?? 0, made.Value.System);
             if (all == 0) throw new InvalidOperationException("the system gave no memory for rules");
             return At(all, 0) != null ? all : throw new FormatException($"cannot read {(text is null ? "src/compiler/rules.puck" : $"`{text}`")}");
         }
@@ -34,5 +34,5 @@ public static unsafe partial class Front {
         return (all, [.. terms]);
     }
 
-    static Term* At(nint rules, int at) => (Term*)((delegate* unmanaged<nint, uint, nint>)made.Value.Term)(rules, (uint)at);
+    static Term* At(nint rules, int at) => (Term*)((delegate* unmanaged<nint, uint, nint>)Entered("term"))(rules, (uint)at);
 }

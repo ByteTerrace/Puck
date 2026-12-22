@@ -201,6 +201,7 @@ public static class HostTable {
         ("team", "fn(u32,u64)->u32", "helpers stack"),
         ("attempt", "fn(u64,ptr,ptr,ptr)->u32", "plan target context text"),
         ("each", "fn(u32,ptr,ptr,ptr)->()", "count target host own"),
+        ("recall", "fn(ptr,u32,ptr)->u32", "identity place saves"),
     ];
 
     public static string Text => string.Concat(Entries.Select((e, i) => $"{i} {e.Name} {e.Signature}\n"));

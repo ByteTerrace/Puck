@@ -33,10 +33,10 @@ export struct Derived {
   open: Lists.List(u8)
   /// The number of the LAY code that refuses the edit, or 0, and what is said of it.
   refused: u32
-  said: &[u8]
+  said: [u8]
   /// The member that is refused, and the key that is missing there, or nothing.
-  member: &[u8]
-  key: &[u8]
+  member: [u8]
+  key: [u8]
 }
 
 // In place of a type, says that there is none, and in place of the export that begins a block the same.
@@ -62,14 +62,14 @@ const results: [[u8]] = ["answer", "runs"]
 // What has a key: a member of a struct, a variant of an enum, or a block of a plan.
 struct Part {
   key: [u8]
-  name: [u8]
+  name: [u8] = ""
   number: u64 = 0        // Of a variant, or for a block the export that begins it.
-  was: [u8]              // The earlier keys, as a descriptor says names.
+  was: [u8] = ""         // The earlier keys, as a descriptor says names.
   of: u32 = nothing      // The type of its value.
   at: u32 = 0            // Where that lies in the struct, or the block in the arena.
   begins: bool = false   // Whether a migration may use [start], or for a block whether it has a `migrate`.
-  start: [u8]            // What the value of a variant begins as, or the descriptor of a block.
-  bare: [u8]             // The earlier keys whose values are not kept.
+  start: [u8] = ""       // What the value of a variant begins as, or the descriptor of a block.
+  bare: [u8] = ""        // The earlier keys whose values are not kept.
 }
 
 const most_types: u32 = 1 << 24
@@ -78,8 +78,7 @@ const most_types: u32 = 1 << 24
 enum Form: u32 { none = 0 names = 1 flags = 2 payloads = 3 optional = 4 }
 
 struct Type {
-  kind: Layouts.Kind = .truth
-  form: Form = .none
+  kind: Layouts.Kind = .none
   bytes: u32 = 0
   stride: u32 = 0
   count: u32 = 0
@@ -87,37 +86,36 @@ struct Type {
   room: u32 = 0          // Where the payload or the first slot lies.
   whole: Kinds.Kind = .none   // The kind of its numbers, also of those under an enum.
   lanes: u32 = 0         // How many numbers it is. A set of flags is one, and an enum none.
-  bounds: [u8]           // The least and the greatest number, if it says them.
-  parts: [Part]          // The members, or the variants that live.
-  gone: [Part]           // The variants that are retired.
-  all: [Part]            // All variants, those that live first.
-  retired: [u8]          // The keys that a struct retired.
-  start: [u8]            // What a member of a pool begins as.
-  name: [u8]             // The key of the pool of a handle.
+  bounds: [u8] = ""      // The least and the greatest number, if it says them.
+  own: [Layouts.Type] = []   // The types of its layout up to it, and the descriptor of that, by which a value is checked.
+  text: [u8] = ""
+  record: [u8] = ""      // What says it: with its place in the table for each type in it.
+  form: Form = .none
+  parts: [Part] = []     // The members, or the variants that live.
+  gone: [Part] = []      // The variants that are retired.
+  all: [Part] = []       // All variants, those that live first.
+  retired: [u8] = ""     // The keys that a struct retired.
+  start: [u8] = ""       // What a member of a pool begins as.
+  name: [u8] = ""        // The key of the pool of a handle.
   pools: u64 = 0         // A hash of the pools in it, in their order, or 0 if there is none.
-  facts: [u8]            // What a struct says of its members, as the descriptor does.
-  own: [Layouts.Type]    // The types of its layout up to it, and the descriptor of that, by which a value is checked.
-  text: [u8]
-  record: [u8]           // What says it: with its place in the table for each type in it.
+  facts: [u8] = ""       // What a struct says of its members, as the descriptor does.
 }
 
 // Where a value lies in its arena, and the bytes that it begins as, with what follows them there.
 struct Value { of: u32 at: u32 begins: [u8] }
 
-// The texts that it holds are views to write in, though none is written: a list of texts on the stack is no such view, so
-// a call that is given one can be seen not to keep it.
 struct Work {
   to: Derived
   from: Memory.Source
   short: bool            // There was no more room.
-  types: ptr             // The table, of [most] types. A view of them could be such a list, whatever it shows.
+  types: &[Type]         // The table, of [most] types.
   most: u32 in 0..=most_types
   known: u32 in 0..=Maps.most   // How many types there are, and how many of them the new plan has.
   fresh: u32
   index: Maps.Index      // The types by their records.
-  instance: &[u8]        // The key of the block, unless it is the world's own.
-  here: &[u8]            // The way that the walk has gone in it.
-  way: &[u8]             // The way to what is refused.
+  instance: [u8]         // The key of the block, unless it is the world's own.
+  here: [u8]             // The way that the walk has gone in it.
+  way: [u8]              // The way to what is refused.
   authored: bool         // The block has a `migrate`, which gives what cannot be derived.
   cuts: bool             // An author's own run holds what a narrower type cannot, and says so.
   world: bool            // The block is the world's own.
@@ -130,7 +128,7 @@ struct Work {
 positional fn bytes(w: &Work, count: u64) -> &[u8] {
   let all = room([u8; count], &w.from) else {
     w.short = true
-    return w.to.program.items[0..0]
+    return []
   }
   return all
 }
@@ -154,10 +152,10 @@ positional fn next_type(s: &Opening) -> u32 {
   return place
 }
 
-positional fn next_names(s: &Opening) -> [u8] {
-  let before = s.r.rest
-  for _ in 0..s.r.half() { s.r.skip_string() }
-  return before[0..wrap(length(before) - length(s.r.rest))] else ""
+positional fn next_names(r: &Reader.Cursor) -> [u8] {
+  let before = r.rest
+  for _ in 0..r.half() { r.skip_string() }
+  return before[0..wrap(length(before) - length(r.rest))] else ""
 }
 
 positional fn add(s: &Opening, part: Part) {
@@ -166,7 +164,7 @@ positional fn add(s: &Opening, part: Part) {
 }
 
 positional fn since(s: &Opening, first: u32) -> [Part] {
-  return s.parts[first..s.used] else s.parts[0..0]
+  return s.parts[first..s.used] else []
 }
 
 // How many types the descriptor [text] says that it has. The least takes 4 bytes.
@@ -176,8 +174,7 @@ positional fn types_in(text: [u8]) -> u64 in 0..=most_types {
 }
 
 positional fn open(w: &Work, l: &Layouts.Layout, text: [u8]) -> bool {
-  let all = w.bytes(types_in(text) * size(Layouts.Type))
-  let types = view_from_pointer(&[Layouts.Type], address(all), length(all) / size(Layouts.Type))
+  let types = room([Layouts.Type; types_in(text)], &w.from) else { return false }
   return l.open(types = types, text = text) == .none
 }
 
@@ -193,13 +190,10 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
   let places = room([u32; length(own)], &w.from) else { return none }
   s.places = places
   // The least of them is a variant with a key of one letter: 3 bytes, 8 of its number, and 2 for no earlier keys.
-  let parts = w.bytes(length(text) / 13 * size(Part))
-  s.parts = view_from_pointer(&[Part], address(parts), length(parts) / size(Part))
-  let types = w.table()
+  s.parts = room([Part; length(text) / 13], &w.from) else { return none }
   for i in 0..length(own) {
     let one = own[i]
-    let to = stack(Type)
-    let next: u64 = if i + 1 < length(own) then wrap(own[i + 1].from - 4) else wrap(length(text) - length(l.image))
+    let next: u64 = if i + 1 < length(own) then wrap(u64(own[i + 1].from) - 4) else wrap(length(text) - length(l.image))
     let record = &copy[wrap(one.from - 4)..next] else { return none }
     s.record = record
     s.r.open(record)
@@ -207,17 +201,21 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
     let has_of = one.kind == .named or one.kind == .vector or one.kind == .array or one.kind == .pool
     let of = if has_of then s.next_type() else nothing
     let under = w.type(of)
-    to.kind = one.kind
-    to.bytes = one.bytes
-    to.stride = one.stride()
-    to.count = one.count
-    to.of = of
-    to.room = one.room
-    to.whole = Kinds.Kind(u32(one.kind)) else under.whole
-    to.lanes = if one.kind == .vector then one.count else if to.whole != .none and not has_of then 1 else 0
-    to.bounds = if one.kind == .vector then under.bounds else if one.bounds != 0 then s.r.rest else ""
-    to.own = own[0..i + 1]
-    to.text = text
+    let whole = Kinds.Kind(u32(one.kind)) else under.whole
+    let to = stack(Type(
+      kind = one.kind,
+      bytes = one.bytes,
+      stride = one.stride(),
+      count = one.count,
+      of = of,
+      room = one.room,
+      whole = whole,
+      lanes = if one.kind == .vector then one.count else if whole != .none and not has_of then 1 else 0,
+      bounds = if one.kind == .vector then under.bounds else if one.bounds != 0 then s.r.rest else "",
+      own = own[0..i + 1],
+      text = text,
+      record = record,
+    ))
     let first = s.used
     if one.kind == .array and under.pools != 0 { to.pools = hash(under.pools, one.count) }
     if one.kind == .handle { to.name = s.r.string() }
@@ -228,18 +226,14 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
     }
     if one.kind == .record {
       for _ in 0..s.r.entries() {
-        let part = stack(Part)
-        part.key = s.r.string()
-        part.name = s.r.string()
-        part.of = s.next_type()
-        part.at = s.r.word()
-        part.was = s.next_names()
+        let part = stack(Part(key = s.r.string(), name = s.r.string(), of = s.next_type(), at = s.r.word()))
+        part.was = next_names(&s.r)
         let pools = w.type(part.of).pools
         if pools != 0 { to.pools = hash(pools, to.pools) }
         s.add(part)
       }
       to.parts = s.since(first)
-      to.retired = s.next_names()
+      to.retired = next_names(&s.r)
       if one.facts != 0 { to.facts = s.r.rest }
     }
     if one.kind == .named {
@@ -248,17 +242,14 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
       for list in 0..2 {
         let from = s.used
         for _ in 0..s.r.entries() {
-          let part = stack(Part)
-          part.key = s.r.string()
-          part.number = s.r.long()
-          part.was = s.next_names()
+          let part = stack(Part(key = s.r.string(), number = s.r.long(), was = next_names(&s.r)))
           if to.form == .payloads or to.form == .optional {
             part.of = s.next_type()
             if part.of != nothing {
               part.begins = s.r.word() != 0
               part.start = w.begun(s.r.bytes(), w.type(part.of).bytes)
             }
-            part.bare = s.next_names()
+            part.bare = next_names(&s.r)
           }
           s.add(part)
         }
@@ -266,7 +257,6 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
       }
     }
     to.all = s.since(first)
-    to.record = record
     let place = Rooms.find_or_insert(
       into = &w.index,
       hash = Maps.hash_text(text = record),
@@ -275,7 +265,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
       from = &w.from,
     ) else { return none }
     if place == w.known {
-      types[place] = to else { return none }
+      w.types[place] = to else { return none }
       w.known = min(w.known + 1, Maps.most)
     }
     places[i] = place
@@ -293,18 +283,16 @@ positional fn begun(w: &Work, start: [u8], bytes: u32) -> [u8] {
 // What the state of the descriptor [text] begins as.
 positional fn defaults(w: &Work, text: [u8]) -> [u8] {
   let l = stack(Layouts.Layout)
-  if not w.open(&l, text) { return "" }
+  if not w.open(&l, text) {
+    w.short = true         // It was opened before, so there is no more room.
+    return ""
+  }
   let all = w.bytes(l.bytes)
   let _ = l.defaults(all)
   return all
 }
 
-positional fn table(w: &Work) -> &[Type] { return view_from_pointer(&[Type], w.types, w.most) }
-
-positional fn type(w: &Work, t: u32) -> Type {
-  let none = stack(Type)
-  return w.table()[t] else none
-}
+positional fn type(w: &Work, t: u32) -> Type { return w.types[t] else Type() }
 
 positional fn has(names: [u8], key: [u8]) -> bool {
   let r = stack(Reader.Cursor)
@@ -316,13 +304,11 @@ positional fn has(names: [u8], key: [u8]) -> bool {
 positional fn knows(part: Part, key: [u8]) -> bool { return part.key == key or has(part.was, key) }
 
 positional fn named(of: [Part], key: [u8]) -> Part? {
-  for it in of { if it.key == key { return it } }
-  return none
+  return Lists.find(items = of, predicate = (it) { it.key == key })
 }
 
 positional fn heir(of: [Part], key: [u8]) -> Part? {
-  for it in of { if it.knows(key) { return it } }
-  return none
+  return Lists.find(items = of, predicate = (it) { it.knows(key) })
 }
 
 // Whether struct [now] says what became of the member that had this key: it has it, or retired it.
@@ -330,8 +316,7 @@ positional fn accounts(now: Type, key: [u8]) -> bool { return has(now.retired, k
 
 // The place of the first part that [now] continues. The rows of scripts begin anew.
 positional fn earlier(of: [Part], now: Part) -> u32? where result < length(of) {
-  for i in 0..length(of) { if now.knows(of[i].key) and now.key != rows { return i } }
-  return none
+  return Lists.find_index(items = of, predicate = (it) { now.knows(it.key) and now.key != rows })
 }
 
 positional fn starts(text: [u8], with: [u8]) -> bool { return (text[0..length(with)] else "") == with }
@@ -348,14 +333,14 @@ positional fn payload(of: Value, type: Type, v: Part) -> Value {
 }
 
 // The way to [key] below where the walk stands, and the same with its instance.
-positional fn at(w: &Work, key: [u8]) -> &[u8] { return w.joined(w.here, key, "/") }
-positional fn whole(w: &Work, key: [u8]) -> &[u8] { return w.joined(w.instance, w.at(key), "/") }
+positional fn at(w: &Work, key: [u8]) -> [u8] { return w.joined(w.here, key, "/") }
+positional fn whole(w: &Work, key: [u8]) -> [u8] { return w.joined(w.instance, w.at(key), "/") }
 
 // ---- Texts
 
 // Makes a text of [say] with the next of [with] for each `$`. In what is said of an edit that is refused, `@` is the way
 // to the member, `&` that with its instance, and `#` the key.
-positional fn said(w: &Work, say: [u8], with: [[u8]]) -> &[u8] {
+positional fn said(w: &Work, say: [u8], with: [[u8]]) -> [u8] {
   let out = stack(Lists.List(u8))
   var next: u32 = 0
   for i in 0..length(say) {
@@ -371,7 +356,7 @@ positional fn said(w: &Work, say: [u8], with: [[u8]]) -> &[u8] {
 }
 
 // The texts [a] and [b] with [between] them, if both say something.
-positional fn joined(w: &Work, a: [u8], b: [u8], between: [u8]) -> &[u8] {
+positional fn joined(w: &Work, a: [u8], b: [u8], between: [u8]) -> [u8] {
   return w.said("$$$", [a, if a == "" or b == "" then "" else between, b])
 }
 
@@ -497,7 +482,7 @@ positional fn facts_text(w: &Work, of: Type) -> [u8] {
       let term = if abs(times) == 1 then name else w.said("$ * $", [w.number(abs(times), .u64), name])
       if times < 0 { more = w.joined(more, term, " + ") } else { less = w.joined(less, term, " + ") }
     }
-    let constant = w.number(min(if plus < 0 then wrap(0 - u128(wrap(plus))) else u128(plus), greatest(u64)), kind)
+    let constant = w.number(min(abs(plus), greatest(u64)), kind)
     if plus > 0 or less == "" { less = w.joined(less, if plus > 0 then constant else "0", " + ") }
     if plus < 0 or more == "" { more = w.joined(more, if plus < 0 then constant else "0", " + ") }
     text = w.joined(text, w.said("$ <= $", [less, more]), " and ")
@@ -514,7 +499,7 @@ positional fn put(w: &Work, to: &Lists.List(u8), bytes: [u8]) {
 positional fn put_string(w: &Work, to: &Lists.List(u8), text: [u8]) {
   let count = stack([u8; 2])
   store(u16, count, wrap(length(text)))
-  w.put(&to, count)
+  if not Rooms.push_bytes(to = &to, bytes = count, from = &w.from) { w.short = true }
   w.put(&to, text)
 }
 
@@ -1147,8 +1132,7 @@ positional fn script(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool
 
 // The member of a struct in which byte [at] lies.
 positional fn part_at(w: &Work, of: Type, at: u32) -> Part? {
-  for it in of.parts { if at >= it.at and at - it.at < w.type(it.of).bytes { return it } }
-  return none
+  return Lists.find(items = of.parts, predicate = (it) { at >= it.at and at - it.at < w.type(it.of).bytes })
 }
 
 // Reads the next fact of struct [now], and returns whether struct [was] said it of the same members.
@@ -1211,22 +1195,22 @@ positional fn mended(w: &Work, was: Type, n: Value, now: Type) -> bool {
 
 // The blocks of a plan, from the text that [derive] takes. The table is to have room for the types that they say.
 positional fn blocks_of(w: &Work, text: [u8]) -> &[Part]? {
-  let s = stack(Opening)
-  s.r.open(text)
-  let all = w.bytes(u64(s.r.entries()) * size(Part))
-  let blocks = view_from_pointer(&[Part], address(all), length(all) / size(Part))
+  let r = stack(Reader.Cursor)
+  r.open(text)
+  let blocks = room([Part; r.entries()], &w.from) else { return none }
   for i in 0..length(blocks) {
-    let one = stack(Part)
-    one.key = s.r.string()
-    one.number = s.r.long()
-    one.was = s.next_names()
-    one.at = s.r.word()
-    one.begins = s.r.byte() != 0
-    one.start = s.r.bytes()
+    let one = Part(
+      key = r.string(),
+      number = r.long(),
+      was = next_names(&r),
+      at = r.word(),
+      begins = r.byte() != 0,
+      start = r.bytes(),
+    )
     w.most = min(w.most + types_in(one.start), most_types)
     blocks[i] = one
   }
-  if s.r.cut or w.short { return none }
+  if r.cut { return none }
   return blocks
 }
 
@@ -1242,9 +1226,7 @@ export fn derive(before: [u8], after: [u8], cuts: bool, to: &Derived, from: &Mem
   w.from = from
   let was = w.blocks_of(before) else { return false }
   let now = w.blocks_of(after) else { return false }
-  let types = w.bytes(u64(w.most) * size(Type))
-  if w.short { return false }
-  w.types = address(types)
+  w.types = room([Type; w.most], &w.from) else { return false }
   if not w.blocks(was, now, cuts) or w.short { return false }
   to = w.to
   return true

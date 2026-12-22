@@ -330,7 +330,8 @@ let slot = Lists.find_index(items = units, predicate = (it) { it.owner == 0 }) e
 ```
 
 - Allowed ops on `T`: move, store, return, pass, `==`/`!=`, and [`hash`](#built-ins). Pass behaviour for ordering/fields and `room: &[T]` for storage.
-- `T` covers numbers, vectors, `bool`, enums, member IDs, and structs of these (no structs with arrays, `T011`).
+- `T` covers numbers, vectors, `bool`, enums, member IDs, views, and structs of these (no structs with arrays, `T011`).
+- A view or a struct that holds one stands for `T` where values are only moved: `Lists.find(items = parts, predicate = (it) { it.key == key })`, `Lists.List([u8])`. A function that compares or hashes `T`, itself or in what it calls, refuses it (`T011`), since that would ask about addresses. What a list or a map keeps has to live as long as its room ([`E011`](#proofs-and-lifetimes)).
 - Arguments infer `T` (container elements first, then values, then expected result; bare numbers say nothing, `T041`).
 - `where T in zeroed` restricts to types where all-zero bytes are valid, enabling [`room`](#room-from-a-source) (`any` cannot make `room` or pass `T` to `zeroed`, `T011`/`T049`).
 - Only results may be `T?` in `any`/`zeroed` functions (structs may hold `T?`, unreadable generically).
@@ -380,6 +381,7 @@ Comparisons do not chain. Parenthesize `and` inside `or` and mixed bitwise/arith
 - Comparisons and `else` bounds evaluate `+ - *` and parentheses up to 512 bits (`R001` beyond), comparing incompatible integer types by value (`a * b < c * d`).
 `sat` saturates the single direct op (`+ - *`, `sum`, unary `-`, `abs`, conversions, `round`, `floor`) to type bounds; operands must fit.
 `wrap` truncates only its result to the place's bit width (or widest operand type). Inner math is exact unless wrapped or converted again (`wrap(wrap(a + b) / 2)`). Shaders, vectors, and `unit64` wrap after each `+ - *`.
+`sat`, `~`, `<<`, and a `wrap` that is not itself what a place takes work in the type of their operands, and the result becomes no wider by itself (`T050`): not in a place, beside a wider operand, or in a comparison, also through an untyped `let`. Widen an operand (`wrap(u64(a) * b) / c`) or name the narrow type (`u64(wrap(a * b))`, `let p: u32 = wrap(a * b)`). A value proved to fit, or one that is the same in the wider type (`sat(a - b)` of unsigned numbers, `wrap(a * b) & 255`), still widens.
 
 `for i in a..b` counts up in endpoint type (default `u32`, or `i32` if either is negative).
 `for d in depths` reads elements of an array, view, or constant table (its rows too, with their texts and tuples: `for row in keywords { if row.text == text ... }`) identically to `for i in 0..length(depths)` with `let d = depths[i]` (read-only value, `T048`; count manually to write or iterate structs with arrays).
@@ -422,7 +424,7 @@ const largest: u32 = {
 
 - `cave[y][x]` indexes in shaders too; `cave[y]` gives a row view.
 - Unsized constant tables infer length (`const rails: [Rail] = [...]`, then `length(rails)` acts as a literal); private tables may omit element type (`const all = [3, 5, 9]` is `[i32; 3]`).
-- Constants may hold text (`const greeting = "hello"`, `text: [u8]` table members). Two views of equal element type (no padding, floats, or nested views, `T011`) compare by length and bytes (`keywords[i].text == w`; mismatched fixed lengths fail `R011`). Early-exit loops matching table text dispatch by length and first 8 bytes.
+- Constants may hold text (`const greeting = "hello"`, `text: [u8]` table members). Two views of equal element type (no padding, floats, or nested views, `T011`) compare by length and bytes, in place up to 32 bytes of a known length and else by `Views.equal` of std, which needs no `import` (`keywords[i].text == w`; mismatched fixed lengths fail `R011`). Early-exit loops matching table text dispatch by length and first 8 bytes.
 - A member `[T]` of a constant's struct takes a list of numbers or payload-free enums, of any length per row: `Recipe(name = "bread", needs = [.flour, .water])` for `struct Recipe { name: [u8] needs: [Item] }`. `recipes[i].needs` is a view.
 - Constants may call local simulation functions and imports with [traveling bodies](plan.md#1-products-and-their-keys) (4,194,304 steps per call), passing constant tables as views or blocks. See [Angles](../src/std/maths/angles.puck).
 
@@ -473,6 +475,7 @@ Without a library, pass target first as `at = p` (`at` reserved). `foreign c` us
 State arrays `[T; N]` may nest and hold structs; arrays and structs containing them stay in place. Maps use `[[u8; wide]; tall]`, indexed `map[y][x]`.
 
 - Defaults initialize members (else zero; ranges excluding zero need defaults). Initializers omit defaulted members; state omits initialized fields. `stack` requires zero-compatible types.
+- A member that is a view may have the empty default, `struct Part { key: [u8] bare: [u8] = "" was: [[u8]] = [] }`, so that `Part(key = r.string())` names only what differs. Any other default is refused (`A004`), as it would lie nowhere.
 - Array-free element types accept full `N`-element table literals (rows of `u8` accept exact-length strings), single-value fills (`stock: [u8; 3] = 5`), or constant table names.
 - Assignment copies arrays, populations (with IDs), fixed-length views, and structs containing arrays (embedded views forbid copying). Equality also forbids floats, vectors, addresses, and padding.
 - `camps[i] = Camp(gold = 9)` resets an array-holding struct in place (stopping its scripts, invalidating its population IDs; RHS evaluates before writes). Single values fill arrays (`grid = 0`).
@@ -564,7 +567,7 @@ tick {
   `net.ask(...)` returns `false` while waiting; `net.answer` is `some` only on the arrival tick; `net.waits` is true while pending; `net.question` keeps the last request. Arrays (`input rods: [Tide.cast; 40]`) give each slot its own asker ID.
 - **Exported scripts:** `export script carry(who: asker in 0..40, ...) -> bool` answers on `return` (`N009`), running one asker at a time (random draw picks next). Edits removing its wait restart it with the same question while keeping prior state writes.
 - **Start a world (`new`):** `input duels: [Duel.play; 8] // port duels from new duel.play` spawns a world per question that ends on answer. Reads its creator via `port`, and asks it or a world that lasts. It takes the questions that it has open with it, so wait for their answers before you return. Shares creator's save and seed. Node caps at 4,096 concurrent worlds (excess wait). Stopped child keeps `waits` true until fixed by edit.
-- **One world for each key (`by`):** `world dungeon by party { ... export clear = Dungeon.clear }` is a world for each value of the parameter `party` that a question has named. Each exported function takes this parameter, always with the same type (`W016`). Askers write nothing new: `port raids from dungeon.clear` and `raids[i].ask(party = 7, room = 3)` lead to the dungeon of party 7. The first question with a new key starts its world; that world stays, and two askers with one key meet there. Only worlds that it starts read its state fields.
+- **One world for each key (`by`):** `world dungeon by party { ... export clear = Dungeon.clear }` is a world for each value of the parameter `party` that a question has named. Each exported function takes this parameter, always with the same type (`W016`). Askers write nothing new: `port raids from dungeon.clear` and `raids[i].ask(party = 7, room = 3)` lead to the dungeon of party 7. The first question with a new key starts its world; that world stays, and two askers with one key meet there. It runs on for 60 seconds of play after the last question, or for as long as the head says: `world dungeon by party for 300 seconds`. Then it [sleeps](input.md#a-world-for-each-key) and its time stands still until the next question, so there can be many more of them than run at once. A shorter time gives memory back sooner, a longer one lets a world finish what it does by itself. Only worlds that it starts read its state fields.
 - **Numbers of askers:** `who` is the same for all questions of one place as long as `asker in 0..n` has room for all that ask. Worlds that come and go can be more than that. Then a place can have another number for its next question, and more than `n` at a time wait for their turn. So keep what belongs to a player or a party under a key that the question brings, not under `who`.
 - **Guarantees:** Each question is decided once and answered once (≥ 2 ticks at equal rates; do not depend on latency). Decider processes arrived questions before ticking in a random-drawn order. Co-running worlds save atomically. Questions to stopped/absent worlds wait; pending answers still arrive. Use `T?` results to allow refusals. Test locally with `let net = stack(Tide.cast)` (or `stack([Tide.cast; 40])`). See [wire format](input.md#5-ports).
 - **Hand over:** `input beyond: [enter; room]` ([meadow](../worlds/meadow/meadow.puck)) passes an object to a peer world, freezes it while `waits`, and drops it only after `answer` confirms acceptance. See [format](input.md#5-ports).
@@ -591,8 +594,8 @@ Neither side exports types or constants; signatures exclude structs and enums. F
 
 - Slice with `v[..]`, `v[a..b]`, `v[a..=b]`, or `v[a..]` (nonnegative indices). Read-only unless `&v[..]` or writable context. Overlapping views see writes in statement order.
 - `stack([T; N])` allocates a zeroed/defaulted writable buffer (max 1 MiB; dynamic lengths allowed when proved ≤ bound). `stack(Cursor)` allocates a struct in place (`&cursor`).
-- `stack(value)` makes room for a struct or a list and writes it there: `let wait = stack(Vk.SemaphoreSubmitInfo(semaphore = x))` is `let wait = stack(Vk.SemaphoreSubmitInfo)` and `wait = ...` in one, and `stack([a, b])` is a writable `&[T; 2]`. The type is that of the value, and members without a default are fine, since all are written.
-- An argument for `[T]` can be a list, `total(of = [a, 2, b])`: its elements are worked out in order and lie in a buffer of the calling function, as with `stack`, or in the module if all are numbers known while compiling. Each element says what an open `T` is. `&[T]` and shader functions take no list (`T011`).
+- `stack(value)` makes room for a struct or a list and writes it there: `let wait = stack(Vk.SemaphoreSubmitInfo(semaphore = x))` is `let wait = stack(Vk.SemaphoreSubmitInfo)` and `wait = ...` in one, and `stack([a, b])` is a writable `&[T; 2]`. The type is that of the value, or for a list that of the elements which the place expects: `let counts: &[u64] = stack([1, 2])`. Members without a default are fine, since all are written. Where a view is expected, `[]` is one that shows nothing.
+- An argument for `[T]` can be a list, `total(of = [a, 2, b])`: its elements are worked out in order and lie in a buffer of the calling function, as with `stack`, or in the module if all are numbers known while compiling. So can a member of a struct that is made, `Part(key = key, was = ["then", "before"])`. Each element says what an open `T` is. Shader functions take no list, and `&[T]` none but `[]` (`T011`).
 
 Raw `view_from_pointer([T], p, n)` checks byte count (caller guarantees validity/lifetime). `address(v)` recovers `ptr`. Integer views support unaligned little-endian `load` and `store` for ints, int vectors, enums, and flag sets.
 
@@ -612,7 +615,8 @@ export fn doubled(items: [u32], from: &Memory.Source) -> &[u64]? {
 }
 ```
 
-- Requires `else` or `if let` (`T032`); also fails if byte count exceeds 2³² − 1. Gives all-zero bytes (not struct defaults), so zero must be valid for `T` and `T` holds no views (`A003`).
+- Requires `else` or `if let` (`T032`); also fails if byte count exceeds 2³² − 1. Gives all-zero bytes (not struct defaults), so zero must be valid for `T` (`A003`). A view whose bytes are zero shows nothing.
+- `T` may hold views, as in `struct Entry { key: [u8] value: [u8] }`. The room outlives the function, so what such a view shows has to outlive it too: a parameter's view, text, a constant and other room do, a `stack` buffer does not (`E011`). A call that takes a source could put any view that it is given into new room, so where its result or what it writes can show that room, no such argument may show a `stack` buffer.
 - `room([T; n], &source, old)` resizes an existing view from the same source, preserving common prefix and zeroing new tail (`n = 0` frees it; failure leaves `old` intact).
 - Lifetime is unchecked (valid until source resets or closes). Node-only (`E002`); tests use `Arenas.over(of = &arena, room = stack([u8; 1024]))`. Only `raw` modules construct a [`Memory.Source`](../src/std/memory/memory.puck).
 
@@ -637,7 +641,7 @@ Beyond [ranges](#how-the-checker-infers-ranges), the checker tracks `a + k <= b`
 - `let s = v[0..n]` gives `length(s) <= n` (slices keep length bounds for constant starts or same-base offsets like `v[n - 8..n]`). `wrap`/`sat` drop relations. `for` counters keep initial bounds inside the loop only.
 
 Refs and fixed-length views bind only as params or inferred `let`s. Views may nest in structs inside views, never in state, inputs, constants, cells, or foreign calls.
-Local buffers cannot escape through returns, stores, or sibling arguments (`E011`); calls are conservatively assumed to store any reachable view into any writable arg.
+Local buffers cannot escape through returns, stores, or sibling arguments (`E011`); calls are conservatively assumed to store any reachable view into any writable arg that can show it. A view shows elements of its own type, so after `note(w = &w, with = [n])` no `[u8]` in `w` can show the `[u32]`; it may be part of another view, or an array inside what one shows. A raw function that makes elements of another type through `address` answers for how long they hold.
 `if let b = &brick[i]` / `match &key[k].at` bind struct payloads in place; any possible write to the enclosing enum/optional type, passing writable storage containing it, or calling/forwarding a handed block expires the ref (`E014`).
 
 ## Form

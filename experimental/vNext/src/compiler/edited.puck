@@ -143,6 +143,20 @@ export positional fn params(c: &Code, region: u32) -> [u32] {
   return c.listed((c.regions.get(region) else Pir.Region()).params)
 }
 
+/// Where [value] stands in [list], or [Pir.nowhere].
+export positional fn place_in(list: [u32], value: u32) -> u32 {
+  for k in 0..length(list) { if list[k] == value { return u32(k) } }
+  return nowhere
+}
+
+/// The parameters of the loop [at] that it carries values in: all but the one that counts its turns.
+export positional fn carried(c: &Code, at: u32) -> [u32] {
+  let step = c.step(at)
+  let params = c.params(step.region)
+  if step.traits & .indexed != .indexed { return params }
+  return params[1..] else params
+}
+
 /// Whether [value] is one lane, of whole numbers of at most 64 bits.
 export positional fn is_word(c: &Code, value: u32) -> bool {
   let type = c.type(value)

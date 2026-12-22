@@ -57,6 +57,38 @@ fn cell(at: fixed64x3, width: fixed64 in finest..=widest) -> i64x3 in -far..=far
 // `a / w` toward negative infinity: the shift gives -1 where the remainder is negative.
 positional fn floored(a: i64, w: i64 in 64..) -> i64 in -far..=far { return a / w + ((a % w) >> 63) }
 
+// A cell width as the number that divides by it exactly, for many points: `factor / 2^(64 + shift)` is `1 / width` rounded
+// up, and no position is long enough for the rounding to show (Granlund and Montgomery, "Division by Invariant Integers
+// using Multiplication", 1994, theorem 4.2, for numbers of 63 bits).
+struct Inverse { factor: u64 shift: u64 in 5..=30 }
+
+positional fn inverse(width: fixed64 in finest..=widest) -> Inverse {
+  let w = u64(raw(width))
+  let bits: u64 in 6..=31 = 64 - lzcnt(w - 1)
+  // From 2^63 for a power of two to just below 2^64.
+  return Inverse(factor = wrap(((u128(1) << (63 + bits)) + (w - 1)) / w), shift = bits - 1)
+}
+
+// [cell], with the inverse of the width.
+fn cell_by(at: fixed64x3, by: Inverse) -> i64x3 in -far..=far {
+  return (scaled(raw(at.x), by), scaled(raw(at.y), by), scaled(raw(at.z), by))
+}
+
+// The complement of a negative [a] is divided and turned back.
+positional fn scaled(a: i64, by: Inverse) -> i64 in -far..=far {
+  let n = u64(if a < 0 then -1 - a else a)
+  return i64(u64((u128(n) * by.factor) >> 64) >> by.shift) ^ (a >> 63)
+}
+
+property(at: fixed64x3, width: fixed64 in finest..=widest, k: i64 in -(1 << 31)..=1 << 31) {
+  let by = inverse(width)
+  cell_by(at = at, by = by) == cell(at = at, width = width)
+  // Both sides of an edge between two cells.
+  let edge = k * raw(width)
+  scaled(edge, by) == k
+  scaled(edge - 1, by) == k - 1
+}
+
 fn before(a: i64x3, b: i64x3) -> bool {
   if a.x != b.x { return a.x < b.x }
   if a.y != b.y { return a.y < b.y }
@@ -72,12 +104,13 @@ export fn rebuild(points: [Point], width: fixed64 in finest..=widest, placed: &[
   if n == 0 { return cells[0..0] }
   if n > max_points or length(placed) < n or length(cells) < n { return none }
   // Compute cell coordinate bounds and maximum slot; cache each point's cell in [placed].
-  var low = cell(at = points[0].position, width = width)
+  let inverted = inverse(width)
+  var low = cell_by(at = points[0].position, by = inverted)
   var high = low
   var top: u32 = 0
   for i in 0..length(points) {
     let p = points[i]
-    let c = cell(at = p.position, width = width)
+    let c = cell_by(at = p.position, by = inverted)
     low = min(low, c)
     high = max(high, c)
     top = max(top, p.index)
@@ -306,7 +339,7 @@ export fn query(
     let begin = begins[cursor]
     // From `begin` on, and around past the cell's last.
     let past: u32 = c.count - done else { return none }
-    let offset = if begin < past then wrap(begin + done) else begin - past
+    let offset: u32 = if begin < past then wrap(begin + done) else begin - past
     taken[cursor] = wrap(done + 1)
     cursor = following(at = cursor, seen = seen)
     let p = placed[u64(c.start) + offset] else { return none }

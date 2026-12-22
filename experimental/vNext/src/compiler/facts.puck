@@ -304,14 +304,13 @@ const unknown: i128 = least(i128)
 /// than it was at the start, what only goes up never less, and a condition for another turn that holds at the start
 /// holds in all.
 export positional fn turning(f: &Facts, c: &Edited.Code, at: u32) {
-  let step = c.step(at)
-  let params = c.params(step.region)
-  let index = wrap(u32(length(params)) - step.operands.count)
-  let last = c.ends(step.region).last
-  for k in 0..step.operands.count {
-    let p = params[wrap(index + k)] else { return }
-    let next = c.read_at(last, k)
-    let start = f.term(&c, c.read_at(at, k))
+  let params = c.params(c.step(at).region)
+  let carried = c.carried(at)
+  let last = c.ends(c.step(at).region).last
+  for p in carried {
+    let slot = Edited.place_in(carried, p)
+    let next = c.read_at(last, slot)
+    let start = f.term(&c, c.read_at(at, slot))
     if not is_word(c.type(p)) or next == p { continue }
     f.left = most_steps
     if f.gained(&c, at, next, p, false, deepest) >= 0 { f.set_top(p, start) }
@@ -319,17 +318,15 @@ export positional fn turning(f: &Facts, c: &Edited.Code, at: u32) {
     if f.gained(&c, at, next, p, true, deepest) >= 0 { f.compare(.at_most, start, Term(of = p), &c.room) }
   }
   if c.step(last).traits & .optional != .optional { return }
-  let condition = c.read_at(last, step.operands.count)
-  for k in 0..length(params) {
-    let p = params[k]
+  let condition = c.read_at(last, c.step(at).operands.count)
+  for p in params {
     if not is_word(c.type(p)) { continue }
-    let counts = k < index
+    let slot = Edited.place_in(carried, p)
     f.left = most_steps
-    let slot = wrap(u32(k) - index)
-    let asks = f.asked(&c, at, condition, if counts then nowhere else c.read_at(last, slot), deepest)
+    let asks = f.asked(&c, at, condition, if slot == nowhere then nowhere else c.read_at(last, slot), deepest)
     if asks.limit == nowhere { continue }
     let limit = f.term(&c, c.stand(asks.limit))
-    let start = if counts then Term() else f.term(&c, c.read_at(at, slot))
+    let start = if slot == nowhere then Term() else f.term(&c, c.read_at(at, slot))
     if (f.decided(asks.op, start, limit, not c.type(p).kind.is_signed()) else false) {
       f.compare(asks.op, Term(of = p), limit, &c.room)
     }

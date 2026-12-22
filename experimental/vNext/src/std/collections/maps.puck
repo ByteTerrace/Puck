@@ -5,8 +5,8 @@
 ///     let price = Maps.get(of = &prices, key = item) else 0
 ///     if not Rooms.update(into = &sold, key = item, first = 0, next = (n) { sat(n + 1) }, from = &arena.source) { ... }
 ///
-/// A key is a number, a vector, a `bool`, an enum or a struct of these, and so is a value. The map asks `==` which key
-/// is meant and `hash` where to look for it, so nobody hands it either.
+/// A key is a number, a vector, a `bool`, an enum or a struct of these. The map asks `==` which key is meant and `hash`
+/// where to look for it, so nobody hands it either. A value is any of these, a view, or a struct that holds some.
 ///
 /// Its entries stay in the order in which their keys came, as in Python's dictionaries since 3.6 and in Rust's
 /// indexmap. [each] goes through them in that order and never by a hash, so neither another hash nor another seed can
@@ -20,8 +20,8 @@
 /// for the index. The functions here say `false` or `none` where that room is full. Those of the module Rooms take more
 /// from a source of memory instead. A map lies outside the state.
 ///
-/// A text is no value, only a view of bytes that lie elsewhere, so it is no key of a [Map]. An [Index] by itself gives
-/// each text a number, and holds nothing else. Its owner keeps the texts, and compares them:
+/// A text is a view of bytes that lie elsewhere, and `==` of a key would ask where, so it is no key of a [Map]. An
+/// [Index] by itself gives each text a number, and holds nothing else. Its owner keeps the texts, and compares them:
 ///
 ///     let (next, hash) = (names.count, Maps.hash_text(text = name))
 ///     let n = Maps.find_or_insert(into = &index, hash = hash, number = next, same = (n) { equal(n = n, name = name) })

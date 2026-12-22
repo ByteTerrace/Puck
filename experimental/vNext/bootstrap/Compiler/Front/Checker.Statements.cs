@@ -959,6 +959,7 @@ public sealed partial class Checker {
             return variable.Type.IsUnknown ? null : new Declare(variable);
         }
         flow.Assign(variable);
+        if (type is null && !quietly && value.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && WidthOf(valueNode!.Value) is { } own) ownWidths[variable] = own;
         return value.Type.IsUnknown || variable.Type.IsUnknown ? null : Written(Whole(variable), value);
     }
 

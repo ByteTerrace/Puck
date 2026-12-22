@@ -63,8 +63,7 @@ export positional fn remove(c: &Edited.Code) {
         c.changed = true
       }
     } else if step.op == .loop {
-      let index = sat(length(c.params(step.region)) - step.operands.count)
-      let carried = c.params(step.region)[index..] else { continue }
+      let carried = c.carried(at)
       if all(for v in carried { is_needed(&n, v) }) { continue }
       trim(&c, &n, c.ends(step.region).last, carried)
       c.set_reads(at, kept(&c, &n, c.reads(at), carried))
@@ -102,13 +101,10 @@ positional fn need_value(c: &Edited.Code, n: &Needed, value: u32) {
       let region = (c.values.get(v) else Pir.Value()).region
       at = (c.regions.get(region) else Pir.Region(owner = nowhere)).owner
       if at == nowhere { continue }
-      let params = c.params(region)
-      let index = wrap(u32(length(params)) - c.step(at).operands.count)
-      nth = place_in(params, v)
-      if nth < index { continue }
-      nth = wrap(nth - index)
+      nth = Edited.place_in(c.carried(at), v)
+      if nth == nowhere { continue }
     } else {
-      nth = place_in(c.gives(at), v)
+      nth = Edited.place_in(c.gives(at), v)
     }
     need(&c, &n, at)
     let step = c.step(at)
@@ -117,18 +113,11 @@ positional fn need_value(c: &Edited.Code, n: &Needed, value: u32) {
       if step.other != 0 { let _ = Edited.put(&open, c.end_read(step.other, nth), &c.room) }
     }
     if step.op == .loop {
-      let params = c.params(step.region)
-      let index = wrap(u32(length(params)) - step.operands.count)
-      let _ = Edited.put(&open, params[wrap(nth + index)] else nowhere, &c.room)
+      let _ = Edited.put(&open, c.carried(at)[nth] else nowhere, &c.room)
       let _ = Edited.put(&open, c.read_at(at, nth), &c.room)
       let _ = Edited.put(&open, c.end_read(step.region, nth), &c.room)
     }
   }
-}
-
-positional fn place_in(list: [u32], value: u32) -> u32 {
-  for k in 0..length(list) { if list[k] == value { return u32(k) } }
-  return nowhere
 }
 
 // Those of [list] that stand beside a value of [by] that is needed, and what [list] has more, which stands in front.
