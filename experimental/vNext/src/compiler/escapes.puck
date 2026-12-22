@@ -348,6 +348,10 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
   } else if op == .call {
     call(&c, &n, at)
   } else if op == .call_pointer {
+    if any(for one in c.calling.used() { one.step == at }) {
+      call(&c, &n, at)
+      return
+    }
     // [Grants.room] calls the function of a source, which gives memory from outside. That begins with what lay in the
     // room that it had, whose address is the third thing that the call reads.
     put(&c, .same, n.elsewhere, code.result(at))
@@ -375,6 +379,11 @@ positional fn call(c: &Checking.Checking, n: &Notes, at: u32) {
   for k in 0..c.calling.count {
     let one = c.calling.get(c.calling.count - 1 - k) else { break }
     if one.step != at { continue }
+    if one.at == nowhere {
+      // The host is given addresses and numbers, and no views.
+      for value in code.gives(at) { put(&c, .same, n.elsewhere, value) }
+      return
+    }
     let to = c.functions.get(one.at) else { return }
     let types = stack(Lists.List(u32))
     for param in c.params_of(to.params) {

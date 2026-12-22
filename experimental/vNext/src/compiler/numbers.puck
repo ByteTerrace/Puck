@@ -287,7 +287,11 @@ positional fn worked(
   }
   let made = exactly(&c, op, a, b)
   let fits = Bounds.fits(op, made, kind, x, y)
-      or (op == .add and kind.bytes() > 16 and a.gives == .value and y.is_one() and y.low >= 0
+      or (op == .add
+          and kind.bytes() > 16
+          and a.gives == .value
+          and y.is_one()
+          and y.low >= 0
           and c.learned.has_room(&c.draft, a.value, y.low))
   if want.exact and want.mode == .proved and not c.tries and (flips or not fits) {
     let all = if flips then made.join(Bounds.exactly(sat(0 - full.low))) else made

@@ -260,6 +260,7 @@ export positional fn stand_for(c: &Checking.Checking, nth: u32) {
   }
   if to.opens.count > 0 { c.stop(.handing_over_functions_that_leave_types_open, give.node) }
   if to.claims.count > 0 { c.stop(.handing_over_functions_with_a_where, give.node) }
+  if c.kind(to.node) == .ForeignFunction { c.stop(.function_that_puck_can_call, give.node) }
   let own = c.functions.get(c.function) else { return }
   if own.cycle != 0 and own.cycle == to.cycle { c.stop(.handing_over_functions_whose_calls_are_counted, give.node) }
   let is = c.row(give.type).is

@@ -20,6 +20,7 @@ import Grammar
 import Grants
 import Handed
 import HashSteps
+import Hosts
 import Imports
 import Kinds
 import Lanes
@@ -131,7 +132,6 @@ const later: [Later] = [
   Later(kind = .List, what = .lists),
   Later(kind = .Handed, what = .handed_functions),
   Later(kind = .Match, what = .enums),
-  Later(kind = .Takes, what = .imports),
   Later(kind = .Interface, what = .behaviours),
   Later(kind = .Foreign, what = .raw_modules),
   Later(kind = .Cell, what = .raw_modules),
@@ -402,6 +402,11 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
   let whole = c.tree.node(named)
   let kind = c.kind_named(named)
   let what = c.meant(named)
+  if what.means != .type and not ranged and Hosts.is_named(&c, named) {
+    // Only who is called is given it.
+    if c.kind(wrap(node - 1)) != .Parameter { c.stop(.host_as_a_parameter, node) }
+    return Checking.Said(type = Hosts.type(&c))
+  }
   if what.means == .later {
     c.stop(what.why, node)
     return Checking.Said()
@@ -782,7 +787,8 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
     let two = kept(&c, right, optional, false)
     return if c.goes_on() then Records.compared(&c, op, one, two) else Checking.Found()
   }
-  if want.several and Optionals.is_none(&c, ungrouped(&c, right)) {
+  let is_missing = want.several and Optionals.is_none(&c, ungrouped(&c, right))
+  if is_missing and (not Optionals.is_hidden(&c) or Optionals.is_one(&c, Leads.before(&c, left))) {
     let found = strict(&c, left, Checking.Want(several = true))
     if not c.goes_on() { return found }
     if not Optionals.is_one(&c, found.type) { return never(&c, .value_that_may_be_none, node) }
@@ -2116,6 +2122,7 @@ positional fn led(c: &Checking.Checking, callee: u32, want: Checking.Want, node:
   if c.meant(x).means == .module { return never(&c, .function_that_the_module_shows, node) }
   let type = Leads.led(&c, before(&c, x))
   if not c.goes_on() { return Checking.Found() }
+  if Hosts.is_one(&c, type) { return hosted(&c, callee, node) }
   if not Leads.leads(&c, type) { return never(&c, .functions_behind_other_values, node) }
   let name = Records.selected(&c, callee)
   let what = Leads.of(&c, type, name)
@@ -2243,6 +2250,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   let led: u32 = if x == nowhere then 0 else 1
   let is_alone = x != nowhere and c.count(all) == 1
   if c.function == nowhere { return never(&c, .worked_out_constants, node) }
+  if to.inbound != .puck { return never(&c, .function_that_puck_can_call, node) }
   if sat(c.count(all) + led) != to.params.count { return never(&c, .calls_with_other_arguments, node) }
   let from = c.args.count
   let outer = c.cuts
@@ -2315,29 +2323,66 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   return Handed.call(&c, at, from, with, if hands then handed else nowhere, changed, node)
 }
 
-// A call of the foreign function [at], whose first argument says where it lies.
+// A call of the foreign function [at]. Where no library has it, the first argument says where it lies.
 positional fn foreign(c: &Checking.Checking, at: u32, node: u32) -> Checking.Found {
   let to = c.foreigns.get(at) else { return Checking.Found() }
+  let own = c.functions.get(to.function) else { return Checking.Found() }
   let all = c.part(node, 1)
+  let count = c.count(all)
   if c.function == nowhere { return never(&c, .worked_out_constants, node) }
-  if c.count(all) != sat(to.params.count + 1) { return never(&c, .calls_with_other_arguments, node) }
+  if count < own.params.count or (count > own.params.count and not to.is_variadic) {
+    return never(&c, .calls_with_other_arguments, node)
+  }
   let from = c.args.count
   let outer = c.cuts
   c.cuts = false
-  for nth in 0..c.count(all) {
+  for nth in 0..count {
     let one = c.part(all, nth)
-    let param = c.params.get(wrap(to.params.at + nth - 1)) else Checking.Param()
+    let value = c.part(one, 0)
+    let param = c.params.get(wrap(own.params.at + nth)) else Checking.Param()
     let named: [u8] = if c.tree.own_token(one) == none then "" else c.word(one, 0)
-    if named != (if nth == 0 then "at" else c.names.text(param.name)) {
+    // With arguments that have no name, none has.
+    if named != (if own.is_positional or to.is_variadic then "" else c.names.text(param.name)) {
       return never(&c, .name_for_each_argument, one)
     }
-    let type = if nth == 0 then an_address(&c) else param.type
-    let found = passed(&c, c.part(one, 0), type)
+    var found = Checking.Found()
+    if nth < own.params.count {
+      found = passed(&c, value, param.type)
+    } else {
+      found = Numbers.settled(&c, strict(&c, value, Checking.Want()), .i32, value)
+      if c.goes_on() and not Raws.follows(&c, found) { return never(&c, .type_that_foreign_code_knows, value) }
+    }
     if not c.goes_on() { return found }
     let _ = Records.values(&c, found, true)
   }
   c.cuts = outer
-  return Raws.call(&c, to, from)
+  return Raws.call(&c, at, from)
+}
+
+// A call of what the table of the host has by the name that stands behind the point.
+positional fn hosted(c: &Checking.Checking, callee: u32, node: u32) -> Checking.Found {
+  let all = c.part(node, 1)
+  let at = Hosts.entry(Records.selected(&c, callee)) else { return never(&c, .entry_that_the_host_has, node) }
+  if Hosts.is_fixed(at) and not c.reaches_os { return never(&c, .module_that_reaches_the_system, node) }
+  if c.count(all) != Hosts.count(at) { return never(&c, .calls_with_other_arguments, node) }
+  let from = c.args.count
+  let outer = c.cuts
+  c.cuts = false
+  let _ = Records.values(&c, expression(&c, c.part(callee, 0), Checking.Want(several = true)), false)
+  for nth in 0..c.count(all) {
+    let one = c.part(all, nth)
+    let value = c.part(one, 0)
+    let name = Hosts.param(at, nth)
+    let named: [u8] = if c.tree.own_token(one) == none then "" else c.word(one, 0)
+    if named != name and (named != "" or c.count(all) != 1 or lacks_sign(&c, value, name)) {
+      return never(&c, .name_for_each_argument, one)
+    }
+    let found = passed(&c, value, Records.said(&c, c.plain(Hosts.takes(at, nth))))
+    if not c.goes_on() { return found }
+    let _ = Records.values(&c, found, true)
+  }
+  c.cuts = outer
+  return Hosts.call(&c, at, from)
 }
 
 // A call of the function that this one is given for its parameter [callee].
@@ -3461,7 +3506,8 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
     is_wide = to.kind.bytes() > 16,
     is_sum = c.fails,
   )
-  let found = expression(&c, node, want)
+  var found = expression(&c, node, want)
+  if to.kind == .ptr { found = Addresses.bare(&c, found, node) }
   // Numbers differ in nothing but where they lie, which the place asks for.
   let are_plain = c.row(found.type).is.form == .plain and c.row(to.type).is.form == .plain
   let agree = is_same(&c, found.type, to.type) or (are_plain and found.kind == to.kind)

@@ -1545,7 +1545,8 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   var first = if is_typed then Expressions.fitted(&c, low, type) else Expressions.expression(&c, low, Checking.Want())
   // A choice between numbers without a type counts as they would.
   let is_open = Numbers.is_bare(first) and first.range.low >= 0 and Expressions.is_choice_of_numbers(&c, high)
-  let beside = if is_open then Checking.Want(type = c.plain(.u32), kind = .u32) else Natives.beside(Checking.Want(), first)
+  let beside = if is_open then Checking.Want(type = c.plain(.u32), kind = .u32)
+      else Natives.beside(Checking.Want(), first)
   var end = if is_typed then Expressions.fitted(&c, high, type) else Expressions.expression(&c, high, beside)
   if not is_typed {
     if Numbers.is_bare(first) and Numbers.is_bare(end) {
