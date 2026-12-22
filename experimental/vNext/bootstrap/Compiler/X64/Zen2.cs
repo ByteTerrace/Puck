@@ -77,6 +77,8 @@ public static class Zen2 {
             _ => Core.Divided(new(0, Quotients, Uses.RmIn | Uses.AxIn | Uses.DxIn | Uses.AxOut | Uses.DxOut | Set, 0, 2), i.Wide ? 64 : 32),
         },
         (0, 0xF9) => new(1, Alu, Uses.CarryOut),
+        // dec writes every flag but the carry.
+        (0, 0xFF) when i.Extension == 1 => new(1, Alu, Uses.RmIn | Uses.RmOut | Uses.FlagsOut),
         (0, 0xFF) => new(0, Jumps, Uses.RmIn, 1, 2),
         // Assume the return target is predicted, so execution need not wait for the stack load.
         (0, 0xC3) => new(0, Jumps, Uses.None),

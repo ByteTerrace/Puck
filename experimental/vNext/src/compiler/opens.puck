@@ -53,7 +53,7 @@ export positional fn declare(c: &Checking.Checking, node: u32) -> Pir.Span {
   let from = c.opens.count
   var part = c.first(node)
   while part != nowhere and c.goes_on() bound nowhere {
-    if c.kind(part) == .Where { clause(&c, part, sat(c.opens.count - from)) }
+    if c.kind(part) == .Where and c.chosen == nowhere { clause(&c, part, sat(c.opens.count - from)) }
     part = c.after(node, part)
   }
   return Pir.Span(at = from, count = sat(c.opens.count - from))
@@ -173,7 +173,9 @@ positional fn nested_closed(
   var is = c.row(type).is
   if is.form == .open { return list(&c, with)[is.count] else type }
   if is.of != 0 { is.of = closed(&c, is.of, with) }
-  if is.form == .maybe and Records.is_view(&c, is.of) { c.stop(.optional_views, 0) }
+  if is.form == .maybe and Records.is_view(&c, is.of) and c.row(is.of).is.marks & .sized != .none {
+    c.stop(.optional_views, 0)
+  }
   if is.form == .record or is.form == .choice or is.form == .behaviour {
     let types = &c.types[0] else { return type }
     let was = types.parts(is.parts)
@@ -181,6 +183,7 @@ positional fn nested_closed(
     for k in 0..min(length(parts), length(was)) {
       parts[k] = was[k]
       parts[k].type = closed(&c, was[k].type, with)
+      if is.form == .behaviour and is_flagged(&c, was[k].type, parts[k].type) { c.stop(.optional_views, 0) }
     }
     is.parts = types.enter_parts(parts)
   }
@@ -191,6 +194,13 @@ positional fn nested_closed(
     is.given = listed(&c, given)
   }
   return c.entered(is)
+}
+
+/// Whether a value of the type [open] has a truth value behind it that says whether it is one, though the type [type]
+/// that it is where a call closes it says it by the length of a view: the `T?` of a function, with a view for `T`.
+export positional fn is_flagged(c: &Checking.Checking, open: u32, type: u32) -> bool {
+  let is = c.row(open).is
+  return is.form == .maybe and c.row(is.of).is.form == .open and Records.is_by_length(&c, type)
 }
 
 /// The struct [type] with the types [given] for those that its declaration leaves open.
@@ -263,7 +273,7 @@ positional fn nested_reads(
       Checking.Says(open = a.count, type = if exactly then said else bare(&c, said), exactly = exactly),
     )
   } else if a.form == .view and (b.form == .view or b.form == .array) {
-    let of = if b.form == .array or b.marks & .writes != .none then b.of else read_only(&c, b.of)
+    let of = if b.form == .array or b.marks & .writes != .none then b.of else Records.read_only(&c, b.of)
     reads(&c, a.of, of, true, node)
   } else if a.form == b.form and (a.form == .array or a.form == .reference) {
     reads(&c, a.of, b.of, true, node)
@@ -294,15 +304,6 @@ positional fn bare(c: &Checking.Checking, type: u32) -> u32 {
     return c.entered(is)
   }
   return type
-}
-
-// [type] as somebody sees it who may write nothing of it.
-positional fn read_only(c: &Checking.Checking, type: u32) -> u32 {
-  var is = c.row(type).is
-  if is.form == .record and c.row(type).traits & .holds_view != .none { c.stop(.views_of_structs_with_views, 0) }
-  if is.form != .view or is.marks & .writes == .none { return type }
-  is.marks = is.marks & ~.writes
-  return c.entered(is)
 }
 
 /// The type for the open one [open], from what [Checking.Checking.says] has from [from] on, or else from the place that

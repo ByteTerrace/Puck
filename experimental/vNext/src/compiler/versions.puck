@@ -1,0 +1,379 @@
+/// Functions over types that are chosen from a list, and over numbers of lanes:
+///
+///     export fn low_mask(count: u32 in 0..=bits(T)) -> T where T in unsigned { ... }
+///     let mask: u64 = Bits.low_mask(count = 5)                       // The version for `u64`.
+///
+/// For each type there is a function of its own, called `low_mask'u64`, in which `T` is a name of `u64`. A call takes
+/// the one whose parameters have the types of its arguments, or else the one that gives what its place asks for. Which
+/// ones are left while that is found out are the bits of a number, in the order in which the `where` lists them.
+module Versions
+import Checking
+import Kinds
+import Lanes
+import Leads
+import Payloads
+import Optionals
+import Pir
+import Records
+import Texts
+import Views
+
+const nowhere: u32 = Pir.nowhere
+// How many versions a function can have: 15 types with 4 numbers of lanes each.
+const most: u32 = 60
+
+const wholes: [Kinds.Kind] = [.i8, .i16, .i32, .i64, .i128, .i256, .u8, .u16, .u32, .u64, .u128, .u256]
+const fractions: [Kinds.Kind] = [.fixed64, .unit64, .float32]
+
+// ---- Declaring
+
+/// Whether the `where` [node] lists types to choose from, or says numbers of lanes.
+export positional fn chooses(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Where { return false }
+  let first = if c.count(node) == 1 then c.word(c.part(node, 0), 0) else ""
+  return first != "any" and first != "zeroed"
+}
+
+/// Whether the function [node] has a type that is chosen or a number of lanes.
+export positional fn is_one(c: &Checking.Checking, node: u32) -> bool {
+  var part = c.child(node, .Where)
+  while part != nowhere bound nowhere {
+    if chooses(&c, part) { return true }
+    part = c.after(node, part)
+  }
+  return false
+}
+
+// The name that a `where` declares. One behind another begins with a comma.
+positional fn named(c: &Checking.Checking, node: u32) -> [u8] { return c.word(node, 1) }
+
+positional fn is_free(c: &Checking.Checking, name: [u8], node: u32) {
+  if c.meaning(c.name(name)).means != .nothing { c.stop(.name_of_its_own, node) }
+}
+
+// Whether something in [node] is a vector of the type [name], or with [is_ranged] whether it has limits.
+positional fn has(c: &Checking.Checking, node: u32, name: [u8], is_ranged: bool) -> bool {
+  let end = c.tree.node(node).next
+  for at in node..end bound nowhere {
+    let kind = c.kind(at)
+    if is_ranged and kind != .RangedType { continue }
+    let text = c.word(at, 0)
+    if is_ranged {
+      if text == name { return true }
+    } else if kind == .NamedType or kind == .Name {
+      if length(text) == length(name) + 2 and text[0..length(name)] == name and text[length(name)] == 'x' {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+// The types that a `where` lists.
+struct Listed { kinds: [Kinds.Kind; 16] count: u32 = 0 }
+
+/// Declares the function [name] at [node] with a version for each type and number of lanes that it lists.
+export positional fn declare(c: &Checking.Checking, name: u32, node: u32, is_exported: bool, is_positional: bool) {
+  let all = stack(Listed)
+  var low: u32 = 0
+  var high: u32 = 0
+  var many = Checking.Several(name = name, node = node, is_exported = is_exported)
+  var part = c.child(node, .Where)
+  while part != nowhere and c.goes_on() bound nowhere {
+    if c.kind(part) != .Where {
+      part = c.after(node, part)
+      continue
+    }
+    let word = named(&c, part)
+    is_free(&c, word, part)
+    let first = c.part(part, 0)
+    let sign = c.tree.tokens.text(c.tree.node(first).end)
+    if not chooses(&c, part) { c.stop(.chosen_types, part) }
+    if sign == ".." or sign == "..=" {
+      low = lanes(&c, first)
+      high = lanes(&c, c.part(part, 1))
+      if sign == ".." { high = sat(high - 1) }
+      if many.lanes != 0 or low < 1 or high > 4 or low > high { c.stop(.chosen_types, part) }
+      many.lanes = c.name(word)
+    } else {
+      if many.type != 0 { c.stop(.chosen_types, part) }
+      many.type = c.name(word)
+      let takes = c.child(node, .Parameters)
+      let is_ranged = takes != nowhere and has(&c, takes, word, true)
+      let is_wide = has(&c, node, word, false)
+      let is_group = c.count(part) == 1
+      let group = c.word(first, 0)
+      if is_group and (group == "integer" or group == "signed" or group == "unsigned" or group == "number") {
+        for kind in wholes {
+          let is_so = group == "integer" or group == "number" or (group == "signed") == kind.is_signed()
+          if is_so and not (is_wide and kind.bytes() > 16) { add(&all, kind) }
+        }
+      }
+      if is_group and (group == "fractional" or group == "number") {
+        for kind in fractions { if not (is_ranged and kind == .float32) { add(&all, kind) } }
+      }
+      var one = first
+      while all.count == 0 or one != first bound nowhere {
+        if one == nowhere { break }
+        let kind = c.kind_named(one)
+        let is_known = any(for k in 0..length(wholes) { wholes[k] == kind })
+            or any(for k in 0..length(fractions) { fractions[k] == kind })
+        if not is_known or any(for k in 0..min(all.count, 16) { all.kinds[k] == kind }) { c.stop(.chosen_types, part) }
+        add(&all, kind)
+        one = c.after(part, one)
+      }
+    }
+    part = c.after(node, part)
+  }
+  if many.type == 0 { add(&all, .fixed64) }
+  if not c.goes_on() { return }
+  many.versions = Pir.Span(at = c.versions.count)
+  for k in 0..min(all.count, 16) {
+    for n in low..min(high, 4) + 1 {
+      let it = Checking.Function(
+        name = called(&c, name, all.kinds[k], n),
+        node = node,
+        is_exported = is_exported,
+        is_positional = is_positional,
+        outside = "",
+        several = c.severals.count,
+        version = c.versions.count,
+      )
+      let at = c.kept.put(&c.functions, it)
+      c.mean(it.name, .function, at)
+      c.kept.push(&c.versions, Checking.Version(kind = all.kinds[k], lanes = n, function = at))
+    }
+  }
+  many.versions.count = sat(c.versions.count - many.versions.at)
+  c.mean(name, .several, c.kept.put(&c.severals, many))
+}
+
+positional fn add(to: &Listed, kind: Kinds.Kind) {
+  if to.count >= 16 { return }
+  to.kinds[to.count] = kind
+  to.count += 1
+}
+
+positional fn lanes(c: &Checking.Checking, node: u32) -> u32 {
+  let text = if c.kind(node) == .Number then c.word(node, 0) else ""
+  return if length(text) == 1 and text[0] >= '0' and text[0] <= '9' then text[0] - '0' else 9
+}
+
+// The name `f'u32x3` of the version for [kind] and [lanes] of the function [name].
+positional fn called(c: &Checking.Checking, name: u32, kind: Kinds.Kind, lanes: u32) -> u32 {
+  let line = stack(Texts.Writer)
+  line.to = c.kept.zeros(length(c.names.text(name)) + 16)
+  line.write(c.names.text(name))
+  line.write("'")
+  line.write(kind.name())
+  if lanes != 0 {
+    line.write("x")
+    line.write_u64(lanes)
+  }
+  return c.name(line.written() else "")
+}
+
+/// Has the names of the function [at], if it is a version, stand for its type and its lanes. Whoever calls it forgets
+/// them.
+export positional fn again(c: &Checking.Checking, at: u32) {
+  c.chosen = nowhere
+  let own = c.functions.get(at) else { return }
+  if own.several == nowhere { return }
+  let many = c.severals.get(own.several) else { return }
+  let it = c.versions.get(own.version) else { return }
+  c.chosen = own.version
+  if many.type != 0 { c.mean(many.type, .kind, Kinds.number(it.kind)) }
+}
+
+/// The type that [text] names, such as `u32x3`, or in a version `Tx3`, `TxN` and `u32xN`. If it names none, that has
+/// the kind `none`.
+export positional fn vector(c: &Checking.Checking, text: [u8]) -> Pir.Type {
+  let own = Lanes.named(text)
+  if own.lanes != 1 or c.chosen == nowhere { return own }
+  let it = c.versions.get(c.chosen) else { return own }
+  let many = c.severals.get((c.functions.get(it.function) else Checking.Function(outside = "")).several) else {
+    return own
+  }
+  let span: [u8] = if many.lanes == 0 then "" else c.names.text(many.lanes)
+  for k in 1..min(length(text), 256) {
+    if text[k] != 'x' { continue }
+    let rest = text[k + 1..]
+    let of = c.called(c.name(text[0..k]))
+    if of.means != .kind { continue }
+    let kind: Kinds.Kind = Kinds.nth(of.at) else .none
+    let digit = if length(rest) == 1 then rest[0] else '0'
+    let is_known = digit >= '2' and digit <= '4'
+    let is_own = length(span) != 0 and rest == span
+    if not is_known and not is_own { continue }
+    let lanes = if is_own then it.lanes else sat(digit - '0')
+    if lanes == 1 { return Pir.single(kind = kind) }
+    return if kind.bytes() > 16 or lanes > 4 then own else Pir.vector(kind = kind, lanes = clamp(lanes, 2, 4))
+  }
+  return own
+}
+
+// ---- Choosing
+
+/// What is known of a call of the function at [of] of [Checking.Checking.severals] by now.
+export struct Choice {
+  of: u32
+  left: u64             /// The versions that are left.
+  is_told: bool = false  /// Whether an argument had a type.
+  is_wrong: bool = false  /// Whether one had a type that none of those left takes.
+}
+
+/// All versions of the function [of].
+export positional fn begin(c: &Checking.Checking, of: u32) -> Choice {
+  let many = c.severals.get(of) else Checking.Several()
+  return Choice(of = of, left = if many.versions.count >= most then (1 << most) - 1 else (1 << many.versions.count) - 1)
+}
+
+/// The version at [nth] of the function [of].
+export positional fn at(c: &Checking.Checking, of: u32, nth: u32) -> Checking.Version {
+  let many = c.severals.get(of) else Checking.Several()
+  if nth >= many.versions.count { return Checking.Version() }
+  return c.versions.get(wrap(many.versions.at + nth)) else Checking.Version()
+}
+
+/// How many versions the function [of] has.
+export positional fn count(c: &Checking.Checking, of: u32) -> u32 in 0..=most {
+  return min((c.severals.get(of) else Checking.Several()).versions.count, most)
+}
+
+/// The type of the parameter [nth] of [it], or of what it gives for [Pir.nowhere].
+export positional fn type_at(c: &Checking.Checking, it: Checking.Version, nth: u32) -> u32 {
+  let to = c.functions.get(it.function) else Checking.Function(outside = "")
+  if nth == nowhere { return to.gives.type }
+  return if nth < to.params.count then (c.params.get(wrap(to.params.at + nth)) else Checking.Param()).type.type else 0
+}
+
+/// Whether the parameter [nth] of the function [of] has not the same type in all versions, or for [Pir.nowhere] what it
+/// gives.
+export positional fn tells(c: &Checking.Checking, of: u32, nth: u32) -> bool {
+  var first: u32 = 0
+  for k in 0..count(&c, of) {
+    let it = at(&c, of, k)
+    if it.why != .none { continue }
+    let type = type_at(&c, it, nth)
+    if first == 0 { first = type }
+    if c.row(type).same != c.row(first).same { return true }
+  }
+  return false
+}
+
+/// Whether what has the type [given] can stand where [to] does, whatever the limits of its numbers are.
+export positional fn takes(c: &Checking.Checking, to: u32, given: u32) -> bool {
+  var a = Leads.led(&c, to)
+  var b = Leads.led(&c, given)
+  if Optionals.is_one(&c, a) or Payloads.is_optional(&c, a) {
+    a = opened(&c, a)
+    b = opened(&c, b)
+  }
+  for _ in 0..Checking.most_nested {
+    let is = c.row(a).is
+    let has = c.row(b).is
+    if is.form != .view or (has.form != .view and has.form != .array) { break }
+    a = is.of
+    b = has.of
+  }
+  return c.row(a).same == c.row(b).same
+}
+
+positional fn opened(c: &Checking.Checking, type: u32) -> u32 {
+  if Optionals.is_one(&c, type) { return Optionals.inner(&c, type).type }
+  return if Payloads.is_optional(&c, type) then Payloads.some(&c, type).type else type
+}
+
+positional fn lanes_in(c: &Checking.Checking, type: u32) -> u32 {
+  let is = c.row(opened(&c, type)).is
+  return if is.form == .plain then is.lanes else 0
+}
+
+/// Leaves of [by] those whose parameter [nth] has as many [lanes] as the numbers without a type there, if any has.
+export positional fn count_lanes(c: &Checking.Checking, by: &Choice, nth: u32, lanes: u32) {
+  var fit: u64 = 0
+  for k in 0..count(&c, by.of) {
+    let it = at(&c, by.of, k)
+    if it.why != .none or lanes_in(&c, type_at(&c, it, nth)) == lanes { fit = fit | (1 << k) }
+  }
+  if by.left & fit != 0 { by.left = by.left & fit }
+}
+
+/// Leaves of [by] those whose parameter [nth] takes the type [given] of the argument there.
+export positional fn hear(c: &Checking.Checking, by: &Choice, nth: u32, given: u32) {
+  by.is_told = true
+  let is = c.row(given).is
+  let is_single = is.form == .plain and is.lanes == 1 and is.kind.is_integer()
+  var fit: u64 = 0
+  var single: u64 = 0
+  var kinds: u32 = 0
+  var last = Kinds.Kind.none
+  for k in 0..count(&c, by.of) {
+    let it = at(&c, by.of, k)
+    if it.why != .none { continue }
+    let type = type_at(&c, it, nth)
+    let own = c.row(type).is
+    if own.kind != last { wrap(kinds += 1) }
+    last = own.kind
+    if takes(&c, type, given) { fit = fit | (1 << k) }
+    if own.form == .plain and own.lanes == 1 and own.kind.is_integer() { single = single | (1 << k) }
+  }
+  if by.left & fit != 0 {
+    by.left = by.left & fit
+  } else if is_single and kinds == 1 and by.left & single != 0 {
+    // Only the lanes are open there, so a single number of any type says that it is one.
+    by.left = by.left & single
+  } else {
+    by.is_wrong = true
+  }
+}
+
+/// Leaves of [by] those that give what the type [want] takes, if any does.
+export positional fn wish(c: &Checking.Checking, by: &Choice, want: u32) {
+  if want == 0 or is_done(by) { return }
+  var fit: u64 = 0
+  for k in 0..count(&c, by.of) {
+    let it = at(&c, by.of, k)
+    if it.why == .none and takes(&c, want, type_at(&c, it, nowhere)) { fit = fit | (1 << k) }
+  }
+  if by.left & fit != 0 { by.left = by.left & fit }
+}
+
+/// Leaves of [by] those whose parameter [nth] is no whole number, if any is: a number with a point stands there.
+export positional fn divide(c: &Checking.Checking, by: &Choice, nth: u32) {
+  if is_done(by) { return }
+  var fit: u64 = 0
+  for k in 0..count(&c, by.of) {
+    let it = at(&c, by.of, k)
+    if it.why != .none or not c.row(type_at(&c, it, nth)).is.kind.is_integer() { fit = fit | (1 << k) }
+  }
+  if by.left & fit != 0 { by.left = by.left & fit }
+}
+
+/// Whether no more than one version is left.
+export positional fn is_done(by: Choice) -> bool { return by.left & wrap(by.left - 1) == 0 }
+
+/// The function that is left of [by] for the call [node], or [Pir.nowhere] if there is no single one.
+export positional fn done(c: &Checking.Checking, by: Choice, node: u32) -> u32 {
+  if by.is_wrong { c.stop(.arguments_that_agree_on_a_type, node) }
+  if not is_done(by) or by.left == 0 { c.stop(.chosen_types, node) }
+  let it = at(&c, by.of, tzcnt(by.left))
+  if it.why != .none { c.stop(it.why, node) }
+  return if c.goes_on() then it.function else nowhere
+}
+
+/// Whether the versions of [of] differ in what they give, and no argument whose parameter differs has a type, for which
+/// [has_type] has the bits.
+export positional fn awaits(c: &Checking.Checking, of: u32, has_type: u64) -> bool {
+  if not tells(&c, of, nowhere) { return false }
+  for nth in 0..64 { if (has_type >> nth) & 1 != 0 and tells(&c, of, nth) { return false } }
+  var last = Kinds.Kind.none
+  for k in 0..count(&c, of) {
+    let it = at(&c, of, k)
+    if it.why != .none { continue }
+    let kind = c.row(opened(&c, type_at(&c, it, nowhere))).is.kind
+    if last != .none and kind != last { return true }
+    last = kind
+  }
+  return false
+}

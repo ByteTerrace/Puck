@@ -165,7 +165,13 @@ export positional fn call(
   if handed != nowhere { extra = fill(&c, handed, extra) }
   let symbol = c.symbol(if is_again then Rounds.again(&c, to.name) else to.name)
   let row = Pir.Step(op = .call, extra = extra, symbol = symbol, carried = changed.count)
-  let results = Records.fresh(&c, gives, c.labels.r, false)
+  let is_flagged = Opens.is_flagged(&c, to.gives.type, gives.type)
+  let shown = if is_flagged then Optionals.inner(&c, gives.type) else gives
+  var results = Records.fresh(&c, shown, c.labels.r, false)
+  if is_flagged {
+    c.kept.push(&c.args, c.draft.value(Pir.single(kind = .bool), Bounds.full(.bool), c.labels.r))
+    results.count = sat(results.count + 1)
+  }
   renew(&c, changed)
   let all_made = Checking.args_of(&c, results.at, c.args.count)
   let made = all_made[0..results.count] else all_made
@@ -174,7 +180,7 @@ export positional fn call(
   var found = if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, gives, made, step)
   if to.claims.count > 0 { found = Claims.known(&c, args, found) }
   c.args.count = min(c.args.count, from)
-  return found
+  return if is_flagged and c.goes_on() then Optionals.by_length(&c, found) else found
 }
 
 // ---- The blocks
@@ -513,12 +519,12 @@ export positional fn write(c: &Checking.Checking, from: &Spare, to: &Edited.Writ
 
 /// Puts the blocks behind the functions that they stand in, with whose effect they run.
 export positional fn place(c: &Checking.Checking) {
-  if c.made.count == 0 { return }
   let m = &c.module
   let was = m.functions.used()
   m.functions = Lists.List(items = [], count = 0)
-  for k in 0..length(was) {
-    let own = was[k]
+  for k in c.order.used() {
+    let own = was[k] else { break }
+    if own.regions.count == 0 { continue }
     c.kept.push(&m.functions, own)
     for one in c.made.used() {
       if one.of != k { continue }

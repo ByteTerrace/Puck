@@ -257,6 +257,7 @@ export enum Reason: u16 {
   what_a_block_reads_that_no_variable_around_it_is = 251
   what_a_function_asks_of_its_arguments = 261
   what_a_function_promises_of_its_result = 255
+  what_a_struct_says_of_its_members = 264
   what_a_table_holds = 224
   where_clauses = 225
   where_of_other_sums = 256
@@ -296,11 +297,7 @@ const rows: [Row] = [
   (.bound_of_1_to_4294967295, "not proved: a bound of 1 to 4,294,967,295", true),
   (.bswap_of_other_values, "`bswap` of other values", false),
   (.built_ins, "what the language has by other names", false),
-  (
-    .call_by_itself_where_a_block_changes_something,
-    "not proved: a call by itself where a block changes something",
-    true
-  ),
+  (.call_by_itself_where_a_block_changes_something, "not proved: a call by itself where a block changes something", true),
   (.call_where_several_things_can_fail, "a call of which several things can fail", false),
   (.calls_of_other_things, "calls of other things", false),
   (.calls_with_blocks_that_are_counted_while_they_run, "calls with blocks that are counted while they run", false),
@@ -529,6 +526,7 @@ const rows: [Row] = [
   (.what_a_block_reads_that_no_variable_around_it_is, "what a block reads that no variable around it is", false),
   (.what_a_function_asks_of_its_arguments, "not proved: what a function asks of its arguments", true),
   (.what_a_function_promises_of_its_result, "not proved: what a function promises of its result", true),
+  (.what_a_struct_says_of_its_members, "not proved: what a struct says of its members", true),
   (.what_a_table_holds, "what a table holds", false),
   (.where_clauses, "`where`", false),
   (.where_of_other_sums, "`where` of other sums", false),

@@ -180,6 +180,8 @@ export positional fn absolute(
 /// What is to be known of the type of numbers [kind]: an end of it, or how many bits it has.
 export positional fn told(c: &Checking.Checking, of: Builtins.BuiltIn, kind: Kinds.Kind, node: u32) -> Checking.Found {
   if not kind.is_integer() { return never(&c, .ends_of_other_types, node) }
+  // Its greatest number is more than any that is worked with here.
+  if kind == .u256 and of.op == .greatest { return never(&c, .more_than_128_bits, node) }
   let full = Bounds.full(kind)
   let number = if of.does == .bits then 8 * i256(kind.bytes()) else if of.op == .least then full.low else full.high
   return c.number(.none, number, c.draft.here())

@@ -263,7 +263,9 @@ public static partial class LocalPlayer {
             var arena = PlaySnapshot.Arena(end, Save(root, end.Snapshot));
             Require.That(StateHash.Compute(end.Of.World, end.Tick, last.Plan.SimPlan, arena) == end.State, "NOD17", "Saved state digest does not match checkpoint");
             Arena.CheckRestore(last.Plan, d => last.Layouts[d], arena);  // As the next start does.
-            Console.WriteLine($"{title} tick {end.Tick}, state {end.State}, verified checkpoint in {root}");
+            // The state's digest covers the plan, and so the machine code. What the world holds is told apart from that: a program made faster changes only the first.
+            var holds = StateHash.Compute(end.Of.World, end.Tick, default, arena);
+            Console.WriteLine($"{title} tick {end.Tick}, state {end.State}, holds {holds}, verified checkpoint in {root}");
             // A name says of which population it is by its number.
             var called = new Dictionary<ulong, string>();
             foreach (var b in last.Plan.Blocks) {

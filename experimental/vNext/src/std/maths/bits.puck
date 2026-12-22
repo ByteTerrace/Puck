@@ -2,14 +2,14 @@
 module Bits
 
 const word: u32 = bits(u64)
-const levels: u32 = tzcnt(word)            // Blocks of 2^0 to 2^5 bits are shorter than a word.
-const byte_levels: u32 = tzcnt(bits(u8))   // Blocks of 2^0 to 2^2 bits are shorter than a byte.
-const triples: u32 = word / 3              // Whole groups of three bits in a word.
+const ones: u64 = greatest(u64)
+const levels: u32 = tzcnt(word)  // Blocks of 2^0 to 2^5 bits are shorter than a word.
 
-const all: u64 = greatest(u64)
-const halves: [u64; levels] = [for k in 0..levels { all / ((1 << (1 << k)) | 1) }]
+// A block of ones below a block of zeros, times 2^(2^k) + 1, is two blocks of ones. So a word of ones divided by that
+// number keeps every other block.
+const halves: [u64; levels] = [for k in 0..levels { ones / ((1 << (1 << k)) | 1) }]
 
-/// Returns a mask selecting alternating blocks of 2^k bits starting at bit 0, for [block_log2] below [levels] (6).
+/// Returns a mask selecting every other block of `2^block_log2` bits, from bit 0 on. The blocks have 1 to 32 bits.
 export fn alternating_mask(block_log2: u32 in 0..levels) -> u64 { return halves[block_log2] }
 
 property(block_log2: u32 in 0..levels, i: u32 in 0..word) {
@@ -22,7 +22,8 @@ const thirds: [u64; levels] = [for k in 0..levels {
     mask
   }]
 
-/// Returns a mask selecting every third block of 2^k bits starting at bit 0, for [block_log2] below [levels] (6).
+/// Returns a mask selecting every third block of `2^block_log2` bits, from bit 0 on. The blocks have 1 to 32 bits, and
+/// the end of the word may cut the last one off.
 export fn every_third_mask(block_log2: u32 in 0..levels) -> u64 { return thirds[block_log2] }
 
 property(block_log2: u32 in 0..levels, i: u32 in 0..word) {
@@ -30,8 +31,9 @@ property(block_log2: u32 in 0..levels, i: u32 in 0..word) {
 }
 
 const evens: u64 = alternating_mask(block_log2 = 0)  // Bits 0, 2, 4, ..., 62
-// Bits 0, 3, 6, ..., 60: the first bit of each whole triple. Bit 63 begins one that the word cuts off.
-const each_third: u64 = every_third_mask(block_log2 = 0) & (all >> (word - 3 * triples))
+const triples: u32 = word / 3                        // Whole groups of three bits in a word.
+// Bits 0, 3, 6, ..., 60. The mask moves down by one triple, since its bit 63 begins one that the word cuts off.
+const each_third: u64 = every_third_mask(block_log2 = 0) >> 3
 
 /// Spreads the 32 bits of [x] into the even bits of a `u64`.
 export fn spread2(x: u32) -> u64 { return deposit(u64(x), evens) }
@@ -43,34 +45,18 @@ export fn gather2(x: u64) -> u32 { return u32(extract(x, evens)) }
 
 property(x: u64) { spread2(x = gather2(x = x)) == x & evens }
 
-// Bit-by-bit reference definitions for `deposit` (low bits to set mask bits, lowest first) and `extract` (reverse).
-fn deposited(x: u64, mask: u64) -> u64 {
-  var r: u64 = 0
-  var k: u64 = 0
+// What `deposit` and `extract` do, bit by bit: the set bit i of the mask belongs to bit n of the packed word, where n
+// counts the set bits below i.
+property(x: u64, mask: u64) {
+  let spread = deposit(x, mask)
+  let packed = extract(x, mask)
   for i in 0..word {
-    if (mask >> i) & 1 == 1 {
-      r = r | (((x >> (k & (word - 1))) & 1) << i)
-      k += 1
-    }
+    let n = popcount(mask & ((1u64 << i) - 1))
+    (spread >> i) & 1 == (mask >> i) & (x >> n) & 1
+    (mask >> i) & 1 == 0 or (packed >> n) & 1 == (x >> i) & 1
   }
-  return r
+  packed <= low_mask(count = u32(popcount(mask)))
 }
-
-property(x: u64, mask: u64) { deposit(x, mask) == deposited(x = x, mask = mask) }
-
-fn extracted(x: u64, mask: u64) -> u64 {
-  var r: u64 = 0
-  var k: u64 = 0
-  for i in 0..word {
-    if (mask >> i) & 1 == 1 {
-      r = r | (((x >> i) & 1) << (k & (word - 1)))
-      k += 1
-    }
-  }
-  return r
-}
-
-property(x: u64, mask: u64) { extract(x, mask) == extracted(x = x, mask = mask) }
 
 /// Spreads the low [triples] (21) bits of [x] into bits 0, 3, ..., 60 of a `u64`, discarding upper bits.
 export fn spread3(x: u32) -> u64 in 0..=each_third { return deposit(u64(x), each_third) }
@@ -83,13 +69,16 @@ export fn gather3(x: u64) -> u32 in 0..1 << triples { return u32(extract(x, each
 property(x: u64) { spread3(x = gather3(x = x)) == x & each_third }
 
 /// Returns `true` if [b] has a higher most-significant set bit than [a] (`lzcnt(b) < lzcnt(a)`).
-export fn has_lower_top_bit(a: u64, b: u64) -> bool { return (b & ~a) > a }
+export fn has_lower_top_bit(a: u64, b: u64) -> bool {
+  // Without the bits of a, b is still greater than a only if it has a bit above the top one of a.
+  return (b & ~a) > a
+}
 
 property(x: u64, y: u64) { has_lower_top_bit(a = x, b = y) == (lzcnt(y) < lzcnt(x)) }
 
 /// Fills alternating spans between set bits from bit 0 upward, including each opening bit and excluding its closing
 /// bit. An unpaired opening bit fills through bit 63.
-export fn prefix_xor(marks: u64) -> u64 { return wrap(clmul(marks, all)) }
+export fn prefix_xor(marks: u64) -> u64 { return wrap(clmul(marks, ones)) }
 
 property(marks: u64) {
   let spans = prefix_xor(marks = marks)
@@ -135,9 +124,10 @@ property(x: T) {
 
 /// Returns the smallest power of two >= [x], or `0` if [x] is `0` or the result overflows `T`.
 export fn ceil_power_of_two(x: T) -> T where T in unsigned {
-  let most = T(1) << T(bits(T) - 1)
-  if x == 0 or x > most { return 0 }
-  return 1 << T(bit_length(x = x - 1) & (bits(T) - 1))
+  // The power is 2^n, where x - 1 has n bits. Where n is all of `T`, x is 0 and x - 1 wrapped, or 2^n is past `T`.
+  let before = wrap(x - 1)
+  let n = bit_length(x = before)
+  return if n < bits(T) then T(1) << n else 0
 }
 
 property(x: T) {
@@ -148,9 +138,9 @@ property(x: T) {
 
 /// Reverses the 64 bits of [x], swapping bit 0 with bit 63.
 export fn reverse(x: u64) -> u64 {
-  // Reverse the bits of each byte, then the bytes.
+  // Swapping neighbouring blocks of 1, 2 and 4 bits reverses each byte, and `bswap` then reverses the bytes.
   var v = x
-  for i in 0..byte_levels {
+  for i in 0..tzcnt(bits(u8)) {
     let m = alternating_mask(block_log2 = i)
     let n = 1 << i
     v = ((v & m) << n) | ((v >> n) & m)

@@ -1,28 +1,37 @@
-/// Runtime CPU feature detection for baseline x86-64 requirements, the choice between code for ISA 1 and ISA 2, and
-/// optional extensions. Raw for the cache cells.
+/// What the processor and the system offer: the baseline that every program needs, the instruction set whose code runs
+/// here, optional extensions, and cores. Raw because it keeps its answers in cells.
 raw module Cpu
 
-/// Optional CPU extensions beyond the required baseline.
+/// Optional extensions of the processor beyond the instruction sets of [isa_level].
 export flags Features: u64 {
   none = 0
   sha = 1              /// x86 SHA extensions (`SHA256RNDS2` and related instructions)
 }
 
-// Word 0 is 1 once populated; word 1 holds the cached flags. Caching avoids repeated CPUID VM exits.
+// The bit that sets the extended leaves of CPUID apart from the basic ones. It is also the first of them.
+const extended: u32 = 0x80000000
+
+// Returns whether the processor has [leaf]. Leaf 0 names the last basic one, and leaf 0x80000000 the last extended one.
+// Past them Intel gives the data of the last basic leaf and AMD promises nothing, so ask before each leaf (Intel SDM,
+// Volume 2, CPUID; AMD CPUID Specification, §1.4).
+positional fn has_leaf(leaf: u32) -> bool { return cpuid(leaf = leaf & extended, subleaf = 0).x >= leaf }
+
+// A u64 that is 1 once the answer is known, and behind it the [Features]. Asked once, since a virtual machine leaves to
+// its host at each CPUID.
 cell known
 
-/// Returns optional CPU features detected by Puck, caching CPUID on the first call.
+/// Returns the optional extensions that this processor has. Asks it once, on the first call.
 export fn features() -> Features {
   let at = address(known)
   if load(u64, at) == 0 {
-    let sha = cpuid(leaf = 0, subleaf = 0).x >= 7 and (cpuid(leaf = 7, subleaf = 0).y >> 29) & 1 == 1
+    let sha = has_leaf(7) and cpuid(leaf = 7, subleaf = 0).y & (1 << 29) != 0
     store(Features, at + 8, if sha then .sha else .none)
     store(u64, at, 1)
   }
   return load(Features, at + 8)
 }
 
-// The instruction set that [isa_level] answers with, or 0 before the first question.
+// A u32: the instruction set that [isa_level] answers with, or 0 before the first question.
 cell chosen
 
 /// Returns the instruction set whose code runs here: 2 on a processor and system with all that ISA 2 needs
@@ -30,8 +39,7 @@ cell chosen
 export fn isa_level() -> u32 in 1..=2 {
   let at = address(chosen)
   if load(u32, at) == 0 {
-    let basic = cpuid(leaf = 0, subleaf = 0).x
-    let seven = if basic >= 7 then cpuid(leaf = 7, subleaf = 0) else u32x4(0)
+    let seven = if has_leaf(7) then cpuid(leaf = 7, subleaf = 0) else u32x4(0)
     // XGETBV is valid because [missing_baseline_feature] verified OSXSAVE.
     store(u32, at, isa_level_from_cpuid(ebx = seven.y, ecx = seven.z, saved = xcr0()))
   }
@@ -41,22 +49,29 @@ export fn isa_level() -> u32 in 1..=2 {
 /// Runs code for ISA 1 from now on, whatever the processor has. Call it before anything is mapped.
 export fn force_baseline() { store(u32, address(chosen), 1) }
 
+// The registers that a system can save when it changes threads, as bits of XCR0: XMM and the upper halves of YMM, which
+// AVX needs, and for AVX-512 also the opmasks, the upper halves of ZMM0 to ZMM15, and ZMM16 to ZMM31 (Intel SDM,
+// Volume 1, §13.1).
+const avx_states: u64 = (1 << 1) | (1 << 2)
+const avx512_states: u64 = avx_states | (1 << 5) | (1 << 6) | (1 << 7)
+
 /// Returns what [isa_level] answers for a processor that gives [ebx] and [ecx] for CPUID leaf 7, on a system that saves
 /// the register states in [saved] (XCR0).
 export fn isa_level_from_cpuid(ebx: u32, ecx: u32, saved: u64) -> u32 in 1..=2 {
-  // AVX-512 F, DQ, IFMA, CD, BW and VL, then VBMI, VBMI2, GFNI and VPCLMULQDQ (Intel SDM, Volume 2, CPUID).
-  let wide: u32 = (1 << 16) | (1 << 17) | (1 << 21) | (1 << 28) | (1 << 30) | (1 << 31)
-  let beside: u32 = (1 << 1) | (1 << 6) | (1 << 8) | (1 << 10)
-  // XMM, YMM, the opmasks, and both halves of the ZMM state (Intel SDM, Volume 1, §13.1).
-  let states: u64 = (1 << 1) | (1 << 2) | (1 << 5) | (1 << 6) | (1 << 7)
-  return if ebx & wide == wide and ecx & beside == beside and saved & states == states then 2 else 1
+  // AVX-512 F, DQ, IFMA, CD, BW and VL in [ebx], and VBMI, VBMI2, GFNI and VPCLMULQDQ in [ecx] (Intel SDM, Volume 2,
+  // CPUID).
+  let in_ebx: u32 = (1 << 16) | (1 << 17) | (1 << 21) | (1 << 28) | (1 << 30) | (1 << 31)
+  let in_ecx: u32 = (1 << 1) | (1 << 6) | (1 << 8) | (1 << 10)
+  let runs = ebx & in_ebx == in_ebx and ecx & in_ecx == in_ecx and saved & avx512_states == avx512_states
+  return if runs then 2 else 1
 }
 
-/// Returns the NUL-terminated name of the first missing baseline CPU or OS AVX feature, or `null` if all exist.
+/// Returns the NUL-terminated name of the first feature of ISA 1 (`spec/abi.md` §1) that the processor or the system
+/// lacks, or `null` if all are there.
 export fn missing_baseline_feature() -> ptr {
-  // CPUID leaf 1 ECX, leaf 7 EBX, and leaf 0x80000001 ECX (Intel SDM, Volume 2).
-  let basic = cpuid(leaf = 0, subleaf = 0).x
-  let one = if basic >= 1 then cpuid(leaf = 1, subleaf = 0).z else 0
+  // Leaf 1 ECX, leaf 7 EBX, and leaf 0x80000001 ECX (Intel SDM, Volume 2, CPUID). Each lane is read right where CPUID
+  // gives it: a lane of a vector that a choice or a call gives is read with SSE4.1, which may be missing here.
+  let one = if has_leaf(1) then cpuid(leaf = 1, subleaf = 0).z else 0
   if one & (1 << 1) == 0 { return "PCLMULQDQ" }
   if one & (1 << 0) == 0 { return "SSE3" }
   if one & (1 << 9) == 0 { return "SSSE3" }
@@ -69,20 +84,28 @@ export fn missing_baseline_feature() -> ptr {
   if one & (1 << 27) == 0 { return "OSXSAVE" }
   if one & (1 << 28) == 0 { return "AVX" }
   if one & (1 << 29) == 0 { return "F16C" }
-  let seven = if basic >= 7 then cpuid(leaf = 7, subleaf = 0).y else 0
+  let seven = if has_leaf(7) then cpuid(leaf = 7, subleaf = 0).y else 0
   if seven & (1 << 3) == 0 { return "BMI1" }
   if seven & (1 << 5) == 0 { return "AVX2" }
   if seven & (1 << 8) == 0 { return "BMI2" }
-  let above: u32 = 0x80000000
-  let extended = if cpuid(leaf = above, subleaf = 0).x > above then cpuid(leaf = above + 1, subleaf = 0).z else 0
-  if extended & (1 << 0) == 0 { return "LAHF/SAHF" }
-  if extended & (1 << 5) == 0 { return "LZCNT" }
-  // XGETBV is valid because OSXSAVE is there. The system must save the XMM and YMM state.
-  return if xcr0() & 6 == 6 then null else "AVX (OS XMM/YMM state)"
+  let further = if has_leaf(extended + 1) then cpuid(leaf = extended + 1, subleaf = 0).z else 0
+  if further & (1 << 0) == 0 { return "LAHF/SAHF" }
+  if further & (1 << 5) == 0 { return "LZCNT" }
+  // XGETBV is valid because OSXSAVE is there.
+  return if xcr0() & avx_states == avx_states then null else "AVX (OS XMM/YMM state)"
 }
 
-/// Returns the cores behind [threads] hardware threads, at least 1: those that one core runs come from CPUID leaf 11.
-export fn physical_cores(threads: u32) -> u32 in 1.. {
-  let in_core = if cpuid(leaf = 0, subleaf = 0).x >= 11 then max(cpuid(leaf = 11, subleaf = 0).y & 0xFFFF, 1) else 1
-  return max(threads / in_core, 1)
+/// Returns the cores behind [threads] hardware threads, at least 1. The core that asks speaks for all, so the answer is
+/// an estimate where only some cores run two threads.
+export fn physical_cores(threads: u32) -> u32 in 1.. { return max(threads / threads_in_core(), 1) }
+
+// Returns how many hardware threads the core that asks runs.
+fn threads_in_core() -> u32 in 1.. {
+  if has_leaf(11) {
+    let count = cpuid(leaf = 11, subleaf = 0).y & 0xFFFF
+    if count != 0 { return count }
+  }
+  // Zen 1 says nothing in leaf 11. This leaf of AMD counts the threads of a core beyond the first.
+  let of_core: u32 = extended + 0x1E
+  return if has_leaf(of_core) then ((cpuid(leaf = of_core, subleaf = 0).y >> 8) & 0xFF) + 1 else 1
 }

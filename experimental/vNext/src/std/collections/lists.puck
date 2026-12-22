@@ -111,14 +111,15 @@ property(of: [T]) {
   all(for i in 0..n { turned[i] == of[n - 1 - i] })
 }
 
-/// Puts the elements in a random order, each order as likely as any other (Fisher and Yates, as in Durstenfeld, 1964).
-/// [seed] decides which: draw it, or part of it, from a random source.
+/// Puts the elements in a random order (Fisher and Yates, as in Durstenfeld, 1964). Each step draws 64 bits, so that
+/// every place is as likely as any other to within 1 part in 2^31. [seed] decides which: draw it, or part of it, from a
+/// random source.
 export fn shuffle(items: &[T], seed: u32x2) where T in any {
   let n = min(length(items), greatest(u32))
   for i in 1..n {
     let last = n - i
-    let word = Chance.philox(counter = (last, 0, 0, 0), key = seed)
-    let other = Chance.below(draw = word.x, n = last + 1)
+    let words = Chance.philox(counter = (last, 0, 0, 0), key = seed)
+    let other = Chance.below_large(draw = (words.x, words.y), n = last + 1)
     let it = items[last]
     items[last] = items[other]
     items[other] = it

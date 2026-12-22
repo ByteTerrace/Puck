@@ -37,6 +37,7 @@ export enum Means: u8 {
   later = 6      /// What the checker cannot do yet, for [Meaning.why]. It would be a [Meaning.hides].
   built_in = 7   /// What the language has by that name: [Builtins.rows].
   kind = 8       /// A type of single numbers, by its number for [Kinds.nth].
+  several = 9    /// [Checking.severals].
 }
 
 /// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
@@ -293,6 +294,26 @@ export struct Function {
   total: u32 = 0                /// How many of its calls there can be in all, or 0 if it does not say so.
   cycle: u32 = 0                /// The number of its [Cycle], from 1, or 0 if it does not call itself.
   leads: Pir.Span = Pir.Span()  /// The functions of this module that its text calls, in [Checking.leads].
+  several: u32 = nowhere        /// Of which of [Checking.severals] it is a version, or [Pir.nowhere].
+  version: u32 = nowhere        /// Which one of [Checking.versions] it is.
+}
+
+/// A function with a type that is chosen from a list or with a number of lanes, which is one of its own for each.
+export struct Several {
+  name: u32 = 0
+  node: u32 = 0
+  type: u32 = 0                  /// The name of the type, or 0.
+  lanes: u32 = 0                 /// The name of the number of lanes, or 0.
+  versions: Pir.Span = Pir.Span()  /// In [Checking.versions].
+  is_exported: bool = false
+}
+
+/// What a function is for one type and number of lanes, which is 0 if that is not open.
+export struct Version {
+  kind: Kinds.Kind = .none
+  lanes: u32 = 0
+  function: u32 = nowhere        /// In [Checking.functions], unless something stops the checker there.
+  why: Reasons.Reason = .none
 }
 
 /// A number that a [Claim] names: which parameter it is of, or [Pir.nowhere] for none, and which of its numbers it is.
@@ -354,6 +375,10 @@ export struct Checking {
   constants: Lists.List(Constant)
   tables: Lists.List(Table)
   functions: Lists.List(Function)
+  severals: Lists.List(Several)
+  versions: Lists.List(Version)
+  chosen: u32                    /// Which of [versions] is checked, or [nowhere].
+  order: Lists.List(u32)         /// The functions of the module in the order in which it has them.
   params: Lists.List(Param)
   opens: Lists.List(u32)         /// The open types of functions, each at its number from the first of its function on.
   says: Lists.List(Says)         /// What the calls around this place say of the types that are open there.
@@ -383,6 +408,7 @@ export struct Checking {
   ways: Lists.List(Way)          /// Where the numbers of the value lie that is read or written.
   path: Lists.List(Pir.Distance)  /// The open structs around the one of them that is looked for.
   loops: u32                     /// How many loops it had by now.
+  is_tied: bool                  /// Whether a struct here says something of its members beside each other.
   is_raw: bool                   /// Whether this is a raw module, which alone may have addresses.
   leaves: bool                   /// Whether a local says how a block was left.
   labels: Labels
@@ -412,6 +438,7 @@ export struct Checking {
   cuts: bool                     /// Whether a conversion takes the low bits, as it does in a `wrap`.
   keeps: bool                    /// Whether an `else` is around, so that each part that takes work has a variable.
   fails: bool                    /// Whether what cannot be proved leads to an `else`.
+  asked: bool                    /// Whether something was proved, or asked for, that an `else` is there for.
   checks: Lists.List(Check)      /// What was asked for that, of the values that are worked out now.
   /// Whether a loop is only tried, to see how much its variables change in a turn. No code of that is kept, and a sum
   /// that is not proved to fit is one that has no end.
@@ -647,7 +674,7 @@ export positional fn is_free(c: &Checking, name: u32) -> bool {
   let what = c.meaning(name)
   // One of a function that the checker did not take too.
   let means = if what.means == .later then what.hides else what.means
-  return means == .nothing or means == .function or means == .built_in or means == .kind
+  return means == .nothing or means == .function or means == .several or means == .built_in or means == .kind
 }
 
 /// What [name] stands for before a `(`, where neither a variable nor a constant can stand.
