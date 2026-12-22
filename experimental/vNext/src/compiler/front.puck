@@ -10,11 +10,14 @@ raw module Front
 import Arenas
 import Assembler
 import Cycles
+import Deposits
 import Derivation
+import Edited
 import Elf
 import Executables
 import Files
 import Fingerprints
+import Formulas
 import Grammar
 import Held
 import Instructions
@@ -22,7 +25,10 @@ import LayoutWriter
 import Layouts
 import Listing
 import Lists
+import Loops
+import Machine
 import Measures
+import Packed
 import Pages
 import Pe
 import Pieces
@@ -30,11 +36,15 @@ import Pir
 import PirText
 import Programs
 import Reader
+import Regions
+import Registers
 import Resources
 import Rules
 import Shaders
 import Texts
+import Unused
 import Uses
+import Values
 
 // The addresses that a gathering or a tally may take, which cost no memory.
 const most_tally: u64 = 1 << 36
@@ -157,21 +167,94 @@ export fn term(of: &Ruled, at: u32) -> ptr {
   return address(one)
 }
 
-/// Tries the rules of [of] on the first of the [count] operations in [nodes], which has room behind them
-/// ([Rules.rewrite]).
-export fn rewrite(of: &Ruled, nodes: &[Rules.Node], count: u32) -> u32 {
-  return Rules.rewrite(terms = of.terms.used(), nodes = &nodes, count = count, root = 0)
+/// Passes over a function, which run in this order.
+export flags Passes: u32 {
+  none = 0
+  carry = 1            /// [Regions.carry].
+  thread = 2           /// [Regions.thread].
+  choose = 4           /// [Regions.choose].
+  group = 8            /// [Regions.group].
+  widen = 16           /// [Packed.widen].
+  tabulate = 32        /// [Packed.tabulate].
+  tables = 64          /// No pass: the processor has the instruction that [tabulate] is for.
+  unroll = 128         /// [Loops.unroll], all turns of a loop.
+  pair = 256           /// [Loops.unroll], two turns in one.
+  deposit = 512        /// [Deposits.lower].
+  number = 1024        /// [Values.number].
+  clean = 2048         /// [Unused.remove].
+  told = 4096          /// No pass: [Values.Given.told].
+  find = 8192          /// No pass: [Values.Given.asks]. The function stays as it is.
 }
 
-/// Looks for the first of the rules of [of] at the first of [nodes] ([Rules.find]), and puts the place of the node that
-/// each of its terms is into [to]. Returns how many terms it has, or 0 where it is not there.
-export fn find(of: &Ruled, nodes: [Rules.Node], to: &[u32; Rules.most]) -> u32 {
-  let terms = of.terms.used()
-  let whole = terms[0] else { return 0 }
-  let found = stack(Rules.Found)
-  if not Rules.find(terms = terms, rule = 0, nodes = nodes, root = 0, found = &found) { return 0 }
-  to = found.at
-  return clamp(whole.size, 1, Rules.most) - 1
+/// What passes work in. It lies at the start of its own arena.
+export struct Worked { code: Edited.Code made: Edited.Written }
+
+/// A function for [passes], and what they make of it.
+export struct Passing {
+  body: Pir.Body
+  /// The function that they made, until [passes] is called again with the same [worked].
+  steps: [Pir.Step]
+  values: [Pir.Value]
+  regions: [Pir.Region]
+  operands: [u32]
+  numbers: [u128]
+  names: [u8]
+  /// A [Worked] from an earlier call, or null, and how much of its arena that takes itself.
+  worked: ptr
+  start: u64
+  which: Passes
+  /// Whether they changed anything, and whether `tabulate` finds something to do.
+  changed: bool
+  finds_tables: bool
+  way: Deposits.Way    /// What [Deposits.lower] is told.
+  rules: ptr           /// What [rules] gave, for `number`.
+  tables: &[Pir.Span]  /// [Values.Given.tables].
+  found: [u32]         /// What [Values.number] finds.
+}
+
+/// Runs passes over a function. Returns `false` if the system gives no memory.
+export fn passes(job: &Passing, by: &Pages.System) -> bool {
+  if u64(job.worked) == 0 {
+    job.worked = Arenas.root(by = &by, most = most_tally, bytes = size(Worked))
+    if u64(job.worked) == 0 { return false }
+  }
+  let all = &view_from_pointer(&[Worked], job.worked, 1)[0]
+  let c = &all.code
+  if job.start == 0 { job.start = c.room.arena.mark() }
+  c.room.arena.reset(min(job.start, 1 << 30))
+  Edited.forget(&c, &all.made)
+  Edited.read(&c, &job.body)
+  let which = job.which
+  if which & .carry == .carry { Regions.carry(&c) }
+  if which & .unroll == .unroll { Loops.unroll(&c, false) }
+  if which & .pair == .pair { Loops.unroll(&c, true) }
+  if which & .thread == .thread { Regions.thread(&c) }
+  if which & .choose == .choose { Regions.choose(&c) }
+  if which & .deposit == .deposit { Deposits.lower(&c, job.way) }
+  let found = stack(Lists.List(u32))
+  if which & .number == .number {
+    let ruled = &view_from_pointer(&[Ruled], job.rules, 1)[0]
+    let given = stack(Values.Given)
+    given.rules = ruled.terms.used()
+    given.tables = job.tables
+    given.told = which & .told == .told
+    given.asks = which & .find == .find
+    Values.number(&c, &given, &found)
+  }
+  job.found = found.used()
+  if which & .clean == .clean { Unused.remove(&c) }
+  if which & .group == .group { Regions.group(&c) }
+  if which & .widen == .widen { Packed.widen(&c) }
+  job.finds_tables = which & .tabulate == .tabulate and Packed.tabulate(&c, which & .tables == .tables)
+  job.changed = c.changed and which & .find != .find
+  if job.changed and not Edited.write(&c, &all.made) { return false }
+  job.steps = all.made.steps.used()
+  job.values = all.made.values.used()
+  job.regions = all.made.regions.used()
+  job.operands = all.made.operands.used()
+  job.numbers = c.numbers.used()
+  job.names = c.names.used()
+  return not c.room.full
 }
 
 /// A flat copy of the intermediate code, and room for its pieces.
@@ -315,6 +398,28 @@ export fn assemble(of: &Notes) {
     placed = &of.placed,
     labels = &of.labels,
   )
+}
+
+// The addresses that a function may take while places are chosen for its values.
+const most_placed: u64 = 1 << 34
+
+/// A function, the registers that its values may have, and the places that were chosen for them.
+export struct Placing {
+  function: Machine.Function
+  allowed: u32
+  choice: Registers.Choice
+}
+
+/// Opens an arena to work in, for one function after the other. Returns its address, or null if the system gives no
+/// memory. `close` ends it.
+export fn workplace(by: &Pages.System) -> ptr {
+  return Arenas.root(by = &by, most = most_placed, bytes = size(Arenas.Arena))
+}
+
+/// Chooses the places of the values of a function ([Registers.choose]). They lie in `work` until it is used again.
+export fn place(of: &Placing, work: &Arenas.Arena) {
+  work.reset(size(Arenas.Arena))
+  Registers.choose(&of.function, of.allowed, &of.choice, &work.source)
 }
 
 /// One instruction, the name that it refers to, and room for its text. [origin] is the place in the code that is shown
@@ -529,6 +634,36 @@ export fn make_shader(job: &Job, by: &Pages.System) -> i64 {
   return 0
 }
 
+/// Where formulas are worked out, with room for the nodes of one. It lies at the start of its own arena.
+export struct Desk {
+  arena: Arenas.Arena
+  nodes: &[Formulas.Node]
+  desk: Formulas.Desk
+}
+
+/// Makes a [Desk] for formulas of up to [nodes] nodes. Returns its address, or null if the system gives no memory.
+export fn desk(nodes: u32, by: &Pages.System) -> ptr {
+  let place = Arenas.root(by = &by, most = most_tally, bytes = size(Desk))
+  if u64(place) == 0 { return null }
+  let made = &view_from_pointer(&[Desk], place, 1)[0]
+  if made.desk.open(nodes = nodes, from = &made.arena.source) {
+    made.nodes = made.desk.nodes
+    return place
+  }
+  made.arena.close()
+  return null
+}
+
+/// Works out the step and the range of the formula that the first [count] nodes are, whose numbers take the first
+/// [used] words ([Formulas.finish]). Returns what that does, or -1 for want of room.
+export fn finish(of: &Desk, count: u32, used: u32) -> i64 {
+  of.desk.pool.used = used
+  of.desk.pool.full = false
+  of.desk.nodes = &of.nodes[0..count] else { return -1 }
+  let known = of.desk.finish()
+  return if of.desk.pool.full then -1 else known
+}
+
 /// What takes the state of one plan to another. It lies at the start of its own arena.
 export struct Carried {
   arena: Arenas.Arena
@@ -614,12 +749,11 @@ fn rested(of: &Steps, act: Programs.Act, block: u32, by: &Pages.System) -> bool 
   let text = of.layouts[u64(one.layout)..u64(one.layout) + one.layout_bytes] else { return false }
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &by, most = most_tally) { return false }
-  let count = length(text) / 4
-  let types = arena.take(count * size(Layouts.Type))
   let v = stack(Layouts.Layout)
-  let opened = types != null
-      and count < 1 << 24
-      and v.open(types = view_from_pointer(&[Layouts.Type], types, min(count, 1 << 24)), text = text) == .none
+  var opened = false
+  if let types = room([Layouts.Type; length(text) / 4], &arena.source) {
+    opened = v.open(types = types, text = text) == .none
+  }
   if opened { Layouts.forget(types = v.types, text = text, block = own) }
   arena.close()
   return opened

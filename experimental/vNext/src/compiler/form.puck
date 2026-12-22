@@ -188,7 +188,7 @@ positional fn above(fm: &Formatter, i: u32, leads: bool, trails: bool) {
       any = true
       lines = 0
     } else {
-      if text[at] == '\n' { lines = sat(lines + 1) }
+      if text[at] == '\n' { sat(lines += 1) }
       at += 1
     }
   }
@@ -247,7 +247,7 @@ positional fn next_line(fm: &Formatter, i: u32) {
   var lines: u32 = 0
   for byte in fm.trivia(i) {
     if byte == '/' and lines > 0 { break }
-    if byte == '\n' { lines = sat(lines + 1) }
+    if byte == '\n' { sat(lines += 1) }
   }
   if lines > 1 { fm.mark(.Blank, false) }
 }
@@ -311,7 +311,7 @@ positional fn goes_on(one: Grammar.SyntaxKind) -> bool {
 positional fn going_on(fm: &Formatter, id: u32) {
   // Each of these nodes begins with the one after it.
   var at = id
-  while goes_on(fm.kind(at)) bound Views.most { at = wrap(at + 1) }
+  while goes_on(fm.kind(at)) bound Views.most { wrap(at += 1) }
   tree(&fm, at)
   while at > id bound Views.most {
     at = at - 1
@@ -337,7 +337,8 @@ positional fn spaced(fm: &Formatter, within: Grammar.SyntaxKind, a: Part, b: Par
   if right == .Dot and b.kind == .Missing { return false }
   if b.kind == .Arguments or b.kind == .Parameters { return false }
   if within == .EnumValue or within == .Lineage or within == .Arm { return right != .OpenParen }
-  if within == .Assign { return not lone or right != .Assign }
+  // The name of an argument is a token, and what `+=` adds to a node.
+  if within == .Assign or within == .Argument { return not lone or left == .Name or right != .Assign }
   if within == .Unary { return left == .Name }
   if within == .NamedType { return left == .Comma }
   return within != .ReferenceType
@@ -407,7 +408,7 @@ positional fn body(fm: &Formatter, id: u32, open: Part) -> Part {
   fm.shift(-2)
   fm.mark(.Break, true)
   fm.bare(one.first)
-  if broken or fm.opened != before or fm.commented(open.first, one.end) { fm.opened = wrap(fm.opened + 1) }
+  if broken or fm.opened != before or fm.commented(open.first, one.end) { wrap(fm.opened += 1) }
   return one
 }
 
@@ -463,7 +464,8 @@ positional fn several(fm: &Formatter, id: u32, ends: bool, packed: bool, broken:
     earlier = fm.opened
     fm.part(one)
     if own != 0 { fm.finish(own, .Group, fm.commented(wrap(one.first - 1), wrap(one.first + 1))) }
-    handed = one.kind == .Argument and fm.kind(wrap(one.node + 1)) == .Handed
+    let given = fm.kind(wrap(one.node + 1))
+    handed = one.kind == .Argument and (given == .Handed or given == .Match)
     hands = hands or handed
     if ends and fm.ends_list(one.end) and fm.sign(one.first) != .Ellipsis { fm.mark(.Comma, false) }
   }
@@ -512,7 +514,7 @@ positional fn operators(fm: &Formatter, id: u32) {
   let same = fm.level(id)
   // The first operand, in the innermost of the nodes: each begins with the one after it.
   var at = wrap(id + 1)
-  while fm.kind(at) == .Binary and fm.level(at) == same bound Views.most { at = wrap(at + 1) }
+  while fm.kind(at) == .Binary and fm.level(at) == same bound Views.most { wrap(at += 1) }
   let group = fm.begin_group()
   tree(&fm, at)
   fm.shift(4)
@@ -596,15 +598,15 @@ positional fn write(fm: &Formatter, text: [u8], wide: u32, by: u32) {
   }
   fm.begins = none
   fm.bytes(text)
-  fm.column = wrap(fm.column + wide)
+  wrap(fm.column += wide)
 }
 
 // Ends the line, if anything is written on it.
 positional fn new_line(fm: &Formatter) {
   if not fm.written and fm.note == none { return }
   while fm.out.count > fm.line and fm.out.get(fm.out.count - 1) == ' ' bound Views.most {
-    fm.out.count = wrap(fm.out.count - 1)
-    fm.column = wrap(fm.column - 1)
+    wrap(fm.out.count -= 1)
+    wrap(fm.column -= 1)
   }
   if let note = fm.note {
     fm.note = none
@@ -670,7 +672,7 @@ positional fn fill(fm: &Formatter, text: [u8], by: u32) {
     }
     fm.byte(' ')
     fm.bytes(word)
-    fm.filled = wrap(fm.filled + wide)
+    wrap(fm.filled += wide)
   }
 }
 
@@ -744,18 +746,18 @@ positional fn fits(fm: &Formatter, at: u32, by: u32) -> bool {
     match one.op {
       Word {
         if noted and not one.flag { return true }
-        left = wrap(left - one.wide)
+        wrap(left -= one.wide)
       }
       Space {
         if noted { return true }
-        left = wrap(left - 1)
+        wrap(left -= 1)
       }
       Text { return false }
       Break {
         if not here.flat and not here.hugged { return true }
-        if one.flag { left = wrap(left - 1) }
+        if one.flag { wrap(left -= 1) }
       }
-      Comma { if not here.flat and not here.hugged { left = wrap(left - 1) } }
+      Comma { if not here.flat and not here.hugged { wrap(left -= 1) } }
       Note {
         let text = fm.said(one)
         if group.op == .Member and is_doc(text) {
@@ -772,7 +774,7 @@ positional fn fits(fm: &Formatter, at: u32, by: u32) -> bool {
         if let last = fm.ahead.pop() {
           here = last
         } else {
-          out = wrap(out - 1)
+          wrap(out -= 1)
           here = around[out] else { return true }
         }
       }
@@ -806,7 +808,7 @@ positional fn write_all(fm: &Formatter) {
       // A second comment for the end of a line, such as after a comma that went, has a line of its own.
       Note { if fm.note == none { fm.note = one } else { fm.remark(at, here.by) } }
       Item { fm.begins = one.start }
-      Shift { if not here.hugged { here.by = wrap(here.by + one.start) } }
+      Shift { if not here.hugged { wrap(here.by += one.start) } }
       Group, Member, Hugged {
         if not Rooms.push(to = &fm.frames, item = here, from = &fm.from) { fm.full = true }
         let open = one.flag or (here.flat and one.op != .Hugged)
@@ -817,7 +819,7 @@ positional fn write_all(fm: &Formatter) {
   }
   fm.new_line()
   while fm.out.get(wrap(fm.out.count - 1)) == '\n' bound Views.most {
-    fm.out.count = wrap(fm.out.count - 1)
+    wrap(fm.out.count -= 1)
   }
   fm.byte('\n')
 }

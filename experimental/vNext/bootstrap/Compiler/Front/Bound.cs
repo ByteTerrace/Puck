@@ -209,8 +209,12 @@ public sealed record Handed(Ty.Behaviour As, Seq<Variable> Takes, Seq<Statement>
 /// <summary>Target of a function call.</summary>
 public abstract record Callee(Ty Result) {
     /// <param name="With">The types that the call gives for those that the function leaves open, or null.</param>
-    public sealed record Local(FunctionSymbol Function, Seq<Ty>? With = null) : Callee(With is null ? Function.Result : Function.Result.Closed(With));
-    public sealed record Outside(ExternalSymbol External, Seq<Ty>? With = null) : Callee(With is null ? External.Result : External.Result.Closed(With));
+    public sealed record Local(FunctionSymbol Function, Seq<Ty>? With = null) : Callee(Gives(Function.Result, With));
+    public sealed record Outside(ExternalSymbol External, Seq<Ty>? With = null) : Callee(Gives(External.Result, With));
+    /// <summary>What a version gives. A function gives `T?` as a value and a `bool`, also where the value is a view, whose optional form is a length that no view has.</summary>
+    static Ty Gives(Ty result, Seq<Ty>? with) => with is null ? result : result.Closed(with) is var made && result is Ty.Maybe { Of: Ty.Open } && made is Ty.Maybe { Of: Ty.View } view ? new Ty.Record(Apart, [("value", view.Of), ("is", Ty.Bool)]) : made;
+    /// <summary>The name of the struct for an optional view that a version gives. No source can write it.</summary>
+    internal const string Apart = "T?";
     /// <summary>What the caller itself was given for <paramref name="Parameter"/>.</summary>
     public sealed record Given(Variable Parameter) : Callee(((Ty.Behaviour)Parameter.Type).Gives);
     /// <summary>Entry in <c>HostTable</c>, loaded through the table pointer in the first argument.</summary>
@@ -317,6 +321,8 @@ public sealed record Limits(Seq<FactName> Names, System.Numerics.BigInteger Plus
 
 /// <summary>A call in a body, and why it would be refused if the callee can call the caller. Only the bodies of all functions together tell that.</summary>
 public readonly record struct CallSite(FunctionSymbol Callee, Span Span) {
+    /// <summary>The types that the call gives for those that the callee leaves open, or null.</summary>
+    public Seq<Ty>? With { get; init; }
     /// <summary>Gets why the depth of the callee is not proved to be smaller here, or null.</summary>
     public Message? NotSmaller { get; init; }
     /// <summary>Gets why no function can call itself in this way, or null.</summary>
@@ -370,7 +376,16 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public Chosen? Chosen { get; init; }
     /// <summary>The types that the function leaves open with <c>where T in any</c>. Its calls say them, and versions are made after linking (<see cref="Pir.Versions"/>).</summary>
     public Seq<Ty.Open> Any { get; init; } = Seq<Ty.Open>.Empty;
+    /// <summary>Which of <see cref="Any"/> its code compares or hashes, also in what it calls, by <see cref="Ty.Open.At"/>. Known once all bodies are checked.</summary>
+    public HashSet<int> Compared { get; } = [];
+    /// <summary>Returns a type of its header as callers elsewhere read it, with what the code asks of the types that it leaves open.</summary>
+    public Ty Told(Ty type) => Compared.Count == 0 ? type : type.Closed([.. Any.Select(o => o with { Compared = Compared.Contains(o.At) })]);
     public Convention Inbound { get; set; } = Convention.Puck;
+    /// <summary>Which views that it is given the function may keep, and where. Known once all bodies are checked; null for one that counts as keeping all.</summary>
+    public HashSet<KeptView>? Keeps { get; set; }
+    /// <summary>The body as it is walked for that, and whether it takes a bare address, which says nothing of what it shows.</summary>
+    internal Walked? Walked { get; set; }
+    internal bool Bare { get; set; }
     /// <summary>The checked body. One taken from <see cref="Kept"/> names the parameters of <see cref="KeptBody.Symbol"/> and holds the places of its source.</summary>
     public Seq<Statement> Body { get; set; } = Seq<Statement>.Empty;
     /// <summary>For a <c>tick</c>: goes on with the scripts that are due after the body, whichever way that ended.</summary>
@@ -413,6 +428,8 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
 public sealed record ExternalSymbol(string Name, Convention Convention, string? Library, string Symbol, string? Version, Seq<Ty> Parameters, Ty Result, bool Variadic, Effect Effect, Span Span) {
     /// <summary>Parameter names for named calls, or null if positional.</summary>
     public Seq<string>? Names { get; init; }
+    /// <summary>Which views that it is given it may keep (<see cref="FunctionSymbol.Keeps"/>), or null if it counts as keeping all.</summary>
+    public Seq<KeptView>? Keeps { get; init; }
     /// <summary>Reason this external cannot be called from shaders, or null.</summary>
     public string? OutsideGpu { get; init; }
 }

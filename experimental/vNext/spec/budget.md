@@ -7,7 +7,7 @@ budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }
 ```
 
 The composer enforces `cpu` (§3, `BUD01`) and `gpu` (§4, `BUD02`).
-`bake`, tick, and frame targets are recorded without enforcement. Plans store no tick estimate; only `puckc compose` and `puckc prices` compute one.
+`bake`, tick, and frame targets are recorded without enforcement. `puckc run <world> --frames n` prints what a frame takes on the card at hand beside the frame target ([passes](frame.md#7-the-time-of-each-pass)). Plans store no tick estimate; only `puckc compose` and `puckc prices` compute one.
 
 ## 2. The plan's budget section
 
@@ -27,9 +27,9 @@ Node plans zero `cpu`, `gpu`, `bake`, needs, and `targets`; entry `worlds: [T; N
 
 **Tick time.** A world's tick sums its scheduled module instances; the longest estimate also governs questions from other worlds.
 - [Cost.cs](../bootstrap/Compiler/Products/Cost.cs) computes longest (rare paths + full-width quotients) and usual (typical paths + quotient widths) estimates under plan bindings, view lengths, and iteration limits.
-- Unbounded loops whose upper bound may exceed 200 are estimated at 100 and 200 iterations. Data-ended loops (e.g. `Integers.gcd`) charge one misprediction at exit and report per-iteration time separately. Foreign/indirect calls count call overhead only.
+- A loop with no limit the compiler knows, one that is only the range of its counter's type included, gets no invented number: its function is estimated at 100, 200 and 300 iterations and reads `6.3 + 9.1 each` (a time and one per element), or `5320.0 at 100 each` where such loops nest and no element costs what the one before did. `no limit known` stands where even that gives no time: recursion without a depth, a time past a second at 100 iterations, a world tick that runs such a loop. The board, `puckc facts`, the reference and a world's plan use the same words. Data-ended loops (e.g. `Integers.gcd`) charge one misprediction at exit and report per-iteration time separately. Foreign/indirect calls count call overhead only.
 - [Pipeline.cs](../bootstrap/Compiler/X64/Pipeline.cs) models target cores ([Zen 2](../bootstrap/Compiler/X64/Zen2.cs) baseline, [Zen 4](../bootstrap/Compiler/X64/Zen4.cs) upper) assuming L1 hits, adding 30% of misprediction cost on unresolved [`guessed` branches](pir.md#3-instructions-and-the-text-form) (excluding counted loop exits) at 2/7 ns per cycle, saturating at `u64.MAX`. Each estimate averages across dispatch-group start alignments.
-- `prices/measured` checks the model against [best.txt](best.txt) / [best.puck](best.puck) (Steam Machine measured with trained branch prediction).
+- `prices/measured` checks the model against [best.txt](best.txt) / [best.puck](best.puck) (Steam Machine measured with trained branch prediction). It compares only rows whose function still has the machine code that was timed, which the row names, and lists the others as to be timed again; fewer than 15 comparable rows fail it.
 - Multi-core loops ([plan.md](plan.md#loops-on-several-cores)) count as single-core for admission; the timing baseline adds a second 4-core line charging 10 µs wake latency on three helpers.
 
 **Workload blocks.** Each [`workload` block](lang.md#what-a-function-usually-gets) estimates its specialized copy with literal arguments compiled in (keeping any per-element longest rate).

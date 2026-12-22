@@ -33,6 +33,7 @@ export struct Type {
 }
 /// Layout descriptor type tag. Unsigned integers use an "n" prefix, signed integers an "s" prefix, then bit width.
 export enum Kind: u32 {
+  none = 0             /// no type yet, as new room says it
   truth = 1 n8 = 2 s8 = 3 n16 = 4 s16 = 5 n32 = 6 s32 = 7 n64 = 8 s64 = 9 n128 = 22 s128 = 23 unit64 = 25
   n256 = 28 s256 = 29
   float16 = 13 float32 = 14 fixed64 = 10 fixed32 = 11 snorm16 = 12 vector = 16 array = 17 record = 18 pool = 19
@@ -197,7 +198,8 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Fault {
   let bounded = tag & 255 == 26
   let factual = tag == 27                 // A struct that says facts of its members, which follow it.
   let kind = if bounded then tag >> 8 else if factual then 18 else tag
-  let known = Kind(kind) else { return if r.cut then .cut else .kind }
+  let known = Kind(kind) else .none
+  if known == .none { return if r.cut then .cut else .kind }
   one.from = wrap(length(v.text) - length(r.rest))
   one.bounds = 0
   one.facts = 0
@@ -266,7 +268,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Fault {
         let number = r.long()
         if number == 0 { one.zeros = true }
         if number != one.count { one.names = lists }
-        one.count = wrap(one.count + 1)
+        wrap(one.count += 1)
         pass_names(r = &r)
         if form >= 2 and list == 0 {
           let inner = held(r = &r)
@@ -343,7 +345,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Fault {
   let all = Measures.closed(members = members) else { return .size }
   one.bytes = all.bytes
   one.align = all.align
-  one.depth = wrap(one.depth + 1)
+  wrap(one.depth += 1)
   if factual {
     one.facts = wrap(length(v.text) - length(r.rest))
     if not pass_facts(r = &r, bytes = one.bytes) { return .kind }
@@ -353,13 +355,17 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Fault {
   return if one.depth > deepest then .deep else .none
 }
 
+// The most numbers that a fact adds up. [pass_facts] refuses a descriptor with more, and those who read the facts of an
+// opened one stop there, so that their time has a limit.
+const most_terms: u32 = 4
+
 // Reads past the facts of a struct of [bytes], and returns whether each names numbers within it.
 fn pass_facts(r: &Reader.Cursor, bytes: u32) -> bool {
   let count = r.half()
   for i in 0..count {
     r.skip(16)
     let terms = r.half()
-    if terms == 0 or terms > 4 { return false }
+    if terms == 0 or terms > most_terms { return false }
     for k in 0..terms {
       let one = term(r = &r)
       if one.bytes == 0 or one.bytes > 8 or one.at + one.bytes > bytes { return false }
@@ -401,9 +407,9 @@ export fn kept(facts: [u8], block: [u8]) -> bool {
     let low = r.long()
     let high = r.long()
     var sum: i128 = wrap((u128(high) << 64) | low)
-    for k in 0..r.half() {
+    for k in 0..min(r.half(), most_terms) {
       let one = term(r = &r)
-      sum = wrap(sum + number_at(block = block, one = one) * one.times)
+      wrap(sum += number_at(block = block, one = one) * one.times)
     }
     if sum > 0 { return false }
   }
@@ -416,7 +422,7 @@ export fn renew(facts: [u8], block: &[u8], start: [u8]) {
   r.open(facts)
   for i in 0..r.half() {
     r.skip(16)
-    for k in 0..r.half() {
+    for k in 0..min(r.half(), most_terms) {
       let one = term(r = &r)
       let from = start[one.at..] else { return }
       let part = from[0..one.bytes] else { return }
@@ -530,7 +536,7 @@ export fn advance(w: &Walk) -> bool {
       w.depth = depth - 1
       continue
     }
-    level.left = wrap(level.left - 1)
+    wrap(level.left -= 1)
     let whole = types[level.type] else { return false }
     var type = whole.of
     var at = level.at
@@ -538,11 +544,11 @@ export fn advance(w: &Walk) -> bool {
       let part = field(r = &level.fields)
       level.key = part.key
       type = part.type
-      at = wrap(at + part.offset)
+      wrap(at += part.offset)
     }
     if whole.kind == .named {
       type = level.inner
-      at = wrap(at + whole.room)
+      wrap(at += whole.room)
     }
     let one = types[type] else { return false }
     if whole.kind == .array or whole.kind == .pool {

@@ -74,7 +74,7 @@ public sealed partial class ReferencePages {
         }
     }
 
-    readonly Dictionary<(Page, string, ulong?), Cost> priced = [];
+    readonly Dictionary<(Page, string, bool, ulong?, double?), Cost> priced = [];
 
     readonly Dictionary<(Cost, string, bool), ulong> times = [];
     readonly Dictionary<(Page, string), X64.MachineCode> separate = [];
@@ -86,9 +86,10 @@ public sealed partial class ReferencePages {
     }
 
     /// <summary>Returns a cached estimator that selects the slowest implementation of each imported interface function by usual time.</summary>
-    /// <param name="elements">Iterations for unknown loops, or null to keep their limits.</param>
-    Cost Priced(Page page, string function, ulong? elements = null) {
-        if (!priced.TryGetValue((page, function, elements), out var cost)) {
+    /// <param name="elements">Iterations for unknown loops, and <paramref name="turns"/> for those that end by their data, or null to keep their limits.</param>
+    /// <param name="longest">Whether it is asked for the longest call: what <see cref="Cost.IsUnknown"/> and <see cref="Cost.IsTurned"/> then say is of that alone.</param>
+    Cost Priced(Page page, string function, bool longest, ulong? elements = null, double? turns = null) {
+        if (!priced.TryGetValue((page, function, longest, elements, turns), out var cost)) {
             // Compile separately if the image omits this function, e.g. after inlining.
             var image = page.Machine;
             if (image is null || !image.Functions.Any(f => f.Name == function)) {
@@ -97,25 +98,22 @@ public sealed partial class ReferencePages {
                     separate.Add((page, function), image);
                 }
             }
-            priced.Add((page, function, elements), cost = new(image, X64.Zen2.Core) {
-                Elements = elements, Others = e => page.Imports.Where(p => p.Symbol is { } s && (s.Name == e.Library || s.Implements == e.Library)).Select(p => Priced(p, e.Symbol, elements)).MaxBy(c => Time(c, e.Symbol, false)),
-            });
+            Cost? Slowest(Pir.External e) {
+                var made = page.Imports.Where(p => p.Symbol is { } s && (s.Name == e.Library || s.Implements == e.Library)).Select(p => Priced(p, e.Symbol, longest, elements, turns)).ToList();
+                return made.Count > 1 ? made.MaxBy(c => Time(c, e.Symbol, false)) : made.FirstOrDefault();
+            }
+            priced.Add((page, function, longest, elements, turns), cost = new(image, X64.Zen2.Core) { Elements = elements, Turns = turns, Others = Slowest });
         }
         return cost;
     }
 
+    /// <summary>The time of a call in the words of the board (<see cref="CallTime"/>), and the estimator that made it, with <see cref="Cost.Few"/> elements for a loop without a limit.</summary>
     (Cost Cost, string Time) Estimate(Page page, string name) {
-        var cost = Priced(page, name);
-        ulong At(bool longest) => Time(cost, name, longest);
-        var usual = At(false);
-        if (!cost.IsUnknown) {
-            var longest = At(true);
-            if (!cost.IsUnknown) return (cost, Told(usual, longest));
-        }
-        (cost, var more) = (Priced(page, name, Cost.Few), Priced(page, name, Cost.Many));
-        ulong Each(bool longest) => (Time(more, name, longest) - At(longest)) / (Cost.Many - Cost.Few);
-        ulong Call(bool longest) => At(longest) - Math.Min(Cost.Few * Each(longest), At(longest));
-        return (cost, Each(true) > 0 ? $"{Told(Call(false), Call(true))}, plus {Told(Each(false), Each(true))} per element" : Told(At(false), At(true)));
+        CallTime Of(bool longest) => CallTime.Of((elements, turns) => (Priced(page, name, longest, elements, turns) is var cost ? Time(cost, name, longest) : 0, cost.IsUnknown, cost.IsTurned));
+        var usual = Of(false);
+        var longest = Of(true).AtLeast(usual);
+        var (first, last) = (usual.Text(Told), longest.Text(Told));
+        return (Priced(page, name, false) is { IsUnknown: false } cost ? cost : Priced(page, name, false, Cost.Few), first == last ? first : $"{first}, longest {last}");
     }
 
     IEnumerable<(FunctionSymbol Function, bool Called)> Versions(string name, ModuleSymbol several) {
@@ -130,13 +128,7 @@ public sealed partial class ReferencePages {
         return f.Effect.HasFlag(Pir.Effect.Gpu) ? kind : $"{kind} ({Estimate(page, f.Name).Time})";
     }
 
-    static string Told(ulong usual, ulong longest) {
-        var first = Told(usual);
-        var last = Told(Math.Max(usual, longest));
-        return first == last ? first : $"{first}, longest {last}";
-    }
-
-    static string Told(ulong picoseconds) => picoseconds switch { ulong.MaxValue => "unbounded time", < 1_000_000 => $"{picoseconds / 1e3:0.#} ns", < 1_000_000_000 => $"{picoseconds / 1e6:0.#} us", < 1_000_000_000_000 => $"{picoseconds / 1e9:0.#} ms", _ => $"{picoseconds / 1e12:0.#} s" };
+    static string Told(double nanoseconds) => nanoseconds switch { < 1e3 => $"{nanoseconds:0.#} ns", < 1e6 => $"{nanoseconds / 1e3:0.#} us", < 1e9 => $"{nanoseconds / 1e6:0.#} ms", _ => $"{nanoseconds / 1e9:0.#} s" };
 
     /// <summary>Maximum number of standard-library doc matches printed by <see cref="Ask"/>.</summary>
     const int MostTold = 6;
@@ -251,7 +243,7 @@ public sealed partial class ReferencePages {
                     foreach (var d in (n.Page.Loops?.Value ?? []).Where(d => d.Function.Name.Split(FunctionSymbol.Made)[0] == name).DistinctBy(d => d.Loop.Mark.At)) {
                         string Line(int at) => $"{Where(n.Page, at)}  {of.Text[at..].Split('\n')[0].TrimEnd()}";
                         if (d.Why is null) {
-                            say($"  Runs on several cores, {d.Grain} {(d.Grain == 1 ? "step" : "steps")} at a time ({Told(d.Time)} for {d.Loop.Bound} steps on one):\n    {Line(d.Loop.Mark.At)}");
+                            say($"  Runs on several cores, {d.Grain} {(d.Grain == 1 ? "step" : "steps")} at a time ({Told(d.Time / 1e3)} for {d.Loop.Bound} steps on one):\n    {Line(d.Loop.Mark.At)}");
                         } else {
                             say($"  Runs on one core, as {d.Why}:\n    {Line(d.Because.Mark.At > 0 ? d.Because.Mark.At : d.Loop.Mark.At)}");
                         }

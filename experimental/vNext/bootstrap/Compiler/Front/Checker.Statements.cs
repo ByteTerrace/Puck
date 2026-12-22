@@ -268,25 +268,7 @@ public sealed partial class Checker {
             StateKept(Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), $"where {(own is null ? $"`{f.Name}`" : FunctionSymbol.Said(f.Name))} ends", own);
         }
         if (f.Effect.HasFlag(Effect.Sim) || f.Body.Count > 0 && said.Count > 0) {
-            Escapes.Check(f, (at, problem) => Error("E011", said.TryGetValue(at, out var span) ? span : block.Span, at switch {
-                Leave => new("Returned value may contain a view of a local `stack` buffer") {
-                    Note = "Stack buffers are freed when this function returns.",
-                    Help = "Use caller-provided storage instead.",
-                },
-                MemoryWrite => new("A view of a local `stack` buffer may reach longer-lived storage") {
-                    Note = "Stack buffers are freed when this function returns.",
-                    Help = "Store the view only in storage local to this function, or use caller-provided storage.",
-                },
-                Invoke => new("Call may store a view of a local `stack` buffer into storage that outlives this function") {
-                    Note = "Stack buffers are freed when this function returns.",
-                    Help = "Pass a local destination buffer or caller-provided storage.",
-                },
-                Handed => new("A view of a `stack` buffer made in this block may outlive it") {
-                    Note = "The block's buffers are freed each time it ends.",
-                    Help = "Make the buffer before the call.",
-                },
-                _ => new(problem),
-            }, Stand(said.TryGetValue(at, out var where) ? where : block.Span, "")));
+            f.Walked = new(f.Body, new Dictionary<object, Span>(said, ReferenceEqualityComparer.Instance), block.Span);
         }
         if (ends) {
             HeldPlaces.Check(f, (span, place, name) => Error("E014", span, name.Length == 0 && place.Of is Ty.Population ? new($"`{place.Text.TrimStart('&')}` may be gone when the call runs: what else it is given may remove members") {
@@ -959,6 +941,7 @@ public sealed partial class Checker {
             return variable.Type.IsUnknown ? null : new Declare(variable);
         }
         flow.Assign(variable);
+        if (type is null && !quietly && value.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && WidthOf(valueNode!.Value) is { } own) ownWidths[variable] = own;
         return value.Type.IsUnknown || variable.Type.IsUnknown ? null : Written(Whole(variable), value);
     }
 
@@ -1167,17 +1150,20 @@ public sealed partial class Checker {
     /// </summary>
     /// <remarks>Downgrades trust from <see cref="Trust.Fix"/> to <see cref="Trust.Suggestion"/> when the target contains a call, since duplicating it would repeat side effects.</remarks>
     Edit[] Lengthened(Syntax s, Edit[] fix) {
-        var (place, value) = (s.Nodes[0], s.Nodes[1]);
-        var right = value.Nodes[^1];
+        var (place, value, sum) = (s.Nodes[0], s.Nodes[1], s.Sum!.Value);
+        var right = sum.Nodes[^1];
         if (fix.All(e => e.Span.Start >= right.Span.Start || e.Span.Start == s.Span.Start && e.Text.Length == 0)) {
             return fix;
         }
         if (fix is not [var only]) {
             return [];
         }
-        var tail = $" {value.TextOf(value.Operator!.Value)} {(right.Kind is SyntaxKind.Binary or SyntaxKind.Conditional ? $"({right.Text})" : right.Text)}";
-        var now = only.Span == value.Span ? only.Text.Replace(value.Text, place.Text + tail, StringComparison.Ordinal)
-            : only.Span.End <= place.Span.End ? place.Text[..(only.Span.Start - place.Span.Start)] + only.Text + place.Text[(only.Span.End - place.Span.Start)..] + tail : null;
+        var tail = $" {sum.TextOf(sum.Operator!.Value)} {(right.Kind is SyntaxKind.Binary or SyntaxKind.Conditional ? $"({right.Text})" : right.Text)}";
+        // The call around the sum stays, unless the edit is of the call.
+        string Cut(string text) => value.Text.Replace(sum.Text, text, StringComparison.Ordinal);
+        var now = only.Span == value.Span ? only.Text.Replace(sum.Text, place.Text + tail, StringComparison.Ordinal)
+            : only.Span == sum.Span ? Cut(only.Text.Replace(sum.Text, place.Text + tail, StringComparison.Ordinal))
+            : only.Span.Start >= place.Span.Start && only.Span.End <= place.Span.End ? Cut(place.Text[..(only.Span.Start - place.Span.Start)] + only.Text + place.Text[(only.Span.End - place.Span.Start)..] + tail) : null;
         return now is null ? [] : [new(value.Span, $"{place.Text} = {now}", place.Holds(SyntaxKind.Invoke) && only.Trust == Trust.Fix ? Trust.Suggestion : only.Trust)];
     }
 
@@ -1317,7 +1303,8 @@ public sealed partial class Checker {
         if (root.Kind != SyntaxKind.Name) {
             if (!Unsaid(s)) {  // Skip if the base type came from a module that failed to check.
                 Error("N011", s.Span, new("Assignment target must be a state field, `var`, or memory location") {
-                    Help = "Assign to a `var`, a state field in `begin`, `tick`, or `migrate`, or writable memory.",
+                    Help = root is { Kind: SyntaxKind.Element, Nodes: [var of, _] } && Quietly(of, null).Type.Pir is { IsVector: true }
+                        ? $"Assign a lane by its name, such as `{of.Text}.x`." : "Assign to a `var`, a state field in `begin`, `tick`, or `migrate`, or writable memory.",
                 }, Stand(statement.Span, ""));
             }
             return null;

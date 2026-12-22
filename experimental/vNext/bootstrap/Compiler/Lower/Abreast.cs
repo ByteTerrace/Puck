@@ -40,13 +40,13 @@ public sealed class Abreast {
     public static Function Run(Module module, Function f) {
         if (!Rewrite.All(f.Body).Any(i => i is Loop l && Fits(l))) return f;
         // Threaded exits leave a condition where its answer is known, and value numbering drops the checks that hold anyway and hoists what each step would work out again.
-        var clean = Values.Run(module, Exits.Run(f), told: true);
+        var clean = Rows.Numbered(module, f, Passes.Thread | Passes.Told);
         var pass = new Abreast(module, clean);
         var made = pass.Of(clean.Body);
         return pass.turned ? f with { Body = Named(made) } : f;
     }
 
-    /// <summary>The same region with other names for what <see cref="Exits"/> and <see cref="Values"/> named: both run again on this function, and count from the start again.</summary>
+    /// <summary>The same region with other names for what <see cref="Rows.Joined"/> and <see cref="Values"/> named: both run again on this function, and count from the start again.</summary>
     static Region Named(Region r) {
         static Value Other(Value v) => v with { Name = v.Name.Replace("~", "~b", StringComparison.Ordinal) };
         return new(r.Params.Select(Other).ToArray(), r.Body.Select(i => Rewrite.Map(i, Other, Other, Named)).ToArray());
@@ -62,7 +62,7 @@ public sealed class Abreast {
 
     /// <summary>Whether <paramref name="l"/> is an innermost loop that may have enough steps, reads and writes numbers of one size, and leaves something.</summary>
     static bool Fits(Loop l) => Rewrite.All(l.Body).ToList() is var all && Each(all) is { } each && (l.Bound == 0 || l.Bound >= 32 / each.Size) && (l.Results.Count > 0 || all.Exists(i => i is Pir.Store))
-        && all.TrueForAll(i => i is Load or Pir.Store or If or Yield or Next || Values.IsExpression(i));
+        && all.TrueForAll(i => i is Load or Pir.Store or If or Yield or Next || Rewrite.IsExpression(i));
 
     Region Of(Region r) {
         var made = new List<Instr>();
@@ -298,7 +298,7 @@ public sealed class Abreast {
         var next = Of(Arith.Add, index, Constant(1, step), step);
         var more = Truth(v => new Compare(v, Cmp.Lt, next, Constant((int)l.Bound, step)), step);
         if (last.While is { } stays) {
-            // As the front end writes a loop that a step may leave, so that `Exits` sees where it goes then.
+            // As the front end writes a loop that a step may leave, so that `Regions.thread` sees where it goes then.
             var (goes, at, no) = (Named("is", PType.Bool), Named("n", PType.U32), Constant(false, out var never));
             step.Add(new Yield(new[] { more, next }));
             body.Add(new If(new[] { goes, at }, stays, Plain(step), Plain([never, new Yield(new[] { no, index })])) { Mark = l.Mark });
@@ -588,7 +588,7 @@ public sealed class Abreast {
                     }
                     case If x: Both(x); break;
                     default:
-                        if (!Values.IsExpression(i)) throw new Unfit();
+                        if (!Rewrite.IsExpression(i)) throw new Unfit();
                         break;                                                                                  // worked out where it is asked for
                 }
             }
@@ -679,7 +679,7 @@ public sealed class Abreast {
         }
 
         /// <summary>Whether every step finds the same value.</summary>
-        bool Fixed(Value v) => !steps.Inside(v) || steps.Maker(v) is { } i && Values.IsExpression(i) && i.Uses.All(Fixed);
+        bool Fixed(Value v) => !steps.Inside(v) || steps.Maker(v) is { } i && Rewrite.IsExpression(i) && i.Uses.All(Fixed);
 
         /// <summary>A value that every step shares, worked out once. Here it may be worked out where no step does, so it claims nothing.</summary>
         Value Scalar(Value v) {

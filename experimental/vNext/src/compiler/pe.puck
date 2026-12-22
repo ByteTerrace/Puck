@@ -119,8 +119,7 @@ struct File {
 
 // Room for a file that is to be made.
 positional fn opened(from: &Memory.Source) -> &[File]? {
-  let own = room([u8; size(File)], &from) else { return none }
-  let all = view_from_pointer(&[File], address(own), 1)
+  let all = room([File; 1], &from) else { return none }
   all[0].at = page
   return all
 }
@@ -142,7 +141,7 @@ positional fn end(f: &File) {
 positional fn next(f: &File, name: [u8], traits: Traits) -> u32 {
   f.end()
   f.sections[f.count] = Section(
-    name = (load(u64, name) else 0),
+    name = load(u64, name) else 0,
     at = clamp(f.at),
     offset = clamp(f.tape.used),
     traits = traits,
@@ -213,7 +212,7 @@ positional fn put_imports(f: &File, image: &Executables.Image, slots: &Executabl
       for k in 0..length(imports) {
         if (library[k] else 0) != l { continue }
         if round == 0 { slots.places[k] = f.place() else { return } }
-        t.put_low((f.symbol_at[k] else 0), 8)
+        t.put_low(f.symbol_at[k] else 0, 8)
       }
       t.skip(8)
     }
@@ -224,9 +223,9 @@ positional fn put_imports(f: &File, image: &Executables.Image, slots: &Executabl
   for l in 0..length(libraries) {
     t.put_low(wrap(i64(row + rows)), 4)              // Where its names lie
     t.skip(8)                                        // No time and no chain
-    t.put_low((f.library_at[l] else 0), 4)           // Where its own name does
+    t.put_low(f.library_at[l] else 0, 4)           // Where its own name does
     t.put_low(wrap(i64(row)), 4)                     // Where its slots do
-    row = wrap(row + 8 * (u64(count(for home in library where home == l)) + 1))
+    wrap(row += 8 * (u64(count(for home in library where home == l)) + 1))
   }
   t.skip(20)
   f.imports = f.since(libraries_at)
@@ -249,7 +248,7 @@ positional fn put_identity(f: &File, who: &Resources.Identity) {
   if who.file != "" {
     let at = f.next(".rsrc\0\0\0", .data | .read)
     let t = stack(Executables.Tape)
-    t.to = &f.tape.to[f.tape.used..] else &f.tape.to[0..0]
+    t.to = &f.tape.to[f.tape.used..] else []
     Resources.write(t = &t, who = &who, at = at)
     f.tape.skip(t.used)
     f.resources = f.since(at)

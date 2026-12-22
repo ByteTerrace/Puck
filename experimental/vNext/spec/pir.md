@@ -110,14 +110,14 @@ Module items appear after push blocks and before functions in this order:
 
 `atomic.exchange`, `atomic.add` (mod `2^w`), and `atomic.swap_if` require naturally aligned `u32`/`u64`, return the old value, and are sequentially consistent (`xchg`, `lock xadd`, `lock cmpxchg` on ISA 1).
 In `node` code, aligned 1/2/4/8-byte plain `load`/`store` preserve x86-TSO ordering (loads never pass loads, stores never pass stores/loads; only loads may pass earlier stores to different addresses, never across atomics).
-Exception: [Lanes](../bootstrap/Compiler/Lower/Lanes.cs) coalesces four adjacent `u32`/`u64` loads/stores used solely as `u32x4`/`u64x4` lanes into one unordered vector access.
+Exception: [`Packed.widen`](../src/compiler/packed.puck) coalesces four adjacent `u32`/`u64` loads/stores used solely as `u32x4`/`u64x4` lanes into one unordered vector access.
 
 ### 3.5 Integers of 128 bits, and longer ones
 
 Values max at 128 bits; `u256`/`i256` lower to four `u64` words low-first ([WideIntegers](../bootstrap/Compiler/Lower/WideIntegers.cs)).
 `mul.wide`, `clmul`, `crc32`, `bits.deposit`, `bits.extract`, `add.carry`, and `sub.borrow` work in every non-`gpu` effect.
-On ISA 2, `bits.deposit`/`bits.extract` emit `pdep`/`pext`; on ISA 1 (Zen 2 microcode), [Deposits](../bootstrap/Compiler/Lower/Deposits.cs) emits plain ops for constant masks or a branchless loop for dynamic masks.
-On ISA 2, [Tables](../bootstrap/Compiler/Lower/Tables.cs) emits internal `%x = bits.table t, %a, %b, %c` (`vpternlog`) over `u32x4`/`u64x4`/32B vectors (verified by `x86/tables`). Preserve carry `bool` across flag-clobbering ops.
+On ISA 2, `bits.deposit`/`bits.extract` emit `pdep`/`pext`; on ISA 1 (Zen 2 microcode), [`Deposits.lower`](../src/compiler/deposits.puck) emits plain ops for constant masks or a branchless loop for dynamic masks.
+On ISA 2, [`Packed.tabulate`](../src/compiler/packed.puck) emits internal `%x = bits.table t, %a, %b, %c` (`vpternlog`) over `u32x4`/`u64x4`/32B vectors (verified by `x86/tables`). Preserve carry `bool` across flag-clobbering ops.
 
 ### 3.6 Steps not every processor has
 

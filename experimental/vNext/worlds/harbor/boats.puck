@@ -23,10 +23,10 @@ fn mud(boat: u32 in 0..count) -> fixed64 { return boat * 0.5 - 1 }
 tick {
   for i in 0..crew {
     if let caught = rods[i].answer {
-      hold = sat(hold + caught)
+      sat(hold += caught)
       busy[i] = caught
     } else {
-      busy[i] = sat(busy[i] - 1)
+      sat(busy[i] -= 1)
     }
   }
   let water = sea else { return }      // No tide has reached this world yet.
@@ -35,7 +35,7 @@ tick {
     let boat = i % count
     if height[boat] == mud(boat = boat) or busy[i] > 0 { continue }
     // Nobody casts again before the sea has answered them.
-    if rods[i].ask(size = i % 5 + 1) { casts = wrap(casts + 1) }
+    if rods[i].ask(size = i % 5 + 1) { wrap(casts += 1) }
   }
 }
 

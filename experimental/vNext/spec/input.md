@@ -70,7 +70,7 @@ The channel tool signs leases. Local resume uses only the checkpoint.
 ```
 lease body  = tag("puck.lease.v1") ‖ world[32] ‖ u32 epoch ‖ holder[32] ‖ u64 from tick ‖ checkpoint[32] ‖ previous lease[32]
 lease       = lease body ‖ signer[32] ‖ str scheme ‖ u32 n ‖ sig[n]        (ecdsa-p384-sha384, n = 96)
-checkpoint  = "puck.checkpoint.v4" zero-padded to 20 ‖ u32 epoch ‖ u64 tick ‖ u64 moment ‖ identity[144] ‖ chain[32] ‖ plan[32] ‖ state[16] ‖ snapshot[32]        (296 bytes)
+checkpoint  = "puck.checkpoint.v5" zero-padded to 20 ‖ u32 epoch ‖ u64 tick ‖ u64 moment ‖ u64 quiet ‖ identity[144] ‖ chain[32] ‖ plan[32] ‖ state[16] ‖ snapshot[32]        (304 bytes)
 ```
 
 Sign only the body. Hash the entire signed lease. Apply the
@@ -136,8 +136,8 @@ round(40, a)      T?   record       (`none` before the first sample; the value b
 ### Asking for a function
 
 A port that asks has one or more **places**, as many as the module's input declares, and each
-place has one question at a time. An **asker** is one place of one world. The deciding world has a
-row for each asker, up to the range of the function's `asker` parameter.
+place has one question at a time. An **asker** is one place of one world. The deciding world has as
+many rows as the range of the function's `asker` parameter, and an asker has one while it needs it.
 
 ```
 ask, in the asking world                     row, in the deciding world
@@ -164,14 +164,17 @@ redeclaration of a port.
 2. At its next instant the deciding world takes questions with `asked > decided`,
    grouped by function. Shuffle each group each tick so no asker always comes first.
    Use Fisher–Yates with the low 64 bits of XXH3-128 over the deciding world's ID,
-   tick and list index (both `u64`). Each new asker keeps the first free row.
-   Its index is `asker`. With no row, wait.
+   tick and list index (both `u64`). A new asker gets a row, whose index is `asker`. With no row, wait.
 3. A script takes only the first question while idle. Other questions wait even
    if sealed together. Keep `runs` until the tick in which the script returns.
    If an edit stops it, clear `runs` and set `decided` to the question number
    minus one so the question comes again.
 4. At its next instant the asker accepts a matching decision (`decided == asked`)
    with a result if required. Copy the number to `answered` and clear `waits`.
+
+A row has to stay only from the decision until its asker has the answer. A new asker gets
+a free row first, then one of a world that is gone, then any other that need not stay.
+The input names the row, and a row that is given away keeps nothing of its last asker.
 
 The next question acknowledges the last answer. At equal rates a question from tick `t`
 normally gets its answer at `t + 2`. A question waits across saves if the peer stops
@@ -191,8 +194,9 @@ SHA-256(tag("puck.started.v1") ‖ maker ‖ u32 length of source ‖ u32 place 
   and resumes ticking when no port starts worlds from it.
 - The first tick comes with the [next instant](#4-lease-and-checkpoint) of its own rate. Fixed runs wait for preparation.
   Live play may defer the start for lack of space or when worlds use over 75% of the time.
-- Resolve ports through the maker and its ancestors first, then standalone worlds.
-- Stop ticking on the answer. Remove the world and its descendants when the question closes.
+- Resolve ports and asks through the maker and its ancestors first, then standalone worlds.
+- Stop ticking on the answer. Remove the world and its descendants when the question closes,
+  and with them the questions that they have open.
 
 The first save adds the world to the [index](release.md#4-the-install-record-and-the-selector).
 The save in which the maker no longer has the question takes it out.
@@ -204,6 +208,36 @@ The save in which the maker no longer has the question takes it out.
 | No such open question | Present | Remove the world |
 
 If the maker cannot run, keep the saves and wait. A recording still plays alone.
+
+### A world for each key
+
+A question to a world [with a key](lang.md#ports) goes to the world whose nonce is the
+first 16 bytes of this digest. The key is the parameter's bytes in the question. The
+maker is the standalone world of the family, which serves as a pattern as above.
+
+```
+SHA-256(tag("puck.keyed.v1") ‖ key)
+```
+
+The first question with a key starts its world as `new` does. This world stays after
+the answer. The asker keeps no route to it: the question names it.
+
+Once no question to it has been open for as long as its family says (`for 300 seconds` behind
+the key, 60 s without it; `quiet` of its checkpoint counts the ticks) and it waits for no answer itself, the world rests: it ticks no more. The next
+save marks it as asleep in the [index](release.md#4-the-install-record-and-the-selector),
+and then the node gives back its memory and its place in the table. A launch does not run
+a world that is asleep, however many there are.
+
+The next question with its key wakes it. It goes on from its last tick, with the first
+instant after the question, whether it was still in memory or not, so its own ticks tell
+it nothing of how long it slept. Its place as an asker of others can have gone to another
+world meanwhile. It takes the plan of today as a world of the boot does, one
+[edit after the other](plan.md#6-migration-programs) if it slept through several. As long as it
+cannot, it runs on the plan that it has, and the edits of the others do not wait for it.
+If the others fell back to the save before (§4) and it was saved after that, it does too.
+If its own newest save is damaged, it goes on from the one before. The others cannot go back
+with it as they do at a launch, so they keep the answers that it gave after that. If both are
+damaged, it does not start, its questions wait, and its entry stays for the day the files are back.
 
 ### Handing a thing over
 

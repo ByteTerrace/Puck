@@ -208,8 +208,8 @@ export fn divide(n: [u64], d: [u64], quotient: &[u64], remainder: &[u64]) -> boo
     for _ in 0..2 {
       if rest >> 64 != 0 { break }
       if mul_wide(guess, v2) <= ((rest << 64) | u128(word(remainder, j + dn - 2))) { break }
-      guess = wrap(guess - 1)
-      rest = wrap(rest + u128(v1))
+      wrap(guess -= 1)
+      wrap(rest += u128(v1))
     }
     // Takes the guess times the divisor away, and adds the divisor back once if that went below zero.
     var carry: u64 = 0
@@ -223,7 +223,7 @@ export fn divide(n: [u64], d: [u64], quotient: &[u64], remainder: &[u64]) -> boo
     let last = sub_borrow(a = high, b = carry, borrow = false)
     remainder[j + dn] = last.difference else { return false }
     if last.borrow {
-      guess = wrap(guess - 1)
+      wrap(guess -= 1)
       var back = false
       for i in 0..dn {
         let v = shifted(of = d, at = i, from = from)

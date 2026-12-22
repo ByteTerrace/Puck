@@ -4,6 +4,9 @@ namespace Puck.Pir;
 
 /// <summary>Transforms PIR instructions by remapping values and regions for copying or renaming passes.</summary>
 public static class Rewrite {
+    /// <summary>Tests for an expression without side effects or mutable reads. Moving it must preserve its operand and range proofs.</summary>
+    public static bool IsExpression(Instr i) => i is Const or Binary or Unary or MultiplyWide or MatchLanes or BlendLanes or GatherLanes or Checksum or Deposit or Carry or Compare or Select or Clamp or Conversion or Prove or Construct or Extract or Insert or Lookup or AddressOf or Offset or Indexed;
+
     /// <summary>Returns a copy of <paramref name="i"/> with used values, defined values, and child regions mapped through the supplied callbacks.</summary>
     public static Instr Map(Instr i, Func<Value, Value> use, Func<Value, Value> define, Func<Region, Region> region) {
         Seq<Value> Uses(Seq<Value> values) => values.Select(use).ToArray();

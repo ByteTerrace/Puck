@@ -6,7 +6,7 @@ namespace Puck.Compiler;
 /// <summary>Command-line entry point for <c>puckc</c>.</summary>
 public static class Program {
     const string Usage = """
-        puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--cores k] [--seed s] [--frames]
+        puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--cores k] [--seed s] [--frames [n]]
                                                   [--end low]
                                                   Play the worlds of these paths together and watch edits. --headless
                                                   plays without a window until Ctrl+C. --ticks n advances the fastest
@@ -17,6 +17,8 @@ public static class Program {
                                                   Resume from <dir>/run/<world>[+<world>...].
                                                   --fresh replaces that save. Use --fresh --seed s to repeat a run
                                                   (1 to 32 hex digits). --frames includes healthy 300-frame reports.
+                                                  --frames n draws n frames as fast as the card can, in a window that
+                                                  stays hidden, tells what each pass took on the card, and ends.
                                                   --end low runs the code that every processor can run,
                                                   also where this one has code of its own.
         puckc why <path> <instance.field> --tick n [--seed s] [--deeper] [--against <seed|path>]
@@ -153,7 +155,7 @@ public static class Program {
         var programs = new List<List<string>> { paths };
         var (output, platform, subsystem, fix, json) = ("out", "", "", args is ["format", ..], false);
         var identity = new Dictionary<string, string>(StringComparer.Ordinal);
-        ulong ticks = 0;
+        ulong ticks = 0, drawn = 0;
         uint cores = 0;
         bool deeper = false;
         string? against = null;
@@ -168,7 +170,16 @@ public static class Program {
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
                 case "--fresh" when args[0] == "run": fresh = true; break;
-                case "--frames" when args[0] == "run": frames = true; break;
+                case "--frames" when args[0] == "run":
+                    frames = true;
+                    if (i + 1 < args.Length && ulong.TryParse(args[i + 1], out drawn)) {
+                        if (drawn == 0) {
+                            Console.Error.WriteLine("puckc: --frames requires a positive integer or none");
+                            return 2;
+                        }
+                        i++;
+                    }
+                    break;
                 case "--headless" when args[0] == "run": headless = true; break;
                 case "--deeper" when args[0] == "why": deeper = true; break;
                 case "--against" when args[0] == "why" && i + 1 < args.Length: against = args[++i]; break;
@@ -356,7 +367,11 @@ public static class Program {
                 return 0;
             }
             if (args[0] == "check" && each) return Each(paths);
-            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, seed, ticks, cores, headless || ticks != 0, frames, low, shelf);
+            if (drawn != 0 && (headless || ticks != 0)) {
+                Console.Error.WriteLine("puckc: --frames n needs a window, so it goes with neither --headless nor --ticks");
+                return 2;
+            }
+            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, seed, ticks, cores, headless || ticks != 0, frames && drawn == 0, drawn, low, shelf);
             if (args[0] == "ask" && listing) {
                 return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine, listed), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
             }
@@ -463,11 +478,12 @@ public static class Program {
         foreach (var m in result.Modules.Values) {
             Console.WriteLine($"module {m.Name} {(m.Code is null ? "no image (non-Puck imports require executable linking)" : $"image {m.Image}{(m.UpperImage == m.Image ? "" : $" upper image {m.UpperImage}")}")} interface {m.Interface.Hash} build {m.BuildKey}");
         }
+        static string Tick(ulong longest) => CallTime.Of(longest).Text(n => $"{n:0.0} ns");
         foreach (var w in result.Worlds) {
             Console.WriteLine(w.Plan.Kind == Formats.PlanKind.Node ? $"node {w.World} plan {w.Plan.Hash} (digest in {Path.Combine(output, "w", w.World)}) os {w.Plan.Os.ToString().ToLowerInvariant()}, stack {w.Plan.Budget.StackBytes} bytes, pools (bytes) {string.Join(", ", w.Plan.Budget.Pools.Select(p => $"{p.Name} {p.Bytes}"))}"
-                : $"world {w.World} plan {w.Plan.Hash} (digest in {Path.Combine(output, "w", w.World)}) sim {w.Plan.SimPlan} cpu {w.Plan.Budget.CpuNeed} of {w.Plan.Budget.CpuDeclared} bytes, longest estimated tick {w.Longest(X64.Zen2.Core, 1) / 1000} ns, stack {w.Plan.Budget.StackBytes} bytes");
+                : $"world {w.World} plan {w.Plan.Hash} (digest in {Path.Combine(output, "w", w.World)}) sim {w.Plan.SimPlan} cpu {w.Plan.Budget.CpuNeed} of {w.Plan.Budget.CpuDeclared} bytes, longest estimated tick {Tick(w.Longest(X64.Zen2.Core, 1))}, stack {w.Plan.Budget.StackBytes} bytes");
             foreach (var (key, module, time) in w.Ticks()) {
-                Console.WriteLine($"  {module}{(key == module ? "" : $" of {key}")}: longest estimated tick {time / 1000.0:0.0} ns");
+                Console.WriteLine($"  {module}{(key == module ? "" : $" of {key}")}: longest estimated tick {Tick(time)}");
             }
             foreach (var d in w.Dropped) {
                 Console.WriteLine($"  switching to this plan may drop {d}");

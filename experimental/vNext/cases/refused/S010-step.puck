@@ -1,0 +1,7 @@
+module Bad
+fn f(x: u32, v: [u32]) -> u32 {
+  var a = x
+  // says S010 no edit
+  wrap(a += v[1] else 3)
+  return a
+}

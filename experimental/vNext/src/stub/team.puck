@@ -144,7 +144,7 @@ positional fn drain(word: ptr, hurries: bool) {
   var until: u64 = greatest(u64)
   while seen(word) != 0 unbounded {
     if hurries and load(u64, address(first)) != nothing { until = hurry(from = 1, to = places, until = until) }
-    turns = sat(turns + 1)
+    sat(turns += 1)
     if turns < 1000 { rest() } else { Os.sleep_ms(milliseconds = 0) }
   }
 }

@@ -1,0 +1,884 @@
+/// Gives equal values one name and simplifies what is left: value numbering down the tree of regions (Briggs, Cooper
+/// and Simpson, Value Numbering, 1997), with the rules of [Rules] and what [Facts] knows.
+///
+/// - A step that gives what another one gives that is always run before goes. Loads never do: another thread may write
+/// between them. - A comparison that ranges or the conditions around decide is a constant, and a branch with a known
+/// condition goes. - Addresses become `base + count * scale + past`, of which an instruction adds the most itself. - An
+/// index of a loop that no addressing mode can scale becomes a pointer that the loop carries (Cocke and Kennedy, An
+/// Algorithm for Reduction of Operator Strength, 1977).
+module Values
+import Bits
+import Edited
+import Evaluator
+import Facts
+import Lists
+import Pir
+import Ranges
+import Rules
+
+const nowhere: u32 = Pir.nowhere
+
+// The most pointers that a loop gets: each is one more value for the registers.
+const most_moving: u32 = 3
+// The farthest that is added to an address in one step. Later passes add a little more, and 32 bits have to hold all.
+const far: i64 = 1 << 30
+// How many steps above each other a rule can read, the most values that it is shown, and the room with what it makes.
+const deep: u8 = 4
+const most_shown: u32 = 40
+const most_nodes: u32 = 64
+// How many rules can follow one another from one step on. More would go round in a circle.
+const most_rules: u32 = 100
+
+/// What [number] goes by.
+export struct Given {
+  rules: &[Rules.Term]
+  /// The tables that [Pir.Op.lookup] reads, by their number in [Pir.Step.member], from 1. Each is a part of
+  /// [Edited.Code.numbers].
+  tables: &[Pir.Span]
+  told: bool  /// Whether an offset that says what its result holds stays where it is.
+  /// Whether the one rule is only looked for. No other is tried, and equal steps stay.
+  asks: bool
+}
+
+// A region that is open.
+struct Block {
+  region: u32
+  point: u32                // The step at which the pass is in it.
+  level: u32                // How many loops it stands in.
+  known: u32                // How many facts held before it.
+  condition: u32 = nowhere  // What is known to hold or not in it.
+}
+
+struct Walk { step: u32 before: u32 counters: u32 }
+
+// A value that a loop makes [step] more each turn.
+struct Counter { value: u32 start: Facts.Line step: u64 }
+
+// A pointer that the loop [owner] carries for `base + count * scale`.
+struct Mover { owner: u32 base: u32 count: u32 scale: u64 start: u32 at: u32 step: i64 }
+
+// A step that others can equal, and where it can be read: in [region], the block [depth].
+struct Entry { step: u32 next: u32 hash: u32 region: u32 depth: u32 }
+
+struct Work {
+  facts: Facts.Facts
+  given: Given
+  blocks: Lists.List(Block)
+  walks: Lists.List(Walk)
+  counters: Lists.List(Counter)
+  movers: Lists.List(Mover)
+  levels: &[u32]
+  heads: &[u32]
+  entries: Lists.List(Entry)
+  before: u32               // How many steps there were at first.
+  follow: u32               // How many rules led to this step.
+  around: &[Around]
+}
+
+/// Numbers all values of [c]. For [Given.asks] it puts the places of the rule in [found]: for each how many steps it is
+/// made of, and these, the outermost last, each as its [Pir.Step.mark].
+export positional fn number(c: &Edited.Code, given: &Given, found: &Lists.List(u32)) {
+  let room = &c.room.arena.source
+  let w = stack(Work)
+  w.given = Given(rules = given.rules, tables = given.tables, told = given.told, asks = given.asks)
+  w.levels = room([u32; c.regions.count], &room) else { return }
+  w.heads = room([u32; Bits.ceil_power_of_two(x = max(c.steps.count, 16) % (1 << 24))], &room) else { return }
+  let heads = w.heads
+  for k in 0..length(heads) { heads[k] = nowhere }
+  w.around = room([Around; 1], &room) else { return }
+  w.before = c.steps.count
+  for v in 0..c.values.count { let _ = Edited.put(&w.facts.about, Facts.About(uses = 0), &c.room) }
+  for at in c.order(0) {
+    for v in c.reads(at) { if let about = &w.facts.about.items[v] { wrap(about.uses += 1) } }
+  }
+  c.copies = 0
+  var at = open(&c, &w, 0, 0, 0)
+  while w.blocks.count != 0 and not c.room.full bound nowhere {
+    if at == nowhere {
+      at = close(&c, &w)
+    } else {
+      if let block = &w.blocks.items[inner(&w)] { block.point = at }
+      at = visit(&c, &w, at, &found)
+    }
+  }
+}
+
+// ---- Regions
+
+positional fn open(c: &Edited.Code, w: &Work, region: u32, level: u32, known: u32) -> u32 {
+  let first = c.ends(region).first
+  let _ = Edited.put(&w.blocks, Block(region = region, point = first, level = level, known = known), &c.room)
+  if region < length(w.levels) { w.levels[region] = level }
+  return first
+}
+
+// Opens the side [region] of the branch [at], which runs if its condition is [held].
+positional fn open_side(c: &Edited.Code, w: &Work, at: u32, region: u32, held: bool) -> u32 {
+  let condition = c.read_at(at, 0)
+  let known = w.facts.known.count
+  w.facts.learn(&c, condition, held)
+  let first = open(&c, &w, region, top(&w).level, known)
+  let truth = literal(&c, &w, Pir.single(kind = .bool), if held then 1 else 0, inner(&w))
+  c.replace(condition, truth)
+  if let block = &w.blocks.items[inner(&w)] { block.condition = condition }
+  return first
+}
+
+// The depth of the innermost block.
+positional fn inner(w: &Work) -> u32 { return sat(w.blocks.count - 1) }
+
+positional fn top(w: &Work) -> Block {
+  return w.blocks.get(inner(&w)) else Block(region = 0, point = nowhere, level = 0, known = 0)
+}
+
+// Leaves the innermost region, and gives the step to go on with.
+positional fn close(c: &Edited.Code, w: &Work) -> u32 {
+  let block = w.blocks.pop() else { return nowhere }
+  w.facts.known.count = min(w.facts.known.count, block.known)
+  if block.condition != nowhere { c.replace(block.condition, nowhere) }
+  let owner = (c.regions.get(block.region) else Pir.Region(owner = nowhere)).owner
+  if owner == nowhere { return nowhere }
+  let step = c.step(owner)
+  if step.op == .loop {
+    leave_loop(&c, &w, owner)
+  } else if step.other != 0 {
+    if block.region == step.region { return open_side(&c, &w, owner, step.other, false) }
+    for k in 0..c.give_count(owner) {
+      let result = c.give_at(owner, k)
+      let one = c.end_read(step.region, k)
+      let two = c.end_read(step.other, k)
+      if Facts.is_word(c.type(result)) {
+        w.facts.lies(&c, result, w.facts.range(&c, one).join(w.facts.range(&c, two)))
+      }
+    }
+  }
+  return c.place(owner).after
+}
+
+// ---- Steps
+
+// Looks at the step [at], and gives the one to go on with.
+positional fn visit(c: &Edited.Code, w: &Work, at: u32, found: &Lists.List(u32)) -> u32 {
+  c.settle(at)
+  if at < w.before { w.follow = 0 }
+  let step = c.step(at)
+  let op = step.op
+  let after = c.place(at).after
+  let first = c.read_at(at, 0)
+  let second = c.read_at(at, 1)
+  let result = c.result(at)
+  let type = c.type(result)
+  if op == .nothing {
+    // A branch whose side stands in its place now: this is what that handed on.
+    for k in 0..step.results.count { c.replace(c.give_at(at, k), c.read_at(at, k)) }
+    c.remove(at)
+    return after
+  }
+  if op == .branch {
+    let known = Facts.constant(&c, first) else { return open_side(&c, &w, at, step.region, true) }
+    let taken = if known != 0 then step.region else step.other
+    let ends = c.ends(taken)
+    if taken == 0 {
+      c.remove(at)
+      return after
+    }
+    c.become(at, Pir.Step(), c.reads(ends.last))
+    c.remove(ends.last)
+    let next = c.ends(taken).first
+    c.splice(taken, at)
+    return if next == nowhere then at else next
+  }
+  if op == .loop { return enter_loop(&c, &w, at) }
+  if op == .load or op == .store or op == .exchange or op == .exchange_add or op == .exchange_if {
+    let nth: u32 = if op == .store then 1 else 0
+    var line = line_of(&c, &w, c.read_at(at, nth))
+    line.past = wrap(line.past + wrap(u64(step.number)))
+    let spot = parts(&c, &w, line, 16)
+    if spot.at == nowhere { return after }
+    c.operands.items[u64(c.step(at).operands.at) + nth] = spot.at else { return after }
+    if let row = &c.steps.items[at] { row.number = spot.past }
+    c.changed = true
+    return after
+  }
+  if op == .offset {
+    if step.holds != 0 and w.given.told { return after }
+    if step.holds != 0 { c.become(at, Pir.Step(op = .offset, number = step.number), [first]) }
+    var line = line_of(&c, &w, first)
+    line.past = wrap(line.past + wrap(u64(step.number)))
+    point(&c, &w, at, line)
+    return after
+  }
+  if op == .index {
+    point(&c, &w, at, advanced(&c, &w, at))
+    return after
+  }
+  if op == .address {
+    // It is the same everywhere, and a pointer that a loop carries can start from it.
+    let _ = unique(&c, &w, at, 0)
+    return after
+  }
+  let words = Facts.is_word(type) and Facts.is_word(c.type(first))
+  if op == .convert and words and c.type(first) == type {
+    c.replace(result, first)
+    c.remove(at)
+    return after
+  }
+  let full = Ranges.full(type) else Ranges.Range(low = 1)
+  if op == .prove or (words and (op == .convert or (op == .wrap and w.facts.range(&c, first).within(full)))) {
+    // It has the same bits in its register.
+    set_line(&w, result, line_of(&c, &w, first))
+    if let about = &w.facts.about.items[result] { about.same = w.facts.class(first) }
+  } else if op == .wrap and words and type.kind.bytes() == 8 {
+    set_line(&w, result, line_of(&c, &w, first))
+  } else if words and is_binary(op) {
+    let line = sum(&c, &w, at)
+    if line.lined { set_line(&w, result, line.line) }
+  } else if op == .lookup and not type.kind.is_float() {
+    if let index = Facts.constant(&c, first) {
+      let table = w.given.tables[wrap(step.member - 1)] else Pir.Span()
+      let numbers = Pir.rows(of = c.numbers.items, span = table) else c.numbers.items[0..0]
+      if let number = numbers[wrap(u64(index))] { become_number(&c, at, number) }
+    }
+  } else if op == .multiply_wide {
+    if (Facts.constant(&c, first) else 1) == 0 or (Facts.constant(&c, second) else 1) == 0 { become_number(&c, at, 0) }
+  }
+  fold(&c, at)
+  let instead = rewritten(&c, &w, at, &found)
+  if instead != nowhere { return if instead == at then after else instead }
+  if is_comparison(op) and Facts.is_word(c.type(first)) and c.step(at).op == op {
+    let plain = not c.type(first).kind.is_signed()
+    if let holds = w.facts.decided(op, w.facts.term(&c, first), w.facts.term(&c, second), plain) {
+      become_number(&c, at, if holds then 1 else 0)
+    }
+  }
+  w.facts.describe(&c, at)
+  let range = w.facts.followed(&c, at) else full
+  let own = unique(&c, &w, at, inner(&w))
+  if own != nowhere and Facts.is_word(c.type(own)) {
+    // What was there before may have been proved less narrow, where it stands.
+    w.facts.lies(&c, own, if own == result then range else w.facts.range(&c, own).join(range))
+  }
+  return after
+}
+
+positional fn is_binary(op: Pir.Op) -> bool { return u8(op) >= u8(Pir.Op.add) and u8(op) <= u8(Pir.Op.rotate_right) }
+
+positional fn is_comparison(op: Pir.Op) -> bool {
+  return u8(op) >= u8(Pir.Op.equal) and u8(op) <= u8(Pir.Op.at_least)
+}
+
+// Turns the step [at] into the constant of the bits [number], in one lane.
+positional fn become_number(c: &Edited.Code, at: u32, number: u128) {
+  c.become(at, Pir.Step(op = .constant, extra = c.lanes_of(number, Pir.lane(of = c.type(c.result(at))))), c.no_values())
+}
+
+// Works out the step [at] if it has one result, of one lane, and all that it reads are such numbers.
+positional fn fold(c: &Edited.Code, at: u32) {
+  let op = c.step(at).op
+  if op == .constant or not Edited.is_expression(op) or c.give_count(at) != 1 or c.type(c.result(at)).lanes != 1 {
+    return
+  }
+  if length(c.reads(at)) == 0 or any(for v in c.reads(at) { Facts.constant(&c, v) == none }) { return }
+  c.begin()
+  c.work_out(at)
+  let known = c.known(c.result(at))
+  if length(known) == 1 { become_number(&c, at, known[0]) }
+}
+
+// A new value of [type] that no other name is like.
+positional fn fresh(c: &Edited.Code, w: &Work, type: Pir.Type) -> u32 {
+  wrap(c.copies += 1)
+  let value = c.fresh(type, nowhere, "~", c.copies)
+  w.facts.reach(value, &c.room)
+  return value
+}
+
+// What a step like [row] gives, at the place where the pass stands in the block [depth].
+positional fn emit(c: &Edited.Code, w: &Work, row: Pir.Step, reads: [u32], type: Pir.Type, depth: u32) -> u32 {
+  let block = w.blocks.get(depth) else { return nowhere }
+  return unique(&c, &w, c.add(row, reads, [fresh(&c, &w, type)], block.point), depth)
+}
+
+positional fn literal(c: &Edited.Code, w: &Work, type: Pir.Type, number: i128, depth: u32) -> u32 {
+  let row = Pir.Step(op = .constant, extra = c.lanes_of(Evaluator.bits(type.kind, number), type))
+  return emit(&c, &w, row, c.no_values(), type, depth)
+}
+
+// ---- One value for equal steps
+
+// Whether a sum like that of the step [at] is held to the ends of its type. For fixed-point numbers it is unless it
+// wraps, and one of whole numbers that is proved to fit gives what one that wraps gives.
+positional fn saturates(c: &Edited.Code, at: u32) -> bool {
+  let mode = c.step(at).mode
+  return is_binary(c.step(at).op) and (mode == .saturate or (c.type(c.result(at)).kind.is_fixed() and mode != .wrap))
+}
+
+positional fn trades(c: &Edited.Code, at: u32) -> bool {
+  let op = c.step(at).op
+  if op == .multiply_wide or op == .multiply_carryless { return true }
+  if c.type(c.result(at)).kind.is_float() or c.type(c.read_at(at, 0)) != c.type(c.read_at(at, 1)) { return false }
+  return op == .add or op == .multiply or (u8(op) >= u8(Pir.Op.least) and u8(op) <= u8(Pir.Op.bits_xor))
+}
+
+positional fn mixed(hash: u32, more: u32) -> u32 { return wrap(wrap(rotl(hash, 7) ^ more) * 0x9E3779B1) }
+
+positional fn hash_of(c: &Edited.Code, w: &Work, at: u32) -> u32 {
+  let step = c.step(at)
+  let type = c.type(c.result(at))
+  var hash = mixed(u32(step.op) + u32(type.kind) * 256 + u32(type.lanes) * 65536, step.member)
+  hash = mixed(hash, wrap(u32(step.number)))
+  if trades(&c, at) {
+    let sum = wrap(w.facts.class(c.read_at(at, 0)) + w.facts.class(c.read_at(at, 1)))
+    return mixed(hash, sum)
+  }
+  for v in c.reads(at) { hash = mixed(hash, w.facts.class(v)) }
+  for number in numbers_of(&c, at) { hash = mixed(hash, wrap(u32(number))) }
+  return hash
+}
+
+positional fn numbers_of(c: &Edited.Code, at: u32) -> [u128] {
+  let step = c.step(at)
+  let span = if step.op == .constant or step.op == .prove then step.extra else Pir.Span()
+  return Pir.rows(of = c.numbers.items, span = span) else c.numbers.items[0..0]
+}
+
+positional fn is_equal(c: &Edited.Code, w: &Work, a: u32, b: u32) -> bool {
+  let one = c.step(a)
+  let two = c.step(b)
+  if one.op != two.op or one.number != two.number or one.member != two.member or one.traits != two.traits {
+    return false
+  }
+  if c.type(c.result(a)) != c.type(c.result(b)) or one.operands.count != two.operands.count { return false }
+  if saturates(&c, a) != saturates(&c, b) { return false }
+  let xs = c.reads(a)
+  let ys = c.reads(b)
+  let numbers = numbers_of(&c, a)
+  let others = numbers_of(&c, b)
+  if length(numbers) != length(others) or any(for k in 0..length(numbers) { numbers[k] != others[k] }) {
+    return false
+  }
+  // The bits are the same only in the same type where the type of an operand counts.
+  if is_comparison(one.op) or (u8(one.op) >= u8(Pir.Op.convert) and u8(one.op) <= u8(Pir.Op.raw)) {
+    if c.type(c.read_at(a, 0)) != c.type(c.read_at(b, 0)) { return false }
+  }
+  if all(for k in 0..length(xs) { w.facts.class(xs[k]) == w.facts.class(ys[k] else nowhere) }) { return true }
+  if not trades(&c, a) or not trades(&c, b) { return false }
+  return w.facts.class(c.read_at(a, 0)) == w.facts.class(c.read_at(b, 1))
+      and w.facts.class(c.read_at(a, 1)) == w.facts.class(c.read_at(b, 0))
+}
+
+// Has the results of an equal step that can be read in the block [depth] stand for those of the step [at], or puts it
+// there. Gives its first result.
+positional fn unique(c: &Edited.Code, w: &Work, at: u32, depth: u32) -> u32 {
+  let step = c.step(at)
+  let block = w.blocks.get(depth) else { return nowhere }
+  let result = c.result(at)
+  if not (Edited.is_expression(step.op) or (step.op == .call and step.member != 0)) or result == nowhere {
+    return result
+  }
+  let hash = hash_of(&c, &w, at)
+  let head = hash % u32(max(length(w.heads), 1))
+  var best = Entry(step = nowhere, next = nowhere, hash = 0, region = 0, depth = 0)
+  var here = w.heads[head] else nowhere
+  while here != nowhere bound nowhere {
+    let entry = w.entries.get(here) else { break }
+    here = entry.next
+    if entry.hash != hash or entry.depth > depth { continue }
+    if (w.blocks.get(entry.depth)
+        else Block(region = nowhere, point = 0, level = 0, known = 0)).region != entry.region {
+      continue
+    }
+    if (best.step == nowhere or entry.depth > best.depth) and is_equal(&c, &w, entry.step, at) { best = entry }
+  }
+  if best.step != nowhere {
+    if w.given.asks {
+      if let about = &w.facts.about.items[result] { about.same = w.facts.class(c.result(best.step)) }
+      return result
+    }
+    for k in 0..step.results.count { c.replace(c.give_at(at, k), c.give_at(best.step, k)) }
+    c.remove(at)
+    return c.result(best.step)
+  }
+  if block.point != at and block.region != c.place(at).region { c.move(at, block.point) }
+  let entry = Entry(step = at, next = w.heads[head] else nowhere, hash = hash, region = block.region, depth = depth)
+  let number = Edited.put(&w.entries, entry, &c.room)
+  if head < length(w.heads) { w.heads[head] = number }
+  return result
+}
+
+// ---- Addresses
+
+struct Sum { line: Facts.Line lined: bool }
+
+positional fn set_line(w: &Work, value: u32, line: Facts.Line) {
+  let about = &w.facts.about.items[value] else { return }
+  about.line = line
+  about.lined = true
+}
+
+positional fn line_of(c: &Edited.Code, w: &Work, value: u32) -> Facts.Line {
+  if let about = &w.facts.about.items[value] { if about.lined { return about.line } }
+  if c.type(value).kind == .ptr { return Facts.Line(base = value) }
+  if let number = Facts.constant(&c, value) { return Facts.Line(past = wrap(u64(number))) }
+  return Facts.Line(count = value, scale = 1)
+}
+
+positional fn times(line: Facts.Line, by: u64) -> Facts.Line {
+  var made = line
+  made.scale = wrap(line.scale * by)
+  made.past = wrap(line.past * by)
+  return made
+}
+
+// The step [at] of whole numbers as a line, if it does not wrap or 64 bits do.
+positional fn sum(c: &Edited.Code, w: &Work, at: u32) -> Sum {
+  let none_known = Sum(line = Facts.Line(), lined = false)
+  let step = c.step(at)
+  let wide = c.type(c.result(at)).kind.bytes() == 8
+  if step.mode != .proved and not (step.mode == .wrap and wide) { return none_known }
+  var x = line_of(&c, &w, c.read_at(at, 0))
+  var y = line_of(&c, &w, c.read_at(at, 1))
+  if step.op == .add or step.op == .subtract {
+    if step.op == .subtract { y = times(y, greatest(u64)) }
+    if x.count == nowhere {
+      let other = x
+      x = y
+      y = other
+    }
+    if y.count != nowhere {
+      if w.facts.class(x.count) != w.facts.class(y.count) { return none_known }
+      x.scale = wrap(x.scale + y.scale)
+    }
+    x.past = wrap(x.past + y.past)
+    return Sum(line = x, lined = true)
+  }
+  if step.op == .multiply and y.count == nowhere { return Sum(line = times(x, y.past), lined = true) }
+  if step.op == .multiply and x.count == nowhere { return Sum(line = times(y, x.past), lined = true) }
+  if step.op == .shift_left and y.count == nowhere { return Sum(line = times(x, 1u64 << (y.past % 64)), lined = true) }
+  return none_known
+}
+
+// The address that the index step [at] gives, as a line.
+positional fn advanced(c: &Edited.Code, w: &Work, at: u32) -> Facts.Line {
+  let to = line_of(&c, &w, c.read_at(at, 0))
+  let count = times(line_of(&c, &w, c.read_at(at, 1)), wrap(u64(c.step(at).number)))
+  var line = to
+  line.past = wrap(to.past + count.past)
+  if count.count == nowhere { return line }
+  if to.count == nowhere {
+    line.count = count.count
+    line.scale = count.scale
+    return line
+  }
+  if w.facts.class(to.count) == w.facts.class(count.count) {
+    line.scale = wrap(to.scale + count.scale)
+    return line
+  }
+  // An instruction adds one index. The address with the first is what the second is added to.
+  return Facts.Line(base = c.read_at(at, 0), count = count.count, scale = count.scale, past = count.past)
+}
+
+// Has the step [at] give the address [line] in the way that is best for those that read it.
+positional fn point(c: &Edited.Code, w: &Work, at: u32, line: Facts.Line) {
+  var own = line
+  if own.scale == 0 { own.count = nowhere }
+  let result = c.result(at)
+  set_line(&w, result, own)
+  let spot = parts(&c, &w, own, 16)
+  if spot.at == nowhere {
+    let _ = unique(&c, &w, at, inner(&w))
+  } else if spot.past == 0 {
+    c.replace(result, spot.at)
+    c.remove(at)
+    set_line(&w, spot.at, own)
+  } else {
+    c.become(at, Pir.Step(op = .offset, number = spot.past), [spot.at])
+    set_line(&w, unique(&c, &w, at, outside(&w, level_of(&c, &w, spot.at))), own)
+  }
+}
+
+// How many loops the value [value] is made in.
+positional fn level_of(c: &Edited.Code, w: &Work, value: u32) -> u32 {
+  let maker = c.maker(value)
+  let region = if maker == nowhere then (c.values.get(value) else Pir.Value()).region else c.place(maker).region
+  return w.levels[region] else 0
+}
+
+// The innermost block that stands in no more than [level] loops.
+positional fn outside(w: &Work, level: u32) -> u32 {
+  var depth = w.blocks.count
+  while depth > 1 bound nowhere {
+    depth -= 1
+    if (w.blocks.get(depth) else top(&w)).level <= level { return depth }
+  }
+  return 0
+}
+
+// An address that a step has, and the bytes that an instruction adds. None where [at] is [Pir.nowhere].
+struct Spot { at: u32 = nowhere past: i64 = 0 }
+
+positional fn parts(c: &Edited.Code, w: &Work, line: Facts.Line, left: u32 in 0..=16) -> Spot depth 32 bound 1024 {
+  let past: i64 = wrap(line.past)
+  if past < -far or past > far or line.base == nowhere { return Spot() }
+  if line.count == nowhere or line.scale == 0 { return Spot(at = line.base, past = past) }
+  if line.scale != 1 and line.scale != 2 and line.scale != 4 and line.scale != 8 and left != 0 {
+    let at = moving(&c, &w, line, left - 1)
+    if at != nowhere { return Spot(at = at, past = past) }
+  }
+  if line.scale > greatest(i32) { return Spot() }
+  let by = min(8, line.scale & wrap(0 - line.scale))
+  let more = line.scale / max(by, 1)
+  var count = line.count
+  if more > 1 {
+    var type = c.type(count)
+    let depth = outside(&w, level_of(&c, &w, count))
+    if type.kind.bytes() != 8 {
+      type = Pir.single(kind = if type.kind.is_signed() then .i64 else .u64)
+      count = emit(&c, &w, Pir.Step(op = .convert), [count], type, depth)
+    }
+    let shifts = popcount(more) == 1
+    let factor = literal(&c, &w, type, if shifts then tzcnt(more) else more, depth)
+    let row = Pir.Step(op = if shifts then .shift_left else .multiply, mode = .wrap)
+    count = emit(&c, &w, row, [count, factor], type, depth)
+  }
+  let depth = outside(&w, max(level_of(&c, &w, line.base), level_of(&c, &w, count)))
+  let row = Pir.Step(op = .index, number = i64(by))
+  return Spot(at = emit(&c, &w, row, [line.base, count], Pir.single(kind = .ptr), depth), past = past)
+}
+
+// ---- Loops
+
+// The pointer that a loop carries for the base and the scaled index of [line], or [Pir.nowhere] where it cannot.
+positional fn moving(c: &Edited.Code, w: &Work, line: Facts.Line, left: u32 in 0..=16) -> u32 depth 32 bound 1024 {
+  let level = level_of(&c, &w, line.count)
+  if level == 0 or level_of(&c, &w, line.base) >= level { return nowhere }
+  let walk = w.walks.get(level - 1) else { return nowhere }
+  var counter = Counter(value = nowhere, start = Facts.Line(), step = 0)
+  for one in w.counters.used() { if one.value == line.count { counter = one } }
+  if counter.value == nowhere { return nowhere }
+  var count: u32 = 0
+  for one in w.movers.used() {
+    if one.owner != walk.step { continue }
+    if one.scale == line.scale and one.count == line.count and one.base == line.base { return one.at }
+    wrap(count += 1)
+  }
+  let step: i64 = wrap(counter.step * line.scale)
+  if count == most_moving or step < -far or step > far { return nowhere }
+  // Where it starts is worked out before the loop.
+  let blocks = w.blocks.count
+  let walks = w.walks.count
+  w.blocks.count = wrap(walk.before + 1)
+  w.walks.count = level - 1
+  var from = times(counter.start, line.scale)
+  from.base = line.base
+  let first = if left == 0 then Spot() else parts(&c, &w, from, left - 1)
+  let type = Pir.single(kind = .ptr)
+  var start = first.at
+  if start != nowhere and first.past != 0 {
+    start = emit(&c, &w, Pir.Step(op = .offset, number = first.past), [start], type, walk.before)
+  }
+  w.blocks.count = blocks
+  w.walks.count = walks
+  if start == nowhere { return nowhere }
+  let at = fresh(&c, &w, type)
+  if let value = &c.values.items[at] { value.region = c.step(walk.step).region }
+  let made = Mover(
+    owner = walk.step,
+    base = line.base,
+    count = line.count,
+    scale = line.scale,
+    start = start,
+    at = at,
+    step = step,
+  )
+  let _ = Edited.put(&w.movers, made, &c.room)
+  return at
+}
+
+positional fn enter_loop(c: &Edited.Code, w: &Work, at: u32) -> u32 {
+  let step = c.step(at)
+  let walk = Walk(step = at, before = wrap(inner(&w)), counters = w.counters.count)
+  for p in c.params(step.region) {
+    if step.number <= 1 or not Facts.is_word(c.type(p)) { continue }
+    var one = Counter(value = p, start = Facts.Line(), step = 1)
+    let slot = Edited.place_in(c.carried(at), p)
+    if slot != nowhere {
+      one.step = step_of(&c, step.region, p, c.end_read(step.region, slot)) else { continue }
+      one.start = line_of(&c, &w, c.read_at(at, slot))
+    }
+    let _ = Edited.put(&w.counters, one, &c.room)
+  }
+  let _ = Edited.put(&w.walks, walk, &c.room)
+  let known = w.facts.known.count
+  w.facts.turning(&c, at)
+  return open(&c, &w, step.region, top(&w).level + 1 else 1, known)
+}
+
+// How much more [next] is than the parameter [p] of the loop with the body [region], if that is a constant.
+positional fn step_of(c: &Edited.Code, region: u32, p: u32, next: u32) -> u64? {
+  let maker = c.maker(next)
+  let step = c.step(maker)
+  if maker == nowhere or c.place(maker).region != region or c.read_at(maker, 0) != p { return none }
+  if (step.op != .add and step.op != .subtract) or step.mode == .saturate { return none }
+  if step.mode == .wrap and c.type(p).kind.bytes() != 8 { return none }
+  let number = Facts.constant(&c, c.stand(c.read_at(maker, 1))) else { return none }
+  return wrap(u64(if step.op == .subtract then wrap(0 - number) else number))
+}
+
+positional fn leave_loop(c: &Edited.Code, w: &Work, at: u32) {
+  let walk = w.walks.pop() else { return }
+  w.counters.count = min(w.counters.count, walk.counters)
+  let step = c.step(at)
+  let last = c.ends(step.region).last
+  if step.traits & .ends == .ends and step.number != 0 and c.step(last).traits & .optional == .optional {
+    // It is proved to end, and nothing in it does that: no way leads here.
+    if holds_always(&c, c.read_at(last, step.operands.count)) {
+      let never = literal(&c, &w, Pir.single(kind = .bool), 0, inner(&w))
+      c.operands.items[u64(c.step(last).operands.at) + step.operands.count] = never else { return }
+    }
+  }
+  if not any(for one in w.movers.used() { one.owner == at }) { return }
+  extend(&c, &w, at)
+}
+
+// Has the loop [at] carry its pointers, each behind the values that it carries already, and move them at its end.
+positional fn extend(c: &Edited.Code, w: &Work, at: u32) {
+  let step = c.step(at)
+  let last = c.ends(step.region).last
+  let type = Pir.single(kind = .ptr)
+  let starts = stack(Lists.List(u32))
+  let params = stack(Lists.List(u32))
+  let nexts = stack(Lists.List(u32))
+  let gives = stack(Lists.List(u32))
+  Edited.put_all(&starts, c.reads(at), &c.room)
+  Edited.put_all(&params, c.params(step.region), &c.room)
+  Edited.put_all(&gives, c.gives(at), &c.room)
+  for k in 0..step.operands.count { let _ = Edited.put(&nexts, c.read_at(last, k), &c.room) }
+  for one in w.movers.used() {
+    if one.owner != at { continue }
+    let next = fresh(&c, &w, type)
+    let _ = c.add(Pir.Step(op = .offset, number = one.step), [one.at], [next], last)
+    let _ = Edited.put(&starts, one.start, &c.room)
+    let _ = Edited.put(&params, one.at, &c.room)
+    let _ = Edited.put(&nexts, next, &c.room)
+    let _ = Edited.put(&gives, fresh(&c, &w, type), &c.room)
+  }
+  if c.step(last).traits & .optional == .optional {
+    let _ = Edited.put(&nexts, c.read_at(last, step.operands.count), &c.room)
+  }
+  c.set_reads(at, starts.used())
+  c.set_gives(at, gives.used())
+  c.set_params(step.region, params.used())
+  c.set_reads(last, nexts.used())
+}
+
+// Whether [condition] holds on every way through the branches that give it.
+positional fn holds_always(c: &Edited.Code, condition: u32) -> bool {
+  let open = stack(Lists.List(u32))
+  let _ = Edited.put(&open, condition, &c.room)
+  for _ in 0..nowhere {
+    let one = open.pop() else { break }
+    if let number = Facts.constant(&c, one) {
+      if number == 0 { return false }
+      continue
+    }
+    let at = c.maker(one)
+    let step = c.step(at)
+    if step.op != .branch or step.other == 0 { return false }
+    for k in 0..c.give_count(at) {
+      if c.give_at(at, k) != one { continue }
+      let _ = Edited.put(&open, c.end_read(step.region, k), &c.room)
+      let _ = Edited.put(&open, c.end_read(step.other, k), &c.room)
+    }
+  }
+  return true
+}
+
+// ---- Rules
+
+// What rules see of the steps around one: nodes, the value of each or [Pir.nowhere], how many steps it stands above the
+// first, and the step that makes it.
+struct Around {
+  nodes: [Rules.Node; 64]
+  values: [u32; 64]
+  levels: [u8; 64]
+  steps: [u32; 64]
+  count: u32 in 0..=64
+}
+
+positional fn show(a: &Around, value: u32, level: u8) -> u32 {
+  if a.count >= most_nodes { return 0 }
+  a.nodes[a.count] = Rules.Node()
+  a.values[a.count] = value
+  a.levels[a.count] = level
+  a.steps[a.count] = nowhere
+  a.count += 1
+  return a.count - 1
+}
+
+// Whether a rule can read a step of [op].
+positional fn is_ruled(op: Pir.Op) -> bool {
+  let n = u8(op)
+  return is_binary(op)
+      or (n >= 30 and n <= 39)
+      or is_comparison(op)
+      or op == .select
+      or op == .clamp
+      or (n >= 64 and n <= 69)
+}
+
+// Looks at the node [k] of [a], and puts what it reads behind the others.
+positional fn look(c: &Edited.Code, w: &Work, a: &Around, k: u32 in 0..64) {
+  let value = a.values[k]
+  if value == nowhere { return }
+  let type = c.type(value)
+  let node = &a.nodes[k]
+  node.same = k
+  let known: i128? = Facts.constant(&c, if k == 0 then nowhere else value)
+  let bits = c.step(c.maker(value))
+  if (type.lanes != 1 and not w.given.asks)
+      or (k != 0 and known == none and bits.op == .constant and type.lanes == 1 and not type.kind.is_float()) {
+    return
+  }
+  node.kind = type.kind
+  node.once = (w.facts.about.get(value) else Facts.About()).uses == 1
+  for other in 0..k {
+    if a.values[other] != nowhere and w.facts.class(a.values[other]) == w.facts.class(value) {
+      node.same = other
+      break
+    }
+  }
+  if let number = known {
+    node.op = .constant
+    node.low = number
+    node.high = number
+    node.nonzero = number != 0
+    return
+  }
+  if k != 0 and Facts.is_word(type) {
+    let range = w.facts.range(&c, value)
+    node.low = range.low
+    node.high = range.high
+    node.nonzero = not range.is_empty() and range.excludes_zero()
+  } else if type.kind == .bool {
+    node.low = 0
+    node.high = 1
+  }
+  let at = c.maker(value)
+  let step = c.step(at)
+  let level = a.levels[k]
+  if at == nowhere or level >= deep or a.count > most_shown - 4 or not is_ruled(step.op) { return }
+  node.op = step.op
+  node.mode = step.mode
+  a.steps[k] = at
+  var first = c.read_at(at, 0)
+  var second = c.read_at(at, 1)
+  let trades = step.op == .add
+      or step.op == .multiply
+      or (u8(step.op) >= u8(Pir.Op.least) and u8(step.op) <= u8(Pir.Op.bits_xor))
+      or step.op == .equal
+      or step.op == .unequal
+  if trades and Facts.constant(&c, first) != none {
+    // A constant is the second operand where the order says nothing.
+    let other = first
+    first = second
+    second = other
+  }
+  let next = level + 1
+  if not w.given.asks and (step.op == .less or step.op == .greater) and not c.type(first).kind.is_float() {
+    // A comparison with a constant leaves out no end.
+    let early = Facts.constant(&c, first) != none
+    let number: i128? = Facts.constant(&c, if early then first else second)
+    if let of = number {
+      let least = sat(of + (if early == (step.op == .less) then 1 else -1))
+      if least > least(i128) and least < greatest(i128) {
+        node.op = if step.op == .less then .at_most else .at_least
+        let own = show(&a, nowhere, deep)
+        if let made = &a.nodes[own] {
+          made.op = .constant
+          made.kind = c.type(first).kind
+          made.low = least
+          made.high = least
+          made.nonzero = least != 0
+          made.same = own
+        }
+        let other = show(&a, if early then second else first, next)
+        node.a = if early then own else other
+        node.b = if early then other else own
+        return
+      }
+    }
+  }
+  node.a = show(&a, first, next)
+  if step.operands.count > 1 { node.b = show(&a, second, next) }
+  if step.operands.count > 2 { node.c = show(&a, c.read_at(at, 2), next) }
+}
+
+// Puts what the first rule that holds says in the place of the step [at], and gives the first step to look at then, [at]
+// itself for none, or [Pir.nowhere] where no rule holds.
+positional fn rewritten(c: &Edited.Code, w: &Work, at: u32, found: &Lists.List(u32)) -> u32 {
+  let result = c.result(at)
+  if not is_ruled(c.step(at).op) or (c.type(result).lanes != 1 and not w.given.asks) { return nowhere }
+  let a = &w.around[0] else { return nowhere }
+  a.count = 0
+  let _ = show(&a, result, 0)
+  for k in 0..most_nodes {
+    if k >= a.count { break }
+    look(&c, &w, &a, k)
+  }
+  let given = a.count
+  if w.given.asks {
+    record(&c, &w, &a, &found)
+    return nowhere
+  }
+  if w.follow >= most_rules { return nowhere }
+  let made = Rules.rewrite(terms = w.given.rules, nodes = &a.nodes, count = given, root = 0)
+  if made == nowhere { return nowhere }
+  wrap(w.follow += 1)
+  var next = at
+  for k in 0..most_nodes {
+    if k > made { break }
+    if k < given and a.values[k] != nowhere { continue }
+    let node = a.nodes[k]
+    let value = if k == made then result else fresh(&c, &w, Pir.single(kind = node.kind))
+    a.values[k] = value
+    var row = Pir.Step(op = node.op, mode = node.mode, mark = c.step(at).mark)
+    let reads = stack([u32; 3])
+    var count: u32 in 0..=3 = 0
+    if node.op == .constant {
+      row.extra = c.lanes_of(Evaluator.bits(node.kind, node.low), Pir.single(kind = node.kind))
+    } else {
+      count = if node.op == .select or node.op == .clamp then 3
+          else if is_binary(node.op) or is_comparison(node.op) then 2
+          else 1
+      reads[0] = a.values[node.a] else 0
+      reads[1] = a.values[node.b] else 0
+      reads[2] = a.values[node.c] else 0
+    }
+    let one = c.add(row, reads[0..count], [value], at)
+    if next == at { next = one }
+  }
+  if made < given and a.values[made] != result { c.replace(result, a.values[made]) }
+  c.remove(at)
+  return next
+}
+
+// Notes where the one rule stands at the first node of [a], if it does.
+positional fn record(c: &Edited.Code, w: &Work, a: &Around, found: &Lists.List(u32)) {
+  let at = stack(Rules.Found)
+  let whole = w.given.rules[0] else { return }
+  if not Rules.find(terms = w.given.rules, rule = 0, nodes = a.nodes[0..a.count], root = 0, found = &at) { return }
+  // A part comes after what it is part of, so the other way round each step stands behind those that it reads.
+  let first = Edited.put(&found, 0, &c.room)
+  var count: u32 = 0
+  for k in 1..clamp(whole.size, 1, most_nodes) {
+    let term = w.given.rules[whole.size - k] else { return }
+    if term.is != .step and term.is != .type { continue }
+    let mark = c.step(a.steps[(at.at[sat(whole.size - k - 1)] else 0) % most_nodes]).mark
+    let before = found.items[wrap(first + 1)..found.count] else { return }
+    if any(for one in before { one == mark }) { continue }
+    let _ = Edited.put(&found, mark, &c.room)
+    wrap(count += 1)
+  }
+  let _ = found.set(index = first, item = count)
+}

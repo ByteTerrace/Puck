@@ -57,7 +57,7 @@ tick {
       let _ = beyond[id.slot].ask(sheep = Sheep(at = width, pace = -sheep.pace, mark = sheep.mark))
     }
   }
-  gone = wrap(gone + over)
+  wrap(gone += over)
   together = max(together, over)
 }
 

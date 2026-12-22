@@ -86,16 +86,20 @@ public sealed class Cost(MachineCode code, Core core) {
     const int Returned = -1;
     /// <summary>Callee cycle threshold for memoizing past the reorder window.</summary>
     const ulong Long = 500;
-    /// <summary>Unknown-count threshold covering full counters and maximum view lengths for strides up to 4 KiB.</summary>
+    /// <summary>Unknown-count threshold covering full counters and maximum view lengths for strides up to 4 KiB. Below it only the 65,535 of a count of 16 bits
+    /// says no more than its type.</summary>
     const ulong Nobody = uint.MaxValue / 4096;
     /// <summary>The element counts that a function of an unknown count is priced at (<see cref="Elements"/>): what 100 more take is the time for each.</summary>
     public const ulong Few = 100, Many = 200;
 
     /// <summary>Iteration count for unknown loops (at least two already simulated), or null to keep the limit.</summary>
     public ulong? Elements { get; init; }
-    /// <summary>Stays true if a limit remains ≥ <see cref="Nobody"/> after iteration two, a counter goes toward an unknown end that may lie past
-    /// <see cref="Many"/>, or an imported estimator reports an unknown count.</summary>
+    /// <summary>Stays true if a loop has no limit (<see cref="IsEndless"/>), a counter goes toward an unknown end that may lie past <see cref="Many"/>, or an imported
+    /// estimator reports an unknown count.</summary>
     public bool IsUnknown { get; private set; }
+    /// <summary>Stays true if a loop was met of which nobody knows a limit: one that remains ≥ <see cref="Nobody"/> after iteration two, or is past <see cref="Many"/> all that a
+    /// count of 16 bits holds. A time without <see cref="Elements"/> then says nothing.</summary>
+    public bool IsEndless { get; private set; }
 
     /// <summary>Usual iteration count for a data-dependent loop such as Stein's loop in <c>Integers.gcd</c>; null charges its limit.</summary>
     /// <remarks>Such a count depends on the workload. Measured on the Steam Deck, <c>gcd</c> took 12.6 iterations over numbers below 2^20 and 43.7 over any <c>u64</c>,
@@ -142,7 +146,7 @@ public sealed class Cost(MachineCode code, Core core) {
             return wrong <= right ? right : Pipeline.Saturated(right, (ulong)((UInt128)(wrong - right) * Wrong / 100));
         }
         if (longest) return Core.Picoseconds(Guessed(null, null));
-        var shares = code.Functions.SelectMany(f => (f.Hints.Taken ?? []).Select(t => (At: f.Offset + t.At, t.Share))).ToDictionary(t => t.At, t => Math.Min(t.Share, 1 - t.Share));
+        var shares = code.Standing.SelectMany(f => (f.Hints.Taken ?? []).Select(t => (At: f.Offset + t.At, t.Share))).ToDictionary(t => t.At, t => Math.Min(t.Share, 1 - t.Share));
         // Each jump with a share from cases or a play goes the usual way at first. Its other way adds what it costs, its own wrong guesses among it, as
         // often as it is taken, and so do the jumps that only the other way meets, as often as both are.
         double More(Flip? way, ulong took, HashSet<int> met, HashSet<int> before, double often) {
@@ -275,7 +279,8 @@ public sealed class Cost(MachineCode code, Core core) {
         var dearest = code.Functions.Where(f => f.Cycle.Number == cycle.Number).MaxBy(f => Run(GraphOf(f.Offset), way.Copy() with { Logs = false, Met = null }, line).At.Cycles)!;
         way = Run(GraphOf(dearest.Offset), way, line);
         var (took, more) = (way.At.Cycles - before, cycle.Calls - 1);
-        way.At.Past = took != 0 && more > ulong.MaxValue / took ? ulong.MaxValue : Pipeline.Saturated(way.At.Past, more * took);
+        // No count of elements says how often a recursion calls itself, so without a limit it has no time.
+        way.At.Past = cycle.Calls >= Nobody || took != 0 && more > ulong.MaxValue / took ? ulong.MaxValue : Pipeline.Saturated(way.At.Past, more * took);
         return way with { Cycle = outer, Spent = way.Logs && more > 0 ? new(way.Spent, 0, 0, spent, more) : way.Spent };
     }
 
@@ -425,8 +430,9 @@ public sealed class Cost(MachineCode code, Core core) {
                 if (!way.Longest && loop.Usual is { } counted) {
                     // Use the `workload` block's measured iteration count; data-dependent exits still pay a misprediction.
                     (turns, data) = (Math.Clamp((ulong)Math.Round(counted), 1, turns), ended);
-                } else if (turns >= Nobody || turns > Many && tests.Any(t => !t.Faults && Counts(t, names, back.At.Known) && Until(t, names, back.At.Known, false) == ulong.MaxValue)) {
+                } else if ((turns >= Nobody || turns > Many && loop.Turns == ushort.MaxValue) is var endless && (endless || turns > Many && tests.Any(t => !t.Faults && Counts(t, names, back.At.Known) && Until(t, names, back.At.Known, false) == ulong.MaxValue))) {
                     IsUnknown = true;
+                    IsEndless |= endless;
                     turns = Elements ?? turns;
                 } else if (!way.Longest && ended) {
                     // Data-dependent exit: charge one misprediction and clamp to the supplied typical iteration count.
@@ -561,6 +567,7 @@ public sealed class Cost(MachineCode code, Core core) {
             // The jump a run flips is one of this code's, not the import's.
             way = other.Into(other.Function(import.Symbol).Offset, way with { Flipped = null, Met = null, Cycle = 0 }, line) with { Flipped = way.Flipped, Met = way.Met, Cycle = way.Cycle };
             if (other.IsUnknown) IsUnknown = true;
+            if (other.IsEndless) IsEndless = true;
             if (other.IsTurned) IsTurned = true;
             return way;
         }

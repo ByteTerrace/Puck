@@ -92,23 +92,27 @@ off    field
 312    D digest                  SHA-256 of every byte before it
 ```
 
-The index of worlds has an entry of 296 bytes for each world. It is kept twice as well, in
+The index of worlds has an entry of 304 bytes for each world. It is kept twice as well, in
 `<store>/index-a/<maker>/<WorldId>` and `<store>/index-b/<maker>/<WorldId>`. `<maker>` is the WorldId of the world whose
 [question started it](input.md#a-question-that-starts-a-world), or 64 zeros for a world that runs by itself:
 
 ```
 off    field
-0      bytes[16] tag             "puck.indexed.v1", zero-padded
+0      bytes[16] tag             "puck.indexed.v2", zero-padded
 16     u64 number                1 more with each change
-24     bytes[144] identity       what the WorldId is made of (spec/input.md §1)
-168    D newer                   checkpoint it goes on from, or zero for genesis
-200    D older                   checkpoint that newer continued, or zero
-232    D aside                   one that was newer and was refused, or zero
-264    D digest                  SHA-256 of every byte before it
+24     u32 asleep                1 if a question has to wake it (spec/input.md §5)
+28     u32 moved                 1 if this change sent it to sleep or woke it
+32     bytes[144] identity       what the WorldId is made of (spec/input.md §1)
+176    D newer                   checkpoint it goes on from, or zero for genesis
+208    D older                   checkpoint that newer continued, or zero
+240    D aside                   one that was newer and was refused, or zero
+272    D digest                  SHA-256 of every byte before it
 ```
 
 A change of one world writes its entry and no other, and nothing limits how many there are. A launch reads the entries under
 the 64 zeros and then those under each world that it runs, so a world whose maker does not run costs it nothing.
+The entry of a world that is asleep lies in `asleep-a` and `asleep-b` instead, under the same names. A launch does not look
+there. The node asks for the one entry when a question [wakes the world](input.md#a-world-for-each-key).
 An entry whose identity gives another path counts as damaged.
 
 All entries that one save changes are first in one file, `<store>/round`. [Moving it there](#installed-worlds-and-replays)
@@ -116,8 +120,8 @@ is the moment from which the save counts:
 
 ```
 off    field
-0      bytes[16] tag             "puck.round.v1", zero-padded
-16     bytes[296] each           the new entry of a world, up to 4,096 of them; one whose newer is zero takes its world out
+0      bytes[16] tag             "puck.round.v2", zero-padded
+16     bytes[304] each           the new entry of a world, up to 4,096 of them; one whose newer is zero takes its world out
                                  of the index
 ...    D digest                  SHA-256 of every byte before it
 ```
@@ -133,6 +137,13 @@ was lost, and stops the launch too (`REL17`).
 
 `saves/` holds what belongs to this machine alone: checkpoints, snapshots and recordings, by their SHA-256. `objects/` holds what any
 channel may serve. A name that is missing in `saves/` is never asked for over the network.
+
+Nothing deletes from `objects/` today. Whoever comes to do it must hold `<store>/open` exclusively, and must keep each plan
+that a save of the index names, awake or asleep, and each later plan that leads back to it by
+[`before`](plan.md#6-migration-programs), with their layouts and images. Without them a world that wakes stays on its plan.
+A channel does not know who sleeps on which plan, so it keeps every plan that it has ever served.
+
+`w/<family>` names the plan that the family ran last under `puckc run`, which composes the next one against it.
 
 ### The disk
 
@@ -212,7 +223,8 @@ across worlds. The first tick to modify an uncopied page must copy it first.
 3. Under `lock`, compare each entry with the one that the new one follows. If
    another process changed one, begin again. Otherwise move `round` into its
    place and wait for that. Now the save counts, for all its worlds.
-4. Write both copies of each entry, or remove those of a world that leaves.
+4. Write both copies of each entry, or remove those of a world that leaves. If the entry
+   has `moved`, remove the two in the other place after that.
 5. Delete the saves that no entry names. If the wait of step 3 failed, leave the
    index as it is and keep them, since a power cut can bring the save before back.
 
@@ -230,7 +242,8 @@ the saves pool waits for clean exit. Quit withdraws a save before step 3,
 finishes one that is in it, and checkpoints afresh.
 
 Remove only saves of this process, and only once two newer checkpoints continue them and the synced record no longer
-names them. Remove the checkpoint before its snapshot. A kill between steps leaves something unused, never
+names them. The saves of a world that was asleep count as this process's, because no other had them
+to go on from. Remove the checkpoint before its snapshot. A kill between steps leaves something unused, never
 something missing. A held file waits for the next save.
 
 On clean exit the node saves each ticked device world in the same way (`NOD18` if a checkpoint is not stored, `REL23` if

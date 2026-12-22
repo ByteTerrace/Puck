@@ -301,7 +301,7 @@ positional fn has(s: &Scribe, text: [u8], there: bool) -> bool {
       if s.at != start { s.miss(.word) }
       return false
     }
-    at = wrap(at + 1)
+    wrap(at += 1)
     if not goes_on {
       s.go(at)
       at = s.at
@@ -377,7 +377,7 @@ fn symbol_of(s: &Scribe, number: u32, sign: [u8], goes: fn(c: u8) -> bool) -> u3
   let first = wrap(s.at + u32(length(sign) & 1))
   if (s.source[s.at..first] else "") != sign { s.miss(.name) }
   let end = s.past(at = first, goes = goes)
-  let made = s.module.symbol(name = (s.source[first..end] else ""), from = &s.from) else {
+  let made = s.module.symbol(name = s.source[first..end] else "", from = &s.from) else {
     s.miss(.room)
     return 0
   }
@@ -429,7 +429,7 @@ positional fn type_named(text: [u8]) -> Pir.Type? {
   // `x` and a number stand behind the kind of a vector.
   var end = n
   for i in 0..n {
-    if text[i] == 'x' and is_digit((text[i + 1] else 0)) {
+    if text[i] == 'x' and is_digit(text[i + 1] else 0) {
       end = i
       break
     }
@@ -512,7 +512,7 @@ fn list(s: &Scribe, span: Pir.Span, do: fn(at: u32)) -> Pir.Span {
 }
 
 positional fn type_row(s: &Scribe, at: u32) {
-  s.keep(&s.module.types, s.type((s.module.types.get(at) else Pir.Type())))
+  s.keep(&s.module.types, s.type(s.module.types.get(at) else Pir.Type()))
 }
 
 positional fn types(s: &Scribe, span: Pir.Span) -> Pir.Span {
@@ -671,7 +671,7 @@ positional fn result_types(s: &Scribe, step: Pir.Step) {
 positional fn use(s: &Scribe) {
   let number = s.module.operands.get(s.operand) else 0
   s.keep(&s.module.operands, s.value(number))
-  s.operand = wrap(s.operand + 1)
+  wrap(s.operand += 1)
 }
 
 positional fn values(s: &Scribe, count: u32) {
@@ -680,7 +680,7 @@ positional fn values(s: &Scribe, count: u32) {
 
 // The type of the value that row [at] of the module's `operands` names.
 positional fn operand_type(s: &Scribe, at: u32) -> Pir.Type {
-  return s.value_at((s.module.operands.get(at) else 0)).type
+  return s.value_at(s.module.operands.get(at) else 0).type
 }
 
 // Goes over a list of [count] values behind [text], and returns how many there are.
@@ -861,7 +861,7 @@ positional fn read_name(s: &Scribe) -> Pir.Op {
   if s.has("shade", false) {
     for k in 0..length(spellings) {
       let row = spellings[k]
-      if (row.text[5] else 0) == ' ' and s.has((row.text[6..] else ""), false) { return row.op }
+      if (row.text[5] else 0) == ' ' and s.has(row.text[6..] else "", false) { return row.op }
     }
     return .nothing
   }
@@ -984,7 +984,7 @@ positional fn enter(s: &Scribe, number: u32, first: u32) {
     s.set_region(number, region)
   }
   s.region = number
-  s.depth = wrap(s.depth + 1)
+  wrap(s.depth += 1)
 }
 
 // Goes over the steps of a function up to the end of its own region, and over the ends of the regions among them.
@@ -1004,7 +1004,7 @@ positional fn body(s: &Scribe) {
     region.end = at
     s.set_region(own, region)
     s.region = region.parent
-    s.depth = wrap(s.depth - 1)
+    wrap(s.depth -= 1)
     var owner = s.step_at(region.owner)
     if owner.op == .branch and owner.region == own and s.has(" else", owner.other != 0) {
       owner.other = s.begin_region(owner.other, region.owner)
@@ -1155,7 +1155,7 @@ positional fn table(s: &Scribe, at: u32) {
     let rows = s.several(span = Pir.Span(count = table.count), do = (k) {
       let from = table.at + k * bytes
       let data = s.module.data.used()
-      let own = data[from..from + bytes] else low[0..0]
+      let own = data[from..from + bytes] else []
       for i in 0..min(length(own), 16) { low[i] = own[i] }
       store(u128, low, s.literal(table.type.kind, load(u128, low)))
       if not s.is_writing and not Rooms.push_all(to = &s.module.data, items = low[0..bytes], from = &s.from) {
@@ -1170,7 +1170,7 @@ positional fn table(s: &Scribe, at: u32) {
 }
 
 positional fn cell(s: &Scribe, at: u32) {
-  let name = s.symbol((s.module.cells.get(at) else 0))
+  let name = s.symbol(s.module.cells.get(at) else 0)
   s.says("\n")
   s.keep(&s.module.cells, name)
 }

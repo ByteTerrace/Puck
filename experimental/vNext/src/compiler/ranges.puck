@@ -1,0 +1,130 @@
+/// Between which numbers a whole number of at most 64 bits lies, and what that says of the results of a step.
+///
+/// Ends are exact up to 128 bits, and where a product or a shift goes beyond, the end of those stands for it: that is
+/// outside of every type here anyway.
+module Ranges
+import Kinds
+import Pir
+
+/// All numbers from [low] to [high], without zero if [nonzero] says so. None where [low] is above [high], as in code
+/// that nothing reaches.
+export struct Range { low: i128 = 0 high: i128 = 0 nonzero: bool = false }
+
+/// The range of a type, or `none` for one that is not a whole number of at most 64 bits.
+export positional fn full(type: Pir.Type) -> Range? {
+  let bits = 8 * type.kind.bytes()
+  if type.lanes != 1 or bits > 64 { return none }
+  if not type.kind.is_integer() { return none }
+  if not type.kind.is_signed() { return Range(high = (1i128 << bits) - 1) }
+  let half = 1i128 << (max(bits, 1) - 1)
+  return Range(low = -half, high = half - 1)
+}
+
+export positional fn exactly(number: i128) -> Range { return Range(low = number, high = number, nonzero = number != 0) }
+
+export positional fn is_empty(a: Range) -> bool { return a.low > a.high }
+
+/// Whether zero is not in [a].
+export positional fn excludes_zero(a: Range) -> bool { return a.nonzero or a.low > 0 or a.high < 0 }
+
+/// Whether all of [a] lies between the ends of [b].
+export positional fn within(a: Range, b: Range) -> bool {
+  return a.is_empty() or (a.low >= b.low and a.high <= b.high)
+}
+
+/// The least range that has all of both.
+export positional fn join(a: Range, b: Range) -> Range {
+  if a.is_empty() { return b }
+  if b.is_empty() { return a }
+  let nonzero = a.excludes_zero() and b.excludes_zero()
+  return Range(low = min(a.low, b.low), high = max(a.high, b.high), nonzero = nonzero)
+}
+
+/// What both have.
+export positional fn meet(a: Range, b: Range) -> Range {
+  return Range(low = max(a.low, b.low), high = min(a.high, b.high), nonzero = a.nonzero or b.nonzero)
+}
+
+/// The numbers of [a], each outside of [ends] replaced by the end on its side.
+export positional fn saturate(a: Range, ends: Range) -> Range {
+  if a.is_empty() or ends.is_empty() { return a }
+  let low = min(max(a.low, ends.low), ends.high)
+  let high = min(max(a.high, ends.low), ends.high)
+  let stays = (a.low >= 0 or ends.low < 0) and (a.high <= 0 or ends.high > 0)
+  return Range(low = low, high = high, nonzero = a.nonzero and stays)
+}
+
+// The range of a step whose greatest and least results are among those for the ends of its operands.
+positional fn corners(op: Pir.Op, a: Range, b: Range) -> Range {
+  let w = worked(op, a.low, b.low)
+  let x = worked(op, a.low, b.high)
+  let y = worked(op, a.high, b.low)
+  let z = worked(op, a.high, b.high)
+  return Range(low = min(min(w, x), min(y, z)), high = max(max(w, x), max(y, z)))
+}
+
+positional fn worked(op: Pir.Op, x: i128, y: i128) -> i128 {
+  if op == .multiply { return sat(x * y) }
+  if op == .shift_left { return sat(x * (1i128 << clamp(y, 0, 126))) }
+  if op == .shift_right { return x >> clamp(y, 0, 127) }
+  if y == 0 or y == -1 { return sat(0 - x) }
+  return max(x, -greatest(i128)) / y
+}
+
+// The least number of one bits that is not below [value].
+positional fn ones(value: i128) -> i128 { return i128(greatest(u128) >> clamp(lzcnt(u128(max(value, 0))), 1, 127)) }
+
+/// Between which numbers the exact result of a step lies: before it wraps or is held to the ends of its type.
+export positional fn result(op: Pir.Op, a: Range, b: Range) -> Range {
+  if a.is_empty() or b.is_empty() { return Range(low = 1) }
+  let any = Range(low = least(i128), high = greatest(i128))
+  let positive = a.low >= 0 and b.low >= 0
+  let most = max(a.high, b.high)
+  let never = a.excludes_zero() and b.excludes_zero()
+  if op == .add { return Range(low = sat(a.low + b.low), high = sat(a.high + b.high)) }
+  if op == .subtract { return Range(low = sat(a.low - b.high), high = sat(a.high - b.low)) }
+  if op == .least { return Range(low = min(a.low, b.low), high = min(a.high, b.high)) }
+  if op == .greatest { return Range(low = max(a.low, b.low), high = most) }
+  if op == .multiply {
+    let all = corners(op, a, b)
+    return Range(low = all.low, high = all.high, nonzero = never)
+  }
+  if op == .divide {
+    if b.low > 0 or b.high < 0 { return corners(op, a, b) }
+    let far = max(sat(0 - a.low), a.high)
+    return Range(low = if positive then 0 else sat(0 - far), high = far)
+  }
+  if op == .remainder {
+    let far = sat(max(sat(0 - b.low), b.high) - 1)
+    return Range(low = min(0, max(sat(0 - far), a.low)), high = max(0, min(far, a.high)))
+  }
+  if op == .shift_right and b.low >= 0 { return corners(op, a, b) }
+  if op == .shift_left and b.low >= 0 {
+    let all = corners(op, a, b)
+    return Range(low = all.low, high = all.high, nonzero = a.excludes_zero())
+  }
+  // Numbers from `-2^k` to below `2^k` keep all these there.
+  let span = ones(max(most, sat(-1 - min(a.low, b.low))))
+  if op == .bits_and {
+    if positive { return Range(high = min(a.high, b.high)) }
+    if a.low >= 0 { return Range(high = a.high) }
+    return if b.low >= 0 then Range(high = b.high) else Range(low = sat(-1 - span), high = most)
+  }
+  if op == .bits_or {
+    // It keeps all set bits, so one operand is enough for a sign or for a result that is not zero.
+    let high = if a.high < 0 or b.high < 0 then -1 else ones(most)
+    let nonzero = a.excludes_zero() or b.excludes_zero()
+    return Range(low = if positive then max(a.low, b.low) else min(a.low, b.low), high = high, nonzero = nonzero)
+  }
+  if op == .bits_xor { return if positive then Range(high = ones(most)) else Range(low = sat(-1 - span), high = span) }
+  return any
+}
+
+example {
+  let some = Range(low = -3, high = 5)
+  result(.multiply, some, some) == Range(low = -15, high = 25)
+  result(.bits_and, some, some) == Range(low = -8, high = 5)
+  result(.remainder, Range(high = 100), Range(low = 1, high = 8)) == Range(high = 7)
+  result(.divide, some, Range(high = 9)) == Range(low = -5, high = 5)
+  result(.bits_or, Range(low = 4, high = 9), Range(high = 1)) == Range(low = 4, high = 15, nonzero = true)
+}

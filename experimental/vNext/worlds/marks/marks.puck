@@ -23,7 +23,7 @@ tick {
   rows[0] = 18
   rows[1] = 72
   lit = scan(words = rows[..], position = phase)
-  phase = wrap(phase + 0x04000000)
+  wrap(phase += 0x04000000)
 }
 
 world marks {

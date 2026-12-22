@@ -46,6 +46,7 @@ public static class Runner {
         new("x86/moves", X64Moves.Moves, seed => X64Moves.Run(seed, 4000)),
         new("x86/ends", EndLaws.Code, EndLaws.Sample, Within: 180),
         new("x86/faults", X64Faults.Faults),
+        new("x86/versions", VersionLaws.Joined),
         new("x86/model", ModelLaws.Model),
         new("x86/deposits", DepositLaws.Deposits, DepositLaws.Sample),
         new("x86/tables", TableLaws.Tables, TableLaws.Sample),
@@ -129,7 +130,7 @@ public static class Runner {
             said.Add($"{e.GetType().Name}: {e.Message}");
         }
         // Include stack frames only for unexpected crashes; assertion failures already describe what failed.
-        if (e is not LawFailure && e.StackTrace?.Split('\n').Take(3).Select(l => l.Trim()) is { } frames) said.AddRange(frames);
+        if (e is not LawFailure && e.StackTrace?.Split('\n').Select(l => l.Trim()).Where(l => !l.StartsWith("at System.", StringComparison.Ordinal)).Take(3) is { } frames) said.AddRange(frames);
         return string.Join(" <- ", said);
     }
 

@@ -48,7 +48,7 @@ fn questions(n: u32 in 0..=300) -> u32 {
   for i in 0..n { numbers[i] = i * 7919 % 211 }
   var asked: u32 = 0
   sort(items = numbers[0..n], less = (a, b) {
-    asked = wrap(asked + 1)
+    wrap(asked += 1)
     a / 10 < b / 10
   })
   return asked
@@ -245,7 +245,8 @@ fn near(keys: [u64]) -> bool {
   var down: u64 = 0
   for block in 0..n / 64 + 1 {
     let part = keys[block * 64..min(block * 64 + 65, n)] else { break }
-    for i in 1..length(part) { down += (if part[i] < part[i - 1] then 1 else 0) }
+    // A part has at most 65 keys, which its length alone does not say to the price model.
+    for i in 1..min(length(part), 65) { down += (if part[i] < part[i - 1] then 1 else 0) }
     if down > n / 8 { return false }
   }
   return true
@@ -300,7 +301,7 @@ fn rank(all: Pairs, room: Pairs) -> bool {
     var later: u32 = 0
     for j in 0..i {
       let less = if key < keys[j] then 1u32 else 0
-      places[j] = wrap(places[j] + less)
+      wrap(places[j] += less)
       later += less
     }
     places[i] = i - later
@@ -367,13 +368,13 @@ fn scatter(from: Pairs, to: Pairs, first: u64 in 0..64) -> bool {
   let starts = stack([u32; 256])
   for key in from.keys {
     let d = digit(key = key, first = first)
-    starts[d] = wrap(starts[d] + 1)
+    wrap(starts[d] += 1)
   }
   var sum: u32 = 0
   for d in 0..256 {
     let count = starts[d]
     starts[d] = sum
-    sum = wrap(sum + count)
+    wrap(sum += count)
   }
   for i in 0..length(from.keys) {
     let d = digit(key = from.keys[i], first = first)

@@ -41,8 +41,8 @@ static class RuleLaws {
                 var made = new Made(terms, PType.Of(kind), rng);
                 if (made.Whole() is not { } f) continue;
                 var module = new Module("", [], [f]);
-                var after = Values.Run(module, f, rules: rules);
-                if (Same(after, Values.Run(module, f, rules: Nothing.Value))) continue;
+                var after = Rows.Numbered(module, f, rules: rules);
+                if (Same(after, Rows.Numbered(module, f, rules: Nothing.Value))) continue;
                 times++;
                 for (var i = 0; i < Inputs; i++) {
                     BigInteger[][] args = [.. made.Ranges.Select(r => new[] { Drawn(r, rng) })];

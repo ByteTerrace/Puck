@@ -1,0 +1,27 @@
+// A call may leave a view wherever its type fits: in a member, in what a view in it shows, and in an array inside that.
+module Wrong
+struct Part { key: [u8] }
+struct Work { parts: &[Part] numbers: [u32] }
+struct Line { text: [u8; 8] }
+fn note(w: &Work, with: [u32]) { w.numbers = with[..] }
+fn name(w: &Work, key: [u8]) { if length(w.parts) > 0 { w.parts[0].key = key } }
+fn line(w: &Work, of: &Line) { if length(w.parts) > 0 { w.parts[0].key = of.text[..] } }
+fn total(parts: &[Part], of: [u32]) -> u32 {
+  if length(parts) > 0 { parts[0].key = "text" }
+  return if length(of) > 0 then of[0] else 0
+}
+// A view of numbers goes nowhere where only texts are kept.
+fn fits(parts: &[Part], n: u32) -> u32 { return total(parts = &parts, of = [n, 2]) }
+fn numbers(w: &Work, n: u32) {
+  // says E011 placeholder "`note` may keep `with`, a view of a local `stack` buffer, in what `w` shows"
+  note(w = &w, with = [n])
+}
+fn texts(w: &Work, n: u8) {
+  // says E011 placeholder "`name` may keep `key`, a view of a local `stack` buffer, in what `w` shows"
+  name(w = &w, key = [n])
+}
+fn lines(w: &Work) {
+  let own = stack(Line)
+  // says E011 placeholder "`line` may keep `of`, a view of a local `stack` buffer, in what `w` shows"
+  line(w = &w, of = &own)
+}

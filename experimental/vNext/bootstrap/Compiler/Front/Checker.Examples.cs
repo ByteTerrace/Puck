@@ -202,7 +202,7 @@ public sealed partial class Checker {
                 bad = true;
             }
         }
-        if (bad || !ByName(s, name, all.Where(n => args.Any(a => a.Name == n)).ToArray())) {
+        if (bad || !ByName(s, name, all.Where(n => args.Any(a => a.Name == n)).ToArray(), turns: false)) {
             return UnknownValue;
         }
         if (args.All(a => a.Name != "own")) {

@@ -329,6 +329,7 @@ public sealed partial class Checker {
                     Help = "Pass a value or construct an instance of this type.",
                 }, Stand(s.Span, "0"));
             case SyntaxKind.List when where == Where.Constant && want is Ty.View { IsRun: true } run: return Run(s, run);
+            case SyntaxKind.List when s.Nodes.Count == 0 && where is not (Where.Shader or Where.Constant) && want is Ty.View { One: false, Count: null } none: return View(none, Constant(Ty.Ptr, 0), Number(0));
             case SyntaxKind.List: return want is { IsUnknown: true } ? UnknownValue : want is null ? Bad("T011", s.Span, new("Cannot infer an array type for this list") {
                     Help = "For a table, declare `const table: [u32; 2] = [1, 2]`. For a vector, use parentheses.",
                 }, Stand(s.Span, "0"))
@@ -1373,8 +1374,11 @@ public sealed partial class Checker {
             if (See(from) is { } view) {
                 return ElementOf(s, view);
             }
+            if (from.Type is Ty.Plain { Type.IsVector: true } vector) {
+                return LaneOf(s, from, vector);
+            }
             return from.Type.IsUnknown ? from : Bad("T020", s.Span, new($"Cannot index value of type `{from.Type}`") {
-                Note = "Indexing requires a table, array, or view.",
+                Note = "Indexing requires a table, array, view, or vector.",
             }, Stand(s.Span, s.Nodes[0].Text));
         }
         var at = CellIndex(s, of, table.Values.Count);
@@ -1385,7 +1389,12 @@ public sealed partial class Checker {
             return new Literal(ty, new[] { bits }) { Range = table.Element.IsFloat ? default : Range.Exactly(Literals.Value(table.Element, bits)) };
         }
         current.OutsideGpu ??= (s.Span, "a table");
-        var read = new TableRead(ty, table.Name, at);
+        return Cell(table, ty, at);
+    }
+
+    /// <summary>The element <paramref name="at"/> of a table of numbers, in the range of all that it holds.</summary>
+    static Expr Cell(Table table, Ty type, Expr at) {
+        var read = new TableRead(type, table.Name, at);
         return table.Element.IsFloat ? read : read with { Range = table.Values.Select(v => Range.Exactly(Literals.Value(table.Element, v))).Aggregate((a, b) => a.Join(b)) };
     }
 
@@ -1460,7 +1469,12 @@ public sealed partial class Checker {
             return Rebuilt(table.Element, new(table.At((int)known.Range.Low)), PoolOf(name));
         }
         current.OutsideGpu ??= (s.Span, "a table");
-        return Once(at, i => {
+        return Row(name, table, at);
+    }
+
+    /// <summary>The row <paramref name="at"/> of a columnar table: a value of a read of each column.</summary>
+    Expr Row(string name, Wide table, Expr at) =>
+        Once(at, i => {
             var (columns, first) = (new Queue<Table>(table.Columns), 0);
             Expr Number(Ty type) {
                 var c = columns.Dequeue();
@@ -1492,7 +1506,6 @@ public sealed partial class Checker {
             };
             return Whole(table.Element);
         });
-    }
 
     /// <summary>Indexes a memory-backed array with a proved in-bounds offset.</summary>
     Expr Indexed(Syntax s, MemoryRead place, Ty.Array array) {
@@ -1683,7 +1696,7 @@ public sealed partial class Checker {
             return a is Literal known ? Bits(bits, (UInt128)Range.Of(bits.Whole with { Kind = Unsigned(bits.Whole.Kind) }).High ^ known.Lanes[0]) : new Apply(a.Type, UnaryOp.Not, a);
         }
         if (op.Kind == TokenKind.Tilde) {
-            return a.Type.Pir is { IsInt: true } ? new Apply(a.Type, UnaryOp.Not, a)
+            return a.Type.Pir is { IsInt: true } ? InOwnWidth(s, inner, "~", new Apply(a.Type, UnaryOp.Not, a))
                 : Bad("T006", s.Span, new($"Bitwise `~` expects an integer or flag set, but found `{a.Type}`") {
                     Help = a.Type == Ty.Bool ? $"Use `not {inner.Text}` for boolean negation." : null,
                 }, Stand(s.Span, a.Type == Ty.Bool ? $"not {inner.Text}" : inner.Text));
@@ -1814,6 +1827,7 @@ public sealed partial class Checker {
         if (ArithOf(op.Kind) is { } arith && !(s.Has("and") || s.Has("or")) && !Doubled(s)) {
             Expr Made() {
                 var (a, b) = Pair(l, r, want, arith, asItIs.ContainsKey(s));
+                if (arith is not (Arith.Shl or Arith.Shr)) WidenEach(l, r, a, b);
                 if (arith == Arith.Shl && Numbers(s) == Bare.Whole && a.Type.Pir is { IsInt: true } held && b is Literal { Range.Low: var by } && by >= 0 && by < Range.MostWidth
                     && !new Range(a.Range.Low << (int)by, a.Range.High << (int)by).Within(Range.Of(held))) {
                     return Bad("T002", s.Span, new($"Shift result has an inferred upper bound of `{a.Range.High << (int)by}`, which overflows `{a.Type}`") {
@@ -1832,7 +1846,7 @@ public sealed partial class Checker {
                     widening = was;
                 }
             }
-            return Made();
+            return arith == Arith.Shl ? InOwnWidth(s, l, "<<", Made()) : Made();
         }
         if (CompareOf(op.Kind) is { } cmp) {
             if (where == Where.Shader && (IsNone(l) || IsNone(r)) && cmp is (Cmp.Eq or Cmp.Ne) && Unwrapped(() => Bind(IsNone(l) ? r : l, null)) is Sampled { Place.Type: Ty.Enum { Optional: true } } asked) {
@@ -1875,6 +1889,7 @@ public sealed partial class Checker {
                 Spine(r);
             }
             var (a, b) = (KeptIn(l) ?? KeptIn(r)) is { } kept ? Unwrapped(() => (Bind(l, kept), Bind(r, kept))) : Unwrapped(() => Pair(AsItIs(l), AsItIs(r), null, null, where != Where.Shader));
+            WidenEach(l, r, a, b);
             return Compared(cmp, a, b, l, r, s);
         }
         var and = s.Has("and") || op.Kind == TokenKind.Ampersand;
@@ -2779,6 +2794,7 @@ public sealed partial class Checker {
         if (condition.Type.IsUnknown || a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
+        WidenEach(l, r, a, b);
         (a, b) = Met(s, l, r, a, b);
         (a, b) = Common(a, b);
         if (b.Type.Pir is { } tb) a = AsNumber(a, tb, l.Span);
@@ -3301,6 +3317,7 @@ public sealed partial class Checker {
         cuts = outer;
         if (exact.Type.IsUnknown) return exact;
         if (exact.Type is not Ty.Plain { IsWhole: true, Type.IsVector: false }) return Whole();
+        Widen(s, type);
         return PastWide(exact) ? Bad("R001", s.Span, new($"{Quoted(Text(s.Span), "This")} needs more than 128 bits") {
             Help = "Cut a part of it with a `wrap(...)` of its own.",
         }, Stand(s.Span, $"wrap({s.Text})")) : Bits(exact);
@@ -3342,6 +3359,7 @@ public sealed partial class Checker {
         if (made.Type.IsUnknown) {
             return made;
         }
+        Widen(s, type);
         if (type is Ty.Plain { IsWhole: true, Type.IsVector: false } to && where != Where.Shader && made.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && (failing is not null || !PastWide(made))) {
             // Before `else` a value that does not fit takes it.
             if (failing is not null) return Coerce(Held(made, to.Bare), type, s.Span);

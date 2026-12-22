@@ -1,0 +1,15 @@
+// edits mend it
+module Wrong
+struct Part {
+  key: [u8]
+  // says A004 placeholder "nothing to show"
+  bare: [u8] = "none"
+  // says A004 placeholder "nothing to show"
+  was: [u32] = [1, 2]
+  of: &[u32] = []
+}
+fn part(key: [u8]) -> u64 {
+  // says T021 placeholder "`key`"
+  let one = Part(bare = key)
+  return length(one.bare)
+}

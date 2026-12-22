@@ -183,7 +183,7 @@ public sealed partial class Checker {
     Invoke Placing(string function, Syntax s, MemoryRead at, params Expr[] args) {
         if (!module.Imports.Contains(PlacesIn)) module.Imports.Add(PlacesIn);
         var export = doors.To(PlacesIn)!.Function(function)!;
-        var symbol = new ExternalSymbol($"{PlacesIn}.{export.Name}", Convention.Puck, PlacesIn, export.Name, null, export.Parameters, export.Result, false, export.Effect, default) { OutsideGpu = export.OutsideGpu };
+        var symbol = SymbolOf(PlacesIn, export);
         Use(symbol);
         current.OutsideCalls.Add((symbol, s.Span));
         current.Effect |= export.Effect;
@@ -520,9 +520,15 @@ public sealed partial class Checker {
         if (memberName is not { } m) {
             return null;
         }
-        // A table of numbers is no place, so it is asked for before the place is.
-        if (home.Kind == SyntaxKind.Name && !locals.ContainsKey(home.Text) && constants.ContainsKey(home.Text) && LevelsOf(home) is null && ResolveTable(home.Text, home.Span) is { } table) {
-            return Walk(s, over, home, m, pair, writes, body, result, null, table, Refused);
+        // A table is no place, so it is asked for before the place is.
+        if (LevelsOf(home) is null) {
+            var own = home.Kind == SyntaxKind.Name;
+            if ((own ? locals.ContainsKey(home.Text) || !constants.ContainsKey(home.Text) ? null : ResolveTable(home.Text, home.Span) : ImportedTable(home)) is { } table) {
+                return Walk(s, over, home, m, pair, writes, body, result, null, (table.Name, table.Values.Count, at => Cell(table, tableTypes.GetValueOrDefault(table.Name) ?? new Ty.Plain(table.Element), at)), Refused);
+            }
+            if (!(own && locals.ContainsKey(home.Text)) && ResolveWide(home) is var (named, rows)) {
+                return Walk(s, over, home, m, pair, writes, body, result, null, (named, rows.Count, at => Row(named, rows, at)), Refused);
+            }
         }
         var bound = home.Kind is SyntaxKind.Name or SyntaxKind.Select ? BindPlace(home, null, writable: writes) : Bind(home, null);
         if (bound.Type is Ty.Array or Ty.View) {

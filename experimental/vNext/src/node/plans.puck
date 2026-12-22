@@ -36,6 +36,8 @@ export struct Plan {
   worlds: u32 retiring: u32
   entry: u32 run: u32
   simulation: [u8] presentation: [u8]
+  rest: u32            /// seconds of play that a world with a key runs on after the last question to it, or 0
+  before: [u8]         /// digest of the plan that this one was composed against, or zeros
   programs: [u8] program_count: u32
   pools: [u8] pool_count: u32
   spare: ptr spare_bytes: u64    // Remaining bump-allocated index storage.
@@ -95,7 +97,8 @@ export struct Ask {
   places: u32 stride: u32              /// number of records, and bytes from one to the next
   question_at: u32 answer_at: u32      /// offsets of the optional question and answer in a record
   new: bool            /// each question starts a world of its own
-  first: u32           /// with [new]: place in the plan's list of started worlds of the one for the first record
+  key_at: u32 key_bytes: u32           /// where the optional question has the key of the world that it goes to, if any
+  first: u32           /// if it [begins] worlds: place of the first record in the list that [starts] counts
   source: [u8]         /// the text "world.export" naming the function
   world: u32 function: u32     /// index in the node of the world that [source] names, and of its function, or `none`
 }
@@ -110,7 +113,8 @@ export struct Answer {
   busy: bool           /// the script works on a question, while those of an instant are collected
   offset: u32 stride: u32 answer_at: u32
   call: ptr            /// mapped entry that runs the function on a question
-  free: u32            /// first row that no asker has, while the questions of an instant are collected
+  /// Which rows are looked at next for new askers, while the questions of an instant are collected.
+  rank: u32 next: u32
   first: u32 open: u32         /// place of the function's first question among those of its world, and their number
 }
 /// Offset of an ask's first record after the id of its world.
@@ -152,7 +156,7 @@ fn more(p: &Plan, count: u64) -> ptr? {
   if some > p.spare_bytes { return none }
   let at = p.spare
   p.spare = at + some
-  p.spare_bytes = wrap(p.spare_bytes - some)
+  wrap(p.spare_bytes -= some)
   Bytes.fill(to = at, value = 0, count = some)
   return at
 }
@@ -344,8 +348,11 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
     let new = r.half()
     if new > 1 { return .port }
     asks[i].new = new == 1
+    asks[i].key_at = r.word()
+    asks[i].key_bytes = r.word()
+    if asks[i].new and asks[i].key_bytes != 0 { return .port }
     asks[i].first = started
-    if asks[i].new { started = sat(started + asks[i].places) }
+    if asks[i].begins() { sat(started += asks[i].places) }
     asks[i].source = r.string()
   }
 
@@ -369,6 +376,8 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   }
   var last: [u8] = ""
 
+  p.rest = r.word()
+  p.before = digest(r = &r)
   p.program_count = r.entries()
   p.programs = r.rest
   for i in 0..p.program_count {
@@ -500,7 +509,7 @@ fn sealable(p: &Plan) -> bool {
       }
     }
     if sealed == 0 { break }
-    left = wrap(left - sealed)
+    wrap(left -= sealed)
   }
   return left == 0
 }
@@ -567,7 +576,7 @@ fn placed(p: &Plan) -> Refusals.Why {
   var places: u64 = 0
   for i in 0..length(asks) {
     let one = &asks[i]
-    places = sat(places + one.places)
+    sat(places += one.places)
     if one.places == 0 or max(one.question_at, one.answer_at) > one.stride { return .port }
     if u64(one.offset) + record_at + u64(one.places) * one.stride > world { return .outside }
     if i > 0 and not Views.is_less(a = asks[i - 1].key, b = one.key) { return .unsorted }
@@ -576,7 +585,7 @@ fn placed(p: &Plan) -> Refusals.Why {
   var askers: u64 = 0
   for i in 0..length(answers) {
     let one = &answers[i]
-    askers = sat(askers + one.askers)
+    sat(askers += one.askers)
     if one.askers == 0 or one.block == 0 or u64(one.block) >= length(p.blocks) { return .port }
     if u64(one.answer_at) < (if one.later then runs_at + 1 else row_head) or one.answer_at > one.stride { return .port }
     if u64(one.offset) + u64(one.askers) * u64(one.stride) > u64(world) { return .outside }
@@ -617,15 +626,15 @@ export fn pool(p: &Plan, key: [u8], out: &Pool) {
 export fn shape(p: &Plan, i: u64) -> &[Shape] {
   var k = i
   if let one = &p.blocks[k] { return one.layout.alone() }
-  k = wrap(k - length(p.blocks))
+  wrap(k -= length(p.blocks))
   if let one = &p.seats[k] { return one.layout.alone() }
-  k = wrap(k - length(p.seats))
+  wrap(k -= length(p.seats))
   if let one = &p.ports[k] { return one.layout.alone() }
-  k = wrap(k - length(p.ports))
+  wrap(k -= length(p.ports))
   if let one = &p.asks[k / 2] { return if k % 2 == 0 then one.question.alone() else one.answer.alone() }
-  k = wrap(k - length(p.asks) * 2)
+  wrap(k -= length(p.asks) * 2)
   if let one = &p.answers[k / 2] { return if k % 2 == 0 then one.question.alone() else one.answer.alone() }
-  return view_from_pointer(&[Shape], null, 0)
+  return []
 }
 
 fn alone(one: &Shape) -> &[Shape] { return view_from_pointer(&[Shape], address(one), 1) }
@@ -661,6 +670,7 @@ export fn dress(p: &Plan) -> Refusals.Why {
     let ask = &asks[i]
     let end = max(u64(ask.question_at) + ask.question.bytes, u64(ask.answer_at) + ask.answer.bytes)
     if max(end, ask_head) > ask.stride { return .outside }
+    if ask.key_bytes != 0 and u64(ask.key_at) + ask.key_bytes > ask.question.bytes { return .outside }
   }
   let answers = p.answers
   for i in 0..length(answers) {
@@ -699,17 +709,6 @@ export fn row_of(answer: &Answer, state: [u8], world: [u8; 32], place: u32, near
   return none
 }
 
-/// Returns the first row of [state] that no asker has taken, or `none`. All rows after it are free too, because an
-/// asker keeps its row.
-export fn free_row(answer: &Answer, state: [u8]) -> u32? {
-  for i in 0..answer.askers bound 65535 {
-    let row = state[answer.row_at(i)..] else { return none }
-    let id = row[0..32] else { return none }
-    if Views.is_zero(of = id) { return i }
-  }
-  return none
-}
-
 /// Returns the row for which the script of [answer] runs, or `none`.
 export fn running(answer: &Answer, state: [u8]) -> u32? {
   if not answer.later { return none }
@@ -740,21 +739,45 @@ export fn is_new(answer: &Answer, row: [u8], number: u64) -> bool {
   return answer.answer_in(row) == none
 }
 
-/// Gives row [asker] to a place of [world], if the row is free.
+/// Gives row [asker] to a place of [world], whoever had it before.
 export fn join(answer: &Answer, state: &[u8], asker: u32, world: [u8; 32], place: u32) {
   if asker >= answer.askers { return }
   let rest = state[answer.row_at(asker)..] else { return }
-  let head = rest[0..row_head] else { return }
-  if not Views.is_zero(of = head[0..32]) { return }
+  let head = rest[0..answer.stride] else { return }
+  if length(head) < row_head { return }
+  Views.clear(of = head)
   Views.copy(to = head, from = world)
   store(u32, head[place_at..], place)
 }
 
-/// Returns how many places of [p] start a world with their questions (at most 65535 in an opened plan).
+example {
+  // A row keeps nothing of the asker that had it before.
+  let one = stack(Answer)
+  one.askers = 2
+  one.stride = 48
+  one.answer_at = 44
+  let state = stack([u8; 96])
+  let world = stack([u8; 32])
+  world[0] = 7
+  one.join(state = state, asker = 1, world = world, place = 3)
+  let first: u32? = one.row_of(state = state, world = world, place = 3, near = 0)
+  store(u64, state[48 + decided_at..], 9)
+  world[0] = 8
+  one.join(state = state, asker = 1, world = world, place = 4)
+  let row = state[48..96]
+  (first else 0) == 1
+      and (one.row_of(state = state, world = world, place = 4, near = 0) else 0) == 1
+      and one.is_new(row = row, number = 1)
+}
+
+/// Returns whether questions of [ask] start worlds: one for each question, or one for each key.
+export fn begins(ask: &Ask) -> bool { return ask.new or ask.key_bytes != 0 }
+
+/// Returns how many places of [p] can start a world with a question (at most 65535 in an opened plan).
 export fn starts(p: &Plan) -> u32 in 0..=65535 {
   let asks = p.asks
   let last = &asks[wrap(length(asks) - 1)] else { return 0 }
-  return min(if last.new then sat(last.first + last.places) else last.first, 65535)
+  return min(if last.begins() then sat(last.first + last.places) else last.first, 65535)
 }
 
 /// Returns the arena offset of the record of a place of [ask].
@@ -826,10 +849,10 @@ export fn input_most(p: &Plan) -> u64 {
   for i in 0..length(seats) { most = most + 4 + u64(seats[i].layout.bytes) }
   let asks = p.asks
   for i in 0..length(asks) { most += 34 }
-  for i in 0..length(asks) { most = sat(most + sat((18 + u64(asks[i].answer.bytes)) * asks[i].places)) }
+  for i in 0..length(asks) { sat(most += sat((18 + u64(asks[i].answer.bytes)) * asks[i].places)) }
   let answers = p.answers
   for i in 0..length(answers) {
-    most = sat(most + sat((60 + u64(answers[i].question.bytes)) * answers[i].askers))
+    sat(most += sat((60 + u64(answers[i].question.bytes)) * answers[i].askers))
   }
   return most
 }

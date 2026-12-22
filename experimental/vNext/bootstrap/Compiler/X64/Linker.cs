@@ -26,6 +26,8 @@ public sealed record PlacedFunction(string Name, int Offset, int Size, byte[]? U
 public sealed record MachineCode(byte[] Text, byte[] Tables, IReadOnlyList<PlacedFunction> Functions, IReadOnlyList<Fixup> Fixups,
     IReadOnlyDictionary<string, int> TableOffsets, IReadOnlyList<External> Imports, IReadOnlyList<string> Cells, IReadOnlyList<Signature>? Platforms = null) {
     public PlacedFunction Function(string name) => Functions.First(f => f.Name == name);
+    /// <summary>The functions that have a place of their own. Of several versions of a function that came out the same, the first has the code and the others lie at its place.</summary>
+    public IEnumerable<PlacedFunction> Standing => Functions.DistinctBy(f => f.Offset);
     /// <summary>Whether a loop here runs on several cores, through the slot after the platform slots.</summary>
     public bool Splits => Fixups.Any(f => Selector.SplitBody(f.Target) is not null);
 }
@@ -213,15 +215,20 @@ public static class Linker {
             var offsets = new Dictionary<string, int>(StringComparer.Ordinal);
             var stacks = new Dictionary<string, (ulong Own, Dictionary<External, ulong> Outside)>(StringComparer.Ordinal);
             var recursion = new Recursion(order, name => made[name].Callees, name => functions.TryGetValue(name, out var f) && f.Counted);
+            var stand = Joined();
             foreach (var name in order) {
                 var code = made[name];
-                while (text.Count % code.Line != 0) {
-                    text.Add(0xCC);
+                if (stand[name] != name) {
+                    offsets.Add(name, offsets[stand[name]]);
+                } else {
+                    while (text.Count % code.Line != 0) {
+                        text.Add(0xCC);
+                    }
+                    offsets.Add(name, text.Count);
+                    fixups.AddRange(code.Fixups.Select(x => x with { At = x.At + text.Count, Next = x.Next + text.Count }));
+                    text.AddRange(code.Code);
                 }
-                offsets.Add(name, text.Count);
-                fixups.AddRange(code.Fixups.Select(x => x with { At = x.At + text.Count, Next = x.Next + text.Count }));
-                placed.Add(new PlacedFunction(name, text.Count, code.Code.Length, code.Unwind, StackOf(name).Own, code.Epilogues) { Outside = StackOf(name).Outside, Loops = code.Loops, Cycle = recursion.Cycle(name) is not 0 and var cycle ? (cycle, order.Where(g => recursion.Cycle(g) == cycle).Max(g => functions[g].Calls)) : default, Hints = code.Hints, Lines = code.Lines, Work = code.Work });
-                text.AddRange(code.Code);
+                placed.Add(new PlacedFunction(name, offsets[name], code.Code.Length, code.Unwind, StackOf(name).Own, code.Epilogues) { Outside = StackOf(name).Outside, Loops = code.Loops, Cycle = recursion.Cycle(name) is not 0 and var cycle ? (cycle, order.Where(g => recursion.Cycle(g) == cycle).Max(g => functions[g].Calls)) : default, Hints = code.Hints, Lines = code.Lines, Work = code.Work });
             }
             // Intra-section function relocations are final once placed because sender and target move together.
             var bytes = text.ToArray();
@@ -251,6 +258,32 @@ public static class Linker {
                 tables.AddRange(lanes);
             }
             return new MachineCode(bytes, [.. tables], placed, [.. fixups.Where(x => x.Target.Kind != SymbolKind.Function)], tableOffsets, imports, module.Cells, platforms);
+
+            // For each function the one whose code stands for it: itself, or the first version of the same function with the same code, whose calls may go to
+            // versions that are the same. Only versions, so that a trace never tells of a function that did not run, and only where the bounds of the
+            // loops, the lines and the hints agree too, so that every price is still that of the function it names.
+            Dictionary<string, string> Joined() {
+                var stand = order.ToDictionary(n => n, StringComparer.Ordinal);
+                string First(string name) => stand[name] == name ? name : First(stand[name]);
+                IEnumerable<Fixup> Targets(FunctionCode c) => c.Fixups.Select(x => x.Target.Kind == SymbolKind.Function ? x with { Target = x.Target with { Name = First(x.Target.Name) } } : x);
+                static bool Alike(Hints a, Hints b) => a.Guessed.SequenceEqual(b.Guessed) && a.Seldom.SequenceEqual(b.Seldom) && a.Widths.SequenceEqual(b.Widths)
+                    && (a.Taken ?? []).SequenceEqual(b.Taken ?? []) && (a.Turns ?? []).SequenceEqual(b.Turns ?? []);
+                bool Same(FunctionCode a, FunctionCode b) => a.Code.AsSpan().SequenceEqual(b.Code) && a.Line == b.Line && a.FrameBytes == b.FrameBytes
+                    && a.Loops.SequenceEqual(b.Loops) && a.Lines.SequenceEqual(b.Lines) && Alike(a.Hints, b.Hints) && Targets(a).SequenceEqual(Targets(b));
+                var versions = order.Where(n => functions.ContainsKey(n) && recursion.Cycle(n) == 0)
+                    .GroupBy(n => n.Split(FunctionSymbol.Made)[0], StringComparer.Ordinal).Select(g => g.ToList()).Where(g => g.Count > 1).ToList();
+                for (var found = true; found;) {
+                    found = false;
+                    foreach (var all in versions) {
+                        for (var k = 1; k < all.Count; k++) {
+                            if (all.Take(k).FirstOrDefault(first => Same(made[first], made[all[k]])) is not { } twin) continue;
+                            (stand[all[k]], found) = (twin, true);
+                            all.RemoveAt(k--);
+                        }
+                    }
+                }
+                return order.ToDictionary(n => n, First, StringComparer.Ordinal);
+            }
 
             (ulong Own, Dictionary<External, ulong> Outside) StackOf(string name) {
                 if (stacks.TryGetValue(name, out var known)) {
@@ -345,7 +378,7 @@ public static class Linker {
     /// </summary>
     public static Pkm Image(MachineCode code, Digest interfaceHash, IEnumerable<(string Name, Signature Signature)> exports, Func<External, (Digest Interface, uint Ordinal)> resolve) {
         var constants = new ByteWriter().Bytes(code.Tables).AlignTo(4);
-        var framed = code.Functions.Where(f => f.Unwind is not null).ToList();
+        var framed = code.Standing.Where(f => f.Unwind is not null).ToList();
         var infos = new List<int>();
         foreach (var f in framed) {
             infos.Add(constants.Length);

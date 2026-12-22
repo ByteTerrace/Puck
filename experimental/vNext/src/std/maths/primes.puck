@@ -124,7 +124,7 @@ export fn next_prime(n: u64) -> u64? {
     // Detect wrap-around past u64 max.
     if at < n { return none }
     if is_prime(n = at) { return at }
-    at = wrap(at + 2)
+    wrap(at += 2)
   }
   return none
 }
@@ -149,7 +149,7 @@ export fn previous_prime(n: u64) -> u64? {
   var at = n - 1 - (n & 1)
   for i in 0..=widest / 2 {
     if is_prime(n = at) { return at }
-    at = wrap(at - 2)
+    wrap(at -= 2)
   }
   return none
 }
@@ -172,7 +172,7 @@ export fn nth(index: u32 in 0..1024) -> u32 in 2..8192 {
   for i in 1..4096 {
     let n = 2 * i + 1
     if is_prime(n = n) {
-      left = sat(left - 1)
+      sat(left -= 1)
       if left == 0 { return n }
     }
   }

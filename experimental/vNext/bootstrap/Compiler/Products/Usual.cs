@@ -15,6 +15,7 @@ public static class Usuals {
     const int Draws = 2;
 
     /// <summary>Timing estimate in picoseconds, measured workload statistics, and optional refusal reason for one <c>workload</c> block.</summary>
+    /// <param name="Longest">The longest call, or <c>ulong.MaxValue</c> where nobody knows a limit for one of its loops.</param>
     /// <param name="Jumps">True-branch ratios for non-synthetic branches in code order.</param>
     /// <param name="None">Fraction of calls returning <c>none</c>, or null if the function is not optional.</param>
     /// <param name="Turns">Average iteration count per loop in the call copy.</param>
@@ -98,10 +99,11 @@ public static class Usuals {
         var maybe = copy.Functions.First(f => f.Name == call).Results is [.., { Kind: Kind.Bool }] && Returns(copy, call);
         var own = Measured(copy, call, memory, maybe, cases.Select(c => (c.Args, (Action<Interpreter>)(r => r.Stacked = c.Stacked), 1.0)));
         var shared = own.Shared(copy);
-        var cost = Costed(shared, call, modules, core, tier);
+        var code = X64.Linker.Compile(shared, [call], false, tier: tier);
+        ulong Costs(bool longest) => Limited(Cost.Of(code, core, modules, tier), call, longest);
 
         Replay Again(IReadOnlyList<string> names, IEnumerable<(string Values, ulong Count)> tuples) => Replayed(copy, call, modules, names, tuples, core, tier, own);
-        return new(function, name, cost.Time(call, false), cost.Time(call, true), redraws, maybe ? own.Nones / own.Cases : null, Jumps(shared), Turns(shared), block) {
+        return new(function, name, Costs(false), Costs(true), redraws, maybe ? own.Nones / own.Cases : null, Jumps(shared), Turns(shared), block) {
             Again = Again,
         };
     }
@@ -124,7 +126,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
         var all = tuples.ToList();
         var calls = all.Aggregate(0UL, (t, x) => t + x.Count);
         if (shape.FirstOrDefault(i => i.Kept && i.Through is null && !place.ContainsKey(i.Name)) is { } missing) {
-            return new([], [], Costed(copy, call, modules, core, tier).Time(call, false), calls, 0, written, $"record is missing argument `{missing.Name}`");
+            return new([], [], Costed(copy, call, modules, core, tier), calls, 0, written, $"record is missing argument `{missing.Name}`");
         }
         var fed = new List<(BigInteger[][], Action<Interpreter>, double)>();
         var replayed = 0UL;
@@ -181,7 +183,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
             if (i is If { Answers: not Answers.Mostly }) questions.Add((part / whole, p / w));
             if (i is Loop) loops.Add((part / whole, p / w));
         }
-        return new(questions, loops, Costed(again.Shared(copy), call, modules, core, tier).Time(call, false), calls, replayed, written, null);
+        return new(questions, loops, Costed(again.Shared(copy), call, modules, core, tier), calls, replayed, written, null);
     }
 
     /// <summary>What a call of a function takes as the worlds call it: alone, and with the arguments of <paramref name="Names"/> compiled in.</summary>
@@ -196,7 +198,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
     /// </summary>
     public static ByWorlds Worlds(ModuleProduct module, string function, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyDictionary<string, CallRecords.Pool> pooled, X64.Core core, X64.Tier tier) {
         var linked = Counted(Bodies.Linked(module.Pir!, [function], n => modules.GetValueOrDefault(n)?.Pir), module.Name, pooled);
-        ulong Timed(Module m, string call) => Costed(Inliner.Run(WorkedOut.In(m), [call]), call, modules, core, tier).Time(call, false);
+        ulong Timed(Module m, string call) => Costed(Inliner.Run(WorkedOut.In(m), [call]), call, modules, core, tier);
         var alone = Timed(linked, function);
         var pool = pooled[$"{module.Name}.{function}"];
         var f = linked.Functions.First(x => x.Name == function);
@@ -316,7 +318,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
             if (b.Tick != Block.None) played.Add((copy, seen));
             return Watched(copy, memory, seen, () => 1);
         });
-        return played.Aggregate(0UL, (sum, p) => X64.Pipeline.Saturated(sum, Costed(p.Seen.Shared(p.Copy), "tick", modules, core, tier, cores).Time("tick", false)));
+        return played.Aggregate(0UL, (sum, p) => X64.Pipeline.Saturated(sum, Costed(p.Seen.Shared(p.Copy), "tick", modules, core, tier, cores)));
     }
 
     /// <summary>An interpreter of <paramref name="copy"/> that counts into <paramref name="m"/> each branch, turn, clearing and quotient, at the weight of the moment.</summary>
@@ -383,8 +385,12 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
 
     static List<double> Turns(Module shared) => [.. shared.Functions.SelectMany(f => Rewrite.All(f.Body)).OfType<Loop>().Where(l => l.Usual is not null).Select(l => l.Usual!.Value)];
 
-    static Cost Costed(Module shared, string call, IReadOnlyDictionary<string, ModuleProduct> modules, X64.Core core, X64.Tier tier, int cores = 1) =>
-        Cost.Of(X64.Linker.Compile(shared, [call], false, tier: tier), core, modules, tier, cores: cores);
+    /// <summary>The usual picoseconds of <paramref name="call"/>, as <see cref="Limited"/> says them.</summary>
+    static ulong Costed(Module shared, string call, IReadOnlyDictionary<string, ModuleProduct> modules, X64.Core core, X64.Tier tier, int cores = 1) =>
+        Limited(Cost.Of(X64.Linker.Compile(shared, [call], false, tier: tier), core, modules, tier, cores: cores), call, false);
+
+    /// <summary>The picoseconds of <paramref name="call"/>, or <c>ulong.MaxValue</c> if it meets a loop whose turns were not counted and that has no limit. <paramref name="cost"/> was asked nothing before.</summary>
+    static ulong Limited(Cost cost, string call, bool longest) => cost.Time(call, longest) is var time && cost.IsEndless ? ulong.MaxValue : time;
 
     /// <summary>Results of replaying recorded calls through a block's call copy.</summary>
     /// <param name="Questions">Paired true-branch ratios (block inputs vs. recorded calls) for branches evaluated by both.</param>

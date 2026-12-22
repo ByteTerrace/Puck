@@ -194,20 +194,20 @@ fn acquire_class(host: Host) -> bool {
     c.atom = register_class(at = user(host, "RegisterClassW"), info = address(class))
     if c.atom == 0 { return false }
   }
-  c.windows = wrap(c.windows + 1)
+  wrap(c.windows += 1)
   return true
 }
 
 fn release_class(host: Host) {
   let c = &Callbacks(address(callbacks))
-  c.windows = wrap(c.windows - 1)
+  wrap(c.windows -= 1)
   if c.windows != 0 { return }
   let app = program(host = host)
   unregister_class(at = user(host, "UnregisterClassW"), name = address(name), instance = app)
   let _ = host.gate(index = 0, class = 0x104, target = null, closed = 0)
 }
 
-export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]) -> bool {
+export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8], shown: bool) -> bool {
   let s = &Block(address(os))
   let create = user(host, "CreateWindowExW")
   let text = stack([u16; 256])
@@ -246,7 +246,8 @@ export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]
   )
   if s.window != null {
     if request_size(host = host, window = s.window, width = width, height = height) {
-      show_window(at = user(host, "ShowWindow"), window = s.window, how = 5)       // SW_SHOW, which makes it active
+      // SW_SHOW makes it active.
+      if shown { show_window(at = user(host, "ShowWindow"), window = s.window, how = 5) }
       s.size_untold = false        // initial size is read via [size]
       follow_display(host = host, s = &s)
       return true
@@ -584,9 +585,7 @@ fn follow_display(host: Host, s: &Block) {
 fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
   let paths = stack([Path; 64])
   let modes = stack([Mode; 128])
-  let counts = stack([u32; 2])
-  counts[0] = 64
-  counts[1] = 128
+  let counts = stack([64u32, 128])
   if query_displays(
     at = user(host, "QueryDisplayConfig"),
     flags = 0x12,        // QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE
@@ -608,9 +607,8 @@ fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
     from.adapter = path.adapter
     from.source = path.source
     if display_info(at = ask, packet = address(from)) != 0 { continue }
-    let rate = path.rate
-    if rate == 0 or not same(a = device, b = from.device) { continue }
-    let takes = wrap(path.rate_of * 1000000000 + rate / 2) / rate
+    if not same(a = device, b = from.device) { continue }
+    let takes = cycle_of(rate = path.rate, per = path.rate_of)
     let mode = &modes[min(path.target_mode, 127)]
     if takes <= longest or mode.lines == 0 or mode.shown > mode.lines { continue }
     longest = takes
@@ -619,6 +617,15 @@ fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
   }
   if longest == 0 { return none }
   return longest
+}
+
+// Returns the nanoseconds of one refresh, to the nearest, at [rate] refreshes in [per] seconds, or 0 without a rate.
+fn cycle_of(rate: u32, per: u32) -> u64 { return if rate == 0 then 0 else (per * 1000000000 + rate / 2) / rate }
+
+example {
+  cycle_of(rate = 59997, per = 1000) == 16667500
+  cycle_of(rate = 240, per = 1) == 4166667
+  cycle_of(rate = 0, per = 0) == 0
 }
 
 // Compares two NUL-terminated UTF-16 display names, ignoring trailing bytes past NUL.
@@ -665,8 +672,7 @@ fn forget_display(host: Host, s: &Block) {
   s.varies = 0
   s.fn_varying = null
   if s.adapter == 0 { return }
-  let handle = stack([u32; 1])
-  handle[0] = s.adapter
+  let handle = stack([s.adapter])
   let _ = adapter(at = graphics(host, "D3DKMTCloseAdapter"), packet = address(handle))
   s.adapter = 0
 }

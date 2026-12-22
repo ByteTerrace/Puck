@@ -64,8 +64,6 @@ internal sealed class KeptBody {
         public sealed record Begun(string Of, bool Begins) : Deed;
         /// <summary>Looked a text up in the slots of a column of a table.</summary>
         public sealed record Looked(string Table, int Column) : Deed;
-        /// <summary>Asked for the function that compares bytes.</summary>
-        public sealed record Matched : Deed;
         /// <summary>Asked for the function that starts this module's state over.</summary>
         public sealed record Restarted : Deed;
         /// <summary>Made the copy of a call that a <c>workload</c> block prices.</summary>
@@ -173,7 +171,6 @@ public sealed partial class Checker {
                 case KeptBody.Deed.Versioned x: Checked(generics[x.Generic]); Version(generics[x.Generic], x.Choice); break;
                 case KeptBody.Deed.Questioned x: Asking(x.Home.Length == 0 ? Line(functions[x.Function]) : doors.To(x.Home)!.Asks(x.Function)!); break;
                 case KeptBody.Deed.Begun x: Begun(x.Of, StartOf(x.Of)!.Value, x.Begins); break;
-                case KeptBody.Deed.Matched: Matching(); break;
                 case KeptBody.Deed.Looked x: SlotsOf(x.Table, x.Column); break;
                 case KeptBody.Deed.Restarted: Again(module.State!, OwnState()!); break;
                 case KeptBody.Deed.Drew x: drawnBy.TryAdd(module.Sources.First(s => s.Name == x.Source), (x.Counted, Moved(x.At))); break;
@@ -188,6 +185,7 @@ public sealed partial class Checker {
             }
         }
         (f.Kept, f.Body, f.Node, f.Effect) = (kept, kept.Symbol.Body, kept.Node, kept.Effect);
+        (f.Walked, f.Bare) = (kept.Symbol.Walked, kept.Symbol.Bare);
         f.Beyond = kept.Beyond is { } b ? (Moved(b.At), b.Why) : null;
         f.Shades = kept.Shades is { } s ? (Moved(s.Span), s.Name) : null;
         f.OutsideGpu = kept.OutsideGpu is { } o ? (Moved(o.Span), o.Type) : null;
@@ -221,12 +219,12 @@ public sealed partial class Checker {
                 module.Functions.Remove(f);
                 g.Heads![k] = ([.. f.Parameters.Select(p => p.Type)], f.Result);
             }
-            g.Fit = [.. choices.Fit];
+            (g.Fit, g.Sample) = ([.. choices.Fit], kept.Symbol.Of?.Name == g.Name ? kept.Symbol : null);
             return;
         }
         var (made, asked) = Recorded(read);
         if (key is { } right && clean && !made.Ran && g.Problems.Count == 0) {
-            pieces!.Check(module.Name, right, new KeptBody { Symbol = current, Module = module, Asked = asked, Choices = ([.. g.Heads!.Keys], [.. g.Fit]), Notes = NotesOf(g.Forms.Select(f => f.Syntax)) });
+            pieces!.Check(module.Name, right, new KeptBody { Symbol = g.Sample ?? current, Module = module, Asked = asked, Choices = ([.. g.Heads!.Keys], [.. g.Fit]), Notes = NotesOf(g.Forms.Select(f => f.Syntax)) });
         }
     }
 
@@ -444,7 +442,7 @@ public sealed partial class Checker {
                 if (p.Limits is { } b) to.Append(" in ").Append(b.Low).Append("..=").Append(b.High);
                 return true;
             case Ty.Open o:
-                to.Append(o.Zeroed ? "zeroed " : "any ").Append(o.At).Append(' ').Append(o.Name);
+                to.Append(o.Zeroed ? "zeroed " : "any ").Append(o.Compared ? "compared " : "").Append(o.At).Append(' ').Append(o.Name);
                 return true;
             case Ty.Special s:
                 to.Append(s.Name);

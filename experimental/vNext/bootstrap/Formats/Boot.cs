@@ -22,21 +22,23 @@ public sealed record BootWorld(Identity Of, Digest Plan, Digest Recording) {
     public Digest Older { get; init; } = Digest.Zero;
 }
 
-/// <summary>Represents the v4 boot record passed from the stub to the node on startup.</summary>
+/// <summary>Represents the v5 boot record passed from the stub to the node on startup.</summary>
 public sealed record Boot(BootReason Reason, uint RunOrdinal, ulong Sequence, Digest Manifest, Digest NodePlan, Seq<BootWorld> Worlds) {
-    public const uint Version = 4;
-    public const int HeaderSize = 104;
+    public const uint Version = 5;
+    public const int HeaderSize = 112;
     /// <summary>Gets whether device-driven worlds record seat inputs and store a recording on exit.</summary>
     public bool Record { get; init; }
     /// <summary>Gets whether each world checks for new plans from the composer.</summary>
     public bool Follow { get; init; }
     /// <summary>Gets how many unthrottled ticks the fastest world runs before exiting (<c>0</c> runs until quit).</summary>
     public ulong Ticks { get; init; }
+    /// <summary>Gets how many frames the window draws, without waiting for the display, before the node exits (<c>0</c> runs until quit).</summary>
+    public ulong Frames { get; init; }
 
     public byte[] Encode() {
         var switches = Worlds.Sum(x => x.Switches.Count);
         var w = new ByteWriter().U32(Version).U32((uint)(HeaderSize + (BootWorld.Size * Worlds.Count) + (BootSwitch.Size * switches))).U32((uint)Reason).U32(RunOrdinal)
-            .U64(Sequence).D(Manifest).D(NodePlan).U32(Worlds.Count).U32((Record ? 1u : 0) | (Follow ? 2u : 0)).U64(Ticks);
+            .U64(Sequence).D(Manifest).D(NodePlan).U32(Worlds.Count).U32((Record ? 1u : 0) | (Follow ? 2u : 0)).U64(Ticks).U64(Frames);
         var first = 0;
         foreach (var x in Worlds) {
             w.D(x.Plan).D(x.Recording).Bytes(x.Of.Encode()).D(x.Checkpoint).D(x.Older).U32(x.Switches.Count).U32(first);

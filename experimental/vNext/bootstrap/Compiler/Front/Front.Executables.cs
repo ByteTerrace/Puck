@@ -28,9 +28,10 @@ public static unsafe partial class Front {
     /// <summary>The file of the program <paramref name="code"/> for <paramref name="platform"/>. Windows alone knows a program with a <paramref name="window"/> of its own and an <paramref name="identity"/>.</summary>
     public static byte[] Executable(MachineCode code, ExecutablePlatform platform, bool window = false, ProgramIdentity? identity = null) {
         var (names, texts, unwind, returns) = (new StringBuilder("\0"), new List<byte>(), new List<byte>(), new List<int>());
-        var functions = new int[7 * code.Functions.Count];
-        for (var i = 0; i < code.Functions.Count; i++) {
-            var f = code.Functions[i];
+        PlacedFunction[] standing = [.. code.Standing];
+        var functions = new int[7 * standing.Length];
+        for (var i = 0; i < standing.Length; i++) {
+            var f = standing[i];
             int[] row = [f.Offset, f.Size, names.Length, unwind.Count, f.Unwind?.Length ?? 0, returns.Count, f.Unwind is null ? 0 : f.Epilogues.Count];
             row.CopyTo(functions, 7 * i);
             names.Append(f.Name).Append('\0');
@@ -67,10 +68,10 @@ public static unsafe partial class Front {
         Job to = default;
         fixed (void* a = code.Text, b = code.Tables, c = functions, d = allNames, e = allUnwind, f = allReturns, g = imports, h = allTexts, i = fixups) {
             (to.Code, to.Constants, to.Names, to.Unwind, to.Texts) = (new(a, code.Text.Length), new(b, code.Tables.Length), new(d, allNames.Length), new(e, allUnwind.Length), new(h, allTexts.Length));
-            (to.Functions, to.Returns, to.Imports, to.Fixups) = (new(c, code.Functions.Count), new(f, allReturns.Length), new(g, code.Imports.Count), new(i, code.Fixups.Count));
+            (to.Functions, to.Returns, to.Imports, to.Fixups) = (new(c, standing.Length), new(f, allReturns.Length), new(g, code.Imports.Count), new(i, code.Fixups.Count));
             (to.Data, to.Entry) = (64 * code.Cells.Count, code.Function(Thunks.ProcessStart).Offset);
             to.Subsystem = platform == ExecutablePlatform.Linux ? 0 : window ? 2 : 3;
-            return Done(made.Value.Make, &to, identity) ?? throw new InvalidOperationException("the system gave no memory for the file of a program");
+            return Done(Entered("make_program"), &to, identity) ?? throw new InvalidOperationException("the system gave no memory for the file of a program");
         }
     }
 
@@ -82,7 +83,7 @@ public static unsafe partial class Front {
         Job to = default;
         fixed (void* a = file) {
             to.Code = new(a, file.Length);
-            var stamped = Done(made.Value.Stamp, &to, version is null ? null : new("", "", version, "", "", text));
+            var stamped = Done(Entered("stamp_program"), &to, version is null ? null : new("", "", version, "", "", text));
             signed = to.Signed != 0;
             return stamped;
         }
@@ -92,10 +93,10 @@ public static unsafe partial class Front {
     public static byte[] Shader(Module module, string entry) {
         Verifier.Verify(module);
         Job to = default;
-        var (text, name) = (Encoding.UTF8.GetBytes(Printer.Print(module) + (made.Value.Shade == 0 ? null : lacking ?? throw Older("shader_math.puck"))), Encoding.UTF8.GetBytes(entry));
+        var (text, name) = (Encoding.UTF8.GetBytes(Printer.Print(module) + (Entered("make_shader") == 0 ? null : lacking ?? throw Older("shader_math.puck"))), Encoding.UTF8.GetBytes(entry));
         fixed (void* a = text, b = name) {
             (to.Code, to.Names) = (new(a, text.Length), new(b, name.Length));
-            return Done(made.Value.Shade, &to, null) ?? throw new InvalidOperationException("the system gave no memory for a shader");
+            return Done(Entered("make_shader"), &to, null) ?? throw new InvalidOperationException("the system gave no memory for a shader");
         }
     }
 

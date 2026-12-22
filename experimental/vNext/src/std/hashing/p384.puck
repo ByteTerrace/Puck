@@ -68,7 +68,7 @@ const n_minus2: [u64; 6] = [for i in 0..6 { wrap(n_words[i] - (if i == 0 then 2 
 // Newton's method doubles correct bits each iteration (6 iterations for 64 bits). Its negative cancels t[0] in mont.
 fn minus_inverse(of: u64) -> u64 {
   var x: u64 = 1
-  for i in 0..6 { x = wrap(x * (2 - of * x)) }
+  for i in 0..6 { wrap(x *= 2 - of * x) }
   return wrap(0 - x)
 }
 const p_inverse: u64 = minus_inverse(of = p_words[0])

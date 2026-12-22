@@ -343,7 +343,7 @@ positional fn take(w: &Work, m: &Pir.Module, step: Pir.Step) {
   } else {
     w.bind(step.results.at, w.made(step))
   }
-  w.at = wrap(w.at + 1)
+  wrap(w.at += 1)
 }
 
 // Begins the regions of a branch.
@@ -365,7 +365,7 @@ positional fn open_branch(w: &Work, step: Pir.Step) {
     return
   }
   g.keep(&w.opens, Open(w.at, merge, other, before))
-  w.at = wrap(w.at + 1)
+  wrap(w.at += 1)
 }
 
 // Ends a region of a branch at [yielded], and begins its other one or goes on behind it.
@@ -431,14 +431,14 @@ positional fn open_loop(w: &Work, step: Pir.Step) {
   }
   g.enter(body)
   g.keep(&w.opens, Open(w.at, merge, last, before, counter))
-  w.at = wrap(w.at + 1)
+  wrap(w.at += 1)
 }
 
 // Ends a turn of a loop at [next], and goes on behind the loop.
 positional fn close_loop(w: &Work, next: Pir.Step) {
   let g = &w.graph
   if w.opens.count == 0 { return }
-  w.opens.count = sat(w.opens.count - 1)
+  sat(w.opens.count -= 1)
   let open = w.opens.items[w.opens.count] else { return }
   let step = w.body.steps[open.step] else { return }
   let last = open.other
@@ -462,7 +462,7 @@ positional fn close_loop(w: &Work, next: Pir.Step) {
     if k < step.results.count { w.bind(wrap(step.results.at + k), value) }
   }
   g.enter(open.merge)
-  w.at = wrap(w.at + 1)
+  wrap(w.at += 1)
 }
 
 // Lays [callee] in the place of [step]: a call, or for [lane] other than `nowhere` a step that [callee] does for that

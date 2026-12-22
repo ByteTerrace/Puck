@@ -94,8 +94,9 @@ public static partial class LocalPlayer {
     /// <param name="seed">Hex nonce prefix padded on the right with zeros. Null draws eight digits for a new world. On resume, any supplied prefix must reproduce the saved nonce.</param>
     /// <param name="cores">The most cores that a tick may use, or 0 for as many as the launcher takes. They change the time and not the state.</param>
     /// <param name="frames">Whether to print all periodic frame reports instead of only degraded ones.</param>
+    /// <param name="drawn">How many frames a window that stays hidden draws as fast as the card can before the run ends, or 0 to play until the player quits.</param>
     /// <param name="low">Whether to run the images that every processor can run, also where this one has images of its own.</param>
-    public static int Run(List<string> paths, string output, bool fresh, string? seed, ulong ticks, uint cores, bool headless, bool frames, bool low, Shelf shelf) {
+    public static int Run(List<string> paths, string output, bool fresh, string? seed, ulong ticks, uint cores, bool headless, bool frames, ulong drawn, bool low, Shelf shelf) {
         var home = Programs.Home() ?? Programs.Home(AppContext.BaseDirectory) ?? throw new IOException("Cannot locate the vNext checkout for the launcher and node. Run `puckc run` from the checkout.");
         var files = Files.Find(paths);
         var sourceRoot = Files.Root(files);
@@ -127,15 +128,16 @@ public static partial class LocalPlayer {
         }
         var used = record.Worlds.First(w => !w.Of.Started).Of.Nonce.TrimEnd('0').PadLeft(1, '0');
         if (seed is not null && seed.TrimEnd('0').PadLeft(1, '0') != used) throw new IOException($"Existing world uses seed `{used}`; pass `--fresh --seed {seed}` to start a new world");
-        // A family that a port starts has saves of the worlds that were started alone.
-        var saved = families.ToDictionary(f => f, f => Last(root, record, f) ?? record.Worlds.Where(w => w.Of.Family == f).Select(w => Last(root, w)).FirstOrDefault(c => c is not null), StringComparer.Ordinal);
+        // A family that a port starts has saves of the worlds that were started alone. Those asleep can have an older plan.
+        var saved = families.ToDictionary(f => f, f => Last(root, record, f) ?? record.Worlds.Where(w => w.Of.Family == f).OrderBy(w => w.Asleep).Select(w => Last(root, w)).FirstOrDefault(c => c is not null), StringComparer.Ordinal);
         Require.That(saved.Values.All(s => (s?.Tick ?? 0) <= ulong.MaxValue - ticks), "NOD17", "Requested tick count would overflow `u64`; pass a smaller `--ticks` value");
         var objects = Path.Combine(root, "objects");
         var session = new Session(shelf) { Cuts = true };
         var runs = new Runs();
         foreach (var (family, last) in saved) {
             if (last == null) continue;
-            var before = Files.LoadPlan(objects, family, last.Plan.ToString());
+            // Worlds that a question started can have older plans. They get each edit since then from the one that the family ran last.
+            var before = (Last(root, record, family) is null ? Files.Load(root, family, "objects") : null) ?? Files.LoadPlan(objects, family, last.Plan.ToString());
             session.Accept(before);
             runs.Know(before);
         }
@@ -159,7 +161,7 @@ public static partial class LocalPlayer {
         });
         using var stop = new CancellationTokenSource();
         using var process = new Process {
-            StartInfo = new ProcessStartInfo(launcher, ["run", root, "--follow", .. ticks == 0 ? Array.Empty<string>() : ["--ticks", $"{ticks}"], .. cores == 0 ? Array.Empty<string>() : ["--cores", $"{cores}"], .. low ? ["--end", "low"] : Array.Empty<string>()]) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true },
+            StartInfo = new ProcessStartInfo(launcher, ["run", root, "--follow", .. ticks == 0 ? Array.Empty<string>() : ["--ticks", $"{ticks}"], .. drawn == 0 ? Array.Empty<string>() : ["--frames", $"{drawn}"], .. cores == 0 ? Array.Empty<string>() : ["--cores", $"{cores}"], .. low ? ["--end", "low"] : Array.Empty<string>()]) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true },
             EnableRaisingEvents = true
         };
         process.Exited += (_, _) => stop.Cancel();
@@ -182,6 +184,9 @@ public static partial class LocalPlayer {
             var next = ticks == 0 ? $"Save a change, and `{stop.World}` goes on from tick {stop.Tick}." : $"Change the code and run it again, and `{stop.World}` goes on from tick {stop.Tick}.";
             Console.WriteLine(string.Join(Environment.NewLine, [.. lines, others + next]));
         }
+        var passes = new PassTimes();
+        var told = frames;
+        passes.Know(worlds);
         // Forward all lines except healthy frame reports.
         process.OutputDataReceived += (_, e) => {
             if (e.Data is not { } line) return;
@@ -190,13 +195,20 @@ public static partial class LocalPlayer {
                 return;
             }
             if (Resumed().Match(line) is { Success: true, Groups: var from }) resumed[from[1].Value] = Digest.Parse(from[2].Value, "REL17", "checkpoint");
-            runs.Hear(line);
+            if (runs.Hear(line) is { } now) Files.Head(root, now);
             if (Failed().Match(line) is { Success: true, Groups: var edit }) {
                 if (edit[3].Value == "first tick") return;
-                explaining.Add(Task.Run(() => Console.WriteLine(string.Join(Environment.NewLine, [.. runs.BuildOf(edit[1].Value, edit[2].Value) is var (made, _) ? Why.Refused(made, edit[1].Value, edit[4].Value) : [line], "Every world goes on as before. Save a change to try again."]))));
+                explaining.Add(Task.Run(() => Console.WriteLine(string.Join(Environment.NewLine, [.. runs.BuildOf(edit[1].Value, edit[2].Value) is var (made, _) ? Why.Refused(made, edit[1].Value, edit[4].Value) : [line], runs.Current(edit[1].Value) ? "It slept through this edit. The other worlds run it." : "Every world goes on as before. Save a change to try again."]))));
                 return;
             }
-            if (frames || !Smooth(line)) Console.WriteLine(line);
+            // What the passes took belongs to the report about frames before it.
+            if (passes.Named(line) is { } named) {
+                if (told) Console.WriteLine(named);
+                return;
+            }
+            var healthy = Smooth(line);
+            told = frames || (!healthy && Report().IsMatch(line));
+            if (frames || !healthy) Console.WriteLine(line);
         };
         runs.Give(worlds);
         runs.Keep(initial);
@@ -205,7 +217,7 @@ public static partial class LocalPlayer {
         process.BeginOutputReadLine();
         shelf.Write();
         var latest = initial;
-        if (ticks == 0) {
+        if (ticks == 0 && drawn == 0) {
             new Serve(paths, root, Console.WriteLine, shelf, session, runs, c => {
                 if (!c.Worlds.Select(w => w.World).Order(StringComparer.Ordinal).SequenceEqual(families)) {
                     Console.Error.WriteLine($"Edit not published: keep {(families.Length == 1 ? "exactly one world named" : "exactly the worlds")} `{string.Join("` and `", families)}` while playing.");
@@ -213,18 +225,20 @@ public static partial class LocalPlayer {
                 }
                 runs.Give(c.Worlds);
                 runs.Keep(c);
+                passes.Know(c.Worlds);
                 Edit(root, latest = c);
                 return true;
             }).Run(stop.Token, snapshot);
         }
         process.WaitForExit();
         Task.WaitAll([.. explaining]);
+        if (drawn != 0) foreach (var line in passes.Table()) Console.WriteLine(line);
         if (process.ExitCode != 0 || !headless) return process.ExitCode;
         var (now, behind) = (InstallRecord.Of(root), 0);
         // The save that each world went on from can be older than the newest one before the run, if the node could not use that one.
         ulong From(string world) => resumed.TryGetValue(world, out var name) ? Checkpoint.Decode(Save(root, name)).Tick : 0;
         // A world that stopped does not take the ticks that end the run, and one whose family a port starts has none.
-        var started = latest.Worlds.SelectMany(w => w.Plan.Asks).Where(a => a.New).Select(a => a.Family).ToHashSet(StringComparer.Ordinal);
+        var started = latest.Worlds.SelectMany(w => w.Plan.Asks).Where(a => a.Begins).Select(a => a.Family).ToHashSet(StringComparer.Ordinal);
         int[] going = [.. Enumerable.Range(0, worlds.Length).Where(i => !stopped.ContainsKey(worlds[i].World) && !started.Contains(worlds[i].World))];
         var ends = worlds.Select(w => Last(root, now, w.World)).ToArray();
         if (ticks != 0 && going.Length > 0) {
@@ -242,9 +256,9 @@ public static partial class LocalPlayer {
             Show(world.World, world.World, end);
         }
         foreach (var row in now.Worlds.Where(w => w.Of.Started)) {
-            if (Last(root, row) is { } end) Show(row.Of.Family, $"{row.Of.Family} {row.Of.World.ToString()[..8]}", end);
+            if (Last(root, row) is { } end) Show(row.Of.Family, $"{row.Of.Family} {row.Of.World.ToString()[..8]}", end, true);
         }
-        void Show(string family, string title, Checkpoint end) {
+        void Show(string family, string title, Checkpoint end, bool asked = false) {
             // An edit that the node refused leaves a world on an earlier plan.
             var last = Files.LoadPlan(objects, family, end.Plan.ToString());
             var arena = PlaySnapshot.Arena(end, Save(root, end.Snapshot));
@@ -262,7 +276,8 @@ public static partial class LocalPlayer {
             foreach (var b in last.Plan.Blocks.Skip(1))
                 Print(b.Key, last.Layouts[b.Layout].Root, arena.Slice((int)b.Offset, (int)b.Size), called);
             Waiting(end.Tick);
-            if (end.Plan != latest.Worlds.Single(w => w.World == family).Plan.Hash) {
+            // Once its family runs the edit, one that a question started takes it when it can. If it cannot, the node said so.
+            if (!(asked && runs.Current(family)) && end.Plan != latest.Worlds.Single(w => w.World == family).Plan.Hash) {
                 behind++;
                 Console.Error.WriteLine($"World `{title}` does not run your latest edit. The line above with `refused` says why; without one, the play ended first.");
             }

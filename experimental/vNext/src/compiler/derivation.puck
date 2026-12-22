@@ -4,9 +4,16 @@
 ///
 /// Where no program can keep what a save may hold, the edit is refused, with the place and with the words for its
 /// author. A block with a `migrate` of its own is asked no more than its author has to answer.
+///
+/// The types of both plans lie in one table, in which types that say the same are one ([opened]). So a type is a number
+/// here, and has changed if it is another number.
 raw module Derivation
+import Bits
+import Kinds
 import Layouts
 import Lists
+import Literals
+import Maps
 import Measures
 import Memory
 import Programs
@@ -14,22 +21,6 @@ import Reader
 import Rooms
 import Texts
 import Views
-
-// In place of the export that begins a block, says that it has none.
-const none_begins: u32 = greatest(u32)
-
-// The block of what the world itself keeps.
-const world_key = "_world"
-
-// A block of a plan: an instance of a module, or what the world itself keeps.
-struct Block {
-  key: [u8]
-  was: [u8]            // The earlier keys, as a descriptor says names.
-  layout: [u8]         // The layout descriptor.
-  at: u32
-  begins: u32
-  migrates: bool
-}
 
 /// What was derived.
 export struct Derived {
@@ -40,21 +31,16 @@ export struct Derived {
   /// 16 bits.
   dropped: Lists.List(u8)
   open: Lists.List(u8)
-  /// The number of the LAY code that refuses the edit, or 0.
+  /// The number of the LAY code that refuses the edit, or 0, and what is said of it.
   refused: u32
-  said: Texts.Writer
+  said: [u8]
   /// The member that is refused, and the key that is missing there, or nothing.
-  member: Texts.Writer
-  key: Texts.Writer
-  // Where the room comes from, and whether there was no more of it.
-  from: Memory.Source
-  short: bool
+  member: [u8]
+  key: [u8]
 }
 
-// Calls of [value] that are open at once: each of the 16 levels that a type can have takes at most four.
-const deep: u32 = 80
-const longest_text: u64 = 16384
-const longest_path: u32 = 4096
+// In place of a type, says that there is none, and in place of the export that begins a block the same.
+const nothing: u32 = greatest(u32)
 
 // The keys of what the compiler puts into a state for scripts (`spec/layout.md` §7).
 const due = "due"
@@ -70,705 +56,582 @@ const asked_at: u32 = 0
 const answered_at: u32 = 8
 const record_at: u32 = 32
 const answer_from: u32 = 44
+// What the row of an answer holds of a script and of a function.
+const results: [[u8]] = ["answer", "runs"]
 
-// The bytes that a container begins as, zeros behind their end, and where it lies in its arena.
-struct Image { bytes: [u8] at: u32 size: u32 }
+// What has a key: a member of a struct, a variant of an enum, or a block of a plan.
+struct Part {
+  key: [u8]
+  name: [u8] = ""
+  number: u64 = 0        // Of a variant, or for a block the export that begins it.
+  was: [[u8]] = []       // The earlier keys.
+  of: u32 = nothing      // The type of its value.
+  at: u32 = 0            // Where that lies in the struct, or the block in the arena.
+  begins: bool = false   // Whether a migration may use [start], or for a block whether it has a `migrate`.
+  start: [u8] = ""       // What the value of a variant begins as, or the descriptor of a block.
+  bare: [[u8]] = []      // The earlier keys whose values are not kept.
+}
+
+const most_types: u32 = 1 << 24
+
+// What kind of enum a type is, if it is one: numbers alone, a set of flags, one with payloads, or an optional value.
+enum Form: u32 { none = 0 names = 1 flags = 2 payloads = 3 optional = 4 }
+
+struct Type {
+  kind: Layouts.Kind = .none
+  bytes: u32 = 0
+  stride: u32 = 0
+  count: u32 = 0
+  of: u32 = nothing      // The type of an element.
+  room: u32 = 0          // Where the payload or the first slot lies.
+  whole: Kinds.Kind = .none   // The kind of its numbers, also of those under an enum.
+  lanes: u32 = 0         // How many numbers it is. A set of flags is one, and an enum none.
+  bounds: [u8] = ""      // The least and the greatest number, if it says them.
+  own: [Layouts.Type] = []   // The types of its layout up to it, and the descriptor of that, by which a value is checked.
+  text: [u8] = ""
+  record: [u8] = ""      // What says it: with its place in the table for each type in it.
+  form: Form = .none
+  parts: [Part] = []     // The members, or the variants that live.
+  gone: [Part] = []      // The variants that are retired.
+  all: [Part] = []       // All variants, those that live first.
+  retired: [[u8]] = []   // The keys that a struct retired.
+  start: [u8] = ""       // What a member of a pool begins as.
+  name: [u8] = ""        // The key of the pool of a handle.
+  pools: u64 = 0         // A hash of the pools in it, in their order, or 0 if there is none.
+  facts: [u8] = ""       // What a struct says of its members, as the descriptor does.
+}
+
+// Where a value lies in its arena, and the bytes that it begins as, with what follows them there.
+struct Value { of: u32 at: u32 begins: [u8] }
 
 struct Work {
   to: Derived
-  before: Layouts.Layout
-  after: Layouts.Layout
-  // The layouts of all new blocks, whose members say what a pool was called.
-  all: &[Layouts.Layout]
-  instance: [u8]
-  path: &[u8]
-  path_used: u32 in 0..=longest_path
-  authored: bool       // The block has a `migrate`, which gives what cannot be derived.
-  cuts: bool           // An author's own run holds what a narrower type cannot, and says so.
-  world: bool          // The block is the world's own.
-  repeating: bool      // Steps are written that are repeated already, which no more can be.
-  beyond: bool         // A name can lie beyond its pool now.
-  begins: Image        // What the container at hand began as in the old plan.
-  fresh: Image         // What it begins as in the new one.
-  joins: bool          // The container is a member of a pool, which lives and has no value for a new field.
+  from: Memory.Source
+  short: bool            // There was no more room.
+  types: &[Type]         // The table, of [most] types.
+  most: u32 in 0..=most_types
+  known: u32 in 0..=Maps.most   // How many types there are, and how many of them the new plan has.
+  fresh: u32
+  index: Maps.Index      // The types by their records.
+  instance: [u8]         // The key of the block, unless it is the world's own.
+  here: [u8]             // The way that the walk has gone in it.
+  way: [u8]              // The way to what is refused.
+  authored: bool         // The block has a `migrate`, which gives what cannot be derived.
+  cuts: bool             // An author's own run holds what a narrower type cannot, and says so.
+  world: bool            // The block is the world's own.
+  repeating: bool        // Steps are written that are repeated already, which no more can be.
+  joins: bool            // They are for the members of a pool, which live and have no value for a new field.
+  beyond: bool           // A name can lie beyond its pool now.
 }
 
-// ---- What a descriptor says
-
-struct Member { key: [u8] name: [u8] type: u32 at: u32 was: [u8] }
-struct Variant { key: [u8] number: u64 was: [u8] of: u32 begins: bool start: [u8] bare: [u8] }
-
-const nothing: u32 = greatest(u32)
-const no_type: Layouts.Type = Layouts.Type(
-  kind = .truth,
-  bytes = 0,
-  align = 1,
-  from = 0,
-  bounds = 0,
-  names = 0,
-  held = 0,
-  facts = 0,
-  zeros = true,
-  room = 0,
-  depth = 0,
-  count = 0,
-  of = 0,
-)
-
-positional fn type_of(l: &Layouts.Layout, t: u32) -> Layouts.Type { return l.types[t] else no_type }
-
-// Reads from what follows the kind of type [t].
-positional fn record_of(r: &Reader.Cursor, l: &Layouts.Layout, t: u32) {
-  let one = type_of(&l, t)
-  r.open((l.text[one.from..] else ""))
-}
-
-positional fn names_in(r: &Reader.Cursor) -> [u8] {
-  let before = r.rest
-  for i in 0..r.half() { r.skip_string() }
-  return before[0..wrap(length(before) - length(r.rest))] else ""
-}
-
-positional fn members_of(r: &Reader.Cursor, l: &Layouts.Layout, t: u32) -> u32 {
-  record_of(&r, &l, t)
-  return r.entries()
-}
-
-positional fn next_member(r: &Reader.Cursor, to: &Member) {
-  to.key = r.string()
-  to.name = r.string()
-  to.type = r.word()
-  to.at = r.word()
-  to.was = names_in(&r)
-}
-
-positional fn member_at(l: &Layouts.Layout, t: u32, index: u32, to: &Member) -> bool {
-  let r = stack(Reader.Cursor)
-  let count = members_of(&r, &l, t)
-  if index >= count { return false }
-  for i in 0..=index bound 4294967295 { next_member(&r, &to) }
-  return not r.cut
-}
-
-// The place of the member with this key, or that had it, among those of struct [t].
-positional fn member_with(l: &Layouts.Layout, t: u32, key: [u8], to: &Member) -> bool {
-  let r = stack(Reader.Cursor)
-  for i in 0..members_of(&r, &l, t) {
-    next_member(&r, &to)
-    if to.key == key { return true }
+// Room for so many, all zero.
+positional fn zeros(w: &Work, count: u64) -> &[T] where T in zeroed {
+  let all = room([T; count], &w.from) else {
+    w.short = true
+    return []
   }
-  return false
+  return all
 }
 
-// What follows the members of a struct: the keys that it retired.
-positional fn retired_keys(l: &Layouts.Layout, t: u32) -> [u8] {
-  let r = stack(Reader.Cursor)
-  let one = stack(Member)
-  for i in 0..members_of(&r, &l, t) { next_member(&r, &one) }
-  return names_in(&r)
+// ---- What the descriptors say
+
+// A descriptor under way, whose words for types are written anew as they are read.
+struct Opening {
+  record: &[u8]          // What says the type that is read.
+  r: Reader.Cursor
+  places: &[u32]         // The place of each of its types in the table.
+  parts: &[Part]
+  used: u32
 }
 
-// What kind of enum [t] is: 0 an enum, 1 a set of flags, 2 an enum with payloads, 3 an optional value.
-positional fn form_of(l: &Layouts.Layout, t: u32) -> u32 {
-  if type_of(&l, t).kind != .named { return nothing }
-  let r = stack(Reader.Cursor)
-  record_of(&r, &l, t)
-  r.skip(4)
-  return r.word()
+positional fn next_type(s: &Opening) -> u32 {
+  let record = s.record
+  let at = wrap(length(record) - length(s.r.rest))
+  let place = s.places[s.r.word()] else nothing
+  if let word = &record[at..at + 4] { store(u32, word, place) }
+  return place
 }
 
-positional fn is_optional(l: &Layouts.Layout, t: u32) -> bool { return form_of(&l, t) == 3 }
-
-// Goes to the variants that live, or to the retired ones, and returns how many there are.
-fn variants_of(r: &Reader.Cursor, l: &Layouts.Layout, t: u32, retired: bool) -> u32 {
-  record_of(&r, &l, t)
-  r.skip(4)
-  let form = r.word()
-  let count = r.entries()
-  if not retired { return count }
-  let one = stack(Variant)
-  for i in 0..count { next_variant(r = &r, form = form, to = &one) }
-  return r.entries()
+positional fn next_names(w: &Work, r: &Reader.Cursor) -> [[u8]] {
+  let count = r.half()
+  if count == 0 { return [] }
+  let all: &[[u8]] = w.zeros(count)
+  for i in 0..length(all) { all[i] = r.string() }
+  return all
 }
 
-fn next_variant(r: &Reader.Cursor, form: u32, to: &Variant) {
-  to.key = r.string()
-  to.number = r.long()
-  to.was = names_in(&r)
-  to.of = nothing
-  to.begins = false
-  to.start = ""
-  to.bare = "\0\0"
-  if form < 2 { return }
-  to.of = r.word()
-  if to.of != nothing {
-    to.begins = r.word() != 0
-    to.start = r.bytes()
-  }
-  to.bare = names_in(&r)
+positional fn add(s: &Opening, part: Part) {
+  s.parts[s.used] = part else { return }
+  wrap(s.used += 1)
 }
 
-positional fn has(names: [u8], key: [u8]) -> bool {
-  let r = stack(Reader.Cursor)
-  r.open(names)
-  for i in 0..r.half() { if r.string() == key { return true } }
-  return false
+positional fn since(s: &Opening, first: u32) -> [Part] {
+  return s.parts[first..s.used] else []
 }
 
-// The variant that has this key or had it, among those that live.
-positional fn heir_of(l: &Layouts.Layout, t: u32, key: [u8], to: &Variant) -> bool {
-  let r = stack(Reader.Cursor)
-  let form = form_of(&l, t)
-  for i in 0..variants_of(r = &r, l = &l, t = t, retired = false) {
-    next_variant(r = &r, form = form, to = &to)
-    if to.key == key or has(to.was, key) { return true }
-  }
-  return false
+// How many types the descriptor [text] says that it has. The least takes 4 bytes.
+positional fn types_in(text: [u8]) -> u64 in 0..=most_types {
+  let count = load(u32, text[20..] else "") else 0
+  return min(min(count, length(text) / 4), most_types)
 }
 
-fn variant_with(l: &Layouts.Layout, t: u32, key: [u8], retired: bool, to: &Variant) -> bool {
-  let r = stack(Reader.Cursor)
-  let form = form_of(&l, t)
-  for i in 0..variants_of(r = &r, l = &l, t = t, retired = retired) {
-    next_variant(r = &r, form = form, to = &to)
-    if to.key == key { return true }
-  }
-  return false
+positional fn open(w: &Work, l: &Layouts.Layout, text: [u8]) -> bool {
+  let types = room([Layouts.Type; types_in(text)], &w.from) else { return false }
+  return l.open(types = types, text = text) == .none
 }
 
-// Whether a member of a struct has this key or had it.
-positional fn is_claimed(l: &Layouts.Layout, t: u32, key: [u8]) -> bool {
-  let r = stack(Reader.Cursor)
-  let one = stack(Member)
-  for i in 0..members_of(&r, &l, t) {
-    next_member(&r, &one)
-    if one.key == key or has(one.was, key) { return true }
-  }
-  return false
-}
-
-// What a member of a pool begins as.
-positional fn start_of(l: &Layouts.Layout, t: u32) -> [u8] {
-  let r = stack(Reader.Cursor)
-  record_of(&r, &l, t)
-  r.skip(8)
-  return r.bytes()
-}
-
-positional fn pool_name(l: &Layouts.Layout, t: u32) -> [u8] {
-  let r = stack(Reader.Cursor)
-  record_of(&r, &l, t)
-  return r.string()
-}
-
-positional fn facts_of(l: &Layouts.Layout, t: u32) -> [u8] {
-  let one = type_of(&l, t)
-  if one.facts == 0 { return "\0\0" }
-  let all = l.text[one.facts..] else { return "\0\0" }
-  let r = stack(Reader.Cursor)
-  r.open(all)
-  for i in 0..r.half() {
-    r.skip(16)
-    r.skip(r.half() * 16)
-  }
-  return all[0..wrap(length(all) - length(r.rest))] else "\0\0"
-}
-
-// ---- Which types are one
-
-// Whether type [a] of one layout says all that type [b] of another does.
-positional fn same(l: &Layouts.Layout, a: u32, m: &Layouts.Layout, b: u32) -> bool depth 40 bound Views.most {
-  let x = type_of(&l, a)
-  let y = type_of(&m, b)
-  if x.kind != y.kind or x.bytes != y.bytes or x.count != y.count or (x.bounds == 0) != (y.bounds == 0) { return false }
-  if x.bounds != 0 { return bounds_of(&l, x) == bounds_of(&m, y) }
-  if x.kind == .handle { return pool_name(&l, a) == pool_name(&m, b) }
-  if x.kind == .vector or x.kind == .array { return same(&l, x.of, &m, y.of) }
-  if x.kind == .pool {
-    return start_of(&l, a) == start_of(&m, b) and same(&l, x.of, &m, y.of)
-  }
-  if x.kind == .record { return same_members(&l, a, &m, b) }
-  return x.kind != .named or same_variants(&l, a, &m, b)
-}
-
-positional fn same_members(l: &Layouts.Layout, a: u32, m: &Layouts.Layout, b: u32) -> bool depth 40 bound Views.most {
-  let r = stack(Reader.Cursor)
-  let s = stack(Reader.Cursor)
-  let one = stack(Member)
-  let two = stack(Member)
-  let count = members_of(&r, &l, a)
-  if members_of(&s, &m, b) != count { return false }
-  for i in 0..count {
-    next_member(&r, &one)
-    next_member(&s, &two)
-    if one.key != two.key or one.name != two.name or one.was != two.was { return false }
-    if not same(&l, one.type, &m, two.type) { return false }
-  }
-  return names_in(&r) == names_in(&s) and facts_of(&l, a) == facts_of(&m, b)
-}
-
-positional fn same_variants(l: &Layouts.Layout, a: u32, m: &Layouts.Layout, b: u32) -> bool depth 40 bound Views.most {
-  let form = form_of(&l, a)
-  if form != form_of(&m, b) { return false }
-  let x = type_of(&l, a)
-  let y = type_of(&m, b)
-  if whole_of(&l, x) != whole_of(&m, y) { return false }
-  for list in 0..2 {
-    let r = stack(Reader.Cursor)
-    let s = stack(Reader.Cursor)
-    let one = stack(Variant)
-    let two = stack(Variant)
-    let count = variants_of(r = &r, l = &l, t = a, retired = list == 1)
-    if variants_of(r = &s, l = &m, t = b, retired = list == 1) != count { return false }
-    for i in 0..count {
-      next_variant(r = &r, form = form, to = &one)
-      next_variant(r = &s, form = form, to = &two)
-      if one.key != two.key or one.number != two.number or one.was != two.was or one.bare != two.bare { return false }
-      if one.begins != two.begins or one.start != two.start or (one.of == nothing) != (two.of == nothing) {
-        return false
-      }
-      if one.of != nothing and not same(&l, one.of, &m, two.of) { return false }
+// Puts the types of the descriptor [text] into the table, and returns the place of its struct there. Each is read with
+// the places of those that it names, so two that say the same are the same bytes, whichever descriptor they are from.
+positional fn opened(w: &Work, text: [u8]) -> u32? {
+  let l = stack(Layouts.Layout)
+  if not w.open(&l, text) { return none }
+  let s = stack(Opening)
+  let copy: &[u8] = w.zeros(length(text))
+  Views.copy(to = copy, from = text)
+  let own = l.types
+  let places = room([u32; length(own)], &w.from) else { return none }
+  s.places = places
+  // The least of them is a variant with a key of one letter: 3 bytes, 8 of its number, and 2 for no earlier keys.
+  s.parts = w.zeros(length(text) / 13)
+  for i in 0..length(own) {
+    let one = own[i]
+    let next: u64 = if i + 1 < length(own) then wrap(u64(own[i + 1].from) - 4) else wrap(length(text) - length(l.image))
+    let record = &copy[wrap(one.from - 4)..next] else { return none }
+    s.record = record
+    s.r.open(record)
+    s.r.skip(4)
+    let has_of = one.kind == .named or one.kind == .vector or one.kind == .array or one.kind == .pool
+    let of = if has_of then s.next_type() else nothing
+    let under = w.type(of)
+    let whole = Kinds.Kind(u32(one.kind)) else under.whole
+    let to = stack(Type(
+      kind = one.kind,
+      bytes = one.bytes,
+      stride = one.stride(),
+      count = one.count,
+      of = of,
+      room = one.room,
+      whole = whole,
+      lanes = if one.kind == .vector then one.count else if whole != .none and not has_of then 1 else 0,
+      bounds = if one.kind == .vector then under.bounds else if one.bounds != 0 then s.r.rest else "",
+      own = own[0..i + 1],
+      text = text,
+      record = record,
+    ))
+    let first = s.used
+    if one.kind == .array and under.pools != 0 { to.pools = hash(under.pools, one.count) }
+    if one.kind == .handle { to.name = s.r.string() }
+    if one.kind == .pool {
+      s.r.skip(4)
+      to.start = w.begun(s.r.bytes(), under.bytes)
+      to.pools = hash(w.known)
     }
+    if one.kind == .record {
+      for _ in 0..s.r.entries() {
+        let part = stack(Part(key = s.r.string(), name = s.r.string(), of = s.next_type(), at = s.r.word()))
+        part.was = w.next_names(&s.r)
+        let pools = w.type(part.of).pools
+        if pools != 0 { to.pools = hash(pools, to.pools) }
+        s.add(part)
+      }
+      to.parts = s.since(first)
+      to.retired = w.next_names(&s.r)
+      if one.facts != 0 { to.facts = s.r.rest }
+    }
+    if one.kind == .named {
+      to.form = Form(wrap(s.r.word() + 1)) else .none
+      if to.form == .flags { to.lanes = 1 }
+      for list in 0..2 {
+        let from = s.used
+        for _ in 0..s.r.entries() {
+          let part = stack(Part(key = s.r.string(), number = s.r.long(), was = w.next_names(&s.r)))
+          if to.form == .payloads or to.form == .optional {
+            part.of = s.next_type()
+            if part.of != nothing {
+              part.begins = s.r.word() != 0
+              part.start = w.begun(s.r.bytes(), w.type(part.of).bytes)
+            }
+            part.bare = w.next_names(&s.r)
+          }
+          s.add(part)
+        }
+        if list == 0 { to.parts = s.since(from) } else { to.gone = s.since(from) }
+      }
+    }
+    to.all = s.since(first)
+    let place = Rooms.find_or_insert(
+      into = &w.index,
+      hash = Maps.hash_text(text = record),
+      number = w.known,
+      same = (n) { w.type(n).record == record },
+      from = &w.from,
+    ) else { return none }
+    if place == w.known {
+      w.types[place] = to else { return none }
+      w.known = min(w.known + 1, Maps.most)
+    }
+    places[i] = place
+  }
+  let root = places[l.root] else { return none }
+  return root
+}
+
+// What a value of so many bytes begins as, where a descriptor leaves it out if it is all zeros.
+positional fn begun(w: &Work, start: [u8], bytes: u32) -> [u8] {
+  if length(start) != 0 { return start }
+  return w.zeros(bytes)
+}
+
+// What the state of the descriptor [text] begins as.
+positional fn defaults(w: &Work, text: [u8]) -> [u8] {
+  let l = stack(Layouts.Layout)
+  if not w.open(&l, text) {
+    w.short = true         // It was opened before, so there is no more room.
+    return ""
+  }
+  let all: &[u8] = w.zeros(l.bytes)
+  let _ = l.defaults(all)
+  return all
+}
+
+positional fn type(w: &Work, t: u32) -> Type { return w.types[t] else Type() }
+
+positional fn has(names: [[u8]], key: [u8]) -> bool { return any(for it in names { it == key }) }
+
+// Whether [part] has this key or had it.
+positional fn knows(part: Part, key: [u8]) -> bool { return part.key == key or has(part.was, key) }
+
+positional fn named(of: [Part], key: [u8]) -> Part? {
+  return Lists.find(items = of, predicate = (it) { it.key == key })
+}
+
+positional fn heir(of: [Part], key: [u8]) -> Part? {
+  return Lists.find(items = of, predicate = (it) { it.knows(key) })
+}
+
+// Whether struct [now] says what became of the member that had this key: it has it, or retired it.
+positional fn accounts(now: Type, key: [u8]) -> bool { return has(now.retired, key) or heir(now.parts, key) != none }
+
+// The place of the first part that [now] continues. The rows of scripts begin anew.
+positional fn earlier(of: [Part], now: Part) -> u32? where result < length(of) {
+  return Lists.find_index(items = of, predicate = (it) { now.knows(it.key) and now.key != rows })
+}
+
+positional fn starts(text: [u8], with: [u8]) -> bool { return (text[0..length(with)] else "") == with }
+
+// ---- Places
+
+positional fn inside(of: Value, type: u32, at: u64) -> Value {
+  return Value(of = type, at = wrap(of.at + at), begins = of.begins[at..] else "")
+}
+
+// What the value [of] of an enum holds as its variant [v].
+positional fn payload(of: Value, type: Type, v: Part) -> Value {
+  return Value(of = v.of, at = wrap(of.at + type.room), begins = v.start)
+}
+
+// The way to [key] below where the walk stands, and the same with its instance.
+positional fn at(w: &Work, key: [u8]) -> [u8] { return w.joined(w.here, key, "/") }
+positional fn whole(w: &Work, key: [u8]) -> [u8] { return w.joined(w.instance, w.at(key), "/") }
+
+// ---- Texts
+
+// Makes a text of [say] with the next of [with] for each `$`. In what is said of an edit that is refused, `@` is the way
+// to the member, `&` that with its instance, and `#` the key.
+positional fn said(w: &Work, say: [u8], with: [[u8]]) -> [u8] {
+  let out = stack(Lists.List(u8))
+  var next: u32 = 0
+  for i in 0..length(say) {
+    let c = say[i]
+    if c == '@' or c == '&' or c == '#' {
+      w.put(&out, if c == '@' then w.way else if c == '&' then w.to.member else w.to.key)
+      continue
+    }
+    w.put(&out, if c == '$' then (with[next] else "") else say[i..i + 1])
+    if c == '$' { wrap(next += 1) }
+  }
+  return out.used()
+}
+
+// The texts [a] and [b] with [between] them, if both say something.
+positional fn joined(w: &Work, a: [u8], b: [u8], between: [u8]) -> [u8] {
+  return w.said("$$$", [a, if a == "" or b == "" then "" else between, b])
+}
+
+// Refuses the edit at [at] below where the walk stands.
+positional fn refuse(w: &Work, code: u32, at: [u8], key: [u8], say: [u8], with: [[u8]]) -> bool {
+  w.way = w.at(at)
+  w.to.refused = code
+  w.to.member = w.whole(at)
+  w.to.key = w.said("$", [key])
+  w.to.said = w.said(say, with)
+  return false
+}
+
+// Leaves the field in which the walk stands to the author's `migrate`, or refuses the edit if there is none.
+positional fn leave(w: &Work, code: u32, at: [u8], key: [u8], say: [u8], with: [[u8]]) -> bool {
+  if not w.authored { return w.refuse(code, at, key, say, with) }
+  let way = w.here
+  let end = Lists.find_index(items = way, predicate = (it) { it == '/' }) else length(way)
+  w.note(&w.to.open, way[0..end] else way)
+  return true
+}
+
+// Whether [now] says each key by which earlier saves know [was], which it continues. Refuses the edit if not: one of
+// [others] has the key now, or nothing has.
+positional fn keeps_names(w: &Work, what: [u8], was: Part, now: Part, others: [Part]) -> bool {
+  for key in was.was {
+    if now.knows(key) { continue }
+    let say = if named(others, key) != none
+        then "Key `#` already identifies `@` in earlier saves. Give the new item a different key."
+        else "$ `@` lost prior key `#`. Keep the key in `from`."
+    return w.refuse(7, now.key, key, say, [what])
   }
   return true
 }
 
-positional fn alike(w: &Work, o: u32, n: u32) -> bool { return same(&w.before, o, &w.after, n) }
-
-positional fn bounds_of(l: &Layouts.Layout, t: Layouts.Type) -> [u8] {
-  if t.bounds == 0 { return "" }
-  return l.text[t.bounds..t.bounds + u64(Measures.width(kind = u32(t.kind))) * 2] else ""
+// Adds [text] to a list of texts that has each once.
+positional fn note(w: &Work, to: &Lists.List(u8), text: [u8]) {
+  let r = stack(Reader.Cursor)
+  r.open(to.used())
+  while length(r.rest) != 0 bound Views.most { if r.string() == text { return } }
+  w.put_string(&to, text)
 }
 
-// ---- Numbers
-
-// The kind of the numbers of a type: that under an enum, or its own.
-positional fn whole_of(l: &Layouts.Layout, t: Layouts.Type) -> u32 {
-  return if t.kind == .named then u32(type_of(&l, t.of).kind) else u32(t.kind)
+// The number of [kind] whose bits are [bits], as an author would write it.
+positional fn number(w: &Work, bits: u256, kind: Kinds.Kind) -> [u8] {
+  if kind.bytes() <= 16 {
+    let to = stack(Texts.Writer)
+    to.to = w.zeros(80)
+    Literals.write(w = &to, bits = wrap(bits), kind = kind)
+    return to.written() else ""
+  }
+  let below = kind == .i256 and bits >> 255 == 1
+  var rest = if below then wrap(0 - bits) else bits
+  var text: [u8] = ""
+  while rest != 0 or text == "" bound 78 {
+    let digit = u32(rest % 10)
+    text = w.said("$$", ["0123456789"[digit..digit + 1], text])
+    rest /= 10
+  }
+  return w.said(if below then "-$" else "$", [text])
 }
 
-positional fn is_whole(kind: u32) -> bool {
-  return (kind >= 2 and kind <= 9) or kind == 22 or kind == 23 or kind == 28 or kind == 29
-}
-positional fn is_fixed(kind: u32) -> bool { return kind == 10 or kind == 11 }
-
-// Whether a type is one number: no enum, but a set of flags is.
-positional fn is_number(l: &Layouts.Layout, t: u32) -> bool {
-  let one = type_of(&l, t)
-  return Measures.width(kind = u32(one.kind)) != 0 or form_of(&l, t) == 1
+positional fn range(w: &Work, t: Type) -> [u8] {
+  let ends = ends_of(t)
+  return w.said("$..=$", [w.number(ends.low, t.whole), w.number(ends.high, t.whole)])
 }
 
-// Whether each number of the kind [from] is one of the larger kind [to]. No negative number has a place among unsigned
-// ones.
-positional fn widens(from: u32, to: u32) -> bool {
-  if from == 11 and to == 10 { return true }
-  return is_whole(from)
-      and is_whole(to)
-      and Measures.width(kind = from) < Measures.width(kind = to)
-      and (from & 1 == 0 or to & 1 == 1)
-}
-
-// Writes the least number of the kind [from] to [low] and the greatest to [high], as wide as any, by the range [own] of
-// the type if it has one.
-fn ends_of(own: [u8], from: u32, low: &[u8; Layouts.widest], high: &[u8; Layouts.widest]) {
-  let signed = Measures.is_signed(kind = from)
-  let n = Measures.width(kind = from)
-  if length(own) != 0 {
-    Views.copy(to = low, from = (own[0..n] else ""))
-    Views.copy(to = high, from = (own[n..] else ""))
-  } else {
-    for i in 0..n { high[i] = 255 }
-    if signed and n > 0 {
-      low[n - 1] = 128
-      high[n - 1] = 127
-      if is_fixed(from) { low[0] = 1 }        // The least fixed-point number is minus the greatest.
+// A type as an author would write it, one that holds others with all that they are.
+positional fn type_text(w: &Work, t: u32) -> [u8] depth 40 bound Views.most {
+  let one = w.type(t)
+  let count = w.number(one.count, .u32)
+  if one.form == .names or one.form == .flags {
+    return w.said("$ over $", [if one.form == .flags then "flags" else "enum", one.whole.name()])
+  }
+  if one.lanes != 0 {
+    let name = w.said(if one.lanes == 1 then "$" else "$x$", [one.whole.name(), count])
+    return if one.bounds == "" then name else w.said("$ in $", [name, w.range(one)])
+  }
+  if one.kind == .handle { return w.said("$.Id", [one.name]) }
+  if one.kind == .array or one.kind == .pool {
+    return w.said(if one.kind == .pool then "[$; ..=$]" else "[$; $]", [w.type_text(one.of), count])
+  }
+  var text: [u8] = ""
+  let is_struct = one.kind == .record
+  for part in one.parts {
+    let of = if part.of == nothing then "" else w.type_text(part.of)
+    if one.form == .optional {
+      text = of
+      continue
     }
+    let say = if is_struct then "$: $" else if of == "" then "$" else "$($)"
+    text = w.joined(text, w.said(say, [part.key, of]), if is_struct then ", " else " ")
   }
-  if signed and n > 0 {
-    if low[n - 1] >= 128 { for i in n..Layouts.widest { low[i] = 255 } }
-    if high[n - 1] >= 128 { for i in n..Layouts.widest { high[i] = 255 } }
-  }
+  if one.form == .optional { return w.said("$?", [text]) }
+  if not is_struct { return w.said("enum {$}", [text]) }
+  return w.said(if one.facts == "" then "{$}" else "{$} where $", [text, w.facts_text(one)])
 }
 
-// Whether the range of number [n] holds all of number [o], which has its kind or widens to it.
-positional fn holds_all(w: &Work, o: Layouts.Type, n: Layouts.Type) -> bool {
-  let own = bounds_of(&w.after, n)
-  if n.kind == .named or length(own) == 0 { return true }
-  let to = u32(n.kind)
-  let size = Measures.width(kind = to)
-  let low = stack([u8; Layouts.widest])
-  let high = stack([u8; Layouts.widest])
-  ends_of(own = bounds_of(&w.before, o), from = whole_of(&w.before, o), low = &low, high = &high)
-  let signed = Measures.is_signed(kind = to)
-  let least = own[0..size] else { return false }
-  let most = own[size..] else { return false }
-  return Measures.ordered(a = least, b = low[0..size], signed = signed)
-      and Measures.ordered(a = high[0..size], b = most, signed = signed)
+// What a struct says of its members, as an author would write it: `low + 3 <= high`. A term that counts for less than
+// nothing stands on the right, and so does a constant.
+positional fn facts_text(w: &Work, of: Type) -> [u8] {
+  let r = stack(Reader.Cursor)
+  r.open(of.facts)
+  var text: [u8] = ""
+  for _ in 0..r.half() {
+    let plus = load(i128, r.take(16)) else 0
+    var less: [u8] = ""
+    var more: [u8] = ""
+    var kind: Kinds.Kind = .u64
+    for k in 0..r.half() bound 4 {
+      let at = r.word()
+      let what = Kinds.Kind(r.word() >> 16) else .none
+      let times: i64 = wrap(r.long())
+      // All fixed-point numbers of a fact count the same steps, and a whole constant can be larger than its first number.
+      if k == 0 { kind = if what == .unit64 then what else if what.is_fixed() then .fixed64 else .u64 }
+      let part = w.part_at(of, at) else { continue }
+      let type = w.type(part.of)
+      let lane = min(sat(at - part.at) / max(type.stride / max(type.lanes, 1), 1), 3)
+      let name = w.joined(part.key, (if type.lanes < 2 then "" else "xyzw"[lane..lane + 1]), ".")
+      let term = if abs(times) == 1 then name else w.said("$ * $", [w.number(abs(times), .u64), name])
+      if times < 0 { more = w.joined(more, term, " + ") } else { less = w.joined(less, term, " + ") }
+    }
+    let constant = w.number(min(abs(plus), greatest(u64)), kind)
+    if plus > 0 or less == "" { less = w.joined(less, if plus > 0 then constant else "0", " + ") }
+    if plus < 0 or more == "" { more = w.joined(more, if plus < 0 then constant else "0", " + ") }
+    text = w.joined(text, w.said("$ <= $", [less, more]), " and ")
+  }
+  return text
 }
 
 // ---- The program
 
-positional fn word(d: &Derived, value: u32) {
-  let bytes = stack([u8; 4])
-  store(u32, bytes, value)
-  d.bytes_out(bytes)
+positional fn put(w: &Work, to: &Lists.List(u8), bytes: [u8]) {
+  if not Rooms.push_bytes(to = &to, bytes = bytes, from = &w.from) { w.short = true }
 }
 
-positional fn bytes_out(d: &Derived, bytes: [u8]) {
-  if not Rooms.push_bytes(to = &d.program, bytes = bytes, from = &d.from) { d.short = true }
-}
-
-positional fn zeros_out(d: &Derived, count: u32) {
-  let none_of = stack([u8; 64])
-  var left = count
-  while left > 0 bound 67108864 {
-    let part = min(left, 64)
-    d.bytes_out(none_of[0..part])
-    left -= part
-  }
-}
-
-positional fn text_out(d: &Derived, text: [u8]) {
+positional fn put_string(w: &Work, to: &Lists.List(u8), text: [u8]) {
   let count = stack([u8; 2])
   store(u16, count, wrap(length(text)))
-  d.bytes_out(count)
-  d.bytes_out(text)
+  if not Rooms.push_bytes(to = &to, bytes = count, from = &w.from) { w.short = true }
+  w.put(&to, text)
 }
 
-positional fn step(d: &Derived, act: Programs.Act) {
-  d.steps = wrap(d.steps + 1)
-  d.word(u32(act))
+positional fn words(w: &Work, all: [u32]) {
+  w.put(&w.to.program, view_from_pointer([u8], address(all), length(all) * 4))
 }
 
-fn copy(d: &Derived, from: u32, to: u32, bytes: u32) {
-  d.step(.copy)
-  d.word(from)
-  d.word(to)
-  d.word(bytes)
+// Begins a step with the numbers that it has. The texts and the bytes that it says come next.
+positional fn step(w: &Work, act: Programs.Act, numbers: [u32]) {
+  wrap(w.to.steps += 1)
+  w.words([u32(act)])
+  w.words(numbers)
+}
+positional fn text_out(w: &Work, text: [u8]) { w.put_string(&w.to.program, text) }
+positional fn bytes_out(w: &Work, bytes: [u8]) {
+  w.words([wrap(length(bytes))])
+  w.put(&w.to.program, bytes)
 }
 
-// Begins literal bytes, which its caller writes next.
-fn put(d: &Derived, to: u32, bytes: u32) {
-  d.step(.put)
-  d.word(to)
-  d.word(bytes)
+// Copies [bytes] that lie [from] behind the beginning of [o] to [to] behind that of [n].
+positional fn copy(w: &Work, o: Value, from: u32, n: Value, to: u32, bytes: u64) {
+  w.step(.copy, [wrap(o.at + from), wrap(n.at + to), wrap(bytes)])
 }
 
-// Where a step stands that says how many of those after it belong to it.
+// Tells of the elements from [from] on that go where they are not [began].
+positional fn gone(w: &Work, from: u32, count: u32, kept: u32, path: [u8], began: [u8]) {
+  w.step(.gone, [from, count, kept])
+  w.text_out(path)
+  w.bytes_out(began)
+}
+
+// A step that says how many of those after it belong to it: where it stands, how many were before it, and at which of
+// its bytes it says so.
 struct Head { at: u32 steps: u32 says: u32 }
 
-fn begin_repeat(d: &Derived, count: u32, from_step: u32, to_step: u32, living: u32) -> Head {
-  let head = Head(at = d.program.count, steps = d.steps, says = 16)
-  d.step(.repeat)
-  d.word(count)
-  d.word(from_step)
-  d.word(to_step)
-  d.word(0)
-  d.word(living)
+positional fn head(w: &Work, act: Programs.Act, numbers: [u32]) -> Head {
+  let head = Head(at = w.to.program.count, steps = w.to.steps, says = if act == .repeat then 16 else 20)
+  w.step(act, numbers)
   return head
 }
 
-fn begin_unless(d: &Derived, from: u32, bytes: u32, number: u64) -> Head {
-  let head = Head(at = d.program.count, steps = d.steps, says = 20)
-  d.step(.unless)
-  d.word(from)
-  d.word(bytes)
-  d.word(wrap(u32(number & greatest(u32))))
-  d.word(wrap(u32(number >> 32)))
-  d.word(0)
-  return head
+positional fn repeat(w: &Work, count: u32, o: Type, n: Type, living: u32) -> Head {
+  return w.head(.repeat, [count, o.stride, n.stride, 0, living])
+}
+
+// Begins what is for a value [o] that is the variant [v].
+positional fn unless(w: &Work, o: Value, type: Type, v: Part) -> Head {
+  let bytes = min(type.whole.bytes(), 8)
+  let number: u64 = v.number & Bits.low_mask(count = bytes * 8)
+  return w.head(.unless, [o.at, bytes, wrap(number), number >> 32, 0])
 }
 
 // Says how many steps came since [head], or takes it back if none did.
-fn finish(d: &Derived, head: Head) {
-  let steps = wrap(d.steps - head.steps - 1)
+positional fn finish(w: &Work, head: Head) {
+  let steps = wrap(w.to.steps - head.steps - 1)
   if steps == 0 {
-    d.program.count = head.at
-    d.steps = head.steps
+    w.to.program.count = head.at
+    w.to.steps = head.steps
     return
   }
   let at = u64(head.at) + head.says
-  let place = &d.program.items[at..at + 4] else { return }
+  let place = &w.to.program.items[at..at + 4] else { return }
   store(u32, place, steps)
-}
-
-fn gone(d: &Derived, from: u32, count: u32, kept: u32, path: [u8]) {
-  d.step(.gone)
-  d.word(from)
-  d.word(count)
-  d.word(kept)
-  d.text_out(path)
-}
-
-// ---- Places and words
-
-// Adds a key to the way that the walk has gone. What it returns `back` takes off again.
-positional fn enter(w: &Work, key: [u8]) -> u32 in 0..=longest_path {
-  let had = w.path_used
-  if had != 0 { w.add_path("/") }
-  w.add_path(key)
-  return had
-}
-
-positional fn add_path(w: &Work, text: [u8]) {
-  let to = w.path[w.path_used..] else { return }
-  let used = w.path_used + length(text)
-  if used > longest_path {
-    w.to.short = true
-    return
-  }
-  Views.copy(to = to, from = text)
-  w.path_used = used
-}
-
-positional fn here(w: &Work) -> [u8] {
-  let way: [u8] = w.path
-  return way[0..w.path_used] else ""
-}
-
-// The instance and the way in it, in room that stays.
-positional fn whole_path(w: &Work, key: [u8]) -> [u8] {
-  let way = w.at(key)
-  let to = stack(Texts.Writer)
-  to.to = w.text_room(length(w.instance) + length(way) + 1)
-  to.write(w.instance)
-  to.write("/")
-  to.write(way)
-  return to.written() else ""
-}
-
-// Says [text] to the author, with each of [with] in place of a `$`.
-positional fn say(w: &Work, text: [u8], with: [[u8]]) {
-  let to = &w.to.said
-  var next: u32 = 0
-  var begin: u64 = 0
-  for i in 0..length(text) {
-    if text[i] != '$' { continue }
-    to.write((text[begin..i] else ""))
-    to.write((with[next] else ""))
-    next = wrap(next + 1)
-    begin = i + 1
-  }
-  to.write(text[begin..])
-}
-
-// Room for a text to say.
-positional fn text_room(w: &Work, bytes: u64) -> &[u8] {
-  let to = room([u8; bytes], &w.to.from) else {
-    w.to.short = true
-    return w.path[0..0]
-  }
-  return to
-}
-
-// The way to [key] below where the walk stands.
-positional fn at(w: &Work, key: [u8]) -> [u8] {
-  let to = stack(Texts.Writer)
-  to.to = w.text_room(w.path_used + length(key) + 1)
-  to.write(w.here())
-  if w.path_used != 0 and length(key) != 0 { to.write("/") }
-  to.write(key)
-  return to.written() else ""
-}
-
-positional fn type_text(w: &Work, l: &Layouts.Layout, t: u32) -> [u8] {
-  let to = stack(Texts.Writer)
-  to.to = w.text_room(longest_text)
-  write_type(&to, &l, t)
-  return to.written() else ""
-}
-
-positional fn facts_text(w: &Work, l: &Layouts.Layout, t: u32) -> [u8] {
-  let to = stack(Texts.Writer)
-  to.to = w.text_room(longest_text)
-  write_facts(&to, &l, t)
-  return to.written() else ""
-}
-
-positional fn number_text(w: &Work, value: u64, kind: u32) -> [u8] {
-  let to = stack(Texts.Writer)
-  to.to = w.text_room(24)
-  write_number(&to, value, kind)
-  return to.written() else ""
-}
-
-// Refuses the edit with what was said, at [at] below where the walk stands. [end] is added to the key.
-fn refuse(w: &Work, code: u32, at: [u8], key: [u8], end: [u8]) -> bool {
-  let to = &w.to
-  to.refused = code
-  to.member.write(w.whole_path(at))
-  to.key.write(key)
-  to.key.write(end)
-  return false
-}
-
-// Refuses an edit in which [key], by which earlier saves know what is [now] here, says something else.
-positional fn taken(w: &Work, key: [u8], now: [u8]) -> bool {
-  w.say("Key `$` already identifies `$` in earlier saves. Give the new item a different key.", [key, w.at(now)])
-  return w.refuse(code = 7, at = now, key = key, end = "")
-}
-
-// Refuses an edit in which what is [now] here no longer says that it was [key].
-fn lost(w: &Work, what: [u8], key: [u8], now: [u8]) -> bool {
-  w.say("$ `$` lost prior key `$`. Keep the key in `from`.", [what, w.at(now), key])
-  return w.refuse(code = 7, at = now, key = key, end = "")
-}
-
-// Adds [text] to a list of texts that has each once.
-positional fn note(d: &Derived, to: &Lists.List(u8), text: [u8]) {
-  let r = stack(Reader.Cursor)
-  r.open(to.used())
-  while length(r.rest) != 0 bound 4294967295 { if r.string() == text { return } }
-  let count = stack([u8; 2])
-  store(u16, count, wrap(length(text)))
-  if not Rooms.push_bytes(to = &to, bytes = count, from = &d.from)
-      or not Rooms.push_bytes(to = &to, bytes = text, from = &d.from) {
-    d.short = true
-  }
-}
-
-// Leaves the field in which the walk stands to the author's `migrate`.
-positional fn leave_open(w: &Work) -> bool {
-  let way = w.here()
-  let end = Lists.find_index(items = way, predicate = (it) { it == '/' }) else length(way)
-  w.to.note(&w.to.open, (way[0..end] else way))
-  return true
 }
 
 // ---- Fields
 
-const retired_everything = "\0\0"
-
 // Carries struct [o] over into struct [n], member by member.
-positional fn fields(w: &Work, o: u32, o_at: u32, n: u32, n_at: u32) -> bool depth deep bound Views.most {
-  let outer = w.world and w.path_used == 0
-  let retired = retired_keys(&w.after, n)
-  let old_retired = stack(Reader.Cursor)
-  old_retired.open(retired_keys(&w.before, o))
-  for i in 0..old_retired.half() {
-    let key = old_retired.string()
-    // An earlier save can still refer to a retired key. Reuse claims that identity.
-    if outer or has(retired, key) or is_claimed(&w.after, n, key) { continue }
-    w.say("Retired field key `$` is missing. Keep `retired $` or reclaim the key.", [w.at(key), key])
-    return w.refuse(code = 7, at = key, key = key, end = "")
+positional fn fields(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool {
+  let outer = w.world and w.here == ""
+  for key in was.retired {
+    if outer or now.accounts(key) { continue }
+    let say = "Retired field key `@` is missing. Keep `retired $` or reclaim the key."
+    return w.refuse(7, key, key, say, [key])
   }
-  let r = stack(Reader.Cursor)
-  let was = stack(Member)
-  let now = stack(Member)
-  let had = members_of(&r, &w.before, o)
-  let used = room([bool; had], &w.to.from) else {
-    w.to.short = true
+  let olds = was.parts
+  let used = room([bool; length(olds)], &w.from) else {
+    w.short = true
     return false
   }
-  for i in 0..members_of(&r, &w.after, n) {
-    next_member(&r, &now)
-    var j: u32? = none
-    if now.key != rows { j = w.earlier(o, &now, &was) }
-    let place = j else {
-      if not w.begins_well(&now, wrap(n_at + now.at)) { return false }
+  for new in now.parts {
+    let to = n.inside(new.of, new.at)
+    let k = earlier(olds, new) else {
+      if not w.begins_well(new, to) { return false }
       continue
     }
-    if place < length(used) { used[place] = true }
-    let o_place = wrap(o_at + was.at)
-    let n_place = wrap(n_at + now.at)
-    let changed = not w.alike(was.type, now.type)
-    if outer and changed {
-      if w.in_flight(&was, o_place, &now, n_place) { continue }
+    let had = olds[k]
+    used[k] = true
+    let from = o.inside(had.of, had.at)
+    if outer {
+      if had.of != new.of and w.in_flight(from, new, to) { continue }
       if w.to.refused != 0 { return false }
+    } else if not w.keeps_names("Field", had, new, now.parts) {
+      return false
     }
-    if not outer {
-      let names = stack(Reader.Cursor)
-      names.open(was.was)
-      for k in 0..names.half() {
-        let alias = names.string()
-        if now.key == alias or has(now.was, alias) { continue }
-        let other = stack(Member)
-        if member_with(&w.after, n, alias, &other) {
-          return w.taken(alias, now.key)
-        }
-        return w.lost(what = "Field", key = alias, now = now.key)
-      }
-    }
-    let back = w.enter(now.key)
-    if not w.value(was.type, o_place, now.type, n_place) { return false }
-    w.path_used = back
+    if not w.carry(from, to, new.key) { return false }
   }
-  let _ = members_of(&r, &w.before, o)
-  for j in 0..had {
-    next_member(&r, &was)
-    if used[j] or was.key == clock or was.key == rows { continue }
-    if not w.retires(n = n, retired = retired, outer = outer, key = was.key, is_now = true) { return false }
-    let names = stack(Reader.Cursor)
-    names.open(was.was)
-    for k in 0..names.half() {
-      if not w.retires(n = n, retired = retired, outer = outer, key = names.string(), is_now = false) {
-        return false
-      }
+  for k in 0..length(olds) {
+    let had = olds[k]
+    if used[k] or had.key == clock or had.key == rows { continue }
+    // What the world itself held of seats and ports goes without a word.
+    var key = had.key
+    var lost = if outer then heir(now.parts, key) != none else not has(now.retired, key)
+    for older in had.was {
+      if outer or lost { break }
+      key = older
+      lost = not now.accounts(key)
     }
-    if not outer {
-      w.to.note(&w.to.dropped, w.whole_path(was.key))
-      continue
+    if lost {
+      let say = "Removed field key `@` is unaccounted for. Keep the field or mark `$` as retired."
+      return w.refuse(7, key, key, say, [key])
     }
-    let words = stack(Texts.Writer)
-    words.to = stack([u8; 1024])
-    words.write(if starts(was.key, "answer_") then "export `"
-        else if starts(was.key, "seat_") then "seat `"
-        else "port `")
-    words.write(was.name)
-    words.write("`")
-    w.to.note(&w.to.dropped, (words.written() else was.name))
+    let what = if starts(key, "answer_") then "export" else if starts(key, "seat_") then "seat" else "port"
+    w.note(&w.to.dropped, if outer then w.said("$ `$`", [what, had.name]) else w.whole(had.key))
   }
   return true
 }
 
-positional fn starts(text: [u8], with: [u8]) -> bool {
-  let first = text[0..length(with)] else { return false }
-  return first == with
-}
-
-// Which member of struct [o] the new member [now] continues, the first that has its key or one that it had.
-positional fn earlier(w: &Work, o: u32, now: &Member, to: &Member) -> u32? {
-  let r = stack(Reader.Cursor)
-  for j in 0..members_of(&r, &w.before, o) {
-    next_member(&r, &to)
-    if to.key == now.key or has(now.was, to.key) { return j }
-  }
-  return none
-}
-
-// Whether the new plan accounts for a key of a member that it no longer has.
-fn retires(w: &Work, n: u32, retired: [u8], outer: bool, key: [u8], is_now: bool) -> bool {
-  let again = is_claimed(&w.after, n, key)
-  // What the world itself held of seats and ports goes without a word.
-  if (if outer then not again else has(retired, key)) or (not is_now and again) { return true }
-  w.say("Removed field key `$` is unaccounted for. Keep the field or mark `$` as retired.", [w.at(key), key])
-  return w.refuse(code = 7, at = key, key = key, end = "")
+// Carries what lies at [key] below where the walk stands.
+positional fn carry(w: &Work, o: Value, n: Value, key: [u8]) -> bool {
+  let back = w.here
+  w.here = w.at(key)
+  let done = w.value(o, n)
+  w.here = back
+  return done
 }
 
 // A new field keeps its default bytes. Those that a member of a pool begins as have to be a value of it.
-positional fn begins_well(w: &Work, now: &Member, at: u32) -> bool {
-  if not w.joins { return true }
-  let type = type_of(&w.after, now.type)
-  let bytes = w.image_part(w.fresh, at, type.bytes)
+positional fn begins_well(w: &Work, new: Part, to: Value) -> bool {
+  let type = w.type(new.of)
   let walk = stack(Layouts.Walk)
-  let types = w.after.types[0..u64(now.type) + 1] else { return true }
-  if Layouts.mistake(types = types, text = w.after.text, block = bytes, w = &walk).why == .none { return true }
-  let whole = w.whole_path(now.key)
-  w.say(
-    "Field `$` is new, and the members that live have no value for it. Give it a start value in the struct.",
-    [whole],
-  )
-  return w.refuse(code = 8, at = now.key, key = "", end = "")
-}
-
-// The bytes that an image has from [at] of the arena on, in room of their own.
-positional fn image_part(w: &Work, of: Image, at: u32, size: u32) -> &[u8] {
-  let to = room([u8; size], &w.to.from) else {
-    w.to.short = true
-    return w.path[0..0]
+  let start = to.begins[0..type.bytes] else ""
+  if not w.joins or Layouts.mistake(types = type.own, text = type.text, block = start, w = &walk).why == .none {
+    return true
   }
-  if let part = of.bytes[wrap(at - of.at)..] { Views.copy(to = to, from = part) }
-  return to
+  let say = "Field `$` is new, and the members that live have no value for it. Give it a start value in the struct."
+  return w.refuse(8, new.key, "", say, [w.whole(new.key)])
 }
 
 // ---- What the world holds of its seats and ports
@@ -777,753 +640,513 @@ positional fn image_part(w: &Work, of: Image, at: u32, size: u32) -> &[u8] {
 // `false` for any other member, or if the edit is refused. None of them holds state of a module, so they refuse next to
 // none: seats and ports are filled by the next input, a question keeps its world and is forgotten only if its type
 // changed, and the rows of an answer keep who asked and what was decided last.
-positional fn in_flight(w: &Work, was: &Member, o_at: u32, now: &Member, n_at: u32) -> bool {
-  if starts(now.key, "seat_") or starts(now.key, "port_") { return true }
-  if starts(now.key, "ask_") {
-    w.to.copy(from = o_at, to = n_at, bytes = record_at)
-    let records = stack(Member)
-    if not member_at(&w.before, was.type, 1, &records) { return true }
-    let had = type_of(&w.before, records.type)
-    if not member_at(&w.after, now.type, 1, &records) { return true }
-    let has_now = type_of(&w.after, records.type)
-    let both = min(had.count, has_now.count)
-    let from = wrap(o_at + record_at)
-    let to = wrap(n_at + record_at)
-    let stride = type_of(&w.before, had.of).stride()
-    if w.alike(had.of, has_now.of) {
-      w.to.copy(from = from, to = to, bytes = wrap(both * stride))
-      return true
-    }
-    let head = w.to.begin_repeat(
-      count = both,
-      from_step = stride,
-      to_step = type_of(&w.after, has_now.of).stride(),
-      living = Programs.every,
-    )
-    w.to.copy(from = wrap(from + answered_at), to = wrap(to + asked_at), bytes = 8)
-    w.to.copy(from = wrap(from + answered_at), to = wrap(to + answered_at), bytes = 8)
-    w.to.finish(head)
+positional fn in_flight(w: &Work, o: Value, new: Part, n: Value) -> bool {
+  if starts(new.key, "seat_") or starts(new.key, "port_") { return true }
+  if starts(new.key, "ask_") {
+    w.copy(o, 0, n, 0, record_at)
+    let records = w.type(o.of).parts[1] else { return true }
+    let records_now = w.type(n.of).parts[1] else { return true }
+    w.rows_over(o.inside(records.of, record_at), n.inside(records_now.of, record_at), true)
     return true
   }
-  let had = type_of(&w.before, was.type)
-  let has_now = type_of(&w.after, now.type)
-  if not starts(now.key, "answer_") or had.kind != .array or has_now.kind != .array { return false }
-  let count = min(had.count, has_now.count)
-  let stride = type_of(&w.before, had.of).stride()
-  if w.alike(had.of, has_now.of) {
-    w.to.copy(from = o_at, to = n_at, bytes = wrap(count * stride))
-  } else {
-    let head = w.to.begin_repeat(
-      count = count,
-      from_step = stride,
-      to_step = type_of(&w.after, has_now.of).stride(),
-      living = Programs.every,
-    )
-    w.to.copy(from = o_at, to = n_at, bytes = answer_from)
-    // A script that becomes a function keeps its answers, and the other way around.
-    var last = type_of(&w.after, has_now.of).count
-    let one = stack(Member)
-    let before = stack(Member)
-    while last > 0 bound 4 {
-      last -= 1
-      if not member_at(&w.after, has_now.of, last, &one) { break }
-      if one.key != "runs" and one.key != answer { break }
-      if member_with(&w.before, had.of, one.key, &before) and w.alike(before.type, one.type) {
-        w.to.copy(from = wrap(o_at + before.at), to = wrap(n_at + one.at), bytes = type_of(&w.after, one.type).bytes)
-      }
-    }
-    w.to.finish(head)
-  }
-  if has_now.count >= had.count { return true }
+  if not starts(new.key, "answer_") { return false }
+  w.rows_over(o, n, false)
+  let had = w.type(o.of)
+  let has = w.type(n.of)
+  if has.count >= had.count { return true }
+  let most = w.number(has.count, .u32)
+  let before = w.number(had.count, .u32)
   if not w.cuts {
-    w.say(
+    return w.refuse(
+      8,
+      "",
+      "",
       "Function `$` takes $ askers, and earlier saves hold $. Keep the range of its `asker` parameter at $ or more.",
-      [now.name, w.number_text(has_now.count, 0), w.number_text(had.count, 0), w.number_text(had.count, 0)],
+      [new.name, most, before, before],
     )
-    w.to.refused = 8
-    return false
   }
-  let words = stack(Texts.Writer)
-  words.to = stack([u8; 1024])
-  words.write("the askers of `")
-  words.write(now.name)
-  words.write("`")
-  w.to.gone(
-    from = wrap(o_at + count * stride),
-    count = had.count - count,
-    kept = count,
-    path = (words.written() else now.name),
-  )
-  w.to.word(stride)
-  w.to.zeros_out(stride)
+  let row = w.type(had.of).stride
+  let path = w.said("the askers of `$`", [new.name])
+  w.gone(wrap(o.at + has.count * row), had.count - has.count, has.count, path, w.zeros(row))
   return true
+}
+
+// Carries the rows of a question or an answer over, as many as both have room for. Of rows whose type changed a question
+// keeps how far it was answered, and an answer who asked and what the script or the function left.
+positional fn rows_over(w: &Work, o: Value, n: Value, asks: bool) {
+  let all = w.type(o.of)
+  let all_now = w.type(n.of)
+  let row = w.type(all.of)
+  let row_now = w.type(all_now.of)
+  let count = min(all.count, all_now.count)
+  if all.of == all_now.of {
+    w.copy(o, 0, n, 0, count * row.stride)
+    return
+  }
+  let head = w.repeat(count, row, row_now, Programs.every)
+  if asks {
+    w.copy(o, answered_at, n, asked_at, 8)
+    w.copy(o, answered_at, n, answered_at, 8)
+  } else {
+    w.copy(o, 0, n, 0, answer_from)
+    for i in 0..length(results) {
+      let key = results[i]
+      let had = named(row.parts, key) else { continue }
+      let new = named(row_now.parts, key) else { continue }
+      if had.of == new.of { w.copy(o, had.at, n, new.at, w.type(new.of).bytes) }
+    }
+  }
+  w.finish(head)
 }
 
 // ---- Values
 
-// Carries a value of type [o] at [o_at] of the old arena over into one of type [n] at [n_at] of the new one.
-positional fn value(w: &Work, o: u32, o_at: u32, n: u32, n_at: u32) -> bool depth deep bound Views.most {
-  let was = type_of(&w.before, o)
-  let now = type_of(&w.after, n)
-  if w.alike(o, n) {
-    w.to.copy(from = o_at, to = n_at, bytes = now.bytes)
+// Calls of [value] that are open at once: each of the 16 levels that a type can have takes at most two.
+const deep: u32 = 80
+
+// Carries the value [o] of the old arena over into [n] of the new one.
+positional fn value(w: &Work, o: Value, n: Value) -> bool depth deep bound Views.most {
+  let was = w.type(o.of)
+  let now = w.type(n.of)
+  if o.of == n.of {
+    w.copy(o, 0, n, 0, now.bytes)
     return true
   }
-  let optional = is_optional(&w.after, n)
   if was.kind == .array and now.kind == .array {
-    if w.cuts or now.count >= was.count { return w.array(was, o_at, now, n_at) }
-  } else if optional and not is_optional(&w.before, o) {
+    if w.cuts or now.count >= was.count { return w.array(o, was, n, now) }
+  } else if now.form == .optional and was.form != .optional {
     // The tag and what the payload begins as go first, and then what there was.
-    let some = stack(Variant)
-    if not variant_with(l = &w.after, t = n, key = "some", retired = false, to = &some) { return false }
-    w.begin_variant(now = now, one = &some, to = n_at)
-    return w.value(o, o_at, some.of, wrap(n_at + now.room))
-  } else if was.kind == .named
-      and now.kind == .named
-      and optional == is_optional(&w.before, o)
-      and form_of(&w.before, o) != 1
-      and form_of(&w.after, n) != 1 {
-    return w.names(o, o_at, n, n_at)
-  } else if is_number(&w.before, o) and is_number(&w.after, n) {
-    if w.numbers(o = o, o_at = o_at, n = n, n_at = n_at, count = 1) { return true }
-  } else if was.kind == .vector and now.kind == .vector and was.count == now.count {
-    if w.numbers(o = was.of, o_at = o_at, n = now.of, n_at = n_at, count = was.count) { return true }
+    let some = named(now.parts, "some") else { return false }
+    w.begin_variant(n, now, some)
+    return w.value(o, n.inside(some.of, now.room))
+  } else if was.kind == .named and now.kind == .named and was.lanes + now.lanes == 0 {
+    if was.form != .optional or now.form == .optional { return w.names(o, was, n, now) }
+  } else if was.lanes != 0 and was.lanes == now.lanes {
+    if w.numbers(o, was, n, now, was.lanes) { return true }
   } else if was.kind == .record and now.kind == .record {
-    let waits = waits_of(&w.before, o) else nothing
-    let waits_now = waits_of(&w.after, n) else nothing
-    if waits != nothing and waits_now != nothing and (waits != 0 or waits_now != 0) {
-      return w.script(o, o_at, n, n_at)
-    }
-    return w.fields(o, o_at, n, n_at) and w.mended(o, n, n_at)
+    let places = w.places(was)
+    let places_now = w.places(now)
+    if min(places, places_now) > 0 and max(places, places_now) > 1 { return w.script(o, was, n, now) }
+    return w.fields(o, was, n, now) and w.mended(was, n, now)
   } else if was.kind == .handle and now.kind == .handle {
-    if w.is_pool_of(pool_name(&w.after, n), pool_name(&w.before, o)) {
-      w.to.copy(from = o_at, to = n_at, bytes = now.bytes)
+    if w.is_pool_of(now.name, was.name) {
+      w.copy(o, 0, n, 0, now.bytes)
       if now.count < was.count { w.beyond = true }
       return true
     }
   } else if was.kind == .pool and now.kind == .pool {
-    // One `repeat` cannot stand in another, so the members of a pool in a member have to stay as they are.
-    if not w.repeating or w.alike(was.of, now.of) { return w.pool(o, o_at, n, n_at) }
+    // One [repeat] cannot stand in another, so the members of a pool in a member have to stay as they are.
+    if not w.repeating or was.of == now.of { return w.pool(o, was, n, now) }
   }
   if w.to.refused != 0 { return false }
-  if w.authored { return w.leave_open() }
-  w.say(
-    "Field `$` changed from `$` to `$`, which cannot be migrated automatically. Keep the type or add a `migrate` block.",
-    [w.whole_path(""), w.type_text(&w.before, o), w.type_text(&w.after, n)],
+  return w.leave(
+    8,
+    "",
+    "",
+    "Field `&` changed from `$` to `$`, which cannot be migrated automatically. Keep the type or add a `migrate` block.",
+    [w.type_text(o.of), w.type_text(n.of)],
   )
-  return w.refuse(code = 8, at = "", key = "", end = "")
 }
 
 // Whether the pool [now] is the one that was called [was].
 positional fn is_pool_of(w: &Work, now: [u8], was: [u8]) -> bool {
   if now == was { return true }
-  let one = stack(Member)
-  let all = w.all
-  for i in 0..length(all) {
-    let l = &all[i]
-    let types = l.types
-    for t in 0..length(types) {
-      if types[t].kind != .record or not types[t].pools { continue }
-      if member_with(&l, wrap(t), now, &one) and type_of(&l, one.type).kind == .pool and has(one.was, was) {
-        return true
-      }
-    }
+  for t in 0..w.fresh {
+    let it = named(w.type(t).parts, now) else { continue }
+    if w.type(it.of).kind == .pool and has(it.was, was) { return true }
   }
   return false
 }
 
 // Whether a change of an element takes steps that no single one for all elements can stand for.
-positional fn changes(w: &Work, o: u32, n: u32) -> bool {
-  if is_optional(&w.after, n) { return true }
-  let was = type_of(&w.before, o).kind
-  if was != type_of(&w.after, n).kind { return false }
-  return was == .record or (was == .named and form_of(&w.before, o) != 1 and form_of(&w.after, n) != 1)
+positional fn changes(was: Type, now: Type) -> bool {
+  if now.form == .optional { return true }
+  return was.kind == now.kind and (was.kind == .record or (was.kind == .named and was.lanes + now.lanes == 0))
 }
 
-positional fn array(
-  w: &Work,
-  was: Layouts.Type,
-  o_at: u32,
-  now: Layouts.Type,
-  n_at: u32,
-) -> bool depth deep bound Views.most {
+positional fn array(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool {
   let count = min(was.count, now.count)
-  let o = was.of
-  let n = now.of
-  let stride = type_of(&w.before, o).stride()
-  let to_stride = type_of(&w.after, n).stride()
-  let same_element = w.alike(o, n)
-  var done = same_element
-  if same_element { w.to.copy(from = o_at, to = n_at, bytes = wrap(count * stride)) }
-  if not done and count > 1 and not w.repeating and w.changes(o, n) and w.same_pools(o, n) {
-    let head = w.to.begin_repeat(count = count, from_step = stride, to_step = to_stride, living = Programs.every)
+  let a = w.type(was.of)
+  let b = w.type(now.of)
+  let stride = u64(a.stride)
+  if was.of == now.of {
+    w.copy(o, 0, n, 0, count * stride)
+  } else if count > 1 and not w.repeating and changes(a, b) and a.pools == b.pools {
+    // One that holds a pool that changes is repeated over its slots, so the elements around it are written one by one.
+    let head = w.repeat(count, a, b, Programs.every)
     w.repeating = true
-    if not w.value(o, o_at, n, n_at) { return false }
+    if not w.value(o.inside(was.of, 0), n.inside(now.of, 0)) { return false }
     w.repeating = false
-    w.to.finish(head)
-    done = true
-  }
-  if not done and is_number(&w.before, o) and is_number(&w.after, n) {
-    done = w.numbers(o = o, o_at = o_at, n = n, n_at = n_at, count = count)
+    w.finish(head)
+  } else if a.lanes != 1 or b.lanes != 1 or not w.numbers(o, a, n, b, count) {
     if w.to.refused != 0 { return false }
-  }
-  if not done {
     for i in 0..count {
-      if not w.value(o, wrap(o_at + i * stride), n, wrap(n_at + i * to_stride)) {
-        return false
-      }
+      if not w.value(o.inside(was.of, i * stride), n.inside(now.of, i * u64(b.stride))) { return false }
     }
   }
   // Elements that began alike and lie one after the other are told of together.
-  var i = count
-  while i < was.count bound 4294967295 {
-    let began = w.image_part(w.begins, wrap(o_at + i * stride), stride)
-    var next = wrap(i + 1)
-    while next < was.count bound 4294967295 {
-      let mark = w.image_part(w.begins, wrap(o_at + next * stride), stride)
-      if mark != began { break }
-      next = wrap(next + 1)
-    }
-    w.to.gone(from = wrap(o_at + i * stride), count = wrap(next - i), kept = count, path = w.whole_path(""))
-    w.to.word(stride)
-    w.to.bytes_out(began)
-    i = next
+  var first = count
+  for i in count..was.count {
+    let began = o.begins[i * stride..][0..stride] else ""
+    if i + 1 < was.count and (o.begins[(i + 1) * stride..][0..stride] else "") == began { continue }
+    w.gone(wrap(o.at + first * stride), wrap(i + 1 - first), count, w.whole(""), began)
+    first = i + 1
   }
   return true
 }
 
-// Whether two elements hold the same pools. One that changes is repeated over its slots, so the elements around it are
-// written out one by one.
-positional fn same_pools(w: &Work, o: u32, n: u32) -> bool {
-  if not type_of(&w.before, o).pools and not type_of(&w.after, n).pools { return true }
-  let a = stack(Lists.List(u32))
-  let b = stack(Lists.List(u32))
-  let from = &w.to.from
-  if not pools_in(l = &w.before, t = o, to = &a, from = &from)
-      or not pools_in(l = &w.after, t = n, to = &b, from = &from) {
-    w.to.short = true
-    return false
+positional fn pool(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool {
+  let had = min(was.count, Measures.most_slots)
+  let has = min(now.count, Measures.most_slots)
+  let keep = min(had, has)
+  if has < had {
+    w.step(.shrink, [o.at, had, has])
+    w.text_out(w.whole(""))
   }
-  let had = a.used()
-  let has_now = b.used()
-  if length(had) != length(has_now) { return false }
-  for i in 0..length(had) { if not w.alike(had[i], has_now[i]) { return false } }
-  return true
-}
-
-fn pools_in(l: &Layouts.Layout, t: u32, to: &Lists.List(u32), from: &Memory.Source) -> bool depth 20 bound Views.most {
-  let one = type_of(&l, t)
-  if not one.pools { return true }
-  if one.kind == .pool { return Rooms.push(to = &to, item = t, from = &from) }
-  if one.kind == .array {
-    for i in 0..one.count { if not pools_in(l = &l, t = one.of, to = &to, from = &from) { return false } }
-    return true
-  }
-  let r = stack(Reader.Cursor)
-  let part = stack(Member)
-  for i in 0..(if one.kind == .record then members_of(&r, &l, t) else 0) {
-    next_member(&r, &part)
-    if not pools_in(l = &l, t = part.type, to = &to, from = &from) { return false }
-  }
-  return true
-}
-
-positional fn pool(w: &Work, o: u32, o_at: u32, n: u32, n_at: u32) -> bool depth deep bound Views.most {
-  let was = type_of(&w.before, o)
-  let now = type_of(&w.after, n)
-  let slots = min(was.count, Measures.most_slots)
-  let slots_now = min(now.count, Measures.most_slots)
-  let keep = min(slots, slots_now)
-  if slots_now < slots {
-    w.to.step(.shrink)
-    w.to.word(o_at)
-    w.to.word(slots)
-    w.to.word(slots_now)
-    w.to.text_out(w.whole_path(""))
-  }
-  w.to.copy(from = o_at, to = n_at, bytes = Measures.ages(slots = keep))
-  let number = o_at + u64(Measures.numbered(slots = slots))
-  let number_now = n_at + u64(Measures.numbered(slots = slots_now))
-  w.to.copy(from = wrap(number), to = wrap(number_now), bytes = 8)
+  w.copy(o, 0, n, 0, Measures.ages(slots = keep))
+  let number = Measures.numbered(slots = had)
+  let number_now = Measures.numbered(slots = has)
+  w.copy(o, number, n, number_now, 8)
   // What a pool has made goes with it, so that no pool it makes later meets one that it made before.
-  let a = type_of(&w.before, was.of)
-  let b = type_of(&w.after, now.of)
-  if a.pools and b.pools { w.to.copy(from = wrap(number + 8), to = wrap(number_now + 8), bytes = 8) }
+  let a = w.type(was.of)
+  let b = w.type(now.of)
+  if a.pools != 0 and b.pools != 0 { w.copy(o, number + 8, n, number_now + 8, 8) }
   // No slot is lost in the last word of those that are taken: `shrink` refuses a member there.
-  w.to.copy(
-    from = wrap(o_at + Measures.ages(slots = slots)),
-    to = wrap(n_at + Measures.ages(slots = slots_now)),
-    bytes = keep * 4,
-  )
-  let first = wrap(o_at + was.room)
-  let first_now = wrap(n_at + now.room)
-  let stride = a.stride()
-  if w.alike(was.of, now.of) {
-    w.to.copy(from = first, to = first_now, bytes = wrap(keep * stride))
+  w.copy(o, Measures.ages(slots = had), n, Measures.ages(slots = has), keep * 4)
+  if was.of == now.of {
+    w.copy(o, was.room, n, now.room, u64(keep) * a.stride)
     return true
   }
   // Free slots stay zeros. A taken one begins as the new element does, and keeps what it had.
-  let head = w.to.begin_repeat(count = keep, from_step = stride, to_step = b.stride(), living = o_at)
-  let start = start_of(&w.after, n)
-  if length(start) != 0 {
-    w.to.put(to = first_now, bytes = wrap(length(start)))
-    w.to.bytes_out(start)
+  let head = w.repeat(keep, a, b, o.at)
+  let first = Value(of = was.of, at = wrap(o.at + was.room), begins = was.start)
+  let first_now = Value(of = now.of, at = wrap(n.at + now.room), begins = now.start)
+  if not Views.is_zero(of = now.start) {
+    w.step(.put, [first_now.at])
+    w.bytes_out(now.start)
   }
-  let begins = w.begins
-  let fresh = w.fresh
-  let repeating = w.repeating
-  w.begins = Image(bytes = start_of(&w.before, o), at = first, size = a.bytes)
-  w.fresh = Image(bytes = start, at = first_now, size = b.bytes)
   w.repeating = true
   w.joins = true
-  if not w.value(was.of, first, now.of, first_now) { return false }
-  w.begins = begins
-  w.fresh = fresh
-  w.repeating = repeating
+  let done = w.value(first, first_now)
+  w.repeating = false
   w.joins = false
-  w.to.finish(head)        // `migrate` can set all there is.
-  return true
+  w.finish(head)           // `migrate` can set all there is.
+  return done
+}
+
+// ---- Numbers
+
+// The least and the greatest number of a type, each with its sign in all the bits above it.
+struct Ends { low: u256 high: u256 }
+
+positional fn is_signed(kind: Kinds.Kind) -> bool { return Measures.is_signed(kind = u32(kind)) }
+
+positional fn ends_of(t: Type) -> Ends {
+  let signed = is_signed(t.whole)
+  let bytes = t.whole.bytes()
+  if t.bounds != "" {
+    return Ends(low = widened(t.bounds[0..bytes] else "", signed), high = widened(t.bounds[bytes..] else "", signed))
+  }
+  let high: u256 = greatest(u256) >> min(256 - bytes * 8 + (if signed then 1 else 0), 255)
+  if not signed { return Ends(low = 0, high = high) }
+  // The least fixed-point number is minus the greatest, but for one from -2 to 2.
+  let is_even = t.whole.is_fixed() and t.whole != .unit64
+  return Ends(low = if is_even then wrap(0 - high) else ~high, high = high)
+}
+
+positional fn widened(number: [u8], signed: bool) -> u256 {
+  let all = stack([u8; 32])
+  let last = number[wrap(length(number) - 1)] else 0
+  if signed and last >= 128 { for i in 0..32 { all[i] = 255 } }
+  Views.copy(to = all, from = number)
+  return load(u256, all)
+}
+
+// Whether each number of the kind [from] is one of the larger kind [to]. No negative number has a place among unsigned
+// ones.
+positional fn widens(from: Kinds.Kind, to: Kinds.Kind) -> bool {
+  if from == .fixed32 and to == .fixed64 { return true }
+  return from.is_integer()
+      and to.is_integer()
+      and from.bytes() < to.bytes()
+      and (to.is_signed() or not from.is_signed())
+}
+
+// Whether the range of [now] holds all of [was], which has its kind or widens to it.
+positional fn holds_all(was: Type, now: Type) -> bool {
+  let flip: u256 = if is_signed(now.whole) then 1u256 << 255 else 0
+  let a = ends_of(was)
+  let b = ends_of(now)
+  return b.low ^ flip <= a.low ^ flip and a.high ^ flip <= b.high ^ flip
 }
 
 // Copies [count] numbers one after the other, or makes them wider. Returns `false` where neither can be, or if the edit
 // is refused.
-fn numbers(w: &Work, o: u32, o_at: u32, n: u32, n_at: u32, count: u32) -> bool {
-  let was = type_of(&w.before, o)
-  let now = type_of(&w.after, n)
-  let from = whole_of(&w.before, was)
-  let to = whole_of(&w.after, now)
+positional fn numbers(w: &Work, o: Value, was: Type, n: Value, now: Type, count: u32) -> bool {
+  let from = was.whole
+  let to = now.whole
   let wide = widens(from, to)
-  if was.kind == .named and now.kind == .named { if not w.flags(o, n) { return false } }
+  if was.form == .flags and now.form == .flags and not w.flags(was, now) { return false }
   if from != to and not wide { return false }
-  let held = not w.holds_all(was, now)
-  if held and (not w.cuts or was.kind == .named) { return false }
-  let size = Measures.width(kind = to)
+  let held = not holds_all(was, now)
+  if held and (not w.cuts or was.form == .flags) { return false }
+  let size = to.bytes()
   if wide {
-    w.to.step(if from & 1 == 1 then .sext else .zext)
-    w.to.word(o_at)
-    w.to.word(n_at)
-    w.to.word(count)
-    w.to.word(Measures.width(kind = from) | (size << 8))
+    let act: Programs.Act = if u32(from) & 1 == 1 then .sext else .zext
+    w.step(act, [o.at, n.at, count, from.bytes() | (size << 8)])
   } else {
-    w.to.copy(from = o_at, to = n_at, bytes = wrap(count * size))
+    w.copy(o, 0, n, 0, u64(count) * size)
   }
   if not held { return true }
-  w.to.step(.hold)
-  w.to.word(n_at)
-  w.to.word(count)
-  w.to.word(size | (if Measures.is_signed(kind = to) then 256 else 0) | (if is_whole(to) then 512 else 0) | (to << 16))
-  let ends = bounds_of(&w.after, now)
-  w.to.bytes_out(ends)
-  w.to.text_out(w.whole_path(""))
-  let words = stack(Texts.Writer)
-  words.to = stack([u8; 200])
-  write_range(&words, ends, to)
-  w.to.text_out((words.written() else "its range"))
+  let how = size | (if is_signed(to) then 256 else 0) | (if to.is_integer() then 512 else 0) | (u32(to) << 16)
+  w.step(.hold, [n.at, count, how])
+  w.put(&w.to.program, now.bounds)
+  w.text_out(w.whole(""))
+  w.text_out(w.range(now))
   return true
 }
 
-// Whether each flag of [o], which a save can hold, keeps its number in [n]. Refuses one that is gone without a word.
-positional fn flags(w: &Work, o: u32, n: u32) -> bool {
-  let one = stack(Variant)
-  let now = stack(Variant)
-  let r = stack(Reader.Cursor)
+// Whether each flag that a save can hold keeps its number. Refuses one that is gone without a word.
+positional fn flags(w: &Work, was: Type, now: Type) -> bool {
   var kept = true
-  for i in 0..variants_of(r = &r, l = &w.before, t = o, retired = true) {
-    next_variant(r = &r, form = 1, to = &one)
-    let again = heir_of(&w.after, n, one.key, &now)
-    if not again and not variant_with(l = &w.after, t = n, key = one.key, retired = true, to = &now) {
-      w.say(
-        "Retired flag `$` is missing. Saved state may still contain it. Keep `retired $ = $`.",
-        [w.at(one.key), one.key, w.number_text(one.number, whole_of(&w.before, type_of(&w.before, o)))],
-      )
-      return w.refuse(code = 7, at = one.key, key = one.key, end = "")
-    }
-    if not w.flag(o = o, n = n, was = &one, now = &now, retired = not again) { kept = false }
-    if w.to.refused != 0 { return false }
-  }
-  for i in 0..variants_of(r = &r, l = &w.before, t = o, retired = false) {
-    next_variant(r = &r, form = 1, to = &one)
-    let lives = heir_of(&w.after, n, one.key, &now)
-    if not lives {
-      let s = stack(Reader.Cursor)
-      let kind = whole_of(&w.before, type_of(&w.before, o))
-      for k in 0..variants_of(r = &s, l = &w.after, t = n, retired = false) {
-        next_variant(r = &s, form = 1, to = &now)
-        if now.number != one.number { continue }
-        w.say(
-          "Flag `$` disappeared and `$` reuses its value `$`. For a rename, write `$ = $ from $`. Otherwise reserve the old value.",
-          [w.at(one.key), now.key, w.number_text(one.number, kind), now.key, w.number_text(one.number, kind), one.key],
-        )
-        return w.refuse(code = 7, at = now.key, key = one.key, end = "")
-      }
-      if not variant_with(l = &w.after, t = n, key = one.key, retired = true, to = &now) {
-        w.say(
-          "Flag `$` has no successor. Keep it or add `retired $ = $`.",
-          [w.at(one.key), one.key, w.number_text(one.number, kind)],
-        )
-        return w.refuse(code = 7, at = one.key, key = one.key, end = "")
-      }
-    }
-    if not w.flag(o = o, n = n, was = &one, now = &now, retired = not lives) { kept = false }
-    if w.to.refused != 0 { return false }
-  }
-  return kept and form_of(&w.before, o) == form_of(&w.after, n)
+  for v in was.gone { kept = w.flag(was, v, now, true) and kept }
+  for v in was.parts { kept = w.flag(was, v, now, false) and kept }
+  return kept
 }
 
-// Whether a flag kept its number. One that did not is refused, unless a `migrate` maps it.
-fn flag(w: &Work, o: u32, n: u32, was: &Variant, now: &Variant, retired: bool) -> bool {
-  let names = stack(Reader.Cursor)
-  names.open(was.was)
-  for i in 0..names.half() {
-    let alias = names.string()
-    if now.key == alias or has(now.was, alias) { continue }
-    let other = stack(Variant)
-    if variant_with(l = &w.after, t = n, key = alias, retired = false, to = &other) {
-      return w.taken(alias, now.key)
-    }
-    return w.lost(what = "Flag", key = alias, now = now.key)
+// Whether one flag kept its number. One that did not is refused, unless a `migrate` maps it.
+positional fn flag(w: &Work, was: Type, v: Part, now: Type, gone: bool) -> bool {
+  if w.to.refused != 0 { return false }
+  let had = w.number(v.number, was.whole)
+  let lives = heir(now.parts, v.key) != none
+  for other in now.parts {
+    if gone or lives or other.number != v.number { continue }
+    let say = "Flag `$` disappeared and `$` reuses its value `$`. For a rename, write `$ = $ from #`. Otherwise reserve the old value."
+    return w.refuse(7, other.key, v.key, say, [w.at(v.key), other.key, had, other.key, had])
   }
-  if was.number == now.number { return true }
-  if not retired and w.authored { return false }
-  let before = whole_of(&w.before, type_of(&w.before, o))
-  let after = whole_of(&w.after, type_of(&w.after, n))
-  let whole = w.whole_path(now.key)
-  let had = w.number_text(was.number, before)
-  let has_now = w.number_text(now.number, after)
-  if retired {
-    w.say("Retired flag `$` has value `$` instead of `$`. Keep `$` reserved.", [whole, has_now, had, had])
-  } else {
-    w.say("Flag `$` changed to `$`. Keep `$` or map the flags in a `migrate` block.", [whole, has_now, had])
+  let next = heir(now.parts, v.key) else named(now.gone, v.key) else {
+    let say = if gone then "Retired flag `@` is missing. Saved state may still contain it. Keep `retired # = $`."
+        else "Flag `@` has no successor. Keep it or add `retired # = $`."
+    return w.refuse(7, v.key, v.key, say, [had])
   }
-  write_number(&w.to.key, was.number, before)
-  return w.refuse(code = 8, at = now.key, key = "", end = "")
+  if not w.keeps_names("Flag", v, next, now.parts) { return false }
+  if v.number == next.number { return true }
+  if lives and w.authored { return false }
+  let say = if lives then "Flag `&` changed to `$`. Keep `#` or map the flags in a `migrate` block."
+      else "Retired flag `&` has value `$` instead of `#`. Keep `#` reserved."
+  return w.refuse(8, next.key, had, say, [w.number(next.number, now.whole)])
 }
 
 // ---- Variants
 
-// Writes variant [one] of the enum [now] to [to]: its number and what its payload begins as.
-fn begin_variant(w: &Work, now: Layouts.Type, one: &Variant, to: u32) {
-  w.to.put(to = to, bytes = now.bytes)
-  let size = min(type_of(&w.after, now.of).bytes, 8)
+// Makes [n] the variant [v]: its number and what its payload begins as.
+positional fn begin_variant(w: &Work, n: Value, now: Type, v: Part) {
+  let image: &[u8] = w.zeros(now.bytes)
   let number = stack([u8; 8])
-  store(u64, number, one.number)
-  w.to.bytes_out(number[0..size])
-  if length(one.start) == 0 {
-    w.to.zeros_out(wrap(now.bytes - size))
-    return
-  }
-  w.to.zeros_out(wrap(now.room - size))
-  w.to.bytes_out(one.start)
-  w.to.zeros_out(wrap(u32(wrap(u64(now.bytes) - now.room - length(one.start)))))
+  store(u64, number, v.number)
+  Views.copy(to = image, from = number[0..min(now.whole.bytes(), 8)])
+  if let held = &image[now.room..] { Views.copy(to = held, from = v.start) }
+  w.step(.put, [n.at])
+  w.bytes_out(image)
 }
 
 // The rules by which a payload is kept or dropped have to say the same of an edit in one go and of one in two.
-positional fn heir_fits(w: &Work, v: &Variant, to: &Variant) -> bool {
+positional fn heir_fits(w: &Work, v: Part, to: Part) -> bool {
   let bare = has(to.bare, v.key)
   if v.of != nothing and to.of == nothing {
     // A key whose payload was dropped cannot be the same one, or saves would say two things.
     if to.key == v.key {
-      w.say(
-        "Variant `$` lost its payload under the same key. To drop it, rename the variant with `from $()`.",
-        [w.at(v.key), v.key],
-      )
-      return w.refuse(code = 8, at = to.key, key = v.key, end = "!")
+      let say = "Variant `@` lost its payload under the same key. To drop it, rename the variant with `from $()`."
+      return w.refuse(8, to.key, w.said("$!", [v.key]), say, [v.key])
     }
     if not bare {
-      w.say(
-        "Variant `$` replaces `$` without its `$` payload. Keep the payload or drop it explicitly with `from $()`.",
-        [w.at(to.key), v.key, w.type_text(&w.before, v.of), v.key],
-      )
-      return w.refuse(code = 8, at = to.key, key = v.key, end = "()")
+      let say = "Variant `@` replaces `$` without its `$` payload. Keep the payload or drop it explicitly with `from #`."
+      return w.refuse(8, to.key, w.said("$()", [v.key]), say, [v.key, w.type_text(v.of)])
     }
   }
-  let names = stack(Reader.Cursor)
-  names.open(v.was)
-  for i in 0..names.half() {
-    let alias = names.string()
-    let had_bare = has(v.bare, alias)
+  for alias in v.was {
+    let without = bare or has(v.bare, alias)
     if alias == to.key {
       // A key that is used again after a payload was dropped has to leave room for that payload of older saves.
-      if to.of != nothing or (not bare and not had_bare) { continue }
-      w.say(
-        "Reused key `$` has no room for the payload dropped on the path through `$`. Choose a key other than `$`.",
-        [alias, v.key, alias],
-      )
-      return w.refuse(code = 8, at = to.key, key = alias, end = "!")
+      if to.of != nothing or not without { continue }
+      let say = "Reused key `$` has no room for the payload dropped on the path through `$`. Choose a key other than `$`."
+      return w.refuse(8, to.key, w.said("$!", [alias]), say, [alias, v.key, alias])
     }
-    let without = bare or had_bare
     if without == has(to.bare, alias) { continue }
     if without {
-      w.say(
-        "Prior key `$` loses its payload through `$`. Use `$()` in `from` so direct upgrades agree.",
-        [alias, v.key, alias],
-      )
-    } else {
-      w.say(
-        "The path through `$` keeps the payload of `$`. Use `$` without parentheses in `from`.",
-        [v.key, alias, alias],
-      )
+      let say = "Prior key `$` loses its payload through `$`. Use `#` in `from` so direct upgrades agree."
+      return w.refuse(8, to.key, w.said("$()", [alias]), say, [alias, v.key])
     }
-    return w.refuse(code = 8, at = to.key, key = alias, end = if without then "()" else "")
+    let say = "The path through `$` keeps the payload of `#`. Use `#` without parentheses in `from`."
+    return w.refuse(8, to.key, alias, say, [v.key])
   }
-  if to.of != nothing and (v.of == nothing or bare) and not to.begins {
-    if w.authored { return w.leave_open() }
-    w.say(
-      "Variant `$` needs a default `$` payload. Migration from `$$. Set a default on `$` or write a `migrate` block.",
-      [
-        w.at(to.key),
-        w.type_text(&w.after, to.of),
-        v.key,
-        if bare then "` drops the old payload" else "` supplies no payload",
-        to.key
-      ],
-    )
-    return w.refuse(code = 8, at = to.key, key = "=", end = "")
-  }
-  return true
+  if to.of == nothing or to.begins or (v.of != nothing and not bare) { return true }
+  return w.leave(
+    8,
+    to.key,
+    "=",
+    "Variant `@` needs a default `$` payload. Migration from `$` $. Set a default on `$` or write a `migrate` block.",
+    [w.type_text(to.of), v.key, if bare then "drops the old payload" else "supplies no payload", to.key],
+  )
 }
 
 // Maps each variant of [o], the retired ones too, to the one of [n] that continues it. Several can become one.
-positional fn names(w: &Work, o: u32, o_at: u32, n: u32, n_at: u32) -> bool depth deep bound Views.most {
-  let was = type_of(&w.before, o)
-  let now = type_of(&w.after, n)
-  let form = form_of(&w.before, o)
-  let v = stack(Variant)
-  let to = stack(Variant)
-  var numbered = form < 2
-      and form_of(&w.after, n) < 2
-      and was.bytes == now.bytes
-      and whole_of(&w.before, was) == whole_of(&w.after, now)
-  for list in 0..2 {
-    let r = stack(Reader.Cursor)
-    for i in 0..variants_of(r = &r, l = &w.before, t = o, retired = list == 1) {
-      next_variant(r = &r, form = form, to = &v)
-      if not heir_of(&w.after, n, v.key, &to) {
-        w.say("Variant `$` has no successor. Keep it or add `from $` to its successor.", [w.at(v.key), v.key])
-        return w.refuse(code = 7, at = v.key, key = v.key, end = "")
-      }
-      let aliases = stack(Reader.Cursor)
-      aliases.open(v.was)
-      for k in 0..aliases.half() {
-        let alias = aliases.string()
-        if to.key == alias or has(to.was, alias) { continue }
-        let other = stack(Variant)
-        if variant_with(l = &w.after, t = n, key = alias, retired = false, to = &other) {
-          return w.taken(alias, to.key)
-        }
-        return w.lost(what = "Variant", key = alias, now = to.key)
-      }
-      if not w.heir_fits(&v, &to) { return false }
-      if v.of != nothing and has(to.bare, v.key) {
-        w.to.note(&w.to.dropped, w.whole_path(v.key))
-      }
-      if v.number != to.number { numbered = false }
+positional fn names(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool {
+  var numbered = was.form == .names and now.form == .names and was.whole == now.whole
+  for v in was.all {
+    let to = heir(now.parts, v.key) else {
+      let say = "Variant `@` has no successor. Keep it or add `from $` to its successor."
+      return w.refuse(7, v.key, v.key, say, [v.key])
     }
+    if not w.keeps_names("Variant", v, to, now.parts) or not w.heir_fits(v, to) { return false }
+    if v.of != nothing and has(to.bare, v.key) { w.note(&w.to.dropped, w.whole(v.key)) }
+    if v.number != to.number { numbered = false }
   }
   if numbered {
-    w.to.copy(from = o_at, to = n_at, bytes = now.bytes)
+    w.copy(o, 0, n, 0, now.bytes)
     return true
   }
-  let bytes = min(type_of(&w.before, was.of).bytes, 8)
-  let mask = if bytes >= 8 then greatest(u64) else (1 << (u64(bytes) * 8)) - 1
-  let optional = form_of(&w.after, n) == 3
-  for list in 0..2 {
-    let r = stack(Reader.Cursor)
-    for i in 0..variants_of(r = &r, l = &w.before, t = o, retired = list == 1) {
-      next_variant(r = &r, form = form, to = &v)
-      if not heir_of(&w.after, n, v.key, &to) { return false }
-      let head = w.to.begin_unless(from = o_at, bytes = bytes, number = v.number & mask)
-      w.begin_variant(now = now, one = &to, to = n_at)
-      if v.of != nothing and to.of != nothing and not has(to.bare, v.key) {
-        let begins = w.begins
-        let fresh = w.fresh
-        let o_place = wrap(o_at + was.room)
-        let n_place = wrap(n_at + now.room)
-        w.begins = Image(bytes = v.start, at = o_place, size = type_of(&w.before, v.of).bytes)
-        w.fresh = Image(bytes = to.start, at = n_place, size = type_of(&w.after, to.of).bytes)
-        let back = w.path_used
-        if not optional { let _ = w.enter(to.key) }
-        if not w.value(v.of, o_place, to.of, n_place) { return false }
-        w.path_used = back
-        w.begins = begins
-        w.fresh = fresh
-      }
-      w.to.finish(head)
+  for v in was.all {
+    let to = heir(now.parts, v.key) else { return false }
+    let head = w.unless(o, was, v)
+    w.begin_variant(n, now, to)
+    if v.of != nothing and to.of != nothing and not has(to.bare, v.key) {
+      // The way to what an optional value holds is that to the value.
+      let key = if now.form == .optional then "" else to.key
+      if not w.carry(payload(o, was, v), payload(n, now, to), key) { return false }
     }
+    w.finish(head)
   }
   return true
 }
 
 // ---- Scripts
 
-// How many `wait`s the state of a script has, or `none` for what is none.
-positional fn waits_of(l: &Layouts.Layout, t: u32) -> u32? {
-  let r = stack(Reader.Cursor)
-  let one = stack(Member)
-  let count = members_of(&r, &l, t)
-  if count < 2 or count > 3 { return none }
-  next_member(&r, &one)
-  if one.key != due { return none }
-  next_member(&r, &one)
-  let places = one.type
-  let form = form_of(&l, places)
-  if one.key != stands or (form != 0 and form != 2) { return none }
-  if count == 3 {
-    next_member(&r, &one)
-    if one.key != answer or not is_optional(&l, one.type) { return none }
+// How many places a script can stand at, if [of] is the state of one, or else 0: its start, and each `wait`.
+positional fn places(w: &Work, of: Type) -> u32 {
+  let all = of.parts
+  let first = all[0] else { return 0 }
+  let second = all[1] else { return 0 }
+  let last = all[2] else second
+  let at = w.type(second.of)
+  if length(all) > 3
+      or first.key != due
+      or second.key != stands
+      or (at.form != .names and at.form != .payloads)
+      or (length(all) == 3 and (last.key != answer or w.type(last.of).form != .optional)) {
+    return 0
   }
-  let v = stack(Variant)
-  let all = variants_of(r = &r, l = &l, t = places, retired = false)
-  if all < 2 { return none }
-  for i in 0..all {
-    next_variant(r = &r, form = form, to = &v)
-    if (i == 0 and v.key != "none") or (i == 1 and v.key != "start") or (i > 1 and not is_wait(v.key)) {
-      return none
-    }
+  for i in 0..length(at.parts) {
+    let key = at.parts[i].key
+    if not (if i == 0 then key == "none" else if i == 1 then key == "start" else is_wait(key)) { return 0 }
   }
-  return all - 2
+  return sat(u32(length(at.parts)) - 1)
 }
 
-// Whether a key says a `wait`: `until`, `seconds` or `ticks`, more words if any, and `_2_of_3`.
+// Whether a key says a `wait`, as `until_dawn_2_of_3`, `seconds_1_of_1` and `ticks_1_of_2` do.
 positional fn is_wait(key: [u8]) -> bool {
-  let rest = numbered(key = numbered(key = key, before = "_of_"), before = "_")
-  for i in 0..3 {
-    let first: [u8] = if i == 0 then "until" else if i == 1 then "seconds" else "ticks"
-    if rest == first { return true }
-    let more = rest[length(first)..] else { continue }
-    if starts(rest, first) and starts(more, "_") { return true }
-  }
-  return false
+  let r = stack(Texts.Cursor)
+  r.rest = key
+  let first = r.read_until('_') else ""
+  return (first == "until" or first == "seconds" or first == "ticks")
+      and any(for i in 0..length(key) { starts(key[i..], "_of_") })
 }
 
-// What stands in [key] before [before] and a number at its end, or nothing.
-fn numbered(key: [u8], before: [u8]) -> [u8] {
-  var end = length(key)
-  while end > 0 bound 4294967295 {
-    let last = key[end - 1] else { break }
-    if last < '0' or last > '9' { break }
-    end -= 1
+// The place [v] of a script among [places], if it is still there and keeps no more than before, so that no local begins
+// from nothing. A narrower range is held in an author's run alone.
+positional fn goes_on(w: &Work, v: Part, places: Type) -> Part? {
+  let to = named(places.parts, v.key) else { return none }
+  let olds = w.type(v.of).parts
+  for new in w.type(to.of).parts {
+    let had = named(olds, new.key) else { return none }
+    if had.of == new.of { continue }
+    let a = w.type(had.of)
+    let b = w.type(new.of)
+    if a.kind != b.kind or a.lanes != 1 or a.form != .none or (not w.cuts and not holds_all(a, b)) { return none }
   }
-  if end == length(key) or end < length(before) { return "" }
-  let part = key[end - length(before)..end] else { return "" }
-  return if part == before then key[0..end - length(before)] else ""
-}
-
-// Whether a place of a script that is still there keeps no more than before, so that no local begins from nothing. A
-// narrower range is held in an author's run alone.
-positional fn goes_on(w: &Work, v: &Variant, heir: &Variant) -> bool {
-  let holds = type_of(&w.after, heir.of)
-  if heir.of == nothing or holds.kind != .record { return true }
-  if v.of == nothing or type_of(&w.before, v.of).kind != .record { return false }
-  let r = stack(Reader.Cursor)
-  let now = stack(Member)
-  let was = stack(Member)
-  for i in 0..members_of(&r, &w.after, heir.of) {
-    next_member(&r, &now)
-    if not member_with(&w.before, v.of, now.key, &was) { return false }
-    if w.alike(was.type, now.type) { continue }
-    let a = type_of(&w.before, was.type)
-    let b = type_of(&w.after, now.type)
-    if a.kind != b.kind or Measures.width(kind = u32(a.kind)) == 0 { return false }
-    if not w.cuts and not w.holds_all(a, b) { return false }
-  }
-  return true
+  return to
 }
 
 // Moves a script. It goes on where it stood if that `wait` is still there and keeps no more than before. Else it stops:
 // an author's run says so for each script that stood there, and any other plan is refused until a `migrate` block stops
 // the script itself.
-positional fn script(w: &Work, o: u32, o_at: u32, n: u32, n_at: u32) -> bool depth deep bound Views.most {
-  let was = stack(Member)
-  let now = stack(Member)
-  if not member_at(&w.before, o, 1, &was) or not member_at(&w.after, n, 1, &now) {
-    return false
+positional fn script(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool {
+  let a = was.parts[1] else { return false }
+  let b = now.parts[1] else { return false }
+  let places = w.type(a.of)
+  let places_now = w.type(b.of)
+  let at = o.inside(a.of, a.at)
+  let at_now = n.inside(b.of, b.at)
+  for v in places.parts {
+    if w.cuts or w.goes_on(v, places_now) != none { continue }
+    return w.leave(
+      7,
+      "",
+      stops,
+      "A save can hold script `@` at `$`, which is gone or keeps other locals now. Stop the script in a `migrate` block, or keep that `wait` as it was.",
+      [v.key],
+    )
   }
-  let places = was.type
-  let places_now = now.type
-  let at = wrap(o_at + was.at)
-  let at_now = wrap(n_at + now.at)
-  let old_places = type_of(&w.before, places)
-  let new_places = type_of(&w.after, places_now)
-  let form = form_of(&w.before, places)
-  let r = stack(Reader.Cursor)
-  let v = stack(Variant)
-  let heir = stack(Variant)
-  if not w.cuts {
-    for i in 0..variants_of(r = &r, l = &w.before, t = places, retired = false) {
-      next_variant(r = &r, form = form, to = &v)
-      if variant_with(l = &w.after, t = places_now, key = v.key, retired = false, to = &heir) and w.goes_on(&v, &heir) {
-        continue
-      }
-      if w.authored { return w.leave_open() }
-      w.say(
-        "A save can hold script `$` at `$`, which is gone or keeps other locals now. Stop the script in a `migrate` block, or keep that `wait` as it was.",
-        [w.here(), v.key],
-      )
-      return w.refuse(code = 7, at = "", key = stops, end = "")
+  w.copy(o, 0, n, 0, 8)
+  if let last = named(was.parts, answer) {
+    if let last_now = named(now.parts, answer) {
+      if not w.carry(o.inside(last.of, last.at), n.inside(last_now.of, last_now.at), answer) { return false }
     }
   }
-  w.to.copy(from = o_at, to = n_at, bytes = 8)
-  if member_at(&w.before, o, 2, &was) and member_at(&w.after, n, 2, &now) {
-    let back = w.enter(answer)
-    if not w.value(was.type, wrap(o_at + was.at), now.type, wrap(n_at + now.at)) {
-      return false
-    }
-    w.path_used = back
-  }
-  for i in 0..variants_of(r = &r, l = &w.before, t = places, retired = false) {
-    next_variant(r = &r, form = form, to = &v)
-    let head = w.to.begin_unless(from = at, bytes = 1, number = v.number)
-    if variant_with(l = &w.after, t = places_now, key = v.key, retired = false, to = &heir) and w.goes_on(&v, &heir) {
-      w.begin_variant(now = new_places, one = &heir, to = at_now)
-      if heir.of != nothing and v.of != nothing and type_of(&w.after, heir.of).kind == .record {
-        let back = w.enter(heir.key)
-        let s = stack(Reader.Cursor)
-        for k in 0..members_of(&s, &w.after, heir.of) {
-          next_member(&s, &now)
-          if not member_with(&w.before, v.of, now.key, &was) { return false }
-          let inner = w.enter(now.key)
-          let o_place = wrap(at + old_places.room + was.at)
-          let n_place = wrap(at_now + new_places.room + now.at)
-          if not w.value(was.type, o_place, now.type, n_place) { return false }
-          w.path_used = inner
-        }
-        w.path_used = back
+  for v in places.parts {
+    let head = w.unless(at, places, v)
+    if let to = w.goes_on(v, places_now) {
+      w.begin_variant(at_now, places_now, to)
+      let held = payload(at, places, v)
+      let held_now = payload(at_now, places_now, to)
+      for new in w.type(to.of).parts {
+        let had = named(w.type(v.of).parts, new.key) else { return false }
+        let key = w.joined(v.key, new.key, "/")
+        if not w.carry(held.inside(had.of, had.at), held_now.inside(new.of, new.at), key) { return false }
       }
     } else {
-      let end = wrap(at_now - n_at + new_places.bytes)
-      w.to.put(to = n_at, bytes = end)
-      w.to.zeros_out(end)
-      let stopped = w.whole_path(v.key)
-      w.to.gone(from = at, count = 1, kept = 0, path = stopped)
-      w.to.word(1)
-      w.to.zeros_out(1)
-      w.to.note(&w.to.dropped, stopped)
+      w.step(.put, [n.at])
+      w.bytes_out(w.zeros(b.at + u64(places_now.bytes)))
+      let stopped = w.whole(v.key)
+      w.gone(at.at, 1, 0, stopped, "\0")
+      w.note(&w.to.dropped, stopped)
     }
-    w.to.finish(head)
+    w.finish(head)
   }
   return true
 }
 
 // ---- What a struct says of its members
 
-// One number that a fact names: its member, and which lane, or [nothing] for one alone.
-struct Named { member: Member lane: u32 }
+// The member of a struct in which byte [at] lies.
+positional fn part_at(w: &Work, of: Type, at: u32) -> Part? {
+  return Lists.find(items = of.parts, predicate = (it) { at >= it.at and at - it.at < w.type(it.of).bytes })
+}
 
-positional fn number_named(l: &Layouts.Layout, t: u32, at: u32, to: &Named) -> bool {
-  let r = stack(Reader.Cursor)
-  for i in 0..members_of(&r, &l, t) {
-    next_member(&r, &to.member)
-    let type = type_of(&l, to.member.type)
-    let first = to.member.at
-    if type.kind == .vector {
-      let size = type_of(&l, type.of).bytes
-      if size == 0 or at < first or (at - first) % size != 0 or (at - first) / size >= type.count { continue }
-      to.lane = (at - first) / size
-      return true
-    }
-    if at == first and Measures.width(kind = u32(type.kind)) != 0 {
-      to.lane = nothing
+// Reads the next fact of struct [now], and returns whether struct [was] said it of the same members.
+positional fn was_said(w: &Work, was: Type, now: Type, r: &Reader.Cursor) -> bool {
+  let plus = r.take(16)
+  let terms = r.take(r.half() * 16)
+  // The same fact with the places that its numbers had. The terms stand in the order of those.
+  let own: &[u8] = w.zeros(length(terms))
+  Views.copy(to = own, from = terms)
+  for k in 0..length(own) / 16 {
+    let term = &own[k * 16..k * 16 + 4]
+    let at = load(u32, term)
+    let part = w.part_at(now, at) else { return false }
+    let i = earlier(was.parts, part) else { return false }
+    let had = was.parts[i]
+    if had.of != part.of { return false }
+    store(u32, term, wrap(had.at + (at - part.at)))
+  }
+  let s = stack(Reader.Cursor)
+  s.open(was.facts)
+  for _ in 0..s.half() {
+    let its = s.take(16)
+    let all = s.take(s.half() * 16)
+    if its == plus and length(all) == length(own) and all(for k in 0..length(own) / 16 {
+          any(for j in 0..length(all) / 16 { all[j * 16..j * 16 + 16] == own[k * 16..k * 16 + 16] })
+        }) {
       return true
     }
   }
@@ -1532,480 +1155,107 @@ positional fn number_named(l: &Layouts.Layout, t: u32, at: u32, to: &Named) -> b
 
 // Sees to what a struct says of its members, unless it said the same of the same numbers before. An author's run mends
 // what breaks it, and any other plan is refused.
-positional fn mended(w: &Work, o: u32, n: u32, n_at: u32) -> bool {
-  let facts = facts_of(&w.after, n)
+positional fn mended(w: &Work, was: Type, n: Value, now: Type) -> bool {
   let r = stack(Reader.Cursor)
-  r.open(facts)
+  r.open(now.facts)
   var known = true
-  for i in 0..r.half() {
-    let fact = r.rest
-    r.skip(16)
-    r.skip(r.half() * 16)
-    if not w.was_said(o, n, fact) { known = false }
-  }
+  for _ in 0..r.half() { known = w.was_said(was, now, &r) and known }
   if known { return true }
-  let whole = w.whole_path("")
+  let says = w.facts_text(now)
   if not w.cuts {
-    if w.authored { return w.leave_open() }
-    w.say(
-      "`$` says `$` now, and a save can hold numbers that break it. Add a `migrate` block that makes them.",
-      [whole, w.facts_text(&w.after, n)],
-    )
-    return w.refuse(code = 8, at = "", key = "", end = "")
+    let say = "`&` says `$` now, and a save can hold numbers that break it. Add a `migrate` block that makes them."
+    return w.leave(8, "", "", say, [says])
   }
-  let bytes = type_of(&w.after, n).bytes
-  let start = w.image_part(w.fresh, n_at, bytes)
-  if wrap(n_at - w.fresh.at) + u64(bytes) > w.fresh.size or not Layouts.kept(facts = facts, block = start) {
-    w.say(
-      "`$` says `$` now, and has no start value that does. Give the members of the struct defaults that satisfy it.",
-      [whole, w.facts_text(&w.after, n)],
-    )
-    return w.refuse(code = 8, at = "", key = "", end = "")
+  let start = n.begins[0..now.bytes] else ""
+  if not Layouts.kept(facts = now.facts, block = start) {
+    let say = "`&` says `$` now, and has no start value that does. Give the members of the struct defaults that satisfy it."
+    return w.refuse(8, "", "", say, [says])
   }
-  w.to.step(.mend)
-  w.to.word(n_at)
-  w.to.text_out(whole)
-  let words = stack(Texts.Writer)
-  words.to = room([u8; 4096], &w.to.from) else {
-    w.to.short = true
-    return false
-  }
-  write_facts(&words, &w.after, n)
-  w.to.text_out((words.written() else "its facts"))
-  w.to.word(bytes)
-  w.to.bytes_out(start)
-  w.to.word(wrap(length(facts)))
-  w.to.bytes_out(facts)
+  w.step(.mend, [n.at])
+  w.text_out(w.whole(""))
+  w.text_out((if length(says) <= 4096 then says else "its facts"))
+  w.bytes_out(start)
+  w.bytes_out(now.facts)
   return true
-}
-
-// Whether struct [o] said [fact], one of struct [n], of the same members.
-positional fn was_said(w: &Work, o: u32, n: u32, fact: [u8]) -> bool {
-  let r = stack(Reader.Cursor)
-  r.open(facts_of(&w.before, o))
-  for i in 0..r.half() {
-    let plus = r.take(16)
-    let had = r.take(r.half() * 16)
-    let s = stack(Reader.Cursor)
-    s.open(fact)
-    if s.take(16) != plus { continue }
-    let terms = s.take(s.half() * 16)
-    if length(terms) == length(had) and all(for k in 0..length(terms) / 16 {
-          w.term_was_said(o = o, n = n, before = had, terms = terms, k = k)
-        }) {
-      return true
-    }
-  }
-  return false
-}
-
-// Whether term [k] of [terms] is one of those [before]: the same member, lane and factor.
-fn term_was_said(w: &Work, o: u32, n: u32, before: [u8], terms: [u8], k: u32) -> bool {
-  let now = stack(Named)
-  let was = stack(Named)
-  let own = terms[u64(k) * 16..][0..16] else { return false }
-  if not number_named(&w.after, n, load(u32, own[0..4]), &now) { return false }
-  for i in 0..length(before) / 16 {
-    let one = before[u64(i) * 16..][0..16] else { return false }
-    if one[8..16] != own[8..16] or not number_named(&w.before, o, load(u32, one[0..4]), &was) {
-      continue
-    }
-    if was.lane != now.lane or not w.alike(was.member.type, now.member.type) { continue }
-    if was.member.key == now.member.key or has(now.member.was, was.member.key) { return true }
-  }
-  return false
-}
-
-// ---- What an author reads
-
-const kinds: [[u8]; 30] = [
-  "",
-  "bool",
-  "u8",
-  "i8",
-  "u16",
-  "i16",
-  "u32",
-  "i32",
-  "u64",
-  "i64",
-  "fixed64",
-  "fixed32",
-  "snorm16",
-  "float16",
-  "float32",
-  "",
-  "",
-  "",
-  "",
-  "",
-  "",
-  "",
-  "u128",
-  "i128",
-  "",
-  "unit64",
-  "",
-  "",
-  "u256",
-  "i256",
-]
-
-positional fn kind_name(kind: u32) -> [u8] { return kinds[kind] else "" }
-
-// The bits behind the point of a fixed-point number.
-positional fn point(kind: u32) -> u32 in 0..=62 {
-  return if kind == 10 or kind == 11 then 16 else if kind == 25 then 62 else 0
-}
-
-positional fn write_number(to: &Texts.Writer, value: u64, kind: u32) {
-  let below = kind & 1 == 1 and value >> 63 == 1
-  if below { to.write("-") }
-  to.write_u64(if below then wrap(0 - value) else value)
-}
-
-// Writes the number in [bytes], little-endian and of up to 256 bits, a fixed-point one as the shortest decimal that is
-// read as it.
-positional fn write_bytes(to: &Texts.Writer, bytes: [u8], kind: u32) {
-  let words = stack([u32; 8])
-  let last = bytes[wrap(length(bytes) - 1)] else { return }
-  let below = Measures.is_signed(kind = kind) and last >= 128
-  var carry: u32 in 0..=1 = if below then 1 else 0
-  for i in 0..32 {
-    let own = u32((bytes[i] else (if below then 255 else 0)))
-    let part = if below then (~own & 255) + carry else own
-    carry = if below then part >> 8 else 0
-    words[i / 4] = words[i / 4] | ((part & 255) << (u32(i % 4) * 8))
-  }
-  if below { to.write("-") }
-  if point(kind) != 0 {
-    write_shortest(to = &to, steps = min((u64(words[1]) << 32) | words[0], 1 << 63), bits = point(kind))
-    return
-  }
-  let digits = stack([u8; 80])
-  var at: u32 in 0..=80 = 80
-  while at > 0 bound 80 {
-    var rest: u32 in 0..=9 = 0
-    var any_left = false
-    for back in 1..=8 {
-      let whole = (u64(rest) << 32) | words[8 - back]
-      let part: u32 = wrap(whole / 10)
-      words[8 - back] = part
-      rest = whole % 10
-      if part != 0 { any_left = true }
-    }
-    at -= 1
-    digits[at] = '0' + rest
-    if not any_left { break }
-  }
-  to.write(digits[at..80])
-}
-
-// The most digits behind the point: 10^-19 is less than the least step, 2^-62.
-const most_digits: u32 = 19
-
-// Writes [steps] of 2^-[bits] as the shortest decimal that is read as them.
-fn write_shortest(to: &Texts.Writer, steps: u64 in 0..=1 << 63, bits: u32 in 0..=62) {
-  let one: u128 = 1 << u128(bits)
-  var scale: u128 in 1..=10000000000000000000 = 1
-  for digits in 0..=most_digits {
-    let raised = u128(steps) * scale + one / 2
-    let value = raised / one
-    let over = raised % one        // Less half a step of the last bit, what rounding took off.
-    if (max(over, one / 2) - min(over, one / 2)) * 2 >= scale and digits < most_digits {
-      scale = min(scale * 10, 10000000000000000000)
-      continue
-    }
-    to.write_u64(min(value / scale, greatest(u64)))
-    if digits == 0 { return }
-    to.write(".")
-    var rest = value % scale
-    for i in 0..digits {
-      scale = max(scale / 10, 1)
-      to.write_u64(min(rest / scale, 9))
-      rest = rest % scale
-    }
-    return
-  }
-}
-
-positional fn write_range(to: &Texts.Writer, ends: [u8], kind: u32) {
-  write_bytes(&to, ends[0..length(ends) / 2], kind)
-  to.write("..=")
-  write_bytes(&to, ends[length(ends) / 2..], kind)
-}
-
-// Writes a type as an author would, one that holds others with all that they are.
-positional fn write_type(to: &Texts.Writer, l: &Layouts.Layout, t: u32) depth 40 bound Views.most {
-  let one = type_of(&l, t)
-  if one.kind == .vector {
-    let lane = type_of(&l, one.of)
-    to.write(kind_name(u32(lane.kind)))
-    to.write("x")
-    to.write_u64(one.count)
-    if lane.bounds != 0 {
-      to.write(" in ")
-      write_range(&to, bounds_of(&l, lane), u32(lane.kind))
-    }
-  } else if one.kind == .array or one.kind == .pool {
-    to.write("[")
-    write_type(&to, &l, one.of)
-    to.write(if one.kind == .array then "; " else "; ..=")
-    to.write_u64(one.count)
-    to.write("]")
-  } else if one.kind == .handle {
-    to.write(pool_name(&l, t))
-    to.write(".Id")
-  } else if one.kind == .record {
-    let r = stack(Reader.Cursor)
-    let part = stack(Member)
-    to.write("{")
-    for i in 0..members_of(&r, &l, t) {
-      next_member(&r, &part)
-      if i > 0 { to.write(", ") }
-      to.write(part.key)
-      to.write(": ")
-      write_type(&to, &l, part.type)
-    }
-    to.write("}")
-    if one.facts != 0 {
-      to.write(" where ")
-      write_facts(&to, &l, t)
-    }
-  } else if one.kind == .named {
-    write_enum(&to, &l, t)
-  } else {
-    to.write(kind_name(u32(one.kind)))
-    if one.bounds != 0 {
-      to.write(" in ")
-      write_range(&to, bounds_of(&l, one), u32(one.kind))
-    }
-  }
-}
-
-positional fn write_enum(to: &Texts.Writer, l: &Layouts.Layout, t: u32) depth 40 bound Views.most {
-  let form = form_of(&l, t)
-  if form < 2 {
-    to.write(if form == 1 then "flags over " else "enum over ")
-    to.write(kind_name(whole_of(&l, type_of(&l, t))))
-    return
-  }
-  let r = stack(Reader.Cursor)
-  let v = stack(Variant)
-  if form == 2 { to.write("enum {") }
-  for i in 0..variants_of(r = &r, l = &l, t = t, retired = false) {
-    next_variant(r = &r, form = form, to = &v)
-    if form == 3 {
-      if v.of == nothing { continue }
-      write_type(&to, &l, v.of)
-      to.write("?")
-      continue
-    }
-    if i > 0 { to.write(" ") }
-    to.write(v.key)
-    if v.of == nothing { continue }
-    to.write("(")
-    write_type(&to, &l, v.of)
-    to.write(")")
-  }
-  if form == 2 { to.write("}") }
-}
-
-// Writes what a struct says of its members, as an author would: `low + 3 <= high`.
-positional fn write_facts(to: &Texts.Writer, l: &Layouts.Layout, t: u32) {
-  let r = stack(Reader.Cursor)
-  r.open(facts_of(&l, t))
-  for i in 0..r.half() {
-    if i > 0 { to.write(" and ") }
-    let low = r.long()
-    let high = r.long()
-    let plus: i128 = wrap((u128(high) << 64) | low)
-    let terms = r.take(r.half() * 16)
-    say_side(to = &to, l = &l, t = t, terms = terms, below = false, plus = if plus > 0 then wrap(u128(plus)) else 0)
-    to.write(" <= ")
-    say_side(
-      to = &to,
-      l = &l,
-      t = t,
-      terms = terms,
-      below = true,
-      plus = if plus < 0 then wrap(0 - u128(wrap(plus))) else 0,
-    )
-  }
-}
-
-// Writes the terms on one side of a fact: those that count for more than nothing, or those [below] it, and [plus].
-fn say_side(to: &Texts.Writer, l: &Layouts.Layout, t: u32, terms: [u8], below: bool, plus: u128) {
-  let r = stack(Reader.Cursor)
-  r.open(terms)
-  let named = stack(Named)
-  var any_said = false
-  var kind: u32 = 0
-  for i in 0..length(terms) / 16 bound 4 {
-    let at = r.word()
-    r.skip(2)
-    if i == 0 { kind = r.byte() } else { r.skip(1) }
-    r.skip(1)
-    let times = r.long()
-    if (times >> 63 == 1) != below or not number_named(&l, t, at, &named) { continue }
-    if any_said { to.write(" + ") }
-    any_said = true
-    let often = if below then wrap(0 - times) else times
-    if often != 1 {
-      to.write_u64(often)
-      to.write(" * ")
-    }
-    to.write(named.member.key)
-    let lane = named.lane
-    if lane < 4 {
-      to.write(".")
-      to.write("xyzw"[lane..lane + 1])
-    }
-  }
-  if any_said and plus == 0 { return }
-  if any_said { to.write(" + ") }
-  if point(kind) == 0 {
-    to.write_u64(min(plus, greatest(u64)))
-  } else {
-    write_shortest(to = &to, steps = min(plus, 1 << 63), bits = point(kind))
-  }
 }
 
 // ---- A whole plan
 
-fn begin(w: &Work) -> bool {
-  let to = &w.to
-  let from = &to.from
-  to.said.to = room([u8; longest_text], &from) else { return false }
-  to.member.to = room([u8; longest_text], &from) else { return false }
-  to.key.to = room([u8; longest_text], &from) else { return false }
-  w.path = room([u8; longest_path], &from) else { return false }
-  return true
-}
-
-// Room for as many opened descriptors.
-positional fn layouts(count: u64, from: &Memory.Source) -> &[Layouts.Layout]? {
-  if count > 65536 { return none }
-  let bytes = room([u8; count * size(Layouts.Layout)], &from) else { return none }
-  return view_from_pointer(&[Layouts.Layout], address(bytes), count)
-}
-
-positional fn opened(to: &Layouts.Layout, text: [u8], from: &Memory.Source) -> bool {
-  let count = min(length(text) / 4, 1 << 24)
-  let bytes = room([u8; count * size(Layouts.Type)], &from) else { return false }
-  let types = view_from_pointer(&[Layouts.Type], address(bytes), count)
-  return to.open(types = types, text = text) == .none
-}
-
-// The blocks of a plan, from the text that [derive] takes.
-fn blocks_of(text: [u8], from: &Memory.Source) -> &[Block]? {
+// The blocks of a plan, from the text that [derive] takes. The table is to have room for the types that they say.
+positional fn blocks_of(w: &Work, text: [u8]) -> &[Part]? {
   let r = stack(Reader.Cursor)
   r.open(text)
-  let count = min(r.entries(), 65536)
-  let bytes = room([u8; count * size(Block)], &from) else { return none }
-  let all = view_from_pointer(&[Block], address(bytes), count)
-  for i in 0..count {
-    let one = &all[i]
-    one.key = r.string()
-    one.was = names_in(&r)
-    one.layout = r.bytes()
-    one.at = r.word()
-    one.begins = r.word()
-    one.migrates = r.byte() != 0
+  let blocks: &[Part] = w.zeros(r.entries())
+  for i in 0..length(blocks) {
+    let one = Part(
+      key = r.string(),
+      number = r.long(),
+      was = w.next_names(&r),
+      at = r.word(),
+      begins = r.byte() != 0,
+      start = r.bytes(),
+    )
+    w.most = min(w.most + types_in(one.start), most_types)
+    blocks[i] = one
   }
   if r.cut { return none }
-  return all
+  return blocks
 }
 
 /// Derives the program that takes the state of the blocks [before] to the blocks [after] into [to], with memory from
-/// [from]. Each text has the number of blocks in 32 bits, and for each its key, its earlier keys as a descriptor says
-/// them, its layout descriptor with the length in 32 bits, where it lies in the arena, the export that begins it or all
-/// ones, in 32 bits each, and a byte that is not zero if it has a `migrate`.
+/// [from]. Each text has the number of blocks in 32 bits, and for each its key, the export that begins it in 64 bits,
+/// or 32 ones, its earlier keys as a descriptor says them, where it lies in the arena in 32 bits, a byte that is not
+/// zero if it has a `migrate`, and its layout descriptor with the length in 32 bits.
 ///
 /// [cuts] is an author's own run, which holds or drops what no longer fits and tells of it. Returns `false` if there is
 /// no memory or a text is none, and `true` also where the edit is refused.
 export fn derive(before: [u8], after: [u8], cuts: bool, to: &Derived, from: &Memory.Source) -> bool {
   let w = stack(Work)
-  w.to.from = from
-  let was = blocks_of(text = before, from = &from) else { return false }
-  let now = blocks_of(text = after, from = &from) else { return false }
-  if not w.begin() or not w.blocks(before = was, after = now, cuts = cuts) { return false }
+  w.from = from
+  let was = w.blocks_of(before) else { return false }
+  let now = w.blocks_of(after) else { return false }
+  w.types = w.zeros(w.most)
+  if not w.blocks(was, now, cuts) or w.short { return false }
   to = w.to
   return true
 }
 
-// The place of the block that [by] continues.
-fn continued(all: [Block], by: Block) -> u32? where result < length(all) {
-  for i in 0..length(all) { if all[i].key == by.key or has(by.was, all[i].key) { return i } }
-  return none
-}
-
-fn blocks(w: &Work, before: [Block], after: [Block], cuts: bool) -> bool {
-  let from = &w.to.from
-  let all = layouts(length(after), &from) else { return false }
-  let matched = room([bool; length(before)], &from) else { return false }
-  if length(all) != length(after) { return false }
-  for i in 0..length(after) { if not opened(&all[i], after[i].layout, &from) { return false } }
-  w.all = all
-  for i in 0..length(after) bound 1048576 {
+positional fn blocks(w: &Work, before: [Part], after: &[Part], cuts: bool) -> bool {
+  let matched = room([bool; length(before)], &w.from) else { return false }
+  // Where nothing was before, no type is asked for.
+  if length(before) != 0 {
+    for i in 0..length(after) { after[i].of = w.opened(after[i].start) else { return false } }
+  }
+  w.fresh = w.known
+  for i in 0..length(after) {
     let now = after[i]
-    let k = continued(all = before, by = now) else {
-      if now.begins == none_begins { continue }
-      w.to.step(.begin)
-      w.to.word(wrap(i))
-      w.to.word(now.begins)
+    let block: u32 = wrap(i)
+    let k = earlier(before, now) else {
+      if now.number != nothing { w.step(.begin, [block, wrap(now.number)]) }
       continue
     }
     matched[k] = true
     let was = before[k]
-    w.after = all[i]
-    w.instance = now.key
-    let names = stack(Reader.Cursor)
-    names.open(was.was)
-    for j in 0..names.half() {
-      let alias = names.string()
-      if now.key == alias or has(now.was, alias) { continue }
-      if any(for it in after { it.key == alias }) {
-        let _ = w.taken(alias, now.key)
-      } else {
-        let _ = w.lost(what = "Module instance", key = alias, now = now.key)
-      }
-      w.to.member.used = 0
-      w.to.member.write(now.key)
-      return true
-    }
-    if was.layout == now.layout {
-      w.to.copy(from = was.at, to = now.at, bytes = w.after.bytes)
+    w.instance = w.here         // Between the walks that is empty.
+    if not w.keeps_names("Module instance", was, now, after) { return true }
+    let type = w.type(now.of)
+    if was.start == now.start {
+      w.step(.copy, [was.at, now.at, type.bytes])
       continue
     }
-    if not opened(&w.before, was.layout, &from) { return false }
-    w.world = now.key == world_key
-    w.authored = now.migrates
-    w.cuts = cuts and not now.migrates
+    let of = w.opened(was.start) else { return false }
+    let type_was = w.type(of)
+    let o = Value(of = of, at = was.at, begins = w.defaults(was.start))
+    let n = Value(of = now.of, at = now.at, begins = w.defaults(now.start))
+    w.world = now.key == "_world"
+    if not w.world { w.instance = w.at(now.key) }
+    w.authored = now.begins
+    w.cuts = cuts and not now.begins
     w.beyond = false
-    w.begins = Image(bytes = w.defaults(&w.before), at = was.at, size = w.before.bytes)
-    w.fresh = Image(bytes = w.defaults(&w.after), at = now.at, size = w.after.bytes)
-    if not w.fields(w.before.root, was.at, w.after.root, now.at) { return not w.to.short }
-    if w.beyond {
-      w.to.step(.nullh)
-      w.to.word(wrap(i))
-    }
-    if now.migrates {
-      w.to.step(.call)
-      w.to.word(wrap(i))
-      w.to.word(was.at)
-      w.to.word(w.before.bytes)
-    }
+    if not w.fields(o, type_was, n, type) { return true }
+    if w.beyond { w.step(.nullh, [block]) }
+    if now.begins { w.step(.call, [block, was.at, type_was.bytes]) }
   }
-  for i in 0..length(before) { if not matched[i] { w.to.note(&w.to.dropped, before[i].key) } }
-  return not w.to.short
-}
-
-positional fn defaults(w: &Work, l: &Layouts.Layout) -> [u8] {
-  let bytes = room([u8; l.bytes], &w.to.from) else {
-    w.to.short = true
-    return ""
-  }
-  let _ = l.defaults(bytes)
-  return bytes
+  for i in 0..length(before) { if not matched[i] { w.note(&w.to.dropped, before[i].key) } }
+  return true
 }

@@ -57,9 +57,10 @@ that the condition holds for. An unknown word lists the columns. A question that
 `checks` or `dear` shows their source lines, and one that names `same` or `alike` the
 functions whose code differs in names only, or in names and numbers. A function that
 every caller has the body of is told as it would stand alone: `in its callers`. A time
-holds that of what the function calls, so rows cannot be added. `~` says that nobody
-knows how often a loop turns and 100 are taken. The reference shows the machine code of
-each function of the library that calls nothing and has at most 40 instructions.
+holds that of what the function calls, so rows cannot be added. `at 100 each` says that
+nobody knows how often a loop turns and 100 are taken, and `no limit known` that not even
+that gives a time. The reference shows the machine code of each function of the library
+that calls nothing and has at most 40 instructions.
 
 ## Playing worlds
 
@@ -150,7 +151,7 @@ its own. Set `PUCK_ALONE=1` to exclude standby when measuring startup.
 - **Addresses.** Fold narrower arithmetic into a 64-bit address only
   when it cannot wrap. Views may overlap. Preserve [load order](X64/Joins.cs)
   and the width of each read, but for the vector lanes that
-  [Lanes](Lower/Lanes.cs) reads or writes as one access
+  [packed.puck](../../src/compiler/packed.puck) reads or writes as one access
   ([PIR §3.4](../../spec/pir.md#34-words-that-threads-share)). Read no byte
   the program does not. Only `lookup` proves a read stays in an
   immutable table.

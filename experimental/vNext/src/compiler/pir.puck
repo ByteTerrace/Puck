@@ -20,7 +20,8 @@
 /// pass that changes one reads its rows through a [Body], writes the new code behind all others between [begin] and
 /// [finish], and puts the new [Function] in the place of the old. The old rows stay until the source is reset.
 ///
-/// The text form leaves out where in a source a step comes from and what a `workload` measured, and so do the tables.
+/// The text form leaves out where in a source a step comes from and what a `workload` measured. The tables have a
+/// number for the first in [Step.mark].
 module Pir
 import Kinds
 import Lists
@@ -225,6 +226,8 @@ export struct Step {
   /// How many operands of a [Op.call] the functions among its fillers change. They follow the arguments.
   carried: u32 = 0
   shared: u32 = 0  /// How many of them those functions only read. They come last.
+  /// Where in a source it comes from: a number that only who gave it reads, or 0.
+  mark: u32 = 0
   number: i64 = 0  /// The number that its [op] speaks of.
 }
 
@@ -462,7 +465,7 @@ export fn shape(of: &Module, like: Shape, parts: [u32], from: &Memory.Source) ->
           and other.each == like.each
           and other.count == like.count
           and other.align == like.align
-          and (rows(of = of.parts.items, span = other.parts) else parts[0..0]) == parts
+          and (rows(of = of.parts.items, span = other.parts) else []) == parts
     } else {
       false
     }
@@ -537,7 +540,7 @@ export fn function(of: &Module, symbol: u32) -> Function? {
 
 /// The values that [step] reads.
 export fn reads(of: &Body, step: Step) -> [u32] {
-  return rows(of = of.operands, span = step.operands) else of.operands[0..0]
+  return rows(of = of.operands, span = step.operands) else []
 }
 
 /// The step after [at] that stands in the same region: past the regions of the step at [at].

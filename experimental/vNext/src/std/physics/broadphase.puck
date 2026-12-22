@@ -323,11 +323,12 @@ positional fn lend(all: &Room, to: &Grid, balls: [BoundingSphere]) {
 }
 
 example {
-  let balls = stack([BoundingSphere; 4])
-  balls[0] = BoundingSphere(center = (0, 0, 0), radius = 1, active = true)
-  balls[1] = BoundingSphere(center = (1.5, 0, 0), radius = 1, active = false)
-  balls[2] = BoundingSphere(center = (3, 0, 0), radius = 1, active = false)
-  balls[3] = BoundingSphere(center = (0, 1.75, 0), radius = 1, active = true)
+  let balls = stack([
+    BoundingSphere(center = (0, 0, 0), radius = 1, active = true),
+    BoundingSphere(center = (1.5, 0, 0), radius = 1, active = false),
+    BoundingSphere(center = (3, 0, 0), radius = 1, active = false),
+    BoundingSphere(center = (0, 1.75, 0), radius = 1, active = true)
+  ])
   let all = stack(Room)
   let sweep = &all.sweep
   let grid = stack(Grid)
@@ -359,9 +360,10 @@ example {
 
 example {
   // Spheres whose bounding boxes touch at a face (x = 1) count as a pair.
-  let balls = stack([BoundingSphere; 2])
-  balls[0] = BoundingSphere(center = (0, 0, 0), radius = 1, active = true)
-  balls[1] = BoundingSphere(center = (2, 0.5, 0), radius = 1, active = true)
+  let balls = stack([
+    BoundingSphere(center = (0, 0, 0), radius = 1, active = true),
+    BoundingSphere(center = (2, 0.5, 0), radius = 1, active = true)
+  ])
   let all = stack(Room)
   let grid = stack(Grid)
   all.lend(&grid, balls)

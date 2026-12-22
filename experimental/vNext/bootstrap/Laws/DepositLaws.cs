@@ -6,7 +6,7 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 // Checks `bits.deposit` and `bits.extract` against `Int.Deposit` and `Int.Extract`.
-// - Constant masks: verifies every form that `Lower/Deposits.cs` has for a mask, chosen or not, in PIR, and the chosen one in native code.
+// - Constant masks: verifies every way that `src/compiler/deposits.puck` has for a mask, chosen or not, in PIR, and the chosen one in native code.
 // - Variable masks: Zen 4 (`Tier.Upper`) keeps `pdep`/`pext`; Zen 2 (`Tier.Low`) lowers to a bit loop with neither.
 public static class DepositLaws {
     static readonly ulong[] Shapes = [
@@ -14,6 +14,9 @@ public static class DepositLaws {
         0x000101010101017E, 0x7E80808080808000, 0x0040201008040200, 0x9249249249249249, 0xFFFFFFFF00000000, 0x00FF00FF00FF00FF,
         0x0001010101010100, 0x0102040810204080, 0x1249249249249249, 0x6DB6DB6DB6DB6DB6, 0x1084210842108421, 0x00F8FCF8,
     ];
+
+    /// <summary><c>Deposits.Way</c> from 1.</summary>
+    static readonly string[] Ways = ["runs", "steps", "product", "square"];
 
     public static void Deposits() => Run(1, 24);
 
@@ -47,7 +50,7 @@ public static class DepositLaws {
                 // Variable masks emit `pdep`/`pext` on Zen 4 (`Tier.Upper`) and a bit loop on Zen 2 (`Tier.Low`).
                 var variable = Pir.Parser.Parse($"module v\nfn @g(%x: {type}, %m: {type}) -> ({type}) effect node {{\n  %r = {op} %x, %m\n  return %r\n}}\n");
                 Verifier.Verify(variable);
-                var looped = variable with { Functions = variable.Functions.Select(Compiler.Deposits.Run).ToArray() };
+                var looped = variable with { Functions = variable.Functions.Select(f => Rows.Deposited(f)).ToArray() };
                 Verifier.Verify(looped);
                 foreach (var tier in new[] { Tier.Upper, Tier.Low }) {
                     var text = Linker.Compile(variable, ["g"], false, tier: tier).Text;
@@ -73,7 +76,7 @@ public static class DepositLaws {
                 foreach (var m in masks.Select(m => m & all).Distinct()) {
                     var module = Pir.Parser.Parse($"module c\nfn @f(%x: {type}) -> ({type}) effect node {{\n  %m = const {type} {m}\n  %r = {op} %x, %m\n  return %r\n}}\n");
                     Verifier.Verify(module);
-                    var lowered = module with { Functions = module.Functions.Select(Compiler.Deposits.Run).ToArray() };
+                    var lowered = module with { Functions = module.Functions.Select(f => Rows.Deposited(f)).ToArray() };
                     Verifier.Verify(lowered);
                     if (Rewrite.All(lowered.Functions[0].Body).Any(i => i is Deposit)) {
                         wrong.Add($"{op} {type} under {m:X} is not lowered");
@@ -81,12 +84,15 @@ public static class DepositLaws {
                     if (m != 0) {
                         // A source of which nothing is known, one that has only the bits that are taken, and one that has a few beside them.
                         foreach (var given in extracts ? new[] { all, m, m | m << 1 & all } : [all, Low(m), Low(m) << 3 & all | 7]) {
-                            var held = module.Functions[0].Body.Body.OfType<Deposit>().Single();
-                            foreach (var wanted in new[] { all, 0xFFFFFFUL }) {
-                                foreach (var (form, made) in Compiler.Deposits.Forms(held, m, given, wanted)) {
-                                    forms[form] = forms.GetValueOrDefault(form) + 1;
-                                    if (Wrong(module, made, width, extracts, m, given, wanted, x => Meant(extracts, x, m)) is { } why) {
-                                        wrong.Add($"{op} {type} under {m:X} as {form}, for a source within {given:X} and readers of {wanted:X}: {why}");
+                            foreach (var half in new[] { false, true }) {
+                                var narrow = half ? "  %w = wrap u16, %r\n  return %w\n" : "  return %r\n";
+                                var asked = Pir.Parser.Parse($"module w\nfn @f(%x: {type}) -> ({(half ? "u16" : type)}) effect node {{\n  %g = const {type} {given}\n  %y = and %x, %g\n  %m = const {type} {m}\n  %r = {op} %y, %m\n{narrow}}}\n");
+                                for (var way = 1; way <= Ways.Length; way++) {
+                                    var alone = asked with { Functions = asked.Functions.Select(f => Rows.Deposited(f, (uint)way)).ToArray() };
+                                    if (Rewrite.All(alone.Functions[0].Body).Any(i => i is Deposit)) continue;
+                                    forms[Ways[way - 1]] = forms.GetValueOrDefault(Ways[way - 1]) + 1;
+                                    if (Wrong(alone, width, extracts, m, given, half ? 0xFFFF : all, x => Meant(extracts, x, m)) is { } why) {
+                                        wrong.Add($"{op} {type} under {m:X} as {Ways[way - 1]}, for a source within {given:X}{(half ? " and readers of 16 bits" : "")}: {why}");
                                     }
                                 }
                             }
@@ -95,7 +101,7 @@ public static class DepositLaws {
                     if (extracts && BitOperations.PopCount(m) is > 0 and < 32 and var kept) {
                         // As `u32(extract(x, m))` comes out of the checker: the claim that it fits stands before the conversion.
                         var narrow = Pir.Parser.Parse($"module n\nfn @f(%x: {type}) -> (u16) effect node {{\n  %m = const {type} {m}\n  %r = {op} %x, %m\n  %p = prove %r, 0, {(1UL << kept) - 1}\n  %w = wrap u16, %p\n  return %w\n}}\n");
-                        var plain = narrow with { Functions = narrow.Functions.Select(Compiler.Deposits.Run).ToArray() };
+                        var plain = narrow with { Functions = narrow.Functions.Select(f => Rows.Deposited(f)).ToArray() };
                         Verifier.Verify(plain);
                         foreach (var x in Inputs()) {
                             if (new Interpreter(plain, new byte[8]).Call("f", [x])[0][0] is var got && got != (Meant(true, x, m) & 0xFFFF)) wrong.Add($"{op} {type} {x:X} mask {m:X}, claimed to fit and wrapped: got {got:X}");
@@ -124,18 +130,16 @@ public static class DepositLaws {
     /// Returns what is wrong with one form, or null. Shifts, <c>and</c> and <c>or</c> do to each bit of the source the same whatever the others are, so running each bit alone proves
     /// them for every source. A multiplication does so too if no two of its partial products meet, which is asked beside it.
     /// </summary>
-    static string? Wrong(Module module, List<Instr> made, int width, bool extracts, ulong mask, ulong given, ulong wanted, Func<ulong, BigInteger> meant) {
-        var f = module.Functions[0];
-        var body = f.Body.Body.SelectMany(i => i is Deposit ? made : [i]).ToArray();
-        var alone = module with { Functions = new[] { f with { Body = f.Body with { Body = body } } } };
+    static string? Wrong(Module alone, int width, bool extracts, ulong mask, ulong given, ulong wanted, Func<ulong, BigInteger> meant) {
         Verifier.Verify(alone);
+        var body = alone.Functions[0].Body.Body;
         if (body.FirstOrDefault(i => i is not (Const or Conversion or Return or MultiplyWide { Carryless: true } or Binary { Op: Arith.Shl or Arith.Shr or Arith.And or Arith.Or or Arith.Mul })) is { } other) return $"it has a {other.GetType().Name}";
         for (var b = 0; b < width; b++) {
             var x = given & 1UL << b;
             if ((new Interpreter(alone, new byte[8]).Call("f", [x])[0][0] & wanted) is var got && got != (meant(x) & wanted)) return $"{x:X} gives {got:X}, not {meant(x):X}";
         }
         if (body.OfType<Binary>().FirstOrDefault(b => b.Op == Arith.Mul) is not { } times) return null;
-        var by = (ulong)body.OfType<Const>().Single(c => c.Result == times.B).Lanes[0];
+        var by = (ulong)body.OfType<Const>().Single(c => c.Result.Name == times.B.Name).Lanes[0];
         var (source, met) = (extracts ? mask & given : Low(mask) & given, new HashSet<int>());
         for (var a = 0; a < width; a++) {
             for (var b = 0; b < width; b++) {

@@ -51,6 +51,8 @@ public abstract record Ty {
     public sealed record Open(string Name, int At) : Ty {
         /// <summary>Gets whether it stands only for types of which all-zero bytes are a value (<c>where T in zeroed</c>), so that room of them can be made.</summary>
         public bool Zeroed { get; init; }
+        /// <summary>Gets whether the function whose interface says this compares values of it or takes their hash, so that no type with views stands for it.</summary>
+        public bool Compared { get; init; }
         public override string ToString() => Name;
     }
     /// <summary>Exact rational value of an untyped constant. <paramref name="Long"/> marks decimals with more than nine fractional digits, which round on use rather than inside a formula.</summary>
@@ -341,8 +343,11 @@ public abstract record Ty {
         _ => throw new InvalidOperationException($"`{this}` has no shape"),
     };
 
-    /// <summary>Gets whether a value of this type can stand for one that is left open: numbers, vectors, enums and structs of these.</summary>
-    public bool Stands => this is Open or Plain or Record or Enum { Optional: false } && !InPlace && !HoldsView && !Parts.Any(p => p.Kind == Kind.Ptr) && !IsBroken;
+    /// <summary>Gets whether a value of this type can stand for one that is left open: numbers, vectors, enums, views and structs of these.</summary>
+    public bool Stands => this is Open or Plain or Record or Enum { Optional: false } or View { Count: null, One: false } && !InPlace && !HoldsAddress && !IsBroken;
+
+    /// <summary>Gets whether a value of this type is or holds a raw address, which no view is.</summary>
+    bool HoldsAddress => this switch { View => false, Record r => r.Members.Any(m => m.Type.HoldsAddress), _ => Parts.Any(p => p.Kind == Kind.Ptr) };
 
     /// <summary>Gets whether a value of this type is or holds an optional one of a type left open. Its bytes are packed by a size that is not known.</summary>
     public bool Packs => this switch { Enum { Optional: true } e => e.Some.Of!.IsOpen, Record r => r.Members.Any(m => m.Type.Packs), Array a => a.Element.Packs, Maybe m => m.Of.Packs, _ => false };

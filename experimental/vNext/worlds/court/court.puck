@@ -24,7 +24,7 @@ tick {
     if ball.x < brick[i].minimum.x or ball.x > brick[i].maximum.x { speed.x = -speed.x } else { speed.y = -speed.y }
     way *= fixed64(met.entry)
     brick[i] = brick[i].expanded(fixed64x2(-1))      // shrink to empty box to remove brick
-    left = wrap(left - 1)
+    wrap(left -= 1)
   }
   ball += way
   if abs(ball.x) > 4 { speed.x = -speed.x }
