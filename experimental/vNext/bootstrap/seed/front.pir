@@ -55090,185 +55090,65 @@ fn @Listing.row(%i'0: i64, %i'1: i64, %i'2: u32, %i'3: u32, %i'4: u32, %i'5: u8,
     %t.25 = convert u64, %t.24
     %c.16 = const u64 15
     %t.26 = eq %t.25, %c.16
-    %t.28 = if %t.26 -> (bool) {
-      %t.27 = prove %t.25, 15, 15
-      %c.i6 = const u32 0
-      %c.2.i6 = const bool false
-      %c.3.i6 = const u64 8
-      %t.i6 = ge %t.27, %c.3.i6
-      %left.7.i6, %result.7.i6 = if %t.i6 -> (u32, bool) {
-        %c.4.i6 = const u64 0
-        %t.2.i6 = sub %t.27, %c.3.i6
-        %t.3.i6 = lt %c.4.i6, %t.2.i6
-        %left.4.i6, %result.5.i6 = if %t.3.i6 -> (u32, bool) {
-          %left.3.i6, %result.4.i6, %at.4.i6 = loop bound 536870911 ends carry(%left.i6: u32 = %c.i6, %result.i6: bool = %c.2.i6, %at.i6: u64 = %c.4.i6) -> (u32, bool, u64) {
-            %p.i6 = index %p.4, %at.i6, 1
-            %t.4.i6 = load u64, %p.i6 + 0
-            %p.2.i6 = index %p, %at.i6, 1
-            %t.5.i6 = load u64, %p.2.i6 + 0
-            %t.6.i6 = xor %t.4.i6, %t.5.i6
-            %t.7.i6 = eq %t.6.i6, %c.4.i6
-            %t.8.i6 = not %t.7.i6
-            %left.2.i6, %result.2.i6 = if %t.8.i6 -> (u32, bool) {
-              %c.5.i6 = const u32 3
-              yield %c.5.i6, %c.2.i6
-            } else {
-              yield %c.i6, %result.i6
-            }
-            %here.i6 = eq %left.2.i6, %c.i6
-            %at.2.i6 = if %here.i6 -> (u64) {
-              %t.9.i6 = add %at.i6, %c.3.i6
-              yield %t.9.i6
-            } else {
-              yield %at.i6
-            }
-            %c.6.i6 = const u32 2
-            %stays.i6 = lt %left.2.i6, %c.6.i6
-            %more.i6, %result.3.i6, %at.3.i6 = if %stays.i6 -> (bool, bool, u64) {
-              %t.10.i6 = sub %t.27, %c.3.i6
-              %t.11.i6 = lt %at.2.i6, %t.10.i6
-              yield %t.11.i6, %result.2.i6, %at.2.i6
-            } else {
-              yield %c.2.i6, %result.2.i6, %at.2.i6
-            }
-            next %left.2.i6, %result.3.i6, %at.3.i6 while %more.i6
-          }
-          yield %left.3.i6, %result.4.i6
-        } else {
-          yield %c.i6, %c.2.i6
-        }
-        %c.7.i6 = const u32 3
-        %returned.i6 = eq %left.4.i6, %c.7.i6
-        %left.5.i6 = select %returned.i6, %c.7.i6, %c.i6
-        %here.2.i6 = eq %left.5.i6, %c.i6
-        %left.6.i6, %result.6.i6 = if %here.2.i6 -> (u32, bool) {
-          %t.12.i6 = sub %t.27, %c.3.i6
-          %p.3.i6 = index %p.4, %t.12.i6, 1
-          %t.13.i6 = load u64, %p.3.i6 + 0
-          %t.14.i6 = sub %t.27, %c.3.i6
-          %p.4.i6 = index %p, %t.14.i6, 1
-          %t.15.i6 = load u64, %p.4.i6 + 0
-          %t.16.i6 = xor %t.13.i6, %t.15.i6
-          %t.17.i6 = eq %t.16.i6, %c.4.i6
-          yield %c.7.i6, %t.17.i6
-        } else {
-          yield %left.5.i6, %result.5.i6
-        }
-        yield %left.6.i6, %result.6.i6
-      } else {
-        yield %c.i6, %c.2.i6
-      }
-      %here.3.i6 = eq %left.7.i6, %c.i6
-      %result.12.i6 = if %here.3.i6 -> (bool) {
-        %c.8.i6 = const u64 4
-        %t.18.i6 = ge %t.27, %c.8.i6
-        %left.8.i6, %result.8.i6 = if %t.18.i6 -> (u32, bool) {
-          %t.19.i6 = load u32, %p.4 + 0
-          %t.20.i6 = load u32, %p + 0
-          %t.21.i6 = xor %t.19.i6, %t.20.i6
-          %t.22.i6 = sub %t.27, %c.8.i6
-          %p.5.i6 = index %p.4, %t.22.i6, 1
-          %t.23.i6 = load u32, %p.5.i6 + 0
-          %t.24.i6 = sub %t.27, %c.8.i6
-          %p.6.i6 = index %p, %t.24.i6, 1
-          %t.25.i6 = load u32, %p.6.i6 + 0
-          %t.26.i6 = xor %t.23.i6, %t.25.i6
-          %t.27.i6 = or %t.21.i6, %t.26.i6
-          %t.28.i6 = eq %t.27.i6, %c.i6
-          %c.9.i6 = const u32 3
-          yield %c.9.i6, %t.28.i6
-        } else {
-          yield %left.7.i6, %result.7.i6
-        }
-        %here.4.i6 = eq %left.8.i6, %c.i6
-        %result.11.i6 = if %here.4.i6 -> (bool) {
-          %c.10.i6 = const u64 2
-          %t.29.i6 = ge %t.27, %c.10.i6
-          %left.9.i6, %result.9.i6 = if %t.29.i6 -> (u32, bool) {
-            %t.30.i6 = load u16, %p.4 + 0
-            %t.31.i6 = load u16, %p + 0
-            %t.32.i6 = xor %t.30.i6, %t.31.i6
-            %t.33.i6 = sub %t.27, %c.10.i6
-            %p.7.i6 = index %p.4, %t.33.i6, 1
-            %t.34.i6 = load u16, %p.7.i6 + 0
-            %t.35.i6 = sub %t.27, %c.10.i6
-            %p.8.i6 = index %p, %t.35.i6, 1
-            %t.36.i6 = load u16, %p.8.i6 + 0
-            %t.37.i6 = xor %t.34.i6, %t.36.i6
-            %t.38.i6 = or %t.32.i6, %t.37.i6
-            %c.11.i6 = const u16 0
-            %t.39.i6 = eq %t.38.i6, %c.11.i6
-            %c.12.i6 = const u32 3
-            yield %c.12.i6, %t.39.i6
-          } else {
-            yield %left.8.i6, %result.8.i6
-          }
-          %here.5.i6 = eq %left.9.i6, %c.i6
-          %result.10.i6 = if %here.5.i6 -> (bool) {
-            %c.13.i6 = const u64 0
-            %t.40.i6 = eq %t.27, %c.13.i6
-            %t.45.i6 = if %t.40.i6 -> (bool) {
-              %c.14.i6 = const bool true
-              yield %c.14.i6
-            } else {
-              %t.41.i6 = load u8, %p.4 + 0
-              %t.42.i6 = load u8, %p + 0
-              %t.43.i6 = xor %t.41.i6, %t.42.i6
-              %c.15.i6 = const u8 0
-              %t.44.i6 = eq %t.43.i6, %c.15.i6
-              yield %t.44.i6
-            }
-            yield %t.45.i6
-          } else {
-            yield %result.9.i6
-          }
-          yield %result.10.i6
-        } else {
-          yield %result.8.i6
-        }
-        yield %result.11.i6
-      } else {
-        yield %result.7.i6
-      }
-      yield %result.12.i6
+    %t.46 = if %t.26 -> (bool) {
+      %t.27 = load u64, %p.4 + 0
+      %t.28 = load u64, %p + 0
+      %t.29 = xor %t.27, %t.28
+      %t.30 = load u32, %p.4 + 8
+      %t.31 = load u32, %p + 8
+      %t.32 = xor %t.30, %t.31
+      %t.33 = convert u64, %t.32
+      %t.34 = or %t.29, %t.33
+      %t.35 = load u16, %p.4 + 12
+      %t.36 = load u16, %p + 12
+      %t.37 = xor %t.35, %t.36
+      %t.38 = convert u64, %t.37
+      %t.39 = or %t.34, %t.38
+      %t.40 = load u8, %p.4 + 14
+      %t.41 = load u8, %p + 14
+      %t.42 = xor %t.40, %t.41
+      %t.43 = convert u64, %t.42
+      %t.44 = or %t.39, %t.43
+      %t.45 = eq %t.44, %c.3
+      yield %t.45
     } else {
       yield %c.4
     }
-    %left.2, %result.8, %result.9, %result.10, %result.11, %result.12, %result.13, %result.14 = if guessed %t.28 -> (u32, ptr, u64, ptr, u64, ptr, u64, bool) {
+    %left.2, %result.8, %result.9, %result.10, %result.11, %result.12, %result.13, %result.14 = if guessed %t.46 -> (u32, ptr, u64, ptr, u64, ptr, u64, bool) {
       %p.5 = address @Listing.forms'text
       %k.5 = prove %k.2, 0, 170
-      %t.29 = lookup u16, @Listing.forms'2, %k.5
-      %p.6 = index %p.5, %t.29, 1
+      %t.47 = lookup u16, @Listing.forms'2, %k.5
+      %p.6 = index %p.5, %t.47, 1
       %k.6 = prove %k.2, 0, 170
-      %t.30 = lookup u8, @Listing.forms'3, %k.6
-      %t.31 = convert u64, %t.30
+      %t.48 = lookup u8, @Listing.forms'3, %k.6
+      %t.49 = convert u64, %t.48
       %p.7 = address @Listing.forms'text
       %k.7 = prove %k.2, 0, 170
-      %t.32 = lookup u16, @Listing.forms'4, %k.7
-      %p.8 = index %p.7, %t.32, 1
+      %t.50 = lookup u16, @Listing.forms'4, %k.7
+      %p.8 = index %p.7, %t.50, 1
       %k.8 = prove %k.2, 0, 170
-      %t.33 = lookup u8, @Listing.forms'5, %k.8
-      %t.34 = convert u64, %t.33
-      %c.i7 = const u32 0
-      %c.2.i7 = const ptr null
-      %c.3.i7 = const u64 0
-      %c.4.i7 = const bool false
-      %t.i7 = eq %t.31, %c.3.i7
-      %left.i7, %result.i7, %result.2.i7, %result.3.i7, %result.4.i7, %result.5.i7, %result.6.i7, %result.7.i7 = if %t.i7 -> (u32, ptr, u64, ptr, u64, ptr, u64, bool) {
-        %c.5.i7 = const u32 3
-        yield %c.5.i7, %c.2.i7, %c.3.i7, %c.2.i7, %c.3.i7, %c.2.i7, %c.3.i7, %c.4.i7
+      %t.51 = lookup u8, @Listing.forms'5, %k.8
+      %t.52 = convert u64, %t.51
+      %c.i6 = const u32 0
+      %c.2.i6 = const ptr null
+      %c.3.i6 = const u64 0
+      %c.4.i6 = const bool false
+      %t.i6 = eq %t.49, %c.3.i6
+      %left.i6, %result.i6, %result.2.i6, %result.3.i6, %result.4.i6, %result.5.i6, %result.6.i6, %result.7.i6 = if %t.i6 -> (u32, ptr, u64, ptr, u64, ptr, u64, bool) {
+        %c.5.i6 = const u32 3
+        yield %c.5.i6, %c.2.i6, %c.3.i6, %c.2.i6, %c.3.i6, %c.2.i6, %c.3.i6, %c.4.i6
       } else {
-        yield %c.i7, %c.2.i7, %c.3.i7, %c.2.i7, %c.3.i7, %c.2.i7, %c.3.i7, %c.4.i7
+        yield %c.i6, %c.2.i6, %c.3.i6, %c.2.i6, %c.3.i6, %c.2.i6, %c.3.i6, %c.4.i6
       }
-      %here.i7 = eq %left.i7, %c.i7
-      %result.8.i7, %result.9.i7, %result.10.i7, %result.11.i7, %result.12.i7, %result.13.i7, %result.14.i7 = if %here.i7 -> (ptr, u64, ptr, u64, ptr, u64, bool) {
-        %c.6.i7 = const bool true
-        yield %p.6, %t.31, %c.2, %c.3, %p.8, %t.34, %c.6.i7
+      %here.i6 = eq %left.i6, %c.i6
+      %result.8.i6, %result.9.i6, %result.10.i6, %result.11.i6, %result.12.i6, %result.13.i6, %result.14.i6 = if %here.i6 -> (ptr, u64, ptr, u64, ptr, u64, bool) {
+        %c.6.i6 = const bool true
+        yield %p.6, %t.49, %c.2, %c.3, %p.8, %t.52, %c.6.i6
       } else {
-        yield %result.i7, %result.2.i7, %result.3.i7, %result.4.i7, %result.5.i7, %result.6.i7, %result.7.i7
+        yield %result.i6, %result.2.i6, %result.3.i6, %result.4.i6, %result.5.i6, %result.6.i6, %result.7.i6
       }
       %c.17 = const u32 3
-      yield %c.17, %result.8.i7, %result.9.i7, %result.10.i7, %result.11.i7, %result.12.i7, %result.13.i7, %result.14.i7
+      yield %c.17, %result.8.i6, %result.9.i6, %result.10.i6, %result.11.i6, %result.12.i6, %result.13.i6, %result.14.i6
     } else {
       yield %c, %result, %result.2, %result.3, %result.4, %result.5, %result.6, %result.7
     }
@@ -91024,11 +90904,12 @@ fn @ShaderWords.block(%w: ptr 240, %g: ptr 152, %number: u32) -> () effect node 
             yield
           }
           if guessed %t.44 {
+            %t.47 = prove %t.11, 0, 4294967294
             %p.i25 = offset %w + 144
             %c.i26 = const u32 0
             %t.i26 = load ptr, %p.i25 + 0
             %t.2.i26 = load u64, %p.i25 + 8
-            %t.3.i26 = convert u64, %t.11
+            %t.3.i26 = convert u64, %t.47
             %t.4.i26 = lt %t.3.i26, %t.2.i26
             %left.i26, %result.i26 = if %t.4.i26 -> (u32, u32) {
               yield %c.i26, %c.i26
@@ -91038,7 +90919,7 @@ fn @ShaderWords.block(%w: ptr 240, %g: ptr 152, %number: u32) -> () effect node 
             }
             %here.i26 = eq %left.i26, %c.i26
             %result.4.i26 = if %here.i26 -> (u32) {
-              %t.5.i26 = convert u64, %t.11
+              %t.5.i26 = convert u64, %t.47
               %p.i26 = index %t.i26, %t.5.i26, 4
               %t.6.i26 = load u32, %p.i26 + 0
               %t.7.i26 = ne %t.6.i26, %c.i26
@@ -91054,7 +90935,7 @@ fn @ShaderWords.block(%w: ptr 240, %g: ptr 152, %number: u32) -> () effect node 
                 %c.2.i1.i26 = const u32 1
                 %t.2.i1.i26 = add.wrap %t.i1.i26, %c.2.i1.i26
                 store %t.2.i1.i26, %w + 168
-                %number.2.i26 = prove %t.11, 0, 1073741822
+                %number.2.i26 = prove %t.47, 0, 1073741822
                 %c.i2.i26 = const u32 0
                 %t.i2.i26 = load u32, %p.i25 + 16
                 %t.2.i2.i26 = ge %number.2.i26, %t.i2.i26
@@ -91175,13 +91056,13 @@ fn @ShaderWords.block(%w: ptr 240, %g: ptr 152, %number: u32) -> () effect node 
         } else {
           yield %at.5
         }
-        %t.47 = eq %t.12, %c.5
-        %at.10 = if guessed %t.47 -> (u32) {
+        %t.48 = eq %t.12, %c.5
+        %at.10 = if guessed %t.48 -> (u32) {
           yield %at.6
         } else {
           %c.24 = const u8 1
-          %t.48 = eq %t.12, %c.24
-          %at.9 = if guessed %t.48 -> (u32) {
+          %t.49 = eq %t.12, %c.24
+          %at.9 = if guessed %t.49 -> (u32) {
             %c.25 = const u16 249
             %r.16 = call @ShaderWords.open(%w, %c.25) -> (u32)
             %p.i30 = offset %w + 144
@@ -91265,8 +91146,8 @@ fn @ShaderWords.block(%w: ptr 240, %g: ptr 152, %number: u32) -> () effect node 
             yield %r.16
           } else {
             %c.26 = const u8 2
-            %t.49 = eq %t.12, %c.26
-            %at.8 = if guessed %t.49 -> (u32) {
+            %t.50 = eq %t.12, %c.26
+            %at.8 = if guessed %t.50 -> (u32) {
               %c.27 = const u16 250
               %r.18 = call @ShaderWords.open(%w, %c.27) -> (u32)
               %r.19 = call @ShaderWords.value_id(%w, %g, %t.13) -> (u32)
@@ -91438,8 +91319,8 @@ fn @ShaderWords.block(%w: ptr 240, %g: ptr 152, %number: u32) -> () effect node 
               yield %r.18
             } else {
               %c.28 = const u8 3
-              %t.50 = eq %t.12, %c.28
-              %at.7 = if guessed %t.50 -> (u32) {
+              %t.51 = eq %t.12, %c.28
+              %at.7 = if guessed %t.51 -> (u32) {
                 %c.29 = const u16 253
                 %r.22 = call @ShaderWords.open(%w, %c.29) -> (u32)
                 yield %r.22
@@ -119690,7 +119571,7 @@ fn @Words.scan_one(%source'0: ptr 1 by %source'1, %source'1: u64, %st: ptr 144, 
                                               %c.67 = const u8 62
                                               %t.40 = eq %t.38, %c.67
                                               %left.22, %result.22 = if %t.40 -> (u32, u8) {
-                                                %t.41 = add.wrap %t, %c.4
+                                                %t.41 = add %t, %c.4
                                                 store %t.41, %st + 0
                                                 %c.68 = const u8 18
                                                 %c.69 = const u32 3
@@ -119717,7 +119598,7 @@ fn @Words.scan_one(%source'0: ptr 1 by %source'1, %source'1: u64, %st: ptr 144, 
                                               %left.27, %result.27 = if %t.42 -> (u32, u8) {
                                                 %t.43 = eq %t.38, %c.72
                                                 %left.25, %result.25 = if %t.43 -> (u32, u8) {
-                                                  %t.44 = add.wrap %t, %c.4
+                                                  %t.44 = add %t, %c.4
                                                   store %t.44, %st + 0
                                                   %c.73 = const u8 22
                                                   %c.74 = const u32 3
@@ -119752,13 +119633,13 @@ fn @Words.scan_one(%source'0: ptr 1 by %source'1, %source'1: u64, %st: ptr 144, 
                                                   }
                                                   %here.26 = eq %left.28, %c
                                                   %left.33, %result.33 = if %here.26 -> (u32, u8) {
-                                                    %t.47 = add.wrap %t, %c.4
+                                                    %t.47 = add %t, %c.4
                                                     store %t.47, %st + 0
-                                                    %source'1.5 = prove %source'1, 0, 4294967295
+                                                    %source'1.5 = prove %source'1, 1, 4294967295
                                                     %t.48 = wrap u32, %source'1.5
                                                     %t.49 = lt %t.47, %t.48
                                                     %t.51 = if guessed %t.49 -> (u8) {
-                                                      %t.50 = prove %t.47, 0, 4294967294
+                                                      %t.50 = prove %t.47, 1, 4294967294
                                                       %c.i11 = const u8 0
                                                       %t.i11 = convert u64, %t.50
                                                       %t.2.i11 = lt %t.i11, %source'1
@@ -119776,7 +119657,7 @@ fn @Words.scan_one(%source'0: ptr 1 by %source'1, %source'1: u64, %st: ptr 144, 
                                                     }
                                                     %t.52 = eq %t.51, %c.72
                                                     %left.29, %result.29 = if %t.52 -> (u32, u8) {
-                                                      %t.53 = add.wrap %t.47, %c.4
+                                                      %t.53 = add %t.47, %c.4
                                                       store %t.53, %st + 0
                                                       %c.80 = const u8 16
                                                       %c.81 = const u32 3
@@ -119788,7 +119669,7 @@ fn @Words.scan_one(%source'0: ptr 1 by %source'1, %source'1: u64, %st: ptr 144, 
                                                     %left.32, %result.32 = if %here.27 -> (u32, u8) {
                                                       %t.54 = eq %t.51, %c.77
                                                       %left.30, %result.30 = if %t.54 -> (u32, u8) {
-                                                        %t.55 = add.wrap %t.47, %c.4
+                                                        %t.55 = add %t.47, %c.4
                                                         store %t.55, %st + 0
                                                         %c.82 = const u8 17
                                                         %c.83 = const u32 3
@@ -119823,7 +119704,7 @@ fn @Words.scan_one(%source'0: ptr 1 by %source'1, %source'1: u64, %st: ptr 144, 
                                                   %left.39, %result.39 = if %t.56 -> (u32, u8) {
                                                     %t.57 = eq %t.38, %c.86
                                                     %left.35, %result.35 = if %t.57 -> (u32, u8) {
-                                                      %t.58 = add.wrap %t, %c.4
+                                                      %t.58 = add %t, %c.4
                                                       store %t.58, %st + 0
                                                       %c.87 = const u8 28
                                                       %c.88 = const u32 3
@@ -119835,7 +119716,7 @@ fn @Words.scan_one(%source'0: ptr 1 by %source'1, %source'1: u64, %st: ptr 144, 
                                                     %left.38, %result.38 = if %here.30 -> (u32, u8) {
                                                       %t.59 = eq %t.38, %c.72
                                                       %left.36, %result.36 = if %t.59 -> (u32, u8) {
-                                                        %t.60 = add.wrap %t, %c.4
+                                                        %t.60 = add %t, %c.4
                                                         store %t.60, %st + 0
                                                         %c.89 = const u8 25
                                                         %c.90 = const u32 3
@@ -119866,7 +119747,7 @@ fn @Words.scan_one(%source'0: ptr 1 by %source'1, %source'1: u64, %st: ptr 144, 
                                                     %left.44, %result.44 = if %t.61 -> (u32, u8) {
                                                       %t.62 = eq %t.38, %c.93
                                                       %left.40, %result.40 = if %t.62 -> (u32, u8) {
-                                                        %t.63 = add.wrap %t, %c.4
+                                                        %t.63 = add %t, %c.4
                                                         store %t.63, %st + 0
                                                         %c.94 = const u8 29
                                                         %c.95 = const u32 3
@@ -119878,7 +119759,7 @@ fn @Words.scan_one(%source'0: ptr 1 by %source'1, %source'1: u64, %st: ptr 144, 
                                                       %left.43, %result.43 = if %here.33 -> (u32, u8) {
                                                         %t.64 = eq %t.38, %c.72
                                                         %left.41, %result.41 = if %t.64 -> (u32, u8) {
-                                                          %t.65 = add.wrap %t, %c.4
+                                                          %t.65 = add %t, %c.4
                                                           store %t.65, %st + 0
                                                           %c.96 = const u8 27
                                                           %c.97 = const u32 3
@@ -119909,7 +119790,7 @@ fn @Words.scan_one(%source'0: ptr 1 by %source'1, %source'1: u64, %st: ptr 144, 
                                                       %t.67 = eq %t.38, %c.72
                                                       %t.68 = and %t.66, %t.67
                                                       %left.45, %result.45 = if %t.68 -> (u32, u8) {
-                                                        %t.69 = add.wrap %t, %c.4
+                                                        %t.69 = add %t, %c.4
                                                         store %t.69, %st + 0
                                                         %c.101 = const u8 23
                                                         %c.102 = const u32 3
