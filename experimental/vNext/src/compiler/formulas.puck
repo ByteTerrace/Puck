@@ -211,7 +211,10 @@ fn cut(desk: &Desk, range: Range, do: fn(piece: Range)) {
     let size = pool.power_of_two(bits)
     let first = pool.divide(range.low, size)
     let end = pool.divide(range.high.negated(), size).negated()
-    let count = pool.value(pool.subtract(end, first)) else { return }
+    let count = pool.value(pool.subtract(end, first)) else {
+      pool.full = true
+      return
+    }
     wrap(bits += 1)
     if count > most_pieces { continue }
     var low = pool.multiply(first, size)
@@ -296,8 +299,11 @@ positional fn lane(desk: &Desk, node: Node, lane: u32) -> Range {
 // Lane [lane] of the part [at] of [whole], in the steps of that. A number stands in every lane.
 positional fn side(desk: &Desk, at: u32, lane: u32, whole: Node) -> Range {
   let pool = &desk.pool
-  let mark = &desk.marks[at] else { return nothing }
-  let range = mark.lanes[if desk.node(at).lanes == 1 then 0 else lane] else { return nothing }
+  let range = desk.marks[at].lanes[if desk.node(at).lanes == 1 then 0 else lane] else {
+    // What is not known is not empty: that would prove anything.
+    pool.full = true
+    return nothing
+  }
   if whole.op == .multiply { return range }
   let times = desk.steps(at, whole)
   return Range(low = pool.multiply(range.low, times), high = pool.multiply(range.high, times), nonzero = range.nonzero)
