@@ -16,3 +16,10 @@ export positional fn named(text: [u8]) -> Pir.Type {
   if kind == .ptr or kind == .open or kind == .snorm16 or kind == .float16 or kind.bytes() > 16 { return one }
   return Pir.vector(kind = kind, lanes = last - '0')
 }
+
+/// Which lane [name] is, or [Pir.nowhere] if no lane has it.
+export positional fn nth(name: [u8]) -> u32 {
+  if length(name) != 1 { return Pir.nowhere }
+  let c = name[0]
+  return if c == 'w' then 3 else if c >= 'x' and c <= 'z' then c - 'x' else Pir.nowhere
+}

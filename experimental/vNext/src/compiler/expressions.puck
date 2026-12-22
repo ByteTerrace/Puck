@@ -2164,6 +2164,11 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
     if Records.is_view(&c, own.type.type) { return element_of(&c, table, c.part(base, 1), own) }
   }
   let found = located(&c, base)
+  if Records.is_vector(&c, found.type) {
+    let nth = Lanes.nth(name)
+    if nth >= c.row(found.type).is.lanes { return never(&c, "not proved: a member that there is", node) }
+    return Places.lane(&c, found, nth)
+  }
   if found.gives == .place {
     let own = Places.member(&c, found, name)
     return if own.gives == .nothing then never(&c, "not proved: a member that there is", node) else own
