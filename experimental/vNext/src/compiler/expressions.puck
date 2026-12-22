@@ -103,7 +103,6 @@ const later: [Later] = [
   Later(kind = .Match, what = "enums"),
   Later(kind = .Takes, what = "imports"),
   Later(kind = .Interface, what = "behaviours"),
-  Later(kind = .Raw, what = "raw modules"),
   Later(kind = .Foreign, what = "raw modules"),
   Later(kind = .Cell, what = "raw modules"),
   Later(kind = .Pass, what = "shaders"),
