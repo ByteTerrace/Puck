@@ -64,12 +64,12 @@ struct Part {
   key: [u8]
   name: [u8] = ""
   number: u64 = 0        // Of a variant, or for a block the export that begins it.
-  was: [u8] = ""         // The earlier keys, as a descriptor says names.
+  was: [[u8]] = []       // The earlier keys.
   of: u32 = nothing      // The type of its value.
   at: u32 = 0            // Where that lies in the struct, or the block in the arena.
   begins: bool = false   // Whether a migration may use [start], or for a block whether it has a `migrate`.
   start: [u8] = ""       // What the value of a variant begins as, or the descriptor of a block.
-  bare: [u8] = ""        // The earlier keys whose values are not kept.
+  bare: [[u8]] = []      // The earlier keys whose values are not kept.
 }
 
 const most_types: u32 = 1 << 24
@@ -94,7 +94,7 @@ struct Type {
   parts: [Part] = []     // The members, or the variants that live.
   gone: [Part] = []      // The variants that are retired.
   all: [Part] = []       // All variants, those that live first.
-  retired: [u8] = ""     // The keys that a struct retired.
+  retired: [[u8]] = []   // The keys that a struct retired.
   start: [u8] = ""       // What a member of a pool begins as.
   name: [u8] = ""        // The key of the pool of a handle.
   pools: u64 = 0         // A hash of the pools in it, in their order, or 0 if there is none.
@@ -124,9 +124,9 @@ struct Work {
   beyond: bool           // A name can lie beyond its pool now.
 }
 
-// Room for so many bytes, all zero.
-positional fn bytes(w: &Work, count: u64) -> &[u8] {
-  let all = room([u8; count], &w.from) else {
+// Room for so many, all zero.
+positional fn zeros(w: &Work, count: u64) -> &[T] where T in zeroed {
+  let all = room([T; count], &w.from) else {
     w.short = true
     return []
   }
@@ -152,10 +152,12 @@ positional fn next_type(s: &Opening) -> u32 {
   return place
 }
 
-positional fn next_names(r: &Reader.Cursor) -> [u8] {
-  let before = r.rest
-  for _ in 0..r.half() { r.skip_string() }
-  return before[0..wrap(length(before) - length(r.rest))] else ""
+positional fn next_names(w: &Work, r: &Reader.Cursor) -> [[u8]] {
+  let count = r.half()
+  if count == 0 { return [] }
+  let all: &[[u8]] = w.zeros(count)
+  for i in 0..length(all) { all[i] = r.string() }
+  return all
 }
 
 positional fn add(s: &Opening, part: Part) {
@@ -184,13 +186,13 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
   let l = stack(Layouts.Layout)
   if not w.open(&l, text) { return none }
   let s = stack(Opening)
-  let copy = w.bytes(length(text))
+  let copy: &[u8] = w.zeros(length(text))
   Views.copy(to = copy, from = text)
   let own = l.types
   let places = room([u32; length(own)], &w.from) else { return none }
   s.places = places
   // The least of them is a variant with a key of one letter: 3 bytes, 8 of its number, and 2 for no earlier keys.
-  s.parts = room([Part; length(text) / 13], &w.from) else { return none }
+  s.parts = w.zeros(length(text) / 13)
   for i in 0..length(own) {
     let one = own[i]
     let next: u64 = if i + 1 < length(own) then wrap(u64(own[i + 1].from) - 4) else wrap(length(text) - length(l.image))
@@ -227,13 +229,13 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
     if one.kind == .record {
       for _ in 0..s.r.entries() {
         let part = stack(Part(key = s.r.string(), name = s.r.string(), of = s.next_type(), at = s.r.word()))
-        part.was = next_names(&s.r)
+        part.was = w.next_names(&s.r)
         let pools = w.type(part.of).pools
         if pools != 0 { to.pools = hash(pools, to.pools) }
         s.add(part)
       }
       to.parts = s.since(first)
-      to.retired = next_names(&s.r)
+      to.retired = w.next_names(&s.r)
       if one.facts != 0 { to.facts = s.r.rest }
     }
     if one.kind == .named {
@@ -242,14 +244,14 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
       for list in 0..2 {
         let from = s.used
         for _ in 0..s.r.entries() {
-          let part = stack(Part(key = s.r.string(), number = s.r.long(), was = next_names(&s.r)))
+          let part = stack(Part(key = s.r.string(), number = s.r.long(), was = w.next_names(&s.r)))
           if to.form == .payloads or to.form == .optional {
             part.of = s.next_type()
             if part.of != nothing {
               part.begins = s.r.word() != 0
               part.start = w.begun(s.r.bytes(), w.type(part.of).bytes)
             }
-            part.bare = next_names(&s.r)
+            part.bare = w.next_names(&s.r)
           }
           s.add(part)
         }
@@ -277,7 +279,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
 // What a value of so many bytes begins as, where a descriptor leaves it out if it is all zeros.
 positional fn begun(w: &Work, start: [u8], bytes: u32) -> [u8] {
   if length(start) != 0 { return start }
-  return w.bytes(bytes)
+  return w.zeros(bytes)
 }
 
 // What the state of the descriptor [text] begins as.
@@ -287,18 +289,14 @@ positional fn defaults(w: &Work, text: [u8]) -> [u8] {
     w.short = true         // It was opened before, so there is no more room.
     return ""
   }
-  let all = w.bytes(l.bytes)
+  let all: &[u8] = w.zeros(l.bytes)
   let _ = l.defaults(all)
   return all
 }
 
 positional fn type(w: &Work, t: u32) -> Type { return w.types[t] else Type() }
 
-positional fn has(names: [u8], key: [u8]) -> bool {
-  let r = stack(Reader.Cursor)
-  r.open(names)
-  return any(for _ in 0..r.half() { r.string() == key })
-}
+positional fn has(names: [[u8]], key: [u8]) -> bool { return any(for it in names { it == key }) }
 
 // Whether [part] has this key or had it.
 positional fn knows(part: Part, key: [u8]) -> bool { return part.key == key or has(part.was, key) }
@@ -382,10 +380,7 @@ positional fn leave(w: &Work, code: u32, at: [u8], key: [u8], say: [u8], with: [
 // Whether [now] says each key by which earlier saves know [was], which it continues. Refuses the edit if not: one of
 // [others] has the key now, or nothing has.
 positional fn keeps_names(w: &Work, what: [u8], was: Part, now: Part, others: [Part]) -> bool {
-  let r = stack(Reader.Cursor)
-  r.open(was.was)
-  for _ in 0..r.half() {
-    let key = r.string()
+  for key in was.was {
     if now.knows(key) { continue }
     let say = if named(others, key) != none
         then "Key `#` already identifies `@` in earlier saves. Give the new item a different key."
@@ -407,7 +402,7 @@ positional fn note(w: &Work, to: &Lists.List(u8), text: [u8]) {
 positional fn number(w: &Work, bits: u256, kind: Kinds.Kind) -> [u8] {
   if kind.bytes() <= 16 {
     let to = stack(Texts.Writer)
-    to.to = w.bytes(80)
+    to.to = w.zeros(80)
     Literals.write(w = &to, bits = wrap(bits), kind = kind)
     return to.written() else ""
   }
@@ -570,10 +565,7 @@ positional fn finish(w: &Work, head: Head) {
 // Carries struct [o] over into struct [n], member by member.
 positional fn fields(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool {
   let outer = w.world and w.here == ""
-  let r = stack(Reader.Cursor)
-  r.open(was.retired)
-  for _ in 0..r.half() {
-    let key = r.string()
+  for key in was.retired {
     if outer or now.accounts(key) { continue }
     let say = "Retired field key `@` is missing. Keep `retired $` or reclaim the key."
     return w.refuse(7, key, key, say, [key])
@@ -606,10 +598,9 @@ positional fn fields(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool
     // What the world itself held of seats and ports goes without a word.
     var key = had.key
     var lost = if outer then heir(now.parts, key) != none else not has(now.retired, key)
-    r.open(had.was)
-    for _ in 0..r.half() {
+    for older in had.was {
       if outer or lost { break }
-      key = r.string()
+      key = older
       lost = not now.accounts(key)
     }
     if lost {
@@ -682,7 +673,7 @@ positional fn in_flight(w: &Work, o: Value, new: Part, n: Value) -> bool {
   }
   let row = w.type(had.of).stride
   let path = w.said("the askers of `$`", [new.name])
-  w.gone(wrap(o.at + has.count * row), had.count - has.count, has.count, path, w.bytes(row))
+  w.gone(wrap(o.at + has.count * row), had.count - has.count, has.count, path, w.zeros(row))
   return true
 }
 
@@ -956,7 +947,7 @@ positional fn flag(w: &Work, was: Type, v: Part, now: Type, gone: bool) -> bool 
 
 // Makes [n] the variant [v]: its number and what its payload begins as.
 positional fn begin_variant(w: &Work, n: Value, now: Type, v: Part) {
-  let image = w.bytes(now.bytes)
+  let image: &[u8] = w.zeros(now.bytes)
   let number = stack([u8; 8])
   store(u64, number, v.number)
   Views.copy(to = image, from = number[0..min(now.whole.bytes(), 8)])
@@ -979,10 +970,7 @@ positional fn heir_fits(w: &Work, v: Part, to: Part) -> bool {
       return w.refuse(8, to.key, w.said("$()", [v.key]), say, [v.key, w.type_text(v.of)])
     }
   }
-  let r = stack(Reader.Cursor)
-  r.open(v.was)
-  for _ in 0..r.half() {
-    let alias = r.string()
+  for alias in v.was {
     let without = bare or has(v.bare, alias)
     if alias == to.key {
       // A key that is used again after a payload was dropped has to leave room for that payload of older saves.
@@ -1124,7 +1112,7 @@ positional fn script(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool
       }
     } else {
       w.step(.put, [n.at])
-      w.bytes_out(w.bytes(b.at + u64(places_now.bytes)))
+      w.bytes_out(w.zeros(b.at + u64(places_now.bytes)))
       let stopped = w.whole(v.key)
       w.gone(at.at, 1, 0, stopped, "\0")
       w.note(&w.to.dropped, stopped)
@@ -1146,7 +1134,7 @@ positional fn was_said(w: &Work, was: Type, now: Type, r: &Reader.Cursor) -> boo
   let plus = r.take(16)
   let terms = r.take(r.half() * 16)
   // The same fact with the places that its numbers had. The terms stand in the order of those.
-  let own = w.bytes(length(terms))
+  let own: &[u8] = w.zeros(length(terms))
   Views.copy(to = own, from = terms)
   for k in 0..length(own) / 16 {
     let term = &own[k * 16..k * 16 + 4]
@@ -1203,12 +1191,12 @@ positional fn mended(w: &Work, was: Type, n: Value, now: Type) -> bool {
 positional fn blocks_of(w: &Work, text: [u8]) -> &[Part]? {
   let r = stack(Reader.Cursor)
   r.open(text)
-  let blocks = room([Part; r.entries()], &w.from) else { return none }
+  let blocks: &[Part] = w.zeros(r.entries())
   for i in 0..length(blocks) {
     let one = Part(
       key = r.string(),
       number = r.long(),
-      was = next_names(&r),
+      was = w.next_names(&r),
       at = r.word(),
       begins = r.byte() != 0,
       start = r.bytes(),
@@ -1232,7 +1220,7 @@ export fn derive(before: [u8], after: [u8], cuts: bool, to: &Derived, from: &Mem
   w.from = from
   let was = w.blocks_of(before) else { return false }
   let now = w.blocks_of(after) else { return false }
-  w.types = room([Type; w.most], &w.from) else { return false }
+  w.types = w.zeros(w.most)
   if not w.blocks(was, now, cuts) or w.short { return false }
   to = w.to
   return true

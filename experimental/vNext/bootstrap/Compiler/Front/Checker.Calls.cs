@@ -19,6 +19,12 @@ public sealed partial class Checker {
         return list;
     }
 
+    /// <summary>For each call that names its arguments in another order than that of the parameters, the parameter of each.</summary>
+    readonly Dictionary<Span, int[]> parted = [];
+
+    /// <summary>What a call is given, in the order of the parameters.</summary>
+    List<Argument> InOrder(Syntax call) => parted.TryGetValue(call.Span, out var at) ? [.. ArgumentsOf(call).Zip(at).OrderBy(x => x.Second).Select(x => x.First)] : ArgumentsOf(call);
+
     static readonly string[] Conversions = [.. Enum.GetValues<Kind>().Where(k => k is not (Kind.Bool or Kind.Snorm16 or Kind.Float16)).Select(k => k.Name)];
     /// <summary>Parameter names for built-ins whose arguments share types and can be transposed; other built-ins are positional.</summary>
     static readonly Dictionary<string, string[]> ArgumentNames = new(StringComparer.Ordinal) {
@@ -333,7 +339,8 @@ public sealed partial class Checker {
     }
 
     /// <summary>Checks argument names and order. Positional arguments and a leading type argument must be unnamed.</summary>
-    bool ByName(Syntax s, string callee, IReadOnlyList<string>? names, int skip = 0) {
+    /// <param name="turns">Whether the call takes arguments whose written order matters as they stand (<see cref="Arguments"/>).</param>
+    bool ByName(Syntax s, string callee, IReadOnlyList<string>? names, int skip = 0, bool turns = true) {
         var args = ArgumentsOf(s);
         if (s.Leads) (args, names) = (args[1..], names?.Skip(1).ToList());
         var right = true;
@@ -374,15 +381,21 @@ public sealed partial class Checker {
                     : twice ? $"Parameter `{names[i]}` belongs at position {i + 1}."
                     : $"Expected `{names[i]}` here. The declared order is {string.Join(", ", names.Select(n => $"`{n}`"))}.";
                 var reordered = names.Distinct(StringComparer.Ordinal).Count() == names.Count && names.All(n => each[n].Count() == 1);
+                int[] at = reordered ? [.. args.Skip(skip).Select(x => names.ToList().IndexOf(x.Name!))] : [];
+                var crosses = reordered && Crosses([.. args.Skip(skip)], at);
+                if (crosses && turns && args.All(x => x.Value.Kind != SyntaxKind.Handed && !IsOwnState(x.Value))) {
+                    parted[s.Span] = s.Leads ? [0, .. at.Select(p => p + 1)] : at;
+                    return true;
+                }
                 Edit[] fix = reordered
-                    ? Sorted([.. args.Skip(skip)], names.Select(n => each[n].Single()))
+                    ? Sorted([.. args.Skip(skip)], names.Select(n => each[n].Single()), crosses)
                     : [names.Contains(a.Name) ? Stand(a.Node.Token(TokenKind.Name)!.Value.Span, names[i]) : Replace(a.Node.Token(TokenKind.Name)!.Value.Span, names[i])];
                 Error("T033", a.Node.Span, new(!names.Contains(a.Name) ? $"`{callee}` has no parameter `{a.Name}`"
                     : twice ? $"Argument `{a.Name}` is given twice in call to `{callee}`"
                     : $"Arguments of `{callee}` are out of order") {
                     Name = names.Contains(a.Name) ? null : a.Name,
                     Note = problem,
-                    Help = reordered && args.Any(x => Acts(x.Value)) ? "Preserve evaluation order when reordering calls with side effects." : null,
+                    Help = crosses ? "Work out before the call what has to come first." : null,
                 }, fix);
                 right = false;
                 break;
@@ -666,9 +679,26 @@ public sealed partial class Checker {
         atCall = null;
         if (types.Any(t => t is Ty.Behaviour)) return Handing(s, types);
         var args = ArgumentsOf(s);
-        var values = args.Select((a, i) => i == 0 && s.Leads ? Leading(s, types[0]) : i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s) : i < types.Count ? Passed(a.Value, types[i]) : Bind(a.Value, null)).ToArray();
+        Expr One(Argument a, int i) => i == 0 && s.Leads ? Leading(s, types[0]) : i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s) : i < types.Count ? Passed(a.Value, types[i]) : Bind(a.Value, null);
+        var values = new Expr[args.Count];
+        if (!parted.TryGetValue(s.Span, out var at)) {
+            for (var i = 0; i < values.Length; i++) values[i] = One(args[i], i);
+            return values.Any(v => v.Type.IsUnknown) ? null : new Seq<Expr>(values);
+        }
+        // Each is worked out where it is written and kept, from the first that stands elsewhere than its parameter.
+        var (first, from) = (new List<Statement>(), at.Where((p, i) => p != i).Min());
+        foreach (var (a, i) in args.Zip(at)) values[i] = i < from ? One(a, i) : Kept(One(a, i), first);
+        values[from] = new Sequence(first.ToArray(), values[from]) { Range = values[from].Range };
         return values.Any(v => v.Type.IsUnknown) ? null : new Seq<Expr>(values);
     });
+
+    /// <summary>Works <paramref name="e"/> out at the end of <paramref name="first"/>, and returns the name that it has from there.</summary>
+    Expr Kept(Expr e, List<Statement> first) {
+        if (e is Literal || e.Type.IsUnknown) return e;
+        var (store, name) = Keep(e);
+        first.Add(store);
+        return name;
+    }
 
     /// <summary>Returns whether <paramref name="s"/> is <c>&amp;state</c> referring to the tick module's state.</summary>
     bool IsOwnState(Syntax s) => s is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Ampersand, Nodes: [{ Kind: SyntaxKind.Name, Text: "state" }] } && where == Where.Tick && Find("state") is null;
@@ -868,7 +898,7 @@ public sealed partial class Checker {
             types = Own(export).ToList();
         }
         Seq<Ty>? with = null;
-        if (types.Any(t => t.IsOpen)) {
+        if (types.Append(export.Result).Any(t => t.IsOpen)) {
             if (FilledIn(s, called, types, export.Result, want) is not var (closed, gives)) {
                 Noted(member.Span, from, name, null, Uses.Calls);
                 return UnknownValue;
@@ -889,9 +919,13 @@ public sealed partial class Checker {
         return args is null ? UnknownValue : Whole(Stirred(Ending(Told(new Invoke(new Callee.Outside(symbol, with), args), s), facts, args), args));
     }
 
+    static ExternalSymbol SymbolOf(string from, InterfaceExport export) => new($"{from}.{export.Name}", Convention.Puck, from, export.Name, null, export.Parameters, export.Result, false, export.Effect, default) {
+        Names = export.Names, Keeps = export.Keeps, OutsideGpu = export.OutsideGpu,
+    };
+
     /// <summary>Records a call of another module's function, written as <paramref name="name"/>.</summary>
     ExternalSymbol Elsewhere(string from, InterfaceExport export, Span name, Span call) {
-        var symbol = new ExternalSymbol($"{from}.{export.Name}", Convention.Puck, from, export.Name, null, export.Parameters, export.Result, false, export.Effect, default) { OutsideGpu = export.OutsideGpu };
+        var symbol = SymbolOf(from, export);
         Use(symbol);
         Noted(name, from, export.Name.Split(FunctionSymbol.Made)[0], null, Uses.Calls);
         current.OutsideCalls.Add((symbol, call));
@@ -902,15 +936,24 @@ public sealed partial class Checker {
 
     static Ty TypeOf(Kind t) => new Ty.Plain(PType.Of(t));
 
-    /// <summary>Reorders arguments. If evaluation order may matter, keep the edit as a placeholder.</summary>
-    Edit[] Sorted(List<Argument> args, IEnumerable<Argument> order) {
-        var acts = args.Any(a => Acts(a.Value));
-        return [.. args.Zip(order).Where(p => p.First.Node.Span != p.Second.Node.Span).Select(p => new Edit(p.First.Node.Span, p.Second.Node.Text, acts ? Trust.Placeholder : Trust.Fix))];
+    /// <summary>Puts arguments in their order. Where that would change what is worked out first, the edit is a placeholder.</summary>
+    static Edit[] Sorted(List<Argument> args, IEnumerable<Argument> order, bool crosses) =>
+        [.. args.Zip(order).Where(p => p.First.Node.Span != p.Second.Node.Span).Select(p => new Edit(p.First.Node.Span, p.Second.Node.Text, crosses ? Trust.Placeholder : Trust.Fix))];
+
+    /// <summary>Returns whether a call would pass a value that is more than a number or a text on the way of the arguments to the places <paramref name="at"/>.</summary>
+    bool Crosses(List<Argument> args, int[] at) {
+        // A constant is worked out by functions that change nothing.
+        if (where == Where.Constant) return false;
+        // A block runs in the call, wherever it stands among the arguments.
+        bool Pass(Syntax a, Syntax b) => Acts(a) && !Still(b) || Acts(b) && !Still(a);
+        return Enumerable.Range(0, at.Length).Any(j => Enumerable.Range(0, j).Any(i => at[i] > at[j] && Pass(args[i].Value, args[j].Value)));
     }
 
+    static bool Still(Syntax s) => s is { Kind: SyntaxKind.Name, Text: "true" or "false" or "null" } || s.Kind == SyntaxKind.Handed || s.Kind is not (SyntaxKind.Name or SyntaxKind.Invoke) && s.Nodes.All(Still);
+
     /// <summary>Looks for calls, random draws and atomic updates that may make reordering observable.</summary>
-    bool Acts(Syntax s) => s.Kind == SyntaxKind.Invoke && (s.Nodes[0].Kind == SyntaxKind.Select ? TypeNamed(s.Nodes[0]) is null : s.Nodes[0].Text is var f
-        && (functions.ContainsKey(f) || externals.ContainsKey(f) || f is "next_random" or "random_at" or "atomic_add" or "atomic_exchange" or "atomic_compare_exchange")) || s.Nodes.Any(Acts);
+    bool Acts(Syntax s) => s.Kind != SyntaxKind.Handed && (s.Kind == SyntaxKind.Invoke && (s.Nodes[0].Kind == SyntaxKind.Select ? TypeNamed(s.Nodes[0]) is null : s.Nodes[0].Text is var f
+        && (functions.ContainsKey(f) || externals.ContainsKey(f) || f is "next_random" or "random_at" or "atomic_add" or "atomic_exchange" or "atomic_compare_exchange")) || s.Nodes.Any(Acts));
 
     Expr RecordValue(Syntax s, Ty.Record r) {
         var args = ArgumentsOf(s);
@@ -921,9 +964,13 @@ public sealed partial class Checker {
         }
         var parts = new Expr?[r.Members.Count];
         var bad = false;
+        int[] at = r.Positional ? [] : [.. args.Select(a => a.Name is null ? -1 : r.Find(a.Name))];
+        // Members in another order than that of the struct are worked out as they are written, and kept until all are there.
+        var first = at.Zip(at.Skip(1)).Any(p => p.First > p.Second) ? new List<Statement>() : null;
         if (!Members(s, r, (_, i) => parts[i] is null, (a, i) => {
             parts[i] = Unwrapped(() => Passed(a.Value, r.Members[i].Type));
             bad |= parts[i]!.Type.IsUnknown;
+            if (first is not null) parts[i] = Kept(parts[i]!, first);
         })) {
             return UnknownValue;
         }
@@ -941,7 +988,7 @@ public sealed partial class Checker {
             if (Otherwise(fact, i => parts[i])) continue;
             return Broken(s.Span, r, fact, null, Stand(s.Span, Zero(r)));
         }
-        return whole;
+        return first is null ? whole : new Sequence(first.ToArray(), whole) { Range = whole.Range };
     }
 
     /// <summary>Refuses a struct value that leaves out members which have no default.</summary>
@@ -949,13 +996,16 @@ public sealed partial class Checker {
         Help = $"{(r.Positional ? $"Give its members in this order: {string.Join(", ", r.Members.Select(m => $"`{m.Name}`"))}" : $"Supply {string.Join(", ", missing.Select(m => $"`{m.Name} = ...`"))}")}{or}.",
     }, StandAt(s.Span.End - 1, (ArgumentsOf(s).Count > 0 ? ", " : "") + (r.Positional ? Zeros(r, ArgumentsOf(s).Count) : string.Join(", ", missing.Select(m => $"{m.Name} = {Zero(m.Type)}")))));
 
-    /// <summary>Goes over the members that a call names or counts to make a struct: each is there, once and in order. Returns false after a message.</summary>
+    /// <summary>
+    /// Goes over the members that a call names or counts to make a struct, as they are written: each is there, once, and in order unless a call
+    /// would pass another value on its way there. Returns false after a message.
+    /// </summary>
     bool Members(Syntax s, Ty.Record r, Func<Argument, int, bool> free, Action<Argument, int> give) {
         var args = ArgumentsOf(s);
         if (r.Positional) {
             var order = r.Members.Take(args.Count).Select(m => args.Find(a => a.Name == m.Name)).ToList();
             if (args.Count > 0 && order.Count == args.Count && order.TrueForAll(a => a.Name is not null)) {
-                var trust = !order.SequenceEqual(args) && args.Any(a => Acts(a.Value)) ? Trust.Placeholder : Trust.Fix;
+                var trust = Crosses(args, [.. args.Select(a => order.IndexOf(a))]) ? Trust.Placeholder : Trust.Fix;
                 Error("T033", s.Span, new($"`{r}` takes its members by their order, without names") { Help = "Leave out the names." }, [.. args.Zip(order, (to, from) => new Edit(to.Node.Span, from.Value.Text, trust))]);
             } else {
                 ByName(s, $"{r}", null);
@@ -984,12 +1034,10 @@ public sealed partial class Checker {
             Noted(a.Node.Token(TokenKind.Name)!.Value.Span, r, a.Name, Uses.Writes);
             give(a, i);
         }
-        if (args.Zip(r.Members.Where(m => args.Any(a => a.Name == m.Name))).FirstOrDefault(p => p.First.Name != p.Second.Name) is { First.Name: not null } wrong) {
+        if (args.Zip(r.Members.Where(m => args.Any(a => a.Name == m.Name))).FirstOrDefault(p => p.First.Name != p.Second.Name) is { First.Name: not null } wrong && !Crosses(args, [.. args.Select(a => r.Find(a.Name!))])) {
             Error("T033", wrong.First.Node.Span, new($"Initializers for `{r}` are out of order") {
                 Note = $"Expected `{wrong.Second.Name}` before `{wrong.First.Name}`; declared order is {string.Join(", ", r.Members.Select(m => $"`{m.Name}`"))}.",
-                Help = args.Any(a => Acts(a.Value)) ? "Preserve evaluation order when reordering expressions with side effects." : null,
-            },
-                Sorted(args, args.OrderBy(a => r.Find(a.Name!))));
+            }, Sorted(args, args.OrderBy(a => r.Find(a.Name!)), false));
             return false;
         }
         return true;
@@ -1017,7 +1065,7 @@ public sealed partial class Checker {
         var args = ArgumentsOf(s);
         var need = name == "clamp" && args.Count == 1 ? 1 : name == "room" && args.Count == 3 ? 3 : name == "hash" && args.Count == 2 ? 2 : BuiltIns.GetValueOrDefault(name, 1);
         var argumentNames = ArgumentNames.GetValueOrDefault(name);
-        if (!Counted(s, name, need, ArgumentTypes.GetValueOrDefault(name), names: name == "atomic_compare_exchange" ? (string?[])[null, .. argumentNames!] : argumentNames) || !ByName(s, name, argumentNames, name == "atomic_compare_exchange" ? 1 : 0)) {
+        if (!Counted(s, name, need, ArgumentTypes.GetValueOrDefault(name), names: name == "atomic_compare_exchange" ? (string?[])[null, .. argumentNames!] : argumentNames) || !ByName(s, name, argumentNames, name == "atomic_compare_exchange" ? 1 : 0, false)) {
             return UnknownValue;
         }
         if (name == "xcr0") {

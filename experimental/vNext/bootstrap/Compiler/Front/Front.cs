@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics.X86;
 using System.Text;
@@ -129,6 +130,38 @@ public static unsafe partial class Front {
             ((delegate* unmanaged<Notes*, void>)Entered("assemble"))(&asked);
             if (asked.Wrong != 0) throw new InvalidOperationException($"no instruction is what note {asked.Wrong} asks for: {(asked.Wrong is > 0 and var k && k <= notes.Length ? notes[k - 1].ToString() : "")}");
             return (code[..asked.Length], asked.Line);
+        }
+    }
+
+    /// <summary>What <c>place</c> is asked with, and how it answers.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    struct Placing { public Placed Function; public uint Allowed; public Choice Choice; }
+    /// <summary><c>Machine.Function</c>.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    struct Placed { public Tree.View Steps, Operands, Shapes; public int Labels; }
+    /// <summary><c>Registers.Choice</c>, as it lies in memory.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Choice {
+        public Tree.View Homes, Given, Temps; public long TempCount; public Tree.View Reloads; public long ReloadCount; public Tree.View Order;
+        public int Slots, Parked; public uint Saved; public int Rounds; public ulong Spilled; public int Fault, Step;
+    }
+
+    /// <summary>The arenas that <see cref="Settled"/> works in, for as many functions at once as there ever were.</summary>
+    static readonly ConcurrentBag<nint> workplaces = [];
+
+    /// <summary>Has <c>src/compiler/registers.puck</c> choose the places of the values of a function, and <paramref name="read"/> read them where they lie, before the next function takes that memory.</summary>
+    internal static T Settled<T>(ReadOnlySpan<Allocator.Step> steps, ReadOnlySpan<Allocator.Operand> operands, ReadOnlySpan<Allocator.Shape> shapes, int labels, uint allowed, Func<Choice, T> read) {
+        if (Entered("place") == 0) throw Older("registers.puck");
+        if (!workplaces.TryTake(out var work)) work = ((delegate* unmanaged<nint, nint>)Entered("workplace"))(made.Value.System);
+        if (work == 0) throw new OutOfMemoryException("the system gives no memory to choose registers in");
+        fixed (Allocator.Step* s = steps)
+        fixed (Allocator.Operand* o = operands)
+        fixed (Allocator.Shape* v = shapes) {
+            var asked = new Placing { Function = new() { Steps = new(s, steps.Length), Operands = new(o, operands.Length), Shapes = new(v, shapes.Length), Labels = labels }, Allowed = allowed };
+            ((delegate* unmanaged<Placing*, nint, void>)Entered("place"))(&asked, work);
+            var answer = read(asked.Choice);
+            workplaces.Add(work);
+            return answer;
         }
     }
 

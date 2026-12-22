@@ -370,7 +370,7 @@ public sealed partial class Checker {
 
     static Func<int, Expr?> With(Func<int, Expr?> parameters, Expr? result) => i => i < 0 ? result : parameters(i);
     Func<int, Expr?> OfParameters(FunctionSymbol f) => i => i < 0 ? null : ReadPlace(Whole(f.Parameters[i]));
-    static Func<int, Expr?> OfArguments(Seq<Expr> args) => i => i < 0 ? null : args[i];
+    static Func<int, Expr?> OfArguments(Seq<Expr> args) => i => i < 0 ? null : args[i] is Sequence { Then: Read name } ? name : args[i];
 
     /// <summary>A fact about these values, as <c>A + Plus &lt;= B</c>, or null where one of them cannot be named.</summary>
     /// <param name="run">Whether they are worked out in a test, from what is stored, and not only proved from their parts.</param>
@@ -439,7 +439,7 @@ public sealed partial class Checker {
             var of = OfArguments(args);
             if (Holds(fact, of)) continue;
             if (Otherwise(fact, of)) continue;
-            var given = ArgumentsOf(call);
+            var given = InOrder(call);
             var seen = fact.Names.Where(n => given.Count == args.Count && args[n.Of] is { Type: Ty.Plain } and not Literal && given[n.Of].Value.Text.Length <= 40).Select(n => $"`{given[n.Of].Value.Text}` is {Said(args[n.Of])}").Distinct().ToList();
             Error("R020", call.Span, new($"Cannot prove `{fact.Said}`, which {FunctionSymbol.Said(name)} needs") {
                 Note = seen.Count == 0 ? null : $"Here {string.Join(" and ", seen)}.",

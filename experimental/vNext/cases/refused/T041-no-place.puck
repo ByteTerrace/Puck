@@ -1,0 +1,17 @@
+// edits mend it
+module Unplaced
+import Lists
+import Memory
+struct Work { from: Memory.Source parts: &[u32] }
+fn zeros(w: &Work, count: u64) -> &[T] where T in zeroed { return room([T; count], &w.from) else [] }
+fn nothing() -> T? where T in any { return none }
+export fn run(w: &Work) -> u64 {
+  // says T041 placeholder "Only the result says `T`"
+  let all = w.zeros(2)
+  let few: &[u16] = w.zeros(2)
+  w.parts = w.zeros(3)
+  // says T041 placeholder "let x: u32? = ..."
+  if nothing() == none { return 1 }
+  // says T041 placeholder "Only the result says `T`"
+  return length(w.zeros(2)) + length(few)
+}

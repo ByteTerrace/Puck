@@ -1,0 +1,221 @@
+/// Where in a function each value is needed: the ranges of points at which it holds something that is still read. They
+/// have holes where a value is written anew before it is read.
+///
+/// Walks from the last step to the first keep the set of the values that are still read, block by block, until the sets
+/// between blocks no longer change (Aho et al., Compilers, §9.2.5). One more walk then notes the ranges.
+module Lives
+import Lists
+import Machine
+import Memory
+import Rooms
+
+/// Points of the function from `from` up to `to`, and the number of the next such range of the same value, or 0.
+export positional struct Range { from: u32 = 0 to: u32 = 0 next: u32 = 0 }
+
+/// Where a value is needed, and how much.
+export struct Life {
+  first: u32 = 0       /// The number of its first range in `Lives.ranges`, or 0 if it has none.
+  start: u32 = 0       /// The point at which that begins,
+  end: u32 = 0         /// and the one behind its last range.
+  uses: u64 = 0        /// Its reads and writes, each 8 times as heavy in every loop around it.
+  calls: bool = false  /// Whether it is needed across a call.
+}
+
+/// The lives of the values of a function. They stay with their places in `each` when more are added behind them.
+export struct Lives {
+  each: &[Life]
+  ranges: Lists.List(Range)
+  depth: &[u8]         /// By step how many loops are around it, at most `deepest`.
+  from: Memory.Source
+  full: bool           /// Whether the source had no room.
+}
+
+/// The most loops around a step that count.
+export const deepest: u8 = 6
+
+/// Adds the points from `from` up to `to` to the value `v`: before all that it has, or onto its first range.
+export positional fn open(l: &Lives, v: u32, from: u32, to: u32) {
+  let own = &l.each[v] else { return }
+  own.end = max(own.end, to)
+  if own.first != 0 and own.start <= to {
+    let head = &l.ranges.items[own.first] else { return }
+    own.start = min(own.start, from)
+    head.from = own.start
+    head.to = max(head.to, to)
+    return
+  }
+  if not Rooms.push(to = &l.ranges, item = Range(from, to, own.first), from = &l.from) { l.full = true }
+  own.first = sat(l.ranges.count - 1)
+  own.start = from
+}
+
+/// The range with this number.
+export positional fn at(l: &Lives, number: u32) -> Range { return l.ranges.items[number] else Range() }
+
+/// Whether the values `a` and `b` are ever needed at once.
+export positional fn meet(l: &Lives, a: Life, b: Life) -> bool {
+  var x = a.first
+  var y = b.first
+  while x != 0 and y != 0 bound greatest(u32) {
+    let r = l.at(x)
+    let s = l.at(y)
+    if r.to <= s.from { x = r.next } else if s.to <= r.from { y = s.next } else { return true }
+  }
+  return false
+}
+
+/// Gives the value `a` the ranges and the uses of `b`, which is never needed at the same time. `b` is left with none.
+export positional fn join(l: &Lives, a: u32, b: u32) {
+  let gone = l.each[b] else { return }
+  l.each[b] = Life() else { return }
+  let own = &l.each[a] else { return }
+  var x = own.first
+  var y = gone.first
+  own.first = 0
+  own.start = min(own.start, gone.start)
+  own.end = max(own.end, gone.end)
+  own.uses = sat(own.uses + gone.uses)
+  own.calls = own.calls or gone.calls
+  // The ranges of both in their order, each hung onto the one before it.
+  var last: u32 = 0
+  while x != 0 or y != 0 bound greatest(u32) {
+    let takes = y == 0 or (x != 0 and l.at(x).from < l.at(y).from)
+    let number = if takes then x else y
+    let r = l.at(number)
+    if takes { x = r.next } else { y = r.next }
+    if own.first == 0 {
+      own.first = number
+    } else {
+      let before = &l.ranges.items[last] else { return }
+      if before.to == r.from {
+        before.to = r.to
+        continue
+      }
+      before.next = number
+    }
+    last = number
+  }
+  if let end = &l.ranges.items[last] { end.next = 0 }
+}
+
+// The blocks of a function: the first step of each, behind the last one the number of steps, and by label its block.
+struct Blocks { starts: Lists.List(u32) labels: &[u32] }
+
+positional fn start(b: &Blocks, block: u32) -> u32 { return b.starts.items[block] else 0 }
+
+// The blocks that may run behind `block`: that of a label and the next one, each `Machine.nothing` if there is none.
+positional fn next(b: &Blocks, steps: [Machine.Step], block: u32) -> u32x2 {
+  let last = steps[sat(b.start(sat(block + 1)) - 1)] else { return u32x2(Machine.nothing) }
+  let label = if last.what.jumps() then last.label else Machine.nothing
+  return (b.labels[label] else Machine.nothing, if last.what.leaves() then Machine.nothing else sat(block + 1))
+}
+
+/// Finds the lives of the values of `f`, in room for `more` others behind them. Returns `false` if `l.from` has none.
+export positional fn gather(l: &Lives, f: &Machine.Function, more: u32) -> bool {
+  let steps = f.steps
+  let n = u32(length(steps)) else { return false }
+  let from = &l.from
+  l.each = room([Life; length(f.shapes) + more], &from) else { return false }
+  l.depth = room([u8; n], &from) else { return false }
+  let blocks = stack(Blocks)
+  blocks.labels = room([u32; f.labels], &from) else { return false }
+  // The range with the number 0 is none.
+  if not Rooms.push(to = &l.ranges, item = Range(), from = &from) { return false }
+  for i in 0..n {
+    let what = steps[i].what
+    let begins = i == 0 or what == .label or steps[i - 1].what.leaves() or steps[i - 1].what.jumps()
+    if begins and not Rooms.push(to = &blocks.starts, item = i, from = &from) { return false }
+    if what == .label { blocks.labels[steps[i].label] = sat(blocks.starts.count - 1) else { return false } }
+  }
+  let count = blocks.starts.count
+  if not Rooms.push(to = &blocks.starts, item = n, from = &from) { return false }
+
+  // Each way back to an earlier block is a loop of all blocks from there on.
+  for b in 0..count {
+    let back = blocks.next(steps, b).x
+    if back > b { continue }
+    for i in blocks.start(back)..blocks.start(b + 1) {
+      l.depth[i] = min(l.depth[i] + 1, deepest) else { return false }
+    }
+  }
+
+  // By block and 64 values those that are still read where it begins.
+  let words = (length(f.shapes) + 63) / 64
+  let before = room([u64; (count + 1) * words], &from) else { return false }
+  let live = room([u64; words], &from) else { return false }
+  var changes = true
+  var notes = false
+  while changes or notes bound greatest(u32) {
+    changes = false
+    for k in 0..count {
+      let b = count - 1 - k
+      let start = blocks.start(b)
+      let end = blocks.start(b + 1)
+      let on = blocks.next(steps, b)
+      for w in 0..words { live[w] = (before[on.x * words + w] else 0) | (before[on.y * words + w] else 0) }
+      if notes { each_of(set = live, do = (v) { l.open(v, sat(2 * start), sat(2 * end)) }) }
+      for j in 0..sat(end - start) {
+        let i: u32 = sat(end - 1 - j)
+        let s = steps[i] else { return false }
+        let depth = l.depth[i] else 0
+        let weight = 1u64 << (3 * min(depth, deepest))
+        for d in s.defined(&f) {
+          mark(live, d.value, false)
+          if notes { l.begin(d.value, sat(2 * i + 1), weight) }
+        }
+        if notes and s.what == .call { each_of(set = live, do = (v) { l.cross(v) }) }
+        for u in s.used(&f) {
+          if u.value == Machine.nothing { continue }
+          mark(live, u.value, true)
+          if notes { l.read(u.value, sat(2 * start), sat(2 * i + 1), weight) }
+        }
+      }
+      for w in 0..words {
+        let was = before[b * words + w] else { return false }
+        if was != live[w] { changes = true }
+        before[b * words + w] = live[w] else { return false }
+      }
+    }
+    if notes { break }
+    notes = not changes
+  }
+  return not l.full
+}
+
+// Puts `v` into the set, or takes it out.
+positional fn mark(set: &[u64], v: u32, is_in: bool) {
+  let word = set[v / 64] else { return }
+  let own = 1u64 << (v & 63)
+  set[v / 64] = if is_in then word | own else word & ~own else { return }
+}
+
+fn each_of(set: [u64], do: fn(v: u32)) {
+  for w in 0..length(set) {
+    var left = set[w]
+    while left != 0 bound 64 {
+      do(v = wrap(w * 64 + tzcnt(left)))
+      left = left & (left - 1)
+    }
+  }
+}
+
+// Notes a read of `v` at a point before `to`, in a block that begins at `from`.
+positional fn read(l: &Lives, v: u32, from: u32, to: u32, weight: u64) {
+  l.open(v, from, to)
+  if let own = &l.each[v] { own.uses = sat(own.uses + weight) }
+}
+
+// Has `v` begin at the point `at`, where it is written. It holds that point even if nothing reads it.
+positional fn begin(l: &Lives, v: u32, at: u32, weight: u64) {
+  let own = &l.each[v] else { return }
+  own.uses = sat(own.uses + weight)
+  let head = &l.ranges.items[own.first] else { return }
+  if own.start <= at and at < head.to {
+    own.start = at
+    head.from = at
+  } else {
+    l.open(v, at, sat(at + 1))
+  }
+}
+
+positional fn cross(l: &Lives, v: u32) { if let own = &l.each[v] { own.calls = true } }

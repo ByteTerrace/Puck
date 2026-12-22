@@ -64,7 +64,7 @@ public static class X64Pressure {
         Emitter.Watch.Value = e => {
             functions++;
             if (e.Homes.Rounds > 1) again++;
-            foreach (var r in e.Homes.Reloads.Values.SelectMany(x => x)) {
+            foreach (var r in e.Homes.Reloads.SelectMany(x => x ?? [])) {
                 if (r.Before) loaded++;
                 if (r.After) stored++;
             }

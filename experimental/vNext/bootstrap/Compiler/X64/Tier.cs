@@ -9,7 +9,7 @@ namespace Puck.Compiler.X64;
 /// Whether <c>pdep</c> and <c>pext</c> are used. ISA 1 has them, but the processors it is made for (Zen 1 and Zen 2) run them in microcode, so
 /// there a deposit or an extract becomes plain operations (<see cref="Rows.Deposited"/>). Every processor of the upper target runs them in one µop.
 /// </param>
-/// <param name="Tables">Whether any bitwise function of three vectors is one instruction (<c>vpternlog</c>, <see cref="Rows.Grouped"/>).</param>
+/// <param name="Tables">Whether any bitwise function of three vectors is one instruction (<c>vpternlog</c>, <see cref="Rows.Finished"/>).</param>
 /// <param name="Width">The most bytes that one vector operation takes: 32, or 64 where the emitter has the forms for it.</param>
 public sealed record Tier(uint Isa, bool Scatters, bool Tables, int Width) {
     /// <summary>The baseline target: every processor that Puck runs on, tuned for Zen 2.</summary>

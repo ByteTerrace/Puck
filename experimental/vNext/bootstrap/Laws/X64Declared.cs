@@ -80,14 +80,14 @@ public static class X64Declared {
                 gprs |= (int)(held & 0xFFFF);
                 vectors |= (int)(held >> Demand.Vectors & 0xFFFF);
                 // A copy, call, return or parameter list stages through registers no value holds there (Allocator.Result.Free).
-                var free = i < homes.Free.Length ? homes.Free[i] : 0;
+                var free = homes.Free[i];
                 gprs |= (int)(free & 0xFFFF);
                 vectors |= (int)(free >> Demand.Vectors & 0xFFFF);
                 // Registers the allocator loaded spilled values into for the operation, or stores them from.
-                foreach (var r in homes.Reloads.GetValueOrDefault(i) ?? []) {
+                foreach (var r in homes.Reloads[i] ?? []) {
                     if (f.IsFloat[r.Value]) vectors |= 1 << r.Register; else gprs |= 1 << r.Register;
                 }
-                if (homes.Temps.TryGetValue(i, out var given)) {
+                if (homes.Temps[i] is { } given) {
                     for (var k = 0; k < given.Length; k++) {
                         if (k < d.Temps) gprs |= 1 << given[k]; else vectors |= 1 << given[k];
                     }

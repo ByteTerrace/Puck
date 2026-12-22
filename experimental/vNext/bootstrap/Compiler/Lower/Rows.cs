@@ -8,7 +8,7 @@ namespace Puck.Compiler;
 
 /// <summary><c>Front.Passes</c>, which says in which order they run.</summary>
 [Flags]
-public enum Passes : uint { Carry = 1, Thread = 2, Choose = 4, Group = 8, Widen = 16, Tabulate = 32, Tables = 64, Unroll = 128, Pair = 256, Deposit = 512 }
+public enum Passes : uint { Carry = 1, Thread = 2, Choose = 4, Group = 8, Widen = 16, Tabulate = 32, Tables = 64, Unroll = 128, Pair = 256, Deposit = 512, Number = 1024, Clean = 2048, Told = 4096, Find = 8192 }
 
 /// <summary>A function as the rows of <c>Pir</c>, for the passes that <c>src/compiler</c> holds, and what they make of it as a function again.</summary>
 public sealed unsafe class Rows {
@@ -42,6 +42,8 @@ public sealed unsafe class Rows {
         public Passes Which;
         [MarshalAs(UnmanagedType.I1)] public bool Changed, FindsTables;
         public uint Way;
+        public nint Rules;
+        public Tree.View Tables, Found;
     }
 
     /// <summary>Where the passes of this thread work.</summary>
@@ -51,10 +53,23 @@ public sealed unsafe class Rows {
     /// Runs passes over <paramref name="f"/>, which comes back itself if they change nothing. Says too whether <see cref="Passes.Tabulate"/> finds something to do, which it does only with
     /// <see cref="Passes.Tables"/>. A compiler whose seed is from before the passes leaves the function as it is.
     /// </summary>
-    public static (Function Made, bool FindsTables) Passed(Function f, Passes which, uint way = 0) {
-        if (Front.Passed(null)) return (f, false);
-        var rows = new Rows(f);
-        Passing job = new() { Which = which, Way = way, Worked = worked.Worked, Start = worked.Start };
+    /// <param name="module">What <paramref name="f"/> calls and reads, for <see cref="Passes.Number"/>.</param>
+    /// <param name="rules">The rules to go by (<see cref="Front.Rule"/>), or 0 for those of the compiler.</param>
+    public static (Function Made, bool FindsTables) Passed(Function f, Passes which, uint way = 0, Module? module = null, nint rules = 0) {
+        var (made, finds, _) = Passed(f, which, way, module, rules, false);
+        return (made, finds);
+    }
+
+    /// <summary>
+    /// The places in <paramref name="f"/> of the expression <paramref name="asked"/> (<see cref="Front.Rule"/>): each time the operations it is made of, the outermost last.
+    /// </summary>
+    public static List<Instr[]> Places(Module module, Function f, nint asked) => Passed(f, Passes.Number | Passes.Find, 0, module, asked, true).Found;
+
+    static (Function Made, bool FindsTables, List<Instr[]> Found) Passed(Function f, Passes which, uint way, Module? module, nint rules, bool finds) {
+        if (Front.Passed(null)) return (f, false, []);
+        var rows = new Rows(f, module);
+        Passing job = new() { Which = which, Way = way, Worked = worked.Worked, Start = worked.Start, Rules = rules != 0 || module is null ? rules : Front.Ruled };
+        fixed (Span* tables = CollectionsMarshal.AsSpan(rows.Tables))
         fixed (Stage* steps = CollectionsMarshal.AsSpan(rows.Steps))
         fixed (Held* values = CollectionsMarshal.AsSpan(rows.Values))
         fixed (Part* regions = CollectionsMarshal.AsSpan(rows.Regions))
@@ -63,10 +78,18 @@ public sealed unsafe class Rows {
         fixed (byte* names = CollectionsMarshal.AsSpan(rows.Names)) {
             (job.Steps, job.Values, job.Regions) = (new(steps, rows.Steps.Count), new(values, rows.Values.Count), new(regions, rows.Regions.Count));
             (job.Operands, job.Numbers, job.Names) = (new(operands, rows.Operands.Count), new(numbers, rows.Numbers.Count), new(names, rows.Names.Count));
+            job.Tables = new(tables, rows.Tables.Count);
             Front.Passed(&job);
             worked = (job.Worked, job.Start);
         }
-        return (job.Changed ? rows.Back(f, job) : f, job.FindsTables);
+        var found = new List<Instr[]>();
+        if (finds) {
+            for (var all = job.Found.Of<uint>(); all.Length != 0; all = all[(1 + (int)all[0])..]) {
+                var place = all[1..(1 + (int)all[0])].ToArray();
+                found.Add([.. place.Select(k => rows.instructions[(int)k - 1])]);
+            }
+        }
+        return (job.Changed ? rows.Back(f, job) : f, job.FindsTables, found);
     }
 
     static Function Passed(Function f, Passes which, Func<Instr, bool> any) => Rewrite.All(f.Body).Any(any) ? Passed(f, which).Made : f;
@@ -74,35 +97,29 @@ public sealed unsafe class Rows {
     /// <summary>Carries the vectors of loops lane by lane and writes out short loops (<c>Regions.carry</c>, <c>Loops.unroll</c>).</summary>
     public static Function Unrolled(Function f) => Passed(f, Passes.Carry | Passes.Unroll, i => i is Loop);
 
-    /// <summary>All that <see cref="Unrolled"/> and <see cref="Threaded"/> write out of the loops of <paramref name="f"/>, to see how large it gets.</summary>
+    /// <summary>All that <see cref="Unrolled"/> and <see cref="Finished"/> write out of the loops of <paramref name="f"/>, to see how large it gets.</summary>
     public static Function WrittenOut(Function f) => Passed(f, Passes.Unroll | Passes.Pair, i => i is Loop);
 
     /// <summary>
-    /// Has loops take two turns in one, joins branches of which one decides the other, turns short ones into choices, and does deposits with plain steps where the target has no instructions
-    /// for them that pay (<c>Loops.unroll</c>, <c>Regions.thread</c>, <c>Regions.choose</c>, <c>Deposits.lower</c>).
+    /// All that is left before instructions are chosen, in the order of <see cref="Passes"/> in <c>src/compiler/front.puck</c>. Deposits become plain steps where <paramref name="tier"/> has no
+    /// instructions for them that pay, and logic of vectors is covered with tables where it has them.
     /// </summary>
-    public static Function Threaded(Function f, X64.Asking tier) {
-        var (moves, turns) = (false, false);
-        foreach (var i in Rewrite.All(f.Body)) (moves, turns) = (moves || i is Deposit, turns || i is If or Loop);
-        moves = moves && !tier.Scatters;
-        return moves || turns ? Passed(f, Passes.Pair | Passes.Thread | Passes.Choose | (moves ? Passes.Deposit : 0)).Made : f;
+    public static Function Finished(Module module, Function f, X64.Asking tier) {
+        var moves = Rewrite.All(f.Body).Any(i => i is Deposit) && !tier.Scatters;
+        var (made, finds) = Passed(f, Passes.Pair | Passes.Thread | Passes.Choose | (moves ? Passes.Deposit : 0) | Passes.Number | Passes.Clean | Passes.Group | Passes.Widen | Passes.Tabulate, 0, module);
+        return finds && tier.Tables ? Passed(made, Passes.Tabulate | Passes.Tables).Made : made;
     }
 
     /// <summary>Does deposits with plain steps, those with a known mask the <c>Deposits.Way</c> <paramref name="way"/>, or the shortest for 0.</summary>
     public static Function Deposited(Function f, uint way = 0) => Passed(f, Passes.Deposit, way).Made;
 
-    /// <summary>Joins branches of which one decides the other.</summary>
-    public static Function Joined(Function f) => Passed(f, Passes.Thread, i => i is If);
+    /// <summary>Gives equal values one name, applies the rules and takes out what nothing reads (<c>Values.number</c>, <c>Unused.remove</c>).</summary>
+    /// <param name="also">What else is to run, and <see cref="Passes.Told"/> where what an <c>offset</c> says of its result is still asked for. Else no such <c>offset</c> is left.</param>
+    /// <param name="rules">The rules to go by (<see cref="Front.Rule"/>), or 0 for those of the compiler.</param>
+    public static Function Numbered(Module module, Function f, Passes also = 0, nint rules = 0) => Passed(f, Passes.Number | Passes.Clean | also, 0, module, rules).Made;
 
-    /// <summary>
-    /// Groups chains of logic by when their operands are ready, reads and writes four words as one vector, and covers logic of vectors with tables where <paramref name="tier"/> has them
-    /// (<c>Regions.group</c>, <c>Packed.widen</c>, <c>Packed.tabulate</c>).
-    /// </summary>
-    public static Function Grouped(Function f, X64.Asking tier) {
-        if (!Rewrite.All(f.Body).Any(i => i is Binary { Op: Arith.And or Arith.Or or Arith.Xor, Result.Type.Kind: not Kind.Bool } or Construct or Extract or BlendLanes or Unary { Op: UnaryOp.Not, Result.Type.IsVector: true })) return f;
-        var (now, finds) = Passed(f, Passes.Group | Passes.Widen | Passes.Tabulate);
-        return finds && tier.Tables ? Passed(now, Passes.Tabulate | Passes.Tables).Made : now;
-    }
+    /// <summary>Takes out what nothing reads (<c>Unused.remove</c>).</summary>
+    public static Function Cleaned(Function f) => Passed(f, Passes.Clean).Made;
 
     readonly List<Stage> Steps = [];
     readonly List<Held> Values = [];
@@ -111,10 +128,30 @@ public sealed unsafe class Rows {
     readonly List<UInt128> Numbers = [];
     readonly List<byte> Names = [];
     readonly List<Instr> instructions = [];
+    /// <summary>The numbers of the tables that the function looks up, and the number from 1 of each such table, of each other symbol and of each function without effects that it calls.</summary>
+    readonly List<Span> Tables = [];
+    readonly Dictionary<string, uint> members = new(StringComparer.Ordinal);
+    readonly Module? module;
     readonly List<Value> named = [];
     readonly Dictionary<string, uint> at = new(StringComparer.Ordinal);
 
-    Rows(Function f) => Add(f.Body, uint.MaxValue, 0);
+    Rows(Function f, Module? module) {
+        this.module = module;
+        Add(f.Body, uint.MaxValue, 0);
+    }
+
+    /// <summary>The number of what <paramref name="i"/> names, or 0 where two that name the same need not give the same.</summary>
+    uint Member(Instr i) {
+        if (module is null) return 0;
+        var name = i switch { Lookup l => "table " + l.Table, AddressOf a => a.Symbol, Pir.Call { Results.Count: > 0 } c => "call " + c.Callee, _ => null };
+        if (name is null) return 0;
+        if (members.TryGetValue(name, out var member)) return member;
+        if (i is Lookup { Table: var table }) {
+            Tables.Add(module.Tables.FirstOrDefault(t => t.Name == table) is { } made ? Lanes([.. made.Values]) : default);
+            return members[name] = (uint)Tables.Count;
+        }
+        return members[name] = i is Pir.Call call && module.Functions.FirstOrDefault(f => f.Name == call.Callee)?.Effect != Effect.Pure ? 0 : (uint)members.Count + 1;
+    }
 
     Span Define(IEnumerable<Value> values, uint step, uint region) {
         var from = named.Count;
@@ -141,6 +178,7 @@ public sealed unsafe class Rows {
             step.Results = Define(i.Defines, (uint)here, number);
             instructions.Add(i);
             step.Symbol = step.Mark = (uint)instructions.Count;
+            step.Member = Member(i);
             Steps.Add(step);
             if (i is Loop l) {
                 step.Region = Add(l.Body, (uint)here, number);
@@ -192,7 +230,7 @@ public sealed unsafe class Rows {
         Pir.Load l => new() { Op = 74, Number = l.Offset, Holds = (uint)l.Holds, Buffer = (uint)l.Buffer },
         Pir.Store s => new() { Op = 75, Number = s.Offset },
         Atomic a => new() { Op = (byte)(76 + a.Op), Number = a.Offset },
-        Offset o => new() { Op = 79, Number = o.Bytes },
+        Offset o => new() { Op = 79, Number = o.Bytes, Holds = (uint)o.Holds.Bytes },
         PushLoad => new() { Op = 80 },
         Discard => new() { Op = 81 },
         ShownLoad s => new() { Op = (byte)(s.Computed ? 83 : 82) },
@@ -270,8 +308,13 @@ public sealed unsafe class Rows {
                 case Binary b: return b with { Result = gives[0], Mode = (Mode)s.Mode, A = reads[0], B = reads[1] };
                 case Conversion c: return c with { Result = gives[0], Op = (ConvertOp)(s.Op - 64), A = reads[0] };
                 case not null:
-                    var (read, give) = (0, 0);
-                    return Rewrite.Map(was, _ => reads[read++], _ => gives[give++], r => r);
+                    var (read, give, past) = (0, 0, (int)s.Number);
+                    return Rewrite.Map(was, _ => reads[read++], _ => gives[give++], r => r) switch {
+                        Pir.Load l => l with { Offset = past },
+                        Pir.Store t => t with { Offset = past },
+                        Atomic a => a with { Offset = past },
+                        var other => other,
+                    };
             }
             return New(s, gives, reads) with { Mark = s.Mark == 0 ? default : rows.instructions[(int)s.Mark - 1].Mark };
         }
@@ -285,12 +328,15 @@ public sealed unsafe class Rows {
             >= 30 and < 40 => new Unary(gives[0], (UnaryOp)(s.Op - 30), reads[0]),
             >= 45 and < 51 => new Compare(gives[0], (Cmp)(s.Op - 45), reads[0], reads[1]),
             52 => new Select(gives[0], reads[0], reads[1], reads[2]),
+            53 => new Clamp(gives[0], reads[0], reads[1], reads[2]),
             >= 64 and < 70 => new Conversion(gives[0], (ConvertOp)(s.Op - 64), reads[0]),
             70 => new Prove(gives[0], reads[0], (BigInteger)(Int128)numbers[(int)s.Extra.At], (BigInteger)(Int128)numbers[(int)s.Extra.At + 1], (s.Traits & 16) != 0),
             71 => new Construct(gives[0], reads),
             72 => new Extract(gives[0], reads[0], (int)s.Number),
             74 => new Pir.Load(gives[0], reads[0], (int)s.Number),
             75 => new Pir.Store(reads[0], reads[1], (int)s.Number),
+            79 => new Offset(gives[0], reads[0], (int)s.Number),
+            87 => new Indexed(gives[0], reads[0], reads[1], (int)s.Number),
             92 => new Loop(gives, (s.Traits & 2) != 0, s.Number, reads, Region(s.Region)),
             94 => new Yield(reads),
             95 => (s.Traits & 1) == 0 ? new Next(reads, null) : new Next(reads[..^1], reads[^1]),

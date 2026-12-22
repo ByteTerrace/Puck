@@ -1,0 +1,59 @@
+// What a function gives can be of the type that the place says which takes it.
+module Placed
+import Arenas
+import Elsewhere
+import Lists
+import Memory
+
+struct Part { was: u32 key: u32 }
+struct Work { from: Memory.Source parts: &[Part] list: Lists.List(u16) full: bool }
+
+fn zeros(w: &Work, count: u64) -> &[T] where T in zeroed {
+  let all = room([T; count], &w.from) else {
+    w.full = true
+    return []
+  }
+  return all
+}
+
+// Here the result says it, whatever `Lists.List` it is.
+fn listed(w: &Work, least: u64) -> Lists.List(T) where T in zeroed { return Lists.List(items = w.zeros(least)) }
+
+fn nothing() -> T? where T in any { return none }
+
+fn sum(all: [Part]) -> u32 {
+  var total = 0u32
+  for p in all { total = wrap(total + p.key) }
+  return total
+}
+
+fn three(w: &Work) -> &[u64] { return w.zeros(3) }
+
+example {
+  let arena = stack(Arenas.Arena)
+  Arenas.over(of = &arena, room = stack([u8; 4096]))
+  let w = stack(Work)
+  w.from = arena.source
+  w.parts = w.zeros(2)
+  let more: &[u16] = w.zeros(5)
+  w.list = w.listed(4)
+  length(w.parts) == 2 and length(more) == 5 and length(w.list.items) == 4
+  length(three(w = &w)) == 3
+  let none_there: u32? = nothing()
+  none_there == none
+  // An argument has the type of its parameter.
+  sum(all = w.zeros(3)) == 0
+}
+
+example {
+  let far: Part? = Elsewhere.empty()
+  far == none
+  let word: u16 = Elsewhere.either(first = 7, other = 9)
+  word == 7
+}
+
+module Elsewhere
+
+export fn empty() -> T? where T in any { return none }
+
+export fn either(first: T, other: T) -> T where T in any { return if hash(first) == hash(other) then other else first }

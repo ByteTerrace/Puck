@@ -12,7 +12,7 @@ namespace Puck.Compiler.X64;
 /// value is a constant or a comparison just made, so the arm jumps where the test would send it, or makes the comparison its own jump
 /// (Mueller and Whalley, <i>Avoiding Conditional Branches by Code Replication</i>, PLDI 1995). Only labels, copies and tests are passed over, so a path
 /// repeats nothing but the copies that something still reads. A loop's head is never passed: entering a loop past its head would give it two.
-/// <see cref="Rows.Threaded"/> does this to PIR where an arm that knows can take the rest with it; this pass needs no code beside.
+/// <see cref="Rows.Finished"/> does this to PIR where an arm that knows can take the rest with it; this pass needs no code beside.
 /// </remarks>
 static class Shortcuts {
     /// <summary>Most operations looked back over for what a register holds, and most passed over on one path; both keep the pass linear.</summary>

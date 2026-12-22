@@ -44,10 +44,13 @@ public sealed partial class Lowering {
     public static Module Lower(ModuleSymbol module, Seq<Seq<UInt128>>? given = null, Stages? stages = null) {
         stages ??= new Stages();
         var made = stages.Run("lower", () => new Lowering(module, given).Module());
-        made = stages.Run("optimize", () => Optimizer.Run(made));
+        made = stages.Run("optimize", () => made with { Functions = made.Functions.Select(f => cleaned.GetValue(f, Rows.Cleaned)).ToArray() });
         stages.Run("lower", () => Verifier.Verify(made));
         return made;
     }
+
+    /// <summary>Each function without what nothing reads. A session keeps the function that it lowered from a body.</summary>
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Function, Function> cleaned = [];
 
     /// <summary>Lowers selected functions from a module mid-check for compile-time evaluation.</summary>
     internal static Module Only(ModuleSymbol module, IReadOnlyList<FunctionSymbol> functions) {

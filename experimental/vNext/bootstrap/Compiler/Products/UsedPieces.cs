@@ -48,7 +48,7 @@ static class UsedPieces {
             var code = Inliner.Run(WorkedOut.In(Bodies.Ordered(root.Code, root.Outside.Keys)), [.. root.Outside.Keys]);
             foreach (var f in code.Functions) {
                 try {
-                    passed[f.Name] = Optimizer.Clean(X64.Selector.Passed(code, f, new X64.Asking(X64.Tier.Low)));
+                    passed[f.Name] = Rows.Cleaned(X64.Selector.Passed(code, f, new X64.Asking(X64.Tier.Low)));
                 } catch (Exception e) when (e is not OutOfMemoryException) {
                     failed++;
                 }

@@ -377,6 +377,7 @@ public sealed partial class Checker {
     // ---- Module items
 
     void NeedsRaw(Span span, string what = "a bare address", string instead = "pass a view [T] or &[T] instead") {
+        current.Bare = true;
         if (!module.Raw) {
             Error("E012", span, new(what switch {
                 "a bare address" => "`ptr` requires a `raw` module",
@@ -2341,6 +2342,7 @@ public sealed partial class Checker {
     void Effects() {
         Recursion();
         Comparing();
+        Keeping();
         // Propagate effects and node-code reasons from callees to callers.
         for (var changed = true; changed;) {
             changed = false;

@@ -130,7 +130,7 @@ public static class Runner {
             said.Add($"{e.GetType().Name}: {e.Message}");
         }
         // Include stack frames only for unexpected crashes; assertion failures already describe what failed.
-        if (e is not LawFailure && e.StackTrace?.Split('\n').Take(3).Select(l => l.Trim()) is { } frames) said.AddRange(frames);
+        if (e is not LawFailure && e.StackTrace?.Split('\n').Select(l => l.Trim()).Where(l => !l.StartsWith("at System.", StringComparison.Ordinal)).Take(3) is { } frames) said.AddRange(frames);
         return string.Join(" <- ", said);
     }
 
