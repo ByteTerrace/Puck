@@ -784,10 +784,20 @@ positional fn chosen(
 }
 
 positional fn conditional(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
+  return arms(&c, node, want, .none)
+}
+
+// The way [node] of a choice, of which only the low bits count in the type [cut] if that is one.
+positional fn way(c: &Checking.Checking, node: u32, want: Checking.Want, cut: Kinds.Kind) -> Checking.Found {
+  return if cut == .none then expression(&c, node, want) else low(&c, node, cut)
+}
+
+// The choice [node] with both of its ways like that.
+positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: Kinds.Kind) -> Checking.Found {
   let asked = condition(&c, c.part(node, 0))
   if not c.goes_on() { return Checking.Found() }
   if asked.gives == .number and c.function == nowhere {
-    return expression(&c, c.part(node, if asked.range.low != 0 then 1 else 2), want)
+    return way(&c, c.part(node, if asked.range.low != 0 then 1 else 2), want, cut)
   }
   let ask = Operators.held(&c, asked)
   let mark = c.learned.mark()
@@ -795,7 +805,7 @@ positional fn conditional(c: &Checking.Checking, node: u32, want: Checking.Want)
   let was = c.draft.open()
   let first = c.calls.count
   let outer = Elses.aside(&c)
-  var a = expression(&c, c.part(node, 1), want)
+  var a = way(&c, c.part(node, 1), want, cut)
   let second = c.calls.count
   a.range = c.range(a)
   Records.reach(&c, a)
@@ -803,7 +813,7 @@ positional fn conditional(c: &Checking.Checking, node: u32, want: Checking.Want)
   let _ = c.learned.leave(&c.draft, mark)
   learn(&c, ask, false)
   let _ = c.draft.open()
-  var b = expression(&c, c.part(node, 2), beside(want, a))
+  var b = way(&c, c.part(node, 2), beside(want, a), cut)
   c.fails = outer
   b.range = c.range(b)
   Records.reach(&c, b)
@@ -1080,7 +1090,6 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query) -> Checking.Found
   if not c.goes_on() { return Checking.Found() }
   if picks != nowhere {
     let ask = condition(&c, c.part(picks, 0))
-    q.guesses = by_data(&c, ask, true)
     Queries.choose(&c, &q, ask)
   }
   let is_bool = q.way == .any or q.way == .all
@@ -1781,7 +1790,7 @@ positional fn nested_low(
     let is_mine = c.meaning(c.name(c.word(node, 0))).means == .nothing
     if to.is_integer() and is_mine { return cut(&c, wrapped(&c, argument(&c, node, 0), to, node), kind) }
   }
-  if what == .Conditional { return never(&c, "`wrap` of a choice", node) }
+  if what == .Conditional { return arms(&c, node, Checking.Want(type = c.plain(kind), kind = kind), kind) }
   return cut(&c, cutting(&c, node, Checking.Want(exact = true)), kind)
 }
 
