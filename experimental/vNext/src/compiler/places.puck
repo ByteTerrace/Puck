@@ -341,14 +341,7 @@ positional fn spot(c: &Checking.Checking, at: Checking.Found) -> Learned.Spot {
 // The type of what lies at [at] for whoever reads it there: a view that can be written is one that is only read where
 // the place itself is.
 positional fn read_type(c: &Checking.Checking, at: Checking.Found) -> u32 {
-  if at.writes or not can_write(&c, at.type) { return at.type }
-  var is = c.row(at.type).is
-  if is.form != .view or can_write(&c, is.of) {
-    c.stop(.values_with_views_that_are_only_read_here, 0)
-    return at.type
-  }
-  is.marks = is.marks & ~.writes
-  return c.entered(is)
+  return if at.writes then at.type else Records.read_only(&c, at.type)
 }
 
 /// What lies at [place_], whose own code stands behind the mark [from]. That goes if nothing has to be read.

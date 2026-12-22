@@ -292,6 +292,10 @@ positional fn signature(c: &Checking.Checking, at: u32) {
       var one = c.first(part)
       while one != nowhere and c.goes_on() bound nowhere {
         let param = Checking.Param(name = c.name(c.word(one, 0)), type = Expressions.said(&c, c.part(one, 0)))
+        // Nobody knows how many bytes an open type has, so only a result can be one of these or none.
+        if c.row(param.type.type).is.form == .maybe and Opens.is_open(&c, param.type.type) {
+          c.stop(.type_whose_size_is_known, one)
+        }
         c.kept.push(&c.params, param)
         Records.shades(&c, at, param.type.type)
         if own.is_exported { Structs.shown(&c, param.type.type, one) }
