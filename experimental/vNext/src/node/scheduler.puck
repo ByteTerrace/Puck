@@ -157,6 +157,11 @@ state {
   again: u32 = 0   // 1 once an edit left every plan as it is, so that only the stopped worlds have to try again.
   names: u64 = 1   // Grows whenever the world or the plan changes to which a name of a port leads.
   linked: u64 = 0  // The value of names for which the ports of all worlds know their worlds (`link`).
+  ticking: [u32; worlds_most] = 0  // The worlds whose inputs are sealed for an instant.
+  cores: u64 = 1   // Threads that run the ticks of an instant.
+  took: u64 = never  // Nanoseconds that the ticks of the last instant would have taken on one core, about.
+  instants: u64 = 0  // How many a counted run had, and the nanoseconds that all took, with everything around the ticks.
+  spent: u64 = 0
   heard: u32 = 0   // What host.edit answered last, or 2 for a file that names no plan of a world. Each change is logged.
 }
 
@@ -200,9 +205,11 @@ struct Pick {
 struct Live {
   tape: [u8]       // Replay recording, or empty when playing from live devices.
   input: [u8]      // Sealed input of the next tick, set by seal_next.
-  sealed: bool     // True between seal_next and advance.
+  sealed: bool     // True between seal_next and the end of the instant.
   asked: bool      // True while the world takes the questions of an instant.
   fails: bool      // True if the recording says that this tick failed.
+  fault_length: u32  // Length of the text that says why the tick failed, or 0.
+  fault: [u8; fault_text]
 }
 
 // As many as the launcher keeps in an install record.
@@ -227,6 +234,8 @@ const save_every: u64 = 60000000000
 const saved_first: u64 = 64          // Arena offset in the saves pool, after the 53-byte save header (aligned to 64 B).
 // Healthy uptime (ns) required before calling ready when every boot world lacks a valid save (`spec/release.md` §4).
 const proof: u64 = 5000000000
+// Nanoseconds that the ticks of an instant take at least on one core for helpers to join. Waking them takes some 10 µs.
+const worth_waking: u64 = 50000
 const never: u64 = 0xffffffffffffffff
 const most_late: u64 = 250000000   // Nanoseconds that a world may be behind before the worlds stop catching up.
 const nowhere: u64 = 0xffffffffffffffff
@@ -1552,42 +1561,56 @@ fn seal_next(host: Host, node: &State, w: &World) {
   l[0].sealed = true
 }
 
-// Runs w's next tick on the input that seal_next sealed.
-fn advance(host: Host, node: &State, w: &World) {
+// Runs the next tick of the world at place i of node.ticking on the input that seal_next sealed, beside the ticks of other
+// worlds (`host.each`). It changes that world alone, and leaves what follows from it to end_tick.
+fn tick_world(host: Host, node: &State, i: u32) {
+  let w = &node.worlds[min(node.ticking[min(i, worlds_most - 1)], worlds_most - 1)]
   let l = view_from_pointer(&[Live], live(w = &w, node = &node), 1)
-  l[0].sealed = false
   let input = l[0].input
-  let t = wrap(w.tick + 1)
   let g = &w.generations[w.current]
   if length(input) == 0 or not shadows(g = &g) {
-    fail_tick(host = host, node = &node, w = &w, t = t, why = "its input or `prev` copies do not fit its plan")
+    let line = stack(Texts.Writer)
+    line.to = l[0].fault
+    Texts.write(w = &line, text = "its input or `prev` copies do not fit its plan")
+    l[0].fault_length = u32(min(line.used, fault_text))
     return
   }
-  // The generation that frames show. Only its presentation can be the first half of this tick's.
-  let a = &w.generations[if w.candidate.state == .moved then w.candidate.left else w.current]
-  let fault = stack([u8; fault_text])
+  let a = &w.generations[shown_of(w = &w)]
   let flags: u32 = if a.schema == g.schema then 1 else 0
-  let length = compute(
+  l[0].fault_length = compute(
     host = host,
     w = &w,
     g = &g,
-    t = t,
+    t = wrap(w.tick + 1),
     input = input,
     flags = flags,
     fails = l[0].fails,
-    fault = fault,
+    fault = l[0].fault,
   )
+}
+
+// Returns the index of the generation that frames show. Only its presentation can be the first half of the next tick's.
+fn shown_of(w: &World) -> u32 in 0..3 { return if w.candidate.state == .moved then w.candidate.left else w.current }
+
+// Does what follows from w's tick for the rest of the node, once all worlds of the instant have ended theirs.
+fn end_tick(host: Host, node: &State, w: &World) {
+  let l = view_from_pointer(&[Live], live(w = &w, node = &node), 1)
+  l[0].sealed = false
+  let length = min(l[0].fault_length, fault_text)
   if length != 0 {
-    fail_tick(host = host, node = &node, w = &w, t = t, why = fault[0..min(length, fault_text)])
+    fail_tick(host = host, node = &node, w = &w, t = wrap(w.tick + 1), why = l[0].fault[0..length])
+    l[0].fault_length = 0
     return
   }
+  let t = w.tick
+  published(host = host, node = &node, w = &w, t = t)
   if w.candidate.state != .moved {
-    published(host = host, node = &node, w = &w, t = t)
     // Wake the worker so a deadline held behind a busy frame still reports and lets the next offer proceed.
     if w.scheduled != 0 and t == w.offer.at { ring_worker(host = host, node = &node) }
     return
   }
-  published(host = host, node = &node, w = &w, t = t)
+  let a = &w.generations[w.candidate.left]
+  let g = &w.generations[w.current]
   if a.rate != g.rate { paced(w = &w, g = &g, at = due(w = &w, g = &g), t = t) }
   // Publish the new scene to the frame thread; the plan that was left is freed once frames release it.
   let was = atomic_exchange(u64, address(w.shown), (g.number << 2) | u64(w.current))
@@ -1760,7 +1783,9 @@ fn restore_states(host: Host, node: &State, w: &World) {
     let x = &node.worlds[i]
     if not has_state(w = &x) { continue }
     let g = &x.generations[x.current]
-    let own = address(x) == address(w)
+    // Another world whose tick failed at this instant changed its own state, and end_tick comes to it.
+    let failed = view_from_pointer(&[Live], live(w = &x, node = &node), 1)[0].fault_length != 0
+    let own = failed or address(x) == address(w)
     let line = stack(Texts.Writer)
     line.to = stack([u8; 512])
     if let changed = States.restore(arena = arena(g = &g), last = last_state(g = &g), digests = page_digests(g = &g)) {
@@ -2085,6 +2110,20 @@ fn next_instant(node: &State) -> u64 {
   return next
 }
 
+// Runs the ticks of the count worlds of node.ticking, whose inputs are all sealed. None depends on another one until all
+// have ended, so they run side by side if together they take longer than it takes to wake the helpers.
+fn run_instant(host: Host, node: &State, count: u32 in 0..=worlds_most) {
+  let began = host.now_ns()
+  let wide = count > 1 and node.took >= worth_waking
+  if wide {
+    host.each(count = count, target = address(tick_world), host = host, own = address(node))
+  } else {
+    for i in 0..count { tick_world(host = host, node = &node, i = i) }
+  }
+  let took = sat(host.now_ns() - began)
+  node.took = if wide then sat(took * min(node.cores, u64(count))) else took
+}
+
 // Runs the due ticks of all worlds in the order of their times, up to 8 instants per turn to prevent starvation. Seals
 // every input of an instant before any of its ticks, because ports read the other worlds' arenas (`spec/input.md` §5).
 // Delays all worlds if one is more than `most_late` behind. Returns the host timestamp (ns) of the next instant, or never.
@@ -2092,6 +2131,7 @@ fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
   if starts_together(host = host, node = &node, now = now) { return never }
   let ticks = counted()
   for round in 0..8 {
+    let began = if ticks == 0 then 0 else host.now_ns()
     switch_together(host = host, node = &node, now = now)
     let next = next_instant(node = &node)
     if next == never or (ticks == 0 and next > now) { return next }
@@ -2116,16 +2156,35 @@ fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
       let w = &node.worlds[i]
       if next_due(node = &node, w = &w) == next { seal_next(host = host, node = &node, w = &w) }
     }
-    var ended = false
+    var count: u32 in 0..=worlds_most = 0
     for i in 0..worlds_most {
-      let w = &node.worlds[i]
-      let l = view_from_pointer(&[Live], live(w = &w, node = &node), 1)
-      if not l[0].sealed { continue }
-      advance(host = host, node = &node, w = &w)
+      if not view_from_pointer(&[Live], live(w = &node.worlds[i], node = &node), 1)[0].sealed { continue }
+      if count < worlds_most {
+        node.ticking[count] = i
+        count += 1
+      }
+    }
+    run_instant(host = host, node = &node, count = count)
+    // In the order of the worlds, whichever tick ended first.
+    var ended = false
+    for i in 0..count {
+      let w = &node.worlds[min(node.ticking[i], worlds_most - 1)]
+      end_tick(host = host, node = &node, w = &w)
       if ticks != 0 and wrap(w.tick - w.resumed) >= ticks { ended = true }
+    }
+    if ticks != 0 {
+      node.instants = sat(node.instants + 1)
+      node.spent = sat(node.spent + sat(host.now_ns() - began))
     }
     if ended {
       for i in 0..worlds_most { tell_time(host = host, w = &node.worlds[i]) }
+      let line = stack(Texts.Writer)
+      line.to = stack([u8; 256])
+      Texts.write_u64(w = &line, value = node.instants)
+      Texts.write(w = &line, text = " instants took ")
+      Texts.write_u64(w = &line, value = node.spent / max(node.instants, 1))
+      Texts.write(w = &line, text = " ns each")
+      log(host = host, text = text_of(w = &line))
       stop(host = host, node = &node)
       return 0
     }
@@ -2886,7 +2945,7 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
     SavePool(address(save_pool)).at = null
   }
   // As many as the launcher sees fit. Without any, a tick runs its loops alone.
-  let _ = host.team(helpers = 15, stack = helper_stack)
+  node.cores = u64(host.team(helpers = 15, stack = helper_stack)) + 1
   host.seal()
   return true
 }

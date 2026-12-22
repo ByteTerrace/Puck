@@ -183,7 +183,8 @@ Hash all 32 ASCII lines in index order as `<i> <name> <signature>\n`, including 
 | 28 | `saved(digest, view, length)` | `fn(ptr,ptr,ptr)->u32` | digest, `ptr*` out view, `u64*` out length → a verified read-only view of a save or recording of this machine's own, until `release`. Never asks the network: 0 whole, 1 absent, 2 damaged, 4 not readable now |
 | 29 | `edit(view, length)` | `fn(ptr,ptr)->u32` | `ptr*` out view, `u64*` out length → a read-only view, until `release`, of the file `edit` in the store: a line `<family> <plan digest>` for each world, replaced as a whole when its objects are stored. 0 read, 1 absent, 4 not readable now or over 64 KiB |
 | 30 | `team(helpers, stack)` | `fn(u32,u64)->u32` | Before `seal`, starts up to `helpers` threads of `stack` bytes that run the steps of a loop with the thread that comes to it (§8), no more than the machine has cores to give. Returns how many help, 0 if a tick runs its loops alone. |
-| 31 | `attempt(plan, target, context, text)` | `fn(u64,ptr,ptr,ptr)->u32` | Runs `target(context)` of type `fn(ptr)->()` as a [protected call](#9-a-fault-in-the-code-of-a-world), on the thread that called `run`. Returns 0 if `target` returned. If a fault in the code of the mapped plan `plan` ended it, writes UTF-8 text that says what happened to the 256 bytes at `text` and returns its length. Calls do not nest. |
+| 31 | `attempt(plan, target, context, text)` | `fn(u64,ptr,ptr,ptr)->u32` | Runs `target(context)` of type `fn(ptr)->()` as a [protected call](#9-a-fault-in-the-code-of-a-world), on the thread that called `run` or on one that runs a call of `each`. Returns 0 if `target` returned. If a fault in the code of the mapped plan `plan` ended it, writes UTF-8 text that says what happened to the 256 bytes at `text` and returns its length. Calls do not nest. |
+| 32 | `each(count, target, host, own)` | `fn(u32,ptr,ptr,ptr)->()` | Runs `target(host, own, i)` of type `fn(ptr,ptr,u32)->()` for every `i` below `count`, on the thread that called `run` and the helpers of `team`, and returns once all have returned (§8). |
 
 For quit, read the bell before the quit word each turn to catch a simultaneous wake.
 Try each world’s checkpoint before returning 0.
@@ -240,6 +241,9 @@ is `fn(ptr,u32,u32,u32)->u32` and takes the context, its first step, the step af
 
 A world on one core runs the same code. A range is then the whole loop.
 
+**The ticks of several worlds** run side by side with `each`. The threads take the calls in order, one at a time. A loop in one of them is worked on
+as above, by its own thread and the helpers that have no call left. So the largest world of an instant still gets several cores.
+
 ## 9. A fault in the code of a world
 
 A fault is a [`fault` instruction](pir.md), such as a loop at its iteration limit, or an exception that the processor raises: an access to memory that
@@ -256,7 +260,7 @@ continues behind it.
   changed. [Plan §4](plan.md#a-tick-that-fails) says how the node restores it.
 
 ## Example of a fresh start
-The HostTable interface hash is `bb7fc0030b43689ab722730d0dea37af34ce99de43c3b51fce1e0b1e09c6e0c0`.
+The HostTable interface hash is `000860924553a7fafde448bbc6f496cc216dc84143bb76215db9891394efc613`.
 
 With no worlds or switches and `run` at ordinal zero, the first 16 bytes of the fresh boot record are
 `04 00 00 00 68 00 00 00 01 00 00 00 00 00 00 00`.

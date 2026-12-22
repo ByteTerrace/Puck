@@ -10,9 +10,9 @@ import Texts
 /// The most ranges of a loop that can run at one time, each in a protected call on a thread of its own. Their calls
 /// have the places `0..ranges`.
 export const ranges: u32 = 16
-// The place of the protected call that runs a tick. The thread of the tick also runs ranges, at place 0.
-const tick_place: u32 = ranges
-const places: u32 = ranges + 1
+// The ticks of several worlds run at one time, each in a protected call on a thread of its own. Their calls have the places
+// behind those of the ranges. The thread of a tick also runs ranges, at place 0.
+const places: u32 = 2 * ranges
 
 /// Factor between an iteration and the `u64` that `watch` gets, which is that many times the first iteration that left
 /// the loop, plus a remainder.
@@ -74,6 +74,8 @@ const end_call: [u8] = [
 const end_call_at: u64 = 128                  // Offset of `end_call` in the code page, behind `protected_call`.
 
 const page: u64 = 4096
+// From one call to the next, so that no two threads write to one cache line.
+const stride: u64 = 128
 /// Bytes that `begin` needs: a page for the machine code, and one for the calls.
 export const room: u64 = 2 * page
 /// Bytes at the start of that memory that the caller of `begin` has to make executable.
@@ -101,7 +103,7 @@ export fn begin(memory: ptr) {
 /// greatest number.
 export fn watch(event: ptr) { State(address(state)).event = event }
 
-fn call_at(place: u32 in 0..places) -> ptr { return State(address(state)).calls + place * size(Call) }
+fn call_at(place: u32 in 0..places) -> ptr { return State(address(state)).calls + place * stride }
 
 /// Runs the iterations `from..to` of a loop with `target` on this thread, whose OS identifier is `thread`. Returns the
 /// result of `target`, or `none` after a fault or if another thread ended the call. No other call may be running at
@@ -127,15 +129,24 @@ export fn run(place: u32 in 0..ranges, thread: u64, target: ptr, context: ptr, f
   return result
 }
 
-/// Runs `target(context)` on this thread, whose OS identifier is `thread`. Returns null if `target` returned, or the
-/// address of the `Call` that a fault ended. Only one thread may call it, and `target` may not call it again.
-export fn run_tick(thread: u64, target: ptr, context: ptr) -> ptr {
-  let call = &Call(call_at(place = tick_place))
-  call.cause = .none
-  atomic_exchange(u64, address(call.thread), thread)
-  protect_tick(at = State(address(state)).code, call = address(call), target = target, context = context)
-  atomic_exchange(u64, address(call.thread), 0)
-  return if call.cause == .none then null else address(call)
+/// Runs `target(context)` on this thread, whose OS identifier is `thread`. Returns true if `target` returned. If a fault
+/// ended it, copies the `Call` to `out`. `target` may not call it again.
+export fn run_tick(thread: u64, target: ptr, context: ptr, out: &Call) -> bool {
+  // No more threads run ticks than there are places. The identifiers of threads are neighbors, or four apart on Windows, so
+  // each finds one of its own at once.
+  let near = wrap(thread + thread / 4)
+  for turn in 0..ranges {
+    let place: u32 in 0..places = ranges + u32(wrap(near + turn) & (ranges - 1))
+    let call = &Call(call_at(place = place))
+    if atomic_compare_exchange(u64, at = address(call.thread), expected = 0, value = thread) != 0 { continue }
+    call.cause = .none
+    protect_tick(at = State(address(state)).code, call = address(call), target = target, context = context)
+    let good = call.cause == .none
+    if not good { out = call }
+    atomic_exchange(u64, address(call.thread), 0)
+    return good
+  }
+  return false
 }
 
 /// Returns the address of the last `Call` at `place`.
@@ -144,14 +155,16 @@ export fn last(place: u32 in 0..ranges) -> ptr { return call_at(place = place) }
 /// Ends the `run_tick` call of this thread with the fault that ended `inner`. Returns only if `thread`, the calling
 /// thread, runs no such call.
 export fn pass_on(thread: u64, inner: ptr) {
-  let call = &Call(call_at(place = tick_place))
-  if atomic_add(u64, address(call.thread), 0) != thread { return }
   let from = &Call(inner)
-  call.cause = from.cause
-  call.text = from.text
-  call.instruction = from.instruction
-  call.address = from.address
-  leave(at = State(address(state)).code + end_call_at, call = address(call))
+  for place in ranges..places {
+    let call = &Call(call_at(place = place))
+    if atomic_add(u64, address(call.thread), 0) != thread { continue }
+    call.cause = from.cause
+    call.text = from.text
+    call.instruction = from.instruction
+    call.address = from.address
+    leave(at = State(address(state)).code + end_call_at, call = address(call))
+  }
 }
 
 // Returns whether a range comes after the iteration that left its loop.
