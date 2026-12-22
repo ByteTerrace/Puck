@@ -99,6 +99,29 @@ export fn own_token(of: &Tree, id: u32) -> u32? {
   return if at < whole.end then at else none
 }
 
+/// Returns the [nth] token of [kind] that lies in the node [id] and in none of its parts, or `none`. One that is there
+/// twice counts once.
+export fn own_token_of(of: &Tree, id: u32, kind: Words.TokenKind, nth: u32) -> u32? {
+  let whole = of.node(id)
+  var left = nth
+  var at = whole.first
+  var part = wrap(id + 1)
+  while at < whole.end bound Views.most {
+    let one = of.node(part)
+    if part < whole.next and one.first <= at {
+      at = one.end
+      part = one.next
+      continue
+    }
+    if (of.tokens.kinds[at] else .End) == kind and not Lists.contains(items = of.doubled, value = at) {
+      if left == 0 { return at }
+      left -= 1
+    }
+    at += 1
+  }
+  return none
+}
+
 // ---- words
 
 /// The words that no declaration may be named after: expressions and statements begin or go on with them.
