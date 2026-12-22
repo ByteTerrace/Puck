@@ -1227,7 +1227,7 @@ public sealed partial class Checker {
             return CountOf(all_, people, name, span, all);
         }
         if (from.Type is Ty.Record r) {
-            if (ScriptSymbol.Is(r)) {
+            if (ScriptSymbol.Is(r) && !(name == ScriptSymbol.Answer && r.Find(name) >= 0)) {
                 return ScriptMember(from, r, name, span, all);
             }
             if (r.Find(name) >= 0) {

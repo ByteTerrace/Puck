@@ -1,0 +1,65 @@
+// Duels that three places of a hall ask for, one after another: an exported script, which answers when it returns.
+module Duel
+
+random dice
+
+state { left_over: [u32; 2] = 10 }
+
+/// Plays one duel and returns the number of the player who won.
+export script play(who: asker in 0..3, red: u32, blue: u32) -> u32 {
+  left_over[0] = 10
+  left_over[1] = 10
+  while left_over[0] > 0 and left_over[1] > 0 {
+    wait 1 tick
+    let loser = next_random(dice) & 1
+    left_over[loser] = sat(left_over[loser] - 1)
+  }
+  return if left_over[0] > 0 then red else blue
+}
+
+example {
+  let own = stack(State)
+  own.play(who = 1, red = 7, blue = 8)
+  own.play.running and own.play.answer == none
+  for i in 0..30 { tick(own = &own) }
+  not own.play.running
+  let winner = own.play.answer else { return }
+  winner == 7 or winner == 8
+}
+
+world duel {
+  rate 60
+  Duel()
+  export play = Duel.play
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+module Hall
+import Duel
+input duels: [Duel.play; 3]
+
+state {
+  wins: [u32; 100] = 0
+  next: u32 in 0..100 = 0
+  ended: u32 = 0
+}
+
+tick {
+  for i in 0..3 {
+    if let winner = duels[i].answer {
+      if winner < 100 { wins[winner] = sat(wins[winner] + 1) }
+      ended = sat(ended + 1)
+    }
+    if not duels[i].waits {
+      let _ = duels[i].ask(red = next, blue = (next + 1) % 100)
+      next = (next + 2) % 100
+    }
+  }
+}
+
+world hall {
+  rate 60
+  port duels from duel.play
+  Hall(duels = duels)
+  budget { cpu 128 KiB, gpu 1 MiB }
+}

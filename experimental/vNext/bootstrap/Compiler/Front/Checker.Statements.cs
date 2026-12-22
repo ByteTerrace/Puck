@@ -311,14 +311,15 @@ public sealed partial class Checker {
             ends = false;
         }
         said.Clear();
-        if (!flow.Dead && f.Result != Ty.None) {
+        var gives = scripting?.Result ?? f.Result;
+        if (!flow.Dead && gives != Ty.None) {
             // A trailing expression call matching the return type is likely missing `return`.
             var fix = block.Nodes is [.., { Kind: SyntaxKind.Call or SyntaxKind.Value } lastCall]
-                && f.Body.LastOrDefault() is Do { Call.Type: var given } && given == f.Result
+                && f.Body.LastOrDefault() is Do { Call.Type: var given } && given == gives
                 ? Insert(lastCall.Span.Start, "return ")
-                : Stand(Span.At(block.Span.End - (block.Text.EndsWith('}') ? 1 : 0)), $" return {Zero(f.Result)} ");
-            Error("A007", Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), new($"A path through {FunctionSymbol.Said(f.Name)} ends without returning `{f.Result}`") {
-                Help = $"Return a `{f.Result}` value on every path.",
+                : Stand(Span.At(block.Span.End - (block.Text.EndsWith('}') ? 1 : 0)), $" return {Zero(gives)} ");
+            Error("A007", Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), new($"A path through {FunctionSymbol.Said(f.Name)} ends without returning `{gives}`") {
+                Help = $"Return a `{gives}` value on every path.",
             }, fix);
         }
         foreach (var p in f.Parameters) {
@@ -718,9 +719,11 @@ public sealed partial class Checker {
             case SyntaxKind.For: return For(s, result);
             case SyntaxKind.While: return While(s, result);
             case SyntaxKind.Until: return Until(s, result);
-            case SyntaxKind.Return when scripting is { } script && s.Nodes.Count == 0:
-                before = [Rests(script)];
+            case SyntaxKind.Return when scripting is { } script && (s.Nodes.Count == 0) == (script.Result == Ty.None):
+                var answer = s.Nodes.Count == 0 ? null : (Give(s, result) as Leave)?.Value;
                 flow.Dead = true;
+                if (s.Nodes.Count > 0 && (answer is null || script.Type!.Find(ScriptSymbol.Answer) < 0)) return null;
+                (before ??= []).Add(Set(script, Rested(script, answer)));
                 return new Leave(null);
             case SyntaxKind.Return: {
                 var given = Give(s, result);
@@ -1096,6 +1099,10 @@ public sealed partial class Checker {
         (compound, summing) = (s.Compound is null ? null : s, false);
         if (s.Nodes is [{ Kind: SyntaxKind.Select } part, ..] && part.Token(TokenKind.Name) is { } written && part.TextOf(written) is "slot" or "generation" && Quiet().BindPlace(part.Nodes[0], null).Type is Ty.Record { Names: var (field, _) }) {
             Error("N011", part.Span, new($"`{part.Nodes[0].Text}` is the name of a member of `{field}`, and only `add` gives one") { Help = "Assign a name that `add` or a loop gave, or `none`." }, Stand(s.Span, ""));
+            return null;
+        }
+        if (s.Nodes is [{ Kind: SyntaxKind.Select, Nodes: [var script] } given, ..] && given.Token(TokenKind.Name) is { } member && given.TextOf(member) == ScriptSymbol.Answer && Quiet().BindPlace(script, null).Type is var its && ScriptSymbol.Is(its)) {
+            NotWritten(script.Text, given);
             return null;
         }
         var made = Assigned(s);

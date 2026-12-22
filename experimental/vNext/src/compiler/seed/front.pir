@@ -176,7 +176,7 @@ table @Grammar.keywords'0 u16 [104, 290, 299, 241, 245, 92, 19, 186, 12, 10, 120
 
 table @Grammar.keywords'1 u8 [3, 3, 2, 4, 4, 3, 2, 5, 5, 9, 6, 5, 8, 4, 5, 4, 3, 3, 2, 3, 5, 6, 9, 5, 4, 3, 6, 5, 5, 6, 5, 6, 4, 5, 5, 4, 7, 2, 10, 6, 7, 4, 5, 4, 7, 8, 8, 4, 4, 4, 6, 2, 6, 8, 6, 8, 4, 8, 6, 4, 4, 5, 9, 5, 7, 7, 6, 6]
 
-table @Grammar.keywords'2 u32 [262145, 262145, 2097665, 1, 1, 524289, 1, 2097153, 1, 1, 1056769, 8193, 8193, 513, 513, 513, 513, 65537, 65537, 513, 4194305, 4, 4, 4, 4, 16384, 2, 2, 290, 2, 34, 34, 34, 34, 1282, 1282, 1282, 32802, 32802, 4106, 2, 2, 18, 2, 1282, 132098, 1026, 24, 4104, 4104, 24, 16, 16, 16, 2048, 2048, 2048, 64, 64, 64, 64, 128, 128, 128, 128, 128, 2, 2048]
+table @Grammar.keywords'2 u32 [262145, 262145, 2097665, 1, 1, 524289, 1, 2097153, 1, 1, 1056769, 8193, 8193, 513, 513, 513, 513, 65537, 65537, 513, 4194305, 4, 4, 4, 4, 16384, 2, 2, 290, 2, 34, 34, 34, 34, 1282, 1282, 1282, 32802, 32802, 4106, 2, 2, 18, 2, 1282, 132098, 1026, 24, 4104, 4104, 24, 16, 16, 16, 2048, 2048, 2048, 64, 64, 64, 64, 128, 128, 128, 128, 128, 34, 2048]
 
 table @Grammar.keywords'slots0 u8 [65, 0, 0, 0, 0, 29, 0, 0, 0, 0, 55, 0, 66, 33, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 36, 0, 10, 0, 0, 61, 40, 30, 0, 35, 0, 17, 0, 0, 0, 50, 1, 0, 0, 0, 19, 5, 0, 0, 53, 64, 26, 0, 32, 2, 0, 0, 0, 0, 0, 0, 0, 58, 0, 0, 43, 0, 3, 0, 0, 7, 0, 0, 0, 0, 0, 62, 0, 0, 0, 28, 0, 0, 0, 38, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 44, 0, 67, 0, 21, 0, 0, 0, 0, 0, 63, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 23, 45, 20, 0, 0, 68, 0, 0, 0, 6, 0, 0, 54, 0, 27, 0, 0, 0, 0, 0, 47, 0, 0, 56, 49, 41, 0, 0, 0, 0, 0, 22, 0, 0, 60, 0, 0, 0, 0, 51, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 52, 0, 0, 0, 14, 0, 9, 0, 0, 0, 0, 0, 0, 0, 18, 0, 0, 0, 0, 34, 0, 0, 11, 57, 0, 4, 25, 0, 0, 15, 0, 0, 0, 0, 16, 0, 0, 48, 37, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 59, 0, 31, 0, 0, 0, 0, 8, 0, 24, 0, 0, 0, 0, 0, 39, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 42, 46, 0, 0]
 
@@ -31603,55 +31603,89 @@ fn @Grammar.p_exp(%p: ptr 312, %m: u32) -> () effect sim {
         call @Grammar.close(%p.i13, %m, %c.28.i13)
         yield
       } else {
-        %c.20 = const u8 18
-        call @Grammar.p_fn_hdr(%p, %c.20)
-        %c.i14 = const bool false
-        call @Grammar.parameters(%p, %c.i14)
-        call @Grammar.p_result(%p)
-        %p.9 = address @Grammar.'textded32129b05bfc16
-        %c.21 = const u8 49
-        %c.i15 = const u32 0
-        %r.i1.i15, %r.2.i1.i15 = call @Grammar.cw(%p) -> (ptr, u64)
-        %r.i1.i1.i15 = call @Views.equal(%r.i1.i15, %r.2.i1.i15, %p.9, %c.10) -> (bool)
-        %t.i15 = not %r.i1.i1.i15
-        %left.i15 = if guessed %t.i15 -> (u32) {
-          %c.2.i15 = const u32 3
-          yield %c.2.i15
-        } else {
-          yield %c.i15
-        }
-        %here.i15 = eq %left.i15, %c.i15
-        if %here.i15 {
-          %t.2.i15 = load u32, %p + 228
+        %p.9 = address @Grammar.'text21a0270b7f66a1e4
+        %r.i14 = call @Views.equal(%r.9, %r.10, %p.9, %c) -> (bool)
+        if guessed %r.i14 {
           call @Grammar.take(%p)
-          call @Grammar.expression(%p)
-          call @Grammar.close(%p, %t.2.i15, %c.21)
+          %c.i15 = const u8 6
+          call @Grammar.name(%p, %c.i15)
+          %c.i1.i15 = const bool false
+          call @Grammar.parameters(%p, %c.i1.i15)
+          call @Grammar.p_result(%p)
+          %c.2.i15 = const u8 53
+          %c.3.i15 = const bool false
+          call @Grammar.p_lineage(%p, %c.2.i15, %c.3.i15)
+          %p.2.i2.i15 = address @Grammar.'textb48111c10c65fc11
+          %c.i2.i15 = const u64 5
+          %r.i1.i2.i15, %r.2.i1.i2.i15 = call @Grammar.cw(%p) -> (ptr, u64)
+          %r.i1.i1.i2.i15 = call @Views.equal(%r.i1.i2.i15, %r.2.i1.i2.i15, %p.2.i2.i15, %c.i2.i15) -> (bool)
+          if guessed %r.i1.i1.i2.i15 {
+            %t.i2.i15 = load u32, %p + 228
+            call @Grammar.take(%p)
+            call @Grammar.expression(%p)
+            %c.3.i2.i15 = const u8 48
+            call @Grammar.close(%p, %t.i2.i15, %c.3.i2.i15)
+            yield
+          }
+          %c.4.i15 = const bool true
+          store %c.4.i15, %p + 308
+          call @Grammar.block(%p)
+          store %c.3.i15, %p + 308
+          %c.5.i15 = const u8 19
+          call @Grammar.close(%p, %m, %c.5.i15)
+          yield
+        } else {
+          %c.20 = const u8 18
+          call @Grammar.p_fn_hdr(%p, %c.20)
+          %c.i16 = const bool false
+          call @Grammar.parameters(%p, %c.i16)
+          call @Grammar.p_result(%p)
+          %p.10 = address @Grammar.'textded32129b05bfc16
+          %c.21 = const u8 49
+          %c.i17 = const u32 0
+          %r.i1.i17, %r.2.i1.i17 = call @Grammar.cw(%p) -> (ptr, u64)
+          %r.i1.i1.i17 = call @Views.equal(%r.i1.i17, %r.2.i1.i17, %p.10, %c.10) -> (bool)
+          %t.i17 = not %r.i1.i1.i17
+          %left.i17 = if guessed %t.i17 -> (u32) {
+            %c.2.i17 = const u32 3
+            yield %c.2.i17
+          } else {
+            yield %c.i17
+          }
+          %here.i17 = eq %left.i17, %c.i17
+          if %here.i17 {
+            %t.2.i17 = load u32, %p + 228
+            call @Grammar.take(%p)
+            call @Grammar.expression(%p)
+            call @Grammar.close(%p, %t.2.i17, %c.21)
+            yield
+          }
+          %p.11 = address @Grammar.'text5e1cf42878df58fe
+          %c.22 = const u8 50
+          %c.i18 = const u32 0
+          %r.i1.i18, %r.2.i1.i18 = call @Grammar.cw(%p) -> (ptr, u64)
+          %r.i1.i1.i18 = call @Views.equal(%r.i1.i18, %r.2.i1.i18, %p.11, %c.10) -> (bool)
+          %t.i18 = not %r.i1.i1.i18
+          %left.i18 = if guessed %t.i18 -> (u32) {
+            %c.2.i18 = const u32 3
+            yield %c.2.i18
+          } else {
+            yield %c.i18
+          }
+          %here.i18 = eq %left.i18, %c.i18
+          if %here.i18 {
+            %t.2.i18 = load u32, %p + 228
+            call @Grammar.take(%p)
+            call @Grammar.expression(%p)
+            call @Grammar.close(%p, %t.2.i18, %c.22)
+            yield
+          }
+          call @Grammar.p_wheres(%p)
+          call @Grammar.block(%p)
+          %c.23 = const u8 20
+          call @Grammar.close(%p, %m, %c.23)
           yield
         }
-        %p.10 = address @Grammar.'text5e1cf42878df58fe
-        %c.22 = const u8 50
-        %c.i16 = const u32 0
-        %r.i1.i16, %r.2.i1.i16 = call @Grammar.cw(%p) -> (ptr, u64)
-        %r.i1.i1.i16 = call @Views.equal(%r.i1.i16, %r.2.i1.i16, %p.10, %c.10) -> (bool)
-        %t.i16 = not %r.i1.i1.i16
-        %left.i16 = if guessed %t.i16 -> (u32) {
-          %c.2.i16 = const u32 3
-          yield %c.2.i16
-        } else {
-          yield %c.i16
-        }
-        %here.i16 = eq %left.i16, %c.i16
-        if %here.i16 {
-          %t.2.i16 = load u32, %p + 228
-          call @Grammar.take(%p)
-          call @Grammar.expression(%p)
-          call @Grammar.close(%p, %t.2.i16, %c.22)
-          yield
-        }
-        call @Grammar.p_wheres(%p)
-        call @Grammar.block(%p)
-        %c.23 = const u8 20
-        call @Grammar.close(%p, %m, %c.23)
         yield
       }
       yield
@@ -32368,532 +32402,956 @@ fn @Grammar.p_items(%p: ptr 312) -> () effect sim {
                   call @Grammar.close(%p, %t.40, %t.56)
                   yield
                 } else {
-                  %p.23 = address @Grammar.'text21a0270b7f66a1e4
-                  %r.i39 = call @Views.equal(%r.32, %r.33, %p.23, %c.29) -> (bool)
+                  %p.23 = address @Grammar.'text656771905e1ef731
+                  %c.62 = const u64 7
+                  %r.i39 = call @Views.equal(%r.32, %r.33, %p.23, %c.62) -> (bool)
                   if guessed %r.i39 {
-                    call @Grammar.take(%p)
-                    %c.62 = const u8 6
-                    call @Grammar.name(%p, %c.62)
-                    %c.i40 = const bool false
-                    call @Grammar.parameters(%p, %c.i40)
-                    %c.63 = const u8 53
-                    call @Grammar.p_lineage(%p, %c.63, %c.3)
-                    %p.2.i41 = address @Grammar.'textb48111c10c65fc11
-                    %c.i41 = const u64 5
-                    %r.i1.i41, %r.2.i1.i41 = call @Grammar.cw(%p) -> (ptr, u64)
-                    %r.i1.i1.i41 = call @Views.equal(%r.i1.i41, %r.2.i1.i41, %p.2.i41, %c.i41) -> (bool)
-                    if guessed %r.i1.i1.i41 {
-                      %t.i41 = load u32, %p + 228
-                      call @Grammar.take(%p)
-                      call @Grammar.expression(%p)
-                      %c.3.i41 = const u8 48
-                      call @Grammar.close(%p, %t.i41, %c.3.i41)
+                    %p.i40 = offset %p + 0 holds 312
+                    %c.i40 = const u32 0
+                    %t.i40 = load u32, %p.i40 + 228
+                    call @Grammar.take(%p.i40)
+                    %c.2.i40 = const u8 17
+                    call @Grammar.name(%p.i40, %c.2.i40)
+                    %c.3.i40 = const u8 3
+                    %c.i1.i40 = const u32 0
+                    %t.i1.i1.i40 = load u32, %p.i40 + 224
+                    %c.i41 = const u32 0
+                    %c.2.i41 = const u8 0
+                    %t.i41 = load ptr, %p.i40 + 16
+                    %t.2.i41 = load u64, %p.i40 + 24
+                    %t.3.i41 = prove %t.2.i41, 0, 153391689
+                    %t.4.i41 = wrap u32, %t.3.i41
+                    %t.5.i41 = lt %t.i1.i1.i40, %t.4.i41
+                    %left.i41, %result.i41 = if guessed %t.5.i41 -> (u32, u8) {
+                      %t.6.i41 = convert u64, %t.i1.i1.i40
+                      %p.2.i41 = index %t.i41, %t.6.i41, 28
+                      %t.7.i41 = load u8, %p.2.i41 + 0
+                      %c.6.i41 = const u32 3
+                      yield %c.6.i41, %t.7.i41
+                    } else {
+                      yield %c.i41, %c.2.i41
+                    }
+                    %here.i41 = eq %left.i41, %c.i41
+                    %result.8.i41 = if %here.i41 -> (u8) {
+                      %c.i2.i41 = const u8 0
+                      yield %c.i2.i41
+                    } else {
+                      yield %result.i41
+                    }
+                    %t.i1.i40 = ne %result.8.i41, %c.3.i40
+                    %left.i1.i40 = if %t.i1.i40 -> (u32) {
+                      %c.3.i1.i40 = const u32 3
+                      yield %c.3.i1.i40
+                    } else {
+                      yield %c.i1.i40
+                    }
+                    %here.i1.i40 = eq %left.i1.i40, %c.i1.i40
+                    if %here.i1.i40 {
+                      call @Grammar.take(%p.i40)
                       yield
                     }
-                    %c.64 = const bool true
-                    store %c.64, %p + 308
-                    call @Grammar.block(%p)
-                    store %c.3, %p + 308
-                    %c.65 = const u8 19
-                    call @Grammar.close(%p, %t.40, %c.65)
+                    %c.4.i40 = const bool false
+                    %c.5.i40 = const u8 7
+                    %c.2.i1.i2.i40 = const u8 0
+                    %r.i1.i2.i40 = call @Grammar.expect_as(%p.i40, %c.5.i40, %c.2.i1.i2.i40) -> (bool)
+                    %t.i3.i40 = load u32, %p.i40 + 224
+                    %c.i42 = const u32 0
+                    %c.2.i42 = const u8 0
+                    %t.i42 = load ptr, %p.i40 + 16
+                    %t.2.i42 = load u64, %p.i40 + 24
+                    %t.3.i42 = prove %t.2.i42, 0, 153391689
+                    %t.4.i42 = wrap u32, %t.3.i42
+                    %t.5.i42 = lt %t.i3.i40, %t.4.i42
+                    %left.i42, %result.i42 = if guessed %t.5.i42 -> (u32, u8) {
+                      %t.6.i42 = convert u64, %t.i3.i40
+                      %p.2.i42 = index %t.i42, %t.6.i42, 28
+                      %t.7.i42 = load u8, %p.2.i42 + 0
+                      %c.6.i42 = const u32 3
+                      yield %c.6.i42, %t.7.i42
+                    } else {
+                      yield %c.i42, %c.2.i42
+                    }
+                    %here.i42 = eq %left.i42, %c.i42
+                    %result.8.i42 = if %here.i42 -> (u8) {
+                      %c.i2.i42 = const u8 0
+                      yield %c.i2.i42
+                    } else {
+                      yield %result.i42
+                    }
+                    %c.6.i40 = const u8 0
+                    %t.2.i40 = ne %result.8.i42, %c.6.i40
+                    %t.10.i40 = if %t.2.i40 -> (bool) {
+                      %t.i4.i40 = load u32, %p.i40 + 224
+                      %c.i43 = const u32 0
+                      %c.2.i43 = const u8 0
+                      %t.i43 = load ptr, %p.i40 + 16
+                      %t.2.i43 = load u64, %p.i40 + 24
+                      %t.3.i43 = prove %t.2.i43, 0, 153391689
+                      %t.4.i43 = wrap u32, %t.3.i43
+                      %t.5.i43 = lt %t.i4.i40, %t.4.i43
+                      %left.i43, %result.i43 = if guessed %t.5.i43 -> (u32, u8) {
+                        %t.6.i43 = convert u64, %t.i4.i40
+                        %p.2.i43 = index %t.i43, %t.6.i43, 28
+                        %t.7.i43 = load u8, %p.2.i43 + 0
+                        %c.6.i43 = const u32 3
+                        yield %c.6.i43, %t.7.i43
+                      } else {
+                        yield %c.i43, %c.2.i43
+                      }
+                      %here.i43 = eq %left.i43, %c.i43
+                      %result.8.i43 = if %here.i43 -> (u8) {
+                        %c.i2.i43 = const u8 0
+                        yield %c.i2.i43
+                      } else {
+                        yield %result.i43
+                      }
+                      %c.7.i40 = const u8 8
+                      %t.3.i40 = ne %result.8.i43, %c.7.i40
+                      %t.9.i40 = if %t.3.i40 -> (bool) {
+                        %c.8.i40 = const bool true
+                        yield %c.8.i40
+                      } else {
+                        %t.4.i40 = load i32, %p.i40 + 264
+                        %c.9.i40 = const i32 0
+                        %t.5.i40 = ge %t.4.i40, %c.9.i40
+                        %t.8.i40 = if %t.5.i40 -> (bool) {
+                          %t.6.i40 = load u32, %p.i40 + 224
+                          %r.4.i40 = call @Grammar.col(%p.i40, %t.6.i40) -> (i32)
+                          %t.7.i40 = gt %r.4.i40, %c.9.i40
+                          yield %t.7.i40
+                        } else {
+                          yield %c.4.i40
+                        }
+                        yield %t.8.i40
+                      }
+                      yield %t.9.i40
+                    } else {
+                      yield %c.4.i40
+                    }
+                    if %t.10.i40 {
+                      %turns.3.i40 = loop bound 4294967296 ends carry(%turns.i40: u32 = %c.i40) -> (u32) {
+                        %c.10.i40 = const u32 4294967295
+                        %t.11.i40 = eq %turns.i40, %c.10.i40
+                        if %t.11.i40 {
+                          %p.2.i40 = address @Grammar.'textfa3d19ec7b2773e6
+                          fault %p.2.i40
+                          yield
+                        }
+                        %c.11.i40 = const u32 1
+                        %t.12.i40 = add.wrap %turns.i40, %c.11.i40
+                        %p.3.i40 = address @Grammar.'text0f1e18bb4143dc4b
+                        %c.12.i40 = const u64 2
+                        %r.i5.i40, %r.2.i5.i40 = call @Grammar.cw(%p.i40) -> (ptr, u64)
+                        %r.i1.i5.i40 = call @Views.equal(%r.i5.i40, %r.2.i5.i40, %p.3.i40, %c.12.i40) -> (bool)
+                        %t.13.i40 = not %r.i1.i5.i40
+                        %t.15.i40 = if %t.13.i40 -> (bool) {
+                          %p.4.i40 = address @Grammar.'textf013c3393a9f9e11
+                          %c.13.i40 = const u64 10
+                          %r.i6.i40, %r.2.i6.i40 = call @Grammar.cw(%p.i40) -> (ptr, u64)
+                          %r.i1.i6.i40 = call @Views.equal(%r.i6.i40, %r.2.i6.i40, %p.4.i40, %c.13.i40) -> (bool)
+                          %t.14.i40 = not %r.i1.i6.i40
+                          yield %t.14.i40
+                        } else {
+                          yield %c.4.i40
+                        }
+                        %left.6.i40 = if guessed %t.15.i40 -> (u32) {
+                          %r.7.i40 = call @Grammar.starts_item(%p.i40) -> (bool)
+                          %left.2.i40 = if guessed %r.7.i40 -> (u32) {
+                            %c.14.i40 = const u32 2
+                            yield %c.14.i40
+                          } else {
+                            yield %c.i40
+                          }
+                          %here.i40 = eq %left.2.i40, %c.i40
+                          %left.5.i40 = if %here.i40 -> (u32) {
+                            %t.i7.i40 = load u32, %p.i40 + 224
+                            %t.2.i7.i40 = add.wrap %t.i7.i40, %c.11.i40
+                            %c.i8.i40 = const u32 0
+                            %c.2.i8.i40 = const u8 0
+                            %t.i8.i40 = load ptr, %p.i40 + 16
+                            %t.2.i8.i40 = load u64, %p.i40 + 24
+                            %t.3.i8.i40 = prove %t.2.i8.i40, 0, 153391689
+                            %t.4.i8.i40 = wrap u32, %t.3.i8.i40
+                            %t.5.i8.i40 = lt %t.2.i7.i40, %t.4.i8.i40
+                            %left.i8.i40, %result.i8.i40 = if guessed %t.5.i8.i40 -> (u32, u8) {
+                              %t.6.i8.i40 = convert u64, %t.2.i7.i40
+                              %p.2.i8.i40 = index %t.i8.i40, %t.6.i8.i40, 28
+                              %t.7.i8.i40 = load u8, %p.2.i8.i40 + 0
+                              %c.6.i8.i40 = const u32 3
+                              yield %c.6.i8.i40, %t.7.i8.i40
+                            } else {
+                              yield %c.i8.i40, %c.2.i8.i40
+                            }
+                            %here.i8.i40 = eq %left.i8.i40, %c.i8.i40
+                            %result.8.i8.i40 = if %here.i8.i40 -> (u8) {
+                              %c.i2.i8.i40 = const u8 0
+                              yield %c.i2.i8.i40
+                            } else {
+                              yield %result.i8.i40
+                            }
+                            %c.15.i40 = const u8 1
+                            %t.16.i40 = eq %result.8.i8.i40, %c.15.i40
+                            %t.17.i40 = if %t.16.i40 -> (bool) {
+                              %c.16.i40 = const u32 32768
+                              %c.17.i40 = const u8 75
+                              %c.i9.i40 = const bool false
+                              %t.i1.i9.i40 = load u32, %p.i40 + 224
+                              %c.i10.i40 = const u32 0
+                              %c.2.i10.i40 = const u8 0
+                              %t.i10.i40 = load ptr, %p.i40 + 16
+                              %t.2.i10.i40 = load u64, %p.i40 + 24
+                              %t.3.i10.i40 = prove %t.2.i10.i40, 0, 153391689
+                              %t.4.i10.i40 = wrap u32, %t.3.i10.i40
+                              %t.5.i10.i40 = lt %t.i1.i9.i40, %t.4.i10.i40
+                              %left.i10.i40, %result.i10.i40 = if guessed %t.5.i10.i40 -> (u32, u8) {
+                                %t.6.i10.i40 = convert u64, %t.i1.i9.i40
+                                %p.2.i10.i40 = index %t.i10.i40, %t.6.i10.i40, 28
+                                %t.7.i10.i40 = load u8, %p.2.i10.i40 + 0
+                                %c.6.i10.i40 = const u32 3
+                                yield %c.6.i10.i40, %t.7.i10.i40
+                              } else {
+                                yield %c.i10.i40, %c.2.i10.i40
+                              }
+                              %here.i10.i40 = eq %left.i10.i40, %c.i10.i40
+                              %result.8.i10.i40 = if %here.i10.i40 -> (u8) {
+                                %c.i2.i10.i40 = const u8 0
+                                yield %c.i2.i10.i40
+                              } else {
+                                yield %result.i10.i40
+                              }
+                              %c.2.i9.i40 = const u8 1
+                              %t.i9.i40 = eq %result.8.i10.i40, %c.2.i9.i40
+                              %t.2.i9.i40 = if %t.i9.i40 -> (bool) {
+                                %r.2.i9.i40, %r.3.i9.i40 = call @Grammar.cw(%p.i40) -> (ptr, u64)
+                                %c.i2.i9.i40 = const u8 0
+                                %r.i2.i9.i40 = call @Grammar.nearest_match(%r.2.i9.i40, %r.3.i9.i40, %c.16.i40, %c.i2.i9.i40) -> (u8)
+                                %r.5.i9.i40 = call @Grammar.slip_near(%p.i40, %r.i2.i9.i40, %c.17.i40) -> (bool)
+                                yield %r.5.i9.i40
+                              } else {
+                                yield %c.i9.i40
+                              }
+                              yield %t.2.i9.i40
+                            } else {
+                              yield %c.4.i40
+                            }
+                            %left.3.i40 = if guessed %t.17.i40 -> (u32) {
+                              yield %c.11.i40
+                            } else {
+                              yield %left.2.i40
+                            }
+                            %here.2.i40 = eq %left.3.i40, %c.i40
+                            %left.4.i40 = if %here.2.i40 -> (u32) {
+                              %c.i11.i40 = const u8 3
+                              %t.2.i11.i40 = const u32 75
+                              %t.i1.i11.i40 = load u32, %p.i40 + 224
+                              %c.i12.i40 = const u32 0
+                              %t.i12.i40 = load ptr, %p.i40 + 16
+                              %t.2.i12.i40 = load u64, %p.i40 + 24
+                              %t.3.i12.i40 = prove %t.2.i12.i40, 0, 153391689
+                              %t.4.i12.i40 = wrap u32, %t.3.i12.i40
+                              %t.5.i12.i40 = lt %t.i1.i11.i40, %t.4.i12.i40
+                              %left.i12.i40, %result.2.i12.i40, %result.3.i12.i40 = if guessed %t.5.i12.i40 -> (u32, u32, u32) {
+                                %t.6.i12.i40 = convert u64, %t.i1.i11.i40
+                                %p.2.i12.i40 = index %t.i12.i40, %t.6.i12.i40, 28
+                                %t.8.i12.i40 = load u32, %p.2.i12.i40 + 4
+                                %t.9.i12.i40 = load u32, %p.2.i12.i40 + 8
+                                %c.6.i12.i40 = const u32 3
+                                yield %c.6.i12.i40, %t.8.i12.i40, %t.9.i12.i40
+                              } else {
+                                yield %c.i12.i40, %c.i12.i40, %c.i12.i40
+                              }
+                              %here.i12.i40 = eq %left.i12.i40, %c.i12.i40
+                              %result.9.i12.i40, %result.10.i12.i40 = if %here.i12.i40 -> (u32, u32) {
+                                %t.14.i12.i40 = gt %t.4.i12.i40, %c.i12.i40
+                                %t.24.i12.i40 = if guessed %t.14.i12.i40 -> (u32) {
+                                  %c.7.i12.i40 = const u32 1
+                                  %t.15.i12.i40 = sub %t.4.i12.i40, %c.7.i12.i40
+                                  %t.16.i12.i40 = convert u64, %t.15.i12.i40
+                                  %p.3.i12.i40 = index %t.i12.i40, %t.16.i12.i40, 28
+                                  %t.18.i12.i40 = load u32, %p.3.i12.i40 + 4
+                                  %t.19.i12.i40 = load u32, %p.3.i12.i40 + 8
+                                  %t.i1.i12.i40 = add.wrap %t.18.i12.i40, %t.19.i12.i40
+                                  yield %t.i1.i12.i40
+                                } else {
+                                  yield %c.i12.i40
+                                }
+                                %c.2.i2.i12.i40 = const u32 0
+                                yield %t.24.i12.i40, %c.2.i2.i12.i40
+                              } else {
+                                yield %result.2.i12.i40, %result.3.i12.i40
+                              }
+                              %c.2.i1.i11.i40 = const u32 0
+                              %c.4.i1.i11.i40 = const u8 12
+                              %t.i1.i1.i11.i40 = add.wrap %result.9.i12.i40, %result.10.i12.i40
+                              call @Grammar.report_of(%p.i40, %c.4.i1.i11.i40, %c.i11.i40, %result.9.i12.i40, %t.i1.i1.i11.i40, %t.2.i11.i40, %c.2.i1.i11.i40)
+                              %t.2.i1.i11.i40 = load u32, %p.i40 + 228
+                              call @Grammar.take(%p.i40)
+                              %c.5.i1.i11.i40 = const u8 94
+                              call @Grammar.close(%p.i40, %t.2.i1.i11.i40, %c.5.i1.i11.i40)
+                              yield %c.11.i40
+                            } else {
+                              yield %left.3.i40
+                            }
+                            yield %left.4.i40
+                          } else {
+                            yield %left.2.i40
+                          }
+                          yield %left.5.i40
+                        } else {
+                          yield %c.i40
+                        }
+                        %here.3.i40 = eq %left.6.i40, %c.i40
+                        if %here.3.i40 {
+                          %t.18.i40 = load u32, %p.i40 + 228
+                          %c.19.i40 = const i32 2
+                          call @Grammar.resume(%p.i40, %c.19.i40)
+                          %c.20.i40 = const u8 19
+                          call @Grammar.p_fn_hdr(%p.i40, %c.20.i40)
+                          %c.i13.i40 = const bool false
+                          call @Grammar.parameters(%p.i40, %c.i13.i40)
+                          call @Grammar.p_result(%p.i40)
+                          %p.5.i40 = address @Grammar.'textf4bf9f7fcbedaba0
+                          %r.i14.i40, %r.2.i14.i40 = call @Grammar.cw(%p.i40) -> (ptr, u64)
+                          %r.i1.i14.i40 = call @Views.equal(%r.i14.i40, %r.2.i14.i40, %p.5.i40, %c.12.i40) -> (bool)
+                          if guessed %r.i1.i14.i40 {
+                            call @Grammar.take(%p.i40)
+                            %c.21.i40 = const u8 64
+                            %r.11.i40 = call @Grammar.expect_as(%p.i40, %c.3.i40, %c.21.i40) -> (bool)
+                            yield
+                          }
+                          %p.6.i40 = address @Grammar.'text5ca4f3850ccc331a
+                          %c.22.i40 = const u64 7
+                          %r.i15.i40, %r.2.i15.i40 = call @Grammar.cw(%p.i40) -> (ptr, u64)
+                          %r.i1.i15.i40 = call @Views.equal(%r.i15.i40, %r.2.i15.i40, %p.6.i40, %c.22.i40) -> (bool)
+                          if guessed %r.i1.i15.i40 {
+                            call @Grammar.take(%p.i40)
+                            %c.23.i40 = const u8 65
+                            %r.13.i40 = call @Grammar.expect_as(%p.i40, %c.3.i40, %c.23.i40) -> (bool)
+                            yield
+                          }
+                          %t.i16.i40 = load u32, %p.i40 + 224
+                          %c.i17.i40 = const u32 0
+                          %c.2.i17.i40 = const u8 0
+                          %t.i17.i40 = load ptr, %p.i40 + 16
+                          %t.2.i17.i40 = load u64, %p.i40 + 24
+                          %t.3.i17.i40 = prove %t.2.i17.i40, 0, 153391689
+                          %t.4.i17.i40 = wrap u32, %t.3.i17.i40
+                          %t.5.i17.i40 = lt %t.i16.i40, %t.4.i17.i40
+                          %left.i17.i40, %result.i17.i40 = if guessed %t.5.i17.i40 -> (u32, u8) {
+                            %t.6.i17.i40 = convert u64, %t.i16.i40
+                            %p.2.i17.i40 = index %t.i17.i40, %t.6.i17.i40, 28
+                            %t.7.i17.i40 = load u8, %p.2.i17.i40 + 0
+                            %c.6.i17.i40 = const u32 3
+                            yield %c.6.i17.i40, %t.7.i17.i40
+                          } else {
+                            yield %c.i17.i40, %c.2.i17.i40
+                          }
+                          %here.i17.i40 = eq %left.i17.i40, %c.i17.i40
+                          %result.8.i17.i40 = if %here.i17.i40 -> (u8) {
+                            %c.i2.i17.i40 = const u8 0
+                            yield %c.i2.i17.i40
+                          } else {
+                            yield %result.i17.i40
+                          }
+                          %t.19.i40 = eq %result.8.i17.i40, %c.5.i40
+                          if %t.19.i40 {
+                            call @Grammar.block(%p.i40)
+                            yield
+                          }
+                          %c.24.i40 = const u8 24
+                          call @Grammar.close(%p.i40, %t.18.i40, %c.24.i40)
+                          call @Grammar.extra_rb(%p.i40)
+                          yield
+                        }
+                        %c.25.i40 = const u32 2
+                        %stays.i40 = lt %left.6.i40, %c.25.i40
+                        %more.i40, %turns.2.i40 = if %stays.i40 -> (bool, u32) {
+                          %t.i18.i40 = load u32, %p.i40 + 224
+                          %c.i19.i40 = const u32 0
+                          %c.2.i19.i40 = const u8 0
+                          %t.i19.i40 = load ptr, %p.i40 + 16
+                          %t.2.i19.i40 = load u64, %p.i40 + 24
+                          %t.3.i19.i40 = prove %t.2.i19.i40, 0, 153391689
+                          %t.4.i19.i40 = wrap u32, %t.3.i19.i40
+                          %t.5.i19.i40 = lt %t.i18.i40, %t.4.i19.i40
+                          %left.i19.i40, %result.i19.i40 = if guessed %t.5.i19.i40 -> (u32, u8) {
+                            %t.6.i19.i40 = convert u64, %t.i18.i40
+                            %p.2.i19.i40 = index %t.i19.i40, %t.6.i19.i40, 28
+                            %t.7.i19.i40 = load u8, %p.2.i19.i40 + 0
+                            %c.6.i19.i40 = const u32 3
+                            yield %c.6.i19.i40, %t.7.i19.i40
+                          } else {
+                            yield %c.i19.i40, %c.2.i19.i40
+                          }
+                          %here.i19.i40 = eq %left.i19.i40, %c.i19.i40
+                          %result.8.i19.i40 = if %here.i19.i40 -> (u8) {
+                            %c.i2.i19.i40 = const u8 0
+                            yield %c.i2.i19.i40
+                          } else {
+                            yield %result.i19.i40
+                          }
+                          %t.20.i40 = ne %result.8.i19.i40, %c.6.i40
+                          %t.28.i40 = if %t.20.i40 -> (bool) {
+                            %t.i20.i40 = load u32, %p.i40 + 224
+                            %c.i21.i40 = const u32 0
+                            %c.2.i21.i40 = const u8 0
+                            %t.i21.i40 = load ptr, %p.i40 + 16
+                            %t.2.i21.i40 = load u64, %p.i40 + 24
+                            %t.3.i21.i40 = prove %t.2.i21.i40, 0, 153391689
+                            %t.4.i21.i40 = wrap u32, %t.3.i21.i40
+                            %t.5.i21.i40 = lt %t.i20.i40, %t.4.i21.i40
+                            %left.i21.i40, %result.i21.i40 = if guessed %t.5.i21.i40 -> (u32, u8) {
+                              %t.6.i21.i40 = convert u64, %t.i20.i40
+                              %p.2.i21.i40 = index %t.i21.i40, %t.6.i21.i40, 28
+                              %t.7.i21.i40 = load u8, %p.2.i21.i40 + 0
+                              %c.6.i21.i40 = const u32 3
+                              yield %c.6.i21.i40, %t.7.i21.i40
+                            } else {
+                              yield %c.i21.i40, %c.2.i21.i40
+                            }
+                            %here.i21.i40 = eq %left.i21.i40, %c.i21.i40
+                            %result.8.i21.i40 = if %here.i21.i40 -> (u8) {
+                              %c.i2.i21.i40 = const u8 0
+                              yield %c.i2.i21.i40
+                            } else {
+                              yield %result.i21.i40
+                            }
+                            %c.26.i40 = const u8 8
+                            %t.21.i40 = ne %result.8.i21.i40, %c.26.i40
+                            %t.27.i40 = if %t.21.i40 -> (bool) {
+                              %c.27.i40 = const bool true
+                              yield %c.27.i40
+                            } else {
+                              %t.22.i40 = load i32, %p.i40 + 264
+                              %c.28.i40 = const i32 0
+                              %t.23.i40 = ge %t.22.i40, %c.28.i40
+                              %t.26.i40 = if %t.23.i40 -> (bool) {
+                                %t.24.i40 = load u32, %p.i40 + 224
+                                %r.17.i40 = call @Grammar.col(%p.i40, %t.24.i40) -> (i32)
+                                %t.25.i40 = gt %r.17.i40, %c.28.i40
+                                yield %t.25.i40
+                              } else {
+                                yield %c.4.i40
+                              }
+                              yield %t.26.i40
+                            }
+                            yield %t.27.i40
+                          } else {
+                            yield %c.4.i40
+                          }
+                          yield %t.28.i40, %t.12.i40
+                        } else {
+                          yield %c.4.i40, %t.12.i40
+                        }
+                        next %turns.2.i40 while %more.i40
+                      }
+                      yield
+                    }
+                    %c.29.i40 = const i32 0
+                    store %c.29.i40, %p.i40 + 276
+                    %c.30.i40 = const u8 8
+                    %c.2.i1.i22.i40 = const u8 0
+                    %r.i1.i22.i40 = call @Grammar.expect_as(%p.i40, %c.30.i40, %c.2.i1.i22.i40) -> (bool)
+                    %c.31.i40 = const u8 23
+                    call @Grammar.close(%p.i40, %t.i40, %c.31.i40)
                     yield
                   } else {
-                    %p.24 = address @Grammar.'text656771905e1ef731
-                    %c.66 = const u64 7
-                    %r.i42 = call @Views.equal(%r.32, %r.33, %p.24, %c.66) -> (bool)
-                    if guessed %r.i42 {
-                      %p.i43 = offset %p + 0 holds 312
-                      %c.i43 = const u32 0
-                      %t.i43 = load u32, %p.i43 + 228
-                      call @Grammar.take(%p.i43)
-                      %c.2.i43 = const u8 17
-                      call @Grammar.name(%p.i43, %c.2.i43)
-                      %c.3.i43 = const u8 3
-                      %c.i1.i43 = const u32 0
-                      %t.i1.i1.i43 = load u32, %p.i43 + 224
-                      %c.i44 = const u32 0
-                      %c.2.i44 = const u8 0
-                      %t.i44 = load ptr, %p.i43 + 16
-                      %t.2.i44 = load u64, %p.i43 + 24
-                      %t.3.i44 = prove %t.2.i44, 0, 153391689
-                      %t.4.i44 = wrap u32, %t.3.i44
-                      %t.5.i44 = lt %t.i1.i1.i43, %t.4.i44
-                      %left.i44, %result.i44 = if guessed %t.5.i44 -> (u32, u8) {
-                        %t.6.i44 = convert u64, %t.i1.i1.i43
-                        %p.2.i44 = index %t.i44, %t.6.i44, 28
-                        %t.7.i44 = load u8, %p.2.i44 + 0
-                        %c.6.i44 = const u32 3
-                        yield %c.6.i44, %t.7.i44
-                      } else {
-                        yield %c.i44, %c.2.i44
-                      }
-                      %here.i44 = eq %left.i44, %c.i44
-                      %result.8.i44 = if %here.i44 -> (u8) {
-                        %c.i2.i44 = const u8 0
-                        yield %c.i2.i44
-                      } else {
-                        yield %result.i44
-                      }
-                      %t.i1.i43 = ne %result.8.i44, %c.3.i43
-                      %left.i1.i43 = if %t.i1.i43 -> (u32) {
-                        %c.3.i1.i43 = const u32 3
-                        yield %c.3.i1.i43
-                      } else {
-                        yield %c.i1.i43
-                      }
-                      %here.i1.i43 = eq %left.i1.i43, %c.i1.i43
-                      if %here.i1.i43 {
-                        call @Grammar.take(%p.i43)
-                        yield
-                      }
-                      %c.4.i43 = const bool false
-                      %c.5.i43 = const u8 7
-                      %c.2.i1.i2.i43 = const u8 0
-                      %r.i1.i2.i43 = call @Grammar.expect_as(%p.i43, %c.5.i43, %c.2.i1.i2.i43) -> (bool)
-                      %t.i3.i43 = load u32, %p.i43 + 224
-                      %c.i45 = const u32 0
-                      %c.2.i45 = const u8 0
-                      %t.i45 = load ptr, %p.i43 + 16
-                      %t.2.i45 = load u64, %p.i43 + 24
-                      %t.3.i45 = prove %t.2.i45, 0, 153391689
-                      %t.4.i45 = wrap u32, %t.3.i45
-                      %t.5.i45 = lt %t.i3.i43, %t.4.i45
-                      %left.i45, %result.i45 = if guessed %t.5.i45 -> (u32, u8) {
-                        %t.6.i45 = convert u64, %t.i3.i43
-                        %p.2.i45 = index %t.i45, %t.6.i45, 28
-                        %t.7.i45 = load u8, %p.2.i45 + 0
-                        %c.6.i45 = const u32 3
-                        yield %c.6.i45, %t.7.i45
-                      } else {
-                        yield %c.i45, %c.2.i45
-                      }
-                      %here.i45 = eq %left.i45, %c.i45
-                      %result.8.i45 = if %here.i45 -> (u8) {
-                        %c.i2.i45 = const u8 0
-                        yield %c.i2.i45
-                      } else {
-                        yield %result.i45
-                      }
-                      %c.6.i43 = const u8 0
-                      %t.2.i43 = ne %result.8.i45, %c.6.i43
-                      %t.10.i43 = if %t.2.i43 -> (bool) {
-                        %t.i4.i43 = load u32, %p.i43 + 224
-                        %c.i46 = const u32 0
-                        %c.2.i46 = const u8 0
-                        %t.i46 = load ptr, %p.i43 + 16
-                        %t.2.i46 = load u64, %p.i43 + 24
-                        %t.3.i46 = prove %t.2.i46, 0, 153391689
-                        %t.4.i46 = wrap u32, %t.3.i46
-                        %t.5.i46 = lt %t.i4.i43, %t.4.i46
-                        %left.i46, %result.i46 = if guessed %t.5.i46 -> (u32, u8) {
-                          %t.6.i46 = convert u64, %t.i4.i43
-                          %p.2.i46 = index %t.i46, %t.6.i46, 28
-                          %t.7.i46 = load u8, %p.2.i46 + 0
-                          %c.6.i46 = const u32 3
-                          yield %c.6.i46, %t.7.i46
-                        } else {
-                          yield %c.i46, %c.2.i46
-                        }
-                        %here.i46 = eq %left.i46, %c.i46
-                        %result.8.i46 = if %here.i46 -> (u8) {
-                          %c.i2.i46 = const u8 0
-                          yield %c.i2.i46
-                        } else {
-                          yield %result.i46
-                        }
-                        %c.7.i43 = const u8 8
-                        %t.3.i43 = ne %result.8.i46, %c.7.i43
-                        %t.9.i43 = if %t.3.i43 -> (bool) {
-                          %c.8.i43 = const bool true
-                          yield %c.8.i43
-                        } else {
-                          %t.4.i43 = load i32, %p.i43 + 264
-                          %c.9.i43 = const i32 0
-                          %t.5.i43 = ge %t.4.i43, %c.9.i43
-                          %t.8.i43 = if %t.5.i43 -> (bool) {
-                            %t.6.i43 = load u32, %p.i43 + 224
-                            %r.4.i43 = call @Grammar.col(%p.i43, %t.6.i43) -> (i32)
-                            %t.7.i43 = gt %r.4.i43, %c.9.i43
-                            yield %t.7.i43
-                          } else {
-                            yield %c.4.i43
-                          }
-                          yield %t.8.i43
-                        }
-                        yield %t.9.i43
-                      } else {
-                        yield %c.4.i43
-                      }
-                      if %t.10.i43 {
-                        %turns.3.i43 = loop bound 4294967296 ends carry(%turns.i43: u32 = %c.i43) -> (u32) {
-                          %c.10.i43 = const u32 4294967295
-                          %t.11.i43 = eq %turns.i43, %c.10.i43
-                          if %t.11.i43 {
-                            %p.2.i43 = address @Grammar.'textfa3d19ec7b2773e6
-                            fault %p.2.i43
-                            yield
-                          }
-                          %c.11.i43 = const u32 1
-                          %t.12.i43 = add.wrap %turns.i43, %c.11.i43
-                          %p.3.i43 = address @Grammar.'text0f1e18bb4143dc4b
-                          %c.12.i43 = const u64 2
-                          %r.i5.i43, %r.2.i5.i43 = call @Grammar.cw(%p.i43) -> (ptr, u64)
-                          %r.i1.i5.i43 = call @Views.equal(%r.i5.i43, %r.2.i5.i43, %p.3.i43, %c.12.i43) -> (bool)
-                          %t.13.i43 = not %r.i1.i5.i43
-                          %t.15.i43 = if %t.13.i43 -> (bool) {
-                            %p.4.i43 = address @Grammar.'textf013c3393a9f9e11
-                            %c.13.i43 = const u64 10
-                            %r.i6.i43, %r.2.i6.i43 = call @Grammar.cw(%p.i43) -> (ptr, u64)
-                            %r.i1.i6.i43 = call @Views.equal(%r.i6.i43, %r.2.i6.i43, %p.4.i43, %c.13.i43) -> (bool)
-                            %t.14.i43 = not %r.i1.i6.i43
-                            yield %t.14.i43
-                          } else {
-                            yield %c.4.i43
-                          }
-                          %left.6.i43 = if guessed %t.15.i43 -> (u32) {
-                            %r.7.i43 = call @Grammar.starts_item(%p.i43) -> (bool)
-                            %left.2.i43 = if guessed %r.7.i43 -> (u32) {
-                              %c.14.i43 = const u32 2
-                              yield %c.14.i43
-                            } else {
-                              yield %c.i43
-                            }
-                            %here.i43 = eq %left.2.i43, %c.i43
-                            %left.5.i43 = if %here.i43 -> (u32) {
-                              %t.i7.i43 = load u32, %p.i43 + 224
-                              %t.2.i7.i43 = add.wrap %t.i7.i43, %c.11.i43
-                              %c.i8.i43 = const u32 0
-                              %c.2.i8.i43 = const u8 0
-                              %t.i8.i43 = load ptr, %p.i43 + 16
-                              %t.2.i8.i43 = load u64, %p.i43 + 24
-                              %t.3.i8.i43 = prove %t.2.i8.i43, 0, 153391689
-                              %t.4.i8.i43 = wrap u32, %t.3.i8.i43
-                              %t.5.i8.i43 = lt %t.2.i7.i43, %t.4.i8.i43
-                              %left.i8.i43, %result.i8.i43 = if guessed %t.5.i8.i43 -> (u32, u8) {
-                                %t.6.i8.i43 = convert u64, %t.2.i7.i43
-                                %p.2.i8.i43 = index %t.i8.i43, %t.6.i8.i43, 28
-                                %t.7.i8.i43 = load u8, %p.2.i8.i43 + 0
-                                %c.6.i8.i43 = const u32 3
-                                yield %c.6.i8.i43, %t.7.i8.i43
-                              } else {
-                                yield %c.i8.i43, %c.2.i8.i43
-                              }
-                              %here.i8.i43 = eq %left.i8.i43, %c.i8.i43
-                              %result.8.i8.i43 = if %here.i8.i43 -> (u8) {
-                                %c.i2.i8.i43 = const u8 0
-                                yield %c.i2.i8.i43
-                              } else {
-                                yield %result.i8.i43
-                              }
-                              %c.15.i43 = const u8 1
-                              %t.16.i43 = eq %result.8.i8.i43, %c.15.i43
-                              %t.17.i43 = if %t.16.i43 -> (bool) {
-                                %c.16.i43 = const u32 32768
-                                %c.17.i43 = const u8 75
-                                %c.i9.i43 = const bool false
-                                %t.i1.i9.i43 = load u32, %p.i43 + 224
-                                %c.i10.i43 = const u32 0
-                                %c.2.i10.i43 = const u8 0
-                                %t.i10.i43 = load ptr, %p.i43 + 16
-                                %t.2.i10.i43 = load u64, %p.i43 + 24
-                                %t.3.i10.i43 = prove %t.2.i10.i43, 0, 153391689
-                                %t.4.i10.i43 = wrap u32, %t.3.i10.i43
-                                %t.5.i10.i43 = lt %t.i1.i9.i43, %t.4.i10.i43
-                                %left.i10.i43, %result.i10.i43 = if guessed %t.5.i10.i43 -> (u32, u8) {
-                                  %t.6.i10.i43 = convert u64, %t.i1.i9.i43
-                                  %p.2.i10.i43 = index %t.i10.i43, %t.6.i10.i43, 28
-                                  %t.7.i10.i43 = load u8, %p.2.i10.i43 + 0
-                                  %c.6.i10.i43 = const u32 3
-                                  yield %c.6.i10.i43, %t.7.i10.i43
-                                } else {
-                                  yield %c.i10.i43, %c.2.i10.i43
-                                }
-                                %here.i10.i43 = eq %left.i10.i43, %c.i10.i43
-                                %result.8.i10.i43 = if %here.i10.i43 -> (u8) {
-                                  %c.i2.i10.i43 = const u8 0
-                                  yield %c.i2.i10.i43
-                                } else {
-                                  yield %result.i10.i43
-                                }
-                                %c.2.i9.i43 = const u8 1
-                                %t.i9.i43 = eq %result.8.i10.i43, %c.2.i9.i43
-                                %t.2.i9.i43 = if %t.i9.i43 -> (bool) {
-                                  %r.2.i9.i43, %r.3.i9.i43 = call @Grammar.cw(%p.i43) -> (ptr, u64)
-                                  %c.i2.i9.i43 = const u8 0
-                                  %r.i2.i9.i43 = call @Grammar.nearest_match(%r.2.i9.i43, %r.3.i9.i43, %c.16.i43, %c.i2.i9.i43) -> (u8)
-                                  %r.5.i9.i43 = call @Grammar.slip_near(%p.i43, %r.i2.i9.i43, %c.17.i43) -> (bool)
-                                  yield %r.5.i9.i43
-                                } else {
-                                  yield %c.i9.i43
-                                }
-                                yield %t.2.i9.i43
-                              } else {
-                                yield %c.4.i43
-                              }
-                              %left.3.i43 = if guessed %t.17.i43 -> (u32) {
-                                yield %c.11.i43
-                              } else {
-                                yield %left.2.i43
-                              }
-                              %here.2.i43 = eq %left.3.i43, %c.i43
-                              %left.4.i43 = if %here.2.i43 -> (u32) {
-                                %c.i11.i43 = const u8 3
-                                %t.2.i11.i43 = const u32 75
-                                %t.i1.i11.i43 = load u32, %p.i43 + 224
-                                %c.i12.i43 = const u32 0
-                                %t.i12.i43 = load ptr, %p.i43 + 16
-                                %t.2.i12.i43 = load u64, %p.i43 + 24
-                                %t.3.i12.i43 = prove %t.2.i12.i43, 0, 153391689
-                                %t.4.i12.i43 = wrap u32, %t.3.i12.i43
-                                %t.5.i12.i43 = lt %t.i1.i11.i43, %t.4.i12.i43
-                                %left.i12.i43, %result.2.i12.i43, %result.3.i12.i43 = if guessed %t.5.i12.i43 -> (u32, u32, u32) {
-                                  %t.6.i12.i43 = convert u64, %t.i1.i11.i43
-                                  %p.2.i12.i43 = index %t.i12.i43, %t.6.i12.i43, 28
-                                  %t.8.i12.i43 = load u32, %p.2.i12.i43 + 4
-                                  %t.9.i12.i43 = load u32, %p.2.i12.i43 + 8
-                                  %c.6.i12.i43 = const u32 3
-                                  yield %c.6.i12.i43, %t.8.i12.i43, %t.9.i12.i43
-                                } else {
-                                  yield %c.i12.i43, %c.i12.i43, %c.i12.i43
-                                }
-                                %here.i12.i43 = eq %left.i12.i43, %c.i12.i43
-                                %result.9.i12.i43, %result.10.i12.i43 = if %here.i12.i43 -> (u32, u32) {
-                                  %t.14.i12.i43 = gt %t.4.i12.i43, %c.i12.i43
-                                  %t.24.i12.i43 = if guessed %t.14.i12.i43 -> (u32) {
-                                    %c.7.i12.i43 = const u32 1
-                                    %t.15.i12.i43 = sub %t.4.i12.i43, %c.7.i12.i43
-                                    %t.16.i12.i43 = convert u64, %t.15.i12.i43
-                                    %p.3.i12.i43 = index %t.i12.i43, %t.16.i12.i43, 28
-                                    %t.18.i12.i43 = load u32, %p.3.i12.i43 + 4
-                                    %t.19.i12.i43 = load u32, %p.3.i12.i43 + 8
-                                    %t.i1.i12.i43 = add.wrap %t.18.i12.i43, %t.19.i12.i43
-                                    yield %t.i1.i12.i43
-                                  } else {
-                                    yield %c.i12.i43
-                                  }
-                                  %c.2.i2.i12.i43 = const u32 0
-                                  yield %t.24.i12.i43, %c.2.i2.i12.i43
-                                } else {
-                                  yield %result.2.i12.i43, %result.3.i12.i43
-                                }
-                                %c.2.i1.i11.i43 = const u32 0
-                                %c.4.i1.i11.i43 = const u8 12
-                                %t.i1.i1.i11.i43 = add.wrap %result.9.i12.i43, %result.10.i12.i43
-                                call @Grammar.report_of(%p.i43, %c.4.i1.i11.i43, %c.i11.i43, %result.9.i12.i43, %t.i1.i1.i11.i43, %t.2.i11.i43, %c.2.i1.i11.i43)
-                                %t.2.i1.i11.i43 = load u32, %p.i43 + 228
-                                call @Grammar.take(%p.i43)
-                                %c.5.i1.i11.i43 = const u8 94
-                                call @Grammar.close(%p.i43, %t.2.i1.i11.i43, %c.5.i1.i11.i43)
-                                yield %c.11.i43
-                              } else {
-                                yield %left.3.i43
-                              }
-                              yield %left.4.i43
-                            } else {
-                              yield %left.2.i43
-                            }
-                            yield %left.5.i43
-                          } else {
-                            yield %c.i43
-                          }
-                          %here.3.i43 = eq %left.6.i43, %c.i43
-                          if %here.3.i43 {
-                            %t.18.i43 = load u32, %p.i43 + 228
-                            %c.19.i43 = const i32 2
-                            call @Grammar.resume(%p.i43, %c.19.i43)
-                            %c.20.i43 = const u8 19
-                            call @Grammar.p_fn_hdr(%p.i43, %c.20.i43)
-                            %c.i13.i43 = const bool false
-                            call @Grammar.parameters(%p.i43, %c.i13.i43)
-                            call @Grammar.p_result(%p.i43)
-                            %p.5.i43 = address @Grammar.'textf4bf9f7fcbedaba0
-                            %r.i14.i43, %r.2.i14.i43 = call @Grammar.cw(%p.i43) -> (ptr, u64)
-                            %r.i1.i14.i43 = call @Views.equal(%r.i14.i43, %r.2.i14.i43, %p.5.i43, %c.12.i43) -> (bool)
-                            if guessed %r.i1.i14.i43 {
-                              call @Grammar.take(%p.i43)
-                              %c.21.i43 = const u8 64
-                              %r.11.i43 = call @Grammar.expect_as(%p.i43, %c.3.i43, %c.21.i43) -> (bool)
-                              yield
-                            }
-                            %p.6.i43 = address @Grammar.'text5ca4f3850ccc331a
-                            %c.22.i43 = const u64 7
-                            %r.i15.i43, %r.2.i15.i43 = call @Grammar.cw(%p.i43) -> (ptr, u64)
-                            %r.i1.i15.i43 = call @Views.equal(%r.i15.i43, %r.2.i15.i43, %p.6.i43, %c.22.i43) -> (bool)
-                            if guessed %r.i1.i15.i43 {
-                              call @Grammar.take(%p.i43)
-                              %c.23.i43 = const u8 65
-                              %r.13.i43 = call @Grammar.expect_as(%p.i43, %c.3.i43, %c.23.i43) -> (bool)
-                              yield
-                            }
-                            %t.i16.i43 = load u32, %p.i43 + 224
-                            %c.i17.i43 = const u32 0
-                            %c.2.i17.i43 = const u8 0
-                            %t.i17.i43 = load ptr, %p.i43 + 16
-                            %t.2.i17.i43 = load u64, %p.i43 + 24
-                            %t.3.i17.i43 = prove %t.2.i17.i43, 0, 153391689
-                            %t.4.i17.i43 = wrap u32, %t.3.i17.i43
-                            %t.5.i17.i43 = lt %t.i16.i43, %t.4.i17.i43
-                            %left.i17.i43, %result.i17.i43 = if guessed %t.5.i17.i43 -> (u32, u8) {
-                              %t.6.i17.i43 = convert u64, %t.i16.i43
-                              %p.2.i17.i43 = index %t.i17.i43, %t.6.i17.i43, 28
-                              %t.7.i17.i43 = load u8, %p.2.i17.i43 + 0
-                              %c.6.i17.i43 = const u32 3
-                              yield %c.6.i17.i43, %t.7.i17.i43
-                            } else {
-                              yield %c.i17.i43, %c.2.i17.i43
-                            }
-                            %here.i17.i43 = eq %left.i17.i43, %c.i17.i43
-                            %result.8.i17.i43 = if %here.i17.i43 -> (u8) {
-                              %c.i2.i17.i43 = const u8 0
-                              yield %c.i2.i17.i43
-                            } else {
-                              yield %result.i17.i43
-                            }
-                            %t.19.i43 = eq %result.8.i17.i43, %c.5.i43
-                            if %t.19.i43 {
-                              call @Grammar.block(%p.i43)
-                              yield
-                            }
-                            %c.24.i43 = const u8 24
-                            call @Grammar.close(%p.i43, %t.18.i43, %c.24.i43)
-                            call @Grammar.extra_rb(%p.i43)
-                            yield
-                          }
-                          %c.25.i43 = const u32 2
-                          %stays.i43 = lt %left.6.i43, %c.25.i43
-                          %more.i43, %turns.2.i43 = if %stays.i43 -> (bool, u32) {
-                            %t.i18.i43 = load u32, %p.i43 + 224
-                            %c.i19.i43 = const u32 0
-                            %c.2.i19.i43 = const u8 0
-                            %t.i19.i43 = load ptr, %p.i43 + 16
-                            %t.2.i19.i43 = load u64, %p.i43 + 24
-                            %t.3.i19.i43 = prove %t.2.i19.i43, 0, 153391689
-                            %t.4.i19.i43 = wrap u32, %t.3.i19.i43
-                            %t.5.i19.i43 = lt %t.i18.i43, %t.4.i19.i43
-                            %left.i19.i43, %result.i19.i43 = if guessed %t.5.i19.i43 -> (u32, u8) {
-                              %t.6.i19.i43 = convert u64, %t.i18.i43
-                              %p.2.i19.i43 = index %t.i19.i43, %t.6.i19.i43, 28
-                              %t.7.i19.i43 = load u8, %p.2.i19.i43 + 0
-                              %c.6.i19.i43 = const u32 3
-                              yield %c.6.i19.i43, %t.7.i19.i43
-                            } else {
-                              yield %c.i19.i43, %c.2.i19.i43
-                            }
-                            %here.i19.i43 = eq %left.i19.i43, %c.i19.i43
-                            %result.8.i19.i43 = if %here.i19.i43 -> (u8) {
-                              %c.i2.i19.i43 = const u8 0
-                              yield %c.i2.i19.i43
-                            } else {
-                              yield %result.i19.i43
-                            }
-                            %t.20.i43 = ne %result.8.i19.i43, %c.6.i43
-                            %t.28.i43 = if %t.20.i43 -> (bool) {
-                              %t.i20.i43 = load u32, %p.i43 + 224
-                              %c.i21.i43 = const u32 0
-                              %c.2.i21.i43 = const u8 0
-                              %t.i21.i43 = load ptr, %p.i43 + 16
-                              %t.2.i21.i43 = load u64, %p.i43 + 24
-                              %t.3.i21.i43 = prove %t.2.i21.i43, 0, 153391689
-                              %t.4.i21.i43 = wrap u32, %t.3.i21.i43
-                              %t.5.i21.i43 = lt %t.i20.i43, %t.4.i21.i43
-                              %left.i21.i43, %result.i21.i43 = if guessed %t.5.i21.i43 -> (u32, u8) {
-                                %t.6.i21.i43 = convert u64, %t.i20.i43
-                                %p.2.i21.i43 = index %t.i21.i43, %t.6.i21.i43, 28
-                                %t.7.i21.i43 = load u8, %p.2.i21.i43 + 0
-                                %c.6.i21.i43 = const u32 3
-                                yield %c.6.i21.i43, %t.7.i21.i43
-                              } else {
-                                yield %c.i21.i43, %c.2.i21.i43
-                              }
-                              %here.i21.i43 = eq %left.i21.i43, %c.i21.i43
-                              %result.8.i21.i43 = if %here.i21.i43 -> (u8) {
-                                %c.i2.i21.i43 = const u8 0
-                                yield %c.i2.i21.i43
-                              } else {
-                                yield %result.i21.i43
-                              }
-                              %c.26.i43 = const u8 8
-                              %t.21.i43 = ne %result.8.i21.i43, %c.26.i43
-                              %t.27.i43 = if %t.21.i43 -> (bool) {
-                                %c.27.i43 = const bool true
-                                yield %c.27.i43
-                              } else {
-                                %t.22.i43 = load i32, %p.i43 + 264
-                                %c.28.i43 = const i32 0
-                                %t.23.i43 = ge %t.22.i43, %c.28.i43
-                                %t.26.i43 = if %t.23.i43 -> (bool) {
-                                  %t.24.i43 = load u32, %p.i43 + 224
-                                  %r.17.i43 = call @Grammar.col(%p.i43, %t.24.i43) -> (i32)
-                                  %t.25.i43 = gt %r.17.i43, %c.28.i43
-                                  yield %t.25.i43
-                                } else {
-                                  yield %c.4.i43
-                                }
-                                yield %t.26.i43
-                              }
-                              yield %t.27.i43
-                            } else {
-                              yield %c.4.i43
-                            }
-                            yield %t.28.i43, %t.12.i43
-                          } else {
-                            yield %c.4.i43, %t.12.i43
-                          }
-                          next %turns.2.i43 while %more.i43
-                        }
-                        yield
-                      }
-                      %c.29.i43 = const i32 0
-                      store %c.29.i43, %p.i43 + 276
-                      %c.30.i43 = const u8 8
-                      %c.2.i1.i22.i43 = const u8 0
-                      %r.i1.i22.i43 = call @Grammar.expect_as(%p.i43, %c.30.i43, %c.2.i1.i22.i43) -> (bool)
-                      %c.31.i43 = const u8 23
-                      call @Grammar.close(%p.i43, %t.i43, %c.31.i43)
+                    %p.24 = address @Grammar.'text923fe53966c6cd93
+                    %r.i44 = call @Views.equal(%r.32, %r.33, %p.24, %c.43) -> (bool)
+                    if guessed %r.i44 {
+                      call @Grammar.take(%p)
+                      %c.i45 = const bool false
+                      call @Grammar.parameters(%p, %c.i45)
+                      call @Grammar.p_result(%p)
+                      call @Grammar.block(%p)
+                      %c.63 = const u8 26
+                      call @Grammar.close(%p, %t.40, %c.63)
                       yield
                     } else {
-                      %p.25 = address @Grammar.'text923fe53966c6cd93
-                      %r.i47 = call @Views.equal(%r.32, %r.33, %p.25, %c.43) -> (bool)
-                      if guessed %r.i47 {
-                        call @Grammar.take(%p)
-                        %c.i48 = const bool false
-                        call @Grammar.parameters(%p, %c.i48)
-                        call @Grammar.p_result(%p)
-                        call @Grammar.block(%p)
-                        %c.67 = const u8 26
-                        call @Grammar.close(%p, %t.40, %c.67)
+                      %p.25 = address @Grammar.'textd74ff0ee8da3b980
+                      %c.64 = const u64 4
+                      %r.i46 = call @Views.equal(%r.32, %r.33, %p.25, %c.64) -> (bool)
+                      if guessed %r.i46 {
+                        %p.i47 = offset %p + 0 holds 312
+                        %t.i47 = load u32, %p.i47 + 228
+                        %c.i47 = const u32 0
+                        call @Grammar.take(%p.i47)
+                        %c.2.i47 = const u8 20
+                        call @Grammar.name(%p.i47, %c.2.i47)
+                        %c.3.i47 = const u8 12
+                        %c.2.i1.i1.i47 = const u8 0
+                        %r.i1.i1.i47 = call @Grammar.expect_as(%p.i47, %c.3.i47, %c.2.i1.i1.i47) -> (bool)
+                        %c.4.i47 = const u8 21
+                        call @Grammar.name(%p.i47, %c.4.i47)
+                        %c.5.i47 = const bool false
+                        call @Grammar.arguments(%p.i47, %c.5.i47)
+                        %c.6.i47 = const u8 7
+                        %c.2.i1.i2.i47 = const u8 0
+                        %r.i1.i2.i47 = call @Grammar.expect_as(%p.i47, %c.6.i47, %c.2.i1.i2.i47) -> (bool)
+                        %t.i3.i47 = load u32, %p.i47 + 224
+                        %c.i48 = const u32 0
+                        %c.2.i48 = const u8 0
+                        %t.i48 = load ptr, %p.i47 + 16
+                        %t.2.i48 = load u64, %p.i47 + 24
+                        %t.3.i48 = prove %t.2.i48, 0, 153391689
+                        %t.4.i48 = wrap u32, %t.3.i48
+                        %t.5.i48 = lt %t.i3.i47, %t.4.i48
+                        %left.i48, %result.i48 = if guessed %t.5.i48 -> (u32, u8) {
+                          %t.6.i48 = convert u64, %t.i3.i47
+                          %p.2.i48 = index %t.i48, %t.6.i48, 28
+                          %t.7.i48 = load u8, %p.2.i48 + 0
+                          %c.6.i48 = const u32 3
+                          yield %c.6.i48, %t.7.i48
+                        } else {
+                          yield %c.i48, %c.2.i48
+                        }
+                        %here.i48 = eq %left.i48, %c.i48
+                        %result.8.i48 = if %here.i48 -> (u8) {
+                          %c.i2.i48 = const u8 0
+                          yield %c.i2.i48
+                        } else {
+                          yield %result.i48
+                        }
+                        %c.7.i47 = const u8 0
+                        %t.2.i47 = ne %result.8.i48, %c.7.i47
+                        %t.4.i47 = if %t.2.i47 -> (bool) {
+                          %t.i4.i47 = load u32, %p.i47 + 224
+                          %c.i49 = const u32 0
+                          %c.2.i49 = const u8 0
+                          %t.i49 = load ptr, %p.i47 + 16
+                          %t.2.i49 = load u64, %p.i47 + 24
+                          %t.3.i49 = prove %t.2.i49, 0, 153391689
+                          %t.4.i49 = wrap u32, %t.3.i49
+                          %t.5.i49 = lt %t.i4.i47, %t.4.i49
+                          %left.i49, %result.i49 = if guessed %t.5.i49 -> (u32, u8) {
+                            %t.6.i49 = convert u64, %t.i4.i47
+                            %p.2.i49 = index %t.i49, %t.6.i49, 28
+                            %t.7.i49 = load u8, %p.2.i49 + 0
+                            %c.6.i49 = const u32 3
+                            yield %c.6.i49, %t.7.i49
+                          } else {
+                            yield %c.i49, %c.2.i49
+                          }
+                          %here.i49 = eq %left.i49, %c.i49
+                          %result.8.i49 = if %here.i49 -> (u8) {
+                            %c.i2.i49 = const u8 0
+                            yield %c.i2.i49
+                          } else {
+                            yield %result.i49
+                          }
+                          %c.8.i47 = const u8 8
+                          %t.3.i47 = ne %result.8.i49, %c.8.i47
+                          yield %t.3.i47
+                        } else {
+                          yield %c.5.i47
+                        }
+                        %t.6.i47 = if %t.4.i47 -> (bool) {
+                          %r.3.i47 = call @Grammar.starts_item(%p.i47) -> (bool)
+                          %t.5.i47 = not %r.3.i47
+                          yield %t.5.i47
+                        } else {
+                          yield %c.5.i47
+                        }
+                        if %t.6.i47 {
+                          %turns.5.i47 = loop bound 4294967296 ends carry(%turns.i47: u32 = %c.i47) -> (u32) {
+                            %c.9.i47 = const u32 4294967295
+                            %t.7.i47 = eq %turns.i47, %c.9.i47
+                            if %t.7.i47 {
+                              %p.2.i47 = address @Grammar.'textb55d64b19cabc0f1
+                              fault %p.2.i47
+                              yield
+                            }
+                            %c.10.i47 = const u32 1
+                            %t.8.i47 = add.wrap %turns.i47, %c.10.i47
+                            %t.9.i47 = load u32, %p.i47 + 228
+                            %c.11.i47 = const i32 2
+                            store %c.11.i47, %p.i47 + 276
+                            call @Grammar.resume(%p.i47, %c.11.i47)
+                            call @Grammar.once(%p.i47)
+                            %r.4.i47, %r.5.i47 = call @Grammar.cw(%p.i47) -> (ptr, u64)
+                            %t.i5.i47 = load u32, %p.i47 + 224
+                            %t.2.i5.i47 = add.wrap %t.i5.i47, %c.10.i47
+                            %r.i1.i5.i47, %r.2.i1.i5.i47, %r.3.i1.i5.i47, %r.4.i1.i5.i47, %r.5.i1.i5.i47, %r.6.i1.i5.i47, %r.7.i1.i5.i47 = call @Grammar.tok(%p.i47, %t.2.i5.i47) -> (u8, u32, u32, u32, u32, u32, bool)
+                            %c.14.i47 = const u32 2048
+                            %r.7.i47 = call @Grammar.kw_has(%r.4.i47, %r.5.i47, %c.14.i47) -> (bool)
+                            %t.10.i47 = not %r.7.i47
+                            %c.15.i47 = const u8 5
+                            %t.11.i47 = eq %r.i1.i5.i47, %c.15.i47
+                            %c.16.i47 = const u8 18
+                            %t.12.i47 = eq %r.i1.i5.i47, %c.16.i47
+                            %t.13.i47 = or %t.11.i47, %t.12.i47
+                            %c.17.i47 = const u8 2
+                            %t.14.i47 = eq %r.i1.i5.i47, %c.17.i47
+                            %t.15.i47 = or %t.13.i47, %t.14.i47
+                            %t.16.i47 = and %t.10.i47, %t.15.i47
+                            %w.i47, %w.2.i47 = if guessed %t.16.i47 -> (ptr, u64) {
+                              %c.18.i47 = const u8 83
+                              %t.i1.i6.i47 = load u32, %p.i47 + 224
+                              %r.i1.i1.i6.i47, %r.2.i1.i1.i6.i47, %r.3.i1.i1.i6.i47, %r.4.i1.i1.i6.i47, %r.5.i1.i1.i6.i47, %r.6.i1.i1.i6.i47, %r.7.i1.i1.i6.i47 = call @Grammar.tok(%p.i47, %t.i1.i6.i47) -> (u8, u32, u32, u32, u32, u32, bool)
+                              %c.2.i6.i47 = const u8 1
+                              %t.i6.i47 = eq %r.i1.i1.i6.i47, %c.2.i6.i47
+                              if %t.i6.i47 {
+                                %r.2.i6.i47, %r.3.i6.i47 = call @Grammar.cw(%p.i47) -> (ptr, u64)
+                                %c.i2.i6.i47 = const u8 0
+                                %r.i2.i6.i47 = call @Grammar.nearest_match(%r.2.i6.i47, %r.3.i6.i47, %c.14.i47, %c.i2.i6.i47) -> (u8)
+                                %r.5.i6.i47 = call @Grammar.slip_near(%p.i47, %r.i2.i6.i47, %c.18.i47) -> (bool)
+                                yield
+                              }
+                              %r.9.i47, %r.10.i47 = call @Grammar.cw(%p.i47) -> (ptr, u64)
+                              yield %r.9.i47, %r.10.i47
+                            } else {
+                              yield %r.4.i47, %r.5.i47
+                            }
+                            %p.3.i47 = address @Grammar.'text6923dd1bc0460082
+                            %c.19.i47 = const u64 6
+                            %r.i7.i47 = call @Views.equal(%w.i47, %w.2.i47, %p.3.i47, %c.19.i47) -> (bool)
+                            if guessed %r.i7.i47 {
+                              call @Grammar.take(%p.i47)
+                              %c.i8.i47 = const bool false
+                              call @Grammar.parameters(%p.i47, %c.i8.i47)
+                              %c.2.i1.i9.i47 = const u8 0
+                              %r.i1.i9.i47 = call @Grammar.expect_as(%p.i47, %c.16.i47, %c.2.i1.i9.i47) -> (bool)
+                              call @Grammar.type_of(%p.i47, %c.5.i47)
+                              call @Grammar.block(%p.i47)
+                              %c.20.i47 = const u8 32
+                              call @Grammar.close(%p.i47, %t.9.i47, %c.20.i47)
+                              call @Grammar.extra_rb(%p.i47)
+                              yield
+                            } else {
+                              %p.4.i47 = address @Grammar.'texte1b683e26a3aad21
+                              %r.i10.i47 = call @Views.equal(%w.i47, %w.2.i47, %p.4.i47, %c.19.i47) -> (bool)
+                              %t.17.i47 = if %r.i10.i47 -> (bool) {
+                                %c.21.i47 = const bool true
+                                yield %c.21.i47
+                              } else {
+                                %p.5.i47 = address @Grammar.'text7587669ca42e19e8
+                                %c.22.i47 = const u64 8
+                                %r.i11.i47 = call @Views.equal(%w.i47, %w.2.i47, %p.5.i47, %c.22.i47) -> (bool)
+                                yield %r.i11.i47
+                              }
+                              if guessed %t.17.i47 {
+                                %p.6.i47 = address @Grammar.'texte1b683e26a3aad21
+                                %r.i12.i47 = call @Views.equal(%w.i47, %w.2.i47, %p.6.i47, %c.19.i47) -> (bool)
+                                call @Grammar.take(%p.i47)
+                                %t.i13.i47 = load u32, %p.i47 + 224
+                                %r.i1.i13.i47, %r.2.i1.i13.i47, %r.3.i1.i13.i47, %r.4.i1.i13.i47, %r.5.i1.i13.i47, %r.6.i1.i13.i47, %r.7.i1.i13.i47 = call @Grammar.tok(%p.i47, %t.i13.i47) -> (u8, u32, u32, u32, u32, u32, bool)
+                                %t.18.i47 = eq %r.i1.i13.i47, %c.15.i47
+                                %t.19.i47 = or %t.18.i47, %r.i12.i47
+                                if guessed %t.19.i47 {
+                                  %c.i14.i47 = const bool false
+                                  call @Grammar.parameters(%p.i47, %c.i14.i47)
+                                  yield
+                                }
+                                %c.2.i1.i15.i47 = const u8 0
+                                %r.i1.i15.i47 = call @Grammar.expect_as(%p.i47, %c.16.i47, %c.2.i1.i15.i47) -> (bool)
+                                %t.20.i47 = if %r.i12.i47 -> (bool) {
+                                  %c.i16.i47 = const u32 0
+                                  %c.2.i16.i47 = const bool false
+                                  %t.i1.i16.i47 = load u32, %p.i47 + 224
+                                  %r.i1.i1.i16.i47, %r.2.i1.i1.i16.i47, %r.3.i1.i1.i16.i47, %r.4.i1.i1.i16.i47, %r.5.i1.i1.i16.i47, %r.6.i1.i1.i16.i47, %r.7.i1.i1.i16.i47 = call @Grammar.tok(%p.i47, %t.i1.i16.i47) -> (u8, u32, u32, u32, u32, u32, bool)
+                                  %t.i16.i47 = ne %r.i1.i1.i16.i47, %c.15.i47
+                                  %left.i16.i47, %result.i16.i47 = if %t.i16.i47 -> (u32, bool) {
+                                    %c.3.i16.i47 = const u32 3
+                                    yield %c.3.i16.i47, %c.2.i16.i47
+                                  } else {
+                                    yield %c.i16.i47, %c.2.i16.i47
+                                  }
+                                  %here.i16.i47 = eq %left.i16.i47, %c.i16.i47
+                                  %result.2.i16.i47 = if %here.i16.i47 -> (bool) {
+                                    call @Grammar.take(%p.i47)
+                                    %c.4.i16.i47 = const bool true
+                                    yield %c.4.i16.i47
+                                  } else {
+                                    yield %result.i16.i47
+                                  }
+                                  yield %result.2.i16.i47
+                                } else {
+                                  yield %c.5.i47
+                                }
+                                if guessed %t.20.i47 {
+                                  %c.23.i47 = const u8 22
+                                  call @Grammar.name(%p.i47, %c.23.i47)
+                                  %c.24.i47 = const u8 11
+                                  %c.i17.i47 = const u32 0
+                                  %c.2.i17.i47 = const bool false
+                                  %t.i1.i17.i47 = load u32, %p.i47 + 224
+                                  %r.i1.i1.i17.i47, %r.2.i1.i1.i17.i47, %r.3.i1.i1.i17.i47, %r.4.i1.i1.i17.i47, %r.5.i1.i1.i17.i47, %r.6.i1.i1.i17.i47, %r.7.i1.i1.i17.i47 = call @Grammar.tok(%p.i47, %t.i1.i17.i47) -> (u8, u32, u32, u32, u32, u32, bool)
+                                  %t.i17.i47 = ne %r.i1.i1.i17.i47, %c.24.i47
+                                  %left.i17.i47, %result.i17.i47 = if %t.i17.i47 -> (u32, bool) {
+                                    %c.3.i17.i47 = const u32 3
+                                    yield %c.3.i17.i47, %c.2.i17.i47
+                                  } else {
+                                    yield %c.i17.i47, %c.2.i17.i47
+                                  }
+                                  %here.i17.i47 = eq %left.i17.i47, %c.i17.i47
+                                  %result.2.i17.i47 = if %here.i17.i47 -> (bool) {
+                                    call @Grammar.take(%p.i47)
+                                    %c.4.i17.i47 = const bool true
+                                    yield %c.4.i17.i47
+                                  } else {
+                                    yield %result.i17.i47
+                                  }
+                                  %t.22.i47 = if %result.2.i17.i47 -> (bool) {
+                                    %t.i18.i47 = load u32, %p.i47 + 224
+                                    %r.i1.i18.i47, %r.2.i1.i18.i47, %r.3.i1.i18.i47, %r.4.i1.i18.i47, %r.5.i1.i18.i47, %r.6.i1.i18.i47, %r.7.i1.i18.i47 = call @Grammar.tok(%p.i47, %t.i18.i47) -> (u8, u32, u32, u32, u32, u32, bool)
+                                    %c.25.i47 = const u8 6
+                                    %t.21.i47 = ne %r.i1.i18.i47, %c.25.i47
+                                    yield %t.21.i47
+                                  } else {
+                                    yield %c.5.i47
+                                  }
+                                  if %t.22.i47 {
+                                    %turns.3.i47 = loop bound 4294967296 ends carry(%turns.2.i47: u32 = %c.i47) -> (u32) {
+                                      %t.23.i47 = eq %turns.2.i47, %c.9.i47
+                                      if %t.23.i47 {
+                                        %p.7.i47 = address @Grammar.'text44cb94ef85dde245
+                                        fault %p.7.i47
+                                        yield
+                                      }
+                                      %t.24.i47 = add.wrap %turns.2.i47, %c.10.i47
+                                      %t.25.i47 = load u32, %p.i47 + 228
+                                      %c.26.i47 = const u8 23
+                                      call @Grammar.name(%p.i47, %c.26.i47)
+                                      %c.2.i1.i19.i47 = const u8 0
+                                      %r.i1.i19.i47 = call @Grammar.expect_as(%p.i47, %c.3.i47, %c.2.i1.i19.i47) -> (bool)
+                                      call @Grammar.type_of(%p.i47, %c.5.i47)
+                                      call @Grammar.close(%p.i47, %t.25.i47, %c.23.i47)
+                                      %c.i20.i47 = const u32 0
+                                      %c.2.i20.i47 = const bool false
+                                      %t.i1.i20.i47 = load u32, %p.i47 + 224
+                                      %c.i21.i47 = const u32 0
+                                      %c.2.i21.i47 = const u8 0
+                                      %t.i21.i47 = load ptr, %p.i47 + 16
+                                      %t.2.i21.i47 = load u64, %p.i47 + 24
+                                      %t.3.i21.i47 = prove %t.2.i21.i47, 0, 153391689
+                                      %t.4.i21.i47 = wrap u32, %t.3.i21.i47
+                                      %t.5.i21.i47 = lt %t.i1.i20.i47, %t.4.i21.i47
+                                      %left.i21.i47, %result.i21.i47 = if guessed %t.5.i21.i47 -> (u32, u8) {
+                                        %t.6.i21.i47 = convert u64, %t.i1.i20.i47
+                                        %p.2.i21.i47 = index %t.i21.i47, %t.6.i21.i47, 28
+                                        %t.7.i21.i47 = load u8, %p.2.i21.i47 + 0
+                                        %c.6.i21.i47 = const u32 3
+                                        yield %c.6.i21.i47, %t.7.i21.i47
+                                      } else {
+                                        yield %c.i21.i47, %c.2.i21.i47
+                                      }
+                                      %here.i21.i47 = eq %left.i21.i47, %c.i21.i47
+                                      %result.8.i21.i47 = if %here.i21.i47 -> (u8) {
+                                        %c.i2.i21.i47 = const u8 0
+                                        yield %c.i2.i21.i47
+                                      } else {
+                                        yield %result.i21.i47
+                                      }
+                                      %t.i20.i47 = ne %result.8.i21.i47, %c.24.i47
+                                      %left.i20.i47, %result.i20.i47 = if %t.i20.i47 -> (u32, bool) {
+                                        %c.3.i20.i47 = const u32 3
+                                        yield %c.3.i20.i47, %c.2.i20.i47
+                                      } else {
+                                        yield %c.i20.i47, %c.2.i20.i47
+                                      }
+                                      %here.i20.i47 = eq %left.i20.i47, %c.i20.i47
+                                      %result.2.i20.i47 = if %here.i20.i47 -> (bool) {
+                                        call @Grammar.take(%p.i47)
+                                        %c.4.i20.i47 = const bool true
+                                        yield %c.4.i20.i47
+                                      } else {
+                                        yield %result.i20.i47
+                                      }
+                                      %t.27.i47 = if %result.2.i20.i47 -> (bool) {
+                                        %t.i22.i47 = load u32, %p.i47 + 224
+                                        %c.i23.i47 = const u32 0
+                                        %c.2.i23.i47 = const u8 0
+                                        %t.i23.i47 = load ptr, %p.i47 + 16
+                                        %t.2.i23.i47 = load u64, %p.i47 + 24
+                                        %t.3.i23.i47 = prove %t.2.i23.i47, 0, 153391689
+                                        %t.4.i23.i47 = wrap u32, %t.3.i23.i47
+                                        %t.5.i23.i47 = lt %t.i22.i47, %t.4.i23.i47
+                                        %left.i23.i47, %result.i23.i47 = if guessed %t.5.i23.i47 -> (u32, u8) {
+                                          %t.6.i23.i47 = convert u64, %t.i22.i47
+                                          %p.2.i23.i47 = index %t.i23.i47, %t.6.i23.i47, 28
+                                          %t.7.i23.i47 = load u8, %p.2.i23.i47 + 0
+                                          %c.6.i23.i47 = const u32 3
+                                          yield %c.6.i23.i47, %t.7.i23.i47
+                                        } else {
+                                          yield %c.i23.i47, %c.2.i23.i47
+                                        }
+                                        %here.i23.i47 = eq %left.i23.i47, %c.i23.i47
+                                        %result.8.i23.i47 = if %here.i23.i47 -> (u8) {
+                                          %c.i2.i23.i47 = const u8 0
+                                          yield %c.i2.i23.i47
+                                        } else {
+                                          yield %result.i23.i47
+                                        }
+                                        %c.27.i47 = const u8 6
+                                        %t.26.i47 = ne %result.8.i23.i47, %c.27.i47
+                                        yield %t.26.i47
+                                      } else {
+                                        yield %c.5.i47
+                                      }
+                                      next %t.24.i47 while %t.27.i47
+                                    }
+                                    yield
+                                  }
+                                  %c.28.i47 = const u8 6
+                                  %c.2.i1.i24.i47 = const u8 0
+                                  %r.i1.i24.i47 = call @Grammar.expect_as(%p.i47, %c.28.i47, %c.2.i1.i24.i47) -> (bool)
+                                  yield
+                                } else {
+                                  %c.i25.i47 = const u32 0
+                                  %c.2.i25.i47 = const bool false
+                                  %t.i1.i25.i47 = load u32, %p.i47 + 224
+                                  %r.i1.i1.i25.i47, %r.2.i1.i1.i25.i47, %r.3.i1.i1.i25.i47, %r.4.i1.i1.i25.i47, %r.5.i1.i1.i25.i47, %r.6.i1.i1.i25.i47, %r.7.i1.i1.i25.i47 = call @Grammar.tok(%p.i47, %t.i1.i25.i47) -> (u8, u32, u32, u32, u32, u32, bool)
+                                  %t.i25.i47 = ne %r.i1.i1.i25.i47, %c.15.i47
+                                  %left.i25.i47, %result.i25.i47 = if %t.i25.i47 -> (u32, bool) {
+                                    %c.3.i25.i47 = const u32 3
+                                    yield %c.3.i25.i47, %c.2.i25.i47
+                                  } else {
+                                    yield %c.i25.i47, %c.2.i25.i47
+                                  }
+                                  %here.i25.i47 = eq %left.i25.i47, %c.i25.i47
+                                  %result.2.i25.i47 = if %here.i25.i47 -> (bool) {
+                                    call @Grammar.take(%p.i47)
+                                    %c.4.i25.i47 = const bool true
+                                    yield %c.4.i25.i47
+                                  } else {
+                                    yield %result.i25.i47
+                                  }
+                                  if guessed %result.2.i25.i47 {
+                                    %c.29.i47 = const u8 24
+                                    call @Grammar.name(%p.i47, %c.29.i47)
+                                    %c.30.i47 = const u8 11
+                                    %c.2.i1.i26.i47 = const u8 0
+                                    %r.i1.i26.i47 = call @Grammar.expect_as(%p.i47, %c.30.i47, %c.2.i1.i26.i47) -> (bool)
+                                    %c.31.i47 = const u8 25
+                                    call @Grammar.name(%p.i47, %c.31.i47)
+                                    %c.32.i47 = const u8 6
+                                    %c.2.i1.i27.i47 = const u8 0
+                                    %r.i1.i27.i47 = call @Grammar.expect_as(%p.i47, %c.32.i47, %c.2.i1.i27.i47) -> (bool)
+                                    yield
+                                  } else {
+                                    %c.33.i47 = const u8 26
+                                    %c.34.i47 = const u8 27
+                                    %t.28.i47 = select %r.i12.i47, %c.33.i47, %c.34.i47
+                                    call @Grammar.name(%p.i47, %t.28.i47)
+                                    yield
+                                  }
+                                  yield
+                                }
+                                call @Grammar.block(%p.i47)
+                                %c.35.i47 = const u8 29
+                                %c.36.i47 = const u8 30
+                                %t.29.i47 = select %r.i12.i47, %c.35.i47, %c.36.i47
+                                call @Grammar.close(%p.i47, %t.9.i47, %t.29.i47)
+                                call @Grammar.extra_rb(%p.i47)
+                                yield
+                              } else {
+                                %p.8.i47 = address @Grammar.'text50f7becde477bb50
+                                %c.37.i47 = const u64 4
+                                %r.i28.i47 = call @Views.equal(%w.i47, %w.2.i47, %p.8.i47, %c.37.i47) -> (bool)
+                                if guessed %r.i28.i47 {
+                                  call @Grammar.take(%p.i47)
+                                  call @Grammar.expression(%p.i47)
+                                  %c.38.i47 = const u8 11
+                                  %c.i29.i47 = const u32 0
+                                  %c.2.i29.i47 = const bool false
+                                  %t.i1.i29.i47 = load u32, %p.i47 + 224
+                                  %r.i1.i1.i29.i47, %r.2.i1.i1.i29.i47, %r.3.i1.i1.i29.i47, %r.4.i1.i1.i29.i47, %r.5.i1.i1.i29.i47, %r.6.i1.i1.i29.i47, %r.7.i1.i1.i29.i47 = call @Grammar.tok(%p.i47, %t.i1.i29.i47) -> (u8, u32, u32, u32, u32, u32, bool)
+                                  %t.i29.i47 = ne %r.i1.i1.i29.i47, %c.38.i47
+                                  %left.i29.i47, %result.i29.i47 = if %t.i29.i47 -> (u32, bool) {
+                                    %c.3.i29.i47 = const u32 3
+                                    yield %c.3.i29.i47, %c.2.i29.i47
+                                  } else {
+                                    yield %c.i29.i47, %c.2.i29.i47
+                                  }
+                                  %here.i29.i47 = eq %left.i29.i47, %c.i29.i47
+                                  %result.2.i29.i47 = if %here.i29.i47 -> (bool) {
+                                    call @Grammar.take(%p.i47)
+                                    %c.4.i29.i47 = const bool true
+                                    yield %c.4.i29.i47
+                                  } else {
+                                    yield %result.i29.i47
+                                  }
+                                  if guessed %result.2.i29.i47 {
+                                    %c.39.i47 = const u8 28
+                                    call @Grammar.name(%p.i47, %c.39.i47)
+                                    %c.2.i1.i30.i47 = const u8 0
+                                    %r.i1.i30.i47 = call @Grammar.expect_as(%p.i47, %c.4.i47, %c.2.i1.i30.i47) -> (bool)
+                                    call @Grammar.expression(%p.i47)
+                                    yield
+                                  }
+                                  %c.40.i47 = const u8 31
+                                  call @Grammar.close(%p.i47, %t.9.i47, %c.40.i47)
+                                  yield
+                                } else {
+                                  call @Grammar.skip(%p.i47, %c.17.i47, %c.5.i47)
+                                  yield
+                                }
+                                yield
+                              }
+                              yield
+                            }
+                            %t.i31.i47 = load u32, %p.i47 + 224
+                            %r.i1.i31.i47, %r.2.i1.i31.i47, %r.3.i1.i31.i47, %r.4.i1.i31.i47, %r.5.i1.i31.i47, %r.6.i1.i31.i47, %r.7.i1.i31.i47 = call @Grammar.tok(%p.i47, %t.i31.i47) -> (u8, u32, u32, u32, u32, u32, bool)
+                            %t.30.i47 = ne %r.i1.i31.i47, %c.7.i47
+                            %t.32.i47 = if %t.30.i47 -> (bool) {
+                              %t.i32.i47 = load u32, %p.i47 + 224
+                              %r.i1.i32.i47, %r.2.i1.i32.i47, %r.3.i1.i32.i47, %r.4.i1.i32.i47, %r.5.i1.i32.i47, %r.6.i1.i32.i47, %r.7.i1.i32.i47 = call @Grammar.tok(%p.i47, %t.i32.i47) -> (u8, u32, u32, u32, u32, u32, bool)
+                              %c.41.i47 = const u8 8
+                              %t.31.i47 = ne %r.i1.i32.i47, %c.41.i47
+                              yield %t.31.i47
+                            } else {
+                              yield %c.5.i47
+                            }
+                            %t.34.i47 = if %t.32.i47 -> (bool) {
+                              %r.26.i47 = call @Grammar.starts_item(%p.i47) -> (bool)
+                              %t.33.i47 = not %r.26.i47
+                              yield %t.33.i47
+                            } else {
+                              yield %c.5.i47
+                            }
+                            next %t.8.i47 while %t.34.i47
+                          }
+                          yield
+                        }
+                        %c.42.i47 = const u8 8
+                        %c.2.i1.i33.i47 = const u8 0
+                        %r.i1.i33.i47 = call @Grammar.expect_as(%p.i47, %c.42.i47, %c.2.i1.i33.i47) -> (bool)
+                        %c.43.i47 = const u8 28
+                        call @Grammar.close(%p.i47, %t.i47, %c.43.i47)
                         yield
                       } else {
-                        %p.26 = address @Grammar.'textd74ff0ee8da3b980
-                        %c.68 = const u64 4
-                        %r.i49 = call @Views.equal(%r.32, %r.33, %p.26, %c.68) -> (bool)
-                        if guessed %r.i49 {
-                          %p.i50 = offset %p + 0 holds 312
-                          %t.i50 = load u32, %p.i50 + 228
-                          %c.i50 = const u32 0
-                          call @Grammar.take(%p.i50)
-                          %c.2.i50 = const u8 20
-                          call @Grammar.name(%p.i50, %c.2.i50)
-                          %c.3.i50 = const u8 12
-                          %c.2.i1.i1.i50 = const u8 0
-                          %r.i1.i1.i50 = call @Grammar.expect_as(%p.i50, %c.3.i50, %c.2.i1.i1.i50) -> (bool)
-                          %c.4.i50 = const u8 21
-                          call @Grammar.name(%p.i50, %c.4.i50)
-                          %c.5.i50 = const bool false
-                          call @Grammar.arguments(%p.i50, %c.5.i50)
-                          %c.6.i50 = const u8 7
-                          %c.2.i1.i2.i50 = const u8 0
-                          %r.i1.i2.i50 = call @Grammar.expect_as(%p.i50, %c.6.i50, %c.2.i1.i2.i50) -> (bool)
-                          %t.i3.i50 = load u32, %p.i50 + 224
+                        %t.57 = load i32, %p + 264
+                        %c.65 = const i32 0
+                        %t.58 = lt %t.57, %c.65
+                        %t.61 = if %t.58 -> (bool) {
+                          %t.59 = load u32, %p + 224
+                          %t.60 = gt %t.59, %c
+                          yield %t.60
+                        } else {
+                          yield %c.3
+                        }
+                        %t.65 = if %t.61 -> (bool) {
+                          %t.62 = load u32, %p + 224
+                          %t.63 = prove %t.62, 1, 4294967295
+                          %r.61 = call @Grammar.nl(%p, %t.63) -> (bool)
+                          %t.64 = not %r.61
+                          yield %t.64
+                        } else {
+                          yield %c.3
+                        }
+                        %t.70 = if %t.65 -> (bool) {
+                          %t.66 = load u32, %p + 224
+                          %t.67 = sub.sat %t.66, %c.5
+                          %t.68 = prove %t.67, 0, 4294967294
                           %c.i51 = const u32 0
                           %c.2.i51 = const u8 0
-                          %t.i51 = load ptr, %p.i50 + 16
-                          %t.2.i51 = load u64, %p.i50 + 24
+                          %t.i51 = load ptr, %p + 16
+                          %t.2.i51 = load u64, %p + 24
                           %t.3.i51 = prove %t.2.i51, 0, 153391689
                           %t.4.i51 = wrap u32, %t.3.i51
-                          %t.5.i51 = lt %t.i3.i50, %t.4.i51
+                          %t.5.i51 = lt %t.68, %t.4.i51
                           %left.i51, %result.i51 = if guessed %t.5.i51 -> (u32, u8) {
-                            %t.6.i51 = convert u64, %t.i3.i50
+                            %t.6.i51 = convert u64, %t.68
                             %p.2.i51 = index %t.i51, %t.6.i51, 28
                             %t.7.i51 = load u8, %p.2.i51 + 0
                             %c.6.i51 = const u32 3
@@ -32908,590 +33366,134 @@ fn @Grammar.p_items(%p: ptr 312) -> () effect sim {
                           } else {
                             yield %result.i51
                           }
-                          %c.7.i50 = const u8 0
-                          %t.2.i50 = ne %result.8.i51, %c.7.i50
-                          %t.4.i50 = if %t.2.i50 -> (bool) {
-                            %t.i4.i50 = load u32, %p.i50 + 224
-                            %c.i52 = const u32 0
-                            %c.2.i52 = const u8 0
-                            %t.i52 = load ptr, %p.i50 + 16
-                            %t.2.i52 = load u64, %p.i50 + 24
-                            %t.3.i52 = prove %t.2.i52, 0, 153391689
-                            %t.4.i52 = wrap u32, %t.3.i52
-                            %t.5.i52 = lt %t.i4.i50, %t.4.i52
-                            %left.i52, %result.i52 = if guessed %t.5.i52 -> (u32, u8) {
-                              %t.6.i52 = convert u64, %t.i4.i50
-                              %p.2.i52 = index %t.i52, %t.6.i52, 28
-                              %t.7.i52 = load u8, %p.2.i52 + 0
-                              %c.6.i52 = const u32 3
-                              yield %c.6.i52, %t.7.i52
-                            } else {
-                              yield %c.i52, %c.2.i52
-                            }
-                            %here.i52 = eq %left.i52, %c.i52
-                            %result.8.i52 = if %here.i52 -> (u8) {
-                              %c.i2.i52 = const u8 0
-                              yield %c.i2.i52
-                            } else {
-                              yield %result.i52
-                            }
-                            %c.8.i50 = const u8 8
-                            %t.3.i50 = ne %result.8.i52, %c.8.i50
-                            yield %t.3.i50
-                          } else {
-                            yield %c.5.i50
-                          }
-                          %t.6.i50 = if %t.4.i50 -> (bool) {
-                            %r.3.i50 = call @Grammar.starts_item(%p.i50) -> (bool)
-                            %t.5.i50 = not %r.3.i50
-                            yield %t.5.i50
-                          } else {
-                            yield %c.5.i50
-                          }
-                          if %t.6.i50 {
-                            %turns.5.i50 = loop bound 4294967296 ends carry(%turns.i50: u32 = %c.i50) -> (u32) {
-                              %c.9.i50 = const u32 4294967295
-                              %t.7.i50 = eq %turns.i50, %c.9.i50
-                              if %t.7.i50 {
-                                %p.2.i50 = address @Grammar.'textb55d64b19cabc0f1
-                                fault %p.2.i50
-                                yield
-                              }
-                              %c.10.i50 = const u32 1
-                              %t.8.i50 = add.wrap %turns.i50, %c.10.i50
-                              %t.9.i50 = load u32, %p.i50 + 228
-                              %c.11.i50 = const i32 2
-                              store %c.11.i50, %p.i50 + 276
-                              call @Grammar.resume(%p.i50, %c.11.i50)
-                              call @Grammar.once(%p.i50)
-                              %r.4.i50, %r.5.i50 = call @Grammar.cw(%p.i50) -> (ptr, u64)
-                              %t.i5.i50 = load u32, %p.i50 + 224
-                              %t.2.i5.i50 = add.wrap %t.i5.i50, %c.10.i50
-                              %r.i1.i5.i50, %r.2.i1.i5.i50, %r.3.i1.i5.i50, %r.4.i1.i5.i50, %r.5.i1.i5.i50, %r.6.i1.i5.i50, %r.7.i1.i5.i50 = call @Grammar.tok(%p.i50, %t.2.i5.i50) -> (u8, u32, u32, u32, u32, u32, bool)
-                              %c.14.i50 = const u32 2048
-                              %r.7.i50 = call @Grammar.kw_has(%r.4.i50, %r.5.i50, %c.14.i50) -> (bool)
-                              %t.10.i50 = not %r.7.i50
-                              %c.15.i50 = const u8 5
-                              %t.11.i50 = eq %r.i1.i5.i50, %c.15.i50
-                              %c.16.i50 = const u8 18
-                              %t.12.i50 = eq %r.i1.i5.i50, %c.16.i50
-                              %t.13.i50 = or %t.11.i50, %t.12.i50
-                              %c.17.i50 = const u8 2
-                              %t.14.i50 = eq %r.i1.i5.i50, %c.17.i50
-                              %t.15.i50 = or %t.13.i50, %t.14.i50
-                              %t.16.i50 = and %t.10.i50, %t.15.i50
-                              %w.i50, %w.2.i50 = if guessed %t.16.i50 -> (ptr, u64) {
-                                %c.18.i50 = const u8 83
-                                %t.i1.i6.i50 = load u32, %p.i50 + 224
-                                %r.i1.i1.i6.i50, %r.2.i1.i1.i6.i50, %r.3.i1.i1.i6.i50, %r.4.i1.i1.i6.i50, %r.5.i1.i1.i6.i50, %r.6.i1.i1.i6.i50, %r.7.i1.i1.i6.i50 = call @Grammar.tok(%p.i50, %t.i1.i6.i50) -> (u8, u32, u32, u32, u32, u32, bool)
-                                %c.2.i6.i50 = const u8 1
-                                %t.i6.i50 = eq %r.i1.i1.i6.i50, %c.2.i6.i50
-                                if %t.i6.i50 {
-                                  %r.2.i6.i50, %r.3.i6.i50 = call @Grammar.cw(%p.i50) -> (ptr, u64)
-                                  %c.i2.i6.i50 = const u8 0
-                                  %r.i2.i6.i50 = call @Grammar.nearest_match(%r.2.i6.i50, %r.3.i6.i50, %c.14.i50, %c.i2.i6.i50) -> (u8)
-                                  %r.5.i6.i50 = call @Grammar.slip_near(%p.i50, %r.i2.i6.i50, %c.18.i50) -> (bool)
-                                  yield
-                                }
-                                %r.9.i50, %r.10.i50 = call @Grammar.cw(%p.i50) -> (ptr, u64)
-                                yield %r.9.i50, %r.10.i50
-                              } else {
-                                yield %r.4.i50, %r.5.i50
-                              }
-                              %p.3.i50 = address @Grammar.'text6923dd1bc0460082
-                              %c.19.i50 = const u64 6
-                              %r.i7.i50 = call @Views.equal(%w.i50, %w.2.i50, %p.3.i50, %c.19.i50) -> (bool)
-                              if guessed %r.i7.i50 {
-                                call @Grammar.take(%p.i50)
-                                %c.i8.i50 = const bool false
-                                call @Grammar.parameters(%p.i50, %c.i8.i50)
-                                %c.2.i1.i9.i50 = const u8 0
-                                %r.i1.i9.i50 = call @Grammar.expect_as(%p.i50, %c.16.i50, %c.2.i1.i9.i50) -> (bool)
-                                call @Grammar.type_of(%p.i50, %c.5.i50)
-                                call @Grammar.block(%p.i50)
-                                %c.20.i50 = const u8 32
-                                call @Grammar.close(%p.i50, %t.9.i50, %c.20.i50)
-                                call @Grammar.extra_rb(%p.i50)
-                                yield
-                              } else {
-                                %p.4.i50 = address @Grammar.'texte1b683e26a3aad21
-                                %r.i10.i50 = call @Views.equal(%w.i50, %w.2.i50, %p.4.i50, %c.19.i50) -> (bool)
-                                %t.17.i50 = if %r.i10.i50 -> (bool) {
-                                  %c.21.i50 = const bool true
-                                  yield %c.21.i50
-                                } else {
-                                  %p.5.i50 = address @Grammar.'text7587669ca42e19e8
-                                  %c.22.i50 = const u64 8
-                                  %r.i11.i50 = call @Views.equal(%w.i50, %w.2.i50, %p.5.i50, %c.22.i50) -> (bool)
-                                  yield %r.i11.i50
-                                }
-                                if guessed %t.17.i50 {
-                                  %p.6.i50 = address @Grammar.'texte1b683e26a3aad21
-                                  %r.i12.i50 = call @Views.equal(%w.i50, %w.2.i50, %p.6.i50, %c.19.i50) -> (bool)
-                                  call @Grammar.take(%p.i50)
-                                  %t.i13.i50 = load u32, %p.i50 + 224
-                                  %r.i1.i13.i50, %r.2.i1.i13.i50, %r.3.i1.i13.i50, %r.4.i1.i13.i50, %r.5.i1.i13.i50, %r.6.i1.i13.i50, %r.7.i1.i13.i50 = call @Grammar.tok(%p.i50, %t.i13.i50) -> (u8, u32, u32, u32, u32, u32, bool)
-                                  %t.18.i50 = eq %r.i1.i13.i50, %c.15.i50
-                                  %t.19.i50 = or %t.18.i50, %r.i12.i50
-                                  if guessed %t.19.i50 {
-                                    %c.i14.i50 = const bool false
-                                    call @Grammar.parameters(%p.i50, %c.i14.i50)
-                                    yield
-                                  }
-                                  %c.2.i1.i15.i50 = const u8 0
-                                  %r.i1.i15.i50 = call @Grammar.expect_as(%p.i50, %c.16.i50, %c.2.i1.i15.i50) -> (bool)
-                                  %t.20.i50 = if %r.i12.i50 -> (bool) {
-                                    %c.i16.i50 = const u32 0
-                                    %c.2.i16.i50 = const bool false
-                                    %t.i1.i16.i50 = load u32, %p.i50 + 224
-                                    %r.i1.i1.i16.i50, %r.2.i1.i1.i16.i50, %r.3.i1.i1.i16.i50, %r.4.i1.i1.i16.i50, %r.5.i1.i1.i16.i50, %r.6.i1.i1.i16.i50, %r.7.i1.i1.i16.i50 = call @Grammar.tok(%p.i50, %t.i1.i16.i50) -> (u8, u32, u32, u32, u32, u32, bool)
-                                    %t.i16.i50 = ne %r.i1.i1.i16.i50, %c.15.i50
-                                    %left.i16.i50, %result.i16.i50 = if %t.i16.i50 -> (u32, bool) {
-                                      %c.3.i16.i50 = const u32 3
-                                      yield %c.3.i16.i50, %c.2.i16.i50
-                                    } else {
-                                      yield %c.i16.i50, %c.2.i16.i50
-                                    }
-                                    %here.i16.i50 = eq %left.i16.i50, %c.i16.i50
-                                    %result.2.i16.i50 = if %here.i16.i50 -> (bool) {
-                                      call @Grammar.take(%p.i50)
-                                      %c.4.i16.i50 = const bool true
-                                      yield %c.4.i16.i50
-                                    } else {
-                                      yield %result.i16.i50
-                                    }
-                                    yield %result.2.i16.i50
-                                  } else {
-                                    yield %c.5.i50
-                                  }
-                                  if guessed %t.20.i50 {
-                                    %c.23.i50 = const u8 22
-                                    call @Grammar.name(%p.i50, %c.23.i50)
-                                    %c.24.i50 = const u8 11
-                                    %c.i17.i50 = const u32 0
-                                    %c.2.i17.i50 = const bool false
-                                    %t.i1.i17.i50 = load u32, %p.i50 + 224
-                                    %r.i1.i1.i17.i50, %r.2.i1.i1.i17.i50, %r.3.i1.i1.i17.i50, %r.4.i1.i1.i17.i50, %r.5.i1.i1.i17.i50, %r.6.i1.i1.i17.i50, %r.7.i1.i1.i17.i50 = call @Grammar.tok(%p.i50, %t.i1.i17.i50) -> (u8, u32, u32, u32, u32, u32, bool)
-                                    %t.i17.i50 = ne %r.i1.i1.i17.i50, %c.24.i50
-                                    %left.i17.i50, %result.i17.i50 = if %t.i17.i50 -> (u32, bool) {
-                                      %c.3.i17.i50 = const u32 3
-                                      yield %c.3.i17.i50, %c.2.i17.i50
-                                    } else {
-                                      yield %c.i17.i50, %c.2.i17.i50
-                                    }
-                                    %here.i17.i50 = eq %left.i17.i50, %c.i17.i50
-                                    %result.2.i17.i50 = if %here.i17.i50 -> (bool) {
-                                      call @Grammar.take(%p.i50)
-                                      %c.4.i17.i50 = const bool true
-                                      yield %c.4.i17.i50
-                                    } else {
-                                      yield %result.i17.i50
-                                    }
-                                    %t.22.i50 = if %result.2.i17.i50 -> (bool) {
-                                      %t.i18.i50 = load u32, %p.i50 + 224
-                                      %r.i1.i18.i50, %r.2.i1.i18.i50, %r.3.i1.i18.i50, %r.4.i1.i18.i50, %r.5.i1.i18.i50, %r.6.i1.i18.i50, %r.7.i1.i18.i50 = call @Grammar.tok(%p.i50, %t.i18.i50) -> (u8, u32, u32, u32, u32, u32, bool)
-                                      %c.25.i50 = const u8 6
-                                      %t.21.i50 = ne %r.i1.i18.i50, %c.25.i50
-                                      yield %t.21.i50
-                                    } else {
-                                      yield %c.5.i50
-                                    }
-                                    if %t.22.i50 {
-                                      %turns.3.i50 = loop bound 4294967296 ends carry(%turns.2.i50: u32 = %c.i50) -> (u32) {
-                                        %t.23.i50 = eq %turns.2.i50, %c.9.i50
-                                        if %t.23.i50 {
-                                          %p.7.i50 = address @Grammar.'text44cb94ef85dde245
-                                          fault %p.7.i50
-                                          yield
-                                        }
-                                        %t.24.i50 = add.wrap %turns.2.i50, %c.10.i50
-                                        %t.25.i50 = load u32, %p.i50 + 228
-                                        %c.26.i50 = const u8 23
-                                        call @Grammar.name(%p.i50, %c.26.i50)
-                                        %c.2.i1.i19.i50 = const u8 0
-                                        %r.i1.i19.i50 = call @Grammar.expect_as(%p.i50, %c.3.i50, %c.2.i1.i19.i50) -> (bool)
-                                        call @Grammar.type_of(%p.i50, %c.5.i50)
-                                        call @Grammar.close(%p.i50, %t.25.i50, %c.23.i50)
-                                        %c.i20.i50 = const u32 0
-                                        %c.2.i20.i50 = const bool false
-                                        %t.i1.i20.i50 = load u32, %p.i50 + 224
-                                        %c.i21.i50 = const u32 0
-                                        %c.2.i21.i50 = const u8 0
-                                        %t.i21.i50 = load ptr, %p.i50 + 16
-                                        %t.2.i21.i50 = load u64, %p.i50 + 24
-                                        %t.3.i21.i50 = prove %t.2.i21.i50, 0, 153391689
-                                        %t.4.i21.i50 = wrap u32, %t.3.i21.i50
-                                        %t.5.i21.i50 = lt %t.i1.i20.i50, %t.4.i21.i50
-                                        %left.i21.i50, %result.i21.i50 = if guessed %t.5.i21.i50 -> (u32, u8) {
-                                          %t.6.i21.i50 = convert u64, %t.i1.i20.i50
-                                          %p.2.i21.i50 = index %t.i21.i50, %t.6.i21.i50, 28
-                                          %t.7.i21.i50 = load u8, %p.2.i21.i50 + 0
-                                          %c.6.i21.i50 = const u32 3
-                                          yield %c.6.i21.i50, %t.7.i21.i50
-                                        } else {
-                                          yield %c.i21.i50, %c.2.i21.i50
-                                        }
-                                        %here.i21.i50 = eq %left.i21.i50, %c.i21.i50
-                                        %result.8.i21.i50 = if %here.i21.i50 -> (u8) {
-                                          %c.i2.i21.i50 = const u8 0
-                                          yield %c.i2.i21.i50
-                                        } else {
-                                          yield %result.i21.i50
-                                        }
-                                        %t.i20.i50 = ne %result.8.i21.i50, %c.24.i50
-                                        %left.i20.i50, %result.i20.i50 = if %t.i20.i50 -> (u32, bool) {
-                                          %c.3.i20.i50 = const u32 3
-                                          yield %c.3.i20.i50, %c.2.i20.i50
-                                        } else {
-                                          yield %c.i20.i50, %c.2.i20.i50
-                                        }
-                                        %here.i20.i50 = eq %left.i20.i50, %c.i20.i50
-                                        %result.2.i20.i50 = if %here.i20.i50 -> (bool) {
-                                          call @Grammar.take(%p.i50)
-                                          %c.4.i20.i50 = const bool true
-                                          yield %c.4.i20.i50
-                                        } else {
-                                          yield %result.i20.i50
-                                        }
-                                        %t.27.i50 = if %result.2.i20.i50 -> (bool) {
-                                          %t.i22.i50 = load u32, %p.i50 + 224
-                                          %c.i23.i50 = const u32 0
-                                          %c.2.i23.i50 = const u8 0
-                                          %t.i23.i50 = load ptr, %p.i50 + 16
-                                          %t.2.i23.i50 = load u64, %p.i50 + 24
-                                          %t.3.i23.i50 = prove %t.2.i23.i50, 0, 153391689
-                                          %t.4.i23.i50 = wrap u32, %t.3.i23.i50
-                                          %t.5.i23.i50 = lt %t.i22.i50, %t.4.i23.i50
-                                          %left.i23.i50, %result.i23.i50 = if guessed %t.5.i23.i50 -> (u32, u8) {
-                                            %t.6.i23.i50 = convert u64, %t.i22.i50
-                                            %p.2.i23.i50 = index %t.i23.i50, %t.6.i23.i50, 28
-                                            %t.7.i23.i50 = load u8, %p.2.i23.i50 + 0
-                                            %c.6.i23.i50 = const u32 3
-                                            yield %c.6.i23.i50, %t.7.i23.i50
-                                          } else {
-                                            yield %c.i23.i50, %c.2.i23.i50
-                                          }
-                                          %here.i23.i50 = eq %left.i23.i50, %c.i23.i50
-                                          %result.8.i23.i50 = if %here.i23.i50 -> (u8) {
-                                            %c.i2.i23.i50 = const u8 0
-                                            yield %c.i2.i23.i50
-                                          } else {
-                                            yield %result.i23.i50
-                                          }
-                                          %c.27.i50 = const u8 6
-                                          %t.26.i50 = ne %result.8.i23.i50, %c.27.i50
-                                          yield %t.26.i50
-                                        } else {
-                                          yield %c.5.i50
-                                        }
-                                        next %t.24.i50 while %t.27.i50
-                                      }
-                                      yield
-                                    }
-                                    %c.28.i50 = const u8 6
-                                    %c.2.i1.i24.i50 = const u8 0
-                                    %r.i1.i24.i50 = call @Grammar.expect_as(%p.i50, %c.28.i50, %c.2.i1.i24.i50) -> (bool)
-                                    yield
-                                  } else {
-                                    %c.i25.i50 = const u32 0
-                                    %c.2.i25.i50 = const bool false
-                                    %t.i1.i25.i50 = load u32, %p.i50 + 224
-                                    %r.i1.i1.i25.i50, %r.2.i1.i1.i25.i50, %r.3.i1.i1.i25.i50, %r.4.i1.i1.i25.i50, %r.5.i1.i1.i25.i50, %r.6.i1.i1.i25.i50, %r.7.i1.i1.i25.i50 = call @Grammar.tok(%p.i50, %t.i1.i25.i50) -> (u8, u32, u32, u32, u32, u32, bool)
-                                    %t.i25.i50 = ne %r.i1.i1.i25.i50, %c.15.i50
-                                    %left.i25.i50, %result.i25.i50 = if %t.i25.i50 -> (u32, bool) {
-                                      %c.3.i25.i50 = const u32 3
-                                      yield %c.3.i25.i50, %c.2.i25.i50
-                                    } else {
-                                      yield %c.i25.i50, %c.2.i25.i50
-                                    }
-                                    %here.i25.i50 = eq %left.i25.i50, %c.i25.i50
-                                    %result.2.i25.i50 = if %here.i25.i50 -> (bool) {
-                                      call @Grammar.take(%p.i50)
-                                      %c.4.i25.i50 = const bool true
-                                      yield %c.4.i25.i50
-                                    } else {
-                                      yield %result.i25.i50
-                                    }
-                                    if guessed %result.2.i25.i50 {
-                                      %c.29.i50 = const u8 24
-                                      call @Grammar.name(%p.i50, %c.29.i50)
-                                      %c.30.i50 = const u8 11
-                                      %c.2.i1.i26.i50 = const u8 0
-                                      %r.i1.i26.i50 = call @Grammar.expect_as(%p.i50, %c.30.i50, %c.2.i1.i26.i50) -> (bool)
-                                      %c.31.i50 = const u8 25
-                                      call @Grammar.name(%p.i50, %c.31.i50)
-                                      %c.32.i50 = const u8 6
-                                      %c.2.i1.i27.i50 = const u8 0
-                                      %r.i1.i27.i50 = call @Grammar.expect_as(%p.i50, %c.32.i50, %c.2.i1.i27.i50) -> (bool)
-                                      yield
-                                    } else {
-                                      %c.33.i50 = const u8 26
-                                      %c.34.i50 = const u8 27
-                                      %t.28.i50 = select %r.i12.i50, %c.33.i50, %c.34.i50
-                                      call @Grammar.name(%p.i50, %t.28.i50)
-                                      yield
-                                    }
-                                    yield
-                                  }
-                                  call @Grammar.block(%p.i50)
-                                  %c.35.i50 = const u8 29
-                                  %c.36.i50 = const u8 30
-                                  %t.29.i50 = select %r.i12.i50, %c.35.i50, %c.36.i50
-                                  call @Grammar.close(%p.i50, %t.9.i50, %t.29.i50)
-                                  call @Grammar.extra_rb(%p.i50)
-                                  yield
-                                } else {
-                                  %p.8.i50 = address @Grammar.'text50f7becde477bb50
-                                  %c.37.i50 = const u64 4
-                                  %r.i28.i50 = call @Views.equal(%w.i50, %w.2.i50, %p.8.i50, %c.37.i50) -> (bool)
-                                  if guessed %r.i28.i50 {
-                                    call @Grammar.take(%p.i50)
-                                    call @Grammar.expression(%p.i50)
-                                    %c.38.i50 = const u8 11
-                                    %c.i29.i50 = const u32 0
-                                    %c.2.i29.i50 = const bool false
-                                    %t.i1.i29.i50 = load u32, %p.i50 + 224
-                                    %r.i1.i1.i29.i50, %r.2.i1.i1.i29.i50, %r.3.i1.i1.i29.i50, %r.4.i1.i1.i29.i50, %r.5.i1.i1.i29.i50, %r.6.i1.i1.i29.i50, %r.7.i1.i1.i29.i50 = call @Grammar.tok(%p.i50, %t.i1.i29.i50) -> (u8, u32, u32, u32, u32, u32, bool)
-                                    %t.i29.i50 = ne %r.i1.i1.i29.i50, %c.38.i50
-                                    %left.i29.i50, %result.i29.i50 = if %t.i29.i50 -> (u32, bool) {
-                                      %c.3.i29.i50 = const u32 3
-                                      yield %c.3.i29.i50, %c.2.i29.i50
-                                    } else {
-                                      yield %c.i29.i50, %c.2.i29.i50
-                                    }
-                                    %here.i29.i50 = eq %left.i29.i50, %c.i29.i50
-                                    %result.2.i29.i50 = if %here.i29.i50 -> (bool) {
-                                      call @Grammar.take(%p.i50)
-                                      %c.4.i29.i50 = const bool true
-                                      yield %c.4.i29.i50
-                                    } else {
-                                      yield %result.i29.i50
-                                    }
-                                    if guessed %result.2.i29.i50 {
-                                      %c.39.i50 = const u8 28
-                                      call @Grammar.name(%p.i50, %c.39.i50)
-                                      %c.2.i1.i30.i50 = const u8 0
-                                      %r.i1.i30.i50 = call @Grammar.expect_as(%p.i50, %c.4.i50, %c.2.i1.i30.i50) -> (bool)
-                                      call @Grammar.expression(%p.i50)
-                                      yield
-                                    }
-                                    %c.40.i50 = const u8 31
-                                    call @Grammar.close(%p.i50, %t.9.i50, %c.40.i50)
-                                    yield
-                                  } else {
-                                    call @Grammar.skip(%p.i50, %c.17.i50, %c.5.i50)
-                                    yield
-                                  }
-                                  yield
-                                }
-                                yield
-                              }
-                              %t.i31.i50 = load u32, %p.i50 + 224
-                              %r.i1.i31.i50, %r.2.i1.i31.i50, %r.3.i1.i31.i50, %r.4.i1.i31.i50, %r.5.i1.i31.i50, %r.6.i1.i31.i50, %r.7.i1.i31.i50 = call @Grammar.tok(%p.i50, %t.i31.i50) -> (u8, u32, u32, u32, u32, u32, bool)
-                              %t.30.i50 = ne %r.i1.i31.i50, %c.7.i50
-                              %t.32.i50 = if %t.30.i50 -> (bool) {
-                                %t.i32.i50 = load u32, %p.i50 + 224
-                                %r.i1.i32.i50, %r.2.i1.i32.i50, %r.3.i1.i32.i50, %r.4.i1.i32.i50, %r.5.i1.i32.i50, %r.6.i1.i32.i50, %r.7.i1.i32.i50 = call @Grammar.tok(%p.i50, %t.i32.i50) -> (u8, u32, u32, u32, u32, u32, bool)
-                                %c.41.i50 = const u8 8
-                                %t.31.i50 = ne %r.i1.i32.i50, %c.41.i50
-                                yield %t.31.i50
-                              } else {
-                                yield %c.5.i50
-                              }
-                              %t.34.i50 = if %t.32.i50 -> (bool) {
-                                %r.26.i50 = call @Grammar.starts_item(%p.i50) -> (bool)
-                                %t.33.i50 = not %r.26.i50
-                                yield %t.33.i50
-                              } else {
-                                yield %c.5.i50
-                              }
-                              next %t.8.i50 while %t.34.i50
-                            }
-                            yield
-                          }
-                          %c.42.i50 = const u8 8
-                          %c.2.i1.i33.i50 = const u8 0
-                          %r.i1.i33.i50 = call @Grammar.expect_as(%p.i50, %c.42.i50, %c.2.i1.i33.i50) -> (bool)
-                          %c.43.i50 = const u8 28
-                          call @Grammar.close(%p.i50, %t.i50, %c.43.i50)
-                          yield
+                          %c.66 = const u8 8
+                          %t.69 = ne %result.8.i51, %c.66
+                          yield %t.69
                         } else {
-                          %t.57 = load i32, %p + 264
-                          %c.69 = const i32 0
-                          %t.58 = lt %t.57, %c.69
-                          %t.61 = if %t.58 -> (bool) {
-                            %t.59 = load u32, %p + 224
-                            %t.60 = gt %t.59, %c
-                            yield %t.60
+                          yield %c.3
+                        }
+                        %c.67 = const u8 1
+                        call @Grammar.skip(%p, %c.67, %c.3)
+                        if guessed %t.70 {
+                          %t.71 = load i32, %p + 264
+                          %t.72 = load u32, %p + 260
+                          %c.i52 = const u32 0
+                          %t.i52 = load ptr, %p + 16
+                          %t.2.i52 = load u64, %p + 24
+                          %t.3.i52 = prove %t.2.i52, 0, 153391689
+                          %t.4.i52 = wrap u32, %t.3.i52
+                          %t.5.i52 = lt %t.72, %t.4.i52
+                          %left.i52, %result.2.i52 = if guessed %t.5.i52 -> (u32, u32) {
+                            %t.6.i52 = convert u64, %t.72
+                            %p.2.i52 = index %t.i52, %t.6.i52, 28
+                            %t.8.i52 = load u32, %p.2.i52 + 4
+                            %c.6.i52 = const u32 3
+                            yield %c.6.i52, %t.8.i52
                           } else {
-                            yield %c.3
+                            yield %c.i52, %c.i52
                           }
-                          %t.65 = if %t.61 -> (bool) {
-                            %t.62 = load u32, %p + 224
-                            %t.63 = prove %t.62, 1, 4294967295
-                            %r.62 = call @Grammar.nl(%p, %t.63) -> (bool)
-                            %t.64 = not %r.62
-                            yield %t.64
+                          %here.i52 = eq %left.i52, %c.i52
+                          %result.9.i52 = if %here.i52 -> (u32) {
+                            %t.14.i52 = gt %t.4.i52, %c.i52
+                            %t.24.i52 = if guessed %t.14.i52 -> (u32) {
+                              %c.7.i52 = const u32 1
+                              %t.15.i52 = sub %t.4.i52, %c.7.i52
+                              %t.16.i52 = convert u64, %t.15.i52
+                              %p.3.i52 = index %t.i52, %t.16.i52, 28
+                              %t.18.i52 = load u32, %p.3.i52 + 4
+                              %t.19.i52 = load u32, %p.3.i52 + 8
+                              %t.i1.i52 = add.wrap %t.18.i52, %t.19.i52
+                              yield %t.i1.i52
+                            } else {
+                              yield %c.i52
+                            }
+                            yield %t.24.i52
                           } else {
-                            yield %c.3
+                            yield %result.2.i52
                           }
-                          %t.70 = if %t.65 -> (bool) {
-                            %t.66 = load u32, %p + 224
-                            %t.67 = sub.sat %t.66, %c.5
-                            %t.68 = prove %t.67, 0, 4294967294
-                            %c.i54 = const u32 0
-                            %c.2.i54 = const u8 0
-                            %t.i54 = load ptr, %p + 16
-                            %t.2.i54 = load u64, %p + 24
-                            %t.3.i54 = prove %t.2.i54, 0, 153391689
-                            %t.4.i54 = wrap u32, %t.3.i54
-                            %t.5.i54 = lt %t.68, %t.4.i54
-                            %left.i54, %result.i54 = if guessed %t.5.i54 -> (u32, u8) {
-                              %t.6.i54 = convert u64, %t.68
-                              %p.2.i54 = index %t.i54, %t.6.i54, 28
-                              %t.7.i54 = load u8, %p.2.i54 + 0
-                              %c.6.i54 = const u32 3
-                              yield %c.6.i54, %t.7.i54
-                            } else {
-                              yield %c.i54, %c.2.i54
-                            }
-                            %here.i54 = eq %left.i54, %c.i54
-                            %result.8.i54 = if %here.i54 -> (u8) {
-                              %c.i2.i54 = const u8 0
-                              yield %c.i2.i54
-                            } else {
-                              yield %result.i54
-                            }
-                            %c.70 = const u8 8
-                            %t.69 = ne %result.8.i54, %c.70
-                            yield %t.69
+                          %c.2.i53 = const u32 2147483647
+                          %t.i53 = le %result.9.i52, %c.2.i53
+                          %t.2.i53 = wrap i32, %result.9.i52
+                          %c.3.i53 = const i32 2147483647
+                          %t.3.i53 = select %t.i53, %t.2.i53, %c.3.i53
+                          %t.73 = min %t.71, %t.3.i53
+                          store %t.73, %p + 264
+                          yield
+                        }
+                        %t.i54 = load u32, %p + 224
+                        %c.i55 = const u32 0
+                        %c.2.i55 = const u8 0
+                        %t.i55 = load ptr, %p + 16
+                        %t.2.i55 = load u64, %p + 24
+                        %t.3.i55 = prove %t.2.i55, 0, 153391689
+                        %t.4.i55 = wrap u32, %t.3.i55
+                        %t.5.i55 = lt %t.i54, %t.4.i55
+                        %left.i55, %result.i55 = if guessed %t.5.i55 -> (u32, u8) {
+                          %t.6.i55 = convert u64, %t.i54
+                          %p.2.i55 = index %t.i55, %t.6.i55, 28
+                          %t.7.i55 = load u8, %p.2.i55 + 0
+                          %c.6.i55 = const u32 3
+                          yield %c.6.i55, %t.7.i55
+                        } else {
+                          yield %c.i55, %c.2.i55
+                        }
+                        %here.i55 = eq %left.i55, %c.i55
+                        %result.8.i55 = if %here.i55 -> (u8) {
+                          %c.i2.i55 = const u8 0
+                          yield %c.i2.i55
+                        } else {
+                          yield %result.i55
+                        }
+                        %c.68 = const u8 8
+                        %t.74 = eq %result.8.i55, %c.68
+                        if %t.74 {
+                          %c.i56 = const u8 3
+                          %t.2.i56 = const u32 70
+                          %t.i1.i56 = load u32, %p + 224
+                          %c.i57 = const u32 0
+                          %t.i57 = load ptr, %p + 16
+                          %t.2.i57 = load u64, %p + 24
+                          %t.3.i57 = prove %t.2.i57, 0, 153391689
+                          %t.4.i57 = wrap u32, %t.3.i57
+                          %t.5.i57 = lt %t.i1.i56, %t.4.i57
+                          %left.i57, %result.2.i57, %result.3.i57 = if guessed %t.5.i57 -> (u32, u32, u32) {
+                            %t.6.i57 = convert u64, %t.i1.i56
+                            %p.2.i57 = index %t.i57, %t.6.i57, 28
+                            %t.8.i57 = load u32, %p.2.i57 + 4
+                            %t.9.i57 = load u32, %p.2.i57 + 8
+                            %c.6.i57 = const u32 3
+                            yield %c.6.i57, %t.8.i57, %t.9.i57
                           } else {
-                            yield %c.3
+                            yield %c.i57, %c.i57, %c.i57
                           }
-                          %c.71 = const u8 1
-                          call @Grammar.skip(%p, %c.71, %c.3)
-                          if guessed %t.70 {
-                            %t.71 = load i32, %p + 264
-                            %t.72 = load u32, %p + 260
-                            %c.i55 = const u32 0
-                            %t.i55 = load ptr, %p + 16
-                            %t.2.i55 = load u64, %p + 24
-                            %t.3.i55 = prove %t.2.i55, 0, 153391689
-                            %t.4.i55 = wrap u32, %t.3.i55
-                            %t.5.i55 = lt %t.72, %t.4.i55
-                            %left.i55, %result.2.i55 = if guessed %t.5.i55 -> (u32, u32) {
-                              %t.6.i55 = convert u64, %t.72
-                              %p.2.i55 = index %t.i55, %t.6.i55, 28
-                              %t.8.i55 = load u32, %p.2.i55 + 4
-                              %c.6.i55 = const u32 3
-                              yield %c.6.i55, %t.8.i55
+                          %here.i57 = eq %left.i57, %c.i57
+                          %result.9.i57, %result.10.i57 = if %here.i57 -> (u32, u32) {
+                            %t.14.i57 = gt %t.4.i57, %c.i57
+                            %t.24.i57 = if guessed %t.14.i57 -> (u32) {
+                              %c.7.i57 = const u32 1
+                              %t.15.i57 = sub %t.4.i57, %c.7.i57
+                              %t.16.i57 = convert u64, %t.15.i57
+                              %p.3.i57 = index %t.i57, %t.16.i57, 28
+                              %t.18.i57 = load u32, %p.3.i57 + 4
+                              %t.19.i57 = load u32, %p.3.i57 + 8
+                              %t.i1.i57 = add.wrap %t.18.i57, %t.19.i57
+                              yield %t.i1.i57
                             } else {
-                              yield %c.i55, %c.i55
+                              yield %c.i57
                             }
-                            %here.i55 = eq %left.i55, %c.i55
-                            %result.9.i55 = if %here.i55 -> (u32) {
-                              %t.14.i55 = gt %t.4.i55, %c.i55
-                              %t.24.i55 = if guessed %t.14.i55 -> (u32) {
-                                %c.7.i55 = const u32 1
-                                %t.15.i55 = sub %t.4.i55, %c.7.i55
-                                %t.16.i55 = convert u64, %t.15.i55
-                                %p.3.i55 = index %t.i55, %t.16.i55, 28
-                                %t.18.i55 = load u32, %p.3.i55 + 4
-                                %t.19.i55 = load u32, %p.3.i55 + 8
-                                %t.i1.i55 = add.wrap %t.18.i55, %t.19.i55
-                                yield %t.i1.i55
-                              } else {
-                                yield %c.i55
-                              }
-                              yield %t.24.i55
-                            } else {
-                              yield %result.2.i55
-                            }
-                            %c.2.i56 = const u32 2147483647
-                            %t.i56 = le %result.9.i55, %c.2.i56
-                            %t.2.i56 = wrap i32, %result.9.i55
-                            %c.3.i56 = const i32 2147483647
-                            %t.3.i56 = select %t.i56, %t.2.i56, %c.3.i56
-                            %t.73 = min %t.71, %t.3.i56
-                            store %t.73, %p + 264
-                            yield
-                          }
-                          %t.i57 = load u32, %p + 224
-                          %c.i58 = const u32 0
-                          %c.2.i58 = const u8 0
-                          %t.i58 = load ptr, %p + 16
-                          %t.2.i58 = load u64, %p + 24
-                          %t.3.i58 = prove %t.2.i58, 0, 153391689
-                          %t.4.i58 = wrap u32, %t.3.i58
-                          %t.5.i58 = lt %t.i57, %t.4.i58
-                          %left.i58, %result.i58 = if guessed %t.5.i58 -> (u32, u8) {
-                            %t.6.i58 = convert u64, %t.i57
-                            %p.2.i58 = index %t.i58, %t.6.i58, 28
-                            %t.7.i58 = load u8, %p.2.i58 + 0
-                            %c.6.i58 = const u32 3
-                            yield %c.6.i58, %t.7.i58
+                            %c.2.i2.i57 = const u32 0
+                            yield %t.24.i57, %c.2.i2.i57
                           } else {
-                            yield %c.i58, %c.2.i58
+                            yield %result.2.i57, %result.3.i57
                           }
-                          %here.i58 = eq %left.i58, %c.i58
-                          %result.8.i58 = if %here.i58 -> (u8) {
-                            %c.i2.i58 = const u8 0
-                            yield %c.i2.i58
-                          } else {
-                            yield %result.i58
-                          }
-                          %c.72 = const u8 8
-                          %t.74 = eq %result.8.i58, %c.72
-                          if %t.74 {
-                            %c.i59 = const u8 3
-                            %t.2.i59 = const u32 70
-                            %t.i1.i59 = load u32, %p + 224
-                            %c.i60 = const u32 0
-                            %t.i60 = load ptr, %p + 16
-                            %t.2.i60 = load u64, %p + 24
-                            %t.3.i60 = prove %t.2.i60, 0, 153391689
-                            %t.4.i60 = wrap u32, %t.3.i60
-                            %t.5.i60 = lt %t.i1.i59, %t.4.i60
-                            %left.i60, %result.2.i60, %result.3.i60 = if guessed %t.5.i60 -> (u32, u32, u32) {
-                              %t.6.i60 = convert u64, %t.i1.i59
-                              %p.2.i60 = index %t.i60, %t.6.i60, 28
-                              %t.8.i60 = load u32, %p.2.i60 + 4
-                              %t.9.i60 = load u32, %p.2.i60 + 8
-                              %c.6.i60 = const u32 3
-                              yield %c.6.i60, %t.8.i60, %t.9.i60
-                            } else {
-                              yield %c.i60, %c.i60, %c.i60
-                            }
-                            %here.i60 = eq %left.i60, %c.i60
-                            %result.9.i60, %result.10.i60 = if %here.i60 -> (u32, u32) {
-                              %t.14.i60 = gt %t.4.i60, %c.i60
-                              %t.24.i60 = if guessed %t.14.i60 -> (u32) {
-                                %c.7.i60 = const u32 1
-                                %t.15.i60 = sub %t.4.i60, %c.7.i60
-                                %t.16.i60 = convert u64, %t.15.i60
-                                %p.3.i60 = index %t.i60, %t.16.i60, 28
-                                %t.18.i60 = load u32, %p.3.i60 + 4
-                                %t.19.i60 = load u32, %p.3.i60 + 8
-                                %t.i1.i60 = add.wrap %t.18.i60, %t.19.i60
-                                yield %t.i1.i60
-                              } else {
-                                yield %c.i60
-                              }
-                              %c.2.i2.i60 = const u32 0
-                              yield %t.24.i60, %c.2.i2.i60
-                            } else {
-                              yield %result.2.i60, %result.3.i60
-                            }
-                            %c.2.i1.i59 = const u32 0
-                            %c.4.i1.i59 = const u8 12
-                            %t.i1.i1.i59 = add.wrap %result.9.i60, %result.10.i60
-                            call @Grammar.report_of(%p, %c.4.i1.i59, %c.i59, %result.9.i60, %t.i1.i1.i59, %t.2.i59, %c.2.i1.i59)
-                            %t.2.i1.i59 = load u32, %p + 228
-                            call @Grammar.take(%p)
-                            %c.5.i1.i59 = const u8 94
-                            call @Grammar.close(%p, %t.2.i1.i59, %c.5.i1.i59)
-                            yield
-                          }
+                          %c.2.i1.i56 = const u32 0
+                          %c.4.i1.i56 = const u8 12
+                          %t.i1.i1.i56 = add.wrap %result.9.i57, %result.10.i57
+                          call @Grammar.report_of(%p, %c.4.i1.i56, %c.i56, %result.9.i57, %t.i1.i1.i56, %t.2.i56, %c.2.i1.i56)
+                          %t.2.i1.i56 = load u32, %p + 228
+                          call @Grammar.take(%p)
+                          %c.5.i1.i56 = const u8 94
+                          call @Grammar.close(%p, %t.2.i1.i56, %c.5.i1.i56)
                           yield
                         }
                         yield
@@ -33514,43 +33516,43 @@ fn @Grammar.p_items(%p: ptr 312) -> () effect sim {
       }
       %stays = lt %left.3, %c.17
       %more, %turns.2 = if %stays -> (bool, u32) {
-        %t.i61 = load u32, %p + 224
-        %c.i62 = const u32 0
-        %c.2.i62 = const u8 0
-        %t.i62 = load ptr, %p + 16
-        %t.2.i62 = load u64, %p + 24
-        %t.3.i62 = prove %t.2.i62, 0, 153391689
-        %t.4.i62 = wrap u32, %t.3.i62
-        %t.5.i62 = lt %t.i61, %t.4.i62
-        %left.i62, %result.i62 = if guessed %t.5.i62 -> (u32, u8) {
-          %t.6.i62 = convert u64, %t.i61
-          %p.2.i62 = index %t.i62, %t.6.i62, 28
-          %t.7.i62 = load u8, %p.2.i62 + 0
-          %c.6.i62 = const u32 3
-          yield %c.6.i62, %t.7.i62
+        %t.i58 = load u32, %p + 224
+        %c.i59 = const u32 0
+        %c.2.i59 = const u8 0
+        %t.i59 = load ptr, %p + 16
+        %t.2.i59 = load u64, %p + 24
+        %t.3.i59 = prove %t.2.i59, 0, 153391689
+        %t.4.i59 = wrap u32, %t.3.i59
+        %t.5.i59 = lt %t.i58, %t.4.i59
+        %left.i59, %result.i59 = if guessed %t.5.i59 -> (u32, u8) {
+          %t.6.i59 = convert u64, %t.i58
+          %p.2.i59 = index %t.i59, %t.6.i59, 28
+          %t.7.i59 = load u8, %p.2.i59 + 0
+          %c.6.i59 = const u32 3
+          yield %c.6.i59, %t.7.i59
         } else {
-          yield %c.i62, %c.2.i62
+          yield %c.i59, %c.2.i59
         }
-        %here.i62 = eq %left.i62, %c.i62
-        %result.8.i62 = if %here.i62 -> (u8) {
-          %c.i2.i62 = const u8 0
-          yield %c.i2.i62
+        %here.i59 = eq %left.i59, %c.i59
+        %result.8.i59 = if %here.i59 -> (u8) {
+          %c.i2.i59 = const u8 0
+          yield %c.i2.i59
         } else {
-          yield %result.i62
+          yield %result.i59
         }
-        %t.75 = ne %result.8.i62, %c.2
+        %t.75 = ne %result.8.i59, %c.2
         %t.77 = if %t.75 -> (bool) {
-          %r.i63 = call @Grammar.is_raw_start(%p) -> (bool)
-          %t.i63 = if %r.i63 -> (bool) {
-            %c.2.i63 = const bool true
-            yield %c.2.i63
+          %r.i60 = call @Grammar.is_raw_start(%p) -> (bool)
+          %t.i60 = if %r.i60 -> (bool) {
+            %c.2.i60 = const bool true
+            yield %c.2.i60
           } else {
-            %r.2.i63, %r.3.i63 = call @Grammar.cw(%p) -> (ptr, u64)
-            %c.3.i63 = const u32 4
-            %r.4.i63 = call @Grammar.kw_has(%r.2.i63, %r.3.i63, %c.3.i63) -> (bool)
-            yield %r.4.i63
+            %r.2.i60, %r.3.i60 = call @Grammar.cw(%p) -> (ptr, u64)
+            %c.3.i60 = const u32 4
+            %r.4.i60 = call @Grammar.kw_has(%r.2.i60, %r.3.i60, %c.3.i60) -> (bool)
+            yield %r.4.i60
           }
-          %t.76 = not %t.i63
+          %t.76 = not %t.i60
           yield %t.76
         } else {
           yield %c.3

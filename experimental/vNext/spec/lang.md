@@ -1094,6 +1094,10 @@ tick { if pressed and not knock.running { knock(at = 2) } }
 - `knock.running` says whether it runs. `knock.ticks_left` is the number of ticks until it goes on, or 0. A function can ask only `running`,
   since `ticks_left` needs the world's tick. A pass reads `shown(knock.running)` and `shown(knock.ticks_left)`.
 
+**What it returns.** A script with a result, such as `script knock(at: u32) -> bool`, returns a value on every path (`A007`). `knock.answer`
+is `none` from its start until it returns. Then it holds the value until the next start, or until `stop()`.
+With `export` [other worlds ask for it](#ports).
+
 **A part that something can end.** `until c { ... } else { ... }` runs its block until `c` holds, and
 `until 3 seconds { ... }` (or `ticks`) until that time is over. The `else` can be left out.
 
@@ -1267,6 +1271,25 @@ tick {
 
 Each place of the array is an asker with a number of its own, so the `asker` of `cast` counts
 places, not worlds. The compiler refuses a range that is too small for the worlds that it knows.
+
+**Ask for what takes time.** An exported [script](#scripts) answers when it returns.
+
+```puck
+export script carry(who: asker in 0..40, to: u32 in 0..9) -> bool {
+  while floor != to {
+    wait 1 second
+    floor = if floor < to then min(floor + 1, 8) else sat(floor - 1)
+  }
+  return true
+}
+```
+
+- The world that asks declares `input lift: Lift.carry` and reads `lift.answer`, as for a function. `lift.waits` is true until the script
+  has returned. A place has one question at a time: `lift.ask(...)` returns `false` until then, and between two questions `lift.answer` is `none`.
+- The script runs for one asker at a time, and the others wait. When it has returned, a draw decides who is next.
+- Without an `asker`, one place of one world can ask for it.
+- Only other worlds start it, and it ends by returning (`N009`). An `example` starts it with `own.carry(who = 0, to = 3)` and reads `own.carry.answer`.
+- If an edit removes the `wait` at which it stood, it begins again with the same question. What it did to the state until then stays.
 
 What both worlds can count on:
 

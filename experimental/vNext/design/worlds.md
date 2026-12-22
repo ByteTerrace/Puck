@@ -63,7 +63,7 @@ So the node spends some 0.8 µs an instant on a world beside its code, on one co
 
 A room, a dungeon or a duel begins with something that it is told, and ends with something that it tells. That is a [question and its answer](../spec/lang.md#ports) with time between them. So a world starts another one by asking it, and hears of its end by the answer. A hall in which eight duels go on at a time:
 
-```puck
+```text
 module Hall
 import Duel
 
@@ -114,10 +114,7 @@ world duel {
 }
 ```
 
-**The language needs two things for it.** All the rest compiles today.
-
-1. **`new` in a port.** Each place of `duels` asks a world of its own, which starts with the question. Without `new` all eight ask one `duel`, as now.
-2. **A `script` that returns something, and that other worlds can ask.** Its answer arrives when it returns. This is of use without `new` too: a lift answers once it is there. A script runs once at a time, so it has one asker at a time and declares no `asker`. Further questions wait.
+**The language needs one more thing for it: `new` in a port.** Each place of `duels` asks a world of its own, which starts with the question. All the rest compiles today. The [script that answers when it returns](../spec/lang.md#ports) is there. Without `new` all eight places ask one `duel`, which then declares `who: asker in 0..8` and plays one after another.
 
 **What the author can count on:**
 
