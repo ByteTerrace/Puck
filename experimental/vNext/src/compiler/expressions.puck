@@ -510,7 +510,7 @@ positional fn nested_said(
 positional fn count_of(c: &Checking.Checking, node: u32, most: u32) -> u32 {
   let found = expression(&c, node, Checking.Want(type = c.plain(.u32), kind = .u32))
   let number = found.range.low
-  if (found.gives != .whole and found.gives != .number) or number < 1 or number > most {
+  if (found.gives != .whole and found.gives != .number) or found.digits != 0 or number < 1 or number > most {
     c.stop(.lengths_of_another_kind, node)
     return 1
   }
@@ -3018,12 +3018,16 @@ positional fn buffer(c: &Checking.Checking, first: u32, node: u32) -> Checking.F
     if not c.goes_on() { return Checking.Found() }
     if Opens.is_open(&c, of.type) { c.stop(.type_whose_size_is_known, node) }
     let size = Records.stride(&c, of.type)
+    let here = c.draft.here()
+    let long = strict_fitted(&c, c.part(first, 1), Records.said(&c, c.plain(.u64)))
+    if long.gives == .value { return roomy(&c, long, of.type, node) }
+    c.draft.cut(here)
     let count = count_of(&c, c.part(first, 1), (1 << 20) / max(size, 1))
     if not c.goes_on() { return Checking.Found() }
     if not starts(&c, of.type, node) { return Checking.Found() }
     // Neither addresses nor floating-point numbers lie in the memory of a simulation.
     let is_plain = c.row(of.type).traits & (.addressed | .floating) == .none
-    let at = frame(&c, if is_plain then .sim else .node, sat(i64(count) * size))
+    let at = frame(&c, if is_plain then .sim else .node, sat(i64(count) * size), c.draft.code.no_values())
     Begins.elements(&c, at, of.type, count)
     let type = c.entered(Types.Type(form = .view, marks = .sized | .writes, of = of.type, count = count))
     return if c.goes_on() then Places.view(&c, type, at, at, true) else at
@@ -3036,12 +3040,17 @@ positional fn buffer(c: &Checking.Checking, first: u32, node: u32) -> Checking.F
     let like = lying(&c, expression(&c, first, Checking.Want(several = true)))
     if not c.goes_on() { return like }
     c.draft.cut(from)
+    // A number alone says how many bytes there are.
+    if like.gives == .whole or (like.gives == .number and like.kind.is_integer()) {
+      let bytes = count_of(&c, first, 1 << 20)
+      return if c.goes_on() then frame(&c, .node, bytes, c.draft.code.no_values()) else like
+    }
     type = like.type
   }
   if c.row(type).is.form != .record { return never(&c, .stack_of_other_values, node) }
   if Opens.is_open(&c, type) { c.stop(.type_whose_size_is_known, node) }
   if not c.goes_on() or (is_type and not starts(&c, type, node)) { return Checking.Found() }
-  let at = frame(&c, .node, c.row(type).bytes)
+  let at = frame(&c, .node, c.row(type).bytes, c.draft.code.no_values())
   if is_type { Begins.elements(&c, at, type, 1) }
   if not is_type {
     let _ = c.draft.constant(.ptr, 0, c.labels.c)
@@ -3051,6 +3060,25 @@ positional fn buffer(c: &Checking.Checking, first: u32, node: u32) -> Checking.F
   let parts = c.parts.count
   c.kept.push(&c.parts, at)
   return Records.made(&c, c.entered(Types.Type(form = .reference, of = type)), parts)
+}
+
+// Zeroed room in the frame for [count] elements of [type], which only the code that runs knows. It takes as much of the
+// frame as the most that they can be, and clears what they are.
+positional fn roomy(c: &Checking.Checking, count: Checking.Found, type: u32, node: u32) -> Checking.Found {
+  let size = Records.stride(&c, type)
+  let limits = c.range(count)
+  if limits.high > (1 << 20) / max(size, 1) { return never(&c, .lengths_of_another_kind, node) }
+  if c.row(type).traits & .begins_apart != .none { c.stop(.lengths_of_another_kind, node) }
+  if not c.goes_on() or not starts(&c, type, node) { return Checking.Found() }
+  let own = Optionals.stored(&c, count)
+  let most = clamp(limits.high, 1, 1 << 20)
+  let all = Bounds.between(sat(limits.low * size), sat(limits.high * size))
+  let one = c.number(.u64, size, own.after)
+  let used = Operators.work(&c, Operators.Made(op = .multiply, range = all, ease = .asked), own, one)
+  let is_plain = c.row(type).traits & (.addressed | .floating) == .none
+  let at = frame(&c, if is_plain then .sim else .node, sat(i64(most) * size), [used.value])
+  let view = c.entered(Types.Type(form = .view, marks = .writes, of = type))
+  return if c.goes_on() then Places.view(&c, view, at, own, true) else at
 }
 
 // `room([T; n], &from)` and `room([T; n], &from, had)`: zeroed room that a source of memory gives.
@@ -3127,9 +3155,9 @@ positional fn starts(c: &Checking.Checking, type: u32, node: u32) -> bool {
 }
 
 // The address of [bytes] in the frame, which only code with [effect] has.
-positional fn frame(c: &Checking.Checking, effect: Pir.Effect, bytes: i64) -> Checking.Found {
+positional fn frame(c: &Checking.Checking, effect: Pir.Effect, bytes: i64, used: [u32]) -> Checking.Found {
   let step = Pir.Step(op = .stack, number = bytes)
-  let value = c.draft.put(step, c.draft.code.no_values(), Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+  let value = c.draft.put(step, used, Pir.single(kind = .ptr), Bounds.any, c.labels.p)
   var at = c.value(value, c.plain(.ptr), c.draft.code.maker(value))
   at.ease = .asked
   at.writes = true
@@ -3238,7 +3266,7 @@ positional fn laid(c: &Checking.Checking, node: u32, type: u32, of: Checking.Sai
   let bytes = u64(count) * size
   if bytes > 1 << 20 { return never(&c, .list_that_has_room_in_a_frame, node) }
   let is_plain = c.row(of.type).traits & (.addressed | .floating) == .none
-  let room = frame(&c, if is_plain then .sim else .node, i64(bytes))
+  let room = frame(&c, if is_plain then .sim else .node, i64(bytes), c.draft.code.no_values())
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   var at = c.first(node)
   for nth in 0..count {
