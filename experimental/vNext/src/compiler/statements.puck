@@ -834,8 +834,12 @@ positional fn apart(c: &Checking.Checking, names: u32, found: Checking.Found, ch
 
 // Has [name] stand for the sum [node] if it may leave the type of its operands. Returns `false` where it does not.
 positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
+  let what = c.kind(Expressions.ungrouped(&c, node))
+  if what != .Binary and what != .Unary { return false }
   let from = c.draft.here()
+  let mark = c.learned.mark()
   let plain = Expressions.expression(&c, node, Checking.Want(several = true))
+  let _ = c.learned.leave(&c.draft, mark)
   c.draft.cut(from)
   if c.goes_on() or not c.is_unproved() { return false }
   c.why = .none
@@ -1529,8 +1533,10 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   wrap(c.loops += 1)
   let nth = c.loops
   var first = if is_typed then Expressions.fitted(&c, low, type) else Expressions.expression(&c, low, Checking.Want())
-  var end = if is_typed then Expressions.fitted(&c, high, type)
-      else Expressions.expression(&c, high, Natives.beside(Checking.Want(), first))
+  // A choice between numbers without a type counts as they would.
+  let is_open = Numbers.is_bare(first) and first.range.low >= 0 and Expressions.is_choice_of_numbers(&c, high)
+  let beside = if is_open then Checking.Want(type = c.plain(.u32), kind = .u32) else Natives.beside(Checking.Want(), first)
+  var end = if is_typed then Expressions.fitted(&c, high, type) else Expressions.expression(&c, high, beside)
   if not is_typed {
     if Numbers.is_bare(first) and Numbers.is_bare(end) {
       first = Numbers.settled(&c, first, if min(first.range.low, end.range.low) < 0 then .i32 else .u32, low)
@@ -1576,7 +1582,7 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
     end = end,
     extra = extra,
     is_indexed = is_known and trips <= limit,
-    narrows = trips > 0 and Expressions.is_steady(&c, high),
+    narrows = trips > 0,
   )
   let whole = stack(Turns.Loop(node = 0, body = 0, limit = 0, turns = 0))
   if trips <= limit {
