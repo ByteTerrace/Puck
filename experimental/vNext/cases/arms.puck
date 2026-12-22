@@ -8,9 +8,25 @@ fn digit(x: i32) -> u8? { return if x >= 0 and x <= 9 then u8(x) else none }
 // The larger of two numbers, unless they are equal.
 fn larger(a: u32, b: u32) -> u32? { return if a > b then a else if b > a then b else none }
 
+struct Part { text: [u8] many: u32 }
+
+// The element at [index], where there is one, of any type.
+fn element(items: [T], index: u32) -> T? where T in any {
+  return if index < length(items) then items[index] else none
+}
+
+fn text(parts: [Part], index: u32) -> [u8] {
+  let part = element(items = parts, index = index) else { return "" }
+  return part.text
+}
+
 example {
   digit(x = 7) == 7
   not (digit(x = 12) == 12)
   larger(a = 2, b = 5) == 5
   not (larger(a = 4, b = 4) == 4)
+  element(items = stack([4u8, 5]), index = 1) == 5
+  not (element(items = stack([4u8, 5]), index = 2) == 5)
+  text(parts = stack([Part(text = "hull", many = 1)]), index = 0) == "hull"
+  text(parts = stack([Part(text = "hull", many = 1)]), index = 1) == ""
 }

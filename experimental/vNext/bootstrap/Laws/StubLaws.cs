@@ -37,10 +37,13 @@ public static partial class StubLaws {
     static Ran Run(params string[] args) => RunProgram(Linked.Value, args);
     static Ran Select(params string[] args) => RunProgram(Selector.Value, args);
 
+    /// <summary>Links the launcher, for a law that is not to take the time itself.</summary>
+    internal static void Make() => _ = Linked.Value;
     internal static Process Start(params string[] args) => Start(Linked.Value, args);
 
+    /// <summary>Starts a program that ends with the laws, so that a law past its time leaves no window open.</summary>
     static Process Start(string path, string[] args) =>
-        Process.Start(new ProcessStartInfo(path, args) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true })!;
+        Process.Start(MachineTrials.Along(new ProcessStartInfo(path, args) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true }))!;
 
     internal static Ran RunProgram(string path, params string[] args) {
         using var p = Start(path, args);

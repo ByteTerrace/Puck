@@ -83,8 +83,8 @@ public static class Schedule {
         return GC.GetTotalMemory(false) > info.TotalAvailableMemoryBytes * HeapShare || info.MemoryLoadBytes > info.HighMemoryLoadThresholdBytes;
     }
 
-    /// <summary>A law under way: its task, its own time and what it has written.</summary>
-    sealed record Running(Law Law, Task Task, Stopwatch Timer, StringBuilder Said) {
+    /// <summary>A law under way: its task, when what it needs is made, its own time from there and what it has written.</summary>
+    sealed record Running(Law Law, Task Task, Task Ready, Stopwatch Timer, StringBuilder Said) {
         public string Line(string how) => $"{how}{Law.Name} ({Timer.Elapsed.TotalMilliseconds:0.0} ms)";
 
         public string Text() {
@@ -94,16 +94,29 @@ public static class Schedule {
 
     static Running Start(Law law) {
         var said = new StringBuilder();
-        var timer = Stopwatch.StartNew();
+        var timer = new Stopwatch();
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var task = Task.Factory.StartNew(() => {
             Said.Into.Value = said;
             try {
+                law.Before?.Invoke();
+                timer.Start();
+                ready.SetResult();
                 law.Check();
             } finally {
                 timer.Stop();
             }
         }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        return new(law, task, timer, said);
+        return new(law, task, ready.Task, timer, said);
+    }
+
+    /// <summary>What a law has made before it begins takes nothing of its time, and a law that takes longer than its limit fails.</summary>
+    public static void Limits() {
+        foreach (var (made, itself, expected) in new[] { (1500, 0, Verdict.Passed), (0, 3000, Verdict.Failed) }) {
+            var law = new Law("limited", () => Thread.Sleep(itself), Within: 1, Before: () => Thread.Sleep(made));
+            var ended = Run([law], _ => true, _ => { }, 1).GetAwaiter().GetResult().Single();
+            Assert.Equal(expected, ended.Verdict, $"a law with a limit of 1 s that takes {itself} ms after {made} ms of making: {ended.Line}");
+        }
     }
 
     /// <summary>
@@ -114,6 +127,7 @@ public static class Schedule {
         var law = r.Law;
         try {
             try {
+                await Task.WhenAny(r.Ready, r.Task);
                 await r.Task.WaitAsync(TimeSpan.FromSeconds(law.Within));
             } catch (TimeoutException) when (beside && !wasLate) {
                 late(r);
