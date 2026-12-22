@@ -1,0 +1,8 @@
+// What a number of `u256` leaves over can be as great as that one.
+module Wrong
+
+positional fn left(x: u256, y: u256 in 1..) -> i256 {
+  return x % y  // says R001 placeholder
+}
+
+example { left(9, 4) == 1 }

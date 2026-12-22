@@ -57,7 +57,14 @@ positional fn most(one: Bounds.Range, turns: i256) -> Bounds.Range {
 export positional fn from(a: Gain, start: Bounds.Range, kind: Kinds.Kind) -> Bounds.Range {
   let full = Bounds.full(kind)
   let is_whole = kind.is_integer() or sum(start, a.first).within(full)
-  return sum(start, if is_whole then a.all else a.last).meet(full)
+  let all = sum(start, if is_whole then a.all else a.last).meet(full)
+  if kind != .u256 or all.is_empty() { return all }
+  // A step that adds or takes away a number without a known end can be greater than what is worked with here.
+  let far = greatest(i256) / 2
+  return Bounds.between(
+    if a.all.low < -far then 0 else all.low,
+    if a.all.high > far or start.goes_on(kind) then full.high else all.high,
+  )
 }
 
 example {

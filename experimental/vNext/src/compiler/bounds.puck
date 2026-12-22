@@ -4,6 +4,9 @@
 /// of those, and that is outside of every type that a module can count in without asking for more: so a number is never
 /// taken to fit only because it is too large to be written here. Fixed-point numbers count in their steps.
 ///
+/// Only of `u256` there are greater numbers. A range of those that ends where the numbers here do says nothing of where
+/// they end, as [goes_on] asks: whoever moves such an end leaves it there, as [plus] and [made] do.
+///
 /// `Ranges` does the same for the passes, which see no number of more than 64 bits.
 module Bounds
 import Kinds
@@ -75,10 +78,21 @@ positional fn is_number(op: Pir.Op, x: i256, y: i256) -> bool {
   return true
 }
 
+/// Whether numbers of [kind] in [range] can be greater than its end.
+export positional fn goes_on(range: Range, kind: Kinds.Kind) -> bool {
+  return kind == .u256 and range.high == greatest(i256)
+}
+
+/// The range that is kept for a value of [kind] in [range]: never one number where that stands for all greater ones.
+export positional fn kept(range: Range, kind: Kinds.Kind) -> Range {
+  var all = range
+  if range.goes_on(kind) { all.low = min(range.low, greatest(i256) - 1) }
+  return all
+}
+
 /// Whether [to] holds every number of [from], of which a value lies in [range].
 export positional fn takes(to: Kinds.Kind, from: Kinds.Kind, range: Range) -> bool {
-  let is_past = from == .u256 and to != .u256 and range.high == greatest(i256)
-  return range.within(full(to)) and (range.is_empty() or not is_past)
+  return range.within(full(to)) and (range.is_empty() or to == .u256 or not range.goes_on(from))
 }
 
 /// The least range that has all of both.
@@ -95,19 +109,20 @@ export positional fn meet(a: Range, b: Range) -> Range {
   return if both.is_empty() then nothing else both
 }
 
-/// [a] without the number [out], where that is one of its ends or zero.
-export positional fn without(a: Range, out: i256) -> Range {
+/// [a], numbers of [kind], without the number [out], where that is one of its ends or zero.
+export positional fn without(a: Range, out: i256, kind: Kinds.Kind) -> Range {
   var rest = a
   if a.is_empty() { return a }
   if a.low == out { rest.low = sat(out + 1) }
-  if a.high == out { rest.high = sat(out - 1) }
+  if a.high == out and not a.goes_on(kind) { rest.high = sat(out - 1) }
   if out == 0 { rest.nonzero = true }
   return if rest.is_empty() then nothing else rest
 }
 
-/// The numbers of [a] and [by] more.
-export positional fn plus(a: Range, by: i256) -> Range {
-  return if a.is_empty() then a else Range(low = sat(a.low + by), high = sat(a.high + by))
+/// The numbers of [a], which are of [kind], and [by] more.
+export positional fn plus(a: Range, by: i256, kind: Kinds.Kind) -> Range {
+  if a.is_empty() { return a }
+  return Range(low = sat(a.low + by), high = if a.goes_on(kind) then a.high else sat(a.high + by))
 }
 
 /// The numbers of [a], each outside of [ends] replaced by the end on its side.
@@ -190,18 +205,21 @@ export positional fn result(op: Pir.Op, a: Range, b: Range) -> Range {
   return any
 }
 
-/// The same for numbers of the types [x] and [y]. A `u256` whose range ends where the numbers here do can be greater.
+/// The same for numbers of the types [x] and [y], of which some can be greater than their end, as [goes_on] says.
 export positional fn made(op: Pir.Op, a: Range, x: Kinds.Kind, b: Range, y: Kinds.Kind) -> Range {
   var all = result(op, a, b)
-  let a_open = x == .u256 and a.high == greatest(i256)
-  let b_open = y == .u256 and b.high == greatest(i256)
+  let a_open = a.goes_on(x)
+  let b_open = b.goes_on(y)
   if all.is_empty() { return all }
   if a_open and op == .shift_right and b.low >= 1 {
     all.high = greatest(i256) >> min(b.low - 1, 254)
-  } else if a_open and (op == .subtract or op == .divide or op == .shift_right) {
+  } else if a_open and (op == .add or op == .subtract or op == .divide or op == .shift_right) {
     all.high = greatest(i256)
   }
   if b_open and op == .subtract { all.low = least(i256) }
+  if b_open and op == .divide { all = Range(low = min(all.low, 0), high = max(all.high, 0)) }
+  // What is left is less than the divisor, of which nobody knows how great it is.
+  if b_open and op == .remainder { all.high = max(a.high, 0) }
   return all
 }
 
@@ -270,7 +288,10 @@ example {
   result(.divide, some, between(0, 9)) == between(-5, 5)
   result(.bits_or, between(4, 9), between(0, 1)) == Range(low = 4, high = 15, nonzero = true)
   full(.i8) == between(-128, 127) and full(.u128).high == (1i256 << 128) - 1
-  between(0, 9).without(0) == Range(low = 1, high = 9, nonzero = true)
+  between(0, 9).without(0, .u32) == Range(low = 1, high = 9, nonzero = true)
+  let wide = full(.u256)
+  wide.plus(-1, .u256) == between(-1, greatest(i256)) and wide.plus(-1, .i256).high == greatest(i256) - 1
+  made(.remainder, wide, .u256, wide, .u256) == wide and not takes(.i256, .u256, wide)
   number(.divide, -7, 2) == -3 and number(.divide, 1, 0) == none
   cyclic(.i8, 255) == -1 and cyclic(.u16, -1) == 65535
   bits(.i8, -1) == 255 and holds(.at_most, 2, 2)
