@@ -1,14 +1,14 @@
 # Arithmetic
 
-Simulation results must agree bit for bit across machines and back ends.
-Floats stay outside simulation and state hashes. See [GPU precision](pir.md#6-lowering-to-spir-v).
+Simulation results must agree across machines and back ends.
+[GPU precision](pir.md#6-lowering-to-spir-v) can vary outside simulation.
 
 ## 1. Notation
 
-- `raw(x)` is the stored two's-complement integer. Use `value(x) = raw(x) / S` with `S = 2^62` for `unit64` and `2^16` for `fixed64` and `fixed32`.
+- `raw(x)` is the stored two's-complement integer. Its value is `raw(x) / S`, where `1 / S` is one step in the table below.
 - `RNE(n / d)` rounds the exact quotient to the nearest integer. For negative divisors negate both operands first.
   Ties go to the even integer (`RNE(-7 / 2) = -4`, `RNE(-5 / 2) = -2`).
-- `S_k(n)` saturates to `[-2^k + 1, 2^k - 1]` for the metre types. `unit64` includes the additional negative endpoint.
+- `S_k(n)` clamps to `[-2^k + 1, 2^k - 1]`. For `unit64` the interval also includes `−2^k`.
 
 For [declared ranges](lang.md#ranges), subtract one raw step from an exclusive
 upper end, which may exceed the lane maximum by one step (`u8 in 0..256`).
@@ -25,15 +25,15 @@ uses stored endpoints. Clamping before or after one rounding gives the same resu
 
 ### Fixed formulas
 
-Each lane stays exact through sums, products, negation, `abs`, `min`,
-`max`, `clamp`, either branch of `if`, division by a constant and the `sum`
-of lanes.
-Inside a formula a decimal literal allows nine fractional digits (`R016`). Stored as
-it stands, as a constant, a typed `let`, an argument or a result, or compared
-with a stored value, it may have any number and rounds to the nearest step.
-Intermediates including rounding must fit 256 bits at the finest shared step, using the largest
-magnitude the ranges permit, and the number 1 too for `floor` and `round`
-(`R016`).
+A lane stays exact through sums, products, negation, `abs`, `min`, `max`,
+`clamp`, either branch of `if`, constant division and the `sum` of lanes.
+[Formula limits](../bootstrap/Compiler/Front/Formula.cs) include the rounding
+step. At the finest common scale, the largest magnitude allowed by the
+ranges must fit 256 bits. For `floor` and `round`, include 1 as well.
+
+A decimal inside a formula has at most nine fractional digits (`R016`).
+A literal stored directly as a constant, typed binding, argument or result,
+or compared with a stored value, can have more. It rounds to the nearest step.
 
 In `+ - * /`, `min`, `max`, comparisons and the limits of `clamp`, an integer
 operand in a fixed-point formula contributes its exact value. Its range
@@ -55,11 +55,11 @@ intermediate with a typed `let` so it rounds before the surrounding expression.
   between steps q and q+1 compare the input in squared steps with
   (q + ½)², breaking ties to even.
 
-Comparisons are exact. A constant beside a stored value first takes that
-value’s type, rounded once, so `x == 0.1` holds after `x = 0.1`. Beside a
-formula it keeps its exact value: `x * y < 0.1` asks about a tenth itself.
-Stored are names, members, elements, lanes and the results of calls,
-conversions, `sqrt` and division by a variable. An integer is neither.
+A stored value is a name, member, element, lane or result of a call,
+conversion, `sqrt` or variable division. A constant compared with it rounds
+to its type, so `x == 0.1` holds after `x = 0.1`. Against a formula the
+comparison is exact. `x * y < 0.1` compares with a tenth. An integer
+operand contributes its exact value.
 
 For equality or inequality (`==`, `!=`) against a stored nonconstant, a
 formula must provably fall on whole raw steps. A constant that no value of
@@ -67,10 +67,9 @@ a formula can equal, as in `x + y == 0.1`, is refused (`R017`).
 
 ### Operations on stored values
 
-Only `fixed64` and `unit64` have operators. Division of `fixed64`
-by `unit64` is forbidden. Use k = 31 for `fixed32`,
-63 otherwise. The excluded metre minimum gives
-`FIX01` or `LAY10`.
+Only `fixed64` and `unit64` have arithmetic operators. A `fixed64` dividend
+cannot take a `unit64` divisor. Use k = 31 for `fixed32` and 63 otherwise.
+The excluded minimum of either 16-fraction-bit type gives `FIX01` or `LAY10`.
 
 | Operation | Exact result, as a raw value |
 |---|---|
@@ -85,7 +84,7 @@ by `unit64` is forbidden. Use k = 31 for `fixed32`,
 | `clamp x lo hi` | `min(max(x, lo), hi)`; `lo > hi` is refused (`FIX04`) |
 | `eq lt le gt ge ne` | scalar comparison of raw values, a `bool` |
 
-Guard `div` and `idiv` when the quotient can exceed 64 bits.
+On x86, `div` and `idiv` trap if the quotient exceeds the destination range.
 Apply operations and conversions lane by lane. See [vector comparisons](lang.md#built-ins).
 
 ### Conversions
@@ -95,13 +94,13 @@ Apply operations and conversions lane by lane. See [vector comparisons](lang.md#
 | `raw` / `from_raw` | `fixed64` to `i64` unchanged / `i64` to `fixed64` with `S_63` |
 | `raw` / `unit_from_raw` | `unit64` ↔ `i64` unchanged |
 | stored `fixed64` → `unit64` / reverse | Prove `−131072 ≤ raw ≤ 131071` and shift left 46 / `RNE(raw / 2^46)` |
-| integer `i` → `unit64` | Clamp `i × 2^62` to signed 64 bits |
+| integer `i` → `unit64` | [Source](../bootstrap/Compiler/Front/Checker.Calls.cs) requires `−2 ≤ i ≤ 1` (`R001`). The [evaluator](../bootstrap/Formats/Fixed.cs) clamps `i × 2^62` to signed 64 bits. |
 | `fixed32` → `fixed64` / `fixed64` → `fixed32` | sign-extension (exact) / `S_31(raw)` |
 | integer `i` (any width) → `fixed64` / `fixed32` | `S_63(i × 2^16)` / `S_31(i × 2^16)` |
 | fixed point → integer `T`, `round` / `floor` | `RNE(raw / S)` / `floor(raw / S)`. The context supplies `T` (default `i64`). Prove the result fits (`R007` in source, `FIX06` in the evaluator) or round to `i64` before `wrap` or `narrow`. |
 | `snorm16` `v` → `fixed64` or `fixed32` | `RNE(v × 2^16 / 32767)` with `-32768` read as `-32767` (Vulkan SNORM `max(v / 32767, -1)`, so ±32767 is ±1) |
 | decimal literal `d` (`-?[0-9]+(\.[0-9]+)?`) → fixed point | `RNE(d × S)` on the exact decimal; out of range is refused (`FIX03`) |
-| `fixed64` → decimal text ([`Texts.write_fixed64`](../src/std/text/texts.puck)) | the fewest fractional digits, at most 5, whose decimal reads back by the row above, and the nearest of them, ties to even: 2^-16 prints `0.00002`. [`Texts.parse_fixed64`](../src/std/text/texts.puck) reads up to 9 fractional digits by that row |
+| `fixed64` ↔ [decimal text](../src/std/text/texts.puck) | `Texts.write_fixed64` uses the shortest round-tripping decimal (up to five fractional digits), nearest with ties to even. One raw step prints `0.00002`. `Texts.parse_fixed64` accepts up to nine fractional digits. |
 | fixed point, integer or `snorm16` → `float32` | nearest `float32` to `value` (`max(v / 32767, -1)` for `snorm16`); non-`sim` only, never hashed |
 
 ### Turns
@@ -120,15 +119,16 @@ when storing it would round or saturate.
 
 [Rotations](../src/std/maths/rotations.puck) uses right-handed unit
 quaternions `(x, y, z, w)` with real part `w`. Normalize arbitrary inputs.
-Composition applies the first rotation then the second, so the Hamilton
-product has reversed order. Opposite directions admit many axes. Keep
-the same choice in both `from_to` overloads to avoid a half-turn mismatch.
+Applying `a` then `b` takes the Hamilton product `b * a`. For opposite
+directions both `from_to` overloads cross the input direction with the
+x axis if `abs(x) <= abs(y)`, otherwise the y axis. Choosing different
+axes would give different half-turns.
 
 ## 3. Integers
 
-Signed and unsigned integers have width w of 8, 16, 32, 64, 128 or 256 bits. Those of 256 follow the same rules,
-and are [worked out from 64-bit words](pir.md#35-integers-of-128-bits-and-longer-ones).
-See [exact width](lang.md#operators-and-loops) for mixed types and intermediate widths.
+Signed and unsigned integers have widths of 8, 16, 32, 64, 128 or 256 bits.
+See [wide lowering](pir.md#35-integers-of-128-bits-and-longer-ones) and
+[exact intermediates](lang.md#operators-and-loops).
 
 Ordinary `add`, `sub` and `mul` require proof that the exact result fits
 `[MIN, MAX]` (`FIX06`). `wrap` reduces modulo 2^w and `sat` saturates to
@@ -148,7 +148,7 @@ it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 | `bswap a` | on `u16`, `u32`, `u64`, and CPU `u32x4` (lane by lane): reverses each element's bytes |
 | `popcount a`, `lzcnt a`, `tzcnt a` | one-bit count, leading zeros, trailing zeros on any unsigned integer, returning the same type (for zero, 0, w, w) |
 | `eq ne lt le gt ge` | scalar comparison (`bool`), signed or unsigned by type |
-| `mul.wide a b` | exact `u64 × u64 → u128` or `i64 × i64 → i128` |
+| `mul.wide a b` | PIR takes matching 64-bit integers and gives the exact 128-bit product. Source `mul_wide` also accepts matching 128-bit integers and multiplies them in 256 bits. |
 | `clmul a b` | carryless product `u64 × u64 → u128` (XOR of `a × 2^i` over set bits `i` of `b`, `< 2^127`) |
 | `crc32 h x` | `u32 × u64 → u32`: CRC-32C's state `h` after the eight bytes of `x`, lowest first. With `r = x xor h`, 64 times: `r = floor(r / 2)`, then `xor 0x82F63B78` when `r` was odd. Nothing is inverted before or after |
 | `hash a … s` | a `u64` from a seed `s`, 0 unless one is given, and the bytes of the values in their order, lowest first: a vector by its lanes, a `bool` as one byte, `-0.0` as `0.0`. They fill words of 64 bits, and a number that does not fit in what is left of a word begins the next. `begin` and `mix` of [`Hashes`](../src/std/hashing/hashes.puck) make one number of the words: `h = begin(s)`, then `h = mix(h, w, s)` for each word `w` |
@@ -159,7 +159,7 @@ it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 
 ## 4. Random draws
 
-A [random source](lang.md#random-draws) keeps no state. Each draw is one word of Philox4x32-10
+Each [random draw](lang.md#random-draws) selects one word of [Philox4x32-10](../src/std/maths/chance.puck)
 ([Salmon et al., SC11](https://www.thesalmons.org/john/random123/papers/random123sc11.pdf)), which maps a counter
 `c = (c0, c1, c2, c3)` and a key `k = (k0, k1)`, all `u32`, to four `u32` words. With `M0 = 0xD2511F53`,
 `M1 = 0xCD9E8D57`, `W0 = 0x9E3779B9` and `W1 = 0xBB67AE85`, ten rounds run in order. The first uses `k`; each later
@@ -181,15 +181,16 @@ each tick:  c = (j >> 2, low32(tick), high32(tick), s)      for j in u32
 timeless:   c = (low32(j >> 2), high32(j >> 2), 0, s)       for j in u64
 ```
 
-`world` is the [WorldId](input.md#1-identities). `instance` is the module instance's first
-`was` key in the [plan](plan.md#the-sim-section-in-order), else its key. `source` is the source's first `from` name,
-else its name. `block` is `begin`, `tick` or the first name of a script, and empty for a timeless source. `tick` is the TickEnv's tick
-([ABI](abi.md#entry-points)). In examples, `world` is `SHA-256("example")` and `instance` is the module's name.
+The [node](../src/node/origins.puck) uses the [WorldId](input.md#1-identities)
+and the instance's oldest [plan key](plan.md#the-sim-section-in-order).
+The [compiler](../bootstrap/Compiler/Lower/Draws.cs) uses the source's oldest
+name and `begin`, `tick` or the script's oldest name. For a timeless source
+the block name is empty. The tick comes from [TickEnv](abi.md#entry-points).
+Examples use `SHA-256("example")` and the module name.
 
-`next_random(src)` takes `j` from the run’s `u32` counter and faults at
-2³² − 1 before incrementing. In a [receiver script](lang.md#scripts) on
-struct `k`, `j = 65536 k + count` and count 65535 faults. Per-tick draws
-there require `next_random` and at most 65,536 receivers. Timeless sources
-still use `random_at`.
+The [sequential counter](../bootstrap/Compiler/Front/Checker.Draws.cs) faults
+before incrementing 2³² − 1. Receiver scripts partition the index by struct
+number `k`, giving `j = 65536 k + count`. Count 65535 faults. This permits
+65,536 receivers with independent per-tick draws. Timeless draws remain indexed.
 
 See [reference tables](vectors/README.md) and [Philox](../bootstrap/Formats/Draws.cs).
