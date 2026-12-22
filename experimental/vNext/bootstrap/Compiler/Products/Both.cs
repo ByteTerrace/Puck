@@ -61,7 +61,7 @@ static class Both {
             using var tree = Front.Parse(m.Source!, new Diagnostics());
             ModuleInterface[] others = [.. all.Values.Where(o => o.Name != name).Select(o => o.Interface)];
             var start = System.Diagnostics.Stopwatch.GetTimestamp();
-            var (text, face, why, _, stops) = Front.Checked(tree, others);
+            var (text, face, why, _, stops) = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null));
             times[name] = System.Diagnostics.Stopwatch.GetElapsedTime(start);
             var theirs = Theirs(m, shelf);
             string At(int at) => $"{m.Source!.Path}:{m.Source.Position(Math.Min(at, m.Source.Text.Length)).Line}";

@@ -129,7 +129,12 @@ export positional fn value_of(c: &Checking.Checking, node: u32) -> u32 {
 
 /// Whether [at] is the last statement of an arm of the `match` [node], whose value that arm has.
 export positional fn is_end(c: &Checking.Checking, node: u32, at: u32) -> bool {
-  if c.kind(at) != .Value or c.kind(node) != .Match { return false }
+  if c.kind(at) != .Value { return false }
+  // The block of a constant ends with its value.
+  if c.kind(node) == .Block and node == (c.functions.get(c.function) else Checking.Function(outside = "")).node {
+    return c.part(node, max(c.count(node), 1) - 1) == at
+  }
+  if c.kind(node) != .Match { return false }
   var part = c.after(node, c.first(node))
   while part != nowhere bound nowhere {
     if last_of(&c, part) == at { return true }

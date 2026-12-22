@@ -32,6 +32,10 @@ export positional struct Term { of: u32 plus: i256 }
 /// `low + gap <= high`, for two values.
 export positional struct Fact { low: u32 high: u32 gap: i256 }
 
+/// A fact, with the one before it that says something of the same [low], and of the same [high], as [Draft.Known.up]
+/// has it. A question reads only those of the values that it gets to.
+export positional struct Row { low: u32 high: u32 gap: i256 up: u32 down: u32 }
+
 /// Between which numbers a value was known to lie, and how much was known then.
 export positional struct Was { value: u32 range: Bounds.Range proved: Bounds.Range seen: u32 }
 
@@ -67,7 +71,7 @@ export struct Held {
 }
 
 export struct Learned {
-  facts: Lists.List(Fact)
+  facts: Lists.List(Row)
   changed: Lists.List(Was)      /// The ranges that conditions made less, as they were before.
   asks: Lists.List(Ask)
   todo: Lists.List(Said)
@@ -318,8 +322,11 @@ positional fn below(l: &Learned, d: &Draft.Draft, b: u32, to: &[Term; most_below
       let whole = term(&d, next.of)
       count = add_below(&to, count, whole.of, sat(sat(at.plus + next.plus) + whole.plus))
     }
-    for fact in l.facts.used() {
-      if fact.high == at.of { count = add_below(&to, count, fact.low, sat(at.plus + fact.gap)) }
+    var row = Draft.known(&d, at.of).down
+    while row != 0 bound nowhere {
+      let fact = l.facts.get(wrap(row - 1)) else { break }
+      count = add_below(&to, count, fact.low, sat(at.plus + fact.gap))
+      row = fact.down
     }
   }
   return count
@@ -362,7 +369,12 @@ positional fn between(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256 {
       best = max(best, sat(sat(sat(known.way + there.low) - within(known).high) + end.plus))
     }
     if at == a and known.way > 0 { return greatest(i256) }
-    for fact in l.facts.used() { if fact.low == at { l.reach(&d, fact.high, sat(known.way + fact.gap)) } }
+    var row = known.up
+    while row != 0 bound nowhere {
+      let fact = l.facts.get(wrap(row - 1)) else { break }
+      l.reach(&d, fact.high, sat(known.way + fact.gap))
+      row = fact.up
+    }
     for nth in 0..2 {
       let next = beside(&d, at, nth, true) else { continue }
       let whole = term(&d, next.of)
@@ -428,6 +440,24 @@ export positional fn apart(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> Boun
 
 // ---- Conditions
 
+// Knows a fact.
+positional fn know(l: &Learned, d: &Draft.Draft, low: u32, high: u32, gap: i256) {
+  let up = Draft.known(&d, low).up
+  let down = Draft.known(&d, high).down
+  d.code.room.push(&l.facts, (low, high, gap, up, down))
+  if let own = &d.about.items[low] { own.up = l.facts.count }
+  if let own = &d.about.items[high] { own.down = l.facts.count }
+}
+
+// Forgets all facts but the first [count].
+positional fn drop(l: &Learned, d: &Draft.Draft, count: u32) {
+  while l.facts.count > count bound nowhere {
+    let fact = l.facts.pop() else { break }
+    if let own = &d.about.items[fact.low] { own.up = fact.up }
+    if let own = &d.about.items[fact.high] { own.down = fact.down }
+  }
+}
+
 /// How much is known here.
 export positional fn mark(l: &Learned) -> Mark {
   return (l.facts.count, l.changed.count, l.memory.count, l.names)
@@ -454,9 +484,9 @@ positional fn take(l: &Learned, d: &Draft.Draft, to: Mark, goes: bool) -> Kept {
   l.memory.count = min(l.memory.count, to.memory)
   for k in to.facts..max(l.facts.count, to.facts) {
     let fact = l.facts.get(k) else { break }
-    room.push(&l.kept_facts, fact)
+    room.push(&l.kept_facts, Fact(fact.low, fact.high, fact.gap))
   }
-  l.facts.count = min(l.facts.count, to.facts)
+  l.drop(&d, to.facts)
   while l.changed.count > to.changed bound nowhere {
     let was = l.changed.pop() else { break }
     let known = &d.about.items[was.value] else { break }
@@ -476,7 +506,7 @@ positional fn take(l: &Learned, d: &Draft.Draft, to: Mark, goes: bool) -> Kept {
 export positional fn again(l: &Learned, d: &Draft.Draft, kept: Kept) {
   for k in 0..kept.facts.count {
     let fact = l.kept_facts.get(wrap(kept.facts.at + k)) else { break }
-    d.code.room.push(&l.facts, fact)
+    l.know(&d, fact.low, fact.high, fact.gap)
   }
   for k in 0..kept.ranges.count {
     let one = l.kept_ranges.get(wrap(kept.ranges.at + k)) else { break }
@@ -494,7 +524,7 @@ export positional fn either(l: &Learned, d: &Draft.Draft, a: Kept, b: Kept) {
     for m in 0..b.facts.count {
       let other = l.kept_facts.get(wrap(b.facts.at + m)) else { break }
       if other.low == fact.low and other.high == fact.high {
-        d.code.room.push(&l.facts, (fact.low, fact.high, min(fact.gap, other.gap)))
+        l.know(&d, fact.low, fact.high, min(fact.gap, other.gap))
       }
     }
   }
@@ -521,7 +551,7 @@ export positional fn beside_all(l: &Learned, d: &Draft.Draft, kept: Kept, a: u32
   for k in 0..length(others) {
     if k < length(to) { to[k] = Bounds.between(l.above(&d, others[k], a), l.above(&d, a, others[k])) }
   }
-  l.facts.count = min(l.facts.count, mark.facts)
+  l.drop(&d, mark.facts)
   let _ = l.leave(&d, mark)
 }
 
@@ -538,7 +568,10 @@ export positional fn learn(l: &Learned, d: &Draft.Draft, a: u32, more: i256, b: 
   let x = term(&d, a)
   let y = term(&d, b)
   if x.of == nowhere or y.of == nowhere or x.of == y.of { return }
-  d.code.room.push(&l.facts, (x.of, y.of, sat(sat(x.plus + more) - y.plus)))
+  let gap = sat(sat(x.plus + more) - y.plus)
+  // What the two lie between says that already.
+  if gap <= sat(l.proved(&d, y.of).low - l.proved(&d, x.of).high) { return }
+  l.know(&d, x.of, y.of, gap)
   wrap(l.changes += 1)
 }
 
