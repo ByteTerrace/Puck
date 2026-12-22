@@ -20,11 +20,12 @@ public static unsafe partial class NodeLaws {
     // Compare the fish world's state block at both checkpoints with uninterrupted PIR execution.
     // Replay the first run, then resume, grow from 8 to 10 fish slots and migrate back to 8.
     static void Shoal() {
-        var source = MappedModules.Sources("worlds/shoal").Single();
+        var sources = MappedModules.Sources("worlds/shoal");
+        var source = sources.Single(s => !s.Standard);
         var session = new Session();
         using var store = new StoreDirectory();
         WorldProduct Compose(string text) {
-            var c = session.Compile([new Source(source.Path, text)], true);
+            var c = session.Compile([new Source(source.Path, text), .. sources.Where(s => s.Standard)], true);
             Assert.True(c.Succeeded, $"shoal failed to compose:\n{string.Join('\n', c.Diagnostics)}");
             store.Put(c.Products);
             var w = c.Worlds.Single();
@@ -47,7 +48,7 @@ public static unsafe partial class NodeLaws {
         var room = (int)(block.Size + 7) / 8 * 8;
         var model = new byte[room + 40];
         Arena.Genesis(first.Plan, d => first.Layouts[d]).AsSpan((int)block.Offset, (int)block.Size).CopyTo(model);
-        var tick = new Pir.Interpreter(new Session().Compile([source], false).Modules["Pond"].Pir!, model);
+        var tick = new Pir.Interpreter(new Session().Compile(sources, false).Modules["Pond"].Pir!, model);
         ulong played = 0;
         foreach (var stop in new ulong[] { 90, 180 }) {
             var saved = InstallRecord.Of(store.Path).Worlds.Single().Newer;
@@ -609,7 +610,7 @@ public static unsafe partial class NodeLaws {
         // Replay each world from the first run alongside its live sibling. Compare checkpoint IDs and install record entries.
         void Replay() {
             var tapes = h.Log.Where(l => l.Contains(": recorded ", StringComparison.Ordinal)).Select(l => Digest.Parse(l.Split(' ')[^1], "LAW", "recording")).ToDictionary(t => Recording.Decode(store.Get(t)).Of.World);
-            Assert.True(tapes.Values.All(t => Recording.Decode(store.Get(t)).Inputs.Any(i => i.Commands.Count > 0)), "expected stick input commands in both recordings");
+            Assert.True(tapes.Values.Count(t => Recording.Decode(store.Get(t)).Inputs.Any(i => i.Commands.Count > 0)) == 1, "expected stick input commands in the recording of the world where the player is");
             for (var w = 0; w < 2; w++) Replay(w, tapes[worlds[w]]);
         }
 

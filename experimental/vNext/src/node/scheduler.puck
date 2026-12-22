@@ -292,7 +292,7 @@ const objects_most: u32 = 4096
 const spans_most: u32 = 6 * worlds_most
 // Bytes for the text with which `host.attempt` describes a fault (`spec/abi.md` §5).
 const fault_text = 256
-const kept_most: u64 = 16777216      // 16 MiB recording cap: 19 B/tick idle, 47 B/tick with stick (>1.5 h at 60 Hz).
+const kept_most: u64 = 16777216      // 16 MiB recording cap: 23 B/tick idle, 51 B/tick with stick (>1.5 h at 60 Hz).
 // Startup retry window and poll interval (`spec/input.md` §4). Exceeds Microsoft Defender's 10 s cloud-check hold
 // (learn.microsoft.com: configure-cloud-block-timeout-period-microsoft-defender-antivirus).
 const start_patience: u64 = 15000000000
@@ -1283,7 +1283,7 @@ positional fn find_players(node: &State) {
   let all = stack(Sets.Walk)
   while (if lost then node.used.next(&all) else node.moving.next(&all)) bound worlds_most {
     let w = &node.worlds[all.at]
-    if not w.has_state() or w.state == .pattern { continue }
+    if not w.has_devices() { continue }
     let state = w.state_of()
     let seats = w.seats_of()
     for s in 0..length(seats) bound 65535 {
@@ -1307,11 +1307,17 @@ positional fn show_first(node: &State) {
   node.front = if first.mark != 0 then min(first.world, worlds_most - 1) else node.home
 }
 
+// Returns true if the players of this machine can have places in w. A world that plays a recording has the players of its
+// recording, whatever their marks say.
+positional fn has_devices(w: &World) -> bool {
+  return w.has_state() and w.state != .pattern and Views.is_zero(of = w.recording)
+}
+
 // Returns true if the state of a world gives a player the place that the table has.
 positional fn has_player(node: &State, at: &Players.Place) -> bool {
   let i: u32 in 0..worlds_most = at.world else { return false }
   let w = &node.worlds[i]
-  if not w.has_state() or w.state == .pattern { return false }
+  if not w.has_devices() { return false }
   let seat = &w.seats_of()[at.seat] else { return false }
   return seat.player_at(state = w.state_of(), place = at.place) == at.mark
 }
@@ -1328,6 +1334,7 @@ positional fn has_players(w: &World) -> bool {
 
 // Gives each player who has a device but no place the first free one of w, which takes questions at this instant.
 positional fn seat_players(node: &State, w: &World) {
+  if not w.has_devices() { return }
   for k in 0..Players.most {
     if node.players.places[k].mark != 0 or not Devices.Connected(address(node.pads)).has(k) { continue }
     for s in 0..length(w.seats_of()) bound 65535 {
@@ -2659,9 +2666,10 @@ positional fn attend(host: Host, node: &State, now: u64) -> bool {
 }
 
 // Puts the worlds to sleep of whose family ports start worlds now, and wakes the others. Frames show the first world that
-// runs by itself and does not sleep, until a player has a place.
+// runs by itself and does not sleep, until a player has a place. One that plays a recording is the last choice.
 positional fn settle_patterns(host: Host, node: &State) {
   var home: u32 in 0..worlds_most? = none
+  var played: u32 in 0..worlds_most? = none
   let all = stack(Sets.Walk)
   while node.lasting.next(&all) bound worlds_most {
     let w = &node.worlds[all.at]
@@ -2679,9 +2687,10 @@ positional fn settle_patterns(host: Host, node: &State) {
       node.go_on(&w, node.after)
       node.rename()
     }
-    if home == none and w.has_state() and w.state != .pattern { home = all.at }
+    if home == none and w.has_devices() { home = all.at }
+    if played == none and w.has_state() and w.state != .pattern { played = all.at }
   }
-  node.home = home else { return }
+  node.home = home else played else { return }
   node.show_first()
 }
 

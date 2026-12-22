@@ -339,7 +339,8 @@ player gets the first free place, in plan order, of the world that is first in t
 [boot order](abi.md#entry-points) of those that run by themselves. Without a free place there, the player
 waits for one. Nobody else gets anything from the devices, so a second world that runs by itself has no
 player until one goes over. The window shows the world where the player of slot 0 is, and before there is one,
-the first world that runs by itself.
+the first world that runs by itself. A world that plays a recording has the players of the recording, and none of
+this machine. It is only shown if no other world runs by itself.
 
 `_world` keeps a `u64` for each place of a [seat](layout.md#6-the-world-arena), its **mark**:
 

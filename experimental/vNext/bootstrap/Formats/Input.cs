@@ -40,7 +40,7 @@ public sealed record Sample(ushort Port, ulong SenderTick, byte[] Bytes) {
 public sealed record Joined(ushort Answer, uint Asker, Digest World, uint Place);
 /// <summary>A question that <paramref name="Asker"/> asks of the function with index <paramref name="Answer"/>, by its number in the asking world.</summary>
 public sealed record Question(ushort Answer, uint Asker, ulong Number, ulong Player, byte[] Bytes) {
-    public bool Equals(Question? o) => o is not null && Answer == o.Answer && Asker == o.Asker && Number == o.Number && Bytes.AsSpan().SequenceEqual(o.Bytes);
+    public bool Equals(Question? o) => o is not null && Answer == o.Answer && Asker == o.Asker && Number == o.Number && Player == o.Player && Bytes.AsSpan().SequenceEqual(o.Bytes);
     public override int GetHashCode() => Answer;
 }
 /// <summary>The answer to question <paramref name="Number"/> from a place of the ask with index <paramref name="Ask"/>.</summary>
