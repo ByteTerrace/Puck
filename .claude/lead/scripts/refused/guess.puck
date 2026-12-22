@@ -1,0 +1,17 @@
+module T
+enum Kind { one two }
+struct P { word: [u8] = "" next: Kind = .one n: u32 = 0 }
+// ---
+fn a1(p: &P) { if p.word == "retired" { p.n = 1 } }
+
+fn a2(p: &P) { if p.word == "retired" and p.next == .two { p.n = 1 } }
+
+fn a3(p: &P) { if p.next == .two { p.n = 1 } }
+
+fn a4(p: &P) { if p.next == .two and p.n == 2 { p.n = 1 } }
+
+fn a5(p: &P) { if p.word == "retiredretiredretired" { p.n = 1 } }
+
+fn a6(p: &P, a: [u8]) { if a == "retired" { p.n = 1 } }
+
+fn a7(p: &P, a: [u8]) { if a == "abc" or (a == "ab" and p.n == 2) { p.n = 1 } }

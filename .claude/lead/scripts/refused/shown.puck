@@ -1,0 +1,91 @@
+module T
+struct Row { n: u32 = 0 k: u32 = 0 }
+struct Shows { to: &[u8] n: u32 = 0 }
+struct Reads { to: [u8] n: u32 = 0 }
+struct Holds { s: Shows n: u32 = 0 }
+struct Nest { rows: &[Shows] n: u32 = 0 }
+positional fn fill(to: &[u8]) { if length(to) > 0 { to[0] = 1 } }
+positional fn peek(to: [u8]) -> u32 { return if length(to) > 0 then to[0] else 0 }
+positional fn give(s: Shows) -> &[u8] { return s.to }
+positional fn look(s: Reads) -> [u8] { return s.to }
+positional fn first(of: [T], n: u32) -> [T]? where T in any { if n < length(of) { return of[0..n] } return none }
+positional fn some(of: &[T], n: u32) -> &[T]? where T in any { if n < length(of) { return &of[0..n] } return none }
+positional fn one(of: [T], other: T) -> T where T in any { return if length(of) > 0 then of[0] else other }
+positional fn all(rows: [Shows]) -> u32 { return if length(rows) > 0 then peek(rows[0].to) else 0 }
+positional fn at_of(of: [T], n: u32) -> T? where T in any { if n < length(of) { return of[n] } return none }
+// ---
+fn a1(rows: [Shows]) -> u32 { return if length(rows) > 0 then peek(rows[0].to) else 0 }
+
+fn a2(rows: [Shows]) -> u32 { if length(rows) > 0 { let s = rows[0]  return peek(s.to) } return 0 }
+
+fn a3(rows: [Shows]) { if length(rows) > 0 { let s = rows[0]  fill(s.to) } }
+
+fn a4(rows: [Holds]) { if length(rows) > 0 { fill(give(rows[0].s)) } }
+
+fn a5(rows: [Reads]) -> u32 { return if length(rows) > 0 then peek(look(rows[0])) else 0 }
+
+fn a6(rows: [Shows]) -> u32 { let x = first(rows, 2) else { return 0 }  return if length(x) > 0 then peek(x[0].to) else 0 }
+
+fn a7(rows: [Shows]) { let x = first(rows, 2) else { return }  if length(x) > 0 { fill(x[0].to) } }
+
+fn a8(rows: &[Shows]) { let x = first(rows, 2) else { return }  if length(x) > 0 { fill(x[0].to) } }
+
+fn a9(rows: &[Shows]) { let x = some(rows, 2) else { return }  if length(x) > 0 { fill(x[0].to) } }
+
+fn b1(rows: [Shows]) { let x = some(rows, 2) else { return }  if length(x) > 0 { fill(x[0].to) } }
+
+fn b2(rows: &[Shows]) -> u32 { return all(rows) }
+
+fn b3(rows: [Nest]) { if length(rows) > 0 { let r = rows[0].rows  if length(r) > 0 { fill(r[0].to) } } }
+
+fn b4(rows: [Nest]) -> u32 { return if length(rows) > 0 then all(rows[0].rows) else 0 }
+
+fn b5(rows: [Shows], s: Shows) { let x = one(rows, s)  fill(x.to) }
+
+fn b6(rows: &[Shows], s: Shows) { let x = one(rows, s)  fill(x.to) }
+
+fn b7(rows: [Shows], s: Shows) { var x = s  if length(rows) > 0 { x = rows[0] }  fill(x.to) }
+
+fn b8(rows: [Shows], s: Shows) { if length(rows) > 0 { var x = rows[0]  x = s } }
+
+fn b9(rows: [Shows], to: &[Shows]) { if length(rows) > 0 and length(to) > 0 { to[0] = rows[0] } }
+
+fn c1(rows: [Shows], s: Shows) { let x = if length(rows) > 0 then rows[0] else s  fill(x.to) }
+
+fn c2(rows: [Shows]) { for s in rows { fill(s.to) } }
+
+fn c3(rows: [Shows]) -> u32 { var n: u32 = 0  for s in rows { n = max(n, peek(s.to)) }  return n }
+
+fn c4(rows: [Shows], n: u32) -> Shows? { if n < length(rows) { return rows[n] } return none }
+
+fn c5(rows: [Reads], n: u32) -> Reads? { if n < length(rows) { return rows[n] } return none }
+
+fn c6(rows: [Shows], n: u32) -> [Shows]? { if n < length(rows) { return rows[0..n] } return none }
+
+fn c7(rows: [Shows], n: u32) -> &[Shows]? { if n < length(rows) { return rows[0..n] } return none }
+
+fn c8(v: [u8]) -> [u8]? { return first(v, 3) }
+
+fn c9() -> [u8]? { let own = stack([u8; 8])  return first(own, 3) }
+
+fn d1(v: [u32], n: u32) -> u32 { return length(first(v, n) else []) }
+
+fn d2(v: [u32], n: u32) -> u32 { if let x = first(v, n) { return length(x) } return 0 }
+
+fn d3(v: [[u8]], w: [u8]) -> [u8] { return at_of(v, 2) else w }
+
+fn d4(v: [[u8]]) -> [u8]? { return at_of(v, 2) }
+
+fn d5(v: [[u8]]) -> u32 { let x = at_of(v, 2) else { return 0 }  return peek(x) }
+
+fn d6(v: [&[u8]]) { let x = at_of(v, 2) else { return }  fill(x) }
+
+fn d7(v: &[&[u8]]) { let x = at_of(v, 2) else { return }  fill(x) }
+
+fn d8(v: [[u8]]) -> bool { return at_of(v, 2) == none }
+
+fn d9(a: T?, b: T) -> T? where T in any { return a else b }
+
+fn e1(v: [T], n: u32) -> T? where T in any { let x = at_of(v, n)  return x }
+
+fn e2(v: [T], n: u32) -> T? where T in any { return at_of(v, n) }

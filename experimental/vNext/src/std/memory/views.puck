@@ -64,10 +64,10 @@ workload(which: u32 in 0..length(recorded)) {
 }
 
 // [copy] tries the widest word first, so two words the size of [by] cover [from]. Read both before either store
-// in case they overlap. Return `false` without writing if the lengths differ or even one word cannot fit.
-fn short_copy(to: &[u8], from: [u8], by: T) -> bool where T in unsigned {
+// in case they overlap. Return `false` without writing if even one word cannot fit.
+fn short_copy(to: &[u8], from: [u8], by: T) -> bool where T in unsigned where length(to) == length(from) {
   let n = length(from)
-  if n < size(T) or n != length(to) { return false }
+  if n < size(T) { return false }
   let first = load(T, from)
   let last = load(T, from[n - size(T)..n])
   store(T, to, first)
@@ -75,10 +75,9 @@ fn short_copy(to: &[u8], from: [u8], by: T) -> bool where T in unsigned {
   return true
 }
 
-// For copies over 32 bytes, save the tail vectors before an overlapping store can overwrite them.
-fn long_copy(to: &[u8], from: [u8]) {
+// Save the tail vectors before an overlapping store can overwrite them.
+fn long_copy(to: &[u8], from: [u8]) where length(from) > vector and length(to) == length(from) {
   let n = length(from)
-  if n <= vector or n != length(to) { return }
   let last = load(u64x4, from[n - vector..n])
   if n <= chunk {
     store(u64x4, to, load(u64x4, from))
@@ -175,22 +174,25 @@ property(n: u32 in 0..=longest_tried) {
 
 example { not equal(a = "a", b = "ab") }
 
-// For equal lengths above 32 bytes, finish with 64 bytes or two overlapping 32-byte vectors.
-fn long_equal(a: [u8], b: [u8]) -> bool {
+// Finish with 64 bytes or, for views shorter than that, two overlapping 32-byte vectors.
+fn long_equal(a: [u8], b: [u8]) -> bool where length(a) > vector and length(a) == length(b) {
   let n = length(a)
-  if n <= vector or n != length(b) { return false }
   for k in 0..(n - 1) / chunk {
     if differ(a = a[k * chunk..k * chunk + chunk], b = b[k * chunk..k * chunk + chunk]) { return false }
   }
   if n >= chunk { return not differ(a = a[n - chunk..n], b = b[n - chunk..n]) }
   let d = (load(u64x4, a) ^ load(u64x4, b)) | (load(u64x4, a[n - vector..n]) ^ load(u64x4, b[n - vector..n]))
-  return d.x | d.y | d.z | d.w == 0
+  return joined(of = d) == 0
 }
 
 fn differ(a: [u8; chunk], b: [u8; chunk]) -> bool {
   let d = (load(u64x4, a) ^ load(u64x4, b)) | (load(u64x4, a[vector..]) ^ load(u64x4, b[vector..]))
-  return d.x | d.y | d.z | d.w != 0
+  return joined(of = d) != 0
 }
+
+// The bits of all four lanes in one word, which is 0 only if every lane is. The compiler makes one `ptest` of it and
+// the comparison with 0.
+fn joined(of: u64x4) -> u64 { return of.x | of.y | of.z | of.w }
 
 /// Returns `true` if [a] precedes [b] in lexicographic order by unsigned byte. A proper prefix comes first.
 export fn is_less(a: [u8], b: [u8]) -> bool {
@@ -200,18 +202,17 @@ export fn is_less(a: [u8], b: [u8]) -> bool {
     let q = load(u64, b)
     if p != q { return first_less(a = p, b = q) }
     if n > chunk { return long_before(a = a, b = b) }
-    if n > size(u32x4) {
-      for k in 1..n / size(u64) {
-        let x = load(u64, a[k * size(u64)..k * size(u64) + size(u64)])
-        let y = load(u64, b[k * size(u64)..k * size(u64) + size(u64)])
-        if x != y { return first_less(a = x, b = y) }
-      }
+    // [last_before] loads the last word, whole or not, so the loop stops before it.
+    for k in 1..(n - 1) / size(u64) {
+      let x = load(u64, a[k * size(u64)..k * size(u64) + size(u64)])
+      let y = load(u64, b[k * size(u64)..k * size(u64) + size(u64)])
+      if x != y { return first_less(a = x, b = y) }
     }
     return last_before(a = a, b = b)
   }
   if n >= size(u32) {
-    let p = load(u32, a) | (u64(load(u32, a[n - size(u32)..n])) << vector)
-    let q = load(u32, b) | (u64(load(u32, b[n - size(u32)..n])) << vector)
+    let p = load(u32, a) | (u64(load(u32, a[n - size(u32)..n])) << bits(u32))
+    let q = load(u32, b) | (u64(load(u32, b[n - size(u32)..n])) << bits(u32))
     return if p != q then first_less(a = p, b = q) else length(a) < length(b)
   }
   for i in 0..n { if a[i] != b[i] { return a[i] < b[i] } }
@@ -241,9 +242,9 @@ example {
   is_less(a = "a", b = "ab")
 }
 
-// Skip matching 64-byte chunks. Either the next chunk differs or at most 64 bytes remain in one view. Eight
-// 8-byte comparisons suffice before [last_before] handles any partial word.
-fn long_before(a: [u8], b: [u8]) -> bool {
+// Skip matching 64-byte chunks. Either the next chunk differs or at most 64 bytes remain in one view, so the loop over
+// 8-byte words ends within eight of them. [last_before] handles any partial word.
+fn long_before(a: [u8], b: [u8]) -> bool where length(a) > chunk and length(b) > chunk {
   var x = a
   var y = b
   while length(x) > chunk and length(y) > chunk bound most {
@@ -251,20 +252,18 @@ fn long_before(a: [u8], b: [u8]) -> bool {
     x = x[chunk..]
     y = y[chunk..]
   }
-  while length(x) >= size(u64) and length(y) >= size(u64) bound chunk / size(u64) else { return false } {
-    let p = load(u64, x)
-    let q = load(u64, y)
+  let n = min(length(x), length(y))
+  for k in 0..n / size(u64) {
+    let p = load(u64, x[k * size(u64)..k * size(u64) + size(u64)])
+    let q = load(u64, y[k * size(u64)..k * size(u64) + size(u64)])
     if p != q { return first_less(a = p, b = q) }
-    x = x[size(u64)..]
-    y = y[size(u64)..]
   }
   return last_before(a = a, b = b)
 }
 
 // End the last eight-byte load at the shorter view's length, even if it overlaps an earlier load. Length breaks ties.
-fn last_before(a: [u8], b: [u8]) -> bool {
+fn last_before(a: [u8], b: [u8]) -> bool where length(a) >= size(u64) and length(b) >= size(u64) {
   let n = min(length(a), length(b))
-  if n < size(u64) { return false }
   let p = load(u64, a[n - size(u64)..n])
   let q = load(u64, b[n - size(u64)..n])
   return if p != q then first_less(a = p, b = q) else length(a) < length(b)
@@ -280,10 +279,10 @@ export fn is_zero(of: [u8]) -> bool {
     for k in 0..(n - 1) / chunk {
       let block = of[k * chunk..k * chunk + chunk]
       let all = load(u64x4, block) | load(u64x4, block[vector..])
-      if all.x | all.y | all.z | all.w != 0 { return false }
+      if joined(of = all) != 0 { return false }
     }
     let all = (if n >= chunk then load(u64x4, of[n - chunk..n]) else load(u64x4, of)) | load(u64x4, of[n - vector..n])
-    return all.x | all.y | all.z | all.w == 0
+    return joined(of = all) == 0
   }
   if n > size(u32x4) {
     return load(u64, of)

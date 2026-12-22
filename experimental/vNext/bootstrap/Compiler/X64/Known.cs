@@ -173,7 +173,7 @@ public sealed class Known {
                 words = i.Size is 4 or 8 ? words.SetItem(w, v) : words.RemoveRange(Enumerable.Range(0, (i.Size + 7) / 8).Select(k => (w & -8) + 8 * k));
             }
         }
-        if (map == 0 && opcode is >= 0x50 and < 0x60 or 0xE8 or 0xC3 || map == 0 && opcode == 0xFF) {
+        if (map == 0 && opcode is >= 0x50 and < 0x60 or 0xE8 or 0xC3 || map == 0 && opcode == 0xFF && i.Extension == 2) {
             var (push, top) = (opcode is < 0x58 or 0xE8 or 0xFF, registers[Rsp]);
             if (push) {
                 words = words.SetItem(top.By - 8, opcode < 0x58 ? registers[i.Rm] : Nobody());
@@ -192,6 +192,10 @@ public sealed class Known {
                 case 0x8D: registers[i.Reg] = i.Index < 0 ? Sum(registers[i.Base], i.Disp) : i.Scale == 1 || registers[i.Index].IsNumber ? Sum(Sum(registers[i.Base], registers[i.Index] with { By = registers[i.Index].By * i.Scale }), i.Disp) : Nobody(); break;
                 default: Put(wide ? number : (uint)i.Immediate); break;
             }
+            return;
+        }
+        if (map == 0 && opcode == 0xFF) {
+            Put(Less(Source(), 1));
             return;
         }
         var op = map != 0 ? -1 : opcode < 0x40 ? opcode >> 3 : opcode is 0x80 or 0x81 or 0x83 ? i.Extension : -1;

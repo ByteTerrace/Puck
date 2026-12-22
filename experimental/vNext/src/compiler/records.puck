@@ -325,6 +325,44 @@ export positional fn are_alike(c: &Checking.Checking, a: Checking.Found, type: u
   return a.gives == .parts and c.row(a.type).same == c.row(type).same
 }
 
+/// [type] as somebody sees it who may write nothing of it: no view in it can be written.
+export positional fn read_only(c: &Checking.Checking, type: u32) -> u32 {
+  let form = c.row(type).is.form
+  if not c.goes_on() or (form != .view and form != .array and form != .record) { return type }
+  let own = nested_read_only(&c, type) else 0
+  if own == 0 { c.stop(.deep_types, 0) }
+  return if own == 0 then type else own
+}
+
+positional fn nested_read_only(c: &Checking.Checking, type: u32) -> u32 depth Checking.most_nested bound Views.most {
+  var is = c.row(type).is
+  if is.form == .record {
+    let types = &c.types[0] else { return type }
+    let was = types.parts(is.parts)
+    let parts: &[Types.Part] = c.kept.zeros(length(was))
+    var changes = false
+    for k in 0..min(length(parts), length(was)) {
+      parts[k] = was[k]
+      parts[k].type = read_only(&c, was[k].type)
+      if parts[k].type != was[k].type { changes = true }
+    }
+    if not changes { return type }
+    is.parts = types.enter_parts(parts)
+  } else {
+    is.of = read_only(&c, is.of)
+    if is.form == .view { is.marks = is.marks & ~.writes }
+  }
+  return c.entered(is)
+}
+
+/// Whether a value of the type [type] stands where one of the type [to] does: what can be written can be read.
+export positional fn stands_for(c: &Checking.Checking, type: u32, to: u32) -> bool {
+  let same = c.row(to).same
+  if c.row(type).same == same { return true }
+  let own = read_only(&c, to)
+  return c.row(own).same == same and c.row(read_only(&c, type)).same == same
+}
+
 /// Notes at each number that [found] is where it lies, by all that is known here.
 export positional fn reach(c: &Checking.Checking, found: Checking.Found) {
   if found.gives != .parts { return }
