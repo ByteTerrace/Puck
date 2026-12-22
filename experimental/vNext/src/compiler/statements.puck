@@ -975,12 +975,26 @@ positional fn bind_asked(c: &Checking.Checking, node: u32, own: Asked) {
   Locals.bind(&c, name, own.type, own.value, false)
 }
 
+// Checks the block [node] of an `else` that nothing leads to, since all that could fail is proved. Nothing of its code
+// is kept.
+positional fn unused(c: &Checking.Checking, node: u32) {
+  if not c.goes_on() { return }
+  let ended = c.ended.count
+  let way = begin(&c)
+  nested_block(&c, node) else { c.stop(.deep_statements, node) }
+  let _ = c.draft.shut(way.was)
+  let _ = c.learned.leave(&c.draft, way.mark)
+  back(&c, way)
+  c.ended.count = min(c.ended.count, ended)
+}
+
 // Works out what the statement [of] takes in front of its `else` with the block [node]. What has to hold for it stands
 // in [Checking.Valued.checks], and [behind] does the rest.
 positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
   let first = c.first(of)
   let value = c.part(of, sat(c.count(of) - 2))
   let from = c.checks.count
+  c.asked = false
   var own = Checking.Valued(node = node, is_said = true)
   if c.kind(of) == .Assign {
     let to = Records.place(&c, c.target(of))
@@ -1002,8 +1016,9 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
   hand_over(&c)
   if not c.goes_on() { return }
   if c.checks.count == from {
-    c.stop(.something_that_can_fail, of)
-    return
+    if not c.asked { c.stop(.something_that_can_fail, of) }
+    unused(&c, node)
+    if not c.goes_on() { return }
   }
   if own.type.type == 0 { own.type = Expressions.said_of(found) }
   if c.checks.count > wrap(from + 1) and own.there.gives == .nothing and not is_simple(&c, node) {
