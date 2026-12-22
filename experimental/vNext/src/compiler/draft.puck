@@ -33,7 +33,9 @@ export struct Known {
   counts: bool = false  /// Whether it is the counter of a loop.
   fits: bool = false    /// Whether its step wraps only since it may run where nobody asked for it.
   is_cut: bool = false  /// Whether it is a constant that a `wrap` or a `sat` gave.
+  is_free: bool = false  /// Whether it is a sum that a `wrap` asks nothing of, also where it is known to fit.
   placed: bool = false  /// Whether it went to a place with a type, which says how wide it is.
+  words: u32 = 0        /// How many words `Longs` gave it, if its type does not hold it.
   ask: u32 = 0    /// What `Learned` knows of a condition by, or 0.
   seen: u32 = 0   /// How much `Learned` knew when it last worked out [range].
   way: i256 = 0   /// How far `Learned` got on the way to it,
@@ -176,7 +178,8 @@ export positional fn constant_after(d: &Draft, after: u32, kind: Kinds.Kind, num
 /// The step that gives the constant [number] of [type], which may be an open one, behind the step [after].
 export positional fn typed_after(d: &Draft, after: u32, type: Pir.Type, number: i256, label: u32) -> u32 {
   let lanes = d.code.lanes_of(Bounds.bits(type.kind, number), type)
-  let made = d.value(type, Bounds.exactly(number), label)
+  // The bits of a number with a floating point say nothing of where it lies.
+  let made = d.value(type, if type.kind.is_float() then Bounds.any else Bounds.exactly(number), label)
   return d.put_after(after, Pir.Step(op = .constant, extra = lanes), d.code.no_values(), [made])
 }
 
@@ -192,6 +195,18 @@ export positional fn vector_after(d: &Draft, after: u32, type: Pir.Type, numbers
 /// The value of the constant [number] of [kind], which a step behind all others gives.
 export positional fn constant(d: &Draft, kind: Kinds.Kind, number: i256, label: u32) -> u32 {
   return d.code.result(d.constant_after(d.here(), kind, number, label))
+}
+
+/// The last of the constants that stand right behind the step [after], or that step where none does.
+export positional fn behind_constants(d: &Draft, after: u32) -> u32 {
+  var last = after
+  var at = d.code.place(after).after
+  while at != nowhere bound nowhere {
+    let op = d.code.step(at).op
+    if op == .constant { last = at } else if op != .nothing { break }
+    at = d.code.place(at).after
+  }
+  return last
 }
 
 /// Has the constant that [value] is, which only one step reads, be the number of the type [kind].
@@ -225,13 +240,14 @@ export positional fn prove(d: &Draft, value: u32, range: Bounds.Range, always: b
 }
 
 /// Puts the steps behind the mark [from] that only make an address of another, for one of [reads], behind the last step
-/// there that is a call, reads or writes memory or has regions. So a call that reads them has its addresses made when
-/// all else that it is given is there.
+/// there that is a call, reads or writes memory, has regions or chooses by what a call says. So a call that reads them
+/// has its addresses made when all else that it is given is there.
 export positional fn sink(d: &Draft, from: u32, reads: [u32]) {
   let code = &d.code
   var last = code.ends(d.region).last
   while last != nowhere and last != from and not works(&d, last) bound nowhere { last = code.place(last).before }
   if last == nowhere or last == from { return }
+  last = past_zeros(&d, last)
   for value in reads {
     let maker = code.maker(value)
     if code.step(maker).op != .offset or code.place(maker).region != d.region { continue }
@@ -255,62 +271,108 @@ export positional fn sink(d: &Draft, from: u32, reads: [u32]) {
   }
 }
 
-// The most steps that [defer] moves.
-const most_deferred: u32 = 32
-
-/// Puts the steps that work out [value] behind all others, as far as they do nothing else, cannot fail and claim
-/// nothing of a sum. Only steps from the number [from] on move, and only those that none reads that stays.
-export positional fn defer(d: &Draft, from: u32, value: u32) {
+/// Puts the steps behind the mark [from] that make the address [value], and what they alone read, behind the last step
+/// in the region where steps are put that has a value of its own there. So a place gets its address when all that can
+/// fail in front of its write is done.
+export positional fn lower(d: &Draft, from: u32, value: u32) {
   let code = &d.code
-  let moved = stack([u32; most_deferred])
-  var count: u32 in 0..=most_deferred = 0
-  // A step has a greater number than those that make what it reads.
-  var own = code.steps.count
-  while own > from and count < most_deferred bound nowhere {
-    own -= 1
-    let result = code.result(own)
-    if result == nowhere or code.place(own).region == nowhere or not is_pure(code.step(own)) { continue }
-    let is_asked = result == value or any(for nth in 0..count { reads(&d, moved[nth], result) })
-    if not is_asked or stays(&d, from, result, moved[0..count]) { continue }
-    moved[count] = own
+  var last = code.ends(d.region).last
+  while last != nowhere and last != from and not is_kept(&d, last) bound nowhere { last = code.place(last).before }
+  let is_there = last != nowhere and last != from
+  if not is_there and code.place(code.maker(value)).region == d.region { return }
+  place_behind(&d, from, value, if is_there then past_zeros(&d, last) else nowhere, false)
+}
+
+/// Puts the same steps, and the constants that they alone read, behind all others in the region where steps are put.
+export positional fn to_end(d: &Draft, from: u32, value: u32) {
+  place_behind(&d, from, value, d.code.ends(d.region).last, true)
+}
+
+// Puts the same steps behind the step [last] of the region where steps are put, or in front of all there if that is
+// none. The constants that they read go along if it [takes_constants].
+positional fn place_behind(d: &Draft, from: u32, value: u32, last: u32, takes_constants: bool) {
+  let code = &d.code
+  let is_there = last != nowhere
+  // The steps go in front of `to`, from the last one on.
+  var to = if is_there then code.place(last).after else code.ends(d.region).first
+  let all = stack([u32; 8])
+  var count: u64 = 0
+  var at = code.steps.count
+  while at > from and count < length(all) bound nowhere {
+    at -= 1
+    let own = code.result(at)
+    let op = code.step(at).op
+    if own == nowhere or code.place(at).region == nowhere or is_kept(&d, at) { continue }
+    let stays = op == .stack or (op == .constant and not takes_constants)
+    if stays or not is_for(&d, at, own, value, all[0..count]) { continue }
+    if not is_there or code.place(at).region != d.region or is_behind(&d, last, at) {
+      code.remove(at)
+      if to == nowhere { code.put_last(at, d.region) } else { code.move(at, to) }
+    }
+    to = at
+    all[count] = at
     count += 1
   }
-  for nth in 0..count {
-    let one = moved[count - 1 - nth]
-    code.remove(one)
-    code.put_last(one, d.region)
+}
+
+/// The last of the zeros that the variables for the values of the step [at] begin with, which stand behind it.
+export positional fn past_zeros(d: &Draft, at: u32) -> u32 {
+  let code = &d.code
+  var last = at
+  for nth in 0..code.give_count(at) {
+    let next = code.place(last).after
+    if next == nowhere or code.step(next).op != .constant { break }
+    let zero = code.result(next)
+    let range = d.known(zero).range
+    if range.low != 0 or range.high != 0 or code.type(zero) != code.type(code.give_at(at, nth)) { break }
+    last = next
   }
+  return last
 }
 
-// Whether a step like [step] can as well run later, or not at all.
-positional fn is_pure(step: Pir.Step) -> bool {
-  let op = step.op
-  let is_sum = op == .add or op == .subtract or op == .multiply or op == .shift_left
-  return Edited.is_expression(op)
-      and op != .divide
-      and op != .remainder
-      and op != .root
-      and op != .lookup
-      and (step.mode == .wrap or not is_sum)
-}
-
-positional fn reads(d: &Draft, at: u32, value: u32) -> bool {
-  return any(for one in d.code.reads(at) { one == value })
-}
-
-// Whether a step from the number [from] on that is none of [moved] reads [value].
-positional fn stays(d: &Draft, from: u32, value: u32, moved: [u32]) -> bool {
-  for at in from..d.code.steps.count {
-    if d.code.place(at).region == nowhere or not reads(&d, at, value) { continue }
-    if not any(for one in moved { one == at }) { return true }
+/// The last step behind [after], in the region where steps are put, that has a value of its own where an `else` stands
+/// around, or [after] itself.
+export positional fn last_kept(d: &Draft, after: u32) -> u32 {
+  if d.code.place(after).region != d.region { return after }
+  var last = d.code.ends(d.region).last
+  while last != nowhere and last != after bound nowhere {
+    if is_kept(&d, last) { return past_zeros(&d, last) }
+    last = d.code.place(last).before
   }
-  return false
+  return after
 }
 
-// Whether the step [at] is a call, reads or writes memory or has regions.
+// Whether what the step [at] gives, [own], is [value] or is read by those of [all] and by nobody else.
+positional fn is_for(d: &Draft, at: u32, own: u32, value: u32, all: [u32]) -> bool {
+  var asks = own == value
+  for later in at..max(at, d.code.steps.count) {
+    if d.code.place(later).region == nowhere { continue }
+    if not any(for one in d.code.reads(later) { one == own }) { continue }
+    if not any(for one in all { one == later }) { return false }
+    asks = true
+  }
+  return asks
+}
+
+// Whether the checker written in C# gives what the step [at] makes a name where an `else` stands around.
+export positional fn is_kept(d: &Draft, at: u32) -> bool {
+  let step = d.code.step(at)
+  if step.op == .add or step.op == .subtract or step.op == .multiply {
+    return (is_exact(step) or step.mode == .saturate) and not d.known(d.code.result(at)).is_free
+  }
+  if step.op == .divide or step.op == .remainder or step.op == .shift_left { return true }
+  if step.op == .shift_right { return d.code.step(d.code.maker(d.code.read_at(at, 1))).op != .constant }
+  return works(&d, at)
+}
+
+// Whether the step [at] is a call, reads or writes memory, has regions or chooses by what a call says.
 positional fn works(d: &Draft, at: u32) -> bool {
   let step = d.code.step(at)
-  return step.region != 0 or step.op == .call or step.op == .load or step.op == .store
+  return step.region != 0
+      or step.op == .call
+      or step.op == .load
+      or step.op == .store
+      or (step.op == .select and d.code.step(d.code.maker(d.code.read_at(at, 0))).op == .call)
 }
 
 // Whether the step [at] stands before the mark [from].
@@ -425,7 +487,9 @@ export positional fn finish(d: &Draft, root: u32, first: u32, named: u32, params
     if here.region != place.region {
       d.code.room.push(&d.around, Around(region = place.region, constants = d.constants.count))
     }
-    if step.region == 0 or not walk.done { d.code.settle(at) }
+    if step.region == 0 or not walk.done {
+      d.settle(at)
+    }
     if step.op == .loop and not walk.done {
       let own = d.code.regions.get(step.region) else { return }
       for k in 0..own.params.count { d.name_nth(own.params, k, &names) }
@@ -446,6 +510,16 @@ export positional fn finish(d: &Draft, root: u32, first: u32, named: u32, params
     }
     walk = after
   }
+}
+
+/// Has the step [at] read what stands for its operands. A proof goes by the name of what it is about, which may be
+/// another value by now.
+export positional fn settle(d: &Draft, at: u32) {
+  let was = d.known(d.code.read_at(at, 0)).label
+  d.code.settle(at)
+  let now = d.known(d.code.read_at(at, 0)).label
+  if now == was or d.code.step(at).op != .prove { return }
+  if let known = &d.about.items[d.code.result(at)] { if known.label == was { known.label = now } }
 }
 
 // Has the branch whose other way is [region] have none, if all that is left there is its end and that gives nothing.

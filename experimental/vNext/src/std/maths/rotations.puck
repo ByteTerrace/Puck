@@ -1,6 +1,6 @@
 /// Right-handed unit quaternions (x, y, z, w) with real part w. Use [from_axis_angle], [from_to], [inverse], and
 /// [compose] to keep unit length. For (r, 0, 0) rotated about (2, 3, 5) at 131,072 equally spaced angles, the largest
-/// measured position error was under 13.2 µm at each of 600 m, 10 km, and 6,400 km.
+/// measured position error was under 13.2 micrometers at each of 600 m, 10 km, and 6,400 km.
 module Rotations
 import Angles
 import Vectors
@@ -8,7 +8,8 @@ import Vectors
 // How far from 1 the squared length of a rotation may lie.
 const tolerance: unit64 = 0.000000000000001
 
-fn normalized(q: unit64x4) -> unit64x4 { return Vectors.unit(v = q) else (0, 0, 0, 1) }
+// No caller passes zero, so there is no fallback.
+fn normalized(q: unit64x4) -> unit64x4 { return unit_vector(q) }
 
 /// Returns the right-handed rotation around [axis] by [turns] full turns, or `none` if [axis] is zero.
 export fn from_axis_angle(axis: fixed64x3, turns: unit64) -> unit64x4? {
@@ -53,21 +54,21 @@ export fn compose(a: unit64x4, b: unit64x4) -> unit64x4 {
   return q * (1.5 - sum(q * q) * 0.5)
 }
 
-// Turning by both at once is turning by one and then the other.
+// The composition rotates as [compose]'s first rotation and then its second do.
 property(p: fixed64x3, s: unit64, q: fixed64x3, t: unit64, v: fixed64x3 in -1000..=1000) {
   let a = from_axis_angle(axis = p, turns = s) else { return Vectors.magnitude(v = p) == 0 }
   let b = from_axis_angle(axis = q, turns = t) else { return Vectors.magnitude(v = q) == 0 }
   let c = compose(a = a, b = b)
   abs(sum(c * c) - 1) < tolerance
   Vectors.distance(a = rotate_vector(q = c, v = v), b = rotate_vector(q = b, v = rotate_vector(q = a, v = v))) < 0.0001
-  // A rotation whose length is a little off comes out right.
+  // An input whose length is slightly off still gives a unit result.
   let again = compose(a = a * 0.999999, b = b)
   abs(sum(again * again) - 1) < 0.000000001
 }
 
 example {
   compose(a = (1, 0, 0, 0), b = (0, 1, 0, 0)) == (0, 0, -1, 0)
-  // Neither is a rotation: their product leaves `unit64`.
+  // Neither is a rotation. The real part of their product, -2.25, wraps to 1.75.
   compose(a = (1.5, 0, 0, 0), b = (1.5, 0, 0, 0)) == (0, 0, 0, 1)
 }
 
@@ -87,7 +88,7 @@ export fn compose(a: float32x4, b: float32x4) -> float32x4 {
 /// [q] is outside `-1..=1`.
 export fn rotate_vector(q: unit64x4, v: fixed64x3) -> fixed64x3 {
   let r: unit64x4 in -1..=1 = q else { return v }
-  // v + 2 u × (u × v + w v), u = (x, y, z). Naming the inner vector would round it.
+  // v + 2 * cross(u, cross(u, v) + w * v) with u = (x, y, z). Naming the inner vector would round it.
   let (x, y, z, w) = r
   return (
     v.x + 2 * (y * (x * v.y - y * v.x + w * v.z) - z * (z * v.x - x * v.z + w * v.y)),
@@ -114,19 +115,18 @@ export fn rotate_vector(q: float32x4, v: float32x3) -> float32x3 {
   return v + 2 * Vectors.cross3(a = axis, b = Vectors.cross3(a = axis, b = v) + v * q.w)
 }
 
-// At a half turn any perpendicular axis works. Of x and y, the one less aligned with u makes at least 45 degrees with it.
+// At a half turn any perpendicular axis works. This is the cross product of [u] with x or y, whichever is less aligned
+// with it. That one is at least 45 degrees from [u], so the product is not zero.
 fn opposite(u: unit64x3) -> unit64x4 {
   let a = abs(u)
-  // The cross product of u and x or y.
   let axis: unit64x3 = if a.x <= a.y then (0, u.z, -u.y) else (-u.z, 0, u.x)
   return normalized(q = (axis, 0))
 }
 
-// A cross product is cheaper than [hamilton] in shaders, matching [from_to].
 fn opposite(u: float32x3) -> float32x4 {
   let a = abs(u)
-  let basis: float32x3 = if a.x <= a.y then (1, 0, 0) else (0, 1, 0)
-  let axis = Vectors.unit(v = Vectors.cross3(a = u, b = basis)) else { return (1, 0, 0, 0) }
+  let perpendicular: float32x3 = if a.x <= a.y then (0, u.z, -u.y) else (-u.z, 0, u.x)
+  let axis = Vectors.unit(v = perpendicular) else { return (1, 0, 0, 0) }
   return (axis, 0)
 }
 
@@ -134,17 +134,17 @@ fn opposite(u: float32x3) -> float32x4 {
 export fn from_to(a: fixed64x3, b: fixed64x3) -> unit64x4? {
   let u = Vectors.unit(v = a) else { return none }
   let v = Vectors.unit(v = b) else { return none }
-  let product = hamilton(a = (v, 0), b = (u, 0))
-  if product.w <= 0 { return normalized(q = (product.x, product.y, product.z, 1 - product.w)) }
-  // Past a quarter turn, the bisector still yields an axis. Half the projection of `u + v`
-  // onto it is cos(theta / 2), avoiding subtraction of nearly equal squares.
-  let mid = Vectors.unit(v = (u + v, 0)) else { return opposite(u = u) }
-  let cross = hamilton(a = mid, b = (u, 0))
-  let axis = Vectors.unit(v = (cross.x, cross.y, cross.z, 0)) else { return opposite(u = u) }
+  let dot = Vectors.dot(a = u, b = v)
+  if dot >= 0 { return normalized(q = (Vectors.cross3(a = u, b = v), 1 + dot)) }
+  // Near a half turn `1 + dot` loses its precision. The bisector still yields an axis, and half the projection of the
+  // sum onto it is the cosine of the half angle.
   let both = u + v
-  let c = sum((mid.x, mid.y, mid.z) * both) * 0.5
+  let mid = Vectors.unit(v = both) else { return opposite(u = u) }
+  let axis = Vectors.unit(v = Vectors.cross3(a = u, b = mid)) else { return opposite(u = u) }
+  let c = sum(mid * both) * 0.5
+  // The half angle is above 45 degrees, so `c * c` stays near or below 1/2 and `max` changes nothing.
   let s = sqrt(max(1 - c * c, 0))
-  return normalized(q = (axis.x * s, axis.y * s, axis.z * s, c))
+  return normalized(q = (axis * s, c))
 }
 
 // It takes the way of a to that of b by at most half a turn, about an axis at right angles to both, and a to its

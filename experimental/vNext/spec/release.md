@@ -1,6 +1,6 @@
 # Release
 
-[Canonical texts](../bootstrap/Formats/Release.cs) and [local records](../src/stub/records.puck)
+[Canonical texts](../bootstrap/Formats/Release.cs) and [local records](../src/stub/installs.puck)
 share the [wire conventions](README.md#conventions) except where specified.
 
 ## 0. Signatures and names
@@ -17,19 +17,19 @@ The root, publishers and nodes use separate keys under `ecdsa-p384-sha384` (P-38
 ## 1. The manifest
 
 Write printable ASCII, one space between fields, no trailing spaces and LF after every line, in the order below.
-Unexpected syntax gives `REL01` and a missing line or final LF gives `REL02`. Write hashes as 64 lowercase hex
+Unexpected syntax gives `REL01`, a missing line or final LF gives `REL02`, non-printable ASCII, blank lines or trailing spaces give `REL09`, and an unsupported scheme gives `REL18`. Write hashes as 64 lowercase hex
 digits (`REL03`). Sizes count bytes. Sorted groups have unique keys (`REL06`). Write decimal numbers as `u64` values
-without leading zeros, in 1 to 20 digits, in the bootstrap and the stub alike (`REL04`).
+without leading zeros, in 1 to 20 digits (`REL04`).
 
 ```
 puck-release 1
 channel <name>                    1 to 32 of [a-z0-9-] (REL05)
 sequence <n>                      decimal without leading zeros, ≥ 1 (REL04)
 parent <hash>                     64 zeros at sequence 1, else previous manifest hash (REL08)
-stub <platform> <hash> <size>     one per supported platform, sorted bytewise: linux, win (REL07)
-node <platform> <hash> <size>     one node plan per supported platform, sorted bytewise
+stub <platform> <hash> <size>     zero or more platforms, sorted bytewise: linux, win (REL07)
+node <platform> <hash> <size>     zero or more node plans, sorted bytewise
 world <family> <hash> <size>      1..64-byte family, sorted
-object <hash> <size>              deduplicated transitive closure of stubs and plans (excluding role lines/cert), sorted
+object <hash> <size>              deduplicated transitive closure of plans (excluding role lines/cert), sorted
 signer <hash>                     signer certificate hash (§2)
 signature ecdsa-p384-sha384 <192 hex>   over every byte through signer's trailing LF
 ```
@@ -49,7 +49,7 @@ signature ecdsa-p384-sha384 <192 hex>   by root over every byte above this line
 
 The root public key is compiled into the stub. `selector install <store> <server> <channel> <digest>` fetches the
 out-of-band pinned stub `<digest>`, checks its SHA-256, and runs it once to accept the channel's head (requiring its
-platform `stub` line to equal `<digest>`) before keeping `stubs/<hash>/` and writing the install record.
+platform `stub` line to equal `<digest>`), which writes the install record before the selector keeps `stubs/<hash>/`.
 
 ## 3. Accepting a head
 
@@ -71,7 +71,7 @@ A published head alone cannot switch a running world ([input §6](input.md)).
 
 ## 4. The install record and the selector
 
-The store path fits in 512 bytes. The install record is one struct of 344 bytes (`src/stub/records.puck`), kept twice, in
+The store path fits in 512 bytes. The install record is one struct of 344 bytes (`src/stub/installs.puck`), kept twice, in
 `<store>/install-a` and `<store>/install-b`:
 
 ```
@@ -133,17 +133,17 @@ or intact unsupported version blocks launch even with a good second copy. That c
 Preserve the version on write so the selector and rollback stub can read it.
 With neither copy whole, stop (`REL17`) and identify the saves directory.
 Install only with no whole record and empty `saves/`. An index without any world although `worlds/` has the lock of one
-was lost, and stops the launch too (`REL17`).
+was lost, and stops the launch too.
 
 `saves/` holds what belongs to this machine alone: checkpoints, snapshots and recordings, by their SHA-256. `objects/` holds what any
 channel may serve. A name that is missing in `saves/` is never asked for over the network.
 
-Nothing deletes from `objects/` today. Whoever comes to do it must hold `<store>/open` exclusively, and must keep each plan
+Any cleanup of `objects/` must hold `<store>/open` exclusively, and must keep each plan
 that a save of the index names, awake or asleep, and each later plan that leads back to it by
 [`before`](plan.md#6-migration-programs), with their layouts and images. Without them a world that wakes stays on its plan.
 A channel does not know who sleeps on which plan, so it keeps every plan that it has ever served.
 
-`w/<family>` names the plan that the family ran last under `puckc run`, which composes the next one against it.
+`w/<family>` names the family's last plan for `puckc run`, `compose` and `serve`.
 
 ### The disk
 
@@ -175,8 +175,8 @@ Steps 2 and 3 are those of the install record. [An entry of the index](#installe
 3. If the sync of the first copy fails, its bytes can be read back and still not be on the disk. Write zeros over its tag and
    sync those, and the change is refused (`REL23`). If that fails too, nobody can say which record the next launch
    finds.
-4. A reader takes no lock. If it finds neither copy whole, it looks once more under `lock`.
-5. Retry held reads every 10 ms and writer lock contention every 1 ms, each up to 0.5 s. A writer timeout costs the
+4. A reader takes no lock. If either copy is damaged, unreadable, in conflict or of another version, it looks once more under `lock`; when both are absent it returns missing without locking.
+5. Retry held reads and writer lock contention every 1 ms, each up to 0.5 s. A writer timeout costs the
    write (`REL23`). Never bypass the lock on timeout. Release `lock` before waiting for a child.
 
 Write in place so a full disk can still record a trial's end where overwrites need no new blocks.
@@ -192,8 +192,7 @@ The launcher reports its own and the node’s.
 
 Every process appends whole lines to `log.txt` in the store. On startup replace
 `log-before.txt` with it if over 128 KiB. At 256 KiB log only the outcome.
-Replace the store path with `<game>`. The log includes channel addresses,
-world and save hashes and the graphics card.
+Replace the store path with `<game>`. The log includes world and save hashes and the graphics card.
 
 ### Installed worlds and replays
 
@@ -218,7 +217,7 @@ across worlds. The first tick to modify an uncopied page must copy it first.
 
 1. End the last save, as a launch does (below). A `round` that this process
    wrote and ended stays, for the next one takes its place.
-2. Write the snapshots, the checkpoints and the new `round` beside their places.
+2. Store the snapshots and checkpoints in `saves/` and write the new `round` in `tmp/`.
    Wait once until all are on the disk, and with them the entries of the last save.
 3. Under `lock`, compare each entry with the one that the new one follows. If
    another process changed one, begin again. Otherwise move `round` into its
@@ -236,7 +235,7 @@ If `round` itself is damaged, as on a disk that reports a write too early, log i
 (`REL17`), delete it, and go on with the entries that the index has.
 
 If one world cannot be saved, no world of that save is. A world whose entry another
-process took (`REL34`) and one without its lock in the last save drop out alone.
+process took (`REL34`) drops out alone. A world without its lock fails a periodic save, and in the last save writes its checkpoint and entry without deleting older files.
 A failure leaves play running. Warn once until success. An arena that exceeds
 the saves pool waits for clean exit. Quit withdraws a save before step 3,
 finishes one that is in it, and checkpoints afresh.
@@ -302,8 +301,7 @@ the public test key anywhere in a stub (`REL22`) or a Windows stub lacking PE id
 See [PE subsystems and identity](executables.md#3-pe32-windows).
 
 1. For each parent fetch its Windows stub if listed (`REL26` on failure). Compare after matching version fields and
-   removing the signature. `Pe.stamp` excludes only CheckSum, directory 4 and the complete certificate table
-   from the end of the program to EOF. Reuse identical parent bytes to avoid restarting every player. A signing
+   removing the signature ([executables §3](executables.md#3-pe32-windows)). Reuse identical parent bytes to avoid restarting every player. A signing
    release reuses only a signed, trusted parent. `unsigned` cannot replace a signed parent (`REL30`).
 2. Otherwise stamp `0.0.{sequence >> 16}.{sequence & 65535}` (`REL25` above 2³² − 1) and `sequence {n}, parent {16 hex}`.
    Use the parent prefix because the new manifest will name this stub by the hash of its final signed bytes.
@@ -315,5 +313,5 @@ See [PE subsystems and identity](executables.md#3-pe32-windows).
    Releases carry no selector. Sign it separately with `puck-channel sign program`.
 
 At first install the selector checks the incoming stub, and before staging the running stub checks its successor.
-A signed Windows program accepts offline `WinVerifyTrust` success or exactly its own trust status, without querying
+A signed Windows program accepts only a successor with exactly its own offline `WinVerifyTrust` status, without querying
 revocation. Failure (`REL27`) leaves the install unchanged. Unsigned programs and Linux skip this check.

@@ -1,0 +1,19 @@
+/// An optional result with a declared range beside a value.
+module Ordered
+
+// Says which of two numbers is greater, or `none` where one of them is past 99.
+fn order(a: u32, b: u32) -> i32 in -1..=1? {
+  if a > 99 or b > 99 { return none }
+  if a == b { return 0 }
+  return if a < b then -1 else 1
+}
+
+property(a: u32, b: u32) {
+  let one = order(a = a, b = b) else { return a > 99 or b > 99 }
+  order(a = b, b = a) == -one
+}
+
+// A number that the declared range does not have is equal to no result.
+property(a: u32, n: i32) { order(a = a, b = 5) != n or (n >= -1 and n <= 1) }
+
+example { order(a = 3, b = 5) == -1 and order(a = 100, b = 5) != 1 and order(a = 5, b = 3) != 7 }

@@ -593,7 +593,7 @@ positional fn grouped(c: &Edited.Code, l: &Logic, xors: bool, a: u32, b: u32) ->
       if same >= l.parts.count {
         c.room.push(&l.parts, one)
       } else if xors {
-        let _ = l.parts.remove_at(same)
+        let _ = l.parts.remove(same)
       } else if ((l.parts.get(same) else one) ^ one) & 1 == 1 {
         l.parts.count = min(from, l.parts.count)
         return nothing
@@ -698,7 +698,7 @@ positional fn packed(c: &Edited.Code, l: &Logic, term: u32, root: u32) -> Cell d
     for k in bins..l.boxes.count {
       if (l.boxes.get(k) else empty).count > (l.boxes.get(full) else empty).count { full = k }
     }
-    var cell = l.boxes.remove_at(full) else { break }
+    var cell = l.boxes.remove(full) else { break }
     wrap(c.copies += 1)
     let node = l.own.get(root) else { break }
     cell.result = c.fresh(c.type(node.value), nowhere, "table^", c.copies)

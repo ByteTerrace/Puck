@@ -163,7 +163,8 @@ export positional fn plain(d: &Draft.Draft, value: u32) -> u32 {
   return at
 }
 
-positional fn is_whole(d: &Draft.Draft, value: u32) -> bool {
+/// Whether [value] is one whole number.
+export positional fn is_whole(d: &Draft.Draft, value: u32) -> bool {
   let type = d.code.type(value)
   return type.lanes == 1 and type.kind.is_integer()
 }
@@ -194,12 +195,15 @@ positional fn again_worked(l: &Learned, d: &Draft.Draft, value: u32) -> Bounds.R
   let step = d.code.step(at)
   let first = d.code.read_at(at, 0)
   var made = Bounds.any
-  if keeps(&d, step, Draft.known(&d, first).range, value) {
+  if step.op == .prove or keeps(&d, step, Draft.known(&d, first).range, value) {
     made = again_worked(&l, &d, first) else { return known.range }
   } else if step.operands.count == 2 and step.mode == .proved and is_whole(&d, value) and is_sum(step.op) {
     let a = again_worked(&l, &d, first) else { return known.range }
     let b = again_worked(&l, &d, d.code.read_at(at, 1)) else { return known.range }
-    if (step.op != .divide and step.op != .remainder) or b.excludes_zero() { made = Bounds.result(step.op, a, b) }
+    if (step.op != .divide and step.op != .remainder) or b.excludes_zero() {
+      let kind = d.code.type(value).kind
+      made = Bounds.made(step.op, a, kind, b, kind)
+    }
   }
   let now = known.range.meet(made)
   l.set(&d, value, now)
@@ -238,9 +242,9 @@ positional fn within(known: Draft.Known) -> Bounds.Range {
 
 // ---- Questions
 
-// What the step that makes [value] says of the numbers that it reads, at [nth]: which of them lies above it, so that
-// `value + plus <= of`, or if not [above] which lies below, so that `of + plus <= value`.
-positional fn beside(d: &Draft.Draft, value: u32, nth: u32 in 0..2, above: bool) -> Term? {
+/// What the step that makes [value] says of the numbers that it reads, at [nth]: which of them lies above it, so that
+/// `value + plus <= of`, or if not [above] which lies below, so that `of + plus <= value`.
+export positional fn beside(d: &Draft.Draft, value: u32, nth: u32 in 0..2, above: bool) -> Term? {
   let at = d.code.maker(value)
   if at == nowhere or not is_counted(&d, value) { return none }
   let step = d.code.step(at)
@@ -264,10 +268,12 @@ positional fn beside(d: &Draft.Draft, value: u32, nth: u32 in 0..2, above: bool)
     if is_exact { return Term(own, if above then b.low else sat(0 - b.high)) }
     if step.mode == .saturate and above and b.low >= 0 and a.low >= 0 { return Term(own, 0) }
   }
+  if above and op == .remainder and nth == 1 and a.low > 0 { return Term(own, 1) }
   if not above or a.low < 0 or b.low < 0 { return none }
-  if op == .bits_and { return Term(own, 0) }
-  if nth == 0 and (op == .divide or op == .remainder or op == .shift_right) { return Term(own, 0) }
-  return if op == .remainder and b.low > 0 then Term(own, 1) else none
+  if op == .bits_and or (nth == 0 and op == .remainder) { return Term(own, 0) }
+  // A part of 1 or more is less than the whole.
+  if nth == 0 and op == .divide { return Term(own, if a.low > 0 and b.low > 1 then 1 else 0) }
+  return if nth == 0 and op == .shift_right then Term(own, if a.low > 0 and b.low > 0 then 1 else 0) else none
 }
 
 // The same for the sum of fixed-point numbers that [op] makes of [own] and what lies in [by]. It stops at the ends of
@@ -607,11 +613,17 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
   var at = value
   var now = range
   while true bound 64 {
+    let is_below = now.high < 0
     now = l.range(&d, at).meet(now)
     l.meet(&d, at, now)
-    if now.is_empty() { return }
     let maker = d.code.maker(at)
     let step = d.code.step(maker)
+    if now.is_empty() {
+      // A remainder below 0 where none can be: what was divided is no number either.
+      if step.op != .remainder or not is_below or d.code.type(at).kind.is_signed() { return }
+      l.meet(&d, d.code.read_at(maker, 0), now)
+      return
+    }
     let first = d.code.read_at(maker, 0)
     let second = d.code.read_at(maker, 1)
     let one = Draft.known(&d, first).range
@@ -629,13 +641,22 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
     } else if step.op == .subtract {
       l.learn(&d, second, now.low, first)
       l.learn(&d, first, sat(0 - now.high), second)
+      // What is taken away is no more than what it is taken from less what is left.
+      l.meet(&d, second, Bounds.between(least(i256), sat(l.range(&d, first).high - now.low)))
       return
     } else if step.op == .remainder and two.is_one() and two.low > 0 and one.low >= 0 {
       now = dividing(one, max(two.low, 1), now)
       at = first
     } else if step.op == .remainder and (now.low > 0 or now.high < 0) {
       // What is left is less than the divisor, and has the sign of what was divided.
-      if two.low >= 0 { l.meet(&d, second, Bounds.between(2, greatest(i256))) }
+      if two.low >= 0 {
+        var by = second
+        l.meet(&d, by, Bounds.between(2, greatest(i256)))
+        while d.code.step(d.code.maker(by)).op == .prove bound 64 {
+          by = d.code.read_at(d.code.maker(by), 0)
+          l.meet(&d, by, Bounds.between(2, greatest(i256)))
+        }
+      }
       now = if now.low > 0 then Bounds.between(1, greatest(i256)) else Bounds.between(least(i256), -1)
       at = first
     } else {

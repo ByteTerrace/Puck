@@ -272,9 +272,17 @@ export positional fn pair_up(c: &Checking.Checking, loop_: &Loop) {
   for at in 0..c.locals.count {
     let own = c.locals.get(at) else { break }
     if count == most_beside { break }
-    if any(for k in 0..written { beside[k] == at }) or not own.is_named or not is_whole(&c, own) { continue }
+    if any(for k in 0..written { beside[k] == at }) or own.root == 0 or not is_whole(&c, own) { continue }
     if any(for k in written..count { beside[k] == own.value }) { continue }
-    if is_asked(&c, &loop_, at) or is_known(&c, own.value) {
+    var is_beside = is_asked(&c, &loop_, at) or is_known(&c, own.value)
+    // `var high = length(all)` begins as what `all` has.
+    for k in 0..written {
+      if is_beside { break }
+      let other = c.locals.get(beside[k]) else { break }
+      is_beside = Learned.term(&c.draft, other.value).of == Learned.term(&c.draft, own.value).of
+          and other.value != nowhere
+    }
+    if is_beside {
       beside[count] = own.value
       count += 1
     }

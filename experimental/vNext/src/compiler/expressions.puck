@@ -17,18 +17,22 @@ import Enums
 import Fixed
 import Gathers
 import Grammar
+import Grants
 import Handed
+import HashSteps
 import Imports
 import Kinds
 import Lanes
 import Leads
 import Learned
 import Limbs
+import Longs
 import Natives
 import Numbers
 import Opens
 import Pir
 import Places
+import Reals
 import Records
 import Operators
 import Optionals
@@ -66,11 +70,12 @@ positional fn found_at(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   // What stops deep in a step does not know of which node that is.
   if not c.goes_on() and c.where == 0 { c.where = node }
   if found.gives == .parts and not want.several { return never(&c, .structs_where_numbers_stand, node) }
+  if not want.is_sum and Longs.is_one(&c, found) { return never(&c, .more_than_256_bits, node) }
   if found.kind == .ptr and not c.is_raw and c.row(found.type).is.form == .plain {
     return never(&c, .raw_module_around_an_address, node)
   }
   if Records.place(&c, ungrouped(&c, node)).locals.count == 0 { shades(&c, found.type) }
-  return if c.keeps then Optionals.stored(&c, found) else found
+  return if c.keeps and not want.is_base then Optionals.stored(&c, found) else found
 }
 
 // Notes for the function that is checked if no shader has some number of [type].
@@ -89,9 +94,11 @@ positional fn never(c: &Checking.Checking, why: Reasons.Reason, node: u32) -> Ch
 positional fn nested(
   c: &Checking.Checking,
   node: u32,
-  want: Checking.Want,
+  asked: Checking.Want,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   let kind = c.kind(node)
+  var want = asked
+  if kind != .Name and kind != .Group and kind != .Binary { want.is_sum = false }
   if kind == .Number { return literal(&c, node) }
   if kind == .Name { return named(&c, node, want) }
   if kind == .Group and c.count(node) == 1 { return expression(&c, c.part(node, 0), want) }
@@ -214,7 +221,12 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
       if local.low == nowhere then local.type else c.plain(c.draft.code.type(local.value).kind),
       after,
     )
-    return if local.low == nowhere or want.exact then found else deferred(&c, local, found, node)
+    if local.low == nowhere { return found }
+    let is_small = c.draft.code.type(local.low).kind.bytes() <= 16
+    if want.exact and not want.is_wide and not want.is_sum and is_small and found.kind.bytes() > 16 {
+      return never(&c, .more_than_128_bits, node)
+    }
+    return if want.exact then found else deferred(&c, local, found, node)
   }
   if what.means == .constant {
     var found = constant(&c, what.at)
@@ -225,7 +237,9 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
           else never(&c, .table_where_a_value_stands, node)
     }
     found.after = after
-    return if found.gives == .parts and c.function != nowhere then Records.held(&c, found) else found
+    if found.gives != .parts or c.function == nowhere { return found }
+    // Flags and the variants of an enum are one number, which has no step until one reads it.
+    return if Enums.is_choice(&c, found.type) then Records.behind(&c, found, after) else Records.held(&c, found)
   }
   if what.means == .later { return never(&c, what.why, node) }
   let text = c.word(node, 0)
@@ -417,7 +431,8 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
     }
     return Checking.Said()
   }
-  if not kind.is_integer() and not kind.is_fixed() and kind != .bool and (kind != .ptr or ranged) {
+  let is_real = kind == .float32 and not ranged
+  if not kind.is_integer() and not kind.is_fixed() and not is_real and kind != .bool and (kind != .ptr or ranged) {
     c.stop(.floats, node)
   }
   if not ranged { return Checking.Said(type = c.plain(kind), kind = kind, limits = Bounds.full(kind)) }
@@ -497,7 +512,7 @@ positional fn nested_said(
 positional fn count_of(c: &Checking.Checking, node: u32, most: u32) -> u32 {
   let found = expression(&c, node, Checking.Want(type = c.plain(.u32), kind = .u32))
   let number = found.range.low
-  if (found.gives != .whole and found.gives != .number) or number < 1 or number > most {
+  if (found.gives != .whole and found.gives != .number) or found.digits != 0 or number < 1 or number > most {
     c.stop(.lengths_of_another_kind, node)
     return 1
   }
@@ -586,6 +601,7 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   var own = want
   own.several = text == "~"
   own.exact = want.exact and text != "~"
+  let before = c.draft.here()
   let a = expression(&c, inner, own)
   if Lanes.is_one(&c, a) {
     let one = Lanes.opened(&c, a)
@@ -605,9 +621,16 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     turned.range = Bounds.exactly(sat(0 - a.range.low))
     return turned
   }
-  if a.gives == .whole { return c.number(.none, sat(0 - a.range.low), a.after) }
+  // The opposite of a whole zero is another number where the place takes one with a floating point.
+  if a.gives == .whole and a.range.low == 0 and want.kind.is_float() { return never(&c, .floats, node) }
+  if a.gives == .whole {
+    var turned = c.number(.none, sat(0 - a.range.low), a.after)
+    turned.digits = a.digits
+    return turned
+  }
   if a.kind.is_fixed() { return Fixed.signed(&c, .negate, a, node) }
-  var zero = c.number(a.kind, 0, a.after)
+  if a.kind.is_float() { return Reals.single(&c, .negate, a, node) }
+  let zero = c.number(a.kind, 0, if c.fails then a.after else before)
   return Natives.marked(&c, Numbers.operate(&c, .subtract, zero, a, want, node), a.is_cut)
 }
 
@@ -622,14 +645,18 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   var own = want
   own.several = true
   own.exact = want.exact and sign(text).carries
+  own.is_sum = want.is_sum and (op == .add or op == .subtract or op == .multiply)
   // The limits of the place are those of the whole and not of its operands.
   if own.kind.is_integer() { own.type = c.plain(own.kind) }
+  let from = c.draft.here()
   let one = expression(&c, left, own)
   if Addresses.is_one(&c, one) and (op == .add or op == .subtract) {
     let by = expression(&c, right, Checking.Want())
     return Addresses.past(&c, one, by, op == .subtract, node)
   }
   let two = expression(&c, right, Natives.beside(own, one))
+  // What needs no variable is worked out behind all that the other operand has one for.
+  if c.fails and one.gives == .value and one.ease == .always { c.draft.lower(from, one.value) }
   if Lanes.is_one(&c, one) or Lanes.is_one(&c, two) { return by_lanes(&c, op, one, two, own, node) }
   if one.gives == .parts or two.gives == .parts {
     let is_logic = op == .bits_and or op == .bits_or or op == .bits_xor
@@ -745,7 +772,7 @@ positional fn filled(c: &Checking.Checking, type: Pir.Type, node: u32) -> Checki
 }
 
 positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32, node: u32) -> Checking.Found {
-  var want = Checking.Want(exact = true, several = op == .equal or op == .unequal)
+  var want = Checking.Want(exact = true, is_sum = true, several = op == .equal or op == .unequal)
   let optional = max(kept_type(&c, left), kept_type(&c, right))
   if optional != 0 {
     if not want.several { return never(&c, .values_that_have_an_order, node) }
@@ -780,8 +807,10 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   if one.gives == .parts and Optionals.is_one(&c, one.type) { return maybe_equal(&c, op, one, right, node) }
   if Payloads.is_optional(&c, one.type) { return never(&c, .value_that_is_not_none, node) }
   if one.gives == .parts {
+    named_once(&c, one)
     let two = fitted(&c, if is_turned then left else right, Checking.Said(type = one.type))
     if not c.goes_on() { return Checking.Found() }
+    named_once(&c, two)
     if Enums.is_choice(&c, one.type) {
       return if is_turned then Records.compared(&c, op, two, one) else Records.compared(&c, op, one, two)
     }
@@ -800,6 +829,20 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   return Numbers.compared(&c, op, paired.a, paired.b, node)
 }
 
+// Puts the zeros here that a variable for the struct [found] begins with, which it gets if it takes work.
+positional fn named_once(c: &Checking.Checking, found: Checking.Found) {
+  if found.gives != .parts or c.row(found.type).is.form != .record or Records.is_eager(&c, found) { return }
+  for nth in 0..found.parts.count { Records.zero(&c, Records.leaf(&c, found, nth)) }
+}
+
+// The run of the text that the constant [node] is, or 0.
+positional fn text_of(c: &Checking.Checking, node: u32) -> u32 {
+  let what = c.meant(node)
+  if what.means != .constant { return 0 }
+  let found = constant(&c, what.at)
+  return if Records.is_view(&c, found.type) and found.gives == .parts then Records.leaf(&c, found, 0).digits else 0
+}
+
 // The view [found] that [node] gives, whose code stands behind [from], as one of two that are compared. Of text that
 // goes, since only a call needs the address.
 positional fn shown_by(c: &Checking.Checking, node: u32, found: Checking.Found, from: u32) -> Alike.Side {
@@ -811,6 +854,13 @@ positional fn shown_by(c: &Checking.Checking, node: u32, found: Checking.Found, 
     if own.seen.at.gives == .number { own.symbol = 0 }
     c.draft.cut(from)
     own.seen.length.after = c.draft.here()
+  }
+  let text = text_of(&c, inner)
+  if text != 0 and c.goes_on() {
+    own.text = c.text(text)
+    own.symbol = c.draft.code.step(c.draft.code.maker(own.seen.at.value)).symbol
+    c.draft.cut(from)
+    own.seen.length = c.number(.u64, length(own.text), c.draft.here())
   }
   let table = if c.kind(inner) == .Name then table(&c, inner) else 0
   if table != 0 and c.goes_on() and c.row(own.seen.of).is.kind == .u8 {
@@ -967,12 +1017,11 @@ export positional fn choice(
     b = paired.b
   }
   if want.exact and a.kind.is_integer() and b.kind.is_integer() {
-    let kind = Numbers.meeting(&c, a, b)
+    let kind = Numbers.meeting(&c, a, b, want)
     if kind == .none { return never(&c, .more_than_128_bits, node) }
-    Operators.meets(&c, a, Operators.said(b))
-    Operators.meets(&c, b, Operators.said(a))
-    a = Operators.turn(&c, a, kind)
-    b = Operators.turn(&c, b, kind)
+    let same = Operators.beside(&c, a, b, kind)
+    a = same.a
+    b = same.b
   }
   if a.kind.is_fixed() and not Fixed.stored(&c, a, b, node) { return Checking.Found() }
   let range = a.range.join(b.range)
@@ -1148,6 +1197,7 @@ positional fn native(
       let high = expression(&c, argument(&c, node, 2), Natives.beside(want, a))
       return Natives.clamped(&c, a, low, high, want, node)
     }
+    square { return Natives.rooted(&c, expression(&c, first, want), want, node) }
     absolute { return Natives.absolute(&c, expression(&c, first, want), want, node) }
     end, bits { return Natives.told(&c, of, c.kind_named(first), node) }
     ones { return Natives.counted(&c, of.op, expression(&c, first, Checking.Want()), want, node) }
@@ -1155,6 +1205,7 @@ positional fn native(
     whole { return Natives.whole(&c, of.op, expression(&c, first, Checking.Want()), want, node) }
     length { return measured(&c, first) }
     stack { return buffer(&c, first, node) }
+    grant { return granted(&c, first, node) }
     size { return sized(&c, first, node) }
     load {
       let type = memory_type(&c, first)
@@ -1168,7 +1219,30 @@ positional fn native(
       let type = Records.said(&c, memory_type(&c, first))
       if Lanes.count(&c, type.type) > 1 { return never(&c, .numbers_of_other_types_in_memory, node) }
       let at = fitted(&c, argument(&c, node, 1), an_address(&c))
-      return Addresses.shared(&c, of.op, type, at, fitted(&c, argument(&c, node, 2), type), node)
+      return Addresses.shared(&c, of.op, type, at, Checking.Found(), fitted(&c, argument(&c, node, 2), type), node)
+    }
+    swap_if {
+      let type = Records.said(&c, memory_type(&c, first))
+      let at = fitted(&c, argument(&c, node, 1), an_address(&c))
+      let was = fitted(&c, argument(&c, node, 2), type)
+      return Addresses.shared(&c, of.op, type, at, was, fitted(&c, argument(&c, node, 3), type), node)
+    }
+    hash {
+      if c.count(c.part(node, 1)) > 2 { return never(&c, .as_many_values_as_it_takes, node) }
+      var a = valued(&c, first, strict(&c, first, Checking.Want(several = true)))
+      if Numbers.is_bare(a) { a = Numbers.settled(&c, a, .i32, node) }
+      let has_seed = c.count(c.part(node, 1)) == 2
+      let word = Records.said(&c, c.plain(.u64))
+      let seed = if has_seed then strict_fitted(&c, argument(&c, node, 1), word) else Checking.Found()
+      return if c.goes_on() then HashSteps.of(&c, a, seed, node) else a
+    }
+    ask {
+      let half = Records.said(&c, c.plain(.u32))
+      c.leaves_simulation()
+      if of.op == .enabled_state { return Natives.enabled(&c) }
+      let leaf = Operators.held(&c, strict_fitted(&c, first, half))
+      let below = Operators.held(&c, strict_fitted(&c, argument(&c, node, 1), half))
+      return Natives.asked(&c, leaf, below)
     }
     swap, root {
       var word = Natives.word(of, want)
@@ -1195,7 +1269,7 @@ positional fn native(
       let b = fitted(&c, argument(&c, node, 1), word)
       return Natives.carried(&c, of.op, a, b, fitted(&c, argument(&c, node, 2), Records.said(&c, c.plain(.bool))))
     }
-    ask, nothing, query { return never(&c, .built_ins, node) }
+    nothing, query { return never(&c, .built_ins, node) }
   }
 }
 
@@ -1390,10 +1464,14 @@ positional fn walked(c: &Checking.Checking, q: &Queries.Query, over: u32) {
   q.each = c.name(c.word(q.node, 1))
 }
 
-/// Whether [node] is a name that never changes, or the length of what goes by one.
+/// Whether [node] is a name that never changes or a member of what has one, or the length of that.
 export positional fn is_steady(c: &Checking.Checking, node: u32) -> bool {
   let is_length = c.kind(node) == .Invoke and c.built_in(node).does == .length
   let name = if is_length then c.part(c.part(c.part(node, 1), 0), 0) else node
+  if c.kind(name) == .Select {
+    let place = Records.place(&c, name)
+    return place.locals.count > 0 and place.lane == nowhere and not place.changes
+  }
   if c.kind(name) != .Name { return false }
   let what = c.meaning(c.name(c.word(name, 0)))
   return what.means != .local or not (c.locals.get(what.at) else Checking.Local()).changes
@@ -1442,14 +1520,17 @@ positional fn conversion(
     if Numbers.is_bare(from) { return never(&c, .number_of_the_type_u64, node) }
     return Numbers.converted(&c, from, kind, mode, node)
   }
-  if not kind.is_integer() and not kind.is_fixed() { return never(&c, .conversions_of_other_values, node) }
+  let is_real = kind == .float32 and mode == .proved and not c.cuts
+  if not kind.is_integer() and not kind.is_fixed() and not is_real {
+    return never(&c, .conversions_of_other_values, node)
+  }
   if c.cuts { return wrapped(&c, inner, kind, node) }
   // A choice between numbers without a type is one of the type that they are converted to.
   let is_choice = c.kind(ungrouped(&c, inner)) == .Conditional
   let found = expression(
     &c,
     inner,
-    if is_choice then Checking.Want(type = type, kind = kind) else Checking.Want(several = true),
+    if is_choice then Checking.Want(type = type, kind = kind, several = true) else Checking.Want(several = true),
   )
   let a = if found.gives == .parts then Enums.number(&c, found, node) else found
   return if Numbers.is_bare(a) then rounded(Numbers.settled(&c, a, kind, node))
@@ -2111,10 +2192,11 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   let hands = any(for param in c.params_of(to.params) { Handed.is_one(&c, param.type.type) })
   var nearer: i256 = 0
   var writes = false
-  // Whether there is room for the call is asked before anything is worked out for it alone.
-  let asks = c.fails and (to.counts or to.total > 0)
+  // What an argument takes to be one is put where all of them are worked out, since each of these can fail.
+  let waits = c.fails and not hands
   let first = c.given.count
   let mark = c.draft.here()
+  let steps = c.draft.code.steps.count
   c.cuts = false
   for nth in 0..to.params.count {
     let param = c.params.get(wrap(to.params.at + nth)) else { break }
@@ -2136,22 +2218,33 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
     let is_changed = is_first and c.row(type.type).is.form == .reference
     let found = if is_changed then lent(&c, value, type, true) else passed(&c, value, type)
     if not c.goes_on() { return found }
-    if asks { c.kept.push(&c.given, found) } else { hand(&c, found, type, hands) }
+    if waits { c.kept.push(&c.given, found) } else { hand(&c, found, type, hands) }
     for k in 0..to.terms.count {
       let term = c.terms.get(wrap(to.terms.at + k)) else nowhere
       if term & ~Checking.is_less != nth { continue }
       sat(nearer += ahead(&c, found, own, k, term & Checking.is_less != 0))
     }
   }
-  if c.fails { settle(&c, from) }
   Rounds.count(&c, at)
-  for nth in 0..(if asks then to.params.count else 0) {
+  for nth in 0..(if waits then to.params.count else 0) {
     let param = c.params.get(wrap(to.params.at + nth)) else { break }
     let type = if with == 0 then param.type else Records.said(&c, Opens.closed(&c, param.type.type, with))
-    hand(&c, c.given.get(wrap(first + nth)) else Checking.Found(), type, hands)
+    if let waiting = &c.given.items[u64(first) + nth] { late(&c, &waiting) }
+    let one = c.given.get(wrap(first + nth)) else Checking.Found()
+    // What needs no variable is worked out only where the call takes it.
+    if one.gives == .value and one.ease == .always { c.draft.to_end(mark, one.value) }
+    for k in 0..Records.count(one) {
+      let part = Records.leaf(&c, one, k)
+      let is_address = part.gives == .value and c.draft.code.step(c.draft.code.maker(part.value)).op == .offset
+      if is_address { c.draft.to_end(mark, part.value) }
+    }
+    hand(&c, one, type, hands)
   }
   c.given.count = min(c.given.count, first)
-  if c.fails { c.draft.sink(mark, Checking.args_of(&c, from, c.args.count)) }
+  if c.fails {
+    settle(&c, from, steps)
+    c.draft.sink(mark, Checking.args_of(&c, from, c.args.count))
+  }
   for param in c.params_of(to.params) { if Places.can_write(&c, param.type.type) { writes = true } }
   let changed = if hands then Handed.touch(&c, handed, node) else Pir.Span()
   if writes or (hands and Handed.may_write(&c, handed)) { Places.forget(&c) }
@@ -2197,27 +2290,28 @@ positional fn given_call(c: &Checking.Checking, callee: u32, node: u32) -> Check
   return if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, gives, made, step)
 }
 
-// Works out the addresses among the arguments from [from] on behind what others of them read.
-positional fn settle(c: &Checking.Checking, from: u32) {
+// Works out the addresses among the arguments from [from] on, by steps from [first] on, behind what others of them
+// read or have a variable for.
+positional fn settle(c: &Checking.Checking, from: u32, first: u32) {
   let code = &c.draft.code
   let end = c.args.count
   for nth in from..max(from, end) {
     let step = code.maker(c.args.get(nth) else nowhere)
-    if code.step(step).op != .offset or code.place(step).region != c.draft.region { continue }
+    if step < first or code.step(step).op != .offset or code.place(step).region != c.draft.region { continue }
+    let value = code.result(step)
     var last = nowhere
     var one = code.place(step).after
     while one != nowhere bound nowhere {
-      let op = code.step(one).op
-      if op == .load { last = one }
-      if op != .load and op != .offset and op != .constant and op != .nothing { break }
+      if any(for read in code.reads(one) { read == value }) { break }
+      if code.step(one).op == .select or c.draft.is_kept(one) { last = one }
       one = code.place(one).after
     }
     if last == nowhere { continue }
-    let next = code.place(last).after
+    let next = code.place(c.draft.past_zeros(last)).after
     if next == nowhere {
       code.remove(step)
       code.put_last(step, c.draft.region)
-    } else {
+    } else if next != step {
       code.move(step, next)
     }
   }
@@ -2357,7 +2451,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
     let own = Records.member(&c, Tables.whole(&c, table).type.type, name) else Records.Member()
     if Records.is_view(&c, own.type.type) { return element_of(&c, table, c.part(base, 1), own) }
   }
-  let found = located(&c, base)
+  let found = located_for(&c, base, Checking.Want(several = true, is_base = true))
   if Lanes.count(&c, found.type) > 1 { return lane(&c, found, Lanes.nth(name), node) }
   if found.gives == .place {
     let own = Places.member(&c, found, name)
@@ -2496,12 +2590,42 @@ positional fn uncounted(c: &Checking.Checking, node: u32, exact: bool) -> Checki
     Elses.compare(&c, .at_most, c.number(found.kind, 0, found.after), found)
     found = again(&c, found)
   }
+  if c.fails and found.gives == .value and found.fresh and not is_linear(&c, found.value) {
+    let _ = c.draft.constant_after(found.after, found.kind, 0, c.labels.c)
+  }
   let index = Elses.within(&c, found, Bounds.full(.u64))
   if not c.range(index).within(Bounds.full(.u64)) {
     let own = c.unproved(.index_of_0_or_more, index, node)
     return if own.kind == .u64 then own else c.unproved(.none, c.number(.u64, 0, index.after), node)
   }
   return index
+}
+
+// Whether [value] is another one, or that and a number more or less. A variable is made for an index that is not.
+positional fn is_linear(c: &Checking.Checking, value: u32) -> bool {
+  let code = &c.draft.code
+  var at = value
+  while true bound nowhere {
+    let maker = code.maker(at)
+    let step = code.step(maker)
+    let sums = step.op == .add or step.op == .subtract
+    if sums and step.mode == .proved {
+      let is_plus = code.step(code.maker(code.read_at(maker, 1))).op == .constant
+      if not is_plus and (step.op == .subtract or code.step(code.maker(code.read_at(maker, 0))).op != .constant) {
+        return false
+      }
+      at = code.read_at(maker, if is_plus then 0 else 1)
+    } else if step.op == .convert {
+      at = code.read_at(maker, 0)
+    } else {
+      return code.step(maker).region != 0
+          or step.op == .nothing
+          or step.op == .call
+          or step.op == .load
+          or step.op == .constant
+    }
+  }
+  return false
 }
 
 // Adds [times] times what [node] is to the strides of a place, and to the number that is returned. That is none if
@@ -2577,6 +2701,7 @@ positional fn element_of(c: &Checking.Checking, table: u32, node: u32, part: Rec
     if not c.goes_on() { return Checking.Found() }
   }
   if Operators.width(nth.kind) > 64 { nth = Operators.turn(&c, nth, .u64) }
+  let is_named = nth.gives != .value or nth.ease == .always
   // Each column is read with the same number.
   if nth.gives == .value and (nth.ease != .always or not c.range(nth).within(ends)) {
     let _ = c.draft.constant(nth.kind, 0, c.labels.c)
@@ -2585,7 +2710,10 @@ positional fn element_of(c: &Checking.Checking, table: u32, node: u32, part: Rec
   }
   nth = Elses.within(&c, nth, ends)
   if not c.goes_on() { return Checking.Found() }
-  return Tables.element(&c, table, nth, part)
+  var own = Tables.element(&c, table, nth, part)
+  // What takes work for its index has a name, by which it is known how long a text is.
+  if own.gives == .parts and is_named { own.fresh = true }
+  return own
 }
 
 // `v[i]`: the place of an element.
@@ -2597,19 +2725,37 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
   let index = c.part(node, 1)
   let steps = c.draft.code.steps.count
   let given = uncounted(&c, index, true)
-  var nth = Operators.turn(&c, given, .u64)
+  // In a raw module, the number of an array in a struct stays what it is, unless the struct is an element of a view.
+  let is_as_given = c.is_raw
+      and all.is_array
+      and not c.fails
+      and Operators.width(given.kind) <= 64
+      and not is_viewed(&c, c.part(node, 0))
+  let known = c.range(given)
+  var nth = if is_as_given then given else Operators.turn(&c, given, .u64)
   if not c.goes_on() { return nth }
   c.asked = true
   if not Places.is_inside(&c, nth, 1, all.length) {
     if c.fails {
       Elses.compare(&c, .less, nth, all.length)
-      nth = Operators.turn(&c, lane_again(&c, again(&c, given), steps), .u64)
+      nth = Operators.turn_checked(&c, lane_again(&c, again(&c, given), steps), .u64, known)
     } else {
       let _ = c.unproved(.index_within_its_view, nth, index)
     }
   }
   let own = stepped(&c, all, nth, index)
   return if all.is_kept then Places.past(&c, Places.address(&c, own), 0, all.of) else own
+}
+
+// Whether [node] leads through an element of a view.
+positional fn is_viewed(c: &Checking.Checking, node: u32) -> bool {
+  var at = node
+  while c.kind(at) == .Select or c.kind(at) == .Element or c.kind(at) == .Group bound nowhere {
+    let base = c.part(at, 0)
+    if c.kind(at) == .Element and c.row(Leads.led(&c, Leads.before(&c, base))).is.form != .array { return true }
+    at = base
+  }
+  return false
 }
 
 // The element [nth] of [all], which [index] says.
@@ -2701,25 +2847,27 @@ positional fn asked_part(c: &Checking.Checking, node: u32, all: Places.Seen, typ
     first.fresh = false
     let _ = c.draft.constant(first.kind, 0, c.labels.c)
   }
+  let from = c.range(first)
   let end = if high == nowhere then all.length else uncounted(&c, high, true)
   if not c.goes_on() { return end }
+  let to = c.range(end)
   c.asked = true
   if high != nowhere and not Places.is_inside(&c, end, 0, all.length) {
-    Elses.compare(&c, .at_most, as_count(&c, end), all.length)
+    Elses.compare(&c, .at_most, as_count(&c, end, to), all.length)
   }
   let more = if high == nowhere or not c.goes_on() then nowhere else beyond(&c, first, low, high)
   if more == nowhere and not Places.is_inside(&c, first, 0, end) {
-    let begin = as_count(&c, first)
-    Elses.compare(&c, .at_most, begin, as_count(&c, end))
+    let begin = as_count(&c, first, from)
+    Elses.compare(&c, .at_most, begin, as_count(&c, end, to))
   }
   if not c.goes_on() { return Checking.Found() }
   let is_all = first.gives == .number and first.range.low == 0
-  let at = if is_all then all.at else Places.address(&c, stepped(&c, all, as_count(&c, first), low))
+  let at = if is_all then all.at else Places.address(&c, stepped(&c, all, as_count(&c, first, from), low))
   var count = Checking.Found()
   if first.gives == .number and end.gives == .number {
     count = c.number(.u64, max(sat(end.range.low - first.range.low), 0), c.draft.here())
   } else if is_all {
-    count = as_count(&c, end)
+    count = as_count(&c, end, to)
   } else {
     if more != nowhere {
       let outer = Elses.aside(&c)
@@ -2728,16 +2876,17 @@ positional fn asked_part(c: &Checking.Checking, node: u32, all: Places.Seen, typ
     } else {
       let range = sizes(&c, first, end, all.length)
       let what = Operators.Made(op = .subtract, range = range, ease = .early, early = true)
-      let last = as_count(&c, end)
-      count = Operators.work(&c, what, last, as_count(&c, first))
+      let last = as_count(&c, end, to)
+      count = Operators.work(&c, what, last, as_count(&c, first, from))
     }
   }
   return Places.view(&c, type, at, count, all.is_kept or takes_work)
 }
 
-// The index [found], which was asked for by now, as a value of the type u64 behind all code that is there.
-positional fn as_count(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
-  return Operators.turn(&c, again(&c, found), .u64)
+// The index [found], which was asked for by now, as a value of the type u64 behind all code that is there. When it was
+// worked out it was [known] to lie there.
+positional fn as_count(c: &Checking.Checking, found: Checking.Found, known: Bounds.Range) -> Checking.Found {
+  return Operators.turn_checked(&c, again(&c, found), .u64, known)
 }
 
 // What is added to [first], which [low] says, in the sum [node], or [nowhere] if it is no such sum: the `n` of `v[i..i + n]`.
@@ -2753,7 +2902,9 @@ positional fn beyond(c: &Checking.Checking, first: Checking.Found, low: u32, nod
 positional fn other_of(c: &Checking.Checking, first: Checking.Found, low: u32, sum: u32) -> u32 {
   for nth in 0..2 {
     let from = c.draft.here()
-    let side = counted(&c, c.part(sum, nth))
+    // Nobody asked yet whether it fits a length: what it is beside [first] says that.
+    var side = strict(&c, c.part(sum, nth), Checking.Want(type = c.plain(.u64), kind = .u64, exact = true))
+    if side.gives == .whole { side = Numbers.settled(&c, side, .u64, c.part(sum, nth)) }
     let is_same = is_said_again(&c, low, c.part(sum, nth))
         or (Places.is_inside(&c, side, 0, first) and Places.is_inside(&c, first, 0, side))
     c.draft.cut(from)
@@ -2767,7 +2918,7 @@ positional fn other_of(c: &Checking.Checking, first: Checking.Found, low: u32, s
 // Whether nothing in [node] calls a function.
 positional fn only_reads(c: &Checking.Checking, node: u32) -> bool {
   return not any(for at in node..max(node, c.tree.node(node).next) {
-    c.kind(at) == .Invoke and not c.built_in(at).reads
+    c.kind(at) == .Invoke and not c.built_in(at).reads and c.built_in(at).does != .size
   })
 }
 
@@ -2834,6 +2985,12 @@ positional fn sizes(
 ) -> Bounds.Range {
   let a = c.range(first)
   let b = c.range(end)
+  if first.gives == .value and end.gives == .value {
+    // Both lie so far from the same value: `v[n - 16..n - 8]`.
+    let x = Learned.term(&c.draft, first.value)
+    let y = Learned.term(&c.draft, end.value)
+    if x.of == y.of and x.of != nowhere { return Bounds.exactly(max(0, sat(y.plus - x.plus))) }
+  }
   let low = max(0, sat(b.low - a.high))
   return Bounds.between(low, max(low, sat(min(b.high, c.range(length).high) - a.low)))
 }
@@ -2893,12 +3050,16 @@ positional fn buffer(c: &Checking.Checking, first: u32, node: u32) -> Checking.F
     if not c.goes_on() { return Checking.Found() }
     if Opens.is_open(&c, of.type) { c.stop(.type_whose_size_is_known, node) }
     let size = Records.stride(&c, of.type)
+    let here = c.draft.here()
+    let long = strict_fitted(&c, c.part(first, 1), Records.said(&c, c.plain(.u64)))
+    if long.gives == .value { return roomy(&c, long, of.type, node) }
+    c.draft.cut(here)
     let count = count_of(&c, c.part(first, 1), (1 << 20) / max(size, 1))
     if not c.goes_on() { return Checking.Found() }
     if not starts(&c, of.type, node) { return Checking.Found() }
     // Neither addresses nor floating-point numbers lie in the memory of a simulation.
     let is_plain = c.row(of.type).traits & (.addressed | .floating) == .none
-    let at = frame(&c, if is_plain then .sim else .node, sat(i64(count) * size))
+    let at = frame(&c, if is_plain then .sim else .node, sat(i64(count) * size), c.draft.code.no_values())
     Begins.elements(&c, at, of.type, count)
     let type = c.entered(Types.Type(form = .view, marks = .sized | .writes, of = of.type, count = count))
     return if c.goes_on() then Places.view(&c, type, at, at, true) else at
@@ -2911,12 +3072,17 @@ positional fn buffer(c: &Checking.Checking, first: u32, node: u32) -> Checking.F
     let like = lying(&c, expression(&c, first, Checking.Want(several = true)))
     if not c.goes_on() { return like }
     c.draft.cut(from)
+    // A number alone says how many bytes there are.
+    if like.gives == .whole or (like.gives == .number and like.kind.is_integer()) {
+      let bytes = count_of(&c, first, 1 << 20)
+      return if c.goes_on() then frame(&c, .node, bytes, c.draft.code.no_values()) else like
+    }
     type = like.type
   }
   if c.row(type).is.form != .record { return never(&c, .stack_of_other_values, node) }
   if Opens.is_open(&c, type) { c.stop(.type_whose_size_is_known, node) }
   if not c.goes_on() or (is_type and not starts(&c, type, node)) { return Checking.Found() }
-  let at = frame(&c, .node, c.row(type).bytes)
+  let at = frame(&c, .node, c.row(type).bytes, c.draft.code.no_values())
   if is_type { Begins.elements(&c, at, type, 1) }
   if not is_type {
     let _ = c.draft.constant(.ptr, 0, c.labels.c)
@@ -2926,6 +3092,66 @@ positional fn buffer(c: &Checking.Checking, first: u32, node: u32) -> Checking.F
   let parts = c.parts.count
   c.kept.push(&c.parts, at)
   return Records.made(&c, c.entered(Types.Type(form = .reference, of = type)), parts)
+}
+
+// Zeroed room in the frame for [count] elements of [type], which only the code that runs knows. It takes as much of the
+// frame as the most that they can be, and clears what they are.
+positional fn roomy(c: &Checking.Checking, count: Checking.Found, type: u32, node: u32) -> Checking.Found {
+  let size = Records.stride(&c, type)
+  let limits = c.range(count)
+  if limits.high > (1 << 20) / max(size, 1) { return never(&c, .lengths_of_another_kind, node) }
+  if c.row(type).traits & .begins_apart != .none { c.stop(.lengths_of_another_kind, node) }
+  if not c.goes_on() or not starts(&c, type, node) { return Checking.Found() }
+  let own = Optionals.stored(&c, count)
+  let most = clamp(limits.high, 1, 1 << 20)
+  let all = Bounds.between(sat(limits.low * size), sat(limits.high * size))
+  let one = c.number(.u64, size, own.after)
+  let used = Operators.work(&c, Operators.Made(op = .multiply, range = all, ease = .asked), own, one)
+  let is_plain = c.row(type).traits & (.addressed | .floating) == .none
+  let at = frame(&c, if is_plain then .sim else .node, sat(i64(most) * size), [used.value])
+  let view = c.entered(Types.Type(form = .view, marks = .writes, of = type))
+  return if c.goes_on() then Places.view(&c, view, at, own, true) else at
+}
+
+// `room([T; n], &from)` and `room([T; n], &from, had)`: zeroed room that a source of memory gives.
+positional fn granted(c: &Checking.Checking, first_of: u32, node: u32) -> Checking.Found {
+  let all = c.count(c.part(node, 1))
+  if c.kind(first_of) != .ArrayType or all > 3 { return never(&c, .as_many_values_as_it_takes, node) }
+  let of = said(&c, c.part(first_of, 0))
+  if not c.goes_on() { return Checking.Found() }
+  Grants.begins(&c, of.type, node)
+  // An allocator that has no room left gives none.
+  if not c.fails { return never(&c, .something_that_can_fail, node) }
+  let steps = &c.draft.code.steps
+  var first = steps.count
+  var count = Grants.held(&c, strict_fitted(&c, c.part(first_of, 1), Records.said(&c, c.plain(.u64))), first)
+  let given = ungrouped(&c, argument(&c, node, 1))
+  if c.kind(given) != .Unary or c.word(given, 0) != "&" { return never(&c, .struct_that_can_be_written, node) }
+  first = steps.count
+  let place = located(&c, c.part(given, 0))
+  if not c.goes_on() { return Checking.Found() }
+  if place.gives != .place or not place.writes or not Grants.is_source(&c, place.type) {
+    return never(&c, .struct_that_can_be_written, node)
+  }
+  let source = Grants.held(&c, Places.address(&c, place), first)
+  count = Grants.limit(&c, of.type, count, node)
+  var had = Grants.Again()
+  var shows = Grants.Again()
+  if all == 3 and c.goes_on() {
+    first = steps.count
+    let here = c.draft.here()
+    let found = located(&c, argument(&c, node, 2))
+    if not c.goes_on() { return found }
+    let is = c.row(found.type).is
+    if is.form != .view or is.marks & (.sized | .writes) != .writes or not is_same(&c, is.of, of.type) {
+      return never(&c, .view_of_the_type_of_its_place, node)
+    }
+    let whole = seen_in(&c, found, here, node)
+    if not whole.at.writes { return never(&c, .view_that_can_be_written, node) }
+    had = Grants.held(&c, whole.at, first)
+    shows = Grants.held(&c, whole.length, first)
+  }
+  return Grants.room(&c, of.type, count, source, had, shows)
 }
 
 // The type of the elements of the list [node], which stands where no place says it: that of the first one that says its
@@ -2961,9 +3187,9 @@ positional fn starts(c: &Checking.Checking, type: u32, node: u32) -> bool {
 }
 
 // The address of [bytes] in the frame, which only code with [effect] has.
-positional fn frame(c: &Checking.Checking, effect: Pir.Effect, bytes: i64) -> Checking.Found {
+positional fn frame(c: &Checking.Checking, effect: Pir.Effect, bytes: i64, used: [u32]) -> Checking.Found {
   let step = Pir.Step(op = .stack, number = bytes)
-  let value = c.draft.put(step, c.draft.code.no_values(), Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+  let value = c.draft.put(step, used, Pir.single(kind = .ptr), Bounds.any, c.labels.p)
   var at = c.value(value, c.plain(.ptr), c.draft.code.maker(value))
   at.ease = .asked
   at.writes = true
@@ -3007,7 +3233,11 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
     return Records.made(&c, to.type, parts)
   }
   if found.gives == .place and c.row(found.type).is.form == .view { found = Places.read(&c, found, from) }
-  if found.type == to.type and found.gives == .parts { return found }
+  if found.type == to.type and found.gives == .parts {
+    // It is made of one that can be written, behind its `else`.
+    if c.kind(own) == .Instead and found.writes { found.fresh = true }
+    return if c.keeps then Optionals.stored(&c, found) else found
+  }
   let was_kept = found.gives == .parts and not Records.is_eager(&c, found)
   let all = Places.seen(&c, standing(&c, found))
   let writes = want.marks & .writes != .none
@@ -3021,6 +3251,7 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
   }
   var made = Places.view(&c, to.type, Places.address(&c, all.at), all.length, was_kept)
   made.fresh = true
+  made.writes = all.at.writes and not writes
   return made
 }
 
@@ -3070,7 +3301,7 @@ positional fn laid(c: &Checking.Checking, node: u32, type: u32, of: Checking.Sai
   let bytes = u64(count) * size
   if bytes > 1 << 20 { return never(&c, .list_that_has_room_in_a_frame, node) }
   let is_plain = c.row(of.type).traits & (.addressed | .floating) == .none
-  let room = frame(&c, if is_plain then .sim else .node, i64(bytes))
+  let room = frame(&c, if is_plain then .sim else .node, i64(bytes), c.draft.code.no_values())
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   var at = c.first(node)
   for nth in 0..count {
@@ -3120,9 +3351,18 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
     }
     return never(&c, .value_of_the_type_of_its_place, node)
   }
-  let want = Checking.Want(type = to.type, kind = to.kind, exact = to.kind.is_integer())
+  let want = Checking.Want(
+    type = to.type,
+    kind = to.kind,
+    exact = to.kind.is_integer(),
+    is_wide = to.kind.bytes() > 16,
+    is_sum = c.fails,
+  )
   let found = expression(&c, node, want)
-  if c.kind(inner) == .Instead and c.goes_on() and not is_same(&c, found.type, to.type) {
+  // Numbers differ in nothing but where they lie, which the place asks for.
+  let are_plain = c.row(found.type).is.form == .plain and c.row(to.type).is.form == .plain
+  let agree = is_same(&c, found.type, to.type) or (are_plain and found.kind == to.kind)
+  if c.kind(inner) == .Instead and c.goes_on() and not agree {
     return never(&c, .else_in_another_type, node)
   }
   if Numbers.is_bare(found) { shades(&c, to.type) }
@@ -3207,7 +3447,11 @@ positional fn nested_kept(
     if not is_same(&c, Optionals.inner(&c, found.type).type, of.type) {
       return never(&c, .value_of_the_type_of_its_place, node)
     }
-    if open { return never(&c, .optional_values, node) }
+    if open {
+      // It goes on as it is, without being packed and opened between.
+      Claims.passes(&c, node)
+      return found
+    }
     return Payloads.repacked(&c, found, type)
   }
   var value = found
@@ -3360,18 +3604,35 @@ positional fn checked(
   before: u32,
 ) -> Checking.Found {
   if not c.goes_on() { return value }
-  if c.checks.count == from { return never(&c, .something_that_can_fail, node) }
+  // A loop is tried with more than may be true, so there nothing may be left to ask.
+  let is_sure = c.checks.count == from
+  if is_sure and not c.turn.is_tried { return never(&c, .something_that_can_fail, node) }
   let is_whole = Optionals.is_one(&c, want.type)
   var one = if is_whole then Optionals.some(&c, want.type, value) else value
+  if is_sure { return one }
   one.range = c.range(one)
   Records.reach(&c, one)
   let kept = Elses.back(&c, from)
   let was = c.draft.open()
   var other = following(&c, node, nth, want, said_of(one))
+  let what = c.meant(ungrouped(&c, alternative(&c, node, wrap(nth + 1))))
+  if what.means == .constant and other.gives == .parts and c.goes_on() {
+    // A constant that is a struct stands in front of what is asked, as a number does.
+    let type = other.type
+    c.draft.cut(nowhere)
+    other = Records.behind(&c, constant(&c, what.at), before)
+    other.type = type
+  }
   let no = c.draft.shut(was)
   if not c.goes_on() { return Checking.Found() }
   if Records.is_early(&c, other) {
     c.draft.hoist(no)
+    // The variable for the answer begins with zeros, behind what it is where a check fails.
+    let count = Records.count(one)
+    for k in 0..count {
+      let type = Records.type_of(&c, Records.leaf(&c, one, sat(count - 1 - k)))
+      if type.lanes == 1 { let _ = c.draft.typed_after(before, type, 0, c.labels.c) }
+    }
     if other.gives == .number { other.after = before }
     // Each goes in front of those that stand there by then.
     for k in 0..other.parts.count {
@@ -3381,11 +3642,14 @@ positional fn checked(
       leaf.after = before
       let _ = c.parts.set(index = wrap(other.parts.at + last), item = Operators.held(&c, leaf))
     }
-    let made = Gathers.gathered(&c, from, one, other, false).value
+    var made = Gathers.gathered(&c, from, one, other, false, c.name("kept")).value
+    made.writes = one.writes
     c.learned.recall(&c.draft, kept)
     return Optionals.kept(&c, made)
   }
-  let made = Gathers.gathered(&c, from, one, Checking.Found(), true)
+  // Whether all held is false until then, as the values are zeros.
+  let _ = c.draft.constant_after(c.draft.behind_constants(before), .bool, 0, c.labels.c)
+  let made = Gathers.gathered(&c, from, one, Checking.Found(), true, c.name("kept"))
   c.learned.recall(&c.draft, kept)
   let _ = c.draft.open()
   let yes = c.draft.shut(was)
@@ -3429,12 +3693,14 @@ positional fn alone(c: &Checking.Checking, node: u32, to: Checking.Said) -> Chec
   if to.kind != .none or c.kind(inner) != .Binary or not sign(c.own(inner)).carries { return strict(&c, node, several) }
   let kind = widest(&c, node).kind
   if not kind.is_integer() or not is_of_one(&c, node, kind) { return strict(&c, node, several) }
-  let found = strict(&c, node, Checking.Want(exact = true))
+  let found = strict(&c, node, Checking.Want(exact = true, is_sum = true))
   if Numbers.is_bare(found) { return Numbers.settled(&c, found, .i32, node) }
   let full = Bounds.full(kind)
-  if is_sum(&c, node) and not c.range(found).within(full) {
+  let is_long = Longs.is_one(&c, found)
+  if is_sum(&c, node) and (is_long or not c.range(found).within(full)) {
     return never(&c, .type_for_a_sum_with_else, node)
   }
+  if is_long { return Longs.fitted(&c, found, kind, node) }
   return Operators.into(&c, Elses.within(&c, found, full), kind)
 }
 
@@ -3445,7 +3711,17 @@ export positional fn taken(
   to: Checking.Said,
   node: u32,
 ) -> Checking.Found {
-  if not c.goes_on() or not Optionals.is_one(&c, found.type) { return found }
+  if not c.goes_on() { return found }
+  if not Optionals.is_one(&c, found.type) {
+    // A narrower number is converted where it is there: `load(u8, v) else 0` as a u32.
+    let differs = found.kind != to.kind and found.kind.is_integer() and to.kind.is_integer()
+    if not differs or c.row(found.type).is.form != .plain { return found }
+    let fails = c.fails
+    c.fails = true
+    let value = Numbers.placed(&c, found, to, node)
+    c.fails = fails
+    return value
+  }
   let own = Optionals.opened(&c, found)
   Elses.require(&c, own.there)
   if to.kind == .none {

@@ -1,4 +1,4 @@
-/// 2D unit directions and planar rotations as (cos, sin), measured from positive x toward positive y.
+/// Unit directions and rotations in the plane, as (cosine, sine) of an angle from positive x toward positive y.
 module Headings
 import Angles
 import Vectors
@@ -20,7 +20,7 @@ property(turns: unit64) {
   all(abs(compose(a = h, b = inverse(h = h)) - (1, 0)) < tolerance)
 }
 
-/// Returns the composition of 2D rotations [a] and [b] (commutative).
+/// Composes rotations [a] and [b]. Their order makes no difference.
 export fn compose(a: Tx2, b: Tx2) -> Tx2 where T in unit64, float32 {
   return (a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x)
 }
@@ -30,7 +30,7 @@ property(a: unit64, b: unit64) {
   all(abs(h - from_angle(turns = wrap(a + b))) < tolerance)
 }
 
-/// Rotates 2D vector [v] by unit heading [h].
+/// Rotates [v] by unit heading [h]. In fixed point each lane is rounded once and saturates.
 export fn rotate_vector(h: unit(T)x2, v: Tx2) -> Tx2 where T in fixed64, float32 {
   return (h.x * v.x - h.y * v.y, h.y * v.x + h.x * v.y)
 }
@@ -43,7 +43,8 @@ property(turns: unit64, v: fixed64x2 in -1000000000..=1000000000) {
 
 example { rotate_vector(h = (0, 1), v = (3, 1)) == (-1, 3) }
 
-/// Returns the unit heading rotating the direction of [a] to the direction of [b], or `none` if either vector is zero.
+/// Returns the rotation from the direction of [a] to that of [b], or `none` if either vector is zero. In shaders it is
+/// also `none` if a squared length rounds to zero.
 export fn from_to(a: Tx2, b: Tx2) -> unit(T)x2? where T in fixed64, float32 {
   let from = Vectors.unit(v = a) else { return none }
   let to = Vectors.unit(v = b) else { return none }

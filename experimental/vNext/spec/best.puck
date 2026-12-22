@@ -11,6 +11,7 @@ import Boxes
 import Chance
 import Headings
 import Integers
+import Lattices
 import Morton
 import Noise
 import Rates
@@ -518,9 +519,9 @@ workload(a: u32, b: fixed64 in 0..1) {
 }
 
 // probes.py: hash2
-/// The cases on which spec/best.txt timed `Chance.hash2`.
+/// The cases on which spec/best.txt timed `Lattices.hash2`.
 export fn chance_hash2(a: i32, b: i32) -> i64 {
-  let r = i64(Chance.hash2(seed = 7, x = a, y = b))
+  let r = i64(Lattices.hash2(seed = 7, x = a, y = b))
   return r
 }
 
@@ -529,9 +530,9 @@ workload(a: i32, b: i32) {
 }
 
 // probes.py: hash3
-/// The cases on which spec/best.txt timed `Chance.hash3`.
+/// The cases on which spec/best.txt timed `Lattices.hash3`.
 export fn chance_hash3(a: i32, b: i32, c: i32) -> i64 {
-  let r = i64(Chance.hash3(seed = 7, x = a, y = b, z = c))
+  let r = i64(Lattices.hash3(seed = 7, x = a, y = b, z = c))
   return r
 }
 

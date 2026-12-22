@@ -8,10 +8,11 @@
 /// The formats are those of the System V gABI (ELF-64), the AMD64 psABI 1.0 (§3.7 for the registers of DWARF, §4.4 for
 /// the relocation), DWARF 5 §6.4, and LSB Core 5.0 §10.6 and §10.7 for call frames and versions of symbols.
 raw module Elf
+import ElfHashes
 import Executables
-import Lists
 import Memory
 import Texts
+import Views
 
 const page: u64 = 4096
 
@@ -244,21 +245,6 @@ positional fn put_string(f: &File, text: [u8]) -> u32 {
 
 // ---- The versions that the imports ask for
 
-// The hash by which the loader finds a version (System V gABI, "Hash Table").
-positional fn hash_of(name: [u8]) -> u32 {
-  var h: u32 = 0
-  for c in name {
-    h = wrap((h << 4) + c)
-    h = (h ^ ((h >> 28) << 4)) & 0x0FFFFFFF
-  }
-  return h
-}
-
-example {
-  hash_of("GLIBC_2.2.5") == 0x09691A75
-  hash_of("GLIBC_2.34") == 0x069691B4
-}
-
 // Writes the versions of each library after the library, and returns how many libraries have any.
 positional fn put_needs(f: &File, image: &Executables.Image) -> u32 {
   let pairs = f.pairs
@@ -277,7 +263,7 @@ positional fn put_needs(f: &File, image: &Executables.Image) -> u32 {
       if one.library != library { continue }
       sat(left -= 1)
       Version(f.place(size(Version))) = Version(
-        hash = hash_of(image.text(one.version)),
+        hash = ElfHashes.hash_of(image.text(one.version)),
         number = clamp(q + 2),
         name = one.text,
         next = if left == 0 then 0 else size(Version),
@@ -398,7 +384,7 @@ positional fn put_parts(f: &File, image: &Executables.Image, slots: &Executables
   let pairs = f.pairs
   for q in 0..length(pairs) {
     let version = image.text(pairs[q].version)
-    if let same = Lists.find(items = pairs[0..q], predicate = (it) { image.text(it.version) == version }) {
+    if let same = Views.find(items = pairs[0..q], predicate = (it) { image.text(it.version) == version }) {
       pairs[q].text = same.text
     } else {
       pairs[q].text = f.put_string(version)
@@ -572,7 +558,7 @@ export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Wr
     numbers[k] = 1
     if version == "" { continue }
     // Few pairs, as a library has few versions that programs ask for.
-    let q = Lists.find_index(
+    let q = Views.find_index(
       items = pairs[0..count],
       predicate = (it) { it.library == home and image.text(it.version) == version },
     )

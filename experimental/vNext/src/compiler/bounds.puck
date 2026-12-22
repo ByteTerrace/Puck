@@ -52,13 +52,27 @@ export positional fn within(a: Range, b: Range) -> bool {
   return a.is_empty() or (a.low >= b.low and a.high <= b.high)
 }
 
-/// Whether all of [a], what [op] makes, is held by [kind]. Of one that ends where the numbers here do nobody knows how
-/// far it goes, if [op] can make a number that is further from zero than those that it reads. A division does that only
-/// with the least number and -1, which whoever asks knows.
-export positional fn fits(op: Pir.Op, a: Range, kind: Kinds.Kind) -> bool {
+/// Whether all of [made], which [op] makes of numbers of the type [kind] in [a] and [b], is held by it. A sum that ends
+/// where the numbers here do may go further, so there the ends themselves are asked. A division makes a number further
+/// from zero than those that it reads only of the least number and -1, which whoever asks knows.
+export positional fn fits(op: Pir.Op, made: Range, kind: Kinds.Kind, a: Range, b: Range) -> bool {
+  if made.is_empty() { return true }
+  if not made.within(full(kind)) { return false }
   let grows = op == .add or op == .subtract or op == .multiply or op == .shift_left
-  let ends = grows and kind.bytes() > 16 and (a.high == greatest(i256) or (a.low == least(i256) and kind.is_signed()))
-  return a.within(full(kind)) and (a.is_empty() or not ends)
+  let ends = made.high == greatest(i256) or (made.low == least(i256) and kind.is_signed())
+  if not grows or kind.bytes() <= 16 or not ends { return true }
+  // What is taken from a number leaves no more than that.
+  if kind == .u256 { return op == .subtract and b.low >= 0 }
+  if op == .shift_left { return false }
+  let is_held = is_number(op, a.low, b.low) and is_number(op, a.high, b.high)
+  let is_crossed = is_number(op, a.low, b.high) and is_number(op, a.high, b.low)
+  return if op == .add then is_held else if op == .subtract then is_crossed else is_held and is_crossed
+}
+
+// Whether [op] makes a number of [x] and [y] that is one here.
+positional fn is_number(op: Pir.Op, x: i256, y: i256) -> bool {
+  let _ = number(op, x, y) else { return false }
+  return true
 }
 
 /// Whether [to] holds every number of [from], of which a value lies in [range].
@@ -116,7 +130,10 @@ positional fn corners(op: Pir.Op, a: Range, b: Range) -> Range {
 
 positional fn worked(op: Pir.Op, x: i256, y: i256) -> i256 {
   if op == .multiply { return sat(x * y) }
-  if op == .shift_left { return sat(x * (1i256 << clamp(y, 0, 254))) }
+  if op == .shift_left {
+    let most = sat(x * (1i256 << clamp(y, 0, 254)))
+    return if y > 254 then sat(most * 2) else most
+  }
   if op == .shift_right { return x >> clamp(y, 0, 255) }
   if y == 0 or y == -1 { return sat(0 - x) }
   return max(x, -greatest(i256)) / y
@@ -171,6 +188,21 @@ export positional fn result(op: Pir.Op, a: Range, b: Range) -> Range {
   }
   if op == .bits_xor { return if positive then Range(high = ones(most)) else Range(low = sat(-1 - span), high = span) }
   return any
+}
+
+/// The same for numbers of the types [x] and [y]. A `u256` whose range ends where the numbers here do can be greater.
+export positional fn made(op: Pir.Op, a: Range, x: Kinds.Kind, b: Range, y: Kinds.Kind) -> Range {
+  var all = result(op, a, b)
+  let a_open = x == .u256 and a.high == greatest(i256)
+  let b_open = y == .u256 and b.high == greatest(i256)
+  if all.is_empty() { return all }
+  if a_open and op == .shift_right and b.low >= 1 {
+    all.high = greatest(i256) >> min(b.low - 1, 254)
+  } else if a_open and (op == .subtract or op == .divide or op == .shift_right) {
+    all.high = greatest(i256)
+  }
+  if b_open and op == .subtract { all.low = least(i256) }
+  return all
 }
 
 /// The number that [op] makes of two, or `none` where it makes none that 256 bits hold.

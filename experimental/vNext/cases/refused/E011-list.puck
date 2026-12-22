@@ -3,6 +3,7 @@ raw module Bad
 import Growable
 import Lists
 import Memory
+import Views
 struct Part { key: [u8] }
 fn given(n: u8, to: &Lists.List(Part)) -> bool {
   let name = stack([n, n])
@@ -21,7 +22,7 @@ fn found(n: u8, parts: [Part]) -> [u8] {
   let list = stack(Lists.List([u8]))
   list.items = stack([[u8]; 1])
   if not list.push(name) { return "" }
-  let one = Lists.find(items = list.used(), predicate = (it) { length(it) == 2 }) else { return "" }
+  let one = Views.find(items = list.used(), predicate = (it) { length(it) == 2 }) else { return "" }
   // says E011 placeholder
   return one
 }

@@ -1,0 +1,43 @@
+/// What a test needs to try many cases: numbers to make them from ([splitmix64]), and one number that stands for all
+/// their results ([fnv]). Take [Chance] for the draws of a world and [Hashes] to look something up.
+module Trials
+import Primes
+
+// 2^64 divided by the golden ratio, from the first 64 fractional bits of the square root of 5, the third prime.
+const golden_ratio_64: u64 = (Primes.root_fraction(rank = 2, cube = false) + (1 << 64)) / 2
+
+/// Returns number [index] of the stream of SplitMix64 (Steele, Lea and Flood, 2014) that begins at [seed]. It is faster
+/// than [Chance.philox] for one number and good enough to make test cases, but gives no independent streams: every seed
+/// begins somewhere in the same cycle.
+export fn splitmix64(seed: u64, index: u64) -> u64 {
+  var z = wrap(seed + (index + 1) * golden_ratio_64)
+  // David Stafford found the multipliers by a search ("Better Bit Mixing", 2011, mix 13).
+  z = wrap((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9)
+  z = wrap((z ^ (z >> 27)) * 0x94D049BB133111EB)
+  return z ^ (z >> 31)
+}
+
+// The first numbers of the reference program with the seed 0.
+example {
+  golden_ratio_64 == 0x9E3779B97F4A7C15
+  splitmix64(seed = 0, index = 0) == 0xE220A8397B1DCDAF
+  splitmix64(seed = 0, index = 1) == 0x6E789E6AA1B965F4
+}
+
+/// Returns [hash] with [word] mixed in, as FNV-1a mixes in a byte. Begin with [fnv_start]. Use it in tests, to compare
+/// a long result with one number. Hash data with [Xxh3].
+export fn fnv(hash: u64, word: u64) -> u64 { return wrap((hash ^ word) * fnv_prime) }
+
+// The prime of FNV-1a for 64 bits.
+const fnv_prime: u64 = (1 << 40) + (1 << 8) + 0xB3
+
+/// The hash to begin [fnv] with. The authors of FNV-1a made it from a sentence, by an older rule that multiplies first
+/// and starts from 0 (RFC 9923).
+export const fnv_start: u64 = {
+  let sentence = "chongo <Landon Curt Noll> /\\../\\"
+  var hash: u64 = 0
+  for byte in sentence { hash = wrap(hash * fnv_prime) ^ byte }
+  hash
+}
+
+example { fnv_start == 0xCBF29CE484222325 }

@@ -641,9 +641,9 @@ positional fn move_up(fm: &Formatter, text: [u8], start: Start) {
   let since = &fm.out.used()[start.line..fm.out.count] else { return }
   let middle: u32 = from - start.line else { return }
   if middle > length(since) { return }
-  Lists.reverse(items = &since[0..middle])
-  Lists.reverse(items = &since[middle..length(since)])
-  Lists.reverse(items = &since)
+  Views.reverse(items = &since[0..middle])
+  Views.reverse(items = &since[middle..length(since)])
+  Views.reverse(items = &since)
 }
 
 // Writes the words of a line of a comment `///`, as many on a line as fit. An empty line and one that is indented stay as

@@ -31,7 +31,7 @@ const longest: u64 = 128
 const spaces: [u16] = [' ', 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000]
 
 positional fn is_space(c: u16) -> bool {
-  return (c >= 0x2000 and c <= 0x200A) or Lists.contains(items = spaces, value = c)
+  return (c >= 0x2000 and c <= 0x200A) or any(for it in spaces { it == c })
 }
 
 // Whether [of] can stand in the resources: 1 to 128 characters, no control character, none past 65,535, and no white

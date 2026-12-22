@@ -13,10 +13,10 @@ module PirText
 import Arenas
 import Growable
 import Hashes
+import Indexes
 import Kinds
 import Lists
 import Literals
-import Maps
 import Memory
 import Pir
 import Steps
@@ -76,7 +76,7 @@ struct Scribe {
   at: u32                  // the first byte that is still to be read, and no space
   fault: Fault
   from: Memory.Source
-  names: Maps.Index        // the values of the function by the hash of their names, with some of functions before it
+  names: Indexes.Index     // the values of the function by the hash of their names, with some of functions before it
   order: u64               // how many functions came before it, which goes into its hashes beside the seed
   waiting: Lists.List(u32)       // the parts, so far, of the shapes that are being read, one inside the other
 }
@@ -505,7 +505,7 @@ positional fn define(s: &Scribe, number: u32, step: u32, region: u32) {
   if name == "" { s.miss(.name) }
   let place = s.module.values.count
   let span = Pir.Span(at = next(s.module.names.count, s.function.names), count = u32(length(name))) else { return }
-  let own: u32 in 0..=Maps.most = place else {
+  let own: u32 in 0..=Indexes.most = place else {
     s.miss(.room)
     return
   }
@@ -901,7 +901,7 @@ positional fn param(s: &Scribe, at: u32) {
 // Goes over function [at] of the module from its name on.
 positional fn function(s: &Scribe, at: u32) {
   // What is left of other functions goes when it fills half of the room.
-  if s.names.count * 2 > Maps.capacity(slots = s.names.slots) { s.names.clear_index() }
+  if s.names.count * 2 > Indexes.capacity(slots = s.names.slots) { s.names.clear() }
   s.order = s.module.functions.count
   s.region = Pir.nowhere
   s.depth = 0

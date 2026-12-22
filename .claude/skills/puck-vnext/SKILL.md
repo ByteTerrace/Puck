@@ -115,7 +115,7 @@ Use `puckc ask Chance` for signatures and summaries in file order. A lowercase q
 | Writing `&&`, `||`, `!`, `a < b < c` | Use `and`, `or`, `not`, and join comparisons with `and` (`S007`, `S008`). |
 | Implicit vector broadcast or `v < w` | Construct explicitly (`fixed64x3(x)`). `v == w` and `v != w` compare whole vectors; ask about an order with `all(...)` or `any(...)` (`T007`). |
 | A callback, a closure in a variable, `return` from a block | A parameter `do: fn(i: u32)` takes a block, `do = (i) { ... }`, or a function's name. It exists while compiling: call it or hand it on (`T045`). The block's last expression is its value, and nothing leaves it early (`T044`). |
-| `fn first<T>(items)`, an interface for `T`, a copy for each struct | `fn first(of: [T], that: fn(it: T) -> bool) -> T? where T in any`. The rule is a block of the caller (`T049`). See `Lists`, `Queues`, `Sorts.sort`. |
+| `fn first<T>(items)`, an interface for `T`, a copy for each struct | `fn first(of: [T], that: fn(it: T) -> bool) -> T? where T in any`. The rule is a block of the caller (`T049`). See `Views`, `Queues`, `Sorts.sort`. |
 | `match` with `else` or on `T?` | Cover every variant with no `else` (`A010`, `A012`). Unwrap `T?` with `else`/`if let` (`T032`). A `return` of a function that gives `T?` takes `none` on one side of a choice: `return if x >= 0 and x <= 9 then u8(x) else none` (`experimental/vNext/cases/arms.puck`). |
 | Recursion as it comes, or a stack of frames by hand | Say how deep in the header: `fn best(..., left: u32 in 0..=4) -> i32 depth left + 1` is proved and counts nothing; `depth 64 bound 4096` counts levels and all calls, and a call past them takes its `else` or is a fault (`E004`, `E017`). |
 | Counting a timer down, flags for what comes next | `script knock(at: u32 in 0..4) { ... wait 2 seconds ... wait until c }` (or one for each struct or member: `cars[i].ride(...)`, `flock[id].graze(...)`, `camps[c].army[id].heal()`); ask `knock.running`/`knock.ticks_left`. Traps: locals read after `wait` must declare their type (`A013`), state facts do not survive `wait`, only a `script` may `wait` (`E015`) and cannot start/stop itself (`E016`). See `experimental/vNext/spec/lang.md` §Scripts. |
@@ -159,11 +159,11 @@ All codes, `R011`/`R012`/`R017`/`T002`/`T019`, `X001`–`X010`, and source citat
 | Exact `i128` geometry, symmetry `property` sentences | `segments.puck` |
 | Quaternions, `unit64x4`, exact tie-breaking | `rotations.puck` |
 | Bounds-checked view copy/clear/equal, `u64x4` loops | `views.puck` |
-| Search, count, shuffle and sort anything by a rule | `lists.puck`, `sorts.puck` (`sort`) |
+| Search, reverse and sort anything by a rule | `views.puck` (`find`), `sorts.puck` (`sort`) |
 | A queue of any struct in state | `queues.puck` |
-| A list in memory that its owner gives, and a hash map that finds its entries by key | `lists.puck` (`List`), `maps.puck` (`Map`) |
-| The same list and map, growing by themselves from an arena or a heap | `growable.puck` |
-| Unsigned integers of any size, as views of 64-bit words | `bigintegers.puck` |
+| A list in memory that its owner gives, a hash map that finds its entries by key, a set, and an index that gives numbers to texts | `lists.puck` (`List`), `maps.puck` (`Map`), `sets.puck` (`Set`), `indexes.puck` (`Index`) |
+| The same list, map and set, growing by themselves from an arena or a heap | `growable.puck` |
+| Unsigned integers of up to 16,384 bits, as views of 64-bit words | `bigintegers.puck` |
 | A table of texts and a lookup in it | `experimental/vNext/cases/words.puck` |
 | Stable sort over parallel `keys`/`ids` views | `sorts.puck` (`sort_by_key`) |
 
