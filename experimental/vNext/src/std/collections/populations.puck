@@ -1,26 +1,32 @@
-/// Which places of a population are taken. The language calls these functions where a field of `state` says how many
-/// members it holds at most; an author has no need of them.
+/// Allocation of the slots of a population. The compiler calls these functions for a field of `state` such as `[T;
+/// ..=200]`; an author has no need of them.
 ///
-/// A place has a bit that is 1 while it is taken, and a generation that counts how often it was given. A member's name
-/// is its place with the generation that it was given at, so the name of one that is gone never means who came after.
+/// Each slot has an occupancy bit, which is 1 while a member lives there, and a generation, which counts how often the
+/// slot was allocated. The ID of a member is its slot with the generation of its allocation, so the ID of a member that
+/// was removed never matches a later member of the same slot.
 module Populations
 import Views
 
-// A place of this generation is never given again: the next one would begin from 0, and old names would come alive.
+// A slot of this generation is never allocated again. The count would wrap to 0, and old IDs would become valid.
 const spent: u32 = greatest(u32)
 
-/// Takes the lowest free place and returns it, or `none` if there is none. [occupancy] has a bit for each place of
+const word_bits: u32 = bits(u64)
+// This many words cover every slot that a `u32` can name.
+const most_words: u32 = greatest(u32) / word_bits + 1
+
+/// Allocates the lowest free slot and returns it, or `none` if there is none. [occupancy] has a bit for each slot of
 /// [generation], and may have more.
 export fn allocate(occupancy: &[u64], generation: &[u32]) -> u64 in 0..length(generation)? {
   for word in 0..length(occupancy) {
-    var free = ~occupancy[word]
-    while free != 0 bound 64 {
+    let used = occupancy[word]
+    var free = ~used
+    while free != 0 bound word_bits {
       let bit = tzcnt(free)
-      let place = word * 64 + bit
-      let before = generation[place] else { return none }      // Bits past the last place are never set.
+      let place = word * word_bits + bit
+      let before = generation[place] else { return none }      // Bits past the last slot are never set.
       if before != spent {
         generation[place] = before + 1
-        occupancy[word] = occupancy[word] | (1u64 << bit)
+        occupancy[word] = used | (1u64 << bit)
         return place
       }
       free = free & (free - 1)
@@ -29,27 +35,29 @@ export fn allocate(occupancy: &[u64], generation: &[u32]) -> u64 in 0..length(ge
   return none
 }
 
-/// Returns whether [place] is taken since it was given at the generation [of].
+/// Returns `true` if the member that was allocated slot [place] at generation [of] still lives there.
 export fn is_live(occupancy: [u64], generation: [u32], place: u32, of: u32) -> bool {
-  let word = occupancy[place / 64] else { return false }
+  let word = occupancy[place / word_bits] else { return false }
   let now = generation[place] else { return false }
-  return (word >> (place % 64)) & 1 != 0 and now == of
+  return (word >> (place % word_bits)) & 1 != 0 and now == of
 }
 
-/// Frees [place], and clears the bytes of who was there.
+/// Frees slot [place] and zeroes [bytes], the memory of its member.
 export fn free(occupancy: &[u64], place: u32, bytes: &[u8]) {
-  let word = occupancy[place / 64] else { return }
-  occupancy[place / 64] = word & ~(1u64 << (place % 64)) else { return }
+  let word = place / word_bits
+  if word >= length(occupancy) { return }
+  occupancy[word] = occupancy[word] & ~(1u64 << (place % word_bits))
   Views.clear(of = bytes)
 }
 
-/// Frees all places at once. Each member has [size] of the bytes. The generations go on, so all names are void.
+/// Frees all slots and zeroes the memory of their members, [size] bytes each. The generations stay, so no old ID
+/// becomes valid again.
 export fn clear(occupancy: &[u64], bytes: &[u8], size: u64 in 1..=1 << 30) {
-  for word in 0..length(occupancy) bound 1 << 26 {
+  for word in 0..length(occupancy) bound most_words {
     var taken = occupancy[word]
     occupancy[word] = 0
-    while taken != 0 bound 64 {
-      let at = (word * 64 + tzcnt(taken)) * size
+    while taken != 0 bound word_bits {
+      let at = (word * word_bits + tzcnt(taken)) * size
       let member = &bytes[at..at + size] else { return }
       Views.clear(of = member)
       taken = taken & (taken - 1)
@@ -57,14 +65,14 @@ export fn clear(occupancy: &[u64], bytes: &[u8], size: u64 in 1..=1 << 30) {
   }
 }
 
-/// Writes down the name of each member, its place and then its generation, for a loop that adds others while it goes.
-/// [to] has room for two numbers a member.
+/// Writes the ID of each member to [to], its slot and then its generation, so that a loop over them is not disturbed by
+/// members that it adds. [to] needs a capacity of two numbers for each member.
 export fn snapshot_ids(to: &[u32], occupancy: [u64], generation: [u32]) {
   var at: u64 = 0
-  for word in 0..length(occupancy) bound 1 << 26 {
+  for word in 0..length(occupancy) bound most_words {
     var taken = occupancy[word]
-    while taken != 0 bound 64 {
-      let place = u32(wrap(word * 64 + tzcnt(taken)))
+    while taken != 0 bound word_bits {
+      let place = u32(wrap(word * word_bits + tzcnt(taken)))
       to[at] = place else { return }
       to[at + 1] = generation[place] else { return }
       at += 2
@@ -73,21 +81,20 @@ export fn snapshot_ids(to: &[u32], occupancy: [u64], generation: [u32]) {
   }
 }
 
-/// Returns how many places are taken.
+/// Returns the number of slots that are taken.
 export fn count(occupancy: [u64]) -> u32 { return wrap(sum(for word in occupancy { popcount(word) })) }
 
-// Takes and frees places as [todo] says, beside a plain list of who lives where. A number below 160 takes a place, and any
-// other frees the place that it names, if somebody lives there. First all places but one are taken.
+// Allocates and frees slots as [todo] says, beside a plain list of the live generations. A number below 160 allocates,
+// and any other frees the slot that it names if that is taken. First all slots but one are allocated.
 property(todo: [u8], size: u32 in 1..=130) {
   let occupancy = stack([u64; 3])
   let generation = stack([u32; 130])
-  let given = stack([u32; 130])           // the generation at which who lives there was given it, or 0
+  let given = stack([u32; 130])           // the generation of the member that lives there, or 0 for none
   let bodies = stack([[u8; 3]; 130])
-  let bits = occupancy[0..(size + 63) / 64]
+  let bits = occupancy[0..(size + word_bits - 1) / word_bits]
   let ages = generation[0..size]
   for step in 0..size + length(todo) + 1 bound 200 {
-    let said = todo[sat(step - (size - 1))] else 0
-    let what = if step < size - 1 then 0 else said
+    let what = todo[step - (size - 1)] else 0
     let place = what % size
     if what < 160 {
       var lowest = size
@@ -113,12 +120,12 @@ property(todo: [u8], size: u32 in 1..=130) {
 }
 
 example {
-  // Words end after 63, 64 and 65 places.
+  // Around the end of the first word.
   for size in 62u32..67 { property(todo = "", size = size) }
 }
 
 example {
-  // A place that has been given as often as a generation can count is passed by.
+  // A slot whose generation can count no further is passed over.
   let occupancy = stack([u64; 1])
   let generation = stack([u32; 2])
   generation[0] = spent

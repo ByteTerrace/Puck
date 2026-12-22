@@ -18,6 +18,7 @@ import Lists
 import Literals
 import Operators
 import Pir
+import Places
 import Quotes
 import Records
 import Texts
@@ -337,6 +338,21 @@ export positional fn first(c: &Checking.Checking, table: u32) -> Checking.Found 
   reaches(&c)
   let value = begin(&c, own.name)
   return c.value(value, c.plain(.ptr), c.draft.code.maker(value))
+}
+
+/// All elements of the table with the number [table] - 1 as a view.
+export positional fn shown(c: &Checking.Checking, table: u32) -> Checking.Found {
+  let type = c.entered(Types.Type(form = .view, of = (c.tables.get(wrap(table - 1)) else Checking.Table()).of))
+  let at = first(&c, table)
+  return Places.view(&c, type, at, c.number(.u64, count(&c, table), c.draft.here()), false)
+}
+
+/// The bytes of the table with the number [table] - 1, which has nothing else.
+export positional fn bytes(c: &Checking.Checking, table: u32) -> [u8] {
+  let values = (c.tables.get(wrap(table - 1)) else Checking.Table()).values
+  let made: &[u8] = c.kept.zeros(length(values))
+  for k in 0..min(length(made), length(values)) { made[k] = wrap(u8(values[k])) }
+  return made
 }
 
 /// The length of the table with the number [table] - 1, which has the type of its place. What asks one of single

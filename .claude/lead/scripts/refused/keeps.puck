@@ -160,3 +160,5 @@ export positional fn i1(r: &Room, b: &[Box], n: u32) -> &[Box] { return room([Bo
 fn i2(r: &Room) -> bool { let own = stack([u8; 8]) let b = room([Box; 2], &r.from) else { return false } return put(&b[0], own) }
 
 fn i3(r: &Room, v: [u8]) -> bool { let b = room([Box; 2], &r.from) else { return false } b[0].v = v r.boxes = b return true }
+
+fn i4(from: &Memory.Source) -> &[Box] { let own = stack([u8; 8]) let b = stack([Box; 2]) b[0].v = own let had: &[Box] = b return room([Box; 4], &from, had) else [] }

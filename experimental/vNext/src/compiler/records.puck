@@ -291,7 +291,9 @@ export positional fn compared(
   if own.form == .open {
     if let f = &c.functions.items[c.function] { f.compares = f.compares | (1u64 << (own.count & 63)) }
   }
-  let holds = c.row(a.type).traits & .holds == .holds
+  let traits = c.row(a.type).traits
+  let holds = traits & .holds == .holds
+  if traits & .floating != .none { c.stop(.floats, 0) }
   let from = c.parts.count
   for nth in 0..count(a) {
     let one = leaf(&c, a, nth)
@@ -509,6 +511,7 @@ export positional fn shades(c: &Checking.Checking, at: u32, type: u32) {
     let kind = (c.numbers.get(wrap(all.at + nth)) else Checking.Said()).kind
     let f = &c.functions.items[at] else { return }
     f.shades(kind)
+    if kind.is_float() { f.effect = Pir.Effect(u8(f.effect) | u8(Pir.Effect.floats)) else .node }
     if kind == .ptr {
       let own: Pir.Effect = if is_bare(&c, type) then .node else .sim
       f.effect = Pir.Effect(u8(f.effect) | u8(own)) else .node
