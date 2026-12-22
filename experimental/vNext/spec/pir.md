@@ -172,22 +172,18 @@ Code that needs such words in order uses them as something besides vector lanes.
 
 ### 3.5 Integers of 128 bits, and longer ones
 
-No value has more than 128 bits. An integer of 256 bits is four `u64`, the lowest first, from the front end on
-([WideIntegers](../bootstrap/Compiler/Lower/WideIntegers.cs)), and one in memory is read and written as four.
+Integer scalars stop at 128 bits. [Lower](../bootstrap/Compiler/Lower/WideIntegers.cs)
+256-bit integers to four `u64` words, lowest first, including in memory.
 
-`mul.wide`, `clmul`, `crc32`, `bits.deposit`, `bits.extract`, `add.carry` and `sub.borrow` are allowed in every effect except `gpu`.
-Both targets support `pdep` and `pext`. The upper target uses them for `bits.deposit` and `bits.extract`. Zen 1 and 2 run those in microcode,
-so for the baseline target the compiler turns one under a constant mask into plain operations, and one under any other mask into a loop over its
-set bits with no branch on the bits ([Deposits](../bootstrap/Compiler/Lower/Deposits.cs)). See
-[integer results](arithmetic.md#3-integers).
+Only CPU code admits `mul.wide`, `clmul`, `crc32`, `bits.deposit`,
+`bits.extract`, `add.carry` and `sub.borrow`. Preserve carry as `bool`
+across flag writes. Both targets support `pdep` and `pext`. Baseline
+[expands them](../bootstrap/Compiler/Lower/Deposits.cs) because Zen 1 and 2
+run them in microcode.
 
-For ISA 2 the back end makes one more instruction, which no text of a module holds: `%x = bits.table t, %a, %b, %c` on `u32x4`, `u64x4` or 32 bytes of lanes
-is any bitwise function of three vectors, bit `4a + 2b + c` of the byte `t` at each place, and becomes one `vpternlog`.
-[Tables](../bootstrap/Compiler/Lower/Tables.cs) covers expressions of `and`, `or`, `xor`, `not` and `lanes.blend` over vectors with as few of them as it finds. The law
-[`x86/tables`](../bootstrap/Laws/TableLaws.cs) holds all 256 bytes, drawn programs, and the count against an exhaustive search.
-
-Preserve the carry as a
-`bool` across operations that overwrite flags.
+ISA 2 adds an internal `bits.table t, %a, %b, %c` on `u32x4`, `u64x4`
+or 32 bytes of lanes. Each output bit selects bit `4a + 2b + c` of byte
+`t` from corresponding input bits. Keep this out of module text.
 
 ### 3.6 Steps not every processor has
 
@@ -205,7 +201,7 @@ Callers guard `sha256.*` with CPUID leaf 7, `ebx` bit 29. All operands and resul
 
 ### 3.7 What a call hands over
 
-A function can leave things open, which each call fills:
+`takes` declares open behaviours and types. `with` supplies them in order.
 
 ```
 fn @each(%count: u32) -> () effect pure takes call @each'takes'do(u32) -> () { … call @each'takes'do(%i) … }
@@ -213,56 +209,41 @@ fn @each(%count: u32) -> () effect pure takes call @each'takes'do(u32) -> () { �
 %sum2 = call @each(%n) with call @total'block1 carried(%sum) shared(%step) -> (u32)
 ```
 
-- `takes` lists what is open, `with` what fills it, in the same order. There are two kinds:
-  `call`, a function that the body calls by the name given there, and `type` (§3.8).
-- What fills it is a function of this module, or what the caller itself leaves open. Such a function takes the
-  open one's parameters, then the `carried` values, then the `shared` ones, and returns the open one's results, then the carried
-  values as it leaves them. All functions of one call take the same carried and shared values.
-- The call returns the callee's results and then the last carried values.
+A behaviour binds a local function or forwards a caller parameter.
+Append `carried` then `shared` values to its parameters. All behaviours
+in one call receive the same extra values. Append the updated carried
+values to both the behaviour’s results and the enclosing call’s results.
 
-After linking, [Versions](../bootstrap/Pir/Versions.cs) copies the callee for each such call: it calls
-the given function directly, and carries the values through each `if` and `loop` around such a call.
-What is left of the callee is an empty function in its place among the exports. So machine code, shaders and the
-interpreter see only plain calls. The verifier holds both forms to the types above (`PIR04`, `PIR09`).
+After linking, [specialization](../bootstrap/Pir/Versions.cs) threads
+carried values through enclosing branches and loops. Preserve export
+ordinals with empty bodies. Both forms must pass verification.
 
 ### 3.8 Types left open
 
-```
-fn @swap(%of: ptr, %n: u64) -> () effect sim takes type @swap'of'T {
-  %a = load open0, %of + 0
-  %b = load open0, %of + 0 past 1 of open0
-  …
-}
-call @swap(%v, %n) with type {u32, u8} carried() shared()
-```
+`open0` names the first `takes type`, `open1` the second. Allow zero
+constants, `load`, `store`, `select`, `eq`, `ne`, `hash`, calls, results and
+region transfers (`PIR04`).
 
-- `open0` is the type of the first `takes type`, `open1` of the second. Its values only move: `const` (zero), `load`,
-  `store`, `select`, `eq`, `ne`, calls, results and what regions carry (`PIR04`).
 - A *shape* says how a type lies in memory, without its names: a scalar or vector, `[S, n]` for n elements, `{S, S}`
   for parts each at its own alignment, with `align n` where the whole needs more.
 - A distance that depends on an open type is `past n of S`, over n elements, or `past part n of S`, to a part. It adds to
   the byte offset of `load`, `store` and `offset`, which take any number of them. `index %p, %i, of S` steps over elements.
 
-After linking and before [Versions](../bootstrap/Pir/Versions.cs) substitutes behaviour, [Closed](../bootstrap/Pir/Closed.cs) copies the callee for each shape:
-an open value becomes the values that hold one, and each distance a number. A copy is named after what its
-values are and where they lie, as `@swap'u32.u8`, so types of one shape share it.
+After linking, [close types](../bootstrap/Pir/Closed.cs) before substituting
+behaviour. Replace open values with their parts and distances with byte
+counts. Types with the same shape share code.
 
 ### 3.9 Steps on several cores
 
-`%s = split @f, %c, %n, g` runs the steps `0..%n` of a loop whose steps do not depend on each other. `@f` is
-`(ptr, u32, u32, u32) -> (u32)` and takes the context `%c`, the first step of a range, the step after its last, and a place below 16.
-It runs the steps of that range in order. It returns the first step that left the loop, or the end of the range if none did.
-The ranges cover all steps, hold at least one, and may run in any order and side by side. Two that run at one time have different places,
-so `@f` can keep a sum for each place. `g`, at least 1, is how many steps are worth handing to another core.
+`%s = split @f, %c, %n, g` partitions `0..%n` into nonempty ranges.
+`g >= 1` is the grain size. The [range function](abi.md#8-a-loop-on-several-cores)
+takes context, start, exclusive end and a place below 16. Concurrent ranges
+have distinct places. Each runs in order and returns its first exit or end.
 
-`%s` is the least step that left, or `%n`. Every range before that step has run. A range after it may have run or not. When the instruction
-ends, no range is running. If no earlier iteration left the loop, the earliest fault
-[ends the process](abi.md#8-a-loop-on-several-cores).
-
-Only a pass of the compiler ([Split](../bootstrap/Compiler/Lower/Split.cs)) makes `split`, for machine code, of a loop whose steps
-[Apart](../bootstrap/Compiler/Lower/Apart.cs) finds free of each other. Where only the addresses can say whether two buffers overlap, the code asks them, and runs the loop as written if they do. A step reads what was there before the loop,
-or what it wrote itself, so the ranges give the bits that the loop as written gives, whatever their size and the number of cores. The law
-`cores/ranges` interprets both.
+`%s` is the earliest exit or `%n`. All earlier steps ran. Later steps may
+have run. No work remains at return. Without an earlier exit, propagate
+the earliest fault to the enclosing [protected call](abi.md#9-a-fault-in-the-code-of-a-world).
+See [independence and overlap](plan.md#loops-on-several-cores).
 
 ### 3.10 Byte loops
 
@@ -273,20 +254,15 @@ the scalar loop resumes. An empty mask skips the entire block.
 
 ### 3.11 Functions that call themselves
 
-`fn @f(…) -> (…) effect sim depth 200 counted calls 4097 { … }` states the limits of a function on a cycle of calls.
+`depth N counted` limits active counted calls in a cycle. `depth N` alone
+records a proved maximum between counted calls. `calls M` bounds total
+calls per outside invocation and determines the [cost](budget.md#2-the-plans-budget-section).
 
-- `depth N counted`: at most N calls of the counted functions of the cycle are open at once. They count while the code runs.
-- `depth N` alone: the front end proved it. At most N calls of these functions of the cycle are open at once, from one call of a
-  counted function to the next.
-- `calls M`: one call from outside leads to at most M calls of functions on the cycle. The [longest time](budget.md#2-the-plans-budget-section) is that of M calls.
-
-Without the calls of counted functions, each function that still lies on a cycle has a depth, and those on one cycle have the same
-(`PIR09`). A `gpu` function lies on none (`PIR11`), and the steps of a `split` do not call the function around them. The back end
-trusts the numbers, and works out the stack from them ([Linker](../bootstrap/Compiler/X64/Linker.cs)). The interpreter counts, and refuses a call past them.
-
-[Lowering](../bootstrap/Compiler/Lower/Lowering.cs) makes two functions of one whose calls are counted. `@f` has the signature of
-the source and begins the counts. `@f'recursive` also takes how many levels are left and the address of how many calls are, and
-the functions of the cycle call that one.
+Remove counted calls from the graph. Each remaining cycle requires equal
+declared depths (`PIR09`). GPU functions and a `split` calling its parent
+cannot form cycles. Stack sizing trusts the limits. The interpreter checks
+them. A counted entry initializes the counters. Recursive calls pass the
+remaining depth and a pointer to the shared call count.
 
 ## 4. Effects and the verifier
 
@@ -327,22 +303,15 @@ Push blocks use [std430](layout.md#2-sizes-and-alignment). `puckc` emits the [fr
 [Target 1](frame.md#2-the-gpu-subset) requires numeric entry interfaces
 and push blocks with 32-bit lanes. It rejects `float16` and `bool` ordering (`PIR11`). Signed divisors must stay on one side of zero.
 
-| PIR | SPIR-V |
-|---|---|
-| `if` | `OpSelectionMerge` and `OpBranchConditional` select a branch. `OpPhi` joins results at the merge. |
-| `loop` | The header carries index and values through `OpPhi` with `OpLoopMerge`. Continue tests `i + 1 < N && c` before returning to the header. |
-| `add sub mul div min max` / `rem` | `OpFAdd`/`OpIAdd`, `OpFDiv`/`OpSDiv`/`OpUDiv`, `GLSL.std.450` `*Min`/`*Max`; `OpUMod` (`PIR11` on a `rem` that may lie below zero) |
-| `fixed64` and `unit64` product | `OpSMulExtended` yields low and high signed 64-bit words. For a shift of s = 16 or 62, add 2^(s−1) − 1 and bit s to the low word, carry into the high word, then shift and saturate. This rounds both signs to nearest even. |
-| `rotl`, `rotr`, `bswap` | Mask counts by the width minus one and OR two shifts. For byte swap, mask and combine left rotations by 8 and 24. |
-| `popcount`, `lzcnt`, `tzcnt` | Use `OpBitCount`, `31 − FindUMsb`, `UMin(FindILsb, 32)` respectively. Both finds return −1 for zero. |
-| `eq lt …` / `select` / `clamp` | `OpFOrd*`, `OpSLessThan`, `OpULessThan`, …; `OpSelect`; `GLSL.std.450` max then min (avoiding `Clamp` poison when `lo > hi`) |
-| `convert`, `vec`, `extract`, `insert` / `call` | `OpConvert*`, `OpComposite*`; calls inlined (`OpFunctionCall` never emitted) |
-| `wrap`, `narrow` between `i32` and `u32` | Bitcast for `wrap`. Before bitcasting for `narrow`, clamp signed inputs below zero or unsigned inputs above `i32.MAX`. |
-| entry bindings / `push block.member` | `Input`/`Output` variables on `OpEntryPoint`; `OpAccessChain` into `Block`-decorated `PushConstant` |
-| `@element(n)` | Guard `global_id.x < n`, then store the result at `work + global_id.x × words(T)` in the `StorageBuffer` at set 0, binding 1. `computed` reads the same layout. |
-| `shown` | `OpAccessChain` into a `NonWritable` runtime array of `u32` in a `StorageBuffer` at set 0, binding 0 |
-
-**Floating-point precision.** On the GPU, `float32` operations `+ - ×` and conversions from integers are correctly
-rounded (device rounding mode), `/` is within 2.5 ulp for divisor magnitudes in `[2^-126, 2^126]`, `neg`/`abs`/`min`/`max` and
-comparisons are exact, subnormals may flush to zero, infinities and NaNs are unspecified, and target 1 omits
-`NoContraction` and float controls, allowing devices to fuse or reassociate expressions.
+- Inline calls before emission. Structured selections and loops merge
+  values with `OpPhi`. Implement `clamp` with max then min to avoid undefined
+  behaviour for reversed limits.
+- Signed remainder requires a nonnegative dividend and positive divisor.
+  Use `OpUMod` on their unsigned representations. For fixed products,
+  carry the [rounding bias](arithmetic.md#2-fixed-point) into the high word
+  before shifting and saturating.
+- Set 0 binding 0 holds read-only `shown` words. Binding 1 holds compute
+  outputs. Guard `global_id.x < n` before storing an element at
+  `work + global_id.x × words(T)`. `computed` uses the same layout.
+- Target 1 omits `NoContraction` and float controls. Device rounding,
+  contraction and subnormal handling can change presentation results.
