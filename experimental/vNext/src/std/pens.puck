@@ -46,7 +46,7 @@ export positional fn read(p: &Pen, bytes: [u8], from: &Memory.Source) {
   p.bytes.open(bytes)
 }
 
-/// Returns whether all went well: there was room, and nothing was cut off.
+/// Returns whether all went well: there was room, nothing was cut off, and each [flag] was 0 or 1.
 export positional fn is_whole(p: &Pen) -> bool { return not p.short and not p.bytes.cut }
 
 /// Writes [it], or reads as many bytes.
@@ -64,13 +64,30 @@ positional fn number(p: &Pen, n: u64, bytes: u64 in 1..=8) -> u64 {
   return load(u64, room)
 }
 
-/// Passes a number of 8 bits, and by the names of the others one of 16, of 32 and of 64, and whether something is so,
-/// in 8 bits, where any byte but 0 is read as `true`.
+/// Passes a number of 8 bits, and by the names of the others one of 16, of 32 and of 64.
 export positional fn byte(p: &Pen, n: u32) -> u32 { return wrap(p.number(n, 1)) }
 export positional fn half(p: &Pen, n: u32) -> u32 { return wrap(p.number(n, 2)) }
 export positional fn word(p: &Pen, n: u32) -> u32 { return wrap(p.number(n, 4)) }
 export positional fn long(p: &Pen, n: u64) -> u64 { return p.number(n, 8) }
-export positional fn flag(p: &Pen, is: bool) -> bool { return p.byte(if is then 1 else 0) != 0 }
+
+/// Passes whether something is so, in 8 bits: 1 or 0. Any other byte is refused as if the text ended there, so what is
+/// read has one spelling.
+export positional fn flag(p: &Pen, is: bool) -> bool {
+  let n = p.byte(if is then 1 else 0)
+  if n > 1 {
+    p.bytes.rest = ""
+    p.bytes.cut = true
+  }
+  return n == 1
+}
+
+property(n: u8) {
+  let p = stack(Pen)
+  p.read([n, 5], stack(Memory.Source))
+  p.flag(false) == (n == 1)
+  p.is_whole() == (n < 2)
+  p.byte(0) == (if n < 2 then 5 else 0)
+}
 
 /// Passes a text with its length in 16 bits, and one with its length in 32.
 export positional fn string(p: &Pen, it: [u8]) -> [u8] {
