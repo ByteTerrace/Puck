@@ -61,6 +61,8 @@ export positional fn expression(c: &Checking.Checking, node: u32, want: Checking
 positional fn found_at(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
   let found = nested(&c, node, want) else never(&c, .deep_expressions, node)
+  // What stops deep in a step does not know of which node that is.
+  if not c.goes_on() and c.where == 0 { c.where = node }
   if found.gives == .parts and not want.several { return never(&c, .structs_where_numbers_stand, node) }
   if found.kind == .ptr and not c.is_raw and c.row(found.type).is.form == .plain {
     return never(&c, .raw_module_around_an_address, node)
