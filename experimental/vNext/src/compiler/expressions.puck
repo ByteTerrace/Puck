@@ -2764,8 +2764,13 @@ positional fn checked(
   if Records.is_early(&c, other) {
     c.draft.hoist(no)
     if other.gives == .number { other.after = before }
+    // Each goes in front of those that stand there by then.
     for k in 0..other.parts.count {
-      if let leaf = &c.parts.items[wrap(other.parts.at + k)] { if leaf.gives == .number { leaf.after = before } }
+      let last = sat(other.parts.count - 1 - k)
+      var leaf = Records.leaf(&c, other, last)
+      if leaf.gives != .number { continue }
+      leaf.after = before
+      let _ = c.parts.set(index = wrap(other.parts.at + last), item = Operators.held(&c, leaf))
     }
     let made = Gathers.gathered(&c, from, one, other, false).value
     c.learned.recall(&c.draft, kept)
@@ -2798,7 +2803,8 @@ export positional fn failing(c: &Checking.Checking, node: u32, to: Checking.Said
   c.fails = true
   let inner = ungrouped(&c, node)
   let is_optional = Payloads.is_optional(&c, to.type)
-  var found = if is_optional or Records.is_view(&c, to.type) then strict_fitted(&c, node, to)
+  let is_view = Records.is_view(&c, to.type) and not may_miss(&c, inner)
+  var found = if is_optional or is_view then strict_fitted(&c, node, to)
       else if may_miss(&c, inner) or to.kind == .none or c.kind(inner) == .Instead then alone(&c, node, to)
       else strict_fitted(&c, node, to)
   c.keeps = outer
@@ -2836,7 +2842,10 @@ export positional fn taken(
   if to.kind == .none {
     let is_shown = Records.is_view(&c, to.type) and Borrows.is_shown_as(&c, own.value.type, to.type)
     let is_right = to.type == 0 or is_shown or is_same(&c, own.value.type, to.type)
-    return if is_right then own.value else never(&c, "a value with `else` in a place of another type", node)
+    if not is_right { return never(&c, "a value with `else` in a place of another type", node) }
+    var value = own.value
+    if is_shown { value.type = to.type }
+    return value
   }
   let fails = c.fails
   c.fails = true
