@@ -211,9 +211,12 @@ public readonly record struct Syntax(Tree Tree, int Id) {
     /// </summary>
     public List<Syntax> Nodes {
         get {
-            var list = new List<Syntax>();
-            if (Compound is { } sum) list.Add(At(sum.Id + 1));
-            for (int part = Id + 1, next = Next; part < next; part = Tree.NodeAt(part).Next) list.Add(At(part));
+            var (sum, next, count) = (Compound, Next, 1);
+            // Counted first: a table has thousands of parts, and a list that grows copies them again and again.
+            for (var part = Id + 1; part < next; part = Tree.NodeAt(part).Next) count++;
+            var list = new List<Syntax>(count);
+            if (sum is { } whole) list.Add(At(whole.Id + 1));
+            for (var part = Id + 1; part < next; part = Tree.NodeAt(part).Next) list.Add(At(part));
             return list;
         }
     }
