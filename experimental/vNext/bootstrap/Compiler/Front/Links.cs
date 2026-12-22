@@ -7,6 +7,11 @@ public sealed partial class Words {
         public Reference As(string owner, Span at) => Item.Kind == SyntaxKind.Parameter ? new(owner, "local", $"{Item.Span.Start}", Checker.NameOf(Item, 0), Uses.Links, at) : new(owner, Home, Name, Member, Uses.Links, at);
     }
 
+    /// <summary>The items of each module, and the names in it that a link may lead to: a file has many links, and a module many items.</summary>
+    readonly Dictionary<Syntax, List<Syntax>> items = [];
+    readonly Dictionary<(Syntax Top, string Home, bool Own), List<(string Name, Goal To)>> things = [];
+    List<Syntax> Items(Syntax of) => items.TryGetValue(of, out var known) ? known : items[of] = of.Nodes;
+
     /// <summary>Tells each name of the link at <paramref name="start"/>, or refuses it with the nearest name that would lead somewhere.</summary>
     void Follow(int token, string path, int start) {
         var said = new List<Reference>();
@@ -49,9 +54,9 @@ public sealed partial class Words {
 
     /// <summary>The module and the item that a comment before <paramref name="token"/> stands in or above.</summary>
     (Syntax Top, Syntax Item) Around(int token) {
-        var tops = tree.Root.Nodes;
+        var tops = Items(tree.Root);
         var top = tops.Find(t => token < t.End) is { Tree: not null } found ? found : tops.LastOrDefault();
-        var item = top.Tree is null || token < top.First ? default : top.Nodes.Find(n => n.First <= token && token < n.End);
+        var item = top.Tree is null || token < top.First ? default : Items(top).Find(n => n.First <= token && token < n.End);
         if (item.Tree is not null && item.Kind == SyntaxKind.Foreign && item.Nodes.Find(n => n.First <= token && token < n.End) is { Tree: not null } inner) item = inner;
         return (top, item);
     }
@@ -62,15 +67,18 @@ public sealed partial class Words {
     IEnumerable<(string Name, Goal To)> Here(Syntax top, Syntax item) {
         if (top.Tree is null) return [];
         var own = new Goal(top, "", "", null, top);
-        var things = Things(own, true).ToList();
+        var all = Things(own, true);
         return (item.Tree is null ? [] : Parameters(item)).Select(p => (Checker.NameOf(p, 0) ?? "", own with { Item = p }))
-            .Concat(things.Where(t => t.To.Item == item).SelectMany(t => Within(t.To))).Concat(things).Concat(things.Where(t => t.To.Item.Kind == SyntaxKind.State).SelectMany(t => Within(t.To)));
+            .Concat(all.Where(t => t.To.Item == item).SelectMany(t => Within(t.To))).Concat(all).Concat(all.Where(t => t.To.Item.Kind == SyntaxKind.State).SelectMany(t => Within(t.To)));
     }
 
     /// <summary>What a module declares, or only what others may name of it.</summary>
-    static IEnumerable<(string Name, Goal To)> Things(Goal of, bool own) => of.Top.Kind is not (SyntaxKind.Module or SyntaxKind.Interface) ? [] :
-        (own ? of.Top.Nodes.SelectMany(n => n.Kind == SyntaxKind.Foreign ? n.Nodes : [n]) : Seen(of.Top)).Where(n => n.Kind is not (SyntaxKind.Import or SyntaxKind.Takes or SyntaxKind.Raw or SyntaxKind.Example))
-            .Select(n => (Name: n.Kind == SyntaxKind.State ? "State" : n.Declared is { } d ? n.TextOf(d) : "", n)).Select(n => (n.Name, of with { Name = n.Name, Item = n.n }));
+    List<(string Name, Goal To)> Things(Goal of, bool own) {
+        if (things.TryGetValue((of.Top, of.Home, own), out var known)) return known;
+        var nodes = of.Top.Kind is not (SyntaxKind.Module or SyntaxKind.Interface) ? [] : own ? of.Top.Nodes.SelectMany(n => n.Kind == SyntaxKind.Foreign ? n.Nodes : [n]) : Seen(of.Top);
+        return things[(of.Top, of.Home, own)] = [.. nodes.Where(n => n.Kind is not (SyntaxKind.Import or SyntaxKind.Takes or SyntaxKind.Raw or SyntaxKind.Example))
+            .Select(n => (Name: n.Kind == SyntaxKind.State ? "State" : n.Declared is { } d ? n.TextOf(d) : "", n)).Select(n => (n.Name, of with { Name = n.Name, Item = n.n }))];
+    }
 
     /// <summary>What can stand after the dot: the exports of a module, the members of a type, or those of the type that a parameter, member or field has.</summary>
     IEnumerable<(string Name, Goal To)> Within(Goal of) {
@@ -81,6 +89,8 @@ public sealed partial class Words {
         var type = of.Item.Nodes.FirstOrDefault();
         if (type.Tree is not null && type.Kind == SyntaxKind.ReferenceType) type = type.Nodes.FirstOrDefault();
         if (type.Tree is null || type.Kind != SyntaxKind.NamedType || Checker.NameOf(type, 0) is not { } first) return [];
+        // What the host offers is in no module that a program must hold.
+        if (first == "Host") return Puck.Formats.HostTable.Entries.Select(e => (e.Name, of with { Home = "host", Name = e.Name, Member = null, Item = type }));
         var (away, home) = (Checker.NameOf(type, 1), of with { Name = "", Member = null, Item = of.Top });
         return away is null ? Declared(home, first) : Module(of.Top, first) is { } other ? Declared(other, away) : [];
 

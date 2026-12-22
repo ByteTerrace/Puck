@@ -53,7 +53,6 @@ public sealed partial class Words {
 
     Words(Tree tree, Func<string, Syntax?> modules, IEnumerable<string> names, Diagnostics diagnostics, Action<Syntax, Reference>? mention) {
         (this.tree, this.modules, this.names, this.diagnostics, this.mention) = (tree, modules, names, diagnostics, mention);
-        if (!tree.Source.Text.Contains("///", StringComparison.Ordinal)) return;
         foreach (var top in tree.Root.Nodes) {
             if (top.Kind is SyntaxKind.Module or SyntaxKind.Interface) {
                 above[top.First] = beside[AfterHead(top) - 1] = top;
@@ -97,20 +96,20 @@ public sealed partial class Words {
     }
 
     bool Lost(Span of) => tree.Lost.Any(l => l.Start <= of.End && (of.Start <= l.End || !tree.Source.Slice(new Span(l.End, of.Start)).Contains('\n')));
-    IEnumerable<Span> Items => tree.Root.Nodes.SelectMany(n => n.Nodes).Select(n => n.Span);
 
     void Check() {
+        var documented = tree.Source.Text.Contains("///", StringComparison.Ordinal);
         for (var i = 0; i < tree.TokenCount; i++) {
             var token = tree.TokenAt(i);
             if (token.Trivia < 3) {
                 continue;
             }
-            foreach (var (aside, lines) in above.Count > 0 ? Comments(tree, i) : []) {
+            foreach (var (aside, lines) in documented ? Comments(tree, i) : []) {
                 if ((aside ? beside : above).ContainsKey(aside ? i - 1 : i)) {
                     continue;
                 }
                 // Skip doc checks in regions where parser recovery lost track of enclosing items.
-                if (tree.Lost.Count > 0 && Lost(Items.Append(lines[0]).First(s => s.Start <= lines[0].Start && lines[0].Start <= s.End))) {
+                if (tree.Lost.Count > 0 && Lost(tree.Root.Nodes.SelectMany(n => n.Nodes).Select(n => n.Span).Append(lines[0]).First(s => s.Start <= lines[0].Start && lines[0].Start <= s.End))) {
                     continue;
                 }
                 diagnostics.Remark("D001", tree.Source, new Span(lines[0].Start, lines[^1].End), new("Doc comment `///` does not document an export, module, interface, or member") { Help = "Use `//` for implementation comments." },

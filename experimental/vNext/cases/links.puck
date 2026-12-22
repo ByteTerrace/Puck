@@ -1,5 +1,6 @@
-/// What a comment names in brackets is a link: a declaration of this module as [Shape], [Shape.side], [grow] or [size], another module as
-/// [Queues], and what that one exports as [Queues.Queue] or [Queues.Queue.count]. A link needs no import, so nothing of [Queues] is loaded here.
+/// What a comment names in brackets is a link: a declaration of this module as [Shape], [Shape.side], [grow] or [size],
+/// another module as [Queues], and what that one exports as [Queues.Queue] or [Queues.Queue.count]. A link needs no
+/// import, so nothing of [Queues] is loaded here.
 module Links
 
 // The side in `[square metres]`, as `size[i]` and [a page](https://example.org) are no links, but [size][grow] are two.

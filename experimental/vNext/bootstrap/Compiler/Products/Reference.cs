@@ -274,7 +274,7 @@ public sealed partial class ReferencePages {
         var path = result.Text.Split('.');
         var of = Declaring(p, path);
         return of?.Syntax.Nodes.FirstOrDefault(n => n.Kind == SyntaxKind.Enum && n.Declared is { } d && n.TextOf(d) == path[^1]) is { Tree: not null } given
-            ? string.Join('\n', given.All(SyntaxKind.EnumValue).Select(v => $"- `{path[^1]}.{Checker.NameOf(v, 0)}`{(Words.Said(v) is { Length: > 0 } said ? $": {said}" : "")}")) : "";
+            ? string.Join('\n', given.All(SyntaxKind.EnumValue).Select(v => $"- `{path[^1]}.{Checker.NameOf(v, 0)}`{(Prose(of, v, p.Folder) is { Length: > 0 } said ? $": {said}" : "")}")) : "";
     }
 
     readonly Dictionary<(Page, string), Syntax> declarations = [];
