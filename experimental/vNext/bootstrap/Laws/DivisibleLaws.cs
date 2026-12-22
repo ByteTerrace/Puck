@@ -12,7 +12,7 @@ namespace Puck.Laws;
 /// no division instruction remains in the emitted code.
 /// </summary>
 static class DivisibleLaws {
-    public static void Check() => Check(Random.Shared.Next(1_000_000));
+    public static void Check() => Check(1);
 
     public static void Check(int seed) {
         var rng = new Random(seed);

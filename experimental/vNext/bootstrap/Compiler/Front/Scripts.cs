@@ -247,7 +247,7 @@ public sealed partial class Checker {
             var (kept, members) = (new List<ScriptSymbol.Kept>(), new HashSet<string>(StringComparer.Ordinal));
             var from = wait.Has("until") ? wait.Span.Start : wait.Span.End;  // A condition is asked again whenever the script goes on.
             foreach (var l in scope) {
-                bool Reads(Syntax n) => n.Text == l.Name && n.Span.Start < l.End && (n.Span.Start >= from || !Plants.Has(Plants.TurnUnkept) && loops.Skip(l.Loops).Any(o => Again(o, n)));
+                bool Reads(Syntax n) => n.Text == l.Name && n.Span.Start < l.End && (n.Span.Start >= from || loops.Skip(l.Loops).Any(o => Again(o, n)));
                 if (!l.Always && !reads.Exists(Reads)) {
                     continue;
                 }

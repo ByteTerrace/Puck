@@ -36,7 +36,7 @@ Paths starting with `spec/`, `src/`, `design/`, or `bootstrap/` are relative to 
    - **Zen 2 (Steam Deck):** Modeled directly by `puckc prices` and `puckc ask --code`. Avoid microcoded `pdep`/`pext` and watch `blsi` (`experimental/vNext/bootstrap/Compiler/Lower/Deposits.cs`, `experimental/vNext/spec/best.txt`).
    - **Zen 4 (Steam Machine):** `puckc ask Module.function --code --upper` compiles for the upper end (`pdep`/`pext` kept) and prices on the Zen 4 core (`experimental/vNext/bootstrap/Compiler/X64/Zen4.cs`, `experimental/vNext/design/zen4/README.md`); `puckc prices` stays on Zen 2. Compare hardware timings against `experimental/vNext/spec/best.txt` over unseen cases.
 
-Run relevant laws (`front/examples`, `front/refused`, `front/proofs-hold`, `usual/records`, `x86/printed`) when changing `experimental/vNext/src/std/` or worlds (`experimental/vNext/README.md`). See [references/loop.md](references/loop.md) for details.
+Run relevant laws (`front/examples`, `front/refused`, `front/proofs-hold`, `usual/records`) when changing `experimental/vNext/src/std/` or worlds (`experimental/vNext/README.md`). See [references/loop.md](references/loop.md) for details.
 
 ## Never game
 

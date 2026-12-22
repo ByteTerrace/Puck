@@ -107,7 +107,7 @@ public sealed partial class Checker {
         if (c.took) {
             c.module.Afresh = () => Check(syntax, new Diagnostics(), imports, previous, interfaces, broken, known, examples, settled, below, answers, given);
         }
-        c.module.Asked = [.. c.doors.Asked.Where(q => !Relied.Unkeyed.Contains(q.Question))];
+        c.module.Asked = [.. c.doors.Asked];
         return c.module;
     }
 
@@ -1667,11 +1667,9 @@ public sealed partial class Checker {
 
     Expr InConstant(Func<Expr> bind) {
         var (savedWhere, savedFlow) = (where, flow);
-        // A constant takes no statements, so the test hook that puts some between subexpressions leaves it alone.
-        var scattered = Scattered.Value;
-        (where, flow, Scattered.Value) = (Where.Constant, new Flow(), false);
+        (where, flow) = (Where.Constant, new Flow());
         var value = bind();
-        (where, flow, Scattered.Value) = (savedWhere, savedFlow, scattered);
+        (where, flow) = (savedWhere, savedFlow);
         return value;
     }
 

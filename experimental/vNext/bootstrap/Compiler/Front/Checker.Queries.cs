@@ -121,7 +121,7 @@ public sealed partial class Checker {
             ],
         };
         if (kept is not null) adds.Insert(0, kept);
-        return picks is null || Plants.Has(Plants.WhereLost) ? adds.ToArray() : [new Branch(picks, adds.ToArray(), Seq<Statement>.Empty)];
+        return picks is null ? adds.ToArray() : [new Branch(picks, adds.ToArray(), Seq<Statement>.Empty)];
     }
 }
 
@@ -191,7 +191,6 @@ public sealed partial class Checker {
         if (value.Type.Bare != v.Want.Bare) value = Fit(written, v.Want);
         v.Into ??= new Variable($"match{FunctionSymbol.Made}{s.Span.Start}", v.Want, VariableKind.Local, s.Span) { Mutable = true };
         v.Each = v.Each is { } known ? known.Join(value.Range) : value.Range;
-        if (Plants.Has(Plants.ArmUnkept) && v.Ends.Max(e => e.Start) == s.Span.Start) return null;
         return new Store(Whole(v.Into), value);
     }
 }

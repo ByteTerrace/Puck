@@ -23,8 +23,8 @@ public static unsafe class Xxh3Laws {
         return (bytes, values);
     }
 
-    public static void Reference() {
-        var (sequence, values) = Published();
+    /// <summary>The published values, from the C# that the compiler uses.</summary>
+    static void Reference(byte[] sequence, List<(int Length, string Value)> values) {
         foreach (var (length, value) in values) {
             var got = Xxh3.Of(sequence.AsSpan(0, length));
             Assert.Equal(value, got.ToString(), $"XXH3 mismatch for length {length}");
@@ -63,6 +63,7 @@ public static unsafe class Xxh3Laws {
                 Assert.True(result.AsSpan(16).IndexOfAnyExcept((byte)0) < 0, $"{what}: sentinel after 16-byte output changed");
             }
             var (sequence, values) = Published();
+            Reference(sequence, values);
             foreach (var (length, value) in values) Both(sequence[..length], value, $"the sequence's first {length} bytes");
             foreach (var length in Enumerable.Range(0, 60).Select(_ => rng.Next(3000)).Concat([4095, 8192, 8193, 100_000])) {
                 var message = new byte[length];

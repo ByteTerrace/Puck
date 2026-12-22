@@ -62,7 +62,7 @@ public sealed partial class Checker {
             return refused();
         }
         // The place that the loop counts with has a name that no program can write, and no length in the text, so no tool lists it.
-        return Counted($"at{FunctionSymbol.Made}{s.Span.Start}", Span.At(m.Span.Start), null, body, result, Constant(Ty.U64, Plants.Has(Plants.WalkSkips) ? 1 : 0), length, length, 0, trips, (long)BigInteger.Max(1, trips), first is null ? null : [first], counter => {
+        return Counted($"at{FunctionSymbol.Made}{s.Span.Start}", Span.At(m.Span.Start), null, body, result, Constant(Ty.U64, 0), length, length, 0, trips, (long)BigInteger.Max(1, trips), first is null ? null : [first], counter => {
             var value = read(ReadPlace(Whole(counter)));
             var each = new Variable(name, ReadOnly(element), VariableKind.Local, m.Span);
             Introduce(each);

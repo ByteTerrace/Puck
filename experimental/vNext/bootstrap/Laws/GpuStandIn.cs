@@ -42,7 +42,7 @@ internal sealed unsafe partial class GpuStandIn {
         return c;
     });
 
-    static ModuleProduct Module(string name) => (name == "Stage" ? Stage : MappedModules.Node).Value.Modules[name];
+    static ModuleProduct Module(string name) => (name == "Stage" ? Stage.Value : MappedModules.Node.Value).Modules[name];
 
     public void Apart(Action body) {
         var was = apart;

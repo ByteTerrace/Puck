@@ -60,11 +60,8 @@ public static class Usuals {
         if (module.Examples is not { } examples || !examples.Functions.Any(f => IsBlock(f.Name))) return [];
         var pir = Lowering.Lower(examples);
         Module Linked(string root) => Bodies.Linked(pir, [root], n => modules.GetValueOrDefault(n)?.Pir);
-        var all = examples.Functions.Where(f => IsBlock(f.Name)).Select(f => One(f, Linked(f.Name),
+        return examples.Functions.Where(f => IsBlock(f.Name)).Select(f => One(f, Linked(f.Name),
             Inliner.Run(WorkedOut.In(Linked(f.Name + FunctionSymbol.Copy)), [f.Name + FunctionSymbol.Copy], woven ? null : _ => true), modules, core, tier)).ToList();
-        if (!Plants.Has(Plants.Blended)) return all;
-        // Fault injection: averages estimates across all blocks of a function for test verification.
-        return [.. all.GroupBy(p => p.Function).SelectMany(g => g.Select(p => p with { Usual = (ulong)g.Average(o => (double)o.Usual) }))];
     }
 
     static Priced One(FunctionSymbol block, Module prepare, Module copy, IReadOnlyDictionary<string, ModuleProduct> modules, X64.Core core, X64.Tier tier) {
@@ -100,13 +97,11 @@ public static class Usuals {
         // Run the call copy over accepted inputs to record branch ratios and loop iterations.
         var maybe = copy.Functions.First(f => f.Name == call).Results is [.., { Kind: Kind.Bool }] && Returns(copy, call);
         var own = Measured(copy, call, memory, maybe, cases.Select(c => (c.Args, (Action<Interpreter>)(r => r.Stacked = c.Stacked), 1.0)));
-        // Fault injection: counts rejected draws as accepted cases so ratios skew low for test verification.
-        var scale = (double)cases.Count / (cases.Count + (Plants.Has(Plants.RedrawAsCase) ? redrawn : 0));
-        var shared = own.Shared(copy, scale);
+        var shared = own.Shared(copy);
         var cost = Costed(shared, call, modules, core, tier);
 
-        Replay Again(IReadOnlyList<string> names, IEnumerable<(string Values, ulong Count)> tuples) => Replayed(copy, call, modules, names, tuples, core, tier, own, scale);
-        return new(function, name, cost.Time(call, false), cost.Time(call, true), redraws, maybe ? own.Nones / own.Cases * scale : null, Jumps(shared), Turns(shared), block) {
+        Replay Again(IReadOnlyList<string> names, IEnumerable<(string Values, ulong Count)> tuples) => Replayed(copy, call, modules, names, tuples, core, tier, own);
+        return new(function, name, cost.Time(call, false), cost.Time(call, true), redraws, maybe ? own.Nones / own.Cases : null, Jumps(shared), Turns(shared), block) {
             Again = Again,
         };
     }
@@ -114,10 +109,10 @@ public static class Usuals {
     // Replay recorded calls using CallRecords.Shape names: views allocate zeroed buffers of recorded length, and references populate read offsets.
     // Arguments compiled into the call copy as constants are excluded from replay inputs and returned in Written.
 public static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<string> names,
-    IEnumerable<(string Values, ulong Count)> tuples, X64.Core core, X64.Tier tier) => Replayed(copy, call, modules, names, tuples, core, tier, null, 1);
+    IEnumerable<(string Values, ulong Count)> tuples, X64.Core core, X64.Tier tier) => Replayed(copy, call, modules, names, tuples, core, tier, null);
 
 static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<string> names,
-    IEnumerable<(string Values, ulong Count)> tuples, X64.Core core, X64.Tier tier, Measure? own, double scale) {
+    IEnumerable<(string Values, ulong Count)> tuples, X64.Core core, X64.Tier tier, Measure? own) {
         var memory = new byte[1 << 16];
         var maybe = copy.Functions.First(f => f.Name == call).Results is [.., { Kind: Kind.Bool }] && Returns(copy, call);
         var fn = copy.Functions.First(f => f.Name == call);
@@ -183,10 +178,10 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
         var (questions, loops) = (new List<(double, double)>(), new List<(double, double)>());
         foreach (var (i, (part, whole)) in (own?.Seen ?? []).Where(x => x.Value.Whole > 0 && again.Seen.TryGetValue(x.Key, out var w) && w.Whole > 0)) {
             var (p, w) = again.Seen[i];
-            if (i is If { Answers: not Answers.Mostly }) questions.Add((part / whole * scale, p / w));
+            if (i is If { Answers: not Answers.Mostly }) questions.Add((part / whole, p / w));
             if (i is Loop) loops.Add((part / whole, p / w));
         }
-        return new(questions, loops, Costed(again.Shared(copy, 1), call, modules, core, tier).Time(call, false), calls, replayed, written, null);
+        return new(questions, loops, Costed(again.Shared(copy), call, modules, core, tier).Time(call, false), calls, replayed, written, null);
     }
 
     /// <summary>What a call of a function takes as the worlds call it: alone, and with the arguments of <paramref name="Names"/> compiled in.</summary>
@@ -293,14 +288,14 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
         }
 
         // Unreached loops get 0 iterations so the estimator does not fall back to the full loop bound.
-        public Module Shared(Module copy, double scale) => Mapped(copy, i => i is Binary d && Quotients.TryGetValue(d, out var q) && q.Whole > 0
+        public Module Shared(Module copy) => Mapped(copy, i => i is Binary d && Quotients.TryGetValue(d, out var q) && q.Whole > 0
             ? d with { Bits = (int)Math.Round(q.Bits / q.Whole) }
             : !Seen.TryGetValue(i, out var s) || s.Whole == 0 ? i switch { Loop never => never with { Usual = 0 }, Stack { Used: not null } never => never with { Usual = 0 }, _ => i } : i switch {
-                If x => x with { Holds = s.Part / s.Whole * scale },
+                If x => x with { Holds = s.Part / s.Whole },
                 Loop l => l with { Usual = s.Part / s.Whole },
                 Stack x => x with { Usual = s.Part / s.Whole },
-                Compare x => x with { Holds = s.Part / s.Whole * scale },
-                Binary x => x with { Holds = s.Part / s.Whole * scale },
+                Compare x => x with { Holds = s.Part / s.Whole },
+                Binary x => x with { Holds = s.Part / s.Whole },
                 _ => i,
             });
     }
@@ -319,7 +314,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
             if (b.Tick != Block.None) played.Add((copy, seen));
             return Watched(copy, memory, seen, () => 1);
         });
-        return played.Aggregate(0UL, (sum, p) => X64.Pipeline.Saturated(sum, Costed(p.Seen.Shared(p.Copy, 1), "tick", modules, core, tier, cores).Time("tick", false)));
+        return played.Aggregate(0UL, (sum, p) => X64.Pipeline.Saturated(sum, Costed(p.Seen.Shared(p.Copy), "tick", modules, core, tier, cores).Time("tick", false)));
     }
 
     /// <summary>

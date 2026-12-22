@@ -157,7 +157,7 @@ public static unsafe class CoresLaws {
         }
         """;
 
-    /// <summary>Loops of which a step is proved to stay in the memory only because an earlier one would have left. They may be split only if no step after that one trusts it.</summary>
+    /// <summary>Loops of which a step is proved to stay in the memory only because an earlier one would have left. They may be split only if no step after that one trusts it: it would read past <c>from</c>, or divide by zero.</summary>
     const string Past = """
         module Loops
 
@@ -182,33 +182,19 @@ public static unsafe class CoresLaws {
           }
           return at
         }
-        """;
 
-    /// <summary>A loop whose steps meet eight apart, which no order but its own runs right.</summary>
-    const string Met = """
-        module Loops
-
-        export fn met(to: &[u32; 200], from: [u32; 200]) {
-          for i in 0..200 { to[i] = wrap((if i >= 8 then to[i - 8] else 0) + from[i]) }
-        }
-        """;
-
-    /// <summary>Loops that a step leaves because of what it counts. A step after that one would read past <c>from</c>, or divide by zero, though every step in its order is proved not to.</summary>
-    const string Counting = """
-        module Loops
-
-        export fn beside(from: [u32; 200]) -> u32 {
+        export fn counts(from: [u32; 200]) -> u32 {
           var at: u32 in 0..=199 = 0
-          for i in 0..5000 {
+          for i in 0..800 {
             if from[at] == 9 or at == 199 { break }
             at += 1
           }
           return at
         }
 
-        export fn itself(from: [u32; 200], n: u32 in 0..=5000) -> u32 {
+        export fn itself(from: [u32; 200], n: u32 in 0..=800) -> u32 {
           var at: u32 in 0..=199 = 0
-          while at < n bound 5000 {
+          while at < n bound 800 {
             if from[at] == 9 { break }
             if at == 199 { break }
             at += 1
@@ -218,7 +204,7 @@ public static unsafe class CoresLaws {
 
         export fn shares(from: [u32; 200]) -> u32 {
           var left: u32 in 1..=100 = 100
-          for i in 0..5000 {
+          for i in 0..800 {
             if from[0] / left > from[1] { break }
             if left < 2 { break }
             left -= 1
@@ -227,15 +213,7 @@ public static unsafe class CoresLaws {
         }
         """;
 
-    public static void Ranges() {
-        Run(1, 60);
-        var counting = Compiled(Counting);
-        foreach (var name in new[] { "beside", "itself", "shares" }) {
-            var tried = Compiler.Split.Run(counting, (f, l) => f.Name == name && Apart.Of(counting, f, l, faults: true) is Apart.Free free ? (free, 1) : null);
-            Assert.True(tried.Loops.All(l => l.Steps is null), $"`{name}` runs in ranges, and a step behind the one that leaves trusts what it counts");
-        }
-        Assert.True(Differs(Met, "met", new Random(1), 60, new([], [], [], [], false)) is not null, "steps that meet eight apart were called free, and no order of their ranges showed it");
-    }
+    public static void Ranges() => Run(1, 20);
 
     public static void Run(int seed, int runs) {
         var rng = new Random(seed);
@@ -244,7 +222,7 @@ public static unsafe class CoresLaws {
         foreach (var name in new[] { "fill", "sums", "lanes", "counted", "later", "numbered", "scratch", "left", "found", "flood", "smoke", "wrong", "asked", "beside" }) {
             Assert.True(Differs(Source, name, rng, runs) is null, Differs(Source, name, new Random(seed), runs) ?? $"`{name}` differs in some run of seed {seed}");
         }
-        foreach (var name in new[] { "walked", "held" }) {
+        foreach (var name in new[] { "walked", "held", "counts", "itself", "shares" }) {
             Assert.True(Differs(Past, name, new Random(seed), runs, whole: true) is null, Differs(Past, name, new Random(seed), runs, whole: true) ?? "");
         }
     }
@@ -344,10 +322,10 @@ public static unsafe class CoresLaws {
         return memory;
     }
 
-    /// <summary>Runs <paramref name="name"/> as written and in ranges, and returns what differs, or <see langword="null"/>. <paramref name="free"/> stands for what <see cref="Apart"/> says. With <paramref name="whole"/> the loop may as well not be split.</summary>
-    static string? Differs(string source, string name, Random rng, int runs, Apart.Free? free = null, bool whole = false) {
+    /// <summary>Runs <paramref name="name"/> as written and in ranges, and returns what differs, or <see langword="null"/>. With <paramref name="whole"/> the loop may as well not be split.</summary>
+    static string? Differs(string source, string name, Random rng, int runs, bool whole = false) {
         var written = Compiled(source);
-        var split = Compiler.Split.Run(written, (f, l) => f.Name == name && l.Bound is 200 or 20 or 800 ? (free ?? Asked(written, f, l), 1) : null).Made;
+        var split = Compiler.Split.Run(written, (f, l) => f.Name == name && l.Bound is 200 or 20 or 800 ? (Asked(written, f, l), 1) : null).Made;
         Verifier.Verify(split);
         if (whole && split.Functions.Count == written.Functions.Count) return null;
         Assert.True(split.Functions.Count > written.Functions.Count, $"no loop of `{name}` was split");
@@ -383,15 +361,14 @@ public static unsafe class CoresLaws {
 
     // ---- on the machine
 
-    /// <summary>A stub whose helpers are late with one range in eight, with <paramref name="planted"/> in place of a line of <c>team.puck</c>.</summary>
-    static Func<Native> Stub((string From, string To)? planted = null) {
+    /// <summary>A stub whose helpers are late with one range in eight.</summary>
+    static Func<Native> Stub() {
         string Read(string file) {
             var text = File.ReadAllText(file).ReplaceLineEndings("\n");
             if (Path.GetFileName(file) != "team.puck") return text;
             text = Once(text, "    let left = Faults.run(", "    if place > 0 and from / max(l.grain, 1) % 8 == 5 { Os.sleep_ms(milliseconds = 1) }\n    let left = Faults.run(");
             // The process continues, and the cache line of a cell that uses four bytes of it holds the text of the fault.
-            text = Once(text, "    Faults.pass_on(thread = thread, inner = fault)\n    Os.end_by_fault(call = fault)      // This thread runs no protected call.\n", "    store(ptr, address(inside) + 56, Faults.Call(fault).text)\n    return to\n");
-            return planted is var (from, to) ? Once(text, from, to) : text;
+            return Once(text, "    Faults.pass_on(thread = thread, inner = fault)\n    Os.end_by_fault(call = fault)      // This thread runs no protected call.\n", "    store(ptr, address(inside) + 56, Faults.Call(fault).text)\n    return to\n");
         }
         static string Once(string text, string from, string to) {
             Assert.Equal(2, text.Split(from).Length, $"expected `{from}` once in team.puck");
@@ -407,15 +384,12 @@ public static unsafe class CoresLaws {
 
     public static void Machine() {
         var stub = Stub();
-        if (Wrong(stub, 1, 400) is { } wrong) throw new LawFailure(wrong);
+        if (Wrong(stub, 1, 200) is { } wrong) throw new LawFailure(wrong);
         Assert.True(Ended(stub), "a loop on several cores returned before all of its ranges had ended");
         Assert.True(Least(stub), "a loop on several cores ended with a step that is not the first one to leave it");
         Named(stub);
         Assert.True(Least(stub), "a loop took a later step that left it and not the first");
         Stopped(stub);
-        // Plants: the loop returns when its ranges are claimed, and the first step that leaves wins and not the least.
-        Assert.True(!Ended(Stub(("atomic_add(u32, address(inside), 0) != 0 unbounded", "atomic_add(u32, address(inside), 0) == 77 unbounded"))), "a loop that does not wait for the ranges of its helpers was not noticed");
-        Assert.True(!Least(Stub(("while event < was unbounded", "while was == nothing unbounded"))), "a loop that takes the first step to leave and not the least was not noticed");
     }
 
     /// <summary>

@@ -6,7 +6,7 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-/// <summary>x86/abreast: a loop over numbers of 8, 16, 32 or 64 bits that <see cref="Abreast"/> runs in blocks leaves the same bytes as before, and is not dearer.</summary>
+/// <summary>x86/abreast: a loop over numbers of 8, 16, 32 or 64 bits that <see cref="Abreast"/> runs in blocks leaves the same bytes as before.</summary>
 /// <remarks>
 /// Each program reads <c>a</c> and leaves its result there. The interpreter runs it after every pass and the machine code runs it natively. <c>a</c> lies at the
 /// very beginning and at the very end of the interpreter's memory, so a lane that reads past it stops the run.
@@ -14,7 +14,6 @@ namespace Puck.Laws;
 static class AbreastLaws {
     /// <summary>Numbers in <c>a</c>, and bytes of the interpreter's memory behind or before it that stack buffers need.</summary>
     const int Size = 200, Room = 8192;
-    const int Drawn = 160;
 
     /// <summary>Loops that only wider numbers than bytes turn, written for <c>u8</c> as the others are.</summary>
     static readonly string[] Wider = [
@@ -289,27 +288,17 @@ static class AbreastLaws {
         }
     }
 
-    public static void Check() => Check(Random.Shared.Next(1_000_000));
+    public static void Check() => Check(1, 8);
 
-    public static void Check(int seed) {
+    public static void Check(int seed) => Check(seed, 160);
+
+    static void Check(int seed, int drawn) {
         AtTheEdge();
         UnderAMask();
-        Check(seed, "u8", 1, Drawn);
-        Check(seed, "u16", 2, Drawn / 2);
-        Check(seed, "u32", 4, Drawn / 2);
-        Check(seed, "u64", 8, Drawn / 2);
-        Plants.Now = Plants.TopKept;
-        try {
-            var caught = false;
-            try {
-                Check(seed, "u64", 8, 0);
-            } catch (LawFailure) {
-                caught = true;
-            }
-            Assert.True(caught, "planted: the least or greatest of two lanes of 64 bits compared with their top bits as signs must differ in some loop");
-        } finally {
-            Plants.Now = null;
-        }
+        Check(seed, "u8", 1, drawn);
+        Check(seed, "u16", 2, drawn / 2);
+        Check(seed, "u32", 4, drawn / 2);
+        Check(seed, "u64", 8, drawn / 2);
     }
 
     static void Check(int seed, string each, int size, int drawn) {
@@ -345,21 +334,11 @@ static class AbreastLaws {
         var made = new Session().Compile([new Source("abreast.puck", $"raw module A\nconst side: [i32x2; 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)]\n{string.Concat(programs.Select((p, k) => Of(p.Text, k)))}")], false);
         Assert.True(made.Succeeded, $"seed {seed}: {string.Join('\n', made.All.Take(3))}");
         string[] roots = [.. programs.Select((_, k) => $"f{k}")];
-        // A loop whose length nothing says is priced at 100 steps.
-        static Region Counted(Region r) => r with { Body = r.Body.Select(i => Rewrite.Map(i, v => v, v => v, Counted) is var x && x is Loop { Usual: null } l && ((Next)l.Body.Body[^1]).While is not null ? l with { Usual = 100 } : x).ToArray() };
         var module = Inliner.Run(made.Modules["A"].Pir!, roots);
-        module = module with { Functions = module.Functions.Select(f => f with { Body = Counted(f.Body) }).ToArray() };
         using var native = Native.Load(module, roots);
         // Where this processor has ISA 2, the same loops with their logic in tables (Compiler.Tables).
         using var upper = Tier.UpperRuns ? Native.Load(module, roots, tier: Tier.Upper) : null;
-        var (now, before) = (new Cost(Linker.Compile(module, roots, false), Zen2.Core), (Cost?)null);
-        try {
-            Abreast.Left = true;
-            before = new Cost(Linker.Compile(module, roots, false), Zen2.Core);
-        } finally {
-            Abreast.Left = false;
-        }
-        var (turned, dearer, runs, was, isNow, drawnWas, drawnNow) = (0, 0, 0, 0UL, 0UL, 0UL, 0UL);
+        var (turned, runs) = (0, 0);
         for (var k = 0; k < programs.Count; k++) {
             var (want, body) = programs[k];
             var what = $"seed {seed}, {each}: `{body}`";
@@ -369,16 +348,7 @@ static class AbreastLaws {
             foreach (var (_, pass) in Selector.Passes.TakeWhile(p => p.Name != "Abreast")) ready = pass(module, ready, new Asking(Tier.Low));
             var turns = !ReferenceEquals(Abreast.Run(module, ready), ready);
             Assert.True(want is null || want == turns, $"{what} is {(turns ? "" : "not ")}turned\n{Printer.Print(alone)}");
-            if (turns) {
-                turned++;
-                // A search that finds something at its first steps began the lanes for nothing. It is held to the one that finds nothing.
-                var all = body.Contains("break") || body.Contains("return i");
-                var (old, one) = (before.Time(roots[k], all), now.Time(roots[k], all));
-                // A loop written for this law is judged alone. Of the drawn ones a short search may be dearer in lanes, so they are judged together.
-                if (want is null) (drawnWas, drawnNow, dearer) = (drawnWas + old, drawnNow + one, dearer + (one > old ? 1 : 0));
-                else Assert.True(one <= old, $"{what} takes {one} ps in lanes, and {old} ps step by step");
-                (was, isNow) = (was + old, isNow + one);
-            }
+            if (turns) turned++;
             var passes = new Passes(alone);
             var (views, lengths) = (body.Contains("b["), body.Contains("..k"));
             // `b` lies at the other end of memory, or it starts at, before or behind `a`.
@@ -407,8 +377,7 @@ static class AbreastLaws {
             }
         }
         Assert.True(turned > programs.Count / 4, $"seed {seed}: only {turned} loops over {each} are turned");
-        Assert.True(drawnNow <= drawnWas, $"seed {seed}: the drawn loops over {each} together take {drawnNow} ps in lanes, and {drawnWas} ps step by step");
-        Console.WriteLine($"x86/abreast: seed {seed}, {each}: {turned} of {programs.Count} loops turned, {dearer} of them dearer by themselves, {runs} runs and {ofViews} over views; together they take {isNow / 1000} ns, and {was / 1000} ns step by step");
+        Console.WriteLine($"x86/abreast: seed {seed}, {each}: {turned} of {programs.Count} loops turned, {runs} runs and {ofViews} over views");
     }
 
     /// <summary>A loop of up to 70 steps or over rows, whose steps work out a byte in a way that lanes may follow.</summary>

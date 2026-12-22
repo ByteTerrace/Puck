@@ -286,8 +286,7 @@ and not a second time while the register still holds it. Between two
 labels the assembler knows what each general register was loaded with; it
 forgets a register at any instruction that may write it and every register
 at a call. A number of ten bytes that another register holds is copied in
-three. After a label nothing is known, so a way that joins loads again
-(`x86/kept`).
+three. After a label nothing is known, so a way that joins loads again.
 
 Inline only imported [bodies that travel](../../spec/plan.md#1-products-and-their-keys).
 Plans can rebind other imports. Preserve entry frames and unwind data.
@@ -336,7 +335,5 @@ The source limit is 1,048,576 UTF-16 units. A compile reports at most
 
 ## Laws
 
-[`front/examples`](../../README.md#build-and-laws) checks engine sources
-in the interpreter and as native code. Use `puckc check` on [other examples](../../spec/lang.md#documentation).
-Each gets ten million PIR instructions including terminators. Native
-execution charges a region on entry.
+[`front/examples`](../../README.md#build-and-laws) does for the engine's sources what `puckc check` does for [any other](../../spec/lang.md#documentation).
+Each block gets ten million PIR instructions, terminators included. Native execution charges a region on entry.

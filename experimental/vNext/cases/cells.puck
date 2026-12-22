@@ -1,0 +1,140 @@
+module Cases
+struct Cell { mark: u32 = 0 pos: u32x2 = (1, 1) }
+struct Strip { from: u32 in 0..=9 = 0 to: u32 in 0..=9 = 3 row: [u16; 4] = 1 } where from <= to
+state { cells: [Cell; ..=70] first: cells.Id strips: [Strip; ..=3] kept: Strip boxes: [Box; 2] }
+struct Box { gold: u8 = 3 cells: [Cell; ..=5] }
+fn fill(own: &State, n: u32 in 0..=70) { for k in 0..n { own.cells.add(Cell(mark = k)) } }
+fn cut(own: &State, mark: u32) { for (id, c) in own.cells { if c.mark == mark { own.cells.remove(id) } } }
+fn halve(own: &State) -> u32 {
+  var seen: u32 = 0
+  for c in own.cells { seen = wrap(seen + 1) cut(own = &own, mark = wrap(c.mark + 1)) }
+  return seen
+}
+example {
+  let own = stack(State)
+  fill(own = &own, n = 10)
+  halve(own = &own) == 5
+  own.cells.count == 5
+}
+// What is known of the struct around a population stays known when a member comes or goes.
+fn buy(b: &Box) { if b.gold >= 3 { b.cells.add(Cell()) b.gold = b.gold - 3 } }
+fn sell(b: &Box, id: Box.cells.Id) { if b.gold <= 9 { b.cells.remove(id) b.gold = b.gold + 3 } }
+// Each has members of its own, and one that begins anew keeps apart from who was there.
+fn move(from: &Box, to: &Box) { for (id, c) in from.cells { to.cells.add(Cell(mark = c.mark)) from.cells.remove(id) } }
+fn total(of: Box.cells) -> u32 { var n: u32 = 0 for c in of { n = wrap(n + c.mark) } return n }
+example {
+  let own = stack(State)
+  let id = own.boxes[0].cells.add(Cell(mark = 4)) else { return false }
+  own.boxes[0].cells.add(Cell(mark = 5))
+  own.boxes[1].cells[id] == none
+  move(from = &own.boxes[0], to = &own.boxes[1])
+  total(of = own.boxes[0].cells) == 0
+  total(of = own.boxes[1].cells) == 9
+  own.boxes[1].cells[id] == none
+  own.boxes[0] = Box(gold = 1)
+  let later = own.boxes[0].cells.add(Cell(mark = 6)) else { return false }
+  own.boxes[0].cells[id] == none
+  later.slot == id.slot and later.generation == 2
+  own.boxes = Box()
+  own.boxes[0].cells.count + own.boxes[1].cells.count == 0
+  own.boxes[0].gold == 3
+}
+// What a struct says of its members is proved where one is made in its place.
+example {
+  let own = stack(State)
+  let id = own.strips.add(Strip(from = 4, to = 7)) else { return false }
+  own.kept = Strip(to = 9)
+  own.kept.row[2] = 5
+  let one = own.strips[id] else { return false }
+  one.to - one.from == 3
+  one.row[3] == 1
+  own.strips[id] = own.kept else { return false }
+  let two = own.strips[id] else { return false }
+  two.to == 9
+  two.row[2] == 5
+}
+fn alone(own: &State) {
+  for (i, a) in own.cells {
+    for (id, b) in own.cells { if i != id and a.mark / 2 == b.mark / 2 { own.cells.remove(id) } }
+  }
+}
+example {
+  let own = stack(State)
+  fill(own = &own, n = 10)
+  alone(own = &own)
+  own.cells.count == 5
+}
+fn swapped(own: &State, other: &State) -> u32 {
+  var seen: u32 = 0
+  for c in own.cells { seen = wrap(seen + 1) own.cells = other.cells }
+  return seen
+}
+example {
+  let own = stack(State)
+  let other = stack(State)
+  fill(own = &own, n = 10)
+  swapped(own = &own, other = &other) == 1
+  own.cells.count == 0
+}
+example {
+  let own = stack(State)
+  let other = stack(State)
+  fill(own = &own, n = 70)
+  own.cells.add(Cell()) == none
+  own.first == none
+  own.first == other.first
+  own.cells[own.first] == none
+  own.cells.clear()
+  own.first = own.cells.add(Cell(mark = 5)) else { return false }
+  other = own
+  own.cells.clear()
+  own.cells[own.first] == none
+  other.cells[other.first] != none
+  own.first = none
+  own.first == none
+}
+fn kill(own: &State, id: cells.Id) -> u32 { own.cells.remove(id) return 3 }
+fn swap(own: &State, id: cells.Id) -> Cell { own.cells.remove(id) own.cells.add(Cell(mark = 50)) return Cell(mark = 9) }
+fn sum(a: u32, b: u32) -> u32 { return wrap(a * 1000 + b) }
+fn written(own: &State, how: u32) -> u32 {
+  if how == 0 { own.cells[own.first].mark = kill(own = &own, id = own.first) else { return 1 } }
+  if how == 1 { own.cells[own.first].mark += kill(own = &own, id = own.first) else { return 1 } }
+  if how == 2 { own.cells[own.first] = swap(own = &own, id = own.first) else { return 1 } }
+  if how == 3 {
+    let x = sum(a = own.cells[own.first].mark, b = kill(own = &own, id = own.first)) else { return 1 }
+    return x
+  }
+  if how == 4 {
+    let x = sum(a = kill(own = &own, id = own.first), b = own.cells[own.first].mark) else { return 1 }
+    return x
+  }
+  if how == 5 { own.cells[own.first].pos.x = kill(own = &own, id = own.first) else { return 1 } }
+  return 0
+}
+example {
+  for how in 0..6 {
+    let own = stack(State)
+    own.first = own.cells.add(Cell(mark = 7)) else { return false }
+    written(own = &own, how = how) == (if how == 3 then 7003 else 1)
+    own.cells.count == (if how == 2 then 1 else 0)
+    for c in own.cells { c.mark == 50 }
+  }
+}
+fn cull(of: &cells, goes: fn(c: Cell) -> bool) { for (id, c) in of { if goes(c = c) { of.remove(id) } } }
+property(of: &cells, least: u32) {
+  cull(of = &of, goes = (c) { c.mark < least })
+  for c in of { c.mark >= least }
+}
+fn most(of: cells) -> u32 {
+  var best: u32 = 0
+  for c in of { best = max(best, c.mark) }
+  return best
+}
+example {
+  let own = stack(State)
+  fill(own = &own, n = 10)
+  for c in &own.cells { c.mark = wrap(c.mark + most(of = own.cells)) }
+  cull(of = &own.cells, goes = (c) { c.mark % 2 == 0 })
+  own.cells.count == 5
+  most(of = own.cells) == 45
+}

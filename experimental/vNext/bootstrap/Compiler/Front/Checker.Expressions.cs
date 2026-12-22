@@ -109,7 +109,6 @@ public sealed partial class Checker {
 
     /// <summary>Binds an expression, materializing reads and calls in source order when an <c>else</c> branch is active.</summary>
     Expr Bind(Syntax s, Ty? want) {
-        if (Binds.Value is { } count) count.Value++;
         summing |= compound is { } sum && sum.Compound == s;
         if (reached is { } target && target.Of == s) {
             return Settled(target.As with { Type = target.As.Type is Ty.Plain plain ? plain.Bare : target.As.Type }, s.Span);
@@ -137,26 +136,7 @@ public sealed partial class Checker {
             Held(e.Type, s.Span, Flexible(s) ? null : s.Span, _ => "0");
         }
         e = Settled(e, s.Span);
-        e = e.Type is Ty.Plain { Limits: not null } ? e with { Type = e.Type.Bare } : e;
-        return Scattered.Value ? Spread(e) : e;
-    }
-
-    /// <summary>Test hook that inserts harmless prefix statements between subexpressions to verify rounding does not depend on lowering.</summary>
-    internal static readonly AsyncLocal<bool> Scattered = new();
-    int spread;
-
-    Expr Spread(Expr e) {
-        if (e is Literal or Read or MemoryRead or Invoke or AtomicUpdate or Draw || e.Type.Pir is not { IsNumeric: true } && e.Type != Ty.Bool || current is null) {
-            return e;
-        }
-        var (store, _) = Keep(Constant(Ty.U32, 0));
-        var zero = Constant(Ty.U32, 0);
-        Statement first = (spread++ % 3) switch {
-            0 => new Declare(((Store)store).Place.Root),
-            1 => store,
-            _ => new Branch(new Comparison(Cmp.Eq, zero, zero), new[] { store }, Array.Empty<Statement>()),
-        };
-        return Afterwards([first], e);
+        return e.Type is Ty.Plain { Limits: not null } ? e with { Type = e.Type.Bare } : e;
     }
 
     /// <summary>Unpacks a stored optional value (<c>T?</c>) into its payload and presence flag.</summary>
@@ -1849,7 +1829,7 @@ public sealed partial class Checker {
                 var (there, value) = Answer(name, of);
                 var said = maybe == l ? Compared(Cmp.Eq, value, Bind(other, of.Of), l, r, s) : Compared(Cmp.Eq, Bind(other, of.Of), value, l, r, s);
                 if (said.Type.IsUnknown) return said;
-                Expr equal = Plants.Has(Plants.NoneEqual) ? new Logic(false, new Apply(Ty.Bool, UnaryOp.Not, there), said) : new Logic(true, there, said);
+                Expr equal = new Logic(true, there, said);
                 return After(store, cmp == Cmp.Eq ? equal : new Apply(Ty.Bool, UnaryOp.Not, equal));
             }
             // Compare optional values, including comparisons against `none`, directly.
@@ -1956,10 +1936,6 @@ public sealed partial class Checker {
         _ => CalleeOf(s) == Called.Sum,
     };
 
-    /// <summary>Fault-injection selector for deferred <c>let</c> tests; 0 disables injection.</summary>
-    internal static readonly AsyncLocal<int> LetsPlant = new();
-    /// <summary>Counts bound expressions during deferred <c>let</c> scaling tests.</summary>
-    internal static readonly AsyncLocal<System.Runtime.CompilerServices.StrongBox<long>?> Binds = new();
     bool Widens(Syntax s) => s.Kind == SyntaxKind.Conditional ? s.Nodes.Count == 3
         : s.Kind == SyntaxKind.Unary ? s is { Nodes.Count: 1, Operator.Kind: TokenKind.Minus } && !s.Has("not")
         : CalleeOf(s) == Called.BuiltIn && (s.Nodes[0].Text, ArgumentsOf(s).Count) is ("min" or "max", 2) or ("clamp", 3) or ("abs", 1);
@@ -2061,7 +2037,7 @@ public sealed partial class Checker {
         }
         Outside(all, "arithmetic past 128 bits", Stand(all, $"wrap({Text(all)})"));
         // `PastWide` reads this range, in whole numbers.
-        return new Operate(Ty.I128, op, Mode.Proved, a, b) { Exact = plan, Range = Plants.Has(Plants.InSteps) ? new(plan.Bounds.Low, plan.Bounds.High) : plan.At(1) };
+        return new Operate(Ty.I128, op, Mode.Proved, a, b) { Exact = plan, Range = plan.At(1) };
     }
 
     /// <summary>Stores metadata for a deferred <c>let</c> binding: its arithmetic expression, operand type, and interval bounds at declaration.</summary>
@@ -2080,12 +2056,11 @@ public sealed partial class Checker {
     /// <remarks>Returns null when other diagnostics also apply so those errors stay reported at the binding.</remarks>
     Standing? Stands(Syntax init) {
         if (Ring(init) is not { } ring) return null;
-        if (LetsPlant.Value == 8 && failing is not null && !ring.Bounds.Within(Range.Of(ring.Type.Pir!))) return ring;
         var quiet = Quiet();
         if (quiet.Bind(init, null) is var bound && !quiet.diagnostics.Any && !bound.Type.IsUnknown) return null;
         // A constant subtree such as `32 - 72` in u32 can exceed the type even though each literal fits.
         var constants = Constants(init).ToList();
-        if (quiet.diagnostics.All.Any(d => d.Code != "R001" && !(d.Code == "T002" && LetsPlant.Value != 10 && constants.Any(c => c.Start <= d.Span.Start && d.Span.End <= c.End)))) return null;
+        if (quiet.diagnostics.All.Any(d => d.Code != "R001" && !(d.Code == "T002" && constants.Any(c => c.Start <= d.Span.Start && d.Span.End <= c.End)))) return null;
         return ring;
 
         // Subexpressions containing no variable or constant names.
@@ -2107,7 +2082,7 @@ public sealed partial class Checker {
                 case SyntaxKind.Unary when n.Nodes.Count == 1 && n.Operator is { Kind: TokenKind.Minus }:
                     return Of(n.Nodes[0]) is { } r ? Range.Arith(Arith.Sub, Range.Exactly(0), r) : null;
                 case SyntaxKind.Binary when n.Nodes.Count >= 2 && n.Operator is { } op
-                    && (ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul || LetsPlant.Value == 2 && ArithOf(op.Kind) is Arith.Div or Arith.Rem)
+                    && ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul
                     && !(n.Has("and") || n.Has("or")) && !Doubled(n):
                     return Of(n.Nodes[0]) is { } x && Of(n.Nodes[^1]) is { } y ? Range.Arith(ArithOf(op.Kind)!.Value, x, y) : null;
                 case SyntaxKind.Name when Find(n.Text) is { } v && (v.Kind is VariableKind.Local or VariableKind.Parameter || where == Where.Tick)
@@ -2151,7 +2126,7 @@ public sealed partial class Checker {
             var quiet = Quiet();
             if (quiet.Alone(stood.Value, wrapped) is var tried && (quiet.diagnostics.Any || tried.Type.IsUnknown)) return null;
             var made = Alone(stood.Value, wrapped);
-            if (made is Literal || LetsPlant.Value == 11) return made;
+            if (made is Literal) return made;
             var steps = ahead ?? (before ??= []);
             if (PastWide(made)) return Counted(made, steps).Exact;
             var (store, name) = Keep(made);
@@ -2194,7 +2169,7 @@ public sealed partial class Checker {
         if (Now(stood.Exact) is { } exact) {
             // A constant part past the type, as `32 - 72` in `u32`, is refused under `wrap`; the exact value wraps all the same.
             if (wrapping && !PastWide(exact)) return new Cast(stood.Type, ConvertOp.Wrap, exact);
-            if (asItIs.ContainsKey(s) && LetsPlant.Value != 1 && (!PastWide(exact) || spine.Contains(s.Span))) return exact;
+            if (asItIs.ContainsKey(s) && (!PastWide(exact) || spine.Contains(s.Span))) return exact;
             if (!PastWide(exact)) {
                 if (exact.Range.Within(Range.Of(stood.Type.Pir!))) return In(exact, stood.Type);
             }
@@ -2628,7 +2603,7 @@ public sealed partial class Checker {
         var exact = Range.Arith(op, a.Range, b.Range);
         if (op == Arith.Mul && exact.Low < 0 && a == b && Steady(a)) exact = exact with { Low = 0 };
         // `low + (high - low) / k` (k >= 1) with `low <= high` stays within `[low, high]` (for example, binary-search midpoints).
-        if (op is Arith.Add or Arith.Div or Arith.Shr && !type.Type.IsVector && FactsPlant.Value != 3 && Middle(new Operate(type, op, Mode.Proved, a, b) { Range = exact }) is var (from, to, less)) {
+        if (op is Arith.Add or Arith.Div or Arith.Shr && !type.Type.IsVector && Middle(new Operate(type, op, Mode.Proved, a, b) { Range = exact }) is var (from, to, less)) {
             exact = exact.Meet(new(from.Range.Low, to.Range.High - less));
         }
         if (op == Arith.Sub) exact = exact.Meet(Apart(a, b));
@@ -2930,7 +2905,7 @@ public sealed partial class Checker {
     /// (reads, tracked memory reads, literals, conversions, and arithmetic over them).
     /// </summary>
     /// <remarks>Multiplying two equal steady expressions forms a nonnegative square.</remarks>
-    static bool Steady(Expr e) => FactsPlant.Value == 1 ? e is Read : e switch {
+    static bool Steady(Expr e) => e switch {
         Read or Literal => true,
         MemoryRead { Holds: not null } => true,
         Cast c => Steady(c.A),
@@ -2959,9 +2934,6 @@ public sealed partial class Checker {
         return One(sum.A, sum.B) ?? One(sum.B, sum.A);
     }
 
-    /// <summary>Fault-injection selector for range-narrowing tests (<c>front/ranges</c>); 0 disables injection.</summary>
-    internal static readonly AsyncLocal<int> FactsPlant = new();
-
     /// <summary>Maps each immutable integer <c>let</c> to its initializer expression so reads can re-derive tighter bounds from narrowed inputs.</summary>
     readonly Dictionary<Variable, Expr> derived = [];
 
@@ -2971,7 +2943,7 @@ public sealed partial class Checker {
     /// </summary>
     Range Rederived(Place p, int depth = 0) {
         var known = flow.Of(p);
-        return depth < 6 && FactsPlant.Value != 4 && IsWhole(p) && derived.TryGetValue(p.Root, out var made) ? known.Meet(Again(made, depth + 1)) : known;
+        return depth < 6 && IsWhole(p) && derived.TryGetValue(p.Root, out var made) ? known.Meet(Again(made, depth + 1)) : known;
     }
 
     Range Again(Expr e, int depth) => e.Type.Scalar is not { IsInt: true, IsVector: false } ? e.Range : e.Range.Meet(Unled(e) switch {
@@ -3022,7 +2994,7 @@ public sealed partial class Checker {
             }
             var (low, high) = (Range.Any.Low, Range.Any.High);
             switch (op) {
-                case Cmp.Lt: Refine(x, new(low, b.High - (Plants.Has(Plants.GuardShort) ? 2 : 1))); Refine(y, new(a.Low + 1, high)); break;
+                case Cmp.Lt: Refine(x, new(low, b.High - 1)); Refine(y, new(a.Low + 1, high)); break;
                 case Cmp.Le: Refine(x, new(low, b.High)); Refine(y, new(a.Low, high)); break;
                 case Cmp.Gt: Refine(x, new(b.Low + 1, high)); Refine(y, new(low, a.High - 1)); break;
                 case Cmp.Ge: Refine(x, new(b.Low, high)); Refine(y, new(low, a.High)); break;
@@ -3078,7 +3050,7 @@ public sealed partial class Checker {
             Refine(inner, r);
         } else if (e is Operate { Type: Ty.Plain { IsWhole: true }, Mode: Mode.Proved, Op: Arith.Add or Arith.Sub, B: Literal { Range.Low: var by } } o && !r.IsEmpty) {
             Refine(o.A, o.Op == Arith.Add ? new(r.Low - by, r.High - by) : new(r.Low + by, r.High + by));
-        } else if (Unled(e) is Operate { Op: Arith.Rem, Mode: Mode.Proved, A: var n, B: var d } && FactsPlant.Value != 5 && !r.IsEmpty && (r.Low.Sign > 0 || r.High.Sign < 0)) {
+        } else if (Unled(e) is Operate { Op: Arith.Rem, Mode: Mode.Proved, A: var n, B: var d } && !r.IsEmpty && (r.Low.Sign > 0 || r.High.Sign < 0)) {
             // A nonzero remainder is smaller in magnitude than its divisor (so `|d| >= 2`) and shares the dividend's sign.
             Nonzero(d);
             if (r.High.Sign < 0) Refine(n, new(Range.Any.Low, -1));
@@ -3098,7 +3070,7 @@ public sealed partial class Checker {
     }
 
     void Exclude(Expr e, Range r) {
-        if (r.Low == 0 && r.High == 0 && Unled(e) is Operate { Op: Arith.Rem, Mode: Mode.Proved, B: var d } && Unled(d) is not Literal && FactsPlant.Value != 5) {
+        if (r.Low == 0 && r.High == 0 && Unled(e) is Operate { Op: Arith.Rem, Mode: Mode.Proved, B: var d } && Unled(d) is not Literal) {
             Nonzero(d);
             return;
         }

@@ -40,7 +40,7 @@ public sealed class Asking(Tier tier) {
     public int Width => Answer(t => t.Width);
 
     T Answer<T>(Func<Tier, T> of) where T : IEquatable<T> {
-        Asked |= !of(Tier.Low).Equals(of(Tier.Upper)) && !Plants.Has(Plants.Unasked);
+        Asked |= !of(Tier.Low).Equals(of(Tier.Upper));
         return of(tier);
     }
 }

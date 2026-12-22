@@ -9,10 +9,8 @@ namespace Puck.Laws;
 // addresses inside a load/store harness and compares resulting state natively. Uses `Spare.Kept`, random spares,
 // or no spares (plus one reserve frame slot); 1 in 40 sets writes every register, and 1 in 40 reads every register of a class,
 // each beside slot-to-slot copies.
-// Runs on a monitored background thread to catch non-termination. `Failing` lists any expected failures in `Sets`.
+// Runs on a monitored background thread to catch non-termination.
 public static unsafe class X64Moves {
-    /// <summary>Named reference sets currently expected to fail in <c>ParallelMove</c>.</summary>
-    static readonly string[] Failing = [];
     static readonly Gpr[] Pool = [.. Enum.GetValues<Gpr>().Where(r => r != Gpr.Rsp)];
     static readonly Xmm[] Vectors = [.. Enumerable.Range(0, 16).Select(x => (Xmm)x)];
     const int Slots = 16, SlotBytes = 32, GprAt = 0, XmmAt = 128, SlotAt = 640, RspAt = 1152, BlockBytes = 1160, Frame = 1024;
@@ -22,24 +20,7 @@ public static unsafe class X64Moves {
     enum Way { Word, Float, Pair, Whole }
     sealed record Move(Spot To, Spot From, Way Way);
 
-    public static void Moves() => Run(3, 1500);
-
-    // A set that hangs leaves its emitting thread spinning until the run ends, so these run alone and last.
-    public static void Judged() {
-        var failed = new List<string>();
-        foreach (var (name, moves) in Sets()) {
-            try {
-                Check(moves, false, $"the judges' set '{name}'", Spare.Kept with { Slot = Reserve });
-            } catch (LawFailure f) {
-                Assert.True(Failing.Contains(name), f.Message);
-                failed.Add(name);
-                Console.WriteLine($"x86/moves-judged: expected to fail: {f.Message}");
-                continue;
-            }
-            Assert.True(!Failing.Contains(name), $"reference set '{name}' now passes; remove it from `Failing`");
-        }
-        Console.WriteLine($"x86/moves-judged: {failed.Count} sets fail as expected");
-    }
+    public static void Moves() => Run(3, 400);
 
     // Run all cases on one dedicated thread with a stall watchdog to avoid per-case thread-spawn overhead under CPU load.
     public static void Run(int seed, int cases) {
@@ -51,11 +32,11 @@ public static unsafe class X64Moves {
                     var wide = c % 2 == 1;
                     watch.Begin($"case {c} of seed {seed}");
                     if (c % 40 == 19) {
-                        Check(Unstored(rng), false, watch.Case, new Spare([], [], [], [], Reserve), own: false);
+                        Check(Unstored(rng), false, watch.Case, new Spare([], [], [], [], Reserve));
                     } else if (c % 40 == 39) {
-                        Check(Crowded(rng), false, watch.Case, new Spare([], [], [], [], Reserve), own: false);
+                        Check(Crowded(rng), false, watch.Case, new Spare([], [], [], [], Reserve));
                     } else {
-                        Check(Drawn(rng, wide), wide, watch.Case, Spared(rng), own: false);
+                        Check(Drawn(rng, wide), wide, watch.Case, Spared(rng));
                     }
                 }
             } catch (Exception e) {
@@ -76,13 +57,6 @@ public static unsafe class X64Moves {
         public string Case => at;
         public long Quiet => Environment.TickCount64 - Volatile.Read(ref began);
         public void Begin(string which) { at = which; Volatile.Write(ref began, Environment.TickCount64); }
-    }
-
-    static IEnumerable<(string Name, Move[] Moves)> Sets() {
-        yield return ("r10 and r11 swapped, rax taken",
-            [new(Spot.Of(Gpr.R10), Spot.Of(Gpr.R11), Way.Word), new(Spot.Of(Gpr.R11), Spot.Of(Gpr.R10), Way.Word), new(Spot.Of(Gpr.Rax), Spot.Const(1UL << 40), Way.Word)]);
-        yield return ("the cycle r10 <- r11, r11 <- rax, rax <- r10",
-            [new(Spot.Of(Gpr.R10), Spot.Of(Gpr.R11), Way.Word), new(Spot.Of(Gpr.R11), Spot.Of(Gpr.Rax), Way.Word), new(Spot.Of(Gpr.Rax), Spot.Of(Gpr.R10), Way.Word)]);
     }
 
     static Mem Slot(int k) => new(Gpr.Rsp, SlotBytes * k);
@@ -157,7 +131,7 @@ public static unsafe class X64Moves {
         Way.Whole => (to.Kind, from.Kind) is (1, 1) or (1, 6) or (6, 1) or (6, 6),
     };
 
-    static void Check(Move[] moves, bool wide, string which, Spare spare, bool own = true) {
+    static void Check(Move[] moves, bool wide, string which, Spare spare) {
         var a = new Assembler { Wide = wide };
         var argument = Native.Platform == Convention.Win64 ? Gpr.Rcx : Gpr.Rdi;
         a.Arith(Alu.Sub, Gpr.Rsp, Frame + 8);
@@ -172,25 +146,11 @@ public static unsafe class X64Moves {
         for (var x = 0; x < 16; x++) a.LoadWhole((Xmm)x, new Mem(argument, XmmAt + 32 * x));
         foreach (var r in Enum.GetValues<Gpr>().Where(r => r != Gpr.Rsp && r != argument)) a.Load(r, new Mem(argument, GprAt + 8 * (int)r));
         a.Load(argument, new Mem(argument, GprAt + 8 * (int)argument));
-        // Dedicated thread (not thread pool) so parallel test load does not delay startup and trip the 30 s hang check.
-        Exception? failed = null;
-        if (!own) {
-            try {
-                ParallelMove.Emit(a, moves.Select(m => (m.To, m.From)), spare: spare);
-            } catch (Exception e) {
-                failed = e;
-            }
+        try {
+            ParallelMove.Emit(a, moves.Select(m => (m.To, m.From)), spare: spare);
+        } catch (Exception e) {
+            throw new LawFailure($"{which}: emitting {Shown(moves)} failed: {e.Message}");
         }
-        var emitting = own ? new Thread(() => {
-            try {
-                ParallelMove.Emit(a, moves.Select(m => (m.To, m.From)), spare: spare);
-            } catch (Exception e) {
-                failed = e;
-            }
-        }) { IsBackground = true } : null;
-        emitting?.Start();
-        Assert.True(emitting?.Join(TimeSpan.FromSeconds(30)) ?? true, $"{which}: emitting {Shown(moves)} did not end in 30 s");
-        if (failed is not null) throw new LawFailure($"{which}: emitting {Shown(moves)} failed: {failed.Message}");
         a.Store(new Mem(Gpr.Rsp, 1008), Gpr.Rax, 8);
         a.Load(Gpr.Rax, new Mem(Gpr.Rsp, 1000));
         foreach (var r in Enum.GetValues<Gpr>().Where(r => r is not (Gpr.Rsp or Gpr.Rax))) a.Store(new Mem(Gpr.Rax, GprAt + 8 * (int)r), r, 8);

@@ -166,8 +166,6 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
     // Splitting the range at power-of-two boundaries tightens bounds monotonically: narrower ranges
     // or more pieces refine the same grid, so knowing more never proves less.
     const int PieceCount = 64;
-    /// <summary>Overrides the partition count for testing; <c>1</c> disables polynomial bounding (<c>spec/lang.md</c>, "How the checker infers ranges").</summary>
-    internal static readonly AsyncLocal<int?> Asked = new();
 
     internal readonly record struct Grid(BigInteger First, int Bits, int Count) {
         public static Grid Over(StepRange whole, int most) {
@@ -217,11 +215,11 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
 
     // Skip refinement unless both operands are nonliteral. A shared variable can then correlate their ranges.
     Formula Tight() {
-        if ((Asked.Value ?? PieceCount) is not (> 1 and var most) || Bounds.IsEmpty || Parts is not [{ Op: not Form.Number }, { Op: not Form.Number }]) {
+        if (Bounds.IsEmpty || Parts is not [{ Op: not Form.Number }, { Op: not Form.Number }]) {
             return this;
         }
-        var bounds = Name is not null ? Pieces(Grid.Over(Reach, most)).Aggregate((a, b) => a.Join(b)) : Bounds;
-        if (Op is Form.Add or Form.Sub or Form.Product && Polynomial.Bound(this, most) is { } tighter) {
+        var bounds = Name is not null ? Pieces(Grid.Over(Reach, PieceCount)).Aggregate((a, b) => a.Join(b)) : Bounds;
+        if (Op is Form.Add or Form.Sub or Form.Product && Polynomial.Bound(this, PieceCount) is { } tighter) {
             bounds = bounds.Meet(tighter);
         }
         return this with { Bounds = bounds, cut = null };
@@ -257,7 +255,7 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
     public Range Rounded(BigInteger scale, bool floor = false, bool root = false) {
         var s = To(root ? scale * scale : scale);
         BigInteger End(BigInteger n) => root ? s.Root(n) : floor ? s.Floor(n) : s.Round(n);
-        return Bounds.IsEmpty ? Range.Nothing : new(End(Bounds.Low), !root && Plants.Has(Plants.RoundedDown) ? s.Floor(Bounds.High) : End(Bounds.High), Bounds.ExcludesZero && End(1) != 0);
+        return Bounds.IsEmpty ? Range.Nothing : new(End(Bounds.Low), End(Bounds.High), Bounds.ExcludesZero && End(1) != 0);
     }
 
     // Flatten constant constructors before broadcasting a scalar.

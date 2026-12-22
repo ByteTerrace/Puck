@@ -93,9 +93,7 @@ relied name = SHA-256(tag("puck.relied.v1") ‖ compiler_id ‖ u32 n ‖ (str q
 
 Code calling a function whose sentence, or for an import whose body, the record lacks is refused (`PIR14`).
 Functions the compiler makes answer to the record of the function they come from. `property` sentences are sampled
-and are no question: nothing takes a fact from them. [`build/relied`](../bootstrap/Laws/ReliedLaws.cs) weakens a
-sentence and keeps the callee's bytes, edits a `property` sentence and edits a body, and requires exactly the keys of
-the relying images to move.
+and are no question: nothing takes a fact from them.
 
 How one function's facts reach another's code, and what keys them:
 
@@ -153,17 +151,17 @@ processor, and nothing in state, input or a recording says what it chose. Refere
 
 | Law | What it holds |
 |---|---|
-| [`x86/ends`](../bootstrap/Laws/EndLaws.cs) | Both codes of a function give what the interpreter gives. The pair made for each module of std, the node and the worlds is what a build for each target alone makes. Plants: a mask that loses its top bit at ISA 2, and a pass that asks and does not say so |
-| [`stub/ends`](../bootstrap/Laws/EndLaws.cs) | The launcher's choice for [ten processors](vectors/cpuid.txt), and for each with one bit less. The bytes that it maps, held to ISA 1 too. Plants: three bits or states that it forgets |
-| [`node/ends`](../bootstrap/Laws/NodeEndLaws.cs) | What was recorded at one instruction set replays at the other to the same checkpoint, and a save made at one goes on at the other. Plant: an image for ISA 2 that is wrong in one bit |
+| [`x86/ends`](../bootstrap/Laws/EndLaws.cs) | Both codes of a function give what the interpreter gives. The pair made for each module of std, the node and the worlds is what a build for each target alone makes. |
+| [`stub/ends`](../bootstrap/Laws/EndLaws.cs) | The launcher's choice for [ten processors](vectors/cpuid.txt), and for each with one bit less. The bytes that it maps, held to ISA 1 too. |
+| [`node/ends`](../bootstrap/Laws/NodeEndLaws.cs) | What was recorded at one instruction set replays at the other to the same checkpoint, and a save made at one goes on at the other. |
 
 A module's checked bodies are dropped once its last 8 builds did not take them. A session keeps at most 32,768 of each
 other piece, then drops that kind.
 
 | Law | What it holds |
 |---|---|
-| [`build/one-function`](../bootstrap/Laws/PiecesLaws.cs) | After each of a row of edits in one session, every message, key and image is what a build from nothing gives that generates code in order. The session begins with the pieces of another one. Five plants must each fail it: inlining replayed without call counts, an emission key without table values, the key of a checked body without what its names mean, a function looked at only once for calls that fold, and comments kept whatever the imports offer |
-| [`front/one-declaration`](../bootstrap/Laws/PiecesLaws.cs) | With each body of std and the worlds touched, each declaration removed and each declared number raised in turn, the check says and makes what a check from nothing does |
+| [`build/one-function`](../bootstrap/Laws/PiecesLaws.cs) | After each of a row of edits in one session, every message, key and image is what a build from nothing gives that generates code in order. The session begins with the pieces of another one. |
+| [`front/one-declaration`](../bootstrap/Laws/PiecesLaws.cs) | With bodies of std and the worlds touched, declarations removed and declared numbers raised, one at a time, the check says and makes what a check from nothing does |
 
 ## 2. The plan's bytes
 
