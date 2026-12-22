@@ -264,7 +264,7 @@ positional fn worked(
   }
   if a.gives == .number and b.gives == .number { return folded(&c, op, mode, a, b, node) }
   let range = if fits or c.tries then made else if mode == .saturate then made.saturate(full) else full
-  let ease = if own.checks and mode == .wrap then .always
+  let ease = if own.checks and (mode == .wrap or (want.mode == .wrap and c.fails)) then .always
       else if op == .shift_right and b.gives == .number then .always
       else if own.checks and mode == .saturate then .asked
       else own.ease
@@ -275,7 +275,13 @@ positional fn worked(
   if op == .remainder and kind.is_signed() and (x.low < 0 or y.low <= 0) {
     c.outside("integer remainder with possibly negative operands in the function body")
   }
-  if not own.divides and not own.shifts and mode != .saturate { return Operators.work(&c, what, a, b) }
+  if not own.divides and not own.shifts and mode != .saturate {
+    let sum = Operators.work(&c, what, a, b)
+    if own.checks and want.mode == .wrap {
+      if let known = &c.draft.about.items[sum.value] { known.is_free = true }
+    }
+    return sum
+  }
   let p = Operators.held(&c, a)
   let q = Operators.held(&c, b)
   let reads = stack([u32; 2])

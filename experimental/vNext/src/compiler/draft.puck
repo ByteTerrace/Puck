@@ -33,6 +33,7 @@ export struct Known {
   counts: bool = false  /// Whether it is the counter of a loop.
   fits: bool = false    /// Whether its step wraps only since it may run where nobody asked for it.
   is_cut: bool = false  /// Whether it is a constant that a `wrap` or a `sat` gave.
+  is_free: bool = false  /// Whether it is a sum that a `wrap` asks nothing of, also where it is known to fit.
   placed: bool = false  /// Whether it went to a place with a type, which says how wide it is.
   ask: u32 = 0    /// What `Learned` knows of a condition by, or 0.
   seen: u32 = 0   /// How much `Learned` knew when it last worked out [range].
@@ -310,9 +311,11 @@ positional fn is_for(d: &Draft, at: u32, own: u32, value: u32, all: [u32]) -> bo
 }
 
 // Whether the checker written in C# gives what the step [at] makes a name where an `else` stands around.
-positional fn is_kept(d: &Draft, at: u32) -> bool {
+export positional fn is_kept(d: &Draft, at: u32) -> bool {
   let step = d.code.step(at)
-  if step.op == .add or step.op == .subtract or step.op == .multiply { return is_exact(step) }
+  if step.op == .add or step.op == .subtract or step.op == .multiply {
+    return (is_exact(step) or step.mode == .saturate) and not d.known(d.code.result(at)).is_free
+  }
   if step.op == .divide or step.op == .remainder or step.op == .shift_left { return true }
   if step.op == .shift_right { return d.code.step(d.code.maker(d.code.read_at(at, 1))).op != .constant }
   return works(&d, at)

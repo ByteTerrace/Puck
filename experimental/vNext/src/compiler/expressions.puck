@@ -577,6 +577,7 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   var own = want
   own.several = text == "~"
   own.exact = want.exact and text != "~"
+  let before = c.draft.here()
   let a = expression(&c, inner, own)
   if Lanes.is_one(&c, a) {
     let one = Lanes.opened(&c, a)
@@ -598,7 +599,7 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   }
   if a.gives == .whole { return c.number(.none, sat(0 - a.range.low), a.after) }
   if a.kind.is_fixed() { return Fixed.signed(&c, .negate, a, node) }
-  var zero = c.number(a.kind, 0, a.after)
+  let zero = c.number(a.kind, 0, if c.fails then a.after else before)
   return Natives.marked(&c, Numbers.operate(&c, .subtract, zero, a, want, node), a.is_cut)
 }
 
@@ -2095,6 +2096,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   let asks = c.fails and (to.counts or to.total > 0)
   let first = c.given.count
   let mark = c.draft.here()
+  let steps = c.draft.code.steps.count
   c.cuts = false
   for nth in 0..to.params.count {
     let param = c.params.get(wrap(to.params.at + nth)) else { break }
@@ -2123,7 +2125,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
       sat(nearer += ahead(&c, found, own, k, term & Checking.is_less != 0))
     }
   }
-  if c.fails { settle(&c, from) }
+  if c.fails { settle(&c, from, steps) }
   Rounds.count(&c, at)
   for nth in 0..(if asks then to.params.count else 0) {
     let param = c.params.get(wrap(to.params.at + nth)) else { break }
@@ -2177,19 +2179,20 @@ positional fn given_call(c: &Checking.Checking, callee: u32, node: u32) -> Check
   return if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, gives, made, step)
 }
 
-// Works out the addresses among the arguments from [from] on behind what others of them read.
-positional fn settle(c: &Checking.Checking, from: u32) {
+// Works out the addresses among the arguments from [from] on, by steps from [first] on, behind what others of them
+// read or have a variable for.
+positional fn settle(c: &Checking.Checking, from: u32, first: u32) {
   let code = &c.draft.code
   let end = c.args.count
   for nth in from..max(from, end) {
     let step = code.maker(c.args.get(nth) else nowhere)
-    if code.step(step).op != .offset or code.place(step).region != c.draft.region { continue }
+    if step < first or code.step(step).op != .offset or code.place(step).region != c.draft.region { continue }
+    let value = code.result(step)
     var last = nowhere
     var one = code.place(step).after
     while one != nowhere bound nowhere {
-      let op = code.step(one).op
-      if op == .load { last = one }
-      if op != .load and op != .offset and op != .constant and op != .nothing { break }
+      if any(for read in code.reads(one) { read == value }) { break }
+      if code.step(one).op == .select or c.draft.is_kept(one) { last = one }
       one = code.place(one).after
     }
     if last == nowhere { continue }
@@ -2416,12 +2419,42 @@ positional fn uncounted(c: &Checking.Checking, node: u32, exact: bool) -> Checki
     Elses.compare(&c, .at_most, c.number(found.kind, 0, found.after), found)
     found = again(&c, found)
   }
+  if c.fails and found.gives == .value and found.fresh and not is_linear(&c, found.value) {
+    let _ = c.draft.constant_after(found.after, found.kind, 0, c.labels.c)
+  }
   let index = Elses.within(&c, found, Bounds.full(.u64))
   if not c.range(index).within(Bounds.full(.u64)) {
     let own = c.unproved(.index_of_0_or_more, index, node)
     return if own.kind == .u64 then own else c.unproved(.none, c.number(.u64, 0, index.after), node)
   }
   return index
+}
+
+// Whether [value] is another one, or that and a number more or less. A variable is made for an index that is not.
+positional fn is_linear(c: &Checking.Checking, value: u32) -> bool {
+  let code = &c.draft.code
+  var at = value
+  while true bound nowhere {
+    let maker = code.maker(at)
+    let step = code.step(maker)
+    let sums = step.op == .add or step.op == .subtract
+    if sums and step.mode == .proved {
+      let is_plus = code.step(code.maker(code.read_at(maker, 1))).op == .constant
+      if not is_plus and (step.op == .subtract or code.step(code.maker(code.read_at(maker, 0))).op != .constant) {
+        return false
+      }
+      at = code.read_at(maker, if is_plus then 0 else 1)
+    } else if step.op == .convert {
+      at = code.read_at(maker, 0)
+    } else {
+      return code.step(maker).region != 0
+          or step.op == .nothing
+          or step.op == .call
+          or step.op == .load
+          or step.op == .constant
+    }
+  }
+  return false
 }
 
 // Adds [times] times what [node] is to the strides of a place, and to the number that is returned. That is none if
@@ -2878,7 +2911,9 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
     return Records.made(&c, to.type, parts)
   }
   if found.gives == .place and c.row(found.type).is.form == .view { found = Places.read(&c, found, from) }
-  if found.type == to.type and found.gives == .parts { return found }
+  if found.type == to.type and found.gives == .parts {
+    return if c.keeps then Optionals.stored(&c, found) else found
+  }
   let was_kept = found.gives == .parts and not Records.is_eager(&c, found)
   let all = Places.seen(&c, standing(&c, found))
   let writes = want.marks & .writes != .none
