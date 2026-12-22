@@ -1,0 +1,587 @@
+/// Arithmetic on what expressions give: which type two numbers meet in, what an operator makes of them, and whether
+/// that is proved to fit. All of it is about numbers that were found already, so nothing here looks at the tree.
+/// `Fixed` has the operators of fixed-point numbers.
+module Numbers
+import Bounds
+import Checking
+import Draft
+import Edited
+import Fixed
+import Kinds
+import Learned
+import Names
+import Pir
+import Operators
+
+const nowhere: u32 = Pir.nowhere
+
+// The types that numbers meet in where neither of theirs holds both, the first that does: from those of signed
+// numbers, and from all others.
+const meeting_places: [[Kinds.Kind; 4]; 2] = [[.u64, .i64, .u128, .i128], [.i64, .u64, .i128, .u128]]
+
+/// The first of these types that holds all of [range], or none.
+export positional fn wider(signed: bool, range: Bounds.Range) -> Kinds.Kind {
+  for kind in meeting_places[if signed then 1 else 0] { if range.within(Bounds.full(kind)) { return kind } }
+  return .none
+}
+
+/// The type that [a] and [b] are both worked out in where an operator gives what numbers without an end would.
+export positional fn meeting(c: &Checking.Checking, a: Checking.Found, b: Checking.Found) -> Kinds.Kind {
+  let x = c.range(a)
+  let y = c.range(b)
+  if a.kind == b.kind or y.within(Bounds.full(a.kind)) { return a.kind }
+  if x.within(Bounds.full(b.kind)) { return b.kind }
+  return wider(a.kind.is_signed() and b.kind.is_signed(), x.join(y))
+}
+
+// ---- Operators
+
+// What an operator of two numbers is, beside its name.
+struct Sort {
+  op: Pir.Op
+  checks: bool = false   // Whether it can leave its type.
+  divides: bool = false
+  shifts: bool = false
+  ease: Checking.Ease = .always
+  early: bool = false
+}
+
+const sorts: [Sort] = [
+  Sort(op = .add, checks = true, ease = .early, early = true),
+  Sort(op = .subtract, checks = true, ease = .early, early = true),
+  Sort(op = .multiply, checks = true, ease = .asked),
+  Sort(op = .divide, divides = true, ease = .asked),
+  Sort(op = .remainder, divides = true, ease = .asked),
+  Sort(op = .shift_left, shifts = true, ease = .asked),
+  Sort(op = .shift_right, shifts = true, ease = .asked)
+]
+
+positional fn sort(op: Pir.Op) -> Sort {
+  for one in sorts { if one.op == op { return one } }
+  return Sort(op = op)
+}
+
+/// The operator [op] of two numbers whose types are known, as [want] asks. [node] is where it stands.
+export positional fn operate(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  left: Checking.Found,
+  right: Checking.Found,
+  want: Checking.Want,
+  node: u32,
+) -> Checking.Found {
+  if not c.goes_on() { return Checking.Found() }
+  if left.gives == .nothing or right.gives == .nothing {
+    c.stop("an operand without a value", node)
+    return Checking.Found()
+  }
+  if left.kind.is_fixed() or right.kind.is_fixed() { return Fixed.operate(&c, op, left, right, want, node) }
+  if not left.kind.is_integer() or not right.kind.is_integer() {
+    c.stop("operators of other values", node)
+    return Checking.Found()
+  }
+  var a = left
+  var b = right
+  let own = sort(op)
+  if want.exact {
+    let both = meeting(&c, a, b)
+    if both == .none {
+      c.stop("numbers of more than 128 bits", node)
+      return Checking.Found()
+    }
+    a = Operators.into(&c, a, both)
+    b = Operators.into(&c, b, both)
+  } else if own.shifts {
+    if c.range(b).within(Bounds.full(a.kind)) { b = Operators.into(&c, b, a.kind) }
+  } else {
+    let both = common(&c, a, b)
+    a = both.a
+    b = both.b
+  }
+  if a.kind != b.kind and not own.shifts {
+    c.stop("not proved: operands of one type", node)
+    return Checking.Found()
+  }
+  return whole(&c, op, a, b, want, node)
+}
+
+/// Two numbers of one type.
+export positional struct Both { a: Checking.Found b: Checking.Found }
+
+/// [a] and [b] in the type of the one that can hold all that the type of the other can, if one can.
+export positional fn common(c: &Checking.Checking, a: Checking.Found, b: Checking.Found) -> Both {
+  if a.kind == b.kind or not a.kind.is_integer() or not b.kind.is_integer() { return (a, b) }
+  if Bounds.full(b.kind).within(Bounds.full(a.kind)) { return (a, Operators.into(&c, b, a.kind)) }
+  if Bounds.full(a.kind).within(Bounds.full(b.kind)) { return (Operators.into(&c, a, b.kind), b) }
+  return (a, b)
+}
+
+// Whether the sum [op] of [a] and [b] can be worked out by a formula for [Bounds.result] that says less than all.
+positional fn exactly(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: Checking.Found) -> Bounds.Range {
+  let made = Bounds.result(op, c.range(a), c.range(b))
+  let it = middle(&c, op, a, b)
+  if it.low != nowhere {
+    let ends = Bounds.between(
+      c.learned.range(&c.draft, it.low).low,
+      sat(c.learned.range(&c.draft, it.high).high - it.less),
+    )
+    return made.meet(ends)
+  }
+  if a.gives != .value or b.gives != .value { return made }
+  if op == .multiply and a.value == b.value { return made.meet(Bounds.between(0, greatest(i256))) }
+  return if op == .subtract then made.meet(c.learned.apart(&c.draft, a.value, b.value)) else made
+}
+
+// The numbers that a middle lies between, if [low] is there, and how much less than [high] it is.
+positional struct Middle { low: u32 high: u32 less: i256 }
+
+const no_middle: Middle = Middle(nowhere, nowhere, 0)
+
+// The middle that [op] makes, as `low + (high - low) / k` or `(low + high) / 2` of numbers that are not negative.
+positional fn middle(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: Checking.Found) -> Middle {
+  if a.gives != .value { return no_middle }
+  if op == .add { return if b.gives == .value then spread(&c, a.value, b.value) else no_middle }
+  if op != .divide and op != .shift_right { return no_middle }
+  if b.gives != .number or b.range.low != (if op == .divide then 2 else 1) { return no_middle }
+  let maker = c.draft.code.maker(Learned.plain(&c.draft, a.value))
+  let sum = c.draft.code.step(maker)
+  let low = c.draft.code.read_at(maker, 0)
+  let high = c.draft.code.read_at(maker, 1)
+  let is_low = sum.op == .add and sum.mode == .proved and c.learned.range(&c.draft, low).low >= 0
+  if not is_low or c.learned.range(&c.draft, high).low < 0 { return no_middle }
+  return if c.learned.proves(&c.draft, low, 0, high) then between(&c, low, high, true) else between(&c, high, low, true)
+}
+
+// The same for `low + part` or `part + low`, where `part` is a part of what lies between that and a higher number.
+positional fn spread(c: &Checking.Checking, a: u32, b: u32) -> Middle {
+  let code = &c.draft.code
+  for nth in 0..2 {
+    let low = if nth == 0 then a else b
+    let maker = code.maker(Learned.plain(&c.draft, if nth == 0 then b else a))
+    let step = code.step(maker)
+    let by = c.draft.known(code.read_at(maker, 1)).range
+    let least = if step.op == .divide then 1 else 0
+    if (step.op != .divide and step.op != .shift_right) or not by.is_one() or by.low < least { continue }
+    let whole = code.maker(Learned.plain(&c.draft, code.read_at(maker, 0)))
+    let from = Learned.plain(&c.draft, code.read_at(whole, 1))
+    let step_ = code.step(whole)
+    if step_.op != .subtract or step_.mode != .proved or from != Learned.plain(&c.draft, low) { continue }
+    return between(&c, low, code.read_at(whole, 0), by.low > least)
+  }
+  return no_middle
+}
+
+// What lies between [low] and [high], if they are known to stand in that order. A true part of the way between two that
+// differ does not reach the end.
+positional fn between(c: &Checking.Checking, low: u32, high: u32, parts: bool) -> Middle {
+  if not c.learned.proves(&c.draft, low, 0, high) { return no_middle }
+  return Middle(low, high, if parts and c.learned.proves(&c.draft, low, 1, high) then 1 else 0)
+}
+
+// The operator [op] of two whole numbers of one type, and what is known of its result beside them.
+positional fn whole(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  want: Checking.Want,
+  node: u32,
+) -> Checking.Found {
+  let ends = middle(&c, op, a, b)
+  let found = worked(&c, op, a, b, want, node)
+  if ends.low != nowhere and found.gives == .value {
+    c.learned.learn(&c.draft, ends.low, 0, found.value)
+    c.learned.learn(&c.draft, found.value, ends.less, ends.high)
+  }
+  return found
+}
+
+positional fn worked(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  left: Checking.Found,
+  right: Checking.Found,
+  want: Checking.Want,
+  node: u32,
+) -> Checking.Found {
+  var a = left
+  var b = right
+  let own = sort(op)
+  let count = c.range(b)
+  if op == .shift_right
+      and want.exact
+      and count.low >= 0
+      and count.high < 127
+      and count.high >= i256(Operators.width(a.kind)) {
+    let signed = a.kind.is_signed()
+    let wide: Kinds.Kind = if count.high < 32 then (if signed then .i32 else .u32)
+        else if count.high < 64 then (if signed then .i64 else .u64)
+        else if signed then .i128
+        else .u128
+    a = Operators.into(&c, a, wide)
+    b = Operators.into(&c, b, wide)
+  }
+  let kind = a.kind
+  let full = Bounds.full(kind)
+  let x = c.range(a)
+  let y = c.range(b)
+  if own.shifts and not y.within(Bounds.between(0, i256(Operators.width(kind)) - 1)) {
+    return c.unproved("not proved: the count of a shift", a, node)
+  }
+  if own.divides and not y.excludes_zero() {
+    return c.unproved("not proved: a divisor other than zero", a, node)
+  }
+  // The least number of a signed type has no opposite there.
+  let flips = own.divides and kind.is_signed() and x.low == full.low and y.low <= -1 and y.high >= -1
+  if flips and not want.exact {
+    return c.unproved("not proved: a division that fits", a, node)
+  }
+  let made = exactly(&c, op, a, b)
+  if want.exact and want.mode == .proved and not c.tries and (flips or not made.within(full)) {
+    let all = if flips then made.join(Bounds.exactly(sat(0 - full.low))) else made
+    let wide = wider(kind.is_signed(), x.join(y).join(all))
+    if wide == .none {
+      c.stop("numbers of more than 128 bits", node)
+      return a
+    }
+    let p = Operators.into(&c, a, wide)
+    let q = Operators.into(&c, b, wide)
+    if p.gives == .number and q.gives == .number { return folded(&c, op, .proved, p, q, node) }
+    let found = Operators.work(&c, Operators.Made(op = op, range = made, ease = own.ease, early = own.early), p, q)
+    return if made.within(full) then Operators.into(&c, found, kind) else found
+  }
+  var mode: Pir.Mode = .proved
+  if not made.within(full) and (own.checks or op == .shift_left) {
+    mode = if op == .shift_left then .wrap else want.mode
+  }
+  if mode == .proved and own.checks and not made.within(full) and not c.tries {
+    c.stop("not proved: a sum in its type", node)
+    return a
+  }
+  if a.gives == .number and b.gives == .number { return folded(&c, op, mode, a, b, node) }
+  let range = if made.within(full) or c.tries then made else if mode == .saturate then made.saturate(full) else full
+  let ease = if own.checks and mode == .wrap then .always
+      else if op == .shift_right and b.gives == .number then .always
+      else if own.checks and mode == .saturate then .asked
+      else own.ease
+  let what = Operators.Made(op = op, mode = mode, range = range, ease = ease, early = own.early and mode == .proved)
+  if op == .divide and kind.is_signed() and y.low <= 0 and y.high >= -1 {
+    c.outside("signed division when the divisor range includes `-1` and `0` in the function body")
+  }
+  if op == .remainder and kind.is_signed() and (x.low < 0 or y.low <= 0) {
+    c.outside("integer remainder with possibly negative operands in the function body")
+  }
+  if not own.divides and not own.shifts and mode != .saturate { return Operators.work(&c, what, a, b) }
+  let p = Operators.held(&c, a)
+  let q = Operators.held(&c, b)
+  let reads = stack([u32; 2])
+  reads[0] = p.value
+  if own.divides or own.shifts {
+    reads[1] = Operators.proved(&c, q, true, nowhere)
+    if own.divides and kind.is_signed() and ((y.low <= -1 and y.high >= -1) or x.low >= 0) {
+      reads[0] = Operators.proved(&c, p, true, nowhere)
+    }
+  } else {
+    reads[0] = Operators.proved(&c, p, false, nowhere)
+    reads[1] = Operators.proved(&c, q, false, nowhere)
+  }
+  return Operators.put(&c, what, reads, p, q)
+}
+
+// The number that [op] makes of two that are known.
+positional fn folded(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  mode: Pir.Mode,
+  a: Checking.Found,
+  b: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  let made = Bounds.number(op, a.range.low, b.range.low) else {
+    c.stop("numbers of more than 256 bits", node)
+    return a
+  }
+  let full = Bounds.full(a.kind)
+  let kept = if mode == .saturate then min(max(made, full.low), full.high) else Bounds.cyclic(a.kind, made)
+  return c.number(a.kind, kept, b.after)
+}
+
+/// The comparison [op] of two numbers. Those of different types meet in one that holds both.
+export positional fn compared(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  left: Checking.Found,
+  right: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  var a = left
+  var b = right
+  if not c.goes_on() { return Checking.Found() }
+  if a.kind != b.kind {
+    if not a.kind.is_integer() or not b.kind.is_integer() {
+      c.stop("comparisons of other values", node)
+      return Checking.Found()
+    }
+    let both = meeting(&c, a, b)
+    if both == .none {
+      c.stop("numbers of more than 128 bits", node)
+      return Checking.Found()
+    }
+    if both != a.kind and both != b.kind {
+      c.outside("comparisons that require a wider integer type in the function body")
+    }
+    a = Operators.into(&c, a, both)
+    b = Operators.into(&c, b, both)
+  }
+  if a.kind.is_fixed() {
+    // Beside a stored number a constant is what storing it gives.
+    if a.gives == .number and not b.is_formula { a.is_formula = false }
+    if b.gives == .number and not a.is_formula { b.is_formula = false }
+    let _ = Fixed.stored(&c, a, b, node)
+  }
+  if not a.kind.is_integer() and not a.kind.is_fixed() and a.kind != .bool {
+    c.stop("comparisons of other values", node)
+  }
+  if not c.goes_on() { return Checking.Found() }
+  if a.gives == .number and b.gives == .number {
+    return c.number(.bool, if Bounds.holds(op, a.range.low, b.range.low) then 1 else 0, b.after)
+  }
+  let x = Operators.held(&c, a)
+  let y = Operators.held(&c, b)
+  let made = Operators.put(
+    &c,
+    Operators.Made(op = op, range = Bounds.full(.bool), early = true),
+    [x.value, y.value],
+    x,
+    y,
+  )
+  c.learned.ask(&c.draft, made.value, op, x.value, y.value)
+  return made
+}
+
+/// `and` or `or` of two conditions that both are there, or `not` of one.
+export positional fn joined(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: Checking.Found) -> Checking.Found {
+  if op == .complement and a.gives == .number { return c.number(.bool, 1 - clamp(a.range.low, 0, 1), a.after) }
+  let x = Operators.held(&c, a)
+  let y = Operators.held(&c, b)
+  let what = Operators.Made(op = op, range = Bounds.full(.bool))
+  let made = Operators.work(&c, what, x, y)
+  c.learned.ask(&c.draft, made.value, op, x.value, y.value)
+  return made
+}
+
+/// [found] in a place of the type [to], within its limits.
+export positional fn placed(
+  c: &Checking.Checking,
+  found: Checking.Found,
+  to: Checking.Said,
+  node: u32,
+) -> Checking.Found {
+  if not c.goes_on() { return found }
+  let one = settled(&c, found, to.kind, node)
+  // A place takes a whole number that has a name for a fixed-point one. That of an operator may have lost a fraction.
+  let is_whole = to.kind.is_fixed() and one.kind.is_integer() and not one.fresh
+  if is_whole and not Fixed.takes(to.kind, c.range(one)) {
+    c.stop("not proved: a value of the type of its place", node)
+    return one
+  }
+  let own = if is_whole then Fixed.converted(&c, one, to.kind, node) else one
+  if own.kind != to.kind and not (own.kind.is_integer() and to.kind.is_integer()) {
+    c.stop("not proved: a value of the type of its place", node)
+    return own
+  }
+  let range = c.range(own)
+  if own.kind != to.kind and not range.within(Bounds.full(to.kind)) {
+    var fits = own
+    fits.kind = to.kind
+    fits.type = to.type
+    return c.unproved("not proved: a value that fits its place", fits, node)
+  }
+  if not range.within(to.limits) and not c.tries {
+    return c.unproved("not proved: a value within the limits of its place", own, node)
+  }
+  return Operators.into(&c, own, to.kind)
+}
+
+/// Whether [found] is a number without a type.
+export positional fn is_bare(found: Checking.Found) -> bool { return found.gives == .whole or found.gives == .fraction }
+
+/// [found] with the type [kind], if it is a number without one.
+export positional fn settled(
+  c: &Checking.Checking,
+  found: Checking.Found,
+  kind: Kinds.Kind,
+  node: u32,
+) -> Checking.Found {
+  if not is_bare(found) { return found }
+  if kind.is_fixed() { return Fixed.number(&c, found, kind, node) }
+  if not kind.is_integer() or found.gives == .fraction {
+    c.stop("not proved: a number of its type", node)
+    return found
+  }
+  if not found.range.within(Bounds.full(kind)) {
+    c.stop("not proved: a number of its type", node)
+    return found
+  }
+  return c.number(kind, found.range.low, found.after)
+}
+
+/// [found] beside a value of [kind], where operators give what numbers without an end would: one that is too large for
+/// that type has the first that holds it.
+export positional fn beside(
+  c: &Checking.Checking,
+  found: Checking.Found,
+  kind: Kinds.Kind,
+  node: u32,
+) -> Checking.Found {
+  if found.gives != .whole or not kind.is_integer() or found.range.within(Bounds.full(kind)) {
+    return settled(&c, found, kind, node)
+  }
+  return settled(&c, found, wider(kind.is_signed(), found.range), node)
+}
+
+/// What `kind(...)` makes of [a], with [mode] for what does not fit.
+export positional fn converted(
+  c: &Checking.Checking,
+  a: Checking.Found,
+  kind: Kinds.Kind,
+  mode: Pir.Mode,
+  node: u32,
+) -> Checking.Found {
+  if a.kind.is_fixed() or kind.is_fixed() { return Fixed.converted(&c, a, kind, node) }
+  if not c.goes_on() or a.kind == kind { return a }
+  if a.kind == .bool and kind.is_integer() {
+    let one = c.draft.constant(kind, 1, c.labels.c)
+    let zero = c.draft.constant(kind, 0, c.labels.c)
+    let what = Operators.Made(op = .select, range = Bounds.between(0, 1), early = true)
+    let x = Operators.held(&c, a)
+    return Operators.put(&c, what, [x.value, one, zero], x, Checking.Found())
+  }
+  if not a.kind.is_integer() or not kind.is_integer() {
+    c.stop("conversions of other values", node)
+    return a
+  }
+  let full = Bounds.full(kind)
+  let range = c.range(a)
+  if a.gives == .number {
+    if range.within(full) or mode == .wrap { return c.number(kind, Bounds.cyclic(kind, a.range.low), a.after) }
+  }
+  if Bounds.full(a.kind).within(full) { return Operators.convert(&c, .convert, a, kind, range) }
+  if range.within(full) { return Operators.convert(&c, .wrap, a, kind, range) }
+  if mode == .wrap { return Operators.convert(&c, .wrap, a, kind, full) }
+  if mode == .saturate { return Operators.convert(&c, .narrow, a, kind, range.saturate(full)) }
+  var fits = a
+  fits.kind = kind
+  fits.type = c.plain(kind)
+  return c.unproved("not proved: a number that fits the type it is converted to", fits, node)
+}
+
+/// [value] held between [low] and [high], which are of its type.
+export positional fn limited(
+  c: &Checking.Checking,
+  value: Checking.Found,
+  low: Checking.Found,
+  high: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  if not value.kind.is_integer() { c.stop("formulas", node) }
+  if not c.goes_on() { return value }
+  let x = c.range(value)
+  let from = c.range(low)
+  let to = c.range(high)
+  let known = low.gives == .number and high.gives == .number
+  if not from.is_empty() and not to.is_empty() and from.high > to.low {
+    if known
+        or low.gives != .value
+        or high.gives != .value
+        or not c.learned.proves(&c.draft, low.value, 0, high.value) {
+      return c.unproved("not proved: limits in their order", value, node)
+    }
+  }
+  if known and x.within(Bounds.between(from.high, to.low)) { return value }
+  let range = Bounds.result(.least, Bounds.result(.greatest, x, from), to)
+  let a = Operators.held(&c, value)
+  let b = Operators.held(&c, low)
+  let d = Operators.held(&c, high)
+  let what = Operators.Made(op = .clamp, range = range, ease = if known then .always else .asked)
+  var made = Operators.put(&c, what, [a.value, b.value, d.value], a, b)
+  if d.ease != .always { made.ease = .asked }
+  return made
+}
+
+/// The smaller or the greater of two, by [op]. A number that the other one never crosses is left out.
+export positional fn extreme(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  left: Checking.Found,
+  right: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  if not c.goes_on() { return left }
+  let both = common(&c, left, right)
+  let a = both.a
+  let b = both.b
+  if a.kind.is_fixed() { return Fixed.extreme(&c, op, a, b, node) }
+  if a.kind != b.kind or not a.kind.is_integer() {
+    c.stop("not proved: operands of one type", node)
+    return a
+  }
+  if idles(&c, op, a, b) { return a }
+  if idles(&c, op, b, a) { return b }
+  return Operators.work(
+    &c,
+    Operators.Made(op = op, range = Bounds.result(op, c.range(a), c.range(b)), ease = .always, early = true),
+    a,
+    b,
+  )
+}
+
+positional fn idles(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, limit: Checking.Found) -> bool {
+  let range = c.range(a)
+  return limit.gives == .number
+      and (if op == .least then range.high <= limit.range.low else range.low >= limit.range.high)
+}
+
+/// [a] without its sign.
+export positional fn absolute(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
+  let range = c.range(a)
+  if a.kind.is_fixed() { return Fixed.signed(&c, .absolute, a, node) }
+  if not a.kind.is_signed() or not a.kind.is_integer() {
+    c.stop("not proved: a signed number", node)
+    return a
+  }
+  if range.low == Bounds.full(a.kind).low {
+    return c.unproved("not proved: a number that has an opposite", a, node)
+  }
+  if a.gives == .number and c.function == nowhere {
+    return c.number(a.kind, max(a.range.low, sat(0 - a.range.low)), a.after)
+  }
+  let low = if range.low >= 0 then range.low else if range.high <= 0 then sat(0 - range.high) else 0
+  let made = Bounds.Range(low = low, high = max(range.high, sat(0 - range.low)), nonzero = range.excludes_zero())
+  return Operators.work(&c, Operators.Made(op = .absolute, range = made, ease = .asked), a, Checking.Found())
+}
+
+/// How many bits of [a] are set, or how many zeros stand at one of its ends, by [op].
+export positional fn counted(c: &Checking.Checking, op: Pir.Op, a: Checking.Found) -> Checking.Found {
+  if not c.goes_on() { return a }
+  let range = c.range(a)
+  let most = i256(Operators.width(a.kind))
+  let some = range.excludes_zero()
+  let least_bits = bit_length(if some then max(range.low, 1) else range.low)
+  let most_bits = bit_length(range.high)
+  let made = if op == .count_ones then Bounds.between(if some then 1 else 0, most_bits)
+      else if op == .leading_zeros then Bounds.between(most - most_bits, most - least_bits)
+      else Bounds.between(0, if some then most_bits - 1 else most)
+  if a.gives == .number {
+    let bits = Bounds.bits(a.kind, a.range.low)
+    let zeros = if bits == 0 then most else i256(tzcnt(bits))
+    return c.number(
+      a.kind,
+      if op == .count_ones then i256(popcount(bits)) else if op == .leading_zeros then most - most_bits else zeros,
+      a.after,
+    )
+  }
+  return Operators.work(&c, Operators.Made(op = op, range = made), a, Checking.Found())
+}
+
+positional fn bit_length(of: i256) -> i256 in 0..=128 { return 128 - lzcnt(wrap(u128(max(of, 0)))) }

@@ -1,0 +1,57 @@
+/// Ways through a function, and what each of them knows: a condition says something of its numbers in the code behind
+/// it and, turned around, in what follows a way that leaves.
+module Ways
+
+/// What is left of [n] after [taken], or 0. The way out says that the rest fits.
+export fn left(n: u32, taken: u32) -> u32 {
+  if taken > n { return 0 }
+  return n - taken
+}
+
+/// How far [a] and [b] lie from each other.
+export fn apart(a: u32, b: u32) -> u32 { return if a < b then b - a else a - b }
+
+/// 1, 0 or -1, as [a] is greater than [b], the same, or less.
+export fn order(a: i32, b: i32) -> i32 in -1..=1 {
+  if a > b { return 1 }
+  if a == b { return 0 }
+  return -1
+}
+
+/// [n] over [by], or 0 where nothing can be divided.
+fn shared(n: u32, by: u32) -> u32 {
+  if by == 0 or n == 0 { return 0 }
+  return n / by
+}
+
+/// Whether [year] has a day more.
+export fn leaps(year: u32) -> bool { return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0) }
+
+/// A price of [each] for [count], less for many.
+fn price(each: u32 in 0..=1000, count: u32 in 0..=1000) -> u32 in 0..=1000000 {
+  var all = each * count
+  if count >= 100 {
+    all -= all / 10
+  } else if count >= 10 and all > 50 {
+    all -= 5
+  } else {
+    all = min(all, 9999)
+  }
+  return all
+}
+
+/// Below [most], whatever [n] is, since every way sees to that.
+fn below(n: i32, most: i32 in 1..=64) -> i32 in 0..64 {
+  if not (n >= 0 and n < most) { return 0 }
+  var kept = n
+  if kept & 1 != 0 { kept -= 1 }
+  return kept
+}
+
+example { left(n = 3, taken = 5) == 0 and left(n = 5, taken = 3) == 2 }
+example { apart(a = 3, b = 5) == 2 and apart(a = 5, b = 3) == 2 }
+example { order(a = 1, b = 2) == -1 and order(a = 2, b = 2) == 0 and order(a = 3, b = 2) == 1 }
+example { shared(n = 7, by = 2) == 3 and shared(n = 7, by = 0) == 0 }
+example { leaps(year = 2024) and leaps(year = 2000) and not leaps(year = 1900) }
+example { price(each = 10, count = 200) == 1800 and price(each = 10, count = 10) == 95 }
+example { below(n = 7, most = 8) == 6 and below(n = 8, most = 8) == 0 }

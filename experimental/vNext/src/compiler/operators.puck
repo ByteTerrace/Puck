@@ -1,0 +1,175 @@
+/// The steps that work expressions out: what a number becomes when a step reads it, the conversions between the types
+/// of whole numbers, and what each step is worth. What an operator gives is said by those who ask, as [Made].
+///
+/// A step is only put here, by [put], [convert] and [held]. A number that is known costs none until a step reads it.
+module Operators
+import Bounds
+import Checking
+import Edited
+import Kinds
+import Pir
+import Steps
+
+const nowhere: u32 = Pir.nowhere
+
+/// How many bits a number of [kind] has.
+export positional fn width(kind: Kinds.Kind) -> u32 { return 8 * kind.bytes() }
+
+/// What an operator is made of: the step itself, what [Draft.hoist] may do with it, and whether its operands have to be
+/// proved to lie where they do, for a processor that asks for more than the type says.
+export struct Made {
+  op: Pir.Op
+  mode: Pir.Mode = .proved
+  kind: Kinds.Kind = .none  /// Which type it gives, for one that [Steps.all] does not tell that of.
+  range: Bounds.Range
+  /// What it is worth if its operands are worth all, and whether it can be [Checking.Ease.early] where they are.
+  ease: Checking.Ease = .always
+  early: bool = false
+}
+
+/// [a] as a value: a number gets a step that gives it, where its own code ends.
+export positional fn held(c: &Checking.Checking, a: Checking.Found) -> Checking.Found {
+  if a.gives != .number { return a }
+  var made = a
+  made.after = c.draft.constant_after(a.after, a.kind, a.range.low, c.labels.c)
+  made.gives = .value
+  made.value = c.draft.code.result(made.after)
+  return made
+}
+
+// What an operator is worth, of [a] and [b] on what its operands are.
+positional fn worth(of: Made, a: Checking.Ease, b: Checking.Ease) -> Checking.Ease {
+  if a == .always and b == .always { return of.ease }
+  return if of.early and a != .asked and b != .asked then .early else .asked
+}
+
+/// Puts the step of an operator of one to three operands, which are there as values, and says where a conversion of the
+/// first two would go.
+export positional fn put(
+  c: &Checking.Checking,
+  made: Made,
+  reads: [u32],
+  a: Checking.Found,
+  b: Checking.Found,
+) -> Checking.Found {
+  let step = Steps.all[wrap(u8(made.op) - 1)] else { return a }
+  let one = c.draft.code.type(reads[0] else 0)
+  let type = if step.gives == .said then Pir.single(kind = made.kind)
+      else Steps.given(step.gives, one, c.draft.code.type(reads[1] else 0))
+  let value = c.draft.put(Pir.Step(op = made.op, mode = made.mode), reads, type, made.range, c.labels.t)
+  if let known = &c.draft.about.items[value] {
+    known.ends = (a.after, b.after)
+    known.fresh = (if a.fresh then 1 else 0) | (if b.fresh then 2 else 0)
+  }
+  var found = c.value(value, c.plain(type.kind), c.draft.code.maker(value))
+  found.fresh = true
+  found.ease = worth(made, a.ease, b.ease)
+  return found
+}
+
+/// The same for one or two operands that need nothing but to be there.
+export positional fn work(c: &Checking.Checking, made: Made, a: Checking.Found, b: Checking.Found) -> Checking.Found {
+  let x = held(&c, a)
+  let y = held(&c, b)
+  return if b.gives == .nothing then put(&c, made, [x.value], x, y) else put(&c, made, [x.value, y.value], x, y)
+}
+
+/// The type [kind] for [a], which it holds. A sum of narrow numbers is worked out in the wider type instead, since a
+/// register holds its operands already.
+export positional fn into(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) -> Checking.Found {
+  if a.kind == kind or not c.goes_on() { return a }
+  if a.gives == .number { return c.number(kind, a.range.low, a.after) }
+  if a.gives != .value { return a }
+  if a.fresh and is_narrow(&c, a.value, kind) {
+    widen(&c, a.value, kind)
+    var same = a
+    same.kind = kind
+    same.type = c.plain(kind)
+    return same
+  }
+  return convert(&c, cast(a.kind, kind), a, kind, c.range(a))
+}
+
+// What turns a number of [from] into the same one of [to].
+positional fn cast(from: Kinds.Kind, to: Kinds.Kind) -> Pir.Op {
+  return if (from.is_signed() and not to.is_signed()) or width(from) >= width(to) then .wrap else .convert
+}
+
+// Whether [value] is a sum that is worked out in the type [to] as well.
+positional fn is_narrow(c: &Checking.Checking, value: u32, to: Kinds.Kind) -> bool {
+  let step = c.draft.code.step(c.draft.code.maker(value))
+  let from = c.draft.code.type(value).kind
+  let sums = step.op == .add or step.op == .subtract or step.op == .multiply
+  return sums
+      and step.mode == .proved
+      and from.is_integer()
+      and width(from) < 32
+      and (width(to) == 32 or width(to) == 64)
+      and Bounds.full(from).within(Bounds.full(to))
+}
+
+positional fn widen(c: &Checking.Checking, sum: u32, kind: Kinds.Kind) {
+  c.widens.clear()
+  c.kept.push(&c.widens, sum)
+  while c.widens.count > 0 bound nowhere {
+    let value = c.widens.pop() else { return }
+    let known = c.draft.known(value)
+    let at = c.draft.code.maker(value)
+    let reads = stack([u32; 2])
+    for nth in 0..2 { reads[nth] = c.draft.code.read_at(at, nth) }
+    for nth in 0..2 {
+      let part = reads[nth]
+      let fresh = known.fresh & (1u32 << nth) != 0
+      if fresh and c.draft.code.step(c.draft.code.maker(part)).op == .constant {
+        c.draft.become(part, kind)
+      } else if fresh and is_narrow(&c, part, kind) {
+        c.kept.push(&c.widens, part)
+      } else {
+        let found = c.value(part, 0, if nth == 0 then known.ends.x else known.ends.y)
+        reads[nth] = convert(&c, cast(found.kind, kind), found, kind, c.range(found)).value
+      }
+    }
+    c.draft.code.set_reads(at, reads)
+    c.draft.retype(value, kind)
+  }
+}
+
+/// Puts the conversion [op] of [a] to [kind] behind the code of [a].
+export positional fn convert(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  kind: Kinds.Kind,
+  range: Bounds.Range,
+) -> Checking.Found {
+  let x = held(&c, a)
+  var from = x.value
+  var after = x.after
+  let own = c.range(x)
+  if op == .wrap and own.within(Bounds.full(kind)) {
+    from = proved(&c, x, false, x.after)
+    if from != x.value { after = c.draft.code.maker(from) }
+  }
+  let value = c.draft.value(Pir.single(kind = kind), range, c.labels.t)
+  let at = c.draft.put_after(after, Pir.Step(op = op), [from], [value])
+  if let known = &c.draft.about.items[value] {
+    known.ends = (x.after, nowhere)
+    known.fresh = if x.fresh then 1 else 0
+  }
+  var found = c.value(value, c.plain(kind), at)
+  found.fresh = true
+  let early = op != .narrow and a.kind.is_integer() and kind.is_integer()
+  found.ease = if early or a.ease == .always then a.ease else .asked
+  return found
+}
+
+/// The value of [a] with a step that says where it lies, if its type says less or [always]. A number needs none. The
+/// step goes behind the step [after], or behind all others where that is [Pir.nowhere].
+export positional fn proved(c: &Checking.Checking, a: Checking.Found, always: bool, after: u32) -> u32 {
+  if a.gives == .number { return held(&c, a).value }
+  if a.fresh and c.draft.code.step(c.draft.code.maker(a.value)).op == .constant { return a.value }
+  let range = c.range(a)
+  if not always and (range.is_empty() or Bounds.full(a.kind).within(range)) { return a.value }
+  if range.is_empty() { c.stop("a value where nothing gets to", 0) }
+  return c.draft.prove(a.value, range, always, after)
+}
