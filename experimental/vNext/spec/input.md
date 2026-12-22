@@ -10,8 +10,7 @@ NodeId   = SHA-256(97-byte SEC1 P-384 public key)
 
 `federation` names the [root key](release.md#0-signatures-and-names). Pad the family
 (1 to 64 UTF-8 bytes without spaces) with zeros. A standalone world has a zero maker
-and draws its nonce once. For local play `puckc run` pads eight random hex digits or
-the 1 to 32 digits of `--seed` on the right with zeros. A [started world](#a-question-that-starts-a-world)
+and draws its nonce once. A [started world](#a-question-that-starts-a-world)
 derives both maker and nonce from the question.
 
 ## 2. `TickInput`
@@ -84,7 +83,7 @@ Only the previous holder signs epoch `e + 1`, naming its last checkpoint, previo
 A checkpoint describes state after its tick. Reject other versions
 (`INP01`, `NOD16`). The snapshot name is the content digest of
 `tag("puck.save.v1") ‖ world[32] ‖ u64 tick ‖ arena`. With the 53-byte prefix no two checkpoints share a
-snapshot, so that [each can be deleted alone](release.md#installed-worlds-and-replays). `state` covers only the arena.
+snapshot, so that [each can be deleted alone](release.md#installed-worlds-and-replays). `state` is the [state hash](layout.md#9-the-state-hash) (which excludes the 53-byte snapshot prefix).
 
 **Resume.** Load the [boot checkpoint](abi.md#entry-points), its plan and snapshot.
 Adopt its chain and epoch. Continue at `tick + 1`.
@@ -102,8 +101,7 @@ Adopt its chain and epoch. Continue at `tick + 1`.
   The game goes on after the last saved instant. A world whose next tick would come before
   that goes on at the first instant of its rate after it. So does one that a question started,
   one that had stopped, and one with a new rate. Beyond 250 ms of lag, delay every world equally.
-- Resume replay at the next record, skipping past scheduled switches. Device worlds
-  with changed boot plans [switch together](plan.md#4-one-tick-in-order).
+- Resume replay at the next record, skipping past scheduled switches. Each resumed device world with a changed boot plan migrates independently; a refusal leaves only that world stopped on its saved plan ([plan §6](plan.md#6-migration-programs)).
 
 ## 5. Ports
 
@@ -123,8 +121,7 @@ Apply input in [tick order](plan.md#4-one-tick-in-order).
 1. Clear seats and last tick's answers.
 2. Apply routes. A changed binding clears the sampled record and `sender_tick`.
    An open question follows its new route.
-3. Seat [players](#7-devices-and-players). Copy commands, samples with their ticks, and answers.
-4. Run `begin` where due, decide questions in list order, then run tick functions.
+3. Seat [players](#7-devices-and-players). Copy commands, samples with their ticks, askers, and answers.
 
 ### Reading a state field
 
@@ -166,8 +163,7 @@ redeclaration of a port.
    and fill in `asked` at the end of the tick.
 2. At its next instant the deciding world takes questions with `asked > decided`,
    grouped by function. Shuffle each group each tick so no asker always comes first.
-   Use Fisher–Yates with the low 64 bits of XXH3-128 over the deciding world's ID,
-   tick and list index (both `u64`). A new asker gets a row, whose index is `asker`. With no row, wait.
+   Use Fisher–Yates with the first 8 bytes of the canonical big-endian XXH3-128 digest (read as little-endian `u64`, i.e., byte-swapped high 64 bits) over the deciding world's ID, tick and list index (both `u64`). A new asker gets a row, whose index is `asker`. With no row, wait.
 3. A script takes only the first question while idle. Other questions wait even
    if sealed together. Keep `runs` until the tick in which the script returns.
    If an edit stops it, clear `runs` and set `decided` to the question number
@@ -246,23 +242,15 @@ damaged, it does not start, its questions wait, and its entry stays for the day 
 
 ### Handing a thing over
 
-Use a question for a transfer. A sample can skip the tick of the handover.
-In the [meadow](../worlds/meadow/meadow.puck), the receiving world accepts a sheep
-or refuses it. The sender drops its copy only on acceptance. Give the sheep a stable
-identity if a third world follows it. A [player goes along](#players-who-go-over) with their
-device where the receiving world says so. Otherwise they stay with the sender.
-
 The row and question number suppress repeats, and both worlds [resume](#4-lease-and-checkpoint)
 at one instant. Independent rollback on two machines can still lose the sheep
 if the receiver has acknowledged it without saving.
 
 ### Under an edit
 
-The composer checks both ends of a port. [Local play](../bootstrap/Compiler/README.md#playing-worlds)
-offers the plans as [one edit](plan.md#4-one-tick-in-order). Drain decided answers
-without deciding new questions. A running script does not delay the edit.
-Stopped worlds take answers on recovery. A changed question type can lose that answer.
-See [what migrates](layout.md#7-zeroing-and-what-migrations-derive).
+Drain decided answers without deciding new questions; a running script does not delay the edit.
+Stopped worlds take answers on recovery, and a changed question type loses that answer
+([what migrates](layout.md#7-zeroing-and-what-migrations-derive)).
 
 ## 6. Prepare, switch and report
 
@@ -303,7 +291,7 @@ The platform produces events and the tick thread consumes them at tick boundarie
 `u32 capacity` (1024, a power of two), four zero bytes, `u64 written`, `u64 read` and 40 zero bytes.
 Event `n` at `64 + 16 × (n mod capacity)` is `{u16 kind, u16 code, u32 device, i32 value, u32 milliseconds}`.
 Write the event before releasing `written`. Acquire that count before reading and release `read` after consumption
-([memory order](pir.md#34-words-that-threads-share)). Write nothing at zero capacity. A full ring drops ordinary events. Time since open wraps at
+([memory order](pir.md#34-words-that-threads-share)). A full ring drops ordinary events. Time since open wraps at
 2^32 ms and serves only for latency. Device IDs stay constant while connected. Report each pad before its first action
 and once on departure. An axis or button from an unknown pad also signals arrival.
 
@@ -327,7 +315,7 @@ machine, with a device or without one. Only recordings admit seats of other reco
 
 - [`Gamepads.Gamepad`](../src/std/gamepads.puck) has one place. At each tick convert
   the left axes to `fixed64` by [`snorm16`](arithmetic.md#conversions)
-  and map buttons `0x130..0x13f` to bits `code − 0x130`. Omit a resting stick.
+  and map buttons `0x130..0x13f` to bits `code − 0x130`. Omit the command when axes and buttons are all zero.
 - `[Gamepads.Gamepad?; n]` has n places. One without a player, or whose player has no device,
   gives `none`. A connected pad at rest is present. Omit the command only when all are empty.
 
