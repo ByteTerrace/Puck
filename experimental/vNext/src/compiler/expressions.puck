@@ -204,7 +204,7 @@ positional fn deferred(
   node: u32,
 ) -> Checking.Found {
   let kind = c.draft.code.type(local.low).kind
-  if c.range(found).within(Bounds.full(kind)) { return Operators.into(&c, found, kind) }
+  if Bounds.takes(kind, found.kind, c.range(found)) { return Operators.into(&c, found, kind) }
   return never(&c, "not proved: a sum in its type", node)
 }
 
@@ -1167,7 +1167,7 @@ positional fn cut(c: &Checking.Checking, found: Checking.Found, kind: Kinds.Kind
   if Numbers.is_bare(found) or found.gives == .number {
     return c.number(kind, Bounds.cyclic(kind, found.range.low), found.after)
   }
-  if c.range(found).within(Bounds.full(kind)) { return Operators.into(&c, found, kind) }
+  if Bounds.takes(kind, found.kind, c.range(found)) { return Operators.into(&c, found, kind) }
   return Operators.convert(&c, .wrap, found, kind, Bounds.full(kind))
 }
 
