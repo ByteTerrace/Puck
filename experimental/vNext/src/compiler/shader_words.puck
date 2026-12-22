@@ -89,9 +89,10 @@ positional fn say(w: &Writer, to: &Lists.List(u32), code: Spirv.Code, operands: 
 
 // ---- types and constants
 
-// The id of the type or constant that `code` makes of `operands`, among which its own id has the place `own`, 0 for a
-// type and 1 for a constant, and stands as 0. It is written if the module does not have it yet.
-positional fn unique(w: &Writer, code: Spirv.Code, own: u32 in 0..=1, operands: [u32]) -> u32 {
+// The id of the type or constant that `code` makes of `operands`, among which its own id stands as 0: first for a type
+// and second for a constant. It is written if the module does not have it yet.
+positional fn unique(w: &Writer, code: Spirv.Code, operands: [u32]) -> u32 {
+  let own: u32 = if u16(code) < u16(Spirv.Code.constant_true) then 0 else 1
   let n = length(operands)
   let head = code.head(n)
   var hash = hash(head)
@@ -116,35 +117,12 @@ positional fn is_same(words: [u32], at: u32, own: u32, head: u32, operands: [u32
   return true
 }
 
-// Types and constants with one, two, three or four operands.
-positional fn unique_of(
-  w: &Writer,
-  code: Spirv.Code,
-  own: u32 in 0..=1,
-  count: u32 in 1..=4,
-  a: u32,
-  b: u32,
-  c: u32,
-) -> u32 {
-  let operands = stack([u32; 4])
-  if own == 0 {
-    operands[1] = a
-    operands[2] = b
-    operands[3] = c
-  } else {
-    operands[0] = a
-    operands[2] = b
-    operands[3] = c
-  }
-  return w.unique(code, own, operands[0..count])
-}
-
 positional fn integer(w: &Writer, bits: u32, is_signed: bool) -> u32 {
-  return w.unique_of(.type_int, 0, 3, bits, if is_signed then 1 else 0, 0)
+  return w.unique(.type_int, [0, bits, if is_signed then 1 else 0])
 }
 
 positional fn pointer(w: &Writer, storage: u32, type: u32) -> u32 {
-  return w.unique_of(.type_pointer, 0, 3, storage, type, 0)
+  return w.unique(.type_pointer, [0, storage, type])
 }
 
 // A struct, of which each is its own: two of them can differ in their decorations.
@@ -164,31 +142,26 @@ positional fn type_id(w: &Writer, type: Pir.Type) -> u32 {
     let known = if is_signed then w.signed_pair else w.unsigned_pair
     if known != 0 { return known }
     let word = w.integer(64, is_signed)
-    let members = stack([u32; 2])
-    members[0] = word
-    members[1] = word
-    let id = w.struct_of(members)
+    let id = w.struct_of([word, word])
     if is_signed { w.signed_pair = id } else { w.unsigned_pair = id }
     return id
   }
-  let single = if type.kind == .bool then w.unique_of(.type_bool, 0, 1, 0, 0, 0)
-      else if type.kind == .float32 then w.unique_of(.type_float, 0, 2, 32, 0, 0)
+  let single = if type.kind == .bool then w.unique(.type_bool, [0])
+      else if type.kind == .float32 then w.unique(.type_float, [0, 32])
       else w.integer(if bits == 64 then 64 else 32, is_signed or type.kind.is_fixed())
-  return if type.lanes > 1 then w.unique_of(.type_vector, 0, 3, single, type.lanes, 0) else single
+  return if type.lanes > 1 then w.unique(.type_vector, [0, single, type.lanes]) else single
 }
 
 // A single number or truth value.
 positional fn constant(w: &Writer, type: Pir.Type, bits: u64) -> u32 {
   let own = w.type_id(type)
-  if type.kind == .bool {
-    return w.unique_of(if bits != 0 then .constant_true else .constant_false, 1, 2, own, 0, 0)
-  }
-  let long = type.kind.bytes() == 8
-  return w.unique_of(.constant, 1, if long then 4 else 3, own, wrap(bits), wrap(bits >> 32))
+  if type.kind == .bool { return w.unique(if bits != 0 then .constant_true else .constant_false, [own, 0]) }
+  if type.kind.bytes() != 8 { return w.unique(.constant, [own, 0, wrap(bits)]) }
+  return w.unique(.constant, [own, 0, wrap(bits), wrap(bits >> 32)])
 }
 
 // The constant `n` of an `i32`, by which a member of a block is chosen.
-positional fn member(w: &Writer, n: u32) -> u32 { return w.unique_of(.constant, 1, 3, w.integer(32, true), n, 0) }
+positional fn member(w: &Writer, n: u32) -> u32 { return w.unique(.constant, [w.integer(32, true), 0, n]) }
 
 // The id of a value.
 positional fn value_id(w: &Writer, g: &ShaderCode.Graph, v: u32) -> u32 {
@@ -204,7 +177,7 @@ positional fn value_id(w: &Writer, g: &ShaderCode.Graph, v: u32) -> u32 {
     parts[3] = w.constant(single, bits.y)
     if count > 2 { parts[4] = w.constant(single, bits.z) }
     if count > 3 { parts[5] = w.constant(single, bits.w) }
-    return w.unique(.constant_composite, 1, parts[0..count + 2])
+    return w.unique(.constant_composite, parts[0..count + 2])
   }
   return w.named(&w.ids, v)
 }
@@ -222,47 +195,25 @@ positional fn label(w: &Writer, block: u32) -> u32 { return w.named(&w.labels, b
 
 // ---- the outside
 
-// Writes a decoration of `target`.
-positional fn note(w: &Writer, target: u32, what: u32) {
-  let operands = stack([u32; 2])
-  operands[0] = target
-  operands[1] = what
-  w.say(&w.notes, .decorate, operands)
-}
+// Writes a decoration.
+positional fn note(w: &Writer, operands: [u32]) { w.say(&w.notes, .decorate, operands) }
 
-positional fn note_number(w: &Writer, target: u32, what: u32, number: u32) {
-  let operands = stack([u32; 3])
-  operands[0] = target
-  operands[1] = what
-  operands[2] = number
-  w.say(&w.notes, .decorate, operands)
-}
-
-positional fn note_offset(w: &Writer, block: u32, member: u32, offset: u32) {
-  let operands = stack([u32; 4])
-  operands[0] = block
-  operands[1] = member
-  operands[2] = at_offset
-  operands[3] = offset
-  w.say(&w.notes, .member_decorate, operands)
-}
+positional fn note_member(w: &Writer, operands: [u32]) { w.say(&w.notes, .member_decorate, operands) }
 
 positional fn variable(w: &Writer, storage: u32, type: u32) -> u32 {
-  let operands = stack([u32; 3])
-  operands[0] = w.pointer(storage, type)
-  operands[1] = w.fresh()
-  operands[2] = storage
-  w.say(&w.globals, .variable, operands)
-  return operands[1]
+  let pointed = w.pointer(storage, type)
+  let id = w.fresh()
+  w.say(&w.globals, .variable, [pointed, id, storage])
+  return id
 }
 
 positional fn port(w: &Writer, p: Port, storage: u32, is_flat: bool) {
   let id = w.variable(storage, w.type_id(p.type))
   if p.built_in != ShaderCode.nowhere {
-    w.note_number(id, built_in, p.built_in)
+    w.note([id, built_in, p.built_in])
   } else {
-    w.note_number(id, at_location, p.location)
-    if is_flat { w.note(id, flat) }
+    w.note([id, at_location, p.location])
+    if is_flat { w.note([id, flat]) }
   }
   w.put(&w.names, id)
 }
@@ -275,35 +226,31 @@ positional fn push_block(w: &Writer, o: &Outside) {
     w.put(&types, type)
   }
   let block = w.struct_of(types.used())
-  w.note(block, is_block)
-  for i in 0..length(members) { w.note_offset(block, u32(i), members[i].offset) }
+  w.note([block, is_block])
+  for i in 0..length(members) { w.note_member([block, u32(i), at_offset, members[i].offset]) }
   w.push = w.variable(push_constant, block)
   w.put(&w.names, w.push)
 }
 
 // A buffer of words. The array of both is one type, and the block of each its own.
 positional fn buffer(w: &Writer, binding: u32, is_first: bool, writes: bool) -> u32 {
-  let array = w.unique_of(.type_runtime_array, 0, 2, w.type_id(ShaderCode.u32_type), 0, 0)
-  if is_first { w.note_number(array, array_stride, 4) }
-  let members = stack([u32; 1])
-  members[0] = array
-  let block = w.struct_of(members)
-  w.note(block, is_block)
-  if not writes {
-    let operands = stack([u32; 3])
-    operands[0] = block
-    operands[2] = non_writable
-    w.say(&w.notes, .member_decorate, operands)
-  }
-  w.note_offset(block, 0, 0)
+  let array = w.unique(.type_runtime_array, [0, w.type_id(ShaderCode.u32_type)])
+  if is_first { w.note([array, array_stride, 4]) }
+  let block = w.struct_of([array])
+  w.note([block, is_block])
+  if not writes { w.note_member([block, 0, non_writable]) }
+  w.note_member([block, 0, at_offset, 0])
   let words = w.variable(storage_buffer, block)
-  w.note_number(words, descriptor_set, 0)
-  w.note_number(words, at_binding, binding)
+  w.note([words, descriptor_set, 0])
+  w.note([words, at_binding, binding])
   w.put(&w.names, words)
   return words
 }
 
 // ---- the code
+
+// Writes an instruction to the code.
+positional fn tell(w: &Writer, code: Spirv.Code, operands: [u32]) { w.say(&w.code, code, operands) }
 
 // Begins an instruction in the code, whose words follow by `more` and are counted by `close`.
 positional fn open(w: &Writer, code: Spirv.Code) -> u32 {
@@ -322,13 +269,11 @@ positional fn close(w: &Writer, at: u32) {
 // The address of the part `first` of `base`, and in that of `second` if it is not 0.
 positional fn chain(w: &Writer, type: u32, base: u32, first: u32, second: u32) -> u32 {
   let id = w.fresh()
-  let at = w.open(.access_chain)
-  w.more(type)
-  w.more(id)
-  w.more(base)
-  w.more(first)
-  if second != 0 { w.more(second) }
-  w.close(at)
+  if second == 0 {
+    w.tell(.access_chain, [type, id, base, first])
+  } else {
+    w.tell(.access_chain, [type, id, base, first, second])
+  }
   return id
 }
 
@@ -341,11 +286,7 @@ positional fn word_place(w: &Writer, g: &ShaderCode.Graph, base: u32, index: u32
 
 // Writes the load of the value `out` from `address`.
 positional fn load_from(w: &Writer, g: &ShaderCode.Graph, out: u32, address: u32) {
-  let at = w.open(.load)
-  w.more(w.type_id(g.type_of(out)))
-  w.more(w.value_id(&g, out))
-  w.more(address)
-  w.close(at)
+  w.tell(.load, [w.type_id(g.type_of(out)), w.value_id(&g, out), address])
 }
 
 positional fn port_id(w: &Writer, first: u32, n: u32) -> u32 { return w.names.items[u64(first) + n] else 0 }
@@ -382,56 +323,41 @@ positional fn node(w: &Writer, g: &ShaderCode.Graph, n: ShaderCode.Node) {
 }
 
 positional fn store_to(w: &Writer, g: &ShaderCode.Graph, address: u32, value: u32) {
-  let at = w.open(.store)
-  w.more(address)
-  w.more(w.value_id(&g, value))
-  w.close(at)
+  w.tell(.store, [address, w.value_id(&g, value)])
 }
 
 positional fn block(w: &Writer, g: &ShaderCode.Graph, number: u32) {
   let b = g.blocks.items[number] else { return }
-  var at = w.open(.label)
-  w.more(w.label(number))
-  w.close(at)
+  w.tell(.label, [w.label(number)])
   for k in 0..b.phis.count {
     let phi = g.phis.items[u64(b.phis.at) + k] else { return }
-    at = w.open(.phi)
-    w.more(w.type_id(g.type_of(phi.out)))
-    w.more(w.value_id(&g, phi.out))
-    w.more(w.value_id(&g, phi.values.x))
-    w.more(w.label(phi.from.x))
-    w.more(w.value_id(&g, phi.values.y))
-    w.more(w.label(phi.from.y))
-    w.close(at)
+    w.tell(.phi, [
+        w.type_id(g.type_of(phi.out)),
+        w.value_id(&g, phi.out),
+        w.value_id(&g, phi.values.x),
+        w.label(phi.from.x),
+        w.value_id(&g, phi.values.y),
+        w.label(phi.from.y)
+      ])
   }
   for k in 0..b.nodes.count {
     let n = g.nodes.items[u64(b.nodes.at) + k] else { return }
     w.node(&g, n)
   }
   if b.merge != ShaderCode.nowhere {
-    let turns = b.turn != ShaderCode.nowhere
-    at = w.open(if turns then .loop_merge else .selection_merge)
-    w.more(w.label(b.merge))
-    if turns { w.more(w.label(b.turn)) }
-    w.more(0)
-    w.close(at)
+    if b.turn != ShaderCode.nowhere {
+      w.tell(.loop_merge, [w.label(b.merge), w.label(b.turn), 0])
+    } else {
+      w.tell(.selection_merge, [w.label(b.merge), 0])
+    }
   }
   match b.exit {
     open { }
-    jump {
-      at = w.open(.branch)
-      w.more(w.label(b.to))
-    }
-    branch {
-      at = w.open(.branch_conditional)
-      w.more(w.value_id(&g, b.condition))
-      w.more(w.label(b.to))
-      w.more(w.label(b.other))
-    }
-    leave { at = w.open(.leave) }
-    drop { at = w.open(.kill) }
+    jump { w.tell(.branch, [w.label(b.to)]) }
+    branch { w.tell(.branch_conditional, [w.value_id(&g, b.condition), w.label(b.to), w.label(b.other)]) }
+    leave { w.tell(.leave, []) }
+    drop { w.tell(.kill, []) }
   }
-  w.close(at)
 }
 
 // Puts the blocks that the first one leads to into `order`, each before those that it leads to where no loop goes back:
@@ -465,13 +391,6 @@ positional fn order_blocks(w: &Writer, g: &ShaderCode.Graph, order: &Lists.List(
 
 const main: [u8] = "main"
 
-positional fn mode(w: &Writer, out: &Lists.List(u32), entry: u32, what: u32) {
-  let operands = stack([u32; 2])
-  operands[0] = entry
-  operands[1] = what
-  w.say(&out, .execution_mode, operands)
-}
-
 /// Writes the shader `g` with what `outside` says to words in room from `from`, or returns `none` if there is not
 /// enough.
 export fn write(g: &ShaderCode.Graph, outside: &Outside, from: Memory.Source) -> [u32]? {
@@ -498,45 +417,24 @@ export fn write(g: &ShaderCode.Graph, outside: &Outside, from: Memory.Source) ->
   if reads_shown { w.shown = w.buffer(0, true, false) }
   if uses_computed { w.computed = w.buffer(1, not reads_shown, is_compute) }
   let entry = w.fresh()
-  let nothing = w.unique_of(.type_void, 0, 1, 0, 0, 0)
-  let function = w.unique_of(.type_function, 0, 2, nothing, 0, 0)
-  var at = w.open(.function)
-  w.more(nothing)
-  w.more(entry)
-  w.more(0)
-  w.more(function)
-  w.close(at)
+  let nothing = w.unique(.type_void, [0])
+  let function = w.unique(.type_function, [0, nothing])
+  w.tell(.function, [nothing, entry, 0, function])
   let order = stack(Lists.List(u32))
   w.order_blocks(&g, &order)
   for k in 0..order.count {
     let number = order.items[k] else { break }
     w.block(&g, number)
   }
-  at = w.open(.function_end)
+  w.tell(.function_end, [])
 
   let out = stack(Lists.List(u32))
-  let head = stack([u32; 5])
-  head[0] = 0x07230203
-  head[1] = 0x00010600
-  head[3] = w.next
-  if not Rooms.push_all(to = &out, items = head, from = &w.from) { return none }
-  w.put(&out, Spirv.head(code = .capability, operands = 1))
-  w.put(&out, 1)               // Shader
-  if w.wide {
-    w.put(&out, Spirv.head(code = .capability, operands = 1))
-    w.put(&out, 11)            // Int64
-  }
-  if w.math != 0 {
-    let operands = stack([u32; 5])
-    operands[0] = w.math
-    operands[1] = 0x4C534C47     // The text GLSL.std.450
-    operands[2] = 0x6474732E
-    operands[3] = 0x3035342E
-    w.say(&out, .ext_inst_import, operands)
-  }
-  w.put(&out, Spirv.head(code = .memory_model, operands = 2))
-  w.put(&out, 0)               // Logical
-  w.put(&out, 1)               // GLSL450
+  if not Rooms.push_all(to = &out, items = [0x07230203, 0x00010600, 0, w.next, 0], from = &w.from) { return none }
+  w.say(&out, .capability, [1])                // Shader
+  if w.wide { w.say(&out, .capability, [11]) }  // Int64
+  // The text GLSL.std.450.
+  if w.math != 0 { w.say(&out, .ext_inst_import, [w.math, 0x4C534C47, 0x6474732E, 0x3035342E, 0]) }
+  w.say(&out, .memory_model, [0, 1])           // Logical, GLSL450
   w.put(&out, Spirv.head(code = .entry_point, operands = u64(w.names.count) + 4))
   w.put(&out, if is_compute then 5 else if is_fragment then 4 else 0)
   w.put(&out, entry)
@@ -544,22 +442,16 @@ export fn write(g: &ShaderCode.Graph, outside: &Outside, from: Memory.Source) ->
   w.put(&out, 0)
   if not Rooms.push_all(to = &out, items = w.names.used(), from = &w.from) { return none }
   if is_fragment {
-    w.mode(&out, entry, 7)     // OriginUpperLeft
+    w.say(&out, .execution_mode, [entry, 7])   // OriginUpperLeft
     for p in outside.outputs.used() {
       if p.built_in == 22 {
-        w.mode(&out, entry, 12)          // DepthReplacing
+        w.say(&out, .execution_mode, [entry, 12])            // DepthReplacing
         // DepthLess: the shader gives no depth beyond that of the surface.
-        w.mode(&out, entry, 15)
+        w.say(&out, .execution_mode, [entry, 15])
       }
     }
   } else if is_compute {
-    let operands = stack([u32; 5])
-    operands[0] = entry
-    operands[1] = 17             // LocalSize
-    operands[2] = outside.local.x
-    operands[3] = outside.local.y
-    operands[4] = outside.local.z
-    w.say(&out, .execution_mode, operands)
+    w.say(&out, .execution_mode, [entry, 17, outside.local.x, outside.local.y, outside.local.z])   // LocalSize
   }
   if not Rooms.push_all(to = &out, items = w.notes.used(), from = &w.from)
       or not Rooms.push_all(to = &out, items = w.globals.used(), from = &w.from)

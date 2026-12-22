@@ -6,8 +6,6 @@
 /// on a kind with a sign takes the function for the kind without one where it has none of its own. A fixed-point number
 /// comes as its bits in an `i64`, and one of 128 bits as a `u64x2`, the low word first. The least `i64` is no
 /// `fixed64`, and Shaders holds what comes back above it.
-///
-/// What a choice takes is worked out before it: a shader then has no branch there.
 module ShaderMath
 
 const most: i64 = greatest(i64)
@@ -38,8 +36,7 @@ positional fn product(a: u64, b: u64) -> u64x2 {
 
 export positional fn neg_u128(a: u64x2) -> u64x2 { return sub_u128((0, 0), a) }
 export positional fn abs_i128(a: u64x2) -> u64x2 {
-  let minus = neg_u128(a)
-  return if is_negative(a) then minus else a
+  return if is_negative(a) then neg_u128(a) else a
 }
 
 positional fn is_negative(a: u64x2) -> bool { return a.y >> 63 != 0 }
@@ -138,8 +135,7 @@ export positional fn sub_i64(a: i64, b: i64) -> i64 {
 
 // `made`, or the end on the side of `a` where `over` is below zero.
 positional fn stopped(over: i64, a: i64, made: i64) -> i64 {
-  let last = end(a)
-  return if over < 0 then last else made
+  return if over < 0 then end(a) else made
 }
 
 export positional fn mul_i64(a: i64, b: i64) -> i64 {
@@ -152,16 +148,14 @@ positional fn end(a: i64) -> i64 { return if a < 0 then least else most }
 
 // The number with the words `low` and `high`, or the end on its side.
 positional fn fitted(low: i64, high: i64) -> i64 {
-  let last = end(high)
-  return if high == low >> 63 then low else last
+  return if high == low >> 63 then low else end(high)
 }
 
 export positional fn narrow_i128_i64(a: u64x2) -> i64 { return fitted(wrap(a.x), wrap(a.y)) }
 export positional fn narrow_u128_i64(a: u64x2) -> i64 { return wrap(min(narrow_u128_u64(a), u64(most))) }
 export positional fn narrow_u128_u64(a: u64x2) -> u64 { return if a.y == 0 then a.x else greatest(u64) }
 export positional fn narrow_i128_u64(a: u64x2) -> u64 {
-  let whole = narrow_u128_u64(a)
-  return if is_negative(a) then 0 else whole
+  return if is_negative(a) then 0 else narrow_u128_u64(a)
 }
 export positional fn narrow_i128_u128(a: u64x2) -> u64x2 { return if is_negative(a) then (0, 0) else a }
 
@@ -209,9 +203,7 @@ positional fn divided(a: i64, b: i64, s: u64 in 16..=62) -> i64 {
     high = if takes then wrap(rest - d) else rest
   }
   let other: u64 = wrap(d - high)
-  let odd = low & 1
-  let nearer = one_if(high > other)
-  let more = if high == other then odd else nearer
+  let more = if high == other then low & 1 else one_if(high > other)
   let is_below = a ^ b < 0
   let last: u64 = if is_below then 1 << 63 else (1 << 63) - 1
   let bits = if over then last else min(min(low, last) + more, last)
@@ -252,8 +244,7 @@ positional fn raised_whole(a: u64, s: u64 in 16..=62) -> i64 {
 
 positional fn raised(a: i64, s: u64 in 16..=62) -> i64 {
   let more: i64 = wrap(a << s)
-  let last = end(a)
-  return if more >> s == a then more else last
+  return if more >> s == a then more else end(a)
 }
 
 example {

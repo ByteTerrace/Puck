@@ -29,8 +29,9 @@ positional struct Open {
   step: u32
   merge: u32
   other: u32                     // the block for `Pir.Step.other`, or the one that ends each turn of a loop
-  first_end: u32                 // the block in which the first region ended, or the one before a loop
+  before: u32                    // the block before it
   phis: u32 = 0                  // for a loop where its phis begin
+  first_end: u32 = 0             // the block in which the first region ended
   first_yield: u32 = 0           // the step that ended the first region
 }
 
@@ -388,10 +389,17 @@ positional fn close_region(w: &Work, yielded: Pir.Step) {
     return
   }
   w.opens.count = place
-  g.enter(open.merge)
+  let condition = w.read(step, 0)
+  let flat = g.flatten(open.before)
+  if not flat { g.enter(open.merge) }
   if step.results.count == 0 { return }
   let first = w.body.steps[open.first_yield] else { return }
   for k in 0..step.results.count {
+    if flat {
+      let (a, b) = (w.read(first, k), w.read(yielded, k))
+      w.bind(wrap(step.results.at + k), if a == b then a else g.pick(condition, a, b))
+      continue
+    }
     let phi = g.add_phi(ShaderCode.held(w.result_type(step, k)))
     g.arrive(phi, 0, w.read(first, k), open.first_end)
     g.arrive(phi, 1, w.read(yielded, k), end)
@@ -445,7 +453,7 @@ positional fn close_loop(w: &Work, next: Pir.Step) {
   if next.traits & .optional != .none and next.operands.count > 0 {
     goes = g.both(goes, w.read(next, next.operands.count - 1))
   }
-  let head = g.blocks.items[open.first_end] else { return }
+  let head = g.blocks.items[open.before] else { return }
   g.branch(goes, head.to, open.merge)
   g.arrive(open.phis, 1, more, last)
   for k in 0..step.operands.count {
