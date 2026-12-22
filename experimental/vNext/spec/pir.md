@@ -116,7 +116,7 @@ Exception: [`Packed.widen`](../src/compiler/packed.puck) coalesces four adjacent
 
 Values max at 128 bits; `u256`/`i256` lower to four `u64` words low-first ([WideIntegers](../bootstrap/Compiler/Lower/WideIntegers.cs)).
 `mul.wide`, `clmul`, `crc32`, `bits.deposit`, `bits.extract`, `add.carry`, and `sub.borrow` work in every non-`gpu` effect.
-On ISA 2, `bits.deposit`/`bits.extract` emit `pdep`/`pext`; on ISA 1 (Zen 2 microcode), [Deposits](../bootstrap/Compiler/Lower/Deposits.cs) emits plain ops for constant masks or a branchless loop for dynamic masks.
+On ISA 2, `bits.deposit`/`bits.extract` emit `pdep`/`pext`; on ISA 1 (Zen 2 microcode), [`Deposits.lower`](../src/compiler/deposits.puck) emits plain ops for constant masks or a branchless loop for dynamic masks.
 On ISA 2, [`Packed.tabulate`](../src/compiler/packed.puck) emits internal `%x = bits.table t, %a, %b, %c` (`vpternlog`) over `u32x4`/`u64x4`/32B vectors (verified by `x86/tables`). Preserve carry `bool` across flag-clobbering ops.
 
 ### 3.6 Steps not every processor has

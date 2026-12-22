@@ -9,9 +9,10 @@
 raw module Front
 import Arenas
 import Assembler
-import Edited
 import Cycles
+import Deposits
 import Derivation
+import Edited
 import Elf
 import Executables
 import Files
@@ -23,6 +24,7 @@ import LayoutWriter
 import Layouts
 import Listing
 import Lists
+import Loops
 import Measures
 import Packed
 import Pages
@@ -187,6 +189,9 @@ export flags Passes: u32 {
   widen = 16           /// [Packed.widen].
   tabulate = 32        /// [Packed.tabulate].
   tables = 64          /// No pass: the processor has the instruction that [tabulate] is for.
+  unroll = 128         /// [Loops.unroll], all turns of a loop.
+  pair = 256           /// [Loops.unroll], two turns in one.
+  deposit = 512        /// [Deposits.lower].
 }
 
 /// What passes work in. It lies at the start of its own arena.
@@ -209,6 +214,7 @@ export struct Passing {
   /// Whether they changed anything, and whether `tabulate` finds something to do.
   changed: bool
   finds_tables: bool
+  way: Deposits.Way  /// What [Deposits.lower] is told.
 }
 
 /// Runs passes over a function. Returns `false` if the system gives no memory.
@@ -225,8 +231,11 @@ export fn passes(job: &Passing, by: &Pages.System) -> bool {
   Edited.read(&c, &job.body)
   let which = job.which
   if which & .carry == .carry { Regions.carry(&c) }
+  if which & .unroll == .unroll { Loops.unroll(&c, false) }
+  if which & .pair == .pair { Loops.unroll(&c, true) }
   if which & .thread == .thread { Regions.thread(&c) }
   if which & .choose == .choose { Regions.choose(&c) }
+  if which & .deposit == .deposit { Deposits.lower(&c, job.way) }
   if which & .group == .group { Regions.group(&c) }
   if which & .widen == .widen { Packed.widen(&c) }
   job.finds_tables = which & .tabulate == .tabulate and Packed.tabulate(&c, which & .tables == .tables)
