@@ -171,21 +171,21 @@ export struct Term {
 
 /// An operation of the code, or a value that one uses. A constant is one for which [low] is [high].
 export struct Node {
-  op: Pir.Op
-  kind: Kinds.Kind
-  mode: Pir.Mode
+  op: Pir.Op = .nothing
+  kind: Kinds.Kind = .none
+  mode: Pir.Mode = .proved
   /// Whether one operand in the whole function is a result of it.
-  once: bool
-  nonzero: bool
+  once: bool = false
+  nonzero: bool = false
   /// Nodes with the same number here are the same value.
-  same: u32
+  same: u32 = 0
   /// Its operands, by their places in the list. Of two that can trade places a constant is the second.
-  a: u32
-  b: u32
-  c: u32
+  a: u32 = 0
+  b: u32 = 0
+  c: u32 = 0
   /// The numbers between which it lies, and [low] above [high] if nothing is known.
-  low: i128
-  high: i128
+  low: i128 = 1
+  high: i128 = 0
 }
 
 // The letters that name values, and those of them that name constants: `a` to `k`.
