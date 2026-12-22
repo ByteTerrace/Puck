@@ -86,6 +86,11 @@ public static class Program {
                                                   console) and the optional product identity flags.
         puckc numbers [<path>...] [--most n]      Count the whole numbers that sources write by what they are worth, with each spelling:
                                                   `64`, `0x40` and `1 << 6` are one number written three ways. Without a path, the checkout's src and worlds.
+        puckc numbers --made [--upper] [<path>...] [--most n]
+                                                  Count the constants of the code after the passes beside the numbers that the sources write, by
+                                                  value and shape, and what the machine code holds of each shape: by the bytes of the number, the
+                                                  forms that hold none (`xor r, r`), and where a form is longer than the shape needs. Without a
+                                                  path, std for the baseline target (Zen 2); --upper counts the code for the upper one (Zen 4).
         puckc seed                                Write src/compiler/seed/front.pir: the lexer, parser and formatter of src/compiler as this
                                                   compiler makes them. puckc reads sources with the seed that it was built with, so build it again after.
         A path is a .puck file or directory. The default output directory is out. Standard imports load automatically.
@@ -139,6 +144,7 @@ public static class Program {
         var each = false;
         var say = false;
         var most = 24;
+        var madeNumbers = false;
         var (fresh, frames, headless, dice, listing, upper, weave, low) = (false, false, false, (string?)null, false, false, false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
@@ -187,7 +193,8 @@ public static class Program {
                 case "--product" or "--company" or "--version" or "--version-text" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
                 case "--code" when args[0] == "ask": listing = true; break;
-                case "--upper" when args[0] is "ask" or "prices": upper = true; break;
+                case "--upper" when args[0] is "ask" or "prices" or "numbers": upper = true; break;
+                case "--made" when args[0] == "numbers": madeNumbers = true; break;
                 case "--and" when args[0] is "reference" or "ask" or "rename" or "change" or "move": programs.Add(paths = []); break;
                 case "--check" when args[0] == "format": fix = false; break;
                 case "--keep" when args[0] is "prices" or "times": fix = true; break;
@@ -246,6 +253,17 @@ public static class Program {
         }
         if (args is ["prices", ..] && weave) {
             return Programs.Home() is { } at ? Report(Prices.Weave(at, paths, upper, Console.WriteLine), false) : throw new IOException("puckc prices must be run inside a Puck vNext checkout");
+        }
+        if (args is ["numbers", ..] && upper && !madeNumbers) {
+            Console.Error.WriteLine("puckc: --upper goes with numbers --made (what is written is the same for both targets).");
+            return 2;
+        }
+        if (args is ["numbers", ..] && madeNumbers) {
+            if (paths.Count == 0 && Programs.Standard is null) {
+                Console.Error.WriteLine("puckc: numbers --made needs a path outside the checkout.");
+                return 2;
+            }
+            return Report(MadeNumbers.Say(paths, upper, most, Console.WriteLine), false);
         }
         if (args is ["numbers", ..]) {
             var given = paths.Count > 0 ? paths : Programs.Home() is { } tree ? [Path.Combine(tree, "src"), Path.Combine(tree, "worlds")] : [];
