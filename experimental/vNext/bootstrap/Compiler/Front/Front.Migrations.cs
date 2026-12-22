@@ -52,6 +52,27 @@ public static unsafe partial class Front {
         }
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct Planned { public Tree.Arena Arena; public int Stop, At; public Tree.View Plan; }
+
+    /// <summary>What can stop the composer in Puck, as <c>Composer.Stop</c> in <c>src/compiler/composer.puck</c> counts it.</summary>
+    internal static readonly string[] Stops = ["nothing", "want of memory", "an order that does not go with the world", "a mistake", "an interface without one implementer", "a node", "a seat", "a port", "an export", "an input"];
+
+    /// <summary>Composes the world that <paramref name="world"/> declares, by <c>src/compiler/composer.puck</c>. Returns its plan, or what stopped it and the source there.</summary>
+    internal static (int Stop, string At, byte[] Plan) Composed(Syntax world, byte[] order) {
+        if (Entered("compose") == 0) throw Older("composer.puck");
+        fixed (byte* text = order) {
+            var all = (Planned*)((delegate* unmanaged<nint, int, byte*, long, nint, nint>)Entered("compose"))(world.Tree.File, world.Id, text, order.Length, made.Value.System);
+            GC.KeepAlive(world.Tree);
+            if (all == null) throw new InvalidOperationException("the system gave no memory to compose a world in");
+            try {
+                return (all->Stop, all->Stop == 0 ? "" : new Syntax(world.Tree, all->At).Text, all->Stop == 0 ? all->Plan.Of<byte>().ToArray() : []);
+            } finally {
+                Close((nint)all);
+            }
+        }
+    }
+
     /// <summary>Finds the fields of a state that a <c>migrate</c> has to give a value, up to the first thing that is refused, which the composer reports when it knows the world.</summary>
     internal static Seq<string> Open(LayoutDescriptor before, LayoutDescriptor after) =>
         Derive([new("", Seq<string>.Empty, before)], [new("", Seq<string>.Empty, after, Migrates: true)]).Open;
