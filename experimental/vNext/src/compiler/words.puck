@@ -3,12 +3,12 @@
 /// needs them.
 module Words
 import Arenas
-import Automata
 import Growable
 import Lists
 import Memory
 import Near
 import Said
+import StateMachines
 import Utf8
 import Views
 
@@ -664,7 +664,7 @@ positional fn after_value(source: [u8], at: u32) -> bool {
 
 // ---- Bytes that no text has, and marks that turn the direction of text
 
-// An automaton of the module Automata finds the marks of [is_bidi] in bytes: U+061C is D8 9C, U+200E and U+200F are
+// A machine of the module StateMachines finds the marks of [is_bidi] in bytes: U+061C is D8 9C, U+200E and U+200F are
 // E2 80 8E and 8F, U+202A to U+202E are E2 80 AA to AE, and U+2066 to U+2069 are E2 81 A6 to A9. D8 and E2 are leads
 // and never tails, so the three bytes stand at the start of a scalar wherever they stand, in ill-formed text too.
 const idle: u8 = 0
@@ -687,20 +687,27 @@ fn turn_move(state: u32 in 0..6, byte: u32 in 0..256) -> u8 {
   return idle
 }
 
-// Six states without a rejecting move lie side by side in 32 bits, so the compiler places them and makes the words.
+// Six states without a rejecting move lie side by side in 32 bits, so the compiler works their shifts and the words out.
 const turn_moves: [u8; 1536] = [for i in 0..1536 { turn_move(state = i / 256, byte = i % 256) }]
-const turn_places: [u8; 6] = [for s in 0..6 {
-    let place = Automata.place_of(table = turn_moves, symbols = 256, bits = 32, patience = 0, state = s)
-    place
+const turn_shifts: [u8; 6] = [for s in 0..6 {
+    let shift = StateMachines.plain_shift(state = s, width = .narrow) else StateMachines.reject
+    shift
   }]
 const turn_words: [u32; 256] = [for b in 0..256 {
-    let made = Automata.word(table = turn_moves, symbols = 256, offsets = turn_places, bits = 32, symbol = b) else 0
-    u32(made & 0xFFFFFFFF)
+    let word = StateMachines.pack_symbol(
+      table = turn_moves,
+      symbols = 256,
+      shifts = turn_shifts,
+      width = .narrow,
+      symbol = b,
+    )
+        else 0
+    u32(word & 0xFFFFFFFF)
   }]
-const turn_start: u32 = turn_places[idle]
-const turn_found: u32 = turn_places[turned]
+const turn_start: u32 = turn_shifts[idle]
+const turn_found: u32 = turn_shifts[turned]
 
-// The bytes that the two automata take before they are asked what they met.
+// The bytes that the two machines take before they are asked what they met.
 const block: u32 = 64
 
 // Reads scalars from [from] until [end] is reached or passed, tells each ill-formed byte (L007) and each mark that
@@ -737,7 +744,7 @@ positional fn tell_scalars(source: [u8], book: &Said.Book, from: u32, end: u32) 
 
 // Tells the ill-formed bytes and the marks that turn the direction of text, in the order of their places. ASCII is
 // passed 32 and 8 bytes at a test. A scalar alone among ASCII is read by its lead. Where scalars past ASCII come
-// close, the automaton of well-formed text and the one of the marks take a block each, a byte in one load and one
+// close, the machine of well-formed text and the one of the marks take a block each, a byte in one load and one
 // shift, and only a block in which one of them met something is read again scalar by scalar, from the scalar that
 // was begun where the block starts.
 positional fn prescan(source: [u8], book: &Said.Book) {
