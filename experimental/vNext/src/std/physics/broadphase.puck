@@ -123,8 +123,10 @@ export fn build(grid: &Grid, least: fixed64 in 0..=reach, again: bool, room: &[u
     sweep[k] = (b.least_x() << 24) | slot
   }
   if not Sorts.sort_by_key(keys = sweep, ids = members, room = room, room_ids = room_ids) { return false }
-  // Duplicate slots produce adjacent equal keys after sorting; rejecting duplicates guarantees every slot appears once.
-  for k in 1..n { if sweep[k] == sweep[k - 1] { return false } }
+  // An order from before may name a slot twice. Its two keys are equal, so they are neighbors now.
+  if again {
+    for k in 1..n { if sweep[k] == sweep[k - 1] { return false } }
+  }
   for k in 0..n {
     let b = balls[sweep[k] & slot_mask] else { return false }
     cells[k] = cell_key(y = cell(at = b.center.y, width = width), z = cell(at = b.center.z, width = width))
@@ -147,8 +149,8 @@ workload(seed: u32) {
   grid.build(least = 0, again = true, room = all.room, room_ids = all.room_ids)
 }
 
-/// Writes overlapping sphere pairs (inclusive of touching box faces, skipping pairs where both are inactive) to [out]
-/// in sweep order, up to [budget] pairs per sphere.
+/// Writes the pairs of spheres whose bounding boxes overlap or touch to [out] in sweep order, up to [budget] pairs per
+/// sphere. Two inactive spheres are no pair.
 ///
 /// [budget] counts only overlapping pairs with at least one active sphere. The returned [PairResult] reports budget
 /// truncation and whether [out] ran out of capacity. Returns `none` if the views of [grid] are not as [build] left
@@ -168,8 +170,7 @@ export fn pairs(grid: &Grid, budget: u32, out: &[Pair]) -> PairResult? {
     let key = sweep[i]
     let slot = key & slot_mask
     let b = balls[slot] else { return none }
-    let box = b.bounds()
-    let greatest = b.least_x() + u64(2 * raw(b.radius))
+    let greatest = (key >> 24) + u64(2 * raw(b.radius))
     let y = cell(at = b.center.y, width = width)
     let z = cell(at = b.center.z, width = width)
     // Cursor ranges for later spheres in the cells of the 3x3 neighborhood that hold any, each sorted in sweep order.
@@ -204,7 +205,9 @@ export fn pairs(grid: &Grid, budget: u32, out: &[Pair]) -> PairResult? {
       at[pick] += 1 else { return none }
       let other = balls[other_key & slot_mask] else { return none }
       if not b.active and not other.active { continue }
-      if not box.overlap(other.bounds()) { continue }
+      // On x they overlap: the other begins no sooner in the sweep, and no farther than `greatest`.
+      let span = b.radius + other.radius
+      if abs(b.center.y - other.center.y) > span or abs(b.center.z - other.center.z) > span { continue }
       if spent >= budget {
         limited = true
         break

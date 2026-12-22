@@ -408,8 +408,11 @@ fn seen(move: Move, s: i64 in 0..=whole) -> Seen? {
   let frame = move.opens.halfway(b = move.closes, s = s >> 32)
   let sides = frame.walls()
   let here: fixed64x3 in -4 * reach..=4 * reach = move.first + (move.last - move.first) * unit_from_raw(s)
-  // One over the volume that the axes span, which is 1 for a turned frame.
-  let per = (1 << 60) / max(sum(frame.x * sides.x) >> 30, 1)
+  // The volume that the axes span is 1 for a turned frame. In the middle of half a turn it is 0, and nothing in the
+  // world leads back to a place in the solid.
+  let volume = sum(frame.x * sides.x) >> 30
+  if volume <= 0 { return none }
+  let per = (1 << 60) / volume
   let near = move.solid.nearest(
     at = sides.inside(per = per, v = here),
     core = sides.inside(per = per, v = move.core),
@@ -462,7 +465,8 @@ fn stays(
   if a < 0 or (a == 0 and b < 0) { return 0 }
   if b >= 0 and c >= 0 { return whole }
   let square = i128(b) * b - i128(a) * c
-  if square < 0 { return whole }
+  // Where the curve only touches 0, it stays. With an end below 0 the square is 0 only if `a` and `b` are.
+  if square <= 0 { return if c < 0 then 0 else whole }
   let root = i64(isqrt(u128(square)))
   let (up, down) = if c < 0 then (b + root, b + root - c) else (a, a - b + root + 1)
   return clamp((i128(up) << 62) / max(down, 1), 0, whole)
@@ -477,9 +481,10 @@ property(a: i64 in 0..=1 << 20, b: i64 in -(1 << 20)..=1 << 20, c: i64 in -(1 <<
 }
 
 example {
-  // It dips to 0 in the middle and no farther, and a little farther.
-  stays(a = 1 << 40, b = -(1 << 40), c = 1 << 40) > whole / 2 - (1 << 42)
+  // It dips to just above 0 in the middle, to 0, and a little below.
   stays(a = 1 << 40, b = 1 - (1 << 40), c = 1 << 40) == whole
+  stays(a = 1 << 40, b = -(1 << 40), c = 1 << 40) == whole
+  abs(stays(a = 1 << 40, b = -1 - (1 << 40), c = 1 << 40) - whole / 2) < 1 << 42
   stays(a = 0, b = 1, c = 1) == whole
   stays(a = 0, b = -1, c = 1 << 40) == 0
 }
@@ -720,6 +725,18 @@ example {
   Vectors.distance(a = aboard.point, b = (501.5, 0.1, -20)) < 0.001
   // Nothing is known of a body more than 256 m from a solid that goes right past it.
   lifted(at = (300, 0, 0), by = (0, 0, 0), from = (0, 0, 0), to = (400, 0, 0)) == .inconclusive(0)
+  // Halfway through half a turn all points of a solid lie on the axis of the turn, and nothing is known of its frame.
+  let half_turn = Transforms.Transform(rotation = (0, 0, 1, 0))
+  sweep_moving(
+    solid = .box((0, 0, 0)),
+    from = Transforms.Transform(),
+    to = half_turn,
+    at = (0, 0, 0.25),
+    core = (0, 0, 0),
+    radius = 0.25,
+    by = (0, 0, -1),
+    since = 0.5,
+  ) == .inconclusive(0.5)
 }
 
 // Gallery model, not recorded: a lift's platform goes 1/16 m a tick, turned with its car, under a body that walks at up to
