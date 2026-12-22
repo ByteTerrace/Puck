@@ -8,13 +8,13 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// The lexer, parser and formatter, which are written in Puck (<c>src/compiler</c>). They run as machine code in this process,
+/// The lexer, parser, formatter and the other parts of the compiler that are written in Puck (<c>src/compiler</c>). They run as machine code in this process,
 /// made at the first use from the seed: the PIR of those modules as the compiler before this one made it, kept in
 /// <c>src/compiler/seed/front.pir</c> and renewed by <c>puckc seed</c>.
 /// </summary>
-public static unsafe class Front {
+public static unsafe partial class Front {
     /// <summary>The functions of <c>src/compiler/front.puck</c> that this class calls.</summary>
-    static readonly string[] Called = ["read", "keyword", "numbers", "tally", "cycles"];
+    static readonly string[] Called = ["read", "keyword", "numbers", "tally", "cycles", "make_program", "stamp_program", "close_program"];
     /// <summary>The codes of <c>Words.DiagCode</c>, by their number.</summary>
     static readonly string[] Codes = ["L001", "L002", "L003", "L004", "L005", "L006", "L007", "L008", "L009", "L010", "L011", "S001", "S002", "S003", "S004", "S005", "S006", "S007", "S008", "S010"];
     /// <summary>What <c>Front.read</c> holds of each list of mistakes and of misspelt keywords.</summary>
@@ -35,7 +35,7 @@ public static unsafe class Front {
     /// <summary>The seed that this compiler was built with.</summary>
     public static string Seed { get; } = Seeded();
 
-    sealed record Made(Mapped Code, nint Read, string[] Keywords, uint[] Roles, nint Numbers, nint Tally, nint Cycles);
+    sealed record Made(Mapped Code, nint Read, string[] Keywords, uint[] Roles, nint Numbers, nint Tally, nint Cycles, nint Make, nint Stamp, nint Close);
 
     static readonly Lazy<Made> made = new(() => {
         if (!(Avx2.IsSupported && Bmi2.X64.IsSupported && Fma.IsSupported && Lzcnt.X64.IsSupported)) {
@@ -58,11 +58,12 @@ public static unsafe class Front {
             words.Add(Encoding.ASCII.GetString(room, (int)length));
             roles.Add(*(uint*)(room + 16));
         }
-        return new Made(code, code.Base + at[0], [.. words], [.. roles], at[2] < 0 ? 0 : code.Base + at[2], at[3] < 0 ? 0 : code.Base + at[3], at[4] < 0 ? 0 : code.Base + at[4]);
+        nint Entry(int called) => at[called] < 0 ? 0 : code.Base + at[called];
+        return new Made(code, Entry(0), [.. words], [.. roles], Entry(2), Entry(3), Entry(4), Entry(5), Entry(6), Entry(7));
     });
 
     /// <summary>What begins the file of kept machine code, and changes with its form.</summary>
-    static ReadOnlySpan<byte> Mark => "puck front 3\n"u8;
+    static ReadOnlySpan<byte> Mark => "puck front 4\n"u8;
 
     /// <summary>
     /// Where this compiler keeps the machine code of its front end between processes, in the user's own data beside the copy of puckc that

@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
-using Puck.Executables;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -308,8 +307,7 @@ public sealed partial class ReferencePages {
         } else if (m.Symbol!.Entry is not null) {
             foreach (var platform in new[] { ExecutablePlatform.Windows, ExecutablePlatform.Linux }) {
                 try {
-                    var program = Builder.Executable(m, c.Modules, platform);
-                    hash.AppendData(platform == ExecutablePlatform.Windows ? PeWriter.Write(program) : ElfWriter.Write(program));
+                    hash.AppendData(Front.Executable(Builder.Executable(m, c.Modules, platform), platform));
                 } catch (Refusal) { }  // Skip refused links, including incompatible OS targets.
             }
         } else if (c.Modules.Values.All(x => x.Symbol!.Entry is null)) {

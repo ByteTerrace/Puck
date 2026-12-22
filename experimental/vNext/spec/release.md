@@ -235,10 +235,10 @@ because the new node may depend on the new stub.
 
 Link production stubs with the owner's `src/stub/root.puck` (`puck-channel root`). `puck-channel release` refuses
 the public test key anywhere in a stub (`REL22`) or a Windows stub lacking PE identity (`REL24`).
-See [PE subsystems and identity](executables.md#3-pe32-windows-and-uefi).
+See [PE subsystems and identity](executables.md#3-pe32-windows).
 
 1. For each parent fetch its Windows stub if listed (`REL26` on failure). Compare after matching version fields and
-   removing the signature. `PeSignature.cs` excludes only CheckSum, directory 4 and the complete certificate table
+   removing the signature. `Pe.stamp` excludes only CheckSum, directory 4 and the complete certificate table
    from the end of the program to EOF. Reuse identical parent bytes to avoid restarting every player. A signing
    release reuses only a signed, trusted parent. `unsigned` cannot replace a signed parent (`REL30`).
 2. Otherwise stamp `0.0.{sequence >> 16}.{sequence & 65535}` (`REL25` above 2³² − 1) and `sequence {n}, parent {16 hex}`.
