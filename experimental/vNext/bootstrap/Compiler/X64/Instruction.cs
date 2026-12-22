@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace Puck.Compiler.X64;
 
 /// <summary>Decoded emitted x86-64 instruction (Intel SDM Vol. 2, "Instruction Format").</summary>
@@ -15,6 +17,44 @@ public readonly record struct Instruction(int At, int Next, int Map, int Opcode,
     /// <summary>True for unconditional traps (<c>int3</c>, <c>ud1</c>).</summary>
     public bool IsFault => (Map, Opcode) is (0, 0xCC) or (1, 0xB9);
     public int Target => Next + (int)Immediate;
+
+    /// <summary>The general registers that it may write, as a mask with <c>rax</c> in bit 0: never fewer than it does write.</summary>
+    public int Written { get; init; }
+
+    /// <summary>One <c>Instructions.Step</c> of <c>src/compiler/instructions.puck</c>, as it lies in memory.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Step {
+        public long Disp, Immediate;
+        public uint At, Next, Written;
+        public byte Map, Opcode, Prefix, Reg, First, Rm, Base, Index, Scale, Size, Wide, Memory, Vex, Evex;
+    }
+
+    /// <summary>The number of a base or an index that is not there.</summary>
+    const byte None = 255;
+
+    Instruction(in Step s) : this((int)s.At, (int)s.Next, s.Map, s.Opcode, s.Prefix, s.Wide != 0, s.Reg, s.First, s.Rm, s.Memory != 0, s.Base == None ? -1 : s.Base, s.Index == None ? -1 : s.Index, s.Scale, s.Disp, s.Immediate, s.Size) =>
+        (Vex, Evex, Written) = (s.Vex != 0, s.Evex != 0, (int)s.Written);
+
+    /// <summary>
+    /// The instructions of <paramref name="code"/> from <paramref name="at"/> until <paramref name="end"/>, read by <c>src/compiler/instructions.puck</c>.
+    /// <paramref name="whole"/> tells whether the last one reaches <paramref name="end"/>: the next one is none that the assembler writes, or the code ends within it.
+    /// </summary>
+    public static List<Instruction> Read(ReadOnlySpan<byte> code, int at, int end, out bool whole) {
+        const int Most = 64;
+        Span<Step> steps = stackalloc Step[Most];
+        var all = new List<Instruction>();
+        while (at < end) {
+            var read = Front.Decode(code, at, end, steps) ?? throw new InvalidOperationException("this puckc was built with a seed from before src/compiler/instructions.puck: run `puckc seed` and build again");
+            foreach (ref readonly var s in steps[..read]) all.Add(new(s));
+            if (read > 0) at = all[^1].Next;
+            if (read < Most) break;
+        }
+        whole = at >= end;
+        return all;
+    }
+
+    /// <summary>The instruction at <paramref name="at"/>, by <c>src/compiler/instructions.puck</c>, or null where there is none that the assembler writes.</summary>
+    public static Instruction? Told(ReadOnlySpan<byte> code, int at) => Read(code, at, at + 1, out _) is [var one] ? one : null;
 
     public static Instruction Read(ReadOnlySpan<byte> code, int at) {
         var (p, prefix, wide, whole, map, r, x, b, first, vex, evex) = (at, 0, false, false, 0, 0, 0, 0, 0, false, 0);

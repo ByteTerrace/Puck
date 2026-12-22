@@ -17,6 +17,7 @@ import Grammar
 import Form
 import Numbers
 import Cycles
+import Instructions
 import Said
 import ToldWords
 import ToldGrammar
@@ -35,6 +36,8 @@ const most_said: u32 = 4000000
 // The most words of work and the most slots that the search for cycles is given: what the most names and calls take.
 const most_work: u32 = 1048576
 const most_slots: u32 = 262144
+// The most instructions that one call reads.
+const most_steps: u32 = 16777216
 // The mistakes that each of the two lists holds.
 const most_told: u32 = 200
 
@@ -241,4 +244,18 @@ export fn cycles(t: ptr) -> i64 {
     return -2
   }
   return i64(count)
+}
+
+/// Reads x86-64 instructions for the part of the compiler that is not yet written in Puck (`Instructions.read_all`).
+/// The table at `t`: 0 the address of the code and at 8 its length, 12 where the first instruction begins, 16 where the
+/// last one ends, 20 how many `Instructions.Step` there is room for and 24 their address. Returns how many it read, or
+/// -1 for a table that asks for too much.
+export fn decode(t: ptr) -> i64 {
+  let bytes = load(u32, t + 8)
+  let room = load(u32, t + 20)
+  if bytes > most_source or room > most_steps { return -1 }
+  let code = view_from_pointer([u8], load(ptr, t), bytes)
+  let to = view_from_pointer(&[Instructions.Step], load(ptr, t + 24), room)
+  let count = Instructions.read_all(code = code, at = load(u32, t + 12), end = load(u32, t + 16), to = to)
+  return i64(min(count, most_steps))
 }

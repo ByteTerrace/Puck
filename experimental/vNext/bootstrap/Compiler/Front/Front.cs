@@ -14,7 +14,7 @@ namespace Puck.Compiler;
 /// </summary>
 public static unsafe class Front {
     /// <summary>The functions of <c>src/compiler/front.puck</c> that this class calls.</summary>
-    static readonly string[] Called = ["read", "keyword", "numbers", "tally", "cycles"];
+    static readonly string[] Called = ["read", "keyword", "numbers", "tally", "cycles", "decode"];
     /// <summary>The codes of <c>Words.DiagCode</c>, by their number.</summary>
     static readonly string[] Codes = ["L001", "L002", "L003", "L004", "L005", "L006", "L007", "L008", "L009", "L010", "L011", "S001", "S002", "S003", "S004", "S005", "S006", "S007", "S008", "S010"];
     /// <summary>What <c>Front.read</c> holds of each list of mistakes and of misspelt keywords.</summary>
@@ -35,7 +35,10 @@ public static unsafe class Front {
     /// <summary>The seed that this compiler was built with.</summary>
     public static string Seed { get; } = Seeded();
 
-    sealed record Made(Mapped Code, nint Read, string[] Keywords, uint[] Roles, nint Numbers, nint Tally, nint Cycles);
+    sealed record Made(Mapped Code, nint Read, string[] Keywords, uint[] Roles, nint Numbers, nint Tally, nint Cycles, nint Decode);
+
+    /// <summary>Whether this code is being run to make the code of the seed, on the thread that asked for it or on one that it started.</summary>
+    static readonly AsyncLocal<bool> within = new();
 
     static readonly Lazy<Made> made = new(() => {
         if (!(Avx2.IsSupported && Bmi2.X64.IsSupported && Fma.IsSupported && Lzcnt.X64.IsSupported)) {
@@ -46,10 +49,12 @@ public static unsafe class Front {
         // Making the code of the seed asks for the cycles of calls among the seed's own functions, which is a question for
         // the code that is being made. This thread is answered from what `puckc seed` kept beside the seed until it stands.
         seeding = true;
+        within.Value = true;
         try {
             (code, at) = Kept(Place) ?? (Only is null ? Kept(Path.Combine(Shelf.Ahead, Name)) : null) ?? Compiled();
         } finally {
             seeding = false;
+            within.Value = false;
         }
         var keyword = (delegate* unmanaged<long, nint, long>)(code.Base + at[1]);
         var (words, roles) = (new List<string> { "" }, new List<uint> { 0 });
@@ -58,11 +63,11 @@ public static unsafe class Front {
             words.Add(Encoding.ASCII.GetString(room, (int)length));
             roles.Add(*(uint*)(room + 16));
         }
-        return new Made(code, code.Base + at[0], [.. words], [.. roles], at[2] < 0 ? 0 : code.Base + at[2], at[3] < 0 ? 0 : code.Base + at[3], at[4] < 0 ? 0 : code.Base + at[4]);
+        return new Made(code, code.Base + at[0], [.. words], [.. roles], at[2] < 0 ? 0 : code.Base + at[2], at[3] < 0 ? 0 : code.Base + at[3], at[4] < 0 ? 0 : code.Base + at[4], at[5] < 0 ? 0 : code.Base + at[5]);
     });
 
     /// <summary>What begins the file of kept machine code, and changes with its form.</summary>
-    static ReadOnlySpan<byte> Mark => "puck front 3\n"u8;
+    static ReadOnlySpan<byte> Mark => "puck front 4\n"u8;
 
     /// <summary>
     /// Where this compiler keeps the machine code of its front end between processes, in the user's own data beside the copy of puckc that
@@ -127,6 +132,29 @@ public static unsafe class Front {
             return (Mapped.Settled(all.AsSpan(at, text), all.AsSpan(at + text, tables)), entries);
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
             return null;
+        }
+    }
+
+    // ---- the instructions
+
+    /// <summary>
+    /// Reads the instructions of <paramref name="code"/> from <paramref name="at"/> until <paramref name="end"/> into <paramref name="to"/>, as many as it holds,
+    /// by <c>src/compiler/instructions.puck</c>. Returns how many it read: fewer where the next one is none that it knows. Null while there is no such code to ask:
+    /// where the code of the seed is being made, and in a compiler whose seed is from before the reader was in it.
+    /// </summary>
+    internal static int? Decode(ReadOnlySpan<byte> code, int at, int end, Span<Instruction.Step> to) {
+        if (!made.IsValueCreated && within.Value) return null;
+        if (made.Value.Decode is not (not 0 and var decode)) return null;
+        fixed (byte* bytes = code)
+        fixed (Instruction.Step* steps = to) {
+            var table = stackalloc long[4];
+            (table[0], table[3]) = ((long)bytes, (long)steps);
+            ((int*)table)[2] = code.Length;
+            ((int*)table)[3] = at;
+            ((int*)table)[4] = end;
+            ((int*)table)[5] = to.Length;
+            var read = ((delegate* unmanaged<nint, long>)decode)((nint)table);
+            return read < 0 ? throw new InvalidOperationException($"{code.Length:N0} bytes of code with room for {to.Length:N0} instructions are more than the reader of instructions takes") : (int)read;
         }
     }
 
