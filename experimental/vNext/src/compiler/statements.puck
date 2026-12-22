@@ -1606,7 +1606,7 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
 positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
   let from = c.draft.here()
   let table = Expressions.table(&c, over)
-  let all = if table == 0 then Expressions.seen(&c, over) else rows(&c, table)
+  let all = if table == 0 then Expressions.seen(&c, over) else Tables.rows(&c, table)
   if not c.goes_on() { return Rest() }
   // A place that takes no code of its own is worked out again in each turn.
   let is_again = all.length.gives == .number and not all.is_kept
@@ -1641,12 +1641,6 @@ positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
   whole.each = c.name(c.word(node, 1))
   whole_loop(&c, &whole)
   return Rest()
-}
-
-// What a loop over the table with the number [table] - 1 goes over.
-positional fn rows(c: &Checking.Checking, table: u32) -> Places.Seen {
-  let of = (c.tables.get(wrap(table - 1)) else Checking.Table()).of
-  return Places.Seen(length = c.number(.u64, Tables.count(&c, table), c.draft.here()), of = of)
 }
 
 // Has the element that the counter [at] says stand for what the loop [l] calls it.

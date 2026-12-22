@@ -1359,7 +1359,7 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query) -> Checking.Found
   if Places.may_write(&c, q.node) { Places.forget(&c) }
   Queries.open(&c, &q)
   if q.walks.of != 0 {
-    let again = q.over_again != nowhere
+    let again = q.over_again != nowhere and q.table == 0
     Queries.read(&c, &q, if again then Places.address(&c, seen(&c, q.over_again).at) else q.walks.at)
   }
   if not c.goes_on() { return Checking.Found() }
@@ -1436,7 +1436,8 @@ positional fn spans(c: &Checking.Checking, q: &Queries.Query, last: u32) {
 // The same for a loop over the elements of what [over] is.
 positional fn walked(c: &Checking.Checking, q: &Queries.Query, over: u32) {
   let from = c.draft.here()
-  let all = seen(&c, over)
+  let table = table(&c, over)
+  let all = if table == 0 then seen(&c, over) else Tables.rows(&c, table)
   if not c.goes_on() { return }
   // A place that takes no code of its own is worked out again in each turn.
   let is_again = all.length.gives == .number and not all.is_kept
@@ -1459,6 +1460,7 @@ positional fn walked(c: &Checking.Checking, q: &Queries.Query, over: u32) {
   q.over_again = if is_again then over else nowhere
   q.is_indexed = all.length.gives == .number
   q.walks = all
+  q.table = table
   let is_given = c.kind(over) != .Name and c.draft.code.maker(all.length.value) == nowhere
   q.narrows = all.length.gives == .value and (all.is_kept or is_given or is_steady(&c, over))
   q.each = c.name(c.word(q.node, 1))
@@ -2192,8 +2194,8 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   let hands = any(for param in c.params_of(to.params) { Handed.is_one(&c, param.type.type) })
   var nearer: i256 = 0
   var writes = false
-  // What an argument takes to be one is put where all of them are worked out, since each of these can fail.
-  let waits = c.fails and not hands
+  // Whether there is room for the call is asked before anything is worked out for it alone.
+  let asks = c.fails and (to.counts or to.total > 0)
   let first = c.given.count
   let mark = c.draft.here()
   let steps = c.draft.code.steps.count
@@ -2218,33 +2220,29 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
     let is_changed = is_first and c.row(type.type).is.form == .reference
     let found = if is_changed then lent(&c, value, type, true) else passed(&c, value, type)
     if not c.goes_on() { return found }
-    if waits { c.kept.push(&c.given, found) } else { hand(&c, found, type, hands) }
+    if asks { c.kept.push(&c.given, found) } else { hand(&c, found, type, hands) }
     for k in 0..to.terms.count {
       let term = c.terms.get(wrap(to.terms.at + k)) else nowhere
       if term & ~Checking.is_less != nth { continue }
       sat(nearer += ahead(&c, found, own, k, term & Checking.is_less != 0))
     }
   }
+  if c.fails { settle(&c, from, steps) }
   Rounds.count(&c, at)
-  for nth in 0..(if waits then to.params.count else 0) {
+  // What needs no variable is worked out only where there is room.
+  for nth in 0..(if asks then to.params.count else 0) {
+    let one = c.given.get(wrap(first + (to.params.count - 1 - nth))) else { break }
+    if one.gives == .value and one.ease == .always { c.draft.lower(mark, one.value) }
+  }
+  for nth in 0..(if asks then to.params.count else 0) {
     let param = c.params.get(wrap(to.params.at + nth)) else { break }
     let type = if with == 0 then param.type else Records.said(&c, Opens.closed(&c, param.type.type, with))
-    if let waiting = &c.given.items[u64(first) + nth] { late(&c, &waiting) }
-    let one = c.given.get(wrap(first + nth)) else Checking.Found()
-    // What needs no variable is worked out only where the call takes it.
-    if one.gives == .value and one.ease == .always { c.draft.to_end(mark, one.value) }
-    for k in 0..Records.count(one) {
-      let part = Records.leaf(&c, one, k)
-      let is_address = part.gives == .value and c.draft.code.step(c.draft.code.maker(part.value)).op == .offset
-      if is_address { c.draft.to_end(mark, part.value) }
-    }
+    var one = c.given.get(wrap(first + nth)) else Checking.Found()
+    if one.gives == .number { one.after = c.draft.here() }
     hand(&c, one, type, hands)
   }
   c.given.count = min(c.given.count, first)
-  if c.fails {
-    settle(&c, from, steps)
-    c.draft.sink(mark, Checking.args_of(&c, from, c.args.count))
-  }
+  if c.fails { c.draft.sink(mark, Checking.args_of(&c, from, c.args.count)) }
   for param in c.params_of(to.params) { if Places.can_write(&c, param.type.type) { writes = true } }
   let changed = if hands then Handed.touch(&c, handed, node) else Pir.Span()
   if writes or (hands and Handed.may_write(&c, handed)) { Places.forget(&c) }
@@ -3615,14 +3613,6 @@ positional fn checked(
   let kept = Elses.back(&c, from)
   let was = c.draft.open()
   var other = following(&c, node, nth, want, said_of(one))
-  let what = c.meant(ungrouped(&c, alternative(&c, node, wrap(nth + 1))))
-  if what.means == .constant and other.gives == .parts and c.goes_on() {
-    // A constant that is a struct stands in front of what is asked, as a number does.
-    let type = other.type
-    c.draft.cut(nowhere)
-    other = Records.behind(&c, constant(&c, what.at), before)
-    other.type = type
-  }
   let no = c.draft.shut(was)
   if not c.goes_on() { return Checking.Found() }
   if Records.is_early(&c, other) {
