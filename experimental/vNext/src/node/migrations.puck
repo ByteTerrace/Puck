@@ -96,7 +96,7 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
       nullh {
         let block = &p.blocks[op.block] else { return false }
         let own = &after[block.offset..block.offset + block.bytes] else { return false }
-        let layout = view_from_pointer(&[Layouts.Layout], block.view, 1)
+        let layout = view_from_pointer(&[Layouts.Layout], block.layout.view, 1)
         Layouts.forget(types = layout[0].types, text = layout[0].text, block = own)
       }
       begin {
