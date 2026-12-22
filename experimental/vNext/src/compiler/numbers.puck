@@ -453,6 +453,7 @@ export positional fn placed(
   }
   if own.kind != to.kind { own = Elses.within(&c, own, Bounds.full(to.kind)) }
   let range = c.range(own)
+  if to.limits != Bounds.full(to.kind) { c.asked = true }
   if own.kind != to.kind and not Bounds.takes(to.kind, own.kind, range) {
     var fits = own
     fits.kind = to.kind

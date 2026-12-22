@@ -9,6 +9,7 @@
 module Addresses
 import Bounds
 import Checking
+import Elses
 import Operators
 import Pir
 import Places
@@ -107,8 +108,13 @@ positional fn holds(c: &Checking.Checking, all: Places.Seen, type: u32, node: u3
   if not c.goes_on() { return false }
   let stride = max(Records.stride(&c, all.of), 1)
   let count = (i256(c.row(type).bytes) + (stride - 1)) / stride
+  c.asked = true
   if not Places.is_inside(&c, c.number(.u64, count, nowhere), 0, all.length) {
-    let _ = c.unproved(.view_that_is_long_enough, all.length, node)
+    if c.fails {
+      Elses.compare(&c, .at_most, c.number(.u64, count, c.draft.here()), all.length)
+    } else {
+      let _ = c.unproved(.view_that_is_long_enough, all.length, node)
+    }
   }
   return c.goes_on()
 }
@@ -129,11 +135,16 @@ export positional fn loaded(
   return Places.read(&c, place(&c, at, type), from)
 }
 
-/// Writes [found], a value of the type [type], where [all] begins.
-export positional fn stored(c: &Checking.Checking, all: Places.Seen, type: u32, found: Checking.Found, node: u32) {
-  if not c.goes_on() { return }
-  if all.of == 0 { reach(&c, node) } else if not holds(&c, all, type, node) { return }
+/// Whether a value of the type [type] can be written where [all] begins. That is asked before the value is worked out.
+export positional fn takes(c: &Checking.Checking, all: Places.Seen, type: u32, node: u32) -> bool {
+  if not c.goes_on() { return false }
+  if all.of == 0 { reach(&c, node) } else if not holds(&c, all, type, node) { return false }
   if all.of != 0 and not all.at.writes { c.stop(.view_that_can_be_written, node) }
+  return c.goes_on()
+}
+
+/// Writes [found], a value of the type [type], where [all] begins, which [takes] it.
+export positional fn stored(c: &Checking.Checking, all: Places.Seen, type: u32, found: Checking.Found) {
   if not c.goes_on() { return }
   var at = all.at
   if all.is_kept { at.fresh = false }
