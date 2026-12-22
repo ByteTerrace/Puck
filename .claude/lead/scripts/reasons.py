@@ -18,6 +18,47 @@ JOINED = {
     'not proved: something that can fail': 'not proved: something before `else` that can fail',
     'not proved: two numbers of one type': 'not proved: operands of one type',
 }
+# What else the change took, by file, so that a branch from before it comes out as the branches after it.
+MOVED = {
+    'checking.puck': [
+        ('  later = 6      /// Something of another module that the checker cannot do yet, for what [Checking.names] has there.\n',
+         '  later = 6      /// What the checker cannot do yet, for [Meaning.why]. It would be a [Meaning.hides].\n'),
+        ('export struct Meaning { name: u32 = 0 was: u32 = 0 means: Means = .nothing at: u32 = 0 }\n',
+         'export struct Meaning {\n  name: u32 = 0\n  was: u32 = 0\n  means: Means = .nothing\n  at: u32 = 0\n'
+         '  hides: Means = .nothing        /// What it is, if it is only there `later`.\n'
+         '  why: Reasons.Reason = .none    /// Why it is not there yet.\n}\n'),
+        ('  why: [u8]                      /// What stopped the checker, or nothing.\n',
+         '  why: Reasons.Reason            /// What stopped the checker, or `none`.\n'),
+        ('c.mean(name, .later, c.name(stop.why))', 'c.miss(name, c.meaning(name).means, stop.why)'),
+        ('  let why = c.why[0..10] else ""\n  return why == "not proved"\n', '  return Reasons.proves(c.why)\n'),
+        ('if what.means == .later then (c.meanings.get(what.was) else what).means else what.means',
+         'if what.means == .later then what.hides else what.means'),
+        ('export positional fn mean(c: &Checking, name: u32, means: Means, at: u32) {\n  while',
+         'export positional fn mean(c: &Checking, name: u32, means: Means, at: u32) {\n'
+         '  put(&c, Meaning(name = name, means = means, at = at))\n}\n\n'
+         '/// Has [name] stand from here on for a [hides] that the checker cannot do yet, for [why].\n'
+         'export positional fn miss(c: &Checking, name: u32, hides: Means, why: Reasons.Reason) {\n'
+         '  put(&c, Meaning(name = name, means = .later, hides = hides, why = why))\n}\n\n'
+         'positional fn put(c: &Checking, one: Meaning) {\n  let name = one.name\n  while'),
+        ('  let new = Meaning(name = name, was = c.now.get(name) else 0, means = means, at = at)\n',
+         '  var new = one\n  new.was = c.now.get(name) else 0\n'),
+    ],
+    'checker.puck': [('  of.why = c.why\n', '  of.why = Reasons.words(c.why)\n')],
+    'front.puck': [('lines.write(one.why)', 'lines.write(Reasons.words(one.why))')],
+    'expressions.puck': [
+        ('fn not_yet(kind: Grammar.SyntaxKind) -> [u8] {', 'fn not_yet(kind: Grammar.SyntaxKind) -> Reasons.Reason {'),
+        ('  return "what no part of the checker knows yet"\n', '  return .nothing_known\n'),
+    ],
+    'imports.puck': [
+        ('later(&c, name, own.why)', 'later(&c, name, .type, own.why)'),
+        ('later(&c, under(&c, one.module, it.name), "', 'later(&c, under(&c, one.module, it.name), .function, "'),
+        ('fn later(c: &Checking.Checking, name: u32, why: [u8]) {', 'fn later(c: &Checking.Checking, name: u32, hides: Checking.Means, why: [u8]) {'),
+        ('c.mean(name, .later, c.name(why))', 'c.miss(name, hides, why)'),
+        ('later(&c, name, why)', 'later(&c, name, .function, why)'),
+        ('later(&c, name, type.why)', 'later(&c, name, .constant, type.why)'),
+        ('later(&c, name, "', 'later(&c, name, .constant, "'),
+    ],
+}
 CALL = re.compile(r'\b(?:stop|never|unproved|later|Known|Later)\(|\bwhy = ')
 ENUM = re.compile(r'(export enum Reason: u16 \{\n)(.*?)(^\}\n)', re.S | re.M)
 ROWS = re.compile(r'(const rows: \[Row\] = \[\n)(.*?)(^\]\n)', re.S | re.M)
@@ -122,7 +163,7 @@ def main():
     reasons, is_here = known(tree)
     if args.add and not is_here:
         raise SystemExit(f'reasons.py: --add needs {FILE}; run it without, merge next, and then with --add')
-    unknown, changed = [], 0
+    unknown, changed, files = [], 0, 0
     folder = os.path.join(tree, 'src', 'compiler')
     for file in sorted(os.listdir(folder)):
         path = os.path.join(folder, file)
@@ -131,6 +172,9 @@ def main():
         old = read(path)
         if not re.search(r'^(import|module) Checking$', old, re.M):
             continue
+        begun = old
+        for a, b in MOVED.get(file, []):
+            old = old.replace(a, b)
         parts, at = [], 0
         for a, b in places(old):
             words = JOINED.get(old[a + 1:b - 1], old[a + 1:b - 1])
@@ -155,19 +199,20 @@ def main():
             before = [m for m in re.finditer(r'^import (\w+)\n', new, re.M) if m[1] < 'Reasons']
             at = before[-1].end() if before else re.search(r'^module \w+\n', new, re.M).end()
             new = new[:at] + 'import Reasons\n' + new[at:]
-        if new != old:
+        if new != begun:
+            files += 1
             write(path, new)
     if is_here:
         made = reasons.made()
         if made != reasons.text:
             write(os.path.join(tree, FILE), made)
-    print(f'{changed} places changed, {len(unknown)} texts without a variant')
+    print(f'{changed} places changed in {files} files, {len(unknown)} texts without a variant')
     for file, line, words in unknown:
         print(f'  src/compiler/{file}:{line}: "{words}"  (--add makes `.{variant(words)}`)')
     compiler = os.path.join('bootstrap', 'Compiler', 'bin', 'Release', 'net11.0', 'puckc.dll')
-    if changed and os.path.exists(os.path.join(tree, compiler)):
+    if files and os.path.exists(os.path.join(tree, compiler)):
         subprocess.run(['dotnet', compiler, 'format', 'src/compiler'], cwd=tree)
-    elif changed:
+    elif files:
         print('now run `puckc format src/compiler`')
     return 1 if unknown else 0
 
