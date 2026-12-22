@@ -2,6 +2,8 @@
 # and as good or better. `puckc both other` leaves them out, and `puckc both kept` lists them. One that is changed so that
 # its code differs in another way is not noticed here: take its name out when you work on it.
 Apart.difference
+BigIntegers.cuts
+Chance.uniform
 Checking.symbol
 Choices.buffer
 Choices.tested
@@ -23,14 +25,18 @@ Forms.with_address
 Front.check_world
 Front.layout
 Front.rested
+Held.join
 Imports.function
 Imports.kind_of
 Imports.show
 Inliner.list
 Instructions.number
 Interpreter.number_cycles
+Layouts.unfit
 Literals.read_float
 Lives.behind
+Lives.flow
+Lives.gather
 Lives.is_read
 Pieces.is_written
 Pieces.part_of
@@ -47,6 +53,9 @@ Revisions.use
 Rings.after
 Rings.past_end
 Rounds.leads
+Rules.one
+Schedules.reorder
+Sha256.compress_sha_ni
 ShaderWords.unique
 Shortcuts.follow
 Shortcuts.hold
@@ -57,6 +66,9 @@ Shortcuts.now
 Shortcuts.place
 Shortcuts.settle
 Shortcuts.settled
+Sorts.near
+Statements.nested_find'recursive
+Statements.nested_take'recursive
 Statements.put_turns'recursive
 Statements.whole_loop'recursive
 Types.pool
