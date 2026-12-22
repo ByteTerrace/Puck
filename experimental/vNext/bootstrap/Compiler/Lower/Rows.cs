@@ -11,7 +11,7 @@ namespace Puck.Compiler;
 public enum Passes : uint { Carry = 1, Thread = 2, Choose = 4, Group = 8, Widen = 16, Tabulate = 32, Tables = 64, Unroll = 128, Pair = 256, Deposit = 512 }
 
 /// <summary>A function as the rows of <c>Pir</c>, for the passes that <c>src/compiler</c> holds, and what they make of it as a function again.</summary>
-public sealed unsafe class Rows {
+public sealed unsafe partial class Rows {
     [StructLayout(LayoutKind.Sequential)]
     struct Span { public uint At, Count; }
 
@@ -119,6 +119,7 @@ public sealed unsafe class Rows {
     Span Define(IEnumerable<Value> values, uint step, uint region) {
         var from = named.Count;
         foreach (var v in values) {
+            Fresh(v);
             at[v.Name] = (uint)named.Count;
             named.Add(v);
             var start = Names.Count;
@@ -136,11 +137,11 @@ public sealed unsafe class Rows {
             var here = Steps.Count;
             var step = StepOf(i);
             var from = Operands.Count;
-            foreach (var u in i.Uses) Operands.Add(at[u.Name]);
+            foreach (var u in i.Uses) Operands.Add(Used(u));
             step.Operands = new() { At = (uint)from, Count = (uint)(Operands.Count - from) };
             step.Results = Define(i.Defines, (uint)here, number);
             instructions.Add(i);
-            step.Symbol = step.Mark = (uint)instructions.Count;
+            Rest(i, ref step);
             Steps.Add(step);
             if (i is Loop l) {
                 step.Region = Add(l.Body, (uint)here, number);
@@ -216,13 +217,16 @@ public sealed unsafe class Rows {
     Function Back(Function f, in Passing job) => f with { Body = new Reading(this, job).Region(0) };
 
     /// <summary>Reads what passes made. A step or value that was there before is the same one again but for what may have changed.</summary>
-    readonly ref struct Reading {
+    readonly ref partial struct Reading {
         readonly Rows rows;
         readonly ReadOnlySpan<Stage> steps;
         readonly ReadOnlySpan<Part> regions;
         readonly ReadOnlySpan<uint> operands;
         readonly ReadOnlySpan<UInt128> numbers;
         readonly Value[] values;
+        // The module that this reads a function of, or null for what passes made of [rows].
+        readonly Read? whole;
+        readonly Coded function;
 
         public Reading(Rows rows, in Passing job) {
             this.rows = rows;
@@ -259,7 +263,7 @@ public sealed unsafe class Rows {
             var reads = new Value[s.Operands.Count];
             for (var k = 0; k < reads.Length; k++) reads[k] = values[operands[(int)s.Operands.At + k]];
             var gives = Run(s.Results);
-            var was = s.Symbol == 0 ? null : rows.instructions[(int)s.Symbol - 1];
+            var was = whole is not null || s.Symbol == 0 ? null : rows.instructions[(int)s.Symbol - 1];
             switch (was) {
                 case If x: return x with { Results = gives, Cond = reads[0], Then = Region(s.Region), Else = s.Other == 0 ? null : Region(s.Other) };
                 case Loop l:
@@ -273,7 +277,7 @@ public sealed unsafe class Rows {
                     var (read, give) = (0, 0);
                     return Rewrite.Map(was, _ => reads[read++], _ => gives[give++], r => r);
             }
-            return New(s, gives, reads) with { Mark = s.Mark == 0 ? default : rows.instructions[(int)s.Mark - 1].Mark };
+            return (Whole(s, gives, reads) ?? New(s, gives, reads)) with { Mark = s.Mark == 0 ? default : rows.instructions[(int)s.Mark - 1].Mark };
         }
 
         /// <summary>A step that a pass made.</summary>
@@ -286,7 +290,7 @@ public sealed unsafe class Rows {
             >= 45 and < 51 => new Compare(gives[0], (Cmp)(s.Op - 45), reads[0], reads[1]),
             52 => new Select(gives[0], reads[0], reads[1], reads[2]),
             >= 64 and < 70 => new Conversion(gives[0], (ConvertOp)(s.Op - 64), reads[0]),
-            70 => new Prove(gives[0], reads[0], (BigInteger)(Int128)numbers[(int)s.Extra.At], (BigInteger)(Int128)numbers[(int)s.Extra.At + 1], (s.Traits & 16) != 0),
+            70 => new Prove(gives[0], reads[0], Literals.Value(reads[0].Type.Element, numbers[(int)s.Extra.At]), Literals.Value(reads[0].Type.Element, numbers[(int)s.Extra.At + 1]), (s.Traits & 16) != 0),
             71 => new Construct(gives[0], reads),
             72 => new Extract(gives[0], reads[0], (int)s.Number),
             74 => new Pir.Load(gives[0], reads[0], (int)s.Number),

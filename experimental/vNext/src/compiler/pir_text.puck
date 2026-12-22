@@ -18,189 +18,28 @@ import Maps
 import Memory
 import Pir
 import Rooms
+import Steps
 import Texts
 
-/// What the text should have had at a place.
-export enum Wanted: u8 {
-  nothing = 0          /// Nothing: there is no mistake.
-  room = 1             /// It is no mistake of the text: the source of memory has no room.
-  item = 2             /// The word that begins an item of a module.
-  word = 3             /// A certain word or sign.
-  name = 4             /// A name of its own: of a function, a value or a block.
-  number = 5           /// A whole number in range.
-  literal = 6          /// A number of the type beside it.
-  type = 7             /// A type.
-  operation = 8        /// An operation.
-  results = 9          /// As many results as the step gives.
-  fresh = 10           /// A name that no other value of the function has.
-  value = 11           /// A value that is defined on the way there.
-  effect = 12          /// An effect, a stage or a convention.
+// What the text should have had at a place.
+enum Wanted: u8 {
+  nothing = 0          // nothing: there is no mistake
+  room = 1             // it is no mistake of the text: the source of memory has no room
+  item = 2             // the word that begins an item of a module
+  word = 3             // a certain word or sign
+  name = 4             // a name of its own: of a function, a value or a block
+  number = 5           // a whole number in range
+  literal = 6          // a number of the type beside it
+  type = 7
+  operation = 8
+  results = 9          // as many results as the step gives
+  fresh = 10           // a name that no other value of the function has
+  value = 11           // a value that is defined on the way there
+  effect = 12          // an effect, a stage or a convention
 }
 
-/// A mistake in the text: what is wanted, and the byte where something else stands.
-export struct Fault { at: u32 wanted: Wanted }
-
-// What the text of a step has behind its name: a letter for each part, in the order in which they stand. Every other
-// sign of the form stands in the text as it is.
-enum Part: u8 {
-  value = 'v'          // %a
-  values = 'V'         // %a, %b, … with one at least
-  some = 'S'           // the same behind a space, or nothing
-  arguments = 'A'      // (%a, %b, …)
-  seed = 'f'           // from %a, or nothing
-  condition = 'w'      // while %a, or nothing
-  other = 'o'          // , %a or nothing
-  type = 't'           // the type of the result
-  types = 'T'          // -> (T, T, …), a type for each result, or nothing where there is none
-  number = 'n'         // a number of 32 bits
-  byte = 'b'
-  size = 'z'           // a number of 31 bits
-  constant = 'c'       // a number of the type, or one for each lane in parentheses
-  range = 'r'          // 0, 7 and , nonzero
-  distances = 'd'      // past 2 of [open0, 4] and more of these
-  room = 'h'           // 32 buffer 4, behind the type of an address
-  times = 'x'          // holds 8 by %a
-  symbol = '@'
-  block = 'B'          // the name of a push block
-  member = 'M'         // that of a member
-  element = 'e'        // 12 or of [open0, 4]
-  fillers = 'F'        // with call @f, type u32 carried(%a) shared(%b)
-  convention = 'C'     // win64 variadic
-  answers = 'a'        // guessed or mostly
-  loop = 'L'           // a loop from its counter to where its body begins
-}
-
-// Which type the result of a step has.
-enum Gives: u8 {
-  nothing = 0          // there is no result
-  said = 1             // the text says it
-  listed = 2           // the text says it for each result, of which there can be any number
-  first = 3            // that of the first operand
-  second = 4           // that of the second
-  both = 5             // that of the two, of which a single number stands for every lane
-  lane = 6             // that of a lane of the first
-  truth = 7
-  half_word = 8        // u32
-  word = 9             // u64
-  double = 10          // u128
-  wide = 11            // u128, or i128 for two of i64
-  quad = 12            // u32x4
-  sums = 13            // u64x4
-  root = 14            // that of the operand, or i64 for a u128
-  pointer = 15
-  carried = 16         // a u64 and a bool
-}
-
-positional struct Spelling { text: [u8] op: Pir.Op form: [u8] gives: Gives }
-
-// Every step by its name in the text, in the order of [Pir.Op].
-const spellings: [Spelling] = [
-  ("const", .constant, " t c", .said),
-  ("add", .add, " v, v", .both),
-  ("sub", .subtract, " v, v", .both),
-  ("mul", .multiply, " v, v", .both),
-  ("div", .divide, " v, v", .both),
-  ("rem", .remainder, " v, v", .both),
-  ("min", .least, " v, v", .both),
-  ("max", .greatest, " v, v", .both),
-  ("and", .bits_and, " v, v", .both),
-  ("or", .bits_or, " v, v", .both),
-  ("xor", .bits_xor, " v, v", .both),
-  ("shl", .shift_left, " v, v", .both),
-  ("shr", .shift_right, " v, v", .both),
-  ("rotl", .rotate_left, " v, v", .both),
-  ("rotr", .rotate_right, " v, v", .both),
-  ("mul.wide", .multiply_wide, " v, v", .wide),
-  ("clmul", .multiply_carryless, " v, v", .double),
-  ("add.carry", .add_carry, " v, v, v", .carried),
-  ("sub.borrow", .subtract_borrow, " v, v, v", .carried),
-  ("bits.deposit", .deposit, " v, v", .first),
-  ("bits.extract", .gather, " v, v", .first),
-  ("bits.table", .table, " b, v, v, v", .first),
-  ("lanes.eq", .lanes_equal, " v, v", .first),
-  ("lanes.blend", .lanes_blend, " v, v, v", .second),
-  ("lanes.sum", .lanes_sum, " v", .sums),
-  ("lanes.bits", .lanes_bits, " v", .half_word),
-  ("lanes.least", .lanes_least, " v", .lane),
-  ("disjoint", .disjoint, " v, v, v, v", .truth),
-  ("crc32", .checksum, " v, v", .half_word),
-  ("neg", .negate, " v", .first),
-  ("abs", .absolute, " v", .first),
-  ("sqrt", .root, " v", .root),
-  ("isqrt", .whole_root, " v", .first),
-  ("not", .complement, " v", .first),
-  ("bswap", .swap_bytes, " v", .first),
-  ("popcount", .count_ones, " v", .first),
-  ("lzcnt", .leading_zeros, " v", .first),
-  ("tzcnt", .trailing_zeros, " v", .first),
-  ("direction", .direction, " v", .first),
-  ("sha256.rnds2", .sha_rounds, " v, v, v", .quad),
-  ("sha256.msg1", .sha_first, " v, v", .quad),
-  ("sha256.msg2", .sha_second, " v, v", .quad),
-  ("xcr0", .enabled_state, "", .word),
-  ("cpuid", .processor, " v, v", .quad),
-  ("eq", .equal, " v, v", .truth),
-  ("ne", .unequal, " v, v", .truth),
-  ("lt", .less, " v, v", .truth),
-  ("le", .at_most, " v, v", .truth),
-  ("gt", .greater, " v, v", .truth),
-  ("ge", .at_least, " v, v", .truth),
-  ("hash", .hash_values, " Vf", .word),
-  ("select", .select, " v, v, v", .second),
-  ("clamp", .clamp, " v, v, v", .first),
-  ("shade sqrt", .shade_root, " : t V", .said),
-  ("shade sin", .shade_sine, " : t V", .said),
-  ("shade cos", .shade_cosine, " : t V", .said),
-  ("shade atan2", .shade_angle, " : t V", .said),
-  ("shade pow", .shade_power, " : t V", .said),
-  ("shade exp", .shade_exponential, " : t V", .said),
-  ("shade fract", .shade_fraction, " : t V", .said),
-  ("shade smoothstep", .shade_smoothstep, " : t V", .said),
-  ("shade floor", .shade_floor, " : t V", .said),
-  ("shade nearest", .shade_nearest, " : t V", .said),
-  ("convert", .convert, " t, v", .said),
-  ("round", .round, " t, v", .said),
-  ("floor", .floor, " t, v", .said),
-  ("narrow", .narrow, " t, v", .said),
-  ("wrap", .wrap, " t, v", .said),
-  ("raw", .raw, " t, v", .said),
-  ("prove", .prove, " v, r", .first),
-  ("vec", .vector, " t, V", .said),
-  ("extract", .extract, " v, b", .lane),
-  ("insert", .insert, " v, b, v", .first),
-  ("load", .load, " th, v + nd", .said),
-  ("store", .store, " v, v + nd", .nothing),
-  ("atomic.exchange", .exchange, " t, v + n, v", .said),
-  ("atomic.add", .exchange_add, " t, v + n, v", .said),
-  ("atomic.swap_if", .exchange_if, " t, v + n, v, v", .said),
-  ("offset", .offset, " v + ndx", .pointer),
-  ("push", .push, " B.M : t", .said),
-  ("discard", .discard, "", .nothing),
-  ("shown", .shown, " v", .half_word),
-  ("computed", .computed, " t, v", .said),
-  ("lookup", .lookup, " t, @, v", .said),
-  ("address", .address, " @", .pointer),
-  ("stack", .stack, " zo", .pointer),
-  ("index", .index, " v, v, e", .pointer),
-  ("call", .call, " @AFT", .listed),
-  ("callptr", .call_pointer, " C vAT", .listed),
-  ("split", .split, " @, v, v, z", .half_word),
-  ("if", .branch, "a vT", .listed),
-  ("loop", .loop, "LT", .listed),
-  ("fault", .fault, " v", .nothing),
-  ("yield", .yield, "S", .nothing),
-  ("next", .next, "Sw", .nothing),
-  ("return", .leave, "S", .nothing)
-]
-
-// Whether each row of [spellings] stands at the place that its operation numbers, from 1.
-example { all(for k in 0..length(spellings) { u8(spellings[k].op) == k + 1 }) }
-
-/// The word for [op] in the text.
-export positional fn word_of(op: Pir.Op) -> [u8] {
-  let spelling = spellings[u8(op) - 1] else { return "" }
-  return spelling.text
-}
+// A mistake in the text: what is wanted, and the byte where something else stands. For [Wanted.word] it has the words.
+struct Fault { at: u32 wanted: Wanted words: [u8] = "" }
 
 // Words that stand for the variants of an enum of Pir, by their numbers there.
 enum List: u8 { effect = 0 convention = 1 stage = 2 }
@@ -275,9 +114,11 @@ positional fn go(s: &Scribe, at: u32) {
 }
 
 // Notes the first mistake, and moves to the end, where nothing more stands.
-positional fn miss(s: &Scribe, wanted: Wanted) {
+positional fn miss(s: &Scribe, wanted: Wanted) { s.miss_words(wanted, "") }
+
+positional fn miss_words(s: &Scribe, wanted: Wanted, words: [u8]) {
   if s.fault.wanted != .nothing { return }
-  s.fault = Fault(at = s.at, wanted = wanted)
+  s.fault = Fault(at = s.at, wanted = wanted, words = words)
   s.at = length(s.source)
 }
 
@@ -298,7 +139,7 @@ positional fn has(s: &Scribe, text: [u8], there: bool) -> bool {
     let goes_on = next > ' ' and is_name(next) == is_name(c)
     let after = s.byte(wrap(at + 1))
     if s.byte(at) != c or (not goes_on and is_word(c) and is_name(after)) {
-      if s.at != start { s.miss(.word) }
+      if s.at != start { s.miss_words(.word, text) }
       return false
     }
     wrap(at += 1)
@@ -311,7 +152,7 @@ positional fn has(s: &Scribe, text: [u8], there: bool) -> bool {
 }
 
 // Goes over [text], which stands here in every module.
-positional fn says(s: &Scribe, text: [u8]) { if not s.has(text, true) { s.miss(.word) } }
+positional fn says(s: &Scribe, text: [u8]) { if not s.has(text, true) { s.miss_words(.word, text) } }
 
 // Whether [sign] begins what stands here. [there] says it where that is to be written.
 positional fn sees(s: &Scribe, sign: u8, there: bool) -> bool {
@@ -411,6 +252,12 @@ positional fn one_of(s: &Scribe, list: List, number: u8) -> u8 {
   return 0
 }
 
+/// The word for [of] in the text.
+export positional fn effect_name(of: Pir.Effect) -> [u8] {
+  for k in 0..length(names) { if names[k].list == .effect and names[k].number == u8(of) { return names[k].text } }
+  return ""
+}
+
 positional fn effect(s: &Scribe, of: Pir.Effect) -> Pir.Effect {
   return Pir.Effect(s.one_of(.effect, u8(of))) else .pure
 }
@@ -444,13 +291,18 @@ positional fn type_named(text: [u8]) -> Pir.Type? {
   return Pir.vector(kind = kind, lanes = u8(lanes & 0xFF))
 }
 
+/// Writes the name of the type [of].
+export positional fn write_type(w: &Texts.Writer, of: Pir.Type) {
+  w.write(of.kind.name())
+  if of.lanes > 1 { w.write("x") }
+  if of.kind == .open or of.lanes > 1 {
+    w.write_u64(if of.kind == .open then u64(of.open) else u64(of.lanes))
+  }
+}
+
 positional fn type(s: &Scribe, of: Pir.Type) -> Pir.Type {
   if s.is_writing {
-    s.put(of.kind.name())
-    if of.lanes > 1 { s.put("x") }
-    if of.kind == .open or of.lanes > 1 {
-      s.out.write_u64(if of.kind == .open then u64(of.open) else u64(of.lanes))
-    }
+    write_type(&s.out, of)
     return of
   }
   let end = s.past(at = s.at, goes = is_word)
@@ -558,6 +410,16 @@ positional fn shape(s: &Scribe, number: u32) -> u32 depth 64 bound 1048576 {
   return kept
 }
 
+/// Writes the shape [number] of [of].
+export positional fn write_shape(w: &Texts.Writer, of: &Pir.Module, number: u32) {
+  let s = stack(Scribe)
+  s.is_writing = true
+  s.module = of
+  s.out = w
+  let _ = s.shape(number) else 0
+  w = s.out
+}
+
 positional fn binding(s: &Scribe, of: Pir.Binding) -> Pir.Binding {
   if not s.sees('@', of.name != 0) { return of }
   s.says(" ")
@@ -620,6 +482,7 @@ positional fn value(s: &Scribe, number: u32) -> u32 {
   }
   let name = s.name_here()
   let found = s.known(name)
+  if name == "" { s.miss(.name) }
   if not s.is_there(found) { s.miss(.value) }
   s.go(wrap(s.at + length(name) + 1))
   return found
@@ -782,7 +645,7 @@ positional fn numbers(s: &Scribe, step: &Pir.Step, count: u32, kind: Kinds.Kind)
 positional fn parts(s: &Scribe, step: &Pir.Step, own: u32, form: [u8]) {
   let first = s.operand
   for i in 0..length(form) {
-    let part = Part(form[i]) else {
+    let part = Steps.Part(form[i]) else {
       s.says(form[i..i + 1])
       continue
     }
@@ -859,56 +722,30 @@ positional fn parts(s: &Scribe, step: &Pir.Step, own: u32, form: [u8]) {
 // Finds what the name of a step stands for that begins here, and moves behind it. Returns `.nothing` for no name.
 positional fn read_name(s: &Scribe) -> Pir.Op {
   if s.has("shade", false) {
-    for k in 0..length(spellings) {
-      let row = spellings[k]
+    for k in 0..length(Steps.all) {
+      let row = Steps.all[k]
       if (row.text[5] else 0) == ' ' and s.has(row.text[6..] else "", false) { return row.op }
     }
     return .nothing
   }
   var end = s.past(at = s.at, goes = is_name)
-  if let row = row_of(s.till(end)) {
+  let op = Steps.named(s.till(end))
+  if op != .nothing {
     s.go(end)
-    return row.op
+    return op
   }
   // What becomes of an overflow can stand behind the name.
   end = s.past(at = s.at, goes = is_word)
-  let row = row_of(s.till(end)) else { return .nothing }
+  let short = Steps.named(s.till(end))
+  let row = Steps.all[u8(short) - 1] else { return .nothing }
   if row.gives != .both { return .nothing }
   s.go(end)
-  return row.op
-}
-
-positional fn row_of(text: [u8]) -> Spelling? {
-  for k in 0..length(spellings) { if spellings[k].text == text { return spellings[k] } }
-  return none
-}
-
-// The type of the one result of a step that reads [a], or [a] and [b].
-positional fn given(gives: Gives, a: Pir.Type, b: Pir.Type) -> Pir.Type {
-  return match gives {
-    nothing, said, listed, carried, first { a }
-    second { b }
-    both {
-      // A single number stands for every lane, and `unit64` beside `fixed64` gives `fixed64`.
-      let mixed = (a.kind == .unit64 and b.kind == .fixed64) or (a.kind == .fixed64 and b.kind == .unit64)
-      if mixed then Pir.vector(kind = .fixed64, lanes = max(a.lanes, b.lanes)) else if a.lanes > 1 then a else b
-    }
-    lane { a.lane() }
-    truth { Pir.single(kind = .bool) }
-    half_word { Pir.single(kind = .u32) }
-    word { Pir.single(kind = .u64) }
-    double { Pir.single(kind = .u128) }
-    wide { Pir.single(kind = if a.kind.is_signed() then .i128 else .u128) }
-    quad { Pir.vector(kind = .u32, lanes = 4) }
-    sums { Pir.vector(kind = .u64, lanes = 4) }
-    root { if a.kind == .u128 then Pir.single(kind = .i64) else a }
-    pointer { Pir.single(kind = .ptr) }
-  }
+  return short
 }
 
 // Gives the results of [step], whose operands begin at [first], the types that follow from those, and holds that it has
 // as many as it gives.
-positional fn give_types(s: &Scribe, step: Pir.Step, gives: Gives, first: u32) {
+positional fn give_types(s: &Scribe, step: Pir.Step, gives: Steps.Gives, first: u32) {
   let (at, count) = (step.results.at, step.results.count)
   let wanted = if gives == .nothing then 0 else if gives == .listed then count else if gives == .carried then 2 else 1
   if count != wanted { s.miss(.results) }
@@ -938,7 +775,7 @@ positional fn step(s: &Scribe, own: u32) {
     s.says(" = ")
   }
   if not s.is_writing { step.op = s.read_name() }
-  let row = spellings[u8(step.op) - 1] else {
+  let row = Steps.all[u8(step.op) - 1] else {
     s.miss(.operation)
     return
   }
@@ -1233,16 +1070,70 @@ fn items(s: &Scribe, name: [u8], count: u32, do: fn(at: u32)) {
   }
 }
 
-/// Reads the module that [source] says into [to], which is empty, in room from [from]. Returns the first mistake, with
-/// [Wanted.nothing] where there is none.
-export fn read(source: [u8], to: &Pir.Module, from: &Memory.Source) -> Fault {
+// Writes to [w] what [fault] is in [source], behind its code: `PIR02` for a name that stands twice, `PIR03` for a value
+// that is not there, and `PIR01` for all else.
+positional fn tell(w: &Texts.Writer, source: [u8], fault: Fault) {
+  var line: u32 = 1
+  var start: u32 = 0
+  for i in 0..min(fault.at, length(source)) {
+    if source[i] == '\n' {
+      line += 1 else { break }
+      start = i + 1
+    }
+  }
+  // What stands there: a sign, or a word with what may stand before it.
+  var end = u64(fault.at) + 1
+  for i in end..length(source) {
+    if not is_name(source[i]) or not (is_name(source[i - 1]) or i == u64(fault.at) + 1) { break }
+    end = i + 1
+  }
+  let found = source[fault.at..end] else "end of text"
+  let is_value = fault.wanted == .fresh or fault.wanted == .value
+  w.write(if fault.wanted == .fresh then "PIR02 Line " else if is_value then "PIR03 Line " else "PIR01 Line ")
+  w.write_u64(line)
+  if is_value {
+    w.write(": SSA value `")
+    w.write(found)
+    w.write(if fault.wanted == .fresh then "` is defined more than once in this function. Rename one definition."
+        else "` is not defined on any enclosing path. Define it before use in this or an enclosing region.")
+    return
+  }
+  w.write(", column ")
+  w.write_u64(sat(fault.at - start) + 1)
+  w.write(" in PIR expected ")
+  // The words stand between blanks in the text, which are not said.
+  let words = fault.words
+  for i in 0..length(words) {
+    if words[i] > ' ' or (i > 0 and i + 1 < length(words)) { w.write(words[i..=i]) }
+  }
+  w.write(match fault.wanted {
+    nothing, room, fresh, value, word { "" }
+    item { "`push`, `table`, `cell`, `extern` or `fn`" }
+    name { "a name" }
+    number { "a whole number in range" }
+    literal { "a literal of that type" }
+    type { "a type" }
+    operation { "a PIR operation" }
+    results { "as many results as the step gives" }
+    effect { "an effect, a stage or a convention" }
+  })
+  w.write(", found `")
+  w.write(found)
+  w.write("`")
+}
+
+/// Reads the module that [source] says into [to], which is empty, in room from [from]. Returns `false` for a mistake,
+/// which [told] says, and where there is no room, with nothing told.
+export fn read(source: [u8], to: &Pir.Module, told: &Texts.Writer, from: &Memory.Source) -> bool {
   let s = stack(Scribe)
   s.source = source
   s.from = from
   s.go(0)
   module(&s)
   to = s.module
-  return s.fault
+  if s.fault.wanted == .nothing { return true }
+  if s.fault.wanted != .room { tell(&told, source, s.fault) }
+  return false
 }
 
 /// Writes [of] to [w] as text, with two spaces for each region around a step and an empty line before each item.
@@ -1273,14 +1164,16 @@ example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 16384]))
   let m = stack(Pir.Module)
-  read(source = text, to = &m, from = &arena.source).wanted == .nothing
-  m.steps.count == 5
   let w = stack(Texts.Writer)
   w.to = stack([u8; 256])
+  read(source = text, to = &m, told = &w, from = &arena.source)
+  m.steps.count == 5
   write(w = &w, of = &m)
   w.written() == text
 
   // Nothing defines `%c`.
   let broken = "module m\nfn @f() -> (u32) effect pure {\n  return %c\n}"
-  read(source = broken, to = stack(Pir.Module), from = &arena.source) == Fault(at = 49, wanted = .value)
+  w.used = 0
+  not read(source = broken, to = stack(Pir.Module), told = &w, from = &arena.source)
+  w.written() == "PIR03 Line 3: SSA value `%c` is not defined on any enclosing path. Define it before use in this or an enclosing region."
 }

@@ -171,8 +171,6 @@ public enum Gather {
 public sealed record GatherLanes(Value Result, Gather How, Value A) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [A];
-    /// <summary>Gets the type of the result of <paramref name="how"/> for lanes of the type <paramref name="a"/>.</summary>
-    public static PType Of(Gather how, PType a) => how switch { Gather.Sum => PType.Vec(Kind.U64, 4), Gather.Bits => PType.Of(Kind.U32), Gather.Least => a.Element, _ => throw new ArgumentOutOfRangeException(nameof(how)) };
 }
 
 /// <summary>
@@ -319,8 +317,6 @@ public enum AtomicOp { Exchange, Add, SwapIf }
 public sealed record Atomic(Value Result, AtomicOp Op, Value Address, int Offset, Value? Expected, Value Operand) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => Expected is null ? [Address, Operand] : [Address, Expected, Operand];
-    /// <summary>Returns the canonical PIR and Puck spelling for <paramref name="op"/>.</summary>
-    public static string Name(AtomicOp op) => op switch { AtomicOp.Exchange => "exchange", AtomicOp.Add => "add", AtomicOp.SwapIf => "swap_if" };
 }
 
 public enum Sha256Op { Rnds2, Msg1, Msg2 }
@@ -331,7 +327,6 @@ public enum Sha256Op { Rnds2, Msg1, Msg2 }
 public sealed record Sha256Step(Value Result, Sha256Op Op, Seq<Value> Words) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => Words;
-    public static int Takes(Sha256Op op) => op == Sha256Op.Rnds2 ? 3 : 2;
 }
 
 /// <summary>Queries CPUID for <see cref="Leaf"/> and <see cref="Subleaf"/>, returning <c>(eax, ebx, ecx, edx)</c> (node code only).</summary>
@@ -430,8 +425,8 @@ public abstract record Filler {
 public sealed record Split(Value Result, string Body, Value Context, Value Count, int Grain) : Instr {
     /// <summary>The most threads that work on one loop, with the one that began it.</summary>
     public const int Places = 16;
-    /// <summary>The parameters and results of <see cref="Body"/>.</summary>
-    public static readonly Seq<PType> Params = new[] { PType.Ptr, PType.U32, PType.U32, PType.U32 }, Results = new[] { PType.U32 };
+    /// <summary>The results of <see cref="Body"/>.</summary>
+    public static readonly Seq<PType> Results = new[] { PType.U32 };
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [Context, Count];
 }
@@ -587,4 +582,11 @@ public sealed record Module(string Name, Seq<PushBlock> PushBlocks, Seq<Function
     /// <summary>Gets names of 64-byte writable cells owned by the stub (one per mapped binding).</summary>
     public Seq<string> Cells { get; init; } = Seq<string>.Empty;
     public Seq<External> Externals { get; init; } = Seq<External>.Empty;
+}
+
+/// <summary>What the operands of a <see cref="Binary"/> have to do with its result.</summary>
+public static class Types {
+    /// <summary>Returns whether the operands pair <c>unit64</c> with <c>fixed64</c> in either order.</summary>
+    public static bool Mixed(PType a, PType b) => (a.Kind, b.Kind) is (Kind.Unit64, Kind.Fixed64) or (Kind.Fixed64, Kind.Unit64);
+    public static PType Broadcast(PType a, PType b) => Mixed(a, b) ? new(Kind.Fixed64, Math.Max(a.Lanes, b.Lanes)) : a.IsVector ? a : b;
 }
