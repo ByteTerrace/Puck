@@ -20,6 +20,7 @@ import Handed
 import Kinds
 import Leads
 import Locals
+import Lanes
 import Learned
 import Matches
 import Natives
@@ -32,6 +33,7 @@ import Payloads
 import Optionals
 import Quotes
 import Tables
+import Tied
 import Turns
 import Views
 
@@ -757,6 +759,10 @@ positional fn split(c: &Checking.Checking, node: u32, changes: bool) {
     c.stop(.values_of_several_parts, node)
   }
   if not c.goes_on() { return }
+  if Lanes.is_one(&c, found) {
+    apart(&c, names, found, changes)
+    return
+  }
   let members = c.members(found.type)
   // The names stand between brackets, with commas between them.
   if c.tree.node(names).end != c.tree.node(names).first + 2 * length(members) + 1 {
@@ -768,6 +774,27 @@ positional fn split(c: &Checking.Checking, node: u32, changes: bool) {
     if not c.is_free(name) { c.stop(.name_of_its_own, node) }
     let own = Records.member(&c, found.type, c.text(members[k].name)) else { return }
     Locals.bind(&c, name, own.type, Records.part(&c, found, own), changes)
+  }
+}
+
+// `let (x, y) = v`: a name for each lane.
+positional fn apart(c: &Checking.Checking, names: u32, found: Checking.Found, changes: bool) {
+  let count = Lanes.count(&c, found.type)
+  if c.tree.node(names).end != c.tree.node(names).first + 2 * count + 1 {
+    c.stop(.name_for_each_member, names)
+    return
+  }
+  var whole = Lanes.opened(&c, found)
+  // It is a value of its own before anybody takes a lane of it.
+  whole.fresh = false
+  let one = Lanes.closed(&c, whole)
+  Records.zero(&c, whole)
+  for k in 0..count {
+    let name = c.name(c.word(names, wrap(2 * k + 1)))
+    if c.names.text(name) == "_" { continue }
+    if not c.is_free(name) { c.stop(.name_of_its_own, names) }
+    let part = Lanes.lane(&c, one, k)
+    Locals.bind(&c, name, Records.said(&c, part.type), part, changes)
   }
 }
 
@@ -791,6 +818,7 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
 
 positional fn assign(c: &Checking.Checking, node: u32) {
   if Turns.follows(&c, node) { return }
+  if c.is_tied and c.kind(c.target(node)) == .Select { alone(&c, c.target(node)) }
   let to = Records.place(&c, c.target(node))
   let last = c.part(node, max(c.count(node), 1) - 1)
   if to.locals.count == 0 {
@@ -808,7 +836,23 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     c.stop(.name_that_can_be_assigned_to, node)
     return
   }
-  keep_in(&c, to.locals, fitted(&c, last, to.type))
+  let found = fitted(&c, last, to.type)
+  if to.lane == nowhere {
+    keep_in(&c, to.locals, found)
+    return
+  }
+  let whole = c.locals.get(to.locals.at) else { return }
+  if not c.goes_on() { return }
+  let was = Lanes.closed(&c, c.value(whole.value, whole.type, c.draft.here()))
+  keep_in(&c, to.locals, Lanes.with(&c, was, to.lane, found, whole.label))
+}
+
+// Stops the checker if the member [node], which is written alone, is one that its struct says something of.
+positional fn alone(c: &Checking.Checking, node: u32) {
+  let base = c.part(node, 0)
+  let own = Records.place(&c, base)
+  let type = if own.locals.count != 0 then own.type.type else Leads.led(&c, Leads.before(&c, base))
+  if type == 0 or Tied.names(&c, type, Records.selected(&c, node)) { c.stop(.where_clauses, node) }
 }
 
 // Runs the call [node], or the block [other] instead where what the call needs does not hold.
@@ -931,12 +975,26 @@ positional fn bind_asked(c: &Checking.Checking, node: u32, own: Asked) {
   Locals.bind(&c, name, own.type, own.value, false)
 }
 
+// Checks the block [node] of an `else` that nothing leads to, since all that could fail is proved. Nothing of its code
+// is kept.
+positional fn unused(c: &Checking.Checking, node: u32) {
+  if not c.goes_on() { return }
+  let ended = c.ended.count
+  let way = begin(&c)
+  nested_block(&c, node) else { c.stop(.deep_statements, node) }
+  let _ = c.draft.shut(way.was)
+  let _ = c.learned.leave(&c.draft, way.mark)
+  back(&c, way)
+  c.ended.count = min(c.ended.count, ended)
+}
+
 // Works out what the statement [of] takes in front of its `else` with the block [node]. What has to hold for it stands
 // in [Checking.Valued.checks], and [behind] does the rest.
 positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
   let first = c.first(of)
   let value = c.part(of, sat(c.count(of) - 2))
   let from = c.checks.count
+  c.asked = false
   var own = Checking.Valued(node = node, is_said = true)
   if c.kind(of) == .Assign {
     let to = Records.place(&c, c.target(of))
@@ -958,8 +1016,9 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
   hand_over(&c)
   if not c.goes_on() { return }
   if c.checks.count == from {
-    c.stop(.something_that_can_fail, of)
-    return
+    if not c.asked { c.stop(.something_that_can_fail, of) }
+    unused(&c, node)
+    if not c.goes_on() { return }
   }
   if own.type.type == 0 { own.type = Expressions.said_of(found) }
   if c.checks.count > wrap(from + 1) and own.there.gives == .nothing and not is_simple(&c, node) {
@@ -1225,7 +1284,7 @@ positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said) -> Che
   let found = given(&c)
   if to.kind != .none { return Numbers.placed(&c, found, to, node) }
   let is_right = if Records.is_view(&c, to.type) then Borrows.is_shown_as(&c, found.type, to.type)
-      else Records.are_alike(&c, found, to.type)
+      else found.gives == .parts and Records.stands_for(&c, found.type, to.type)
   if c.goes_on() and not is_right { c.stop(.value_of_the_type_of_its_place, node) }
   var own = found
   own.type = to.type
@@ -1559,6 +1618,7 @@ positional fn read_each(c: &Checking.Checking, l: &Turns.Loop, at: u32) {
   }
   var there = l.walks.at
   if l.over_again != nowhere { there = Places.address(&c, Expressions.seen(&c, l.over_again).at) }
+  there.writes = false
   let by = Places.begin(&c, there)
   c.draft.code.room.push(&c.learned.strides, Learned.Stride(own.own, own.value, Records.stride(&c, l.walks.of)))
   let nth = c.value(own.value, own.type, from)
@@ -1569,7 +1629,7 @@ positional fn read_each(c: &Checking.Checking, l: &Turns.Loop, at: u32) {
 
 positional fn named_each(c: &Checking.Checking, l: &Turns.Loop, found: Checking.Found) {
   if not c.is_free(l.each) { c.stop(.name_of_its_own, l.node) }
-  Locals.bind(&c, l.each, Records.said(&c, l.walks.of), found, false)
+  Locals.bind(&c, l.each, Records.said(&c, Records.read_only(&c, l.walks.of)), found, false)
 }
 
 // [found] as a value of its own.

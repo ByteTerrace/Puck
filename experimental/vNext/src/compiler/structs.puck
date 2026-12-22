@@ -3,11 +3,13 @@
 /// of such a type is stands in [Records].
 module Structs
 import Checking
+import Clauses
 import Edited
 import Expressions
 import Opens
 import Pir
 import Records
+import Tied
 import Types
 import Variants
 import Views
@@ -60,7 +62,9 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   let opens = Opens.declare(&c, own.node)
   let given = Opens.listed(&c, Pir.rows(of = c.opens.items, span = opens) else [])
   c.opens.count = min(c.opens.count, from)
-  let parts: &[Types.Part] = c.kept.zeros(sat(c.count(own.node) - opens.count))
+  var says: u32 = 0
+  for node in own.node..max(own.node, c.tree.node(own.node).next) { if c.kind(node) == .Fact { wrap(says += 1) } }
+  let parts: &[Types.Part] = c.kept.zeros(sat(sat(c.count(own.node) - opens.count) - says))
   var part = c.first(own.node)
   for k in 0..length(parts) {
     if c.kind(part) != .Member { c.stop(Expressions.not_yet(c.kind(part)), part) }
@@ -78,6 +82,8 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   if length(parts) == 0 { c.stop(.structs_without_members, own.node) }
   // `Pair(p)` would be a `Pair` at the address `p`.
   if length(parts) == 1 and own.is_positional { c.stop(.struct_with_two_members, own.node) }
+  let facts = if says == 0 then 0 else Tied.pack(&c, Clauses.beside(&c, own.node, parts))
+  if says != 0 { c.is_tied = true }
   let types = &c.types[0] else { return }
   row.type = c.entered(Types.Type(
     form = .record,
@@ -86,7 +92,12 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     home = c.run(""),
     parts = types.enter_parts(parts),
     given = if opens.count == 0 then 0 else given,
+    facts = facts,
   ))
+  if c.goes_on() and facts != 0 and not Tied.begins_right(&c, row.type) {
+    row.type = 0
+    c.stop(.where_clauses, own.node)
+  }
 }
 
 positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {

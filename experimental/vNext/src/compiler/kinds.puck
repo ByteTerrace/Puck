@@ -89,6 +89,9 @@ export positional fn nth(at: u32) -> Kind? {
   return if row.kind == .open then none else row.kind
 }
 
+/// The number that [nth] has for [of], which sources can name.
+export positional fn number(of: Kind) -> u32 { return sat(places[u8(of)] - 1) }
+
 /// What the numbers of [of] are.
 export fn sort(of: Kind) -> Sort { return of.row().sort }
 

@@ -1,0 +1,43 @@
+module T
+struct Row { n: u32 = 0 k: u32 = 0 }
+struct Shows { to: &[u8] n: u32 = 0 }
+struct Holds { s: Shows n: u32 = 0 }
+struct Desk { rows: [Row; 4] n: u32 = 0 }
+positional fn fill(to: &[u8]) { if length(to) > 0 { to[0] = 1 } }
+positional fn give(s: Shows) -> &[u8] { return s.to }
+// ---
+fn a1(rows: [Shows]) { if length(rows) > 0 { fill(rows[0].to) } }
+
+fn a2(rows: [Shows]) { if length(rows) > 0 { let s = rows[0]  fill(s.to) } }
+
+fn a3(rows: [Shows]) { if length(rows) > 0 { if length(rows[0].to) > 0 { rows[0].to[0] = 1 } } }
+
+fn a4(rows: [Shows]) { for s in rows { fill(s.to) } }
+
+fn a5(rows: [Holds]) { if length(rows) > 0 { fill(give(rows[0].s)) } }
+
+fn a6(rows: &[Shows]) { if length(rows) > 0 { fill(rows[0].to) } }
+
+fn a7(s: &Shows) { fill(s.to) }
+
+fn a8(s: &Shows) { let t = s  fill(t.to) }
+
+fn a9(rows: [Shows]) { if length(rows) > 0 { let t = rows[0].to  fill(t) } }
+
+fn b1(d: &Desk, i: u32) -> u32 { let one = &d.rows[i] else { return 0 }  one.n = 5  return one.n }
+
+fn c1(s: &Row) -> u32 { let t = s  s.n = 5  return t.n }
+
+fn c2(s: &Row, r: &Row, i: u32) -> u32 { let t = if i > 2 then s else r  s.n = 5  return t.n }
+
+fn c3(s: &Row) { let t = s  t.n = 5 }
+
+fn c4(s: &Row) { var t = s  t.n = 5 }
+
+fn c5(s: &Row) { let t = &s  t.n = 5 }
+
+fn c6(d: &Desk) { let t = &d  t.n = 5 }
+
+fn c7(d: &Desk) { let t = d  bump(t) }
+
+fn c8(s: &Row, i: u32) { let t = if i > 2 then &s else s  t.n = 5 }

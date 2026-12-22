@@ -14,6 +14,8 @@ const width = Greenhouse.width
 const height = Greenhouse.height
 const kept = 8
 const sight = 1.5
+// The most by which a moth in darkness turns to one side, in the units of a gradient of light.
+const wander = 10
 
 export state {
   /// Position in metres and stable identity of each moth.
@@ -38,9 +40,11 @@ fn seek(glow: [[u8 in 0..=Light.power; width]; height], p: fixed64x3, roll: u32)
   let at = Greenhouse.tile(at = (p.x, p.y))
   let here = glow[at.y][at.x]
   if here == 0 {
-    let dx = Chance.uniform(draw = roll, low = -10, high = 11)
-    let dy = Chance.uniform(draw = wrap(roll * 2654435761), low = -10, high = 11)
-    return (dx, dy, 0)
+    // One draw decides both, as a place in a square. A second one made from the first would follow it.
+    let side: u32 = 2 * wander + 1
+    let place = Chance.below(draw = roll, n = side * side)
+    let row = place / side
+    return (fixed64(place % side) - wander, fixed64(row) - wander, 0)
   }
   if here == Light.power {
     let c = at.center()

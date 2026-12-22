@@ -1,14 +1,14 @@
-# The state of each world after 36000 ticks with seed 7 and no input: `puckc states --keep` writes this.
-boats tick 36000 state 48fab3f7e36cf286ff4798ec51358a54
-cells tick 36000 state 6acff40f711ea344b09fde40f373f63d
-court tick 36000 state cb7d09b5cbb3a80a5415ea3dd9a3a07d
-east tick 36000 state 4eabf8c701f9baf8ca150a2fb86c2793
-marks tick 36000 state 262c6a36c96e0a819fb51bc6b2194308
-moon tick 36000 state 833dc242ba196a8bda2faec16ec4d5a1
-nightshift tick 36000 state bbd8464131920adfa862653a155654e7
-pinball tick 36000 state c61f7eb483c1acb3db72835f87c81467
-shoal tick 36000 state eaae18713f5efbb637a658d76e07caef
-slice tick 36000 state 428bcc803f89c3f5ff48baa8ed9e7fb6
-stroll tick 36000 state a8116666146ed7096ef8cbb650c773ef
-tide tick 18000 state a83cac579038fb11e03b3b301ccb19fb
-west tick 36000 state ecfc30cd31ec4fa505764ee8ff8d97b2
+# What each world holds after 36000 ticks with seed 7 and no input, whatever its machine code is: `puckc states --keep` writes this.
+boats tick 36000 holds 59f3984d6a202fa842494c4fb584dd59
+cells tick 36000 holds f32c4b0cc15deaf67939a704934ffb92
+court tick 36000 holds ff434fd27b1150078f43add4ca982ecb
+east tick 36000 holds 297bb5240e2c938866dc76491a0adcef
+marks tick 36000 holds f920a096bad37d5414f5ae3ce9c73623
+moon tick 36000 holds 97bb920277142300c6b080a862b039ca
+nightshift tick 36000 holds 0fdf070d94eba8fcf91ba06ec2a738bb
+pinball tick 36000 holds 927875a902bf499719293dcec0ff4e64
+shoal tick 36000 holds c464b70990c84c50c7c6a4a6c3aadad5
+slice tick 36000 holds 584cb3113a39910ffb9e40cc7c8fd289
+stroll tick 36000 holds 5df42abe647e0c57efedb2025441b19d
+tide tick 18000 holds 4969212c1a57dd9aa9ed27dfabaedcbe
+west tick 36000 holds e87245cb58767bee0baae7e9fe5bebf2

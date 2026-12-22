@@ -1,0 +1,105 @@
+/// What a struct says of its members beside each other:
+///
+///     struct Pairs { keys: &[u64] ids: &[u32] } where length(ids) == length(keys)
+///
+/// It holds in every value of the struct. So it is proved where one is made and known where a member is read, and no
+/// member that it names is written alone. In [Types.Type.facts] stand the claims as bytes, 40 for each, in which a
+/// member goes by its number.
+module Tied
+import Checking
+import Claims
+import Elses
+import Pir
+import Places
+import Records
+import Views
+
+const nowhere: u32 = Pir.nowhere
+const size: u32 = 40
+
+/// The claims [all] as [Types.Type.facts].
+export positional fn pack(c: &Checking.Checking, all: Pir.Span) -> u32 {
+  if all.count == 0 { return 0 }
+  let claims = Claims.of(&c, all)
+  let bytes: &[u8] = c.kept.zeros(u64(size) * length(claims))
+  for k in 0..length(claims) {
+    let one = claims[k]
+    let to = &bytes[k * size..k * size + size] else { break }
+    store(i128, &to[0..16], clamp(one.gap, -(1i256 << 96), 1i256 << 96))
+    store(u32, &to[16..20], one.low.of)
+    store(u32, &to[20..24], one.low.leaf)
+    store(u32, &to[24..28], one.high.of)
+    store(u32, &to[28..32], one.high.leaf)
+    store(u32, &to[32..36], one.said)
+  }
+  return c.run(bytes)
+}
+
+/// How many claims the struct [type] makes.
+export positional fn count(c: &Checking.Checking, type: u32) -> u32 {
+  let facts = c.row(type).is.facts
+  return if facts == 0 then 0 else u32(min(length(c.text(facts)) / size, Views.most))
+}
+
+/// The claim at [nth] of the struct [type].
+export positional fn at(c: &Checking.Checking, type: u32, nth: u32) -> Checking.Claim {
+  let all = c.text(c.row(type).is.facts)
+  let from = all[u64(nth) * size..u64(nth) * size + size] else { return Checking.Claim() }
+  return Checking.Claim(
+    low = Checking.Claimed(of = load(u32, from[16..20]), leaf = load(u32, from[20..24])),
+    high = Checking.Claimed(of = load(u32, from[24..28]), leaf = load(u32, from[28..32])),
+    gap = load(i128, from[0..16]),
+    said = load(u32, from[32..36]),
+  )
+}
+
+/// Whether zeros are as all claims of [type] say, and no member that they name begins as anything else.
+export positional fn begins_right(c: &Checking.Checking, type: u32) -> bool {
+  if any(for part in c.members(type) where part.start != 0 { names(&c, type, c.text(part.name)) }) { return false }
+  for nth in 0..count(&c, type) { if at(&c, type, nth).gap > 0 { return false } }
+  return true
+}
+
+/// Whether a claim of the struct [type] names its member [name].
+export positional fn names(c: &Checking.Checking, type: u32, name: [u8]) -> bool {
+  let run = c.run(name)
+  let all = c.members(type)
+  for nth in 0..count(&c, type) {
+    let one = at(&c, type, nth)
+    for k in 0..length(all) { if all[k].name == run and (one.low.of == k or one.high.of == k) { return true } }
+  }
+  return false
+}
+
+// The number that [name] is in the value [whole] of a struct.
+positional fn number(c: &Checking.Checking, whole: Checking.Found, name: Checking.Claimed) -> Checking.Found {
+  if name.of == nowhere { return c.number(.i64, 0, c.draft.here()) }
+  var nth = name.leaf
+  let all = c.members(whole.type)
+  for k in 0..min(length(all), name.of) { nth = sat(nth + Records.leaves(&c, all[k].type).count) }
+  return Records.leaf(&c, whole, nth)
+}
+
+/// Proves what the struct says of the value [whole] that is made of it. Where an `else` is around, it is asked.
+export positional fn prove(c: &Checking.Checking, whole: Checking.Found, node: u32) {
+  for nth in 0..count(&c, whole.type) {
+    if not c.goes_on() { return }
+    let one = at(&c, whole.type, nth)
+    let a = number(&c, whole, one.low)
+    let b = number(&c, whole, one.high)
+    if a.gives != .nothing and b.gives != .nothing and Places.is_inside(&c, a, one.gap, b) { continue }
+    if not c.fails or a.kind != b.kind or one.gap < 0 or one.gap > 1 {
+      c.stop(.what_a_struct_says_of_its_members, node)
+      return
+    }
+    Elses.compare(&c, if one.gap == 0 then .at_most else .less, a, b)
+  }
+}
+
+/// Has it known of the value [whole] what its struct says.
+export positional fn tell(c: &Checking.Checking, whole: Checking.Found) {
+  for nth in 0..count(&c, whole.type) {
+    let one = at(&c, whole.type, nth)
+    Claims.tie(&c, number(&c, whole, one.low), one.gap, number(&c, whole, one.high), nowhere)
+  }
+}

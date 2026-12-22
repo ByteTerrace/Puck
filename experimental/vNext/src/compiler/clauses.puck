@@ -6,6 +6,8 @@ import Expressions
 import Optionals
 import Pir
 import Records
+import Texts
+import Types
 
 const nowhere: u32 = Pir.nowhere
 
@@ -34,6 +36,70 @@ export positional fn read(c: &Checking.Checking, own: &Checking.Function, node: 
     }
   }
   own.claims.count = sat(c.claims.count - own.claims.at)
+}
+
+/// What the struct [node] with the members [parts] says of them, in [Checking.Checking.claims].
+export positional fn beside(c: &Checking.Checking, node: u32, parts: [Types.Part]) -> Pir.Span {
+  var own = Checking.Function(params = Pir.Span(at = c.params.count), outside = "")
+  for one in parts {
+    c.kept.push(&c.params, Checking.Param(name = c.name(c.text(one.name)), type = Records.said(&c, one.type)))
+  }
+  own.params.count = sat(c.params.count - own.params.at)
+  let asks = stack(own)
+  var part = c.first(node)
+  while part != nowhere and c.goes_on() bound nowhere {
+    if c.kind(part) == .Fact { read(&c, &asks, part) }
+    part = c.after(node, part)
+  }
+  for one in Claims.of(&c, asks.claims) {
+    for side in 0..2 {
+      let name = if side == 0 then one.low else one.high
+      let type = (parts[name.of] else Types.Part()).type
+      // Whoever writes a struct in this one alone could not know of it.
+      if name.of != nowhere and not Records.is_view(&c, type) and c.row(type).is.form != .plain {
+        c.stop(.where_of_other_sums, node)
+      }
+    }
+  }
+  return asks.claims
+}
+
+/// Whether the type [node] of a result says where it ends by the name of a parameter of [own], as `u32 in 0..n` or `u64
+/// in 0..length(items)`. If so, the function promises that, and [Checking.Function.gives] is set.
+export positional fn ended(c: &Checking.Checking, own: &Checking.Function, node: u32) -> bool {
+  if c.kind(node) != .RangedType or c.count(node) != 3 { return false }
+  let last = c.part(node, 2)
+  let is_length = c.kind(last) == .Invoke and c.word(last, 0) == "length" and c.count(c.part(last, 1)) == 1
+  let named = if is_length then c.part(c.part(c.part(last, 1), 0), 0) else last
+  if c.kind(named) != .Name or c.meaning(c.name(c.word(named, 0))).means == .constant { return false }
+  let name = c.name(c.word(named, 0))
+  if not any(for param in c.params_of(own.params) { param.name == name }) { return false }
+  own.gives = Expressions.begins_at(&c, node)
+  let high = atom(&c, &own, last)
+  let param = c.params.get(wrap(own.params.at + high.of.of)) else Checking.Param()
+  if (is_length and own.gives.kind != .u64) or (not is_length and param.type.kind != own.gives.kind) {
+    c.stop(.where_of_other_sums, node)
+  }
+  let is_in = c.has(node, "..=")
+  let text = stack(Texts.Writer)
+  let tokens = &c.tree.tokens
+  let said = tokens.source[tokens.token(c.tree.node(last).first).start..tokens.token(sat(c.tree.node(last).end
+      - 1)).end]
+      else ""
+  text.to = c.kept.zeros(length(said) + 16)
+  text.write(if is_in then "result <= " else "result < ")
+  text.write(said)
+  if own.claims.count == 0 { own.claims.at = c.claims.count }
+  let low = Checking.Claimed(of = Claims.result)
+  let one = Checking.Claim(
+    low = low,
+    high = high.of,
+    gap = if is_in then 0 else 1,
+    said = c.run(text.written() else ""),
+  )
+  c.kept.push(&c.claims, one)
+  own.claims.count = sat(c.claims.count - own.claims.at)
+  return true
 }
 
 positional fn ungrouped(c: &Checking.Checking, node: u32) -> u32 {

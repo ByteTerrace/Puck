@@ -55,6 +55,7 @@ const lines = [
   "test m,i4 F7/0 >",
   "test m1,r1 84 >",
   "test m1,i1 F6/0 >",
+  "dec m FF/1",
   "not m F7/2",
   "neg m F7/3",
   "mul m F7/4 >ad",

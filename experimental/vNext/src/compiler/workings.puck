@@ -150,6 +150,14 @@ export positional fn next(c: &Checking.Checking, w: &Work) -> Next {
     if c.tree.tokens.token(token).kind != .Name { continue }
     let what = meaning(&c, token, own.end)
     if what.means == .function { meet(&c, &w, Next(task = .write, at = what.at)) }
+    if what.means == .several {
+      // Which version it is depends on the types there, so all of them are met.
+      let many = c.severals.get(what.at) else Checking.Several()
+      for k in 0..many.versions.count {
+        let one = c.versions.get(wrap(many.versions.at + k)) else { break }
+        if one.function != nowhere { meet(&c, &w, Next(task = .write, at = one.function)) }
+      }
+    }
     if what.means == .constant { meet(&c, &w, Next(task = .constant, at = what.at)) }
   }
   return Next()

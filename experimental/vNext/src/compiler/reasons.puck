@@ -24,13 +24,13 @@ export enum Reason: u16 {
   block_of_one_value = 15
   block_or_a_function_for_what_is_handed_over = 233
   block_that_leaves = 16
-  blocks_that_are_values = 257
-  bound_of_1_to_4294967295 = 252
+  blocks_that_are_values = 252
+  bound_of_1_to_4294967295 = 262
   bswap_of_other_values = 17
   built_ins = 18
   call_by_itself_where_a_block_changes_something = 234
   call_where_several_things_can_fail = 254
-  calls_of_a_function_that_nothing_says = 262
+  calls_of_a_function_that_nothing_says = 265
   calls_of_other_things = 19
   calls_with_blocks_that_are_counted_while_they_run = 235
   calls_with_other_arguments = 20
@@ -46,7 +46,7 @@ export enum Reason: u16 {
   comparisons_of_optional_values = 26
   comparisons_of_other_values = 27
   conditions_of_another_kind = 28
-  constant_that_ends_well = 258
+  constant_that_ends_well = 253
   constant_with_its_type = 29
   constant_without_addresses = 30
   conversion_that_there_is = 31
@@ -73,6 +73,7 @@ export enum Reason: u16 {
   enum_to_match = 53
   enums = 54
   enums_that_hold_values = 55
+  exported_functions_that_are_handed_what_is_no_number = 267
   exported_types_of_another_kind = 56
   far_places = 57
   far_steps = 58
@@ -99,7 +100,7 @@ export enum Reason: u16 {
   index_of_0_or_more = 73
   index_within_its_view = 74
   isqrt_of_other_values = 75
-  lanes_of_other_values = 253
+  lanes_of_other_values = 263
   lengths_of_another_kind = 76
   let_for_a_place = 245
   limit_for_the_turns_of_a_loop = 77
@@ -128,7 +129,7 @@ export enum Reason: u16 {
   members_with_earlier_names = 100
   more_than_128_bits = 101
   more_than_256_bits = 102
-  more_than_64_buffers_in_one_function = 263
+  more_than_64_buffers_in_one_function = 266
   more_than_64_open_types = 103
   mul_wide_of_other_values = 104
   name_and_a_number_of_its_own = 105
@@ -259,6 +260,7 @@ export enum Reason: u16 {
   what_a_block_reads_that_no_variable_around_it_is = 251
   what_a_function_asks_of_its_arguments = 261
   what_a_function_promises_of_its_result = 255
+  what_a_struct_says_of_its_members = 264
   what_a_table_holds = 224
   where_clauses = 225
   where_of_other_sums = 256
@@ -347,6 +349,11 @@ const rows: [Row] = [
   (.enum_to_match, "not proved: an enum to match", true),
   (.enums, "enums", false),
   (.enums_that_hold_values, "enums that hold values", false),
+  (
+    .exported_functions_that_are_handed_what_is_no_number,
+    "exported functions that are handed what is no number",
+    false
+  ),
   (.exported_types_of_another_kind, "exported types of another kind", false),
   (.far_places, "places that lie far behind their address", false),
   (.far_steps, "steps of more than 2147483647 bytes", false),
@@ -533,6 +540,7 @@ const rows: [Row] = [
   (.what_a_block_reads_that_no_variable_around_it_is, "what a block reads that no variable around it is", false),
   (.what_a_function_asks_of_its_arguments, "not proved: what a function asks of its arguments", true),
   (.what_a_function_promises_of_its_result, "not proved: what a function promises of its result", true),
+  (.what_a_struct_says_of_its_members, "not proved: what a struct says of its members", true),
   (.what_a_table_holds, "what a table holds", false),
   (.where_clauses, "`where`", false),
   (.where_of_other_sums, "`where` of other sums", false),
