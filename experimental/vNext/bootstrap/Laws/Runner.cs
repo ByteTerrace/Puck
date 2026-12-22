@@ -29,6 +29,7 @@ public static class Runner {
         new("front/explained", ExplainLaws.Explained),
         new("compiler/same", CompilerLaws.Same, CompilerLaws.Same, Within: 180),
         new("compiler/cycles", CycleLaws.Check, CycleLaws.Check),
+        new("compiler/fixtures", FixtureLaws.Hold),
         new("front/formulas", FormulaLaws.Formulas, FormulaLaws.Check, Within: 180),
         new("front/wide-integers", WideLaws.Check, seed => WideLaws.Check(seed, 10), Within: 180),
         new("front/flow", FlowLaws.Flow, seed => FlowLaws.Run(200, seed), Within: 180),

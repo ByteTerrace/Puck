@@ -1,6 +1,8 @@
 # PIR
 
 [PIR](../bootstrap/Pir) is the structured SSA form shared by x86-64 and SPIR-V.
+[Pir](../src/compiler/pir.puck) has its tables, and [Steps](../src/compiler/steps.puck) one row for each step: its word, how its operands stand in the text, and the types they have.
+[PirText](../src/compiler/pir_text.puck) reads and writes the text by them, and [Verifier](../src/compiler/verifier.puck) checks a module.
 
 ## 1. Modules, functions, regions
 
@@ -117,7 +119,7 @@ Exception: [`Packed.widen`](../src/compiler/packed.puck) coalesces four adjacent
 Values max at 128 bits; `u256`/`i256` lower to four `u64` words low-first ([WideIntegers](../bootstrap/Compiler/Lower/WideIntegers.cs)).
 `mul.wide`, `clmul`, `crc32`, `bits.deposit`, `bits.extract`, `add.carry`, and `sub.borrow` work in every non-`gpu` effect.
 On ISA 2, `bits.deposit`/`bits.extract` emit `pdep`/`pext`; on ISA 1 (Zen 2 microcode), [`Deposits.lower`](../src/compiler/deposits.puck) emits plain ops for constant masks or a branchless loop for dynamic masks.
-On ISA 2, [`Packed.tabulate`](../src/compiler/packed.puck) emits internal `%x = bits.table t, %a, %b, %c` (`vpternlog`) over `u32x4`/`u64x4`/32B vectors (verified by `x86/tables`). Preserve carry `bool` across flag-clobbering ops.
+On ISA 2, [`Packed.tabulate`](../src/compiler/packed.puck) emits internal `%x = bits.table T, t, %a, %b, %c` (`vpternlog`) over `u32x4`/`u64x4`/32B vectors (verified by `x86/tables`). Preserve carry `bool` across flag-clobbering ops.
 
 ### 3.6 Steps not every processor has
 
@@ -200,7 +202,7 @@ Externals require `node`. Verifier checks types, counts, terminators, cycle dept
 | Stage | Parameters | Results |
 |---|---|---|
 | `vertex` | `i32 @vertex_index`, `i32 @instance_index`, `T @location(n)` | one `float32x4 @position`, `T @location(n)` |
-| `fragment` | `float32x4 @frag_coord`, `T @location(n)` | `T @location(n)`, optional `float32 @frag_depth` (authoring/Vulkan rule: `≤ @frag_coord.z`, not checked by `Verifier.cs`) |
+| `fragment` | `float32x4 @frag_coord`, `T @location(n)` | `T @location(n)`, optional `float32 @frag_depth` (authoring/Vulkan rule: `≤ @frag_coord.z`, not checked by [Verifier](../src/compiler/verifier.puck)) |
 | `compute local(x, y, z)` | `u32x3 @global_id`, `@local_id`, `@group_id` | none, or `T @element(n)` (`1 ≤ n ≤ 65535 × 64`, `local(64, 1, 1)`, `@global_id`, push `work: u32`) |
 
 Bindings and nonnegative locations are unique per direction (`PIR10`; inputs/outputs may reuse numbers). Workgroup sizes ≥ 1. Push blocks use [std430](layout.md#2-sizes-and-alignment) ([frame push block](frame.md#3-what-a-shader-reads)).
