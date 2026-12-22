@@ -231,8 +231,9 @@ example {
 }
 
 fn copy(from: Pairs, to: Pairs) -> bool {
+  if length(to.keys) < length(from.keys) { return false }
   for i in 0..length(from.keys) {
-    to.keys[i] = from.keys[i] else { return false }
+    to.keys[i] = from.keys[i]
     to.ids[i] = from.ids[i]
   }
   return true
