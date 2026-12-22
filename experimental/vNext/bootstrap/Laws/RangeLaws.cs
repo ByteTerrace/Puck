@@ -11,7 +11,7 @@ namespace Puck.Laws;
 
 /// <summary>
 /// Draws programs for front/ranges-hold: functions of guards, loops and assignments (<c>u8</c>, 32- and 64-bit integers and <c>fixed64</c>), and formulas whose names have ranges.
-/// A model of the ranges in <c>spec/lang.md §5</c> goes beside each function while it is drawn, so that the checker accepts it.
+/// A model of the ranges in <c>spec/lang.md §4</c> goes beside each function while it is drawn, so that the checker accepts it.
 /// </summary>
 public static class RangeLaws {
     /// <summary>Closed interval from <paramref name="Low"/> to <paramref name="High"/>, optionally excluding zero.</summary>
