@@ -2,6 +2,7 @@
 /// target arena. Raw module because compiled `migrate` blocks take raw addresses.
 raw module Migrations
 import Layouts
+import Measures
 import Plans
 import Programs
 import Reader
@@ -106,8 +107,8 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
         for i in 0..op.count {
           let rest = to[wrap(i * u64(op.narrow))..] else { return false }
           let held = rest[0..op.narrow] else { return false }
-          let below = not Layouts.ordered(a = op.low, b = held, signed = op.signed)
-          if below or not Layouts.ordered(a = held, b = op.high, signed = op.signed) {
+          let below = not Measures.ordered(a = op.low, b = held, signed = op.signed)
+          if below or not Measures.ordered(a = held, b = op.high, signed = op.signed) {
             let end = if below then op.low else op.high
             note(notes = &notes, op = &op, count = 1, was = held, now = end)
             Views.copy(to = held, from = end)

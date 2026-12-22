@@ -571,6 +571,14 @@ public sealed class Parser {
                 var b = Use();
                 return new Compare(One(PType.Bool), Enum.Parse<Cmp>(op.Text, true), a, b);
             }
+            case "hash": {
+                var of = new List<Value> { Use() };
+                while (Accept(",")) {
+                    of.Add(Use());
+                }
+                var seed = Accept("from") ? Use() : null;
+                return new HashValues(One(PType.Of(Kind.U64)), of.ToArray(), seed);
+            }
             case "select": {
                 var c = Use();
                 Expect(",");

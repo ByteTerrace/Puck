@@ -1,0 +1,16 @@
+cycles for 2 of each beside         itself      vmulpd      vaddpd  vpunpckldq
+vpcmpeqq                             1.996       1.997       0.974       0.981
+vpcmpgtq                             1.996       1.996       0.976       0.977
+vpmuludq                             1.997       1.996       0.972       0.969
+vpmulld                              1.996       1.997       0.970       0.970
+vpmullw                              1.996       1.996       0.973       0.968
+vpsadbw                              1.996       1.996       0.971       0.968
+vpunpckldq                           1.291       0.965       1.382       1.289
+vpunpcklqdq                          1.286       0.966       1.346       1.285
+vshufps                              1.288       0.965       1.342       1.287
+vpshufb                              1.996       1.305       1.317       1.308
+vpsrlq                               1.997       0.975       1.997       1.323
+vpsrld                               1.998       0.975       1.994       1.324
+vpaddq                               0.976       0.987       0.978       0.987
+vpcmpgtd                             0.975       0.987       0.977       0.986
+vpermq                               1.997       1.304       1.303       1.308

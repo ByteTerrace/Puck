@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using System.Numerics;
-using System.Text.RegularExpressions;
 
 namespace Puck.Formats;
 
@@ -195,78 +194,88 @@ public sealed record HandleType(string Pool, int Capacity) : LType {
     public override string ToString() => $"{Pool}.Id";
 }
 
-/// <summary>Computes sizes, alignments, and field offsets under <see cref="LayoutRule.State"/> and <see cref="LayoutRule.Gpu"/>.</summary>
+/// <summary>
+/// Sizes, alignments and places of layout types. The rules are <c>src/std/measures.puck</c>, by which the node opens a layout; this walks a type and asks them for
+/// each part (<see cref="Rules"/>).
+/// </summary>
 public static class Measure {
+    /// <summary>
+    /// Answers a table of <c>Front.measure</c> (<c>src/compiler/front.puck</c>) in place, or says <see langword="false"/> for a type that no layout has. The
+    /// compiler sets it when it is loaded, as it carries the rules as machine code.
+    /// </summary>
+    public delegate bool Rule(Span<uint> table);
+    public static Rule? Rules { get; set; }
+
+    /// <summary>The questions of <c>Front.measure</c>.</summary>
+    enum Ask : uint { Struct, Array, Vector, ShaderVector, Tagged, Pool, PoolThatMakes }
+    /// <summary>Where the parts begin in the table, two numbers for each.</summary>
+    const int Parts = 8;
+    /// <summary>The most parts whose table lies on the stack.</summary>
+    const int Few = 28;
+
+    static void Answer(Ask what, int count, Span<uint> table) {
+        (table[0], table[1]) = ((uint)what, checked((uint)count));
+        if (!(Rules ?? throw new InvalidOperationException(
+            "Nothing measures layouts here. The compiler sets `Measure.Rules` when it is loaded (`Puck.Compiler.Front.Serve`); a program that measures layouts without the compiler has to set it too."))(table)) {
+            throw new OverflowException("No layout has a type of this size.");
+        }
+    }
+
+    static (int Size, int Align) One(Ask what, int count, (int Size, int Align) part) {
+        Span<uint> table = stackalloc uint[Parts + 2];
+        (table[Parts], table[Parts + 1]) = ((uint)part.Size, (uint)part.Align);
+        Answer(what, count, table);
+        return ((int)table[2], (int)table[3]);
+    }
+
+    /// <summary>Returns <paramref name="x"/> rounded up to a multiple of <paramref name="a"/>.</summary>
     public static int Round(int x, int a) => (x + a - 1) / a * a;
 
     public static (int Size, int Align) Of(LType t, LayoutRule rule) => t switch {
         ScalarType s => (s.Kind.Size, s.Kind.Align),
-        VecType v => Vec(v, rule),
-        ArrayType a => ArraySize(a, rule),
+        VecType v => One(rule == LayoutRule.State ? Ask.Vector : Ask.ShaderVector, v.Count, (v.Element.Size, v.Element.Align)),
+        ArrayType a => One(Ask.Array, a.Count, Of(a.Element, rule)),
         EnumType e => Named(e, rule) is var (size, align, _) ? (size, align) : default,
-        StructType st => StructSize(st, rule),
+        StructType st => Struct(st, rule) is var (size, align, _) ? (size, align) : default,
         PoolType p => (Pool(p, rule).Size, Math.Max(8, Of(p.Element, rule).Align)),
         HandleType => (Handle, 8),
         _ => throw new ArgumentException($"Unknown layout type `{t}`"),
     };
 
-    /// <summary>
-    /// Computes the total size, alignment, and payload offset for an enum.
-    /// </summary>
-    /// <remarks>
-    /// Tagged enums place the largest payload after the tag, aligned for all variants. Total size rounds up to 1, 2, 4, or a multiple of 8 bytes so comparisons operate on whole words.
-    /// </remarks>
+    /// <summary>Returns the size and the alignment of an enum, and where the values of its variants begin: its own size where none holds one.</summary>
     public static (int Size, int Align, int Room) Named(EnumType e, LayoutRule rule) {
-        var (room, align, number) = (0, 1, e.Whole.Size);
-        foreach (var (s, a) in e.Values.Where(v => v.Of is not null).Select(v => Of(v.Of!, rule))) {
-            (room, align) = (Math.Max(room, s), Math.Max(align, a));
+        var count = e.Values.Count(v => v.Of is not null);
+        if (count == 0) return (e.Whole.Size, e.Whole.Size, e.Whole.Size);
+        Span<uint> table = count <= Few ? stackalloc uint[Parts + (2 * Few)] : new uint[Parts + (2 * count)];
+        var at = Parts;
+        foreach (var v in e.Values) {
+            if (v.Of is not { } of) continue;
+            var (size, align) = Of(of, rule);
+            (table[at], table[at + 1]) = ((uint)size, (uint)align);
+            at += 2;
         }
-        if (room == 0) {
-            return (number, number, number);
-        }
-        var at = Round(number, align);
-        var end = checked(at + room);
-        align = Math.Max(align, end > 8 ? 8 : (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)end));
-        return (Round(end, align), align, at);
-    }
-
-    static (int, int) StructSize(StructType st, LayoutRule rule) {
-        var (size, align, _) = Struct(st, rule);
-        return (size, align);
-    }
-
-    static (int, int) ArraySize(ArrayType a, LayoutRule rule) {
-        var (s, al) = Of(a.Element, rule);
-        return (checked(a.Count * Round(s, al)), al);
-    }
-
-    static (int, int) Vec(VecType v, LayoutRule rule) {
-        var s = v.Element.Size;
-        if (rule == LayoutRule.State) {
-            return (v.Count * s, s);
-        }
-        return (v.Count * s, v.Count == 2 ? 2 * s : 4 * s);
+        Answer(Ask.Tagged, count, table);
+        return ((int)table[2], (int)table[3], (int)table[4]);
     }
 
     public static (int Size, int Align, int[] Offsets) Struct(StructType st, LayoutRule rule) {
-        var offsets = new int[st.Fields.Count];
-        var end = 0;
-        var align = 1;
-        for (var i = 0; i < st.Fields.Count; i++) {
-            var (s, a) = Of(st.Fields[i].Type, rule);
-            var at = Round(end, a);
-            offsets[i] = at;
-            end = checked(at + s);
-            align = Math.Max(align, a);
+        var count = st.Fields.Count;
+        Span<uint> table = count <= Few ? stackalloc uint[Parts + (2 * Few)] : new uint[Parts + (2 * count)];
+        for (var i = 0; i < count; i++) {
+            var (size, align) = Of(st.Fields[i].Type, rule);
+            (table[Parts + (2 * i)], table[Parts + (2 * i) + 1]) = ((uint)size, (uint)align);
         }
-        return (Round(end, align), align, offsets);
+        Answer(Ask.Struct, count, table);
+        var offsets = new int[count];
+        for (var i = 0; i < count; i++) offsets[i] = (int)table[Parts + (2 * i)];
+        return ((int)table[2], (int)table[3], offsets);
     }
 
     /// <summary>The bytes of a handle: the slot, its generation and the number of the pool.</summary>
     public const int Handle = 16;
 
     /// <summary>Returns where a pool keeps its number, behind the generations.</summary>
-    public static int Number(PoolType p, LayoutRule rule) => Round(Pool(p, rule).Generations + (4 * p.Capacity), 8);
+    public static int Number(PoolType p, LayoutRule rule) => Pool(p, rule).Number;
 
     /// <summary>Whether the members of a pool hold pools: then the pool counts the pools it has made, behind its number (`spec/layout.md` §3).</summary>
     public static bool Makes(PoolType p, LayoutRule rule) => Pools(p.Element, rule).Any();
@@ -298,20 +307,15 @@ public static class Measure {
         }
     }
 
-    /// <summary>Returns the pool layout metrics: occupancy word count, generation array offset, slot array offset, slot stride, and total size in bytes.</summary>
-    public static (int Words, int Generations, int Slots, int Stride, int Size) Pool(PoolType p, LayoutRule rule) {
-        var words = (p.Capacity + 63) / 64;
-        var (s, a) = Of(p.Element, rule);
-        var stride = Round(s, a);
-        var gens = 8 * words;
-        // The number, of 64 bits, stands on an 8-byte boundary behind the generations.
-        var slots = Round(Round(gens + 4 * p.Capacity, 8) + 8 + (Pools(p.Element, rule).Any() ? 8 : 0), a);
-        return (words, gens, slots, stride, Round(checked(slots + p.Capacity * stride), Math.Max(8, a)));
+    /// <summary>Returns how a pool lies: its words of occupancy, where the generations, the number and the slots begin, the bytes from one slot to the next, and its size.</summary>
+    public static (int Words, int Generations, int Number, int Slots, int Stride, int Size) Pool(PoolType p, LayoutRule rule) {
+        Span<uint> table = stackalloc uint[Parts + 2];
+        var (size, align) = Of(p.Element, rule);
+        (table[Parts], table[Parts + 1]) = ((uint)size, (uint)align);
+        Answer(Makes(p, rule) ? Ask.PoolThatMakes : Ask.Pool, p.Capacity, table);
+        return ((int)table[6] / 8, (int)table[6], (int)table[7], (int)table[4], (int)table[5], (int)table[2]);
     }
 }
-
-/// <summary>Represents a non-zero default-image byte run, optionally repeated <see cref="Count"/> times at <see cref="Stride"/>-byte intervals (stride 0 for a single occurrence).</summary>
-public readonly record struct DefaultRun(int At, byte[] Bytes, int Count, int Stride);
 
 /// <summary>
 /// Describes a block's layout rule, root struct type, computed size/alignment, and canonical default image.
@@ -325,26 +329,39 @@ public sealed class LayoutDescriptor {
     /// <summary>Gets the shared default byte array, retained by reference when supplied (<see cref="Size"/> bytes).</summary>
     public byte[] Defaults { get; }
 
-    public LayoutDescriptor(LayoutRule rule, StructType root, byte[]? defaults = null) {
-        Rule = rule;
-        Root = root;
-        (Size, Align, _) = Measure.Struct(root, rule);
+    readonly byte[] text;
+
+    /// <summary>Lays out <paramref name="root"/>, which begins as <paramref name="defaults"/> or as zeros. Throws a <see cref="Refusal"/> for a type that <paramref name="rule"/> has no layout of.</summary>
+    public LayoutDescriptor(LayoutRule rule, StructType root, byte[]? defaults = null) : this(rule, root, defaults, Given(Writer)(rule, root, defaults ?? [])) { }
+
+    LayoutDescriptor(LayoutRule rule, StructType root, byte[]? defaults, byte[] text) {
+        (Rule, Root, this.text) = (rule, root, text);
+        (Size, Align) = (BinaryPrimitives.ReadInt32LittleEndian(text.AsSpan(12)), BinaryPrimitives.ReadInt32LittleEndian(text.AsSpan(16)));
         Defaults = defaults ?? new byte[Size];
-        if (Defaults.Length != Size) {
-            throw new ArgumentException($"Default image size `{Defaults.Length}` differs from block size `{Size}` in bytes");
-        }
-        LayoutCheck.Types(rule, root);
         if (defaults is not null && rule == LayoutRule.State) {
             Restore.Check(this, Defaults);
         }
     }
 
-    /// <summary>Gets the default image encoded as nonzero byte runs, maximal within each plain or repeated region.</summary>
-    public IReadOnlyList<DefaultRun> DefaultRuns => LayoutCodec.Runs(Root, Rule, Defaults);
+    /// <summary>
+    /// The writer of descriptors, and what checks one and gives its default image. Both are written in Puck (<c>src/compiler/layout_writer.puck</c>) and run as
+    /// machine code that the compiler carries, so the compiler sets them when it is loaded.
+    /// </summary>
+    public static Func<LayoutRule, StructType, byte[], byte[]>? Writer { get; set; }
+    public static Func<byte[], byte[]>? Checker { get; set; }
+    static T Given<T>(T? what) where T : class => what ?? throw new InvalidOperationException(
+        "Nothing writes or reads layouts here. The compiler sets `LayoutDescriptor.Writer` and `LayoutDescriptor.Checker` when it is loaded (`Puck.Compiler.Front.Serve`); a program that has layouts without the compiler has to set them too.");
 
-    public byte[] Encode() => LayoutCodec.Encode(Rule, Root, Size, Align, Defaults);
-    public Digest Hash => Digest.Of(Encode());
-    public static LayoutDescriptor Decode(ReadOnlySpan<byte> bytes) => LayoutCodec.Decode(bytes);
+    public byte[] Encode() => [.. text];
+    public Digest Hash => Digest.Of(text);
+
+    public static LayoutDescriptor Decode(ReadOnlySpan<byte> bytes) {
+        var text = bytes.ToArray();
+        // After the check the records can be taken as they stand.
+        var image = Given(Checker)(text);
+        // What only crosses between worlds has no defaults, and zeros need not be a value of it.
+        return new((LayoutRule)BinaryPrimitives.ReadUInt32LittleEndian(text.AsSpan(8)), LayoutTypes.Read(text), image.AsSpan().ContainsAnyExcept((byte)0) ? image : null, text);
+    }
 
     /// <summary>Returns the byte offset and type of the field at slash-separated key path <paramref name="path"/> (for example <c>body/vel</c>).</summary>
     public (int Offset, LType Type) Locate(string path) {
@@ -366,410 +383,77 @@ public sealed class LayoutDescriptor {
     }
 }
 
-static partial class LayoutCheck {
-    [GeneratedRegex("^[A-Za-z0-9_]{1,64}$")]
-    private static partial Regex KeyPattern();
-
-    public static void Key(string key) =>
-        Require.That(KeyPattern().IsMatch(key), "LAY11", $"Invalid key `{key}`: keys must be 1 to 64 ASCII letters, digits, or underscores. Rename the key.");
-
-    public static void Types(LayoutRule rule, LType t) {
-        switch (t) {
-            case ScalarType s:
-                Allowed(rule, s.Kind, t);
-                break;
-            case VecType v:
-                Require.That(v.Count is >= 2 and <= 4 && !v.Element.IsWide, "LAY05", $"Invalid vector `{v}`: it has 2, 3 or 4 lanes, of at most 128 bits each. Rebuild the layout descriptor.");
-                Allowed(rule, v.Element, t);
-                break;
-            case ArrayType a:
-                Require.That(a.Count >= 1, "LAY05", $"Invalid array length {a.Count}; expected at least 1. Rebuild the layout descriptor.");
-                Types(rule, a.Element);
-                break;
-            case PoolType p:
-                StateOnly(rule, t);
-                Require.That(p.Capacity >= 1, "LAY05", $"Invalid pool capacity {p.Capacity}; expected at least 1. Rebuild the layout descriptor.");
-                Types(rule, p.Element);
-                Require.That(p.Start.Count == Measure.Of(p.Element, rule).Size, "LAY05", $"The start value of a member of `{p}` has {p.Start.Count} bytes, not the element's {Measure.Of(p.Element, rule).Size}. Rebuild the layout descriptor.");
-                break;
-            case HandleType:
-                StateOnly(rule, t);
-                break;
-            case EnumType e:
-                StateOnly(rule, t);
-                Named(e);
-                foreach (var v in e.Values) {
-                    foreach (var bare in v.Bare) {
-                        Require.That(v.Was.Contains(bare), "LAY06", $"Variant `{v.Key}` lists bare migration key `{bare}`, which is absent from its prior keys. Add `{bare}` to the variant's prior keys.");
-                    }
-                    if (v.Of is { } of) {
-                        Types(rule, of);
-                        Require.That(!e.Set && e.Whole == Kind.U8 && v.Start.Count == Measure.Of(of, rule).Size, "LAY05", $"Invalid payload layout for variant `{v.Key}`. A `{of}` payload requires a `u8` tag, no flag set and exactly its size in default bytes. Found {v.Start.Count} default {(v.Start.Count == 1 ? "byte" : "bytes")}.");
-                    }
-                }
-                break;
-            case StructType st:
-                var seen = new HashSet<string>(StringComparer.Ordinal);
-                void Use(string key) => Once(seen, key);
-                foreach (var f in st.Fields) {
-                    Use(f.Key);
-                    foreach (var w in f.Was) {
-                        Use(w);
-                    }
-                    Types(rule, f.Type);
-                }
-                foreach (var r in st.Retired) {
-                    Use(r);
-                }
-                foreach (var fact in st.Facts) {
-                    Require.That(rule == LayoutRule.State && fact.Terms.Count is > 0 and <= LayoutFact.Most && Int128.Abs(fact.Plus >> 1) <= LayoutFact.Furthest && fact.Terms.Zip(fact.Terms.Skip(1)).All(p => p.First.At < p.Second.At)
-                        && fact.Terms.All(t => t.Times != 0 && Math.Abs(t.Times) <= int.MaxValue && st.NumberAt(t.At) is var (_, _, kind) && kind == t.Kind),
-                        "LAY05", "A fact of a struct does not name numbers of its members in order. Rebuild the layout descriptor.");
-                }
-                break;
-        }
-    }
-
-    static void Once(HashSet<string> seen, string key) {
-        Key(key);
-        Require.That(seen.Add(key), "LAY06", $"Duplicate key `{key}` in struct or enum (including prior and retired keys). Choose a distinct key.");
-    }
-
-    /// <summary>Checks distinct keys and distinct in-range numbers. Live state can still hold retired values, so those count too.</summary>
-    static void Named(EnumType e) {
-        var (low, high) = e.Whole switch {
-            Kind.I8 => ((Int128)sbyte.MinValue, (Int128)sbyte.MaxValue), Kind.I16 => (short.MinValue, short.MaxValue), Kind.I32 => (int.MinValue, int.MaxValue), Kind.I64 => (long.MinValue, long.MaxValue),
-            Kind.U8 => (0, byte.MaxValue), Kind.U16 => (0, ushort.MaxValue), Kind.U32 => (0, uint.MaxValue), Kind.U64 => (0, ulong.MaxValue),
-            // Only an integer word backs an enum: no number fits any other.
-            Kind.Bool or Kind.Fixed64 or Kind.Fixed32 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.U256 or Kind.I256 or Kind.Unit64 or Kind.Open or Kind.Ptr => (1, 0),
-        };
-        var (keys, numbers) = (new HashSet<string>(StringComparer.Ordinal), new HashSet<Int128>());
-        foreach (var v in e.Values.Concat(e.Retired)) {
-            Once(keys, v.Key);
-            foreach (var w in v.Was) {
-                Once(keys, w);
-            }
-            Require.That(v.Number >= low && v.Number <= high && numbers.Add(v.Number), "LAY15", $"Variant `{v.Key}` value `{v.Number}` is out of range for `{e.Whole.ToString().ToLowerInvariant()}` or duplicates another active or retired variant value. Assign a unique in-range value.");
-        }
-    }
-
-    static void StateOnly(LayoutRule rule, LType t) =>
-        Require.That(rule == LayoutRule.State, "LAY04", $"Type {t} is not allowed under layout rule `gpu`. Use `i32`, `u32`, `float32`, `float16`, or their vectors, arrays, and structs.");
-
-    static void Allowed(LayoutRule rule, Kind k, LType t) {
-        var ok = rule == LayoutRule.State ? !k.IsFloat : k is Kind.I32 or Kind.U32 || k.IsFloat;
-        Require.That(ok, "LAY04", $"Type {t} is not allowed under layout rule `{rule.ToString().ToLowerInvariant()}`. State blocks forbid floating-point types; GPU scalar types are `i32`, `u32`, `float32`, and `float16`.");
-    }
-}
-
-static class LayoutCodec {
-    /// <summary>Sentinel type index indicating that an enum variant carries no payload.</summary>
+/// <summary>Makes the types that a descriptor says, whose bytes <see cref="LayoutDescriptor.Checker"/> has found right.</summary>
+static class LayoutTypes {
+    /// <summary>Stands in place of a type where a variant holds nothing.</summary>
     const uint Nothing = 0xFFFFFFFF;
-    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 0x02];
 
-    public static byte[] Encode(LayoutRule rule, StructType rootType, int size, int align, byte[] defaults) {
-        var table = new List<LType>();
-        var index = new Dictionary<LType, int>();
-        int Visit(LType t) {
-            if (index.TryGetValue(t, out var have)) {
-                return have;
-            }
-            switch (t) {
-                case VecType v: Visit(v.Lane); break;
-                case ArrayType a: Visit(a.Element); break;
-                case PoolType p: Visit(p.Element); break;
-                case EnumType e:
-                    Visit(LType.Of(e.Whole));
-                    foreach (var v in e.Values.Where(v => v.Of is not null)) {
-                        Visit(v.Of!);
-                    }
-                    break;
-                case StructType st:
-                    foreach (var f in st.Fields) {
-                        Visit(f.Type);
-                    }
-                    break;
-            }
-            // In an acyclic type graph no child can add its parent during this visit.
-            index[t] = table.Count;
-            table.Add(t);
-            return table.Count - 1;
-        }
-        var root = Visit(rootType);
-        var runs = Runs(rootType, rule, defaults);
-        var w = new ByteWriter().Bytes(Magic).U32((uint)rule).U32(size).U32(align)
-            .U32(table.Count).U32(root).U32(runs.Count);
-        foreach (var t in table) {
-            switch (t) {
-                case ScalarType { Limits: { } b } s: b.Write(w.U8(26).U8((int)s.Kind).Zeros(2), s.Kind); break;
-                case ScalarType s: w.U8((byte)s.Kind).Zeros(3); break;
-                case VecType v: w.U8(16).Zeros(3).U32(index[v.Lane]).U32(v.Count); break;
-                case ArrayType a: w.U8(17).Zeros(3).U32(index[a.Element]).U32(a.Count); break;
-                case StructType st:
-                    w.U8(st.Facts.Count > 0 ? 27 : 18).Zeros(3).U32(st.Fields.Count);
-                    var (_, _, offsets) = Measure.Struct(st, rule);
-                    for (var i = 0; i < st.Fields.Count; i++) {
-                        var f = st.Fields[i];
-                        w.Str(f.Key).Str(f.Name).U32(index[f.Type]).U32(offsets[i]).U16(f.Was.Count);
-                        foreach (var was in f.Was) {
-                            w.Str(was);
-                        }
-                    }
-                    w.U16(st.Retired.Count);
-                    foreach (var r in st.Retired) {
-                        w.Str(r);
-                    }
-                    if (st.Facts.Count > 0) LayoutFact.Write(w, st.Facts);
-                    break;
-                case PoolType p:
-                    w.U8(19).Zeros(3).U32(index[p.Element]).U32(p.Capacity);
-                    Start(w, p.Start);
-                    break;
-                case EnumType e:
-                    w.U8(24).Zeros(3).U32(index[LType.Of(e.Whole)]).U32(e.Set ? 1 : e.Optional ? 3 : e.Holds ? 2 : 0);
-                    foreach (var list in new[] { e.Values, e.Retired }) {
-                        w.U32(list.Count);
-                        foreach (var v in list) {
-                            w.Str(v.Key).U64(unchecked((ulong)v.Number)).U16(v.Was.Count);
-                            foreach (var was in v.Was) {
-                                w.Str(was);
-                            }
-                            if (e.Holds) {
-                                w.U32(v.Of is null ? Nothing : (uint)index[v.Of]);
-                                if (v.Of is not null) {
-                                    w.U32(v.Begins ? 1 : 0);
-                                    Start(w, v.Start);
-                                }
-                                w.U16(v.Bare.Count);
-                                foreach (var bare in v.Bare) {
-                                    w.Str(bare);
-                                }
-                            }
-                        }
-                    }
-                    break;
-                case HandleType h: w.U8(20).Zeros(3).Str(h.Pool).U32(h.Capacity); break;
-            }
-        }
-        foreach (var (at, bytes, times, stride) in runs) {
-            w.U32(at);
-            if (stride == 0) {
-                w.U32(bytes.Length).Bytes(bytes);
-            } else {
-                w.U32((uint)bytes.Length | 0x80000000).U32(times).U32(stride).Bytes(bytes);
-            }
-        }
-        return w.ToArray();
-    }
-
-    /// <summary>
-    /// Encodes the non-zero bytes of <paramref name="image"/> as maximal runs within each plain or repeated region.
-    /// </summary>
-    /// <remarks>
-    /// Arrays with identical non-zero elements emit the first element's runs with a repeat count and stride. Direct arrays of arrays flatten. Arrays inside an element's fields stay literal.
-    /// </remarks>
-    public static List<DefaultRun> Runs(StructType root, LayoutRule rule, byte[] image) {
-        var repeats = new Queue<(int At, int Stride, int Count)>();
-        void Walk(LType t, int at) {
-            if (t is StructType st) {
-                var (_, _, offsets) = Measure.Struct(st, rule);
-                for (var i = 0; i < st.Fields.Count; i++) {
-                    Walk(st.Fields[i].Type, at + offsets[i]);
-                }
-            } else if (t is ArrayType a) {
-                var (element, count) = (a.Element, a.Count);
-                while (element is ArrayType inner) {
-                    (element, count) = (inner.Element, count * inner.Count);
-                }
-                var (size, align) = Measure.Of(element, rule);
-                var stride = Measure.Round(size, align);
-                var all = image.AsSpan(at, count * stride);
-                if (count > 1 && all[..stride].IndexOfAnyExcept((byte)0) >= 0 && all[stride..].SequenceEqual(all[..^stride])) {
-                    repeats.Enqueue((at, stride, count));
-                }
-            }
-        }
-        Walk(root, 0);
-        var runs = new List<DefaultRun>();
-        void Plain(int from, int to, int count, int stride) {
-            for (var i = from; i < to; i++) {
-                var start = i;
-                while (i < to && image[i] != 0) {
-                    i++;
-                }
-                if (i > start) {
-                    runs.Add(new DefaultRun(start, image[start..i], count, stride));
-                }
-            }
-        }
-        var done = 0;
-        while (repeats.TryDequeue(out var r)) {
-            Plain(done, r.At, 1, 0);
-            Plain(r.At, r.At + r.Stride, r.Count, r.Stride);
-            done = r.At + (r.Count * r.Stride);
-        }
-        Plain(done, image.Length, 1, 0);
-        return runs;
-    }
-
-    public static LayoutDescriptor Decode(ReadOnlySpan<byte> bytes) {
-        var r = new ByteReader(bytes, "LAY01", "layout descriptor");
-        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "LAY02", "Layout descriptor header magic is not `PUCKLAY` version 2. Rebuild with the matching compiler version.");
-        r.Position = 8;
-        var ruleValue = r.U32("rule");
-        Require.That(ruleValue is 1 or 2, "LAY04", $"Invalid layout rule {ruleValue}; expected 1 (`state`) or 2 (`gpu`). Rewrite the layout descriptor.");
-        var rule = (LayoutRule)ruleValue;
-        var size = (int)r.U32("size");
-        var align = (int)r.U32("alignment");
-        var count = (int)r.U32("type count");
-        var root = (int)r.U32("root");
-        var runCount = (int)r.U32("default run count");
-        var table = new List<LType>();
-        LType Ref(uint i, string what) {
-            Require.That(i < table.Count, "LAY03", $"Type {table.Count} references type {i} ({what}), which is not defined earlier in the table. Order child types before parents.");
-            return table[(int)i];
-        }
-        for (var k = 0; k < count; k++) {
-            var kind = r.U8("type kind");
-            var bounded = kind == 26 ? (Kind)r.U8("bounded kind") : default;
-            r.Zeros(kind == 26 ? 2 : 3, "type record's reserved bytes", "LAY99");
-            LType t = kind switch {
-                _ when Enum.IsDefined((Kind)kind) && (Kind)kind is not (Kind.Open or Kind.Ptr) => LType.Of((Kind)kind),
-                26 => new ScalarType(bounded, Bounds.Read(ref r, bounded)),
-                16 => Vector(Ref(r.U32("vector element"), "vector element"), (int)r.U32("vector width")),
-                17 => new ArrayType(Ref(r.U32("array element"), "array element"), (int)r.U32("array length")),
-                18 => ReadStruct(ref r, rule, Ref),
-                27 => ReadStruct(ref r, rule, Ref) with { Facts = LayoutFact.Read(ref r, "LAY05") is { Count: > 0 } facts ? facts : throw new Refusal("LAY99", "A struct is marked to say facts, and says none. Rewrite the layout descriptor with the descriptor writer.") },
-                19 => ReadPool(ref r, rule, Ref(r.U32("pool element"), "pool element")),
+    public static StructType Read(byte[] text) {
+        var r = new ByteReader(text, "LAY01", "layout descriptor") { Position = 8 };
+        var (rule, _, _, count, _, _) = ((LayoutRule)r.U32("rule"), r.U32("size"), r.U32("alignment"), r.U32("type count"), r.U32("root"), r.U32("default run count"));
+        var table = new LType[count];
+        for (var i = 0; i < table.Length; i++) {
+            var tag = r.U32("type kind");
+            table[i] = (tag & 255) switch {
+                26 => new ScalarType((Kind)(tag >> 8), Bounds.Read(ref r, (Kind)(tag >> 8))),
+                16 => table[r.U32("vector element")] is ScalarType lane ? new VecType(lane.Kind, (int)r.U32("vector width"), lane.Limits) : throw new InvalidOperationException("a vector whose lanes are no numbers passed the check"),
+                17 => new ArrayType(table[r.U32("array element")], (int)r.U32("array length")),
+                18 => Struct(ref r, table),
+                27 => Struct(ref r, table) with { Facts = LayoutFact.Read(ref r, "LAY05") },
+                19 => Pool(ref r, rule, table),
                 20 => new HandleType(r.Str("handle pool", "LAY11"), (int)r.U32("handle capacity")),
-                24 => ReadEnum(ref r, rule, Ref(r.U32("enum's whole type"), "enum's whole type"), Ref),
-                _ => throw new Refusal("LAY99", $"Unknown type kind {kind} at byte {r.Position - 4}. Rewrite the layout descriptor with the descriptor writer."),
+                24 => Enum(ref r, rule, table),
+                var kind => LType.Of((Kind)kind),
             };
-            LayoutCheck.Types(rule, t);
-            table.Add(t);
         }
-        Require.That(count > 0 && root == count - 1 && table[root] is StructType, "LAY99", $"Root type index {root} is not the last record or is not a struct. Rewrite the layout descriptor with the descriptor writer.");
-        var rootType = (StructType)table[root];
-        var (wantSize, wantAlign, _) = Measure.Struct(rootType, rule);
-        Require.That(size == wantSize, "LAY05", $"Block size is {size} {(size == 1 ? "byte" : "bytes")}, expected {wantSize} {(wantSize == 1 ? "byte" : "bytes")}. Recompute the layout.");
-        Require.That(align == wantAlign, "LAY05", $"Block alignment is {align} {(align == 1 ? "byte" : "bytes")}, expected {wantAlign} {(wantAlign == 1 ? "byte" : "bytes")}. Recompute the layout.");
-        var image = new byte[size];
-        var end = -1;  // Exclusive end of the previous run's first occurrence.
-        for (var k = 0; k < runCount; k++) {
-            var at = (int)r.U32("default run offset");
-            var len = (int)r.U32("default run length");
-            var (times, stride) = (1u, 0u);
-            if (len < 0) {
-                (len, times, stride) = (len & int.MaxValue, r.U32("default run's count"), r.U32("default run's stride"));
-            }
-            var run = r.Bytes(len, "default run bytes");
-            var canonical = len > 0 && at >= 0 && times > 0 && (stride == 0 ? times == 1 : times > 1 && len <= stride) && at + ((long)(times - 1) * stride) + len <= size && run.IndexOf((byte)0) < 0 && (at > end || at == end && times > 1);  // A run may end immediately before a repeated element run.
-            Require.That(canonical, "LAY12", $"Default run at byte {at} is not canonical (runs must be sorted, non-empty, non-zero, in bounds, and properly repeated). Rewrite the layout descriptor with the descriptor writer.");
-            for (var i = 0u; i < times; i++) {
-                run.CopyTo(image.AsSpan((int)(at + (i * stride))));
-            }
-            end = at + len;
+        return (StructType)table[^1];
+    }
+
+    static StructType Struct(ref ByteReader r, LType[] table) {
+        var fields = new Field[r.U32("field count")];
+        for (var i = 0; i < fields.Length; i++) {
+            var (key, name, type, _) = (r.Str("field key", "LAY11"), r.Str("field name", "LAY11"), table[r.U32("field type")], r.U32("field offset"));
+            fields[i] = new(key, name, type, Keys(ref r));
         }
-        r.End("LAY99");
-        // What only crosses between worlds has no defaults, and zeros need not be a value of it.
-        var d = new LayoutDescriptor(rule, rootType, image.AsSpan().ContainsAnyExcept((byte)0) ? image : null);
-        var again = d.Encode();
-        if (!again.AsSpan().SequenceEqual(bytes)) {
-            var at = 0;
-            while (at < again.Length && at < bytes.Length && again[at] == bytes[at]) {
-                at++;
-            }
-            throw new Refusal("LAY99", $"Layout descriptor is not in canonical form at byte {at}. Rewrite it with the descriptor writer.");
-        }
-        return d;
+        return new(fields, Keys(ref r));
     }
 
-    static VecType Vector(LType element, int count) {
-        Require.That(element is ScalarType, "LAY03", "Vector element type must reference a scalar record");
-        var lane = (ScalarType)element;
-        return new VecType(lane.Kind, count, lane.Limits);
+    static PoolType Pool(ref ByteReader r, LayoutRule rule, LType[] table) {
+        var element = table[r.U32("pool element")];
+        return new(element, (int)r.U32("pool capacity"), Start(ref r, element, rule));
     }
 
-    delegate LType Refer(uint index, string what);
-
-    /// <summary>Writes the value that something begins as, and nothing for one of zeros alone.</summary>
-    static void Start(ByteWriter w, Seq<byte> value) {
-        var bytes = value.All(x => x == 0) ? [] : value.ToArray();
-        w.U32(bytes.Length).Bytes(bytes);
-    }
-
-    static Seq<byte> ReadStart(ref ByteReader r, int size, string whose) {
-        var length = (int)r.U32("length of a start value");
-        Require.That(length == 0 || length == size, "LAY05", $"{whose} begins as {length} {(length == 1 ? "byte" : "bytes")}, expected 0 or {size}. Rewrite the layout descriptor.");
-        return length == 0 ? new byte[size] : r.Bytes(length, "a start value").ToArray();
-    }
-
-    static PoolType ReadPool(ref ByteReader r, LayoutRule rule, LType element) =>
-        new(element, (int)r.U32("pool capacity"), ReadStart(ref r, Measure.Of(element, rule).Size, "A member of a pool"));
-
-    static EnumType ReadEnum(ref ByteReader r, LayoutRule rule, LType whole, Refer refer) {
-        Require.That(whole is ScalarType { Limits: null, Kind: >= Kind.U8 and <= Kind.I64 }, "LAY04", $"Enum backing type {whole} is invalid; expected an 8- to 64-bit integer without a declared range.");
-        var kind = ((ScalarType)whole).Kind;
+    static EnumType Enum(ref ByteReader r, LayoutRule rule, LType[] table) {
+        var kind = ((ScalarType)table[r.U32("enum's whole type")]).Kind;
         var form = r.U32("enum form");
-        Require.That(form <= 3, "LAY99", $"Invalid enum form {form} at byte {r.Position - 4}; expected 0 (numbered enum), 1 (flag set), 2 (enum with payloads), or 3 (optional value). Rewrite the layout descriptor.");
-        // The wire already sign-extends signed values to 64 bits. Interpret the same bits as a signed word.
-        static Int128 Number(Kind kind, ulong bits) => kind.IsSigned ? unchecked((long)bits) : bits;
-        var (values, retired) = (new List<EnumValue>(), new List<EnumValue>());
-        foreach (var list in new[] { values, retired }) {
-            for (var n = r.U32("enum value count"); n > 0; n--) {
-                var (key, number) = (r.Str("enum value key", "LAY11"), Number(kind, r.U64("enum value's number")));
-                var was = new List<string>();
-                for (var k = r.U16("was count"); k > 0; k--) {
-                    was.Add(r.Str("was key", "LAY11"));
-                }
-                var one = new EnumValue(key, number, was.ToArray());
+        var lists = new[] { Seq<EnumValue>.Empty, Seq<EnumValue>.Empty };
+        for (var list = 0; list < 2; list++) {
+            var values = new EnumValue[r.U32("enum value count")];
+            for (var i = 0; i < values.Length; i++) {
+                // A signed number has its sign in 64 bits.
+                var (key, bits) = (r.Str("enum value key", "LAY11"), r.U64("enum value's number"));
+                var one = new EnumValue(key, kind.IsSigned ? unchecked((long)bits) : bits, Keys(ref r));
                 if (form >= 2) {
                     if (r.U32("what a name holds") is var type && type != Nothing) {
-                        var of = refer(type, "what a name holds");
-                        var begins = r.U32("whether it begins") != 0;
-                        one = one with { Of = of, Begins = begins, Start = ReadStart(ref r, Measure.Of(of, rule).Size, $"Variant `{key}`") };
+                        one = one with { Of = table[type], Begins = r.U32("whether it begins") != 0 };
+                        one = one with { Start = Start(ref r, one.Of, rule) };
                     }
-                    var bare = new List<string>();
-                    for (var k = r.U16("bare count"); k > 0; k--) {
-                        bare.Add(r.Str("bare key", "LAY11"));
-                    }
-                    one = one with { Bare = bare.ToArray() };
+                    one = one with { Bare = Keys(ref r) };
                 }
-                list.Add(one);
+                values[i] = one;
             }
-            Require.That(list.Zip(list.Skip(1)).All(p => p.First.Number <= p.Second.Number), "LAY99", $"Enum variants before byte {r.Position} are not sorted by numeric value. Rewrite the layout descriptor with the descriptor writer.");
+            lists[list] = values;
         }
-        Require.That(form != 3 || values is [{ Key: "none", Of: null }, { Key: "some", Of: not null }] && retired.Count == 0, "LAY99", $"Optional enum before byte {r.Position} must contain only `none` (no payload) and `some` (with payload), with no retired variants. Rewrite the layout descriptor.");
-        return new EnumType(kind, form == 1, values.ToArray(), retired.ToArray()) { Optional = form == 3 };
+        return new(kind, form == 1, lists[0], lists[1]) { Optional = form == 3 };
     }
 
-    static StructType ReadStruct(ref ByteReader r, LayoutRule rule, Refer refer) {
-        var n = (int)r.U32("field count");
-        var fields = new List<Field>();
-        var recorded = new List<int>();
-        for (var i = 0; i < n; i++) {
-            var key = r.Str("field key", "LAY11");
-            var name = r.Str("field name", "LAY11");
-            var type = refer(r.U32("field type"), "field type");
-            recorded.Add((int)r.U32("field offset"));
-            var wasCount = r.U16("was count");
-            var was = new List<string>();
-            for (var k = 0; k < wasCount; k++) {
-                was.Add(r.Str("was key", "LAY11"));
-            }
-            fields.Add(new Field(key, name, type, was.ToArray()));
-        }
-        var retiredCount = r.U16("retired count");
-        var retired = new List<string>();
-        for (var k = 0; k < retiredCount; k++) {
-            retired.Add(r.Str("retired key", "LAY11"));
-        }
-        var st = new StructType(fields.ToArray(), retired.ToArray());
-        LayoutCheck.Types(rule, st);
-        var (_, _, want) = Measure.Struct(st, rule);
-        for (var i = 0; i < want.Length; i++) {
-            Require.That(recorded[i] == want[i], "LAY05", $"Field `{st.Fields[i].Key}` offset is {recorded[i]}, expected {want[i]}. Recompute the layout.");
-        }
-        return st;
+    static Seq<string> Keys(ref ByteReader r) {
+        var keys = new string[r.U16("key count")];
+        for (var i = 0; i < keys.Length; i++) keys[i] = r.Str("key", "LAY11");
+        return keys;
     }
+
+    /// <summary>What something begins as, which the descriptor leaves out where it is zero.</summary>
+    static Seq<byte> Start(ref ByteReader r, LType of, LayoutRule rule) =>
+        r.U32("length of a start value") is > 0 and var length ? r.Bytes((int)length, "a start value").ToArray() : new byte[Measure.Of(of, rule).Size];
 }

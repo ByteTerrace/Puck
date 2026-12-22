@@ -528,7 +528,7 @@ positional fn gap_between(fm: &Formatter, within: Grammar.SyntaxKind, a: Part, b
       or within == .Element
       or within == .Part
       or (within == .Unary and ak != .Name)
-      or within == .NamedType {
+      or (within == .NamedType and ak != .Comma) {
     return -1
   }
   return 0

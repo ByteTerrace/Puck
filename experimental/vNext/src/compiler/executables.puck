@@ -214,8 +214,8 @@ example {
 export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, told: &Texts.Writer) -> bool {
   let imports = image.imports
   let n = length(imports)
-  let map = stack(Maps.Map)
-  if not Rooms.reserve_numbers(of = &map, least = n, from = &from) { return false }
+  let known = stack(Maps.Index)
+  if not Rooms.reserve_numbers(of = &known, least = n, from = &from) { return false }
   let of = room([u32; n], &from) else { return false }
   let first = room([u32; n], &from) else { return false }
   let homes = room([u32; n], &from) else { return false }
@@ -257,7 +257,7 @@ export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, to
       libraries = wrap(libraries + 1)
     }
     let hash = Maps.hash_text(text = symbol)
-    if let slot = Maps.find(of = &map, hash = hash, same = (k) {
+    if let slot = Maps.find(of = &known, hash = hash, same = (k) {
       let other = import_of(image = &image, slots = &to, slot = k)
       text(of = &image, run = other.symbol) == symbol and (not folded or (homes[k] else 0) == home)
     }) {
@@ -276,7 +276,7 @@ export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, to
       of[i] = count
       first[count] = i else { return false }
       homes[count] = home else { return false }
-      if not Maps.insert(into = &map, hash = hash, number = clamp(count)) { return false }
+      if not Maps.insert(into = &known, hash = hash, number = clamp(count)) { return false }
       count = wrap(count + 1)
     }
   }

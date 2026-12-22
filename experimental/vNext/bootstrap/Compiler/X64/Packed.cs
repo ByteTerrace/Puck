@@ -252,7 +252,7 @@ public sealed partial class Selector {
     }
 
     static PackedOp? PackedForm(Kind kind, Arith op) => op switch {
-        Arith.Mul or Arith.Min or Arith.Max when kind == Kind.U64 => null,
+        Arith.Mul when kind == Kind.U64 => null,
         Arith.Add => PackedOp.Add, Arith.Sub => PackedOp.Sub, Arith.Mul => PackedOp.Mul, Arith.And => PackedOp.And, Arith.Or => PackedOp.Or, Arith.Xor => PackedOp.Xor,
         Arith.Min => PackedOp.Min, Arith.Max => PackedOp.Max, Arith.Shl => PackedOp.ShiftLeft, Arith.Shr => PackedOp.ShiftRight,
         Arith.Div or Arith.Rem or Arith.Rotl or Arith.Rotr => null,
@@ -276,10 +276,12 @@ public sealed partial class Selector {
             case Const c when Packed(c.Result.Type):
                 Give(c.Result, Lanes(Held(c.Result.Type), [.. c.Lanes.Select(l => (ulong)l)]));
                 return true;
-            case Binary { Op: Arith.Shl or Arith.Shr, Result.Type.IsFull: true } b:
-                Give(b.Result, Pack(Held(b.Result.Type), b.Op == Arith.Shl ? PackedOp.ShiftLeft : PackedOp.ShiftRight, (int)One(b.B).Constant, One(b.A)));
+            // Lanes of 64 bits shift by a count in a register lane by lane, below.
+            case Binary { Op: Arith.Shl or Arith.Shr, Result.Type.IsFull: true } b when b.Result.Type.Kind != Kind.U64 || !b.B.Type.IsVector && One(b.B).IsConstant:
+                Give(b.Result, Pack(Held(b.Result.Type), b.Op == Arith.Shl ? PackedOp.ShiftLeft : PackedOp.ShiftRight, (int)One(b.B).Constant, Side(b.Result.Type, b.A)));
                 return true;
-            case Binary { Result.Type.IsFull: true } b: {
+            // Lanes of 64 bits have no product, quotient, turn or held sum: those go below, by halves or lane by lane.
+            case Binary { Result.Type.IsFull: true } b when b.Result.Type.Kind != Kind.U64 || b.Mode != Mode.Sat && b.Op is Arith.Add or Arith.Sub or Arith.And or Arith.Or or Arith.Xor or Arith.Min or Arith.Max: {
                 var kind = Held(b.Result.Type);
                 Give(b.Result, Pack(kind, (b.Op, b.Mode) switch {
                     (Arith.Mul, not Mode.Sat) when kind != Kind.U8 => PackedOp.Mul,
@@ -434,6 +436,23 @@ public sealed partial class Emitter {
             case PackedOp.Bits:
                 a.TopBits(Word(o.Defines[0]), Vector(u[0]));
                 return;
+            case PackedOp.Least when o.Kind == Kind.U64: {
+                // No least of words below AVX-512: each lane goes to a register, and `cmova` keeps the lesser.
+                var (d, x, half, lane) = (Word(o.Defines[0]), Vector(u[0]), Fresh(X14), Fresh(Rax));
+                a.UpperHalf(half, x);
+                a.MoveWord(d, x);
+                a.HighWord(lane, x);
+                Keep();
+                a.MoveWord(lane, half);
+                Keep();
+                a.HighWord(lane, half);
+                Keep();
+                return;
+                void Keep() {
+                    a.Arith(Alu.Cmp, d, lane);
+                    a.Select(Cc.Above, d, lane);
+                }
+            }
             case PackedOp.Least: {
                 // The lesser of the two halves, and `vphminposuw` takes the least of eight numbers of 16 bits: of each two bytes the lesser one goes there.
                 var (d, x, half, next) = (Word(o.Defines[0]), Vector(u[0]), Fresh(X14), Fresh(X15));
@@ -488,10 +507,12 @@ public sealed partial class Emitter {
             case PackedOp.Sub: Each(0xF8, 0xF9, 0xFA, 0xFB); break;
             case PackedOp.AddHeld: Each(0xDC, 0xDD); break;
             case PackedOp.SubHeld: Each(0xD8, 0xD9); break;
+            case PackedOp.Min or PackedOp.Max when o.Kind == Kind.U64: Unsigned(to, Vector(u[0]), Vector(u[1]), o.PackedOp == PackedOp.Max); break;
             case PackedOp.Min: Each(0xDA, 0x383A, 0x383B); break;
             case PackedOp.Max: Each(0xDE, 0x383E, 0x383F); break;
-            case PackedOp.Matches: Each(0x74, 0x75, 0x76); break;
+            case PackedOp.Matches: Each(0x74, 0x75, 0x76, 0x3829); break;
             case PackedOp.Blend: a.Blend(to, Vector(u[0]), Vector(u[1]), Vector(u[2])); break;
+            case PackedOp.Sums when o.Kind == Kind.U64: a.Whole(0xEB, to, Vector(u[0]), Vector(u[0])); break;
             case PackedOp.Sums when o.Kind == Kind.U8: {
                 var zero = Fresh(X15);
                 a.Whole(0xEF, zero, zero, zero);
@@ -523,6 +544,28 @@ public sealed partial class Emitter {
         void Whole(int opcode) => a.Whole(opcode, to, Vector(u[0]), Vector(u[1]));
         // The form for lanes of 1, 2, 4 and 8 bytes.
         void Each(params int[] opcodes) => Whole(BitOperations.Log2((uint)o.Kind.Size) is var k && k < opcodes.Length ? opcodes[k] : throw new UnreachableException($"`{o.PackedOp}` has no form for lanes of {o.Kind.Size} bytes"));
+    }
+
+    /// <summary>
+    /// The lesser or the greater of each two lanes of 64 bits, which have no instruction below AVX-512: with the top bit flipped `vpcmpgtq` says which
+    /// is greater, and `vpblendvb` takes it.
+    /// </summary>
+    void Unsigned(Xmm to, Xmm x, Xmm y, bool greatest) {
+        var (top, more) = (Fresh(X15), Fresh(X14));
+        a.Whole(0x76, top, top, top);
+        a.ShiftEach(top, top, 63, true, 8);
+        if (Plants.Has(Plants.TopKept)) {
+            a.Whole(0x3837, more, x, y);
+        } else {
+            a.Whole(0xEF, more, x, top);
+            a.Whole(0xEF, top, y, top);
+            a.Whole(0x3837, more, more, top);
+        }
+        if (greatest) {
+            a.Blend(to, more, x, y);
+        } else {
+            a.Blend(to, more, y, x);
+        }
     }
 
     /// <summary>Emits packed operations, handling selects for both widths and delegating other operations of 32 bytes to <see cref="PackedWords"/>.</summary>

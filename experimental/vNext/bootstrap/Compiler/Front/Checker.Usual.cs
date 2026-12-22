@@ -192,6 +192,8 @@ public static class Plants {
     public const string CarryLost = "carry lost";
     /// <summary>A product of many words that leaves out the top word of one factor times the lowest of the other (front/long-integers).</summary>
     public const string WordSkipped = "word skipped";
+    /// <summary>The least and the greatest of two lanes of 64 bits compare them with their top bits as signs (x86/abreast).</summary>
+    public const string TopKept = "top kept";
     /// <summary>A lookup of a text in a table that starts its loop one row past the one it found, and one that starts at the last of two rows of one text (front/lookups).</summary>
     public const string RowPast = "row past", LaterRow = "later row";
     /// <summary>A function's facts that are held impossible only where they leave a parameter no number, and not where one is the opposite of what the others prove (front/refused).</summary>

@@ -1,0 +1,5 @@
+// edits mend it
+module Wrong
+import Maps
+// says T040 placeholder "takes 2 types, but 1 is given"
+fn known(prices: &Maps.Map(u32)) -> bool { return Maps.count(of = &prices) > 0 }

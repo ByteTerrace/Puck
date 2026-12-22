@@ -7,7 +7,7 @@ namespace Puck.Compiler;
 internal static partial class Why {
     // A number follows a place, a pair names one lifetime. A saved Id supplies both at the tick asked.
     sealed record Population(PoolType Type, int Offset, int Place, uint? Generation = null, int? Handle = null) {
-        public readonly (int Words, int Generations, int Slots, int Stride, int Size) Layout = Measure.Pool(Type, LayoutRule.State);
+        public readonly (int Words, int Generations, int Number, int Slots, int Stride, int Size) Layout = Measure.Pool(Type, LayoutRule.State);
         public bool Counted => Place == -1;
         public int Word => Offset + sizeof(ulong) * (Place / 64);
         public ulong Bit => 1UL << (Place % 64);
