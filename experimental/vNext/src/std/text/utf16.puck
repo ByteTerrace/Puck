@@ -1,0 +1,100 @@
+/// Text in UTF-16, as Windows takes and gives it, from UTF-8 and back.
+///
+/// Both ways refuse ill-formed text, a surrogate without its other half among it: a letter put in its place would name
+/// another file. Neither ends the text with a NUL.
+module Utf16
+import Utf8
+
+/// Writes `text` into `to` and returns what it wrote, or `none` where `text` is ill formed or `to` too short.
+export fn from_utf8(text: [u8], to: &[u16]) -> [u16]? {
+  var at: u32 = 0
+  var n: u32 = 0
+  while at < length(text) bound greatest(u32) {
+    let one = Utf8.decode(bytes = text, at = at)
+    if not one.valid { return none }
+    at = wrap(at + one.length)
+    var unit = one.scalar
+    if unit >= 0x10000 {
+      to[n] = u16(0xD7C0 + ((unit >> 10) & 0x7FF)) else { return none }
+      n = wrap(n + 1)
+      unit = 0xDC00 | (unit & 0x3FF)
+    }
+    to[n] = u16(unit) else { return none }
+    n = wrap(n + 1)
+  }
+  let written = to[0..n] else { return none }
+  return written
+}
+
+/// Writes `units` into `to` and returns what it wrote, or `none` where `units` are ill formed or `to` too short.
+export fn to_utf8(units: [u16], to: &[u8]) -> [u8]? {
+  var n: u32 = 0
+  var high: u32 = 0      // the first half of a pair that waits for its second, or 0
+  for unit in units {
+    let second = unit >= 0xDC00 and unit < 0xE000
+    if second != (high != 0) { return none }
+    if unit >= 0xD800 and unit < 0xDC00 {
+      high = unit
+      continue
+    }
+    let one = Utf8.encode(scalar = if second then 0x10000 + ((high & 0x3FF) << 10) + (unit & 0x3FF) else unit)
+    high = 0
+    for i in 0..one.length {
+      to[n] = u8((one.bytes >> (8 * i)) & 0xFF) else { return none }
+      n = wrap(n + 1)
+    }
+  }
+  if high != 0 { return none }
+  let written = to[0..n] else { return none }
+  return written
+}
+
+const some: [u16] = [0xE9, 0x65E5, 0xD83D, 0xDE00, '.']
+const edges: [u16] = [0x7F, 0x80, 0x7FF, 0x800, 0xD7FF, 0xE000, 0xFFFF, 0xD800, 0xDC00, 0xDBFF, 0xDFFF]
+const two_firsts: [u16] = [0xD83D, 0xD83D, 0xDE00]
+
+example {
+  // The first and the last scalars of each length.
+  let text = "\u{7F}\u{80}\u{7FF}\u{800}\u{D7FF}\u{E000}\u{FFFF}\u{10000}\u{10FFFF}"
+  let units = from_utf8(text = text, to = stack([u16; 11])) else { return false }
+  units == edges
+  let back = to_utf8(units = edges, to = stack([u8; 26])) else { return false }
+  back == text
+}
+
+example {
+  let room = stack([u16; 5])
+  let units = from_utf8(text = "é日😀.", to = &room) else { return false }
+  units == some
+  from_utf8(text = "é日😀..", to = &room) == none      // no room
+  let bytes = stack([u8; 10])
+  let text = to_utf8(units = some, to = &bytes) else { return false }
+  text == "é日😀."
+  to_utf8(units = some, to = &bytes[0..9]) == none
+  to_utf8(units = some[0..3], to = &bytes) == none      // a first half at the end
+  to_utf8(units = some[3..], to = &bytes) == none      // a second half alone
+  to_utf8(units = two_firsts, to = &bytes) == none
+}
+
+// What is well formed in UTF-8 goes to UTF-16 and comes back the same, and nothing else goes.
+property(text: [u8; 12]) {
+  let units = from_utf8(text = text, to = stack([u16; 12])) else { return not Utf8.valid(bytes = text) }
+  let back = to_utf8(units = units, to = stack([u8; 12])) else { return false }
+  back == text
+}
+
+// Every scalar goes there and back, alone and behind another.
+property(a: u32 in 0..0x110000, b: u32 in 0..0x110000) {
+  let text = stack([u8; 8])
+  let first = Utf8.encode(scalar = a)
+  let second = Utf8.encode(scalar = b)
+  for i in 0..first.length { text[i] = u8((first.bytes >> (8 * i)) & 0xFF) }
+  for i in 0..second.length { text[first.length + i] = u8((second.bytes >> (8 * i)) & 0xFF) }
+  let whole = text[0..first.length + second.length]
+  let units = from_utf8(text = whole, to = stack([u16; 4])) else {
+    return a & 0x1FF800 == 0xD800 or b & 0x1FF800 == 0xD800
+  }
+  length(units) == (if a < 0x10000 then 1 else 2) + (if b < 0x10000 then 1 else 2)
+  let back = to_utf8(units = units, to = stack([u8; 8])) else { return false }
+  back == whole
+}
