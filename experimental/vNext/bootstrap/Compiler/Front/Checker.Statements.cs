@@ -882,8 +882,9 @@ public sealed partial class Checker {
             alone = v.Span;
             var around = nameless;
             nameless = type is null && s.Token(TokenKind.Name, 1) is { } called && s.Child(SyntaxKind.Bindings) is null && IsBare(v) ? (called.Span, v) : null;
+            unpacked = s.Child(SyntaxKind.Bindings) is null ? null : s;
             value = type is null ? Settling(v) : Fit(v, type);
-            nameless = around;
+            (nameless, unpacked) = (around, null);
         }
         if (value is ShownStruct { Place: var struct_ }) {
             return NameShown(s, valueNode!.Value, null, struct_, mine);

@@ -1,4 +1,6 @@
+using Puck.Compiler;
 using Puck.Compiler.X64;
+using Uses = Puck.Compiler.X64.Uses;
 
 namespace Puck.Laws;
 
@@ -20,6 +22,58 @@ public static class ModelLaws {
         Decoded();
         Products();
         Reloads();
+        Slices();
+    }
+
+    // A loop over a slice has as many turns as the ends of the slice allow, also where a function gets the slice that knows nothing of it, with its body in the caller or called.
+    static void Slices() {
+        var made = new Session().Compile([new Source("slices.puck", """
+            raw module S
+            positional fn total(of: [i64]) -> i64 {
+              var sum: i64 = 0
+              for x in of { sum = wrap(sum + x) }
+              return sum
+            }
+            positional fn found(of: [i64], that: i64) -> u32? {
+              for i in 0..u32(min(length(of), 9000)) { if of[i] == that { return i } }
+              return none
+            }
+            export fn first(of: &[i64; 64], held: u32 in 1..=40) -> i64 { return total(of[0..held]) }
+            export fn rest(of: &[i64; 64], held: u32 in 1..=40) -> i64 { return total(of[held..]) }
+            export fn grown(of: &[i64; 64], that: i64) -> u32 {
+              var held: u32 in 1..=50 = 1
+              while held < 50 bound 49 {
+                if of[held] == that { break }
+                held += 1
+              }
+              return found(of[0..held], that) else 0
+            }
+            """)], false);
+        Assert.True(made.Succeeded, string.Join('\n', made.All.Take(3)));
+        foreach (var (root, most) in new[] { ("first", 40), ("rest", 63), ("grown", 50) }) {
+            foreach (var apart in new[] { false, true }) {
+                var turns = Inliner.Run(made.Modules["S"].Pir!, [root], apart ? _ => true : null).Functions.SelectMany(f => Pir.Rewrite.All(f.Body)).OfType<Pir.Loop>().Max(l => l.Bound);
+                Assert.True(turns == most, $"A loop of `{root}`{(apart ? ", in the function it calls," : "")} may turn {turns} times, not {most}");
+            }
+        }
+        // From the greatest number a step of 2 leads to 1, which is below the end again: two turns.
+        var wraps = Pir.Parser.Parse("""
+            module wraps
+
+            fn @main() -> (u32) effect sim {
+              %start = const u32 4294967295
+              %turned = loop bound 5 carry(%at: u32 = %start) -> (u32) {
+                %two = const u32 2
+                %to = add.wrap %at, %two
+                %end = const u32 3
+                %more = lt %to, %end
+                next %to while %more
+              }
+              return %turned
+            }
+            """);
+        var limit = Inliner.Run(wraps, ["main"]).Functions.SelectMany(f => Pir.Rewrite.All(f.Body)).OfType<Pir.Loop>().Select(l => l.Bound).DefaultIfEmpty(5).Max();
+        Assert.True(limit >= 2, $"A loop whose counter wraps to below its end may turn {limit} times, though it does twice");
     }
 
     // What each instruction reads, writes and takes.

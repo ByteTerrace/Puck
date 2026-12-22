@@ -152,7 +152,7 @@ public static unsafe partial class Front {
     /// <summary><c>Emitter.Code</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct EmittedCode {
-        public Tree.View Bytes, Unwind, Fixups; public long FixupCount; public Tree.View Told; public long ToldCount; public long Frame; public int Line, Body; public X64.Assembler.Note Wrong; public int Fault;
+        public Tree.View Bytes, Unwind, Fixups; public long FixupCount; public Tree.View Told; public long ToldCount; public long Frame; public int Line, Body; public X64.Assembler.Note Wrong; public int Fault, Step;
     }
 
     internal delegate T Reading<T>(in Emission made);

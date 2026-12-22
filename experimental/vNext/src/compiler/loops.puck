@@ -66,7 +66,7 @@ positional fn turn(c: &Edited.Code, step: Pir.Step, to: u32, index: u32, given: 
   let ends = c.ends(step.region)
   if ends.first != ends.last { c.copy(ends.first, ends.last, to, tag, c.copies) }
   let next = Pir.Span(at = c.operands.count, count = given.count)
-  for v in c.reads(ends.last) { let _ = Edited.put(&c.operands, c.now(v), &c.room) }
+  for v in c.reads(ends.last) { c.room.push(&c.operands, c.now(v)) }
   return next
 }
 
@@ -118,8 +118,8 @@ positional fn pair(c: &Edited.Code, at: u32) {
 
 // The list of [first] and then [rest].
 positional fn behind(c: &Edited.Code, first: u32, rest: [u32]) -> Pir.Span {
-  let at = Edited.put(&c.operands, first, &c.room)
-  Edited.put_all(&c.operands, rest, &c.room)
+  let at = c.room.put(&c.operands, first)
+  c.room.push_all(&c.operands, rest)
   return Pir.Span(at = at, count = wrap(c.operands.count - at))
 }
 

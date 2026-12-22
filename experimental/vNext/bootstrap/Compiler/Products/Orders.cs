@@ -17,6 +17,11 @@ static class Orders {
         }
         Each(w, all, m => Sheet(w, m));
         Each(w, chosen, at => w.U32(at));
+        Each(w, world.Asks, a => {
+            w.Str(a.Name).U16(a.Was.Count);
+            foreach (var name in a.Was) w.Str(name);
+            w.Str(a.By ?? "");
+        });
         return w.ToArray();
     }
 
@@ -27,6 +32,7 @@ static class Orders {
 
     static void Sheet(ByteWriter w, ModuleProduct m) {
         w.Str(m.Name).Str(m.Implements ?? "").D(m.Interface.BindingHash);
+        Text(w, m.Interface.Encode());
         Text(w, m.State.Encode());
         w.D(m.Image).D(m.UpperImage).U32(m.Tick).U32(m.Begin).U32(m.Migrate);
         Text(w, System.Text.Encoding.UTF8.GetBytes(m.Migrated ?? ""));

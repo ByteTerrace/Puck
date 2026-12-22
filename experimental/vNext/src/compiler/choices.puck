@@ -1047,6 +1047,12 @@ positional fn exchanged(table: i32, third: bool) -> i64 {
   return made
 }
 
+// Has a function of three operands go over the second or the third one.
+positional fn over_other(w: &Writer.Work, third: bool) {
+  w.swap(0, if third then 2 else 1)
+  w.n = exchanged(i32(w.n & 0xFF), third)
+}
+
 positional fn packed(w: &Writer.Work) {
   let o = w.o
   let whole = is_whole(o.kind)
@@ -1062,15 +1068,16 @@ positional fn packed(w: &Writer.Work) {
     return
   }
   if vector == .table {
-    // It goes over its first operand. One that is in the result's register changes places with that.
-    if not w.is_in(0, 0) and (w.is_in(1, 0) or w.is_in(2, 0)) {
-      let third = not w.is_in(1, 0)
-      w.swap(0, if third then 2 else 1)
-      w.n = exchanged(o.number, third)
+    // It goes over its first operand, which is a value where one of them is.
+    w.n = o.number
+    if not is_value(&w, 0) { over_other(&w, not is_value(&w, 1)) }
+    // One that is in the result's register changes places with that.
+    if is_value(&w, 0) {
+      if not w.is_in(0, 0) and (w.is_in(1, 0) or w.is_in(2, 0)) { over_other(&w, not w.is_in(1, 0)) }
+      if is_value(&w, 1) { w.exchangeable(0, 1) }
+      if is_value(&w, 2) { w.exchangeable(0, 2) }
     }
     w.n = w.n & 0xFF
-    w.like(1)
-    w.like(2)
     w.lane = if o.kind == .u64 then 1 else 0
     w.size = if whole then 32 else 16
     w.run(.ternary)

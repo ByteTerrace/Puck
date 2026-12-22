@@ -19,7 +19,9 @@ export struct Argument {
   operand: Operations.Operand
   use: u8              /// Which of the operands it is, or 255 for one that was made here.
   register: u8         /// Where it is by now, if not 255.
-  free: bool           /// It may share the register of the result, whatever was written before.
+  /// If not 255, it may share the register of the result, whatever was written before: then it changes places with this
+  /// operand of the operation, which has to serve where it does.
+  other: u8
 }
 
 /// A label of a text, and 1, or 0 before it has one.
@@ -54,6 +56,7 @@ export struct Work {
   written: u8          // The values that it has written, a bit each.
   stands: u32          /// The operation, and 1, whose comparison the flags still tell of, as [flags].
   flags: Notes.Condition
+  short: u32           /// The operation, and 1, that takes more registers for itself than it asked for.
   locals: [Local; 4]   // The labels of the texts.
   temps: u8            // How many registers the texts named, and how many more a line took, of each kind.
   vector_temps: u8
@@ -160,7 +163,7 @@ export positional fn take(w: &Work, k: u8, use: u8) {
     operand = w.uses[use] else Operations.Operand(value = Operations.constant),
     use = use,
     register = none_such,
-    free = false,
+    other = none_such,
   )
 }
 
@@ -170,7 +173,7 @@ export positional fn put(w: &Work, k: u8, value: u64) {
     operand = Operations.Operand(value = Operations.constant, number = value),
     use = none_such,
     register = none_such,
-    free = false,
+    other = none_such,
   )
 }
 
@@ -240,7 +243,10 @@ positional fn name(w: &Work, r: u8) {
 positional fn temp(w: &Work, k: u8, vector: bool) -> u8 {
   if w.asking { return if vector then 16 else 0 }
   let given = w.choice.given[w.number] else { return 0 }
-  let past = if vector then u32(w.step().temps) else 0
+  let own = w.step()
+  // What lies past its own is a register of the operation after it.
+  if k >= (if vector then own.vector_temps else own.temps) { w.short = w.number + 1 else 0 }
+  let past = if vector then u32(own.temps) else 0
   return (w.choice.temps.items[u64(given.temps) + past + k] else 0) & 31
 }
 
@@ -318,7 +324,12 @@ positional fn need(w: &Work, k: u8, other: u8, late: bool, strict: bool) -> u8 {
   if w.asking {
     let loads = other != Forms.nothing and not strict
     let more: Machine.Ask = if loads then .none else .register
-    if late and not a.free { w.read(a.use, more) } else if a.use != none_such { w.ask(u64(w.o.defines) + a.use, more) }
+    if late and a.other == none_such {
+      w.read(a.use, more)
+    } else if a.use != none_such {
+      w.ask(u64(w.o.defines) + a.use, more)
+    }
+    if a.other != none_such { w.ask(u64(w.o.defines) + a.other, more) }
     if loads { let _ = w.named(other) }
     return if vector then 16 else 0
   }
@@ -452,7 +463,7 @@ positional fn instruction(w: &Work, l: Forms.Line) {
         n = set(n, k, w.need(own, l.other, late, taken or what & Forms.strict != 0))
         continue
       }
-      if late and not a.free { w.read(a.use, .none) }
+      if late and a.other == none_such { w.read(a.use, .none) }
       let at = w.home_or_slot(a.operand.value)
       if at.at == .register {
         n = set(n, k, at.register)
@@ -555,7 +566,7 @@ positional fn move(w: &Work, l: Forms.Line) {
     w.fetch(to, a.operand)
   } else if a.operand.value >= 0 {
     if a.use != none_such {
-      if l.b & Forms.apart == 0 and not a.free { w.read(a.use, .none) }
+      if l.b & Forms.apart == 0 and a.other == none_such { w.read(a.use, .none) }
       if result { w.ask(u64(w.o.defines) + a.use, if which == 0 then .like_first else .like_second) }
     }
     if not w.asking { w.notes.move(Notes.register(to), w.home(a.operand.value, true), 0, false) }
@@ -584,13 +595,9 @@ positional fn run_lines(w: &Work, form: u32) {
     } else if l.what == .take {
       let (a, b) = (l.b & 3, l.c & 3)
       if w.is_in(b, 0) and not Operations.is_memory(w.args[b].operand) and not w.is_in(a, 0) { w.swap(a, b) }
-      let loose = not Operations.is_memory(w.args[a].operand) and not Operations.is_memory(w.args[b].operand)
       w.move(l)
-      if loose {
-        let own = w.args[b]
-        w.args[b].free = true
-        if own.use != none_such { w.ask(u64(w.o.defines) + own.use, .like_first) }
-      }
+      // A number that takes its place could need a register to come from.
+      if w.args[a].operand.value >= 0 and w.args[b].operand.value >= 0 { w.exchangeable(a, b) }
     } else if l.what == .sign {
       let r = if is_argument(l.a) then w.need(l.a & 3, l.other, true, false) else w.named(l.a)
       let size = max(if l.traits & .sized != .none then w.size else l.size, 4)
@@ -628,10 +635,13 @@ export positional fn beside(w: &Work) {
 /// Asks for another way to do the same, as if none of its results were written yet.
 export positional fn again(w: &Work) { w.written = 0 }
 
-/// Says that the operation is shorter if argument `k` shares the register of its first result.
-export positional fn like(w: &Work, k: u8) {
+/// Says that argument `k` may share the register of the first result, which makes the operation shorter, and that it
+/// then changes places with argument `first`.
+export positional fn exchangeable(w: &Work, first: u8, k: u8) {
   let own = w.args[k & 3]
-  if own.use != none_such { w.ask(u64(w.o.defines) + own.use, .like_first) }
+  if own.use == none_such { return }
+  w.args[k & 3].other = w.args[first & 3].use
+  w.ask(u64(w.o.defines) + own.use, .like_first)
 }
 
 /// Gives result `k` what the register `from` holds, by its number or by that in [Forms].

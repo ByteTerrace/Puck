@@ -11,9 +11,9 @@ export const most_lanes: u32 = 32
 /// What is known of an operand: its type, and the bits of each lane.
 export struct Known { type: Pir.Type lanes: [u128] }
 
-// The numbers that a lane can hold.
-const least: i256 = -(1i256 << 127)
-const most: i256 = (1i256 << 128) - 1
+/// The numbers that a lane can hold.
+export const least: i256 = -(1i256 << 127)
+export const most: i256 = (1i256 << 128) - 1
 
 positional fn width(kind: Kinds.Kind) -> u32 in 8..=128 { return clamp(kind.bytes(), 1, 16) * 8 }
 
@@ -124,7 +124,9 @@ export fn evaluate(
     if op == .prove {
       let low = proved[0] else { return 0 }
       let high = proved[1] else { return 0 }
-      if x < number(.i128, low) or x > number(.i128, high) or (x == 0 and step.traits & .nonzero == .nonzero) {
+      if x < number(a.type.kind, low)
+          or x > number(a.type.kind, high)
+          or (x == 0 and step.traits & .nonzero == .nonzero) {
         return 0
       }
       out[k] = bits(type.kind, x)

@@ -52,6 +52,7 @@ export enum Fault: u32 {
   places = 2           /// [Registers.Choice.fault] says it.
   frame = 3            /// The frame of [Code.frame] bytes is too large for the processor.
   instruction = 4      /// [Code.wrong] is a note for which there is no instruction.
+  temps = 5            /// Operation [Code.step] takes more registers for itself than it asked for.
 }
 
 /// The code of a function, and what is known of it.
@@ -65,6 +66,7 @@ export struct Code {
   body: u32            /// Where the body ends and what seldom runs begins.
   wrong: Assembler.Note
   fault: Fault
+  step: u32
 }
 
 /// A function and the code that was made of it. An operation is told by its place in the order of [choice], if that has
@@ -722,6 +724,11 @@ export positional fn emit(made: &Made, from: &Memory.Source) {
 // Makes the bytes of the notes, and says where in them everything is that was marked.
 positional fn finish(k: &Walk, made: &Code, from: &Memory.Source) {
   let n = &k.w.notes
+  if k.w.short != 0 {
+    made.fault = .temps
+    made.step = sat(k.w.short - 1)
+    return
+  }
   let body = n.body.count
   let cold = n.cold.items[0..n.cold.count] else { return }
   if not Rooms.push_all(to = &n.body, items = cold, from = &n.from) { return }

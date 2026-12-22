@@ -23,6 +23,7 @@ import Formulas
 import Grammar
 import Held
 import Instructions
+import Inliner
 import LayoutWriter
 import Layouts
 import Listing
@@ -186,6 +187,7 @@ export flags Passes: u32 {
   clean = 2048         /// [Unused.remove].
   told = 4096          /// No pass: [Values.Given.told].
   find = 8192          /// No pass: [Values.Given.asks]. The function stays as it is.
+  inline = 16384       /// [Inliner.run], over many functions and alone.
 }
 
 /// What passes work in. It lies at the start of its own arena.
@@ -212,6 +214,8 @@ export struct Passing {
   rules: ptr           /// What [rules] gave, for `number`.
   tables: &[Pir.Span]  /// [Values.Given.tables].
   found: [u32]         /// What [Values.number] finds.
+  says: [Inliner.Says]  /// What is said of each function of `module`, for `inline`.
+  module: Pir.Module   /// What `inline` works on.
 }
 
 /// Runs passes over a function. Returns `false` if the system gives no memory.
@@ -224,9 +228,13 @@ export fn passes(job: &Passing, by: &Pages.System) -> bool {
   let c = &all.code
   if job.start == 0 { job.start = c.room.arena.mark() }
   c.room.arena.reset(min(job.start, 1 << 30))
-  Edited.forget(&c, &all.made)
-  Edited.read(&c, &job.body)
+  Edited.forget(&c, &all.made, false)
   let which = job.which
+  if which & .inline == .inline {
+    Inliner.run(&c, &all.made, &job.module, job.says)
+    return not c.room.full
+  }
+  Edited.read(&c, &job.body)
   if which & .carry == .carry { Regions.carry(&c) }
   if which & .unroll == .unroll { Loops.unroll(&c, false) }
   if which & .pair == .pair { Loops.unroll(&c, true) }

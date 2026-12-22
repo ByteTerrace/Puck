@@ -1,0 +1,23 @@
+/// Two addresses in one tuple are taken apart as any other two values. There are no vectors of addresses, so such a
+/// tuple is a struct of two.
+raw module Pairs
+
+export fn alike(x: &[u8], y: &[u8]) -> bool {
+  let (a, b) = (address(x), address(y))
+  return a == b
+}
+
+/// Two places, or none where [apart] does not hold.
+export fn either(x: &[u8; 8], apart: bool) -> bool {
+  let (a, b) = if apart then (address(x), address(x) + 4) else (null, null)
+  return a == b
+}
+
+example {
+  let x = stack([1u8, 2, 3, 4, 5, 6, 7, 8])
+  let y = stack([3u8, 4])
+  not alike(x = x, y = y)
+  alike(x = x, y = x)
+  not either(x = x, apart = true)
+  either(x = x, apart = false)
+}

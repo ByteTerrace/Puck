@@ -47,7 +47,7 @@ export struct Facts {
 
 /// Makes room for what is known of [value].
 export positional fn reach(f: &Facts, value: u32, room: &Edited.Room) {
-  while f.about.count <= value and not room.full bound nowhere { let _ = Edited.put(&f.about, About(), &room) }
+  while f.about.count <= value and not room.full bound nowhere { room.push(&f.about, About()) }
 }
 
 /// Whether [type] is one whole number of at most 64 bits.
@@ -100,9 +100,11 @@ export positional fn followed(f: &Facts, c: &Edited.Code, at: u32) -> Ranges.Ran
   let second = c.read_at(at, 1)
   let full = Ranges.full(c.type(c.result(at))) else { return none }
   if op == .prove {
-    let low: i128 = wrap(c.numbers.get(step.extra.at) else 0)
-    let high: i128 = wrap(c.numbers.get(wrap(step.extra.at + 1)) else 0)
-    let claim = Ranges.Range(low = low, high = high, nonzero = step.traits & .nonzero == .nonzero)
+    let claim = Ranges.Range(
+      low = i128(min(c.claimed(at, 0), greatest(i128))),
+      high = i128(min(c.claimed(at, 1), greatest(i128))),
+      nonzero = step.traits & .nonzero == .nonzero,
+    )
     return f.range(&c, first).meet(claim)
   }
   if (op == .convert or op == .wrap) and is_word(c.type(first)) {
@@ -120,7 +122,7 @@ export positional fn followed(f: &Facts, c: &Edited.Code, at: u32) -> Ranges.Ran
     let both = f.is_known(&c, second) and f.is_known(&c, third)
     return if both then f.range(&c, second).join(f.range(&c, third)) else none
   }
-  if u8(op) < u8(Pir.Op.add) or u8(op) > u8(Pir.Op.rotate_right) { return none }
+  if not op.is_binary() { return none }
   if not is_word(c.type(first)) or not is_word(c.type(second)) { return none }
   if not f.is_known(&c, first) and not f.is_known(&c, second) { return none }
   let all = Ranges.result(op, f.range(&c, first), f.range(&c, second))
@@ -170,7 +172,7 @@ positional fn set_top(f: &Facts, value: u32, top: Term) {
 /// Learns what follows where the truth value [condition] is [held].
 export positional fn learn(f: &Facts, c: &Edited.Code, condition: u32, held: bool) {
   let open = stack(Lists.List(u32))
-  let _ = Edited.put(&open, condition * 2 + (if held then 1 else 0) else nowhere, &c.room)
+  c.room.push(&open, condition * 2 + (if held then 1 else 0) else nowhere)
   while open.count != 0 bound nowhere {
     let one = open.pop() else { return }
     let truth = one % 2
@@ -178,14 +180,14 @@ export positional fn learn(f: &Facts, c: &Edited.Code, condition: u32, held: boo
     let op = c.step(at).op
     let x = c.read_at(at, 0)
     let y = c.read_at(at, 1)
-    if u8(op) >= u8(Pir.Op.equal) and u8(op) <= u8(Pir.Op.at_least) and is_word(c.type(x)) {
+    if op.is_comparison() and is_word(c.type(x)) {
       f.compare(if truth == 1 then op else inverse(op), f.term(&c, x), f.term(&c, y), &c.room)
     }
     if c.type(c.result(at)).kind != .bool { continue }
-    if op == .complement { let _ = Edited.put(&open, wrap(x * 2 + 1 - truth), &c.room) }
+    if op == .complement { c.room.push(&open, wrap(x * 2 + 1 - truth)) }
     if (op == .bits_and and truth == 1) or (op == .bits_or and truth == 0) {
-      let _ = Edited.put(&open, wrap(x * 2 + truth), &c.room)
-      let _ = Edited.put(&open, wrap(y * 2 + truth), &c.room)
+      c.room.push(&open, wrap(x * 2 + truth))
+      c.room.push(&open, wrap(y * 2 + truth))
     }
   }
 }
@@ -205,10 +207,10 @@ positional fn compare(f: &Facts, op: Pir.Op, a: Term, b: Term, room: &Edited.Roo
   let less: i128 = if op == .less or op == .greater then 1 else 0
   let gap = wrap(a.plus - b.plus)
   if op == .less or op == .at_most or op == .equal {
-    let _ = Edited.put(&f.known, Fact(low = a.of, high = b.of, gap = wrap(gap + less)), &room)
+    room.push(&f.known, Fact(low = a.of, high = b.of, gap = wrap(gap + less)))
   }
   if op == .greater or op == .at_least or op == .equal {
-    let _ = Edited.put(&f.known, Fact(low = b.of, high = a.of, gap = wrap(less - gap)), &room)
+    room.push(&f.known, Fact(low = b.of, high = a.of, gap = wrap(less - gap)))
   }
 }
 
@@ -303,33 +305,37 @@ const unknown: i128 = least(i128)
 /// Learns what holds in every turn of the loop [at], before a pass has seen its body: what only goes down is never more
 /// than it was at the start, what only goes up never less, and a condition for another turn that holds at the start
 /// holds in all.
-export positional fn turning(f: &Facts, c: &Edited.Code, at: u32) {
-  let params = c.params(c.step(at).region)
-  let carried = c.carried(at)
-  let last = c.ends(c.step(at).region).last
-  for p in carried {
-    let slot = Edited.place_in(carried, p)
-    let next = c.read_at(last, slot)
-    let start = f.term(&c, c.read_at(at, slot))
-    if not is_word(c.type(p)) or next == p { continue }
+export positional fn turning(f: &Facts, c: &Edited.Code, at: u32, slots: [Edited.Slot]) {
+  let step = c.step(at)
+  let last = c.ends(step.region).last
+  for one in slots {
+    if not is_word(c.type(one.param)) or one.next == one.param { continue }
+    let start = f.term(&c, one.start)
     f.left = most_steps
-    if f.gained(&c, at, next, p, false, deepest) >= 0 { f.set_top(p, start) }
+    if f.gained(&c, at, one.next, one.param, false, deepest) >= 0 { f.set_top(one.param, start) }
     f.left = most_steps
-    if f.gained(&c, at, next, p, true, deepest) >= 0 { f.compare(.at_most, start, Term(of = p), &c.room) }
+    if f.gained(&c, at, one.next, one.param, true, deepest) >= 0 {
+      f.compare(.at_most, start, Term(of = one.param), &c.room)
+    }
   }
   if c.step(last).traits & .optional != .optional { return }
-  let condition = c.read_at(last, c.step(at).operands.count)
-  for p in params {
-    if not is_word(c.type(p)) { continue }
-    let slot = Edited.place_in(carried, p)
-    f.left = most_steps
-    let asks = f.asked(&c, at, condition, if slot == nowhere then nowhere else c.read_at(last, slot), deepest)
-    if asks.limit == nowhere { continue }
-    let limit = f.term(&c, c.stand(asks.limit))
-    let start = if slot == nowhere then Term() else f.term(&c, c.read_at(at, slot))
-    if (f.decided(asks.op, start, limit, not c.type(p).kind.is_signed()) else false) {
-      f.compare(asks.op, Term(of = p), limit, &c.room)
-    }
+  if step.traits & .indexed == .indexed {
+    f.goes_on(&c, at, c.params(step.region)[0] else nowhere, nowhere, Term())
+  }
+  for one in slots { f.goes_on(&c, at, one.param, one.next, f.term(&c, one.start)) }
+}
+
+// Learns what the condition for another turn of the loop [at] says of its parameter [p], which starts as [start]. The
+// next turn gets [next], or for [Pir.nowhere] one more.
+positional fn goes_on(f: &Facts, c: &Edited.Code, at: u32, p: u32, next: u32, start: Term) {
+  if not is_word(c.type(p)) { return }
+  f.left = most_steps
+  let condition = c.end_read(c.step(at).region, c.step(at).operands.count)
+  let asks = f.asked(&c, at, condition, next, deepest)
+  if asks.limit == nowhere { return }
+  let limit = f.term(&c, c.stand(asks.limit))
+  if (f.decided(asks.op, start, limit, not c.type(p).kind.is_signed()) else false) {
+    f.compare(asks.op, Term(of = p), limit, &c.room)
   }
 }
 
@@ -457,7 +463,7 @@ positional fn asked(
   }
   let first = c.read_at(maker, 0)
   let limit = c.read_at(maker, 1)
-  if u8(step.op) < u8(Pir.Op.equal) or u8(step.op) > u8(Pir.Op.at_least) or not is_word(c.type(first)) {
+  if not step.op.is_comparison() or not is_word(c.type(first)) {
     return Asked()
   }
   let body = c.step(at).region

@@ -435,7 +435,7 @@ public static class Emitter {
             string At(int step) => $"operation {step} ({(step < ops.Length ? ops[step].Code : "")})";
             throw new InvalidOperationException($"{f.Name}: " + (m.Code.Fault, m.Choice.Fault) switch {
                 (1, _) or (2, 1) => "no memory to make its code in", (2, 2) => $"{At(m.Choice.Step)} has no register free for a temp", (2, 3) => $"{At(m.Choice.Step)} holds every register a reload could take",
-                (2, _) => $"after {m.Choice.Rounds} rounds some reload still has no register", _ => $"no instruction is what {m.Code.Wrong} asks for",
+                (2, _) => $"after {m.Choice.Rounds} rounds some reload still has no register", (5, _) => $"{At(m.Code.Step)} takes more registers for itself than it asked for", _ => $"no instruction is what {m.Code.Wrong} asks for",
             });
         }
         var (loops, guessed, seldom, widths) = (new List<(int, ulong)>(), new List<int>(), new List<int>(), new List<(int, int)>());
