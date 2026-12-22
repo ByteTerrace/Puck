@@ -346,7 +346,7 @@ public sealed partial class Checker {
         if ((want is Ty.Enum { Optional: true } maybe ? maybe.Some.Of : want is Ty.Maybe m ? m.Of : want) is Ty.Record asked && asked.Name == open.Name && asked.Home == open.Home) {
             return TypeCall(s, asked);
         }
-        var members = ArgumentsOf(s).Where(a => a.Name is not null && open.Find(a.Name) >= 0).Select(a => (open.Members[open.Find(a.Name!)].Type, a.Value)).ToList();
+        var members = ArgumentsOf(s).Select((a, i) => (At: a.Name is not null ? open.Find(a.Name) : open.Positional && i < open.Members.Count ? i : -1, a.Value)).Where(a => a.At >= 0).Select(a => (open.Members[a.At].Type, a.Value)).ToList();
         return GivenBy(s, name, members, open, want) is { } with && Closing(open, name, with, [.. with.Select(_ => s.Span)]) is Ty.Record made ? TypeCall(s, made) : UnknownValue;
     }
 }

@@ -1,0 +1,72 @@
+/// The spellings of a few instructions, a row for each: what is written by the order of its members stands without
+/// names, in a table, in state, in a shader and in another module.
+module Instructions
+export enum Form { one two shift }
+export enum Gives { nothing both carry }
+/// One instruction as a listing spells it.
+export positional struct Spelling {
+  /// Its name.
+  text: [u8]
+  /// Its number.
+  op: u8
+  /// What it takes.
+  form: Form
+  /// Which flags it gives.
+  gives: Gives = .both
+}
+positional struct Pair { a: u32 b: T } where T in any
+positional struct Span { low: i32 high: i32 } where low <= high
+
+const spellings: [Spelling] = [
+  ("add", 1, .two),
+  ("shl", 4, .shift, .carry),
+  ("not", 2, .one, .nothing),
+  Spelling("sub", 3, .two)
+]
+
+// Finds a spelling by its name.
+fn find(w: [u8]) -> Spelling? {
+  for i in 0..length(spellings) { if spellings[i].text == w { return spellings[i] } }
+  return none
+}
+fn ordered(a: i32, b: i32) -> Span { return if a <= b then (a, b) else (b, a) }
+fn wide(s: Span) -> i64 { return i64(s.high) - s.low }
+
+example {
+  let shl = find(w = "shl") else { return }
+  shl.op == 4
+  shl.gives == .carry
+  let add = find(w = "add") else { return }
+  add.gives == .both
+  find(w = "shr") == none
+}
+example {
+  ordered(a = 4, b = 1) == (1, 4)
+  ordered(a = 4, b = 1) != (4, 4)
+  wide(s = (1, 9)) == 8
+  let pair: Pair(bool) = (3, true)
+  pair.b
+  Pair(3, 4u64).b == 4
+}
+
+module Lamps
+import Instructions
+positional struct Lamp { at: fixed64x2 glow: fixed64 = 0.5 }
+positional struct Row { count: u32 lamps: [Lamp; 2] }
+const near: [Lamp] = [((0.0, 0.5), 1), ((0.25, 0.75), 0.5)]
+const known: [Instructions.Spelling] = [("ret", 9, .one), Instructions.Spelling("call", 8, .one, .nothing)]
+state { rows: [Row; 2] of: Lamp = ((1, 2), 0.25) }
+tick {
+  rows[1] = Row(7)
+  of = (of.at, of.glow)
+}
+example {
+  known[0].gives == .both
+  known[1].text == "call"
+  let own = stack(State)
+  own.of == ((1, 2), 0.25)
+  tick(own = &own)
+  own.rows[1].count == 7
+}
+
+pass lit: compute(2) { kernel(i: element_index) -> float32 { return float32(near[i].at.y * near[i].glow) } }

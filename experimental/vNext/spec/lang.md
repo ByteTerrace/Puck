@@ -319,6 +319,19 @@ Ticks, migrations and passes reserve them.
   and variadic foreign functions take unnamed arguments. Built-ins are
   positional except `atomic_compare_exchange`, `add_carry`, `sub_borrow`, `cpuid` and SHA steps.
   A type argument always comes first and takes no name.
+- The members of a `positional struct` are given by their order and without names (`T033`), and those with a default at
+  the end can be left out. Where the place says the struct, two values or more in parentheses are one, as the rows of a
+  table are. One value without a name reads a struct at that address, `Spelling(p)`, so a `positional struct` needs a
+  second value beside a lone member or a first `ptr` (`T010`).
+
+  ```puck
+  positional struct Spelling { text: [u8] op: Op form: Form gives: Gives = .both }
+  const spellings: [Spelling] = [
+    ("add", .add, .two),
+    ("shl", .shl, .shift, .carry),
+    Spelling("not", .not, .one, .nothing)
+  ]
+  ```
 - Functions use `return`. A call may end a statement block. Shader stages
   end with their value.
 - A function may call itself if it [states how deep](#functions-that-call-themselves).

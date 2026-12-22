@@ -133,7 +133,7 @@ public sealed partial class Checker {
         var told = first?.Members.Zip(second!.Members).Where(p => p.First.Type != p.Second.Type).Select(p => p.First.Name).FirstOrDefault();
         var chosenType = told is null ? null : (pick.Of(this) as Ty.Record)?.Members.First(m => m.Name == told).Type;
         var inside = s.Text[(s.Text.IndexOf('(') + 1)..s.Text.LastIndexOf(')')].Trim();
-        var edit = told is null || chosenType is null || ArgumentsOf(s).Any(a => a.Name == told) ? Stand(s.Span, s.Text)
+        var edit = told is null || chosenType is null || first is { Positional: true } || ArgumentsOf(s).Any(a => a.Name == told) ? Stand(s.Span, s.Text)
             : Stand(s.Span, $"{s.Nodes[0].Text}({told} = {chosenType}(0){(inside.Length > 0 ? ", " + inside : "")})");
         var said = fits.Select(v => $"{name}({v.Lanes})").ToList();
         return Bad("T041", s.Nodes[0].Span, fits.Count == 0 ? new($"No lane count of `{name}` matches these member values") {

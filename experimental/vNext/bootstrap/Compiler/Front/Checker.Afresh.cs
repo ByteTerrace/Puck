@@ -49,7 +49,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Whether <paramref name="s"/> makes a struct by its name, with its members or with none.</summary>
-    bool Makes(Syntax s, Ty type) => type is Ty.Record r && s is { Kind: SyntaxKind.Invoke, Nodes: [var callee, ..] } && !(ArgumentsOf(s) is [{ Name: null }])
+    bool Makes(Syntax s, Ty type) => type is Ty.Record r && s is { Kind: SyntaxKind.Invoke, Nodes: [var callee, ..] } && !AtAddress(s, r)
         && (OpenNamed(callee) is (Ty.Record open, _, _) ? open.Name == r.Name && open.Home == r.Home : callee.Kind is SyntaxKind.Name or SyntaxKind.Select && Quiet().TypeCalled(callee) == type);
 
     /// <summary>Clears <paramref name="bytes"/> bytes.</summary>
@@ -96,10 +96,7 @@ public sealed partial class Checker {
         }
         var missing = r.Members.Where((m, i) => given[i] is null && m.Start is null && !(m.Type.InPlace ? m.Type.CanStart : m.Type.Begins)).ToList();
         if (missing.Count > 0) {
-            var list = s.Child(SyntaxKind.Arguments)!.Value;
-            Error("T021", s.Span, new($"`{r}` is missing initializer for {string.Join(", ", missing.Select(m => $"`{m.Name}`"))}") {
-                Help = $"Supply {string.Join(", ", missing.Select(m => $"`{m.Name} = ...`"))}, or give {(missing.Count == 1 ? "it" : "them")} a default in `{r}`.",
-            }, StandAt(list.Span.End - 1, (ArgumentsOf(s).Count > 0 ? ", " : "") + string.Join(", ", missing.Select(m => $"{m.Name} = {Checker.Zero(m.Type)}"))));
+            Lacking(s, r, missing, $", or give {(missing.Count == 1 ? "it" : "them")} a default in `{r}`");
             return null;
         }
         if (r.Members.FirstOrDefault(m => m.Start is { } start && m.Type is Ty.Array of && start.Count > of.Flat.Element.Leaves.Count() && of.Flat.Count > MostListed) is { } long_) {
