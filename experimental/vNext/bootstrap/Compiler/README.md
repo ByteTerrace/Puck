@@ -54,6 +54,16 @@ has a shorter instruction. A last list names the numbers that more than one cons
 stands for: one thing defined twice, which wants one definition and
 [other names made of it](#puckc), or two things that happen to be equal.
 
+`puckc numbers --made` sets beside what is written the constants that the code holds
+after the passes, by value and by the same shapes, and then counts the emitted
+instructions: each number that an instruction holds, by the 8, 32 or 64 bits that hold
+it; the forms that hold none, such as `xor r, r` for 0, `test r, r`, a scale in `lea`,
+`movzx` and `bzhi`; and the places where a form is longer than the shape of its number
+needs, such as a `movabs` of ten bytes for a number that fits 32 bits, each with a
+function to look at with `puckc ask Module.function --code`. It reads the instructions
+and follows no constant to the one that carries it; it changes no code. `--upper`
+counts the code for the upper target.
+
 The gathering and the counting are [Numbers](../../src/compiler/numbers.puck), which
 runs through the seed as the front end does. It counts what is written, not what
 runs, and it does not yet see a value that a named constant stands for.

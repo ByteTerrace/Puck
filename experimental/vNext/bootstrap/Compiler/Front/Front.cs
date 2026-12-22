@@ -129,7 +129,8 @@ public static unsafe class Front {
     public static string[] Keywords(uint role) => [.. made.Value.Keywords.Where((_, id) => (made.Value.Roles[id] & role) != 0)];
 
     /// <summary>One value that sources write: how often, and each spelling of it with how often that one is written.</summary>
-    public sealed record Number(ulong Value, int Count, IReadOnlyList<(string Spelling, int Count)> Ways);
+    /// <param name="Shape">The shape of the value as <c>Numbers.shape</c> gives it: 0 for 0, 1 for 1, 2 for another single bit, 3 for every bit below one, 4 for none of these.</param>
+    public sealed record Number(ulong Value, int Count, IReadOnlyList<(string Spelling, int Count)> Ways, int Shape = 4);
 
     /// <summary>The numbers that sources write, from the most written value on, with how many have a fraction and how many whole ones 64 bits do not hold; neither is among the rows.</summary>
     /// <param name="Shapes">How many of the numbers are 0, are 1, are another single bit, are every bit below one, and are none of these, in that order.</param>
@@ -140,7 +141,7 @@ public static unsafe class Front {
     /// three ways. The gathering and the counting are <c>src/compiler/numbers.puck</c>; this gives it memory and reads the rows. Sources with a mistake are left out and counted.
     /// </summary>
     public static Numbers Count(IReadOnlyList<Source> sources, out int unread) {
-        const int Written = 24, Row = 24, Way = 12;
+        const int Written = 24;
         if (made.Value.Numbers == 0 || made.Value.Tally == 0) {
             throw new InvalidOperationException("this puckc was built with a seed from before src/compiler/numbers.puck: run `puckc seed` and build again");
         }
@@ -150,7 +151,6 @@ public static unsafe class Front {
         var pool = (byte*)NativeMemory.AllocZeroed(poolRoom);
         uint used = 0, filled = 0, fractions = 0, wide = 0;
         var skipped = 0;
-        byte* scratch = null;
         try {
             foreach (var source in sources) {
                 var told = new Diagnostics();
@@ -167,9 +167,41 @@ public static unsafe class Front {
                 if (told.Any) skipped++;
             }
             unread = skipped;
-            // One block: the table, then the four buffers to sort in, the rows and the ways, each as long as the list.
-            long n = used;
-            scratch = (byte*)NativeMemory.AllocZeroed((nuint)(128 + n * (8 + 4 + 8 + 4 + Row + Way) + 64));
+            return Tallied(list, used, pool, fractions, wide);
+        } finally {
+            NativeMemory.Free(list);
+            NativeMemory.Free(pool);
+        }
+    }
+
+    /// <summary>
+    /// Counts <paramref name="values"/> by value and by shape as <see cref="Count"/> counts what sources write, for numbers that have no
+    /// spelling, such as those that the code holds. The counting is the same <c>Numbers.tally</c>.
+    /// </summary>
+    public static Numbers Tally(IReadOnlyList<ulong> values) {
+        const int Written = 24;
+        var list = (byte*)NativeMemory.AllocZeroed((nuint)Math.Max(values.Count, 1), Written);
+        try {
+            for (var i = 0; i < values.Count; i++) {
+                // The value stands for its spelling too, so that equal values are one way of writing.
+                (*(ulong*)(list + Written * i), *(ulong*)(list + Written * i + 8)) = (values[i], values[i]);
+            }
+            return Tallied(list, (uint)values.Count, null, 0, 0);
+        } finally {
+            NativeMemory.Free(list);
+        }
+    }
+
+    /// <summary>Counts a list of <c>Numbers.Written</c> and reads the rows. Without a <paramref name="pool"/> the numbers have no spellings.</summary>
+    static Numbers Tallied(byte* list, uint used, byte* pool, uint fractions, uint wide) {
+        const int Row = 24, Way = 12;
+        if (made.Value.Tally == 0) {
+            throw new InvalidOperationException("this puckc was built with a seed from before src/compiler/numbers.puck: run `puckc seed` and build again");
+        }
+        // One block: the table, then the four buffers to sort in, the rows and the ways, each as long as the list.
+        long n = used;
+        var scratch = (byte*)NativeMemory.AllocZeroed((nuint)(128 + n * (8 + 4 + 8 + 4 + Row + Way) + 64));
+        try {
             byte* keys = scratch + 128, ids = keys + n * 8, room = ids + n * 4, roomIds = room + n * 8, rows = roomIds + n * 4, ways = rows + n * Row;
             *(nint*)scratch = (nint)list;
             (*(nint*)(scratch + 8), *(nint*)(scratch + 16), *(nint*)(scratch + 24), *(nint*)(scratch + 32), *(nint*)(scratch + 40), *(nint*)(scratch + 48)) = ((nint)keys, (nint)ids, (nint)room, (nint)roomIds, (nint)rows, (nint)ways);
@@ -180,16 +212,14 @@ public static unsafe class Front {
                 var row = rows + Row * *(uint*)(ids + 4 * k);
                 var (first, count) = (*(uint*)(row + 12), *(uint*)(row + 16));
                 var spelt = new List<(string, int)>();
-                for (var w = first; w < first + count; w++) {
+                for (var w = first; pool is not null && w < first + count; w++) {
                     var way = ways + Way * w;
                     spelt.Add((Encoding.UTF8.GetString(pool + *(uint*)way, (int)*(uint*)(way + 4)), (int)*(uint*)(way + 8)));
                 }
-                found.Add(new(*(ulong*)row, (int)*(uint*)(row + 8), [.. spelt.OrderByDescending(s => s.Item2).ThenBy(s => s.Item1, StringComparer.Ordinal)]));
+                found.Add(new(*(ulong*)row, (int)*(uint*)(row + 8), [.. spelt.OrderByDescending(s => s.Item2).ThenBy(s => s.Item1, StringComparer.Ordinal)], row[20]));
             }
             return new(found, (int)used, (int)fractions, (int)wide, [.. Enumerable.Range(0, 5).Select(k => (int)*(uint*)(scratch + 76 + 4 * k))]);
         } finally {
-            NativeMemory.Free(list);
-            NativeMemory.Free(pool);
             NativeMemory.Free(scratch);
         }
     }
