@@ -1,0 +1,101 @@
+raw module Scratch
+cell word
+struct S { n: u32 }
+foreign c {
+  fn take(size: u64, kind: u32) -> ptr
+  fn give(where: ptr)
+  fn half(a: i32) -> i32
+}
+// ---
+fn a1() -> ptr { return address(word) }
+
+fn a2() -> u64 { return load(u64, address(word)) }
+
+fn a3() -> u64 { return word }
+
+fn a4(p: ptr) -> ptr { return take(at = p, size = 4, kind = 1) }
+
+fn a5(p: ptr) -> ptr { return take(at = p, kind = 1, size = 4) }
+
+fn a6(p: ptr) -> ptr { return take(size = 4, kind = 1) }
+
+fn a7(p: ptr) -> ptr { return take(p, 4, 1) }
+
+fn a8(p: ptr) { give(at = p, where = null) }
+
+fn a9(p: ptr) -> u32 { return give(at = p, where = null) }
+
+fn b1(p: ptr) { half(at = p, a = 3) }
+
+fn b2(p: ptr, n: i64) -> i32 { return half(at = p, a = n) }
+
+fn b3(p: ptr, n: &u32x2) -> u32 {
+  let was = n.x
+  give(at = p, where = null)
+  return was + n.x
+}
+
+fn b4() -> ptr { return address(take) }
+
+fn b5(take: ptr) -> ptr { return take(at = take, size = 4, kind = 1) }
+
+fn b6() { word = 3 }
+
+fn b7(p: ptr) -> i32 { let take = 3 return half(at = p, a = take) }
+
+
+fn b8(p: ptr, s: &S) -> bool {
+  if s.n < 4 { return false }
+  give(at = p, where = null)
+  return s.n >= 4
+}
+
+fn b9(p: ptr, s: &S) -> u32 {
+  if s.n < 4 { return 0 }
+  give(at = p, where = null)
+  return s.n - 4
+}
+
+fn c1(a: u32x4, b: u32x4) -> u32x4 { return sha256_msg1(words = a, next = b) }
+
+fn c2(a: u32x4, b: u32x4) -> u32x4 { return sha256_msg1(a, b) }
+
+fn c3(a: u32x4, b: u32x2) -> u32x4 { return sha256_msg1(words = a, next = b) }
+
+fn c4(a: u32x4, b: u32x4) -> u32x4 { return sha256_rnds2(hgdc = a, feba = b, words = (1, 2, 3, 4)) }
+
+fn c5(a: i32x4, b: u32x4) -> u32x4 { return sha256_msg2(words = a, last = b) }
+
+fn c6(v: [u8]) -> u256 { return load(u256, v) else 0 }
+
+fn c7(v: &[u8; 32], x: u256) { store(u256, v, x) }
+
+fn c8(v: [u8; 32]) -> i256 { return load(i256, v) }
+
+fn c9(v: [u8; 31]) -> u256 { return load(u256, v) }
+
+fn d1(p: ptr) -> u256 { return load(u256, p) }
+
+fn d2(p: ptr) -> u256 { return atomic_add(u256, p, 1) }
+
+fn d3(p: ptr) -> u256 { return atomic_exchange(u128, p, 1) }
+
+fn d4() -> u32 {
+  let x: u32 = 4
+  give(at = null, where = address(x))
+  return x
+}
+
+fn d5() -> &S {
+  let s = stack(S)
+  give(at = null, where = address(s))
+  return s
+}
+
+fn d6() -> bool { return address(word) == address(word) }
+
+fn d7() -> u64 { return length(word) }
+
+sim fn d8() -> ptr { return address(word) }
+
+fn d9(p: ptr) -> u64 { let q = take(at = p, size = 4, kind = 1) let r = take(at = p, size = 4, kind = 1) return u64(q) + 1 }

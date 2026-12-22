@@ -1,0 +1,26 @@
+raw module Scratch
+fn mu(n: u32) -> u32? { if n > 3 { return none } return n }
+// ---
+fn g1(v: [u8], n: i64) -> u8 { return v[u64(n)] else 0 }
+
+fn g2(v: [u8], n: i64) -> u8 { return v[u32(n) + 1] else 0 }
+
+fn g3(v: [u8], n: i64) -> [u8] { return v[0..u64(n)] else v }
+
+fn g4(v: [u8], w: [u8], n: u64) -> u8 { return v[w[n]] else 0 }
+
+fn g5(v: [u8; 8], n: i64) -> u8 { return v[u8(n)] else 0 }
+
+fn g6(p: ptr, w: [u8], n: u64) -> u64 { let v = view_from_pointer(&[u32], p, w[n]) else { return 0 } return length(v) }
+
+fn g7(p: ptr, a: u32, b: u32) -> u64 { let v = view_from_pointer(&[u32], p, a - b) else { return 0 } return length(v) }
+
+fn g8(p: ptr, a: u32, b: u32) -> u64 { let v = view_from_pointer(&[u32], p, a * b) else { return 0 } return length(v) }
+
+fn g9(p: ptr, a: u32, b: u32) -> u64 { let v = view_from_pointer(&[u32], p, a / b) else { return 0 } return length(v) }
+
+fn h1(v: [u8], a: u32, b: u32) -> u8 { return v[a - b] else 0 }
+
+fn h2(v: [u8], a: u32, b: u32) -> u8 { return v[a / b] else 0 }
+
+fn h3(p: ptr, a: u32) -> u64 { let v = view_from_pointer(&[u32], p, mu(a)) else { return 0 } return length(v) }
