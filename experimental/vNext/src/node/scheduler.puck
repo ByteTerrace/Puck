@@ -1401,7 +1401,7 @@ positional fn ask_keyed(node: &State, x: &World, a: u32) {
     let i = node.begun_by(&k, u64(ask.first) + s, number) else { continue }
     if not node.asked.has(i) { continue }
     let w = &node.worlds[i]
-    let _ = node.pose(&w, &x, (node.function_of(&w, &k.plan, &ask) else Plans.none), a, s, number, 0)
+    let _ = node.pose(&w, &x, node.function_of(&w, &k.plan, &ask) else Plans.none, a, s, number, 0)
   }
 }
 
@@ -1413,7 +1413,7 @@ positional fn ask_own(node: &State, w: &World) {
   if x.absent or not x.has_state() or not node.is_awaited(&w) { return }
   let p = &view_from_pointer(&[Kit], x.kit_of(), 1)[0].plan
   let ask = &p.asks[w.ask] else { return }
-  let _ = node.pose(&w, &x, (node.function_of(&w, &p, &ask) else Plans.none), w.ask, w.place, w.number, 0)
+  let _ = node.pose(&w, &x, node.function_of(&w, &p, &ask) else Plans.none, w.ask, w.place, w.number, 0)
 }
 
 // Adds question [number], from a place of an ask of x, to those that wait for a function of w, if it is still to be decided.
@@ -1454,7 +1454,7 @@ positional fn pose(
     place = place,
     joins = joins,
   )
-  one.open = sat(one.open + 1)
+  sat(one.open += 1)
   return next
 }
 
@@ -2661,7 +2661,7 @@ positional fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
       }
     }
     node.link()
-    node.instants = sat(node.instants + 1)
+    sat(node.instants += 1)
     node.collect_questions(t)
     run_instant(host, &node, count)
     node.played = node.played or count != 0
@@ -2675,7 +2675,7 @@ positional fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
     }
     let took = sat(host.now_ns() - began)
     if ticks == 0 { node.weigh(now, took) }
-    node.spent = sat(node.spent + took)
+    sat(node.spent += took)
     if ended {
       tell_times(host, &node)
       stop(host = host, node = &node)
