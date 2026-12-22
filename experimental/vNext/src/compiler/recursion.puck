@@ -42,7 +42,7 @@ export positional fn state(c: &Checking.Checking, at: u32, node: u32) {
     if not is_param {
       let found = Expressions.expression(&c, part, Checking.Want())
       if (found.gives != .whole and found.gives != .number) or found.kind.is_fixed() or not found.range.is_one() {
-        c.stop("a depth of other values", part)
+        c.stop(.depth_of_other_values, part)
       }
       plus = sat(plus + found.range.low)
     }
@@ -51,8 +51,8 @@ export positional fn state(c: &Checking.Checking, at: u32, node: u32) {
   own.terms.count = sat(c.terms.count - own.terms.at)
   own.plus = plus
   range = Bounds.result(.add, range, Bounds.exactly(plus))
-  if not range.within(Bounds.between(1, most_open)) { c.stop("not proved: a depth of 1 to 65,536", node) }
-  if own.terms.count == 0 { c.stop("calls that are counted while they run", node) }
+  if not range.within(Bounds.between(1, most_open)) { c.stop(.depth_of_1_to_65536, node) }
+  if own.terms.count == 0 { c.stop(.counted_calls, node) }
   own.depth = clamp(u32(clamp(range.high, 0, most_open)))
 }
 
@@ -117,13 +117,13 @@ positional fn hold(c: &Checking.Checking, inside: [bool]) {
   for k in 0..u32(min(length(inside), greatest(u32))) {
     if not inside[k] { continue }
     let own = c.functions.get(k) else { return }
-    if own.depth == 0 { c.stop("not proved: an end of calls that go in circles", own.node) }
+    if own.depth == 0 { c.stop(.end_of_recursion, own.node) }
     for nth in 0..own.calls.count {
       let at = wrap(own.calls.at + nth)
       let is_loose = any(for one in c.loose.used() { one == at })
       let to = c.calls.get(at) else { break }
       if is_loose and (inside[to] else false) {
-        c.stop("not proved: a call that is nearer to the end of its depth", own.node)
+        c.stop(.nearer_call, own.node)
       }
     }
     depth = max(depth, own.depth)
@@ -136,7 +136,7 @@ positional fn hold(c: &Checking.Checking, inside: [bool]) {
     sat(most += many)
     many = sat(many * each)
   }
-  if most > greatest(u32) { c.stop("not proved: at most 4,294,967,295 calls", 0) }
+  if most > greatest(u32) { c.stop(.at_most_4294967295_calls, 0) }
   for k in 0..c.module.functions.count {
     if not (inside[k] else false) { continue }
     if let row = &c.module.functions.items[k] {

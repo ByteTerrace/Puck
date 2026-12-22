@@ -108,7 +108,7 @@ export positional fn open(c: &Checking.Checking, q: &Query) {
       c.learned.refine(&c.draft, q.end.value, Bounds.between(least, greatest(i256)))
     }
   }
-  if not c.is_free(q.name) { c.stop("not proved: a name of its own", q.node) }
+  if not c.is_free(q.name) { c.stop(.name_of_its_own, q.node) }
   q.one = c.value(counter, q.type.type, c.draft.here())
   if c.names.text(q.name) != "_" {
     let at = Locals.declare(&c, q.name, q.type, [counter], false)
@@ -145,7 +145,7 @@ export positional fn read(c: &Checking.Checking, q: &Query, there: Checking.Foun
   let by = Places.begin(&c, there)
   let found = Places.read(&c, Places.step(&c, there, q.one, q.walks.of, by, 0), from)
   if not c.goes_on() { return }
-  if not c.is_free(q.each) { c.stop("not proved: a name of its own", q.node) }
+  if not c.is_free(q.each) { c.stop(.name_of_its_own, q.node) }
   q.one = found
   q.one.fresh = false
   q.one.ease = .always
@@ -332,7 +332,7 @@ positional fn reach(c: &Checking.Checking, q: &Query, kind: Kinds.Kind, each: Bo
 }
 
 positional fn missed(c: &Checking.Checking, node: u32) -> Bounds.Range {
-  c.stop("not proved: a sum in its type", node)
+  c.stop(.sum_in_its_type, node)
   return Bounds.Range()
 }
 

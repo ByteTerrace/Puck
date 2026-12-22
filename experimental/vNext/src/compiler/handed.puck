@@ -69,7 +69,7 @@ export positional fn touch(c: &Checking.Checking, from: u32, node: u32) -> Pir.S
     if is_changed { c.kept.push(&c.touched, k) }
   }
   let all = Pir.Span(at = first, count = sat(c.touched.count - first))
-  if all.count > 0 and c.alone != node { c.stop("not proved: a call by itself where a block changes something", node) }
+  if all.count > 0 and c.alone != node { c.stop(.call_by_itself_where_a_block_changes_something, node) }
   return all
 }
 
@@ -191,7 +191,7 @@ export positional fn begin(c: &Checking.Checking, nth: u32) -> u32 {
 
 /// Notes the statements at which the block [node] is done with its value, behind [Checking.Checking.hands].
 export positional fn ends(c: &Checking.Checking, node: u32) {
-  nested_ends(&c, node) else { c.stop("statements that are nested too deeply", node) }
+  nested_ends(&c, node) else { c.stop(.deep_statements, node) }
 }
 
 positional fn nested_ends(c: &Checking.Checking, node: u32) depth Checking.most_nested bound Views.most {
@@ -228,23 +228,23 @@ export positional fn stand_for(c: &Checking.Checking, nth: u32) {
   let is_name = c.kind(give.node) == .Name or c.kind(give.node) == .Select
   if (c.blocks.get(at) else Checking.Block()).on != nowhere {
     let has = c.row(Leads.given(&c, give.node))
-    if has.same != c.row(give.type).same { c.stop("not proved: a function of the type that is asked for", give.node) }
+    if has.same != c.row(give.type).same { c.stop(.function_of_the_type_that_is_asked_for, give.node) }
     return
   }
   let what = if is_name then c.meant(give.node) else Checking.Meaning()
-  if what.means == .later { c.stop(c.names.text(what.at), give.node) }
+  if what.means == .later { c.stop(what.why, give.node) }
   let to = c.functions.get(what.at) else Checking.Function(outside = "")
   let parts = takes(&c, give.type)
   let params = c.params_of(to.params)
   if what.means != .function or length(params) != length(parts) {
-    c.stop("not proved: a block or a function for what is handed over", give.node)
+    c.stop(.block_or_a_function_for_what_is_handed_over, give.node)
   }
-  if to.opens.count > 0 { c.stop("handing over functions that leave types open", give.node) }
-  if to.depth != 0 { c.stop("handing over functions whose calls are counted", give.node) }
+  if to.opens.count > 0 { c.stop(.handing_over_functions_that_leave_types_open, give.node) }
+  if to.depth != 0 { c.stop(.handing_over_functions_whose_calls_are_counted, give.node) }
   let is = c.row(give.type).is
   let does_fit = fits(&c, to.gives.type, is.of)
       and not any(for k in 0..min(length(params), length(parts)) { not fits(&c, parts[k].type, params[k].type.type) })
-  if not does_fit { c.stop("not proved: a function of the type that is asked for", give.node) }
+  if not does_fit { c.stop(.function_of_the_type_that_is_asked_for, give.node) }
   if not c.goes_on() { return }
   let from = c.args.count
   let first = c.block_values.count
@@ -333,7 +333,7 @@ export positional fn share(c: &Checking.Checking, from: u32, end: u32) {
     }
   }
   if any(for one in found.used() { one.local == nowhere }) {
-    c.stop("what a block reads that no variable around it is", give.node)
+    c.stop(.what_a_block_reads_that_no_variable_around_it_is, give.node)
     return
   }
   code.set_reads(call, reads.used())

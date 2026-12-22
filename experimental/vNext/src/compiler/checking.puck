@@ -15,6 +15,7 @@ import Learned
 import Lists
 import Names
 import Pir
+import Reasons
 import Types
 
 /// In place of any number: there is none.
@@ -32,11 +33,18 @@ export enum Means: u8 {
   function = 3   /// [Checking.functions].
   type = 4       /// [Checking.structs].
   module = 5     /// A module that is imported.
-  later = 6      /// Something of another module that the checker cannot do yet, for what [Checking.names] has there.
+  later = 6      /// What the checker cannot do yet, for [Meaning.why]. It would be a [Meaning.hides].
 }
 
 /// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
-export struct Meaning { name: u32 = 0 was: u32 = 0 means: Means = .nothing at: u32 = 0 }
+export struct Meaning {
+  name: u32 = 0
+  was: u32 = 0
+  means: Means = .nothing
+  at: u32 = 0
+  hides: Means = .nothing        /// What it is, if it is only there `later`.
+  why: Reasons.Reason = .none    /// Why it is not there yet.
+}
 
 /// What an expression gives.
 export enum Gives: u8 {
@@ -303,7 +311,7 @@ export positional struct Flow { goes: Goes from: u32 to: u32 }
 export positional struct Named { name: u32 value: u32 }
 
 /// What stopped the checker in the item [name] of the module, or in the module itself for 0.
-export struct Stop { name: u32 = 0 why: [u8] where: u32 = 0 }
+export struct Stop { name: u32 = 0 why: Reasons.Reason where: u32 = 0 }
 
 export struct Checking {
   /// Where what lasts as long as the module gets its memory, which holds this struct too. [draft] has another.
@@ -379,7 +387,7 @@ export struct Checking {
   /// Whether a loop is only tried, to see how much its variables change in a turn. No code of that is kept, and a sum
   /// that is not proved to fit is one that has no end.
   tries: bool
-  why: [u8]                      /// What stopped the checker, or nothing.
+  why: Reasons.Reason            /// What stopped the checker, or `none`.
   where: u32                     /// The node where that was.
   stops: Lists.List(Stop)        /// What stopped it in items that it went past.
 }
@@ -391,8 +399,8 @@ export struct Labels {
 }
 
 /// Stops the checker for [why], which the node [at] shows.
-export positional fn stop(c: &Checking, why: [u8], at: u32) {
-  if length(c.why) > 0 { return }
+export positional fn stop(c: &Checking, why: Reasons.Reason, at: u32) {
+  if c.why != .none { return }
   c.why = why
   c.where = at
 }
@@ -400,16 +408,16 @@ export positional fn stop(c: &Checking, why: [u8], at: u32) {
 /// Whether nothing stopped the checker in the item [name]. If something did, it is noted, and the checker goes on with
 /// the next item. With [is_gone] whoever uses the name is stopped for the same reason.
 export positional fn is_done(c: &Checking, name: u32, is_gone: bool) -> bool {
-  if length(c.why) == 0 { return true }
+  if c.why == .none { return true }
   let stop = Stop(name = name, why = c.why, where = c.where)
   c.kept.push(&c.stops, stop)
-  c.why = ""
-  if is_gone { c.mean(name, .later, c.name(stop.why)) }
+  c.why = .none
+  if is_gone { c.miss(name, c.meaning(name).means, stop.why) }
   return false
 }
 
 /// Stops the checker since a list or a table has no more room.
-export positional fn no_room(c: &Checking) { c.stop("no room", 0) }
+export positional fn no_room(c: &Checking) { c.stop(.no_room, 0) }
 
 /// Notes that no shader can run this function for [what], which says that it is about its body. The first counts.
 export positional fn outside(c: &Checking, what: [u8]) {
@@ -429,7 +437,7 @@ export positional fn shades(f: &Function, kind: Kinds.Kind) {
 /// The number of the name [name] in the module that is made.
 export positional fn symbol(c: &Checking, name: u32) -> u32 {
   let found = Pir.symbol(of = &c.module, name = c.names.text(name), from = &c.kept.arena.source) else {
-    c.stop("no room", 0)
+    c.stop(.no_room, 0)
     return 0
   }
   return found
@@ -444,7 +452,7 @@ export positional fn has(c: &Checking, node: u32, text: [u8]) -> bool {
 
 /// Stops the checker for [why], which it could not prove of a number of the type of [like], and returns that number.
 /// Where a loop is only tried it goes on with any number of the type.
-export positional fn unproved(c: &Checking, why: [u8], like: Found, at: u32) -> Found {
+export positional fn unproved(c: &Checking, why: Reasons.Reason, like: Found, at: u32) -> Found {
   if not c.tries {
     c.stop(why, at)
     return like
@@ -458,13 +466,12 @@ export positional fn unproved(c: &Checking, why: [u8], like: Found, at: u32) -> 
 
 /// Whether what stopped the checker is that it could not prove something.
 export positional fn is_unproved(c: &Checking) -> bool {
-  let why = c.why[0..10] else ""
-  return why == "not proved"
+  return Reasons.proves(c.why)
 }
 
 /// Whether the checker goes on.
 export positional fn goes_on(c: &Checking) -> bool {
-  return length(c.why) == 0 and not c.draft.is_full() and not c.kept.full
+  return c.why == .none and not c.draft.is_full() and not c.kept.full
 }
 
 /// The parameters [Function.params] of a function.
@@ -551,7 +558,7 @@ export positional fn own(c: &Checking, node: u32) -> [u8] {
 export positional fn name(c: &Checking, text: [u8]) -> u32 {
   let number = Names.number(&c.names, text, &c.kept.arena.source)
   if number == Names.nowhere {
-    c.stop("no room", 0)
+    c.stop(.no_room, 0)
     return 0
   }
   return number
@@ -561,9 +568,20 @@ export positional fn name(c: &Checking, text: [u8]) -> u32 {
 
 /// Has [name] stand for what lies at [at], until [forget].
 export positional fn mean(c: &Checking, name: u32, means: Means, at: u32) {
+  put(&c, Meaning(name = name, means = means, at = at))
+}
+
+/// Has [name] stand from here on for a [hides] that the checker cannot do yet, for [why].
+export positional fn miss(c: &Checking, name: u32, hides: Means, why: Reasons.Reason) {
+  put(&c, Meaning(name = name, means = .later, hides = hides, why = why))
+}
+
+positional fn put(c: &Checking, one: Meaning) {
+  let name = one.name
   while c.now.count <= name and c.goes_on() bound nowhere { c.kept.push(&c.now, 0) }
   if c.meanings.count == 0 { c.kept.push(&c.meanings, Meaning()) }
-  let new = Meaning(name = name, was = c.now.get(name) else 0, means = means, at = at)
+  var new = one
+  new.was = c.now.get(name) else 0
   let _ = c.now.set(index = name, item = c.kept.put(&c.meanings, new))
 }
 
@@ -599,7 +617,7 @@ export positional fn meant(c: &Checking, node: u32) -> Meaning {
 export positional fn is_free(c: &Checking, name: u32) -> bool {
   let what = c.meaning(name)
   // One of a function that the checker did not take too.
-  let means = if what.means == .later then (c.meanings.get(what.was) else what).means else what.means
+  let means = if what.means == .later then what.hides else what.means
   return means == .nothing or means == .function
 }
 

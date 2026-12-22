@@ -33,7 +33,7 @@ import Views
 export positional fn leaves(c: &Checking.Checking, type: u32) -> Pir.Span {
   for one in c.shapes.used() { if one.type == type { return one.leaves } }
   let from = c.numbers.count
-  gather(&c, type) else { c.stop("types that are nested too deeply", 0) }
+  gather(&c, type) else { c.stop(.deep_types, 0) }
   let made = Pir.Span(at = from, count = sat(c.numbers.count - from))
   // What stopped the checker is told to the next who asks too.
   if c.goes_on() { c.kept.push(&c.shapes, Checking.Shape(type = type, leaves = made)) }
@@ -65,7 +65,7 @@ positional fn gather(c: &Checking.Checking, type: u32) depth Checking.most_neste
   } else if is.form == .open {
     c.kept.push(&c.numbers, Checking.Said(type = type, kind = .open))
   } else if is.form == .array {
-    c.stop("arrays and other values that stay in memory", 0)
+    c.stop(.values_in_memory, 0)
   } else {
     let types = &c.types[0] else { return }
     for one in types.leaves(c.row(type).leaves) {
@@ -264,8 +264,8 @@ positional fn nested_equal(
   node: u32,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   if a.gives != .parts { return Numbers.compared(&c, .equal, a, b, node) }
-  if is_view(&c, a.type) { c.stop("comparing what views show", node) }
-  if is_vector(&c, a.type) { c.stop("comparing vectors", node) }
+  if is_view(&c, a.type) { c.stop(.comparing_what_views_show, node) }
+  if is_vector(&c, a.type) { c.stop(.comparing_vectors, node) }
   if c.row(a.type).is.form != .record { return compared(&c, .equal, a, b) }
   var all = Checking.Found()
   var at: u32 = 0
@@ -487,7 +487,7 @@ export positional fn starts(c: &Checking.Checking, type: u32) -> Checking.Found 
 
 positional fn started(c: &Checking.Checking, type: u32, run: u32) -> Checking.Found {
   let from = c.parts.count
-  start(&c, type, run) else { c.stop("types that are nested too deeply", 0) }
+  start(&c, type, run) else { c.stop(.deep_types, 0) }
   if said(&c, type).kind == .none { return made(&c, type, from) }
   return c.parts.pop() else Checking.Found()
 }
@@ -567,7 +567,7 @@ export positional fn number_at(c: &Checking.Checking, kind: Kinds.Kind, bytes: [
   }
   if not Limbs.is_wide(kind) { return known(&c, kind, wrap(u128(bits))) }
   let number = Limbs.joined(kind, bits) else {
-    c.stop("numbers of more than 256 bits", 0)
+    c.stop(.more_than_256_bits, 0)
     return Checking.Found()
   }
   return c.number(kind, number, c.draft.here())

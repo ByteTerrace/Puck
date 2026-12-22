@@ -17,15 +17,15 @@ export positional fn taken(c: &Checking.Checking, found: Checking.Found, node: u
   if not c.goes_on() { return found }
   let is = c.row(found.type).is
   if found.gives == .parts and is.form == .view {
-    if is.marks & .writes == .none { c.stop("not proved: a view that can be written", node) }
+    if is.marks & .writes == .none { c.stop(.view_that_can_be_written, node) }
     return found
   }
   if found.gives != .place or (is.form != .record and is.form != .array) {
-    c.stop("`&` in other places", node)
+    c.stop(.in_other_places, node)
     return found
   }
   if not found.writes {
-    c.stop("not proved: a place that can be written", node)
+    c.stop(.place_that_can_be_written, node)
     return found
   }
   let at = Places.address(&c, found)

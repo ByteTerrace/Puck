@@ -42,21 +42,21 @@ export positional fn address(c: &Checking.Checking, symbol: u32) -> Checking.Fou
 export positional fn same(c: &Checking.Checking, one: &Side, two: &Side, node: u32) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
   if one.seen.is_sized or two.seen.is_sized {
-    c.stop("comparing views that say how many they show", node)
+    c.stop(.comparing_views_that_say_how_many_they_show, node)
     return Checking.Found()
   }
   let is = c.row(one.seen.of).is
   let to = c.row(two.seen.of).is
   let is_same = c.row(one.seen.of).same == c.row(two.seen.of).same or (is.form == .plain and to.form == .plain)
   if not is_same or is.kind != to.kind or is.lanes != to.lanes {
-    c.stop("not proved: views of one type", node)
+    c.stop(.views_of_one_type, node)
     return Checking.Found()
   }
   let is_plain = is.form == .plain
       and is.lanes == 1
       and (is.kind.is_integer() or is.kind.is_fixed() or is.kind == .bool)
   if not is_plain and (is.form != .choice or c.row(one.seen.of).traits & .holds != .none) {
-    c.stop("comparing what views of other values show", node)
+    c.stop(.comparing_what_views_of_other_values_show, node)
     return Checking.Found()
   }
   let from = c.draft.here()
@@ -189,7 +189,7 @@ positional fn called(c: &Checking.Checking, a: &Side, b: &Side, count: Checking.
   let is_own = c.module.name == c.symbol(c.name("Views"))
   let what = c.called(if is_own then c.name("equal") else Imports.under(&c, "Views", "equal"))
   if what.means != .function {
-    c.stop("comparing views without the module `Views`", node)
+    c.stop(.comparing_views_without_the_module_views, node)
     return Checking.Found()
   }
   let type = c.entered(Types.Type(form = .view, of = c.plain(.u8)))
