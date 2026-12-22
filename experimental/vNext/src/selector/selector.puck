@@ -27,6 +27,7 @@ import Views
 // Maximum program size (256 MiB) placed or fetched by the selector.
 const program_most: u64 = 268435456
 
+// Logs `text`, with why the store failed if it did, and gives the exit code.
 fn refused(text: [u8]) -> u32 {
   Terminal.say_failure(text = text, after = "\n")
   return 1
@@ -36,32 +37,23 @@ fn is_named(path: ptr, name: [u8; 32]) -> bool {
   let file = stack(Texts.Cursor)
   if Cas.read_file(path = path, most = program_most, to = &file) != .good { return false }
   let same = Cas.hashes(bytes = file.rest, name = name)
-  Cas.drop(view = address(file.rest))
+  Cas.drop(file = file.rest)
   return same
 }
 
 // Ensures the stub matching `name` exists on disk and hashes to `name`. If missing or corrupt, places it again from the
 // store's object, which is fetched from the channel if it is missing or corrupt itself.
-fn ready_stub(root: ptr, server: ptr, r: &Records.Record, name: [u8; 32]) -> bool {
-  let path = Cas.stub_path(root = root, name = name, out = stack([u8; 1024]))
+fn ready_stub(name: [u8; 32]) -> bool {
+  let path = Cas.stub_path(name = name, out = stack([u8; 1024]))
   if is_named(path = path, name = name) {
     // Re-apply execute permission even when bytes match; a copy or older selector may have dropped it.
     let _ = Os.make_executable(path = path)
     return true
   }
-  let from = if server == null then address(r.server) else server
   let program = stack(Texts.Cursor)
-  if Http.open(
-    server = Bytes.borrow_c_string(p = from),
-    root = root,
-    name = name,
-    most = program_most,
-    to = &program,
-  ) != .got {
-    return false
-  }
-  let placed = Cas.place(root = root, name = name, program = program.rest)
-  Cas.drop(view = address(program.rest))
+  if Http.open(name = name, most = program_most, to = &program) != .got { return false }
+  let placed = Cas.place(name = name, program = program.rest)
+  Cas.drop(file = program.rest)
   if not placed or not is_named(path = path, name = name) { return false }
   Terminal.say_name(before = "placed the stub ", name = name, after = " again\n")
   return true
@@ -69,116 +61,92 @@ fn ready_stub(root: ptr, server: ptr, r: &Records.Record, name: [u8; 32]) -> boo
 
 // Appends a NUL-terminated argument; callers size the buffer for 512-byte roots and 1,023-byte arguments.
 const zero: [u8] = [0]
-fn put_argument(w: &Texts.Writer, text: ptr) {
-  Texts.write(w = &w, text = Bytes.borrow_c_string(p = text))
+positional fn put(w: &Texts.Writer, argument: [u8]) {
+  Texts.write(w = &w, text = argument)
   Texts.write(w = &w, text = zero)
 }
 
-// Starts stub `program` with `run <store> [<server>] [--trial] --selected <name>`. Returns true if spawned and writes
-// its exit code to `code[0]`. Pass the expected digest as `name` (the active stub normally, or the staged trial stub
-// during a trial) so the stub requests a restart if the record changed.
-fn run_stub(root: ptr, server: ptr, trial: bool, program: [u8; 32], name: [u8; 32], code: &[u32; 1]) -> bool {
-  let path = Cas.stub_path(root = root, name = program, out = stack([u8; 1024]))
+// Starts stub `program` with `run <store> [<server>] [--trial] --selected <name>`. Returns its exit code, or `none` if it
+// did not start. Pass the expected digest as `name` (the active stub normally, or the staged trial stub during a trial)
+// so the stub requests a restart if the record changed.
+fn run_stub(trial: bool, program: [u8; 32], name: [u8; 32]) -> u32? {
+  let path = Cas.stub_path(name = program, out = stack([u8; 1024]))
   let w = stack(Texts.Writer)
   w.to = stack([u8; 2048])
-  put_argument(w = &w, text = "run")
-  put_argument(w = &w, text = root)
-  if server != null { put_argument(w = &w, text = server) }
-  if trial { put_argument(w = &w, text = "--trial") }
+  put(&w, "run")
+  put(&w, Cas.root())
+  if Terminal.given(index = 2) { put(&w, Http.server()) }
+  if trial { put(&w, "--trial") }
   // Guards against another selector promoting between this read and the child's own read.
-  put_argument(w = &w, text = "--selected")
+  put(&w, "--selected")
   Texts.write_hex(w = &w, bytes = name)
-  Texts.write(w = &w, text = zero)
-  code[0] = 0xFFFFFFFF
-  let arguments = Texts.written(w = &w) else { return false }
-  code[0] = Os.run_program(path = path, arguments = arguments) else {
+  put(&w, "")
+  let arguments = Texts.written(w = &w) else { return none }
+  let code = Os.run_program(path = path, arguments = arguments) else {
     Terminal.say(text = "refused: could not start stub ")
     Terminal.say(text = Bytes.borrow_c_string(p = path))
-    Terminal.say(
-      text = if Os.platform() == .linux then "; its disk may be mounted noexec, or keep no program's mode\n" else "\n",
+    Terminal.refuse(
+      text = if Os.system == "linux" then "; its disk may be mounted noexec, or keep no program's mode\n" else "\n",
+      plain = "Your system would not start a part of the game. A virus scanner may hold it back: look there, and start the game again.\n",
     )
-    Terminal.explain(
-      text = "Your system would not start a part of the game. A virus scanner may hold it back: look there, and start the game again.\n",
-    )
-    return false
+    return none
   }
   // Prior pre-launch refusals did not block execution; any stub refusal is reported by the stub itself.
   Terminal.forget()
-  let ended = stack(Texts.Writer)
-  ended.to = stack([u8; 64])
-  Texts.write(w = &ended, text = "the launcher ended with ")
-  Texts.write_u64(w = &ended, value = code[0])
-  Texts.write(w = &ended, text = "\n")
-  let line = ended.to[0..ended.used] else { return true }
+  w.used = 0
+  Texts.write(w = &w, text = "the launcher ended with ")
+  Texts.write_u64(w = &w, value = code)
+  Texts.write(w = &w, text = "\n")
+  let line = Texts.written(w = &w) else { return code }
   Terminal.note(text = line)
-  return true
+  return code
 }
 
 entry(start: ptr) -> u32 {
   if Terminal.lacks() { return 1 }
-  let code = begin(start = start)
+  Terminal.begin(start = start)
+  let code = begin()
   if Terminal.refused() { Terminal.tell_end(code = code) }
   return code
 }
 
-fn begin(start: ptr) -> u32 {
+fn begin() -> u32 {
+  let store = stack([u8; 1024])
   // With no arguments, use the selector's own directory as the store and the record's server.
-  if not Terminal.given(start = start, index = 1) {
-    let own = stack([u8; 1024])
-    if not own_directory(to = own) {
-      Terminal.say(text = "refused: the selector cannot find its own directory\n")
-      return 1
+  if not Terminal.given(index = 1) {
+    let own = own_directory(to = store) else {
+      return refused(text = "refused: the selector cannot find its own directory")
     }
-    return if Terminal.fits(root = Bytes.borrow_c_string(p = address(own)))
-        then launch(root = address(own), server = null)
-        else 1
+    return if Terminal.take_store(root = own) then launch() else 1
   }
-  let one = stack([u8; 1024])
-  let two = stack([u8; 1024])
-  let first = Terminal.argument(start = start, index = 1, to = one) else {
-    Terminal.say(text = "refused: invalid or oversized argument\n")
-    return 1
+  let first = Terminal.argument(index = 1, to = store) else {
+    return refused(text = "refused: invalid or oversized argument")
   }
   let alone = first == "setup"
-  if alone or first == "install" { return first_install(start = start, alone = alone) }
-  if not Terminal.fits(root = first) { return 1 }
-  if not Terminal.given(start = start, index = 2) { return launch(root = address(one), server = null) }
-  let server = Terminal.argument(start = start, index = 2, to = two) else { return refuse_server() }
-  if not Http.is_server(text = server) { return refuse_server() }
-  return launch(root = address(one), server = address(two))
-}
-
-fn refuse_server() -> u32 {
-  Terminal.say(text = "refused: give an IPv4 address and port\n")
-  return 1
+  if alone or first == "install" { return first_install(alone = alone) }
+  return if Terminal.take_store(root = first) then launch() else 1
 }
 
 // When `alone` is true, copies this selector into the target directory before installing.
-fn first_install(start: ptr, alone: bool) -> u32 {
-  let root = stack([u8; 1024])
-  let server = stack([u8; 1024])
-  let channel = stack([u8; 1024])
-  let digest = stack([u8; 1024])
-  let one = Terminal.argument(start = start, index = 2, to = root) else { return usage() }
-  let two = Terminal.argument(start = start, index = 3, to = server) else { return usage() }
-  let three = Terminal.argument(start = start, index = 4, to = channel) else { return usage() }
-  let four = Terminal.argument(start = start, index = 5, to = digest) else { return usage() }
-  if not Terminal.fits(root = one) { return 1 }
-  if not Http.is_server(text = two) or not Http.is_channel(text = three) {
-    Terminal.say(text = "refused: give an IPv4 address and port and a channel of 1 to 32 of a-z, 0-9 and -\n")
-    return 1
+fn first_install(alone: bool) -> u32 {
+  let store = Terminal.argument(index = 2, to = stack([u8; 1024])) else { return usage() }
+  let server = Terminal.argument(index = 3, to = stack([u8; 1024])) else { return usage() }
+  let channel = Terminal.argument(index = 4, to = stack([u8; 1024])) else { return usage() }
+  let digest = Terminal.argument(index = 5, to = stack([u8; 1024])) else { return usage() }
+  if not Terminal.take_store(root = store) { return 1 }
+  if not Http.is_server(text = server) or not Http.is_channel(text = channel) {
+    return refused(text = "refused: give an IPv4 address and port and a channel of 1 to 32 of a-z, 0-9 and -")
   }
+  Http.set_server(at = address(server))
   let name = stack([u8; 32])
-  if not Terminal.read_name(text = four, to = name) {
-    Terminal.say(text = "refused REL03: the digest is not 64 lowercase hex digits\n")
-    return 1
+  if not Terminal.read_name(text = digest, to = name) {
+    return refused(text = "refused REL03: the digest is not 64 lowercase hex digits")
   }
-  if not Terminal.enter(root = address(root), create = true, who = "the selector's install") { return 1 }
-  if alone and not place_self(dir = address(root)) { return 1 }
-  let code = install(root = address(root), server = address(server), channel = address(channel), name = name)
+  if not Terminal.enter(create = true, who = "the selector's install") or (alone and not place_self()) { return 1 }
+  let code = install(channel = channel, name = name)
   if code == 0 and alone {
     Terminal.say(text = "set up ")
-    Terminal.say(text = one)
+    Terminal.say(text = store)
     Terminal.say(text = ": run its selector with no arguments\n")
   }
   return code
@@ -190,22 +158,21 @@ fn usage() -> u32 {
 }
 
 // Writes the directory containing this executable as a NUL-terminated path into `to`.
-fn own_directory(to: &[u8; 1024]) -> bool {
-  let own = Os.own_path(to = &to) else { return false }
+fn own_directory(to: &[u8; 1024]) -> [u8]? {
+  let own = Os.own_path(to = &to) else { return none }
   for back in 1..length(own) {
     let at = wrap(length(own) - back)
-    if at >= 1024 { return false }
-    let c = to[at]
+    let c = to[at] else { return none }
     if c == '/' or c == '\\' {
       to[at] = '\0'
-      return true
+      return to[0..at]
     }
   }
-  return false
+  return none
 }
 
-// Copies this executable into `dir` as selector (Linux) or selector.exe (Windows).
-fn place_self(dir: ptr) -> bool {
+// Copies this executable into the store as selector (Linux) or selector.exe (Windows).
+fn place_self() -> bool {
   let own = Os.own_path(to = stack([u8; 1024])) else {
     Terminal.say(text = "refused: the selector cannot find its own program\n")
     return false
@@ -215,68 +182,59 @@ fn place_self(dir: ptr) -> bool {
     Terminal.say(text = "refused: cannot read the selector within 256 MiB\n")
     return false
   }
-  let path = Cas.path_of(
-    root = dir,
-    after = if Os.platform() == .linux then "/selector" else "/selector.exe",
-    name = "",
-    out = stack([u8; 1024]),
-  )
-  let placed = Cas.write_program(root = dir, path = path, program = program.rest)
-  Cas.drop(view = address(program.rest))
+  let path = Cas.program_path(after = "/selector", name = "", end = "", out = stack([u8; 1024]))
+  let placed = Cas.write_program(path = path, program = program.rest)
+  Cas.drop(file = program.rest)
   if not placed { let _ = refused(text = "refused: the selector could not be placed") }
   return placed
 }
 
-// Reports a record-update failure and falls back to the active stub without clearing the trial entry.
-fn kept_record() -> Next {
+// Outcome of a trial attempt: re-read the record, run the active stub, or exit with the trial's code.
+enum Next { again run_active ended(u32) }
+
+// What follows a trial whose record could not be replaced: the active stub runs, and the record keeps the trial.
+fn unkept(replaced: Records.Replaced) -> Next {
+  if replaced == .changed { return .again }
   Records.refuse_change(consequence = "; running the active stub\n")
   return .run_active
 }
-
-// Outcome of a trial attempt: re-read the record, run the active stub, or exit with the trial's code.
-enum Next { again run_active ended }
 
 // Stub exit code when another instance already owns every world it would run (spec/release.md §4).
 const no_world_free: u32 = 3
 
 // Runs the staged trial stub if attempts remain; otherwise clears and rolls back the trial.
-fn try_stub(root: ptr, server: ptr, r: &Records.Record, code: &[u32; 1]) -> Next {
+fn try_stub(r: &Records.Record) -> Next {
   let staged = stack([u8; 32])
   staged = r.trial
   var clear = true
   if r.attempts < 2 {
-    if not ready_stub(root = root, server = server, r = &r, name = staged) {
+    if not ready_stub(name = staged) {
       Terminal.say(text = "could not place the trial stub; running the active stub\n")
       return .run_active
     }
     // Persist 1 before launch so a crash before startup still advances; the stub sets 2 on start. Reading 1 allows one
     // retry marked 2. Failure to spawn preserves the attempt.
     r.attempts = if r.attempts == 0 then 1 else 2
-    let marked = Records.replace(root = root, r = &r)
-    if marked == .changed { return .again }
-    if marked != .kept { return kept_record() }
-    let started = run_stub(root = root, server = server, trial = true, program = staged, name = staged, code = &code)
-    let full = code[0] == no_world_free
-    if not Records.read(root = root, to = &r) {
-      code[0] = Records.refuse(root = root)
-      return .ended
-    }
-    if r.active == staged { return if code[0] == 2 then .again else .ended }
+    let marked = Records.replace(r = &r)
+    if marked != .kept { return unkept(replaced = marked) }
+    let ended: u32? = run_stub(trial = true, program = staged, name = staged)
+    let code = ended else 0xFFFFFFFF
+    if not Records.read(to = &r) { return .ended(Records.refuse()) }
+    if r.active == staged { return if code == 2 then .again else .ended(code) }
     if r.trial != staged { return .again }
     // If spawning failed or every world was busy (`no_world_free`), the trial did not run; reset attempts and keep
     // `r.trial`.
-    clear = started and not full
-    if full {
+    if code == no_world_free {
       r.attempts = 0
-      let _ = Records.replace(root = root, r = &r)
-      return .ended
+      let _ = Records.replace(r = &r)
+      return .ended(code)
     }
+    clear = ended != none
   }
   r.attempts = 0
-  if clear { Bytes.fill(to = address(r.trial), value = 0, count = 32) }
-  let cleared = Records.replace(root = root, r = &r)
-  if cleared == .changed { return .again }
-  if cleared != .kept { return kept_record() }
+  if clear { r.trial = 0 }
+  let cleared = Records.replace(r = &r)
+  if cleared != .kept { return unkept(replaced = cleared) }
   if not clear { return .run_active }
   Terminal.say_name(before = "rolled back the trial stub ", name = staged, after = "\n")
   return .again
@@ -284,8 +242,8 @@ fn try_stub(root: ptr, server: ptr, r: &Records.Record, code: &[u32; 1]) -> Next
 
 // Runs `try_stub` while holding <store>/trial, an OS file lock released automatically on exit, so concurrent instances
 // neither double-run nor roll back another instance's trial.
-fn try_alone(root: ptr, server: ptr, r: &Records.Record, code: &[u32; 1]) -> Next {
-  let lock = Cas.take_trial(root = root)
+fn try_alone(r: &Records.Record) -> Next {
+  let lock = Cas.take_trial()
   if lock == 0 {
     Terminal.say(
       text = if Os.in_use() then "another copy of the game is trying the new stub; running the active one\n"
@@ -293,34 +251,39 @@ fn try_alone(root: ptr, server: ptr, r: &Records.Record, code: &[u32; 1]) -> Nex
     )
     return .run_active
   }
-  let next = try_stub(root = root, server = server, r = &r, code = &code)
+  let next = try_stub(r = &r)
   Os.close(file = lock)
   return next
 }
 
 // Launch loop: runs any staged trial, then the active stub; exit code 2 re-reads the record up to 16 times.
-fn launch(root: ptr, server: ptr) -> u32 {
-  if not Terminal.enter(root = root, create = false, who = "the selector") { return 1 }
+fn launch() -> u32 {
   let r = stack(Records.Record)
-  let code = stack([u32; 1])
+  let given = Terminal.given(index = 2)
+  let server = (Terminal.argument(index = 2, to = stack([u8; 1024])) else "")
+  if given and not Http.is_server(text = server) {
+    return refused(text = "refused: give an IPv4 address and port")
+  }
+  Http.set_server(at = if given then address(server) else address(r.server))
+  if not Terminal.enter(create = false, who = "the selector") { return 1 }
   for round in 0..16 {
-    if not Records.read(root = root, to = &r) { return Records.refuse(root = root) }
+    if not Records.read(to = &r) { return Records.refuse() }
     if not Views.is_zero(of = r.trial) {
-      code[0] = 1
-      let next = try_alone(root = root, server = server, r = &r, code = &code)
-      if next == .ended {
-        // A launcher on trial shows the player nothing, because another one may still run, so its end is reported here.
-        if code[0] != 0 { Terminal.tell_end(code = code[0]) }
-        return code[0]
+      match try_alone(r = &r) {
+        again { continue }
+        run_active { }
+        ended(code) {
+          // A launcher on trial shows the player nothing, because another one may still run, so its end is reported here.
+          if code != 0 { Terminal.tell_end(code = code) }
+          return code
+        }
       }
-      if next == .again { continue }
     }
     let program = stack([u8; 32])
     program = r.active
-    if not ready_stub(root = root, server = server, r = &r, name = program) {
+    if not ready_stub(name = program) {
       program = r.previous
-      let other = not Views.is_zero(of = r.previous)
-          and ready_stub(root = root, server = server, r = &r, name = program)
+      let other = not Views.is_zero(of = program) and ready_stub(name = program)
       Terminal.say_name(
         before = if other then "the active stub " else "refused: the active stub ",
         name = r.active,
@@ -328,75 +291,64 @@ fn launch(root: ptr, server: ptr) -> u32 {
             else " is missing or damaged, and the channel does not give it\n",
       )
       if not other {
-        Terminal.explain(text = Terminal.no_files())
+        Terminal.explain(text = Terminal.no_files)
         return 1
       }
     }
-    if not run_stub(root = root, server = server, trial = false, program = program, name = r.active, code = &code) {
-      return 1
-    }
-    if Terminal.crashed(code = code[0]) { Terminal.tell_end(code = code[0]) }
-    if code[0] != 2 { return code[0] }
+    let code = run_stub(trial = false, program = program, name = r.active) else { return 1 }
+    if Terminal.crashed(code = code) { Terminal.tell_end(code = code) }
+    if code != 2 { return code }
   }
   Terminal.say(text = "refused: sixteen stubs in a row asked for a restart\n")
   return 1
 }
 
-fn not_accepted(path: ptr) -> u32 {
-  let _ = Os.remove(path = path)
-  Terminal.say(text = "nothing was installed, for the launcher did not accept the channel's head\n")
-  return 1
-}
-
 // Initial install: fetches and verifies the pinned stub, runs it once from <store>/tmp to accept the channel head and
 // write the record, and places it under stubs/<digest>/ only after exit 0. Refusal leaves no record or stub.
-fn install(root: ptr, server: ptr, channel: ptr, name: [u8; 32]) -> u32 {
-  let code = Http.object(server = Bytes.borrow_c_string(p = server), root = root, name = name, most = program_most)
-  if code == .wrong {
-    Terminal.say(text = "refused: the channel's bytes for the pinned digest do not hash to it\n")
-    Terminal.explain(text = Terminal.no_files())
-    return 1
-  }
-  if code == .store {
-    return refused(text = "refused: the store could not keep the stub of the pinned digest")
-  }
+fn install(channel: [u8], name: [u8; 32]) -> u32 {
+  let code = Http.object(name = name, most = program_most)
+  if code == .store { return refused(text = "refused: the store could not keep the stub of the pinned digest") }
   if code != .got {
-    Terminal.say(text = "refused: the channel gave no stub for the pinned digest\n")
-    Terminal.explain(text = Terminal.no_files())
+    Terminal.refuse(
+      text = if code == .wrong then "refused: the channel's bytes for the pinned digest do not hash to it\n"
+          else "refused: the channel gave no stub for the pinned digest\n",
+      plain = Terminal.no_files,
+    )
     return 1
   }
   let program = stack(Texts.Cursor)
-  if Cas.open_object(root = root, folder = .objects, name = name, to = &program) != .good {
-    return 1
-  }
-  if not Cas.may_follow(root = root, name = name) {
+  if Cas.open_object(folder = .objects, name = name, to = &program) != .good { return 1 }
+  if not Cas.may_follow(name = name) {
     return refused(text = "refused REL27: the stub's signature is not as good as the selector's")
   }
-  let full = Cas.path_of(root = root, after = "/tmp/puck-", name = name, out = stack([u8; 1024]))
-  let end = Bytes.c_string_length(text = full, limit = 1000)
-  let _ = Bytes.append_c_string(
-    to = full,
-    at = u32(min(end, 1000)),
-    text = if Os.platform() == .linux then "" else ".exe",
-  )
-  if not Cas.write_program(root = root, path = full, program = program.rest) {
+  let path = Cas.program_path(after = "/tmp/puck-", name = name, end = "", out = stack([u8; 1024]))
+  if not Cas.write_program(path = path, program = program.rest) {
     return refused(text = "refused: the stub could not be written")
   }
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 4096])
-  put_argument(w = &w, text = "first")
-  put_argument(w = &w, text = root)
-  put_argument(w = &w, text = server)
-  put_argument(w = &w, text = channel)
-  Texts.write_hex(w = &w, bytes = name)
-  Texts.write(w = &w, text = zero)
-  let arguments = Texts.written(w = &w) else { return not_accepted(path = full) }
-  let accepted = Os.run_program(path = full, arguments = arguments) else { return not_accepted(path = full) }
-  if accepted != 0 { return not_accepted(path = full) }
-  if not Cas.place(root = root, name = name, program = program.rest) {
+  if not accepts(path = path, channel = channel, name = name) {
+    let _ = Os.remove(path = path)
+    Terminal.say(text = "nothing was installed, for the launcher did not accept the channel's head\n")
+    return 1
+  }
+  if not Cas.place(name = name, program = program.rest) {
     return refused(text = "refused: the stub could not be kept")
   }
-  let _ = Os.remove(path = full)
+  let _ = Os.remove(path = path)
   Terminal.say_name(before = "installed stub ", name = name, after = "\n")
   return 0
+}
+
+// Runs the stub at `path` with `first <store> <server> <channel> <name>`, and says whether it accepted the head.
+fn accepts(path: ptr, channel: [u8], name: [u8; 32]) -> bool {
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 4096])
+  put(&w, "first")
+  put(&w, Cas.root())
+  put(&w, Http.server())
+  put(&w, channel)
+  Texts.write_hex(w = &w, bytes = name)
+  put(&w, "")
+  let arguments = Texts.written(w = &w) else { return false }
+  let code = Os.run_program(path = path, arguments = arguments) else { return false }
+  return code == 0
 }

@@ -18,7 +18,7 @@ const usual_cores: u32 = 8
 const patience: u64 = 50000
 
 // SHA-256 of the signature fn(ptr,u32,u32,u32,ptr)->u32 of split (spec/abi.md §4).
-const split_signature: [u8] = [
+const split_signature: [u8; 32] = [
   249, 94, 235, 73, 1, 5, 226, 211, 116, 6, 6, 191, 13, 176, 195, 131, 117, 29, 163, 228, 218, 195, 19, 72, 208, 152,
   56, 207, 16, 71, 36, 6
 ]
@@ -26,7 +26,7 @@ const split_signature: [u8] = [
 // What happened first, by step (`Faults.per_step`): `32 * step` for a step that left the loop, `32 * step + 16 + place` for
 // a range from `step` that faulted at `place`. That place runs no other range of the loop, so its last call is the one of
 // this fault.
-const nothing: u64 = 0xFFFFFFFFFFFFFFFF
+const nothing: u64 = greatest(u64)
 
 // Each cell is a cache line of its own, so that a claim does not slow a reader of the rest.
 struct Loop { body: ptr context: ptr grain: u64 to: u64 helpers: u32 taken: u32 limit: u32 }
@@ -50,6 +50,9 @@ foreign puck {
   fn steps(context: ptr, from: u32, to: u32, place: u32) -> u32
   fn one(host: ptr, own: ptr, i: u32)
 }
+
+// Reads a word that other threads write, once all that this thread has written can be seen by them.
+positional fn seen(at: ptr) -> u32 { return atomic_add(u32, at, 0) }
 
 /// Sets the cores that a tick may use with the calling thread, 0 for as many as this machine gives. Call it before
 /// `begin`.
@@ -76,10 +79,7 @@ export fn begin(helpers: u32, stack: u64) -> u32 {
 /// Returns the address of the function that runs the steps of a loop, for the slot of an image that asks for one with
 /// `signature`, or null if this is another.
 export fn entry_point(signature: [u8]) -> ptr {
-  for i in 0..32 {
-    if (signature[i] else 0) != split_signature[i] { return null }
-  }
-  return address(split)
+  return if signature == split_signature then address(split) else null
 }
 
 // Runs the steps from..to of a loop with `body`, about `grain` at a time. Returns the first step that left the loop, or `to`.
@@ -98,18 +98,12 @@ fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
   let r = &Round(address(round))
   atomic_add(u32, address(r.open), 1)
   // A helper counts itself in `asleep` before it looks at `open` for the last time.
-  if atomic_add(u32, address(r.asleep), 0) != 0 { Os.wake(at = address(r.open), count = 0xFFFFFFFF) }
+  if seen(address(r.asleep)) != 0 { Os.wake(at = address(r.open), count = 0xFFFFFFFF) }
   let thread = Os.thread_id()
   work(place = 0, thread = thread)
   atomic_add(u32, address(r.open), 1)
   // A helper that comes in after this finds the loop shut. One that came in before has ended its last range as it goes.
-  var turns: u32 = 0
-  var until: u64 = 0xFFFFFFFFFFFFFFFF
-  while atomic_add(u32, address(inside), 0) != 0 unbounded {
-    if load(u64, address(first)) != nothing { until = hurry(from = 1, to = places, until = until) }
-    turns = sat(turns + 1)
-    if turns < 1000 { rest() } else { Os.sleep_ms(milliseconds = 0) }
-  }
+  drain(address(inside), true)
   let event = load(u64, address(first))
   let fault = if event != nothing and event & 16 != 0 then Faults.last(place = event & 15) else null
   atomic_exchange(u32, address(l.taken), 0)
@@ -136,16 +130,23 @@ export fn each(count: u32, target: ptr, host: ptr, own: ptr) {
   atomic_add(u32, address(calls_open), 1)
   let r = &Round(address(round))
   atomic_add(u32, address(r.open), 2)
-  if atomic_add(u32, address(r.asleep), 0) != 0 { Os.wake(at = address(r.open), count = count - 1) }
+  if seen(address(r.asleep)) != 0 { Os.wake(at = address(r.open), count = count - 1) }
   take_calls()
   atomic_add(u32, address(calls_open), 1)
   // As in `split`: a helper that comes in after this finds nothing to take.
+  drain(address(calls_inside), false)
+  atomic_exchange(u32, address(c.taken), 0)
+}
+
+// Waits until the count of helpers in `word` is 0. With `hurries` it stops the ranges behind a step that ended the loop.
+positional fn drain(word: ptr, hurries: bool) {
   var turns: u32 = 0
-  while atomic_add(u32, address(calls_inside), 0) != 0 unbounded {
+  var until: u64 = greatest(u64)
+  while seen(word) != 0 unbounded {
+    if hurries and load(u64, address(first)) != nothing { until = hurry(from = 1, to = places, until = until) }
     turns = sat(turns + 1)
     if turns < 1000 { rest() } else { Os.sleep_ms(milliseconds = 0) }
   }
-  atomic_exchange(u32, address(c.taken), 0)
 }
 
 fn take_calls() {
@@ -185,7 +186,7 @@ fn work(place: u32 in 0..places, thread: u64) {
 // when to look again. The greatest number stands for a first look.
 fn hurry(from: u32 in 0..places, to: u32 in 0..=places, until: u64) -> u64 {
   let now = Os.now_ns()
-  if until == 0xFFFFFFFFFFFFFFFF { return wrap(now + patience) }
+  if until == greatest(u64) { return wrap(now + patience) }
   if now < until { return until }
   for place in from..to {
     let call = Faults.behind(place = place)
@@ -209,22 +210,22 @@ fn help(given: ptr) -> u32 {
   let place: u32 in 0..places = u64(given) & 15
   let thread = Os.thread_id()
   let open = address(Round(address(round)).open)
-  var seen: u32 = 0
+  var last: u32 = 0
   while true unbounded {
-    seen = opened(word = open, seen = seen)
-    if atomic_add(u32, address(calls_open), 0) & 1 == 1 {
+    last = opened(word = open, last = last)
+    if seen(address(calls_open)) & 1 == 1 {
       atomic_add(u32, address(calls_inside), 1)
-      if atomic_add(u32, address(calls_open), 0) & 1 == 1 { take_calls() }
+      if seen(address(calls_open)) & 1 == 1 { take_calls() }
       atomic_add(u32, address(calls_inside), 0xFFFFFFFF)
     }
-    if seen & 1 == 0 { continue }
+    if last & 1 == 0 { continue }
     // The loop cannot shut for good while a helper is inside. It may have before, and another may be open.
     atomic_add(u32, address(inside), 1)
-    seen = atomic_add(u32, open, 0)
-    if seen & 1 == 1 {
+    last = seen(open)
+    if last & 1 == 1 {
       work(place = place, thread = thread)
       // The caller stops the helpers once it has ended its own range, and a helper sees to it that it does.
-      var until: u64 = 0xFFFFFFFFFFFFFFFF
+      var until: u64 = greatest(u64)
       while Faults.behind(place = 0) != null unbounded {
         until = hurry(from = 0, to = 1, until = until)
         rest()
@@ -235,20 +236,20 @@ fn help(given: ptr) -> u32 {
   return 0
 }
 
-// Waits until the word is not `seen` any more, and returns it.
-fn opened(word: ptr, seen: u32) -> u32 {
+// Waits until the word is not `last` any more, and returns it.
+fn opened(word: ptr, last: u32) -> u32 {
   let asleep = address(Round(address(round)).asleep)
   let until = wrap(Os.now_ns() + patience)
-  while load(u32, word) == seen unbounded {
+  while load(u32, word) == last unbounded {
     if Os.now_ns() < until {
       for turn in 0..16 {
-        if load(u32, word) != seen { break }
+        if load(u32, word) != last { break }
         rest()
       }
       continue
     }
     atomic_add(u32, asleep, 1)
-    let _ = Os.wait_u32(at = word, expected = seen, timeout = 0xFFFFFFFFFFFFFFFF)
+    let _ = Os.wait_u32(at = word, expected = last, timeout = greatest(u64))
     atomic_add(u32, asleep, 0xFFFFFFFF)
   }
   return load(u32, word)
@@ -259,7 +260,7 @@ fn rest() {
   let own = stack(16)
   store(u64, own, 3)
   let by = max(load(u64, own), 1)
-  var left: u64 = 0xFFFFFFFFFFFFFFFF
+  var left: u64 = greatest(u64)
   for turn in 0..8 { left = (left / by) | 0x8000000000000000 }
   store(u64, own + 8, left)
 }

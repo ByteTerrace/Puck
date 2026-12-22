@@ -1,8 +1,8 @@
 /// Runs mapped code in protected calls: a fault in such a call ends the call and not the process. A fault is a loop
 /// that reached its iteration limit or another fault of the program (`spec/pir.md` §3), or an exception of the
 /// processor. Another thread can end the call of a range too, once an earlier iteration has left the loop. The OS
-/// modules call `raised` and `ended` from their handlers and continue the thread at the address that they return. This
-/// module is `raw` because it holds machine code and the addresses of stacks.
+/// modules call `raised` and `ended` from their handlers. This module is `raw` because it holds machine code and the
+/// addresses of stacks.
 raw module Faults
 import Bytes
 import Texts
@@ -28,7 +28,7 @@ export enum Cause: u32 {
   thread = 5           /// another thread, because an earlier iteration has left the loop (`ended`)
 }
 
-/// A protected call that is running, or the last one of its place.
+/// A protected call that is running, the last one of its place, or a fault that the system reports (`raised`).
 export struct Call {
   stack: ptr           /// stack pointer with which the thread continues after a fault, or null before the call
   resume: ptr          /// instruction at which it continues
@@ -92,9 +92,9 @@ foreign puck {
 
 /// Copies the machine code into the first page of `memory`, which has `room` zeroed bytes.
 export fn begin(memory: ptr) {
+  Bytes.copy(to = memory, from = address(protected_call), count = length(protected_call))
+  Bytes.copy(to = memory + end_call_at, from = address(end_call), count = length(end_call))
   let s = &State(address(state))
-  for i in 0..length(protected_call) { store(u8, memory + i, protected_call[i]) }
-  for i in 0..length(end_call) { store(u8, memory + end_call_at + i, end_call[i]) }
   s.code = memory
   s.calls = memory + page
 }
@@ -103,13 +103,16 @@ export fn begin(memory: ptr) {
 /// greatest number.
 export fn watch(event: ptr) { State(address(state)).event = event }
 
-fn call_at(place: u32 in 0..places) -> ptr { return State(address(state)).calls + place * stride }
+positional fn call_at(place: u32 in 0..places) -> ptr { return State(address(state)).calls + place * stride }
+
+// Returns the thread that runs `call` now, or 0.
+positional fn thread_of(call: &Call) -> u64 { return atomic_add(u64, address(call.thread), 0) }
 
 /// Runs the iterations `from..to` of a loop with `target` on this thread, whose OS identifier is `thread`. Returns the
 /// result of `target`, or `none` after a fault or if another thread ended the call. No other call may be running at
 /// `place`.
 export fn run(place: u32 in 0..ranges, thread: u64, target: ptr, context: ptr, from: u32, to: u32) -> u32? {
-  let call = &Call(call_at(place = place))
+  let call = &Call(call_at(place))
   call.cause = .none
   call.stack = null
   call.target = target
@@ -125,8 +128,7 @@ export fn run(place: u32 in 0..ranges, thread: u64, target: ptr, context: ptr, f
     place = place,
   )
   atomic_exchange(u64, address(call.thread), 0)
-  if call.cause != .none { return none }
-  return result
+  return if call.cause == .none then result else none
 }
 
 /// Runs `target(context)` on this thread, whose OS identifier is `thread`. Returns true if `target` returned. If a
@@ -136,8 +138,7 @@ export fn run_tick(thread: u64, target: ptr, context: ptr, out: &Call) -> bool {
   // each finds one of its own at once.
   let near = wrap(thread + thread / 4)
   for turn in 0..ranges {
-    let place: u32 in 0..places = ranges + u32(wrap(near + turn) & (ranges - 1))
-    let call = &Call(call_at(place = place))
+    let call = &Call(call_at(ranges + u32(wrap(near + turn) & (ranges - 1))))
     if atomic_compare_exchange(u64, at = address(call.thread), expected = 0, value = thread) != 0 { continue }
     call.cause = .none
     protect_tick(at = State(address(state)).code, call = address(call), target = target, context = context)
@@ -150,25 +151,35 @@ export fn run_tick(thread: u64, target: ptr, context: ptr, out: &Call) -> bool {
 }
 
 /// Returns the address of the last `Call` at `place`.
-export fn last(place: u32 in 0..ranges) -> ptr { return call_at(place = place) }
+export fn last(place: u32 in 0..ranges) -> ptr { return call_at(place) }
+
+// Returns the first of the calls at the places `from..to` that `thread` runs, or null.
+fn running(thread: u64, from: u32, to: u32 in 0..=places) -> ptr {
+  if State(address(state)).calls == null { return null }
+  for place in from..to {
+    if thread_of(&Call(call_at(place))) == thread { return call_at(place) }
+  }
+  return null
+}
+
+positional fn take_fault(to: &Call, from: &Call) {
+  to.cause = from.cause
+  to.text = from.text
+  to.instruction = from.instruction
+  to.address = from.address
+}
 
 /// Ends the `run_tick` call of this thread with the fault that ended `inner`. Returns only if `thread`, the calling
 /// thread, runs no such call.
 export fn pass_on(thread: u64, inner: ptr) {
-  let from = &Call(inner)
-  for place in ranges..places {
-    let call = &Call(call_at(place = place))
-    if atomic_add(u64, address(call.thread), 0) != thread { continue }
-    call.cause = from.cause
-    call.text = from.text
-    call.instruction = from.instruction
-    call.address = from.address
-    leave(at = State(address(state)).code + end_call_at, call = address(call))
-  }
+  let call = running(thread = thread, from = ranges, to = places)
+  if call == null { return }
+  take_fault(&Call(call), &Call(inner))
+  leave(at = State(address(state)).code + end_call_at, call = call)
 }
 
 // Returns whether a range comes after the iteration that left its loop.
-fn is_behind(call: Call) -> bool {
+positional fn is_behind(call: &Call) -> bool {
   let event = State(address(state)).event
   return event != null and call.from > load(u64, event) / per_step
 }
@@ -177,69 +188,70 @@ fn is_behind(call: Call) -> bool {
 /// results, and they may read values that no iteration in order comes to, so nothing limits their time. The OS module
 /// can end the call.
 export fn behind(place: u32 in 0..ranges) -> ptr {
-  let call = &Call(call_at(place = place))
-  if atomic_add(u64, address(call.thread), 0) == 0 or not is_behind(call = call) { return null }
-  return address(call)
+  let call = &Call(call_at(place))
+  return if thread_of(&call) != 0 and is_behind(&call) then address(call) else null
 }
 
-/// Ends the call on `thread` if it is behind, where `at` is the thread's stack pointer. Returns the address of the
-/// `Call` that says where the thread continues, or null if it has to continue where it is. The thread must be
-/// suspended, or call this from a handler itself. Within the target the stack pointer is below the one that the call
-/// began with.
-export fn ended(thread: u64, at: ptr) -> ptr {
-  if State(address(state)).calls == null { return null }
+/// Ends the call on `thread` if it is behind, where `stack` and `next` are the addresses at which the system keeps the
+/// thread's stack pointer and its next instruction. Then the thread continues behind the call and this returns true,
+/// else where it is. The thread must be suspended, or call this from a handler itself. Within the target the stack
+/// pointer is below the one that the call began with.
+export fn ended(thread: u64, stack: ptr, next: ptr) -> bool {
   // The call of a tick is never behind.
-  for place in 0..ranges {
-    let call = &Call(call_at(place = place))
-    if atomic_add(u64, address(call.thread), 0) == thread {
-      if u64(at) >= u64(call.stack) or not is_behind(call = call) { return null }
-      call.cause = .thread
-      return address(call)
-    }
-  }
-  return null
+  let at = running(thread = thread, from = 0, to = ranges)
+  if at == null { return false }
+  let call = &Call(at)
+  if load(u64, stack) >= u64(call.stack) or not is_behind(&call) { return false }
+  call.cause = .thread
+  leave_by(&call, stack, next)
+  return true
 }
 
-/// Records a fault on `thread`, at `instruction`. Returns the address of the `Call` that says where the thread
-/// continues, or null if the thread runs no protected call and the process has to end. A handler calls it on the thread
-/// that faulted.
-export fn raised(thread: u64, cause: Cause, text: ptr, instruction: ptr, address: ptr) -> ptr {
-  if State(address(state)).calls == null { return null }
-  // A range runs inside the call of its tick, so the places of the ranges come first.
-  for place in 0..places {
-    let call = &Call(call_at(place = place))
-    if atomic_add(u64, address(call.thread), 0) == thread {
-      call.cause = cause
-      call.text = text
-      call.instruction = instruction
-      call.address = address
-      return address(call)
-    }
+// Makes a thread that the system holds continue behind `call`.
+positional fn leave_by(call: &Call, stack: ptr, next: ptr) {
+  store(ptr, stack, call.stack)
+  store(ptr, next, call.resume)
+}
+
+/// Hears the `fault` that the system reports, with its thread, cause, instruction and address. The handler that calls
+/// this runs on the thread that faulted, and the system keeps the thread's stack pointer at `stack` and its next
+/// instruction at `next`. In a protected call the thread continues behind that call and this returns true. Otherwise
+/// the process has to end. A fault of the program itself gets that cause, and its text.
+export fn raised(fault: &Call, stack: ptr, next: ptr) -> bool {
+  // Such a fault is `ud1 eax, [rip + text]`, bytes 0F B9 05 and the distance to the text.
+  let at = fault.instruction
+  if fault.cause == .instruction and load(u16, at) == 0xB90F and load(u8, at + 2) == 5 {
+    fault.cause = .program
+    fault.text = at + 7 + load(i32, at + 3)      // The distance counts from the end of the instruction.
   }
-  return null
+  // A range runs inside the call of its tick, so the places of the ranges come first.
+  let call = running(thread = fault.thread, from = 0, to = places)
+  if call == null { return false }
+  take_fault(&Call(call), &fault)
+  leave_by(&Call(call), stack, next)
+  return true
 }
 
 // The longest name of a place in a program that `describe` reads.
 const text_most: u64 = 160
 
-/// Appends what happened and where, for example "Mill.tick loop 2 reached its iteration limit". `text` and `address`
-/// are those of a `Call`.
-export fn describe(w: &Texts.Writer, cause: Cause, text: ptr, address: ptr) {
-  match cause {
+/// Appends what happened and where, for example "Mill.tick loop 2 reached its iteration limit".
+export fn describe(w: &Texts.Writer, fault: &Call) {
+  match fault.cause {
     none { }
     program {
-      let name = view_from_pointer([u8], text, Bytes.c_string_length(text = text, limit = text_most))
+      let name = view_from_pointer([u8], fault.text, Bytes.c_string_length(text = fault.text, limit = text_most))
       Texts.write(w = &w, text = name)
       Texts.write(
         w = &w,
-        text = if draws(name = name) then " more often in one tick than a random source allows"
+        text = if draws(name) then " more often in one tick than a random source allows"
             else " reached its iteration limit",
       )
     }
     memory {
       Texts.write(w = &w, text = "an access to memory at address 0x")
       let bytes = stack([u8; 8])
-      for i in 0..8 { bytes[i] = u8((u64(address) >> (56 - 8 * i)) & 255) }
+      store(u64, bytes, bswap(u64(fault.address)))
       Texts.write_hex(w = &w, bytes = bytes)
       Texts.write(w = &w, text = ", which the process cannot use in this way")
     }
@@ -249,8 +261,18 @@ export fn describe(w: &Texts.Writer, cause: Cause, text: ptr, address: ptr) {
   }
 }
 
+/// Writes the line that tells of `fault` to `to`, and returns it.
+export fn line(to: &[u8; 512], fault: &Call) -> [u8] {
+  let w = stack(Texts.Writer)
+  w.to = to
+  Texts.write(w = &w, text = "fault: ")
+  describe(w = &w, fault = &fault)
+  Texts.write(w = &w, text = "\n")
+  return Texts.written(w = &w) else ""
+}
+
 // Returns whether the compiler named a draw ("Dice.tick draws sea") and not a loop ("Mill.tick loop 2").
-fn draws(name: [u8]) -> bool {
+positional fn draws(name: [u8]) -> bool {
   let r = stack(Texts.Cursor)
   r.rest = name
   let _ = Texts.read_until(r = &r, delimiter = ' ') else { return false }
