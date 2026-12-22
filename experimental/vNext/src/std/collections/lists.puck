@@ -84,9 +84,9 @@ export fn pop(from: &List(T)) -> T? where T in any {
   return last
 }
 
-/// Takes the element at [index] away and returns it. Those after it move one place forward, so the order stays. Returns
-/// `none` past the end.
-export fn remove_at(from: &List(T), index: u32) -> T? where T in any {
+/// Takes the element at [index] away and returns it. This costs more the more elements follow, as each moves one place
+/// forward: the order stays. Returns `none` past the end.
+export fn remove(from: &List(T), index: u32) -> T? where T in any {
   let items = from.used()
   let gone = items[index] else { return none }
   for i in u64(index) + 1..length(items) { items[i - 1] = items[i] }
@@ -94,14 +94,32 @@ export fn remove_at(from: &List(T), index: u32) -> T? where T in any {
   return gone
 }
 
-/// Takes the element at [index] away and returns it. The last element takes its place, so nothing else moves, and the
-/// order changes. Returns `none` past the end.
+/// Takes the element at [index] away and returns it. The last element takes its place, so this costs the same however
+/// long the list is, and the order changes. Returns `none` past the end.
 export fn swap_remove(from: &List(T), index: u32) -> T? where T in any {
   let items = from.used()
   let gone = items[index] else { return none }
   items[index] = items[length(items) - 1]
   from.count = length(items) - 1
   return gone
+}
+
+/// Takes away every element that the rule [predicate] picks, and returns how many those were. It goes once over all
+/// elements, however many it takes away, and the others keep their order.
+///
+///     orders.remove_where((it) { it.is_done })
+export fn remove_where(from: &List(T), predicate: fn(it: T) -> bool) -> u32 where T in any {
+  let items = from.used()
+  var kept: u32 = 0
+  for i in 0..length(items) {
+    let it = items[i]
+    if not predicate(it = it) {
+      items[kept] = it
+      kept += 1
+    }
+  }
+  from.count = kept
+  return length(items) - kept
 }
 
 /// Empties the list. Its capacity stays.
@@ -166,7 +184,7 @@ property(seed: u32x2) {
       (list.pop() else nothing) == last
       if n > 0 { count = n - 1 }
     } else if kind == 4 {
-      (list.remove_at(at) else nothing) == there
+      (list.remove(at) else nothing) == there
       if at < n {
         for i in at..7 { want[i] = before[i + 1] }
         count = n - 1
@@ -180,6 +198,17 @@ property(seed: u32x2) {
     } else if kind == 6 {
       list.set(index = at, item = item) == (at < n)
       if at < n { want[at] = item }
+    } else if item % 4 == 1 {
+      // What no element picks changes nothing. Each other rest takes away about half.
+      let rest = draw.w % 3
+      count = 0
+      for i in 0..n {
+        if before[i] % 2 != rest {
+          want[count] = before[i]
+          count += 1
+        }
+      }
+      list.remove_where((it) { it % 2 == rest }) == n - count
     } else if item % 4 == 0 {
       list.clear()
       count = 0

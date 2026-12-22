@@ -1,7 +1,6 @@
 /// The hash by which a table finds its keys. Take it where a number only has to say where something is looked up, as
-/// the modules Indexes and Maps do, which call it for you. Where two values must be the same if their hashes
-/// are, or where a hash is kept in a file, take Xxh3 or Sha256 instead: this one may change with the next version of
-/// std.
+/// the modules Indexes and Maps do, which call it for you. Where two values must be the same if their hashes are, or
+/// where a hash is kept in a file, take Xxh3 or Sha256 instead: this one may change with the next version of std.
 ///
 ///     let first = hash(key)
 ///     let place = hash(key, index.seed)

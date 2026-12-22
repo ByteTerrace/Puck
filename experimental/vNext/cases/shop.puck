@@ -26,7 +26,7 @@ export fn cost(prices: &Maps.Map(Item, u32), items: [Item]) -> u64 {
 /// Returns the prices one after the other, two digits each, in the order in which the items came.
 export fn price_line(prices: &Maps.Map(Item, u32)) -> u32 {
   var line: u32 = 0
-  Maps.each(of = &prices, do = (item, price) { line = wrap(line * 100 + price) })
+  for entry in prices.used() { line = wrap(line * 100 + entry.value) }
   return line
 }
 

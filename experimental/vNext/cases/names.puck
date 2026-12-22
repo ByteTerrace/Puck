@@ -96,7 +96,7 @@ example {
   nine.of == 3
   named(parts = parts.used(), key = "ten") == none
   Views.find_index(items = parts.used(), predicate = (it) { it.key == "names" }) == 4
-  let gone = parts.remove_at(1) else { return }
+  let gone = parts.remove(1) else { return }
   gone.key == "list"
 
   // Texts by themselves.

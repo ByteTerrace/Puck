@@ -1,16 +1,16 @@
-/// Growable lists and maps: when one is full, it takes more capacity from a source of memory, such as an arena or a
-/// heap.
+/// Growable lists, maps, sets and indexes: when one is full, it takes more capacity from a source of memory, such as an
+/// arena or a heap.
 ///
 ///     let names = stack(Lists.List(Name))
 ///     let prices = stack(Maps.Map(Item, u32))
 ///     if not Growable.push(to = &names, item = name, from = &arena.source) { return none }
 ///     if not Growable.put(into = &prices, key = item, value = 7, from = &arena.source) { return none }
 ///
-/// The list and the map are those of [Lists] and [Maps], and every function there works on them as before. One that
+/// They are those of [Lists], [Maps], [Sets] and [Indexes], and every function there works on them as before. One that
 /// starts empty gets its first memory here. A full list doubles its capacity, so any number of pushes copy fewer than
 /// twice as many elements in all, and the last allocation of an arena grows in place, with no copy. Where the source
-/// cannot double it, the list gets as much as it needs. The entries of a map are such a list. Its index has at least 16
-/// slots, which double when three quarters of them hold a number, and move into the new memory.
+/// cannot double it, the list gets as much as it needs. The entries of a map and the keys of a set are such lists. An
+/// index has at least 16 slots, which double when three quarters of them hold a number, and move into the new memory.
 ///
 /// A view of a list that has grown since can show memory that is no longer its own. An arena keeps the old memory, with
 /// the elements as they were, until it is next reset or closed. A heap frees it at once, so a view of it is a view of
@@ -25,6 +25,7 @@ import Arenas
 import Bits
 import Indexes
 import Memory
+import Sets
 import Lists
 import Maps
 import Views
@@ -136,7 +137,7 @@ property(seed: u64, steps: u32 in 0..=600, bytes: u32 in 0..=65536) {
       if fits { whole.insert(index = at, item = item) }
       not insert(to = &grown, index = sat(whole.count + 1), item = item, from = &arena.source)
     } else if kind == 10 {
-      (grown.remove_at(at) else Pair()) == (whole.remove_at(at) else Pair())
+      (grown.remove(at) else Pair()) == (whole.remove(at) else Pair())
     } else if kind == 11 {
       let least = (draw >> 32) % 700
       fits = reserve(of = &grown, least = least, from = &arena.source)
@@ -266,13 +267,16 @@ export fn find_or_put(
   from: &Memory.Source,
 ) -> u32? where K in zeroed, V in zeroed {
   if let at = into.find_or_put(key = key, first = first) { return at }
-  let (used, held) = (into.entries.count, into.index.count)
-  if not reserve_numbers(of = &into.index, least = min(held + 1, Indexes.most), from = &from) { return none }
-  // [Maps.put] closes the gaps. Where they are no more than a quarter it would soon have to do so again.
-  if (used - held) * 4 <= used { let _ = reserve(of = &into.entries, least = used + 1, from = &from) }
-  if not into.put(key = key, value = first) { return none }
-  let at: u32 = into.entries.count - 1 else { return none }
-  return at
+  if not reserve_one_more(of = &into.entries, index = &into.index, from = &from) { return none }
+  return into.find_or_put(key = key, first = first)
+}
+
+// Gives [of] and the index of its elements capacity for one more than they hold.
+fn reserve_one_more(of: &Lists.List(T), index: &Indexes.Index, from: &Memory.Source) -> bool where T in zeroed {
+  let least = u64(of.count) + 1
+  return least <= Indexes.most
+      and reserve_numbers(of = &index, least = least, from = &from)
+      and reserve(of = &of, least = least, from = &from)
 }
 
 example {
@@ -285,14 +289,36 @@ example {
   for i in 0..60u32 { map.get(i) == i * 3 + 2 }
 }
 
-// Writes each key of [of] with its value to [to], in the order of the map, and returns how many there are.
-fn entries(of: &Maps.Map(u32, u32), to: &[u64]) -> u32 {
-  var n: u32 = 0
-  of.each((key, value) {
-    if n < length(to) { to[n] = (u64(key) << 32) | value }
-    wrap(n += 1)
-  })
-  return n
+/// Adds [key] and returns whether it is new, as [Sets.add] does. A set that is full takes more memory from [from].
+/// Returns `none`, and changes nothing that the set holds, if there is none.
+export fn add(to: &Sets.Set(K), key: K, from: &Memory.Source) -> bool? where K in zeroed {
+  if let is_new = to.add(key) { return is_new }
+  if not reserve_one_more(of = &to.keys, index = &to.index, from = &from) { return none }
+  return to.add(key)
+}
+
+// A set that grows in an arena of [bytes] bytes holds each key that was added and not taken out, and nothing else. Where
+// the arena is used up it stays as it was.
+property(seed: u64, steps: u32 in 0..=400, bytes: u32 in 0..=16384) {
+  let arena = stack(Arenas.Arena)
+  arena.over(&stack([u8; 16400])[0..bytes + 16])
+  let set = stack(Sets.Set(u32))
+  let held = stack([bool; 200])
+  for i in 0..steps {
+    let draw = hash(wrap(seed + i))
+    let key: u32 in 0..200 = (draw >> 32) % 200
+    if draw % 8 == 0 {
+      set.swap_remove(key) == held[key]
+      held[key] = false
+    } else if let is_new = add(to = &set, key = key, from = &arena.source) {
+      is_new == not held[key]
+      held[key] = true
+    } else {
+      not held[key] and bytes < 16384
+    }
+    set.count() == count(for one in held where one)
+  }
+  for key in 0..200u32 { set.contains(key) == held[key] }
 }
 
 // A map that grows in an arena says at each step what one says that had its capacity from the start, and holds the same
@@ -319,7 +345,11 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
       fits = update(into = &grown, key = key, first = i, next = (was) { wrap(was * 3 + 1) }, from = &arena.source)
       if fits { whole.update(key = key, first = i, next = (was) { wrap(was * 3 + 1) }) }
     } else if kind < 13 {
-      (grown.remove(key) else steps) == (whole.remove(key) else steps)
+      if i % 2 == 0 {
+        (grown.remove(key) else steps) == (whole.remove(key) else steps)
+      } else {
+        (grown.swap_remove(key) else steps) == (whole.swap_remove(key) else steps)
+      }
     } else if kind == 13 {
       let least = u32(draw >> 40) % 400
       fits = reserve_numbers(of = &index, least = least, from = &arena.source)
@@ -342,11 +372,7 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
     grown.count() == whole.count()
     (grown.get(key) else steps) == (whole.get(key) else steps)
   }
-  let held = stack([u64; 300])
-  let right = stack([u64; 300])
-  let count = entries(of = &whole, to = right)
-  entries(of = &grown, to = held) == count
-  held == right
+  grown.used() == whole.used()
   for key in 0..300u32 {
     (index.find(hash = (from) { hash(key, from) }, same = (n) { n == key }) == key) == seen[key]
     (grown.get(key) else steps) == (whole.get(key) else steps)
