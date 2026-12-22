@@ -648,6 +648,8 @@ export positional fn copy(c: &Code, first: u32, end: u32, to: u32, tag: [u8], nu
       }
       c.renewed(c.step(made).results, tag, number)
       c.defined(made)
+      // The step that was copied still makes the old ones.
+      c.defined(at)
       if step.region != 0 {
         let inner = c.twin(step.region, made, tag, number)
         let other = if step.other == 0 then 0 else c.twin(step.other, made, tag, number)
@@ -683,7 +685,8 @@ positional fn twin(c: &Code, of: u32, owner: u32, tag: [u8], number: u32) -> u32
 
 // ---- In and out
 
-positional fn empty(of: &Lists.List(T), rooms: bool) where T in any {
+/// Has [of] hold nothing. Its room stays if [rooms] says so.
+export positional fn empty(of: &Lists.List(T), rooms: bool) where T in any {
   if not rooms { of.items = of.items[0..0] }
   of.count = 0
 }

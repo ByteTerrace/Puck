@@ -7,6 +7,8 @@
 /// raw module, where C puts them: a view as an address and a length of 64 bits. The function writes its other answers
 /// beside them.
 raw module Front
+import Abreast
+import Apart
 import Arenas
 import Assembler
 import Checker
@@ -232,10 +234,11 @@ export flags Passes: u32 {
   told = 4096          /// No pass: [Values.Given.told].
   find = 8192          /// No pass: [Values.Given.asks]. The function stays as it is.
   inline = 16384       /// [Inliner.run], over many functions and alone.
+  abreast = 32768      /// [Abreast.run], behind [unroll].
 }
 
 /// What passes work in. It lies at the start of its own arena.
-export struct Worked { code: Edited.Code made: Edited.Written }
+export struct Worked { code: Edited.Code made: Edited.Written loop: Apart.Loop }
 
 /// A function for [passes], and what they make of it.
 export struct Passing {
@@ -260,6 +263,27 @@ export struct Passing {
   found: [u32]         /// What [Values.number] finds.
   says: [Inliner.Says]  /// What is said of each function of `module`, for `inline`.
   module: Pir.Module   /// What `inline` works on.
+  turned: bool         /// Whether `abreast` turned a loop.
+}
+
+// Runs [Abreast] over code whose exits are threaded and whose values are numbered: that leaves a condition where its answer
+// is known, drops the checks that hold anyway and hoists what each turn would work out again.
+positional fn turn_loops(c: &Edited.Code, l: &Apart.Loop, job: &Passing) -> bool {
+  if not Abreast.may_run(&c) { return false }
+  l.forget()
+  let copies = c.copies
+  // The passes behind count their names from the start again.
+  c.copies = 1 << 24
+  Regions.thread(&c)
+  let given = stack(Values.Given)
+  given.rules = view_from_pointer(&[Ruled], job.rules, 1)[0].terms.used()
+  given.tables = job.tables
+  given.told = true
+  Values.number(&c, &given, &l.counting, &l.facts)
+  Unused.remove(&c)
+  let turned = Abreast.run(&c, &l, job.body.params)
+  c.copies = copies
+  return turned
 }
 
 /// Runs passes over a function. Returns `false` if the system gives no memory.
@@ -281,6 +305,7 @@ export fn passes(job: &Passing, by: &Pages.System) -> bool {
   Edited.read(&c, &job.body)
   if which & .carry == .carry { Regions.carry(&c) }
   if which & .unroll == .unroll { Loops.unroll(&c, false) }
+  job.turned = which & .abreast == .abreast and turn_loops(&c, &all.loop, &job)
   if which & .pair == .pair { Loops.unroll(&c, true) }
   if which & .thread == .thread { Regions.thread(&c) }
   if which & .choose == .choose { Regions.choose(&c) }
@@ -293,7 +318,7 @@ export fn passes(job: &Passing, by: &Pages.System) -> bool {
     given.tables = job.tables
     given.told = which & .told == .told
     given.asks = which & .find == .find
-    Values.number(&c, &given, &found)
+    Values.number(&c, &given, &found, &all.loop.facts)
   }
   job.found = found.used()
   if which & .clean == .clean { Unused.remove(&c) }

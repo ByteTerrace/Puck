@@ -44,6 +44,7 @@ export struct Facts {
   next: u32                // What [turns] asks of: the value that the next turn gets for a counter,
   gain: i128               // how much more that is where the loop goes on, or -1 where that is not one number,
   proved: bool             // and whether the sum is proved to fit.
+  wraps: bool              // Whether [gained] follows a sum that wraps, which holds in the low bits alone then.
 }
 
 // ---- Values
@@ -208,6 +209,20 @@ export positional fn learn(f: &Facts, c: &Edited.Code, condition: u32, held: boo
     if (op == .bits_and and truth == 1) or (op == .bits_or and truth == 0) {
       c.room.push(&open, wrap(x * 2 + truth))
       c.room.push(&open, wrap(y * 2 + truth))
+    }
+    if op == .branch {
+      // `a and b` is a branch that gives a constant where `a` decides.
+      let place = Edited.place_in(c.gives(at), one / 2)
+      let first = c.end_read(c.step(at).region, place)
+      let other = c.end_read(c.step(at).other, place)
+      let decides = i128(1 - truth)
+      if constant(&c, other) == decides {
+        c.room.push(&open, wrap(x * 2 + 1))
+        c.room.push(&open, wrap(first * 2 + truth))
+      } else if constant(&c, first) == decides {
+        c.room.push(&open, wrap(x * 2))
+        c.room.push(&open, wrap(other * 2 + truth))
+      }
     }
   }
 }
@@ -435,9 +450,10 @@ positional fn gained(
     let first = c.read_at(maker, 0)
     let by = f.number_on_way(&c, c.read_at(maker, 1)) else -1
     // What a sum that wraps gives is no more than the sum.
-    if op == .add and by >= 0 and (step.mode == .proved or (not up and step.mode == .wrap)) {
+    let sums = step.mode == .proved or (f.wraps and step.mode == .wrap)
+    if op == .add and by >= 0 and (sums or (not up and step.mode == .wrap)) {
       more = wrap(if up then more + by else more - by)
-    } else if op == .subtract and step.mode == .proved and by >= 0 {
+    } else if op == .subtract and sums and by >= 0 {
       more = wrap(if up then more - by else more + by)
     } else if op == .subtract and step.mode == .proved and not up and plain {
     } else if (op == .shift_right or op == .divide) and not up and plain {
@@ -456,6 +472,19 @@ positional fn gained(
     v = f.on_way(first)
   }
   return unknown
+}
+
+/// How much more the loop [at] has in [slot] with each turn after which it goes on, if that is one number. For [wraps]
+/// it may hold in the low bits alone.
+export positional fn step_of(f: &Facts, c: &Edited.Code, at: u32, slot: Edited.Slot, wraps: bool) -> i128? {
+  f.wraps = wraps
+  f.left = most_steps
+  let up = f.gained(&c, at, slot.next, slot.param, true, deepest)
+  f.left = most_steps
+  let down = f.gained(&c, at, slot.next, slot.param, false, deepest)
+  f.wraps = false
+  if up == nowhere and down == nowhere { return 0 }
+  return if up != unknown and up != nowhere and down == wrap(0 - up) then up else none
 }
 
 // A comparison that a loop goes on by. [ends] is one for a way that takes no other turn.

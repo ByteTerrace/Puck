@@ -169,7 +169,7 @@ Created only by [Split](../bootstrap/Compiler/Lower/Split.cs) from [Apart](../bo
 
 ### 3.10 Byte loops
 
-[Abreast](../bootstrap/Compiler/Lower/Abreast.cs) vectorizes independent loops on either CPU target in 32-byte chunks: 32×`u8`, 16×`u16`, 8×`u32`, or 4×`u64`.
+[Abreast](../src/compiler/abreast.puck) vectorizes independent loops on either CPU target in 32-byte chunks: 32×`u8`, 16×`u16`, 8×`u32`, or 4×`u64`.
 For searches, the first set bit in the exit mask selects the scalar resume index; an empty mask skips the chunk.
 
 ### 3.11 Functions that call themselves
