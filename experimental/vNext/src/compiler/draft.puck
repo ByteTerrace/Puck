@@ -59,6 +59,12 @@ export struct Draft {
 // asked for.
 const optional: u32 = 1
 
+// What it says of a sum that runs before it is asked for. It wraps, but whoever asks for it knows what was proved of it.
+const asked: u32 = 2
+
+/// Whether [step] gives the sum that it says and not only its low bits, wherever something is known of what it gives.
+export positional fn is_exact(step: Pir.Step) -> bool { return step.mode == .proved or step.mark == asked }
+
 /// Begins a function: what the last one held is gone.
 export positional fn begin(d: &Draft, to: &Edited.Written) {
   d.code.room.arena.reset(0)
@@ -208,7 +214,12 @@ export positional fn hoist(d: &Draft, region: u32) {
       continue
     }
     if (step.op == .add or step.op == .subtract) and d.code.type(d.code.result(at)).kind.is_integer() {
-      if step.mode == .proved { if let own = &d.code.steps.items[at] { own.mode = .wrap } }
+      if step.mode == .proved {
+        if let own = &d.code.steps.items[at] {
+          own.mode = .wrap
+          own.mark = asked
+        }
+      }
     }
     d.code.put_last(at, d.region)
   }

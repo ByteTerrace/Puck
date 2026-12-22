@@ -46,6 +46,7 @@ import Learned
 import Lists
 import Pages
 import Pir
+import Places
 import Records
 import Statements
 import Structs
@@ -274,17 +275,24 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   if not d.code.write(&to) { return }
   let row = &c.functions.items[at] else { return }
   row.calls = Pir.Span(at = calls, count = sat(c.calls.count - calls))
-  put(&c, own, u32(length(params)), &to)
+  put(&c, own, &to)
 }
 
-// Puts the code that [to] and the draft hold behind that of the functions before. It takes [params] numbers.
-positional fn put(c: &Checking.Checking, own: Checking.Function, params: u32, to: &Edited.Written) {
+// Puts the code that [to] and the draft hold behind that of the functions before.
+positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Written) {
   let m = &c.module
   let row = stack(Pir.Function)
   row = Pir.begin(of = &m)
   row.name = c.symbol(own.name)
-  for _k in 0..params { c.kept.push(&m.params, Pir.Param()) }
-  row.params.count = params
+  let first = m.params.count
+  for param in c.params_of(own.params) {
+    let is = c.row(param.type.type).is
+    let at = sat(m.params.count - first)
+    for nth in 0..Records.leaves(&c, param.type.type).count {
+      c.kept.push(&m.params, if nth == 0 then Places.behind(&c, is, sat(at + 1)) else Pir.Param())
+    }
+  }
+  row.params.count = sat(m.params.count - first)
   let gives = Records.leaves(&c, own.gives.type)
   for nth in 0..gives.count {
     let kind = (c.numbers.get(wrap(gives.at + nth)) else own.gives).kind

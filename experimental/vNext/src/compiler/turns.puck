@@ -134,6 +134,7 @@ export positional fn follows(c: &Checking.Checking, node: u32) -> bool {
   if not c.tries { return false }
   let place = Records.place(&c, c.target(node))
   let at = place.locals.at
+  if place.locals.count == 0 { return false }
   for k in 0..c.turn.merged.count {
     if c.merged.get(wrap(c.turn.merged.at + k)) != at { continue }
     if not (c.ended.get(wrap(c.turn.ended + k)) else Checking.End()).steady { return false }

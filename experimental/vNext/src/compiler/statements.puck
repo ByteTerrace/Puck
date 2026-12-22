@@ -15,6 +15,7 @@ import Kinds
 import Learned
 import Numbers
 import Pir
+import Places
 import Records
 import Operators
 import Turns
@@ -545,7 +546,9 @@ export positional fn declare(
 /// Makes a local like [like] for [values], with one more for each if its type is of several numbers.
 export positional fn stand(c: &Checking.Checking, like: Checking.Local, values: [u32]) -> u32 {
   var own = like
-  let is_several = c.row(like.type).is.form == .record
+  let form = c.row(like.type).is.form
+  let is_several = form == .record or form == .view or form == .reference
+  own.own = c.learned.new_name()
   let all = if is_several then Records.leaves(&c, like.type) else none
   if not is_several { own.value = values[0] else nowhere }
   own.parts = Pir.Span(at = wrap(c.locals.count + 1), count = all.count)
@@ -556,6 +559,7 @@ export positional fn stand(c: &Checking.Checking, like: Checking.Local, values: 
     own.type = one.type
     own.limits = one.limits
     own.value = values[nth] else nowhere
+    own.own = c.learned.new_name()
     c.kept.push(&c.locals, own)
   }
   return at
@@ -703,8 +707,14 @@ positional fn assign(c: &Checking.Checking, node: u32) {
   if Turns.follows(&c, node) { return }
   let to = Records.place(&c, c.target(node))
   let last = c.part(node, max(c.count(node), 1) - 1)
-  if to.locals.count == 0 or c.kind(last) == .Block {
-    c.stop(if c.kind(last) == .Block then "a value with `else`" else "places in memory", node)
+  if c.kind(last) == .Block {
+    c.stop("a value with `else`", node)
+    return
+  }
+  if to.locals.count == 0 {
+    let there = Expressions.located(&c, c.target(node))
+    if there.gives != .place or not there.writes { c.stop("not proved: a place that can be written", node) }
+    if c.goes_on() { Places.write(&c, there, Expressions.fitted(&c, last, Records.said(&c, there.type))) }
     return
   }
   if not to.changes {
