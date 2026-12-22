@@ -62,10 +62,42 @@ public sealed partial class Checker {
         return new HeldPlace(type, at, lives, Text(span), span);
     }
 
+    /// <summary>
+    /// Declares a population that lives while its block runs, as `var units: [Unit; ..=8]` in a tick: room on the stack, empty, reached through a
+    /// reference as a function reaches one that it is given. Its number is 0, and its names are of its own type, so that no name of another
+    /// population leads into it and none of it is kept: a field cannot have the type of a local, and a script keeps no reference over a `wait`.
+    /// </summary>
+    Statement? LocalPopulation(Syntax s, Syntax type, Token called, List<Variable> mine) {
+        var name = s.TextOf(called);
+        var made = Populated(type, name);
+        Ty kind = Ty.Unknown;
+        if (made is Ty.Population p) {
+            var bytes = Measure.Of(p.InMemory(), LayoutRule.State).Size;
+            if (s.Nodes.Any(x => !IsType(x.Kind) && x.Kind != SyntaxKind.Block)) {
+                Error("T048", s.Span, new("A population starts without members") { Help = "Add them after this line, with `add(...)`." }, Stand(s.Span, $"var {name}: {type.Text}"));
+            } else if (Waiting(p.Element)) {
+                Error("T048", type.Span, new($"`{p.Element}` has a script, so its population cannot be a local") {
+                    Note = "A script waits beyond the block in which the local lives.",
+                    Help = "Make it a field of `state`, or a member of a struct in the state.",
+                }, Stand(type.Span, "u32"));
+            } else if (bytes > 1 << 20) {
+                Error("R008", type.Span, new($"A local population of {bytes} bytes exceeds the 1048576-byte limit of the stack") { Help = "Make it smaller, or a field of `state`." }, Stand(type.Span, "u32"));
+            } else {
+                kind = Ty.View.Of(p, true);
+            }
+        }
+        var variable = new Variable(name, kind, VariableKind.Local, called.Span);
+        Introduce(variable);
+        mine.Add(variable);
+        if (kind.IsUnknown) return null;
+        flow.Assign(variable);
+        return Written(Whole(variable), new Build(kind, new Expr[] { new Buffer((int)Measure.Of(((Ty.Population)made).InMemory(), LayoutRule.State).Size) }));
+    }
+
     /// <summary>Refuses a population where only an array can stand.</summary>
     bool Elsewhere(Syntax s) {
         if (!IsPopulation(s)) return false;
-        Error("T048", s.Span, new("A population can only be a field of `state` or a member of a struct in it") {
+        Error("T048", s.Span, new("A population can only be a field of `state`, a member of a struct in it, or a local declared with `var`") {
             Help = "Use `[T; N]` for an array. A function gets the population `flock` as `of: flock`, or as `of: &flock` to change it.",
         }, Stand(s.Span, "u32"));
         return true;

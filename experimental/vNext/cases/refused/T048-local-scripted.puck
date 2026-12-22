@@ -1,0 +1,12 @@
+module Field
+struct Unit { hp: u32 = 1 }
+script heal(u: &Unit) {
+  wait 1
+  u.hp = 2
+}
+state { all: [Unit; ..=2] }
+tick {
+  // says T048 placeholder "cannot be a local"
+  var units: [Unit; ..=8]
+  all.add(Unit())
+}
