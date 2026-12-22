@@ -91,17 +91,31 @@ public sealed record InstallRecord {
     static IEnumerable<string> Indexed(string store) => Indexes.Select(i => Path.Combine(store, i)).Where(Directory.Exists)
         .SelectMany(i => Directory.EnumerateFiles(i, "*", SearchOption.AllDirectories).Where(f => Path.GetFileName(f).Length == 64).Select(f => Path.GetRelativePath(i, f))).Distinct();
 
+    static string NameOf(World w) => Path.Combine(w.Of.Maker.ToString(), w.Of.World.ToString());
+
+    /// <summary>Returns the file with the entries of the last save, which count even if they are not all in the index yet.</summary>
+    public static string RoundOf(string store) => Path.Combine(store, "round");
+
+    /// <summary>Decodes a round, or returns none for one that is missing or damaged. An entry without a newer checkpoint takes its world out of the index.</summary>
+    public static World[] Round(byte[]? bytes) => Whole(bytes, Math.Max(bytes?.Length ?? 0, 48)) && bytes.AsSpan(..16).SequenceEqual(new ByteWriter().Bytes(Hash.Tag("puck.round.v1")).Zeros(2).ToArray())
+        ? [.. bytes[16..^32].Chunk(World.Size).Select(e => World.Read(e)!)] : [];
+
     /// <summary>Reads the record of <paramref name="store"/> with every world of its index.</summary>
     public static InstallRecord Of(string store) {
         T Found<T>(T? one, string what) where T : class => one ?? throw new Refusal("REL17", $"No valid {what} found in `{store}`; restore it from a backup or restart with `--fresh`");
         var both = Files(store).Select(Bytes).ToArray();
-        var worlds = Indexed(store).Select(name => Indexes.Select(i => Bytes(Path.Combine(store, i, name))).ToArray() is var copies ? Found(World.Newest(copies[0], copies[1]), $"index entry `{name}`") : null!);
+        var round = Round(Bytes(RoundOf(store))).ToDictionary(NameOf, StringComparer.Ordinal);
+        var worlds = Indexed(store).Union(round.Where(r => !r.Value.Newer.IsZero).Select(r => r.Key)).Select(name => {
+            var copies = Indexes.Select(i => Bytes(Path.Combine(store, i, name))).ToArray();
+            var last = round.GetValueOrDefault(name);
+            return World.Newest(copies[0], copies[1]) is { } held && held.Number >= (last?.Number ?? 0) ? held : Found(last, $"index entry `{name}`");
+        }).Where(w => w != round.GetValueOrDefault(NameOf(w)) || !w.Newer.IsZero);
         return Found(Newest(both[0], both[1]), "install record") with { Worlds = worlds.OrderBy(w => w.Of.Family, StringComparer.Ordinal).ThenBy(w => w.Of.Nonce, StringComparer.Ordinal).ToArray() };
     }
 
     /// <summary>Makes <paramref name="store"/> hold this record and an index of these worlds alone. Copies that are equal already stay.</summary>
     public void Write(string store) {
-        foreach (var gone in Indexed(store).Except(Worlds.Select(w => Path.Combine(w.Of.Maker.ToString(), w.Of.World.ToString()))).ToArray()) {
+        foreach (var gone in Indexed(store).Except(Worlds.Select(NameOf)).ToArray()) {
             foreach (var index in Indexes) File.Delete(Path.Combine(store, index, gone));
         }
         foreach (var (file, bytes) in Files(store).Select(f => (f, Encode())).Concat(Worlds.SelectMany(w => w.Files(store).Select(f => (f, w.Encode()))))) {
@@ -109,5 +123,6 @@ public sealed record InstallRecord {
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             File.WriteAllBytes(file, bytes);
         }
+        File.Delete(RoundOf(store));
     }
 }

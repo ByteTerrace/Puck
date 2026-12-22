@@ -111,6 +111,17 @@ A change of one world writes its entry and no other, and nothing limits how many
 the 64 zeros and then those under each world that it runs, so a world whose maker does not run costs it nothing.
 An entry whose identity gives another path counts as damaged.
 
+All entries that one save changes are first in one file, `<store>/round`. [Moving it there](#installed-worlds-and-replays)
+is the moment from which the save counts:
+
+```
+off    field
+0      bytes[16] tag             "puck.round.v1", zero-padded
+16     bytes[296] each           the new entry of a world, up to 4,096 of them; one whose newer is zero takes its world out
+                                 of the index
+...    D digest                  SHA-256 of every byte before it
+```
+
 What follows holds for the record and for every entry. Verify the trailing digest before interpreting any version. Choose the higher record number.
 If equal numbers still disagree under lock, refuse both (`REL17`). A missing or damaged copy
 leaves the other usable. Rewrite both on the next change. A failed size query, incomplete read
@@ -138,8 +149,8 @@ system, and on Windows, each file is flushed by itself.
 
 ### Replacing the record
 
-Steps 2 and 3 are those of the install record. [An entry of the index](#installed-worlds-and-replays) is replaced by moving new
-copies into its place.
+Steps 2 and 3 are those of the install record. [An entry of the index](#installed-worlds-and-replays) has the file
+`round` behind it, so both of its copies are written in place without a wait between them.
 
 1. Take locks in order. Hold `open` shared ([channel §4](channel.md)), then `trial` if needed (nonblocking), then
    `lock` for a single change. Under `lock`, compare the record's number and digest with those of the copy used to prepare the
@@ -182,8 +193,8 @@ Never evict a device identity.
 
 A [child](input.md#a-question-that-starts-a-world) joins the index on its
 first checkpoint and boots under its maker’s lock. Skip it during maker
-replay. `host.forget` removes both copies of its entry and, once that is on
-the disk, this process’s saves of it.
+replay. It leaves with the save in which its maker no longer waits for it,
+and this process’s saves of it go then.
 
 Hold `worlds/<WorldId>` for the process lifetime. Allow 0.5 s total for all worlds, skip those held elsewhere and
 exit 3 if all are held. Other lock errors log a warning and the world runs. Retry a missing lock before each
@@ -194,17 +205,28 @@ acquiring the worlds so a previous process's final save reaches the boot record.
 Attempt periodic saves once a minute for device worlds. Capture one instant
 across worlds. The first tick to modify an uncopied page must copy it first.
 
-1. Write the snapshots, checkpoints and both new copies of every entry beside
-   their places. Wait once until all are on the disk.
-2. Under `lock`, move in each entry whose old one still names what the new one
-   continues. Wait once more. Repeat for entries that another process changed.
-3. Delete the saves that no entry names. If the second wait failed keep them,
-   since a power cut can bring an old entry back.
+1. End the last save, as a launch does (below). A `round` that this process
+   wrote and ended stays, for the next one takes its place.
+2. Write the snapshots, the checkpoints and the new `round` beside their places.
+   Wait once until all are on the disk, and with them the entries of the last save.
+3. Under `lock`, compare each entry with the one that the new one follows. If
+   another process changed one, begin again. Otherwise move `round` into its
+   place and wait for that. Now the save counts, for all its worlds.
+4. Write both copies of each entry, or remove those of a world that leaves.
+5. Delete the saves that no entry names. If the wait of step 3 failed, leave the
+   index as it is and keep them, since a power cut can bring the save before back.
 
-A kill in step 2 can leave different instants on disk, so
-[resume](input.md#4-lease-and-checkpoint) must reconcile them.
+A launch ends the last save before it reads the index, and so does the last save
+of a run. Under `lock`, put `round` on the disk, write each entry again that has no
+higher number in the index, wait, and delete `round`. A kill or a power cut at any
+point leaves all worlds at one save, and whoever comes next goes on from there.
+If `round` itself is damaged, as on a disk that reports a write too early, log it
+(`REL17`), delete it, and go on with the entries that the index has.
+
+If one world cannot be saved, no world of that save is. A world whose entry another
+process took (`REL34`) and one without its lock in the last save drop out alone.
 A failure leaves play running. Warn once until success. An arena that exceeds
-the saves pool waits for clean exit. Quit withdraws a save before step 2,
+the saves pool waits for clean exit. Quit withdraws a save before step 3,
 finishes one that is in it, and checkpoints afresh.
 
 Remove only saves of this process, and only once two newer checkpoints continue them and the synced record no longer
@@ -212,7 +234,7 @@ names them. Remove the checkpoint before its snapshot. A kill between steps leav
 something missing. A held file waits for the next save.
 
 On clean exit the node saves each ticked device world in the same way (`NOD18` if a checkpoint is not stored, `REL23` if
-its entry is not changed). Nothing withdraws this save, and a checkpoint that no entry takes stays in the store. An entry
+the index is not changed). Nothing withdraws this save, and a checkpoint that no entry takes stays in the store. An entry
 gets its three names together. Boot offers the newer and older names.
 
 | Resumed from | newer, older, aside |

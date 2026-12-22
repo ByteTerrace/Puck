@@ -195,9 +195,14 @@ fn publish(was: &Records.Record, text: [u8], m: &Release.Manifest, name: [u8; 32
 
 /// Lists the worlds of the index that run by themselves into `to`, once each world family listed in manifest `text` has
 /// one there or is in `plays`. Makes those that are missing. Existing worlds keep their random nonces. Return the pages
-/// with `Records.drop`. Logs the refusal with `after` appended and returns `false` if the index cannot be read or
-/// changed or if `Os.random` fails.
+/// with `Records.drop`. First ends the last save, which can have been cut short. Logs the refusal with `after` appended
+/// and returns `false` if the index cannot be read or changed or if `Os.random` fails.
 export fn give_worlds(text: [u8], plays: &[Replays.Play], after: [u8], to: &Records.List) -> bool {
+  let ended = Records.finish_round(keeps = false)
+  if ended != .whole {
+    let _ = Records.refuse_index(found = ended, name = &to.name)
+    return false
+  }
   if not list(to = &to) { return false }
   if give(worlds = to.worlds, text = text, plays = &plays, after = after, make = false) { return true }
   // Another copy of the game can start at the same time, and only one may make the world of a family: look again under
