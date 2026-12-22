@@ -206,6 +206,8 @@ namespace Puck.Compiler {
             readonly List<UInt128> numbers = [];
             readonly List<Past> distances = [];
             readonly List<Filled> fillers = [];
+            /// <summary>The instruction of each step.</summary>
+            internal readonly List<Instr> Instructions = [];
             readonly List<Marked> marks = [default];
             /// <summary>The instruction of each mark but the first, and the function that it stands in.</summary>
             internal readonly List<(Instr Step, string In)> Marks = [];
@@ -274,6 +276,7 @@ namespace Puck.Compiler {
 
             void Add(Function f) {
                 var own = new Rows(f, this);
+                Instructions.AddRange(own.instructions);
                 Param Said(Value v, int k) {
                     var (holds, behind) = (k < f.Holds.Count ? f.Holds[k] : default, k < f.Behind.Count ? f.Behind[k] : null);
                     return new() { Binding = Binding(f.ParamBindings[k]), Holds = (uint)holds.Bytes, Times = holds.Times is { } n ? own.Used(n) : uint.MaxValue, Behind = Shape(behind) };

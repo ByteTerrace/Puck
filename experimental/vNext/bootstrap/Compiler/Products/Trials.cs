@@ -511,10 +511,12 @@ public sealed class Trials {
         public long Most { get; init; } = 10_000_000;
         public bool Exceeded => interpreter.Steps < 0;
 
-        /// <param name="calling">Told of each call that the code makes, with its arguments.</param>
-        public Runner(Module code, string name, IReadOnlyList<Ty> takes, Action<string, BigInteger[][]>? calling = null) {
+        /// <param name="asked">The function of whose calls <paramref name="calling"/> is told, with their arguments.</param>
+        public Runner(Module code, string name, IReadOnlyList<Ty> takes, string? asked = null, Action<BigInteger[][]>? calling = null) {
             (this.name, arguments) = (name, new Arguments(takes));
-            interpreter = new Interpreter(code, new byte[arguments.Size]) { MemoryBase = Base, Calling = calling };
+            interpreter = new Interpreter(code, new byte[arguments.Size]) {
+                MemoryBase = Base, Watched = name => name == asked, Calling = calling is null ? null : (_, args) => calling(args),
+            };
         }
 
         /// <summary>Returns how the block fails on an input, or null if it holds.</summary>

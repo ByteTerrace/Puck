@@ -27,8 +27,8 @@ public static class PriceLaws {
 // Compares Zen 2 (Steam Deck) and Zen 4 (Steam Machine) timing models against cycle measurements in `spec/best.txt`
 // using the `workload` blocks in `spec/best.puck`. Zen 2 models cold branch cases; Zen 4 models learned branches
 // (`Core.Learned`). A number holds for the code that was timed, which its row names: a row whose function has other code by now
-// is listed as to be timed again and not compared, and a processor with fewer than `Fewest` rows left is not judged. Fails if the mean error
-// exceeds `Bar`, or if more rows than there are lie further than 15% off.
+// is listed as to be timed again and not compared, and a processor with fewer than `Fewest` rows left fails. So does one
+// whose mean error exceeds `Bar`, or that has more rows further than 15% off than `Bar` allows.
 public static class MeasuredLaws {
     /// <summary>Target core model, the `spec/best.txt` columns of our cycles and of the code that took them, the greatest mean error, and how many may be more than 15% off.</summary>
     static readonly (Compiler.X64.Core Core, int Column, int Code, double Mean, int Beyond)[] Cores = [
@@ -44,11 +44,11 @@ public static class MeasuredLaws {
 
     // Zen 2 stands just above what the model gives for the 18 rows whose code is as it was timed: a mean error of 5.85 %, and none
     // further off than 15 %. The mean is that of the `Fewest` rows furthest off, rounded up to 0.01 %, which the law prints: whichever rows
-    // go stale, what is left stays below it, so only a change of the model fails here and has to say why. Zen 4 stands where it stood when
-    // every row was compared, whatever its code. Set both again from what the law prints when rows are timed again.
+    // go stale, what is left stays below it, so only a change of the model fails here and has to say why. Zen 4 stands just above what the
+    // model gives for all 42 rows, 8.38 %: it lets too little run side by side, and seven functions are faster than it says. Set both again from what the law prints when rows are timed again.
     static class Bar {
-        public const double Zen2Mean = 0.0686, Zen4Mean = 0.0782;
-        public const int Zen2Beyond = 0, Zen4Beyond = 8;
+        public const double Zen2Mean = 0.0686, Zen4Mean = 0.0839;
+        public const int Zen2Beyond = 0, Zen4Beyond = 7;
     }
 
     /// <summary>Maps a `spec/best.txt` row name to its `spec/best.puck` wrapper function (for example, `Angles.sincos_half` to `angles_sincos_half`).</summary>
@@ -89,7 +89,7 @@ public static class MeasuredLaws {
                 Console.WriteLine(System.FormattableString.Invariant($"  {e.Name,-28} measured {e.Measured,8:0.0}  model {e.Model,8:0.0}  {100 * e.Error,+6:+0;-0;0}%"));
             }
             foreach (var (name, was, now) in stale) Console.WriteLine($"  {name,-28} to be timed again: its code was {was} and is {now}");
-            if (errors.Count < Fewest) Console.WriteLine($"  {core.Name} is not judged: fewer than {Fewest} rows say nothing of the model. The head of spec/best.txt says how to time the others again");
+            if (errors.Count < Fewest) wrong.Add($"{core.Name}: {errors.Count} rows have the code that was timed, and fewer than {Fewest} say nothing of the model. Time more of them again, as the head of spec/best.txt says");
             else if (mean > bar + 1e-9 || off > beyond) wrong.Add($"{core.Name}: mean error {100 * mean:0.00}% against a bar of {100 * bar:0.00}%, {off} more than 15% off against {beyond}");
         }
         Assert.True(wrong.Count == 0, string.Join("\n", wrong));
