@@ -255,6 +255,58 @@ export positional fn sink(d: &Draft, from: u32, reads: [u32]) {
   }
 }
 
+// The most steps that [defer] moves.
+const most_deferred: u32 = 32
+
+/// Puts the steps that work out [value] behind all others, as far as they do nothing else, cannot fail and claim
+/// nothing of a sum. Only steps from the number [from] on move, and only those that none reads that stays.
+export positional fn defer(d: &Draft, from: u32, value: u32) {
+  let code = &d.code
+  let moved = stack([u32; most_deferred])
+  var count: u32 in 0..=most_deferred = 0
+  // A step has a greater number than those that make what it reads.
+  var own = code.steps.count
+  while own > from and count < most_deferred bound nowhere {
+    own -= 1
+    let result = code.result(own)
+    if result == nowhere or code.place(own).region == nowhere or not is_pure(code.step(own)) { continue }
+    let is_asked = result == value or any(for nth in 0..count { reads(&d, moved[nth], result) })
+    if not is_asked or stays(&d, from, result, moved[0..count]) { continue }
+    moved[count] = own
+    count += 1
+  }
+  for nth in 0..count {
+    let one = moved[count - 1 - nth]
+    code.remove(one)
+    code.put_last(one, d.region)
+  }
+}
+
+// Whether a step like [step] can as well run later, or not at all.
+positional fn is_pure(step: Pir.Step) -> bool {
+  let op = step.op
+  let is_sum = op == .add or op == .subtract or op == .multiply or op == .shift_left
+  return Edited.is_expression(op)
+      and op != .divide
+      and op != .remainder
+      and op != .root
+      and op != .lookup
+      and (step.mode == .wrap or not is_sum)
+}
+
+positional fn reads(d: &Draft, at: u32, value: u32) -> bool {
+  return any(for one in d.code.reads(at) { one == value })
+}
+
+// Whether a step from the number [from] on that is none of [moved] reads [value].
+positional fn stays(d: &Draft, from: u32, value: u32, moved: [u32]) -> bool {
+  for at in from..d.code.steps.count {
+    if d.code.place(at).region == nowhere or not reads(&d, at, value) { continue }
+    if not any(for one in moved { one == at }) { return true }
+  }
+  return false
+}
+
 // Whether the step [at] is a call, reads or writes memory or has regions.
 positional fn works(d: &Draft, at: u32) -> bool {
   let step = d.code.step(at)

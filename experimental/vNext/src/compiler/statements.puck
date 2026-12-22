@@ -999,6 +999,7 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
   let first = c.first(of)
   let value = c.part(of, sat(c.count(of) - 2))
   let from = c.checks.count
+  let mark = c.draft.code.steps.count
   c.asked = false
   var own = Checking.Valued(node = node, is_said = true)
   if c.kind(of) == .Assign {
@@ -1026,16 +1027,23 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
     if not c.goes_on() { return }
   }
   if own.type.type == 0 { own.type = Expressions.said_of(found) }
+  if own.there.gives == .place and c.checks.count > from {
+    // What reads memory or may not fit stands before the address, and the rest of the value behind it.
+    c.draft.defer(mark, own.there.value)
+    let one = Lanes.opened(&c, found)
+    if one.gives == .value { c.draft.defer(mark, one.value) }
+    if found.gives == .number { found.after = c.draft.here() }
+  }
   if c.checks.count > wrap(from + 1) and own.there.gives == .nothing and not is_simple(&c, node) {
     // One block for all of them.
     found.range = c.range(found)
     Records.reach(&c, found)
     let kept = Elses.back(&c, from)
     let all = Gathers.gathered(&c, from, found, Checking.Found(), true)
-    let mark = c.learned.mark()
+    let known = c.learned.mark()
     Elses.require(&c, all.there)
     c.learned.again(&c.draft, kept)
-    if let one = &c.checks.items[from] { one.mark = mark }
+    if let one = &c.checks.items[from] { one.mark = known }
     found = all.value
   }
   own.found = found

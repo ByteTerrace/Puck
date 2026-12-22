@@ -2467,6 +2467,24 @@ positional fn again(c: &Checking.Checking, found: Checking.Found) -> Checking.Fo
   return own
 }
 
+// [found], taken anew out of its vector if it is a lane that a step from the number [from] on gives.
+positional fn lane_again(c: &Checking.Checking, found: Checking.Found, from: u32) -> Checking.Found {
+  let maker = c.draft.code.maker(found.value)
+  let row = c.draft.code.step(maker)
+  if found.gives != .value or row.op != .extract or maker < from { return found }
+  let step = Pir.Step(op = .extract, number = row.number)
+  var own = found
+  own.value = c.draft.put(
+    step,
+    [c.draft.code.read_at(maker, 0)],
+    Pir.single(kind = found.kind),
+    c.range(found),
+    c.labels.t,
+  )
+  own.after = c.draft.here()
+  return own
+}
+
 // The same in the type that it has, of which all that it may be is a u64. Its sums may leave the type of their operands
 // if they are [exact].
 positional fn uncounted(c: &Checking.Checking, node: u32, exact: bool) -> Checking.Found {
@@ -2577,6 +2595,7 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
   let all = seen(&c, c.part(node, 0))
   if not c.goes_on() { return Checking.Found() }
   let index = c.part(node, 1)
+  let steps = c.draft.code.steps.count
   let given = uncounted(&c, index, true)
   var nth = Operators.turn(&c, given, .u64)
   if not c.goes_on() { return nth }
@@ -2584,7 +2603,7 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
   if not Places.is_inside(&c, nth, 1, all.length) {
     if c.fails {
       Elses.compare(&c, .less, nth, all.length)
-      nth = Operators.turn(&c, again(&c, given), .u64)
+      nth = Operators.turn(&c, lane_again(&c, again(&c, given), steps), .u64)
     } else {
       let _ = c.unproved(.index_within_its_view, nth, index)
     }
