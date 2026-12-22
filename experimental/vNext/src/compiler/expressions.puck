@@ -24,6 +24,7 @@ import Lanes
 import Leads
 import Learned
 import Limbs
+import Longs
 import Natives
 import Numbers
 import Opens
@@ -65,6 +66,7 @@ positional fn found_at(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   // What stops deep in a step does not know of which node that is.
   if not c.goes_on() and c.where == 0 { c.where = node }
   if found.gives == .parts and not want.several { return never(&c, .structs_where_numbers_stand, node) }
+  if not want.is_sum and Longs.is_one(&c, found) { return never(&c, .more_than_256_bits, node) }
   if found.kind == .ptr and not c.is_raw and c.row(found.type).is.form == .plain {
     return never(&c, .raw_module_around_an_address, node)
   }
@@ -92,7 +94,7 @@ positional fn nested(
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   let kind = c.kind(node)
   var want = asked
-  if want.room == .sums and kind != .Name and kind != .Group and kind != .Binary { want.room = .word }
+  if kind != .Name and kind != .Group and kind != .Binary { want.is_sum = false }
   if kind == .Number { return literal(&c, node) }
   if kind == .Name { return named(&c, node, want) }
   if kind == .Group and c.count(node) == 1 { return expression(&c, c.part(node, 0), want) }
@@ -217,7 +219,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     )
     if local.low == nowhere { return found }
     let is_small = c.draft.code.type(local.low).kind.bytes() <= 16
-    if want.exact and want.room == .word and is_small and found.kind.bytes() > 16 {
+    if want.exact and not want.is_wide and not want.is_sum and is_small and found.kind.bytes() > 16 {
       return never(&c, .more_than_128_bits, node)
     }
     return if want.exact then found else deferred(&c, local, found, node)
@@ -622,7 +624,7 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   var own = want
   own.several = true
   own.exact = want.exact and sign(text).carries
-  if own.room == .sums and op != .add and op != .subtract and op != .multiply { own.room = .word }
+  own.is_sum = want.is_sum and (op == .add or op == .subtract or op == .multiply)
   // The limits of the place are those of the whole and not of its operands.
   if own.kind.is_integer() { own.type = c.plain(own.kind) }
   let one = expression(&c, left, own)
@@ -746,7 +748,7 @@ positional fn filled(c: &Checking.Checking, type: Pir.Type, node: u32) -> Checki
 }
 
 positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32, node: u32) -> Checking.Found {
-  var want = Checking.Want(exact = true, room = .sums, several = op == .equal or op == .unequal)
+  var want = Checking.Want(exact = true, is_sum = true, several = op == .equal or op == .unequal)
   let optional = max(kept_type(&c, left), kept_type(&c, right))
   if optional != 0 {
     if not want.several { return never(&c, .values_that_have_an_order, node) }
@@ -2968,8 +2970,13 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
     }
     return never(&c, .value_of_the_type_of_its_place, node)
   }
-  let room: Checking.Room = if to.kind.bytes() > 16 then .all else if c.fails then .sums else .word
-  let want = Checking.Want(type = to.type, kind = to.kind, exact = to.kind.is_integer(), room = room)
+  let want = Checking.Want(
+    type = to.type,
+    kind = to.kind,
+    exact = to.kind.is_integer(),
+    is_wide = to.kind.bytes() > 16,
+    is_sum = c.fails,
+  )
   let found = expression(&c, node, want)
   if c.kind(inner) == .Instead and c.goes_on() and not is_same(&c, found.type, to.type) {
     return never(&c, .else_in_another_type, node)
@@ -3278,12 +3285,14 @@ positional fn alone(c: &Checking.Checking, node: u32, to: Checking.Said) -> Chec
   if to.kind != .none or c.kind(inner) != .Binary or not sign(c.own(inner)).carries { return strict(&c, node, several) }
   let kind = widest(&c, node).kind
   if not kind.is_integer() or not is_of_one(&c, node, kind) { return strict(&c, node, several) }
-  let found = strict(&c, node, Checking.Want(exact = true, room = .sums))
+  let found = strict(&c, node, Checking.Want(exact = true, is_sum = true))
   if Numbers.is_bare(found) { return Numbers.settled(&c, found, .i32, node) }
   let full = Bounds.full(kind)
-  if is_sum(&c, node) and not c.range(found).within(full) {
+  let is_long = Longs.is_one(&c, found)
+  if is_sum(&c, node) and (is_long or not c.range(found).within(full)) {
     return never(&c, .type_for_a_sum_with_else, node)
   }
+  if is_long { return Longs.fitted(&c, found, kind, node) }
   return Operators.into(&c, Elses.within(&c, found, full), kind)
 }
 

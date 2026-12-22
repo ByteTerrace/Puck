@@ -182,7 +182,11 @@ export positional fn absolute(
 export positional fn told(c: &Checking.Checking, of: Builtins.BuiltIn, kind: Kinds.Kind, node: u32) -> Checking.Found {
   if not kind.is_integer() { return never(&c, .ends_of_other_types, node) }
   // Its greatest number is more than any that is worked with here.
-  if kind == .u256 and of.op == .greatest { return never(&c, .more_than_128_bits, node) }
+  if kind == .u256 and of.op == .greatest {
+    if c.function == Pir.nowhere { return never(&c, .more_than_256_bits, node) }
+    let what = Operators.Made(op = .complement, range = Bounds.between(greatest(i256) - 1, greatest(i256)))
+    return Operators.work(&c, what, c.number(kind, 0, c.draft.here()), Checking.Found())
+  }
   let full = Bounds.full(kind)
   let number = if of.does == .bits then 8 * i256(kind.bytes()) else if of.op == .least then full.low else full.high
   return c.number(.none, number, c.draft.here())

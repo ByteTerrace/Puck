@@ -196,7 +196,10 @@ positional fn again_worked(l: &Learned, d: &Draft.Draft, value: u32) -> Bounds.R
   } else if step.operands.count == 2 and step.mode == .proved and is_whole(&d, value) and is_sum(step.op) {
     let a = again_worked(&l, &d, first) else { return known.range }
     let b = again_worked(&l, &d, d.code.read_at(at, 1)) else { return known.range }
-    if (step.op != .divide and step.op != .remainder) or b.excludes_zero() { made = Bounds.result(step.op, a, b) }
+    if (step.op != .divide and step.op != .remainder) or b.excludes_zero() {
+      let kind = d.code.type(value).kind
+      made = Bounds.made(step.op, a, kind, b, kind)
+    }
   }
   let now = known.range.meet(made)
   l.set(&d, value, now)
