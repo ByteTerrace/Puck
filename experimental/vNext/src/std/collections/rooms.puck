@@ -19,6 +19,7 @@
 /// cannot import this module.
 module Rooms
 import Arenas
+import Bits
 import Memory
 import Lists
 import Maps
@@ -107,16 +108,12 @@ export fn insert(to: &Lists.List(T), index: u32, item: T, from: &Memory.Source) 
 }
 
 /// Makes the room of `of` hold `least` numbers at least, in new room from `from` where its own is too small. Returns
-/// `false`, and changes nothing, if there is none or `least` is more than 1,610,612,736, which the largest room holds.
-export fn reserve_numbers(of: &Maps.Index, least: u64, from: &Memory.Source) -> bool {
-  if least <= Maps.capacity(slots = of.slots) { return true }
-  if least > 1610612736 { return false }
-  var slots: u64 in 16..=1 << 31 = first_slots
-  for k in 0..27 {
-    if slots - slots / 4 >= least { break }
-    slots = min(slots * 2, 1 << 31)
-  }
+/// `false`, and changes nothing, if there is none.
+export fn reserve_numbers(of: &Maps.Index, least: u64 in 0..=Maps.most, from: &Memory.Source) -> bool {
   let before = of.slots
+  if least <= Maps.capacity(slots = before) { return true }
+  // The least power of two of which three quarters are enough.
+  let slots = Bits.ceil_power_of_two(x = max((least * 4 + 2) / 3, first_slots))
   let more = room([u64; slots], &from) else { return false }
   if not Maps.move_into(of = &of, room = more) { return false }
   if length(before) != 0 { let _ = room([u64; 0], &from, before) }
@@ -124,38 +121,86 @@ export fn reserve_numbers(of: &Maps.Index, least: u64, from: &Memory.Source) -> 
 }
 
 /// Puts `number` into the index by `hash`, in larger room from `from` where its own is full. Like `Maps.insert` it does
-/// not look for a key that is there already: call `Maps.find` first. Returns `false`, and changes nothing, if there is
-/// no room.
+/// not look for a key that is there already. Returns `false`, and changes nothing, if there is no room.
 export fn put_number(into: &Maps.Index, hash: u64, number: u32 in 0..=Maps.most, from: &Memory.Source) -> bool {
-  if Maps.insert(into = &into, hash = hash, number = number) { return true }
-  if not reserve_numbers(of = &into, least = (into.count + 1) * 2, from = &from) { return false }
-  return Maps.insert(into = &into, hash = hash, number = number)
+  return find_or_insert(into = &into, hash = hash, number = number, same = (_) { false }, from = &from) != none
+}
+
+/// Finds or puts in a number as `Maps.find_or_insert` does, in larger room from `from` where that of the index is full.
+/// Returns `none`, and changes nothing, if there is none.
+export fn find_or_insert(
+  into: &Maps.Index,
+  hash: u64,
+  number: u32 in 0..=Maps.most,
+  same: fn(number: u32) -> bool,
+  from: &Memory.Source,
+) -> u32? {
+  if let found = Maps.find_or_insert(into = &into, hash = hash, number = number, same = same) { return found }
+  let least = min((into.count + 1) * 2, Maps.most)
+  if not reserve_numbers(of = &into, least = least, from = &from) { return none }
+  return if Maps.insert(into = &into, hash = hash, number = number) then number else none
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  Arenas.over(of = &arena, room = stack([u8; 4096]))
+  let index = stack(Maps.Index)
+  for i in 0..80u32 {
+    let key = i % 40
+    find_or_insert(into = &index, hash = hash(key), number = i, same = (n) { n == key }, from = &arena.source) == key
+  }
+  index.count == 40
 }
 
 /// Gives `key` the value `value` as `Maps.put` does, in more room from `from` where that of the map is full. Returns
 /// `false`, and changes nothing that the map holds, if there is none.
 export fn put(into: &Maps.Map(K, V), key: K, value: V, from: &Memory.Source) -> bool where K in zeroed, V in zeroed {
+  return update(into = &into, key = key, first = value, next = (_) { value }, from = &from)
+}
+
+/// Gives `key` what `next` makes of its value as `Maps.update` does, in more room from `from` where that of the map is
+/// full. Returns `false`, and changes nothing that the map holds, if there is none.
+///
+///     if not Rooms.update(into = &counts, key = word, first = 0, next = (n) { sat(n + 1) }, from = &from) { return none }
+export fn update(
+  into: &Maps.Map(K, V),
+  key: K,
+  first: V,
+  next: fn(was: V) -> V,
+  from: &Memory.Source,
+) -> bool where K in zeroed, V in zeroed {
+  let at = find_or_put(into = &into, key = key, first = first, from = &from) else { return false }
+  let entries = into.entries.items
+  entries[at].value = next(was = entries[at].value) else { return false }
+  return true
+}
+
+/// Returns the place of `key` as `Maps.find_or_put` does, in more room from `from` where that of the map is full.
+/// Returns `none`, and changes nothing that the map holds, if there is none.
+export fn find_or_put(
+  into: &Maps.Map(K, V),
+  key: K,
+  first: V,
+  from: &Memory.Source,
+) -> u32? where K in zeroed, V in zeroed {
+  if let at = Maps.find_or_put(into = &into, key = key, first = first) { return at }
   let (used, held) = (into.entries.count, into.index.count)
-  let indexed = held < Maps.capacity(slots = into.index.slots)
-  if used < length(into.entries.items) and indexed { return Maps.put(into = &into, key = key, value = value) }
-  // `Maps.put` closes the gaps. Where they are fewer than a quarter it would soon have to do so again.
-  let gaps = used - min(held, used)
-  if (not indexed or gaps * 4 < used or used == 0) and not Maps.contains(of = &into, key = key) {
-    if not indexed and not reserve_numbers(of = &into.index, least = (held + 1) * 2, from = &from) { return false }
-    if gaps * 4 < used or used == 0 {
-      if not reserve(of = &into.entries, least = used + 1, from = &from) { return false }
-    }
+  if held >= Maps.capacity(slots = into.index.slots) {
+    if not reserve_numbers(of = &into.index, least = min((held + 1) * 2, Maps.most), from = &from) { return none }
   }
-  return Maps.put(into = &into, key = key, value = value)
+  // `Maps.put` closes the gaps. Where they are fewer than a quarter it would soon have to do so again.
+  if used == held or (used - held) * 4 < used { let _ = reserve(of = &into.entries, least = used + 1, from = &from) }
+  if not Maps.put(into = &into, key = key, value = first) { return none }
+  let at: u32 = into.entries.count - 1 else { return none }
+  return at
 }
 
 example {
   let arena = stack(Arenas.Arena)
   Arenas.over(of = &arena, room = stack([u8; 4096]))
   let map = stack(Maps.Map(u32, u32))
-  for i in 0..60u32 { put(into = &map, key = i, value = i * 3, from = &arena.source) }
-  for i in 0..60u32 {
-    let found = Maps.get(of = &map, key = i) else { return }
-    found == i * 3
+  for i in 0..120u32 {
+    update(into = &map, key = i % 60, first = i * 3, next = (was) { sat(was + 1) }, from = &arena.source)
   }
+  for i in 0..60u32 { Maps.get(of = &map, key = i) == i * 3 + 2 }
 }
