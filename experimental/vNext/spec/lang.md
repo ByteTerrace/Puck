@@ -1321,7 +1321,7 @@ tick {
 
 - `duel` is a world like any other, whose exported script or function gets one question. `duels[i].waits` is true while that
   world runs. Its last tick is the one that answers.
-- It has state and [dice](#random-numbers) of its own, and is saved with the world that asked. The same dice start the same worlds.
+- It has state and [random sources](#random-numbers) of its own, and is saved with the world that asked. The same seed starts the same worlds.
 - `port floor from hall.floor` in `duel` reads the hall that started it. It cannot ask that hall: return what the hall needs to know.
 - A started world can start others. `duel` itself does not run, and a port without `new` cannot name it (`W015`).
 - A node has room for 120 worlds. If it is full, the question waits until one ends.

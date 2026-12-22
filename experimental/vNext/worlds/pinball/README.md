@@ -16,9 +16,9 @@ The left panel shows the round score, best completed score and balls including t
 Each command replaces the pinball save. The seed is hexadecimal. Each run covers 600 seconds at 60 ticks per second, including the plunger and pauses.
 
 ```powershell
-puckc run worlds/pinball --fresh --ticks 36000 --dice 1
-puckc run worlds/pinball --fresh --ticks 36000 --dice 2
-puckc run worlds/pinball --fresh --ticks 36000 --dice 3
+puckc run worlds/pinball --fresh --ticks 36000 --seed 1
+puckc run worlds/pinball --fresh --ticks 36000 --seed 2
+puckc run worlds/pinball --fresh --ticks 36000 --seed 3
 ```
 
 `Eclipse.totals[0]` watches position and speed, predicts two ticks ahead and chooses one flipper per ball. `totals[1]` presses both flippers for eight ticks out of every 24. They alternate three-ball rounds. Both use the same input path and draw a pull of 10 to 60 ticks. Only the demonstration uses the seed to choose a pull.

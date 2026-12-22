@@ -6,7 +6,7 @@ namespace Puck.Compiler;
 /// <summary>Command-line entry point for <c>puckc</c>.</summary>
 public static class Program {
     const string Usage = """
-        puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--cores k] [--dice d] [--frames]
+        puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--cores k] [--seed s] [--frames]
                                                   [--end low]
                                                   Play the worlds of these paths together and watch edits. --headless
                                                   plays without a window until Ctrl+C. --ticks n advances the fastest
@@ -15,15 +15,15 @@ public static class Program {
                                                   --cores k lets a tick use at most k cores (1 to 64). They change its
                                                   time and never its result.
                                                   Resume from <dir>/run/<world>[+<world>...].
-                                                  --fresh replaces that save. Use --fresh --dice d to repeat a seed
+                                                  --fresh replaces that save. Use --fresh --seed s to repeat a run
                                                   (1 to 32 hex digits). --frames includes healthy 300-frame reports.
                                                   --end low runs the code that every processor can run,
                                                   also where this one has code of its own.
-        puckc why <path> <instance.field> --tick n [--dice d] [--deeper] [--against <dice|path>]
+        puckc why <path> <instance.field> --tick n [--seed s] [--deeper] [--against <seed|path>]
                   [--recording <file>] [--world <name>] [--out <dir>]
         puckc why <path> [--recording <file>] [--world <name>] [--out <dir>]
                                                   Explain the last assignment and the values that led to it.
-                                                  Play from a save, from the start with --dice, or with recorded inputs.
+                                                  Play from a save, from the start with --seed, or with recorded inputs.
                                                   --against finds the first difference in that field through tick n.
                                                   Without a field, tell why the world stopped: the tick that failed, its line
                                                   and the values there.
@@ -151,7 +151,7 @@ public static class Program {
         var each = false;
         var say = false;
         var most = 24;
-        var (fresh, frames, headless, dice, listing, upper, weave, low) = (false, false, false, (string?)null, false, false, false, false);
+        var (fresh, frames, headless, seed, listing, upper, weave, low) = (false, false, false, (string?)null, false, false, false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
                 case "--fresh" when args[0] == "run": fresh = true; break;
@@ -174,12 +174,12 @@ public static class Program {
                     }
                     low = true;
                     break;
-                case "--dice" when args[0] is "run" or "why":
+                case "--seed" when args[0] is "run" or "why":
                     if (++i >= args.Length || args[i].Length is 0 or > 32 || !args[i].All(char.IsAsciiHexDigit)) {
-                        Console.Error.WriteLine("puckc: --dice requires 1 to 32 hexadecimal digits (0-9, a-f)");
+                        Console.Error.WriteLine("puckc: --seed requires 1 to 32 hexadecimal digits (0-9, a-f)");
                         return 2;
                     }
-                    dice = args[i].ToLowerInvariant();
+                    seed = args[i].ToLowerInvariant();
                     break;
                 case "--cores" when args[0] == "run":
                     if (++i >= args.Length || !uint.TryParse(args[i], out cores) || cores is 0 or > 64) {
@@ -244,14 +244,14 @@ public static class Program {
             }
         }
         if (args is ["why", ..]) {
-            var stop = paths.Count == 1 && ticks == 0 && dice is null && against is null && !deeper;
+            var stop = paths.Count == 1 && ticks == 0 && seed is null && against is null && !deeper;
             if (!stop && (paths.Count != 2 || ticks == 0)) {
-                Console.Error.WriteLine("puckc: give a world, a field and a tick, for example `puckc why worlds/nightshift Keeper.heat --tick 1 --dice 1234`. To ask why a world stopped, give only its path.");
+                Console.Error.WriteLine("puckc: give a world, a field and a tick, for example `puckc why worlds/nightshift Keeper.heat --tick 1 --seed 1234`. To ask why a world stopped, give only its path.");
                 return 2;
             }
             try {
                 if (stop) Why.SayStop(paths[0], Console.WriteLine, recording, worldName, output);
-                else Why.Say(paths[0], paths[1], ticks, dice, deeper, against, Console.WriteLine, recording, worldName, output);
+                else Why.Say(paths[0], paths[1], ticks, seed, deeper, against, Console.WriteLine, recording, worldName, output);
                 return 0;
             } catch (Exception e) when (e is IOException or UnauthorizedAccessException or Formats.Refusal) {
                 Console.Error.WriteLine($"puckc: {e.Message}");
@@ -323,7 +323,7 @@ public static class Program {
                 return 0;
             }
             if (args[0] == "check" && each) return Each(paths);
-            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, cores, headless || ticks != 0, frames, low, shelf);
+            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, seed, ticks, cores, headless || ticks != 0, frames, low, shelf);
             if (args[0] == "ask" && listing) {
                 return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine, listed), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
             }
