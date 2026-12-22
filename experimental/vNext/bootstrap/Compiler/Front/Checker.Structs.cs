@@ -9,7 +9,7 @@ public sealed partial class Checker {
 
     /// <summary>Returns the lane parameter and allowed lane counts for <paramref name="s"/>, or null; reports invalid clauses once.</summary>
     (string Span, List<int> Counts)? LanesOfStruct(string name, Syntax s) {
-        if (s.Kind != SyntaxKind.Struct || s.Child(SyntaxKind.Where) is not { } clause || AnyOf(s) is not null) {
+        if (s.Kind != SyntaxKind.Struct || s.Child(SyntaxKind.Where) is not { } clause || AnyOf(s).Count > 0) {
             return null;
         }
         if (structLanes.TryGetValue(name, out var known)) {
@@ -67,6 +67,11 @@ public sealed partial class Checker {
     Ty LanedType(Syntax s, Token n, string name) {
         if (GivenStruct(s) is { } given) return given;
         var count = s.Nodes[0];
+        if (s.Nodes.Count > 1) {
+            var one = $"{s.Text[..(count.Span.Start - s.Span.Start)]}{count.Text})";
+            Error("T040", s.Nodes[1].Span, new($"`{Text(new Span(s.Span.Start, count.Span.Start - 1))}` takes one number of lanes and no more") { Help = $"Write `{one}`." }, Stand(s.Span, one));
+            return Ty.Unknown;
+        }
         int? lanes = count.Kind == SyntaxKind.Name && chosen is { Span.Length: > 0 } c && c.Span == count.Text ? c.Lanes
             : Whole(count, "a number of lanes") is { } whole ? (int)Math.Min(whole, int.MaxValue) : null;
         if (lanes is not { } k) {

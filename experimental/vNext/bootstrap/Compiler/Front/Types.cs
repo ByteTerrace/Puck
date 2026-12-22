@@ -47,7 +47,8 @@ public abstract record Ty {
     public sealed record Special(string Name) : Ty { public override string ToString() => Name; }
     /// <summary>A type that a function or struct leaves open with <c>where T in any</c> (<c>spec/lang.md §4</c>). A value of it only moves and is compared, as one of an enum is.</summary>
     /// <remarks>It counts as one byte wherever a size is asked for: members and elements keep their order at any size, so what is known of them holds. Code takes the sizes from <see cref="Shape"/>.</remarks>
-    public sealed record Open(string Name) : Ty {
+    /// <param name="At">Which of the types that the declaration leaves open it is, counted from 0 in the order of the clauses.</param>
+    public sealed record Open(string Name, int At) : Ty {
         /// <summary>Gets whether it stands only for types of which all-zero bytes are a value (<c>where T in zeroed</c>), so that room of them can be made.</summary>
         public bool Zeroed { get; init; }
         public override string ToString() => Name;
@@ -126,8 +127,8 @@ public abstract record Ty {
 
     /// <summary>Struct identity includes module, name and shape. <c>Home</c> is empty in the declaring module and null for built-ins.</summary>
     public sealed record Record(string Name, Seq<Member> Members, Seq<string> Retired, string? Home) : Ty {
-        /// <summary>Gets the type that stands for the one that the declaration leaves open: <c>Card</c> in <c>Queue(Card)</c>. In the declaration itself it is <see cref="Open"/>.</summary>
-        public Ty? Of { get; init; }
+        /// <summary>Gets the types that stand for those that the declaration leaves open: <c>Item</c> and <c>u32</c> in <c>Map(Item, u32)</c>. In the declaration itself each is an <see cref="Open"/>.</summary>
+        public Seq<Ty> Of { get; init; } = Seq<Ty>.Empty;
         /// <summary>Gets whether this is the record of an input that asks another world (<c>spec/lang.md §8</c>). It is named after the function and stays in place.</summary>
         public bool Asks { get; init; }
         /// <summary>The field of the population whose members this names and the most it holds, or null (<see cref="Population.Id"/>).</summary>
@@ -136,7 +137,7 @@ public abstract record Ty {
         public Seq<Fact> Facts { get; init; } = Seq<Fact>.Empty;
         public Record(string name, (string Name, Ty Type)[] members, string? home = null)
             : this(name, members.Select(m => new Member(m.Name, m.Type, Seq<string>.Empty)).ToArray(), Seq<string>.Empty, home) { }
-        public override string ToString() => Of is null ? Spell(Home, Name) : $"{Spell(Home, Name)}({Of})";
+        public override string ToString() => Of.Count == 0 ? Spell(Home, Name) : $"{Spell(Home, Name)}({string.Join(", ", Of)})";
         public int Find(string name) => Enumerable.Range(0, Members.Count).FirstOrDefault(i => Members[i].Name == name, -1);
         /// <summary>The layout with what the struct says of its numbers, by the bytes at which they lie.</summary>
         internal StructType Told(StructType st) {
@@ -264,8 +265,8 @@ public abstract record Ty {
 
     /// <summary>Qualifies locally declared types with <paramref name="module"/> for external interfaces.</summary>
     public Ty Homed(string module) => this switch {
-        // The type given to a struct of another module can be one of this module.
-        Record r when r.Home is { Length: 0 } || r.Of is not null => r with { Home = r.Home is { Length: 0 } ? module : r.Home, Of = r.Of?.Homed(module), Members = r.Members.Select(m => m with { Type = m.Type.Homed(module) }).ToArray() },
+        // A type given to a struct of another module can be one of this module.
+        Record r when r.Home is { Length: 0 } || r.Of.Count > 0 => r with { Home = r.Home is { Length: 0 } ? module : r.Home, Of = r.Of.Select(t => t.Homed(module)).ToArray(), Members = r.Members.Select(m => m with { Type = m.Type.Homed(module) }).ToArray() },
         Enum { Optional: true } e => Enum.Perhaps(e.Some.Of!.Homed(module)),
         Enum { Home: "" } e => e with { Home = module, Values = e.Values.Select(v => v with { Of = v.Of?.Homed(module) }).ToArray() },
         Array a => a with { Element = a.Element.Homed(module) },
@@ -282,30 +283,35 @@ public abstract record Ty {
 
     /// <summary>Gets whether this type is or holds one that is left open.</summary>
     public bool IsOpen => this switch {
-        Open => true, Record r => r.Of?.IsOpen == true, Enum e => e.Values.Any(v => v.Of?.IsOpen == true), Array a => a.Element.IsOpen, Table t => t.Element.IsOpen, Ref r => r.Target.IsOpen, View v => v.Element.IsOpen, Maybe m => m.Of.IsOpen,
+        Open => true, Record r => r.Of.Any(t => t.IsOpen), Enum e => e.Values.Any(v => v.Of?.IsOpen == true), Array a => a.Element.IsOpen, Table t => t.Element.IsOpen, Ref r => r.Target.IsOpen, View v => v.Element.IsOpen, Maybe m => m.Of.IsOpen,
         Behaviour b => b.Gives.IsOpen || b.Takes.Any(t => t.Type.IsOpen), _ => false,
     };
 
-    /// <summary>Returns this type with <paramref name="with"/> for the one that is left open.</summary>
-    public Ty Closed(Ty with) => !IsOpen ? this : this switch {
-        Open => with,
-        Record r => r with { Of = r.Of?.Closed(with), Members = r.Members.Select(m => m with { Type = m.Type.Closed(with) }).ToArray(), Facts = Closed(r.Facts, [.. r.Members.Select(m => m.Type)], None, with) },
+    /// <summary>The types that this one leaves open. What a behaviour takes or gives is not looked at, since nothing holds that.</summary>
+    public IEnumerable<Open> Opens => this switch {
+        Open o => [o], Record r => r.Of.SelectMany(t => t.Opens), Enum { Optional: true } e => e.Some.Of!.Opens, Array a => a.Element.Opens, Ref r => r.Target.Opens, View v => v.Element.Opens, Maybe m => m.Of.Opens, _ => [],
+    };
+
+    /// <summary>Returns this type with <paramref name="with"/> for those that are left open, each at its <see cref="Open.At"/>.</summary>
+    public Ty Closed(Seq<Ty> with) => !IsOpen ? this : this switch {
+        Open o => with[o.At],
+        Record r => r with { Of = r.Of.Select(t => t.Closed(with)).ToArray(), Members = r.Members.Select(m => m with { Type = m.Type.Closed(with) }).ToArray(), Facts = Closed(r.Facts, [.. r.Members.Select(m => m.Type)], None, with) },
         Enum { Optional: true } e => Enum.Perhaps(e.Some.Of!.Closed(with)),
         Array a => a with { Element = a.Element.Closed(with) }, Table t => t with { Element = t.Element.Closed(with) }, Ref r => new Ref((Record)r.Target.Closed(with)), View v => v with { Element = v.Element.Closed(with) }, Maybe m => new Maybe(m.Of.Closed(with)),
         Behaviour b => new Behaviour(b.Takes.Select(t => (t.Name, t.Type.Closed(with))).ToArray(), b.Gives.Closed(with)),
         _ => throw new InvalidOperationException($"`{this}` cannot leave a type open"),
     };
 
-    /// <summary>Returns facts about values of the types <paramref name="of"/> and a result with <paramref name="with"/> for the type left open: what they name may be another of the numbers that hold a value.</summary>
-    internal static Seq<Fact> Closed(Seq<Fact> facts, IReadOnlyList<Ty> of, Ty result, Ty with) {
+    /// <summary>Returns facts about values of the types <paramref name="of"/> and a result with <paramref name="with"/> for the types left open: what they name may be another of the numbers that hold a value.</summary>
+    internal static Seq<Fact> Closed(Seq<Fact> facts, IReadOnlyList<Ty> of, Ty result, Seq<Ty> with) {
         return facts.Select(f => f with { Names = f.Names.Select(n => n with { Leaf = LeafIn(n.Of < 0 ? result : of[n.Of], with, n.Leaf) }).ToArray() }).ToArray();
     }
 
-    /// <summary>Which of the values that hold a <paramref name="type"/> value number <paramref name="leaf"/> is once <paramref name="with"/> stands for the type left open.</summary>
-    internal static int LeafIn(Ty type, Ty with, int leaf) {
+    /// <summary>Which of the values that hold a <paramref name="type"/> value number <paramref name="leaf"/> is once <paramref name="with"/> stand for the types left open.</summary>
+    internal static int LeafIn(Ty type, Seq<Ty> with, int leaf) {
         switch (type) {
             case { IsOpen: false } or View or Ref: return leaf;
-            case Open: return leaf == 0 ? 0 : with.Leaves.Count() + leaf - 1;
+            case Open o: return leaf == 0 ? 0 : with[o.At].Leaves.Count() + leaf - 1;
             case Maybe m: return LeafIn(m.Of, with, leaf);
             case Record r: {
                 var before = 0;
@@ -322,7 +328,7 @@ public abstract record Ty {
 
     /// <summary>Gets how this type lies in memory, for code that does not know its names or leaves it open.</summary>
     public Shape Shape => this switch {
-        Open => new Shape.Leaf(PType.Open(0)),
+        Open o => new Shape.Leaf(PType.Open(o.At)),
         Plain { Type.IsWide: true } => new Shape.Parts(Leaves.Select(word => (Shape)new Shape.Leaf(word)).ToArray()),
         Plain p => new Shape.Leaf(p.Type),
         Enum { Holds: false } e => new Shape.Leaf(e.Whole),
@@ -384,7 +390,7 @@ public abstract record Ty {
         _ when this == Host || this is Ref or Owner => [PType.Ptr],
         View { Count: not null } => [PType.Ptr],
         View => [PType.Ptr, PType.Of(Kind.U64)],
-        Open => [PType.Open(0)],
+        Open o => [PType.Open(o.At)],
         // An optional view uses ulong.MaxValue for none, beyond every valid length. Other transient optionals add a bool.
         Maybe { Of: View { Count: null } } m => m.Of.Leaves,
         Maybe m => [.. m.Of.Leaves, PType.Bool],

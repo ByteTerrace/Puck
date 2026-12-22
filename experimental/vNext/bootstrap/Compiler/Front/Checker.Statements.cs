@@ -22,7 +22,7 @@ public sealed partial class Checker {
             reading.Add(f);
             Aside(() => Body(f, "function", () => {
                 chosen = f.Chosen;
-                leftOpen = f.Any is { } any ? (any, OpenOf(f.Syntax, any)) : null;
+                leftOpen = Named(f.Any);
                 Code(f, b, Where.Function);
             }));
             reading.Remove(f);
@@ -41,7 +41,7 @@ public sealed partial class Checker {
         locals.Clear();
         said.Clear();
         proved.Clear();
-        (chosen, leftOpen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, wrapping, nobody) = (null, null, false, false, false, 0, 0, null, null, null, null, Span.At(-1), null, null, null, false, null);
+        (chosen, leftOpen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, wrapping, nobody) = (null, [], false, false, false, 0, 0, null, null, null, null, Span.At(-1), null, null, null, false, null);
         read();
         scripting = script;
         (chosen, leftOpen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping, nobody) = own;
@@ -311,14 +311,15 @@ public sealed partial class Checker {
             ends = false;
         }
         said.Clear();
-        if (!flow.Dead && f.Result != Ty.None) {
+        var gives = scripting?.Result ?? f.Result;
+        if (!flow.Dead && gives != Ty.None) {
             // A trailing expression call matching the return type is likely missing `return`.
             var fix = block.Nodes is [.., { Kind: SyntaxKind.Call or SyntaxKind.Value } lastCall]
-                && f.Body.LastOrDefault() is Do { Call.Type: var given } && given == f.Result
+                && f.Body.LastOrDefault() is Do { Call.Type: var given } && given == gives
                 ? Insert(lastCall.Span.Start, "return ")
-                : Stand(Span.At(block.Span.End - (block.Text.EndsWith('}') ? 1 : 0)), $" return {Zero(f.Result)} ");
-            Error("A007", Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), new($"A path through {FunctionSymbol.Said(f.Name)} ends without returning `{f.Result}`") {
-                Help = $"Return a `{f.Result}` value on every path.",
+                : Stand(Span.At(block.Span.End - (block.Text.EndsWith('}') ? 1 : 0)), $" return {Zero(gives)} ");
+            Error("A007", Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), new($"A path through {FunctionSymbol.Said(f.Name)} ends without returning `{gives}`") {
+                Help = $"Return a `{gives}` value on every path.",
             }, fix);
         }
         foreach (var p in f.Parameters) {
@@ -570,13 +571,13 @@ public sealed partial class Checker {
             }
             if (every && generics.TryGetValue(fn.TextOf(n), out var several)) {
                 Everies(s, several, number, block.Value);
-            } else if (!every || fn.Child(SyntaxKind.Where) is null || AnyOf(fn) is not null) {
+            } else if (!every || fn.Child(SyntaxKind.Where) is null || AnyOf(fn).Count > 0) {
                 // A body that only moves and compares values of a type cannot tell one type from another, so that one type speaks for all of
                 // them (Bernardy, Jansson and Claessen, "Testing Polymorphic Properties", ESOP 2010).
-                leftOpen = AnyOf(fn) is { } any ? (any, Ty.U32) : null;
+                leftOpen = [.. AnyOf(fn).Select(o => (o.Name, Ty.U32))];
                 // Match overloaded declarations by syntax node rather than by name alone.
                 Sentences(s, module.Functions.FirstOrDefault(x => x.Syntax == fn && x.Of is null)?.Name ?? fn.TextOf(n), every, number, block.Value);
-                leftOpen = null;
+                leftOpen = [];
             }
         }
     }
@@ -736,6 +737,8 @@ public sealed partial class Checker {
         }
         if (showing && s.Kind == SyntaxKind.Return) return Ended(s);
         if (showing && s.Kind is SyntaxKind.Call or SyntaxKind.Value && s.Child(SyntaxKind.Block) is null) return Claim(s);
+        entire = (s.Kind is SyntaxKind.Let or SyntaxKind.Var or SyntaxKind.Assign ? Right(s) : s.Kind is SyntaxKind.Return or SyntaxKind.Value ? s.Nodes.Select(n => (Syntax?)n).LastOrDefault() : null) is { } written
+            ? Ungroup(written).Span : null;
         if (Hands(s, result)) return Give(s, result);
         switch (s.Kind) {
             case SyntaxKind.Let or SyntaxKind.Var or SyntaxKind.Assign: {
@@ -751,9 +754,11 @@ public sealed partial class Checker {
             case SyntaxKind.For: return For(s, result);
             case SyntaxKind.While: return While(s, result);
             case SyntaxKind.Until: return Until(s, result);
-            case SyntaxKind.Return when scripting is { } script && s.Nodes.Count == 0:
-                before = [Rests(script)];
+            case SyntaxKind.Return when scripting is { } script && (s.Nodes.Count == 0) == (script.Result == Ty.None):
+                var answer = s.Nodes.Count == 0 ? null : (Give(s, result) as Leave)?.Value;
                 flow.Dead = true;
+                if (s.Nodes.Count > 0 && (answer is null || script.Type!.Find(ScriptSymbol.Answer) < 0)) return null;
+                (before ??= []).Add(Set(script, Rested(script, answer)));
                 return new Leave(null);
             case SyntaxKind.Return: {
                 var given = Give(s, result);
@@ -1129,6 +1134,10 @@ public sealed partial class Checker {
         (compound, summing) = (s.Compound is null ? null : s, false);
         if (s.Nodes is [{ Kind: SyntaxKind.Select } part, ..] && part.Token(TokenKind.Name) is { } written && part.TextOf(written) is "slot" or "generation" && Quiet().BindPlace(part.Nodes[0], null).Type is Ty.Record { Names: var (field, _) }) {
             Error("N011", part.Span, new($"`{part.Nodes[0].Text}` is the name of a member of `{field}`, and only `add` gives one") { Help = "Assign a name that `add` or a loop gave, or `none`." }, Stand(s.Span, ""));
+            return null;
+        }
+        if (s.Nodes is [{ Kind: SyntaxKind.Select, Nodes: [var script] } given, ..] && given.Token(TokenKind.Name) is { } member && given.TextOf(member) == ScriptSymbol.Answer && Quiet().BindPlace(script, null).Type is var its && ScriptSymbol.Is(its)) {
+            NotWritten(script.Text, given);
             return null;
         }
         var made = Assigned(s);

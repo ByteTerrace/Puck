@@ -44,12 +44,12 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     public Digest BindingHash => contract?.Hash ?? Hash;
     ModuleInterface? contract;
     internal ModuleInterface ForImplementation(bool usesRaw, Seq<(string Name, Ty Type)> own, Seq<InterfaceConstant> numbers) => raw == usesRaw && own.Count == 0 && numbers.Count == 0 ? this
-        : new ModuleInterface(module, own, exports, types, constants, usesRaw) { contract = this, Generics = Generics, Numbers = numbers };
+        : new ModuleInterface(module, own, exports, types, constants, usesRaw) { contract = this, Generics = Generics, Scripts = Scripts, Numbers = numbers };
     /// <summary>Header flag bits describing rawness, interface implementation, contract rawness, numeric parameters, lane parameters, and <c>asker</c> parameters.</summary>
     /// <summary>Set in the code of a struct that says facts of its members, which follow it.</summary>
     const int WithFacts = 128;
-    const int IsRaw = 1, Implements = 2, OfRaw = 4, HasNumbers = 8, HasLanes = 16, HasAskers = 32;
-    bool Asked => exports.Any(e => e.Asker is not null);
+    const int IsRaw = 1, Implements = 2, OfRaw = 4, HasNumbers = 8, HasLanes = 16, HasAskers = 32, HasScripts = 64;
+    bool Asked => Askable.Any(e => e.Asker is not null);
     bool Laned => Generics.Any(g => g.Span.Length > 0);
     /// <summary>Seat or owner inputs declared by this module.</summary>
     public Seq<(string Name, Ty Type)> Inputs => inputs;
@@ -70,15 +70,18 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     /// <summary>Returns a copy omitting the declarations listed in <paramref name="untold"/>.</summary>
     public ModuleInterface Without(IReadOnlySet<string> untold) => new(module, inputs, exports.Where(e => !untold.Contains(e.Name.Split(FunctionSymbol.Made)[0])).ToArray(),
         types.Where(t => !untold.Contains(t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name)).ToArray(), constants.Where(c => !untold.Contains(c.Name)).ToArray(), raw) {
-        contract = contract, Untold = untold, Numbers = Numbers, Generics = Generics.Where(g => !untold.Contains(g.Name)).ToArray(),
+        contract = contract, Scripts = Scripts.Where(s => !untold.Contains(s.Name)).ToArray(), Untold = untold, Numbers = Numbers, Generics = Generics.Where(g => !untold.Contains(g.Name)).ToArray(),
     };
 
+    /// <summary>Exported scripts, which only other worlds can ask for (<c>spec/lang.md §8</c>).</summary>
+    public Seq<InterfaceExport> Scripts { get; init; } = Seq<InterfaceExport>.Empty;
+
     /// <summary>Gets all exported declaration names for spelling suggestions.</summary>
-    public IEnumerable<string> Names => exports.Select(e => e.Name).Concat(Generics.Select(g => g.Name)).Concat(types.Select(t => t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name)).Concat(constants.Select(c => c.Name));
+    public IEnumerable<string> Names => exports.Concat(Scripts).Select(e => e.Name).Concat(Generics.Select(g => g.Name)).Concat(types.Select(t => t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name)).Concat(constants.Select(c => c.Name));
     public Digest Hash => hash ??= Digest.Of(Encode());
 
-    /// <summary>Gets the functions that other worlds can ask for, in ordinal order. Their entries follow the exports in the module's image.</summary>
-    public IEnumerable<InterfaceExport> Askable => exports.Where(e => e.Asker is not null);
+    /// <summary>Gets the functions and then the scripts that other worlds can ask for, in ordinal order. Their entries follow the exports in the module's image.</summary>
+    public IEnumerable<InterfaceExport> Askable => exports.Where(e => e.Asker is not null).Concat(Scripts);
 
     /// <summary>Returns the record of an input that asks for <paramref name="function"/>, or null if other worlds cannot ask for it.</summary>
     /// <remarks>
@@ -87,15 +90,15 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     /// a result), and <c>question</c> holds the last question (absent without parameters).
     /// </remarks>
     public Ty.Record? Asks(string function) {
-        if (exports.FirstOrDefault(e => e.Name == function) is not { Asker: { } asker } f) {
+        if (Askable.FirstOrDefault(e => e.Name == function) is not { } f) {
             return null;
         }
-        return Asks(function, [.. f.Parameters.Select((type, i) => (f.Names?[i] ?? "", type))], asker, f.Result, module);
+        // A function takes the module's state before the rest, and a script lies in it.
+        return Asks(function, [.. f.Parameters.Select((type, i) => (f.Names?[i] ?? "", type)).Where((_, i) => i != f.Asker && (i != 0 || Scripts.Contains(f)))], f.Result, module);
     }
 
     /// <summary>Returns the record of a function that <paramref name="home"/> declares, which is empty while that module itself is checked.</summary>
-    internal static Ty.Record Asks(string function, (string Name, Ty Type)[] parameters, int asker, Ty result, string home) {
-        var given = parameters.Where((_, i) => i != 0 && i != asker).ToArray();
+    internal static Ty.Record Asks(string function, (string Name, Ty Type)[] given, Ty result, string home) {
         var members = new List<(string, Ty)> { ("asked", Ty.U64), ("answered", Ty.U64), ("waits", Ty.Bool) };
         if (result != Ty.None) members.Add(("answer", Ty.Enum.Perhaps(Stored(result))));
         if (given.Length > 0) members.Add(("question", Ty.Enum.Perhaps(new Ty.Record($"{function}.question", given, home))));
@@ -111,7 +114,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     readonly Dictionary<string, Digest> declared = new(StringComparer.Ordinal);
     /// <summary>Returns the digest of a single exported declaration (including any float overload and referenced types).</summary>
     public Digest HashOf(string name) => declared.TryGetValue(name, out var known) ? known : declared[name] = new ModuleInterface(module, Seq<(string, Ty)>.Empty,
-        exports.Where(e => e.Name == name || e.Name == name + FunctionSymbol.Float).ToArray(), Type(name) is { } type ? new[] { type } : Seq<Ty>.Empty, Constant(name) is { } constant ? new[] { constant } : Seq<InterfaceConstant>.Empty, raw) { Generics = Generics.Where(g => g.Name == name).ToArray() }.Hash;
+        exports.Where(e => e.Name == name || e.Name == name + FunctionSymbol.Float).ToArray(), Type(name) is { } type ? new[] { type } : Seq<Ty>.Empty, Constant(name) is { } constant ? new[] { constant } : Seq<InterfaceConstant>.Empty, raw) { Scripts = Scripts.Where(e => e.Name == name).ToArray(), Generics = Generics.Where(g => g.Name == name).ToArray() }.Hash;
 
     public byte[] Encode() {
         var (table, index) = (new ByteWriter(), new Dictionary<Ty, int>());
@@ -128,10 +131,11 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 case Ty.Plain { Limits: { } b } p: b.Write(table.U8(11).U8((int)p.Type.Kind).U8(p.Type.Lanes), p.Type.Kind); break;
                 case Ty.Plain p: table.U8(1).U8((int)p.Type.Kind).U8(p.Type.Lanes); break;
                 case Ty.Special s: table.U8(2).Str(s.Name); break;
-                case Ty.Open o: table.U8(o.Zeroed ? 20 : 18).Str(o.Name); break;
-                case Ty.Record { Of: { } given } r: {
-                    var (bare, of) = (Of(r with { Of = null }), Of(given));
-                    table.U8(19).U32(bare).U32(of);
+                case Ty.Open o: table.U8(o.Zeroed ? 20 : 18).Str(o.Name).U32(o.At); break;
+                case Ty.Record { Of: [_, ..] given } r: {
+                    var (bare, of) = (Of(r with { Of = [] }), given.Select(Of).ToList());
+                    table.U8(19).U32(bare).U32(of.Count);
+                    foreach (var at in of) table.U32(at);
                     break;
                 }
                 case Ty.Population p: With(15, p.Element).Str(p.Home).Str(p.Field).U32(p.Count); break;
@@ -207,6 +211,10 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         foreach (var e in exports) {
             Export(e);
         }
+        if (Scripts.Count > 0) {
+            rest.U32(Scripts.Count);
+            foreach (var s in Scripts) Export(s);
+        }
         rest.U32(Generics.Count);
         foreach (var g in Generics) {
             rest.Str(g.Name).Str(g.Type);
@@ -231,7 +239,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 }
             }
         }
-        return new ByteWriter().Bytes(Magic).Str(module).U8((byte)((raw ? IsRaw : 0) | (contract is null ? 0 : contract.Raw ? Implements | OfRaw : Implements) | (Numbers.Count > 0 ? HasNumbers : 0) | (Laned ? HasLanes : 0) | (Asked ? HasAskers : 0))).U32(index.Count).Bytes(table.ToArray()).Bytes(rest.ToArray()).ToArray();
+        return new ByteWriter().Bytes(Magic).Str(module).U8((byte)((raw ? IsRaw : 0) | (contract is null ? 0 : contract.Raw ? Implements | OfRaw : Implements) | (Numbers.Count > 0 ? HasNumbers : 0) | (Laned ? HasLanes : 0) | (Asked ? HasAskers : 0) | (Scripts.Count > 0 ? HasScripts : 0))).U32(index.Count).Bytes(table.ToArray()).Bytes(rest.ToArray()).ToArray();
     }
 
     /// <summary>Facts: how each is written, what is added, and its names with their leaves and factors.</summary>
@@ -273,7 +281,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         r.Position = 8;
         var module = r.Str("module", "PLN99");
         var flags = r.U8("raw");
-        Require.That((flags & ~(HasNumbers | HasLanes | HasAskers)) is <= (IsRaw | Implements) or (IsRaw | Implements | OfRaw), "PLN99", "Invalid interface flags byte; recompile the module");
+        Require.That((flags & ~(HasNumbers | HasLanes | HasAskers | HasScripts)) is <= (IsRaw | Implements) or (IsRaw | Implements | OfRaw), "PLN99", "Invalid interface flags byte; recompile the module");
         var table = new List<Ty>();
         for (var n = r.U32("type count"); n > 0; n--) {
             table.Add(ReadType(ref r, table));
@@ -297,6 +305,10 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         var exports = new List<InterfaceExport>();
         for (var n = r.U32("export count"); n > 0; n--) {
             exports.Add(Export(ref r));
+        }
+        var scripts = new List<InterfaceExport>();
+        for (var n = (flags & HasScripts) == 0 ? 0 : r.U32("script count"); n > 0; n--) {
+            scripts.Add(Export(ref r));
         }
         var generics = new List<InterfaceGeneric>();
         for (var n = r.U32("generic function count"); n > 0; n--) {
@@ -327,7 +339,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         var constants = Constants(ref r);
         var numbers = (flags & HasNumbers) == 0 ? [] : Constants(ref r);
         r.End("PLN99");
-        ModuleInterface Face(Seq<(string, Ty)> of, int raw) => new(module, of, exports.ToArray(), types.ToArray(), constants, (flags & raw) != 0) { Generics = generics.ToArray(), Numbers = (flags & Implements) == 0 ? numbers : [] };
+        ModuleInterface Face(Seq<(string, Ty)> of, int raw) => new(module, of, exports.ToArray(), types.ToArray(), constants, (flags & raw) != 0) { Generics = generics.ToArray(), Scripts = scripts.ToArray(), Numbers = (flags & Implements) == 0 ? numbers : [] };
         return (flags & Implements) == 0 ? Face(inputs.ToArray(), IsRaw) : Face(Seq<(string, Ty)>.Empty, OfRaw).ForImplementation((flags & IsRaw) != 0, inputs.ToArray(), numbers);
     }
 
@@ -354,9 +366,13 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 return new Ty.Plain(lanes == 1 ? PType.Of(kind) : PType.Vec(kind, lanes), tag == 11 ? Bounds.Read(ref r, kind) : null);
             }
             case 2: return new Ty.Special(r.Str("special type", "PLN99"));
-            case 18: return new Ty.Open(r.Str("type parameter name", "PLN99"));
-            case 20: return new Ty.Open(r.Str("type parameter name", "PLN99")) { Zeroed = true };
-            case 19: return At(ref r, table) is Ty.Record bare ? bare with { Of = At(ref r, table) } : throw new Refusal("PLN99", $"Type given before byte {r.Position} does not go into a struct; recompile the module");
+            case var open and (18 or 20): return new Ty.Open(r.Str("type parameter name", "PLN99"), (int)r.U32("type parameter number")) { Zeroed = open == 20 };
+            case 19: {
+                var into = At(ref r, table) as Ty.Record;
+                var given = new List<Ty>();
+                for (var n = r.U32("count of types given"); n > 0; n--) given.Add(At(ref r, table));
+                return into is not null ? into with { Of = given.ToArray() } : throw new Refusal("PLN99", $"Type given before byte {r.Position} does not go into a struct; recompile the module");
+            }
             case var said and (3 or 10 or 14 or 3 | WithFacts or 10 | WithFacts or 14 | WithFacts): {
                 var form = said & ~WithFacts;
                 var (home, name) = (Home(r.Str("struct module", "PLN99")), r.Str("struct name", "PLN99"));

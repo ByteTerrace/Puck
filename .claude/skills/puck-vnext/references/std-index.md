@@ -1,6 +1,6 @@
 # Standard library index (`experimental/vNext/src/std/`)
 
-The 42 modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc` loads the module and its imports automatically (`experimental/vNext/src/std/README.md`). Run `puckc reference experimental/vNext/src/std` or `puckc ask Name.fn` for full signatures and examples.
+The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc` loads the module and its imports automatically (`experimental/vNext/src/std/README.md`). Run `puckc reference experimental/vNext/src/std` or `puckc ask Name.fn` for full signatures and examples.
 
 ## 1. By need
 
@@ -58,8 +58,22 @@ The 42 modules under `experimental/vNext/src/std/`. Write `import Name` and `puc
 | `lists.puck` | `find_index`, `find`, `count_where`, `contains`, `min_where`, `reverse`, `shuffle`, `List(T)`, `push`, `pop`, `get`, `set`, `used`, `push_all`, `remove_at`, `swap_remove`, `insert`, `clear`, `move_into` | Questions and small changes over a view of any type, by a block (`predicate = (it) { ... }`, `less = (a, b) { ... }`). `List(T)` is a list that grows in room that its owner gives (`nodes.items = stack([Node; 4096])`): `push` returns `false` when the room is full, and `move_into` takes it to larger room. It holds a view, so it lies outside the state. |
 | `maps.puck` | `Map`, `most`, `fits`, `capacity`, `find`, `insert`, `remove`, `clear`, `move_into`, `hash_u64`, `hash_text` | The index of a hash map: it holds numbers by the hash of a key, most often the place of an entry in a `Lists.List`, and a block `same = (n) { ... }` compares the keys. Its room is a power of two of `u64` slots from its owner, full at three quarters; it lies outside the state. |
 | `queues.puck` | `capacity`, `Queue(T)`, `push`, `pop`, `peek`, `clear` | Up to 32 things of one type that wait, in state. |
+| `utf8.puck` | `valid`, `fault`, `decode`, `count`, `past_ascii`, `step`, `whole`, `begun`, `rejected` | Whether bytes are well-formed UTF-8, where they stop being so, how many scalars they hold, and one scalar. |
+| `automata.puck` | `word`, `packs`, `place`, `places`, `state_of`, `run32`, `run64`, `run_four32` | Automata of at most 64 states that take a step in one load and one shift. |
+| `reader.puck` | `Cursor`, `open`, `take`, `skip`, `byte`, `half`, `word`, `long`, `string`, `skip_string`, `entries` | Little-endian reads in order; `Cursor.cut` says once whether the input was too short. |
+| `measures.puck` | `Extent`, `width`, `vector`, `array`, `place`, `closed`, `tagged`, `pool` | Sizes, alignments and places of the types in a layout. For the compiler and the node. |
 | `texts.puck` | `Cursor`, `Writer`, `read_until`, `consume_prefix`, `read_bytes`, `read_u32`, `parse_u64`, `write`, `write_low_bytes`, `write_u64`, `write_fixed64`, `parse_fixed64`, `write_hex`, `written` | Bounds-checked text parsing and formatting into byte views. |
 | `bytes.puck` | `copy`, `fill`, `equal`, `is_zero`, `compare`, `c_string_length`, `append_c_string`, `decode_hex`, `write_decimal`, `borrow_c_string` | **Raw-pointer unchecked ops** (raw node/stub code only; prefer `Views` and `Texts` where lengths are known). |
+
+### Memory: arenas, heaps, and what grows
+
+| Module | Exports | Use for |
+|---|---|---|
+| `memory.puck` | `Source`, `aligned` | What gives memory. `room([T; count], &source)` takes a zeroed view from any source, or `none`; a third argument makes an earlier view longer. |
+| `arenas.puck` | `Arena`, `open`, `over`, `is_open`, `take`, `resize`, `mark`, `reset`, `close`, `in_use`, `held`, `most_used`, `kept` | Memory that dies together: taking moves one mark, `reset` or `close` frees all at once. The first choice. |
+| `heaps.puck` | `Heap`, `open`, `take`, `resize`, `free`, `trim`, `close`, `held`, `largest`, `kept` | Memory taken and given back block by block, in any order and from any core. |
+| `rooms.puck` | `reserve`, `push`, `push_all`, `insert`, `reserve_numbers`, `put` | Lists and maps that take more room from a source when they are full. |
+| `pages.puck` | `System`, `windows`, `linux`, `reserve`, `commit`, `decommit`, `release`, `whole`, `page`, `step`, `most` | Pages of the system, under arenas and heaps. Seldom needed directly. |
 
 ### Hashing and cryptography
 

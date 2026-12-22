@@ -102,7 +102,7 @@ public sealed partial class Checker {
             Error("T047", taken.Span, new($"A parameter cannot be named `{ResultName}` beside a `where` that says facts") { Note = $"There `{ResultName}` is what the function returns." }, Stand(taken.Span, "given"));
             return;
         }
-        if (f.Asker is not null || f.Inbound != Convention.Puck) {
+        if (f.Asker is not null || f.Inbound != Convention.Puck || f.Syntax is { Kind: SyntaxKind.Script, Exported: true }) {
             Error("T047", clauses[0].Span, new($"{FunctionSymbol.Said(f.Name)} is called from outside, where nothing can prove a fact") { Help = "Check its arguments in the body." }, Stand(clauses[0].Span, ""));
             return;
         }

@@ -16,7 +16,37 @@ export fn area(s: Shape) -> u32 {
   }
 }
 export fn twice(k: Kind) -> u32 { return 2 * match k { worker { 1 } spear { 4 } bow { 4 } } }
+/// Leaves from an arm: what follows the match does not run.
+export fn priced(k: Kind, count: u32) -> bool {
+  let t: u32 = match k {
+    worker { return count == 0 }
+    spear, bow { count }
+  }
+  return t == 3
+}
+/// Sums what the kinds are worth, passing over the spears, up to the first bow.
+export fn worth(kinds: [Kind], total: &[u32]) -> u32 {
+  var sum: u32 = 0
+  for i in 0..length(kinds) {
+    sum = wrap(sum + match kinds[i] { worker { 1 } spear { 5 } bow { 9 } })
+    let now: u32 = match kinds[i] {
+      worker { sum }
+      spear { continue }
+      bow { break }
+    }
+    total[0] = now else { return 0 }
+  }
+  let first = kinds[0] else { return 0 }
+  return match first {
+    worker { sum }
+    spear { return 1 }
+    bow { 2 }
+  }
+}
 example {
+  priced(k = .worker, count = 0)
+  not priced(k = .worker, count = 3)
+  priced(k = .bow, count = 3)
   price(k = .spear) == 5
   price(k = .bow) == 9
   area(s = .dot) == 1

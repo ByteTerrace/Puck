@@ -12,8 +12,8 @@ public sealed record ExportSymbol(string Name, Ty Type, string Instance, string 
 /// <param name="Places">Number of places of the input, each with its own question.</param>
 /// <param name="Was">Earlier names of the export, which its world declares.</param>
 public sealed record AskSymbol(string Name, Ty.Record Record, int Places, string World, string Export, Seq<string> Was, Span Span);
-/// <summary>A function of an instance that other worlds can ask for, from up to <paramref name="Askers"/> places.</summary>
-public sealed record AnswerSymbol(string Name, Ty.Record Record, string Instance, string Function, uint Askers, Seq<string> Was, Span Span);
+/// <summary>A function or script of an instance that other worlds can ask for, from up to <paramref name="Askers"/> places. A script answers <paramref name="Later"/>, once it returns.</summary>
+public sealed record AnswerSymbol(string Name, Ty.Record Record, string Instance, string Function, uint Askers, bool Later, Seq<string> Was, Span Span);
 /// <summary>A module instance with its key, earlier keys (<paramref name="Was"/>), and bindings in module input order.</summary>
 /// <param name="Given">Number inputs in declaration order, with null for each omitted override.</param>
 public sealed record InstanceSymbol(string Key, string Module, Seq<string> Was, Seq<string> Inputs, Seq<Seq<UInt128>?> Given, Span Span);
@@ -215,6 +215,9 @@ public sealed partial class WorldChecker {
         if (face.Untold.Contains(name)) {
             return null;  // Its declaration has an error of its own.
         }
+        if (face.Scripts.Any(x => x.Name == name)) {
+            return face.Asks(name);
+        }
         if (name != "tick" && face.Exports.FirstOrDefault(x => x.Name == name) is { } function) {
             if (report && function.Asker is null) {
                 Error("W003", value.Span, new($"Other worlds cannot ask for `{value.Text}`") { Note = $"`{module}.{name}` has no parameter for the number of the asking world.", Help = $"Give it one after `&State`, such as `world: asker in 0..8`." }, Stand(export.Span, ""));
@@ -258,10 +261,11 @@ public sealed partial class WorldChecker {
         }
         if (type is Ty.Record { Asks: true } record) {
             var (instance, function) = (value.Nodes[0].Text, value.TextOf(value.Token(TokenKind.Name)!.Value));
-            var asked = modules[ModuleOf(syntax, instance)]!.Exports.First(x => x.Name == function);
-            var askers = (uint)((Ty.Plain)asked.Parameters[asked.Asker!.Value]).Limits!.High + 1;
-            world.Answers.Add(new AnswerSymbol(e.TextOf(n), record, instance, function, askers, was, n.Span));
-            Enough(e, n, askers, $"`{asked.Names![asked.Asker.Value]}` in `{ModuleOf(syntax, instance)}.{function}`");
+            var face = modules[ModuleOf(syntax, instance)]!;
+            var asked = face.Askable.First(x => x.Name == function);
+            var askers = asked.Asker is { } at ? (uint)((Ty.Plain)asked.Parameters[at]).Limits!.High + 1 : 1;
+            world.Answers.Add(new AnswerSymbol(e.TextOf(n), record, instance, function, askers, face.Scripts.Contains(asked), was, n.Span));
+            Enough(e, n, askers, $"`{ModuleOf(syntax, instance)}.{function}`", asked.Asker is { } i ? asked.Names![i] : null);
             return;
         }
         if (was.Count > 0) {
@@ -271,13 +275,13 @@ public sealed partial class WorldChecker {
     }
 
     /// <summary>Checks that all places of the known worlds that ask for an exported function have a number in the range of its <c>asker</c>.</summary>
-    void Enough(Syntax export, Token name, uint askers, string parameter) {
+    void Enough(Syntax export, Token name, uint askers, string function, string? parameter) {
         var places = worlds.Values.SelectMany(w => w.All(SyntaxKind.Port).Where(p => (Checker.NameOf(p, 3), Checker.NameOf(p, 4)) == (world.Name, export.TextOf(name)))
             .Select(p => (World: Checker.NameOf(w, 1), Count: (long)(Taken(w, Checker.NameOf(p, 1)!)?.Asking?.Places ?? 1)))).ToList();
         if (places.Sum(p => p.Count) is var all && all > askers) {
-            Error("T035", name.Span, new($"Export `{export.TextOf(name)}` has {all} askers, but its function takes {askers}") {
+            Error("T035", name.Span, new($"Export `{export.TextOf(name)}` has {all} askers, but {function} takes {askers}") {
                 Note = $"Each place of a port that asks is one asker: {string.Join(", ", places.Select(p => $"{p.Count} in `{p.World}`"))}.",
-                Help = $"Widen the range of {parameter} to `asker in 0..{all}`, or ask from fewer places.",
+                Help = $"{(parameter is null ? $"Give {function} a parameter `who: asker in 0..{all}`" : $"Widen the range of `{parameter}` in {function} to `asker in 0..{all}`")}, or ask from fewer places.",
             }, Stand(export.Span, ""));
         }
     }

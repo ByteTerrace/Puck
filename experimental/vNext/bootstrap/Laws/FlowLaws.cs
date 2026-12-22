@@ -2,7 +2,6 @@ using System.Buffers.Binary;
 using System.Text;
 using Puck.Compiler;
 using Puck.Compiler.X64;
-using Puck.Executables;
 using Puck.Formats;
 using Puck.Pir;
 

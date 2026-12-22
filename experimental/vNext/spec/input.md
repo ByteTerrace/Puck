@@ -176,6 +176,8 @@ ask, in the asking world                     row, in the deciding world
   ..   Q?    question
 ```
 
+The row of a [script](lang.md#ports), which answers when it returns, has a `bool runs` at 44, before the answer.
+
 `Q` is a struct of the function's parameters after `&State` without the `asker`, and
 `R` its result. Without parameters or a result that member is absent, and its bytes in
 the input are empty.
@@ -191,8 +193,12 @@ declared again.
   deciding world's id, the tick and the place in the list), so nobody always comes first. An
   asker without a row takes the first free one and keeps it. Its index is the `asker`. While no
   row is free its question waits.
+- **Decide later.** A script takes a question only while none of its rows has `runs`. It starts, and the row has `runs`
+  until the end of the tick in which it returns. Then the row has the answer. If an edit stopped the script, `runs` is false and there is
+  no answer, and the question is new again. All other questions wait. The input can hold several
+  of them if the script was free when it was sealed. The first one is taken, and the others come again.
 - **Answer.** At its next instant the asking world takes the answer in a row whose `decided`
-  is its `asked`, copies that number to `answered` and clears `waits`.
+  is its `asked` and that has an answer, if there is a result, copies that number to `answered` and clears `waits`.
 
 So a question is decided once and answered once, and neither world needs a queue or an
 acknowledgement: the next question tells that the last answer arrived. This is the call
@@ -224,7 +230,7 @@ Each world has its own plan, so the two sides of a port can change only together
 checks the ports of all worlds that it composes against the exports they name, and
 [`puckc run`](../bootstrap/Compiler/README.md#playing-worlds) hands the plans over as one edit. The
 node [switches all of its worlds between two ticks, or none](plan.md#4-one-tick-in-order). Before
-that every decided answer arrives, and no new question is decided meanwhile. A world that has stopped takes its answers when it goes on. If the
+that every decided answer arrives, and no new question is decided meanwhile. An edit does not wait for a script that runs. A world that has stopped takes its answers when it goes on. If the
 edit changed the types of its question, that answer is lost.
 [Layout §7](layout.md#7-zeroing-and-what-migrations-derive) says what a port, ask and row carry over.
 

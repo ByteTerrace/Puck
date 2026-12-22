@@ -416,7 +416,7 @@ internal static partial class Why {
             var input = InputOf(now);
             if (input != null || world.Plan.Seats.Count > 0 || world.Plan.Asks.Count > 0) Input(input ?? TickInput.Empty(now));
             try {
-                play.Advance(now, slice is null ? null : Enter, input?.Questions.Count > 0 ? Decide : null, now == startTick + 1 ? added : null);
+                play.Advance(now, slice is null ? null : Enter, input?.Questions.Count > 0 ? Decide : null, now == startTick + 1 ? added : null, world.Plan.Answers.Any(a => a.Later) ? Answered : null);
             } catch (Refusal r) when (r.Code == "fault") {
                 throw new TickFailed(now, r.Text);
             }

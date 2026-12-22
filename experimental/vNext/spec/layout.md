@@ -178,9 +178,10 @@ instances, state fields and members by key or `was`.
   - A seat or port starts empty, and the next input fills it.
   - An ask keeps its world, and each place keeps its record. If the type of the question or answer changed, a place
     keeps only `answered`, and an open question is withdrawn: `waits` is false, `asked` is `answered`,
-    and no answer comes. It was not decided, for an [edit](input.md#under-an-edit) waits for decided answers.
+    and no answer comes. It was not decided, for an [edit](input.md#under-an-edit) waits for decided answers, or a script
+    works on it, and nobody takes that answer.
     More places start empty, and fewer places withdraw the questions of the others.
-  - Rows keep world, place and `decided`, and lose an answer of another type. Fewer rows are refused (`LAY08`), or
+  - Rows keep world, place, `decided` and `runs`, and lose an answer of another type. Fewer rows are refused (`LAY08`), or
     dropped with a note by `puckc run`.
 - From T to `T?`, initialize `some` and migrate into its payload.
   The reverse requires an authored migration (`LAY08`).
@@ -189,8 +190,8 @@ instances, state fields and members by key or `was`.
   the new payload, then migrate the old one recursively unless its key
   is in `bare`. Enum–integer changes require an authored migration (`LAY08`).
 - A [script](lang.md#scripts) is a field of `due: u64` and an enum `at` of `none`, `start` and one variant for each `wait`, named
-  `<text>_<nth>_of_<count>`. Its variants need no successor. A script goes on where its key is still there and holds no new local.
-  Else it stops, which a `gone` op with `kept` 0 reports in `puckc run`, and other plans refuse with `LAY07`. The field `_clock` of a
+  `<text>_<nth>_of_<count>`. One that returns something also has `answer`, an optional value. The variants need no
+  successor. A script goes on where its key is still there and holds no new local. Else it stops, which a `gone` op with `kept` 0 reports in `puckc run`, and other plans refuse with `LAY07`. The field `_clock` of a
   module whose passes show `left` comes and goes. So does `_due: [u64; n]`, the last field of a module whose populations have scripts
   in their members. For each such population, in the order of the fields, it has a word for each 64 places with a tick before which
   none of their scripts goes on, and then a bit for each place that `add` has given since a tick last looked for scripts there. No

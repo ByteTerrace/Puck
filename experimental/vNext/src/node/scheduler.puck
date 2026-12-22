@@ -4,7 +4,7 @@
 /// The `run` thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// `worker` thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
 /// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
-raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, Frames, Gpu, Headless, Identities, Linux, Migrations, Pacer, Plans, PresentSlots, Swapchains, Vk, Win
+raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, Frames, Gpu, Headless, Identities, Linux, Migrations, Pacer, Plans, PresentSlots, Snapshots, Swapchains, Vk, Win
 import Boots
 import Bytes
 import Devices
@@ -20,6 +20,7 @@ import PresentSlots
 import Reader
 import Refusals
 import Sha256
+import Snapshots
 import Sorts
 import States
 import Texts
@@ -112,6 +113,7 @@ struct World {
   kept: Kept
   save_room: u64   // Bytes of the saves pool committed for this world's copy, or 0 while its arena does not fit.
   save_at: u64     // Host timestamp (ns) when the next periodic save is due.
+  copying: Snapshots.Snapshot  // The copy of its last completed state for the save under way, or for the last one.
   saved: u64       // Tick of the last completed periodic save in this run, or 0.
   unsaved: u32     // 1 once the install record permanently rejects saves for this world.
   save_failed: u32  // 1 while the latest save failed and has already been logged.
@@ -133,10 +135,10 @@ struct Copy {
 struct Span { at: u64 end: u64 }
 struct Spans { count: u32 all: [Span; spans_most] }
 
-// Periodic save handoff (`spec/release.md` §4): tick thread copies all arenas between two instants; save thread persists
-// them one after another.
+// Periodic save handoff (`spec/release.md` §4): the tick thread begins a copy of every state between two instants. The
+// save thread makes these copies while the worlds go on, and then persists them one after another.
 struct Saver {
-  word: u32        // 0 free, 1 copies ready to save, 2 publishing a checkpoint (shutdown waits).
+  word: u32        // 0 free, 1 copies ready to save, 2 publishing a checkpoint (shutdown waits), 3 copying the states.
   bell: u32        // Wake counter for save_thread.
   room: u64        // Committed capacity of the saves pool, in bytes: the sum of every world's save_room.
   copies: [Copy; worlds_most]
@@ -329,8 +331,9 @@ fn vacate(host: Host, node: &State, scratched: bool, at: u64, count: u64) {
     if spans.all[i].at < at { before = spans.all[i].end }
     if spans.all[i].at == at { found = true }
     if not found { continue }
-    if i + 1 < spans.count and i + 1 < spans_most {
-      spans.all[i] = spans.all[i + 1]
+    let next = i + 1
+    if next < spans.count and next < spans_most {
+      spans.all[i] = spans.all[next]
       after = min(after, spans.all[i].at)
     }
   }
@@ -916,6 +919,7 @@ fn hash_state(w: &World, g: &Generation, t: u64, out: &[u8; 16]) {
     arena = arena(g = &g),
     last = last_state(g = &g),
     digests = page_digests(g = &g),
+    copying = &w.copying,
     out = out,
   )
 }
@@ -1153,6 +1157,7 @@ fn collect_questions(node: &State, t: u64) {
     var first: u32 = 0
     for k in 0..length(all) bound 65535 {
       all[k].free = Plans.free_row(answer = &all[k], state = state) else all[k].askers
+      all[k].busy = Plans.running(answer = &all[k], state = state) != none
       all[k].first = first
       all[k].open = 0
       first = sat(first + all[k].askers)
@@ -1178,6 +1183,7 @@ fn ask_all(node: &State, i: u32 in 0..worlds_most) {
     if not Views.equal(a = id, b = w.id) { continue }
     let k = view_from_pointer(&[Kit], kit_of(w = &w), 1)
     let one = &k[0].plan.answers[asks[a].function] else { continue }
+    if one.busy { continue }
     let state = arena(g = &w.generations[w.current])
     var near: u32 = 0
     for s in 0..asks[a].places bound 65535 {
@@ -1192,8 +1198,7 @@ fn ask_all(node: &State, i: u32 in 0..worlds_most) {
       } else {
         near = sat(row + 1)
         let rest = state[Plans.row_at(answer = &one, row = row)..] else { continue }
-        let head = rest[0..Plans.row_head] else { continue }
-        if load(u64, record) <= load(u64, head[Plans.decided_at..]) { continue }
+        if not Plans.is_new(answer = &one, row = rest, number = load(u64, record)) { continue }
       }
       let pick = &k[0].picks[u64(one.first) + one.open] else { continue }
       pick.answer = asks[a].function
@@ -1305,8 +1310,7 @@ fn answer_to(node: &State, w: &World, ask: &Plans.Ask, place: u32, state: [u8], 
   let decided = rows[Plans.row_at(answer = &one, row = row)..] else { return false }
   let head = decided[0..Plans.row_head] else { return false }
   if load(u64, head[Plans.decided_at..]) != load(u64, record) { return false }
-  let from = decided[one.answer_at..] else { return false }
-  found.answer = from[0..one.answer_bytes] else { return false }
+  found.answer = Plans.answer_in(answer = &one, row = decided) else { return false }
   return true
 }
 
@@ -1467,6 +1471,7 @@ fn run_step(context: ptr) {
   Plans.start(p = &p, t = s.tick)
   Inputs.decide(input = s.input, p = &p, arena = s.state, room = k[0].question)
   Plans.advance(p = &p, t = s.tick)
+  Plans.finish(p = &p, state = s.state)
 }
 
 // Copies previous-tick state, applies input, runs tick schedule, hashes, and publishes presentation slot.
@@ -2725,6 +2730,13 @@ fn retire(host: Host, node: &State, w: &World, g: &Generation) {
 
 // Releases g's resources and drops its ring if it is not shared with the active generation.
 fn discard(host: Host, node: &State, w: &World, g: &Generation) {
+  // The save under way may still copy the state that g had. That takes milliseconds. A node that stops may leave the copy
+  // unfinished, and g as it is.
+  let word = address(node.saver.word)
+  while atomic_add(u32, word, 0) == 3 unbounded {
+    if node.control != .run { return }
+    let woken = host.wait(word = word, expected = 3, timeout = 1000000)
+  }
   let spare = g.ring & 1
   release(host = host, node = &node, g = &g)
   if spare != w.generations[w.current].ring & 1 { drop_ring(host = host, node = &node, r = &w.rings[spare]) }
@@ -3110,10 +3122,10 @@ fn savable(w: &World) -> bool {
       and w.unsaved == 0
       and w.tick > max(w.resumed, w.saved)
       and Views.is_zero(of = w.recording)
-      and u64(w.generations[w.current].arena) + saved_first <= w.save_room
+      and copy_room(arena_bytes = w.generations[w.current].arena) <= w.save_room
 }
 
-// Copies every savable world into the saves pool when the first of them is due; returns next due time (ns) or never.
+// Begins to copy every savable world into the saves pool when the first is due; returns next due time (ns) or never.
 // All copies are of one instant: a world that resumes must not remember an answer that the other world has yet to give.
 // While saver.word != 0, save_thread owns the worlds' saved, unsaved, and from fields.
 fn save_play(host: Host, node: &State, now: u64) -> u64 {
@@ -3131,18 +3143,22 @@ fn save_play(host: Host, node: &State, now: u64) -> u64 {
     copy.count = 0
     if not savable(w = &w) { continue }
     copy.offset = offset
-    copy_arena(w = &w, copy = &copy)
+    begin_copy(w = &w, copy = &copy)
     w.save_at = sat(now + save_every)
     offset = wrap(offset + w.save_room)
   }
-  let was = atomic_exchange(u32, address(node.saver.word), 1)
+  let was = atomic_exchange(u32, address(node.saver.word), 3)
   ring_saver(host = host, node = &node)
   return never
 }
 
-fn copy_arena(w: &World, copy: &Copy) {
+// The bytes of the saves pool for a world whose arena has this size.
+fn copy_room(arena_bytes: u32) -> u64 in 0..=8589934592 { return saved_first + Snapshots.room(bytes = arena_bytes) }
+
+// Copies nothing itself but the header, so that an instant does not wait for a hundred states.
+fn begin_copy(w: &World, copy: &Copy) {
   let g = &w.generations[w.current]
-  let state = arena(g = &g)
+  let state = last_state(g = &g)
   let to = saves() + copy.offset
   // 53-byte puck.save.v1 header ends at offset 64 where the arena copy starts.
   let head = stack(Texts.Writer)
@@ -3150,7 +3166,7 @@ fn copy_arena(w: &World, copy: &Copy) {
   Texts.write(w = &head, text = "puck.save.v1\0")
   Texts.write(w = &head, text = w.id)
   Texts.write_low_bytes(w = &head, value = w.tick, count = 8)
-  Bytes.copy(to = to + saved_first, from = address(state), count = length(state))
+  Snapshots.begin(s = &w.copying, from = address(state), bytes = g.arena, to = to + saved_first)
   compose(w = &w, g = &g, body = &copy.body)
   copy.count = length(state) + 53
 }
@@ -3179,12 +3195,13 @@ fn store_copy(host: Host, copy: &Copy, word: ptr, w: &World) {
   if answer == 3 { log_refusal(host = host, w = &w, why = .unfollowed) }
 }
 
-// Cancels the saves that are not being published yet (1 -> 0), even while their files are written, after waiting for an
-// in-flight record publication (word == 2). The shutdown saves all worlds anew.
+// Cancels the saves that are not being published yet (1 or 3 -> 0), even while they are copied or their files are written,
+// after waiting for an in-flight record publication (word == 2). The shutdown saves all worlds anew.
 fn end_saves(host: Host, node: &State) {
   let word = address(node.saver.word)
   while atomic_add(u32, word, 0) != 0 unbounded {
     if atomic_compare_exchange(u32, at = word, expected = 1, value = 0) == 1 { return }
+    if atomic_compare_exchange(u32, at = word, expected = 3, value = 0) == 3 { return }
     let woken = host.wait(word = word, expected = 2, timeout = never)
   }
 }
@@ -3192,7 +3209,7 @@ fn end_saves(host: Host, node: &State) {
 // Commits saves pool pages for w's copy beside those of the other worlds before activating a plan. A world without room
 // is left out, so that its arena does not break the saves of the others.
 fn saves_room(host: Host, node: &State, w: &World, arena_bytes: u32) {
-  let need = Integers.align_down(x = u64(arena_bytes) + saved_first + (page - 1), to = page)
+  let need = Integers.align_down(x = copy_room(arena_bytes = arena_bytes) + (page - 1), to = page)
   if need <= w.save_room { return }
   let more = wrap(need - w.save_room)
   let room = node.saver.room
@@ -3234,13 +3251,16 @@ fn agree_on(x: &World, ask: u32, w: &World) -> i32 in -1..=1 {
     let record = record_of(ask = &one, place = s, state = state)
     if length(record) < Plans.ask_head { return 0 }
     var decided: u64 = 0
+    var runs = false
     if let row = Plans.row_of(answer = &answer, state = rows, world = x.id, place = s, near = near) {
       let rest = rows[Plans.row_at(answer = &answer, row = row)..] else { return 0 }
       let head = rest[0..Plans.row_head] else { return 0 }
       decided = load(u64, head[Plans.decided_at..])
+      runs = Plans.running(answer = &answer, state = rows) == row
       near = sat(row + 1)
     }
-    if decided < load(u64, record[Plans.answered_at..]) { return 1 }
+    let answered = load(u64, record[Plans.answered_at..])
+    if decided < answered or (runs and decided == answered) { return 1 }
     if decided > x.tick { return -1 }
   }
   return 0
@@ -3556,12 +3576,20 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
   return 0
 }
 
-/// Runs the background save thread that persists copies queued by the tick thread. `run` does not wait for an unstarted
-/// or in-flight write unless publication has already claimed `Saver.word` (value 2).
+/// Runs the background save thread that makes and persists the copies that the tick thread began. `run` does not wait
+/// for an unstarted or in-flight write unless publication has already claimed `Saver.word` (value 2).
 export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
   while node.control == .run unbounded {
     let rung = atomic_add(u32, address(node.saver.bell), 0)
     let word = address(node.saver.word)
+    if atomic_add(u32, word, 0) == 3 {
+      // All worlds first, before any file is written: the fewer ticks meet a page that is still to be copied, the better.
+      for i in 0..worlds_most {
+        if atomic_add(u32, word, 0) != 3 { break }
+        if node.saver.copies[i].count != 0 { Snapshots.finish(s = &node.worlds[i].copying) }
+      }
+      if atomic_compare_exchange(u32, at = word, expected = 3, value = 1) == 3 { host.wake(word = word, count = 1) }
+    }
     if atomic_add(u32, word, 0) == 1 {
       for i in 0..worlds_most {
         // Publishing the copy before this one left 2 here. A cancelled word stays 0 and ends the others too.
@@ -3569,7 +3597,9 @@ export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
         // The shutdown saves all worlds anew, so nothing is gained by starting on the next copy.
         if atomic_add(u32, word, 0) == 0 or node.control != .run { break }
         let copy = &node.saver.copies[i]
-        if copy.count != 0 { store_copy(host = host, copy = &copy, word = word, w = &node.worlds[i]) }
+        // A fault that damaged the state since may have done so before it was copied.
+        if copy.count == 0 or node.worlds[i].damaged != 0 { continue }
+        store_copy(host = host, copy = &copy, word = word, w = &node.worlds[i])
       }
       let was = atomic_exchange(u32, word, 0)
       host.wake(word = word, count = 1)

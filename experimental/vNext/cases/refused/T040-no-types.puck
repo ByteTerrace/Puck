@@ -1,0 +1,8 @@
+// edits mend it
+module Wrong
+import Maps
+fn none_yet() -> u32 {
+  // says T040 placeholder "needs 2 types"
+  let prices = stack(Maps.Map)
+  return prices.index.count
+}

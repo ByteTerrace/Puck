@@ -167,7 +167,7 @@ All codes, `R011`/`R012`/`R017`/`T002`/`T019`, `X001`–`X010`, and source citat
 | A table of texts and a lookup in it | `experimental/vNext/cases/words.puck` |
 | Stable sort over parallel `keys`/`ids` views | `sorts.puck` (`sort_by_key`) |
 
-All 42 `experimental/vNext/src/std/` modules and language-pattern index: [references/std-index.md](references/std-index.md).
+All `experimental/vNext/src/std/` modules and language-pattern index: [references/std-index.md](references/std-index.md).
 
 ## Where to read more
 
@@ -181,6 +181,6 @@ All 42 `experimental/vNext/src/std/` modules and language-pattern index: [refere
 | Count the whole numbers that sources write, by value and spelling, and list the numbers that more than one constant names: `puckc numbers [paths] [--most n]`. `puckc numbers --made [--upper]` sets beside them the numbers that the code holds after the passes, by the same shapes, and the form that the machine code gives each shape, with a function to look at where a form is longer than its number needs | `experimental/vNext/bootstrap/Compiler/README.md` §The numbers of a program |
 | Changing the lexer, parser or formatter (`experimental/vNext/src/compiler`): `puckc` reads sources with these modules through a seed, so after an edit run `puckc seed` (it writes `seed/front.pir` and `seed/front.cycles`), build, and `--law compiler/same`. The search for cycles of calls (`experimental/vNext/src/compiler/cycles.puck`) takes at most 65,536 functions and 131,072 calls in one question. The words of the lexer's and the parser's messages are in `experimental/vNext/src/compiler/told_words.puck` and `experimental/vNext/src/compiler/told_grammar.puck` | `experimental/vNext/bootstrap/Compiler/README.md` §The front end in Puck |
 | A test of the language or a new refusal is a file, not a string in C#: a program under `experimental/vNext/cases`, a refused one under `experimental/vNext/cases/refused` named by its code, with `// says CODE ...` comments for what the check must say. `puckc check --say <file>` writes what the check says of it today (read it before you keep it), and `puckc check --each experimental/vNext/cases` checks each file as a program of its own. What `puckc explain` shows are files under `experimental/vNext/explain`. The code blocks of a page are checked too (`front/cases`, `puckc check --each <page.md>`): a `puck` block that begins with `module` is a whole program and must check, and every other block must read as module items, as members of a `state` or a `world`, or as statements, with `...` for code left out. Write code in a page that checks | `experimental/vNext/cases/README.md`, `experimental/vNext/spec/lang.md` §Diagnostics |
-| Complete index of all 42 `experimental/vNext/src/std/*.puck` modules | [references/std-index.md](references/std-index.md) |
+| Complete index of all `experimental/vNext/src/std/*.puck` modules | [references/std-index.md](references/std-index.md) |
 | Language, arithmetic, budget, and world tutorial | `experimental/vNext/spec/lang.md`, `experimental/vNext/spec/arithmetic.md`, `experimental/vNext/spec/budget.md`, `experimental/vNext/spec/author.md` |
 | Doc/message wording and hardware comparison table | `experimental/vNext/spec/words.md`, `experimental/vNext/spec/best.txt`, `experimental/vNext/spec/budget.md` |
