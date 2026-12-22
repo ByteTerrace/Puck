@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -11,16 +12,15 @@ static class Both {
     enum Sort { Same, Other, Stopped }
     sealed record Row(string Module, string Function, Sort Sort, string Why, string At);
 
-    /// <param name="asked">Modules to tell all of, or reasons to list the places of. Nothing asks for the sums.</param>
-    public static bool Say(string home, IReadOnlyList<string> asked, Action<string> say) {
+    /// <summary>The compiler's own modules and all that they import, checked in C#, or null with what is wrong in them.</summary>
+    static (Dictionary<string, ModuleProduct> All, HashSet<string> Ours)? Checked(string home, Shelf shelf, Action<string> say) {
         var files = Files.Find([Path.Combine(home, "src", "compiler"), Path.Combine(home, "src", "std")]);
         var root = Files.Root(files);
-        var made = new Session { Uncoded = true }.Check([.. files.Select(f => Files.Read(root, f))]);
+        var made = new Session(shelf) { Uncoded = true }.Check([.. files.Select(f => Files.Read(root, f))]);
         if (!made.Succeeded) {
             foreach (var d in made.Diagnostics.Take(5)) say(d.ToString());
-            return false;
+            return null;
         }
-        // The compiler's own modules and all that they import.
         var ours = new HashSet<string>(StringComparer.Ordinal);
         void Take(string name) {
             if (!made.Modules.TryGetValue(name, out var m) || !ours.Add(name)) return;
@@ -28,13 +28,38 @@ static class Both {
             foreach (var import in Checker.ImportsOf(tree.Root.Nodes[0])) Take(import.Name);
         }
         foreach (var m in made.Modules.Values.Where(m => m.Source!.Path.Replace('\\', '/').Contains("compiler/", StringComparison.Ordinal))) Take(m.Name);
+        return (new(made.Modules, StringComparer.Ordinal), ours);
+    }
+
+    /// <summary>The code of each function as the checker in C# gives it, before any pass.</summary>
+    static Dictionary<string, string> Theirs(ModuleProduct m, Shelf shelf) {
+        const string Kind = "unpassed";
+        var known = shelf.Take(Kind, m.BuildKey);
+        if (known is null) {
+            known = Encoding.UTF8.GetBytes(string.Join('\0', Lowering.Unpassed(m.Symbol!).Functions.Select(f => Printer.Print(new Module(m.Name, [], new[] { f })) is var t ? $"{f.Name}\n{t[t.IndexOf("fn @", StringComparison.Ordinal)..].TrimEnd('\n', '}')}" : "")));
+            shelf.Keep(Kind, m.BuildKey, () => known);
+        }
+        return Encoding.UTF8.GetString(known).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(t => t.Split('\n', 2)).ToDictionary(t => t[0], t => t[1], StringComparer.Ordinal);
+    }
+
+    /// <summary>Keeps in <paramref name="shelf"/> all that C# gives. A process that reads sources with code on trial must not write there: what is kept is named by the compiler alone.</summary>
+    public static bool Ready(string home, Shelf shelf, Action<string> say) {
+        if (Checked(home, shelf, say) is not var (all, ours)) return false;
+        Parallel.ForEach(ours, name => Theirs(all[name], shelf));
+        shelf.Write();
+        return true;
+    }
+
+    /// <param name="asked">Modules to tell all of, reasons to list the places of, `other` for the functions that differ, or `same` for those that do not. Nothing asks for the sums.</param>
+    public static bool Say(string home, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
+        if (Checked(home, shelf, say) is not var (all, ours)) return false;
         var rows = new ConcurrentBag<Row>();
         var whole = 0;
         Parallel.ForEach(ours, name => {
-            var m = made.Modules[name];
+            var m = all[name];
             using var tree = Front.Parse(m.Source!, new Diagnostics());
-            var (text, face, why, _, stops) = Front.Checked(tree, [.. made.Modules.Values.Where(o => o.Name != name).Select(o => o.Interface)]);
-            var theirs = Lowering.Unpassed(m.Symbol!).Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
+            var (text, face, why, _, stops) = Front.Checked(tree, [.. all.Values.Where(o => o.Name != name).Select(o => o.Interface)]);
+            var theirs = Theirs(m, shelf);
             string At(int at) => $"{m.Source!.Path}:{m.Source.Position(Math.Min(at, m.Source.Text.Length)).Line}";
             var stopped = stops.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).ToArray();
             foreach (var s in stopped.Where(s => s[0].Length > 0 && theirs.ContainsKey(s[0])).DistinctBy(s => s[0])) rows.Add(new(name, s[0], Sort.Stopped, s[2], At(int.Parse(s[1]))));
@@ -42,9 +67,7 @@ static class Both {
             var good = true;
             var taken = text.Split("\n}\n").Select(t => t.Trim('\n')).Where(t => t.Contains("fn @", StringComparison.Ordinal)).ToDictionary(t => t[(t.IndexOf("fn @", StringComparison.Ordinal) + 4)..].Split('(')[0].Trim(), t => t[t.IndexOf("fn @", StringComparison.Ordinal)..], StringComparer.Ordinal);
             foreach (var (f, code) in taken) {
-                if (!theirs.TryGetValue(f, out var other)) continue;
-                var wanted = Printer.Print(new Module(m.Name, [], new[] { other }));
-                wanted = wanted[wanted.IndexOf("fn @", StringComparison.Ordinal)..].TrimEnd('\n', '}');
+                if (!theirs.TryGetValue(f, out var wanted)) continue;
                 // What a function does as a whole hangs on those that it calls, and is only known where all are taken.
                 var differs = Differs(Bare(wanted, why is null), Bare(code.TrimEnd('\n', '}'), why is null));
                 if (differs is not null) good = false;
@@ -57,7 +80,7 @@ static class Both {
         });
         var functions = rows.Where(r => r.Function.Length > 0).ToArray();
         if (asked.Count > 0) {
-            foreach (var r in rows.Where(r => asked.Contains(r.Module) || asked.Any(a => r.Sort == Sort.Stopped && r.Why == a) || asked.Contains("other") && r.Sort == Sort.Other).OrderBy(r => r.At, StringComparer.Ordinal).ThenBy(r => r.Function, StringComparer.Ordinal))
+            foreach (var r in rows.Where(r => asked.Contains(r.Module) || asked.Any(a => r.Sort == Sort.Stopped && r.Why == a) || asked.Contains("other") && r.Sort == Sort.Other || asked.Contains("same") && r.Sort == Sort.Same).OrderBy(r => r.At, StringComparer.Ordinal).ThenBy(r => r.Function, StringComparer.Ordinal))
                 say($"{(r.Sort == Sort.Same ? "same " : r.Sort == Sort.Other ? "OTHER" : "stops")} {r.Module}.{r.Function}  {(r.Sort == Sort.Same ? "" : $"{r.At}  {r.Why}")}");
         } else {
             foreach (var g in rows.Where(r => r.Sort == Sort.Stopped).GroupBy(r => r.Why).OrderByDescending(g => g.Count(r => r.Function.Length > 0)).ThenByDescending(g => g.Count()).Take(45))

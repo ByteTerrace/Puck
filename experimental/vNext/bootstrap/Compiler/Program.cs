@@ -60,7 +60,7 @@ public static class Program {
                                                   Estimate each `workload` block with inlining and with every call kept separate,
                                                   for the baseline target (Zen 2) or with --upper the upper target (Zen 4),
                                                   and print the difference.
-        puckc both [<Module>|"<reason>"|other]... Run the checker written in Puck beside the one in C# over the compiler's source.
+        puckc both [<Module>|"<reason>"|other|same]... Run the checker written in Puck beside the one in C# over the compiler's source.
         puckc states [--keep]                     Play every world of the checkout for ten minutes of its time, as fast as it computes,
                                                   and name those that end in another state than spec/states.txt says. --keep writes it.
         puckc times [--keep] [--runs n]           Time each compiler stage on std, the node, and each world, cold and warm,
@@ -345,12 +345,14 @@ public static class Program {
             const string With = "PUCK_BOTH";
             if (Environment.GetEnvironmentVariable(With) is { Length: > 0 } made) {
                 Front.From = made;
-                return Both.Say(at, args[1..], Console.WriteLine) ? 0 : 1;
+                return Both.Say(at, args[1..], Shelf.Of(output), Console.WriteLine) ? 0 : 1;
             }
             // The checker as its source is now, so that nobody makes a seed to see what a change does.
             var trial = Path.GetTempFileName();
             try {
-                File.WriteAllBytes(trial, Front.Grown(at));
+                var kept = Shelf.Of(output);
+                File.WriteAllBytes(trial, Front.Grown(at, kept));
+                if (!Both.Ready(at, kept, Console.WriteLine)) return 1;
                 var start = MachineTrials.Itself(typeof(Program).Assembly.Location, args);
                 start.CreateNoWindow = false;
                 start.Environment[With] = trial;

@@ -412,11 +412,13 @@ public static unsafe partial class Front {
     /// as machine code for <see cref="Tier.Low"/>, which each function that <c>front.puck</c> exports is entered in by the conventions of Linux and of Windows. Each
     /// system makes the same bytes.
     /// </summary>
-    public static byte[] Grown(string home) {
-        var made = new Session().Compile([.. Files.Find([Path.Combine(home, "src", "std"), Path.Combine(home, "src", "compiler")]).Select(f => Files.Read(home, f))], false);
+    /// <param name="shelf">Where the code of modules that did not change is taken from, or null to make all of it.</param>
+    public static byte[] Grown(string home, Shelf? shelf = null) {
+        var made = new Session(shelf).Compile([.. Files.Find([Path.Combine(home, "src", "std"), Path.Combine(home, "src", "compiler")]).Select(f => Files.Read(home, f))], false);
         if (!made.Succeeded) {
             throw new InvalidOperationException($"src/compiler does not compile:\n{string.Join("\n", made.Diagnostics.Take(5))}");
         }
+        shelf?.Write();
         var first = made.Modules["Front"].Pir!;
         // All that front.puck exports, and not what this compiler calls of it: so a compiler from before a function was added there makes a seed that has it.
         string[] entries = [.. made.Modules["Front"].Symbol!.Syntax.All(SyntaxKind.Function).Where(f => f.Exported && f.Declared is not null).Select(f => f.TextOf(f.Declared!.Value))];
