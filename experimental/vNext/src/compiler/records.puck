@@ -469,8 +469,21 @@ positional fn start(c: &Checking.Checking, type: u32, run: u32) depth Checking.m
     let kind = (c.numbers.get(wrap(all.at + nth)) else Checking.Said()).kind
     let lane = bytes[16 * u64(nth)..16 * u64(nth) + 16] else ""
     let bits = if length(lane) == 16 then load(u128, lane) else 0
-    c.kept.push(&c.parts, c.number(kind, Evaluator.number(kind, bits), c.draft.here()))
+    c.kept.push(&c.parts, known(&c, kind, bits))
   }
+}
+
+/// The number of [kind] with these [bits], or the text that has the number [bits] in [Checking.Checking.types].
+export positional fn known(c: &Checking.Checking, kind: Kinds.Kind, bits: u128) -> Checking.Found {
+  var own = c.number(kind, if kind == .ptr then 0 else Evaluator.number(kind, bits), c.draft.here())
+  if kind == .ptr { own.digits = sat(u32(bits)) }
+  return own
+}
+
+/// What [known] takes for the number [one], or none if that is no constant.
+export positional fn bits(one: Checking.Found) -> u128? {
+  if one.gives != .number or (one.kind == .ptr and one.digits == 0 and one.range.low != 0) { return none }
+  return if one.digits != 0 then one.digits else Bounds.bits(one.kind, one.range.low)
 }
 
 /// The numbers that [found] is as a run of 16 bytes for each, or 0 if one of them is no constant.
@@ -478,8 +491,8 @@ export positional fn constant(c: &Checking.Checking, found: Checking.Found) -> u
   let bytes: &[u8] = c.kept.zeros(16 * u64(count(found)))
   for nth in 0..length(bytes) / 16 {
     let one = leaf(&c, found, wrap(u32(nth)))
-    if one.gives != .number { return 0 }
-    if let to = &bytes[16 * nth..16 * nth + 16] { store(u128, to, Bounds.bits(one.kind, one.range.low)) }
+    let own = bits(one) else { return 0 }
+    if let to = &bytes[16 * nth..16 * nth + 16] { store(u128, to, own) }
   }
   return c.run(bytes)
 }

@@ -66,7 +66,9 @@ export struct Found {
   value: u32 = nowhere   /// In the code, for [Gives.value].
   after: u32 = nowhere   /// The last step of its code, behind which a conversion of it goes.
   is_cut: bool = false   /// Whether a number in it is one that a `wrap` or a `sat` gave.
-  digits: u32 = 0        /// The run in [Checking.types] of the digits and the point, for [Gives.fraction].
+  /// The run in [Checking.types] of the digits and the point, for [Gives.fraction], or of a text, for its address
+  /// before there is code.
+  digits: u32 = 0
   parts: Pir.Span = Pir.Span()  /// In [Checking.parts], for [Gives.parts].
   /// Where it lay when it was made. [range] knows more. Of a fraction this is only its sign.
   range: Bounds.Range = Bounds.Range()
@@ -158,8 +160,26 @@ export struct Constant {
   found: Found = Found()
   start: u32 = 0           /// The numbers of a constant of several, as [Types.Part.start].
   type: Said = Said()      /// What it declares, if it does.
+  table: u32 = 0           /// 1 more than the number of its elements in [Checking.tables], if it is a table.
   is_exported: bool = false
   is_worked: bool = false  /// Whether [found] is known.
+}
+
+/// The numbers at one place in all elements of a table, which are a table of the module.
+export struct Column { name: u32 = 0 kind: Kinds.Kind = .none range: Bounds.Range = Bounds.Range() }
+
+/// A constant of many elements.
+export struct Table {
+  name: u32 = 0
+  of: u32 = 0              /// The type of an element.
+  count: u32 = 0           /// How many there are.
+  /// The bits of each number of the first element, then those of the second one and so on. The address of a text is
+  /// where it begins in [pool].
+  values: [u128] = []
+  pool: [u8] = ""
+  text: u32 = 0            /// The name of [pool] in the module.
+  columns: [Column] = []
+  is_laid: bool = false    /// Whether the module has them.
 }
 
 /// A parameter of a function.
@@ -238,6 +258,7 @@ export struct Checking {
   shapes: Lists.List(Shape)
   numbers: Lists.List(Said)      /// The numbers of the types in [shapes], each with its type.
   constants: Lists.List(Constant)
+  tables: Lists.List(Table)
   functions: Lists.List(Function)
   params: Lists.List(Param)
   calls: Lists.List(u32)
