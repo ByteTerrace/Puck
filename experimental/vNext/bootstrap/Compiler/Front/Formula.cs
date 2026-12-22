@@ -121,110 +121,35 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
         Form.Add or Form.Sub or Form.Product or Form.Neg or Form.Abs or Form.Min or Form.Max or Form.If => Parts.Max(p => p.Lanes),
     };
 
-    StepRange Lane(int lane) {
-        if (Op == Form.Read || Lanes == 1) return Bounds;
-        StepRange Aligned(Formula part) => part.Lane(lane).Times(part.Count(Unit));
-        if (Op == Form.Vector) {
-            foreach (var part in Parts) {
-                if (lane < part.Lanes) return Aligned(part);
-                lane -= part.Lanes;
-            }
-        }
-        if (Op == Form.Product) return StepRange.Arith(Arith.Mul, A.Lane(lane), B.Lane(lane)).Meet(Bounds);
-        var left = Aligned(A);
-        if (Op is Form.Neg or Form.Abs) return UnaryBounds(left, Op == Form.Abs);
-        var right = Aligned(B);
-        if (Op == Form.If) return left.Join(right);
-        return StepRange.Arith(ArithOf(Op), left, right).Meet(Bounds);
-    }
-
     /// <summary>Returns the arithmetic operation applied by a binary formula node.</summary>
     static Arith ArithOf(Form op) => op switch {
         Form.Add => Arith.Add, Form.Sub => Arith.Sub, Form.Product => Arith.Mul, Form.Min => Arith.Min, Form.Max => Arith.Max,
         Form.Number or Form.Read or Form.Neg or Form.Abs or Form.If or Form.Vector => throw new UnreachableException($"`{op}` applies no arithmetic"),
     };
 
-    public bool AtMost(Formula upper) {
-        var step = With(upper);
-        if (Bounds.IsEmpty || upper.Bounds.IsEmpty || In(step).High <= upper.In(step).Low) return true;
-        for (var i = 0; i < Math.Max(Lanes, upper.Lanes); i++) {
-            if (Lane(i).High * Count(step) > upper.Lane(i).Low * upper.Count(step)) return false;
-        }
-        return true;
+    /// <summary>
+    /// What <c>Formulas.finish</c> found out about the two parts, or 0. For a <c>min</c> or a <c>max</c> it is the part, 1 or 2, that always stands for it. For a
+    /// difference it is 1 if the bounds say that the first is never below the second, and 2 if only the difference does. For a sum it is 1 if both have the same value.
+    /// </summary>
+    int Known { get; init; }
+
+    /// <summary>What <paramref name="op"/> makes of <paramref name="parts"/>, with the step and the bounds that <c>src/compiler/formulas.puck</c> finds for it.</summary>
+    static Formula Made(Form op, Expr? leaf, params Formula[] parts) {
+        var (unit, bounds, known) = Front.Finished(new(op, default, default, leaf, parts));
+        return new(op, unit, bounds, leaf, parts) { Known = known };
     }
+
+    public bool AtMost(Formula upper) => Made(Form.Sub, null, upper, this).Known == 1;
 
     /// <summary>
     /// Whether this is at most <paramref name="upper"/>, also where the two move together: `mid - 4` and `mid + 4` keep their order whatever `mid`
     /// is, and their difference says so.
     /// </summary>
-    public bool InOrder(Formula upper) => AtMost(upper)
-        || Binary(Arith.Sub, upper, this) is var gap && Enumerable.Range(0, gap.Lanes).All(i => gap.Lane(i).Low >= 0);
-
-    static StepRange Across(int lanes, Func<int, StepRange> lane) =>
-        Enumerable.Range(0, lanes).Select(lane).Aggregate((a, b) => a.Join(b));
-
-    // Interval arithmetic ignores correlation between reads of the same variable, e.g. t(1 - t).
-    // Splitting the range at power-of-two boundaries tightens bounds monotonically: narrower ranges
-    // or more pieces refine the same grid, so knowing more never proves less.
-    const int PieceCount = 64;
-
-    internal readonly record struct Grid(BigInteger First, int Bits, int Count) {
-        public static Grid Over(StepRange whole, int most) {
-            var bits = Math.Max(0, (int)((whole.High - whole.Low) / most).GetBitLength() - 1);
-            while (true) {
-                var (first, end) = (whole.Low >> bits, -(-whole.High >> bits));
-                if (end - first <= most) return new(first, bits, (int)BigInteger.Max(1, end - first));
-                bits++;
-            }
-        }
-        // Adjacent cells share an endpoint.
-        public StepRange At(int i) => new((First + i) << Bits, (First + i + 1) << Bits);
-    }
-
-    (Grid Grid, StepRange[] Pieces)? cut;
+    public bool InOrder(Formula upper) => Made(Form.Sub, null, upper, this).Known != 0;
 
     /// <summary>Returns the tracked place read by <paramref name="f"/>, or null if <paramref name="f"/> is not a plain read.</summary>
     /// <remarks>An <c>If</c> node stores its condition in <see cref="Leaf"/>, so <see cref="Op"/> is checked first.</remarks>
     internal static Place? Reads(Formula f) => f.Op == Form.Read ? Checker.Named(f.Leaf!) : null;
-
-    // The sole variable read (when all non-constant leaves refer to it) and the union of its ranges.
-    Place? Name => Op switch {
-        Form.Read => Reads(this),
-        Form.Number or Form.Vector => null,
-        Form.Add or Form.Sub or Form.Product or Form.Neg or Form.Abs or Form.Min or Form.Max or Form.If => Parts.Where(p => p.Op != Form.Number).Select(p => p.Name).Distinct().ToArray() is [{ } name] ? name : null,
-    };
-    StepRange Reach => Op == Form.Read ? Bounds : Parts.Where(p => p.Op != Form.Number).Aggregate(StepRange.Nothing, (all, p) => all.Join(p.Reach));
-
-    StepRange[] Pieces(Grid grid) {
-        if (cut is { } had && had.Grid == grid) return had.Pieces;
-        StepRange[] Aligned(Formula part) => [.. part.Pieces(grid).Select(p => p.Times(part.Count(Unit)))];
-        StepRange[] Each(StepRange[] a, StepRange[] b, Func<StepRange, StepRange, StepRange> both) =>
-            [.. Enumerable.Range(0, Math.Max(a.Length, b.Length)).Select(i => both(a[i % a.Length], b[i % b.Length]).Meet(Bounds))];
-        StepRange[] made = Op switch {
-            Form.Number => [Bounds],
-            Form.Read => [.. Enumerable.Range(0, grid.Count).Select(i => grid.At(i).Meet(Bounds))],
-            Form.Product => Each(A.Pieces(grid), B.Pieces(grid), (p, q) => StepRange.Arith(Arith.Mul, p, q)),
-            Form.Neg or Form.Abs => [.. A.Pieces(grid).Select(p => UnaryBounds(p, Op == Form.Abs))],
-            Form.If => Each(Aligned(A), Aligned(B), (p, q) => p.Join(q)),
-            Form.Add or Form.Sub or Form.Min or Form.Max => Each(Aligned(A), Aligned(B), (p, q) => StepRange.Arith(ArithOf(Op), p, q)),
-            // A vector part has no single name, so Tight never cuts one.
-            Form.Vector => throw new UnreachableException("a vector is never cut into pieces"),
-        };
-        cut = (grid, made);
-        return made;
-    }
-
-    // Skip refinement unless both operands are nonliteral. A shared variable can then correlate their ranges.
-    Formula Tight() {
-        if (Bounds.IsEmpty || Parts is not [{ Op: not Form.Number }, { Op: not Form.Number }]) {
-            return this;
-        }
-        var bounds = Name is not null ? Pieces(Grid.Over(Reach, PieceCount)).Aggregate((a, b) => a.Join(b)) : Bounds;
-        if (Op is Form.Add or Form.Sub or Form.Product && Front.Polynomial(this) is { } tighter) {
-            bounds = bounds.Meet(tighter);
-        }
-        return this with { Bounds = bounds, cut = null };
-    }
 
     public Formula A => Parts[0];
     public Formula B => Parts[1];
@@ -244,7 +169,7 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
         if (d.IsOne) return false;
         if (Bounds.Low == Bounds.High) return Bounds.Low % d != 0;
         // Identical halves share the same numerator.
-        if (Op is Form.Add or Form.Sub && A.SameValue(B)) return Op == Form.Add && A.BetweenSteps(2 * scale);
+        if (Op == Form.Add && Known == 1) return A.BetweenSteps(2 * scale);
         return true;
     }
 
@@ -264,14 +189,6 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
     static Formula Pack(Formula[] lanes) => lanes.Length == 1 ? lanes[0] : Join(null, lanes);
     public Formula Reciprocal() => Pack([.. Numbers.Select(p => Number(p.Bounds.Low * p.Unit.D, p.Unit.N))]);
 
-    // Repeated expressions made only of tracked reads and constants form a square when multiplied.
-    // Calls, and memory reads that no fact ties together, may return different values on each evaluation.
-    internal bool SameValue(Formula other) => Op == other.Op && Unit == other.Unit && Bounds == other.Bounds && Op switch {
-        Form.Read => Reads(this) is { } name && name == Reads(other),
-        Form.If => false,
-        Form.Number or Form.Add or Form.Sub or Form.Product or Form.Neg or Form.Abs or Form.Min or Form.Max or Form.Vector => Parts.Length == other.Parts.Length && Parts.Zip(other.Parts).All(pair => pair.First.SameValue(pair.Second)),
-    };
-
     public static Formula Binary(Arith op, Formula a, Formula b) {
         if (a.Constant && b.Constant) {
             var (x, y) = (a.Numbers, b.Numbers);
@@ -286,32 +203,17 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
             // Reduce coefficients only after the constant test. Even singleton locals must keep a product divisor variable.
             (a, b) = (a.Coefficient(), b.Coefficient());
             if (a.Op == Form.Number) (a, b) = (b, a);
-            // Keep lane products separate so one lane's coefficient does not widen another.
-            var product = a.Lanes > 1 && b.Lanes > 1
-                ? Across(a.Lanes, i => StepRange.Arith(op, a.Lane(i), b.Lane(i)))
-                : StepRange.Arith(op, a.Bounds, b.Bounds);
-            if (product.Low < 0 && a.SameValue(b)) product = product with { Low = 0 };
-            return new Formula(Form.Product, a.Unit.Times(b.Unit), product, null, a, b).Tight();
+            return Made(Form.Product, null, a, b);
         }
-        var step = a.With(b);
         var kind = op switch {
             Arith.Add => Form.Add, Arith.Sub => Form.Sub, Arith.Min => Form.Min, Arith.Max => Form.Max,
             Arith.Mul => throw new UnreachableException("a product is formed above"),
             Arith.Div or Arith.Rem or Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr
                 => throw new UnreachableException($"`{op}` is not exact fixed-point arithmetic"),
         };
-        // Preserve lane-by-lane bounds when an idle min/max limit was proved per lane.
-        var bounds = a.Lanes > 1 && b.Lanes > 1
-            ? Across(a.Lanes, i => StepRange.Arith(op, a.Lane(i).Times(a.Count(step)), b.Lane(i).Times(b.Count(step))))
-            : StepRange.Arith(op, a.In(step), b.In(step));
-        var made = new Formula(kind, step, bounds, null, a, b).Tight();
-        if (op is Arith.Min or Arith.Max) {
-            // Drop a min/max limit that the other operand is proved never to cross, and keep the min/max for bounds.
-            if (Idle(a, b)) return a with { Folded = made };
-            if (Idle(b, a)) return b with { Folded = made };
-            bool Idle(Formula x, Formula limit) => limit.Constant && x.Lanes >= limit.Lanes && (op == Arith.Min ? x.AtMost(limit) : limit.AtMost(x));
-        }
-        return made;
+        var made = Made(kind, null, a, b);
+        // Drop a min/max limit that the other operand is proved never to cross, and keep the min/max for bounds.
+        return op is Arith.Min or Arith.Max && made.Known != 0 ? (made.Known == 1 ? a : b) with { Folded = made } : made;
     }
 
     /// <summary>Returns this formula with every variable read widened to its full type domain.</summary>
@@ -326,20 +228,12 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
 
     public Formula Unary(bool abs) {
         if (Constant) return Pack([.. Numbers.Select(p => Number((abs ? BigInteger.Abs(p.Bounds.Low) : -p.Bounds.Low) * p.Unit.N, p.Unit.D))]);
-        return new(abs ? Form.Abs : Form.Neg, Unit, UnaryBounds(Bounds, abs), null, this);
-    }
-
-    static StepRange UnaryBounds(StepRange bounds, bool abs) {
-        var (l, h) = (bounds.Low, bounds.High);
-        return bounds.IsEmpty ? bounds : abs ? new StepRange(BigInteger.Max(0, BigInteger.Max(l, -h)), BigInteger.Max(-l, h), bounds.ExcludesZero)
-            : new StepRange(-h, -l, bounds.ExcludesZero);
+        return Made(abs ? Form.Abs : Form.Neg, null, this);
     }
 
     public static Formula Join(Expr? condition, params Formula[] parts) {
         if (condition is null && parts.All(p => p.Constant)) parts = [.. parts.SelectMany(p => p.Numbers)];
-        var step = parts.Where(p => !p.Zero).Select(p => p.Unit).DefaultIfEmpty(new Step(1, 1)).Aggregate((a, b) => a.Common(b));
-        var bounds = parts.Select(p => p.In(step)).Aggregate((a, b) => a.Join(b));
-        return new(condition is null ? Form.Vector : Form.If, step, bounds, condition, parts);
+        return Made(condition is null ? Form.Vector : Form.If, condition, parts);
     }
 
     public static int Width(Range r) => (int)Math.Max(r.Low.GetBitLength(), r.High.GetBitLength()) + 1;

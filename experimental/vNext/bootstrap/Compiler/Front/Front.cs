@@ -13,7 +13,7 @@ namespace Puck.Compiler;
 /// </summary>
 public static unsafe partial class Front {
     /// <summary>The functions of <c>src/compiler/front.puck</c> that this class calls.</summary>
-    static readonly string[] Called = ["system", "read", "close", "keyword", "numbers", "tally", "cycles", "layout", "decode", "listed", "held", "measure", "layout_check", "make_program", "stamp_program", "make_shader", "pieces", "instruction", "assemble", "rules", "rewrite", "term", "find", "layout_value", "fingerprint", "derive", "program", "carry", "desk", "polynomial"];
+    static readonly string[] Called = ["system", "read", "close", "keyword", "numbers", "tally", "cycles", "layout", "decode", "listed", "held", "measure", "layout_check", "make_program", "stamp_program", "make_shader", "pieces", "instruction", "assemble", "rules", "rewrite", "term", "find", "layout_value", "fingerprint", "derive", "program", "carry", "desk", "finish"];
     /// <summary>The seed that this compiler was built with, or the one in <see cref="From"/>.</summary>
     public static byte[] Seed => seed.Value;
     static readonly Lazy<byte[]> seed = new(() => {
@@ -27,7 +27,7 @@ public static unsafe partial class Front {
     public static string? From { get; set; }
 
     /// <summary>The code, where <c>read</c> and the functions after it in <see cref="Called"/> are entered in it, and the <c>Pages.System</c> that all memory comes from, which stays for as long as the process.</summary>
-    sealed record Made(Mapped Code, nint Read, nint Close, nint Keyword, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held, nint Measure, nint LayoutCheck, nint Make, nint Stamp, nint Shade, nint Pieces, nint Instruction, nint Assemble, nint Rules, nint Rewrite, nint Term, nint Find, nint LayoutValue, nint Fingerprint, nint Derive, nint Program, nint Migrate, nint Desk, nint Polynomial, nint System);
+    sealed record Made(Mapped Code, nint Read, nint Close, nint Keyword, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held, nint Measure, nint LayoutCheck, nint Make, nint Stamp, nint Shade, nint Pieces, nint Instruction, nint Assemble, nint Rules, nint Rewrite, nint Term, nint Find, nint LayoutValue, nint Fingerprint, nint Derive, nint Program, nint Migrate, nint Desk, nint Finish, nint System);
 
     /// <summary>The functions of <c>src/compiler/shader_math.puck</c> as the text of PIR, once <see cref="made"/> has read the seed, or null for a seed from before them.</summary>
     static string? lacking;

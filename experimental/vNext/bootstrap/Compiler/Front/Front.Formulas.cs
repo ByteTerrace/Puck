@@ -10,15 +10,15 @@ public static unsafe partial class Front {
     [StructLayout(LayoutKind.Sequential)]
     struct Ends { public WholeNumber Low, High; public bool NotZero; }
     [StructLayout(LayoutKind.Sequential)]
-    struct FormulaNode { public Form Op; public bool Constant, Folded; public uint Name, A, B; public WholeNumber Over, Under; public Ends Range; }
+    struct FormulaNode { public Form Op; public bool Constant, Folded; public uint Name, A, B; public int Lanes; public WholeNumber Over, Under; public Ends Range; }
     /// <summary>The start of <c>Front.Desk</c>, with that of its <c>Formulas.Desk</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
-    struct FormulaDesk { public Tree.Arena Arena; public Tree.View Nodes; public Ends Range; public Tree.View Words; public uint Used; public bool Full; }
+    struct FormulaDesk { public Tree.Arena Arena; public Tree.View Nodes, Words; }
 
-    /// <summary>A range of <paramref name="f"/> as a polynomial of what it reads, by <c>Formulas.polynomial</c>, or null where that says nothing.</summary>
-    internal static StepRange? Polynomial(Formula f) => Desk.For(f).Polynomial();
+    /// <summary>The step and the bounds of <paramref name="f"/>, which has only its parts, and what is known of these (<see cref="Formula.Known"/>).</summary>
+    internal static (Step Unit, StepRange Bounds, int Known) Finished(Formula f) => Desk.For(f).Finish();
 
-    /// <summary>Lays formulas out for <c>src/compiler/formulas.puck</c>. A thread has one, whose memory stays as long as the thread asks.</summary>
+    /// <summary>Lays formulas out for <c>src/compiler/formulas.puck</c>. Each thread keeps one, with its memory.</summary>
     sealed class Desk {
         [ThreadStatic] static Desk? own;
         readonly List<object> names = [];
@@ -50,7 +50,7 @@ public static unsafe partial class Front {
         uint Add(Formula f) {
             var made = f.Folded ?? f;
             var node = new FormulaNode {
-                Op = made.Op, Constant = f.Constant, Folded = f.Folded is not null, Over = Put(f.Unit.N), Under = Put(f.Unit.D),
+                Op = made.Op, Constant = f.Constant, Folded = f.Folded is not null, Lanes = f.Lanes, Over = Put(f.Unit.N), Under = Put(f.Unit.D),
                 Range = new() { Low = Put(f.Bounds.Low), High = Put(f.Bounds.High), NotZero = f.Bounds.NotZero },
             };
             // What is a value of its own, a call or a choice, has a name that nothing else has.
@@ -60,12 +60,12 @@ public static unsafe partial class Front {
                 node.Name = (uint)names.IndexOf(name) + 1;
             }
             if (made.Parts.Length > 0) {
-                node.B = Add(made.Parts[^1]);
-                node.A = node.B;
+                node.B = node.A = Add(made.Parts[^1]);
+                var lanes = made.Parts[^1].Lanes;
                 for (var k = made.Parts.Length - 2; k >= 0; k--) {
                     node.A = Add(made.Parts[k]);
                     // More than two lanes are the first and the rest.
-                    if (k > 0) node.B = Add(node);
+                    if (k > 0) node.B = Add(node with { Lanes = lanes += made.Parts[k].Lanes });
                 }
             }
             return Add(node);
@@ -86,9 +86,12 @@ public static unsafe partial class Front {
 
         BigInteger Get(WholeNumber n) => new BigInteger(new ReadOnlySpan<byte>(words + n.At, 8 * Math.Abs(n.Size)), isUnsigned: true) * Math.Sign(n.Size);
 
-        public StepRange? Polynomial() {
-            if (((delegate* unmanaged<FormulaDesk*, int, int, long>)made.Value.Polynomial)(at, count, used) == 0) return null;
-            return new(Get(at->Range.Low), Get(at->Range.High), at->Range.NotZero);
+        public (Step, StepRange, int) Finish() {
+            var known = ((delegate* unmanaged<FormulaDesk*, int, int, long>)made.Value.Finish)(at, count, used);
+            if (known < 0) throw new InvalidOperationException($"a formula of {count} parts needs more than {room} have room for");
+            ref var last = ref nodes[count - 1];
+            var bounds = new StepRange(Get(last.Range.Low), Get(last.Range.High), last.Range.NotZero);
+            return (new(Get(last.Over), Get(last.Under)), bounds.IsEmpty ? StepRange.Nothing : bounds, (int)known);
         }
     }
 }

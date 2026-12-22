@@ -116,6 +116,19 @@ export positional fn divide(pool: &Pool, a: Whole, b: Whole) -> Whole {
   return pool.taken(quotient, negative)
 }
 
+/// Returns the greatest number that divides both, or the sum where one of them is 0. Neither is below zero.
+export fn common_divisor(pool: &Pool, a: Whole, b: Whole) -> Whole {
+  var x = a
+  var y = b
+  // No number of its bits takes more steps: every second one takes a bit at least.
+  while y.size != 0 bound 1 << 31 {
+    let rest = pool.subtract(x, pool.multiply(y, pool.divide(x, y)))
+    x = y
+    y = rest
+  }
+  return x
+}
+
 /// Returns 2 to the power of [bits].
 export fn power_of_two(pool: &Pool, bits: u32) -> Whole {
   let room = pool.next(u64(bits / 64) + 1)
@@ -189,9 +202,11 @@ example {
 
 example {
   let pool = stack(Pool)
-  pool.words = stack([u64; 32])
+  pool.words = stack([u64; 64])
   let power = pool.power_of_two(130)
   pool.bits(power) == 131
   pool.value(power) == none
   pool.value(pool.divide(power.negated(), pool.power_of_two(100))) == -1 << 30
+  pool.used = 3
+  pool.value(pool.common_divisor(a = power, b = pool.number(48))) == 16
 }
