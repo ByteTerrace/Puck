@@ -20,15 +20,15 @@ image per entry. `--end low` caps selection at ISA 1.
 | `float32` arguments | `xmm0`–`xmm7` independently in order (non-`sim` only) |
 | `i128` and `u128` | two integer arguments or results each, low word first; `u64,u64` in §4 signatures |
 | `i256` and `u256` | four integer arguments or results each, low word first; `u64,u64,u64,u64` in §4 signatures |
-| [Views](lang.md#11-views) | Pass `[T]` as two integer arguments (address, length) and `[T; N]` as the address alone. Return address in `rax` and length in `rdx`. |
-| Optional values | For a returned view, length 2^64 − 1 means `none`. For a returned number, the register after its last holds the presence flag (`bool`): `rdx`, or `rcx` after a number of 128 bits. |
+| [Views](lang.md#11-views) | Pass `[T]` as two integer arguments (address, length) and `[T; N]` as the address alone. Return unsized `[T]` as address in `rax` and length in `rdx`, and `[T; N]` as the address in `rax`. |
+| Optional values | For a returned view, length 2^64 − 1 means `none`. For another returned value, the integer register after its last word holds the presence flag (`bool`): `rdx` after 64 bits, `rcx` after 128 bits, or `rdi` after 256 bits. `float32?` does not cross a module boundary. |
 | Further arguments | on the stack, 8 bytes each in argument order, the first at `[rsp + 8]` on entry |
 | Results | Integers and pointers use `rax rdx rcx rsi rdi r8 r9` in order. `float32` uses `xmm0`–`xmm7` independently. Further results take 8-byte caller-allocated slots above the stack arguments in result order. |
 | Narrow integers | arguments and results narrower than 64 bits are sign- or zero-extended to 64 bits by their producer; `bool` is `0` or `1` |
 | Callee-saved | `rbx rbp r12 r13 r14 r15`; every other general register and every `xmm`/`ymm` register is caller-saved |
 | Stack and red zone | `rsp` is 16-byte aligned at every `call` (`rsp ≡ 8 mod 16` on entry); Windows exception dispatch can overwrite bytes below `rsp`, so there is no red zone |
 | Frame pointer | every function that calls or allocates a frame begins `push rbp; mov rbp, rsp` and keeps `rbp` as its frame pointer |
-| Stack probes | a frame larger than 4096 bytes touches every page between the old and new `rsp` in descending order, in steps of at most 4096 bytes, before storing below the new `rsp` |
+| Stack probes | a frame of 4096 bytes or more touches every page between the old and new `rsp` in descending order, in steps of at most 4096 bytes, before storing below the new `rsp` |
 | Context | passed explicitly as arguments; Puck code never uses thread-local storage or reads or writes `fs` or `gs` |
 | MXCSR, DF, upper `ymm` | `MXCSR` is `0x1F80` (nearest, masked exceptions, no FTZ or DAZ) and the direction flag is clear on every call and return; code writing upper `ymm` lanes clears them before calling or returning to foreign code |
 | Addressing | position-independent: code reaches its own text, const and binding slots `rip`-relative only (`spec/image.md` §3) |
@@ -143,11 +143,11 @@ off        field
 40         u32  isa = 1
 44         u32  page size = 4096
 48         u32  capabilities: bit 0 'maps code'
-52         u32  n = 32
+52         u32  n = 33
 56 + 8i    ptr  entry i
 ```
 
-Hash all 32 ASCII lines in index order as `<i> <name> <signature>\n`, including the final LF. Before calling even
+Hash all 33 ASCII lines in index order as `<i> <name> <signature>\n`, including the final LF. Before calling even
 `log`, compare the digest to the compiler's `host_interface_hash`. On mismatch return 5 (`ABI01`).
 
 | i | Entry | Signature | Contract |
@@ -158,7 +158,7 @@ Hash all 32 ASCII lines in index order as `<i> <name> <signature>\n`, including 
 | 3 | `object(digest, length)` | `fn(ptr,ptr)->ptr` | digest, `u64*` out length → read-only view of verified store object, until `release`, or 0 |
 | 4 | `fetch(digest)` | `fn(ptr)->u32` | Blocks off the frame thread. For a digest return 0 verified, 1 absent locally and remotely, 2 damaged with no valid replacement, 3 network or response failure, 4 store busy or unable to keep the object. |
 | 5 | `store(bytes, length, digest)` | `fn(ptr,u64,ptr)->u32` | bytes, length, out digest → writes durably under SHA-256; 0 ok, 1 failed |
-| 6 | `release(object)` | `fn(ptr)->()` | releases a view returned by `object` |
+| 6 | `release(object)` | `fn(ptr)->()` | releases a view returned by `object`, `saved` or `edit` |
 | 7 | `map(plan, handle)` | `fn(ptr,ptr)->u32` | plan digest, `u64*` out handle → maps plan code (`spec/image.md` §5); 0 ok, `PKM` code number, 100 OS page refusal, 101 code pool full |
 | 8 | `unmap(handle)` | `fn(u64)->()` | retires a mapped plan for reclamation after a quiescent epoch (§6) |
 | 9 | `export(handle, block, ordinal)` | `fn(u64,u32,u32)->ptr` | handle, module instance block index, export ordinal → function address or 0 |
@@ -182,7 +182,7 @@ Hash all 32 ASCII lines in index order as `<i> <name> <signature>\n`, including 
 | 27 | `saved(digest, view, length)` | `fn(ptr,ptr,ptr)->u32` | digest, `ptr*` out view, `u64*` out length → a verified read-only view of a save or recording of this machine's own, until `release`. Never asks the network: 0 whole, 1 absent, 2 damaged, 4 not readable now |
 | 28 | `edit(view, length)` | `fn(ptr,ptr)->u32` | `ptr*` out view, `u64*` out length → a read-only view, until `release`, of the file `edit` in the store: a line `<family> <plan digest>` for each world, replaced as a whole when its objects are stored. 0 read, 1 absent, 4 not readable now or over 64 KiB |
 | 29 | `team(helpers, stack)` | `fn(u32,u64)->u32` | Before `seal`, starts up to `helpers` threads of `stack` bytes that run the steps of a loop with the thread that comes to it (§8), no more than the machine has cores to give. Returns how many help, 0 if a tick runs its loops alone. |
-| 30 | `attempt(plan, target, context, text)` | `fn(u64,ptr,ptr,ptr)->u32` | Runs `target(context)` of type `fn(ptr)->()` as a [protected call](#9-a-fault-in-the-code-of-a-world), on any thread whose stack has room for world code: the one that called `run`, one that runs a call of `each`, or the node's worker, which [brings a world to today's plan](plan.md#6-migration-programs). At most 16 threads do so at a time, so the node asks `team` for 14 helpers. Returns 0 if `target` returned. If a fault in the code of the mapped plan `plan` ended it, writes UTF-8 text that says what happened to the 256 bytes at `text` and returns its length. Calls do not nest. |
+| 30 | `attempt(plan, target, context, text)` | `fn(u64,ptr,ptr,ptr)->u32` | Runs `target(context)` of type `fn(ptr)->()` as a [protected call](#9-a-fault-in-the-code-of-a-world), on any thread whose stack has room for world code: the one that called `run`, one that runs a call of `each`, or the node's worker, which [brings a world to today's plan](plan.md#6-migration-programs). At most 16 threads do so at a time. Returns 0 if `target` returned. If a fault in the code of the mapped plan `plan` ended it, writes UTF-8 text that says what happened to the 256 bytes at `text` and returns its length. Calls do not nest. |
 | 31 | `each(count, target, host, own)` | `fn(u32,ptr,ptr,ptr)->()` | Runs `target(host, own, i)` of type `fn(ptr,ptr,u32)->()` for every `i` below `count`, on the thread that called `run` and the helpers of `team`, and returns once all have returned (§8). |
 | 32 | `recall(identity, place, saves)` | `fn(ptr,u32,ptr)->u32` | Looks for a world that is not in the boot record in the [index](release.md#4-the-install-record-and-the-selector), whether it is asleep or not: `identity[144]`, the place that it gets in the saves of this run, `bytes[64]` out for its newer and its older checkpoint. 0 found, 1 the index does not have it, 4 not readable now |
 
@@ -204,7 +204,6 @@ A world in `save`:
 ```
 
 For quit, read the bell before the quit word each turn to catch a simultaneous wake.
-Try each world’s checkpoint before returning 0.
 
 ## 6. Gates and retirement epochs
 
@@ -226,7 +225,7 @@ and reuses those bytes without migration. It resets gates for registration,
 wakes parked workers at their old ordinals (missing exports end the thread),
 unmaps the old node and enters `run` with reason 3.
 
-For world code the node waits out GPU use before `unmap`. The stub advances the retirement epoch. Each running
+On `unmap` ([image §7](image.md#7-retirement)), the stub advances the retirement epoch. Each running
 worker must have seen that epoch on return to the stub, in `quiescent` or at `wait`. Parked, ended and waiting
 workers hold no world code references and do not delay reclamation.
 
