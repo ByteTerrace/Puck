@@ -12,7 +12,7 @@ export struct Identity {
   nonce: [u8; 16]      /// nonce drawn at genesis or supplied by the caller
 }
 
-/// 296-byte checkpoint record after a tick; references the arena snapshot by SHA-256 content digest. `moment` is how
+/// 296-byte checkpoint record after a tick; references the arena snapshot by SHA-256 content digest. [moment] is how
 /// many ticks of the world's rate the game had been played for when this one had come.
 export struct Checkpoint {
   tag: [u8; 20] epoch: u32 tick: u64 moment: u64 identity: Identity
@@ -34,14 +34,14 @@ export struct Save {
   body: Checkpoint     /// what is saved; the launcher writes the digest of the snapshot
   from: [u8; 32]       /// the checkpoint from which the run went on, or zeros for none
   name: [u8; 32]       /// digest of the checkpoint, which the launcher writes, or zeros while it is not in the store
-  state: u64           /// address of the state, `bytes` bytes
+  state: u64           /// address of the state, [bytes] bytes
   bytes: u64
   place: u32 in 0..4096  /// a number that the world has in every save, and no other world here
   loose: bool          /// a replay: only the store keeps its checkpoint, and no entry names it
   answer: Kept
 }
 
-/// Writes the 53 bytes to `to` with which the snapshot of a checkpoint begins. They tell it from that of any other
+/// Writes the 53 bytes to [to] with which the snapshot of a checkpoint begins. They tell it from that of any other
 /// world or tick with the same state, so that each can be deleted alone.
 export fn write_snapshot_head(to: &[u8; 53], of: &Checkpoint) {
   let id = stack([u8; 32])
@@ -59,7 +59,7 @@ export const tick_failed: u8 = 2
 /// 162-byte recording header preceding per-tick inputs.
 export struct RecordingHeader { tag: [u8; 18] identity: Identity }
 
-/// Computes the 32-byte SHA-256 WorldId of `of` into `out`.
+/// Computes the 32-byte SHA-256 WorldId of [of] into [out].
 export fn world_id(of: &Identity, out: &[u8; 32]) {
   let h = stack(Sha256.Hasher)
   h.begin()
@@ -71,18 +71,18 @@ export fn world_id(of: &Identity, out: &[u8; 32]) {
   h.finish(out)
 }
 
-/// Returns `true` if `id` matches the WorldId of `of`.
+/// Returns `true` if [id] matches the WorldId of [of].
 export fn matches_world_id(of: &Identity, id: [u8; 32]) -> bool {
   let own = stack([u8; 32])
   of.world_id(own)
   return own == id
 }
 
-/// Returns `true` if `of` names a world that a question of another one started.
+/// Returns `true` if [of] names a world that a question of another one started.
 export fn is_started(of: &Identity) -> bool { return not Views.is_zero(of = of.maker) }
 
-/// Computes into `out` the nonce of the world that a question starts: the one with this `number`, which `place` of the
-/// world `maker` asked the function `source` ("world.export"). The same question starts the same world again.
+/// Computes into [out] the nonce of the world that a question starts: the one with this [number], which [place] of the
+/// world [maker] asked the function [source] ("world.export"). The same question starts the same world again.
 export fn started(maker: [u8; 32], source: [u8], place: u32, number: u64, out: &[u8; 16]) {
   let words = stack([u8; 16])
   store(u32, words, u32(min(length(source), 65535)))
@@ -99,7 +99,7 @@ export fn started(maker: [u8; 32], source: [u8], place: u32, number: u64, out: &
   Views.copy(to = out, from = whole[0..16])
 }
 
-/// Returns `of.family` before its first zero byte (all 64 bytes if unpadded).
+/// Returns [of.family] before its first zero byte (all 64 bytes if unpadded).
 export fn family(of: &Identity) -> [u8] {
   for i in 0..64 {
     if of.family[i] == 0 { return of.family[0..i] }
@@ -107,37 +107,37 @@ export fn family(of: &Identity) -> [u8] {
   return of.family
 }
 
-/// Returns `true` if `a` sorts before `b` by `a.family`, then `a.nonce`.
+/// Returns `true` if [a] sorts before [b] by [a.family], then [a.nonce].
 export fn is_less(a: &Identity, b: &Identity) -> bool {
   return if a.family == b.family then Views.is_less(a = a.nonce, b = b.nonce)
       else Views.is_less(a = a.family, b = b.family)
 }
 
-/// Sets the v4 checkpoint tag and copies `of` to `to.identity`. The caller fills the other fields.
+/// Sets the v4 checkpoint tag and copies [of] to [to.identity]. The caller fills the other fields.
 export fn init_checkpoint(to: &Checkpoint, of: &Identity) {
   to.tag = "puck.checkpoint.v4\0\0"
   to.identity = of
 }
 
-/// Sets the v2 recording tag and copies `of` to `to.identity`.
+/// Sets the v2 recording tag and copies [of] to [to.identity].
 export fn init_recording(to: &RecordingHeader, of: &Identity) {
   to.tag = "puck.recording.v2\0"
   to.identity = of
 }
 
-/// Checks only the checkpoint size, v4 tag and WorldId `id` in `bytes`.
+/// Checks only the checkpoint size, v4 tag and WorldId [id] in [bytes].
 export fn is_checkpoint(bytes: [u8], id: [u8; 32]) -> bool {
   return length(bytes) == size(Checkpoint)
       and bytes[0..20] == "puck.checkpoint.v4\0\0"
       and names(identity = bytes[40..184], id = id)
 }
 
-/// Checks that `bytes` starts with the v2 recording tag and has room for the identity.
+/// Checks that [bytes] starts with the v2 recording tag and has room for the identity.
 export fn is_recording(bytes: [u8]) -> bool {
   return length(bytes) >= size(RecordingHeader) and bytes[0..18] == "puck.recording.v2\0"
 }
 
-/// Checks the v2 recording header and WorldId `id` in `bytes`, leaving tick inputs unchecked.
+/// Checks the v2 recording header and WorldId [id] in [bytes], leaving tick inputs unchecked.
 export fn is_recording_of(bytes: [u8], id: [u8; 32]) -> bool {
   let identity = bytes[18..162] else { return false }
   return is_recording(bytes = bytes) and names(identity = identity, id = id)

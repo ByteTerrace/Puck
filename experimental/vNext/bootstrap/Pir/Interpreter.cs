@@ -29,7 +29,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
     public Func<BigInteger, BigInteger[][], BigInteger[][]?>? Outside { get; init; }
     /// <summary>Gets an optional callback invoked for each executed <c>if</c> with whether its condition held.</summary>
     public Action<If, bool>? Chose { get; init; }
-    /// <summary>Gets an optional callback invoked for each single-lane integer division or remainder with its quotient.</summary>
+    /// <summary>Gets an optional callback invoked for each integer division or remainder with its quotient, once for each lane.</summary>
     public Action<Binary, BigInteger>? Divided { get; init; }
     /// <summary>Gets an optional callback invoked when a loop finishes with its iteration count.</summary>
     public Action<Loop, long>? Turned { get; init; }
@@ -323,6 +323,11 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 var (a, x) = (V(b.A), V(b.B));
                 var n = Math.Max(a.Length, x.Length);
                 var t = b.Result.Type.Element;
+                if (Divided is not null && b.Op is Pir.Arith.Div or Pir.Arith.Rem && t.IsInt) {
+                    for (var k = 0; k < n; k++) {
+                        if (x[x.Length == 1 ? 0 : k] is { IsZero: false } by) Divided(b, BigInteger.Divide(a[a.Length == 1 ? 0 : k], by));
+                    }
+                }
                 Set(b.Result, [.. Enumerable.Range(0, n).Select(k => Types.Mixed(b.A.Type, b.B.Type) ? Fixed.Mixed((long)a[a.Length == 1 ? 0 : k], (long)x[x.Length == 1 ? 0 : k]) : Arith(t, b.Op, b.Mode, a[a.Length == 1 ? 0 : k], x[x.Length == 1 ? 0 : k]))]);
                 break;
             }

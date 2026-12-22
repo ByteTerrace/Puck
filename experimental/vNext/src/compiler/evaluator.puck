@@ -17,7 +17,7 @@ const most: i256 = (1i256 << 128) - 1
 
 positional fn width(kind: Kinds.Kind) -> u32 in 8..=128 { return clamp(kind.bytes(), 1, 16) * 8 }
 
-/// The number that `bits` are in a lane of `kind`.
+/// The number that [bits] are in a lane of `kind`.
 export positional fn number(kind: Kinds.Kind, bits: u128) -> i256 {
   let wide = width(kind)
   let low = bits & (u128(greatest(u128)) >> (128 - wide))
@@ -72,7 +72,7 @@ positional fn root(value: i256, by: i256) -> u64 {
   return found
 }
 
-/// Whether `kind` is one whose numbers `evaluate` gives.
+/// Whether `kind` is one whose numbers [evaluate] gives.
 export positional fn is_known(kind: Kinds.Kind) -> bool {
   let sort = kind.sort()
   return kind == .bool or sort == .unsigned or sort == .signed or sort == .fixed

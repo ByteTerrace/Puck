@@ -2,9 +2,9 @@
 /// cells is a `u64` with one bit for each cell: bit 8 * row + column, so the first row is the lowest byte. A line stops
 /// at the first cell that is taken, and reaches that cell too.
 ///
-/// `reach_straight` goes from one cell along its row and its column, both ways, and `reach_diagonal` along its two
-/// diagonals. Both look the lines up in tables, by which cells of the line are taken. `reach_straight_from_all` and
-/// `reach_diagonal_from_all` go from many cells at once and give what at least one of them reaches. They use no table
+/// [reach_straight] goes from one cell along its row and its column, both ways, and [reach_diagonal] along its two
+/// diagonals. Both look the lines up in tables, by which cells of the line are taken. [reach_straight_from_all] and
+/// [reach_diagonal_from_all] go from many cells at once and give what at least one of them reaches. They use no table
 /// and take the same time for any number of cells.
 module BitGrids
 
@@ -37,7 +37,7 @@ const above = side
 
 // ---- the rule itself, one step at a time; the faster functions below are tested against it
 
-// Returns the cells from `cell` along (`dx`, `dy`) to the edge or the first one in `taken` (inclusive).
+// Returns the cells from [cell] along ([dx], [dy]) to the edge or the first one in [taken] (inclusive).
 fn walk(cell: u32 in 0..cell_count, taken: u64, dx: i32 in -1..=1, dy: i32 in -1..=1) -> u64 {
   var found: u64 = 0
   var x = i32(cell % side) + dx
@@ -79,7 +79,7 @@ example {
 const inner = side - 2
 const patterns = 1 << inner
 
-// Returns what is reached along the first row from its cell in `column`. The bits of `pattern` say which inner cells are
+// Returns what is reached along the first row from its cell in [column]. The bits of [pattern] say which inner cells are
 // taken.
 fn row_reached(column: u32 in 0..side, pattern: u32 in 0..patterns) -> u8 {
   return (walk(cell = column, taken = pattern << 1, dx = 1, dy = 0)
@@ -87,7 +87,7 @@ fn row_reached(column: u32 in 0..side, pattern: u32 in 0..patterns) -> u8 {
       & first_row
 }
 
-// The same along the first column, from its cell in `row`.
+// The same along the first column, from its cell in [row].
 fn column_reached(row: u32 in 0..side, pattern: u32 in 0..patterns) -> u64 {
   let taken = deposit(u64(pattern), first_column_inner)
   return walk(cell = side * row, taken = taken, dx = 0, dy = 1)
@@ -101,7 +101,7 @@ const along_column: [[u64; patterns]; side] = [
   for row in 0..side { [for pattern in 0..patterns { column_reached(row = row, pattern = pattern) }] }
 ]
 
-/// Returns the cells that are reached from `cell` along its row and its column.
+/// Returns the cells that are reached from [cell] along its row and its column.
 export fn reach_straight(cell: u32 in 0..cell_count, taken: u64) -> u64 {
   let (row, column) = (u64(cell / side), cell % side)
   let in_row = (taken >> (side * row + 1)) & (patterns - 1)
@@ -120,15 +120,15 @@ const antidiagonals: [u64; cell_count] = [for i in 0..cell_count {
     walk(cell = i, taken = 0, dx = -1, dy = 1) | walk(cell = i, taken = 0, dx = 1, dy = -1)
   }]
 
-// Returns what is reached along `line`, a diagonal through a cell in `column`. A diagonal has at most one cell in each
-// column. Multiplying by `first_column` adds up all rows in the last row, so each column of the line shows there once.
-// Multiplying one row by `first_column` copies it into every row, and `line` keeps the cells of the diagonal.
+// Returns what is reached along [line], a diagonal through a cell in [column]. A diagonal has at most one cell in each
+// column. Multiplying by [first_column] adds up all rows in the last row, so each column of the line shows there once.
+// Multiplying one row by [first_column] copies it into every row, and [line] keeps the cells of the diagonal.
 fn along_diagonal(column: u64 in 0..side, taken: u64, line: u64) -> u64 {
   let row = wrap((taken & line) * first_column) >> (cell_count - side)
   return (along_row[column][(row >> 1) & (patterns - 1)] * first_column) & line
 }
 
-/// Returns the cells that are reached from `cell` along its two diagonals.
+/// Returns the cells that are reached from [cell] along its two diagonals.
 export fn reach_diagonal(cell: u32 in 0..cell_count, taken: u64) -> u64 {
   let column = cell % side
   return along_diagonal(column = column, taken = taken, line = diagonals[cell])
@@ -141,7 +141,7 @@ property(cell: u32 in 0..cell_count, taken: u64) {
 
 // ---- from many cells at once, by a Kogge-Stone fill: three steps reach up to 1, 3 and 7 free cells in one direction
 
-// Returns what is reached from `cells` in a direction that leads to higher cells, `by` bits for each step. `inside` leaves
+// Returns what is reached from [cells] in a direction that leads to higher cells, [by] bits for each step. [inside] leaves
 // out the column where a step has crossed the edge of the grid.
 fn up(cells: u64, free: u64, by: u64 in right..=above + right, inside: u64) -> u64 {
   var reached = cells
@@ -166,7 +166,7 @@ fn down(cells: u64, free: u64, by: u64 in right..=above + right, inside: u64) ->
   return (reached >> by) & inside
 }
 
-/// Returns the cells that are reached from at least one of `cells` along its row or its column.
+/// Returns the cells that are reached from at least one of [cells] along its row or its column.
 export fn reach_straight_from_all(cells: u64, taken: u64) -> u64 {
   let free = ~taken
   return up(cells = cells, free = free, by = right, inside = ~first_column)
@@ -182,7 +182,7 @@ property(a: u32 in 0..cell_count, b: u32 in 0..cell_count, taken: u64) {
               | reach_straight_from_all(cells = y, taken = taken)
 }
 
-/// Returns the cells that are reached from at least one of `cells` along its diagonals.
+/// Returns the cells that are reached from at least one of [cells] along its diagonals.
 export fn reach_diagonal_from_all(cells: u64, taken: u64) -> u64 {
   let free = ~taken
   return up(cells = cells, free = free, by = above + right, inside = ~first_column)

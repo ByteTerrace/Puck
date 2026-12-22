@@ -1,4 +1,4 @@
-/// Runs a migration program (`Programs.run`) for a plan of the node. Raw module because compiled `migrate` blocks take
+/// Runs a migration program ([Programs.run]) for a plan of the node. Raw module because compiled `migrate` blocks take
 /// raw addresses.
 raw module Migrations
 import Layouts
@@ -13,9 +13,9 @@ const reason_most: u64 = 256
 
 foreign puck { fn carry(before: ptr, after: ptr, env: ptr) -> u32 }
 
-/// Runs `program` (previously validated by `Programs.reads`) from `before` into `after`, updating `p` step flags and
-/// writing clamping/truncation notes (up to 256 bytes) into `env.reason`. Returns `false` on failure with any refusal
-/// reason in `env.reason`; `before` is never modified.
+/// Runs [program] (previously validated by [Programs.reads]) from [before] into [after], updating [p] step flags and
+/// writing clamping/truncation notes (up to 256 bytes) into [env.reason]. Returns `false` on failure with any refusal
+/// reason in [env.reason]; [before] is never modified.
 export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &Env) -> bool {
   let told = stack(Texts.Writer)
   told.to = view_from_pointer(&[u8], env.reason, reason_most)

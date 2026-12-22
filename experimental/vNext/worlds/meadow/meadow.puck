@@ -9,7 +9,7 @@ const width: fixed64 = 4       // distance from the fence to the open side
 
 export struct Sheep {
   at: fixed64          /// distance from the fence
-  pace: fixed64        /// change of `at` in a tick
+  pace: fixed64        /// change of [at] in a tick
   mark: u32            /// the number painted on its back
 }
 

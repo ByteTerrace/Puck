@@ -8,10 +8,11 @@ namespace Puck.Laws;
 // with MayBe. Check referenced objects, retention of old files and limits on new unreferenced saves.
 // WatchedOs simulates failures at disk calls. No real power loss, display or replication.
 public static unsafe partial class NodeLaws {
-    // Runs Shoal migration/replay checks, then one round of StoreLife's failing disk across all 17 Fates.
+    // Runs Shoal migration/replay checks, then StoreLife's failing disk across all 17 Fates, each in both ways to flush files
+    // that this system has: their number is odd, so the second round takes the other way.
     public static void SaveLife() {
         Shoal();
-        SaveLife(2026_12_19, 1);
+        SaveLife(2026_12_19, OperatingSystem.IsWindows() ? 1 : 2);
     }
 
     internal static void SaveLife(int seed) => SaveLife(seed, 3);
@@ -105,7 +106,7 @@ public static unsafe partial class NodeLaws {
 
         // Per-run limits on new unreferenced save objects. An interrupted save can leave a checkpoint and snapshot of each world.
         internal static readonly (string What, int Left)[] Fates = [
-            ("nothing", 0), ("an older record put back", 0), ("killed after rename", 4), ("quit during replacement", 0), ("killed after replacement", 2), ("repair refused", 4),
+            ("nothing", 0), ("an older record put back", 0), ("killed after rename", 4), ("quit during replacement", 0), ("killed after replacement", 4), ("repair refused", 4),
             ("a slow save across an update", 0), ("a snapshot held", 0),
             ("killed", 4), ("killed in a write", 4), ("a power cut", 4), ("a step refused", 4), ("the disk full for a while", 4),
             ("a quit in a save", 0), ("another copy takes a world", 6), ("the record gone for a while", 4),
@@ -136,11 +137,16 @@ public static unsafe partial class NodeLaws {
         readonly ulong[] kept = new ulong[2];
         readonly bool[] lost = new bool[2];
         // Last record accepted by the model, and the synced bytes of each copy of the entry of each world: 0 and 1 for the first one,
-        // 2 and 3 for the second. A failed flush can leave the two copies of a world different.
+        // 2 and 3 for the second. 4 is the file with all entries of the last save.
         InstallRecord last = null!;
-        readonly byte[]?[] disk = new byte[]?[4];
-        // A failed flush may still persist.
-        readonly List<byte[]?>[] unflushed = [[], [], [], []];
+        readonly byte[]?[] disk = new byte[]?[5];
+        // The record with the save before, until the last one is on the disk for sure.
+        InstallRecord? before;
+        // The disk step that cuts a start short, or 0, and how many were.
+        int cut, cuts, lies;
+        bool starts, lied;
+        // Whether all files of a save wait for the disk together. If not, each is flushed by itself, as on Windows.
+        bool joined;
         // Saves that a power cut can still take, and whether their bytes were synced before the rename.
         readonly Dictionary<Digest, bool> unsettled = [];
         readonly HashSet<Digest> made = [];
@@ -149,7 +155,7 @@ public static unsafe partial class NodeLaws {
         readonly Dictionary<int, string> opened = [];
         readonly HashSet<string> dirty = [];
         readonly object gate = new();
-        string[] Files => [.. Of.SelectMany(o => new InstallRecord.World(o).Files(Root))];
+        string[] Files => [.. Of.SelectMany(o => new InstallRecord.World(o).Files(Root)).Append(InstallRecord.RoundOf(Root)).Select(f => f.Replace('\\', '/'))];
         byte[]?[] Now => [.. Files.Select(InstallRecord.Bytes)];
         string Root => store.Path.Replace('\\', '/');
         bool Whole(Digest name) => store.Has(name) && Digest.Of(store.Get(name)) == name;
@@ -167,15 +173,54 @@ public static unsafe partial class NodeLaws {
             : name == line.Newer ? line with { Number = line.Number + 1 }
             : line with { Number = line.Number + 1, Newer = name, Older = from, Aside = line.Newer };
 
-        // Possible copy states after a power cut; at least one copy must always be valid and durable.
-        byte[]?[] MayHold(int copy) => Now[copy] is var now && (now is null ? disk[copy] is null : disk[copy] is { } d && now.AsSpan().SequenceEqual(d)) && unflushed[copy].Count == 0 ? [now] : [disk[copy], now, .. unflushed[copy]];
-        InstallRecord.World[] MayBe() => [.. new[] { 0, 2 }.SelectMany(w => MayHold(w).SelectMany(a => MayHold(w + 1).Select(b => InstallRecord.World.Newest(a, b) ?? throw new LawFailure("a power cut now may leave no whole entry"))))];
+        // What a power cut may leave of a file. One that is written in place can be damaged then.
+        byte[]?[] MayHold(int file) {
+            var now = Now[file];
+            var same = now is null ? disk[file] is null : disk[file] is { } d && now.AsSpan().SequenceEqual(d);
+            return [now, .. same ? [] : new[] { disk[file] }, .. dirty.Contains(Files[file]) ? new byte[]?[] { [] } : []];
+        }
+
+        // The entries that count with these files.
+        static InstallRecord.World[] Stand(byte[]?[] files) => [.. Of.Select((o, w) => InstallRecord.Round(files[4]).Where(e => e.Of == o).Append(InstallRecord.World.Newest(files[2 * w], files[(2 * w) + 1])).MaxBy(e => e?.Number)
+            ?? throw new LawFailure("a power cut now may leave no whole entry"))];
+
+        // The entries that may count after a power cut. All worlds go on from one save then: the last, or the one before until the last is on the disk.
+        InstallRecord.World[] MayBe() {
+            var now = Stand(Now);
+            IEnumerable<byte[]?[]> all = [[]];
+            for (var file = 0; file < 5; file++) all = MayHold(file) is var may ? [.. all.SelectMany(a => may.Select(b => a.Append(b).ToArray()))] : [];
+            var states = all.Select(Stand).ToArray();
+            Assert.True(states.All(s => s.SequenceEqual(now) || s.SequenceEqual(last.Worlds) || (before is not null && s.SequenceEqual(before.Worlds))), "a power cut now may leave the worlds at different saves");
+            return [.. states.SelectMany(s => s).Distinct()];
+        }
+
+        void PowerCut(bool lies) {
+            var left = Enumerable.Range(0, 5).Select(MayHold).Select(m => m[random.Next(m.Length)]).ToArray();
+            foreach (var name in unsettled.Keys) File.Delete(store.At(name));
+            // A disk that says too early that it has the file can leave it damaged. Then the entries count that the index has.
+            if (lies && left[4] is { Length: > 0 } round && new[] { 0, 2 }.All(w => InstallRecord.World.Newest(left[w], left[w + 1]) is not null) && random.Next(2) == 0) {
+                left[4] = round[..^1];
+                lied = true;
+                this.lies++;
+            }
+            for (var file = 0; file < 5; file++) {
+                if (left[file] is { } bytes) File.WriteAllBytes(Files[file], bytes); else File.Delete(Files[file]);
+            }
+            Settled(InstallRecord.Of(store.Path));
+            bad.UnionWith(last.Worlds.SelectMany(w => new[] { w.Newer, w.Older }).Where(n => !n.IsZero && !(Whole(n) && Stands(n))));
+        }
+
+        // Accepts record and what the files hold as what is on the disk.
+        void Settled(InstallRecord record) {
+            (last, before) = (record, null);
+            Now.CopyTo(disk, 0);
+            dirty.ExceptWith(Files);
+        }
 
         // Writes record into both copies directly, simulating another process or player action.
         void Lay(InstallRecord record) {
             record.Write(store.Path);
-            last = record;
-            Now.CopyTo(disk, 0);
+            Settled(record);
         }
 
         public void Run(int run) {
@@ -193,12 +238,21 @@ public static unsafe partial class NodeLaws {
             if (fate != "quit during replacement") { unsettled.Clear(); }
             made.Clear();
             said.Clear();
-            dirty.Clear();
+            dirty.IntersectWith(Files);
             if (run == 0) {
                 Lay(new() { Active = Digest.Of("the active stub"u8), Manifest = Release, Sequence = 1, Worlds = Of.Select(o => new InstallRecord.World(o)).ToArray() });
                 SmallPool();
             }
-            last = started = InstallRecord.Of(store.Path);
+            var old = last;
+            last = InstallRecord.Of(store.Path);
+            if (old != last) before = old;      // The run before was killed before it could tell.
+            told = $"seed {seed}, run {run}, {fate}";
+            using var host = h = new NodeHost(Product, MappedModules.Headless.Value.Node.Products.Concat(Slices.First.Products).Concat(Slices.Constant.Products), store: store, disk: Step);
+            // Windows has no wait for many files, and a store cannot go while this process has joined it.
+            joined = run % 2 == 0 && !OperatingSystem.IsWindows();
+            if (joined) h.EnterStore();
+            Launch();
+            started = last;
             for (var w = 0; w < 2; w++) {
                 var l = line[w] = last.Worlds[w];
                 from[w] = Digest.Zero;
@@ -206,24 +260,43 @@ public static unsafe partial class NodeLaws {
                     if (fate == "repair refused" && w == 0) {
                         File.Delete(store.At(Snapshot(l.Newer)));
                         bad.Add(l.Newer);
-                    } else if (!twice && !l.Older.IsZero && Stands(l.Newer) && random.Next(4) == 0) {
+                    } else if (!twice && last.Worlds.All(o => !o.Older.IsZero && Stands(o.Older)) && Stands(l.Newer) && random.Next(4) == 0) {
                         Damage(l.Newer);
                     }
                     from[w] = Stands(l.Newer) ? l.Newer : l.Older;
                 }
                 (kept[w], lost[w]) = (Second, false);
             }
-            var began = from.ToArray();
-            told = $"seed {seed}, run {run}, {fate}";
-            using (h = new NodeHost(Product, MappedModules.Headless.Value.Node.Products.Concat(Slices.First.Products).Concat(Slices.Constant.Products), store: store, disk: Step)) {
-                if (run % 2 == 0 && !OperatingSystem.IsWindows()) h.EnterStore();  // Windows has no wait for many files, and a store cannot go while this process has joined it.
-                h.Logged = l => Assert.True(!h.OnTickThread || !l.Contains("its play could not be saved", StringComparison.Ordinal), "tick thread must not log 'its play could not be saved' (output can block)");
-                var before = InStore();
-                Play(run);
-                told += $", step {at} of {step}; the log:\n{string.Join('\n', h.Log.Concat(said))}\n";
-                Judge(before, began);
-                if (run == 0) { Replay(); }
+            // If one falls back, the other goes back to that instant with it.
+            ulong Moment(int w) => from[w].IsZero ? 0 : Checkpoint.Decode(store.Get(from[w])).Moment;
+            if (Enumerable.Range(0, 2).Where(w => from[w] != line[w].Newer).Select(w => (ulong?)Moment(w)).Min() is { } to) {
+                for (var w = 0; w < 2; w++) {
+                    if (from[w] == line[w].Newer && Moment(w) > to) from[w] = line[w].Older;
+                }
             }
+            var began = from.ToArray();
+            h.Logged = l => Assert.True(!h.OnTickThread || !l.Contains("its play could not be saved", StringComparison.Ordinal), "tick thread must not log 'its play could not be saved' (output can block)");
+            var stored = InStore();
+            Play(run);
+            told += $", step {at} of {step}; the log:\n{string.Join('\n', h.Log.Concat(said))}\n";
+            Judge(stored, began);
+            if (run == 0) { Replay(); }
+        }
+
+        // Ends the last save before the start. A kill or a power cut can keep that from its end, and then the next start does it.
+        void Launch() {
+            for ((starts, cut) = (true, random.Next(2) * random.Next(1, 16)); ; (dead, cut, cuts) = (false, 0, cuts + 1)) {
+                step = 0;
+                var found = h.EndSave();
+                if (!dead) {
+                    Assert.True(found == 0 && !File.Exists(Files[4]), "the start could not end the last save");
+                    break;
+                }
+                if (random.Next(2) == 0) PowerCut(false);
+            }
+            Assert.Equal(lied, said.Any(l => l.StartsWith("REL17 the file round is damaged", StringComparison.Ordinal)), "a start says when it cannot read the file of the last save");
+            Assert.Equal(last, InstallRecord.Of(store.Path), "a start that ends the last save changes no world");
+            (starts, lied, step) = (false, false, 0);
         }
 
         // One arena fits the save pool, the other does not. Both play and the smaller one must still save.
@@ -279,7 +352,7 @@ public static unsafe partial class NodeLaws {
                 if (h.Now >= change) {
                     change = ulong.MaxValue;
                     if (fate == "the record gone for a while") {
-                        foreach (var file in Files) File.Move(file, file + ".away");
+                        foreach (var file in Files.Where(File.Exists)) File.Move(file, file + ".away");
                         back = h.Now + Minute + (ulong)(random.NextDouble() * 2 * Minute);
                         Happened();
                     } else {
@@ -295,7 +368,7 @@ public static unsafe partial class NodeLaws {
                 }
                 if (h.Now >= Math.Min(back, end) && File.Exists(Files[0] + ".away")) {
                     back = ulong.MaxValue;
-                    foreach (var file in Files) File.Move(file + ".away", file);
+                    foreach (var file in Files.Where(f => File.Exists(f + ".away"))) File.Move(file + ".away", file);
                 }
                 if (h.Now >= end) {
                     end = ulong.MaxValue;
@@ -334,6 +407,7 @@ public static unsafe partial class NodeLaws {
             h.Digest($"worlds[{w}]/chain"), Running(h, w), h.Fingerprint($"worlds[{w}]/hash"), default);
 
         uint Step(string what, string path, string to) {
+            if (what == "moved" && joined) return 0;
             if (fate == "a slow save across an update" && what == "write" && copying == 0 && h.Now >= Second + Minute) {
                 (held[0], held[1], copying) = (AtTick(0), AtTick(1), h.Now);
                 var edit = Slices.Constant.Worlds.Single().Plan.Hash;
@@ -349,15 +423,23 @@ public static unsafe partial class NodeLaws {
                 }
                 if (dead) { return 1; }
                 step++;
-                // The copies of entries that this step moves into the index, or puts on the disk there.
-                var copies = Enumerable.Range(0, 4).Where(c => Files[c].Replace('\\', '/') is var f && (what == "rename" ? f == to : File.Exists(f) && (what == "syncall" || (what == "syncdir" && f.StartsWith(path + "/", StringComparison.Ordinal) && !f[(path.Length + 1)..].Contains('/'))))).ToArray();
-                var changed = what != "rename" && copies.Any(c => InstallRecord.World.Read(Now[c])?.Number > last.Worlds[c / 2].Number);
-                if (copies.Length > 0) { MayBe(); }
+                // The files of the index whose names this step puts on the disk.
+                var copies = Enumerable.Range(0, 5).Where(c => what == "syncall" || (what == "syncdir" && Files[c][..Files[c].LastIndexOf('/')] == path)).ToArray();
+                var changed = false;
+                if (!File.Exists(Files[0] + ".away")) {
+                    EndsWith(() => changed = Kept(what));
+                    EndsWith(() => MayBe());
+                }
+                if (starts) {
+                    if (dead = step == cut) { return 1; }
+                    Does(what, path, to, copies);
+                    return 0;
+                }
                 var now = !fired && (fate switch {
                     "killed after rename" => what is "syncdir" or "syncall" && unsettled.Keys.Any(IsCheckpoint),
                     "killed after replacement" => changed,
                     "a change shown and not flushed" => changed && !h.OnTickThread,
-                    "quit during replacement" => what == "rename" && copies.Length > 0 && !h.OnTickThread,
+                    "quit during replacement" => to == Files[4] && !h.OnTickThread,
                     "repair refused" => what == "create" && Stands(line[0].Newer),
                     "a snapshot held" => what == "remove" && path.StartsWith(Root + "/saves/", StringComparison.Ordinal) && new FileInfo(path).Length != Checkpoint.Size,
                     "killed in a write" => step >= at && what == "write",
@@ -369,12 +451,7 @@ public static unsafe partial class NodeLaws {
                     fired = true;
                     at = step;
                     Happened();
-                    if (changed && (fate is "a change shown and not flushed" or "a step refused")) {
-                        foreach (var c in copies) unflushed[c].Add(Now[c]);
-                        EndsWith(() => Kept(what, copies));
-                        return 1;
-                    }
-                    if (fate is "a snapshot held" or "repair refused" or "a step refused") { return 1; }
+                    if (fate is "a snapshot held" or "repair refused" or "a step refused" or "a change shown and not flushed") { return 1; }
                     if (fate is "the disk full for a while") {
                         fullUntil = h.Now + Minute + (ulong)(random.NextDouble() * 2 * Minute);
                     } else if (fate != "a quit in a save") {
@@ -400,11 +477,13 @@ public static unsafe partial class NodeLaws {
             switch (what) {
                 case "create" or "over" or "write":
                     if (path != "") opened[Environment.CurrentManagedThreadId] = path;
-                    dirty.Add(opened[Environment.CurrentManagedThreadId]);
+                    if (what != "over") dirty.Add(opened[Environment.CurrentManagedThreadId]);
                     break;
                 case "sync":
-                    dirty.Remove(opened[Environment.CurrentManagedThreadId]);
-                    if (opened[Environment.CurrentManagedThreadId] is var file && file.StartsWith(objects, StringComparison.Ordinal) && unsettled.ContainsKey(Name(file))) unsettled[Name(file)] = true;
+                    var file = opened[Environment.CurrentManagedThreadId];
+                    dirty.Remove(file);
+                    if (Array.IndexOf(Files, file) is >= 0 and < 4 and var entry) disk[entry] = Now[entry];
+                    if (file.StartsWith(objects, StringComparison.Ordinal) && unsettled.ContainsKey(Name(file))) unsettled[Name(file)] = true;
                     break;
                 case "syncdir" when path + "/" == objects:
                     foreach (var held in unsettled.Where(u => u.Value).Select(u => u.Key).ToArray()) unsettled.Remove(held);
@@ -414,14 +493,11 @@ public static unsafe partial class NodeLaws {
                         dirty.Clear();
                         unsettled.Clear();
                     }
-                    foreach (var c in copies) {
-                        disk[c] = Now[c];
-                        unflushed[c].Clear();
-                    }
-                    Kept(what, copies);
+                    foreach (var c in copies.Where(c => !dirty.Contains(Files[c]))) disk[c] = Now[c];
+                    if (copies.Contains(4)) before = null;
                     break;
-                case "rename" when copies.Length > 0 && dirty.Contains(path):
-                    throw new LawFailure("an entry is renamed into place and is not on the disk yet");
+                case "rename" when to == Files[4] && dirty.Contains(path):
+                    throw new LawFailure("the file of a save is renamed into place and is not on the disk yet");
                 case "rename" when to.StartsWith(objects, StringComparison.Ordinal):
                     var name = Name(to);
                     Assert.Equal(name, Digest.Of(File.ReadAllBytes(path)), "renamed file content does not match target digest");
@@ -438,15 +514,18 @@ public static unsafe partial class NodeLaws {
             }
         }
 
-        // Check the entries among these copies that changed, including a visible update whose flush failed.
-        void Kept(string what, int[] copies) {
+        // Checks the entries that count since the last step. Returns whether there are any.
+        bool Kept(string what) {
             var was = last;
-            foreach (var w in copies.Select(c => c / 2).Distinct()) {
-                if (copies.Where(c => c / 2 == w).Select(c => InstallRecord.World.Read(Now[c])).MaxBy(l => l?.Number) is { } next && next.Number > last.Worlds[w].Number) Kept(w, next);
+            var now = Stand(Now);
+            for (var w = 0; w < 2; w++) {
+                if (now[w].Number > last.Worlds[w].Number) Kept(w, now[w]);
             }
-            if (last == was) return;
+            if (last == was) return false;
+            before = was;
             var idle = Unnamed(made.Where(store.Has), [.. was.Worlds, .. last.Worlds]);
             Assert.True(idle <= left + (fate == "a snapshot held" ? 1 : 0) + (fate is "a quit in a save" or "quit during replacement" || what == "syncdir" ? 2 : 0), $"{idle} unreferenced objects remain in store");
+            return true;
         }
 
         void Kept(int w, InstallRecord.World now) {
@@ -495,7 +574,7 @@ public static unsafe partial class NodeLaws {
             for (var w = 0; w < 2; w++) {
                 var prefix = $"world slice {worlds[w].ToString()[..8]}: ";
                 Assert.Equal(began[w].IsZero ? "" : $"resumes after tick {Checkpoint.Decode(store.Get(began[w])).Tick} from checkpoint {began[w]}",
-                    string.Join(" | ", h.Log.Where(l => l.StartsWith(prefix + "resumes after tick ", StringComparison.Ordinal)).Select(l => l[prefix.Length..])), $"{told}unexpected resume checkpoint for world {w}");
+                    string.Join(" | ", h.Log.Where(l => l.StartsWith(prefix + "resumes after tick ", StringComparison.Ordinal)).Select(l => l[prefix.Length..]).TakeLast(1)), $"{told}unexpected resume checkpoint for world {w}");
                 if (!dead && !MayLose && (w != 0 || fate != "another copy takes a world")) {
                     var last = Checkpoint.Decode(store.Get(from[w]));
                     Assert.Equal((h.Number($"worlds[{w}]/tick"), (long)slice.Plan.ArenaSize), (last.Tick, new FileInfo(store.At(last.Snapshot)).Length - PlaySnapshot.HeaderSize), $"{told}world {w} quit checkpoint tick or snapshot size mismatch");
@@ -507,14 +586,11 @@ public static unsafe partial class NodeLaws {
             Assert.True(dead || said.Count(l => l.StartsWith("refused REL35", StringComparison.Ordinal)) <= 1, $"{told}stub logged REL35 more than once");
             var may = MayBe();
             if (dead && fate == "a power cut") {
-                foreach (var name in unsettled.Keys) File.Delete(store.At(name));
-                for (var copy = 0; copy < 4; copy++) {
-                    File.WriteAllBytes(Files[copy], disk[copy] = random.Next(2) == 0 ? disk[copy]! : Now[copy]!);
-                }
+                PowerCut(true);
             } else if (!dead) {
                 Assert.Equal(last, InstallRecord.Of(store.Path), $"{told}on-disk install record mismatch");
                 // Clean completion must leave both copies identical so a single corruption cannot lose state.
-                Assert.True(MayLose || (Now is var now && now[0].AsSpan().SequenceEqual(now[1]) && now[2].AsSpan().SequenceEqual(now[3])), $"{told}the copies of an entry diverged");
+                Assert.True(MayLose || (Now is var now && now[4] is null && now[0].AsSpan().SequenceEqual(now[1]) && now[2].AsSpan().SequenceEqual(now[3])), $"{told}the copies of an entry diverged");
             }
             bad.RemoveWhere(n => Whole(n) && (!IsCheckpoint(n) || Stands(n)));
             var after = InStore();
@@ -563,7 +639,7 @@ public static unsafe partial class NodeLaws {
         }
 
         public void End(int runs) {
-            Console.WriteLine($"node/save-life: {saves} saves in {runs} runs (fault selection bound {steps} steps); {string.Join(", ", happened.Select(h => $"{h.Key} {h.Value}"))}");
+            Console.WriteLine($"node/save-life: {saves} saves in {runs} runs (fault selection bound {steps} steps); {string.Join(", ", happened.Select(h => $"{h.Key} {h.Value}"))}; {cuts} starts cut short, {lies} damaged files of a save");
             Assert.True(runs < 3 * Fates.Length || happened.Count == Fates.Length - 1, $"expected all {Fates.Length - 1} fault fates to trigger (got {happened.Count})");
         }
 

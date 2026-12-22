@@ -4,7 +4,7 @@ module Tested
 /// What a parcel costs to send.
 export enum Rate { free flat(u32) }
 
-/// Returns the rate of a parcel of `weight` grams.
+/// Returns the rate of a parcel of [weight] grams.
 export fn rate_of(weight: u32) -> Rate {
   if weight == 0 { return .free }
   return .flat(100 + weight / 500)
@@ -21,7 +21,7 @@ property(weight: u32) {
   weight > 0
 }
 
-/// Returns half of `x`, or nothing where `x` is odd.
+/// Returns half of [x], or nothing where [x] is odd.
 export fn half(x: u32) -> u32? { return if x % 2 == 0 then x / 2 else none }
 
 property(x: u32) {
@@ -38,7 +38,7 @@ property(x: u32) {
   h > 0
 }
 
-/// Returns the number of bits of `x` that are set.
+/// Returns the number of bits of [x] that are set.
 export fn ones(x: u32) -> u32 { return popcount(x) }
 
 property(x: u32) {

@@ -13,7 +13,7 @@ export struct Place { shelf: u16 = 0 column: u8 = 0 }
 // Room for a few prices.
 struct Board { entries: [Maps.Entry(Item, u32); 4] slots: [u64; 8] }
 
-/// Returns what `items` cost together. An item without a price is free.
+/// Returns what [items] cost together. An item without a price is free.
 export fn cost(prices: &Maps.Map(Item, u32), items: [Item]) -> u64 {
   var sum: u64 = 0
   for item in items {
@@ -51,7 +51,7 @@ example {
   Maps.count(of = &prices) == 1
 }
 
-/// Puts `item` on `place`, in more room from `from` where the map is full. Returns `false` if there is none.
+/// Puts [item] on [place], in more room from [from] where the map is full. Returns `false` if there is none.
 export fn shelve(stock: &Maps.Map(Place, Item), place: Place, item: Item, from: &Memory.Source) -> bool {
   return Rooms.put(into = &stock, key = place, value = item, from = &from)
 }

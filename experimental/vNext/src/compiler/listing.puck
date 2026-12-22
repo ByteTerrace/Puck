@@ -1,4 +1,4 @@
-/// Prints an instruction that `Instructions.read` has read in Intel syntax, with the names and the operand order that
+/// Prints an instruction that [Instructions.read] has read in Intel syntax, with the names and the operand order that
 /// llvm-objdump uses, and says how many bytes of a number it holds.
 module Listing
 import Instructions
@@ -18,7 +18,7 @@ const members = [
 const names = "rax rcx rdx rbx rsp rbp rsi rdi "
 const low_names = "al cl dl bl spl bpl sil dil "
 
-// Word number `k` of `text`, whose words end with a space.
+// Word number [k] of [text], whose words end with a space.
 positional fn word(text: [u8], k: u32) -> [u8] {
   var from: u64 = 0
   var left = k
@@ -31,7 +31,7 @@ positional fn word(text: [u8], k: u32) -> [u8] {
   return ""
 }
 
-// Writes the name of `row`, or of the member `member` of a family.
+// Writes the name of [row], or of the member [member] of a family.
 positional fn put_member(w: &Texts.Writer, row: Instructions.Row, member: u8) {
   var family = false
   for k in 0..16 {
@@ -64,7 +64,7 @@ export struct Named {
   member: u8
 }
 
-/// Finds the instruction called `name`, without the v of VEX or a lock in front.
+/// Finds the instruction called [name], without the v of VEX or a lock in front.
 export fn find(name: [u8]) -> Named? {
   let w = stack(Texts.Writer)
   for i: u8 in 0..length(Instructions.rows) {
@@ -80,7 +80,7 @@ export fn find(name: [u8]) -> Named? {
   return none
 }
 
-/// How many bytes the number has that `i` holds as an operand: those of its operation for one that is taken as it is, 1
+/// How many bytes the number has that [i] holds as an operand: those of its operation for one that is taken as it is, 1
 /// for a count or a choice of one byte, and 0 for an instruction without one. The target of a jump and an address are
 /// no numbers.
 export fn number_bytes(i: Instructions.Step) -> u32 in 0..=8 {
@@ -93,7 +93,7 @@ export fn number_bytes(i: Instructions.Step) -> u32 in 0..=8 {
   return 0
 }
 
-// `value` in lowercase hexadecimal digits after 0x.
+// [value] in lowercase hexadecimal digits after 0x.
 positional fn put_offset(w: &Texts.Writer, value: u64) {
   let digits = stack([u8; 16])
   var left = value
@@ -109,7 +109,7 @@ positional fn put_offset(w: &Texts.Writer, value: u64) {
   say(&w, digits[at..])
 }
 
-// A number of `size` bytes: in decimal digits up to 4095 on both sides of 0, and past that by its bits.
+// A number of [size] bytes: in decimal digits up to 4095 on both sides of 0, and past that by its bits.
 positional fn put_number(w: &Texts.Writer, value: i64, size: u8) {
   if value > -4096 and value < 4096 {
     if value < 0 { say(&w, "-") }
@@ -141,12 +141,12 @@ positional fn put_register(w: &Texts.Writer, number: u8, bytes: u8, vector: bool
   }
 }
 
-// Where an operand leads: by `name`, if the code refers to something that has one, or by its distance from `origin`.
+// Where an operand leads: by [name], if the code refers to something that has one, or by its distance from [origin].
 positional fn put_place(w: &Texts.Writer, place: i64, origin: u32, name: [u8]) {
   if length(name) > 0 { say(&w, name) } else { put_offset(&w, wrap(place - origin)) }
 }
 
-// The memory that `i` names, of `bytes` bytes, or 0 for an address alone.
+// The memory that [i] names, of [bytes] bytes, or 0 for an address alone.
 positional fn put_memory(w: &Texts.Writer, i: Instructions.Step, bytes: u8, origin: u32, name: [u8]) {
   if bytes > 0 {
     // From 16 bytes on by the vector of that length.
@@ -185,7 +185,7 @@ positional fn put_memory(w: &Texts.Writer, i: Instructions.Step, bytes: u8, orig
   say(&w, "]")
 }
 
-/// The first eight letters of the name of `i`, the first one in the low byte.
+/// The first eight letters of the name of [i], the first one in the low byte.
 export fn short_name(i: Instructions.Step) -> u64 {
   let letters = stack([u8; 24])
   let w = stack(Texts.Writer)
@@ -194,7 +194,7 @@ export fn short_name(i: Instructions.Step) -> u64 {
   return load(u64, letters)
 }
 
-/// Writes `i` to `w`. A place in the code is told by its distance from `origin`, or by `name` if that is not empty:
+/// Writes [i] to [w]. A place in the code is told by its distance from [origin], or by [name] if that is not empty:
 /// what the instruction refers to outside itself.
 export fn write(w: &Texts.Writer, i: Instructions.Step, origin: u32, name: [u8]) {
   let row = Instructions.rows[i.row] else { return }

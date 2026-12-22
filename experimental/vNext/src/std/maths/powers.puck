@@ -1,6 +1,6 @@
 /// Base-2 logarithms and powers of `unit64` values in `0..=1`, for supports of superellipsoids and other smooth solids.
 /// Logarithms are `i64` values in steps of 2^-56, so inputs in `2^-62..=1` map to `-62..=0`. Results use integer
-/// arithmetic: `log2` extracts bits by repeated squaring, and `exp2` multiplies precomputed square roots of 0.5.
+/// arithmetic: [log2] extracts bits by repeated squaring, and [exp2] multiplies precomputed square roots of 0.5.
 module Powers
 import Bits
 import Integers
@@ -34,7 +34,7 @@ property(j: u32 in 1..=56) {
 
 const halves: [u64; 57] = [for j in 0..57 { root_of_half(j = j) }]
 
-/// Returns the base-2 logarithm of `x` in steps of 2^-56 (within 1 step; exact for powers of two).
+/// Returns the base-2 logarithm of [x] in steps of 2^-56 (within 1 step; exact for powers of two).
 export fn log2(x: unit64 in least..=1) -> i64 in -62 * one_log..=0 {
   let raw_x = u64(raw(x))
   if raw_x == whole { return 0 }
@@ -74,7 +74,7 @@ example {
   log2(x = 0.75) == -29906603633551736
 }
 
-/// Returns 2 raised to `y` (in steps of 2^-56, `y <= 0`) as a `unit64` within relative error 2^-56 plus half a step.
+/// Returns 2 raised to [y] (in steps of 2^-56, `y <= 0`) as a `unit64` within relative error 2^-56 plus half a step.
 /// Exact for integer powers; returns `0` for `y <= -63 * 2^56`.
 export fn exp2(y: i64 in ..=0) -> unit64 in 0..=1 {
   let depth = u64(-i128(y))
@@ -111,8 +111,8 @@ example {
   abs(raw(exp2(y = -one_log / 2)) - raw(unit64(0.70710678118654752440))) <= 1
 }
 
-/// Returns `x` raised to `p`, within relative error `(p + 2) * 2^-56` plus 1 step (2^-62). Returns `1` when `p == 0`,
-/// and `x` when `p == 1`.
+/// Returns [x] raised to [p], within relative error `(p + 2) * 2^-56` plus 1 step (2^-62). Returns `1` when `p == 0`,
+/// and [x] when `p == 1`.
 export fn pow(x: unit64 in 0..=1, p: fixed64 in 0..=64) -> unit64 in 0..=1 {
   if raw(p) == 0 { return 1 }
   let share: unit64 in least..=1 = x else { return 0 }

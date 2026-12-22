@@ -3,17 +3,17 @@ raw module Steps
 
 const page: u64 = 4096
 
-/// Returns the start of the page that `at` lies in.
+/// Returns the start of the page that [at] lies in.
 export fn page_of(at: ptr) -> ptr { return at - u64(at) % page }
 
-/// Returns the address `count` words of 8 bytes before `at`.
+/// Returns the address [count] words of 8 bytes before [at].
 export fn before(at: ptr, count: i32 in 0..1000) -> ptr {
   var here = at
   here -= 8 * count
   return here
 }
 
-/// Returns the last byte of `text`, found from its end, or 0 if it has none.
+/// Returns the last byte of [text], found from its end, or 0 if it has none.
 export fn last(text: [u8]) -> u8 {
   if length(text) == 0 { return 0 }
   let past = address(text) + length(text)

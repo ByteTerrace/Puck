@@ -149,10 +149,22 @@ public sealed partial class Checker {
     }
 
     /// <summary>Unpacks a stored optional value (<c>T?</c>) into its payload and presence flag.</summary>
+    /// <remarks>What was just filled in, <c>none</c>, and a choice between two show both as they are, so nothing is packed to be unpacked.</remarks>
     Expr Opened(Expr e) => e.Type is not Ty.Enum { Optional: true } kept ? e
+        : kept.Some.Of is not Ty.Array && Shown(e, new Ty.Maybe(kept.Some.Of!)) is { } shown ? shown
         : kept.Some.Of is Ty.Array many ? e is not MemoryRead place ? e
             : new Build(new Ty.Maybe(new Ty.View(many.Element, false, (uint)many.Count)), new Expr[] { Past(place.At, kept.Placed.Room), Present(place) })
         : Once(e, x => new Build(new Ty.Maybe(kept.Some.Of!), new Expr[] { new Taken(kept.Some.Of!, x, kept.Some), new Comparison(Cmp.Ne, new Taken(kept.Number, x, null), Constant(kept.Number, 0)) }));
+
+    Expr? Shown(Expr e, Ty.Maybe maybe) => e switch {
+        Filled { Holds: { } value } => new Build(maybe, new[] { value, Constant(Ty.Bool, 1) }),
+        Choose c => c with { Type = maybe, A = Opened(c.A), B = Opened(c.B) },
+        Literal { Range: { Low.IsZero: true, High.IsZero: true } } => None(maybe),
+        Build b when b.Parts.All(p => p is Literal { Range: { Low.IsZero: true, High.IsZero: true } }) => None(maybe),
+        _ => null,
+    };
+
+    static Expr None(Ty.Maybe maybe) => new Build(maybe, maybe.Leaves.Select(l => (Expr)new Literal(new Ty.Plain(l), Enumerable.Repeat(UInt128.Zero, l.Lanes).ToArray())).ToArray());
 
     /// <summary>Tests whether an optional array in memory has arrived.</summary>
     static Expr Present(MemoryRead place) => new Comparison(Cmp.Ne, new MemoryRead(Byte, place.At), Constant(Byte, 0));
@@ -454,9 +466,6 @@ public sealed partial class Checker {
         var whole = hex || !text.Contains('.');
         // Defer non-numeric context mismatch to the caller rather than reporting a bogus literal type.
         var type = said?.Pir ?? (want?.Pir is { } w && w.IsNumeric ? w.Element : (want is null ? Alone(s) : whole ? Ty.I32 : InFloats ? Ty.Float32 : Ty.Fixed64).Pir!);
-        if (!whole) {
-            module.Decimals[s.Span] = new Ty.Plain(type);
-        }
         if (hex) {
             var digits = new string([.. text.Skip(2).TakeWhile(char.IsAsciiHexDigit)]);
             // A leading zero keeps the number positive.

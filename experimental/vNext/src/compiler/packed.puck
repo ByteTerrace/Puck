@@ -362,7 +362,7 @@ const most_tried: u32 = 256
 // What each input reads from the index of a table, so that an expression worked out on these bytes is its table.
 const columns: [u8; 3] = [0xF0, 0xCC, 0xAA]
 
-// An expression is a number, its term: twice the number of its `Group`, and 1 more where all of its bits are turned
+// An expression is a number, its term: twice the number of its [Group], and 1 more where all of its bits are turned
 // over. This is the one with every bit set, a group of nothing.
 const ones: u32 = 0
 
@@ -388,7 +388,7 @@ positional fn input(of: Cell, nth: u32) -> u32 {
 struct Node { step: u32 value: u32 inner: u32 = 0 again: bool = false cut: bool = false }
 
 struct Logic {
-  // How often each value is read, and the number of its `Node` in the region at hand, from 1.
+  // How often each value is read, and the number of its [Node] in the region at hand, from 1.
   uses: &[u32]
   nodes: &[u32]
   // Masks that the machine code drops, since a product of low halves reads only those bits. In a table such a mask
@@ -399,7 +399,7 @@ struct Logic {
   parts: Lists.List(u32)
   boxes: Lists.List(Cell)
   cells: Lists.List(Cell)
-  // The `Node` at which an expression grew too long, or `Pir.nowhere`.
+  // The [Node] at which an expression grew too long, or [Pir.nowhere].
   long: u32
   left: u32
 }
@@ -496,7 +496,7 @@ positional fn cover_region(c: &Edited.Code, l: &Logic, region: u32, has: bool) -
   return true
 }
 
-// The number of the `Node` that gives `value`, from 1, or 0.
+// The number of the [Node] that gives `value`, from 1, or 0.
 positional fn node_of(l: &Logic, value: u32) -> u32 { return l.nodes[value] else 0 }
 
 // Whether the value of a node is needed as such.
@@ -504,7 +504,7 @@ positional fn stands(l: &Logic, node: Node) -> bool {
   return (l.uses[node.value] else 0) != node.inner or node.inner == 0 or node.cut or (node.inner > 1 and not node.again)
 }
 
-// Puts the tables of every value that stands into `Logic.cells`. Returns `false` where an expression grows too long.
+// Puts the tables of every value that stands into [Logic.cells]. Returns `false` where an expression grows too long.
 positional fn covered(c: &Edited.Code, l: &Logic) -> bool {
   l.cells.clear()
   l.groups.count = 1
@@ -657,7 +657,7 @@ positional fn plain(c: &Edited.Code, of: Cell) -> Pir.Op {
 }
 
 // The table that ends an expression, not yet made so that a user can take it in. Those before it are put into
-// `Logic.cells`, for the node `root`.
+// [Logic.cells], for the node `root`.
 positional fn packed(c: &Edited.Code, l: &Logic, term: u32, root: u32) -> Cell depth 128 bound 1024 {
   let group = l.groups.get(term >> 1) else { return Cell(root = root) }
   let turned: u8 = if term & 1 == 1 then 0xFF else 0

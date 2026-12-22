@@ -26,6 +26,8 @@ internal sealed class KeptBody {
     internal (Span Span, string Type)? OutsideGpu { get; init; }
     /// <summary>For a generic function, the choices whose signature and whose body are right, instead of a body.</summary>
     internal (IReadOnlyList<Choice> Heads, IReadOnlyList<Choice> Fit)? Choices { get; init; }
+    /// <summary>What the names in it refer to, for each piece of its text with where that began.</summary>
+    internal IReadOnlyList<(int From, Reference[] Names)> Notes { get; init; } = [];
 
     sealed record Made(Seq<Seq<UInt128>> Numbers, string? Again, Function Function);
     // One reference, since the blocks of a build are tried on another thread than the next build is made on.
@@ -92,8 +94,6 @@ public sealed partial class Checker {
     Recorder? recorder;
     /// <summary>Errors found so far, whether reported or held back.</summary>
     int wrongs;
-    /// <summary>True once a kept body was taken, which leaves out its references and decimals.</summary>
-    bool took;
 
     void Did(KeptBody.Deed deed) {
         if (recorder is { } r && ReferenceEquals(r.Of, module)) {
@@ -112,7 +112,7 @@ public sealed partial class Checker {
         var (made, asked) = Recorded(read);
         var body = new KeptBody {
             Symbol = f, Module = module, Asked = asked, Deeds = made.Deeds, Calls = [.. f.Calls], Starts = [.. f.Starts], OutsideCalls = [.. f.OutsideCalls],
-            Effect = f.Effect, Node = f.Node, Beyond = f.Beyond, Shades = f.Shades, OutsideGpu = f.OutsideGpu,
+            Effect = f.Effect, Node = f.Node, Beyond = f.Beyond, Shades = f.Shades, OutsideGpu = f.OutsideGpu, Notes = NotesOf([f.Syntax]),
         };
         f.Kept = body;
         if (key is { } right && clean && !made.Ran) {
@@ -141,8 +141,22 @@ public sealed partial class Checker {
         return (made, asked);
     }
 
+    IReadOnlyList<(int, Reference[])> NotesOf(IEnumerable<Syntax> text) => pieces is null ? [] : [.. text.Select(s => (s.Span.Start, notes.Values.Where(n => s.Span.Start <= n.At.Start && n.At.End <= s.Span.End).ToArray()))];
+
+    /// <summary>Notes the names of a kept body where its text stands now.</summary>
+    void Noted(KeptBody kept, IEnumerable<Syntax> text) {
+        foreach (var ((from, names), s) in kept.Notes.Zip(text)) {
+            var by = s.Span.Start - from;
+            foreach (var n in names) {
+                // The name of a local is the place of its declaration, in the same text.
+                var at = new Span(n.At.Start + by, n.At.End + by);
+                notes.TryAdd(at, n with { At = at, Name = n.Module == "local" ? $"{int.Parse(n.Name) + by}" : n.Name });
+            }
+        }
+    }
+
     void Take(FunctionSymbol f, KeptBody kept) {
-        took = true;
+        Noted(kept, [f.Syntax]);
         var by = f.Syntax.Span.Start - kept.Symbol.Syntax.Span.Start;
         Span Moved(Span s) => new(s.Start + by, s.End + by);
         Variable Placed(Variable v) => new(v.Name, v.Type, v.Kind, Moved(v.Span), v.Index) { Mutable = v.Mutable };
@@ -193,7 +207,7 @@ public sealed partial class Checker {
     void Choices(GenericSymbol g, Action read) {
         var key = Key("generic", g.Name, null, [.. g.Forms.Select(f => f.Syntax)]);
         if (key is { } known && pieces!.Checked(module.Name, known) is { Choices: { } choices } kept && kept.Asked.All(doors.Stands)) {
-            took = true;
+            Noted(kept, g.Forms.Select(f => f.Syntax));
             foreach (var (from, name, _) in kept.Asked) {
                 doors.Again(from, name);
             }
@@ -212,7 +226,7 @@ public sealed partial class Checker {
         }
         var (made, asked) = Recorded(read);
         if (key is { } right && clean && !made.Ran && g.Problems.Count == 0) {
-            pieces!.Check(module.Name, right, new KeptBody { Symbol = current, Module = module, Asked = asked, Choices = ([.. g.Heads!.Keys], [.. g.Fit]) });
+            pieces!.Check(module.Name, right, new KeptBody { Symbol = current, Module = module, Asked = asked, Choices = ([.. g.Heads!.Keys], [.. g.Fit]), Notes = NotesOf(g.Forms.Select(f => f.Syntax)) });
         }
     }
 
@@ -220,7 +234,7 @@ public sealed partial class Checker {
     List<Choice> Fitting(Syntax block, GenericSymbol g, IReadOnlyList<Choice> choices, Func<List<Choice>> read) {
         var key = Key($"versions of {string.Join(' ', choices.Select(k => k.Name))}", g.Name, null, [block]);
         if (key is { } known && pieces!.Checked(module.Name, known) is { Choices: { } fits } kept && kept.Asked.All(doors.Stands)) {
-            took = true;
+            Noted(kept, [block]);
             foreach (var (from, name, _) in kept.Asked) {
                 doors.Again(from, name);
             }
@@ -229,7 +243,7 @@ public sealed partial class Checker {
         List<Choice> fit = [];
         var (made, asked) = Recorded(() => fit = read());
         if (key is { } right && clean && !made.Ran) {
-            pieces!.Check(module.Name, right, new KeptBody { Symbol = current, Module = module, Asked = asked, Choices = ([], [.. fit]) });
+            pieces!.Check(module.Name, right, new KeptBody { Symbol = current, Module = module, Asked = asked, Choices = ([], [.. fit]), Notes = NotesOf([block]) });
         }
         return fit;
     }
@@ -249,7 +263,7 @@ public sealed partial class Checker {
         }
         var simulates = kind is "tick" or "begin" or "script";
         var shows = kind is "property" or "example" or "workload" || kind.StartsWith("versions", StringComparison.Ordinal);
-        var key = new StringBuilder("puck.check.v1\n").Append(module.Name).Append(' ').Append(module.Raw).Append(' ').Append(reachesOs).Append(' ').Append(Nameless.Value)
+        var key = new StringBuilder("puck.check.v1\n").Append(module.Name).Append(' ').Append(module.Raw).Append(' ').Append(reachesOs)
             .Append('\n').Append(kind).Append(' ').Append(name).Append(' ').Append(chosen).Append(' ').AppendJoin(' ', leftOpen).Append('\n');
         var names = new SortedSet<string>(StringComparer.Ordinal);
         void Read(Syntax s) {

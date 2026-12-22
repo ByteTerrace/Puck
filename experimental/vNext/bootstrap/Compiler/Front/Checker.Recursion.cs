@@ -209,7 +209,7 @@ public sealed partial class Checker {
             var depth = counted is null || bound > 0 && bound <= counted.Most ? 0 : counted.Most;
             var faults = new Dictionary<string, (string, string)>(StringComparer.Ordinal);
             foreach (var f in cycle.Where(f => f.Limits is { Counts: true })) {
-                string Past(string limit, uint most) => ((SymbolAddress)Text(Nameless.Value ? "a recursive call\0" : $"{module.Name}: {Way(f)}: more than {most} {limit}\0")).Symbol;
+                string Past(string limit, uint most) => ((SymbolAddress)Text($"{module.Name}: {Way(f)}: more than {most} {limit}\0")).Symbol;
                 if (cycle.SelectMany(g => g.Calls).Any(c => c.Callee == f && c.Faults)) {
                     faults.Add(f.Name, (depth > 0 && f.Limits!.CountsDepth ? Past($"calls deep (`depth {f.Limits.Said}`)", depth) : "", f.Limits!.Bound > 0 ? Past($"calls in all (`bound {bound}`)", bound) : ""));
                 }

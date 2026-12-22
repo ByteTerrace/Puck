@@ -2,7 +2,7 @@
 /// type, fixed-point numbers, and bits counted and turned.
 ///
 /// Shaders lays such a function in the place of a step, which it finds by the name: that of the step in the text of PIR
-/// and the kind that it works on, as in `mul_fixed64`, and for a conversion both kinds, as in `narrow_i128_u64`. A step
+/// and the kind that it works on, as in [mul_fixed64], and for a conversion both kinds, as in [narrow_i128_u64]. A step
 /// on a kind with a sign takes the function for the kind without one where it has none of its own. A fixed-point number
 /// comes as its bits in an `i64`, and one of 128 bits as a `u64x2`, the low word first. The least `i64` is no
 /// `fixed64`, and Shaders holds what comes back above it.
@@ -56,7 +56,7 @@ export positional fn shr_i128(a: u64x2, b: u64x2) -> u64x2 {
   return shifted(a, b.x, wrap(high >> (b.x & 63)), wrap(high >> 63))
 }
 
-// `a` moved down by `by`, where `high` is its high word moved by that modulo 64, and `sign` what comes in above.
+// [a] moved down by [by], where [high] is its high word moved by that modulo 64, and [sign] what comes in above.
 positional fn shifted(a: u64x2, by: u64, high: u64, sign: u64) -> u64x2 {
   let n = by & 63
   let low = (a.x >> n) | carried(n, wrap(a.y << (wrap(0 - n) & 63)))
@@ -64,7 +64,7 @@ positional fn shifted(a: u64x2, by: u64, high: u64, sign: u64) -> u64x2 {
   return (if past then high else low, if past then sign else high)
 }
 
-// What a shift by `n` brings from the other word. A shift by 64 has no result in a shader.
+// What a shift by [n] brings from the other word. A shift by 64 has no result in a shader.
 positional fn carried(n: u64, bits: u64) -> u64 { return if n == 0 then 0 else bits }
 
 export positional fn eq_u128(a: u64x2, b: u64x2) -> bool { return a.x == b.x and a.y == b.y }
@@ -133,7 +133,7 @@ export positional fn sub_i64(a: i64, b: i64) -> i64 {
   return stopped((a ^ left) & (a ^ b), a, left)
 }
 
-// `made`, or the end on the side of `a` where `over` is below zero.
+// [made], or the end on the side of [a] where [over] is below zero.
 positional fn stopped(over: i64, a: i64, made: i64) -> i64 {
   return if over < 0 then end(a) else made
 }
@@ -143,10 +143,10 @@ export positional fn mul_i64(a: i64, b: i64) -> i64 {
   return fitted(wrap(whole), wrap(whole >> 64))
 }
 
-// The end of the numbers on the side of `a`.
+// The end of the numbers on the side of [a].
 positional fn end(a: i64) -> i64 { return if a < 0 then least else most }
 
-// The number with the words `low` and `high`, or the end on its side.
+// The number with the words [low] and [high], or the end on its side.
 positional fn fitted(low: i64, high: i64) -> i64 {
   return if high == low >> 63 then low else end(high)
 }
@@ -174,7 +174,7 @@ example {
 export positional fn mul_fixed64(a: i64, b: i64) -> i64 { return scaled(a, b, 16) }
 export positional fn mul_unit64(a: i64, b: i64) -> i64 { return scaled(a, b, 62) }
 
-// The product without its lowest `s` bits, rounded to the nearest, and between two to the even one: half less one and
+// The product without its lowest [s] bits, rounded to the nearest, and between two to the even one: half less one and
 // the last bit that stays are added first.
 positional fn scaled(a: i64, b: i64, s: u64 in 16..=62) -> i64 {
   let whole = mul_wide(a, b)
@@ -190,7 +190,7 @@ export positional fn div_unit64(a: i64, b: i64) -> i64 { return divided(a, b, 62
 
 positional fn size(a: i64) -> u64 { return wrap(if a < 0 then wrap(0 - a) else a) }
 
-// The quotient with `s` more bits, to the nearest, and between two to the even one: a bit of it in each turn.
+// The quotient with [s] more bits, to the nearest, and between two to the even one: a bit of it in each turn.
 positional fn divided(a: i64, b: i64, s: u64 in 16..=62) -> i64 {
   let d = size(b)
   var low: u64 = wrap(size(a) << s)
@@ -219,7 +219,7 @@ export positional fn convert_unit64_fixed64(a: i64) -> i64 { return nearest(a, 4
 export positional fn floor_fixed64_i64(a: i64) -> i64 { return a >> 16 }
 export positional fn floor_unit64_i64(a: i64) -> i64 { return a >> 62 }
 
-// `a` without its lowest `s` bits, to the nearest, and between two to the even one.
+// [a] without its lowest [s] bits, to the nearest, and between two to the even one.
 positional fn nearest(a: i64, s: i64 in 16..=62) -> i64 {
   let whole = a >> s
   let rest = a & ((1 << s) - 1)
@@ -236,7 +236,7 @@ export positional fn convert_i128_unit64(a: u64x2) -> i64 { return raised(narrow
 export positional fn convert_u128_fixed64(a: u64x2) -> i64 { return raised_whole(narrow_u128_u64(a), 16) }
 export positional fn convert_u128_unit64(a: u64x2) -> i64 { return raised_whole(narrow_u128_u64(a), 62) }
 
-// `a` with `s` more bits, or the end on its side.
+// [a] with [s] more bits, or the end on its side.
 positional fn raised_whole(a: u64, s: u64 in 16..=62) -> i64 {
   let more: i64 = wrap(a << s)
   return if a > u64(most) >> s then most else more

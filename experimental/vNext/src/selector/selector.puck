@@ -27,7 +27,7 @@ import Views
 // Maximum program size (256 MiB) placed or fetched by the selector.
 const program_most: u64 = 268435456
 
-// Logs `text`, with why the store failed if it did, and gives the exit code.
+// Logs [text], with why the store failed if it did, and gives the exit code.
 fn refused(text: [u8]) -> u32 {
   Terminal.say_failure(text = text, after = "\n")
   return 1
@@ -41,7 +41,7 @@ fn is_named(path: ptr, name: [u8; 32]) -> bool {
   return same
 }
 
-// Ensures the stub matching `name` exists on disk and hashes to `name`. If missing or corrupt, places it again from the
+// Ensures the stub matching [name] exists on disk and hashes to [name]. If missing or corrupt, places it again from the
 // store's object, which is fetched from the channel if it is missing or corrupt itself.
 fn ready_stub(name: [u8; 32]) -> bool {
   let path = Cas.stub_path(name = name, out = stack([u8; 1024]))
@@ -66,8 +66,8 @@ positional fn put(w: &Texts.Writer, argument: [u8]) {
   w.write(zero)
 }
 
-// Starts stub `program` with `run <store> [<server>] [--trial] --selected <name>`. Returns its exit code, or `none` if it
-// did not start. Pass the expected digest as `name` (the active stub normally, or the staged trial stub during a trial)
+// Starts stub [program] with `run <store> [<server>] [--trial] --selected <name>`. Returns its exit code, or `none` if it
+// did not start. Pass the expected digest as [name] (the active stub normally, or the staged trial stub during a trial)
 // so the stub requests a restart if the record changed.
 fn run_stub(trial: bool, program: [u8; 32], name: [u8; 32]) -> u32? {
   let path = Cas.stub_path(name = program, out = stack([u8; 1024]))
@@ -127,7 +127,7 @@ fn begin() -> u32 {
   return if Terminal.take_store(root = first) then launch() else 1
 }
 
-// When `alone` is true, copies this selector into the target directory before installing.
+// When [alone] is true, copies this selector into the target directory before installing.
 fn first_install(alone: bool) -> u32 {
   let store = Terminal.argument(index = 2, to = stack([u8; 1024])) else { return usage() }
   let server = Terminal.argument(index = 3, to = stack([u8; 1024])) else { return usage() }
@@ -157,7 +157,7 @@ fn usage() -> u32 {
   return 2
 }
 
-// Writes the directory containing this executable as a NUL-terminated path into `to`.
+// Writes the directory containing this executable as a NUL-terminated path into [to].
 fn own_directory(to: &[u8; 1024]) -> [u8]? {
   let own = Os.own_path(to = &to) else { return none }
   for back in 1..length(own) {
@@ -223,8 +223,8 @@ fn try_stub(r: &Records.Record) -> Next {
     if found != .whole { return .ended(found.refuse()) }
     if r.active == staged { return if code == 2 then .again else .ended(code) }
     if r.trial != staged { return .again }
-    // If spawning failed or every world was busy (`no_world_free`), the trial did not run; reset attempts and keep
-    // `r.trial`.
+    // If spawning failed or every world was busy ([no_world_free]), the trial did not run; reset attempts and keep
+    // [r.trial].
     if code == no_world_free {
       r.attempts = 0
       let _ = r.replace()
@@ -241,7 +241,7 @@ fn try_stub(r: &Records.Record) -> Next {
   return .again
 }
 
-// Runs `try_stub` while holding <store>/trial, an OS file lock released automatically on exit, so concurrent instances
+// Runs [try_stub] while holding <store>/trial, an OS file lock released automatically on exit, so concurrent instances
 // neither double-run nor roll back another instance's trial.
 fn try_alone(r: &Records.Record) -> Next {
   let lock = Cas.take_trial()
@@ -340,7 +340,7 @@ fn install(channel: [u8], name: [u8; 32]) -> u32 {
   return 0
 }
 
-// Runs the stub at `path` with `first <store> <server> <channel> <name>`, and says whether it accepted the head.
+// Runs the stub at [path] with `first <store> <server> <channel> <name>`, and says whether it accepted the head.
 fn accepts(path: ptr, channel: [u8], name: [u8; 32]) -> bool {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 4096])

@@ -1,4 +1,4 @@
-/// SHA-384 (FIPS 180-4): `hash` for a single view, or `begin`, `update`, and `finish` for chunks. Public inputs only
+/// SHA-384 (FIPS 180-4): [hash] for a single view, or [begin], [update], and [finish] for chunks. Public inputs only
 /// (not constant-time).
 module Sha384
 import Primes
@@ -64,14 +64,14 @@ fn compress(words: &[u64; 8], data: [u8]) -> [u8] {
   return rest
 }
 
-/// Initializes `h` for a new SHA-384 digest.
+/// Initializes [h] for a new SHA-384 digest.
 export fn begin(h: &Hasher) {
   h.state = initial
   h.total_bytes = 0
   h.buffered = 0
 }
 
-/// Feeds `data` into `h`. Keep the total below 2^64 bytes so the byte count fits in `u64`.
+/// Feeds [data] into [h]. Keep the total below 2^64 bytes so the byte count fits in `u64`.
 export fn update(h: &Hasher, data: [u8]) {
   h.total_bytes = wrap(h.total_bytes + length(data))
   var rest = data
@@ -91,7 +91,7 @@ export fn update(h: &Hasher, data: [u8]) {
   h.buffered = length(over)
 }
 
-/// Writes the 48-byte digest of `h` to `out`. Call `begin` before reusing `h`.
+/// Writes the 48-byte digest of [h] to [out]. Call [begin] before reusing [h].
 export fn finish(h: &Hasher, out: &[u8; 48]) {
   let bytes = h.total_bytes
   let used = h.buffered & 127
@@ -104,7 +104,7 @@ export fn finish(h: &Hasher, out: &[u8; 48]) {
   for i in 0..6 { store(u64, out[i * 8..], bswap(h.state[i])) }
 }
 
-/// Computes the 48-byte SHA-384 digest of `data` into `out`.
+/// Computes the 48-byte SHA-384 digest of [data] into [out].
 export fn hash(data: [u8], out: &[u8; 48]) {
   let h = stack(Hasher)
   h.begin()

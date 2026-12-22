@@ -31,7 +31,7 @@ export const cases: u32 = 11
 /// The bytes `at..end` of the code: one function.
 export struct Span { at: u32 = 0 end: u32 = 0 }
 
-/// What `count` finds in all functions together.
+/// What [count] finds in all functions together.
 export struct Found {
   zeroed: u32          /// A register combined with itself by xor, for 0.
   tested: u32          /// A register tested against itself, for a comparison with 0.
@@ -42,31 +42,31 @@ export struct Found {
   tables: u32          /// Numbers read from beside the code.
   vector_tables: u32   /// Vectors read from beside the code.
   addresses: u32       /// Addresses of what lies beside the code.
-  unread: u32          /// Functions that were read only up to an instruction that `Instructions.read` does not know.
+  unread: u32          /// Functions that were read only up to an instruction that [Instructions.read] does not know.
   whole: u32           /// Held numbers that are every bit of their width.
   held: [[u32; 3]; 5]  /// The held numbers by shape, and by the bytes that hold them: 1, 4 or 8.
 }
 
 /// How many numbers of one shape the instructions of one name hold.
 export struct Holder {
-  name: u64            /// `Listing.short_name` of the instructions.
+  name: u64            /// [Listing.short_name] of the instructions.
   shape: Uses.Shape
   count: u32
 }
 
-// The opcode of `i` with its map before it, or `none` for a vector instruction.
+// The opcode of [i] with its map before it, or `none` for a vector instruction.
 positional fn plain(i: Instructions.Step) -> u32? {
   return if i.vex or i.evex then none else (u32(i.map) << 8) | i.opcode
 }
 
-// Whether the held number of the instruction `op` counts bits (a shift or the place of a bit), so that its own 8 bits
+// Whether the held number of the instruction [op] counts bits (a shift or the place of a bit), so that its own 8 bits
 // are its width.
 positional fn counts_bits(op: u32) -> bool { return op == 0xC1 or op == 0x1BA or op == 0x1A4 or op == 0x1AC }
 
-// Whether the instruction `op` moves a number that it holds into a register, in the form of 5 or 10 bytes.
+// Whether the instruction [op] moves a number that it holds into a register, in the form of 5 or 10 bytes.
 positional fn moves(op: u32) -> bool { return op >= 0xB8 and op < 0xC0 }
 
-// The bytes of the number that `i` holds, or 0: a jump and a call hold a target, and a vector instruction a control.
+// The bytes of the number that [i] holds, or 0: a jump and a call hold a target, and a vector instruction a control.
 positional fn held_bytes(i: Instructions.Step, op: u32) -> u32 in 0..=8 {
   if (op == 0xF6 or op == 0xF7) and i.extension() >= 2 { return 0 }
   if moves(op) { return if i.wide then 8 else 4 }
@@ -74,7 +74,7 @@ positional fn held_bytes(i: Instructions.Step, op: u32) -> u32 in 0..=8 {
   return if op == 0x80 or op == 0x83 or op == 0x6B or op == 0xF6 or counts_bits(op) then 1 else 0
 }
 
-// The number that a whole register holds after `i`, if `i` loads one.
+// The number that a whole register holds after [i], if [i] loads one.
 positional fn loaded(i: Instructions.Step) -> u64? {
   let op = plain(i) else { return none }
   let number: u64 = wrap(i.immediate)
@@ -93,8 +93,8 @@ struct Known {
   numbers: [u64; registers]
 }
 
-// Joins what the registers hold on one way to the instruction `to` with what they hold there on the others before.
-// Returns `false` if `due` has no more room.
+// Joins what the registers hold on one way to the instruction [to] with what they hold there on the others before.
+// Returns `false` if [due] has no more room.
 positional fn join(ways: &[Known], due: &Lists.List(u32), to: u64, now: &Known, from: &Memory.Source) -> bool {
   let was = &ways[to] else { return true }
   var mask = now.mask
@@ -109,7 +109,7 @@ positional fn join(ways: &[Known], due: &Lists.List(u32), to: u64, now: &Known, 
   return Rooms.push(to = &due, item = wrap(to), from = &from)
 }
 
-// The place in `steps` of the instruction that begins at `at`, or `none`.
+// The place in [steps] of the instruction that begins at [at], or `none`.
 positional fn step_at(steps: [Instructions.Step], at: i64) -> u64? {
   var low: u64 = 0
   var high = length(steps)
@@ -124,7 +124,7 @@ positional fn step_at(steps: [Instructions.Step], at: i64) -> u64? {
 
 // How many moves of ten bytes load a number that some register holds on every way to the move, by what the instructions
 // may write and where the jumps go. 0 for code with a jump through a register, which leads where this cannot follow.
-// `none` if `from` has no room.
+// `none` if [from] has no room.
 positional fn still_held(steps: [Instructions.Step], from: &Memory.Source) -> u32? {
   let n = length(steps)
   if n == 0 or n > most_steps or any(for i in steps { plain(i) == 0xFF and i.extension() == 4 }) { return 0 }
@@ -196,7 +196,7 @@ positional fn count_form(found: &Found, i: Instructions.Step) {
   if op == 0x1B6 or op == 0x1B7 { found.extended = sat(found.extended + 1) }
 }
 
-// Adds one held number of `shape` to the row of the instructions named `name`. Returns `false` if `holders` is full.
+// Adds one held number of [shape] to the row of the instructions named [name]. Returns `false` if [holders] is full.
 positional fn add_holder(holders: &Lists.List(Holder), name: u64, shape: Uses.Shape) -> bool {
   let rows = holders.used()
   let k = Lists.find_index(items = rows, predicate = (it) { it.name == name and it.shape == shape }) else {
@@ -206,8 +206,8 @@ positional fn add_holder(holders: &Lists.List(Holder), name: u64, shape: Uses.Sh
   return true
 }
 
-// Counts the number that `i` holds, and the cases in which its form is longer than it needs. `before` holds the numbers
-// that the function has loaded in ten bytes so far, by their place in `loads`. Returns `false` if there is no room.
+// Counts the number that [i] holds, and the cases in which its form is longer than it needs. [before] holds the numbers
+// that the function has loaded in ten bytes so far, by their place in [loads]. Returns `false` if there is no room.
 positional fn count_held(
   found: &Found,
   longer: &[u32],
@@ -264,8 +264,8 @@ positional fn count_held(
   return true
 }
 
-/// Adds what the function at `span` of `code` holds to `found` and `holders`, and to `longer` how often it has each
-/// `Case`. Returns `false` if `from` or `holders` has no room.
+/// Adds what the function at [span] of [code] holds to [found] and [holders], and to [longer] how often it has each
+/// [Case]. Returns `false` if [from] or [holders] has no room.
 export fn count(
   code: [u8],
   span: Span,

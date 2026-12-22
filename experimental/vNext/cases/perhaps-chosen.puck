@@ -1,0 +1,28 @@
+module PerhapsChosen
+
+// An `if` with `none` on one side gives a value and a flag. Neither goes through the form in which state holds an optional.
+
+fn smaller(a: u32, b: u32) -> u32? { return if a > b then none else a }
+
+fn either(a: fixed64x2, high: bool) -> fixed64x2? { return if high then a else none }
+
+fn nested(n: u32) -> u8? { return if n == 0 then none else if n > 200 then 200 else u8(n) }
+
+fn known(n: u32) -> u32? { return if n > 7 then 3 else none }
+
+// The division runs only where it may.
+fn share(all: u32, by: u32) -> u32? { return if by == 0 then none else all / by }
+
+property(a: u32, b: u32) {
+  if let x = smaller(a = a, b = b) { x == a and a <= b } else { a > b }
+  if let x = known(n = a) { x == 3 and a > 7 } else { a <= 7 }
+  if let x = share(all = a, by = b) { x == a / max(b, 1) and b != 0 } else { b == 0 }
+}
+
+property(n: u32 in 0..=300) {
+  (nested(n = n) else 255) == (if n == 0 then 255 else min(n, 200))
+}
+
+property(x: fixed64 in -100..=100, high: bool) {
+  (either(a = (x, 1), high = high) else (0, 0)) == (if high then (x, 1) else (0, 0))
+}

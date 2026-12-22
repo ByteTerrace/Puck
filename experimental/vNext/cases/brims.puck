@@ -2,13 +2,13 @@
 /// holds, and the result goes below zero, which only `i128` holds. The answer is right at every edge.
 module Brims
 
-/// What is left of three after `x`, where an `i64` holds it, and 77 where none does.
+/// What is left of three after [x], where an `i64` holds it, and 77 where none does.
 fn left(x: u128 in 0..=170141183460469231731687303715884105728) -> i64 {
   let t: i64 = 3 - x else { return 77 }
   return t
 }
 
-/// How far `x` lies above `y`, where an `i64` holds it, and 77 where none does.
+/// How far [x] lies above [y], where an `i64` holds it, and 77 where none does.
 fn above(
   x: u128 in 0..=170141183460469231731687303715884105728,
   y: u128 in 0..=170141183460469231731687303715884105728,

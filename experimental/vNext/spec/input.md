@@ -90,11 +90,10 @@ Adopt its chain and epoch. Continue at `tick + 1`.
   try `older`. Stop if no save restores. Never silently restart a played world.
 - On a held file, network failure or shortage of pages or pool space, retry for up to 15 s.
   Then stop with both saves intact. Falling back on a transient error could fork the world.
-- Before ticking, reconcile [questions](#asking-for-a-function) with the rows that answer them.
-  An answer missing from the deciding world puts the asker ahead. A decision numbered
-  beyond the asker's saved tick puts the deciding world ahead. Roll the leading world back
-  one save, to genesis if it has only its first save. If that still fails to reconcile
-  them, log the mismatch and continue.
+- A save [holds all worlds or none](release.md#installed-worlds-and-replays), so they resume at one
+  instant. If one falls back to `older`, roll back every world whose last tick came after that
+  instant, one save, to genesis if it has only its first save. Where that is not enough, log the
+  mismatch and continue.
 - The game has one clock, in nanoseconds of play. The tick with `moment` `m` comes `(m - 1) / rate`
   seconds after the game began, so a world that has ticked since then has `m = t`.
   The game goes on after the last saved instant. A world whose next tick would come before
@@ -196,7 +195,7 @@ SHA-256(tag("puck.started.v1") ‖ maker ‖ u32 length of source ‖ u32 place 
 - Stop ticking on the answer. Remove the world and its descendants when the question closes.
 
 The first save adds the world to the [index](release.md#4-the-install-record-and-the-selector).
-Keep it there until the maker saves without the question. A crash can separate the saves.
+The save in which the maker no longer has the question takes it out.
 
 | Maker's save | Started world's save | On resume |
 |---|---|---|
@@ -213,8 +212,8 @@ In the [meadow](../worlds/meadow/meadow.puck), the receiving world accepts a she
 or refuses it. The sender drops its copy only on acceptance. Give the sheep a stable
 identity if a third world follows it. The seat stays with the sender.
 
-The row and question number suppress repeats. [Reconcile saves](#4-lease-and-checkpoint)
-before either world ticks. Independent rollback on two machines can still lose the sheep
+The row and question number suppress repeats, and both worlds [resume](#4-lease-and-checkpoint)
+at one instant. Independent rollback on two machines can still lose the sheep
 if the receiver has acknowledged it without saving.
 
 ### Under an edit

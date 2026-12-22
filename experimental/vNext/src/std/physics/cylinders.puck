@@ -9,8 +9,8 @@ const one_raw = raw(fixed64(1))
 const reach = 16384
 const most: i64 = raw(fixed64(reach))
 
-/// Returns `at * r / |at|` in raw steps, each lane rounded once: `at` moved onto the circle of radius `r`, or `(0, 0)`
-/// where `at` is that. Exact half-integers cannot occur.
+/// Returns `at * r / |at|` in raw steps, each lane rounded once: [at] moved onto the circle of radius [r], or `(0, 0)`
+/// where [at] is that. Exact half-integers cannot occur.
 export fn project_to_circle(at: i64x2 in -most..=most, r: i64 in 0..=most) -> i64x2 in -most..=most {
   let square = u128(max(sum(at * at), 1))
   return (projected(a = at.x, square = square, r = r), projected(a = at.y, square = square, r = r))
@@ -29,7 +29,7 @@ fn projected(a: i64 in -most..=most, square: u128 in 1.., r: i64 in 0..=most) ->
   return if a < 0 then -k else k
 }
 
-/// Returns the point in the cylinder nearest `point`, rounding each lane once from the exact value. Points inside the
+/// Returns the point in the cylinder nearest [point], rounding each lane once from the exact value. Points inside the
 /// cylinder return unchanged.
 export fn closest_point(
   radius: fixed64 in 0..=reach,
@@ -73,7 +73,7 @@ workload(radius: fixed64 in 0.1..=2, half: fixed64 in 0.25..=4, point: fixed64x3
   closest_point(radius = radius, half = half, point = point)
 }
 
-/// Returns the shortest exit from `point` through the cylinder's wall or nearer cap, or `none` if `point` is outside.
+/// Returns the shortest exit from [point] through the cylinder's wall or nearer cap, or `none` if [point] is outside.
 /// Both depth and normal lanes are exact values rounded once. Ties prefer a cap over the wall, the upper cap at y = 0,
 /// and +x on the axis when exiting through the wall.
 export fn shortest_exit(
@@ -144,7 +144,7 @@ workload(radius: fixed64 in 0.1..=2, half: fixed64 in 0.25..=4, point: fixed64x3
   shortest_exit(radius = radius, half = half, point = point)
 }
 
-// Whether each lane of `k` is that of `at * r / |at|` rounded to nearest, which ends in no half:
+// Whether each lane of [k] is that of `at * r / |at|` rounded to nearest, which ends in no half:
 // `(2 * |k| - 1)^2 * square <= 4 * at^2 * r^2 <= (2 * |k| + 1)^2 * square`, with matching sign.
 fn rounded(k: fixed64x2, at: i64x2 in -most..=most, r: i64 in 0..=most) -> bool {
   let twice: i128x2 in 0..=2 * most = 2 * i128(raw(abs(k))) else { return false }

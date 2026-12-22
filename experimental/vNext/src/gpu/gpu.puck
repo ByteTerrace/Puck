@@ -1,6 +1,6 @@
 /// Orchestrates Vulkan initialization, frame pacing, image acquisition, presentation, and shutdown (`spec/frame.md`
-/// §5). Subsystems live in `Device`, `Swapchains`, `Pacer`, `Drawing`, and generated `Vk`. The frame thread allocates
-/// or destroys nothing and bounds every wait by `frame_bound_ns`.
+/// §5). Subsystems live in [Device], [Swapchains], [Pacer], [Drawing], and generated [Vk]. The frame thread allocates
+/// or destroys nothing and bounds every wait by [frame_bound_ns].
 raw module Gpu
 import Device
 import Drawing
@@ -23,7 +23,7 @@ export struct Slot {
   through: u64                       // Present ID proven complete once done signals.
 }
 
-/// Complete GPU subsystem state (zero-fill before calling `open`).
+/// Complete GPU subsystem state (zero-fill before calling [open]).
 // After open, the frame thread owns all fields below drawing; log reports read counters.
 export struct Block {
   device: Device.Block
@@ -47,8 +47,8 @@ export struct Block {
 
 // Initialization and teardown (window thread only).
 
-/// Opens Vulkan on platform window `os` and builds the initial swapchain unless the window is zero-sized or the surface
-/// is lost. Returns `Device.Opened.ready` on success, or the failed initialization stage after cleaning up.
+/// Opens Vulkan on platform window [os] and builds the initial swapchain unless the window is zero-sized or the surface
+/// is lost. Returns [Device.Opened.ready] on success, or the failed initialization stage after cleaning up.
 export fn open(host: Host, g: &Block, os: &[u8; 4096]) -> Device.Opened {
   let opened = Device.open(host = host, d = &g.device, os = os)
   if opened != .ready {
@@ -188,7 +188,7 @@ fn wait_seen(g: &Block, host: Host, id: u64, ns: u64) -> Vk.Result {
   return said
 }
 
-/// Acquires a swapchain image and begins recording into `Block.view`. Returns `false` if the frame must be skipped.
+/// Acquires a swapchain image and begins recording into [Block.view]. Returns `false` if the frame must be skipped.
 export fn begin_frame(host: Host, g: &Block) -> bool {
   let began = host.now_ns()
   g.part_began = began
@@ -293,8 +293,8 @@ fn hand_over(g: &Block, host: Host, required: bool) {
   g.handovers = wrap(g.handovers + 1)
 }
 
-/// Ends recording, submits, presents `Block.view`, and waits on an earlier present to bound queue depth. Then hands the
-/// swapchain to the worker if a rebuild was requested. Returns `true` if `Vk.queuePresentKHR` succeeded or returned
+/// Ends recording, submits, presents [Block.view], and waits on an earlier present to bound queue depth. Then hands the
+/// swapchain to the worker if a rebuild was requested. Returns `true` if [Vk.queuePresentKHR] succeeded or returned
 /// suboptimal.
 export fn present(host: Host, g: &Block) -> bool {
   let r = &g.pacer.records[wrap(g.pacer.presented + 1) & 63]
@@ -407,7 +407,7 @@ fn block(g: &Block, said: Vk.Result) {
   }
 }
 
-/// Returns the worst-case wait budget (ns) for one frame from `pace` through `present`: 100 ms for the destruction gate
-/// plus 17 `Pacer.timeout` intervals (four for pacing, one each for fence, acquire, and present-wait, and ten for a
+/// Returns the worst-case wait budget (ns) for one frame from [pace] through [present]: 100 ms for the destruction gate
+/// plus 17 [Pacer.timeout] intervals (four for pacing, one each for fence, acquire, and present-wait, and ten for a
 /// handover).
 export fn frame_bound_ns() -> u64 { return 100000000 + 17 * Pacer.timeout }

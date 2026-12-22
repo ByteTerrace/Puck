@@ -769,6 +769,8 @@ public sealed partial class Lowering {
         /// <summary>Gets whether <paramref name="e"/> may be evaluated speculatively before its guard (disabled during <c>Believed</c>).</summary>
         bool Early(Expr e) => owner.beliefs is null && !owner.explaining && Ready(e);
 
+        static bool IsNone(Expr e) => e is Build { Type: Ty.Maybe { Of: not Ty.View }, Parts: [.., Literal { Type: Ty.Plain, Lanes: [var flag] }] } && flag == 0;
+
         /// <summary>Accepts eager expressions. Recurses through proved integer add/sub/min/max, integer convert/wrap, comparisons and choices.</summary>
         static bool Ready(Expr e) => e.Eager || e switch {
             Operate { Op: Arith.Add or Arith.Sub or Arith.Min or Arith.Max, Mode: Mode.Proved, Type.Pir.IsInt: true } o => Ready(o.A) && Ready(o.B),
@@ -921,7 +923,9 @@ public sealed partial class Lowering {
                     var condition = One(c.Condition);
                     if (Early(c.A) && Early(c.B)) {
                         var (a, b) = (Sooner(c.A), Sooner(c.B));
-                        return [.. a.Zip(b, (x, y) => Emit(v => new Pir.Select(v, condition, x, y), "t", x.Type))];
+                        // Nobody reads the value beside a flag that says `none`, so only the flag is chosen.
+                        var spare = c.Type is not Ty.Maybe ? 0 : IsNone(c.A) ? -1 : IsNone(c.B) ? 1 : 0;
+                        return [.. a.Zip(b, (x, y) => (x, y)).Select((p, i) => spare != 0 && i < a.Length - 1 ? spare > 0 ? p.x : p.y : Emit(v => new Pir.Select(v, condition, p.x, p.y), "t", p.x.Type))];
                     }
                     return Chosen(condition, c.Type, () => Eval(c.A), () => Eval(c.B), Branch.ByData(c.Condition) ? Answers.Guessed : default);
                 }

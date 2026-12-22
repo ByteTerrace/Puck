@@ -1,6 +1,6 @@
 /// Launcher executable (`spec/executables.md`, `spec/release.md` §4 and §5) invoked by the selector. Reads the install
-/// record, fetches updates, maps the node plan (`Map`), builds the host table and boot record, and invokes `run` with
-/// the host table, arena, and boot record. When `run` returns `1`, the launcher hot-swaps to the next node plan; the
+/// record, fetches updates, maps the node plan ([Map]), builds the host table and boot record, and invokes [run] with
+/// the host table, arena, and boot record. When [run] returns `1`, the launcher hot-swaps to the next node plan; the
 /// launcher itself exits with `2` so the selector restarts into a staged launcher. This module is raw because it enters
 /// mapped code and builds raw ABI structures.
 ///

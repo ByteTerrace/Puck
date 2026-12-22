@@ -34,7 +34,7 @@ positional fn is_space(c: u16) -> bool {
   return (c >= 0x2000 and c <= 0x200A) or Lists.contains(items = spaces, value = c)
 }
 
-// Whether `of` can stand in the resources: 1 to 128 characters, no control character, none past 65,535, and no white
+// Whether [of] can stand in the resources: 1 to 128 characters, no control character, none past 65,535, and no white
 // space at an end.
 positional fn is_plain(of: [u8]) -> bool {
   let units = Utf16.from_utf8(text = of, to = stack([u16; longest])) else { return false }
@@ -45,7 +45,7 @@ positional fn is_plain(of: [u8]) -> bool {
       and not is_space(units[n - 1])
 }
 
-/// Returns the four numbers of a version in 16 bits each, the first highest, or `none` if `of` is not written as one.
+/// Returns the four numbers of a version in 16 bits each, the first highest, or `none` if [of] is not written as one.
 export fn numbers(of: [u8]) -> u64? {
   let parts = stack(Texts.Cursor)
   parts.rest = of
@@ -69,7 +69,7 @@ example {
   numbers(of = "1.2.3.4.5") == none
 }
 
-// Writes the numbers that `numbers` returns as a version.
+// Writes the numbers that [numbers] returns as a version.
 fn write_version(w: &Texts.Writer, numbers: u64) {
   for i in 0..4 {
     if i != 0 { w.write(".") }
@@ -85,7 +85,7 @@ property(all: u64) {
   numbers(of = text) == all
 }
 
-/// Returns whether `who` can stand in the resources of a program, and tells `told` what is wrong if not.
+/// Returns whether [who] can stand in the resources of a program, and tells [told] what is wrong if not.
 export fn is_whole(who: &Identity, told: &Texts.Writer) -> bool {
   let wrong = if not is_plain(who.product) then "product"
       else if not is_plain(who.company) then "company"
@@ -113,7 +113,7 @@ export fn is_whole(who: &Identity, told: &Texts.Writer) -> bool {
 // ---- The version
 
 // Writes a block of the version: its length; how much its value holds, in characters if it is a text; whether it is one;
-// its key; and `value`. A block begins at a multiple of 4, and so does its value.
+// its key; and [value]. A block begins at a multiple of 4, and so does its value.
 fn put_block(t: &Executables.Tape, key: [u8], holds: u32, texts: bool, value: fn()) {
   t.align(4)
   let at = t.used
@@ -139,7 +139,7 @@ positional fn put_text(t: &Executables.Tape, key: [u8], text: [u8]) {
 const english: u32 = 0x0409
 const utf16: u32 = 0x04B0
 
-// Returns `file` without its extension.
+// Returns [file] without its extension.
 positional fn stem(file: [u8]) -> [u8] {
   let end = max(for i in 0..length(file) where file[i] == '.') else length(file)
   return file[0..end] else file
@@ -214,7 +214,7 @@ const to_end: [u8] = """
 
 """
 
-// Writes a text in ASCII, with `-` for each character that is no letter and no digit there and is not `kept`.
+// Writes a text in ASCII, with `-` for each character that is no letter and no digit there and is not [kept].
 positional fn put_ascii(t: &Executables.Tape, of: [u8], kept: u8) {
   for c in of {
     // The bytes of a character after its first.
@@ -252,8 +252,8 @@ const manifest_entry: u32 = version_entry + 16
 example { version_entry == size(u32) * length(tree) }
 const contents: u64 = manifest_entry + 16
 
-/// Writes the section of the resources of `who`, which lies at `at` in memory, to an empty tape. How long it is does
-/// not depend on `at`.
+/// Writes the section of the resources of [who], which lies at [at] in memory, to an empty tape. How long it is does
+/// not depend on [at].
 export fn write(t: &Executables.Tape, who: &Identity, at: u32) {
   for word in tree { t.put_low(word, 4) }
   t.used = contents
@@ -266,7 +266,7 @@ export fn write(t: &Executables.Tape, who: &Identity, at: u32) {
   t.align(8)
 }
 
-// Says in the entry at `entry` that a resource lies from `from` up to here.
+// Says in the entry at [entry] that a resource lies from [from] up to here.
 positional fn say_place(t: &Executables.Tape, entry: u32, from: u64 in 0..=Executables.far, at: u32) {
   t.patch(at = entry, value = at + from, count = 4)
   t.patch(at = u64(entry) + 4, value = t.used - from, count = 4)
@@ -277,7 +277,7 @@ positional fn say_place(t: &Executables.Tape, entry: u32, from: u64 in 0..=Execu
 // Where the texts of the version begin in the section: behind the blocks around them, which have fixed keys.
 const first_text: u64 = contents + 40 + fixed_bytes + 36 + 24
 
-// Returns the text of the next block, which ends with it and two zero bytes, in room from `from`.
+// Returns the text of the next block, which ends with it and two zero bytes, in room from [from].
 positional fn next_text(blocks: &Texts.Cursor, from: &Memory.Source) -> [u8]? {
   let rest = blocks.rest
   let block = u64(load(u16, rest)) else { return none }
@@ -290,9 +290,9 @@ positional fn next_text(blocks: &Texts.Cursor, from: &Memory.Source) -> [u8]? {
   return Utf16.to_utf8(units = units, to = text)
 }
 
-/// Reads into `who` the identity that `write` put into `section`, its texts in room from `from`. Returns `false` where
+/// Reads into [who] the identity that [write] put into [section], its texts in room from [from]. Returns `false` where
 /// there is none. What it reads may still be the work of another program: whoever wants to know makes it again with
-/// `write` and compares.
+/// [write] and compares.
 export fn read(section: [u8], who: &Identity, from: &Memory.Source) -> bool {
   let high = load(u32, section[contents + 48..]) else { return false }
   let low = load(u32, section[contents + 52..]) else { return false }

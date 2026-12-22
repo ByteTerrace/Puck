@@ -9,7 +9,7 @@
 ///
 ///     let idle = count(for it in units where it.owner == 0)
 ///
-/// A `List` lives in room that its owner gives. Where it should take more room by itself, call the functions of the
+/// A [List] lives in room that its owner gives. Where it should take more room by itself, call the functions of the
 /// module Rooms on it. Things that wait in line are a queue (Queues), and what comes and goes in a state is a
 /// population.
 module Lists
@@ -54,13 +54,13 @@ export fn find(items: [T], predicate: fn(it: T) -> bool) -> T? where T in any {
   return none
 }
 
-/// Returns whether one of the elements is `value`.
+/// Returns whether one of the elements is [value].
 export fn contains(items: [T], value: T) -> bool where T in any {
   for it in items { if it == value { return true } }
   return false
 }
 
-/// Of the elements that the rule `predicate` picks, returns the one that comes before all others by the rule `less`, or
+/// Of the elements that the rule [predicate] picks, returns the one that comes before all others by the rule [less], or
 /// `none` if it picks none. Of equals it is the first.
 ///
 ///     let target = Lists.min_where(
@@ -106,7 +106,7 @@ property(of: [T]) {
 }
 
 /// Puts the elements in a random order, each order as likely as any other (Fisher and Yates, as in Durstenfeld, 1964).
-/// `seed` decides which: draw it, or part of it, from a random source.
+/// [seed] decides which: draw it, or part of it, from a random source.
 export fn shuffle(items: &[T], seed: u32x2) where T in any {
   let n = min(length(items), greatest(u32))
   for i in 1..n {
@@ -131,18 +131,18 @@ property(of: [T], seed: u32x2) {
 // ---- A list that grows
 
 /// Elements that come at the end and go from anywhere, in room that its owner gives: what C# calls a List, C++ a vector
-/// and Rust a Vec. The first `count` elements of `items` are the list, and the rest is room to grow.
+/// and Rust a Vec. The first [count] elements of [items] are the list, and the rest is room to grow.
 ///
 ///     let nodes = stack(Lists.List(Node))
 ///     nodes.items = stack([Node; 4096])
 ///     if not Lists.push(to = &nodes, item = node) { return none }
 ///
-/// A list never asks for memory: when its room is full, `push` says so and changes nothing. Its owner decides where
-/// more room comes from, a larger `stack` or a pool, and moves the list there with `move_into`. So a tick that fills a
+/// A list never asks for memory: when its room is full, [push] says so and changes nothing. Its owner decides where
+/// more room comes from, a larger `stack` or a pool, and moves the list there with [move_into]. So a tick that fills a
 /// list takes no more than it was given, the same on every machine. A list holds a view and so lies outside the state:
 /// what it holds is not saved.
 export struct List {
-  /// The room. The list is the first `count` of them.
+  /// The room. The list is the first [count] of them.
   items: &[T]
   /// How many elements the list holds.
   count: u32 = 0
@@ -151,20 +151,20 @@ export struct List {
 /// Returns the elements of the list, to read or to change in place.
 export fn used(of: &List(T)) -> &[T] where T in any { return of.items[0..of.count] else of.items[0..0] }
 
-/// Returns the element at `index`, or `none` past the end.
+/// Returns the element at [index], or `none` past the end.
 export fn get(of: &List(T), index: u32) -> T? where T in any {
   let item = of.used()[index] else { return none }
   return item
 }
 
-/// Puts `item` at `index` in place of the element there. Returns `false`, and changes nothing, past the end.
+/// Puts [item] at [index] in place of the element there. Returns `false`, and changes nothing, past the end.
 export fn set(of: &List(T), index: u32, item: T) -> bool where T in any {
   let items = of.used()
   items[index] = item else { return false }
   return true
 }
 
-/// Puts `item` at the end. Returns `false`, and changes nothing, if the room is full.
+/// Puts [item] at the end. Returns `false`, and changes nothing, if the room is full.
 export fn push(to: &List(T), item: T) -> bool where T in any {
   let count = to.count
   let items = to.items
@@ -173,7 +173,7 @@ export fn push(to: &List(T), item: T) -> bool where T in any {
   return true
 }
 
-/// Puts all of `items` at the end, in their order. Returns `false`, and changes nothing, if they do not all fit.
+/// Puts all of [items] at the end, in their order. Returns `false`, and changes nothing, if they do not all fit.
 export fn push_all(to: &List(T), items: [T]) -> bool where T in any {
   let count = to.count
   let room = to.items[count..count + length(items)] else { return false }
@@ -182,8 +182,8 @@ export fn push_all(to: &List(T), items: [T]) -> bool where T in any {
   return true
 }
 
-/// Puts `item` at `index`. Those from there on move one place back. Returns `false`, and changes nothing, if the room
-/// is full or `index` lies past the end.
+/// Puts [item] at [index]. Those from there on move one place back. Returns `false`, and changes nothing, if the room
+/// is full or [index] lies past the end.
 export fn insert(to: &List(T), index: u32, item: T) -> bool where T in any {
   let count = to.count
   let items = to.items
@@ -203,7 +203,7 @@ export fn pop(from: &List(T)) -> T? where T in any {
   return last
 }
 
-/// Takes the element at `index` away and returns it. Those after it move one place forward, so the order stays. Returns
+/// Takes the element at [index] away and returns it. Those after it move one place forward, so the order stays. Returns
 /// `none` past the end.
 export fn remove_at(from: &List(T), index: u32) -> T? where T in any {
   let items = from.used()
@@ -213,7 +213,7 @@ export fn remove_at(from: &List(T), index: u32) -> T? where T in any {
   return gone
 }
 
-/// Takes the element at `index` away and returns it. The last element takes its place, so nothing else moves, and the
+/// Takes the element at [index] away and returns it. The last element takes its place, so nothing else moves, and the
 /// order changes. Returns `none` past the end.
 export fn swap_remove(from: &List(T), index: u32) -> T? where T in any {
   let items = from.used()
@@ -226,8 +226,8 @@ export fn swap_remove(from: &List(T), index: u32) -> T? where T in any {
 /// Empties the list. Its room stays.
 export fn clear(of: &List(T)) where T in any { of.count = 0 }
 
-/// Copies the elements into `room` and lets the list grow there from now on. Returns `false`, and changes nothing, if
-/// they do not fit. The old room is the owner's again. `room` may not overlap it.
+/// Copies the elements into [room] and lets the list grow there from now on. Returns `false`, and changes nothing, if
+/// they do not fit. The old room is the owner's again. [room] may not overlap it.
 export fn move_into(of: &List(T), room: &[T]) -> bool where T in any {
   let items = of.used()
   if length(items) > length(room) { return false }

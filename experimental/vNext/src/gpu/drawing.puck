@@ -82,8 +82,8 @@ export struct Prepared {
 export struct Buffer { handle: u64 memory: u64 }
 
 /// Shared descriptor state and double-buffered frame program slots. The swapchain worker writes layouts, descriptor
-/// sets, `made`, and the inactive slot; frames.puck publishes the slot index last. The frame thread reads active state
-/// and updates `mismatched`.
+/// sets, [made], and the inactive slot; [Frames] publishes the slot index last. The frame thread reads active state and
+/// updates [mismatched].
 export struct Block {
   shows: u64                         // Descriptor set layout for presented fields and computed elements.
   layout: u64                        // Pipeline layout combining shows and push constants; 0 until first prepare.
@@ -114,7 +114,7 @@ fn scope_of(a: Access) -> Scope {
   }
 }
 
-/// Records a synchronization2 image barrier transitioning `image` from `before` to `after`.
+/// Records a synchronization2 image barrier transitioning [image] from [before] to [after].
 export fn transition(d: &Device.Block, commands: ptr, image: u64, before: Access, after: Access) {
   let from = before.scope_of()
   let to = after.scope_of()
@@ -486,8 +486,8 @@ fn spill_statistic(name: ptr) -> bool {
 
 // Program preparation.
 
-/// Prepares frame program bytes at `program` (`length` bytes) into inactive slot `which` (`0` or `1`) for a
-/// presentation block of `present` bytes and 32-byte `schema` digest. Leaves the slot empty and logs FRM10 on failure.
+/// Prepares frame program bytes at [program] ([length] bytes) into inactive slot [which] (`0` or `1`) for a
+/// presentation block of [present] bytes and 32-byte [schema] digest. Leaves the slot empty and logs FRM10 on failure.
 export fn prepare(
   host: Host,
   d: &Device.Block,
@@ -647,9 +647,9 @@ export enum Drawn {
   no_program
 }
 
-/// Records frame program slot `which` into `v`, clearing the color image and sampling `region` at world time `at`
+/// Records frame program slot [which] into [v], clearing the color image and sampling [region] at world time [at]
 /// (1/65,536-tick units). Skips passes that read present fields until a matching tick slot is published. Returns
-/// `Drawn.mismatched` on schema mismatch (FRM09) or `Drawn.no_program` if the slot is empty or lacks depth.
+/// [Drawn.mismatched] on schema mismatch (FRM09) or [Drawn.no_program] if the slot is empty or lacks depth.
 export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32, region: ptr, at: u64) -> Drawn {
   if v.commands == null { return .no_commands }
   let s = &w.programs[which & 1]
@@ -786,7 +786,7 @@ fn begin_rendering(d: &Device.Block, v: &View, deep: bool, clear: &[float32; 4])
   d.vk.cmdSetScissor(v.commands, 0, area)
 }
 
-/// Resets `commands` and begins recording for one-time submission. Returns `false` on failure.
+/// Resets [commands] and begins recording for one-time submission. Returns `false` on failure.
 export fn begin_commands(d: &Device.Block, commands: ptr) -> bool {
   return d.vk.resetCommandBuffer(commands, 0) == .success
       and d.vk.beginCommandBuffer(commands, Vk.CommandBufferBeginInfo(flags = .one_time_submit)) == .success

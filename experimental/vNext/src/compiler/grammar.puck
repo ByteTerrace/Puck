@@ -1,4 +1,4 @@
-/// Parses the tokens of `Words.scan` into a flat syntax tree by recursive descent, and tells the mistakes that it
+/// Parses the tokens of [Words.scan] into a flat syntax tree by recursive descent, and tells the mistakes that it
 /// finds, in room from the source of memory that the book of the mistakes names.
 module Grammar
 import Arenas
@@ -9,7 +9,7 @@ import Said
 import Views
 import Words
 
-/// The kinds of nodes, in the order of `SyntaxKind` in `bootstrap/Compiler/Front/Syntax.cs`.
+/// The kinds of nodes, in the order of [SyntaxKind] in `bootstrap/Compiler/Front/Syntax.cs`.
 export enum SyntaxKind {
   File Module Raw Takes Import Input State Field Lineage Retired Constant Struct Member Enum EnumValue Dotted Begin Tick
   Migrate Script Function Parameters Parameter Foreign ForeignFunction Cell Entry Random Pass Vertex Fragment Draw
@@ -20,8 +20,8 @@ export enum SyntaxKind {
   List Handed NamedType RangedType ArrayType ViewType ReferenceType MaybeType BehaviourType Missing Error Until
 }
 
-/// One node of a tree: the number after the last node in it, and the tokens that it spans, `first` to before `end`. A
-/// node with no token in it has `first` equal to `end`.
+/// One node of a tree: the number after the last node in it, and the tokens that it spans, [first] to before [end]. A
+/// node with no token in it has [first] equal to [end].
 export positional struct Node {
   next: u32
   first: u32
@@ -40,7 +40,7 @@ export positional struct Meant {
   word: Said.Run
 }
 
-/// The tree of one source, flat: the kind of each node by its number, one byte, and beside it the `Node`, twelve.
+/// The tree of one source, flat: the kind of each node by its number, one byte, and beside it the [Node], twelve.
 ///
 /// A node comes before its parts and they in the order of the text, so the root is node 0, the first part of a node
 /// that is a node itself is the one after it, and what follows that part begins at the number that it names as the
@@ -48,7 +48,7 @@ export positional struct Meant {
 /// by the same numbers. No list of parts is kept: the tokens of a node that lie in none of its parts are its own.
 ///
 /// An assignment with a sign, such as `+=`, has as its first part the whole sum: a binary node of the place, the sign
-/// with its `=`, and the value (`adds`). So the sum that is assigned and the place that it goes to are one node.
+/// with its `=`, and the value ([adds]). So the sum that is assigned and the place that it goes to are one node.
 ///
 /// Beside the nodes: the tokens that are written twice, by number, and in bytes the spans that recovery gave up, the
 /// lines of which only the first mistake is told, and the misspelt keywords.
@@ -62,19 +62,19 @@ export struct Tree {
   meant: [Meant]
 }
 
-/// What `parse` makes of the tokens of a source.
+/// What [parse] makes of the tokens of a source.
 export struct Parsed {
   tree: Tree
   book: Said.Book
 }
 
-/// Returns the node `id`, and for a number past the last an empty one.
+/// Returns the node [id], and for a number past the last an empty one.
 export fn node(of: &Tree, id: u32) -> Node { return of.nodes[id] else Node(id, 0, 0) }
 
-/// Returns the kind of the node `id`, or `SyntaxKind.Error` for a number past the last.
+/// Returns the kind of the node [id], or [SyntaxKind.Error] for a number past the last.
 export fn kind(of: &Tree, id: u32) -> SyntaxKind { return of.kinds[id] else .Error }
 
-/// Returns whether the node `id` is an assignment with a sign, such as `+=`, whose first part is then the binary node
+/// Returns whether the node [id] is an assignment with a sign, such as `+=`, whose first part is then the binary node
 /// of its sum.
 export fn adds(of: &Tree, id: u32) -> bool {
   let sum = wrap(id + 1)
@@ -84,7 +84,7 @@ export fn adds(of: &Tree, id: u32) -> bool {
   return second < of.node(sum).end and of.tokens.token(second).kind == .Assign
 }
 
-/// Returns the first token of the node `id` that lies in none of its parts, or `none`.
+/// Returns the first token of the node [id] that lies in none of its parts, or `none`.
 export fn own_token(of: &Tree, id: u32) -> u32? {
   let whole = of.node(id)
   var at = whole.first
@@ -161,7 +161,7 @@ const exported = "state const struct enum flags fn positional script"
 const besides = "unsigned signed wide unit"
 
 // Where text is skipped that nothing begins with: what should stand there, and the words that begin it. Of a module they
-// are the `items` and the `tops`.
+// are the [items] and the [tops].
 positional struct Place { wants: [u8] words: [u8] }
 const places: [Place] = [
   ("`module`, `interface`, `world`, or `node`", tops),
@@ -179,7 +179,7 @@ const in_node: u32 = 4
 positional fn is_reserved(word: [u8]) -> bool { return any(for i in 0..length(reserved) where reserved[i] == word) }
 positional fn is_item(word: [u8]) -> bool { return any(for i in 0..length(items) where items[i] == word) }
 
-// The word that `word` most likely means of those that begin an item or what holds the items, apart from `but`.
+// The word that [word] most likely means of those that begin an item or what holds the items, apart from [but].
 positional fn nearest_item(word: [u8], but: [u8]) -> [u8] {
   var best = Near.nearest(word, tops)
   for i in 0..length(items) { if items[i] != but and Near.closer(word, items[i], best) { best = items[i] } }
@@ -195,7 +195,7 @@ const tightest: u32 = 10
 // The levels of the signs from `==` to `^`, in the order of their kinds.
 const levels: [u8] = [4, 4, 4, 4, 4, 4, 8, 8, 9, 9, 10, 10, 10, 7, 5, 6]
 
-/// Returns how tightly a token of the kind `kind` binds its two operands, or 0 if it is no such operator. `word` is its
+/// Returns how tightly a token of the kind [kind] binds its two operands, or 0 if it is no such operator. [word] is its
 /// text where it is a name.
 export fn precedence(kind: Words.TokenKind, word: [u8]) -> u32 in 0..=tightest {
   if kind == .Name { return if word == "or" then 1 else if word == "and" then 2 else 0 }
@@ -203,7 +203,7 @@ export fn precedence(kind: Words.TokenKind, word: [u8]) -> u32 in 0..=tightest {
   return min(level, tightest)
 }
 
-// What a token of the kind `kind` adds to the depth of the brackets.
+// What a token of the kind [kind] adds to the depth of the brackets.
 positional fn opens(kind: Words.TokenKind) -> i32 {
   if kind == .OpenParen or kind == .OpenBracket or kind == .OpenBrace { return 1 }
   return if kind == .CloseParen or kind == .CloseBracket or kind == .CloseBrace then -1 else 0
@@ -214,7 +214,7 @@ export const max_depth: u32 = 200
 
 // ---- the parser and where it stands
 
-// A node as it closes, after its parts: the nodes in it are those from the number `least` on.
+// A node as it closes, after its parts: the nodes in it are those from the number [least] on.
 positional struct Made {
   kind: SyntaxKind
   least: u32
@@ -239,7 +239,7 @@ struct Parser {
   meant: Lists.List(Meant)
   wrong: Lists.List(u32)       // where the tokens begin that cannot be read
   unclear: Lists.List(Span)    // the operands of this statement that need brackets
-  // The token that it stands at, of `count`.
+  // The token that it stands at, of [count].
   at: u32
   count: u32
   kind: Words.TokenKind
@@ -269,15 +269,15 @@ positional fn text(p: &Parser, i: u32) -> [u8] { return p.tokens.text(i) }
 positional fn kind_at(p: &Parser, i: u32) -> Words.TokenKind { return p.tokens.kinds[i] else .End }
 positional fn slice(p: &Parser, start: u32, end: u32) -> [u8] { return p.tokens.source[start..end] else "" }
 
-// Whether token `i` begins a line.
+// Whether token [i] begins a line.
 positional fn begins_line(p: &Parser, i: u32) -> bool {
   return p.tokens.begins_line(i)
 }
 
-// Whether nothing stands between token `i` and the one before it.
+// Whether nothing stands between token [i] and the one before it.
 positional fn joined(p: &Parser, i: u32) -> bool { return p.token(i).start == p.tokens.gap(i) }
 
-// Whether token `i` is the one before it once more, on the same line.
+// Whether token [i] is the one before it once more, on the same line.
 positional fn again(p: &Parser, i: u32) -> bool {
   return p.kind_at(i) == p.kind_at(wrap(i - 1)) and not p.begins_line(i) and p.text(i) == p.text(wrap(i - 1))
 }
@@ -333,12 +333,12 @@ positional fn accept_word(p: &Parser, want: [u8]) -> bool {
 
 positional fn mark(p: &Parser) -> Mark { return (p.at, p.made.count) }
 
-// Makes one node of all that was read since `from`.
+// Makes one node of all that was read since [from].
 positional fn close(p: &Parser, from: Mark, kind: SyntaxKind) {
   Said.add(&p.made, Made(kind, from.made, from.at, p.at), &p.book)
 }
 
-// The node that closed `back` nodes before the last one.
+// The node that closed [back] nodes before the last one.
 positional fn closed(p: &Parser, back: u32) -> Made {
   return p.made.get(wrap(p.made.count - 1 - back)) else Made(.Error, 0, 0, 0)
 }
@@ -371,7 +371,7 @@ positional fn outdented(p: &Parser) -> bool {
 // Whether what stands in braces goes on.
 positional fn goes_on(p: &Parser) -> bool { return p.kind != .End and p.kind != .CloseBrace }
 
-// Whether the statement `word` of a script begins here, which names a condition or a time: one of them follows on its
+// Whether the statement [word] of a script begins here, which names a condition or a time: one of them follows on its
 // line. A name `wait` or `until` that is assigned or called is no such beginning.
 positional fn starts_timed(p: &Parser, word: [u8]) -> bool {
   return p.word == word
@@ -513,7 +513,7 @@ positional fn report(p: &Parser, code: Said.Code, start: u32, end: u32, say: [u8
   p.stray_from(first)
 }
 
-// Reports that something is missing here, which the edit writes as `insert` after the token before.
+// Reports that something is missing here, which the edit writes as [insert] after the token before.
 positional fn missing(p: &Parser, say: [u8], what: [u8], insert: [u8]) {
   // At the end of the file nothing is found.
   p.report(
@@ -558,7 +558,7 @@ positional fn stray(p: &Parser, say: [u8], what: [u8]) {
 
 positional fn stray_for(p: &Parser, what: [u8]) { p.stray("Expected {a}, found `{}`\nsuggestion: ", what) }
 
-// Skips a token that is written twice. A bracket may have been meant for another one, unless `sure` says that it was not.
+// Skips a token that is written twice. A bracket may have been meant for another one, unless [sure] says that it was not.
 positional fn drop(p: &Parser, sure: bool) {
   let say = "Duplicate token `{}`\nsuggestion: "
   if not sure and (p.kind == .CloseParen or p.kind == .CloseBracket) {
@@ -572,7 +572,7 @@ positional fn drop(p: &Parser, sure: bool) {
 
 positional fn drop_name(p: &Parser) { if p.kind == .Name and p.again(p.at) { p.drop(false) } }
 
-// Takes a token of the kind `want`, which a message writes as `sample`.
+// Takes a token of the kind [want], which a message writes as [sample].
 positional fn expect_as(p: &Parser, want: Words.TokenKind, sample: [u8]) -> bool {
   if p.kind == want {
     if want == .Number {
@@ -615,7 +615,7 @@ positional fn need_as(p: &Parser, want: Words.TokenKind, sample: [u8]) { let _ =
 positional fn need(p: &Parser, want: Words.TokenKind) { let _ = p.expect(want) }
 positional fn need_word(p: &Parser, want: [u8]) { if not p.accept_word(want) { p.lacks(want) } }
 
-// Takes the name of what `what` says, such as `sample`.
+// Takes the name of what [what] says, such as [sample].
 positional fn one_name(p: &Parser, what: [u8], sample: [u8]) {
   if p.again(p.at) and p.next == .Name and not p.next_fresh { p.drop(false) }
   if p.kind != .Name {
@@ -632,7 +632,7 @@ positional fn name(p: &Parser, what: [u8], sample: [u8]) {
   p.drop_name()
 }
 
-// Takes names with commas between them, each a node, up to a clause for another type. `called` says that `()` may follow
+// Takes names with commas between them, each a node, up to a clause for another type. [called] says that `()` may follow
 // a name.
 positional fn names(p: &Parser, what: [u8], called: bool) {
   while true bound Views.most {
@@ -645,7 +645,7 @@ positional fn names(p: &Parser, what: [u8], called: bool) {
   }
 }
 
-// Reads the word here as `meant`, which it most likely means where `what` is expected, if there is such a word.
+// Reads the word here as [meant], which it most likely means where [what] is expected, if there is such a word.
 positional fn mean(p: &Parser, meant: [u8], what: [u8]) {
   if meant == "" or meant == p.word { return }
   p.tell(.S004, p.start, p.end, "Expected {a}, found `{}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}", what, meant)
@@ -736,7 +736,7 @@ positional fn close_block(p: &Parser) {
   p.skew = wrap(p.skew - 1)
 }
 
-// The token after the type, expression or statement that begins at token `from`.
+// The token after the type, expression or statement that begins at token [from].
 positional fn after_part(p: &Parser, from: u32) -> u32 {
   var level: i32 = 0
   for i in from..p.count {
@@ -771,7 +771,7 @@ positional fn deep(p: &Parser) {
   p.close(from, .Error)
 }
 
-// Notes that the operand `start..end` needs brackets, if it is joined by `other` and stands beside `op`.
+// Notes that the operand `start..end` needs brackets, if it is joined by [other] and stands beside [op].
 positional fn note_unclear(p: &Parser, op: Operator, other: Operator, start: u32, end: u32) {
   let mixed = (op.level == 1 and other.level == 2) or (op.level > compares and op.level < 9 and other.level > compares)
   if mixed and op != other { Said.add(&p.unclear, Span(min(start, end), end), &p.book) }
@@ -794,7 +794,7 @@ positional fn tell_unclear(p: &Parser) {
   p.unclear.count = 0
 }
 
-// Begins a statement or a member, which stands in `column` where the braces are right.
+// Begins a statement or a member, which stands in [column] where the braces are right.
 positional fn resume(p: &Parser, column: i32) {
   p.tell_unclear()
   p.unit = p.at
@@ -866,7 +866,7 @@ positional fn skip(p: &Parser, place: u32 in 0..length(places)) {
 // ---- expressions, types and statements
 //
 // These call each other. Six of them count how deep the text is nested: an expression, the operand of a sign or of
-// `not`, a type, a statement, an `if` after `else`, and the rest of a line with a mistake. Past `max_depth` the function
+// `not`, a type, a statement, an `if` after `else`, and the rest of a line with a mistake. Past [max_depth] the function
 // that calls one of them reports the place and skips to where the text can go on.
 
 // Parses an expression.
@@ -896,7 +896,7 @@ positional fn then_else(p: &Parser, from: Mark) {
   p.close(from, .Conditional)
 }
 
-// Parses operators that bind at least as tightly as `least`. Returns the last one that joined two operands, or one of
+// Parses operators that bind at least as tightly as [least]. Returns the last one that joined two operands, or one of
 // level 0 for a single operand.
 positional fn climb(p: &Parser, least: u32 in 1..=tightest + 1) -> Operator depth tightest + 2 - least {
   let from = p.mark()
@@ -1084,7 +1084,7 @@ positional fn list(p: &Parser) {
   p.close(from, .List)
 }
 
-// Parses the arguments of a call. `claims` says that the first one is a type of view, as only `view_from_pointer` takes it.
+// Parses the arguments of a call. [claims] says that the first one is a type of view, as only `view_from_pointer` takes it.
 positional fn arguments(p: &Parser, claims: bool) {
   let from = p.mark()
   if not p.expect(.OpenParen) {
@@ -1142,7 +1142,7 @@ positional fn handed(p: &Parser) {
   p.close(from, .Handed)
 }
 
-// Parses a type. `counts` says that it is the type of a loop's counter, where `in` begins the numbers of the loop.
+// Parses a type. [counts] says that it is the type of a loop's counter, where `in` begins the numbers of the loop.
 positional fn type_of(p: &Parser, counts: bool) { p.nested_type(counts) else { p.deep() } }
 
 positional fn nested_type(p: &Parser, counts: bool) depth max_depth bound Views.most {
@@ -1233,7 +1233,7 @@ positional fn parameter(p: &Parser, what: [u8], sample: [u8]) {
   p.close(from, .Parameter)
 }
 
-// Parses a list of parameters. `within` says that it belongs to the type of a parameter, whose own list may close next.
+// Parses a list of parameters. [within] says that it belongs to the type of a parameter, whose own list may close next.
 positional fn parameters(p: &Parser, within: bool) {
   let from = p.mark()
   if not p.expect(.OpenParen) {
@@ -1377,7 +1377,7 @@ positional fn valued(p: &Parser) -> bool {
   return whole.kind == .Call and value.least == whole.least and value.kind != .Invoke
 }
 
-// Marks the lines from token `began` to here: of the mistakes in them only the first is told.
+// Marks the lines from token [began] to here: of the mistakes in them only the first is told.
 positional fn muddle(p: &Parser, began: u32) {
   var from = began
   while from > 0 and not p.begins_line(from) bound Views.most { from = from - 1 }
@@ -1415,7 +1415,7 @@ positional fn time(p: &Parser) {
   if not p.fresh and Near.holds("second seconds tick ticks", p.word) { p.take() }
 }
 
-// Parses the values after a comma on the line of a statement as one group with the one since `from`, and tells that
+// Parses the values after a comma on the line of a statement as one group with the one since [from], and tells that
 // brackets are missing.
 positional fn grouped(p: &Parser, from: Mark) {
   if p.kind != .Comma or p.fresh { return }
@@ -1451,7 +1451,7 @@ positional fn end_of_values(p: &Parser) -> u32? {
   return none
 }
 
-// Parses a `let` or `var`. `answers` says that a value after `else`, or a block, can follow.
+// Parses a `let` or `var`. [answers] says that a value after `else`, or a block, can follow.
 positional fn local(p: &Parser, answers: bool) {
   let from = p.mark()
   let is_let = p.word == "let"
@@ -1531,7 +1531,7 @@ positional fn counted(p: &Parser) {
   p.expression()
 }
 
-// Parses what follows the expression since `from` that a statement begins with: an assignment, or nothing.
+// Parses what follows the expression since [from] that a statement begins with: an assignment, or nothing.
 positional fn end_statement(p: &Parser, from: Mark) {
   if p.at_compound() {
     p.compound(from)
@@ -1734,7 +1734,7 @@ positional fn lineage(p: &Parser, what: [u8], called: bool) {
   p.close(from, .Lineage)
 }
 
-// Parses the type of a `what` and its value, or tells that the type is missing.
+// Parses the type of a [what] and its value, or tells that the type is missing.
 positional fn typed(p: &Parser, what: [u8]) {
   let named = p.slice(p.token(wrap(p.at - 1)).start, p.before)
   let colon = p.accept(.Colon)
@@ -2201,7 +2201,7 @@ positional fn interface_block(p: &Parser) {
   p.close(from, .Interface)
 }
 
-/// Parses the tokens of `scanned` into `to`, whose book then has the mistakes of both. Returns `false` if there is too
+/// Parses the tokens of [scanned] into [to], whose book then has the mistakes of both. Returns `false` if there is too
 /// little room.
 export fn parse(scanned: &Words.Scanned, to: &Parsed) -> bool {
   let p = stack(Parser)
@@ -2278,14 +2278,14 @@ fn settle(made: [Made], to: &Tree, from: &Memory.Source) -> bool {
 
 // ---- laws & examples
 
-/// Scans and parses `source` into `to`, in room from `from`, for the examples of the front end. Returns `false` if
-/// `from` has too little room.
+/// Scans and parses [source] into [to], in room from [from], for the examples of the front end. Returns `false` if
+/// [from] has too little room.
 export fn read(source: [u8], to: &Parsed, from: &Memory.Source) -> bool {
   let scanned = stack(Words.Scanned)
   return Words.scan(source = source, to = &scanned, from = &from) and parse(scanned = &scanned, to = &to)
 }
 
-// Whether the nodes of `tree` are one tree over all its tokens: the parts of each lie in it, one after another, by their
+// Whether the nodes of [tree] are one tree over all its tokens: the parts of each lie in it, one after another, by their
 // numbers and by their tokens.
 fn check_tree(tree: &Tree) -> bool {
   let n = u32(length(tree.kinds))
@@ -2315,7 +2315,7 @@ fn check_text(source: [u8]) -> bool {
 
 property(text: [u8]) { check_text(source = text) }
 
-// Whether `source` is a tree without a mistake that has nodes of all of `wanted`.
+// Whether [source] is a tree without a mistake that has nodes of all of [wanted].
 positional fn holds(source: [u8], wanted: [SyntaxKind]) -> bool {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; Words.tried]))
@@ -2341,7 +2341,7 @@ positional fn d2(src: [u8], c0: Said.Code, s0: u32, c1: Said.Code, s1: u32) -> b
   return check_diags(src, 2, c0, s0, c1, s1)
 }
 
-// Whether the node `id` of `tree` is a `what` over the tokens `first` to before `end`, and the node after it `next`.
+// Whether the node [id] of [tree] is a [what] over the tokens [first] to before [end], and the node after it [next].
 positional fn is(tree: &Tree, id: u32, what: SyntaxKind, first: u32, end: u32, next: u32) -> bool {
   return tree.kind(id) == what and tree.node(id) == Node(next, first, end)
 }

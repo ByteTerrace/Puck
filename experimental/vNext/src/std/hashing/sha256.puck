@@ -1,4 +1,4 @@
-/// SHA-256 (FIPS 180-4): `hash` for a single view, or `begin`, `update`, and `finish` for chunks.
+/// SHA-256 (FIPS 180-4): [hash] for a single view, or [begin], [update], and [finish] for chunks.
 module Sha256
 import Cpu
 import Primes
@@ -17,14 +17,14 @@ export struct Hasher {
 const k: [u32; 64] = [for i in 0..64 { Primes.root_fraction(rank = i, cube = true) >> 32 }]
 const initial: [u32; 8] = [for i in 0..8 { Primes.root_fraction(rank = i, cube = false) >> 32 }]
 
-/// Compresses complete 64-byte blocks of `data` into `words` and returns the tail (< 64 bytes). Uses SHA extensions if
+/// Compresses complete 64-byte blocks of [data] into [words] and returns the tail (< 64 bytes). Uses SHA extensions if
 /// present.
 export fn compress(words: &[u32; 8], data: [u8]) -> [u8] {
   if Cpu.features() & .sha != .none { return compress_sha_ni(words = words, data = data) }
   return compress_software(words = words, data = data)
 }
 
-/// Compresses complete 64-byte blocks of `data` into `words` in software and returns the tail (< 64 bytes).
+/// Compresses complete 64-byte blocks of [data] into [words] in software and returns the tail (< 64 bytes).
 export fn compress_software(words: &[u32; 8], data: [u8]) -> [u8] {
   let w = stack([u32; 64])
   var rest = data
@@ -96,7 +96,7 @@ const digest_of_two: [u32; 8] = [
 // The eight working words of a block (FIPS 180-4, 6.2.2).
 struct Working { a: u32 b: u32 c: u32 d: u32 e: u32 f: u32 g: u32 h: u32 }
 
-// One round under constant `root` and schedule word `word` (FIPS 180-4, 6.2.2, step 3). Maj takes four operations as
+// One round under constant [root] and schedule word [word] (FIPS 180-4, 6.2.2, step 3). Maj takes four operations as
 // ((a ^ b) & c) ^ (a & b).
 fn round(s: Working, root: u32, word: u32) -> Working {
   let t1 = wrap(s.h + (rotr(s.e, 6) ^ rotr(s.e, 11) ^ rotr(s.e, 25)) + ((s.e & s.f) ^ (~s.e & s.g)) + root + word)
@@ -104,8 +104,8 @@ fn round(s: Working, root: u32, word: u32) -> Working {
   return Working(a = wrap(t1 + t2), b = s.a, c = s.b, d = s.c, e = wrap(s.d + t1), f = s.e, g = s.f, h = s.g)
 }
 
-/// Returns the remaining 0 to 63 bytes of `data` after compressing complete blocks into `words` with x86 SHA
-/// instructions. Check `Cpu.Features.sha` first. Executing a SHA instruction on an unsupported CPU faults.
+/// Returns the remaining 0 to 63 bytes of [data] after compressing complete blocks into [words] with x86 SHA
+/// instructions. Check [Cpu.Features.sha] first. Executing a SHA instruction on an unsupported CPU faults.
 export fn compress_sha_ni(words: &[u32; 8], data: [u8]) -> [u8] {
   // State (f, e, b, a) and (h, g, d, c). Two rounds per rnds2, four per iteration with four schedule words
   // (Gulley et al., Intel SHA Extensions, 2013).
@@ -145,14 +145,14 @@ export fn compress_sha_ni(words: &[u32; 8], data: [u8]) -> [u8] {
   return rest
 }
 
-/// Initializes `h` for a new SHA-256 digest.
+/// Initializes [h] for a new SHA-256 digest.
 export fn begin(h: &Hasher) {
   h.state = initial
   h.total_bytes = 0
   h.buffered = 0
 }
 
-/// Feeds `data` into `h`. Keep the total below 2^61 bytes so the bit count fits in `u64`.
+/// Feeds [data] into [h]. Keep the total below 2^61 bytes so the bit count fits in `u64`.
 export fn update(h: &Hasher, data: [u8]) {
   h.total_bytes = wrap(h.total_bytes + length(data))
   var rest = data
@@ -172,7 +172,7 @@ export fn update(h: &Hasher, data: [u8]) {
   h.buffered = length(over)
 }
 
-/// Writes the 32-byte digest of `h` to `out`. Call `begin` before reusing `h`.
+/// Writes the 32-byte digest of [h] to [out]. Call [begin] before reusing [h].
 export fn finish(h: &Hasher, out: &[u8; 32]) {
   let bits = wrap(h.total_bytes * 8)
   let used = h.buffered & 63
@@ -184,7 +184,7 @@ export fn finish(h: &Hasher, out: &[u8; 32]) {
   for i in 0..8 { store(u32, out[i * 4..], bswap(h.state[i])) }
 }
 
-/// Computes the 32-byte SHA-256 digest of `data` into `out`.
+/// Computes the 32-byte SHA-256 digest of [data] into [out].
 export fn hash(data: [u8], out: &[u8; 32]) {
   let h = stack(Hasher)
   h.begin()

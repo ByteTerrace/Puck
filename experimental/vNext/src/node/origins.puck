@@ -6,8 +6,8 @@ import Measures
 import Sha256
 import Views
 
-/// Writes the draw words d0, d1 and d2 of a module instance (`spec/arithmetic.md` §4) to `out`, from `world` and
-/// `instance`, the instance's oldest key.
+/// Writes the draw words d0, d1 and d2 of a module instance (`spec/arithmetic.md` §4) to [out], from [world] and
+/// [instance], the instance's oldest key.
 export fn draws(out: &[u8; 12], world: [u8], instance: [u8]) {
   let h = stack(Sha256.Hasher)
   h.begin()
@@ -17,8 +17,8 @@ export fn draws(out: &[u8; 12], world: [u8], instance: [u8]) {
   finish(h = &h, out = out)
 }
 
-// Begins the number of a population in the instance whose oldest key is `instance`. The way to the population follows,
-// and then `numbered` (`spec/layout.md` §3).
+// Begins the number of a population in the instance whose oldest key is [instance]. The way to the population follows,
+// and then [numbered] (`spec/layout.md` §3).
 fn number(h: &Sha256.Hasher, instance: [u8]) {
   h.begin()
   h.update("puck.population.v1\0")
@@ -35,7 +35,7 @@ fn past(h: &Sha256.Hasher, index: u32) {
   h.update(place)
 }
 
-// Writes the number of a population that begins at `tick` to `out`.
+// Writes the number of a population that begins at [tick] to [out].
 fn numbered(h: &Sha256.Hasher, tick: u64, out: &[u8; 4]) {
   let when = stack([u8; 8])
   store(u64, when, tick)
@@ -43,7 +43,7 @@ fn numbered(h: &Sha256.Hasher, tick: u64, out: &[u8; 4]) {
   finish(h = &h, out = out)
 }
 
-// Writes the first bytes of the digest of `h` to `out`.
+// Writes the first bytes of the digest of [h] to [out].
 fn finish(h: &Sha256.Hasher, out: &[u8]) {
   let digest = stack([u8; 32])
   h.finish(digest)
@@ -57,8 +57,8 @@ fn add_text(h: &Sha256.Hasher, text: [u8]) {
   h.update(text)
 }
 
-/// Gives each pool in the defaults `block` its number: the first bytes of a digest of `instance`, the instance's oldest
-/// key, the way to the pool and the `tick` at which it begins (`spec/layout.md` §3).
+/// Gives each pool in the defaults [block] its number: the first bytes of a digest of [instance], the instance's oldest
+/// key, the way to the pool and the [tick] at which it begins (`spec/layout.md` §3).
 export fn number_pools(types: [Layouts.Type], text: [u8], block: &[u8], instance: [u8], tick: u64) {
   let w = stack(Layouts.Walk)
   w.begin(types = types, text = text, block = block)

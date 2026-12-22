@@ -1,12 +1,12 @@
 /// The code of one function while passes change it: the rows of `Pir`, with each step linked to those beside it, so
-/// that a step is put in, moved or taken out where it stands. `read` makes it of a `Pir.Body` and `write` makes a
-/// `Pir.Body` of it again.
+/// that a step is put in, moved or taken out where it stands. [read] makes it of a [Pir.Body] and [write] makes a
+/// [Pir.Body] of it again.
 ///
 /// Rows are only added, and keep their numbers. A step that was taken out stays a row that no link leads to. Two things
 /// differ from `Pir`: the results of a step and the parameters of a region are lists of values in `operands`, since a
-/// pass puts others between them, and a region's steps are those from `Ends.first` on.
+/// pass puts others between them, and a region's steps are those from [Ends.first] on.
 ///
-/// `next` goes through all of it without recursion, and shows a step with regions twice: before them, and `done` behind
+/// [next] goes through all of it without recursion, and shows a step with regions twice: before them, and `done` behind
 /// them.
 ///
 ///     var walk = c.walk(region = 0)
@@ -32,18 +32,18 @@ export struct Place { before: u32 = nowhere after: u32 = nowhere region: u32 = n
 /// The first and the last step of a region.
 export struct Ends { first: u32 = nowhere last: u32 = nowhere }
 
-/// What holds of a value for one turn (`Code.turn`), as long as one question or one copy takes.
+/// What holds of a value for one turn ([Code.turn]), as long as one question or one copy takes.
 export struct Note {
   turn: u32 = 0
   now: u32 = nowhere  /// The value that stands for it.
-  known: Pir.Span = Pir.Span()  /// Its lanes in `Code.numbers`.
-  marked: u32 = 0  /// The turn in which `mark` was called.
+  known: Pir.Span = Pir.Span()  /// Its lanes in [Code.numbers].
+  marked: u32 = 0  /// The turn in which [mark] was called.
 }
 
 /// Where the rows get their memory.
 export struct Room {
   arena: Arenas.Arena
-  full: bool  /// Whether it had no more. What `write` would give is not all then.
+  full: bool  /// Whether it had no more. What [write] would give is not all then.
 }
 
 /// The code, and all the room that passes take.
@@ -82,7 +82,7 @@ export positional fn put_all(to: &Lists.List(T), items: [T], from: &Room) where 
   if not Rooms.push_all(to = &to, items = items, from = &from.arena.source) { from.full = true }
 }
 
-/// Puts `items` behind `Code.operands`.
+/// Puts `items` behind [Code.operands].
 export positional fn list(c: &Code, items: [u32]) -> Pir.Span {
   let at = c.operands.count
   put_all(&c.operands, items, &c.room)
@@ -111,13 +111,13 @@ export positional fn reads(c: &Code, at: u32) -> [u32] { return c.listed(c.step(
 /// The values that the step `at` defines.
 export positional fn gives(c: &Code, at: u32) -> [u32] { return c.listed(c.step(at).results) }
 
-/// The value that the step `at` reads at `nth`, or `Pir.nowhere`.
+/// The value that the step `at` reads at `nth`, or [Pir.nowhere].
 export positional fn read_at(c: &Code, at: u32, nth: u32) -> u32 { return c.reads(at)[nth] else nowhere }
 
-/// The value that the step `at` defines at `nth`, or `Pir.nowhere`.
+/// The value that the step `at` defines at `nth`, or [Pir.nowhere].
 export positional fn give_at(c: &Code, at: u32, nth: u32) -> u32 { return c.gives(at)[nth] else nowhere }
 
-/// The first value that the step `at` defines, or `Pir.nowhere`.
+/// The first value that the step `at` defines, or [Pir.nowhere].
 export positional fn result(c: &Code, at: u32) -> u32 { return c.give_at(at, 0) }
 
 /// How many values the step `at` defines.
@@ -126,18 +126,18 @@ export positional fn give_count(c: &Code, at: u32) -> u32 { return c.step(at).re
 /// The type of `value`.
 export positional fn type(c: &Code, value: u32) -> Pir.Type { return (c.values.get(value) else Pir.Value()).type }
 
-/// The step that defines `value`, or `Pir.nowhere` for a parameter.
+/// The step that defines `value`, or [Pir.nowhere] for a parameter.
 export positional fn maker(c: &Code, value: u32) -> u32 {
   return (c.values.get(value) else Pir.Value(step = nowhere)).step
 }
 
-/// The first and the last step of `region`.
+/// The first and the last step of [region].
 export positional fn ends(c: &Code, region: u32) -> Ends { return c.sides.get(region) else Ends() }
 
-/// The value that the last step of `region` reads at `nth`.
+/// The value that the last step of [region] reads at `nth`.
 export positional fn end_read(c: &Code, region: u32, nth: u32) -> u32 { return c.read_at(c.ends(region).last, nth) }
 
-/// The parameters of `region`.
+/// The parameters of [region].
 export positional fn params(c: &Code, region: u32) -> [u32] {
   return c.listed((c.regions.get(region) else Pir.Region()).params)
 }
@@ -150,7 +150,7 @@ export positional fn is_word(c: &Code, value: u32) -> bool {
 
 // ---- New rows
 
-/// A new value of `type`, whose name is that of `like` with `tag` and `number` behind it, or without a number for 0.
+/// A new value of [type], whose name is that of `like` with `tag` and `number` behind it, or without a number for 0.
 export positional fn fresh(c: &Code, type: Pir.Type, like: u32, tag: [u8], number: u32) -> u32 {
   return c.named(type, like, nowhere, tag, number)
 }
@@ -183,7 +183,7 @@ positional fn write_number(c: &Code, number: u32) {
   }
 }
 
-/// Puts `value` into the lanes that `type` has, as the numbers of a constant.
+/// Puts `value` into the lanes that [type] has, as the numbers of a constant.
 export positional fn lanes_of(c: &Code, value: u128, type: Pir.Type) -> Pir.Span {
   let at = c.numbers.count
   for _ in 0..type.lanes { let _ = put(&c.numbers, value, &c.room) }
@@ -198,7 +198,7 @@ export positional fn add(c: &Code, row: Pir.Step, operands: [u32], results: [u32
   return c.make(row, operands, results, at, c.place(at).region)
 }
 
-/// The same at the end of `region`.
+/// The same at the end of [region].
 export positional fn append(c: &Code, row: Pir.Step, operands: [u32], results: [u32], region: u32) -> u32 {
   return c.make(row, operands, results, nowhere, region)
 }
@@ -251,7 +251,7 @@ export positional fn region(c: &Code, owner: u32) -> u32 {
 
 // ---- Links
 
-// Has the step `number` stand in `region`, before `at` or last where that is `Pir.nowhere`.
+// Has the step `number` stand in [region], before `at` or last where that is [Pir.nowhere].
 positional fn link(c: &Code, number: u32, at: u32, region: u32) {
   let ends = &c.sides.items[region] else { return }
   let before = if at == nowhere then ends.last else c.place(at).before
@@ -280,10 +280,10 @@ export positional fn move(c: &Code, number: u32, at: u32) {
   c.link(number, at, c.place(at).region)
 }
 
-/// A way through `region` and all regions within.
+/// A way through [region] and all regions within.
 export positional fn walk(c: &Code, region: u32) -> Walk { return c.shown(c.ends(region).first) }
 
-/// The steps in `region` and all regions within, as they stand now: each with regions behind what is in them.
+/// The steps in [region] and all regions within, as they stand now: each with regions behind what is in them.
 export positional fn order(c: &Code, region: u32) -> [u32] {
   let found = stack(Lists.List(u32))
   let last = c.ends(region).last
@@ -296,7 +296,7 @@ export positional fn order(c: &Code, region: u32) -> [u32] {
   return found.used()
 }
 
-/// The steps of `region` alone, as they stand now, without the one that ends it.
+/// The steps of [region] alone, as they stand now, without the one that ends it.
 export positional fn own(c: &Code, region: u32) -> [u32] {
   let found = stack(Lists.List(u32))
   let ends = c.ends(region)
@@ -311,7 +311,7 @@ export positional fn own(c: &Code, region: u32) -> [u32] {
 // The step `at` as it is first met.
 positional fn shown(c: &Code, at: u32) -> Walk { return Walk(at = at, done = c.step(at).region == 0) }
 
-/// Goes on from `walk`, up to the end of the function.
+/// Goes on from [walk], up to the end of the function.
 export positional fn next(c: &Code, walk: Walk) -> Walk {
   let step = c.step(walk.at)
   if not walk.done { return c.shown(c.ends(step.region).first) }
@@ -325,7 +325,7 @@ export positional fn next(c: &Code, walk: Walk) -> Walk {
   return Walk(at = owner, done = true)
 }
 
-/// Whether the step `at` stands in `region`, or in one within.
+/// Whether the step `at` stands in [region], or in one within.
 export positional fn within(c: &Code, at: u32, region: u32) -> bool {
   var here = c.place(at).region
   while here != region bound nowhere {
@@ -469,7 +469,7 @@ export positional fn cost(c: &Code, at: u32) -> u32 {
 
 // ---- Copies
 
-/// Copies the step `at`, and all that stands within it, to the end of the region `to` (`copy`).
+/// Copies the step `at`, and all that stands within it, to the end of the region `to` ([copy]).
 export positional fn copy_step(c: &Code, at: u32, to: u32, tag: [u8], number: u32) {
   c.copy(at, c.place(at).after, to, tag, number)
 }
@@ -590,7 +590,7 @@ export positional fn read(c: &Code, body: &Pir.Body) {
   c.changed = false
 }
 
-/// What `write` made.
+/// What [write] made.
 export struct Written {
   steps: Lists.List(Pir.Step)
   values: Lists.List(Pir.Value)

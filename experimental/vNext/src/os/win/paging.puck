@@ -1,4 +1,4 @@
-/// Memory on Windows: `Pages` asks VirtualAlloc and VirtualFree of kernel32.dll, which the host finds.
+/// Memory on Windows: [Pages] asks VirtualAlloc and VirtualFree of kernel32.dll, which the host finds.
 raw module WinPaging implements Paging
 import Pages
 

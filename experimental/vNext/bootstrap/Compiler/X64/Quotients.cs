@@ -42,16 +42,22 @@ public sealed partial class Selector {
         return b.Op == Arith.Div ? divided[at].Quotient : divided[at].Over;
     }
 
-    /// <summary>Infers a range for <paramref name="v"/> by following definitions up to <paramref name="steps"/> levels deep.</summary>
+    /// <summary>What <see cref="Bound"/> says of the values of <paramref name="f"/>, for a pass that has no code to make.</summary>
+    internal static Func<Value, Range> Bounds(Module module, Function f) {
+        var s = new Selector(module, f, true, Convention.Puck);
+        return v => s.Bound(v);
+    }
+
+    /// <summary>Infers a range for <paramref name="v"/>, for all lanes of a vector together, by following definitions up to <paramref name="steps"/> levels deep.</summary>
     Range Bound(Value v, int steps = 8) {
         var all = Range.Of(v.Type);
-        if (constants.ContainsKey(v.Name) || steps == 0 || v.Type.IsVector) {
+        if (constants.ContainsKey(v.Name) || steps == 0) {
             return RangeOf(v);
         }
         if (makers is null) {
             makers = new(StringComparer.Ordinal);
             foreach (var i in Rewrite.All(function.Body)) {
-                foreach (var d in i is Binary or Pir.Conversion or Prove or Pir.Select or Clamp or MultiplyWide or Pir.Unary ? i.Defines : []) {
+                foreach (var d in i is Binary or Pir.Conversion or Prove or Pir.Select or Clamp or MultiplyWide or Pir.Unary or Construct or Extract or Insert ? i.Defines : []) {
                     makers[d.Name] = i;
                 }
             }
@@ -66,6 +72,10 @@ public sealed partial class Selector {
             Clamp c when c.Result.Type.IsInt || c.Result.Type.IsFixed => Range.Arith(Arith.Min, Range.Arith(Arith.Max, Of(c.X), Of(c.Lo)), Of(c.Hi)),
             Pir.Unary { Op: UnaryOp.Lzcnt or UnaryOp.Tzcnt or UnaryOp.Popcount } u => new(0, u.A.Type.Width),
             Pir.Unary { Op: UnaryOp.Sqrt, A.Type.Kind: Kind.U128 } => new(0, long.MaxValue),
+            Pir.Unary { Op: UnaryOp.Abs, A.Type.IsFloat: false } u => Of(u.A) is var r && r.Low >= 0 ? r : new Range(0, Most(r)).Meet(all),
+            Construct c => c.Parts.Select(Of).Aggregate((a, b) => a.Join(b)),
+            Extract e => makers.GetValueOrDefault(e.Vector.Name) is Construct c && c.Parts.Count == e.Vector.Type.Lanes ? Of(c.Parts[e.Lane]) : Of(e.Vector),
+            Insert i => Of(i.Vector).Join(Of(i.Part)),
             Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap or ConvertOp.Narrow, A.Type.IsInt: true, Result.Type.IsInt: true } c => Of(c.A) is var r && c.Op == ConvertOp.Narrow ? r.Saturate(all) : Exact(r),
             Conversion { Op: ConvertOp.Raw, A.Type.IsFloat: false } c => Exact(Of(c.A)),
             _ => all,
@@ -106,7 +116,7 @@ public sealed partial class Selector {
         var signed = Signed(kind);
         if (signed && of.Within(SignedWord) && by.Within(SignedWord) && (of.Low > long.MinValue || by.Low > -1 || by.High < -1)) {
             var (q, r) = Quotient(Kind.I64, x[0], y[0], of, by, bits);
-            return ([q[0], Sign(q[0], of, by)], [r[0], of.Low >= 0 ? None : wide.Word(Arith.Shr, Kind.I64, r[0], Operand.Const(63))]);
+            return (Range.Arith(Arith.Div, of, by).Low >= 0 ? [q[0], None] : wide.Extended(q[0]), of.Low >= 0 ? [r[0], None] : wide.Extended(r[0]));
         }
         var (most, least) = (Most(of), by.Low > 0 ? by.Low : by.High < 0 ? -by.High : 1);
         var (a, turned) = Magnitude(x, of);
@@ -121,7 +131,7 @@ public sealed partial class Selector {
             if (c <= (signed ? long.MaxValue : WordMost)) {
                 // Remainder fits in 64 bits, so only the low words are needed.
                 var low = wide.Word(Arith.Sub, Kind.U64, x[0], wide.Word(Arith.Mul, Kind.U64, quotient[0], Operand.Const((ulong)(long)(by.Low > long.MaxValue ? by.Low - (BigInteger.One << 64) : by.Low))));
-                rest = [low, of.Low >= 0 ? None : wide.Word(Arith.Shr, Kind.I64, low, Operand.Const(63))];
+                rest = of.Low >= 0 ? [low, None] : wide.Extended(low);
             } else {
                 rest = wide.Arithmetic(Arith.Sub, Mode.Wrap, kind, x, wide.Arithmetic(Arith.Mul, Mode.Wrap, kind, quotient, WideSelector.Constant((UInt128)(by.Low.Sign < 0 ? by.Low + (BigInteger.One << 128) : by.Low))));
             }
@@ -143,8 +153,6 @@ public sealed partial class Selector {
         return (Turned(quotient, wide.Word(Arith.Xor, Kind.U64, turned, other), most / least), Turned(rest, turned, BigInteger.Min(most, Most(by) - 1)));
     }
 
-    Operand Sign(Operand quotient, Range of, Range by) => Range.Arith(Arith.Div, of, by).Low >= 0 ? None : wide.Word(Arith.Shr, Kind.I64, quotient, Operand.Const(63));
-
     /// <summary>Returns the unsigned magnitude of <paramref name="x"/> and a word-wide sign mask (0 if nonnegative).</summary>
     (Operand[] Magnitude, Operand Sign) Magnitude(Operand[] x, Range of) {
         if (of.Low >= 0) {
@@ -162,9 +170,10 @@ public sealed partial class Selector {
         var low = wide.Word(Arith.Xor, Kind.U64, x[0], sign);
         if (most <= (magnitude ? WordMost : long.MaxValue)) {
             low = wide.Word(Arith.Sub, Kind.U64, low, sign);
-            return [low, magnitude ? None : wide.Word(Arith.Shr, Kind.I64, low, Operand.Const(63))];
+            return magnitude ? [low, None] : wide.Turned(wide.Extended(low), x);
         }
-        return wide.Arithmetic(Arith.Sub, Mode.Wrap, Kind.I128, [low, wide.Word(Arith.Xor, Kind.U64, x[1], sign)], [sign, sign]);
+        var made = wide.Arithmetic(Arith.Sub, Mode.Wrap, Kind.I128, [low, wide.Word(Arith.Xor, Kind.U64, x[1], sign)], [sign, sign]);
+        return magnitude ? made : wide.Turned(made, x);
     }
 
     /// <summary>

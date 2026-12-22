@@ -12,7 +12,9 @@ public sealed partial class ReferencePages {
         public string Name { get; } = Checker.NameOf(syntax, 1) ?? "";
         public int Line(int at) => Syntax.Tree.Source.Position(at).Line;
         public ModuleInterface? Face { get; set; }
-        public ModuleSymbol? Symbol { get; set; }
+        /// <summary>What the module came to in the first program that has it, or null for an interface. One from the build cache is checked when its <see cref="Symbol"/> is asked for.</summary>
+        public ModuleProduct? Product { get; set; }
+        public ModuleSymbol? Symbol => Product?.Symbol;
         public X64.MachineCode? Machine { get; set; }
         /// <summary>What is decided about the long loops of the module's tick, worked out when it is asked for.</summary>
         public Lazy<IReadOnlyList<Splitting.Decision>>? Loops { get; set; }
@@ -29,10 +31,20 @@ public sealed partial class ReferencePages {
     readonly Dictionary<(string File, string Name), Page> pages = [];
     /// <summary>Loaded program source lists and all top-level syntax nodes.</summary>
     List<List<Source>> loaded = [];
+    /// <summary>What each of them came to, where an edit is to be compared with it.</summary>
+    readonly List<Compiled> compiled = [];
     readonly List<Syntax> tops = [];
 
     /// <summary>Leaves out the machine code and the way to the long loops, which hold all products of each program.</summary>
     bool NamesOnly { get; init; }
+
+    /// <summary>Checks without making machine code, which the pages then lack, for an edit that asks only what names mean.</summary>
+    bool Uncoded { get; init; }
+    /// <summary>What checked the programs. An edit begins from it, so that only what the edit reaches is checked again.</summary>
+    Session session = new();
+    /// <summary>The build cache, and what was kept of functions by an earlier command, for what checks without code.</summary>
+    Shelf? Shelf { get; init; }
+    Pieces? Pieces { get; init; }
 
     static string Relative(string from, string to) => Path.GetRelativePath(from, to).Replace('\\', '/');
 
@@ -65,7 +77,8 @@ public sealed partial class ReferencePages {
         var trees = new List<Tree>();
         var links = new List<(Syntax Top, Reference Name)>();
         IReadOnlyDictionary<string, ModuleInterface?> faces = new Dictionary<string, ModuleInterface?>();
-        var session = new Session {
+        session = new Session(Shelf, Pieces) {
+            Uncoded = Uncoded,
             CheckedTree = (tree, known) => {
                 trees.Add(tree);
                 faces = known;
@@ -81,6 +94,7 @@ public sealed partial class ReferencePages {
             links.Clear();
             var c = session.Check(sources);
             if (c.All.Count > 0) return c.All;
+            if (Uncoded) compiled.Add(c);
             var names = new Dictionary<string, List<Page>>(StringComparer.Ordinal);
             var told = new List<(Page Page, Reference Name)>();
             Read(trees, c, faces, names, told);
@@ -111,18 +125,17 @@ public sealed partial class ReferencePages {
                 page.Face ??= faces.GetValueOrDefault(page.Name);
                 names.TryAdd(page.Name, []);
                 names[page.Name].Add(page);
-                if (c.Modules.GetValueOrDefault(page.Name)?.Symbol is { } symbol) {
-                    var known = ReferenceEquals(page.Symbol, symbol) && page.Notes.Count > 0;
-                    page.Symbol ??= symbol;
-                    if (!NamesOnly) page.Machine ??= c.Modules[page.Name].Machine;
-                    if (!NamesOnly) page.Loops ??= new(() => Builder.Loops(c.Modules[page.Name], c.Modules));
-                    // A module of the library is in many programs and has the same references in each. They come from a second check, and nothing else of that stays.
+                if (c.Modules.GetValueOrDefault(page.Name) is { } product) {
+                    var known = page.Product is { } first && first.BuildKey == product.BuildKey && first.ExamplesAsked.SequenceEqual(product.ExamplesAsked) && page.Notes.Count > 0;
+                    page.Product ??= product;
+                    if (!NamesOnly && !Uncoded) page.Machine ??= c.Modules[page.Name].Machine;
+                    if (!NamesOnly && !Uncoded) page.Loops ??= new(() => Builder.Loops(c.Modules[page.Name], c.Modules));
+                    // A module of the library is in many programs and has the same references in each.
                     if (!known) {
-                        page.Notes.UnionWith(symbol.References.Concat(c.Modules[page.Name].Examples?.References ?? []).Select(r => r.Name.EndsWith(FunctionSymbol.Float, StringComparison.Ordinal) ? r with { Name = r.Name[..^FunctionSymbol.Float.Length] } : r).ToHashSet());
-                        symbol.Forget();
+                        page.Notes.UnionWith(session.NamesOf(product).Select(r => r.Name.EndsWith(FunctionSymbol.Float, StringComparison.Ordinal) ? r with { Name = r.Name[..^FunctionSymbol.Float.Length] } : r).ToHashSet());
                     }
                     told.AddRange(page.Notes.Where(r => r.Module != "local").Select(r => (page, r)));
-                    if (symbol.Implements is { } face) {
+                    if (product.Implements is { } face) {
                         names.TryAdd(face, []);
                         names[face].Add(page);
                     }

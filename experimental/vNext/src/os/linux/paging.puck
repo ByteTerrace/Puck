@@ -1,4 +1,4 @@
-/// Memory on Linux: `Pages` asks mmap, mprotect, madvise and munmap of libc.so.6, which the host finds.
+/// Memory on Linux: [Pages] asks mmap, mprotect, madvise and munmap of libc.so.6, which the host finds.
 raw module LinuxPaging implements Paging
 import Pages
 

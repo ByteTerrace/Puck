@@ -6,12 +6,12 @@ import Bytes
 import Os
 import Vk
 
-/// Result of opening Vulkan: `ready`, or the initialization stage that failed.
+/// Result of opening Vulkan: [ready], or the initialization stage that failed.
 export enum Opened {
   ready no_loader no_instance no_surface no_device no_objects no_swapchain
 }
 
-/// Logical device, queue, surface, and detected capabilities. Zero-fill before calling `open`.
+/// Logical device, queue, surface, and detected capabilities. Zero-fill before calling [open].
 export struct Block {
   instance: Vk.Instance
   physical: ptr
@@ -34,7 +34,7 @@ export enum Health: u32 { well = 0 lost = 1 }
 
 const most_extensions: u32 = 500
 
-/// Returns `result` unchanged and records `Health.lost` if `result` is device-lost.
+/// Returns [result] unchanged and records [Health.lost] if [result] is device-lost.
 export fn observed(d: &Block, result: Vk.Result) -> Vk.Result {
   if result == .error_device_lost { atomic_exchange(Health, address(d.health), .lost) }
   return result
@@ -43,9 +43,9 @@ export fn observed(d: &Block, result: Vk.Result) -> Vk.Result {
 // Extension list buffer filled by Vulkan enumeration calls.
 struct Extensions { count: u32 of: [Vk.ExtensionProperties; most_extensions] }
 
-/// Opens Vulkan 1.3 on platform window `os` and populates `d`. Returns `Opened.ready` on success, or the first stage
-/// that failed (`Opened.no_loader`, `Opened.no_instance`, `Opened.no_surface`, `Opened.no_device`, or
-/// `Opened.no_objects`).
+/// Opens Vulkan 1.3 on platform window [os] and populates [d]. Returns [Opened.ready] on success, or the first stage
+/// that failed ([Opened.no_loader], [Opened.no_instance], [Opened.no_surface], [Opened.no_device], or
+/// [Opened.no_objects]).
 export fn open(host: Host, d: &Block, os: &[u8; 4096]) -> Opened {
   d.instance.getInstanceProcAddr = Os.vulkan(host = host)
   if d.instance.getInstanceProcAddr == null { return .no_loader }
@@ -65,7 +65,7 @@ export fn open(host: Host, d: &Block, os: &[u8; 4096]) -> Opened {
   return if d.make_device() and d.choose_format() then .ready else .no_objects
 }
 
-/// Creates a Vulkan surface for `d`'s window and stores it in `d.surface`. If `d.vk.handle` is already open, verifies
+/// Creates a Vulkan surface for [d]'s window and stores it in [d.surface]. If [d.vk.handle] is already open, verifies
 /// compatibility with the queue family, color format, and present-wait extensions, destroying the surface and returning
 /// `false` if incompatible.
 export fn new_surface(host: Host, d: &Block) -> bool {
@@ -105,14 +105,14 @@ export fn close(d: &Block) {
 
 // Extension and string helpers.
 
-/// Returns `true` if `result` is success; otherwise zeroes the handle at `out` (Vulkan leaves it undefined).
+/// Returns `true` if [result] is success; otherwise zeroes the handle at [out] (Vulkan leaves it undefined).
 export positional fn created(result: Vk.Result, out: ptr) -> bool {
   if result == .success { return true }
   store(u64, out, 0)                 // Non-dispatchable Vulkan handles are 64 bits.
   return false
 }
 
-/// Returns `true` if NUL-terminated strings `a` and `b` match within the first 256 bytes.
+/// Returns `true` if NUL-terminated strings [a] and [b] match within the first 256 bytes.
 export positional fn same(a: ptr, b: ptr) -> bool {
   for i in 0..256 {
     let x = load(u8, a + i)
@@ -316,7 +316,7 @@ export positional fn whole(aspect: Vk.ImageAspectFlags) -> Vk.ImageSubresourceRa
   return Vk.ImageSubresourceRange(aspectMask = aspect, levelCount = 1, layerCount = 1)
 }
 
-/// Creates a 2D color image view covering all of `image` in `Block.format`. Zeroes the handle at `out` and returns
+/// Creates a 2D color image view covering all of [image] in [Block.format]. Zeroes the handle at [out] and returns
 /// `false` on failure.
 export fn make_view(d: &Block, image: u64, out: ptr) -> bool {
   return d.view_of(image = image, format = d.format, aspect = .color, out = out)
@@ -332,13 +332,13 @@ fn view_of(d: &Block, image: u64, format: Vk.Format, aspect: Vk.ImageAspectFlags
   return created(d.vk.createImageView(info, out), out)
 }
 
-/// Depth attachment format (`Vk.Format.d32_sfloat`, reverse-Z).
+/// Depth attachment format ([Vk.Format.d32_sfloat], reverse-Z).
 export const depth_format: Vk.Format = .d32_sfloat
 
 /// Depth image, backing memory, and view (`image == 0` when unallocated).
 export struct Depth { image: u64 memory: u64 view: u64 }
 
-/// Allocates a `width` by `height` depth image, backing memory, and view in `out`. Cleans up and returns `false` on
+/// Allocates a [width] by [height] depth image, backing memory, and view in [out]. Cleans up and returns `false` on
 /// failure.
 export fn make_depth(d: &Block, width: u32, height: u32, out: &Depth) -> bool {
   if d.depth_parts(width = width, height = height, out = &out) { return true }
@@ -364,7 +364,7 @@ fn depth_parts(d: &Block, width: u32, height: u32, out: &Depth) -> bool {
       and d.view_of(image = out.image, format = depth_format, aspect = .depth, out = address(out.view))
 }
 
-/// Destroys `depth` resources and zeroes all handles.
+/// Destroys [depth] resources and zeroes all handles.
 export fn free_depth(d: &Block, depth: &Depth) {
   if depth.view != 0 { d.vk.destroyImageView(depth.view) }
   if depth.image != 0 { d.vk.destroyImage(depth.image) }
@@ -372,8 +372,8 @@ export fn free_depth(d: &Block, depth: &Depth) {
   depth = Depth(image = 0, memory = 0, view = 0)
 }
 
-/// Allocates device memory for `needs` with all flags in `wants`, preferring types without `rather_not`. Zeroes the
-/// handle at `out` and returns `false` on failure.
+/// Allocates device memory for [needs] with all flags in [wants], preferring types without [rather_not]. Zeroes the
+/// handle at [out] and returns `false` on failure.
 export fn allocate(
   d: &Block,
   needs: &Vk.MemoryRequirements,
