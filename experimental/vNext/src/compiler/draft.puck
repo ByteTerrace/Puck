@@ -38,10 +38,15 @@ export struct Known {
   seen: u32 = 0   /// How much `Learned` knew when it last worked out [range].
   way: i256 = 0   /// How far `Learned` got on the way to it,
   turn: u32 = 0   /// and in which search.
+  up: u32 = 0     /// The last fact of `Learned` that says what is above it, by its place there and 1 more, or 0,
+  down: u32 = 0   /// and the last that says what is below it.
 }
 
 /// A constant that a step gives, as long as the region that it stands in lasts.
 export struct Constant { type: Pir.Type at: u32 value: u32 }
+
+/// Where the two numbers that the step [step] reads lay when it was put there.
+export struct Reach { step: u32 = nowhere a: Bounds.Range = Bounds.any b: Bounds.Range = Bounds.any }
 
 /// A region that [finish] walks in, and how many constants there were before it.
 export struct Around { region: u32 constants: u32 }
@@ -56,8 +61,12 @@ export struct Draft {
   constants: Lists.List(Constant)
   around: Lists.List(Around)
   given: Lists.List(Given)
-  first: u32             // The first value of the function that is named, or of the block in one,
-  named: u32             // and the first of its parameters. What lies between has its name before these.
+  // What `Wides` needs, which takes numbers of 256 bits apart.
+  reaches: Lists.List(Reach)  /// For each step that reads such numbers.
+  words: Lists.List(u32)      /// The words of all of them,
+  apart: Lists.List(u32)      /// and one more than where they stand there, by the numbers of the values, or 0.
+  before: u32                 /// The step before which others are put, or [nowhere] for the end of [region].
+  early: Lists.List(u32)      // The values that were named before the parameters.
   functions: u32         // How many functions there were, by which [Given.turn] tells them apart.
 }
 
@@ -79,6 +88,10 @@ export positional fn begin(d: &Draft, to: &Edited.Written) {
   empty(&d.constants)
   empty(&d.around)
   empty(&d.given)
+  empty(&d.reaches)
+  empty(&d.words)
+  empty(&d.apart)
+  empty(&d.early)
   d.region = d.code.region(nowhere)
 }
 
@@ -101,6 +114,12 @@ export positional fn value(d: &Draft, type: Pir.Type, range: Bounds.Range, label
 
 /// What is known of [value].
 export positional fn known(d: &Draft, value: u32) -> Known { return d.about.get(value) else Known() }
+
+/// Where the numbers that the step [step] reads lay when it was put there.
+export positional fn reach(d: &Draft, step: u32) -> Reach {
+  for one in d.reaches.used() { if one.step == step { return one } }
+  return Reach()
+}
 
 /// Has [value] lie in [range] from here on.
 export positional fn set_range(d: &Draft, value: u32, range: Bounds.Range) {
@@ -153,6 +172,15 @@ export positional fn constant_after(d: &Draft, after: u32, kind: Kinds.Kind, num
 export positional fn typed_after(d: &Draft, after: u32, type: Pir.Type, number: i256, label: u32) -> u32 {
   let lanes = d.code.lanes_of(Bounds.bits(type.kind, number), type)
   let made = d.value(type, Bounds.exactly(number), label)
+  return d.put_after(after, Pir.Step(op = .constant, extra = lanes), d.code.no_values(), [made])
+}
+
+/// The same for the vector [type] of [numbers].
+export positional fn vector_after(d: &Draft, after: u32, type: Pir.Type, numbers: [u128], label: u32) -> u32 {
+  let at = d.code.numbers.count
+  for one in numbers { d.code.room.push(&d.code.numbers, one) }
+  let made = d.value(type, Bounds.full(type.kind), label)
+  let lanes = Pir.Span(at = at, count = sat(d.code.numbers.count - at))
   return d.put_after(after, Pir.Step(op = .constant, extra = lanes), d.code.no_values(), [made])
 }
 
@@ -272,14 +300,17 @@ positional fn owned(d: &Draft, region: u32, by: u32) { if let own = &d.code.regi
 // ---- The end
 
 /// Gives each constant the one step that all read from where it is first asked for, and each value its name. The names
-/// are put into [Edited.Code.names]. The function is what stands in [root]. Its values
-/// go from [first] on, and those before [named] are what a result begins with.
+/// are put into [Edited.Code.names]. The function is what stands in [root], and its values go from [first] on. Those
+/// before [named] have their names before the parameters.
 export positional fn finish(d: &Draft, root: u32, first: u32, named: u32, params: [u32], names: &Names.Names) {
   wrap(d.functions += 1)
+  d.early.count = 0
   // What a result begins with is named before the parameters, of which the first has the lowest number.
-  d.first = first
-  d.named = named
-  for v in first..max(first, d.named) { if not is_twice(&d, v) { d.name(v, &names) } }
+  for v in first..max(first, named) {
+    let place = d.apart.get(v) else 0
+    if place == 0 { d.name_early(v, &names) }
+    for k in 0..(if place == 0 then 0 else 4) { d.name_early(d.words.get(wrap(place - 1 + k)) else nowhere, &names) }
+  }
   for v in params { d.name(v, &names) }
   var walk = d.code.walk(root)
   while walk.at != nowhere bound nowhere {
@@ -350,14 +381,16 @@ positional fn is_known(d: &Draft, at: u32) -> bool {
 
 positional fn name_nth(d: &Draft, of: Pir.Span, nth: u32, names: &Names.Names) {
   let value = d.code.listed(of)[nth] else nowhere
-  if value >= d.named { d.name(value, &names) }
+  if (d.code.values.get(value) else Pir.Value()).name.count == 0 { d.name(value, &names) }
 }
 
-// Whether a value before [value], which is a constant, is the same one.
-positional fn is_twice(d: &Draft, value: u32) -> bool {
+// Names [value], a constant, unless one that was named before is the same.
+positional fn name_early(d: &Draft, value: u32, names: &Names.Names) {
   let type = d.code.type(value)
   let number = d.known(value).range.low
-  return any(for v in d.first..max(d.first, value) { d.code.type(v) == type and d.known(v).range.low == number })
+  if any(for v in d.early.used() { d.code.type(v) == type and d.known(v).range.low == number }) { return }
+  d.code.room.push(&d.early, value)
+  d.name(value, &names)
 }
 
 // The first value of a label has it for its name, and those after it a number behind it.

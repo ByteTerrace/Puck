@@ -1,5 +1,5 @@
-/// What gives room: a [Source] is the one thing that code needs in order to take memory, whoever gives it. An arena has
-/// one, a heap has one, and a function that is handed a source works with either.
+/// A [Source] lets `room` allocate and resize views in an arena or a heap. Generic code such as [Rooms] works with
+/// either allocator.
 ///
 ///     fn squares(count: u32, from: &Memory.Source) -> &[u64]? {
 ///       let all = room([u64; count], &from) else { return none }
@@ -7,46 +7,41 @@
 ///       return all
 ///     }
 ///
-/// `room` with a type, a count and a source is that many values of the type, their bytes all zero, as a writable view,
-/// and `none` where the source has no room. With a view that the same source gave as a third argument, it is the room
-/// of that view made as long as the count says:
+/// Give `room` an element type, a count and a source. It returns a writable view of that many elements, with every byte
+/// zero. It returns `none` if the source cannot supply the memory or the view would exceed [Views.most] bytes.
+///
+/// To resize a view, pass the whole view as the third argument and use the same source and element type.
 ///
 ///     let longer = room([u64; 2 * count], &from, all) else { return none }
 ///
-/// The first elements stay, the rest are zero, and the old view is not to be used again, since the room may have moved.
-/// With a count of zero the room is given back. A type takes part if all-zero bytes are a value of it. A struct that
-/// holds views does, for a view of zeros shows nothing, and what is stored there has to live as long as the room. A
-/// function that leaves its type open says so in its header:
+/// A successful resize preserves the elements that fit and zeroes any new bytes. Use only the returned view, since the
+/// allocation may have moved. A count of zero frees it. On failure the old view remains valid.
+///
+/// Every element starts with all bytes zero, even in structs with nonzero defaults. A zeroed view is empty, so an
+/// element can contain views. The data they reference must live as long as the allocation. In a generic function, use
+/// `zeroed` to require an element type for which all-zero bytes are valid.
 ///
 ///     export fn push(to: &Lists.List(T), item: T, from: &Memory.Source) -> bool where T in zeroed {
 ///
-/// A source holds the addresses of two functions, in the calling convention of this language, and what both take first.
-/// `room` calls them through the addresses, so the code that asks need not know who answers, and a module of functions
-/// that leave a type open, such as Rooms, serves every kind of source.
+/// Only a `raw` module can construct a source. `room` calls [Source.take] or [Source.resize] by address using the Puck
+/// calling convention. Both take [Source.of] first and return an address aligned to 16 bytes or `null` on failure.
 ///
-/// The first is called with what it works on and a number of bytes. It returns that many bytes, which are zero and
-/// start at a multiple of 16, or null.
-///
-/// The second is called with what it works on, the address of room that the source gave, the bytes that this room had
-/// and the bytes that it is to have. It returns where the room lies then, its first bytes as they were, as many as both
-/// lengths have, and the rest zero. It returns null if there is no such room, and then nothing changed. Asked for zero
-/// bytes, it takes the room back and returns an address that is not null.
-///
-/// Whoever makes a source keeps it where it is: it holds the address of what it belongs to. What it gives is good until
-/// that is closed or takes the room back. Nothing of a source reaches a state: a view cannot lie in one, taking room is
-/// node code, and a world can import no `raw` module.
+/// Keep the allocator at a fixed address while its source is in use. Freeing an allocation, resetting past it or
+/// closing the allocator invalidates its views. The language does not check these lifetimes. Allocation is a node
+/// operation. Worlds cannot import `raw` modules or store views in `state`.
 raw module Memory
 
-/// The multiple that all room starts at: every type of the language is aligned to it or to less.
+/// The alignment of every allocation in bytes. No Puck type needs more.
 export const aligned: u64 = 16
 
-/// What gives room: two functions by their addresses, and what they work on.
+/// A source pairs two allocator functions with the context they share.
 export struct Source {
-  /// The function that gives new room: it takes [of] and a number of bytes, and returns an address.
+  /// The allocation function takes [of] and a byte count and returns the address of a zeroed block or `null`.
   take: ptr
-  /// The function that makes room longer or shorter, or takes it back: it takes [of], the address of the room, the
-  /// bytes that it had and the bytes that it is to have, and returns an address.
+  /// The resize function takes [of], the block address and the old and new sizes in bytes. It returns the new address,
+  /// preserving the common prefix and zeroing any extension. A new size of zero frees the block and returns a nonzero
+  /// address. On failure it returns `null` and leaves the block intact.
   resize: ptr
-  /// What both functions take first: the arena or the heap that this is the source of.
+  /// Both functions take this pointer to the allocator as their first argument.
   of: ptr
 }

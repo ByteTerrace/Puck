@@ -66,7 +66,9 @@ export struct Found {
   value: u32 = nowhere   /// In the code, for [Gives.value].
   after: u32 = nowhere   /// The last step of its code, behind which a conversion of it goes.
   is_cut: bool = false   /// Whether a number in it is one that a `wrap` or a `sat` gave.
-  digits: u32 = 0        /// The run in [Checking.types] of the digits and the point, for [Gives.fraction].
+  /// The run in [Checking.types] of the digits and the point, for [Gives.fraction], or of a text, for its address
+  /// before there is code.
+  digits: u32 = 0
   parts: Pir.Span = Pir.Span()  /// In [Checking.parts], for [Gives.parts].
   /// Where it lay when it was made. [range] knows more. Of a fraction this is only its sign.
   range: Bounds.Range = Bounds.Range()
@@ -141,7 +143,10 @@ export struct Check {
 /// A type as a declaration says it, with the limits that stand behind it.
 export struct Said {
   type: u32 = 0          /// In [Checking.types], with its limits.
+  /// What the one number of it is, or none for a type of several and for a vector. A vector among the
+  /// [Checking.numbers] says here what each of its [lanes] is.
   kind: Kinds.Kind = .none
+  lanes: u8 = 1
   limits: Bounds.Range = Bounds.any
 }
 
@@ -168,8 +173,26 @@ export struct Constant {
   found: Found = Found()
   start: u32 = 0           /// The numbers of a constant of several, as [Types.Part.start].
   type: Said = Said()      /// What it declares, if it does.
+  table: u32 = 0           /// 1 more than the number of its elements in [Checking.tables], if it is a table.
   is_exported: bool = false
   is_worked: bool = false  /// Whether [found] is known.
+}
+
+/// The numbers at one place in all elements of a table, which are a table of the module.
+export struct Column { name: u32 = 0 kind: Kinds.Kind = .none range: Bounds.Range = Bounds.Range() }
+
+/// A constant of many elements.
+export struct Table {
+  name: u32 = 0
+  of: u32 = 0              /// The type of an element.
+  count: u32 = 0           /// How many there are.
+  /// The bits of each number of the first element, then those of the second one and so on. The address of a text is
+  /// where it begins in [pool].
+  values: [u128] = []
+  pool: [u8] = ""
+  text: u32 = 0            /// The name of [pool] in the module.
+  columns: [Column] = []
+  is_laid: bool = false    /// Whether the module has them.
 }
 
 /// A parameter of a function.
@@ -297,6 +320,7 @@ export struct Checking {
   shapes: Lists.List(Shape)
   numbers: Lists.List(Said)      /// The numbers of the types in [shapes], each with its type.
   constants: Lists.List(Constant)
+  tables: Lists.List(Table)
   functions: Lists.List(Function)
   params: Lists.List(Param)
   opens: Lists.List(u32)         /// The open types of functions, each at its number from the first of its function on.
@@ -573,7 +597,9 @@ export positional fn meant(c: &Checking, node: u32) -> Meaning {
 
 /// Whether a parameter or a variable can have [name]: one of a function stays that of the function before a `(`.
 export positional fn is_free(c: &Checking, name: u32) -> bool {
-  let means = c.meaning(name).means
+  let what = c.meaning(name)
+  // One of a function that the checker did not take too.
+  let means = if what.means == .later then (c.meanings.get(what.was) else what).means else what.means
   return means == .nothing or means == .function
 }
 
@@ -583,10 +609,11 @@ export positional fn called(c: &Checking, name: u32) -> Meaning {
   return if what.means == .local then (c.meanings.get(what.was) else what) else what
 }
 
-/// The place that the assignment [node] writes to.
+/// The place that the assignment [node] writes to: `x` in `x = 1`, `x += 1` and `wrap(x += 1)`, and `Slot(p)` in
+/// `Slot(p) = one`, which alone has a value behind a call.
 export positional fn target(c: &Checking, node: u32) -> u32 {
   var at = c.part(node, 0)
-  if c.kind(at) == .Invoke { at = c.part(c.part(c.part(at, 1), 0), 0) }
+  if c.kind(at) == .Invoke and c.count(node) == 1 { at = c.part(c.part(c.part(at, 1), 0), 0) }
   return if c.kind(at) == .Binary and c.count(at) == 2 then c.part(at, 0) else at
 }
 
@@ -595,6 +622,11 @@ export positional fn target(c: &Checking, node: u32) -> u32 {
 /// The type of single numbers of [kind].
 export positional fn plain(c: &Checking, kind: Kinds.Kind) -> u32 {
   return c.entered(Types.Type(form = .plain, kind = kind, lanes = 1))
+}
+
+/// The type of what a value of [type] is.
+export positional fn plain_of(c: &Checking, type: Pir.Type) -> u32 {
+  return c.entered(Types.Type(form = .plain, kind = type.kind, lanes = type.lanes))
 }
 
 /// The number of the type [it] in [Checking.types].
@@ -678,10 +710,12 @@ export positional fn number(c: &Checking, kind: Kinds.Kind, number: i256, after:
   )
 }
 
-/// What the code has a number of [kind] as, which is of the type [type] if that is an open one.
+/// What the code has a number, or a vector of numbers, of [kind] as. The row of [type] says how many lanes it has, or
+/// which open type it is.
 export positional fn held_as(c: &Checking, kind: Kinds.Kind, type: u32) -> Pir.Type {
-  if kind != .open { return Pir.single(kind = kind) }
-  return Pir.Type(kind = .open, lanes = 1, open = wrap(u16(c.row(type).is.count)))
+  let is = c.row(type).is
+  if kind == .open { return Pir.Type(kind = .open, lanes = 1, open = wrap(u16(is.count))) }
+  return Pir.vector(kind = kind, lanes = if is.form == .plain then clamp(is.lanes, 1, 32) else 1)
 }
 
 /// The constant [number] of what [like] says, which may be an open type.

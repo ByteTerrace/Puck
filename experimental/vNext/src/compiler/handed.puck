@@ -246,6 +246,7 @@ export positional fn done(c: &Checking.Checking, at: u32, region: u32, params: P
   let one = &c.blocks.items[at] else { return }
   one.region = region
   one.params = params
+  c.draft.code.set_params(region, params(&c, one))
   one.own = own
   one.answers = answers
 }
@@ -329,6 +330,7 @@ positional fn take(c: &Checking.Checking, nth: u32, outer: [Outer], locals: [u32
   let give = c.gives_over.get(nth) else { return }
   if let row = &c.blocks.items[give.block] {
     row.params = Pir.Span(at = first, count = sat(c.block_values.count - first))
+    code.set_params(row.region, params(&c, row))
   }
   var walk = code.walk(one.region)
   while walk.at != nowhere bound nowhere {
@@ -420,8 +422,7 @@ export positional fn write(c: &Checking.Checking, from: &Spare, to: &Edited.Writ
   let d = &c.draft
   for one in c.blocks.used() {
     if one.region == nowhere { continue }
-    let params = params(&c, one)
-    d.code.set_params(one.region, params)
+    let params = d.code.params(one.region)
     // What it only reads was found last.
     let starts = params[0] else one.first
     let owns = sat(one.params.count - d.code.step(one.call).shared)
@@ -437,7 +438,7 @@ export positional fn write(c: &Checking.Checking, from: &Spare, to: &Edited.Writ
     }
     row.takes.count = own.opens.count
     for _ in params { c.kept.push(&m.params, Pir.Param()) }
-    row.params.count = one.params.count
+    row.params.count = wrap(u32(length(params)))
     let gives = d.code.reads(d.code.ends(one.region).last)
     for value in gives { c.kept.push(&m.outcomes, Pir.Outcome(type = d.code.type(value))) }
     row.gives.count = wrap(u32(length(gives)))

@@ -1,0 +1,884 @@
+/// Whole numbers of 256 bits. PIR has no value of such a type: each is its four words, the lowest first, and every
+/// operator is made of those of 64 bits. While a function is checked such a number is one value all the same, so that
+/// all that knows numbers knows these too. When its code is whole, [split] takes them apart:
+///
+///     fn more(a: i256) -> i256 { return wrap(a + 1) }
+///
+/// becomes
+///
+///     fn @more(%a'0: u64, %a'1: u64, %a'2: u64, %a'3: u64) -> (u64, u64, u64, u64) effect pure {
+///       %word, %carry = add.carry %a'0, %c.2, %c.3
+///       %word.2, %carry.2 = add.carry %a'1, %c, %carry
+///       ...
+///
+/// Each step goes before the one whose place it takes. What an operator has to know of the numbers that it reads stands
+/// in [Draft.Draft.reaches] since that was put there: what holds at the end of a function is not what held then.
+module Wides
+import Bounds
+import Checking
+import Draft
+import Edited
+import Kinds
+import Limbs
+import Pir
+import Records
+
+const nowhere: u32 = Pir.nowhere
+
+// ---- Numbers of several words
+
+// A whole number of one value, or of several words from [at] on in [Draft.Draft.words]. The top one is read with a sign,
+// unless it is known that the number is not negative.
+struct Number { at: u32 = 0 count: u32 = 0 is_positive: bool = false }
+
+positional fn of(c: &Checking.Checking, all: [u32]) -> Number {
+  let at = c.draft.words.count
+  for one in all { c.draft.code.room.push(&c.draft.words, one) }
+  return Number(at = at, count = sat(c.draft.words.count - at))
+}
+
+positional fn word(c: &Checking.Checking, number: Number, nth: u32) -> u32 {
+  return c.draft.words.get(wrap(number.at + nth)) else nowhere
+}
+
+positional fn top(c: &Checking.Checking, number: Number) -> u32 { return word(&c, number, sat(number.count - 1)) }
+
+positional fn kind(c: &Checking.Checking, value: u32) -> Kinds.Kind { return c.draft.code.type(value).kind }
+
+// ---- Steps
+
+positional fn put(c: &Checking.Checking, row: Pir.Step, reads: [u32], gives: [u32]) {
+  let d = &c.draft
+  let _ = if d.before != nowhere then d.code.add(row, reads, gives, d.before)
+      else d.code.append(row, reads, gives, d.region)
+}
+
+positional fn made(c: &Checking.Checking, kind: Kinds.Kind, label: [u8]) -> u32 {
+  return c.draft.value(Pir.single(kind = kind), Bounds.full(kind), c.name(label))
+}
+
+positional fn emit(c: &Checking.Checking, row: Pir.Step, reads: [u32], kind: Kinds.Kind, label: [u8]) -> u32 {
+  let value = made(&c, kind, label)
+  put(&c, row, reads, [value])
+  return value
+}
+
+positional fn constant(c: &Checking.Checking, kind: Kinds.Kind, number: i256) -> u32 {
+  let type = Pir.single(kind = kind)
+  let lanes = c.draft.code.lanes_of(Bounds.bits(kind, number), type)
+  let value = c.draft.value(type, Bounds.exactly(number), c.labels.c)
+  put(&c, Pir.Step(op = .constant, extra = lanes), c.draft.code.no_values(), [value])
+  return value
+}
+
+positional fn is_constant(c: &Checking.Checking, value: u32) -> bool {
+  return c.draft.code.step(c.draft.code.maker(value)).op == .constant
+}
+
+positional fn turned(c: &Checking.Checking, value: u32, to: Kinds.Kind, op: Pir.Op) -> u32 {
+  return if kind(&c, value) == to then value else emit(&c, Pir.Step(op = op), [value], to, "convert")
+}
+
+positional fn cast(c: &Checking.Checking, value: u32, to: Kinds.Kind) -> u32 { return turned(&c, value, to, .wrap) }
+
+positional fn term(c: &Checking.Checking, op: Pir.Op, a: u32, b: u32) -> u32 {
+  let wraps = op == .add or op == .subtract or op == .multiply or op == .shift_left
+  return emit(&c, Pir.Step(op = op, mode = if wraps then .wrap else .proved), [a, b], kind(&c, a), "term")
+}
+
+positional fn with(c: &Checking.Checking, op: Pir.Op, a: u32, number: i256) -> u32 {
+  let b = constant(&c, kind(&c, a), number)
+  return term(&c, op, a, b)
+}
+
+positional fn test(c: &Checking.Checking, op: Pir.Op, a: u32, b: u32) -> u32 {
+  return emit(&c, Pir.Step(op = op), [a, b], .bool, "test")
+}
+
+positional fn take(c: &Checking.Checking, ask: u32, a: u32, b: u32) -> u32 {
+  return emit(&c, Pir.Step(op = .select), [ask, a, b], kind(&c, a), "choice")
+}
+
+// The number 1 where [ask] holds, and 0 where not.
+positional fn bit(c: &Checking.Checking, ask: u32) -> u32 {
+  let one = constant(&c, .u64, 1)
+  let zero = constant(&c, .u64, 0)
+  return take(&c, ask, one, zero)
+}
+
+// [value] with a step that says that it lies in [range].
+positional fn proved(c: &Checking.Checking, value: u32, range: Bounds.Range, label: [u8]) -> u32 {
+  let numbers = &c.draft.code.numbers
+  let at = numbers.count
+  c.draft.code.room.push(&numbers, wrap(u128(range.low)))
+  c.draft.code.room.push(&numbers, wrap(u128(range.high)))
+  let row = Pir.Step(op = .prove, extra = Pir.Span(at = at, count = 2))
+  return emit(&c, row, [value], kind(&c, value), label)
+}
+
+// A word and what it carries to the next one.
+positional struct Carried { word: u32 next: u32 }
+
+positional fn carried(c: &Checking.Checking, takes: bool, a: u32, b: u32, carry: u32) -> Carried {
+  let word = made(&c, .u64, "word")
+  let next = made(&c, .bool, if takes then "borrow" else "carry")
+  put(&c, Pir.Step(op = if takes then .subtract_borrow else .add_carry), [a, b, carry], [word, next])
+  return (word, next)
+}
+
+// ---- What is made of numbers
+
+positional fn number(c: &Checking.Checking, value: i256) -> Number {
+  let all = stack([u32; 4])
+  for k in 0..4 { all[k] = constant(&c, .u64, Limbs.word_of(value, k)) }
+  return of(&c, all)
+}
+
+// The word that all above [value], which has 64 or 128 bits, are.
+positional fn fill(c: &Checking.Checking, value: u32) -> u32 {
+  let own = kind(&c, value)
+  if not own.is_signed() { return constant(&c, .u64, 0) }
+  return cast(&c, with(&c, .shift_right, value, 8 * i256(own.bytes()) - 1), .u64)
+}
+
+// The four words of [value], a number of any type.
+positional fn whole(c: &Checking.Checking, value: u32) -> Number {
+  let own = kind(&c, value)
+  if Limbs.is_wide(own) { return parts(&c, value) }
+  let one = if own.bytes() < 8 then turned(&c, value, if own.is_signed() then .i64 else .u64, .convert) else value
+  let all = stack([u32; 4])
+  all[0] = cast(&c, one, .u64)
+  var from: u32 in 1..=2 = 1
+  if own.bytes() == 16 {
+    all[1] = cast(&c, with(&c, .shift_right, one, 64), .u64)
+    from = 2
+  }
+  let rest = fill(&c, one)
+  for k in from..4 { all[k] = rest }
+  return of(&c, all)
+}
+
+// The words of [value], which has 256 bits.
+positional fn parts(c: &Checking.Checking, value: u32) -> Number {
+  let at = c.draft.apart.get(value) else 0
+  if at == 0 { c.stop("a number of 256 bits before its words", 0) }
+  return Number(at = sat(at - 1), count = Limbs.words)
+}
+
+// Adds or subtracts, from the lowest word up. A word of [b] that is [nowhere] is zero.
+positional fn chain(c: &Checking.Checking, a: Number, b: Number, takes: bool) -> Number {
+  var carry = constant(&c, .bool, 0)
+  let all = stack([u32; 8])
+  var still = true
+  let count = min(a.count, 8)
+  for k in 0..count {
+    let y = word(&c, b, k)
+    if still and y == nowhere {
+      all[k] = word(&c, a, k)
+      continue
+    }
+    still = false
+    let other = if y == nowhere then constant(&c, .u64, 0) else y
+    let one = carried(&c, takes, word(&c, a, k), other, carry)
+    all[k] = one.word
+    carry = one.next
+  }
+  return of(&c, all[0..count])
+}
+
+positional fn negative(c: &Checking.Checking, a: Number) -> Number {
+  let zero = number(&c, 0)
+  return chain(&c, zero, a, true)
+}
+
+positional fn below_zero(c: &Checking.Checking, a: Number) -> u32 {
+  let high = cast(&c, top(&c, a), .i64)
+  let zero = constant(&c, .i64, 0)
+  return test(&c, .less, high, zero)
+}
+
+positional fn choose(c: &Checking.Checking, ask: u32, a: Number, b: Number) -> Number {
+  let all = stack([u32; 8])
+  let count = min(a.count, 8)
+  for k in 0..count { all[k] = take(&c, ask, word(&c, a, k), word(&c, b, k)) }
+  var made = of(&c, all[0..count])
+  made.is_positive = a.is_positive and b.is_positive
+  return made
+}
+
+// [a] without its sign, which [below] says.
+positional fn magnitude(c: &Checking.Checking, a: Number, below: u32) -> Number {
+  let turned = negative(&c, a)
+  return choose(&c, below, turned, a)
+}
+
+// Whether the comparison [op] of [a] and [b] holds, of which each has a sign if that is so.
+positional fn compare(c: &Checking.Checking, op: Pir.Op, a: Number, b: Number, a_signed: bool, b_signed: bool) -> u32 {
+  let count = min(a.count, 8)
+  if op == .equal or op == .unequal {
+    var all = nowhere
+    for k in 0..count {
+      let one = term(&c, .bits_xor, word(&c, a, k), word(&c, b, k))
+      all = if all == nowhere then one else term(&c, .bits_or, all, one)
+    }
+    if a_signed != b_signed {
+      let sign = with(&c, .shift_right, top(&c, if a_signed then a else b), 63)
+      all = term(&c, .bits_or, all, sign)
+    }
+    let zero = constant(&c, .u64, 0)
+    return test(&c, op, all, zero)
+  }
+  // `a > b` is `b < a`, and `a >= b` is not `a < b`.
+  let turns = op == .greater or op == .at_most
+  let x = if turns then b else a
+  let y = if turns then a else b
+  let x_signed = if turns then b_signed else a_signed
+  let y_signed = if turns then a_signed else b_signed
+  var x_top = top(&c, x)
+  var y_top = top(&c, y)
+  if x_signed and y_signed {
+    // With the sign bits turned, numbers with a sign stand in the order of those without one.
+    let sign = constant(&c, .u64, 1i256 << 63)
+    x_top = term(&c, .bits_xor, x_top, sign)
+    y_top = term(&c, .bits_xor, y_top, sign)
+  }
+  var borrow = constant(&c, .bool, 0)
+  for k in 0..count {
+    let is_top = k + 1 == count
+    let p = if is_top then x_top else word(&c, x, k)
+    let q = if is_top then y_top else word(&c, y, k)
+    borrow = carried(&c, true, p, q, borrow).next
+  }
+  // A negative number is less than any without a sign, and its words are those of a very large one.
+  if x_signed != y_signed {
+    let high = cast(&c, if x_signed then x_top else y_top, .i64)
+    let zero = constant(&c, .i64, 0)
+    let below = test(&c, .less, high, zero)
+    if x_signed {
+      borrow = term(&c, .bits_or, below, borrow)
+    } else {
+      let no = constant(&c, .bool, 0)
+      let is_not = test(&c, .equal, below, no)
+      borrow = term(&c, .bits_and, borrow, is_not)
+    }
+  }
+  if op == .less or op == .greater { return borrow }
+  let no = constant(&c, .bool, 0)
+  return test(&c, .equal, borrow, no)
+}
+
+// The smaller or the greater of two, by [op].
+positional fn extreme(c: &Checking.Checking, op: Pir.Op, a: Number, b: Number, signed: bool) -> Number {
+  let ask = compare(&c, if op == .least then .less else .greater, a, b, signed, signed)
+  return choose(&c, ask, a, b)
+}
+
+// The product of two words, of twice as many bits.
+positional fn twice(c: &Checking.Checking, a: u32, b: u32) -> u32 {
+  let row = Pir.Step(op = .multiply_wide)
+  return emit(&c, row, [a, b], if kind(&c, a) == .u64 then .u128 else .i128, "product")
+}
+
+positional fn is_zero(c: &Checking.Checking, value: u32) -> bool {
+  let _ = constant(&c, kind(&c, value), 0)
+  return is_constant(&c, value) and c.draft.known(value).range == Bounds.exactly(0)
+}
+
+// All bits as the sign of [a].
+positional fn sign_of(c: &Checking.Checking, a: Number) -> u32 {
+  return cast(&c, with(&c, .shift_right, cast(&c, top(&c, a), .i64), 63), .u64)
+}
+
+// The lowest [count] words of the product of two numbers of four, from the products of single words. A top word with a
+// sign, beside a word without one, gives that word too much one place up where the sign is set, which is taken off at
+// the end.
+positional fn product(
+  c: &Checking.Checking,
+  a: Number,
+  b: Number,
+  count: u32 in 4..=8,
+  x_signed: bool,
+  y_signed: bool,
+) -> Number {
+  let x_top: u32 = if x_signed then 3 else nowhere
+  let y_top: u32 = if y_signed then 3 else nowhere
+  // Which words the products of a layer are of, as `4 * i + j + 1`. They do not overlap, so one chain adds them all.
+  let layers = stack([u32; 64])
+  var layer_count: u32 in 0..=8 = 0
+  var last = nowhere
+  for at in 0..count {
+    for i in 0..u32(4) {
+      if i > at or at - i > 3 { continue }
+      let j = at - i
+      let x = word(&c, a, i)
+      let y = word(&c, b, j)
+      if is_zero(&c, x) or is_zero(&c, y) { continue }
+      if at + 1 == count {
+        // Only the low half counts of what the top word gets.
+        let low = term(&c, .multiply, x, y)
+        last = if last == nowhere then low else term(&c, .add, last, low)
+        continue
+      }
+      var to = layer_count
+      for l in 0..layer_count {
+        if layers[8 * l + at] != 0 { continue }
+        if at > 0 and layers[8 * l + at - 1] != 0 { continue }
+        to = l
+        break
+      }
+      layers[8 * to + at] = 4 * i + j + 1 else { continue }
+      if to == layer_count { layer_count = min(layer_count + 1, 8) }
+    }
+  }
+  let all = stack([u32; 8])
+  for k in 0..8 { all[k] = nowhere }
+  let less = stack([u32; 16])
+  let less_at = stack([u32; 16])
+  var less_count: u32 = 0
+  for l in 0..layer_count {
+    var high = nowhere
+    var carry = constant(&c, .bool, 0)
+    var is_carried = false
+    for at in 0..count {
+      var own = high
+      high = nowhere
+      let of = layers[8 * l + at]
+      if of != 0 {
+        let i = (of - 1) / 4
+        let j = (of - 1) % 4
+        let x = word(&c, a, i)
+        let y = word(&c, b, j)
+        let is_both = i == x_top and j == y_top
+        let made = if is_both then twice(&c, cast(&c, x, .i64), cast(&c, y, .i64)) else twice(&c, x, y)
+        own = cast(&c, made, .u64)
+        high = cast(&c, with(&c, .shift_right, made, 64), .u64)
+        if not is_both and j == y_top and less_count < 16 {
+          less[less_count] = term(&c, .bits_and, x, sign_of(&c, b))
+          less_at[less_count] = at + 1
+          wrap(less_count += 1)
+        }
+        if not is_both and i == x_top and less_count < 16 {
+          less[less_count] = term(&c, .bits_and, y, sign_of(&c, a))
+          less_at[less_count] = at + 1
+          wrap(less_count += 1)
+        }
+      } else if at + 1 == count and own == nowhere {
+        own = last
+        last = nowhere
+      }
+      var before = all[at]
+      if before == nowhere {
+        if not is_carried {
+          all[at] = own
+          continue
+        }
+        before = constant(&c, .u64, 0)
+      } else if own == nowhere and not is_carried {
+        continue
+      }
+      if own == nowhere { own = constant(&c, .u64, 0) }
+      let one = carried(&c, false, before, own, carry)
+      all[at] = one.word
+      carry = one.next
+      is_carried = true
+    }
+  }
+  if last != nowhere {
+    let most = all[count - 1]
+    all[count - 1] = if most == nowhere then last else term(&c, .add, most, last)
+  }
+  for k in 0..count { if all[k] == nowhere { all[k] = constant(&c, .u64, 0) } }
+  for k in 0..min(less_count, 16) {
+    let at = less_at[k]
+    if at >= count { continue }
+    let rest = of(&c, all[at..count])
+    let off = stack([u32; 8])
+    for n in 0..8 { off[n] = nowhere }
+    off[0] = less[k]
+    let by = of(&c, off)
+    let made = chain(&c, rest, by, true)
+    for n in at..count { all[n] = word(&c, made, sat(n - at)) }
+  }
+  var made = of(&c, all[0..count])
+  made.is_positive = not x_signed and not y_signed
+  return made
+}
+
+// A quotient and what is left.
+positional struct Divided { quotient: Number rest: Number }
+
+positional fn divided(c: &Checking.Checking, a: u32, b: u32, to: &[u32; 2]) {
+  to[0] = term(&c, .divide, a, b)
+  let back = term(&c, .multiply, to[0], b)
+  to[1] = term(&c, .subtract, a, back)
+}
+
+// The words [low] and [high] as one number.
+positional fn pair(c: &Checking.Checking, low: u32, high: u32, kind: Kinds.Kind) -> u32 {
+  let one = turned(&c, low, kind, .wrap)
+  let two = with(&c, .shift_left, turned(&c, high, kind, .wrap), 64)
+  return term(&c, .bits_or, one, two)
+}
+
+// The quotient of two numbers without a sign, of which the second is at most [most], and is that if it is [known].
+positional fn quotient(c: &Checking.Checking, n: Number, d: Number, known: bool, most: i256) -> Divided {
+  if most > i256(greatest(u64)) { return by_bits(&c, n, d) }
+  // By one word: the top two words first, whose quotient may take two, then each word below with what was left.
+  let by = if known then constant(&c, .u128, most)
+      else proved(&c, cast(&c, word(&c, d, 0), .u128), Bounds.between(1, greatest(u64)), "den")
+  let all = stack([u32; 4])
+  let both = stack([u32; 2])
+  divided(&c, pair(&c, word(&c, n, 2), word(&c, n, 3), .u128), by, &both)
+  all[2] = cast(&c, both[0], .u64)
+  all[3] = cast(&c, with(&c, .shift_right, both[0], 64), .u64)
+  for k in 0..2 {
+    let above = with(&c, .shift_left, both[1], 64)
+    let low = cast(&c, word(&c, n, 1 - k), .u128)
+    divided(&c, term(&c, .bits_or, above, low), by, &both)
+    all[1 - k] = cast(&c, both[0], .u64)
+  }
+  let made = of(&c, all)
+  all[0] = cast(&c, both[1], .u64)
+  for k in 1..4 { all[k] = constant(&c, .u64, 0) }
+  return (made, of(&c, all))
+}
+
+// The word [low] as a number of four.
+positional fn alone(c: &Checking.Checking, low: u32) -> Number {
+  let all = stack([u32; 4])
+  all[0] = low
+  for k in 1..4 { all[k] = constant(&c, .u64, 0) }
+  return of(&c, all)
+}
+
+// The same bit by bit, for a divisor of several words.
+positional fn by_bits(c: &Checking.Checking, n: Number, d: Number) -> Divided {
+  let code = &c.draft.code
+  let zero = number(&c, 0)
+  let starts = stack([u32; 8])
+  let params = stack([u32; 9])
+  let nexts = stack([u32; 8])
+  let gives = stack([u32; 8])
+  for k in 0..4 {
+    starts[k] = word(&c, n, k)
+    starts[k + 4] = word(&c, zero, k)
+  }
+  params[0] = made(&c, .u32, "k")
+  for k in 1..9 { params[k] = made(&c, .u64, "division") }
+  let q = of(&c, params[1..5])
+  let r = of(&c, params[5..9])
+  let before = c.draft.before
+  let region = c.draft.region
+  let body = code.region(nowhere)
+  code.set_params(body, params)
+  c.draft.before = nowhere
+  c.draft.region = body
+  let double = chain(&c, r, r, false)
+  let next = alone(&c, bit(&c, below_zero(&c, q)))
+  let moved = chain(&c, double, next, false)
+  // Twice the rest passes the top word if the rest has its highest bit.
+  let passes = below_zero(&c, r)
+  let reaches = compare(&c, .at_least, moved, d, false, false)
+  let enough = term(&c, .bits_or, passes, reaches)
+  let shifted = chain(&c, q, q, false)
+  let more = chain(&c, shifted, alone(&c, bit(&c, enough)), false)
+  let less = chain(&c, moved, d, true)
+  let rest = choose(&c, enough, less, moved)
+  for k in 0..4 {
+    nexts[k] = word(&c, more, k)
+    nexts[k + 4] = word(&c, rest, k)
+  }
+  put(&c, Pir.Step(op = .next), nexts, code.no_values())
+  c.draft.before = before
+  c.draft.region = region
+  for k in 0..8 { gives[k] = made(&c, .u64, "division") }
+  put(&c, Pir.Step(op = .loop, traits = .indexed, region = body, number = 256), starts, gives)
+  if let own = &code.regions.items[body] { own.owner = code.maker(gives[0]) }
+  return (of(&c, gives[0..4]), of(&c, gives[4..8]))
+}
+
+// ---- The operators
+
+// The least or the greatest number of the type.
+positional fn end(c: &Checking.Checking, most: bool, signed: bool) -> Number {
+  if signed { return number(&c, if most then greatest(i256) else least(i256)) }
+  return number(&c, if most then -1 else 0)
+}
+
+// A sum that stops at the ends of its type.
+positional fn held_sum(c: &Checking.Checking, takes: bool, a: Number, b: Number, signed: bool) -> Number {
+  let sum = chain(&c, a, b, takes)
+  if not signed {
+    let ask = compare(&c, if takes then .greater else .less, sum, a, false, false)
+    return choose(&c, ask, end(&c, not takes, false), sum)
+  }
+  // It leaves the type if both parts pull the same way and the sum has the other sign.
+  var pull = term(&c, .bits_xor, top(&c, a), top(&c, b))
+  if not takes { pull = with(&c, .bits_xor, pull, greatest(u64)) }
+  let turns = term(&c, .bits_xor, top(&c, a), top(&c, sum))
+  let both = cast(&c, term(&c, .bits_and, pull, turns), .i64)
+  let over = test(&c, .less, both, constant(&c, .i64, 0))
+  let below = below_zero(&c, a)
+  let low = end(&c, false, true)
+  let high = end(&c, true, true)
+  return choose(&c, over, choose(&c, below, low, high), sum)
+}
+
+positional fn held_product(c: &Checking.Checking, left: Number, right: Number, signed: bool) -> Number {
+  var a = left
+  var b = right
+  var sign = nowhere
+  if signed {
+    let x = below_zero(&c, a)
+    let y = below_zero(&c, b)
+    a = magnitude(&c, a, x)
+    b = magnitude(&c, b, y)
+    sign = test(&c, .unequal, x, y)
+  }
+  let all = product(&c, a, b, 8, false, false)
+  let low = Number(at = all.at, count = Limbs.words)
+  var past = word(&c, all, 4)
+  for k in 5..8 { past = term(&c, .bits_or, past, word(&c, all, k)) }
+  var over = test(&c, .unequal, past, constant(&c, .u64, 0))
+  if sign == nowhere { return choose(&c, over, end(&c, true, false), low) }
+  // The size may be 2^255 if the product is negative, and is less if it is not.
+  over = term(&c, .bits_or, over, below_zero(&c, low))
+  let least = end(&c, false, true)
+  let most = end(&c, true, true)
+  let held = choose(&c, sign, least, most)
+  let own = choose(&c, sign, negative(&c, low), low)
+  return choose(&c, over, held, own)
+}
+
+positional fn quotient_of(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Number,
+  b: Number,
+  known: bool,
+  of: Draft.Reach,
+  signed: bool,
+) -> Number {
+  let below = if signed and of.a.low < 0 then below_zero(&c, a) else nowhere
+  let other = if signed and of.b.low < 0 then below_zero(&c, b) else nowhere
+  let n = if below == nowhere then a else magnitude(&c, a, below)
+  let d = if other == nowhere then b else magnitude(&c, b, other)
+  let made = quotient(&c, n, d, known, max(sat(0 - of.b.low), of.b.high))
+  // It rounds toward zero, and what is left has the sign of the first.
+  if op == .remainder {
+    return if below == nowhere then made.rest else choose(&c, below, negative(&c, made.rest), made.rest)
+  }
+  let sign = if below == nowhere then other else if other == nowhere then below else test(&c, .unequal, below, other)
+  return if sign == nowhere then made.quotient else choose(&c, sign, negative(&c, made.quotient), made.quotient)
+}
+
+// The word [by] places behind the one at [nth], on the side that the bits come from.
+positional fn beside(c: &Checking.Checking, all: Number, nth: u32, by: u32, left: bool, rest: u32) -> u32 {
+  if left { return if by > nth then constant(&c, .u64, 0) else word(&c, all, nth - by) }
+  let at = wrap(nth + by)
+  return if at < Limbs.words then word(&c, all, at) else rest
+}
+
+positional fn moved(c: &Checking.Checking, all: Number, by: u32, left: bool, rest: u32) -> Number {
+  let to = stack([u32; 4])
+  for k in 0..4 { to[k] = beside(&c, all, k, by, left, rest) }
+  return of(&c, to)
+}
+
+// Shifts by [count], first by whole words and then by bits. [known] is the count if that is a number.
+positional fn shifted(c: &Checking.Checking, op: Pir.Op, a: Number, count: u32, known: i256?, signed: bool) -> Number {
+  let left = op == .shift_left
+  let back: Pir.Op = if left then .shift_right else .shift_left
+  let rest = if not left and signed then sign_of(&c, a) else constant(&c, .u64, 0)
+  let to = stack([u32; 4])
+  if let by = known {
+    let far = u32(clamp(by, 0, 255))
+    let all = moved(&c, a, far / 64, left, rest)
+    let bits = far % 64
+    if bits == 0 { return all }
+    for k in 0..4 {
+      let own = with(&c, op, word(&c, all, k), bits)
+      let next = with(&c, back, beside(&c, all, k, 1, left, rest), 64 - bits)
+      to[k] = term(&c, .bits_or, own, next)
+    }
+    return of(&c, to)
+  }
+  var all = a
+  for n in 0..2 {
+    let by: u32 = if n == 0 then 1 else 2
+    let ask = test(&c, .unequal, with(&c, .bits_and, count, 64 * i256(by)), constant(&c, .u64, 0))
+    let far = moved(&c, all, by, left, rest)
+    all = choose(&c, ask, far, all)
+  }
+  let bits = Bounds.between(0, 63)
+  let near = proved(&c, with(&c, .bits_and, count, 63), bits, "bits")
+  let other = proved(&c, with(&c, .bits_and, with(&c, .bits_xor, count, 63), 63), bits, "bits")
+  // Bits of the next word go by 64 less the rest, which is no shift of a word if that is 0: so by 1, and by 63 less it.
+  for k in 0..4 {
+    let own = term(&c, op, word(&c, all, k), near)
+    let next = with(&c, back, beside(&c, all, k, 1, left, rest), 1)
+    to[k] = term(&c, .bits_or, own, term(&c, back, next, other))
+  }
+  return of(&c, to)
+}
+
+positional fn operated(c: &Checking.Checking, at: u32, step: Pir.Step, signed: bool) -> Number {
+  let op = step.op
+  let one = c.draft.code.read_at(at, 0)
+  let two = c.draft.code.read_at(at, 1)
+  let reach = c.draft.reach(at)
+  if op == .shift_left or op == .shift_right {
+    let is_known = is_constant(&c, two)
+    let own = kind(&c, two)
+    let count = if Limbs.is_wide(own) then word(&c, parts(&c, two), 0)
+        else turned(&c, two, .u64, if own.bytes() < 8 then .convert else .wrap)
+    let known: i256? = if is_known then c.draft.known(two).range.low else none
+    return shifted(&c, op, whole(&c, one), count, known, signed)
+  }
+  let a = whole(&c, one)
+  let b = whole(&c, two)
+  let a_signed = signed and reach.a.low < 0
+  let b_signed = signed and reach.b.low < 0
+  if op == .bits_and or op == .bits_or or op == .bits_xor {
+    let all = stack([u32; 4])
+    for k in 0..4 { all[k] = term(&c, op, word(&c, a, k), word(&c, b, k)) }
+    return of(&c, all)
+  }
+  if op == .least or op == .greatest { return extreme(&c, op, a, b, a_signed or b_signed) }
+  if op == .add or op == .subtract {
+    if step.mode == .saturate { return held_sum(&c, op == .subtract, a, b, signed) }
+    return chain(&c, a, b, op == .subtract)
+  }
+  if op == .multiply {
+    if step.mode == .saturate { return held_product(&c, a, b, signed) }
+    return product(&c, a, b, 4, a_signed, b_signed)
+  }
+  if op == .divide or op == .remainder {
+    return quotient_of(&c, op, a, b, is_constant(&c, two), reach, signed)
+  }
+  c.stop("operators of 256 bits", 0)
+  return a
+}
+
+// The number of the type [to] that a conversion makes of [value].
+positional fn converted(c: &Checking.Checking, at: u32, op: Pir.Op, value: u32, to: Kinds.Kind) -> Number {
+  let from = kind(&c, value)
+  let is_number = from.is_integer() or from == .bool
+  if not is_number or not to.is_integer() { c.stop("conversions between 256 bits and other values", 0) }
+  var x = whole(&c, value)
+  if op == .narrow {
+    let ends = Bounds.full(to)
+    let signed = from.is_signed() and c.draft.reach(at).a.low < 0
+    let wide = 8 * i256(from.bytes()) - (if from.is_signed() then 1 else 0)
+    let narrow = 8 * i256(to.bytes()) - (if to.is_signed() then 1 else 0)
+    if narrow < wide {
+      let high = number(&c, ends.high)
+      x = choose(&c, compare(&c, .greater, x, high, signed, false), high, x)
+    }
+    if from.is_signed() and (not to.is_signed() or to.bytes() < from.bytes()) {
+      let low = number(&c, ends.low)
+      x = choose(&c, compare(&c, .less, x, low, signed, ends.low < 0), low, x)
+    }
+  }
+  if Limbs.is_wide(to) { return x }
+  let low = word(&c, x, 0)
+  if to.bytes() < 16 { return of(&c, [cast(&c, low, to)]) }
+  return of(&c, [cast(&c, pair(&c, low, word(&c, x, 1), .i128), to)])
+}
+
+// ---- The code
+
+// Has the words of [number] stand for [value].
+positional fn stand(c: &Checking.Checking, value: u32, number: Number) {
+  if not Limbs.is_wide(kind(&c, value)) {
+    c.draft.code.replace(value, word(&c, number, 0))
+    return
+  }
+  let d = &c.draft
+  while d.apart.count <= value and c.goes_on() bound nowhere { d.code.room.push(&d.apart, 0) }
+  let _ = d.apart.set(index = value, item = wrap(number.at + 1))
+}
+
+// Four new values for [value], with its name.
+positional fn fresh(c: &Checking.Checking, value: u32) {
+  let label = c.draft.known(value).label
+  let all = stack([u32; 4])
+  for k in 0..4 { all[k] = c.draft.value(Pir.single(kind = .u64), Bounds.full(.u64), label) }
+  stand(&c, value, of(&c, all))
+}
+
+// Puts [values] behind [Checking.Checking.args], with the words in the place of each number that has some. Those of new
+// ones are made here.
+positional fn spread(c: &Checking.Checking, values: Pir.Span, new: bool) -> Pir.Span {
+  let from = c.args.count
+  for nth in 0..values.count {
+    let value = c.draft.code.listed(values)[nth] else nowhere
+    if not Limbs.is_wide(kind(&c, value)) {
+      c.kept.push(&c.args, value)
+      continue
+    }
+    if new { fresh(&c, value) }
+    let all = parts(&c, value)
+    for k in 0..Limbs.words { c.kept.push(&c.args, word(&c, all, k)) }
+  }
+  return Pir.Span(at = from, count = sat(c.args.count - from))
+}
+
+positional fn has_wide(c: &Checking.Checking, values: Pir.Span) -> bool {
+  return any(for value in c.draft.code.listed(values) { Limbs.is_wide(kind(&c, value)) })
+}
+
+positional fn args(c: &Checking.Checking, span: Pir.Span) -> [u32] {
+  return Pir.rows(of = c.args.items, span = span) else c.args.items[0..0]
+}
+
+// Has the step [at], or what its regions begin with, read or give words where it had numbers of 256 bits.
+positional fn widen_reads(c: &Checking.Checking, at: u32) {
+  let from = c.args.count
+  let step = c.draft.code.step(at)
+  if has_wide(&c, step.operands) { c.draft.code.set_reads(at, args(&c, spread(&c, step.operands, false))) }
+  c.args.count = min(c.args.count, from)
+}
+
+positional fn widen_gives(c: &Checking.Checking, at: u32) {
+  let from = c.args.count
+  let step = c.draft.code.step(at)
+  if has_wide(&c, step.results) { c.draft.code.set_gives(at, args(&c, spread(&c, step.results, true))) }
+  c.args.count = min(c.args.count, from)
+}
+
+positional fn widen_params(c: &Checking.Checking, region: u32) {
+  let from = c.args.count
+  let own = (c.draft.code.regions.get(region) else Pir.Region()).params
+  if has_wide(&c, own) { c.draft.code.set_params(region, args(&c, spread(&c, own, true))) }
+  c.args.count = min(c.args.count, from)
+}
+
+// The parameters of the function by the words that they are: `p'5` is the second word of the second number.
+positional fn name_params(c: &Checking.Checking) {
+  let own = c.functions.get(c.function) else { return }
+  var at: u32 = 0
+  for param in c.params_of(own.params) {
+    let leaves = Records.leaves(&c, param.type.type)
+    var count: u32 = 0
+    for nth in 0..leaves.count {
+      wrap(count += Limbs.count((c.numbers.get(wrap(leaves.at + nth)) else param.type).kind))
+    }
+    for nth in 0..count {
+      let value = c.draft.code.params(0)[at] else nowhere
+      if count > 1 {
+        let name = Records.number_name(&c, param.name, nth)
+        if let known = &c.draft.about.items[value] { known.label = name }
+      }
+      wrap(at += 1)
+    }
+  }
+}
+
+// Whether a step only hands on what it reads.
+positional fn hands_on(op: Pir.Op) -> bool {
+  return op == .call or op == .branch or op == .loop or op == .yield or op == .next or op == .leave
+}
+
+positional fn take_apart(c: &Checking.Checking, at: u32) {
+  let code = &c.draft.code
+  let step = code.step(at)
+  let op = step.op
+  if op == .nothing or (not has_wide(&c, step.operands) and not has_wide(&c, step.results)) { return }
+  if hands_on(op) {
+    widen_reads(&c, at)
+    widen_gives(&c, at)
+    return
+  }
+  c.draft.before = at
+  let made = code.result(at)
+  let one = code.read_at(at, 0)
+  let two = code.read_at(at, 1)
+  if op == .load or op == .store {
+    let wide = op == .store
+    let all = if wide then parts(&c, one) else Number()
+    let to = stack([u32; 4])
+    for k in 0..4 {
+      var row = step
+      row.number = wrap(step.number + 8 * i64(k))
+      if wide {
+        put(&c, row, [word(&c, all, k), two], code.no_values())
+      } else {
+        to[k] = emit(&c, row, [one], .u64, "t")
+      }
+    }
+    if not wide { stand(&c, made, of(&c, to)) }
+  } else if op == .constant {
+    stand(&c, made, number(&c, c.draft.known(made).range.low))
+  } else if op == .prove {
+    stand(&c, made, parts(&c, one))
+  } else if op == .select {
+    let a = parts(&c, two)
+    let b = parts(&c, code.read_at(at, 2))
+    let to = stack([u32; 4])
+    for k in 0..4 { to[k] = emit(&c, Pir.Step(op = .select), [one, word(&c, a, k), word(&c, b, k)], .u64, "t") }
+    stand(&c, made, of(&c, to))
+  } else if op.is_comparison() {
+    let reach = c.draft.reach(at)
+    let signed = kind(&c, one).is_signed() and not (reach.a.low >= 0 and reach.b.low >= 0)
+    let a = whole(&c, one)
+    let b = whole(&c, two)
+    stand(&c, made, of(&c, [compare(&c, op, a, b, signed, signed)]))
+  } else if op == .convert or op == .wrap or op == .narrow {
+    stand(&c, made, converted(&c, at, op, one, kind(&c, made)))
+  } else if op == .clamp {
+    let signed = kind(&c, one).is_signed()
+    let x = whole(&c, one)
+    let low = whole(&c, two)
+    let high = whole(&c, code.read_at(at, 2))
+    stand(&c, made, extreme(&c, .least, extreme(&c, .greatest, x, low, signed), high, signed))
+  } else if op == .complement {
+    let a = parts(&c, one)
+    let to = stack([u32; 4])
+    for k in 0..4 { to[k] = emit(&c, Pir.Step(op = .complement), [word(&c, a, k)], .u64, "t") }
+    stand(&c, made, of(&c, to))
+  } else if op == .absolute {
+    let a = parts(&c, one)
+    stand(&c, made, magnitude(&c, a, below_zero(&c, a)))
+  } else if op.is_binary() {
+    stand(&c, made, operated(&c, at, step, kind(&c, made).is_signed()))
+  } else {
+    c.stop("operators of 256 bits", 0)
+  }
+  code.remove(at)
+}
+
+/// Takes every number of 256 bits in the code of the function that is checked apart.
+export positional fn split(c: &Checking.Checking) {
+  let code = &c.draft.code
+  if not any(for value in code.values.used() { Limbs.is_wide(value.type.kind) }) { return }
+  widen_params(&c, 0)
+  name_params(&c)
+  split_region(&c, 0)
+  for one in c.blocks.used() {
+    if one.region == nowhere { continue }
+    let passes = any(for value in code.params(one.region) { Limbs.is_wide(code.type(value).kind) })
+        or any(for value in code.reads(code.ends(one.region).last) { Limbs.is_wide(code.type(value).kind) })
+    if passes { c.stop("numbers of 256 bits that a block takes or gives", 0) }
+    split_region(&c, one.region)
+  }
+}
+
+positional fn split_region(c: &Checking.Checking, region: u32) {
+  let code = &c.draft.code
+  var walk = code.walk(region)
+  while walk.at != nowhere and c.goes_on() bound nowhere {
+    let at = walk.at
+    let step = code.step(at)
+    code.settle(at)
+    if not walk.done {
+      widen_reads(&c, at)
+      if step.op == .loop { widen_params(&c, step.region) }
+      walk = code.next(walk)
+      continue
+    }
+    let next = code.next(walk)
+    take_apart(&c, at)
+    walk = next
+  }
+}

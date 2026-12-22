@@ -5,9 +5,11 @@
 module Operators
 import Bounds
 import Checking
+import Draft
 import Edited
 import Kinds
 import Pir
+import Quotes
 import Steps
 
 const nowhere: u32 = Pir.nowhere
@@ -30,12 +32,20 @@ export struct Made {
 /// [a] as a value: a number gets a step that gives it, where its own code ends.
 export positional fn held(c: &Checking.Checking, a: Checking.Found) -> Checking.Found {
   if a.gives != .number { return a }
+  if a.digits != 0 { return addressed(&c, a) }
   var made = a
   made.after = c.draft.typed_after(a.after, c.held_as(a.kind, a.type), a.range.low, c.labels.c)
   made.gives = .value
   made.value = c.draft.code.result(made.after)
   if a.is_cut { if let known = &c.draft.about.items[made.value] { known.is_cut = true } }
   return made
+}
+
+// The address of the text that [a] is.
+positional fn addressed(c: &Checking.Checking, a: Checking.Found) -> Checking.Found {
+  let value = c.draft.value(Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+  let row = Pir.Step(op = .address, symbol = Quotes.kept(&c, a))
+  return c.value(value, a.type, c.draft.put_after(a.after, row, c.draft.code.no_values(), [value]))
 }
 
 // What an operator is worth, of [a] and [b] on what its operands are.
@@ -57,12 +67,19 @@ export positional fn put(
   let one = c.draft.code.type(reads[0] else 0)
   let type = if step.gives == .said then Pir.single(kind = made.kind)
       else Steps.given(step.gives, one, c.draft.code.type(reads[1] else 0))
+  let first = if (reads[0] else nowhere) == a.value or length(reads) > 2 then a
+      else c.value(reads[0] else nowhere, 0, nowhere)
+  let is_wide = one.kind.bytes() > 16
+  let reach = Draft.Reach(a = c.range(first), b = c.range(b))
   let value = c.draft.put(Pir.Step(op = made.op, mode = made.mode), reads, type, made.range, c.labels.t)
+  if is_wide {
+    c.draft.code.room.push(&c.draft.reaches, Draft.Reach(step = c.draft.code.maker(value), a = reach.a, b = reach.b))
+  }
   if let known = &c.draft.about.items[value] {
     known.ends = (a.after, b.after)
     known.fresh = (if a.fresh then 1 else 0) | (if b.fresh then 2 else 0)
   }
-  var found = c.value(value, if type.kind == .open then a.type else c.plain(type.kind), c.draft.code.maker(value))
+  var found = c.value(value, if type.kind == .open then a.type else c.plain_of(type), c.draft.code.maker(value))
   found.fresh = true
   found.ease = worth(made, a.ease, b.ease)
   return found
@@ -190,12 +207,13 @@ export positional fn convert(
   var from = x.value
   var after = x.after
   let own = c.range(x)
-  if op == .wrap and own.within(Bounds.full(kind)) {
+  if op == .wrap and a.kind.bytes() <= 16 and own.within(Bounds.full(kind)) {
     from = proved(&c, x, false, x.after)
     if from != x.value { after = c.draft.code.maker(from) }
   }
   let value = c.draft.value(Pir.single(kind = kind), range, c.labels.t)
   let at = c.draft.put_after(after, Pir.Step(op = op), [from], [value])
+  if a.kind.bytes() > 16 { c.draft.code.room.push(&c.draft.reaches, Draft.Reach(step = at, a = own)) }
   if let known = &c.draft.about.items[value] {
     known.ends = (x.after, nowhere)
     known.fresh = if x.fresh then 1 else 0

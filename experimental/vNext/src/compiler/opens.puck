@@ -94,7 +94,11 @@ export positional fn has(c: &Checking.Checking, type: u32, open: u32) -> bool {
   return is_open(&c, type) and (nested_has(&c, type, open) else false)
 }
 
-positional fn nested_has(c: &Checking.Checking, type: u32, open: u32) -> bool depth Checking.most_nested bound Views.most {
+positional fn nested_has(
+  c: &Checking.Checking,
+  type: u32,
+  open: u32,
+) -> bool depth Checking.most_nested bound Views.most {
   let is = c.row(type).is
   if type == open { return true }
   if is.form == .record { return any(for one in list(&c, is.given) { has(&c, one, open) }) }

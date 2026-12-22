@@ -28,6 +28,7 @@ struct Face {
 export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
   let f = stack(Face)
   f.it.module = Pir.text(of = &c.module, symbol = c.module.name)
+  if c.is_raw { f.it.marks = Interfaces.raw }
   let count = count(for one in c.functions.used() where one.is_exported)
   let functions: &[Interfaces.Function] = c.kept.zeros(count)
   var at: u32 = 0
@@ -80,8 +81,11 @@ positional fn signature(c: &Checking.Checking, of: Checking.Function, params: [C
 positional fn words(c: &Checking.Checking, line: &Texts.Writer, type: u32, before: [u8]) -> [u8] {
   let all = Records.leaves(&c, type)
   for nth in 0..all.count {
-    line.write(if nth == 0 then before else ",")
-    line.write(word_of((c.numbers.get(wrap(all.at + nth)) else Checking.Said()).kind))
+    let own = c.numbers.get(wrap(all.at + nth)) else Checking.Said()
+    for lane in 0..own.lanes {
+      line.write(if nth == 0 and lane == 0 then before else ",")
+      line.write(word_of(own.kind))
+    }
   }
   return if all.count == 0 then before else ","
 }

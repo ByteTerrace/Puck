@@ -25,11 +25,13 @@ export positional fn exactly(number: i256) -> Range { return Range(low = number,
 /// The numbers from [low] to [high].
 export positional fn between(low: i256, high: i256) -> Range { return Range(low = low, high = high) }
 
-/// The numbers that a value of [kind] can be, in its steps.
+/// The numbers that a value of [kind] can be, in its steps. Those of `u256` go on where the end of them says that 256
+/// bits with a sign hold no more.
 export positional fn full(kind: Kinds.Kind) -> Range {
   let bits = 8 * kind.bytes()
   if kind == .bool { return Range(high = 1) }
   let is_fixed = kind.is_fixed()
+  if kind == .u256 { return Range(high = greatest(i256)) }
   if (not kind.is_integer() and not is_fixed) or bits > 128 { return any }
   if not kind.is_signed() and not is_fixed { return Range(high = (1i256 << bits) - 1) }
   let half = 1i256 << (clamp(bits, 1, 128) - 1)
@@ -48,6 +50,21 @@ export positional fn excludes_zero(a: Range) -> bool { return a.nonzero or a.low
 /// Whether all of [a] lies between the ends of [b].
 export positional fn within(a: Range, b: Range) -> bool {
   return a.is_empty() or (a.low >= b.low and a.high <= b.high)
+}
+
+/// Whether all of [a], what [op] makes, is held by [kind]. Of one that ends where the numbers here do nobody knows how
+/// far it goes, if [op] can make a number that is further from zero than those that it reads. A division does that only
+/// with the least number and -1, which whoever asks knows.
+export positional fn fits(op: Pir.Op, a: Range, kind: Kinds.Kind) -> bool {
+  let grows = op == .add or op == .subtract or op == .multiply or op == .shift_left
+  let ends = grows and kind.bytes() > 16 and (a.high == greatest(i256) or (a.low == least(i256) and kind.is_signed()))
+  return a.within(full(kind)) and (a.is_empty() or not ends)
+}
+
+/// Whether [to] holds every number of [from], of which a value lies in [range].
+export positional fn takes(to: Kinds.Kind, from: Kinds.Kind, range: Range) -> bool {
+  let is_past = from == .u256 and to != .u256 and range.high == greatest(i256)
+  return range.within(full(to)) and (range.is_empty() or not is_past)
 }
 
 /// The least range that has all of both.
@@ -199,6 +216,7 @@ export positional fn holds(op: Pir.Op, x: i256, y: i256) -> bool {
 
 /// The number of the whole [kind] that has the low bits of [value].
 export positional fn cyclic(kind: Kinds.Kind, value: i256) -> i256 {
+  if kind.bytes() > 16 { return value }
   let full = full(kind)
   let size = 1i256 << min(8 * kind.bytes(), 128)
   let rest = value & (size - 1)
