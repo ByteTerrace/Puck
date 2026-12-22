@@ -105,6 +105,7 @@ positional fn nested(
   if kind == .Group and c.count(node) == 1 { return expression(&c, c.part(node, 0), want) }
   if kind == .Group and is_by_order(&c, want.type) { return made(&c, want.type, node, false, node) }
   if kind == .Group { return tuple(&c, node, want) }
+  if kind == .Text and want.kind == .ptr and c.function != nowhere { return ended(&c, node) }
   if kind == .Select or kind == .Element or kind == .Part or kind == .Text {
     let from = c.draft.here()
     return Places.read(&c, if kind == .Select then selected(&c, node, want) else located(&c, node), from)
@@ -3057,6 +3058,15 @@ positional fn sizes(
   return Bounds.between(low, max(low, sat(min(b.high, c.range(length).high) - a.low)))
 }
 
+// The address of text, with a byte 0 behind it: who takes an address does not hear how long it is.
+positional fn ended(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let from = c.module.data.count
+  c.kept.push_all(&c.module.data, c.tree.tokens.value(c.tree.node(node).first))
+  c.kept.push(&c.module.data, 0)
+  c.reaches()
+  return Alike.address(&c, Quotes.text(&c, from, true))
+}
+
 // Text, whose bytes lie in the module. Text without any has the address 0.
 positional fn quoted(c: &Checking.Checking, node: u32) -> Checking.Found {
   let bytes = c.tree.tokens.value(c.tree.node(node).first)
@@ -3731,7 +3741,10 @@ export positional fn failing(c: &Checking.Checking, node: u32, to: Checking.Said
   let inner = ungrouped(&c, node)
   let is_optional = Payloads.is_optional(&c, to.type)
   let is_view = Records.is_view(&c, to.type) and not may_miss(&c, inner)
+  // Of `a else b` the second may give none too, for which whoever asked has an answer.
+  let last = if c.kind(inner) == .Instead then missing_type(&c, ungrouped(&c, c.part(inner, 1))) else 0
   var found = if is_optional or is_view then strict_fitted(&c, node, to)
+      else if last != 0 and to.type == 0 then strict(&c, inner, Checking.Want(type = last, several = true))
       else if may_miss(&c, inner) or to.kind == .none or c.kind(inner) == .Instead then alone(&c, node, to)
       else strict_fitted(&c, node, to)
   c.keeps = outer
@@ -3823,9 +3836,22 @@ export positional fn is_of_one(c: &Checking.Checking, node: u32, kind: Kinds.Kin
 
 // Whether [node] calls a function that may give none, or names an optional value.
 positional fn may_miss(c: &Checking.Checking, node: u32) -> bool {
-  if kept_type(&c, node) != 0 { return true }
-  if c.kind(node) != .Invoke { return false }
+  return kept_type(&c, node) != 0 or missing_type(&c, node) != 0
+}
+
+// The type of what the function that [node] calls gives if that may be none, or 0.
+positional fn missing_type(c: &Checking.Checking, node: u32) -> u32 {
+  if c.kind(node) != .Invoke { return 0 }
   let what = Leads.target(&c, node)
-  let gives = (c.functions.get(what.at) else Checking.Function(outside = "")).gives
-  return what.means == .function and Optionals.is_one(&c, gives.type)
+  var at = if what.means == .function then what.at else nowhere
+  if what.means == .several {
+    // All its versions may give none, or no one may.
+    let all = (c.severals.get(what.at) else Checking.Several()).versions
+    for k in 0..all.count {
+      let one = c.versions.get(wrap(all.at + k)) else Checking.Version()
+      if one.function != nowhere { at = one.function }
+    }
+  }
+  let gives = (c.functions.get(at) else Checking.Function(outside = "")).gives.type
+  return if Optionals.is_one(&c, gives) then gives else 0
 }
