@@ -7,7 +7,9 @@
 module Emitter
 import Assembler
 import Choices
+import Flags
 import Instructions
+import Joins
 import Kinds
 import Lists
 import Machine
@@ -17,7 +19,9 @@ import Notes
 import Operations
 import Pir
 import Registers
+import Revisions
 import Rooms
+import Shortcuts
 import Writer
 
 /// What a test asks of an operation besides what its instructions do. The registers get a number that nothing else has,
@@ -119,19 +123,6 @@ positional fn row_of(name: [u8]) -> u8 {
 
 // ---- what the operations ask
 
-positional fn what_of(code: Operations.Code) -> Machine.What {
-  return if code == .label then .label
-      else if code == .jump then .jump
-      else if code == .jump_unless then .branch
-      else if code == .turn then .turn
-      else if code == .leave then .leave
-      else if code == .fault then .stop
-      else if code == .moves then .copy
-      else if code == .parameters then .enter
-      else if code == .call then .call
-      else .plain
-}
-
 // Whether an operation only works out what it defines, so that it can stand elsewhere.
 positional fn moves(o: Operations.Operation) -> bool {
   let c = o.code
@@ -197,7 +188,7 @@ positional fn ask(w: &Writer.Work, i: u32, more: More) {
   w.begin(i)
   let o = w.o
   var step = Machine.Step(first = o.first, defines = o.defines, uses = o.uses, label = wrap(u32(o.number & 0x7FFFFFFF)))
-  step.what = what_of(o.code)
+  step.what = Operations.what_of(o.code)
   if moves(o) { step.traits = step.traits | .moves }
   if i > 0 {
     let before = w.f.operations[i - 1] else o
@@ -238,24 +229,7 @@ positional fn force(w: &Writer.Work, operand: u64) {
 // ---- where jumps go
 
 positional fn operation(k: &Walk, i: u32) -> Operations.Operation {
-  return k.operations[i]
-      else Operations.Operation(
-        turns = 0,
-        first = 0,
-        defines = 0,
-        uses = 0,
-        number = 0,
-        bits = 0,
-        call = 0,
-        traits = .none,
-        code = .leave,
-        kind = .none,
-        from = .none,
-        op = .nothing,
-        vector = .constant,
-        mode = .proved,
-        fits = .nothing,
-      )
+  return k.operations[i] else Revisions.no_operation
 }
 
 // Whether nothing is written for an operation: a label, or moves of values to where they are.
@@ -647,10 +621,22 @@ positional fn lay_out(k: &Walk) -> i64 {
   return all
 }
 
-/// Makes the code of `made.function` in room from `from`.
+// Runs the passes that need no registers yet.
+positional fn improve(f: &Operations.Function, from: &Memory.Source) -> bool {
+  let r = stack(Revisions.Revision)
+  if not r.open(&f, &from) or not Shortcuts.run(&r) or not Joins.run(&r) { return false }
+  Flags.run(&r)
+  f.operations = r.operations.used()
+  f.operands = r.operands.used()
+  f.labels = r.labels
+  return not r.full
+}
+
+/// Makes the code of `made.function` in room from `from`, and leaves there the operations that it was made of.
 export positional fn emit(made: &Made, from: &Memory.Source) {
   made.code.fault = .room
   let f = &made.function
+  if not improve(&f, &from) { return }
   let count = length(f.operations)
   let k = stack(Walk)
   let w = &k.w
@@ -670,7 +656,7 @@ export positional fn emit(made: &Made, from: &Memory.Source) {
   }
   let none_more = More(reading = 0, writing = 0, uses = 0, defines = 0)
   w.asking = true
-  for i: u32 in 0..count { ask(&w, i, made.more[i] else none_more) }
+  for i: u32 in 0..count { ask(&w, i, made.more[(f.operations[i] else Revisions.no_operation).origin] else none_more) }
   w.asking = false
   let machine = stack(Machine.Function)
   machine.steps = w.steps
@@ -712,8 +698,7 @@ export positional fn emit(made: &Made, from: &Memory.Source) {
     w.begin(i)
     w.notes.mark(.begin, i)
     k.reload(false)
-    let was = order[i] else i
-    let last = k.write(i, made.more[was] else none_more)
+    let last = k.write(i, made.more[k.operation(i).origin] else none_more)
     k.reload(true)
     w.notes.mark(.end, i)
     done = sat(last + 1)
