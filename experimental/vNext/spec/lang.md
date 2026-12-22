@@ -382,7 +382,7 @@ Comparisons do not chain. Parenthesize `and` inside `or` and mixed bitwise/arith
 `wrap` truncates only its result to the place's bit width (or widest operand type). Inner math is exact unless wrapped or converted again (`wrap(wrap(a + b) / 2)`). Shaders, vectors, and `unit64` wrap after each `+ - *`.
 
 `for i in a..b` counts up in endpoint type (default `u32`, or `i32` if either is negative).
-`for d in depths` reads elements of an array, view, or number table identically to `for i in 0..length(depths)` with `d = depths[i]` (read-only value, `T048`; count manually to write or iterate structs with arrays).
+`for d in depths` reads elements of an array, view, or constant table (its rows too, with their texts and tuples: `for row in keywords { if row.text == text ... }`) identically to `for i in 0..length(depths)` with `let d = depths[i]` (read-only value, `T048`; count manually to write or iterate structs with arrays).
 `while c bound N` checks before each iteration; only node code permits `while c unbounded`.
 `bound N` (max 2³² − 1) is required only when a loop could exceed 2³² − 1 iterations; exceeding faults, or exits via `bound 64 else { return none }`.
 
