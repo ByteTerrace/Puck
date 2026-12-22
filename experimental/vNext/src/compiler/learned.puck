@@ -341,6 +341,47 @@ export positional fn proves(l: &Learned, d: &Draft.Draft, a: u32, more: i256, b:
   return l.above(&d, a, b) >= more
 }
 
+/// The same for a sum [a] of two values, by what is known of another sum of the same two, or of [b] less one of them:
+/// `n <= length(v) - i` says that `i + n <= length(v)`.
+export positional fn proves_sum(l: &Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) -> bool {
+  let whole = term(&d, a)
+  let to = term(&d, b)
+  let parts = halves(&d, whole.of, .add) else { return false }
+  let far = sat(sat(more + whole.plus) - to.plus)
+  for k in 0..l.facts.count {
+    let fact = l.facts.get(k) else { break }
+    if let same = halves(&d, fact.low, .add) {
+      if (same.a.of == parts.a.of and same.b.of == parts.b.of) or (same.a.of == parts.b.of and same.b.of == parts.a.of) {
+        // Both are what lies above the same two values.
+        let apart = sat(sat(parts.a.plus + parts.b.plus) - sat(same.a.plus + same.b.plus))
+        if fact.low != whole.of and l.above(&d, fact.low, b) >= sat(sat(more + whole.plus) + apart) { return true }
+      }
+    }
+    let less = halves(&d, fact.high, .subtract) else { continue }
+    if less.a.of != to.of or to.of == nowhere { continue }
+    for nth in 0..2 {
+      let one = if nth == 0 then parts.a else parts.b
+      if less.b.of != one.of { continue }
+      // high = to + a - (one + b), and other + gap <= high.
+      let gap = sat(sat(sat(far + one.plus) - less.b.plus) + less.a.plus)
+      if l.above(&d, d.code.read_at(d.code.maker(whole.of), 1 - nth), fact.high) >= gap {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+struct Halves { a: Term b: Term }
+
+// The two values that the exact sum or difference [value] is made of.
+positional fn halves(d: &Draft.Draft, value: u32, op: Pir.Op) -> Halves? {
+  let at = d.code.maker(value)
+  let step = d.code.step(at)
+  if at == nowhere or step.op != op or not Draft.is_exact(step) or not is_whole(&d, value) { return none }
+  return Halves(a = term(&d, d.code.read_at(at, 0)), b = term(&d, d.code.read_at(at, 1)))
+}
+
 /// Between which numbers `a - b` lies, by what is known of the two together.
 export positional fn apart(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> Bounds.Range {
   let low = l.above(&d, b, a)
@@ -482,29 +523,29 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
       l.learn(&d, second, now.low, first)
       l.learn(&d, first, sat(0 - now.high), second)
       return
+    } else if step.op == .remainder and two.is_one() and two.low > 0 and one.low >= 0 {
+      now = dividing(one, max(two.low, 1), now)
+      at = first
     } else if step.op == .remainder and (now.low > 0 or now.high < 0) {
       // What is left is less than the divisor, and has the sign of what was divided.
       if two.low >= 0 { l.meet(&d, second, Bounds.between(2, greatest(i256))) }
       now = if now.low > 0 then Bounds.between(1, greatest(i256)) else Bounds.between(least(i256), -1)
       at = first
     } else {
-      l.pass(&d, at, now)
       return
     }
   }
 }
 
-// Has what [value] was made from be no less than its least number where it lies above it, and no more than its greatest
-// where it lies below: `n & 7` is no more than `n`, so where that is not 0 neither is `n`.
-positional fn pass(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
-  for nth in 0..2 {
-    if let up = beside(&d, value, nth, true) {
-      l.meet(&d, plain(&d, up.of), Bounds.between(sat(range.low + up.plus), greatest(i256)))
-    }
-    if let down = beside(&d, value, nth, false) {
-      l.meet(&d, plain(&d, down.of), Bounds.between(least(i256), sat(range.high - down.plus)))
-    }
-  }
+// The numbers of [all], none negative, that leave a remainder in [rest] when [by] divides them.
+positional fn dividing(all: Bounds.Range, by: i256 in 1.., rest: Bounds.Range) -> Bounds.Range {
+  let least = all.low % by
+  let most = all.high % by
+  let from = sat(all.low - least)
+  let to = sat(all.high - most)
+  let low = if least < rest.low then sat(from + rest.low) else if least > rest.high then sat(sat(from + by) + rest.low) else all.low
+  let high = if most > rest.high then sat(to + rest.high) else if most < rest.low then sat(sat(to - by) + rest.high) else all.high
+  return Bounds.between(low, high)
 }
 
 /// Makes [value] known as the condition [op] of [a] and [b].
@@ -585,6 +626,18 @@ export positional fn spot(l: &Learned, at: u32) -> Spot { return l.spots.get(at)
 export positional fn new_spot(l: &Learned, d: &Draft.Draft, it: Spot) -> u32 {
   if l.spots.count == 0 { d.code.room.push(&l.spots, Spot()) }
   return if it.root == 0 then 0 else d.code.room.put(&l.spots, it)
+}
+
+/// Knows only what the first [count] rows of [Learned.memory] say, if nothing was written since.
+export positional fn go_back(l: &Learned, d: &Draft.Draft, count: u32) {
+  let end = min(count, l.memory.count)
+  let is_written = any(for k in end..l.memory.count { (l.memory.get(k) else Held()).name == 0 })
+  d.code.room.push(&l.memory, Held())
+  if is_written { return }
+  for k in 0..end {
+    let one = l.memory.get(k) else { break }
+    d.code.room.push(&l.memory, one)
+  }
 }
 
 // The rows of [Learned.memory] from the last write on.

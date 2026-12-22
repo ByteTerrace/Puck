@@ -18,6 +18,7 @@ import Gains
 import Learned
 import Numbers
 import Pir
+import Places
 import Records
 
 const nowhere: u32 = Pir.nowhere
@@ -49,10 +50,14 @@ export struct Loop {
   extra: i256 in 0..=1 = 0              /// and 1 if it reaches that.
   is_indexed: bool = false     /// Whether both of those are numbers.
   narrows: bool = false        /// Whether the end has a name that never changes, of which a turn says something.
+  walks: Places.Seen = Places.Seen()  /// What it goes over, if it does not only count,
+  over_again: u32 = nowhere    /// or the node that says so, if each turn works that out again,
+  each: u32 = 0                /// and what an element is called.
   // Of one that asks.
   asks: u32 = nowhere          /// Its condition.
   count: u32 = nowhere         /// The local that holds how many turns it took.
   over: u32 = nowhere          /// The local that says whether it took too many, if there is something to do about it.
+  known: u32 = 0               /// How many rows of [Learned.Learned.memory] there were in front of it.
 }
 
 positional fn local(c: &Checking.Checking, loop_: &Loop, nth: u32) -> Checking.Local {

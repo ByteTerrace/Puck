@@ -106,6 +106,12 @@ positional fn literal(c: &Checking.Checking, node: u32) -> Checking.Found {
   let suffix = text[length(digits)..length(text)]
   let kind: Kinds.Kind = Kinds.named(text = suffix) else .none
   let after = c.draft.here()
+  if (text[0] else 0) == '\'' {
+    // Of a character the tokens keep the number that it is, as text.
+    var number: i256 = 0
+    for digit in c.tree.tokens.value(token) { number = clamp(number, 0, 255) * 10 + digit - '0' }
+    return c.number(.none, number, after)
+  }
   let is_hex = length(digits) > 1 and digits[1] == 'x'
   var value: i256 = 0
   for byte in if is_hex then digits[2..length(digits)] else digits {
@@ -995,7 +1001,9 @@ positional fn call(c: &Checking.Checking, at: u32, node: u32) -> Checking.Found 
     }
     let found = fitted(&c, c.part(one, 0), param.type)
     if not c.goes_on() { return found }
-    let _ = Records.values(&c, found, param.type.kind != .none)
+    // Loops of the function that is called may end by the length of a part.
+    let is_part = found.fresh and Records.is_view(&c, param.type.type)
+    let _ = Records.values(&c, found, param.type.kind != .none or is_part)
   }
   for param in c.params_of(to.params) { if Places.can_write(&c, param.type.type) { writes = true } }
   if writes { Places.forget(&c) }
@@ -1227,23 +1235,53 @@ positional fn part_of(c: &Checking.Checking, node: u32) -> Checking.Found {
     first.ease = .always
     let _ = c.draft.constant(.u64, 0, c.labels.c)
   }
-  var at = stepped(&c, all, first, low)
-  at = Places.address(&c, at)
-  if all.is_kept { at.ease = .asked }
-  let end = if high == nowhere then all.length else counted(&c, high)
+  let from = c.draft.here()
+  let is_all = first.gives == .number and first.range.low == 0
+  var at = if is_all then all.at else Places.address(&c, stepped(&c, all, first, low))
+  let mark = c.draft.here()
+  var end = if high == nowhere then all.length else counted(&c, high)
   if not c.goes_on() { return end }
   if high != nowhere and not Places.is_inside(&c, end, 0, all.length) {
     let _ = c.unproved("not proved: an end within its view", end, high)
   }
-  if not Places.is_inside(&c, first, 0, end) { let _ = c.unproved("not proved: a part that begins before it ends", first, low) }
-  if not c.goes_on() { return Checking.Found() }
-  if first.gives == .number and end.gives == .number {
-    return Places.view(&c, type, at, c.number(.u64, max(sat(end.range.low - first.range.low), 0), end.after))
+  if not Places.is_inside(&c, first, 0, end) {
+    let _ = c.unproved("not proved: a part that begins before it ends", first, low)
   }
-  if first.gives == .number and first.range.low == 0 { return Places.view(&c, type, at, end) }
-  let begin = if takes_work then first else counted(&c, low)
-  let what = Operators.Made(op = .subtract, range = sizes(&c, first, end, all.length), ease = .early, early = true)
-  return Places.view(&c, type, at, Operators.work(&c, what, end, begin))
+  if not c.goes_on() { return Checking.Found() }
+  var count = Checking.Found()
+  if first.gives == .number and end.gives == .number {
+    count = c.number(.u64, max(sat(end.range.low - first.range.low), 0), end.after)
+  } else if is_all {
+    count = end
+  } else {
+    let more = if high == nowhere then nowhere else beyond(&c, first, high)
+    if more != nowhere {
+      c.draft.cut(mark)
+      count = counted(&c, more)
+    } else {
+      let begin = if takes_work then first else counted(&c, low)
+      let range = sizes(&c, first, end, all.length)
+      let what = Operators.Made(op = .subtract, range = range, ease = .early, early = true)
+      count = Operators.work(&c, what, end, begin)
+    }
+  }
+  return Places.view(&c, type, at, count, all.is_kept or takes_work)
+}
+
+// What is added to [first] in the sum [node], or [nowhere] if it is no such sum: the `n` of `v[i..i + n]`.
+positional fn beyond(c: &Checking.Checking, first: Checking.Found, node: u32) -> u32 {
+  let sum = ungrouped(&c, node)
+  if c.kind(sum) != .Binary or c.own(sum) != "+" { return nowhere }
+  for nth in 0..2 {
+    let from = c.draft.here()
+    let side = counted(&c, c.part(sum, nth))
+    let is_same = Places.is_inside(&c, side, 0, first) and Places.is_inside(&c, first, 0, side)
+    c.draft.cut(from)
+    let other = c.part(sum, 1 - nth)
+    let has_name = not any(for at in other..max(other, c.tree.node(other).next) { c.kind(at) == .Invoke })
+    if is_same and has_name and c.goes_on() { return other }
+  }
+  return nowhere
 }
 
 // How many elements lie from [first] to before [end], of a view that has [length].
@@ -1261,10 +1299,8 @@ positional fn sizes(
 
 // Text, whose bytes lie in the module.
 positional fn quoted(c: &Checking.Checking, node: u32) -> Checking.Found {
-  let whole = c.word(node, 0)
-  if any(for byte in whole { byte == '\\' }) { return never(&c, "text with escapes", node) }
   if c.function == nowhere { return never(&c, "constants of several numbers", node) }
-  let bytes = whole[1..max(1, sat(length(whole) - 1))] else ""
+  let bytes = c.tree.tokens.value(c.tree.node(node).first)
   let from = c.module.data.count
   c.kept.push_all(&c.module.data, bytes)
   let row = Pir.Step(op = .address, symbol = text(&c, from, true))
@@ -1273,7 +1309,7 @@ positional fn quoted(c: &Checking.Checking, node: u32) -> Checking.Found {
   let own = &c.functions.items[c.function] else { return at }
   own.effect = Pir.Effect(u8(own.effect) | u8(Pir.Effect.sim)) else .sim
   let type = c.entered(Types.Type(form = .view, of = c.plain(.u8)))
-  return Places.view(&c, type, at, c.number(.u64, length(bytes), c.draft.here()))
+  return Places.view(&c, type, at, c.number(.u64, length(bytes), c.draft.here()), false)
 }
 
 // `stack([T; n])`: zeroed room in the frame of the function.
@@ -1294,7 +1330,7 @@ positional fn buffer(c: &Checking.Checking, first: u32, node: u32) -> Checking.F
   at.ease = .asked
   let type = c.entered(Types.Type(form = .view, marks = .sized | .writes, of = of.type, count = count))
   if let own = &c.functions.items[c.function] { own.effect = Pir.Effect(u8(own.effect) | u8(Pir.Effect.sim)) else .sim }
-  return Places.view(&c, type, at, at)
+  return Places.view(&c, type, at, at, true)
 }
 
 // What [node] gives to a place of the type [to] that is a view or a reference. A `&` says that it may be written.
@@ -1307,9 +1343,14 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said) -> Check
   let from = c.draft.here()
   var found = located(&c, own)
   if not c.goes_on() { return found }
+  // Whoever says so may only do it with what can be written.
+  let is_view = found.gives == .parts and c.row(found.type).is.form == .view
+  if is_led and is_view and c.row(found.type).is.marks & .writes == .none {
+    return never(&c, "not proved: a view that can be written", node)
+  }
+  if is_led and found.gives == .place and not found.writes { return never(&c, "not proved: a place that can be written", node) }
   if want.form == .reference {
-    let is_name = c.kind(own) == .Name
-    if found.gives != .place or not found.writes or not (is_led or is_name) or c.row(found.type).same != c.row(want.of).same {
+    if found.gives != .place or not found.writes or not is_led or c.row(found.type).same != c.row(want.of).same {
       return never(&c, "not proved: a struct in memory that can be written", node)
     }
     let parts = c.parts.count
@@ -1317,17 +1358,20 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said) -> Check
     return Records.made(&c, to.type, parts)
   }
   if found.gives == .place and c.row(found.type).is.form == .view { found = Places.read(&c, found, from) }
-  if found.type == to.type and found.gives == .parts and not is_led { return found }
+  if found.type == to.type and found.gives == .parts { return found }
+  let was_kept = found.gives == .parts and not Records.is_eager(&c, found)
   let all = Places.seen(&c, kept(&c, found))
   if all.of == 0 or c.row(all.of).same != c.row(want.of).same {
     return never(&c, "not proved: a view of the type of its place", node)
   }
   let writes = want.marks & .writes != .none
-  if (writes or is_led) and not all.at.writes { return never(&c, "not proved: a view that can be written", node) }
+  if writes and not all.at.writes { return never(&c, "not proved: a view that can be written", node) }
   if want.marks & .sized != .none and c.range(all.length) != Bounds.exactly(want.count) {
     return never(&c, "not proved: a view of as many elements", node)
   }
-  return Places.view(&c, to.type, Places.address(&c, all.at), all.length)
+  var made = Places.view(&c, to.type, Places.address(&c, all.at), all.length, was_kept)
+  made.fresh = true
+  return made
 }
 
 /// What [node] gives in a place of the type [to].

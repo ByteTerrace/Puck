@@ -13,6 +13,7 @@
 module Places
 import Bounds
 import Checking
+import Kinds
 import Learned
 import Operators
 import Pir
@@ -45,23 +46,33 @@ export positional fn seen(c: &Checking.Checking, found: Checking.Found) -> Seen 
   return Seen(at = at, length = Records.leaf(&c, found, 1), of = row.of)
 }
 
-/// A view of the type [type] of the [length] elements from the address [at] on.
+/// A view of the type [type] of the [length] elements from the address [at] on. It is [Checking.Found.fresh] unless code
+/// had to run first, for which [is_kept] stands.
 export positional fn view(
   c: &Checking.Checking,
   type: u32,
   at: Checking.Found,
   length: Checking.Found,
+  is_kept: bool,
 ) -> Checking.Found {
   let from = c.parts.count
   c.kept.push(&c.parts, at)
-  if c.row(type).is.marks & .sized == .none { c.kept.push(&c.parts, length) }
-  return Records.whole(&c, Records.made(&c, type, from))
+  if c.row(type).is.marks & .sized == .none {
+    var many = length
+    if many.gives == .number { many.after = c.draft.here() }
+    c.kept.push(&c.parts, many)
+  }
+  var own = Records.made(&c, type, from)
+  own.fresh = not is_kept
+  if is_kept { if let one = &c.parts.items[from] { one.ease = .asked } }
+  return Records.whole(&c, own)
 }
 
 /// Whether [a] and [more] is at most [b].
 export positional fn is_inside(c: &Checking.Checking, a: Checking.Found, more: i256, b: Checking.Found) -> bool {
   if sat(c.range(a).high + more) <= c.range(b).low { return true }
-  return a.gives == .value and b.gives == .value and c.learned.proves(&c.draft, a.value, more, b.value)
+  if a.gives != .value or b.gives != .value { return false }
+  return c.learned.proves(&c.draft, a.value, more, b.value) or c.learned.proves_sum(&c.draft, a.value, more, b.value)
 }
 
 // ---- Places
@@ -294,6 +305,34 @@ export positional fn behind(c: &Checking.Checking, is: Types.Type, length: u32) 
   if is.marks & .sized != .none { return Pir.Param(holds = sat(size * is.count)) }
   return Pir.Param(holds = size, times = length)
 }
+
+/// Whether what [node] does may write to memory, as far as its words say.
+export positional fn may_write(c: &Checking.Checking, node: u32) -> bool {
+  for at in node..max(node, c.tree.node(node).next) {
+    let kind = c.kind(at)
+    if kind == .Assign {
+      var root = c.target(at)
+      while c.kind(root) == .Select bound nowhere { root = c.part(root, 0) }
+      if c.kind(root) != .Name { return true }
+      let what = c.meaning(c.name(c.word(root, 0)))
+      let own = c.locals.get(what.at) else Checking.Local()
+      if what.means == .local and c.row(own.type).is.form != .plain { return true }
+    } else if kind == .Invoke and not is_plain(&c, c.part(at, 0)) {
+      return true
+    }
+  }
+  return false
+}
+
+// Whether what [node] calls only makes a number of others.
+positional fn is_plain(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Name { return false }
+  let text = c.word(node, 0)
+  if Kinds.named(text = text) != none { return true }
+  return any(for one in plain { one == text })
+}
+
+const plain: [[u8]] = ["min", "max", "clamp", "abs", "wrap", "sat", "length"]
 
 /// Forgets what every place holds, since nobody knows what is written.
 export positional fn forget(c: &Checking.Checking) { c.learned.wrote(&c.draft, Learned.Spot(), 0) }

@@ -407,8 +407,8 @@ export positional fn constant(c: &Checking.Checking, found: Checking.Found) -> u
   return c.run(bytes)
 }
 
-// The name of the number at [nth] of a parameter [name] that is several: `p'0`.
-positional fn number_name(c: &Checking.Checking, name: u32, nth: u32) -> u32 {
+/// The name [name] with the number [nth], as the numbers of a parameter that is several have it: `p'0`.
+export positional fn number_name(c: &Checking.Checking, name: u32, nth: u32) -> u32 {
   let line = stack(Texts.Writer)
   line.to = c.kept.many(length(c.names.text(name)) + 11)
   line.write(c.names.text(name))
