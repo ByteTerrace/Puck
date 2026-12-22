@@ -344,7 +344,8 @@ export fn place_round(r: &Round) -> Replaced {
     return code
   }
   let path = round_path(stack([u8; 1024]))
-  if not Cas.move_draft(name = r.draft, path = path) { return .refused }
+  // On Windows only the flush of the move can have failed. Then the round is there, and its files have to stay.
+  if not Cas.move_draft(name = r.draft, path = path) { return if r.is_at(path) then .unsure else .refused }
   // Until it is on the disk for sure, the index stays as it is: a crash could bring back a part of it alone.
   if not Cas.sync_move(path = path, flush = .now) { return .unsure }
   let entries = &r.entries()[0..r.count] else { return .kept }
@@ -356,6 +357,15 @@ export fn place_round(r: &Round) -> Replaced {
   }
   Views.copy(to = Ended(address(ended)).digest, from = digest_of(r.file_of()))
   return .kept
+}
+
+// Returns true if the file at path is r.
+positional fn is_at(r: &Round, path: ptr) -> bool {
+  let file = stack(Texts.Cursor)
+  if Cas.read_file(path = path, most = round_most, to = &file) != .good { return false }
+  let same = file.rest == r.file_of()[..]
+  Cas.drop(file = file.rest)
+  return same
 }
 
 // Returns kept if r can go to its place now.

@@ -476,7 +476,8 @@ export fn draft(bytes: [u8], name: &[u8; 16], flush: Flush) -> bool {
 }
 
 /// Renames the draft `name` to `path`, or deletes it and returns `false` after recording the error. Its bytes are on
-/// the disk, and `sync_move` puts its place there.
+/// the disk, and `sync_move` puts its place there. On Windows the file can be at `path` even after `false`, if only the
+/// flush of the rename failed.
 export fn move_draft(name: [u8; 16], path: ptr) -> bool {
   let from = draft_path(name = name, out = stack([u8; 1024]))
   let renamed = waited(until = waits_until(), get = () { if Os.rename(from = from, to = path) then 1 else 0 })

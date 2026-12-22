@@ -8,10 +8,11 @@ namespace Puck.Laws;
 // with MayBe. Check referenced objects, retention of old files and limits on new unreferenced saves.
 // WatchedOs simulates failures at disk calls. No real power loss, display or replication.
 public static unsafe partial class NodeLaws {
-    // Runs Shoal migration/replay checks, then one round of StoreLife's failing disk across all 17 Fates.
+    // Runs Shoal migration/replay checks, then StoreLife's failing disk across all 17 Fates, each in both ways to flush files
+    // that this system has: their number is odd, so the second round takes the other way.
     public static void SaveLife() {
         Shoal();
-        SaveLife(2026_12_19, 1);
+        SaveLife(2026_12_19, OperatingSystem.IsWindows() ? 1 : 2);
     }
 
     internal static void SaveLife(int seed) => SaveLife(seed, 3);
@@ -144,6 +145,8 @@ public static unsafe partial class NodeLaws {
         // The disk step that cuts a start short, or 0, and how many were.
         int cut, cuts, lies;
         bool starts, lied;
+        // Whether all files of a save wait for the disk together. If not, each is flushed by itself, as on Windows.
+        bool joined;
         // Saves that a power cut can still take, and whether their bytes were synced before the rename.
         readonly Dictionary<Digest, bool> unsettled = [];
         readonly HashSet<Digest> made = [];
@@ -245,7 +248,9 @@ public static unsafe partial class NodeLaws {
             if (old != last) before = old;      // The run before was killed before it could tell.
             told = $"seed {seed}, run {run}, {fate}";
             using var host = h = new NodeHost(Product, MappedModules.Headless.Value.Node.Products.Concat(Slices.First.Products).Concat(Slices.Constant.Products), store: store, disk: Step);
-            if (run % 2 == 0 && !OperatingSystem.IsWindows()) h.EnterStore();  // Windows has no wait for many files, and a store cannot go while this process has joined it.
+            // Windows has no wait for many files, and a store cannot go while this process has joined it.
+            joined = run % 2 == 0 && !OperatingSystem.IsWindows();
+            if (joined) h.EnterStore();
             Launch();
             started = last;
             for (var w = 0; w < 2; w++) {
@@ -402,6 +407,7 @@ public static unsafe partial class NodeLaws {
             h.Digest($"worlds[{w}]/chain"), Running(h, w), h.Fingerprint($"worlds[{w}]/hash"), default);
 
         uint Step(string what, string path, string to) {
+            if (what == "moved" && joined) return 0;
             if (fate == "a slow save across an update" && what == "write" && copying == 0 && h.Now >= Second + Minute) {
                 (held[0], held[1], copying) = (AtTick(0), AtTick(1), h.Now);
                 var edit = Slices.Constant.Worlds.Single().Plan.Hash;

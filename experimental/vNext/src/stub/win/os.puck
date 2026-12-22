@@ -237,7 +237,8 @@ export fn close(file: u64) { CloseHandle(handle = ptr(file)) }
 // FILE_RENAME_INFO.
 struct Renaming { replaces: u64 folder: ptr bytes: u32 name: [u16; 1024] }
 
-/// Renames `from` over `to` and flushes, returning `false` on failure. Fails if another process holds `to` open.
+/// Renames `from` over `to` and flushes, returning `false` on failure, also if the file is at `to` and only the flush
+/// failed. Fails if another process holds `to` open.
 export fn rename(from: ptr, to: ptr) -> bool {
   // FileRenameInfo works across Windows filesystems. The flush makes the rename durable; write-through covers a writer
   // that dies before the flush.
