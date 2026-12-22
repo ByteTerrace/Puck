@@ -52,13 +52,20 @@ sealed partial class Runs {
         }
     }
 
-    public void Hear(string line) {
-        if (Answer().Match(line) is not { Success: true, Groups: var g }) return;
+    /// <summary>Returns whether the node runs the plan of <paramref name="world"/> that it was given last.</summary>
+    public bool Current(string world) {
+        lock (known) return running.TryGetValue(world, out var now) && given.GetValueOrDefault(world) == Name(now);
+    }
+
+    /// <summary>Takes a line of the node. Returns the world if it says that the family runs another plan now.</summary>
+    public WorldProduct? Hear(string line) {
+        if (Answer().Match(line) is not { Success: true, Groups: var g }) return null;
         lock (known) {
             var key = (g[1].Value, g[2].Value);
-            if (g[3].Value == "accepted" && known.TryGetValue(key, out var w)) running[w.World] = w;
+            var now = g[3].Value == "accepted" && known.TryGetValue(key, out var w) && running.GetValueOrDefault(w.World) != w ? running[w.World] = w : null;
             open.Remove(key);
             Monitor.PulseAll(known);
+            return now;
         }
     }
 

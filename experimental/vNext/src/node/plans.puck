@@ -36,6 +36,7 @@ export struct Plan {
   worlds: u32 retiring: u32
   entry: u32 run: u32
   simulation: [u8] presentation: [u8]
+  before: [u8]         /// digest of the plan that this one was composed against, or zeros
   programs: [u8] program_count: u32
   pools: [u8] pool_count: u32
   spare: ptr spare_bytes: u64    // Remaining bump-allocated index storage.
@@ -374,6 +375,7 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   }
   var last: [u8] = ""
 
+  p.before = digest(r = &r)
   p.program_count = r.entries()
   p.programs = r.rest
   for i in 0..p.program_count {

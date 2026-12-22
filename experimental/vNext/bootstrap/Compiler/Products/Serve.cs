@@ -107,13 +107,12 @@ public static class Files {
     /// <summary>Writes missing objects by digest (default <c>o/</c>, <c>spec/channel.md §4</c>), then optionally publishes plan hashes under <c>w/</c>. Each rename is atomic separately.</summary>
     public static void Write(string directory, Compiled c, string folder = "o", bool publish = true) {
         foreach (var (hash, bytes) in c.Products) Put(Path.Combine(directory, folder), bytes, hash);
-        if (publish && c.Worlds.Count > 0) {
-            var worlds = Directory.CreateDirectory(Path.Combine(directory, "w")).FullName;
-            foreach (var w in c.Worlds) {
-                Whole(Path.Combine(worlds, w.World), Encoding.ASCII.GetBytes(w.Plan.Hash + "\n"));
-            }
-        }
+        if (publish) foreach (var w in c.Worlds) Head(directory, w);
     }
+
+    /// <summary>Writes the plan hash of a world under <c>w/</c>, where <see cref="Load"/> finds it.</summary>
+    internal static void Head(string directory, WorldProduct world) =>
+        Whole(Path.Combine(Directory.CreateDirectory(Path.Combine(directory, "w")).FullName, world.World), Encoding.ASCII.GetBytes(world.Plan.Hash + "\n"));
 
     /// <summary>Writes <paramref name="bytes"/> under its content digest if not already present.</summary>
     internal static void Put(string objects, byte[] bytes, Digest? hash = null) {
@@ -169,12 +168,12 @@ public static class Files {
     }
 
     /// <summary>Loads the plan and layouts for <paramref name="world"/>, returning null only for a missing head. Object reads and decoding can fail.</summary>
-    public static WorldProduct? Load(string directory, string world) {
+    public static WorldProduct? Load(string directory, string world, string folder = "o") {
         var head = Path.Combine(directory, "w", world);
         if (!File.Exists(head)) {
             return null;
         }
-        return LoadPlan(Path.Combine(directory, "o"), world, File.ReadAllText(head).Trim());
+        return LoadPlan(Path.Combine(directory, folder), world, File.ReadAllText(head).Trim());
     }
 
     internal static WorldProduct LoadPlan(string objects, string world, string name) {

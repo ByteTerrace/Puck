@@ -231,9 +231,13 @@ a world that is asleep, however many there are.
 The next question with its key wakes it. It goes on from its last tick, with the first
 instant after the question, whether it was still in memory or not, so its own ticks tell
 it nothing of how long it slept. Its place as an asker of others can have gone to another
-world meanwhile. It takes the plan of today as a world of the boot does. As long as it
+world meanwhile. It takes the plan of today as a world of the boot does, one
+[edit after the other](plan.md#6-migration-programs) if it slept through several. As long as it
 cannot, it runs on the plan that it has, and the edits of the others do not wait for it.
 If the others fell back to the save before (§4) and it was saved after that, it does too.
+If its own newest save is damaged, it goes on from the one before. The others cannot go back
+with it as they do at a launch, so they keep the answers that it gave after that. If both are
+damaged, it does not start, its questions wait, and its entry stays for the day the files are back.
 
 ### Handing a thing over
 
