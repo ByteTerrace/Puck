@@ -1,7 +1,9 @@
 /// Numbers for names. Every name that a module says, or that the checker gives to a value, has one, so that what is
 /// known by a name lies in a list at that number.
 module Names
+import Arenas
 import Growable
+import Hashes
 import Indexes
 import Lists
 import Memory
@@ -12,10 +14,11 @@ export struct Names {
   index: Indexes.Index
 }
 
-/// The number that no name has: the source had no room for one more.
+/// The number that no name has: the source had no memory for one more.
 export const nowhere: u32 = greatest(u32)
 
-/// The number of the name [text], which stays readable for as long as these do, or [nowhere] if [from] has no room.
+/// The number of the name [text], which stays readable for as long as these do, or [nowhere] if [from] has no memory.
+/// The names are then as they were.
 export positional fn number(n: &Names, text: [u8], from: &Memory.Source) -> u32 {
   let next: u32 in 0..=Indexes.most = n.texts.count else { return nowhere }
   let found = Growable.find_or_insert_text(
@@ -27,8 +30,21 @@ export positional fn number(n: &Names, text: [u8], from: &Memory.Source) -> u32 
     },
     from = &from,
   ) else { return nowhere }
-  if found == next and not Growable.push(to = &n.texts, item = text, from = &from) { return nowhere }
+  if found == next and not Growable.push(to = &n.texts, item = text, from = &from) {
+    // A number without a text would be given again, to another name.
+    let _ = n.index.remove(hash = (seed) { Hashes.of_text(text = text, seed = seed) }, same = (k) { k == next })
+    return nowhere
+  }
   return found
+}
+
+example {
+  // Memory for the 16 slots of the index, and for no text.
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 136]))
+  let names = stack(Names)
+  names.number("first", &arena.source) == nowhere
+  length(names.index.slots) == 16 and names.index.count == 0
 }
 
 /// The name with [number].

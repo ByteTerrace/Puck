@@ -6,7 +6,7 @@
 ///     let idle = count(for it in units.used() where it.owner == 0)
 ///
 /// Where a list should take more memory by itself, call the functions of the module Growable on it. Things that wait in
-/// line are a queue (Queues), and what comes and goes in a state is a population.
+/// line are a ring (Rings) or, in a state, a queue (Queues), and what comes and goes in a state is a population.
 module Lists
 import Chance
 
@@ -23,7 +23,8 @@ import Chance
 /// no more than it was given, the same on every machine. A list holds a view and so lies outside the state: what it
 /// holds is not saved.
 export struct List {
-  /// The memory of the list, as long as its capacity. The list is the first [count] of them.
+  /// The memory of the list, as long as its capacity. The list is the first [count] of them. For [Growable] it must be
+  /// empty or come from the source that the list grows from, so never a `stack` array.
   items: &[T]
   /// How many elements the list holds.
   count: u32 = 0
