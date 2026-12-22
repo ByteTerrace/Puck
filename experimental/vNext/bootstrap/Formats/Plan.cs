@@ -50,7 +50,15 @@ public sealed record Block(string Key, Seq<string> Was, Digest Layout, uint Offs
 }
 
 public sealed record Copy(uint From, uint To, uint Length);
-public sealed record Seat(string Key, Digest Layout, uint Offset);
+/// <summary>A place in <c>_world</c> for what the devices of players give (<c>spec/input.md §7</c>).</summary>
+/// <param name="Places">Number of optional records, or 0 for one that is always there.</param>
+/// <param name="Record">Layout of the record that one player gives.</param>
+/// <param name="Players">Offset in <c>_world</c> of a <c>u64</c> for each place, which says who has it.</param>
+/// <param name="From">Index of the answer whose askers bring their players here, or <see cref="Block.None"/>.</param>
+/// <param name="Taken">Offset in the optional answer of the byte that is zero if the player stays with the asker: the <c>bool</c>, or the tag of the optional value.</param>
+public sealed record Seat(string Key, Digest Layout, uint Offset, uint Places, Digest Record, uint Players, uint From, uint Taken) {
+    public uint Count => Math.Max(Places, 1);
+}
 /// <summary>Reads the export <paramref name="Source"/> of another world into an optional record of <paramref name="Size"/> bytes.</summary>
 public sealed record Port(string Key, Digest Layout, uint Offset, uint Size, string Source) {
     /// <summary>Returns the end, from the port's offset, of its optional record of this size and alignment (<c>spec/input.md §5</c>).</summary>
@@ -208,7 +216,7 @@ public sealed record Plan(
         Copies(w, PrevCopies);
         w.U32(Seats.Count);
         foreach (var s in Seats) {
-            w.Str(s.Key).D(s.Layout).U32(s.Offset);
+            w.Str(s.Key).D(s.Layout).U32(s.Offset).U32(s.Places).D(s.Record).U32(s.Players).U32(s.From).U32(s.Taken);
         }
         w.U32(Ports.Count);
         foreach (var p in Ports) {
@@ -321,7 +329,7 @@ public sealed record Plan(
         var seats = new List<Seat>();
         var nSeats = Count(ref r, "seats");
         for (var i = 0; i < nSeats; i++) {
-            seats.Add(new Seat(r.Str("seat key", "PLN99"), r.D("seat layout"), r.U32("seat offset")));
+            seats.Add(new Seat(r.Str("seat key", "PLN99"), r.D("seat layout"), r.U32("seat offset"), r.U32("seat places"), r.D("seat record"), r.U32("seat players"), r.U32("seat function"), r.U32("seat taken")));
         }
         var ports = new List<Port>();
         var nPorts = Count(ref r, "ports");
@@ -486,7 +494,8 @@ public sealed record Plan(
             Require.That((ulong)c.From + c.Length <= ArenaSize && c.To >= world.Offset && (ulong)c.To + c.Length <= (ulong)world.Offset + world.Size, "PLN08", $"Previous-state copy ({c.From} -> {c.To}, {c.Length} {(c.Length == 1 ? "byte" : "bytes")}) exceeds the arena or `_world` block. Compose the plan again.");
         }
         foreach (var s in Seats) {
-            Require.That(s.Offset < world.Size, "PLN08", $"Seat `{s.Key}` offset {s.Offset} is outside the {world.Size}-byte `_world` block. Compose the plan again.");
+            Require.That(s.Offset < world.Size && s.Players + 8UL * s.Count <= world.Size, "PLN08", $"Seat `{s.Key}` offset {s.Offset} is outside the {world.Size}-byte `_world` block. Compose the plan again.");
+            Require.That(s.From == Block.None || (s.From < Answers.Count && Answers[(int)s.From] is { Later: false } a && a.Askers == s.Count && Seats.Count(x => x.From == s.From) == 1), "PLN16", $"Seat `{s.Key}` does not have a place for each asker of answer {s.From}, or is not its only seat. Compose the plan again.");
         }
         foreach (var c in PresentFields) {
             Require.That((ulong)c.From + c.Length <= ArenaSize && (ulong)c.To + c.Length <= PresentSize, "PLN08", $"Present field copy ({c.From} -> {c.To}, {c.Length} {(c.Length == 1 ? "byte" : "bytes")}) exceeds the {ArenaSize}-byte arena or {PresentSize}-byte present block. Compose the plan again.");
