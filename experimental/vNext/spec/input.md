@@ -222,8 +222,8 @@ SHA-256(tag("puck.keyed.v1") ‖ key)
 The first question with a key starts its world as `new` does. This world stays after
 the answer. The asker keeps no route to it: the question names it.
 
-Once no question to it has been open for 10 s of play (`quiet` of its checkpoint counts
-the ticks) and it waits for no answer itself, the world rests: it ticks no more. The next
+Once no question to it has been open for as long as its family says (`for 300 seconds` behind
+the key, 60 s without it; `quiet` of its checkpoint counts the ticks) and it waits for no answer itself, the world rests: it ticks no more. The next
 save marks it as asleep in the [index](release.md#4-the-install-record-and-the-selector),
 and then the node gives back its memory and its place in the table. A launch does not run
 a world that is asleep, however many there are.

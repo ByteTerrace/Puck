@@ -1,4 +1,5 @@
-// A world for each party that has gone to a dungeon: `by` in the head of a world. Two askers of one party meet there.
+// A world for each party that has gone to a dungeon: `by` in the head of a world. Two askers of one party meet there. It
+// runs on for five minutes after the last question.
 module Dungeon
 
 export state { cleared: u32 = 0 }
@@ -15,7 +16,7 @@ export script rest(who: asker in 0..8, party: u32) -> u32 {
   return cleared
 }
 
-world dungeon by party {
+world dungeon by party for 300 seconds {
   rate 60
   Dungeon()
   export clear = Dungeon.clear

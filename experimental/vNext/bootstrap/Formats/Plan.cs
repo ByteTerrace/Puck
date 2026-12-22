@@ -131,6 +131,8 @@ public sealed record Plan(
     public Seq<Ask> Asks { get; init; } = Seq<Ask>.Empty;
     /// <summary>Gets the functions that other worlds ask of this one, sorted by key.</summary>
     public Seq<Answer> Answers { get; init; } = Seq<Answer>.Empty;
+    /// <summary>Gets for how many seconds of play a world with a key runs on after the last question to it, or 0 for a world without one.</summary>
+    public uint Rest { get; init; }
     /// <summary>Gets the plan that this one was composed against, or <see cref="Digest.Zero"/>. A world that slept through several edits goes from one to the next.</summary>
     public Digest Before { get; init; } = Digest.Zero;
     /// <summary>Gets the SPIR-V frame program digest, or <see cref="Digest.Zero"/> if the world has no frame.</summary>
@@ -224,7 +226,7 @@ public sealed record Plan(
         foreach (var a in Answers) {
             w.Str(a.Key).D(a.Question).D(a.Reply).U32(a.Block).U32(a.Ordinal).U16((int)a.Askers).U16(a.Later ? 1 : 0).U32(a.Offset).U32(a.Stride).U32(a.AnswerAt);
         }
-        w.D(Before).U32(Migrations.Count);
+        w.U32(Rest).D(Before).U32(Migrations.Count);
         foreach (var m in Migrations) {
             w.D(m.From);
             w.Bytes(m.Program.ToArray());
@@ -340,6 +342,7 @@ public sealed record Plan(
             answers[i] = new Answer(r.Str("answer key", "PLN99"), r.D("question layout"), r.D("answer layout"), r.U32("answer block"), r.U32("answer ordinal"), r.U16("askers"), Flag(ref r, "whether an answer comes later"), r.U32("answer rows"), r.U32("answer row stride"), r.U32("answer offset"));
         }
         var migrations = new List<MigrationEntry>();
+        var rest = r.U32("rest");
         var before = r.D("plan before");
         var nMig = Count(ref r, "migrations");
         for (var i = 0; i < nMig; i++) {
@@ -362,7 +365,7 @@ public sealed record Plan(
         };
         r.End("PLN99");
         var plan = new Plan((PlanKind)kind, (PlanOs)os, family, rate, arena, entry, run, code.ToArray(), blocks.ToArray(), schedule, prev,
-            seats.ToArray(), ports.ToArray(), exports.ToArray(), migrations.ToArray(), pSize, fields, frames.ToArray(), budget) { Asks = asks, Answers = answers, Before = before };
+            seats.ToArray(), ports.ToArray(), exports.ToArray(), migrations.ToArray(), pSize, fields, frames.ToArray(), budget) { Asks = asks, Answers = answers, Rest = rest, Before = before };
         plan.Validate();
         var again = plan.Encode();
         if (!again.AsSpan().SequenceEqual(bytes)) {

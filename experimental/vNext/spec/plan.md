@@ -103,6 +103,8 @@ u32 n   asks                {str key, D question layout, D answer layout, u32 of
 u32 n   answers             {str key, D question layout, D answer layout, u32 block, u32 ordinal, u16 askers,
                              u16 later (1 for a script, which answers when it returns), u32 offset,
                              u32 stride, u32 answer at}, sorted by key; one row of `stride` bytes for each asker (PLN16)
+u32     rest                seconds of play that a world with a key runs on after the last question to it,
+                             or 0 without a key ([`for`](lang.md))
 D       before              the plan that this one was composed against, or zero (§6)
 u32 n   migrations          {D from (predecessor arena digest), u32 n, ops[n] (§6)}, sorted by 'from'
 ```

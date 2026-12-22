@@ -176,7 +176,7 @@ W012 A world that calls an interface instantiates exactly one module that implem
 W013 A world runs no `raw` module, and a node entry runs only the raw modules it allows.
 W014 An owner input binds an earlier instance of the module it names, never the instance itself or a later one.
 W015 A world that a port starts with `new` lives for one question, and only that port and the worlds that it starts name it.
-W016 The functions that a world such as `world dungeon by party` exports take its key, all with one type, and other worlds reach it only with questions.
+W016 The functions that a world such as `world dungeon by party` exports take its key, all with one type, and other worlds reach it only with questions. Behind the key `for 300 seconds` says how long one runs on after the last question.
 X001.order Put `property` and `example` in any order before `workload`.
 X001.owner Tests follow a function, `tick` or `begin`.
 X001.property Call `property(...)` after its `property` block.
