@@ -59,6 +59,7 @@ export struct Code {
   numbers: Lists.List(u128)
   names: Lists.List(u8)
   twins: Lists.List(u32)         /// The region that a copy of each region is.
+  stands: Lists.List(u32)        /// What [replace] put in the place of each value, or [Pir.nowhere].
   turn: u32
   copies: u32                    /// How many names were given by number.
   changed: bool
@@ -233,6 +234,13 @@ export positional fn set_reads(c: &Code, at: u32, operands: [u32]) {
   c.changed = true
 }
 
+/// Has [region] start with `params`.
+export positional fn set_params(c: &Code, region: u32, params: [u32]) {
+  let span = c.list(params)
+  let row = &c.regions.items[region] else { return }
+  row.params = span
+}
+
 /// Has the step `at` define `results`.
 export positional fn set_gives(c: &Code, at: u32, results: [u32]) {
   let span = c.list(results)
@@ -278,6 +286,28 @@ export positional fn remove(c: &Code, number: u32) {
 export positional fn move(c: &Code, number: u32, at: u32) {
   c.remove(number)
   c.link(number, at, c.place(at).region)
+}
+
+/// Moves all steps of [region] before the step `at`.
+export positional fn splice(c: &Code, region: u32, at: u32) {
+  while c.ends(region).first != nowhere bound nowhere { c.move(c.ends(region).first, at) }
+}
+
+/// Has `now` stand for `value` from here on: [settle] puts it in the place of that.
+export positional fn replace(c: &Code, value: u32, now: u32) {
+  while c.stands.count <= value and not c.room.full bound nowhere { let _ = put(&c.stands, nowhere, &c.room) }
+  let _ = c.stands.set(index = value, item = now)
+}
+
+/// Has the step `at` read what stands for its operands.
+export positional fn settle(c: &Code, at: u32) {
+  let span = c.step(at).operands
+  for k in 0..span.count {
+    let place = u64(span.at) + k
+    var value = c.operands.items[place] else { return }
+    while (c.stands.get(value) else nowhere) != nowhere bound nowhere { value = c.stands.get(value) else nowhere }
+    c.operands.items[place] = value else { return }
+  }
 }
 
 /// A way through [region] and all regions within.
@@ -547,6 +577,7 @@ export positional fn forget(c: &Code, to: &Written) {
   empty(&c.numbers)
   empty(&c.names)
   empty(&c.twins)
+  empty(&c.stands)
   empty(&to.steps)
   empty(&to.values)
   empty(&to.regions)

@@ -46,17 +46,19 @@ static class ArgumentRanges {
     static bool Told(Function f) => f.Stage == Stage.None && f.Inbound == Convention.Puck && f.Params.Any(p => Counts(p.Type));
 
     static Function Told(Function f, Range[] ranges) {
-        var (proofs, now) = (new List<Instr>(), new Dictionary<string, Value>(StringComparer.Ordinal));
+        var (proofs, now) = (new List<Instr>(), new Dictionary<string, Prove>(StringComparer.Ordinal));
         foreach (var (p, r) in f.Params.Zip(ranges)) {
             // The length of a view stays the parameter that the view names (Function.Holds).
             if (!Counts(p.Type) || r.IsEmpty || Range.Of(p.Type).Within(r) || f.Holds.Any(h => h.Times == p)) continue;
             var told = new Value(p.Name + "'given", p.Type);
-            proofs.Add(new Prove(told, p, r.Low, r.High, r.ExcludesZero));
-            now.Add(p.Name, told);
+            now.Add(p.Name, new Prove(told, p, r.Low, r.High, r.ExcludesZero));
+            proofs.Add(now[p.Name]);
         }
         if (proofs.Count == 0) return f;
-        Value Of(Value v) => now.GetValueOrDefault(v.Name, v);
-        Region Region(Region r) => r with { Body = r.Body.Select(i => Rewrite.Map(i, Of, v => v, Region)).ToArray() };
+        Value Of(Value v) => now.TryGetValue(v.Name, out var told) ? told.Result : v;
+        // A branch that no call takes may claim the opposite of what all calls hand over. There the parameter stays as nothing is known of it.
+        bool Never(Instr i) => i is Prove p && now.TryGetValue(p.A.Name, out var told) && (p.High < told.Low || p.Low > told.High || p.NotZero && told.Low == 0 && told.High == 0);
+        Region Region(Region r) => r with { Body = r.Body.Select(i => Never(i) ? i : Rewrite.Map(i, Of, v => v, Region)).ToArray() };
         return f with { Body = f.Body with { Body = proofs.Concat(Region(f.Body).Body).ToArray() } };
     }
 }

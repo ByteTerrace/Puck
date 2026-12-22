@@ -244,9 +244,8 @@ public sealed partial class Selector {
 
     /// <summary>PIR passes that <see cref="Passed"/> runs over each function, in this order. Each result is PIR that the interpreter can run.</summary>
     public static readonly (string Name, Func<Module, Function, Asking, Function> Run)[] Passes = [
-        ("Carried", (_, f, _) => Rows.Carried(f)), ("Unroll", (_, f, _) => Unroll.Fully(f)), ("Abreast", (m, f, _) => Abreast.Run(m, f)),
-        ("Twice", (_, f, _) => Unroll.ByTwo(f)), ("Exits", (_, f, _) => Rows.Threaded(f)), ("Deposits", (_, f, tier) => Deposits.Run(f, tier)),
-        ("Values", (m, f, _) => Values.Run(m, f)), ("Grouped", (_, f, tier) => Rows.Grouped(f, tier)),
+        ("Unrolled", (_, f, _) => Rows.Unrolled(f)), ("Abreast", (m, f, _) => Abreast.Run(m, f)),
+        ("Threaded", (_, f, tier) => Rows.Threaded(f, tier)), ("Values", (m, f, _) => Values.Run(m, f)), ("Grouped", (_, f, tier) => Rows.Grouped(f, tier)),
     ];
 
     /// <summary>Runs lane carrying, unrolling, byte lanes, jump threading, choices without a branch, value numbering, regrouping, lane windows and tables of vector logic on <paramref name="f"/>. Only here may code come to depend on the target.</summary>

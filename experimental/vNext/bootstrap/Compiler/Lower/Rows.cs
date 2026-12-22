@@ -6,9 +6,9 @@ using Puck.Pir;
 
 namespace Puck.Compiler;
 
-/// <summary><c>Front.Passes</c>. They run in this order.</summary>
+/// <summary><c>Front.Passes</c>, which says in which order they run.</summary>
 [Flags]
-public enum Passes : uint { Carry = 1, Thread = 2, Choose = 4, Group = 8, Widen = 16, Tabulate = 32, Tables = 64 }
+public enum Passes : uint { Carry = 1, Thread = 2, Choose = 4, Group = 8, Widen = 16, Tabulate = 32, Tables = 64, Unroll = 128, Pair = 256, Deposit = 512 }
 
 /// <summary>A function as the rows of <c>Pir</c>, for the passes that <c>src/compiler</c> holds, and what they make of it as a function again.</summary>
 public sealed unsafe class Rows {
@@ -41,6 +41,7 @@ public sealed unsafe class Rows {
         public ulong Start;
         public Passes Which;
         [MarshalAs(UnmanagedType.I1)] public bool Changed, FindsTables;
+        public uint Way;
     }
 
     /// <summary>Where the passes of this thread work.</summary>
@@ -50,10 +51,10 @@ public sealed unsafe class Rows {
     /// Runs passes over <paramref name="f"/>, which comes back itself if they change nothing. Says too whether <see cref="Passes.Tabulate"/> finds something to do, which it does only with
     /// <see cref="Passes.Tables"/>. A compiler whose seed is from before the passes leaves the function as it is.
     /// </summary>
-    public static (Function Made, bool FindsTables) Passed(Function f, Passes which) {
+    public static (Function Made, bool FindsTables) Passed(Function f, Passes which, uint way = 0) {
         if (Front.Passed(null)) return (f, false);
         var rows = new Rows(f);
-        Passing job = new() { Which = which, Worked = worked.Worked, Start = worked.Start };
+        Passing job = new() { Which = which, Way = way, Worked = worked.Worked, Start = worked.Start };
         fixed (Stage* steps = CollectionsMarshal.AsSpan(rows.Steps))
         fixed (Held* values = CollectionsMarshal.AsSpan(rows.Values))
         fixed (Part* regions = CollectionsMarshal.AsSpan(rows.Regions))
@@ -70,11 +71,25 @@ public sealed unsafe class Rows {
 
     static Function Passed(Function f, Passes which, Func<Instr, bool> any) => Rewrite.All(f.Body).Any(any) ? Passed(f, which).Made : f;
 
-    /// <summary>Carries the vectors of loops lane by lane (<c>Regions.carry</c>).</summary>
-    public static Function Carried(Function f) => Passed(f, Passes.Carry, i => i is Loop l && l.Body.Params.Any(p => p.Type.IsVector));
+    /// <summary>Carries the vectors of loops lane by lane and writes out short loops (<c>Regions.carry</c>, <c>Loops.unroll</c>).</summary>
+    public static Function Unrolled(Function f) => Passed(f, Passes.Carry | Passes.Unroll, i => i is Loop);
 
-    /// <summary>Joins branches of which one decides the other, and turns short ones into choices (<c>Regions.thread</c>, <c>Regions.choose</c>).</summary>
-    public static Function Threaded(Function f) => Passed(f, Passes.Thread | Passes.Choose, i => i is If);
+    /// <summary>All that <see cref="Unrolled"/> and <see cref="Threaded"/> write out of the loops of <paramref name="f"/>, to see how large it gets.</summary>
+    public static Function WrittenOut(Function f) => Passed(f, Passes.Unroll | Passes.Pair, i => i is Loop);
+
+    /// <summary>
+    /// Has loops take two turns in one, joins branches of which one decides the other, turns short ones into choices, and does deposits with plain steps where the target has no instructions
+    /// for them that pay (<c>Loops.unroll</c>, <c>Regions.thread</c>, <c>Regions.choose</c>, <c>Deposits.lower</c>).
+    /// </summary>
+    public static Function Threaded(Function f, X64.Asking tier) {
+        var (moves, turns) = (false, false);
+        foreach (var i in Rewrite.All(f.Body)) (moves, turns) = (moves || i is Deposit, turns || i is If or Loop);
+        moves = moves && !tier.Scatters;
+        return moves || turns ? Passed(f, Passes.Pair | Passes.Thread | Passes.Choose | (moves ? Passes.Deposit : 0)).Made : f;
+    }
+
+    /// <summary>Does deposits with plain steps, those with a known mask the <c>Deposits.Way</c> <paramref name="way"/>, or the shortest for 0.</summary>
+    public static Function Deposited(Function f, uint way = 0) => Passed(f, Passes.Deposit, way).Made;
 
     /// <summary>Joins branches of which one decides the other.</summary>
     public static Function Joined(Function f) => Passed(f, Passes.Thread, i => i is If);
@@ -247,7 +262,9 @@ public sealed unsafe class Rows {
             var was = s.Symbol == 0 ? null : rows.instructions[(int)s.Symbol - 1];
             switch (was) {
                 case If x: return x with { Results = gives, Cond = reads[0], Then = Region(s.Region), Else = s.Other == 0 ? null : Region(s.Other) };
-                case Loop l: return l with { Results = gives, Inits = reads, Body = Region(s.Region) };
+                case Loop l:
+                    var turns = l.Bound == 0 ? 1 : (double)s.Number / l.Bound;
+                    return l with { Results = gives, Index = (s.Traits & 2) != 0, Bound = s.Number, Inits = reads, Body = Region(s.Region), Usual = l.Usual * turns };
                 case Yield y: return y with { Values = reads };
                 case Next n: return n with { Values = n.While is null ? reads : reads[..^1], While = n.While is null ? null : reads[^1] };
                 case Binary b: return b with { Result = gives[0], Mode = (Mode)s.Mode, A = reads[0], B = reads[1] };
@@ -263,13 +280,20 @@ public sealed unsafe class Rows {
         Instr New(in Stage s, Seq<Value> gives, Value[] reads) => s.Op switch {
             1 => new Const(gives[0], numbers.Slice((int)s.Extra.At, (int)s.Extra.Count).ToArray()),
             >= 2 and < 16 => new Binary(gives[0], (Arith)(s.Op - 2), (Mode)s.Mode, reads[0], reads[1]),
+            16 or 17 => new MultiplyWide(gives[0], reads[0], reads[1], s.Op == 17),
             22 => new Ternary(gives[0], (byte)s.Number, reads[0], reads[1], reads[2]),
+            >= 30 and < 40 => new Unary(gives[0], (UnaryOp)(s.Op - 30), reads[0]),
+            >= 45 and < 51 => new Compare(gives[0], (Cmp)(s.Op - 45), reads[0], reads[1]),
             52 => new Select(gives[0], reads[0], reads[1], reads[2]),
+            >= 64 and < 70 => new Conversion(gives[0], (ConvertOp)(s.Op - 64), reads[0]),
+            70 => new Prove(gives[0], reads[0], (BigInteger)(Int128)numbers[(int)s.Extra.At], (BigInteger)(Int128)numbers[(int)s.Extra.At + 1], (s.Traits & 16) != 0),
             71 => new Construct(gives[0], reads),
             72 => new Extract(gives[0], reads[0], (int)s.Number),
             74 => new Pir.Load(gives[0], reads[0], (int)s.Number),
             75 => new Pir.Store(reads[0], reads[1], (int)s.Number),
+            92 => new Loop(gives, (s.Traits & 2) != 0, s.Number, reads, Region(s.Region)),
             94 => new Yield(reads),
+            95 => (s.Traits & 1) == 0 ? new Next(reads, null) : new Next(reads[..^1], reads[^1]),
             _ => throw new InvalidOperationException($"a pass made a step of kind {s.Op}, which `Front.Passes.cs` does not read"),
         };
     }

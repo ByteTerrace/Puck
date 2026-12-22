@@ -1,0 +1,472 @@
+/// Does [Pir.Op.deposit] and [Pir.Op.gather] with plain steps, for a processor that runs their instructions in
+/// microcode: Zen 2 takes about four cycles for each set bit of the mask.
+///
+/// A program says which bits it means, and neither how they move nor on which processor. Where the mask is known, each
+/// way that can do it is written and the shortest stays. What is known of the source, and which bits of the result are
+/// read, saves masks. Otherwise a loop moves one bit in each turn.
+module Deposits
+import Bits
+import Edited
+import Integers
+import Kinds
+import Pir
+
+const nowhere: u32 = Pir.nowhere
+const every_bit: u64 = 0xFFFFFFFFFFFFFFFF
+
+/// The ways to move bits under a known mask. [lower] takes the shortest, or only the one that it is told.
+export enum Way: u32 {
+  shortest = 0
+  runs = 1      /// Each run of set bits by itself, with a shift and a mask.
+  steps = 2     /// All bits together, in steps that halve what is left to go ([halve]).
+  product = 3   /// One multiplication for all runs, as chess programs gather a file of a board ([meet]).
+  square = 4    /// The square without carries, which puts a zero behind each bit.
+}
+
+// What is known of a value.
+struct Seen {
+  never: u64 = 0    // The bits that it cannot have.
+  wanted: u64 = 0   // The bits that its readers look at.
+  firm: bool = false    // Whether a reader is more than a conversion that keeps all that the value is proved to be.
+  late: bool = false    // Whether what this step proves is proved of what its readers make of it.
+}
+
+// The steps of one way.
+struct Made { region: u32 like: u32 mark: u32 type: Pir.Type all: u64 count: u32 }
+
+// A value among them: how many cycles it takes, and the bits that it can have.
+struct Term { value: u32 = nowhere ready: u32 = 0 may: u64 = 0 }
+
+// Set bits of a mask next to each other: how many as ones, where they are and where they go.
+struct Run { ones: u64 from: u32 to: u32 }
+
+/// Writes all deposits and gathers in `c` as plain steps, those with a known mask the [Way] `way`. One that this way
+/// cannot do stays.
+export positional fn lower(c: &Edited.Code, way: Way) {
+  let order = c.order(0)
+  if not any(for at in order { is_deposit(c.step(at).op) }) { return }
+  c.copies = 0
+  c.begin()
+  let seen = room([Seen; c.values.count], &c.room.arena.source) else { return }
+  look(&c, order, &seen)
+  for at in order {
+    let step = c.step(at)
+    let claim = c.step(c.maker(c.read_at(at, 0)))
+    let late = step.op == .wrap and claim.op == .prove and (seen[c.read_at(at, 0)] else Seen()).late
+    c.settle(at)
+    if is_deposit(step.op) { place(&c, at, seen, way) }
+    if step.op == .prove and (seen[c.result(at)] else Seen()).late {
+      c.replace(c.result(at), c.read_at(at, 0))
+      c.remove(at)
+    }
+    if late {
+      let result = c.result(at)
+      c.copies = wrap(c.copies + 1)
+      let bare = c.fresh(c.type(result), result, "^bits", c.copies)
+      c.set_gives(at, [bare])
+      let _ = c.add(claim, [bare], [result], c.place(at).after)
+    }
+  }
+}
+
+positional fn is_deposit(op: Pir.Op) -> bool { return op == .deposit or op == .gather }
+
+// ---- What is known
+
+// Finds the bits that each value can have, and then from the end those that are read.
+positional fn look(c: &Edited.Code, order: [u32], seen: &[Seen]) {
+  for at in order {
+    let v = c.result(at)
+    let bits = may_have(&c, at, seen)
+    if v < length(seen) { seen[v].never = ~bits }
+  }
+  for k in 0..length(order) {
+    let at = order[length(order) - 1 - k]
+    let step = c.step(at)
+    let first = c.read_at(at, 0)
+    let type = c.type(c.result(at))
+    var one = Seen(wanted = every_bit, firm = true)
+    if step.op == .wrap and type.lanes == 1 and type.kind.is_integer() {
+      one.wanted = low_ones(8 * type.kind.bytes())
+      let most = one.wanted >> (if type.kind.is_signed() then 1 else 0)
+      let claim = c.step(c.maker(first))
+      one.firm = claim.op != .prove or highest(&c, claim) > most
+    }
+    if step.op == .prove and is_deposit(c.step(c.maker(first)).op) {
+      let own = seen[c.result(at)] else Seen()
+      if not own.firm and length(c.known(c.read_at(c.maker(first), 1))) != 0 {
+        one.wanted = own.wanted
+        if let row = &seen[c.result(at)] { row.late = true }
+      }
+    }
+    for v in c.reads(at) {
+      if v < length(seen) {
+        seen[v].wanted = seen[v].wanted | one.wanted
+        seen[v].firm = seen[v].firm or one.firm
+      }
+    }
+  }
+}
+
+positional fn low_ones(count: u32) -> u64 { return Bits.low_mask(count = min(count, 64)) }
+
+// The greatest number that the step `claim` proves its operand to be, as bits.
+positional fn highest(c: &Edited.Code, claim: Pir.Step) -> u128 {
+  return c.numbers.get(u64(claim.extra.at) + 1) else ~0u128
+}
+
+// The bits that `value` can have, of its lowest 64.
+positional fn bits_of(c: &Edited.Code, value: u32, seen: [Seen]) -> u64 {
+  return low_ones(8 * c.type(value).kind.bytes()) & ~(seen[value] else Seen()).never
+}
+
+// Whether `value` is one whole number without a sign.
+positional fn is_plain(c: &Edited.Code, value: u32) -> bool {
+  let type = c.type(value)
+  return type.lanes == 1 and type.kind.is_integer() and not type.kind.is_signed()
+}
+
+// The bits that the result of the step `at` can have, of its lowest 64.
+positional fn may_have(c: &Edited.Code, at: u32, seen: [Seen]) -> u64 {
+  let step = c.step(at)
+  let first = c.read_at(at, 0)
+  let second = c.read_at(at, 1)
+  if not is_plain(&c, c.result(at)) { return every_bit }
+  if step.op == .constant {
+    let number = c.known(c.result(at))[0] else { return every_bit }
+    return wrap(u64(number))
+  }
+  if not is_plain(&c, first) { return every_bit }
+  let one = bits_of(&c, first, seen)
+  if step.op == .convert or step.op == .wrap { return one }
+  if step.op == .prove { return one & low_ones(128 - lzcnt(highest(&c, step))) }
+  if step.op == .bits_and { return one & bits_of(&c, second, seen) }
+  if step.op == .bits_or or step.op == .bits_xor { return one | bits_of(&c, second, seen) }
+  // What a shift brings down from above the lowest 64 is not known here.
+  let by = c.known(second)[0] else { return every_bit }
+  if step.op == .shift_right and by < 64 and c.type(first).kind.bytes() <= 8 { return one >> by }
+  return every_bit
+}
+
+// ---- Steps
+
+// Writes the deposit or gather `at` as plain steps.
+positional fn place(c: &Edited.Code, at: u32, seen: [Seen], way: Way) {
+  let step = c.step(at)
+  let result = c.result(at)
+  let type = c.type(result)
+  let all = low_ones(8 * type.kind.bytes())
+  let bits = c.read_at(at, 0)
+  let source = Term(value = bits, may = bits_of(&c, bits, seen) & all)
+  let wanted = (seen[result] else Seen()).wanted & all
+  let up = step.op == .deposit
+  var least: u32 = nowhere
+  var best = Term()
+  var region: u32 = 0
+  let known = c.known(c.read_at(at, 1))
+  for k in 1..=4 {
+    if way != .shortest and u32(way) != k { continue }
+    let m = stack(Made)
+    let own = c.region(at)
+    m.region = own
+    m.like = result
+    m.mark = step.mark
+    m.type = type
+    m.all = all
+    var made = Term()
+    if let number = known[0] {
+      let mask = wrap(u64(number)) & all
+      if mask == 0 {
+        made = constant(&c, &m, 0)
+      } else if k == 1 {
+        made = by_runs(&c, &m, source, mask, wanted, up)
+      } else if k == 2 {
+        made = by_steps(&c, &m, source, mask, wanted, up)
+      } else if k == 3 {
+        made = by_product(&c, &m, source, mask, wanted, up)
+      } else if up {
+        made = by_square(&c, &m, source, mask)
+      }
+    } else if k == 1 {
+      made = by_turns(&c, &m, bits, c.read_at(at, 1), up)
+    }
+    // About how long it takes, in quarters of a cycle: four steps begin in one.
+    let cost = wrap(4 * made.ready + m.count)
+    if made.value != nowhere and cost < least {
+      least = cost
+      best = made
+      region = own
+    }
+  }
+  if best.value == nowhere { return }
+  c.splice(region, at)
+  c.replace(result, best.value)
+  c.remove(at)
+}
+
+// A step of `op` that reads `reads` and gives a `type`.
+positional fn write(c: &Edited.Code, m: &Made, step: Pir.Step, reads: [u32], type: Pir.Type) -> u32 {
+  c.copies = wrap(c.copies + 1)
+  let value = c.fresh(type, m.like, "^bits", c.copies)
+  var row = step
+  row.mark = m.mark
+  let _ = c.append(row, reads, [value], m.region)
+  return value
+}
+
+positional fn constant(c: &Edited.Code, m: &Made, number: u64) -> Term {
+  let step = Pir.Step(op = .constant, extra = c.lanes_of(number & m.all, m.type))
+  return Term(value = write(&c, &m, step, c.no_values(), m.type), may = number & m.all)
+}
+
+positional fn both(c: &Edited.Code, m: &Made, op: Pir.Op, a: Term, b: Term) -> Term {
+  let fits = op == .bits_and or op == .bits_or or op == .bits_xor or op == .shift_right
+  let step = Pir.Step(op = op, mode = if fits then .proved else .wrap)
+  let value = write(&c, &m, step, [a.value, b.value], m.type)
+  m.count = wrap(m.count + 1)
+  let may = if op == .bits_and then a.may & b.may else if op == .bits_or then a.may | b.may else m.all
+  return Term(value = value, ready = wrap(max(a.ready, b.ready) + (if op == .multiply then 3 else 1)), may = may)
+}
+
+// `x` moved by `by` bits, up or down.
+positional fn moved(c: &Edited.Code, m: &Made, x: Term, by: u32, up: bool) -> Term {
+  if by == 0 { return x }
+  var made = both(&c, &m, if up then .shift_left else .shift_right, x, constant(&c, &m, by))
+  made.may = shifted(x.may, by, up) & m.all
+  return made
+}
+
+positional fn shifted(bits: u64, by: u32, up: bool) -> u64 {
+  if by >= 64 { return 0 }
+  return if up then wrap(bits << by) else bits >> by
+}
+
+// `x` without the bits outside `mask`, but for those that nobody wants.
+positional fn only(c: &Edited.Code, m: &Made, x: Term, mask: u64, wanted: u64) -> Term {
+  if x.may & wanted & ~mask == 0 { return x }
+  return both(&c, &m, .bits_and, x, constant(&c, &m, mask))
+}
+
+positional fn converted(c: &Edited.Code, m: &Made, op: Pir.Op, x: Term, kind: Kinds.Kind) -> Term {
+  var made = x
+  made.value = write(&c, &m, Pir.Step(op = op), [x.value], Pir.single(kind = kind))
+  return made
+}
+
+// ---- Ways
+
+// The runs of `mask`, from the lowest, and how many.
+positional fn runs_of(mask: u64, up: bool, runs: &[Run; 32]) -> u32 in 0..=32 {
+  var left = mask
+  var below: u32 = 0
+  var count: u32 in 0..=32 = 0
+  while left != 0 and count < 32 bound 32 {
+    let from = tzcnt(left)
+    let ones = low_ones(tzcnt(~shifted(left, from, false)))
+    runs[count] = Run(ones = ones, from = if up then below else from, to = if up then from else below)
+    below = wrap(below + popcount(ones))
+    left = left & ~shifted(ones, from, true)
+    count += 1
+  }
+  return count
+}
+
+positional fn by_runs(c: &Edited.Code, m: &Made, source: Term, mask: u64, wanted: u64, up: bool) -> Term {
+  let runs = stack([Run; 32])
+  let count = runs_of(mask, up, &runs)
+  var whole = Term()
+  for run in runs[0..count] {
+    let part = moved(&c, &m, source, min(wrap(run.to - run.from), wrap(run.from - run.to)), up)
+    let kept = only(&c, &m, part, shifted(run.ones, run.to, true), wanted)
+    whole = if whole.value == nowhere then kept else both(&c, &m, .bits_or, whole, kept)
+  }
+  return whole
+}
+
+// Moves every run to its place at once, a gather to the highest bits that will do and from there down.
+positional fn by_product(c: &Edited.Code, m: &Made, source: Term, mask: u64, wanted: u64, up: bool) -> Term {
+  let runs = stack([Run; 32])
+  let count = runs_of(mask, up, &runs)
+  if count < 2 { return Term() }
+  let ones = low_ones(popcount(mask))
+  // A multiplication cannot move a run down, so the shift is at least the farthest that one has to go.
+  var lowest: u32 = 0
+  if not up { for run in runs[0..count] { lowest = max(lowest, wrap(run.from - run.to)) } }
+  var shift: u32 = if up then 0 else wrap(8 * m.type.kind.bytes() - u32(popcount(mask)))
+  while shift >= lowest bound 65 {
+    let times = meet(runs[0..count], shift, 8 * m.type.kind.bytes())
+    if times != 0 {
+      let clean = only(&c, &m, source, if up then ones else mask, every_bit)
+      let product = both(&c, &m, .multiply, clean, constant(&c, &m, times))
+      return only(&c, &m, moved(&c, &m, product, shift, false), if up then mask else ones, wanted)
+    }
+    if shift == lowest { break }
+    shift = wrap(shift - 1)
+  }
+  return Term()
+}
+
+// The number with one bit for each run that moves all of them to their places and `shift` bits up, or 0 if two of the
+// partial products meet below `width`: they would carry.
+positional fn meet(runs: [Run], shift: u32, width: u32) -> u64 {
+  var times: u64 = 0
+  var taken: u64 = 0
+  for run in runs {
+    let move = wrap(shift + run.to - run.from)
+    if times & shifted(1, move, true) != 0 { return 0 }
+    times = times | shifted(1, move, true)
+    for other in runs {
+      let from = wrap(other.from + move)
+      let bits = if from < width then shifted(other.ones, from, true) else 0
+      if taken & bits != 0 { return 0 }
+      taken = taken | bits
+    }
+  }
+  return times
+}
+
+// Bit `k` of a square without carries, bit `2 * k` of it, is bit `k` of the number.
+positional fn by_square(c: &Edited.Code, m: &Made, source: Term, mask: u64) -> Term {
+  let first = tzcnt(mask)
+  let low = shifted(mask, first, false)
+  if low != 0x5555555555555555 & low_ones(64 - lzcnt(low)) { return Term() }
+  let narrow = m.type.kind != .u64
+  var x = only(&c, &m, source, low_ones(popcount(mask)), every_bit)
+  if narrow { x = converted(&c, &m, .convert, x, .u64) }
+  x.value = write(&c, &m, Pir.Step(op = .multiply_carryless), [x.value, x.value], Pir.single(kind = .u128))
+  // The number has to get to the vector registers, and the square back.
+  x.ready = wrap(x.ready + 10)
+  x.may = m.all
+  m.count = wrap(m.count + 1)
+  x = converted(&c, &m, .wrap, x, .u64)
+  if narrow { x = converted(&c, &m, .wrap, x, m.type.kind) }
+  return moved(&c, &m, x, first, true)
+}
+
+// One step of [by_steps]: the bits at `move` go down by `by` places, those at `stay` do not.
+struct Halving { by: u32 stay: u64 = 0 move: u64 = 0 }
+
+// The steps by which the bits of `mask`, whose lowest is bit 0, get next to each other, and how many.
+//
+// A bit goes down by its place less its rank, and of these distances every one is a multiple of one number. Step `i`
+// moves those by `2^i` times that number whose multiple has bit `i`. So no two bits come to one place (Warren, Hacker's
+// Delight, 2nd edition, 7-4, where that number is 1), and a mask of regular blocks takes as many steps as there are
+// doublings from one block to all.
+positional fn halve(mask: u64, steps: &[Halving; 6]) -> u32 in 0..=6 {
+  let places = stack([u32; 64])
+  let far = stack([u32; 64])
+  let count = popcount(mask)
+  var left = mask
+  var unit: u32 = 0
+  for k in 0..count {
+    places[k] = tzcnt(left)
+    far[k] = wrap(places[k] - k)
+    unit = Integers.gcd(a = unit, b = far[k])
+    left = left & wrap(left - 1)
+  }
+  var found: u32 in 0..=6 = 0
+  if unit == 0 { return 0 }
+  var by = unit
+  while by <= far[wrap(count - 1) % 64] and found < 6 bound 6 {
+    var one = Halving(by = by)
+    for k in 0..count {
+      let bit = shifted(1, places[k], true)
+      if far[k] / max(by, 1) % 2 == 0 {
+        one.stay = one.stay | bit
+      } else {
+        one.move = one.move | bit
+        places[k] = wrap(places[k] - by)
+      }
+    }
+    steps[found] = one
+    found += 1
+    by = wrap(by * 2)
+  }
+  return found
+}
+
+positional fn by_steps(c: &Edited.Code, m: &Made, source: Term, mask: u64, wanted: u64, up: bool) -> Term {
+  let first = tzcnt(mask)
+  let low = shifted(mask, first, false)
+  let steps = stack([Halving; 6])
+  let count = halve(low, &steps)
+  if not up {
+    var x = moved(&c, &m, source, first, false)
+    for one in steps[0..count] { x = stepped(&c, &m, x, one.stay, one.move, one.by, false) }
+    return only(&c, &m, x, low_ones(popcount(mask)), wanted)
+  }
+  var x = source
+  for k in 0..count {
+    let one = steps[count - 1 - k]
+    x = stepped(&c, &m, x, one.stay, shifted(one.move, one.by, false), one.by, true)
+  }
+  return moved(&c, &m, only(&c, &m, x, low, shifted(wanted, first, false)), first, true)
+}
+
+// Moves the bits of `x` at `move` by `by` places and leaves those at `stay`. Where no bit falls onto one that is needed,
+// a shift and an `or` do that, after a mask if only the bits at other places are in the way. Else each side is masked.
+positional fn stepped(c: &Edited.Code, m: &Made, x: Term, stay: u64, move: u64, by: u32, up: bool) -> Term {
+  if move == 0 { return x }
+  let onto = shifted(move, by, up)
+  if is_clear(x.may, stay, onto, by, up) { return both(&c, &m, .bits_or, x, moved(&c, &m, x, by, up)) }
+  if is_clear(stay | move, stay, onto, by, up) {
+    let kept = both(&c, &m, .bits_and, x, constant(&c, &m, stay | move))
+    return both(&c, &m, .bits_or, kept, moved(&c, &m, kept, by, up))
+  }
+  let kept = both(&c, &m, .bits_and, x, constant(&c, &m, stay))
+  let gone = both(&c, &m, .bits_and, moved(&c, &m, x, by, up), constant(&c, &m, onto))
+  return both(&c, &m, .bits_or, kept, gone)
+}
+
+// Whether no bit at `from` that moves falls onto one that stays, and none that stays lies where one comes to.
+positional fn is_clear(from: u64, stay: u64, onto: u64, by: u32, up: bool) -> bool {
+  return shifted(from, by, up) & stay == 0 and from & onto == 0
+}
+
+// A loop with one turn for each set bit of `mask`, from the lowest, and one turn for no bit.
+positional fn by_turns(c: &Edited.Code, m: &Made, bits: u32, mask: u32, up: bool) -> Term {
+  let width = 8 * m.type.kind.bytes()
+  let zero = constant(&c, &m, 0)
+  let one = constant(&c, &m, 1)
+  let last = constant(&c, &m, wrap(width - 1))
+  let sum = carried(&c, &m)
+  let left = carried(&c, &m)
+  let rank = carried(&c, &m)
+  let result = carried(&c, &m).value
+  let second = carried(&c, &m).value
+  let third = carried(&c, &m).value
+  let repeat = Pir.Step(op = .loop, mark = m.mark, number = width)
+  let loop_at = c.append(repeat, [zero.value, mask, zero.value], [result, second, third], m.region)
+  let body = c.region(loop_at)
+  c.set_params(body, [sum.value, left.value, rank.value])
+  if let step = &c.steps.items[loop_at] { step.region = body }
+  m.region = body
+  let low = both(&c, &m, .bits_and, left, both(&c, &m, .subtract, zero, left))
+  // A shift is always by less than the width, which is known only from the number of turns.
+  var place = both(&c, &m, .bits_and, rank, last)
+  let claim = Pir.Span(at = Edited.put(&c.numbers, 0, &c.room), count = 2)
+  let _ = Edited.put(&c.numbers, wrap(width - 1), &c.room)
+  place.value = write(&c, &m, Pir.Step(op = .prove, extra = claim), [place.value], m.type)
+  var bit = Term(value = bits)
+  if up {
+    let taken = both(&c, &m, .bits_and, both(&c, &m, .shift_right, bit, place), one)
+    bit = both(&c, &m, .bits_and, low, both(&c, &m, .subtract, zero, taken))
+  } else {
+    bit = both(&c, &m, .bits_and, bit, low)
+    bit.value = write(&c, &m, Pir.Step(op = .count_ones), [bit.value], m.type)
+    bit = both(&c, &m, .shift_left, bit, place)
+  }
+  let next_sum = both(&c, &m, .bits_or, sum, bit).value
+  let next_left = both(&c, &m, .bits_xor, left, low).value
+  let next_rank = both(&c, &m, .add, rank, one).value
+  let more = write(&c, &m, Pir.Step(op = .unequal), [next_left, zero.value], Pir.single(kind = .bool))
+  let row = Pir.Step(op = .next, traits = .optional)
+  let _ = c.append(row, [next_sum, next_left, next_rank, more], c.no_values(), body)
+  return Term(value = result)
+}
+
+// A value that no step has made yet.
+positional fn carried(c: &Edited.Code, m: &Made) -> Term {
+  c.copies = wrap(c.copies + 1)
+  return Term(value = c.fresh(m.type, m.like, "^bits", c.copies), may = m.all)
+}
