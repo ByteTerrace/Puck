@@ -10,3 +10,9 @@ beside `mulx` for information. Queue placement can change that pairing even
 when the individual instruction costs agree. Keep this distinction when
 comparing the [upper target](../../bootstrap/Compiler/X64/Zen4.cs) with
 [baseline prices](../../spec/budget.md).
+
+[Limb products](limbs/Program.cs) time whole products of n words by `mulx` and by
+`vpmadd52` in 256 and 512 bits, cutting and joining included ([times](limbs.txt)).
+IFMA wins from 8 words on, and by three times from 32. Zen 4 runs 512 bits as two
+halves, so the wider vectors gain at most 8% there. All three are rows or columns
+without Karatsuba's trick, which would help each of them for long numbers.
