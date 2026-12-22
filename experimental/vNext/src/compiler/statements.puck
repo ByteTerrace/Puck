@@ -1008,15 +1008,9 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
   if own.type.type == 0 { own.type = Expressions.said_of(found) }
   if c.checks.count > wrap(from + 1) and own.there.gives == .nothing and not is_simple(&c, node) {
     // One block for all of them.
-    found.range = c.range(found)
-    Records.reach(&c, found)
     let kept = Elses.back(&c, from)
-    let all = Gathers.gathered(&c, from, found, Checking.Found(), true)
-    let mark = c.learned.mark()
-    Elses.require(&c, all.there)
+    found = Gathers.joined(&c, from, found)
     c.learned.again(&c.draft, kept)
-    if let one = &c.checks.items[from] { one.mark = mark }
-    found = all.value
   }
   own.found = found
   own.checks = Pir.Span(at = from, count = sat(c.checks.count - from))

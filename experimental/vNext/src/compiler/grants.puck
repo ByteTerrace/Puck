@@ -54,10 +54,10 @@ export positional fn begins(c: &Checking.Checking, type: u32, node: u32) {
 /// only those that read memory stay where they were. What only its own code may work out has a variable instead.
 export positional struct Again { found: Checking.Found = Checking.Found() first: u32 = nowhere }
 
-// The steps that may be put wherever their value is read.
+// The steps that may be put wherever their value is read. A sum that only its own place proves is none.
 const free: [Pir.Op] = [
-  .constant, .add, .subtract, .multiply, .least, .greatest, .bits_and, .bits_or, .bits_xor, .shift_left, .shift_right,
-  .rotate_left, .rotate_right, .convert, .wrap, .raw, .offset, .index
+  .constant, .least, .greatest, .bits_and, .bits_or, .bits_xor, .rotate_left, .rotate_right, .convert, .wrap, .raw,
+  .prove, .offset, .index
 ]
 
 // Whether all that makes [value] from the step [first] on may be put wherever it is read, but for what reads memory.

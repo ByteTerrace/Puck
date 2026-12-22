@@ -18,6 +18,7 @@ import Gathers
 import Grammar
 import Grants
 import Handed
+import Hashes
 import Imports
 import Kinds
 import Lanes
@@ -1144,7 +1145,30 @@ positional fn native(
     share {
       let type = Records.said(&c, memory_type(&c, first))
       let at = fitted(&c, argument(&c, node, 1), an_address(&c))
-      return Addresses.shared(&c, of.op, type, at, fitted(&c, argument(&c, node, 2), type), node)
+      return Addresses.shared(&c, of.op, type, at, Checking.Found(), fitted(&c, argument(&c, node, 2), type), node)
+    }
+    swap_if {
+      let type = Records.said(&c, memory_type(&c, first))
+      let at = fitted(&c, argument(&c, node, 1), an_address(&c))
+      let was = fitted(&c, argument(&c, node, 2), type)
+      return Addresses.shared(&c, of.op, type, at, was, fitted(&c, argument(&c, node, 3), type), node)
+    }
+    hash {
+      if c.count(c.part(node, 1)) > 2 { return never(&c, .as_many_values_as_it_takes, node) }
+      var a = valued(&c, first, strict(&c, first, Checking.Want(several = true)))
+      if Numbers.is_bare(a) { a = Numbers.settled(&c, a, .i32, node) }
+      let has_seed = c.count(c.part(node, 1)) == 2
+      let word = Records.said(&c, c.plain(.u64))
+      let seed = if has_seed then strict_fitted(&c, argument(&c, node, 1), word) else Checking.Found()
+      return if c.goes_on() then Hashes.of(&c, a, seed, node) else a
+    }
+    ask {
+      let half = Records.said(&c, c.plain(.u32))
+      c.reaches()
+      if of.op == .enabled_state { return Natives.enabled(&c) }
+      let leaf = Operators.held(&c, strict_fitted(&c, first, half))
+      let below = Operators.held(&c, strict_fitted(&c, argument(&c, node, 1), half))
+      return Natives.asked(&c, leaf, below)
     }
     swap, root {
       let word = Natives.word(of, want)
@@ -1168,7 +1192,7 @@ positional fn native(
       let b = fitted(&c, argument(&c, node, 1), word)
       return Natives.carried(&c, of.op, a, b, fitted(&c, argument(&c, node, 2), Records.said(&c, c.plain(.bool))))
     }
-    ask, nothing, query { return never(&c, .built_ins, node) }
+    nothing, query { return never(&c, .built_ins, node) }
   }
 }
 
@@ -2747,7 +2771,7 @@ positional fn granted(c: &Checking.Checking, first_of: u32, node: u32) -> Checki
   if not c.fails { return never(&c, .something_that_can_fail, node) }
   let steps = &c.draft.code.steps
   var first = steps.count
-  var count = Grants.held(&c, counted(&c, c.part(first_of, 1)), first)
+  var count = Grants.held(&c, strict_fitted(&c, c.part(first_of, 1), Records.said(&c, c.plain(.u64))), first)
   let given = ungrouped(&c, argument(&c, node, 1))
   if c.kind(given) != .Unary or c.word(given, 0) != "&" { return never(&c, .struct_that_can_be_written, node) }
   first = steps.count

@@ -279,3 +279,25 @@ export positional fn carried(
   c.kept.push(&c.parts, one)
   return Records.made(&c, type, from)
 }
+
+/// What the processor says of the leaf [leaf] and the subleaf [below] of it.
+export positional fn asked(c: &Checking.Checking, leaf: Checking.Found, below: Checking.Found) -> Checking.Found {
+  if not c.goes_on() { return Checking.Found() }
+  let type = Pir.vector(kind = .u32, lanes = 4)
+  let step = Pir.Step(op = .processor)
+  return own_only(&c, c.draft.put(step, [leaf.value, below.value], type, Bounds.full(.u32), c.name("cpu")))
+}
+
+/// Which parts of its state the system saves.
+export positional fn enabled(c: &Checking.Checking) -> Checking.Found {
+  if not c.goes_on() { return Checking.Found() }
+  let type = Pir.single(kind = .u64)
+  let step = Pir.Step(op = .enabled_state)
+  return own_only(&c, c.draft.put(step, c.draft.code.no_values(), type, Bounds.full(.u64), c.name("state")))
+}
+
+positional fn own_only(c: &Checking.Checking, value: u32) -> Checking.Found {
+  var own = c.value(value, c.plain_of(c.draft.code.type(value)), c.draft.code.maker(value))
+  own.ease = .asked
+  return own
+}
