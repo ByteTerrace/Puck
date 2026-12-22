@@ -143,7 +143,7 @@ public static class Zen2 {
         (2, 0x17) => new(3, F12, Uses.RegIn | Uses.RmIn | Uses.Vectors | Set, 1, 2),
         (2, 0x00) => new(1, F12, Packs),
         (2, 0x40) => new(4, F0, Packs, 2),
-        (2, 0x38 or 0x3A or 0x3B or 0x3C or 0x3E or 0x3F or 0x39 or 0x3D) => new(1, F013, Packs),
+        (2, 0x38 or 0x3A or 0x3B or 0x3C or 0x3E or 0x3F or 0x39 or 0x3D or 0x29 or 0x37) => new(1, F013, Packs),
         (2, 0x59) => new(1, F2, Into | Uses.Vectors),
         (2, 0x78 or 0x79 or 0x58) => new(4, F2, Into | Uses.Vectors),
         (2, 0xCB) => new(4, F01, Packs | Uses.FirstIn, 4),  // sha256rnds2 also reads xmm0: First is 0 without VEX.

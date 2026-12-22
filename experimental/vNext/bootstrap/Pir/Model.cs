@@ -10,8 +10,8 @@ public sealed record PType(Kind Kind, int Lanes = 1) {
     public static PType Of(Kind k) => new(k);
     public static PType Vec(Kind k, int n) => new(k, n);
     /// <summary>The 32 bytes that the compiler runs steps of a loop in, by what one lane holds: <c>u8x32</c>, <c>u16x16</c> or <c>u32x8</c>.</summary>
-    public static PType Full(Kind k) => k is Kind.U8 or Kind.U16 or Kind.U32 ? new(k, 32 / k.Size) : throw new ArgumentOutOfRangeException(nameof(k));
-    public bool IsFull => Kind is Kind.U8 or Kind.U16 or Kind.U32 && Lanes == 32 / Kind.Size;
+    public static PType Full(Kind k) => k is Kind.U8 or Kind.U16 or Kind.U32 or Kind.U64 ? new(k, 32 / k.Size) : throw new ArgumentOutOfRangeException(nameof(k));
+    public bool IsFull => Kind is Kind.U8 or Kind.U16 or Kind.U32 or Kind.U64 && Lanes == 32 / Kind.Size;
     /// <summary>The type that a function leaves open as the <paramref name="at"/>-th <see cref="AnyType"/> among its <see cref="Function.Takes"/>.</summary>
     public static PType Open(int at) => new(Kind.Open) { At = at };
     public bool IsOpen => Kind == Kind.Open;
