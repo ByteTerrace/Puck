@@ -1,4 +1,4 @@
-// Missing: Negated `and` on early return (`R001`). (design/primitives, obstacle 3)
+// Missing: Negated `and` on early return (`R001`).
 module Obstacle
 fn f(a: i64, b: i64) -> u64 {
   if a >= 0 and b <= 0 { return 1 }

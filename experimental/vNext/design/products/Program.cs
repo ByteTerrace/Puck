@@ -1,4 +1,4 @@
-// Fixed-point products and unit directions over several lanes, against the code that Puck makes for one at a time (README.md).
+// Fixed-point products and unit directions over several lanes, against the code that Puck makes for one at a time.
 // From experimental/vNext: dotnet run --project design/products -c Release [-- <seconds per kernel, default 1>]
 using System.Diagnostics;
 using System.Globalization;

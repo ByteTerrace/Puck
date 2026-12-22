@@ -1,13 +1,9 @@
 # Reference tables
 
-Select these [laws](../../README.md#build-and-laws) by the answers you need.
-
-| Answers | Laws |
+| Reference data | [Law](../../README.md#build-and-laws) |
 |---|---|
-| [Processors](cpuid.txt) and the instruction set whose code they run | `stub/ends` |
-| [Argument and result places](abi/locate.txt), [signature hashes](abi/signatures.txt) and refused links | `abi/calls` |
-| [Fixed-point conversions, literals and refusals](fixed/) | `fixed/tables` |
-| [Fixed formulas](../arithmetic.md#fixed-formulas) evaluated with big integers | `front/formulas` |
-| [XXH3-128](xxh3-128/values.txt) from [xxHash](xxh3-128/provenance.txt) | `std/xxh3` |
-| [P-384 with SHA-384](ecdsa-p384-sha384/provenance.txt), subject to [low S](../release.md#0-signatures-and-names) | `std/p384-references` |
-| .NET SHA-256 and SHA-384 | `std/sha256-paths`, `std/sha384` |
+| [CPU features and target selection](cpuid.txt) | `stub/ends` |
+| [Argument and result locations](abi/locate.txt) and [signature hashes](abi/signatures.txt) | `abi/calls` |
+| [Fixed-point conversions and literals](fixed/) | `fixed/tables` |
+| [XXH3-128 values](xxh3-128/values.txt) and [origin](xxh3-128/provenance.txt) | `std/xxh3` |
+| [P-384 with SHA-384](ecdsa-p384-sha384/provenance.txt) under the [low S rule](../release.md#0-signatures-and-names) | `std/p384-references` |
