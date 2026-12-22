@@ -343,11 +343,15 @@ public sealed class Pipeline {
     double owed;
 
     /// <summary>
-    /// Charges the expected cost of a jump taken with probability <paramref name="wrong"/> against a `workload` block prediction,
-    /// applying the core's full misprediction penalty one whole stall cycle at a time.
+    /// Charges the expected cost of a jump taken with probability <paramref name="wrong"/> against a `workload` block prediction: that share of
+    /// the core's misprediction penalty, or of the wait until the jump is judged and <see cref="Core.Miss"/>'s Again cycles after where that is longer,
+    /// one whole stall cycle at a time.
     /// </summary>
     public void Expect(double wrong) {
-        owed += wrong * Core.Miss.Penalty;
+        // A wrong guess holds dispatch until the jump is judged and the core's Again cycles after, as Missed does. Where dispatch runs ahead of a chain
+        // that the jump waits for, as in a loop over the bits of a number, a hold of the Penalty from dispatch is hidden behind work already dispatched.
+        // Fault injection: the Penalty from dispatch (front/usual).
+        owed += wrong * (Plants.Has(Plants.ExpectedFromDispatch) ? Core.Miss.Penalty : Math.Max(Core.Miss.Penalty, judged + Core.Miss.Again - now));
         if (owed >= 1) {
             var whole = (long)owed;
             owed -= whole;

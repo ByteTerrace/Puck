@@ -79,12 +79,12 @@ public static class MeasuredLaws {
         (Compiler.X64.Zen2.Core, 3, Bar.Zen2Mean, Bar.Zen2Within), (Compiler.X64.Zen4.Core.Learned(), 1, Bar.Zen4Mean, Bar.Zen4Within),
     ];
 
-    // The limits stand just above what the model gives against spec/best.txt today: a mean error of 9.88 % on Zen 2 with
-    // 67 of 81 functions within 15 %, and 7.81 % on Zen 4 with 34 of 42. Each mean is rounded up to 0.01 %, and each count is
+    // The limits stand just above what the model gives against spec/best.txt today: a mean error of 9.27 % on Zen 2 with
+    // 69 of 81 functions within 15 %, and 7.81 % on Zen 4 with 34 of 42. Each mean is rounded up to 0.01 %, and each count is
     // the one measured, so a change of the model that makes an estimate worse fails here and has to say why.
     static class Bar {
-        public const double Zen2Mean = 0.0989, Zen4Mean = 0.0782;
-        public const int Zen2Within = 67, Zen4Within = 34;
+        public const double Zen2Mean = 0.0928, Zen4Mean = 0.0782;
+        public const int Zen2Within = 69, Zen4Within = 34;
     }
 
     /// <summary>Maps a `spec/best.txt` row name to its `spec/best.puck` wrapper function (for example, `Angles.sincos_half` to `angles_sincos_half`).</summary>
