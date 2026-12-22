@@ -36,6 +36,7 @@ import Quotes
 import Reasons
 import Rounds
 import Tables
+import Tied
 import Types
 import Versions
 import Views
@@ -2065,7 +2066,9 @@ positional fn made(c: &Checking.Checking, type: u32, all: u32, argued: bool, nod
   let from = c.parts.count
   for k in first..max(first, c.given.count) { Records.add(&c, c.given.get(k) else Checking.Found()) }
   c.given.count = min(c.given.count, first)
-  return Records.whole(&c, Records.made(&c, type, from))
+  let whole = Records.whole(&c, Records.made(&c, type, from))
+  if Tied.count(&c, type) != 0 { Tied.prove(&c, whole, node) }
+  return whole
 }
 
 // A member of what stands before the point, or a variant of the enum that is named there.
@@ -2102,6 +2105,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   let own = Records.member(&c, found.type, name) else {
     return never(&c, .member_that_there_is, node)
   }
+  if Tied.names(&c, found.type, name) { Tied.tell(&c, found) }
   return Records.part(&c, found, own)
 }
 

@@ -408,6 +408,7 @@ export struct Checking {
   ways: Lists.List(Way)          /// Where the numbers of the value lie that is read or written.
   path: Lists.List(Pir.Distance)  /// The open structs around the one of them that is looked for.
   loops: u32                     /// How many loops it had by now.
+  is_tied: bool                  /// Whether a struct here says something of its members beside each other.
   is_raw: bool                   /// Whether this is a raw module, which alone may have addresses.
   leaves: bool                   /// Whether a local says how a block was left.
   labels: Labels

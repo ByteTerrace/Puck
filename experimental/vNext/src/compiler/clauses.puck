@@ -7,6 +7,7 @@ import Optionals
 import Pir
 import Records
 import Texts
+import Types
 
 const nowhere: u32 = Pir.nowhere
 
@@ -35,6 +36,32 @@ export positional fn read(c: &Checking.Checking, own: &Checking.Function, node: 
     }
   }
   own.claims.count = sat(c.claims.count - own.claims.at)
+}
+
+/// What the struct [node] with the members [parts] says of them, in [Checking.Checking.claims].
+export positional fn beside(c: &Checking.Checking, node: u32, parts: [Types.Part]) -> Pir.Span {
+  var own = Checking.Function(params = Pir.Span(at = c.params.count), outside = "")
+  for one in parts {
+    c.kept.push(&c.params, Checking.Param(name = c.name(c.text(one.name)), type = Records.said(&c, one.type)))
+  }
+  own.params.count = sat(c.params.count - own.params.at)
+  let asks = stack(own)
+  var part = c.first(node)
+  while part != nowhere and c.goes_on() bound nowhere {
+    if c.kind(part) == .Fact { read(&c, &asks, part) }
+    part = c.after(node, part)
+  }
+  for one in Claims.of(&c, asks.claims) {
+    for side in 0..2 {
+      let name = if side == 0 then one.low else one.high
+      let type = (parts[name.of] else Types.Part()).type
+      // Whoever writes a struct in this one alone could not know of it.
+      if name.of != nowhere and not Records.is_view(&c, type) and c.row(type).is.form != .plain {
+        c.stop(.where_of_other_sums, node)
+      }
+    }
+  }
+  return asks.claims
 }
 
 /// Whether the type [node] of a result says where it ends by the name of a parameter of [own], as `u32 in 0..n` or `u64

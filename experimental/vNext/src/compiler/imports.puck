@@ -25,6 +25,7 @@ import Records
 import Tables
 import Payloads
 import Texts
+import Tied
 import Types
 import Views
 
@@ -218,7 +219,6 @@ positional fn end(c: &Checking.Checking, kind: Kinds.Kind, bytes: [u8]) -> u32 {
 }
 
 positional fn record(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) -> Known {
-  if length(it.facts) > 0 { return Known(why = .where_clauses) }
   if length(it.gone) > 0 or any(for one in it.members { length(one.was) > 0 }) {
     return Known(why = .members_with_earlier_names)
   }
@@ -239,10 +239,14 @@ positional fn record(c: &Checking.Checking, it: Interfaces.Type, before: [Known]
     given[k] = own.type
   }
   see(&c, c.name(it.home))
+  let says = claims(&c, it.facts)
+  if says.count != length(it.facts) { return Known(why = .where_of_other_sums) }
+  if says.count != 0 { c.is_tied = true }
   let types = &c.types[0] else { return Known() }
-  return Known(
+  let made = Known(
     type = c.entered(Types.Type(
       form = .record,
+      facts = Tied.pack(&c, says),
       given = if length(given) == 0 then 0 else types.enter_types(given),
       marks = if it.marks & Interfaces.by_order != 0 then .positional else .none,
       name = c.run(it.name),
@@ -250,6 +254,7 @@ positional fn record(c: &Checking.Checking, it: Interfaces.Type, before: [Known]
       parts = types.enter_parts(parts),
     )),
   )
+  return if Tied.begins_right(&c, made.type) then made else Known(why = .where_clauses)
 }
 
 // An optional value that something keeps, which is an enum of `none` and `some`.
