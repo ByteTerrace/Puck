@@ -121,6 +121,7 @@ public static class Runner {
         new("random/replay", NodeLaws.Draws),
         new("serve/saves", ServeLaws.Saves),
         new("serve/standby", ServeLaws.Standing),
+        new("run/ahead", AheadLaws.FirstRun, Within: 180),  // compiles the node and the launcher twice, by separate processes
     ];
 
     static IEnumerable<Law> All() {

@@ -89,6 +89,18 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         }
     }
 
+    /// <summary>Begins with the modules that <paramref name="first"/> has compiled, so that several sessions compile what they share once. <paramref name="first"/> may compile nothing after this.</summary>
+    /// <remarks>
+    /// Keys are of content, so a module stands here if it has the same text and its imports answer alike. A product from the build cache checks its module
+    /// again on demand with the pieces of <paramref name="first"/>, which no two threads may use at once: this session takes those from the cache itself.
+    /// </remarks>
+    internal void Follow(Session first) {
+        foreach (var (source, tree) in first.parsed) parsed.TryAdd(source, new(tree.Tree, tree.Errors));
+        foreach (var (key, product) in first.built) {
+            if (product.LateSymbol is null) built.TryAdd(key, product);
+        }
+    }
+
     readonly HashSet<(string Path, string Code, string Of)> told = [];
     /// <summary>Returns the remarks not returned before for the same text, so that a message at every save repeats none.</summary>
     internal IEnumerable<Diagnostic> Unsaid(Compiled result) => result.Remarks.Where(d => told.Add((d.Source.Path, d.Code, d.Source.Slice(d.Span).ToString())));
