@@ -1292,6 +1292,27 @@ export script carry(who: asker in 0..40, to: u32 in 0..9) -> bool {
 - Only other worlds start it, and it ends by returning (`N009`). An `example` starts it with `own.carry(who = 0, to = 3)` and reads `own.carry.answer`.
 - If an edit removes the `wait` at which it stood, it begins again with the same question. What it did to the state until then stays.
 
+**Start a world.** With `new` in the port, each question starts a world of its own, and the world ends with the answer.
+Eight duels go on at a time in this hall:
+
+```puck
+input duels: [Duel.play; 8]                 // port duels from new duel.play
+tick {
+  for i in 0..8 {
+    if let winner = duels[i].answer { wins[winner] = sat(wins[winner] + 1) }
+    if duels[i].ask(red = next, blue = next + 1) { next = (next + 2) % 100 }
+  }
+}
+```
+
+- `duel` is a world like any other, whose exported script or function gets one question. `duels[i].waits` is true while that
+  world runs. Its last tick is the one that answers.
+- It has state and [dice](#random-numbers) of its own, and is saved with the world that asked. The same dice start the same worlds.
+- `port floor from hall.floor` in `duel` reads the hall that started it. It cannot ask that hall: return what the hall needs to know.
+- A started world can start others. `duel` itself does not run, and a port without `new` cannot name it (`W015`).
+- A node has room for 120 worlds. If it is full, the question waits until one ends.
+- A started world whose tick fails stops like any other. `waits` stays true, and your next edit lets it go on.
+
 What both worlds can count on:
 
 - A question is decided once, and its answer arrives once. At equal rates it arrives two

@@ -31,7 +31,9 @@ import Xxh3
 // Lifecycle states documented in src/node/README.md.
 enum GenerationState { free made running retiring }
 enum CandidateState: u32 { none = 0 made = 1 ready = 2 moved = 3 switched = 4 refused = 5 missed = 6 }
-enum WorldState: u32 { none = 0 preparing = 1 active = 2 dormant = 3 stopped = 4 }
+// A pattern ticks only once no port starts worlds of its family any more. A world that a question started is leaving once
+// nobody waits for it, and gone when its memory is free: only its place in the table and its saves are left then.
+enum WorldState: u32 { none = 0 preparing = 1 active = 2 dormant = 3 stopped = 4 pattern = 5 leaving = 6 gone = 7 }
 enum Control { run stop }
 
 // One plan generation and its pool extents, held until released.
@@ -82,6 +84,14 @@ struct Kept {
 struct World {
   id: [u8; 32] identity: Identities.Identity
   state: WorldState
+  row: u32         // 1 + its index in the boot record, or 0 if a question started it during this run.
+  sleeps: bool     // A port starts worlds of its family, so it is or becomes a pattern.
+  place: u32 number: u64   // Place and number of the question that started it. The number is 0 until the question was found.
+  ask: u32         // Index of the ask with that question in the plan of the world that asked, or Plans.none (`link`).
+  done: bool       // It has given its answer, and ticks no more.
+  ahead: u64       // Its ticks that the worlds had played before it began, when they were saved (`place_started`).
+  left: u64        // Tick of the world that asked, when this one left. A later save of that one no longer waits for it.
+  boot_saves: [[u8; 32]; 2]  // The newer and the older checkpoint of the boot record, or zeros.
   epoch: u32
   current: u32 in 0..3     // Index of the generation whose arena is the world's state.
   tick: u64 chain: [u8; 32] hash: [u8; 16]
@@ -159,6 +169,9 @@ state {
   again: u32 = 0   // 1 once an edit left every plan as it is, so that only the stopped worlds have to try again.
   names: u64 = 1   // Grows whenever the world or the plan changes to which a name of a port leads.
   linked: u64 = 0  // The value of names for which the ports of all worlds know their worlds (`link`).
+  front: u32 = 0   // The world that frames show: the first that runs by itself.
+  short: u64 = 0   // Host timestamp (ns) from which it may be logged again that a question waits for its world.
+  retry: u64 = 0   // Host timestamp (ns) from which the next question may start one after that.
   ticking: [u32; worlds_most] = 0  // The worlds whose inputs are sealed for an instant.
   cores: u64 = 1   // Threads that run the ticks of an instant.
   took: u64 = never  // Nanoseconds that the ticks of the last instant would have taken on one core, about.
@@ -195,7 +208,8 @@ struct Kit {
   shadows: &[u8]   // World block copy holding previous-tick values (only when the plan uses prev).
   question: &[u8]  // Holds the question that is being decided, 16-byte aligned as compiled code reads it.
   picks: &[Pick]   // One for each asker that the plan has room for.
-  beside: u64      // Total bytes for layouts, shadows, question, and picks.
+  begun: &[u8]     // For each place that starts worlds, 1 + the index of the one that its open question started, or 0.
+  beside: u64      // Total bytes for layouts, shadows, question, picks, and started worlds.
 }
 // A question that waits for a function of a world, while the input of that world's next tick is sealed.
 struct Pick {
@@ -225,6 +239,10 @@ const kept_most: u64 = 16777216      // 16 MiB recording cap: 19 B/tick idle, 47
 // (learn.microsoft.com: configure-cloud-block-timeout-period-microsoft-defender-antivirus).
 const start_patience: u64 = 15000000000
 const start_pause: u64 = 250000000
+// After how long (ns) a question tries again to start a world for which there was no room, unless some gets free before.
+const start_again: u64 = 1000000000
+// How long (ns) it is not logged again that a question waits for its world.
+const short_again: u64 = 60000000000
 // How often a node that follows edits looks for one, 5 ms: an edit waits for half of that on average.
 const follow_every: u64 = 5000000
 // Stack bytes that a world's code may need. `run` is on the launcher's first thread, which has 1 MiB on Windows, and the
@@ -700,7 +718,9 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
   }
   let room = ptr(Integers.align_down(x = wrap(u64(at) + 15), to = 16))
   k[0].picks = view_from_pointer(&[Pick], room, askers_of(p = &p))
-  k[0].question = view_from_pointer(&[u8], room + picks_room(p = &p), question_most(p = &p))
+  let question = room + picks_room(p = &p)
+  k[0].question = view_from_pointer(&[u8], question, question_most(p = &p))
+  k[0].begun = view_from_pointer(&[u8], question + question_most(p = &p), Plans.starts(p = &p))
 
   // Reuse the active plan's input ring if it fits; otherwise allocate the alternate ring (`spec/budget.md` §3).
   let around = Plans.surroundings(p = &p)
@@ -849,7 +869,7 @@ fn gathered(host: Host, k: &Kit, runs: bool) -> Refusals.Why {
     let world = &blocks[0] else { return .block }
     more[0] = wrap(more[0] + Integers.align_down(x = u64(world.bytes) + 7, to = 8))
   }
-  k.beside = wrap(more[0] + picks_room(p = &p) + longest + 16)      // With the alignment of the picks.
+  k.beside = wrap(more[0] + picks_room(p = &p) + longest + Plans.starts(p = &p) + 16)      // With the alignment of the picks.
   return .none
 }
 
@@ -925,7 +945,17 @@ fn hash_state(w: &World, g: &Generation, t: u64, out: &[u8; 16]) {
 }
 
 // Returns true if w has a plan and a state, whether it ticks or not.
-fn has_state(w: &World) -> bool { return w.state == .active or w.state == .dormant or w.state == .stopped }
+fn has_state(w: &World) -> bool {
+  return w.state == .active or w.state == .dormant or w.state == .stopped or w.state == .pattern
+}
+
+// Returns true if w ticks when its time comes.
+fn runs(w: &World) -> bool { return w.state == .active and not w.done }
+
+// Returns true if a question of another world started w, which ends with the answer. A recording is played by itself.
+fn is_started(w: &World) -> bool {
+  return Identities.is_started(of = &w.identity) and Views.is_zero(of = w.recording)
+}
 
 // Returns true if w ticks no more, whatever the author changes: its recording is played, or its state is lost.
 fn has_ended(w: &World) -> bool { return w.state == .dormant or w.damaged != 0 }
@@ -958,17 +988,98 @@ fn chain_next(w: &World, g: &Generation, t: u64, input: [u8]) {
 
 // Routes, samples, questions and answers between the worlds of this node (`spec/input.md` §5).
 
-// Returns the index of the first world of the family in a port's source text "world.export", or none. That world is the
-// one that the port is bound to if its plan has the export.
+// Returns the index of the first world that runs by itself, of the family in a port's source text "world.export", or none.
+// That world is the one that the port is bound to if its plan has the export.
 fn world_of(node: &State, source: [u8]) -> u32 in 0..worlds_most? {
   let r = stack(Texts.Cursor)
   r.rest = source
   let family = Texts.read_until(r = &r, delimiter = '.') else { return none }
   for i in 0..worlds_most {
     let w = &node.worlds[i]
-    if w.state != .none and Views.equal(a = Identities.family(of = &w.identity), b = family) { return i }
+    if w.state == .none or is_started(w = &w) { continue }
+    if Views.equal(a = Identities.family(of = &w.identity), b = family) { return i }
   }
   return none
+}
+
+// Returns the index of the world whose question started w, or none.
+fn starter_of(node: &State, w: &World) -> u32 in 0..worlds_most? {
+  if not is_started(w = &w) { return none }
+  for i in 0..worlds_most {
+    if node.worlds[i].state != .none and node.worlds[i].id == w.identity.maker { return i }
+  }
+  return none
+}
+
+// Returns the index of the world that source names in a port of w. For a world that a question started, that is the one
+// that asked if it is of this family, or the one that started that one, and so on.
+fn named_by(node: &State, w: &World, source: [u8]) -> u32 in 0..worlds_most? {
+  var up: u32 in 0..=worlds_most = starter_of(node = &node, w = &w) else worlds_most
+  for k in 0..worlds_most {
+    if up == worlds_most { break }
+    let x = &node.worlds[min(up, worlds_most - 1)]
+    if names_family(source = source, w = &x) { return min(up, worlds_most - 1) }
+    up = starter_of(node = &node, w = &x) else worlds_most
+  }
+  return world_of(node = &node, source = source)
+}
+
+// Returns the index of the ask of x whose open question started w, or none if there is no such question any more.
+fn question_of(x: &World, w: &World) -> u32? {
+  let p = &view_from_pointer(&[Kit], kit_of(w = &x), 1)[0].plan
+  let state = arena(g = &x.generations[x.current])
+  let nonce = stack([u8; 16])
+  let asks = p.asks
+  for a in 0..length(asks) bound 65535 {
+    let source = Plans.text(p = &p, at = asks[a].source)
+    if not asks[a].new or not names_family(source = source, w = &w) { continue }
+    for s in 0..asks[a].places bound 65535 {
+      if w.number != 0 and s != w.place { continue }
+      let record = record_of(ask = &asks[a], place = s, state = state)
+      if length(record) < Plans.ask_head or record[Plans.waits_at] == 0 { continue }
+      let number = load(u64, record)
+      if w.number != 0 and number != w.number { continue }
+      Identities.started(maker = x.id, source = source, place = s, number = number, out = nonce)
+      if nonce != w.identity.nonce { continue }
+      w.place = s
+      w.number = number
+      return wrap(u32(a))
+    }
+  }
+  return none
+}
+
+// Returns the world that the open question of a place of ask started, or none.
+fn begun_by(k: &Kit, ask: &Plans.Ask, place: u32) -> u32 in 0..worlds_most? {
+  let held = k.begun[u64(ask.first) + place] else { return none }
+  let i: u32 in 0..worlds_most = wrap(u32(held) - 1) else { return none }
+  return i
+}
+
+// Returns the function of w that ask asks for, which node.worlds[ask.world] has as ask.function, or none.
+fn function_of(node: &State, w: &World, p: &Plans.Plan, ask: &Plans.Ask) -> u32? {
+  let i: u32 in 0..worlds_most = ask.world else { return answer_of(w = &w, p = &p, ask = &ask) }
+  let named = &node.worlds[i]
+  if ask.function != Plans.none and named.generations[named.current].plan == w.generations[w.current].plan {
+    return ask.function
+  }
+  return answer_of(w = &w, p = &p, ask = &ask)      // An edit reached one of the two before the other.
+}
+
+// Says of each world that runs by itself whether a port of a world that is prepared starts worlds of its family.
+fn find_patterns(node: &State) {
+  for i in 0..worlds_most { node.worlds[i].sleeps = false }
+  for i in 0..worlds_most {
+    let w = &node.worlds[i]
+    if not has_state(w = &w) and not (w.state == .preparing and w.candidate.state == .ready) { continue }
+    let p = &view_from_pointer(&[Kit], kit_of(w = &w), 1)[0].plan
+    let asks = p.asks
+    for k in 0..length(asks) bound 65535 {
+      if not asks[k].new { continue }
+      let named = world_of(node = &node, source = Plans.text(p = &p, at = asks[k].source)) else { continue }
+      if Views.is_zero(of = node.worlds[named].recording) { node.worlds[named].sleeps = true }
+    }
+  }
 }
 
 // Returns the name of the export in a port's source text "world.export".
@@ -988,17 +1099,20 @@ fn link(node: &State) {
   let names = atomic_add(u64, address(node.names), 0)
   if node.linked == names { return }
   node.linked = names
+  find_patterns(node = &node)
   for i in 0..worlds_most {
     let w = &node.worlds[i]
     if not has_state(w = &w) { continue }
-    let p = &view_from_pointer(&[Kit], kit_of(w = &w), 1)[0].plan
+    let kits = view_from_pointer(&[Kit], kit_of(w = &w), 1)
+    let p = &kits[0].plan
+    Views.clear(of = kits[0].begun)
     let ports = p.ports
     for k in 0..length(ports) bound 65535 {
       let port = &ports[k]
       port.world = Plans.none
       port.export = Plans.none
       let source = Plans.text(p = &p, at = port.source)
-      let from = world_of(node = &node, source = source) else { continue }
+      let from = named_by(node = &node, w = &w, source = source) else { continue }
       if not has_state(w = &node.worlds[from]) { continue }
       port.world = from
       port.export = Plans.exported(
@@ -1018,6 +1132,19 @@ fn link(node: &State) {
       ask.world = to
       ask.function = answer_of(w = &node.worlds[to], p = &p, ask = &ask) else Plans.none
     }
+  }
+  for i in 0..worlds_most {
+    let w = &node.worlds[i]
+    w.ask = Plans.none
+    if not is_started(w = &w) or (not has_state(w = &w) and w.state != .preparing) { continue }
+    let by = starter_of(node = &node, w = &w) else { continue }
+    let x = &node.worlds[by]
+    if not has_state(w = &x) { continue }
+    let a = question_of(x = &x, w = &w) else { continue }
+    w.ask = a
+    let k = view_from_pointer(&[Kit], kit_of(w = &x), 1)
+    let ask = &k[0].plan.asks[a] else { continue }
+    k[0].begun[u64(ask.first) + w.place] = wrap(u8(i + 1)) else { continue }
   }
 }
 
@@ -1097,7 +1224,7 @@ fn put_routes(line: &Texts.Writer, node: &State, p: &Plans.Plan, state: [u8]) {
   let asks = p.asks
   for i in 0..length(asks) bound 65535 {
     let to: u32 in 0..worlds_most = asks[i].world else { continue }
-    if asks[i].function == Plans.none { continue }
+    if asks[i].function == Plans.none or asks[i].new { continue }      // The question itself names a world that it started.
     let rest = state[asks[i].offset..] else { return }
     let held = rest[0..32] else { return }
     if Views.equal(a = held, b = node.worlds[to].id) { continue }
@@ -1175,6 +1302,10 @@ fn ask_all(node: &State, i: u32 in 0..worlds_most) {
   let from = arena(g = &x.generations[x.current])
   let asks = view_from_pointer(&[Kit], kit_of(w = &x), 1)[0].plan.asks
   for a in 0..length(asks) bound 65535 {
+    if asks[a].new {
+      ask_begun(node = &node, i = i, a = wrap(u32(a)))
+      continue
+    }
     let to: u32 in 0..worlds_most = asks[a].world else { continue }
     let w = &node.worlds[to]
     if not view_from_pointer(&[Live], live(w = &w, node = &node), 1)[0].asked { continue }
@@ -1189,27 +1320,68 @@ fn ask_all(node: &State, i: u32 in 0..worlds_most) {
     for s in 0..asks[a].places bound 65535 {
       let record = record_of(ask = &asks[a], place = s, state = from)
       if length(record) < Plans.ask_head or record[Plans.waits_at] == 0 { continue }
-      var row = Plans.row_of(answer = &one, state = state, world = x.id, place = s, near = near) else one.askers
-      let joins = row >= one.askers
-      if joins {
-        if one.free >= one.askers { continue }
-        row = one.free
-        one.free = sat(one.free + 1)
-      } else {
-        near = sat(row + 1)
-        let rest = state[Plans.row_at(answer = &one, row = row)..] else { continue }
-        if not Plans.is_new(answer = &one, row = rest, number = load(u64, record)) { continue }
-      }
-      let pick = &k[0].picks[u64(one.first) + one.open] else { continue }
+      let pick = stack(Pick)
       pick.answer = asks[a].function
-      pick.asker = row
       pick.world = i
       pick.ask = wrap(u32(a))
       pick.place = s
-      pick.joins = if joins then 1 else 0
-      one.open = sat(one.open + 1)
+      near = pose(
+        k = &k[0],
+        one = &one,
+        state = state,
+        id = x.id,
+        number = load(u64, record),
+        pick = &pick,
+        near = near,
+      )
     }
   }
+}
+
+// Adds the open questions of ask a of world i, each to those of the world that it started.
+fn ask_begun(node: &State, i: u32 in 0..worlds_most, a: u32) {
+  let x = &node.worlds[i]
+  let from = &view_from_pointer(&[Kit], kit_of(w = &x), 1)[0]
+  let ask = &from.plan.asks[a] else { return }
+  for s in 0..ask.places bound 65535 {
+    let to = begun_by(k = &from, ask = &ask, place = s) else { continue }
+    let w = &node.worlds[to]
+    if not has_state(w = &w) or not view_from_pointer(&[Live], live(w = &w, node = &node), 1)[0].asked { continue }
+    let record = record_of(ask = &ask, place = s, state = arena(g = &x.generations[x.current]))
+    if length(record) < Plans.ask_head or record[Plans.waits_at] == 0 { continue }
+    let pick = stack(Pick)
+    pick.answer = function_of(node = &node, w = &w, p = &from.plan, ask = &ask) else { continue }
+    pick.world = i
+    pick.ask = a
+    pick.place = s
+    let k = view_from_pointer(&[Kit], kit_of(w = &w), 1)
+    let one = &k[0].plan.answers[pick.answer] else { continue }
+    if one.busy { continue }
+    let state = arena(g = &w.generations[w.current])
+    let _ = pose(k = &k[0], one = &one, state = state, id = x.id, number = load(u64, record), pick = &pick, near = 0)
+  }
+}
+
+// Adds the question `number` of world id, which pick describes, to those that wait for function one of k, if it is still to
+// be decided. Gives the asker a free row if it has none. Looks for its row at near first, and returns where to look next.
+fn pose(k: &Kit, one: &Plans.Answer, state: [u8], id: [u8; 32], number: u64, pick: &Pick, near: u32) -> u32 {
+  var row = Plans.row_of(answer = &one, state = state, world = id, place = pick.place, near = near) else one.askers
+  var next = near
+  pick.joins = if row >= one.askers then 1 else 0
+  if pick.joins != 0 {
+    if one.free >= one.askers { return next }
+    row = one.free
+    one.free = sat(one.free + 1)
+  } else {
+    next = sat(row + 1)
+    let rest = state[Plans.row_at(answer = &one, row = row)..] else { return next }
+    if not Plans.is_new(answer = &one, row = rest, number = number) { return next }
+  }
+  let to = &k.picks[u64(one.first) + one.open] else { return next }
+  pick.asker = row
+  to = pick
+  one.open = sat(one.open + 1)
+  return next
 }
 
 // Moves the questions that collect_questions found for the functions of p together, function after function, and returns
@@ -1297,12 +1469,21 @@ struct Found { answer: [u8] row: u32 }
 fn answer_to(node: &State, w: &World, ask: &Plans.Ask, place: u32, state: [u8], found: &Found) -> bool {
   let record = record_of(ask = &ask, place = place, state = state)
   if length(record) < Plans.ask_head or record[Plans.waits_at] == 0 { return false }
-  let rest = state[ask.offset..] else { return false }
-  let id = rest[0..32] else { return false }
-  let i: u32 in 0..worlds_most = ask.world else { return false }
+  let k = view_from_pointer(&[Kit], kit_of(w = &w), 1)
+  var i: u32 in 0..worlds_most = 0
+  var function = ask.function
+  if ask.new {
+    i = begun_by(k = &k[0], ask = &ask, place = place) else { return false }
+    if not has_state(w = &node.worlds[i]) { return false }
+    function = function_of(node = &node, w = &node.worlds[i], p = &k[0].plan, ask = &ask) else { return false }
+  } else {
+    let rest = state[ask.offset..] else { return false }
+    let id = rest[0..32] else { return false }
+    i = ask.world else { return false }
+    if not Views.equal(a = node.worlds[i].id, b = id) { return false }
+  }
   let to = &node.worlds[i]
-  if not Views.equal(a = to.id, b = id) { return false }
-  let one = &view_from_pointer(&[Kit], kit_of(w = &to), 1)[0].plan.answers[ask.function] else { return false }
+  let one = &view_from_pointer(&[Kit], kit_of(w = &to), 1)[0].plan.answers[function] else { return false }
   let rows = arena(g = &to.generations[to.current])
   let near = sat(found.row + 1)
   let row = Plans.row_of(answer = &one, state = rows, world = w.id, place = place, near = near) else { return false }
@@ -1608,12 +1789,18 @@ fn end_tick(host: Host, node: &State, w: &World) {
     return
   }
   let t = w.tick
+  w.done = has_answered(w = &w)
   published(host = host, node = &node, w = &w, t = t)
   if w.candidate.state != .moved {
     // Wake the worker so a deadline held behind a busy frame still reports and lets the next offer proceed.
     if w.scheduled != 0 and t == w.offer.at { ring_worker(host = host, node = &node) }
     return
   }
+  leave_plan(host = host, node = &node, w = &w, t = t)
+}
+
+// Ends w's switch of plan with tick t: frames show the new plan, and the one before is given back.
+fn leave_plan(host: Host, node: &State, w: &World, t: u64) {
   let a = &w.generations[w.candidate.left]
   let g = &w.generations[w.current]
   if a.rate != g.rate { paced(w = &w, g = &g, at = due(w = &w, g = &g), t = t) }
@@ -1733,7 +1920,7 @@ fn next_world(node: &State, moved: bool) -> u32 in 0..=worlds_most {
   var at: u64 = 0
   for i in 0..worlds_most {
     let w = &node.worlds[i]
-    if w.state != .active or (moved and w.candidate.state != .moved) { continue }
+    if not runs(w = &w) or (moved and w.candidate.state != .moved) { continue }
     let next = due(w = &w, g = &w.generations[w.current])
     if found != worlds_most and (if moved then next <= at else next >= at) { continue }
     found = i
@@ -1770,7 +1957,7 @@ fn pace_with(node: &State, w: &World, other: u32 in 0..=worlds_most, later: bool
 fn ends_by_itself(node: &State) -> bool {
   if counted() != 0 { return not plays(node = &node) }
   if follows() { return not plays(node = &node) and not waits_for_edit(node = &node) }
-  let shown = &node.worlds[0]
+  let shown = &node.worlds[min(node.front, worlds_most - 1)]
   if shown.state != .stopped or shown.watched == 0 { return false }
   node.unshown = .world_failed
   return true
@@ -1821,7 +2008,7 @@ fn restore_states(host: Host, node: &State, w: &World) {
 
 // Returns true while w waits to switch together with the other worlds of an edit.
 fn edited(w: &World) -> bool {
-  return w.candidate.state == .ready and w.candidate.exact == 0 and w.state != .preparing
+  return w.candidate.state == .ready and w.candidate.exact == 0 and has_state(w = &w)
 }
 
 fn edits(node: &State) -> bool {
@@ -1876,6 +2063,9 @@ fn switch_together(host: Host, node: &State, now: u64) {
     if not edited(w = &w) { continue }
     if bad == worlds_most {
       move(node = &node, w = &w)
+      w.done = has_answered(w = &w)
+      // No tick of its own ends the switch.
+      if w.done or w.state == .pattern { leave_plan(host = host, node = &node, w = &w, t = w.tick) }
       continue
     }
     if i != bad {
@@ -1943,7 +2133,9 @@ fn carried(host: Host, node: &State, w: &World) -> bool {
     w.candidate.reason_length = u32(min(line.used, 256))
     return false
   }
-  if length(k[0].program) == 0 {
+  if w.state == .pattern and w.tick == 0 {
+    number_pools(g = &b, tick = 0)      // It has not begun, and begins on the new plan.
+  } else if length(k[0].program) == 0 {
     Views.copy(to = arena(g = &b), from = arena(g = &a))
   } else {
     number_pools(g = &b, tick = wrap(w.tick + 1))      // A population that is carried over keeps the one that it has.
@@ -1992,6 +2184,7 @@ fn move(node: &State, w: &World) {
     w.began = due(w = &w, g = &a)
     w.since = w.tick
   }
+  if w.state == .pattern and w.tick == 0 { chain_first(w = &w, g = &b) }
   hash_state(w = &w, g = &b, t = w.tick, out = w.hash)
   b.state = .running
   w.candidate.left = w.current
@@ -2032,7 +2225,10 @@ fn paced(w: &World, g: &Generation, at: u64, t: u64) {
 }
 
 // Returns true if w has its first plan and has not been activated yet.
-fn starts(w: &World) -> bool { return w.state == .preparing and w.candidate.state == .ready }
+fn prepared(w: &World) -> bool { return w.state == .preparing and w.candidate.state == .ready }
+
+// Returns true if w is a world of the boot that is prepared and is to tick.
+fn starts(w: &World) -> bool { return prepared(w = &w) and w.row != 0 and not w.sleeps }
 
 // Returns the tick rate of the plan that w starts with.
 fn rate_of(w: &World) -> u64 in 1..=4294967295 { return max(w.generations[w.candidate.generation].rate, 1) }
@@ -2040,21 +2236,54 @@ fn rate_of(w: &World) -> u64 in 1..=4294967295 { return max(w.generations[w.cand
 // Returns when the next tick of w is due, in nanoseconds after it has played that many seconds.
 fn past_seconds(w: &World, seconds: u64) -> u64 {
   let rate = rate_of(w = &w)
-  return wrap(wrap(w.tick - wrap(seconds * rate)) * 1000000000) / rate
+  return wrap(wrap((w.tick + w.ahead) - wrap(seconds * rate)) * 1000000000) / rate
 }
 
 // Returns true if the saves of the worlds that start can be of one instant: the last tick of each came before the next
 // tick of every other one. Tick t + 1 of a world is due t / rate seconds after its beginning.
 fn saved_together(node: &State) -> bool {
   for i in 0..worlds_most {
-    let a = &node.worlds[i]
-    if not starts(w = &a) or a.tick == 0 { continue }
-    for k in 0..worlds_most {
-      let b = &node.worlds[k]
-      if starts(w = &b) and u128(sat(a.tick - 1)) * rate_of(w = &b) >= u128(b.tick) * rate_of(w = &a) { return false }
-    }
+    let w = &node.worlds[i]
+    if starts(w = &w) and not is_started(w = &w) and not fits(node = &node, w = &w) { return false }
   }
   return true
+}
+
+// Returns true if w and the starting worlds that run by themselves can have been saved at one instant.
+fn fits(node: &State, w: &World) -> bool {
+  for k in 0..worlds_most {
+    let b = &node.worlds[k]
+    if not starts(w = &b) or is_started(w = &b) { continue }
+    if passed_by(a = &w, b = &b) or passed_by(a = &b, b = &w) { return false }
+  }
+  return true
+}
+
+// Returns true if a has completed a tick that comes at or after the next one of b.
+fn passed_by(a: &World, b: &World) -> bool {
+  let last = sat(sat(a.tick + a.ahead) - 1)
+  return a.tick != 0 and u128(last) * rate_of(w = &b) >= u128(sat(b.tick + b.ahead)) * rate_of(w = &a)
+}
+
+// Works out how many of its ticks had passed when each started world began, if it began with the instant after its
+// question. While a world is played it can begin some instants later: then it does not fit, if the rates differ.
+fn place_started(node: &State) {
+  var again = true
+  while again bound worlds_most + 1 {      // A world may be started by one that was started itself.
+    again = false
+    for i in 0..worlds_most {
+      let w = &node.worlds[i]
+      if not starts(w = &w) or not is_started(w = &w) { continue }
+      let by = starter_of(node = &node, w = &w) else { continue }
+      let x = &node.worlds[by]
+      let theirs = max(rate_of(w = &x), 1)
+      let ahead: u64 = wrap((u128(sat(w.number + x.ahead)) * rate_of(w = &w) + theirs - 1) / theirs)
+      if ahead != w.ahead {
+        w.ahead = ahead
+        again = true
+      }
+    }
+  }
 }
 
 // Activates the worlds of this boot at one instant, once each has its first plan or has failed and `agree` let them.
@@ -2068,6 +2297,7 @@ fn starts_together(host: Host, node: &State, now: u64) -> bool {
     if w.state == .active and w.tick != w.resumed { ticked = true }
   }
   if node.agreed == 0 { return true }
+  place_started(node = &node)
   let one_instant = saved_together(node = &node)
   if not one_instant {
     log(
@@ -2075,26 +2305,38 @@ fn starts_together(host: Host, node: &State, now: u64) -> bool {
       text = "the saves of the worlds are not of one instant, or a world had stopped; all worlds tick now",
     )
   }
+  let late = stack([bool; worlds_most])      // The started worlds that go on with the next tick of the one that asked.
+  for i in 0..worlds_most {
+    let w = &node.worlds[i]
+    late[i] = starts(w = &w) and is_started(w = &w) and not (one_instant and fits(node = &node, w = &w))
+  }
   var seconds = never      // Whole seconds that every world had played.
   for i in 0..worlds_most {
     let w = &node.worlds[i]
-    if starts(w = &w) { seconds = min(seconds, w.tick / rate_of(w = &w)) }
+    if starts(w = &w) and not late[i] { seconds = min(seconds, sat(w.tick + w.ahead) / rate_of(w = &w)) }
   }
   var first = never        // When the next tick of any world is due, in nanoseconds after those seconds.
   for i in 0..worlds_most {
     let w = &node.worlds[i]
-    if starts(w = &w) { first = min(first, past_seconds(w = &w, seconds = seconds)) }
+    if starts(w = &w) and not late[i] { first = min(first, past_seconds(w = &w, seconds = seconds)) }
   }
   for i in 0..worlds_most {
     let w = &node.worlds[i]
+    if w.sleeps and prepared(w = &w) and w.row != 0 { activate(host = host, node = &node, w = &w, now = now, at = now) }
     if not starts(w = &w) { continue }
+    if late[i] { continue }
     let apart = if one_instant then wrap(past_seconds(w = &w, seconds = seconds) - first) else 0
     activate(host = host, node = &node, w = &w, now = now, at = wrap(now + apart))
     if one_instant {
       // Worlds that are due together get equal times only if each time is rounded from the same second.
       w.began = wrap(now - first)
-      w.since = wrap(seconds * rate_of(w = &w))
+      w.since = wrap(seconds * rate_of(w = &w) - w.ahead)
     }
+  }
+  for i in 0..worlds_most {
+    if not late[i] { continue }
+    let w = &node.worlds[i]
+    join_in(host = host, node = &node, w = &w, now = now)
   }
   for i in 0..worlds_most {
     let w = &node.worlds[i]
@@ -2105,7 +2347,7 @@ fn starts_together(host: Host, node: &State, now: u64) -> bool {
 
 // Returns the host timestamp (ns) when w's next tick is due, or never while it has none.
 fn next_due(node: &State, w: &World) -> u64 {
-  if w.state != .active or waits(node = &node, w = &w) { return never }
+  if not runs(w = &w) or waits(node = &node, w = &w) { return never }
   return due(w = &w, g = &w.generations[w.current])
 }
 
@@ -2113,6 +2355,263 @@ fn next_instant(node: &State) -> u64 {
   var next = never
   for i in 0..worlds_most { next = min(next, next_due(node = &node, w = &node.worlds[i])) }
   return next
+}
+
+// Worlds that a question starts (`spec/input.md` §5).
+
+// Lets go the worlds whose question has its answer or was withdrawn, and starts one for each open question that has none.
+// Puts the worlds to sleep of whose family there are such now, and wakes the others. Returns false while a run of a
+// given number of ticks must wait for the worker, so that every run of a seed has its worlds at the same ticks.
+fn attend(host: Host, node: &State, now: u64) -> bool {
+  link(node = &node)
+  var front: u32 in 0..=worlds_most = worlds_most
+  for i in 0..worlds_most {
+    let w = &node.worlds[i]
+    if is_started(w = &w) {
+      let ready = w.row == 0 and prepared(w = &w)
+      if not ready and w.state != .active and w.state != .stopped { continue }
+      if not is_awaited(node = &node, w = &w) {
+        leave(host = host, node = &node, w = &w)
+      } else if ready {
+        join_in(host = host, node = &node, w = &w, now = now)
+      }
+      continue
+    }
+    if w.sleeps and (w.state == .active or w.state == .stopped) and w.damaged == 0 {
+      if w.tick != 0 {
+        log_world(host = host, w = &w, text = "it sleeps, because a port starts worlds of its own from its family now")
+      }
+      w.state = .pattern
+      w.absent = 1
+      if w.candidate.state == .moved { leave_plan(host = host, node = &node, w = &w, t = w.tick) }
+      rename(node = &node)
+    } else if not w.sleeps and w.state == .pattern {
+      pace_with(node = &node, w = &w, other = next_world(node = &node, moved = false), later = false, now = now)
+      w.save_at = sat(now + save_every)
+      w.absent = 0
+      w.state = .active
+      rename(node = &node)
+    }
+    if front == worlds_most and has_state(w = &w) and w.state != .pattern { front = i }
+  }
+  if front != worlds_most { node.front = front }
+  link(node = &node)      // The place of a world that leaves here may have its next question already.
+  if not edits(node = &node) and now >= node.retry {
+    for i in 0..worlds_most {
+      let x = &node.worlds[i]
+      if runs(w = &x) and x.absent == 0 and Views.is_zero(of = x.recording) {
+        begin_asked(host = host, node = &node, x = &x)
+      }
+    }
+  }
+  if counted() == 0 { return true }
+  for i in 0..worlds_most {
+    let w = &node.worlds[i]
+    if w.state == .leaving or (w.state == .gone and Views.is_zero(of = w.from)) { return false }
+    if w.state == .preparing and w.row == 0 { return false }
+  }
+  return true
+}
+
+// Returns true if the question that started w is still open, as far as the world that asked is here to tell.
+fn is_awaited(node: &State, w: &World) -> bool {
+  let by = starter_of(node = &node, w = &w) else { return false }
+  let x = &node.worlds[by]
+  if not has_state(w = &x) { return x.state == .preparing }
+  let ask = &view_from_pointer(&[Kit], kit_of(w = &x), 1)[0].plan.asks[w.ask] else { return false }
+  let record = record_of(ask = &ask, place = w.place, state = arena(g = &x.generations[x.current]))
+  return length(record) >= Plans.ask_head and record[Plans.waits_at] != 0 and load(u64, record) == w.number
+}
+
+// Starts worlds for the open questions of x that have none, as many as there is room for.
+fn begin_asked(host: Host, node: &State, x: &World) {
+  let k = view_from_pointer(&[Kit], kit_of(w = &x), 1)
+  let p = &k[0].plan
+  if length(k[0].begun) == 0 { return }
+  let state = arena(g = &x.generations[x.current])
+  let asks = p.asks
+  for a in 0..length(asks) bound 65535 {
+    if not asks[a].new { continue }
+    let named: u32 in 0..worlds_most = asks[a].world else { continue }
+    let of = &node.worlds[named]
+    if of.state != .pattern or asks[a].function == Plans.none { continue }
+    let source = Plans.text(p = &p, at = asks[a].source)
+    for s in 0..asks[a].places bound 65535 {
+      if let _ = begun_by(k = &k[0], ask = &asks[a], place = s) { continue }
+      let record = record_of(ask = &asks[a], place = s, state = state)
+      if length(record) < Plans.ask_head or record[Plans.waits_at] == 0 { continue }
+      let i = begin_world(
+        host = host,
+        node = &node,
+        x = &x,
+        of = &of,
+        source = source,
+        place = s,
+        number = load(u64, record),
+      ) else { return }
+      node.worlds[i].ask = wrap(u32(a))
+      k[0].begun[u64(asks[a].first) + s] = wrap(u8(i + 1)) else { return }
+    }
+  }
+}
+
+// Lets the worker prepare a world of the family and plan of `of` for a question of x. Returns its index, or none if there
+// is no room for it now.
+fn begin_world(
+  host: Host,
+  node: &State,
+  x: &World,
+  of: &World,
+  source: [u8],
+  place: u32,
+  number: u64,
+) -> u32 in 0..worlds_most? {
+  let identity = stack(Identities.Identity)
+  let id = stack([u8; 32])
+  identity = of.identity
+  identity.maker = x.id
+  Identities.started(maker = x.id, source = source, place = place, number = number, out = identity.nonce)
+  Identities.world_id(of = &identity, out = id)
+  var free: u32 in 0..=worlds_most = worlds_most
+  var soon = false       // A world that is gone frees its place in a moment, or once the others are saved.
+  var saved = false
+  for i in 0..worlds_most {
+    let w = &node.worlds[i]
+    if w.state == .none {
+      if free == worlds_most and w.lost == 0 and w.refused == 0 { free = i }
+      continue
+    }
+    if w.state == .gone and not Views.is_zero(of = w.from) { saved = true }
+    if w.state == .gone or w.state == .leaving { soon = true }
+    // After a crash the same question can come again while the install record still has the world that it started before.
+    if w.id == id { return none }
+  }
+  if free == worlds_most {
+    if saved { for i in 0..worlds_most { node.worlds[i].save_at = 0 } }
+    if host.now_ns() >= node.short and not soon {
+      node.short = sat(host.now_ns() + short_again)
+      log_world(
+        host = host,
+        w = &x,
+        text = "NOD33 a question waits, because the node has no place left for the world that it starts",
+      )
+    }
+    return none
+  }
+  let i = min(free, worlds_most - 1)
+  let w = &node.worlds[i]
+  let room = w.save_room      // The saves pool keeps the room of every place in the table.
+  Bytes.fill(to = address(w), value = 0, count = size(World))
+  w.save_room = room
+  w.identity = identity
+  w.id = id
+  w.place = place
+  w.number = number
+  w.offer.plan = of.generations[of.current].plan
+  w.release = of.release
+  w.state = .preparing
+  ring_worker(host = host, node = &node)
+  return i
+}
+
+// Lets w tick from the next instant of the world that asked.
+fn join_in(host: Host, node: &State, w: &World, now: u64) {
+  let by = starter_of(node = &node, w = &w) else { return }
+  let x = &node.worlds[by]
+  activate(host = host, node = &node, w = &w, now = now, at = now)
+  var other: u32 in 0..=worlds_most = by
+  if not runs(w = &x) { other = next_world(node = &node, moved = false) }
+  pace_with(node = &node, w = &w, other = other, later = false, now = now)
+}
+
+// Ends w, whose question has its answer or is there no more. The worker gives back its memory.
+fn leave(host: Host, node: &State, w: &World) {
+  w.left = 0
+  if let by = starter_of(node = &node, w = &w) { w.left = node.worlds[by].tick }
+  w.state = .leaving
+  rename(node = &node)
+  ring_worker(host = host, node = &node)
+}
+
+// Returns true if w has decided the question that started it. What w does after that nobody hears.
+fn has_answered(w: &World) -> bool {
+  if not is_started(w = &w) or w.number == 0 { return false }
+  let state = arena(g = &w.generations[w.current])
+  let answers = view_from_pointer(&[Kit], kit_of(w = &w), 1)[0].plan.answers
+  for k in 0..length(answers) bound 65535 {
+    let row = state[Plans.row_at(answer = &answers[k], row = 0)..] else { continue }
+    let head = row[0..Plans.row_head] else { continue }
+    if not Views.equal(a = head[0..32], b = w.identity.maker) or load(u64, head[Plans.decided_at..]) != w.number {
+      continue
+    }
+    if let _ = Plans.answer_in(answer = &answers[k], row = row) { return true }
+  }
+  return false
+}
+
+// Returns true if a world of the boot goes on for a question of w.
+fn has_started(node: &State, w: &World) -> bool {
+  for i in 0..worlds_most {
+    let one = &node.worlds[i]
+    if one.state == .preparing and is_started(w = &one) and one.identity.maker == w.id { return true }
+  }
+  return false
+}
+
+// Gives back all memory of w and stores its recording. Runs on the worker thread.
+fn clear_out(host: Host, node: &State, w: &World) {
+  let word = address(node.saver.word)
+  while atomic_add(u32, word, 0) == 3 unbounded {      // The save under way may still copy its state (`discard`).
+    if node.control != .run { return }
+    let woken = host.wait(word = word, expected = 3, timeout = 1000000)
+  }
+  keep_recording(host = host, w = &w)
+  vacate(host = host, node = &node, scratched = false, at = w.kept.memory, count = w.kept.bytes)
+  Bytes.fill(to = address(w.kept), value = 0, count = size(Kept))
+  for k in 0..3 { if w.generations[k].state != .free { release(host = host, node = &node, g = &w.generations[k]) } }
+  for k in 0..2 { drop_ring(host = host, node = &node, r = &w.rings[k]) }
+  w.candidate.state = .none
+  w.offer.taken = w.offer.asked
+  node.retry = 0
+}
+
+// Returns true if no save that a crash would find waits for w, which is gone.
+fn is_let_go(node: &State, w: &World) -> bool {
+  // The launcher finds a world only through the one that started it, so those that w started go first.
+  for i in 0..worlds_most {
+    let one = &node.worlds[i]
+    if one.state != .none and is_started(w = &one) and one.identity.maker == w.id { return false }
+  }
+  var left = w.left
+  var up: u32 in 0..=worlds_most = starter_of(node = &node, w = &w) else worlds_most
+  for k in 0..worlds_most {
+    if up == worlds_most { return true }
+    let x = &node.worlds[min(up, worlds_most - 1)]
+    if x.state != .gone and x.state != .leaving { return max(x.saved, x.resumed) >= left }
+    left = x.left      // It is not saved again, so the save counts that no longer waits for it.
+    up = starter_of(node = &node, w = &x) else worlds_most
+  }
+  return true
+}
+
+// Frees the places of the worlds that are gone. One that was saved leaves the install record first, and not before a save
+// of the world that asked no longer waits for it: until then a crash finds both. Only the save thread calls it, and
+// the thread of `run` after the last save.
+fn forget_gone(host: Host, node: &State) {
+  var again = true
+  while again bound worlds_most + 1 {      // A world that is gone goes after those that it started.
+    again = false
+    for i in 0..worlds_most {
+      let w = &node.worlds[i]
+      if w.state != .gone and (w.state != .leaving or node.control == .run) { continue }
+      if not Views.is_zero(of = w.from) {
+        if not is_let_go(node = &node, w = &w) or host.forget(world = address(w.id)) != 0 { continue }
+      }
+      w.state = .none
+      again = true
+      ring_ticks(host = host, node = &node)
+    }
+  }
 }
 
 // Runs the ticks of the count worlds of node.ticking, whose inputs are all sealed. None depends on another one until all
@@ -2138,6 +2637,7 @@ fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
   for round in 0..8 {
     let began = if ticks == 0 then 0 else host.now_ns()
     switch_together(host = host, node = &node, now = now)
+    if not attend(host = host, node = &node, now = now) { return never }
     let next = next_instant(node = &node)
     if next == never or (ticks == 0 and next > now) { return next }
     // Abort the batch immediately on stop or quit even if additional ticks are due.
@@ -2175,7 +2675,7 @@ fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
     for i in 0..count {
       let w = &node.worlds[min(node.ticking[i], worlds_most - 1)]
       end_tick(host = host, node = &node, w = &w)
-      if ticks != 0 and wrap(w.tick - w.resumed) >= ticks { ended = true }
+      if ticks != 0 and wrap(w.tick - w.resumed) >= ticks and not is_started(w = &w) { ended = true }
     }
     if ticks != 0 {
       node.instants = sat(node.instants + 1)
@@ -2242,7 +2742,9 @@ fn activate(host: Host, node: &State, w: &World, now: u64, at: u64) {
   paced(w = &w, g = &w.generations[first], at = at, t = w.tick)
   let was = atomic_exchange(u64, address(w.shown), (w.generations[first].number << 2) | u64(first))
   w.save_at = sat(now + save_every)
-  w.state = .active
+  w.done = has_answered(w = &w)
+  w.state = if w.sleeps then .pattern else .active
+  w.absent = if w.sleeps then 1 else 0
   rename(node = &node)
   w.candidate.at = w.tick
   w.candidate.state = .switched
@@ -2263,8 +2765,15 @@ fn ring_ticks(host: Host, node: &State) {
 
 fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
   let w = &node.worlds[i]
-  if w.state == .none { return }
+  if w.state == .none or w.state == .gone { return }
   if w.failure_length != 0 { report_stop(host = host, node = &node, w = &w) }
+  if w.state == .leaving {
+    clear_out(host = host, node = &node, w = &w)
+    w.state = .gone
+    ring_saver(host = host, node = &node)      // It frees the place in the table (`forget_gone`).
+    ring_ticks(host = host, node = &node)
+    return
+  }
   let g = &w.generations[w.candidate.generation]
   // A world that has ended releases even a ready candidate of the boot schedule, because its tick will not come.
   let never_due = (has_ended(w = &w) or w.state == .stopped) and w.candidate.state == .ready and w.candidate.exact != 0
@@ -2276,7 +2785,10 @@ fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
     // Capture outcome once because both report_tick and discard read it.
     let good = w.candidate.state == .switched
     if good { w.accepted = w.candidate.at }
-    report_tick(host = host, w = &w, plan = g.plan, good = good, t = w.candidate.at)
+    // A start by a question is no news of a release.
+    if w.row != 0 or w.candidate.at != 0 {
+      report_tick(host = host, w = &w, plan = g.plan, good = good, t = w.candidate.at)
+    }
     if good {
       log_notes(host = host, w = &w)
       log_unmet(host = host, node = &node, i = i)
@@ -2292,12 +2804,12 @@ fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
 }
 
 fn admit(host: Host, node: &State, w: &World, i: u32) {
-  if w.state == .none or w.candidate.state != .none { return }
+  if w.state == .none or w.state == .leaving or w.state == .gone or w.candidate.state != .none { return }
   if w.state == .preparing {
-    first_plan(host = host, node = &node, w = &w, i = i)
+    first_plan(host = host, node = &node, w = &w)
   } else if w.scheduled != 0 {
     if not consider(host = host, node = &node, w = &w) { return }
-    queue_boot(w = &w, i = i, remaining = wrap(w.scheduled - 1))
+    queue_boot(w = &w, remaining = wrap(w.scheduled - 1))
     ring_ticks(host = host, node = &node)      // Wake the tick thread in case waits() is blocked on this offer.
     if w.scheduled != 0 and w.candidate.state == .none { ring_worker(host = host, node = &node) }
   } else if w.offer.asked != w.offer.taken {
@@ -2310,7 +2822,8 @@ fn join(host: Host, node: &State) {
   var made = false
   for i in 0..worlds_most {
     let w = &node.worlds[i]
-    if w.state != .none and w.scheduled == 0 and w.offer.asked != w.offer.taken { return }
+    let there = has_state(w = &w) or w.state == .preparing
+    if there and w.scheduled == 0 and w.offer.asked != w.offer.taken { return }
     if w.candidate.state == .made { made = true }
   }
   if not made {
@@ -2335,16 +2848,22 @@ fn join(host: Host, node: &State) {
 }
 
 // Advances the queued boot-schedule switches into w.offer, which the worker owns until the last of them is handled.
-fn queue_boot(w: &World, i: u32, remaining: u32) {
+fn queue_boot(w: &World, remaining: u32) {
   if remaining != 0 {
-    let boot = &Boots.Boot(Pools(address(pools)).boot)
-    let entry = &Boots.entries(boot = &boot)[i] else { return }
-    let next = &Boots.switches_of(boot = &boot, entry = &entry)[wrap(entry.switches - remaining)] else { return }
+    let switches = switches_of(w = &w)
+    let next = &switches[wrap(length(switches) - remaining)] else { return }
     w.offer.plan = next.plan
-    w.offer.release = boot.manifest
+    w.offer.release = Boots.Boot(Pools(address(pools)).boot).manifest
     w.offer.at = next.at
   }
   w.scheduled = remaining
+}
+
+// Returns the switches of plan that the boot record schedules for w.
+fn switches_of(w: &World) -> &[Boots.Scheduled] {
+  let boot = &Boots.Boot(Pools(address(pools)).boot)
+  let entry = &Boots.entries(boot = &boot)[wrap(w.row - 1)] else { return Boots.switches(boot = &boot)[0..0] }
+  return Boots.switches_of(boot = &boot, entry = &entry)
 }
 
 // Returns true once the offer has been handled or prepared; returns false to retry when a retirement slot frees up.
@@ -2400,27 +2919,36 @@ fn crowded(node: &State) -> bool {
   return retiring >= Pools(address(pools)).retiring
 }
 
-// Starts a boot world from genesis or its checkpoint (`spec/input.md` §4). Falls back from newer to older checkpoint if
+// Starts a world from genesis or its checkpoint (`spec/input.md` §4). Falls back from newer to older checkpoint if
 // restoration fails; never resets a played world to genesis if both checkpoints fail.
-fn first_plan(host: Host, node: &State, w: &World, i: u32) {
-  let entry = &Boots.entries(boot = &Boots.Boot(Pools(address(pools)).boot))[i] else { return }
+fn first_plan(host: Host, node: &State, w: &World) {
   let checkpoint = stack([u8; 32])
-  checkpoint = entry.newer
-  if w.older != 0 { checkpoint = entry.older }
+  checkpoint = w.boot_saves[min(w.older, 1)]
   // The first save of a world has no older one. Before it was genesis.
   let resumes = not Views.is_zero(of = checkpoint)
   w.unwhole = 0
-  let why = started(
-    host = host,
-    node = &node,
-    w = &w,
-    entry = &entry,
-    i = i,
-    resumes = resumes,
-    checkpoint = checkpoint,
-  )
+  let why = started(host = host, node = &node, w = &w, resumes = resumes, checkpoint = checkpoint)
   if why == .none {
     w.until = 0
+    return
+  }
+  if w.row == 0 {
+    // Its question starts it anew, once there is room or a moment has passed.
+    if host.now_ns() >= node.short {
+      node.short = sat(host.now_ns() + short_again)
+      say_start(
+        host = host,
+        w = &w,
+        before = "cannot start now: plan ",
+        name = w.offer.plan,
+        between = ": ",
+        why = why,
+        after = "; the question that starts it waits",
+      )
+    }
+    node.retry = sat(host.now_ns() + start_again)
+    w.state = .none
+    ring_ticks(host = host, node = &node)
     return
   }
   // Retry transient errors (busy files, or network/memory/page failures while restoring a checkpoint).
@@ -2456,7 +2984,7 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
       why = why,
       after = "",
     )
-  } else if w.older == 0 and not Views.is_zero(of = entry.older) {
+  } else if w.older == 0 and not Views.is_zero(of = w.boot_saves[1]) {
     say_start(
       host = host,
       w = &w,
@@ -2505,15 +3033,7 @@ fn say_start(host: Host, w: &World, before: [u8], name: [u8], between: [u8], why
 
 // Prepares generation 0 for a boot world (genesis or checkpoint, `spec/input.md` §4) and hands it to the tick thread as
 // ready. On refusal, releases everything that it prepared.
-fn started(
-  host: Host,
-  node: &State,
-  w: &World,
-  entry: &Boots.Entry,
-  i: u32,
-  resumes: bool,
-  checkpoint: [u8; 32],
-) -> Refusals.Why {
+fn started(host: Host, node: &State, w: &World, resumes: bool, checkpoint: [u8; 32]) -> Refusals.Why {
   let boot = &Boots.Boot(Pools(address(pools)).boot)
   let held = stack(Identities.Checkpoint)
   let name = stack([u8; 32])
@@ -2536,7 +3056,7 @@ fn started(
       // The records from the next scheduled switch on fit its plan, and each is checked as it is sealed.
       let after = if resumes then held.tick else 0
       var until = never
-      let switches = Boots.switches_of(boot = &boot, entry = &entry)
+      let switches = switches_of(w = &w)
       for n in 0..length(switches) { if switches[n].at > after { until = min(until, switches[n].at) } }
       why = Inputs.recorded(tape = opened.rest, world = w.id, p = &k[0].plan, after = after, until = until)
     }
@@ -2580,12 +3100,12 @@ fn started(
   if not played and Boots.record(boot = &boot) { start_keeping(host = host, node = &node, w = &w, resumed = resumes) }
   mark(m = &w.marks[t & 63], w = &w, t = t)
   // Count scheduled switches occurring after tick t.
-  let switches = Boots.switches_of(boot = &boot, entry = &entry)
-  var ahead = entry.switches
+  let switches = switches_of(w = &w)
+  var ahead = u32(length(switches))
   for n in 0..length(switches) {
     if switches[n].at <= t { ahead = wrap(ahead - 1) }
   }
-  queue_boot(w = &w, i = i, remaining = ahead)
+  queue_boot(w = &w, remaining = ahead)
   // If the current release selects a different plan than the checkpoint's, enqueue an immediate switch.
   if resumes and not played and w.offer.plan != name {
     w.offer.release = boot.manifest
@@ -2933,7 +3453,7 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
   let record = &Boots.Boot(boot)
   for i in 0..min(record.worlds, worlds_most) {
     let entry = &Boots.entries(boot = &record)[i] else { break }
-    enter(w = &node.worlds[i], entry = &entry, from_release = record.manifest)
+    enter(w = &node.worlds[i], entry = &entry, row = i + 1, from_release = record.manifest)
   }
   if host.thread(ordinal = wrap(Boots.Boot(boot).ordinal + 1), argument = 0, stack = deepest) == 0 {
     log(host = host, text = "NOD11 the stub gave no thread for the node's worker")
@@ -2963,7 +3483,10 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
 }
 
 // Adds a boot-record world entry to the world table in the preparing state.
-fn enter(w: &World, entry: &Boots.Entry, from_release: [u8; 32]) {
+fn enter(w: &World, entry: &Boots.Entry, row: u32, from_release: [u8; 32]) {
+  w.row = row
+  w.boot_saves[0] = entry.newer
+  w.boot_saves[1] = entry.older
   w.offer.plan = entry.plan
   Identities.world_id(of = &entry.identity, out = w.id)
   w.identity = entry.identity
@@ -2972,12 +3495,13 @@ fn enter(w: &World, entry: &Boots.Entry, from_release: [u8; 32]) {
   w.state = .preparing
 }
 
-// Returns 0 (healthy now) when every world completed a tick in this run, not counting worlds without a valid save. If
-// there are only such worlds, returns the deadline after which the node counts as healthy; otherwise never. A healthy
+// Returns 0 (healthy now) when every world that runs by itself completed a tick in this run, not counting worlds without a
+// valid save. If there are only such worlds, returns the deadline after which the node counts as healthy; otherwise never. A healthy
 // node promotes a trial launcher (`spec/release.md` §4).
 fn judged(node: &State, count: u32, now: u64) -> u64 {
   var ticked = false
   for i in 0..min(count, worlds_most) {
+    if node.worlds[i].sleeps or is_started(w = &node.worlds[i]) { continue }
     let none = node.worlds[i].state == .none
     if none and node.worlds[i].lost != 0 { continue }
     let runs = node.worlds[i].state == .active or node.worlds[i].state == .dormant
@@ -3055,6 +3579,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
     keep_recording(host = host, w = &node.worlds[i])
     keep_world(host = host, w = &node.worlds[i])
   }
+  forget_gone(host = host, node = &node)
   store(ptr, quit + 8, null)
   if node.unshown == .none { return 0 }
   // Log what the player is told last so the launcher can show it without a console.
@@ -3101,6 +3626,7 @@ fn checkpointed(host: Host, w: &World, g: &Generation) {
   let answer = if Views.is_zero(of = w.recording)
       then host.checkpoint(world = address(w.id), from = address(w.from), to = address(name))
       else 0
+  if answer == 0 { w.saved = w.tick }
   if answer != 0 { Texts.write(w = &line, text = ", which the install record could not keep") }
   log_world(host = host, w = &w, text = text_of(w = &line))
   if answer == 3 { log_refusal(host = host, w = &w, why = .unfollowed) }
@@ -3188,6 +3714,9 @@ fn store_copy(host: Host, copy: &Copy, word: ptr, w: &World) {
     w.save_failed = 0
   }
   if answer == 2 or answer == 3 { w.unsaved = 1 }
+  if answer == 2 and is_started(w = &w) {
+    log_world(host = host, w = &w, text = "the install record has no room for one more world, so this one is not saved")
+  }
   if answer == 1 and w.save_failed == 0 {
     w.save_failed = 1
     log_world(host = host, w = &w, text = "its play could not be saved now; it goes on, and is saved again in a minute")
@@ -3236,6 +3765,7 @@ fn agree_on(x: &World, ask: u32, w: &World) -> i32 in -1..=1 {
   let g = &x.generations[0]
   let p = &view_from_pointer(&[Kit], kit(g = &g), 1)[0].plan
   let one = &p.asks[ask] else { return 0 }
+  if one.new { return 0 }      // What it started goes with its question, in whatever save that is.
   let state = arena(g = &g)
   let bound_to = state[one.offset..] else { return 0 }
   let id = bound_to[0..32] else { return 0 }
@@ -3273,7 +3803,8 @@ fn agree(host: Host, node: &State) {
   for i in 0..worlds_most {
     let w = &node.worlds[i]
     // A world that retries a busy file delays the others only in a run of a given number of ticks, which counts for all.
-    if w.state == .preparing and w.candidate.state != .ready and (w.until == 0 or counted() != 0) { return }
+    if w.state != .preparing or w.candidate.state == .ready { continue }
+    if w.until == 0 or counted() != 0 or has_started(node = &node, w = &w) { return }
   }
   for i in 0..worlds_most {
     let x = &node.worlds[i]
@@ -3291,8 +3822,35 @@ fn agree(host: Host, node: &State) {
       }
     }
   }
+  // A world that a question started goes on only with the one that asked, and what it has started only with it.
+  var again = true
+  while again bound worlds_most + 1 {
+    again = false
+    for i in 0..worlds_most {
+      let w = &node.worlds[i]
+      if not is_started(w = &w) or not prepared(w = &w) { continue }
+      if let _ = starter_of(node = &node, w = &w) { continue }
+      log_world(
+        host = host,
+        w = &w,
+        text = "the world that started it does not run here, so it waits for the next start",
+      )
+      clear_out(host = host, node = &node, w = &w)
+      w.state = .none
+      again = true
+    }
+  }
+  // Of the others those leave whose question has its answer in the save of the world that asked, or was never asked there.
+  for i in 0..worlds_most {
+    let w = &node.worlds[i]
+    if not is_started(w = &w) or not prepared(w = &w) { continue }
+    let by = starter_of(node = &node, w = &w) else { continue }
+    if question_of(x = &node.worlds[by], w = &w) == none { w.state = .leaving }
+  }
+  find_patterns(node = &node)
   node.agreed = 1
   ring_ticks(host = host, node = &node)
+  ring_worker(host = host, node = &node)
 }
 
 // Discards the prepared save of world i, so that the worker prepares the one before it, or genesis before the first save.
@@ -3315,10 +3873,9 @@ fn go_back(host: Host, node: &State, i: u32 in 0..worlds_most, to: &World) -> bo
   Texts.write_hex(w = &line, bytes = w.from)
   Texts.write(w = &line, text = " is newer than the save of world ")
   Texts.write(w = &line, text = Identities.family(of = &to.identity))
-  let entry = &Boots.entries(boot = &Boots.Boot(Pools(address(pools)).boot))[i] else { return false }
   Texts.write(
     w = &line,
-    text = if Views.is_zero(of = entry.older) then "; it has no other and starts again from its beginning"
+    text = if Views.is_zero(of = w.boot_saves[1]) then "; it has no other and starts again from its beginning"
         else "; it goes on from the one before, and what was played after that is lost",
   )
   log_world(host = host, w = &w, text = text_of(w = &line))
@@ -3373,6 +3930,16 @@ fn follow(host: Host, node: &State) {
     )
   }
   if answer != 0 { return }
+  // A world that a question started on the plan of its family's pattern has seen the edit that the pattern refused.
+  for i in 0..worlds_most {
+    let w = &node.worlds[i]
+    if not live_world(node = &node, i = i) or not is_started(w = &w) { continue }
+    for k in 0..worlds_most {
+      let of = &node.worlds[k]
+      if of.state != .pattern or of.identity.family != w.identity.family or of.offer.plan != plans[i] { continue }
+      if of.generations[of.current].plan == w.generations[w.current].plan { w.offer.plan = plans[i] }
+    }
+  }
   var new = false
   for i in 0..worlds_most {
     if live_world(node = &node, i = i) and node.worlds[i].offer.plan != plans[i] { new = true }
@@ -3543,13 +4110,21 @@ export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
   return 0
 }
 
-/// Runs the frame-rendering thread for world 0 and notifies the worker via `drawn` once older scenes are released.
+/// Runs the frame-rendering thread for the first world that runs by itself and notifies the worker via `drawn` once
+/// older scenes are released.
 export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
-  watch(node = &node, i = 0, on = true)
+  var i = node.front
+  watch(node = &node, i = i, on = true)
   let s = stack(Scene)
   var held: u64 = 0
   while node.control == .run unbounded {
-    let number = scene(node = &node, i = 0, out = &s)
+    if node.front != i {
+      watch(node = &node, i = i, on = false)
+      i = node.front
+      watch(node = &node, i = i, on = true)
+      held = 0
+    }
+    let number = scene(node = &node, i = i, out = &s)
     let drawing = Frames.frame(
       host = host,
       a = window_area(),
@@ -3568,10 +4143,10 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
     let now = max(drawing, Frames.refused(a = window_area()))
     if now != 0 and now != held {
       held = now
-      drawn(host = host, node = &node, i = 0, number = held)
+      drawn(host = host, node = &node, i = i, number = held)
     }
   }
-  watch(node = &node, i = 0, on = false)
+  watch(node = &node, i = i, on = false)
   Frames.ended(a = window_area())
   return 0
 }
@@ -3606,6 +4181,7 @@ export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
       ring_ticks(host = host, node = &node)
     }
     if node.control != .run { break }
+    forget_gone(host = host, node = &node)
     let woken = host.wait(word = address(node.saver.bell), expected = rung, timeout = never)
   }
   return 0

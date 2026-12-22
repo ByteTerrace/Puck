@@ -9,9 +9,10 @@ NodeId   = SHA-256(97-byte SEC1 P-384 public key)
 ```
 
 `federation` names the [root key](release.md#0-signatures-and-names).
-`maker` identifies the author (zero if unassigned). Pad `family` (1 to 64
+`maker` is the `WorldId` of the world whose question [started this one](#a-question-that-starts-a-world), or zero
+for a world that runs by itself. Pad `family` (1 to 64
 UTF-8 bytes without spaces) with zeros. Draw the random 16-byte `nonce`
-once at genesis. For local play, `puckc run` pads eight random hex digits
+once at genesis. That of a started world follows from its question. For local play, `puckc run` pads eight random hex digits
 or the 1 to 32 digits of `--dice` on the right with zeros. Install and
 boot records, recordings and checkpoints store the identity alone.
 
@@ -143,7 +144,7 @@ A tick applies its input in this order.
    that the questions ask for, one after another in the order of the list. The
    ticks follow.
 
-A port `name from W.x` is bound to the first world of family `W` in the node, in the
+A port `name from W.x` is bound to the first world of family `W` in the node that runs by itself, in the
 order of the [boot record](abi.md#entry-points), if its running plan exports `x` with
 the port's layouts. If that world has [stopped](plan.md#a-tick-that-fails), a port that reads a state field is bound to none, which clears
 its record, until the world ticks again. Otherwise the port keeps what it holds, and the node logs it (`NOD30`) if that
@@ -206,6 +207,39 @@ of Birrell and Nelson, *Implementing Remote Procedure Calls* (1984), and the slo
 NFSv4.1 (RFC 8881 §2.10.6). At equal rates the answer to a question of tick `t` arrives
 in tick `t + 2`. A question to a world that is stopped or absent waits, across saves, until that
 world runs again. An answer that a world decided before it stopped still arrives, because its state keeps the decision.
+
+### A question that starts a world
+
+Each open question of a port with [`new`](lang.md#ports) has a world of its own, which lives as long as the question is open.
+Everything else about the question is as above.
+
+- **Name.** The world has the federation and family of the one that the port names, the asking world as `maker`, and as nonce
+  the first 16 bytes of `SHA-256(tag("puck.started.v1") ‖ maker ‖ u32 length of source ‖ u32 place ‖ u64 number ‖ source)`, where
+  `source` is the text `W.x` of the port and `number` that of the question. So the same question starts the same world with the same dice.
+- **Start.** After the instant of the question the worker prepares the world from genesis with the plan that `W` has.
+  Its first tick is due with the next tick of the world that asked. In play that can be a few instants later. A run of a given number of ticks
+  waits for it. While the node has no place or memory for the world, the question waits, and the node logs it once a minute (`NOD33`).
+- **The pattern.** While a port of a running world has `new W.x`, the world of family `W` that runs by itself does not
+  tick. It takes every edit, and the started worlds take the same edit at the same instant. Once no port has `new` for it, it ticks.
+- **Its ports.** In a started world, `W.x` names the world that asked if that is of family `W`, or else the one that started that one,
+  and so on. After those come the worlds that run by themselves.
+- **End.** With the answer it ticks no more. It leaves the node once the asking world has taken the answer or has no such question any
+  more, and so do the worlds that it started.
+- **Saves.** The first save of a started world adds it to the [install record](release.md#4-the-install-record-and-the-selector). It
+  leaves the record once a save of the asking world no longer has the question. A crash between two saves leaves one of these:
+
+| The save of the asking world | That of the started world | On resume |
+|---|---|---|
+| has the question | there | it goes on from its save. If it has answered, the answer arrives again |
+| has the question | none | it starts again from genesis |
+| has the answer, or no such question yet | there | it leaves |
+
+- **Resume.** A started world is taken to have begun with the instant after its question. If its save does not fit that, it goes on with the next tick of
+  the asking world. If that one does not run, it does not either, and keeps its saves.
+- **Recordings.** The recording of a started world plays without the one that asked.
+
+When a node is full, the place of a saved world becomes free with the next save. So the tick at which a waiting question starts its world
+then depends on the machine.
 
 ### Handing a thing over
 

@@ -211,7 +211,7 @@ u32 n   seats               {str key, D command layout, u32 offset in '_world'},
 u32 n   ports               {str key, D record layout, u32 offset, u32 size, str source}, sorted by key
 u32 n   exports             {str key, D record layout, u32 offset, u32 size}, sorted by key
 u32 n   asks                {str key, D question layout, D answer layout, u32 offset, u32 places, u32 stride,
-                             u32 question at, u32 answer at,
+                             u32 question at, u32 answer at, u16 new (1 if each question starts a world),
                              str source}, sorted by key; the last two offsets count from the record
 u32 n   answers             {str key, D question layout, D answer layout, u32 block, u32 ordinal, u16 askers,
                              u16 later (1 for a script, which answers when it returns), u32 offset,

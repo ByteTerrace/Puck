@@ -37,10 +37,13 @@ A world with a sealed input depends on no other world until its tick has run.
 
 | `world.state` | Set by | Then |
 |---|---|---|
-| 1 preparing | `run`, from the boot record | the worker makes the first plan and sets tick 0, or empties the place |
+| 1 preparing | `run`, from the boot record, or the tick thread for a question | the worker makes the first plan and sets tick 0, or empties the place |
 | 2 active | the tick thread, when that plan is ready | it ticks when due |
 | 3 dormant | the tick thread: its recording is played | its state stays |
 | 4 stopped | the tick thread: [a tick failed](../../spec/plan.md#a-tick-that-fails) | its state is that of its last completed tick |
+| 5 pattern | the tick thread: a port [starts worlds](../../spec/input.md#a-question-that-starts-a-world) of its family | it takes edits and does not tick, until no port does |
+| 6 leaving | the tick thread: no open question names this started world | the worker frees its memory |
+| 7 gone | the worker | the save thread takes it out of the install record and empties the place |
 
 An edit lets a stopped world [go on](../../spec/plan.md#a-tick-that-fails). The worker logs the stop first (`failure_length`), and until then the
 tick thread takes no edit.

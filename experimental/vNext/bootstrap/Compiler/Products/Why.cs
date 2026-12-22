@@ -32,7 +32,7 @@ internal static partial class Why {
         if (last.Tick > tick) throw new IOException($"The save is at tick {last.Tick}. Give --dice {last.Of.Nonce} or a recording to start earlier.");
         if (last.Plan != world.Plan.Hash)
             throw new IOException($"The save at tick {last.Tick} belongs to another plan. Give the sources at that save. A migration needs its plans and switch tick.");
-        if (last.Of != record.Worlds.Single(w => w.Of.Family == world.World).Of)
+        if (last.Of != LocalPlayer.RowOf(record, world.World)!.Of)
             throw new IOException("The checkpoint belongs to another world. Restore the save or use --dice.");
         return last;
     }

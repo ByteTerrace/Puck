@@ -237,10 +237,30 @@ export fn find(r: &Record, id: [u8; 32]) -> u32? {
   return none
 }
 
-/// Returns `true` if `r.worlds` contains any world with the given `family`.
+/// Appends an entry without checkpoints for `of` to `r.worlds` and returns its index, or `none` if there is no room.
+export fn add(r: &Record, of: &Identities.Identity) -> u32? {
+  let i = r.count
+  if i >= worlds_most { return none }
+  Bytes.fill(to = address(r.worlds[i]), value = 0, count = size(World))
+  r.worlds[i].identity = of
+  r.count = i + 1
+  return i
+}
+
+/// Removes entry `i` from `r.worlds`. The later ones move up by one place.
+export fn remove(r: &Record, i: u32) {
+  let last = wrap(min(r.count, worlds_most) - 1)
+  if i > last { return }
+  for k in i..last { if k + 1 < worlds_most { r.worlds[k] = r.worlds[k + 1] } }
+  if last < worlds_most { Bytes.fill(to = address(r.worlds[last]), value = 0, count = size(World)) }
+  r.count = last
+}
+
+/// Returns `true` if `r.worlds` contains a world of the given `family` that runs by itself.
 export fn has_family(r: &Record, family: [u8; 64]) -> bool {
   for i in 0..min(r.count, worlds_most) {
-    if r.worlds[i].identity.family == family { return true }
+    let of = &r.worlds[i].identity
+    if of.family == family and not Identities.is_started(of = &of) { return true }
   }
   return false
 }
