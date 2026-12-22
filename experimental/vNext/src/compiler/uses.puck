@@ -6,17 +6,17 @@
 module Uses
 import Arenas
 import Grammar
+import Growable
 import Lists
 import Maps
 import Memory
-import Rooms
 import Sorts
 import Words
 
 /// One use of a thing: a number as a source writes it, or a name at one place.
 export struct Use {
   thing: u64           /// What is used: a number for each name, or what a written number is worth.
-  way: u64             /// Tells apart the ways to use it: a hash of the spelling, or a number for each place.
+  way: u64             /// Tells apart the ways to use it: a number for each spelling, or one for each place.
   runs: u64            /// How often it runs, in any unit, or [uncounted].
   text: u32            /// Where the text of the way lies in the pool.
   length: u32          /// The bytes of that text.
@@ -32,6 +32,7 @@ export const uncounted: u64 = greatest(u64)
 export struct Found {
   uses: Lists.List(Use)
   pool: Lists.List(u8)
+  spellings: Maps.Index      /// The first use with each spelling.
   fractions: u32
   wide: u32
 }
@@ -143,16 +144,36 @@ positional fn joined(a: u64, kind: Words.TokenKind, b: u64) -> u64? {
 }
 
 positional fn spell(to: &Found, text: [u8], from: &Memory.Source) -> bool {
-  return Rooms.push_bytes(to = &to.pool, bytes = text, from = &from)
+  return Growable.push_bytes(to = &to.pool, bytes = text, from = &from)
+}
+
+// The spelling of the use [k].
+positional fn spelling(of: &Found, k: u32) -> [u8] {
+  let use = of.uses.get(k) else { return "" }
+  let pool: [u8] = of.pool.items
+  return pool[use.text..wrap(use.text + use.length)] else ""
 }
 
 // Adds a number that is worth [value] and stands at the byte [at] of the source. Its spelling is what the pool has from
-// [start] on.
+// [start] on, and goes out of it again where an earlier use has the same.
 positional fn add_number(to: &Found, value: u64, at: u32, start: u32, from: &Memory.Source) -> bool {
   let text = to.pool.used()[start..to.pool.count] else { return false }
-  let way = Maps.hash_text(text = text)
-  let one = Use(thing = value, way = way, runs = uncounted, text = start, length = length(text), at = at)
-  return Rooms.push(to = &to.uses, item = one, from = &from)
+  let next: u32 in 0..=Maps.most = to.uses.count else { return false }
+  let first = Growable.find_or_insert_text(
+    into = &to.spellings,
+    text = text,
+    number = next,
+    same = (k) { to.spelling(k) == text },
+    from = &from,
+  ) else { return false }
+  var place = start
+  if first != next {
+    let known = to.uses.get(first) else { return false }
+    place = known.text
+    to.pool.count = start
+  }
+  let one = Use(thing = value, way = first, runs = uncounted, text = place, length = length(text), at = at)
+  return Growable.push(to = &to.uses, item = one, from = &from)
 }
 
 // Adds the token [i], if it is a number.
@@ -241,12 +262,12 @@ export fn tally(uses: [Use], to: &Ranked, from: &Memory.Source) -> bool {
     let fresh = i == 0 or use.thing != last.thing
     if fresh {
       let row = Row(thing = use.thing, sum = nothing, first = ways.count, ways = 0, shape = shape(value = use.thing))
-      if not Rooms.push(to = &rows, item = row, from = &from) { return false }
+      if not Growable.push(to = &rows, item = row, from = &from) { return false }
     }
     let row = &rows.items[rows.count - 1] else { return false }
     if fresh or use.way != last.way {
       let way = Way(sum = nothing, text = use.text, length = use.length)
-      if not Rooms.push(to = &ways, item = way, from = &from) { return false }
+      if not Growable.push(to = &ways, item = way, from = &from) { return false }
       wrap(row.ways += 1)
     }
     let way = &ways.items[ways.count - 1] else { return false }

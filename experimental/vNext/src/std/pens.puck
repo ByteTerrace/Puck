@@ -12,10 +12,10 @@
 /// the bytes that it was read from, which have to stay where they are.
 module Pens
 import Arenas
+import Growable
 import Lists
 import Memory
 import Reader
-import Rooms
 import Views
 
 /// What writes to the end of [text], in room from [from], or reads what is left of [bytes].
@@ -52,7 +52,7 @@ export positional fn is_whole(p: &Pen) -> bool { return not p.short and not p.by
 /// Writes [it], or reads as many bytes.
 export positional fn raw_bytes(p: &Pen, it: [u8]) -> [u8] {
   if not p.writes { return p.bytes.take(length(it)) }
-  if not Rooms.push_bytes(to = &p.text, bytes = it, from = &p.from) { p.short = true }
+  if not Growable.push_bytes(to = &p.text, bytes = it, from = &p.from) { p.short = true }
   return it
 }
 

@@ -2,7 +2,7 @@
 # First ours and the best on the Steam Machine (AMD family 25 model 124, no Zen 2), over 256 inputs. It learns them by heart, so a jump that other data
 # makes it guess wrong costs nothing there. Where new cases change a number by more than a tenth, its line says so: ours and the best, each case met once.
 # Ours there is of 2026-12-22, std at e74b8237fe: the middle of 7 passes, which are up to 0.5 cycles apart. Morton.level3, whose code has not changed since, and
-# Chance.hash2_four and Vectors.mix3, which have no code here, are of 2026-12-20, and so is the best.
+# Lattices.hash2_four and Vectors.mix3, which have no code here, are of 2026-12-20, and so is the best.
 # Then both on the Steam Deck (Zen 2), each case met once: the middle of 7 passes over 10,240 new cases each, counted by the processor itself, on 2026-12-20;
 # our side of Angles.from_vector, Boxes.intersection, Headings.from_to, Morton.next_in_box3, Rotations.from_axis_angle, from_to and rotate_vector,
 # Springs.follow, Transforms.compose, inverse, point_to_local and point_to_parent, Vectors.unit and within_distance on 2026-12-22, std at 903fdfc581.
@@ -71,10 +71,10 @@ Bytes.decode_hex                   -        -     -     -             -         
 Chance.below                     6.3        5     6   4.9  f9d583bd38d6  2514ef28196b  Lemire 2019; behind: up to 2 cycles of ours are the probe's own, which keeps n above 0
 Chance.uniform                     -        -  12.3   9.8             -  0fa917553701  Lemire 2019, LLVM 22 for znver2; behind: a number of 32 bits is extended once
 Chance.bernoulli                 3.2        3   4.1   3.2  c6c6c064fe88  8c8359d537d0  LLVM 22 for znver2; behind: LLVM loads the upper half of the draw alone
-Chance.hash2                      24     21.5  23.8  21.3  8e2ff7d88eae  f18514229c67  PCG3D, LLVM 22 for znver2; behind: LLVM multiplies the seed's constant through
-Chance.hash2_four               32.3     41.1  40.4  50.9             -             -  PCG3D, LLVM 22 for znver2, four single ones
-Chance.hash3                      26       27    27  28.2  53119ce58220  ae66ecaa8b5c  PCG3D, LLVM 22 for znver2
-Chance.hash3_four                  -        -     -     -             -             -  as Chance.hash2_four
+Lattices.hash2                    24     21.5  23.8  21.3  8e2ff7d88eae  f18514229c67  PCG3D, LLVM 22 for znver2; behind: LLVM multiplies the seed's constant through
+Lattices.hash2_four             32.3     41.1  40.4  50.9             -             -  PCG3D, LLVM 22 for znver2, four single ones
+Lattices.hash3                    26       27    27  28.2  53119ce58220  ae66ecaa8b5c  PCG3D, LLVM 22 for znver2
+Lattices.hash3_four                -        -     -     -             -             -  as Lattices.hash2_four
 Cpu.features                       -        -     -     -             -             -  the engine's own step
 Cpu.missing_baseline_feature       -        -     -     -             -             -  the engine's own step
 Headings.from_angle               51        -  54.2     -  56521a65f3ca  e78a1c9b82a2  as Angles.sincos

@@ -16,6 +16,7 @@ import Claims
 import Interfaces
 import Kinds
 import Limbs
+import Loans
 import Opens
 import Optionals
 import Pens
@@ -349,7 +350,9 @@ positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function
     later(&c, name, .constant, .where_of_other_sums)
     return
   }
-  c.mean(name, .function, c.kept.put(&c.functions, own))
+  let at = c.kept.put(&c.functions, own)
+  Loans.take(&c, at, it.keeping, it.keeps)
+  c.mean(name, .function, at)
 }
 
 // What [all] says, or less if some of it is no claim.

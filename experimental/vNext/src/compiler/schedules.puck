@@ -2,10 +2,10 @@
 /// together, those for the operand first (Sethi and Ullman, The Generation of Optimal Code for Arithmetic Expressions,
 /// 1970). A long formula over vectors, taken lane by lane, then no longer needs all of the lanes at once.
 module Schedules
+import Growable
 import Lists
 import Machine
 import Memory
-import Rooms
 
 // Steps that stay together, by the first of them. What it needs stands from `needs` on in `Work.needs`, up to that of
 // the next piece.
@@ -27,7 +27,7 @@ struct Work {
 }
 
 positional fn keep(w: &Work, to: &Lists.List(T), item: T) where T in zeroed {
-  if not Rooms.push(to = &to, item = item, from = &w.from) { w.full = true }
+  if not Growable.push(to = &to, item = item, from = &w.from) { w.full = true }
 }
 
 /// The steps of `f` in the new order, by their numbers, in room from `from`. `none` if that is the order they have, or

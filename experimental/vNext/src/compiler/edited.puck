@@ -17,11 +17,11 @@
 module Edited
 import Arenas
 import Evaluator
+import Growable
 import Kinds
 import Lists
 import Memory
 import Pir
-import Rooms
 
 const nowhere: u32 = Pir.nowhere
 const tens: [u32; 10] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000]
@@ -73,19 +73,19 @@ export struct Walk { at: u32 done: bool }
 /// Puts [item] at the end of [to] and returns its place there.
 export positional fn put(from: &Room, to: &Lists.List(T), item: T) -> u32 where T in zeroed {
   let at = to.count
-  if Rooms.push(to = &to, item = item, from = &from.arena.source) { return at }
+  if Growable.push(to = &to, item = item, from = &from.arena.source) { return at }
   from.full = true
   return nowhere
 }
 
 /// Puts [item] at the end of [to].
 export positional fn push(from: &Room, to: &Lists.List(T), item: T) where T in zeroed {
-  if not Rooms.push(to = &to, item = item, from = &from.arena.source) { from.full = true }
+  if not Growable.push(to = &to, item = item, from = &from.arena.source) { from.full = true }
 }
 
 /// Puts [items] at the end of [to].
 export positional fn push_all(from: &Room, to: &Lists.List(T), items: [T]) where T in zeroed {
-  if not Rooms.push_all(to = &to, items = items, from = &from.arena.source) { from.full = true }
+  if not Growable.push_all(to = &to, items = items, from = &from.arena.source) { from.full = true }
 }
 
 /// Puts [items] at the end of [to] and returns their place there.

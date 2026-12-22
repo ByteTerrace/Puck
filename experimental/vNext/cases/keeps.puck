@@ -1,8 +1,8 @@
 // A call keeps only the views that its function keeps, so a list made on the spot goes wherever it is only read.
 raw module Said
+import Growable
 import Lists
 import Memory
-import Rooms
 
 struct Part { key: [u8] was: [[u8]] = [] }
 struct Work { text: &[u8] count: u32 = 0 last: [u8] = "" names: [[u8]] = [] parts: Lists.List(Part) }
@@ -50,7 +50,7 @@ example {
 fn add(w: &Work, key: [u8], was: [[u8]], from: &Memory.Source) -> bool {
   let names = room([[u8]; length(was)], &from) else { return false }
   for i in 0..length(was) { names[i] = was[i] }
-  return Rooms.push(to = &w.parts, item = Part(key = key, was = names), from = &from)
+  return Growable.push(to = &w.parts, item = Part(key = key, was = names), from = &from)
 }
 
 fn added(w: &Work, key: [u8], from: &Memory.Source) -> bool {

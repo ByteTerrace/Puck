@@ -455,12 +455,15 @@ positional fn run(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited
     let parts = job.parts
     let count = c.functions.count
     let meanings = c.meanings.count
+    let functions = c.module.functions.count
     if Workings.open(&c, &job, nth) {
       function(&c, count, &to)
       c.forget(meanings)
       c.functions.count = min(c.functions.count, count)
       c.function = nowhere
       Workings.run(&c, &w, &job, nth)
+      // Nobody calls it, and each of them has the same name, of which the interpreter takes only one.
+      c.module.functions.count = min(c.module.functions.count, functions)
     }
     if job.parts == parts { wrap(nth += 1) }
   }
@@ -610,6 +613,8 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.given.count = 0
   c.widens.count = 0
   c.named.count = 0
+  c.calling.count = 0
+  c.bares.count = 0
   c.valued.count = 0
   c.checks.count = 0
   c.fails = false

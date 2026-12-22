@@ -1,23 +1,26 @@
-/// Lists and maps that grow by themselves: when the room of one is full, it takes more from a source of memory, such as
-/// an arena, and its owner writes nothing for that.
+/// Growable lists and maps: when one is full, it takes more capacity from a source of memory, such as an arena or a
+/// heap.
 ///
 ///     let names = stack(Lists.List(Name))
 ///     let prices = stack(Maps.Map(Item, u32))
-///     if not Rooms.push(to = &names, item = name, from = &arena.source) { return none }
-///     if not Rooms.put(into = &prices, key = item, value = 7, from = &arena.source) { return none }
+///     if not Growable.push(to = &names, item = name, from = &arena.source) { return none }
+///     if not Growable.put(into = &prices, key = item, value = 7, from = &arena.source) { return none }
 ///
-/// The list and the map are those of the modules Lists and Maps, and every function there works on them as before. A
-/// list or a map that starts with no room at all gets its first here. A list doubles its room when it is full, so any
-/// number of pushes copy fewer than twice as many elements in all, and the one that was given room last grows where it
-/// lies, with no copy. The entries of a map are such a list. The slots of its index double when three quarters of them
-/// hold a number, and move into the new room. What they leave behind in an arena is free when the arena is next reset,
-/// and until then a view of it shows the elements as they were. A heap takes the old room back at once, so a view of a
-/// list that has grown since is a view of nothing, and a part of a list cannot be put at its own end.
+/// The list and the map are those of [Lists] and [Maps], and every function there works on them as before. One that
+/// starts empty gets its first memory here. A full list doubles its capacity, so any number of pushes copy fewer than
+/// twice as many elements in all, and the last allocation of an arena grows in place, with no copy. Where the source
+/// cannot double it, the list gets as much as it needs. The entries of a map are such a list. Its index has at least 16
+/// slots, which double when three quarters of them hold a number, and move into the new memory.
 ///
-/// `false` means that nothing changed: the source had no room, or the list has reached the 4,294,967,295 bytes that one
-/// view can show. Functions here are code of a node or of the compiler: a source is no part of a state, and a world
-/// cannot import this module.
-module Rooms
+/// A view of a list that has grown since can show memory that is no longer its own. An arena keeps the old memory, with
+/// the elements as they were, until it is next reset or closed. A heap frees it at once, so a view of it is a view of
+/// nothing, and a part of a list cannot be put at its own end.
+///
+/// `false` and `none` mean that the source had no memory, or that the list has reached the 4,294,967,295 bytes that one
+/// view can show ([Views.most]). The list, or what the map holds, is then as it was, though the index of the map may
+/// have grown already. Functions here are code of a node or of the compiler: a source is no part of a state, and a
+/// world cannot import this module.
+module Growable
 import Arenas
 import Bits
 import Memory
@@ -25,29 +28,30 @@ import Lists
 import Maps
 import Views
 
-// The least elements that a list gets at first, and the least slots that a map gets.
-const first_room: u64 = 8
+// The least capacity that a list gets at first, and the least slots that an index gets.
+const first_capacity: u64 = 8
 const first_slots: u64 = 16
 
-/// Makes the room of [of] hold [least] elements at least. Returns `false`, and changes nothing, if [from] has no room
-/// for them.
+/// Gives [of] capacity for at least [least] elements. Returns `false`, and changes nothing, if [from] cannot supply the
+/// memory.
 export fn reserve(of: &Lists.List(T), least: u64, from: &Memory.Source) -> bool where T in zeroed {
   let have = length(of.items)
   if least <= have { return true }
-  // Twice the room, so that pushes copy in all no more than twice what they bring. Where that is refused, as near the
-  // end of the arena, what is needed may still fit.
-  let wanted = max(least, have * 2, first_room)
-  return moved(of = &of, count = wanted, from = &from) or moved(of = &of, count = least, from = &from)
+  // Twice the capacity, so that pushes copy in all no more than twice what they bring. Where that is refused, as near
+  // the end of an arena, what is needed may still fit.
+  let wanted = max(least, have * 2, first_capacity)
+  return moved(of = &of, count = wanted, from = &from)
+      or (least < wanted and moved(of = &of, count = least, from = &from))
 }
 
-// Moves the elements of [of] into room for [count] of them.
+// Moves the elements of [of] into memory for [count] of them, or lets that memory grow in place.
 fn moved(of: &Lists.List(T), count: u64, from: &Memory.Source) -> bool where T in zeroed {
   let more = room([T; count], &from, of.items) else { return false }
   of.items = more
   return true
 }
 
-/// Puts [item] at the end of [to], in more room from [from] where its own is full. Returns `false`, and changes
+/// Puts [item] at the end of [to], which takes more memory from [from] if it is full. Returns `false`, and changes
 /// nothing, if there is none.
 export fn push(to: &Lists.List(T), item: T, from: &Memory.Source) -> bool where T in zeroed {
   return to.push(item) or push_grown(to = &to, item = item, from = &from)
@@ -60,20 +64,20 @@ example {
   for i in 0..40u32 { push(to = &list, item = i, from = &arena.source) }
   let last = list.get(39) else { return }
   last == 39
-  // The arena has no more than this, and a push that finds no room leaves the list as it was.
+  // The buffer holds 64 elements and no more. A push that finds no memory leaves the list as it was.
   for i in 40..64u32 { push(to = &list, item = i, from = &arena.source) }
   not push(to = &list, item = 64, from = &arena.source)
   list.count == 64
 }
 
-// Does [push] where the room is full. It is a function of its own, with the parameters of [push] in their order, so that
+// Does [push] where the list is full. It is a function of its own, with the parameters of [push] in their order, so that
 // [push] has nothing to keep over a call, and saves no registers for one where the item fits.
 fn push_grown(to: &Lists.List(T), item: T, from: &Memory.Source) -> bool where T in zeroed {
   return reserve(of = &to, least = to.count + 1, from = &from) and to.push(item)
 }
 
-/// Puts all of [items] at the end of [to], in their order, in more room from [from] where they do not fit. Returns
-/// `false`, and changes nothing, if there is none.
+/// Puts all of [items] at the end of [to], in their order. The list takes more memory from [from] if they do not fit.
+/// Returns `false`, and changes nothing, if there is none.
 export fn push_all(to: &Lists.List(T), items: [T], from: &Memory.Source) -> bool where T in zeroed {
   return reserve(of = &to, least = to.count + length(items), from = &from) and to.push_all(items)
 }
@@ -82,31 +86,31 @@ export fn push_all(to: &Lists.List(T), items: [T], from: &Memory.Source) -> bool
 export fn push_bytes(to: &Lists.List(u8), bytes: [u8], from: &Memory.Source) -> bool {
   let count = to.count
   if not reserve(of = &to, least = count + length(bytes), from = &from) { return false }
-  let room = to.items[count..count + length(bytes)] else { return false }
+  let free = to.items[count..count + length(bytes)] else { return false }
   to.count = count + length(bytes)
-  Views.copy(to = room, from = bytes)
+  Views.copy(to = free, from = bytes)
   return true
 }
 
 example {
   let text = stack(Lists.List(u8))
   text.items = stack([u8; 64])
-  // A source that gives nothing serves where the room is enough.
+  // A list that has the capacity already never asks its source, so one without functions serves.
   let from = stack(Memory.Source)
   push_bytes(to = &text, bytes = "a text of more than one vector of 32 bytes, ", from = &from)
   push_bytes(to = &text, bytes = "and more", from = &from)
   text.used() == "a text of more than one vector of 32 bytes, and more"
 }
 
-/// Puts [item] at [index] of [to], and those from there on one place back, in more room from [from] where its own is
-/// full. Returns `false`, and changes nothing, if [index] lies past the end or there is no room.
+/// Puts [item] at [index] of [to], and those from there on one place back. The list takes more memory from [from] if it
+/// is full. Returns `false`, and changes nothing, if [index] lies past the end or there is no memory.
 export fn insert(to: &Lists.List(T), index: u32, item: T, from: &Memory.Source) -> bool where T in zeroed {
   if index > to.count or not reserve(of = &to, least = to.count + 1, from = &from) { return false }
   return to.insert(index = index, item = item)
 }
 
-// A list that grows in an arena of [bytes] bytes is at each step the one that had its room from the start, and where the
-// arena is used up it stays as it was.
+// A list that grows in an arena of [bytes] bytes is at each step the one that had its capacity from the start, and
+// where the arena is used up it stays as it was.
 property(seed: u64, steps: u32 in 0..=600, bytes: u32 in 0..=65536) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 65552])[0..bytes + 16])
@@ -151,11 +155,13 @@ property(seed: u64, steps: u32 in 0..=600, bytes: u32 in 0..=65536) {
 
 struct Pair { key: u64 = 0 at: u32 = 0 kind: u32 = 0 }
 
-/// Makes the room of [of] hold [least] numbers at least, in new room from [from] where its own is too small. Returns
-/// `false`, and changes nothing, if there is none.
+/// Gives [of] capacity for at least [least] numbers, in new memory from [from] if it has less, and gives the old memory
+/// back. Returns `false`, and changes no number, if there is none. An index that has no slots yet takes
+/// [Memory.Source.secret] as its seed, unless its owner gave it one, and this is the only place where an index gets it.
 export fn reserve_numbers(of: &Maps.Index, least: u64 in 0..=Maps.most, from: &Memory.Source) -> bool {
   let before = of.slots
   if least <= Maps.capacity(slots = before) { return true }
+  if length(before) == 0 and of.seed == 0 { of.seed = from.secret }
   // The least power of two of which three quarters are enough.
   let slots = Bits.ceil_power_of_two(x = max((least * 4 + 2) / 3, first_slots))
   let more = room([u64; slots], &from) else { return false }
@@ -164,26 +170,46 @@ export fn reserve_numbers(of: &Maps.Index, least: u64 in 0..=Maps.most, from: &M
   return true
 }
 
-/// Puts [number] into the index by [hash], in larger room from [from] where its own is full. Like [Maps.insert] it does
-/// not look for a key that is there already. Returns `false`, and changes nothing, if there is no room.
-export fn put_number(into: &Maps.Index, hash: u64, number: u32 in 0..=Maps.most, from: &Memory.Source) -> bool {
+/// Puts [number] into the index by [hash]. An index that is full takes more memory from [from]. Like [Maps.insert] it
+/// does not look for a key that is there already. Returns `false`, and changes nothing, if there is no memory.
+export fn put_number(
+  into: &Maps.Index,
+  hash: fn(seed: u64) -> u64,
+  number: u32 in 0..=Maps.most,
+  from: &Memory.Source,
+) -> bool {
   return find_or_insert(into = &into, hash = hash, number = number, same = (_) { false }, from = &from) != none
 }
 
-/// Finds or puts in a number as [Maps.find_or_insert] does, in larger room from [from] where that of the index is full.
+/// Finds or puts in a number as [Maps.find_or_insert] does. An index that is full takes more memory from [from].
 /// Returns `none`, and changes nothing, if there is none.
 export fn find_or_insert(
   into: &Maps.Index,
-  hash: u64,
+  hash: fn(seed: u64) -> u64,
   number: u32 in 0..=Maps.most,
   same: fn(number: u32) -> bool,
   from: &Memory.Source,
 ) -> u32? {
   if let found = into.find_or_insert(hash = hash, number = number, same = same) { return found }
-  // The slots are a power of two, so room for one number more than a full index holds is twice its room.
+  // The slots are a power of two, so capacity for one number more than a full index holds is twice its capacity.
   let least = min(into.count + 1, Maps.most)
   if not reserve_numbers(of = &into, least = least, from = &from) { return none }
   return if into.insert(hash = hash, number = number) then number else none
+}
+
+/// Finds or puts in the number of the key with the bytes [text] as [Maps.find_or_insert_text] does. An index that is
+/// full takes more memory from [from]. Returns `none`, and changes nothing, if there is none.
+export fn find_or_insert_text(
+  into: &Maps.Index,
+  text: [u8],
+  number: u32 in 0..=Maps.most,
+  same: fn(number: u32) -> bool,
+  from: &Memory.Source,
+) -> u32? {
+  if let found = into.find_or_insert_text(text = text, number = number, same = same) { return found }
+  let least = min(into.count + 1, Maps.most)
+  if not reserve_numbers(of = &into, least = least, from = &from) { return none }
+  return into.find_or_insert_text(text = text, number = number, same = (_) { false })
 }
 
 example {
@@ -192,23 +218,31 @@ example {
   let index = stack(Maps.Index)
   for i in 0..80u32 {
     let key = i % 40
-    find_or_insert(into = &index, hash = hash(key), number = i, same = (n) { n == key }, from = &arena.source) == key
+    find_or_insert(
+      into = &index,
+      hash = (seed) { hash(key, seed) },
+      number = i,
+      same = (n) { n == key },
+      from = &arena.source,
+    ) == key
   }
   index.count == 40
   // From 16 slots it went to 32 and to 64, which hold up to 48 numbers.
   length(index.slots) == 64
 }
 
-/// Gives [key] the value [value] as [Maps.put] does, in more room from [from] where that of the map is full. Returns
-/// `false`, and changes nothing that the map holds, if there is none.
+/// Gives [key] the value [value] as [Maps.put] does. A map that is full takes more memory from [from]. Returns `false`,
+/// and changes nothing that the map holds, if there is none.
 export fn put(into: &Maps.Map(K, V), key: K, value: V, from: &Memory.Source) -> bool where K in zeroed, V in zeroed {
   return update(into = &into, key = key, first = value, next = (_) { value }, from = &from)
 }
 
-/// Gives [key] what [next] makes of its value as [Maps.update] does, in more room from [from] where that of the map is
-/// full. Returns `false`, and changes nothing that the map holds, if there is none.
+/// Gives [key] what [next] makes of its value as [Maps.update] does. A map that is full takes more memory from [from].
+/// Returns `false`, and changes nothing that the map holds, if there is none.
 ///
-///     if not Rooms.update(into = &counts, key = word, first = 0, next = (n) { sat(n + 1) }, from = &from) { return none }
+///     if not Growable.update(into = &counts, key = word, first = 0, next = (n) { sat(n + 1) }, from = &from) {
+///       return none
+///     }
 export fn update(
   into: &Maps.Map(K, V),
   key: K,
@@ -222,8 +256,8 @@ export fn update(
   return true
 }
 
-/// Returns the place of [key] as [Maps.find_or_put] does, in more room from [from] where that of the map is full.
-/// Returns `none`, and changes nothing that the map holds, if there is none.
+/// Returns the place of [key] as [Maps.find_or_put] does. A map that is full takes more memory from [from]. Returns
+/// `none`, and changes nothing that the map holds, if there is none.
 export fn find_or_put(
   into: &Maps.Map(K, V),
   key: K,
@@ -260,7 +294,7 @@ fn entries(of: &Maps.Map(u32, u32), to: &[u64]) -> u32 {
   return n
 }
 
-// A map that grows in an arena says at each step what one says that had its room from the start, and holds the same
+// A map that grows in an arena says at each step what one says that had its capacity from the start, and holds the same
 // entries in the same order. An index beside it holds the keys that were ever put.
 property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0..=131072) {
   let arena = stack(Arenas.Arena)
@@ -270,6 +304,7 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
   whole.entries.items = stack([Maps.Entry(u32, u32); 1024])
   whole.index.slots = stack([u64; 1024])
   let index = stack(Maps.Index)
+  arena.source.secret = seed
   let seen = stack([bool; 300])
   for i in 0..steps {
     let draw = hash(wrap(seed + i))
@@ -291,14 +326,14 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
     } else if kind == 14 or seen[key] {
       fits = find_or_insert(
         into = &index,
-        hash = hash(key),
+        hash = (from) { hash(key, from) },
         number = key,
         same = (n) { n == key },
         from = &arena.source,
       ) == key
       seen[key] = fits or seen[key]
     } else {
-      fits = put_number(into = &index, hash = hash(key), number = key, from = &arena.source)
+      fits = put_number(into = &index, hash = (from) { hash(key, from) }, number = key, from = &arena.source)
       seen[key] = fits
     }
     index.count == count(for one in seen where one)
@@ -312,7 +347,7 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
   entries(of = &grown, to = held) == count
   held == right
   for key in 0..300u32 {
-    (index.find(hash = hash(key), same = (n) { n == key }) == key) == seen[key]
+    (index.find(hash = (from) { hash(key, from) }, same = (n) { n == key }) == key) == seen[key]
     (grown.get(key) else steps) == (whole.get(key) else steps)
   }
 }

@@ -90,8 +90,13 @@ export positional fn operate(
       c.stop(.more_than_128_bits, node)
       return Checking.Found()
     }
-    a = Operators.into(&c, a, both)
-    b = Operators.into(&c, b, both)
+    let is_cut = a.kind != b.kind and (Operators.is_cut(&c, a, both) or Operators.is_cut(&c, b, both))
+    let kind = if Operators.width(Operators.said(a)) >= Operators.width(Operators.said(b)) then Operators.said(a)
+        else Operators.said(b)
+    a = Operators.beside(&c, left, right, both)
+    b = Operators.beside(&c, right, left, both)
+    let made = whole(&c, op, a, b, want, node)
+    return exact(&c, made, if own.shifts then Operators.said(left) else kind, is_cut)
   } else if own.shifts {
     if c.range(b).within(Bounds.full(a.kind)) { b = Operators.into(&c, b, a.kind) }
   } else {
@@ -104,6 +109,16 @@ export positional fn operate(
     return Checking.Found()
   }
   return whole(&c, op, a, b, want, node)
+}
+
+// [found], which is the sum of a [kind] in the source. With [is_cut] it is another number in a wider type.
+positional fn exact(c: &Checking.Checking, found: Checking.Found, kind: Kinds.Kind, is_cut: bool) -> Checking.Found {
+  var own = found
+  own.said = if kind == found.kind then .none else kind
+  if not is_cut { return own }
+  own.is_cut = true
+  if own.gives == .value { if let known = &c.draft.about.items[own.value] { known.is_cut = true } }
+  return own
 }
 
 /// Two numbers of one type.
@@ -200,6 +215,9 @@ positional fn whole(
     c.learned.learn(&c.draft, ends.low, 0, found.value)
     c.learned.learn(&c.draft, found.value, ends.less, ends.high)
   }
+  if op == .remainder and found.gives == .value and b.gives == .value and c.range(b).low >= 1 {
+    c.learned.learn(&c.draft, found.value, 1, b.value)
+  }
   return found
 }
 
@@ -225,8 +243,10 @@ positional fn worked(
         else if count.high < 64 then (if signed then .i64 else .u64)
         else if signed then .i128
         else .u128
-    a = Operators.into(&c, a, wide)
-    b = Operators.into(&c, b, wide)
+    let is_cut = Operators.is_cut(&c, a, wide)
+    a = Operators.turn(&c, a, wide)
+    b = Operators.turn(&c, b, wide)
+    a = exact(&c, a, left.kind, is_cut)
   }
   let kind = a.kind
   let full = Bounds.full(kind)
@@ -252,11 +272,12 @@ positional fn worked(
       c.stop(.more_than_128_bits, node)
       return a
     }
-    let p = Operators.into(&c, a, wide)
-    let q = Operators.into(&c, b, wide)
+    let is_cut = Operators.is_cut(&c, a, wide) or Operators.is_cut(&c, b, wide)
+    let p = Operators.turn(&c, a, wide)
+    let q = Operators.turn(&c, b, wide)
     if p.gives == .number and q.gives == .number { return folded(&c, op, .proved, p, q, node) }
     let found = Operators.work(&c, Operators.Made(op = op, range = made, ease = own.ease, early = own.early), p, q)
-    return if fits then Operators.into(&c, found, kind) else found
+    return exact(&c, if fits then Operators.turn(&c, found, kind) else found, kind, is_cut)
   }
   var mode: Pir.Mode = .proved
   if not fits and (own.checks or op == .shift_left) {
@@ -347,8 +368,8 @@ export positional fn compared(
     if both != a.kind and both != b.kind {
       c.outside("comparisons that require a wider integer type in the function body")
     }
-    a = Operators.into(&c, a, both)
-    b = Operators.into(&c, b, both)
+    a = Operators.beside(&c, left, right, both)
+    b = Operators.beside(&c, right, left, both)
   }
   if a.kind.is_fixed() {
     // Beside a stored number a constant is what storing it gives.
@@ -644,12 +665,13 @@ export positional fn counted(c: &Checking.Checking, op: Pir.Op, a: Checking.Foun
   let most = i256(Operators.width(a.kind))
   let some = range.excludes_zero()
   let least_bits = bit_length(if some then max(range.low, 1) else range.low)
-  let most_bits = bit_length(range.high)
+  // The greatest of `u256` stands for all that are more than is worked with here.
+  let most_bits = if range.high == greatest(i256) then most else bit_length(range.high)
   let made = if op == .count_ones then Bounds.between(if some then 1 else 0, most_bits)
       else if op == .leading_zeros then Bounds.between(most - most_bits, most - least_bits)
       else Bounds.between(0, if some then most_bits - 1 else most)
   if a.gives == .number {
-    let bits = Bounds.bits(a.kind, a.range.low)
+    let bits: u256 = wrap(u256(a.range.low))
     let zeros = if bits == 0 then most else i256(tzcnt(bits))
     return c.number(
       a.kind,
@@ -658,7 +680,9 @@ export positional fn counted(c: &Checking.Checking, op: Pir.Op, a: Checking.Foun
     )
   }
   let bits = Operators.width(a.kind)
-  if bits == 32 or bits == 64 { return Operators.work(&c, Operators.Made(op = op, range = made), a, Checking.Found()) }
+  if bits == 32 or bits == 64 or bits == 256 {
+    return Operators.work(&c, Operators.Made(op = op, range = made), a, Checking.Found())
+  }
   return if bits < 32 then in_word(&c, op, a, made) else in_two(&c, op, a, made)
 }
 
@@ -714,4 +738,4 @@ positional fn in_two(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, made:
   return Operators.convert(&c, .convert, all, .u128, made)
 }
 
-positional fn bit_length(of: i256) -> i256 in 0..=128 { return 128 - lzcnt(wrap(u128(max(of, 0)))) }
+positional fn bit_length(of: i256) -> i256 in 0..=256 { return 256 - i256(lzcnt(wrap(u256(max(of, 0))))) }

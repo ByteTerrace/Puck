@@ -12,7 +12,7 @@
 ///     let found = grid.pairs(budget = 32, out = met) else { return }
 module BroadPhase
 import Boxes
-import Chance
+import Lattices
 import Lists
 import Sorts
 
@@ -387,7 +387,7 @@ fn drawn(
   balls: &[BoundingSphere; 40],
 ) {
   for i in 0..count {
-    let h = Chance.hash3(seed = seed, x = i32x4(i32(i)), y = (0, 1, 2, 3), z = i32x4(0))
+    let h = Lattices.hash3(seed = seed, x = i32x4(i32(i)), y = (0, 1, 2, 3), z = i32x4(0))
     balls[i] = BoundingSphere(
       center = (
         spot(draw = h.x, spread = spread),
