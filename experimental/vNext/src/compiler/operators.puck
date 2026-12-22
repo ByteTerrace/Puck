@@ -98,12 +98,12 @@ export positional fn into(c: &Checking.Checking, a: Checking.Found, kind: Kinds.
   if a.kind != kind and c.goes_on() and width(kind) > width(a.kind) and is_cut(&c, a, kind) {
     c.stop(.type_of_a_wrap, 0)
   }
-  return as_index(&c, a, kind)
+  return into_whatever(&c, a, kind)
 }
 
-/// The same for an index or a length, which is what it is in whatever type: `items[wrap(at + 1)]` has the number that
-/// the `wrap` gives, and no type is written there that it could be taken for.
-export positional fn as_index(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) -> Checking.Found {
+/// The same where nobody asks what the number would have been in the wider type: an index is what the `wrap` in
+/// `items[wrap(at + 1)]` gives, and a sum of numbers of one type may be worked out in a wider one.
+export positional fn into_whatever(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) -> Checking.Found {
   if a.kind == kind or not c.goes_on() { return a }
   if a.gives == .number { return c.number(kind, a.range.low, a.after) }
   if a.gives != .value { return a }
@@ -149,11 +149,32 @@ positional fn is_cut(c: &Checking.Checking, a: Checking.Found, to: Kinds.Kind) -
         c.kept.push(&c.widens, code.read_at(code.ends(step.region).last, nth))
         c.kept.push(&c.widens, code.read_at(code.ends(step.other).last, nth))
       }
-    } else if step.op != .loop and step.op != .call {
-      for nth in 0..u32(3) { if code.read_at(at, nth) != nowhere { c.kept.push(&c.widens, code.read_at(at, nth)) } }
+    } else if keeps_width(step.op) {
+      let count: u32 = if step.op == .shift_left or step.op == .shift_right then 1 else 3
+      for nth in 0..count { if code.read_at(at, nth) != nowhere { c.kept.push(&c.widens, code.read_at(at, nth)) } }
     }
   }
   return false
+}
+
+// Whether [op] gives a number of the type of its operands, whose width it hangs on. How many bits of a word are set does
+// not, and neither does what a call gives.
+positional fn keeps_width(op: Pir.Op) -> bool {
+  let is_sum = u8(op) >= u8(Pir.Op.add) and u8(op) <= u8(Pir.Op.shift_right)
+  return is_sum or op == .negate or op == .absolute or op == .clamp or op == .prove or op == .select
+}
+
+/// The type of numbers that [a] says: that of the operands of a sum that is worked out in a wider one.
+export positional fn said(a: Checking.Found) -> Kinds.Kind { return if a.says != .none then a.says else a.kind }
+
+/// [a] in the type [kind], in which it meets [b]: refused only if [b] says a wider type, and not the sum itself.
+export positional fn beside(
+  c: &Checking.Checking,
+  a: Checking.Found,
+  b: Checking.Found,
+  kind: Kinds.Kind,
+) -> Checking.Found {
+  return if width(said(b)) > width(a.kind) then into(&c, a, kind) else into_whatever(&c, a, kind)
 }
 
 // What turns a number of [from] into the same one of [to].

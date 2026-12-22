@@ -91,6 +91,8 @@ export struct Found {
   offset: u32 = 0
   over: Pir.Distance = Pir.Distance()  /// In place of [offset], if that hangs on an open type.
   writes: bool = false   /// Whether it can be written.
+  /// The type of the operands of a sum that is worked out in a wider one, or none where [kind] says it.
+  says: Kinds.Kind = .none
 }
 
 /// What a place asks of the expression that stands in it.

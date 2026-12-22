@@ -109,8 +109,9 @@ export positional fn extreme(
   if want.exact {
     let kind = Numbers.meeting(&c, paired.a, paired.b)
     if kind == .none { return never(&c, .more_than_128_bits, node) }
-    paired.a = Operators.into(&c, paired.a, kind)
-    paired.b = Operators.into(&c, paired.b, kind)
+    let first = paired.a
+    paired.a = Operators.beside(&c, first, paired.b, kind)
+    paired.b = Operators.beside(&c, paired.b, first, kind)
   }
   return marked(&c, Numbers.extreme(&c, op, paired.a, paired.b, node), one.is_cut or two.is_cut)
 }

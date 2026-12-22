@@ -2369,7 +2369,7 @@ positional fn standing(c: &Checking.Checking, found: Checking.Found) -> Checking
 
 // [node] as an index or a length: a number, or a value of the type u64.
 positional fn counted(c: &Checking.Checking, node: u32) -> Checking.Found {
-  return Operators.as_index(&c, uncounted(&c, node, true), .u64)
+  return Operators.into_whatever(&c, uncounted(&c, node, true), .u64)
 }
 
 // [found] behind all code that is there, for a step that is put there again.
@@ -2471,7 +2471,7 @@ positional fn element_of(c: &Checking.Checking, table: u32, node: u32, part: Rec
     let _ = c.unproved(.index_within_its_view, nth, node)
     if not c.goes_on() { return Checking.Found() }
   }
-  if Operators.width(nth.kind) > 64 { nth = Operators.as_index(&c, nth, .u64) }
+  if Operators.width(nth.kind) > 64 { nth = Operators.into_whatever(&c, nth, .u64) }
   // Each column is read with the same number.
   if nth.gives == .value and (nth.ease != .always or not c.range(nth).within(ends)) {
     let _ = c.draft.constant(nth.kind, 0, c.labels.c)
@@ -2491,13 +2491,13 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
   let index = c.part(node, 1)
   let given = uncounted(&c, index, true)
-  var nth = Operators.as_index(&c, given, .u64)
+  var nth = Operators.into_whatever(&c, given, .u64)
   if not c.goes_on() { return nth }
   c.asked = true
   if not Places.is_inside(&c, nth, 1, all.length) {
     if c.fails {
       Elses.compare(&c, .less, nth, all.length)
-      nth = Operators.as_index(&c, again(&c, given), .u64)
+      nth = Operators.into_whatever(&c, again(&c, given), .u64)
     } else {
       let _ = c.unproved(.index_within_its_view, nth, index)
     }
@@ -2617,7 +2617,7 @@ positional fn asked_part(c: &Checking.Checking, node: u32, all: Places.Seen, typ
 
 // The index [found], which was asked for by now, as a value of the type u64 behind all code that is there.
 positional fn as_count(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
-  return Operators.as_index(&c, again(&c, found), .u64)
+  return Operators.into_whatever(&c, again(&c, found), .u64)
 }
 
 // What is added to [first] in the sum [node], or [nowhere] if it is no such sum: the `n` of `v[i..i + n]`.
