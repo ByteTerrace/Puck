@@ -56,7 +56,7 @@ public sealed unsafe class Assembler {
         public byte Count, Base, Index, Scale, Numbered;
         public override string ToString() {
             var row = Row;
-            var name = rows.FirstOrDefault(r => r.Value.Row == row).Key;
+            var name = rows.FirstOrDefault(r => r.Value.Row == row).Key ?? $"row {row}";
             return $"{What} {name}+{Member} on {Size} bytes: {string.Join(' ', new[] { Of[0], Of[1], Of[2] }.Take(Count))}{(Numbered != 0 ? $" {Number}" : "")}, memory {Base} {Index} {Scale} {Disp}";
         }
     }
@@ -177,11 +177,6 @@ public sealed unsafe class Assembler {
     public void Arith(Alu op, Gpr d, Arg s, bool wide = true) => Arith(op, d, s, Bytes(wide));
     /// <summary>On 1, 4 or 8 bytes. <see cref="Alu.Cmp"/> only reads.</summary>
     public void Arith(Alu op, Arg d, Arg s, int size) => Op("add", (int)op, size, [d, s]);
-    /// <summary>Has the flags tell the sign of <paramref name="d"/>. This is no instruction where the one before left them so.</summary>
-    public void SignOf(Gpr d, bool wide = true) {
-        Test(d, d, Bytes(wide));
-        CollectionsMarshal.AsSpan(notes)[^1].What = What.Sign;
-    }
     public void And32(Gpr d, int v) => Arith(Alu.And, d, v, 4);
     public void Test(Arg a, Arg b, int size = 8) => Op("test", size, a, b);
     /// <summary>Reads 4 bytes at <paramref name="m"/>, to reach the guard page of a stack.</summary>
@@ -193,12 +188,8 @@ public sealed unsafe class Assembler {
     public void MultiplyWide(Arg s, bool signed) => Op(signed ? "imul" : "mul", 8, s);
     /// <summary>Multiplies <c>rdx</c> by <paramref name="s"/> without a sign, and leaves the flags as they are.</summary>
     public void MultiplyWide(Gpr high, Gpr low, Arg s) => Op("mulx", 8, high, low, s);
-    /// <summary>The usual bits of a quotient of 32 and of 64 bits, and of 128 bits by 64, for the time of a division (<see cref="Core.Divided"/>).</summary>
-    /// <remarks>
-    /// Assuming independent uniform operand bit lengths yields roughly 1/6 of the width for the quotient (5, 10).
-    /// <see cref="LongQuotient"/> (32) matches Steam Deck measurements of std divisions.
-    /// </remarks>
-    public const int HalfQuotient = 5, WholeQuotient = 10, LongQuotient = 32;
+    /// <summary>The usual bits of a quotient of 128 bits by 64, for the time of a division (<see cref="Core.Divided"/>): what those of std have on a Steam Deck.</summary>
+    public const int LongQuotient = 32;
     /// <summary>Divides <c>rdx:rax</c> by <paramref name="s"/>, leaving quotient in <c>rax</c> and remainder in <c>rdx</c>. The 32-bit form uses <c>edx:eax</c>.</summary>
     /// <param name="bits">The usual size of the quotient in bits, which determines the estimated time.</param>
     public void Divide(Gpr s, bool signed, int bits, bool wide = true) => Sized(bits, signed ? "idiv" : "div", Bytes(wide), s);
@@ -236,11 +227,8 @@ public sealed unsafe class Assembler {
     public void Move(Gpr d, Xmm s) => Op("movd", 4, d, s);
     public void MoveWord(Xmm d, Gpr s) => Op("movq", 8, d, s);
     public void MoveWord(Gpr d, Xmm s) => Op("movq", 8, d, s);
-    /// <summary>Copies the upper 8 of 16 bytes.</summary>
-    public void HighWord(Gpr d, Xmm s) => Op("pextrq", 8, d, s, 1);
     /// <summary>Takes the lower 16 bytes of <paramref name="d"/> from <paramref name="low"/> and the upper ones from <paramref name="high"/>.</summary>
     public void Join(Xmm d, Xmm low, Xmm high) => Op("inserti128", 32, d, low, high, 1);
-    public void UpperHalf(Xmm d, Xmm s) => Op("extracti128", 32, d, s, 1);
     public void Load(Xmm d, Mem m) => Op("movss", 4, d, m);
     public void Store(Mem m, Xmm s) => Op("movss", 4, m, s);
     public void Arith(Sse op, Xmm d, Xmm s) => Op("addss", (int)op, 4, [d, s]);
@@ -257,20 +245,6 @@ public sealed unsafe class Assembler {
         Op("cvttsd2si", 8, d, Xmm.X14);
     }
 
-    // Zero xmm15 first to break cvtsi2sd's false dependency on upper lanes.
-    public void EstimateRoot(Gpr d, Gpr input, Xmm? scale = null, bool nearest = false, Gpr? low = null, bool single = false) {
-        var s = single ? "ss" : "sd";
-        Zero(Xmm.X15);
-        Op("cvtsi2" + s, 8, Xmm.X15, input);
-        if (scale is { } by) Op("mul" + s, 8, Xmm.X15, by);
-        if (low is { } l) {
-            Zero(Xmm.X14);
-            Op("cvtsi2" + s, 8, Xmm.X14, l);
-            Op("add" + s, 8, Xmm.X15, Xmm.X14);
-        }
-        Op("sqrt" + s, 8, Xmm.X15, Xmm.X15);
-        Op((nearest ? "cvt" : "cvtt") + s + "2si", 8, d, Xmm.X15);
-    }
 
     // ---- the code
 

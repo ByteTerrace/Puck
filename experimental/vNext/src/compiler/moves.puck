@@ -1,0 +1,235 @@
+/// Moves that happen all at once: each place gets what another one held before the first of them.
+///
+/// A move goes first whose place no other one still reads. Where none is left, the moves go around in a ring: one value
+/// waits in a free register, or in the frame, or two general registers change places (Rideau, Serpette and Leroy,
+/// Tilting at Windmills with Coq, 2008).
+module Moves
+import Arenas
+import Assembler
+import Notes
+
+/// One of the moves.
+export struct Move { to: Notes.Spot from: Notes.Spot }
+
+/// What moves can work in.
+export struct Spare {
+  free: u32            /// The registers that hold nothing.
+  parked: bool         /// Whether there is room for 10 slots in the frame, for a register of each kind and
+  disp: i32            /// a value of each. This is its offset from rbp.
+}
+
+struct Work {
+  moves: &[Move]
+  count: u32           // As many of the moves are still to be made.
+  named: u32           // The registers that some move names, made or not.
+  spare: Spare
+  borrowed: u8         // The register of each kind whose value waits in the frame until all are made, or 255,
+  borrowed_vector: u8
+  lent: u8             // or until one is made.
+  lent_vector: u8
+  now: Move            // The one that is being made, if any is.
+  making: bool
+}
+
+const none_such: u8 = 255
+const general: u32 = 0xFFFF
+const frame: u32 = (1 << 4) | (1 << 5)
+
+// Where in the room of the frame a borrowed register waits, and a value of a ring.
+const at_borrowed: i32 = 0
+const at_held: i32 = 8
+const at_borrowed_vector: i32 = 16
+const at_held_vector: i32 = 48
+
+positional fn bit(s: Notes.Spot) -> u32 { return if s.at == .register then 1u32 << (s.register & 31) else 0 }
+
+positional fn mentions(m: Move) -> u32 { return bit(m.to) | bit(m.from) }
+
+positional fn lowest(set: u32) -> u8 { return if set == 0 then none_such else u8(tzcnt(set)) }
+
+positional fn room_at(w: &Work, past: i32, words: u8) -> Notes.Spot {
+  return Notes.slot(5, sat(w.spare.disp + past), words)
+}
+
+// What moves to come read and write.
+positional fn read_later(w: &Work) -> u32 {
+  var set: u32 = 0
+  let moves = w.moves[0..w.count] else { return 0 }
+  for m in moves { set = set | bit(m.from) }
+  return set
+}
+positional fn written_later(w: &Work) -> u32 {
+  var set: u32 = 0
+  let moves = w.moves[0..w.count] else { return 0 }
+  for m in moves { set = set | bit(m.to) }
+  return set
+}
+
+// A register of the kind `kind` for the move that is being made: a free one, or one that later moves only write, or one
+// whose value waits in the frame.
+positional fn through(w: &Work, n: &Notes.Notes, kind: u32) -> u8 {
+  let free = lowest(w.spare.free & kind & ~w.named & ~frame)
+  if free != none_such { return free }
+  let vector = kind != general
+  let had = if vector then min(w.borrowed_vector, w.lent_vector) else min(w.borrowed, w.lent)
+  if had != none_such { return had }
+  let aside = kind & ~frame & ~(if w.making then mentions(w.now) else 0)
+  let dead = lowest(aside & w.written_later() & ~w.read_later())
+  if dead != none_such { return dead }
+  let unnamed = lowest(aside & ~w.named)
+  let done = if unnamed != none_such then unnamed else lowest(aside & ~w.written_later() & ~w.read_later())
+  let taken = if done != none_such then done else lowest(aside)
+  if vector {
+    if done != none_such { w.borrowed_vector = taken } else { w.lent_vector = taken }
+    n.move(w.room_at(at_borrowed_vector, if n.vexed then 4 else 2), Notes.register(taken), 0, false)
+  } else {
+    if done != none_such { w.borrowed = taken } else { w.lent = taken }
+    n.move(w.room_at(at_borrowed, 1), Notes.register(taken), 0, false)
+  }
+  return taken
+}
+
+// Gives a register back what waits in the frame.
+positional fn give_back(w: &Work, n: &Notes.Notes, register: u8) {
+  if register == none_such { return }
+  let vector = register >= 16
+  let words: u8 = if not vector then 1 else if n.vexed then 4 else 2
+  n.move(Notes.register(register), w.room_at(if vector then at_borrowed_vector else at_borrowed, words), 0, false)
+}
+
+positional fn make(w: &Work, n: &Notes.Notes, m: Move, dead: bool) {
+  w.now = m
+  w.making = true
+  var by: u8 = 0
+  if Notes.is_long(m.to, m.from) { by = w.through(&n, if Notes.is_wide(m.to, m.from) then ~general else general) }
+  n.move(m.to, m.from, by, dead)
+  w.give_back(&n, w.lent)
+  w.give_back(&n, w.lent_vector)
+  w.lent = none_such
+  w.lent_vector = none_such
+  w.making = false
+}
+
+// The first move whose place no other one reads.
+positional fn ready(w: &Work) -> u32? {
+  let moves = w.moves[0..w.count] else { return none }
+  for i: u32 in 0..length(moves) {
+    if not any(for m in moves { Notes.same(m.from, moves[i].to) }) { return i }
+  }
+  return none
+}
+
+positional fn drop(w: &Work, k: u32) {
+  let moves = &w.moves[0..w.count] else { return }
+  for i in 0..length(moves) { if i > k and i > 0 { moves[i - 1] = moves[i] } }
+  sat(w.count -= 1)
+}
+
+/// Makes the moves in `moves`, whose order it changes. A zero can take the flags if they are `dead`.
+export positional fn make_all(n: &Notes.Notes, moves: &[Move], spare: Spare, dead: bool) {
+  let w = stack(Work)
+  w.moves = &moves
+  w.spare = spare
+  w.borrowed = none_such
+  w.borrowed_vector = none_such
+  w.lent = none_such
+  w.lent_vector = none_such
+  for m in moves {
+    w.named = w.named | mentions(m)
+    if not Notes.same(m.to, m.from) and w.count < length(moves) {
+      moves[w.count] = m
+      sat(w.count += 1)
+    }
+  }
+  for _ in 0..=2 * length(moves) {
+    if w.count == 0 { break }
+    if let k = w.ready() {
+      let m = moves[k] else { break }
+      w.drop(k)
+      w.make(&n, m, dead)
+      continue
+    }
+    let first = moves[0] else { break }
+    let held = first.to
+    let vector = Notes.is_vector(held) or held.at == .pair or held.at == .whole
+    let free = lowest(w.spare.free & (if vector then ~general else general) & ~w.named & ~frame)
+    if free == none_such and Notes.is_general(held) and Notes.is_general(first.from) {
+      // The two change places, and whatever reads one now reads the other.
+      n.exchange(first.from.register, held.register)
+      w.drop(0)
+      for i in 0..length(moves) {
+        if i >= w.count { break }
+        if Notes.same(moves[i].from, held) {
+          moves[i].from = first.from
+        } else if Notes.same(moves[i].from, first.from) {
+          moves[i].from = held
+        }
+      }
+      continue
+    }
+    let words: u8 = if held.at == .pair or (Notes.is_vector(held) and not n.vexed) then 2 else 4
+    let hold = if free != none_such then Notes.register(free)
+        else if vector then w.room_at(at_held_vector, words)
+        else w.room_at(at_held, 1)
+    w.make(&n, Move(to = hold, from = held), false)
+    w.named = w.named | bit(hold)
+    for i in 0..length(moves) {
+      if i >= w.count { break }
+      if Notes.same(moves[i].from, held) { moves[i].from = hold }
+    }
+  }
+  w.give_back(&n, w.borrowed)
+  w.give_back(&n, w.borrowed_vector)
+}
+
+// Where a property has the place `k`: four registers and four slots.
+positional fn place(k: u32 in 0..8) -> Notes.Spot {
+  return if k < 4 then Notes.register(u8(k)) else Notes.slot(5, -8 * i32(k - 3), 1)
+}
+
+// Where the word at a register or an offset from rbp lies among those that a property keeps.
+positional fn word(register: u8) -> u32 { return register & 15 }
+positional fn word_at(disp: i32) -> u32 { return 16 + (u32(clamp(sat(-disp), 0, 255)) >> 3) }
+
+// Whether each of eight places gets what the one that three bits of `drawn` name held, if one more says so, and nothing
+// else is another afterwards. The registers in `free` can be used.
+positional fn arrives(drawn: u32, free: u32) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let n = stack(Notes.Notes)
+  n.from = arena.source
+  let moves = stack([Move; 8])
+  var count: u32 in 0..=8 = 0
+  for k in 0..8 {
+    let own = drawn >> (4 * k)
+    if own & 8 != 0 and count < 8 {
+      moves[count] = Move(to = place(k), from = place(own & 7))
+      count += 1
+    }
+  }
+  make_all(&n, &moves[0..count], Spare(free = free, parked = true, disp = -200), false)
+
+  // What each register and each slot holds, told by the number of the one that had it first.
+  let holds = stack([u32; 48])
+  for i: u32 in 0..48 { holds[i] = i }
+  let made = n.body.items[0..n.body.count] else { return false }
+  for one in made {
+    let to = (if one.a == Assembler.memory then word_at(one.disp) else word(one.a)) % 48
+    let from = (if one.b == Assembler.memory then word_at(one.disp) else word(one.b)) % 48
+    let had = holds[to]
+    holds[to] = holds[from]
+    if one.row != Notes.mov { holds[from] = had }
+  }
+  for k: u32 in 0..16 {
+    let own = drawn >> (4 * (k & 7))
+    let at = (if k < 8 then (if k < 4 then k else 13 + k) else k) % 48
+    let from = own & 7
+    let wanted = if k < 8 and own & 8 != 0 then (if from < 4 then from else 13 + from) else at
+    if holds[at] != wanted and (k < 8 or (free >> k) & 1 == 0) { return false }
+  }
+  return not n.full
+}
+property(drawn: u32, free: u32) { arrives(drawn, free & 0x0300) }
+
+// Two slots change places with one register that is free: the one that a value waits in serves no other move.
+example { arrives(0xCD << 16, 1 << 8) }

@@ -1,0 +1,348 @@
+/// The instructions of a function as notes for the [Assembler], in two parts: the body, and what seldom runs, which
+/// goes behind it. With them goes what others want to know of a place in the code.
+module Notes
+import Assembler
+import Instructions
+import Lists
+import Memory
+import Rooms
+
+/// What there is to know of a place.
+export enum Mark: u32 {
+  begin = 0            /// The code of the operation [Said.number] begins,
+  end = 1              /// or ends.
+  loop = 2             /// A loop of at most [Said.number] turns.
+  seldom = 3           /// The code behind the label seldom runs.
+  guessed = 4          /// Data decides the jump.
+  taken = 5            /// The jump of the operation [Said.number] is taken where its comparison holds,
+  untaken = 6          /// or where it does not.
+  usual = 7            /// The label of the operation [Said.number], whose usual turns are known.
+  width = 8            /// The instruction takes as long as [Said.number] bits do.
+  leave = 9            /// The function gives its frame back in front of this.
+  aside = 10           /// The code of the operation [Said.number] behind the function begins.
+}
+
+/// A mark in front of an instruction.
+export struct Said {
+  note: u32
+  mark: Mark
+  number: u64
+}
+
+/// An instruction that holds the address of a symbol and so many bytes more.
+export struct Outside {
+  note: u32
+  symbol: u32
+  past: i32
+  called: bool         /// Whether it calls what lies there.
+}
+
+/// In a number of a note: it stands in the part behind the body.
+export const behind: u32 = 1 << 31
+
+/// The notes of a function while they are made.
+export struct Notes {
+  body: Lists.List(Assembler.Note)
+  cold: Lists.List(Assembler.Note)
+  marks: Lists.List(Said)
+  outside: Lists.List(Outside)
+  from: Memory.Source
+  labels: u32          /// How many labels there are.
+  aside: bool          /// Whether instructions go to [cold].
+  vexed: bool          /// Whether vectors have 32 bytes somewhere, so that every move takes the form with VEX.
+  full: bool           /// Whether the source had no room.
+}
+
+positional fn named(name: [u8]) -> Instructions.Named {
+  return Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)
+}
+
+/// The instructions that code asks for by itself.
+export const mov: u8 = named("mov").row
+const lea: u8 = named("lea").row
+const movd: u8 = named("movd").row
+const movss: u8 = named("movss").row
+const movups: u8 = named("movups").row
+const movupd: u8 = named("movupd").row
+const movaps: u8 = named("movaps").row
+const movdqa: u8 = named("movdqa").row
+const movzx: u8 = named("movzx").row
+const movsx: u8 = named("movsx").row
+const movsxd: u8 = named("movsxd").row
+const call_near: u8 = named("call").row
+const xchg: u8 = named("xchg").row
+const jump_always: u8 = named("jmp").row
+const jump_if: u8 = named("jo").row
+
+/// The number of the note that comes next.
+export fn here(of: &Notes) -> u32 { return if of.aside then of.cold.count | behind else of.body.count }
+
+/// Adds a note.
+export positional fn add(w: &Notes, note: Assembler.Note) {
+  let fits = if w.aside then Rooms.push(to = &w.cold, item = note, from = &w.from)
+      else Rooms.push(to = &w.body, item = note, from = &w.from)
+  if not fits { w.full = true }
+}
+
+/// Notes something about the place where the next instruction goes.
+export positional fn mark(w: &Notes, what: Mark, number: u64) {
+  if not Rooms.push(to = &w.marks, item = Said(note = w.here(), mark = what, number = number), from = &w.from) {
+    w.full = true
+  }
+}
+
+/// Notes that the next instruction holds the address of a symbol.
+export positional fn reach(w: &Notes, symbol: u32, past: i32) {
+  let item = Outside(note = w.here(), symbol = symbol, past = past, called = false)
+  if not Rooms.push(to = &w.outside, item = item, from = &w.from) { w.full = true }
+}
+
+/// Notes an instruction by its name, with up to two registers.
+export positional fn put(w: &Notes, row: u8, size: u8, count: u8, a: u8, b: u8) {
+  w.add(Assembler.Note(row = row, size = size, a = a, b = b, count = count))
+}
+
+/// Calls what lies at a symbol.
+export positional fn call(w: &Notes, symbol: u32) {
+  let item = Outside(note = w.here(), symbol = symbol, past = 0, called = true)
+  if not Rooms.push(to = &w.outside, item = item, from = &w.from) { w.full = true }
+  w.put(call_near, 4, 0, 0, 0)
+}
+
+/// Calls the address at a symbol.
+export positional fn call_at(w: &Notes, symbol: u32) {
+  w.reach(symbol, 0)
+  w.add(Assembler.Note(row = call_near, size = 8, a = Assembler.memory, count = 1, base = Instructions.no_register))
+}
+
+/// Calls the address in a register.
+export positional fn call_register(w: &Notes, r: u8) { w.put(call_near, 8, 1, r, 0) }
+
+/// Where a value is or goes: in a register, or in memory at an offset from rbp or rsp.
+export enum At: u8 {
+  register = 0
+  word = 1             /// The 8 bytes there, of which a vector register takes 4.
+  pair = 2             /// The 16 bytes there.
+  whole = 3            /// The 32 bytes there.
+  number = 4           /// It is [Spot.number].
+  address = 5          /// It is that address, or the one of a symbol,
+  outside = 6          /// or the 8 bytes at the symbol.
+}
+
+/// The same with what it takes to say where.
+export struct Spot {
+  number: u64 = 0
+  disp: i32 = 0
+  symbol: u32 = 0
+  at: At = .register
+  register: u8 = 0     /// A vector register is its number and 16. For memory it is the base, or 255 with a symbol.
+}
+
+/// The register `r`.
+export positional fn register(r: u8) -> Spot { return Spot(register = r) }
+
+/// So many words of 8 bytes at an offset from `base`.
+export positional fn slot(base: u8, disp: i32, words: u8) -> Spot {
+  return Spot(disp = disp, at = if words == 4 then .whole else if words == 2 then .pair else .word, register = base)
+}
+
+/// Whether two spots are the same.
+export positional fn same(a: Spot, b: Spot) -> bool {
+  return a.at == b.at
+      and a.register == b.register
+      and a.disp == b.disp
+      and a.symbol == b.symbol
+      and a.number == b.number
+}
+
+/// Whether it is a vector register.
+export positional fn is_vector(s: Spot) -> bool { return s.at == .register and s.register >= 16 }
+
+/// Whether it is a general register.
+export positional fn is_general(s: Spot) -> bool { return s.at == .register and s.register < 16 }
+
+/// Whether it lies in the frame.
+export positional fn is_slot(s: Spot) -> bool { return s.at == .word or s.at == .pair or s.at == .whole }
+
+/// Whether an instruction can hold `value` in 4 bytes with its sign.
+export positional fn is_small(value: u64) -> bool {
+  return wrap(value + 0x80000000) <= u64(greatest(u32))
+}
+
+/// Puts `number` in the register `to`, and leaves the flags alone.
+export positional fn load(w: &Notes, to: u8, number: u64) {
+  w.add(Assembler.Note(number = wrap(number), what = .load, a = to))
+}
+
+// A note with the spot `s` as its operand number `k`.
+positional fn with_spot(note: Assembler.Note, s: Spot, k: u8) -> Assembler.Note {
+  var n = note
+  let own = if s.at == .register then s.register else Assembler.memory
+  if k == 0 { n.a = own } else { n.b = own }
+  if s.at != .register {
+    n.base = s.register
+    n.disp = s.disp
+  }
+  return n
+}
+
+// The instruction `row` between two places, on so many bytes.
+positional fn between(w: &Notes, row: u8, size: u8, to: Spot, from: Spot) {
+  var n = Assembler.Note(row = row, size = size, count = 2)
+  n = with_spot(n, to, 0)
+  n = with_spot(n, from, 1)
+  if from.register == Instructions.no_register and from.at != .register { w.reach(from.symbol, from.disp) }
+  w.add(n)
+}
+
+/// The instruction that reads so many bytes with their sign, or with zeros above them.
+export positional fn reading(size: u8, signed: bool) -> u8 {
+  return if size == 8 or (size == 4 and not signed) then mov
+      else if size == 4 then movsxd
+      else if signed then movsx
+      else movzx
+}
+
+/// Loads so many bytes of memory into a general register, with their sign or with zeros above them. A register can be
+/// the source too.
+export positional fn extend(w: &Notes, to: u8, from: Spot, size: u8, signed: bool) {
+  w.between(reading(size, signed), size, register(to), from)
+}
+
+/// Whether a move from `from` to `to` goes through another register.
+export positional fn is_long(to: Spot, from: Spot) -> bool {
+  if to.at == .register {
+    return to.register >= 16 and (from.at == .number or from.at == .address or from.at == .outside)
+  }
+  if from.at == .register { return false }
+  return from.at != .number or not is_small(from.number)
+}
+
+/// Whether that is a vector register.
+export positional fn is_wide(to: Spot, from: Spot) -> bool {
+  return is_slot(from) and (to.at == .pair or to.at == .whole) and from.at != .word
+}
+
+// The same without another register.
+positional fn direct(w: &Notes, to: Spot, from: Spot, dead: bool) {
+  if to.at == .register and to.register < 16 {
+    if from.at == .number {
+      if dead and from.number == 0 {
+        w.add(Assembler.Note(row = 0, member = 6, size = 4, a = to.register, b = to.register, count = 2))
+      } else {
+        w.load(to.register, from.number)
+      }
+    } else if from.at == .address {
+      w.between(lea, 8, to, from)
+    } else if from.at == .register and from.register >= 16 {
+      w.between(movd, 4, to, from)
+    } else {
+      w.between(mov, if from.at == .pair or from.at == .whole then 4 else 8, to, from)
+    }
+    return
+  }
+  if to.at == .register {
+    if from.at == .register {
+      if from.register < 16 {
+        w.between(movd, 4, to, from)
+      } else {
+        w.between(if w.vexed then movdqa else movaps, if w.vexed then 32 else 16, to, from)
+      }
+    } else {
+      w.between(
+        if from.at == .word then movss else if from.at == .pair then movups else movupd,
+        if from.at == .word then 4 else if from.at == .pair then 16 else 32,
+        to,
+        from,
+      )
+    }
+    return
+  }
+  if from.at == .number {
+    w.store_number(to, from.number)
+  } else if from.register < 16 {
+    w.between(mov, 8, to, from)
+  } else {
+    w.between(
+      if to.at == .word then movss else if to.at == .pair then movups else movupd,
+      if to.at == .word then 4 else if to.at == .pair then 16 else 32,
+      to,
+      from,
+    )
+  }
+}
+
+/// Moves a value from one place to another, through the register `through` if [is_long] says so. It leaves the flags
+/// alone, except that a zero can go into a register by `xor` if they are `dead`.
+export positional fn move(w: &Notes, to: Spot, from: Spot, through: u8, dead: bool) {
+  if same(to, from) { return }
+  if not is_long(to, from) {
+    w.direct(to, from, dead)
+  } else if from.at == .pair or from.at == .whole {
+    // A vector goes as a whole, or its lowest lane.
+    let row = if to.at == .word then mov else if to.at == .whole and from.at == .whole then movupd else movups
+    let size: u8 = if row == mov then 4 else if row == movupd then 32 else 16
+    w.between(row, size, register(through), from)
+    w.between(row, size, to, register(through))
+  } else {
+    w.direct(register(through), from, false)
+    w.direct(to, register(through), false)
+  }
+}
+
+// Stores a number that an instruction can hold.
+positional fn store_number(w: &Notes, to: Spot, number: u64) {
+  var n = with_spot(Assembler.Note(number = wrap(number), row = mov, size = 8, numbered = true), to, 0)
+  n.count = 1
+  w.add(n)
+}
+
+/// Has two general registers change places.
+export positional fn exchange(w: &Notes, a: u8, b: u8) { w.between(xchg, 8, register(a), register(b)) }
+
+/// A new label.
+export fn new_label(of: &Notes) -> u32 {
+  let own = of.labels
+  sat(of.labels += 1)
+  return own
+}
+
+/// Puts the label `label` here. A loop of at most so many turns begins if `turns` is not 0.
+export positional fn bind(w: &Notes, label: u32, turns: u64) {
+  if turns != 0 { w.mark(.loop, turns) }
+  if w.aside { w.mark(.seldom, 0) }
+  w.add(Assembler.Note(number = wrap(turns), label = label, what = .bind))
+}
+
+/// Goes on at the label `label`.
+export positional fn jump(w: &Notes, label: u32) {
+  w.add(Assembler.Note(label = label, what = .jump, row = jump_always))
+}
+
+/// The conditions of the processor by their numbers. The other one of each two holds where it does not.
+export enum Condition: u8 {
+  overflow = 0
+  no_overflow = 1
+  below = 2
+  above_or_equal = 3
+  equal = 4
+  unequal = 5
+  below_or_equal = 6
+  above = 7
+  sign = 8
+  no_sign = 9
+  parity = 10
+  no_parity = 11
+  less = 12
+  greater_or_equal = 13
+  less_or_equal = 14
+  greater = 15
+}
+
+/// The condition that holds where `c` does not.
+export positional fn other(c: Condition) -> Condition { return Condition(u8(c) ^ 1) }
+
+/// Goes on at the label `label` if `c` holds.
+export positional fn jump_if_so(w: &Notes, c: Condition, label: u32) {
+  w.add(Assembler.Note(label = label, what = .jump, row = jump_if, member = u8(c)))
+}

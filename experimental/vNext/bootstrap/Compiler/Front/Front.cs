@@ -133,12 +133,6 @@ public static unsafe partial class Front {
         }
     }
 
-    /// <summary>What <c>place</c> is asked with, and how it answers.</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    struct Placing { public Placed Function; public uint Allowed; public Choice Choice; }
-    /// <summary><c>Machine.Function</c>.</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    struct Placed { public Tree.View Steps, Operands, Shapes; public int Labels; }
     /// <summary><c>Registers.Choice</c>, as it lies in memory.</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct Choice {
@@ -146,20 +140,41 @@ public static unsafe partial class Front {
         public int Slots, Parked; public uint Saved; public int Rounds; public ulong Spilled; public int Fault, Step;
     }
 
-    /// <summary>The arenas that <see cref="Settled"/> works in, for as many functions at once as there ever were.</summary>
+    /// <summary>The arenas that <see cref="Emitted"/> works in, for as many functions at once as there ever were.</summary>
     static readonly ConcurrentBag<nint> workplaces = [];
 
-    /// <summary>Has <c>src/compiler/registers.puck</c> choose the places of the values of a function, and <paramref name="read"/> read them where they lie, before the next function takes that memory.</summary>
-    internal static T Settled<T>(ReadOnlySpan<Allocator.Step> steps, ReadOnlySpan<Allocator.Operand> operands, ReadOnlySpan<Allocator.Shape> shapes, int labels, uint allowed, Func<Choice, T> read) {
-        if (Entered("place") == 0) throw Older("registers.puck");
+    /// <summary><c>Emitter.Made</c>, as it lies in memory.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Emission {
+        public Tree.View Operations, Operands, Shapes, Calls, Places, Buffers; public int Labels, Outgoing; public byte Framed, Ordered;
+        public Tree.View More; public uint Allowed; public Choice Choice; public Tree.View Steps; public EmittedCode Code;
+    }
+    /// <summary><c>Emitter.Code</c>.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct EmittedCode {
+        public Tree.View Bytes, Unwind, Fixups; public long FixupCount; public Tree.View Told; public long ToldCount; public long Frame; public int Line, Body; public X64.Assembler.Note Wrong; public int Fault, Step;
+    }
+
+    internal delegate T Reading<T>(in Emission made);
+
+    /// <summary>Has <c>src/compiler/emitter.puck</c> make the code of a function, and <paramref name="read"/> read it where it lies, before the next function takes that memory.</summary>
+    internal static T Emitted<T>(X64.Handing f, uint[] buffers, ReadOnlySpan<X64.Emitter.More> more, int labels, int outgoing, bool ordered, uint allowed, Reading<T> read) {
+        if (Entered("emitted") == 0) throw Older("emitter.puck");
         if (!workplaces.TryTake(out var work)) work = ((delegate* unmanaged<nint, nint>)Entered("workplace"))(made.Value.System);
-        if (work == 0) throw new OutOfMemoryException("the system gives no memory to choose registers in");
-        fixed (Allocator.Step* s = steps)
-        fixed (Allocator.Operand* o = operands)
-        fixed (Allocator.Shape* v = shapes) {
-            var asked = new Placing { Function = new() { Steps = new(s, steps.Length), Operands = new(o, operands.Length), Shapes = new(v, shapes.Length), Labels = labels }, Allowed = allowed };
-            ((delegate* unmanaged<Placing*, nint, void>)Entered("place"))(&asked, work);
-            var answer = read(asked.Choice);
+        if (work == 0) throw new OutOfMemoryException("the system gives no memory to make code in");
+        fixed (X64.Handing.Step* o = f.Steps)
+        fixed (X64.Handing.Operand* u = CollectionsMarshal.AsSpan(f.Operands))
+        fixed (X64.Handing.Shape* v = f.Shapes)
+        fixed (X64.Handing.Called* c = CollectionsMarshal.AsSpan(f.Calls))
+        fixed (X64.Handing.Place* p = CollectionsMarshal.AsSpan(f.Places))
+        fixed (uint* b = buffers)
+        fixed (X64.Emitter.More* m = more) {
+            var asked = new Emission {
+                Operations = new(o, f.Steps.Length), Operands = new(u, f.Operands.Count), Shapes = new(v, f.Shapes.Length), Calls = new(c, f.Calls.Count), Places = new(p, f.Places.Count), Buffers = new(b, buffers.Length),
+                Labels = labels, Outgoing = outgoing, Framed = f.Framed ? (byte)1 : (byte)0, Ordered = ordered ? (byte)1 : (byte)0, More = new(m, more.Length), Allowed = allowed,
+            };
+            ((delegate* unmanaged<Emission*, nint, void>)Entered("emitted"))(&asked, work);
+            var answer = read(asked);
             workplaces.Add(work);
             return answer;
         }

@@ -3,7 +3,7 @@ using Code = Puck.Compiler.X64.Code;
 
 namespace Puck.Laws;
 
-// Tests register spilling under heavy pressure by narrowing allocatable registers (`Allocator.Narrow`) and
+// Tests register spilling under heavy pressure by narrowing allocatable registers (`Emitter.Allowed`) and
 // adding random register-only operand demands (`Emitter.Asked`). Verifies native results still match the
 // interpreter across loops and calls, including vector `ptest` reloads in `Bytes.is_zero` and `Views.is_zero`.
 public static class X64Pressure {
@@ -14,20 +14,20 @@ public static class X64Pressure {
     // std's two `blank` test vectors against zero (ptest) in their loops. One of the set's two vector registers is held where a vector is
     // made and the other where it is tested, so none can hold it across: it spills, and its test must reload it, never read it in its slot
     // as a general value may be. Every general register stays, for the cpuid of the feature checks they reach.
-    static unsafe void Blank(Random rng, ulong mask, Dictionary<string, Pir.Module> std) {
-        var vectors = mask & ~0xFFFFUL;
+    static unsafe void Blank(Random rng, uint mask, Dictionary<string, Pir.Module> std) {
+        var vectors = mask & ~0xFFFFu;
         var tested = vectors & (0 - vectors);
         var kept = vectors & ~tested;
         // No drawn demands: one could ask for the vector in a register and hide a form that does not.
         var asked = Emitter.Asked.Value;
-        (Allocator.Narrow.Value, Emitter.Asked.Value) = (0xFFFFUL | vectors, o => o.Code switch {
-            Code.Packed => new Demand(Written: kept),
-            Code.JumpUnless or Code.Compare => new Demand(Read: tested),
-            _ => Demand.None,
+        (Emitter.Allowed.Value, Emitter.Asked.Value) = (0xFFFFu | vectors, o => o.Code switch {
+            Code.Packed => new Emitter.More(Writing: kept),
+            Code.JumpUnless or Code.Compare => new Emitter.More(Reading: tested),
+            _ => default,
         });
         using var bytes = Native.Enter([std["Bytes"]], ["is_zero"]);
         using var views = Native.Enter([std["Views"]], ["is_zero"]);
-        (Allocator.Narrow.Value, Emitter.Asked.Value) = (mask, asked);
+        (Emitter.Allowed.Value, Emitter.Asked.Value) = (mask, asked);
         var memory = new byte[300];
         fixed (byte* m = memory) {
             for (var n = 0; n <= 260; n += rng.Next(1, 12)) {
@@ -48,7 +48,7 @@ public static class X64Pressure {
         var std = StdLaws.StdModules();
         var (functions, loaded, stored, again) = (0, 0, 0, 0);
         Emitter.Asked.Value = o => {
-            if (o.Code is Code.Moves or Code.Parameters or Code.Call or Code.Return or Code.Turn) return Demand.None;
+            if (o.Code is Code.Moves or Code.Parameters or Code.Call or Code.Return or Code.Turn) return default;
             // Drawn from the operation itself, so a program asks the same each time it compiles.
             var h = 14695981039346656037UL ^ (ulong)seed;
             void Mix(ulong v) => h = (h ^ v) * 1099511628211UL;
@@ -59,23 +59,21 @@ public static class X64Pressure {
                 Mix(u.Constant);
             }
             var r = new Random((int)(h ^ h >> 32));
-            return new Demand(Inputs: (ulong)r.NextInt64() & ((1UL << Math.Min(o.Uses.Length, 63)) - 1), Outputs: (ulong)r.NextInt64() & ((1UL << Math.Min(o.Defines.Length, 63)) - 1));
+            return new Emitter.More(Uses: (uint)r.NextInt64(), Defines: (uint)r.NextInt64());
         };
         Emitter.Watch.Value = e => {
             functions++;
-            if (e.Homes.Rounds > 1) again++;
-            foreach (var r in e.Homes.Reloads.SelectMany(x => x ?? [])) {
-                if (r.Before) loaded++;
-                if (r.After) stored++;
-            }
+            if (e.Rounds > 1) again++;
+            loaded += e.Loaded;
+            stored += e.Stored;
         };
         try {
             for (var k = 0; k < sets; k++) {
-                var mask = 0UL;
-                foreach (var r in Gprs.OrderBy(_ => rng.Next()).Take(rng.Next(1, 4))) mask |= Demand.Bit(r);
+                var mask = 0u;
+                foreach (var r in Gprs.OrderBy(_ => rng.Next()).Take(rng.Next(1, 4))) mask |= 1u << (int)r;
                 // Two vector registers, the fewest that hold a carry-less product's two factors (Code.MultiplyCarryless).
-                foreach (var x in Enumerable.Range(0, 16).OrderBy(_ => rng.Next()).Take(2)) mask |= Demand.Bit((Xmm)x);
-                Allocator.Narrow.Value = mask;
+                foreach (var x in Enumerable.Range(0, 16).OrderBy(_ => rng.Next()).Take(2)) mask |= 1u << Emitter.Vectors + x;
+                Emitter.Allowed.Value = mask;
                 shown.Add($"{mask:X}");
                 try {
                     X64Programs.Differ(programs, seed * 31 + k);
@@ -85,7 +83,7 @@ public static class X64Pressure {
                 }
             }
         } finally {
-            Allocator.Narrow.Value = null;
+            Emitter.Allowed.Value = null;
             Emitter.Watch.Value = null;
             Emitter.Asked.Value = null;
         }
