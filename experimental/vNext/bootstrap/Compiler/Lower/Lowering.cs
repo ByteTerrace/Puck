@@ -1008,6 +1008,10 @@ public sealed partial class Lowering {
                     var (bits, mask) = (One(d.Bits), One(d.Mask));
                     return [Emit(v => new Deposit(v, bits, mask, d.Extracts), "t", d.Type.Held!)];
                 }
+                case Hashed h: {
+                    var of = Eval(h.A);
+                    return [of.Any(v => v.Type.IsOpen) ? Emit(v => new HashValues(v, of), "h", PType.Of(Kind.U64)) : Hashing.Of(of, Emit, (type, n) => Constant(type, n))];
+                }
                 case ChecksumStep c: {
                     var (state, word) = (One(c.State), One(c.Word));
                     return [Emit(v => new Checksum(v, state, word), "t", PType.Of(Kind.U32))];

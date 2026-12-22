@@ -240,7 +240,7 @@ public sealed partial class Checker {
 
     /// <summary>Refuses what a body cannot know of a type left open.</summary>
     Expr Unsaid(Ty.Open type, Span at, string problem, Span all) => Bad("T049", at, new(problem) {
-        Note = $"`{type} in {Anything}` stands for every type. This code can move a `{type}`, keep it and compare it with `==`.",
+        Note = $"`{type} in {Anything}` stands for every type. This code can move a `{type}`, keep it, compare it with `==` and take its `hash`.",
         Help = $"Take the rule from the caller, as in `before: fn(a: {type}, b: {type}) -> bool`.",
     }, Stand(all, "0"));
 

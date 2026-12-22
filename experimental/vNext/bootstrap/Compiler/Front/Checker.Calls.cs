@@ -32,7 +32,7 @@ public sealed partial class Checker {
         ["latest"] = 1, ["shown"] = 1, ["shown_now"] = 1, ["shown_before"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["atomic_exchange"] = 3, ["atomic_add"] = 3, ["atomic_compare_exchange"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
         ["sin_turns"] = 1, ["cos_turns"] = 1, ["angle_turns"] = 1, ["fract"] = 1, ["smoothstep"] = 3, ["pow"] = 2, ["exp"] = 1,
-        ["next_random"] = 1, ["random_at"] = 2, ["rotl"] = 2, ["rotr"] = 2, ["deposit"] = 2, ["extract"] = 2, ["bits"] = 1, ["greatest"] = 1, ["least"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
+        ["next_random"] = 1, ["random_at"] = 2, ["hash"] = 1, ["rotl"] = 2, ["rotr"] = 2, ["deposit"] = 2, ["extract"] = 2, ["bits"] = 1, ["greatest"] = 1, ["least"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
         ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["view_from_pointer"] = 3,
         ["room"] = 2,
     };
@@ -608,7 +608,7 @@ public sealed partial class Checker {
 
     /// <summary>Folds a pure constant expression via the interpreter; returns null if it cannot be folded.</summary>
     Expr? Folded(Expr e) {
-        static bool Plain(Expr e) => e is Literal or Operate or Apply or Comparison or Logic or Lanewise or Choose or Limit or Cast or Build or Filled or Retyped or Pick or WideProduct && Escapes.Children(e).All(Plain);
+        static bool Plain(Expr e) => e is Literal or Operate or Apply or Comparison or Logic or Lanewise or Choose or Limit or Cast or Build or Filled or Retyped or Pick or WideProduct or Hashed && Escapes.Children(e).All(Plain);
         if (!Plain(e) || e.Type.InPlace || !e.Type.Leaves.Any() || e.Type.Leaves.Any(l => l.IsFloat || l.Kind == Kind.Ptr)) {
             return null;
         }
@@ -1109,6 +1109,18 @@ public sealed partial class Checker {
                 }
                 var type = a.Type == Ty.U64 ? Ty.U128 : Ty.I128;
                 return a is Literal && b is Literal ? Constant(type, a.Range.Low * b.Range.Low) : new WideProduct(type, a, b) { Range = Range.Arith(Arith.Mul, a.Range, b.Range) };
+            }
+            case "hash": {
+                var a = Unwrapped(() => Bind(first, null));
+                if (a.Type.IsUnknown) return UnknownValue;
+                if (!a.Type.Bare.Stands) {
+                    return a.Type.IsBroken ? UnknownValue : Bad("T011", first.Span, new($"Cannot hash `{a.Type}`") {
+                        Note = a.Type.HoldsView ? "A view is an address and a length, and the address is another one in the next run." : $"`hash` takes what `{Anything}` stands for: numbers, vectors, `bool`, enums and structs of these.",
+                        Help = a.Type is Ty.View { Element: Ty.Plain { Type.Kind: Kind.U8 } } ? "Call `Maps.hash_text` for a text." : "Hash the members or elements that say which one it is.",
+                    }, Stand(s.Span, "0"));
+                }
+                Outside(s.Span, "`hash`", Stand(s.Span, "0"));
+                return new Hashed(a);
             }
             case "clmul": {
                 if (Arguments(s, [Ty.U64, Ty.U64]) is not [var a, var b]) {

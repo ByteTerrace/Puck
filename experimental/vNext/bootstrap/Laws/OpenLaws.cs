@@ -107,6 +107,7 @@ static partial class OpenLaws {
         "fn part@(of: [T], from: u64 in 0..=3) -> [T] { return of[from..length(of)] else { return of } }".Replace("return of[from..length(of)] else { return of }", "let some = of[from..length(of)] else { return of } return some"),
         "fn tally@(of: [T], one: T) -> u32 { var many: u32 = 0 var last = one each(count = 10, do = (i) { let it = of[i] else { return_ } if it == one { many = wrap(many + 1) } last = it }) return if last == one then many else wrap(many + 100) }".Replace("let it = of[i] else { return_ } if it == one { many = wrap(many + 1) } last = it", "if i < length(of) { if of[i] == one { many = wrap(many + 1) } last = of[i] }"),
         "fn swapped@(of: &[Both<T, U>], value: U, that: fn(k: T) -> bool) -> U? { for i in 0..length(of) { if that(k = of[i].key) { let was = of[i] of[i] = Both<>(key = was.key, n = was.n, value = value) return was.value } } return none }",
+        "fn hashed@(of: [T], pair: Pair<T>) -> u64 { var h: u64 = hash(pair) for i in 0..length(of) { h = rotl(h, 7) ^ hash(of[i]) } return h }",
         "fn joined@(of: [Pair<T>], to: &Pair<T>) -> bool { for i in 0..length(of) { if of[i].a == to.a { to.b = of[i].b to.n = of[i].n return true } } return false }",
     ];
 
@@ -130,6 +131,8 @@ static partial class OpenLaws {
           for i in 0..4 { two[i] = Pair<>(a = v[i], n = i, b = v[9 - i]) }
           if joined@(of = two[1..4], to = &two[0]) { h = wrap(h * 31 + two[0].n) }
           h = wrap(h * 31 + code(x = two[0].b))
+          h = h ^ hashed@(of = v, pair = two[1])
+          if v[n] == v[0] and hash(v[n]) != hash(v[0]) { return 1 }
           h = wrap(h * 31 + code(x = fourth@(of = v, it = v[n])))
           let both = stack([Both<X, Y>; 4])
           for i in 0..4 { both[i] = Both<>(key = v[i], n = u8(i), value = make_y(n = i)) }
@@ -199,8 +202,9 @@ static partial class OpenLaws {
         var closed = Closed.Made(pir).Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         var same = 0;
         foreach (var name in Functions.Select(f => f[3..f.IndexOf('@')])) {
-            // The comparison of two whole values reads the same, and a hand compares members in the order that they are tested.
-            if (name is "count" or "tally" or "joined") continue;
+            // The comparison of two whole values reads the same, and a hand compares members in the order that they are tested. What the
+            // hand hashes is simplified before it is printed.
+            if (name is "count" or "tally" or "joined" or "hashed") continue;
             var made = closed.Values.Where(f => f.Name.StartsWith($"{name}_o'", StringComparison.Ordinal) && !f.Name.Contains("'block", StringComparison.Ordinal) && !f.Name.Contains("'of'", StringComparison.Ordinal)).ToList();
             Assert.True(made.Count == 1, $"`{name}` has {made.Count} versions for one type:\n{source}");
             var shape = made[0].Name[$"{name}_o".Length..];

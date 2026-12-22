@@ -563,7 +563,7 @@ let slot = Lists.find_index(items = units, predicate = (it) { it.owner == 0 }) e
 ```
 
 - The body can move a `T`, keep it, return it, hand it on and compare it with
-  `==` and `!=`. It knows no member, no order and no size (`T049`): take a
+  `==` and `!=`, and take its [`hash`](#built-ins). It knows no member, no order and no size (`T049`): take a
   rule as a [behaviour](#behaviour-handed-to-a-function), and room as `room: &[T]`.
 - `T` stands for numbers, vectors, `bool`, enums, names of members and structs
   of these. A struct that holds an array stays in its place (`T011`): pass a
@@ -717,6 +717,12 @@ See [arithmetic](arithmetic.md) for numeric operations, including
 Spell the wide operations `mul_wide`, `add_carry` and `sub_borrow`. `mul_wide` takes two integers of 64 or
 of 128 bits. The other two take `a`, `b` and a boolean `carry` or `borrow`. They return `sum` and
 `carry` or `difference` and `borrow`.
+
+`hash(x)` gives a `u64` for a value of any type that [`any`](#a-type-left-open) stands for, and equal values
+have equal hashes: that of a struct is made of its members in their order, never of the bytes between them. It is
+[the same](arithmetic.md#3-integers) on every machine and in every build. Each bit of `x` changes about half of the
+high bits. It is no protection against someone who picks the values: for that, take the module Sha256. It is not in
+shaders (`E003`).
 
 `clamp(x)` uses the destination’s inclusive lane bounds, including a
 parameter, result or conversion target. Without a narrower range, an

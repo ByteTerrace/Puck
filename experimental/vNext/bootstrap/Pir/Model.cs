@@ -229,6 +229,15 @@ public sealed record Compare(Value Result, Cmp Op, Value A, Value B) : Instr {
     public override IEnumerable<Value> Uses => [A, B];
 }
 
+/// <summary>
+/// Hashes the values that hold one value of a type, at least one of which is open. A version of its function has <see cref="Hashing"/> written
+/// out in its place, and code that knows the type has that from the start.
+/// </summary>
+public sealed record HashValues(Value Result, Seq<Value> Of) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => Of;
+}
+
 public sealed record Select(Value Result, Value Cond, Value A, Value B) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [Cond, A, B];
@@ -241,7 +250,7 @@ public sealed record Clamp(Value Result, Value X, Value Lo, Value Hi) : Instr {
 
 /// <summary>
 /// Identifies a numeric conversion: <c>Convert</c> (exact/defined), <c>Round</c>/<c>Floor</c> (fixed-point to integer),
-/// <c>Narrow</c> (saturating), <c>Wrap</c> (low bits), or <c>Raw</c> (bit transfer with the excluded fixed64 minimum clamped).
+/// <c>Narrow</c> (saturating), <c>Wrap</c> (low bits), or <c>Raw</c> (bit transfer with the excluded fixed64 minimum clamped; of a float32, to u32 only).
 /// </summary>
 public enum ConvertOp { Convert, Round, Floor, Narrow, Wrap, Raw }
 

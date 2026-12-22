@@ -60,6 +60,7 @@ fixed-point and floating-point literals recovering the exact bits.
 | `%x = direction %a` | [unit direction](arithmetic.md#vectors) of a `unit64` vector. Metre vectors use the same raw lanes. |
 | `%x = bswap %a`, `popcount`, `lzcnt`, `tzcnt` | byte swap (`u16`, `u32`, `u64`, and CPU `u32x4` by lane) and bit counts (`u32`, `u64`) (`spec/arithmetic.md` §3) |
 | `%c = eq %a, %b` (`ne lt le gt ge`) | scalar comparison returning `bool` (excluding `ptr`; SPIR-V target 1 refuses ordering on `bool`, `PIR11`) |
+| `%h = hash %a, …` | the [hash](arithmetic.md#3-integers) of values, one of them of an open type (§3.8), a `u64`. A version has it written out |
 | `%x = select %c, %a, %b` | `%a` if scalar `bool` `%c`, else `%b` |
 | `%m = lanes.eq %a, %b` | CPU, 32 bytes: every bit of a lane set where the two lanes are equal, else none |
 | `%x = lanes.blend %m, %a, %b` | CPU, 32 bytes: each byte of `%a` where the top bit of that byte of `%m` is set, else that of `%b` |
@@ -69,7 +70,7 @@ fixed-point and floating-point literals recovering the exact bits.
 | `%c = disjoint %a, %n, %b, %m` | CPU: whether the `%n` bytes at `%a` and the `%m` bytes at `%b` share none. The sizes are `u64`. Only the compiler asks this, to choose between two bodies that leave the same results |
 | `%x = clamp %v, %lo, %hi` | `min(max(v, lo), hi)` per lane |
 | `%x = convert T, %a` | integer widening, `fixed32 → fixed64`, `fixed64 ↔ unit64` (saturate on overflow), `snorm16 → fixed64`, saturating integer → fixed-point, numeric or `snorm16` → floating-point (including between floating-point types) |
-| `%x = raw T, %a` | `fixed64` or `unit64` to `i64` or the reverse, clipping MIN only on entry to `fixed64`, by lane |
+| `%x = raw T, %a` | `fixed64` or `unit64` to `i64` or the reverse, clipping MIN only on entry to `fixed64`, by lane; or the bits of one `float32` as a `u32`, on the CPU |
 | `%x = round T, %a`, `floor T, %a` | [fixed-point → integer `T`](arithmetic.md#conversions) |
 | `%x = narrow T, %a`, `wrap T, %a` | `narrow` saturates `fixed64` to `fixed32` or integers to smaller or differently signed types. `wrap` reduces an integer modulo the target width. |
 | `%x = shade op : T %a, …` | in `gpu` functions, of `float32` and its vectors: `sqrt sin cos atan2 pow exp fract smoothstep` by `GLSL.std.450`, in radians; `floor` and `nearest` to `i32` or `u32`, held to the last that fits, NaN to the least |

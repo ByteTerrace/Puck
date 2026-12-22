@@ -126,6 +126,7 @@ public static class Closed {
                     return Define(s.Result).Select((v, k) => new Select(v, s.Cond, a[k], b[k]));
                 }
                 case Compare c when c.A.Type.IsOpen: return Compared(c);
+                case HashValues h: return Hashed(h);
                 case If x: return [x with { Results = Defined(x.Results), Then = Region(x.Then), Else = x.Else is null ? null : Region(x.Else) }];
                 case Loop x: return [x with { Inits = Values(x.Inits), Body = Region(x.Body), Results = Defined(x.Results) }];
                 case Yield x: return [x with { Values = Values(x.Values) }];
@@ -164,6 +165,18 @@ public static class Closed {
                 }
                 all = one;
             }
+        }
+
+        List<Instr> Hashed(HashValues h) {
+            var made = new List<Instr>();
+            Value Emit(Func<Value, Instr> make, string name, PType type) {
+                var v = New($"{h.Result.Name}.{name}", type);
+                made.Add(make(v));
+                return v;
+            }
+            Hashing.Of(Values(h.Of), Emit, (type, n) => Emit(v => new Const(v, new[] { n }), "c", type));
+            made[^1] = ((Binary)made[^1]) with { Result = h.Result };
+            return made;
         }
 
         Call Called(Call c) {

@@ -239,6 +239,9 @@ public static class Printer {
             case Compare c:
                 sb.Append(c.Result).Append(" = ").Append(Lower(c.Op)).Append(' ').Append(c.A).Append(", ").Append(c.B);
                 break;
+            case HashValues h:
+                sb.Append(h.Result).Append(" = hash ").Append(Names(h.Of));
+                break;
             case Select s:
                 sb.Append(s.Result).Append(" = select ").Append(s.Cond).Append(", ").Append(s.A).Append(", ").Append(s.B);
                 break;

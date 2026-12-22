@@ -2343,6 +2343,9 @@ public sealed partial class Emitter {
             return;
         }
         switch (o.ConvertOp) {
+            case ConvertOp.Raw when from == Kind.Float32:
+                a.Move(Rax, Read(x, Xmm.X15));
+                break;
             case ConvertOp.Raw:
                 Into(Rax, x);
                 a.Move(R10, unchecked((ulong)-long.MaxValue));
