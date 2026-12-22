@@ -317,6 +317,14 @@ export fn open_over(path: ptr) -> u64 {
   return file
 }
 
+/// Returns `true` unless no file is at `path`.
+export fn is_there(path: ptr) -> bool {
+  let file = open_file(path = path)
+  if file == 0 { return not Os.absent() }
+  Os.close(file = file)
+  return true
+}
+
 /// Returns `true` if a file for `name` exists in `folder` and can be opened for reading. Does not verify its content
 /// digest; use `open_object` for that.
 export fn has(folder: Folder, name: [u8; 32]) -> bool {
@@ -440,7 +448,8 @@ export fn finish(w: &Writer, name: [u8; 32]) -> Result {
 /// Deletes the draft `name`.
 export fn drop_draft(name: [u8; 16]) { let _ = Os.remove(path = draft_path(name = name, out = stack([u8; 1024]))) }
 
-fn waits(flush: Flush) -> bool { return flush == .later and State(address(state)).settles }
+/// Returns `true` if `settle` puts on the disk what is written with `flush`.
+export fn waits(flush: Flush) -> bool { return flush == .later and State(address(state)).settles }
 
 /// Puts everything on the disk that this process wrote with `Flush.later`, and all else that waits for the same disk.
 /// Returns `false` after recording any error: then nobody knows what of it is there.
@@ -467,7 +476,8 @@ export fn draft(bytes: [u8], name: &[u8; 16], flush: Flush) -> bool {
 }
 
 /// Renames the draft `name` to `path`, or deletes it and returns `false` after recording the error. Its bytes are on
-/// the disk, and `sync_move` puts its place there.
+/// the disk, and `sync_move` puts its place there. On Windows the file can be at `path` even after `false`, if only the
+/// flush of the rename failed.
 export fn move_draft(name: [u8; 16], path: ptr) -> bool {
   let from = draft_path(name = name, out = stack([u8; 1024]))
   let renamed = waited(until = waits_until(), get = () { if Os.rename(from = from, to = path) then 1 else 0 })

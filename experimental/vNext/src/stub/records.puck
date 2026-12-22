@@ -1,12 +1,14 @@
 /// Reads and writes the install record and the index of worlds (`spec/release.md` §4). The install record tracks the
 /// active launcher and release. The index has an entry for each world, filed under the world whose question started it,
 /// so that a launch reads no more of it than it runs. Only the selector and the launcher modify them, through this
-/// module. Each is stored twice, with a number and a trailing SHA-256 digest. The install record is overwritten in
-/// place, one copy after the other, so an interrupted write damages at most one. A new entry is written beside the
-/// index and then moved there, so that one wait for the disk serves any number of them. This module is raw because
-/// records are copied verbatim to and from disk.
+/// module. Each is stored twice, with a number and a trailing SHA-256 digest, and overwritten in place, one copy after
+/// the other, so an interrupted write damages at most one. The entries that a save changes are first moved into the
+/// store together, as one file, a `Round`. From then on they count, and whoever finds that file moves them into the
+/// index if the one who wrote it did not get to it. This module is raw because records are copied verbatim to and from
+/// disk.
 raw module Records
 import Os
+import Boots
 import Bytes
 import Cas
 import Identities
@@ -55,13 +57,18 @@ export enum Found: u32 {
   conflict = 5         /// the copies have the same number and differ
 }
 
-/// The next entry of a world, which `draft_world` writes and `place_world` moves into the index.
-export struct Draft {
-  name: Name
-  world: World           /// what `read_world` gave, with the changes to it
-  was: [u8; 32]          // digest of the entry that it takes the place of, or zeros for none
-  copies: [[u8; 16]; 2]  // `Cas.draft` of either copy
+/// The entries that a save changes. Begin it with `open_round`.
+export struct Round {
+  count: u32 in 0..=Boots.worlds_most
+  pages: ptr           // The file: its tag, the entries, and the SHA-256 digest of both. Behind them is what they follow.
+  draft: [u8; 16]      // `Cas.draft` of the file
 }
+const round_tag: [u8] = "puck.round.v1\0\0\0"
+const round_most: u64 = 16 + Boots.worlds_most * size(World) + 32
+
+// The digest at the end of the last round of this process whose entries are all in the index.
+struct Ended { digest: [u8; 32] }
+cell ended
 
 /// Outcome of replacing the install record or an entry.
 export enum Replaced {
@@ -88,6 +95,11 @@ positional fn path_of(name: &Name, copy: u32, out: &[u8; 1024]) -> ptr {
     return Cas.path_of(after = if copy == 0 then "/install-a" else "/install-b", name = "", out = &out)
   }
   return Cas.path_in(folder = index_of(name.maker, copy, stack([u8; 1024])), name = name.id, out = &out)
+}
+
+// The folder that a copy lies in.
+positional fn folder_of(name: &Name, copy: u32, out: &[u8; 1024]) -> ptr {
+  return if name.is_install() then address(Cas.root()) else index_of(name.maker, copy, &out)
 }
 
 positional fn number_of(record: [u8]) -> u64 { return load(u64, address(record) + 16) }
@@ -179,9 +191,9 @@ export fn may_begin(found: Found) -> bool { return not found.is_unsafe() and not
 /// Returns `true` if worlds have run in this store, so that an index without any was lost.
 export fn had_worlds() -> bool { return is_filled("/worlds") }
 
-// Overwrites the start of a copy of the install record and syncs it; returns kept, refused, or unsure.
-positional fn write_copy(copy: u32, bytes: [u8]) -> Replaced {
-  let path = path_of(stack(Name), copy, stack([u8; 1024]))
+// Overwrites the start of a copy and syncs it; returns kept, refused, or unsure.
+positional fn write_copy(name: &Name, copy: u32, bytes: [u8], flush: Cas.Flush) -> Replaced {
+  let path = name.path_of(copy, stack([u8; 1024]))
   var file = Cas.open_over(path = path)
   // Recreate a longer damaged copy so stale trailing bytes do not remain past the digest.
   if file != 0 and length(bytes) > 16 {
@@ -197,21 +209,21 @@ positional fn write_copy(copy: u32, bytes: [u8]) -> Replaced {
     }
   }
   if file == 0 { return .refused }
-  let written = (Os.write(file = file, bytes = bytes) and Os.sync(file = file))
+  let written = (Os.write(file = file, bytes = bytes) and (flush.waits() or Os.sync(file = file)))
       or Cas.note(what = "write and fsync", path = path)
   Os.close(file = file)
-  return if written and Cas.sync_dir(path = address(Cas.root()), flush = .now) then .kept else .unsure
+  return if written and Cas.sync_dir(path = name.folder_of(copy, stack([u8; 1024])), flush = flush) then .kept
+      else .unsure
 }
 
 // Overwrites the tag with zeros so a copy that failed to write or sync cannot appear valid.
-positional fn spoil(copy: u32) -> bool { return write_copy(copy, stack([u8; 16])) == .kept }
+positional fn spoil(copy: u32) -> bool { return write_copy(stack(Name), copy, stack([u8; 16]), .now) == .kept }
 
 // Removes a copy. One that is not there counts as removed.
 positional fn unlink(name: &Name, copy: u32, flush: Cas.Flush) -> bool {
   let path = name.path_of(copy, stack([u8; 1024]))
-  let folder = if name.is_install() then address(Cas.root()) else index_of(name.maker, copy, stack([u8; 1024]))
   return (Os.remove(path = path) or Os.absent() or Cas.note(what = "remove", path = path))
-      and Cas.sync_dir(path = folder, flush = flush)
+      and Cas.sync_dir(path = name.folder_of(copy, stack([u8; 1024])), flush = flush)
 }
 
 /// Replaces the install record with `r` if its `r.number` and `r.digest` still match disk (or writes the first record
@@ -228,7 +240,7 @@ positional fn replace_locked(r: &[u8]) -> Replaced {
   let now = &stack([u8; size(Record)])[..]
   let copy = stack([u32; 1])
   let found = newest(stack(Name), now, copy)
-  if found != .whole { return if number_of(r) == 0 and found.may_begin() then make_both(r) else .refused }
+  if found != .whole { return if number_of(r) == 0 and found.may_begin() then make_both(stack(Name), r) else .refused }
   // Compare digest as well as number because backups or unflushed writes can have the same number.
   if number_of(now) != number_of(r) or digest_of(now) != digest_of(r) { return .changed }
   // Fsync the relied-on copy before overwriting the other copy, in case a prior writer crashed before flushing.
@@ -240,6 +252,11 @@ positional fn replace_locked(r: &[u8]) -> Replaced {
 positional fn seal(name: &Name, r: &[u8]) {
   Bytes.copy(to = address(r), from = address(name.tag_of()), count = 16)
   store(u64, address(r) + 16, sat(number_of(r) + 1))
+  close(r)
+}
+
+// Writes the digest at the end of r.
+positional fn close(r: &[u8]) {
   let digest = stack([u8; 32])
   Sha256.hash(data = r[0..length(r) - min(length(r), 32)], out = digest)
   Views.copy(to = digest_of(r), from = digest)
@@ -248,65 +265,204 @@ positional fn seal(name: &Name, r: &[u8]) {
 // Writes the inactive copy first; once durable, updates the second copy to restore redundancy.
 positional fn write_both(r: &[u8], first: u32) -> Replaced {
   seal(stack(Name), r)
-  let made = write_copy(first, r)
+  let made = write_copy(stack(Name), first, r, .now)
   if made != .kept { return if made == .refused or spoil(first) then .refused else .unsure }
-  if write_copy(first ^ 1, r) == .unsure { let _ = spoil(first ^ 1) }
+  if write_copy(stack(Name), first ^ 1, r, .now) == .unsure { let _ = spoil(first ^ 1) }
   return .kept
 }
 
-// Writes the copies of the first record. Each is moved into its place whole, so an interrupted write leaves no damaged one:
-// that would look like a loss. The next change makes up for a second copy that fails.
-positional fn make_both(r: &[u8]) -> Replaced {
-  let name = stack(Name)
+// Writes the first copies of the record or of an entry. Each is moved into its place whole, so an interrupted write leaves
+// no damaged one: that would look like a loss. The next change makes up for a second copy that fails.
+positional fn make_both(name: &Name, r: &[u8]) -> Replaced {
   name.seal(r)
-  if not make_copy(0, r) {
+  if not name.make_copy(0, r) {
     // It can be in its place although a directory could not be synced.
     return if name.unlink(0, .now) then .refused else .unsure
   }
-  let _ = make_copy(1, r)
+  let _ = name.make_copy(1, r)
   return .kept
 }
 
-positional fn make_copy(copy: u32, bytes: [u8]) -> bool {
-  return Cas.write_file(path = path_of(stack(Name), copy, stack([u8; 1024])), bytes = bytes, runs = false)
+positional fn make_copy(name: &Name, copy: u32, bytes: [u8]) -> bool {
+  return Cas.write_file(path = name.path_of(copy, stack([u8; 1024])), bytes = bytes, runs = false)
 }
 
-/// Writes both copies of `d.world` beside the index, as the entry that follows the one that `read_world` gave. Once
-/// they are on the disk, `place_world` moves them there or `drop_world` deletes them. Returns `false` if they could not
-/// be written.
-export fn draft_world(d: &Draft, flush: Cas.Flush) -> bool {
-  let bytes = d.world.bytes_of_world()
-  d.was = d.world.digest
-  d.name.seal(bytes)
-  if not Cas.draft(bytes = bytes, name = &d.copies[0], flush = flush) { return false }
-  if Cas.draft(bytes = bytes, name = &d.copies[1], flush = flush) { return true }
-  Cas.drop_draft(name = d.copies[0])
-  return false
+positional fn round_path(out: &[u8; 1024]) -> ptr { return Cas.path_of(after = "/round", name = "", out = &out) }
+
+positional fn entries(r: &Round) -> &[World] {
+  return view_from_pointer(&[World], r.pages + 16, Boots.worlds_most)
 }
 
-/// Deletes what `draft_world` wrote.
-export fn drop_world(d: &Draft) { for i in 0..2 { Cas.drop_draft(name = d.copies[i]) } }
+// For each entry the digest of the one that it takes the place of, or zeros for none.
+positional fn follows(r: &Round) -> &[[u8; 32]] {
+  return view_from_pointer(&[[u8; 32]], r.pages + round_most, Boots.worlds_most)
+}
 
-/// Moves the copies of `d` into the index if the entry there is the one that `d` follows, and deletes them otherwise.
-/// The caller holds `take_lock`. A crash leaves of each copy the old one or the new one, and both are whole.
-export fn place_world(d: &Draft, flush: Cas.Flush) -> Replaced {
+positional fn file_of(r: &Round) -> &[u8] {
+  return view_from_pointer(&[u8], r.pages, 16 + r.count * size(World) + 32)
+}
+
+/// Empties `r`, and gives it pages if it has none. Returns `false` without them.
+export fn open_round(r: &Round) -> bool {
+  r.count = 0
+  if r.pages == null { r.pages = Os.reserve(bytes = round_most + Boots.worlds_most * 32) }
+  return r.pages != null
+}
+
+/// Adds the entry `next`, which `read_world` gave and which has been changed since. One without a newer checkpoint
+/// takes its world out of the index.
+export fn change(r: &Round, next: &World) {
+  let i = r.count
+  let entry = &r.entries()[i] else { return }
+  let was = &r.follows()[i] else { return }
+  was = next.digest
+  let name = stack(Name)
+  name_of(of = &next.identity, to = &name)
+  name.seal(next.bytes_of_world())
+  entry = next
+  r.count = min(i + 1, Boots.worlds_most)
+}
+
+/// Writes `r` beside its place. Once it is on the disk, `place_round` moves it there or `drop_round` deletes it.
+/// Returns `false` if it could not be written.
+export fn draft_round(r: &Round) -> bool {
+  let bytes = r.file_of()
+  Bytes.copy(to = r.pages, from = address(round_tag), count = 16)
+  close(bytes)
+  return Cas.draft(bytes = bytes, name = &r.draft, flush = .later)
+}
+
+/// Deletes what `draft_round` wrote.
+export fn drop_round(r: &Round) { Cas.drop_draft(name = r.draft) }
+
+/// Moves `r` into its place if every entry still follows the one that the index has, and then its entries into the
+/// index. Otherwise deletes it. The caller holds `take_lock`.
+export fn place_round(r: &Round) -> Replaced {
+  let code = r.may_place()
+  if code != .kept {
+    r.drop_round()
+    return code
+  }
+  let path = round_path(stack([u8; 1024]))
+  // On Windows only the flush of the move can have failed. Then the round is there, and its files have to stay.
+  if not Cas.move_draft(name = r.draft, path = path) { return if r.is_at(path) then .unsure else .refused }
+  // Until it is on the disk for sure, the index stays as it is: a crash could bring back a part of it alone.
+  if not Cas.sync_move(path = path, flush = .now) { return .unsure }
+  let entries = &r.entries()[0..r.count] else { return .kept }
+  let was = r.follows()
+  let name = stack(Name)
+  for i in 0..min(length(entries), length(was)) {
+    name_of(of = &entries[i].identity, to = &name)
+    if not name.put_world(&entries[i], Views.is_zero(of = was[i])) { return .kept }      // `finish_round` goes on.
+  }
+  Views.copy(to = Ended(address(ended)).digest, from = digest_of(r.file_of()))
+  return .kept
+}
+
+// Returns true if the file at path is r.
+positional fn is_at(r: &Round, path: ptr) -> bool {
+  let file = stack(Texts.Cursor)
+  if Cas.read_file(path = path, most = round_most, to = &file) != .good { return false }
+  let same = file.rest == r.file_of()[..]
+  Cas.drop(file = file.rest)
+  return same
+}
+
+// Returns kept if r can go to its place now.
+positional fn may_place(r: &Round) -> Replaced {
+  if end_last(true) != .whole { return .refused }
   let now = stack(World)
-  let found = d.name.newest(now.bytes_of_world(), stack([u32; 1]))
-  let same = now.digest == d.was
-  let ready = same and (found == .whole or (found == .missing and make_index(d.name.maker)))
-  if not ready {
-    d.drop_world()
-    return if not same and (found == .whole or found == .missing) then .changed else .refused
+  let name = stack(Name)
+  let entries = &r.entries()[0..r.count] else { return .refused }
+  let was = r.follows()
+  for i in 0..min(length(entries), length(was)) {
+    name_of(of = &entries[i].identity, to = &name)
+    Views.clear(of = now.bytes_of_world())
+    let found = name.newest(now.bytes_of_world(), stack([u32; 1]))
+    if found != .whole and found != .missing { return .refused }
+    if now.digest != was[i] { return .changed }
   }
-  let first = d.name.path_of(0, stack([u8; 1024]))
-  let second = d.name.path_of(1, stack([u8; 1024]))
-  if not Cas.move_draft(name = d.copies[0], path = first) {
-    Cas.drop_draft(name = d.copies[1])
-    return .refused
+  return .kept
+}
+
+/// Waits until what was written with `Cas.Flush.later` is on the disk. After a failure nobody knows which entries of
+/// the last save are, so `finish_round` writes them again.
+export fn settle() -> bool {
+  let settled = Cas.settle()
+  if not settled { Views.clear(of = Ended(address(ended)).digest) }
+  return settled
+}
+
+/// Moves the entries of the last save into the index that are not there yet, and deletes its file. With `keeps` the
+/// file stays if this process has done it before, for the next one takes its place. Without that file there is nothing
+/// to do.
+export fn finish_round(keeps: bool) -> Found {
+  if not Cas.is_there(path = round_path(stack([u8; 1024]))) { return .whole }
+  let lock = take_lock()
+  if lock == 0 { return .unreadable }
+  let found = end_last(keeps)
+  Os.close(file = lock)
+  return found
+}
+
+// Does what `finish_round` says, under the lock. With `keeps` the file stays if this process has done it before: the next
+// one takes its place.
+positional fn end_last(keeps: bool) -> Found {
+  let path = round_path(stack([u8; 1024]))
+  let file = stack(Texts.Cursor)
+  match Cas.read_file(path = path, most = round_most, to = &file) {
+    good { }
+    absent { return .whole }
+    wrong, refused, cut { return .unreadable }
   }
-  let both = Cas.move_draft(name = d.copies[1], path = second)      // The next change makes up for a second copy that fails.
-  let synced = Cas.sync_move(path = first, flush = flush) and (not both or Cas.sync_move(path = second, flush = flush))
-  return if synced then .kept else .unsure
+  let bytes = file.rest
+  let mine = length(bytes) >= 32 and bytes[length(bytes) - 32..] == Ended(address(ended)).digest[..]
+  var found: Found = if mine then .whole else put_all(bytes, path)
+  Cas.drop(file = bytes)
+  if found == .damaged {
+    Terminal.say(
+      text = "REL17 the file round is damaged; if the last save was cut short, its worlds do not fit together\n",
+    )
+    found = .whole
+  }
+  if found != .whole or (mine and keeps) { return found }
+  if not settle() { return .unreadable }
+  let _ = Os.remove(path = path) or Cas.note(what = "remove", path = path)
+  return .whole
+}
+
+// Moves those entries of the round in bytes, which lies at path, into the index that are newer than what is there.
+positional fn put_all(bytes: [u8], path: ptr) -> Found {
+  let end = length(bytes)
+  if end < 48 or not Cas.hashes(bytes = bytes[0..end - 32], name = bytes[end - 32..end]) {
+    return .damaged
+  }
+  if bytes[0..16] != round_tag[..] { return if bytes[0..12] == round_tag[0..12] then .other else .damaged }
+  let count = (end - 48) / size(World)
+  // The one who moved it there can have been killed before that was on the disk.
+  if not Cas.sync_file(path = path, flush = .now) or not Cas.sync_move(path = path, flush = .now) { return .unreadable }
+  let entries = view_from_pointer(&[World], address(bytes) + 16, count)
+  let now = stack(World)
+  let name = stack(Name)
+  for i in 0..count {
+    let one = &entries[i]
+    name_of(of = &one.identity, to = &name)
+    let found = name.newest(now.bytes_of_world(), stack([u32; 1]))
+    if found.is_unsafe() { return found }
+    // One with the same number may not be on the disk yet, so it is written again.
+    if found == .whole and now.number > one.number { continue }
+    if not name.put_world(&one, found != .whole) { return .unreadable }
+  }
+  return .whole
+}
+
+// Writes the entry `one` of a round to both of its places, or removes both. `new` says that its folders may be missing.
+positional fn put_world(name: &Name, one: &World, new: bool) -> bool {
+  if Views.is_zero(of = one.newer) { return name.remove_world() }
+  let bytes = one.bytes_of_world()
+  return (not new or make_index(name.maker))
+      and name.write_copy(0, bytes, .later) == .kept
+      and name.write_copy(1, bytes, .later) == .kept
 }
 
 positional fn make_index(maker: [u8; 32]) -> bool {
@@ -319,16 +475,14 @@ positional fn make_index(maker: [u8; 32]) -> bool {
 /// Makes the entry of a new world, whose identity `r` has. The caller holds `take_lock` and has seen that there is
 /// none.
 export fn make_world(r: &World) -> Replaced {
-  let d = stack(Draft)
-  name_of(of = &r.identity, to = &d.name)
-  d.world = r
-  return if d.draft_world(.now) then d.place_world(.now) else .refused
+  let name = stack(Name)
+  name_of(of = &r.identity, to = &name)
+  return if make_index(name.maker) then name.make_both(r.bytes_of_world()) else .refused
 }
 
-/// Removes the entry of the world `name`. The caller holds `take_lock`. An interrupted removal leaves whole copies or
-/// none.
-export fn remove_world(name: &Name, flush: Cas.Flush) -> bool {
-  let gone = name.unlink(0, flush) and name.unlink(1, flush)
+// Removes the entry of the world name.
+positional fn remove_world(name: &Name) -> bool {
+  let gone = name.unlink(0, .later) and name.unlink(1, .later)
   // What it started has gone before it, so its own folders are empty.
   for copy in 0..2 {
     if gone { let _ = Os.remove_dir(path = index_of(name.id, copy, stack([u8; 1024]))) }

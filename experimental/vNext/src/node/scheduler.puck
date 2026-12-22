@@ -105,7 +105,6 @@ struct World {
   children: u32    // How many places have a world that a question of this one started.
   done: bool       // It has given its answer, and ticks no more.
   ahead: u64       // How many more ticks of its rate the game has been played for than the world has had (`time`).
-  left: u64        // Tick of the world that asked, when this one left. A later save of that one no longer waits for it.
   boot_saves: [[u8; 32]; 2]  // The newer and the older checkpoint of the boot record, or zeros.
   epoch: u32
   current: u32 in 0..3     // Index of the generation whose arena is the world's state.
@@ -127,7 +126,8 @@ struct World {
   seen: u64        // Scene number below which frames hold no references (updated by drawn).
   resumed: u64     // Tick at which this run started (0 for genesis, or checkpoint tick).
   from: [u8; 32]   // Parent checkpoint digest, or all zeros at genesis.
-  older: u32 in 0..2  // 1 after the newer checkpoint failed to restore and startup fell back to the older one.
+  older: u32 in 0..2  // 1 once startup fell back to the older checkpoint.
+  fell: bool       // It did so because the newer one failed to restore.
   spent: u64       // Nanoseconds that the ticks of a counted run took in the world's own code, and the most of one.
   slowest: u64
   unwhole: bool    // A required local save file was missing or failed digest verification.
@@ -162,7 +162,6 @@ struct Saver {
   at: u64 = never  // Host timestamp (ns) when the next periodic save is due.
   count: u32 in 0..=worlds_most  // How many of `saves` the save under way has, or the last one.
   saves: [Identities.Save; worlds_most]
-  gone: [u64; worlds_most]  // Addresses of the identities that leave the index (`forget_gone`).
 }
 
 state {
@@ -2102,6 +2101,12 @@ positional fn moment(w: &World) -> u64 { return wrap(w.tick + w.ahead) }
 // get the same number, because each is rounded from the exact time.
 positional fn time(w: &World) -> u64 { return time_of(w.moment(), w.rate_of()) }
 
+// Returns true if the last tick of w came after the instant that `to` stands at. The saves of one instant have none such.
+positional fn is_ahead(w: &World, to: &World) -> bool { return w.tick != 0 and w.last_time() >= to.time() }
+
+// Returns the time of the last tick of w, which has had one.
+positional fn last_time(w: &World) -> u64 { return time_of(wrap(w.moment() - 1), w.rate_of()) }
+
 // Returns the time of the game (ns) for tick 0 of w at its rate.
 positional fn tick_zero(w: &World) -> u64 { return wrap(w.time() - time_of(wrap(w.tick + 1), w.rate_of())) }
 
@@ -2145,7 +2150,7 @@ positional fn start_boot(host: Host, node: &State, now: u64) {
   let saved = stack(Sets.Walk)
   while node.coming.next(&saved) bound worlds_most {
     let w = &node.worlds[saved.at]
-    if w.starts() and w.tick != 0 { node.after = max(node.after, sat(time_of(wrap(w.moment() - 1), w.rate_of()) + 1)) }
+    if w.starts() and w.tick != 0 { node.after = max(node.after, sat(w.last_time() + 1)) }
   }
   var behind = false
   let starting = stack(Sets.Walk)
@@ -2399,10 +2404,8 @@ positional fn leave(host: Host, node: &State, w: &World) {
       node.ticking[count] = i
       count += 1
     }
-    x.left = 0
     if let by = node.starter_of(&x) {
       let asker = &node.worlds[by]
-      x.left = asker.tick
       if asker.has_state() {
         let held = asker.begun_of()
         if let one = held[x.slot] {
@@ -2465,53 +2468,15 @@ positional fn copied(host: Host, node: &State) -> bool {
   return true
 }
 
-// Returns true if no save that a crash would find waits for w, which is gone.
-positional fn is_let_go(node: &State, w: &World) -> bool {
-  // The launcher finds a world only through the one that started it, so those that w started go first.
-  if w.children != 0 { return false }
-  var left = w.left
-  var up: u32 in 0..worlds_most? = node.starter_of(&w)
-  for k in 0..worlds_most {
-    let i = up else { return true }
-    let x = &node.worlds[i]
-    if x.state != .gone and x.state != .leaving { return max(x.saved, x.resumed) >= left }
-    left = x.left      // It is not saved again, so the save counts that no longer waits for it.
-    up = node.starter_of(&x)
-  }
-  return true
-}
-
-// Frees the places of the worlds that are gone. One that was saved leaves the index first, and not before a save
-// of the world that asked no longer waits for it: until then a crash finds both. Only the save thread calls it, and
-// the thread of `run` after that one has ended.
-positional fn forget_gone(host: Host, node: &State) {
-  let gone = &node.saver.gone
-  var again = true
-  while again bound worlds_most + 1 {      // A world that is gone goes after those that it started.
-    again = false
-    let saved = stack(Sets.Set)
-    let all = stack(Sets.Walk)
-    while node.going.next(&all) bound worlds_most {
-      let w = &node.worlds[all.at]
-      if w.state != .gone and (w.state != .leaving or node.control == .run) { continue }
-      if Views.is_zero(of = w.from) {
-        node.become(&w, .none)
-        again = true
-      } else if node.is_let_go(&w) {
-        gone[all.at] = u64(address(w.identity))
-        saved.add(all.at)
-      }
-    }
-    if saved.any() { host.forget(identities = address(gone)) }
-    let each = stack(Sets.Walk)
-    while saved.next(&each) bound worlds_most {
-      if gone[each.at] == 0 {
-        node.become(&node.worlds[each.at], .none)
-        again = true
-      }
-      gone[each.at] = 0
-    }
-    if again { ring_ticks(host, &node) }
+// Frees the places of the worlds that are gone and that the index does not have. The next save takes the others out of it
+// (`add_gone`). Only the save thread calls it, and the thread of `run` after that one has ended.
+positional fn free_gone(host: Host, node: &State) {
+  let all = stack(Sets.Walk)
+  while node.going.next(&all) bound worlds_most {
+    let w = &node.worlds[all.at]
+    if w.state != .gone or not Views.is_zero(of = w.from) { continue }
+    node.become(&w, .none)
+    ring_ticks(host, &node)
   }
 }
 
@@ -2683,7 +2648,7 @@ positional fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
   if w.state == .leaving {
     clear_out(host, &node, &w)
     node.become(&w, .gone)
-    ring_saver(host, &node)      // It frees the place in the table (`forget_gone`).
+    ring_saver(host, &node)      // It frees the place in the table (`free_gone`).
     ring_ticks(host, &node)
     return
   }
@@ -2892,6 +2857,7 @@ positional fn first_plan(host: Host, node: &State, w: &World) {
     say(host, &w, form, 0, 0, checkpoint, text, "")
     if back {
       w.older = 1
+      w.fell = true
       call_worker(host, &node, &w)
       return
     }
@@ -3352,7 +3318,6 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
     if node.ended < 3 { let woken = host.wait(word = address(node.bell), expected = rung, timeout = never) }
   }
   save_last(host, &node)
-  forget_gone(host, &node)
   store(ptr, quit + 8, null)
   if node.unshown == .none { return 0 }
   // Log what the player is told last so the launcher can show it without a console.
@@ -3364,9 +3329,11 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
 // alone keeps the checkpoint.
 positional fn save_last(host: Host, node: &State) {
   node.saver.count = 0
+  node.add_gone()
   let all = stack(Sets.Walk)
   while node.used.next(&all) bound worlds_most {
     let w = &node.worlds[all.at]
+    if node.is_over(&w) { continue }
     keep_recording(host, &w)
     if not w.has_state() or w.damaged or w.tick <= w.resumed { continue }
     if w.tick == w.saved {
@@ -3383,7 +3350,46 @@ positional fn log_checkpoint(host: Host, w: &World, name: [u8; 32], more: [u8]) 
   say(host, &w, "checkpoint % after tick #$", w.tick, 0, name, more, "")
 }
 
-// Adds world i, whose last completed state is at `state`, to the save.
+// Returns true if w is over, or will be before its next tick.
+positional fn is_over(node: &State, w: &World) -> bool {
+  return w.state == .gone or (w.state == .leaving and node.control != .run)
+}
+
+// Adds the worlds that are over to the save, so that each leaves the index together with the question that started it. The
+// launcher finds a world only through the one that started it, so none leaves before all that it has started.
+positional fn add_gone(node: &State) {
+  let out = stack(Sets.Set)
+  let left = stack([u32; worlds_most])      // How many worlds that each has started are in out.
+  var again = true
+  while again bound worlds_most + 1 {
+    again = false
+    let all = stack(Sets.Walk)
+    while node.going.next(&all) bound worlds_most {
+      let i = all.at
+      let w = &node.worlds[i]
+      if out.has(i) or not node.is_over(&w) or left[i] < w.children or node.is_awaited_in_save(&w) { continue }
+      if let by = node.starter_of(&w) { left[by] = sat(left[by] + 1) }
+      if not Views.is_zero(of = w.from) { node.add_save(i, null) }
+      out.add(i)
+      again = true
+    }
+  }
+}
+
+// Returns true if the save that a crash would find still waits for w, which is over, and the next save changes nothing about
+// that.
+positional fn is_awaited_in_save(node: &State, w: &World) -> bool {
+  var up: u32 in 0..worlds_most? = node.starter_of(&w)
+  for k in 0..worlds_most {
+    let i = up else { break }
+    let x = &node.worlds[i]
+    if not node.is_over(&x) { return x.tick > max(x.resumed, x.saved) and not x.savable() }
+    up = node.starter_of(&x)
+  }
+  return false
+}
+
+// Adds world i, whose last completed state is at `state`, to the save. Without a state it leaves the index.
 positional fn add_save(node: &State, i: u32 in 0..worlds_most, state: ptr) {
   let w = &node.worlds[i]
   let one = &node.saver.saves[node.saver.count] else { return }
@@ -3391,7 +3397,7 @@ positional fn add_save(node: &State, i: u32 in 0..worlds_most, state: ptr) {
   one.from = w.from
   one.name = 0
   one.state = u64(state)
-  one.bytes = u64(w.generations[w.current].arena)
+  one.bytes = if state == null then 0 else u64(w.generations[w.current].arena)
   one.place = i
   one.loose = not Views.is_zero(of = w.recording)
   one.answer = .asked
@@ -3404,6 +3410,12 @@ positional fn take_answers(host: Host, node: &State, last: bool) {
     let one = &node.saver.saves[k]
     let w = &node.worlds[one.place]
     let kept = one.answer == .kept
+    if one.state == 0 {
+      if not kept { continue }
+      node.become(&w, .none)
+      ring_ticks(host, &node)
+      continue
+    }
     if last and Views.is_zero(of = one.name) {
       log_world(host, &w, explained(.unkept, stack([u8; 512])))
     } else if last {
@@ -3451,13 +3463,15 @@ positional fn savable(w: &World) -> bool {
 }
 
 // Begins to copy every savable world into the saves pool when a save is due; returns the next due time (ns) or never.
-// All copies are of one instant: a world that resumes must not remember an answer that the other world has yet to give.
+// All copies are of one instant: a world that resumes must not remember an answer that the other world has yet to give. A
+// world that is gone leaves the index with the same save.
 // While saver.word != 0, save_thread owns the saver and the worlds' saved, unsaved, and from fields.
 positional fn save_play(host: Host, node: &State, now: u64) -> u64 {
   if atomic_add(u32, address(node.saver.word), 0) != 0 { return never }  // save_thread rings when done.
   if node.saver.at > now { return node.saver.at }
   node.saver.at = sat(now + save_every)
   node.saver.count = 0
+  node.add_gone()
   var to = ptr(saves().at)
   let all = stack(Sets.Walk)
   while node.used.next(&all) bound worlds_most {
@@ -3498,41 +3512,10 @@ positional fn saves_room(host: Host, node: &State, w: &World, arena_bytes: u32) 
 
 // Agreement of the resumed worlds (`spec/input.md` §4).
 
-// Compares the questions of ask in x's save with the one that w's save decided last for x. Returns 1 if x is ahead,
-// because it took an answer that w has not given, -1 if w is ahead, because it decided a question of a later tick than x's
-// save, or 0.
-positional fn agree_on(x: &World, ask: u32, w: &World) -> i32 in -1..=1 {
-  let g = &x.generations[0]
-  let p = &view_from_pointer(&[Kit], kit(&g), 1)[0].plan
-  let one = &p.asks[ask] else { return 0 }
-  let state = arena(&g)
-  let i = w.answer_of(&p, &one) else { return 0 }
-  let to = &w.generations[0]
-  let answer = &view_from_pointer(&[Kit], kit(&to), 1)[0].plan.answers[i] else { return 0 }
-  let rows = arena(&to)
-  var near: u32 = 0
-  for s in 0..one.places bound 65535 {
-    let record = record_of(&one, s, state)
-    if length(record) < Plans.ask_head { return 0 }
-    var decided: u64 = 0
-    var runs = false
-    if let row = answer.row_of(state = rows, world = x.id, place = s, near = near) {
-      let rest = rows[answer.row_at(row)..] else { return 0 }
-      let head = rest[0..Plans.row_head] else { return 0 }
-      decided = load(u64, head[Plans.decided_at..])
-      runs = answer.running(rows) == row
-      near = sat(row + 1)
-    }
-    let answered = load(u64, record[Plans.answered_at..])
-    if decided < answered or (runs and decided == answered) { return 1 }
-    if decided > x.tick { return -1 }
-  }
-  return 0
-}
-
-// Compares the saves of all worlds that ask each other, once each world of the boot is prepared or has failed. Saves are
-// published one at a time, so a crash can leave the save of one world behind another's. The world that is ahead goes back
-// to its older save, which is of the same instant as the other's. Lets the worlds tick when nothing is left to go back.
+// Sees to it that all worlds go on from saves of one instant, once each world of the boot is prepared or has failed. A save
+// holds all worlds or none, so they do, unless the newest one of a world is damaged and it fell back to the one before.
+// What the others did since then, they may have done with that world, so they go back to that instant too. Lets the worlds
+// tick when nothing is left to go back.
 positional fn agree(host: Host, node: &State) {
   let waiting = stack(Sets.Walk)
   while node.coming.next(&waiting) bound worlds_most {
@@ -3541,31 +3524,34 @@ positional fn agree(host: Host, node: &State) {
     if w.candidate.state == .ready { continue }
     if w.until == 0 or counted() != 0 or node.has_started(&w) { return }
   }
-  let askers = stack(Sets.Walk)
-  while node.coming.next(&askers) bound worlds_most {
-    let i = askers.at
-    let x = &node.worlds[i]
-    if x.candidate.state != .ready { continue }
-    let p = &view_from_pointer(&[Kit], kit(&x.generations[0]), 1)[0].plan
-    let asks = p.asks
-    for k in 0..length(asks) bound 65535 {
-      if asks[k].new { continue }      // What it started goes with its question, in whatever save that is.
-      let bound_to = arena(&x.generations[0])[asks[k].offset..] else { continue }
-      let id = bound_to[0..32] else { continue }
-      // A world that has not ticked is bound to no other yet, and asks the world that its port names.
-      var j: u32 in 0..worlds_most = 0
-      if Views.is_zero(of = id) {
-        j = node.world_of(asks[k].source) else { continue }
-      } else {
-        j = node.place_of(id) else { continue }
+  var fell: u32 in 0..worlds_most? = none      // The world that fell back furthest.
+  let fallen = stack(Sets.Walk)
+  while node.coming.next(&fallen) bound worlds_most {
+    let w = &node.worlds[fallen.at]
+    if not w.fell or not prepared(&w) { continue }
+    if let i = fell { if node.worlds[i].time() <= w.time() { continue } }
+    fell = fallen.at
+  }
+  if let i = fell {
+    let to = &node.worlds[i]
+    let stay = stack(Sets.Set)
+    var back = false
+    let ahead = stack(Sets.Walk)
+    while node.coming.next(&ahead) bound worlds_most {
+      let w = &node.worlds[ahead.at]
+      if not prepared(&w) or not w.is_ahead(&to) { continue }
+      if w.older != 0 or Views.is_zero(of = w.from) {
+        stay.add(ahead.at)
+        continue
       }
-      let w = &node.worlds[j]
-      if not prepared(&w) { continue }
-      let ahead = x.agree_on(wrap(u32(k)), &w)
-      if ahead == 0 { continue }
-      let back = if ahead > 0 then i else j
-      let to = &node.worlds[if ahead > 0 then j else i]
-      if go_back(host, &node, back, &to) { return }
+      go_back(host, &node, &w, &to)
+      back = true
+    }
+    if back { return }
+    let form = "its save does not fit the save of world $, and it has no other that does; what the two did for each other since then can be doubled or lost"
+    let misfits = stack(Sets.Walk)
+    while stay.next(&misfits) bound worlds_most {
+      say(host, &node.worlds[misfits.at], form, 0, 0, to.family(), "", "")
     }
   }
   // A world that a question started goes on only with the one that asked, and what it has started only with it.
@@ -3598,15 +3584,8 @@ positional fn agree(host: Host, node: &State) {
   ring_worker(host, &node)
 }
 
-// Discards the prepared save of world i, so that the worker prepares the one before it, or genesis before the first save.
-// Returns false if the world has gone back already or did not resume.
-positional fn go_back(host: Host, node: &State, i: u32 in 0..worlds_most, to: &World) -> bool {
-  let w = &node.worlds[i]
-  if w.older != 0 or Views.is_zero(of = w.from) {
-    let form = "its save does not fit the save of world $, and it has no other that does; what the two did for each other since then can be doubled or lost"
-    say(host, &w, form, 0, 0, to.family(), "", "")
-    return false
-  }
+// Discards the prepared save of w, so that the worker prepares the one before it, or genesis before the first save.
+positional fn go_back(host: Host, node: &State, w: &World, to: &World) {
   let after = if Views.is_zero(of = w.boot_saves[1]) then "it has no other and starts again from its beginning"
       else "it goes on from the one before, and what was played after that is lost"
   say(host, &w, "checkpoint % is newer than the save of world $; $", 0, 0, w.from, to.family(), after)
@@ -3615,7 +3594,6 @@ positional fn go_back(host: Host, node: &State, i: u32 in 0..worlds_most, to: &W
   w.older = 1
   unprepare(host, &node, &w)
   call_worker(host, &node, &w)
-  return true
 }
 
 // Exported thread entry points. Order after run is load-bearing: begin() computes ordinals as run_ordinal + 1..=5.
@@ -3909,14 +3887,14 @@ export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
       // All worlds first, before any file is written: the fewer ticks meet a page that is still to be copied, the better.
       for k in 0..node.saver.count {
         if atomic_add(u32, word, 0) != 3 { break }
-        node.worlds[node.saver.saves[k].place].copying.finish()
+        if node.saver.saves[k].state != 0 { node.worlds[node.saver.saves[k].place].copying.finish() }
       }
       if atomic_compare_exchange(u32, at = word, expected = 3, value = 1) == 3 {
         host.wake(word = word, count = 1)
         // A fault that damaged a state since may have done so before it was copied.
         for k in 0..node.saver.count {
           let one = &node.saver.saves[k]
-          if node.worlds[one.place].damaged { one.answer = .unwanted }
+          if one.state != 0 and node.worlds[one.place].damaged { one.answer = .unwanted }
         }
         host.save(worlds = address(node.saver.saves), count = node.saver.count, wanted = word)
         take_answers(host, &node, false)
@@ -3925,7 +3903,7 @@ export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
       }
     }
     if node.control != .run { break }
-    forget_gone(host, &node)
+    free_gone(host, &node)
     let woken = host.wait(word = address(node.saver.bell), expected = rung, timeout = never)
   }
   let done = atomic_add(u32, address(node.ended), 1)
