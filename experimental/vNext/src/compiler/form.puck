@@ -8,10 +8,10 @@
 module Form
 import Arenas
 import Grammar
+import Growable
 import Lists
 import Memory
 import Near
-import Rooms
 import Texts
 import Utf8
 import Views
@@ -136,7 +136,7 @@ positional fn first_part(fm: &Formatter, id: u32) -> Part {
 // ---- the document of a tree
 
 positional fn put(fm: &Formatter, doc: Doc) {
-  if not Rooms.push(to = &fm.docs, item = doc, from = &fm.from) { fm.full = true }
+  if not Growable.push(to = &fm.docs, item = doc, from = &fm.from) { fm.full = true }
 }
 positional fn mark(fm: &Formatter, op: Op, flag: bool) { fm.put((op, flag)) }
 positional fn space(fm: &Formatter) { fm.mark(.Space, false) }
@@ -576,10 +576,10 @@ positional fn before_note(fm: &Formatter, note: Doc) -> u32 {
 }
 
 positional fn bytes(fm: &Formatter, text: [u8]) {
-  if not Rooms.push_bytes(to = &fm.out, bytes = text, from = &fm.from) { fm.full = true }
+  if not Growable.push_bytes(to = &fm.out, bytes = text, from = &fm.from) { fm.full = true }
 }
 positional fn byte(fm: &Formatter, one: u8) {
-  if not Rooms.push(to = &fm.out, item = one, from = &fm.from) { fm.full = true }
+  if not Growable.push(to = &fm.out, item = one, from = &fm.from) { fm.full = true }
 }
 positional fn spaces(fm: &Formatter, count: u32) { for _ in 0..count { fm.byte(' ') } }
 
@@ -767,7 +767,7 @@ positional fn fits(fm: &Formatter, at: u32, by: u32) -> bool {
       }
       Remark { if out < length(around) { return true } }
       Group, Member, Hugged {
-        if not Rooms.push(to = &fm.ahead, item = here, from = &fm.from) { fm.full = true }
+        if not Growable.push(to = &fm.ahead, item = here, from = &fm.from) { fm.full = true }
         here = here.frame(one, one.op == .Hugged)
       }
       End {
@@ -810,7 +810,7 @@ positional fn write_all(fm: &Formatter) {
       Item { fm.begins = one.start }
       Shift { if not here.hugged { wrap(here.by += one.start) } }
       Group, Member, Hugged {
-        if not Rooms.push(to = &fm.frames, item = here, from = &fm.from) { fm.full = true }
+        if not Growable.push(to = &fm.frames, item = here, from = &fm.from) { fm.full = true }
         let open = one.flag or (here.flat and one.op != .Hugged)
         here = here.frame(one, not open and fm.fits(at, here.by))
       }
@@ -834,8 +834,8 @@ export fn format(tree: &Grammar.Tree, from: &Memory.Source) -> [u8]? {
   fm.ends = room([u32; count], &from) else { return none }
   fm.starts = room([Start; count], &from) else { return none }
   // As much as nearly every source needs, so that they need not move. Room that is not written to costs no time.
-  if not Rooms.reserve(of = &fm.docs, least = 4 * count, from = &from)
-      or not Rooms.reserve(of = &fm.out, least = 2 * length(tree.tokens.source), from = &from) {
+  if not Growable.reserve(of = &fm.docs, least = 4 * count, from = &from)
+      or not Growable.reserve(of = &fm.out, least = 2 * length(tree.tokens.source), from = &from) {
     return none
   }
   tree(&fm, 0)

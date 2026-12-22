@@ -1317,6 +1317,31 @@ public sealed partial class Checker {
         return new Invoke(new Callee.Outside(symbol), sides);
     }
 
+    /// <summary>Notes that the function calls what mixes the words of a <c>hash</c>, the two functions of <see cref="Hashing.In"/>, and returns whether they are there.</summary>
+    bool Mixes(Syntax s) {
+        if (module.Name == Hashing.In) {
+            foreach (var name in new[] { Hashing.Begin, Hashing.Mix }) {
+                if (functions.GetValueOrDefault(name) is { } own) current.Calls.Add((own, s.Span));
+            }
+            return true;
+        }
+        var symbols = new List<ExternalSymbol>();
+        foreach (var (name, words) in new[] { (Hashing.Begin, 1), (Hashing.Mix, 3) }) {
+            if (doors.Beyond(Hashing.In)?.Function(name) is not { } made || made.Parameters.Count != words || made.Parameters.Any(p => p != Ty.U64) || made.Result != Ty.U64) {
+                Error("N004", s.Span, new($"`hash` needs the module `{Hashing.In}` of std") {
+                    Help = "Pass its folder on the command line (for example `puckc check mine src/std`).",
+                }, Stand(s.Span, "0"));
+                return false;
+            }
+            symbols.Add(new($"{Hashing.In}.{name}", Convention.Puck, Hashing.In, name, null, made.Parameters, made.Result, false, made.Effect, default));
+        }
+        foreach (var symbol in symbols) {
+            Use(symbol);
+            current.OutsideCalls.Add((symbol, s.Span));
+        }
+        return true;
+    }
+
     /// <summary>The word at <paramref name="past"/> bytes past <paramref name="at"/>, which for a text that the program writes is a number.</summary>
     Expr Word(Expr at, Ty type, long past) => at is SymbolAddress { Symbol: var name } && module.Tables.FirstOrDefault(t => t.Name == name) is { Element.Kind: Kind.U8, Values: var bytes }
         ? Constant(type, Enumerable.Range(0, type.Pir!.Width / 8).Aggregate(BigInteger.Zero, (n, i) => n | (BigInteger)bytes[(int)past + i] << (8 * i))) : new MemoryRead(type, Past(at, past)) { Viewed = true };

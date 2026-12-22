@@ -47,7 +47,9 @@ namespace Puck.Compiler {
             public Span Params, Gives, Takes, Steps, Values, Regions, Operands, Numbers, Distances, Fillers, Names;
         }
 
-        /// <summary><c>Lists.List</c>, and <c>Maps.Index</c> too.</summary>
+        /// <summary><c>Maps.Index</c>.</summary>
+        internal struct Slotted { public Tree.View Slots; public uint Count; public ulong Seed; }
+        /// <summary><c>Lists.List</c>.</summary>
         internal struct Listed {
             public Tree.View Items;
             public uint Count;
@@ -60,7 +62,11 @@ namespace Puck.Compiler {
         /// <summary><c>Pir.Module</c>.</summary>
         internal struct Tables {
             public uint Name;
-            public Listed Text, Symbols, SymbolIndex, Shapes, ShapeIndex, Parts, Types, Pushes, Members, All, Data, Cells, Externals, Functions, Params, Outcomes, Openings;
+            public Listed Text, Symbols;
+            public Slotted SymbolIndex;
+            public Listed Shapes;
+            public Slotted ShapeIndex;
+            public Listed Parts, Types, Pushes, Members, All, Data, Cells, Externals, Functions, Params, Outcomes, Openings;
             public Listed Steps, Values, Regions, Operands, Numbers, Distances, Fillers, Names, Marks;
         }
 

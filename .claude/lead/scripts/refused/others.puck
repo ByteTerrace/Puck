@@ -1,0 +1,70 @@
+module Keep
+export struct Box { v: [u8] = "" }
+export struct Pair { boxes: &[Box] one: Box }
+export positional fn first(a: [u8], b: [u8]) -> [u8] { if length(a) > 3 { return a } return b }
+export positional fn left(a: [u8], b: [u8]) -> [u8] { let _ = b return a }
+export positional fn put(b: &Box, v: [u8]) { b.v = v }
+export positional fn deep(p: &Pair, v: [u8]) { let b = &p.boxes if length(b) > 0 { b[0].v = v } }
+export positional fn shown(p: &Pair) -> [u8] { let b = &p.boxes return if length(b) > 0 then b[0].v else "" }
+export positional fn both(p: &Pair, q: &Pair) { p.boxes = &q.boxes }
+export positional fn size(v: [u8]) -> u64 { return length(v) }
+export positional fn change(it: T, by: fn(it: T) -> T) -> T where T in any { return by(it = it) }
+export positional fn set(x: &[T], y: T) where T in any { if length(x) > 0 { x[0] = y } }
+// +++
+module T
+import Keep
+export struct Mine { p: &[Keep.Pair] }
+// ---
+export positional fn a0(a: [u8], b: [u8]) -> [u8] { return Keep.first(a, b) }
+
+export positional fn a1(a: [u8], b: [u8]) -> [u8] { return Keep.left(a, b) }
+
+export positional fn a2(a: [u8]) -> [u8] { let own = stack([u8; 8]) return Keep.left(a, own) }
+
+export positional fn a3(b: &Keep.Box, v: [u8]) { Keep.put(&b, v) }
+
+export positional fn a4(p: &Keep.Pair, v: [u8]) { Keep.deep(&p, v) }
+
+export positional fn a5(p: &Keep.Pair) -> [u8] { return Keep.shown(&p) }
+
+export positional fn a6(p: &Keep.Pair, q: &Keep.Pair) { Keep.both(&p, &q) }
+
+export positional fn a7(m: &Mine, v: [u8]) { let p = &m.p if length(p) > 0 { Keep.deep(&p[0], v) } }
+
+export positional fn a8() -> u64 { let own = stack([u8; 8]) return Keep.size(own) }
+
+export positional fn a9(x: &[[u8]], y: [u8]) { Keep.set(&x, y) }
+
+fn b0() -> [u8] { let own = stack([u8; 8]) return Keep.first("abcd", own) }
+
+fn b1(b: &Keep.Box) { let own = stack([u8; 8]) Keep.put(&b, own) }
+
+fn b2(p: &Keep.Pair) { let own = stack([u8; 8]) Keep.deep(&p, own) }
+
+fn b3(v: [u8]) -> [u8] { let own = stack([u8; 8]) let p = stack(Keep.Pair) p.boxes = stack([Keep.Box; 2]) Keep.deep(&p, own) p.one.v = v return Keep.shown(&p) }
+
+fn b4(p: &Keep.Pair) { let q = stack(Keep.Pair) q.boxes = stack([Keep.Box; 2]) Keep.both(&p, &q) }
+
+fn b5(m: &Mine) { let own = stack([u8; 8]) let p = &m.p if length(p) > 0 { Keep.deep(&p[0], own) } }
+
+fn b6() -> Keep.Box { let own = stack([u8; 8]) return Keep.change(Keep.Box(v = own), (it) { it }) }
+
+fn b7(v: [u8]) -> Keep.Box { return Keep.change(Keep.Box(v = v), (_) { let own = stack([u8; 8]) Keep.Box(v = own) }) }
+
+fn b8(x: &[[u8]]) { let own = stack([u8; 8]) Keep.set(&x, own) }
+
+fn b9(b: &Keep.Box) { let own = stack([u8; 8]) let _ = Keep.change(2u32, (it) { Keep.put(&b, own) it }) }
+
+fn c0(b: &Keep.Box) { let _ = Keep.change(2u32, (it) { let own = stack([u8; 8]) Keep.put(&b, own) it }) }
+
+fn c1() -> [u8] { let b = stack(Keep.Box) let _ = Keep.change(2u32, (it) { let own = stack([u8; 8]) Keep.put(&b, own) it }) return "" }
+
+fn c2(b: &Keep.Box, v: [u8]) { let _ = Keep.change(2u32, (it) { let _ = Keep.change(it, (n) { Keep.put(&b, v) n }) it }) }
+
+fn c3() -> u64 { var kept: [u8] = "" let _ = Keep.change(2u32, (it) { let _ = Keep.change(it, (n) { let own = stack([u8; 8]) kept = own n }) it }) return length(kept) }
+
+fn c4() -> u32 { return Keep.change(2u32, (it) { let own = stack([u8; 8]) let b = stack(Keep.Box) let _ = Keep.change(it, (n) { Keep.put(&b, own) n }) it }) }
+
+fn c5(x: T, y: &[T], do: fn(it: T) -> T) where T in any { Keep.set(&y, do(it = x)) }
+
+fn c6(v: [u8]) -> [u8] { let own = stack([u8; 8]) let b = stack([Keep.Box; 2]) b[0].v = own b[1].v = v return b[1].v }

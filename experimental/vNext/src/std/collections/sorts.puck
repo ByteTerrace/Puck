@@ -12,7 +12,7 @@ export const max_length_without_scratch: u64 = 4096
 
 /// Puts the elements in the order of the rule [less], asking it at most n log2 n times (the logarithm rounded up) for n
 /// elements. Equal elements keep their order. The rule says whether the first of two elements comes before the second.
-/// Above 7 elements each of them moves once. For more than 4,096 use [sort_with_scratch], and hand over room.
+/// Above 7 elements each of them moves once. For more than 4,096 use [sort_with_scratch], and hand over scratch memory.
 ///
 ///     Sorts.sort(items = hand, less = (a, b) { a.rank < b.rank })
 export fn sort(
@@ -80,7 +80,7 @@ export fn sort_with_scratch(items: &[T], scratch: &[u32], less: fn(a: T, b: T) -
 
 example {
   let many = stack([u32; 4097])
-  // Room for one too few changes nothing.
+  // Scratch memory for one element too few changes nothing.
   not sort_with_scratch(items = many, scratch = stack([u32; 8193]), less = (a, b) { a < b })
   // Falling numbers: each merge has all its work to do.
   for i in 0..4096 { many[i] = 4096 - i }
@@ -197,7 +197,7 @@ export fn sort_by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32])
   return not away or spare.copy(all)
 }
 
-// Without room, up to [few] keys are sorted and more are left as they were. With it, each key comes with its id, in
+// Without scratch memory, up to [few] keys are sorted and more are left as they were. With it, each key comes with its id, in
 // order, and those of one key as they came. That leaves no key out: no id comes twice. Where [alike], keys differ in two
 // groups of three bits only, so that radix sort takes those that rank sort would take otherwise.
 property(keys: [u64], alike: bool) {
@@ -292,7 +292,7 @@ fn insert(all: Pairs) -> bool {
 
 // Rank sort: each key's rank is the count of keys before it (equal keys earlier in input count as smaller).
 // Compares every pair without branching on key values, avoiding mispredictions on random input.
-fn rank(all: Pairs, room: Pairs) -> bool {
+fn rank(all: Pairs, scratch: Pairs) -> bool {
   let keys = all.keys
   if length(keys) > most_ranked { return false }
   let places = stack([u32; most_ranked])
@@ -308,10 +308,10 @@ fn rank(all: Pairs, room: Pairs) -> bool {
   }
   for i in 0..length(keys) {
     let place = places[i]
-    room.keys[place] = keys[i] else { return false }
-    room.ids[place] = all.ids[i]
+    scratch.keys[place] = keys[i] else { return false }
+    scratch.ids[place] = all.ids[i]
   }
-  return room.copy(all)
+  return scratch.copy(all)
 }
 
 // Keep varying bits unless they match or invert a bit one, two or three places higher. Any difference in such a

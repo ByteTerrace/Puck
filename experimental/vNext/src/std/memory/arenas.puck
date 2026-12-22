@@ -5,7 +5,10 @@
 ///
 ///     let arena = stack(Arenas.Arena)
 ///     if not arena.open(by = &system, most = 1 << 30) { return false }
-///     let nodes = room([Node; count], &arena.source) else { return false }
+///     let nodes = room([Node; count], &arena.source) else {
+///       arena.close()
+///       return false
+///     }
 ///     ...
 ///     arena.close()
 ///
@@ -63,12 +66,16 @@ export struct Arena {
 /// yet. Returns `false` if the size is zero, exceeds [Pages.most] or cannot be reserved. Keep [by] at a fixed address
 /// until [close].
 export fn open(of: &Arena, by: &Pages.System, most: u64) -> bool {
-  of.start(base = null, bytes = 0)
-  let bytes = Pages.whole(bytes = most) else { return false }
+  // [Pages.reserve] refuses zero bytes, so it refuses a size above [Pages.most] too.
+  let bytes = Pages.whole(bytes = most) else 0
   let base = by.reserve(bytes)
-  if base == null { return false }
+  if base == null {
+    of.start(base = null, bytes = 0)
+    return false
+  }
   of.start(base = base, bytes = bytes)
   of.by = address(by)
+  of.source.secret = by.secret
   return true
 }
 
@@ -126,9 +133,9 @@ fn move_mark(of: &Arena, end: u64) -> bool {
   return true
 }
 
-// Commit at least [end] bytes in total. Round the growth target up to a multiple of [least_step].
+// Commit at least [end] bytes in total. Round the growth target up to a multiple of [least_step]. Only an arena from
+// [open] comes here: one over a buffer has [Arena.ready] equal to [Arena.most] from the start, and so has a closed one.
 fn grow(of: &Arena, end: u64 in 0..=Pages.most) -> bool {
-  if of.by == null { return false }
   let ready = of.ready
   let ahead = max(end, ready + clamp(ready / 2, least_step, most_step))
   // If the extra space is unavailable, retry with just the pages the allocation needs.
@@ -188,7 +195,8 @@ export fn mark(of: &Arena) -> u64 in 0..=Pages.most { return of.used }
 export fn reset(of: &Arena, to: u64) {
   let base = of.base
   let used = of.used
-  if base == null or to >= used { return }
+  // In a closed arena the mark is zero.
+  if to >= used { return }
   if of.by != null {
     // A partial page must stay committed even if that leaves more than [kept] bytes above the mark.
     let ready = of.ready
@@ -198,7 +206,7 @@ export fn reset(of: &Arena, to: u64) {
       of.ready = stay
     }
   }
-  // The mark never exceeds [Arena.ready] and [to] is below both, so `sat` cannot change this count.
+  // The old mark can lie above the bytes that are still committed. [to] is below both, so `sat` cannot change this count.
   Bytes.fill(to = base + to, value = 0, count = sat(min(used, of.ready) - to))
   of.used = to
 }
@@ -218,7 +226,7 @@ property(seed: u64, steps: u32 in 0..=200, from: u32 in 0..16) {
   let right = stack([u8; 4096])
   let starts = stack([u32 in 0..=4096; 201])
   let sizes = stack([u32 in 0..=4096; 201])
-  var rooms: u32 in 0..=200 = 0
+  var blocks: u32 in 0..=200 = 0
   var used: u32 in 0..=4096 = 0
   var peak: u32 = 0
   for i in 0..steps {
@@ -234,20 +242,20 @@ property(seed: u64, steps: u32 in 0..=200, from: u32 in 0..16) {
         for j in to..used { right[j] = 0 else { break } }
         used = to
         var left: u32 in 0..=200 = 0
-        for k in 0..rooms {
+        for k in 0..blocks {
           if starts[k] + sizes[k] <= to and starts[k] < to and left < 200 {
             starts[left] = starts[k]
             sizes[left] = sizes[k]
             left += 1
           }
         }
-        rooms = left
+        blocks = left
       }
       range == right[0..most]
     } else {
       // Only a nonempty block ending at the mark can grow in place.
-      let k = u32(min((draw >> 32) % (rooms + 2), rooms))
-      let is_new = k == rooms
+      let k = u32(min((draw >> 32) % (blocks + 2), blocks))
+      let is_new = k == blocks
       let (at, had) = if is_new then (0u32, 0u32) else (starts[k], sizes[k])
       let is_last = had > 0 and at + had == used
       let to = if had == 0 or (size > had and not is_last) then next else at
@@ -266,7 +274,7 @@ property(seed: u64, steps: u32 in 0..=200, from: u32 in 0..16) {
           right[to + j] = byte else { return false }
           range[to + j] = byte else { return false }
         }
-        if is_new and rooms < 200 { rooms += 1 }
+        if is_new and blocks < 200 { blocks += 1 }
         starts[k] = to
         sizes[k] = size
       }

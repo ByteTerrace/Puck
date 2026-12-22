@@ -90,13 +90,11 @@ export positional fn operate(
       c.stop(.more_than_128_bits, node)
       return Checking.Found()
     }
-    Operators.meets(&c, a, Operators.said(b))
-    Operators.meets(&c, b, Operators.said(a))
     let is_cut = a.kind != b.kind and (Operators.is_cut(&c, a, both) or Operators.is_cut(&c, b, both))
     let kind = if Operators.width(Operators.said(a)) >= Operators.width(Operators.said(b)) then Operators.said(a)
         else Operators.said(b)
-    a = Operators.turn(&c, a, both)
-    b = Operators.turn(&c, b, both)
+    a = Operators.beside(&c, left, right, both)
+    b = Operators.beside(&c, right, left, both)
     let made = whole(&c, op, a, b, want, node)
     return exact(&c, made, if own.shifts then Operators.said(left) else kind, is_cut)
   } else if own.shifts {
@@ -150,7 +148,10 @@ positional fn exactly(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: C
   }
   if a.gives != .value or b.gives != .value { return made }
   if op == .multiply and a.value == b.value { return made.meet(Bounds.between(0, greatest(i256))) }
-  return if op == .subtract then made.meet(c.learned.apart(&c.draft, a.value, b.value)) else made
+  if op == .subtract { return made.meet(c.learned.apart(&c.draft, a.value, b.value)) }
+  if op != .add or made.within(Bounds.full(a.kind)) { return made }
+  let both = made.meet(c.learned.together(&c.draft, a.value, b.value))
+  return if both.is_empty() then made else both
 }
 
 // The numbers that a middle lies between, if [low] is there, and how much less than [high] it is.
@@ -367,10 +368,8 @@ export positional fn compared(
     if both != a.kind and both != b.kind {
       c.outside("comparisons that require a wider integer type in the function body")
     }
-    Operators.meets(&c, a, Operators.said(b))
-    Operators.meets(&c, b, Operators.said(a))
-    a = Operators.turn(&c, a, both)
-    b = Operators.turn(&c, b, both)
+    a = Operators.beside(&c, left, right, both)
+    b = Operators.beside(&c, right, left, both)
   }
   if a.kind.is_fixed() {
     // Beside a stored number a constant is what storing it gives.
