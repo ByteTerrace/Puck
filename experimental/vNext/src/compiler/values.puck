@@ -641,8 +641,10 @@ positional fn leave_loop(c: &Edited.Code, w: &Work, at: u32) {
   let step = c.step(at)
   let last = c.ends(step.region).last
   if step.traits & .ends == .ends and step.number != 0 and c.step(last).traits & .optional == .optional {
-    // It is proved to end, and nothing in it does that: no way leads here.
-    if holds_always(&c, c.read_at(last, step.operands.count)) {
+    // It is proved to end, and nothing in it does that: no way leads here. A fault in it can be what ends it, as past the
+    // `bound` of a loop.
+    let faults = any(for one in c.order(step.region) { c.step(one).op == .fault })
+    if not faults and holds_always(&c, c.read_at(last, step.operands.count)) {
       let never = literal(&c, &w, Pir.single(kind = .bool), 0, inner(&w))
       c.operands.items[u64(c.step(last).operands.at) + step.operands.count] = never else { return }
     }
