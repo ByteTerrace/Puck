@@ -48,6 +48,10 @@ Paths are under `experimental/vNext/bootstrap/Compiler/` unless noted. Every "af
 6. **Change history (`Front/Checker.Expressions.cs`):** `` // A constant part of the tree that leaves the type, as `32 - 72` in `u32`, is T002 today; standing, it is exact as the rest is. `` → `` // Allow constant subexpressions overflowing the operand type (`32 - 72` in `u32`); deferred `let` expressions use exact width. ``
 7. **Inverted `.puck` `///` (`src/std/physics/boxes.puck`):** `/// Of faces as near, x comes before y and y before z, and on one axis the greater face before the lesser.` → `` /// Ties prefer `x`, then `y`, then `z`, and the greater face over the lesser. ``
 
+## Names in the language and in `src/std`
+
+Name the mechanism, never a game that uses it. This holds for keywords, built-ins, exports of `src/std`, options of `puckc` and the names that a message proposes: `cells reached along rows`, not `rook_attacks`; `task`, not `knock`. A game names its own modules, worlds and keys as it likes, and examples may come from games. What only one kind of game needs is a module beside the worlds, not in `src/std`.
+
 ## Terms
 
 Use one term per concept. [`spec/lang.md`](lang.md) terms stay (including angle `turns`).
