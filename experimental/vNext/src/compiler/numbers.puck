@@ -283,7 +283,7 @@ positional fn worked(
     return c.unproved(.division_that_fits, a, node)
   }
   let made = exactly(&c, op, a, b)
-  let fits = Bounds.fits(op, made, kind)
+  let fits = Bounds.fits(op, made, kind, x, y)
   if want.exact and want.mode == .proved and not c.tries and (flips or not fits) {
     let all = if flips then made.join(Bounds.exactly(sat(0 - full.low))) else made
     let wide = wider(kind.is_signed(), x.join(y).join(all), grows(want, a.kind, b.kind))
@@ -308,9 +308,14 @@ positional fn worked(
     c.stop(.sum_in_its_type, node)
     return a
   }
-  if a.gives == .number and b.gives == .number { return folded(&c, op, mode, a, b, node) }
+  // `1u256 << 255` is more than any number here, so a step gives it.
+  let is_past = kind == .u256 and op == .shift_left and made.high == greatest(i256)
+  if a.gives == .number and b.gives == .number and not (is_past and c.function != Pir.nowhere) {
+    return folded(&c, op, mode, a, b, node)
+  }
   let range = if fits or c.tries then made else if mode == .saturate then made.saturate(full) else full
-  let ease = if own.checks and mode == .wrap then .always
+  let ease: Checking.Ease = if is_past and a.gives == .number and b.gives == .number then .always
+      else if own.checks and mode == .wrap then .always
       else if op == .shift_right and b.gives == .number then .always
       else if own.checks and mode == .saturate then .asked
       else own.ease
