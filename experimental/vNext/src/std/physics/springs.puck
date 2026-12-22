@@ -151,6 +151,8 @@ fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1
 ///
 /// For a step from rest with [response] = 0, ideal overshoot at [bounce] 0, 0.5, and 0.9 is about 0, 1/6, and 3/4. With
 /// no bounce or step cap, about 1/70 of the gap remains after `1 / frequency_hz` seconds.
+///
+/// A gap to the target, and a move of the target, count as at most 2^31: a spring farther away comes that near at once.
 export fn follow(
   spring: Spring(N),
   target: fixed64xN,
@@ -172,8 +174,8 @@ export fn follow(
   )
 }
 
-// A spring at rest on its target stays there whatever the parameters. One on the way to a target that stays: two ticks of half the length are one tick, and without eagerness it does
-// not matter whether the target was there before.
+// A spring at rest on its target stays there whatever the parameters. One on the way to a target that stays: two ticks
+// of half the length are one tick, and without eagerness it does not matter whether the target was there before.
 property(
   place: fixed64 in -1000..=1000,
   drift: fixed64 in -65536000..=65536000,

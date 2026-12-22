@@ -17,7 +17,7 @@ public static partial class StubLaws {
     static readonly Lazy<string> Linked = new(() => Link("program", "puck", [.. Sources, .. Released("Puck")]));
     static readonly Lazy<string> Selector = new(() => Link("selector-program", "selector", [
         Path.Combine(Src, "std"), Path.Combine(Src, "stub", "gates.puck"), Path.Combine(Src, "stub", "faults.puck"), Path.Combine(Src, "stub", "cas.puck"),
-        Path.Combine(Src, "stub", "http.puck"), Path.Combine(Src, "stub", "records.puck"), Path.Combine(Src, "stub", "terminal.puck"), SystemSources, Path.Combine(Src, "selector"), .. Released("Puck launcher")]));
+        Path.Combine(Src, "stub", "http.puck"), Path.Combine(Src, "stub", "installs.puck"), Path.Combine(Src, "stub", "terminal.puck"), SystemSources, Path.Combine(Src, "selector"), .. Released("Puck launcher")]));
 
     internal static string LinkProgram(string name, string source) {
         var file = Path.Combine(Fresh(name), "program.puck");

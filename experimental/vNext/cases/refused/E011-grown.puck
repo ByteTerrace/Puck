@@ -1,0 +1,15 @@
+// Room that grows begins with the elements that were there, and so with the views in them.
+module Wrong
+import Memory
+struct Box { v: [u8] = "" }
+
+fn grown(from: &Memory.Source, had: &[Box], n: u32) -> &[Box] { return room([Box; n], &from, had) else [] }
+
+fn f(from: &Memory.Source) -> &[Box] {
+  let own = stack([u8; 8])
+  let all = stack([Box; 2])
+  all[0].v = own
+  return grown(from = &from, had = all, n = 4)  // says E011
+}
+
+fn g(from: &Memory.Source, had: &[Box]) -> &[Box] { return grown(from = &from, had = had, n = 4) }

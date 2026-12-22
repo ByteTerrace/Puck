@@ -14,12 +14,12 @@
 ///     selector setup <dir> <server> <channel> <digest>
 ///
 /// Copies this selector into <dir>, then performs an initial install there.
-raw module Selector takes Boots, Bytes, Cas, Cpu, Faults, Gates, Http, Identities, Os, Records, Terminal
+raw module Selector takes Boots, Bytes, Cas, Cpu, Faults, Gates, Http, Identities, Installs, Os, Terminal
 import Os
 import Bytes
 import Cas
 import Http
-import Records
+import Installs
 import Terminal
 import Texts
 import Views
@@ -193,9 +193,9 @@ fn place_self() -> bool {
 enum Next { again run_active ended(u32) }
 
 // What follows a trial whose record could not be replaced: the active stub runs, and the record keeps the trial.
-fn unkept(replaced: Records.Replaced) -> Next {
+fn unkept(replaced: Installs.Replaced) -> Next {
   if replaced == .changed { return .again }
-  Records.refuse_change(consequence = "; running the active stub\n")
+  Installs.refuse_change(consequence = "; running the active stub\n")
   return .run_active
 }
 
@@ -203,7 +203,7 @@ fn unkept(replaced: Records.Replaced) -> Next {
 const no_world_free: u32 = 3
 
 // Runs the staged trial stub if attempts remain; otherwise clears and rolls back the trial.
-fn try_stub(r: &Records.Record) -> Next {
+fn try_stub(r: &Installs.Record) -> Next {
   let staged = stack([u8; 32])
   staged = r.trial
   var clear = true
@@ -243,7 +243,7 @@ fn try_stub(r: &Records.Record) -> Next {
 
 // Runs [try_stub] while holding <store>/trial, an OS file lock released automatically on exit, so concurrent instances
 // neither double-run nor roll back another instance's trial.
-fn try_alone(r: &Records.Record) -> Next {
+fn try_alone(r: &Installs.Record) -> Next {
   let lock = Cas.take_trial()
   if lock == 0 {
     Terminal.say(
@@ -259,7 +259,7 @@ fn try_alone(r: &Records.Record) -> Next {
 
 // Launch loop: runs any staged trial, then the active stub; exit code 2 re-reads the record up to 16 times.
 fn launch() -> u32 {
-  let r = stack(Records.Record)
+  let r = stack(Installs.Record)
   let given = Terminal.given(index = 2)
   let server = (Terminal.argument(index = 2, to = stack([u8; 1024])) else "")
   if given and not Http.is_server(text = server) {

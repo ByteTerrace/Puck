@@ -82,7 +82,7 @@ export struct Found {
   /// The type of its operands, where a sum is worked out in a wider one since it is compared or read as an index.
   said: Kinds.Kind = .none
   /// The run in [Checking.types] of the digits and the point, for [Gives.fraction], or of a text, for its address
-  /// before there is code.
+  /// before there is code. Of a [Gives.whole] it is 1 if a division dropped a part of it.
   digits: u32 = 0
   parts: Pir.Span = Pir.Span()  /// In [Checking.parts], for [Gives.parts].
   /// Where it lay when it was made. [range] knows more. Of a fraction this is only its sign.
@@ -109,6 +109,7 @@ export struct Want {
   is_sum: bool = false
   mode: Pir.Mode = .proved  /// What becomes of a sum outside of its type.
   several: bool = false  /// Whether it can be a value of several numbers.
+  is_base: bool = false  /// Whether only one member of it is asked for.
 }
 
 /// A parameter, a result, or a name that `let` and `var` make. It stands for one value until another is assigned.
@@ -267,6 +268,7 @@ export struct Block {
   /// What it takes, in [Checking.block_values]: [own] values from the callee, then the variables that change, and what
   /// it only reads.
   params: Pir.Span = Pir.Span()
+  named: Pir.Span = Pir.Span()  /// The same with all that it could read, in the order in which they get their names.
   own: u32 = 0
   answers: u32 = 0       /// How many values its own value is.
 }

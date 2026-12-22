@@ -163,7 +163,8 @@ export positional fn plain(d: &Draft.Draft, value: u32) -> u32 {
   return at
 }
 
-positional fn is_whole(d: &Draft.Draft, value: u32) -> bool {
+/// Whether [value] is one whole number.
+export positional fn is_whole(d: &Draft.Draft, value: u32) -> bool {
   let type = d.code.type(value)
   return type.lanes == 1 and type.kind.is_integer()
 }
@@ -241,9 +242,9 @@ positional fn within(known: Draft.Known) -> Bounds.Range {
 
 // ---- Questions
 
-// What the step that makes [value] says of the numbers that it reads, at [nth]: which of them lies above it, so that
-// `value + plus <= of`, or if not [above] which lies below, so that `of + plus <= value`.
-positional fn beside(d: &Draft.Draft, value: u32, nth: u32 in 0..2, above: bool) -> Term? {
+/// What the step that makes [value] says of the numbers that it reads, at [nth]: which of them lies above it, so that
+/// `value + plus <= of`, or if not [above] which lies below, so that `of + plus <= value`.
+export positional fn beside(d: &Draft.Draft, value: u32, nth: u32 in 0..2, above: bool) -> Term? {
   let at = d.code.maker(value)
   if at == nowhere or not is_counted(&d, value) { return none }
   let step = d.code.step(at)
@@ -267,10 +268,12 @@ positional fn beside(d: &Draft.Draft, value: u32, nth: u32 in 0..2, above: bool)
     if is_exact { return Term(own, if above then b.low else sat(0 - b.high)) }
     if step.mode == .saturate and above and b.low >= 0 and a.low >= 0 { return Term(own, 0) }
   }
+  if above and op == .remainder and nth == 1 and a.low > 0 { return Term(own, 1) }
   if not above or a.low < 0 or b.low < 0 { return none }
-  if op == .bits_and { return Term(own, 0) }
-  if nth == 0 and (op == .divide or op == .remainder or op == .shift_right) { return Term(own, 0) }
-  return if op == .remainder and b.low > 0 then Term(own, 1) else none
+  if op == .bits_and or (nth == 0 and op == .remainder) { return Term(own, 0) }
+  // A part of 1 or more is less than the whole.
+  if nth == 0 and op == .divide { return Term(own, if a.low > 0 and b.low > 1 then 1 else 0) }
+  return if nth == 0 and op == .shift_right then Term(own, if a.low > 0 and b.low > 0 then 1 else 0) else none
 }
 
 // The same for the sum of fixed-point numbers that [op] makes of [own] and what lies in [by]. It stops at the ends of

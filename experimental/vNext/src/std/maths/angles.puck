@@ -163,18 +163,21 @@ export fn sincos_half(turns: float32) -> float32x2 { return sincos(turns = fract
 
 // ---- vector angle
 
-// For 0 <= y <= x and x > 0, estimate the nearest 64th of y/x from the high words. The residual slope
+// For 0 <= y <= x, estimate the nearest 64th of y/x from the high words. The residual slope
 // (64*y - near*x) / (64*x + near*y) has magnitude below 1/100.
-fn octant(y: u64, x: u64) -> unit64 {
-  let room = lzcnt(x) & 63
+fn octant(y: u64, x: u64 in 1..=greatest(i64)) -> unit64 {
+  // Shift to 63 bits, not 64: the numerator below can be a little more than half the longer leg, and it has to fit
+  // in `i64`.
+  let room = lzcnt(x) - 1
   let long: u64 = x << room
   let wide: u64 = y << room
-  let near = min(((wide >> 32) * 128 / max(long >> 32, 1) + 1) >> 1, 64)
-  // High bits cancel in the numerator. Drop eight low bits per denominator input so the sum fits in u64.
+  // Bit 62 of the longer leg is set, so neither divisor is ever 0 and `max` changes nothing.
+  let near = min(((wide >> 31) * 128 / max(long >> 31, 1) + 1) >> 1, 64)
+  // High bits cancel in the numerator. Drop seven low bits per denominator input so the sum fits in u64.
   let top = wrap(i64((wide << 6) - near * long))
-  let bottom = ((long >> 8) << 6) + near * (wide >> 8)
+  let bottom = ((long >> 7) << 6) + near * (wide >> 7)
   // t has 68 fractional bits; square has 72.
-  let t = wrap(u64((u128(u64(if top < 0 then -top else top)) << 60) / max(bottom, 1)))
+  let t = wrap(u64((u128(u64(if top < 0 then -top else top)) << 61) / max(bottom, 1)))
   let square = Integers.high_product(a = t, b = t)
   let bend = Integers.high_product(
     a = square,
@@ -190,14 +193,15 @@ fn octant(y: u64, x: u64) -> unit64 {
 export fn from_vector(v: fixed64x2) -> unit64? {
   let x = u64(raw(abs(v.x)))
   let y = u64(raw(abs(v.y)))
-  if x == 0 and y == 0 { return none }
-  let a = octant(y = min(x, y), x = max(x, y))
+  let longer = max(x, y)
+  if longer == 0 { return none }
+  let a = octant(y = min(x, y), x = longer)
   let b = if y > x then 0.25 - a else a
   let c = if v.x < 0 then 0.5 - b else b
   return unit_from_raw(raw(if v.y < 0 then -c else c) & (turn - 1))
 }
 
-// Whether the angle of [v] leads from the x axis to [v]. Far out it has to be right to a step or two of `unit64`.
+// The angle leads from the x axis to the vector. Far out it has to be right to a step or two of `unit64`.
 property(v: fixed64x2 in -100000000000000..=100000000000000) {
   let a = from_vector(v = v) else { return v == (0, 0) }
   let (s, c) = sincos(turns = a)
@@ -207,6 +211,9 @@ property(v: fixed64x2 in -100000000000000..=100000000000000) {
 example {
   // Each slope of the table.
   for k in 0..65 { property(v = (64000000000000, fixed64(k) * 1000000000000)) }
+  // Almost halfway between two slopes, where the residual is largest, for legs that fill 63 bits.
+  let far = from_vector(v = (from_raw(0x7FFFFFFF80000000), from_raw(0x7EFFFFFFFFFFFFFF))) else { return }
+  abs(far - 0.124375866) < 0.000000001
 }
 
 /// Returns the counterclockwise angle of [v] from positive x in `0..1` turns for shaders, or `none` if [v] is zero.
