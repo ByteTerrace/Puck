@@ -54,7 +54,7 @@ property(n: u32 in 0..=longest_tried) {
   }
 }
 
-// Recorded worlds call [copy] 17 to 23 times per tick, mostly for pieces of sealed input, text from [Texts.write] and
+// Recorded worlds call [copy] 21 to 71 times per tick, mostly for pieces of sealed input, text from [Texts.write] and
 // `shown` fields (10,240 bytes in `Drift.cells`, 256 in `Pond.shoal`). The shorter view sets the length for both here.
 workload(which: u32 in 0..length(recorded)) {
   let n = recorded[which]
@@ -201,14 +201,22 @@ export fn is_less(a: [u8], b: [u8]) -> bool {
     let p = load(u64, a)
     let q = load(u64, b)
     if p != q { return first_less(a = p, b = q) }
-    if n > chunk { return long_before(a = a, b = b) }
-    // [last_before] loads the last word, whole or not, so the loop stops before it.
-    for k in 1..(n - 1) / size(u64) {
+    // Most texts differ in their first word. Skip matching 64-byte chunks before the search for the word that differs.
+    var from: u64 = 1
+    for k in 0..(n - 1) / chunk {
+      if differ(a = a[k * chunk..k * chunk + chunk], b = b[k * chunk..k * chunk + chunk]) { break }
+      from = (k + 1) * (chunk / size(u64))
+    }
+    // Either the next chunk differs or at most 64 bytes remain, so this loop ends within eight words. The last word,
+    // whole or not, is loaded behind it from the end of the shorter view, even if it overlaps an earlier one.
+    for k in from..(n - 1) / size(u64) {
       let x = load(u64, a[k * size(u64)..k * size(u64) + size(u64)])
       let y = load(u64, b[k * size(u64)..k * size(u64) + size(u64)])
       if x != y { return first_less(a = x, b = y) }
     }
-    return last_before(a = a, b = b)
+    let p_last = load(u64, a[n - size(u64)..n])
+    let q_last = load(u64, b[n - size(u64)..n])
+    return if p_last != q_last then first_less(a = p_last, b = q_last) else length(a) < length(b)
   }
   if n >= size(u32) {
     let p = load(u32, a) | (u64(load(u32, a[n - size(u32)..n])) << bits(u32))
@@ -240,33 +248,6 @@ property(n: u32 in 0..=150) {
 example {
   is_less(a = "ab", b = "b")
   is_less(a = "a", b = "ab")
-}
-
-// Skip matching 64-byte chunks. Either the next chunk differs or at most 64 bytes remain in one view, so the loop over
-// 8-byte words ends within eight of them. [last_before] handles any partial word.
-fn long_before(a: [u8], b: [u8]) -> bool where length(a) > chunk and length(b) > chunk {
-  var x = a
-  var y = b
-  while length(x) > chunk and length(y) > chunk bound most {
-    if differ(a = x[0..chunk], b = y[0..chunk]) { break }
-    x = x[chunk..]
-    y = y[chunk..]
-  }
-  let n = min(length(x), length(y))
-  for k in 0..n / size(u64) {
-    let p = load(u64, x[k * size(u64)..k * size(u64) + size(u64)])
-    let q = load(u64, y[k * size(u64)..k * size(u64) + size(u64)])
-    if p != q { return first_less(a = p, b = q) }
-  }
-  return last_before(a = a, b = b)
-}
-
-// End the last eight-byte load at the shorter view's length, even if it overlaps an earlier load. Length breaks ties.
-fn last_before(a: [u8], b: [u8]) -> bool where length(a) >= size(u64) and length(b) >= size(u64) {
-  let n = min(length(a), length(b))
-  let p = load(u64, a[n - size(u64)..n])
-  let q = load(u64, b[n - size(u64)..n])
-  return if p != q then first_less(a = p, b = q) else length(a) < length(b)
 }
 
 // Byte reversal puts the first byte in the most significant position for unsigned comparison.
