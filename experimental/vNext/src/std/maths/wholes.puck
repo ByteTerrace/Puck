@@ -67,10 +67,10 @@ export fn number(pool: &Pool, value: i64) -> Whole {
 export fn negated(a: Whole) -> Whole { return Whole(at = a.at, size = wrap(-a.size)) }
 
 /// Returns whether [a] is less than [b] (-1), equal to it (0) or greater (1).
-export positional fn compare(pool: &Pool, a: Whole, b: Whole) -> i32 {
+export positional fn compare(pool: &Pool, a: Whole, b: Whole) -> i32 in -1..=1 {
   if a.size != b.size { return if a.size < b.size then -1 else 1 }
   let order = BigIntegers.compare(a = pool.magnitude(a), b = pool.magnitude(b)) else 0
-  return if a.size < 0 then wrap(-order) else order
+  return if a.size < 0 then -order else order
 }
 
 /// Returns the smaller of [a] and [b].
