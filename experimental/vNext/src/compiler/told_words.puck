@@ -365,8 +365,8 @@ positional fn no_letter(b: &Said.Book, source: [u8], code: Words.DiagCode, what:
 }
 
 /// Writes what the mistake `d` of `Words.scan` says into the message that is open in `b`: its problem, its help and its
-/// edits. `source` is the text that was scanned and `tokens` are its tokens.
-export fn say(b: &Said.Book, source: [u8], tokens: [Words.Token], d: Words.Diag) {
+/// edits. `source` is the text that was scanned.
+export fn say(b: &Said.Book, source: [u8], d: Words.Diag) {
   let start = d.start
   let end = d.end
   if d.code == .L001 {

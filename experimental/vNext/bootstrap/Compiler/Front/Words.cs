@@ -37,10 +37,10 @@ public sealed partial class Words {
                 continue;
             }
             // Comparisons do not chain, so one that is compared itself keeps parentheses.
-            var chained = call.First > 0 && Checker.CompareOf(tree.Tokens[call.First - 1].Kind) is not null || call.End < tree.Tokens.Count && Checker.CompareOf(tree.Tokens[call.End].Kind) is not null;
+            var chained = call.First > 0 && Checker.CompareOf(tree.TokenKindAt(call.First - 1)) is not null || call.End < tree.TokenCount && Checker.CompareOf(tree.TokenKindAt(call.End)) is not null;
             var (sign, other) = name.Text == "all" ? ("==", "!=") : ("!=", "==");
             // `not all(a == b)` is `a != b`.
-            var turned = call.First > 0 && tree.Source.Slice(tree.Tokens[call.First - 1].Span) is "not" ? tree.Tokens[call.First - 1].Start : (int?)null;
+            var turned = call.First > 0 && tree.Source.Slice(tree.TokenAt(call.First - 1).Span) is "not" ? tree.TokenAt(call.First - 1).Start : (int?)null;
             var said = turned is null ? asked.Text : $"{asked.Nodes[0].Text} {other} {asked.Nodes[^1].Text}";
             places.Add((call.Span, name.Text, sign, new Edit(new Span(turned ?? call.Span.Start, call.Span.End), chained ? $"({said})" : said, Trust.Fix)));
         }
@@ -107,8 +107,8 @@ public sealed partial class Words {
     IEnumerable<Span> Items => tree.Root.Nodes.SelectMany(n => n.Nodes).Select(n => n.Span);
 
     void Check() {
-        for (var i = 0; i < tree.Tokens.Count; i++) {
-            if (tree.Tokens[i].Trivia < 3) {
+        for (var i = 0; i < tree.TokenCount; i++) {
+            if (tree.TokenAt(i).Trivia < 3) {
                 continue;
             }
             foreach (var (aside, lines) in Comments(tree, i)) {

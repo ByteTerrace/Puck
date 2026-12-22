@@ -526,7 +526,7 @@ public sealed partial class Checker {
     }
 
     Expr String(Syntax s, Ty? want) {
-        var text = s.Tree.TokenAt(s.First).Value!;
+        var text = s.Tree.ValueAt(s.First)!;
         if (want == Ty.Ptr) {
             Node(s.Span, "it takes the address of text");
             return Text(text + "\0");  // Pointer arguments include the NUL terminator. A view carries the UTF-8 byte count instead.
@@ -2372,7 +2372,7 @@ public sealed partial class Checker {
     Expr Mismatch(Ty a, Ty b, Syntax l, Syntax r) {
         // Single-character string literal beside an integer indicates a character literal in double quotes.
         foreach (var (text, other) in new[] { (l, b), (r, a) }) {
-            if (text.Kind == SyntaxKind.Text && text.Tree.TokenAt(text.First).Value is [<= '\x7F'] && other is Ty.Plain { IsWhole: true, Type.IsVector: false }) {
+            if (text.Kind == SyntaxKind.Text && text.Tree.ValueAt(text.First) is [<= '\x7F'] && other is Ty.Plain { IsWhole: true, Type.IsVector: false }) {
                 var letter = $"'{text.Text[1..^1] switch { "'" => "\\'", "\\\"" => "\"", var inside => inside }}'";
                 return Bad("T001", text.Span, new($"Expected a number, but `{text.Text}` is a string literal") {
                     Help = $"Use a character literal in single quotes: `{letter}`.",

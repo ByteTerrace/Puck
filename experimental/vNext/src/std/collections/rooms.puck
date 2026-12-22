@@ -22,6 +22,7 @@ import Arenas
 import Memory
 import Lists
 import Maps
+import Views
 
 // The least elements that a list gets at first, and the least slots that a map gets.
 const first_room: u64 = 8
@@ -30,19 +31,19 @@ const first_slots: u64 = 16
 /// Makes the room of `of` hold `least` elements at least. Returns `false`, and changes nothing, if `from` has no room
 /// for them.
 export fn reserve(of: &Lists.List(T), least: u64, from: &Memory.Source) -> bool where T in zeroed {
-  let items = of.items
-  let have = length(items)
+  let have = length(of.items)
   if least <= have { return true }
   // Twice the room, so that pushes copy in all no more than twice what they bring. Where that is refused, as near the
   // end of the arena, what is needed may still fit.
   let wanted = max(least, max(have * 2, first_room))
-  if let more = room([T; wanted], &from, items) {
-    of.items = more
-    return true
-  }
-  if wanted == least { return false }
-  let just = room([T; least], &from, items) else { return false }
-  of.items = just
+  if moved(of = &of, count = wanted, from = &from) { return true }
+  return wanted != least and moved(of = &of, count = least, from = &from)
+}
+
+// Moves the elements of `of` into room for `count` of them.
+fn moved(of: &Lists.List(T), count: u64, from: &Memory.Source) -> bool where T in zeroed {
+  let more = room([T; count], &from, of.items) else { return false }
+  of.items = more
   return true
 }
 
@@ -72,6 +73,29 @@ example {
 export fn push_all(to: &Lists.List(T), items: [T], from: &Memory.Source) -> bool where T in zeroed {
   if not reserve(of = &to, least = u64(to.count) + length(items), from = &from) { return false }
   return Lists.push_all(to = &to, items = items)
+}
+
+/// Puts `bytes` at the end of `to` as `push_all` does, many of them at a time: what text is made with.
+export fn push_bytes(to: &Lists.List(u8), bytes: [u8], from: &Memory.Source) -> bool {
+  let count = to.count
+  if not reserve(of = &to, least = u64(count) + length(bytes), from = &from) { return false }
+  let items = to.items
+  let room = items[count..length(items)] else { return false }
+  let more: u32 = length(bytes) else { return false }
+  let after: u32 = count + more else { return false }
+  Views.copy(to = room, from = bytes)
+  to.count = after
+  return true
+}
+
+example {
+  let text = stack(Lists.List(u8))
+  text.items = stack([u8; 64])
+  let from = stack(Memory.Source)
+  push_bytes(to = &text, bytes = "a text of more than one vector of 32 bytes, ", from = &from)
+  push_bytes(to = &text, bytes = "", from = &from)
+  push_bytes(to = &text, bytes = "and more", from = &from)
+  Lists.used(of = &text) == "a text of more than one vector of 32 bytes, and more"
 }
 
 /// Puts `item` at `index` of `to`, and those from there on one place back, in more room from `from` where its own is

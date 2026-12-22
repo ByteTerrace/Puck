@@ -30,7 +30,21 @@ elsewhere in it. The names are the listing's alone: the code is made from the nu
 [Words](../../src/compiler/words.puck) scans UTF-8 bytes,
 [Grammar](../../src/compiler/grammar.puck) parses the tokens into a flat tree and
 [Form](../../src/compiler/form.puck) formats it. [Front](../../src/compiler/front.puck)
-is the way in: the caller supplies the buffers.
+is the way in: the caller hands over the text of a source and, once, the system's
+functions for memory.
+
+What is made of a source stays where it was made. [Files](../../src/compiler/files.puck)
+opens an [arena](../../src/std/memory/arenas.puck) for each source, and in it lie the text, the
+tokens, the tree, the mistakes with their words and the formatted text, each array as long
+as it is. Their parts work in a second arena, which ends with the call. A node takes 13
+bytes: one for its kind, and where the node after it and its first and last tokens are. The
+nodes stand in the order of the text, each before its parts, so a part is found by its number
+and the tree holds no lists of parts. What a later part finds out about nodes goes into an
+array by the same numbers, in room from the same arena.
+
+[Syntax.cs](Front/Syntax.cs) reads that memory in place. The object `Tree` owns it and gives
+all of it back in one call when no C# object holds the tree any more. A session that replaces a
+source cannot end it sooner, since kept products still point at the syntax of the old one.
 
 The rest of the compiler is C# and cannot compile those modules before it can read
 them. So `puckc` is built with a seed, [`front.pir`](../seed/front.pir):
@@ -41,8 +55,7 @@ that code in the user's own data, so that later processes start with it.
 The search for cycles of calls is one of those modules
 ([Cycles](../../src/compiler/cycles.puck)), and the verifier of PIR and the linker ask
 it through `Recursion.Search`, which the compiler sets when it is loaded. It works in an
-[arena](../../src/std/memory/arenas.puck) that it opens and closes itself: Front.cs hands it
-the addresses of the system's functions for memory, and no memory. Making the
+arena that it opens and closes itself. Making the
 seed's machine code asks it too, before that code stands. So `puckc seed` writes a
 second file, [`front.cycles`](../seed/front.cycles): the answers for
 the seed's own functions, as the compiler before found them. The start is answered

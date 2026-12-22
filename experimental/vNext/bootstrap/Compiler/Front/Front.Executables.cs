@@ -14,19 +14,15 @@ public sealed record ProgramIdentity(string Product, string Company, string Vers
 
 /// <summary>The files of programs, which <c>src/compiler/elf.puck</c> and <c>pe.puck</c> write. Here is only how a program gets there and a file comes back.</summary>
 public static unsafe partial class Front {
-    /// <summary>The bytes that <c>front.puck</c> wants for a <c>Job</c>. It keeps its arena behind what is named here.</summary>
-    const int JobBytes = 512;
-
-    /// <summary>The first members of <c>Job</c> in <c>src/compiler/front.puck</c>, which says what each is.</summary>
+    /// <summary><c>Job</c> in <c>src/compiler/front.puck</c>, which says what each member is.</summary>
     [StructLayout(LayoutKind.Sequential)]
     struct Job {
-        public nint Code, Constants, Functions, Names, Unwind, Returns, Imports, Texts, Fixups, Identity;
-        public fixed ulong Memory[4];
+        public Tree.Arena Arena;
+        public nint Code, Constants, Functions, Names, Unwind, Returns, Imports, Texts, Fixups, Identity, Made;
+        public ulong MadeLength;
         public int CodeLength, ConstantsLength, FunctionCount, NamesLength, UnwindLength, ReturnCount, ImportCount, TextsLength, FixupCount, Data, Entry;
         public fixed int Lengths[6];
-        public int Subsystem, System, Signed;
-        public nint Made;
-        public ulong MadeLength;
+        public int Subsystem, Signed;
     }
 
     /// <summary>The file of the program <paramref name="code"/> for <paramref name="platform"/>. Windows alone knows a program with a <paramref name="window"/> of its own and an <paramref name="identity"/>.</summary>
@@ -68,15 +64,14 @@ public static unsafe partial class Front {
             row.CopyTo(fixups, 4 * i);
         }
         var (allNames, allTexts, allUnwind, allReturns) = (Encoding.ASCII.GetBytes(names.ToString()), texts.ToArray(), unwind.ToArray(), returns.ToArray());
-        var job = stackalloc byte[JobBytes];
-        ref var to = ref *(Job*)job;
+        Job to = default;
         fixed (void* a = code.Text, b = code.Tables, c = functions, d = allNames, e = allUnwind, f = allReturns, g = imports, h = allTexts, i = fixups) {
             (to.Code, to.Constants, to.Functions, to.Names, to.Unwind, to.Returns, to.Imports, to.Texts, to.Fixups) = ((nint)a, (nint)b, (nint)c, (nint)d, (nint)e, (nint)f, (nint)g, (nint)h, (nint)i);
             (to.CodeLength, to.ConstantsLength, to.FunctionCount, to.NamesLength, to.UnwindLength) = (code.Text.Length, code.Tables.Length, code.Functions.Count, allNames.Length, allUnwind.Length);
             (to.ReturnCount, to.ImportCount, to.TextsLength, to.FixupCount) = (allReturns.Length, code.Imports.Count, allTexts.Length, code.Fixups.Count);
             (to.Data, to.Entry) = (64 * code.Cells.Count, code.Function(Thunks.ProcessStart).Offset);
             to.Subsystem = platform == ExecutablePlatform.Linux ? 0 : window ? 2 : 3;
-            return Done(made.Value.Make, (Job*)job, identity) ?? throw new InvalidOperationException("the system gave no memory for the file of a program");
+            return Done(made.Value.Make, &to, identity) ?? throw new InvalidOperationException("the system gave no memory for the file of a program");
         }
     }
 
@@ -85,11 +80,10 @@ public static unsafe partial class Front {
     /// <paramref name="version"/> is given. Null for any other file. <paramref name="signed"/> says whether the file has a signature, and not whether that is worth anything.
     /// </summary>
     public static byte[]? Stamped(byte[] file, out bool signed, string? version = null, string? text = null) {
-        var job = stackalloc byte[JobBytes];
-        ref var to = ref *(Job*)job;
+        Job to = default;
         fixed (void* a = file) {
             (to.Code, to.CodeLength) = ((nint)a, file.Length);
-            var stamped = Done(made.Value.Stamp, (Job*)job, version is null ? null : new("", "", version, "", "", text));
+            var stamped = Done(made.Value.Stamp, &to, version is null ? null : new("", "", version, "", "", text));
             signed = to.Signed != 0;
             return stamped;
         }
@@ -98,27 +92,22 @@ public static unsafe partial class Front {
     /// <summary>The SPIR-V module of the stage <paramref name="entry"/> of <paramref name="module"/>, which <c>src/compiler/shaders.puck</c> writes. What shaders cannot do is refused (<c>PIR11</c>).</summary>
     public static byte[] Shader(Module module, string entry) {
         Verifier.Verify(module);
-        var job = stackalloc byte[JobBytes];
-        ref var to = ref *(Job*)job;
+        Job to = default;
         var (text, name) = (Encoding.UTF8.GetBytes(Printer.Print(module)), Encoding.UTF8.GetBytes(entry));
         fixed (void* a = text, b = name) {
             (to.Code, to.Names, to.CodeLength, to.NamesLength) = ((nint)a, (nint)b, text.Length, name.Length);
-            return Done(made.Value.Shade, (Job*)job, null) ?? throw new InvalidOperationException("the system gave no memory for a shader");
+            return Done(made.Value.Shade, &to, null) ?? throw new InvalidOperationException("the system gave no memory for a shader");
         }
     }
 
     /// <summary>Hands a job over and takes its file, or null without one. What the job says instead of a file is thrown.</summary>
     static byte[]? Done(nint entry, Job* job, ProgramIdentity? who) {
-        if (entry == 0) {
-            throw new InvalidOperationException("this puckc was built with a seed from before src/compiler/executables.puck or shaders.puck: run `puckc seed` and build again");
-        }
+        if (entry == 0) throw Older("executables.puck or shaders.puck");
         string[] texts = who is null ? [] : [who.Product, who.Company, who.Description, who.FileName, who.Version, who.VersionText ?? who.Version];
         for (var i = 0; i < texts.Length; i++) job->Lengths[i] = 2 * texts[i].Length;
-        for (var i = 0; i < pages.Value.Length; i++) job->Memory[i] = (ulong)pages.Value[i];
-        job->System = OperatingSystem.IsWindows() ? 1 : 2;
         fixed (char* identity = string.Concat(texts)) {
             job->Identity = (nint)identity;
-            var answer = ((delegate* unmanaged<nint, long>)entry)((nint)job);
+            var answer = ((delegate* unmanaged<nint, nint, long>)entry)((nint)job, made.Value.System);
             try {
                 var said = new ReadOnlySpan<byte>((void*)job->Made, checked((int)job->MadeLength));
                 if (answer == 0) return said.ToArray();
@@ -127,7 +116,7 @@ public static unsafe partial class Front {
                 var code = words.IndexOf(' ');
                 throw new Refusal(words[..code], words[(code + 1)..]);
             } finally {
-                _ = ((delegate* unmanaged<nint, long>)made.Value.Close)((nint)job);
+                Close((nint)job);
             }
         }
     }
