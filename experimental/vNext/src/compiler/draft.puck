@@ -195,6 +195,18 @@ export positional fn constant(d: &Draft, kind: Kinds.Kind, number: i256, label: 
   return d.code.result(d.constant_after(d.here(), kind, number, label))
 }
 
+/// The last of the constants that stand right behind the step [after], or that step where none does.
+export positional fn behind_constants(d: &Draft, after: u32) -> u32 {
+  var last = after
+  var at = d.code.place(after).after
+  while at != nowhere bound nowhere {
+    let op = d.code.step(at).op
+    if op == .constant { last = at } else if op != .nothing { break }
+    at = d.code.place(at).after
+  }
+  return last
+}
+
 /// Has the constant that [value] is, which only one step reads, be the number of the type [kind].
 export positional fn become(d: &Draft, value: u32, kind: Kinds.Kind) {
   let type = Pir.single(kind = kind)
@@ -226,8 +238,8 @@ export positional fn prove(d: &Draft, value: u32, range: Bounds.Range, always: b
 }
 
 /// Puts the steps behind the mark [from] that only make an address of another, for one of [reads], behind the last step
-/// there that is a call, reads or writes memory or has regions. So a call that reads them has its addresses made when
-/// all else that it is given is there.
+/// there that is a call, reads or writes memory, has regions or chooses by what a call says. So a call that reads them
+/// has its addresses made when all else that it is given is there.
 export positional fn sink(d: &Draft, from: u32, reads: [u32]) {
   let code = &d.code
   var last = code.ends(d.region).last
@@ -256,10 +268,14 @@ export positional fn sink(d: &Draft, from: u32, reads: [u32]) {
   }
 }
 
-// Whether the step [at] is a call, reads or writes memory or has regions.
+// Whether the step [at] is a call, reads or writes memory, has regions or chooses by what a call says.
 positional fn works(d: &Draft, at: u32) -> bool {
   let step = d.code.step(at)
-  return step.region != 0 or step.op == .call or step.op == .load or step.op == .store
+  return step.region != 0
+      or step.op == .call
+      or step.op == .load
+      or step.op == .store
+      or (step.op == .select and d.code.step(d.code.maker(d.code.read_at(at, 0))).op == .call)
 }
 
 // Whether the step [at] stands before the mark [from].

@@ -94,6 +94,7 @@ export enum Reason: u16 {
   handing_over_functions_that_leave_types_open = 243
   handing_over_functions_whose_calls_are_counted = 244
   handing_over_functions_with_a_where = 259
+  hashing_without_the_module_hashes = 268
   import_of_a_module_that_there_is = 70
   imports = 71
   in_other_places = 72
@@ -178,7 +179,7 @@ export enum Reason: u16 {
   result = 145
   result_at_each_end = 146
   result_that_nobody_takes = 147
-  roots_of_fixed_point_numbers = 268
+  roots_of_fixed_point_numbers = 269
   rounded_number_that_fits = 148
   sat_of_numbers_without_a_type = 149
   sat_of_other_values = 150
@@ -375,6 +376,7 @@ const rows: [Row] = [
   (.handing_over_functions_that_leave_types_open, "handing over functions that leave types open", false),
   (.handing_over_functions_whose_calls_are_counted, "handing over functions whose calls are counted", false),
   (.handing_over_functions_with_a_where, "handing over functions with a `where`", false),
+  (.hashing_without_the_module_hashes, "`hash` without the module `Hashes`", false),
   (.import_of_a_module_that_there_is, "not proved: an import of a module that there is", true),
   (.imports, "imports", false),
   (.in_other_places, "`&` in other places", false),

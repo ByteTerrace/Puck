@@ -3,7 +3,11 @@
 /// piece could stand in its place. Names, and which register or line holds a value, are no part of a piece. [gather]
 /// lists every piece of a flat copy of the code, and [Uses.tally] counts the list.
 module Pieces
-
+import Arenas
+import Growable
+import Hashes
+import Maps
+import Memory
 import Uses
 
 /// The most operations in one piece.
@@ -40,13 +44,18 @@ export struct Gathered { uses: u32 members: u32 cut: u32 overflow: bool }
 // The most operations around one that [gather] looks at.
 const around: u32 = 48
 
-// An operand of the piece that comes from outside of it, for the hash of a part.
-const any: u64 = 0x9E3779B97F4A7C15
+// The words that write a piece down ([write]). A piece with more operands than fit is left out.
+const most_words: u32 = 256
 
-fn mix(h: u64, with: u64) -> u64 {
-  let x = wrap((h ^ with) * 0x9FB21C651E98DF25)
-  return x ^ (x >> 32)
-}
+// What an operand of a piece is, before the word that says which one.
+const a_constant: u64 = 0
+const a_result: u64 = 1
+const from_outside: u64 = 2
+
+// The hash of an operand of the piece that comes from outside of it.
+const any: u64 = 0
+
+fn mix(h: u64, with: u64) -> u64 { return Hashes.mix(h, with, 0) }
 
 // The place of [number] among the first [count] of [of].
 fn find(of: [u32], count: u32, number: u32) -> u32? {
@@ -57,14 +66,17 @@ fn find(of: [u32], count: u32, number: u32) -> u32? {
   return none
 }
 
-// The hash of a piece, or `none` if something that it works out in between is used outside of it. [members] are its
-// operations in the order of the code, so the last is the one whose result the piece gives.
-fn hash(nodes: [Node], operands: [u32], members: [u32]) -> u64? {
+// Writes a piece down into [to] and returns how many words that takes, or `none` if something that it works out in
+// between is used outside of it. Two pieces are the same if their words are. [members] are its operations in the order
+// of the code, so the last is the one whose result the piece gives.
+fn write(nodes: [Node], operands: [u32], members: [u32], to: &[u64]) -> u32? {
   let size = u32(length(members)) else { return none }
   if size == 0 or size > most { return none }
   let parts = stack([u64; 6])
   let used = stack([u32; 6])
   // The hash of each part, from the operands up: it says in which order the operands of an operation that commutes go.
+  // Where two parts that differ have one hash, their order is that of the code, so one piece can count as two, but
+  // never two as one.
   for m in 0..size {
     let node = nodes[members[m]] else { return none }
     var h = mix(h = any, with = node.kind)
@@ -98,21 +110,25 @@ fn hash(nodes: [Node], operands: [u32], members: [u32]) -> u64? {
     let node = nodes[members[m]] else { return none }
     if m < 6 and used[m] != node.uses { return none }
   }
-  // The same once more from the result down, with a number for each operand from outside at its first use: `a * a` is
-  // not `a * b`.
+  // The piece from the result down, with a number for each operand from outside at its first use, as `a * a` is not
+  // `a * b`, and one for each operation of the piece likewise.
   let waiting = stack([u32; 8])
   let numbered = stack([u32; 48])
+  let met = stack([u32; 6])
   var count: u32 = 0
   var left: u32 = 1
   var seen: u32 = 0
-  var h = any
+  var words: u32 = 0
   waiting[0] = members[size - 1]
   for step in 0..most {
     if left == 0 { break }
     left = left - 1
     if left >= 8 { return none }
     let node = nodes[waiting[left]] else { return none }
-    h = mix(h = h, with = node.kind)
+    let head = &to[words..words + 2] else { return none }
+    head[0] = node.kind
+    head[1] = node.count
+    words = sat(words + 2)
     var turned = false
     if node.role == .commutes and node.count == 2 {
       let a = operands[node.first] else { return none }
@@ -126,41 +142,44 @@ fn hash(nodes: [Node], operands: [u32], members: [u32]) -> u64? {
     }
     for k in 0..node.count {
       let from = operands[wrap(node.first + (if turned then 1 - min(k, 1) else k))] else { return none }
-      var token: u64 = 0
       let maker = from / 4
+      var what = from_outside
+      var which: u64 = 0
       if from < outside {
         let made = nodes[maker] else { return none }
         if made.role == .constant {
-          h = mix(h = h, with = made.kind)
-          continue
-        }
-        if let at = find(of = members, count = size, number = maker) {
-          if at >= 32 { return none }
-          h = mix(h = h, with = u64(from % 4) + 3)
-          if seen & (1 << at) == 0 {
-            seen = seen | (1 << at)
+          what = a_constant
+          which = made.kind
+        } else if let at = find(of = members, count = size, number = maker) {
+          if at >= 6 { return none }
+          if met[at] == 0 {
+            wrap(seen += 1)
+            met[at] = seen
             if left >= 8 { return none }
             waiting[left] = maker
             left = left + 1
-          } else {
-            let part = parts[at] else { return none }
-            h = mix(h = h, with = part)
           }
-          continue
+          what = a_result
+          which = u64(met[at]) * 4 + from % 4
         }
       }
-      if let at = find(of = numbered, count = count, number = from) {
-        token = u64(at)
-      } else {
-        if count >= 48 { return none }
-        numbered[count] = from
-        token = u64(count)
-        count = count + 1
+      if what == from_outside {
+        if let at = find(of = numbered, count = count, number = from) {
+          which = at
+        } else {
+          if count >= 48 { return none }
+          numbered[count] = from
+          which = count
+          count = count + 1
+        }
       }
-      h = mix(h = h, with = token + 16)
+      let next = &to[words..words + 2] else { return none }
+      next[0] = what
+      next[1] = which
+      words = sat(words + 2)
     }
   }
-  return h
+  return words
 }
 
 // The hash of an operand, as the operands of an operation that commutes are put in order by it.
@@ -173,10 +192,31 @@ fn part_of(nodes: [Node], members: [u32], parts: [u64], from: u32) -> u64 {
   return mix(h = part, with = u64(from % 4))
 }
 
-/// Lists every piece of [nodes]. Each becomes one entry of [out] whose thing is a hash of the piece, whose way is the
-/// function, and whose text says which of [members] are its operations, in the order of the code.
-export fn gather(nodes: [Node], operands: [u32], out: &[Uses.Use], members: &[u32]) -> Gathered {
+// Whether the piece that the entry [k] of [uses] stands for has the words [words].
+fn is_written(
+  nodes: [Node],
+  operands: [u32],
+  members: [u32],
+  uses: [Uses.Use],
+  k: u32,
+  words: [u64],
+  room: &[u64],
+) -> bool {
+  let use = uses[k] else { return false }
+  let own = members[use.text..wrap(use.text + use.length)] else { return false }
+  let count = write(nodes = nodes, operands = operands, members = own, to = &room) else { return false }
+  let other = room[0..count] else { return false }
+  return other == words
+}
+
+/// Lists every piece of [nodes]. Each becomes one entry of [out] whose thing is the first entry with the same piece,
+/// whose way is the function, and whose text says which of [members] are its operations, in the order of the code. What
+/// it finds the pieces by lies in room from [by].
+export fn gather(nodes: [Node], operands: [u32], out: &[Uses.Use], members: &[u32], by: &Memory.Source) -> Gathered {
   var g = Gathered(uses = 0, members = 0, cut = 0, overflow = false)
+  let index = stack(Maps.Index)
+  let written = stack([u64; most_words])
+  let other = stack([u64; most_words])
   let near = stack([u32; 48])
   let chosen = stack([u32; 6])
   let next = stack([u32; 8])
@@ -226,12 +266,38 @@ export fn gather(nodes: [Node], operands: [u32], out: &[Uses.Use], members: &[u3
             }
             sorted[at] = number
           }
-          if let h = hash(nodes = nodes, operands = operands, members = sorted[0..size]) {
+          if let count = write(nodes = nodes, operands = operands, members = sorted[0..size], to = &written) {
             let slot = &out[g.uses] else {
               g.overflow = true
               return g
             }
-            slot.thing = h
+            let words = written[0..count] else { return g }
+            let number: u32 in 0..=Maps.most = g.uses else { return g }
+            let first = Growable.find_or_insert(
+              into = &index,
+              hash = (seed) {
+                var h = Hashes.begin(seed)
+                for word in words { h = Hashes.mix(h, word, seed) }
+                h
+              },
+              number = number,
+              same = (k) {
+                is_written(
+                  nodes = nodes,
+                  operands = operands,
+                  members = members,
+                  uses = out,
+                  k = k,
+                  words = words,
+                  room = &other,
+                )
+              },
+              from = &by,
+            ) else {
+              g.overflow = true
+              return g
+            }
+            slot.thing = first
             slot.way = u64(top.place)
             slot.runs = top.runs
             slot.text = g.members
@@ -290,15 +356,18 @@ example {
   operands[6] = 3 * 4
   operands[7] = 4 * 4
   let out = stack([Uses.Use; 4])
-  let g = gather(nodes = nodes[0..6], operands = operands, out = out, members = make)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let by = &arena.source
+  let g = gather(nodes = nodes[0..6], operands = operands, out = out, members = make, by = &by)
   g.uses == 2 and g.members == 4 and not g.overflow
   out[0].thing == out[1].thing and out[0].runs == 1 and out[1].runs == 5 and out[1].way == 1
   make[0] == 1 and make[1] == 2 and make[2] == 4 and make[3] == 5
   // `a * a + 8` is another piece.
   operands[1] = outside
-  let again = gather(nodes = nodes[0..6], operands = operands, out = out, members = make)
+  let again = gather(nodes = nodes[0..6], operands = operands, out = out, members = make, by = &by)
   again.uses == 2 and out[0].thing != out[1].thing
   nodes[4].uses = 2
-  let less = gather(nodes = nodes[0..6], operands = operands, out = out, members = make)
+  let less = gather(nodes = nodes[0..6], operands = operands, out = out, members = make, by = &by)
   less.uses == 1
 }
