@@ -2839,6 +2839,17 @@ positional fn lying(c: &Checking.Checking, found: Checking.Found) -> Checking.Fo
 // `stack([T; n])` and `stack(T)`: zeroed room in the frame of the function. `stack(value)` has that value in it.
 positional fn buffer(c: &Checking.Checking, first: u32, node: u32) -> Checking.Found {
   if c.count(c.part(node, 1)) != 1 { return never(&c, .one_thing_to_make_room_for, node) }
+  if c.kind(first) == .List and c.count(first) > 0 {
+    // `[T]` alone is a type that does not say how many.
+    let named = type_in(&c, first) else 0
+    if named != 0 { c.stop(.lists, node) }
+    if not c.goes_on() { return Checking.Found() }
+    let of = Records.said(&c, element_type(&c, first))
+    if c.goes_on() and c.row(of.type).traits & .in_place != .none { c.stop(.lists_of_what_stays_in_memory, node) }
+    if not c.goes_on() { return Checking.Found() }
+    let type = c.entered(Types.Type(form = .view, marks = .sized | .writes, of = of.type, count = c.count(first)))
+    return laid(&c, first, type, of)
+  }
   if c.kind(first) == .ArrayType {
     let of = said(&c, c.part(first, 0))
     if not c.goes_on() { return Checking.Found() }
@@ -2918,6 +2929,30 @@ positional fn granted(c: &Checking.Checking, first_of: u32, node: u32) -> Checki
     shows = Grants.held(&c, whole.length, first)
   }
   return Grants.room(&c, of.type, count, source, had, shows)
+}
+
+// The type of the elements of the list [node], which stands where no place says it: that of the first one that says its
+// own, and `i32` for numbers alone.
+positional fn element_type(c: &Checking.Checking, node: u32) -> u32 {
+  let from = c.draft.here()
+  let calls = c.calls.count
+  let loose = c.loose.count
+  var at = c.first(node)
+  for _ in 0..c.count(node) {
+    let found = expression(&c, at, Checking.Want(several = true))
+    c.draft.cut(from)
+    c.calls.count = min(c.calls.count, calls)
+    c.loose.count = min(c.loose.count, loose)
+    if found.gives == .fraction { c.stop(.lists, at) }
+    if not c.goes_on() { return 0 }
+    if not Numbers.is_bare(found) {
+      let is = c.row(found.type).is
+      if is.form != .view { return if found.kind == .none then found.type else c.plain(found.kind) }
+      return c.entered(Types.Type(form = .view, marks = is.marks & ~.sized, of = is.of))
+    }
+    at = c.after(node, at)
+  }
+  return c.plain(.i32)
 }
 
 // Whether a value of [type] has something to begin with.
@@ -3028,20 +3063,26 @@ positional fn passed(c: &Checking.Checking, node: u32, to: Checking.Said) -> Che
     let lies = Tables.listed(&c, of.type, values)
     return if c.goes_on() then Places.view(&c, to.type, lies, c.number(.u64, count, c.draft.here()), false) else lies
   }
+  return laid(&c, node, to.type, of)
+}
+
+// The elements of the list [node], each in a place of the type [of], in a buffer of the function, as a view of [type].
+positional fn laid(c: &Checking.Checking, node: u32, type: u32, of: Checking.Said) -> Checking.Found {
+  let count = c.count(node)
   let size = Records.stride(&c, of.type)
   let bytes = u64(count) * size
   if bytes > 1 << 20 { return never(&c, .list_that_has_room_in_a_frame, node) }
   let is_plain = c.row(of.type).traits & (.addressed | .floating) == .none
   let room = frame(&c, if is_plain then .sim else .node, i64(bytes))
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
-  at = c.first(node)
+  var at = c.first(node)
   for nth in 0..count {
     let value = element_passed(&c, at, of)
     if not c.goes_on() { return value }
     Places.write(&c, Places.past(&c, room, sat(nth * size), of.type), value)
     at = c.after(node, at)
   }
-  return Places.view(&c, to.type, room, c.number(.u64, count, c.draft.here()), true)
+  return Places.view(&c, type, room, c.number(.u64, count, c.draft.here()), true)
 }
 
 // The same for an element of a list.
