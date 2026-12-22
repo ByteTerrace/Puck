@@ -300,17 +300,19 @@ positional fn owned(d: &Draft, region: u32, by: u32) { if let own = &d.code.regi
 // ---- The end
 
 /// Gives each constant the one step that all read from where it is first asked for, and each value its name. The names
-/// are put into [Edited.Code.names]. The values before [named] have theirs before the parameters.
-export positional fn finish(d: &Draft, named: u32, params: [u32], names: &Names.Names) {
+/// are put into [Edited.Code.names]. The function is what stands in [root], and its values go from [first] on. Those
+/// before [named] have their names before the parameters.
+export positional fn finish(d: &Draft, root: u32, first: u32, named: u32, params: [u32], names: &Names.Names) {
   wrap(d.functions += 1)
+  d.early.count = 0
   // What a result begins with is named before the parameters, of which the first has the lowest number.
-  for v in 0..named {
+  for v in first..max(first, named) {
     let place = d.apart.get(v) else 0
     if place == 0 { d.name_early(v, &names) }
     for k in 0..(if place == 0 then 0 else 4) { d.name_early(d.words.get(wrap(place - 1 + k)) else nowhere, &names) }
   }
   for v in params { d.name(v, &names) }
-  var walk = d.code.walk(0)
+  var walk = d.code.walk(root)
   while walk.at != nowhere bound nowhere {
     let at = walk.at
     let place = d.code.place(at)
