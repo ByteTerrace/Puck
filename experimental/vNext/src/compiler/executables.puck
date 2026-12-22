@@ -8,8 +8,7 @@
 /// the code its addresses ([settle]).
 module Executables
 import Growable
-import Lists
-import Maps
+import Indexes
 import Memory
 import Texts
 import Views
@@ -194,7 +193,7 @@ export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, to
     too_large(told = &told)
     return false
   }
-  let known = stack(Maps.Index)
+  let known = stack(Indexes.Index)
   if not Growable.reserve_numbers(of = &known, least = n, from = &from) { return false }
   let of = room([u32; n], &from) else { return false }
   let imports = room([Import; n], &from) else { return false }
@@ -219,7 +218,7 @@ export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, to
       return false
     }
     // A program names few libraries.
-    let home = Lists.find_index(
+    let home = Views.find_index(
       items = libraries[0..named],
       predicate = (it) { same_name(a = image.text(it), b = library, folded = folded) },
     )

@@ -14,8 +14,7 @@ or requiring new exports in [Front.cs](Front/Front.cs).
 [Files](../../src/compiler/files.puck) owns one arena per source. A second
 arena holds scratch data only until the call returns. The flat syntax tree
 uses preorder so each subtree occupies one interval. Each node stores a kind
-byte and three 32-bit indices for the next sibling and the first and last
-tokens. Index additional tables by the same node numbers.
+byte and three 32-bit indices: the node after the subtree, the first token, and the exclusive end token. Index additional tables by the same node numbers.
 
 [Syntax.cs](Front/Syntax.cs) reads that memory in place. Replacing a source
 cannot release its arena. Cached products can still point into the old tree.
@@ -29,36 +28,20 @@ or running a shader.
 
 Read `uses` counts as statement executions. A hoisted expression still counts
 on each loop iteration. Short-circuited operands can count even when skipped.
-The worlds run separately from genesis without input. Node calls into the
-library come from [records](../../spec/budget.md). The other sample reads
-and formats the library once. Keep the two samples separate.
 
 Number counts group equal values. Name counts keep distinct constants apart.
 An instruction annotation matches a value among constants the function or
 its callees read. It cannot establish which constant supplied the bits.
 
-Piece counts give overlapping operations to the most costly piece first,
-then repeat on the remainder. The [model](../../spec/budget.md) prices each
-piece in isolation. Surrounding instructions can overlap it.
-
-`puckc find "max(x, y) - min(x, y)"` asks the other way round: it lists each place whose
-code is that expression, how often it runs in a tick, what the operations cost alone and the
-machine code that they become. The expression is the left side of a
-[rule](../../src/compiler/rules.puck): the letters `a` to `k` are constants and all others any
-values, `true` and numbers stand for themselves, and `i64(x)` is a conversion. It is compared
-with what the front end makes of the sources, before calls are inlined, where operands may
-stand the other way round and values that are equal are one. So a place that says the same in
-other operations is not found.
+`puckc find` compares the pattern (left side of a [rule](../../src/compiler/rules.puck), `a`–`k` constants)
+against the front-end tree before inlining, allowing commuted operands and equal values; algebraically equivalent
+operations are not matched.
 
 ## What a function is like
 
-`puckc facts "leaf and spills > 0" --by bytes src/std` prints a row for each function
-that the condition holds for. An unknown word lists the columns. A question that names
-`checks` or `dear` shows their source lines, and one that names `same` or `alike` the
-functions whose code differs in names only, or in names and numbers. A function that
-every caller has the body of is told as it would stand alone: `in its callers`. A time
-holds that of what the function calls, so rows cannot be added. `at 100 each` says that
-nobody knows how often a loop turns and 100 are taken, and `no limit known` that not even
+`puckc facts` lists code twins when a condition names `same` or `alike` (an unknown word lists the columns).
+A function that every caller has the body of is told as it would stand alone: `in its callers`.
+`at 100 each` says that nobody knows how often a loop turns and 100 are taken, and `no limit known` that not even
 that gives a time. The reference shows the machine code of each function of the library
 that calls nothing and has at most 40 instructions.
 
@@ -116,7 +99,7 @@ compiler. Building one project skips this step.
 
 A [standby process](Products/Standby.cs) can retain [function pieces](../../spec/plan.md#pieces-of-a-function)
 across commands in one checkout and build. A concurrent command runs on
-its own. Set `PUCK_ALONE=1` to exclude standby when measuring startup.
+its own.
 
 ## Native code
 

@@ -4,7 +4,7 @@
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// [worker] thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
 /// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
-raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, Frames, Gpu, Headless, Identities, Linux, Migrations, Pacer, PassTimes, Plans, PresentSlots, Sets, Snapshots, Swapchains, Vk, Win
+raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, Frames, Gpu, Headless, Identities, Linux, Migrations, Pacer, PassTimes, Plans, PresentSlots, WorldSets, Snapshots, Swapchains, Vk, Win
 import Boots
 import Bytes
 import Devices
@@ -21,7 +21,7 @@ import Programs
 import PresentSlots
 import Reader
 import Refusals
-import Sets
+import WorldSets
 import Sha256
 import Snapshots
 import Sorts
@@ -175,20 +175,20 @@ state {
   // The OS gives a page of these tables memory once a world stands there. What an instant asks of every world is in the
   // sets and in [times].
   worlds: [World; worlds_most] = 0
-  used: Sets.Set = 0         // The places that are not free.
-  lasting: Sets.Set = 0      // Those of worlds that run by themselves.
-  coming: Sets.Set = 0       // Worlds that are being prepared.
-  awake: Sets.Set = 0        // Worlds that tick when their time comes.
-  held: Sets.Set = 0         // Those among them that may have to wait for a plan ([waits]).
-  asking: Sets.Set = 0       // Worlds with an open question.
-  asked: Sets.Set = 0        // Worlds that take questions at this instant.
-  starting: Sets.Set = 0     // Worlds whose places for started worlds have to be looked at ([attend]).
-  going: Sets.Set = 0        // Worlds that are leaving or gone.
-  resting: Sets.Set = 0      // Worlds with a key that nobody asks.
-  failed: Sets.Set = 0       // Worlds whose stop has yet to be logged.
-  switching: Sets.Set = 0    // Worlds with a candidate that is made, ready or moved.
-  called: Sets.Set = 0       // Worlds for which the worker was called, and those that it is not done with.
-  busy: Sets.Set = 0
+  used: WorldSets.Set = 0         // The places that are not free.
+  lasting: WorldSets.Set = 0      // Those of worlds that run by themselves.
+  coming: WorldSets.Set = 0       // Worlds that are being prepared.
+  awake: WorldSets.Set = 0        // Worlds that tick when their time comes.
+  held: WorldSets.Set = 0         // Those among them that may have to wait for a plan ([waits]).
+  asking: WorldSets.Set = 0       // Worlds with an open question.
+  asked: WorldSets.Set = 0        // Worlds that take questions at this instant.
+  starting: WorldSets.Set = 0     // Worlds whose places for started worlds have to be looked at ([attend]).
+  going: WorldSets.Set = 0        // Worlds that are leaving or gone.
+  resting: WorldSets.Set = 0      // Worlds with a key that nobody asks.
+  failed: WorldSets.Set = 0       // Worlds whose stop has yet to be logged.
+  switching: WorldSets.Set = 0    // Worlds with a candidate that is made, ready or moved.
+  called: WorldSets.Set = 0       // Worlds for which the worker was called, and those that it is not done with.
+  busy: WorldSets.Set = 0
   // The game has a time of its own, in nanoseconds of play since it began, which its saves keep. All that ticks at one time
   // is an instant. The host timestamp of an instant is [zero] + its time.
   zero: u64 = 0
@@ -211,7 +211,7 @@ state {
   numbered: u64 = 0                 // The number of the last generation of any world. Frames tell scenes apart by it.
   pads: [u64; 6] = 0
   players: Players.Table = 0
-  moving: Sets.Set = 0       // Worlds in which a player may have a place since the last instant ([find_players]).
+  moving: WorldSets.Set = 0       // Worlds in which a player may have a place since the last instant ([find_players]).
   bell: u32 = 0    // Wake counter for the tick thread.
   work: u32 = 0    // Wake counter for the worker thread.
   control: Control = .run
@@ -1005,7 +1005,7 @@ positional fn world_of(node: &State, source: [u8]) -> u32 in 0..worlds_most? {
   r.rest = source
   let family = r.read_until('.') else { return none }
   let begins = beginning(family)
-  let all = stack(Sets.Walk)
+  let all = stack(WorldSets.Walk)
   while node.lasting.next(&all) bound worlds_most {
     if node.families[all.at] != begins { continue }
     let w = &node.worlds[all.at]
@@ -1123,7 +1123,7 @@ positional fn is_asking(w: &World) -> bool {
 // Finds the worlds that the open questions of the resumed ones had started. A world without a question keeps number 0.
 positional fn adopt(node: &State) {
   let nonce = stack([u8; 16])
-  let askers = stack(Sets.Walk)
+  let askers = stack(WorldSets.Walk)
   while node.coming.next(&askers) bound worlds_most {
     let x = &node.worlds[askers.at]
     if not prepared(&x) { continue }
@@ -1133,7 +1133,7 @@ positional fn adopt(node: &State) {
       let ask = &asks[q.ask] else { break }
       if not ask.new { continue }
       Identities.started(maker = x.id, source = ask.source, place = q.place, number = q.number, out = nonce)
-      let all = stack(Sets.Walk)
+      let all = stack(WorldSets.Walk)
       while node.coming.next(&all) bound worlds_most {
         let w = &node.worlds[all.at]
         if w.identity.nonce != nonce or w.identity.maker != x.id { continue }
@@ -1164,9 +1164,9 @@ positional fn function_of(node: &State, w: &World, p: &Plans.Plan, ask: &Plans.A
 
 // Says of each world that runs by itself whether a port of a world that is prepared starts worlds of its family.
 positional fn find_patterns(node: &State) {
-  let families = stack(Sets.Walk)
+  let families = stack(WorldSets.Walk)
   while node.lasting.next(&families) bound worlds_most { node.worlds[families.at].sleeps = false }
-  let all = stack(Sets.Walk)
+  let all = stack(WorldSets.Walk)
   while node.used.next(&all) bound worlds_most {
     let w = &node.worlds[all.at]
     if not has_state(&w) and not prepared(&w) { continue }
@@ -1199,14 +1199,14 @@ positional fn link(node: &State) {
   if node.linked == names { return }
   node.linked = names
   node.find_patterns()
-  let all = stack(Sets.Walk)
+  let all = stack(WorldSets.Walk)
   while node.used.next(&all) bound worlds_most {
     let w = &node.worlds[all.at]
     if not w.has_state() { continue }
     if length(w.begun_of()) != 0 { node.starting.add(all.at) }      // A new plan has yet to find the worlds of its questions.
     node.link_world(&w)
   }
-  let each = stack(Sets.Walk)
+  let each = stack(WorldSets.Walk)
   while node.used.next(&each) bound worlds_most {
     let w = &node.worlds[each.at]
     w.ask = Plans.none
@@ -1285,7 +1285,7 @@ positional fn find_players(node: &State) {
     at = Players.Place()
     lost = true
   }
-  let all = stack(Sets.Walk)
+  let all = stack(WorldSets.Walk)
   while (if lost then node.used.next(&all) else node.moving.next(&all)) bound worlds_most {
     let w = &node.worlds[all.at]
     if not w.has_devices() { continue }
@@ -1564,7 +1564,7 @@ fn is_before(a: Turn, b: Turn) -> bool { return a.drawn < b.drawn or (a.drawn ==
 // t, so that no world always gets the last rows. A question for which no row is left waits. New players come first, if the
 // world that takes them ticks now ([home]).
 positional fn collect_questions(node: &State, t: u64, home: bool) {
-  let taking = stack(Sets.Walk)
+  let taking = stack(WorldSets.Walk)
   while node.asked.next(&taking) bound worlds_most {
     let w = &node.worlds[taking.at]
     let state = w.state_of()
@@ -1583,7 +1583,7 @@ positional fn collect_questions(node: &State, t: u64, home: bool) {
   if home { node.seat_players(&node.worlds[node.home]) }
   if not node.asked.any() { return }
   var count: u32 in 0..=worlds_most = 0
-  let asking = stack(Sets.Walk)
+  let asking = stack(WorldSets.Walk)
   while node.asking.next(&asking) bound worlds_most {
     let x = &node.worlds[asking.at]
     if x.absent or count == worlds_most { continue }
@@ -2134,7 +2134,7 @@ positional fn put_away(host: Host, node: &State) {
   }
   if not node.saver.filed { return }
   node.saver.filed = false
-  let all = stack(Sets.Walk)
+  let all = stack(WorldSets.Walk)
   while node.resting.next(&all) bound worlds_most {
     let w = &node.worlds[all.at]
     if w.filed and w.tick == max(w.saved, w.resumed) { leave(host, &node, &w) }
@@ -2207,14 +2207,14 @@ positional fn report_stop(host: Host, node: &State, w: &World) {
 // on it.
 positional fn try_again(node: &State) {
   var after = node.after
-  let moved = stack(Sets.Walk)
+  let moved = stack(WorldSets.Walk)
   while node.switching.next(&moved) bound worlds_most {
     let w = &node.worlds[moved.at]
     if w.candidate.state != .moved { continue }
     if w.waits_for_edit() { node.go_on(&w, node.after) }
     if w.state == .active { after = max(after, sat(w.time() + 1)) }
   }
-  let all = stack(Sets.Walk)
+  let all = stack(WorldSets.Walk)
   while node.used.next(&all) bound worlds_most {
     let w = &node.worlds[all.at]
     if not w.waits_for_edit() or w.is_stuck() { continue }
@@ -2245,7 +2245,7 @@ positional fn ends_by_itself(node: &State) -> bool {
   if counted() != 0 { return not node.plays() }
   if follows() {
     if node.plays() { return false }
-    let all = stack(Sets.Walk)
+    let all = stack(WorldSets.Walk)
     while node.used.next(&all) bound worlds_most {
       if node.worlds[all.at].waits_for_edit() { return false }
     }
@@ -2261,7 +2261,7 @@ positional fn ends_by_itself(node: &State) -> bool {
 // w should have changed since. A change in another one means that the code of w wrote outside of its own state, which
 // the compiler had proved impossible.
 positional fn restore_states(host: Host, node: &State, w: &World) {
-  let all = stack(Sets.Walk)
+  let all = stack(WorldSets.Walk)
   while node.used.next(&all) bound worlds_most {
     let x = &node.worlds[all.at]
     if not x.has_state() { continue }
@@ -2305,7 +2305,7 @@ positional fn edited(w: &World) -> bool {
 }
 
 positional fn edits(node: &State) -> bool {
-  let all = stack(Sets.Walk)
+  let all = stack(WorldSets.Walk)
   while node.switching.next(&all) bound worlds_most {
     if node.worlds[all.at].edited() { return true }
   }
@@ -2316,7 +2316,7 @@ positional fn edits(node: &State) -> bool {
 // it waits, and no question is decided meanwhile (`seal`).
 positional fn answers_wait(node: &State) -> bool {
   node.link()
-  let all = stack(Sets.Walk)
+  let all = stack(WorldSets.Walk)
   while node.asking.next(&all) bound worlds_most {
     let w = &node.worlds[all.at]
     if w.state != .active { continue }
@@ -2337,7 +2337,7 @@ positional fn switch_together(host: Host, node: &State) {
     if node.again != 0 and atomic_exchange(u32, address(node.again), 0) != 0 { node.try_again() }
     return
   }
-  let waiting = stack(Sets.Walk)
+  let waiting = stack(WorldSets.Walk)
   while node.switching.next(&waiting) bound worlds_most {
     let w = &node.worlds[waiting.at]
     if w.candidate.state == .made or (w.edited() and w.state == .active and wrap(w.tick + 1) < w.candidate.at) {
@@ -2346,13 +2346,13 @@ positional fn switch_together(host: Host, node: &State) {
   }
   if node.answers_wait() { return }
   var bad: u32 in 0..worlds_most? = none
-  let carrying = stack(Sets.Walk)
+  let carrying = stack(WorldSets.Walk)
   while bad == none and node.switching.next(&carrying) bound worlds_most {
     let w = &node.worlds[carrying.at]
     if not w.edited() or w.candidate.brought or carried(host, &node, &w) { continue }
     if node.is_behind(&w) { refused(host, &node, &w) } else { bad = carrying.at }
   }
-  let all = stack(Sets.Walk)
+  let all = stack(WorldSets.Walk)
   while node.switching.next(&all) bound worlds_most {
     let w = &node.worlds[all.at]
     if not w.edited() { continue }
@@ -2557,14 +2557,14 @@ positional fn starts(w: &World) -> bool { return prepared(&w) and w.row != 0 and
 positional fn starts_together(host: Host, node: &State, now: u64) -> bool {
   if not node.agreed { return true }
   var some = false
-  let here = stack(Sets.Walk)
+  let here = stack(WorldSets.Walk)
   while not some and node.coming.next(&here) bound worlds_most {
     let w = &node.worlds[here.at]
     some = prepared(&w) and w.row != 0
   }
   if some { start_boot(host, &node, now) }
   if node.played { return false }
-  let all = stack(Sets.Walk)
+  let all = stack(WorldSets.Walk)
   while node.held.next(&all) bound worlds_most {
     let w = &node.worlds[all.at]
     if w.state == .active and w.waits() { return true }
@@ -2574,13 +2574,13 @@ positional fn starts_together(host: Host, node: &State, now: u64) -> bool {
 
 positional fn start_boot(host: Host, node: &State, now: u64) {
   // The game goes on after the last instant that a save tells of.
-  let saved = stack(Sets.Walk)
+  let saved = stack(WorldSets.Walk)
   while node.coming.next(&saved) bound worlds_most {
     let w = &node.worlds[saved.at]
     if w.starts() and w.tick != 0 { node.after = max(node.after, sat(w.last_time() + 1)) }
   }
   var behind = false
-  let starting = stack(Sets.Walk)
+  let starting = stack(WorldSets.Walk)
   while node.coming.next(&starting) bound worlds_most {
     let w = &node.worlds[starting.at]
     if not prepared(&w) or w.row == 0 { continue }
@@ -2642,7 +2642,7 @@ positional fn attend(host: Host, node: &State, now: u64) -> bool {
     node.link()
     node.settled = node.linked
     // After an edit the question that started a world may be there no more, and its asker does not know the world then.
-    let started = stack(Sets.Walk)
+    let started = stack(WorldSets.Walk)
     while node.used.next(&started) bound worlds_most {
       let w = &node.worlds[started.at]
       if not w.is_started() or (w.state != .active and w.state != .stopped) { continue }
@@ -2650,7 +2650,7 @@ positional fn attend(host: Host, node: &State, now: u64) -> bool {
     }
   }
   put_away(host, &node)
-  let ready = stack(Sets.Walk)
+  let ready = stack(WorldSets.Walk)
   while node.coming.next(&ready) bound worlds_most {
     let w = &node.worlds[ready.at]
     if w.row != 0 or not prepared(&w) { continue }
@@ -2662,12 +2662,12 @@ positional fn attend(host: Host, node: &State, now: u64) -> bool {
       leave(host, &node, &w)
     }
   }
-  let ending = stack(Sets.Walk)
+  let ending = stack(WorldSets.Walk)
   while node.starting.next(&ending) bound worlds_most {
     let_go(host, &node, &node.worlds[ending.at])
   }
   if not node.edits() {
-    let asking = stack(Sets.Walk)
+    let asking = stack(WorldSets.Walk)
     while node.starting.next(&asking) bound worlds_most {
       let x = &node.worlds[asking.at]
       let good = x.runs() and not x.absent and Views.is_zero(of = x.recording)
@@ -2677,12 +2677,12 @@ positional fn attend(host: Host, node: &State, now: u64) -> bool {
     }
   }
   if counted() == 0 { return true }
-  let going = stack(Sets.Walk)
+  let going = stack(WorldSets.Walk)
   while node.going.next(&going) bound worlds_most {
     let w = &node.worlds[going.at]
     if w.state == .leaving or (w.state == .gone and (w.keyed or Views.is_zero(of = w.from))) { return false }
   }
-  let coming = stack(Sets.Walk)
+  let coming = stack(WorldSets.Walk)
   while node.coming.next(&coming) bound worlds_most {
     if node.worlds[coming.at].row == 0 { return false }
   }
@@ -2694,7 +2694,7 @@ positional fn attend(host: Host, node: &State, now: u64) -> bool {
 positional fn settle_patterns(host: Host, node: &State) {
   var home: u32 in 0..worlds_most? = none
   var played: u32 in 0..worlds_most? = none
-  let all = stack(Sets.Walk)
+  let all = stack(WorldSets.Walk)
   while node.lasting.next(&all) bound worlds_most {
     let w = &node.worlds[all.at]
     if w.sleeps and (w.state == .active or w.state == .stopped) and not w.damaged and not w.is_stuck() {
@@ -2811,7 +2811,7 @@ positional fn begin_world(
   let id = stack([u8; 32])
   identity.world_id(id)
   // After a crash the same question can come again while the index still has the world that it started before.
-  let going = stack(Sets.Walk)
+  let going = stack(WorldSets.Walk)
   while node.going.next(&going) bound worlds_most {
     if node.ids[going.at] == load(u64, id) and node.worlds[going.at].id == id { return none }
   }
@@ -2891,7 +2891,7 @@ positional fn has_answered(w: &World) -> bool {
 
 // Returns true if a world of the boot goes on for a question of w.
 positional fn has_started(node: &State, w: &World) -> bool {
-  let all = stack(Sets.Walk)
+  let all = stack(WorldSets.Walk)
   while node.coming.next(&all) bound worlds_most {
     let one = &node.worlds[all.at]
     if one.is_started() and one.identity.maker == w.id { return true }
@@ -2926,7 +2926,7 @@ positional fn copied(host: Host, node: &State) -> bool {
 // Frees the places of the worlds that are gone and that the index does not have, or has asleep. The next save takes the
 // others out of it ([add_gone]). Only the save thread calls it, and the thread of [run] after that one has ended.
 positional fn free_gone(host: Host, node: &State) {
-  let all = stack(Sets.Walk)
+  let all = stack(WorldSets.Walk)
   while node.going.next(&all) bound worlds_most {
     let w = &node.worlds[all.at]
     if w.state != .gone or not (w.keyed or Views.is_zero(of = w.from)) { continue }
@@ -3038,7 +3038,7 @@ positional fn weigh(node: &State, now: u64, took: u64) {
 
 // Logs what the ticks of a counted run took. Nothing else says it: a run with a clock waits for each tick's time.
 positional fn tell_times(host: Host, node: &State) {
-  let all = stack(Sets.Walk)
+  let all = stack(WorldSets.Walk)
   while node.used.next(&all) bound worlds_most {
     let w = &node.worlds[all.at]
     let ticks = sat(w.tick - w.resumed)
@@ -3175,7 +3175,7 @@ positional fn join(host: Host, node: &State) {
   // An offer that came meanwhile belongs to the edit.
   if node.is_offered(&node.busy) or node.is_offered(&node.called) { return }
   var made = false
-  let all = stack(Sets.Walk)
+  let all = stack(WorldSets.Walk)
   while node.switching.next(&all) bound worlds_most {
     let w = &node.worlds[all.at]
     if w.candidate.state != .made { continue }
@@ -3206,8 +3206,8 @@ positional fn turn_down(host: Host, node: &State, w: &World, why: Refusals.Why) 
 }
 
 // Returns true if one of these worlds has an offer that the worker has yet to consider.
-positional fn is_offered(node: &State, of: &Sets.Set) -> bool {
-  let all = stack(Sets.Walk)
+positional fn is_offered(node: &State, of: &WorldSets.Set) -> bool {
+  let all = stack(WorldSets.Walk)
   while of.next(&all) bound worlds_most {
     let w = &node.worlds[all.at]
     let there = w.has_state() or w.state == .preparing
@@ -3773,7 +3773,7 @@ positional fn begin(host: Host, node: &State) -> [u8] {
     node.called.add(i)
   }
   // The worlds that a question started belong to the one that asked, and those with a key to their pattern.
-  let entries = stack(Sets.Walk)
+  let entries = stack(WorldSets.Walk)
   while node.used.next(&entries) bound worlds_most {
     let w = &node.worlds[entries.at]
     if not w.is_started() { continue }
@@ -3909,7 +3909,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
 positional fn save_last(host: Host, node: &State) {
   node.saver.count = 0
   node.add_gone()
-  let all = stack(Sets.Walk)
+  let all = stack(WorldSets.Walk)
   while node.used.next(&all) bound worlds_most {
     let w = &node.worlds[all.at]
     if node.is_over(&w) { continue }
@@ -3938,12 +3938,12 @@ positional fn is_over(node: &State, w: &World) -> bool {
 // launcher finds a world only through the one that started it, so none leaves before all that it has started. A world with
 // a key that is put away stays in the index.
 positional fn add_gone(node: &State) {
-  let out = stack(Sets.Set)
+  let out = stack(WorldSets.Set)
   let left = stack([u32; worlds_most])      // How many worlds that each has started are in out.
   var again = true
   while again bound worlds_most + 1 {
     again = false
-    let all = stack(Sets.Walk)
+    let all = stack(WorldSets.Walk)
     while node.going.next(&all) bound worlds_most {
       let i = all.at
       let w = &node.worlds[i]
@@ -4060,7 +4060,7 @@ positional fn save_play(host: Host, node: &State, now: u64) -> u64 {
   node.saver.count = 0
   node.add_gone()
   var to = ptr(saves().at)
-  let all = stack(Sets.Walk)
+  let all = stack(WorldSets.Walk)
   while node.used.next(&all) bound worlds_most {
     let w = &node.worlds[all.at]
     if not w.savable() { continue }
@@ -4104,7 +4104,7 @@ positional fn saves_room(host: Host, node: &State, w: &World, arena_bytes: u32) 
 // What the others did since then, they may have done with that world, so they go back to that instant too. Lets the worlds
 // tick when nothing is left to go back.
 positional fn agree(host: Host, node: &State) {
-  let waiting = stack(Sets.Walk)
+  let waiting = stack(WorldSets.Walk)
   while node.coming.next(&waiting) bound worlds_most {
     let w = &node.worlds[waiting.at]
     // A world that retries a busy file delays the others only in a run of a given number of ticks, which counts for all.
@@ -4112,7 +4112,7 @@ positional fn agree(host: Host, node: &State) {
     if w.until == 0 or counted() != 0 or node.has_started(&w) { return }
   }
   var fell: u32 in 0..worlds_most? = none      // The world that fell back furthest.
-  let fallen = stack(Sets.Walk)
+  let fallen = stack(WorldSets.Walk)
   while node.coming.next(&fallen) bound worlds_most {
     let w = &node.worlds[fallen.at]
     if not w.fell or not prepared(&w) { continue }
@@ -4121,9 +4121,9 @@ positional fn agree(host: Host, node: &State) {
   }
   if let i = fell {
     let to = &node.worlds[i]
-    let stay = stack(Sets.Set)
+    let stay = stack(WorldSets.Set)
     var back = false
-    let ahead = stack(Sets.Walk)
+    let ahead = stack(WorldSets.Walk)
     while node.coming.next(&ahead) bound worlds_most {
       let w = &node.worlds[ahead.at]
       if not prepared(&w) or not w.is_ahead(&to) { continue }
@@ -4136,7 +4136,7 @@ positional fn agree(host: Host, node: &State) {
     }
     if back { return }
     let form = "its save does not fit the save of world $, and it has no other that does; what the two did for each other since then can be doubled or lost"
-    let misfits = stack(Sets.Walk)
+    let misfits = stack(WorldSets.Walk)
     while stay.next(&misfits) bound worlds_most {
       say(host, &node.worlds[misfits.at], form, 0, 0, to.family(), "", "")
     }
@@ -4145,7 +4145,7 @@ positional fn agree(host: Host, node: &State) {
   var again = true
   while again bound worlds_most + 1 {
     again = false
-    let orphans = stack(Sets.Walk)
+    let orphans = stack(WorldSets.Walk)
     while node.coming.next(&orphans) bound worlds_most {
       let w = &node.worlds[orphans.at]
       if not is_started(&w) or not prepared(&w) { continue }
@@ -4158,7 +4158,7 @@ positional fn agree(host: Host, node: &State) {
   }
   // Of the others those leave whose question has its answer in the save of the world that asked, or was never asked there.
   node.adopt()
-  let answered = stack(Sets.Walk)
+  let answered = stack(WorldSets.Walk)
   while node.coming.next(&answered) bound worlds_most {
     let w = &node.worlds[answered.at]
     if not is_started(&w) or not prepared(&w) or w.keyed or w.number != 0 { continue }
@@ -4205,7 +4205,7 @@ positional fn follow(host: Host, node: &State) {
     node.edit = hash
     node.edit_names = names
     let line = stack(Texts.Cursor)
-    let all = stack(Sets.Walk)
+    let all = stack(WorldSets.Walk)
     while node.used.next(&all) bound worlds_most {
       let w = &node.worlds[all.at]
       if w.live_world() and not plan_in(text, &line, &w, w.named) { answer = 2 }
@@ -4226,7 +4226,7 @@ positional fn follow(host: Host, node: &State) {
   }
   if answer != 0 { return }
   var new = false
-  let seen = stack(Sets.Walk)
+  let seen = stack(WorldSets.Walk)
   while node.used.next(&seen) bound worlds_most {
     let w = &node.worlds[seen.at]
     if not w.live_world() { continue }
@@ -4242,7 +4242,7 @@ positional fn follow(host: Host, node: &State) {
   }
   if not new { return }
   var switches = false
-  let each = stack(Sets.Walk)
+  let each = stack(WorldSets.Walk)
   while node.used.next(&each) bound worlds_most {
     let w = &node.worlds[each.at]
     if not w.live_world() { continue }
@@ -4262,7 +4262,7 @@ positional fn follow(host: Host, node: &State) {
 
 // Returns the index of the pattern of w's family, or none.
 positional fn pattern_of(node: &State, w: &World) -> u32 in 0..worlds_most? {
-  let all = stack(Sets.Walk)
+  let all = stack(WorldSets.Walk)
   while node.lasting.next(&all) bound worlds_most {
     let of = &node.worlds[all.at]
     if of.state == .pattern and of.identity.family == w.identity.family { return all.at }
@@ -4312,7 +4312,7 @@ positional fn names_family(source: [u8], w: &World) -> bool {
 // composer checks the worlds that it composes together, so their plans are of two compositions.
 positional fn log_unmet(host: Host, node: &State, i: u32 in 0..worlds_most) {
   let own = node.worlds[i].is_started()      // No name of another world leads to one that a question started.
-  let all = stack(Sets.Walk)
+  let all = stack(WorldSets.Walk)
   while node.used.next(&all) bound worlds_most {
     if not own or all.at == i { log_unmet_of(host, &node, all.at, i) }
   }
@@ -4355,7 +4355,7 @@ export fn worker(host: Host, node: &State, argument: u64) -> u32 {
     collect_all(host, &node)
     if follows() { follow(host, &node) }
     // A frame releasing the last world can free a retirement slot for an earlier world's pending offer.
-    let offered = stack(Sets.Walk)
+    let offered = stack(WorldSets.Walk)
     while node.busy.next(&offered) bound worlds_most {
       let i = offered.at
       admit(host, &node, &node.worlds[i], i)
@@ -4365,7 +4365,7 @@ export fn worker(host: Host, node: &State, argument: u64) -> u32 {
     if not node.agreed { agree(host, &node) }
     if node.control != .run { break }
     var pause = if follows() then follow_every else never
-    let retrying = stack(Sets.Walk)
+    let retrying = stack(WorldSets.Walk)
     while node.coming.next(&retrying) bound worlds_most {
       if node.worlds[retrying.at].until != 0 { pause = start_pause }
     }
@@ -4380,12 +4380,12 @@ export fn worker(host: Host, node: &State, argument: u64) -> u32 {
 
 // Does what the worlds left to do that the worker was called for, and those that it is not done with.
 positional fn collect_all(host: Host, node: &State) {
-  let calls = stack(Sets.Walk)
+  let calls = stack(WorldSets.Walk)
   while node.called.next(&calls) bound worlds_most {
     node.busy.add(calls.at)
     node.called.drop(calls.at)
   }
-  let all = stack(Sets.Walk)
+  let all = stack(WorldSets.Walk)
   while node.busy.next(&all) bound worlds_most { collect(host, &node, all.at) }
 }
 

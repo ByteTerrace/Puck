@@ -1,6 +1,6 @@
 /// Sets of the places in a node's world table, with a bit for each place. Any thread may change a set or walk it. This
 /// module is `raw` because the threads share its words.
-raw module Sets
+raw module WorldSets
 
 const all: u64 = 0xffffffffffffffff
 // How often a change is tried again while other threads change the same word: until it is made.

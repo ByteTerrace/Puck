@@ -979,7 +979,7 @@ positional fn split_region(c: &Checking.Checking, region: u32) {
   while walk.at != nowhere and c.goes_on() bound nowhere {
     let at = walk.at
     let step = code.step(at)
-    code.settle(at)
+    c.draft.settle(at)
     if not walk.done {
       widen_reads(&c, at)
       if step.op == .loop { widen_params(&c, step.region) }
