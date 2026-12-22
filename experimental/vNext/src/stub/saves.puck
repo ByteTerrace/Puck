@@ -189,15 +189,23 @@ fn boot_head(world: [u8; 32], head: [u8; 32]) -> bool {
 /// Stops any pending trial promoter before acquiring the record lock.
 export fn checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32]) -> Kept {
   stop_promoter()      // Node checkpoints run during shutdown.
+  let of = stack(Identities.Identity)
+  let opened = stack(Texts.Cursor)
+  if open(name = name, to = &opened) == .good {
+    if Identities.is_checkpoint(bytes = opened.rest, id = world) {
+      of = Identities.Checkpoint(address(opened.rest)).identity
+    }
+    Cas.drop(view = address(opened.rest))
+  }
   lock_record()
-  let code = publish(world = world, from = from, name = name, how = .said)
+  let code = publish(of = &of, world = world, from = from, name = name, how = .said)
   unlock_record()
   return code
 }
 
-fn publish(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping) -> Kept {
+fn publish(of: &Identities.Identity, world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping) -> Kept {
   for attempt in 0..tries {
-    let code = keep_checkpoint(world = world, from = from, name = name, how = how)
+    let code = keep_checkpoint(of = &of, world = world, from = from, name = name, how = how)
     if code != .changed { return code }
   }
   if how == .said { Records.refuse_change(consequence = "; the world goes on from the checkpoint it had\n") }
@@ -222,7 +230,7 @@ export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u
   Identities.world_id(of = &part.identity, out = new.world)
   // Skip writing when the record would reject the checkpoint.
   var code = if Cas.can_save(root = s.root, id = new.world)
-      then keep_checkpoint(world = new.world, from = from, name = new.world, how = .asked)
+      then keep_checkpoint(of = &part.identity, world = new.world, from = from, name = new.world, how = .asked)
       else Kept.refused
   if code == .kept and not write_pair(root = s.root, body = body, snapshot = snapshot, new = &new) {
     code = .refused
@@ -238,7 +246,13 @@ export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u
     return .unwanted
   }
   lock_record()
-  code = publish(world = new.world, from = from, name = new.name, how = if told then .quiet else .said)
+  code = publish(
+    of = &part.identity,
+    world = new.world,
+    from = from,
+    name = new.name,
+    how = if told then .quiet else .said,
+  )
   // If disk durability is indeterminate, this save may already be live in the record; retain the pair until settled.
   if code == .unsure {
     code = if place_of(new = &new) == .newest then .kept else .refused
@@ -301,8 +315,40 @@ fn remember(new: &Save) {
   }
 }
 
+/// Takes `world`, which a question started and which is gone, out of the install record, and deletes the saves of it
+/// that this process made. A world that is not there counts as taken out.
+export fn forget(world: [u8; 32]) -> Kept {
+  let root = State(address(state)).root
+  let r = stack(Records.Record)
+  let was = stack(Records.World)
+  let nothing = stack(Records.World)
+  var code = Records.Replaced.changed
+  lock_record()
+  for attempt in 0..tries {
+    if code != .changed { break }
+    code = .refused
+    if not Records.read(root = root, to = &r) { break }
+    let i = Records.find(r = &r, id = world) else {
+      code = .kept
+      break
+    }
+    let one = &r.worlds[i] else { break }
+    if not Identities.is_started(of = &one.identity) { break }
+    was = one
+    Records.remove(r = &r, i = i)
+    code = Records.replace(root = root, r = &r)
+  }
+  if code == .kept {
+    delete_displaced(world = world, older = was.newer, now = &nothing)
+    delete_displaced(world = world, older = was.older, now = &nothing)
+    delete_displaced(world = world, older = was.aside, now = &nothing)
+  }
+  unlock_record()
+  return if code == .kept then .kept else .refused
+}
+
 // Deletes owned saves displaced from now (newer, older, aside). Busy files retry from the failed stage on later saves.
-fn forget(world: [u8; 32], older: [u8; 32], now: &Records.World) {
+fn delete_displaced(world: [u8; 32], older: [u8; 32], now: &Records.World) {
   let s = &State(address(state))
   if s.saves == null { return }
   let saves = view_from_pointer(&[Save], s.saves, most_saves)
@@ -332,12 +378,16 @@ fn refused_save() {
 // Mode: log failures (said), suppress failure logs (quiet), or check eligibility without writing (asked).
 enum Keeping { said quiet asked }
 
-// Attempts one record update. A checkpoint replaces only its parent, except when a displaced head moves to aside.
-fn keep_checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping) -> Kept {
+// Attempts one record update. A checkpoint replaces only its parent, except when a displaced head moves to aside. The first
+// checkpoint of a world `of` that a question started gives it an entry.
+fn keep_checkpoint(of: &Identities.Identity, world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping) -> Kept {
   let root = State(address(state)).root
   let r = stack(Records.Record)
   if not Records.read(root = root, to = &r) { return .refused }
-  let i = Records.find(r = &r, id = world) else { return .unknown }
+  var i = Records.find(r = &r, id = world) else Records.worlds_most
+  if i == Records.worlds_most and Identities.is_started(of = &of) and Views.is_zero(of = from) {
+    i = Records.add(r = &r, of = &of) else Records.worlds_most
+  }
   let now = &r.worlds[i] else { return .unknown }
   let older = stack([u8; 32])
   older = now.older
@@ -371,7 +421,7 @@ fn keep_checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping
     if how == .said { Records.refuse_change(consequence = "; the world goes on from the checkpoint it had\n") }
     return if code == .unsure then .unsure else .refused
   }
-  forget(world = world, older = older, now = &now)
+  delete_displaced(world = world, older = older, now = &now)
   if set_aside {
     say_checkpoint(
       before = "checkpoint ",

@@ -1,0 +1,31 @@
+// A world that starts with a question asks its hall, which keeps rows for askers that last.
+module Duel
+import Hall
+input bet: Hall.bet
+export script play() -> u32 {
+  let _ = bet.ask(on = 3)
+  wait 3 seconds
+  return 3
+}
+module Hall
+state { bets: u32 = 0 }
+export fn bet(own: &State, who: asker in 0..4, on: u32) -> u32 { own.bets = on return on }
+module Room
+import Duel
+input duel: Duel.play
+tick { if not duel.waits { let _ = duel.ask() } }
+world duel {
+  rate 60
+  port bet from hall.bet // says W015
+  Duel(bet = bet)
+  export play = Duel.play
+  budget { cpu 8 KiB, gpu 1 MiB }
+}
+world hall {
+  rate 60
+  port duel from new duel.play
+  Hall()
+  Room(duel = duel)
+  export bet = Hall.bet
+  budget { cpu 8 KiB, gpu 1 MiB }
+}

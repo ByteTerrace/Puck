@@ -10,7 +10,7 @@ namespace Puck.Compiler;
 /// <summary>
 /// The lexer, parser, formatter and the other parts of the compiler that are written in Puck (<c>src/compiler</c>). They run as machine code in this process,
 /// made at the first use from the seed: the PIR of those modules as the compiler before this one made it, kept in
-/// <c>src/compiler/seed/front.pir</c> and renewed by <c>puckc seed</c>.
+/// <c>bootstrap/seed/front.pir</c> and renewed by <c>puckc seed</c>.
 /// </summary>
 public static unsafe partial class Front {
     /// <summary>The functions of <c>src/compiler/front.puck</c> that this class calls.</summary>
@@ -226,7 +226,7 @@ public static unsafe partial class Front {
 
     static string Resource(string name) {
         using var from = typeof(Front).Assembly.GetManifestResourceStream(name)
-            ?? throw new InvalidOperationException($"puckc was built without src/compiler/seed/{name}");
+            ?? throw new InvalidOperationException($"puckc was built without bootstrap/seed/{name}");
         using var reader = new StreamReader(from, Encoding.UTF8);
         return reader.ReadToEnd();
     }
@@ -251,7 +251,7 @@ public static unsafe partial class Front {
         LayoutDescriptor.Checker = LayoutImage;
         Measure.Rules = table => {
             if (made.Value.Measure == 0) {
-                throw new InvalidOperationException("this puckc was built with a seed from before src/std/measures.puck was in it: build it from a tree whose src/compiler/seed is whole");
+                throw new InvalidOperationException("this puckc was built with a seed from before src/std/measures.puck was in it: build it from a tree whose bootstrap/seed is whole");
             }
             fixed (uint* t = table) return ((delegate* unmanaged<nint, long>)made.Value.Measure)((nint)t) == 0;
         };
@@ -300,7 +300,7 @@ public static unsafe partial class Front {
         return (cycle, proved);
     }
 
-    /// <summary>The functions of the system that give and take memory, in the order in which <c>Pages.windows</c> and <c>Pages.linux</c> of <c>src/std/pages.puck</c> take them.</summary>
+    /// <summary>The functions of the system that give and take memory, in the order in which <c>Pages.windows</c> and <c>Pages.linux</c> of <c>src/std/memory/pages.puck</c> take them.</summary>
     static readonly Lazy<nint[]> pages = new(() => {
         var (library, names) = OperatingSystem.IsWindows() ? ("kernel32.dll", new[] { "VirtualAlloc", "VirtualFree" }) : ("libc.so.6", ["mmap", "mprotect", "madvise", "munmap"]);
         var from = NativeLibrary.Load(library);
@@ -312,7 +312,7 @@ public static unsafe partial class Front {
         var numbers = new int[names.Count];
         if (names.Count == 0) return numbers;
         if (made.Value.Cycles == 0) {
-            throw new InvalidOperationException("this puckc was built with a seed from before the search for cycles of calls was in it: build it from a tree whose src/compiler/seed is whole");
+            throw new InvalidOperationException("this puckc was built with a seed from before the search for cycles of calls was in it: build it from a tree whose bootstrap/seed is whole");
         }
         if (names.Count > MostNames || calls.Count > MostCalls) {
             throw new InvalidOperationException($"{names.Count:N0} functions with {calls.Count:N0} calls between them are more than the search for cycles of calls takes ({MostNames:N0} and {MostCalls:N0}, src/compiler/cycles.puck)");
@@ -416,7 +416,7 @@ public static unsafe partial class Front {
 
     /// <summary>
     /// The answers that making the code of <paramref name="seed"/> asks of the search, for both conventions by which a caller enters it, as the text that
-    /// <c>src/compiler/seed/front.cycles</c> holds: a line for each name on a cycle, with the number of its cycle and of the one that is left without the calls of
+    /// <c>bootstrap/seed/front.cycles</c> holds: a line for each name on a cycle, with the number of its cycle and of the one that is left without the calls of
     /// counted names, a tab between them, in the order of the names. A name gets the same line whichever question brings it up; if two questions disagree
     /// about one, the answers cannot be kept by name, and this says so.
     /// </summary>

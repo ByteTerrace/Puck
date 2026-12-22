@@ -4,10 +4,10 @@ using Puck.Compiler;
 namespace Puck.Laws;
 
 /// <summary>
-/// The memory of std as machine code, on the system at hand. <c>std/arenas</c>: an arena of <c>src/std/arenas.puck</c> gives what a model of it gives,
+/// The memory of std as machine code, on the system at hand. <c>std/arenas</c>: an arena of <c>src/std/memory/arenas.puck</c> gives what a model of it gives,
 /// address by address, over drawn takes, resizes, marks and resets: room at a multiple of 16 that is zero and overlaps no other, contents that stay
 /// until the mark goes below them, memory handed back to the system. <c>std/rooms</c>: lists and maps that grow in an arena through
-/// <c>src/std/rooms.puck</c> answer drawn operations as .NET's List and Dictionary do.
+/// <c>src/std/collections/rooms.puck</c> answer drawn operations as .NET's List and Dictionary do.
 /// </summary>
 static unsafe class MemoryLaws {
     /// <summary>The functions that the laws enter: each takes addresses and numbers, and answers with one.</summary>

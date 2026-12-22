@@ -296,6 +296,7 @@ fn prepare(l: &Launch, asked: &Asked, r: &Records.Record, text: [u8]) -> Exit {
     row.newer = kept.newer
     row.older = kept.older
   }
+  take_started(l = &l, r = &r, text = text, plays = &plays)
   sort(rows = &l.rows, count = l.worlds)
   return .good
 }
@@ -305,7 +306,7 @@ fn give_up(root: ptr) -> Exit {
   return .refused
 }
 
-// Locks and appends every non-replayed installed world supported by the release manifest.
+// Locks and appends every non-replayed installed world that runs by itself and that the release manifest supports.
 fn take_worlds(l: &Launch, r: &Records.Record, text: [u8], plays: &[Replays.Play]) -> Exit {
   var elsewhere = false
   let until = Cas.waits_until()
@@ -313,7 +314,7 @@ fn take_worlds(l: &Launch, r: &Records.Record, text: [u8], plays: &[Replays.Play
   let plan = stack([u8; 32])
   for i in 0..min(r.count, Records.worlds_most) {
     let of = &r.worlds[i].identity
-    if Replays.has_family(plays = &plays, family = of.family) { continue }
+    if Identities.is_started(of = &of) or Replays.has_family(plays = &plays, family = of.family) { continue }
     let family = Identities.family(of = &of)
     let row = &l.rows[l.worlds] else { break }
     if not Release.plan_of(text = text, key = "world ", name = family, plan = plan) { continue }
@@ -344,6 +345,34 @@ fn take_worlds(l: &Launch, r: &Records.Record, text: [u8], plays: &[Replays.Play
     l.worlds = wrap(l.worlds + 1)
   }
   return if elsewhere and l.worlds == 0 then .elsewhere else .good
+}
+
+// Appends the worlds that questions of the taken ones started, and of those in turn. Whoever has the lock of a world has
+// also what it started.
+fn take_started(l: &Launch, r: &Records.Record, text: [u8], plays: &[Replays.Play]) {
+  let ids = stack([[u8; 32]; Records.worlds_most])
+  let maker = stack([u8; 32])
+  let plan = stack([u8; 32])
+  for i in 0..min(l.worlds, Records.worlds_most) { Identities.world_id(of = &l.rows[i].identity, out = ids[i]) }
+  var by: u32 = 0
+  while by < l.worlds bound Records.worlds_most {
+    maker = ids[min(by, Records.worlds_most - 1)]
+    by += 1
+    for i in 0..min(r.count, Records.worlds_most) {
+      let one = &r.worlds[i]
+      if one.identity.maker != maker or Replays.has_family(plays = &plays, family = one.identity.family) { continue }
+      let row = &l.rows[l.worlds] else { return }
+      if not Release.plan_of(text = text, key = "world ", name = Identities.family(of = &one.identity), plan = plan) {
+        continue
+      }
+      row.plan = plan
+      row.identity = one.identity
+      row.newer = one.newer
+      row.older = one.older
+      Identities.world_id(of = &one.identity, out = ids[min(l.worlds, Records.worlds_most - 1)])
+      l.worlds = wrap(l.worlds + 1)
+    }
+  }
 }
 
 fn say_world(family: [u8], id: [u8; 32], what: [u8]) {

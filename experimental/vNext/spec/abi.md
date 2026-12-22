@@ -143,11 +143,11 @@ off        field
 40         u32  isa = 1
 44         u32  page size = 4096
 48         u32  capabilities: bit 0 'maps code'
-52         u32  n = 32
+52         u32  n = 34
 56 + 8i    ptr  entry i
 ```
 
-Hash all 32 ASCII lines in index order as `<i> <name> <signature>\n`, including the final LF. Before calling even
+Hash all 34 ASCII lines in index order as `<i> <name> <signature>\n`, including the final LF. Before calling even
 `log`, compare the digest to the compiler's `host_interface_hash`. On mismatch return 5 (`ABI01`).
 
 | i | Entry | Signature | Contract |
@@ -185,6 +185,7 @@ Hash all 32 ASCII lines in index order as `<i> <name> <signature>\n`, including 
 | 30 | `team(helpers, stack)` | `fn(u32,u64)->u32` | Before `seal`, starts up to `helpers` threads of `stack` bytes that run the steps of a loop with the thread that comes to it (§8), no more than the machine has cores to give. Returns how many help, 0 if a tick runs its loops alone. |
 | 31 | `attempt(plan, target, context, text)` | `fn(u64,ptr,ptr,ptr)->u32` | Runs `target(context)` of type `fn(ptr)->()` as a [protected call](#9-a-fault-in-the-code-of-a-world), on the thread that called `run` or on one that runs a call of `each`. Returns 0 if `target` returned. If a fault in the code of the mapped plan `plan` ended it, writes UTF-8 text that says what happened to the 256 bytes at `text` and returns its length. Calls do not nest. |
 | 32 | `each(count, target, host, own)` | `fn(u32,ptr,ptr,ptr)->()` | Runs `target(host, own, i)` of type `fn(ptr,ptr,u32)->()` for every `i` below `count`, on the thread that called `run` and the helpers of `team`, and returns once all have returned (§8). |
+| 33 | `forget(world)` | `fn(ptr)->u32` | `WorldId` → takes a world that a question started out of the [install record](release.md#installed-worlds-and-replays), with the saves of it that this process made. 0 if it is not there any more, 1 if the record could not be written |
 
 For quit, read the bell before the quit word each turn to catch a simultaneous wake.
 Try each world’s checkpoint before returning 0.
@@ -260,7 +261,7 @@ continues behind it.
   changed. [Plan §4](plan.md#a-tick-that-fails) says how the node restores it.
 
 ## Example of a fresh start
-The HostTable interface hash is `000860924553a7fafde448bbc6f496cc216dc84143bb76215db9891394efc613`.
+The HostTable interface hash is `2f454d0b9b1f799c8d2f117bc5c8a1b73777aa0d47e25661406c2c0151f63d46`.
 
 With no worlds or switches and `run` at ordinal zero, the first 16 bytes of the fresh boot record are
 `04 00 00 00 68 00 00 00 01 00 00 00 00 00 00 00`.

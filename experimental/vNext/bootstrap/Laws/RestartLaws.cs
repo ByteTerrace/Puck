@@ -60,7 +60,7 @@ static class RestartLaws {
     /// <summary>Bytes behind a state that must stay as they are.</summary>
     const int Beside = 64;
 
-    static Source Standard(string name) => new($"std/{name}.puck", File.ReadAllText(Path.Combine(Paths.Root, "src", "std", $"{name}.puck")).ReplaceLineEndings("\n")) { Standard = true };
+    static Source Standard(string name) => new($"std/{name}.puck", File.ReadAllText(Programs.StandardModules()[name]).ReplaceLineEndings("\n")) { Standard = true };
 
     /// <summary>Makes a population of any bytes one that can be: nobody lives beyond the last place, and the bytes of a place where nobody lives are zero.</summary>
     static void Peopled(Random rng, Span<byte> at, PoolType pool) {

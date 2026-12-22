@@ -331,7 +331,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
             played.Add((m.Name, copy, seen, calls));
             return Watched(copy, memory, seen, () => 1);
         });
-        return [.. played.Select(p => (p.Module, p.Seen.Shared(p.Copy, 1), p.Calls))];
+        return [.. played.Select(p => (p.Module, p.Seen.Shared(p.Copy), p.Calls))];
     }
 
     /// <summary>
