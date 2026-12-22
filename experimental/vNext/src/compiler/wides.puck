@@ -814,6 +814,16 @@ positional fn hands_on(op: Pir.Op) -> bool {
   return op == .call or op == .branch or op == .loop or op == .yield or op == .next or op == .leave
 }
 
+// Whether the constant [value] of the step [at] is the upper end of a `clamp` that comes next, which makes its words
+// where it asks for them.
+positional fn is_upper_end(c: &Checking.Checking, at: u32, value: u32) -> bool {
+  let code = &c.draft.code
+  var next = code.place(at).after
+  while next != nowhere and code.step(next).op == .constant bound nowhere { next = code.place(next).after }
+  if next == nowhere or code.step(next).op != .clamp { return false }
+  return code.read_at(next, 2) == value and code.read_at(next, 1) != value and code.read_at(next, 0) != value
+}
+
 positional fn take_apart(c: &Checking.Checking, at: u32) {
   let code = &c.draft.code
   let step = code.step(at)
@@ -843,6 +853,7 @@ positional fn take_apart(c: &Checking.Checking, at: u32) {
     }
     if not wide { stand(&c, made, of(&c, to)) }
   } else if op == .constant {
+    if is_upper_end(&c, at, made) { return }
     stand(&c, made, number(&c, c.draft.known(made).range.low))
   } else if op == .prove {
     stand(&c, made, parts(&c, one))
@@ -882,8 +893,16 @@ positional fn take_apart(c: &Checking.Checking, at: u32) {
     let signed = kind(&c, one).is_signed()
     let x = whole(&c, one)
     let low = whole(&c, two)
-    let high = whole(&c, code.read_at(at, 2))
-    stand(&c, made, extreme(&c, .least, extreme(&c, .greatest, x, low, signed), high, signed))
+    let first = extreme(&c, .greatest, x, low, signed)
+    // Nobody asks for the words of the upper end before that.
+    let end = code.read_at(at, 2)
+    let is_left = is_constant(&c, end) and Limbs.is_wide(kind(&c, end))
+    let high = if is_left then number(&c, c.draft.known(end).range.low) else whole(&c, end)
+    if is_left {
+      stand(&c, end, high)
+      code.remove(code.maker(end))
+    }
+    stand(&c, made, extreme(&c, .least, first, high, signed))
   } else if op == .complement {
     let a = parts(&c, one)
     let to = stack([u32; 4])
