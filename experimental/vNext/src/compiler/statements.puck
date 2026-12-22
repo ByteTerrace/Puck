@@ -596,7 +596,10 @@ positional fn behind(
   let check = c.checks.get(wrap(own.checks.at + nth)) else { return }
   let loops = c.loops
   let merged = written(&c, own.node, c.tree.node(own.node).next, nowhere)
-  let yes = finish(&c, begin(&c), merged)
+  // What the check says holds for what the merged locals stand for behind it too.
+  let one = begin(&c)
+  c.learned.narrow(&c.draft, check.ask, true)
+  let yes = finish(&c, one, merged)
   let two = begin(&c)
   c.learned.narrow(&c.draft, check.ask, false)
   nested_block(&c, own.node) else { c.stop(.deep_statements, own.node) }
