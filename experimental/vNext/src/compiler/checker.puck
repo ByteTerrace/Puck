@@ -66,6 +66,7 @@ import Opens
 import Pir
 import Places
 import Reasons
+import Raws
 import Records
 import Recursion
 import Rounds
@@ -167,6 +168,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
   }
   Workings.finish(&c, &work)
   for k in 0..functions { head(&c, k) }
+  for k in 0..c.foreigns.count { foreign_head(&c, k) }
   Rounds.find(&c, functions)
   // A row without code keeps the place, until [Handed.place].
   for k in 0..functions {
@@ -343,6 +345,18 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   if kind == .Example or kind == .Raw { return }
   if kind == .Import and is_new(&c, node, c.word(node, 1)) { Imports.declare(&c, node) }
   if kind == .Import { return }
+  if kind == .Cell {
+    if is_new(&c, node, c.word(node, 1)) { Raws.declare_cell(&c, c.name(c.word(node, 1)), node) }
+    return
+  }
+  if kind == .Foreign {
+    var one = c.first(node)
+    while one != nowhere and c.goes_on() bound nowhere {
+      if is_new(&c, one, c.word(one, 1)) { Raws.declare_foreign(&c, c.name(c.word(one, 1)), one, node) }
+      one = c.after(node, one)
+    }
+    return
+  }
   if kind != .Constant and kind != .Function and kind != .Struct and kind != .Enum {
     c.stop(Expressions.not_yet(kind), node)
     if let text = unknown(&c, node) { let _ = c.is_done(c.name(text), true) }
@@ -478,6 +492,28 @@ positional fn head(c: &Checking.Checking, at: u32) {
   one.is_said = true
   one.is_unsaid = not c.is_done(one.name, true)
   c.chosen = nowhere
+}
+
+// Works out what the foreign function [at] takes and gives.
+positional fn foreign_head(c: &Checking.Checking, at: u32) {
+  var own = c.foreigns.get(at) else { return }
+  own.params.at = c.params.count
+  var part = c.first(own.node)
+  while part != nowhere and c.goes_on() bound nowhere {
+    let is_list = c.kind(part) == .Parameters
+    var one = if is_list then c.first(part) else part
+    while one != nowhere and c.goes_on() bound nowhere {
+      let type = Expressions.said(&c, if is_list then c.part(one, 0) else one)
+      if not Raws.crosses(&c, type) or c.word(one, 0) == "at" { c.stop(.raw_modules, one) }
+      if is_list { c.kept.push(&c.params, Checking.Param(name = c.name(c.word(one, 0)), type = type)) }
+      if not is_list { own.gives = type }
+      one = if is_list then c.after(part, one) else nowhere
+    }
+    part = c.after(own.node, part)
+  }
+  own.params.count = sat(c.params.count - own.params.at)
+  let _ = c.foreigns.set(index = at, item = own)
+  let _ = c.is_done(own.name, true)
 }
 
 // Works out what the function [at] takes and gives.

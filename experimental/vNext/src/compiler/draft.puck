@@ -280,19 +280,7 @@ export positional fn lower(d: &Draft, from: u32, value: u32) {
   while last != nowhere and last != from and not is_kept(&d, last) bound nowhere { last = code.place(last).before }
   let is_there = last != nowhere and last != from
   if not is_there and code.place(code.maker(value)).region == d.region { return }
-  place_behind(&d, from, value, if is_there then past_zeros(&d, last) else nowhere, false)
-}
-
-/// Puts the same steps, and the constants that they alone read, behind all others in the region where steps are put.
-export positional fn to_end(d: &Draft, from: u32, value: u32) {
-  place_behind(&d, from, value, d.code.ends(d.region).last, true)
-}
-
-// Puts the same steps behind the step [last] of the region where steps are put, or in front of all there if that is
-// none. The constants that they read go along if it [takes_constants].
-positional fn place_behind(d: &Draft, from: u32, value: u32, last: u32, takes_constants: bool) {
-  let code = &d.code
-  let is_there = last != nowhere
+  if is_there { last = past_zeros(&d, last) }
   // The steps go in front of `to`, from the last one on.
   var to = if is_there then code.place(last).after else code.ends(d.region).first
   let all = stack([u32; 8])
@@ -303,8 +291,7 @@ positional fn place_behind(d: &Draft, from: u32, value: u32, last: u32, takes_co
     let own = code.result(at)
     let op = code.step(at).op
     if own == nowhere or code.place(at).region == nowhere or is_kept(&d, at) { continue }
-    let stays = op == .stack or (op == .constant and not takes_constants)
-    if stays or not is_for(&d, at, own, value, all[0..count]) { continue }
+    if op == .constant or op == .stack or not is_for(&d, at, own, value, all[0..count]) { continue }
     if not is_there or code.place(at).region != d.region or is_behind(&d, last, at) {
       code.remove(at)
       if to == nowhere { code.put_last(at, d.region) } else { code.move(at, to) }
