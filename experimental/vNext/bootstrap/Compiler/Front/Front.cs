@@ -14,7 +14,7 @@ namespace Puck.Compiler;
 /// </summary>
 public static unsafe class Front {
     /// <summary>The functions of <c>src/compiler/front.puck</c> that this class calls.</summary>
-    static readonly string[] Called = ["read", "keyword", "numbers", "tally", "cycles", "layout", "measure"];
+    static readonly string[] Called = ["read", "keyword", "numbers", "tally", "cycles", "layout", "measure", "layout_check"];
     /// <summary>The codes of <c>Words.DiagCode</c>, by their number.</summary>
     static readonly string[] Codes = ["L001", "L002", "L003", "L004", "L005", "L006", "L007", "L008", "L009", "L010", "L011", "S001", "S002", "S003", "S004", "S005", "S006", "S007", "S008", "S010"];
     /// <summary>What <c>Front.read</c> holds of each list of mistakes and of misspelt keywords.</summary>
@@ -35,7 +35,7 @@ public static unsafe class Front {
     /// <summary>The seed that this compiler was built with.</summary>
     public static string Seed { get; } = Seeded();
 
-    sealed record Made(Mapped Code, nint Read, string[] Keywords, uint[] Roles, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Measure);
+    sealed record Made(Mapped Code, nint Read, string[] Keywords, uint[] Roles, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Measure, nint LayoutCheck);
 
     static readonly Lazy<Made> made = new(() => {
         if (!(Avx2.IsSupported && Bmi2.X64.IsSupported && Fma.IsSupported && Lzcnt.X64.IsSupported)) {
@@ -58,11 +58,11 @@ public static unsafe class Front {
             words.Add(Encoding.ASCII.GetString(room, (int)length));
             roles.Add(*(uint*)(room + 16));
         }
-        return new Made(code, code.Base + at[0], [.. words], [.. roles], at[2] < 0 ? 0 : code.Base + at[2], at[3] < 0 ? 0 : code.Base + at[3], at[4] < 0 ? 0 : code.Base + at[4], at[5] < 0 ? 0 : code.Base + at[5], at[6] < 0 ? 0 : code.Base + at[6]);
+        return new Made(code, code.Base + at[0], [.. words], [.. roles], at[2] < 0 ? 0 : code.Base + at[2], at[3] < 0 ? 0 : code.Base + at[3], at[4] < 0 ? 0 : code.Base + at[4], at[5] < 0 ? 0 : code.Base + at[5], at[6] < 0 ? 0 : code.Base + at[6], at[7] < 0 ? 0 : code.Base + at[7]);
     });
 
     /// <summary>What begins the file of kept machine code, and changes with its form.</summary>
-    static ReadOnlySpan<byte> Mark => "puck front 5\n"u8;
+    static ReadOnlySpan<byte> Mark => "puck front 6\n"u8;
 
     /// <summary>
     /// Where this compiler keeps the machine code of its front end between processes, in the user's own data beside the copy of puckc that
@@ -141,11 +141,12 @@ public static unsafe class Front {
 
     /// <summary>
     /// Has the search in Puck answer whoever asks for the cycles of calls (<see cref="Recursion.Search"/>), and the writer and the rules in Puck write and measure
-    /// layouts (<see cref="LayoutDescriptor.Writer"/>, <see cref="Measure.Rules"/>). The compiler does this when it is loaded.
+    /// layouts (<see cref="LayoutDescriptor.Writer"/>, <see cref="LayoutDescriptor.Checker"/>, <see cref="Measure.Rules"/>). The compiler does this when it is loaded.
     /// </summary>
     public static void Serve() {
         Recursion.Search = Cycles;
-        LayoutDescriptor.Writer = of => Layout(of.Rule, of.Root, of.Defaults);
+        LayoutDescriptor.Writer = Layout;
+        LayoutDescriptor.Checker = LayoutImage;
         Measure.Rules = table => {
             if (made.Value.Measure == 0) {
                 throw new InvalidOperationException("this puckc was built with a seed from before src/std/measures.puck was in it: build it from a tree whose src/compiler/seed is whole");
@@ -241,38 +242,70 @@ public static unsafe class Front {
 
     // ---- layouts
 
-    /// <summary>The bytes of a <c>LayoutWriter.Known</c> and of a <c>LayoutWriter.Level</c>, and those of the table that goes in.</summary>
-    const int LayoutKnown = 36, LayoutLevel = 12, LayoutTable = 80;
+    /// <summary>The bytes of a <c>LayoutWriter.Known</c> and of a <c>LayoutWriter.Level</c>, those of the table that goes in, and those before the first record of a descriptor.</summary>
+    const int LayoutKnown = 44, LayoutLevel = 12, LayoutTable = 104, LayoutHead = 32;
 
-    /// <summary>The descriptor of <paramref name="root"/> with the default image <paramref name="image"/>, by <c>src/compiler/layout_writer.puck</c>.</summary>
-    static byte[] Layout(LayoutRule rule, StructType root, ReadOnlySpan<byte> image) {
-        if (made.Value.Layout == 0) {
-            throw new InvalidOperationException("this puckc was built with a seed from before src/compiler/layout_writer.puck: run `puckc seed` and build again");
+    /// <summary>What each <c>LayoutWriter.Fault</c> says. Its number is that of the code.</summary>
+    static readonly Dictionary<long, string> LayoutFaults = new() {
+        [1] = "It ends within a record",
+        [2] = "It does not begin as a `PUCKLAY` of version 2 does",
+        [3] = "A type names one that does not stand before it, or a vector one that is no number",
+        [4] = "Its rule does not allow the type, or the type has a range that it cannot have",
+        [5] = "A count, a size, a start value or a fact does not fit the type",
+        [6] = "A key stands twice, with the earlier and the retired ones, or a bare key is none of the earlier ones",
+        [11] = "A key is not 1 to 64 ASCII letters, digits or underscores",
+        [12] = "A default run lies outside the block",
+        [15] = "The number of a variant is out of range, out of order or stands twice",
+        [99] = "It is not in canonical form",
+    };
+
+    /// <summary>
+    /// Asks <paramref name="which"/> of <c>Front.layout</c> and <c>Front.layout_check</c> about <paramref name="given"/>, with work for <paramref name="types"/>
+    /// types and <paramref name="room"/> bytes for the descriptor, and gives what they left in memory to <paramref name="then"/>.
+    /// </summary>
+    static T Laid<T>(nint which, ReadOnlySpan<byte> given, int types, uint rule, ReadOnlySpan<byte> image, int imageSize, int room, Func<long, nint, nint, T> then) {
+        if (which == 0) throw new InvalidOperationException("this puckc was built with a seed from before the layouts of src/compiler/layout_writer.puck: build it from a tree whose src/compiler/seed is whole");
+        // A map is full at three quarters. A key takes 3 bytes or more.
+        static int Slots(long count) => (int)System.Numerics.BitOperations.RoundUpToPowerOf2((ulong)(count * 4 / 3) + 1);
+        var (slots, keys) = (Slots(types), Slots(given.Length / 3));
+        long drafted = LayoutTable, imaged = drafted + given.Length + 7 & ~7, written = imaged + imageSize + 7 & ~7, known = written + room + 7 & ~7;
+        long indexed = known + (long)LayoutKnown * types, levels = indexed + 4L * types, slotted = levels + (long)LayoutLevel * types + 7 & ~7, keyed = slotted + 8L * slots, used = keyed + 8L * keys;
+        var memory = (byte*)NativeMemory.AllocZeroed((nuint)(used + given.Length));
+        try {
+            given.CopyTo(new Span<byte>(memory + drafted, given.Length));
+            image.CopyTo(new Span<byte>(memory + imaged, imageSize));
+            var numbers = (uint*)memory;
+            (numbers[0], numbers[1], numbers[2], numbers[3], numbers[4], numbers[5], numbers[22]) = ((uint)given.Length, (uint)types, (uint)imageSize, (uint)room, (uint)slots, rule, (uint)keys);
+            var places = (nint*)(memory + 24);
+            (places[0], places[1], places[2], places[3]) = ((nint)(memory + drafted), (nint)(memory + imaged), (nint)(memory + written), (nint)(memory + known));
+            (places[4], places[5], places[6], places[7]) = ((nint)(memory + indexed), (nint)(memory + levels), (nint)(memory + slotted), (nint)(memory + keyed));
+            places[9] = (nint)(memory + used);
+            var answer = ((delegate* unmanaged<nint, long>)which)((nint)memory);
+            if (LayoutFaults.TryGetValue(-answer, out var what)) throw new Refusal($"LAY{-answer:00}", $"Layout descriptor refused at type record {numbers[23]}. {what}. Build the layout again.");
+            if (answer < 0) throw new InvalidOperationException($"the layout writer has no room for {types:N0} types in {given.Length:N0} bytes (it answered {answer})");
+            return then(answer, (nint)(memory + written), (nint)(memory + imaged));
+        } finally {
+            NativeMemory.Free(memory);
         }
+    }
+
+    /// <summary>The descriptor of <paramref name="root"/> with the default image <paramref name="image"/>, or with zeros for an empty one, by <c>src/compiler/layout_writer.puck</c>.</summary>
+    static byte[] Layout(LayoutRule rule, StructType root, byte[] image) {
         var (draft, types) = LayoutDraft.Of(root);
-        // The map is full at three quarters.
-        var slots = (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)types * 4 / 3 + 1);
         // Most default images are short in runs. The writer says how much a longer one takes.
         for (var room = draft.Length + 1024; ;) {
-            long drafted = LayoutTable, imaged = drafted + draft.Length + 7 & ~7, written = imaged + image.Length + 7 & ~7, known = written + room + 7 & ~7;
-            long indexed = known + (long)LayoutKnown * types, levels = indexed + 4L * types, slotted = levels + (long)LayoutLevel * types + 7 & ~7;
-            var memory = (byte*)NativeMemory.AllocZeroed((nuint)(slotted + 8L * slots));
-            try {
-                draft.CopyTo(new Span<byte>(memory + drafted, draft.Length));
-                image.CopyTo(new Span<byte>(memory + imaged, image.Length));
-                var numbers = (uint*)memory;
-                (numbers[0], numbers[1], numbers[2], numbers[3], numbers[4], numbers[5]) = ((uint)draft.Length, (uint)types, (uint)image.Length, (uint)room, (uint)slots, (uint)rule);
-                var places = (nint*)(memory + 24);
-                (places[0], places[1], places[2], places[3]) = ((nint)(memory + drafted), (nint)(memory + imaged), (nint)(memory + written), (nint)(memory + known));
-                (places[4], places[5], places[6]) = ((nint)(memory + indexed), (nint)(memory + levels), (nint)(memory + slotted));
-                var bytes = ((delegate* unmanaged<nint, long>)made.Value.Layout)((nint)memory);
-                if (bytes < 0) throw new InvalidOperationException($"the layout writer refused `{root}` with {types:N0} types and {image.Length:N0} bytes (it answered {bytes})");
-                if (bytes <= room) return new ReadOnlySpan<byte>(memory + written, (int)bytes).ToArray();
-                room = checked((int)bytes);
-            } finally {
-                NativeMemory.Free(memory);
-            }
+            var (bytes, size) = Laid(made.Value.Layout, draft, types, (uint)rule, image, image.Length, room, (size, at, _) => (size <= room ? new ReadOnlySpan<byte>((void*)at, (int)size).ToArray() : null, (int)size));
+            if (bytes is not null) return bytes;
+            room = size;
         }
+    }
+
+    /// <summary>Checks the descriptor <paramref name="text"/> and returns its default image.</summary>
+    static byte[] LayoutImage(byte[] text) {
+        uint Said(int at) => text.Length < LayoutHead ? 0 : BitConverter.ToUInt32(text, at);
+        // A record takes 4 bytes or more. What the head says is only how much room to give: the check finds out whether it is so.
+        var (types, size) = ((int)Math.Min(Said(20), (uint)text.Length / 4), (int)Math.Min(Said(12), int.MaxValue));
+        return Laid(made.Value.LayoutCheck, text, types, 0, [], size, text.Length, (_, _, image) => new ReadOnlySpan<byte>((void*)image, size).ToArray());
     }
 
     /// <summary>

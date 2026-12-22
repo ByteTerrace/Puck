@@ -245,36 +245,71 @@ export fn cycles(t: ptr) -> i64 {
   return i64(count)
 }
 
-/// Writes a layout descriptor for the part of the compiler that is not yet written in Puck (`LayoutWriter.write`). The
-/// table at `t`: 0 the bytes of the draft, 4 its types, 8 the bytes of the default image, 12 the room for the
-/// descriptor, 16 the slots and 20 the rule (all `u32`), then one address each: 24 the draft, 32 the image, 40 the
-/// descriptor, 48 `LayoutWriter.Known`, 56 a `u32` and 64 `LayoutWriter.Level` for each type, and 72 the slots (`u64`).
-/// Returns the bytes that the descriptor takes, which can be more than its room and is then cut there, -1 for a table
-/// that asks for too much, or -2 where the draft says no layout.
-export fn layout(t: ptr) -> i64 {
-  let draft = load(u32, t)
+// Takes the work for a layout from the table at `t`, or says `false` for one that asks for too much.
+fn layout_room(t: ptr, room: &LayoutWriter.Room) -> bool {
   let types = load(u32, t + 4)
-  let image = load(u32, t + 8)
-  let written = load(u32, t + 12)
-  let slotted = load(u32, t + 16)
-  if types > LayoutWriter.most_types or slotted > 2 * LayoutWriter.most_types { return -1 }
-  if draft > greatest(i32) or image > greatest(i32) or written > greatest(i32) { return -1 }
-  let room = stack(LayoutWriter.Room)
+  let slots = load(u32, t + 16)
+  let keys = load(u32, t + 88)
+  if types > LayoutWriter.most_types or slots > 2 * LayoutWriter.most_types or keys > 1 << 28 { return false }
   room.known = view_from_pointer(&[LayoutWriter.Known], load(ptr, t + 48), types)
   room.index = view_from_pointer(&[u32], load(ptr, t + 56), types)
   room.levels = view_from_pointer(&[LayoutWriter.Level], load(ptr, t + 64), types)
-  room.slots = view_from_pointer(&[u64], load(ptr, t + 72), slotted)
+  room.slots = view_from_pointer(&[u64], load(ptr, t + 72), slots)
+  room.keys = view_from_pointer(&[u64], load(ptr, t + 80), keys)
+  let uses = load(u32, t) / 4                     // A record names a type in 4 bytes of the draft.
+  room.uses = view_from_pointer(&[u32], load(ptr, t + 96), uses)
+  return true
+}
+
+// What `layout` and `layout_check` answer for a table that asks for too much. A fault is its number below zero.
+const asks_too_much: i64 = -1000
+
+/// Writes a layout descriptor for the part of the compiler that is not yet written in Puck (`LayoutWriter.write`). The
+/// table at `t`: 0 the bytes of the draft, 4 its types, 8 the bytes of the default image or 0 for one of zeros, 12 the
+/// room for the descriptor, 16 the slots, 20 the rule and 88 the slots for keys (all `u32`), then one address each: 24
+/// the draft, 32 the image, 40 the descriptor, 48 `LayoutWriter.Known`, 56 a `u32` and 64 `LayoutWriter.Level` for each
+/// type, 72 the slots and 80 those for keys (`u64`), and 96 a `u32` for each 4 bytes of the draft. Returns the bytes
+/// that the descriptor takes, which can be more than its room and is then cut there, or the number of a
+/// `LayoutWriter.Fault` below zero with the record at 92, or -1000 for a table that asks for too much.
+export fn layout(t: ptr) -> i64 {
+  let draft = load(u32, t)
+  let image = load(u32, t + 8)
+  let written = load(u32, t + 12)
+  if draft > greatest(i32) or image > greatest(i32) or written > greatest(i32) { return asks_too_much }
+  let room = stack(LayoutWriter.Room)
+  if not layout_room(t = t, room = &room) { return asks_too_much }
   let bytes = LayoutWriter.write(
     rule = load(u32, t + 20),
-    count = types,
+    count = load(u32, t + 4),
     draft = view_from_pointer([u8], load(ptr, t + 24), draft),
     image = view_from_pointer([u8], load(ptr, t + 32), image),
     room = &room,
     out = view_from_pointer(&[u8], load(ptr, t + 40), written),
   ) else {
-    return -2
+    store(u32, t + 92, room.type)
+    return -i64(u32(room.fault))
   }
   return wrap(i64(bytes))
+}
+
+/// Checks a layout descriptor and says its default value (`LayoutWriter.check`). The table is that of `layout`, with
+/// the descriptor in place of the draft, the types and the size of the image that it says, and at 32 the image, all
+/// zero, which this fills. Returns 0, or as `layout` does what is wrong.
+export fn layout_check(t: ptr) -> i64 {
+  let bytes = load(u32, t)
+  let image = load(u32, t + 8)
+  let written = load(u32, t + 12)
+  if bytes > greatest(i32) or image > greatest(i32) or written > greatest(i32) { return asks_too_much }
+  let room = stack(LayoutWriter.Room)
+  if not layout_room(t = t, room = &room) { return asks_too_much }
+  let fault = LayoutWriter.check(
+    text = view_from_pointer([u8], load(ptr, t + 24), bytes),
+    image = view_from_pointer(&[u8], load(ptr, t + 32), image),
+    room = &room,
+    out = view_from_pointer(&[u8], load(ptr, t + 40), written),
+  )
+  store(u32, t + 92, room.type)
+  return -i64(u32(fault))
 }
 
 // The questions that `measure` answers.
@@ -290,12 +325,12 @@ const first_part: u32 = 8
 
 /// Says what a type takes of which the parts are known (`Measures`), for the part of the compiler that is not yet
 /// written in Puck. The table at `t` holds `u32`: 0 which question, 1 a count, then from 8 on the bytes and the
-/// alignment of each part. The questions are 0 a struct of `count` members, whose places take the place of their bytes,
-/// 1 an array of `count` elements, 2 a vector of `count` lanes, 3 one in a block for the graphics card, 4 an enum whose
-/// variants hold `count` values, 5 a pool of `count` slots and 6 one whose members hold pools. It answers at 2 the
-/// bytes and at 3 the alignment, for an enum at 4 where the values begin, and for a pool at 4 where the first slot is,
-/// at 5 the bytes from one to the next, at 6 where the generations begin and at 7 where the number is. Returns 0, or -1
-/// for a type that no layout has.
+/// alignment of each part. The questions are 0 a struct of that many members, whose places take the place of their
+/// bytes, 1 an array of that many elements, 2 a vector of so many lanes, 3 one in a block for the graphics card, 4 an
+/// enum whose variants hold so many values, 5 a pool of so many slots and 6 one whose members hold pools. It answers at
+/// 2 the bytes and at 3 the alignment, for an enum at 4 where the values begin, and for a pool at 4 where the first
+/// slot is, at 5 the bytes from one to the next, at 6 where the generations begin and at 7 where the number is. Returns
+/// 0, or -1 for a type that no layout has.
 export fn measure(t: ptr) -> i64 {
   let what = load(u32, t)
   let count = load(u32, t + 4)

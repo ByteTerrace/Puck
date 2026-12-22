@@ -48,9 +48,10 @@ from that file and from nothing else.
 
 [LayoutWriter](../../src/compiler/layout_writer.puck), another of them, writes the descriptor
 of a layout, by the sizes in [Measures](../../src/std/measures.puck) that the node opens it with.
-[Layout.cs](../Formats/Layout.cs) asks it through `LayoutDescriptor.Writer`, asks the same
-sizes for the types of the compiler through `Measure.Rules`, and reads descriptors back,
-which refuses one that the writer would not write as it stands. Making the seed's own code
+It also refuses what no layout has, and checks a descriptor by writing it again.
+[Layout.cs](../Formats/Layout.cs) asks it through `LayoutDescriptor.Writer` and
+`LayoutDescriptor.Checker`, asks the same sizes for the types of the compiler through
+`Measure.Rules`, and makes the types that a checked descriptor says. Making the seed's own code
 measures no layout. A build whose `Front.Called` names a new function needs a seed that has it:
 add the name, build, run `puckc seed`, and only then let C# depend on the function.
 
