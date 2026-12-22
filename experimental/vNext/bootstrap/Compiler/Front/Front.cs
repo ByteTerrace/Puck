@@ -14,12 +14,12 @@ namespace Puck.Compiler;
 /// </summary>
 public static unsafe partial class Front {
     /// <summary>The functions of <c>src/compiler/front.puck</c> that this class calls.</summary>
-    static readonly string[] Called = ["system", "read", "close", "keyword", "numbers", "tally", "cycles", "layout", "decode", "listed", "held", "measure", "layout_check", "make_program", "stamp_program", "make_shader", "pieces"];
+    static readonly string[] Called = ["system", "read", "close", "keyword", "numbers", "tally", "cycles", "layout", "decode", "listed", "held", "measure", "layout_check", "make_program", "stamp_program", "make_shader", "pieces", "rules", "rewrite", "term"];
     /// <summary>The seed that this compiler was built with.</summary>
     public static string Seed { get; } = Seeded();
 
     /// <summary>The code, where <c>read</c> and the functions after it in <see cref="Called"/> are entered in it, the keywords with their roles, and the <c>Pages.System</c> that all memory comes from, which stays for as long as the process.</summary>
-    sealed record Made(Mapped Code, nint Read, nint Close, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held, nint Measure, nint LayoutCheck, nint Make, nint Stamp, nint Shade, nint Pieces, string[] Keywords, uint[] Roles, nint System);
+    sealed record Made(Mapped Code, nint Read, nint Close, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held, nint Measure, nint LayoutCheck, nint Make, nint Stamp, nint Shade, nint Pieces, nint Rules, nint Rewrite, nint Term, string[] Keywords, uint[] Roles, nint System);
 
     /// <summary>Whether this code is being run to make the code of the seed, on the thread that asked for it or on one that it started.</summary>
     static readonly AsyncLocal<bool> within = new();
@@ -47,19 +47,24 @@ public static unsafe partial class Front {
             words.Add(Encoding.ASCII.GetString(room, (int)length));
             roles.Add(*(uint*)(room + 16));
         }
+        // Where the function of that place in `Called` is entered, or 0 for a seed from before it.
+        nint Entered(int k) => at[k] < 0 ? 0 : code.Base + at[k];
+        return new Made(code, Entered(1), Entered(2), Entered(4), Entered(5), Entered(6), Entered(7), Entered(8), Entered(9), Entered(10), Entered(11), Entered(12), Entered(13), Entered(14), Entered(15), Entered(16), Entered(17), Entered(18), Entered(19), [.. words], [.. roles], Pages(code.Base + at[0]));
+    });
+
+    /// <summary>A <c>Pages.System</c> of this process, which <c>system</c> of front.puck makes at <paramref name="entry"/>.</summary>
+    static nint Pages(nint entry) {
         // The functions of the system that give and take memory, in the order in which `Front.system` takes them.
         var (library, names) = OperatingSystem.IsWindows() ? ("kernel32.dll", new[] { "VirtualAlloc", "VirtualFree" }) : ("libc.so.6", ["mmap", "mprotect", "madvise", "munmap"]);
         var from = NativeLibrary.Load(library);
         nint[] gives = [.. names.Select(n => NativeLibrary.GetExport(from, n)), 0, 0];
         var system = (nint)NativeMemory.AllocZeroed(64);
-        ((delegate* unmanaged<nint, uint, nint, nint, nint, nint, void>)(code.Base + at[0]))(system, OperatingSystem.IsWindows() ? 1u : 2u, gives[0], gives[1], gives[2], gives[3]);
-        // Where the function of that place in `Called` is entered, or 0 for a seed from before it.
-        nint Entered(int k) => at[k] < 0 ? 0 : code.Base + at[k];
-        return new Made(code, Entered(1), Entered(2), Entered(4), Entered(5), Entered(6), Entered(7), Entered(8), Entered(9), Entered(10), Entered(11), Entered(12), Entered(13), Entered(14), Entered(15), Entered(16), [.. words], [.. roles], system);
-    });
+        ((delegate* unmanaged<nint, uint, nint, nint, nint, nint, void>)entry)(system, OperatingSystem.IsWindows() ? 1u : 2u, gives[0], gives[1], gives[2], gives[3]);
+        return system;
+    }
 
     /// <summary>What begins the file of kept machine code, and changes with its form.</summary>
-    static ReadOnlySpan<byte> Mark => "puck front 12\n"u8;
+    static ReadOnlySpan<byte> Mark => "puck front 13\n"u8;
 
     /// <summary>
     /// Where this compiler keeps the machine code of its front end between processes, in the user's own data beside the copy of puckc that
@@ -86,6 +91,11 @@ public static unsafe partial class Front {
         // The routines of the back end are verified at their first use, which asks for cycles too: here, on this thread, and not on
         // one of the threads that make the seed's functions side by side, which would wait for this one for ever.
         _ = Routines.Written.Value;
+        // The rules are made first, without any, and are there for the code of all the rest and of themselves.
+        if (there.Contains("term")) {
+            var first = Mapped.Of(seed, ["system", "rules", "rewrite", "term"]);
+            ruled = new(Rules(first.Entry("rules"), first.Entry("term"), Pages(first.Entry("system"))), first.Entry("rewrite"));
+        }
         var code = Mapped.Of(seed, there);
         int[] entries = [.. Called.Select(c => there.Contains(c) ? (int)(code.Entry(c) - code.Base) : -1)];
         try {

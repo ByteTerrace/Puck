@@ -6,6 +6,7 @@ raw module Front
 import Arenas
 import Pages
 import Pieces
+import Rules
 import Pir
 import PirText
 import Grammar
@@ -150,6 +151,44 @@ export fn pieces(t: ptr) -> i64 {
   store(u32, t + 52, g.members)
   store(u32, t + 56, g.cut)
   return if g.overflow then -3 else 0
+}
+
+/// Rules that were read (`Rules.read`). They lie at the start of their own arena.
+export struct Ruled {
+  arena: Arenas.Arena
+  /// None where the text has a mistake.
+  terms: Lists.List(Rules.Term)
+}
+
+/// Reads the `bytes` bytes of rules at `text`, or for null those of the compiler. Returns the address of the `Ruled`,
+/// or null if the system gives no memory.
+export fn rules(text: ptr, bytes: u32, by: ptr) -> ptr {
+  let place = Arenas.root(by = &Pages.System(by), most = most_tally, bytes = size(Ruled))
+  if u64(place) == 0 { return null }
+  let made = &view_from_pointer(&[Ruled], place, 1)[0]
+  let given = if u64(text) == 0 then Rules.table else view_from_pointer([u8], text, bytes)
+  if let _ = Rules.read(text = given, to = &made.terms, from = &made.arena.source) { made.terms.count = 0 }
+  return place
+}
+
+/// The address of the `Rules.Term` with the number `at` in `rules`, or null behind the last.
+export fn term(rules: ptr, at: u32) -> ptr {
+  let made = view_from_pointer(&[Ruled], rules, 1)
+  let terms = Lists.used(of = &made[0].terms)
+  let one = &terms[at] else { return null }
+  return address(one)
+}
+
+/// Tries `rules` on the first of the `count` `Rules.Node` at `nodes`, which have room for `room` (`Rules.rewrite`).
+export fn rewrite(rules: ptr, nodes: ptr, count: u32, room: u32) -> u32 {
+  let made = view_from_pointer(&[Ruled], rules, 1)
+  let terms = Lists.used(of = &made[0].terms)
+  return Rules.rewrite(
+    terms = terms,
+    nodes = view_from_pointer(&[Rules.Node], nodes, min(room, 4096)),
+    count = count,
+    root = 0,
+  )
 }
 
 // Ends what could not be made whole.

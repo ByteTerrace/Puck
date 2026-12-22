@@ -4,7 +4,7 @@
 
 ## 1. 128-bit divisibility (`x % c == 0`)
 
-`bootstrap/Compiler/Lower/Divisible.cs` rewrites constant-divisor divisibility checks through a modular inverse up to 64 bits. 128-bit remainders still use the quotient path. A mod-`2^128` inverse multiply costs three multiplies; whether it beats the quotient remainder on Zen 2 and Zen 4 is unmeasured. Measurement on both targets decides whether to widen `Divisible.cs`.
+The rules `x - x / a * a == 0` of `src/compiler/rules.puck` rewrite constant-divisor divisibility checks through a modular inverse up to 64 bits. 128-bit remainders still use the quotient path. A mod-`2^128` inverse multiply costs three multiplies; whether it beats the quotient remainder on Zen 2 and Zen 4 is unmeasured. Measurement on both targets decides whether to widen these rules.
 
 ## 2. Load-time and loop-invariant divisors
 
