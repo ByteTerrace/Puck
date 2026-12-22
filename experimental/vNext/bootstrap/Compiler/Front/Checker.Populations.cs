@@ -422,7 +422,7 @@ public sealed partial class Checker {
             var made = filled[from];
             if (made.Type is not Ty.View { Element: Ty.Population p } view) {
                 // The first who has a place.
-                steps.Add(new Store(Whole(made), new Build(made.Type, new Expr[] { new Read(Whole(from)), Constant(Ty.U32, 1), Constant(Ty.U32, 0) })));
+                steps.Add(new Store(Whole(made), new Build(made.Type, new Expr[] { new Read(Whole(from)), Constant(Ty.U32, 1), Constant(Ty.U64, 0) })));
                 continue;
             }
             // Where members have scripts, the buffer is as long as the part of the state from the population to its rows, which a start writes.
@@ -570,7 +570,7 @@ public sealed partial class Checker {
         var (first, turn) = (new List<Statement>(), new List<Statement>());
         var (age, counter) = (Local("age", Ty.U32), Local("turn", Ty.U32, new(0, p.Count - 1)));
         Expr last = Constant(Ty.U32, p.Count);
-        var number = Local("number", Ty.U32);
+        var number = Local("number", Ty.U64);
         first.Add(new Store(number.Place, NumberOf(at, p)));
         if (adding) {
             const int name = 8;

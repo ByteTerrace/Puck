@@ -59,7 +59,9 @@ fn ages(slots: u32 in 0..=most_slots) -> u32 in 0..=1 << 23 {
   return slots / 64 * 8 + (if slots % 64 != 0 then 8 else 0) + slots * 4
 }
 // Bytes of a pool before its number of 64 bits, which stands on an 8-byte boundary behind the generations.
-fn numbered(slots: u32 in 0..=most_slots) -> u32 in 0..=(1 << 23) + 8 { return Integers.align_down(x = ages(slots = slots) + 7, to = 8) }
+fn numbered(slots: u32 in 0..=most_slots) -> u32 in 0..=(1 << 23) + 8 {
+  return Integers.align_down(x = ages(slots = slots) + 7, to = 8)
+}
 // Bytes of a pool before its slots.
 fn heads(slots: u32 in 0..=most_slots) -> u32 { return numbered(slots = slots) + 8 }
 const handle_bytes: u32 = 16       // Slot and generation, of 32 bits, and the number of the pool, of 64.
