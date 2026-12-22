@@ -1,0 +1,12 @@
+module Main
+struct Row { items: [u32; 4] at: u32 in 0..=4 }
+state { rows: [Row; 2] sum: u32 = 0 }
+fn on(row: &Row) -> bool { row.at = 4 return true }
+script go() {
+  if rows[0].at < 4 {
+    wait until rows[0].on()
+    // says R011 placeholder
+    sum = rows[0].items[rows[0].at]
+  }
+}
+tick { go() }

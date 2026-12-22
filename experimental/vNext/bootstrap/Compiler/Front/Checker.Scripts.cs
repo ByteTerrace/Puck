@@ -305,7 +305,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Whether a condition hands on something that can be written, and so could give the struct of the script a new value while it is asked.</summary>
-    static bool Changes(Syntax s) => s.Kind is SyntaxKind.Handed || s is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Ampersand } || s.Nodes.Any(Changes);
+    bool Changes(Syntax s) => s.Kind is SyntaxKind.Handed || s is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Ampersand } || LedBy(s) is { First: Ty.Ref } || s.Nodes.Any(Changes);
 
     /// <summary>Says after a refusal that other code has run since a field was looked at, where that was before the last <c>wait</c>.</summary>
     void Waited(Syntax s, int said) {
@@ -929,8 +929,8 @@ public sealed partial class Checker {
             return null;
         }
         current.Starts.Add((script.Name, call.Span));
-        if (at.Kind == SyntaxKind.Name) {
-            Noted(at.Span, "", script.Name, null, Uses.Calls);
+        if (!stops || at.Kind == SyntaxKind.Name) {
+            Noted(at.Kind == SyntaxKind.Name ? at.Span : NamedIn(call).Span, "", script.Name, null, Uses.Calls);
         }
         if (script == scripting && script.Comes && RootOf(at) is { Kind: SyntaxKind.Name } root && root.Text == script.Each) {
             Itself(script.Name, call.Span, null);

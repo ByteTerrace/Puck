@@ -291,7 +291,7 @@ static partial class Planting {
         var named = new HashSet<string>(StringComparer.Ordinal);
         var waiting = new Queue<Syntax>(functions.Where(f => f.Kind == SyntaxKind.Constant));
         while (waiting.TryDequeue(out var of)) {
-            foreach (var name in Reach.Within(of).Where(n => n.Kind == SyntaxKind.Name).Select(n => n.Text).Where(named.Add).ToList()) {
+            foreach (var name in Reach.Names(of).Where(named.Add).ToList()) {
                 foreach (var f in functions.Where(f => f.Kind == SyntaxKind.Function && f.TextOf(f.Declared!.Value) == name)) waiting.Enqueue(f);
             }
         }

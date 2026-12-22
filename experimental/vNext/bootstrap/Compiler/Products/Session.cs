@@ -473,9 +473,12 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         }
         return Used(Shown(product));
 
+        // Finds the interface of any module or declared interface that has been checked.
+        ModuleInterface? Face(string of) => declared.TryGetValue(of, out var face) ? face.Face : faces.GetValueOrDefault(of);
+
         // Checks this module, taking what the session kept of its functions.
         ModuleSymbol Checked(string stage, Diagnostics to, IReadOnlyDictionary<(Digest, string), System.Numerics.BigInteger[][]>? answers, bool examples = false, Seq<Seq<UInt128>>? given = null) {
-            ModuleSymbol With(Diagnostics to, Pieces? pieces) => Checker.Check(syntax, to, imports, previous, platforms, failed, names, examples, settled, below, answers, given, pieces);
+            ModuleSymbol With(Diagnostics to, Pieces? pieces) => Checker.Check(syntax, to, imports, previous, platforms, failed, names, examples, settled, below, answers, given, pieces, Face);
             var before = to.All.Count;
             var made = stages.Run(stage, () => With(to, FunctionPieces));
             Rechecks?.Invoke(made, [.. to.All.Skip(before)], () => {
@@ -502,7 +505,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 made = Builder.Coded(taken with { TextKey = key, Migrated = p.Migrated }, below, stages, shelf, FunctionPieces);
             }
             if (made is null) {
-                made = Builder.Build(With(p.Symbol!, numbers), imports, stages, implemented, below, p, shelf, numbers, FunctionPieces) with { Source = source, TextKey = key, BuildKey = key, Migrated = p.Migrated };
+                made = Builder.Build(With(p.Symbol!, numbers), Face, stages, implemented, below, p, shelf, numbers, FunctionPieces) with { Source = source, TextKey = key, BuildKey = key, Migrated = p.Migrated };
                 shelf?.Keep("module", key, () => Records.Of(made));
                 if (instance != name || !rebuilt.Contains(name)) rebuilt.Add(instance == name ? name : $"{name} of {instance}");
             }
@@ -511,13 +514,13 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         }
 
         // Cached check results remain valid while all recorded cross-module queries return the same answers.
-        bool Holds(IReadOnlyList<(string, Digest)> asked) => asked.All(q => Doors.Holds(q, imports, names, below));
+        bool Holds(IReadOnlyList<(string, Digest)> asked) => asked.All(q => Doors.Holds(q, Face, names, below));
 
         // Build from the checked symbol, reusing machine code and shaders whose dependency digests still match.
         ModuleProduct? Made(ModuleSymbol of, ModuleProduct? before) {
             try {
-                var made = Builder.Build(With(of, null), imports, stages, implemented, below, before, shelf, pieces: FunctionPieces, beside: beside) with { Symbol = of };
-                var calls = Doors.Calls(of, imports, below);
+                var made = Builder.Build(With(of, null), Face, stages, implemented, below, before, shelf, pieces: FunctionPieces, beside: beside) with { Symbol = of };
+                var calls = Doors.Calls(of, Face, below);
                 made = made with { Source = source, Asked = of.Asked, Calls = calls, Answers = of.Answers, TextKey = key, BuildKey = Builder.Key(shelf?.Compiler ?? CompilerIdentity.Own, text, from.Concat(of.Asked).Concat(calls).Concat(Relied.Keyed(shelf?.Compiler ?? CompilerIdentity.Own, made.Relied))) };
                 changes.Add(new(made, before, true));
                 return made;
@@ -583,7 +586,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
             if (wrong.Any || shelf is null) {
                 return p;
             }
-            var rests = p.ExamplesAsked.Concat(Doors.Calls(examples, imports, below)).ToList();
+            var rests = p.ExamplesAsked.Concat(Doors.Calls(examples, Face, below)).ToList();
             void Keep(bool held) => shelf.Keep("right", right, () => p.Reached!.To(new ByteWriter().U8(held ? 1 : 0).Questions(rests)).ToArray());
             Keep(false);
             return p with { Held = () => Keep(true) };

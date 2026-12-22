@@ -1120,7 +1120,8 @@ positional fn arguments(p: &Parser, claims: bool) {
       close(&p, one, .Error)
       continue
     }
-    if kind_at(&p, wrap(p.at - 1)) == .Assign and starts_handed(&p) { handed(&p) } else { expression(&p) }
+    let before = kind_at(&p, wrap(p.at - 1))
+    if (before == .Assign or before == .OpenParen) and starts_handed(&p) { handed(&p) } else { expression(&p) }
     close(&p, one, .Argument)
     if ends_arguments(&p) or (p.kind != .Comma and not starts_expr(&p)) { break }
     need(&p, .Comma)

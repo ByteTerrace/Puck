@@ -166,7 +166,24 @@ Functions cannot read state fields or inputs by name and may reuse those names; 
     Spelling("not", .not, .one, .nothing)
   ]
   ```
+- `x.f(...)` calls `f` of the module that declares the struct or enum type of `x`, with `x` as its first argument. `orders.push(order)` is `Queues.push(to = &orders, it = order)`: the same call, code, facts and price. No other module is searched, that one needs no `import`, and only in it can `f` be private (`N010`).
+  - For a first `&T`, `x` is a place that can be changed (`N011`, `T026`). In a tick, `state.f(...)` hands over `&state`.
+  - Name the other arguments as in every call. One alone needs no name, also a block: `hold.each((it) { ... })`.
+  - Where a member of `x` has the name of `f`, write `Module.f(...)` (`N008`). Modules, `host`, populations, scripts and inputs before a dot keep their own words.
 
+  ```puck
+  module Orders
+  export struct Order { price: u32 count: u32 }
+  export fn total(of: Order) -> u64 { return u64(of.price) * of.count }
+  export fn add(to: &Order, count: u32) { to.count = sat(to.count + count) }
+
+  module Shop
+  import Orders
+  fn doubled(order: &Orders.Order) -> u64 {
+    order.add(order.count)
+    return order.total()
+  }
+  ```
 - A `let` made under a condition says later which way it went. After `let next = if at < n then s[at] else 0`, a `next` that is not 0 says that `at < n`, as `last` does after `let last = at >= n`, until a name in the condition may be written.
 - Functions use `return` (a call may end a block). Shader stages end with their value.
 

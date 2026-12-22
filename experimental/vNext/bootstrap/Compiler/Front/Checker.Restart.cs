@@ -17,7 +17,7 @@ public sealed partial class Checker {
     bool StartsOver(Syntax s) => s is { Kind: SyntaxKind.Assign, Nodes: [_, { Kind: SyntaxKind.Invoke, Nodes: [{ Kind: SyntaxKind.Name, Text: "State" }, ..] }] } && !module.Declarations.ContainsKey("State");
 
     /// <summary>Whether <paramref name="s"/> does so by the name <c>state</c>, which stands for the fields where they go by their own names.</summary>
-    bool StartsFields(Syntax s) => StartsOver(s) && IsFields(s.Nodes[0]);
+    bool StartsFields(Syntax s) => StartsOver(s) && IsFields(s.Nodes[0]) || s is { Kind: SyntaxKind.Invoke, Nodes: [{ Kind: SyntaxKind.Select, Nodes: [var x] }, ..] } && IsFields(x);
     bool IsFields(Syntax s) => s is { Kind: SyntaxKind.Name, Text: "state" } && where == Where.Tick && Find("state") is null;
 
     /// <summary>Whether some code of this module starts its state over, so that a script can find its own field written when it comes to a <c>wait</c>.</summary>
