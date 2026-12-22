@@ -1,0 +1,73 @@
+/// What room of the frame begins as: zeros, and over them what structs say that their members begin with.
+///
+///     loop %k bound 6 {
+///       %step = convert u64, %k
+///       %p = index %room, %step, 8
+///       store %c, %p + 4
+///       next
+///     }
+///
+/// Nobody asked for these writes by name, so nothing is learned from them.
+module Begins
+import Bounds
+import Checking
+import Pir
+import Places
+import Records
+import Types
+import Views
+
+// The element [nth] of [of] from the address [at] on.
+struct Element { at: Checking.Found nth: Checking.Found of: u32 }
+
+/// Has the [count] elements of [type] from the address [at] on begin with what the type says.
+export positional fn elements(c: &Checking.Checking, at: Checking.Found, type: u32, count: u32) {
+  if not c.goes_on() or count == 0 or c.row(type).traits & .begins_apart == .none { return }
+  let _ = c.draft.constant(.ptr, 0, c.labels.c)
+  let _ = c.draft.constant(.u64, 0, c.labels.c)
+  let turns = Bounds.between(0, i256(count) - 1)
+  let outer = c.draft.open()
+  let mark = c.learned.mark()
+  let counter = c.draft.value(Pir.single(kind = .u32), turns, c.labels.k)
+  let step = c.draft.put(Pir.Step(op = .convert), [counter], Pir.single(kind = .u64), turns, c.labels.step)
+  let own = stack(Element(at = at, nth = c.value(step, c.plain(.u64), c.draft.code.maker(step)), of = type))
+  part(&c, &own, 0, type, 0) else { c.stop(.deep_types, 0) }
+  c.draft.end(c.draft.region, Pir.Step(op = .next), c.draft.code.no_values())
+  let turn = c.draft.shut(outer)
+  let _ = c.learned.leave(&c.draft, mark)
+  if not c.goes_on() { return }
+  let row = Pir.Step(op = .loop, traits = .indexed, number = count)
+  let _ = c.draft.loop(row, c.draft.code.no_values(), turn, [counter], c.draft.code.no_values())
+}
+
+// Writes what the part of the type [type] that lies [offset] bytes behind the start of [own] begins with where that is
+// not zero: the numbers in the run [run], or what its type says.
+positional fn part(
+  c: &Checking.Checking,
+  own: &Element,
+  offset: u32,
+  type: u32,
+  run: u32,
+) depth Checking.most_nested bound Views.most {
+  let row = c.row(type)
+  let is_apart = row.traits & (.in_place | .holds_view) != .none
+  if is_apart and row.is.form == .record {
+    if run != 0 { c.stop(.stack_of_begun_values, 0) }
+    var at = offset
+    for member in c.members(type) {
+      at = Places.aligned(&c, at, member.type)
+      part(&c, &own, at, member.type, member.start)
+      at = sat(at + c.row(member.type).bytes)
+    }
+    return
+  }
+  if run == 0 and row.traits & .begins_apart == .none { return }
+  if run != 0 and all(for byte in c.text(run) { byte == 0 }) { return }
+  if is_apart {
+    c.stop(.stack_of_begun_values, 0)
+    return
+  }
+  let at = Places.past(&c, Places.step(&c, own.at, own.nth, own.of, 0, none), offset, type)
+  let begun = if run != 0 then Records.begun(&c, Types.Part(type = type, start = run)) else Records.starts(&c, type)
+  Places.write(&c, at, begun)
+}

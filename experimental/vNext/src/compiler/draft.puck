@@ -86,6 +86,7 @@ export positional fn is_exact(step: Pir.Step) -> bool { return step.mode == .pro
 /// Begins a function: what the last one held is gone.
 export positional fn begin(d: &Draft, to: &Edited.Written) {
   d.code.room.arena.reset(0)
+  d.code.room.full = false
   d.code.forget(&to, false)
   empty(&d.about)
   empty(&d.constants)

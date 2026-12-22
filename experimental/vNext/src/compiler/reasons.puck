@@ -24,8 +24,8 @@ export enum Reason: u16 {
   block_of_one_value = 15
   block_or_a_function_for_what_is_handed_over = 233
   block_that_leaves = 16
-  blocks_that_are_values = 257
-  bound_of_1_to_4294967295 = 252
+  blocks_that_are_values = 252
+  bound_of_1_to_4294967295 = 262
   bswap_of_other_values = 17
   built_ins = 18
   call_by_itself_where_a_block_changes_something = 234
@@ -45,7 +45,7 @@ export enum Reason: u16 {
   comparisons_of_optional_values = 26
   comparisons_of_other_values = 27
   conditions_of_another_kind = 28
-  constant_that_ends_well = 258
+  constant_that_ends_well = 253
   constant_with_its_type = 29
   constant_without_addresses = 30
   conversion_that_there_is = 31
@@ -98,7 +98,7 @@ export enum Reason: u16 {
   index_of_0_or_more = 73
   index_within_its_view = 74
   isqrt_of_other_values = 75
-  lanes_of_other_values = 253
+  lanes_of_other_values = 263
   lengths_of_another_kind = 76
   let_for_a_place = 245
   limit_for_the_turns_of_a_loop = 77
@@ -257,7 +257,7 @@ export enum Reason: u16 {
   what_a_block_reads_that_no_variable_around_it_is = 251
   what_a_function_asks_of_its_arguments = 261
   what_a_function_promises_of_its_result = 255
-  what_a_struct_says_of_its_members = 262
+  what_a_struct_says_of_its_members = 264
   what_a_table_holds = 224
   where_clauses = 225
   where_of_other_sums = 256
@@ -297,11 +297,7 @@ const rows: [Row] = [
   (.bound_of_1_to_4294967295, "not proved: a bound of 1 to 4,294,967,295", true),
   (.bswap_of_other_values, "`bswap` of other values", false),
   (.built_ins, "what the language has by other names", false),
-  (
-    .call_by_itself_where_a_block_changes_something,
-    "not proved: a call by itself where a block changes something",
-    true
-  ),
+  (.call_by_itself_where_a_block_changes_something, "not proved: a call by itself where a block changes something", true),
   (.call_where_several_things_can_fail, "a call of which several things can fail", false),
   (.calls_of_other_things, "calls of other things", false),
   (.calls_with_blocks_that_are_counted_while_they_run, "calls with blocks that are counted while they run", false),
