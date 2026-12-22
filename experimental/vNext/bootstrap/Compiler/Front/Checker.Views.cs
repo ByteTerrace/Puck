@@ -860,6 +860,10 @@ public sealed partial class Checker {
         if (element!.IsBroken) {
             return UnknownValue;
         }
+        if (element is Ty.Record { Of: [Ty.Open, ..] left } && first.Kind is (SyntaxKind.Name or SyntaxKind.Select)) {
+            Ungiven(first.Span, first.Text, left);
+            return UnknownValue;
+        }
         if (element.IsOpen) {
             return Bad("T049", first.Span, new($"Cannot make room for `{element}` here") {
                 Note = $"`{Letter(element)}` stands for every type, and not each one has a value to start with.",
