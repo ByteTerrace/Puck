@@ -49,7 +49,13 @@ export struct Composed {
   stop: Stop
   at: u32              /// the node of the tree at which it stopped
   plan: [u8]
+  frame: [u8]          /// the program of the frame, if anything is drawn
+  layouts: [Laid]      /// those that the plan names
+  dropped: [u8]        /// what the state loses of the running plan, each name with its length in 16 bits
 }
+
+/// A layout: its digest, its descriptor, and how many bytes a value takes.
+export struct Laid { name: [u8] text: [u8] bytes: u32 }
 
 // ---- What was made of the modules
 
@@ -157,8 +163,6 @@ struct Instance { key: [u8] was: [[u8]] sheet: u32 at: u32 given: [[u8]] }
 struct Named { name: [u8] at: u32 }
 // What has a name in the world, and where in the arena it lies.
 struct Place { name: [u8] at: u32 }
-// A layout: its digest, its descriptor, and what a value takes.
-struct Laid { name: [u8] text: [u8] bytes: u32 }
 // A part of the state of an instance that others read.
 struct Shared { name: [u8] instance: u32 member: [u8] at: u32 }
 
@@ -183,9 +187,10 @@ struct Work {
   shown: Lists.List(Shared)
   places: Lists.List(Place)
   root: [u8]           // The layout of the world's own part.
-  layouts: Lists.List(Laid)    // Those that the plan names, and those of the running one.
+  layouts: Lists.List(Laid)    // Those that the plan names.
   text: [u8]           // The running plan, if there is one, and what it says.
   before: Blueprints.Plan
+  theirs: Lists.List(Laid)     // Its layouts.
   cuts: bool           // Whether a state may lose what no longer fits.
 }
 
@@ -586,20 +591,24 @@ positional fn layout(w: &Work, draft: [u8], count: u32) -> [u8] {
 
 // ---- The world's own part
 
-// Keeps a layout, so that it is found by its digest.
+positional fn as_laid(w: &Work, text: [u8]) -> Laid {
+  return Laid(name = w.digest(text), text = text, bytes = load(u32, text[12..]) else 0)
+}
+
+// Keeps a layout that the plan names.
 positional fn keep(w: &Work, text: [u8]) -> Laid {
-  let one = Laid(name = w.digest(text), text = text, bytes = load(u32, text[12..]) else 0)
+  let one = w.as_laid(text)
   if not any(for it in w.layouts.used() where it.name == one.name) { w.push(&w.layouts, one) }
   return one
 }
 
 // The layout with this digest.
 positional fn layout_of(w: &Work, name: [u8]) -> Laid {
-  let found = Lists.find(items = w.layouts.used(), predicate = (it) { it.name == name }) else {
-    w.halt(.order, w.world)
-    return Laid(name = name, text = "", bytes = 0)
+  for all in stack([w.layouts.used(), w.theirs.used()]) {
+    if let found = Lists.find(items = all, predicate = (it) { it.name == name }) { return found }
   }
-  return found
+  w.halt(.order, w.world)
+  return Laid(name = name, text = "", bytes = 0)
 }
 
 // Writes the layout that a draft says.
@@ -1160,8 +1169,9 @@ positional fn show(w: &Work) {
   frame.passes = passes.used()
   let p = stack(w.pen())
   if not Blueprints.pass_frame(&p, graphics, &frame) { w.halt(.room, w.world) }
+  w.to.frame = w.written(&p)
   let frames: &[Blueprints.Made] = w.zeros(1)
-  if let one = &frames[0] { one = Blueprints.Made(target = graphics, name = w.digest(w.written(&p))) }
+  if let one = &frames[0] { one = Blueprints.Made(target = graphics, name = w.digest(w.to.frame)) }
   plan.frames = frames
 }
 
@@ -1211,6 +1221,7 @@ positional fn derive(w: &Work, before: [Derivation.Block], from: [u8]) -> Bluepr
     w.halt(.room, w.world)
   }
   if derived.refused != 0 { w.halt(.wrong, w.world) }
+  w.to.dropped = derived.dropped.used()
   let program = stack(w.pen())
   let _ = program.word(derived.steps)
   let _ = program.raw_bytes(derived.program.used())
@@ -1332,7 +1343,7 @@ export fn compose(tree: &Grammar.Tree, world: u32, order: [u8], to: &Composed, f
   w.cuts = p.word(0) != 0
   w.text = p.long_text("")
   let layouts: [[u8]] = p.list(items = [], each = (it) { p.long_text(it) })
-  for text in layouts { let _ = w.keep(text) }
+  for text in layouts { w.push(&w.theirs, w.as_laid(text)) }
   if not p.is_whole() or p.bytes.rest != "" { w.halt(if p.short then .room else .order, world) }
   if w.text != "" {
     p.read(w.text, &w.from)
@@ -1353,5 +1364,6 @@ export fn compose(tree: &Grammar.Tree, world: u32, order: [u8], to: &Composed, f
   // A world that has not changed keeps its plan, so that a node has nothing to switch to.
   let same = w.before.kind != .none and w.alone(&w.before) == w.alone(&w.plan)
   w.to.plan = if same then w.text else w.plan_text(&w.plan)
+  w.to.layouts = w.layouts.used()
   to = w.to
 }

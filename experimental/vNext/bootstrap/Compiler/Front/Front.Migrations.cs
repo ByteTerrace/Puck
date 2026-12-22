@@ -45,28 +45,35 @@ public static unsafe partial class Front {
             }
             return w.ToArray();
         }
-        static Seq<string> Texts(ReadOnlySpan<byte> all) {
-            var texts = new List<string>();
-            for (var r = new ByteReader(all.ToArray(), "PLN11", "derived names"); r.Remaining > 0;) texts.Add(r.Str("name", "PLN11"));
-            return texts.ToArray();
-        }
+    }
+    static Seq<string> Texts(ReadOnlySpan<byte> all) {
+        var texts = new List<string>();
+        for (var r = new ByteReader(all.ToArray(), "PLN11", "derived names"); r.Remaining > 0;) texts.Add(r.Str("name", "PLN11"));
+        return texts.ToArray();
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct Planned { public Tree.Arena Arena; public int Stop, At; public Tree.View Plan; }
+    struct Planned { public Tree.Arena Arena; public int Stop, At; public Tree.View Plan, Frame, Layouts, Dropped; }
+    [StructLayout(LayoutKind.Sequential)]
+    readonly struct Described { public readonly Tree.View Name, Text; readonly ulong bytes; }
+    /// <summary>What <see cref="Composed(Syntax, byte[])"/> makes, or what stopped it and the source there.</summary>
+    internal sealed record Composition(int Stop, string At, byte[] Plan, byte[] Frame, IReadOnlyDictionary<Digest, byte[]> Layouts, Seq<string> Dropped);
 
     /// <summary>What can stop the composer in Puck, as <c>Composer.Stop</c> in <c>src/compiler/composer.puck</c> counts it.</summary>
     internal static readonly string[] Stops = ["nothing", "want of memory", "an order that does not go with the world", "a mistake", "an interface without one implementer"];
 
-    /// <summary>Composes the world that <paramref name="world"/> declares, by <c>src/compiler/composer.puck</c>. Returns its plan, or what stopped it and the source there.</summary>
-    internal static (int Stop, string At, byte[] Plan) Composed(Syntax world, byte[] order) {
+    /// <summary>Composes the world that <paramref name="world"/> declares, by <c>src/compiler/composer.puck</c>.</summary>
+    internal static Composition Composed(Syntax world, byte[] order) {
         if (Entered("compose") == 0) throw Older("composer.puck");
         fixed (byte* text = order) {
             var all = (Planned*)((delegate* unmanaged<nint, int, byte*, long, nint, nint>)Entered("compose"))(world.Tree.File, world.Id, text, order.Length, made.Value.System);
             GC.KeepAlive(world.Tree);
             if (all == null) throw new InvalidOperationException("the system gave no memory to compose a world in");
             try {
-                return (all->Stop, all->Stop == 0 ? "" : new Syntax(world.Tree, all->At).Text, all->Stop == 0 ? all->Plan.Of<byte>().ToArray() : []);
+                if (all->Stop != 0) return new(all->Stop, new Syntax(world.Tree, all->At).Text, [], [], new Dictionary<Digest, byte[]>(), Seq<string>.Empty);
+                var layouts = new Dictionary<Digest, byte[]>();
+                foreach (var one in all->Layouts.Of<Described>()) layouts[Digest.Of(one.Text.Of<byte>())] = one.Text.Of<byte>().ToArray();
+                return new(0, "", all->Plan.Of<byte>().ToArray(), all->Frame.Of<byte>().ToArray(), layouts, Texts(all->Dropped.Of<byte>()));
             } finally {
                 Close((nint)all);
             }
