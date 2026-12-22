@@ -277,6 +277,8 @@ public sealed partial class Checker {
     /// decides, then the values, which must agree, then the expected result. Returns null after a message.
     /// </summary>
     Seq<Ty>? GivenBy(Syntax s, string name, IReadOnlyList<(Ty Type, Syntax Value)> takes, Ty result, Ty? want) {
+        // Each element of a list says what a value says.
+        takes = [.. takes.SelectMany(t => t.Type is Ty.View view && t.Value.Kind == SyntaxKind.List ? t.Value.Nodes.Select(n => (view.Element, n)) : [t])];
         var args = takes.Where(t => t.Type is { IsOpen: true } and not Ty.Behaviour).Select(t => (t.Type, At: t.Value, Gives: Unwrapped(() => Own(t.Value)) is { } has ? Reads(t.Type, has).ToList() : [])).ToList();
         var with = new List<Ty>();
         foreach (var any in takes.SelectMany(t => t.Type.Opens).Concat(result.Opens).DistinctBy(o => o.At).OrderBy(o => o.At)) {

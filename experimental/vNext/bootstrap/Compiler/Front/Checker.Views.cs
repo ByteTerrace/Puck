@@ -921,8 +921,8 @@ public sealed partial class Checker {
             }, Stand(s.Span, "0"));
         }
         // Arrays without addresses or floats can stay in simulation. A struct buffer yields a reference.
-        if (named is null && where != Where.Shader && element.Parts.All(p => !p.IsFloat && p.Kind != Kind.Ptr)) {
-            current.Effect |= Effect.Sim;
+        if (named is null) {
+            Lying(element, s.Span);
         } else {
             Node(s.Span, "it takes the address of a buffer");
         }
@@ -958,6 +958,85 @@ public sealed partial class Checker {
         var most = (long)count.Range.High;
         var nth = new Read(Whole(i)) { Range = new(0, Math.Max(most - 1, 0)) };
         return new Sequence(new[] { store, new Count(i, Constant(Ty.U64, 0), count, most, Beginning(element, null)(Stepped(at, nth, new Ty.View(element, true))).ToArray()) }, As(at));
+    }
+
+    // ---- A list given to a parameter
+
+    /// <summary>Binds an argument for a parameter of type <paramref name="type"/>, where a list in brackets shows its elements to a view.</summary>
+    Expr Passed(Syntax s, Ty type) => s.Kind == SyntaxKind.List && type is Ty.View view && where is not (Where.Shader or Where.Constant) ? Shown(s, view) : Fit(s, type);
+
+    /// <summary>
+    /// A view of the elements that a list says. Numbers known while compiling lie in the module, others in a buffer of this function,
+    /// written in the order of the list.
+    /// </summary>
+    Expr Shown(Syntax s, Ty.View view) {
+        var (element, nodes) = (view.Element, s.Nodes);
+        if (element.IsBroken) return UnknownValue;
+        if (view.Writes) {
+            return Bad("T011", s.Span, new($"`{view}` needs room to write in, and a list has none") {
+                Help = $"Make the room before the call, as in `let room = stack([{element}; {Math.Max(nodes.Count, 1)}])`, and pass `room`.",
+            }, Stand(s.Span, Zero(view)));
+        }
+        if (nodes is [{ Kind: SyntaxKind.For }]) {
+            return Bad("T011", s.Span, new("Only a constant table is made with `for`") { Help = "Declare the list as a constant, and pass its name." }, Stand(s.Span, "[]"));
+        }
+        if (view.Count is { } asked && asked != nodes.Count) {
+            return Bad("R011", s.Span, new($"`{view}` needs {Many(Range.Exactly(asked), "element")}, and this list has {nodes.Count}") { Help = "Write as many as the type says." }, Stand(s.Span, "0"));
+        }
+        var first = new List<Statement>();
+        var writes = new List<Writes?>();
+        var values = new List<Expr>();
+        foreach (var n in nodes) {
+            if (element.InPlace) {
+                writes.Add(Started(n, element, first));
+            } else {
+                var value = Fit(n, element);
+                values.Add(value);
+                writes.Add(value.Type.IsUnknown ? null : at => [new MemoryWrite(element, at, value)]);
+            }
+        }
+        if (writes.Contains(null)) return UnknownValue;
+        if (new Ty.View(element, false).IsRun && values.All(v => v is Literal)) {
+            current.Effect |= Effect.Sim;
+            return Run(view, new([.. values.Select(v => ((Literal)v).Lanes[0])]));
+        }
+        var stride = new Ty.View(element, true).Stride;
+        if ((BigInteger)nodes.Count * stride > MostRoom) {
+            return Bad("R008", s.Span, new($"This list takes more than {MostRoom} bytes") { Help = "Keep the elements in the state or in room from the caller." }, Stand(s.Span, "[]"));
+        }
+        Lying(element, s.Span);
+        var (store, room) = Keep(new Buffer(nodes.Count * (int)stride));
+        return new Sequence([.. first, store, .. writes.SelectMany((w, k) => w!(Past(room, k * (int)stride)))], View(view, room, Number(nodes.Count)));
+    }
+
+    /// <summary>A list in a constant, also one made with <c>for</c>.</summary>
+    Expr Run(Syntax s, Ty.View view) {
+        var wrong = wrongs;
+        var values = Listed(s.Nodes, view.Element, MostRoom, "a list");
+        return wrong != wrongs ? UnknownValue : Run(view, new([.. values.Select(v => v[0][0])]));
+    }
+
+    /// <summary>A view of numbers that lie in the module.</summary>
+    Expr Run(Ty.View view, Seq<UInt128> values) => View(view, values.Count == 0 ? Constant(Ty.Ptr, 0) : Listed(view.Element.Held!, values), Number(values.Count));
+
+    /// <summary>How the name of a list's table begins; the digest of its numbers follows.</summary>
+    const string ListName = $"{FunctionSymbol.Made}list";
+
+    /// <summary>The address of numbers that lie in the module. Lists of the same numbers lie there once.</summary>
+    Expr Listed(PType kind, Seq<UInt128> values) {
+        Did(new KeptBody.Deed.Listed(kind, values));
+        var name = $"{ListName}{Digest.Of(System.Text.Encoding.UTF8.GetBytes($"{kind} {string.Join(' ', values)}")).ToString()[..16]}";
+        if (tables.TryAdd(name, new Table(name, kind, values))) module.Tables.Add(tables[name]);
+        return new SymbolAddress(name);
+    }
+
+    /// <summary>Notes that values of <paramref name="element"/> lie in a buffer. Simulation holds neither addresses nor floats there.</summary>
+    void Lying(Ty element, Span at) {
+        if (where != Where.Shader && element.Parts.All(p => !p.IsFloat && p.Kind != Kind.Ptr)) {
+            current.Effect |= Effect.Sim;
+        } else {
+            Node(at, "it takes the address of a buffer");
+        }
     }
 
     // ---- Whole-array copy and compare
