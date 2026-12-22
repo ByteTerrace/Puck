@@ -353,7 +353,8 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
       let answer = if asks then either(&c, c.value(over.value, over.type, from), c.first(past(&c, at)), node, next, at)
           else answered(&c, node, at)
       if not c.goes_on() { return }
-      if answer.ease != .asked {
+      // Between two that can be worked out in any case it chooses, whatever the condition takes.
+      if answer.ease != .asked or (answer.gives == .value and c.kind(at) != .Return) {
         leave(&c, answer)
         return
       }
@@ -680,13 +681,24 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   c.why = ""
   let kind = Expressions.widest(&c, node).kind
   let all = Operators.held(&c, Expressions.expression(&c, node, Checking.Want(exact = true)))
-  if not c.goes_on() or not kind.is_integer() { return false }
+  if not c.goes_on() or not kind.is_integer() or not is_of_one(&c, node, kind) { return false }
   let _ = c.draft.constant(all.kind, 0, c.labels.c)
   let low = Expressions.low(&c, node, kind)
   let _ = c.draft.constant(kind, 0, c.labels.c)
   let own = Checking.Local(label = name, type = c.plain(kind), value = all.value, low = low.value)
   if c.goes_on() { c.mean(name, .local, c.kept.put(&c.locals, own)) }
   return plain.gives == .nothing or c.goes_on()
+}
+
+// Whether all variables that [node] reads are of [kind]. A number of a smaller type is made one of that type first, and
+// the sums before that have to fit.
+positional fn is_of_one(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> bool {
+  for at in node..max(node, c.tree.node(node).next) {
+    if c.kind(at) != .Name or c.meaning(c.name(c.word(at, 0))).means != .local { continue }
+    let own = Expressions.widest(&c, at).kind
+    if own != kind and own.is_integer() { return false }
+  }
+  return true
 }
 
 // What [node] gives to a name without a type: a sum has the type of its operands, though it may be worked out in another.
@@ -701,7 +713,8 @@ positional fn settling(c: &Checking.Checking, node: u32) -> Checking.Found {
   c.draft.cut(from)
   let kind = Expressions.widest(&c, node).kind
   let exact = Expressions.expression(&c, node, Checking.Want(exact = true))
-  if not c.goes_on() or not kind.is_integer() or not c.range(exact).within(Bounds.full(kind)) {
+  let fits = c.goes_on() and kind.is_integer() and c.range(exact).within(Bounds.full(kind))
+  if not fits or not is_of_one(&c, node, kind) {
     c.why = why
     c.where = where_
     return found
@@ -817,7 +830,7 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
     end = end,
     extra = extra,
     is_indexed = is_known and trips <= limit,
-    narrows = trips > 0 and c.kind(high) == .Name and not is_changed(&c, high),
+    narrows = trips > 0 and is_steady(&c, high),
   )
   let whole = stack(Turns.Loop(node = 0, body = 0, limit = 0, turns = 0))
   if trips <= limit {
@@ -870,6 +883,8 @@ positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
   whole.over_again = if is_again then over else nowhere
   whole.is_indexed = all.length.gives == .number
   whole.walks = all
+  let is_given = c.kind(over) != .Name and c.draft.code.maker(all.length.value) == nowhere
+  whole.narrows = all.length.gives == .value and (all.is_kept or is_given or is_steady(&c, over))
   whole.each = c.name(c.word(node, 1))
   whole_loop(&c, &whole)
   return Rest()
@@ -890,9 +905,13 @@ positional fn read_each(c: &Checking.Checking, l: &Turns.Loop, at: u32) {
   bind(&c, l.each, Records.said(&c, l.walks.of), found, false)
 }
 
-positional fn is_changed(c: &Checking.Checking, name: u32) -> bool {
+// Whether [node] is a name that never changes, or the length of what goes by one.
+positional fn is_steady(c: &Checking.Checking, node: u32) -> bool {
+  let is_length = c.kind(node) == .Invoke and c.word(c.part(node, 0), 0) == "length"
+  let name = if is_length then c.part(c.part(c.part(node, 1), 0), 0) else node
+  if c.kind(name) != .Name { return false }
   let what = c.meaning(c.name(c.word(name, 0)))
-  return what.means == .local and (c.locals.get(what.at) else Checking.Local()).changes
+  return what.means != .local or not (c.locals.get(what.at) else Checking.Local()).changes
 }
 
 // [found] as a value of its own.
