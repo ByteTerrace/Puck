@@ -593,6 +593,22 @@ state { orders: Queues.Queue(Order) }
 `Queue(count = 1, ...)` it takes its type from the place it goes into, or
 from its members. A `raw` module cannot export functions that leave a type open.
 
+### A match as a value
+
+A `match` stands where a value does, outside a constant and a shader (`E002`): its value is the last expression of the
+arm that runs, which each arm ends with (`T022`), or it leaves with `return`.
+
+```puck
+let price = match kind { worker { 3 } spear { 5 } bow { 9 } }
+return match shape {
+  dot { 1 }
+  square(n) {
+    let side = min(n, 1000)
+    side * side
+  }
+}
+```
+
 ### Queries
 
 `count`, `sum`, `any`, `all`, `min` and `max` take a loop and give one answer: what the loop goes over, a `where` that

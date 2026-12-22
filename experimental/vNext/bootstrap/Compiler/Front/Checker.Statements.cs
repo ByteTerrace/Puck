@@ -727,6 +727,7 @@ public sealed partial class Checker {
                 if (scripting is null && where is Where.Tick or Where.Migrate or Where.Function && (where != Where.Function || StateOf(current) is not null)) StateKept(s.Span, "at this `return`", where == Where.Function ? StateOf(current) : null);
                 return given;
             }
+            case SyntaxKind.Value when valuing is { } v && v.Ends.Contains(s.Span): return ArmValue(v, s);
             case SyntaxKind.Value: return where == Where.Shader && result != Ty.None ? Give(s, result) : Last(s, result);
             case SyntaxKind.Discard:
                 if (current != drawn?.Fragment) {
