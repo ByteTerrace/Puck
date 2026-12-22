@@ -34,7 +34,7 @@ Use `-- --list` for names, `-- front/cases stub/` to select laws or groups, and 
 
 | Machine | Fast set | `--all` |
 |---|---|---|
-| desktop-4070 (Ryzen 7 7800X3D, 8 cores, 32 GB) | 110 s | 10 min 25 s |
+| desktop-4070 (Ryzen 7 7800X3D, 8 cores, 32 GB) | 98 s | 10 min 25 s |
 
 Laws run side by side, one for each processor, and a law starts beside others only while the heap leaves room.
 A law that runs out of memory beside others runs again alone. One that is late beside others goes on, and gets its

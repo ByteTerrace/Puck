@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 
 namespace Puck.Laws;
 
@@ -17,7 +18,6 @@ public static class Runner {
         new("build/one-function", PiecesLaws.Kept, Within: 180),
         new("front/one-declaration", PiecesLaws.Checks, PiecesLaws.Checks, Within: 180),
         new("front/ranges-hold", WitnessLaws.Hold, seed => WitnessLaws.Hold(seed, 20, 20, 10_000), Within: 180),
-        new("node/long-integers", LongLaws.Loads, LongLaws.Loads, Within: 180),
         new("node/own-fault", NodeLaws.OwnFault, Within: 120),
         new("node/as-written", NodeLaws.AsWritten, Within: 120),
         new("cores/machine", CoresLaws.Machine, Within: 180),
@@ -77,6 +77,7 @@ public static class Runner {
         new("prices/measured", MeasuredLaws.Measured, Within: 300),
         new("usual/records", CallRecordLaws.Hold, Within: 600),
         new("front/scripts-edited", ScriptLaws.Edits),
+        new("node/long-integers", LongLaws.Loads, LongLaws.Loads, Within: 180),
         new("node/starts-together", NodeLaws.StartsTogether),
         new("serve/standby", ServeLaws.Standing),
         new("run/ahead", AheadLaws.FirstRun, Within: 180),
@@ -182,6 +183,25 @@ public static class Runner {
 public static class Assert {
     public static void True(bool condition, string because) {
         if (!condition) throw new LawFailure(because);
+    }
+
+    public static void True(bool condition, [InterpolatedStringHandlerArgument(nameof(condition))] ref Because because) {
+        if (!condition) throw new LawFailure(because.ToString());
+    }
+
+    /// <summary>A message with values in it, which are worked out only where the assertion fails.</summary>
+    [InterpolatedStringHandler]
+    public ref struct Because {
+        DefaultInterpolatedStringHandler text;
+
+        public Because(int letters, int values, bool condition, out bool fails) {
+            fails = !condition;
+            if (fails) text = new(letters, values);
+        }
+
+        public void AppendLiteral(string s) => text.AppendLiteral(s);
+        public void AppendFormatted<T>(T value, string? format = null) => text.AppendFormatted(value, format);
+        public override string ToString() => text.ToStringAndClear();
     }
 
     public static void Equal<T>(T expected, T actual, string what) {

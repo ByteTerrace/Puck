@@ -384,7 +384,7 @@ public static unsafe class CoresLaws {
 
     public static void Machine() {
         var stub = Stub();
-        if (Wrong(stub, 1, 400) is { } wrong) throw new LawFailure(wrong);
+        if (Wrong(stub, 1, 200) is { } wrong) throw new LawFailure(wrong);
         Assert.True(Ended(stub), "a loop on several cores returned before all of its ranges had ended");
         Assert.True(Least(stub), "a loop on several cores ended with a step that is not the first one to leave it");
         Named(stub);

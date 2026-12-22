@@ -272,7 +272,7 @@ static class LongLaws {
     /// <summary>
     /// States of numbers of every width, some with a range, are loaded by the node where the compiler loads them: a drawn number, or one beside an end of its range.
     /// </summary>
-    public static void Loads() => Loads(1, 10, 30);
+    public static void Loads() => Loads(1, 10, 60);
     public static void Loads(int seed) => Loads(seed, 40, 30);
     static void Loads(int seed, int layouts, int states) {
         var (rng, judge, seen) = (new Random(seed), PopulationLaws.Judge(), new int[2]);
