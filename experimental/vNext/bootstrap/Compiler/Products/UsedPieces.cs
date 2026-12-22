@@ -19,7 +19,7 @@ static class UsedPieces {
     sealed record Root(Module Code, Dictionary<string, double> Calls, string Own);
 
     /// <summary>What <see cref="Flat"/> keeps of an operation, to say and to time a piece.</summary>
-    /// <param name="With">The instructions that the selector makes one of together with <paramref name="Of"/> (<see cref="Fused"/>), in their order.</param>
+    /// <param name="With">The instructions that the selector makes one of together with <paramref name="Of"/> (<see cref="X64.Selector.Fused"/>), in their order.</param>
     sealed record Operation(Instr Of, Function In, IReadOnlyList<Instr> With);
 
     static string N(double n) => n.ToString("N0", CultureInfo.InvariantCulture);
@@ -206,7 +206,7 @@ static class UsedPieces {
         var outside = new Dictionary<string, uint>(StringComparer.Ordinal);
         var first = flat.Count;
         var regions = flat.Regions;
-        var (fused, hidden) = Fused(f);
+        var (fused, hidden) = X64.Selector.Fused(f);
         Walk(f.Body, calls, (i, often, region) => {
             // What is proved about a value makes no code: the value stands for itself.
             if (i is Prove p) {
@@ -228,50 +228,6 @@ static class UsedPieces {
         // An operand counts wherever it stands, also in the calls, branches and ends of regions that are in no piece.
         flat.Used(first);
         uint Outside(Value v) => outside.TryGetValue(v.Name, out var number) ? number : outside[v.Name] = Front.Flat.Outside + (uint)flat.Outsiders++;
-    }
-
-    /// <summary>
-    /// What the selector makes one instruction of, though it is written with several: a shuffle, which is a <see cref="Construct"/> of lane reads, and a product of two halves,
-    /// whose operands are cut to their low 32 bits first. A piece that held only a part of one would be priced as code that nobody gets.
-    /// The second result holds the instructions that nothing else uses.
-    /// </summary>
-    static (Dictionary<Instr, (string What, List<Value> Uses, List<Instr> With)> Fused, HashSet<Instr> Hidden) Fused(Function f) {
-        var all = Rewrite.All(f.Body).ToList();
-        var constants = Constants(f);
-        var makes = new Dictionary<string, Instr>(StringComparer.Ordinal);
-        foreach (var i in all) foreach (var d in i.Defines) makes[d.Name] = i;
-        Instr? Maker(Value v) => makes.GetValueOrDefault(Behind(f, v).Name);
-        bool Every(Value v, Func<UInt128, bool> holds) => constants.TryGetValue(Behind(f, v).Name, out var c) && c.Lanes.All(holds);
-        var fused = new Dictionary<Instr, (string, List<Value>, List<Instr>)>(ReferenceEqualityComparer.Instance);
-        // The operand behind the masks, "low" or "high" for the half that is taken of it, or null where nothing says that it is below 2^32.
-        (Value Of, string Half)? Half(Value v, List<Instr> with) {
-            if (Every(v, x => x <= uint.MaxValue)) return (v, "constant");
-            var masked = false;
-            while (Maker(v) is Binary { Op: Arith.And } b && Every(b.B, x => x == uint.MaxValue)) {
-                with.Insert(0, b);
-                (v, masked) = (b.A, true);
-            }
-            if (masked) return (v, "low");
-            if (Maker(v) is not Binary { Op: Arith.Shr } s || !Every(s.B, x => x >= 32 && x < 64)) return null;
-            with.Insert(0, s);
-            return (s.A, "high");
-        }
-        foreach (var i in all) {
-            var with = new List<Instr>();
-            if (i is Construct c && c.Parts.Select(Maker).OfType<Extract>().ToList() is var parts && parts.Count == c.Parts.Count && parts.All(e => e.Vector.Type == c.Result.Type) && parts.DistinctBy(e => e.Vector.Name).ToList() is { Count: <= 2 } from) {
-                fused.Add(i, ($"shuffle {c.Result.Type} {string.Join(" ", parts.Select(e => $"{from.FindIndex(x => x.Vector.Name == e.Vector.Name)}.{e.Lane}"))}", [.. from.Select(e => e.Vector)], [.. parts.Distinct()]));
-            } else if (i is Binary { Op: Arith.Mul, Result.Type: { Kind: Kind.U64, IsVector: true } } m && m.Mode != Pir.Mode.Sat && Half(m.A, with) is { } x && Half(m.B, with) is { } y && with.Count > 0) {
-                fused.Add(i, ($"halves {x.Half} {y.Half} {m.Result.Type}", [x.Of, y.Of], [.. with.Distinct()]));
-            }
-        }
-        var (kept, hidden) = (new HashSet<string>(StringComparer.Ordinal), new HashSet<Instr>(ReferenceEqualityComparer.Instance));
-        var absorbed = fused.Values.SelectMany(x => x.Item3).ToHashSet<Instr>(ReferenceEqualityComparer.Instance);
-        // Backwards, so the users of an instruction come before it.
-        foreach (var i in Enumerable.Reverse(all)) {
-            if (absorbed.Contains(i) && !i.Defines.Any(d => kept.Contains(d.Name))) hidden.Add(i);
-            else if (i is not Prove) kept.UnionWith((fused.TryGetValue(i, out var x) ? x.Item2 : i.Uses).Select(u => Behind(f, u).Name));
-        }
-        return (fused, hidden);
     }
 
     static string Mode(Mode m) => m == Pir.Mode.Sat ? " sat" : "";
@@ -324,9 +280,9 @@ static class UsedPieces {
         var made = of.SelectMany(o => o.Of.Defines.Select((d, k) => (d.Name, Value: (o.Of, k)))).ToDictionary(x => x.Name, x => x.Value, StringComparer.Ordinal);
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
         var body = of[0].In.Body;
-        var constants = Constants(of[0].In);
+        var constants = X64.Selector.ConstantsOf(of[0].In);
         string Say(Value v, bool inner = true) {
-            v = Behind(of[0].In, v);
+            v = X64.Selector.Behind(of[0].In, v);
             if (constants.TryGetValue(v.Name, out var c)) return ShapeOf(c);
             if (made.TryGetValue(v.Name, out var m)) return Formula(m.Of, inner) + (m.k > 0 ? $".{m.k}" : "");
             return names.TryGetValue(v.Name, out var name) ? name : names[v.Name] = names.Count < 26 ? $"{(char)('a' + names.Count)}" : $"v{names.Count}";
@@ -335,7 +291,7 @@ static class UsedPieces {
             string Two(string op, Value a, Value b) => inner ? $"({Say(a)} {op} {Say(b)})" : $"{Say(a)} {op} {Say(b)}";
             string Half(Value v) {
                 var half = "";
-                while (with[i].OfType<Binary>().FirstOrDefault(b => b.Result.Name == Behind(of[0].In, v).Name) is { } b) (v, half) = (b.A, b.Op == Arith.Shr && half == "" ? "high" : "low");
+                while (with[i].OfType<Binary>().FirstOrDefault(b => b.Result.Name == X64.Selector.Behind(of[0].In, v).Name) is { } b) (v, half) = (b.A, b.Op == Arith.Shr && half == "" ? "high" : "low");
                 return half == "" ? Say(v) : $"{half}({Say(v, false)})";
             }
             return i switch {
@@ -353,7 +309,7 @@ static class UsedPieces {
                 Offset o => $"{Say(o.Address)} + #",
                 Indexed x => $"{Say(x.Address)} + {(x.Stride == 1 ? "" : $"{x.Stride} * ")}{Say(x.Count)}",
                 Select s => $"if({Say(s.Cond, false)}, {Say(s.A, false)}, {Say(s.B, false)})",
-                Construct when with[i] is { Count: > 0 } && ((Construct)i).Parts.Select(v => with[i].OfType<Extract>().First(e => e.Result.Name == Behind(of[0].In, v).Name)).ToList() is var parts => parts.DistinctBy(e => e.Vector.Name).Count() == 1
+                Construct when with[i] is { Count: > 0 } && ((Construct)i).Parts.Select(v => with[i].OfType<Extract>().First(e => e.Result.Name == X64.Selector.Behind(of[0].In, v).Name)).ToList() is var parts => parts.DistinctBy(e => e.Vector.Name).Count() == 1
                     ? $"{Say(parts[0].Vector)}[{string.Join(", ", parts.Select(e => e.Lane))}]" : $"[{string.Join(", ", parts.Select(e => $"{Say(e.Vector)}[{e.Lane}]"))}]",
                 Extract e => $"{Say(e.Vector)}[{(e.Lane == 0 ? "0" : "#")}]",
                 _ => $"{Of(i).What.Split(' ')[0].ToLowerInvariant()}({string.Join(", ", i.Uses.Select(u => Say(u, false)))})",
@@ -363,23 +319,14 @@ static class UsedPieces {
         return $"{(root is Compare c ? c.A.Type : root.Defines.FirstOrDefault()?.Type)}: ".TrimStart(':', ' ') + Formula(root, false);
     }
 
-    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Function, Dictionary<string, Const>> constantsOf = [];
-    static Dictionary<string, Const> Constants(Function f) => constantsOf.GetValue(f, static f => Rewrite.All(f.Body).OfType<Const>().ToDictionary(c => c.Result.Name, StringComparer.Ordinal));
-    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Function, Dictionary<string, Value>> provedOf = [];
-    static Value Behind(Function f, Value v) {
-        var proved = provedOf.GetValue(f, static f => Rewrite.All(f.Body).OfType<Prove>().ToDictionary(p => p.Result.Name, p => p.A, StringComparer.Ordinal));
-        while (proved.TryGetValue(v.Name, out var before)) v = before;
-        return v;
-    }
-
     /// <summary>A function that takes the operands of a piece and gives its result, and one that takes the same and gives back an operand of the same type, for what the call itself takes.</summary>
     static (Function Piece, Function None) Alone(List<Operation> of) {
         var f = of[0].In;
         var made = of.SelectMany(o => o.With.Append(o.Of).SelectMany(i => i.Defines)).Select(d => d.Name).ToHashSet(StringComparer.Ordinal);
-        var (constants, taken, body) = (Constants(f), new Dictionary<string, Value>(StringComparer.Ordinal), new List<Instr>());
+        var (constants, taken, body) = (X64.Selector.ConstantsOf(f), new Dictionary<string, Value>(StringComparer.Ordinal), new List<Instr>());
         var put = new HashSet<string>(StringComparer.Ordinal);
         Value One(Value v) {
-            v = Behind(f, v);
+            v = X64.Selector.Behind(f, v);
             if (made.Contains(v.Name)) return v;
             if (constants.TryGetValue(v.Name, out var c)) {
                 if (put.Add(v.Name)) body.Add(c);
