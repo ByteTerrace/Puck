@@ -4,13 +4,13 @@
 
 | Look up | Rules |
 |---|---|
-| Expressions | [Literals](#types-and-literals) · [Operators and loops](#operators-and-loops) · [Exact width](#exact-width) · [Built-ins](#built-ins) · [Tables](#constant-tables) · [Queries](#queries) |
+| Expressions | [Literals](#types-and-literals) · [Operators](#operators-and-loops) · [Exact width](#exact-width) · [Loops](#loops) · [Built-ins](#built-ins) · [Tables](#constant-tables) · [Queries](#queries) |
 | Proofs | [Ranges](#ranges) · [Inference](#how-the-checker-infers-ranges) · [Facts](#facts) · [Failure and `?`](#failure) · [Lifetimes](#proofs-and-lifetimes) |
 | Functions | [Calls](#bindings-and-calls) · [Recursion](#functions-that-call-themselves) · [Numeric types](#functions-for-several-types) · [Blocks](#behaviour-handed-to-a-function) · [Open types](#a-type-left-open) |
 | Data | [Arrays and references](#6-arrays-and-references) · [Populations](#populations) · [Enums and flags](#10-exports-enums-and-flag-sets) · [Views](#11-views) · [Allocation](#room-from-a-source) |
 | Simulation | [Worlds](#8-worlds) · [Seats](#3-seats) · [Scripts](#scripts) · [Ports](#ports) · [Random draws](#random-draws) · [Migration](#2-migration) |
 | Platform | [Passes](#passes) · [Shader functions](#shader-functions) · [Nodes](#7-nodes) · [Raw modules](#5-node-and-stub-code) · [Interfaces](#9-interfaces) |
-| Checks | [Documentation and tests](#documentation) · [Workloads](#what-a-function-usually-gets) · [Diagnostics](#diagnostics) |
+| Checks | [Format](#form) · [Comments](#documentation) · [Examples and properties](#examples-and-properties) · [Workloads](#what-a-function-usually-gets) · [Diagnostics](#diagnostics) |
 
 ## 1. Source and drawing
 
@@ -34,10 +34,10 @@ Convert to set the width, as in `u8('0')`.
 ### Passes
 
 `pass scaled: compute(777) { kernel(i: element_index) -> u32 { u32(i) * 2 } }`
-produces one value per element for this frame. The count is a constant in
-`1..=4194240`. The index is an `i32` in `0..777` here. Return a 32-bit or
-64-bit number or vector. A later kernel, vertex or fragment in this module can read
-prove that `n` is in range. Each module instance has its own results.
+produces one value per element for this frame. Use a constant count in
+`1..=4194240`. Here `i` is an `i32` in `0..777`. Return a 32-bit or 64-bit
+number or vector. A later kernel, vertex or fragment in this module can read
+`scaled[n]` if it proves `n` in range. Results belong to one module instance.
 Only the kernel writes them. They never enter simulation state.
 
 A shader can pass `scaled[n]` to a function with `where T in any`.
@@ -45,9 +45,10 @@ A vector fills `T` as one value. A block passed to the function can read
 `shown` and earlier results. A call that returns nothing can end a loop
 body or an arm of an `if`. The stage still has to give its output.
 
-Only a module’s first graphics pass may set `clear`. Draw opaque passes
-first, then blended passes far to near. `blend = over` expects premultiplied
-colour. `blend = add` sums colours. See [drawing and blending](frame.md#3-what-a-shader-reads).
+`pass sky: graphics(screen)` requires `screen` first. Only the first graphics
+pass in a module can set `clear = (r, g, b, a)`. Draw opaque passes first,
+then blended passes far to near. `blend = over` expects premultiplied colour.
+`blend = add` sums colours. See [drawing and blending](frame.md#4-the-frame-program).
 
 - A vertex takes `i: vertex_index` and optionally `n: instance_index`.
   Return `position` or a tuple such as `(position, ink: float32x3, cell: u32)`.
@@ -129,12 +130,11 @@ form arrays, including `[x]` for one element.
 - In a [fixed-point formula](arithmetic.md#fixed-formulas), a decimal
   beside an integer defaults to `fixed64`. In a product expected to give
   `fixed64`, a literal or integer paired with `unit64` takes `fixed64`.
-- An integer converts implicitly to a fixed-point destination if its
-  inferred range fits, and to `float32` if it is within ±2²⁴, where
-  `float32` holds every integer: with `n` in `0..96`, a shader writes
-  `n * 0.15`. A wider one could round and says `float32(...)`. An integer
-  quotient also requires explicit conversion. In a fixed-point or floating-point context, bare integer
-  division must have no remainder. `8 / 2` gives 4. Use `7.0 / 2` for 3.5.
+- Integers convert implicitly to fixed point if the inferred range fits.
+  For `float32` the range must lie within ±2²⁴. For `n` in `0..96` a shader
+  can write `n * 0.15`. Convert wider ranges and integer quotients explicitly.
+  In fixed-point or floating-point context, bare integer division must have
+  no remainder. `8 / 2` gives 4. Use `7.0 / 2` for 3.5.
 
 An untyped `const` stands for its parenthesized expression, typed at each
 use. `const third = 1.0 / 3` stays exact. The expression is a bare number
@@ -172,10 +172,9 @@ With `state { lit: u32 in 0..=24 }`, `lit - 1` can be −1. Guard the write
 with `if lit >= 1 { lit -= 1 }`. A [loop](#counting-in-loops) tracks a local or
 a tick’s own field. Through `own: &State`, count in a local and write once.
 
-A range has two inclusive
-ends and may exclude zero. A vector shares one range across lanes.
-[Fixed-point formulas](arithmetic.md#fixed-formulas) stay exact until
-a rounding point, which rounds both ends.
+A range has two inclusive ends and may exclude zero. All vector lanes
+share a range. [Fixed-point formulas](arithmetic.md#fixed-formulas) stay
+exact until a rounding point, which rounds both ends.
 
 | Code | Its range |
 |---|---|
@@ -212,25 +211,20 @@ facts survive. An empty range makes a path unreachable and proves everything the
 - Comparing `a - b` or `abs(a - b)` for two names bounds both `a - b`
   and `b - a`. The bound holds for vectors once proved for each lane.
 
-- A comparison of a sum of names, each times a constant, holds for the same
-  sum in the same order wherever it stands, with any constant added.
-  `y * 16 + x + 1 < 256` proves `v[y * 16 + x + 1]`, until a name changes.
-- For `n` never negative and a constant `k`, a comparison of `n % k` also
-  bounds `n`: with `i in 0..256`, `i % 16 < 15` gives `i <= 254`.
-- What is learned of a `let` that cannot change is learned of the names it
-  was made from, if they cannot change either, and of a number that it
-  copies until that number is written: after `let n = own.pending`, the
-  condition `n < 9` also bounds `own.pending`.
+- A bound on a sum of names times constants holds in the same order with
+  any constant offset. `y * 16 + x + 1 < 256` proves `v[y * 16 + x + 1]`
+  until a name changes.
+- For nonnegative `n` and constant `k`, a bound on `n % k` can narrow `n`.
+  With `i in 0..256`, `i % 16 < 15` gives `i <= 254`.
+- A bound on a `let` also narrows its immutable inputs. A copied number
+  keeps the bound until written. After `let n = own.pending`, `n < 9`
+  also bounds `own.pending`.
 
-**Writes.** Assignment cancels prior facts about a name. Repeated reads
-of a number in memory written the same way (`own.coins`, `v[i]`,
-`v[y * 16 + x]`) count
-as one name until a store to that place or through another reference or
-view, a call with a writable argument, or a change to `i`. Writing another
-member preserves the facts, and so does writing an element that cannot be
-the same one: `own.tiles[i] = 1` leaves `own.coins` alone, and `w[i + 16] = x`
-leaves `w[i]`. Raw modules know nothing about repeated reads
-because other threads may write.
+**Writes.** Assignment cancels facts about the name. Identical reads like
+`v[y * 16 + x]` count as one name until an index changes, a possible
+alias writes or a call takes a writable argument. Writes to distinct
+members or provably distinct indices keep the facts. Writing `w[i + 16]`
+preserves bounds on `w[i]`. Raw modules cannot assume stable reads across threads.
 
 ##### Counting in loops
 
@@ -257,12 +251,10 @@ Bernstein coefficient over the names’ ranges.
   Each other part counts as one name with its own range. Identical parts
   share a name unless they contain an `if` or a call. A vector counts as
   one name. A `let` rounds and gives its value a new, independent name.
-- A `min` or `max` with a number, where the ranges keep its other side
-  from crossing the number, is the other side. It still counts as one
-  name too: among the first four `min`s and `max`s with a number, every
-  choice of expanding or naming those that the ranges fold is bounded, and
-  the checker intersects the intervals. Narrower ranges fold more, so they
-  never widen a bound.
+- A `min` or `max` with a constant can reduce to the other operand when
+  its range stays on one side. Among the first four such calls, bound every
+  choice of expanding the reduced expression or keeping it as a name.
+  Intersect the results so narrowing a range never widens the bound.
 - Use at most 16 names of degree at most 15 each. Multiplying `degree + 1` across
   names must give at most 1,024. Beyond either limit the ordinary bounds
   apply, with eligible parts still bounded as polynomials.
@@ -401,9 +393,9 @@ examples, properties and constants exclude `float32`. Properties run for each
 remaining type. Shaders can select fixed point through arguments.
 
 - `bits(T)` gives the width as a bare integer, including in ranges.
-- `greatest(T)` and `least(T)` give the ends of an integer or fixed-point type. The end of an integer type reads
-  like the number written out: it takes the type of what stands beside it, and alone the type `T`. That is also the
-  width for `~`, `wrap` and `sat`: `~greatest(u8)` and `wrap(greatest(u8) + 1)` are 0.
+- `greatest(T)` and `least(T)` give the ends of an integer or fixed-point
+  type. Integer limits act like literals. Alone or under `~`, `wrap` or `sat`
+  they use `T`. Both `~greatest(u8)` and `wrap(greatest(u8) + 1)` give zero.
 - `unsigned(T)` and `signed(T)` keep the width. `wide(T)` doubles it.
   `unit(T)` maps both fixed-point types in `fractional` to `unit64` and
   preserves `float32`.
@@ -481,7 +473,8 @@ exclude value matches.
 
 A query uses a `for` range, array, view, table or population. An optional
 `where` filters steps. Its condition holds in the single-expression block.
-Without a block use the element or counter. Constants and shaders exclude queries.
+Without a block, `sum`, `min` and `max` use the element or counter. `any`
+succeeds if any step passes the filter. Constants and shaders exclude queries.
 
 | Query | Result | Empty |
 |---|---|---|
@@ -538,11 +531,9 @@ declares one. Bare integer endpoints give `u32`, or `i32` if either is
 negative. `while c bound N` tests before each iteration. Only node code
 permits `while c unbounded`.
 
-`for d in depths` goes over the elements of an array, a view or a table of
-numbers, first to last. It is `for i in 0..length(depths)` with `d` standing
-for `depths[i]`: it is checked as that loop and compiles to the same code.
-The element is read and not written, and is a value (`T048`): to change an
-element, or to go over structs that hold arrays, count and write `depths[i]`.
+`for d in depths` reads values of an array, view or numeric table from first
+to last. It checks and compiles as `for i in 0..length(depths)` with `d` for
+`depths[i]`. Use the counted form for indices, writes or structs holding arrays.
 
 `bound N` sets the iteration limit (at most 2³² − 1). A counted loop ends by
 itself and needs none, unless its range allows more iterations than that, as
@@ -552,19 +543,17 @@ handles that case. Its `break` or `continue` targets the enclosing loop.
 
 #### Integers of 256 bits
 
-`u256` and `i256` are integers as the others are, with the same operators, built-ins and conversions. An author asks for
-them: an expression of smaller types never becomes one by itself. The whole product of two `u128` takes
-a place that says so, as in `let n: u256 = a * b`. `mul_wide` gives a `u256` or `i256` for two numbers of 128 bits.
-
-They have no vectors, and are not in shaders. A loop does not count in them, an enum is not
-numbered by them, and a fact in a `where` does not speak of them.
+`u256` and `i256` support integer operators, built-ins and conversions.
+Request this width explicitly. For the full product of two `u128` values,
+write `let n: u256 = a * b` or use `mul_wide`. Two `i128` operands give `i256`
+with `mul_wide`. This width excludes vectors, shaders, loop counters,
+enum representations and `where` facts.
 
 ### Built-ins
 
-Type names convert values. A vector type given a single number puts it in
-every lane, computed once: `fixed64x3(r)` is `(r, r, r)`, and `u32xN(seed)` fills
-the lanes of a function over lanes. Function calls never broadcast a scalar to a
-vector automatically.
+Type names convert values. A vector constructor evaluates a single argument
+once and fills every lane. `fixed64x3(r)` gives `(r, r, r)`. `u32xN(seed)`
+works for any lane count. Function calls never broadcast scalars implicitly.
 See [arithmetic](arithmetic.md) for numeric operations, including
 [`unit_vector`](arithmetic.md#vectors).
 Spell the wide operations `mul_wide`, `add_carry` and `sub_borrow`. `mul_wide` takes two integers of 64 or
@@ -592,9 +581,8 @@ For vectors the same three built-ins read all the lanes.
   so `sum(a * b)` rounds once, as `a.x * b.x + a.y * b.y` does.
 - `a == b` holds if every lane is equal, and `a != b` if any lane differs.
   `all(a == b)` says no more, and `puckc check --fix` shortens it.
-  Two structs compare so by their members. A single number stands for each lane, as in `v != 0`. The other comparisons
-  can be meant in two ways and say which: `all(a <= b)` holds if the
-  comparison holds in every lane, `any(a <= b)` if it holds in at least one.
+  Struct equality compares members. A scalar compares against every lane,
+  as in `v != 0`. For ordering, choose `all(a <= b)` or `any(a <= b)`.
 
 #### Constant tables
 
@@ -611,10 +599,10 @@ For vectors the same three built-ins read all the lanes.
   rows give views. Rows hold offsets and lengths until runtime. Number tables
   also read as views.
 
-Two views of the same element type are equal if they have as many elements and the same bytes: `keywords[i].text == w`.
-An array or a view of fixed length stands beside a view of any length too, on either side: with `stub: [u8; 32]` and
-`pinned: [u8]`, `m.stub == pinned` is false where `pinned` has another length. Two known lengths that differ are refused (`R011`).
-Their elements must allow [array equality](#6-arrays-and-references).
+Views of the same element type compare by length and bytes. Either operand
+can be an array or a fixed-length view. Two known lengths must match.
+A different runtime length gives `false` for `==`. Elements must allow
+[array equality](#6-arrays-and-references).
 
 Constants can call local simulation functions and imports whose
 [bodies travel](plan.md#1-products-and-their-keys). Each call allows
@@ -726,20 +714,18 @@ read as `map[y][x]`.
   may be text of exactly its length. A single value fills an array, as in
   `stock: [u8; 3] = 5`. The name of a constant table of the
   same shape starts the field with its elements. See [enum defaults](#10-exports-enums-and-flag-sets).
-- Assignment copies like-typed arrays, populations with their names, fixed-length views and structs
-  containing arrays, even through references. Embedded views prevent
-  copying. Equality also excludes floating-point numbers, vectors,
-  addresses and padding gaps.
-- `camps[i] = Camp()` gives a struct that holds arrays its start value where it
-  lies, without a copy beside it: members begin with their defaults, else
-  with zero, scripts in it stop, and names lead to nobody. Members can be given,
-  as in `Camp(gold = 9)`, and are worked out before anything is written.
-- One value fills an array, as in `camps = Camp()` or `grid = 0`.
-- `own = State()` starts the whole state over, and so does `state = State()` in
-  `tick`, `begin` and scripts, where the fields go by their own names. Scripts
-  stop, one that writes this itself at its next `wait`. Populations are emptied:
-  names from before lead to nobody. Fields can be given, as in
-  `state = State(round = round + 1)`. `begin` does not run again.
+- Assignment copies like-typed arrays, fixed-length views and structs
+  holding arrays, including through references. A top-level population
+  copies with its IDs. See [nested populations and migration](#populations).
+  Embedded views prevent copying. Whole comparisons also exclude floats,
+  vectors, addresses and padding outside enum storage.
+- `camps[i] = Camp(gold = 9)` evaluates arguments first, then resets the
+  struct in place. Omitted members take defaults or zero. Scripts stop and
+  IDs expire. One value fills an array, as in `camps = Camp()` or `grid = 0`.
+- `own = State()` resets state without running `begin` again. In `tick`,
+  `begin` and scripts use `state = State()`. Overrides like
+  `state = State(round = round + 1)` work too. Populations empty and old
+  IDs expire. Scripts stop, including the resetting script at its next `wait`.
 
 A parameter `w: World` of a struct that holds arrays reads it where it lies, without a copy, and `w: &World` can write
 it. A block handed to a function can take such a struct to read, too. A tick may pass a
@@ -770,8 +756,8 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 They compare, persist and refer to one member of one population in one world.
 A removed ID never resolves again, even in a reused slot. A slot retires
 after 2³² − 1 members. `id.slot` indexes a parallel array of the same capacity.
-Another module writes `Pond.fish.Id`. Questions clear IDs. Answers and world
-exports exclude them.
+Another module writes `Pond.fish.Id`. Questions clear IDs and cannot carry
+a variant whose payload requires one. Answers and world exports exclude IDs.
 
 **Order.** Add at the lowest free slot. Visit original members still alive at
 their turn, in slot order. Additions during iteration wait for another loop.
@@ -900,7 +886,8 @@ the same branch and iteration without repeating earlier tests.
 
 A first parameter `car: &Car` gives each car a script. Start, stop or inspect
 it on the receiver, as in `cars[i].ride(to = 1)` or `car.ride.ticks_left`.
-Array order determines execution. Each receiver draws its own random words.
+Array order determines execution. Each receiver uses `next_random` for
+[per-tick draws](arithmetic.md#4-random-draws).
 Replacing a struct stops its scripts. A copy resumes at the copied position.
 Keep these structs in arrays or populations of their module, outside optionals,
 enums, cross-world values and arrays inside members.
@@ -950,8 +937,10 @@ pays for the array in its CPU [budget](budget.md).
 
 #### Ask a function
 
-`export cast = Tide.cast` exposes a function taking `&State` first.
-Bind `port net from tide.cast` to `input net: Tide.cast`.
+`export cast = Tide.cast` exposes an exported function taking `&State` first
+and one `asker` parameter with a range starting at zero. Questions and answers
+use stored values without arrays or scripts. Bind `port net from tide.cast`
+to `input net: Tide.cast`.
 
 ```puck
 tick {
@@ -967,21 +956,22 @@ tick {
 | `net.question` | Last question sent. |
 | `net.answer` | Present only on arrival. For a `Card?` result unwrap twice to distinguish refusal from no delivery. |
 
-One port can ask for a function in a world. An array like `[Tide.cast; 40]`
-gives each slot an independent question. The receiver assigns each slot a
-lasting number in `asker in 0..160`. Local calls treat it as `u32`.
-Size the range for all known slots. Excess askers wait. In tests use
-`stack(Tide.cast)` passed by reference or `stack([Tide.cast; 40])` passed directly.
+Each world has at most one port per function. An array like `[Tide.cast; 40]`
+gives each slot an independent question and lasting asker number. A local
+call supplies the `asker` as `u32`. The checker requires room for every known
+slot. Extra askers at runtime wait. Each world has at most 65,535 asking
+slots and 65,535 answer rows. In tests pass `stack(Tide.cast)` by reference
+or `stack([Tide.cast; 40])` directly.
 
 The deciding world processes arrivals once before its modules tick, in a
 freshly drawn order. An immediate answer at equal rates arrives two ticks
 after sending. Never assume a fixed delay. Questions wait for absent or
-stopped worlds. Decided answers still arrive. Worlds save and recover together
-at one instant. See [port records](input.md#5-ports).
+stopped worlds. Decided answers still arrive. On resume the node
+[reconciles saved decisions](input.md#4-lease-and-checkpoint).
 
 #### Ask a script or start a world
 
-An exported script answers on return. Only other worlds may start it,
+Export only module scripts with a result. They answer on return. Only other worlds may start one,
 except in tests with `own.carry(who = 0, to = 3)` and `own.carry.answer`.
 It serves one asker at a time. A draw selects the next. Without `asker` only
 one slot can ask. Losing the current wait in an edit restarts the same
@@ -989,14 +979,15 @@ question and keeps earlier writes.
 
 `port duels from new duel.play` starts a separate world per question.
 Its exported function or script answers in its last tick. The caller waits
-for capacity (time, memory and world slots), then for the answer. Each child
+for [capacity](budget.md#5-node-pools-and-admission), then for the answer. Each child
 has its own state and [random sources](#random-draws). The same seed starts
 the same worlds. Children save with their caller. A failed tick leaves
 the question open until an edit resumes the world.
 
-A child can read its parent’s fields and start children of its own. It must
-return its answer to the parent instead of asking back. The child world
-definition never runs independently or binds through a port without `new`.
+At least one world must start on its own. A child can read an ancestor’s
+fields. Other worlds can name the child only through `new`. A child may ask
+only through `new` because a permanent row would outlive it. Return results
+to the parent through the original answer.
 See [the hall](../cases/hall.puck).
 
 #### Transfer and edits
@@ -1106,11 +1097,9 @@ skips the assignment and enters the block. Leave by `return`, `break` or `contin
 later statements. Only fallible expressions allow `else`. Returns, conditions and operands behind
 `and`, `or` or `then` require proof.
 
-`let _ = e` waits for no value, so it needs no `else` where `e` is an optional value or a `room`. What `e` reads
-still requires proof.
-
-A call that stands alone, `step(at = i) else { missed = true }`, takes the `else` in its place where a check of it fails. No
-name waits for a value there, so the block need not leave.
+`let _ = e` discards the result of an optional call or `room` without `else`.
+Reads inside `e` still need proof. A standalone call can handle failure
+without leaving the block, as in `step(at = i) else { missed = true }`.
 
 Before `else`, integers are [exact](#operators-and-loops). In `gold = gold + found - spent else { return }`,
 only the final result must fit the type of `gold`, and in `half(v = a * b)` the
@@ -1145,48 +1134,42 @@ lanes before comparing them.
   equality. An upper bound of `min(y, z)` implies both bounds.
 - A bound against a difference bounds the sum: `taken <= 4 - bag` gives
   `bag + taken <= 4`, also through `let space = 4 - bag` and `taken <= space`.
-- What lies under both sides of a `min` lies under it, what lies over both sides of a `max` over it, and `clamp(x, a, b)`
-  between `a` and `b`. So of `low = clamp(x, s.low, s.high)` and `high = clamp(y, low, s.high)` it is known that `low <= high`.
+- A common lower bound holds for `min` and a common upper bound for `max`.
+  `clamp(x, a, b)` lies between `a` and `b`.
 - `a + b` is at least `a` plus the lower limit of `b`. For nonnegative
   `b`, the slice `v[a..a + b]` has length `b`.
-- Relations add up, over sums of any number of names: `a + b <= n` and `n <= m`
-  give `a + b <= m`. They outlive a name in the middle that is written.
-- A relation between names that a loop writes holds in each turn and after the
-  loop if it holds before it and one turn leaves it standing, also where the
-  turn ends in `break` or `continue`.
+- Relations compose over sums of any length. `a + b <= n` and `n <= m` give
+  `a + b <= m` even after `n` changes.
+- A relation on loop variables holds during and after a loop if it holds
+  on entry and one iteration preserves it, including `break` and `continue`.
 - For `low <= high`, `low + (high - low) / 2` lies between the two, and below
   `high` if `low < high`. So does `(low + high) / 2` of nonnegative numbers.
 - For nonnegative `a` and `b`, `a / b`, `a % b`, `a >> n`, `a & b` and
   `a - b` are at most `a`. For positive `a`, `a / 2` is less.
   Also `a % b < b` and `(a & b) <= b`.
-  `max(a, b)` keeps any common upper bound. If `a` is below 2ⁿ,
-  `(a * b) >> n` is at most `b`, strictly less for positive `b`.
-- What a nonnegative number is divided by, taken as often again, stays
-  within it. With `let n = length(v) / 4`, `2 * n` and `4 * n` are at most the
-  length, as `length(v) / 16 * 16` is, and `n * 3 + i` is less for `i` below
-  `n`. So `k * 64 + 64 <= n` holds inside `for k in 0..n / 64`. The divisor
-  is a constant, and `n >> 2` divides by 4. The
-  [iteration limit](#operators-and-loops) is separate.
+  If `a` is below 2ⁿ, `(a * b) >> n` is at most `b`, strictly less for positive `b`.
+- For nonnegative `n` and positive constant `k`, `n / k * k <= n`.
+  Right shifts divide by powers of two. With `let m = length(v) / 4`,
+  `m * 3 + i` indexes `v` for `i` in `0..m`. Likewise `i * 64 + 64 <= n`
+  inside `for i in 0..n / 64`. The [iteration limit](#loops) is separate.
 - `let s = v[0..n]` gives `length(s) <= n`. A slice retains a length
   bound for a constant start or two offsets from one name (`v[n - 8..n]`).
 - The limits of `clamp` may move together, as in `clamp(y, mid - 4, mid + 4)`.
 - `wrap` and `sat` establish no relations. A `for` counter retains its
   original bounds only inside the loop.
 
-Bind references and fixed-length views only as parameters or inferred `let`
-bindings. A view can lie in a struct, and that struct in what another view
-shows, as deep as you like: `struct Level { rest: [u8] }` and
-`struct Room { levels: &[Level] }`. Views cannot occur in state, inputs,
-cells or foreign calls. [Constant text](#constant-tables) uses offsets.
+#### Borrowed storage
 
-A view must not outlive the buffer that it shows. A function’s buffers must
-not escape through a return, a store or another argument to the same call
-(`E011`), and what a block is given to read in its place ends with the block.
-Of a call the checker sees only the types. It takes the call to return, and to
-store wherever its arguments let it write, any view that it can reach through
-its arguments. With `struct List { items: &[Level] }`, a call
-`push(to = &list, rest = stack([u8; 64]))` is refused where `list` comes from
-the caller.
+Bind references and fixed-length views only as parameters or inferred `let`
+bindings. Structs and views can nest arbitrarily. Views cannot occur in
+state, inputs, cells or foreign calls. [Constant text](#constant-tables) uses offsets.
+
+A view cannot outlive its buffer. A block's in-place arguments expire with
+the block. A local buffer cannot escape through a return, a store or another
+argument. The checker assumes a call can return any reachable view or store
+it in any compatible writable argument. For `struct Level { rest: [u8] }`
+and `struct List { items: &[Level] }`, this rules out
+`push(to = &list, rest = stack([u8; 64]))` when `list` comes from the caller.
 
 `if let b = &brick[i]` and `match &key[k].at` bind a struct payload in place
 inside an array or behind a reference. The reference expires on any
@@ -1210,8 +1193,10 @@ and exported types’ members, variants and state fields. Backtick names
 must resolve locally, in an import or in the language. Use backticks for
 names containing underscores. Capitals are exempt.
 
-Any number of `property` and `example` blocks may follow a function, constant, `script`, `begin` or `tick`
-in any order, with a function’s `workload` blocks last.
+### Examples and properties
+
+Any number of `property` and `example` blocks may follow a function,
+constant, `script`, `begin` or `tick` in any order. Put `workload` blocks last.
 Each test runs alone. In an `example`, `property(...)` calls the nearest preceding
 `property` of the same declaration.
 
@@ -1221,8 +1206,7 @@ Use a `bool` function body. Each condition on its own line must hold.
 Continue a line inside brackets or before `and` or `or`.
 
 `stack(State)` and `stack(Keys.State)` initialize local and owner state.
-Initialization
-runs `begin` with inputs at rest unless it reads an owner or the example
+Initialization runs `begin` with inputs at rest unless it reads an owner or the example
 calls it explicitly. Call only this module’s `begin` and `tick`, passing
 `own` first and every owner input read. Omitted seat inputs are at rest.
 Number inputs read by these calls need defaults. Calls may reach concrete
@@ -1254,7 +1238,7 @@ products and build keys unchanged and allow live updates.
 
 ### What a function usually gets
 
-`workload [name](parameters) { ... }` describes real calls for
+`workload walking(parameters) { ... }` describes calls for
 [time estimates](budget.md#2-the-plans-budget-section). A seeded generator
 draws integers, fixed-point numbers, vectors and booleans uniformly in range,
 each parameter and lane independently.
@@ -1276,7 +1260,8 @@ workload(axis: fixed64x3 in -1..=1, turns: unit64 in -1..=1) {
   cannot use them as facts.
 - A `return` or a false condition draws another case. A block that rejects more
   than half its draws fails.
-- Each block is timed alone. A function with more than one block must name each.
+- Time each block separately. A single block can omit its name. Multiple
+  blocks on one function require distinct names.
 - A block is a claim about real calls: the law `usual/records` checks it against
   the worlds’ [recorded calls](budget.md#2-the-plans-budget-section). A block whose comment begins
   `Gallery model, not recorded` names the gallery code it rests on instead, and is held by reading.

@@ -183,7 +183,8 @@ inaccessible display as an unknown clock.
   or earlier as lag grows. Waiting for `n − 1` could delay the start of
   `n + 1`. With no clock use `n − 1`.
 
-**Sample time.** Allow 3 ms for publication. Count from the tick origin in
-units of 1/65,536 tick. [Slot](layout.md#10-present-blocks-and-snapshot-tags)
+**Sample time.** Subtract the tick origin and 3 ms of publication time from
+frame start. Clamp to zero. Convert to units of 1/65,536 tick at the world
+rate capped at 1,000 Hz. [Slot](layout.md#10-present-blocks-and-snapshot-tags)
 `t` holds ticks `t − 1` and `t` and serves times from `t` to `t + 1`.
 That extra tick of delay lets the frame interpolate between published states.
