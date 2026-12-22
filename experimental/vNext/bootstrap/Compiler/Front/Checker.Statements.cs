@@ -311,7 +311,7 @@ public sealed partial class Checker {
             ends = false;
         }
         said.Clear();
-        var gives = scripting?.Result ?? f.Result;
+        var gives = Returns;
         if (!flow.Dead && gives != Ty.None) {
             // A trailing expression call matching the return type is likely missing `return`.
             var fix = block.Nodes is [.., { Kind: SyntaxKind.Call or SyntaxKind.Value } lastCall]
@@ -950,7 +950,7 @@ public sealed partial class Checker {
             if (failing is null || ahead is null) {
                 Error("T048", value.Span, new($"`{value.Text}` may be gone") {
                     Help = "Use `if let`, or add an `else` branch that exits.",
-                }, StandAt(value.Span.End, $" else {{ return {Zero(current.Result)} }}"));
+                }, StandAt(value.Span.End, $" else {{ return {Zero(Returns)} }}"));
                 return null;
             }
             place = Met(place, value.Span);
@@ -960,7 +960,7 @@ public sealed partial class Checker {
             if (failing is null) {
                 Error("T032", value.Span, new("Optional `shown` value can be `none`") {
                     Help = "Use `if let`, or add an `else` branch that exits.",
-                }, StandAt(value.Span.End, $" else {{ return {Zero(current.Result)} }}"));
+                }, StandAt(value.Span.End, $" else {{ return {Zero(Returns)} }}"));
                 return null;
             }
             Fail(Present(name! with { Indices = place.Indices }));

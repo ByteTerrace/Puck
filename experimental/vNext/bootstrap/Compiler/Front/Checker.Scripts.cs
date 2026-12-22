@@ -222,6 +222,9 @@ public sealed partial class Checker {
         return false;
     }
 
+    /// <summary>What a <c>return</c> gives where the checker is now.</summary>
+    Ty Returns => scripting?.Result ?? current.Result;
+
     /// <summary>Checks a <c>wait</c>: what is written before the script stops there, and what is read when it goes on.</summary>
     void Wait(Syntax s, List<Statement> list, ref int guarded) {
         if (!CanWait(s) || s.Nodes.Count == 0) {
@@ -229,6 +232,10 @@ public sealed partial class Checker {
         }
         var script = scripting!;
         var number = script.Stands.FindIndex(w => w.Wait.Span.Start == s.Span.Start);
+        if (number < 0 && valuing is not null) {
+            Error("E015", s.Span, new("A script cannot wait inside a `match` that is a value") { Help = "Give the arms a local to assign to, and write the `match` as a statement." }, Stand(s.Span, ""));
+            return;
+        }
         if (number is < 0 or >= ScriptSymbol.Most) {
             Error("T010", s.Span, new($"Script `{script.Name}` exceeds the limit of {ScriptSymbol.Most} `wait` statements") { Help = "Split it into two scripts, of which one starts the other." }, Stand(s.Span, ""));
             return;

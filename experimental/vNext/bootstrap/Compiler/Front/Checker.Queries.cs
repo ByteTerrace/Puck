@@ -164,7 +164,7 @@ public sealed partial class Checker {
         var (outer, own, alone) = (valuing, before, entire == s.Span);
         var v = new Valuing(ends, want);
         (valuing, before) = (v, null);
-        var steps = Match(s, current.Result).ToList();
+        var steps = Match(s, Returns).ToList();
         var first = before ?? [];
         (valuing, before) = (outer, own);
         if (v.Into is null) return UnknownValue;

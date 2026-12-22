@@ -900,7 +900,7 @@ public sealed partial class Checker {
             var length = Text(Made(first)!.Value.Item2!.Value.Span);
             return Bad("R008", first.Span, new($"Stack buffer has no length limit that fits {MostRoom} bytes") {
                 Note = $"`{length}` can be {Said(some)}, and an element takes {stride} bytes. The buffer takes the room of its longest length, and only the part in use is cleared.",
-                Help = $"Limit the length first, as in `if {length} > 1024 {{ {Exit(current.Result)} }}`.",
+                Help = $"Limit the length first, as in `if {length} > 1024 {{ {Exit(Returns)} }}`.",
             }, Stand(s.Span, "0"));
         }
         if (bytes > MostRoom) {
