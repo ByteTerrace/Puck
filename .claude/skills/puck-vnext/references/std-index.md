@@ -47,7 +47,7 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 |---|---|---|
 | `rates.puck` | `Rate`, `Rate2`, `Rate3`, `AngularRate`, `step`, `step2`, `step3`, `step_angle` | Drift-free per-second motion across fixed ticks (keeps sub-step remainder). |
 | `springs.puck` | `Spring`, `follow` | Closed-form damped springs over 1–3 lanes. |
-| `chance.puck` | `philox`, `splitmix64`, `fnv`, `fnv_start`, `below`, `uniform`, `bernoulli`, `hash3`, `hash2` | Scaling a uniform draw (`next_random(sea)` or `random_at(sea, j)` from a `random` source), the Philox4x32-10 block, and 2D/3D lattice hashes. |
+| `chance.puck` | `philox`, `below`, `below_large`, `uniform`, `bernoulli` | Scaling a uniform draw (`next_random(sea)` or `random_at(sea, j)` from a `random` source) and the Philox4x32-10 block. |
 | `noise.puck` | `value_and_gradient`, `value`, `value_and_gradient3`, `value3` | Smooth 2D/3D value noise; ticks and shaders agree at corners. |
 
 ### Views, sorting, text, and raw bytes
@@ -84,6 +84,9 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 | Module | Exports | Use for |
 |---|---|---|
 | `hashes.puck` | `begin`, `mix`, `of_text` | The one hash by which tables find their keys, which the built-in `hash` calls for values. Not for files, states or proofs. |
+| `lattices.puck` | `hash2`, `hash3` | The same number for the same seed and point of a 2D or 3D grid, in up to four lanes. |
+| `trials.puck` | `splitmix64`, `fnv`, `fnv_start` | Numbers to make test cases from, and one number that stands for all results of a test. |
+| `elfhashes.puck` | `hash_of` | The hash of names that ELF prescribes. |
 | `xxh3.puck` | `Accumulators`, `Hasher`, `hash`, `begin`, `update`, `finish` | XXH3-128 for trusted inputs (state hashes). |
 | `fingerprints.puck` | `page`, `pages`, `page_of`, `begin`, `state` | The fingerprint of a world's state from the digests of its pages. For the compiler and the node. |
 | `sha256.puck` | `Hasher`, `compress`, `compress_software`, `compress_sha_ni`, `begin`, `update`, `finish`, `hash` | FIPS 180-4 SHA-256 with runtime SHA-instruction dispatch. |

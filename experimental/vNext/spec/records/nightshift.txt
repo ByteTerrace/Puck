@@ -225,7 +225,7 @@ Chance.below 0.44 a tick, 262 calls (draw, n) written n
   645076164, 11 ~ 7
   933159149, 11 ~ 7
   949902798, 11 ~ 7
-Chance.hash2'fixed64x1 43.09 a tick, 25856 calls (seed, x, y) written y
+Lattices.hash2'fixed64x1 43.09 a tick, 25856 calls (seed, x, y) written y
   1110897694, 0, 0 × 1
   1110897694, 1, 0 × 1
   1110897694, 10, 0 × 1
