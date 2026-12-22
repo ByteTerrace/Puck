@@ -239,6 +239,25 @@ export flags Writes: u8 {
   all = 64
 }
 
+/// A way to give a [Row] its operands: what each may be, and where each goes.
+export struct Taken {
+  /// Four bits for each of three operands: a general register (1), a vector register (2), memory (4), or none at all
+  /// (8).
+  accepts: u16 = 0
+  /// Which operand goes in the reg field of ModR/M, in the r/m field and in that of VEX: 0 to 2, or 3 for none.
+  reg: u8 in 0..=3 = 3
+  rm: u8 in 0..=3 = 3
+  first: u8 in 0..=3 = 3
+  bytes: u8 = 0        /// A bit for each operand that is the low byte of a register.
+}
+
+/// What number a [Row] ends with.
+export enum Numbered: u8 {
+  no = 0
+  any = 1
+  small = 2            /// One with a sign that a byte holds.
+}
+
 /// One line of the table.
 export struct Row {
   name: u128           /// Its letters, the first one in the low byte.
@@ -253,6 +272,12 @@ export struct Row {
   size: u8             /// The width of the operand that can be memory, or of the one in the opcode.
   forms: Forms
   writes: Writes
+  numbered: Numbered
+  sizes: u8            /// The sizes in bytes that it works on, each a power of two, as one mask.
+  last: u8             /// The last row of the same name.
+  taken: Taken         /// The operands as the line says,
+  /// and without the register that VEX names, where that may be left out: it is the first operand then.
+  shorter: Taken
 }
 
 /// In place of what stands in the reg field: the member of a family, or a register.
@@ -280,6 +305,58 @@ export positional fn letters(text: [u8]) -> u128 {
   return all
 }
 
+// How the row [r] takes its operands, or if [shorter], without the one that VEX names. Then that has to be there.
+positional fn taken_by(r: Row, shorter: bool) -> Taken {
+  var t = Taken()
+  var count: u32 in 0..=4 = 0
+  var left = not shorter
+  for k in 0..4 {
+    let field = (r.operands >> (16 * k)) & 0xFF
+    let width = (r.operands >> (16 * k + 8)) & 0xFF
+    let own = min(count, 2)
+    if field == 'v' and k < 2 and shorter {
+      left = true
+      t.first = 0
+      continue
+    }
+    if field == 'r' {
+      t.reg = own
+    } else if field == 'v' {
+      t.first = own
+    } else if field == 'm' or field == 'o' {
+      t.rm = own
+    } else {
+      continue
+    }
+    let kinds: u16 = (if width > '9' then 2 else 1) | (if field == 'm' then 4 else 0)
+    t.accepts = t.accepts | (kinds << (4 * own))
+    if width == '1' { t.bytes = t.bytes | (1u8 << own) }
+    count = min(count + 1, 3)
+  }
+  for k in count..3 { t.accepts = t.accepts | (8u16 << (4 * k)) }
+  return if left then t else Taken()
+}
+
+// The sizes that [r] works on. Vectors of 32 and 64 bytes need a form for them, and one with EVEX has every length.
+positional fn sizes_of(r: Row) -> u8 {
+  if r.size == 0 or r.size == '0' { return 4 | 8 }
+  if r.size <= '9' { return r.size & 15 }
+  return 31 | (if r.forms & (.whole | .evex) != .none then 32 else 0) | (if r.forms & .evex != .none then 64 else 0)
+}
+
+// Line [i] as a row.
+positional fn row_at(i: u32) -> Row {
+  var r = row(lines[i] else "")
+  r.taken = r.taken_by(false)
+  r.shorter = r.taken_by(true)
+  r.sizes = r.sizes_of()
+  for k in i..length(lines) {
+    if letters(column(lines[k], 0)) != r.name { break }
+    r.last = wrap(k)
+  }
+  return r
+}
+
 // What a line says.
 positional fn row(line: [u8]) -> Row {
   let name = column(line, 0)
@@ -296,6 +373,11 @@ positional fn row(line: [u8]) -> Row {
     size = 0,
     forms = .none,
     writes = .none,
+    numbered = .no,
+    sizes = 0,
+    last = 0,
+    taken = Taken(),
+    shorter = Taken(),
   )
   for i in 0..length(name) {
     if name[i] == '$' { r.members = if (name[i + 1] else ' ') == 'c' then 16 else 8 }
@@ -309,6 +391,7 @@ positional fn row(line: [u8]) -> Row {
     let width = if after == ',' then 0 else after
     r.operands = r.operands | ((field | (u64(width) << 8)) << place)
     if field == 'i' or field == 'u' or field == 't' { r.number = sat(width - '0') }
+    if field == 'i' or field == 'u' { r.numbered = if field == 'i' and width == '1' then .small else .any }
     if field == 'm' or field == 'o' { r.size = width }
     if width == 0 or width == '0' { r.forms = r.forms | .either }
     if field == 'r' or field == 'm' { r.forms = r.forms | .fields }
@@ -391,7 +474,7 @@ export positional fn is_wide(r: Row, evex: bool) -> bool {
 }
 
 /// The table.
-export const rows: [Row] = [for i in 0..length(lines) { row(lines[i]) }]
+export const rows: [Row] = [for i in 0..length(lines) { row_at(i) }]
 
 // The members of the families in the names of the table, each family behind its letter.
 const members = [

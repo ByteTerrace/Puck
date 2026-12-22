@@ -92,49 +92,38 @@ struct Fields {
   memory: bool = false
 }
 
-// Puts the operands of [n] in the fields of [r], or returns `none` if they do not fit.
-positional fn fit(r: Instructions.Row, n: Note) -> Fields? {
-  if (if r.size == 0 or r.size == '0' then n.size != 4 and n.size != 8 else r.size <= '9' and r.size & 15 != n.size) {
-    return none
-  }
-  // Vectors of 32 and 64 bytes need a form for them. One with EVEX has every length.
-  if n.size > 16 and r.forms & (if n.size == 32 then .whole | .evex else .evex) == .none { return none }
-  var f = Fields()
-  var taken: u8 in 0..=4 = 0
-  var numbered = false
-  for k in 0..4 {
-    let field = u8((r.operands >> (16 * k)) & 0xFF)
-    let width = u8((r.operands >> (16 * k + 8)) & 0xFF)
-    if field == 0 { break }
-    if field == 't' or field == 'c' or field == 'z' { continue }
-    if field == 'i' or field == 'u' {
-      if not n.numbered or (field == 'i' and width == '1' and n.size > 1 and not is_small(n.number)) { return none }
-      numbered = true
-      continue
-    }
-    if field == 'v' and k < 2 {
-      f.first = n.a & 15
-      // It may be left out where it is the first operand.
-      if n.count < taken + 2 { continue }
-      f.apart = n.a != n.b
-    }
-    let own = if taken == 0 then n.a else if taken == 1 then n.b else n.c
-    if taken >= n.count or (if own == memory then field != 'm' else (own >= 16) != (width > '9')) { return none }
-    taken = min(taken + 1, 4)
-    if field == 'r' { f.reg = own & 15 } else if field == 'v' { f.first = own & 15 } else { f.rm = own & 15 }
-    if own == memory { f.memory = true }
-    if width == '1' and own >= 4 and own < 8 { f.low = true }
-  }
-  return if taken == n.count and numbered == n.numbered then f else none
+// What each operand of [n] is, as [Instructions.Taken] says it.
+positional fn kinds_of(n: Note) -> u16 { return kind_of(n, 0, n.a) | kind_of(n, 1, n.b) | kind_of(n, 2, n.c) }
+
+positional fn kind_of(n: Note, k: u8 in 0..3, own: u8) -> u16 {
+  return (if k >= n.count then 8u16 else if own == memory then 4 else if own >= 16 then 2 else 1) << (4 * k)
+}
+
+// Puts the operands of [n], which are of the [kinds], in the fields of [r], or returns `none` if they do not fit.
+positional fn fit(r: Instructions.Row, n: Note, kinds: u16) -> Fields? {
+  if n.size & r.sizes == 0 or (r.numbered != .no) != n.numbered { return none }
+  if r.numbered == .small and n.size > 1 and not is_small(n.number) { return none }
+  let all = kinds & ~r.taken.accepts == 0
+  if not all and kinds & ~r.shorter.accepts != 0 { return none }
+  let t = if all then r.taken else r.shorter
+  let own = n.a | (u32(n.b) << 8) | (u32(n.c) << 16)
+  return Fields(
+    reg = u8((own >> (8 * t.reg)) & 15),
+    rm = u8((own >> (8 * t.rm)) & 15),
+    first = u8((own >> (8 * t.first)) & 15),
+    low = t.bytes != 0 and any(for k in 0..3 { (t.bytes >> k) & 1 == 1 and ((own >> (8 * k)) & 0xFF) >> 2 == 1 }),
+    apart = all and r.shorter.accepts != 0 and n.a != n.b,
+    memory = kinds & 0x444 != 0,
+  )
 }
 
 /// Whether there is an instruction for [n].
 export positional fn fits(n: Note) -> bool {
+  let kinds = kinds_of(n)
   let first = Instructions.rows[n.row] else { return false }
-  for i in n.row..length(Instructions.rows) bound length(Instructions.rows) {
-    let r = Instructions.rows[i]
-    if r.name != first.name { return false }
-    if fit(r, n) != none { return true }
+  for i in n.row..=first.last {
+    let r = Instructions.rows[i] else { return false }
+    if fit(r, n, kinds) != none { return true }
   }
   return false
 }
@@ -232,11 +221,11 @@ struct Left {
 // Writes [n] as the first row of its name that it fits, and notes what that leaves behind. Returns where the distance to
 // what lies beside the code begins, or `none` if it fits no row.
 positional fn put_note(t: &Tape, left: &Left, n: Note, vexed: bool) -> u32? {
+  let kinds = kinds_of(n)
   let first = Instructions.rows[n.row] else { return none }
-  for i in n.row..length(Instructions.rows) bound length(Instructions.rows) {
-    let r = Instructions.rows[i]
-    if r.name != first.name { return none }
-    let f = fit(r, n) else { continue }
+  for i in n.row..=first.last {
+    let r = Instructions.rows[i] else { return none }
+    let f = fit(r, n, kinds) else { continue }
     left.holding = left.holding & ~r.written(n.member, f.reg, f.rm, f.first, f.memory)
     // What follows a jump or a return is reached through a label alone.
     if n.row == ret { left.holding = 0 }
@@ -449,7 +438,7 @@ positional fn comes_back(i: u8, registers: u32, how: u32, disp: i32) -> bool {
     if n.count == 0 { n.a = own } else if n.count == 1 { n.b = own } else { n.c = own }
     sat(n.count += 1)
   }
-  let f = fit(r, n) else { return false }
+  let f = fit(r, n, kinds_of(n)) else { return false }
   let t = stack(Tape)
   let to = stack([u8; 16])
   t.to = to
