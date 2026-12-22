@@ -113,17 +113,17 @@ export positional fn goals(c: &Checking.Checking, node: u32, type: u32) -> [Goal
 
 // ---- A `match` that is a value
 
-/// The `match` that is all of the value of the statement [node], or [nowhere].
+/// The `match` that is all of the value of the statement [node], or the block for where that is none, or [nowhere].
 export positional fn value_of(c: &Checking.Checking, node: u32) -> u32 {
   let kind = c.kind(node)
   if kind != .Let and kind != .Var and kind != .Assign and kind != .Return { return nowhere }
   let last = c.part(node, max(c.count(node), 1) - 1)
-  return if c.kind(last) == .Match then last else nowhere
+  return if c.kind(last) == .Match or c.kind(last) == .Block then last else nowhere
 }
 
 /// Whether [at] is the last statement of an arm of the `match` [node], whose value that arm has.
 export positional fn is_end(c: &Checking.Checking, node: u32, at: u32) -> bool {
-  if c.kind(at) != .Value { return false }
+  if c.kind(at) != .Value or c.kind(node) != .Match { return false }
   var part = c.after(node, c.first(node))
   while part != nowhere bound nowhere {
     if last_of(&c, part) == at { return true }

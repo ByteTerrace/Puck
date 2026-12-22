@@ -238,6 +238,9 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
         else 0
     made.variants = variants(&c, row.is.parts)
     made.retired = variants(&c, row.is.retired)
+  } else if row.is.form == .maybe {
+    made.form = .optional
+    made.of = type(&c, &f, row.is.of)
   } else {
     c.stop("exported types of another kind", 0)
   }

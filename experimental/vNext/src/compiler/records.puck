@@ -44,6 +44,9 @@ positional fn gather(c: &Checking.Checking, type: u32) depth Checking.most_neste
     for one in c.members(type) { gather(&c, one.type) }
   } else if is.form == .plain {
     c.kept.push(&c.numbers, said(&c, type))
+  } else if is.form == .maybe {
+    gather(&c, is.of)
+    c.kept.push(&c.numbers, Checking.Said(type = c.plain(.bool), kind = .bool, limits = Bounds.full(.bool)))
   } else {
     let types = &c.types[0] else { return }
     for one in types.leaves(c.row(type).leaves) {
@@ -175,6 +178,11 @@ export positional fn equal(c: &Checking.Checking, a: Checking.Found, b: Checking
   // Nothing is known of an answer that took work which only its own code may do.
   same.fresh = same.fresh and is_eager(&c, one) and is_eager(&c, two)
   return same
+}
+
+/// Whether each number that [found] is may be worked out where [Draft.hoist] puts it.
+export positional fn is_early(c: &Checking.Checking, found: Checking.Found) -> bool {
+  return not any(for nth in 0..count(found) { leaf(&c, found, nth).ease == .asked })
 }
 
 /// Whether each number that [found] is may be worked out where nobody asked for it.

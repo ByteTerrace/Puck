@@ -198,7 +198,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     } else if kind == .Depth or kind == .Bound or kind == .Where or kind == .Fact {
       c.stop(Expressions.not_yet(kind), part)
     } else if kind != .Block {
-      own.gives = Expressions.said(&c, part)
+      own.gives = Expressions.given(&c, part)
       Records.shades(&c, at, own.gives.type)
       if own.is_exported { Structs.shown(&c, own.gives.type, part) }
     }

@@ -8,6 +8,8 @@
 module Enums
 import Bounds
 import Checking
+import Kinds
+import Numbers
 import Operators
 import Pir
 import Records
@@ -88,11 +90,113 @@ export positional fn converted(c: &Checking.Checking, type: u32, found: Checking
   let range = c.range(found)
   let all = c.variants(type)
   let trips = if range.is_empty() then length(all) else sat(range.high - range.low)
-  if trips >= length(all) or not names_all(&c, type, range) {
+  if trips >= length(all) or not names_all(&c, type, range) { return perhaps(&c, type, found, range, node) }
+  return made(&c, type, apart(&c, Operators.into(&c, found, is.kind), range))
+}
+
+// The variant of [type] that [number] names, or none.
+positional fn perhaps(
+  c: &Checking.Checking,
+  type: u32,
+  number: Checking.Found,
+  range: Bounds.Range,
+  node: u32,
+) -> Checking.Found {
+  let kind = c.row(type).is.kind
+  let full = Bounds.full(kind)
+  var found = number
+  // What only its own code may work out is put into a variable. Another operator is written for each question, which
+  // is not done yet, and neither is a number that has to be proved again for each.
+  if found.gives == .value and found.ease == .asked {
+    let _ = c.draft.constant(found.kind, 0, c.labels.c)
+    found.fresh = false
+  }
+  if found.gives != .value or found.fresh or (range.within(full) and found.kind != kind) {
     c.stop("optional values", node)
     return found
   }
-  return made(&c, type, apart(&c, Operators.into(&c, found, is.kind), range))
+  let from = c.parts.count
+  var there = Checking.Found()
+  if range.within(full) {
+    let one = Operators.into(&c, found, kind)
+    c.kept.push(&c.parts, apart(&c, one, range))
+    there = names_one(&c, type, one, false, node)
+  } else {
+    c.kept.push(&c.parts, apart(&c, Operators.convert(&c, .wrap, again(&c, found), kind, full), full))
+    if range.high > full.high { there = beyond(&c, .at_most, found, full.high, node) }
+    let above = if range.low < full.low then beyond(&c, .at_least, found, full.low, node) else Checking.Found()
+    let named = names_one(&c, type, found, true, node)
+    let both = if above.gives == .nothing then named else Numbers.joined(&c, .bits_and, above, named)
+    there = if there.gives == .nothing then both else Numbers.joined(&c, .bits_and, there, both)
+  }
+  if not c.goes_on() { return Checking.Found() }
+  c.kept.push(&c.parts, apart(&c, there, Bounds.full(.bool)))
+  return Records.made(&c, c.entered(Types.Type(form = .maybe, of = type)), from)
+}
+
+positional fn beyond(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  found: Checking.Found,
+  limit: i256,
+  node: u32,
+) -> Checking.Found {
+  return Numbers.compared(&c, op, again(&c, found), c.number(found.kind, limit, c.draft.here()), node)
+}
+
+// [found] behind all code that is there.
+positional fn again(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  var own = found
+  own.after = c.draft.here()
+  return own
+}
+
+// Whether the number [found], or if it [is_wide] the low bits of it, names a variant of [type]: a question for each run
+// of numbers that follow each other.
+positional fn names_one(
+  c: &Checking.Checking,
+  type: u32,
+  found: Checking.Found,
+  is_wide: bool,
+  node: u32,
+) -> Checking.Found {
+  let kind = c.row(type).is.kind
+  let full = Bounds.full(kind)
+  let all = c.variants(type)
+  var made = Checking.Found()
+  var at: u32 = 0
+  while at < length(all) bound nowhere {
+    let low = c.limit_of(all[at].number)
+    var high = low
+    wrap(at += 1)
+    while at < length(all) and c.limit_of(all[at].number) == high + 1 bound nowhere {
+      wrap(high += 1)
+      wrap(at += 1)
+    }
+    var own = Checking.Found()
+    if low == high or low == full.low or high == full.high {
+      let op: Pir.Op = if low == high then .equal else if low == full.low then .at_most else .at_least
+      own = asked(&c, op, found, if op == .at_most then high else low, kind, is_wide, node)
+    } else {
+      let above = asked(&c, .at_least, found, low, kind, is_wide, node)
+      own = Numbers.joined(&c, .bits_and, above, asked(&c, .at_most, found, high, kind, is_wide, node))
+    }
+    made = if made.gives == .nothing then own else Numbers.joined(&c, .bits_or, made, own)
+  }
+  return made
+}
+
+positional fn asked(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  found: Checking.Found,
+  to: i256,
+  kind: Kinds.Kind,
+  is_wide: bool,
+  node: u32,
+) -> Checking.Found {
+  let one = if is_wide then Operators.convert(&c, .wrap, again(&c, found), kind, Bounds.full(kind)) else found
+  return beyond(&c, op, one, to, node)
 }
 
 // Whether each number in [range], which are no more than there are variants, names one of [type].

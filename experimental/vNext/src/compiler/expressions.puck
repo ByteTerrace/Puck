@@ -15,6 +15,7 @@ import Numbers
 import Pir
 import Records
 import Operators
+import Optionals
 import Sha256
 import Types
 import Views
@@ -52,6 +53,7 @@ positional fn nested(
   if kind == .Binary { return binary(&c, node, want) }
   if kind == .Conditional { return conditional(&c, node, want) }
   if kind == .Invoke { return invoke(&c, node, want) }
+  if kind == .Instead { return instead(&c, node, want) }
   return never(&c, not_yet(kind), node)
 }
 
@@ -61,7 +63,6 @@ struct Later { kind: Grammar.SyntaxKind what: [u8] }
 const later: [Later] = [
   Later(kind = .Group, what = "vectors"),
   Later(kind = .Text, what = "text"),
-  Later(kind = .Instead, what = "a value with `else`"),
   Later(kind = .Select, what = "members"),
   Later(kind = .Element, what = "elements"),
   Later(kind = .Part, what = "elements"),
@@ -246,6 +247,13 @@ export positional fn said(c: &Checking.Checking, node: u32) -> Checking.Said {
   return Checking.Said(type = c.entered(own), kind = kind, limits = limits)
 }
 
+/// The type that [node] says a function gives.
+export positional fn given(c: &Checking.Checking, node: u32) -> Checking.Said {
+  if c.kind(node) != .MaybeType { return said(&c, node) }
+  let of = said(&c, c.part(node, 0))
+  return if c.goes_on() then Checking.Said(type = Optionals.type_of(&c, of.type)) else of
+}
+
 // The limits that a type of [kind] says at [node].
 positional fn ends(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> Bounds.Range {
   let low = Numbers.settled(&c, expression(&c, c.part(node, 1), Checking.Want()), kind, node)
@@ -397,9 +405,17 @@ export positional fn pair(
 
 positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32, node: u32) -> Checking.Found {
   var want = Checking.Want(exact = true, several = op == .equal or op == .unequal)
+  if want.several and Optionals.is_none(&c, ungrouped(&c, right)) {
+    let found = strict(&c, left, Checking.Want(several = true))
+    if not c.goes_on() { return found }
+    if not Optionals.is_one(&c, found.type) { return never(&c, "not proved: a value that may be none", node) }
+    let there = Optionals.kept(&c, Optionals.opened(&c, found).there)
+    return if op == .unequal then there else Numbers.joined(&c, .complement, there, Checking.Found())
+  }
   // A variant without the name of its enum is one of the type on the other side.
   let is_turned = c.kind(ungrouped(&c, left)) == .Dotted
   let one = expression(&c, if is_turned then right else left, want)
+  if one.gives == .parts and Optionals.is_one(&c, one.type) { return maybe_equal(&c, op, one, right, node) }
   if one.gives == .parts {
     let two = fitted(&c, if is_turned then left else right, Checking.Said(type = one.type))
     if not c.goes_on() { return Checking.Found() }
@@ -419,6 +435,33 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   if Numbers.is_bare(one) and Numbers.is_bare(two) { return never(&c, "formulas", node) }
   let paired = pair(&c, one, two, true, node)
   return Numbers.compared(&c, op, paired.a, paired.b, node)
+}
+
+// Whether [found], which may be none, is what [right] gives, or not: it has to be one for that.
+positional fn maybe_equal(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  found: Checking.Found,
+  right: u32,
+  node: u32,
+) -> Checking.Found {
+  let own = Optionals.opened(&c, found)
+  let of = own.value
+  let two = expression(&c, right, beside(Checking.Want(exact = true, several = of.gives == .parts), of))
+  if not c.goes_on() { return Checking.Found() }
+  if two.ease == .asked or (of.gives == .parts and not Enums.is_choice(&c, of.type)) {
+    return never(&c, "comparisons of optional values", node)
+  }
+  var same = Checking.Found()
+  if of.gives == .parts {
+    if not Records.are_alike(&c, two, of.type) { return never(&c, "not proved: operands of one type", node) }
+    same = Records.compared(&c, .equal, of, two)
+  } else {
+    let paired = pair(&c, of, two, true, node)
+    same = Numbers.compared(&c, .equal, paired.a, paired.b, node)
+  }
+  let both = Optionals.kept(&c, Numbers.joined(&c, .bits_and, own.there, same))
+  return if op == .equal then both else Numbers.joined(&c, .complement, both, Checking.Found())
 }
 
 /// What the condition [node] gives.
@@ -500,6 +543,7 @@ positional fn conditional(c: &Checking.Checking, node: u32, want: Checking.Want)
   let _ = c.learned.leave(&c.draft, mark)
   if a.gives == .parts or b.gives == .parts {
     if not c.goes_on() { return Checking.Found() }
+    if Optionals.is_one(&c, a.type) { return never(&c, "optional values", node) }
     if not Records.are_alike(&c, a, b.type) { return never(&c, "not proved: operands of one type", node) }
     return Records.choice(&c, ask, a, b, yes, no, if by_data(&c, ask, false) then .guessed else .learnt)
   }
@@ -1057,13 +1101,110 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
   if to.kind.is_integer() and is_wrap(&c, inner) {
     return Numbers.placed(&c, wrapped(&c, argument(&c, inner, 0), to.kind, inner), to, node)
   }
+  if Optionals.is_one(&c, to.type) {
+    return optional(&c, inner, to) else never(&c, "expressions that are nested too deeply", node)
+  }
   if to.kind == .none {
     let found = expression(&c, node, Checking.Want(type = to.type, several = true))
     if not c.goes_on() or (found.gives == .parts and Records.are_alike(&c, found, to.type)) { return found }
     return never(&c, "not proved: a value of the type of its place", node)
   }
   let want = Checking.Want(type = to.type, kind = to.kind, exact = to.kind.is_integer())
-  return Numbers.placed(&c, expression(&c, node, want), to, node)
+  let found = expression(&c, node, want)
+  if c.kind(inner) == .Instead and c.goes_on() and not is_same(&c, found.type, to.type) {
+    return never(&c, "a value with `else` in a place of another type", node)
+  }
+  return Numbers.placed(&c, found, to, node)
+}
+
+// What [node] gives in a place of the optional type [to].
+positional fn optional(
+  c: &Checking.Checking,
+  node: u32,
+  to: Checking.Said,
+) -> Checking.Found depth Checking.most_nested bound Views.most {
+  if Optionals.is_none(&c, node) { return Optionals.nothing(&c, to.type) }
+  let of = Optionals.inner(&c, to.type)
+  if c.kind(node) == .Conditional {
+    let a = ungrouped(&c, c.part(node, 1))
+    let b = ungrouped(&c, c.part(node, 2))
+    let spare: u32 = if Optionals.is_none(&c, a) then 1 else if Optionals.is_none(&c, b) then 2 else 0
+    if spare != 0 { return perhaps(&c, node, a, b, spare, to) }
+  }
+  if c.kind(node) == .Invoke and c.kind(c.part(node, 0)) == .Name {
+    let what = c.meaning(c.name(c.word(node, 0)))
+    let is_number = what.means == .type and Enums.is_choice(&c, of.type)
+    let gives = (c.functions.get(what.at) else Checking.Function(outside = "")).gives
+    if is_number or (what.means == .function and Optionals.is_one(&c, gives.type)) {
+      let found = strict(&c, node, Checking.Want(type = of.type, several = true))
+      if not c.goes_on() or found.type == to.type { return found }
+      if found.type != of.type { return never(&c, "not proved: a value of the type of its place", node) }
+      return Optionals.some(&c, to.type, found)
+    }
+  }
+  let found = strict_fitted(&c, node, of)
+  return if c.goes_on() then Optionals.some(&c, to.type, found) else found
+}
+
+// The choice of the condition of [node] between [first] and [second], one of which, by [spare], is none.
+positional fn perhaps(
+  c: &Checking.Checking,
+  node: u32,
+  first: u32,
+  second: u32,
+  spare: u32,
+  to: Checking.Said,
+) -> Checking.Found {
+  let ask = Operators.held(&c, condition(&c, c.part(node, 0)))
+  if not c.goes_on() { return ask }
+  let mark = c.learned.mark()
+  learn(&c, ask, true)
+  let was = c.draft.open()
+  let a = strict_fitted(&c, first, to)
+  Records.reach(&c, a)
+  let yes = c.draft.shut(was)
+  let _ = c.learned.leave(&c.draft, mark)
+  learn(&c, ask, false)
+  let _ = c.draft.open()
+  let b = strict_fitted(&c, second, to)
+  Records.reach(&c, b)
+  let no = c.draft.shut(was)
+  let _ = c.learned.leave(&c.draft, mark)
+  if not c.goes_on() { return Checking.Found() }
+  let one = Records.leaf(&c, if spare == 1 then b else a, 0)
+  if Records.count(a) != 2 or Enums.is_choice(&c, Optionals.inner(&c, to.type).type) or one.gives != .value {
+    return never(&c, "optional values", node)
+  }
+  return Optionals.choice(&c, ask, a, b, yes, no, spare, if by_data(&c, ask, false) then .guessed else .learnt)
+}
+
+positional fn is_same(c: &Checking.Checking, a: u32, b: u32) -> bool { return c.row(a).same == c.row(b).same }
+
+// `x else y`: what the first is, or the second where that is none.
+positional fn instead(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
+  let found = strict(&c, c.part(node, 0), Checking.Want(several = true))
+  if not c.goes_on() { return found }
+  if not Optionals.is_one(&c, found.type) { return never(&c, "a value with `else`", node) }
+  let own = Optionals.opened(&c, found)
+  let to = Optionals.inner(&c, found.type)
+  if want.type != 0 and (want.kind != to.kind or (want.kind == .none and not is_same(&c, want.type, to.type))) {
+    return never(&c, "a value with `else` in a place of another type", node)
+  }
+  let was = c.draft.open()
+  let yes = c.draft.shut(was)
+  let mark = c.learned.mark()
+  let _ = c.draft.open()
+  var other = strict_fitted(&c, c.part(node, 1), to)
+  other.range = c.range(other)
+  Records.reach(&c, other)
+  let no = c.draft.shut(was)
+  let _ = c.learned.leave(&c.draft, mark)
+  if not c.goes_on() { return Checking.Found() }
+  if other.gives == .parts {
+    return Optionals.kept(&c, Records.choice(&c, own.there, own.value, other, yes, no, .guessed))
+  }
+  let one = choice(&c, own.there, own.value, other, yes, no, Checking.Want(type = to.type, kind = to.kind), node)
+  return Optionals.kept(&c, one)
 }
 
 // ---- Text
