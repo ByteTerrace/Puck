@@ -95,11 +95,16 @@ export positional fn work(c: &Checking.Checking, made: Made, a: Checking.Found, 
 /// The type [kind] for [a], which it holds. A sum of narrow numbers is worked out in the wider type instead, since a
 /// register holds its operands already.
 export positional fn into(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) -> Checking.Found {
-  if a.kind == kind or not c.goes_on() { return a }
-  if width(kind) > width(a.kind) and is_cut(&c, a, kind) {
+  if a.kind != kind and c.goes_on() and width(kind) > width(a.kind) and is_cut(&c, a, kind) {
     c.stop(.type_of_a_wrap, 0)
-    return a
   }
+  return as_index(&c, a, kind)
+}
+
+/// The same for an index or a length, which is what it is in whatever type: `items[wrap(at + 1)]` has the number that
+/// the `wrap` gives, and no type is written there that it could be taken for.
+export positional fn as_index(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) -> Checking.Found {
+  if a.kind == kind or not c.goes_on() { return a }
   if a.gives == .number { return c.number(kind, a.range.low, a.after) }
   if a.gives != .value { return a }
   if a.fresh and is_narrow(&c, a.value, kind) {
