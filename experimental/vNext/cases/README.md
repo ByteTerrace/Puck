@@ -56,7 +56,11 @@ is. Another is a part of one: each of its paragraphs has to read as module items
 | `given.puck` | constants worked out from a table and a block, and a missing answer beside a value | constants, behaviour, optional values |
 | `until.puck` | a cast of four pulses that a stagger ends at once, and one that its own time ends | `until` in scripts, with a condition and with a time |
 | `shore.puck` | a harbor that asks how many boats, how much cargo, whether any, whether all, the least and the most | queries over populations and ranges |
+| `kinds.puck` | the price of each kind of unit and the area of a shape | `match` as a value |
 | `walks.puck` | soundings of a channel walked one by one, in loops and in queries | a loop over the elements of an array, a view and a table |
 | `vault.puck` | coins in three places that never add up to more or less, moved with two writes | what a state says of its fields |
 | `arms.puck` | an answer that may be missing, chosen in one line with `none` on one side | optional results, `if ... then ... else` |
+| `brims.puck` | a difference at the brim of 128 bits, right at every edge | exact arithmetic whose operands and result meet in no one type |
 | `midpoint.puck` | the middle of two indices of a view, `(from + to) / 2` | ranges of a sum |
+| `crews.puck` | camps whose units heal, each by a script of its own | a population in a struct whose members have scripts |
+| `herds.puck` | herds whose moths roam and leave by their own names | a script that takes the name of a member of a population in a struct |

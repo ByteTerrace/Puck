@@ -146,6 +146,20 @@ public static class PrintLaws {
             || !listed.Any(l => l.StartsWith("\nsrc/std/bits.puck:", StringComparison.Ordinal)) || listed.Any(l => System.Text.RegularExpressions.Regex.IsMatch(l, "^  [0-9a-f]{4}  \\("))) {
             wrong.Add($"puckc ask Bits.spread2 --code lists:\n{string.Join("\n", listed)}");
         }
+        // A number in the code that a constant of the function is worth carries the constant's name and formula, and no other line does.
+        var known = new List<string>();
+        Compiler.CodeListing.Say(Paths.Root, "Aliases.offset", false, known.Add, [Path.Combine(Paths.Root, "cases", "aliases.puck")]);
+        var numbered = known.Where(l => System.Text.RegularExpressions.Regex.IsMatch(l, @"^  [0-9a-f]{4}  ")).ToList();
+        if (numbered.Count(l => l.EndsWith("  ; in_page = page - 1", StringComparison.Ordinal)) != 1 || numbered.Any(l => l.Contains(" ; ", StringComparison.Ordinal) != System.Text.RegularExpressions.Regex.IsMatch(l, @"\b(4095|0xfff)\b"))) {
+            wrong.Add($"puckc ask Aliases.offset --code names `in_page` beside the instruction that holds 4095 and nowhere else:\n{string.Join("\n", known)}");
+        }
+        // Two constants of one function, each beside its own number: `Views.copy` compares with 32, which is `vector`, and with 64, which is `chunk`.
+        var both = new List<string>();
+        Compiler.CodeListing.Say(Paths.Root, "Views.copy", false, both.Add);
+        var (vector, chunk) = (both.Where(l => l.Contains("; vector = size(u64x4)", StringComparison.Ordinal)).ToList(), both.Where(l => l.Contains("chunk = 2 * vector", StringComparison.Ordinal)).ToList());
+        if (vector.Count == 0 || chunk.Count == 0 || vector.Any(l => !l.Contains(", 32 ", StringComparison.Ordinal)) || chunk.Any(l => !l.Contains(", 64 ", StringComparison.Ordinal))) {
+            wrong.Add($"puckc ask Views.copy --code names `vector` beside 32 and `chunk` beside 64, and neither beside another number:\n{string.Join("\n", both.Where(l => l.Contains(" ; ", StringComparison.Ordinal)))}");
+        }
         // `--upper`: `Morton.encode2` emits `pdep` on Zen 4 and plain operations on Zen 2.
         foreach (var upper in new[] { false, true }) {
             var key = new List<string>();

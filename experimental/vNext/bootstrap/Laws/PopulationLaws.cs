@@ -326,7 +326,6 @@ static class PopulationLaws {
         ("T001", "struct Box { cells: [Cell; ..=70] } fn f(of: &Box) { let id: cells.Id = of.cells.add(Cell()) else { return } }"), ("N011", "struct Box { cells: [Cell; ..=4] } fn f(of: Box) { of.cells.clear() }"),
         ("E014", "struct Box { cells: [Cell; ..=4] } fn f(a: &Box, b: &Box) { for c in &a.cells { b = Box() c.mark = 1 } }"),
         ("E014", "struct Box { cells: [Cell; ..=4] } fn f(all: &[Box; 3], id: Box.cells.Id) { if let c = &all[0].cells[id] { all[1].cells.remove(id) c.mark = 1 } }"),
-        ("T048", "module Jars struct Fly { at: u32 = 0 } script buzz(fly: &Fly) { wait 1 ticks fly.at = 1 } struct Jar { flies: [Fly; ..=4] } state { jars: [Jar; 2] } tick { for f in &jars[0].flies { f.buzz() } jars[1].flies.add(Fly()) }"),
         ("R001", "struct Box { cells: [Cell; ..=4] } fn f(b: &Box, id: Box.cells.Id) { let c = &b.cells[id] else { return } if c.mark >= 3 { b.cells.add(Cell()) c.mark = c.mark - 3 } }"),
         ("T036", "struct Box { cells: [Cell; ..=4] } fn each(of: &Box, do: fn()) { do() of.cells.clear() } fn f(all: &[Box; 3]) { each(of = &all[0], do = () { all[1].cells.clear() }) }"),
         ("T048", "tick { let c = cells[first] }"),

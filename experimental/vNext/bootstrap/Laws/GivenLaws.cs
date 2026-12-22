@@ -28,7 +28,7 @@ static class GivenLaws {
     /// </summary>
     public static void Queries() {
         var standard = Path.Combine(Paths.Root, "src", "std");
-        foreach (var (name, plant) in new[] { ("shore.puck", Plants.WhereLost), ("walks.puck", Plants.WalkSkips) }) {
+        foreach (var (name, plant) in new[] { ("shore.puck", Plants.WhereLost), ("walks.puck", Plants.WalkSkips), ("kinds.puck", Plants.ArmUnkept) }) {
             var file = Path.Combine(Paths.Root, "cases", name);
             Compiled Made() => new Session().Compile([.. Files.Find([file, standard]).Select(f => Files.Read(f.StartsWith(standard, StringComparison.Ordinal) ? standard : Path.GetDirectoryName(file)!, f))], false);
             var made = Made();

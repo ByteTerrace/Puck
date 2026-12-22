@@ -41,7 +41,8 @@ world ferry {
 ```
 
 Run `puckc check out/ferry`. Look for `All checks passed.` and a summary of
-what ran or came from the cache.
+what ran or came from the cache. The line also names the file, since it holds
+no `property` and no `example`.
 
 ## Draw the ferry
 
@@ -176,6 +177,8 @@ script crossing() {
 
 `wait 2 seconds` pauses for 120 ticks at `rate 60`. `wait until x >= 0.75`
 checks the condition starting on the next tick and resumes once it holds.
+When a run ends, `puckc run` names each script that has waited at a
+`wait until` for 600 ticks or more.
 A script’s wait tick and saved locals are part of the state. Any local read
 after a `wait` must declare its type.
 
@@ -580,6 +583,12 @@ rabbit. `count(for rabbit in rabbits where rabbit.meals > 0)` counts them,
 `sum` adds up, and `any` and `all` ask whether, over a population or a
 range: `all(for i in 0..count { grass[i] == 10 })`.
 
+A loop and a query also walk an array or a view by its elements, where they
+only read them. `all(for bed in grass { bed == 10 })` asks the same without
+an index, and `count(for bed in grass[0..wide] where bed >= 4)` counts the
+beds of the first row that a rabbit can graze. To change an element, count
+and write `grass[i]`, as the loop that grows the grass does.
+
 Below `pass ground`, draw living rabbits with `if let rabbit = shown(rabbits[n])`:
 
 ```puck
@@ -698,5 +707,10 @@ byte. An `example` may follow a constant.
 - A struct in `state` can hold a [population](lang.md#populations) of its own,
   as in `camps[3].army`.
 - `puckc numbers` counts the whole numbers that sources write, by value and
-  spelling, and lists the numbers that more than one constant names
+  spelling, and lists the numbers that more than one constant names.
+  `puckc numbers --made` sets beside them the numbers that the code holds
+  after the passes and the form that the machine code gives each shape
   ([the numbers of a program](../bootstrap/Compiler/README.md#the-numbers-of-a-program)).
+- `puckc ask Module.function --code out/meadow` lists the machine code of a
+  function of your own program, and names the constant that a number in it
+  is worth ([puckc](../bootstrap/Compiler/README.md#puckc)).

@@ -814,8 +814,11 @@ public sealed partial class Lowering {
 
         Value[] Made(Expr e) {
             // A single operation on stored values already has exactly these semantics in PIR.
-            if (e.Exact is not null && e is not (Literal or Build or Operate { Op: not Arith.Div, A.Exact: null, B.Exact: null }
-                or Apply { A.Exact: null } or Choose)) {
+            // That holds where the operands have the type of the result. Exact arithmetic whose operands meet in no type of 128 bits
+            // (`3 - x` with `x` up to 2^127 gives an `i128` from a `u128`) is worked out as its formula.
+            if (e.Exact is not null && (e is not (Literal or Build or Operate { Op: not Arith.Div, A.Exact: null, B.Exact: null }
+                or Apply { A.Exact: null } or Choose) || e is Operate { Op: Arith.Add or Arith.Sub or Arith.Mul, Type.Held: { IsInt: true, IsVector: false } exactType } exactOp
+                    && (exactOp.A.Type.Held != exactType || exactOp.B.Type.Held != exactType))) {
                 return [End(FormulaOf(e), e.Type.Held!)];
             }
             if (!(e is Comparison { A.Exact: not null } or Comparison { B.Exact: not null }) && WideValue(e) is { } wideWords) return wideWords;

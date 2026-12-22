@@ -1,0 +1,6 @@
+raw module Wrong
+struct Box { view: [u8] }
+enum K { a b }
+// A match is a value where code runs, and no constant has one.
+// says E002 placeholder
+const n: u32 = match K.a { a { 1 } b { 2 } }

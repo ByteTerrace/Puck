@@ -593,6 +593,22 @@ state { orders: Queues.Queue(Order) }
 `Queue(count = 1, ...)` it takes its type from the place it goes into, or
 from its members. A `raw` module cannot export functions that leave a type open.
 
+### A match as a value
+
+A `match` stands where a value does, outside a constant and a shader (`E002`): its value is the last expression of the
+arm that runs, which each arm ends with (`T022`), or it leaves with `return`.
+
+```puck
+let price = match kind { worker { 3 } spear { 5 } bow { 9 } }
+return match shape {
+  dot { 1 }
+  square(n) {
+    let side = min(n, 1000)
+    side * side
+  }
+}
+```
+
 ### Queries
 
 `count`, `sum`, `any`, `all`, `min` and `max` take a loop and give one answer: what the loop goes over, a `where` that
@@ -957,7 +973,8 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
   name is `Camp.army.Id`, or `Kinds.Camp.army.Id` from another module, and a name of one camp leads to nobody in another.
   A function takes the whole struct, `to: &Camp`, or the population alone, `of: &Camp.army`. `camps[3] = Camp()` removes
   all of its members. Such a struct lies only in the state. It is not copied whole, since the names of its members are of
-  that one alone, and its members have no scripts (`T048`).
+  that one alone. Its members have [scripts](#scripts) as those of a population of the state do, `script heal(unit: &Unit)`,
+  also in the form that takes the member's name.
 - A function takes the population itself, by the name of its field: `fn nearest(of: flock) -> flock.Id?` to read, and
   `fn cull(of: &flock)` to change it, called with `of = flock` and `of = &flock`. A member at hand stays at hand beside a
   function that only reads. A block handed to a function neither adds to a population that the call passes nor removes from

@@ -133,17 +133,25 @@ public sealed class Cost(MachineCode code, Core core) {
         // often as it is taken, and so do the jumps that only the other way meets, as often as both are.
         double More(Flip? way, ulong took, HashSet<int> met, HashSet<int> before, double often) {
             var (more, all) = (0.0, before.Union(met).ToHashSet());
+            // A jump is met as often as the way to it is taken: each other way before it that does not meet it takes its share away.
+            var flipped = new List<(double Share, HashSet<int> Met)>();
             foreach (var at in met.Except(before).Order()) {
-                if (often * shares[at] is var both && both < Least) continue;
+                // Fault injection: every jump is taken as met on each run (front/usual).
+                var reached = Plants.Has(Plants.EveryJumpMet) ? 1 : flipped.Where(f => !f.Met.Contains(at)).Aggregate(1.0, (p, f) => p * (1 - f.Share));
+                if (often * reached * shares[at] is var both && both < Least) continue;
                 var (flip, further) = (new Flip(at, way), new HashSet<int>());
                 var other = Guessed(flip, further);
-                more += both * Math.Max(0, (double)other - took) + More(flip, other, further, all, both);
+                flipped.Add((shares[at], further));
+                // What the other way saves counts as what it adds does: the estimate is the mean over the ways, and stays so when a share passes one half
+                // and the ways change places. Fault injection: the saving is dropped (front/usual).
+                more += both * (Plants.Has(Plants.Clamped) ? Math.Max(0, (double)other - took) : (double)other - took) + More(flip, other, further, all, both);
             }
             return more;
         }
         var first = new HashSet<int>();
         var usual = Guessed(null, first);
-        return Core.Picoseconds(Pipeline.Saturated(usual, (ulong)Math.Round(More(null, usual, first, [], 1))));
+        var extra = More(null, usual, first, [], 1);
+        return Core.Picoseconds(extra >= 0 ? Pipeline.Saturated(usual, (ulong)Math.Round(extra)) : (ulong)Math.Max(0, Math.Round(usual + extra)));
     }
     /// <summary>The share of runs below which the less usual way of a jump is not walked.</summary>
     const double Least = 1.0 / 64;
@@ -311,13 +319,16 @@ public sealed class Cost(MachineCode code, Core core) {
                 tests.Add(new(b, flags, last.Opcode, !within.Blocks.Contains(block.Jumps), outside != Returned && g.Blocks[outside].Steps[^1].IsFault));
             }
             // The cases of a `workload` block say how often this jump is taken: the usual way is the more frequent one, and the other share is guessed wrong.
+            // Each time the jump is met it is guessed wrong as often on either way: the estimate is the mean of the two (Once), so a wrong guess charged on
+            // the usual way alone would count at the share of that way, and half of it at a share of one half, as on each turn of a bit loop.
             // A jump out of the loop being walked takes no share: the cases' count of its turns ends the loop (Turn), and a share that kept the walk in
             // it on every turn would leave nothing to go on after the last.
             if (goes is null && last.IsConditional && !here.Longest && !leaves && g.Taken.TryGetValue(last.At, out var share)) {
                 var flipped = here.Flipped?.Has(last.At) == true;
                 goes = share >= 0.5 != flipped;
                 here.Met?.Add(last.At);
-                if (!flipped) here.At.Expect(Math.Min(share, 1 - share));
+                // Fault injection: the wrong guesses are charged on the usual way alone (front/usual).
+                if (!flipped || !Plants.Has(Plants.MissedUsualOnly)) here.At.Expect(Math.Min(share, 1 - share));
             }
             if (goes is null && last.IsConditional && !here.Longest && g.Seldom.Contains(block.Jumps) is var there && there != g.Seldom.Contains(block.Falls)) {
                 goes = !there;

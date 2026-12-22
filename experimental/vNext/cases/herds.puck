@@ -1,0 +1,31 @@
+// Herds whose moths roam and leave by their own names: a script that takes the name of a member of a population in a struct.
+module Herds
+struct Moth { v: u32 = 0 }
+struct Herd { flock: [Moth; ..=4] }
+state { herds: [Herd; 2] gone: u32 = 0 }
+script roam(id: Herd.flock.Id, u: &Moth, p: u32 in 0..=6) {
+  wait p + 1
+  u.v = p
+  for h in 0..2 { herds[h].flock.remove(id) }
+  gone = sat(gone + 1)
+}
+begin {
+  for h in 0..2 {
+    for i in 0..3 {
+      if let k = herds[h].flock.add(Moth()) { herds[h].flock[k].roam(p = i) }
+    }
+  }
+}
+
+example {
+  let own = stack(State)
+  begin(own = &own)
+  for t in 0..6 { tick(own = &own) }
+  own.gone == 6 and own.herds[0].flock.count == 0 and own.herds[1].flock.count == 0
+}
+
+world herds {
+  rate 60
+  Herds()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

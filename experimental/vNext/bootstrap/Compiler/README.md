@@ -14,6 +14,16 @@ is worth `4095`. A constant that is made of another stands for it under another 
 `puckc ask page` lists, after the places that read `page`, the uses that reach it through
 `in_page` and every other constant made of it.
 
+`puckc ask Module.function --code` lists the machine code of a function of the standard
+library, or of the program whose paths follow. Where an instruction holds a number that a
+constant is worth which the function reads, by itself or in a function that it calls, the
+line ends with the constant and its formula: `and rax, 4095` with `; in_page = page - 1`.
+Only those constants are looked for, so a number that happens to equal some other constant
+stays bare. So does a number that the compiler made of a constant: a division by
+`stub_block = page` that became a shift holds 12, which no constant is. Two constants of
+one function that are worth the same are both named, also beside a number that came from
+elsewhere in it. The names are the listing's alone: the code is made from the numbers.
+
 ## The front end in Puck
 
 `puckc` reads every source with code that is written in Puck.
@@ -27,6 +37,14 @@ them. So `puckc` is built with a seed, [`front.pir`](../../src/compiler/seed/fro
 the PIR of the four modules as the compiler before made it. [Front.cs](Front/Front.cs)
 turns the seed into machine code for the processor at hand at the first use and keeps
 that code in the user's own data, so that later processes start with it.
+
+The search for cycles of calls is one of those modules
+([Cycles](../../src/compiler/cycles.puck)), and the verifier of PIR and the linker ask
+it through `Recursion.Search`, which the compiler sets when it is loaded. Making the
+seed's machine code asks it too, before that code stands. So `puckc seed` writes a
+second file, [`front.cycles`](../../src/compiler/seed/front.cycles): the answers for
+the seed's own functions, as the compiler before found them. The start is answered
+from that file and from nothing else.
 
 After a change under `src/compiler`, run `puckc seed` and build again. The old seed
 reads the new sources, so a new word of the language takes two steps: accept both
@@ -53,6 +71,16 @@ are 0, 1, another single bit or every bit below one: the shapes for which a proc
 has a shorter instruction. A last list names the numbers that more than one constant
 stands for: one thing defined twice, which wants one definition and
 [other names made of it](#puckc), or two things that happen to be equal.
+
+`puckc numbers --made` sets beside what is written the constants that the code holds
+after the passes, by value and by the same shapes, and then counts the emitted
+instructions: each number that an instruction holds, by the 8, 32 or 64 bits that hold
+it; the forms that hold none, such as `xor r, r` for 0, `test r, r`, a scale in `lea`,
+`movzx` and `bzhi`; and the places where a form is longer than the shape of its number
+needs, such as a `movabs` of ten bytes for a number that fits 32 bits, each with a
+function to look at with `puckc ask Module.function --code`. It reads the instructions
+and follows no constant to the one that carries it; it changes no code. `--upper`
+counts the code for the upper target.
 
 The gathering and the counting are [Numbers](../../src/compiler/numbers.puck), which
 runs through the seed as the front end does. It counts what is written, not what
