@@ -54,10 +54,7 @@ public static class CodeListing {
         var cost = new Cost(code, core) { Elements = Taken, Others = e => made.Modules.TryGetValue(e.Library, out var x) && x.Machine is { } c ? new Cost(c, core) { Elements = Taken } : null };
         var (usual, longest) = Prices.Priced(made.Modules, m, code, function, core);
         var spent = cost.Lines(function);
-        var instructions = new List<Instruction>();
-        for (var at = placed.Offset; at < placed.Offset + placed.Size; at = instructions[^1].Next) {
-            instructions.Add(Instruction.Read(code.Text, at));
-        }
+        var instructions = Instruction.All(code.Text, placed.Offset, placed.Offset + placed.Size);
         say($"{m.Name}.{function} for the {end} ({core.Name}), compiled {(upper ? "standalone for this target" : "standalone as in timing baselines")}: {placed.Size} {(placed.Size == 1 ? "byte" : "bytes")}, " +
             $"{instructions.Count} {(instructions.Count == 1 ? "instruction" : "instructions")}; usual {usual} ns, longest {longest} ns{(cost.IsUnknown ? $" (below, loops with unknown trip counts assume {Taken} iterations)" : "")}");
 
@@ -101,7 +98,7 @@ public static class CodeListing {
             }
             var t = core.Of(i);
             var named = code.Fixups.FirstOrDefault(x => x.At >= i.At && x.At < i.Next) is { Target.Name: { } target } fix && fix.Next == i.Next ? target : null;
-            var printed = Listing.Text(i, code.Text, placed.Offset, _ => named);
+            var printed = Listing.Text(i, code.Text, placed.Offset, named);
             // Execution units (t.Places) are not yet printed alongside latency, uops, and holding cycles.
             // The number in the instruction, by the name that the source gives it.
             var known = Listing.Immediate(i) is > 0 and var bytes ? string.Join(", ", constants.Where(c => Holds(i.Immediate, bytes, c.Value)).Select(c => c.Said)) : "";

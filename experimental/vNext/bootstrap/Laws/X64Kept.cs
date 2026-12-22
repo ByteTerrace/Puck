@@ -8,7 +8,7 @@ namespace Puck.Laws;
 // 1. Code assembled by hand gives the number after every form that writes the register between two loads of it, and after a label that
 //    another way reaches with another number. With a label that keeps what the registers held (`Plants.LabelKeeps`) it must give the wrong one.
 //    A second load into the same register is no byte, and a number of ten bytes that another register holds is a copy of three.
-// 2. The assembler's table of what an instruction may write (`Assembler.Written`) names every register that the table of x86/declared
+// 2. The assembler's table of what an instruction may write (`Instruction.Written`) names every register that the table of x86/declared
 //    names, over all code of std, the node and the worlds. A table that lacks `rdx` must fail.
 // 3. std has fewer loads of ten bytes than it has where every number is loaded again (`Plants.NothingKept`), and is no byte longer anywhere.
 // 4. Drawn code of loads, operations, jumps ahead and labels leaves in every register what the same code leaves where every number is
@@ -203,7 +203,7 @@ public static unsafe class X64Kept {
                     var step = Instruction.Read(code, at);
                     at = step.Next;
                     if (step.IsJump) continue;  // A jump is no part of what the assembler reads: it is laid when the code is finished.
-                    var (declared, table) = (X64Declared.Of(code, step).Gprs, Assembler.Written(step));
+                    var (declared, table) = (X64Declared.Of(code, step).Gprs, step.Written);
                     Assert.True((declared & ~table) == 0, $"{e.Function.Name} at {step.At}: [{Convert.ToHexString(code, step.At, step.Next - step.At)}] writes registers 0x{declared:x4}, and the assembler's table names 0x{table:x4}");
                     lacking += (declared & ~(table & ~(1 << (int)Gpr.Rdx))) != 0 ? 1 : 0;
                     steps++;
