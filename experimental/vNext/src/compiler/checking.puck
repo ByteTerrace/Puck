@@ -499,10 +499,11 @@ export positional fn called(c: &Checking, name: u32) -> Meaning {
   return if what.means == .local then (c.meanings.get(what.was) else what) else what
 }
 
-/// The place that the assignment [node] writes to.
+/// The place that the assignment [node] writes to: `x` in `x = 1`, `x += 1` and `wrap(x += 1)`, and `Slot(p)` in
+/// `Slot(p) = one`, which alone has a value behind a call.
 export positional fn target(c: &Checking, node: u32) -> u32 {
   var at = c.part(node, 0)
-  if c.kind(at) == .Invoke { at = c.part(c.part(c.part(at, 1), 0), 0) }
+  if c.kind(at) == .Invoke and c.count(node) == 1 { at = c.part(c.part(c.part(at, 1), 0), 0) }
   return if c.kind(at) == .Binary and c.count(at) == 2 then c.part(at, 0) else at
 }
 

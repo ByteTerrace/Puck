@@ -205,8 +205,8 @@ positional fn labels(c: &Checking.Checking) {
 // Notes what the item [node] declares.
 positional fn declare(c: &Checking.Checking, node: u32) {
   let kind = c.kind(node)
-  // Whether what these say holds is asked where they run.
-  if kind == .Example { return }
+  // Whether what examples say holds is asked where they run, and that the module is raw is known.
+  if kind == .Example or kind == .Raw { return }
   if kind == .Import and is_new(&c, node, c.word(node, 1)) { Imports.declare(&c, node) }
   if kind == .Import { return }
   if kind != .Constant and kind != .Function and kind != .Struct and kind != .Enum {

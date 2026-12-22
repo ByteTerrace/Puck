@@ -7,6 +7,7 @@
 module Wordwise
 import Bounds
 import Checking
+import Kinds
 import Operators
 import Pir
 
@@ -128,10 +129,10 @@ positional fn highest(a: i256, b: i256) -> i256 in 0..=1 << 126 {
   return 1i256 << sat(126 - (one + two))
 }
 
-/// The square root of the `u64` [a], rounded down.
+/// The square root of [a], rounded down: of a `u64`, or of any known number without a sign.
 export positional fn root(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
   if not c.goes_on() { return a }
-  if a.kind != .u64 {
+  if a.kind != .u64 and (a.gives != .number or a.kind.is_signed() or not a.kind.is_integer() or a.kind.bytes() > 16) {
     c.stop("`isqrt` of other values", node)
     return a
   }
@@ -142,5 +143,5 @@ export positional fn root(c: &Checking.Checking, a: Checking.Found, node: u32) -
   return Operators.work(&c, free(.whole_root, range), a, Checking.Found())
 }
 
-// The square root of a `u64`, rounded down.
-positional fn below(of: i256) -> i256 { return isqrt(wrap(u64(max(of, 0)))) }
+// The square root of a number without a sign, rounded down.
+positional fn below(of: i256) -> i256 { return isqrt(wrap(u128(max(of, 0)))) }

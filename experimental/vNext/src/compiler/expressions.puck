@@ -1795,6 +1795,8 @@ positional fn part_of(c: &Checking.Checking, node: u32) -> Checking.Found {
   let mark = c.draft.here()
   var end = if high == nowhere then all.length else counted(&c, high)
   if not c.goes_on() { return end }
+  // A length that is known is put where the end would stand.
+  if high == nowhere and end.gives == .number { end.after = c.draft.here() }
   if high != nowhere and not Places.is_inside(&c, end, 0, all.length) {
     let _ = c.unproved("not proved: an end within its view", end, high)
   }
