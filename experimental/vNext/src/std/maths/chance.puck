@@ -116,32 +116,56 @@ export const fnv_start: u64 = {
 
 example { fnv_start == 0xCBF29CE484222325 }
 
-/// Returns an integer in `0..n` from one uniform [draw], by Lemire's multiplication (2019) without the step that
-/// rejects some draws. The numbers of draws that give two integers differ by at most one, so the chance of each integer
-/// is within 2^-32 of `1 / n`.
-export fn below(draw: u32, n: u32 in 1..) -> u32 in 0..n { return (draw * n) >> 32 }
+/// Returns an integer in `0..n` from one uniform [draw], by Lemire's multiplication (2019). No single draw can be
+/// divided evenly unless [n] is a power of two, so some integers come from one draw more than others: for an [n] of
+/// 1000, one integer is at most 1 + 2^-22 times as likely as another. Where [n] can be above about 2^16, take
+/// [below_large].
+export fn below(draw: u32, n: u32 in 1..) -> u32 in 0..n { return (draw * n) >> bits(u32) }
 
 example {
   below(draw = 0x80000000, n = 6) == 3
   below(draw = greatest(u32), n = 7) == 6
 }
 
-/// Returns an integer in `low..high` from one uniform [draw], each as likely as [below] makes it, or [low] if `high <=
-/// low`.
-export fn uniform(draw: u32, low: i32, high: i32) -> i32 {
-  let width = if high <= low then 0 else wrap(u32(high - low))
-  let offset = (draw * width) >> 32
-  return wrap(low + offset)
+// Why a large range needs more: four draws for three integers give one of them twice.
+example {
+  let n: u32 = 3 << 30
+  below(draw = 0, n = n) == 0
+  below(draw = 1, n = n) == 0
+  below(draw = 2, n = n) == 1
+  below(draw = 3, n = n) == 2
 }
 
-property(draw: u32, low: i32, high: i32) {
+/// Returns an integer in `0..n` from two uniform draws, the high word in `y`. No integer is more than 1 + 2^-31 times
+/// as likely as another, whatever [n] is.
+export fn below_large(draw: u32x2, n: u32 in 1..) -> u32 in 0..n {
+  return (((u64(draw.y) << bits(u32)) | draw.x) * n) >> bits(u64)
+}
+
+example {
+  below_large(draw = (0, 0x80000000), n = 6) == 3
+  below_large(draw = u32x2(greatest(u32)), n = greatest(u32)) == greatest(u32) - 1
+}
+
+property(draw: u32x2, n: u32 in 1..) {
+  // The low word moves the answer of the high one by one at most.
+  let high = below(draw = draw.y, n = n)
+  let all = below_large(draw = draw, n = n)
+  all == high or all == high + 1
+}
+
+/// Returns an integer in `low..high` from two uniform draws, each as likely as [below_large] makes it, or [low] if
+/// `high <= low`.
+export fn uniform(draw: u32x2, low: i32, high: i32) -> i32 {
+  let width: u32 in 1.. = high - low else { return low }
+  return wrap(low + below_large(draw = draw, n = width))
+}
+
+property(draw: u32x2, low: i32, high: i32) {
   let n = uniform(draw = draw, low = low, high = high)
   n == low or (n > low and n < high)
-  // From the first draw to the last, the numbers go from low to high - 1 and skip none.
-  uniform(draw = 0, low = low, high = high) == low
-  uniform(draw = greatest(u32), low = low, high = high) == (if high > low then (high - 1) else low)
-  let next = uniform(draw = sat(draw + 1), low = low, high = high)
-  next == n or (next > n and next == (n + 1))
+  uniform(draw = u32x2(0), low = low, high = high) == low
+  uniform(draw = u32x2(greatest(u32)), low = low, high = high) == (if high > low then (high - 1) else low)
 }
 
 /// Returns `true` with exactly the chance [probability] for a uniform [draw]: never at 0 or less, and always at 1 or
