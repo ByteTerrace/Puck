@@ -732,7 +732,6 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   return plain.gives == .nothing or c.goes_on()
 }
 
-
 positional fn assign(c: &Checking.Checking, node: u32) {
   if Turns.follows(&c, node) { return }
   let to = Records.place(&c, c.target(node))

@@ -65,7 +65,6 @@ export struct Query {
   mark: Learned.Mark = Learned.Mark(0, 0, 0, 0)
   picked: Learned.Mark = Learned.Mark(0, 0, 0, 0)
   picks: Checking.Found = Checking.Found()  /// What `where` asks.
-  guesses: bool = false      /// Whether that hangs on data.
   inner: u32 = nowhere       /// The region of a turn, around what `where` picks.
   meanings: u32 = 0
   locals: u32 = 0
@@ -128,7 +127,13 @@ positional fn counted(c: &Checking.Checking, q: &Query, turns: Bounds.Range) -> 
   let fits = turns.within(Bounds.full(kind))
   let range = if fits then turns else Bounds.full(kind)
   let step = if kind == .u32 then q.counter
-      else c.draft.put(Pir.Step(op = if kind.bytes() > 4 then .convert else .wrap), [q.counter], type, range, c.labels.step)
+      else c.draft.put(
+        Pir.Step(op = if kind.bytes() > 4 then .convert else .wrap),
+        [q.counter],
+        type,
+        range,
+        c.labels.step,
+      )
   if c.range(q.first).low == 0 { return step }
   let row = Pir.Step(op = .add, mode = if fits then .proved else .wrap)
   return c.draft.put(row, [q.first.value, step], type, q.range, q.name)
@@ -198,7 +203,12 @@ export positional fn add(c: &Checking.Checking, q: &Query, value: Checking.Found
 }
 
 /// Ends a turn that gives [made], and the loop. [each] is where the value of every turn lies. Returns the answer.
-export positional fn close(c: &Checking.Checking, q: &Query, made: Checking.Found, each: Bounds.Range) -> Checking.Found {
+export positional fn close(
+  c: &Checking.Checking,
+  q: &Query,
+  made: Checking.Found,
+  each: Bounds.Range,
+) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
   let is_two = is_end(q.way)
   let kind = q.into.kind
@@ -219,13 +229,7 @@ export positional fn close(c: &Checking.Checking, q: &Query, made: Checking.Foun
     c.draft.end(no, Pir.Step(op = .yield), rows(&c, q.into.value, q.seen.value))
     now = c.draft.value(type, Bounds.full(kind), label)
     saw = if is_two then c.draft.value(bools, Bounds.full(.bool), second) else nowhere
-    let _ = c.draft.branch(
-      q.picks.value,
-      yes,
-      no,
-      rows(&c, now, saw),
-      if q.guesses then .guessed else .learnt,
-    )
+    let _ = c.draft.branch(q.picks.value, yes, no, rows(&c, now, saw), .learnt)
   }
   let from = c.args.count
   var last = nowhere
@@ -340,5 +344,11 @@ positional fn again(c: &Checking.Checking, q: &Query) -> u32 {
   let next = c.draft.put(row, [q.counter, one], Pir.single(kind = kind), Bounds.full(kind), q.name)
   c.kept.push(&c.args, next)
   let here = if q.extra == 0 then next else q.counter
-  return c.draft.put(Pir.Step(op = .less), [here, q.end.value], Pir.single(kind = .bool), Bounds.full(.bool), c.labels.more)
+  return c.draft.put(
+    Pir.Step(op = .less),
+    [here, q.end.value],
+    Pir.single(kind = .bool),
+    Bounds.full(.bool),
+    c.labels.more,
+  )
 }

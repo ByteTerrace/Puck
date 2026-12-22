@@ -1049,7 +1049,6 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query) -> Checking.Found
   if not c.goes_on() { return Checking.Found() }
   if picks != nowhere {
     let ask = condition(&c, c.part(picks, 0))
-    q.guesses = by_data(&c, ask, true)
     Queries.choose(&c, &q, ask)
   }
   let is_bool = q.way == .any or q.way == .all
@@ -2453,7 +2452,8 @@ positional fn kind_in(c: &Checking.Checking, node: u32) -> Kinds.Kind {
   return .i32
 }
 
-/// What [node] gives to a name without a type: a sum has the type of its operands, though it may be worked out in another.
+/// What [node] gives to a name without a type: a sum has the type of its operands, though it may be worked out in
+/// another.
 export positional fn settling(c: &Checking.Checking, node: u32) -> Checking.Found {
   let from = c.draft.here()
   let named = kind_in(&c, node)
