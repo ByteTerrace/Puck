@@ -68,6 +68,7 @@ public sealed partial class Checker {
     /// <summary>What writes the value <paramref name="s"/> into a place of <paramref name="type"/>, where <paramref name="first"/> takes what is worked out before anything is written. Null after a message.</summary>
     Writes? Started(Syntax s, Ty type, List<Statement> first) {
         if (type is Ty.Array array) {
+            if (s.Kind is not (SyntaxKind.List or SyntaxKind.Text) && Entire(Quiet().Bind(s, type)) is not null) return Carried();
             var (element, count) = array.Flat;
             return Started(s, element, first) is { } each ? at => Turned(at, element, count, each) : null;
         }
@@ -79,8 +80,7 @@ public sealed partial class Checker {
             return Worked(s, type) is { } value ? at => [new MemoryWrite(type, at, value)] : null;
         }
         if (s is not { Kind: SyntaxKind.Invoke } || s.Nodes[0] is var callee && OpenNamed(callee) is null && Quiet().TypeCalled(callee) != type) {
-            Bind(s, type);  // Says why it has no value.
-            return null;
+            return Carried();
         }
         TypeNoted(callee.Kind == SyntaxKind.Select ? callee.Token(TokenKind.Name)!.Value.Span : callee.Span, r);
         var given = new Writes?[r.Members.Count];
@@ -117,6 +117,15 @@ public sealed partial class Checker {
         }
         var offsets = Measure.Struct((StructType)r.InMemory(), LayoutRule.State).Offsets;
         return at => r.Members.SelectMany((m, i) => (given[i] ?? Beginning(m.Type, m.Start))(To(at, r, i, offsets[i])));
+
+        // A copy of a value that lies somewhere. It is taken before the place is zeroed, since it may lie in there.
+        Writes? Carried() {
+            var (store, room) = Keep(new Buffer((int)Bytes(type)));
+            first.Add(store);
+            if (Copied(new MemoryRead(type, room) { Viewed = true }, s, s) is not { } copied) return null;
+            first.Add(copied);
+            return at => Moved(at, room, Bytes(type));
+        }
 
         Expr? Worked(Syntax s, Ty type) {
             var value = Unwrapped(() => Fit(s, type));
