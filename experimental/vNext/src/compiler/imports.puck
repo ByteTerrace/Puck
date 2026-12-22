@@ -21,6 +21,7 @@ import Pens
 import Pir
 import Records
 import Tables
+import Payloads
 import Texts
 import Types
 import Views
@@ -97,7 +98,6 @@ positional fn later(c: &Checking.Checking, name: u32, why: [u8]) {
 struct Later { form: Interfaces.Form what: [u8] }
 
 const forms: [Later] = [
-  Later(form = .named, what = "optional values"),
   Later(form = .optional, what = "optional values"),
   Later(form = .view, what = "views"),
   Later(form = .population, what = "worlds"),
@@ -111,7 +111,9 @@ const forms: [Later] = [
 positional fn type(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) -> Known {
   if it.form == .number or it.form == .ranged { return plain(&c, it) }
   if it.form == .record or it.form == .begun or it.form == .given { return record(&c, it, before) }
-  if it.form == .named and it.marks != Interfaces.is_optional { return choice(&c, it) }
+  if it.form == .named {
+    return if it.marks == Interfaces.is_optional then kept(&c, it, before) else choice(&c, it, before)
+  }
   if it.form == .optional {
     let of = before[it.of] else Known()
     if of.why != "" { return of }
@@ -214,13 +216,25 @@ positional fn record(c: &Checking.Checking, it: Interfaces.Type, before: [Known]
   )
 }
 
+// An optional value that something keeps, which is an enum of `none` and `some`.
+positional fn kept(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) -> Known {
+  let some = it.variants[1] else { return Known(why = "types of another kind") }
+  let of = before[wrap(some.type - 1)] else { return Known(why = "types of another kind") }
+  if of.why != "" { return of }
+  return Known(type = Payloads.optional_type(&c, of.type, 0))
+}
+
 // An enum or a set of flags.
-positional fn choice(c: &Checking.Checking, it: Interfaces.Type) -> Known {
-  if any(for one in it.variants { one.type != 0 }) { return Known(why = "enums that hold values") }
+positional fn choice(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) -> Known {
   if any(for one in it.variants { length(one.was) > 0 }) { return Known(why = "variants with earlier names") }
   if it.home == "" { return Known(why = "types of another kind") }
-  let parts = variants(&c, it.variants)
-  let retired = variants(&c, it.retired)
+  for one in it.variants {
+    if one.type == 0 { continue }
+    let of = before[wrap(one.type - 1)] else Known()
+    if of.why != "" { return of }
+  }
+  let parts = variants(&c, it.variants, before)
+  let retired = variants(&c, it.retired, before)
   see(&c, c.name(it.home))
   let types = &c.types[0] else { return Known() }
   return Known(
@@ -238,10 +252,12 @@ positional fn choice(c: &Checking.Checking, it: Interfaces.Type) -> Known {
   )
 }
 
-positional fn variants(c: &Checking.Checking, all: [Interfaces.Variant]) -> [Types.Part] {
+positional fn variants(c: &Checking.Checking, all: [Interfaces.Variant], before: [Known]) -> [Types.Part] {
   let parts: &[Types.Part] = c.kept.zeros(length(all))
   for k in 0..min(length(parts), length(all)) {
-    parts[k] = Types.Part(name = c.run(all[k].name), number = c.limit(all[k].number))
+    let type = if all[k].type == 0 then 0 else (before[wrap(all[k].type - 1)] else Known()).type
+    let own = Types.Part(name = c.run(all[k].name), number = c.limit(all[k].number), type = type)
+    parts[k] = if type == 0 then own else Payloads.begins(&c, own)
   }
   return parts
 }
