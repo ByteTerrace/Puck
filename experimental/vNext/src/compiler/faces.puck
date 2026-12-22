@@ -230,14 +230,16 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
     if row.is.marks & .positional == .positional { made.marks = Interfaces.by_order }
   } else if row.is.form == .choice {
     made.form = .named
-    made.home = f.it.module
+    made.home = if row.is.marks & .optional == .optional then "" else f.it.module
     made.name = c.text(row.is.name)
     made.kind = u8(row.is.kind)
     made.marks = if row.is.marks & .set == .set then Interfaces.is_set
         else if row.is.marks & .numbered == .numbered then Interfaces.is_numbered
+        else if row.is.marks & .optional == .optional then Interfaces.is_optional
+        else if row.traits & .holds == .holds then Interfaces.holds_values
         else 0
-    made.variants = variants(&c, row.is.parts)
-    made.retired = variants(&c, row.is.retired)
+    made.variants = variants(&c, &f, row.is.parts)
+    made.retired = variants(&c, &f, row.is.retired)
   } else if row.is.form == .maybe {
     made.form = .optional
     made.of = type(&c, &f, row.is.of)
@@ -258,12 +260,19 @@ positional fn lanes(c: &Checking.Checking, run: u32) -> [Interfaces.Lane] {
   return all
 }
 
-positional fn variants(c: &Checking.Checking, run: u32) -> [Interfaces.Variant] {
+positional fn variants(c: &Checking.Checking, f: &Face, run: u32) -> [Interfaces.Variant] {
   let types = &c.types[0] else { return [] }
   let parts = types.parts(run)
   let all: &[Interfaces.Variant] = c.kept.zeros(length(parts))
   for k in 0..min(length(all), length(parts)) {
-    all[k] = Interfaces.Variant(name = c.text(parts[k].name), number = wrap(u64(c.limit_of(parts[k].number))))
+    let one = parts[k]
+    all[k] = Interfaces.Variant(
+      name = c.text(one.name),
+      number = wrap(u64(c.limit_of(one.number))),
+      type = if one.type == 0 then 0 else wrap(type(&c, &f, one.type) + 1),
+      begins = one.begins != 0,
+      lanes = lanes(&c, one.start),
+    )
   }
   return all
 }

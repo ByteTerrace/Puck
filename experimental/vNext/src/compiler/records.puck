@@ -217,18 +217,25 @@ export positional fn compared(
   b: Checking.Found,
 ) -> Checking.Found {
   var all = Checking.Found()
+  let holds = c.row(a.type).traits & .holds == .holds
+  let from = c.parts.count
   for nth in 0..count(a) {
     let one = leaf(&c, a, nth)
     let two = leaf(&c, b, nth)
-    if count(a) == 1 and one.gives == .number and two.gives == .number {
+    if count(a) == 1 and not holds and one.gives == .number and two.gives == .number {
       return c.number(.bool, if Bounds.holds(op, one.range.low, two.range.low) then 1 else 0, two.after)
     }
     let what = Operators.Made(op = op, range = Bounds.full(.bool), early = true)
     let same = Operators.work(&c, what, one, two)
     c.learned.ask(&c.draft, same.value, op, bits_of(&c, one), bits_of(&c, two))
+    c.kept.push(&c.parts, same)
+  }
+  for nth in from..max(from, c.parts.count) {
+    let same = c.parts.get(nth) else { break }
     all = if all.gives == .nothing then same
         else Numbers.joined(&c, if op == .equal then .bits_and else .bits_or, all, same)
   }
+  c.parts.count = min(c.parts.count, from)
   if count(a) > 1 { c.learned.ask(&c.draft, all.value, op, Checking.nowhere, Checking.nowhere) }
   return all
 }
@@ -378,10 +385,16 @@ export positional fn shades(c: &Checking.Checking, at: u32, type: u32) {
 export positional fn begun(c: &Checking.Checking, of: Types.Part) -> Checking.Found {
   let traits = c.row(of.type).traits
   if of.start == 0 and traits & .begins == .none { return Checking.Found() }
+  return started(&c, of.type, of.start)
+}
+
+/// What a value of [type] begins with where nothing says it, also if it has to be said.
+export positional fn starts(c: &Checking.Checking, type: u32) -> Checking.Found { return started(&c, type, 0) }
+
+positional fn started(c: &Checking.Checking, type: u32, run: u32) -> Checking.Found {
   let from = c.parts.count
-  start(&c, of.type, of.start) else { c.stop("types that are nested too deeply", 0) }
-  let type = said(&c, of.type)
-  if type.kind == .none { return made(&c, of.type, from) }
+  start(&c, type, run) else { c.stop("types that are nested too deeply", 0) }
+  if said(&c, type).kind == .none { return made(&c, type, from) }
   return c.parts.pop() else Checking.Found()
 }
 

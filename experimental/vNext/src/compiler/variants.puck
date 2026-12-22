@@ -9,6 +9,7 @@ import Checking
 import Edited
 import Expressions
 import Kinds
+import Payloads
 import Pir
 import Records
 import Types
@@ -65,8 +66,8 @@ positional fn variant(c: &Checking.Checking, node: u32, to: Checking.Said, count
   let name = c.run(c.word(node, if c.kind(node) == .Retired then 1 else 0))
   if c.child(node, .Lineage) != nowhere { c.stop("variants with earlier names", node) }
   if not counts {
-    if first != nowhere { c.stop("enums that hold values", node) }
-    return Types.Part(name = name, number = c.limit(nth))
+    let own = Types.Part(name = name, number = c.limit(nth))
+    return if first == nowhere or c.kind(node) == .Retired then own else holding(&c, node, own)
   }
   if first == nowhere {
     c.stop("not proved: a number for each variant", node)
@@ -75,6 +76,23 @@ positional fn variant(c: &Checking.Checking, node: u32, to: Checking.Said, count
   let found = Expressions.fitted(&c, first, to)
   if found.gives != .number { c.stop("constants that have to be worked out", node) }
   return Types.Part(name = name, number = c.limit(found.range.low))
+}
+
+// The variant [own], which [node] declares, with what it holds.
+positional fn holding(c: &Checking.Checking, node: u32, own: Types.Part) -> Types.Part {
+  let first = c.first(node)
+  let type = Expressions.said(&c, first)
+  if not c.goes_on() { return own }
+  if c.row(type.type).traits & .kept == .none { c.stop("not proved: a value that can be kept", node) }
+  var made = own
+  made.type = type.type
+  made = Payloads.begins(&c, made)
+  let value = c.after(node, first)
+  if value == nowhere { return made }
+  made.start = Records.constant(&c, Expressions.fitted(&c, value, type))
+  made.begins = 1
+  if made.start == 0 { c.stop("constants that have to be worked out", node) }
+  return made
 }
 
 // Puts [one] among the first [count] of [all], in the order of their numbers.
