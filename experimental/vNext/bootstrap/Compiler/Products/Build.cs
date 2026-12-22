@@ -179,8 +179,8 @@ public static class Builder {
     }
 
     /// <summary>Lowers a checked module, and generates its code: on another thread if <paramref name="beside"/> is set, where a refusal reaches whoever reads the code.</summary>
-    public static ModuleProduct Build(ModuleSymbol symbol, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented, IReadOnlyDictionary<string, ModuleProduct> below, ModuleProduct? before, Shelf? shelf = null, Seq<Seq<UInt128>>? given = null, Pieces? pieces = null, bool beside = false) {
-        var relied = Compiler.Relied.Of(symbol, imports, below);
+    public static ModuleProduct Build(ModuleSymbol symbol, Func<string, ModuleInterface?> faces, Stages stages, DeclaredInterface? implemented, IReadOnlyDictionary<string, ModuleProduct> below, ModuleProduct? before, Shelf? shelf = null, Seq<Seq<UInt128>>? given = null, Pieces? pieces = null, bool beside = false) {
+        var relied = Compiler.Relied.Of(symbol, faces, below);
         var pir = given is null && before?.Was(symbol) == true ? before.Pir! : Lowering.Lower(symbol, given, stages);
         Compiler.Relied.Refuse(pir, symbol.Name, relied);
         var bodies = stages.Run("hash", () => Bodies.Of(pir, e => BodyOf(e, below)));
@@ -216,7 +216,7 @@ public static class Builder {
         } else {
             making.SetResult(Generate());
         }
-        return new ModuleProduct(symbol.Name, face, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : (uint)(roots.Length - 1), symbol.Imports.ToArray()) {
+        return new ModuleProduct(symbol.Name, face, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : (uint)(roots.Length - 1), symbol.Imports.Concat(symbol.Through).ToArray()) {
             Making = making.Task, Begin = symbol.Begin is null ? Block.None : (uint)(exported.Count + asked.Length),
             Pir = pir, Given = given, MachineKey = machineKey, Roots = roots, Bodies = bodies, Symbol = symbol, Relied = relied,
             Travels = travels, Implements = implemented?.Name,
@@ -254,7 +254,7 @@ public static class Builder {
                 bytes[face.Hash] = face.Encode();
                 var exports = roots.Select(r => (r, Linker.SignatureOf(pir.Functions.First(f => f.Name == r)))).ToList();
                 Pkm? Image(MachineCode code) => pir.Externals.Any(e => e.Convention != Convention.Puck) ? null : Linker.Image(code, face.BindingHash, exports, e => {
-                    var target = imports[e.Library];
+                    var target = faces(e.Library)!;
                     return (target.BindingHash, (uint)target.Exports.ToList().FindIndex(x => x.Name == e.Symbol));
                 }) with { Raw = face.Raw };
                 var image = Image(code.Low);
