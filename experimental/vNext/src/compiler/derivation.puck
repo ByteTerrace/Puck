@@ -162,7 +162,7 @@ positional fn next_names(s: &Opening) -> [u8] {
 
 positional fn add(s: &Opening, part: Part) {
   s.parts[s.used] = part else { return }
-  s.used = wrap(s.used + 1)
+  wrap(s.used += 1)
 }
 
 positional fn since(s: &Opening, first: u32) -> [Part] {
@@ -171,7 +171,7 @@ positional fn since(s: &Opening, first: u32) -> [Part] {
 
 // How many types the descriptor [text] says that it has. The least takes 4 bytes.
 positional fn types_in(text: [u8]) -> u64 in 0..=most_types {
-  let count = load(u32, (text[20..] else "")) else 0
+  let count = load(u32, text[20..] else "") else 0
   return min(min(count, length(text) / 4), most_types)
 }
 
@@ -339,7 +339,7 @@ positional fn starts(text: [u8], with: [u8]) -> bool { return (text[0..length(wi
 // ---- Places
 
 positional fn inside(of: Value, type: u32, at: u64) -> Value {
-  return Value(of = type, at = wrap(of.at + at), begins = (of.begins[at..] else ""))
+  return Value(of = type, at = wrap(of.at + at), begins = of.begins[at..] else "")
 }
 
 // What the value [of] of an enum holds as its variant [v].
@@ -365,7 +365,7 @@ positional fn said(w: &Work, say: [u8], with: [[u8]]) -> &[u8] {
       continue
     }
     w.put(&out, if c == '$' then (with[next] else "") else say[i..i + 1])
-    if c == '$' { next = wrap(next + 1) }
+    if c == '$' { wrap(next += 1) }
   }
   return out.used()
 }
@@ -390,7 +390,7 @@ positional fn leave(w: &Work, code: u32, at: [u8], key: [u8], say: [u8], with: [
   if not w.authored { return w.refuse(code, at, key, say, with) }
   let way = w.here
   let end = Lists.find_index(items = way, predicate = (it) { it == '/' }) else length(way)
-  w.note(&w.to.open, (way[0..end] else way))
+  w.note(&w.to.open, way[0..end] else way)
   return true
 }
 
@@ -524,7 +524,7 @@ positional fn words(w: &Work, all: [u32]) {
 
 // Begins a step with the numbers that it has. The texts and the bytes that it says come next.
 positional fn step(w: &Work, act: Programs.Act, numbers: [u32]) {
-  w.to.steps = wrap(w.to.steps + 1)
+  wrap(w.to.steps += 1)
   w.words([u32(act)])
   w.words(numbers)
 }
@@ -869,10 +869,7 @@ positional fn ends_of(t: Type) -> Ends {
   let signed = is_signed(t.whole)
   let bytes = t.whole.bytes()
   if t.bounds != "" {
-    return Ends(
-      low = widened((t.bounds[0..bytes] else ""), signed),
-      high = widened((t.bounds[bytes..] else ""), signed),
-    )
+    return Ends(low = widened(t.bounds[0..bytes] else "", signed), high = widened(t.bounds[bytes..] else "", signed))
   }
   let high: u256 = greatest(u256) >> min(256 - bytes * 8 + (if signed then 1 else 0), 255)
   if not signed { return Ends(low = 0, high = high) }
