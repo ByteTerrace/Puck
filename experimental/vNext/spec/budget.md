@@ -54,7 +54,8 @@ compares 100, 200 and 300 iterations. `each` gives the slope per element.
 `no limit known` gives no duration. Foreign calls include only call overhead.
 
 A [workload](lang.md#what-a-function-usually-gets) supplies branch shares, loop
-counts and quotient widths from [1,000 seeded draws](../bootstrap/Compiler/Products/Usual.cs).
+counts and quotient widths. The [estimator](../bootstrap/Compiler/Products/Usual.cs)
+needs 1,000 accepted calls in at most 2,000 seeded draws.
 The usual world estimate uses [600 ticks](../bootstrap/Compiler/Products/CallRecords.cs)
 in isolation. A recorded call count includes both frequent argument tuples
 and a weighted sample of the rest. A view's contents can change the path,
@@ -66,6 +67,7 @@ would distort the cost of sorting.
 At a switch from A to B, the old state and its snapshots must survive until
 readers release them. The [node](../src/node/scheduler.puck) can reuse A's
 input and environment storage only if B fits. With no predecessor, omit A.
+`roundUp(n, k)` rounds n up to a multiple of k.
 
 ```
 cpu need         = resting(A) + resting(B) + running(B)
@@ -106,6 +108,8 @@ a world's arena, that world plays on but saves only at shutdown.
 The [scheduler](../src/node/scheduler.puck) allows 768 KiB of stack per world
 (`BUD07`). The table holds [4,096 worlds](../src/std/boots.puck).
 [Spawn requests](input.md#a-question-that-starts-a-world) wait for space.
+In live play they also wait when existing worlds take over 75% of elapsed
+time. The scheduler uses observed work for this decision.
 Offers wait while the world is reserved or `max retiring` generations await
 reclamation. A missed scheduled switch gives `NOD15`.
 

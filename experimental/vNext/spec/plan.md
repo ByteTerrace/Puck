@@ -29,8 +29,9 @@ description and loaded names and module IDs. This digest can vary between builds
 [Build dependencies](../bootstrap/Compiler/Products/Session.cs) enter in this order.
 
 1. `implements [platform] <Interface>` carries the declared interface hash.
-2. `old` carries the predecessor layout hash for migration. A settled migration
-   adds `migrated` with a zero digest.
+2. An outstanding migration contributes `old` with the predecessor layout
+   hash. A completed one contributes `migrated` with a zero digest. So does
+   a migration with no predecessor when producing a build.
 3. Distinct [checker queries](../bootstrap/Compiler/Front/Doors.cs) follow first use.
    `Module.name` includes the float overload. `Module.` asks about the module,
    `Module.*` about the whole interface and `Module.?` about existence
@@ -154,14 +155,16 @@ u32 n   asks                {str key, D question layout, D answer layout, u32 of
 u32 n   answers             {str key, D question layout, D answer layout, u32 block, u32 ordinal, u16 askers,
                              u16 later (1 for a script, which answers when it returns), u32 offset,
                              u32 stride, u32 answer at}, sorted by key; one row of `stride` bytes for each asker (PLN16)
-u32     rest                seconds of play that a world with a key runs on after the last question to it,
+u32     rest                quiet seconds before a keyed world can sleep (spec/input.md §5),
                              or 0 without a key
 D       before              the plan that this one was composed against, or zero (§6)
 u32 n   migrations          {D from (predecessor arena digest), u32 n, ops[n] (§6)}, sorted by 'from'
 ```
 
 Indices start at zero. `0xFFFFFFFF` marks absent code, tick or migration.
-Sorted keys increase strictly. Block keys and `was` lists must be distinct
+Sorted keys increase strictly. The node compares UTF-8 bytes and the C#
+reader compares UTF-16 code units. They agree on ASCII keys.
+Block keys and `was` lists must be distinct
 (`PLN09`). Blocks fit the arena without overlap (`PLN05`). The first instance
 starts at or beyond byte 64 even when `_world` is empty.
 
@@ -196,7 +199,6 @@ Answer entries follow module exports. An `asker` function takes
 `(ptr state, ptr question, ptr answer, u32 row)`. A script takes the same
 arguments and returns `bool`. A non-null question starts it. A null question
 collects the optional answer and returns the running flag.
-Answer ordinals point to compiler-added entries after module exports: `fn(ptr, ptr, ptr, u32)` for `asker` functions (state, question, answer slot, row) and `fn(ptr, ptr, ptr, u32) -> bool` for exported scripts (starts when question non-null; writes optional answer and returns `running` when null).
 
 ## 4. One tick, in order
 
