@@ -8,11 +8,9 @@ namespace Puck.Laws;
 /// system. Room is zero and holds what is written to its end, a reset hands back all but what it keeps, and the range ends where it was said to.
 /// </summary>
 static unsafe class MemoryLaws {
-    const string Entered = """
-        raw module Try
-        import Arenas
-        import Bytes
-        import Pages
+    /// <summary>Two functions that make a system of the addresses of its own functions, for a module that imports Pages.</summary>
+    internal const string Systems = """
+
 
         export fn windows(s: ptr, a: ptr, b: ptr) -> u64 {
           Pages.windows(to = &Pages.System(s), virtual_alloc = a, virtual_free = b)
@@ -22,6 +20,13 @@ static unsafe class MemoryLaws {
           Pages.linux(to = &Pages.System(s), map = a, protect = b, advise = c, unmap = d)
           return Pages.System(s).kind
         }
+        """;
+
+    const string Entered = """
+        raw module Try
+        import Arenas
+        import Bytes
+        import Pages
 
         // Whether [bytes] bytes from [at] are zero. Then they are written, so that what comes back must have been cleared.
         fn fresh(at: ptr, bytes: u64) -> bool {
@@ -77,7 +82,7 @@ static unsafe class MemoryLaws {
           if Arenas.root(by = &by, most = 1 << 16, bytes = 65537) != null or Arenas.root(by = &by, most = 1 << 16, bytes = 8) != null { return 13 }
           return 0
         }
-        """;
+        """ + Systems;
 
     public static void Arenas() => Arenas(1);
 
