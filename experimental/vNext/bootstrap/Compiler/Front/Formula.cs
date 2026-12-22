@@ -70,7 +70,8 @@ internal readonly record struct StepRange(BigInteger Low, BigInteger High, bool 
     public static StepRange Arith(Arith op, StepRange a, StepRange b) => new(Range.Arith(op, a.Counts, b.Counts));
 }
 
-internal enum Form { Number, Read, Add, Sub, Product, Neg, Abs, Min, Max, If, Vector }
+/// <summary><c>Formulas.Op</c>.</summary>
+internal enum Form : byte { Number, Read, Add, Sub, Product, Neg, Abs, Min, Max, If, Vector }
 
 // Bounds count unrounded integer steps before rounding or clamping.
 internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf = null, params Formula[] Parts) {
@@ -219,7 +220,7 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
             return this;
         }
         var bounds = Name is not null ? Pieces(Grid.Over(Reach, PieceCount)).Aggregate((a, b) => a.Join(b)) : Bounds;
-        if (Op is Form.Add or Form.Sub or Form.Product && Polynomial.Bound(this, PieceCount) is { } tighter) {
+        if (Op is Form.Add or Form.Sub or Form.Product && Front.Polynomial(this) is { } tighter) {
             bounds = bounds.Meet(tighter);
         }
         return this with { Bounds = bounds, cut = null };
