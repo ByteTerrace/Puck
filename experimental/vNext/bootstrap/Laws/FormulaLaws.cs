@@ -552,7 +552,7 @@ public static class FormulaLaws {
         Compiled made;
         try {
             made = FrontLaws.Compile(Source(constants, [c], [args]));
-        } catch (Exception e) when (e is not LawFailure) {
+        } catch (Exception e) when (!Schedule.Told(e)) {
             return ("threw", $"the compiler threw {e.GetType().Name}: {e.Message}");
         }
         if (!made.Succeeded) {
@@ -724,7 +724,7 @@ public static class FormulaLaws {
             while (true) {
                 try {
                     made = FrontLaws.Compile(Source(constants, cases, folded));
-                } catch (Exception e) when (e is not LawFailure) {
+                } catch (Exception e) when (!Schedule.Told(e)) {
                     var bad = Enumerable.Range(0, cases.Count).Select(i => (i, Wrong: Wrong(constants, cases[i], folded[i]))).First(x => x.Wrong is not null);
                     var (c, args, words) = Smallest(constants, cases[bad.i], folded[bad.i], bad.Wrong!.Value);
                     throw Failure(seed, (m * 2 * Pairs) + bad.i + 1, constants, c, args, words);
