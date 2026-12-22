@@ -242,7 +242,10 @@ export positional fn converted(
   if a.gives == .number { return c.number(kind, range.low, a.after) }
   let early = a.kind.is_integer() or kind != .unit64
   let what = Operators.Made(op = .convert, kind = kind, range = range, ease = if early then .always else .asked)
-  return Operators.work(&c, what, a, Checking.Found())
+  let own = Operators.held(&c, a)
+  // Not every `fixed64` is a `unit64`.
+  let from = if early then own.value else Operators.proved(&c, own, false, nowhere)
+  return Operators.put(&c, what, [from], own, Checking.Found())
 }
 
 /// The steps of [a] as a number, or a number as steps of [kind].
