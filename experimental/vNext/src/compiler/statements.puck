@@ -17,6 +17,7 @@ import Learned
 import Matches
 import Numbers
 import Pir
+import Places
 import Records
 import Operators
 import Payloads
@@ -200,7 +201,16 @@ positional fn gather(c: &Checking.Checking, ask: u32, merged: Pir.Span, yes: Wen
     let b = ended(&c, no, k).range
     let range = if yes.dead then b else if no.dead then a else a.join(b)
     set(&c, at, c.draft.value(c.draft.code.type(local.value), range, local.label))
-    c.kept.push(&c.args, (c.locals.get(at) else local).value)
+    let value = (c.locals.get(at) else local).value
+    c.kept.push(&c.args, value)
+    if c.tries {
+      Turns.meet(
+        &c,
+        value,
+        ended(&c, if yes.dead then no else yes, k).value,
+        ended(&c, if no.dead then yes else no, k).value,
+      )
+    }
   }
   let results = Checking.args_of(&c, from, c.args.count)
   let _ = c.draft.branch(ask, yes.region, if nothing then nowhere else no.region, results, answers)
@@ -493,7 +503,11 @@ positional fn keep_in(c: &Checking.Checking, to: Pir.Span, found: Checking.Found
   let from = Records.values(&c, found, false)
   if not c.goes_on() { return }
   for nth in 0..min(to.count, from.count) {
-    set(&c, wrap(to.at + nth), c.args.get(wrap(from.at + nth)) else nowhere)
+    let at = wrap(to.at + nth)
+    let value = c.args.get(wrap(from.at + nth)) else nowhere
+    set(&c, at, value)
+    let root = (c.locals.get(at) else Checking.Local()).root
+    if root != 0 { c.kept.push(&c.named, Checking.Named(root, value)) }
   }
   c.args.count = min(c.args.count, from.at)
 }
@@ -588,9 +602,12 @@ export positional fn declare(
 export positional fn stand(c: &Checking.Checking, like: Checking.Local, values: [u32]) -> u32 {
   var own = like
   let is_several = like.type != 0 and Records.said(&c, like.type).kind == .none
+  own.own = c.learned.new_name()
   let all = if is_several then Records.leaves(&c, like.type) else none
   if not is_several { own.value = values[0] else nowhere }
   own.parts = Pir.Span(at = wrap(c.locals.count + 1), count = all.count)
+  own.root = if own.is_named then own.own else 0
+  if own.is_named { for value in values { c.kept.push(&c.named, Checking.Named(own.root, value)) } }
   let at = c.kept.put(&c.locals, own)
   own.parts = none
   for nth in 0..all.count {
@@ -598,6 +615,7 @@ export positional fn stand(c: &Checking.Checking, like: Checking.Local, values: 
     own.type = one.type
     own.limits = one.limits
     own.value = values[nth] else nowhere
+    own.own = c.learned.new_name()
     c.kept.push(&c.locals, own)
   }
   return at
@@ -719,13 +737,24 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   c.why = ""
   let kind = Expressions.widest(&c, node).kind
   let all = Operators.held(&c, Expressions.expression(&c, node, Checking.Want(exact = true)))
-  if not c.goes_on() or not kind.is_integer() { return false }
+  if not c.goes_on() or not kind.is_integer() or not is_of_one(&c, node, kind) { return false }
   let _ = c.draft.constant(all.kind, 0, c.labels.c)
   let low = Expressions.low(&c, node, kind)
   let _ = c.draft.constant(kind, 0, c.labels.c)
   let own = Checking.Local(label = name, type = c.plain(kind), value = all.value, low = low.value)
   if c.goes_on() { c.mean(name, .local, c.kept.put(&c.locals, own)) }
   return plain.gives == .nothing or c.goes_on()
+}
+
+// Whether all variables that [node] reads are of [kind]. A number of a smaller type is made one of that type first, and
+// the sums before that have to fit.
+positional fn is_of_one(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> bool {
+  for at in node..max(node, c.tree.node(node).next) {
+    if c.kind(at) != .Name or c.meaning(c.name(c.word(at, 0))).means != .local { continue }
+    let own = Expressions.widest(&c, at).kind
+    if own != kind and own.is_integer() { return false }
+  }
+  return true
 }
 
 // What [node] gives to a name without a type: a sum has the type of its operands, though it may be worked out in another.
@@ -740,7 +769,8 @@ positional fn settling(c: &Checking.Checking, node: u32) -> Checking.Found {
   c.draft.cut(from)
   let kind = Expressions.widest(&c, node).kind
   let exact = Expressions.expression(&c, node, Checking.Want(exact = true))
-  if not c.goes_on() or not kind.is_integer() or not c.range(exact).within(Bounds.full(kind)) {
+  let fits = c.goes_on() and kind.is_integer() and c.range(exact).within(Bounds.full(kind))
+  if not fits or not is_of_one(&c, node, kind) {
     c.why = why
     c.where = where_
     return found
@@ -749,10 +779,13 @@ positional fn settling(c: &Checking.Checking, node: u32) -> Checking.Found {
 }
 
 positional fn assign(c: &Checking.Checking, node: u32) {
+  if Turns.follows(&c, node) { return }
   let to = Records.place(&c, c.target(node))
   let last = c.part(node, max(c.count(node), 1) - 1)
   if to.locals.count == 0 {
-    c.stop("places in memory", node)
+    let there = Expressions.located(&c, c.target(node))
+    if there.gives != .place or not there.writes { c.stop("not proved: a place that can be written", node) }
+    if c.goes_on() { Places.write(&c, there, fitted(&c, last, Records.said(&c, there.type))) }
     return
   }
   if not to.changes {
@@ -1019,7 +1052,6 @@ positional fn label_of(c: &Checking.Checking, node: u32) -> u32 {
 // The type of the first value that an arm of [node] ends with. Nothing is kept of the code.
 positional fn type_of(c: &Checking.Checking, node: u32) -> Checking.Said {
   let own = c.functions.get(c.function) else { return Checking.Said() }
-  let found = Expressions.expression(&c, c.first(node), Checking.Want(several = true))
   let part = Matches.valued(&c, node)
   if part == nowhere { return Checking.Said() }
   let calls = c.calls.count
@@ -1027,7 +1059,7 @@ positional fn type_of(c: &Checking.Checking, node: u32) -> Checking.Said {
   let from = c.draft.here()
   c.kept.push(&c.valued, Checking.Valued(node = node))
   let way = begin(&c)
-  arm(&c, node, part, found)
+  arm(&c, node, part, Expressions.expression(&c, c.first(node), Checking.Want(several = true)))
   let _ = finish(&c, way, none)
   let type = (c.valued.pop() else Checking.Valued(node = node)).type
   c.draft.cut(from)
@@ -1093,10 +1125,7 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   if is_typed { low = c.after(node, low) }
   let high = c.after(node, low)
   let said = c.after(node, high)
-  if said == nowhere {
-    c.stop("loops over what something holds", node)
-    return Rest()
-  }
+  if said == nowhere { return walking(&c, node, low) }
   var first = if is_typed then Expressions.fitted(&c, low, type) else Expressions.expression(&c, low, Checking.Want())
   var end = if is_typed then Expressions.fitted(&c, high, type)
       else Expressions.expression(&c, high, Expressions.beside(Checking.Want(), first))
@@ -1145,7 +1174,7 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
     end = end,
     extra = extra,
     is_indexed = is_known and trips <= limit,
-    narrows = trips > 0 and c.kind(high) == .Name and not is_changed(&c, high),
+    narrows = trips > 0 and is_steady(&c, high),
   )
   let whole = stack(Turns.Loop(node = 0, body = 0, limit = 0, turns = 0))
   if trips <= limit {
@@ -1171,9 +1200,67 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   return Rest(part = .turns, loop_ = own)
 }
 
-positional fn is_changed(c: &Checking.Checking, name: u32) -> bool {
+// A `for` over the elements of what [over] is: it counts them, and reads one at the start of each turn.
+positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
+  let from = c.draft.here()
+  let all = Expressions.seen(&c, over)
+  if not c.goes_on() { return Rest() }
+  // A place that takes no code of its own is worked out again in each turn.
+  let is_again = all.length.gives == .number and not all.is_kept
+  if is_again { c.draft.cut(from) }
+  let trips = c.range(all.length).high
+  if trips < 1 or trips > Turns.most_turns or c.row(all.of).traits & .in_place != .none {
+    c.stop("loops that take no turn, or over what stays in memory", node)
+    return Rest()
+  }
+  let start = c.tree.tokens.token(c.tree.node(node).first).start
+  let own = c.functions.get(c.function) else { return Rest() }
+  let begun = c.tree.tokens.token(c.tree.node(own.node).first).start
+  let whole = stack(Turns.Loop(
+    node = node,
+    body = body(&c, node),
+    limit = 1,
+    turns = clamp(trips, 1, Turns.most_turns),
+  ))
+  whole.limit = clamp(trips, 1, Turns.most_turns)
+  whole.name = Records.number_name(&c, c.labels.at, sat(start - begun))
+  whole.type = Checking.Said(type = c.plain(.u64), kind = .u64, limits = Bounds.full(.u64))
+  whole.range = Bounds.between(0, trips - 1)
+  whole.first = c.number(.u64, 0, if all.is_kept then c.draft.here() else from)
+  whole.end = all.length
+  whole.end.after = if is_again then c.draft.here() else all.length.after
+  whole.over_again = if is_again then over else nowhere
+  whole.is_indexed = all.length.gives == .number
+  whole.walks = all
+  let is_given = c.kind(over) != .Name and c.draft.code.maker(all.length.value) == nowhere
+  whole.narrows = all.length.gives == .value and (all.is_kept or is_given or is_steady(&c, over))
+  whole.each = c.name(c.word(node, 1))
+  whole_loop(&c, &whole)
+  return Rest()
+}
+
+// Has the element that the counter [at] says stand for what the loop [l] calls it.
+positional fn read_each(c: &Checking.Checking, l: &Turns.Loop, at: u32) {
+  let own = c.locals.get(at) else { return }
+  let from = c.draft.here()
+  var there = l.walks.at
+  if l.over_again != nowhere { there = Places.address(&c, Expressions.seen(&c, l.over_again).at) }
+  let by = Places.begin(&c, there)
+  c.draft.code.room.push(&c.learned.strides, Learned.Stride(own.own, own.value, Records.stride(&c, l.walks.of)))
+  let nth = c.value(own.value, own.type, from)
+  let found = Places.read(&c, Places.step(&c, there, nth, l.walks.of, by, 0), from)
+  if not c.goes_on() { return }
+  if not c.is_free(l.each) { c.stop("not proved: a name of its own", l.node) }
+  bind(&c, l.each, Records.said(&c, l.walks.of), found, false)
+}
+
+// Whether [node] is a name that never changes, or the length of what goes by one.
+positional fn is_steady(c: &Checking.Checking, node: u32) -> bool {
+  let is_length = c.kind(node) == .Invoke and c.word(c.part(node, 0), 0) == "length"
+  let name = if is_length then c.part(c.part(c.part(node, 1), 0), 0) else node
+  if c.kind(name) != .Name { return false }
   let what = c.meaning(c.name(c.word(name, 0)))
-  return what.means == .local and (c.locals.get(what.at) else Checking.Local()).changes
+  return what.means != .local or not (c.locals.get(what.at) else Checking.Local()).changes
 }
 
 // [found] as a value of its own.
@@ -1281,6 +1368,8 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
     l.first = Operators.held(&c, l.first)
     if not l.is_indexed { l.end = Operators.held(&c, l.end) }
   }
+  if Places.may_write(&c, l.body) { Places.forget(&c) }
+  l.known = c.learned.memory.count
   l.merged = written(&c, if l.asks == nowhere then l.body else l.node, c.tree.node(l.node).next, past(&c, l.node))
   if l.count != nowhere { c.kept.push(&c.merged, l.count) }
   if l.over != nowhere { c.kept.push(&c.merged, l.over) }
@@ -1361,6 +1450,7 @@ positional fn try_turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> bool
   let merged = c.merged.count
   let from = c.draft.here()
   c.tries = how == .gains
+  c.gained.clear()
   let _ = nested_turn(&c, &l, how) else Went(region = 0, kept = Learned.Kept(), dead = false, ended = 0)
   c.tries = false
   c.draft.cut(from)
@@ -1389,6 +1479,7 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
   let way = begin(&c)
   l.params = c.args.count
   var counter = nowhere
+  var counts = nowhere
   if l.asks == nowhere {
     let kind = l.type.kind
     if l.is_indexed {
@@ -1431,9 +1522,13 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
     }
     if how != .gains { Turns.pace(&c, &l, counter, 0) }
     if not c.is_free(l.name) { c.stop("not proved: a name of its own", l.node) }
-    if c.names.text(l.name) != "_" { c.mean(l.name, .local, declare(&c, l.name, l.type, [counter], false)) }
+    if c.names.text(l.name) != "_" {
+      counts = declare(&c, l.name, l.type, [counter], false)
+      c.mean(l.name, .local, counts)
+    }
   }
   if l.leaves { set(&c, 0, c.draft.constant(.u32, 0, c.labels.c)) }
+  if l.walks.of != 0 { read_each(&c, &l, counts) }
   if l.asks == nowhere { block(&c, l.body) } else { counts_turn(&c, &l) }
   if not c.dead { Turns.note(&c) }
   let went = finish(&c, way, l.merged)
@@ -1505,6 +1600,7 @@ positional fn asked(c: &Checking.Checking, l: &Turns.Loop) -> u32 {
   }
   Turns.reach(&c, &l, l.limit)
   Turns.stand(&c, &l)
+  c.learned.go_back(&c.draft, l.known)
   let ask = Operators.held(&c, Expressions.condition(&c, l.asks)).value
   for k in 0..l.merged.count {
     set(&c, c.merged.get(wrap(l.merged.at + k)) else nowhere, c.saved.get(wrap(from + k)) else nowhere)

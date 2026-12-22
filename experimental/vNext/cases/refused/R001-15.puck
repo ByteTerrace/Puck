@@ -1,0 +1,10 @@
+// The sum without a type of its own stays open only where all that it adds up is of one type.
+module Wrong
+
+fn f(x: u8, all: u32) -> u32 {
+  let sum = x + all  // says R001 placeholder
+  if all > 9 { return 0 }
+  return sum
+}
+
+example { f(x = 3, all = 4) == 7 }

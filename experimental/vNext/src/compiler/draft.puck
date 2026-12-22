@@ -23,6 +23,8 @@ export const nowhere: u32 = Pir.nowhere
 /// What is known of a value beside its type.
 export struct Known {
   range: Bounds.Range = Bounds.Range()
+  /// Where it lies by what is known of what was made of it: this proves an order, and nobody makes [range] less by it.
+  proved: Bounds.Range = Bounds.any
   label: u32 = 0  /// Its name without a number, in the [Names.Names] of the module.
   /// The steps where the two operands of the operator that makes it ended, behind which a conversion of each goes, and
   /// a bit for each that is a number or an operator of its own, and no name.
@@ -61,6 +63,12 @@ export struct Draft {
 // What [Pir.Step.mark] says of a proof that is only worth what it says: it is left out of code that runs before it is
 // asked for.
 const optional: u32 = 1
+
+// What it says of a sum that runs before it is asked for. It wraps, but whoever asks for it knows what was proved of it.
+const asked: u32 = 2
+
+/// Whether [step] gives the sum that it says and not only its low bits, wherever something is known of what it gives.
+export positional fn is_exact(step: Pir.Step) -> bool { return step.mode == .proved or step.mark == asked }
 
 /// Begins a function: what the last one held is gone.
 export positional fn begin(d: &Draft, to: &Edited.Written) {
@@ -212,7 +220,10 @@ export positional fn hoist(d: &Draft, region: u32) {
     }
     if (step.op == .add or step.op == .subtract) and d.code.type(d.code.result(at)).kind.is_integer() {
       if step.mode == .proved {
-        if let own = &d.code.steps.items[at] { own.mode = .wrap }
+        if let own = &d.code.steps.items[at] {
+          own.mode = .wrap
+          own.mark = asked
+        }
         if let known = &d.about.items[d.code.result(at)] { known.fits = true }
       }
     }

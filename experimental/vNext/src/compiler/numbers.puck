@@ -127,6 +127,9 @@ positional fn exactly(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: C
     )
     return made.meet(ends)
   }
+  if op == .subtract and (a.gives == .value) != (b.gives == .value) {
+    return made.meet(Bounds.result(op, c.proved(a), c.proved(b)))
+  }
   if a.gives != .value or b.gives != .value { return made }
   if op == .multiply and a.value == b.value { return made.meet(Bounds.between(0, greatest(i256))) }
   return if op == .subtract then made.meet(c.learned.apart(&c.draft, a.value, b.value)) else made

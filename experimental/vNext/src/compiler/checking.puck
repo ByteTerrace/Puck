@@ -8,6 +8,7 @@ module Checking
 import Bounds
 import Draft
 import Edited
+import Gains
 import Grammar
 import Kinds
 import Learned
@@ -45,6 +46,7 @@ export enum Gives: u8 {
   number = 3     /// A number of [Found.type].
   value = 4      /// A value of the code.
   parts = 5      /// Several numbers, which stand at [Found.parts].
+  place = 6      /// What lies in memory [Found.offset] bytes behind the address [Found.value]. `Places` reads it.
 }
 
 /// Whether what an expression runs can run where nobody asks for it.
@@ -70,6 +72,10 @@ export struct Found {
   range: Bounds.Range = Bounds.Range()
   /// Whether it is a formula of fixed-point numbers, or a decimal between two steps: exact until a place stores it.
   is_formula: bool = false
+  // Of an address and of what lies there.
+  spot: u32 = 0          /// Where it leads, in [Learned.Learned.spots].
+  offset: u32 = 0
+  writes: bool = false   /// Whether it can be written.
 }
 
 /// What a place asks of the expression that stands in it.
@@ -94,6 +100,8 @@ export struct Local {
   limits: Bounds.Range = Bounds.any  /// Where every value that it stands for lies.
   changes: bool = false  /// Whether it can be assigned to.
   is_named: bool = false  /// Whether the source gives it its name.
+  own: u32 = 0           /// The name by which [Learned.Learned.strides] and [Learned.Spot.root] have it.
+  root: u32 = 0          /// The same of the variable that it is a number of, if the source gives it a name.
 }
 
 /// What a local stood for where a way or a turn of a loop began or ended.
@@ -101,6 +109,8 @@ export struct End {
   value: u32 = nowhere
   range: Bounds.Range = Bounds.Range()
   steady: bool = false   /// Whether all that a loop does with it is to add to it.
+  /// What the steps of a loop on trial did to it since its turn began, or none if there was no step.
+  gain: Gains.Gain? = none
 }
 
 /// A local, or a value that stays what it is.
@@ -110,7 +120,7 @@ export struct Side { at: u32 = nowhere is_local: bool = false }
 export struct Pair { low: Side high: Side gap: i256 stands: bool = true }
 
 /// The loop whose body is walked, for whoever ends a turn of it: which locals it takes along, what they began this turn
-/// with and how much more each was at the ends of it by now (in [Checking.ended]), and what has to stand there.
+/// with and what its steps did to each by now (in [Checking.ended]), and what has to stand there.
 export struct Turn {
   merged: Pir.Span = Pir.Span()
   ended: u32 = 0
@@ -171,11 +181,43 @@ export struct Function {
   effect: Pir.Effect = .pure
   outside: [u8]          /// Why no shader can call it, or nothing.
   calls: Pir.Span = Pir.Span()  /// The functions that it calls, in [Checking.calls].
+  // What [Escapes] finds.
+  flows: Pir.Span = Pir.Span()  /// Where its addresses go, in [Checking.flows].
+  seen: Pir.Span = Pir.Span()   /// Where each of its values and then of its variables leads, in [Checking.seen].
+  held: Shows = Shows()         /// What may lie in its buffers,
+  put: Shows = Shows()          /// and what it may have stored where its parameters lead.
+  keeps: Keeps = Keeps()
   depth: u32 = 0                /// How many of its calls can be open at most, or 0 if it does not say so.
   /// The depth of one call: the sum of these of its parameters, in [Checking.terms], and [plus].
   terms: Pir.Span = Pir.Span()
   plus: i256 = 0
 }
+
+/// Where an address may lead: into a buffer of the function itself, to what a parameter shows, which has the bit of its
+/// number in [at], or to what views there show, with the bit in [past].
+export struct Shows { own: bool = false at: u64 = 0 past: u64 = 0 }
+
+/// What a function may keep of its parameters: in what it gives, and in what those show whose bits [into] has.
+export struct Keeps { gives: Shows = Shows() leaves: Shows = Shows() into: u64 = 0 }
+
+/// What a [Flow] says of the value [Flow.from].
+export enum Goes: u8 {
+  given = 0     /// It is of the parameter with the number [Flow.to].
+  made = 1      /// It is a new buffer.
+  same = 2      /// [Flow.to] may lead where it leads.
+  read = 3      /// [Flow.to] is read there.
+  stored = 4    /// It is stored where [Flow.to] leads.
+  left = 5      /// The function gives it.
+  called = 6    /// It is the number of a function that is called with what comes now, up to [ends].
+  argued = 7    /// It goes to the parameter with the number [Flow.to].
+  answered = 8  /// The call gives it.
+  ends = 9      /// The call is done.
+}
+
+export positional struct Flow { goes: Goes from: u32 to: u32 }
+
+/// That the variable with the name [name], or a number of it, was [value] at some time.
+export positional struct Named { name: u32 value: u32 }
 
 export struct Checking {
   /// Where what lasts as long as the module gets its memory, which holds this struct too. [draft] has another.
@@ -195,6 +237,8 @@ export struct Checking {
   functions: Lists.List(Function)
   params: Lists.List(Param)
   calls: Lists.List(u32)
+  flows: Lists.List(Flow)        /// Where the addresses of all functions go.
+  seen: Lists.List(Shows)        /// Where they lead, as far as it is known.
   loose: Lists.List(u32)         /// Which of [calls] are not proved to get nearer to the end of a [Function.depth].
   terms: Lists.List(u32)
   module: Pir.Module
@@ -211,10 +255,12 @@ export struct Checking {
   parts: Lists.List(Found)       /// The numbers of all values of several.
   given: Lists.List(Found)       /// The members by now of the values that are being made.
   args: Lists.List(u32)          /// What the calls around this place were given by now.
+  named: Lists.List(Named)       /// What its variables were by now.
   widens: Lists.List(u32)        /// The sums that a wider type is still to come to.
   saved: Lists.List(u32)         /// The values that locals had where the ways began that are walked now.
   merged: Lists.List(u32)        /// The locals that ways or loops around this place change.
   ended: Lists.List(End)         /// What they were at the ends of ways.
+  gained: Lists.List(End)        /// The values that a loop on trial added to others, each with its gain.
   pairs: Lists.List(Pair)        /// What the loops around this place leave standing.
   turn: Turn
   valued: Lists.List(Valued)     /// The `match`es that are the values of the statements around this place.
@@ -253,7 +299,7 @@ export positional fn outside(c: &Checking, what: [u8]) {
 /// Notes for [f] if no shader has numbers of [kind], of which it has some.
 export positional fn shades(f: &Function, kind: Kinds.Kind) {
   let is_narrow = kind.is_integer() and kind.bytes() < 4
-  if (is_narrow or kind == .fixed32) and length(f.outside) == 0 { f.outside = kind.name() }
+  if (is_narrow or kind == .fixed32 or kind == .ptr) and length(f.outside) == 0 { f.outside = kind.name() }
 }
 
 /// The number of the name [name] in the module that is made.
@@ -507,6 +553,11 @@ export positional fn limit_of(c: &Checking, run: u32) -> i256 {
 /// Where [found] lies, by all that is known here.
 export positional fn range(c: &Checking, found: Found) -> Bounds.Range {
   return if found.gives == .value then c.learned.range(&c.draft, found.value) else found.range
+}
+
+/// Where [found] lies by all that is known of it, as [Learned.proved] says.
+export positional fn proved(c: &Checking, found: Found) -> Bounds.Range {
+  return if found.gives == .value then c.learned.proved(&c.draft, found.value) else found.range
 }
 
 // ---- What expressions give

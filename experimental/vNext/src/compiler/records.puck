@@ -47,12 +47,38 @@ positional fn gather(c: &Checking.Checking, type: u32) depth Checking.most_neste
   } else if is.form == .maybe {
     gather(&c, is.of)
     c.kept.push(&c.numbers, Checking.Said(type = c.plain(.bool), kind = .bool, limits = Bounds.full(.bool)))
+  } else if is.form == .view or is.form == .reference {
+    c.kept.push(&c.numbers, Checking.Said(type = c.plain(.ptr), kind = .ptr))
+    if is.form == .view and is.marks & .sized == .none {
+      let limits = Bounds.between(0, most_elements(&c, is.of))
+      c.kept.push(&c.numbers, Checking.Said(type = c.plain(.u64), kind = .u64, limits = limits))
+    }
+  } else if is.form == .array {
+    c.stop("arrays and other values that stay in memory", 0)
   } else {
     let types = &c.types[0] else { return }
     for one in types.leaves(c.row(type).leaves) {
       c.kept.push(&c.numbers, Checking.Said(type = c.plain(one.kind), kind = one.kind, limits = Bounds.full(one.kind)))
     }
   }
+}
+
+/// How many bytes lie from one [type] to the next in a row of them.
+export positional fn stride(c: &Checking.Checking, type: u32) -> u32 {
+  let row = c.row(type)
+  let align: u32 in 1..=16 = clamp(row.align, 1, 16)
+  return max(sat(sat(row.bytes + (align - 1)) / align * align), 1)
+}
+
+/// The most elements of the type [of] that a view can have, which together are at most 4294967295 bytes.
+export positional fn most_elements(c: &Checking.Checking, of: u32) -> u32 {
+  return greatest(u32) / max(stride(&c, of), 1)
+}
+
+/// Whether a value of [type] is an address, or one and a length.
+export positional fn is_view(c: &Checking.Checking, type: u32) -> bool {
+  let form = c.row(type).is.form
+  return form == .view or form == .reference
 }
 
 /// The type [type] as a declaration says it.
@@ -111,6 +137,16 @@ export positional fn made(c: &Checking.Checking, type: u32, from: u32) -> Checki
     parts = Pir.Span(at = from, count = sat(c.parts.count - from)),
     after = c.draft.here(),
   )
+}
+
+/// [found], which may be worked out early only if each of its numbers may be anywhere.
+export positional fn whole(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  if not is_eager(&c, found) {
+    for nth in 0..found.parts.count {
+      if let one = &c.parts.items[wrap(found.parts.at + nth)] { one.ease = .asked }
+    }
+  }
+  return found
 }
 
 /// The member [of] of [found].
@@ -197,6 +233,7 @@ positional fn nested_equal(
   node: u32,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   if a.gives != .parts { return Numbers.compared(&c, .equal, a, b, node) }
+  if is_view(&c, a.type) { c.stop("comparing what views show", node) }
   if c.row(a.type).is.form != .record { return compared(&c, .equal, a, b) }
   var all = Checking.Found()
   var at: u32 = 0
@@ -336,7 +373,8 @@ positional fn nested_place(c: &Checking.Checking, node: u32) -> Place depth Chec
   if what.means == .constant { return Place(type = (c.constants.get(what.at) else Checking.Constant()).type) }
   if c.kind(node) == .Name {
     let own = c.locals.get(what.at) else { return Place() }
-    if what.means != .local { return Place() }
+    // What a reference leads to lies in memory.
+    if what.means != .local or c.row(own.type).is.form == .reference { return Place() }
     return Place(
       type = Checking.Said(type = own.type, kind = said(&c, own.type).kind, limits = own.limits),
       locals = if own.parts.count > 0 then own.parts else Pir.Span(at = what.at, count = 1),
@@ -370,6 +408,7 @@ export positional fn names_local(c: &Checking.Checking, node: u32, at: u32) -> b
   return (kind == .Name or kind == .Select) and c.kind(wrap(node - 1)) != .Select and holds(&c, node, at)
 }
 
+// Whether [node] leads to the local [at] over no address.
 positional fn holds(c: &Checking.Checking, node: u32, at: u32) -> bool {
   let locals = place(&c, node).locals
   return at >= locals.at and at < sat(locals.at + locals.count)
@@ -380,7 +419,9 @@ export positional fn shades(c: &Checking.Checking, at: u32, type: u32) {
   let all = leaves(&c, type)
   for nth in 0..all.count {
     let kind = (c.numbers.get(wrap(all.at + nth)) else Checking.Said()).kind
-    if let f = &c.functions.items[at] { f.shades(kind) }
+    let f = &c.functions.items[at] else { return }
+    f.shades(kind)
+    if kind == .ptr { f.effect = Pir.Effect(u8(f.effect) | u8(Pir.Effect.sim)) else .sim }
   }
 }
 

@@ -1,0 +1,17 @@
+// Three functions between the buffer and the end of the one that has it.
+module Wrong
+struct Bag { items: [[u8]; 4] count: u32 }
+
+fn put(b: &Bag, v: [u8]) { b.items[1] = v }
+
+fn first(b: &Bag) -> [u8] { return b.items[0] }
+
+fn f(data: [u8]) -> [u8] {
+  let bag = stack(Bag)
+  let own = stack([u8; 4])
+  bag.items[0] = data
+  put(b = &bag, v = own)
+  return first(b = &bag)  // says E011 placeholder
+}
+
+example { length(f(data = "ab")) == 2 }

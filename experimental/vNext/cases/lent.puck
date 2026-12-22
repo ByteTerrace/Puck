@@ -1,0 +1,129 @@
+/// What lies in memory: it is reached through a view, a reference or a buffer, read once as long as nothing is written
+/// that may lie there, and no view of a buffer leaves the function that has it.
+module Lent
+struct Spot { x: u32 y: i16 z: fixed64 }
+struct Place { n: u32 items: [u16; 6] tail: Spot }
+struct Bag { items: [[u8]; 4] count: u32 }
+struct Pair { a: [u8] b: [u8] n: u32 }
+
+fn at(v: [u32], i: u32) -> u32 {
+  if i < length(v) { return v[i] }
+  return 0
+}
+
+fn set(v: &[u32], i: u32, x: u32) { if i < length(v) { v[i] = x } }
+
+fn step(p: &Spot) { p.x = wrap(p.x + 1) }
+
+// The condition says of `v[i]` what the index of `w` needs, and after the first store nobody knows it any more.
+fn through(v: [u32], w: &[u32], i: u32) -> u32 {
+  if i < length(v) and v[i] < length(w) {
+    w[v[i]] = 5
+    if v[i] < length(w) { w[v[i]] = 6 }
+  }
+  return at(v = w, i = 0)
+}
+
+fn sort(v: &[u32]) {
+  for _ in v {
+    for i in 1..length(v) {
+      if v[i] < v[i - 1] {
+        let was = v[i]
+        v[i] = v[i - 1]
+        v[i - 1] = was
+      }
+    }
+  }
+}
+
+fn first_not_below(v: [u32], x: u32) -> u64 {
+  var low: u64 = 0
+  var high = length(v)
+  while low < high bound 40 {
+    let middle = low + (high - low) / 2
+    if v[middle] < x { low = middle + 1 } else { high = middle }
+  }
+  return low
+}
+
+// A part, by its start and how many follow, for which the condition has to hold in the same shape.
+fn part(v: [u32], from: u64, count: u64) -> [u32] {
+  if from <= length(v) and count <= length(v) - from { return v[from..from + count] }
+  return v[0..0]
+}
+
+fn words(text: [u8]) -> u32 {
+  var count: u32 = 0
+  var inside = false
+  for byte in text {
+    let is_space = byte == ' ' or byte == '\n'
+    if not is_space and not inside { wrap(count += 1) }
+    inside = not is_space
+  }
+  return count
+}
+
+fn places(v: &[Place], i: u32, k: u32 in 0..6) -> u32 {
+  if i >= length(v) { return 0 }
+  v[i].items[k] = 7
+  v[i].tail.y = -3
+  step(p = &v[i].tail)
+  var sum: u32 = 0
+  for item in v[i].items { sum = wrap(sum + item) }
+  return wrap(sum + v[i].tail.x)
+}
+
+// ---- Buffers, and what may show them
+
+fn low(v: [u8]) -> [u8] { return v[0..min(length(v), 4)] }
+
+fn put(b: &Bag, v: [u8]) { b.items[0] = v }
+
+fn first(b: &Bag) -> [u8] { return b.items[0] }
+
+fn both(v: [u8], w: [u8]) -> Pair { return Pair(a = v, b = w, n = 1) }
+
+// The bag ends here, and what it held does not.
+fn kept(v: [u8]) -> [u8] {
+  let bag = stack(Bag)
+  put(b = &bag, v = v)
+  return first(b = &bag)
+}
+
+// A buffer in a bag beside it, of which only a number leaves.
+fn held(v: [u8]) -> u64 {
+  let bag = stack(Bag)
+  let own = stack([u8; 8])
+  for i in 0..min(length(v), length(own)) { own[i] = v[i] }
+  put(b = &bag, v = low(v = own))
+  return length(first(b = &bag)) + both(v = own, w = v).n
+}
+
+fn moved(n: u32) -> Spot {
+  let spot = stack(Spot(x = n, y = 2, z = 1.5))
+  step(p = &spot)
+  spot.y = 3
+  return spot
+}
+
+example {
+  let v = stack([u32; 4])
+  through(v = [2, 1], w = &v, i = 0) == 0
+  v[2] == 6
+  set(v = &v, i = 0, x = 9)
+  set(v = &v, i = 4, x = 9)
+  sort(v = &v)
+  v[1] == 0 and v[2] == 6 and v[3] == 9
+  first_not_below(v = v, x = 6) == 2
+  first_not_below(v = v, x = 10) == 4
+}
+example {
+  length(part(v = [1, 2, 3, 4], from = 1, count = 2)) == 2 and length(part(v = [1, 2], from = 1, count = 2)) == 0
+}
+example { words(text = "one two\n three ") == 3 and words(text = "") == 0 }
+example {
+  let v = stack([Place; 2])
+  places(v = &v, i = 1, k = 2) == 8 and places(v = &v, i = 1, k = 3) == 16 and places(v = &v, i = 2, k = 0) == 0
+}
+example { kept(v = "abc") == "abc" and held(v = "abcdef") == 5 }
+example { moved(n = 4).x == 5 and moved(n = 4).y == 3 and moved(n = 4).z == 1.5 }
