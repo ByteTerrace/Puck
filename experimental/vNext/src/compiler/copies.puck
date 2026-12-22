@@ -1,0 +1,55 @@
+/// Arrays that are assigned whole: `h.state = initial`. No value of an array is ever made. Its bytes go from the one
+/// place to the other in words of up to 16, from the first to the last.
+module Copies
+import Bounds
+import Checking
+import Expressions
+import Kinds
+import Pir
+import Places
+
+// The most bytes that are copied one word after the other. More of them take a loop.
+const unrolled: u32 = 128
+
+/// Whether an array lies at the place [to].
+export positional fn takes(c: &Checking.Checking, to: Checking.Found) -> bool {
+  return to.gives == .place and c.row(to.type).is.form == .array
+}
+
+/// Copies what [node] names to the array at [to].
+export positional fn whole(c: &Checking.Checking, to: Checking.Found, node: u32) {
+  let is = c.row(to.type).is
+  let of = c.row(is.of).is
+  // An address may go nowhere without that somebody follows it.
+  if of.form != .plain or of.kind == .ptr { c.stop(.values_in_memory, node) }
+  let count = u64(is.count) * c.row(is.of).bytes
+  if count > unrolled { c.stop(.values_in_memory, node) }
+  if not c.goes_on() { return }
+  let _ = c.draft.constant(.ptr, 0, c.labels.c)
+  let into = Places.address(&c, to).value
+  let from = Expressions.seen(&c, node)
+  if not c.goes_on() { return }
+  let is_as_long = from.length.gives == .number and from.length.range.low == is.count
+  if from.of != is.of or not is_as_long or from.at.gives != .value {
+    c.stop(.values_in_memory, node)
+    return
+  }
+  let bytes: u32 = min(count, unrolled)
+  var at: u32 in 0..=unrolled = 0
+  while at < bytes bound unrolled {
+    let left = bytes - at
+    let size: u32 in 1..=16 = if left >= 16 then 16 else if left >= 8 then 8 else if left >= 4 then 4 else min(left, 2)
+    let type = if size == 16 then Pir.vector(kind = .u32, lanes = 4) else Pir.single(kind = word_of(size))
+    let row = Pir.Step(op = .load, number = at)
+    let value = c.draft.put(row, [from.at.value], type, Bounds.full(type.kind), c.labels.t)
+    let store = Pir.Step(op = .store, number = at)
+    let _ = c.draft.code.append(store, [value, into], c.draft.code.no_values(), c.draft.region)
+    at = min(at + size, unrolled)
+  }
+  Places.wrote(&c, to)
+  let _ = c.draft.constant(.u32, 0, c.labels.c)
+}
+
+positional fn word_of(bytes: u32) -> Kinds.Kind {
+  return if bytes >= 8 then .u64 else if bytes >= 4 then .u32 else if bytes >= 2 then .u16 else .u8
+}
