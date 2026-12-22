@@ -53,18 +53,15 @@ export fn next(r: &Reader.Cursor, op: &Op) {
   op.under = sat(op.under - 1)
   match op.act {
     none { }
-    copy {
+    copy, sext, zext {
       op.from = Reader.word(r = &r)
       op.to = Reader.word(r = &r)
       op.count = Reader.word(r = &r)
-    }
-    sext, zext {
-      op.from = Reader.word(r = &r)
-      op.to = Reader.word(r = &r)
-      op.count = Reader.word(r = &r)
-      op.narrow = Reader.byte(r = &r)
-      op.wide = Reader.byte(r = &r)
-      op.rest = Reader.half(r = &r)
+      if op.act != .copy {
+        op.narrow = Reader.byte(r = &r)
+        op.wide = Reader.byte(r = &r)
+        op.rest = Reader.half(r = &r)
+      }
     }
     shrink {
       op.from = Reader.word(r = &r)
@@ -72,9 +69,7 @@ export fn next(r: &Reader.Cursor, op: &Op) {
       op.limit = Reader.word(r = &r)
       op.path = Reader.string(r = &r)
     }
-    nullh {
-      op.block = Reader.word(r = &r)
-    }
+    nullh { op.block = Reader.word(r = &r) }
     begin {
       op.block = Reader.word(r = &r)
       op.count = Reader.word(r = &r)
@@ -87,7 +82,7 @@ export fn next(r: &Reader.Cursor, op: &Op) {
     }
     put {
       op.to = Reader.word(r = &r)
-      op.bytes = Reader.take(r = &r, count = Reader.word(r = &r))
+      op.bytes = Reader.bytes(r = &r)
     }
     repeat {
       // Nested repeat ops are rejected (count forced to 0) because a single stride pair tracks one loop level.
@@ -117,14 +112,14 @@ export fn next(r: &Reader.Cursor, op: &Op) {
       op.count = Reader.word(r = &r)
       op.limit = Reader.word(r = &r)
       op.path = Reader.string(r = &r)
-      op.bytes = Reader.take(r = &r, count = Reader.word(r = &r))
+      op.bytes = Reader.bytes(r = &r)
     }
     mend {
       op.to = Reader.word(r = &r)
       op.path = Reader.string(r = &r)
       op.within = Reader.string(r = &r)
-      op.low = Reader.take(r = &r, count = Reader.word(r = &r))
-      op.bytes = Reader.take(r = &r, count = Reader.word(r = &r))
+      op.low = Reader.bytes(r = &r)
+      op.bytes = Reader.bytes(r = &r)
     }
     call {
       op.block = Reader.word(r = &r)
@@ -139,31 +134,32 @@ export fn next(r: &Reader.Cursor, op: &Op) {
 export fn writes(op: &Op, arena: u32) -> bool {
   let to: u64 = sat(op.to + wrap(op.turns * op.to_step))
   let count = u64(op.count)
-  match op.act {
-    none { return false }
-    copy { return sat(to + count) <= arena }
+  return match op.act {
+    none { false }
+    copy { sat(to + count) <= arena }
     sext, zext {
-      let n = op.narrow
-      let w = op.wide
-      return op.rest == 0
-          and (n == 1 or n == 2 or n == 4 or n == 8 or n == 16)
-          and (w == 2 or w == 4 or w == 8 or w == 16 or w == 32)
-          and n < w
-          and sat(to + count * w) <= arena
+      op.rest == 0
+          and is_size(bytes = op.narrow, most = 16)
+          and is_size(bytes = op.wide, most = 32)
+          and op.narrow < op.wide
+          and sat(to + count * op.wide) <= arena
     }
-    shrink { return op.limit < op.count }
-    nullh, call, begin { return true }
-    unless { return op.ops > 0 and (count == 1 or count == 2 or count == 4 or count == 8) }
-    put { return sat(to + length(op.bytes)) <= arena }
-    repeat { return op.count > 0 and op.ops > 0 }
-    hold {
-      let n = op.narrow
-      return (n == 1 or n == 2 or n == 4 or n == 8 or n == 16 or n == 32) and sat(to + count * n) <= arena
-    }
-    gone { return length(op.bytes) > 0 }
-    mend { return length(op.low) > 0 and length(op.bytes) > 2 and sat(to + length(op.low)) <= arena }
+    shrink { op.limit < op.count }
+    nullh, call, begin { true }
+    unless { op.ops > 0 and is_size(bytes = op.count, most = 8) }
+    put { sat(to + length(op.bytes)) <= arena }
+    repeat { op.count > 0 and op.ops > 0 }
+    hold { is_size(bytes = op.narrow, most = 32) and sat(to + count * op.narrow) <= arena }
+    gone { length(op.bytes) > 0 }
+    mend { length(op.low) > 0 and length(op.bytes) > 2 and sat(to + length(op.low)) <= arena }
   }
 }
+
+// Returns whether a number has as many `bytes`: a power of two, and no more than `most`.
+fn is_size(bytes: u32, most: u32) -> bool { return popcount(bytes) == 1 and bytes <= most }
+
+// The bytes of the bits, in words of 64, that say which of `slots` slots are taken.
+fn living_bytes(slots: u32) -> u64 { return Integers.ceil_divide(a = u64(slots), b = 64) * 8 }
 
 /// Returns `true` if every operation in `program` reads within a source arena of `arena` bytes and is untruncated.
 export fn reads(program: [u8], arena: u32) -> bool {
@@ -172,19 +168,13 @@ export fn reads(program: [u8], arena: u32) -> bool {
   Reader.open(r = &r, from = program)
   for i in 0..Reader.entries(r = &r) {
     next(r = &r, op = &op)
-    var bytes: u64 = 0
-    match op.act {
-      copy, call { bytes = op.count }
-      sext, zext { bytes = wrap(op.count * op.narrow) }
-      shrink { bytes = Integers.ceil_divide(a = u64(op.count), b = 64) * 8 }
-      gone { bytes = sat(op.count * length(op.bytes)) }
-      none, nullh, begin, put, hold, mend { }
-      repeat {
-        if op.living != every and op.living + Integers.ceil_divide(a = u64(op.count), b = 64) * 8 > arena {
-          return false
-        }
-      }
-      unless { bytes = op.count }
+    if op.act == .repeat and op.living != every and op.living + living_bytes(slots = op.count) > arena { return false }
+    let bytes: u64 = match op.act {
+      copy, call, unless { op.count }
+      sext, zext { op.count * op.narrow }
+      shrink { living_bytes(slots = op.count) }
+      gone { sat(op.count * length(op.bytes)) }
+      none, nullh, begin, put, repeat, hold, mend { 0 }
     }
     if sat(wrap(op.from + op.turns * op.from_step) + bytes) > arena { return false }
   }
@@ -194,14 +184,12 @@ export fn reads(program: [u8], arena: u32) -> bool {
 /// Writes the draw words d0, d1 and d2 of a module instance (`spec/arithmetic.md` §4) to `out`, from `world` and
 /// `instance`, the instance's oldest key.
 export fn draws(out: &[u8; 12], world: [u8], instance: [u8]) {
-  let digest = stack([u8; 32])
   let h = stack(Sha256.Hasher)
   Sha256.begin(h = &h)
   Sha256.update(h = &h, data = "puck.draw.v1\0")
   Sha256.update(h = &h, data = world)
   add_text(h = &h, text = instance)
-  Sha256.finish(h = &h, out = digest)
-  Views.copy(to = out, from = digest[0..12])
+  finish(h = &h, out = out)
 }
 
 /// Begins the number of a population in the instance whose oldest key is `instance`. The way to the population follows,
@@ -224,12 +212,17 @@ export fn past(h: &Sha256.Hasher, index: u32) {
 
 /// Writes the number of a population that begins at `tick` to `out`.
 export fn numbered(h: &Sha256.Hasher, tick: u64, out: &[u8; 4]) {
-  let digest = stack([u8; 32])
   let when = stack([u8; 8])
   store(u64, when, tick)
   Sha256.update(h = &h, data = when)
+  finish(h = &h, out = out)
+}
+
+// Writes the first bytes of the digest of `h` to `out`.
+fn finish(h: &Sha256.Hasher, out: &[u8]) {
+  let digest = stack([u8; 32])
   Sha256.finish(h = &h, out = digest)
-  Views.copy(to = out, from = digest[0..4])
+  Views.copy(to = out, from = digest)
 }
 
 fn add_text(h: &Sha256.Hasher, text: [u8]) {

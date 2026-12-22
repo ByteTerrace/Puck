@@ -45,7 +45,7 @@ export fn hash(
     Xxh3.hash(data = now, out = part)
     Xxh3.update(h = &h, data = part)
     let before = digests[i * digest..][0..digest] else { continue }
-    if same(a = before, b = part) { continue }
+    if before == part[..] { continue }
     let to = last[i * page..][0..page] else { continue }
     Snapshots.keep(s = &copying, changing = to)
     Views.copy(to = to, from = now)
@@ -63,16 +63,12 @@ export fn restore(arena: &[u8], last: [u8], digests: [u8]) -> u32? {
     let now = arena[i * page..][0..page] else { return none }
     let expected = digests[i * digest..][0..digest] else { return none }
     Xxh3.hash(data = now, out = part)
-    if same(a = expected, b = part) { continue }
+    if expected == part[..] { continue }
     let from = last[i * page..][0..page] else { return none }
     Xxh3.hash(data = from, out = part)
-    if not same(a = expected, b = part) { return none }
+    if expected != part[..] { return none }
     Views.copy(to = now, from = from)
     changed += 1
   }
   return changed
-}
-
-fn same(a: [u8], b: [u8; 16]) -> bool {
-  return length(a) >= digest and load(u64, a) == load(u64, b) and load(u64, a[8..]) == load(u64, b[8..])
 }
