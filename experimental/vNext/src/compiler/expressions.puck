@@ -1431,7 +1431,6 @@ positional fn spans(c: &Checking.Checking, q: &Queries.Query, last: u32) {
       else Bounds.between(x.low, sat(min(sat(y.high + q.extra), sat(x.high + q.turns)) - 1))
   q.first = first
   q.end = end
-  q.narrows = trips > 0 and is_steady(&c, high)
 }
 
 // The same for a loop over the elements of what [over] is.
@@ -1460,22 +1459,8 @@ positional fn walked(c: &Checking.Checking, q: &Queries.Query, over: u32) {
   q.over_again = if is_again then over else nowhere
   q.is_indexed = all.length.gives == .number
   q.walks = all
-  let is_given = c.kind(over) != .Name and c.draft.code.maker(all.length.value) == nowhere
-  q.narrows = all.length.gives == .value and (all.is_kept or is_given or is_steady(&c, over))
-  q.each = c.name(c.word(q.node, 1))
-}
 
-/// Whether [node] is a name that never changes or a member of what has one, or the length of that.
-export positional fn is_steady(c: &Checking.Checking, node: u32) -> bool {
-  let is_length = c.kind(node) == .Invoke and c.built_in(node).does == .length
-  let name = if is_length then c.part(c.part(c.part(node, 1), 0), 0) else node
-  if c.kind(name) == .Select {
-    let place = Records.place(&c, name)
-    return place.locals.count > 0 and place.lane == nowhere and not place.changes
-  }
-  if c.kind(name) != .Name { return false }
-  let what = c.meaning(c.name(c.word(name, 0)))
-  return what.means != .local or not (c.locals.get(what.at) else Checking.Local()).changes
+  q.each = c.name(c.word(q.node, 1))
 }
 
 /// Whether [kind] is that of a node that says a type.

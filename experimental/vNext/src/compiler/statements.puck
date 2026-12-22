@@ -1587,7 +1587,6 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
     end = end,
     extra = extra,
     is_indexed = is_known and trips <= limit,
-    narrows = trips > 0 and Expressions.is_steady(&c, high),
   )
   let whole = stack(Turns.Loop(node = 0, body = 0, limit = 0, turns = 0))
   if trips <= limit {
@@ -1647,8 +1646,7 @@ positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
   whole.is_indexed = all.length.gives == .number
   whole.walks = all
   whole.table = table
-  let is_given = c.kind(over) != .Name and c.draft.code.maker(all.length.value) == nowhere
-  whole.narrows = all.length.gives == .value and (all.is_kept or is_given or Expressions.is_steady(&c, over))
+
   whole.each = c.name(c.word(node, 1))
   whole_loop(&c, &whole)
   return Rest()
@@ -1948,13 +1946,9 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
   } else {
     if l.end.gives == .value {
       c.learned.learn(&c.draft, counter, 1 - l.extra, l.end.value)
-      if l.narrows {
-        c.learned.refine(
-          &c.draft,
-          l.end.value,
-          Bounds.between(sat(c.range(l.first).low + (1 - l.extra)), greatest(i256)),
-        )
-      }
+      // There is no turn unless the end lies past where the loop begins.
+      let least = sat(c.range(l.first).low + (1 - l.extra))
+      c.learned.refine(&c.draft, l.end.value, Bounds.between(least, greatest(i256)))
     }
     if how != .gains { Turns.pace(&c, &l, counter, 0) }
     if not c.is_free(l.name) { c.stop(.name_of_its_own, l.node) }
