@@ -11,6 +11,7 @@ import Enums
 import Fixed
 import Gathers
 import Grammar
+import Handed
 import Imports
 import Kinds
 import Leads
@@ -265,6 +266,7 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
   let named = if ranged then c.part(node, 0) else node
   let form = c.kind(named)
   if form == .ViewType or form == .ArrayType or form == .ReferenceType { return shown(&c, node) }
+  if form == .BehaviourType { return behaviour(&c, node) }
   if form != .NamedType {
     c.stop("types of another kind", node)
     return Checking.Said()
@@ -334,6 +336,43 @@ positional fn shown(c: &Checking.Checking, node: u32) -> Checking.Said {
   }
   if inner != node { own.marks = own.marks | .writes }
   return Checking.Said(type = c.entered(own))
+}
+
+// The type `fn(a: T) -> R`, which only a parameter can have. It takes and gives values that lie nowhere.
+positional fn behaviour(c: &Checking.Checking, node: u32) -> Checking.Said {
+  let types = &c.types[0] else { return Checking.Said() }
+  let all = c.child(node, .Parameters)
+  let last = c.part(node, max(c.count(node), 1) - 1)
+  let parts: &[Types.Part] = c.kept.zeros(c.count(all))
+  var gives = Checking.Said()
+  if last != all { gives = nested_given(&c, last) else Checking.Said() }
+  if c.kind(wrap(node - 1)) != .Parameter { c.stop("not proved: a type for this place", node) }
+  if is_lent(&c, gives.type) { c.stop("not proved: a function that gives a value", node) }
+  for k in 0..length(parts) {
+    let one = c.part(all, wrap(u32(k)))
+    let own = nested_said(&c, c.part(one, 0)) else Checking.Said()
+    if not c.goes_on() { return Checking.Said() }
+    if is_lent(&c, own.type) { c.stop("functions that take what stays in memory", node) }
+    parts[k] = Types.Part(name = c.run(c.word(one, 0)), type = own.type)
+  }
+  return Checking.Said(
+    type = c.entered(Types.Type(form = .behaviour, of = gives.type, parts = types.enter_parts(parts))),
+  )
+}
+
+positional fn nested_given(
+  c: &Checking.Checking,
+  node: u32,
+) -> Checking.Said depth Checking.most_nested bound Views.most {
+  return given(&c, node)
+}
+
+// Whether a value of [type] is a place in memory, or holds one.
+positional fn is_lent(c: &Checking.Checking, type: u32) -> bool {
+  let row = c.row(type)
+  return Records.is_view(&c, type)
+      or row.is.form == .behaviour
+      or row.traits & (.in_place | .holds_view) != .none
 }
 
 positional fn nested_said(
@@ -840,6 +879,7 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
     if what.means == .type { return filling(&c, type, Records.selected(&c, callee), node) }
   }
   let is_name = c.kind(callee) == .Name
+  if Leads.given(&c, callee) != 0 { return given_call(&c, callee, node) }
   if not is_name and c.kind(callee) != .Select { return never(&c, "calls of other things", node) }
   let text = c.word(callee, 0)
   let what = if is_name then c.called(c.name(text)) else c.meant(callee)
@@ -1272,6 +1312,9 @@ positional fn probed(c: &Checking.Checking, node: u32) -> u32 {
   let loose = c.loose.count
   let args = c.args.count
   let given = c.given.count
+  let handed = c.gives_over.count
+  let outer_locals = c.saved.count
+  for local in c.locals.used() { c.kept.push(&c.saved, local.value) }
   let fillers = c.module.fillers.count
   let distances = c.module.distances.count
   let mark = c.learned.mark()
@@ -1288,6 +1331,12 @@ positional fn probed(c: &Checking.Checking, node: u32) -> u32 {
   c.loose.count = min(c.loose.count, loose)
   c.args.count = min(c.args.count, args)
   c.given.count = min(c.given.count, given)
+  c.gives_over.count = min(c.gives_over.count, handed)
+  // A call has the variables that its blocks change stand for something else.
+  for k in 0..c.locals.count {
+    if let local = &c.locals.items[k] { local.value = c.saved.get(wrap(outer_locals + k)) else nowhere }
+  }
+  c.saved.count = min(c.saved.count, outer_locals)
   c.module.fillers.count = min(c.module.fillers.count, fillers)
   c.module.distances.count = min(c.module.distances.count, distances)
   return if Numbers.is_bare(found) then 0 else found.type
@@ -1297,7 +1346,7 @@ positional fn probed(c: &Checking.Checking, node: u32) -> u32 {
 
 // Notes what the value [node] says of the types that [takes] leaves open.
 positional fn says(c: &Checking.Checking, takes: u32, node: u32) {
-  if not Opens.is_open(&c, takes) or not c.goes_on() { return }
+  if not Opens.is_open(&c, takes) or Handed.is_one(&c, takes) or not c.goes_on() { return }
   var x = ungrouped(&c, node)
   if c.kind(x) == .Unary and c.word(x, 0) == "&" { x = ungrouped(&c, c.part(x, 0)) }
   let kind = c.kind(x)
@@ -1474,6 +1523,8 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   let with = if to.opens.count == 0 then 0 else types_for(&c, to, x, want, node)
   if not c.goes_on() { return Checking.Found() }
   let own = c.functions.get(c.function) else Checking.Function(outside = "")
+  let handed = c.gives_over.count
+  let hands = any(for param in c.params_of(to.params) { Handed.is_one(&c, param.type.type) })
   var nearer: i256 = 0
   var writes = false
   c.cuts = false
@@ -1488,33 +1539,78 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
       return never(&c, "not proved: a name for each argument", one)
     }
     let type = if with == 0 then param.type else Records.said(&c, Opens.closed(&c, param.type.type, with))
+    if Handed.is_one(&c, type.type) {
+      c.kept.push(&c.gives_over, Checking.Give(node = value, type = type.type, nth = nth))
+      continue
+    }
     // The value before the point is handed over as `&x` where that is what the function takes.
     let is_changed = is_first and c.row(type.type).is.form == .reference
     let found = if is_changed then lent(&c, value, type, true) else fitted(&c, value, type)
     if not c.goes_on() { return found }
     // Loops of the function that is called may end by the length of a part.
-    let is_part = found.fresh and Records.is_view(&c, type.type)
+    let is_part = found.fresh and Records.is_view(&c, type.type) and not hands
     let _ = Records.values(&c, found, type.kind != .none or is_part)
     for k in 0..to.terms.count {
       if c.terms.get(wrap(to.terms.at + k)) == nth { nearer = sat(nearer + ahead(&c, found, own, k)) }
     }
   }
   for param in c.params_of(to.params) { if Places.can_write(&c, param.type.type) { writes = true } }
-  if writes { Places.forget(&c) }
+  let changed = if hands then Handed.touch(&c, handed, node) else Pir.Span()
+  if writes or (hands and Handed.may_write(&c, handed)) { Places.forget(&c) }
   c.cuts = outer
+  if to.depth != 0 and (hands or c.inside != 0) {
+    return never(&c, "calls with blocks that are counted while they run", node)
+  }
   // With the arguments in it, the depth of the one called has to be less than that of the caller.
   let is_nearer = to.terms.count == own.terms.count and nearer < own.plus - clamp(to.plus, 0, 65536)
   if to.depth != 0 and not c.tries and not is_nearer { c.kept.push(&c.loose, c.calls.count) }
   c.kept.push(&c.calls, at)
   Opens.compares(&c, at, with, node)
   Imports.use(&c, at)
+  Handed.carry(&c, changed)
   let reads = Checking.args_of(&c, from, c.args.count)
   let gives = if with == 0 then to.gives else Records.said(&c, Opens.closed(&c, to.gives.type, with))
   if not c.goes_on() { return Checking.Found() }
-  let extra = if with == 0 then Pir.Span() else Opens.fillers(&c, with)
-  let row = Pir.Step(op = .call, symbol = c.symbol(to.name), extra = extra)
+  var extra = if with == 0 then Pir.Span() else Opens.fillers(&c, with)
+  if hands { extra = Handed.fill(&c, handed, extra) }
+  let row = Pir.Step(op = .call, symbol = c.symbol(to.name), extra = extra, carried = changed.count)
+  let results = Records.fresh(&c, gives, c.labels.r, false)
+  Handed.renew(&c, changed)
+  let all_made = Checking.args_of(&c, results.at, c.args.count)
+  let made = all_made[0..results.count] else all_made
+  let step = c.draft.code.append(row, reads, all_made, c.draft.region)
+  Handed.tie(&c, handed, step, changed)
+  c.args.count = min(c.args.count, from)
+  return if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, gives, made, step)
+}
+
+// A call of the function that this one is given for its parameter [callee].
+positional fn given_call(c: &Checking.Checking, callee: u32, node: u32) -> Checking.Found {
+  let own = c.functions.get(c.function) else { return Checking.Found() }
+  let type = Leads.given(&c, callee)
+  let takes = Handed.takes(&c, type)
+  let all = c.part(node, 1)
+  if c.count(all) != length(takes) { return never(&c, "calls with other arguments", node) }
+  let from = c.args.count
+  let outer = c.cuts
+  c.cuts = false
+  for nth in 0..length(takes) {
+    let one = c.part(all, wrap(u32(nth)))
+    let named: [u8] = if c.tree.own_token(one) == none then "" else c.word(one, 0)
+    if named != c.text(takes[nth].name) { return never(&c, "not proved: a name for each argument", one) }
+    let to = Records.said(&c, takes[nth].type)
+    let found = fitted(&c, c.part(one, 0), to)
+    if not c.goes_on() { return found }
+    let _ = Records.values(&c, found, to.kind != .none)
+  }
+  c.cuts = outer
+  // The block may write what a view here shows.
+  Places.forget(&c)
+  let reads = Checking.args_of(&c, from, c.args.count)
+  let gives = Records.said(&c, c.row(type).is.of)
   let results = Records.fresh(&c, gives, c.labels.r, false)
   let made = Pir.rows(of = c.args.items, span = results) else c.args.items[0..0]
+  let row = Pir.Step(op = .call, symbol = Handed.opening(&c, own.name, c.name(c.word(callee, 0))))
   let step = c.draft.code.append(row, reads, made, c.draft.region)
   c.args.count = min(c.args.count, from)
   return if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, gives, made, step)

@@ -99,7 +99,14 @@ positional fn nested_has(c: &Checking.Checking, type: u32, open: u32) -> bool de
   if type == open { return true }
   if is.form == .record { return any(for one in list(&c, is.given) { has(&c, one, open) }) }
   if is.form == .choice { return any(for one in c.variants(type) { has(&c, one.type, open) }) }
+  if is.form == .behaviour and any(for one in takes(&c, is) { has(&c, one.type, open) }) { return true }
   return is.of != 0 and has(&c, is.of, open)
+}
+
+// What the type [is] takes, if it is that of a function.
+positional fn takes(c: &Checking.Checking, is: Types.Type) -> [Types.Part] {
+  let types = &c.types[0] else { return [] }
+  return types.parts(if is.form == .behaviour then is.parts else 0)
 }
 
 // ---- What compares
@@ -163,7 +170,7 @@ positional fn nested_closed(
   if is.form == .open { return list(&c, with)[is.count] else type }
   if is.of != 0 { is.of = closed(&c, is.of, with) }
   if is.form == .maybe and Records.is_view(&c, is.of) { c.stop("optional views", 0) }
-  if is.form == .record or is.form == .choice {
+  if is.form == .record or is.form == .choice or is.form == .behaviour {
     let types = &c.types[0] else { return type }
     let was = types.parts(is.parts)
     let parts: &[Types.Part] = c.kept.zeros(length(was))
@@ -224,6 +231,7 @@ positional fn nested_note(c: &Checking.Checking, type: u32, from: u32) depth Che
   } else if is.form == .choice {
     for one in c.variants(type) { note(&c, one.type, from) }
   } else {
+    for one in takes(&c, is) { note(&c, one.type, from) }
     note(&c, is.of, from)
   }
 }

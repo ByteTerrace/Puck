@@ -33,9 +33,19 @@ positional fn nested_before(c: &Checking.Checking, node: u32) -> u32 depth Check
     return if is.form == .view or is.form == .array then is.of else 0
   }
   if kind != .Invoke { return 0 }
+  let given_ = given(&c, c.part(node, 0))
+  if given_ != 0 { return c.row(given_).is.of }
   let to = target(&c, node)
   if to.means == .type { return (c.structs.get(to.at) else Checking.Struct()).type }
   return if to.means == .function then (c.functions.get(to.at) else Checking.Function(outside = "")).gives.type else 0
+}
+
+/// The type of the function that this one is given and [node] names, or 0.
+export positional fn given(c: &Checking.Checking, node: u32) -> u32 {
+  if c.kind(node) != .Name { return 0 }
+  let what = c.meaning(c.name(c.word(node, 0)))
+  let type = (c.locals.get(what.at) else Checking.Local()).type
+  return if what.means == .local and c.row(type).is.form == .behaviour then type else 0
 }
 
 /// The struct behind the reference [type], or [type] itself if it is none.

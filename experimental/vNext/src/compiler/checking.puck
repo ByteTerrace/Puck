@@ -197,6 +197,35 @@ export struct Valued {
   checks: Pir.Span = Pir.Span()  /// In [Checking.checks].
 }
 
+/// What a call hands over for a parameter that is a function, until its block is walked ([Handed]).
+export struct Give {
+  node: u32 = 0
+  type: u32 = 0          /// What the parameter is.
+  nth: u32 = 0           /// The number of the parameter.
+  call: u32 = nowhere    /// The step of the call.
+  filler: u32 = 0        /// Where the call names what it is, in [Pir.Module.fillers].
+  changed: Pir.Span = Pir.Span()  /// The variables that the blocks of the call change, in [Checking.touched].
+  block: u32 = nowhere   /// In [Checking.blocks], once it is walked.
+}
+
+/// A block that a call hands over, or a parameter that it hands on.
+export struct Block {
+  name: u32 = 0          /// The function that it becomes, as a symbol.
+  region: u32 = nowhere  /// Its code, if it is a block.
+  call: u32 = nowhere
+  nth: u32 = 0           /// The number of the parameter that it is for.
+  on: u32 = nowhere      /// The number of the parameter that is handed on.
+  first: u32 = 0         /// The first value that it makes.
+  /// What it takes, in [Checking.block_values]: [own] values from the callee, then the variables that change, and what
+  /// it only reads.
+  params: Pir.Span = Pir.Span()
+  own: u32 = 0
+  answers: u32 = 0       /// How many values its own value is.
+}
+
+/// A function that a block of the function [of] became.
+export struct Made { of: u32 row: Pir.Function }
+
 /// A function of the module, or one that another module shows, which has no node.
 export struct Function {
   name: u32 = 0
@@ -288,11 +317,13 @@ export struct Checking {
   result: u32                    /// The local for that, or [nowhere].
   fillers: u32                   /// Where those of its calls begin, in [Pir.Module.fillers].
   distances: u32                 /// The same of [Pir.Module.distances].
+  done_fillers: u32              /// Where those of the functions before end that were not given up,
+  done_distances: u32            /// and of the distances.
   ways: Lists.List(Way)          /// Where the numbers of the value lie that is read or written.
   path: Lists.List(Pir.Distance)  /// The open structs around the one of them that is looked for.
   loops: u32                     /// How many loops it had by now.
   is_raw: bool                   /// Whether this is a raw module, which alone may have addresses.
-  leaves: bool                   /// Whether local 0 says how a block was left.
+  leaves: bool                   /// Whether a local says how a block was left.
   labels: Labels
   parts: Lists.List(Found)       /// The numbers of all values of several.
   given: Lists.List(Found)       /// The members by now of the values that are being made.
@@ -306,6 +337,16 @@ export struct Checking {
   pairs: Lists.List(Pair)        /// What the loops around this place leave standing.
   turn: Turn
   valued: Lists.List(Valued)     /// The `match`es that are the values of the statements around this place.
+  gives_over: Lists.List(Give)   /// What calls hand over that waits for its walk, from [waiting] on.
+  waiting: u32
+  touched: Lists.List(u32)       /// The locals that blocks change that are handed over.
+  blocks: Lists.List(Block)      /// Those of the function that is checked, each before the ones in it.
+  block_values: Lists.List(u32)  /// What they take.
+  hands: Lists.List(u32)         /// The statements that give the values of the blocks around this place.
+  made: Lists.List(Made)         /// What all blocks of the module became.
+  alone: u32                     /// The expression that is all that a statement works out.
+  inside: u32                    /// The first value of the block around this place, or 0 for the function itself.
+  left: u32                      /// The local that says how a block of statements was left, if [leaves] says so.
   dead: bool                     /// Whether nothing gets here.
   cuts: bool                     /// Whether a conversion takes the low bits, as it does in a `wrap`.
   keeps: bool                    /// Whether an `else` is around, so that each part that takes work has a variable.

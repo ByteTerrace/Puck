@@ -12,10 +12,12 @@
 /// All that is stored in the buffers of one function is taken as one, and so are the numbers of one value, and all that
 /// a variable is ever set to. So it finds too much at times, and never too little.
 module Escapes
+import Bounds
 import Checking
 import Kinds
 import Lists
 import Edited
+import Handed
 import Pir
 import Records
 
@@ -51,12 +53,116 @@ export positional fn note(c: &Checking.Checking) {
     }
   }
   c.named.count = 0
+  for one in c.blocks.used() { if one.region != nowhere { block(&c, one) } }
   let count = sat(sat(first + c.learned.names) + 1)
   let row = &c.functions.items[c.function] else { return }
   row.flows = Pir.Span(at = from, count = sat(c.flows.count - from))
   // Only who has addresses has places for them.
   row.seen = Pir.Span(at = c.seen.count, count = if row.flows.count == 0 then 0 else count)
   for _ in 0..row.seen.count { c.kept.push(&c.seen, Checking.Shows()) }
+  for k in 0..c.blocks.count { by_itself(&c, own, k, count) }
+}
+
+// ---- Blocks that are handed over
+
+// Notes what the block [one] does with addresses, as if it stood in the function. What the callee gives it may be all
+// that it was given, what that shows, and what a block gave it.
+positional fn block(c: &Checking.Checking, one: Checking.Block) {
+  let code = &c.draft.code
+  let params = Handed.params(&c, one)
+  let call = code.step(one.call)
+  let last = code.ends(one.region).last
+  let args = sat(sat(call.operands.count - call.carried) - call.shared)
+  for k in 0..min(length(params), one.own) {
+    let to = params[k]
+    if not is_address(&c, to) { continue }
+    put(&c, .read, to, to)
+    for nth in 0..args {
+      put(&c, .same, code.read_at(one.call, nth), to)
+      put(&c, .read, code.read_at(one.call, nth), to)
+    }
+    for other in c.blocks.used() {
+      if other.call != one.call or other.region == nowhere { continue }
+      for nth in 0..other.answers { put(&c, .same, code.end_read(other.region, nth), to) }
+    }
+  }
+  for k in 0..sat(call.carried + call.shared) {
+    let to = params[u64(one.own) + k] else nowhere
+    let from = code.read_at(one.call, sat(args + k))
+    put(&c, .same, from, to)
+    if k >= call.carried { continue }
+    let now = code.read_at(last, sat(one.answers + k))
+    let then_ = code.give_at(one.call, sat(sat(call.results.count - call.carried) + k))
+    put(&c, .same, now, to)
+    put(&c, .same, from, then_)
+    put(&c, .same, now, then_)
+  }
+  steps(&c, one.region)
+}
+
+// Notes what the steps in [region] do with addresses, but for the one that ends a block.
+positional fn steps(c: &Checking.Checking, region: u32) {
+  let code = &c.draft.code
+  var walk = code.walk(region)
+  while walk.at != nowhere bound nowhere {
+    let is_end = code.step(walk.at).op == .leave and region != 0
+    if not is_end and (not walk.done or code.step(walk.at).region == 0) { step(&c, walk.at) }
+    walk = code.next(walk)
+  }
+}
+
+// The buffers of a block end with each of its runs. So one that has some is followed as a function too, which leaves
+// no view of them in what it gives or changes, or where something from around it leads.
+positional fn by_itself(c: &Checking.Checking, of: Checking.Function, at: u32, count: u32) {
+  let one = c.blocks.get(at) else { return }
+  if one.region == nowhere or not makes_buffers(&c, one.region) { return }
+  let code = &c.draft.code
+  let from = c.flows.count
+  let params = Handed.params(&c, one)
+  for k in 0..length(params) { put(&c, .given, params[k], wrap(u32(k))) }
+  steps(&c, one.region)
+  for value in code.reads(code.ends(one.region).last) { put(&c, .left, value, 0) }
+  // The blocks in it stand behind it.
+  for k in wrap(at + 1)..max(wrap(at + 1), c.blocks.count) {
+    let other = c.blocks.get(k) else { break }
+    if other.region != nowhere and is_within(&c, other, at) { block(&c, other) }
+  }
+  let own = Checking.Function(
+    name = of.name,
+    node = of.node,
+    outside = "",
+    flows = Pir.Span(at = from, count = sat(c.flows.count - from)),
+    seen = Pir.Span(at = c.seen.count, count = count),
+  )
+  for _ in 0..count { c.kept.push(&c.seen, Checking.Shows()) }
+  c.kept.push(&c.functions, own)
+}
+
+positional fn makes_buffers(c: &Checking.Checking, region: u32) -> bool {
+  let code = &c.draft.code
+  var walk = code.walk(region)
+  while walk.at != nowhere bound nowhere {
+    if code.step(walk.at).op == .stack { return true }
+    walk = code.next(walk)
+  }
+  return false
+}
+
+// Whether the block [one] stands in the one with the number [at], or in one in that.
+positional fn is_within(c: &Checking.Checking, one: Checking.Block, at: u32) -> bool {
+  var call = one.call
+  for _ in 0..c.blocks.count {
+    var next = nowhere
+    for k in 0..c.blocks.count {
+      let around = c.blocks.get(k) else { break }
+      if around.region == nowhere or not c.draft.code.within(call, around.region) { continue }
+      if k == at { return true }
+      next = around.call
+    }
+    if next == nowhere { return false }
+    call = next
+  }
+  return false
 }
 
 const nowhere: u32 = Pir.nowhere
@@ -110,6 +216,10 @@ positional fn step(c: &Checking.Checking, at: u32) {
 positional fn called(c: &Checking.Checking, at: u32) {
   let code = &c.draft.code
   let callee = named(&c, code.step(at).symbol)
+  if callee == nowhere {
+    given(&c, at)
+    return
+  }
   put(&c, .called, callee, 0)
   let own = c.functions.get(callee) else Checking.Function(outside = "")
   var nth: u32 = 0
@@ -120,9 +230,45 @@ positional fn called(c: &Checking.Checking, at: u32) {
       wrap(nth += 1)
     }
   }
-  for value in code.gives(at) { put(&c, .answered, value, 0) }
+  // What a block gives is given to the callee as what it was handed for that parameter.
+  for one in c.blocks.used() {
+    if one.call != at { continue }
+    if one.region != nowhere {
+      for k in 0..one.answers { put(&c, .argued, code.end_read(one.region, k), one.nth) }
+      continue
+    }
+    let on = c.functions.get(c.function) else { break }
+    let type = (c.params.get(wrap(on.params.at + one.on)) else Checking.Param()).type.type
+    if Records.leaves(&c, c.row(type).is.of).count == 0 { continue }
+    let some = c.draft.value(Pir.single(kind = .ptr), Bounds.any, 0)
+    put(&c, .given, some, one.on)
+    put(&c, .argued, some, one.nth)
+  }
+  let step = code.step(at)
+  for k in 0..sat(step.results.count - step.carried) { put(&c, .answered, code.give_at(at, k), 0) }
   put(&c, .ends, 0, 0)
 }
+
+// The step [at] calls what the function was given for a parameter. What that does is followed where it is handed over,
+// and here it may give all that it is given, or that something shows which came in with it.
+positional fn given(c: &Checking.Checking, at: u32) {
+  let code = &c.draft.code
+  let own = c.functions.get(c.function) else { return }
+  put(&c, .called, unknown, 0)
+  for value in code.reads(at) { put(&c, .argued, value, 0) }
+  for value in code.gives(at) {
+    put(&c, .answered, value, 0)
+    for k in 0..own.params.count {
+      let param = c.params.get(wrap(own.params.at + k)) else { break }
+      if not Handed.is_one(&c, param.type.type) { continue }
+      if Handed.opening(&c, own.name, param.name) == code.step(at).symbol { put(&c, .given, value, k) }
+    }
+  }
+  put(&c, .ends, 0, 0)
+}
+
+// In place of the number of a function: it is one that this one was given.
+const unknown: u32 = nowhere - 1
 
 // The function that goes by the name [symbol] in the module that is made.
 positional fn named(c: &Checking.Checking, symbol: u32) -> u32 {
@@ -159,6 +305,7 @@ struct Walk {
   put: Checking.Shows        // and what it left in what its parameters show.
   leaks: bool                // Whether a view of a buffer is seen from outside.
   callee: Checking.Keeps
+  is_given: bool             // Whether that is what this function was given.
   gives: Checking.Shows      // What the call gives that is followed now,
   leaves: Checking.Shows     // what it leaves in memory,
   into: Checking.Shows       // and where.
@@ -168,7 +315,7 @@ struct Walk {
 positional fn follow(c: &Checking.Checking, at: u32, is_last: bool) -> bool {
   let own = c.functions.get(at) else { return false }
   if own.flows.count == 0 { return false }
-  let w = stack(Walk(own = own, keeps = own.keeps, held = own.held, put = own.put, leaks = false))
+  let w = stack(Walk(own = own, keeps = own.keeps, held = own.held, put = own.put, leaks = false, is_given = false))
   var changed = false
   for k in 0..own.flows.count {
     let one = c.flows.get(wrap(own.flows.at + k)) else { break }
@@ -179,6 +326,8 @@ positional fn follow(c: &Checking.Checking, at: u32, is_last: bool) -> bool {
       let every = Checking.Shows(at = greatest(u64), past = greatest(u64))
       w.callee = Checking.Keeps(gives = every, leaves = every, into = greatest(u64))
       // One of another module may keep all that it is given.
+      if one.from == unknown { w.callee = Checking.Keeps(gives = every) }
+      w.is_given = one.from == unknown
       if let callee = c.functions.items[one.from] { if callee.node != 0 { w.callee = callee.keeps } }
       continue
     }
@@ -201,6 +350,8 @@ positional fn follow(c: &Checking.Checking, at: u32, is_last: bool) -> bool {
       if from.own { w.leaks = true }
       w.keeps.gives = join(w.keeps.gives, Checking.Shows(at = from.at, past = from.past))
     } else if one.goes == .argued {
+      // A block may keep what it is given for longer than this function runs.
+      if w.is_given and from.own { w.leaks = true }
       argue(&w, from, bit(one.to))
     } else if one.goes == .answered {
       if give(&c, own, one.from, w.gives) { changed = true }
