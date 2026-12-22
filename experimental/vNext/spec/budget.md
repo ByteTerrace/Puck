@@ -44,7 +44,7 @@ Records come from the interpreter or `NodeHost` (Zen 2 features: SHA, no AVX-512
 Each part captures call count, top 32 exact argument tuples, 32 sampled tuples with weights, view lengths/sortedness/low-bit spread, branch test/taken counts, and loop iterations (node records omit quotients).
 - `usual/records` fails on stale digests or non-Zen-2 records, replays recorded calls against each `workload` block (branch shares within 0.2, estimated times within 25%), and skips blocks whose leading comment **contains** `Gallery model, not recorded` (citing gallery source file and line).
 - Refresh records with `dotnet run --project bootstrap/Laws -c Release --no-build -- --record`.
-- `puckc prices` prints `... by the worlds` lines using recorded counts (including constant-argument weighting where all call sites pass constants) and checks `prices/board` line-for-line against [prices.txt](prices.txt). Only landings run `puckc prices --keep`.
+- `puckc prices` prints `... by the worlds` lines using recorded counts (including constant-argument weighting where all call sites pass constants) and checks `prices/board` line-for-line against [prices.txt](prices.txt).
 
 **Frame ops / recursion / stack.** Frame ops charge 5 per pass (begin, bind, push, draw, end). Recursive cycles charge the costliest member × `bound` (or depth-implied max). Stack frames (including return address and saved `rbp`) sum down the deepest call chain; cycles charge longest path between counted calls × `depth`; foreign/indirect calls reserve 8 MiB.
 

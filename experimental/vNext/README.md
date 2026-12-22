@@ -16,17 +16,15 @@ From `experimental/vNext` with the pinned SDK, run
 
 ```text
 dotnet build vNext.slnx -c Release
-dotnet run --project bootstrap/Laws -c Release --no-build
 ```
 
 The solution build also runs [`puckc ahead`](bootstrap/Compiler/README.md#what-the-next-process-finds).
 A project build skips it. If preparation fails, the first run builds what it needs.
 
-The default laws run without a window. Append `-- --all` for the longer
-run, including device and window tests. To check [cases](cases/README.md)
-and examples in these pages, append `-- front/cases front/explained`.
+`puckc check <path>` checks sources and their examples. The older tests in
+C# (`bootstrap/Laws`) are being replaced and are run by name only:
+`dotnet run --project bootstrap/Laws -c Release --no-build -- front/cases`.
 See the [reference tables](spec/vectors/README.md) for format and arithmetic checks.
-The full log is `out/laws/said.txt`.
 
 Keep `.gitattributes` in standalone exports. Line endings affect
 [compiler keys](spec/plan.md#1-products-and-their-keys) and signed messages.

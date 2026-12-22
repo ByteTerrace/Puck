@@ -26,7 +26,7 @@
 
 - **Protect `main`:** Do not push directly to `main`, delete `main`, or force-push. Run `puck setup` once per checkout or worktree: it points `core.hooksPath` at the tracked `.githooks` (blocks direct `main` pushes, force-pushes, and `Co-Authored-By` trailers) and links `.agents/skills/` so Codex discovers the skills.
 - **Clean diffs:** Stage explicit paths so unrelated local work is preserved, merge rather than rebase, and keep LF line endings.
-- **Definition of done:** Verify changes by running the relevant tests, analyzers, or live/headless worlds, and state clearly what was and was not verified.
+- **Definition of done:** State clearly what was and was not verified.
 
 ## Where Truth Lives
 
