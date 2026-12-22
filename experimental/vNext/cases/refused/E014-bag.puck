@@ -1,0 +1,13 @@
+module Wrong
+struct Pay { sum: u32 = 0 }
+struct Deep { pay: Pay? = none }
+struct Bag { all: &[Deep] }
+fn clear(bag: Bag) { if length(bag.all) > 0 { bag.all[0].pay = none } }
+fn f(all: &[Deep]) {
+  if length(all) == 0 { return }
+  if let p = &all[0].pay {
+    clear(bag = Bag(all = &all))
+    // says E014
+    p.sum = 3
+  }
+}

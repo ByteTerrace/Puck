@@ -1,1 +1,0 @@
-module M fn f() {} example { let x = 0u8 }

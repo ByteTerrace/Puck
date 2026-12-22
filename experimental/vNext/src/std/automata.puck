@@ -381,7 +381,7 @@ export fn place(table: [u8], symbols: u32 in 1..=256, bits: u32, patience: u64, 
 
 // Whether a walk of 16 symbols goes by the words where it goes by the table, and stays rejected: for seven states, more
 // than lie side by side in 32 bits, over two symbols. A move is three bits of `moves`, and seven rejects.
-fn follows(moves: u64, wide: bool, walk: u32) -> bool {
+property(moves: u64, wide: bool, walk: u32) {
   let table = stack([u8; 14])
   for i in 0..14 {
     let to = (moves >> (3 * i)) & 7
@@ -397,12 +397,9 @@ fn follows(moves: u64, wide: bool, walk: u32) -> bool {
     let made = word(table = table, symbols = 2, offsets = at, bits = bits, symbol = symbol) else { return false }
     packed = made >> (packed & (if wide then 63 else 31))
     if state != reject { state = table[u32(state) * 2 + symbol] else reject }
-    if state_of(offsets = at, packed = packed, bits = bits) != state { return false }
+    state_of(offsets = at, packed = packed, bits = bits) == state
   }
-  return true
 }
-
-property(moves: u64, wide: bool, walk: u32) { follows(moves = moves, wide = wide, walk = walk) }
 
 /// Returns the place that `place` gives `state`, or 255 where it gives none. A constant works the places of a small
 /// table out with it, one state at a time, in a table formula over the states.

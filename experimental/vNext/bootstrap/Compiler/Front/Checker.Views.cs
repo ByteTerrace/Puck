@@ -67,18 +67,11 @@ public sealed partial class Checker {
             }
             view = view with { Count = (uint)n };
         }
-        return place || !view.IsPlace ? view : OutOfPlace(view, s.Span);
-    }
-
-    Ty OutOfPlace(Ty type, Span span) {
-        Error("T026", span, type is Ty.View { Count: not null } ? new($"Fixed-length view `{type}` cannot be stored here") {
-                Note = "Fixed-length views are allowed only as parameters or inferred `let` bindings.",
-                Help = "Use an unsized view for storage if the element type contains no views.",
-            }
-            : new($"Type `{type}` cannot be stored here") {
-                Note = $"`{type}` is pinned to a single storage location.",
-                Help = "Use it only as a parameter or an inferred `let` binding.",
-            }, Stand(span, type is Ty.View v && !v.Element.HoldsView ? $"{v with { Count = null }}" : "ptr"));
+        if (place || !view.IsPlace) return view;
+        Error("T026", s.Span, new($"Fixed-length view `{view}` cannot be stored here") {
+            Note = "Fixed-length views are allowed only as parameters or inferred `let` bindings.",
+            Help = "Use a view without a length for storage.",
+        }, Stand(s.Span, $"{view with { Count = null }}"));
         return Ty.Unknown;
     }
 
@@ -151,13 +144,16 @@ public sealed partial class Checker {
         }
         if (e.Type is Ty.Maybe maybe) {
             asked = true;
+            if (failing is null && Drops(span)) {
+                return e;
+            }
             if (failing is null && current.Result.IsBroken) {
                 return UnknownValue;  // The result type is already broken. Suppress the secondary error.
             }
             if (failing is null) {
                 var fix = fallback is { } site ? Stand(Span.At(site.End), $" else {{ {Exit(site.Result)} }}") : Stand(span, Zero(maybe.Of));
                 return Bad("T032", span, new($"Optional value {Quoted(Text(span), "here")} of type `{maybe}` may be `none`") {
-                    Help = "Unwrap it with `if let`, or bind it with `let` and an exiting `else` branch.",
+                    Help = "Unwrap it with `if let`, bind it with `let` and an exiting `else` branch, or drop it with `let _ =`.",
                 }, fix);
             }
             var (store, name) = Keep(e);
@@ -284,7 +280,6 @@ public sealed partial class Checker {
         Literal l => (default, l.Range.Low),
         Read or MemoryRead or Sampled or Cast { Op: ConvertOp.Raw } => TermOf(e) is { } name ? (name, 0) : null,
         Cast { Op: ConvertOp.Convert or ConvertOp.Wrap } c when c.A.Range.Within(Range.Of(c.Type.Pir!)) => Linear(c.A),
-        Operate { Mode: Mode.Proved, Op: Arith.Mul } m when Unled(m.A) is Read { Place: { Root: { Kind: not VariableKind.Old } root } times } && IsWhole(times) && Unled(m.B) is Literal by && by.Range.Low > 1 && by.Range.Low <= int.MaxValue => (new Term(root, -(int)by.Range.Low), 0),
         Operate { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub } o when Unled(o.B) is Literal by && Linear(o.A) is var (x, p) => (x, o.Op == Arith.Add ? p + by.Range.Low : p - by.Range.Low),
         Operate { Mode: Mode.Proved, Op: Arith.Add } o when Unled(o.A) is Literal by && Linear(o.B) is var (x, p) => (x, p + by.Range.Low),
         _ => null,
@@ -311,12 +306,23 @@ public sealed partial class Checker {
             Arith.Shr when a.Low >= 0 => [.. all, .. Less(o.A, a.Low >= 1 && b.Low >= 1 ? 1 : 0), .. Scaled(o)],
             Arith.Rem when b.Low >= 1 => [.. all, .. Less(o.B, 1), .. a.Low >= 0 ? Over(o.A) : []],
             Arith.And => [.. all, .. a.Low >= 0 ? Over(o.A) : [], .. b.Low >= 0 ? Over(o.B) : []],
+            // The part of a number times no more than what it was divided by, as in `length(v) / 16 * 16`.
+            Arith.Mul when Quotient(o.A) is var (x, by) && b.Low >= 0 && b.High <= by => [.. all, .. Over(x)],
+            Arith.Mul when Quotient(o.B) is var (x, by) && a.Low >= 0 && a.High <= by => [.. all, .. Over(x)],
             Arith.Sub when o.Mode == Mode.Sat && b.Low >= 0 => [.. all, .. Over(o.A)],
             Arith.Sub when o.Mode == Mode.Proved && b.Low >= 0 => [.. all, .. Less(o.A, b.Low)],
             Arith.Add when o.Mode == Mode.Proved => [.. all, .. b.High <= 0 || Unled(o.B) is Literal ? Less(o.A, -b.High) : [], .. a.High <= 0 || Unled(o.A) is Literal ? Less(o.B, -a.High) : []],
             Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.Max or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr => all,
         };
     }
+
+    /// <summary>Reads a nonnegative number that is divided by a constant, with <c>/</c> or <c>&gt;&gt;</c>.</summary>
+    static (Expr Of, BigInteger By)? Quotient(Expr e) => Unled(e) switch {
+        Cast { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type: Ty.Plain { IsWhole: true } } c when c.A.Range.Within(Range.Of(c.Type.Pir!)) => Quotient(c.A),
+        Operate { Type: Ty.Plain { IsWhole: true }, Op: Arith.Div, A.Range.Low.Sign: >= 0 } o when Unled(o.B) is Literal { Range.Low: { Sign: > 0 } by } => (o.A, by),
+        Operate { Type: Ty.Plain { IsWhole: true }, Op: Arith.Shr, A.Range.Low.Sign: >= 0 } o when Unled(o.B) is Literal { Range.Low: var by } => (o.A, BigInteger.One << (int)by),
+        _ => null,
+    };
 
     /// <summary>Bounds <c>(x * y) &gt;&gt; n</c> below positive <c>y</c> (or at zero when <c>y == 0</c>) for nonnegative factors with <c>x &lt; 2^n</c>.</summary>
     static IEnumerable<(Expr, BigInteger)> Scaled(Operate shift) {
@@ -367,6 +373,7 @@ public sealed partial class Checker {
     void Learn(Expr a, BigInteger k, Expr b) {
         if (Middle(b) is var (_, high, less)) Learn(a, k + less, high);
         if (Middle(a) is var (low, _, _)) Learn(low, k, b);
+        if (Terms(a) is ({ Length: > 0 } names, var by)) Learn(names, by + k, b);
         foreach (var u in Under(a)) {
             foreach (var o in Over(b)) {
                 if (Linear(u.At) is var (x, p) && Linear(o.At) is var (y, q)) {
@@ -376,6 +383,18 @@ public sealed partial class Checker {
                     flow.Know(Sum.Of([.. few, .. more.Select(n => (n.Of, -n.Times))]), added - plus - k - o.Less - u.More);
                 }
             }
+        }
+    }
+
+    /// <summary>Records of <c>of + plus &lt;= x / 4</c> that four times the left side is at most <c>x</c>, for each quotient that <paramref name="b"/> is at most.</summary>
+    void Learn((Term Of, BigInteger Times)[] of, BigInteger plus, Expr b) {
+        foreach (var (at, less) in Over(b)) {
+            if (Quotient(at) is not var (x, by)) continue;
+            var (many, more) = (of.Select(n => (n.Of, n.Times * by)).ToArray(), (plus + less) * by);
+            foreach (var o in Over(x)) {
+                if (Terms(o.At) is ({ Length: > 0 } all, var added)) flow.Know(Sum.Of([.. many, .. all.Select(n => (n.Of, -n.Times))]), added - more - o.Less);
+            }
+            Learn(many, more, x);
         }
     }
 
@@ -755,10 +774,10 @@ public sealed partial class Checker {
                 Help = element.HoldsView ? "Keep indices in the room, and the views beside it." : "Let zero be a value of it, or make room of a type that has one and write the elements.",
             }, Stand(s.Span, "0"));
         }
-        if (failing is null) {
+        if (failing is null && !Drops(s.Span)) {
             return Bad("T032", s.Span, new($"{Quoted(Text(s.Span), "This room")} may not be given") {
                 Note = "An allocator that has no room left gives none.",
-                Help = "Bind it with `let` and an `else` that leaves, or with `if let`.",
+                Help = "Bind it with `let` and an `else` that leaves, or with `if let`. Where it is given back, drop it with `let _ =`.",
             }, fallback is { } site ? Stand(Span.At(site.End), $" else {{ {Exit(site.Result)} }}") : Stand(s.Span, "0"));
         }
         var count = Unwrapped(() => Fit(written, Ty.U64));
@@ -774,6 +793,14 @@ public sealed partial class Checker {
             }, Stand(s.Span, "0"));
         }
         var again = args.Count == 3;
+        Expr? had = null;
+        if (failing is null) {
+            // Nobody waits for this room, so only that it is not given needs no proof, and not what its arguments read.
+            if (again) had = Unwrapped(() => Bind(args[2].Value, null));
+            (failing, ahead) = (new Statement[] { dropping!.Value.Missing }, []);
+            if (!count.Eager) count = Kept(count);
+            if (!from.Eager) from = Kept(from);
+        }
         var view = new Ty.View(element, true);
         var most = view.Lengths.High;
         // What a check reads has to be worked out before it, so each part is kept where it stands.
@@ -798,7 +825,7 @@ public sealed partial class Checker {
         }
         Expr[] given;
         if (again) {
-            var had = Unwrapped(() => Bind(args[2].Value, null));
+            had ??= Unwrapped(() => Bind(args[2].Value, null));
             if (had.Type.IsUnknown) {
                 return UnknownValue;
             }
@@ -814,7 +841,7 @@ public sealed partial class Checker {
             given = [Bytes(n)];
         }
         // The source lies in memory: the address of the function to call, and what it takes first.
-        Node(s.Span, "it takes memory from a source", true);
+        Node(s.Span, "it takes memory from a source");
         var source = from.Eager ? from : Kept(from);
         Expr Member(int nth) => new MemoryRead(Ty.Ptr, new Advance(new Retyped(Ty.Ptr, source), Number(8 * nth)));
         var asked = new ExternalSymbol(again ? "room'resize" : "room'take", Convention.Puck, null, again ? "room'resize" : "room'take", null,

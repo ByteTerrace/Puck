@@ -709,7 +709,7 @@ public sealed partial class Checker {
         if (!Counted(s, e.Name, types.Count, types, e.Variadic, e.Names) || !ByName(s, e.Name, e.Names)) {
             return UnknownValue;
         }
-        Node(s.Span, $"`{e.Name}` is a foreign call", true);
+        Node(s.Span, $"`{e.Name}` is a foreign call", e.Library is not null);
         Noted(s.Nodes[0].Span, "", e.Name, null, Uses.Calls);
         var args = Arguments(s, types);
         foreach (var (a, i) in (args ?? Seq<Expr>.Empty).Select((a, i) => (a, i)).Skip(types.Count)) {
@@ -876,9 +876,6 @@ public sealed partial class Checker {
         current.OutsideCalls.Add((symbol, call));
         current.Effect |= export.Effect;
         current.Node ??= export.Effect == Effect.Node ? $"it calls {FunctionSymbol.Said(symbol.Name)}, which is node code" : null;
-        if (!Effect.Sim.HasFlag(export.Effect)) {
-            current.Beyond ??= (call, $"{FunctionSymbol.Said(symbol.Name)} cannot run in simulation");
-        }
         return symbol;
     }
 

@@ -76,7 +76,7 @@ public sealed partial class Checker {
                     NoFact(s, new($"{Quoted(s.Text, "This")} counts too far for a fact") { Note = $"A fact has up to {MostNames} names, each times at most {int.MaxValue}." });
                     return;
                 }
-                if (sum.Names.Any(n => n.Key.Leaf < 0 || PlaceIn(n.Key.Root!.Type, n.Key.Leaf) is not Ty.Plain { Type: { IsFloat: false, Kind: not (Kind.Bool or Kind.Ptr), Width: <= 64 } })) {
+                if (sum.Names.Any(n => PlaceIn(n.Key.Root!.Type, n.Key.Leaf) is not Ty.Plain { Type: { IsFloat: false, Kind: not (Kind.Bool or Kind.Ptr), Width: <= 64 } })) {
                     NoFact(s, new($"A fact speaks of whole and fixed-point numbers up to 64 bits, and {Quoted(s.Text, "this")} names another") { Help = "Compare the numbers that it is made from." });
                     return;
                 }

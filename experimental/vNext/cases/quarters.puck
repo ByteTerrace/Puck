@@ -1,0 +1,42 @@
+/// The parts of a text that one division gives: what a length was divided by, taken as often again, stays within it.
+module Quarters
+
+/// Returns the second quarter of `bytes`. What is left over of four equal parts belongs to none.
+export fn second(bytes: [u8]) -> [u8] {
+  let n = length(bytes) / 4
+  return bytes[n..2 * n]
+}
+
+/// Returns the last of the four quarters of `bytes`.
+export fn fourth(bytes: [u8]) -> [u8] {
+  let n = length(bytes) >> 2
+  return bytes[3 * n..n * 4]
+}
+
+/// Returns what is left over of `bytes` past the last whole block of 16.
+export fn rest(bytes: [u8]) -> [u8] { return bytes[length(bytes) / 16 * 16..] }
+
+/// Returns `count` items of 8 bytes, or an empty view if `bytes` has fewer.
+export fn items(bytes: [u8], count: u64) -> [u8] {
+  if count > length(bytes) / 8 { return bytes[0..0] }
+  return bytes[0..count * 8]
+}
+
+/// Returns how often a pixel of three planes, which lie one after another in `planes`, is the same in all.
+export fn greys(planes: [u8]) -> u32 {
+  let n = length(planes) / 3
+  return count(for i in 0..n where planes[i] == planes[n + i] and planes[i] == planes[2 * n + i])
+}
+
+/// Returns the sum of the pairs of `bytes`, each of a low and a high byte.
+export fn pairs(bytes: [u8]) -> u64 {
+  return sum(for i in 0..length(bytes) / 2 { bytes[2 * i] + bytes[2 * i + 1] * 256u64 })
+}
+
+example { second(bytes = "aabbccdd!") == "bb" }
+example { fourth(bytes = "aabbccdd!") == "dd" }
+example { rest(bytes = "0123456789abcdefgh") == "gh" }
+example { items(bytes = "0123456789abcdefgh", count = 2) == "0123456789abcdef" }
+example { items(bytes = "0123456789abcdefgh", count = 3) == "" }
+example { greys(planes = "abcabdaba") == 2 }
+example { pairs(bytes = "\u{1}\u{1}\u{2}\u{0}\u{7}") == 259 }

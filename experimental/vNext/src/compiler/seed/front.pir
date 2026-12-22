@@ -51877,7 +51877,7 @@ fn @LayoutWriter.plain(%o: ptr 56, %image'0: ptr 1 by %image'1, %image'1: u64, %
               %runs.2 = if guessed %t.10 -> (u32) {
                 %p.3 = index %p, %start, 1
                 %t.11 = sub %i, %start
-                %t.12 = add.wrap %from, %start
+                %t.12 = add %from, %start
                 %t.13 = wrap u32, %t.12
                 call @LayoutWriter.put_word(%o, %t.13)
                 %t.14 = prove %t.11, 0, 4294967294
@@ -58047,7 +58047,7 @@ fn @Rooms.reserve_numbers(%of: ptr 24, %least: u64, %from: ptr 24) -> (bool) eff
     yield %c, %c.2
   }
   %here = eq %left, %c
-  %result.13 = if %here -> (bool) {
+  %result.10 = if %here -> (bool) {
     %c.7 = const u64 1610612736
     %t.5 = gt %least, %c.7
     %left.2, %result.2 = if guessed %t.5 -> (u32, bool) {
@@ -58057,7 +58057,7 @@ fn @Rooms.reserve_numbers(%of: ptr 24, %least: u64, %from: ptr 24) -> (bool) eff
       yield %left, %result
     }
     %here.2 = eq %left.2, %c
-    %result.12 = if %here.2 -> (bool) {
+    %result.9 = if %here.2 -> (bool) {
       %c.9 = const u64 16
       %slots.3 = loop %k bound 27 carry(%slots: u64 = %c.9) -> (u64) {
         %c.10 = const u64 4
@@ -58095,7 +58095,7 @@ fn @Rooms.reserve_numbers(%of: ptr 24, %least: u64, %from: ptr 24) -> (bool) eff
         yield %c.16, %c.2
       }
       %here.4 = eq %left.6, %c
-      %result.11 = if %here.4 -> (bool) {
+      %result.8 = if %here.4 -> (bool) {
         %t.14 = load ptr, %from + 0
         %t.15 = load ptr, %from + 16
         %c.17 = const u64 8
@@ -58111,7 +58111,7 @@ fn @Rooms.reserve_numbers(%of: ptr 24, %least: u64, %from: ptr 24) -> (bool) eff
           yield %c.18, %c.2
         }
         %here.5 = eq %left.7, %c
-        %result.10 = if %here.5 -> (bool) {
+        %result.7 = if %here.5 -> (bool) {
           %of.i2 = offset %of + 0 holds 24
           %room'0.i2 = offset %r.2 + 0 holds 8 by %slots.3
           %c.i2 = const u32 0
@@ -58290,55 +58290,38 @@ fn @Rooms.reserve_numbers(%of: ptr 24, %least: u64, %from: ptr 24) -> (bool) eff
             yield %left.7, %result.4
           }
           %here.6 = eq %left.8, %c
-          %result.9 = if %here.6 -> (bool) {
+          %result.6 = if %here.6 -> (bool) {
             %t.21 = ne %t.12, %c.4
-            %left.10, %result.7 = if %t.21 -> (u32, bool) {
+            if %t.21 {
               %t.22 = load ptr, %from + 8
               %t.23 = load ptr, %from + 16
               %t.24 = mul %t.12, %c.17
               %t.25 = prove %t.24, 8, 4294967288
               %r.4 = callptr puck %t.22(%t.23, %t.11, %t.25, %c.4) -> (ptr)
-              %t.26 = convert u64, %r.4
-              %t.27 = ne %t.26, %c.4
-              %left.9, %result.6 = if %t.27 -> (u32, bool) {
-                yield %left.8, %result.5
-              } else {
-                %c.20 = const bool true
-                %c.21 = const u32 3
-                yield %c.21, %c.20
-              }
-              yield %left.9, %result.6
-            } else {
-              yield %left.8, %result.5
+              yield
             }
-            %here.8 = eq %left.10, %c
-            %result.8 = if %here.8 -> (bool) {
-              %c.22 = const bool true
-              yield %c.22
-            } else {
-              yield %result.7
-            }
-            yield %result.8
+            %c.20 = const bool true
+            yield %c.20
           } else {
             yield %result.5
           }
-          yield %result.9
+          yield %result.6
         } else {
           yield %result.4
         }
-        yield %result.10
+        yield %result.7
       } else {
         yield %result.3
       }
-      yield %result.11
+      yield %result.8
     } else {
       yield %result.2
     }
-    yield %result.12
+    yield %result.9
   } else {
     yield %result
   }
-  return %result.13
+  return %result.10
 }
 
 fn @Said.turn(%b: ptr 64, %part: u8) -> () effect sim {

@@ -470,15 +470,18 @@ public sealed class Trials {
 
     static void Tell(Diagnostics wrong, FunctionSymbol f, Found found) {
         var (source, begins) = (f.Syntax.Tree.Source, f.Syntax.Tree.Source.Position(f.Syntax.Span.Start).Line);
-        // Place loop body statements before the loop header when both share a source line.
-        static IEnumerable<Syntax> Lines(Syntax s) => s.Kind == SyntaxKind.For ? [.. s.Nodes[^1].Nodes.SelectMany(Lines), s] : [s];
+        // Place the statements in a block before the statement that holds the block when both share a source line.
+        static IEnumerable<Syntax> Lines(Syntax s) => s.Kind is SyntaxKind.For or SyntaxKind.While or SyntaxKind.If or SyntaxKind.Match
+            ? [.. s.Nodes.SelectMany(n => n.Kind == SyntaxKind.If ? Lines(n) : (n.Kind == SyntaxKind.Arm ? n.Child(SyntaxKind.Block)?.Nodes : n.Kind == SyntaxKind.Block ? n.Nodes : null)?.SelectMany(Lines) ?? []), s] : [s];
+        static IEnumerable<Syntax> All(Syntax s) => s.Nodes.SelectMany(All).Prepend(s);
         var lines = f.Syntax.Child(SyntaxKind.Block)!.Value.Nodes.SelectMany(Lines).ToList();
         var at = lines.Where(s => source.Position(s.Span.Start).Line - begins + 1 == found.Line).Select(s => s.Span).FirstOrDefault(f.Syntax.Span);
         static bool Holds(Span outer, Span inner) => outer.Start <= inner.Start && inner.End <= outer.End;
         string Value(PType t, int offset) => t.IsVector ? $"({string.Join(", ", Enumerable.Range(0, t.Lanes).Select(k => Value(t.Element, offset + k * t.Width / 8)))})"
             : t.IsFloat ? Literals.Print(t, (UInt128)new BigInteger(found.Report.AsSpan(offset, t.Kind.Size), true)) : Edges.Spelled(t, Int.Read(t.Kind, found.Report.AsSpan(offset)));
-        // Show preceding captured bindings and counters only while their enclosing loops still contain the failure.
-        var lets = f.Lets.Select((v, k) => (v, k)).Where(l => l.v.Span.Start < at.Start && lines.All(x => x.Kind != SyntaxKind.For || !Holds(x.Span, l.v.Span) || Holds(x.Span, at))).Select(l => $"{l.v.Name} is {Value(l.v.Type.Held!, ExampleReport.Lets + ExampleReport.Let * l.k)}").ToList();
+        // Show preceding captured bindings and counters only while the loops and blocks around them still contain the failure.
+        var around = All(f.Syntax).Where(x => x.Kind is SyntaxKind.For or SyntaxKind.Block).Select(x => x.Span).ToList();
+        var lets = f.Lets.Select((v, k) => (v, k)).Where(l => l.v.Span.Start < at.Start && around.All(x => !Holds(x, l.v.Span) || Holds(x, at))).Select(l => $"{l.v.Name} is {Value(l.v.Type.Held!, ExampleReport.Lets + ExampleReport.Let * l.k)}").ToList();
         if (found.Report[ExampleReport.Type] is not (0 or (byte)Kind.Bool)) {
             var type = PType.Of((Kind)found.Report[ExampleReport.Type]);
             lets.Add($"{Value(type, ExampleReport.Left)} is not {Value(type, ExampleReport.Right)}");

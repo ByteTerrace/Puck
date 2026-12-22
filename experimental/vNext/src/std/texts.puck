@@ -257,25 +257,6 @@ fn literal(digits: u64 in 0..=100000, count: u32 in 0..=5) -> fixed64 {
       else d / 100000
 }
 
-// Checks that `shortest` returns the nearest decimal of its length (ties to even, no trailing zero) that rounds
-// back to `part / 2^16`, and that neither adjacent decimal one digit shorter rounds back to `part / 2^16`.
-fn fewest(part: u64 in 0..one_raw) -> bool {
-  let d = shortest(part = part)
-  let exact = from_raw(i64(part))
-  let nearest = round(if d.count == 0 then exact
-      else if d.count == 1 then exact * 10
-      else if d.count == 2 then exact * 100
-      else if d.count == 3 then exact * 1000
-      else if d.count == 4 then exact * 10000
-      else exact * 100000)
-  if raw(literal(digits = d.value, count = d.count)) != part or nearest != d.value { return false }
-  if d.count == 0 { return part == 0 }
-  let below = (part * tens[d.count - 1]) >> 16
-  return d.value % 10 != 0
-      and raw(literal(digits = below, count = d.count - 1)) != part
-      and raw(literal(digits = below + 1, count = d.count - 1)) != part
-}
-
 // Returns the fewest fractional digits (nearest, ties to even) whose decimal rounds back to `part / 2^16`.
 // No decimal of at most 16 digits lies halfway between two steps (an odd multiple of 2^-17 needs 17 digits), so reading
 // back is strictly within half a step. Five digits always suffice because 10^-5 < 2^-16. With fewer than five digits,
@@ -297,7 +278,24 @@ fn shortest(part: u64 in 0..one_raw) -> Decimal {
   )
 }
 
-property(part: u64 in 0..one_raw) { fewest(part = part) }
+// Checks that `shortest` returns the nearest decimal of its length (ties to even, no trailing zero) that rounds
+// back to `part / 2^16`, and that neither adjacent decimal one digit shorter rounds back to `part / 2^16`.
+property(part: u64 in 0..one_raw) {
+  let d = shortest(part = part)
+  let exact = from_raw(i64(part))
+  let nearest = round(if d.count == 0 then exact
+      else if d.count == 1 then exact * 10
+      else if d.count == 2 then exact * 100
+      else if d.count == 3 then exact * 1000
+      else if d.count == 4 then exact * 10000
+      else exact * 100000)
+  if raw(literal(digits = d.value, count = d.count)) != part or nearest != d.value { return false }
+  if d.count == 0 { return part == 0 }
+  let below = (part * tens[d.count - 1]) >> 16
+  return d.value % 10 != 0
+      and raw(literal(digits = below, count = d.count - 1)) != part
+      and raw(literal(digits = below + 1, count = d.count - 1)) != part
+}
 
 /// Appends the shortest decimal that rounds back to `value` as a literal does, with `-` for negative values and at most
 /// 5 fractional digits (omitting the point when whole; nearest value, ties to even). Sets `w.full` and writes nothing
@@ -337,7 +335,7 @@ fn prints(value: fixed64, text: [u8]) -> bool {
 }
 
 // Checks that `write_fixed64` round-trips through `parse_fixed64` using `shortest`'s fractional digits (no point when whole).
-fn reads_back(value: fixed64) -> bool {
+property(value: fixed64) {
   let w = stack(Writer)
   w.to = stack([u8; 24])
   write_fixed64(w = &w, value = value)
@@ -358,8 +356,6 @@ fn reads_back(value: fixed64) -> bool {
   }
   return back == value and point == (d.count > 0) and after == d.count and digits == d.value
 }
-
-property(value: fixed64) { reads_back(value = value) }
 
 example {
   prints(value = 0, text = "0")

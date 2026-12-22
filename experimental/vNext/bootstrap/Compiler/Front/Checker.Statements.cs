@@ -394,7 +394,7 @@ public sealed partial class Checker {
                 Wait(s, list, ref guarded);
                 continue;
             }
-            if (!showing && s.Kind == SyntaxKind.Match) {
+            if (s.Kind == SyntaxKind.Match) {
                 list.AddRange(Match(s, result));
             } else {
                 var priorStart = statementStart;
@@ -414,7 +414,7 @@ public sealed partial class Checker {
                 if (made is not null) {
                     list.Add(made);
                 }
-                foreach (var v in mine.Skip(showing && otherwises == 0 && current.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) ? kept : mine.Count).Where(v => v.Type.Held is { Kind: not (Kind.Ptr or Kind.Bool) }).Take(ExampleReport.MostLets - current.Lets.Count)) {
+                foreach (var v in mine.Skip(showing && otherwises == 0 && current.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) ? kept : mine.Count).Where(v => !v.Mutable && v.Type.Held is { Kind: not (Kind.Ptr or Kind.Bool) }).Take(ExampleReport.MostLets - current.Lets.Count)) {
                     list.Add(Report(ExampleReport.Lets + ExampleReport.Let * current.Lets.Count, new Read(Whole(v))));
                     current.Lets.Add(v);
                 }
@@ -448,6 +448,7 @@ public sealed partial class Checker {
             asked = false;
         } else {
             fallback = (s.Span.End, result);
+            if (s.Kind == SyntaxKind.Let && ResultNode(s) is null && s.Token(TokenKind.Name, 1) is { } name && s.TextOf(name) == "_" && Right(s) is { } dropped) return Dropped(s, dropped, mine);
         }
         var said = diagnostics.All.Count;
         var made = s.Kind == SyntaxKind.Assign ? Assign(s) : Local(s, mine);
@@ -465,6 +466,28 @@ public sealed partial class Checker {
         (ahead, failing, fallback) = (null, null, null);
         return made;
     }
+
+    /// <summary>
+    /// Checks <c>let _ = e</c>, which drops what <c>e</c> gives, and as well that it gives nothing: an optional value and the room of a source need no <c>else</c> here.
+    /// What <c>e</c> reads on the way needs its proof as anywhere.
+    /// </summary>
+    Statement? Dropped(Syntax s, Syntax value, List<Variable> mine) {
+        var (outside, missing) = (flow, new Break());
+        bool Misses(Statement x) => x is Branch { Else: [var only] } && ReferenceEquals(only, missing);
+        flow = outside.Clone();
+        dropping = (value.Span, Ungroup(value).Span, missing);
+        var made = Local(s, mine);
+        var steps = ahead;
+        (dropping, ahead, failing, fallback) = (null, null, null, null);
+        if (steps is null) return made;
+        flow = Flow.Join(flow, outside);
+        (before, var last) = Nested(made is null ? steps : [.. steps, made], Misses, Seq<Statement>.Empty, Seq<Statement>.Empty, s.Span);
+        return last;
+    }
+
+    /// <summary>The value that a <c>let _ =</c> drops, with its brackets and without, and what its missing room leads to.</summary>
+    (Span Whole, Span Value, Break Missing)? dropping;
+    bool Drops(Span at) => dropping is var (whole, value, _) && whole.Start <= at.Start && at.Start <= value.Start && value.End <= at.End && at.End <= whole.End;
 
     (int End, Ty Result)? fallback;
 
@@ -608,7 +631,7 @@ public sealed partial class Checker {
                 ticks = null;
             }
             showing = false;
-            f.Body = f.Body.Append(new Leave(Constant(Ty.U32, 0))).ToArray();
+            if (!last.Dead) f.Body = f.Body.Append(new Leave(Constant(Ty.U32, 0))).ToArray();
         });
         f.Result = Ty.U32;
         if (Beyond(f, []) is { } far) {
@@ -636,6 +659,11 @@ public sealed partial class Checker {
         if (said.Kind == SyntaxKind.Invoke && (said.Nodes[0].Text is "store" or "tick" or "begin" || Started(said) is not null || Quietly(said, null).Type == Ty.None)) {
             return CallAlone(s);
         }
+        return Tested(s, said);
+    }
+
+    /// <summary>Lets a test go on where the condition <paramref name="said"/> holds, and end at the line of <paramref name="s"/> where it does not.</summary>
+    Statement? Tested(Syntax s, Syntax said) {
         var holds = Adds(said) ? Arrived(said) ?? UnknownValue : Fit(said, Ty.Bool);
         Narrow(holds, true);
         // Payload enums have no single scalar representation to print in the failure report.
@@ -648,6 +676,27 @@ public sealed partial class Checker {
                     Report(ExampleReport.Left, a), Report(ExampleReport.Right, b), new Leave(Line(s)) });
         }
         return holds.Type.IsUnknown ? null : new Branch(holds, Seq<Statement>.Empty, new Statement[] { new Leave(Line(s)) });
+    }
+
+    /// <summary>
+    /// Checks a <c>return</c> of a test: the condition that it gives holds, or the test fails at this line. The <c>else</c> of a check that failed may
+    /// give none and fails so. A <c>workload</c> block that returns draws another case, since only its last line makes the call.
+    /// </summary>
+    Statement? Ended(Syntax s) {
+        var holds = s.Nodes.Count == 0 ? null : Tested(s, s.Nodes[0]);
+        flow.Dead = true;
+        if (s.Nodes.Count == 0) {
+            if (otherwises == 0 && usual is null) {
+                Error("A007", s.Span, new("`return` is missing a condition") {
+                    Note = "A test holds where the condition that it returns holds.",
+                    Help = "Return `true` where there is nothing more to test.",
+                }, StandAt(s.Span.End, " true"));
+            }
+            return new Leave(Line(s));
+        }
+        if (holds is null) return null;
+        (before ??= []).Add(holds);
+        return new Leave(Constant(Ty.U32, usual is null ? 0 : 1));
     }
 
     /// <summary>Checks an <c>property(...)</c> call inside an <c>example</c> block against the preceding <c>property</c> declaration.</summary>
@@ -686,24 +735,8 @@ public sealed partial class Checker {
         if (showing && usual is { } last && s.Span == last.Call && s.Kind is SyntaxKind.Call or SyntaxKind.Value or SyntaxKind.Let) {
             return UsualCall(s);
         }
-        if (showing && s.Kind is not (SyntaxKind.Let or SyntaxKind.Assign)) {
-            if (otherwises > 0 && s.Kind == SyntaxKind.Return) {
-                // A bare return or false reports this line as the failure. Only true reports success.
-                var so = s.Nodes.Count == 0 ? null : Fit(s.Nodes[0], Ty.Bool);
-                flow.Dead = true;
-                return new Leave(so is null || so.Type.IsUnknown ? Line(s) : new Choose(Ty.U32, so, Constant(Ty.U32, 0), Line(s)));
-            }
-            if (s.Kind is SyntaxKind.Call or SyntaxKind.Value && s.Child(SyntaxKind.Block) is null) {
-                return Claim(s);
-            }
-            if (s.Kind == SyntaxKind.For) {
-                return For(s, result);
-            }
-            Error("X001", s.Span, new("Unsupported statement in `example` or `property`") {
-                Note = "Allowed statements are boolean assertions, `let`, assignments, void calls, and `for` loops over them.",
-            }, Stand(s.Span, ""));
-            return null;
-        }
+        if (showing && s.Kind == SyntaxKind.Return) return Ended(s);
+        if (showing && s.Kind is SyntaxKind.Call or SyntaxKind.Value && s.Child(SyntaxKind.Block) is null) return Claim(s);
         entire = (s.Kind is SyntaxKind.Let or SyntaxKind.Var or SyntaxKind.Assign ? Right(s) : s.Kind is SyntaxKind.Return or SyntaxKind.Value ? s.Nodes.Select(n => (Syntax?)n).LastOrDefault() : null) is { } written
             ? Ungroup(written).Span : null;
         if (Hands(s, result)) return Give(s, result);
@@ -1842,7 +1875,7 @@ public sealed partial class Checker {
             bound = (long)BigInteger.Max(1, trips);
         }
         List<Statement>? asked = null;
-        var blocks = end;
+        var until = end;
         if (trips > bound) {
             // Test end > sat_add(start, bound - extra) once before entering so subtraction cannot overflow signed types.
             (var one, first) = Keep(first);
@@ -1854,7 +1887,7 @@ public sealed partial class Checker {
         } else if (s.Nodes[^2].Kind == SyntaxKind.Block) {
             Otherwise(s.Nodes[^2], result);
         }
-        return Counted(s.TextOf(n), n.Span, bare ? n.End : null, body, result, first, end, blocks, extra, trips, bound, asked);
+        return Counted(s.TextOf(n), n.Span, bare ? n.End : null, body, result, first, end, until, extra, trips, bound, asked);
     }
 
     /// <summary>
@@ -1862,16 +1895,11 @@ public sealed partial class Checker {
     /// ends are known, and what a walk over the elements of a view counts with. <paramref name="walks"/> names the element of a walk
     /// for the body and gives the statement that reads it at the start of each turn.
     /// </summary>
-    Statement? Counted(string name, Span named, int? bareEnd, Syntax body, Ty result, Expr first, Expr end, Expr blocks, int extra, BigInteger trips, long bound, List<Statement>? asked,
+    Statement? Counted(string name, Span named, int? bareEnd, Syntax body, Ty result, Expr first, Expr end, Expr until, int extra, BigInteger trips, long bound, List<Statement>? asked,
         Func<Variable, (Variable Each, Statement Reads)>? walks = null) {
         // Capture the range endpoint once before entry so mutations inside the body cannot affect it.
         var stop = new Variable("stop", end.Type, VariableKind.Local, named);
         Become(Whole(stop), end);
-        // For non-negative x / per, record stop * per <= x (negative division rounds toward zero, above x / per).
-        var block = Unled(blocks) is Operate { Op: Arith.Div, A.Range.Low.Sign: >= 0 } div && Unled(div.B) is Literal { Range.Low: var per } && per > 1 && per <= int.MaxValue ? (int)per : 0;
-        if (block > 0 && Linear(((Operate)Unled(blocks)).A) is var (whole, past)) {
-            flow.Learn(new Term(stop, -block), -past, whole);
-        }
         var all = Accumulators(body);
         var relations = Relations(body);
         Havoc(body);
@@ -1887,11 +1915,8 @@ public sealed partial class Checker {
         flow.Know(Whole(counter), trips <= 0 ? Range.Nothing : new Range(first.Range.Low, BigInteger.Min(end.Range.High + extra, first.Range.High + bound) - 1));
         Learn(new Read(Whole(counter)), 1 - extra, new Read(Whole(stop)));
         // Inside the loop body, a non-mutable endpoint must exceed the start (for example, `for i in 0..n` implies `n >= 1`).
-        if (trips > 0 && FactsPlant.Value != 2 && Named(blocks) is { Root.Mutable: false }) {
-            Refine(blocks, new(first.Range.Low + 1 - extra, Range.Any.High));
-        }
-        if (block > 0) {
-            flow.Learn(new Term(counter, -block), block * (1 - extra), new Term(stop, -block));
+        if (trips > 0 && FactsPlant.Value != 2 && Named(until) is { Root.Mutable: false }) {
+            Refine(until, new(first.Range.Low + 1 - extra, Range.Any.High));
         }
         // A walk reads its element first in each turn; the name of the element is known to the body from here on.
         var walked = walks?.Invoke(counter);
