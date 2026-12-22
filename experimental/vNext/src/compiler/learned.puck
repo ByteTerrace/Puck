@@ -1,0 +1,523 @@
+/// What the checker knows of the values of a function where it stands in it: between which numbers each lies, and which
+/// of two is how much less than the other.
+///
+/// All of it is said of values, and a value never changes: a variable that is assigned to stands for another value from
+/// there on. So nothing has to be forgotten, but what a condition says holds only for the code behind it: [leave] takes
+/// it back, and keeps it for whom the rest of the code is behind that condition after all, since the other way ends.
+///
+/// A fact is `low + gap <= high` between whole numbers. A question goes from one value over the facts, and over what
+/// the steps themselves say, to the other (Bodik, Gupta and Sarkar, ABCD: Eliminating Array Bounds Checks on Demand,
+/// 2000). What a step says stands in the code, not here: [beside] reads it there.
+///
+///     if a < b { let c = b - a }     // a + 1 <= b, so c is 1 or more.
+module Learned
+import Bounds
+import Draft
+import Edited
+import Lists
+import Pir
+
+const nowhere: u32 = Pir.nowhere
+
+/// The number [plus] above the value [of], or that number alone where [of] is [Pir.nowhere].
+export positional struct Term { of: u32 plus: i256 }
+
+/// `low + gap <= high`, for two values.
+export positional struct Fact { low: u32 high: u32 gap: i256 }
+
+/// Between which numbers a value was known to lie, and how much was known then.
+export positional struct Was { value: u32 range: Bounds.Range seen: u32 }
+
+/// A condition: a comparison of two values, or [Pir.Op.bits_and], [Pir.Op.bits_or] and [Pir.Op.complement] of others.
+export positional struct Ask { op: Pir.Op a: u32 b: u32 }
+
+/// A condition and whether it holds.
+export positional struct Said { condition: u32 holds: bool }
+
+/// How much is known: the rows of [Learned.facts] and of [Learned.changed].
+export positional struct Mark { facts: u32 changed: u32 }
+
+/// What was known only behind a condition, for [again].
+export struct Kept { facts: Pir.Span = Pir.Span() ranges: Pir.Span = Pir.Span() }
+
+export struct Learned {
+  facts: Lists.List(Fact)
+  changed: Lists.List(Was)      /// The ranges that conditions made less, as they were before.
+  asks: Lists.List(Ask)
+  todo: Lists.List(Said)
+  way: Lists.List(u32)          /// The values that a question reached.
+  kept_facts: Lists.List(Fact)
+  kept_ranges: Lists.List(Was)
+  changes: u32                  /// How often something new was known.
+  turn: u32                     /// How many questions there were.
+}
+
+/// Forgets everything, for the next function.
+export positional fn begin(l: &Learned) {
+  let turn = l.turn
+  let empty = stack(Learned)
+  l = empty
+  l.turn = turn
+  l.changes = 1
+}
+
+// ---- Values
+
+/// What [value] is beside another value: the same but for a number, over sums with a constant and conversions that keep
+/// it.
+export positional fn term(d: &Draft.Draft, value: u32) -> Term {
+  var at = value
+  var plus: i256 = 0
+  while true bound 64 {
+    let own = Draft.known(&d, at).range
+    if own.is_one() { return (nowhere, sat(own.low + plus)) }
+    let maker = d.code.maker(at)
+    let step = d.code.step(maker)
+    let first = d.code.read_at(maker, 0)
+    let one = Draft.known(&d, first).range
+    if step.op == .prove or keeps(&d, step, one, at) {
+      at = first
+    } else if (step.op == .add or step.op == .subtract) and step.mode == .proved and is_whole(&d, at) {
+      let second = d.code.read_at(maker, 1)
+      let two = Draft.known(&d, second).range
+      if two.is_one() {
+        plus = if step.op == .add then sat(plus + two.low) else sat(plus - two.low)
+        at = first
+      } else if one.is_one() and step.op == .add {
+        plus = sat(plus + one.low)
+        at = second
+      } else {
+        break
+      }
+    } else {
+      break
+    }
+  }
+  return (at, plus)
+}
+
+/// The value that [value] is the same number as, but for conversions that keep it.
+export positional fn plain(d: &Draft.Draft, value: u32) -> u32 {
+  var at = value
+  while true bound 64 {
+    let maker = d.code.maker(at)
+    let step = d.code.step(maker)
+    let first = d.code.read_at(maker, 0)
+    if step.op != .prove and not keeps(&d, step, Draft.known(&d, first).range, at) { break }
+    at = first
+  }
+  return at
+}
+
+positional fn is_whole(d: &Draft.Draft, value: u32) -> bool {
+  let type = d.code.type(value)
+  return type.lanes == 1 and type.kind.is_integer()
+}
+
+// Whether [value] is a number that counts steps: a whole one, or a fixed-point one.
+positional fn is_counted(d: &Draft.Draft, value: u32) -> bool {
+  let type = d.code.type(value)
+  return type.lanes == 1 and (type.kind.is_integer() or type.kind.is_fixed())
+}
+
+// Whether [step] gives the number that it reads, which lies in [from], in another type.
+positional fn keeps(d: &Draft.Draft, step: Pir.Step, from: Bounds.Range, made: u32) -> bool {
+  return (step.op == .convert or step.op == .wrap)
+      and is_whole(&d, made)
+      and is_whole(&d, d.code.read_at(d.code.maker(made), 0))
+      and from.within(Bounds.full(d.code.type(made).kind))
+}
+
+/// Between which numbers [value] lies, with all that is known by now of what it was made from.
+export positional fn range(l: &Learned, d: &Draft.Draft, value: u32) -> Bounds.Range {
+  return again_worked(&l, &d, value) else Draft.known(&d, value).range
+}
+
+positional fn again_worked(l: &Learned, d: &Draft.Draft, value: u32) -> Bounds.Range depth 6 {
+  let known = Draft.known(&d, value)
+  let at = d.code.maker(value)
+  if known.seen == l.changes or at == nowhere or known.range.is_one() { return known.range }
+  let step = d.code.step(at)
+  let first = d.code.read_at(at, 0)
+  var made = Bounds.any
+  if keeps(&d, step, Draft.known(&d, first).range, value) {
+    made = again_worked(&l, &d, first) else { return known.range }
+  } else if step.operands.count == 2 and step.mode == .proved and is_whole(&d, value) and is_sum(step.op) {
+    let a = again_worked(&l, &d, first) else { return known.range }
+    let b = again_worked(&l, &d, d.code.read_at(at, 1)) else { return known.range }
+    if (step.op != .divide and step.op != .remainder) or b.excludes_zero() { made = Bounds.result(step.op, a, b) }
+  }
+  let now = known.range.meet(made)
+  l.set(&d, value, now)
+  return now
+}
+
+positional fn is_sum(op: Pir.Op) -> bool {
+  return op == .add or op == .subtract or op == .multiply or op == .divide or op == .remainder
+}
+
+// Has [value] lie in [range], until the condition that says so ends.
+positional fn set(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
+  let known = &d.about.items[value] else { return }
+  if known.range != range {
+    d.code.room.push(&l.changed, (value, known.range, known.seen))
+    known.range = range
+  }
+  known.seen = l.changes
+}
+
+// ---- Questions
+
+// What the step that makes [value] says of the numbers that it reads, at [nth]: which of them lies above it, so that
+// `value + plus <= of`, or if not [above] which lies below, so that `of + plus <= value`.
+positional fn beside(d: &Draft.Draft, value: u32, nth: u32 in 0..2, above: bool) -> Term? {
+  let at = d.code.maker(value)
+  if at == nowhere or not is_counted(&d, value) { return none }
+  let step = d.code.step(at)
+  let own = d.code.read_at(at, nth)
+  let a = Draft.known(&d, own).range
+  let b = Draft.known(&d, d.code.read_at(at, 1 - nth)).range
+  let op = step.op
+  if op == .clamp and nth == 0 { return Term(d.code.read_at(at, if above then 2 else 1), 0) }
+  if (above and op == .least) or (not above and op == .greatest) { return Term(own, 0) }
+  if step.operands.count != 2 or a.is_empty() or b.is_empty() or is_counted(&d, own) != true { return none }
+  if not is_whole(&d, value) {
+    // It is not above or below what is subtracted.
+    return if op == .subtract and nth == 1 then none else beside_fixed(&d, value, own, b, op, above)
+  }
+  if op == .add and step.mode == .proved { return Term(own, if above then sat(0 - b.high) else b.low) }
+  if op == .add and step.mode == .saturate and not above and b.low >= 0 { return Term(own, 0) }
+  if op == .subtract and nth == 0 {
+    if step.mode == .proved { return Term(own, if above then b.low else sat(0 - b.high)) }
+    if step.mode == .saturate and above and b.low >= 0 and a.low >= 0 { return Term(own, 0) }
+  }
+  if not above or a.low < 0 or b.low < 0 { return none }
+  if op == .bits_and { return Term(own, 0) }
+  if nth == 0 and (op == .divide or op == .remainder or op == .shift_right) { return Term(own, 0) }
+  return if op == .remainder and b.low > 0 then Term(own, 1) else none
+}
+
+// The same for the sum of fixed-point numbers that [op] makes of [own] and what lies in [by]. It stops at the ends of
+// its type, so where it may get there it is only known to go no further than it should, and no other way.
+positional fn beside_fixed(d: &Draft.Draft, value: u32, own: u32, by: Bounds.Range, op: Pir.Op, above: bool) -> Term? {
+  if op != .add and op != .subtract { return none }
+  let added = if op == .add then by else Bounds.between(sat(0 - by.high), sat(0 - by.low))
+  let ends = Bounds.result(.add, Draft.known(&d, own).range, added)
+  let is_exact = ends.within(Bounds.full(d.code.type(value).kind))
+  let low = if is_exact then added.low else min(0, added.low)
+  let high = if is_exact then added.high else max(0, added.high)
+  return Term(own, if above then sat(0 - high) else low)
+}
+
+// The most steps that one question looks at.
+const patience: u32 = 400
+
+// Notes that [value] is at least [far] above where the question began.
+positional fn reach(l: &Learned, d: &Draft.Draft, value: u32, far: i256) {
+  let known = &d.about.items[value] else { return }
+  if known.turn == l.turn and known.way >= far { return }
+  known.turn = l.turn
+  known.way = far
+  d.code.room.push(&l.way, value)
+}
+
+/// The most that is known of how much greater [b] is than [a]. In code that nothing reaches it is any number.
+export positional fn above(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256 {
+  let x = term(&d, a)
+  let y = term(&d, b)
+  let own = l.range(&d, a)
+  let other = l.range(&d, b)
+  if own.is_empty() or other.is_empty() { return greatest(i256) }
+  let far = sat(other.low - own.high)
+  if x.of == nowhere or y.of == nowhere { return far }
+  let found = l.between(&d, x.of, y.of)
+  return max(far, sat(sat(found + y.plus) - x.plus))
+}
+
+// The most values below the one that a question ends at from which it is reached too.
+const most_below: u32 = 10
+
+// Puts [b] into [to], and what is known to lie below it: each of those with what [Term.plus] says is at most [b]. A
+// step says of what it reads where that lies, but no value knows who reads it, so this way is gone from its end.
+positional fn below(l: &Learned, d: &Draft.Draft, b: u32, to: &[Term; most_below]) -> u32 in 1..=most_below {
+  to[0] = Term(b, 0)
+  var count: u32 in 1..=most_below = 1
+  var k: u32 = 0
+  while k < count bound most_below {
+    let at = to[k]
+    k += 1
+    for nth in 0..2 {
+      let next = beside(&d, at.of, nth, false) else { continue }
+      let whole = term(&d, next.of)
+      count = add_below(&to, count, whole.of, sat(sat(at.plus + next.plus) + whole.plus))
+    }
+    for fact in l.facts.used() {
+      if fact.high == at.of { count = add_below(&to, count, fact.low, sat(at.plus + fact.gap)) }
+    }
+  }
+  return count
+}
+
+positional fn add_below(
+  to: &[Term; most_below],
+  count: u32 in 1..=most_below,
+  of: u32,
+  plus: i256,
+) -> u32 in 1..=most_below {
+  if of == nowhere { return count }
+  for k in 0..count {
+    if to[k].of == of {
+      to[k].plus = max(to[k].plus, plus)
+      return count
+    }
+  }
+  if count == most_below { return count }
+  to[count] = Term(of, plus)
+  return count + 1
+}
+
+// The same for two values that no constant is left out of.
+positional fn between(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256 {
+  wrap(l.turn += 1)
+  l.way.clear()
+  l.reach(&d, a, 0)
+  let last = stack([Term; most_below])
+  let ends = l.below(&d, b, &last)
+  var best = least(i256)
+  var k: u32 = 0
+  while k < l.way.count and k < patience bound patience {
+    let at = l.way.get(k) else { break }
+    k += 1
+    let known = Draft.known(&d, at)
+    for end in last[0..ends] {
+      if end.of == at { best = max(best, sat(known.way + end.plus)) }
+      let there = Draft.known(&d, end.of).range
+      best = max(best, sat(sat(sat(known.way + there.low) - known.range.high) + end.plus))
+    }
+    if at == a and known.way > 0 { return greatest(i256) }
+    for fact in l.facts.used() { if fact.low == at { l.reach(&d, fact.high, sat(known.way + fact.gap)) } }
+    for nth in 0..2 {
+      let next = beside(&d, at, nth, true) else { continue }
+      let whole = term(&d, next.of)
+      if whole.of != nowhere { l.reach(&d, whole.of, sat(sat(known.way + next.plus) - whole.plus)) }
+    }
+  }
+  return best
+}
+
+/// Whether [a] and [more] is at most [b].
+export positional fn proves(l: &Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) -> bool {
+  return l.above(&d, a, b) >= more
+}
+
+/// Between which numbers `a - b` lies, by what is known of the two together.
+export positional fn apart(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> Bounds.Range {
+  let low = l.above(&d, b, a)
+  let high = l.above(&d, a, b)
+  return Bounds.between(low, sat(0 - high))
+}
+
+// ---- Conditions
+
+/// How much is known here.
+export positional fn mark(l: &Learned) -> Mark { return (l.facts.count, l.changed.count) }
+
+/// Takes back all that was learned since [to], and keeps it.
+export positional fn leave(l: &Learned, d: &Draft.Draft, to: Mark) -> Kept {
+  var kept = Kept(facts = Pir.Span(at = l.kept_facts.count), ranges = Pir.Span(at = l.kept_ranges.count))
+  let room = &d.code.room
+  for k in to.facts..max(l.facts.count, to.facts) {
+    let fact = l.facts.get(k) else { break }
+    room.push(&l.kept_facts, fact)
+  }
+  l.facts.count = min(l.facts.count, to.facts)
+  while l.changed.count > to.changed bound nowhere {
+    let was = l.changed.pop() else { break }
+    let known = &d.about.items[was.value] else { break }
+    // The last of the changes comes first here, so that is the one that counts.
+    room.push(&l.kept_ranges, (was.value, known.range, known.seen))
+    known.range = was.range
+    known.seen = was.seen
+  }
+  kept.facts.count = sat(l.kept_facts.count - kept.facts.at)
+  kept.ranges.count = sat(l.kept_ranges.count - kept.ranges.at)
+  return kept
+}
+
+/// Learns again what [leave] took back.
+export positional fn again(l: &Learned, d: &Draft.Draft, kept: Kept) {
+  for k in 0..kept.facts.count {
+    let fact = l.kept_facts.get(wrap(kept.facts.at + k)) else { break }
+    d.code.room.push(&l.facts, fact)
+  }
+  for k in 0..kept.ranges.count {
+    let one = l.kept_ranges.get(wrap(kept.ranges.at + k)) else { break }
+    l.meet(&d, one.value, one.range)
+  }
+  wrap(l.changes += 1)
+}
+
+/// Learns what both of [a] and [b] say, one of which was taken back on each of two ways that lead here.
+export positional fn either(l: &Learned, d: &Draft.Draft, a: Kept, b: Kept) {
+  for k in 0..a.facts.count {
+    let fact = l.kept_facts.get(wrap(a.facts.at + k)) else { break }
+    for m in 0..b.facts.count {
+      let other = l.kept_facts.get(wrap(b.facts.at + m)) else { break }
+      if other.low == fact.low and other.high == fact.high {
+        d.code.room.push(&l.facts, (fact.low, fact.high, min(fact.gap, other.gap)))
+      }
+    }
+  }
+  for k in 0..a.ranges.count {
+    let one = l.kept_ranges.get(wrap(a.ranges.at + k)) else { break }
+    for m in 0..b.ranges.count {
+      let other = l.kept_ranges.get(wrap(b.ranges.at + m)) else { break }
+      if other.value == one.value { l.meet(&d, one.value, one.range.join(other.range)) }
+    }
+  }
+}
+
+/// Between which numbers [a] lies beside each of the values [others] where [kept] is known too: how much less than each
+/// it is at least, and how much more.
+export positional fn beside_all(l: &Learned, d: &Draft.Draft, kept: Kept, a: u32, others: [u32], to: &[Bounds.Range]) {
+  let mark = l.mark()
+  l.again(&d, kept)
+  for k in 0..length(others) {
+    if k < length(to) { to[k] = Bounds.between(l.above(&d, others[k], a), l.above(&d, a, others[k])) }
+  }
+  l.facts.count = min(l.facts.count, mark.facts)
+  let _ = l.leave(&d, mark)
+}
+
+positional fn meet(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
+  let known = Draft.known(&d, value)
+  let now = known.range.meet(range)
+  if now == known.range { return }
+  wrap(l.changes += 1)
+  l.set(&d, value, now)
+}
+
+/// Learns that [a] and [more] is at most [b].
+export positional fn learn(l: &Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) {
+  let x = term(&d, a)
+  let y = term(&d, b)
+  if x.of == nowhere or y.of == nowhere or x.of == y.of { return }
+  d.code.room.push(&l.facts, (x.of, y.of, sat(sat(x.plus + more) - y.plus)))
+  wrap(l.changes += 1)
+}
+
+/// Learns that [value] lies in [range], and so what it was made from.
+export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
+  var at = value
+  var now = range
+  while true bound 64 {
+    now = l.range(&d, at).meet(now)
+    l.meet(&d, at, now)
+    if now.is_empty() { return }
+    let maker = d.code.maker(at)
+    let step = d.code.step(maker)
+    let first = d.code.read_at(maker, 0)
+    let second = d.code.read_at(maker, 1)
+    let one = Draft.known(&d, first).range
+    let two = Draft.known(&d, second).range
+    if step.op == .prove or keeps(&d, step, one, at) {
+      at = first
+    } else if step.mode != .proved or not is_whole(&d, at) {
+      return
+    } else if (step.op == .add or step.op == .subtract) and two.is_one() {
+      now = Bounds.between(now.low, now.high).plus(if step.op == .add then sat(0 - two.low) else two.low)
+      at = first
+    } else if step.op == .add and one.is_one() {
+      now = Bounds.between(now.low, now.high).plus(sat(0 - one.low))
+      at = second
+    } else if step.op == .subtract {
+      l.learn(&d, second, now.low, first)
+      l.learn(&d, first, sat(0 - now.high), second)
+      return
+    } else if step.op == .remainder and (now.low > 0 or now.high < 0) {
+      // What is left is less than the divisor, and has the sign of what was divided.
+      if two.low >= 0 { l.meet(&d, second, Bounds.between(2, greatest(i256))) }
+      now = if now.low > 0 then Bounds.between(1, greatest(i256)) else Bounds.between(least(i256), -1)
+      at = first
+    } else {
+      l.pass(&d, at, now)
+      return
+    }
+  }
+}
+
+// Has what [value] was made from be no less than its least number where it lies above it, and no more than its greatest
+// where it lies below: `n & 7` is no more than `n`, so where that is not 0 neither is `n`.
+positional fn pass(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
+  for nth in 0..2 {
+    if let up = beside(&d, value, nth, true) {
+      l.meet(&d, plain(&d, up.of), Bounds.between(sat(range.low + up.plus), greatest(i256)))
+    }
+    if let down = beside(&d, value, nth, false) {
+      l.meet(&d, plain(&d, down.of), Bounds.between(least(i256), sat(range.high - down.plus)))
+    }
+  }
+}
+
+/// Makes [value] known as the condition [op] of [a] and [b].
+export positional fn ask(l: &Learned, d: &Draft.Draft, value: u32, op: Pir.Op, a: u32, b: u32) {
+  if l.asks.count == 0 { d.code.room.push(&l.asks, (.nothing, 0, 0)) }
+  let known = &d.about.items[value] else { return }
+  known.ask = d.code.room.put(&l.asks, (op, a, b))
+}
+
+/// The comparison that holds where [op] does not.
+export positional fn opposite(op: Pir.Op) -> Pir.Op {
+  if op == .equal { return .unequal }
+  if op == .unequal { return .equal }
+  if op == .less { return .at_least }
+  if op == .at_least { return .less }
+  return if op == .greater then .at_most else .greater
+}
+
+/// Learns what it says that [condition] holds, or that it does not.
+export positional fn narrow(l: &Learned, d: &Draft.Draft, condition: u32, holds: bool) {
+  l.todo.clear()
+  d.code.room.push(&l.todo, (condition, holds))
+  while l.todo.count > 0 bound nowhere {
+    let one = l.todo.pop() else { return }
+    let known = Draft.known(&d, one.condition)
+    l.meet(&d, one.condition, Bounds.exactly(if one.holds then 1 else 0))
+    if known.ask == 0 { continue }
+    let ask = l.asks.get(known.ask) else { continue }
+    if ask.op == .complement {
+      d.code.room.push(&l.todo, (ask.a, not one.holds))
+    } else if ask.op == .bits_and or ask.op == .bits_or {
+      if (ask.op == .bits_and) != one.holds { continue }
+      d.code.room.push(&l.todo, (ask.b, one.holds))
+      d.code.room.push(&l.todo, (ask.a, one.holds))
+    } else {
+      l.compare(&d, if one.holds then ask.op else opposite(ask.op), ask.a, ask.b)
+    }
+  }
+}
+
+// Learns that the comparison [op] of [a] and [b] holds.
+positional fn compare(l: &Learned, d: &Draft.Draft, op: Pir.Op, a: u32, b: u32) {
+  if d.code.type(a) != d.code.type(b) or not is_counted(&d, a) { return }
+  if op == .greater or op == .at_least {
+    l.at_most(&d, b, if op == .greater then 1 else 0, a)
+  } else if op != .unequal {
+    l.at_most(&d, a, if op == .less then 1 else 0, b)
+    if op == .equal { l.at_most(&d, b, 0, a) }
+  } else {
+    let x = l.range(&d, a)
+    let y = l.range(&d, b)
+    if x.is_empty() or y.is_empty() { return }
+    if l.proves(&d, a, 0, b) { l.at_most(&d, a, 1, b) } else if l.proves(&d, b, 0, a) { l.at_most(&d, b, 1, a) }
+    if y.is_one() { l.refine(&d, a, x.without(y.low)) }
+    if x.is_one() { l.refine(&d, b, y.without(x.low)) }
+  }
+}
+
+positional fn at_most(l: &Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) {
+  l.learn(&d, a, more, b)
+  let low = l.range(&d, a).low
+  l.refine(&d, a, Bounds.between(least(i256), sat(l.range(&d, b).high - more)))
+  l.refine(&d, b, Bounds.between(sat(low + more), greatest(i256)))
+}

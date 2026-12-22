@@ -1,0 +1,87 @@
+/// Structs as they are declared: which type each is, for [Checking.Struct]. One that stands in another is known before
+/// it, in whatever order the source has them. What a value of such a type is stands in [Records].
+module Structs
+import Checking
+import Edited
+import Expressions
+import Pir
+import Records
+import Types
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+/// Works out the types of all structs of the module.
+export positional fn all(c: &Checking.Checking) {
+  for k in 0..c.structs.count { if c.goes_on() { known(&c, k) } }
+  for one in c.structs.used() { if one.is_exported and c.goes_on() { shown(&c, one.type, one.node) } }
+}
+
+positional fn known(c: &Checking.Checking, at: u32) {
+  nested(&c, at) else { c.stop("types that are nested too deeply", 0) }
+}
+
+positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested bound Views.most {
+  let own = c.structs.get(at) else { return }
+  if own.type != 0 or not c.goes_on() { return }
+  let row = &c.structs.items[at] else { return }
+  if own.is_begun {
+    c.stop("not proved: a struct that does not hold itself", own.node)
+    return
+  }
+  row.is_begun = true
+  // Those that are named in it come first.
+  for node in own.node..max(own.node, c.tree.node(own.node).next) {
+    if c.kind(node) != .NamedType { continue }
+    let what = c.meaning(c.name(c.word(node, 0)))
+    if what.means == .type { known(&c, what.at) }
+  }
+  let parts: &[Types.Part] = c.kept.zeros(c.count(own.node))
+  var part = c.first(own.node)
+  for k in 0..length(parts) {
+    if c.kind(part) != .Member { c.stop(Expressions.not_yet(c.kind(part)), part) }
+    if not c.goes_on() { return }
+    parts[k] = member(&c, part)
+    if any(for before in 0..k { parts[before].name == parts[k].name }) { c.stop("not proved: a name of its own", part) }
+    part = c.after(own.node, part)
+  }
+  if length(parts) == 0 { c.stop("structs without members", own.node) }
+  let types = &c.types[0] else { return }
+  row.type = c.entered(Types.Type(
+    form = .record,
+    marks = if own.is_positional then .positional else .none,
+    name = c.run(c.names.text(own.name)),
+    home = c.run(""),
+    parts = types.enter_parts(parts),
+  ))
+}
+
+positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
+  let type = Expressions.said(&c, c.part(node, 0))
+  let name = c.run(c.word(node, 0))
+  if c.child(node, .Lineage) != nowhere { c.stop("members with earlier names", node) }
+  if c.count(node) < 2 or not c.goes_on() { return Types.Part(name = name, type = type.type) }
+  let found = Expressions.fitted(&c, c.part(node, 1), type)
+  let start = Records.constant(&c, found)
+  if start == 0 { c.stop("constants that have to be worked out", node) }
+  return Types.Part(name = name, type = type.type, start = start)
+}
+
+/// Stops the checker if others are shown [type] at [node] and it holds a struct that only this module can name.
+export positional fn shown(c: &Checking.Checking, type: u32, node: u32) {
+  for one in c.structs.used() {
+    if not one.is_exported and holds(&c, type, one.type) { c.stop("not proved: a type that others can name", node) }
+  }
+}
+
+positional fn holds(c: &Checking.Checking, type: u32, one: u32) -> bool {
+  return nested_holds(&c, type, one) else true
+}
+
+positional fn nested_holds(
+  c: &Checking.Checking,
+  type: u32,
+  one: u32,
+) -> bool depth Checking.most_nested bound Views.most {
+  return type == one or any(for part in c.members(type) { holds(&c, part.type, one) })
+}

@@ -6,10 +6,41 @@ namespace Puck.Compiler;
 
 // Tracks accumulators (variables modified only by addition and subtraction inside a loop) so a bounded loop
 // narrows each accumulator by its per-iteration delta times the iteration count.
+
+/// <summary>
+/// What steps, each an addition or a subtraction, do to a place. A fixed-point place stops at the ends of its type at each step (<c>spec/arithmetic.md §2</c>),
+/// so <c>acc -= 4 acc += 4</c> leaves it as it was only where the first step does not stop. That is so if all sums of <paramref name="First"/> steps stay
+/// inside of the type; then <paramref name="All"/> says what the steps do. Otherwise what came before a stop is lost, and <paramref name="Last"/> bounds it.
+/// </summary>
+/// <param name="All">What all steps add up to.</param>
+/// <param name="First">What the first of them add up to, however many, from none to all: how far they come on the way.</param>
+/// <param name="Last">What the last of them add up to, however many, from none to all: how far they come from where one stopped, and no further from the start.</param>
+readonly record struct Gain(Range All, Range First, Range Last) {
+    public static readonly Gain None = new(Range.Exactly(0), Range.Exactly(0), Range.Exactly(0));
+    public static Gain Of(Range step) => new(step, step.Join(None.All), step.Join(None.All));
+
+    static Range Sum(Range a, Range b) => Range.Arith(Arith.Add, a, b);
+    /// <summary>These steps and then those of <paramref name="next"/>.</summary>
+    public Gain Then(Gain next) => new(Sum(All, next.All), First.Join(Sum(All, next.First)), next.Last.Join(Sum(Last, next.All)));
+    /// <summary>These steps, or those of <paramref name="other"/>.</summary>
+    public Gain Join(Gain other) => new(All.Join(other.All), First.Join(other.First), Last.Join(other.Last));
+
+    /// <summary>These steps up to <paramref name="turns"/> times one after the other.</summary>
+    public Gain Times(BigInteger turns) {
+        if (turns.Sign <= 0) return None;
+        var (low, high) = (BigInteger.Min(0, All.Low), BigInteger.Max(0, All.High));
+        Range Behind(Range one) => new(one.Low + (turns - 1) * low, one.High + (turns - 1) * high);
+        return new(new(turns * low, turns * high), Behind(First), Behind(Last));
+    }
+
+    /// <summary>Where these steps take a place of <paramref name="type"/> that lies in <paramref name="start"/>. A step of whole numbers is proved to fit, so none stops.</summary>
+    public Range From(Range start, PType type) => Sum(start, type.IsInt || Sum(start, First).Within(Range.Of(type)) ? All : Last);
+}
+
 sealed partial class Flow {
-    /// <summary>Accumulated delta per place since loop-body entry during a trial pass (absent means zero).</summary>
-    public IReadOnlyDictionary<Place, Range> Gains { get; set; } = None;
-    public static readonly IReadOnlyDictionary<Place, Range> None = new Dictionary<Place, Range>();
+    /// <summary>What the steps since loop-body entry do to each place during a trial pass (absent means nothing).</summary>
+    public IReadOnlyDictionary<Place, Gain> Gains { get; set; } = None;
+    public static readonly IReadOnlyDictionary<Place, Gain> None = new Dictionary<Place, Gain>();
 
     /// <summary>During a trial pass, what the loop body modifies in ways not modeled as accumulator steps: a leaf of a variable, or all of it.</summary>
     public HashSet<(Variable Root, int? Leaf)>? Changed { get; set; }
@@ -17,27 +48,24 @@ sealed partial class Flow {
     /// <summary>Returns whether <paramref name="changed"/> holds a place or the whole variable that it lies in.</summary>
     public static bool Holds(HashSet<(Variable Root, int? Leaf)> changed, Place p) => changed.Contains((p.Root, null)) || changed.Contains((p.Root, p.Leaf));
 
-    static Range Gained(IReadOnlyDictionary<Place, Range> gains, Place v) => gains.TryGetValue(v, out var gain) ? gain : Range.Exactly(0);
-
-    public void Gain(Place v, Range step) =>
-        Gains = new Dictionary<Place, Range>(Gains) { [v] = Range.Arith(Arith.Add, Gained(Gains, v), step) };
+    public void Add(Place v, Gain steps) => Gains = new Dictionary<Place, Gain>(Gains) { [v] = Gains.GetValueOrDefault(v, Gain.None).Then(steps) };
 
     /// <summary>Joins accumulator deltas at a control-flow merge point.</summary>
-    public static IReadOnlyDictionary<Place, Range> Either(IReadOnlyDictionary<Place, Range> a, IReadOnlyDictionary<Place, Range> b) =>
-        a.Count + b.Count == 0 ? a : a.Keys.Union(b.Keys).ToDictionary(v => v, v => Gained(a, v).Join(Gained(b, v)));
+    public static IReadOnlyDictionary<Place, Gain> Either(IReadOnlyDictionary<Place, Gain> a, IReadOnlyDictionary<Place, Gain> b) =>
+        a.Count + b.Count == 0 ? a : a.Keys.Union(b.Keys).ToDictionary(v => v, v => a.GetValueOrDefault(v, Gain.None).Join(b.GetValueOrDefault(v, Gain.None)));
 }
 
 public sealed partial class Checker {
     /// <summary>Accumulators tracked during the active trial pass, or null outside a trial.</summary>
     HashSet<Place>? following;
     /// <summary>Joined per-iteration deltas observed across completed paths in the active loop trial.</summary>
-    IReadOnlyDictionary<Place, Range> turn = Flow.None;
+    IReadOnlyDictionary<Place, Gain> turn = Flow.None;
     /// <summary>Enclosing loop body offset, tracked accumulators with entry ranges, and iteration limit (0 if unknown).</summary>
     (int Body, IEnumerable<(Place Of, Range Start)> All, BigInteger Turns) around = (0, [], 0);
     /// <summary>Assignment start offsets reached during the active trial pass.</summary>
     readonly HashSet<int> visited = [];
     /// <summary>Cached per-iteration delta per accumulator name, keyed by specialization and loop body offset.</summary>
-    Dictionary<(Chosen? For, int Body), Dictionary<string, Range>> gains = [];
+    Dictionary<(Chosen? For, int Body), Dictionary<string, Gain>> gains = [];
 
     /// <summary>Extracts additive and subtractive terms from <c>n = n + a - b</c>, or returns null for other assignments.</summary>
     static List<(Syntax Term, bool Less)>? Steps(Syntax s) {
@@ -199,16 +227,14 @@ public sealed partial class Checker {
         if (Steps(s) is not { } terms || Spot(s.Nodes[0]) is not { } v || !following.Contains(v)) {
             return false;
         }
-        foreach (var (term, less) in terms) {
-            var added = Added(term, v);
-            flow.Gain(v, less ? Range.Arith(Arith.Sub, Range.Exactly(0), added) : added);
-        }
+        // The terms of one assignment are one step: a formula is exact until it is stored.
+        flow.Add(v, Gain.Of(terms.Aggregate(Range.Exactly(0), (sum, t) => Range.Arith(t.Less ? Arith.Sub : Arith.Add, sum, Added(t.Term, v)))));
         flow.Forget(v, step: true);
         return true;
     }
 
     /// <summary>Computes per-iteration accumulator deltas using a quiet copy of this checker without prior accumulator bounds.</summary>
-    Dictionary<string, Range> Gains(Syntax body, Ty result, List<(Place Of, Range Start)> all, Syntax? condition = null) {
+    Dictionary<string, Gain> Gains(Syntax body, Ty result, List<(Place Of, Range Start)> all, Syntax? condition = null) {
         if (following is not null) {
             return [];
         }
@@ -244,7 +270,7 @@ public sealed partial class Checker {
             diagnostics.Amend(said, m => m with { Note = "This block runs an unknown number of times.", Help = "Check the value first, as in `if n < most { n += 1 }`, or choose how to handle overflow with `sat(...)` or `wrap(...)`." });
         } else if (around.Turns.IsZero) {
             diagnostics.Amend(said, m => m with { Note = "This loop has no known number of turns.", Help = "Give the loop a `bound`, or choose how to handle overflow with `sat(...)` or `wrap(...)`." });
-        } else if (gains.TryGetValue((chosen, around.Body), out var all) && all.TryGetValue(KeyOf(v), out var gain) && BigInteger.Max(gain.High, -gain.Low) <= Range.Of(v.Type.Pir!).High) {
+        } else if (gains.TryGetValue((chosen, around.Body), out var all) && all.TryGetValue(KeyOf(v), out var steps) && steps.All is var gain && BigInteger.Max(gain.High, -gain.Low) <= Range.Of(v.Type.Pir!).High) {
             string Spell(BigInteger n) => Bounds.Spell(v.Type.Pir!.Kind, n);
             var pace = gain.Low >= 0 ? $"grows by up to `{Spell(gain.High)}`" : gain.High <= 0 ? $"falls by up to `{Spell(-gain.Low)}`" : $"changes by `{Spell(gain.Low)}..={Spell(gain.High)}`";
             diagnostics.Amend(said, m => m with { Note = $"`{name}` {pace} in each of up to `{around.Turns}` turns of this loop. {m.Note}" });
@@ -252,11 +278,9 @@ public sealed partial class Checker {
     }
 
     /// <summary>Updates each accumulator's range to account for at most <paramref name="turns"/> loop iterations.</summary>
-    static void Reach(Flow at, List<(Place Of, Range Start)> all, Dictionary<string, Range> gains, BigInteger turns) {
+    static void Reach(Flow at, List<(Place Of, Range Start)> all, Dictionary<string, Gain> gains, BigInteger turns) {
         foreach (var (v, start) in all) {
-            if (gains.TryGetValue(KeyOf(v), out var gain) && !start.IsEmpty) {
-                at.Know(v, new Range(start.Low + turns * BigInteger.Min(0, gain.Low), start.High + turns * BigInteger.Max(0, gain.High)).Meet(v.Type.Domain));
-            }
+            if (gains.TryGetValue(KeyOf(v), out var gain) && !start.IsEmpty) at.Know(v, gain.Times(turns).From(start, v.Type.Pir!).Meet(v.Type.Domain));
         }
     }
 
@@ -264,17 +288,14 @@ public sealed partial class Checker {
     void Reached(Syntax body, List<(Place Of, Range Start)> all, BigInteger turns) {
         var gained = gains.GetValueOrDefault((chosen, body.Span.Start)) ?? [];
         Reach(flow, all, gained, turns);
-        foreach (var (v, _) in all.Where(a => following?.Contains(a.Of) == true)) {
-            var gain = gained.GetValueOrDefault(KeyOf(v), Range.Exactly(0));
-            flow.Gain(v, new(turns * BigInteger.Min(0, gain.Low), turns * BigInteger.Max(0, gain.High)));
-        }
+        foreach (var (v, _) in all.Where(a => following?.Contains(a.Of) == true)) flow.Add(v, gained.GetValueOrDefault(KeyOf(v), Gain.None).Times(turns));
     }
 
     /// <summary>Invalidates accumulator deltas for a loop with an unknown iteration count inside an enclosing trial.</summary>
     void Unfollowed(Syntax body, List<(Place Of, Range Start)> all) {
         if (following is not null) {
             gains.Remove((chosen, body.Span.Start));
-            all.ForEach(a => flow.Gain(a.Of, Range.Any));
+            all.ForEach(a => flow.Add(a.Of, Gain.Of(Range.Any)));
         }
     }
 }
