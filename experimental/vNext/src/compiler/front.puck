@@ -372,10 +372,10 @@ export fn decode(of: &Code) -> i64 {
   return wrap(i64(Instructions.read_all(code = of.code, at = of.at, end = of.end, to = &of.to)))
 }
 
-/// Finds an instruction by its name ([Listing.find]). Returns the first of its rows and, 256 times, which of a family
-/// it is, or -1 if there is none.
+/// Finds an instruction by its name ([Instructions.find]). Returns the first of its rows and, 256 times, which of a
+/// family it is, or -1 if there is none.
 export fn instruction(name: [u8]) -> i64 {
-  let found = Listing.find(name = name) else { return -1 }
+  let found = Instructions.find(name = name) else { return -1 }
   return i64(found.row) | (i64(found.member) << 8)
 }
 

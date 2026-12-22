@@ -135,10 +135,10 @@ const lines = [
   "shufps rx,vx,mx,u1 0FC6 lxy",
   "pshufd rx,mx,u1 66.0F70 lxy",
   "psrlw vx,mx,u1 66.0F71/2 lxy",
-  "psllw vx,mx,u1 66.0F71/6 lxy",
   "psrld vx,mx,u1 66.0F72/2 lxy",
-  "pslld vx,mx,u1 66.0F72/6 lxy",
   "psrlq vx,mx,u1 66.0F73/2 lxy",
+  "psllw vx,mx,u1 66.0F71/6 lxy",
+  "pslld vx,mx,u1 66.0F72/6 lxy",
   "psllq vx,mx,u1 66.0F73/6 lxy",
   "punpcklqdq rx,vx,mx 66.0F6C lxy",
   "pcmpeqb rx,vx,mx 66.0F74 lxy",
@@ -367,6 +367,54 @@ positional fn written_by(c: u8) -> Writes {
 
 /// The table.
 export const rows: [Row] = [for i in 0..length(lines) { row(lines[i]) }]
+
+// The members of the families in the names of the table, each family behind its letter.
+const members = [
+  "a add or adc sbb and sub xor cmp ",
+  "s rol ror rcl rcr shl shr sal sar ",
+  "f add mul cvt cvt sub min div max ",
+  "c o no b ae e ne be a s ns p np l ge le g ",
+]
+
+/// Word number [k] of [text], whose words end with a space.
+export positional fn word(text: [u8], k: u32) -> [u8] { return column(text, k) }
+
+/// What the member [member] of the family [letter] puts in place of that in its name.
+export positional fn member_name(letter: u8, member: u8) -> [u8] {
+  for j in 0..length(members) {
+    let own = members[j]
+    if own[0] == letter { return word(own, 1 + u32(member)) }
+  }
+  return ""
+}
+
+/// A name in the table: the first of its rows, and which of a family it is.
+export struct Named {
+  row: u8
+  member: u8
+}
+
+/// Finds the instruction called [name], without the v of VEX or a lock in front.
+export fn find(name: [u8]) -> Named? {
+  let all = letters(name)
+  for i: u8 in 0..length(rows) {
+    let r = rows[i]
+    if r.name == all { return Named(row = i, member = 0) }
+    if r.members == 1 { continue }
+    for k in 0..12 {
+      if (r.name >> (8 * k)) & 0xFF != '$' { continue }
+      if (r.name ^ all) & ((1u128 << (8 * k)) - 1) != 0 { break }
+      let letter = u8((r.name >> (8 * k + 8)) & 0xFF)
+      for m: u8 in 0..r.members {
+        let own = member_name(letter, m)
+        let behind = 8 * min(length(own), 3)
+        if all >> (8 * k) == letters(own) | ((r.name >> (8 * k + 16)) << behind) { return Named(row = i, member = m) }
+      }
+      break
+    }
+  }
+  return none
+}
 
 /// In place of the number of a row: there is none.
 export const no_row: u8 = 255
@@ -644,4 +692,10 @@ example {
   read_all(code = added, at = 0, end = 5, to = to) == 1 and to[0].next == 5
   read_all(code = added[0..4], at = 0, end = 4, to = to) == 0
   read_all(code = lanes, at = 0, end = 4, to = to) == 0
+}
+
+example {
+  let one = find(name = "cmovne") else { return false }
+  let two = find(name = "subsd") else { return false }
+  one.member == 5 and two.member == 4 and find(name = "subs") == none
 }
