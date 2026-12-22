@@ -55,8 +55,8 @@ export fn log2(x: unit64 in least..=1) -> i64 in -unit_bits * one_log..=0 {
   // This `else` is never taken, since the shift moves the highest set bit to bit 62.
   let start: u64 in one_unit..2 * one_unit = raw_x << shift else { return 0 }
   var m: u64 in one_unit..2 * one_unit = start
-  // Squaring m doubles its logarithm, so the next bit of the fraction says whether the square is at least 2. Nothing can
-  // predict these bits, so the choice is made without a branch. One bit more than a logarithm has rounds the result.
+  // Squaring m doubles its logarithm, so the next bit of the fraction says whether the square is at least 2. These
+  // bits are unpredictable, so the choice is made without a branch. One bit more than a logarithm has rounds the result.
   var bits: u64 = 0
   for _ in 0..=log_bits {
     let square: u64 = (mul_wide(m, m) + (1 << (unit_bits - 1))) >> unit_bits
