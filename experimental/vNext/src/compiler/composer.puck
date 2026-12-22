@@ -42,7 +42,6 @@ export enum Stop: u32 {
   order = 2            /// the order is none, or does not go with the world
   wrong = 3            /// what stands there is a mistake
   implementer = 4      /// of an interface that a module imports, not exactly one implementer has an instance
-  node = 5             /// a node, which it does not know yet
 }
 
 /// What was composed.
@@ -281,11 +280,11 @@ positional fn declare(w: &Work) {
   plan.family = w.name(w.world, 1)
   plan.entry = Blueprints.none
   plan.run = Blueprints.none
+  if w.tree.kind(w.world) == .Node { w.declare_node() }
   // A world with a key runs on for a minute after the last question, if it says nothing else.
   if w.name(w.world, 3) != "" {
     plan.rest = if w.own(w.world, .Number, 0) == "" then 60 else clamp(w.whole(w.world))
   }
-  if w.tree.kind(w.world) != .World { w.halt(.node, w.world) }
   w.each_part(id = w.world, do = (part, kind) {
     if kind == .Rate { plan.rate = clamp(w.whole(part)) }
     if kind == .Budget { w.budget(part) }
@@ -294,6 +293,35 @@ positional fn declare(w: &Work) {
     if kind == .Port { w.push(&w.ports, Named(name = w.name(part, 1), at = part)) }
     if kind == .Export { w.push(&w.shares, Named(name = w.name(part, 1), at = part)) }
   })
+}
+
+// The systems for which there are nodes, by their numbers in a plan.
+const systems: [[u8]] = ["", "windows", "linux"]
+
+// Reads what only a node has. Its entry is an instance too, and stands before all others.
+positional fn declare_node(w: &Work) {
+  let plan = &w.plan
+  plan.kind = .node
+  plan.family = "node"
+  w.each_part(id = w.world, do = (part, kind) {
+    if kind == .Platform {
+      for i in 1..length(systems) { if systems[i] == w.name(part, 1) { plan.os = i } }
+      if plan.os == 0 { w.halt(.wrong, part) }
+    }
+    if kind == .Limit {
+      if w.name(part, 0) == "worlds" {
+        plan.worlds = clamp(w.whole(part))
+      } else {
+        plan.retiring = clamp(w.whole(part))
+      }
+    }
+    if kind == .NodeEntry { w.each_part(id = part, do = (one, _) { w.instance(one) }) }
+  })
+  let entry = w.instances.used()[0].sheet else Blueprints.none
+  let functions = w.faces[entry].functions else []
+  plan.entry = 1
+  plan.run = Lists.find_index(items = functions, predicate = (f) { f.name == "run" }) else Blueprints.none
+  if plan.run == Blueprints.none { w.halt(.wrong, w.world) }
 }
 
 // Finds the sheet of an instance, what it was called before, and what it is given.
@@ -351,13 +379,15 @@ const units: [Unit] = [
   ("ms", 1000000, true)
 ]
 
+// A world says there how much it may take, and a node how large each of its pools is.
 positional fn budget(w: &Work, id: u32) {
   let plan = &w.plan
   let targets = stack(Lists.List(Blueprints.Target))
+  let pools = stack(Lists.List(Blueprints.Pool))
   w.each_part(id = id, do = (item, kind) {
     if kind == .BudgetItem {
       let what = w.name(item, 0)
-      let timed = what == "tick" or what == "frame"
+      let timed = plan.kind == .world and (what == "tick" or what == "frame")
       let unit = w.name(item, 1)
       let count = w.whole(item)
       // Nothing is as much in every unit.
@@ -373,6 +403,8 @@ positional fn budget(w: &Work, id: u32) {
         if let one = &targets.items[known] {
           if what == "tick" { one.tick = amount } else { one.frame = amount }
         }
+      } else if plan.kind == .node {
+        w.push(&pools, Blueprints.Pool(name = what, bytes = amount))
       } else if what == "cpu" {
         plan.cpu = amount
       } else if what == "gpu" {
@@ -386,6 +418,8 @@ positional fn budget(w: &Work, id: u32) {
   })
   w.sort(items = targets.used(), less = (a, b) { Views.is_less(a = a.profile, b = b.profile) })
   plan.targets = targets.used()
+  w.sort(items = pools.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  plan.pools = pools.used()
 }
 
 // ---- Code
@@ -1197,8 +1231,8 @@ positional fn need(w: &Work) {
   plan.gpu_need = if plan.present == 0 then 0 else 4 * Integers.align_down(x = halves + 63, to = 64)
 }
 
-/// Composes the world that the node [world] of [tree] declares, by the [order] for it, into [to], with memory from
-/// [from].
+/// Composes the world or the node that the part [world] of [tree] declares, by the [order] for it, into [to], with
+/// memory from [from].
 export fn compose(tree: &Grammar.Tree, world: u32, order: [u8], to: &Composed, from: &Memory.Source) {
   let w = stack(Work)
   w.from = from
@@ -1223,7 +1257,8 @@ export fn compose(tree: &Grammar.Tree, world: u32, order: [u8], to: &Composed, f
   w.exports()
   w.show()
   w.begin()
-  w.need()
+  // The pools of a node say what it takes.
+  if w.plan.kind == .world { w.need() }
   let out = stack(w.pen())
   if not Blueprints.pass(&out, &w.plan) { w.halt(.room, world) }
   w.to.plan = w.written(&out)
