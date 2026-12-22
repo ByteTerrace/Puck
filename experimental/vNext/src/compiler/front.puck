@@ -356,7 +356,7 @@ export fn passes(job: &Passing, by: &Pages.System) -> bool {
   if which & .widen == .widen { Packed.widen(&c) }
   job.finds_tables = which & .tabulate == .tabulate and Packed.tabulate(&c, which & .tables == .tables)
   job.changed = c.changed and which & .find != .find
-  if job.changed and not Edited.write(&c, &all.made) { return false }
+  if job.changed and not Edited.write(&c, 0, &all.made) { return false }
   job.steps = all.made.steps.used()
   job.values = all.made.values.used()
   job.regions = all.made.regions.used()

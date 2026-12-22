@@ -1,36 +1,42 @@
 /// Bit masks and bit permutations for Morton keys, prefix spans, and unsigned integers.
 module Bits
 
+const word: u32 = bits(u64)
+const levels: u32 = tzcnt(word)            // Blocks of 2^0 to 2^5 bits are shorter than a word.
+const byte_levels: u32 = tzcnt(bits(u8))   // Blocks of 2^0 to 2^2 bits are shorter than a byte.
+const triples: u32 = word / 3              // Whole groups of three bits in a word.
+
 const all: u64 = greatest(u64)
-const halves: [u64; 6] = [for k in 0..6 { all / ((1 << (1 << k)) | 1) }]
+const halves: [u64; levels] = [for k in 0..levels { all / ((1 << (1 << k)) | 1) }]
 
-/// Returns a 64-bit mask selecting alternating blocks of 2^k bits starting at bit 0, for [block_log2] in `0..=5`.
-export fn alternating_mask(block_log2: u32 in 0..=5) -> u64 { return halves[block_log2] }
+/// Returns a mask selecting alternating blocks of 2^k bits starting at bit 0, for [block_log2] below [levels] (6).
+export fn alternating_mask(block_log2: u32 in 0..levels) -> u64 { return halves[block_log2] }
 
-property(block_log2: u32 in 0..=5, i: u32 in 0..64) {
+property(block_log2: u32 in 0..levels, i: u32 in 0..word) {
   ((alternating_mask(block_log2 = block_log2) >> i) & 1 == 1) == ((i >> block_log2) % 2 == 0)
 }
 
-const thirds: [u64; 6] = [for k in 0..6 {
-    var bits: u64 = 0
-    for i in 0..64 { if (i >> k) % 3 == 0 { bits = bits | (1 << i) } }
-    bits
+const thirds: [u64; levels] = [for k in 0..levels {
+    var mask: u64 = 0
+    for i in 0..word { if (i >> k) % 3 == 0 { mask = mask | (1 << i) } }
+    mask
   }]
 
-/// Returns a 64-bit mask selecting every third block of 2^k bits starting at bit 0, for [block_log2] in `0..=5`.
-export fn every_third_mask(block_log2: u32 in 0..=5) -> u64 { return thirds[block_log2] }
+/// Returns a mask selecting every third block of 2^k bits starting at bit 0, for [block_log2] below [levels] (6).
+export fn every_third_mask(block_log2: u32 in 0..levels) -> u64 { return thirds[block_log2] }
 
-property(block_log2: u32 in 0..=5, i: u32 in 0..64) {
+property(block_log2: u32 in 0..levels, i: u32 in 0..word) {
   ((every_third_mask(block_log2 = block_log2) >> i) & 1 == 1) == ((i >> block_log2) % 3 == 0)
 }
 
-const evens: u64 = alternating_mask(block_log2 = 0)          // bits 0, 2, 4, ..., 62
-const each_third: u64 = every_third_mask(block_log2 = 0) >> 3  // bits 0, 3, 6, ..., 60
+const evens: u64 = alternating_mask(block_log2 = 0)  // Bits 0, 2, 4, ..., 62
+// Bits 0, 3, 6, ..., 60: the first bit of each whole triple. Bit 63 begins one that the word cuts off.
+const each_third: u64 = every_third_mask(block_log2 = 0) & (all >> (word - 3 * triples))
 
 /// Spreads the 32 bits of [x] into the even bits of a `u64`.
 export fn spread2(x: u32) -> u64 { return deposit(u64(x), evens) }
 
-property(x: u32, i: u32 in 0..32) { (spread2(x = x) >> (2 * i)) & 1 == (u64(x) >> i) & 1 }
+property(x: u32, i: u32 in 0..bits(u32)) { (spread2(x = x) >> (2 * i)) & 1 == (u64(x) >> i) & 1 }
 
 /// Packs the even bits of [x] into a `u32`, reversing [spread2].
 export fn gather2(x: u64) -> u32 { return u32(extract(x, evens)) }
@@ -41,9 +47,9 @@ property(x: u64) { spread2(x = gather2(x = x)) == x & evens }
 fn deposited(x: u64, mask: u64) -> u64 {
   var r: u64 = 0
   var k: u64 = 0
-  for i in 0..64 {
+  for i in 0..word {
     if (mask >> i) & 1 == 1 {
-      r = r | (((x >> (k & 63)) & 1) << i)
+      r = r | (((x >> (k & (word - 1))) & 1) << i)
       k += 1
     }
   }
@@ -55,9 +61,9 @@ property(x: u64, mask: u64) { deposit(x, mask) == deposited(x = x, mask = mask) 
 fn extracted(x: u64, mask: u64) -> u64 {
   var r: u64 = 0
   var k: u64 = 0
-  for i in 0..64 {
+  for i in 0..word {
     if (mask >> i) & 1 == 1 {
-      r = r | (((x >> i) & 1) << (k & 63))
+      r = r | (((x >> i) & 1) << (k & (word - 1)))
       k += 1
     }
   }
@@ -66,13 +72,13 @@ fn extracted(x: u64, mask: u64) -> u64 {
 
 property(x: u64, mask: u64) { extract(x, mask) == extracted(x = x, mask = mask) }
 
-/// Spreads the low 21 bits of [x] into bits 0, 3, ..., 60 of a `u64`, discarding upper bits.
+/// Spreads the low [triples] (21) bits of [x] into bits 0, 3, ..., 60 of a `u64`, discarding upper bits.
 export fn spread3(x: u32) -> u64 in 0..=each_third { return deposit(u64(x), each_third) }
 
-property(x: u32, i: u32 in 0..21) { (spread3(x = x) >> (3 * i)) & 1 == (u64(x) >> i) & 1 }
+property(x: u32, i: u32 in 0..triples) { (spread3(x = x) >> (3 * i)) & 1 == (u64(x) >> i) & 1 }
 
-/// Packs bits 0, 3, ..., 60 of [x] into the low 21 bits of a `u32`, reversing [spread3].
-export fn gather3(x: u64) -> u32 in 0..1 << 21 { return u32(extract(x, each_third)) }
+/// Packs bits 0, 3, ..., 60 of [x] into the low [triples] (21) bits of a `u32`, reversing [spread3].
+export fn gather3(x: u64) -> u32 in 0..1 << triples { return u32(extract(x, each_third)) }
 
 property(x: u64) { spread3(x = gather3(x = x)) == x & each_third }
 
@@ -106,7 +112,7 @@ property(count: u32 in 0..=bits(T)) {
 
 // Gallery model, not recorded: the first so many of the 64 cells of a grid are kept in a mask while a game searches
 // (worlds/gallery/game-station.md:620).
-workload grid(count: u32 in 0..=64) {
+workload grid(count: u32 in 0..=word) {
   let mask: u64 = low_mask(count = count)
 }
 
@@ -142,8 +148,9 @@ property(x: T) {
 
 /// Reverses the 64 bits of [x], swapping bit 0 with bit 63.
 export fn reverse(x: u64) -> u64 {
+  // Reverse the bits of each byte, then the bytes.
   var v = x
-  for i in 0..3 {
+  for i in 0..byte_levels {
     let m = alternating_mask(block_log2 = i)
     let n = 1 << i
     v = ((v & m) << n) | ((v >> n) & m)
@@ -151,4 +158,4 @@ export fn reverse(x: u64) -> u64 {
   return bswap(v)
 }
 
-property(x: u64, k: u64 in 0..64) { (reverse(x = x) >> k) & 1 == (x >> (63 - k)) & 1 }
+property(x: u64, k: u64 in 0..word) { (reverse(x = x) >> k) & 1 == (x >> (word - 1 - k)) & 1 }
