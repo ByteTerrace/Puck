@@ -319,6 +319,19 @@ Ticks, migrations and passes reserve them.
   and variadic foreign functions take unnamed arguments. Built-ins are
   positional except `atomic_compare_exchange`, `add_carry`, `sub_borrow`, `cpuid` and SHA steps.
   A type argument always comes first and takes no name.
+- The members of a `positional struct` are given by their order and without names (`T033`), and those with a default at
+  the end can be left out. Where the place says the struct, two values or more in parentheses are one, as the rows of a
+  table are. One value without a name reads a struct at that address, `Spelling(p)`, so a `positional struct` needs a
+  second value beside a lone member or a first `ptr` (`T010`).
+
+  ```puck
+  positional struct Spelling { text: [u8] op: Op form: Form gives: Gives = .both }
+  const spellings: [Spelling] = [
+    ("add", .add, .two),
+    ("shl", .shl, .shift, .carry),
+    Spelling("not", .not, .one, .nothing)
+  ]
+  ```
 - Functions use `return`. A call may end a statement block. Shader stages
   end with their value.
 - A function may call itself if it [states how deep](#functions-that-call-themselves).
@@ -788,6 +801,8 @@ The texts of a table lie once in the module, each row holding where its own begi
 of them, as in `w == greeting`.
 
 Two views of the same element type are equal if they have as many elements and the same bytes: `keywords[i].text == w`.
+An array or a view of fixed length stands beside a view of any length too, on either side: with `stub: [u8; 32]` and
+`pinned: [u8]`, `m.stub == pinned` is false where `pinned` has another length. Two known lengths that differ are refused (`R011`).
 Their elements may not have gaps, floating-point numbers or views, as for whole arrays (`T011`). A loop over a table
 that leaves at the first row whose text is one that it was given starts at that row, found by its first eight bytes and
 its length, so that it costs as much for 70 rows as for one.
@@ -1225,8 +1240,8 @@ tick {
 ```
 
 An array is read where it lies, so `boats` is a read-only view of four elements. Both
-worlds declare the length, which bounds what crosses in a tick. The reading world keeps
-a second of its input, so a long array counts in its `cpu` [budget](budget.md). An array
+worlds declare the length, which bounds what crosses in a tick. The reading world holds
+it in its input, so a long array counts in its `cpu` [budget](budget.md). An array
 inside a struct cannot be exported. Make it a state field of its own.
 
 **Ask.** `export cast = Tide.cast` lets other worlds ask for a function that takes
@@ -1308,10 +1323,11 @@ tick {
 
 - `duel` is a world like any other, whose exported script or function gets one question. `duels[i].waits` is true while that
   world runs. Its last tick is the one that answers.
-- It has state and [dice](#random-numbers) of its own, and is saved with the world that asked. The same dice start the same worlds.
+- It has state and [random sources](#random-numbers) of its own, and is saved with the world that asked. The same seed starts the same worlds.
 - `port floor from hall.floor` in `duel` reads the hall that started it. It cannot ask that hall: return what the hall needs to know.
 - A started world can start others. `duel` itself does not run, and a port without `new` cannot name it (`W015`).
-- A node has room for 120 worlds. If it is full, the question waits until one ends.
+- Memory and time decide how many worlds run at once, and a node has places for 4,096. If one of these runs out, the question
+  waits until a world ends.
 - A started world whose tick fails stops like any other. `waits` stays true, and your next edit lets it go on.
 
 What both worlds can count on:
@@ -1539,6 +1555,8 @@ lanes before comparing them.
 - `let s = v[0..n]` gives `length(s) <= n`. A slice retains a length
   bound for a constant start or two offsets from one name (`v[n - 8..n]`).
 - The limits of `clamp` may move together, as in `clamp(y, mid - 4, mid + 4)`.
+- A `let` made under a condition says later which way it went. After `let next = if at < n then s[at] else 0`, a `next` that is not 0 says
+  that `at < n`, as `last` does after `let last = at >= n`. That holds until a name in the condition may be written.
 - `wrap` and `sat` establish no relations. A `for` counter retains its
   original bounds only inside the loop.
 

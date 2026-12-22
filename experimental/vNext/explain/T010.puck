@@ -1,2 +1,0 @@
-module Pairs
-struct Pair { }

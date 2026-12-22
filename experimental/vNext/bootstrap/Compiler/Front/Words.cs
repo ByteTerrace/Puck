@@ -227,7 +227,7 @@ public sealed partial class Words {
                     var entry = path[0];
                     return path.Length == 1 && Puck.Formats.HostTable.Entries.Any(e => e.Name == entry);
                 }
-                item = module.Nodes.FirstOrDefault(n => n.Kind is SyntaxKind.Struct or SyntaxKind.Enum && Checker.NameOf(n, n.Exported ? 2 : 1) == name);
+                item = module.Nodes.FirstOrDefault(n => n.Kind is SyntaxKind.Struct or SyntaxKind.Enum && n.Declared is { } own && n.TextOf(own) == name);
                 if (item.Tree is null && name == "State") {
                     item = module.Child(SyntaxKind.State) ?? default;
                 }

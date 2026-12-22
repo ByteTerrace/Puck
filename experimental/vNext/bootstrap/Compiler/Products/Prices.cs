@@ -37,6 +37,8 @@ public static class Prices {
     const string Board = "spec/prices.txt";
     /// <summary>The cores of a Steam Deck, for the second line of a world that has loops for several.</summary>
     const int Several = 4;
+    /// <summary>What a function that leaves a type open is priced for.</summary>
+    static readonly Kind Plain = Kind.U32;
     /// <summary>Element count used when comparing linear estimates.</summary>
     const int Compared = 100;
 
@@ -158,15 +160,17 @@ public static class Prices {
             (SortedDictionary<string, Price>, Dictionary<string, string>, Diagnostics) Lot(ModuleProduct m) {
                 var (board, told, refusals) = (new SortedDictionary<string, Price>(StringComparer.Ordinal), new Dictionary<string, string>(StringComparer.Ordinal), new Diagnostics());
                 // Estimate each function and each generic's widest versions once in parallel, then record world-call estimates alongside `workload` blocks.
+                // A function that leaves a type open has code only for the types that a call gives it, and is priced for `u32` in place of each.
+                string Name(FunctionSymbol f) => $"{m.Name}.{f.Name}{(f.Any.Count > 0 ? " for " + string.Join(" to ", f.Any.Select(_ => Pir.PType.Of(Plain))) : "")}";
                 string Line(InterfaceGeneric g, Choice choice) => $"{m.Name}.{g.Name} for {(g.Type.Length > 0 ? choice.Name : $"{choice.Lanes} lanes")}";
                 var functions = m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu) && !Handed(f)).ToArray();
                 // Price each generic standalone using its widest 64-bit-fitting type (or first), for each number of lanes.
                 var widest = m.Interface.Generics.Where(g => !g.Versions[0].As.Parameters.Any(p => p is Ty.Behaviour)).SelectMany(g => g.Versions.Where(v => v.Choice.Kind == g.Versions.Where(v => Pir.PType.Of(v.Choice.Kind).Width <= 64)
                     .DefaultIfEmpty(g.Versions[0]).MaxBy(v => Pir.PType.Of(v.Choice.Kind).Width).Choice.Kind).Select(v => (Line: Line(g, v.Choice), Export: v.As))).ToArray();
-                var lines = functions.Select(f => $"{m.Name}.{f.Name}").Concat(widest.Select(w => w.Line)).ToArray();
+                var lines = functions.Select(Name).Concat(widest.Select(w => w.Line)).ToArray();
                 var prices = new Price[lines.Length];
                 // The worlds' calls of each function, and of every version that they call, the widest or not.
-                var called = functions.Where(f => f.Of is null).Select(f => (Line: $"{m.Name}.{f.Name}", Function: f.Name))
+                var called = functions.Where(f => f.Of is null).Select(f => (Line: Name(f), Function: f.Name))
                     .Concat(m.Interface.Generics.SelectMany(g => g.Versions.Select(v => (Line: Line(g, v.Choice), Function: v.As.Name))))
                     .Where(c => pooled.TryGetValue($"{m.Name}.{c.Function}", out var calls) && calls is { Calls: > 0, Ticks: > 0 }).ToArray();
                 var worlds = new (double Usual, string Said)[called.Length];
@@ -176,13 +180,17 @@ public static class Prices {
                         World(k - lines.Length);
                         return;
                     }
+                    var (pir, name) = (m.Pir!, k < functions.Length ? functions[k].Name : widest[k - functions.Length].Export.Name);
                     if (k < functions.Length) {
-                        prices[k] = Of(made.Modules, m, m.Machine!, functions[k].Name, core);
-                    } else {
-                        var export = widest[k - functions.Length].Export;
-                        var alone = X64.Linker.Compile(Inliner.Run(Bodies.Linked(m.Pir!, [export.Name], n => made.Modules.GetValueOrDefault(n)?.Pir), [export.Name]), [export.Name], false);
-                        prices[k] = Of(made.Modules, m, alone, export.Name, core);
+                        if (functions[k].Any.Count == 0) {
+                            prices[k] = Of(made.Modules, m, m.Machine!, name, core);
+                            return;
+                        }
+                        Seq<Pir.Shape> types = functions[k].Any.Select(_ => (Pir.Shape)new Pir.Shape.Leaf(Pir.PType.Of(Plain))).ToArray();
+                        (pir, name) = (Pir.Closed.Made(pir, asked: (name, types)), Pir.Closed.Name(name, types));
                     }
+                    var alone = X64.Linker.Compile(Inliner.Run(Bodies.Linked(pir, [name], n => made.Modules.GetValueOrDefault(n)?.Pir), [name]), [name], false);
+                    prices[k] = Of(made.Modules, m, alone, name, core);
                 });
                 void World(int k) {
                     var (line, function) = called[k];
@@ -205,7 +213,7 @@ public static class Prices {
                     // longest, so much for each element, where the copy's longest would run to the bound of a view.
                     var longest = new Time(Nanoseconds(Math.Max(b.Usual, b.Longest)), 0);
                     if (m.Symbol!.Functions.Any(f => f.Name == b.Function && f.Exported && f.Of is null && !Handed(f))
-                        && (board.TryGetValue($"{m.Name}.{b.Function}", out var own) ? own : Of(made.Modules, m, m.Machine!, b.Function, core)).Longest is { Each: > 0 } each) {
+                        && (board.TryGetValue(Name(m.Symbol!.Functions.First(f => f.Name == b.Function)), out var own) ? own : Of(made.Modules, m, m.Machine!, b.Function, core)).Longest is { Each: > 0 } each) {
                         longest = each;
                     }
                     board.Add(line, new(new(Nanoseconds(b.Usual), 0), longest));

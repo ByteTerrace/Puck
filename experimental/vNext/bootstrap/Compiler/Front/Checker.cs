@@ -743,7 +743,13 @@ public sealed partial class Checker {
         if (members.Count == 0) {
             Error("T010", s.Declared!.Value.Span, new($"Struct `{name}` must declare at least one member") { Help = "Add at least one member to the struct." }, StandAt(s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End, " value: i32 "));
         }
-        var made = new Ty.Record(name, members.ToArray(), Lineages(s, SyntaxKind.Member, members.Select(m => m.Name), "a member").Select(r => r.Name).ToArray(), "");
+        var made = new Ty.Record(name, members.ToArray(), Lineages(s, SyntaxKind.Member, members.Select(m => m.Name), "a member").Select(r => r.Name).ToArray(), "") { Positional = s.Positional };
+        if (made.Positional && (s.All(SyntaxKind.Member).Count() == 1 || members.Count > 0 && members[0].Type == Ty.Ptr && members.Skip(1).All(m => m.Start is not null || m.Type.Begins))) {
+            Error("T010", s.Declared!.Value.Span, new($"`positional struct {name}` can be written with one value") {
+                Note = $"`{name}(p)` with one value reads a `{name}` at the address `p`.",
+                Help = "Leave out `positional`, and name the member where a value is written.",
+            }, Stand(s.Token(TokenKind.Name, s.Exported ? 1 : 0)!.Value.Span, ""));
+        }
         return s.Child(SyntaxKind.Fact) is null ? made : made with { Facts = FactsOf(s, made) };
     }
 
@@ -2099,9 +2105,13 @@ public sealed partial class Checker {
         Ty.View v => $"stack([{v.Element}; {v.Count ?? 1}])",
         Ty.Ref r => $"&{r.Target}(null)",
         // The place that takes it says the type that is left open.
+        Ty.Record { Positional: true } r => $"{r with { Of = [] }}({Zeros(r)})",
         Ty.Record r => $"{r with { Of = [] }}({string.Join(", ", r.Members.Where(m => m.Start is null && !m.Type.Begins).Select(m => $"{m.Name} = {Zero(m.Type)}"))})",
         _ => "0",
     };
+
+    /// <summary>Zeros for the members of a positional struct from number <paramref name="from"/> to the last that has no default.</summary>
+    static string Zeros(Ty.Record r, int from = 0) => string.Join(", ", r.Members.Take(1 + Enumerable.Range(0, r.Members.Count).LastOrDefault(i => r.Members[i].Start is null && !r.Members[i].Type.Begins, -1)).Skip(from).Select(m => Zero(m.Type)));
 
     // ---- state
 

@@ -47,36 +47,33 @@ all of it back in one call when no C# object holds the tree any more. A session 
 source cannot end it sooner, since kept products still point at the syntax of the old one.
 
 The rest of the compiler is C# and cannot compile those modules before it can read
-them. So `puckc` is built with a seed, [`front.pir`](../seed/front.pir):
-the PIR of those modules as the compiler before made it. [Front.cs](Front/Front.cs)
-turns the seed into machine code for the processor at hand at the first use and keeps
-that code in the user's own data, so that later processes start with it.
+them. So `puckc` is built with a seed, [`front.code`](../seed/front.code):
+the machine code of those modules as the compiler before made it, for Linux and Windows in
+one file. [Front.cs](Front/Front.cs) maps it at the first use. Its
+[README](../seed/README.md) says how it is renewed, and how to get out of a bad one.
 
 The search for cycles of calls is one of those modules
 ([Cycles](../../src/compiler/cycles.puck)), and the verifier of PIR and the linker ask
 it through `Recursion.Search`, which the compiler sets when it is loaded. It works in an
-arena that it opens and closes itself. Making the
-seed's machine code asks it too, before that code stands. So `puckc seed` writes a
-second file, [`front.cycles`](../seed/front.cycles): the answers for
-the seed's own functions, as the compiler before found them. The start is answered
-from that file and from nothing else.
+arena that it opens and closes itself.
 
 [LayoutWriter](../../src/compiler/layout_writer.puck), another of them, writes the descriptor
 of a layout, by the sizes in [Measures](../../src/std/measures.puck) that the node opens it with.
 It also refuses what no layout has, and checks a descriptor by writing it again.
 [Layout.cs](../Formats/Layout.cs) asks it through `LayoutDescriptor.Writer` and
 `LayoutDescriptor.Checker`, asks the same sizes for the types of the compiler through
-`Measure.Rules`, and makes the types that a checked descriptor says. Making the seed's own code
-measures no layout. The seed holds all that `front.puck` exports, so the compiler before makes the
+`Measure.Rules`, and makes the types that a checked descriptor says. The seed holds all that `front.puck` exports, so the compiler before makes the
 seed that a new name in `Front.Called` needs: run `puckc seed`, then build.
 
-So are the reader of machine code ([Instructions](../../src/compiler/instructions.puck)),
-its listing for `puckc ask --code` ([Listing](../../src/compiler/listing.puck)) and the
-count of the numbers that code holds ([Held](../../src/compiler/held.puck)). The
-assembler asks the reader which registers still hold a number. While the seed's own
-machine code is being made there is no reader to ask, and every register counts as
-written: the front end loads some numbers again that a register still holds, and no
-other code does.
+So are the parts that know machine code. One table in
+[Instructions](../../src/compiler/instructions.puck) says what each instruction of x86-64 is
+that the compiler uses: its name, operands, code and forms, and the registers that it writes. The
+reader in the same module, the [Listing](../../src/compiler/listing.puck) for `puckc ask --code`
+and the [Assembler](../../src/compiler/assembler.puck) work from it, so a new instruction is
+one line. The emitter in C# notes the instructions of a function by name
+([Assembler.cs](X64/Assembler.cs)) and hands all notes over at once. The assembler leaves out
+what a register holds already, gives jumps their lengths and aligns loops.
+[Held](../../src/compiler/held.puck) counts the numbers that code holds.
 
 The files of programs are made there too ([Executables](../../src/compiler/executables.puck),
 [Elf](../../src/compiler/elf.puck), [Pe](../../src/compiler/pe.puck) and
@@ -198,7 +195,7 @@ takes no edits. It exits with 1 if a world stopped.
 
 ## Asking why
 
-Run `puckc why worlds/nightshift Keeper.heat --tick 2 --dice 1234` to see the last
+Run `puckc why worlds/nightshift Keeper.heat --tick 2 --seed 1234` to see the last
 assignment, its conditions and the values they used. The tick is absolute, starting
 at 1. An assignment counts even when it writes the same value. An unexecuted
 assignment does not count. Use `--deeper` for more of the chain.
@@ -225,15 +222,15 @@ assignment does not count. Use `--deeper` for more of the chain.
 - Compute results live for a frame. Asking about a pass names its kernel
   location and the local state fields it samples. Ask about those fields to
   follow their writes at a tick.
-- Give `--against` a second dice value or a directory of edited sources. Comparison
+- Give `--against` a second seed or a directory of edited sources. Comparison
   begins at the initial state and stops at the first tick when the selected values
   differ, even if they agree again later. Prefix a directory named in hex with `./`.
   For edited sources the compiler also looks for an executed line in the chain that
   is missing from the other version. It searches up to 16 ticks on that path, or
-  64 with `--deeper`. A comparison from the start needs dice or recorded inputs
+  64 with `--deeper`. A comparison from the start needs a seed or recorded inputs
   if there is a save.
-- Use `--dice` to start fresh. Without it the command reads the last local save under
-  `--out` (default `out`), or starts with dice `0` if there is none. It leaves the
+- Use `--seed` to start fresh. Without it the command reads the last local save under
+  `--out` (default `out`), or starts with seed `0` if there is none. It leaves the
   save alone. A value already present in a save can only be traced back to the save.
   Replaying an edit across a migration needs the old sources and the switch tick.
 - `--recording file` plays [recorded inputs](../../spec/input.md) with their own
@@ -275,11 +272,11 @@ using the [running compiler identity](Products/Identity.cs). Prefix the
 payload with `SHA-256(str filename ‖ payload)`. Rebuild missing or damaged
 entries silently. Above 256 MiB, evict the oldest entries down to 128 MiB.
 
-Both this cache and the front end's machine code start empty with each build of the compiler.
-`puckc ahead` compiles what a first `run` needs before its world: the front end, the launcher, and the
+This cache starts empty with each build of the compiler.
+`puckc ahead` compiles what a first `run` needs before its world: the launcher, and the
 node with and without a window. It keeps them, with the standard library, in `ahead/<running compiler identity>`
 [beside the compiler's binaries](Products/Players.cs) and deletes what other builds left there. Every command
-looks there after `out/kept` and the user's data, and never writes there. `dotnet build vNext.slnx`
+looks there after `out/kept`, and never writes there. `dotnet build vNext.slnx`
 [runs it](../../Directory.Solution.targets); a build of one project does not, and the first run then
 compiles the standard library once for the node and the launcher.
 

@@ -210,7 +210,7 @@ public static class Composer {
             bytes[frame.Hash] = frame.Encode();
         }
         var node = world.Node;
-        var plan = new Plan(node is null ? PlanKind.World : PlanKind.Node, node?.Os ?? PlanOs.Any, node is null ? world.Name : "node", world.Rate, Align(end, StateHash.BlockSize),
+        var plan = new Plan(node is null ? PlanKind.World : PlanKind.Node, node?.Os ?? PlanOs.Any, node is null ? world.Name : "node", world.Rate, Align(end, StateHash.Line),
             node is null ? Block.None : (uint)blocks.FindIndex(b => b.Key == node.Entry), node?.RunOrdinal ?? Block.None,
             code.ToArray(), blocks.ToArray(), schedule, Seq<Copy>.Empty,
             seats.Select(s => new Seat(s.Name, Keep(s.Type.InputLayout), (uint)block.Locate($"seat_{s.Name}").Offset)).ToArray(),

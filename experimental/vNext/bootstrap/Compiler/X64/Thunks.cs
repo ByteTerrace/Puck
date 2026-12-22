@@ -16,7 +16,8 @@ public static class Thunks {
     const uint Control = 0x1F80;
 
     public static Symbol Outbound(Signature s) => new(SymbolKind.Function, $"out {s.Text}");
-    public static Symbol Inbound(string function) => new(SymbolKind.Function, $"in {function}");
+    /// <param name="convention">The convention of the caller, or null for the function's own.</param>
+    public static Symbol Inbound(string function, Convention? convention = null) => new(SymbolKind.Function, $"in {convention}{(convention is null ? "" : " ")}{function}");
 
     /// <summary>Sign- or zero-extends a narrower foreign value in <paramref name="r"/> to 64 bits according to <paramref name="t"/>.</summary>
     static void Extend(Assembler a, Gpr r, Kind t) {
@@ -62,7 +63,7 @@ public static class Thunks {
     /// Saves and restores registers preserved by the foreign ABI but clobbered by Puck (<c>rdi</c>, <c>rsi</c>, and
     /// <c>xmm6</c>–<c>xmm15</c> on Win64). Restores the caller's MXCSR after running Puck with <c>0x1F80</c>.
     /// </remarks>
-    public static FunctionCode MakeInbound(string function, Convention convention, Seq<Kind> args, Kind? result) {
+    public static FunctionCode MakeInbound(string function, Convention convention, Seq<Kind> args, Kind? result, string name) {
         var a = new Assembler();
         var frame = new Frame(a);
         var win = convention == Convention.Win64;
@@ -84,9 +85,9 @@ public static class Thunks {
         }
         frame.End();
         var control = new Mem(Gpr.Rsp, bytes - 16);
-        a.SaveControl(control);
+        a.Op("stmxcsr", 4, control);
         a.Store(control with { Disp = control.Disp + 4 }, (int)Control, 4);
-        a.LoadControl(control with { Disp = control.Disp + 4 });
+        a.Op("ldmxcsr", 4, control with { Disp = control.Disp + 4 });
         ParallelMove.Emit(a, args.Select((_, i) => (Spot.Of(to[i], false), Spot.Of(from[i], true))));
         for (var i = 0; i < args.Count; i++) {
             if (args[i] == Kind.Float32) {
@@ -102,10 +103,10 @@ public static class Thunks {
             }
         }
         a.Call(new Symbol(SymbolKind.Function, function));
-        a.LoadControl(control);
+        a.Op("ldmxcsr", 4, control);
         if (win) {
             for (var i = 0; i < 10; i++) {
-                a.RestoreAligned((Xmm)(6 + i), new Mem(Gpr.Rsp, outgoing + 16 * i));
+                a.Op("movaps", 16, (Xmm)(6 + i), new Mem(Gpr.Rsp, outgoing + 16 * i));
             }
         }
         a.Arith(Alu.Add, Gpr.Rsp, bytes);
@@ -116,7 +117,7 @@ public static class Thunks {
         a.Pop(Gpr.Rbp);
         var end = a.Position;
         a.Return();
-        return Finish(Inbound(function).Name, a, frame, 16 + saved + bytes, [function], end);
+        return Finish(name, a, frame, 16 + saved + bytes, [function], end);
     }
 
     /// <summary>
@@ -136,9 +137,9 @@ public static class Thunks {
             a.Move(Gpr.Rdi, Gpr.Rsp);
         }
         a.Call(new Symbol(SymbolKind.Function, "entry"));
-        a.Move32(windows ? Gpr.Rcx : Gpr.Rdi, Gpr.Rax);
+        a.Op("mov", 4, windows ? Gpr.Rcx : Gpr.Rdi, Gpr.Rax);
         a.Call(Mem.Of(new Symbol(SymbolKind.Import, exit)));
-        a.Trap();
+        a.Op("int3", 4);
         return Finish(ProcessStart, a, windows ? frame : null, 48, ["entry"]);
     }
 

@@ -2,19 +2,21 @@ using System.Buffers.Binary;
 
 namespace Puck.Formats;
 
-/// <summary>Computes the 128-bit state fingerprint over 4 KiB arena blocks. Used only for comparison, never as a content address.</summary>
+/// <summary>Computes the 128-bit state fingerprint over arena blocks of 4 KiB, of which the last can be shorter. Used only for comparison, never as a content address.</summary>
 public static class StateHash {
     public const int BlockSize = 4096;
+    /// <summary>The bytes of an arena are a multiple of this many.</summary>
+    public const int Line = 64;
 
-    /// <summary>Computes the state fingerprint over <paramref name="arena"/>, whose size must be a positive multiple of 4096 bytes.</summary>
+    /// <summary>Computes the state fingerprint over <paramref name="arena"/>, whose size must be a positive multiple of <see cref="Line"/>.</summary>
     public static Fingerprint Compute(Digest world, ulong tick, Digest simPlan, ReadOnlySpan<byte> arena) {
-        if (arena.Length % BlockSize != 0 || arena.Length == 0) {
-            throw new ArgumentException($"Invalid arena size `{arena.Length}`. Expected a positive multiple of {BlockSize} bytes.");
+        if (arena.Length % Line != 0 || arena.Length == 0) {
+            throw new ArgumentException($"Invalid arena size `{arena.Length}`. Expected a positive multiple of {Line} bytes.");
         }
-        var n = arena.Length / BlockSize;
+        var n = (arena.Length + BlockSize - 1) / BlockSize;
         var w = new ByteWriter().Bytes(Hash.Tag("puck.state.v2")).D(world).U64(tick).D(simPlan).U32(n);
         for (var i = 0; i < n; i++) {
-            w.F(Xxh3.Of(arena.Slice(i * BlockSize, BlockSize)));
+            w.F(Xxh3.Of(arena[(i * BlockSize)..Math.Min((i + 1) * BlockSize, arena.Length)]));
         }
         return Xxh3.Of(w.ToArray());
     }

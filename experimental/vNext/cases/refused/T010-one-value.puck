@@ -1,0 +1,10 @@
+// edits mend it
+raw module Main
+// says T010 placeholder "reads a `One` at the address `p`"
+positional struct One { a: u32 }
+export positional struct Far { at: ptr size: u32 = 0 }  // says T010 placeholder "with one value"
+positional struct Near { size: u32 at: ptr = null }
+fn one(x: u32) -> u32 {
+  let near = Near(x)
+  return near.size
+}

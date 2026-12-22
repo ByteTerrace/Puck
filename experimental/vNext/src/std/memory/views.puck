@@ -1,4 +1,5 @@
-/// Bounds-checked byte copy, clear, and comparison on views.
+/// Bytes of a view copied, cleared and compared, with vectors: what to take where a view is long or the code is run
+/// often. `==` compares two short views as well. Over addresses without a length, see the module Bytes.
 module Views
 
 // Long views are worked on in chunks of two vectors.
@@ -19,31 +20,16 @@ const recorded: [u64] = [
 /// Copies `min(length(to), length(from))` bytes to `to`. On overlap, `to` must lie at or below `from`.
 export fn copy(to: &[u8], from: [u8]) {
   let n = min(length(to), length(from))
-  // Load both ends before storing so overlapping chunks are preserved.
+  let there = &to[0..n]
+  let here = from[0..n]
   if n > vector {
-    long_copy(to = &to, from = from, n = n)
-  } else if n >= size(u32x4) {
-    let first = load(u32x4, from)
-    let last = load(u32x4, from[n - size(u32x4)..n])
-    store(u32x4, to, first)
-    store(u32x4, to[n - size(u32x4)..n], last)
-  } else if n >= size(u64) {
-    let first = load(u64, from)
-    let last = load(u64, from[n - size(u64)..n])
-    store(u64, to, first)
-    store(u64, to[n - size(u64)..n], last)
-  } else if n >= size(u32) {
-    let first = load(u32, from)
-    let last = load(u32, from[n - size(u32)..n])
-    store(u32, to, first)
-    store(u32, to[n - size(u32)..n], last)
-  } else if n >= size(u16) {
-    let first = load(u16, from)
-    let last = load(u16, from[n - size(u16)..n])
-    store(u16, to, first)
-    store(u16, to[n - size(u16)..n], last)
-  } else if n == 1 {
-    to[0] = from[0]
+    long_copy(to = there, from = here)
+  } else {
+    let _ = short_copy(to = there, from = here, by = 0u128)
+        or short_copy(to = there, from = here, by = 0u64)
+        or short_copy(to = there, from = here, by = 0u32)
+        or short_copy(to = there, from = here, by = 0u16)
+        or short_copy(to = there, from = here, by = 0u8)
   }
 }
 
@@ -76,9 +62,22 @@ workload(which: u32 in 0..length(recorded)) {
   copy(to = to[0..n], from = from[0..n])
 }
 
+// Copies all of `from`, up to twice as many bytes as a number like `by` has, by the first and the last such number in it.
+// Both are read before either is written. Returns `false`, and copies nothing, if there are too few bytes for one.
+fn short_copy(to: &[u8], from: [u8], by: T) -> bool where T in unsigned {
+  let n = length(from)
+  if n < size(T) or n != length(to) { return false }
+  let first = load(T, from)
+  let last = load(T, from[n - size(T)..n])
+  store(T, to, first)
+  store(T, to[n - size(T)..n], last)
+  return true
+}
+
 // For > 32 bytes; loads trailing chunks first to preserve overlaps.
-fn long_copy(to: &[u8], from: [u8], n: u64) {
-  if n <= vector or n > length(to) or n > length(from) { return }
+fn long_copy(to: &[u8], from: [u8]) {
+  let n = length(from)
+  if n <= vector or n != length(to) { return }
   let last = load(u64x4, from[n - vector..n])
   if n <= chunk {
     store(u64x4, to, load(u64x4, from))
@@ -109,20 +108,12 @@ export fn clear(of: &[u8]) {
     }
     if n >= chunk { store(u64x4, of[n - chunk..n], (0, 0, 0, 0)) } else { store(u64x4, of, (0, 0, 0, 0)) }
     store(u64x4, of[n - vector..n], (0, 0, 0, 0))
-  } else if n >= size(u32x4) {
-    store(u32x4, of, (0, 0, 0, 0))
-    store(u32x4, of[n - size(u32x4)..n], (0, 0, 0, 0))
-  } else if n >= size(u64) {
-    store(u64, of, 0)
-    store(u64, of[n - size(u64)..n], 0)
-  } else if n >= size(u32) {
-    store(u32, of, 0)
-    store(u32, of[n - size(u32)..n], 0)
-  } else if n >= size(u16) {
-    store(u16, of, 0)
-    store(u16, of[n - size(u16)..n], 0)
-  } else if n == 1 {
-    of[0] = 0
+  } else {
+    let _ = short_clear(of = of, zero = 0u128)
+        or short_clear(of = of, zero = 0u64)
+        or short_clear(of = of, zero = 0u32)
+        or short_clear(of = of, zero = 0u16)
+        or short_clear(of = of, zero = 0u8)
   }
 }
 
@@ -133,17 +124,13 @@ property(n: u32 in 0..=200) {
   for i in 0..202 { some[i] == (if i >= 1 and i <= n then 0 else 255) }
 }
 
-example {
-  let some = stack([u8; 100])
-  some[0] = 1
-  some[1] = 1
-  some[50] = 1
-  some[98] = 1
-  some[99] = 1
-  clear(of = some[1..99])
-  some[0] == 1
-  some[99] == 1
-  is_zero(of = some[1..99])
+// Clears up to twice as many bytes as `zero` has. Returns `false`, and clears nothing, if there are fewer than one has.
+fn short_clear(of: &[u8], zero: T) -> bool where T in unsigned {
+  let n = length(of)
+  if n < size(T) { return false }
+  store(T, of, zero)
+  store(T, of[n - size(T)..n], zero)
+  return true
 }
 
 /// Returns `true` if `a` and `b` have equal length and identical bytes.
@@ -186,11 +173,7 @@ property(n: u32 in 0..=longest_tried) {
   }
 }
 
-example {
-  equal(a = "a name of 15 b.", b = "a name of 15 b.")
-  not equal(a = "a name of 15 b.", b = "a name of 15 c.")
-  not equal(a = "a", b = "ab")
-}
+example { not equal(a = "a", b = "ab") }
 
 // 96 of 100 recorded calls compare a 32-byte digest: worlds with a seat compare its layout once per tick
 // (src/node/devices.puck). The others compare short names, most of them while a world starts.
@@ -239,9 +222,7 @@ export fn is_less(a: [u8], b: [u8]) -> bool {
     let q = load(u32, b) | (u64(load(u32, b[n - size(u32)..n])) << vector)
     return if p != q then first_less(a = p, b = q) else length(a) < length(b)
   }
-  for i in 0..n {
-    if a[i] != b[i] { return a[i] < b[i] }
-  }
+  for i in 0..n { if a[i] != b[i] { return a[i] < b[i] } }
   return length(a) < length(b)
 }
 
@@ -317,10 +298,8 @@ export fn is_zero(of: [u8]) -> bool {
         | load(u64, of[n - size(u32x4)..n])
         | load(u64, of[n - size(u64)..n]) == 0
   }
-  if n >= size(u64) { return load(u64, of) | load(u64, of[n - size(u64)..n]) == 0 }
-  if n >= size(u32) { return load(u32, of) | load(u32, of[n - size(u32)..n]) == 0 }
-  if n >= size(u16) { return load(u16, of) | load(u16, of[n - size(u16)..n]) == 0 }
-  return n == 0 or of[0] == 0
+  return short_zero(of = of, by = 0u64) else short_zero(of = of, by = 0u32) else short_zero(of = of, by = 0u16)
+      else (n == 0 or of[0] == 0)
 }
 
 // Checks that a single set bit returns `false` inside `0..n` and `true` at offset `n`.
@@ -334,4 +313,11 @@ property(n: u32 in 0..=longest_tried) {
     }
     of[i] = 0
   }
+}
+
+// Whether up to twice as many bytes as a number like `by` has are all zero, or `none` if there are fewer than one has.
+fn short_zero(of: [u8], by: T) -> bool? where T in unsigned {
+  let n = length(of)
+  if n < size(T) { return none }
+  return load(T, of) | load(T, of[n - size(T)..n]) == 0
 }

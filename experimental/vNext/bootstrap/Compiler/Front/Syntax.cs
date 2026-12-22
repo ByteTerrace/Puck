@@ -279,7 +279,7 @@ public readonly record struct Syntax(Tree Tree, int Id) {
     /// <summary>Gets the name token declared by this module item.</summary>
     public Token? Declared => Token(TokenKind.Name, (Exported ? 2 : 1) + (Positional ? 1 : 0));
 
-    /// <summary>Gets whether this function is declared <c>positional</c>.</summary>
+    /// <summary>Gets whether this function or struct is declared <c>positional</c>.</summary>
     public bool Positional => Token(TokenKind.Name, Exported ? 1 : 0) is { } t && TextOf(t) == "positional";
 
     /// <summary>Returns whether a direct name token spells <paramref name="word"/> after keyword correction.</summary>
