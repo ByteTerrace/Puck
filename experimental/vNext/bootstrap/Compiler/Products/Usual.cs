@@ -231,7 +231,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
     /// <paramref name="linked"/> with the counts of the records on the branches and loops of each function that has them; a name without a module is one of <paramref name="root"/>.
     /// A record counts a condition of several parts as a whole: its first part gets the whole share, so that the jumps together go as often as the condition holds.
     /// </summary>
-    static Module Counted(Module linked, string root, IReadOnlyDictionary<string, CallRecords.Pool> pooled) => linked with {
+    internal static Module Counted(Module linked, string root, IReadOnlyDictionary<string, CallRecords.Pool> pooled) => linked with {
         Functions = linked.Functions.Select(f => {
             var name = f.Name.Contains('.') ? f.Name : $"{root}.{f.Name}";
             // A helper of a module that the worlds call, without a record of its own, is one that they never came to. A function that no recording build keeps
@@ -270,11 +270,12 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
         }).ToArray(),
     };
 
-    /// <summary>Accumulates weighted branch true/evaluated counts, loop iteration counts, and division quotient bit widths across replayed calls.</summary>
-    sealed class Measure {
+    /// <summary>
+    /// What the branches, loops, divisions, cleared buffers and conditions of code did, with the weight of each run: the runs that held, the turns, the bits of the quotients or
+    /// the steps that were cleared, and of how many.
+    /// </summary>
+    internal sealed class Measure {
         public readonly Dictionary<Instr, (double Part, double Whole)> Seen = new(ReferenceEqualityComparer.Instance);
-        /// <summary>Weighted sum of quotient bit lengths and total weight per division instruction.</summary>
-        public readonly Dictionary<Binary, (double Bits, double Whole)> Quotients = new(ReferenceEqualityComparer.Instance);
         public double Cases, Nones;
 
         public void Add(Instr i, double part, double weight) {
@@ -282,22 +283,23 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
             Seen[i] = (p + part * weight, w + weight);
         }
 
-        public void Divided(Binary b, BigInteger quotient, double weight) {
-            var (bits, w) = Quotients.GetValueOrDefault(b);
-            Quotients[b] = (bits + (double)BigInteger.Abs(quotient).GetBitLength() * weight, w + weight);
-        }
+        /// <summary>Whether <paramref name="i"/> is one that is counted. All of them make the estimate: a buffer that is taken to be cleared whole costs more than what works in it.</summary>
+        public static bool Takes(Instr i) => i is If or Loop or Compare or Stack { Used: not null } or Binary { Op: Arith.Div or Arith.Rem } or Binary { Result.Type: { Kind: Kind.Bool, Lanes: 1 } };
 
-        // Unreached loops get 0 iterations so the estimator does not fall back to the full loop bound.
-        public Module Shared(Module copy) => Mapped(copy, i => i is Binary d && Quotients.TryGetValue(d, out var q) && q.Whole > 0
-            ? d with { Bits = (int)Math.Round(q.Bits / q.Whole) }
-            : !Seen.TryGetValue(i, out var s) || s.Whole == 0 ? i switch { Loop never => never with { Usual = 0 }, Stack { Used: not null } never => never with { Usual = 0 }, _ => i } : i switch {
-                If x => x with { Holds = s.Part / s.Whole },
-                Loop l => l with { Usual = s.Part / s.Whole },
-                Stack x => x with { Usual = s.Part / s.Whole },
-                Compare x => x with { Holds = s.Part / s.Whole },
-                Binary x => x with { Holds = s.Part / s.Whole },
+        /// <summary>Returns <paramref name="i"/> with what it did, which only the estimate reads. What never ran takes no turns, so that it is not taken to its limit.</summary>
+        public static Instr On(Instr i, double part, double whole) => whole == 0
+            ? i switch { Loop never => never with { Usual = 0 }, Stack { Used: not null } never => never with { Usual = 0 }, _ => i }
+            : i switch {
+                If x => x with { Holds = part / whole },
+                Loop l => l with { Usual = part / whole },
+                Stack x => x with { Usual = part / whole },
+                Compare x => x with { Holds = part / whole },
+                Binary { Op: Arith.Div or Arith.Rem } x => x with { Bits = (int)Math.Round(part / whole) },
+                Binary x => x with { Holds = part / whole },
                 _ => i,
-            });
+            };
+
+        public Module Shared(Module copy) => Mapped(copy, i => Seen.GetValueOrDefault(i) is var (part, whole) ? On(i, part, whole) : i);
     }
 
     /// <summary>
@@ -317,55 +319,13 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
         return played.Aggregate(0UL, (sum, p) => X64.Pipeline.Saturated(sum, Costed(p.Seen.Shared(p.Copy), "tick", modules, core, tier, cores).Time("tick", false)));
     }
 
-    /// <summary>
-    /// The code of <paramref name="world"/> as its image holds it before the passes, with what each branch and loop did while it played <paramref name="ticks"/> ticks alone
-    /// (as <see cref="Ticked"/>), and how often a tick the node calls its functions.
-    /// </summary>
-    internal static List<(string Module, Module Code, Dictionary<string, double> Calls)> Weighed(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, ulong ticks) {
-        var played = new List<(string Module, Module Copy, Measure Seen, Dictionary<string, double> Calls)>();
-        CallRecords.Play(modules, world, Puck.Formats.Digest.Of(Encoding.UTF8.GetBytes(world.World)), ticks, (b, m, roots, memory) => {
-            var copy = Inliner.Run(WorkedOut.In(Bodies.Linked(m.Pir!, roots, n => modules.GetValueOrDefault(n)?.Pir)), roots);
-            var (seen, calls) = (new Measure(), new Dictionary<string, double>(StringComparer.Ordinal));
-            if (b.Tick != Block.None) calls["tick"] = 1;
-            if (roots.Contains("begin")) calls["begin"] = 1.0 / ticks;
-            played.Add((m.Name, copy, seen, calls));
-            return Watched(copy, memory, seen, () => 1);
-        });
-        return [.. played.Select(p => (p.Module, p.Seen.Shared(p.Copy), p.Calls))];
-    }
-
-    /// <summary>
-    /// The functions of the library that the node called itself while it ran <paramref name="worlds"/>, by the records: the code of each, with what it calls inlined into it
-    /// and with the counts of the records on its branches and loops, and how often a tick the node calls it.
-    /// </summary>
-    internal static IEnumerable<(string Module, Module Code, Dictionary<string, double> Calls)> Noded(IReadOnlyDictionary<string, ModuleProduct> library, string home, IReadOnlyCollection<string> worlds) {
-        var pooled = CallRecords.Pooled(home, (world, how) => how == CallRecords.ByNode && worlds.Contains(world));
-        var known = pooled.Where(p => library.ContainsKey(p.Key[..p.Key.IndexOf('.')])).ToDictionary(p => p.Key, p => (Calls: p.Value.Calls / (double)CallRecords.Ticks, Module: p.Key[..p.Key.IndexOf('.')], Name: p.Key[(p.Key.IndexOf('.') + 1)..]), StringComparer.Ordinal);
-        var code = known.Where(k => library[k.Value.Module].Pir!.Functions.Any(f => f.Name == k.Value.Name))
-            .ToDictionary(k => k.Key, k => Counted(Bodies.Linked(library[k.Value.Module].Pir!, [k.Value.Name], n => library.GetValueOrDefault(n)?.Pir), k.Value.Module, pooled), StringComparer.Ordinal);
-        // A record holds all calls of a function. What the library calls itself is in the code of its caller, and the rest is the node's.
-        var inside = new Dictionary<string, double>(StringComparer.Ordinal);
-        foreach (var (name, module) in code) {
-            UsedPieces.Walk(module.Functions.First(f => f.Name == known[name].Name).Body, known[name].Calls, (i, often, _) => {
-                if (i is not Call c) return;
-                var callee = c.Callee.Contains('.') ? c.Callee : $"{known[name].Module}.{c.Callee}";
-                inside[callee] = inside.GetValueOrDefault(callee) + often;
-            });
-        }
-        foreach (var (name, module) in code) {
-            if (known[name].Calls - inside.GetValueOrDefault(name) is var own && own < 0.001) continue;
-            string[] root = [known[name].Name];
-            yield return (known[name].Module, Inliner.Run(WorkedOut.In(module), root), new(StringComparer.Ordinal) { [root[0]] = own });
-        }
-    }
-
     /// <summary>An interpreter of <paramref name="copy"/> that counts into <paramref name="m"/> each branch, turn, clearing and quotient, at the weight of the moment.</summary>
-    static Interpreter Watched(Module copy, byte[] memory, Measure m, Func<double> weight) => new(copy, memory) {
-        MemoryBase = CallRecords.Begins,
+    internal static Interpreter Watched(Module copy, byte[] memory, Measure m, Func<double> weight, Action<string, BigInteger[][]>? calling = null, Func<BigInteger, BigInteger[][], BigInteger[][]?>? outside = null) => new(copy, memory) {
+        MemoryBase = CallRecords.Begins, Calling = calling, Outside = outside,
         Chose = (i, holds) => m.Add(i, holds ? 1 : 0, weight()),
         Turned = (l, n) => m.Add(l, n, weight()),
         Cleared = (s, bytes) => m.Add(s, (bytes + 15) / 16, weight()),
-        Divided = (b, q) => m.Divided(b, q, weight()),
+        Divided = (b, q) => m.Add(b, (double)BigInteger.Abs(q).GetBitLength(), weight()),
         Valued = (i, v) => {
             if (i is Compare or Binary { Result.Type.Kind: Kind.Bool, Result.Type.Lanes: 1 }) m.Add(i, v[0].IsZero ? 0 : 1, weight());
         },
@@ -423,12 +383,8 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
 
     static List<double> Turns(Module shared) => [.. shared.Functions.SelectMany(f => Rewrite.All(f.Body)).OfType<Loop>().Where(l => l.Usual is not null).Select(l => l.Usual!.Value)];
 
-    static Cost Costed(Module shared, string call, IReadOnlyDictionary<string, ModuleProduct> modules, X64.Core core, X64.Tier tier, int cores = 1) {
-        var code = X64.Linker.Compile(shared, [call], false, tier: tier);
-        var costs = new Dictionary<string, Cost>(StringComparer.Ordinal);
-        Cost Of(ModuleProduct m) => costs.TryGetValue(m.Name, out var k) ? k : costs[m.Name] = new(m.Machine!, core) { Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
-        return new Cost(code, core) { Cores = cores, Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
-    }
+    static Cost Costed(Module shared, string call, IReadOnlyDictionary<string, ModuleProduct> modules, X64.Core core, X64.Tier tier, int cores = 1) =>
+        Cost.Of(X64.Linker.Compile(shared, [call], false, tier: tier), core, modules, tier, cores: cores);
 
     /// <summary>Results of replaying recorded calls through a block's call copy.</summary>
     /// <param name="Questions">Paired true-branch ratios (block inputs vs. recorded calls) for branches evaluated by both.</param>

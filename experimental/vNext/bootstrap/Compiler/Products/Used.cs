@@ -149,10 +149,10 @@ public sealed partial class ReferencePages {
 
     /// <summary>Prints the table that <paramref name="what"/> narrows, or all three kinds of named things for an empty one.</summary>
     public static IReadOnlyList<Diagnostic> SayUses(IReadOnlyList<IReadOnlyList<string>> programs, IReadOnlyList<string> paths, string what, bool upper, int most, Shelf shelf, Action<string> say) {
+        // The plays come first: a program is held only while its worlds play, and the checked programs stay to the end.
+        if (what == "pieces") return UsedPieces.Say(Opened(programs, true), shelf, most, say);
         var made = new ReferencePages { NamesOnly = true };
         made.Open(programs);
-        // The plays come first: a program is held only while its worlds play, and the checked programs stay to the end.
-        if (what == "pieces") return UsedPieces.Say(made.Played(), [.. made.loaded.SelectMany(l => l).Where(s => s.Standard).DistinctBy(s => s.Path)], Programs.Home(), most, say);
         var ticks = Often.Of(made.Played(), shelf, false);
         if (made.Load() is { Count: > 0 } wrong) return wrong;
         var often = made.Counted(ticks, shelf, false)!;

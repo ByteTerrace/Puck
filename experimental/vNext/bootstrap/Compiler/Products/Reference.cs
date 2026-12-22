@@ -213,6 +213,14 @@ public sealed partial class ReferencePages {
             ? $"{label} {Estimate(e.Page, e.Name).Time}" : "";
     }
 
+    /// <summary>The machine code of a function of the library that calls nothing. Of the versions of a generic one, that of the widest type of at most 64 bits.</summary>
+    string Machine(Entry e) {
+        if (e.Page.Symbol is not { Source.Standard: true } symbol || e.Item.Kind != SyntaxKind.Function) return "";
+        var function = e.Item.Child(SyntaxKind.Where) is null ? symbol.Functions.FirstOrDefault(f => f.Name == e.Name)
+            : Versions(e.Name, symbol).Select(v => v.Function).Where(f => f.Chosen is { } c && PType.Of(c.Kind).Width <= 64).MaxBy(f => PType.Of(f.Chosen!.Value.Kind).Width);
+        return function is null || function.Effect.HasFlag(Effect.Gpu) || function.Effect.HasFlag(Effect.Node) ? "" : CodeListing.Folded(symbol, function.Name, Priced(e.Page, function.Name, Cost.Few), n => pages.Values.FirstOrDefault(p => p.Name == n) is { Symbol: { } s } page ? (s, page.Notes) : null);
+    }
+
     [Flags]
     enum Marks { None = 0, Proved = 1, Checked = 2, Timed = 4 }
 
@@ -258,6 +266,7 @@ public sealed partial class ReferencePages {
                 string.Join(" · ", e.Items.Select(i => p.Line(i.Span.Start)).Select(line => $"[{p.File}:{line}]({source}#L{line})")),
             };
             Say(string.Join(" · ", facts.Where(f => f.Length > 0)));
+            Say(Machine(e));
             Say(Relations(p, e.Name));
         }
         return text.ToString();

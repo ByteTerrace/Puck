@@ -21,8 +21,8 @@ static partial class FactsTable {
         new("runs", 9, "calls in a tick of all worlds together", f => f.Runs, 1),
         new("job", 11, "microseconds while the compiler reads and formats the library, with what it calls", f => f.JobSpent / 1e6, 1),
         new("jobruns", 11, "calls while it does", f => f.JobRuns),
-        new("call", 9, "nanoseconds of a call, as the worlds or the compiler make it where one was counted", f => f.Each / 1e3, 1),
-        new("longest", 10, "nanoseconds of the longest call", f => Math.Max(f.Longest, f.Each) / 1e3, 1),
+        new("call", 9, "nanoseconds of a call, as the worlds or the compiler make it where one was counted", f => f.Each() / 1e3, 1),
+        new("longest", 10, "nanoseconds of the longest call, but for the node and the compiler, which no tick waits for", f => f.Longest == 0 ? 0 : Math.Max(f.Longest, f.Each()) / 1e3, 1),
         new("bytes", 6, "bytes of machine code", f => f.Bytes),
         new("instructions", 6, "instructions", f => f.Instructions),
         new("operations", 5, "operations of the intermediate code after the passes, without constants", f => f.Operations),
@@ -37,7 +37,9 @@ static partial class FactsTable {
         new("checks", 6, "checks that nothing proved: bounds, range, a call that may give none, what stops the program", f => f.Checks.Count),
         new("dear", 5, "instructions of ten cycles and more", f => f.Dear.Count),
         new("images", 6, "images in which it stands as a function; in the others its callers have its body", f => f.Stands),
-        new("leaf", 4, "1 for a function without a call", f => f.Leaf ? 1 : 0),
+        new("same", 4, "other functions with the same code after the passes but for its names", f => f.Same.Count),
+        new("alike", 5, "other functions with the same code but for its names and numbers", f => f.Alike.Count),
+        new("leaf", 4, "1 for a function without a call", f => f.Calls == 0 ? 1 : 0),
         new("exported", 8, "1 for an export", f => f.Exported ? 1 : 0),
         new("assumed", 7, $"1 where a loop has no known number of turns, so that {Cost.Few} are taken", f => f.Assumed ? 1 : 0),
     ];
@@ -57,12 +59,12 @@ static partial class FactsTable {
             return 2;
         }
         var opened = ReferencePages.Opened(programs, library);
-        if (Facts.Of(opened, shelf, upper, false, out var mistakes) is not { } facts) return report(mistakes);
+        if (Facts.Of(opened, shelf, upper, out var mistakes) is not { } facts) return report(mistakes);
         var all = facts.All;
         var column = by is not null ? Named(by)! : Columns[all.Any(f => f.Runs > 0) || all.All(f => f.JobRuns == 0) ? 0 : 2];
         var found = all.Where(asked.Holds).OrderByDescending(column.Of).ThenByDescending(f => f.Spent).ThenByDescending(f => f.JobSpent).ThenByDescending(f => f.Bytes).ThenBy(f => f.Name, StringComparer.Ordinal).ToList();
-        say($"{N(found.Count)} of {N(all.Count)} functions{(condition.Length > 0 ? $" have {condition}" : "")}, for the {(upper ? "upper target (Zen 4)" : "baseline target (Zen 2, the Steam Deck)")}: {N(found.Sum(f => (long)f.Bytes))} bytes in all.");
-        if (facts.Worlds.Count > 0) say($"Times are the price model's. How often a branch holds and a loop turns was counted: {N(facts.Worlds.Count)} {(facts.Worlds.Count == 1 ? "world" : "worlds")} played {Often.Ticks} ticks{(library ? ", and what the node called of the library while it ran them is from the call records" : "")}. A time holds that of what the function calls, so rows do not add up.");
+        say($"{N(found.Count)} of {N(all.Length)} functions{(condition.Length > 0 ? $" have {condition}" : "")}, for the {(upper ? "upper target (Zen 4)" : "baseline target (Zen 2, the Steam Deck)")}: {N(found.Sum(f => (long)f.Bytes))} bytes in all.");
+        if (facts.Worlds.Length > 0) say($"Times are the price model's. How often a branch holds and a loop turns was counted: {N(facts.Worlds.Length)} {(facts.Worlds.Length == 1 ? "world" : "worlds")} played {Often.Ticks} ticks{(library ? ", and what the node called of the library while it ran them is from the call records" : "")}. A time holds that of what the function calls, so rows do not add up.");
         foreach (var why in facts.Silent) say($"Did not play: {why}");
         if (found.Count == 0) return 0;
         // The numbers of ticks or of the job, whichever the question is about.
@@ -76,7 +78,8 @@ static partial class FactsTable {
         var spotted = Spotted.Where(s => asked.Names.Contains(s) || column.Name == s).ToList();
         var texts = opened.SelectMany(p => p.Sources).DistinctBy(s => s.Path).ToDictionary(s => s.Path, StringComparer.Ordinal);
         foreach (var f in found.Take(most)) {
-            say(string.Join(' ', columns.Select(c => (c.Name == "call" && f.Assumed && f.Runs + f.JobRuns == 0 ? "~" : "") + c.Text(f) is var t ? t.PadLeft(c.Width) : "")) + $"  {f.Name}{(f.Leaf ? ", a leaf" : "")}{(f.Stands == 0 ? ", in its callers" : "")}  {f.File}{(f.Line > 0 ? $":{f.Line}" : "")}");
+            say(string.Join(' ', columns.Select(c => (c.Name == "call" && f.Assumed && f.Runs + f.JobRuns == 0 ? "~" : "") + c.Text(f) is var t ? t.PadLeft(c.Width) : "")) + $"  {f.Name}{(f.Calls == 0 ? ", a leaf" : "")}{(f.Stands == 0 ? ", in its callers" : "")}  {f.File}{(f.Line > 0 ? $":{f.Line}" : "")}");
+            foreach (var (what, twins) in new[] { ("same", f.Same), ("alike", f.Alike) }.Where(t => t.Item2.Count > 0 && (asked.Names.Contains(t.Item1) || column.Name == t.Item1))) say($"{"",13}{what,-8} {string.Join(", ", twins.Take(8))}{(twins.Count > 8 ? $" and {twins.Count - 8} more" : "")}");
             foreach (var spot in (spotted.Contains("checks") ? f.Checks : []).Concat(spotted.Contains("dear") ? f.Dear : []).GroupBy(s => s)) {
                 var text = spot.Key.Line > 0 && texts.TryGetValue(spot.Key.File, out var source) ? source.Text.Split('\n')[spot.Key.Line - 1].Trim() : "";
                 say($"{"",13}{(spot.Count() > 1 ? $"{spot.Count()} × " : "")}{spot.Key.What,-8} {(spot.Key.Line > 0 ? $"{spot.Key.File}:{spot.Key.Line}  {(text.Length > 90 ? text[..87] + "..." : text)}" : "by the compiler")}");

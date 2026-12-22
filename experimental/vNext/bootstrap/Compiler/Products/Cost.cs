@@ -21,8 +21,19 @@ namespace Puck.Compiler;
 public sealed class Cost(MachineCode code, Core core) {
     /// <summary>The core the code is timed on; imported functions are timed on it too.</summary>
     public Core Core { get; } = core;
+    public MachineCode Code => code;
     /// <summary>Resolves imported Puck functions to simulate inline, or null.</summary>
     public Func<External, Cost?> Others { get; init; } = _ => null;
+    /// <summary>The cost of <paramref name="code"/> and of the images of <paramref name="modules"/> that it calls, each of them made once.</summary>
+    /// <param name="elements">Sets <see cref="Elements"/>, and <paramref name="turns"/>, <paramref name="cores"/> and <paramref name="watched"/> their like, for all of them.</param>
+    public static Cost Of(MachineCode code, Core core, IReadOnlyDictionary<string, ModuleProduct> modules, Tier? tier = null, ulong? elements = null, double? turns = null, int cores = 1, int watched = 32) {
+        var made = new ConcurrentDictionary<string, Cost?>(StringComparer.Ordinal);
+        Cost One(MachineCode code) => new(code, core) { Elements = elements, Turns = turns, Cores = cores, Watched = watched, Others = e => made.GetOrAdd(e.Library, Image) };
+        Cost? Image(string name) => modules.TryGetValue(name, out var m) && (tier == Tier.Upper ? m.Machines?.Upper : m.Machine) is { } code ? One(code) : null;
+        return One(code);
+    }
+    /// <summary>The iterations after which a loop without a repeating period is taken to go on as it did (<see cref="Rounds"/>). Five loops in each other are walked its fifth power of times.</summary>
+    int Watched { get; init; } = 32;
     /// <summary>The cores that share a loop whose steps are free of each other. A plan is admitted by what its tick takes on one.</summary>
     public int Cores { get; init; } = 1;
     /// <summary>Picoseconds until a helper that sleeps begins its first range (<see cref="Splitting"/>). A tick comes so seldom that its helpers sleep before each.</summary>
@@ -97,12 +108,6 @@ public sealed class Cost(MachineCode code, Core core) {
     /// <remarks>Repeated identical inputs are learned; the core's share is of fresh ones (<see cref="Core.Miss"/>).</remarks>
     uint Wrong => (uint)Core.Miss.Wrong;
 
-    /// <summary>The slots of the first dispatch group that <see cref="Time"/> takes the mean over: all of them, or fewer for long code, which hardly depends on where it begins.</summary>
-    internal int Slots { get; init; } = int.MaxValue;
-
-    /// <summary>The iterations after which a loop without a repeating period is taken to go on as it did (<see cref="Rounds"/>). Loops in loops in loops are walked its cube of times.</summary>
-    internal int Watched { get; init; } = 32;
-
     /// <summary>Returns estimated picoseconds at the core's clock, or <c>ulong.MaxValue</c> on conversion overflow.</summary>
     /// <remarks>
     /// Code can start at any slot of a dispatch group depending on prior instructions, shifting execution across shared units: on Zen 2, one multiplier
@@ -111,7 +116,7 @@ public sealed class Cost(MachineCode code, Core core) {
     /// </remarks>
     public ulong Time(string function, bool longest) {
         Resolve();
-        var each = new ulong[Math.Min(Slots, Core.Dispatch)];
+        var each = new ulong[Core.Dispatch];
         Parallel.For(0, each.Length, slot => each[slot] = Once(function, longest, slot));
         return each.Contains(ulong.MaxValue) ? ulong.MaxValue : (ulong)(each.Aggregate(UInt128.Zero, (sum, x) => sum + x) / (uint)each.Length);
     }
@@ -120,6 +125,13 @@ public sealed class Cost(MachineCode code, Core core) {
     public ulong About(string function) {
         Resolve();
         return Core.Picoseconds(Run(function, false, false, 0).At.Cycles);
+    }
+
+    /// <summary>As <see cref="About"/>, without the calls that a function on a cycle of calls makes of its cycle. <see langword="null"/> where it calls such a cycle, whose calls nobody knows.</summary>
+    public ulong? Own(string function) {
+        Resolve();
+        var graph = GraphOf(Function(function).Offset);
+        return Core.Picoseconds(Run(graph, new(new(Core, 0), null, false) { Cycle = graph.Function.Cycle.Number }, null).At.Cycles) is not ulong.MaxValue and var time ? time : null;
     }
 
     /// <summary>The picoseconds of one run from <paramref name="slot"/> of the first dispatch group.</summary>
@@ -139,7 +151,7 @@ public sealed class Cost(MachineCode code, Core core) {
             var flipped = new List<(double Share, HashSet<int> Met)>();
             foreach (var at in met.Except(before).Order()) {
                 var reached = flipped.Where(f => !f.Met.Contains(at)).Aggregate(1.0, (p, f) => p * (1 - f.Share));
-                if (often * reached * shares[at] is var both && both < Seldom) continue;
+                if (often * reached * shares[at] is var both && both < Least) continue;
                 var (flip, further) = (new Flip(at, way), new HashSet<int>());
                 var other = Guessed(flip, further);
                 flipped.Add((shares[at], further));
@@ -154,8 +166,8 @@ public sealed class Cost(MachineCode code, Core core) {
         var extra = More(null, usual, first, [], 1);
         return Core.Picoseconds(extra >= 0 ? Pipeline.Saturated(usual, (ulong)Math.Round(extra)) : (ulong)Math.Max(0, Math.Round(usual + extra)));
     }
-    /// <summary>The share of runs below which the less usual way of a jump is not walked. The ways of a function with hundreds of jumps need a greater one.</summary>
-    internal double Seldom { get; init; } = 1.0 / 64;
+    /// <summary>The share of runs below which the less usual way of a jump is not walked.</summary>
+    const double Least = 1.0 / 64;
     PlacedFunction Function(string name) => code.Function(name);
 
     Way Run(string function, bool longest, bool fooled, int slot, Flip? flipped = null, bool logs = false, HashSet<int>? met = null) =>
