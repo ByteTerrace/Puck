@@ -218,13 +218,16 @@ public static class Program {
                 Console.Error.WriteLine("puckc: seed runs inside the checkout, where src/compiler is.");
                 return 2;
             }
-            var (kept, grown) = (Path.Combine(tree, "src", "compiler", "seed", "front.pir"), Front.Grown(tree));
-            var same = File.Exists(kept) && File.ReadAllText(kept) == grown;
+            var folder = Path.Combine(tree, "src", "compiler", "seed");
+            var grown = Front.Grown(tree);
+            // The seed, and what the search for cycles of calls answers while its code is made.
+            var files = new[] { (Path: Path.Combine(folder, "front.pir"), Text: grown), (Path: Path.Combine(folder, "front.cycles"), Text: Front.Asked(grown)) };
+            var same = files.All(f => File.Exists(f.Path) && File.ReadAllText(f.Path) == f.Text);
             if (!same) {
-                Directory.CreateDirectory(Path.GetDirectoryName(kept)!);
-                File.WriteAllText(kept, grown, new UTF8Encoding(false));
+                Directory.CreateDirectory(folder);
+                foreach (var f in files) File.WriteAllText(f.Path, f.Text, new UTF8Encoding(false));
             }
-            Console.WriteLine(same ? "The seed is what this compiler makes of src/compiler." : $"wrote {kept}; build puckc again to use it");
+            Console.WriteLine(same ? "The seed is what this compiler makes of src/compiler." : $"wrote {files[0].Path} and {files[1].Path}; build puckc again to use them");
             return 0;
         }
         if (args is ["why", ..]) {
