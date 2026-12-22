@@ -641,8 +641,10 @@ Local buffers cannot escape through returns, stores, or sibling arguments (`E011
 
 ## Documentation
 
-Use [`///`](words.md#comments) on modules, exports, interface functions, and exported members/variants/state fields. Wrap code names (and names with `_`; capitals exempt) in backticks; they must resolve locally, in an import, or in the language.
+Use [`///`](words.md#comments) on modules, exports, interface functions, and exported members/variants/state fields.
 
+- In a comment, `//` or `///`, `[name]`, `[Module.name]` and `[Module.Struct.member]` are links: names joined by dots and nothing else, outside backticks and without a `(` behind them. A link names what code in its place could name (parameters and members too) and needs no import. One that leads nowhere is refused (`D002`); `puckc rename`, `change` and `move` change links with the code, and `puckc ask` lists them.
+- Backticks hold plain code text, which nothing resolves. In `///` a name with `_` is a link or stands in backticks (`D003`; capitals exempt).
 - Follow functions, constants, `script`, `begin`, or `tick` with any number of `property` and `example` blocks in any order; place `workload` blocks last. Each runs alone (`property(...)` in an `example` calls the nearest preceding `property`).
 - Test bodies allow `if`, `match`, `while`, `var`, and early `return`. Standalone condition lines assert and fail immediately if false; `return x == 0` checks and ends; reaching the end passes.
 

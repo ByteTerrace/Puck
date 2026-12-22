@@ -258,10 +258,12 @@ public sealed partial class ReferencePages {
                     }
                 }
             }
-            var uses = n.Page.In.Where(u => (name is not null || u.From != n.Page) && Is(n, u.Name)).ToList();
-            say(uses.Count == 0 ? "  No references in the loaded programs." : $"  {uses.Count} {(uses.Count == 1 ? "reference" : "references")}, by line:");
-            foreach (var by in uses.GroupBy(u => u.Name.Use).OrderBy(g => g.Key)) {
-                say($"  {by.Key.ToString().ToLowerInvariant()}");
+            var uses = n.Page.In.Where(u => (name is not null || u.From != n.Page) && Is(n, u.Name) && (u.Name.Use != Uses.Links || Ends(u.From, u.Name))).ToLookup(u => u.Name.Use);
+            var links = uses[Uses.Links].Count();
+            var used = uses.Sum(u => u.Count()) - links;
+            say(used == 0 ? "  No references in the loaded programs." : $"  {used} {(used == 1 ? "reference" : "references")}, by line:");
+            foreach (var by in uses.OrderBy(g => g.Key)) {
+                say(by.Key == Uses.Links ? $"  {links} {(links == 1 ? "link" : "links")} in comments, by line:" : $"  {by.Key.ToString().ToLowerInvariant()}");
                 foreach (var m in by.GroupBy(u => u.From).OrderBy(g => g.Key.File, StringComparer.Ordinal)) {
                     say($"    {Where(m.Key, m.Min(u => u.Name.At.Start))}  " + string.Join("; ", m.OrderBy(u => u.Name.At.Start).GroupBy(u => u.Name.Owner).Select(o => $"{(o.Key.Length == 0 ? m.Key.Name : o.Key)} {string.Join(' ', o.Select(u => m.Key.Syntax.Tree.Source.Position(u.Name.At.Start).Line).Distinct())}")));
                 }
@@ -276,7 +278,7 @@ public sealed partial class ReferencePages {
                         .SelectMany(u => all.Where(x => x.Page == u.From && x.Path.Length == 2 && x.Path[1] == u.Name.Owner && x.Item.Kind == SyntaxKind.Constant).Take(1)).ToList();
                     foreach (var constant in made) {
                         if (!seen.Add((constant.Page, constant.Path[1]))) continue;
-                        through.Add((constant, [.. constant.Page.In.Where(u => Is(constant, u.Name) && u.Name.Use != Uses.Mentions && !all.Any(x => x.Page == u.From && x.Path.Length == 2 && x.Path[1] == u.Name.Owner && x.Item.Kind == SyntaxKind.Constant))]));
+                        through.Add((constant, [.. constant.Page.In.Where(u => Is(constant, u.Name) && u.Name.Use != Uses.Links && !all.Any(x => x.Page == u.From && x.Path.Length == 2 && x.Path[1] == u.Name.Owner && x.Item.Kind == SyntaxKind.Constant))]));
                         Follow(constant);
                     }
                 }

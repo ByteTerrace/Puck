@@ -32,7 +32,7 @@ public sealed partial class ReferencePages {
         var things = new List<Thing>();
         foreach (var n in Names().Where(n => n.Path.Length == 2 && n.Item.Kind is SyntaxKind.Function or SyntaxKind.Constant && only?.Invoke(n) != false).DistinctBy(n => (n.Page, n.Path[1]))) {
             // An export is reached by the interface that its module implements too, under the same name.
-            var uses = n.Page.In.Where(u => u.Name.Name == n.Path[1] && u.Name.Use is not (Puck.Compiler.Uses.Mentions or Puck.Compiler.Uses.Types) && !IsTest(u.From, u.Name.At.Start)).ToList();
+            var uses = n.Page.In.Where(u => u.Name.Name == n.Path[1] && u.Name.Use is not (Puck.Compiler.Uses.Links or Puck.Compiler.Uses.Types) && !IsTest(u.From, u.Name.At.Start)).ToList();
             things.Add(new(things.Count, n, Kinded(n.Page, n.Path[1], n.Item), uses));
         }
         return things;
