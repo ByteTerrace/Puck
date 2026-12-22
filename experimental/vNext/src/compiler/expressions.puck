@@ -35,6 +35,7 @@ import Places
 import Records
 import Operators
 import Optionals
+import Orders
 import Payloads
 import Queries
 import Quotes
@@ -2285,7 +2286,15 @@ positional fn made(c: &Checking.Checking, type: u32, all: u32, argued: bool, nod
   let outer = c.cuts
   c.cuts = false
   var part = c.first(all)
+  let is_apart = argued and not is_by_order(&c, type) and Orders.are_apart(&c, type, all)
+  if is_apart {
+    if not Orders.crosses(&c, type, all) { return never(&c, .members_in_their_order, all) }
+    as_written(&c, type, all)
+    if not c.goes_on() { return Checking.Found() }
+    part = nowhere
+  }
   for one in c.members(type) {
+    if is_apart { break }
     let named: [u8] = if not argued or part == nowhere or c.tree.own_token(part) == none then "" else c.word(part, 0)
     let is_said = part != nowhere and named == (if is_by_order(&c, type) then "" else c.text(one.name))
     let to = Records.said(&c, one.type)
@@ -2304,6 +2313,44 @@ positional fn made(c: &Checking.Checking, type: u32, all: u32, argued: bool, nod
   let whole = Records.whole(&c, Records.made(&c, type, from))
   if Tied.count(&c, type) != 0 { Tied.prove(&c, whole, node) }
   return whole
+}
+
+// Puts the values of the members of [type] into [Checking.Checking.given], which [all] names in another order. Each is
+// worked out where it is written, and has a name until all are there.
+positional fn as_written(c: &Checking.Checking, type: u32, all: u32) {
+  let members = c.members(type)
+  let first = c.given.count
+  for _ in members { c.kept.push(&c.given, Checking.Found()) }
+  var part = c.first(all)
+  while part != nowhere bound nowhere {
+    let nth = Orders.place(&c, type, part)
+    let one = members[nth] else {
+      c.stop(.members_in_their_order, part)
+      return
+    }
+    if (c.given.get(wrap(first + nth)) else Checking.Found()).gives != .nothing {
+      c.stop(.members_in_their_order, part)
+      return
+    }
+    let found = standing(&c, passed(&c, c.part(part, 0), Records.said(&c, one.type)))
+    if not c.goes_on() { return }
+    if let own = &c.given.items[wrap(first + nth)] { own = found }
+    part = c.after(all, part)
+  }
+  for nth in 0..length(members) {
+    let own = &c.given.items[u64(first) + nth] else { return }
+    if own.gives == .nothing { own = Records.begun(&c, members[nth]) }
+    if own.gives == .nothing { c.stop(.value_for_each_member, all) }
+    late(&c, &own)
+  }
+}
+
+// Has the constant [found], or the variant of an enum, stand behind all code that is there.
+positional fn late(c: &Checking.Checking, found: &Checking.Found) {
+  if found.gives == .number { found.after = c.draft.here() }
+  if found.gives != .parts or found.parts.count != 1 or not Enums.is_choice(&c, found.type) { return }
+  let one = &c.parts.items[found.parts.at] else { return }
+  if one.gives == .number { one.after = c.draft.here() }
 }
 
 // A member of what stands before the point, or a variant of the enum that is named there.
