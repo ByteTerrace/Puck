@@ -59,7 +59,9 @@ public static class CodeListing {
             $"{instructions.Count} {(instructions.Count == 1 ? "instruction" : "instructions")}; usual {usual} ns, longest {longest} ns{(cost.IsUnknown ? $" (below, loops with unknown trip counts assume {Taken} iterations)" : "")}");
 
         // Attach recorded calls per tick, branch ratios, and loop iterations to source statements.
-        var source = m.Symbol!.Source;
+        // A version of a function of another module, such as `Maps.put'u32'u32`, says places in that one's source.
+        var (whose, plain) = function.Split('\'')[0] is var bare && bare.IndexOf('.') is > 0 and var stop && made.Modules.TryGetValue(bare[..stop], out var maker) ? (maker, bare[(stop + 1)..]) : (m, bare);
+        var source = whose.Symbol!.Source;
         var statements = placed.Lines.Select(l => l.Statement).Where(s => s > 0).Distinct().Order().ToArray();
         int Statement(int mark) => statements.LastOrDefault(s => s <= mark, statements.FirstOrDefault());
         var notes = new Dictionary<int, List<string>>();
@@ -81,7 +83,7 @@ public static class CodeListing {
             say($"No world call records call `{m.Name}.{function}`.");
         }
 
-        var constants = Constants(made.Modules, m, function.Split('\'')[0]);
+        var constants = Constants(made.Modules, whose, plain);
         // Statements that emit no instructions share an offset with the following statement.
         var lines = placed.Lines.GroupBy(l => l.At).ToDictionary(g => g.Key, g => g.Last().Statement);
         int? now = null;

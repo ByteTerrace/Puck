@@ -36,7 +36,8 @@ what the comparisons on the way to its loop leave it: after `n <= 8`, a loop to
 `n` turns at most 8 times. A loop that carries its exit test once for each way
 around is ended by those copies together. A function whose loop counts toward an
 end that the call does not say, and that may lie past 200, is priced at 100 and
-at 200 elements, and the board says what each takes. A data-ended loop, such as
+at 200 elements, and the board says what each takes. A function that
+[leaves a type open](lang.md#a-type-left-open) is priced for `u32`, as its line says: `Maps.get for u32 to u32`. A data-ended loop, such as
 Stein’s loop in `Integers.gcd`, has no iteration count without cases. The usual
 estimate charges one misprediction at its exit, and `puckc prices` prints the
 time per iteration (`a turn`) beside the call time. Foreign and indirect calls
