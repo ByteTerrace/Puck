@@ -48,7 +48,7 @@ namespace Puck.Compiler {
         }
 
         /// <summary><c>Lists.List</c>, and <c>Maps.Index</c> too.</summary>
-        struct Listed {
+        internal struct Listed {
             public Tree.View Items;
             public uint Count;
             public readonly ReadOnlySpan<T> Of<T>() where T : unmanaged => new(Items.At, (int)Count);
@@ -56,11 +56,12 @@ namespace Puck.Compiler {
         }
 
 #pragma warning disable CS0169, CS0649 // Puck alone writes and reads some of what follows.
+        struct Marked { public uint Step, Call; }
         /// <summary><c>Pir.Module</c>.</summary>
-        struct Tables {
+        internal struct Tables {
             public uint Name;
             public Listed Text, Symbols, SymbolIndex, Shapes, ShapeIndex, Parts, Types, Pushes, Members, All, Data, Cells, Externals, Functions, Params, Outcomes, Openings;
-            public Listed Steps, Values, Regions, Operands, Numbers, Distances, Fillers, Names;
+            public Listed Steps, Values, Regions, Operands, Numbers, Distances, Fillers, Names, Marks;
         }
 
         /// <summary><c>Front.Modular</c>.</summary>
@@ -91,8 +92,33 @@ namespace Puck.Compiler {
                 }
             }
 
-            internal static Module Read(string text) => new Read(Asked("read_module", null, Encoding.UTF8.GetBytes(text))->module).Module;
+            internal static Module Read(string text) => new Read(Asked("read_module", null, Encoding.UTF8.GetBytes(text))->module).Module();
         }
+
+        /// <summary>
+        /// Puts small functions of <paramref name="m"/> into those that call them (<c>Inliner.run</c>). A function that nothing changes comes back itself.
+        /// </summary>
+        public static Module Inlined(Module m, Func<Function, Says> says) {
+            if (Front.Passed(null)) return m;
+            var said = m.Functions.Select(says).ToArray();
+            var whole = new Whole(m);
+            Passing job = new() { Which = Passes.Inline, Worked = worked.Worked, Start = worked.Start };
+            var room = whole.Handed(out job.Module);
+            try {
+                fixed (Says* each = said) {
+                    job.Says = new(each, said.Length);
+                    Front.Passed(&job);
+                }
+                worked = (job.Worked, job.Start);
+                return m with { Functions = new Read(job.Module, whole).Functions(m.Functions, whole.Functions) };
+            } finally {
+                room.ForEach(static at => NativeMemory.Free((void*)at));
+            }
+        }
+
+        /// <summary><c>Inliner.Says</c>.</summary>
+        [Flags]
+        public enum Says : byte { None, Kept = 1, Stays = 2 }
 
         internal static string Print(Module m) => Encoding.UTF8.GetString(Modular.Asked("write_module", m, [])->Text.Of<byte>());
         internal static void Verify(Module m) => Modular.Asked("verify_module", m, []);
@@ -130,11 +156,11 @@ namespace Puck.Compiler {
                 foreach (var d in past) distances.Add(new() { Shape = whole.Shape(d.Of), Nth = (uint)d.Nth, Part = d.Part });
                 return new() { At = (uint)(distances.Count - past.Count), Count = (uint)past.Count };
             }
+            step.Mark = whole.Mark(i, name);
             switch (i) {
                 case Prove p:
                     var type = p.A.Type.Element;
                     var own = CollectionsMarshal.AsSpan(Numbers)[^2..];
-                    (own[0], own[1]) = (Literals.Bits(type, p.Low), Literals.Bits(type, p.High));
                     if (Literals.Value(type, own[0]) != p.Low || Literals.Value(type, own[1]) != p.High) throw new Refusal("PIR04", $"Function `@{name}`: `prove` range `{p.Low}..={p.High}` for `{p.A}` exceeds the raw storage range for `{type}`");
                     break;
                 case Pir.Load l: step.Extra = Beyond(l.Past); break;
@@ -181,6 +207,17 @@ namespace Puck.Compiler {
             readonly List<Filled> fillers = [];
             /// <summary>The instruction of each step.</summary>
             internal readonly List<Instr> Instructions = [];
+            readonly List<Marked> marks = [default];
+            /// <summary>The instruction of each mark but the first, and the function that it stands in.</summary>
+            internal readonly List<(Instr Step, string In)> Marks = [];
+
+            internal ReadOnlySpan<Coded> Functions => CollectionsMarshal.AsSpan(functions);
+
+            internal uint Mark(Instr i, string within) {
+                Marks.Add((i, within));
+                marks.Add(new() { Step = (uint)Marks.Count });
+                return (uint)Marks.Count;
+            }
 
             static Span Put<T>(List<T> to, IEnumerable<T> more) {
                 var at = to.Count;
@@ -266,7 +303,7 @@ namespace Puck.Compiler {
                 to = new() {
                     Name = name, Text = In(text), Symbols = In(texts), Shapes = In(shapes), Parts = In(parts), Types = In(types), Pushes = In(pushes), Members = In(members), All = In(tables), Data = In(data),
                     Cells = In(cells), Externals = In(externals), Functions = In(functions), Params = In(parameters), Outcomes = In(outcomes), Openings = In(openings), Steps = In(steps), Values = In(values),
-                    Regions = In(regions), Operands = In(operands), Numbers = In(numbers), Distances = In(distances), Fillers = In(fillers), Names = In(names),
+                    Regions = In(regions), Operands = In(operands), Numbers = In(numbers), Distances = In(distances), Fillers = In(fillers), Names = In(names), Marks = In(marks),
                 };
                 return room;
             }
@@ -276,7 +313,8 @@ namespace Puck.Compiler {
         sealed class Read {
             readonly Tables t;
             readonly string[] symbols;
-            internal readonly Module Module;
+            /// <summary>What the tables were made of, for the marks of their steps.</summary>
+            readonly Whole? from;
 
             static PType Of(Typed t) => (Kind)t.Kind == Kind.Open ? PType.Open(t.Open) : PType.Vec((Kind)t.Kind, t.Lanes);
             internal string Symbol(uint number) => symbols[number];
@@ -294,15 +332,16 @@ namespace Puck.Compiler {
             internal Distance[] Beyond(in Coded f, Span s) => Each(t.Distances.Of<Past>(f.Distances).Slice((int)s.At, (int)s.Count), d => new Distance(Shape(d.Shape)!, (int)d.Nth, d.Part));
             internal Filler[] With(in Coded f, Span s) => Each(t.Fillers.Of<Filled>(f.Fillers).Slice((int)s.At, (int)s.Count), w => w.Shape != 0 ? new Filler.Type(Shape(w.Shape)!) : (Filler)new Filler.Function(Symbol(w.Symbol)));
 
-            internal Read(in Tables tables) {
-                t = tables;
+            internal Read(in Tables tables, Whole? from = null) {
+                (t, this.from) = (tables, from);
                 symbols = new string[t.Symbols.Count];
                 for (var k = 0; k < symbols.Length; k++) symbols[k] = Encoding.UTF8.GetString(t.Text.Of<byte>(t.Symbols.Of<Span>()[k]));
-                Module = new(Symbol(t.Name), Each(t.Pushes.Of<Pushed>(), p => new PushBlock(Symbol(p.Name), (int)p.Size, Each(t.Members.Of<Member>(p.Members), x => new PushMember((int)x.Offset, Symbol(x.Name), Of(x.Type))))), Each(t.Functions.Of<Coded>(), Function)) {
+            }
+
+            internal Module Module() => new(Symbol(t.Name), Each(t.Pushes.Of<Pushed>(), p => new PushBlock(Symbol(p.Name), (int)p.Size, Each(t.Members.Of<Member>(p.Members), x => new PushMember((int)x.Offset, Symbol(x.Name), Of(x.Type))))), Each(t.Functions.Of<Coded>(), Function)) {
                     Tables = Each(t.All.Of<Tabled>(), Table), Cells = Each(t.Cells.Of<uint>(), Symbol),
                     Externals = Each(t.Externals.Of<Outside>(), e => new External(Symbol(e.Name), (Convention)e.Convention, Symbol(e.Library), Symbol(e.Symbol), e.Versioned ? Symbol(e.Version) : null, Types(e.Takes), Types(e.Gives), e.Variadic, (Effect)e.Effect)),
                 };
-            }
 
             Table Table(Tabled s) {
                 var (type, size, values) = (Of(s.Type), ((Kind)s.Type.Kind).Size, new UInt128[s.Count]);
@@ -313,6 +352,28 @@ namespace Puck.Compiler {
                     values[k] = MemoryMarshal.Read<UInt128>(bytes);
                 }
                 return new(Symbol(s.Name), type, values);
+            }
+
+            /// <summary>The functions, but `was` where that is one that nothing changed: its steps still stand at the place that they had.</summary>
+            internal Function[] Functions(Seq<Function> was, ReadOnlySpan<Coded> at) {
+                var made = new Function[was.Count];
+                for (var k = 0; k < made.Length; k++) made[k] = t.Functions.Of<Coded>()[k] is var f && f.Steps.At == at[k].Steps.At ? was[k] : Function(f);
+                return made;
+            }
+
+            /// <summary><paramref name="made"/> with what the tables leave out: where it comes from, and what a <c>workload</c> measured of it.</summary>
+            internal Instr Marked(Instr made, in Stage row) {
+                if (from is null || t.Marks.Of<Marked>()[(int)row.Mark] is not { Step: > 0 } mark) return made;
+                var (was, home) = from.Marks[(int)mark.Step - 1];
+                var at = was.Mark;
+                if (mark.Call != 0) at = new(from.Marks[(int)mark.Call - 1].Step.Mark.At, at.In ?? home, at.In is null ? at.At : at.Of);
+                return (made, was) switch {
+                    (Loop a, Loop b) => a with { Usual = b.Usual, Mark = at },
+                    (If a, If b) => a with { Holds = b.Holds, Mark = at },
+                    (Compare a, Compare b) => a with { Holds = b.Holds, Mark = at },
+                    (Binary a, Binary b) => a with { Holds = b.Holds, Bits = b.Bits, Mark = at },
+                    _ => made with { Mark = at },
+                };
             }
 
             Function Function(Coded f) {

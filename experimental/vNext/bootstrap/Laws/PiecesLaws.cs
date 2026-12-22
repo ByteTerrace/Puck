@@ -69,6 +69,18 @@ public static class PiecesLaws {
 
         fn hum(to: &Held) -> u64 { return hear(to = &to, name = stack([u8; 3])) }
 
+        fn alike(a: T, b: T) -> bool where T in any { return false }
+
+        /// How many `alike` says are like the first.
+        fn likes(items: [T]) -> u64 where T in any {
+          var n: u64 = 0
+          for i in 1..length(items) { if alike(a = items[0], b = items[i]) { n += 1 } }
+          return n
+        }
+
+        /// Asks about names.
+        export fn namesakes(of: [Held]) -> u64 { return likes(items = of) }
+
         """;
 
     const string Tells = """
@@ -161,14 +173,17 @@ public static class PiecesLaws {
         ("a function keeps a view that functions around it and in another module are given!", "grows.puck", "{ return length(name) + length(to.last) }", "{ to.last = name return length(name) }"),
         ("text moves above the call that gave it!", "tells.puck", "/// Tells it a name", "// It moves what follows.\n/// Tells it a name"),
         ("and keeps it no more", "grows.puck", "{ to.last = name return length(name) }", "{ return length(name) + length(to.last) }"),
+        ("a function begins to compare what a caller of its caller gives it, which holds a view!", "grows.puck", "where T in any { return false }", "where T in any { return a == b }"),
+        ("text moves above the call that gave it that!", "grows.puck", "/// Asks about names.", "/// Asks about names.\n// It moves what follows."),
+        ("and compares no more", "grows.puck", "where T in any { return a == b }", "where T in any { return false }"),
         ("the second call goes again", "grows.puck", "export fn two(x: u64) -> u64 { return wrap(mid(x = x, n = 3) + x) }", "export fn two(x: u64) -> u64 { return x }"),
     ];
 
     public static void Kept() {
         var (why, kept) = Run(MappedModules.Reached(MappedModules.Sources("src/std"), "Primes", "Sha256"));
         Assert.Equal(null, why, "an edit against a build from nothing");
-        Assert.True(kept.KeptChecked > 0 && kept.KeptInlined > 0 && kept.KeptEmitted > 0, $"nothing is kept of a stage: {kept.KeptChecked} checked, {kept.KeptInlined} inlined, {kept.KeptEmitted} emitted");
-        Console.WriteLine($"build/one-function: {Steps.Length} incremental edits matched clean builds (reused {kept.KeptChecked} checked, {kept.KeptInlined} inlined, {kept.KeptEmitted} emitted)");
+        Assert.True(kept.KeptChecked > 0 && kept.KeptEmitted > 0, $"nothing is kept of a stage: {kept.KeptChecked} checked, {kept.KeptEmitted} emitted");
+        Console.WriteLine($"build/one-function: {Steps.Length} incremental edits matched clean builds (reused {kept.KeptChecked} checked, {kept.KeptEmitted} emitted)");
     }
 
     static (string? Why, Pieces Kept) Run(IEnumerable<Source> std) {

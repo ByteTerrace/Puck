@@ -1,5 +1,0 @@
-// Missing: a block cannot be handed over positionally, as in `at(3, (i) { ... })`.
-module Handed
-fn at(n: u32, do: fn(i: u32) -> u32) -> u32 { return do(i = n) }
-// says S001 placeholder
-fn f() -> u32 { return at(3, (i) { i + 1 }) }

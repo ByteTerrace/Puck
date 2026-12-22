@@ -1405,8 +1405,9 @@ public sealed partial class Lowering {
 
         Value[] Call(Invoke i) {
             if (i.Callee is Callee.Given || i.Args.Any(a => a is Handed)) return Giving(i);
-            // Pass scalar int/fixed range proofs so inlining keeps caller bounds.
-            var args = i.Args.SelectMany(a => a.Type is Ty.Plain { IsWhole: true, Type.IsWide: false } || a.Type.Held is { IsFixed: true, IsVector: false } ? [Proved(One(a), a, false)] : Eval(a)).ToList();
+            // Pass scalar int/fixed range proofs so inlining keeps caller bounds, and one for the length of a slice, by which the callee's loops over it end.
+            var args = i.Args.SelectMany(a => a.Type is Ty.Plain { IsWhole: true, Type.IsWide: false } || a.Type.Held is { IsFixed: true, IsVector: false } ? [Proved(One(a), a, false)]
+                : a is Build { Type: Ty.View, Parts: [var at, var length] } ? [.. Eval(at), Proved(One(length), length, false)] : Eval(a)).ToList();
             Value[] Results(IEnumerable<PType> types) => [.. types.Select(t => new Value(Fresh("r"), t))];
             var results = Results(i.Type.Leaves);
             switch (i.Callee) {

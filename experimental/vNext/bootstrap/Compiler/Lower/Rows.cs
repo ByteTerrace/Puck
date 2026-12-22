@@ -8,12 +8,12 @@ namespace Puck.Compiler;
 
 /// <summary><c>Front.Passes</c>, which says in which order they run.</summary>
 [Flags]
-public enum Passes : uint { Carry = 1, Thread = 2, Choose = 4, Group = 8, Widen = 16, Tabulate = 32, Tables = 64, Unroll = 128, Pair = 256, Deposit = 512, Number = 1024, Clean = 2048, Told = 4096, Find = 8192 }
+public enum Passes : uint { Carry = 1, Thread = 2, Choose = 4, Group = 8, Widen = 16, Tabulate = 32, Tables = 64, Unroll = 128, Pair = 256, Deposit = 512, Number = 1024, Clean = 2048, Told = 4096, Find = 8192, Inline = 16384 }
 
 /// <summary>A function as the rows of <c>Pir</c>, for the passes that <c>src/compiler</c> holds, and what they make of it as a function again.</summary>
 public sealed unsafe partial class Rows {
     [StructLayout(LayoutKind.Sequential)]
-    struct Span { public uint At, Count; }
+    internal struct Span { public uint At, Count; }
 
     /// <summary><c>Pir.Step</c>. Here <c>Symbol</c> is the number, from 1, of the <see cref="Instr"/> that holds what no pass reads, and <c>Mark</c> that of the one whose <see cref="Instr.Mark"/> it has.</summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -43,7 +43,8 @@ public sealed unsafe partial class Rows {
         [MarshalAs(UnmanagedType.I1)] public bool Changed, FindsTables;
         public uint Way;
         public nint Rules;
-        public Tree.View Tables, Found;
+        public Tree.View Tables, Found, Says;
+        internal Tables Module;
     }
 
     /// <summary>Where the passes of this thread work.</summary>
@@ -201,8 +202,6 @@ public sealed unsafe partial class Rows {
         return new() { At = (uint)(Numbers.Count - lanes.Length), Count = (uint)lanes.Length };
     }
 
-    static UInt128 Bits(BigInteger n) => (UInt128)(Int128)BigInteger.Clamp(n, (BigInteger)Int128.MinValue, (BigInteger)Int128.MaxValue);
-
     Stage StepOf(Instr i) => i switch {
         Const c => new() { Op = 1, Extra = Lanes([.. c.Lanes]) },
         Binary b => new() { Op = (byte)(2 + b.Op), Mode = (byte)b.Mode },
@@ -225,7 +224,7 @@ public sealed unsafe partial class Rows {
         Clamp => new() { Op = 53 },
         Shade s => new() { Op = (byte)(54 + s.Op) },
         Conversion c => new() { Op = (byte)(64 + c.Op) },
-        Prove p => new() { Op = 70, Traits = (byte)(p.NotZero ? 16 : 0), Extra = Lanes(Bits(p.Low), Bits(p.High)) },
+        Prove p => new() { Op = 70, Traits = (byte)(p.NotZero ? 16 : 0), Extra = Lanes(Literals.Bits(p.A.Type.Element, p.Low), Literals.Bits(p.A.Type.Element, p.High)) },
         Construct => new() { Op = 71 },
         Extract e => new() { Op = 72, Number = e.Lane },
         Insert e => new() { Op = 73, Number = e.Lane },
@@ -321,7 +320,8 @@ public sealed unsafe partial class Rows {
                         var other => other,
                     };
             }
-            return (Whole(s, gives, reads) ?? New(s, gives, reads)) with { Mark = s.Mark == 0 ? default : rows.instructions[(int)s.Mark - 1].Mark };
+            if (whole is not null) return whole.Marked(Whole(s, gives, reads) ?? New(s, gives, reads), s);
+            return New(s, gives, reads) with { Mark = s.Mark == 0 ? default : rows.instructions[(int)s.Mark - 1].Mark };
         }
 
         /// <summary>A step that a pass made.</summary>
@@ -345,7 +345,7 @@ public sealed unsafe partial class Rows {
             92 => new Loop(gives, (s.Traits & 2) != 0, s.Number, reads, Region(s.Region)),
             94 => new Yield(reads),
             95 => (s.Traits & 1) == 0 ? new Next(reads, null) : new Next(reads[..^1], reads[^1]),
-            _ => throw new InvalidOperationException($"a pass made a step of kind {s.Op}, which `Front.Passes.cs` does not read"),
+            _ => throw new InvalidOperationException($"a pass made a step of kind {s.Op}, which `Rows` does not read"),
         };
     }
 }
