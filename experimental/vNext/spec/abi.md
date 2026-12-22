@@ -10,10 +10,9 @@ They check basic and extended CPUID maxima, cumulative v2 and v3 features, `PCLM
 `XGETBV(0)` bits 1 and 2 ([CPU checks](../src/std/cpu.puck)). On failure they name the first missing feature and exit 1.
 
 **ISA 2** is ISA 1 with x86-64-v4 (AVX-512 `F`, `BW`, `CD`, `DQ` and `VL`) and `IFMA`, `VBMI`, `VBMI2`, `GFNI` and `VPCLMULQDQ`,
-on a system that saves the opmask and `zmm` registers (`XGETBV(0)` bits 1, 2, 5, 6 and 7). Code for ISA 2 may use exactly these. No
-processor with all of them is known to run `pdep` or `pext` in microcode, so none is told to skip ISA 2. The ABI is the same at both.
-The stub [asks the processor](../src/std/cpu.puck) once, before it maps the node, and maps from each entry the image for ISA 2 where
-there is one and the processor can run it. `puck run --end low` holds it to ISA 1. Nothing raises it. The selector and stub are ISA 1 themselves.
+provided the OS saves opmask and `zmm` registers (`XGETBV(0)` bits 1, 2, 5,
+6 and 7). Both targets share the ABI. The stub chooses the highest usable
+image per entry. `--end low` caps selection at ISA 1.
 
 | Rule | Puck ABI |
 |---|---|
@@ -235,46 +234,32 @@ mapped binding is unmapped.
 
 ## 8. A loop on several cores
 
-An image whose code has a [`split`](pir.md#39-steps-on-several-cores) asks for the stub's function in a PKM kind-4 slot
-([image §2](image.md#2-layout-of-the-file)): `fn(ptr,u32,u32,u32,ptr)->u32` takes the context, the first step, the step after the last, the steps in a range
-and the function that runs a range. It returns the first step that left the loop, or the step after the last. The function of a range
-is `fn(ptr,u32,u32,u32)->u32` and takes the context, its first step, the step after its last and its place, 0 to 15.
+A PKM [kind-4 import](image.md#2-layout-of-the-file) binds `split` with
+signature `fn(ptr,u32,u32,u32,ptr)->u32`. Pass context, start, exclusive end,
+grain size and a range function `fn(ptr,u32,u32,u32)->u32`. Its arguments
+are context, start, exclusive end and a unique concurrent place in `0..16`.
+Both return the earliest exit or the exclusive end.
 
-- **Ranges.** They are the same whatever the number of cores. The caller and its helpers claim them in order with an atomic add, so each core takes the next as
-  soon as it is done. A loop of at most two ranges runs on the caller alone.
-- **The end.** The call returns once every range that began has *ended*, so a save, a hash and the next world never see half a loop.
-- **One at a time.** If a loop is being worked on, whoever comes to another, or to a loop inside it, runs all of its steps alone.
-- **A step that leaves.** No range is claimed after it. The least such step is returned.
-- **Ranges behind it** have begun already and may read numbers that no step in order comes to, a count of four billion turns among them. One that still runs
-  after 50 µs is stopped from outside: Windows suspends its thread and sends it behind the call, Linux does so in a handler of `SIGUSR1`. The steps ask nothing
-  for it, and nobody reads what such a range wrote.
-- **A fault** ends its range only. If no earlier step left the loop, the fault of the earliest range ends the [protected call](#9-a-fault-in-the-code-of-a-world) that the caller
-  runs in, as it does for a loop on one core. All ranges have ended by then.
-- **Helpers** look out for the next loop for 50 µs and then sleep. They keep no address of world code between loops, so they hold up neither `unmap` nor a
-  swap of the node.
-
-A world on one core runs the same code. A range is then the whole loop.
-
-**The ticks of several worlds** run side by side with `each`. The threads take the calls in order, one at a time. A loop in one of them is worked on
-as above, by its own thread and the helpers that have no call left. So the largest world of an instant still gets several cores.
+- Claim ranges in order with atomic add. Small, nested or concurrent loops
+  can run entirely on the caller. Join every started range before returning.
+- Earlier exits take precedence over later faults. Discard speculative
+  writes after the first exit. A later range can encounter an arbitrarily
+  long loop on a path the serial program skips. After 50 µs, interrupt it
+  by suspending the thread on Windows or sending `SIGUSR1` on Linux.
+- Helpers retain no world code address between loops. They can sleep
+  without delaying unmap. During `each`, helpers that finish their world
+  calls can take ranges of another world’s loop.
 
 ## 9. A fault in the code of a world
 
-A fault is a [`fault` instruction](pir.md), such as a loop at its iteration limit, or an exception that the processor raises: an access to memory that
-is not mapped or not allowed, a failed division, or an instruction that the processor does not run. The node runs the code of a tick with `attempt`,
-and the stub runs each range of a loop (§8) in the same way. These are protected calls, as Lua's `pcall` is: a fault ends the call, and the thread
-continues behind it.
+`attempt` protects world calls. The stub protects each [range](pir.md#39-steps-on-several-cores)
+separately. After joining, propagate the earliest outstanding fault to
+the enclosing protected call. Without one the process exits.
 
-- **The handler** is a vectored exception handler on Windows. On Linux it hears `SIGILL`, `SIGBUS`, `SIGFPE` and `SIGSEGV`. It only records the
-  fault and gives the thread the stack pointer and the instruction address that the call saved.
-- **Other code.** A fault in the code of the node or the stub ends the process, and so does one on a thread without a protected call.
-- **Stack overflow** is not heard, because no stack is left for the handler. A plan that needs more stack than its threads have is refused at
-  prepare (`BUD07`).
-- **What the call leaves.** Code of a world takes no lock and calls no function of the operating system, so only the memory that it wrote has
-  changed. [Plan §4](plan.md#a-tick-that-fails) says how the node restores it.
+A Windows vectored handler or Linux signal handler (`SIGILL`, `SIGBUS`,
+`SIGFPE`, `SIGSEGV`) records the fault and restores the saved stack and
+instruction pointers. Stack overflow leaves no room for the handler.
+Check stack requirements at prepare time (`BUD07`).
 
-## Example of a fresh start
-The HostTable interface hash is `0c7134b87babca9ea62815b3de168c6abff1643929002a68e443d1fe04c81dc6`.
-
-With no worlds or switches and `run` at ordinal zero, the first 16 bytes of the fresh boot record are
-`04 00 00 00 68 00 00 00 01 00 00 00 00 00 00 00`.
+World code holds no OS locks and makes no OS calls. Only memory writes
+need [recovery](plan.md#a-tick-that-fails).

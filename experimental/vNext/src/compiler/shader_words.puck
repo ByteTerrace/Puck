@@ -14,10 +14,10 @@ import ShaderCode
 import Spirv
 
 /// An input or output of a shader.
-export struct Port {
+export positional struct Port {
   type: Pir.Type
   built_in: u32        /// The number of the built-in value that it is, or `ShaderCode.nowhere` for one at a location.
-  location: u32
+  location: u32 = 0
 }
 
 /// What a shader has to do with the outside.
@@ -44,8 +44,6 @@ const at_location: u32 = 30
 const at_binding: u32 = 33
 const descriptor_set: u32 = 34
 const at_offset: u32 = 35
-
-const u32_type: Pir.Type = Pir.Type(kind = .u32, lanes = 1, open = 0)
 
 // The parts of the module that grow side by side, and the ids given so far.
 struct Writer {
@@ -289,7 +287,7 @@ positional fn push_block(w: &Writer, o: &Outside) {
 
 // A buffer of words. The array of both is one type, and the block of each its own.
 positional fn buffer(w: &Writer, binding: u32, is_first: bool, writes: bool) -> u32 {
-  let array = unique_of(&w, .type_runtime_array, 0, 2, type_id(&w, u32_type), 0, 0)
+  let array = unique_of(&w, .type_runtime_array, 0, 2, type_id(&w, ShaderCode.u32_type), 0, 0)
   if is_first { note_number(&w, array, array_stride, 4) }
   let members = stack([u32; 1])
   members[0] = array
@@ -340,7 +338,7 @@ positional fn chain(w: &Writer, type: u32, base: u32, first: u32, second: u32) -
 
 // The address of the word at the value `index` of a buffer.
 positional fn word_place(w: &Writer, g: &ShaderCode.Graph, base: u32, index: u32) -> u32 {
-  let pointed = pointer(&w, storage_buffer, type_id(&w, u32_type))
+  let pointed = pointer(&w, storage_buffer, type_id(&w, ShaderCode.u32_type))
   let first = member(&w, 0)
   return chain(&w, pointed, base, first, value_id(&w, &g, index))
 }
@@ -357,6 +355,7 @@ positional fn load_from(w: &Writer, g: &ShaderCode.Graph, out: u32, address: u32
 positional fn port_id(w: &Writer, first: u32, n: u32) -> u32 { return w.names.items[u64(first) + n] else 0 }
 
 positional fn node(w: &Writer, g: &ShaderCode.Graph, n: ShaderCode.Node) {
+  let own = n.literal else 0
   match n.what {
     nothing { }
     compute, math {
@@ -370,19 +369,19 @@ positional fn node(w: &Writer, g: &ShaderCode.Graph, n: ShaderCode.Node) {
         more(&w, u16(n.math))
       }
       for k in 0..n.count { more(&w, value_id(&w, &g, ShaderCode.nth(n.arguments, k))) }
-      if n.has_literal { more(&w, n.literal) }
+      if let literal = n.literal { more(&w, literal) }
       close(&w, at)
     }
-    load_input { load_from(&w, &g, n.out, port_id(&w, w.inputs, n.literal)) }
+    load_input { load_from(&w, &g, n.out, port_id(&w, w.inputs, own)) }
     load_push {
-      let chosen = member(&w, n.literal)
+      let chosen = member(&w, own)
       let pointed = pointer(&w, push_constant, type_id(&w, ShaderCode.type_of(&g, n.out)))
       load_from(&w, &g, n.out, chain(&w, pointed, w.push, chosen, 0))
     }
     load_shown { load_from(&w, &g, n.out, word_place(&w, &g, w.shown, n.arguments.x)) }
     load_computed { load_from(&w, &g, n.out, word_place(&w, &g, w.computed, n.arguments.x)) }
     store_word { store_to(&w, &g, word_place(&w, &g, w.computed, n.arguments.x), n.arguments.y) }
-    store_output { store_to(&w, &g, port_id(&w, w.outputs, n.literal), n.arguments.x) }
+    store_output { store_to(&w, &g, port_id(&w, w.outputs, own), n.arguments.x) }
   }
 }
 

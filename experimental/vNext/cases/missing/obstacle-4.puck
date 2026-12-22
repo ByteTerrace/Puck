@@ -1,4 +1,4 @@
-// Missing: Input-dependent return ranges (`R001`). (design/primitives, obstacle 4)
+// Missing: Input-dependent return ranges (`R001`).
 module Obstacle
 struct Wide { high: u128 low: u128 }
 fn sq(a: u128) -> Wide { return Wide(high = a >> 64, low = a) }

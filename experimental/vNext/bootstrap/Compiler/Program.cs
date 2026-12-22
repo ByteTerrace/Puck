@@ -95,6 +95,10 @@ public static class Program {
         puckc uses pieces [<path>...] [--most n]
                                                   Rank small pieces of the intermediate code, two to six operations without names, by the cycles
                                                   that the price model gives all places of one in a tick, on Zen 2; Zen 4 stands beside it.
+        puckc find "<expression>" [--upper] [<path>...] [--most n]
+                                                  List each place whose code is that expression, such as "max(x, y) - min(x, y)", with how often
+                                                  it runs, what it costs on Zen 2 (--upper: Zen 4) and the machine code that it becomes. The
+                                                  letters a to k are constants, the others any values.
         puckc seed                                Write bootstrap/seed/front.code: the machine code of src/compiler, once
                                                   that has made itself again. puckc reads sources with the seed that it was built with, so build it again after.
         puckc ahead                               Compile what every first run needs before its world: the launcher, and the
@@ -199,13 +203,13 @@ public static class Program {
                 case "--product" or "--company" or "--version" or "--version-text" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
                 case "--code" when args[0] == "ask": listing = true; break;
-                case "--upper" when args[0] is "ask" or "prices" or "uses": upper = true; break;
+                case "--upper" when args[0] is "ask" or "prices" or "uses" or "find": upper = true; break;
                 case "--and" when args[0] is "reference" or "ask" or "rename" or "change" or "move": programs.Add(paths = []); break;
                 case "--check" when args[0] == "format": fix = false; break;
                 case "--keep" when args[0] is "prices" or "times": fix = true; break;
                 case "--weave" when args[0] == "prices": weave = true; break;
                 case "--runs" when args[0] == "times" && i + 1 < args.Length: runs = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
-                case "--most" when args[0] == "uses" && i + 1 < args.Length && int.TryParse(args[i + 1], out var rows) && rows > 0: most = rows; i++; break;
+                case "--most" when args[0] is "uses" or "find" && i + 1 < args.Length && int.TryParse(args[i + 1], out var rows) && rows > 0: most = rows; i++; break;
                 case "--json" when args[0] == "check": json = true; break;
                 case "--each" when args[0] == "check": each = true; break;
                 case "--say" when args[0] == "check": say = true; break;
@@ -282,6 +286,24 @@ public static class Program {
             }
             IReadOnlyList<IReadOnlyList<string>> of = paths.Count > 0 ? [paths] : Programs.All(Programs.Home()!);
             return Report(ReferencePages.SayUses(of, paths, what, upper, most, Shelf.Of(output), Console.WriteLine), false);
+        }
+        if (args is ["find", ..] && paths.Count > 0) {
+            var question = paths[0];
+            paths.RemoveAt(0);
+            if (paths.FirstOrDefault(p => !File.Exists(p) && !Directory.Exists(p)) is { } none) {
+                Console.Error.WriteLine($"puckc: path not found: `{none}`");
+                return 2;
+            }
+            if (paths.Count == 0 && Programs.Home() is null) {
+                Console.Error.WriteLine("puckc: find needs a path outside the checkout.");
+                return 2;
+            }
+            try {
+                return Report(ReferencePages.SayFound(paths.Count > 0 ? [paths] : Programs.All(Programs.Home()!), paths, question, upper, most, Shelf.Of(output), Console.WriteLine), false);
+            } catch (FormatException e) {
+                Console.Error.WriteLine($"puckc: {e.Message}. Write one expression of operators, `min`, `max`, `abs`, `clamp`, `if` and conversions such as `i64(x)`, for example \"max(x, y) - min(x, y)\".");
+                return 2;
+            }
         }
         if (args is ["times", ..] && paths.Count == 0) {
             return Programs.Home() is { } at ? Times.Say(at, fix, runs, Console.WriteLine) == 0 ? 0 : 1 : throw new IOException("puckc times must be run inside a Puck vNext checkout");
