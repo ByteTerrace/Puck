@@ -106,6 +106,9 @@ export struct Checked {
   /// What stopped the checker ([Checker.Checked.why]), and the byte of the source where that was.
   why: [u8]
   at: u32
+  /// A line for each item that stopped it: the name, the byte and the reason, with a tab between. With any, [text] has
+  /// the other functions.
+  stops: [u8]
 }
 
 /// Has the checker written in Puck check [file], which was read with its tree and has no mistakes, with [types], the
@@ -125,12 +128,22 @@ export fn check(
   let m = &c.module
   let told = stack(Texts.Writer)
   var is_done = Checker.check(of = &made, tree = &file.tree, types = &types, shown = shown, by = &by)
-  if is_done and length(made.why) == 0 {
+  if is_done {
     // A step takes one line, with a name and a number for each value.
     let rows = u64(m.steps.count) + m.operands.count + m.values.count + m.functions.count
     told.to = room([u8; 65536 + 256 * rows], &c.kept.arena.source) else told.to
     PirText.write(w = &told, of = &m)
     is_done = length(told.to) > 0
+  }
+  let lines = stack(Texts.Writer)
+  lines.to = room([u8; 1 + 256 * u64(c.stops.count)], &c.kept.arena.source) else lines.to
+  for one in c.stops.used() {
+    lines.write(c.names.text(one.name))
+    lines.write("\t")
+    lines.write_u64(c.tree.tokens.token(c.tree.node(one.where).first).start)
+    lines.write("\t")
+    lines.write(one.why)
+    lines.write("\n")
   }
   if not is_done {
     c.kept.arena.close()
@@ -140,6 +153,7 @@ export fn check(
   to.interface = made.interface.used()
   to.why = made.why
   to.at = made.at
+  to.stops = lines.written() else ""
   return place
 }
 

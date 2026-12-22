@@ -1,6 +1,6 @@
 /// The checker: it takes the tree of a module and gives the module as rows of [Pir], before any pass, and the bytes of
-/// its interface. A module that has something it cannot do yet it does not take, and says what stopped it and where. It
-/// takes all of a module or nothing of it.
+/// its interface. An item that has something it cannot do yet it does not take: it says what stopped it and where, and
+/// goes on with the next one. So it gives the functions that it takes, and an interface if it took all.
 ///
 ///     fn half(n: u32 in 1..=100) -> u32 in 0..=50 { return n / 2 }
 ///
@@ -99,7 +99,11 @@ export fn check(
   c.shown = shown
   c.function = nowhere
   module(&c)
-  if c.goes_on() { Faces.write(&c, &of.interface) }
+  let _ = c.is_done(0, false)
+  if c.stops.count == 0 { Faces.write(&c, &of.interface) } else { drop_empty(&c.module) }
+  let first = c.stops.get(0) else Checking.Stop(why = c.why, where = c.where)
+  c.why = first.why
+  c.where = first.where
   if c.kept.full or c.draft.is_full() { c.stop("no room", 0) }
   c.draft.code.room.arena.close()
   of.why = c.why
@@ -118,31 +122,62 @@ positional fn module(c: &Checking.Checking) {
     c.stop("worlds", 0)
     return
   }
-  if c.word(own, 0) != "module" {
-    c.stop(Expressions.not_yet(.Raw), own)
-    return
-  }
-  if c.word(own, 2) == "implements" {
-    c.stop("imports", own)
-    return
-  }
-  c.module.name = c.symbol(c.name(c.word(own, 1)))
+  let is_raw = c.word(own, 0) != "module"
+  if is_raw { c.stop(Expressions.not_yet(.Raw), own) }
+  let _ = c.is_done(0, false)
+  if c.word(own, if is_raw then 3 else 2) == "implements" { c.stop("imports", own) }
+  let _ = c.is_done(0, false)
+  c.module.name = c.symbol(c.name(c.word(own, if is_raw then 2 else 1)))
   var at = c.first(own)
   while at != nowhere and c.goes_on() bound nowhere {
     declare(&c, at)
+    let _ = c.is_done(0, false)
     at = c.after(own, at)
   }
   // The functions of other modules stand behind these.
   let functions = c.functions.count
   Imports.read(&c)
   Structs.all(&c)
-  for k in 0..c.constants.count { if c.goes_on() { constant(&c, k) } }
-  for k in 0..functions { if c.goes_on() { signature(&c, k) } }
+  for k in 0..c.constants.count {
+    constant(&c, k)
+    let _ = c.is_done((c.constants.get(k) else Checking.Constant()).name, true)
+  }
+  for k in 0..functions {
+    signature(&c, k)
+    let one = &c.functions.items[k] else { break }
+    one.is_unsaid = not c.is_done(one.name, true)
+  }
   let to = stack(Edited.Written)
-  for k in 0..functions { if c.goes_on() { function(&c, k, &to) } }
+  for k in 0..functions {
+    let one = c.functions.get(k) else { break }
+    let meanings = c.meanings.count
+    let calls = c.calls.count
+    if not one.is_unsaid { function(&c, k, &to) }
+    if c.is_done(one.name, false) and not one.is_unsaid { continue }
+    c.forget(meanings)
+    c.calls.count = calls
+    // A row without code keeps the place, until `drop_empty`.
+    var row = Pir.begin(of = &c.module)
+    row.name = c.symbol(one.name)
+    c.kept.push(&c.module.functions, row)
+  }
+  // What holds for all functions together is only known where all are.
+  if c.stops.count > 0 { return }
   if c.goes_on() { Recursion.all(&c, functions) }
   if c.goes_on() { Escapes.all(&c) }
   if c.goes_on() { effects(&c, functions) }
+}
+
+// Takes the functions without code out of [of].
+positional fn drop_empty(of: &Pir.Module) {
+  var count: u32 = 0
+  for k in 0..of.functions.count {
+    let one = of.functions.get(k) else { break }
+    if one.regions.count == 0 { continue }
+    let _ = of.functions.set(index = count, item = one)
+    wrap(count += 1)
+  }
+  of.functions.count = count
 }
 
 // The names that the checker gives to values.
@@ -177,6 +212,7 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   if kind == .Import { return }
   if kind != .Constant and kind != .Function and kind != .Struct and kind != .Enum {
     c.stop(Expressions.not_yet(kind), node)
+    if let text = unknown(&c, node) { let _ = c.is_done(c.name(text), true) }
     return
   }
   let is_exported = c.word(node, 0) == "export"
@@ -204,6 +240,16 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   }
 }
 
+// The name of an item of another kind, which stands behind the words that say the kind.
+positional fn unknown(c: &Checking.Checking, node: u32) -> [u8]? {
+  for k in 1..4 {
+    let text = c.word(node, k)
+    if text == "fn" or text == "interface" or text == "type" or text == "cell" or text == "foreign" { continue }
+    if text != "" { return text }
+  }
+  return none
+}
+
 // Whether nothing else that the module declares has the name [text], which the item [node] gives.
 positional fn is_new(c: &Checking.Checking, node: u32, text: [u8]) -> bool {
   let what = c.meaning(c.name(text)).means
@@ -223,6 +269,7 @@ positional fn constant(c: &Checking.Checking, at: u32) {
 // Works out what the function [at] takes and gives.
 positional fn signature(c: &Checking.Checking, at: u32) {
   let own = &c.functions.items[at] else { return }
+  if c.child(own.node, .Where) != nowhere { c.stop("open types", own.node) }
   own.params.at = c.params.count
   var part = c.first(own.node)
   while part != nowhere and c.goes_on() bound nowhere {

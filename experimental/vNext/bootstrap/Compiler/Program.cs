@@ -60,6 +60,7 @@ public static class Program {
                                                   Estimate each `workload` block with inlining and with every call kept separate,
                                                   for the baseline target (Zen 2) or with --upper the upper target (Zen 4),
                                                   and print the difference.
+        puckc both [<Module>|"<reason>"|other]... Run the checker written in Puck beside the one in C# over the compiler's source.
         puckc states [--keep]                     Play every world of the checkout for ten minutes of its time, as fast as it computes,
                                                   and name those that end in another state than spec/states.txt says. --keep writes it.
         puckc times [--keep] [--runs n]           Time each compiler stage on std, the node, and each world, cold and warm,
@@ -338,6 +339,27 @@ public static class Program {
             var condition = others is [var said] ? said : "";
             paths.RemoveAll(others.Contains);
             return FactsTable.Say(paths.Count > 0 ? [paths] : Programs.All(Programs.Home()!), paths.Count == 0, condition, by, upper, most, Shelf.Of(output), Console.WriteLine, s => Console.Error.WriteLine($"puckc: {s}"), d => Report(d, false));
+        }
+        if (args is ["both", ..]) {
+            if (Programs.Home() is not { } at) throw new IOException("puckc both must be run inside a Puck vNext checkout");
+            const string With = "PUCK_BOTH";
+            if (Environment.GetEnvironmentVariable(With) is { Length: > 0 } made) {
+                Front.From = made;
+                return Both.Say(at, args[1..], Console.WriteLine) ? 0 : 1;
+            }
+            // The checker as its source is now, so that nobody makes a seed to see what a change does.
+            var trial = Path.GetTempFileName();
+            try {
+                File.WriteAllBytes(trial, Front.Grown(at));
+                var start = MachineTrials.Itself(typeof(Program).Assembly.Location, args);
+                start.CreateNoWindow = false;
+                start.Environment[With] = trial;
+                using var process = System.Diagnostics.Process.Start(start)!;
+                process.WaitForExit();
+                return process.ExitCode;
+            } finally {
+                File.Delete(trial);
+            }
         }
         if (args is ["states", ..] && paths.Count == 0) {
             return Programs.Home() is { } at ? States.Say(at, fix, Console.WriteLine) ? 0 : 1 : throw new IOException("puckc states must be run inside a Puck vNext checkout");

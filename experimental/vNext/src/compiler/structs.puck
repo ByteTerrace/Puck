@@ -15,8 +15,18 @@ const nowhere: u32 = Pir.nowhere
 
 /// Works out the types of all structs of the module.
 export positional fn all(c: &Checking.Checking) {
-  for k in 0..c.structs.count { if c.goes_on() { known(&c, k) } }
-  for one in c.structs.used() { if one.is_exported and c.goes_on() { shown(&c, one.type, one.node) } }
+  for k in 0..c.structs.count {
+    known(&c, k)
+    if not c.is_done((c.structs.get(k) else Checking.Struct()).name, true) {
+      // Others were begun on the way to what stopped this one, and are asked again.
+      let all = c.structs.used()
+      for i in 0..length(all) { if all[i].type == 0 { all[i].is_begun = false } }
+    }
+  }
+  for one in c.structs.used() {
+    if one.is_exported and one.type != 0 { shown(&c, one.type, one.node) }
+    let _ = c.is_done(0, false)
+  }
 }
 
 positional fn known(c: &Checking.Checking, at: u32) {

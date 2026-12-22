@@ -178,6 +178,7 @@ export struct Function {
   is_exported: bool = false
   is_positional: bool = false
   is_used: bool = false  /// Whether one of another module is among [Pir.Module.externals].
+  is_unsaid: bool = false  /// Whether something stopped the checker in its header.
   effect: Pir.Effect = .pure
   outside: [u8]          /// Why no shader can call it, or nothing.
   calls: Pir.Span = Pir.Span()  /// The functions that it calls, in [Checking.calls].
@@ -218,6 +219,9 @@ export positional struct Flow { goes: Goes from: u32 to: u32 }
 
 /// That the variable with the name [name], or a number of it, was [value] at some time.
 export positional struct Named { name: u32 value: u32 }
+
+/// What stopped the checker in the item [name] of the module, or in the module itself for 0.
+export struct Stop { name: u32 = 0 why: [u8] where: u32 = 0 }
 
 export struct Checking {
   /// Where what lasts as long as the module gets its memory, which holds this struct too. [draft] has another.
@@ -272,6 +276,7 @@ export struct Checking {
   tries: bool
   why: [u8]                      /// What stopped the checker, or nothing.
   where: u32                     /// The node where that was.
+  stops: Lists.List(Stop)        /// What stopped it in items that it went past.
 }
 
 /// The numbers of the names that the checker gives by itself.
@@ -285,6 +290,17 @@ export positional fn stop(c: &Checking, why: [u8], at: u32) {
   if length(c.why) > 0 { return }
   c.why = why
   c.where = at
+}
+
+/// Whether nothing stopped the checker in the item [name]. If something did, it is noted, and the checker goes on with
+/// the next item. With [is_gone] whoever uses the name is stopped for the same reason.
+export positional fn is_done(c: &Checking, name: u32, is_gone: bool) -> bool {
+  if length(c.why) == 0 { return true }
+  let stop = Stop(name = name, why = c.why, where = c.where)
+  c.kept.push(&c.stops, stop)
+  c.why = ""
+  if is_gone { c.mean(name, .later, c.name(stop.why)) }
+  return false
 }
 
 /// Stops the checker since a list or a table has no more room.

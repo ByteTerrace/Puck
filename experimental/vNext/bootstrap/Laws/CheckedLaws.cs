@@ -94,7 +94,7 @@ static class CheckedLaws {
             var name = tree.Root.Nodes is [var module, ..] ? Checker.NameOf(module, 1) : null;
             var imports = tree.Root.Nodes is [var it, ..] ? Checker.ImportsOf(it).Select(i => i.Name).ToList() : [];
             var others = imports.Count == 0 ? [] : (imports.All(standard.Value.Modules.ContainsKey) ? standard.Value : All()).Modules.Values.Select(m => m.Interface).Where(i => i.Module != name).ToList();
-            var (pir, face, why, at) = Front.Checked(tree, others);
+            var (pir, face, why, at, _) = Front.Checked(tree, others);
             if (why is not null) {
                 stops.Add((folder, why, $"{source.Path}:{source.Position(Math.Min(at, source.Text.Length)).Line}"));
                 return;
@@ -107,7 +107,7 @@ static class CheckedLaws {
         foreach (var source in beside) {
             using var tree = Front.Parse(source, new Diagnostics());
             var name = Checker.NameOf(tree.Root.Nodes[0], 1)!;
-            var (pir, face, why, at) = Front.Checked(tree, [.. made.Modules.Values.Select(m => m.Interface).Where(i => i.Module != name)]);
+            var (pir, face, why, at, _) = Front.Checked(tree, [.. made.Modules.Values.Select(m => m.Interface).Where(i => i.Module != name)]);
             if (why is null) Compare(source, made, name, pir, face);
             else wrong.Add($"{source.Path}:{source.Position(Math.Min(at, source.Text.Length)).Line}: {why}");
         }
