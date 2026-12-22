@@ -5,7 +5,7 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 // Reference interpreter for PIR's GPU subset (spec/pir.md §3), returning one May interval per lane.
-// Integer operations reuse Interpreter.Evaluate so CPU and GPU back ends share one reference; floating-point
+// Integer operations reuse Pir.Interpreter.Evaluate so CPU and GPU back ends share one reference; floating-point
 // operations use Vulkan's precision intervals. Unknown branch conditions merge both paths.
 public sealed class GpuMeaning(Module module) {
     readonly Dictionary<string, Function> functions = module.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
@@ -114,7 +114,7 @@ public sealed class GpuMeaning(Module module) {
         Arith.Rem or Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr => throw new NotSupportedException($"{op} on float32"),
     };
 
-    static May[] Whole(Instr i, Func<Value, BigInteger[]> operand) => [.. Interpreter.Evaluate(i, operand)[0].Select(May.Of)];
+    static May[] Whole(Instr i, Func<Value, BigInteger[]> operand) => [.. (Interpreter.Evaluate(i, operand) ?? throw new Refusal("FIX06", $"`{i.Defines.First()}` has no value for these operands"))[0].Select(May.Of)];
 
     // Projects a vector instruction to its scalar element types for lane-wise evaluation.
     static Instr Lane(Instr i) {

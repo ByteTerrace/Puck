@@ -87,7 +87,7 @@ public static unsafe partial class NodeLaws {
                 var room = (int)(block.Size + 7) / 8 * 8;
                 var memory = new byte[room + 40];
                 world.Layouts[block.Layout].Defaults.CopyTo(memory, 0);
-                var play = new Pir.Interpreter(module, memory);
+                var play = new Interpreter(module, memory);
                 for (ulong t = 1; t <= at.Tick; t++) {
                     TickEnv(memory.AsSpan(room), of.World, block.Key, t);
                     if (t == 1) play.Call("begin", [0], [room]);
