@@ -42,6 +42,7 @@ public static class Runner {
         new("why/rebound", WhyLaws.Rebound),
         new("why/waiting", WhyLaws.Waiting),
         new("front/one-lane", OneLaneLaws.Check),
+        new("layout/written", LayoutLaws.Written, LayoutLaws.Written, Alone: true),  // both layout writers over the tree and drawn types; alone, since it hears every layout that the process writes
         new("compiler/cycles", CycleLaws.Check, CycleLaws.Check, Alone: true),  // 400 drawn call graphs and one of 20,000 functions, in Puck and in C#; alone, since it says how long each takes
         new("front/formulas", FormulaLaws.Formulas, seed => FormulaLaws.Check(seed, 40), Within: 180),
         new("front/formulas-wide", FormulaLaws.Wide, seed => FormulaLaws.Check(seed, 10, 192), Within: 180),

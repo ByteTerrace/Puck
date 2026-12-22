@@ -342,7 +342,13 @@ public sealed class LayoutDescriptor {
     /// <summary>Gets the default image encoded as nonzero byte runs, maximal within each plain or repeated region.</summary>
     public IReadOnlyList<DefaultRun> DefaultRuns => LayoutCodec.Runs(Root, Rule, Defaults);
 
-    public byte[] Encode() => LayoutCodec.Encode(Rule, Root, Size, Align, Defaults);
+    public byte[] Encode() {
+        var bytes = LayoutCodec.Encode(Rule, Root, Size, Align, Defaults);
+        Heard?.Invoke(this, bytes);
+        return bytes;
+    }
+    /// <summary>Hears each descriptor that is written, for the law that compares this writer with the one in Puck. It may be called by many threads at once.</summary>
+    public static Action<LayoutDescriptor, byte[]>? Heard { get; set; }
     public Digest Hash => Digest.Of(Encode());
     public static LayoutDescriptor Decode(ReadOnlySpan<byte> bytes) => LayoutCodec.Decode(bytes);
 

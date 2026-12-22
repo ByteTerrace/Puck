@@ -34,7 +34,7 @@ is the way in: the caller supplies the buffers.
 
 The rest of the compiler is C# and cannot compile those modules before it can read
 them. So `puckc` is built with a seed, [`front.pir`](../../src/compiler/seed/front.pir):
-the PIR of the four modules as the compiler before made it. [Front.cs](Front/Front.cs)
+the PIR of those modules as the compiler before made it. [Front.cs](Front/Front.cs)
 turns the seed into machine code for the processor at hand at the first use and keeps
 that code in the user's own data, so that later processes start with it.
 
@@ -45,6 +45,11 @@ seed's machine code asks it too, before that code stands. So `puckc seed` writes
 second file, [`front.cycles`](../../src/compiler/seed/front.cycles): the answers for
 the seed's own functions, as the compiler before found them. The start is answered
 from that file and from nothing else.
+
+[LayoutWriter](../../src/compiler/layout_writer.puck), another of them, writes the descriptor
+of a layout, by the sizes in [Measures](../../src/std/measures.puck) that the node opens it with.
+`puckc` still takes its descriptors from [Layout.cs](../Formats/Layout.cs), and the law
+`layout/written` compares the two.
 
 After a change under `src/compiler`, run `puckc seed` and build again. The old seed
 reads the new sources, so a new word of the language takes two steps: accept both

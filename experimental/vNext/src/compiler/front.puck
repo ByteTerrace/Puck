@@ -17,6 +17,7 @@ import Grammar
 import Form
 import Numbers
 import Cycles
+import LayoutWriter
 import Said
 import ToldWords
 import ToldGrammar
@@ -241,4 +242,36 @@ export fn cycles(t: ptr) -> i64 {
     return -2
   }
   return i64(count)
+}
+
+/// Writes a layout descriptor for the part of the compiler that is not yet written in Puck (`LayoutWriter.write`). The
+/// table at `t`: 0 the bytes of the draft, 4 its types, 8 the bytes of the default image, 12 the room for the
+/// descriptor, 16 the slots and 20 the rule (all `u32`), then one address each: 24 the draft, 32 the image, 40 the
+/// descriptor, 48 `LayoutWriter.Known`, 56 a `u32` and 64 `LayoutWriter.Level` for each type, and 72 the slots (`u64`).
+/// Returns the bytes that the descriptor takes, which can be more than its room and is then cut there, -1 for a table
+/// that asks for too much, or -2 where the draft says no layout.
+export fn layout(t: ptr) -> i64 {
+  let draft = load(u32, t)
+  let types = load(u32, t + 4)
+  let image = load(u32, t + 8)
+  let written = load(u32, t + 12)
+  let slotted = load(u32, t + 16)
+  if types > LayoutWriter.most_types or slotted > 2 * LayoutWriter.most_types { return -1 }
+  if draft > greatest(i32) or image > greatest(i32) or written > greatest(i32) { return -1 }
+  let room = stack(LayoutWriter.Room)
+  room.known = view_from_pointer(&[LayoutWriter.Known], load(ptr, t + 48), types)
+  room.index = view_from_pointer(&[u32], load(ptr, t + 56), types)
+  room.levels = view_from_pointer(&[LayoutWriter.Level], load(ptr, t + 64), types)
+  room.slots = view_from_pointer(&[u64], load(ptr, t + 72), slotted)
+  let bytes = LayoutWriter.write(
+    rule = load(u32, t + 20),
+    count = types,
+    draft = view_from_pointer([u8], load(ptr, t + 24), draft),
+    image = view_from_pointer([u8], load(ptr, t + 32), image),
+    room = &room,
+    out = view_from_pointer(&[u8], load(ptr, t + 40), written),
+  ) else {
+    return -2
+  }
+  return wrap(i64(bytes))
 }

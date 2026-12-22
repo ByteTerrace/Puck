@@ -14,7 +14,7 @@ namespace Puck.Compiler;
 /// </summary>
 public static unsafe class Front {
     /// <summary>The functions of <c>src/compiler/front.puck</c> that this class calls.</summary>
-    static readonly string[] Called = ["read", "keyword", "numbers", "tally", "cycles"];
+    static readonly string[] Called = ["read", "keyword", "numbers", "tally", "cycles", "layout"];
     /// <summary>The codes of <c>Words.DiagCode</c>, by their number.</summary>
     static readonly string[] Codes = ["L001", "L002", "L003", "L004", "L005", "L006", "L007", "L008", "L009", "L010", "L011", "S001", "S002", "S003", "S004", "S005", "S006", "S007", "S008", "S010"];
     /// <summary>What <c>Front.read</c> holds of each list of mistakes and of misspelt keywords.</summary>
@@ -35,7 +35,7 @@ public static unsafe class Front {
     /// <summary>The seed that this compiler was built with.</summary>
     public static string Seed { get; } = Seeded();
 
-    sealed record Made(Mapped Code, nint Read, string[] Keywords, uint[] Roles, nint Numbers, nint Tally, nint Cycles);
+    sealed record Made(Mapped Code, nint Read, string[] Keywords, uint[] Roles, nint Numbers, nint Tally, nint Cycles, nint Layout);
 
     static readonly Lazy<Made> made = new(() => {
         if (!(Avx2.IsSupported && Bmi2.X64.IsSupported && Fma.IsSupported && Lzcnt.X64.IsSupported)) {
@@ -58,11 +58,11 @@ public static unsafe class Front {
             words.Add(Encoding.ASCII.GetString(room, (int)length));
             roles.Add(*(uint*)(room + 16));
         }
-        return new Made(code, code.Base + at[0], [.. words], [.. roles], at[2] < 0 ? 0 : code.Base + at[2], at[3] < 0 ? 0 : code.Base + at[3], at[4] < 0 ? 0 : code.Base + at[4]);
+        return new Made(code, code.Base + at[0], [.. words], [.. roles], at[2] < 0 ? 0 : code.Base + at[2], at[3] < 0 ? 0 : code.Base + at[3], at[4] < 0 ? 0 : code.Base + at[4], at[5] < 0 ? 0 : code.Base + at[5]);
     });
 
     /// <summary>What begins the file of kept machine code, and changes with its form.</summary>
-    static ReadOnlySpan<byte> Mark => "puck front 3\n"u8;
+    static ReadOnlySpan<byte> Mark => "puck front 4\n"u8;
 
     /// <summary>
     /// Where this compiler keeps the machine code of its front end between processes, in the user's own data beside the copy of puckc that
@@ -224,6 +224,42 @@ public static unsafe class Front {
             return numbers;
         } finally {
             NativeMemory.Free(memory);
+        }
+    }
+
+    // ---- layouts
+
+    /// <summary>The bytes of a <c>LayoutWriter.Known</c> and of a <c>LayoutWriter.Level</c>, and those of the table that goes in.</summary>
+    const int LayoutKnown = 36, LayoutLevel = 12, LayoutTable = 80;
+
+    /// <summary>The descriptor of <paramref name="root"/> with the default image <paramref name="image"/>, by <c>src/compiler/layout_writer.puck</c>.</summary>
+    public static byte[] Layout(LayoutRule rule, StructType root, ReadOnlySpan<byte> image) {
+        if (made.Value.Layout == 0) {
+            throw new InvalidOperationException("this puckc was built with a seed from before src/compiler/layout_writer.puck: run `puckc seed` and build again");
+        }
+        var (draft, types) = LayoutDraft.Of(root);
+        // The map is full at three quarters.
+        var slots = (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)types * 4 / 3 + 1);
+        // Most default images are short in runs. The writer says how much a longer one takes.
+        for (var room = draft.Length + 1024; ;) {
+            long drafted = LayoutTable, imaged = drafted + draft.Length + 7 & ~7, written = imaged + image.Length + 7 & ~7, known = written + room + 7 & ~7;
+            long indexed = known + (long)LayoutKnown * types, levels = indexed + 4L * types, slotted = levels + (long)LayoutLevel * types + 7 & ~7;
+            var memory = (byte*)NativeMemory.AllocZeroed((nuint)(slotted + 8L * slots));
+            try {
+                draft.CopyTo(new Span<byte>(memory + drafted, draft.Length));
+                image.CopyTo(new Span<byte>(memory + imaged, image.Length));
+                var numbers = (uint*)memory;
+                (numbers[0], numbers[1], numbers[2], numbers[3], numbers[4], numbers[5]) = ((uint)draft.Length, (uint)types, (uint)image.Length, (uint)room, (uint)slots, (uint)rule);
+                var places = (nint*)(memory + 24);
+                (places[0], places[1], places[2], places[3]) = ((nint)(memory + drafted), (nint)(memory + imaged), (nint)(memory + written), (nint)(memory + known));
+                (places[4], places[5], places[6]) = ((nint)(memory + indexed), (nint)(memory + levels), (nint)(memory + slotted));
+                var bytes = ((delegate* unmanaged<nint, long>)made.Value.Layout)((nint)memory);
+                if (bytes < 0) throw new InvalidOperationException($"the layout writer refused `{root}` with {types:N0} types and {image.Length:N0} bytes (it answered {bytes})");
+                if (bytes <= room) return new ReadOnlySpan<byte>(memory + written, (int)bytes).ToArray();
+                room = checked((int)bytes);
+            } finally {
+                NativeMemory.Free(memory);
+            }
         }
     }
 

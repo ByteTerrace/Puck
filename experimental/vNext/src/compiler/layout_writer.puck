@@ -1,0 +1,395 @@
+/// Writes layout descriptors (`spec/layout.md` §4): finds where each member lies, gives each distinct type one record,
+/// and says the default image in runs.
+///
+/// What goes in is a draft: the type records as the descriptor has them, children before parents, but with a record for
+/// each place where a type stands if its author likes, and with anything at all in the four bytes of an offset. So the
+/// records of a descriptor are a draft of it, and a descriptor is canonical if its draft gives the same bytes.
+module LayoutWriter
+import Maps
+import Measures
+import Reader
+import Views
+
+// The kinds of type records that are no plain number.
+const vector: u32 = 16
+const array: u32 = 17
+const record: u32 = 18
+const pool: u32 = 19
+const handle: u32 = 20
+const named: u32 = 24
+const bounded: u32 = 26
+const factual: u32 = 27
+// In place of a type, says that a variant holds nothing.
+const nothing: u32 = greatest(u32)
+// The bytes before the first type record.
+const head: u32 = 32
+// Rule 1 is that of a state, and 2 that of a block for the graphics card.
+const gpu_rule: u32 = 2
+// Set in the length of a run that stands more than once.
+const often: u32 = 1 << 31
+
+/// The most types of a draft.
+export const most_types: u32 = 1 << 24
+
+/// What the writer keeps of each type that it wrote: its record in the descriptor, what it takes, and for a struct
+/// where its members begin.
+export struct Known {
+  at: u32
+  end: u32
+  bytes: u32
+  align: u32
+  kind: u32
+  of: u32              /// the element of an array
+  count: u32           /// the members of a struct, or the elements of an array
+  members: u32         /// the byte of the descriptor at which the members of a struct begin
+  makes: bool          /// whether a pool lies in it
+}
+
+/// A struct on the way down to the arrays in a block: the byte of the descriptor at which the next member begins, how
+/// many are still to come, and the byte of the block at which the struct lies.
+export struct Level { next: u32 left: u32 at: u32 }
+
+/// The memory that `write` takes from its caller: a `Known`, an index and a level for each type of the draft, and the
+/// slots of a map that holds a number for each, all of them zero.
+export struct Room {
+  known: &[Known]
+  index: &[u32]
+  levels: &[Level]
+  slots: &[u64]
+}
+
+// The descriptor as it grows. What lies past its end is counted and not written, so that the caller learns how much
+// room it takes.
+struct Out { to: &[u8] used: u64 }
+
+fn put(o: &Out, bytes: [u8]) {
+  let to = o.to
+  let end = wrap(o.used + length(bytes))
+  if let part = &to[o.used..end] { Views.copy(to = part, from = bytes) }
+  o.used = end
+}
+
+fn put_word(o: &Out, n: u32) {
+  let bytes = stack([u8; 4])
+  store(u32, bytes, n)
+  put(o = &o, bytes = bytes)
+}
+
+// Moves `count` bytes from the draft to the descriptor.
+fn carry(o: &Out, r: &Reader.Cursor, count: u64) { put(o = &o, bytes = Reader.take(r = &r, count = count)) }
+
+// Moves a 16-bit count to the descriptor and returns it.
+fn carry_half(o: &Out, r: &Reader.Cursor) -> u32 in 0..=65535 {
+  let bytes = Reader.take(r = &r, count = 2)
+  put(o = &o, bytes = bytes)
+  let n = load(u16, bytes) else { return 0 }
+  return n
+}
+
+fn carry_word(o: &Out, r: &Reader.Cursor) -> u32 {
+  let n = Reader.word(r = &r)
+  put_word(o = &o, n = n)
+  return n
+}
+
+fn carry_string(o: &Out, r: &Reader.Cursor) { carry(o = &o, r = &r, count = carry_half(o = &o, r = &r)) }
+
+fn carry_strings(o: &Out, r: &Reader.Cursor) {
+  for i in 0..carry_half(o = &o, r = &r) { carry_string(o = &o, r = &r) }
+}
+
+// Moves what something begins as: nothing where all of it is zero.
+fn carry_start(o: &Out, r: &Reader.Cursor) {
+  let start = Reader.take(r = &r, count = Reader.word(r = &r))
+  if Views.is_zero(of = start) {
+    put_word(o = &o, n = 0)
+    return
+  }
+  put_word(o = &o, n = wrap(u32(length(start))))
+  put(o = &o, bytes = start)
+}
+
+// Writes the place of the type that the draft names next, and returns it, or `none` where that is no earlier type.
+fn carry_type(o: &Out, r: &Reader.Cursor, index: [u32], before: u32) -> u32? {
+  let said = Reader.word(r = &r)
+  if said >= before { return none }
+  let place = index[said] else { return none }
+  put_word(o = &o, n = place)
+  return place
+}
+
+fn extent(of: Known) -> Measures.Extent? {
+  let bytes: u32 in 0..=Measures.most = of.bytes else { return none }
+  let align: u32 in 1..=Measures.most_align = of.align else { return none }
+  return Measures.Extent(bytes = bytes, align = align)
+}
+
+fn take(into: &Known, all: Measures.Extent) {
+  into.bytes = all.bytes
+  into.align = all.align
+}
+
+// Writes record `i` of the draft and says in `one` what it takes. Returns `false` for a record that no layout has.
+fn one_type(o: &Out, r: &Reader.Cursor, room: &Room, i: u32, gpu: bool, one: &Known) -> bool {
+  let known = room.known
+  let index = room.index
+  let tag = Reader.word(r = &r)
+  put_word(o = &o, n = tag)
+  let kind = tag & 255
+  one.kind = if kind == factual then record else kind
+  one.of = 0
+  one.count = 0
+  one.members = 0
+  one.makes = false
+  if kind == bounded {
+    let all = Measures.number(kind = tag >> 8) else { return false }
+    carry(o = &o, r = &r, count = 2 * all.bytes)
+    take(into = &one, all = all)
+    return true
+  }
+  if kind == vector or kind == array or kind == pool {
+    one.of = carry_type(o = &o, r = &r, index = index, before = i) else { return false }
+    one.count = carry_word(o = &o, r = &r)
+    let of = known[one.of] else { return false }
+    let part = extent(of = of) else { return false }
+    if kind == vector {
+      let all = Measures.vector(lane = part, lanes = one.count, gpu = gpu) else { return false }
+      take(into = &one, all = all)
+      return true
+    }
+    if kind == array {
+      let all = Measures.array(of = part, count = one.count) else { return false }
+      take(into = &one, all = all)
+      one.makes = of.makes
+      return true
+    }
+    carry_start(o = &o, r = &r)
+    let all = Measures.pool(of = part, slots = one.count, makes = of.makes) else { return false }
+    take(into = &one, all = all.all)
+    one.makes = true
+    return true
+  }
+  if kind == handle {
+    carry_string(o = &o, r = &r)
+    carry(o = &o, r = &r, count = 4)
+    one.bytes = Measures.handle_bytes
+    one.align = 8
+    return true
+  }
+  if kind == record or kind == factual {
+    let members = stack(Measures.Extent)
+    one.count = carry_word(o = &o, r = &r)
+    one.members = o.used else { return false }
+    for k in 0..one.count {
+      carry_string(o = &o, r = &r)
+      carry_string(o = &o, r = &r)
+      let place = carry_type(o = &o, r = &r, index = index, before = i) else { return false }
+      let of = known[place] else { return false }
+      let part = extent(of = of) else { return false }
+      let at = Measures.place(into = &members, part = part) else { return false }
+      Reader.skip(r = &r, count = 4)
+      put_word(o = &o, n = at)
+      carry_strings(o = &o, r = &r)
+      one.makes = one.makes or of.makes
+    }
+    carry_strings(o = &o, r = &r)
+    if kind == factual {
+      for k in 0..carry_half(o = &o, r = &r) {
+        carry(o = &o, r = &r, count = 16)
+        for t in 0..carry_half(o = &o, r = &r) { carry(o = &o, r = &r, count = 16) }
+      }
+    }
+    let all = Measures.closed(members = members) else { return false }
+    take(into = &one, all = all)
+    return true
+  }
+  if kind == named { return enum_type(o = &o, r = &r, known = known, index = index, i = i, one = &one) }
+  let all = Measures.number(kind = kind) else { return false }
+  take(into = &one, all = all)
+  return true
+}
+
+fn enum_type(o: &Out, r: &Reader.Cursor, known: [Known], index: [u32], i: u32, one: &Known) -> bool {
+  let number = carry_type(o = &o, r = &r, index = index, before = i) else { return false }
+  let under = known[number] else { return false }
+  let form = carry_word(o = &o, r = &r)
+  let held = stack(Measures.Extent)
+  var holds = false
+  for list in 0..2 {
+    for k in 0..carry_word(o = &o, r = &r) {
+      if r.cut { return false }
+      carry_string(o = &o, r = &r)
+      carry(o = &o, r = &r, count = 8)
+      carry_strings(o = &o, r = &r)
+      if form < 2 { continue }
+      let what = load(u32, r.rest) else { return false }
+      if what == nothing {
+        carry(o = &o, r = &r, count = 4)
+      } else {
+        let place = carry_type(o = &o, r = &r, index = index, before = i) else { return false }
+        let of = known[place] else { return false }
+        let part = extent(of = of) else { return false }
+        carry(o = &o, r = &r, count = 4)
+        carry_start(o = &o, r = &r)
+        if list == 0 {
+          holds = true
+          held.bytes = max(held.bytes, part.bytes)
+          held.align = max(held.align, part.align)
+        }
+      }
+      carry_strings(o = &o, r = &r)
+    }
+  }
+  if not holds {
+    one.bytes = under.bytes
+    one.align = under.align
+    return true
+  }
+  let all = Measures.tagged(held = held) else { return false }
+  take(into = &one, all = all.all)
+  return under.bytes == 1
+}
+
+/// Writes the descriptor of the type that the last of the `count` records of `draft` says, under `rule`, whose value
+/// `image` is the default. Returns the bytes that the descriptor takes, of which `out` holds as many as it has room
+/// for, or `none` where the draft says no layout or `room` is short. `out` has at least 32 bytes more than the draft.
+export fn write(rule: u32, count: u32, draft: [u8], image: [u8], room: &Room, out: &[u8]) -> u64? {
+  let known = room.known
+  let index = room.index
+  if count == 0 or count > most_types or length(known) < count or length(index) < count { return none }
+  if length(out) < length(draft) + head { return none }
+  let map = stack(Maps.Map)
+  map.slots = room.slots
+  let r = stack(Reader.Cursor)
+  Reader.open(r = &r, from = draft)
+  let o = stack(Out)
+  o.to = out
+  o.used = head
+  var types: u32 = 0
+  for i in 0..count {
+    let start: u32 = o.used else { return none }
+    let one = &known[types] else { return none }
+    if not one_type(o = &o, r = &r, room = &room, i = i, gpu = rule == gpu_rule, one = &one) or r.cut { return none }
+    one.at = start
+    one.end = o.used else { return none }
+    // One type is another if their records are the same bytes, since these name the types in them by their places.
+    let text = out[start..o.used] else { return none }
+    let hash = Maps.hash_text(text = text)
+    if let place = Maps.find(
+      of = &map,
+      hash = hash,
+      same = (n) { is_record(known = known, out = out, n = n, text = text) },
+    ) {
+      index[i] = place
+      o.used = start
+      continue
+    }
+    index[i] = types
+    if not Maps.insert(into = &map, hash = hash, number = min(types, Maps.most)) { return none }
+    types = wrap(types + 1)
+  }
+  if length(r.rest) != 0 { return none }
+  let root = index[count - 1]
+  let all = known[root] else { return none }
+  if all.kind != record or root != wrap(types - 1) or all.bytes != length(image) { return none }
+  let runs = runs_of(o = &o, known = known, levels = room.levels, root = root, image = image, out = out) else {
+    return none
+  }
+  let top = &out[0..head] else { return none }
+  store(u64, top[0..], 0x0259414c4b435550)       // PUCKLAY, version 2
+  store(u32, top[8..], rule)
+  store(u32, top[12..], all.bytes)
+  store(u32, top[16..], all.align)
+  store(u32, top[20..], types)
+  store(u32, top[24..], root)
+  store(u32, top[28..], runs)
+  return o.used
+}
+
+fn is_record(known: [Known], out: [u8], n: u32, text: [u8]) -> bool {
+  let one = known[n] else { return false }
+  let bytes = out[one.at..one.end] else { return false }
+  return Views.equal(a = bytes, b = text)
+}
+
+// Writes the bytes of `image` that are not zero in runs. The structs are walked down to the arrays: one whose elements
+// are all the same says the runs of the first, and how often. Arrays in an element stay as they are.
+fn runs_of(o: &Out, known: [Known], levels: &[Level], root: u32, image: [u8], out: [u8]) -> u32? {
+  let whole = known[root] else { return none }
+  let first = &levels[0] else { return none }
+  first.next = whole.members
+  first.left = whole.count
+  first.at = 0
+  var depth: u32 = 0
+  var runs: u32 = 0
+  var done: u64 = 0
+  let records = out[0..o.used] else { return none }
+  while true bound greatest(u32) else { return none } {
+    let level = &levels[depth] else { return none }
+    if level.left == 0 {
+      if depth == 0 { break }
+      depth -= 1
+      continue
+    }
+    level.left -= 1
+    let r = stack(Reader.Cursor)
+    let rest = records[level.next..] else { return none }
+    Reader.open(r = &r, from = rest)
+    Reader.skip_string(r = &r)
+    Reader.skip_string(r = &r)
+    let type = Reader.word(r = &r)
+    let at = wrap(level.at + Reader.word(r = &r))
+    for k in 0..Reader.half(r = &r) { Reader.skip_string(r = &r) }
+    level.next = wrap(level.next + (length(rest) - length(r.rest)))
+    let one = known[type] else { return none }
+    if one.kind == record {
+      depth = wrap(depth + 1)
+      let next = &levels[depth] else { return none }
+      next.next = one.members
+      next.left = one.count
+      next.at = at
+      continue
+    }
+    if one.kind != array or one.bytes == 0 { continue }
+    // The element of an array of arrays is that of the innermost.
+    var of = known[one.of] else { return none }
+    while of.kind == array bound most_types else { return none } { of = known[of.of] else { return none } }
+    let part = extent(of = of) else { return none }
+    let step = Measures.stride(of = part)
+    if step == 0 or step == one.bytes { continue }
+    let value = image[at..u64(at) + one.bytes] else { return none }
+    let element = value[0..step] else { return none }
+    let later = value[step..] else { return none }
+    let earlier = value[0..one.bytes - step] else { return none }
+    if Views.is_zero(of = element) or not Views.equal(a = later, b = earlier) { continue }
+    runs = wrap(runs + plain(o = &o, image = image, from = done, to = at, count = 1, step = 0))
+    runs = wrap(runs
+        + plain(o = &o, image = image, from = at, to = u64(at) + step, count = one.bytes / step, step = step))
+    done = u64(at) + one.bytes
+  }
+  return wrap(runs + plain(o = &o, image = image, from = done, to = length(image), count = 1, step = 0))
+}
+
+// Writes the runs between two places of the image, and returns how many there are.
+fn plain(o: &Out, image: [u8], from: u64, to: u64, count: u32, step: u32) -> u32 {
+  let part = image[from..to] else { return 0 }
+  var runs: u32 = 0
+  var start: u64 = 0
+  for i in 0..length(part) + 1 bound greatest(u32) else { return runs } {
+    let byte: u8 = part[i] else 0
+    if byte != 0 { continue }
+    if start < i {
+      let run = part[start..i] else { return runs }
+      put_word(o = &o, n = wrap(u32(from + start)))
+      put_word(o = &o, n = wrap(u32(length(run))) | (if step == 0 then 0 else often))
+      if step != 0 {
+        put_word(o = &o, n = count)
+        put_word(o = &o, n = step)
+      }
+      put(o = &o, bytes = run)
+      runs = wrap(runs + 1)
+    }
+    start = i + 1
+  }
+  return runs
+}
