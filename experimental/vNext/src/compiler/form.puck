@@ -1,6 +1,7 @@
 /// Formats a Puck syntax tree produced by `Words.scan` and `Grammar.parse` into canonical text with 120-column Unicode
 /// scalar width (Wadler-Lindig layout matching `bootstrap/Compiler/Front/Formatter.cs`).
 module Form
+import Utf8
 import Views
 import Words
 import Grammar
@@ -153,7 +154,7 @@ const max_emit_items: u32 = 8192
 positional fn to_i32(x: u32) -> i32 { return if x <= 2147483647 then i32(x) else 2147483647 }
 positional fn to_u32(x: i32) -> u32 { return if x >= 0 then u32(x) else 0 }
 positional fn eq(a: [u8], b: [u8]) -> bool { return Views.equal(a = a, b = b) }
-positional fn cols(bytes: [u8]) -> u32 { return Words.utf8_columns(bytes = bytes) }
+positional fn cols(bytes: [u8]) -> u32 { return Utf8.count(bytes = bytes) }
 positional fn end_tok() -> Words.Token {
   return Words.Token(
     kind = .End,

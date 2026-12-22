@@ -197,6 +197,12 @@ static unsafe class MemoryLaws {
 
     /// <summary>The functions of <see cref="Entered"/> as machine code, with <paramref name="plant"/> in the source of a module of std where it is given.</summary>
     static Native Made((string File, string Was, string Is)? plant = null) {
+        (var native, names) = Made(Entered, Names, plant);
+        return native;
+    }
+
+    /// <summary>The functions <paramref name="called"/> of the module <c>Try</c> in <paramref name="entered"/> as machine code, and their full names.</summary>
+    internal static (Native Native, Dictionary<string, string> Names) Made(string entered, string[] called, (string File, string Was, string Is)? plant) {
         var std = Directory.GetFiles(Path.Combine(Paths.Root, "src", "std"), "*.puck", SearchOption.AllDirectories).Order(StringComparer.Ordinal).Select(f => {
             var text = File.ReadAllText(f);
             if (plant is var (file, was, with) && Path.GetFileName(f) == file) {
@@ -205,28 +211,29 @@ static unsafe class MemoryLaws {
             }
             return new Source(f, text);
         });
-        var made = new Session().Compile([new Source("entered.puck", Entered), .. std], false);
+        var made = new Session().Compile([new Source("entered.puck", entered), .. std], false);
         Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics.Take(5)));
-        var entered = made.Modules["Try"].Pir!;
-        string Full(string name) => entered.Functions.First(f => f.Name == name || f.Name.EndsWith("." + name, StringComparison.Ordinal)).Name;
-        var native = Native.Enter([entered, .. made.Modules.Values.Where(m => m.Name != "Try" && m.Pir is not null).Select(m => m.Pir!)], [.. Names.Select(Full)]);
-        names = Names.ToDictionary(n => n, Full);
-        return native;
+        var tried = made.Modules["Try"].Pir!;
+        string Full(string name) => tried.Functions.First(f => f.Name == name || f.Name.EndsWith("." + name, StringComparison.Ordinal)).Name;
+        var native = Native.Enter([tried, .. made.Modules.Values.Where(m => m.Name != "Try" && m.Pir is not null).Select(m => m.Pir!)], [.. called.Select(Full)]);
+        return (native, called.ToDictionary(n => n, Full));
     }
 
     [ThreadStatic] static Dictionary<string, string>? names;
     static long Call(Native native, string name, params long[] a) => native.Call(names![name], a);
 
     /// <summary>A <c>Pages.System</c> of the system at hand, in memory that the caller frees.</summary>
-    static nint System(Native native) {
+    static nint System(Native native) => System((name, a) => Call(native, name, a));
+
+    internal static nint System(Func<string, long[], long> call) {
         var system = (nint)NativeMemory.AllocZeroed(64);
         long kind;
         if (OperatingSystem.IsWindows()) {
             var kernel = NativeLibrary.Load("kernel32.dll");
-            kind = Call(native, "windows", system, NativeLibrary.GetExport(kernel, "VirtualAlloc"), NativeLibrary.GetExport(kernel, "VirtualFree"));
+            kind = call("windows", [system, NativeLibrary.GetExport(kernel, "VirtualAlloc"), NativeLibrary.GetExport(kernel, "VirtualFree")]);
         } else {
             var libc = NativeLibrary.Load("libc.so.6");
-            kind = Call(native, "linux", system, NativeLibrary.GetExport(libc, "mmap"), NativeLibrary.GetExport(libc, "mprotect"), NativeLibrary.GetExport(libc, "madvise"), NativeLibrary.GetExport(libc, "munmap"));
+            kind = call("linux", [system, NativeLibrary.GetExport(libc, "mmap"), NativeLibrary.GetExport(libc, "mprotect"), NativeLibrary.GetExport(libc, "madvise"), NativeLibrary.GetExport(libc, "munmap")]);
         }
         Assert.True(kind == (OperatingSystem.IsWindows() ? 1 : 2), $"the system is not taken: kind {kind}");
         return system;

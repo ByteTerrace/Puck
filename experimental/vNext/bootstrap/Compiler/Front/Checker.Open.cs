@@ -154,6 +154,13 @@ public sealed partial class Checker {
         if ((s.Kind == SyntaxKind.Invoke ? GivenStruct(s) : TypeNamed(s)) is { } type) {
             return type is Ty.Record { Of: [Ty.Open, ..] left } && s.Kind == SyntaxKind.Select ? Ungiven(s.Span, s.Text, left) : type;
         }
+        if (s is { Kind: SyntaxKind.List, Nodes: [var one] } && (Plains.ContainsKey(one.Text) || TypeNamed(one) is not null)) {
+            Error("T011", s.Span, new($"The view {Quoted(s.Text, "here")} cannot be a type that a struct leaves open") {
+                Note = "A view shows bytes that lie elsewhere, and it is good only as long as they are.",
+                Help = "Give a struct, an enum or a number type. For keys that are texts, use `Maps.Index`.",
+            }, Stand(s.Span, "u32"));
+            return Ty.Unknown;
+        }
         Error("N001", s.Span, new($"Expected a type, found {Quoted(s.Text, "this expression")}") {
             Name = s.Kind == SyntaxKind.Name ? s.Text : null,
             Help = "Give a struct, an enum or a number type, such as `u32`.",
@@ -175,7 +182,7 @@ public sealed partial class Checker {
     /// <summary>Returns the struct <paramref name="open"/> for the types <paramref name="with"/>, each said at its place in <paramref name="at"/>.</summary>
     Ty Closing(Ty.Record open, string name, Seq<Ty> with, IReadOnlyList<Span> at) {
         foreach (var (left, i) in open.Of.Cast<Ty.Open>().Select((o, i) => (o, i))) {
-            if (!Fits(with[i], left.Name, name, at[i], "u32") || !Begins(left, with[i], name, at[i], "u32")) return Ty.Unknown;
+            if (!Fits(with[i], left.Name, name, at[i], "u32") || !Begins(left, with[i], name, at[i], at[i], "u32")) return Ty.Unknown;
         }
         var made = open.Closed(with);
         try {
@@ -210,15 +217,15 @@ public sealed partial class Checker {
         return false;
     }
 
-    /// <summary>Checks that all-zero bytes are a value of <paramref name="type"/>, where <paramref name="open"/> of <paramref name="name"/> stands for such types only.</summary>
-    bool Begins(Ty.Open open, Ty type, string name, Span at, string instead) {
+    /// <summary>Checks that all-zero bytes are a value of <paramref name="type"/>, where <paramref name="open"/> of <paramref name="name"/> stands for such types only. The edit puts <paramref name="instead"/> in the place of <paramref name="stand"/>.</summary>
+    bool Begins(Ty.Open open, Ty type, string name, Span at, Span stand, string instead) {
         if (!open.Zeroed || type.HasZero) {
             return true;
         }
         Error("T011", at, new($"`{type}` cannot stand for `{open}` of `{name}`") {
             Note = type is Ty.Open ? $"`{open} in {OfZeros}` stands for types of which all-zero bytes are a value, and `{type}` stands for every type." : $"`{open} in {OfZeros}` stands for types of which all-zero bytes are a value, since `{name}` makes room of them, and zero is no `{type}`.",
             Help = type is Ty.Open ? $"Say `where {type} in {OfZeros}` here too." : "Let zero be a value of it: a range that holds zero, an enum whose first value carries nothing that excludes zero.",
-        }, Stand(at, instead));
+        }, Stand(stand, instead));
         return false;
     }
 
@@ -293,7 +300,7 @@ public sealed partial class Checker {
                 }, Stand(other.At.Span, numbers && !other.Exactly ? $"{first.Is}({other.At.Text})" : first.Is.InPlace ? "0" : Zero(first.Is)));
                 return null;
             }
-            return Fits(first.Is, any.Name, name, first.At.Span, "0") && Begins(any, first.Is, name, first.At.Span, "0") ? first.Is : null;
+            return Fits(first.Is, any.Name, name, first.At.Span, "0") && Begins(any, first.Is, name, first.At.Span, s.Span, "0") ? first.Is : null;
         }
         var silent = args.Where(a => a.Type.Opens.Any(o => o.At == any.At)).Select(a => a.At).ToList();
         var told = diagnostics.All.Count;
@@ -304,7 +311,7 @@ public sealed partial class Checker {
             return null;
         }
         if (want is { IsUnknown: false } && Reads(result, want).Where(g => g.Of.At == any.At).Select(g => g.Is).FirstOrDefault() is { Stands: true } from) {
-            return Begins(any, from.Bare, name, s.Span, "0") ? from.Bare : null;
+            return Begins(any, from.Bare, name, s.Span, s.Span, "0") ? from.Bare : null;
         }
         var bare = silent.Where(Flexible).SelectMany(BareNumbers).Where(n => n.TakesSuffix).ToList();
         Error("T041", s.Span, new($"Cannot infer `{any}` in call to `{name}`") {

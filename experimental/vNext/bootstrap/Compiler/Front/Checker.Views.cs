@@ -731,7 +731,7 @@ public sealed partial class Checker {
         var first = args[0].Value;
         if (first.Kind != SyntaxKind.ArrayType || Made(first) is not (var element, { } written)) {
             return Bad("T016", first.Span, new("`room` takes the type of the elements and how many there are, as `[T; n]`") {
-                Help = "Write `[T; n]`, for example `room([u32; count], &arena)`.",
+                Help = "Write `[T; n]`, for example `room([u32; count], &arena.source)`.",
             }, Stand(first.Span, "[u8; 64]"));
         }
         if (element.IsBroken) {

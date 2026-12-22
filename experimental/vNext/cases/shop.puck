@@ -1,0 +1,57 @@
+/// A shop that finds the price of an item, and what stands on each place of its shelves, with no hash and no comparison
+/// written by hand.
+module Shop
+import Maps
+import Memory
+import Rooms
+
+export enum Item { Apple Pear Plum }
+
+/// A place on the shelves: a struct is a key like any other value.
+export struct Place { shelf: u16 = 0 column: u8 = 0 }
+
+// Room for a few prices.
+struct Board { entries: [Maps.Entry(Item, u32); 4] slots: [u64; 8] }
+
+/// Returns what `items` cost together. An item without a price is free.
+export fn cost(prices: &Maps.Map(Item, u32), items: [Item]) -> u64 {
+  var sum: u64 = 0
+  for item in items {
+    let price = Maps.get(of = &prices, key = item) else 0
+    sum = sat(sum + price)
+  }
+  return sum
+}
+
+/// Returns the prices one after the other, two digits each, in the order in which the items came.
+export fn price_line(prices: &Maps.Map(Item, u32)) -> u32 {
+  var line: u32 = 0
+  Maps.each(of = &prices, do = (item, price) { line = wrap(line * 100 + price) })
+  return line
+}
+
+example {
+  let board = stack(Board)
+  let prices = stack(Maps.Map(Item, u32))
+  prices.entries.items = board.entries
+  prices.index.slots = board.slots
+  Maps.put(into = &prices, key = .Pear, value = 7)
+  Maps.put(into = &prices, key = .Apple, value = 3)
+  Maps.put(into = &prices, key = .Pear, value = 8)
+  let basket = stack([Item; 3])
+  basket[0] = .Pear
+  basket[1] = .Apple
+  basket[2] = .Plum
+  cost(prices = &prices, items = basket) == 11
+
+  // The pear came first and keeps its place with its new price, whatever the hashes are.
+  price_line(prices = &prices) == 803
+  (Maps.remove(from = &prices, key = .Pear) else 0) == 8
+  Maps.get(of = &prices, key = .Pear) == none
+  Maps.count(of = &prices) == 1
+}
+
+/// Puts `item` on `place`, in more room from `from` where the map is full. Returns `false` if there is none.
+export fn shelve(stock: &Maps.Map(Place, Item), place: Place, item: Item, from: &Memory.Source) -> bool {
+  return Rooms.put(into = &stock, key = place, value = item, from = &from)
+}

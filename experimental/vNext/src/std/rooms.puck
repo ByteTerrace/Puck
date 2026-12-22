@@ -78,8 +78,13 @@ export fn reserve_numbers(of: &Maps.Index, least: u64, from: &Memory.Source) -> 
     if slots - slots / 4 >= least { break }
     slots = min(slots * 2, 1 << 31)
   }
+  let before = of.slots
   let more = room([u64; slots], &from) else { return false }
-  return Maps.move_into(of = &of, room = more)
+  if not Maps.move_into(of = &of, room = more) { return false }
+  if length(before) != 0 {
+    let _ = room([u64; 0], &from, before) else { return true }
+  }
+  return true
 }
 
 /// Puts `number` into the index by `hash`, in larger room from `from` where its own is full. Like `Maps.insert` it does

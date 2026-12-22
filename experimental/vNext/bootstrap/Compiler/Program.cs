@@ -94,6 +94,9 @@ public static class Program {
                                                   path, std for the baseline target (Zen 2); --upper counts the code for the upper one (Zen 4).
         puckc seed                                Write src/compiler/seed/front.pir: the lexer, parser and formatter of src/compiler as this
                                                   compiler makes them. puckc reads sources with the seed that it was built with, so build it again after.
+        puckc ahead                               Compile what every first run needs before its world: the front end, the launcher, and the
+                                                  node with and without a window. Keep it beside puckc, where each command finds it.
+                                                  `dotnet build vNext.slnx` runs this.
         A path is a .puck file or directory. The default output directory is out. Standard imports load automatically.
         For ask, rename, change, move and reference, separate complete programs with --and. Omitting paths selects
         the checkout's engine programs and worlds. Refactorings can edit those sources, including imported modules.
@@ -229,6 +232,15 @@ public static class Program {
             }
             Console.WriteLine(same ? "The seed is what this compiler makes of src/compiler." : $"wrote {files[0].Path} and {files[1].Path}; build puckc again to use them");
             return 0;
+        }
+        if (args is ["ahead"]) {
+            try {
+                Players.Ahead();
+                return 0;
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException or Formats.Refusal) {
+                Console.Error.WriteLine($"puckc: {e.Message}");
+                return 1;
+            }
         }
         if (args is ["why", ..]) {
             var stop = paths.Count == 1 && ticks == 0 && dice is null && against is null && !deeper;
@@ -420,15 +432,29 @@ public static class Program {
         return 0;
     }
 
-    internal static int Link(List<Source> sources, ExecutablePlatform platform, PeSubsystem subsystem, Dictionary<string, string> identity, string? output, Shelf? shelf = null) {
-        var result = new Session(shelf).Compile(sources, false);
+    internal static int Link(List<Source> sources, ExecutablePlatform platform, PeSubsystem subsystem, Dictionary<string, string> identity, string? output) {
+        if (Linked(new Session(), sources, platform, subsystem, identity, output) is not var (name, path, bytes)) return 1;
+        try {
+            Files.Program(path, bytes, platform != ExecutablePlatform.Windows);
+            Console.WriteLine($"program {name} {Formats.Digest.Of(bytes)} {bytes.Length} bytes, {path}");
+            return 0;
+        } catch (Formats.Refusal r) {
+            Console.Error.WriteLine($"puckc: {r.Message}");
+            return 1;
+        }
+    }
+
+    /// <summary>Links the one program of <paramref name="sources"/> for <paramref name="output"/>, or for a file with the name of its module. Writes no file. Says what is wrong and returns null if there is no program.</summary>
+    internal static (string Name, string Path, byte[] Bytes)? Linked(Session session, IReadOnlyList<Source> sources, ExecutablePlatform platform, PeSubsystem subsystem, Dictionary<string, string> identity, string? output) {
+        var result = session.Compile(sources, false);
         if (result.All.Count > 0) {
-            return Report(result.All, false);
+            Report(result.All, false);
+            return null;
         }
         var programs = result.Modules.Values.Where(m => m.Symbol!.Entry is not null).ToList();
         if (programs.Count != 1) {
             Console.Error.WriteLine($"puckc: expected 1 program entry point, found {programs.Count}{(programs.Count == 0 ? "" : $" ({string.Join(", ", programs.Select(p => p.Name))})")}");
-            return 1;
+            return null;
         }
         try {
             var windows = platform == ExecutablePlatform.Windows;
@@ -437,13 +463,10 @@ public static class Program {
                 Subsystem = subsystem,
                 Identity = identity.Count == 0 ? null : new ProgramIdentity(identity["--product"], identity["--company"], identity["--version"], identity.GetValueOrDefault("--description", identity["--product"]), Path.GetFileName(path), identity.GetValueOrDefault("--version-text")),
             };
-            var bytes = windows ? PeWriter.Write(image) : ElfWriter.Write(image);
-            Files.Program(path, bytes, !windows);
-            Console.WriteLine($"program {programs[0].Name} {Formats.Digest.Of(bytes)} {bytes.Length} bytes, {path}");
-            return 0;
+            return (programs[0].Name, path, windows ? PeWriter.Write(image) : ElfWriter.Write(image));
         } catch (Formats.Refusal r) {
             Console.Error.WriteLine($"puckc: {r.Message}");
-            return 1;
+            return null;
         }
     }
 
@@ -480,8 +503,8 @@ public static class Program {
 
     static int Check(List<Source> sources, string root, bool fix, bool json, Shelf shelf, Pieces? pieces) {
         var all = Shelf.Of(sources);
-        if (shelf.Take("clean", all) is not null) {
-            if (!json) Console.WriteLine("All checks passed. Reused cached results.");
+        if (shelf.Take("clean", all) is { } before) {
+            if (!json) Console.WriteLine("All checks passed. Reused cached results." + Encoding.UTF8.GetString(before));
             return 0;
         }
         // A case passes when the check says what it says, and is never edited by --fix.
@@ -499,6 +522,7 @@ public static class Program {
         var result = session.Check(sources);
         // Run examples and property tests once the sources type-check.
         var trials = new Trials();
+        var note = "";
         Diagnostic[] Wrong() => [.. result.All.Count > 0 ? result.All : trials.Try(result), .. result.Remarks];
         int Told(Diagnostic[] wrong) {
             var exit = Report(wrong, json);
@@ -507,7 +531,8 @@ public static class Program {
                 foreach (var line in unmade) Console.Error.WriteLine(line);
                 return 1;
             }
-            if (!json && exit == 0) Console.WriteLine(trials.Passed(result) + Untested(sources, root));
+            if (exit == 0) note = Untested(sources, root) + Reach.Told(result, s => !Standard(s, root));
+            if (!json && exit == 0) Console.WriteLine(trials.Passed(result) + note);
             else if (!json && trials.Said() is { } said) Console.WriteLine(said);
             return exit;
         }
@@ -515,7 +540,7 @@ public static class Program {
             var wrong = Wrong();
             var told = Told(wrong);
             if (wrong.Length == 0 && told == 0) {
-                shelf.Keep("clean", all, () => []);
+                shelf.Keep("clean", all, () => Encoding.UTF8.GetBytes(note));
             }
             return told;
         }
@@ -537,11 +562,13 @@ public static class Program {
         return Told(Wrong());
     }
 
+    static bool Standard(Source s, string root) => Programs.Standard is { } standard
+        && Path.GetFullPath(Path.Combine(root, s.Path)).StartsWith(Path.GetFullPath(standard) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Names the files given, outside the standard modules, that hold no `property` and no `example`: "All checks passed" says
     /// nothing of what they do.</summary>
     static string Untested(List<Source> sources, string root) {
-        var standard = Programs.Standard is { } s ? Path.GetFullPath(s) + Path.DirectorySeparatorChar : null;
-        var bare = sources.Where(s => (standard is null || !Path.GetFullPath(Path.Combine(root, s.Path)).StartsWith(standard, StringComparison.OrdinalIgnoreCase))
+        var bare = sources.Where(s => !Standard(s, root)
             && !System.Text.RegularExpressions.Regex.IsMatch(s.Text, @"^\s*(example|property)\b", System.Text.RegularExpressions.RegexOptions.Multiline)).Select(s => $"`{s.Path.Replace('\\', '/')}`").ToList();
         return bare.Count == 0 ? "" : $" {string.Join(", ", bare)} {(bare.Count == 1 ? "has" : "have")} no `property` and no `example`.";
     }

@@ -95,8 +95,8 @@ public static unsafe partial class NodeLaws {
             var node = LocalPlayer.Node(Paths.Root, headless: true, edit);
             Assert.True(node.Succeeded, $"{name}: the node is refused:\n{string.Join('\n', node.Diagnostics)}");
             var launcher = Path.Combine(Scratch.Fresh(name), OperatingSystem.IsWindows() ? "puck.exe" : "puck");
-            List<Source> sources = [.. LocalPlayer.StubSources(Paths.Root).Select(f => Files.Read(Paths.Root, f)).Select(s => edit?.Invoke(s) ?? s)];
-            Assert.Equal(0, Compiler.Program.Link(sources, OperatingSystem.IsWindows() ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, PeSubsystem.WindowsConsole, [], launcher, null), $"{name}: exit code of the link");
+            List<Source> sources = [.. Players.StubSources(Paths.Root).Select(f => Files.Read(Paths.Root, f)).Select(s => edit?.Invoke(s) ?? s)];
+            Assert.Equal(0, Compiler.Program.Link(sources, OperatingSystem.IsWindows() ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, PeSubsystem.WindowsConsole, [], launcher), $"{name}: exit code of the link");
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(launcher, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             return new(launcher, node);
         }
@@ -251,7 +251,7 @@ public static unsafe partial class NodeLaws {
     /// </summary>
     public static void StoppedWorld() {
         // Injected fault: a port keeps the last value of a world that has stopped.
-        var keeping = FaultPlayerWith("fault-keeping", ("scheduler.puck", "} else if not is_absent(node = &node, source = Plans.text(p = &p, at = ports[i].source)) {", "} else {"));
+        var keeping = FaultPlayerWith("fault-keeping", ("scheduler.puck", "} else if not is_absent(node = &node, port = &ports[i]) {", "} else {"));
         var group = Group.Of(FaultGroup);
         using var store = new StoreDirectory();
         // Records a run and returns the first field that has another value than expected, or null.

@@ -90,7 +90,7 @@ static partial class Lines {
 public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq<Role> Stubs, Seq<Role> Nodes, Seq<Role> Worlds, Seq<Product> Objects, Digest Signer, string Signature) {
     public static readonly string[] Platforms = ["linux", "win"];
     /// <summary>Gets the maximum number of worlds allowed in a manifest (matching the per-launch limit).</summary>
-    public const int MostWorlds = 48;
+    public const int MostWorlds = 120;
 
     public string SigningInput {
         get {

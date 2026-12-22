@@ -5,7 +5,7 @@
 /// The system is asked through the addresses of its own functions, which whoever starts the program finds and puts in a
 /// `System`: VirtualAlloc and VirtualFree on Windows, `mmap`, `mprotect`, `madvise` and `munmap` on Linux. So this
 /// module imports no library, and the same code serves a node, the stub and the compiler. A node finds the functions
-/// with the modules of src/os (WinPages, LinuxPages).
+/// with the modules of src/os (WinPaging, LinuxPaging).
 ///
 ///     let system = stack(Pages.System)
 ///     Pages.windows(to = &system, virtual_alloc = alloc, virtual_free = free)

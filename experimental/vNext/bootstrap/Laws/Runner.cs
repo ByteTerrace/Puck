@@ -50,6 +50,7 @@ public static class Runner {
         new("front/long-integers", LongLaws.Hold, Within: 180),  // 55 s of 60 on the Deck beside nothing else
         new("std/arenas", MemoryLaws.Arenas, MemoryLaws.Arenas, Alone: true),  // an arena beside a model of it, natively, with faults planted; alone, since it says how long a room takes
         new("std/rooms", MemoryLaws.Rooms, MemoryLaws.Rooms, Within: 120),  // lists and a map that grow in an arena, against List and Dictionary
+        new("std/heaps", HeapLaws.Heaps, HeapLaws.Heaps, Alone: true, Within: 120),  // a heap beside a model of it, and four cores that free each other's blocks; alone, since it says how long a block takes
         new("std/big-integers", BigLaws.Check, BigLaws.Check, Alone: true),  // BigIntegers against BigInteger, natively; alone, since it says how long each takes
         new("node/long-integers", LongLaws.Loads, LongLaws.Loads),
         new("front/lets-plants", LetsLaws.Planted, LetsLaws.Planted, Within: 180),
@@ -124,6 +125,7 @@ public static class Runner {
         new("random/replay", NodeLaws.Draws),
         new("serve/saves", ServeLaws.Saves),
         new("serve/standby", ServeLaws.Standing),
+        new("run/ahead", AheadLaws.FirstRun, Within: 180),  // compiles the node and the launcher twice, by separate processes
     ];
 
     static IEnumerable<Law> All() {
@@ -148,6 +150,7 @@ public static class Runner {
             new("gpu/values", GpuValueLaws.DeviceValues, seed => GpuValueLaws.OnDevice(seed, 4), Alone: true),
             new("xxh3/reference", Xxh3Laws.Reference),
             new("std/xxh3", Xxh3Laws.Language),
+            new("std/utf8", Utf8Laws.Hold, Utf8Laws.Hold),
             new("std/sha256-paths", Sha256Laws.Paths),
             new("std/sha384", StdLaws.Sha384),
             new("std/p384-references", StdLaws.P384References),
