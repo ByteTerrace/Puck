@@ -27,6 +27,8 @@ public sealed record FunctionFacts(string File, string Name) {
     public bool Exported { get; init; }
     /// <summary>In how many images it stands as a function. In the others every caller has its body.</summary>
     public int Stands { get; init; }
+    /// <summary>The version of the same function whose code this one shares in its image (<see cref="MachineCode.Standing"/>), or null for one with code of its own.</summary>
+    public string? Joined { get; init; }
     /// <summary>The PIR operations after the passes, without constants, proofs and what ends a region.</summary>
     public int Operations { get; init; }
     public int Bytes { get; init; }
@@ -161,7 +163,7 @@ public sealed partial record Facts(FunctionFacts[] All, string[] Worlds, string[
             var cost = CostOf(code);
             var (usual, longest) = (Usual(cost, name), ticks ? cost.Time(name, true) : 0);
             return new(there?.Source?.Path ?? "", Often.Named(of.Name, name)) {
-                Line = declared is { } d ? d.Tree.Source.Position(d.Span.Start).Line : 0, Exported = declared is { Exported: true } || name is "tick" or "begin", Stands = stands ? 1 : 0,
+                Line = declared is { } d ? d.Tree.Source.Position(d.Span.Start).Line : 0, Exported = declared is { Exported: true } || name is "tick" or "begin", Stands = stands ? 1 : 0, Joined = code.Functions.First(f => f.Offset == placed.Offset).Name is var first && first != name ? Often.Named(of.Name, first) : null,
                 Code = $"{Bodies.Hash(text)}", Form = $"{Bodies.Hash(Number().Replace(text, "#"))}",
                 Operations = Rewrite.All(work.Of.Body).Count(i => i is not (Const or Prove) && !i.IsTerminator), Bytes = placed.Size, Instructions = steps.Count, Registers = work.Registers, Stack = placed.Stack,
                 Spills = slots.Count(i => i.Stores), Reloads = slots.Count(i => !i.Stores), Calls = steps.Count(i => i.IsCall), Vector = steps.Where(i => i.Size >= 16).Select(i => i.Size).DefaultIfEmpty().Max(),

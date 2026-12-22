@@ -63,7 +63,7 @@ static partial class FactsTable {
         var all = facts.All;
         var column = by is not null ? Named(by)! : Columns[all.Any(f => f.Runs > 0) || all.All(f => f.JobRuns == 0) ? 0 : 2];
         var found = all.Where(asked.Holds).OrderByDescending(column.Of).ThenByDescending(f => f.Spent).ThenByDescending(f => f.JobSpent).ThenByDescending(f => f.Bytes).ThenBy(f => f.Name, StringComparer.Ordinal).ToList();
-        say($"{N(found.Count)} of {N(all.Length)} functions{(condition.Length > 0 ? $" have {condition}" : "")}, for the {(upper ? "upper target (Zen 4)" : "baseline target (Zen 2, the Steam Deck)")}: {N(found.Sum(f => (long)f.Bytes))} bytes in all.");
+        say($"{N(found.Count)} of {N(all.Length)} functions{(condition.Length > 0 ? $" have {condition}" : "")}, for the {(upper ? "upper target (Zen 4)" : "baseline target (Zen 2, the Steam Deck)")}: {N(found.Where(f => f.Joined is null).Sum(f => (long)f.Bytes))} bytes in all.");
         if (facts.Worlds.Length > 0) say($"Times are the price model's. How often a branch holds and a loop turns was counted: {N(facts.Worlds.Length)} {(facts.Worlds.Length == 1 ? "world" : "worlds")} played {Often.Ticks} ticks{(library ? ", and what the node called of the library while it ran them is from the call records" : "")}. A time holds that of what the function calls, so rows do not add up.");
         foreach (var why in facts.Silent) say($"Did not play: {why}");
         if (found.Count == 0) return 0;
@@ -78,7 +78,7 @@ static partial class FactsTable {
         var spotted = Spotted.Where(s => asked.Names.Contains(s) || column.Name == s).ToList();
         var texts = opened.SelectMany(p => p.Sources).DistinctBy(s => s.Path).ToDictionary(s => s.Path, StringComparer.Ordinal);
         foreach (var f in found.Take(most)) {
-            say(string.Join(' ', columns.Select(c => (c.Name == "call" && f.Assumed && f.Runs + f.JobRuns == 0 ? "~" : "") + c.Text(f) is var t ? t.PadLeft(c.Width) : "")) + $"  {f.Name}{(f.Calls == 0 ? ", a leaf" : "")}{(f.Stands == 0 ? ", in its callers" : "")}  {f.File}{(f.Line > 0 ? $":{f.Line}" : "")}");
+            say(string.Join(' ', columns.Select(c => (c.Name == "call" && f.Assumed && f.Runs + f.JobRuns == 0 ? "~" : "") + c.Text(f) is var t ? t.PadLeft(c.Width) : "")) + $"  {f.Name}{(f.Calls == 0 ? ", a leaf" : "")}{(f.Stands == 0 ? ", in its callers" : "")}{(f.Joined is { } first ? $", the code of {first}" : "")}  {f.File}{(f.Line > 0 ? $":{f.Line}" : "")}");
             foreach (var (what, twins) in new[] { ("same", f.Same), ("alike", f.Alike) }.Where(t => t.Item2.Count > 0 && (asked.Names.Contains(t.Item1) || column.Name == t.Item1))) say($"{"",13}{what,-8} {string.Join(", ", twins.Take(8))}{(twins.Count > 8 ? $" and {twins.Count - 8} more" : "")}");
             foreach (var spot in (spotted.Contains("checks") ? f.Checks : []).Concat(spotted.Contains("dear") ? f.Dear : []).GroupBy(s => s)) {
                 var text = spot.Key.Line > 0 && texts.TryGetValue(spot.Key.File, out var source) ? source.Text.Split('\n')[spot.Key.Line - 1].Trim() : "";
