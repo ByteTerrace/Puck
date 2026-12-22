@@ -232,13 +232,14 @@ public static class Composer {
             var ordinal = m.Interface.Exports.Count + m.Interface.Askable.ToList().FindIndex(x => x.Name == a.Function);
             return new Answer(a.Name, Keep(Carried(a.Record, "question")), Keep(Carried(a.Record, "answer")), (uint)blocks.FindIndex(b => b.Key == a.Instance), (uint)ordinal, a.Askers, a.Later, (uint)at, (uint)Measure.Round(size, align), a.Record.Find("answer") >= 0 ? (uint)offsets[^1] : (uint)size);
         }
-        var begins = world.Instances.Select((x, i) => (MigrationOp)new MigrationOp.Begin((uint)i + 1, modules[x.Module].Begin)).Where(b => ((MigrationOp.Begin)b).Ordinal != Block.None).ToArray();
-        if (begins.Length > 0) {
-            plan = plan with { Migrations = new[] { new MigrationEntry(Digest.Zero, begins) } };
-        }
         var all = new Dictionary<Digest, LayoutDescriptor>(layouts);
         foreach (var (d, l) in predecessors.SelectMany(p => p.Layouts)) {
             all[d] = l;
+        }
+        // A plan without a predecessor begins every module that has a `begin`.
+        IEnumerable<Front.Carrying> Carrying(Plan p) => p.Blocks.Select((b, i) => new Front.Carrying(b.Key, b.Was, all[b.Layout], b.Offset, p == plan && i > 0 ? modules[world.Instances[i - 1].Module].Begin : Block.None, b.Migrate != Block.None));
+        if (Front.Derive([], Carrying(plan)).Program is var begins && begins != MigrationProgram.Empty) {
+            plan = plan with { Migrations = new[] { new MigrationEntry(Digest.Zero, begins) } };
         }
         List<MigrationEntry> migrations = [.. plan.Migrations, .. world.Instances.Where(i => modules[i.Module].Migrated is not null).Select(i => MigrationEntry.Done(i.Key, modules[i.Module].Migrated!))];
         var dropped = new List<string>();
@@ -246,14 +247,13 @@ public static class Composer {
             if (Replaced(world, modules, blocks, old, diagnostics) || Renamed(world, old, diagnostics)) {
                 return null;
             }
-            try {
-                var derived = Derive.Program(old.Plan, plan, d => all[d], cuts);
-                migrations.Add(new MigrationEntry(old.Plan.ArenaDigest, derived.Program));
-                dropped.AddRange(derived.Dropped.Except(dropped));
-            } catch (Refusal r) when (r.Code is "LAY07" or "LAY08") {
-                Refused(r, world, modules, old, diagnostics);
+            var derived = Front.Derive(Carrying(old.Plan), Carrying(plan), cuts);
+            if (derived.Refused is { } refused) {
+                Refused(refused, world, modules, old, diagnostics);
                 return null;
             }
+            migrations.Add(new MigrationEntry(old.Plan.ArenaDigest, derived.Program));
+            dropped.AddRange(derived.Dropped.Except(dropped));
         }
         if (diagnostics.Any) {
             return null;
@@ -272,7 +272,7 @@ public static class Composer {
     }
 
     /// <summary>Returns a plan without what its predecessors add: the memory beside them and the migrations from them. An unchanged world keeps its plan, so that a node has nothing to switch to.</summary>
-    static Plan Alone(Plan plan) => plan with { Budget = plan.Budget with { CpuNeed = 0 }, Migrations = plan.Migrations.Where(m => m.From == Digest.Zero || m.Program.Count == 0).ToArray() };
+    static Plan Alone(Plan plan) => plan with { Budget = plan.Budget with { CpuNeed = 0 }, Migrations = plan.Migrations.Where(m => m.From == Digest.Zero || m.Program == MigrationProgram.Empty).ToArray() };
 
     /// <summary>Returns the first module without a loadable image along PIR external references. Type-only imports are excluded.</summary>
     static string? Native(ModuleProduct m, IReadOnlyDictionary<string, ModuleProduct> modules) =>

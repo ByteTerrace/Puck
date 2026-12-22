@@ -84,9 +84,9 @@ public sealed record Answer(string Key, Digest Question, Digest Reply, uint Bloc
     /// <summary>Most askers of all functions of a world, and most places of all its asks, because a <see cref="TickInput"/> counts its lists in 16 bits.</summary>
     public const uint Most = ushort.MaxValue;
 }
-public sealed record MigrationEntry(Digest From, Seq<MigrationOp> Program) {
+public sealed record MigrationEntry(Digest From, Seq<byte> Program) {
     /// <summary>Marks a block that ran this migration or began afterwards. The marker names no source arena and contains no operations.</summary>
-    public static MigrationEntry Done(string block, string migrate) => new(Hash.Tagged("puck.migrated.v1", new ByteWriter().Str(block).Bytes(Encoding.UTF8.GetBytes(migrate)).ToArray()), Seq<MigrationOp>.Empty);
+    public static MigrationEntry Done(string block, string migrate) => new(Hash.Tagged("puck.migrated.v1", new ByteWriter().Str(block).Bytes(Encoding.UTF8.GetBytes(migrate)).ToArray()), MigrationProgram.Empty);
 }
 
 /// <summary>Defines declared tick and frame time limits (in nanoseconds) for a device profile.</summary>
@@ -141,9 +141,6 @@ public sealed record Plan(
 
     public Digest Hash => Digest.Of(Encode());
 
-    /// <summary>Gets initializer calls listed in the genesis migration entry (keyed by <see cref="Digest.Zero"/>).</summary>
-    public IEnumerable<MigrationOp.Begin> Begins => Migrations.FirstOrDefault(m => m.From == Digest.Zero)?.Program.OfType<MigrationOp.Begin>() ?? [];
-
     public Digest SimPlan => Formats.Hash.Tagged("puck.simplan.v1", new ByteWriter().U32((uint)Kind).U32((uint)Os).Bytes(SimSection()).ToArray());
 
     public Digest PresentSchema => Formats.Hash.Tagged("puck.present.v1", PresentSection());
@@ -152,7 +149,7 @@ public sealed record Plan(
     /// Returns the migration program from arena digest <paramref name="from"/>, or <see langword="null"/> if the arena layout is unchanged.
     /// </summary>
     /// <remarks>Throws <c>PLN10</c> if the arena changes and no migration entry matches <paramref name="from"/>.</remarks>
-    public Seq<MigrationOp>? MigrationFrom(Digest from) {
+    public Seq<byte>? MigrationFrom(Digest from) {
         if (from == ArenaDigest) {
             return null;
         }
@@ -224,7 +221,7 @@ public sealed record Plan(
         w.U32(Migrations.Count);
         foreach (var m in Migrations) {
             w.D(m.From);
-            MigrationOp.Write(w, m.Program);
+            w.Bytes(m.Program.ToArray());
         }
         return w.ToArray();
     }
@@ -340,7 +337,7 @@ public sealed record Plan(
         var nMig = Count(ref r, "migrations");
         for (var i = 0; i < nMig; i++) {
             var from = r.D("migration from");
-            migrations.Add(new MigrationEntry(from, MigrationOp.Read(ref r)));
+            migrations.Add(new MigrationEntry(from, MigrationProgram.Read(ref r, arena, blocks.ToArray())));
         }
         Require.That(r.Position == 32 + simSize, "PLN99", $"Simulation section ended at byte {r.Position}, expected {32 + simSize}. Compose the plan again.");
         var pSize = r.U32("present size");
@@ -512,9 +509,6 @@ public sealed record Plan(
             "World plans cannot specify node limits (`MaxWorlds`, `MaxRetiring`, or `Pools`). Compose the plan again.");
         for (var i = 1; i < PresentFields.Count; i++) {
             Require.That(PresentFields[i].To > PresentFields[i - 1].To, "PLN09", $"Present fields are unsorted or contain duplicate destination offset {PresentFields[i].To}. Compose the plan again.");
-        }
-        foreach (var m in Migrations) {
-            MigrationOp.Check(m.Program, this);
         }
     }
 

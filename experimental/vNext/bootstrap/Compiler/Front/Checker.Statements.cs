@@ -108,7 +108,7 @@ public sealed partial class Checker {
         }
         static bool Says(Syntax s, string name) => s.Kind == SyntaxKind.Name && s.Text == name || s.Nodes.Any(n => Says(n, name));
         // Fields with broken types were already reported at their declarations.
-        var open = Derive.Open(previous, state);
+        var open = Front.Open(previous, state);
         var missing = module.Fields.Where(x => open.Contains(x.Variable.Name) && !x.Variable.Type.IsUnknown && !(x.Variable.Type.InPlace ? Says(b, x.Variable.Name) : last.Assigned(x.Variable))).ToList();
         if (missing.Count > 0) {
             var text = string.Concat(missing.SelectMany(m => Carries(m, previous)).Select(line => $" {line}"));
@@ -175,7 +175,7 @@ public sealed partial class Checker {
 
     /// <summary>Builds or replaces a migration as a placeholder. The author must choose how to convert live state.</summary>
     internal static Edit SuggestMigration(ModuleSymbol symbol, LayoutDescriptor previous) {
-        var open = Derive.Open(previous, symbol.State!);
+        var open = Front.Open(previous, symbol.State!);
         var text = $"migrate {{\n{string.Join('\n', symbol.Fields.Where(f => open.Contains(f.Variable.Name)).SelectMany(f => Carries(f, previous)).Select(line => "  " + line))}\n}}";
         return symbol.Syntax.Child(SyntaxKind.Migrate) is { } done ? new Edit(done.Span, text, Trust: Trust.Placeholder)
             : new Edit(Span.At((symbol.Tick?.Syntax ?? symbol.Syntax.Child(SyntaxKind.State)!.Value).Span.End), $"\n{text}\n", Trust: Trust.Placeholder);

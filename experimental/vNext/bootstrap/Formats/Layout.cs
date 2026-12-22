@@ -104,7 +104,7 @@ public sealed record StructType(Seq<Field> Fields, Seq<string> Retired) : LType 
                 return $"{(Math.Abs(t.Times) == 1 ? "" : $"{Math.Abs(t.Times)} * ")}{Fields[field].Key}{(lane < 0 ? "" : $".{"xyzw"[lane]}")}";
             }).ToList();
             var kind = NumberAt(fact.Terms[0].At)!.Value.Kind;
-            if (plus > 0 || names.Count == 0) names.Add(kind.IsFixed ? $"{(decimal)plus / (decimal)(BigInteger)Fixed.Scale(kind)}" : $"{Int128.Max(plus, 0)}");
+            if (plus > 0 || names.Count == 0) names.Add(Bounds.Spell(kind, (BigInteger)Int128.Max(plus, 0)));
             return string.Join(" + ", names);
         }
         return $"{Side(1, fact.Plus)} <= {Side(-1, -fact.Plus)}";

@@ -15,6 +15,7 @@ import Layouts
 import Os
 import Migrations
 import Plans
+import Origins
 import Programs
 import PresentSlots
 import Reader
@@ -3112,7 +3113,7 @@ positional fn number_pools(g: &Generation, tick: u64) {
     let layout = view_from_pointer(&[Layouts.Layout], blocks[i].layout.view, 1)
     let own = part_of(state, &blocks[i])
     let instance = p.text(blocks[i].root)
-    Programs.number_pools(types = layout[0].types, text = layout[0].text, block = own, instance = instance, tick = tick)
+    Origins.number_pools(types = layout[0].types, text = layout[0].text, block = own, instance = instance, tick = tick)
   }
 }
 

@@ -169,6 +169,8 @@ instances, state fields and members by key or `was`.
   structs, equal-width vectors, nonshrinking arrays and pools (§3).
 - Migrate only live members, starting from the new defaults. A new part
   that excludes zero needs a default. Handles follow pool renames.
+- A pool inside the member of another keeps its members only as they are.
+  A change to them requires an authored migration (`LAY08`).
 - In `_world`, reset changed seats and ports. Preserve the destination and
   surviving ask slots. A signature change keeps `answered`, sets `asked`
   equal to it and clears `waits`. Added slots start empty. Removing slots

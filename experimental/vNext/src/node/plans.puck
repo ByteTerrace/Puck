@@ -5,6 +5,7 @@
 raw module Plans
 import Bytes
 import Layouts
+import Origins
 import Programs
 import Reader
 import Refusals
@@ -370,24 +371,22 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
 
   p.program_count = r.entries()
   p.programs = r.rest
-  let op = stack(Programs.Op)
   for i in 0..p.program_count {
     let origin = r.take(32)
-    for k in 0..Reader.entries(r = &r) {
-      Programs.next(r = &r, op = &op)
-      if not op.writes(p.arena) { return .migration }
-      if op.act == .call {
-        let block = &blocks[op.block] else { return .migration }
-        if block.migrate == none { return .migration }
-      }
-      if op.act == .begin and (op.block == 0 or u64(op.block) >= length(blocks)) {
-        return .migration
-      }
-    }
+    let program = Programs.take_program(r = &r, arena = p.arena, takes = (act, block) {
+      p.has_place(act = act, block = block)
+    })
+    if length(program) == 0 { return .migration }
     if i > 0 and not Views.is_less(a = last, b = origin) { return .unsorted }
     last = origin
   }
   return .none
+}
+
+// Whether a step of a migration program can be for `block`.
+fn has_place(p: &Plan, act: Programs.Act, block: u32) -> bool {
+  let one = &p.blocks[block] else { return false }
+  return if act == .call then one.migrate != none else act != .begin or block > 0
 }
 
 fn budget(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
@@ -909,7 +908,7 @@ export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
     steps[i].env = at
     Env(at).tick = 0
     Env(at).world = world
-    Programs.draws(out = &Env(at).draws, world = view_from_pointer([u8], world, 32), instance = p.text(block.root))
+    Origins.draws(out = &Env(at).draws, world = view_from_pointer([u8], world, 32), instance = p.text(block.root))
     Env(at).zero = 0
     Env(at).inputs = block.input_count
     Env(at).rest = 0

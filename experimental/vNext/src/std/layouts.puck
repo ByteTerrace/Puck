@@ -19,6 +19,7 @@ export struct Layout {
 /// One type node within an opened `Layout`.
 export struct Type {
   kind: Kind bytes: u32 align: u32
+  from: u32            /// descriptor offset of what follows its kind
   bounds: u32          // Descriptor offset of inclusive (low, high) byte ends, or 0 if unbounded.
   names: u32           // Descriptor offset of enum variant lists when discriminants are non-contiguous, or 0.
   held: u32            // Descriptor offset of enum variant lists when any variant carries a payload, or 0.
@@ -94,7 +95,8 @@ fn extent(of: Type) -> Measures.Extent? {
   let align: u32 in 1..=Measures.most_align = of.align else { return none }
   return Measures.Extent(bytes = bytes, align = align)
 }
-fn stride(of: Type) -> u32 {
+/// Returns the bytes from one element of the type to the next.
+export fn stride(of: Type) -> u32 {
   let all = of.extent() else { return 0 }
   return all.stride()
 }
@@ -196,6 +198,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Fault {
   let factual = tag == 27                 // A struct that says facts of its members, which follow it.
   let kind = if bounded then tag >> 8 else if factual then 18 else tag
   let known = Kind(kind) else { return if r.cut then .cut else .kind }
+  one.from = wrap(length(v.text) - length(r.rest))
   one.bounds = 0
   one.facts = 0
   one.zeros = true
@@ -446,7 +449,13 @@ export fn begin(w: &Walk, types: [Type], text: [u8], block: [u8]) {
   w.block = block
   w.depth = 0
   w.broken = Mistake(why = .none, at = 0)
-  w.enter(type = wrap(u32(length(types)) - 1), at = 0)
+  let root: u32 = wrap(u32(length(types)) - 1)
+  w.enter(type = root, at = 0)
+  w.type = root
+  w.at = 0
+  let whole = types[root] else { return }
+  // Neither lanes nor the slots of a pool elsewhere are values to walk.
+  if whole.kind == .vector or whole.kind == .handle { w.levels[0].left = 0 }
 }
 
 /// Writes the keys of the members that lead to `mistake`, with `/` between them, to `out`, and returns their bytes.
@@ -616,7 +625,10 @@ export fn mistake(types: [Type], text: [u8], block: [u8], w: &Walk) -> Mistake {
   if length(block) != whole.bytes { return Mistake(why = .size, at = 0) }
   w.begin(types = types, text = text, block = block)
   var covered: u64 = 0
-  while w.advance() bound 4294967295 {
+  // A struct and an array are given out only as what they hold, and any other value also as itself.
+  var itself = whole.kind != .record and whole.kind != .array
+  while itself or w.advance() bound 4294967295 {
+    itself = false
     if w.broken.why != .none { return w.broken }
     let one = types[w.type] else { return w.here(.size) }
     let between = block[covered..w.at] else { return w.here(.size) }

@@ -10,6 +10,7 @@ raw module Front
 import Arenas
 import Assembler
 import Cycles
+import Derivation
 import Elf
 import Executables
 import Files
@@ -27,6 +28,8 @@ import Pe
 import Pieces
 import Pir
 import PirText
+import Programs
+import Reader
 import Resources
 import Rules
 import Shaders
@@ -266,14 +269,6 @@ export fn layout_value(of: &Value) -> i64 {
   of.mistake = Layouts.mistake(types = v.types, text = of.text, block = of.block, w = &w)
   of.way_length = w.way(mistake = of.mistake, out = &of.way)
   return 0
-}
-
-/// Clears each name in a value whose place lies beyond its pool (`Layouts.forget`). Returns what `layout_value` does.
-export fn layout_forget(of: &Value) -> i64 {
-  let v = stack(Layouts.Layout)
-  let fault = v.open(types = of.types, text = of.text)
-  if fault == .none { Layouts.forget(types = v.types, text = of.text, block = &of.block) }
-  return -i64(fault)
 }
 
 /// Writes the fingerprint of `arena` at tick `t` to `out` (`Fingerprints.state`).
@@ -532,4 +527,100 @@ export fn make_shader(job: &Job, by: &Pages.System) -> i64 {
   }
   job.made = view_from_pointer([u8], address(words), length(words) * 4)
   return 0
+}
+
+/// What takes the state of one plan to another. It lies at the start of its own arena.
+export struct Carried {
+  arena: Arenas.Arena
+  derived: Derivation.Derived
+}
+
+/// Derives the program that takes the state of the blocks `before` to the blocks `after` (`Derivation.derive`). Returns
+/// the address of the `Carried`, or null if the system gives no memory or a text is no list of blocks.
+export fn derive(before: [u8], after: [u8], cuts: u32, by: &Pages.System) -> ptr {
+  let place = Arenas.root(by = &by, most = most_tally, bytes = size(Carried))
+  if u64(place) == 0 { return null }
+  let all = view_from_pointer(&[Carried], place, 1)
+  let made = &all[0]
+  if Derivation.derive(
+    before = before,
+    after = after,
+    cuts = cuts != 0,
+    to = &made.derived,
+    from = &made.arena.source,
+  ) {
+    return place
+  }
+  made.arena.close()
+  return null
+}
+
+/// A block of a plan, as a migration program finds it: where it lies in the arena, where its layout descriptor lies
+/// among those of all blocks, whether its module has a `migrate`, and whether the program begins it.
+export struct Place { at: u32 bytes: u32 layout: u32 layout_bytes: u32 migrates: u32 begun: u32 }
+
+/// A migration program and what it is for.
+export struct Steps {
+  /// The program, and whatever follows it.
+  text: [u8]
+  places: &[Place]
+  layouts: [u8]
+  before: [u8]
+  after: &[u8]
+  told: &[u8]
+  /// How much of `told` is written, and whether the program holds or drops what no longer fits.
+  told_bytes: u32
+  cuts: u32
+}
+
+/// Returns how many bytes the program at the start of `of.text` has (`Programs.take_program`), or 0 if it is none for
+/// an arena of `arena` bytes with these places. Says in `of.cuts` whether only an author's own run may have it.
+export fn program(of: &Steps, arena: u32) -> i64 {
+  let r = stack(Reader.Cursor)
+  r.open(of.text)
+  let places = of.places
+  let found = Programs.take_program(r = &r, arena = arena, takes = (act, block) { has_place(places, act, block) })
+  of.cuts = if Programs.cuts(program = found) then 1 else 0
+  return i64(length(found))
+}
+
+positional fn has_place(places: &[Place], act: Programs.Act, block: u32) -> bool {
+  let one = &places[block] else { return false }
+  return if act == .call then one.migrates != 0 else act != .begin or block > 0
+}
+
+/// Runs the program `of.text` (`Programs.run`). Returns 1 if it is done, 0 if the state does not fit or a module has to
+/// carry its own state, which no code is here for, and -1 if it reads past `of.before`.
+export fn carry(of: &Steps, by: &Pages.System) -> i64 {
+  if not Programs.reads(program = of.text, arena = wrap(u32(length(of.before)))) { return -1 }
+  let told = stack(Texts.Writer)
+  told.to = of.told
+  let done = Programs.run(
+    program = of.text,
+    before = of.before,
+    after = &of.after,
+    told = &told,
+    rest = (act, block, from) { rested(of = &of, act = act, block = block, by = &by) },
+  )
+  of.told_bytes = wrap(u32(told.used))
+  return if done then 1 else 0
+}
+
+fn rested(of: &Steps, act: Programs.Act, block: u32, by: &Pages.System) -> bool {
+  let one = &of.places[block] else { return false }
+  if act == .begin { one.begun = 1 }
+  if act != .nullh { return act == .begin }
+  let own = &of.after[u64(one.at)..u64(one.at) + one.bytes] else { return false }
+  let text = of.layouts[u64(one.layout)..u64(one.layout) + one.layout_bytes] else { return false }
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &by, most = most_tally) { return false }
+  let count = length(text) / 4
+  let types = arena.take(count * size(Layouts.Type))
+  let v = stack(Layouts.Layout)
+  let opened = types != null
+      and count < 1 << 24
+      and v.open(types = view_from_pointer(&[Layouts.Type], types, min(count, 1 << 24)), text = text) == .none
+  if opened { Layouts.forget(types = v.types, text = text, block = own) }
+  arena.close()
+  return opened
 }

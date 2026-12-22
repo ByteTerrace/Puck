@@ -241,7 +241,7 @@ public static class Program {
             return Fail("Windows stub requires exactly one of `signing=<settings-file>` or `unsigned` (development only)", 2);
         }
         var plans = nodes.Concat(worlds).Select(p => Plan.Decode(p.Item2)).ToList();
-        if (plans.FirstOrDefault(p => p.Migrations.Any(m => MigrationOp.Cuts(m.Program))) is { } cuts) {
+        if (plans.FirstOrDefault(MigrationProgram.Cuts) is { } cuts) {
             return Fail($"Plan `{cuts.Family}` contains an author-only `Gone` or `Hold` migration. Compose a release plan.", 1);
         }
         var objects = Closure.Of(plans, Product).Select(Product).ToList();
