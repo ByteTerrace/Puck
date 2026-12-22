@@ -224,6 +224,53 @@ export positional fn prove(d: &Draft, value: u32, range: Bounds.Range, always: b
   return d.code.result(d.put_after(after, row, [value], [d.value(type, range, known.label)]))
 }
 
+/// Puts the steps behind the mark [from] that only make an address of another, for one of [reads], behind the last step
+/// there that is a call, reads or writes memory or has regions. So a call that reads them has its addresses made when
+/// all else that it is given is there.
+export positional fn sink(d: &Draft, from: u32, reads: [u32]) {
+  let code = &d.code
+  var last = code.ends(d.region).last
+  while last != nowhere and last != from and not works(&d, last) bound nowhere { last = code.place(last).before }
+  if last == nowhere or last == from { return }
+  for value in reads {
+    let maker = code.maker(value)
+    if code.step(maker).op != .offset or code.place(maker).region != d.region { continue }
+    var at = code.place(maker).after
+    var is_before = false
+    var is_read = false
+    while at != nowhere and not is_before bound nowhere {
+      if any(for one in code.reads(at) { one == value }) { is_read = true }
+      is_before = at == last
+      at = code.place(at).after
+    }
+    if not is_before or is_read or is_behind(&d, from, maker) { continue }
+    let next = code.place(last).after
+    if next == nowhere {
+      code.remove(maker)
+      code.put_last(maker, d.region)
+    } else {
+      code.move(maker, next)
+    }
+    last = maker
+  }
+}
+
+// Whether the step [at] is a call, reads or writes memory or has regions.
+positional fn works(d: &Draft, at: u32) -> bool {
+  let step = d.code.step(at)
+  return step.region != 0 or step.op == .call or step.op == .load or step.op == .store
+}
+
+// Whether the step [at] stands before the mark [from].
+positional fn is_behind(d: &Draft, from: u32, at: u32) -> bool {
+  var here = d.code.place(at).after
+  while here != nowhere bound nowhere {
+    if here == from { return true }
+    here = d.code.place(here).after
+  }
+  return false
+}
+
 // ---- Regions
 
 /// Begins a region that belongs to no step, and returns the one that steps were put in before.
