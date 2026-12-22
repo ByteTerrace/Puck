@@ -55,7 +55,7 @@ export fn open(host: Host, g: &Block, os: &[u8; 4096]) -> Device.Opened {
     g.device.close()
     return opened
   }
-  if not g.frame_objects(d = &g.device, commands = &Commands(stack(size(Commands)))) {
+  if not g.frame_objects(&g.device) {
     g.destroy()
     return .no_objects
   }
@@ -74,60 +74,24 @@ export fn open(host: Host, g: &Block, os: &[u8; 4096]) -> Device.Opened {
   return .ready
 }
 
-struct Commands { buffers: [ptr; 2] }
-
 // Creates the command pool and two frame slots (each with a command buffer, acquire semaphore, and signaled fence).
-fn frame_objects(g: &Block, d: &Device.Block, commands: &Commands) -> bool {
-  let info = stack(size(Vk.CommandPoolCreateInfo))
-  Vk.startCommandPoolCreateInfo(s = &Vk.CommandPoolCreateInfo(info))
-  Vk.CommandPoolCreateInfo(info).flags = .reset_command_buffer
-  Vk.CommandPoolCreateInfo(info).queueFamilyIndex = d.family
-  if not Device.created(
-    result = Vk.createCommandPool(
-      d = &d.vk,
-      pCreateInfo = &Vk.CommandPoolCreateInfo(info),
-      pCommandPool = address(g.pool),
-    ),
-    out = address(g.pool),
-  ) {
-    return false
-  }
-  let wanted = stack(size(Vk.CommandBufferAllocateInfo))
-  Vk.startCommandBufferAllocateInfo(s = &Vk.CommandBufferAllocateInfo(wanted))
-  Vk.CommandBufferAllocateInfo(wanted).commandPool = g.pool
-  Vk.CommandBufferAllocateInfo(wanted).commandBufferCount = 2
-  if Vk.allocateCommandBuffers(
-    d = &d.vk,
-    pAllocateInfo = &Vk.CommandBufferAllocateInfo(wanted),
-    pCommandBuffers = address(commands.buffers),
-  ) != .success {
-    return false
-  }
+fn frame_objects(g: &Block, d: &Device.Block) -> bool {
+  let pool = Vk.CommandPoolCreateInfo(flags = .reset_command_buffer, queueFamilyIndex = d.family)
+  if not Device.created(d.vk.createCommandPool(pool, address(g.pool)), address(g.pool)) { return false }
+  let buffers = stack([ptr; 2])
+  let wanted = Vk.CommandBufferAllocateInfo(commandPool = g.pool, commandBufferCount = 2)
+  if d.vk.allocateCommandBuffers(wanted, address(buffers)) != .success { return false }
   for i in 0..2 {
-    g.slots[i].commands = commands.buffers[i]
-    if not make_semaphore(d = &d, out = address(g.slots[i].acquired)) { return false }
-    if not make_fence(d = &d, out = address(g.slots[i].done)) { return false }
+    let s = &g.slots[i]
+    s.commands = buffers[i]
+    let acquired = address(s.acquired)
+    let done = address(s.done)
+    if not Device.created(d.vk.createSemaphore(Vk.SemaphoreCreateInfo(), acquired), acquired)
+        or not Device.created(d.vk.createFence(Vk.FenceCreateInfo(flags = .signaled), done), done) {
+      return false
+    }
   }
   return true
-}
-
-fn make_semaphore(d: &Device.Block, out: ptr) -> bool {
-  let info = stack(size(Vk.SemaphoreCreateInfo))
-  Vk.startSemaphoreCreateInfo(s = &Vk.SemaphoreCreateInfo(info))
-  return Device.created(
-    result = Vk.createSemaphore(d = &d.vk, pCreateInfo = &Vk.SemaphoreCreateInfo(info), pSemaphore = out),
-    out = out,
-  )
-}
-
-fn make_fence(d: &Device.Block, out: ptr) -> bool {
-  let info = stack(size(Vk.FenceCreateInfo))
-  Vk.startFenceCreateInfo(s = &Vk.FenceCreateInfo(info))
-  Vk.FenceCreateInfo(info).flags = .signaled
-  return Device.created(
-    result = Vk.createFence(d = &d.vk, pCreateInfo = &Vk.FenceCreateInfo(info), pFence = out),
-    out = out,
-  )
 }
 
 /// Drains the GPU and destroys all Vulkan resources after helper threads exit. Returns `false` if draining fails (other
@@ -142,15 +106,14 @@ export fn close(g: &Block) -> bool {
 // Called after draining or when cleaning up a partial open with no pending queue operations.
 fn destroy(g: &Block) {
   for i in 0..4 {
-    if g.swapchains.chains[i].state != .free {
-      Swapchains.destroy(d = &g.device, s = &g.swapchains, c = &g.swapchains.chains[i])
-    }
+    let c = &g.swapchains.chains[i]
+    if c.state != .free { Swapchains.destroy(d = &g.device, s = &g.swapchains, c = &c) }
   }
   for i in 0..2 {
-    Vk.destroySemaphore(d = &g.device.vk, semaphore = g.slots[i].acquired)
-    Vk.destroyFence(d = &g.device.vk, fence = g.slots[i].done)
+    g.device.vk.destroySemaphore(g.slots[i].acquired)
+    g.device.vk.destroyFence(g.slots[i].done)
   }
-  Vk.destroyCommandPool(d = &g.device.vk, commandPool = g.pool)
+  g.device.vk.destroyCommandPool(g.pool)
   Drawing.close(d = &g.device, w = &g.drawing)
   g.device.close()
 }
@@ -159,31 +122,22 @@ fn drained(g: &Block) -> bool {
   // Acquire can return before WSI signals its semaphore. After a recording or submit failure
   // no queue operation waits on that signal, and the slot fence may already have been reset.
   if g.state != .submitted {
-    let wait = stack(size(Vk.SemaphoreSubmitInfo))
-    semaphore_at(i = &Vk.SemaphoreSubmitInfo(wait), semaphore = g.slots[g.slot & 1].acquired, stages = .all_commands)
-    let info = stack(size(Vk.SubmitInfo2))
-    Vk.startSubmitInfo2(s = &Vk.SubmitInfo2(info))
-    Vk.SubmitInfo2(info).waitSemaphoreInfoCount = 1
-    Vk.SubmitInfo2(info).pWaitSemaphoreInfos = wait
-    let took = Vk.queueSubmit2(
-      d = &g.device.vk,
-      queue = g.device.queue,
-      submitCount = 1,
-      pSubmits = &Vk.SubmitInfo2(info),
-      fence = 0,
-    )
+    let wait = stack(Vk.SemaphoreSubmitInfo)
+    wait = Vk.SemaphoreSubmitInfo(semaphore = g.slots[g.slot & 1].acquired, stageMask = .all_commands)
+    let info = Vk.SubmitInfo2(waitSemaphoreInfoCount = 1, pWaitSemaphoreInfos = address(wait))
+    let took = g.device.vk.queueSubmit2(g.device.queue, info, 0)
     // Device loss counts as submitted for object lifetime; still call deviceWaitIdle before destroying.
     if took != .success and took != .error_device_lost { return false }
     g.state = .submitted
   }
-  let idle = Vk.deviceWaitIdle(d = &g.device.vk)
+  let idle = g.device.vk.deviceWaitIdle()
   return idle == .success or idle == .error_device_lost
 }
 
 // Frame loop: pace, begin_frame, Drawing.execute, present.
 
 // Ends a timed frame stage and returns elapsed nanoseconds.
-fn spent(host: Host, g: &Block) -> u32 {
+fn spent(g: &Block, host: Host) -> u32 {
   let now = host.now_ns()
   let took = u32(min(wrap(now - g.part_began), greatest(u32)))
   g.part_began = now
@@ -204,42 +158,31 @@ export fn pace(host: Host, g: &Block) -> u64 {
       and not g.swapchains.replacing
       and g.swapchains.pending == none
   for i in 0..3 {
-    if not whole or not seen_next(host = host, g = &g, ns = sat(at - wrap(host.now_ns() + margin))) { break }
+    if not whole or not g.seen_next(host = host, ns = sat(at - wrap(host.now_ns() + margin))) { break }
   }
   Pacer.sleep(host = host, p = &g.pacer, at = at)
-  let last = whole and seen_next(host = host, g = &g, ns = 0)
+  let last = whole and g.seen_next(host = host, ns = 0)
   return at
 }
 
 // Returns true if the oldest unconfirmed present completes within ns nanoseconds.
-fn seen_next(host: Host, g: &Block, ns: u64) -> bool {
+fn seen_next(g: &Block, host: Host, ns: u64) -> bool {
   return g.pacer.waits
       and g.device.health == .well
       and not g.swapchains.chains[g.swapchains.current & 3].blocked
       and g.pacer.seen < g.pacer.presented
-      and wait_seen(host = host, g = &g, id = wrap(g.pacer.seen + 1), ns = ns) == .success
+      and g.wait_seen(host = host, id = wrap(g.pacer.seen + 1), ns = ns) == .success
 }
 
 // Waits up to ns nanoseconds for present id on the current swapchain via vkWaitForPresent2KHR and updates Pacer.
-fn wait_seen(host: Host, g: &Block, id: u64, ns: u64) -> Vk.Result {
-  let info = stack(size(Vk.PresentWait2InfoKHR))
-  Vk.startPresentWait2InfoKHR(s = &Vk.PresentWait2InfoKHR(info))
-  Vk.PresentWait2InfoKHR(info).presentId = id
-  Vk.PresentWait2InfoKHR(info).timeout = ns
+fn wait_seen(g: &Block, host: Host, id: u64, ns: u64) -> Vk.Result {
   let from = host.now_ns()
-  let said = Vk.waitForPresent2KHR(
-    d = &g.device.vk,
-    swapchain = g.swapchains.chains[g.swapchains.current & 3].handle,
-    pPresentWait2Info = &Vk.PresentWait2InfoKHR(info),
-  )
-  if said == .error_out_of_date_khr or said == .error_surface_lost_khr {
-    g.block(said)
-  }
+  let chain = g.swapchains.chains[g.swapchains.current & 3].handle
+  let said = g.device.vk.waitForPresent2KHR(chain, Vk.PresentWait2InfoKHR(presentId = id, timeout = ns))
+  if said == .error_out_of_date_khr or said == .error_surface_lost_khr { g.block(said) }
   let done = said == .success or said == .suboptimal_khr
   if said == .suboptimal_khr { Swapchains.rebuild(s = &g.swapchains) }
-  if id > g.pacer.seen {
-    g.pacer.waited(id = id, from = from, now = host.now_ns(), done = done)
-  }
+  if id > g.pacer.seen { g.pacer.waited(id = id, from = from, now = host.now_ns(), done = done) }
   // Do not call Device.observed here: RADV on X11 (Mesa 26.2-devel) reports device lost on healthy frames.
   // Genuine device loss is caught on the next submit or fence wait.
   return said
@@ -251,14 +194,9 @@ export fn begin_frame(host: Host, g: &Block) -> bool {
   g.part_began = began
   g.pacer.begin_record(began)
   let entered = Swapchains.enter_frame(host = host, s = &g.swapchains)
-  g.pacer.records[wrap(g.pacer.presented + 1) & 63].gate = spent(host = host, g = &g)
-  if entered
-      and acquire(
-        host = host,
-        g = &g,
-        r = &g.pacer.records[wrap(g.pacer.presented + 1) & 63],
-        s = &g.slots[g.slot & 1],
-      ) {
+  let r = &g.pacer.records[wrap(g.pacer.presented + 1) & 63]
+  r.gate = g.spent(host)
+  if entered and g.acquire(host = host, r = &r, s = &g.slots[g.slot & 1]) {
     return true
   }
   if entered { Swapchains.open_gate(host = host, s = &g.swapchains) } else { g.skipped = wrap(g.skipped + 1) }
@@ -266,7 +204,7 @@ export fn begin_frame(host: Host, g: &Block) -> bool {
   return false
 }
 
-fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
+fn acquire(g: &Block, host: Host, r: &Pacer.Record, s: &Slot) -> bool {
   // A resize only sets rebuild. The frame never hands over a held image.
   // A timed-out handover still owns current until its turn ends, so no late answer can overtake a retry.
   if g.swapchains.turn == .worker or g.device.health == .lost { return false }
@@ -276,7 +214,7 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
   if g.swapchains.replacing {
     // No usable predecessor remains. Retire it even when the worker has no successor to offer yet.
     g.swapchains.take_built()
-    hand_over(host = host, g = &g, required = true)
+    g.hand_over(host = host, required = true)
     return false
   }
   if g.swapchains.pending != none {
@@ -286,75 +224,57 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
   // A failed present may have left its image acquired. Even if the worker found zero extent or no
   // free place, never acquire another image or ask for the failed present's id on this chain.
   if g.swapchains.chains[g.swapchains.current & 3].blocked {
-    hand_over(host = host, g = &g, required = true)
+    g.hand_over(host = host, required = true)
     return false
   }
-  let done = Vk.waitForFences(
-    d = &g.device.vk,
-    fenceCount = 1,
-    pFences = address(s.done),
-    waitAll = 1,
-    timeout = Pacer.timeout,
-  )
-  if g.device.observed(done) != .success { return false }
-  r.slot = spent(host = host, g = &g)
+  if g.device.observed(g.device.vk.waitForFences(1, address(s.done), 1, Pacer.timeout)) != .success { return false }
+  r.slot = g.spent(host)
   // This submission waited for its image to come back. Publish that proof even if the next acquire never succeeds.
   g.swapchains.release(s.through)
-  r.release = spent(host = host, g = &g)
-  let k = g.swapchains.current & 3
-  let got = Vk.acquireNextImageKHR(
-    d = &g.device.vk,
-    swapchain = g.swapchains.chains[k].handle,
-    timeout = Pacer.timeout,
-    semaphore = s.acquired,
-    fence = 0,
-    pImageIndex = address(g.image),
-  )
-  r.acquire = spent(host = host, g = &g)
+  r.release = g.spent(host)
+  let c = &g.swapchains.chains[g.swapchains.current & 3]
+  let got = g.device.vk.acquireNextImageKHR(c.handle, Pacer.timeout, s.acquired, 0, address(g.image))
+  r.acquire = g.spent(host)
   match g.device.observed(got) {
-    success { }
-    suboptimal_khr {
-      Swapchains.rebuild(s = &g.swapchains)
-      g.suboptimal_acquires = wrap(g.suboptimal_acquires + 1)
+    success, suboptimal_khr {
+      if got == .suboptimal_khr {
+        Swapchains.rebuild(s = &g.swapchains)
+        g.suboptimal_acquires = wrap(g.suboptimal_acquires + 1)
+      }
+      g.state = .acquired
+      return g.begin_view(c = &c, s = &s)
     }
-    not_ready, timeout {
-      // A restored window can have a new extent and no image to present at the old one.
-      if g.swapchains.rebuild != .nothing { hand_over(host = host, g = &g, required = false) }
-      g.skipped = wrap(g.skipped + 1)
-      return false
-    }
-    error_device_lost {
-      g.skipped = wrap(g.skipped + 1)
-      return false
-    }
+    // A restored window can have a new extent and no image to present at the old one.
+    not_ready, timeout { if g.swapchains.rebuild != .nothing { g.hand_over(host = host, required = false) } }
     error_out_of_date_khr, error_surface_lost_khr {
-      g.skipped = wrap(g.skipped + 1)
       g.block(got)
-      hand_over(host = host, g = &g, required = true)
-      return false
+      g.hand_over(host = host, required = true)
     }
+    error_device_lost { }
     error_native_window_in_use_khr, error_unknown { return false }
   }
-  g.state = .acquired
-  return g.begin_view(c = &g.swapchains.chains[k], s = &s)
+  g.skipped = wrap(g.skipped + 1)
+  return false
 }
 
 // Resets the slot fence, begins command recording, populates g.view, and transitions the image for color writes.
 fn begin_view(g: &Block, c: &Swapchains.Chain, s: &Slot) -> bool {
   if g.state == .acquired {
-    if Vk.resetFences(d = &g.device.vk, fenceCount = 1, pFences = address(s.done)) != .success { return false }
+    if g.device.vk.resetFences(1, address(s.done)) != .success { return false }
     g.state = .reset
   }
   if not Drawing.begin_commands(d = &g.device, commands = s.commands) { return false }
-  g.view.commands = s.commands
-  g.view.frame = g.slot & 1
-  g.view.image = c.images[g.image & 7]
-  g.view.view = c.views[g.image & 7]
-  g.view.depth = c.depth.image
-  g.view.depth_view = c.depth.view
-  g.view.width = c.width
-  g.view.height = c.height
-  g.view.shown = 0
+  g.view = Drawing.View(
+    commands = s.commands,
+    frame = g.slot & 1,
+    image = c.images[g.image & 7],
+    view = c.views[g.image & 7],
+    depth = c.depth.image,
+    depth_view = c.depth.view,
+    width = c.width,
+    height = c.height,
+    shown = 0,
+  )
   Drawing.transition(
     d = &g.device,
     commands = s.commands,
@@ -366,7 +286,7 @@ fn begin_view(g: &Block, c: &Swapchains.Chain, s: &Slot) -> bool {
 }
 
 // Every handover takes the outstanding request, including a retry left for a chain that since stopped presenting.
-fn hand_over(host: Host, g: &Block, required: bool) {
+fn hand_over(g: &Block, host: Host, required: bool) {
   let asked = atomic_exchange(Swapchains.Ask, address(g.swapchains.rebuild), .nothing)
   let how = if required and asked != .lost then Swapchains.Ask.rebuild else asked
   Swapchains.handover(host = host, s = &g.swapchains, how = how)
@@ -377,20 +297,16 @@ fn hand_over(host: Host, g: &Block, required: bool) {
 /// swapchain to the worker if a rebuild was requested. Returns `true` if `Vk.queuePresentKHR` succeeded or returned
 /// suboptimal.
 export fn present(host: Host, g: &Block) -> bool {
-  let shown = finish_frame(
-    host = host,
-    g = &g,
-    r = &g.pacer.records[wrap(g.pacer.presented + 1) & 63],
-    c = &g.swapchains.chains[g.swapchains.current & 3],
-  )
+  let r = &g.pacer.records[wrap(g.pacer.presented + 1) & 63]
+  let shown = g.finish_frame(host = host, r = &r, c = &g.swapchains.chains[g.swapchains.current & 3])
   Swapchains.open_gate(host = host, s = &g.swapchains)
   g.pacer.end_record(host.now_ns())
   return shown
 }
 
-fn finish_frame(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain) -> bool {
+fn finish_frame(g: &Block, host: Host, r: &Pacer.Record, c: &Swapchains.Chain) -> bool {
   let id = wrap(g.pacer.presented + 1)
-  r.record = spent(host = host, g = &g)
+  r.record = g.spent(host)
   r.world = g.view.shown
   Drawing.transition(
     d = &g.device,
@@ -399,90 +315,67 @@ fn finish_frame(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain) -
     before = .color_write,
     after = .present,
   )
-  if Vk.endCommandBuffer(d = &g.device.vk, commandBuffer = g.view.commands) != .success { return false }
-  if not g.submit(c = &c, s = &g.slots[g.slot & 1], a = &Submission(stack(size(Submission)))) { return false }
+  let s = &g.slots[g.slot & 1]
+  if g.device.vk.endCommandBuffer(g.view.commands) != .success or not g.submit(c = &c, s = &s) { return false }
   g.state = .submitted
-  r.submit = spent(host = host, g = &g)
-  let shown = present_image(host = host, g = &g, r = &r, c = &c, id = id, a = &Presentation(stack(size(Presentation))))
+  r.submit = g.spent(host)
+  let shown = g.present_image(host = host, r = &r, c = &c, id = id)
   let earlier = g.pacer.waits_for()
-  if shown and earlier != 0 { r.waited = i32(wait_seen(host = host, g = &g, id = earlier, ns = Pacer.timeout)) }
-  r.wait = spent(host = host, g = &g)
+  if shown and earlier != 0 { r.waited = i32(g.wait_seen(host = host, id = earlier, ns = Pacer.timeout)) }
+  r.wait = g.spent(host)
   // Only a submitted wait can vouch for the earlier presentation of this particular image.
   let image = g.image & 7
-  g.slots[g.slot & 1].through = c.presented[image]
+  s.through = c.presented[image]
   if shown { c.presented[image] = id }
   if g.device.health == .well and g.swapchains.rebuild != .nothing {
-    hand_over(host = host, g = &g, required = false)
-    r.handover = spent(host = host, g = &g)
+    g.hand_over(host = host, required = false)
+    r.handover = g.spent(host)
   }
   g.slot = wrap(g.slot + 1) & 1
   return shown
 }
 
-struct Submission {
-  submit: Vk.SubmitInfo2
-  wait: Vk.SemaphoreSubmitInfo
-  commands: Vk.CommandBufferSubmitInfo
-  signal: Vk.SemaphoreSubmitInfo
-}
-
 // Submits the frame's commands: after its acquire, before its present.
-fn submit(g: &Block, c: &Swapchains.Chain, s: &Slot, a: &Submission) -> bool {
-  let output = Vk.PipelineStageFlags2.color_attachment_output
-  semaphore_at(i = &a.wait, semaphore = s.acquired, stages = output)
-  semaphore_at(i = &a.signal, semaphore = c.semaphores[g.image & 7], stages = .all_commands)      // After the transition to PRESENT_SRC_KHR.
-  a.commands.startCommandBufferSubmitInfo()
-  a.commands.commandBuffer = g.view.commands
-  a.submit.startSubmitInfo2()
-  a.submit.waitSemaphoreInfoCount = 1
-  a.submit.pWaitSemaphoreInfos = address(a.wait)
-  a.submit.commandBufferInfoCount = 1
-  a.submit.pCommandBufferInfos = address(a.commands)
-  a.submit.signalSemaphoreInfoCount = 1
-  a.submit.pSignalSemaphoreInfos = address(a.signal)
-  let result = Vk.queueSubmit2(
-    d = &g.device.vk,
-    queue = g.device.queue,
-    submitCount = 1,
-    pSubmits = &a.submit,
-    fence = s.done,
+fn submit(g: &Block, c: &Swapchains.Chain, s: &Slot) -> bool {
+  let wait = stack(Vk.SemaphoreSubmitInfo)
+  wait = Vk.SemaphoreSubmitInfo(semaphore = s.acquired, stageMask = .color_attachment_output)
+  // After the transition to PRESENT_SRC_KHR.
+  let signal = stack(Vk.SemaphoreSubmitInfo)
+  signal = Vk.SemaphoreSubmitInfo(semaphore = c.semaphores[g.image & 7], stageMask = .all_commands)
+  let commands = stack(Vk.CommandBufferSubmitInfo)
+  commands = Vk.CommandBufferSubmitInfo(commandBuffer = g.view.commands)
+  let info = Vk.SubmitInfo2(
+    waitSemaphoreInfoCount = 1,
+    pWaitSemaphoreInfos = address(wait),
+    commandBufferInfoCount = 1,
+    pCommandBufferInfos = address(commands),
+    signalSemaphoreInfoCount = 1,
+    pSignalSemaphoreInfos = address(signal),
   )
+  let result = g.device.vk.queueSubmit2(g.device.queue, info, s.done)
   // Unlike allocation failure, device loss may leave this command buffer pending and the acquire consumed.
   if result == .error_device_lost { g.state = .submitted }
   return g.device.observed(result) == .success
 }
 
-fn semaphore_at(i: &Vk.SemaphoreSubmitInfo, semaphore: u64, stages: Vk.PipelineStageFlags2) {
-  i.startSemaphoreSubmitInfo()
-  i.semaphore = semaphore
-  i.stageMask = stages
-}
-
-struct Presentation {
-  info: Vk.PresentInfoKHR
-  number: Vk.PresentId2KHR
-  id: u64
-  index: u32
-}
-
 // Calls vkQueuePresentKHR (with a present ID when supported) and returns true if accepted or suboptimal.
-fn present_image(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain, id: u64, a: &Presentation) -> bool {
-  a.info.startPresentInfoKHR()
-  if g.pacer.waits {
-    a.id = id
-    a.number.startPresentId2KHR()
-    a.number.swapchainCount = 1
-    a.number.pPresentIds = address(a.id)
-    let tail = Vk.append(after = address(a.info), next = address(a.number))
-  }
-  a.index = g.image & 7
-  a.info.waitSemaphoreCount = 1
-  a.info.pWaitSemaphores = address(c.semaphores[g.image & 7])
-  a.info.swapchainCount = 1
-  a.info.pSwapchains = address(c.handle)
-  a.info.pImageIndices = address(a.index)
-  let said = Vk.queuePresentKHR(d = &g.device.vk, queue = g.device.queue, pPresentInfo = &a.info)
-  r.present = spent(host = host, g = &g)
+fn present_image(g: &Block, host: Host, r: &Pacer.Record, c: &Swapchains.Chain, id: u64) -> bool {
+  let ids = stack([u64; 1])
+  ids[0] = id
+  let number = stack(Vk.PresentId2KHR)
+  number = Vk.PresentId2KHR(swapchainCount = 1, pPresentIds = address(ids))
+  let image = stack([u32; 1])
+  image[0] = g.image & 7
+  let info = Vk.PresentInfoKHR(
+    pNext = if g.pacer.waits then address(number) else null,
+    waitSemaphoreCount = 1,
+    pWaitSemaphores = address(c.semaphores[g.image & 7]),
+    swapchainCount = 1,
+    pSwapchains = address(c.handle),
+    pImageIndices = address(image),
+  )
+  let said = g.device.vk.queuePresentKHR(g.device.queue, info)
+  r.present = g.spent(host)
   r.id = id
   Pacer.presented(p = &g.pacer, id = id, now = g.part_began)
   c.last = id

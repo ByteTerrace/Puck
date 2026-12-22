@@ -27,6 +27,27 @@ property(of: [T], one: T) {
   not contains(items = of[0..at], value = one)
 }
 
+/// Of elements that stand with all that the rule picks first, returns how many it picks: in a sorted view, the place
+/// where a value belongs. It asks the rule about one element in each halving.
+///
+///     let low = Lists.partition_point(items = keys, before = (it) { it < key })
+export fn partition_point(items: [T], before: fn(it: T) -> bool) -> u64 where T in any where result <= length(items) {
+  var low: u64 = 0
+  var high = length(items)
+  while low < high bound 64 {
+    let middle = low + (high - low) / 2
+    if before(it = items[middle]) { low = middle + 1 } else { high = middle }
+  }
+  return low
+}
+
+property(of: [T], one: T) {
+  // Any list will do: what stands before the place and at it is what the last halvings asked.
+  let at = partition_point(items = of, before = (it) { it == one })
+  at == 0 or of[at - 1] == one
+  at == length(of) or of[at] != one
+}
+
 /// Returns the first element that the rule picks, or `none`.
 export fn find(items: [T], predicate: fn(it: T) -> bool) -> T? where T in any {
   for it in items { if predicate(it = it) { return it } }
