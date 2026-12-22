@@ -152,6 +152,19 @@ export positional fn clamped(
   return marked(&c, Numbers.limited(&c, value, low, high, node), value.is_cut or low.is_cut or high.is_cut)
 }
 
+/// The nearest to [of] of the numbers that a place of the type [to] takes.
+export positional fn placed(c: &Checking.Checking, of: Checking.Found, to: Checking.Said, node: u32) -> Checking.Found {
+  let is_whole = of.gives == .whole or of.kind.is_integer()
+  if not is_whole or of.kind == .u256 or to.kind == .u256 { return never(&c, .clamp_to_its_place, node) }
+  if of.gives != .value {
+    return c.number(to.kind, min(max(of.range.low, to.limits.low), to.limits.high), of.after)
+  }
+  let value = Numbers.converted(&c, of, to.kind, .saturate, node)
+  if not c.goes_on() or c.range(value).within(to.limits) { return value }
+  let low = c.number(to.kind, to.limits.low, c.draft.here())
+  return Numbers.limited(&c, value, low, c.number(to.kind, to.limits.high, c.draft.here()), node)
+}
+
 /// How far [a] is from zero.
 export positional fn absolute(
   c: &Checking.Checking,

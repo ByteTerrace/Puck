@@ -589,6 +589,8 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   var own = want
   own.several = op == .bits_and or op == .bits_or or op == .bits_xor
   own.exact = want.exact and sign(text).carries
+  // The limits of the place are those of the whole and not of its operands.
+  if own.kind.is_integer() { own.type = c.plain(own.kind) }
   let one = expression(&c, left, own)
   if Addresses.is_one(&c, one) and (op == .add or op == .subtract) {
     let by = expression(&c, right, Checking.Want())
@@ -966,6 +968,7 @@ positional fn native(
       let count = c.count(c.part(node, 1))
       var own = want
       own.exact = want.exact and count == 2
+      if own.kind.is_integer() { own.type = c.plain(own.kind) }
       var a = expression(&c, first, own)
       for nth in 1..count {
         a = Natives.extreme(&c, of.op, a, expression(&c, argument(&c, node, nth), Natives.beside(own, a)), own, node)
@@ -973,7 +976,9 @@ positional fn native(
       return a
     }
     clamp {
-      if c.count(c.part(node, 1)) != 3 { return never(&c, .clamp_to_its_place, node) }
+      let count = c.count(c.part(node, 1))
+      if count == 1 { return within_place(&c, first, want, node) }
+      if count != 3 { return never(&c, .as_many_values_as_it_takes, node) }
       let a = expression(&c, first, want)
       let low = expression(&c, argument(&c, node, 1), Natives.beside(want, a))
       let high = expression(&c, argument(&c, node, 2), Natives.beside(want, a))
@@ -1024,6 +1029,17 @@ positional fn native(
     }
     ask, nothing, query { return never(&c, .built_ins, node) }
   }
+}
+
+// `clamp(x)`: the nearest to [first] of the numbers that the place takes whose type [want] says.
+positional fn within_place(c: &Checking.Checking, first: u32, want: Checking.Want, node: u32) -> Checking.Found {
+  let to = Records.said(&c, want.type)
+  if not to.kind.is_integer() { return never(&c, .clamp_to_its_place, node) }
+  let value = strict(&c, first, Checking.Want())
+  if not c.goes_on() { return value }
+  let is_bare = Numbers.is_bare(value)
+  if not is_bare and is_untyped(&c, first) { return never(&c, .clamp_to_its_place, node) }
+  return Natives.placed(&c, value, to, node)
 }
 
 // `length(v)`: how many a view or a table shows.

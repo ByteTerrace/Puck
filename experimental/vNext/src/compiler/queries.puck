@@ -102,7 +102,7 @@ export positional fn open(c: &Checking.Checking, q: &Query) {
     c.mean(q.name, .local, at)
     if q.walks.of != 0 {
       let own = (c.locals.get(at) else Checking.Local()).own
-      c.kept.push(&c.learned.strides, Learned.Stride(own, counter, Records.stride(&c, q.walks.of)))
+      c.draft.code.room.push(&c.learned.strides, Learned.Stride(own, counter, Records.stride(&c, q.walks.of)))
     }
   }
 }
