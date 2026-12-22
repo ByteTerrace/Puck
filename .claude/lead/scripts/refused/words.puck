@@ -1,4 +1,5 @@
 raw module Words
+import Hashes
 struct Pair { a: u32 b: u64 }
 struct Shown { all: [u8] n: u32 }
 enum Way { one two }

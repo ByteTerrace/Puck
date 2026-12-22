@@ -17,3 +17,5 @@ fn a7(v: &[u8]) -> u32 { store(u32, v, 1) else { return 0 }  return 1 }
 fn a8(v: [u8]) -> u32 { let x = load(u32, v) else { return load(u32, v) }  return x }
 
 fn a9(v: [u8]) -> u8 { let x = load(u32, v) else { return 0 }  return v[3] }
+
+fn z1(a: u32) -> u64 { return hash(a) }

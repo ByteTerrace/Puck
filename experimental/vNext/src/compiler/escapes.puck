@@ -347,6 +347,11 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
     }
   } else if op == .call {
     call(&c, &n, at)
+  } else if op == .call_pointer {
+    // [Grants.room] calls the function of a source, which gives memory from outside. That begins with what lay in the
+    // room that it had, whose address is the third thing that the call reads.
+    put(&c, .same, n.elsewhere, code.result(at))
+    put(&c, .same, code.read_at(at, 2), code.result(at))
   } else {
     // An address that is made of none leads anywhere.
     let is_new = not any(for from in code.reads(at) { is_address(&c, from) })

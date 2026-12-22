@@ -161,7 +161,7 @@ export positional fn room(
   let stride = if is_open then 1 else Records.stride(&c, of)
   let before = if is_open and is_again then far(&c, shows, of) else shows
   let after = if is_open then far(&c, count, of) else count
-  c.reaches()
+  c.leaves_simulation()
   let to = member(&c, from, if is_again then 8 else 0)
   let own = member(&c, from, 16)
   let first = c.args.count

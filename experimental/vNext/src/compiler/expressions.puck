@@ -1177,7 +1177,7 @@ positional fn native(
     }
     ask {
       let half = Records.said(&c, c.plain(.u32))
-      c.reaches()
+      c.leaves_simulation()
       if of.op == .enabled_state { return Natives.enabled(&c) }
       let leaf = Operators.held(&c, strict_fitted(&c, first, half))
       let below = Operators.held(&c, strict_fitted(&c, argument(&c, node, 1), half))

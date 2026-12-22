@@ -530,11 +530,15 @@ export positional fn outside(c: &Checking, what: [u8]) {
   if length(own.outside) == 0 { own.outside = what }
 }
 
+/// Notes that the function that is checked does what only code outside of a simulation may do.
+export positional fn leaves_simulation(c: &Checking) {
+  if let own = &c.functions.items[c.function] { own.effect = .node }
+}
+
 /// Notes that the function that is checked works with addresses, or names one.
 export positional fn reaches(c: &Checking) {
-  let own = &c.functions.items[c.function] else { return }
-  own.effect = .node
-  own.is_bare = true
+  c.leaves_simulation()
+  if let own = &c.functions.items[c.function] { own.is_bare = true }
 }
 
 /// Notes for [f] if no shader has numbers of [kind], of which it has some.
