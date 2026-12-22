@@ -385,6 +385,11 @@ sealed class Escapes {
                 o.Out |= from.Out;
                 break;
             }
+            // `room([T; n], &from, had)` begins with the elements of `had`, and may lie where that lay.
+            case Invoke { Callee: Callee.Pointer { External.Name: "room'resize" } } i:
+                o.Add(Points(i.Args[2]));
+                o.Out = true;
+                break;
             case Invoke i when Views(i.Type):
                 var keeps = Keeps(i.Callee);
                 return Given(Reached(i, true).Where(r => keeps(r, KeptView.Result, 0)), i.Type, Takes(i), i);

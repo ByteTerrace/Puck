@@ -1,0 +1,134 @@
+/// Sums and products that 256 bits do not hold. Nothing keeps such a number: it is compared with another one, or an
+/// `else` asks whether its place holds it, and so it needs no type but only its words, of which [Draft.Known.words]
+/// says how many there are:
+///
+///     let made: i256 = x * y else { return none }   // Whether the eight words are those of their lowest four.
+///
+/// Its value goes by the type `i256`, or `u256` if it is not negative. [Wides] gives it all of its words.
+module Longs
+import Bounds
+import Checking
+import Draft
+import Elses
+import Kinds
+import Limbs
+import Operators
+import Pir
+
+// The most words that such a number has.
+const most_words: u32 = 8
+
+/// Whether [a] is one.
+export positional fn is_one(c: &Checking.Checking, a: Checking.Found) -> bool {
+  return a.gives == .value and c.draft.known(a.value).words > Limbs.words
+}
+
+// How large a number can be: its size is at most 2 to the [bits], and less than that where it [is_less].
+struct Size { bits: u32 in 0..=256 is_less: bool }
+
+// How many bits a number that is not negative has.
+positional fn length_of(number: i256) -> u32 in 0..=256 {
+  for k in 0..Limbs.words {
+    let nth = Limbs.words - 1 - k
+    let word = Limbs.word_of(number, nth)
+    if word != 0 { return min(64 * nth + 64 - lzcnt(word), 256) }
+  }
+  return 0
+}
+
+positional fn size(range: Bounds.Range, kind: Kinds.Kind) -> Size {
+  // The ranges end before the numbers of this type do.
+  if kind == .u256 and range.high == greatest(i256) { return Size(bits = 256, is_less = true) }
+  let up = length_of(max(range.high, 0))
+  if range.low >= 0 { return Size(bits = up, is_less = true) }
+  let below = -1 - range.low
+  let down = length_of(below)
+  let is_power = below & wrap(below + 1) == 0
+  return Size(bits = max(up, down), is_less = up > down or not is_power)
+}
+
+/// The sum, the difference or the product of [a] and [b], as [op] says, with all of its words.
+export positional fn sum(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  let is_known = op == .add or op == .subtract or op == .multiply
+  if not is_known or not a.kind.is_integer() or not b.kind.is_integer() or is_one(&c, a) or is_one(&c, b) {
+    c.stop(.more_than_256_bits, node)
+  }
+  if not c.goes_on() { return Checking.Found() }
+  let x = Operators.held(&c, a)
+  let y = Operators.held(&c, b)
+  let own = c.range(x)
+  let other = c.range(y)
+  let one = size(own, x.kind)
+  let two = size(other, y.kind)
+  let is_square = op == .multiply and x.value == y.value
+  let has_sign = op == .subtract or ((own.low < 0 or other.low < 0) and not is_square)
+  let bits = if op == .multiply then one.bits + two.bits else max(one.bits, two.bits) + 1
+  let is_less = one.is_less or two.is_less or (op != .multiply and one.bits != two.bits)
+  let all = bits + (if has_sign then 1 else 0) + (if is_less then 0 else 1)
+  let words = (all + 63) / 64
+  if words > most_words {
+    c.stop(.more_than_256_bits, node)
+    return Checking.Found()
+  }
+  let low = if has_sign then least(i256) else max(Bounds.result(op, own, other).low, 0)
+  let range = Bounds.between(low, greatest(i256))
+  let kind: Kinds.Kind = if has_sign then .i256 else .u256
+  let value = c.draft.put(Pir.Step(op = op), [x.value, y.value], Pir.single(kind = kind), range, c.labels.t)
+  read(&c, value, own, other)
+  if let known = &c.draft.about.items[value] { known.words = words }
+  c.outside("arithmetic past 128 bits in the function body")
+  return given(&c, value, kind)
+}
+
+// Notes where the numbers lay that the step of [value] reads.
+positional fn read(c: &Checking.Checking, value: u32, a: Bounds.Range, b: Bounds.Range) {
+  c.draft.code.room.push(&c.draft.reaches, Draft.Reach(step = c.draft.code.maker(value), a = a, b = b))
+}
+
+positional fn given(c: &Checking.Checking, value: u32, kind: Kinds.Kind) -> Checking.Found {
+  var found = c.value(value, c.plain(kind), c.draft.code.maker(value))
+  found.fresh = true
+  found.ease = .asked
+  return found
+}
+
+/// The comparison [op] of two whole numbers of any types, by all of their words.
+export positional fn compared(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+) -> Checking.Found {
+  if not c.goes_on() { return Checking.Found() }
+  let x = Operators.held(&c, a)
+  let y = Operators.held(&c, b)
+  let own = c.range(x)
+  let other = c.range(y)
+  let range = Bounds.full(.bool)
+  let value = c.draft.put(Pir.Step(op = op), [x.value, y.value], Pir.single(kind = .bool), range, c.labels.t)
+  read(&c, value, own, other)
+  c.outside("arithmetic past 128 bits in the function body")
+  return given(&c, value, .bool)
+}
+
+/// The number [a] in the type [kind], where the `else` around is taken if that does not hold it: if its low bits are
+/// not the same number.
+export positional fn fitted(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind, node: u32) -> Checking.Found {
+  if not c.goes_on() { return a }
+  if not c.fails or not kind.is_integer() {
+    c.stop(.value_that_fits_its_place, node)
+    return a
+  }
+  var low = Operators.convert(&c, .wrap, a, kind, Bounds.full(kind))
+  if let known = &c.draft.about.items[low.value] { known.placed = true }
+  Elses.require(&c, compared(&c, .equal, a, low))
+  low.fresh = false
+  low.after = c.draft.here()
+  return low
+}

@@ -6,7 +6,7 @@ import Os
 import Boots
 import Cas
 import Identities
-import Records
+import Installs
 import Terminal
 import Texts
 import Views
@@ -26,7 +26,7 @@ struct State {
 }
 cell state
 
-// The Records.Round of the save under way.
+// The Installs.Round of the save under way.
 cell round
 
 // The trial launcher and release digest observed at startup; no other trial may be promoted by this process.
@@ -35,9 +35,9 @@ cell trying
 
 // What a world needs in the index, and what it leaves behind there, until its save is done.
 struct Work {
-  name: Records.Name
+  name: Installs.Name
   locked: bool         // This process has the lock that keeps others from this world.
-  entry: Records.World  // Its next entry.
+  entry: Installs.World  // Its next entry.
   files: Files
   older: [u8; 32]      // The checkpoint that leaves the entry.
   aside: [u8; 32]      // One that leaves it too, and had been set aside.
@@ -60,7 +60,7 @@ const per_world: u32 = 4
 // A cell has 64 bytes.
 example {
   size(State) <= 64
-  size(Records.Round) <= 64
+  size(Installs.Round) <= 64
 }
 
 /// Records the [boot] record pointer for the running node. A cancelled save can outlive that run, so only the next
@@ -74,7 +74,7 @@ export fn set_boot(boot: ptr) {
 
 /// Marks this launcher as the trial candidate recorded in [record]. Saves [record.trial] and [record.tried] so only
 /// that pair can be promoted later.
-export fn mark_trial(record: &Records.Record) {
+export fn mark_trial(record: &Installs.Record) {
   State(address(state)).trial = true
   let mine = &Trying(address(trying))
   mine.stub = record.trial
@@ -102,7 +102,7 @@ fn promoter(given: ptr) -> u32 {
       if promote() {
         atomic_exchange(u32, address(s.promotion), 0)
       } else {
-        Records.refuse_change(
+        Installs.refuse_change(
           consequence = "; this stub stays a trial until the record can be replaced, and tries again while it runs\n",
         )
       }
@@ -114,7 +114,7 @@ fn promoter(given: ptr) -> u32 {
   return 0
 }
 
-// Serializes in-process reads and replacements of the record and the index; [Records] handles cross-process locking.
+// Serializes in-process reads and replacements of the record and the index; [Installs] handles cross-process locking.
 fn lock_record() {
   let lock = address(State(address(state)).lock)
   while atomic_exchange(u32, lock, 1) != 0 unbounded {
@@ -142,7 +142,7 @@ export fn settle() {
   stop_promoter()
   lock_record()
   if atomic_exchange(u32, address(State(address(state)).promotion), 0) != 0 and not promote() {
-    Records.refuse_change(consequence = "; this stub is still a trial, so the next launch runs the active stub\n")
+    Installs.refuse_change(consequence = "; this stub is still a trial, so the next launch runs the active stub\n")
   }
   unlock_record()
 }
@@ -159,9 +159,9 @@ fn promote() -> bool {
   return false
 }
 
-fn promote_once() -> Records.Replaced {
+fn promote_once() -> Installs.Replaced {
   let mine = &Trying(address(trying))
-  let r = stack(Records.Record)
+  let r = stack(Installs.Record)
   if r.read() != .whole { return .refused }
   // Do not promote if this trial already settled or was replaced by a different staged trial.
   if Views.is_zero(of = r.trial) or r.trial != mine.stub or r.tried != mine.release { return .kept }
@@ -208,30 +208,30 @@ export fn save(worlds: &[Identities.Save], wanted: ptr) {
     s.told = false
   }
   if s.works == null { s.works = Os.reserve(bytes = Boots.worlds_most * size(Work)) }
-  let ready = s.works != null and Records.open_round(r = &Records.Round(address(round)))
+  let ready = s.works != null and Installs.open_round(r = &Installs.Round(address(round)))
   let count = if ready then min(length(worlds), Boots.worlds_most) else 0
   let works = view_from_pointer(&[Work], s.works, count)
   let list = &worlds[0..count] else { return }
   for k in count..length(worlds) { worlds[k].answer = .refused }
   for k in 0..count {
     Views.clear(of = view_from_pointer(&[u8], address(works[k]), size(Work)))
-    Records.name_of(of = &list[k].body.identity, to = &works[k].name)
+    Installs.name_of(of = &list[k].body.identity, to = &works[k].name)
   }
   let answer = save_all(list, works, wanted)
   withdraw(list, works, answer, last)
   if answer == .kept and all(for k in 0..count { list[k].answer != .refused }) { s.told = false }
   // Nothing has to be ended at the next start then.
-  if last { let _ = Records.finish_round(keeps = false) }
+  if last { let _ = Installs.finish_round(keeps = false) }
 }
 
 // Saves all worlds that are `asked`, and answers those that the index takes. Returns the answer for the others.
 positional fn save_all(list: &[Identities.Save], works: &[Work], wanted: ptr) -> Identities.Kept {
-  let r = &Records.Round(address(round))
+  let r = &Installs.Round(address(round))
   let last = wanted == null
   // Another copy of the game can change an entry meanwhile. Then all are looked at again.
   for turn in 0..tries {
     lock_record()
-    let ended = Records.finish_round(keeps = true)
+    let ended = Installs.finish_round(keeps = true)
     unlock_record()
     if ended != .whole or not r.open_round() {
       refuse(last, true)
@@ -248,7 +248,7 @@ positional fn save_all(list: &[Identities.Save], works: &[Work], wanted: ptr) ->
       break
     }
     let drafted = written and r.count != 0 and r.draft_round()
-    written = written and (drafted or r.count == 0) and Records.settle()
+    written = written and (drafted or r.count == 0) and Installs.settle()
     let withdrawn = not last and turn == 0 and atomic_compare_exchange(u32, at = wanted, expected = 1, value = 2) != 1
     if withdrawn or not written {
       if drafted { r.drop_round() }
@@ -271,10 +271,10 @@ positional fn save_all(list: &[Identities.Save], works: &[Work], wanted: ptr) ->
 }
 
 // Puts the entries of the round in force.
-positional fn place(r: &Records.Round) -> Records.Replaced {
+positional fn place(r: &Installs.Round) -> Installs.Replaced {
   lock_record()
-  let lock = Records.take_lock()
-  let code = if lock == 0 then Records.Replaced.refused else r.place_round()
+  let lock = Installs.take_lock()
+  let code = if lock == 0 then Installs.Replaced.refused else r.place_round()
   if lock == 0 { r.drop_round() } else { Os.close(file = lock) }
   unlock_record()
   return code
@@ -283,7 +283,7 @@ positional fn place(r: &Records.Round) -> Records.Replaced {
 // Writes the state of [one] and its checkpoint, and adds its next entry to the round. Returns `asked` if the round has it.
 positional fn prepare(one: &Identities.Save, work: &Work, last: bool) -> Identities.Kept {
   let w = &work.entry
-  let r = &Records.Round(address(round))
+  let r = &Installs.Round(address(round))
   work.locked = Cas.can_save(id = work.name.id) and Cas.can_save(id = work.name.maker)
   if one.state == 0 {      // It leaves the index.
     let found = work.name.read_world(&w)
@@ -336,7 +336,7 @@ positional fn prepare(one: &Identities.Save, work: &Work, last: bool) -> Identit
 // gives it an entry.
 positional fn may_follow(one: &Identities.Save, work: &Work) -> Identities.Kept {
   let w = &work.entry
-  Views.clear(of = view_from_pointer(&[u8], address(w), size(Records.World)))
+  Views.clear(of = view_from_pointer(&[u8], address(w), size(Installs.World)))
   let of = &one.body.identity
   let found = work.name.read_world(&w)
   if found == .missing and of.is_started() and Views.is_zero(of = one.from) {
@@ -401,7 +401,7 @@ positional fn refuse(last: bool, index: bool) {
   if s.told or (last and not index) { return }
   s.told = true
   if index {
-    Records.refuse_world(consequence = "; all worlds go on from the save before\n")
+    Installs.refuse_world(consequence = "; all worlds go on from the save before\n")
   } else {
     Terminal.say_failure(
       text = "refused REL35: the play could not be saved now",
@@ -415,14 +415,14 @@ positional fn refuse(last: bool, index: bool) {
 positional fn discard(work: &Work, last: bool) {
   let files = &work.files
   if last or not (files.own or files.snapshot_own) { return }
-  let now = stack(Records.World)
+  let now = stack(Installs.World)
   let found = work.name.read_world(&now)
   if found != .missing and (found != .whole or names(&now, files.name)) { return }
   let gone = Views.is_zero(of = files.name) or (files.own and Cas.remove_save(name = files.name))
   if gone and files.snapshot_own { let _ = Cas.remove_save(name = files.snapshot) }
 }
 
-positional fn names(kept: &Records.World, name: [u8; 32]) -> bool {
+positional fn names(kept: &Installs.World, name: [u8; 32]) -> bool {
   return kept.newer == name or kept.older == name or kept.aside == name
 }
 
@@ -480,11 +480,11 @@ positional fn delete(one: &Files) {
 /// Finds the saves of the world [of], which a question wakes: writes its newer and its older checkpoint to [to]. It
 /// comes to [place]. No launch had it since they were made, so the next saves delete them as if this process had made
 /// them.
-export fn recall(of: &Identities.Identity, place: u32 in 0..4096, to: &[[u8; 32]; 2]) -> Records.Found {
+export fn recall(of: &Identities.Identity, place: u32 in 0..4096, to: &[[u8; 32]; 2]) -> Installs.Found {
   let work = stack(Work)
-  Records.name_of(of = &of, to = &work.name)
+  Installs.name_of(of = &of, to = &work.name)
   lock_record()
-  let ended = Records.finish_round(keeps = true)
+  let ended = Installs.finish_round(keeps = true)
   let found = if ended == .whole then work.name.read_world(&work.entry) else ended
   unlock_record()
   if found != .whole { return found }

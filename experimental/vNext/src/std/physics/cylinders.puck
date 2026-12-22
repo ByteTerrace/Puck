@@ -12,19 +12,23 @@ const most: i64 = raw(fixed64(reach))
 /// Returns `at * r / |at|` in raw steps, each lane rounded once: [at] moved onto the circle of radius [r], or `(0, 0)`
 /// where [at] is that. Exact half-integers cannot occur.
 export fn project_to_circle(at: i64x2 in -most..=most, r: i64 in 0..=most) -> i64x2 in -most..=most {
-  let square = u128(max(sum(at * at), 1))
-  return (projected(a = at.x, square = square, r = r), projected(a = at.y, square = square, r = r))
+  return project(at = at, square = max(sum(at * at), 1), r = r)
 }
 
-// `a * r / sqrt(square)`.
-fn projected(a: i64 in -most..=most, square: u128 in 1.., r: i64 in 0..=most) -> i64 in -most..=most {
+// The same for the squared length [square] of [at].
+fn project(at: i64x2 in -most..=most, square: i64 in 1.., r: i64 in 0..=most) -> i64x2 in -most..=most {
+  let scale = 4 * r * r
+  return (projected(a = at.x, square = square, scale = scale), projected(a = at.y, square = square, scale = scale))
+}
+
+// `a * r / sqrt(square)`, where [scale] is `4 * r^2`.
+fn projected(a: i64 in -most..=most, square: i64 in 1.., scale: i64 in 0..=4 * most * most) -> i64 in -most..=most {
   let wa = u128(abs(a))
-  let wr = u128(r)
-  // Twice the exact coordinate lies in [m, m + 1), since isqrt(floor(q)) == floor(sqrt(q)). An odd integer m is
-  // impossible: if 2*|a|*r/m = c = sqrt(a^2 + b^2), then c is rational with integer square, hence an integer.
-  // In every Pythagorean triple (|a|, |b|, c), c has at most as many factors of 2 as |a|, so 2*|a|*r/c is even.
-  // Therefore rounding to nearest always yields (m + 1) / 2.
-  let m = min(isqrt(4 * wa * wa * wr * wr / square), 2 * wr)
+  // Twice the exact coordinate lies in [m, m + 1), since isqrt(floor(q)) == floor(sqrt(q)). It is never an odd integer:
+  // if it is an integer, c = sqrt(a^2 + b^2) is rational with an integer square, hence an integer. In every Pythagorean
+  // triple (|a|, |b|, c), c has at most as many factors of 2 as |a|, so 2*|a|*r/c is even. Without halves to break,
+  // rounding to nearest always yields (m + 1) / 2.
+  let m = min(isqrt(wa * wa * u128(scale) / u128(square)), 2 * u128(most))
   let k = (m + 1) / 2
   return if a < 0 then -k else k
 }
@@ -39,8 +43,9 @@ export fn closest_point(
   let y = clamp(point.y, -half, half)
   let at = raw((point.x, point.z))
   let r = raw(radius)
-  if sum(at * at) <= r * r { return (point.x, y, point.z) }
-  let wall = project_to_circle(at = at, r = r)
+  let square = sum(at * at)
+  if square <= r * r { return (point.x, y, point.z) }
+  let wall = project(at = at, square = square, r = r)
   return (from_raw(wall.x), y, from_raw(wall.y))
 }
 
@@ -91,10 +96,10 @@ export fn shortest_exit(
   if rest >= 0 and square <= rest * rest {
     return Boxes.Exit(depth = cap, normal = (0, if point.y < 0 then -1 else 1, 0))
   }
-  if square == 0 { return Boxes.Exit(depth = radius, normal = (1, 0, 0)) }
+  if square <= 0 { return Boxes.Exit(depth = radius, normal = (1, 0, 0)) }
   // Round-to-nearest-even is symmetric, so subtracting the rounded length from exact radius yields a correctly rounded depth.
   let length = sqrt(point.x * point.x + point.z * point.z)
-  let out = project_to_circle(at = at, r = one_raw)
+  let out = project(at = at, square = square, r = one_raw)
   return Boxes.Exit(depth = radius - length, normal = (from_raw(out.x), 0, from_raw(out.y)))
 }
 

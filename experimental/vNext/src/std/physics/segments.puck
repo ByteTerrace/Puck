@@ -46,8 +46,9 @@ fn narrowed(
   plane: i64 in -most..=most,
 ) -> Bracket {
   let ahead = if by > 0 then plane - from else from - plane
-  if ahead <= 0 or ahead >= abs(by) { return b }
-  let s = Share(p = ahead, q = max(abs(by), 1))
+  let distance = abs(by)
+  if ahead <= 0 or ahead >= distance { return b }
+  let s = Share(p = ahead, q = distance)
   if line.slope(s) < 0 {
     return Bracket(low = if s.past(b.low) then s else b.low, high = b.high)
   }
@@ -549,9 +550,8 @@ fn deeper(u: Way, v: Way) -> bool { return u.n * u.n * v.s > v.n * v.n * u.s }
 // or the odd hypotenuse of a primitive Pythagorean triple, so `n / sqrt(s)` has an odd denominator.
 fn over_root(n: u128 in 0..=1 << 48, s: u128 in 1..=1 << 48) -> fixed64 {
   if s == 1 { return from_raw(i64(n)) }  // a face axis
-  let k = min(isqrt(n * n / s), n)
-  let odd = 2 * k + 1
-  return from_raw(i64(if 4 * n * n > odd * odd * s then k + 1 else k))
+  let twice = min(isqrt(4 * n * n / s), 2 * n)
+  return from_raw(i64((twice + 1) / 2))
 }
 
 // A lane of a unit normal: `a / sqrt(s)`, rounded once.
