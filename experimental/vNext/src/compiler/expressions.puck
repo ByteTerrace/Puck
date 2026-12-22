@@ -11,6 +11,7 @@ import Fixed
 import Grammar
 import Imports
 import Kinds
+import Leads
 import Learned
 import Numbers
 import Pir
@@ -1234,34 +1235,21 @@ positional fn nested_low(
   return cut(&c, cutting(&c, node, Checking.Want(exact = true)), kind)
 }
 
-// What the call [node] calls. For `x.f(...)` that is the `f` of the module that declares the type of `x`.
-positional fn target(c: &Checking.Checking, node: u32) -> Checking.Meaning {
-  let callee = c.part(node, 0)
-  if c.kind(callee) == .Name { return c.called(c.name(c.word(callee, 0))) }
-  if c.kind(callee) != .Select { return Checking.Meaning() }
-  let what = c.meant(callee)
-  if what.means != .nothing { return what }
-  let is = c.row(Records.place(&c, c.part(callee, 0)).type.type).is
-  if is.form != .record and is.form != .choice { return Checking.Meaning() }
-  let name = Records.selected(&c, callee)
-  let home = c.text(is.home)
-  return c.called(if home == "" then c.name(name) else Imports.under(&c, home, name))
-}
 
 // `x.f(...)`, which hands `x` to that function first.
 positional fn led(c: &Checking.Checking, callee: u32, node: u32) -> Checking.Found {
   let x = c.part(callee, 0)
   if c.meant(x).means == .module { return never(&c, "not proved: a function that the module shows", node) }
-  let type = Records.place(&c, x).type.type
-  let form = c.row(type).is.form
-  if form != .record and form != .choice { return never(&c, "functions behind other values", node) }
+  let type = Leads.led(&c, Leads.before(&c, x))
+  if not Leads.leads(&c, type) { return never(&c, "functions behind other values", node) }
   let name = Records.selected(&c, callee)
-  let what = target(&c, node)
+  let what = Leads.target(&c, node)
   if what.means == .later { return never(&c, c.names.text(what.at), node) }
   let to = c.functions.get(what.at) else Checking.Function(outside = "")
   let takes = (c.params.get(to.params.at) else Checking.Param()).type.type
-  let is_right = what.means == .function and to.params.count > 0 and c.row(takes).same == c.row(type).same
-  if not is_right or Records.member(&c, type, name) != none {
+  let is_right = what.means == .function and to.params.count > 0 and is_same(&c, Leads.led(&c, takes), type)
+  let run = c.run(name)
+  if not is_right or any(for one in c.members(type) { one.name == run }) {
     return never(&c, "not proved: a function that takes the value before the point", node)
   }
   return call(&c, what.at, x, node)
@@ -1303,7 +1291,8 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, node: u32) -> Checkin
     if named != name and (named != "" or not is_alone or lacks_sign(&c, value, name)) {
       return never(&c, "not proved: a name for each argument", one)
     }
-    let found = fitted(&c, value, param.type)
+    let is_changed = is_first and c.row(param.type.type).is.form == .reference
+    let found = if is_changed then lent(&c, value, param.type, true) else fitted(&c, value, param.type)
     if not c.goes_on() { return found }
     // Loops of the function that is called may end by the length of a part.
     let is_part = found.fresh and Records.is_view(&c, param.type.type)
@@ -1706,11 +1695,13 @@ positional fn frame(c: &Checking.Checking, effect: Pir.Effect, bytes: i64) -> Ch
   return at
 }
 
-// What [node] gives to a place of the type [to] that is a view or a reference. A `&` says that it may be written.
-positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
+// What [node] gives to a place of the type [to] that is a view or a reference. A `&` says that it may be written, as
+// [leads] does of what stands before the point of a call.
+positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: bool) -> Checking.Found {
   let inner = ungrouped(&c, node)
-  let is_led = c.kind(inner) == .Unary and c.word(inner, 0) == "&"
-  let own = if is_led then c.part(inner, 0) else inner
+  let has_sign = c.kind(inner) == .Unary and c.word(inner, 0) == "&"
+  let is_led = has_sign or leads
+  let own = if has_sign then c.part(inner, 0) else inner
   if c.kind(own) == .List { return never(&c, "lists", own) }
   let want = c.row(to.type).is
   let from = c.draft.here()
@@ -1759,7 +1750,7 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
   if to.kind.is_integer() and is_wrap(&c, inner) {
     return written(&c, Numbers.placed(&c, wrapped(&c, argument(&c, inner, 0), to.kind, inner), to, node))
   }
-  if Records.is_view(&c, to.type) { return lent(&c, node, to) }
+  if Records.is_view(&c, to.type) { return lent(&c, node, to, false) }
   if Payloads.is_optional(&c, to.type) { return kept(&c, node, to.type, false) }
   if Optionals.is_one(&c, to.type) {
     return optional(&c, inner, to) else never(&c, "expressions that are nested too deeply", node)
@@ -1790,7 +1781,7 @@ positional fn optional(
   if c.kind(node) == .Instead and may_miss(&c, ungrouped(&c, c.part(node, 1))) {
     return instead(&c, node, Checking.Want(type = to.type, several = true))
   }
-  let names_one = c.kind(node) == .Invoke and Enums.is_choice(&c, of.type) and target(&c, node).means == .type
+  let names_one = c.kind(node) == .Invoke and Enums.is_choice(&c, of.type) and Leads.target(&c, node).means == .type
   if names_one or may_miss(&c, node) {
     var found = strict(&c, node, Checking.Want(type = of.type, several = true))
     if c.goes_on() and Payloads.is_optional(&c, found.type) { found = Payloads.opened(&c, found) }
@@ -1993,7 +1984,7 @@ export positional fn failing(c: &Checking.Checking, node: u32) -> Checking.Found
 positional fn may_miss(c: &Checking.Checking, node: u32) -> bool {
   if kept_type(&c, node) != 0 { return true }
   if c.kind(node) != .Invoke { return false }
-  let what = target(&c, node)
+  let what = Leads.target(&c, node)
   let gives = (c.functions.get(what.at) else Checking.Function(outside = "")).gives
   return what.means == .function and Optionals.is_one(&c, gives.type)
 }
