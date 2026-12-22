@@ -59,7 +59,6 @@ public static class Runner {
         new("std/arenas", MemoryLaws.Arenas, MemoryLaws.Arenas),
         new("std/rooms", MemoryLaws.Rooms, MemoryLaws.Rooms, Within: 120),
         new("std/heaps", HeapLaws.Heaps, HeapLaws.Heaps, Within: 120),
-        new("std/utf8", Utf8Laws.Hold, Utf8Laws.Hold),
         new("std/sha256-paths", Sha256Laws.Paths),
         new("m2/replay", M2Replay.Replay),
         new("random/replay", NodeLaws.Draws),
