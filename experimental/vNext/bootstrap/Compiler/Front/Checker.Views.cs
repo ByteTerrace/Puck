@@ -1136,9 +1136,10 @@ public sealed partial class Checker {
             return name with { Range = e.Range };
         }
         var (at, count, to, length) = (Named(x.At), Named(x.Length), Named(y.At), Named(y.Length));
-        var alike = Matching();
-        current.Calls.Add((alike, s.Span));
-        Expr answer = new Logic(true, new Comparison(Cmp.Eq, count, length), new Invoke(new Callee.Local(alike), new[] { at, to, Scaled(count, x.Type.Stride) }));
+        if ((x.Type.Count ?? y.Type.Count) is not null && count is Literal && length is Literal && count.Range != length.Range) {
+            return Bad("R011", s.Span, new($"A view of {Many(count.Range, "element")} never equals one of {length.Range.Low}") { Help = "Compare the part that is meant." }, Stand(s.Span, "false"));
+        }
+        Expr answer = new Logic(true, new Comparison(Cmp.Eq, count, length), Bytes());
         if (!same) answer = new Apply(Ty.Bool, UnaryOp.Not, answer);
         answer = first.Count == 0 ? answer : new Sequence(first.ToArray(), answer);
         // A lookup asks for what stands on the other side before the loop: it is no more than a name or a text.
@@ -1146,6 +1147,17 @@ public sealed partial class Checker {
         if (same && Plain(y)) Compared(answer, a, to, length, x.Type);
         if (same && Plain(x)) Compared(answer, b, at, count, x.Type);
         return answer;
+
+        // A few bytes of a known length are compared in place.
+        Expr Bytes() {
+            if ((x.Type.Count ?? y.Type.Count) is { } many && (long)many * x.Type.Stride <= Unrolled) {
+                Expr Whole(Expr at) => View(new Ty.View(one.Bare, false, many), at, Number(many));
+                return Alike(true, Whole(at), Whole(to), s);
+            }
+            var alike = Matching();
+            current.Calls.Add((alike, s.Span));
+            return new Invoke(new Callee.Local(alike), new[] { at, to, Scaled(count, x.Type.Stride) });
+        }
     }
 
     FunctionSymbol? matching;

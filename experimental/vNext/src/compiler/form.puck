@@ -888,6 +888,7 @@ positional fn push_node_dispatch(fm: &Formatter, f: BuildFrame, kind: Grammar.Sy
   } else if kind == .List {
     var sub: u32 = 0
     var all_rows = true
+    var apart = true
     var has_invoke = false
     for k in 0..pc {
       let pp = part_at(&fm, wrap(ps + k))
@@ -895,6 +896,8 @@ positional fn push_node_dispatch(fm: &Formatter, f: BuildFrame, kind: Grammar.Sy
         sub += 1
         let sk = kind_at(&fm, to_u32(pp.node))
         if sk != .Text and sk != .List { all_rows = false }
+        // Tuples and calls that were each written on a line of their own stay so.
+        if (sk != .Group and sk != .Invoke) or not on_nl(&fm, pp.first) { apart = false }
         if sk == .Invoke { has_invoke = true }
       }
     }
@@ -902,6 +905,8 @@ positional fn push_node_dispatch(fm: &Formatter, f: BuildFrame, kind: Grammar.Sy
     if sub > 1 and all_rows {
       nf.aux = 1
       if pc > 1 and on_nl(&fm, part_at(&fm, wrap(ps + 1)).first) { nf.aux2 = 1 }
+    } else if sub > 1 and apart {
+      nf.aux2 = 1
     } else if not has_invoke {
       nf.flag = true
     }

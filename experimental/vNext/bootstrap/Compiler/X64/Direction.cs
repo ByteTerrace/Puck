@@ -68,7 +68,7 @@ static class Direction {
         a.Select(Cc.Equal, High, Low);
         a.Select(Cc.Equal, Low, Rax);
         a.Select(Cc.Equal, Scale, Rdx);
-        a.LeadingZeros(Rcx, High);
+        a.Op("lzcnt", 8, Rcx, High);
         a.And32(Rcx, -2);
         a.Move(Rax, Rcx);
         a.Arith(Alu.Xor, Rax, 63);
@@ -110,7 +110,7 @@ static class Direction {
         a.Move(Rax, 1UL << 60);
         a.Negate(R11);
         a.Arith(Alu.Sbb, Rax, R10);
-        a.ShiftRightDouble(R11, Rax, 14);
+        a.Op("shrd", 8, R11, Rax, 14);
         a.Move(Rdx, Root);
         a.MultiplyWide(Correction, Rax, R11);
     }
@@ -179,8 +179,8 @@ static class Direction {
         a.Arith(Alu.Add, Rcx, Rax);
         a.Arith(Alu.Adc, R14, Rdx);
         a.Arith(Alu.Adc, R15, 0);
-        a.ShiftLeftDouble(R15, R14, 2);
-        a.ShiftLeftDouble(R14, Rcx, 2);
+        a.Op("shld", 8, R15, R14, 2);
+        a.Op("shld", 8, R14, Rcx, 2);
         a.Move(Rdx, x);
         a.MultiplyWide(Rdx, Rax, x);
         a.Arith(Alu.Cmp, R14, Rax);
