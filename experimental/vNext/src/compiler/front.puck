@@ -3,6 +3,7 @@
 /// or the `Tally` of this module. These, and a `Job`, which the caller makes, begin with the arena that holds what they
 /// say, are read in place, and last until `close`.
 raw module Front
+import Assembler
 import Arenas
 import Pages
 import Pieces
@@ -262,6 +263,35 @@ export fn decode(t: ptr) -> i64 {
   let to = view_from_pointer(&[Instructions.Step], load(ptr, t + 24), room)
   let count = Instructions.read_all(code = code, at = load(u32, t + 12), end = load(u32, t + 16), to = to)
   return i64(min(count, most_steps))
+}
+
+/// Finds an instruction by its name (`Listing.find`), whose `length` bytes lie at `name`. Returns the first of its rows
+/// and, 256 times, which of a family it is, or -1 if there is none.
+export fn instruction(name: ptr, length: u32) -> i64 {
+  let found = Listing.find(name = view_from_pointer([u8], name, min(length, most_code))) else { return -1 }
+  return i64(found.row) | (i64(found.member) << 8)
+}
+
+/// Makes the machine code of a function for the part of the compiler that is not yet written in Puck
+/// (`Assembler.assemble`). The table at `t`: 0 the address of the `Assembler.Note` and at 8 how many there are, 12 how
+/// many labels, 16 the address of a `u32` for each of those, 24 of an `Assembler.Placed` for each note, 32 of the room
+/// for the code and at 40 its bytes, 44 whether the function has VEX throughout. It answers at 48 what the code has to
+/// lie on a multiple of, and at 52 the note that fits no instruction, from 1. Returns the bytes of the code, or -1.
+export fn assemble(t: ptr) -> i64 {
+  let notes = load(u32, t + 8)
+  let labels = load(u32, t + 12)
+  let room = load(u32, t + 40)
+  if notes > most_code or labels > most_code or room > most_code { return -1 }
+  let made = Assembler.assemble(
+    notes = view_from_pointer([Assembler.Note], load(ptr, t), notes),
+    vexed = load(u32, t + 44) != 0,
+    to = view_from_pointer(&[u8], load(ptr, t + 32), room),
+    placed = view_from_pointer(&[Assembler.Placed], load(ptr, t + 24), notes),
+    labels = view_from_pointer(&[u32], load(ptr, t + 16), labels),
+  )
+  store(u32, t + 48, made.line)
+  store(u32, t + 52, made.wrong)
+  return if made.wrong != 0 then -1 else made.length
 }
 
 /// Prints one instruction for the part of the compiler that is not yet written in Puck (`Listing.write`). The table at

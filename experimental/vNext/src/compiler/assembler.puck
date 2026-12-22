@@ -318,7 +318,8 @@ export fn assemble(notes: [Note], vexed: bool, to: &[u8], placed: &[Placed], lab
       let back = labels[n.label] else { return made }
       if back < i and notes[back].what == .bind and notes[back].label == n.label { placed[back].field = i }
     } else if n.what == .instruction or (n.what == .sign and (n.a != left.sign or n.size != left.size)) {
-      field = put_note(&t, &left, n, vexed) else { return made }
+      let beside = put_note(&t, &left, n, vexed) else { return made }
+      field = sat(beside - begins)
     }
     placed[i] = Placed(at = begins, size = if n.what == .jump then 2 else sat(t.used - begins), field = field)
   }
@@ -388,3 +389,19 @@ export fn assemble(notes: [Note], vexed: bool, to: &[u8], placed: &[Placed], lab
 }
 
 example { size(Note) == 32 }
+
+// add rax, qword ptr [rbp + rcx], with the base and the index in each other's place; and a loop of add ecx, -1; jne; jmp.
+example {
+  let notes: &[Note] = stack([Note; 5])
+  notes[0] = Note(size = 8, b = memory, count = 2, base = 5, index = 1)
+  notes[1] = Note(number = 1, what = .bind)
+  notes[2] = Note(number = -1, a = 1, count = 1, numbered = true)
+  notes[3] = Note(what = .jump, row = first_of("j$c"), member = 5)
+  notes[4] = Note(what = .jump, row = jmp)
+  let to = stack([u8; 64])
+  let placed = stack([Placed; 5])
+  let made = assemble(notes = notes, vexed = false, to = to, placed = placed, labels = stack([u32; 1]))
+  made.wrong == 0 and made.length == 11 and placed[2].at == 4
+  load(u64, to) == 0x75FFC18329040348
+  to[8] == 0xFB and to[9] == 0xEB and to[10] == 0xF9
+}

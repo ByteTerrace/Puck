@@ -65,10 +65,15 @@ It also refuses what no layout has, and checks a descriptor by writing it again.
 `Measure.Rules`, and makes the types that a checked descriptor says. The seed holds all that `front.puck` exports, so the compiler before makes the
 seed that a new name in `Front.Called` needs: run `puckc seed`, then build.
 
-So are the reader of machine code ([Instructions](../../src/compiler/instructions.puck)),
-its listing for `puckc ask --code` ([Listing](../../src/compiler/listing.puck)) and the
-count of the numbers that code holds ([Held](../../src/compiler/held.puck)). The
-assembler asks the reader which registers still hold a number.
+So are the parts that know machine code. One table in
+[Instructions](../../src/compiler/instructions.puck) says what each instruction of x86-64 is
+that the compiler uses: its name, operands, code and forms, and the registers that it writes. The
+reader in the same module, the [Listing](../../src/compiler/listing.puck) for `puckc ask --code`
+and the [Assembler](../../src/compiler/assembler.puck) work from it, so a new instruction is
+one line. The emitter in C# notes the instructions of a function by name
+([Assembler.cs](X64/Assembler.cs)) and hands all notes over at once. The assembler leaves out
+what a register holds already, gives jumps their lengths and aligns loops.
+[Held](../../src/compiler/held.puck) counts the numbers that code holds.
 
 The files of programs are made there too ([Executables](../../src/compiler/executables.puck),
 [Elf](../../src/compiler/elf.puck), [Pe](../../src/compiler/pe.puck) and

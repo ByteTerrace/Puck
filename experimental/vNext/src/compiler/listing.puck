@@ -4,16 +4,14 @@ module Listing
 import Instructions
 import Texts
 
-struct Word { text: [u8] }
-
 positional fn say(w: &Texts.Writer, text: [u8]) { Texts.write(w = &w, text = text) }
 
 // The members of the families in the names of the table, each family behind its letter.
 const members = [
-  Word(text = "a add or adc sbb and sub xor cmp "),
-  Word(text = "s rol ror rcl rcr shl shr sal sar "),
-  Word(text = "f add mul cvt cvt sub min div max "),
-  Word(text = "c o no b ae e ne be a s ns p np l ge le g ")
+  "a add or adc sbb and sub xor cmp ",
+  "s rol ror rcl rcr shl shr sal sar ",
+  "f add mul cvt cvt sub min div max ",
+  "c o no b ae e ne be a s ns p np l ge le g ",
 ]
 // The general registers by their numbers, those of 8 bytes and those of 1. The names of 4 and 2 bytes are the first ones
 // with an e for the r, and without it.
@@ -33,6 +31,23 @@ positional fn word(text: [u8], k: u32) -> [u8] {
   return ""
 }
 
+// Writes the name of `row`, or of the member `member` of a family.
+positional fn put_member(w: &Texts.Writer, row: Instructions.Row, member: u8) {
+  var family = false
+  for k in 0..16 {
+    let letter = u8((row.name >> (8 * k)) & 0xFF)
+    if family {
+      for j in 0..length(members) {
+        let own = members[j]
+        if own[0] == letter { say(&w, word(own, 1 + u32(member))) }
+      }
+    } else if letter != '$' and letter != 0 {
+      Texts.write_low_bytes(w = &w, value = letter, count = 1)
+    }
+    family = letter == '$'
+  }
+}
+
 positional fn put_name(w: &Texts.Writer, i: Instructions.Step) {
   let row = Instructions.rows[i.row] else { return }
   if row.prefix == 0xF0 { say(&w, "lock ") }
@@ -40,18 +55,29 @@ positional fn put_name(w: &Texts.Writer, i: Instructions.Step) {
   if (i.vex or i.evex or row.forms & .short != .none) and row.forms & .general == .none {
     say(&w, "v")
   }
-  var family = false
-  for k in 0..16 {
-    let letter = u8((row.name >> (8 * k)) & 0xFF)
-    if family {
-      for j in 0..length(members) {
-        if members[j].text[0] == letter { say(&w, word(members[j].text, 1 + u32(i.member))) }
-      }
-    } else if letter != '$' and letter != 0 {
-      Texts.write_low_bytes(w = &w, value = letter, count = 1)
+  put_member(&w, row, i.member)
+}
+
+/// A name in the table: the first of its rows, and which of a family it is.
+export struct Named {
+  row: u8
+  member: u8
+}
+
+/// Finds the instruction called `name`, without the v of VEX or a lock in front.
+export fn find(name: [u8]) -> Named? {
+  let w = stack(Texts.Writer)
+  for i: u8 in 0..length(Instructions.rows) {
+    let row = Instructions.rows[i]
+    for m: u8 in 0..row.members {
+      w.to = stack([u8; 32])
+      w.used = 0
+      put_member(&w, row, m)
+      let own = Texts.written(w = &w) else { return none }
+      if own == name { return Named(row = i, member = m) }
     }
-    family = letter == '$'
   }
+  return none
 }
 
 /// How many bytes the number has that `i` holds as an operand: those of its operation for one that is taken as it is, 1
@@ -216,4 +242,8 @@ example {
   prints(steps[0], "add rax, qword ptr [r9 + 4*rcx - 0x8]")
   prints(steps[1], "jne 0x4")
   prints(steps[2], "ror esi, cl")
+}
+example {
+  let one = find(name = "cmovne") else { return false }
+  one.member == 5
 }

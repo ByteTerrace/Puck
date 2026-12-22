@@ -85,9 +85,9 @@ public static class Thunks {
         }
         frame.End();
         var control = new Mem(Gpr.Rsp, bytes - 16);
-        a.SaveControl(control);
+        a.Op("stmxcsr", 4, control);
         a.Store(control with { Disp = control.Disp + 4 }, (int)Control, 4);
-        a.LoadControl(control with { Disp = control.Disp + 4 });
+        a.Op("ldmxcsr", 4, control with { Disp = control.Disp + 4 });
         ParallelMove.Emit(a, args.Select((_, i) => (Spot.Of(to[i], false), Spot.Of(from[i], true))));
         for (var i = 0; i < args.Count; i++) {
             if (args[i] == Kind.Float32) {
@@ -103,10 +103,10 @@ public static class Thunks {
             }
         }
         a.Call(new Symbol(SymbolKind.Function, function));
-        a.LoadControl(control);
+        a.Op("ldmxcsr", 4, control);
         if (win) {
             for (var i = 0; i < 10; i++) {
-                a.RestoreAligned((Xmm)(6 + i), new Mem(Gpr.Rsp, outgoing + 16 * i));
+                a.Op("movaps", 16, (Xmm)(6 + i), new Mem(Gpr.Rsp, outgoing + 16 * i));
             }
         }
         a.Arith(Alu.Add, Gpr.Rsp, bytes);
@@ -137,9 +137,9 @@ public static class Thunks {
             a.Move(Gpr.Rdi, Gpr.Rsp);
         }
         a.Call(new Symbol(SymbolKind.Function, "entry"));
-        a.Move32(windows ? Gpr.Rcx : Gpr.Rdi, Gpr.Rax);
+        a.Op("mov", 4, windows ? Gpr.Rcx : Gpr.Rdi, Gpr.Rax);
         a.Call(Mem.Of(new Symbol(SymbolKind.Import, exit)));
-        a.Trap();
+        a.Op("int3", 4);
         return Finish(ProcessStart, a, windows ? frame : null, 48, ["entry"]);
     }
 

@@ -13,7 +13,7 @@ namespace Puck.Compiler;
 /// </summary>
 public static unsafe partial class Front {
     /// <summary>The functions of <c>src/compiler/front.puck</c> that this class calls.</summary>
-    static readonly string[] Called = ["system", "read", "close", "keyword", "numbers", "tally", "cycles", "layout", "decode", "listed", "held", "measure", "layout_check", "make_program", "stamp_program", "make_shader", "pieces"];
+    static readonly string[] Called = ["system", "read", "close", "keyword", "numbers", "tally", "cycles", "layout", "decode", "listed", "held", "measure", "layout_check", "make_program", "stamp_program", "make_shader", "pieces", "instruction", "assemble"];
     /// <summary>The seed that this compiler was built with, or the one in <see cref="From"/>.</summary>
     public static byte[] Seed => seed.Value;
     static readonly Lazy<byte[]> seed = new(() => {
@@ -27,7 +27,7 @@ public static unsafe partial class Front {
     public static string? From { get; set; }
 
     /// <summary>The code, where <c>read</c> and the functions after it in <see cref="Called"/> are entered in it, the keywords with their roles, and the <c>Pages.System</c> that all memory comes from, which stays for as long as the process.</summary>
-    sealed record Made(Mapped Code, nint Read, nint Close, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held, nint Measure, nint LayoutCheck, nint Make, nint Stamp, nint Shade, nint Pieces, string[] Keywords, uint[] Roles, nint System);
+    sealed record Made(Mapped Code, nint Read, nint Close, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held, nint Measure, nint LayoutCheck, nint Make, nint Stamp, nint Shade, nint Pieces, nint Instruction, nint Assemble, string[] Keywords, uint[] Roles, nint System);
 
     static readonly Lazy<Made> made = new(() => {
         if (!(Avx2.IsSupported && Bmi2.X64.IsSupported && Fma.IsSupported && Lzcnt.X64.IsSupported)) {
@@ -60,7 +60,7 @@ public static unsafe partial class Front {
         nint[] gives = [.. names.Select(n => NativeLibrary.GetExport(from, n)), 0, 0];
         var system = (nint)NativeMemory.AllocZeroed(64);
         ((delegate* unmanaged<nint, uint, nint, nint, nint, nint, void>)Entered(0))(system, OperatingSystem.IsWindows() ? 1u : 2u, gives[0], gives[1], gives[2], gives[3]);
-        return new Made(code, Entered(1), Entered(2), Entered(4), Entered(5), Entered(6), Entered(7), Entered(8), Entered(9), Entered(10), Entered(11), Entered(12), Entered(13), Entered(14), Entered(15), Entered(16), [.. words], [.. roles], system);
+        return new Made(code, Entered(1), Entered(2), Entered(4), Entered(5), Entered(6), Entered(7), Entered(8), Entered(9), Entered(10), Entered(11), Entered(12), Entered(13), Entered(14), Entered(15), Entered(16), Entered(17), Entered(18), [.. words], [.. roles], system);
     });
 
     /// <summary>What begins the seed, and changes with its form.</summary>
@@ -85,6 +85,35 @@ public static unsafe partial class Front {
             ((int*)table)[5] = to.Length;
             var read = ((delegate* unmanaged<nint, long>)decode)((nint)table);
             return read < 0 ? throw new InvalidOperationException($"{code.Length:N0} bytes of code with room for {to.Length:N0} instructions are more than the reader of instructions takes") : (int)read;
+        }
+    }
+
+    /// <summary>The first row of the instruction <paramref name="name"/> in the table of <c>src/compiler/instructions.puck</c>, and which of a family it is there.</summary>
+    internal static (byte Row, byte Member) Named(string name) {
+        if (made.Value.Instruction == 0) throw Older("assembler.puck");
+        fixed (byte* text = Encoding.ASCII.GetBytes(name)) {
+            var found = ((delegate* unmanaged<nint, uint, long>)made.Value.Instruction)((nint)text, (uint)name.Length);
+            return found < 0 ? throw new InvalidOperationException($"the table of instructions has no `{name}`") : ((byte)found, (byte)(found >> 8));
+        }
+    }
+
+    /// <summary>The machine code of <paramref name="notes"/> by <c>src/compiler/assembler.puck</c>, with the place of each in <paramref name="placed"/>, and what its first byte has to lie on a multiple of.</summary>
+    internal static (byte[] Code, int Line) Assembled(ReadOnlySpan<Assembler.Note> notes, int labels, bool wide, Span<Assembler.Placed> placed) {
+        if (made.Value.Assemble == 0) throw Older("assembler.puck");
+        // An instruction has at most 15 bytes, and the gap before a loop at most 63.
+        const int Most = 64;
+        var (code, bound) = (new byte[Most * notes.Length], new uint[labels]);
+        fixed (Assembler.Note* from = notes)
+        fixed (Assembler.Placed* at = placed)
+        fixed (byte* to = code)
+        fixed (uint* binds = bound) {
+            var table = stackalloc long[7];
+            (table[0], table[2], table[3], table[4]) = ((long)from, (long)binds, (long)at, (long)to);
+            var more = (int*)table;
+            (more[2], more[3], more[10], more[11]) = (notes.Length, labels, code.Length, wide ? 1 : 0);
+            var length = ((delegate* unmanaged<nint, long>)made.Value.Assemble)((nint)table);
+            if (length < 0) throw new InvalidOperationException($"no instruction is what note {more[13]} asks for: {(more[13] is > 0 and var k && k <= notes.Length ? notes[k - 1].ToString() : "")}");
+            return (code[..(int)length], more[12]);
         }
     }
 
