@@ -47,7 +47,7 @@ public static unsafe class Front {
         // the code that is being made. This thread is answered from what `puckc seed` kept beside the seed until it stands.
         seeding = true;
         try {
-            (code, at) = Kept() ?? Compiled();
+            (code, at) = Kept(Place) ?? (Only is null ? Kept(Path.Combine(Shelf.Ahead, Name)) : null) ?? Compiled();
         } finally {
             seeding = false;
         }
@@ -68,8 +68,18 @@ public static unsafe class Front {
     /// Where this compiler keeps the machine code of its front end between processes, in the user's own data beside the copy of puckc that
     /// stands ready: making it from the seed takes over a second, and a command that formats one file should not wait for that. Null for a user without such a place.
     /// </summary>
-    static string? Place => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create) is { Length: > 0 } data
-        ? Path.Combine(data, "puckc", CompilerIdentity.Running.ToString(), "front.code") : null;
+    static string? Users => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create) is { Length: > 0 } data
+        ? Path.Combine(data, "puckc", CompilerIdentity.Running.ToString(), Name) : null;
+
+    const string Name = "front.code";
+
+    /// <summary>The only directory in which this process looks for the code and keeps it, or null for <see cref="Users"/> and then <see cref="Shelf.Ahead"/>. Set it before the first source is read.</summary>
+    internal static string? Only { get; set; }
+
+    static string? Place => Only is { } only ? Path.Combine(only, Name) : Users;
+
+    /// <summary>Makes the code, or takes what is kept.</summary>
+    internal static void Ready() => _ = made.Value;
 
     /// <summary>The code, and where each function of <see cref="Called"/> is entered in it.</summary>
     static (Mapped Code, int[] At) Compiled() {
@@ -102,10 +112,10 @@ public static unsafe class Front {
         return (code, entries);
     }
 
-    /// <summary>The code that an earlier process of this same compiler kept, if the file is whole.</summary>
-    static (Mapped Code, int[] At)? Kept() {
+    /// <summary>The code that an earlier process of this same compiler kept in the file <paramref name="place"/>, if it is whole.</summary>
+    static (Mapped Code, int[] At)? Kept(string? place) {
         try {
-            if (Place is not { } place || !File.Exists(place)) return null;
+            if (!File.Exists(place)) return null;
             var all = File.ReadAllBytes(place);
             var body = all.Length - 32;
             if (body < Mark.Length + 8 + 4 * Called.Length || !all.AsSpan(0, Mark.Length).SequenceEqual(Mark) || !System.Security.Cryptography.SHA256.HashData(all.AsSpan(0, body)).AsSpan().SequenceEqual(all.AsSpan(body))) return null;

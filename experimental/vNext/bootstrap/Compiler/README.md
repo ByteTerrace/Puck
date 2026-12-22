@@ -184,6 +184,14 @@ using the [running compiler identity](Products/Identity.cs). Prefix the
 payload with `SHA-256(str filename ‖ payload)`. Rebuild missing or damaged
 entries silently. Above 256 MiB, evict the oldest entries down to 128 MiB.
 
+Both this cache and the front end's machine code start empty with each build of the compiler.
+`puckc ahead` compiles what a first `run` needs before its world: the front end, the launcher, and the
+node with and without a window. It keeps them, with the standard library, in `ahead/<running compiler identity>`
+[beside the compiler's binaries](Products/Players.cs) and deletes what other builds left there. Every command
+looks there after `out/kept` and the user's data, and never writes there. `dotnet build vNext.slnx`
+[runs it](../../Directory.Solution.targets); a build of one project does not, and the first run then
+compiles the standard library once for the node and the launcher.
+
 `check`, `build`, `compose`, `link`, `ask`, `reference` and the refactorings leave
 [a process](Products/Standby.cs) behind, one for each checkout and build of the compiler.
 It answers the next of these commands as a process of its own would, but .NET has already
