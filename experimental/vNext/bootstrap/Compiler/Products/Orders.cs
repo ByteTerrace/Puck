@@ -17,6 +17,11 @@ static class Orders {
         }
         Each(w, all, m => Sheet(w, m));
         Each(w, chosen, at => w.U32(at));
+        Each(w, world.Asks, a => {
+            w.Str(a.Name).U16(a.Was.Count);
+            foreach (var name in a.Was) w.Str(name);
+            w.Str(a.By ?? "");
+        });
         return w.ToArray();
     }
 

@@ -1,8 +1,9 @@
 /// Composes a world (`spec/plan.md`): from the block that declares it and from what was made of its modules comes the
 /// plan that a node runs.
 ///
-/// It takes the tree of the source in which the world stands, and an order: a text with a [Sheet] for each module, and
-/// for each instance the number of its sheet. A sheet says what the compiler made of a module, and nothing of how.
+/// It takes the tree of the source in which the world stands, and an order: a text with a [Sheet] for each module, for
+/// each instance the number of its sheet, and what other worlds say of the functions that this one asks for. A sheet
+/// says what the compiler made of a module, and nothing of how.
 ///
 ///     let made = stack(Composer.Composed)
 ///     Composer.compose(tree = &file.tree, world = node, order = text, to = &made, from = &arena.source)
@@ -16,9 +17,11 @@ module Composer
 import Bits
 import Blueprints
 import Derivation
+import Drafts
 import Fingerprints
 import Grammar
 import Integers
+import Interfaces
 import LayoutWriter
 import Layouts
 import Lists
@@ -39,12 +42,7 @@ export enum Stop: u32 {
   order = 2            /// the order is none, or does not go with the world
   wrong = 3            /// what stands there is a mistake
   implementer = 4      /// of an interface that a module imports, not exactly one implementer has an instance
-  // What it does not know yet.
-  node = 5
-  seat = 6
-  port = 7
-  share = 8            /// an `export`
-  input = 9
+  node = 5             /// a node, which it does not know yet
 }
 
 /// What was composed.
@@ -147,10 +145,23 @@ positional fn sheet(p: &Pens.Pen, it: Sheet) -> Sheet {
   )
 }
 
+// What another world says of a function that a port asks for: its earlier names, and by which of its parameters worlds
+// like that are told apart, if they are.
+struct Asked { name: [u8] was: [[u8]] by: [u8] }
+
 // ---- The work
 
-// An instance of a module in the world, and the number of its sheet.
-struct Instance { key: [u8] was: [[u8]] sheet: u32 at: u32 }
+// An instance of a module in the world: the number of its sheet, and for each input of the module the name of what it
+// gets.
+struct Instance { key: [u8] was: [[u8]] sheet: u32 at: u32 given: [[u8]] }
+// A part of the world that stands at the node [at].
+struct Named { name: [u8] at: u32 }
+// What has a name in the world, and where in the arena it lies.
+struct Place { name: [u8] at: u32 }
+// A layout of its own: its digest, and what a value takes.
+struct Laid { name: [u8] bytes: u32 }
+// A part of the state of an instance that others read.
+struct Shared { name: [u8] instance: u32 member: [u8] at: u32 }
 
 struct Work {
   from: Memory.Source
@@ -160,11 +171,20 @@ struct Work {
   sheets: [Sheet]      // Those of the modules by themselves, and then those of instances that give one its numbers.
   modules: u32         // How many of the first are such.
   chosen: [u32]        // The sheet of each instance.
+  asked: [Asked]       // What the ports ask for.
   instances: Lists.List(Instance)
   plan: Blueprints.Plan
   codes: Lists.List(Blueprints.Code)
   code: &[u32]         // The code of each sheet, once it has one.
   entered: Lists.List(u32)   // The sheets that have one, each after those that it calls.
+  faces: &[Interfaces.Interface]   // The interface of each sheet, once an instance has it.
+  seats: Lists.List(Named)
+  ports: Lists.List(Named)
+  shares: Lists.List(Named)
+  shown: Lists.List(Shared)
+  places: Lists.List(Place)
+  root: [u8]           // The layout of the world's own part.
+  told: u64            // The most bytes that the input of a tick takes.
 }
 
 positional fn halt(w: &Work, why: Stop, at: u32) {
@@ -237,6 +257,24 @@ positional fn whole(w: &Work, id: u32) -> u64 {
   return n
 }
 
+// The names in a list of earlier ones.
+positional fn earlier(w: &Work, id: u32) -> [[u8]] {
+  let was = stack(Lists.List([u8]))
+  w.each_part(id = id, do = (one, _) { w.push(&was, w.tree.tokens.text(w.tree.node(one).first)) })
+  return was.used()
+}
+
+positional fn join(w: &Work, a: [u8], b: [u8]) -> [u8] {
+  let all: &[u8] = w.zeros(length(a) + length(b))
+  Views.copy(to = all, from = a)
+  if let rest = &all[length(a)..] { Views.copy(to = rest, from = b) }
+  return all
+}
+
+positional fn by_name(w: &Work, items: &[Named]) {
+  w.sort(items = items, less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+}
+
 positional fn declare(w: &Work) {
   let plan = &w.plan
   plan.kind = .world
@@ -252,25 +290,53 @@ positional fn declare(w: &Work) {
     if kind == .Rate { plan.rate = clamp(w.whole(part)) }
     if kind == .Budget { w.budget(part) }
     if kind == .Instance { w.instance(part) }
-    if kind == .Seat { w.halt(.seat, part) }
-    if kind == .Port { w.halt(.port, part) }
-    if kind == .Export { w.halt(.share, part) }
+    if kind == .Seat { w.push(&w.seats, Named(name = w.name(part, 1), at = part)) }
+    if kind == .Port { w.push(&w.ports, Named(name = w.name(part, 1), at = part)) }
+    if kind == .Export { w.push(&w.shares, Named(name = w.name(part, 1), at = part)) }
   })
 }
 
-// Finds the sheet of an instance and what it was called before.
+// Finds the sheet of an instance, what it was called before, and what it is given.
 positional fn instance(w: &Work, id: u32) {
   let named = w.own(id, .Colon, 0) != ""
-  let was = stack(Lists.List([u8]))
+  let sheet = w.chosen[w.instances.count] else Blueprints.none
+  if (w.sheets[sheet].name else "") != w.name(id, if named then 1 else 0) {
+    w.halt(.order, id)
+    return
+  }
+  let faces = w.faces
+  let face = &faces[sheet] else { return }
+  if face.module == "" {
+    let p = stack(Pens.Pen)
+    p.read(w.sheets[sheet].face else "", &w.from)
+    if not Interfaces.pass(&p, &face) { w.halt(if p.short then .room else .order, id) }
+  }
+  let inputs = face.inputs
+  let given: &[[u8]] = w.zeros(length(inputs))
+  let one = stack(Instance(key = w.name(id, 0), was = [], sheet = sheet, at = id, given = given))
   w.each_part(id = id, do = (part, kind) {
-    if kind == .Arguments and w.tree.node(part).next != part + 1 { w.halt(.input, part) }
-    if kind == .Lineage {
-      w.each_part(id = part, do = (one, _) { w.push(&was, w.tree.tokens.text(w.tree.node(one).first)) })
+    if kind == .Lineage { one.was = w.earlier(part) }
+    if kind == .Arguments {
+      w.each_part(id = part, do = (argument, _) {
+        // A number has gone into the sheet already.
+        let value = w.tree.tokens.text(w.tree.node(wrap(argument + 1)).first)
+        for i in 0..min(length(given), length(inputs)) {
+          if inputs[i].name == w.name(argument, 0) { given[i] = value }
+        }
+      })
     }
   })
-  let sheet = w.chosen[w.instances.count] else Blueprints.none
-  if (w.sheets[sheet].name else "") != w.name(id, if named then 1 else 0) { w.halt(.order, id) }
-  w.push(&w.instances, Instance(key = w.name(id, 0), was = was.used(), sheet = sheet, at = id))
+  if any(for it in given where it == "") { w.halt(.wrong, id) }
+  w.push(&w.instances, one)
+}
+
+// The number of the instance [key].
+positional fn instance_of(w: &Work, key: [u8], at: u32) -> u32 {
+  let found = Lists.find_index(items = w.instances.used(), predicate = (one) { one.key == key }) else {
+    w.halt(.wrong, at)
+    return Blueprints.none
+  }
+  return found
 }
 
 // What one of a unit is in bytes or in nanoseconds.
@@ -484,13 +550,453 @@ positional fn layout(w: &Work, draft: [u8], count: u32) -> [u8] {
 // The size of a value of a layout, from its descriptor.
 fn size_of(layout: [u8]) -> u32 { return load(u32, layout[12..]) else 0 }
 
+// ---- The world's own part
+
+// Writes the layout that a draft says.
+positional fn drafted(w: &Work, d: &Drafts.Draft) -> [u8] {
+  if not d.is_whole() {
+    w.halt(if d.pen.short then .room else .wrong, w.world)
+    return ""
+  }
+  return w.layout(d.pen.text.used(), d.count)
+}
+
+// Makes a layout by itself of [of], which [d] made last. What is no struct is the one member of one, and for nothing
+// the struct is empty.
+positional fn laid(w: &Work, d: &Drafts.Draft, of: Drafts.Part) -> Laid {
+  if of.kind != Drafts.record_kind {
+    let members: &[Drafts.Member] = w.zeros(if of.kind == 0 then 0 else 1)
+    if let one = &members[0] {
+      one = Drafts.Member(name = if of.kind == Drafts.array_kind then "places" else "value", of = of)
+    }
+    let _ = d.record(members)
+  }
+  let text = w.drafted(&d)
+  return Laid(name = w.digest(text), bytes = size_of(layout = text))
+}
+
+positional fn laid_type(w: &Work, types: [Interfaces.Type], type: u32) -> Laid {
+  let d = stack(Drafts.Draft)
+  d.begin(&w.from)
+  return w.laid(&d, d.type(types, type))
+}
+
+// What a value of the type begins as, in the bytes of a state.
+positional fn start(w: &Work, types: [Interfaces.Type], type: u32) -> [u8] {
+  let of = types[type] else { return "" }
+  let image: &[u8] = w.zeros(of.bytes)
+  Interfaces.write_value(image, of.parts, of.start)
+  return image
+}
+
+// The world's own part under way: its members, and what the plan says of them. Until all members are there each place
+// counts from the start of its member.
+struct Own {
+  d: Drafts.Draft
+  parts: Lists.List(Drafts.Member)
+  seats: Lists.List(Blueprints.Seat)
+  ports: Lists.List(Blueprints.Port)
+  asks: Lists.List(Blueprints.Ask)
+  answers: Lists.List(Blueprints.Answer)
+  rooms: Lists.List(u32)       // Where each answer has its value.
+}
+
+// Puts together the world's own part: what players and other worlds give, what it asks them, and what they ask, each by
+// their names.
+positional fn furnish(w: &Work) {
+  let o = stack(Own)
+  o.d.begin(&w.from)
+  w.by_name(w.seats.used())
+  w.by_name(w.ports.used())
+  w.by_name(w.shares.used())
+  for one in w.seats.used() { w.seat(&o, one) }
+  for one in w.ports.used() { w.port(&o, one) }
+  for one in w.ports.used() { w.ask(&o, one) }
+  for one in w.shares.used() { w.share(&o, one) }
+  let all = o.parts.used()
+  let _ = o.d.record(all)
+  w.root = w.drafted(&o.d)
+
+  let places = w.places.used()
+  for i in 0..min(length(places), length(all)) { sat(places[i].at += all[i].at) }
+  var next: u32 = 0
+  for i in 0..o.seats.count {
+    let one = &o.seats.items[i] else { break }
+    let at = all[next].at else 0
+    sat(one.offset += at)
+    sat(one.players += at)
+    w.enter_by(&o, &one, w.seats.used()[i].at else w.world)
+    sat(next += 1)
+  }
+  for i in 0..o.ports.count {
+    if let one = &o.ports.items[i] { one.offset = all[next].at else 0 }
+    sat(next += 1)
+  }
+  for i in 0..o.asks.count {
+    if let one = &o.asks.items[i] { one.offset = all[next].at else 0 }
+    sat(next += 1)
+  }
+  for i in 0..o.answers.count {
+    if let one = &o.answers.items[i] { one.offset = all[next].at else 0 }
+    sat(next += 1)
+  }
+  w.plan.seats = o.seats.used()
+  w.plan.ports = o.ports.used()
+  w.plan.asks = o.asks.used()
+  w.plan.answers = o.answers.used()
+}
+
+// Finds the function that takes players in at a seat, if the one at the node [at] names any.
+positional fn enter_by(w: &Work, o: &Own, seat: &Blueprints.Seat, at: u32) {
+  let door = w.name(at, 3)
+  if door == "" { return }
+  let from = Lists.find_index(items = o.answers.used(), predicate = (a) { a.key == door }) else {
+    w.halt(.wrong, at)
+    return
+  }
+  seat.from = from
+  seat.taken = o.rooms.used()[from] else 0
+}
+
+// What an input takes: the type number [type] of the module [sheet].
+struct Wanted { sheet: u32 type: u32 }
+
+// Finds what a seat or a port gives: the first input that is bound to it says that.
+positional fn wanted(w: &Work, it: Named) -> Wanted {
+  for one in w.instances.used() {
+    let face = w.faces[one.sheet] else { continue }
+    for i in 0..length(one.given) {
+      let type = face.inputs[i].type else { break }
+      if one.given[i] == it.name and (face.types[type].form else .owner) != .owner {
+        return Wanted(sheet = one.sheet, type = type)
+      }
+    }
+  }
+  w.halt(.wrong, it.at)
+  return Wanted(sheet = Blueprints.none, type = Blueprints.none)
+}
+
+// The type of the value that an optional has.
+fn held_by(of: Interfaces.Type) -> u32 { return wrap((of.variants[1].type else 0) - 1) }
+
+// A seat has what its players give, and the number of the one at each of its places.
+positional fn seat(w: &Work, o: &Own, it: Named) {
+  let found = w.wanted(it)
+  let types = w.faces[found.sheet].types else { return }
+  let of = types[found.type] else { return }
+  // An array has an optional record for each player.
+  let many = of.form == .array
+  let places = if many then of.count else 1
+  var record = found.type
+  if many { if let one = types[of.of] { record = held_by(of = one) } }
+  let inside = stack(Lists.List(Drafts.Member))
+  w.push(&inside, Drafts.Member(name = "record", of = o.d.type(types, found.type)))
+  w.push(&inside, Drafts.Member(name = "players", of = o.d.array(o.d.number(Drafts.long), places)))
+  let parts = inside.used()
+  w.push(&o.parts, Drafts.Member(name = w.join("seat_", it.name), shown = it.name, of = o.d.record(parts)))
+  let own = w.laid_type(types, found.type)
+  let at = parts[0].at else 0
+  w.push(&w.places, Place(name = it.name, at = at))
+  w.push(
+    &o.seats,
+    Blueprints.Seat(
+      key = it.name,
+      layout = own.name,
+      offset = at,
+      places = if many then places else 0,
+      record = if many then w.laid_type(types, record).name else own.name,
+      players = parts[1].at else 0,
+    ),
+  )
+  sat(w.told += seat_input + u64(places) * player_input + own.bytes)
+}
+
+// The words of a port: which world it names, and what of that.
+struct Sender { world: [u8] export: [u8] new: bool }
+positional fn sender(w: &Work, it: Named) -> Sender {
+  let new = w.name(it.at, 5) != ""
+  let first: u32 = if new then 4 else 3
+  return Sender(world = w.name(it.at, first), export = w.name(it.at, first + 1), new = new)
+}
+positional fn source(w: &Work, of: Sender) -> [u8] { return w.join(w.join(of.world, "."), of.export) }
+
+// The record of an input that asks: the type itself, or that of each place of an array.
+fn asking(types: [Interfaces.Type], type: u32) -> u32? {
+  let of = types[type] else { return none }
+  let record = if of.form == .array then of.of else type
+  return if (types[record].form else .none) == .asking then record else none
+}
+
+// A port has an export of another world as it was at a tick of that, or `none` until the first arrives.
+positional fn port(w: &Work, o: &Own, it: Named) {
+  let found = w.wanted(it)
+  let types = w.faces[found.sheet].types else { return }
+  let of = types[found.type] else { return }
+  if asking(types = types, type = found.type) != none { return }
+  let inside = stack(Lists.List(Drafts.Member))
+  let digest = o.d.array(o.d.number(Drafts.byte), Pens.digest_bytes)
+  w.push(&inside, Drafts.Member(name = "sender", of = digest))
+  w.push(&inside, Drafts.Member(name = "sender_tick", of = o.d.number(Drafts.long)))
+  w.push(&inside, Drafts.Member(name = "record", of = o.d.type(types, found.type)))
+  w.push(&o.parts, Drafts.Member(name = w.join("port_", it.name), shown = it.name, of = o.d.record(inside.used())))
+  w.push(&w.places, Place(name = it.name, at = inside.used()[2].at else 0))
+  let own = w.laid_type(types, held_by(of = of))
+  w.push(
+    &o.ports,
+    Blueprints.Port(key = it.name, layout = own.name, offset = 0, bytes = own.bytes, source = w.source(w.sender(it))),
+  )
+  sat(w.told += link_input + port_input + own.bytes)
+}
+
+// The key of what a world has of a question. It says the function that is asked for, so that the port can be called
+// something else, and the length tells two names with underscores apart.
+positional fn ask_key(w: &Work, world: [u8], export: [u8]) -> [u8] {
+  let count = stack(Texts.Writer)
+  count.to = stack([u8; 20])
+  count.write_u64(length(world))
+  let p = stack(w.pen())
+  let digits = count.written() else ""
+  for part in stack(["ask_", digits, "_", world, "_", export]) { let _ = p.raw_bytes(part) }
+  return w.written(&p)
+}
+
+// An ask has for each of its places the record of its input, in which the last question and its answer are.
+positional fn ask(w: &Work, o: &Own, it: Named) {
+  let found = w.wanted(it)
+  let types = w.faces[found.sheet].types else { return }
+  let record = asking(types = types, type = found.type) else { return }
+  let of = types[found.type] else { return }
+  let places = if of.form == .array then of.count else 1
+  let to = w.sender(it)
+  let other = Lists.find(items = w.asked, predicate = (a) { a.name == it.name }) else {
+    w.halt(.order, it.at)
+    return
+  }
+  let inside = stack(Lists.List(Drafts.Member))
+  let digest = o.d.array(o.d.number(Drafts.byte), Pens.digest_bytes)
+  let each = o.d.type(types, record)
+  w.push(&inside, Drafts.Member(name = "world", of = digest))
+  w.push(&inside, Drafts.Member(name = "records", of = o.d.array(each, places)))
+  let was = stack(Lists.List([u8]))
+  for one in other.was { w.push(&was, w.ask_key(to.world, one)) }
+  w.push(
+    &o.parts,
+    Drafts.Member(
+      name = w.ask_key(to.world, to.export),
+      shown = it.name,
+      was = was.used(),
+      of = o.d.record(inside.used()),
+    ),
+  )
+  w.push(&w.places, Place(name = it.name, at = inside.used()[1].at else 0))
+
+  let question = w.carried(types, record, "question")
+  let answer = w.carried(types, record, "answer")
+  // Where the question has the parameter by which the other world is told from those like it: in the struct that it
+  // holds.
+  var key_at: u32 = 0
+  var key_bytes: u32 = 0
+  if let holds = types[question.type] {
+    let said = held_by(of = holds)
+    let members = types[said].members else []
+    if let key = Lists.find_index(items = members, predicate = (m) { m.name == other.by }) {
+      let room = max(types[said].align else 1, 1)
+      key_at = sat(room + Interfaces.member_at(types, said, key))
+      key_bytes = types[members[key].type].bytes else 0
+    }
+  }
+  w.push(
+    &o.asks,
+    Blueprints.Ask(
+      key = it.name,
+      question = question.own.name,
+      answer = answer.own.name,
+      offset = 0,
+      places = places,
+      stride = each.bytes,
+      question_at = question.at,
+      answer_at = answer.at,
+      new = to.new,
+      key_at = key_at,
+      key_bytes = key_bytes,
+      source = w.source(to),
+    ),
+  )
+  sat(w.told += link_input)
+  sat(w.told += sat(u64(places) * (answer_input + answer.own.bytes)))
+}
+
+// The question or the answer in the record of an input that asks: its type, where it lies, and a layout of its own. One
+// without has an empty struct.
+struct Carried { type: u32 at: u32 own: Laid }
+positional fn carried(w: &Work, types: [Interfaces.Type], record: u32, name: [u8]) -> Carried {
+  let members = types[record].members else []
+  let d = stack(Drafts.Draft)
+  d.begin(&w.from)
+  let at = Lists.find_index(items = members, predicate = (m) { m.name == name }) else {
+    return Carried(type = Blueprints.none, at = 0, own = w.laid(&d, Drafts.Part()))
+  }
+  let type = members[at].type
+  return Carried(type = type, at = Interfaces.member_at(types, record, at), own = w.laid_type(types, type))
+}
+
+// Finds what an `export` names: a part of the state of an instance, or a function that others can ask for.
+positional fn share(w: &Work, o: &Own, it: Named) {
+  var at = w.world
+  let was = stack(Lists.List([u8]))
+  w.each_part(id = it.at, do = (part, kind) {
+    if kind == .Lineage {
+      for one in w.earlier(part) { w.push(&was, w.join("answer_", one)) }
+    } else {
+      at = part
+    }
+  })
+  let member = w.name(at, 0)
+  let instance = w.instance_of(w.tree.tokens.text(w.tree.node(wrap(at + 1)).first), at)
+  let sheet = w.instances.used()[instance].sheet else { return }
+  let face = w.faces[sheet] else { return }
+  var number = Lists.find_index(items = face.scripts, predicate = (f) { f.name == member }) else Blueprints.none
+  let later = number != Blueprints.none
+  if not later and member != "tick" {
+    number = Lists.find_index(items = face.functions, predicate = (f) { f.name == member }) else Blueprints.none
+  }
+  if number == Blueprints.none {
+    w.push(&w.shown, Shared(name = it.name, instance = instance, member = member, at = at))
+    return
+  }
+  let functions = if later then face.scripts else face.functions
+  let f = functions[number] else { return }
+  if not later and f.asker == 0 { w.halt(.wrong, at) }
+  // The functions that can be asked for stand behind all of the module, and the scripts behind those.
+  let before = count(for i in 0..length(face.functions) where (later or i < number) and face.functions[i].asker != 0)
+  let ordinal = length(face.functions) + before + (if later then number else 0)
+  let who = f.takes[wrap(f.asker - 1)] else Blueprints.none
+  let askers = if f.asker == 0 then 1 else sat((load(u32, face.types[who].high else "") else 0) + 1)
+
+  // For each that asks: who it is, when it was decided, at which place it asks, whether a script still runs, and what
+  // it gets.
+  let gives = (face.types[f.gives].name else "") != "nothing"
+  let inside = stack(Lists.List(Drafts.Member))
+  let digest = o.d.array(o.d.number(Drafts.byte), Pens.digest_bytes)
+  w.push(&inside, Drafts.Member(name = "world", of = digest))
+  w.push(&inside, Drafts.Member(name = "decided", of = o.d.number(Drafts.long)))
+  w.push(&inside, Drafts.Member(name = "place", of = o.d.number(Drafts.word)))
+  if later { w.push(&inside, Drafts.Member(name = "runs", of = o.d.number(Drafts.truth))) }
+  let answer = if gives then w.answer(&o.d, face.types, f.gives) else Drafts.Part()
+  if gives { w.push(&inside, Drafts.Member(name = "answer", of = answer)) }
+  let row = o.d.record(inside.used())
+  w.push(
+    &o.parts,
+    Drafts.Member(name = w.join("answer_", it.name), shown = it.name, was = was.used(), of = o.d.array(row, askers)),
+  )
+  w.push(&o.rooms, answer.room)
+
+  let own = stack(Drafts.Draft)
+  own.begin(&w.from)
+  let question = w.laid(&own, w.question(&own, face.types, f, later))
+  own.begin(&w.from)
+  let given = w.laid(&own, if gives then w.answer(&own, face.types, f.gives) else Drafts.Part())
+  let last = inside.used()[wrap(inside.count - 1)].at else 0
+  w.push(
+    &o.answers,
+    Blueprints.Answer(
+      key = it.name,
+      question = question.name,
+      answer = given.name,
+      block = sat(instance + 1),
+      ordinal = clamp(ordinal),
+      askers = askers,
+      later = later,
+      offset = 0,
+      stride = row.bytes,
+      answer_at = if gives then last else row.bytes,
+    ),
+  )
+  sat(w.told += sat(u64(askers) * (question_input + question.bytes)))
+}
+
+// Makes the optional in which a state has what a function gives: one of an optional, if it gives such a one.
+positional fn answer(w: &Work, d: &Drafts.Draft, types: [Interfaces.Type], gives: u32) -> Drafts.Part {
+  let tag = d.number(Drafts.byte)
+  let of = types[gives] else { return Drafts.Part() }
+  let type = if of.form == .optional then of.of else gives
+  let value = d.type(types, type)
+  let one = d.optional(tag, value, w.start(types, type), types[type].begins else false)
+  return if of.form == .optional then d.optional(tag, one, "", true) else one
+}
+
+// Makes the optional struct of what a question says: the parameters of the function without who asks, and without the
+// state, which stands before those of any function but not of a script. It is nothing if there is no other.
+positional fn question(
+  w: &Work,
+  d: &Drafts.Draft,
+  types: [Interfaces.Type],
+  f: Interfaces.Function,
+  script: bool,
+) -> Drafts.Part {
+  let said = stack(Lists.List(u32))
+  for i in 0..length(f.takes) { if i + 1 != f.asker and (script or i != 0) { w.push(&said, i) } }
+  if said.count == 0 { return Drafts.Part() }
+  let tag = d.number(Drafts.byte)
+  let members: &[Drafts.Member] = w.zeros(said.count)
+  let own = said.used()
+  var begins = true
+  for k in 0..min(length(own), length(members)) {
+    let type = f.takes[own[k]] else Blueprints.none
+    members[k] = Drafts.Member(name = f.names[own[k]] else "", of = d.type(types, type))
+    begins = begins and (types[type].begins else false)
+  }
+  let record = d.record(members)
+  let image: &[u8] = w.zeros(record.bytes)
+  for k in 0..min(length(own), length(members)) {
+    let type = f.takes[own[k]] else Blueprints.none
+    if let to = &image[members[k].at..] { Views.copy(to = to, from = w.start(types, type)) }
+  }
+  return d.optional(tag, record, image, begins)
+}
+
+// Finds where the parts of the state lie that others read.
+positional fn exports(w: &Work) {
+  let shown = w.shown.used()
+  let all: &[Blueprints.Export] = w.zeros(length(shown))
+  for i in 0..min(length(all), length(shown)) {
+    let one = shown[i]
+    let sheet = w.instances.used()[one.instance].sheet else { continue }
+    let face = w.faces[sheet] else { continue }
+    let state = Lists.find(items = face.exported, predicate = (t) { (face.types[t].name else "") == "State" })
+        else Blueprints.none
+    let members = face.types[state].members else []
+    let member = Lists.find_index(items = members, predicate = (m) { m.name == one.member }) else {
+      w.halt(.wrong, one.at)
+      continue
+    }
+    let own = w.laid_type(face.types, members[member].type)
+    let at = w.member_at(w.sheets[sheet].state else "", member)
+    all[i] = Blueprints.Export(
+      key = one.name,
+      layout = own.name,
+      offset = sat((w.plan.blocks[wrap(one.instance + 1)].offset else 0) + at),
+      bytes = own.bytes,
+    )
+  }
+  w.plan.exports = all
+}
+
+// Where in the arena lies what has this name.
+positional fn place_of(w: &Work, name: [u8], at: u32) -> u32 {
+  let found = Lists.find(items = w.places.used(), predicate = (it) { it.name == name }) else {
+    w.halt(.wrong, at)
+    return 0
+  }
+  return found.at
+}
+
+// ---- The parts of the arena
+
 // Gives each instance its place in the arena.
 positional fn place(w: &Work) {
   let blocks = stack(Lists.List(Blueprints.Block))
-  // The world's own part has nothing in it yet: a struct with no member.
-  let p = stack(w.pen())
-  let _ = (p.word(u32(Layouts.Kind.record)), p.word(0), p.half(0))
-  let own = w.layout(w.written(&p), 1)
+  let own = w.root
   w.push(&blocks, Blueprints.Block(key = "_world", layout = w.digest(own), offset = 0, bytes = size_of(layout = own)))
   // No instance lies where the world does, even if that has no bytes.
   var end: u64 = max(size_of(layout = own), 1)
@@ -502,6 +1008,9 @@ positional fn place(w: &Work) {
     let offset = Integers.align_up(x = end, to = line) else 0
     let bytes = size_of(layout = sheet.state)
     end = sat(offset + bytes)
+    let inputs: &[u32] = w.zeros(length(one.given))
+    for k in 0..min(length(inputs), length(one.given)) { inputs[k] = w.place_of(one.given[k], one.at) }
+    w.push(&w.places, Place(name = one.key, at = clamp(offset)))
     w.push(
       &blocks,
       Blueprints.Block(
@@ -513,6 +1022,7 @@ positional fn place(w: &Work) {
         code = w.enter(one.sheet),
         tick = sheet.tick,
         migrate = sheet.migrate,
+        inputs = inputs,
       ),
     )
     if i < length(steps) { steps[i] = i + 1 }
@@ -561,11 +1071,19 @@ positional fn show(w: &Work) {
     for pass in sheet.passes {
       let from = Integers.align_up(x = end, to = 16) else 0
       for one in pass.shown {
-        if one.input != Blueprints.none { w.halt(.input, instances[i].at) }
-        let at = w.member_at(sheet.state, one.member)
+        // A pass shows its own state, or that of another instance which is an input of its module.
+        var state = sheet.state
+        var from_block = block.offset
+        if one.input != Blueprints.none {
+          let owner = w.instance_of(instances[i].given[one.input] else "", instances[i].at)
+          let sheet_of = instances[owner].sheet else Blueprints.none
+          state = w.sheets[sheet_of].state else ""
+          from_block = block.inputs[one.input] else 0
+        }
+        let at = w.member_at(state, one.member)
         w.push(
           &copies,
-          Blueprints.Copy(from = sat(block.offset + at), to = clamp(sat(from + one.offset)), bytes = one.bytes),
+          Blueprints.Copy(from = sat(from_block + at), to = clamp(sat(from + one.offset)), bytes = one.bytes),
         )
       }
       if pass.bytes != 0 { end = sat(from + pass.bytes) }
@@ -617,14 +1135,14 @@ positional fn begin(w: &Work) {
   for i in 0..min(length(blocks), length(placed)) {
     let one = placed[i]
     // The first is the world's own, which nothing begins.
-    let sheet = (instances[wrap(i - 1)] else Instance(key = "", was = [], sheet = Blueprints.none, at = 0)).sheet
+    let sheet = instances[wrap(i - 1)].sheet else Blueprints.none
     blocks[i] = Derivation.Block(
       key = one.key,
       begin = w.sheets[sheet].begin else Blueprints.none,
       was = one.was,
       at = one.offset,
       migrates = one.migrate != Blueprints.none,
-      layout = w.sheets[sheet].state else "",
+      layout = w.sheets[sheet].state else w.root,
     )
   }
   let derived = stack(Derivation.Derived)
@@ -656,12 +1174,20 @@ positional fn begin(w: &Work) {
 // that every world has (`spec/budget.md` §3).
 const surroundings: u64 = 40
 const least_input: u64 = 55
+// Bytes in that input: for a seat, and for each player at it, beside what they give; for a question, with how it was
+// decided, beside what it says; for each world that a port or an ask names; and beside what an export and an answer say.
+const seat_input: u64 = 4
+const player_input: u64 = 14
+const question_input: u64 = 68
+const link_input: u64 = 34
+const port_input: u64 = 14
+const answer_input: u64 = 18
 // The digest that a page of the last completed state has.
 const page_digest: u64 = 16
 
 positional fn need(w: &Work) {
   let plan = &w.plan
-  var running = least_input
+  var running = sat(least_input + w.told)
   for i in 1..length(plan.blocks) { sat(running += surroundings + 8 * length(plan.blocks[i].inputs)) }
   // The arena, the state after the last tick with its digests, and what readers may still look at.
   sat(running += 2 * u64(plan.arena) + Fingerprints.pages(bytes = plan.arena) * page_digest)
@@ -683,12 +1209,18 @@ export fn compose(tree: &Grammar.Tree, world: u32, order: [u8], to: &Composed, f
   w.modules = p.word(0)
   w.sheets = p.list(items = [], each = (it) { sheet(&p, it) })
   w.chosen = p.list(items = [], each = (n) { p.word(n) })
+  w.asked = p.list(items = [], each = (a) {
+    Asked(name = p.string(a.name), was = p.strings(a.was), by = p.string(a.by))
+  })
   if not p.is_whole() or p.bytes.rest != "" { w.halt(if p.short then .room else .order, world) }
   w.code = w.zeros(length(w.sheets))
   let code = w.code
   for i in 0..length(code) { code[i] = Blueprints.none }
+  w.faces = w.zeros(length(w.sheets))
   w.declare()
+  w.furnish()
   w.place()
+  w.exports()
   w.show()
   w.begin()
   w.need()

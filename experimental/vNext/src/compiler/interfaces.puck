@@ -199,6 +199,18 @@ export positional fn is_record(form: Form) -> bool {
   return form == .record or form == .begun or form == .asking or form == .given
 }
 
+/// Where the member number [member] of the record [record] of [types] lies in it.
+export positional fn member_at(types: [Type], record: u32, member: u32) -> u32 {
+  let members = types[record].members else []
+  let all = stack(Measures.Extent)
+  var at: u32 = 0
+  for i in 0..length(members) {
+    if i > member { break }
+    at = all.place(extent(types, members[i].type)) else 0
+  }
+  return at
+}
+
 /// Writes [value], which are the numbers in the [parts] of a type, into [to] as a state holds a value of it.
 export positional fn write_value(to: &[u8], parts: [Part], value: [Lane]) {
   var next: u32 = 0
