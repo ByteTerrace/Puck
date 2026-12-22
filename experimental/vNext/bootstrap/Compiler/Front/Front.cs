@@ -57,11 +57,28 @@ public static unsafe partial class Front {
         // The functions of the system that give and take memory, in the order in which `Front.system` takes them.
         var (library, names) = OperatingSystem.IsWindows() ? ("kernel32.dll", new[] { "VirtualAlloc", "VirtualFree" }) : ("libc.so.6", ["mmap", "mprotect", "madvise", "munmap"]);
         var from = NativeLibrary.Load(library);
-        nint[] gives = [.. names.Select(n => NativeLibrary.GetExport(from, n)), 0, 0];
+        nint[] gives = [.. names.Select(n => NativeLibrary.GetExport(from, n)).Select(at => OperatingSystem.IsWindows() ? Bridge(at) : at), 0, 0];
         var system = (nint)NativeMemory.AllocZeroed(64);
         ((delegate* unmanaged<nint, uint, nint, nint, nint, nint, void>)Entered(0))(system, OperatingSystem.IsWindows() ? 1u : 2u, gives[0], gives[1], gives[2], gives[3]);
         return new Made(code, Entered(1), Entered(2), Entered(4), Entered(5), Entered(6), Entered(7), Entered(8), Entered(9), Entered(10), Entered(11), Entered(12), Entered(13), Entered(14), Entered(15), Entered(16), Entered(17), Entered(18), [.. words], [.. roles], system);
     });
+
+    /// <summary>
+    /// Code that is called by the convention of Linux and calls <paramref name="function"/>, with up to four arguments, by that of Windows. The seed is one code for both
+    /// systems, made for Linux, and so are its calls of the functions that give and take memory.
+    /// </summary>
+    static nint Bridge(nint function) {
+        const int Page = 4096;
+        // mov r9d, ecx; mov r8d, edx; mov rdx, rsi; mov rcx, rdi; sub rsp, 40; mov rax, function; call rax; add rsp, 40; ret
+        ReadOnlySpan<byte> code = [
+            0x41, 0x89, 0xC9, 0x41, 0x89, 0xD0, 0x48, 0x89, 0xF2, 0x48, 0x89, 0xF9, 0x48, 0x83, 0xEC, 0x28,
+            0x48, 0xB8, .. BitConverter.GetBytes((long)function), 0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x28, 0xC3,
+        ];
+        var at = X64.CodePages.Allocate(Page);
+        code.CopyTo(new Span<byte>((void*)at, Page));
+        X64.CodePages.Protect(at, Page, true);
+        return at;
+    }
 
     /// <summary>What begins the seed, and changes with its form.</summary>
     static ReadOnlySpan<byte> Mark => "puck front 12\n"u8;
