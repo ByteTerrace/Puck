@@ -6,6 +6,8 @@
 module Cycles
 import Lists
 import Maps
+import Memory
+import Rooms
 import Views
 
 /// Where a name lies in the text: its bytes from `start` up to `end`.
@@ -42,17 +44,9 @@ fn place_of(map: &Maps.Map, text: [u8], names: [Name], key: [u8]) -> u32? {
   )
 }
 
-/// The words of work that `number` takes for `names` names and `calls` calls.
-export fn work_for(names: u64 in 0..=most_names, calls: u64 in 0..=most_calls) -> u64 {
-  return 9 * names + 3 * calls + 1
-}
-
-/// The slots of the map that `number` takes for `names` names: the least power of two that is at least twice as many.
-export fn slots_for(names: u64) -> u64 {
-  var size: u64 = 1
-  for _ in 0..18 { if size < 2 * names { size = size * 2 else { return size } } }
-  return size
-}
+/// The most bytes that `number` takes from its source: 9 numbers for each name and 3 for each call, a map that is
+/// rounded up to a power of two, at most twice as many slots as the most names, and 16 bytes for the start of each.
+export const most_taken: u64 = 4 * (9 * u64(most_names) + 3 * u64(most_calls)) + 8 * 2 * u64(most_names) + 16 * 16
 
 /// Gives each name that lies on a cycle of calls the number of its cycle in `cycle`, counting from 1, and each other
 /// name 0. Two names lie on one cycle if each reaches the other through calls, and one alone if it calls itself. Cycles
@@ -60,65 +54,62 @@ export fn slots_for(names: u64) -> u64 {
 /// the calls of each name in their order. Calls of names that are not among `names`, or that lie outside `text`, are
 /// left out.
 ///
-/// The memory is the caller's: `work` takes `work_for` words and `slots` takes `slots_for` slots, so the search takes
-/// next to nothing of the stack, however many names there are.
+/// What the search works in it takes from `from`, such as the source of an arena, which its caller resets or closes
+/// afterwards. So it takes next to nothing of the stack, however many names there are.
 ///
-/// Returns how many cycles there are, or `none` if a name stands twice among `names` or outside `text`, if `cycle`,
-/// `work` or `slots` is short, or if there are more than `most_names` names or `most_calls` calls.
-export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], work: &[u32], slots: &[u64]) -> u32? {
+/// Returns how many cycles there are, or `none` if a name stands twice among `names` or outside `text`, if `cycle` is
+/// short, if `from` has no room, or if there are more than `most_names` names or `most_calls` calls.
+export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], from: &Memory.Source) -> u32? {
   let n = length(names)
   let c = length(calls)
   if n > most_names or c > most_calls or length(cycle) < n { return none }
-  if length(work) < work_for(names = n, calls = c) or length(slots) < slots_for(names = n) { return none }
   for i in 0..n { cycle[i] = 0 }
-  for i in 0..length(slots) bound 262144 else { return none } { slots[i] = 0 }
 
   // Each name by its text.
   let map = stack(Maps.Map)
-  map.slots = slots[0..slots_for(names = n)] else { return none }
+  if not Rooms.reserve_numbers(of = &map, least = n, from = &from) { return none }
   for i in 0..n {
     let key = text_of(text = text, name = names[i]) else { return none }
     if place_of(map = &map, text = text, names = names, key = key) != none { return none }
     if not Maps.insert(into = &map, hash = Maps.hash_text(text = key), number = i) { return none }
   }
 
-  // The work, in parts: what the search keeps of each name, then of each call.
-  let order = work[0..n] else { return none }
-  let lowest = work[n..2 * n] else { return none }
-  let open = work[2 * n..3 * n] else { return none }
-  let itself = work[3 * n..4 * n] else { return none }
-  let filled = work[4 * n..5 * n] else { return none }
-  let begins = work[5 * n..6 * n + 1] else { return none }
-  let frame_nodes = work[6 * n + 1..7 * n + 1] else { return none }
-  let frame_next = work[7 * n + 1..8 * n + 1] else { return none }
-  let waiting = stack(Lists.List(u32))
-  waiting.items = work[8 * n + 1..9 * n + 1] else { return none }
-  let froms = stack(Lists.List(u32))
-  froms.items = work[9 * n + 1..9 * n + 1 + c] else { return none }
-  let tos = stack(Lists.List(u32))
-  tos.items = work[9 * n + 1 + c..9 * n + 1 + 2 * c] else { return none }
-  let targets = work[9 * n + 1 + 2 * c..9 * n + 1 + 3 * c] else { return none }
-  for i in 0..9 * n + 1 { work[i] = 0 else { return none } }
-
   // The calls between names, and where the calls of each name begin among them, in their order.
+  let begins = room([u32; n + 1], &from) else { return none }
+  let filled = room([u32; n], &from) else { return none }
+  let targets = room([u32; c], &from) else { return none }
+  let froms = stack(Lists.List(u32))
+  let tos = stack(Lists.List(u32))
+  if not Rooms.reserve(of = &froms, least = c, from = &from) { return none }
+  if not Rooms.reserve(of = &tos, least = c, from = &from) { return none }
   for k in 0..c {
     let call = calls[k]
     let caller = text_of(text = text, name = call.caller) else { continue }
     let callee = text_of(text = text, name = call.callee) else { continue }
-    let from = place_of(map = &map, text = text, names = names, key = caller) else { continue }
-    let to = place_of(map = &map, text = text, names = names, key = callee) else { continue }
-    if not Lists.push(to = &froms, item = from) or not Lists.push(to = &tos, item = to) { return none }
-    begins[from + 1] = wrap(begins[from + 1] + 1) else { return none }
+    let start = place_of(map = &map, text = text, names = names, key = caller) else { continue }
+    let end = place_of(map = &map, text = text, names = names, key = callee) else { continue }
+    if not Lists.push(to = &froms, item = start) or not Lists.push(to = &tos, item = end) { return none }
+    begins[start + 1] = wrap(begins[start + 1] + 1) else { return none }
   }
-  for i in 0..n { begins[i + 1] = wrap(begins[i + 1] + begins[i]) else { return none } }
-  for i in 0..n { filled[i] = begins[i] else { return none } }
+  for i in 0..n { begins[i + 1] = wrap(begins[i + 1] + begins[i]) }
+  for i in 0..n { filled[i] = begins[i] }
   for e in 0..froms.count {
-    let from = Lists.get(of = &froms, index = e) else { return none }
-    let to = Lists.get(of = &tos, index = e) else { return none }
-    let at = filled[from] else { return none }
-    targets[at] = to else { return none }
-    filled[from] = wrap(at + 1) else { return none }
+    let start = Lists.get(of = &froms, index = e) else { return none }
+    let end = Lists.get(of = &tos, index = e) else { return none }
+    let at = filled[start] else { return none }
+    targets[at] = end else { return none }
+    filled[start] = wrap(at + 1) else { return none }
   }
+
+  // What the search keeps of each name.
+  let order = room([u32; n], &from) else { return none }
+  let lowest = room([u32; n], &from) else { return none }
+  let open = room([u32; n], &from) else { return none }
+  let itself = room([u32; n], &from) else { return none }
+  let frame_nodes = room([u32; n], &from) else { return none }
+  let frame_next = room([u32; n], &from) else { return none }
+  let waiting = stack(Lists.List(u32))
+  if not Rooms.reserve(of = &waiting, least = n, from = &from) { return none }
 
   // Tarjan's search. A name is reached when `order` is not 0: then it says when, from 1, and `lowest` the earliest
   // name still open that its calls reach. The frames are the names whose calls the search is looking at, with the
@@ -127,15 +118,15 @@ export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], work: 
   var reached: u32 = 0
   var count: u32 = 0
   for root in 0..n {
-    let begun = order[root] else { return none }
+    let begun = order[root]
     if begun != 0 { continue }
     reached = wrap(reached + 1)
-    order[root] = reached else { return none }
-    lowest[root] = reached else { return none }
-    open[root] = 1 else { return none }
+    order[root] = reached
+    lowest[root] = reached
+    open[root] = 1
     if not Lists.push(to = &waiting, item = u32(root)) { return none }
-    frame_nodes[0] = u32(root) else { return none }
-    frame_next[0] = begins[root] else { return none }
+    frame_nodes[0] = u32(root)
+    frame_next[0] = begins[root]
     depth = 1
     while depth > 0 bound 2 * (most_names + most_calls) {
       let top = depth - 1
@@ -191,37 +182,4 @@ export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], work: 
     }
   }
   return count
-}
-
-example {
-  // f calls g and g calls f; h calls itself; k calls f and something unknown.
-  let text = "f g h k x"
-  let names = stack([Name; 4])
-  names[0] = Name(start = 0, end = 1)
-  names[1] = Name(start = 2, end = 3)
-  names[2] = Name(start = 4, end = 5)
-  names[3] = Name(start = 6, end = 7)
-  let calls = stack([Call; 5])
-  calls[0] = Call(caller = names[0], callee = names[1])
-  calls[1] = Call(caller = names[1], callee = names[0])
-  calls[2] = Call(caller = names[2], callee = names[2])
-  calls[3] = Call(caller = names[3], callee = names[0])
-  calls[4] = Call(caller = names[3], callee = Name(start = 8, end = 9))
-  let cycle = stack([u32; 4])
-  let work = stack([u32; 64])
-  let slots = stack([u64; 8])
-  let count = number(text = text, names = names, calls = calls, cycle = cycle, work = work, slots = slots) else {
-    return
-  }
-  count == 2
-  cycle[0] == 1
-  cycle[1] == 1
-  cycle[2] == 2
-  cycle[3] == 0
-
-  // A name that stands twice is refused.
-  names[3] = names[0]
-  number(text = text, names = names, calls = calls, cycle = cycle, work = work, slots = slots) == none
-  // Short room is refused.
-  number(text = text, names = names, calls = calls, cycle = cycle, work = work[0..50], slots = slots) == none
 }

@@ -12,10 +12,16 @@ public sealed partial class Checker {
     /// <summary>The name of the type that the declaration being checked leaves open, and what it stands for there.</summary>
     (string Name, Ty Is)? leftOpen;
 
-    static bool IsAny(Syntax clause) => clause.Nodes is [{ Text: Anything }] && clause.Token(TokenKind.Range) is null && clause.Token(TokenKind.Inclusive) is null && ParameterOf(clause) is not null;
+    /// <summary>The group of all types of which all-zero bytes are a value. A function can make room of such a type (<c>room</c>).</summary>
+    internal const string OfZeros = "zeroed";
+
+    static bool IsAny(Syntax clause) => clause.Nodes is [{ Text: Anything or OfZeros }] && clause.Token(TokenKind.Range) is null && clause.Token(TokenKind.Inclusive) is null && ParameterOf(clause) is not null;
 
     /// <summary>Returns the name of the type that a function or struct leaves open, or null.</summary>
     internal static string? AnyOf(Syntax declaration) => declaration.All(SyntaxKind.Where).Where(IsAny).Select(c => c.TextOf(ParameterOf(c)!.Value)).FirstOrDefault();
+
+    /// <summary>The type that a function or struct leaves open as <paramref name="any"/>, with what its clause says of it.</summary>
+    internal static Ty.Open OpenOf(Syntax declaration, string any) => new(any) { Zeroed = declaration.All(SyntaxKind.Where).Where(IsAny).Any(c => c.Nodes[0].Text == OfZeros) };
 
     // ---- Declarations
 
@@ -85,7 +91,7 @@ public sealed partial class Checker {
             return Ty.Unknown;
         }
         var saved = leftOpen;
-        leftOpen = (any, new Ty.Open(any));
+        leftOpen = (any, OpenOf(s, any));
         var record = Struct(s, name);
         leftOpen = saved;
         making.Remove(key);
@@ -94,7 +100,7 @@ public sealed partial class Checker {
                 Help = $"Give a member the type `{any}`, or remove the `where` clause.",
             }, Stand(clause.Span, ""));
         }
-        return types[key] = record.IsBroken ? Ty.Unknown : record with { Of = new Ty.Open(any) };
+        return types[key] = record.IsBroken ? Ty.Unknown : record with { Of = OpenOf(s, any) };
     }
 
     // ---- Types given
@@ -156,7 +162,7 @@ public sealed partial class Checker {
 
     /// <summary>Returns the struct <paramref name="open"/> for the type <paramref name="with"/>.</summary>
     Ty Closing(Ty.Record open, string name, Ty with, Span at) {
-        if (!Fits(with, ((Ty.Open)open.Of!).Name, name, at, "u32")) {
+        if (!Fits(with, ((Ty.Open)open.Of!).Name, name, at, "u32") || !Begins((Ty.Open)open.Of!, with, name, at, at, "u32")) {
             return Ty.Unknown;
         }
         var made = open.Closed(with);
@@ -190,6 +196,26 @@ public sealed partial class Checker {
             Help = type is Ty.Record { InPlace: true } or Ty.Array or Ty.Table or Ty.View ? "Pass indices, and read the elements where they are." : "Pass a value or an index instead.",
         }, Stand(at, instead));
         return false;
+    }
+
+    /// <summary>Checks that all-zero bytes are a value of <paramref name="type"/>, where <paramref name="open"/> of <paramref name="name"/> stands for such types only. The edit puts <paramref name="instead"/> in the place of <paramref name="stand"/>.</summary>
+    bool Begins(Ty.Open open, Ty type, string name, Span at, Span stand, string instead) {
+        if (!open.Zeroed || type.HasZero) {
+            return true;
+        }
+        Error("T011", at, new($"`{type}` cannot stand for `{open}` of `{name}`") {
+            Note = type is Ty.Open ? $"`{open} in {OfZeros}` stands for types of which all-zero bytes are a value, and `{type}` stands for every type." : $"`{open} in {OfZeros}` stands for types of which all-zero bytes are a value, since `{name}` makes room of them, and zero is no `{type}`.",
+            Help = type is Ty.Open ? $"Say `where {type} in {OfZeros}` here too." : "Let zero be a value of it: a range that holds zero, an enum whose first value carries nothing that excludes zero.",
+        }, Stand(stand, instead));
+        return false;
+    }
+
+    /// <summary>The type that one of <paramref name="types"/> leaves open, or null.</summary>
+    static Ty.Open? Opened(IEnumerable<Ty> types) {
+        static Ty.Open? In(Ty t) => t switch {
+            Ty.Open o => o, Ty.Record { Of: { } of } => In(of), Ty.Enum { Optional: true } e => In(e.Some.Of!), Ty.Array a => In(a.Element), Ty.Ref r => In(r.Target), Ty.View v => In(v.Element), Ty.Maybe m => In(m.Of), _ => null,
+        };
+        return types.Select(In).FirstOrDefault(o => o is not null);
     }
 
     /// <summary>Refuses a value whose bytes are packed by the size of a type left open.</summary>
@@ -262,7 +288,7 @@ public sealed partial class Checker {
                 }, Stand(other.At.Span, numbers && !other.Exactly ? $"{first.Is}({other.At.Text})" : first.Is.InPlace ? "0" : Zero(first.Is)));
                 return null;
             }
-            return Fits(first.Is, any, name, first.At.Span, "0") ? first.Is : null;
+            return Fits(first.Is, any, name, first.At.Span, "0") && (Opened(types.Select(t => t.Type)) is not { } open || Begins(open, first.Is, name, first.At.Span, s.Span, "0")) ? first.Is : null;
         }
         var told = diagnostics.All.Count;
         foreach (var at in silent.Where(a => !Flexible(a))) {
@@ -272,7 +298,7 @@ public sealed partial class Checker {
             return null;
         }
         if (want is { IsUnknown: false } && Reads(result, want) is var (from, _) && from.Stands) {
-            return from.Bare;
+            return Opened(types.Select(t => t.Type).Append(result)) is not { } open || Begins(open, from.Bare, name, s.Span, s.Span, "0") ? from.Bare : null;
         }
         var bare = silent.Where(Flexible).SelectMany(BareNumbers).Where(n => n.TakesSuffix).ToList();
         Error("T041", s.Span, new($"Cannot infer `{any}` in call to `{name}`") {

@@ -1148,7 +1148,7 @@ public sealed partial class Checker {
     /// <summary>Parses a function's parameters and return type and registers it in the module.</summary>
     void Header(FunctionSymbol f) {
         var around = leftOpen;
-        leftOpen = f.Any is { } any ? (any, new Ty.Open(any)) : f.Test is null ? null : leftOpen;
+        leftOpen = f.Any is { } any ? (any, OpenOf(f.Syntax, any)) : f.Test is null ? null : leftOpen;
         foreach (var p in f.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []) {
             if (p.Token(TokenKind.Name) is { } n && p.Nodes.Count > 0) {
                 var type = Asker(f, p) ?? Behaving(p.Nodes[^1], f) ?? Crowded(p.Nodes[^1]) ?? Viewed(p.Nodes[^1], true) ?? (p.Nodes[^1].Kind == SyntaxKind.ReferenceType ? Reference(p.Nodes[^1]) : p.Nodes[^1] is { Kind: SyntaxKind.NamedType } m && !module.Declarations.ContainsKey(m.Text) && module.Imports.Contains(m.Text) ? Asked(m) : Type(p.Nodes[^1]));

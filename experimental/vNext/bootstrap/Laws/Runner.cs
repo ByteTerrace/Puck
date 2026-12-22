@@ -48,6 +48,8 @@ public static class Runner {
         new("front/wide-integers", WideLaws.Check, seed => WideLaws.Check(seed, 10), Within: 180),
         new("front/wide-plants", WideLaws.Planted),
         new("front/long-integers", LongLaws.Hold, Within: 180),  // 55 s of 60 on the Deck beside nothing else
+        new("std/arenas", MemoryLaws.Arenas, MemoryLaws.Arenas, Alone: true),  // an arena beside a model of it, natively, with faults planted; alone, since it says how long a room takes
+        new("std/rooms", MemoryLaws.Rooms, MemoryLaws.Rooms, Within: 120),  // lists and a map that grow in an arena, against List and Dictionary
         new("std/big-integers", BigLaws.Check, BigLaws.Check, Alone: true),  // BigIntegers against BigInteger, natively; alone, since it says how long each takes
         new("node/long-integers", LongLaws.Loads, LongLaws.Loads),
         new("front/lets-plants", LetsLaws.Planted, LetsLaws.Planted, Within: 180),
@@ -122,6 +124,7 @@ public static class Runner {
         new("random/replay", NodeLaws.Draws),
         new("serve/saves", ServeLaws.Saves),
         new("serve/standby", ServeLaws.Standing),
+        new("run/ahead", AheadLaws.FirstRun, Within: 180),  // compiles the node and the launcher twice, by separate processes
     ];
 
     static IEnumerable<Law> All() {

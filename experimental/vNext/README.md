@@ -24,6 +24,9 @@ dotnet run --project bootstrap/Laws -c Release --no-build
 dotnet run --project bootstrap/Laws -c Release --no-build -- --all
 ```
 
+The build of `vNext.slnx` ends with [`puckc ahead`](bootstrap/Compiler/README.md#what-the-next-process-finds), which
+compiles what the first `puckc run` needs before its world. A build of one project does not run it.
+
 The default runs the fast set. `--all` also opens a window for `played/run`.
 Use `-- --list` for names, `-- front/examples stub/`
 to select laws or groups, and `--require gpu/` to require a device.
@@ -52,6 +55,7 @@ that it wrote. Everything each law wrote is in `out/laws/said.txt` after the run
 | What a session keeps of each [function](spec/plan.md#pieces-of-a-function) between builds | `build/one-function` and `front/one-declaration` |
 | What a running `serve` or `run` does with a save | `serve/saves` |
 | What a command says when the process that an earlier one left answers it | `serve/standby` |
+| What a first `puckc run` finds made by `puckc ahead` | `run/ahead` |
 | How long each compiler stage takes | `puckc times`, which compares with [spec/times.txt](spec/times.txt) and flags a stage slower beyond noise; `--keep` replaces it (`times/keep`) |
 | Loops on several cores: which are free, their ranges, and the team that runs them | `front/apart`, `cores/ranges` and `cores/machine` |
 | A fault in the code of one world, while the other worlds of its node go on | `node/own-fault` |

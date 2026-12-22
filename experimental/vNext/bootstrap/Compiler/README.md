@@ -40,7 +40,9 @@ that code in the user's own data, so that later processes start with it.
 
 The search for cycles of calls is one of those modules
 ([Cycles](../../src/compiler/cycles.puck)), and the verifier of PIR and the linker ask
-it through `Recursion.Search`, which the compiler sets when it is loaded. Making the
+it through `Recursion.Search`, which the compiler sets when it is loaded. It works in an
+[arena](../../src/std/arenas.puck) that it opens and closes itself: Front.cs hands it
+the addresses of the system's functions for memory, and no memory. Making the
 seed's machine code asks it too, before that code stands. So `puckc seed` writes a
 second file, [`front.cycles`](../../src/compiler/seed/front.cycles): the answers for
 the seed's own functions, as the compiler before found them. The start is answered
@@ -183,6 +185,14 @@ Name entries by `SHA-256(tag("puck.kept.v1") ‖ D running ‖ D key ‖ str kin
 using the [running compiler identity](Products/Identity.cs). Prefix the
 payload with `SHA-256(str filename ‖ payload)`. Rebuild missing or damaged
 entries silently. Above 256 MiB, evict the oldest entries down to 128 MiB.
+
+Both this cache and the front end's machine code start empty with each build of the compiler.
+`puckc ahead` compiles what a first `run` needs before its world: the front end, the launcher, and the
+node with and without a window. It keeps them, with the standard library, in `ahead/<running compiler identity>`
+[beside the compiler's binaries](Products/Players.cs) and deletes what other builds left there. Every command
+looks there after `out/kept` and the user's data, and never writes there. `dotnet build vNext.slnx`
+[runs it](../../Directory.Solution.targets); a build of one project does not, and the first run then
+compiles the standard library once for the node and the launcher.
 
 `check`, `build`, `compose`, `link`, `ask`, `reference` and the refactorings leave
 [a process](Products/Standby.cs) behind, one for each checkout and build of the compiler.

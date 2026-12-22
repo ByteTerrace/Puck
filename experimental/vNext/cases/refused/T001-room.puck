@@ -1,0 +1,14 @@
+// edits mend it
+raw module Wrong
+import Arenas
+import Memory
+fn from_arena(arena: &Arenas.Arena) -> bool {
+  // says T001 placeholder "takes its memory from a `&Memory.Source`" "&arena.source"
+  let all = room([u64; 8], &arena) else { return false }
+  return length(all) == 8
+}
+fn grown(items: [u64], from: &Memory.Source) -> bool {
+  // says T001 placeholder "The view that grows"
+  let all = room([u64; 8], &from, items) else { return false }
+  return length(all) == 8
+}

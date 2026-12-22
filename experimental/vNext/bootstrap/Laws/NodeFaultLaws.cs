@@ -95,8 +95,8 @@ public static unsafe partial class NodeLaws {
             var node = LocalPlayer.Node(Paths.Root, headless: true, edit);
             Assert.True(node.Succeeded, $"{name}: the node is refused:\n{string.Join('\n', node.Diagnostics)}");
             var launcher = Path.Combine(Scratch.Fresh(name), OperatingSystem.IsWindows() ? "puck.exe" : "puck");
-            List<Source> sources = [.. LocalPlayer.StubSources(Paths.Root).Select(f => Files.Read(Paths.Root, f)).Select(s => edit?.Invoke(s) ?? s)];
-            Assert.Equal(0, Compiler.Program.Link(sources, OperatingSystem.IsWindows() ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, PeSubsystem.WindowsConsole, [], launcher, null), $"{name}: exit code of the link");
+            List<Source> sources = [.. Players.StubSources(Paths.Root).Select(f => Files.Read(Paths.Root, f)).Select(s => edit?.Invoke(s) ?? s)];
+            Assert.Equal(0, Compiler.Program.Link(sources, OperatingSystem.IsWindows() ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, PeSubsystem.WindowsConsole, [], launcher), $"{name}: exit code of the link");
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(launcher, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             return new(launcher, node);
         }

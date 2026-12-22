@@ -38,13 +38,17 @@ public abstract record Ty {
         Array a => a.Element.HasZero,
         Population => true,
         Enum { Set: false } e => e.Values.Any(v => v.Number.IsZero && v.Of?.HasZero != false),
-        Open => false,
+        Open o => o.Zeroed,
         _ => true,
     };
     public sealed record Special(string Name) : Ty { public override string ToString() => Name; }
     /// <summary>A type that a function or struct leaves open with <c>where T in any</c> (<c>spec/lang.md §4</c>). A value of it only moves and is compared, as one of an enum is.</summary>
     /// <remarks>It counts as one byte wherever a size is asked for: members and elements keep their order at any size, so what is known of them holds. Code takes the sizes from <see cref="Shape"/>.</remarks>
-    public sealed record Open(string Name) : Ty { public override string ToString() => Name; }
+    public sealed record Open(string Name) : Ty {
+        /// <summary>Gets whether it stands only for types of which all-zero bytes are a value (<c>where T in zeroed</c>), so that room of them can be made.</summary>
+        public bool Zeroed { get; init; }
+        public override string ToString() => Name;
+    }
     /// <summary>Exact rational value of an untyped constant. <paramref name="Long"/> marks decimals with more than nine fractional digits, which round on use rather than inside a formula.</summary>
     /// <param name="Text">The source expression as written.</param>
     /// <param name="Cure">Rewritten declaration that preserves the fraction when integer division truncates, or an empty string.</param>
