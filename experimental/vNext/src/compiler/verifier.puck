@@ -5,6 +5,7 @@
 /// [verify] stops at the first mistake and says it as `PIR04 Function ...`: a code and one sentence or two. Such a text
 /// has a letter in braces for all that is known only there, and [say] has what each letter stands for.
 module Verifier
+import Arenas
 import Cycles
 import Kinds
 import Lists
@@ -1472,7 +1473,23 @@ positional fn check_layout(c: &Check, push: Pir.Push) {
 // Notes that function [from] runs the one that [symbol] names, if the module has it.
 positional fn note_edge(c: &Check, from: u32, symbol: u32, is_called: bool) {
   let place = c.place(symbol)
-  if place.function != 0 { c.add(&c.edges, Edge(from = from, to = place.function - 1, is_called = is_called)) }
+  let to: u32 = place.function - 1 else { return }
+  let edge = Edge(from = from, to = to, is_called = is_called)
+  if not Rooms.push(to = &c.edges, item = edge, from = &c.from) { c.tell_unsearched() }
+}
+
+// Says that the calls could not be searched. A cycle that nobody looked for has to stop the module as one that was
+// found does.
+positional fn tell_unsearched(c: &Check) {
+  if c.told.used > 0 { return }
+  c.x = Cycles.most_names
+  c.y = Cycles.most_calls
+  if c.module.functions.count > Cycles.most_names or c.edges.count > Cycles.most_calls {
+    c.tell("PIR09 The module has more than {x} functions or {y} calls between them, the most that are searched for ")
+    c.tell("cycles. Split the module.")
+  } else {
+    c.tell("PIR09 There is no memory left to search the calls of the module for cycles. Split the module.")
+  }
 }
 
 positional fn note_edges(c: &Check) {
@@ -1492,12 +1509,13 @@ positional fn note_edges(c: &Check) {
 
 positional fn function_at(c: &Check, at: u32) -> Pir.Function { return c.module.functions.get(at) else Pir.Function() }
 
-// Numbers the cycles that the calls which [counts] takes make, into [cycle]. Returns whether there are any.
-fn number_cycles(c: &Check, cycle: &[u32], counts: fn(edge: Edge) -> bool) -> bool {
+// Numbers the cycles that the calls which [counts] takes make, into [cycle]. Returns how many there are, or `none` if
+// there is no room for the search or the module is past the limits of [Cycles.number].
+fn number_cycles(c: &Check, cycle: &[u32], counts: fn(edge: Edge) -> bool) -> u32? {
   let from = &c.from
   let edges = c.edges.used()
-  let names = room([Cycles.Name; length(cycle)], &from) else { return false }
-  let calls = room([Cycles.Call; length(edges)], &from) else { return false }
+  let names = room([Cycles.Name; length(cycle)], &from) else { return none }
+  let calls = room([Cycles.Call; length(edges)], &from) else { return none }
   for k in 0..length(names) {
     let span = c.module.symbols.get(c.function_at(wrap(u32(k))).name) else Pir.Span()
     names[k] = Cycles.Name(start = span.at, end = wrap(span.at + span.count))
@@ -1511,8 +1529,7 @@ fn number_cycles(c: &Check, cycle: &[u32], counts: fn(edge: Edge) -> bool) -> bo
     used += 1
   }
   let text = c.module.text.used()
-  let found = Cycles.number(text = text, names = names, calls = calls[0..used], cycle = &cycle, from = &from) else 0
-  return found > 0
+  return Cycles.number(text = text, names = names, calls = calls[0..used], cycle = &cycle, from = &from)
 }
 
 // Writes the shortest way from the function [from] back to itself through functions that [within] takes.
@@ -1555,12 +1572,25 @@ fn put_path(c: &Check, from: u32, within: fn(at: u32) -> bool) {
 positional fn check_cycles(c: &Check) {
   let count = c.module.functions.count
   let from = &c.from
-  let cycle = room([u32; count], &from) else { return }
-  let proved = room([u32; count], &from) else { return }
-  if not number_cycles(c = &c, cycle = &cycle, counts = (_) { true }) { return }
+  let cycle = room([u32; count], &from) else {
+    c.tell_unsearched()
+    return
+  }
+  let proved = room([u32; count], &from) else {
+    c.tell_unsearched()
+    return
+  }
+  let found = number_cycles(c = &c, cycle = &cycle, counts = (_) { true }) else {
+    c.tell_unsearched()
+    return
+  }
+  if found == 0 { return }
   let _ = number_cycles(c = &c, cycle = &proved, counts = (edge) {
     (cycle[edge.from] else 0) != 0 and (cycle[edge.to] else 0) != 0 and not c.function_at(edge.to).counted
-  })
+  }) else {
+    c.tell_unsearched()
+    return
+  }
   for k in 0..count {
     let f = c.function_at(k)
     c.name = f.name
@@ -1625,7 +1655,10 @@ positional fn check_limits(c: &Check, cycle: [u32], counted: bool) {
 // Holds every function that a shader runs to what shaders allow.
 positional fn check_shaders(c: &Check) {
   let from = &c.from
-  let is_shader = room([bool; c.module.functions.count], &from) else { return }
+  let is_shader = room([bool; c.module.functions.count], &from) else {
+    c.must(false, "PIR11 There is no memory left to check what the shaders of the module call. Split the module.")
+    return
+  }
   for k in 0..length(is_shader) { is_shader[k] = c.function_at(wrap(u32(k))).effect == .gpu }
   let edges = c.edges.used()
   for _ in 0..greatest(u32) {
@@ -1659,4 +1692,31 @@ export fn verify(of: &Pir.Module, told: &Texts.Writer, from: &Memory.Source) -> 
   }
   told = c.told
   return told.used == 0
+}
+
+// Checks a module whose one function calls itself without a depth, in [steps] times 64 bytes of memory, and tells what is said into [w].
+fn check_endless(steps: u32 in 0..=64, w: &Texts.Writer) -> bool {
+  let source = "module m\nfn @f(%a: i32) -> (i32) effect pure {\n  %b = call @f(%a) -> (i32)\n  return %b\n}"
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let m = stack(Pir.Module)
+  if not PirText.read(source = source, to = &m, told = &w, from = &arena.source) { return true }
+  let least = stack(Arenas.Arena)
+  least.over(stack([u8; 4096])[0..64 * steps])
+  return verify(of = &m, told = &w, from = &least.source)
+}
+
+example {
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 512])
+  // However little memory there is, the module is refused, and the search says where it had too little.
+  var unsearched: u32 = 0
+  for k in 0..=64 {
+    w.used = 0
+    not check_endless(steps = k, w = &w)
+    let said = w.written() else ""
+    if (said[0..24] else "") == "PIR09 There is no memory" { wrap(unsearched += 1) }
+  }
+  unsearched > 0
+  w.written() == "PIR09 Call cycle through `@f` has no known depth: `@f -> @f`. State `depth N calls M` on each function of the cycle, or `depth N counted calls M` on one of them."
 }

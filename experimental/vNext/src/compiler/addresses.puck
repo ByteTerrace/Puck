@@ -108,6 +108,7 @@ positional fn holds(c: &Checking.Checking, all: Places.Seen, type: u32, node: u3
   if not c.goes_on() { return false }
   let stride = max(Records.stride(&c, all.of), 1)
   let count = (i256(c.row(type).bytes) + (stride - 1)) / stride
+  c.asked = true
   if not Places.is_inside(&c, c.number(.u64, count, nowhere), 0, all.length) {
     if c.fails {
       let least = c.number(.u64, if count == 1 then 0 else count, c.draft.here())

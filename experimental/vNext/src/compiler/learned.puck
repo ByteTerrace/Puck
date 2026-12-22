@@ -252,10 +252,13 @@ positional fn beside(d: &Draft.Draft, value: u32, nth: u32 in 0..2, above: bool)
     // It is not above or below what is subtracted.
     return if op == .subtract and nth == 1 then none else beside_fixed(&d, value, own, b, op, above)
   }
-  if op == .add and step.mode == .proved { return Term(own, if above then sat(0 - b.high) else b.low) }
+  // One that wraps in case nobody asks for it is a sum all the same where its operands leave it in its type.
+  let is_exact = step.mode == .proved
+      or (is_sum(op) and Bounds.result(op, a, b).within(Bounds.full(d.code.type(value).kind)))
+  if op == .add and is_exact { return Term(own, if above then sat(0 - b.high) else b.low) }
   if op == .add and step.mode == .saturate and not above and b.low >= 0 { return Term(own, 0) }
   if op == .subtract and nth == 0 {
-    if step.mode == .proved { return Term(own, if above then b.low else sat(0 - b.high)) }
+    if is_exact { return Term(own, if above then b.low else sat(0 - b.high)) }
     if step.mode == .saturate and above and b.low >= 0 and a.low >= 0 { return Term(own, 0) }
   }
   if not above or a.low < 0 or b.low < 0 { return none }

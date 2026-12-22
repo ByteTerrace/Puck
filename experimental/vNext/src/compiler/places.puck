@@ -237,27 +237,14 @@ export positional fn member(c: &Checking.Checking, at: Checking.Found, name: [u8
   return Checking.Found()
 }
 
-/// Lane [nth] of the vector [found]: the number that lies there, or one that the code takes out of the value.
+/// The place of lane [nth] of the vector that lies at [found].
 export positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32) -> Checking.Found {
   let kind = c.row(found.type).is.kind
-  if found.gives == .place { return past(&c, found, sat(nth * kind.bytes()), c.plain(kind)) }
-  let whole = Records.leaf(&c, found, 0)
-  if whole.gives != .value or not c.goes_on() {
-    c.stop(.lanes_of_other_values, 0)
-    return Checking.Found()
-  }
-  let made = Operators.put(
-    &c,
-    Operators.Made(op = .extract, range = c.range(whole), early = true),
-    [whole.value],
-    whole,
-    Checking.Found(),
-  )
-  if let step = &c.draft.code.steps.items[c.draft.code.maker(made.value)] { step.number = nth }
-  return made
+  return past(&c, found, sat(nth * kind.bytes()), c.plain(kind))
 }
 
-positional fn aligned(c: &Checking.Checking, at: u32, type: u32) -> u32 {
+/// The first byte from [at] on where a value of [type] can lie.
+export positional fn aligned(c: &Checking.Checking, at: u32, type: u32) -> u32 {
   let align: u32 in 1..=16 = clamp(c.row(type).align, 1, 16)
   return sat(sat(at + (align - 1)) / align * align)
 }
@@ -402,18 +389,49 @@ export positional fn read(c: &Checking.Checking, place_: Checking.Found, from: u
     found.ease = .asked
     c.kept.push(&c.parts, found)
   }
-  if type.kind == .none { return Records.made(&c, at.type, parts) }
+  if type.kind == .none {
+    if has_length(&c, at.type) and c.parts.count > 0 {
+      let own = (c.parts.get(wrap(c.parts.count - 1)) else Checking.Found()).value
+      let there = length_of(&c, at)
+      let was = c.learned.held(length_spot(place), there.type) else Learned.Held()
+      if was.name != 0 { tie(&c, was.value, own) }
+      hold(&c, there, length_spot(place), own, was.name)
+    }
+    return Records.made(&c, at.type, parts)
+  }
   let found = c.parts.pop() else Checking.Found()
   if is_known {
-    if before.name != 0 {
-      // It is the same number as before, whose code is gone or may not have run.
-      c.learned.learn(&c.draft, before.value, 0, found.value)
-      c.learned.learn(&c.draft, found.value, 0, before.value)
-      c.draft.set_range(found.value, c.draft.known(before.value).range)
-    }
+    // It is the same number as before, whose code is gone or may not have run.
+    if before.name != 0 { tie(&c, before.value, found.value) }
     hold(&c, at, place, found.value, before.name)
   }
   return found
+}
+
+// Has [value] be the same number as [was].
+positional fn tie(c: &Checking.Checking, was: u32, value: u32) {
+  c.learned.learn(&c.draft, was, 0, value)
+  c.learned.learn(&c.draft, value, 0, was)
+  c.draft.set_range(value, c.draft.known(was).range)
+}
+
+// Whether a place of [type] holds a length behind an address. That is read each time, but it stays the same number.
+positional fn has_length(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return is.form == .view and is.marks & .sized == .none
+}
+
+// The place of the length in the view that lies at [at].
+positional fn length_of(c: &Checking.Checking, at: Checking.Found) -> Checking.Found {
+  var own = at
+  own.type = c.plain(.u64)
+  return own
+}
+
+positional fn length_spot(of: Learned.Spot) -> Learned.Spot {
+  var own = of
+  own.past = sat(of.past + 8)
+  return own
 }
 
 positional fn hold(c: &Checking.Checking, at: Checking.Found, place: Learned.Spot, value: u32, name: u32) {
@@ -440,6 +458,9 @@ export positional fn write(c: &Checking.Checking, at: Checking.Found, found: Che
   let place = spot(&c, at)
   c.learned.wrote(&c.draft, place, c.row(at.type).bytes)
   if counts(&c, at.type) { hold(&c, at, place, c.args.get(values.at) else nowhere, 0) }
+  if has_length(&c, at.type) {
+    hold(&c, length_of(&c, at), length_spot(place), c.args.get(wrap(values.at + 1)) else nowhere, 0)
+  }
   c.args.count = min(c.args.count, values.at)
 }
 
