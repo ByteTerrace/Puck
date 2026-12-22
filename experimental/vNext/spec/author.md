@@ -705,7 +705,8 @@ byte. An `example` may follow a constant.
 - `puckc uses out/meadow` plays the world and ranks its functions,
   constants and tables by how often all uses of each run in a tick.
   `puckc uses numbers` ranks the whole numbers as they are written, with the
-  form that the machine code gives them
+  form that the machine code gives them, and `puckc uses pieces` the small
+  computations that take the most cycles
   ([what a program uses](../bootstrap/Compiler/README.md#what-a-program-uses)).
 - `puckc ask Module.function --code out/meadow` lists the machine code of a
   function of your own program, and names the constant that a number in it

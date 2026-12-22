@@ -203,7 +203,7 @@ fn make_layout(d: &Device.Block, w: &Block) -> bool {
   let binding = stack(2 * size(Vk.DescriptorSetLayoutBinding))
   for i in 0..2 {
     let at = binding + i * size(Vk.DescriptorSetLayoutBinding)
-    Vk.DescriptorSetLayoutBinding(at).binding = u32(i)
+    Vk.DescriptorSetLayoutBinding(at).binding = i
     Vk.DescriptorSetLayoutBinding(at).descriptorType = .storage_buffer
     Vk.DescriptorSetLayoutBinding(at).descriptorCount = 1
     Vk.DescriptorSetLayoutBinding(at).stageFlags = .vertex | .fragment | .compute
@@ -628,7 +628,7 @@ fn spilled(host: Host, d: &Device.Block, pipeline: u64, pass: u32, a: &Statistic
   )
   let executables = min(a.count, 4)
   var bad = false
-  for x in 0..executables bound 4 {
+  for x in 0..executables {
     Vk.startPipelineExecutableInfoKHR(s = &a.executable)
     a.executable.pipeline = pipeline
     a.executable.executableIndex = x
@@ -641,7 +641,7 @@ fn spilled(host: Host, d: &Device.Block, pipeline: u64, pass: u32, a: &Statistic
     )
     let n = min(a.count, most_statistics)
     a.count = n
-    for i in 0..n bound 48 { Vk.startPipelineExecutableStatisticKHR(s = &a.of[i]) }
+    for i in 0..n { Vk.startPipelineExecutableStatisticKHR(s = &a.of[i]) }
     let _ = Vk.getPipelineExecutableStatisticsKHR(
       d = &d.vk,
       pExecutableInfo = &a.executable,
@@ -658,7 +658,7 @@ fn spilled(host: Host, d: &Device.Block, pipeline: u64, pass: u32, a: &Statistic
 // Logs and counts non-zero spill/scratch statistics across n entries for pass on device named.
 fn refused_statistics(host: Host, statistics: ptr, n: u32, pass: u32, named: ptr) -> u32 {
   var refused: u32 = 0
-  for i in 0..min(n, most_statistics) bound 48 {
+  for i in 0..min(n, most_statistics) {
     let at = statistics + i * size(Vk.PipelineExecutableStatisticKHR)
     if refused_statistic(host = host, s = &Vk.PipelineExecutableStatisticKHR(at), pass = pass, named = named) {
       refused += 1
@@ -773,10 +773,10 @@ fn prepare_into(
   s.fields = present
   Bytes.copy(to = address(s.schema), from = schema, count = 32)
   let n = min(Program(program).passes, most_passes)
-  if length < size(Program) + u64(n) * size(Pass) { return .truncated }
+  if length < size(Program) + n * size(Pass) { return .truncated }
   s.words = 0
   s.depth = false
-  for i in 0..n bound 16 {
+  for i in 0..n {
     let pass = pass_at(program = program, i = i)
     if Pass(pass).shown != nothing and Pass(pass).shown >= present { return .not_a_program }
     if Pass(pass).depth > kernel_mode or u32(Pass(pass).blend) > 2 { return .not_a_program }
@@ -815,14 +815,14 @@ fn prepare_into(
         d = &d,
         set = set,
         binding = 1,
-        bytes = u64(s.words) * 4 * frames,
+        bytes = s.words * 4 * frames,
         buffer = address(s.work),
         memory = address(s.work_memory),
         mapped = null,
       ) {
     return .refused
   }
-  for i in 0..n bound 16 {
+  for i in 0..n {
     let made = pipeline_for(
       host = host,
       d = &d,
@@ -978,7 +978,7 @@ fn record(
   if ready and s.words != 0 {
     bind(d = &d, w = &w, which = which, commands = v.commands, point = .compute)
     a.push.work = first
-    for i in 0..min(s.passes, most_passes) bound 16 {
+    for i in 0..min(s.passes, most_passes) {
       let pass = pass_at(program = s.program, i = i)
       if Pass(pass).depth != kernel_mode { continue }
       offsets(a = &a, pass = &Pass(pass), base = base, half = half)
@@ -991,7 +991,7 @@ fn record(
     bind(d = &d, w = &w, which = which, commands = v.commands, point = .graphics)
   }
   a.push.work = first
-  for i in 0..min(s.passes, most_passes) bound 16 {
+  for i in 0..min(s.passes, most_passes) {
     let pass = pass_at(program = s.program, i = i)
     if Pass(pass).depth == kernel_mode {
       a.push.work = wrap(a.push.work + Pass(pass).vertices * Pass(pass).instances)

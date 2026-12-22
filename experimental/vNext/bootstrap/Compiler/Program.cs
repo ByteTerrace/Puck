@@ -86,11 +86,15 @@ public static class Program {
                                                   console) and the optional product identity flags.
         puckc uses [functions|constants|tables] [<path>...] [--most n]
                                                   Rank what the code names by how often all uses of one thing run in a tick, with the places
-                                                  that use it. Each world plays 120 ticks for it. Without a path, the checkout's programs and worlds.
+                                                  that use it. Each world plays 120 ticks for it. A second list ranks them by one job of the
+                                                  compiler. Without a path, the checkout's programs and worlds.
         puckc uses numbers [--upper] [<path>...] [--most n]
                                                   Rank the whole numbers as they are written, with each spelling: `64`, `0x40` and `1 << 6` are one
                                                   number written three ways. Beside them stands how often the code holds each, and where a form of
                                                   the machine code is longer than its number needs; --upper counts that code for the upper target (Zen 4).
+        puckc uses pieces [<path>...] [--most n]
+                                                  Rank small pieces of the intermediate code, two to six operations without names, by the cycles
+                                                  that the price model gives all places of one in a tick, on Zen 2; Zen 4 stands beside it.
         puckc seed                                Write bootstrap/seed/front.pir: the modules of src/compiler as this
                                                   compiler makes them. puckc reads sources with the seed that it was built with, so build it again after.
         puckc ahead                               Compile what every first run needs before its world: the front end, the launcher, and the
@@ -269,12 +273,13 @@ public static class Program {
         if (args is ["prices", ..] && weave) {
             return Programs.Home() is { } at ? Report(Prices.Weave(at, paths, upper, Console.WriteLine), false) : throw new IOException("puckc prices must be run inside a Puck vNext checkout");
         }
+
         if (args is ["uses", ..]) {
             // A word is a kind, unless a file has its name.
             var what = paths.Count > 0 && ReferencePages.Kinds.Contains(paths[0]) && !Directory.Exists(paths[0]) && !File.Exists(paths[0]) ? paths[0] : "";
             if (what.Length > 0) paths.RemoveAt(0);
             if (upper && what != "numbers") {
-                Console.Error.WriteLine("puckc: --upper goes with `uses numbers` (a name is used as often on both targets).");
+                Console.Error.WriteLine("puckc: --upper goes with `uses numbers` (a name is used as often on both targets, and `uses pieces` shows both).");
                 return 2;
             }
             if (paths.FirstOrDefault(p => !File.Exists(p) && !Directory.Exists(p)) is { } none) {

@@ -10,13 +10,13 @@ const digest: u64 = 16       // An XXH3-128 value.
 
 /// Returns the bytes that the copies of an arena of `arena` bytes need: its last hashed state, and the digest of each
 /// of its pages.
-export fn room(arena: u32) -> u64 { return u64(arena) + digests_room(arena = arena) }
+export fn room(arena: u32) -> u64 { return arena + digests_room(arena = arena) }
 
 /// Returns the bytes for the digests of the pages of an arena of `arena` bytes.
 export fn digests_room(arena: u32) -> u64 in 0..=16777216 { return pages(bytes = arena) * digest }
 
 // Returns how many pages `bytes` bytes take. The last one can be shorter than the others.
-fn pages(bytes: u32) -> u64 in 0..=1048576 { return (u64(bytes) + (page - 1)) / page }
+fn pages(bytes: u32) -> u64 in 0..=1048576 { return (bytes + (page - 1)) / page }
 
 // Returns page i of `all`, or an empty view past its end.
 fn page_of(all: [u8], i: u64 in 0..=1048575) -> [u8] {
@@ -79,7 +79,7 @@ export fn restore(arena: &[u8], last: [u8], digests: [u8]) -> u32? {
     Xxh3.hash(data = from, out = part)
     if not same(a = expected, b = part) { return none }
     Views.copy(to = now, from = from)
-    changed = sat(changed + 1)
+    changed += 1
   }
   return changed
 }

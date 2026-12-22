@@ -6,7 +6,6 @@
 module Resources
 import Executables
 import Texts
-import Views
 
 /// The texts that name a program, in UTF-16.
 export struct Identity {
@@ -66,7 +65,7 @@ export fn numbers(of: [u8]) -> u64? {
     if c == '.' {
       if digits == 0 { return none }
       all = wrap((all | number) << 16)
-      dots = wrap(dots + 1)
+      dots += 1
       digits = 0
       number = 0
       continue
@@ -317,7 +316,7 @@ fn next_text(b: &Blocks) -> [u8]? {
   let rest = b.rest
   let block = u64(load(u16, rest)) else { return none }
   let holds = load(u16, rest[2..]) else { return none }
-  let value = rest[block - 2 * u64(holds)..block - 2] else { return none }
+  let value = rest[block - 2 * holds..block - 2] else { return none }
   b.rest = rest[Executables.up(x = block, to = 4)..] else ""
   return value
 }

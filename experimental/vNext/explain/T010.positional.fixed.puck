@@ -1,0 +1,1 @@
+module Tables struct Size { bytes: u32 } const page: Size = Size(bytes = 4096)

@@ -157,7 +157,7 @@ positional fn still_held(steps: [Instructions.Step], from: &Memory.Source) -> u3
     let k = Lists.pop(from = &ways.due) else { return none }
     let i = steps[k] else { return none }
     let known = ways.masks[k] else { return none }
-    let numbers = ways.numbers[u64(k) * registers..u64(k) * registers + registers] else { return none }
+    let numbers = ways.numbers[k * registers..k * registers + registers] else { return none }
     for r in 0..registers { now[r] = numbers[r] else { return none } }
     var mask = known
     let jumps = Instructions.is_jump(of = i)
@@ -173,7 +173,7 @@ positional fn still_held(steps: [Instructions.Step], from: &Memory.Source) -> u3
       }
     }
     if (not jumps or Instructions.is_conditional(of = i)) and not Instructions.is_last(of = i) {
-      if not join(&ways, u64(k) + 1, mask, now, &from) { return none }
+      if not join(&ways, k + 1, mask, now, &from) { return none }
     }
   }
   var still: u32 = 0
@@ -188,7 +188,7 @@ positional fn still_held(steps: [Instructions.Step], from: &Memory.Source) -> u3
       let number = numbers[r] else { return none }
       if known & (1u32 << r) != 0 and number == wrap(u64(i.immediate)) { here = true }
     }
-    if here { still = wrap(still + 1) }
+    if here { still += 1 }
   }
   return still
 }
@@ -258,7 +258,7 @@ positional fn count_held(
   let bytes = held_bytes(i)
   if bytes == 0 { return true }
   // In the width of the operation: a count of bits is 8 bits wide, and a full 64-bit number is itself.
-  let width = if counts_bits(i) then 1 else if bytes == 8 then 8 else u32(i.size)
+  let width = if counts_bits(i) then 1 else if bytes == 8 then 8 else i.size
   let mask: u64 = if width >= 8 then greatest(u64) else (1u64 << (8 * width)) - 1
   let value = wrap(u64(i.immediate)) & mask
   let shape = Uses.shape(value = value)

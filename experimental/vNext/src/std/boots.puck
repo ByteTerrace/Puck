@@ -48,7 +48,7 @@ export fn switches(boot: &Boot) -> &[Scheduled] {
 /// Returns the slice of `Scheduled` switches for `entry` in `boot`, or empty if out of bounds.
 export fn switches_of(boot: &Boot, entry: &Entry) -> &[Scheduled] {
   let all = switches(boot = &boot)
-  let own = all[entry.first..u64(entry.first) + entry.switches] else { return all[0..0] }
+  let own = all[entry.first..entry.first + entry.switches] else { return all[0..0] }
   return own
 }
 

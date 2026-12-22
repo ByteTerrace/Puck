@@ -54,8 +54,8 @@ entry(start: ptr) -> u32 {
   let verb = Terminal.argument(start = start, index = 1, to = stack([u8; 1024])) else { return usage() }
   let root = stack([u8; 1024])
   let store = Terminal.argument(start = start, index = 2, to = root) else { return usage() }
-  let first = Views.equal(a = verb, b = "first")
-  if not first and not Views.equal(a = verb, b = "run") { return usage() }
+  let first = verb == "first"
+  if not first and verb != "run" { return usage() }
   if not Terminal.fits(root = store) { return u32(Exit.refused) }
   if first { return ended(code = first_install(start = start, root = address(root)), trial = false) }
   Os.listen_quit()
@@ -105,17 +105,17 @@ fn read_asked(start: ptr, to: &Asked) -> bool {
     let word = Terminal.argument(start = start, index = i, to = words) else { return false }
     let at = i
     i = wrap(i + 1)
-    if Views.equal(a = word, b = "--trial") {
+    if word == "--trial" {
       if to.trial { return false }
       to.trial = true
       continue
     }
-    if Views.equal(a = word, b = "--record") {
+    if word == "--record" {
       if to.record { return false }
       to.record = true
       continue
     }
-    if Views.equal(a = word, b = "--follow") {
+    if word == "--follow" {
       if to.follow { return false }
       to.follow = true
       continue
@@ -127,28 +127,28 @@ fn read_asked(start: ptr, to: &Asked) -> bool {
     // Remaining flags require a value operand.
     let value = Terminal.argument(start = start, index = i, to = values) else { return false }
     i = wrap(i + 1)
-    if Views.equal(a = word, b = "--selected") {
+    if word == "--selected" {
       if not Views.is_zero(of = to.selected) or not read_name(text = value, to = to.selected) { return false }
       continue
     }
-    if Views.equal(a = word, b = "--end") {
-      if not Views.equal(a = value, b = "low") { return false }
+    if word == "--end" {
+      if value != "low" { return false }
       Cpu.force_baseline()
       continue
     }
-    if Views.equal(a = word, b = "--ticks") {
+    if word == "--ticks" {
       let ticks = Texts.parse_u64(text = value) else { return false }
       if ticks == 0 or to.ticks != 0 { return false }
       to.ticks = ticks
       continue
     }
-    if Views.equal(a = word, b = "--cores") {
+    if word == "--cores" {
       let cores = Texts.parse_u64(text = value) else { return false }
       if cores == 0 or to.cores != 0 { return false }
       to.cores = min(cores, 64)
       continue
     }
-    if Views.equal(a = word, b = "--play") {
+    if word == "--play" {
       let play = &to.plays[to.played] else { return false }
       if length(value) == 0 or length(value) > 64 { return false }
       Views.copy(to = play.family, from = value)
@@ -161,11 +161,11 @@ fn read_asked(start: ptr, to: &Asked) -> bool {
       continue
     }
     let play = &to.plays[wrap(to.played - 1)] else { return false }
-    if Views.equal(a = word, b = "--from") {
+    if word == "--from" {
       if not Views.is_zero(of = play.from) or not read_name(text = value, to = play.from) { return false }
       continue
     }
-    if not Views.equal(a = word, b = "--switch") { return false }
+    if word != "--switch" { return false }
     let tick = Texts.parse_u64(text = value) else { return false }
     let k = play.switches
     let next = &play.schedule[k] else { return false }

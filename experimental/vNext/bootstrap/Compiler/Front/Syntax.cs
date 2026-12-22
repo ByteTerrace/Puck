@@ -15,18 +15,81 @@ public enum SyntaxKind : byte {
 }
 
 /// <summary>
-/// Lossless syntax tree stored as flat arrays: tokens, nodes, and one child list.
+/// The tokens and the tree of a source, read in place in the memory where the front end in Puck made them: a <c>Files.File</c> of
+/// <c>src/compiler/files.puck</c>, whose <c>Grammar.Tree</c> says how the nodes lie.
 /// </summary>
 /// <remarks>
-/// A non-negative child entry is a token index; a negative entry is <c>~nodeIndex</c>. Every token belongs to exactly
-/// one node, so concatenating tokens with their leading trivia reconstructs the source file.
+/// This object owns that memory. It goes back to the system with <see cref="Dispose"/>, or when nothing holds the tree any more: the session, or
+/// a product that it keeps, whose symbols point at its syntax.
 /// </remarks>
-public sealed class Tree(Source source, Token[] tokens) {
-    internal record struct Node(SyntaxKind Kind, int Children, int Count, int First, int End);
-    internal readonly List<Node> Nodes = [];
-    internal readonly List<int> Children = [];
+public sealed unsafe class Tree : IDisposable {
+    [StructLayout(LayoutKind.Sequential)]
+    internal readonly struct View { readonly nint at; readonly long length; public ReadOnlySpan<T> Of<T>() where T : unmanaged => new((void*)at, checked((int)length)); }
+    /// <summary><c>Arenas.Arena</c>.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal readonly struct Arena { readonly nint take, resize, of, by, start; readonly long used; public readonly long Ready; readonly long most, peak; }
+    /// <summary><c>Files.File</c>.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    readonly struct Kept {
+        public readonly Arena Arena;
+        public readonly View Text, TokenKinds, Places, Values, Pool, Kinds, Nodes, Doubled, Lost, Muddled, Meant, Told, Messages, Edits, Words, Formatted;
+    }
+    internal readonly record struct Node(int Next, int First, int End);
+    internal readonly record struct Place(int Start, int Length) { public int End => Start + Length; }
+    readonly record struct Value(int Token, int Start, int Length);
+    readonly record struct Range(int Start, int End);
+    readonly record struct Meaning(int Start, byte Word);
 
-    public Source Source { get; } = source;
+    readonly Kept* file;
+    /// <summary>The place in <see cref="Source"/> of each byte of its UTF-8, or null where the two count alike.</summary>
+    readonly int[]? places;
+    readonly long held;
+
+    internal Tree(Source source, nint file, int[]? places) {
+        this.file = (Kept*)file;
+        (Source, this.places, TokenCount, NodeCount) = (source, places, this.file->Places.Of<Place>().Length, this.file->Kinds.Of<SyntaxKind>().Length);
+        GC.AddMemoryPressure(held = this.file->Arena.Ready);
+        foreach (var token in this.file->Doubled.Of<int>()) Doubled.Add(token);
+        foreach (var span in this.file->Lost.Of<Range>()) Lost.Add(new(At(span.Start), At(span.End)));
+        foreach (var span in this.file->Muddled.Of<Range>()) Muddled.Add(new(At(span.Start), At(span.End)));
+        foreach (var (start, word) in this.file->Meant.Of<Meaning>()) Meant[At(start)] = Front.Keyword(word);
+    }
+
+    ~Tree() => Close();
+    public void Dispose() {
+        Close();
+        GC.SuppressFinalize(this);
+    }
+    void Close() {
+        Front.Close((nint)file);
+        GC.RemoveMemoryPressure(held);
+    }
+
+    /// <summary>The address of the <c>Files.File</c>.</summary>
+    internal nint File => (nint)file;
+
+    /// <summary>The codes of <c>Words.DiagCode</c>, by their number.</summary>
+    static readonly string[] Codes = ["L001", "L002", "L003", "L004", "L005", "L006", "L007", "L008", "L009", "L010", "L011", "S001", "S002", "S003", "S004", "S005", "S006", "S007", "S008", "S010"];
+    readonly record struct Told(byte Code, byte What, int Start, int End, uint A, uint B);
+    readonly record struct Said(Place Problem, Place Note, Place Help, Place Name, Place Edits);
+    readonly record struct Mend(int Start, int End, Place Text, byte Trust);
+
+    /// <summary>Tells the mistakes of the source to <paramref name="diagnostics"/>, in the words that the front end has for them.</summary>
+    internal void Tell(Diagnostics diagnostics) {
+        string? Words(Place at) => at.Length > 0 ? System.Text.Encoding.UTF8.GetString(file->Words.Of<byte>().Slice(at.Start, at.Length)) : null;
+        for (var i = 0; i < file->Told.Of<Told>().Length; i++) {
+            var (d, words) = (file->Told.Of<Told>()[i], file->Messages.Of<Said>()[i]);
+            var problem = new Message(Words(words.Problem) ?? throw new InvalidOperationException($"the front end has no words for {Codes[d.Code]}.{d.What}")) { Note = Words(words.Note), Help = Words(words.Help), Name = Words(words.Name) };
+            var fix = new List<Edit>();
+            foreach (var e in file->Edits.Of<Mend>().Slice(words.Edits.Start, words.Edits.Length)) fix.Add(new(new(At(e.Start), At(e.End)), Words(e.Text) ?? "", (Trust)e.Trust));
+            diagnostics.Add(Codes[d.Code], Source, new(At(d.Start), At(d.End)), problem, [.. fix]);
+        }
+    }
+
+    /// <summary>The text of the source as it should be written, or null where it has a mistake.</summary>
+    internal string? Formatted => file->Told.Of<Told>().Length == 0 ? System.Text.Encoding.UTF8.GetString(file->Formatted.Of<byte>()) : null;
+
+    public Source Source { get; }
     /// <summary>Spans affected by parser recovery, including individual malformed numeric tokens.</summary>
     internal readonly List<Span> Lost = [];
     /// <summary>Corrected keywords substituted for misspelled tokens, keyed by token start offset.</summary>
@@ -35,36 +98,78 @@ public sealed class Tree(Source source, Token[] tokens) {
     internal readonly List<Span> Muddled = [];
     /// <summary>Token indices skipped by <see cref="Syntax.Token"/> and <see cref="Syntax.Operator"/> but retained in the source.</summary>
     internal readonly HashSet<int> Doubled = [];
-    /// <summary>Synthesized binary expression (<c>x + e</c>) for each compound assignment (<c>x += e</c>), keyed by assignment node ID.</summary>
-    internal readonly Dictionary<int, int> Compounds = [];
-    public IReadOnlyList<Token> Tokens => tokens;
-    internal Token TokenAt(int i) => tokens[i];
-    public Syntax Root => new(this, Nodes.Count - 1);
-    public int NodeCount => Nodes.Count;
+
+    /// <summary>The place in <see cref="Source"/> of the byte <paramref name="offset"/> of its UTF-8.</summary>
+    internal int At(int offset) => places is null ? offset : places[offset];
+
+    public int TokenCount { get; }
+    public IEnumerable<Token> Tokens => Enumerable.Range(0, TokenCount).Select(TokenAt);
+    internal Token TokenAt(int i) {
+        var all = file->Places.Of<Place>();
+        var (start, end, before) = (At(all[i].Start), At(all[i].End), i == 0 ? 0 : At(all[i - 1].End));
+        var token = new Token(file->TokenKinds.Of<TokenKind>()[i], start, end - start, start - before);
+        GC.KeepAlive(this);
+        return token;
+    }
+    internal TokenKind TokenKindAt(int i) {
+        var kind = file->TokenKinds.Of<TokenKind>()[i];
+        GC.KeepAlive(this);
+        return kind;
+    }
+    /// <summary>What the string or the letter that is token <paramref name="i"/> is worth, a letter as the decimal digits of its byte, or null for any other token.</summary>
+    internal string? ValueAt(int i) {
+        var values = file->Values.Of<Value>();
+        var (low, high) = (0, values.Length - 1);
+        while (low < high) {
+            var middle = (low + high) / 2;
+            if (values[middle].Token < i) low = middle + 1; else high = middle;
+        }
+        var value = low <= high && values[low].Token == i ? System.Text.Encoding.UTF8.GetString(file->Pool.Of<byte>().Slice(values[low].Start, values[low].Length)) : null;
+        GC.KeepAlive(this);
+        return value;
+    }
+
+    public Syntax Root => new(this, 0);
+    public int NodeCount { get; }
+    internal Node NodeAt(int id) {
+        var node = file->Nodes.Of<Node>()[id];
+        GC.KeepAlive(this);
+        return node;
+    }
+    internal SyntaxKind KindOf(int id) {
+        var kind = file->Kinds.Of<SyntaxKind>()[id];
+        GC.KeepAlive(this);
+        return kind;
+    }
+    /// <summary>Returns whether one of the nodes from <paramref name="id"/> to before <paramref name="next"/> is of <paramref name="kind"/>.</summary>
+    internal bool Holds(int id, int next, SyntaxKind kind) {
+        var holds = file->Kinds.Of<SyntaxKind>()[id..next].Contains(kind);
+        GC.KeepAlive(this);
+        return holds;
+    }
 
     /// <summary>Reconstructs the original source text by walking the tree.</summary>
     public string ToText() {
         var sb = new System.Text.StringBuilder();
-        void Walk(int node) {
-            var n = Nodes[node];
-            for (var i = 0; i < n.Count; i++) {
-                var c = Children[n.Children + i];
-                if (c < 0) {
-                    Walk(~c);
-                } else {
-                    var t = tokens[c];
-                    sb.Append(Source.Text, t.Start - t.Trivia, t.Trivia + t.Length);
-                }
+        void Walk(int id) {
+            var (node, at) = (NodeAt(id), NodeAt(id).First);
+            void Own(int end) {
+                for (; at < end; at++) sb.Append(Source.Text, TokenAt(at).Start - TokenAt(at).Trivia, TokenAt(at).Trivia + TokenAt(at).Length);
             }
+            for (var part = id + 1; part < node.Next; part = NodeAt(part).Next) {
+                Own(NodeAt(part).First);
+                Walk(part);
+                at = NodeAt(part).End;
+            }
+            Own(node.End);
         }
-        Walk(Nodes.Count - 1);
+        Walk(0);
         return sb.ToString();
     }
 }
 
 /// <summary>Lightweight handle to a node inside a <see cref="Compiler.Tree"/>.</summary>
 public readonly record struct Syntax(Tree Tree, int Id) {
-    Tree.Node Node => Tree.Nodes[Id];
     Dictionary<int, int>? Replacements { get; init; }
     Syntax At(int id) => this with { Id = Replacements?.GetValueOrDefault(id, id) ?? id };
 
@@ -74,9 +179,7 @@ public readonly record struct Syntax(Tree Tree, int Id) {
         void Visit(int id) {
             var s = view.At(id);
             if (s.Kind == SyntaxKind.Block) return;
-            foreach (var child in s.ChildIds) {
-                if (child < 0) Visit(~child);
-            }
+            for (int part = s.Id + 1, next = s.Next; part < next; part = s.Tree.NodeAt(part).Next) Visit(part);
             if (s.Kind != SyntaxKind.Invoke) return;
             var value = rewrite(view.At(id));
             if (value.Id == id) return;
@@ -86,75 +189,87 @@ public readonly record struct Syntax(Tree Tree, int Id) {
         Visit(Id);
         return view.At(Id);
     }
-    public SyntaxKind Kind => Node.Kind;
+    public SyntaxKind Kind => Tree.KindOf(Id);
     /// <summary>First token index and exclusive end token index.</summary>
-    internal int First => Node.First;
-    internal int End => Node.End;
-    internal ReadOnlySpan<int> ChildIds => CollectionsMarshal.AsSpan(Tree.Children).Slice(Node.Children, Node.Count);
+    internal int First => Tree.NodeAt(Id).First;
+    internal int End => Tree.NodeAt(Id).End;
+    /// <summary>The number of the node after this one and all that lie in it.</summary>
+    int Next => Tree.NodeAt(Id).Next;
 
     /// <summary>Span from the first token to the last, excluding leading trivia; empty for missing nodes.</summary>
-    public Span Span => Node.First == Node.End
-        ? Span.At(Node.First == 0 ? 0 : Tree.TokenAt(Node.First - 1).End)
-        : new Span(Tree.TokenAt(Node.First).Start, Tree.TokenAt(Node.End - 1).End);
+    public Span Span => Tree.NodeAt(Id) is var (_, first, end) && first == end
+        ? Span.At(first == 0 ? 0 : Tree.TokenAt(first - 1).End)
+        : new Span(Tree.TokenAt(first).Start, Tree.TokenAt(end - 1).End);
 
     public string Text => Tree.Source.Slice(Span);
-    internal string? Letter => Kind == SyntaxKind.Number ? Tree.TokenAt(First).Value : null;
+    internal string? Letter => Kind == SyntaxKind.Number ? Tree.ValueAt(First) : null;
     internal bool TakesSuffix => Kind == SyntaxKind.Number && Letter is null;
 
-    /// <summary>Gets direct child nodes in source order, replacing the right-hand side of a compound assignment (<c>x += e</c>) with its synthesized binary node (<c>x + e</c>).</summary>
+    /// <summary>
+    /// Gets direct child nodes in source order. An assignment such as <c>x += e</c>, which has the whole sum as its first part, gives <c>x</c> and then
+    /// that sum, as <c>x = x + e</c> does.
+    /// </summary>
     public List<Syntax> Nodes {
         get {
-            var list = new List<Syntax>();
-            foreach (var c in ChildIds) {
-                if (c < 0) {
-                    list.Add(At(~c));
-                }
-            }
-            if (Compound is { } value) {
-                list[1] = value;
-            }
+            var (sum, next, count) = (Compound, Next, 1);
+            // Counted first: a table has thousands of parts, and a list that grows copies them again and again.
+            for (var part = Id + 1; part < next; part = Tree.NodeAt(part).Next) count++;
+            var list = new List<Syntax>(count);
+            if (sum is { } whole) list.Add(At(whole.Id + 1));
+            for (var part = Id + 1; part < next; part = Tree.NodeAt(part).Next) list.Add(At(part));
             return list;
         }
     }
 
     /// <summary>Returns whether this node or one below it is of <paramref name="kind"/>.</summary>
-    public bool Holds(SyntaxKind kind) => Kind == kind || Nodes.Exists(n => n.Holds(kind));
+    public bool Holds(SyntaxKind kind) => Replacements is null ? Tree.Holds(Id, Next, kind) : Kind == kind || Nodes.Exists(n => n.Holds(kind));
 
     public IEnumerable<Syntax> All(SyntaxKind kind) => Nodes.Where(n => n.Kind == kind);
 
     public Syntax? Child(SyntaxKind kind) {
-        foreach (var c in ChildIds) {
-            if (c < 0 && At(~c) is var child && child.Kind == kind) {
-                return child;
-            }
+        for (int part = Id + 1, next = Next; part < next; part = Tree.NodeAt(part).Next) {
+            if (At(part) is var child && child.Kind == kind) return child;
         }
         return null;
     }
 
+    /// <summary>The tokens that lie in this node and in none of its parts, by number.</summary>
+    struct Own(Syntax of) {
+        readonly int next = of.Next, end = of.End;
+        int part = of.Id + 1, at = of.First - 1;
+        public readonly int Token => at;
+        public bool Move() {
+            at++;
+            while (part < next && of.Tree.NodeAt(part) is var inner && inner.First <= at) (at, part) = (inner.End, inner.Next);
+            return at < end;
+        }
+    }
+
     /// <summary>Returns the <paramref name="nth"/> direct token child of <paramref name="kind"/>, skipping duplicates.</summary>
-    public Token? Token(TokenKind kind, int nth = 0) {
-        foreach (var c in ChildIds) {
-            if (c >= 0 && Tree.TokenAt(c).Kind == kind && !Tree.Doubled.Contains(c) && nth-- == 0) {
-                return Tree.TokenAt(c);
-            }
+    public Token? Token(TokenKind kind, int nth = 0) => Numbered(kind, nth) is { } i ? Tree.TokenAt(i) : null;
+    int? Numbered(TokenKind kind, int nth) {
+        for (var own = new Own(this); own.Move();) {
+            if (Tree.TokenKindAt(own.Token) == kind && !Tree.Doubled.Contains(own.Token) && nth-- == 0) return own.Token;
         }
         return null;
     }
+
+    /// <summary>What the <paramref name="nth"/> string among the direct token children says, or null without one.</summary>
+    internal string? Quoted(int nth = 0) => Numbered(TokenKind.String, nth) is { } i ? Tree.ValueAt(i) : null;
 
     /// <summary>Gets the first non-duplicate direct token child, such as an operator in a unary or binary node.</summary>
     public Token? Operator {
         get {
-            foreach (var c in ChildIds) {
-                if (c >= 0 && !Tree.Doubled.Contains(c)) {
-                    return Tree.TokenAt(c);
-                }
+            for (var own = new Own(this); own.Move();) {
+                if (!Tree.Doubled.Contains(own.Token)) return Tree.TokenAt(own.Token);
             }
             return null;
         }
     }
 
-    /// <summary>For a compound assignment such as <c>x += e</c>, gets the binary expression <c>x + e</c> that it assigns.</summary>
-    public Syntax? Compound => Tree.Compounds.TryGetValue(Id, out var value) ? At(value) : null;
+    /// <summary>For a compound assignment such as <c>x += e</c>, gets the binary expression <c>x + e</c> that it assigns, whose sign has the <c>=</c> after it.</summary>
+    public Syntax? Compound => Kind == SyntaxKind.Assign && Next > Id + 2 && Tree.KindOf(Id + 1) == SyntaxKind.Binary
+        && Tree.NodeAt(Id + 2).End + 1 is var sign && sign < Tree.NodeAt(Id + 1).End && Tree.TokenKindAt(sign) == TokenKind.Assign ? At(Id + 1) : null;
 
     public string TextOf(Token t) => Tree.Meant.Count > 0 && Tree.Meant.TryGetValue(t.Start, out var meant) ? meant : Tree.Source.Slice(t.Span);
 
@@ -164,15 +279,13 @@ public readonly record struct Syntax(Tree Tree, int Id) {
     /// <summary>Gets the name token declared by this module item.</summary>
     public Token? Declared => Token(TokenKind.Name, (Exported ? 2 : 1) + (Positional ? 1 : 0));
 
-    /// <summary>Gets whether this function is declared <c>positional</c>.</summary>
+    /// <summary>Gets whether this function or struct is declared <c>positional</c>.</summary>
     public bool Positional => Token(TokenKind.Name, Exported ? 1 : 0) is { } t && TextOf(t) == "positional";
 
     /// <summary>Returns whether a direct name token spells <paramref name="word"/> after keyword correction.</summary>
     public bool Has(string word) {
-        foreach (var c in ChildIds) {
-            if (c >= 0 && Tree.TokenAt(c) is { Kind: TokenKind.Name } t && TextOf(t) == word) {
-                return true;
-            }
+        for (var own = new Own(this); own.Move();) {
+            if (Tree.TokenKindAt(own.Token) == TokenKind.Name && TextOf(Tree.TokenAt(own.Token)) == word) return true;
         }
         return false;
     }

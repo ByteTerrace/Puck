@@ -9,7 +9,6 @@ import Lists
 import Maps
 import Memory
 import Rooms
-import Views
 
 /// Where a name lies in the text: its bytes from `start` up to `end`.
 export struct Name { start: u32 = 0 end: u32 = 0 }
@@ -33,7 +32,7 @@ fn text_of(text: [u8], name: Name) -> [u8]? {
 fn named(text: [u8], names: [Name], place: u32, key: [u8]) -> bool {
   let name = names[place] else { return false }
   let bytes = text_of(text = text, name = name) else { return false }
-  return Views.equal(a = bytes, b = key)
+  return bytes == key
 }
 
 // The place of the name with the bytes `key`, or `none`.
@@ -125,8 +124,8 @@ export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], from: 
     order[root] = reached
     lowest[root] = reached
     open[root] = 1
-    if not Lists.push(to = &waiting, item = u32(root)) { return none }
-    frame_nodes[0] = u32(root)
+    if not Lists.push(to = &waiting, item = root) { return none }
+    frame_nodes[0] = root
     frame_next[0] = begins[root]
     depth = 1
     while depth > 0 bound 2 * (most_names + most_calls) {
@@ -147,7 +146,7 @@ export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], from: 
           if not Lists.push(to = &waiting, item = other) { return none }
           frame_nodes[depth] = other else { return none }
           frame_next[depth] = begins[other] else { return none }
-          depth = depth + 1
+          depth += 1
         } else {
           let still = open[other] else { return none }
           let low = lowest[node] else { return none }

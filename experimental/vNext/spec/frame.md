@@ -56,15 +56,15 @@ and has finished using wait semaphores by queue or device idle.
 
 ## 2. The GPU subset
 
-[`GpuRules`](../bootstrap/SpirV/GpuRules.cs) checks emitted modules (`FRM01`).
+[ShaderRules](../src/compiler/shader_rules.puck) checks emitted modules (`FRM01`).
 
 - Target 1 emits SPIR-V 1.6 with `Shader`, `Logical` addressing, `GLSL450`, and one entry point `main` whose interface
   lists every referenced global variable, push constants included. `Int64` follows `Shader` when needed.
   Enable `shaderInt64` where supported. Refuse a program that needs it on a device without it (`FRM10`)
   and retain the running program.
-- Inline calls to avoid device loss. Require in-range constant indices
-  for `Function` arrays, including nested access chains, to avoid spills.
-  Forbid `OpSRem` and `OpSMod` because negative operands are unreliable.
+- An instruction outside [the list](../src/compiler/spirv.puck) of those that the writer uses is refused. The list
+  has no calls, which have lost devices, no `Function` arrays, which can spill, and no `OpSRem` or `OpSMod`,
+  whose negative operands are unreliable.
 - In each lane an integer divisor must be a nonzero constant (also
   excluding signed −1), a maximum with a positive constant or a minimum
   with a constant below −1. Use a constant shift count below the lane width or

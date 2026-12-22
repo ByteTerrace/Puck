@@ -220,7 +220,7 @@ export fn can_save(root: ptr, id: [u8; 32]) -> bool {
   if load(ptr, address(unlocked)) == null { return true }
   let list = &Unlocked(load(ptr, address(unlocked)))
   let n = min(list.count, 127)
-  for i in 0..n bound 127 {
+  for i in 0..n {
     if list.worlds[i] != id { continue }
     if lock_world(root = root, id = id, until = waits_until()) != .taken { return false }
     let last = min(wrap(n - 1), 126)

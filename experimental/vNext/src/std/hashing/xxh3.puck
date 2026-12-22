@@ -338,7 +338,7 @@ export fn begin(h: &Hasher) {
 
 // Copies as many bytes as both have, and at most `buffer`.
 fn copy(to: &[u8], from: [u8]) {
-  for i in 0..min(length(to), length(from)) bound buffer { to[i] = from[i] }
+  for i in 0..min(length(to), length(from)) { to[i] = from[i] }
 }
 
 /// Adds `data` to the input of `h`. Reads whole stripes, but keeps the end back, since `finish` treats it differently.

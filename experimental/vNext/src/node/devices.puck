@@ -5,7 +5,6 @@ import Gamepads
 import Plans
 import Refusals
 import Texts
-import Views
 
 /// Input event category (`spec/input.md` §7).
 export enum Kind: u16 {
@@ -148,7 +147,7 @@ export fn commands(w: &Texts.Writer, state: &Connected, p: &Plans.Plan) {
     let has = places(p = &p, layout = seats[i].layout) else 0
     let end = min(sat(first + max(has, 1)), 4)
     var told = false
-    for k in first..end bound 4 {
+    for k in first..end {
       let pad = &state.entries[min(k, 3)]
       if pad.assigned != 0 and (has != 0 or moved(pad = &pad)) { told = true }
     }
@@ -157,7 +156,7 @@ export fn commands(w: &Texts.Writer, state: &Connected, p: &Plans.Plan) {
       Texts.write_low_bytes(w = &w, value = i, count = 2)
       let bytes = if has == 0 then size(Gamepads.Gamepad) else size([Gamepads.Gamepad?; 1]) * has
       Texts.write_low_bytes(w = &w, value = bytes, count = 2)
-      for k in 0..max(has, 1) bound 4 {
+      for k in 0..max(has, 1) {
         let pad = &state.entries[min(first + k, 3)]
         let there = pad.assigned != 0 and first + k < 4
         // Optional Stick slot layout: 8-byte presence tag (0 or 1) followed by the Stick fields.

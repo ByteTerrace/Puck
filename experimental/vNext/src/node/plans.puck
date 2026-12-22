@@ -840,7 +840,7 @@ export fn input_most(p: &Plan) -> u64 {
   for i in 0..length(ports) { most = most + 48 + u64(ports[i].bytes) }
   for i in 0..length(seats) { most = most + 4 + u64(seats[i].bytes) }
   let asks = p.asks
-  for i in 0..length(asks) { most = most + 34 }
+  for i in 0..length(asks) { most += 34 }
   for i in 0..length(asks) { most = sat(most + sat((18 + u64(asks[i].answer_bytes)) * asks[i].places)) }
   let answers = p.answers
   for i in 0..length(answers) {

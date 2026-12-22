@@ -65,7 +65,7 @@ export fn begin(helpers: u32, stack: u64) -> u32 {
   if wanted == 0 { return 0 }
   Faults.watch(event = address(first))
   var made: u32 = 0
-  for place in 1..wanted + 1 bound 15 {
+  for place in 1..wanted + 1 {
     if not Os.thread(start = address(help), given = ptr(u64(place)), stack = stack) { break }
     made = place
   }

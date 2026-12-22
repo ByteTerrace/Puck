@@ -38,14 +38,14 @@ property(which: u32 in 0..400) {
   let r = stack(Cursor)
   r.rest = text[0..n]
   let part = read_until(r = &r, delimiter = place) else { return place >= n and length(r.rest) == n }
-  Views.equal(a = part, b = text[0..place])
-  place + 1 <= n and Views.equal(a = r.rest, b = text[place + 1..n])
+  part == text[0..place]
+  place + 1 <= n and r.rest == text[place + 1..n]
 }
 
 /// Returns `true` and skips `prefix` if it matches the prefix of `r.rest`, otherwise `false` without advancing.
 export fn consume_prefix(r: &Cursor, prefix: [u8]) -> bool {
   let rest = r.rest
-  if length(prefix) > length(rest) or not Views.equal(a = rest[0..length(prefix)], b = prefix) { return false }
+  if length(prefix) > length(rest) or rest[0..length(prefix)] != prefix { return false }
   r.rest = rest[length(prefix)..]
   return true
 }
@@ -62,7 +62,7 @@ property(n: u32 in 0..=20) {
     length(r.rest) == n
     consume_prefix(r = &r, prefix = start[0..count]) == (count <= n)
     let at = if count <= n then count else 0
-    at <= n and Views.equal(a = r.rest, b = text[at..n])
+    at <= n and r.rest == text[at..n]
     start[min(count, 19)] = min(count, 19) + 1
   }
 }
@@ -84,8 +84,8 @@ property(which: u32 in 0..400) {
   let r = stack(Cursor)
   r.rest = text[0..n]
   let part = read_bytes(r = &r, count = count) else { return count > n and length(r.rest) == n }
-  Views.equal(a = part, b = text[0..count])
-  count <= n and Views.equal(a = r.rest, b = text[count..n])
+  part == text[0..count]
+  count <= n and r.rest == text[count..n]
 }
 
 /// Reads and advances `r` past a little-endian `u32`, or returns `none` without advancing if fewer than 4 bytes remain.
@@ -104,7 +104,7 @@ property(n: u32 in 0..=8, value: u32) {
   r.rest = text[0..n]
   let next = read_u32(r = &r) else { return n < 4 and length(r.rest) == n }
   next == value
-  n >= 4 and Views.equal(a = r.rest, b = text[4..n])
+  n >= 4 and r.rest == text[4..n]
 }
 
 /// Parses `text` as an unsigned decimal integer of 1 to 20 digits without leading zeros (except `"0"`), or returns
@@ -140,7 +140,7 @@ property(n: u64, digit: u8 in 0..10, text: [u8]) {
   w.used = 0
   write_u64(w = &w, value = read)
   let same = written(w = &w) else { return false }
-  Views.equal(a = same, b = text)
+  same == text
 }
 
 example {
@@ -234,7 +234,7 @@ example {
   w.to = stack([u8; 20])
   write_u64(w = &w, value = 12345)
   let text = written(w = &w) else { return }
-  Views.equal(a = text, b = "12345")
+  text == "12345"
 }
 
 // Powers of 10 for up to 5 fractional digits of a fixed64.
@@ -331,7 +331,7 @@ fn prints(value: fixed64, text: [u8]) -> bool {
   w.to = stack([u8; 24])
   write_fixed64(w = &w, value = value)
   let wrote = written(w = &w) else { return false }
-  return Views.equal(a = wrote, b = text)
+  return wrote == text
 }
 
 // Checks that `write_fixed64` round-trips through `parse_fixed64` using `shortest`'s fractional digits (no point when whole).
@@ -345,7 +345,7 @@ property(value: fixed64) {
   var after: u32 in 0..=5 = 0
   var digits: u64 = 0
   var point = false
-  for i in 0..length(text) bound 22 {
+  for i in 0..length(text) {
     let c = text[i]
     if point {
       if after == 5 or c < '0' or c > '9' { return false }
@@ -525,5 +525,5 @@ property(used: u32 in 0..=6, full: bool) {
   w.used = used
   w.full = full
   let text = written(w = &w) else { return full or used > 5 }
-  not full and used <= 5 and Views.equal(a = text, b = to[0..used])
+  not full and used <= 5 and text == to[0..used]
 }

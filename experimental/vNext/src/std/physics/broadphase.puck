@@ -142,13 +142,13 @@ export fn build(
   let n = length(balls)
   if n > most_balls or length(sweep) < n or length(cells) < n or length(members) < n { return none }
   var most: i64 in 0..=reach_raw = 0
-  for i in 0..n bound most_balls {
+  for i in 0..n {
     let b = balls[i]
     most = max(most, raw(b.radius))
   }
   let width = max(max(finest, raw(least)), 2 * most)
   // Pack minimum x in the high bits and slot index in the low 24 bits so keys are unique and sort in sweep order.
-  for k in 0..n bound most_balls {
+  for k in 0..n {
     let held = sweep[k]
     let slot = if again then held & slot_mask else k
     let b = balls[slot] else { return none }
@@ -157,10 +157,10 @@ export fn build(
   let keys = sweep[0..n]
   if not Sorts.sort_by_key(keys = keys, ids = members[0..n], room = room, room_ids = room_ids) { return none }
   // Duplicate slots produce adjacent equal keys after sorting; rejecting duplicates guarantees every slot appears once.
-  for k in 1..n bound most_balls {
+  for k in 1..n {
     if keys[k] == keys[k - 1] { return none }
   }
-  for k in 0..n bound most_balls {
+  for k in 0..n {
     let key = keys[k]
     let b = balls[key & slot_mask] else { return none }
     cells[k] = cell_key(y = cell(at = b.center.y, width = width), z = cell(at = b.center.z, width = width))
@@ -222,7 +222,7 @@ export fn pairs(
   let end = stack([u64; 9])
   var count: u64 = 0
   var limited = false
-  for i in 0..n bound most_balls {
+  for i in 0..n {
     let key = sweep[i]
     let slot = key & slot_mask
     let b = balls[slot] else { return none }
@@ -243,7 +243,7 @@ export fn pairs(
       }
     }
     var spent: u32 = 0
-    for _ in 0..n bound most_balls {
+    for _ in 0..n {
       // Select the next earliest sphere across the 9 cell cursors.
       var pick: u64 = 9
       var next: u64 = n
@@ -259,7 +259,7 @@ export fn pairs(
       if pick == 9 { break }
       let other_key = sweep[next] else { return none }
       if other_key >> 24 > greatest { break }
-      at[pick] = at[pick] + 1 else { return none }
+      at[pick] += 1 else { return none }
       let other = balls[other_key & slot_mask] else { return none }
       if not b.active and not other.active { continue }
       if not Boxes.overlap(a = box, b = bounds(b = other)) { continue }
@@ -324,7 +324,7 @@ export fn query(
   var count: u64 = 0
   // When the query spans more cells than spheres, scanning members directly preserves the same output order in fewer steps.
   if (i128(high_y) - low_y + 1) * (high_z - low_z + 1) > n {
-    for p in 0..n bound most_balls {
+    for p in 0..n {
       let ordinal = members[p]
       let key = sweep[ordinal] else { return none }
       let b = balls[key & slot_mask] else { return none }
@@ -338,8 +338,8 @@ export fn query(
   // Skip spheres whose minimum x is more than twice the largest radius before the box's minimum x.
   let lowest = i128(raw(box.minimum.x)) + (1 << 37) - 2 * i128(grid.most)
   let highest = i128(raw(box.maximum.x)) + (1 << 37)
-  for y in low_y..high_y + 1 bound most_balls {
-    for z in low_z..high_z + 1 bound most_balls {
+  for y in low_y..high_y + 1 {
+    for z in low_z..high_z + 1 {
       let near = cell_key(y = y, z = z)
       let low = first(keys = cells, from = 0, to = n, key = near)
       let high = first(keys = cells, from = low, to = n, key = near + 1)

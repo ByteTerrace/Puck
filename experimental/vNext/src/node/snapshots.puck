@@ -23,7 +23,7 @@ export struct Snapshot {
 
 /// Returns the bytes that a copy of `bytes` bytes, a multiple of 64, needs.
 export fn room(bytes: u32) -> u64 in 0..=4299165696 {
-  return u64(bytes) + pages(bytes = u64(bytes)) * mark + min(u64(bytes), page)
+  return bytes + pages(bytes = bytes) * mark + min(bytes, page)
 }
 
 // Returns how many pages `bytes` bytes take. The last one can be shorter than the others.
@@ -126,8 +126,8 @@ fn pass(s: &Snapshot, state: ptr, i: u64 in 0..3, during: u32) {
 fn change(s: &Snapshot, state: ptr, pages: u32, value: u64) {
   for i in 0..3 {
     if (pages >> i) & 1 == 0 { continue }
-    keep_page(s = &s, i = u64(i))
-    fill(page_at = state + u64(i) * page, value = value)
+    keep_page(s = &s, i = i)
+    fill(page_at = state + i * page, value = value)
   }
 }
 

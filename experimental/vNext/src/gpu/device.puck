@@ -132,7 +132,7 @@ export fn created(result: Vk.Result, out: ptr) -> bool {
 export fn same(a: ptr, b: ptr) -> bool {
   for i in 0..256 {
     let x = load(u8, a + i)
-    if x != load(u8, b + u64(i)) { return false }
+    if x != load(u8, b + i) { return false }
     if x == 0 { return true }
   }
   return true
@@ -144,7 +144,7 @@ example {
 }
 
 fn has(e: &Extensions, name: ptr) -> bool {
-  for i in 0..min(e.count, most_extensions) bound 500 {
+  for i in 0..min(e.count, most_extensions) {
     if same(a = address(e.of[i].extensionName), b = name) { return true }
   }
   return false
@@ -205,7 +205,7 @@ fn choose(host: Host, d: &Block, a: &Candidates) -> bool {
   }
   var best: u32 = 0
   var fit: u32 = 0
-  for i in 0..min(a.count, 8) bound 8 {
+  for i in 0..min(a.count, 8) {
     Vk.getPhysicalDeviceProperties(i = &d.instance, physicalDevice = a.of[i], pProperties = &a.properties)
     if a.properties.apiVersion < Vk.API_VERSION_1_3 { continue }
     let family = presenting(d = &d, a = &a, physical = a.of[i]) else { continue }
@@ -236,7 +236,7 @@ fn presenting(d: &Block, a: &Candidates, physical: ptr) -> u32? {
     pQueueFamilyPropertyCount = address(a.families),
     pQueueFamilyProperties = address(a.queues),
   )
-  for q in 0..min(a.families, 16) bound 16 {
+  for q in 0..min(a.families, 16) {
     a.presents = 0
     if a.queues[q].queueFlags & .graphics != .none
         and a.queues[q].queueFlags & .compute != .none
@@ -413,7 +413,7 @@ fn choose_format(d: &Block, a: &Formats) -> bool {
 
 // Returns wanted if the surface supports it with SRGB_NONLINEAR, otherwise returns other.
 fn first_of(a: &Formats, wanted: Vk.Format, other: Vk.Format) -> Vk.Format {
-  for i in 0..min(a.count, 64) bound 64 {
+  for i in 0..min(a.count, 64) {
     if a.of[i].format == i32(wanted) and a.of[i].colorSpace == i32(Vk.ColorSpaceKHR.srgb_nonlinear) { return wanted }
   }
   return other
@@ -547,7 +547,7 @@ fn memory_type(
   Vk.getPhysicalDeviceMemoryProperties(i = &d.instance, physicalDevice = d.physical, pMemoryProperties = &m)
   var found: u32 = 0
   var any = false
-  for i in 0..min(m.memoryTypeCount, 32) bound 32 {
+  for i in 0..min(m.memoryTypeCount, 32) {
     let kind = m.memoryTypes[i].propertyFlags
     if (among >> i) & 1 == 0 or kind & wants != wants { continue }
     if kind & rather_not == .none { return i }

@@ -374,7 +374,7 @@ pass rubber: graphics(screen) {
     i: vertex_index,
     n: instance_index,
   ) -> (position, offset: float32x2, d: float32x2, width: float32, ink: float32x3) {
-    let rail = shown(Field.rails[min(u32(n), Field.arms - 1)])
+    let rail = shown(Field.rails[min(n, Field.arms - 1)])
     var a = rail.a
     var b = rail.b
     var width = rail.radius
@@ -409,7 +409,7 @@ pass rubber: graphics(screen) {
 
 pass suns: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, ink: float32x3, pulse: float32, hole: u32) {
-    let j = min(u32(n), 2)
+    let j = min(n, 2)
     let rail = shown(Field.rails[j])
     var at = rail.a
     var size = rail.radius
@@ -423,7 +423,7 @@ pass suns: graphics(screen) {
       pulse = 0
     }
     let p = square(i = i) * 1.4
-    (position_of(p = at + p * size, size = screen_size), p, ink, pulse, u32(n))
+    (position_of(p = at + p * size, size = screen_size), p, ink, pulse, n)
   }
   fragment(p: float32x2, ink: float32x3, pulse: float32, hole: u32) -> color0 {
     let r = length2(p = p)
@@ -500,8 +500,8 @@ const powers: [u32] = [10000000, 1000000, 100000, 10000, 1000, 100, 10, 1]
 
 pass cabinet: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, local: float32x2, mask: u32, ink: float32x3) {
-    let row = u32(n) / label_width
-    let col = u32(n) % label_width
+    let row = n / label_width
+    let col = n % label_width
     var label = row
     var y: float32 = -19
     var scale: float32 = 0.25

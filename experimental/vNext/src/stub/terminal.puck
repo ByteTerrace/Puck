@@ -24,7 +24,7 @@ export fn lacks() -> bool {
 
 fn spelled(to: &[u8], used: u64, text: [u8]) -> u64 {
   var at = used
-  for i in 0..length(text) bound 256 {
+  for i in 0..length(text) {
     to[at] = text[i] else { return at }
     at += 1
   }
@@ -239,10 +239,10 @@ fn log_line(e: &Ending, text: [u8], ends: bool) {
   let rest = text[0..min(length(text), 3500)]
   let root = e.root[0..min(e.root_used, 512)]
   var from: u64 = 0
-  for i in 0..length(rest) bound 3501 {
+  for i in 0..length(rest) {
     if i < from or length(root) < 2 { continue }
     let here = rest[i..i + length(root)] else { break }
-    if not Views.equal(a = here, b = root) { continue }
+    if here != root { continue }
     if i > 0 and is_letter(c = rest[i - 1]) { continue }
     let behind = rest[i + length(root)..] else { break }
     if length(behind) > 0 and is_letter(c = behind[0]) { continue }
@@ -309,7 +309,7 @@ fn remember(text: [u8], newline: bool) {
   if at == null { return }
   let e = &Ending(at)
   let n = length(text)
-  if n >= 7 and Views.equal(a = text[0..7], b = "refused") {
+  if n >= 7 and text[0..7] == "refused" {
     e.line_used = 0
     e.plain_used = 0
     e.unfinished = true

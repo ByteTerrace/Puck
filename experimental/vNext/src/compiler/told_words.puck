@@ -193,15 +193,15 @@ positional fn put_as_text(b: &Said.Book, source: [u8], start: u32, end: u32) {
       if c == '\\' and i + 1 < stop and next == '\'' {
         Said.put(&b, part(source, from, i))
         Said.put(&b, "'")
-        i = wrap(i + 2)
+        i += 2
         from = i
       } else if c == '"' {
         Said.put(&b, part(source, from, i))
         Said.put(&b, "\\\"")
-        i = wrap(i + 1)
+        i += 1
         from = i
       } else {
-        i = wrap(i + 1)
+        i += 1
       }
     }
     Said.put(&b, part(source, from, min(i, stop)))
@@ -365,8 +365,8 @@ positional fn no_letter(b: &Said.Book, source: [u8], code: Words.DiagCode, what:
 }
 
 /// Writes what the mistake `d` of `Words.scan` says into the message that is open in `b`: its problem, its help and its
-/// edits. `source` is the text that was scanned and `tokens` are its tokens.
-export fn say(b: &Said.Book, source: [u8], tokens: [Words.Token], d: Words.Diag) {
+/// edits. `source` is the text that was scanned.
+export fn say(b: &Said.Book, source: [u8], d: Words.Diag) {
   let start = d.start
   let end = d.end
   if d.code == .L001 {

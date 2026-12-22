@@ -1,10 +1,10 @@
 using System.Diagnostics;
 using Puck.Formats;
 
-namespace Puck.SpirV;
+namespace Puck.Laws;
 
 /// <summary>
-/// Runs Khronos <c>spirv-val --target-env vulkan1.3</c> on assembled shader modules (developer and publishing machines only).
+/// Runs Khronos <c>spirv-val --target-env vulkan1.3</c> on assembled shader modules (only on machines that have it).
 /// </summary>
 public static class SpirvVal {
     /// <summary>Gets the resolved path to <c>spirv-val</c> from <c>PATH</c> or <c>VULKAN_SDK</c>, or <see langword="null"/> if absent.</summary>

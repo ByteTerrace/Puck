@@ -9,7 +9,7 @@ public enum TokenKind : byte {
 }
 
 /// <summary>A token together with the length of its leading trivia (whitespace, line endings, and comments).</summary>
-public readonly record struct Token(TokenKind Kind, int Start, int Length, int Trivia, string? Value = null) {
+public readonly record struct Token(TokenKind Kind, int Start, int Length, int Trivia) {
     public int End => Start + Length;
     public Span Span => new(Start, End);
 }

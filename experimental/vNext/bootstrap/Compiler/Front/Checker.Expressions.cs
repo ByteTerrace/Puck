@@ -526,7 +526,7 @@ public sealed partial class Checker {
     }
 
     Expr String(Syntax s, Ty? want) {
-        var text = s.Tree.TokenAt(s.First).Value!;
+        var text = s.Tree.ValueAt(s.First)!;
         if (want == Ty.Ptr) {
             Node(s.Span, "it takes the address of text");
             return Text(text + "\0");  // Pointer arguments include the NUL terminator. A view carries the UTF-8 byte count instead.
@@ -686,6 +686,7 @@ public sealed partial class Checker {
             var each = s.Nodes.Zip(given.Members, (n, m) => Unwrapped(() => Fit(n, m.Type))).ToArray();
             return each.Any(e => e.Type.IsUnknown) ? UnknownValue : new Build(given, each);
         }
+        if (want is Ty.Record { Positional: true } row) return RecordValue(s, row);
         var target = want?.Pir is { IsVector: true } v ? v : null;
         want = Shared(want, s.Nodes);
         var element = want?.Pir is { } t && (t.IsVector || t.IsNumeric) ? new Ty.Plain(t.Element) : null;
@@ -1812,8 +1813,9 @@ public sealed partial class Checker {
                 (l, r) = (r, l);  // Text takes its length from what stands on the other side.
                 cmp = cmp.Mirrored;
             }
-            // Two vectors are equal if every lane is, and differ if any lane does.
-            if (cmp is Cmp.Eq or Cmp.Ne && (Laned(l) || Laned(r))) return AskedOfLanes(s, cmp == Cmp.Eq ? "all" : "any", s, cmp == Cmp.Eq);
+            // Two vectors are equal if every lane is, and differ if any lane does. A tuple beside a struct is no vector.
+            bool Row(Syntax tuple, Syntax beside) => tuple is { Kind: SyntaxKind.Group, Nodes.Count: > 1 } && Unwrapped(() => Own(beside)) is Ty.Record;
+            if (cmp is Cmp.Eq or Cmp.Ne && (Laned(l) || Laned(r)) && !Row(l, r) && !Row(r, l)) return AskedOfLanes(s, cmp == Cmp.Eq ? "all" : "any", s, cmp == Cmp.Eq);
             if (where != Where.Shader && (KeptIn(l) ?? KeptIn(r)) is { InPlace: true } array) {
                 var other = IsNone(l) ? r : l;
                 return cmp is not (Cmp.Eq or Cmp.Ne) || !IsNone(l) && !IsNone(r) ? Bad("T011", s.Span, new($"Cannot compare `{array}` whole") {
@@ -2372,7 +2374,7 @@ public sealed partial class Checker {
     Expr Mismatch(Ty a, Ty b, Syntax l, Syntax r) {
         // Single-character string literal beside an integer indicates a character literal in double quotes.
         foreach (var (text, other) in new[] { (l, b), (r, a) }) {
-            if (text.Kind == SyntaxKind.Text && text.Tree.TokenAt(text.First).Value is [<= '\x7F'] && other is Ty.Plain { IsWhole: true, Type.IsVector: false }) {
+            if (text.Kind == SyntaxKind.Text && text.Tree.ValueAt(text.First) is [<= '\x7F'] && other is Ty.Plain { IsWhole: true, Type.IsVector: false }) {
                 var letter = $"'{text.Text[1..^1] switch { "'" => "\\'", "\\\"" => "\"", var inside => inside }}'";
                 return Bad("T001", text.Span, new($"Expected a number, but `{text.Text}` is a string literal") {
                     Help = $"Use a character literal in single quotes: `{letter}`.",

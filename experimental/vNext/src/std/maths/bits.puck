@@ -49,7 +49,7 @@ fn deposited(x: u64, mask: u64) -> u64 {
   for i in 0..64 {
     if (mask >> i) & 1 == 1 {
       r = r | (((x >> (k & 63)) & 1) << i)
-      k = k + 1
+      k += 1
     }
   }
   return r
@@ -63,7 +63,7 @@ fn extracted(x: u64, mask: u64) -> u64 {
   for i in 0..64 {
     if (mask >> i) & 1 == 1 {
       r = r | (((x >> i) & 1) << (k & 63))
-      k = k + 1
+      k += 1
     }
   }
   return r

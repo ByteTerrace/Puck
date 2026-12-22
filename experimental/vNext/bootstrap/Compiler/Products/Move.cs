@@ -32,6 +32,10 @@ public sealed partial class ReferencePages {
             return 1;
         }
         if (made.Only(asked, say) is not { } f) return 1;
+        if (f.Item.Child(SyntaxKind.Parameters) is null) {
+            say($"`{f.Text}` takes no parameters; no files changed");
+            return 1;
+        }
         if (list.Trim() is not ['(', .., ')'] || Parted(list.Trim()[1..^1]) is not { } now) {
             say("Write the parameters as in the declaration, for example `(a: u32, b: fixed64 = 0)`. No files changed.");
             return 1;
@@ -97,11 +101,11 @@ public sealed partial class ReferencePages {
     /// <summary>Splits parameters and call-site defaults at top-level punctuation.</summary>
     static List<(string Name, string Head, string? Value)>? Parted(string list) {
         var errors = new Diagnostics();
-        var tokens = Front.Scan(new Source("parameters", list), errors);
+        using var scanned = Front.Scan(new Source("parameters", list), errors);
         if (errors.Any) return null;
         var parts = new List<(string, string, string?)>();
         var (depth, from, colon, equal) = (0, 0, -1, -1);
-        foreach (var t in tokens) {
+        foreach (var t in scanned.Tokens) {
             if (t.Kind is TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.OpenBrace) depth++;
             if (t.Kind is TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.CloseBrace) depth--;
             if (depth < 0) return null;
@@ -222,7 +226,7 @@ public sealed partial class ReferencePages {
         var start = first.Start;
         while (text.LastIndexOf('\n', Math.Max(0, start - 1)) is var end && end > 0 && text.LastIndexOf('\n', end - 1) + 1 is var line && line >= first.Start - first.Trivia && text.AsSpan(line, end - line).TrimStart().StartsWith("//")) start = line;
         var last = item.Span.End;
-        for (var i = item.End; new Syntax(tree, Enumerable.Range(0, tree.NodeCount).FirstOrDefault(n => tree.Nodes[n].Kind == SyntaxKind.Example && tree.Nodes[n].First == i, -1)) is { Id: >= 0 } example; i = example.End) last = example.Span.End;
+        for (var i = item.End; new Syntax(tree, Enumerable.Range(0, tree.NodeCount).FirstOrDefault(n => tree.KindOf(n) == SyntaxKind.Example && tree.NodeAt(n).First == i, -1)) is { Id: >= 0 } example; i = example.End) last = example.Span.End;
         return new(start, last);
     }
 

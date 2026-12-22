@@ -30,7 +30,21 @@ elsewhere in it. The names are the listing's alone: the code is made from the nu
 [Words](../../src/compiler/words.puck) scans UTF-8 bytes,
 [Grammar](../../src/compiler/grammar.puck) parses the tokens into a flat tree and
 [Form](../../src/compiler/form.puck) formats it. [Front](../../src/compiler/front.puck)
-is the way in: the caller supplies the buffers.
+is the way in: the caller hands over the text of a source and, once, the system's
+functions for memory.
+
+What is made of a source stays where it was made. [Files](../../src/compiler/files.puck)
+opens an [arena](../../src/std/memory/arenas.puck) for each source, and in it lie the text, the
+tokens, the tree, the mistakes with their words and the formatted text, each array as long
+as it is. Their parts work in a second arena, which ends with the call. A node takes 13
+bytes: one for its kind, and where the node after it and its first and last tokens are. The
+nodes stand in the order of the text, each before its parts, so a part is found by its number
+and the tree holds no lists of parts. What a later part finds out about nodes goes into an
+array by the same numbers, in room from the same arena.
+
+[Syntax.cs](Front/Syntax.cs) reads that memory in place. The object `Tree` owns it and gives
+all of it back in one call when no C# object holds the tree any more. A session that replaces a
+source cannot end it sooner, since kept products still point at the syntax of the old one.
 
 The rest of the compiler is C# and cannot compile those modules before it can read
 them. So `puckc` is built with a seed, [`front.pir`](../seed/front.pir):
@@ -41,8 +55,7 @@ that code in the user's own data, so that later processes start with it.
 The search for cycles of calls is one of those modules
 ([Cycles](../../src/compiler/cycles.puck)), and the verifier of PIR and the linker ask
 it through `Recursion.Search`, which the compiler sets when it is loaded. It works in an
-[arena](../../src/std/memory/arenas.puck) that it opens and closes itself: Front.cs hands it
-the addresses of the system's functions for memory, and no memory. Making the
+arena that it opens and closes itself. Making the
 seed's machine code asks it too, before that code stands. So `puckc seed` writes a
 second file, [`front.cycles`](../seed/front.cycles): the answers for
 the seed's own functions, as the compiler before found them. The start is answered
@@ -77,7 +90,16 @@ values, each a row, and a span of rows where one holds others. The numbers insid
 function count from its own first row. [PirText](../../src/compiler/pir_text.puck) fills
 the tables from the text form and writes them back as [Printer](../Pir/Text.cs) does.
 The text has no source marks and no measurements of workloads, so neither do the tables.
-No part of `puckc` calls these two yet.
+
+[Shaders](../../src/compiler/shaders.puck) turns a stage in that form into SPIR-V.
+It lays every call in place and takes the steps in the order of the text, without
+calling itself, as a graph of blocks and values
+([ShaderCode](../../src/compiler/shader_code.puck)).
+[ShaderWords](../../src/compiler/shader_words.puck) writes the graph as words, and
+[ShaderRules](../../src/compiler/shader_rules.puck) reads those words again and holds
+them to the [rules of target 1](../../spec/frame.md#2-the-gpu-subset). `Front.Shader`
+hands over the text of the module, which the C# verifier has passed. Making the seed's
+machine code writes no shader.
 
 After a change under `src/compiler`, run `puckc seed` and build again. The old seed
 reads the new sources, so a new word of the language takes two steps: accept both
@@ -103,15 +125,19 @@ two constants of the same value are two rows, because they mean two things. The 
 line names what only tests use. `puckc ask <name>` shows the row of one thing beside
 the lines that use it, once `puckc uses` has counted these sources.
 
-The runs are counted and not guessed. Each world plays 120 ticks in the interpreter,
-alone, from its beginning and without input, and the runs of all worlds are added.
-Over 600 ticks, 49 of the first 50 rows are the same. What the node calls of the
-library comes from the [call records](../../spec/budget.md) of the same worlds. A place
-runs as often as its statement, in the code as it is written: a number that the
-compiler takes out of a loop still counts for each turn. A right-hand side of `and`
-counts as often as the left. Nobody counts shaders, what a frame works out, or the
-node's, the launcher's and the compiler's own code: the column `uncounted` holds how
-many uses of a row stand there, and a dash stands where all of them do.
+The runs are counted and not guessed, for two jobs that cannot be added, so each has
+its own list. In the first every world plays 120 ticks in the interpreter, alone,
+from its beginning and without input, and the runs of all worlds are added. Over 600
+ticks, 49 of the first 50 rows are the same. What the node calls of the library comes
+from the [call records](../../spec/budget.md) of the same worlds. In the second the
+compiler's modules in Puck read and format each file of the library once.
+
+A place runs as often as its statement, in the code as it is written: a number that
+the compiler takes out of a loop still counts for each turn, and what stands behind
+an `and` or in a later arm of an `else if` counts as often as the first condition.
+Nobody counts shaders, what a frame works out, the node's and the launcher's own
+code, or the compiler's other jobs: the column `uncounted` holds how many uses of a
+row stand there, and a dash stands where all of them do.
 
 `puckc uses numbers` ranks the whole numbers as sources write them, so that `64`,
 `0x40` and `1 << 6` are one number written three ways. Two numbers joined by one of
@@ -133,6 +159,24 @@ carries it, and it changes no code. `--upper` counts the code for the upper targ
 [Uses](../../src/compiler/uses.puck) gathers the numbers and ranks every list, and
 [Held](../../src/compiler/held.puck) reads what instructions hold. Both run through
 the seed as the front end does.
+
+`puckc uses pieces` ranks small pieces of the [intermediate code](#puckc) by the cycles
+that all places of one take in a tick: which computation the code does most, whatever
+its functions and variables are called. A piece is two to six operations with one
+result, whose values in between nothing else uses. Two places are the same piece when
+their operations and types agree. Operands have no names, and a constant is only its
+kind: 0, 1, -1, another single bit, a mask of low bits, or any other. The code is what
+the machine-code selector gets, after inlining and the passes. What the selector makes
+one instruction of counts as one operation: a shuffle with its lane reads, and
+`low(a) * low(b)`, the product of the low halves of two lanes.
+
+A piece can lie in another, so the table gives each operation to one piece: first to
+the one that takes the most cycles, then to the one that takes most of the rest. The
+cycles of its rows can be added. Runs are counted, from the same plays and call records
+as above. Cycles are not measured: the price model times each piece alone, from its
+operands to its result, on Zen 2 and Zen 4, and code around a piece runs at the same
+time. The table leaves out the compiler's own code, and pieces with more than one
+result.
 
 ## Playing worlds
 

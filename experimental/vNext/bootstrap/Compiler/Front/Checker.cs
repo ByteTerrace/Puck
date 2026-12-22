@@ -743,7 +743,13 @@ public sealed partial class Checker {
         if (members.Count == 0) {
             Error("T010", s.Declared!.Value.Span, new($"Struct `{name}` must declare at least one member") { Help = "Add at least one member to the struct." }, StandAt(s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End, " value: i32 "));
         }
-        var made = new Ty.Record(name, members.ToArray(), Lineages(s, SyntaxKind.Member, members.Select(m => m.Name), "a member").Select(r => r.Name).ToArray(), "");
+        var made = new Ty.Record(name, members.ToArray(), Lineages(s, SyntaxKind.Member, members.Select(m => m.Name), "a member").Select(r => r.Name).ToArray(), "") { Positional = s.Positional };
+        if (made.Positional && (s.All(SyntaxKind.Member).Count() == 1 || members.Count > 0 && members[0].Type == Ty.Ptr && members.Skip(1).All(m => m.Start is not null || m.Type.Begins))) {
+            Error("T010", s.Declared!.Value.Span, new($"`positional struct {name}` can be written with one value") {
+                Note = $"`{name}(p)` with one value reads a `{name}` at the address `p`.",
+                Help = "Leave out `positional`, and name the member where a value is written.",
+            }, Stand(s.Token(TokenKind.Name, s.Exported ? 1 : 0)!.Value.Span, ""));
+        }
         return s.Child(SyntaxKind.Fact) is null ? made : made with { Facts = FactsOf(s, made) };
     }
 
@@ -1281,7 +1287,7 @@ public sealed partial class Checker {
                 Help = Nearest.To(text, ["win64", "sysv", "c", "puck"]) is { } near ? $"Did you mean `{near}`?" : "Use `c`, `win64`, `sysv`, or `puck`.",
             }, Stand(bad.Span, Nearest.To(text, ["win64", "sysv", "c", "puck"]) ?? "win64"));
         }
-        var library = s.Token(TokenKind.String)?.Value;
+        var library = s.Quoted();
         if (!reachesOs && convention is Convention.SysV or Convention.Win64 && conventionToken is { } ct2) {
             Error("E009", ct2.Span, new($"Calling convention `{text}` requires a program or `os` module") {
                 Note = "Fixed conventions require an entry point, a native library import or a platform implementation.",
@@ -1337,10 +1343,9 @@ public sealed partial class Checker {
                 }, Replace(taken.Span, "at2"));
             }
             var renamed = f.Has("as");
-            var first = f.Token(TokenKind.String);
-            var versioned = f.Has("version") ? f.Token(TokenKind.String, renamed ? 1 : 0) : null;
-            externals.Add(symbol.Name, new ExternalSymbol(symbol.Name, convention, library, renamed ? first?.Value ?? symbol.Name : symbol.Name,
-                versioned?.Value, symbol.Parameters.Select(p => p.Type).ToArray(), symbol.Result,
+            var versioned = f.Has("version") ? f.Quoted(renamed ? 1 : 0) : null;
+            externals.Add(symbol.Name, new ExternalSymbol(symbol.Name, convention, library, renamed ? f.Quoted() ?? symbol.Name : symbol.Name,
+                versioned, symbol.Parameters.Select(p => p.Type).ToArray(), symbol.Result,
                 variadic is not null, Effect.Node, n.Span) { OutsideGpu = "foreign code", Names = variadic is not null || symbol.Names is not { } names ? null : library is null ? names.Prepend("at").ToArray() : names });
         }
     }
@@ -1717,7 +1722,7 @@ public sealed partial class Checker {
 
     /// <summary>How many elements a list, a list made with <c>for</c> or a text has, or null for anything else.</summary>
     BigInteger? CountOf(Syntax filled) {
-        if (filled.Kind == SyntaxKind.Text) return System.Text.Encoding.UTF8.GetByteCount(filled.Tree.TokenAt(filled.First).Value ?? "");
+        if (filled.Kind == SyntaxKind.Text) return System.Text.Encoding.UTF8.GetByteCount(filled.Tree.ValueAt(filled.First) ?? "");
         if (filled.Kind != SyntaxKind.List) return null;
         if (filled.Nodes is not [{ Kind: SyntaxKind.For, Nodes: [var from, var to, ..] } each]) return filled.Nodes.Count;
         return ConstantExpression(from, Ty.U32, "a table's first number") is Literal { Type.IsUnknown: false } first && ConstantExpression(to, Ty.U32, "a table's last number") is Literal { Type.IsUnknown: false } last
@@ -1832,7 +1837,7 @@ public sealed partial class Checker {
     List<Seq<UInt128>[]> RowsOf(Ty.Table t, Syntax s, string of, int? nth = null) {
         var called = nth is { } n ? $"Row {n} of {of}" : char.ToUpperInvariant(of[0]) + of[1..];
         if (s.Kind == SyntaxKind.Text && IsBytes(t.Element)) {
-            var text = s.Tree.TokenAt(s.First).Value ?? "";
+            var text = s.Tree.ValueAt(s.First) ?? "";
             var bytes = System.Text.Encoding.UTF8.GetBytes(text);
             // One character stands for one byte of the source unless the text has escapes or lines; then the whole of it is shown.
             var plain = bytes.Length == text.Length && s.Span.Length == text.Length + 2;
@@ -2100,9 +2105,13 @@ public sealed partial class Checker {
         Ty.View v => $"stack([{v.Element}; {v.Count ?? 1}])",
         Ty.Ref r => $"&{r.Target}(null)",
         // The place that takes it says the type that is left open.
+        Ty.Record { Positional: true } r => $"{r with { Of = [] }}({Zeros(r)})",
         Ty.Record r => $"{r with { Of = [] }}({string.Join(", ", r.Members.Where(m => m.Start is null && !m.Type.Begins).Select(m => $"{m.Name} = {Zero(m.Type)}"))})",
         _ => "0",
     };
+
+    /// <summary>Zeros for the members of a positional struct from number <paramref name="from"/> to the last that has no default.</summary>
+    static string Zeros(Ty.Record r, int from = 0) => string.Join(", ", r.Members.Take(1 + Enumerable.Range(0, r.Members.Count).LastOrDefault(i => r.Members[i].Start is null && !r.Members[i].Type.Begins, -1)).Skip(from).Select(m => Zero(m.Type)));
 
     // ---- state
 

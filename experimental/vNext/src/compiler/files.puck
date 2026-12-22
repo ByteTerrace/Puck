@@ -1,0 +1,170 @@
+/// A source that was read, and the memory of all that was made of it. `read` opens an arena for each source, and what
+/// the parts of the front end make of it stays there: the text, its tokens and its tree, the mistakes with their words,
+/// and the formatted text. The next part takes the file by its address, reads it in place, and hangs what it finds out
+/// on the numbers of the nodes, in room from the same arena.
+///
+///     let place = Files.read(source = text, asked = .tree, by = &system)
+///     if u64(place) == 0 { return false }
+///     let all = view_from_pointer(&[Files.File], place, 1)
+///     let file = &all[0]
+///     let facts = room([Fact; length(file.tree.kinds)], &file.arena.source) else { return false }
+///     ...
+///     Arenas.close(of = &file.arena)
+///
+/// All of a source dies together, and what is made of it is not freed piece by piece, so it is an arena and no heap:
+/// one call ends it, and nothing else has to know what lies in it. What the parts work in on the way grows in a second
+/// arena, which is closed before `read` returns, and so the file holds only what is kept, each array as long as it is
+/// and no more.
+raw module Files
+import Arenas
+import Form
+import Grammar
+import Lists
+import Memory
+import Pages
+import Rooms
+import Said
+import ToldGrammar
+import ToldWords
+import Views
+import Words
+
+/// What `read` is asked to make of a source beside its tokens.
+export flags Asked: u32 {
+  /// Nothing more.
+  none = 0
+  /// The tree.
+  tree = 1
+  /// The text as it should be written, which takes the tree, and that the source has no mistake.
+  text = 2
+}
+
+/// A source that was read. It lies at the start of its own arena.
+export struct File {
+  /// The memory of this file. To close it is the end of the file.
+  arena: Arenas.Arena
+  /// The tokens, and the tree if it was asked for.
+  tree: Grammar.Tree
+  /// The mistakes, those of single tokens first.
+  told: [Words.Diag]
+  /// What each mistake says, in the same order, with the edits and the bytes that these name.
+  messages: [Said.Message]
+  /// The edits of all messages.
+  edits: [Said.Edit]
+  /// The bytes that messages and edits name.
+  words: [u8]
+  /// The formatted text, or nothing.
+  text: [u8]
+}
+
+// The most bytes of source that it reads.
+const most_source: u64 = 100000000
+// The addresses that a file has for each byte of its source, and beside that. The text with its tokens and nodes takes
+// about seven bytes for one of source, so most of it is for what later parts add. Addresses cost no memory.
+const kept_each: u64 = 256
+const kept_least: u64 = 1 << 26
+// The addresses for what the parts work in. A source that needs more is refused.
+const most_work: u64 = 1 << 30
+
+/// Reads `source` and makes of it what is `asked`, in an arena of its own from `by`, which has to stay where it is for
+/// as long as the file is there. Returns the address of the `File`, or null if the source is too large or the system
+/// has no memory.
+export fn read(source: [u8], asked: Asked, by: &Pages.System) -> ptr {
+  let bytes = length(source)
+  if bytes > most_source { return null }
+  let place = Arenas.root(by = &by, most = kept_least + kept_each * bytes, bytes = size(File))
+  if u64(place) == 0 { return null }
+  let all = view_from_pointer(&[File], place, 1)
+  let file = &all[0]
+  let work = stack(Arenas.Arena)
+  var whole = false
+  if Arenas.open(of = &work, by = &by, most = most_work) {
+    whole = fill(file = &file, source = source, asked = asked, from = &work.source)
+    Arenas.close(of = &work)
+  }
+  if whole { return place }
+  Arenas.close(of = &file.arena)
+  return null
+}
+
+// Makes what is `asked` of `source`, in room from `from`, and keeps it in the arena of `file`.
+fn fill(file: &File, source: [u8], asked: Asked, from: &Memory.Source) -> bool {
+  let own = &file.arena.source
+  let text = kept_bytes(items = source, own = &own) else { return false }
+  let scanned = stack(Words.Scanned)
+  if not Words.scan(source = text, to = &scanned, from = &from) { return false }
+  let told = stack(Lists.List(Words.Diag))
+  if not Rooms.push_all(to = &told, items = scanned.told, from = &from) { return false }
+  let book = stack(Said.Book)
+  book.from = from
+  for d in scanned.told {
+    Said.open(&book)
+    ToldWords.say(b = &book, source = text, d = d)
+  }
+  file.tree.tokens.source = text
+  file.tree.tokens.kinds = kept(items = scanned.tokens.kinds, own = &own) else { return false }
+  file.tree.tokens.places = kept(items = scanned.tokens.places, own = &own) else { return false }
+  file.tree.tokens.values = kept(items = scanned.tokens.values, own = &own) else { return false }
+  file.tree.tokens.pool = kept_bytes(items = scanned.tokens.pool, own = &own) else { return false }
+  if asked != .none {
+    let parsed = stack(Grammar.Parsed)
+    if not Grammar.parse(scanned = &scanned, to = &parsed, from = &from) { return false }
+    if not Rooms.push_all(to = &told, items = parsed.told, from = &from) { return false }
+    for d in parsed.told {
+      Said.open(&book)
+      ToldGrammar.say(b = &book, source = text, tokens = &scanned.tokens, d = d)
+    }
+    file.tree.kinds = kept(items = parsed.tree.kinds, own = &own) else { return false }
+    file.tree.nodes = kept(items = parsed.tree.nodes, own = &own) else { return false }
+    file.tree.doubled = kept(items = parsed.tree.doubled, own = &own) else { return false }
+    file.tree.lost = kept(items = parsed.tree.lost, own = &own) else { return false }
+    file.tree.muddled = kept(items = parsed.tree.muddled, own = &own) else { return false }
+    file.tree.meant = kept(items = parsed.tree.meant, own = &own) else { return false }
+    if asked & .text == .text and told.count == 0 {
+      let formatted = Form.format(tree = &file.tree, from = &from) else { return false }
+      file.text = kept_bytes(items = formatted, own = &own) else { return false }
+    }
+  }
+  file.told = kept(items = Lists.used(of = &told), own = &own) else { return false }
+  file.messages = kept(items = Lists.used(of = &book.messages), own = &own) else { return false }
+  file.edits = kept(items = Lists.used(of = &book.edits), own = &own) else { return false }
+  file.words = kept_bytes(items = Lists.used(of = &book.pool), own = &own) else { return false }
+  return not book.full
+}
+
+// Copies `items` into room of their own from `own`.
+fn kept(items: [T], own: &Memory.Source) -> [T]? where T in zeroed {
+  if length(items) == 0 { return items }
+  let all = room([T; length(items)], &own) else { return none }
+  for i in 0..length(all) { all[i] = items[i] }
+  return all
+}
+
+fn kept_bytes(items: [u8], own: &Memory.Source) -> [u8]? {
+  if length(items) == 0 { return items }
+  let all = room([u8; length(items)], &own) else { return none }
+  Views.copy(to = all, from = items)
+  return all
+}
+
+// Whether the first message about `source` says `problem`, with an edit that writes `edit`.
+positional fn says(source: [u8], problem: [u8], edit: [u8]) -> bool {
+  let own = stack(Arenas.Arena)
+  let work = stack(Arenas.Arena)
+  Arenas.over(of = &own, room = stack([u8; Words.tried]))
+  Arenas.over(of = &work, room = stack([u8; 2 * Words.tried]))
+  let file = stack(File)
+  file.arena = own
+  file.arena.source.of = address(file.arena)
+  if not fill(file = &file, source = source, asked = .text, from = &work.source) { return false }
+  let message = file.messages[0] else { return false }
+  let mend = file.edits[message.edits] else { return false }
+  let said = file.words[message.problem..wrap(message.problem + message.problem_length)] else { return false }
+  let made = file.words[mend.text..wrap(mend.text + mend.length)] else { return false }
+  return said == problem and made == edit and length(file.text) == 0
+}
+
+example {
+  says("module M\nfn f(a: bool, b: bool) -> bool { return a && b }\n", "Use `and` instead of `&&`", " and ")
+  says("module M\nconst a = \"\\q\"\n", "Unknown escape sequence `\\q`", "\\")
+}
