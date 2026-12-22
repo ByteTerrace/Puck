@@ -173,7 +173,7 @@ positional fn added(c: &Checking.Checking, term: u32, to: Checking.Said) -> Boun
   )
   c.tries = true
   if not c.goes_on() {
-    if c.is_unproved() { c.why = "" }
+    if c.is_unproved() { c.why = .none }
     return Bounds.any
   }
   let range = c.range(found)

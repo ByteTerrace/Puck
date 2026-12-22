@@ -16,6 +16,7 @@ import Learned
 import Lists
 import Names
 import Pir
+import Reasons
 import Types
 
 /// In place of any number: there is none.
@@ -33,13 +34,20 @@ export enum Means: u8 {
   function = 3   /// [Checking.functions].
   type = 4       /// [Checking.structs].
   module = 5     /// A module that is imported.
-  later = 6      /// Something of another module that the checker cannot do yet, for what [Checking.names] has there.
+  later = 6      /// What the checker cannot do yet, for [Meaning.why]. It would be a [Meaning.hides].
   built_in = 7   /// What the language has by that name: [Builtins.rows].
   kind = 8       /// A type of single numbers, by its number for [Kinds.nth].
 }
 
 /// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
-export struct Meaning { name: u32 = 0 was: u32 = 0 means: Means = .nothing at: u32 = 0 }
+export struct Meaning {
+  name: u32 = 0
+  was: u32 = 0
+  means: Means = .nothing
+  at: u32 = 0
+  hides: Means = .nothing        /// What it is, if it is only there `later`.
+  why: Reasons.Reason = .none    /// Why it is not there yet.
+}
 
 /// What an expression gives.
 export enum Gives: u8 {
@@ -223,6 +231,35 @@ export struct Valued {
   checks: Pir.Span = Pir.Span()  /// In [Checking.checks].
 }
 
+/// What a call hands over for a parameter that is a function, until its block is walked ([Handed]).
+export struct Give {
+  node: u32 = 0
+  type: u32 = 0          /// What the parameter is.
+  nth: u32 = 0           /// The number of the parameter.
+  call: u32 = nowhere    /// The step of the call.
+  filler: u32 = 0        /// Where the call names what it is, in [Pir.Module.fillers].
+  changed: Pir.Span = Pir.Span()  /// The variables that the blocks of the call change, in [Checking.touched].
+  block: u32 = nowhere   /// In [Checking.blocks], once it is walked.
+}
+
+/// A block that a call hands over, or a parameter that it hands on.
+export struct Block {
+  name: u32 = 0          /// The function that it becomes, as a symbol.
+  region: u32 = nowhere  /// Its code, if it is a block.
+  call: u32 = nowhere
+  nth: u32 = 0           /// The number of the parameter that it is for.
+  on: u32 = nowhere      /// The number of the parameter that is handed on.
+  first: u32 = 0         /// The first value that it makes.
+  /// What it takes, in [Checking.block_values]: [own] values from the callee, then the variables that change, and what
+  /// it only reads.
+  params: Pir.Span = Pir.Span()
+  own: u32 = 0
+  answers: u32 = 0       /// How many values its own value is.
+}
+
+/// A function that a block of the function [of] became.
+export struct Made { of: u32 row: Pir.Function }
+
 /// A function of the module, or one that another module shows, which has no node.
 export struct Function {
   name: u32 = 0
@@ -277,7 +314,7 @@ export positional struct Flow { goes: Goes from: u32 to: u32 }
 export positional struct Named { name: u32 value: u32 }
 
 /// What stopped the checker in the item [name] of the module, or in the module itself for 0.
-export struct Stop { name: u32 = 0 why: [u8] where: u32 = 0 }
+export struct Stop { name: u32 = 0 why: Reasons.Reason where: u32 = 0 }
 
 export struct Checking {
   /// Where what lasts as long as the module gets its memory, which holds this struct too. [draft] has another.
@@ -315,11 +352,13 @@ export struct Checking {
   result: u32                    /// The local for that, or [nowhere].
   fillers: u32                   /// Where those of its calls begin, in [Pir.Module.fillers].
   distances: u32                 /// The same of [Pir.Module.distances].
+  done_fillers: u32              /// Where those of the functions before end that were not given up,
+  done_distances: u32            /// and of the distances.
   ways: Lists.List(Way)          /// Where the numbers of the value lie that is read or written.
   path: Lists.List(Pir.Distance)  /// The open structs around the one of them that is looked for.
   loops: u32                     /// How many loops it had by now.
   is_raw: bool                   /// Whether this is a raw module, which alone may have addresses.
-  leaves: bool                   /// Whether local 0 says how a block was left.
+  leaves: bool                   /// Whether a local says how a block was left.
   labels: Labels
   parts: Lists.List(Found)       /// The numbers of all values of several.
   given: Lists.List(Found)       /// The members by now of the values that are being made.
@@ -333,6 +372,16 @@ export struct Checking {
   pairs: Lists.List(Pair)        /// What the loops around this place leave standing.
   turn: Turn
   valued: Lists.List(Valued)     /// The `match`es that are the values of the statements around this place.
+  gives_over: Lists.List(Give)   /// What calls hand over that waits for its walk, from [waiting] on.
+  waiting: u32
+  touched: Lists.List(u32)       /// The locals that blocks change that are handed over.
+  blocks: Lists.List(Block)      /// Those of the function that is checked, each before the ones in it.
+  block_values: Lists.List(u32)  /// What they take.
+  hands: Lists.List(u32)         /// The statements that give the values of the blocks around this place.
+  made: Lists.List(Made)         /// What all blocks of the module became.
+  alone: u32                     /// The expression that is all that a statement works out.
+  inside: u32                    /// The first value of the block around this place, or 0 for the function itself.
+  left: u32                      /// The local that says how a block of statements was left, if [leaves] says so.
   dead: bool                     /// Whether nothing gets here.
   cuts: bool                     /// Whether a conversion takes the low bits, as it does in a `wrap`.
   keeps: bool                    /// Whether an `else` is around, so that each part that takes work has a variable.
@@ -341,7 +390,7 @@ export struct Checking {
   /// Whether a loop is only tried, to see how much its variables change in a turn. No code of that is kept, and a sum
   /// that is not proved to fit is one that has no end.
   tries: bool
-  why: [u8]                      /// What stopped the checker, or nothing.
+  why: Reasons.Reason            /// What stopped the checker, or `none`.
   where: u32                     /// The node where that was.
   stops: Lists.List(Stop)        /// What stopped it in items that it went past.
 }
@@ -353,8 +402,8 @@ export struct Labels {
 }
 
 /// Stops the checker for [why], which the node [at] shows.
-export positional fn stop(c: &Checking, why: [u8], at: u32) {
-  if length(c.why) > 0 { return }
+export positional fn stop(c: &Checking, why: Reasons.Reason, at: u32) {
+  if c.why != .none { return }
   c.why = why
   c.where = at
 }
@@ -362,16 +411,16 @@ export positional fn stop(c: &Checking, why: [u8], at: u32) {
 /// Whether nothing stopped the checker in the item [name]. If something did, it is noted, and the checker goes on with
 /// the next item. With [is_gone] whoever uses the name is stopped for the same reason.
 export positional fn is_done(c: &Checking, name: u32, is_gone: bool) -> bool {
-  if length(c.why) == 0 { return true }
+  if c.why == .none { return true }
   let stop = Stop(name = name, why = c.why, where = c.where)
   c.kept.push(&c.stops, stop)
-  c.why = ""
-  if is_gone { c.mean(name, .later, c.name(stop.why)) }
+  c.why = .none
+  if is_gone { c.miss(name, c.meaning(name).means, stop.why) }
   return false
 }
 
 /// Stops the checker since a list or a table has no more room.
-export positional fn no_room(c: &Checking) { c.stop("no room", 0) }
+export positional fn no_room(c: &Checking) { c.stop(.no_room, 0) }
 
 /// Notes that no shader can run this function for [what], which says that it is about its body. The first counts.
 export positional fn outside(c: &Checking, what: [u8]) {
@@ -391,7 +440,7 @@ export positional fn shades(f: &Function, kind: Kinds.Kind) {
 /// The number of the name [name] in the module that is made.
 export positional fn symbol(c: &Checking, name: u32) -> u32 {
   let found = Pir.symbol(of = &c.module, name = c.names.text(name), from = &c.kept.arena.source) else {
-    c.stop("no room", 0)
+    c.stop(.no_room, 0)
     return 0
   }
   return found
@@ -406,7 +455,7 @@ export positional fn has(c: &Checking, node: u32, text: [u8]) -> bool {
 
 /// Stops the checker for [why], which it could not prove of a number of the type of [like], and returns that number.
 /// Where a loop is only tried it goes on with any number of the type.
-export positional fn unproved(c: &Checking, why: [u8], like: Found, at: u32) -> Found {
+export positional fn unproved(c: &Checking, why: Reasons.Reason, like: Found, at: u32) -> Found {
   if not c.tries {
     c.stop(why, at)
     return like
@@ -420,13 +469,12 @@ export positional fn unproved(c: &Checking, why: [u8], like: Found, at: u32) -> 
 
 /// Whether what stopped the checker is that it could not prove something.
 export positional fn is_unproved(c: &Checking) -> bool {
-  let why = c.why[0..10] else ""
-  return why == "not proved"
+  return Reasons.proves(c.why)
 }
 
 /// Whether the checker goes on.
 export positional fn goes_on(c: &Checking) -> bool {
-  return length(c.why) == 0 and not c.draft.is_full() and not c.kept.full
+  return c.why == .none and not c.draft.is_full() and not c.kept.full
 }
 
 /// The parameters [Function.params] of a function.
@@ -513,7 +561,7 @@ export positional fn own(c: &Checking, node: u32) -> [u8] {
 export positional fn name(c: &Checking, text: [u8]) -> u32 {
   let number = Names.number(&c.names, text, &c.kept.arena.source)
   if number == Names.nowhere {
-    c.stop("no room", 0)
+    c.stop(.no_room, 0)
     return 0
   }
   return number
@@ -523,9 +571,20 @@ export positional fn name(c: &Checking, text: [u8]) -> u32 {
 
 /// Has [name] stand for what lies at [at], until [forget].
 export positional fn mean(c: &Checking, name: u32, means: Means, at: u32) {
+  put(&c, Meaning(name = name, means = means, at = at))
+}
+
+/// Has [name] stand from here on for a [hides] that the checker cannot do yet, for [why].
+export positional fn miss(c: &Checking, name: u32, hides: Means, why: Reasons.Reason) {
+  put(&c, Meaning(name = name, means = .later, hides = hides, why = why))
+}
+
+positional fn put(c: &Checking, one: Meaning) {
+  let name = one.name
   while c.now.count <= name and c.goes_on() bound nowhere { c.kept.push(&c.now, 0) }
   if c.meanings.count == 0 { c.kept.push(&c.meanings, Meaning()) }
-  let new = Meaning(name = name, was = c.now.get(name) else 0, means = means, at = at)
+  var new = one
+  new.was = c.now.get(name) else 0
   let _ = c.now.set(index = name, item = c.kept.put(&c.meanings, new))
 }
 
@@ -561,7 +620,7 @@ export positional fn meant(c: &Checking, node: u32) -> Meaning {
 export positional fn is_free(c: &Checking, name: u32) -> bool {
   let what = c.meaning(name)
   // One of a function that the checker did not take too.
-  let means = if what.means == .later then (c.meanings.get(what.was) else what).means else what.means
+  let means = if what.means == .later then what.hides else what.means
   return means == .nothing or means == .function or means == .built_in or means == .kind
 }
 

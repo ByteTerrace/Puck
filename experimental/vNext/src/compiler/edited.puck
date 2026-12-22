@@ -782,14 +782,18 @@ export struct Written {
   operands: Lists.List(u32)
 }
 
-/// Writes the steps that stand in the code, in their order. The numbers and names are those of [c]. Returns `false` if
-/// there is no room.
-export positional fn write(c: &Code, to: &Written) -> bool {
+/// Writes the steps that stand in [root], which belongs to no step, in their order. The numbers and names are those of
+/// [c]. Returns `false` if there is no room.
+export positional fn write(c: &Code, root: u32, to: &Written) -> bool {
+  empty(&to.steps, true)
+  empty(&to.values, true)
+  empty(&to.regions, true)
+  empty(&to.operands, true)
   let from = &c.room.arena.source
   let values: &[u32] = c.room.zeros(c.values.count)
   let regions: &[u32] = c.room.zeros(c.regions.count)
   let steps: &[u32] = c.room.zeros(c.steps.count)
-  var walk = c.walk(0)
+  var walk = c.walk(root)
   while walk.at != nowhere bound nowhere {
     let place = c.place(walk.at)
     let row = c.step(walk.at)
@@ -844,4 +848,14 @@ positional fn numbered(c: &Code, span: Pir.Span, step: u32, region: u32, numbers
     c.room.push(&to.values, value)
   }
   return Pir.Span(at = at, count = wrap(to.values.count - at))
+}
+
+/// Puts [to], with the numbers and names of [c], behind the rows of [m].
+export positional fn put_into(to: &Written, m: &Pir.Module, c: &Code, from: &Room) {
+  from.push_all(&m.steps, to.steps.used())
+  from.push_all(&m.values, to.values.used())
+  from.push_all(&m.regions, to.regions.used())
+  from.push_all(&m.operands, to.operands.used())
+  from.push_all(&m.numbers, c.numbers.used())
+  from.push_all(&m.names, c.names.used())
 }

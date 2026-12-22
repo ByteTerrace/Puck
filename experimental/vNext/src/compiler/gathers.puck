@@ -49,7 +49,7 @@ export positional fn gathered(
     }
   }
   if says { c.kept.push(&c.args, c.draft.constant(.bool, 0, c.labels.c)) }
-  if sat(c.args.count - instead) != count { c.stop("not proved: operands of one type", 0) }
+  if sat(c.args.count - instead) != count { c.stop(.operands_of_one_type, 0) }
   var made = first
   var at = c.checks.count
   var step = nowhere

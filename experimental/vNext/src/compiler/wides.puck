@@ -161,7 +161,7 @@ positional fn whole(c: &Checking.Checking, value: u32) -> Number {
 // The words of [value], which has 256 bits.
 positional fn parts(c: &Checking.Checking, value: u32) -> Number {
   let at = c.draft.apart.get(value) else 0
-  if at == 0 { c.stop("a number of 256 bits before its words", 0) }
+  if at == 0 { c.stop(.words_of_256_bits, 0) }
   return Number(at = sat(at - 1), count = Limbs.words)
 }
 
@@ -656,7 +656,7 @@ positional fn operated(c: &Checking.Checking, at: u32, step: Pir.Step, signed: b
   if op == .divide or op == .remainder {
     return quotient_of(&c, op, a, b, is_constant(&c, two), reach, signed)
   }
-  c.stop("operators of 256 bits", 0)
+  c.stop(.operators_of_256_bits, 0)
   return a
 }
 
@@ -664,7 +664,7 @@ positional fn operated(c: &Checking.Checking, at: u32, step: Pir.Step, signed: b
 positional fn converted(c: &Checking.Checking, at: u32, op: Pir.Op, value: u32, to: Kinds.Kind) -> Number {
   let from = kind(&c, value)
   let is_number = from.is_integer() or from == .bool
-  if not is_number or not to.is_integer() { c.stop("conversions between 256 bits and other values", 0) }
+  if not is_number or not to.is_integer() { c.stop(.conversions_of_256_bits, 0) }
   var x = whole(&c, value)
   if op == .narrow {
     let ends = Bounds.full(to)
@@ -843,7 +843,7 @@ positional fn take_apart(c: &Checking.Checking, at: u32) {
   } else if op.is_binary() {
     stand(&c, made, operated(&c, at, step, kind(&c, made).is_signed()))
   } else {
-    c.stop("operators of 256 bits", 0)
+    c.stop(.operators_of_256_bits, 0)
   }
   code.remove(at)
 }
@@ -854,7 +854,19 @@ export positional fn split(c: &Checking.Checking) {
   if not any(for value in code.values.used() { Limbs.is_wide(value.type.kind) }) { return }
   widen_params(&c, 0)
   name_params(&c)
-  var walk = code.walk(0)
+  split_region(&c, 0)
+  for one in c.blocks.used() {
+    if one.region == nowhere { continue }
+    let passes = any(for value in code.params(one.region) { Limbs.is_wide(code.type(value).kind) })
+        or any(for value in code.reads(code.ends(one.region).last) { Limbs.is_wide(code.type(value).kind) })
+    if passes { c.stop(.numbers_of_256_bits_that_a_block_takes_or_gives, 0) }
+    split_region(&c, one.region)
+  }
+}
+
+positional fn split_region(c: &Checking.Checking, region: u32) {
+  let code = &c.draft.code
+  var walk = code.walk(region)
   while walk.at != nowhere and c.goes_on() bound nowhere {
     let at = walk.at
     let step = code.step(at)

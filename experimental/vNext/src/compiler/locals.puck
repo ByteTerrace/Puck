@@ -51,9 +51,9 @@ export positional fn hide(c: &Checking.Checking, label: u32, type: Checking.Said
   return c.kept.put(&c.locals, Checking.Local(label = label, type = type.type, value = value, limits = type.limits))
 }
 
-/// Has [name] stand for [found].
+/// Has [name] stand for [found]. The blocks that its code hands over were walked by now.
 export positional fn bind(c: &Checking.Checking, name: u32, type: Checking.Said, found: Checking.Found, changes: bool) {
-  if Optionals.is_one(&c, type.type) and c.names.text(name) != "_" { c.stop("optional values", 0) }
+  if Optionals.is_one(&c, type.type) and c.names.text(name) != "_" { c.stop(.optional_values, 0) }
   let values = Records.values(&c, found, false)
   if not c.goes_on() { return }
   // The room for a name begins with zeros.

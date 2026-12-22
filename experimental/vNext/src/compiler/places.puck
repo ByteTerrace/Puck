@@ -30,6 +30,7 @@ export struct Seen {
   length: Checking.Found = Checking.Found()
   of: u32 = 0
   is_kept: bool = false  /// Whether code had to run for it first.
+  is_sized: bool = false  /// Whether its type says how many there are.
 }
 
 // ---- Views
@@ -38,12 +39,14 @@ export struct Seen {
 export positional fn seen(c: &Checking.Checking, found: Checking.Found) -> Seen {
   let row = c.row(found.type).is
   if found.gives == .place and row.form == .array {
-    return Seen(at = found, length = c.number(.u64, row.count, found.after), of = row.of)
+    return Seen(at = found, length = c.number(.u64, row.count, found.after), of = row.of, is_sized = true)
   }
   if found.gives != .parts or row.form != .view { return Seen() }
   var at = Records.leaf(&c, found, 0)
   at.writes = row.marks & .writes != .none
-  if row.marks & .sized != .none { return Seen(at = at, length = c.number(.u64, row.count, found.after), of = row.of) }
+  if row.marks & .sized != .none {
+    return Seen(at = at, length = c.number(.u64, row.count, found.after), of = row.of, is_sized = true)
+  }
   return Seen(at = at, length = Records.leaf(&c, found, 1), of = row.of)
 }
 
@@ -97,7 +100,7 @@ export positional fn past(c: &Checking.Checking, at: Checking.Found, bytes: u32,
   own.kind = .none
   own.type = type
   own.offset = sat(own.offset + bytes)
-  if own.offset > greatest(i32) / 2 { c.stop("places that lie far behind their address", 0) }
+  if own.offset > greatest(i32) / 2 { c.stop(.far_places, 0) }
   return own
 }
 
@@ -281,7 +284,7 @@ positional fn wander(c: &Checking.Checking, at: Checking.Found) depth Checking.m
     return
   }
   if Opens.is_open(&c, at.type) and row.is.form != .reference {
-    c.stop("not proved: a type whose size is known", 0)
+    c.stop(.type_whose_size_is_known, 0)
     return
   }
   let first = c.args.count
@@ -319,7 +322,7 @@ positional fn spread(c: &Checking.Checking, type: u32, at: u32) depth Checking.m
 positional fn offsets(c: &Checking.Checking, at: Checking.Found) {
   c.ways.clear()
   c.path.clear()
-  wander(&c, at) else { c.stop("types that are nested too deeply", 0) }
+  wander(&c, at) else { c.stop(.deep_types, 0) }
 }
 
 // Whether something is known of the number that a place of [type] holds.
@@ -335,9 +338,25 @@ positional fn spot(c: &Checking.Checking, at: Checking.Found) -> Learned.Spot {
   return own
 }
 
-/// What lies at [at], whose own code stands behind the mark [from]. That goes if nothing has to be read.
-export positional fn read(c: &Checking.Checking, at: Checking.Found, from: u32) -> Checking.Found {
-  if at.gives != .place or not c.goes_on() { return at }
+// The type of what lies at [at] for whoever reads it there: a view that can be written is one that is only read where
+// the place itself is.
+positional fn read_type(c: &Checking.Checking, at: Checking.Found) -> u32 {
+  if at.writes or not can_write(&c, at.type) { return at.type }
+  var is = c.row(at.type).is
+  if is.form != .view or can_write(&c, is.of) {
+    c.stop(.values_with_views_that_are_only_read_here, 0)
+    return at.type
+  }
+  is.marks = is.marks & ~.writes
+  return c.entered(is)
+}
+
+/// What lies at [place_], whose own code stands behind the mark [from]. That goes if nothing has to be read.
+export positional fn read(c: &Checking.Checking, place_: Checking.Found, from: u32) -> Checking.Found {
+  if place_.gives != .place or not c.goes_on() { return place_ }
+  var at = place_
+  at.type = read_type(&c, place_)
+  if not c.goes_on() { return Checking.Found() }
   let type = Records.said(&c, at.type)
   let place = spot(&c, at)
   let is_known = counts(&c, at.type)
@@ -345,7 +364,10 @@ export positional fn read(c: &Checking.Checking, at: Checking.Found, from: u32) 
   if is_known {
     if let held = c.learned.held(place, at.type) {
       let maker = c.draft.code.maker(held.value)
-      if not held.is_gone and (maker == nowhere or c.draft.code.place(maker).region != nowhere) {
+      // What was read around a block that is handed over is read again in it.
+      if not held.is_gone
+          and held.value >= c.inside
+          and (maker == nowhere or c.draft.code.place(maker).region != nowhere) {
         c.draft.cut(from)
         var same = c.value(held.value, at.type, c.draft.here())
         same.ease = .asked
@@ -394,7 +416,7 @@ export positional fn write(c: &Checking.Checking, at: Checking.Found, found: Che
   if not c.goes_on() { return }
   let values = Records.values(&c, found, false)
   offsets(&c, at)
-  if c.ways.count != values.count { c.stop("arrays and other values that stay in memory", 0) }
+  if c.ways.count != values.count { c.stop(.values_in_memory, 0) }
   if not c.goes_on() { return }
   for nth in 0..values.count {
     let value = c.args.get(wrap(values.at + nth)) else nowhere

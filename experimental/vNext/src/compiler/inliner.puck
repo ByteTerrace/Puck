@@ -258,7 +258,7 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, all: &[
 
 // Puts the function [number] behind all others, with only the names and numbers that it still has.
 positional fn write(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, number: u32) {
-  if not Edited.write(&c, &to) { return }
+  if not Edited.write(&c, 0, &to) { return }
   let made = stack(Pir.Function)
   made = Pir.begin(of = &m)
   for v in to.values.used() {
