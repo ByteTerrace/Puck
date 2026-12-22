@@ -29,6 +29,7 @@ export struct Seen {
   length: Checking.Found = Checking.Found()
   of: u32 = 0
   is_kept: bool = false  /// Whether code had to run for it first.
+  is_sized: bool = false  /// Whether its type says how many there are.
 }
 
 // ---- Views
@@ -37,12 +38,14 @@ export struct Seen {
 export positional fn seen(c: &Checking.Checking, found: Checking.Found) -> Seen {
   let row = c.row(found.type).is
   if found.gives == .place and row.form == .array {
-    return Seen(at = found, length = c.number(.u64, row.count, found.after), of = row.of)
+    return Seen(at = found, length = c.number(.u64, row.count, found.after), of = row.of, is_sized = true)
   }
   if found.gives != .parts or row.form != .view { return Seen() }
   var at = Records.leaf(&c, found, 0)
   at.writes = row.marks & .writes != .none
-  if row.marks & .sized != .none { return Seen(at = at, length = c.number(.u64, row.count, found.after), of = row.of) }
+  if row.marks & .sized != .none {
+    return Seen(at = at, length = c.number(.u64, row.count, found.after), of = row.of, is_sized = true)
+  }
   return Seen(at = at, length = Records.leaf(&c, found, 1), of = row.of)
 }
 

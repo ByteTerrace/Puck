@@ -32,8 +32,10 @@ export positional fn declare(c: &Checking.Checking, node: u32) {
   see(&c, name)
 }
 
-/// Reads the interfaces of the modules that are imported, and of those that declare the types in these.
+/// Reads the interfaces of the modules that are imported, and of those that declare the types in these. `==` of two
+/// views calls a function of `Views`, which nobody has to import for that.
 export positional fn read(c: &Checking.Checking) {
+  if any(for one in c.shown { one.module == "Views" }) { see(&c, c.name("Views")) }
   var at: u32 = 0
   while at < c.modules.count and c.goes_on() bound greatest(u32) {
     let name = c.names.text(c.modules.get(at) else 0)
@@ -264,6 +266,21 @@ positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function
     c.kept.push(&c.params, Checking.Param(name = c.name(it.names[k] else ""), type = Records.said(&c, type)))
   }
   c.mean(name, .function, c.kept.put(&c.functions, own))
+}
+
+/// Puts the call of the function [at], which gets the [Checking.Checking.args] from [from] on, and returns what it
+/// gives.
+export positional fn call(c: &Checking.Checking, at: u32, from: u32) -> Checking.Found {
+  let to = c.functions.get(at) else { return Checking.Found() }
+  c.kept.push(&c.calls, at)
+  use(&c, at)
+  let reads = Checking.args_of(&c, from, c.args.count)
+  let row = Pir.Step(op = .call, symbol = c.symbol(to.name))
+  let results = Records.fresh(&c, to.gives, c.labels.r, false)
+  let made = Pir.rows(of = c.args.items, span = results) else c.args.items[0..0]
+  let step = c.draft.code.append(row, reads, made, c.draft.region)
+  c.args.count = min(c.args.count, from)
+  return if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, to.gives, made, step)
 }
 
 /// Puts the function [at], which another module shows, among those of others that the code of this one calls.

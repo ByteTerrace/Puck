@@ -2,6 +2,7 @@
 /// kind of a node who does that. All that is about numbers stands in [Numbers], and all that is about what is known in
 /// [Learned]. What a part of the language still lacks stands in `later`, with the words by which the checker says so.
 module Expressions
+import Alike
 import Borrows
 import Bounds
 import Checking
@@ -523,7 +524,17 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   }
   // A variant without the name of its enum is one of the type on the other side.
   let is_turned = c.kind(ungrouped(&c, left)) == .Dotted
+  let from = c.draft.here()
   let one = expression(&c, if is_turned then right else left, want)
+  if one.gives == .parts and c.row(one.type).is.form == .view {
+    let a = stack(Alike.Side)
+    let b = stack(Alike.Side)
+    a = shown_by(&c, left, one, from)
+    let mark = c.draft.here()
+    b = shown_by(&c, right, expression(&c, right, Checking.Want(several = true)), mark)
+    let same = Alike.same(&c, &a, &b, node)
+    return if op == .equal or not c.goes_on() then same else Numbers.joined(&c, .complement, same, Checking.Found())
+  }
   if one.gives == .parts and Optionals.is_one(&c, one.type) { return maybe_equal(&c, op, one, right, node) }
   if Payloads.is_optional(&c, one.type) { return never(&c, "not proved: a value that is not none", node) }
   if one.gives == .parts {
@@ -545,6 +556,21 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   if Numbers.is_bare(one) and Numbers.is_bare(two) { return never(&c, "formulas", node) }
   let paired = pair(&c, one, two, true, node)
   return Numbers.compared(&c, op, paired.a, paired.b, node)
+}
+
+// The view [found] that [node] gives, whose code stands behind [from], as one of two that are compared. Of text that
+// goes, since only a call needs the address.
+positional fn shown_by(c: &Checking.Checking, node: u32, found: Checking.Found, from: u32) -> Alike.Side {
+  let inner = ungrouped(&c, node)
+  var own = Alike.Side(seen = seen_in(&c, found, node), is_part = c.kind(inner) == .Part)
+  if c.kind(inner) == .Text and c.goes_on() {
+    own.text = c.tree.tokens.value(c.tree.node(inner).first)
+    own.symbol = c.draft.code.step(c.draft.code.maker(own.seen.at.value)).symbol
+    if own.seen.at.gives == .number { own.symbol = 0 }
+    c.draft.cut(from)
+    own.seen.length.after = c.draft.here()
+  }
+  return own
 }
 
 // Whether [found], which may be none, is what [right] gives, or not: it has to be one for that.
@@ -597,36 +623,7 @@ positional fn both(c: &Checking.Checking, left: u32, right: u32, is_and: bool) -
   let own = c.draft.shut(was)
   c.learned.recall(&c.draft, c.learned.leave(&c.draft, mark))
   if not c.goes_on() { return Checking.Found() }
-  if b.ease != .asked {
-    c.draft.hoist(own)
-    return Numbers.joined(&c, op, a, b)
-  }
-  let first = c.draft.constant(.bool, 0, c.labels.c)
-  let _ = c.draft.open()
-  let known = if is_and then first else c.draft.constant(.bool, 1, c.labels.c)
-  let other = c.draft.shut(was)
-  c.draft.end(own, Pir.Step(op = .yield), [b.value])
-  c.draft.end(other, Pir.Step(op = .yield), [known])
-  let made = c.draft.value(Pir.single(kind = .bool), Bounds.full(.bool), c.labels.t)
-  let at = c.draft.branch(a.value, if is_and then own else other, if is_and then other else own, [made], .learnt)
-  c.learned.ask(&c.draft, made, op, a.value, b.value)
-  return chosen(&c, made, a, b, c.plain(.bool), at)
-}
-
-// What a branch at [at] gave as the value of an expression.
-positional fn chosen(
-  c: &Checking.Checking,
-  made: u32,
-  a: Checking.Found,
-  b: Checking.Found,
-  type: u32,
-  at: u32,
-) -> Checking.Found {
-  if let known = &c.draft.about.items[made] { known.fresh = (if a.fresh then 1 else 0) | (if b.fresh then 2 else 0) }
-  var found = c.value(made, type, at)
-  found.fresh = true
-  found.ease = .asked
-  return found
+  return Numbers.met(&c, op, a, b, own)
 }
 
 positional fn conditional(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
@@ -731,7 +728,7 @@ export positional fn choice(
   c.draft.end(no, Pir.Step(op = .yield), [b.value])
   let made = c.draft.value(Pir.single(kind = a.kind), range, c.labels.t)
   let at = c.draft.branch(ask.value, yes, no, [made], if by_data(&c, ask, false) then .guessed else .learnt)
-  return chosen(&c, made, a, b, a.type, at)
+  return Numbers.chosen(&c, made, a, b, a.type, at)
 }
 
 /// Whether a condition hangs on what a program works with, so that no processor learns how it goes: one that orders
@@ -1312,15 +1309,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, node: u32) -> Checkin
   // With the arguments in it, the depth of the one called has to be less than that of the caller.
   let is_nearer = to.terms.count == own.terms.count and nearer < own.plus - clamp(to.plus, 0, 65536)
   if to.depth != 0 and not c.tries and not is_nearer { c.kept.push(&c.loose, c.calls.count) }
-  c.kept.push(&c.calls, at)
-  Imports.use(&c, at)
-  let reads = Checking.args_of(&c, from, c.args.count)
-  let row = Pir.Step(op = .call, symbol = c.symbol(to.name))
-  let results = Records.fresh(&c, to.gives, c.labels.r, false)
-  let made = Pir.rows(of = c.args.items, span = results) else c.args.items[0..0]
-  let step = c.draft.code.append(row, reads, made, c.draft.region)
-  c.args.count = min(c.args.count, from)
-  return if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, to.gives, made, step)
+  return Imports.call(&c, at, from)
 }
 
 // How much [found] is at most above the parameter of [own], which is checked, that is the [nth] in its depth.
@@ -1422,6 +1411,11 @@ export positional fn seen(c: &Checking.Checking, node: u32) -> Places.Seen {
   let from = c.draft.here()
   var found = located(&c, node)
   if found.gives == .place and c.row(found.type).is.form == .view { found = Places.read(&c, found, from) }
+  return seen_in(&c, found, node)
+}
+
+// The view that [found] is, which [node] gives.
+positional fn seen_in(c: &Checking.Checking, found: Checking.Found, node: u32) -> Places.Seen {
   if not c.goes_on() { return Places.Seen() }
   var own = Places.seen(&c, standing(&c, found))
   own.is_kept = found.gives == .parts and not Records.is_eager(&c, found)
@@ -1625,10 +1619,11 @@ positional fn quoted(c: &Checking.Checking, node: u32) -> Checking.Found {
   if c.function == nowhere { return never(&c, "constants of several numbers", node) }
   let bytes = c.tree.tokens.value(c.tree.node(node).first)
   let from = c.module.data.count
-  c.kept.push_all(&c.module.data, bytes)
-  let row = Pir.Step(op = .address, symbol = text(&c, from, true))
-  let value = c.draft.put(row, c.draft.code.no_values(), Pir.single(kind = .ptr), Bounds.any, c.labels.p)
-  let at = c.value(value, c.plain(.ptr), c.draft.code.maker(value))
+  var at = c.number(.ptr, 0, c.draft.here())
+  if length(bytes) > 0 {
+    c.kept.push_all(&c.module.data, bytes)
+    at = Alike.address(&c, text(&c, from, true))
+  }
   let own = &c.functions.items[c.function] else { return at }
   own.effect = Pir.Effect(u8(own.effect) | u8(Pir.Effect.sim)) else .sim
   let type = c.entered(Types.Type(form = .view, of = c.plain(.u8)))

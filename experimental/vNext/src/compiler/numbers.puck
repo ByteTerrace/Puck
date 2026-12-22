@@ -380,6 +380,48 @@ export positional fn joined(c: &Checking.Checking, op: Pir.Op, a: Checking.Found
   return made
 }
 
+/// `and` or `or` of [a] and of [b], whose code is in the region [own]: that is only asked where [a] says so, or runs
+/// all the same where it can.
+export positional fn met(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  own: u32,
+) -> Checking.Found {
+  if b.ease != .asked {
+    c.draft.hoist(own)
+    return joined(&c, op, a, b)
+  }
+  let is_and = op == .bits_and
+  let first = c.draft.constant(.bool, 0, c.labels.c)
+  let was = c.draft.open()
+  let known = if is_and then first else c.draft.constant(.bool, 1, c.labels.c)
+  let other = c.draft.shut(was)
+  c.draft.end(own, Pir.Step(op = .yield), [b.value])
+  c.draft.end(other, Pir.Step(op = .yield), [known])
+  let made = c.draft.value(Pir.single(kind = .bool), Bounds.full(.bool), c.labels.t)
+  let at = c.draft.branch(a.value, if is_and then own else other, if is_and then other else own, [made], .learnt)
+  c.learned.ask(&c.draft, made, op, a.value, b.value)
+  return chosen(&c, made, a, b, c.plain(.bool), at)
+}
+
+/// What a branch at [at] gave as the value of an expression.
+export positional fn chosen(
+  c: &Checking.Checking,
+  made: u32,
+  a: Checking.Found,
+  b: Checking.Found,
+  type: u32,
+  at: u32,
+) -> Checking.Found {
+  if let known = &c.draft.about.items[made] { known.fresh = (if a.fresh then 1 else 0) | (if b.fresh then 2 else 0) }
+  var found = c.value(made, type, at)
+  found.fresh = true
+  found.ease = .asked
+  return found
+}
+
 /// [found] in a place of the type [to], within its limits.
 export positional fn placed(
   c: &Checking.Checking,
