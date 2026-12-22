@@ -178,7 +178,7 @@ static class PopulationLaws {
     }
 
     internal static Source Standard(string name) =>
-        new($"std/{name}.puck", File.ReadAllText(Path.Combine(Paths.Root, "src", "std", $"{name}.puck")).ReplaceLineEndings("\n")) { Standard = true };
+        new($"std/{name}.puck", File.ReadAllText(Programs.StandardModules()[name]).ReplaceLineEndings("\n")) { Standard = true };
 
     /// <summary>Runs drawn lists at one size, and returns the first difference from the model, or null.</summary>
     static string? Differs(int size, Lie lie, int seed, int lists) {
@@ -364,7 +364,7 @@ static class PopulationLaws {
 
     /// <summary>The node's own check of a state: 1 if a block of the layout that the text describes can be loaded, else 0, and 10 more if zeros are a value of it. 2 or 3 where the text is no layout.</summary>
     internal static Func<byte[], byte[], uint> Judge() {
-        Source Own(string folder, string name) => new($"{folder}/{name}.puck", File.ReadAllText(Path.Combine(Paths.Root, "src", folder, $"{name}.puck")).ReplaceLineEndings("\n")) { Standard = folder == "std" };
+        Source Own(string folder, string name) => new($"{folder}/{name}.puck", File.ReadAllText(Path.Combine(Paths.Root, "src", folder, $"{name}.puck")).ReplaceLineEndings("\n"));
         var judge = new Session().Check([new Source("judge.puck", """
             raw module Judge
             import Layouts
@@ -376,7 +376,7 @@ static class PopulationLaws {
               return (if Layouts.holds(v = &v, block = block) then 1 else 0) + (if root.zeros then 10 else 0)
             }
             """), Own("node", "layouts"), Own("node", "programs"), Own("node", "refusals"),
-            .. new[] { "views", "integers", "texts", "sha256", "cpu", "primes", "reader", "measures" }.Select(n => Own("std", n))]);
+            .. new[] { "views", "integers", "texts", "sha256", "cpu", "primes", "reader", "measures" }.Select(Standard)]);
         Assert.True(judge.All.Count == 0, $"the judge is refused: {string.Join('\n', judge.All.Take(3))}");
         var linked = judge.Linked(Lowering.Lower(judge.Modules["Judge"].Symbol!), ["loads"]);
         return (text, block) => {

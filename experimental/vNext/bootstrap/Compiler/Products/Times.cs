@@ -23,7 +23,7 @@ public static class Times {
     /// modules of Night Shift a line of one body and a constant that most of them use. The first column rebuilds in the existing session (like <c>serve</c>); the second rebuilds in a fresh session using the build cache (like <c>puckc build</c>).
     /// </summary>
     public static readonly (string Name, string Program, string File, string Was, string Now)[] Edits = [
-        ("edit-body", "std", "src/std/segments.puck", "return a.p * b.q > b.p * a.q", "return a.p * b.q >= b.p * a.q"),
+        ("edit-body", "std", "src/std/physics/segments.puck", "return a.p * b.q > b.p * a.q", "return a.p * b.q >= b.p * a.q"),
         ("edit-tick", "slice", "worlds/slice/slice.puck", "pos = clamp(pos + vel, (-1, -1), (1, 1))", "pos = clamp(pos + vel, (-1, -1), (1, 0.5))"),
         ("edit-line", "nightshift", "worlds/nightshift/moths.puck", "inertia = 0.4,", "inertia = 0.41,"),
         ("edit-const", "nightshift", "worlds/nightshift/greenhouse.puck", "export const radius = 0.3", "export const radius = 0.31"),

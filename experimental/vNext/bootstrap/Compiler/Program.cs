@@ -91,7 +91,7 @@ public static class Program {
                                                   Rank the whole numbers as they are written, with each spelling: `64`, `0x40` and `1 << 6` are one
                                                   number written three ways. Beside them stands how often the code holds each, and where a form of
                                                   the machine code is longer than its number needs; --upper counts that code for the upper target (Zen 4).
-        puckc seed                                Write src/compiler/seed/front.pir: the modules of src/compiler as this
+        puckc seed                                Write bootstrap/seed/front.pir: the modules of src/compiler as this
                                                   compiler makes them. puckc reads sources with the seed that it was built with, so build it again after.
         puckc ahead                               Compile what every first run needs before its world: the front end, the launcher, and the
                                                   node with and without a window. Keep it beside puckc, where each command finds it.
@@ -218,7 +218,7 @@ public static class Program {
                 Console.Error.WriteLine("puckc: seed runs inside the checkout, where src/compiler is.");
                 return 2;
             }
-            var folder = Path.Combine(tree, "src", "compiler", "seed");
+            var folder = Path.Combine(tree, "bootstrap", "seed");
             var grown = Front.Grown(tree);
             // The seed, and what the search for cycles of calls answers while its code is made.
             var files = new[] { (Path: Path.Combine(folder, "front.pir"), Text: grown), (Path: Path.Combine(folder, "front.cycles"), Text: Front.Asked(grown)) };

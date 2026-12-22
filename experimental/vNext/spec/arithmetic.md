@@ -103,12 +103,12 @@ scalar operands. Comparisons take scalars, or vectors inside
 | fixed point → integer `T`, `round` / `floor` | `RNE(raw / S)` / `floor(raw / S)`. The context supplies `T` (default `i64`). Prove the result fits (`R007` in source, `FIX06` in the evaluator) or round to `i64` before `wrap` or `narrow`. |
 | `snorm16` `v` → `fixed64` or `fixed32` | `RNE(v × 2^16 / 32767)` with `-32768` read as `-32767` (Vulkan SNORM `max(v / 32767, -1)`, so ±32767 is ±1) |
 | decimal literal `d` (`-?[0-9]+(\.[0-9]+)?`) → fixed point | `RNE(d × S)` on the exact decimal; out of range is refused (`FIX03`) |
-| `fixed64` → decimal text ([`Texts.write_fixed64`](../src/std/texts.puck)) | the fewest fractional digits, at most 5, whose decimal reads back by the row above, and the nearest of them, ties to even: 2^-16 prints `0.00002`. [`Texts.parse_fixed64`](../src/std/texts.puck) reads up to 9 fractional digits by that row |
+| `fixed64` → decimal text ([`Texts.write_fixed64`](../src/std/text/texts.puck)) | the fewest fractional digits, at most 5, whose decimal reads back by the row above, and the nearest of them, ties to even: 2^-16 prints `0.00002`. [`Texts.parse_fixed64`](../src/std/text/texts.puck) reads up to 9 fractional digits by that row |
 | fixed point, integer or `snorm16` → `float32` | nearest `float32` to `value` (`max(v / 32767, -1)` for `snorm16`); non-`sim` only, never hashed |
 
 ### Turns
 
-[Angles](../src/std/angles.puck) defines the exact table entries, products
+[Angles](../src/std/maths/angles.puck) defines the exact table entries, products
 and shifts for simulation. Substituting a different approximation can
 change replay even within the error bound. Sine, cosine and direction angle
 err by less than two `unit64` steps. Quarter turns are exact.
@@ -126,7 +126,7 @@ when storing it would round or saturate.
 A rotation is a right-handed `unit64x4` quaternion (x, y, z, w), w real, within two
 steps (2⁻⁶¹) of unit length with components in [−1, 1]. Identity is (0, 0, 0, 1).
 Use [unit normalization](#vectors) before passing arbitrary quaternions to
-[Rotations](../src/std/rotations.puck). Neither `turn` nor `join` checks length.
+[Rotations](../src/std/maths/rotations.puck). Neither `turn` nor `join` checks length.
 
 - `join(a, b)` applies a then b. Round each component of the Hamilton
   product b × a once, wrapping to get p. Return p(3 − |p|²)/2 with one

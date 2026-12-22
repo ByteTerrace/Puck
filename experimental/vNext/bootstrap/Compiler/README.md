@@ -33,7 +33,7 @@ elsewhere in it. The names are the listing's alone: the code is made from the nu
 is the way in: the caller supplies the buffers.
 
 The rest of the compiler is C# and cannot compile those modules before it can read
-them. So `puckc` is built with a seed, [`front.pir`](../../src/compiler/seed/front.pir):
+them. So `puckc` is built with a seed, [`front.pir`](../seed/front.pir):
 the PIR of those modules as the compiler before made it. [Front.cs](Front/Front.cs)
 turns the seed into machine code for the processor at hand at the first use and keeps
 that code in the user's own data, so that later processes start with it.
@@ -41,10 +41,10 @@ that code in the user's own data, so that later processes start with it.
 The search for cycles of calls is one of those modules
 ([Cycles](../../src/compiler/cycles.puck)), and the verifier of PIR and the linker ask
 it through `Recursion.Search`, which the compiler sets when it is loaded. It works in an
-[arena](../../src/std/arenas.puck) that it opens and closes itself: Front.cs hands it
+[arena](../../src/std/memory/arenas.puck) that it opens and closes itself: Front.cs hands it
 the addresses of the system's functions for memory, and no memory. Making the
 seed's machine code asks it too, before that code stands. So `puckc seed` writes a
-second file, [`front.cycles`](../../src/compiler/seed/front.cycles): the answers for
+second file, [`front.cycles`](../seed/front.cycles): the answers for
 the seed's own functions, as the compiler before found them. The start is answered
 from that file and from nothing else.
 

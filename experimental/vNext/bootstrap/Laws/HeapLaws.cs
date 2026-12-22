@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace Puck.Laws;
 
 /// <summary>
-/// The heap of <c>src/std/heaps.puck</c> as machine code, on the system at hand. Drawn takes, frees and resizes go beside a model: blocks start at a multiple of 16, begin as zeros,
+/// The heap of <c>src/std/memory/heaps.puck</c> as machine code, on the system at hand. Drawn takes, frees and resizes go beside a model: blocks start at a multiple of 16, begin as zeros,
 /// overlap no other, keep what they hold until they are freed, and all memory goes back in the end. Then four cores, each with its own heap, free each other's blocks until each has
 /// freed as many as the law asks, so the frees do meet; after that no heap holds a byte.
 /// </summary>

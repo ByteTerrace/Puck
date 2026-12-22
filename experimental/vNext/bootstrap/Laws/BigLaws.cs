@@ -6,7 +6,7 @@ using Puck.Compiler;
 namespace Puck.Laws;
 
 /// <summary>
-/// std/big-integers: what <c>src/std/bigintegers.puck</c> gives as machine code is what <see cref="BigInteger"/> gives, and it says whether the answer
+/// std/big-integers: what <c>src/std/maths/bigintegers.puck</c> gives as machine code is what <see cref="BigInteger"/> gives, and it says whether the answer
 /// fitted as BigInteger says, for numbers of up to ten words drawn from words that carries run through (0, 1, 2⁶³ and their neighbours, all ones),
 /// rooms one word short, exact and longer, and the case of algorithm D that adds the divisor back.
 /// </summary>

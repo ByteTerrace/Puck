@@ -796,7 +796,7 @@ Constants can call local simulation functions and imports whose
 [bodies travel](plan.md#1-products-and-their-keys). Each call allows
 4,194,304 steps. A local function may take a constant table as a view, or a block, as in
 `const all = total(v = primes)` and `const even = count(n = 9, that = (i) { i % 2 == 0 })`. Tables and constants may hold vectors or structs.
-See [Angles](../src/std/angles.puck) for a table comprehension.
+See [Angles](../src/std/maths/angles.puck) for a table comprehension.
 
 `next_random(sea)` and `random_at(sea, j)` take [random draws](#random-draws).
 
@@ -1465,7 +1465,7 @@ export fn doubled(items: [u32], from: &Memory.Source) -> &[u64]? {
 - It is node code. A world cannot make room (`E002`), and a view of it lies in no state. A test makes room in an arena
   over a buffer of its own: `Arenas.over(of = &arena, room = stack([u8; 1024]))`.
 - Any module can call it with a source that it is handed. Only a `raw` module can make a source: the addresses of two
-  functions, and of what they work on ([`Memory`](../src/std/memory.puck)).
+  functions, and of what they work on ([`Memory`](../src/std/memory/memory.puck)).
 
 ### Failure
 
