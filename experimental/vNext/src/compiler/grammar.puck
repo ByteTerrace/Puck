@@ -2411,6 +2411,7 @@ positional fn p_exp(p: &Parser, m: u32) {
       let _ = slip(&p, .exported, .p_exportable)
     }
   }
+  if is_at(&p, "positional") and eq(word(&p, wrap(p.at + 1)), "struct") { take(&p) }
   let w = cw(&p)
   if eq(w, "const") {
     take(&p)

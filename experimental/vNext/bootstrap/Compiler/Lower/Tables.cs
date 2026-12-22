@@ -27,10 +27,13 @@ public sealed class Tables {
 
     readonly Dictionary<string, bool> literals = new(StringComparer.Ordinal);
     readonly Dictionary<string, int> uses = new(StringComparer.Ordinal);
+    /// <summary>Masks that the selector drops, because a product of low halves reads only those bits (<see cref="Selector.Fused"/>). In a table such a mask would cost an instruction, and the product would lose its form.</summary>
+    readonly HashSet<string> free;
     int made;
     bool changed;
 
     Tables(Function f) {
+        free = Selector.Fused(f).Hidden.SelectMany(i => i.Defines).Select(d => d.Name).ToHashSet(StringComparer.Ordinal);
         foreach (var i in Rewrite.All(f.Body)) {
             foreach (var u in i.Uses) uses[u.Name] = uses.GetValueOrDefault(u.Name) + 1;
             if (i is Const c && Selector.Packed(c.Result.Type) && c.Lanes.All(l => l == c.Lanes[0])) {
@@ -94,7 +97,7 @@ public sealed class Tables {
 
     Region Of(Region r) {
         var body = r.Body.Select(i => Rewrite.Map(i, v => v, v => v, Of)).ToList();
-        var nodes = body.Where(Bitwise).ToDictionary(i => i.Defines.Single().Name, StringComparer.Ordinal);
+        var nodes = body.Where(i => Bitwise(i) && !free.Contains(i.Defines.Single().Name)).ToDictionary(i => i.Defines.Single().Name, StringComparer.Ordinal);
         if (nodes.Count == 0) return r with { Body = body.ToArray() };
         // How often this logic itself reads each of its values. Whatever else reads one needs it as a value.
         var inner = nodes.Values.SelectMany(i => i.Uses).Where(u => nodes.ContainsKey(u.Name)).GroupBy(u => u.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
@@ -116,7 +119,7 @@ public sealed class Tables {
         if (count >= best) return r with { Body = body.ToArray() };
         changed = true;
         return r with {
-            Body = body.SelectMany(i => !Bitwise(i) ? [i] : first.TryGetValue(i.Defines.Single().Name, out var cells) ? cells.Select(c => Made(c) with { Mark = i.Mark }) : Enumerable.Empty<Instr>()).ToArray(),
+            Body = body.SelectMany(i => !nodes.ContainsKey(i.Defines.FirstOrDefault()?.Name ?? "") ? [i] : first.TryGetValue(i.Defines.Single().Name, out var cells) ? cells.Select(c => Made(c) with { Mark = i.Mark }) : Enumerable.Empty<Instr>()).ToArray(),
         };
 
         static int Count(Dictionary<string, List<Cell>> all) => all.Values.Sum(c => c.Count);
