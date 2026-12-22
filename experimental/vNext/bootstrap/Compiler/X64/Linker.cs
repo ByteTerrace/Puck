@@ -28,6 +28,8 @@ public sealed record MachineCode(byte[] Text, byte[] Tables, IReadOnlyList<Place
     public PlacedFunction Function(string name) => Functions.First(f => f.Name == name);
     /// <summary>The functions that have a place of their own. Of several versions of a function that came out the same, the first has the code and the others lie at its place.</summary>
     public IEnumerable<PlacedFunction> Standing => Functions.DistinctBy(f => f.Offset);
+    /// <summary>The calls and addresses of functions here, whose numbers are in <see cref="Text"/> already.</summary>
+    public IReadOnlyList<Fixup> Inside { get; init; } = [];
     /// <summary>Whether a loop here runs on several cores, through the slot after the platform slots.</summary>
     public bool Splits => Fixups.Any(f => Selector.SplitBody(f.Target) is not null);
 }
@@ -108,8 +110,9 @@ public static class Linker {
     /// <param name="executable">Whether the code is for this process, as in <see cref="Compile"/>, and not for an image.</param>
     /// <param name="stages">Timer that counts emission under <c>emit</c>.</param>
     /// <param name="pieces">Build cache for images that reuses emitted code whose inputs are unchanged.</param>
-    public static Tiered<MachineCode> Both(Module module, IReadOnlyList<string> roots, Stages stages, Pieces? pieces = null, bool executable = false) {
-        var target = Host;
+    /// <param name="platform">As in <see cref="Compile"/>.</param>
+    public static Tiered<MachineCode> Both(Module module, IReadOnlyList<string> roots, Stages stages, Pieces? pieces = null, bool executable = false, Convention? platform = null) {
+        var target = platform ?? Host;
         var making = new Making(module, executable, target, f => pieces is null ? Ends(module, f, executable, target) : pieces.Emit(module, f, target, () => Ends(module, f, executable, target)), stages);
         var low = making.Link(roots, code => code.Low);
         return making.Alike ? new(low) : new(low, making.Link(roots, code => code.Upper, low.Platforms));
@@ -257,7 +260,7 @@ public static class Linker {
                 tableOffsets.Add(name, tables.Count);
                 tables.AddRange(lanes);
             }
-            return new MachineCode(bytes, [.. tables], placed, [.. fixups.Where(x => x.Target.Kind != SymbolKind.Function)], tableOffsets, imports, module.Cells, platforms);
+            return new MachineCode(bytes, [.. tables], placed, [.. fixups.Where(x => x.Target.Kind != SymbolKind.Function)], tableOffsets, imports, module.Cells, platforms) { Inside = [.. fixups.Where(x => x.Target.Kind == SymbolKind.Function)] };
 
             // For each function the one whose code stands for it: itself, or the first version of the same function with the same code, whose calls may go to
             // versions that are the same. Only versions, so that a trace never tells of a function that did not run, and only where the bounds of the
