@@ -988,7 +988,9 @@ public sealed partial class Emitter {
             PackedOp.Not when Selector.Full(o.Kind) => d with { VectorTemps = 1 },
             PackedOp.Table => d,
             PackedOp.Sums => d with { VectorTemps = o.Kind == Kind.U8 ? 1 : 2 },
+            PackedOp.Least when o.Kind == Kind.U64 => d with { Temps = 1, VectorTemps = 1 },
             PackedOp.Least => d with { VectorTemps = 2 },
+            PackedOp.Min or PackedOp.Max when o.Kind == Kind.U64 => d with { VectorTemps = 2 },
             _ when Selector.Full(o.Kind) => d,
             PackedOp.Add or PackedOp.Mul or PackedOp.And or PackedOp.Or or PackedOp.Xor or PackedOp.Min or PackedOp.Max => d,
             PackedOp.ShiftLeft or PackedOp.ShiftRight => d with { Inputs = 0 },
@@ -2343,6 +2345,9 @@ public sealed partial class Emitter {
             return;
         }
         switch (o.ConvertOp) {
+            case ConvertOp.Raw when from == Kind.Float32:
+                a.Move(Rax, Read(x, Xmm.X15));
+                break;
             case ConvertOp.Raw:
                 Into(Rax, x);
                 a.Move(R10, unchecked((ulong)-long.MaxValue));

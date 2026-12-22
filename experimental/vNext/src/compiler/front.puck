@@ -9,8 +9,14 @@ import Grammar
 import Files
 import Numbers
 import Cycles
+import Held
+import Instructions
+import LayoutWriter
+import Listing
 import Lists
+import Measures
 import Rooms
+import Texts
 
 // The most bytes of names that the search for cycles reads.
 const most_text: u32 = 100000000
@@ -19,6 +25,14 @@ const most_tally: u64 = 1 << 36
 // The most files, and the most numbers, that one tally counts.
 const most_files: u32 = 1000000
 const most_values: u32 = 50000000
+// The most bytes of code that one call reads, the most instructions, and the most functions.
+const most_code: u32 = 100000000
+const most_steps: u32 = 16777216
+const most_functions: u32 = 50000000
+// The addresses that the counting of held numbers may work in: about 200 bytes for each instruction of one function.
+const most_worked: u64 = 1 << 34
+// The most parts of a type that one call measures.
+const most_parts: u32 = 3000000
 
 /// Writes a `Pages.System` to `to`, which is zero and has room for one: that of Windows for a `kind` of 1, from
 /// VirtualAlloc and VirtualFree, and that of Linux for 2, from mmap, mprotect, madvise and munmap. It has to stay there
@@ -136,4 +150,222 @@ export fn cycles(t: ptr, by: ptr) -> i64 {
   }
   Arenas.close(of = &arena)
   return answer
+}
+
+// Takes the work for a layout from the table at `t`, or says `false` for one that asks for too much.
+fn layout_room(t: ptr, room: &LayoutWriter.Room) -> bool {
+  let types = load(u32, t + 4)
+  let slots = load(u32, t + 16)
+  let keys = load(u32, t + 88)
+  if types > LayoutWriter.most_types or slots > 2 * LayoutWriter.most_types or keys > 1 << 28 { return false }
+  room.known = view_from_pointer(&[LayoutWriter.Known], load(ptr, t + 48), types)
+  room.index = view_from_pointer(&[u32], load(ptr, t + 56), types)
+  room.levels = view_from_pointer(&[LayoutWriter.Level], load(ptr, t + 64), types)
+  room.slots = view_from_pointer(&[u64], load(ptr, t + 72), slots)
+  room.keys = view_from_pointer(&[u64], load(ptr, t + 80), keys)
+  let uses = load(u32, t) / 4                     // A record names a type in 4 bytes of the draft.
+  room.uses = view_from_pointer(&[u32], load(ptr, t + 96), uses)
+  return true
+}
+
+// What `layout` and `layout_check` answer for a table that asks for too much. A fault is its number below zero.
+const asks_too_much: i64 = -1000
+
+/// Writes a layout descriptor for the part of the compiler that is not yet written in Puck (`LayoutWriter.write`). The
+/// table at `t`: 0 the bytes of the draft, 4 its types, 8 the bytes of the default image or 0 for one of zeros, 12 the
+/// room for the descriptor, 16 the slots, 20 the rule and 88 the slots for keys (all `u32`), then one address each: 24
+/// the draft, 32 the image, 40 the descriptor, 48 `LayoutWriter.Known`, 56 a `u32` and 64 `LayoutWriter.Level` for each
+/// type, 72 the slots and 80 those for keys (`u64`), and 96 a `u32` for each 4 bytes of the draft. Returns the bytes
+/// that the descriptor takes, which can be more than its room and is then cut there, or the number of a
+/// `LayoutWriter.Fault` below zero with the record at 92, or -1000 for a table that asks for too much.
+export fn layout(t: ptr) -> i64 {
+  let draft = load(u32, t)
+  let image = load(u32, t + 8)
+  let written = load(u32, t + 12)
+  if draft > greatest(i32) or image > greatest(i32) or written > greatest(i32) { return asks_too_much }
+  let room = stack(LayoutWriter.Room)
+  if not layout_room(t = t, room = &room) { return asks_too_much }
+  let bytes = LayoutWriter.write(
+    rule = load(u32, t + 20),
+    count = load(u32, t + 4),
+    draft = view_from_pointer([u8], load(ptr, t + 24), draft),
+    image = view_from_pointer([u8], load(ptr, t + 32), image),
+    room = &room,
+    out = view_from_pointer(&[u8], load(ptr, t + 40), written),
+  ) else {
+    store(u32, t + 92, room.type)
+    return -i64(u32(room.fault))
+  }
+  return wrap(i64(bytes))
+}
+
+/// Checks a layout descriptor and says its default value (`LayoutWriter.check`). The table is that of `layout`, with
+/// the descriptor in place of the draft, the types and the size of the image that it says, and at 32 the image, all
+/// zero, which this fills. Returns 0, or as `layout` does what is wrong.
+export fn layout_check(t: ptr) -> i64 {
+  let bytes = load(u32, t)
+  let image = load(u32, t + 8)
+  let written = load(u32, t + 12)
+  if bytes > greatest(i32) or image > greatest(i32) or written > greatest(i32) { return asks_too_much }
+  let room = stack(LayoutWriter.Room)
+  if not layout_room(t = t, room = &room) { return asks_too_much }
+  let fault = LayoutWriter.check(
+    text = view_from_pointer([u8], load(ptr, t + 24), bytes),
+    image = view_from_pointer(&[u8], load(ptr, t + 32), image),
+    room = &room,
+    out = view_from_pointer(&[u8], load(ptr, t + 40), written),
+  )
+  store(u32, t + 92, room.type)
+  return -i64(u32(fault))
+}
+
+/// Reads x86-64 instructions for the part of the compiler that is not yet written in Puck (`Instructions.read_all`).
+/// The table at `t`: 0 the address of the code and at 8 its length, 12 where the first instruction begins, 16 where the
+/// last one ends, 20 how many `Instructions.Step` there is room for and 24 their address. Returns how many it read, or
+/// -1 for a table that asks for too much.
+export fn decode(t: ptr) -> i64 {
+  let bytes = load(u32, t + 8)
+  let room = load(u32, t + 20)
+  if bytes > most_code or room > most_steps { return -1 }
+  let code = view_from_pointer([u8], load(ptr, t), bytes)
+  let to = view_from_pointer(&[Instructions.Step], load(ptr, t + 24), room)
+  let count = Instructions.read_all(code = code, at = load(u32, t + 12), end = load(u32, t + 16), to = to)
+  return i64(min(count, most_steps))
+}
+
+/// Prints one instruction for the part of the compiler that is not yet written in Puck (`Listing.write`). The table at
+/// `t`: 0 the address of the code and at 8 its length, 12 the place in the code that is shown as 0, 16 the address of
+/// the `Instructions.Step`, 24 the address of the name that it refers to and at 32 the length of that, 36 the room for
+/// the text and 40 its address. It answers at 48 the bytes of the number that the instruction holds
+/// (`Listing.number_bytes`), and at 52 whether it has a name there. Returns the bytes of the text, -1 for a table that
+/// asks for too much, or -3 if the text needs more room.
+export fn listed(t: ptr) -> i64 {
+  let bytes = load(u32, t + 8)
+  let named = load(u32, t + 32)
+  let written = load(u32, t + 36)
+  if bytes > most_code or named > most_code or written > most_code { return -1 }
+  let steps = view_from_pointer([Instructions.Step], load(ptr, t + 16), 1)
+  let i = steps[0]
+  store(u32, t + 48, Listing.number_bytes(i = i))
+  store(u32, t + 52, if Listing.knows(i = i) then 1 else 0)
+  let w = stack(Texts.Writer)
+  w.to = view_from_pointer(&[u8], load(ptr, t + 40), written)
+  Listing.write(
+    w = &w,
+    i = i,
+    code = view_from_pointer([u8], load(ptr, t), bytes),
+    origin = load(u32, t + 12),
+    name = view_from_pointer([u8], load(ptr, t + 24), named),
+  )
+  let text = Texts.written(w = &w) else { return -3 }
+  return i64(min(length(text), most_code))
+}
+
+/// Counts the numbers that machine code holds for the part of the compiler that is not yet written in Puck
+/// (`Held.count`). The table at `t`: 0 the address of the code and at 8 its length, 16 how many functions there are and
+/// 20 how many `Held.Holder` there is room for, then one address each: 24 a `Held.Span` for each function, 32 the
+/// `Held.Found`, 40 for each function a `u32` for each `Held.Case`, 48 the `Held.Holder`. What the counting works in
+/// lies in an arena from the system `by`, as with `cycles`. Returns how many `Held.Holder` it wrote, -1 for a table
+/// that asks for too much, or -3 for want of room.
+export fn held(t: ptr, by: ptr) -> i64 {
+  let bytes = load(u32, t + 8)
+  let functions = load(u32, t + 16)
+  let holding = load(u32, t + 20)
+  if bytes > most_code or functions > most_functions or holding > most_functions { return -1 }
+  let code = view_from_pointer([u8], load(ptr, t), bytes)
+  let spans = view_from_pointer([Held.Span], load(ptr, t + 24), functions)
+  let longer = view_from_pointer(&[u32], load(ptr, t + 40), u64(functions) * Held.cases)
+  let holders = stack(Lists.List(Held.Holder))
+  holders.items = view_from_pointer(&[Held.Holder], load(ptr, t + 48), holding)
+  let arena = stack(Arenas.Arena)
+  if not Arenas.open(of = &arena, by = &Pages.System(by), most = most_worked) { return -3 }
+  var fits = true
+  for k in 0..functions {
+    let own = longer[k * Held.cases..k * Held.cases + Held.cases] else { break }
+    fits = Held.count(
+      code = code,
+      span = spans[k],
+      found = &Held.Found(load(ptr, t + 32)),
+      longer = own,
+      holders = &holders,
+      from = &arena.source,
+    )
+    if not fits { break }
+    Arenas.reset(of = &arena, to = 0)
+  }
+  Arenas.close(of = &arena)
+  return if fits then i64(holders.count) else -3
+}
+
+// The questions that `measure` answers.
+const ask_struct: u32 = 0
+const ask_array: u32 = 1
+const ask_vector: u32 = 2
+const ask_shader_vector: u32 = 3
+const ask_tagged: u32 = 4
+const ask_pool: u32 = 5
+const ask_makes: u32 = 6
+// Where the bytes and the alignment of the first part stand in the table.
+const first_part: u32 = 8
+
+/// Says what a type takes of which the parts are known (`Measures`), for the part of the compiler that is not yet
+/// written in Puck. The table at `t` holds `u32`: 0 which question, 1 a count, then from 8 on the bytes and the
+/// alignment of each part. The questions are 0 a struct of that many members, whose places take the place of their
+/// bytes, 1 an array of that many elements, 2 a vector of so many lanes, 3 one in a block for the graphics card, 4 an
+/// enum whose variants hold so many values, 5 a pool of so many slots and 6 one whose members hold pools. It answers at
+/// 2 the bytes and at 3 the alignment, for an enum at 4 where the values begin, and for a pool at 4 where the first
+/// slot is, at 5 the bytes from one to the next, at 6 where the generations begin and at 7 where the number is. Returns
+/// 0, or -1 for a type that no layout has.
+export fn measure(t: ptr) -> i64 {
+  let what = load(u32, t)
+  let count = load(u32, t + 4)
+  let all = stack(Measures.Extent)
+  if what == ask_struct or what == ask_tagged {
+    if count > most_parts { return -1 }
+    for i in 0..count {
+      let at = t + (first_part + 2 * i) * 4
+      let part = extent(at = at) else { return -1 }
+      if what == ask_tagged {
+        Measures.hold(into = &all, part = part)
+      } else {
+        let place = Measures.place(into = &all, part = part) else { return -1 }
+        store(u32, at, place)
+      }
+    }
+    if what == ask_struct {
+      let whole = Measures.closed(members = all) else { return -1 }
+      return answer(t = t, all = whole)
+    }
+    let tagged = Measures.tagged(held = all) else { return -1 }
+    store(u32, t + 16, tagged.room)
+    return answer(t = t, all = tagged.all)
+  }
+  let part = extent(at = t + first_part * 4) else { return -1 }
+  if what == ask_array {
+    let array = Measures.array(of = part, count = count) else { return -1 }
+    return answer(t = t, all = array)
+  }
+  if what == ask_vector or what == ask_shader_vector {
+    let vector = Measures.vector(lane = part, lanes = count, gpu = what == ask_shader_vector) else { return -1 }
+    return answer(t = t, all = vector)
+  }
+  if (what != ask_pool and what != ask_makes) or count > Measures.most_slots { return -1 }
+  let pool = Measures.pool(of = part, slots = count, makes = what == ask_makes) else { return -1 }
+  store(u32, t + 16, pool.first)
+  store(u32, t + 20, pool.step)
+  store(u32, t + 24, Measures.ages(slots = count))
+  store(u32, t + 28, Measures.numbered(slots = count))
+  return answer(t = t, all = pool.all)
+}
+
+fn extent(at: ptr) -> Measures.Extent? {
+  let bytes: u32 in 0..=Measures.most = load(u32, at) else { return none }
+  let align: u32 in 1..=Measures.most_align = load(u32, at + 4) else { return none }
+  return Measures.Extent(bytes = bytes, align = align)
+}
+
+fn answer(t: ptr, all: Measures.Extent) -> i64 {
+  store(u32, t + 8, all.bytes)
+  store(u32, t + 12, all.align)
+  return 0
 }

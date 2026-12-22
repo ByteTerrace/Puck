@@ -126,7 +126,7 @@ depends on its input alone, wherever the other world runs.
 **Instants.** At one instant, every world of the node whose tick is due seals its
 input before any of them ticks. A world thus sees another one as its last tick
 before that instant left it, and the order in which the worlds of an instant run
-changes nothing. A world that has not ticked has exported nothing.
+changes nothing. They run [side by side](abi.md#8-a-loop-on-several-cores) if that is worth the waking of other cores. A world that has not ticked has exported nothing.
 
 Worlds without a save that start with the node tick for the first time at one instant. A run of a
 given number of ticks (`puckc run --ticks n`) ends after the instant of the fastest

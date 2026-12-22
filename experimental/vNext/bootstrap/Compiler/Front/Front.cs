@@ -14,12 +14,15 @@ namespace Puck.Compiler;
 /// </summary>
 public static unsafe class Front {
     /// <summary>The functions of <c>src/compiler/front.puck</c> that this class calls.</summary>
-    static readonly string[] Called = ["system", "read", "close", "keyword", "count", "tally", "cycles"];
+    static readonly string[] Called = ["system", "read", "close", "keyword", "count", "tally", "cycles", "layout", "decode", "listed", "held", "measure", "layout_check"];
     /// <summary>The seed that this compiler was built with.</summary>
     public static string Seed { get; } = Seeded();
 
     /// <summary>The code, where <c>read</c> and the functions after it in <see cref="Called"/> are entered in it, the keywords with their roles, and the <c>Pages.System</c> that all memory comes from, which stays for as long as the process.</summary>
-    sealed record Made(Mapped Code, nint Read, nint Close, nint Count, nint Tally, nint Cycles, string[] Keywords, uint[] Roles, nint System);
+    sealed record Made(Mapped Code, nint Read, nint Close, nint Count, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held, nint Measure, nint LayoutCheck, string[] Keywords, uint[] Roles, nint System);
+
+    /// <summary>Whether this code is being run to make the code of the seed, on the thread that asked for it or on one that it started.</summary>
+    static readonly AsyncLocal<bool> within = new();
 
     static readonly Lazy<Made> made = new(() => {
         if (!(Avx2.IsSupported && Bmi2.X64.IsSupported && Fma.IsSupported && Lzcnt.X64.IsSupported)) {
@@ -30,10 +33,12 @@ public static unsafe class Front {
         // Making the code of the seed asks for the cycles of calls among the seed's own functions, which is a question for
         // the code that is being made. This thread is answered from what `puckc seed` kept beside the seed until it stands.
         seeding = true;
+        within.Value = true;
         try {
             (code, at) = Kept(Place) ?? (Only is null ? Kept(Path.Combine(Shelf.Ahead, Name)) : null) ?? Compiled();
         } finally {
             seeding = false;
+            within.Value = false;
         }
         var keyword = (delegate* unmanaged<long, nint, long>)(code.Base + at[3]);
         var (words, roles) = (new List<string> { "" }, new List<uint> { 0 });
@@ -48,11 +53,13 @@ public static unsafe class Front {
         nint[] gives = [.. names.Select(n => NativeLibrary.GetExport(from, n)), 0, 0];
         var system = (nint)NativeMemory.AllocZeroed(64);
         ((delegate* unmanaged<nint, uint, nint, nint, nint, nint, void>)(code.Base + at[0]))(system, OperatingSystem.IsWindows() ? 1u : 2u, gives[0], gives[1], gives[2], gives[3]);
-        return new Made(code, code.Base + at[1], code.Base + at[2], code.Base + at[4], code.Base + at[5], code.Base + at[6], [.. words], [.. roles], system);
+        // Where the function of that place in `Called` is entered, or 0 for a seed from before it.
+        nint Entered(int k) => at[k] < 0 ? 0 : code.Base + at[k];
+        return new Made(code, Entered(1), Entered(2), Entered(4), Entered(5), Entered(6), Entered(7), Entered(8), Entered(9), Entered(10), Entered(11), Entered(12), [.. words], [.. roles], system);
     });
 
     /// <summary>What begins the file of kept machine code, and changes with its form.</summary>
-    static ReadOnlySpan<byte> Mark => "puck front 4\n"u8;
+    static ReadOnlySpan<byte> Mark => "puck front 9\n"u8;
 
     /// <summary>
     /// Where this compiler keeps the machine code of its front end between processes, in the user's own data beside the copy of puckc that
@@ -74,11 +81,13 @@ public static unsafe class Front {
     /// <summary>The code, and where each function of <see cref="Called"/> is entered in it.</summary>
     static (Mapped Code, int[] At) Compiled() {
         var seed = Pir.Parser.Parse(Seed);
+        // A seed from before a function was added to front.puck has no such name; it still reads sources, so that `puckc seed` can renew it.
+        string[] there = [.. Called.Where(c => seed.Functions.Any(f => f.Name == c))];
         // The routines of the back end are verified at their first use, which asks for cycles too: here, on this thread, and not on
         // one of the threads that make the seed's functions side by side, which would wait for this one for ever.
         _ = Routines.Written.Value;
-        var code = Mapped.Of(seed, Called);
-        int[] entries = [.. Called.Select(c => (int)(code.Entry(c) - code.Base))];
+        var code = Mapped.Of(seed, there);
+        int[] entries = [.. Called.Select(c => there.Contains(c) ? (int)(code.Entry(c) - code.Base) : -1)];
         try {
             if (Place is { } place && code.Code is { Imports.Count: 0, Cells.Count: 0 } linked) {
                 var file = new MemoryStream();
@@ -111,12 +120,96 @@ public static unsafe class Front {
             int Next() => BitConverter.ToInt32(all, (at += 4) - 4);
             var (text, tables) = (Next(), Next());
             int[] entries = [.. Called.Select(_ => Next())];
-            if (text < 0 || tables < 0 || (long)at + text + tables != body || entries.Any(e => e < 0 || e >= text)) return null;
+            if (text < 0 || tables < 0 || (long)at + text + tables != body || entries.Any(e => e < -1 || e >= text) || entries.Take(4).Any(e => e < 0)) return null;
             return (Mapped.Settled(all.AsSpan(at, text), all.AsSpan(at + text, tables)), entries);
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
             return null;
         }
     }
+
+    // ---- the instructions
+
+    /// <summary>
+    /// Reads the instructions of <paramref name="code"/> from <paramref name="at"/> until <paramref name="end"/> into <paramref name="to"/>, as many as it holds,
+    /// by <c>src/compiler/instructions.puck</c>. Returns how many it read: fewer where the next one is none that it knows. Null while there is no such code to ask:
+    /// where the code of the seed is being made, and in a compiler whose seed is from before the reader was in it.
+    /// </summary>
+    internal static int? Decode(ReadOnlySpan<byte> code, int at, int end, Span<Instruction.Step> to) {
+        if (!made.IsValueCreated && within.Value) return null;
+        if (made.Value.Decode is not (not 0 and var decode)) return null;
+        fixed (byte* bytes = code)
+        fixed (Instruction.Step* steps = to) {
+            var table = stackalloc long[4];
+            (table[0], table[3]) = ((long)bytes, (long)steps);
+            ((int*)table)[2] = code.Length;
+            ((int*)table)[3] = at;
+            ((int*)table)[4] = end;
+            ((int*)table)[5] = to.Length;
+            var read = ((delegate* unmanaged<nint, long>)decode)((nint)table);
+            return read < 0 ? throw new InvalidOperationException($"{code.Length:N0} bytes of code with room for {to.Length:N0} instructions are more than the reader of instructions takes") : (int)read;
+        }
+    }
+
+    /// <summary>What <c>Listing.write</c> in <c>src/compiler/listing.puck</c> prints of <paramref name="i"/>, the bytes of the number that it holds, and whether it has a name there.</summary>
+    internal static (string Text, int Bytes, bool Known) Listed(Instruction i, ReadOnlySpan<byte> code, int origin, string named) {
+        if (made.Value.Listed == 0) throw Older("listing.puck");
+        // The longest text beside a name is a mnemonic with four operands, one of them memory.
+        const int Words = 256;
+        var name = Encoding.UTF8.GetBytes(named);
+        var text = new byte[name.Length + Words];
+        var step = i.Laid();
+        fixed (byte* bytes = code, to = text, called = name) {
+            var table = stackalloc long[7];
+            (table[0], table[2], table[3], table[5]) = ((long)bytes, (long)&step, (long)called, (long)to);
+            (((int*)table)[2], ((int*)table)[3], ((int*)table)[8], ((int*)table)[9]) = (code.Length, origin, name.Length, text.Length);
+            var length = ((delegate* unmanaged<nint, long>)made.Value.Listed)((nint)table);
+            if (length < 0) throw new InvalidOperationException($"the instruction at {i.At} could not be printed (the front end answered {length})");
+            return (Encoding.UTF8.GetString(text, 0, (int)length), ((int*)table)[12], ((int*)table)[13] != 0);
+        }
+    }
+
+    /// <summary>What <c>Held.count</c> in <c>src/compiler/held.puck</c> finds in the functions of a module.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Found {
+        /// <summary>The counts of <c>Held.Found</c>, in its order.</summary>
+        public uint Zeroed, Tested, Sets, Scaled, Extended, Low, Tables, VectorTables, Addresses, Unread, Whole;
+        /// <summary>The held numbers: for each shape those that 1, 4 and 8 bytes hold.</summary>
+        public fixed uint Held[15];
+    }
+
+    /// <summary>The cases of <c>Held.Case</c>.</summary>
+    internal const int Cases = 11;
+
+    /// <summary>
+    /// Adds the numbers that <paramref name="functions"/> of <paramref name="code"/> hold to <paramref name="found"/>, by <c>src/compiler/held.puck</c>. Returns for each function
+    /// how often it has each <c>Held.Case</c>, one function after the other, and for each mnemonic and shape how many numbers those instructions hold.
+    /// </summary>
+    internal static (uint[] Longer, List<(string Mnemonic, int Shape, int Count)> Holders) Holding(byte[] code, IReadOnlyList<PlacedFunction> functions, ref Found found) {
+        if (made.Value.Held == 0) throw Older("held.puck");
+        // More rows than there are mnemonics that hold a number, for each of the five shapes.
+        const int Rows = 512;
+        var spans = new uint[2 * functions.Count];
+        for (var k = 0; k < functions.Count; k++) (spans[2 * k], spans[2 * k + 1]) = ((uint)functions[k].Offset, (uint)(functions[k].Offset + functions[k].Size));
+        var (longer, rows) = (new uint[Cases * functions.Count], new ulong[2 * Rows]);
+        fixed (byte* bytes = code)
+        fixed (uint* spanned = spans, cases = longer)
+        fixed (ulong* holders = rows)
+        fixed (Found* counts = &found) {
+            var table = stackalloc long[7];
+            (table[0], table[3], table[4], table[5], table[6]) = ((long)bytes, (long)spanned, (long)counts, (long)cases, (long)holders);
+            (((int*)table)[2], ((int*)table)[4], ((int*)table)[5]) = (code.Length, functions.Count, Rows);
+            var used = ((delegate* unmanaged<nint, nint, long>)made.Value.Held)((nint)table, made.Value.System);
+            if (used < 0) throw new InvalidOperationException($"the numbers that the code holds could not be counted (the front end answered {used})");
+            var all = new List<(string, int, int)>();
+            for (var k = 0; k < used; k++) {
+                all.Add((Encoding.ASCII.GetString((byte*)(holders + 2 * k), 8).TrimEnd('\0'), (int)(byte)rows[2 * k + 1], (int)(rows[2 * k + 1] >> 32)));
+            }
+            return (longer, all);
+        }
+    }
+
+    /// <summary>Says that the seed lacks <paramref name="module"/>.</summary>
+    internal static InvalidOperationException Older(string module) => new($"this puckc was built with a seed from before src/compiler/{module}: run `puckc seed` and build again");
 
     static string Seeded() => Resource("front.pir");
 
@@ -137,8 +230,21 @@ public static unsafe class Front {
     /// <summary>What hears each answer that this thread is given, while <c>puckc seed</c> gathers the answers to keep.</summary>
     [ThreadStatic] static Action<IReadOnlyList<string>, int[], int[]>? heard;
 
-    /// <summary>Has the search in Puck answer whoever asks for the cycles of calls (<see cref="Recursion.Search"/>). The compiler does this when it is loaded.</summary>
-    public static void Serve() => Recursion.Search = Cycles;
+    /// <summary>
+    /// Has the search in Puck answer whoever asks for the cycles of calls (<see cref="Recursion.Search"/>), and the writer and the rules in Puck write and measure
+    /// layouts (<see cref="LayoutDescriptor.Writer"/>, <see cref="LayoutDescriptor.Checker"/>, <see cref="Measure.Rules"/>). The compiler does this when it is loaded.
+    /// </summary>
+    public static void Serve() {
+        Recursion.Search = Cycles;
+        LayoutDescriptor.Writer = Layout;
+        LayoutDescriptor.Checker = LayoutImage;
+        Measure.Rules = table => {
+            if (made.Value.Measure == 0) {
+                throw new InvalidOperationException("this puckc was built with a seed from before src/std/measures.puck was in it: build it from a tree whose src/compiler/seed is whole");
+            }
+            fixed (uint* t = table) return ((delegate* unmanaged<nint, long>)made.Value.Measure)((nint)t) == 0;
+        };
+    }
 
     /// <summary>
     /// What the search answered while the code of the seed was made, as <c>puckc seed</c> wrote it beside the seed: each name that lies on a cycle of calls, with the
@@ -218,6 +324,74 @@ public static unsafe class Front {
         }
     }
 
+    // ---- layouts
+
+    /// <summary>The bytes of a <c>LayoutWriter.Known</c> and of a <c>LayoutWriter.Level</c>, those of the table that goes in, and those before the first record of a descriptor.</summary>
+    const int LayoutKnown = 44, LayoutLevel = 12, LayoutTable = 104, LayoutHead = 32;
+
+    /// <summary>What each <c>LayoutWriter.Fault</c> says. Its number is that of the code.</summary>
+    static readonly Dictionary<long, string> LayoutFaults = new() {
+        [1] = "It ends within a record",
+        [2] = "It does not begin as a `PUCKLAY` of version 2 does",
+        [3] = "A type names one that does not stand before it, or a vector one that is no number",
+        [4] = "Its rule does not allow the type, or the type has a range that it cannot have",
+        [5] = "A count, a size, a start value or a fact does not fit the type",
+        [6] = "A key stands twice, with the earlier and the retired ones, or a bare key is none of the earlier ones",
+        [11] = "A key is not 1 to 64 ASCII letters, digits or underscores",
+        [12] = "A default run lies outside the block",
+        [15] = "The number of a variant is out of range, out of order or stands twice",
+        [99] = "It is not in canonical form",
+    };
+
+    /// <summary>
+    /// Asks <paramref name="which"/> of <c>Front.layout</c> and <c>Front.layout_check</c> about <paramref name="given"/>, with work for <paramref name="types"/>
+    /// types and <paramref name="room"/> bytes for the descriptor, and gives what they left in memory to <paramref name="then"/>.
+    /// </summary>
+    static T Laid<T>(nint which, ReadOnlySpan<byte> given, int types, uint rule, ReadOnlySpan<byte> image, int imageSize, int room, Func<long, nint, nint, T> then) {
+        if (which == 0) throw Older("layout_writer.puck");
+        // A map is full at three quarters. A key takes 3 bytes or more.
+        static int Slots(long count) => (int)System.Numerics.BitOperations.RoundUpToPowerOf2((ulong)(count * 4 / 3) + 1);
+        var (slots, keys) = (Slots(types), Slots(given.Length / 3));
+        long drafted = LayoutTable, imaged = drafted + given.Length + 7 & ~7, written = imaged + imageSize + 7 & ~7, known = written + room + 7 & ~7;
+        long indexed = known + (long)LayoutKnown * types, levels = indexed + 4L * types, slotted = levels + (long)LayoutLevel * types + 7 & ~7, keyed = slotted + 8L * slots, used = keyed + 8L * keys;
+        var memory = (byte*)NativeMemory.AllocZeroed((nuint)(used + given.Length));
+        try {
+            given.CopyTo(new Span<byte>(memory + drafted, given.Length));
+            image.CopyTo(new Span<byte>(memory + imaged, imageSize));
+            var numbers = (uint*)memory;
+            (numbers[0], numbers[1], numbers[2], numbers[3], numbers[4], numbers[5], numbers[22]) = ((uint)given.Length, (uint)types, (uint)imageSize, (uint)room, (uint)slots, rule, (uint)keys);
+            var places = (nint*)(memory + 24);
+            (places[0], places[1], places[2], places[3]) = ((nint)(memory + drafted), (nint)(memory + imaged), (nint)(memory + written), (nint)(memory + known));
+            (places[4], places[5], places[6], places[7]) = ((nint)(memory + indexed), (nint)(memory + levels), (nint)(memory + slotted), (nint)(memory + keyed));
+            places[9] = (nint)(memory + used);
+            var answer = ((delegate* unmanaged<nint, long>)which)((nint)memory);
+            if (LayoutFaults.TryGetValue(-answer, out var what)) throw new Refusal($"LAY{-answer:00}", $"Layout descriptor refused at type record {numbers[23]}. {what}. Build the layout again.");
+            if (answer < 0) throw new InvalidOperationException($"the layout writer has no room for {types:N0} types in {given.Length:N0} bytes (it answered {answer})");
+            return then(answer, (nint)(memory + written), (nint)(memory + imaged));
+        } finally {
+            NativeMemory.Free(memory);
+        }
+    }
+
+    /// <summary>The descriptor of <paramref name="root"/> with the default image <paramref name="image"/>, or with zeros for an empty one, by <c>src/compiler/layout_writer.puck</c>.</summary>
+    static byte[] Layout(LayoutRule rule, StructType root, byte[] image) {
+        var (draft, types) = LayoutDraft.Of(root);
+        // Most default images are short in runs. The writer says how much a longer one takes.
+        for (var room = draft.Length + 1024; ;) {
+            var (bytes, size) = Laid(made.Value.Layout, draft, types, (uint)rule, image, image.Length, room, (size, at, _) => (size <= room ? new ReadOnlySpan<byte>((void*)at, (int)size).ToArray() : null, (int)size));
+            if (bytes is not null) return bytes;
+            room = size;
+        }
+    }
+
+    /// <summary>Checks the descriptor <paramref name="text"/> and returns its default image.</summary>
+    static byte[] LayoutImage(byte[] text) {
+        uint Said(int at) => text.Length < LayoutHead ? 0 : BitConverter.ToUInt32(text, at);
+        // A record takes 4 bytes or more. What the head says is only how much room to give: the check finds out whether it is so.
+        var (types, size) = ((int)Math.Min(Said(20), (uint)text.Length / 4), (int)Math.Min(Said(12), int.MaxValue));
+        return Laid(made.Value.LayoutCheck, text, types, 0, [], size, text.Length, (_, _, image) => new ReadOnlySpan<byte>((void*)image, size).ToArray());
+    }
+
     /// <summary>
     /// The answers that making the code of <paramref name="seed"/> asks of the search, for both conventions by which a caller enters it, as the text that
     /// <c>src/compiler/seed/front.cycles</c> holds: a line for each name on a cycle, with the number of its cycle and of the one that is left without the calls of
@@ -271,7 +445,9 @@ public static unsafe class Front {
             throw new InvalidOperationException($"src/compiler does not compile:\n{string.Join("\n", made.Diagnostics.Take(5))}");
         }
         var first = made.Modules["Front"].Pir!;
-        var whole = Inliner.Run(Linker.Merge([first, .. made.Modules.Values.Where(m => m.Name != "Front" && m.Pir is not null).OrderBy(m => m.Name, StringComparer.Ordinal).Select(m => m.Pir!)]), Called);
+        // All that front.puck exports, and not what this compiler calls of it: so a compiler from before a function was added there makes a seed that has it.
+        string[] entries = [.. made.Modules["Front"].Symbol!.Syntax.All(SyntaxKind.Function).Where(f => f.Exported && f.Declared is not null).Select(f => f.TextOf(f.Declared!.Value))];
+        var whole = Inliner.Run(Linker.Merge([first, .. made.Modules.Values.Where(m => m.Name != "Front" && m.Pir is not null).OrderBy(m => m.Name, StringComparer.Ordinal).Select(m => m.Pir!)]), entries);
         return Printer.Print(whole);
     }
 

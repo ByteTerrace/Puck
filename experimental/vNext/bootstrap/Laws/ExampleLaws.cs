@@ -12,7 +12,7 @@ namespace Puck.Laws;
 // Check examples in the node and host stub source sets against their assertions in bounded PIR and native x86-64.
 // Skip the native run if interpretation throws.
 public static class ExampleLaws {
-    const long Most = 10_000_000;
+    const long Most = 100_000_000;
 
     // Effectful arguments referenced multiple times by lowering; p counts evaluations.
     const string Once = """

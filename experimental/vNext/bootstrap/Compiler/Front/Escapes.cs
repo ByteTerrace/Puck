@@ -229,7 +229,7 @@ sealed class Escapes {
         Operate x => [x.A, x.B], Apply x => [x.A], Comparison x => [x.A, x.B], Logic x => [x.A, x.B], Lanewise x => [x.Each], Choose x => [x.Condition, x.A, x.B], Limit x => [x.X, x.Low, x.High],
         Cast x => [x.A], Build x => x.Parts, Pick x => [x.From], TableRead x => [x.At], MemoryRead x => [x.At], Sequence x => [x.Then], Vouched x => [x.At], Retyped x => [x.A], Limbs x => [x.Of], HeldPlace x => [x.Address], Filled { Holds: { } held } => [held], Taken x => [x.From],
         AtomicUpdate x => x.Expected is null ? [x.At, x.Operand] : [x.At, x.Expected, x.Operand], Advance x => [x.From, x.By], WideProduct x => [x.A, x.B], ShaStep x => x.Words,
-        ChecksumStep x => [x.State, x.Word], DepositStep x => [x.Bits, x.Mask], Draw x => [x.Index],
+        ChecksumStep x => [x.State, x.Word], Hashed x => x.Seed is null ? [x.A] : [x.A, x.Seed], DepositStep x => [x.Bits, x.Mask], Draw x => [x.Index],
         ProcessorQuery x => [x.Leaf, x.Subleaf], CarryStep x => [x.A, x.B, x.In], Corner x => [x.At], Shading x => x.Args, Invoke x => x.Args, _ => [],
     };
 }

@@ -66,4 +66,5 @@ is. Another is a part of one: each of its paragraphs has to read as module items
 | `herds.puck` | herds whose moths roam and leave by their own names | a script that takes the name of a member of a population in a struct |
 | `locals.puck` | units that a tick gathers, culls and counts, and forgets when it ends | a population as a local |
 | `rooms.puck` | the words of a text, each counted, however many there are | `room` from a source, `where T in zeroed`, a list and a map that grow |
+| `shop.puck` | the prices of items and what stands on each place of the shelves | `Maps.Map(K, V)` with an enum and a struct for keys, a walk in the order in which they came |
 | `fleets.puck` | ships with crews of their own, whose names lead to nobody in another crew | a population in a member of another |

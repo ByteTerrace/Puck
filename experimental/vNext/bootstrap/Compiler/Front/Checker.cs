@@ -433,7 +433,7 @@ public sealed partial class Checker {
             module.Inputs[i] = new Variable(module.Inputs[i].Name, AsksFor(type) ?? Ty.Unknown, VariableKind.Input, module.Inputs[i].Span, i);
         }
         foreach (var name in module.Declarations.Keys) {
-            if (AnyOf(module.Declarations[name]) is { } any) {
+            if (AnyOf(module.Declarations[name]) is { Count: > 0 } any) {
                 if (OpenStruct(name, module.Declarations[name], any) is Ty.Record open) module.Structs[name] = open;
                 continue;
             }
@@ -637,7 +637,7 @@ public sealed partial class Checker {
                         }, Stand(s.Span, ""));
                     }
                 } else if (s.Declared is { } n && !Taken(s.TextOf(n), n.Span) && Declare(s.TextOf(n), What.Function, n.Span)) {
-                    if (AnyOf(s) is { } any) {
+                    if (AnyOf(s) is { Count: > 0 } any) {
                         OpenFunction(s, s.TextOf(n), any);
                         break;
                     }
@@ -663,7 +663,7 @@ public sealed partial class Checker {
         if (ChosenBy(name) is { } version) {
             return version;
         }
-        if (leftOpen is var (letter, stands) && letter == name) {
+        if (LeftOpen(name) is { } stands) {
             return stands;
         }
         if (types.TryGetValue(name, out var made)) {
@@ -672,13 +672,8 @@ public sealed partial class Checker {
         if (!module.Declarations.TryGetValue(name, out var s)) {
             return null;
         }
-        if (AnyOf(s) is { } any) {
-            var example = $"{name}({leftOpen?.Name ?? "u32"})";
-            Error("T040", use, new($"Struct `{name}` needs a type") {
-                Note = $"It leaves `{any}` open, and `{name}(u32)` is the struct for `u32`.",
-                Help = $"Write the type in parentheses, as in `{example}`.",
-            }, Stand(use, example));
-            return Ty.Unknown;
+        if (AnyOf(s) is { Count: > 0 } any) {
+            return Ungiven(use, name, any);
         }
         if (LanesOfStruct(name, s) is { } laned) {
             var first = $"{name}({laned.Counts[0]})";
@@ -696,7 +691,7 @@ public sealed partial class Checker {
         }
         // The declaration stands outside the function or struct that names it.
         var saved = leftOpen;
-        leftOpen = null;
+        leftOpen = [];
         made = s.Kind == SyntaxKind.Struct ? Struct(s, name) : Numbered(s, name);
         leftOpen = saved;
         making.Remove(name);
@@ -712,7 +707,7 @@ public sealed partial class Checker {
                 continue;
             }
             var type = InState(m, name);
-            if (type is Ty.Population && (leftOpen is not null || s.Child(SyntaxKind.Where) is not null)) {
+            if (type is Ty.Population && (leftOpen.Count > 0 || s.Child(SyntaxKind.Where) is not null)) {
                 Error("T048", m.Nodes[0].Span, new("A struct that leaves something open cannot hold a population") { Help = "Declare one struct for each kind of member." }, Stand(m.Nodes[0].Span, "u32"));
                 type = Ty.Unknown;
             }
@@ -1007,7 +1002,7 @@ public sealed partial class Checker {
     /// <summary>Validates exported types, state, constants, and functions, requiring referenced types to be exported too.</summary>
     void Exports() {
         foreach (var (name, s) in module.Declarations.Where(d => d.Value.Exported)) {
-            if (AnyOf(s) is { } any) {
+            if (AnyOf(s) is { Count: > 0 } any) {
                 if (OpenStruct(name, s, any) is Ty.Record open) {
                     foreach (var (m, node) in open.Members.Zip(s.All(SyntaxKind.Member).Where(m => m.Nodes.Count > 0))) {
                         Rests(m.Type, node.Nodes[0].Span, $"member `{name}.{m.Name}`");
@@ -1087,7 +1082,7 @@ public sealed partial class Checker {
         while (type is Ty.Array or Ty.Table or Ty.View or Ty.Maybe or Ty.Enum { Optional: true }) {
             type = type switch { Ty.Enum e => e.Some.Of!, Ty.Array a => a.Element, Ty.Table t => t.Element, Ty.View v => v.Element, _ => ((Ty.Maybe)type).Of };
         }
-        if (type is Ty.Record { Of: { } given }) {
+        foreach (var given in type is Ty.Record all ? all.Of : []) {
             Rests(given, span, what);
         }
         var name = type switch { Ty.Record { Home: "" } r => r.Name, Ty.Enum { Home: "" } e => e.Name, _ => null };
@@ -1148,7 +1143,7 @@ public sealed partial class Checker {
     /// <summary>Parses a function's parameters and return type and registers it in the module.</summary>
     void Header(FunctionSymbol f) {
         var around = leftOpen;
-        leftOpen = f.Any is { } any ? (any, OpenOf(f.Syntax, any)) : f.Test is null ? null : leftOpen;
+        leftOpen = f.Any.Count > 0 ? Named(f.Any) : f.Test is null ? [] : leftOpen;
         foreach (var p in f.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []) {
             if (p.Token(TokenKind.Name) is { } n && p.Nodes.Count > 0) {
                 var type = Asker(f, p) ?? Behaving(p.Nodes[^1], f) ?? Crowded(p.Nodes[^1]) ?? Viewed(p.Nodes[^1], true) ?? (p.Nodes[^1].Kind == SyntaxKind.ReferenceType ? Reference(p.Nodes[^1]) : p.Nodes[^1] is { Kind: SyntaxKind.NamedType } m && !module.Declarations.ContainsKey(m.Text) && module.Imports.Contains(m.Text) ? Asked(m) : Type(p.Nodes[^1]));
@@ -1596,7 +1591,7 @@ public sealed partial class Checker {
             }, Stand(s.Span, "u32"));
             return Ty.Unknown;
         }
-        if (s.Token(TokenKind.OpenParen) is not null && s.Nodes is [_] && !Beside.Contains(name)) {
+        if (s.Token(TokenKind.OpenParen) is not null && s.Nodes.Count > 0 && !Beside.Contains(name)) {
             return LanedType(s, n, name);
         }
         if (s.Token(TokenKind.OpenParen) is not null && s.Nodes is [var beside]) {
@@ -1620,7 +1615,7 @@ public sealed partial class Checker {
                 return Ty.Unknown;
             }
             Noted(member.Span, name, s.TextOf(member), null, Uses.Types);
-            if (face.Type(s.TextOf(member)) is Ty.Record { Of: Ty.Open }) return Ungiven(s);
+            if (face.Type(s.TextOf(member)) is Ty.Record { Of: [Ty.Open, ..] left }) return Ungiven(s.Span, s.Text, left);
             return face.Type(s.TextOf(member)) ?? NotAType(face, s, s.TextOf(member)) ?? NotExported(face, s.TextOf(member), member.Span, "type", Stand(s.Span, "ptr")).Type;
         }
         if (Plains.TryGetValue(name, out var plain)) {
@@ -2105,7 +2100,7 @@ public sealed partial class Checker {
         Ty.View v => $"stack([{v.Element}; {v.Count ?? 1}])",
         Ty.Ref r => $"&{r.Target}(null)",
         // The place that takes it says the type that is left open.
-        Ty.Record r => $"{r with { Of = null }}({string.Join(", ", r.Members.Where(m => m.Start is null && !m.Type.Begins).Select(m => $"{m.Name} = {Zero(m.Type)}"))})",
+        Ty.Record r => $"{r with { Of = [] }}({string.Join(", ", r.Members.Where(m => m.Start is null && !m.Type.Begins).Select(m => $"{m.Name} = {Zero(m.Type)}"))})",
         _ => "0",
     };
 
@@ -2406,7 +2401,7 @@ public sealed partial class Checker {
             }
         }
         // Shader and generic bodies travel to callers and need no separate ABI signature here.
-        if (f.Effect == Effect.Gpu && f.OutsideGpu is null || f.Of is not null || f.Any is not null) {
+        if (f.Effect == Effect.Gpu && f.OutsideGpu is null || f.Of is not null || f.Any.Count > 0) {
             return;
         }
         // Skip export checks when the body failed checking and its effect is unknown.

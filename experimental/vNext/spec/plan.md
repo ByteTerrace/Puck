@@ -304,8 +304,8 @@ the plan. The world then stops after its last completed tick. The other worlds o
 - **Nobody reads the state in between.** All worlds of an instant seal their input before any of them ticks, saves copy the arenas between two
   instants, and a frame reads only what a completed tick published. Chain, state hash and tick number change after the code of the tick has run.
 - **Other worlds.** A fault can follow from a proof that does not hold. The code may then have written to the state of another world. After each
-  fault the node therefore checks and restores the arena of every world. It logs `NOD31` for each one that had changed. A write to memory
-  outside of the arenas, or one without a fault, is not noticed.
+  fault the node therefore checks and restores the arena of every world, once all worlds of the instant have ended their ticks. It logs `NOD31` for each
+  one that had changed. A write to memory outside of the arenas, one without a fault, or one to a world that ticked at the same time, is not noticed.
 
 **Going on.** Every edit that the node takes lets the stopped worlds try the failed tick again, because the cause may lie in another world. A world
 whose plan changed tries at the next instant, migrated from its last completed tick. A world with the same plan tries once all worlds with a new plan

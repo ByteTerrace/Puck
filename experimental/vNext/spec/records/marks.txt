@@ -3,8 +3,8 @@
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, `divide` lines the bits of all quotients/divisions,
 # at relative source offsets, one after the other where several stand at one offset.
-world marks, code a366c1dc61574cc0e4172ec9ad033a01c58fff7b82a7508e0f77d7d7efed9401
-machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
+world marks, code 184b8237c66f01b24a204af8d84cbbbcb24086832d23c03036840ee693456ca4
+machine AMD Custom CPU 1772, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Bits.prefix_xor 1.00 a tick, 600 calls (marks)
   18 × 312
@@ -134,15 +134,15 @@ Identities.world_id 0.00 a tick, 1 calls ()
 Integers.align_down'u64 9.04 a tick, 5426 calls (x, to) written to
   7, 8 × 3005
   127, 64 × 2405
+  140312223686880, 4096 × 2
   15, 16 × 2
   1743, 8 × 2
-  1879335669984, 4096 × 2
   599, 8 × 2
-  1879268524032, 4096 × 1
-  1879268532544, 4096 × 1
-  1879335632896, 4096 × 1
-  1879335674239, 16 × 1
-  1879339827200, 4096 × 1
+  140310659194880, 4096 × 1
+  140310726307840, 4096 × 1
+  140310726316352, 4096 × 1
+  140312223649792, 4096 × 1
+  140312223691135, 16 × 1
   37088, 4096 × 1
   41183, 4096 × 1
   8255, 4096 × 1
@@ -152,12 +152,12 @@ Integers.align_up'u64 0.21 a tick, 127 calls (x, to) written to
   144, 8 × 2
   20, 8 × 2
   48, 8 × 2
-  1879268532496, 4096 × 1
-  1879268535764, 4096 × 1
-  1879335669984, 4096 × 1
-  1879335671896, 4096 × 1
-  1879335674240, 4096 × 1
-  1879339835392, 4096 × 1
+  140310659203072, 4096 × 1
+  140310726316304, 4096 × 1
+  140310726319572, 4096 × 1
+  140312223686880, 4096 × 1
+  140312223688792, 4096 × 1
+  140312223691136, 4096 × 1
   216, 8 × 1
   37088, 64 × 1
   39000, 4096 × 1
