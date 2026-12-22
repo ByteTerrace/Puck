@@ -1,0 +1,11 @@
+// A world with a key runs on for a while after each question, and not for none.
+module Dungeon
+state { cleared: u32 = 0 }
+export fn clear(self: &State, who: asker in 0..8, party: u32) { self.cleared = sat(self.cleared + 1) }
+// says W016 placeholder
+world dungeon by party for 0 seconds {
+  rate 60
+  Dungeon()
+  export clear = Dungeon.clear
+  budget { cpu 8 KiB, gpu 1 MiB }
+}

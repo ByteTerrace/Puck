@@ -224,6 +224,7 @@ public static class Composer {
             }) {
             Asks = asks.Select(a => new Ask(a.Name, Keep(Carried(a.Record, "question")), Keep(Carried(a.Record, "answer")), (uint)block.Locate(AskKey(a.Name)).Offset, (uint)a.Places, RecordStride(a.Record), CarriedAt(a.Record, "question"), CarriedAt(a.Record, "answer"), a.New, a.Key.At, a.Key.Bytes, $"{a.World}.{a.Export}")).ToArray(),
             Answers = answers.Select(Answering).ToArray(),
+            Rest = world.Rest,
         };
         Answer Answering(AnswerSymbol a) {
             var (at, rows) = block.Locate($"answer_{a.Name}");

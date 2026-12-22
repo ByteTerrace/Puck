@@ -51,6 +51,7 @@ struct Generation {
   arena: u32       // Arena size in bytes; the presentation region follows immediately.
   present: u32     // Presentation block size in bytes.
   rate: u32        // Tick rate in ticks per second.
+  rest: u32        // Seconds of play after the last question until a world with a key [rests].
   bytes: Piece     // The plan, open until the generation is released.
   around: u32 in 0..2  // Index (0 or 1) in World.around of what its plan runs with.
   number: u64      // Monotonic generation number starting at 1.
@@ -305,8 +306,6 @@ const follow_every: u64 = 5000000
 // frames of the launcher and the node below a tick take well under a quarter of that. A tick's helpers get as much.
 const world_stack: u64 = 786432
 const helper_stack: u64 = 1048576
-// How long (ns of play) nobody asks a world with a key until it rests. The next save then sends it to sleep.
-const rest_after: u64 = 10000000000
 // Interval between periodic saves (ns): the most play that a crash can cost.
 const save_every: u64 = 60000000000
 // Healthy uptime (ns) required before calling ready when every boot world lacks a valid save (`spec/release.md` §4).
@@ -739,6 +738,7 @@ positional fn assemble(
   g.arena = p.arena
   g.present = p.present
   g.rate = p.rate
+  g.rest = p.rest
   let need = wrap(PresentSlots.region_bytes(count = g.present) + g.arena + States.room(arena = g.arena))
   if not take(host, &node, .worlds, &g.memory, need) { return .room }
   Bytes.fill(to = ptr(g.memory.at), value = 0, count = need)
@@ -1870,11 +1870,14 @@ positional fn finished(node: &State, w: &World) {
 // How many ticks w, which has a key, has had since the last question to it.
 positional fn quiet(w: &World) -> u64 { return if w.keyed then sat(w.tick - w.heard) else 0 }
 
-// Returns true if w has a key and nobody has asked it for a while. While it waits for an answer itself, it goes on: a world
+// Returns true if w has a key and nobody has asked it for as long as its plan says. The next save then sends it to sleep.
+// While it waits for an answer itself, it goes on: a world
 // that is not there loses its row, and would ask the same again. This depends on its ticks alone, so every run of a seed
 // lets it rest at the same one.
 positional fn rests(w: &World) -> bool {
-  return time_of(w.quiet(), w.rate_of()) >= rest_after and not w.is_asking()
+  let ticks = w.quiet()
+  let after = wrap(u64(w.generations[w.current].rest) * 1000000000)
+  return ticks != 0 and time_of(ticks, w.rate_of()) >= after and not w.is_asking()
 }
 
 // Lets w go on where it was, now that there is a question for it.

@@ -2025,6 +2025,11 @@ positional fn plan(p: &Parser) {
   if not is_node and p.word == "by" {
     p.take()
     p.name("the parameter that is the world's key", "id")
+    // How long one of them runs on that nobody asks: `for 60 seconds`.
+    if p.accept_word("for") {
+      p.need_as(.Number, "60")
+      if not p.accept_word("second") { p.need_word("seconds") }
+    }
   }
   p.need(.OpenBrace)
   while p.goes_on() and not p.starts_top() bound Views.most {

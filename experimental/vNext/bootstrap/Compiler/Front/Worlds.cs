@@ -33,6 +33,12 @@ public sealed class WorldSymbol(string name, Syntax syntax) {
     public Syntax Syntax { get; } = syntax;
     public Source Source => Syntax.Tree.Source;
     public uint Rate { get; set; } = 60;
+    /// <summary>For how many seconds of play a world with a key runs on after the last question to it, or 0 for a world without one.</summary>
+    /// <remarks>
+    /// Without a word about it, one interval between the saves of the node. The save after that gives the memory back, so a world that nobody asks holds it
+    /// for one to two minutes, and the 4,096 places of a node are enough for 34 new keys a second. Only its author can say that its own play may stop sooner.
+    /// </remarks>
+    public uint Rest { get; set; }
     public List<SeatSymbol> Seats { get; } = [];
     public List<PortSymbol> Ports { get; } = [];
     public List<ExportSymbol> Exports { get; } = [];
@@ -100,6 +106,7 @@ public sealed partial class WorldChecker {
 
     void World() {
         Rate();
+        Rests();
         foreach (var s in syntax.All(SyntaxKind.Seat)) {
             if (s.Token(TokenKind.Name, 1) is { } n && Declare(s.TextOf(n), "a seat", n.Span)) {
                 var type = Given(s.TextOf(n), s);
@@ -146,6 +153,17 @@ public sealed partial class WorldChecker {
             return;
         }
         world.Rate = rate;
+    }
+
+    void Rests() {
+        if (ByOf(syntax) is null) return;
+        world.Rest = 60;
+        if (syntax.Token(TokenKind.Number) is not { } n) return;
+        if (uint.TryParse(syntax.TextOf(n), NumberStyles.None, CultureInfo.InvariantCulture, out var rest) && rest > 0) {
+            world.Rest = rest;
+        } else if (!Told(n.Span)) {
+            Error("W016", n.Span, new($"`{world.Name}` cannot run on for `{syntax.TextOf(n)}` seconds") { Note = "It rests once nobody has asked it for so long, and goes on with the next question.", Help = $"Use a whole number from `1` to `{uint.MaxValue}`." }, Stand(n.Span, "1"));
+        }
     }
 
     /// <summary>Returns the type of the first input, not an owner input, that a seat or port of a world is bound to, or null if none is known.</summary>
