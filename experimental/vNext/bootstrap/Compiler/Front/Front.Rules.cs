@@ -29,7 +29,7 @@ public static unsafe partial class Front {
         fixed (byte* at = bytes) {
             var made = ((delegate* unmanaged<nint, uint, nint, nint>)read)((nint)at, (uint)(bytes?.Length ?? 0), system);
             if (made == 0) throw new InvalidOperationException("the system gave no memory for rules");
-            return At(term, made, 0) != null ? made : throw new InvalidOperationException($"a mistake in {(text is null ? "src/compiler/rules.puck" : $"the rule `{text}`")}");
+            return At(term, made, 0) != null ? made : throw new FormatException($"cannot read {(text is null ? "src/compiler/rules.puck" : $"`{text}`")}");
         }
     }
 

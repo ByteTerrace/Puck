@@ -20,10 +20,10 @@ static class UsedPieces {
 
     /// <summary>What <see cref="Flat"/> keeps of an operation, to say and to time a piece.</summary>
     /// <param name="With">The instructions that the selector makes one of together with <paramref name="Of"/> (<see cref="X64.Selector.Fused"/>), in their order.</param>
-    sealed record Operation(Instr Of, Function In, IReadOnlyList<Instr> With);
+    internal sealed record Operation(Instr Of, Function In, IReadOnlyList<Instr> With);
 
     static string N(double n) => n.ToString("N0", CultureInfo.InvariantCulture);
-    static string Few(double n) => n switch { 0 => "0", < 0.05 => "<0.1", < 100 => n.ToString("0.0", CultureInfo.InvariantCulture), _ => N(n) };
+    internal static string Few(double n) => n switch { 0 => "0", < 0.05 => "<0.1", < 100 => n.ToString("0.0", CultureInfo.InvariantCulture), _ => N(n) };
 
     public static IReadOnlyList<Diagnostic> Say(IReadOnlyList<IReadOnlyList<Source>> programs, IReadOnlyList<Source> standard, string? home, int most, Action<string> say) {
         var (roots, worlds, silent) = (new List<Root>(), new List<string>(), new List<string>());
@@ -275,7 +275,7 @@ static class UsedPieces {
     // ---- one piece, as text and alone
 
     /// <summary>The piece as a formula, with its operands named in the order of their first use.</summary>
-    static string Text(List<Operation> of) {
+    internal static string Text(List<Operation> of) {
         var with = of.ToDictionary<Operation, Instr, IReadOnlyList<Instr>>(o => o.Of, o => o.With, ReferenceEqualityComparer.Instance);
         var made = of.SelectMany(o => o.Of.Defines.Select((d, k) => (d.Name, Value: (o.Of, k)))).ToDictionary(x => x.Name, x => x.Value, StringComparer.Ordinal);
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -359,6 +359,14 @@ static class UsedPieces {
         Function Made(IEnumerable<Instr> instructions, List<Value> results) => new("piece", parameters.Select(_ => (Binding?)null).ToArray(), results.Select(r => r.Type).ToArray(), results.Select(_ => (Binding?)null).ToArray(), f.Effect, Stage.None, null,
             new Region(parameters.ToArray(), instructions.Append(new Return(results.ToArray())).ToArray()), Seq<int>.Empty);
         return (Made([.. before, .. body, .. after], results), Made(nothing, same));
+    }
+
+    /// <summary>What a piece costs from its operands to its result, and the instructions of a function that is nothing but the piece.</summary>
+    internal static (double Cycles, List<string> Listing) Priced(List<Operation> of, X64.Tier tier, X64.Core core) {
+        var (f, none) = Alone(of);
+        var code = X64.Linker.Compile(new Module("Piece", Seq<PushBlock>.Empty, new[] { f }), ["piece"], false, tier: tier);
+        var placed = code.Function("piece");
+        return (Math.Max(0, Cycles(f, tier, core, out _) - Cycles(none, tier, core, out _)), [.. X64.Instruction.All(code.Text, placed.Offset, placed.Offset + placed.Size).Select(i => X64.Listing.Text(i, code.Text, placed.Offset))]);
     }
 
     /// <summary>The usual cycles of <paramref name="f"/> on <paramref name="core"/>.</summary>

@@ -202,7 +202,7 @@ export fn find(rules: ptr, nodes: ptr, count: u32, at: ptr) -> u32 {
   if not Rules.find(terms = terms, rule = 0, nodes = code, root = 0, found = &found) { return 0 }
   let places = view_from_pointer(&[u32], at, Rules.most)
   for k in 0..Rules.most { places[k] = found.at[k] }
-  return min(whole.size, Rules.most + 1) - 1
+  return clamp(whole.size, 1, Rules.most) - 1
 }
 
 // Ends what could not be made whole.

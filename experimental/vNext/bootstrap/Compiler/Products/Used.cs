@@ -164,15 +164,15 @@ public sealed partial class ReferencePages {
     }
 
     /// <summary>Says what was counted and what was not.</summary>
-    void SayHow(Often often, long unknown, Action<string> say) {
+    void SayHow(Often often, long unknown, Action<string> say, string by = "Ranked by how often all uses of one thing run together") {
         if (often.Reads) {
-            say("Ranked by how often all uses of one thing run together in one job of the compiler: its modules in Puck read and format each file of the library once. Counted in the interpreter.");
+            say($"{by} in one job of the compiler: its modules in Puck read and format each file of the library once. Counted in the interpreter.");
             if (unknown > 0) say($"Nobody counted {N(unknown)} uses, in what the compiler does in other jobs.");
             return;
         }
         var ticks = Often.Ticks;
         say(often.Worlds.Count == 0 ? "No world among these programs played, so nobody counted how often anything runs."
-            : $"Ranked by how often all uses of one thing run together in a tick: {N(often.Worlds.Count)} {(often.Worlds.Count == 1 ? "world" : "worlds")} played {ticks} ticks{(often.Worlds.Count == 1 ? "" : " each")}, alone, from the beginning and without input, and the runs of all are added ({string.Join(", ", often.Worlds.Order(StringComparer.Ordinal))}).");
+            : $"{by} in a tick: {N(often.Worlds.Count)} {(often.Worlds.Count == 1 ? "world" : "worlds")} played {ticks} ticks{(often.Worlds.Count == 1 ? "" : " each")}, alone, from the beginning and without input, and the runs of all are added ({string.Join(", ", often.Worlds.Order(StringComparer.Ordinal))}).");
         if (often.Node.Count > 0) say($"\"{TheNode}\" is what the node called of the library while it ran them, by `{CallRecords.Folder}`.{(often.Changed.Count > 0 ? $" What {N(often.Changed.Count)} of those functions did inside is left out, since they changed after that: {string.Join(", ", often.Changed.Take(4))}{(often.Changed.Count > 4 ? ", ..." : "")}." : "")}");
         foreach (var why in often.Silent) say($"Did not play: {why}");
         if (unknown > 0 && often.Worlds.Count > 0) say($"Nobody counted {N(unknown)} uses: those in shaders, in what a frame works out, and in the code of the node and the launcher. A dash says that this is so of all uses of one thing.");
