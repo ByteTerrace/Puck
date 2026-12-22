@@ -288,8 +288,11 @@ positional fn worth(w: &Work, v: u32) -> u64 {
 // Finds a place for the value `v`, when all that begin before it have theirs.
 positional fn place(w: &Work, v: u32) {
   let own = w.life(v)
-  // No call leaves a vector register as it was.
-  var allowed = w.allowed & w.value(v).shape.registers() & (if own.calls then preserved else usable)
+  // Only values are held to the registers that are allowed: a step cannot do without the one it works in. No call leaves a
+  // vector register as it was.
+  var allowed = (if v >= w.temps then usable else w.allowed)
+      & w.value(v).shape.registers()
+      & (if own.calls then preserved else usable)
   each_link(w = &w, v = v, tie = .apart, do = (other) { allowed = allowed & ~w.value(other).own })
   let open = allowed & ~w.over(w.taken, v)
   var best: u32 = 0
