@@ -22,9 +22,9 @@ export fn find_index(items: [T], predicate: fn(it: T) -> bool) -> u32? where T i
 }
 
 property(of: [T], one: T) {
-  let at = find_index(items = of, predicate = (it) { it == one }) else { return not contains(items = of, value = one) }
+  let at = find_index(items = of, predicate = (it) { it == one }) else { return all(for it in of { it != one }) }
   of[at] == one
-  not contains(items = of[0..at], value = one)
+  all(for it in of[0..at] { it != one })
 }
 
 /// Of elements that stand with all that the rule picks first, returns how many it picks: in a sorted view, the place
@@ -54,11 +54,20 @@ export fn find(items: [T], predicate: fn(it: T) -> bool) -> T? where T in any {
   return none
 }
 
+property(of: [u32]) {
+  let at = find_index(items = of, predicate = (it) { it % 4 == 1 }) else {
+    return find(items = of, predicate = (it) { it % 4 == 1 }) == none
+  }
+  find(items = of, predicate = (it) { it % 4 == 1 }) == of[at]
+}
+
 /// Returns whether one of the elements is [value].
 export fn contains(items: [T], value: T) -> bool where T in any {
   for it in items { if it == value { return true } }
   return false
 }
+
+property(of: [T], one: T) { contains(items = of, value = one) == any(for it in of { it == one }) }
 
 /// Of the elements that the rule [predicate] picks, returns the one that comes before all others by the rule [less], or
 /// `none` if it picks none. Of equals it is the first.
@@ -75,17 +84,14 @@ export fn min_where(items: [T], predicate: fn(it: T) -> bool, less: fn(a: T, b: 
   return found
 }
 
+// Ranked by their rest alone many are equal, and the first of them is the one.
 property(of: [u32]) {
-  let least = min_where(items = of, predicate = (it) { it % 3 != 0 }, less = (a, b) { a < b }) else {
+  let found = min_where(items = of, predicate = (it) { it % 3 != 0 }, less = (a, b) { a % 4 < b % 4 }) else {
     return all(for it in of { it % 3 == 0 })
   }
-  min(for it in of where it % 3 != 0) == least
+  let least = min(for it in of where it % 3 != 0 { it % 4 }) else { return false }
+  find(items = of, predicate = (it) { it % 3 != 0 and it % 4 == least }) == found
 }
-
-// Of equals the first is taken: these are ranked by their tens.
-const ranked: [u8; 4] = [31, 22, 23, 14]
-
-example { min_where(items = ranked, predicate = (it) { it >= 20 }, less = (a, b) { a / 10 < b / 10 }) == 22 }
 
 /// Turns the order of the elements around.
 export fn reverse(items: &[T]) where T in any {
@@ -126,6 +132,20 @@ property(of: [T], seed: u32x2) {
   for i in 0..n { mixed[i] = of[i] }
   shuffle(items = mixed[0..n], seed = seed)
   for one in of[0..n] { count(for it in mixed[0..n] where it == one) == count(for it in of[0..n] where it == one) }
+}
+
+// Of 1,200 shuffles of three things each of the six orders comes about 200 times. Half as often again would be eight
+// times the usual deviation.
+property(seed: u32) {
+  let orders = stack([u32; 6])
+  for draw in 0..1200 {
+    let mixed = stack([u32; 3])
+    for i in 0..3 { mixed[i] = i }
+    shuffle(items = mixed[0..3], seed = (seed, draw))
+    let order = min(mixed[0], 2) * 2 + (if mixed[1] < mixed[2] then 0 else 1)
+    orders[order] = wrap(orders[order] + 1)
+  }
+  all(for times in orders { times > 100 and times < 300 })
 }
 
 // ---- A list that grows
@@ -236,48 +256,80 @@ export fn move_into(of: &List(T), room: &[T]) -> bool where T in any {
   return true
 }
 
-// What goes in comes out of the end in turn, and what does not fit changes nothing.
-property(all: [u32]) {
+// A list does what a plain sequence does. Each of 64 changes is drawn from [seed], and what must come of it is worked
+// out beside it, one place at a time, from what stood there before.
+property(seed: u32x2) {
+  let rooms = stack([u32; 16])
+  var room: u32 in 0..=8 = 0
   let list = stack(List(u32))
-  list.items = stack([u32; 8])
-  for i in 0..length(all) { list.push(all[i]) == (i < 8) }
-  let pushed = min(length(all), 8)
-  list.used() == all[0..pushed]
-  for k in 0..pushed { list.pop() == all[pushed - 1 - k] }
-  list.pop() == none
-}
-
-// Taking an element away in place keeps the order of the others, and putting it back where it was gives the same list.
-property(all: [u32], at: u32 in 0..8) {
-  let list = stack(List(u32))
-  list.items = stack([u32; 8])
-  let some = all[0..min(length(all), 8)]
-  list.push_all(some)
-  let gone = list.remove_at(at) else { return at >= length(some) }
-  if at >= length(some) { return false }
-  some[at] == gone
-  for i in u64(at) + 1..length(some) { list.get(u32(i - 1)) == some[i] }
-  list.insert(index = at, item = gone)
-  list.used() == some
-}
-
-const counted: [u16; 6] = [for i in 0..6 { i }]
-const kept: [u16; 2] = [2, 60]
-
-example {
-  let list = stack(List(u16))
-  list.items = stack([u16; 4])
-  list.push_all(counted[0..3])
-  not list.push_all(counted[3..5])
-  list.swap_remove(0) == 0
-  list.set(index = 1, item = 60)
-  not list.set(index = 2, item = 1)
-  list.used() == kept
-
-  // It grows into larger room, and the old room is free.
-  list.move_into(stack([u16; 16]))
-  list.push_all(counted)
-  list.get(7) == 5
-  list.clear()
-  list.get(0) == none
+  list.items = rooms[0..8]
+  let before = stack([u32; 8])
+  let want = stack([u32; 8])
+  let more = stack([u32; 3])
+  let nothing = greatest(u32)  // no item is as large
+  for step in 0..64 {
+    let draw = Chance.philox(counter = (step, 0, 0, 0), key = seed)
+    let n = min(list.count, 8)
+    for i in 0..8 {
+      before[i] = list.items[i] else 0
+      want[i] = before[i]
+    }
+    let at = draw.y % 9
+    let item = draw.z >> 1
+    let there = if at < n then before[at] else nothing
+    let last = if n > 0 then before[n - 1] else nothing
+    var count = n
+    let kind = draw.x % 8
+    if kind == 0 {
+      list.push(item) == (n < 8)
+      if n < 8 {
+        want[n] = item
+        count = n + 1
+      }
+    } else if kind == 1 {
+      for i in 0..3 { more[i] = wrap(item + i) }
+      let k = draw.w % 4
+      list.push_all(more[0..k]) == (n + k <= 8)
+      if n + k <= 8 {
+        for i in 0..k { want[n + i] = more[i] }
+        count = n + k
+      }
+    } else if kind == 2 {
+      list.insert(index = at, item = item) == (at <= n and n < 8)
+      if at <= n and n < 8 {
+        for i in 0..8 { if i > at { want[i] = before[i - 1] } }
+        want[at] = item
+        count = n + 1
+      }
+    } else if kind == 3 {
+      (list.pop() else nothing) == last
+      if n > 0 { count = n - 1 }
+    } else if kind == 4 {
+      (list.remove_at(at) else nothing) == there
+      if at < n {
+        for i in at..7 { want[i] = before[i + 1] }
+        count = n - 1
+      }
+    } else if kind == 5 {
+      (list.swap_remove(at) else nothing) == there
+      if at < n {
+        want[at] = before[n - 1]
+        count = n - 1
+      }
+    } else if kind == 6 {
+      list.set(index = at, item = item) == (at < n)
+      if at < n { want[at] = item }
+    } else if item % 4 == 0 {
+      list.clear()
+      count = 0
+    } else {
+      // Room for one element less than it holds is too little, and changes nothing.
+      room = 8 - room
+      if n > 0 { not list.move_into(rooms[room..room + n - 1]) }
+      list.move_into(rooms[room..room + 8])
+      for i in 0..8 { rooms[8 - room + i] = item }
+    }
+    list.used() == want[0..count]
+    for i in 0..9 { (list.get(i) else nothing) == (if i < count then want[i] else nothing) }
+  }
 }

@@ -285,7 +285,7 @@ static partial class Planting {
         }
         foreach (var c in all ? cases.Where(c => c.How is End.Undecided or End.Passed) : []) {
             var (line, column) = at.Position(c.Mistake.At.Start);
-            log($"{at.Path}:{line}:{column}: {c.Mistake.Said} in `{c.Name}` {(c.How == End.Passed ? $"shows only for inputs that each `every` passes over, such as {c.Shown}" : c.Hidden ? "is not noticed, and no input can be drawn to show it" : "shows no difference on any input tried")}");
+            log($"{at.Path}:{line}:{column}: {c.Mistake.Said} in `{c.Name}` {(c.How == End.Passed ? $"shows only for inputs that each `property` passes over, such as {c.Shown}" : c.Hidden ? "is not noticed, and no input can be drawn to show it" : "shows no difference on any input tried")}");
         }
         // What a constant asks is reached with it, even if no mistake there changes the constant.
         var named = new HashSet<string>(StringComparer.Ordinal);

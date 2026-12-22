@@ -7,9 +7,8 @@ const halves: [u64; 6] = [for k in 0..6 { all / ((1 << (1 << k)) | 1) }]
 /// Returns a 64-bit mask selecting alternating blocks of 2^k bits starting at bit 0, for [block_log2] in `0..=5`.
 export fn alternating_mask(block_log2: u32 in 0..=5) -> u64 { return halves[block_log2] }
 
-example {
-  alternating_mask(block_log2 = 2) == 0x0F0F0F0F0F0F0F0F
-  alternating_mask(block_log2 = 5) == 0xFFFFFFFF
+property(block_log2: u32 in 0..=5, i: u32 in 0..64) {
+  ((alternating_mask(block_log2 = block_log2) >> i) & 1 == 1) == ((i >> block_log2) % 2 == 0)
 }
 
 const thirds: [u64; 6] = [for k in 0..6 {
@@ -21,9 +20,8 @@ const thirds: [u64; 6] = [for k in 0..6 {
 /// Returns a 64-bit mask selecting every third block of 2^k bits starting at bit 0, for [block_log2] in `0..=5`.
 export fn every_third_mask(block_log2: u32 in 0..=5) -> u64 { return thirds[block_log2] }
 
-example {
-  every_third_mask(block_log2 = 0) == 0x9249249249249249
-  every_third_mask(block_log2 = 4) == 0xFFFF00000000FFFF
+property(block_log2: u32 in 0..=5, i: u32 in 0..64) {
+  ((every_third_mask(block_log2 = block_log2) >> i) & 1 == 1) == ((i >> block_log2) % 3 == 0)
 }
 
 const evens: u64 = alternating_mask(block_log2 = 0)          // bits 0, 2, 4, ..., 62
@@ -32,7 +30,7 @@ const each_third: u64 = every_third_mask(block_log2 = 0) >> 3  // bits 0, 3, 6, 
 /// Spreads the 32 bits of [x] into the even bits of a `u64`.
 export fn spread2(x: u32) -> u64 { return deposit(u64(x), evens) }
 
-example { spread2(x = 7) == 21 }
+property(x: u32, i: u32 in 0..32) { (spread2(x = x) >> (2 * i)) & 1 == (u64(x) >> i) & 1 }
 
 /// Packs the even bits of [x] into a `u32`, reversing [spread2].
 export fn gather2(x: u64) -> u32 { return u32(extract(x, evens)) }
@@ -71,7 +69,7 @@ property(x: u64, mask: u64) { extract(x, mask) == extracted(x = x, mask = mask) 
 /// Spreads the low 21 bits of [x] into bits 0, 3, ..., 60 of a `u64`, discarding upper bits.
 export fn spread3(x: u32) -> u64 in 0..=each_third { return deposit(u64(x), each_third) }
 
-example { spread3(x = 7) == 73 and spread3(x = 0x200000) == 0 }
+property(x: u32, i: u32 in 0..21) { (spread3(x = x) >> (3 * i)) & 1 == (u64(x) >> i) & 1 }
 
 /// Packs bits 0, 3, ..., 60 of [x] into the low 21 bits of a `u32`, reversing [spread3].
 export fn gather3(x: u64) -> u32 in 0..1 << 21 { return u32(extract(x, each_third)) }
@@ -105,8 +103,6 @@ property(count: u32 in 0..=bits(T)) {
   let mask: T = low_mask(count = count)
   popcount(mask) == count and mask & wrap(mask + 1) == 0
 }
-
-example { low_mask(count = 5) == 31u8 }
 
 // Gallery model, not recorded: the first so many of the 64 cells of a grid are kept in a mask while a game searches
 // (worlds/gallery/game-station.md:620).
