@@ -699,6 +699,11 @@ public sealed partial class Checker {
             foreach (var size in sizes.Skip(1).Reverse()) element = new Ty.Array(element, size);
             return new(new Ty.View(element, false), new SymbolAddress(table.Name), Number(sizes[0]), null);
         }
+        // In a constant a table of bytes is the text that it holds.
+        if (where == Where.Constant && table.Element == PType.Of(Kind.U8)) {
+            byte[] bytes = [.. table.Values.Select(b => (byte)b)];
+            if (System.Text.Encoding.UTF8.GetString(bytes) is var text && System.Text.Encoding.UTF8.GetBytes(text).AsSpan().SequenceEqual(bytes)) return new(new Ty.View(element, false), Text(text), Number(bytes.Length), null);
+        }
         return new(new Ty.View(element, false), new SymbolAddress(table.Name), Number(table.Values.Count), null);
     }
 

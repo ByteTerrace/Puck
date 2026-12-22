@@ -35,12 +35,15 @@ public sealed partial class Checker {
                 Help = f.Op == "count" ? "Put the test after `where`." : "Write the test in a block, as in `all(for d in depths { d > 0 })`.",
             }, Stand(f.Body.Span, ""));
         }
-        var (outer, ahead) = (folding, before);
+        // A check in the loop is a step of it, and does not go ahead of the loop to an `else` that stands around the query.
+        var (outer, own, around) = (folding, before, (ahead, failing, fallback, asked));
         (folding, before) = (f, null);
+        (ahead, failing, fallback) = (null, null, null);
         var statement = For(loop, current.Result);
         // What a loop leaves to come before it, as its end worked out once, comes before it here too.
         var first = before ?? [];
-        (folding, before) = (outer, ahead);
+        (folding, before) = (outer, own);
+        (ahead, failing, fallback, asked) = around;
         if (statement is null || f.Into is null) return UnknownValue;
         // The most steps: an answer cannot have more in it than that.
         var turns = Bounded(statement);
