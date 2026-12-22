@@ -7,8 +7,8 @@ module Uses
 import Arenas
 import Grammar
 import Growable
+import Indexes
 import Lists
-import Maps
 import Memory
 import Sorts
 import Words
@@ -32,7 +32,7 @@ export const uncounted: u64 = greatest(u64)
 export struct Found {
   uses: Lists.List(Use)
   pool: Lists.List(u8)
-  spellings: Maps.Index      /// The first use with each spelling.
+  spellings: Indexes.Index   /// The first use with each spelling.
   fractions: u32
   wide: u32
 }
@@ -158,7 +158,7 @@ positional fn spelling(of: &Found, k: u32) -> [u8] {
 // [start] on, and goes out of it again where an earlier use has the same.
 positional fn add_number(to: &Found, value: u64, at: u32, start: u32, from: &Memory.Source) -> bool {
   let text = to.pool.used()[start..to.pool.count] else { return false }
-  let next: u32 in 0..=Maps.most = to.uses.count else { return false }
+  let next: u32 in 0..=Indexes.most = to.uses.count else { return false }
   let first = Growable.find_or_insert_text(
     into = &to.spellings,
     text = text,

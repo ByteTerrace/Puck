@@ -7,9 +7,9 @@
 /// stands where a walk from the last one down leaves it. Whatever no layout has is refused while the records are
 /// written, so that reading a descriptor checks as much.
 module LayoutWriter
+import Indexes
 import Lists
 import Hashes
-import Maps
 import Measures
 import Reader
 import Views
@@ -105,8 +105,8 @@ struct Work {
   used: u64            // What lies past the end of [out] is counted and not written, so the caller learns how much it is.
   named: u32           // how many of [room.uses] there are
   runs: u32
-  types: Maps.Index    // the types by their records
-  keys: Maps.Index     // the keys of structs and enums, each by the byte of the draft at which it stands
+  types: Indexes.Index  // the types by their records
+  keys: Indexes.Index   // the keys of structs and enums, each by the byte of the draft at which it stands
 }
 
 positional fn refuse(s: &Work, why: Fault) {
@@ -181,7 +181,7 @@ positional fn carry_key(s: &Work) -> [u8] {
   if key == "" or length(key) > 64 or any(for c in key where not is_letter(c)) { s.refuse(.key) }
   let since = s.record
   let draft = s.draft
-  let number: u32 in 0..=Maps.most = at else {
+  let number: u32 in 0..=Indexes.most = at else {
     s.refuse(.room)
     return key
   }
@@ -523,7 +523,7 @@ positional fn write_types(s: &Work, count: u32, rule: u32) -> u32 {
     one.used = wrap(s.named - before)
     // One type is another if their records are the same bytes, since these name the types in them by their places.
     let text = s.written(start, s.used)
-    let next: u32 in 0..=Maps.most = types else {
+    let next: u32 in 0..=Indexes.most = types else {
       s.refuse(.room)
       break
     }

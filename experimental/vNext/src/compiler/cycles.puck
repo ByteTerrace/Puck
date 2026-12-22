@@ -7,7 +7,7 @@
 module Cycles
 import Arenas
 import Growable
-import Maps
+import Indexes
 import Memory
 
 /// Where a name lies in the text: its bytes from [start] up to [end].
@@ -55,7 +55,7 @@ positional fn is_name(text: [u8], names: [Name], place: u32, key: [u8]) -> bool 
 }
 
 // The place of the name with the bytes [key], or `none`.
-positional fn place_of(map: &Maps.Index, text: [u8], names: [Name], key: [u8]) -> u32? {
+positional fn place_of(map: &Indexes.Index, text: [u8], names: [Name], key: [u8]) -> u32? {
   return map.find_text(text = key, same = (place) { is_name(text, names, place, key) })
 }
 
@@ -75,7 +75,7 @@ export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], from: 
   if n > most_names or length(calls) > most_calls or length(cycle) < n { return none }
 
   // Each name by its text.
-  let map = stack(Maps.Index)
+  let map = stack(Indexes.Index)
   if not Growable.reserve_numbers(of = &map, least = n, from = &from) { return none }
   for i in 0..n {
     cycle[i] = 0

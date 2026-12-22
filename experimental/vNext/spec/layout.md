@@ -57,8 +57,7 @@ mean null. A new pool starts with zero low bits and the first four bytes of
 `SHA-256(tag("puck.population.v1") ‖ str instance ‖ way ‖ u64 tick)` in its
 upper word. Use the oldest instance key and the introducing tick (0 at
 genesis). Append `str key` for each member and `u32 index` for each array
-element in `way`. Migration preserves the number. Example states number
-pools from zero in the upper word.
+element in `way`. Migration preserves the number.
 
 Nested pools use the parent’s number plus its incremented `made` count.
 After 2³² − 1 children, `add` fails permanently. Restore checks the child
@@ -85,7 +84,7 @@ off  size  field
 
 Each type record begins with `u8 kind` and three zero bytes except for kind 26 (`LAY01` on truncation).
 - `1..14`: `bool u8 i8 u16 i16 u32 i32 u64 i64 fixed64 fixed32 snorm16 float16 float32` (no payload); `22, 23`: `u128`, `i128`; `25`: `unit64`; `28, 29`: `u256`, `i256`.
-- `26` bounded scalar replaces the header with `u8 26, u8 kind, u16 0`, then inclusive low and high in the integer or fixed-point representation. Declared ranges apply per lane and change layout and interface hashes without changing size or alignment. Interface form 11 uses form 1’s kind and lane count followed by both bounds.
+- `26` bounded scalar replaces the header with `u8 26, u8 kind, u16 0`, then inclusive low and high in the integer or fixed-point representation. Declared ranges apply per lane and change layout and interface hashes without changing size or alignment.
 - `16` `TxN`, `17` `[T; N]`: `u32 element`, `u32 N`. A lane has at most 128 bits.
 - `19` `pool<T, N>`: `u32 element`, `u32 N`, `u32 length`, `bytes[length]`: what a member begins as, length 0 for all
   zeros. The default runs know no members, and a migration that adds a part to those that live takes its value from here.
@@ -100,7 +99,7 @@ Each type record begins with `u8 kind` and three zero bytes except for kind 26 (
   count from zero in declaration order as `u8`.
 
 Kind 24 has two lists, live then retired, each `u32 count` followed by
-these entries. Current enums have zero retired entries.
+these entries.
 
 ```text
 str key, u64 number, u16 was_count, str was[was_count]   (sign-extend signed numbers)
@@ -135,8 +134,7 @@ numbers must be distinct and in range (`LAY15`).
 
 A reused key reads the saved value if present, otherwise the default.
 Choose a fresh key for unrelated data. Join keys with `/` from the root.
-Elements share their array’s path. The [plan](plan.md#the-sim-section-in-order)
-stores each instance key and its `was` list.
+Elements share their array’s path.
 
 ## 6. The world arena
 

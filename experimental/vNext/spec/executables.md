@@ -8,7 +8,7 @@ The selector and stub use native [ELF](../src/compiler/elf.puck) or
 Both writers take the same [image](../src/compiler/executables.puck).
 Map code RX, constants R and zeroed data RW. Entry is a byte offset in code.
 Fixups hold a signed 32-bit distance from the end of the instruction to code,
-constants, data or an import slot. This limits the image to `2^31 − 1 − 4096` bytes.
+constants, data or an import slot. The image must stay below `2^31 − 1 − 4096` bytes.
 
 The loader binds one 8-byte slot per distinct import before entry. Use printable
 ASCII without spaces for library, symbol and optional version. PE folds library

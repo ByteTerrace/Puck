@@ -3,7 +3,7 @@
 [Scheduler](scheduler.puck) owns the world table. Publish each [handoff word](../../spec/pir.md#34-words-that-threads-share)
 last, then ring the receiving thread’s bell. Keep idle worlds out of the cost of an
 [instant](../../spec/input.md#5-ports). Each group of 64 places has a next deadline
-and [sets](sets.puck) of participants. Use `become` for a world, `hand` for its
+and [sets](worldsets.puck) of participants. Use `become` for a world, `hand` for its
 candidate and `call_worker` for new work. Bypassing them can leave a world asleep.
 
 ## World and candidate states
