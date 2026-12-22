@@ -1,0 +1,1586 @@
+/// What a source declares of a world or a node: read from its tree, checked against the modules and the other worlds of
+/// the program, and each mistake told ([Said]).
+///
+///     let w = stack(Worlds.Work)
+///     w.from = arena.source
+///     w.homes = homes
+///     w.known = modules
+///     w.check(own)
+///     if w.book.mistakes.count == 0 { compose(&w.world) }
+///
+/// [Work.homes] are all worlds and nodes, because a port names what another world exports, and a function that others
+/// ask for has to take all of those. A type stands in the interface of a module, so it is named by both numbers
+/// ([Wanted]). What has a mistake is left out of the [World] or is of no type, and what only follows from that is not
+/// told.
+module Worlds
+import Blueprints
+import Grammar
+import Interfaces
+import Lists
+import Memory
+import Near
+import Pens
+import Rooms
+import Said
+import Texts
+import Views
+import Words
+
+/// A world or a node: the tree of its source, the number of the node there that declares it, and the words in which the
+/// reader told what is wrong with the source, among which stands what a misspelt keyword was meant to be.
+export struct Home { tree: Grammar.Tree at: u32 words: [u8] }
+
+/// A module that an instance can name.
+export struct Known {
+  name: [u8]
+  bytes: [u8]          /// its interface, or nothing if it has mistakes of its own
+  untold: [[u8]]       /// what it exports that has mistakes
+  face: Interfaces.Interface   /// read from the bytes, once an instance names the module
+}
+
+/// A type: its number among those of the module number [module].
+export struct Wanted { module: u32 type: u32 }
+
+/// What comes from players, of what type, and the exported function that brings them to it, or nothing.
+export struct Seat { name: [u8] at: u32 gives: Wanted from: [u8] }
+
+/// What comes from another world: a part of its state, or the answers of a function that is asked.
+export struct Port {
+  name: [u8]
+  at: u32
+  gives: Wanted        /// the type of the input that it is bound to
+  world: [u8]
+  export: [u8]
+  new: bool            /// whether each question starts a world of its own
+  asks: bool
+  was: [[u8]]          /// the earlier names of the function
+  by: [u8]             /// the parameter that says which of the worlds is asked, or nothing if there is one
+}
+
+/// What is behind an exported name.
+export enum Is: u32 {
+  unknown = 0
+  state = 1            /// a member of the state
+  function = 2
+  script = 3
+}
+/// What is behind an exported name: of the instance [instance], which has the module number [module], the member, the
+/// function or the script number [number].
+export struct Shared { is: Is module: u32 instance: [u8] number: u32 }
+export struct Export { name: [u8] at: u32 was: [[u8]] of: Shared }
+
+/// An instance, and what each input of its module is given, by name.
+export struct Instance { key: [u8] at: u32 was: [[u8]] module: u32 given: [[u8]] }
+
+/// What a source declares. The numbers and the names that a plan has as they are said stand in [plan].
+export struct World {
+  plan: Blueprints.Plan
+  seats: Lists.List(Seat)
+  ports: Lists.List(Port)
+  exports: Lists.List(Export)
+  instances: Lists.List(Instance)      /// the entry of a node first
+}
+
+/// The work of a check. Whoever begins it says [from], [homes] and [known].
+export struct Work {
+  from: Memory.Source
+  homes: &[Home]
+  known: &[Known]
+  book: Said.Book
+  world: World
+  own: u32             /// the number of the home that is checked
+  tree: Grammar.Tree
+  at: u32
+  whole: bool          // Whether every module has an interface.
+  declared: Lists.List(Declared)
+  idle: Lists.List(Declared)   // What no instance takes, so that nobody knows its type.
+  key: Wanted          // The type of the parameter by which worlds like this are told apart, and the function that says it.
+  keyed: [u8]
+}
+
+/// A name, and what has it.
+export struct Declared { name: [u8] what: [u8] at: u32 }
+
+// ---- Memory and texts
+
+// Room for so many, all zero.
+positional fn zeros(w: &Work, count: u64) -> &[T] where T in zeroed {
+  let all = room([T; count], &w.from) else {
+    w.book.full = true
+    return []
+  }
+  return all
+}
+
+// Puts [item] at the end of [to].
+positional fn push(w: &Work, to: &Lists.List(T), item: T) where T in zeroed {
+  if not Rooms.push(to = &to, item = item, from = &w.from) { w.book.full = true }
+}
+
+/// The [parts] as one text.
+export positional fn text(w: &Work, parts: [[u8]]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  for part in parts { if not Rooms.push_bytes(to = &all, bytes = part, from = &w.from) { w.book.full = true } }
+  return all.used()
+}
+
+/// The number [n] in decimals.
+export positional fn number_text(w: &Work, n: u64) -> [u8] {
+  let to = stack(Texts.Writer)
+  to.to = w.zeros(20)
+  to.write_u64(n)
+  return to.written() else ""
+}
+
+/// The names in a row, each in backticks.
+export positional fn list_text(w: &Work, names: [[u8]]) -> [u8] {
+  var all: [u8] = ""
+  for name in names { all = w.text([all, if all == "" then "`" else ", `", name, "`"]) }
+  return all
+}
+
+positional fn counted(w: &Work, n: u32, one: [u8]) -> [u8] {
+  return w.text([w.number_text(n), " ", one, if n == 1 then "" else "s"])
+}
+
+/// The type [of] as an author would write it.
+export positional fn type_text(w: &Work, of: Wanted) -> [u8] {
+  let p = stack(Pens.Pen)
+  p.write(&w.from)
+  Interfaces.type_text(&p, w.types(of.module), of.type)
+  return p.text.used()
+}
+
+/// The types of the module number [module].
+export positional fn types(w: &Work, module: u32) -> [Interfaces.Type] {
+  let known = w.known
+  return known[module].face.types else []
+}
+
+// ---- The tree
+
+/// The bytes of the node [id].
+export positional fn span(tree: &Grammar.Tree, id: u32) -> Grammar.Span {
+  let one = tree.node(id)
+  let start = tree.tokens.token(one.first).start
+  return if one.end <= one.first then (start, start) else (start, tree.tokens.token(one.end - 1).end)
+}
+positional fn text_of(tree: &Grammar.Tree, id: u32) -> [u8] {
+  let of = span(&tree, id)
+  return tree.tokens.source[of.start..of.end] else ""
+}
+
+/// The name that is the [nth] of the node's own, or nothing.
+export positional fn name(tree: &Grammar.Tree, id: u32, nth: u32) -> [u8] {
+  let at = tree.own_token_of(id = id, kind = .Name, nth = nth) else { return "" }
+  return tree.tokens.text(at)
+}
+positional fn own_span(tree: &Grammar.Tree, id: u32, kind: Words.TokenKind, nth: u32) -> Grammar.Span {
+  let at = tree.own_token_of(id = id, kind = kind, nth = nth) else { return span(&tree, id) }
+  let token = tree.tokens.token(at)
+  return (token.start, token.end)
+}
+positional fn number(tree: &Grammar.Tree, id: u32) -> [u8] {
+  let at = tree.own_token_of(id = id, kind = .Number, nth = 0) else { return "" }
+  return tree.tokens.text(at)
+}
+positional fn has(tree: &Grammar.Tree, id: u32, kind: Words.TokenKind) -> bool {
+  return tree.own_token_of(id = id, kind = kind, nth = 0) != none
+}
+
+/// The parts of [id] that are of [kind].
+export positional fn parts(w: &Work, tree: &Grammar.Tree, id: u32, kind: Grammar.SyntaxKind) -> [u32] {
+  let all = stack(Lists.List(u32))
+  let next = tree.node(id).next
+  var part = wrap(id + 1)
+  while part < next bound Views.most {
+    if tree.kind(part) == kind { w.push(&all, part) }
+    part = tree.node(part).next
+  }
+  return all.used()
+}
+
+/// The earlier names that the part [id] says.
+export positional fn earlier(w: &Work, tree: &Grammar.Tree, id: u32) -> [[u8]] {
+  let was = stack(Lists.List([u8]))
+  for lineage in w.parts(&tree, id, .Lineage) {
+    for one in w.parts(&tree, lineage, .Name) { w.push(&was, text_of(&tree, one)) }
+  }
+  return was.used()
+}
+
+/// The arguments of the instance [id]: each has its name as a token of its own, and its value as its first part.
+export positional fn arguments(w: &Work, tree: &Grammar.Tree, id: u32) -> [u32] {
+  let list = w.parts(&tree, id, .Arguments)[0] else { return [] }
+  return w.parts(&tree, list, .Argument)
+}
+
+/// The number of the module that the instance [id] is of, or [Blueprints.none].
+export positional fn module_of(w: &Work, tree: &Grammar.Tree, id: u32) -> u32 {
+  let named = name(&tree, id, if has(&tree, id, .Colon) then 1 else 0)
+  return Lists.find_index(items = w.known, predicate = (m) { m.name == named }) else Blueprints.none
+}
+
+// The value of the export [id].
+positional fn value_of(tree: &Grammar.Tree, id: u32) -> u32 {
+  let value = wrap(id + 1)
+  return if tree.kind(value) == .Lineage then tree.node(value).next else value
+}
+
+// ---- Mistakes
+
+/// Tells a mistake at [at], where [with] stand for `{a}` to `{d}`. Near what the reader could not make out nothing is
+/// told, and that something is missing not at all if it may stand there.
+export positional fn tell(w: &Work, code: Said.Code, at: Grammar.Span, say: [u8], with: [[u8]]) {
+  let whole = span(&w.tree, w.at)
+  let missing = code == .W001 or code == .W003 or code == .W005 or code == .W006
+  w.book.told = false
+  for lost in w.tree.lost {
+    if lost.start > whole.end or whole.start > lost.end { continue }
+    if missing or (lost.start <= at.end and at.start <= lost.end) { return }
+  }
+  w.book.c = with[2] else ""
+  w.book.d = with[3] else ""
+  w.book.tell(code, at.start, at.end, say, with[0] else "", with[1] else "")
+}
+
+/// Adds to the mistake that was told last: an edit at [at], or words on that place.
+export positional fn more(w: &Work, at: Grammar.Span, say: [u8]) { w.book.more(at.start, at.end, say) }
+
+// Offers [near] for the name at [at], if it can be what was meant, and else says [otherwise] of [place].
+positional fn offer(w: &Work, near: [u8], at: Grammar.Span, place: Grammar.Span, otherwise: [u8]) {
+  w.book.d = near
+  if near == "" { w.more(place, otherwise) } else { w.more(at, "\nhelp: Did you mean `{d}`?\nsuggestion: {d}") }
+}
+
+positional fn is_among(names: [[u8]], one: [u8]) -> bool { return any(for x in names where x == one) }
+
+// The one of [names] that [word] most likely means, or nothing.
+positional fn nearest(word: [u8], names: [[u8]]) -> [u8] {
+  var best: [u8] = ""
+  for one in names { if Near.closer(word, one, best) { best = one } }
+  return best
+}
+
+// Whether a mistake was told within [within].
+positional fn is_told(w: &Work, within: Grammar.Span) -> bool {
+  return any(for one in w.book.mistakes.used() where within.start <= one.start and one.end <= within.end)
+}
+
+positional fn is_clean(w: &Work) -> bool { return w.book.mistakes.count == 0 }
+
+// What the author calls it.
+positional fn what(w: &Work) -> [u8] { return if w.tree.kind(w.at) == .Node then "node" else "world" }
+positional fn world_name(w: &Work) -> [u8] { return name(&w.tree, w.at, 1) }
+
+/// The name of the world or the node.
+export positional fn own_name(w: &Work) -> Grammar.Span { return own_span(&w.tree, w.at, .Name, 1) }
+/// The name of the instance or the export [id].
+export positional fn name_span(w: &Work, id: u32) -> Grammar.Span {
+  return own_span(&w.tree, id, .Name, if w.tree.kind(id) == .Export then 1 else 0)
+}
+/// Where a declaration can be added: behind the brace.
+export positional fn inside(w: &Work) -> Grammar.Span {
+  let brace = own_span(&w.tree, w.at, .OpenBrace, 0)
+  return (brace.end, brace.end)
+}
+
+// ---- Names
+
+// A name that is not taken, made of [taken].
+positional fn free(w: &Work, taken: [u8]) -> [u8] {
+  for n in 2..1000 {
+    let fresh = w.text([taken, w.number_text(n)])
+    if not any(for one in w.declared.used() where one.name == fresh) { return fresh }
+  }
+  return taken
+}
+
+// What has the name already, or nothing.
+positional fn holder(w: &Work, named: [u8]) -> [u8] {
+  let one = Lists.find(items = w.declared.used(), predicate = (d) { d.name == named }) else { return "" }
+  return one.what
+}
+
+// Gives a name to [what], unless something has it.
+positional fn declare(w: &Work, named: [u8], what: [u8], at: Grammar.Span) -> bool {
+  let other = w.holder(named)
+  if other != "" {
+    let say = "Name `{}` already declares {a} in this {b}\nhelp: Choose a distinct name.\nplaceholder: {c}"
+    w.tell(.N002, at, say, [other, w.what(), w.free(named)])
+    return false
+  }
+  w.push(&w.declared, Declared(name = named, what = what, at = at.start))
+  return true
+}
+
+// Tells an earlier name of the part [id] that something else has now.
+positional fn check_earlier(w: &Work, id: u32, was: [[u8]]) {
+  let lineage = w.parts(&w.tree, id, .Lineage)[0] else { return }
+  for one in was {
+    let other = w.holder(one)
+    if other == "" { continue }
+    let say = "Previous name `{a}` already declares {b} in this {c}\nhelp: Remove `from {a}`, or rename what has it now.\nplaceholder: "
+    w.tell(.F001, span(&w.tree, lineage), say, [one, other, w.what()])
+  }
+}
+
+// ---- What stands there once
+
+// What a world or a node says once: its first word, what the reader makes of it, the code if it is missing, and how one
+// is written.
+positional struct Once { word: [u8] kind: Grammar.SyntaxKind code: Said.Code example: [u8] }
+const once: [Once] = [
+  ("rate", .Rate, .W001, "rate 60"),
+  ("budget", .Budget, .W006, "budget { cpu 64 KiB, gpu 1 MiB }"),
+  ("os", .Platform, .W009, "os windows"),
+  ("worlds", .Limit, .W011, "worlds 4"),
+  ("retiring", .Limit, .W011, "retiring 2"),
+  ("budget", .Budget, .W006, "budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }")
+]
+const the_rate: u32 = 0
+const the_budget: u32 = 1
+const the_platform: u32 = 2
+const the_worlds: u32 = 3
+const the_retiring: u32 = 4
+const the_pools: u32 = 5
+
+// The word with which the part [id] begins, or the one that was meant.
+positional fn keyword(w: &Work, id: u32) -> [u8] {
+  let homes = w.homes
+  let start = span(&w.tree, id).start
+  let own = homes[w.own] else { return "" }
+  for one in w.tree.meant {
+    if one.start == start { return own.words[one.word.start..sat(one.word.start + one.word.length)] else "" }
+  }
+  return name(&w.tree, id, 0)
+}
+
+// The part that says number [number] of [once], or [Blueprints.none]. A second one is a mistake, and so is none.
+positional fn single(w: &Work, number: u32 in 0..length(once)) -> u32 {
+  let one = once[number]
+  var first = Blueprints.none
+  for part in w.parts(&w.tree, w.at, one.kind) {
+    if one.kind == .Limit and w.keyword(part) != one.word { continue }
+    if first == Blueprints.none {
+      first = part
+      continue
+    }
+    let say = "Duplicate `{a}` declaration in {b}\nhelp: Keep only one `{a}` declaration.\nplaceholder: "
+    w.tell(.N003, span(&w.tree, part), say, [one.word, w.what()])
+    w.more(span(&w.tree, first), "\nplace: first `{a}` declared here")
+  }
+  if first == Blueprints.none {
+    let say = "Missing `{a}` declaration in {b}\nhelp: Add `{a}`, such as `{c}`."
+    w.tell(one.code, own_span(&w.tree, w.at, .Name, 1), say, [one.word, w.what(), one.example])
+    w.more(w.inside(), "\nplaceholder:  {c}")
+  }
+  return first
+}
+
+// The ticks that every tick rate divides: a second has this many parts.
+const parts_of_second: u64 = 50400
+
+positional fn rate(w: &Work) {
+  w.world.plan.rate = 60
+  let said = w.single(the_rate)
+  if said == Blueprints.none or not has(&w.tree, said, .Number) { return }
+  let n = Texts.parse_u64(text = number(&w.tree, said)) else 0
+  if n != 0 and parts_of_second % n == 0 {
+    w.world.plan.rate = clamp(n)
+    return
+  }
+  var near: u64 = 1
+  for r in 1..=parts_of_second {
+    if parts_of_second % r == 0 and max(r, n) - min(r, n) < max(near, n) - min(near, n) { near = r }
+  }
+  let say = "Invalid tick rate `{}`\nhelp: Use a positive decimal divisor of `50400` without a type suffix, such as `60`.\nplaceholder: {a}"
+  w.tell(.W002, own_span(&w.tree, said, .Number, 0), say, [w.number_text(near)])
+}
+
+// For how many seconds a world with a key runs on after the last question. One that says nothing does so for one
+// interval between the saves of the node, and the save after that gives the memory back: a world that nobody asks holds
+// it for one to two minutes, and the places of a node are enough for 34 new keys a second. Only its author can say that
+// its own play may stop sooner.
+positional fn rest(w: &Work) {
+  if name(&w.tree, w.at, 3) == "" { return }
+  w.world.plan.rest = 60
+  if not has(&w.tree, w.at, .Number) { return }
+  let n = Texts.parse_u64(text = number(&w.tree, w.at)) else 0
+  if n != 0 and n <= greatest(u32) {
+    w.world.plan.rest = clamp(n)
+    return
+  }
+  let say = "`{a}` cannot run on for `{}` seconds\nnote: It rests once nobody has asked it for so long, and goes on with the next question.\nhelp: Use a whole number from `1` to `4294967295`.\nplaceholder: 1"
+  w.tell(.W016, own_span(&w.tree, w.at, .Number, 0), say, [w.world_name()])
+}
+
+// ---- What a seat or a port gives
+
+// The type of the first input to which the instances of the home number [home] bind [source], and which is no other
+// instance.
+positional fn wanted(w: &Work, home: u32, source: [u8]) -> Wanted {
+  let known = w.known
+  let homes = w.homes
+  let nothing = Wanted(module = Blueprints.none, type = Blueprints.none)
+  let of = &homes[home] else { return nothing }
+  for i in w.parts(&of.tree, of.at, .Instance) {
+    let module = w.module_of(&of.tree, i)
+    let face = &known[module].face else { continue }
+    for a in w.arguments(&of.tree, i) {
+      if text_of(&of.tree, wrap(a + 1)) != source { continue }
+      let named = name(&of.tree, a, 0)
+      let input = Lists.find(items = face.inputs, predicate = (x) { x.name == named }) else { continue }
+      if (face.types[input.type].form else .owner) != .owner { return Wanted(module = module, type = input.type) }
+    }
+  }
+  return nothing
+}
+
+// The record of an input that asks another world, or `none`: the type itself, or that of each place of an array.
+export positional fn asking(types: [Interfaces.Type], type: u32) -> u32? {
+  let of = types[type] else { return none }
+  let record = if of.form == .array then of.of else type
+  return if (types[record].form else .none) == .asking then record else none
+}
+/// How many places an input has: those of an array, or one.
+export positional fn places(types: [Interfaces.Type], type: u32) -> u32 {
+  let of = types[type] else { return 1 }
+  return if of.form == .array then of.count else 1
+}
+
+/// The record that one player gives at a seat of this type: that in each place of an array, or the type itself.
+export positional fn each_record(types: [Interfaces.Type], type: u32) -> u32 {
+  let of = types[type] else { return type }
+  if of.form != .array { return type }
+  return Interfaces.held_by(types, of.of) else type
+}
+
+// Whether players can give values of the type: a struct that begins as zeros, or an array with an optional one for each
+// of several players.
+positional fn is_seat(types: [Interfaces.Type], type: u32) -> bool {
+  let of = types[type] else { return false }
+  let one = types[each_record(types, type)] else { return false }
+  let holds = Interfaces.is_record(one.form) or one.form == .member
+  if of.form == .array { return holds and Interfaces.held_by(types, of.of) != none }
+  return holds and Interfaces.is_kept(types, type) and of.zero and length(of.start) == 0
+}
+
+positional fn seat(w: &Work, id: u32) {
+  let at = own_span(&w.tree, id, .Name, 1)
+  let named = name(&w.tree, id, 1)
+  if named == "" or not w.declare(named, "a seat", at) { return }
+  var gives = w.given(id, named)
+  let types = w.types(gives.module)
+  if gives.module != Blueprints.none and not is_seat(types, gives.type) {
+    let note = if asking(types, gives.type) != none then "Only a port asks another world."
+        else "Only a port supplies an optional value."
+    let say = "Seat `{}` cannot supply `{a}`\nnote: {b}\nhelp: Name the export of the other world, such as `port {} from World.export`."
+    w.tell(.T009, at, say, [w.type_text(gives), note])
+    w.more(span(&w.tree, id), "\nplaceholder: ")
+    gives = Wanted(module = Blueprints.none, type = Blueprints.none)
+  }
+  w.push(&w.world.seats, Seat(name = named, at = id, gives = gives, from = name(&w.tree, id, 3)))
+}
+
+positional fn given(w: &Work, id: u32, named: [u8]) -> Wanted {
+  let gives = w.wanted(w.own, named)
+  if gives.module == Blueprints.none and w.whole { w.push(&w.idle, Declared(name = named, what = "", at = id)) }
+  return gives
+}
+
+// ---- What another world exports
+
+// Finds what the export [id] of the home number [home] names, and if [report] tells why it can be nothing.
+positional fn shared(w: &Work, home: u32, id: u32, report: bool) -> Shared {
+  let known = w.known
+  let homes = w.homes
+  let nothing = Shared(is = .unknown, module = Blueprints.none, instance = "", number = 0)
+  let of = &homes[home] else { return nothing }
+  let value = value_of(&of.tree, id)
+  let first = wrap(value + 1)
+  let selects = of.tree.kind(value) == .Select and of.tree.kind(first) == .Name
+  let key = if selects then text_of(&of.tree, first) else ""
+  let member = name(&of.tree, value, 0)
+  let instances = w.parts(&of.tree, of.at, .Instance)
+  let found = Lists.find(items = instances, predicate = (i) { key != "" and name(&of.tree, i, 0) == key })
+      else Blueprints.none
+  let at = span(&of.tree, value)
+  if found == Blueprints.none or member == "" {
+    if report {
+      let names = stack(Lists.List([u8]))
+      for i in instances { w.push(&names, name(&of.tree, i, 0)) }
+      w.tell(.W003, at, "`{}` is not a state field or function of an instance in this world", [])
+      let help = "\nhelp: Name an instance and a field of its state, such as `export level = Tide.level`, or a function with an `asker` parameter.\nplaceholder: "
+      w.offer(nearest(key, names.used()), span(&of.tree, first), span(&of.tree, id), help)
+    }
+    return nothing
+  }
+  let number = w.module_of(&of.tree, found)
+  let module = known[number] else { return nothing }
+  // What has a mistake of its own is told where it stands.
+  if module.bytes == "" or any(for one in module.untold where one == member) { return nothing }
+  let face = module.face
+  if let script = Lists.find_index(items = face.scripts, predicate = (f) { f.name == member }) {
+    return Shared(is = .script, module = number, instance = key, number = script)
+  }
+  if member != "tick" {
+    if let function = Lists.find_index(items = face.functions, predicate = (f) { f.name == member }) {
+      if face.functions[function].asker != 0 {
+        return Shared(is = .function, module = number, instance = key, number = function)
+      }
+      if report {
+        let say = "Other worlds cannot ask for `{}`\nnote: `{a}.{b}` has no parameter for the number of the asking world.\nhelp: Give it one after `&State`, such as `world: asker in 0..8`."
+        w.tell(.W003, at, say, [module.name, member])
+        w.more(span(&of.tree, id), "\nplaceholder: ")
+      }
+      return nothing
+    }
+  }
+  let members = face.types[w.state_of(number)].members else {
+    if report {
+      let say = "Module `{a}` does not export its state\nhelp: Write `export state` in `{a}`."
+      w.tell(.N010, at, say, [module.name])
+      w.more(span(&of.tree, id), "\nplaceholder: ")
+    }
+    return nothing
+  }
+  let field = Lists.find_index(items = members, predicate = (m) { m.name == member }) else {
+    if report {
+      let names = stack(Lists.List([u8]))
+      for m in members { w.push(&names, m.name) }
+      for f in face.functions { if f.asker != 0 { w.push(&names, f.name) } }
+      for f in face.scripts { w.push(&names, f.name) }
+      let there = own_span(&of.tree, value, .Name, 0)
+      w.tell(.N010, there, "`{a}` has no state field or exported function `{}`\nname: {}", [module.name])
+      w.offer(nearest(member, names.used()), there, span(&of.tree, id), "\nplaceholder: ")
+    }
+    return nothing
+  }
+  let type = members[field].type
+  let what = face.types[type] else { return nothing }
+  let shown = Wanted(module = number, type = type)
+  if what.holds & .name != .none {
+    if report {
+      let say = "A world cannot export `{a}`\nnote: The name of a member of a population means nothing in another world.\nhelp: Export what the other world needs to know of the member.\nplaceholder: "
+      w.tell(.T048, at, say, [w.type_text(shown)])
+    }
+    return nothing
+  }
+  if what.form != .array and not Interfaces.is_kept(face.types, type) {
+    if report {
+      let say = "A world cannot export `{a}`\nnote: The other world reads it as an optional value, and `{a}` cannot be one.\nhelp: Export a number, vector, `bool`, enum, a struct of them, or an array. Make an array inside a struct its own state field."
+      w.tell(.T009, at, say, [w.type_text(shown)])
+      w.more(span(&of.tree, id), "\nplaceholder: ")
+    }
+    return nothing
+  }
+  return Shared(is = .state, module = number, instance = key, number = field)
+}
+
+// The function or the script that is shared.
+positional fn function(w: &Work, of: Shared) -> Interfaces.Function? {
+  let known = w.known
+  let face = &known[of.module].face else { return none }
+  let functions = if of.is == .script then face.scripts else face.functions
+  let one = functions[of.number] else { return none }
+  return one
+}
+
+// How a function is called in what is told.
+positional fn function_text(w: &Work, of: Shared) -> [u8] {
+  let f = w.function(of) else { return "" }
+  return w.text(["`", w.module_name(of.module), ".", f.name, "`"])
+}
+positional fn module_name(w: &Work, number: u32) -> [u8] {
+  let known = w.known
+  return known[number].name else ""
+}
+
+/// How many can ask for a function that [takes] these, of which [asker] is 1 more than the one that says who asks: as
+/// many as its range has numbers, or one.
+export positional fn askers(types: [Interfaces.Type], takes: [u32], asker: u32) -> u32 {
+  let who = takes[wrap(asker - 1)] else { return 1 }
+  return sat((load(u32, types[who].high else "") else 0) + 1)
+}
+
+/// The parameters that a question gives: all but the one that says who asks, and but the state, which stands before
+/// those of any function that is no script.
+export positional fn questions(w: &Work, takes: [u32], asker: u32, script: bool) -> [u32] {
+  let said = stack(Lists.List(u32))
+  for i in 0..length(takes) { if i + 1 != asker and (script or i != 0) { w.push(&said, i) } }
+  return said.used()
+}
+
+// ---- Ports
+
+// The home of the world [named], or [Blueprints.none].
+positional fn home_of(w: &Work, named: [u8]) -> u32 {
+  let homes = w.homes
+  for i in 0..length(homes) {
+    let of = &homes[i]
+    if of.tree.kind(of.at) == .World and name(&of.tree, of.at, 1) == named { return i }
+  }
+  return Blueprints.none
+}
+
+// The words of a port: `new`, the world, and its export.
+positional struct Link { new: bool world: [u8] export: [u8] first: u32 }
+positional fn link_of(tree: &Grammar.Tree, port: u32) -> Link {
+  let new = name(&tree, port, 5) != ""
+  let first: u32 = if new then 4 else 3
+  return (new, name(&tree, port, first), name(&tree, port, wrap(first + 1)), first)
+}
+
+// Whether the home number [home] has a port that starts the world [family] for a question.
+positional fn begins(w: &Work, home: u32, family: [u8]) -> bool {
+  let homes = w.homes
+  let of = &homes[home] else { return false }
+  for port in w.parts(&of.tree, of.at, .Port) {
+    let to = link_of(&of.tree, port)
+    if to.new and to.world == family { return true }
+  }
+  return false
+}
+// Whether any world starts [family].
+positional fn is_started(w: &Work, family: [u8]) -> bool {
+  for i in 0..length(w.homes) { if w.begins(i, family) { return true } }
+  return false
+}
+
+// Whether a question of the home number [from], or of a world that it starts, starts [family].
+positional fn starts(w: &Work, from: u32, family: [u8]) -> bool {
+  let homes = w.homes
+  let way = stack(Lists.List(u32))
+  w.push(&way, from)
+  var next: u32 = 0
+  while next < way.count bound Views.most {
+    let at = way.get(next) else { break }
+    next += 1
+    if w.begins(at, family) { return true }
+    let of = &homes[at] else { continue }
+    for port in w.parts(&of.tree, of.at, .Port) {
+      let to = link_of(&of.tree, port)
+      let other = if to.new then w.home_of(to.world) else Blueprints.none
+      if other != Blueprints.none and not Lists.contains(items = way.used(), value = other) { w.push(&way, other) }
+    }
+  }
+  return false
+}
+
+// Checks that a world which lives for one question is named only by the port that starts it, or by one that it starts
+// itself (`spec/lang.md`, Ports).
+positional fn belongs(w: &Work, id: u32, to: Link, home: u32, asks: bool) {
+  let homes = w.homes
+  let of = &homes[home] else { return }
+  let key = name(&of.tree, of.at, 3)
+  let all = span(&w.tree, id)
+  let from = own_span(&w.tree, id, .Name, to.first)
+  let word = own_span(&w.tree, id, .Name, 3)
+  let with = stack([to.world, to.export, key, w.world_name()])
+  let own = w.starts(home, w.world_name())
+  if to.new and not asks {
+    let say = "`new` starts a world for a question, but `{a}.{b}` is a state field\nhelp: Remove `new` to read it, or name a function or script."
+    w.tell(.W015, all, say, with)
+    w.more(word, "\nplaceholder: ")
+  } else if to.new and key != "" {
+    let say = "`new` starts a world for one question, but there is one `{a}` for each `{c}`\nnote: The first question with a new key starts the world that has it.\nhelp: Remove `new`."
+    w.tell(.W016, all, say, with)
+    w.more(word, "\nplaceholder: ")
+  } else if not asks and key != "" and not own {
+    let say = "There is one `{a}` for each `{c}`, so `{d}` cannot read a state field of it\nnote: Only a question names the key, and only a world that this one starts belongs to it.\nhelp: Ask for a function that returns `{b}`."
+    w.tell(.W016, from, say, with)
+    w.book.d = name(&w.tree, id, 1)
+    w.more(all, "\nplaceholder: seat {d}")
+  } else if to.new and w.all_started() {
+    let say = "World `{a}` never starts\nnote: A port with `new` starts each of the worlds, so none runs by itself.\nhelp: Remove `new`, or add the world that asks first."
+    w.tell(.W015, from, say, with)
+    w.more(word, "\nplaceholder: ")
+  } else if not to.new and not own and w.is_started(to.world) {
+    let say = "World `{a}` starts with a question and ends with the answer, so `{d}` cannot name it\nnote: A port with `new` starts one for each question.\nhelp: Write `from new {a}.{b}`, or read what the world that asks exports."
+    w.tell(.W015, from, say, with)
+    w.more((from.start, from.start), "\nplaceholder: new ")
+  }
+}
+
+// Whether each world is started by a question, so that none runs by itself.
+positional fn all_started(w: &Work) -> bool {
+  let homes = w.homes
+  for i in 0..length(homes) {
+    let of = &homes[i]
+    if of.tree.kind(of.at) == .World and not w.is_started(name(&of.tree, of.at, 1)) { return false }
+  }
+  return true
+}
+
+positional fn port(w: &Work, id: u32) {
+  let homes = w.homes
+  let at = own_span(&w.tree, id, .Name, 1)
+  let named = name(&w.tree, id, 1)
+  if named == "" or not w.declare(named, "a port", at) { return }
+  let to = link_of(&w.tree, id)
+  if to.world == "" or to.export == "" { return }
+  // One with a mistake is kept, so that the instances that take it are not refused as well.
+  let one = stack(Port(
+    name = named,
+    at = id,
+    gives = Wanted(module = Blueprints.none, type = Blueprints.none),
+    world = to.world,
+    export = to.export,
+    new = to.new,
+    asks = false,
+    was = [],
+    by = "",
+  ))
+  let all = span(&w.tree, id)
+  let home = w.home_of(to.world)
+  let of = &homes[home] else {
+    let names = stack(Lists.List([u8]))
+    for i in 0..length(homes) { w.push(&names, name(&homes[i].tree, homes[i].at, 1)) }
+    let from = own_span(&w.tree, id, .Name, to.first)
+    w.tell(.N001, from, "Unknown world `{}`\nname: {}", [named])
+    let help = "\nhelp: Include the source of the world that supplies this port.\nplaceholder: seat {a}"
+    w.offer(nearest(to.world, names.used()), from, all, help)
+    w.push(&w.world.ports, one)
+    return
+  }
+  let exports = w.parts(&of.tree, of.at, .Export)
+  let export = Lists.find(items = exports, predicate = (e) { name(&of.tree, e, 1) == to.export }) else Blueprints.none
+  if export == Blueprints.none {
+    let names = stack(Lists.List([u8]))
+    for e in exports { w.push(&names, name(&of.tree, e, 1)) }
+    let from = own_span(&w.tree, id, .Name, wrap(to.first + 1))
+    w.tell(.N010, from, "World `{a}` has no export `{}`\nname: {}", [to.world, named, w.list_text(names.used())])
+    if names.count != 0 { w.more(from, "\nnote: Available exports: {c}.") }
+    let help = "\nhelp: Export `{}` from `{a}` or choose an available export.\nplaceholder: seat {b}"
+    w.offer(nearest(to.export, names.used()), from, all, help)
+    w.push(&w.world.ports, one)
+    return
+  }
+  let given = w.shared(home, export, false)
+  if given.is != .unknown {
+    one.asks = given.is != .state
+    one.gives = w.wanted(w.own, named)
+    w.belongs(id, to, home, one.asks)
+  }
+  if one.asks {
+    one.was = w.earlier(&of.tree, export)
+    one.by = name(&of.tree, of.at, 3)
+    let first = Lists.find_index(items = w.world.ports.used(), predicate = (p) {
+      p.asks and p.world == to.world and p.export == to.export
+    }) else Blueprints.none
+    if let other = w.world.ports.used()[first] {
+      let say = "Port `{a}` asks for `{b}.{c}`, as port `{d}` does\nnote: One port of a world asks for a function.\nhelp: Bind `{d}` instead. For several questions at a time, declare its input as an array, such as `[{b}.{c}; 8]`.\nplaceholder: "
+      w.tell(.N002, all, say, [named, to.world, to.export, other.name])
+      w.more(own_span(&w.tree, other.at, .Name, 1), "\nplace: first port declared here")
+    }
+  }
+  w.push(&w.world.ports, one)
+}
+
+// ---- Exports
+
+positional fn export_(w: &Work, id: u32) {
+  let named = name(&w.tree, id, 1)
+  let at = own_span(&w.tree, id, .Name, 1)
+  if named == "" or not w.declare(named, "an export", at) { return }
+  let of = w.shared(w.own, id, true)
+  if of.is == .unknown { return }
+  let was = w.earlier(&w.tree, id)
+  let lineage = w.parts(&w.tree, id, .Lineage)[0] else id
+  for one in was {
+    let now = w.parts(&w.tree, w.at, .Export)
+    if not any(for e in now where name(&w.tree, e, 1) == one) { continue }
+    let say = "Previous name `{a}` already declares an export in this world\nhelp: Remove `from {a}`, or rename the export `{a}`.\nplaceholder: "
+    w.tell(.F001, span(&w.tree, lineage), say, [one])
+  }
+  if of.is == .state and length(was) != 0 {
+    let say = "Export `{a}` of a state field has no use for an earlier name\nnote: An earlier name keeps the numbers of the askers of a function.\nhelp: Remove `from`. Worlds that read the field read it under its new name.\nsuggestion: "
+    w.tell(.F001, span(&w.tree, lineage), say, [named])
+  }
+  if of.is != .state {
+    w.check_key(id, of)
+    w.enough(id, of)
+  }
+  w.push(&w.world.exports, Export(name = named, at = id, was = was, of = of))
+}
+
+// Checks that an exported function takes the key of this world, with the type that it has in the others.
+positional fn check_key(w: &Work, id: u32, of: Shared) {
+  let key = name(&w.tree, w.at, 3)
+  let f = w.function(of) else { return }
+  if key == "" { return }
+  let at = span(&w.tree, value_of(&w.tree, id))
+  let says = w.function_text(of)
+  let asked = w.questions(f.takes, f.asker, of.is == .script)
+  let place = Lists.find(items = asked, predicate = (i) { (f.names[i] else "") == key }) else Blueprints.none
+  let type = Wanted(module = of.module, type = f.takes[place] else Blueprints.none)
+  if type.type == Blueprints.none {
+    let say = "{a} has no parameter `{b}`\nnote: There is one `{c}` for each `{b}`, and a question goes to the one that it names.\nhelp: Add the parameter `{b}` to {a}."
+    w.tell(.W016, at, say, [says, key, w.world_name()])
+    w.more(span(&w.tree, id), "\nplaceholder: ")
+  } else if w.keyed == "" {
+    w.key = type
+    w.keyed = says
+  } else if not Interfaces.is_same(w.types(type.module), type.type, w.types(w.key.module), w.key.type) {
+    let other = w.text(["`", w.type_text(w.key), "` in ", w.keyed])
+    let say = "`{a}` is `{b}` in {c}, but {d}\nnote: One key names one world, whichever function a question asks for.\nhelp: Give the parameter the same type in both."
+    w.tell(.W016, at, say, [key, w.type_text(type), says, other])
+    w.more(span(&w.tree, id), "\nplaceholder: ")
+  }
+}
+
+// Checks that all places of the known worlds that ask for an exported function have a number in the range of its
+// `asker`.
+positional fn enough(w: &Work, id: u32, of: Shared) {
+  let homes = w.homes
+  let f = w.function(of) else { return }
+  let most = askers(w.types(of.module), f.takes, f.asker)
+  let named = name(&w.tree, id, 1)
+  var all: u32 = 0
+  var from: [u8] = ""
+  for i in 0..length(homes) {
+    let other = &homes[i]
+    for p in w.parts(&other.tree, other.at, .Port) {
+      let to = link_of(&other.tree, p)
+      if to.new or to.world != w.world_name() or to.export != named { continue }
+      let takes = w.wanted(i, name(&other.tree, p, 1))
+      let count = places(w.types(takes.module), takes.type)
+      sat(all += count)
+      let between = if from == "" then "" else ", "
+      from = w.text([from, between, w.number_text(count), " in `", name(&other.tree, other.at, 1), "`"])
+    }
+  }
+  if all <= most { return }
+  let says = w.function_text(of)
+  let limit = w.number_text(all)
+  let who = f.names[wrap(f.asker - 1)] else ""
+  let help = if who == "" then w.text(["Give ", says, " a parameter `who: asker in 0..", limit, "`"])
+      else w.text(["Widen the range of `", who, "` in ", says, " to `asker in 0..", limit, "`"])
+  let say = "Export `{}` has {number} askers, but {a} takes {b}\nnote: Each place of a port that asks is one asker: {c}.\nhelp: {d}, or ask from fewer places."
+  w.book.number = all
+  w.tell(.T035, own_span(&w.tree, id, .Name, 1), say, [says, w.number_text(most), from, help])
+  w.more(span(&w.tree, id), "\nplaceholder: ")
+}
+
+// ---- Players who come and go
+
+// Checks that the function behind `from` says at once whether it takes a player, and that each of its askers has a place
+// at the seat number [number].
+positional fn entered(w: &Work, number: u32) {
+  let seats = w.world.seats.used()
+  let one = seats[number] else { return }
+  let id = one.at
+  if one.from == "" or one.gives.module == Blueprints.none or w.is_told(span(&w.tree, id)) { return }
+  let at = own_span(&w.tree, id, .Name, 3)
+  let all = w.world.exports.used()
+  let door = Lists.find(items = all, predicate = (e) { e.name == one.from and e.of.is != .state }) else {
+    let there = w.parts(&w.tree, w.at, .Export)
+    // One with a mistake has been told.
+    if any(for e in there where name(&w.tree, e, 1) == one.from) and not any(for e in all where e.name == one.from) {
+      return
+    }
+    let names = stack(Lists.List([u8]))
+    for e in all { if e.of.is != .state { w.push(&names, e.name) } }
+    let first = w.parts(&w.tree, w.at, .Instance)[0] else id
+    let say = "World `{a}` exports no function `{}`\nnote: The seat takes the players of those that ask this function.\nname: {}"
+    w.tell(.W017, at, say, [w.world_name(), name(&w.tree, first, 0), one.name])
+    let help = "\nhelp: Export one, such as `export {} = {b}.{}`.\nplaceholder: seat {c}"
+    w.offer(nearest(one.from, names.used()), at, span(&w.tree, id), help)
+    return
+  }
+  let types = w.types(door.of.module)
+  let f = w.function(door.of) else { return }
+  let gives = types[f.gives] else { return }
+  let here = places(w.types(one.gives.module), one.gives.type)
+  let there = askers(types, f.takes, f.asker)
+  let says = w.text(["`", door.of.instance, ".", f.name, "`"])
+  let first = Lists.find_index(items = seats, predicate = (s) { s.from == one.from }) else number
+  let is_yes = gives.form == .number and gives.kind == truth
+  if door.of.is == .script {
+    let say = "{a} is a script, so it cannot take players\nnote: A player goes over in the tick that decides the question.\nhelp: Export a function that answers at once."
+    w.tell(.W017, at, say, [says])
+  } else if not is_yes and gives.form != .optional and Interfaces.held_by(types, f.gives) == none {
+    let say = "{a} does not say whether it takes the player\nnote: A player goes over with the answer `true` or with a value, and stays with `false` or `none`.\nhelp: Return `bool` or an optional value."
+    w.tell(.W017, at, say, [says])
+  } else if here != there {
+    let say = "Seat `{a}` has {b}, but {c} takes {d}\nnote: The player that asker `who` brings has the place `{a}[who]`.\nhelp: Give both the same number."
+    w.tell(.W017, at, say, [one.name, w.counted(here, "place"), says, w.counted(there, "asker")])
+  } else if first != number {
+    let other = seats[first].name else ""
+    let say = "Seats `{a}` and `{b}` both take the players that {c} lets in\nnote: A player has one place.\nhelp: Leave `from {}` at one of them."
+    w.tell(.W017, at, say, [other, one.name, says])
+  } else {
+    return
+  }
+  w.book.d = one.name
+  w.more(span(&w.tree, id), "\nplaceholder: seat {d}")
+}
+// The kind of `bool`.
+const truth: u32 = 1
+
+// Checks that a port whose questions bring players along has a place for each player of this world's own seat.
+positional fn brings(w: &Work, port: Port) {
+  let homes = w.homes
+  let home = w.home_of(port.world)
+  let of = &homes[home] else { return }
+  let seats = w.parts(&of.tree, of.at, .Seat)
+  let there = Lists.find(items = seats, predicate = (s) { name(&of.tree, s, 3) == port.export }) else { return }
+  let gives = w.wanted(home, name(&of.tree, there, 1))
+  let types = w.types(gives.module)
+  if gives.module == Blueprints.none { return }
+  let record = each_record(types, gives.type)
+  let here = places(w.types(port.gives.module), port.gives.type)
+  var own = Blueprints.none
+  var fits = false
+  let all = w.world.seats.used()
+  for i in 0..length(all) {
+    let mine = w.types(all[i].gives.module)
+    if not Interfaces.is_same(types, record, mine, each_record(mine, all[i].gives.type)) { continue }
+    if own == Blueprints.none { own = i }
+    fits = fits or places(mine, all[i].gives.type) == here
+  }
+  let seat = all[own] else { return }
+  let at = own_span(&w.tree, port.at, .Name, 1)
+  if port.new {
+    let say = "A world of `new {a}` ends with its answer, so no player can go there\nnote: Its seat `{b}` takes the players of those that ask `{c}`.\nhelp: Remove `new`, or give the world a key with `by`."
+    w.tell(.W017, at, say, [port.world, name(&of.tree, there, 1), port.export])
+  } else if not fits {
+    let count = places(w.types(seat.gives.module), seat.gives.type)
+    let say = "Port `{}` has {a}, but seat `{b}` has {c}\nnote: A question at place `i` of `{}` takes the player at `{b}[i]` along to `{d}`.\nhelp: Give both inputs the same length."
+    w.tell(.W017, at, say, [w.counted(here, "place"), seat.name, w.number_text(count), port.world])
+  }
+}
+
+// ---- Instances
+
+// What an instance can be given: the inputs of its module, and its numbers but the one that says the rate of the world.
+positional fn takes(w: &Work, module: u32) -> [[u8]] {
+  let known = w.known
+  let names = stack(Lists.List([u8]))
+  let face = &known[module].face else { return [] }
+  for one in face.inputs { w.push(&names, one.name) }
+  for one in face.numbers { if one.name != rate_number { w.push(&names, one.name) } }
+  return names.used()
+}
+/// The number that a module with scripts is given by itself: the rate of its world.
+export const rate_number = "'rate"
+
+positional fn instance(w: &Work, id: u32) {
+  let known = w.known
+  let key = name(&w.tree, id, 0)
+  let is_named = has(&w.tree, id, .Colon)
+  let nth: u32 = if is_named then 1 else 0
+  let named = name(&w.tree, id, nth)
+  if key == "" or named == "" { return }
+  let module = w.module_of(&w.tree, id)
+  let one = known[module] else {
+    let names = stack(Lists.List([u8]))
+    for m in known { w.push(&names, m.name) }
+    let at = own_span(&w.tree, id, .Name, nth)
+    w.tell(.N004, at, "Unknown module `{}`\nname: {}", [])
+    let help = "\nhelp: Include the module source or its directory, as in `puckc check mine src/std`.\nplaceholder: "
+    w.offer(nearest(named, names.used()), at, span(&w.tree, id), help)
+    return
+  }
+  let at = own_span(&w.tree, id, .Name, 0)
+  if not is_named and w.holder(key) != "" {
+    let say = "Name `{}` already declares {a} in this {b}\nhelp: Give this instance an explicit name, such as `name: Module()`."
+    w.tell(.N002, at, say, [w.holder(key), w.what(), w.free(key)])
+    w.more((at.start, at.start), "\nplaceholder: {c}: ")
+    return
+  }
+  if not w.declare(key, "an instance", at) or one.bytes == "" { return }
+  let all = w.takes(module)
+  let bound_to: &[[u8]] = w.zeros(length(all))
+  for a in w.arguments(&w.tree, id) { w.bind(id, module, all, bound_to, a) }
+  let given: &[[u8]] = w.zeros(length(one.face.inputs))
+  for i in 0..min(length(given), length(bound_to)) { given[i] = bound_to[i] }
+  if not w.is_bound(id, module, all, bound_to) { return }
+  let was = w.earlier(&w.tree, id)
+  w.check_earlier(id, was)
+  w.push(&w.world.instances, Instance(key = key, at = id, was = was, module = module, given = given))
+}
+
+// The arguments as they would be written, with [or_else] for what is not bound.
+positional fn bound_text(w: &Work, all: [[u8]], bound_to: [[u8]], or_else: [[u8]]) -> [u8] {
+  var text: [u8] = "("
+  for i in 0..min(length(all), length(bound_to)) {
+    var value = or_else[i] else ""
+    if bound_to[i] != "" { value = bound_to[i] }
+    if value != "" { text = w.text([text, if text == "(" then "" else ", ", all[i], " = ", value]) }
+  }
+  return w.text([text, ")"])
+}
+
+// Checks the argument [a] of the instance [id] and notes what it binds.
+positional fn bind(w: &Work, id: u32, module: u32, all: [[u8]], bound_to: &[[u8]], a: u32) {
+  let known = w.known
+  let of = known[module] else { return }
+  let list = w.parts(&w.tree, id, .Arguments)[0] else { return }
+  let whole = span(&w.tree, a)
+  let has_name = has(&w.tree, a, .Assign)
+  let named = if has_name then name(&w.tree, a, 0) else ""
+  let value = wrap(a + 1)
+  let said = text_of(&w.tree, value)
+  let number = Lists.find_index(items = all, predicate = (x) { x == named }) else Blueprints.none
+  if named == "" or number >= length(bound_to) {
+    let open = Lists.find_index(items = bound_to, predicate = (b) { b == "" }) else Blueprints.none
+    let first = all[if has_name then 0 else open] else ""
+    var near = nearest(named, all)
+    if near == "" { near = first }
+    let say = if has_name then "Module `{a}` has no input `{b}`\nname: {b}"
+        else "Module `{a}` requires named input bindings"
+    w.tell(.W004, whole, say, [of.name, named])
+    w.book.d = near
+    if near == "" {
+      w.more(span(&w.tree, list), "\nhelp: Remove the unexpected input binding.\nplaceholder: ()")
+    } else if has_name {
+      w.more(own_span(&w.tree, a, .Name, 0), "\nhelp: Did you mean `{d}`?\nsuggestion: {d}")
+    } else {
+      w.more((whole.start, whole.start), "\nhelp: Did you mean `{d}`?\nplaceholder: {d} = ")
+    }
+    return
+  }
+  // A number is worked out by who makes the code for it.
+  if let input = of.face.inputs[number] {
+    if not w.is_right(id, Wanted(module = module, type = input.type), named, value, bound_to) { return }
+  }
+  if bound_to[number] != "" {
+    let say = "Input `{a}` is bound more than once\nhelp: Keep only one binding for `{a}`."
+    w.tell(.T021, whole, say, [named, w.bound_text(all, bound_to, [])])
+    w.more(span(&w.tree, list), "\nplaceholder: {b}")
+    return
+  }
+  bound_to[number] = said
+}
+
+// Checks that the [value] can be what the input [named] of the instance [id] is given, which is of the type [asked].
+positional fn is_right(w: &Work, id: u32, asked: Wanted, named: [u8], value: u32, bound_to: [[u8]]) -> bool {
+  let known = w.known
+  let types = w.types(asked.module)
+  let of = types[asked.type] else { return false }
+  let said = text_of(&w.tree, value)
+  let at = span(&w.tree, value)
+  let all = span(&w.tree, id)
+  if of.form == .owner { return w.is_owner(id, named, of.name, value) }
+  let module = known[asked.module].name else ""
+  if let port = Lists.find(items = w.world.ports.used(), predicate = (p) { p.name == said }) {
+    // What the port has: the record of the function that it asks, or an optional of what it reads.
+    let home = w.home_of(port.world)
+    let there = w.exported(home, port.export)
+    if there.is == .unknown { return true }
+    if port.asks {
+      let record = asking(types, asked.type) else Blueprints.none
+      let function = w.function(there) else { return true }
+      if (types[record].name else "") != function.name or (types[record].home else "") != w.module_name(there.module) {
+        let asks = w.function_text(there)
+        let say = "Input `{a}` of `{b}` expects `{c}`, but port `{}` asks for {d}\nnote: A function is asked for by an input that names it.\nhelp: Declare the input of `{b}` with that name as its type."
+        w.tell(.T009, at, say, [named, module, w.type_text(asked), asks])
+        w.more(all, "\nplaceholder: ")
+        return false
+      }
+      let taken = any(for i in w.world.instances.used() where is_among(i.given, said))
+      if taken or is_among(bound_to, said) {
+        let say = "Port `{}` is bound to two inputs\nnote: The questions of a port belong to one input."
+        w.tell(.T021, at, say, [])
+        w.more(all, "\nplaceholder: ")
+        return false
+      }
+      return true
+    }
+    let sent = w.member_type(there.module, there.number)
+    let held = Interfaces.held_by(types, asked.type) else Blueprints.none
+    if Interfaces.is_same(types, held, w.types(sent.module), sent.type) { return true }
+    let say = "Input `{a}` of `{b}` expects `{c}`, but port `{}` provides `{d}?`\nnote: A port has no value until the other world's export arrives.\nhelp: Declare `input {a}: {d}?` in `{b}`."
+    w.tell(.T009, at, say, [named, module, w.type_text(asked), w.type_text(sent)])
+    w.more(all, "\nplaceholder: ")
+    return false
+  }
+  let seat = Lists.find(items = w.world.seats.used(), predicate = (s) { s.name == said }) else {
+    let names = stack(Lists.List([u8]))
+    for s in w.world.seats.used() { w.push(&names, s.name) }
+    for p in w.world.ports.used() { w.push(&names, p.name) }
+    var near = nearest(said, names.used())
+    if near == "" { near = names.used()[0] else "" }
+    let is_name = w.tree.kind(value) == .Name
+    w.tell(.W003, at, "Unknown seat or port `{}` in this world", [if is_name then said else "pad"])
+    let help = "\nhelp: Declare a `seat` or `port` with this name before binding it.\nplaceholder: seat {a}\n  "
+    w.offer(near, at, (all.start, all.start), help)
+    return false
+  }
+  if seat.gives.module == Blueprints.none { return true }
+  if Interfaces.is_same(types, asked.type, w.types(seat.gives.module), seat.gives.type) { return true }
+  let say = "Input `{a}` of `{b}` expects `{c}`, but `{}` provides `{d}`\nhelp: Bind a seat or port of type `{c}`."
+  w.tell(.T009, at, say, [named, module, w.type_text(asked), w.type_text(seat.gives)])
+  w.book.d = w.free(said)
+  w.more((all.start, all.start), "\nplaceholder: seat {d}\n  ")
+  w.more(at, "\nplaceholder: {d}")
+  return false
+}
+
+// What the home number [home] exports as [named].
+positional fn exported(w: &Work, home: u32, named: [u8]) -> Shared {
+  let homes = w.homes
+  if let of = &homes[home] {
+    for e in w.parts(&of.tree, of.at, .Export) {
+      if name(&of.tree, e, 1) == named { return w.shared(home, e, false) }
+    }
+  }
+  return Shared(is = .unknown, module = Blueprints.none, instance = "", number = 0)
+}
+
+// The number of the type of the state that the module number [module] exports, or [Blueprints.none].
+positional fn state_of(w: &Work, module: u32) -> u32 {
+  let known = w.known
+  let face = &known[module].face else { return Blueprints.none }
+  return Lists.find(items = face.exported, predicate = (t) { (face.types[t].name else "") == "State" })
+      else Blueprints.none
+}
+
+/// The type of the member number [member] of the state that the module number [module] exports.
+export positional fn member_type(w: &Work, module: u32, member: u32) -> Wanted {
+  let members = w.types(module)[w.state_of(module)].members else []
+  return Wanted(module = module, type = members[member].type else Blueprints.none)
+}
+
+// Checks that the input [input] names an instance of [module] that stands before this one, because instances tick in the
+// order in which they are declared.
+positional fn is_owner(w: &Work, id: u32, input: [u8], module: [u8], value: u32) -> bool {
+  let known = w.known
+  let said = text_of(&w.tree, value)
+  let at = span(&w.tree, value)
+  let all = span(&w.tree, id)
+  let before = w.world.instances.used()
+  let right = Lists.find_index(items = before, predicate = (i) { w.module_name(i.module) == module })
+      else Blueprints.none
+  let near = before[right].key else ""
+  if let above = Lists.find(items = before, predicate = (i) { i.key == said }) {
+    let brought = known[above.module].name else ""
+    if brought == module { return true }
+    let say = "Instance `{}` has module `{a}`, but input `{b}` expects `{c}`\nhelp: Bind an earlier instance of `{c}`."
+    w.tell(.W014, at, say, [brought, input, module, near])
+    if near == "" { w.more(all, "\nplaceholder: ") } else { w.more(at, "\nsuggestion: {d}") }
+    return false
+  }
+  let key = name(&w.tree, id, 0)
+  for late in w.parts(&w.tree, w.at, .Instance) {
+    if late <= id or name(&w.tree, late, 0) != said { continue }
+    let there = span(&w.tree, late)
+    let circle = any(for a in w.arguments(&w.tree, late) where text_of(&w.tree, wrap(a + 1)) == key)
+    if circle {
+      let say = "Instance `{a}` and later instance `{}` reference each other\nhelp: Break the cycle. Owner inputs must name earlier instances."
+      w.tell(.W014, at, say, [key])
+      w.more(there, "\nplace: `{}` declared here")
+      w.more(all, "\nplaceholder: ")
+    } else {
+      let say = "Instance `{}` is declared after `{a}`\nnote: Owner inputs must reference an earlier instance because instances tick in declaration order.\nhelp: Move `{}` above `{a}`."
+      w.tell(.W014, at, say, [key, text_of(&w.tree, late)])
+      w.more(there, "\nplace: `{}` declared here")
+      w.more(there, "\nsuggestion: ")
+      w.more((all.start, all.start), "\nsuggestion: {b}\n  ")
+    }
+    return false
+  }
+  if said == key {
+    let say = "Instance `{}` cannot bind an owner input to itself\nhelp: Declare a separate earlier instance of `{a}` and bind it here."
+    w.tell(.W014, at, say, [module])
+    w.more(all, "\nplaceholder: ")
+    return false
+  }
+  let is_name = w.tree.kind(value) == .Name and said != module
+  let alias = if is_name then w.text([said, ": "]) else ""
+  w.tell(
+    .W014,
+    at,
+    "No earlier instance named `{}` for input `{a}`\nnote: Input `{a}` expects an instance of `{b}`.",
+    [input, module, alias],
+  )
+  if near == "" {
+    w.more(
+      (all.start, all.start),
+      "\nhelp: Declare an instance of `{b}` above this instance.\nplaceholder: {c}{b}()\n  ",
+    )
+    if not is_name { w.more(at, "\nplaceholder: {b}") }
+  } else {
+    w.offer(near, at, at, "")
+  }
+  return false
+}
+
+// Checks that everything has a value that an instance has to be given.
+positional fn is_bound(w: &Work, id: u32, module: u32, all: [[u8]], bound_to: [[u8]]) -> bool {
+  let known = w.known
+  let of = known[module] else { return false }
+  let open = stack(Lists.List([u8]))
+  let values: &[[u8]] = w.zeros(length(all))
+  var needs_seat = false
+  var source = w.world.ports.used()[0].name else ""
+  if let seat = w.world.seats.used()[0] { source = seat.name }
+  for i in 0..min(length(all), length(bound_to)) {
+    if bound_to[i] != "" { continue }
+    var value: [u8] = "0"
+    if let input = of.face.inputs[i] {
+      let type = of.face.types[input.type] else { continue }
+      value = if source == "" then "pad" else source
+      if type.form == .owner {
+        let instances = w.world.instances.used()
+        let owner = Lists.find_index(items = instances, predicate = (x) { w.module_name(x.module) == type.name })
+            else Blueprints.none
+        value = instances[owner].key else type.name
+      } else {
+        needs_seat = true
+      }
+    } else {
+      let number = Lists.find(items = of.face.numbers, predicate = (n) { n.name == all[i] }) else { continue }
+      if length(number.lanes) != 0 { continue }
+      if (of.face.types[number.type].kind else 0) == truth { value = "false" }
+    }
+    w.push(&open, all[i])
+    if i < length(values) { values[i] = value }
+  }
+  if open.count == 0 { return true }
+  let at = span(&w.tree, id)
+  if w.is_told(at) { return false }
+  let list = w.parts(&w.tree, id, .Arguments)[0] else id
+  let what = if open.count == 1 then "input" else "inputs"
+  let say = "Unbound {a} {b} on module `{c}`\nhelp: Give each a value, such as `{c}{d}`."
+  w.tell(.W005, at, say, [what, w.list_text(open.used()), of.name, w.bound_text(all, bound_to, values)])
+  if needs_seat and source == "" { w.more((at.start, at.start), "\nplaceholder: seat pad\n  ") }
+  w.more(span(&w.tree, list), "\nplaceholder: {d}")
+  return false
+}
+
+// ---- What it may take
+
+// What one of a unit is in bytes or in nanoseconds.
+positional struct Unit { name: [u8] scale: u64 timed: bool }
+const units: [Unit] = [
+  ("B", 1, false),
+  ("KiB", 1024, false),
+  ("MiB", 1048576, false),
+  ("GiB", 1073741824, false),
+  ("ns", 1, true),
+  ("us", 1000, true),
+  ("ms", 1000000, true)
+]
+// What a budget has, with an amount to begin with: for a world, which can go without those behind the second, and for a
+// node, which has all of these pools and may have others (`spec/budget.md` §5).
+positional struct Entry { name: [u8] amount: [u8] }
+const of_world: [Entry] = [
+  ("cpu", "64 KiB"),
+  ("gpu", "1 MiB"),
+  ("bake", "1 MiB"),
+  ("tick", "20 us @ deck"),
+  ("frame", "1 ms @ deck")
+]
+const of_node: [Entry] = [
+  ("code", "16 MiB"),
+  ("gpu", "256 MiB"),
+  ("scratch", "4 MiB"),
+  ("staging", "32 MiB"),
+  ("worlds", "64 MiB")
+]
+
+// The amount that the entry [item] says, or `none`.
+positional fn amount(w: &Work, item: u32, timed: bool) -> u64? {
+  let count = Texts.parse_u64(text = number(&w.tree, item)) else { return none }
+  // The name behind the amount is its unit, unless that is the device behind `@`.
+  let at = own_span(&w.tree, item, .At, 0)
+  let unit = own_span(&w.tree, item, .Name, 1)
+  let is_there = name(&w.tree, item, 1) != "" and (not has(&w.tree, item, .At) or unit.start < at.start)
+  let named = if is_there then name(&w.tree, item, 1) else ""
+  if has(&w.tree, item, .At) != timed { return none }
+  // Nothing is as much in every unit.
+  if named == "" { return if count == 0 and not timed then 0 else none }
+  for one in units {
+    if one.name == named and one.timed == timed {
+      return if count <= greatest(u64) / one.scale then wrap(count * one.scale) else none
+    }
+  }
+  return none
+}
+
+// Reads the entries of the budget [id] of a world, or the pools of a node, each of which has a name of its own.
+positional fn budget(w: &Work, id: u32) {
+  let plan = &w.world.plan
+  let is_node = plan.kind == .node
+  let names = stack(Lists.List([u8]))
+  let amounts = stack(Lists.List([u8]))
+  for i in 0..length(of_world) {
+    let one = if is_node then of_node[i] else of_world[i]
+    w.push(&names, one.name)
+    w.push(&amounts, one.amount)
+  }
+  let targets = stack(Lists.List(Blueprints.Target))
+  let pools = stack(Lists.List(Blueprints.Pool))
+  let seen = stack(Lists.List([u8]))
+  let items = w.parts(&w.tree, id, .BudgetItem)
+  for item in items {
+    let named = name(&w.tree, item, 0)
+    if named == "" or not has(&w.tree, item, .Number) { continue }
+    let at = own_span(&w.tree, item, .Name, 0)
+    let all = span(&w.tree, item)
+    let is_one = is_among(names.used(), named)
+    let near = nearest(named, names.used())
+    // A node may have pools beside those that it needs, so there a name is wrong only where one of these is missing.
+    if not is_one and (not is_node or (near != "" and not any(for x in items where name(&w.tree, x, 0) == near))) {
+      w.tell(
+        .W007,
+        at,
+        "Unknown {a} `{}`\nnote: There {b}.",
+        [
+          if is_node then "pool" else "budget item",
+          w.text([if is_node then "have to be " else "are ", w.list_text(names.used())])
+        ],
+      )
+      w.offer(near, at, at, "\nhelp: Use one of these.\nplaceholder: cpu")
+      continue
+    }
+    let timed = not is_node and (named == "tick" or named == "frame")
+    let much = w.amount(item, timed) else {
+      // The number stays, with the unit that is usual there.
+      let usual = Lists.find_index(items = names.used(), predicate = (x) { x == named }) else 0
+      var fit = amounts.used()[usual] else ""
+      let count = number(&w.tree, item)
+      let gap = Lists.find_index(items = fit, predicate = (c) { c == ' ' }) else 0
+      let unit = fit[gap..] else ""
+      if Texts.parse_u64(text = count) != none { fit = w.text([count, unit]) }
+      let say = if timed
+          then "Invalid `{a}` budget amount, unit or profile\nhelp: Use an integer in `ns`, `us`, or `ms` with a device profile, such as `{a} {b}`.\nplaceholder: {a} {b}"
+          else "Invalid `{a}` memory budget\nhelp: Use `0` or an integer in `B`, `KiB`, `MiB`, or `GiB` that fits in `u64` bytes, such as `{a} {b}`.\nplaceholder: {a} {b}"
+      w.tell(.W007, all, say, [named, fit])
+      continue
+    }
+    let profile = if timed then name(&w.tree, item, 2) else ""
+    let entry = w.text([named, "@", profile])
+    if is_among(seen.used(), entry) {
+      let say = "Duplicate `{a}` budget entry\nhelp: Keep only one `{a}` entry.\nplaceholder: "
+      w.tell(if is_node then .N003 else .N002, if is_node then all else at, say, [named])
+      continue
+    }
+    w.push(&seen, entry)
+    if is_node {
+      w.push(&pools, Blueprints.Pool(name = named, bytes = much))
+    } else if timed {
+      let known = Lists.find_index(items = targets.used(), predicate = (t) { t.profile == profile }) else targets.count
+      if known == targets.count { w.push(&targets, Blueprints.Target(profile = profile, tick = 0, frame = 0)) }
+      if let one = &targets.items[known] {
+        if named == "tick" { one.tick = much } else { one.frame = much }
+      }
+    } else if named == "cpu" {
+      plan.cpu = much
+    } else if named == "gpu" {
+      plan.gpu = much
+    } else {
+      plan.bake = much
+    }
+  }
+  plan.targets = targets.used()
+  plan.pools = pools.used()
+  let missing = stack(Lists.List([u8]))
+  var adds: [u8] = ""
+  for i in 0..length(of_world) {
+    let one = if is_node then of_node[i] else of_world[i]
+    let is_needed = is_node or i < 2
+    if not is_needed or is_among(seen.used(), w.text([one.name, "@"])) { continue }
+    w.push(&missing, one.name)
+    adds = w.text([adds, if adds == "" then "" else ", ", one.name, " ", one.amount])
+  }
+  let all = span(&w.tree, id)
+  if missing.count == 0 or w.is_told(all) { return }
+  let comma = if length(items) == 0 then "" else ","
+  let say = "Missing {a} in {b} budget\nhelp: Add `{c}` to the `budget` declaration."
+  w.tell(.W006, all, say, [w.list_text(missing.used()), w.what(), adds, comma])
+  let brace = own_span(&w.tree, id, .OpenBrace, 0)
+  w.more((brace.end, brace.end), "\nplaceholder:  {c}{d}")
+}
+
+// ---- A node
+
+// The systems for which there are nodes, by their numbers in a plan.
+const systems: [[u8]] = ["", "windows", "linux"]
+// The most worlds, or plans on their way out, that a node can have.
+const most_limit: u64 = 65536
+// What the launcher calls, by the kinds of its numbers.
+const run = "run(host: Host, arena: ptr, boot: ptr) -> u32"
+const run_signature = "fn(ptr,ptr,ptr)->u32"
+
+positional fn limit(w: &Work, which: u32 in 0..length(once)) -> u32 {
+  let id = w.single(which)
+  if id == Blueprints.none or not has(&w.tree, id, .Number) { return 0 }
+  let n = Texts.parse_u64(text = number(&w.tree, id)) else 0
+  if n >= 1 and n <= most_limit { return clamp(n) }
+  let say = "Invalid `{a}` limit\nnote: The limit must be an integer in `1..=65536`.\nhelp: Use an integer in that range, such as `{b}`.\nplaceholder: {b}"
+  w.tell(.W011, own_span(&w.tree, id, .Number, 0), say, [once[which].word, if which == the_worlds then "4" else "2"])
+  return 0
+}
+
+// The number of the function that the launcher can call, among those of a module, or [Blueprints.none].
+positional fn runs(face: &Interfaces.Interface) -> u32 {
+  return Lists.find_index(items = face.functions, predicate = (f) {
+    f.name == "run" and f.signature == run_signature
+  }) else Blueprints.none
+}
+
+positional fn node(w: &Work) {
+  let known = w.known
+  let plan = &w.world.plan
+  plan.kind = .node
+  plan.family = "node"
+  let platform = w.single(the_platform)
+  let system = name(&w.tree, platform, 1)
+  for i in 1..length(systems) { if systems[i] == system { plan.os = i } }
+  if system != "" and plan.os == 0 {
+    let at = own_span(&w.tree, platform, .Name, 1)
+    w.tell(.W009, at, "Unknown platform `{}`", [])
+    w.offer(
+      nearest(system, ["windows", "linux"]),
+      at,
+      at,
+      "\nhelp: Use `os windows` or `os linux`.\nplaceholder: windows",
+    )
+  }
+  w.rate()
+  plan.worlds = w.limit(the_worlds)
+  plan.retiring = w.limit(the_retiring)
+  w.entry()
+  for i in w.parts(&w.tree, w.at, .Instance) { w.within(i) }
+  let pools = w.single(the_pools)
+  if pools != Blueprints.none { w.budget(pools) }
+}
+
+// The entry is an instance too, and stands before all others.
+positional fn entry(w: &Work) {
+  let known = w.known
+  let plan = &w.world.plan
+  let whole = own_span(&w.tree, w.at, .Name, 1)
+  var able = Blueprints.none
+  for i in 0..length(known) { if able == Blueprints.none and runs(&known[i].face) != Blueprints.none { able = i } }
+  let example = known[able].name else {
+    let say = "Node has no module exporting a valid `run` entry\nnote: The launcher invokes `{a}` at startup (`spec/abi.md` §1).\nhelp: Include a module exporting `{a}`."
+    if not w.whole { return }
+    w.tell(.W010, whole, say, [run])
+    w.more(span(&w.tree, w.at), "\nplaceholder: ")
+    return
+  }
+  let entries = w.parts(&w.tree, w.at, .NodeEntry)
+  let first = entries[0] else {
+    let say = "Missing `entry` instance exporting `{a}`\nhelp: Add `entry` to this node, such as `entry {b}()`."
+    w.tell(.W010, whole, say, [run, example])
+    w.more(w.inside(), "\nplaceholder:  entry {b}()")
+    return
+  }
+  for i in 1..length(entries) {
+    w.tell(
+      .N003,
+      span(&w.tree, entries[i]),
+      "Duplicate `entry` declaration in node\nhelp: Keep only one `entry` declaration.\nplaceholder: ",
+      [],
+    )
+    w.more(span(&w.tree, first), "\nplace: first `entry` declared here")
+  }
+  let id = w.parts(&w.tree, first, .Instance)[0] else { return }
+  w.within(id)
+  let one = w.world.instances.get(0) else { return }
+  let of = &known[one.module] else { return }
+  plan.entry = 1
+  plan.run = runs(&of.face)
+  if plan.run != Blueprints.none { return }
+  let say = "Entry module `{a}` must export `{b}`\nnote: The launcher invokes this function at startup (`spec/abi.md` §1).\nhelp: Use an entry module that exports `{b}`, such as `{c}()`.\nsuggestion: {c}()"
+  w.tell(.W010, span(&w.tree, id), say, [of.name, run, example])
+}
+
+// Checks an instance of a node. Its state lies in the arena of the node, but only a world gives inputs and ticks.
+positional fn within(w: &Work, id: u32) {
+  let known = w.known
+  if let of = &known[w.module_of(&w.tree, id)] {
+    let ticks = any(for f in of.face.functions where f.name == "tick")
+    if ticks or length(of.face.inputs) != 0 {
+      let brought = if length(of.face.inputs) == 0 then "a `tick` block" else "inputs"
+      let say = "Module `{a}` has {b}, which only a world provides\nhelp: Instantiate this module in a `world` instead of a `node`.\nplaceholder: "
+      w.tell(.W010, span(&w.tree, id), say, [of.name, brought])
+      return
+    }
+  }
+  w.instance(id)
+}
+
+// ---- The whole
+
+/// Reads and checks the declaration of the home number [own] into [Work.world], and tells its mistakes in [Work.book].
+export positional fn check(w: &Work, own: u32) {
+  let homes = w.homes
+  let known = w.known
+  let of = homes[own] else { return }
+  w.own = own
+  w.tree = of.tree
+  w.at = of.at
+  w.book.source = of.tree.tokens.source
+  w.book.from = w.from
+  w.whole = not any(for i in 0..length(known) where known[i].bytes == "")
+  for i in 0..length(homes) {
+    let home = &homes[i]
+    for part in w.parts(&home.tree, home.at, .Instance) { w.open(w.module_of(&home.tree, part)) }
+  }
+  let plan = &w.world.plan
+  plan.kind = .world
+  plan.family = w.world_name()
+  plan.entry = Blueprints.none
+  plan.run = Blueprints.none
+  if w.tree.kind(w.at) == .Node {
+    // Any module can have the function that the launcher calls.
+    for i in 0..length(known) { w.open(i) }
+    w.node()
+    return
+  }
+  w.rate()
+  w.rest()
+  for id in w.parts(&w.tree, w.at, .Seat) { w.seat(id) }
+  for id in w.parts(&w.tree, w.at, .Port) { w.port(id) }
+  for id in w.parts(&w.tree, w.at, .Export) { w.export_(id) }
+  for i in 0..w.world.seats.count { w.entered(i) }
+  for port in w.world.ports.used() { if port.asks { w.brings(port) } }
+  let key = name(&w.tree, w.at, 3)
+  if key != "" and w.keyed == "" and w.is_clean() {
+    let say = "World `{a}` exports no function that takes a `{b}`\nnote: A question with a new key starts the world that has it.\nhelp: Export a function with a parameter `{b}`, or remove `by {b}`."
+    let word = own_span(&w.tree, w.at, .Name, 2)
+    let there = own_span(&w.tree, w.at, .Name, 3)
+    w.tell(.W016, there, say, [w.world_name(), key])
+    w.more((word.start, there.end), "\nplaceholder: ")
+  }
+  for id in w.parts(&w.tree, w.at, .Instance) { w.instance(id) }
+  if let one = w.idle.get(0) {
+    let say = "Nothing binds `{a}`, so its type cannot be inferred\nhelp: Bind `{a}` to an instance input, such as `Board(pad = {a})`.\nplaceholder: "
+    if w.is_clean() { w.tell(.W003, span(&w.tree, one.at), say, [one.name]) }
+  }
+  let budget = w.single(the_budget)
+  if budget != Blueprints.none { w.budget(budget) }
+}
+
+/// Reads [Work.known] from [text], which has them as a list: the name, the interface with its length in front, and the
+/// names in a list with mistakes. A text that is none of these leaves the program without modules, and the book is
+/// full.
+export positional fn take(w: &Work, text: [u8]) {
+  let p = stack(Pens.Pen)
+  p.read(text, &w.from)
+  let known: &[Known] = w.zeros(p.word(0))
+  for i in 0..length(known) {
+    let one = &known[i]
+    one.name = p.string("")
+    one.bytes = p.long_text("")
+    one.untold = p.strings([])
+  }
+  w.known = known
+  if not p.is_whole() or length(p.bytes.rest) != 0 { w.book.full = true }
+}
+
+/// Reads the interface of the module number [number], if nobody has.
+export positional fn open(w: &Work, number: u32) {
+  let known = w.known
+  let one = &known[number] else { return }
+  if one.bytes == "" or one.face.module != "" { return }
+  let p = stack(Pens.Pen)
+  p.read(one.bytes, &w.from)
+  if not Interfaces.pass(&p, &one.face) { w.book.full = true }
+}
