@@ -13,7 +13,7 @@ namespace Puck.Compiler;
 /// </summary>
 public static unsafe partial class Front {
     /// <summary>The functions of <c>src/compiler/front.puck</c> that this class calls.</summary>
-    static readonly string[] Called = ["system", "read", "close", "keyword", "numbers", "tally", "cycles", "layout", "decode", "listed", "held", "measure", "layout_check", "make_program", "stamp_program", "make_shader", "pieces", "instruction", "assemble", "rules", "rewrite", "term", "find"];
+    static readonly string[] Called = ["system", "read", "close", "keyword", "numbers", "tally", "cycles", "layout", "decode", "listed", "held", "measure", "layout_check", "make_program", "stamp_program", "make_shader", "pieces", "instruction", "assemble", "rules", "rewrite", "term", "find", "layout_value", "layout_forget", "fingerprint"];
     /// <summary>The seed that this compiler was built with, or the one in <see cref="From"/>.</summary>
     public static byte[] Seed => seed.Value;
     static readonly Lazy<byte[]> seed = new(() => {
@@ -27,7 +27,7 @@ public static unsafe partial class Front {
     public static string? From { get; set; }
 
     /// <summary>The code, where <c>read</c> and the functions after it in <see cref="Called"/> are entered in it, and the <c>Pages.System</c> that all memory comes from, which stays for as long as the process.</summary>
-    sealed record Made(Mapped Code, nint Read, nint Close, nint Keyword, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held, nint Measure, nint LayoutCheck, nint Make, nint Stamp, nint Shade, nint Pieces, nint Instruction, nint Assemble, nint Rules, nint Rewrite, nint Term, nint Find, nint System);
+    sealed record Made(Mapped Code, nint Read, nint Close, nint Keyword, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held, nint Measure, nint LayoutCheck, nint Make, nint Stamp, nint Shade, nint Pieces, nint Instruction, nint Assemble, nint Rules, nint Rewrite, nint Term, nint Find, nint LayoutValue, nint LayoutForget, nint Fingerprint, nint System);
 
     /// <summary>The functions of <c>src/compiler/shader_math.puck</c> as the text of PIR, once <see cref="made"/> has read the seed, or null for a seed from before them.</summary>
     static string? lacking;
@@ -57,7 +57,7 @@ public static unsafe partial class Front {
         nint[] gives = [.. names.Select(n => NativeLibrary.GetExport(from, n)).Select(at => OperatingSystem.IsWindows() ? Bridge(at) : at), 0, 0];
         var system = (nint)NativeMemory.AllocZeroed(64);
         ((delegate* unmanaged<nint, uint, nint, nint, nint, nint, void>)Entered(0))(system, OperatingSystem.IsWindows() ? 1u : 2u, gives[0], gives[1], gives[2], gives[3]);
-        return new Made(code, Entered(1), Entered(2), Entered(3), Entered(4), Entered(5), Entered(6), Entered(7), Entered(8), Entered(9), Entered(10), Entered(11), Entered(12), Entered(13), Entered(14), Entered(15), Entered(16), Entered(17), Entered(18), Entered(19), Entered(20), Entered(21), Entered(22), system);
+        return new Made(code, Entered(1), Entered(2), Entered(3), Entered(4), Entered(5), Entered(6), Entered(7), Entered(8), Entered(9), Entered(10), Entered(11), Entered(12), Entered(13), Entered(14), Entered(15), Entered(16), Entered(17), Entered(18), Entered(19), Entered(20), Entered(21), Entered(22), Entered(23), Entered(24), Entered(25), system);
     });
 
     /// <summary>
@@ -201,6 +201,9 @@ public static unsafe partial class Front {
         Recursion.Search = Cycles;
         LayoutDescriptor.Writer = Layout;
         LayoutDescriptor.Checker = LayoutImage;
+        Restore.Finds = Mistake;
+        Restore.Forgets = (layout, value) => Valued(made.Value.LayoutForget, layout, value);
+        StateHash.Hashes = Fingerprinted;
         Measure.Rules = table => {
             if (made.Value.Measure == 0) {
                 throw new InvalidOperationException("this puckc was built with a seed from before src/std/measures.puck was in it: build it from a tree whose bootstrap/seed is whole");
@@ -267,6 +270,11 @@ public static unsafe partial class Front {
     [StructLayout(LayoutKind.Sequential)]
     struct Laying { public Tree.View Text, Image, Out, Known, Index, Levels, Slots, Keys, Uses; public uint Fault, Type, Types, Rule; }
 
+    /// <summary><c>Front.Value</c>, and the bytes of a <c>Layouts.Type</c> and of the longest way to a member.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    struct Value { public Tree.View Text, Block, Types; public fixed byte Way[LongestWay]; public int WayLength, Wrong, At, Levels; }
+    const int LayoutType = 52, LongestWay = 1105;
+
     /// <summary>What each <c>LayoutWriter.Fault</c> says. Its number is that of the code.</summary>
     static readonly Dictionary<long, string> LayoutFaults = new() {
         [1] = "It ends within a record",
@@ -327,6 +335,32 @@ public static unsafe partial class Front {
         // A record takes 4 bytes or more. What the head says is only how much room to give: the check finds out whether it is so.
         var (types, size) = ((int)Math.Min(Said(20), (uint)text.Length / 4), (int)Math.Min(Said(12), int.MaxValue));
         return Laid(made.Value.LayoutCheck, text, types, 0, [], size, text.Length, (_, _, image) => new ReadOnlySpan<byte>((void*)image, size).ToArray());
+    }
+
+    /// <summary>Asks <paramref name="which"/> of <c>Front.layout_value</c> and <c>Front.layout_forget</c> about <paramref name="value"/>, a value of <paramref name="layout"/>.</summary>
+    static Value Valued(nint which, byte[] layout, ReadOnlySpan<byte> value) {
+        if (which == 0) throw Older("front.puck");
+        var types = (int)BitConverter.ToUInt32(layout, 20);
+        var room = new byte[LayoutType * types];
+        fixed (byte* text = layout, block = value, all = room) {
+            var asked = new Value { Text = new(text, layout.Length), Block = new(block, value.Length), Types = new(all, types) };
+            var fault = -((delegate* unmanaged<Value*, long>)which)(&asked);
+            return fault == 0 ? asked : throw new InvalidOperationException($"a layout descriptor that was checked could not be opened: {(LayoutFaults.TryGetValue(fault, out var what) ? what : $"fault {fault}")}");
+        }
+    }
+
+    /// <summary>What is wrong with <paramref name="value"/>, by <c>src/std/layouts.puck</c>.</summary>
+    static (int Wrong, int At, string Path) Mistake(byte[] layout, ReadOnlySpan<byte> value) {
+        var asked = Valued(made.Value.LayoutValue, layout, value);
+        return (asked.Wrong, asked.At, Encoding.ASCII.GetString(asked.Way, asked.WayLength));
+    }
+
+    /// <summary>The fingerprint of <paramref name="arena"/>, by <c>src/std/hashing/fingerprints.puck</c>.</summary>
+    static Fingerprint Fingerprinted(Digest world, ulong tick, Digest simPlan, ReadOnlySpan<byte> arena) {
+        if (made.Value.Fingerprint == 0) throw Older("front.puck");
+        Span<byte> to = stackalloc byte[Fingerprint.Size];
+        fixed (byte* name = world.Bytes, sim = simPlan.Bytes, all = arena, at = to) ((delegate* unmanaged<byte*, ulong, byte*, byte*, long, byte*, void>)made.Value.Fingerprint)(name, tick, sim, all, arena.Length, at);
+        return Fingerprint.Read(to);
     }
 
     /// <summary>

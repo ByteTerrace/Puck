@@ -349,10 +349,12 @@ public sealed class LayoutDescriptor {
     /// </summary>
     public static Func<LayoutRule, StructType, byte[], byte[]>? Writer { get; set; }
     public static Func<byte[], byte[]>? Checker { get; set; }
-    static T Given<T>(T? what) where T : class => what ?? throw new InvalidOperationException(
-        "Nothing writes or reads layouts here. The compiler sets `LayoutDescriptor.Writer` and `LayoutDescriptor.Checker` when it is loaded (`Puck.Compiler.Front.Serve`); a program that has layouts without the compiler has to set them too.");
+    internal static T Given<T>(T? what) where T : class => what ?? throw new InvalidOperationException(
+        "Nothing writes or reads layouts and states here. The compiler sets what does when it is loaded (`Puck.Compiler.Front.Serve`); a program that has layouts without the compiler has to set it too.");
 
     public byte[] Encode() => [.. text];
+    /// <summary>The bytes of <see cref="Encode"/> themselves, for one who only reads them.</summary>
+    internal byte[] Text => text;
     public Digest Hash => Digest.Of(text);
 
     public static LayoutDescriptor Decode(ReadOnlySpan<byte> bytes) {

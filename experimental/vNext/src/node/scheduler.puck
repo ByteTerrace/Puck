@@ -578,6 +578,21 @@ positional fn part_of(all: &[u8], block: &Plans.Block) -> &[u8] {
   return all[block.offset..block.offset + block.bytes] else all[0..0]
 }
 
+// The refusal of a plan for what is wrong with one of its layouts.
+positional fn misread(fault: Layouts.Fault) -> Refusals.Why {
+  return match fault {
+    none { .none }
+    cut { .layout_cut }
+    magic { .layout_magic }
+    order { .type_index }
+    kind { .type_kind }
+    size { .type_size }
+    run { .default_run }
+    form { .layout_rest }
+    deep { .nested }
+  }
+}
+
 positional fn fetched(host: Host, node: &State, name: [u8]) -> Refusals.Why {
   if let _ = node.object_of(name) { return .none }
   let answer = host.fetch(digest = address(name))
@@ -693,7 +708,7 @@ positional fn assemble(
     let text = opened(host, &node, one.name) else { return lost(host, &node, one.name) }
     let layout = &view_from_pointer(&[Layouts.Layout], at, 1)[0]
     let types = view_from_pointer(&[Layouts.Type], at + size(Layouts.Layout), min(length(text) / 4, 1048576))
-    why = layout.open(types = types, text = text)
+    why = misread(layout.open(types = types, text = text))
     if why != .none {
       close(host, &node, text)
       return why
@@ -707,7 +722,7 @@ positional fn assemble(
   let blocks = p.blocks
   for i in 0..length(blocks) bound 1048576 {
     let layout = view_from_pointer(&[Layouts.Layout], blocks[i].layout.view, 1)
-    if not Layouts.defaults(v = &layout[0], block = part_of(arena(&g), &blocks[i])) { return .restored }
+    if not layout[0].defaults(part_of(arena(&g), &blocks[i])) { return .restored }
   }
   let end = k.lay_out(u64(at))
   // The next plan takes what the running one has around it if that is large enough (`spec/budget.md` §3).
@@ -860,7 +875,7 @@ positional fn mapped(host: Host, node: &State, g: &Generation, p: &Plans.Plan) -
   let r = stack(Reader.Cursor)
   let op = stack(Programs.Op)
   r.open(program)
-  for k in 0..Reader.entries(r = &r) bound 4294967295 {
+  for k in 0..r.entries() bound 4294967295 {
     Programs.next(r = &r, op = &op)
     if op.act != .begin { continue }
     let i = p.step_of(op.block) else { return .exports }
@@ -3097,7 +3112,7 @@ positional fn number_pools(g: &Generation, tick: u64) {
     let layout = view_from_pointer(&[Layouts.Layout], blocks[i].layout.view, 1)
     let own = part_of(state, &blocks[i])
     let instance = p.text(blocks[i].root)
-    Layouts.number(types = layout[0].types, text = layout[0].text, block = own, instance = instance, tick = tick)
+    Programs.number_pools(types = layout[0].types, text = layout[0].text, block = own, instance = instance, tick = tick)
   }
 }
 

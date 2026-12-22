@@ -1,11 +1,11 @@
 /// Computes the XXH3-128 state fingerprint (`spec/layout.md` §9) over the 4 KiB pages of a world arena and its identity
 /// fields, and keeps the state that it hashed, so that a tick which does not complete can be undone.
 module States
+import Fingerprints
 import Snapshots
 import Views
 import Xxh3
 
-const page: u64 = 4096
 const digest: u64 = 16       // An XXH3-128 value.
 
 /// Returns the bytes that the copies of an arena of `arena` bytes need: its last hashed state, and the digest of each
@@ -13,22 +13,11 @@ const digest: u64 = 16       // An XXH3-128 value.
 export fn room(arena: u32) -> u64 { return arena + digests_room(arena = arena) }
 
 /// Returns the bytes for the digests of the pages of an arena of `arena` bytes.
-export fn digests_room(arena: u32) -> u64 in 0..=16777216 { return pages(bytes = arena) * digest }
+export fn digests_room(arena: u32) -> u64 in 0..=16777216 { return Fingerprints.pages(bytes = arena) * digest }
 
-// Returns how many pages `bytes` bytes take. The last one can be shorter than the others.
-fn pages(bytes: u32) -> u64 in 0..=1048576 { return (bytes + (page - 1)) / page }
-
-// Returns page i of `all`, or an empty view past its end.
-fn page_of(all: [u8], i: u64 in 0..=1048575) -> [u8] {
-  let rest = all[i * page..] else { return "" }
-  return rest[0..min(length(rest), page)]
-}
-
-/// Writes the 16-byte state fingerprint for `world`, tick `t`, `simulation` digest, and `arena` into `out`. Hashes
-/// domain tag `"puck.state.v2\0"`, `world`, `t`, `simulation`, the number of 4 KiB pages, and the XXH3-128 digest of
-/// each page, of which the last can be shorter. Copies each page whose digest is not the one in `digests` to `last`, so
-/// that both describe `arena` afterwards. All zeros in `digests` stand for no page. A copy of `last` that is under way
-/// in `copying` keeps the pages of the state before.
+/// Writes the fingerprint of `arena` at tick `t` to `out`, as `Fingerprints.state` does. Copies each page whose digest
+/// is not the one in `digests` to `last`, so that both describe `arena` afterwards. All zeros in `digests` stand for no
+/// page. A copy of `last` that is under way in `copying` keeps the pages of the state before.
 export fn hash(
   world: [u8; 32],
   t: u64,
@@ -41,22 +30,15 @@ export fn hash(
 ) {
   let h = stack(Xxh3.Hasher)
   let part = stack([u8; 16])
-  h.begin()
-  h.update("puck.state.v2\0")
-  h.update(world)
-  store(u64, part, t)
-  h.update(part[0..8])
-  h.update(simulation)
-  let count = pages(bytes = u32(min(length(arena), 4294967295)))
-  store(u32, part, count)
-  h.update(part[0..4])
+  let count = Fingerprints.pages(bytes = u32(min(length(arena), 4294967295)))
+  Fingerprints.begin(h = &h, world = world, t = t, simulation = simulation, count = count)
   for i in 0..count {
-    let now = page_of(all = arena, i = i)
+    let now = Fingerprints.page_of(all = arena, i = i)
     Xxh3.hash(data = now, out = part)
     h.update(part)
     let before = digests[i * digest..][0..digest] else { continue }
     if before == part[..] { continue }
-    let to = last[i * page..][0..length(now)] else { continue }
+    let to = last[i * Fingerprints.page..][0..length(now)] else { continue }
     copying.keep(to)
     Views.copy(to = to, from = now)
     Views.copy(to = before, from = part)
@@ -69,12 +51,12 @@ export fn hash(
 export fn restore(arena: &[u8], last: [u8], digests: [u8]) -> u32? {
   let part = stack([u8; 16])
   var changed: u32 = 0
-  for i in 0..pages(bytes = u32(min(length(arena), 4294967295))) {
-    let now = arena[i * page..][0..length(page_of(all = arena, i = i))] else { return none }
+  for i in 0..Fingerprints.pages(bytes = u32(min(length(arena), 4294967295))) {
+    let now = arena[i * Fingerprints.page..][0..length(Fingerprints.page_of(all = arena, i = i))] else { return none }
     let expected = digests[i * digest..][0..digest] else { return none }
     Xxh3.hash(data = now, out = part)
     if expected == part[..] { continue }
-    let from = page_of(all = last, i = i)
+    let from = Fingerprints.page_of(all = last, i = i)
     if length(from) != length(now) { return none }
     Xxh3.hash(data = from, out = part)
     if expected != part[..] { return none }
