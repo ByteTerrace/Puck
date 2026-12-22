@@ -113,7 +113,7 @@ export fn own_token_of(of: &Tree, id: u32, kind: Words.TokenKind, nth: u32) -> u
       part = one.next
       continue
     }
-    if (of.tokens.kinds[at] else .End) == kind and not Lists.contains(items = of.doubled, value = at) {
+    if (of.tokens.kinds[at] else .End) == kind and all(for it in of.doubled { it != at }) {
       if left == 0 { return at }
       left -= 1
     }
@@ -326,7 +326,7 @@ positional fn look(p: &Parser) {
 }
 
 positional fn is_wrong(p: &Parser, start: u32) -> bool {
-  return Lists.contains(items = p.wrong.used(), value = start)
+  return any(for it in p.wrong.used() { it == start })
 }
 
 positional fn take(p: &Parser) {
@@ -1435,7 +1435,7 @@ positional fn muddle(p: &Parser, began: u32) {
   var to = p.at
   while to + 1 < p.count and not p.begins_line(wrap(to + 1)) bound Views.most { to += 1 }
   let one = Span(p.token(from).start, p.token(to).end)
-  if not Lists.contains(items = p.muddled.used(), value = one) { Said.add(&p.muddled, one, &p.book) }
+  if all(for it in p.muddled.used() { it != one }) { Said.add(&p.muddled, one, &p.book) }
 }
 
 positional fn while_statement(p: &Parser) {
@@ -2406,7 +2406,7 @@ positional fn holds(source: [u8], wanted: [SyntaxKind]) -> bool {
   let made = stack(Parsed)
   if not read(source = source, to = &made, from = &arena.source) or not made.tree.check_tree() { return false }
   if made.book.mistakes.count != 0 { return false }
-  for one in wanted { if not Lists.contains(items = made.tree.kinds, value = one) { return false } }
+  for one in wanted { if all(for it in made.tree.kinds { it != one }) { return false } }
   return true
 }
 
