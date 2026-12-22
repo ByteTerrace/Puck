@@ -10,6 +10,7 @@ raw module Front
 import Emitter
 import Arenas
 import Assembler
+import Composer
 import Cycles
 import Deposits
 import Derivation
@@ -31,6 +32,7 @@ import Measures
 import Packed
 import Pages
 import Pe
+import Pens
 import Pieces
 import Pir
 import PirText
@@ -41,7 +43,10 @@ import Resources
 import Rules
 import Shaders
 import Texts
+import Unused
 import Uses
+import Values
+import Verifier
 
 // The addresses that a gathering or a tally may take, which cost no memory.
 const most_tally: u64 = 1 << 36
@@ -164,23 +169,6 @@ export fn term(of: &Ruled, at: u32) -> ptr {
   return address(one)
 }
 
-/// Tries the rules of [of] on the first of the [count] operations in [nodes], which has room behind them
-/// ([Rules.rewrite]).
-export fn rewrite(of: &Ruled, nodes: &[Rules.Node], count: u32) -> u32 {
-  return Rules.rewrite(terms = of.terms.used(), nodes = &nodes, count = count, root = 0)
-}
-
-/// Looks for the first of the rules of [of] at the first of [nodes] ([Rules.find]), and puts the place of the node that
-/// each of its terms is into [to]. Returns how many terms it has, or 0 where it is not there.
-export fn find(of: &Ruled, nodes: [Rules.Node], to: &[u32; Rules.most]) -> u32 {
-  let terms = of.terms.used()
-  let whole = terms[0] else { return 0 }
-  let found = stack(Rules.Found)
-  if not Rules.find(terms = terms, rule = 0, nodes = nodes, root = 0, found = &found) { return 0 }
-  to = found.at
-  return clamp(whole.size, 1, Rules.most) - 1
-}
-
 /// Passes over a function, which run in this order.
 export flags Passes: u32 {
   none = 0
@@ -194,6 +182,10 @@ export flags Passes: u32 {
   unroll = 128         /// [Loops.unroll], all turns of a loop.
   pair = 256           /// [Loops.unroll], two turns in one.
   deposit = 512        /// [Deposits.lower].
+  number = 1024        /// [Values.number].
+  clean = 2048         /// [Unused.remove].
+  told = 4096          /// No pass: [Values.Given.told].
+  find = 8192          /// No pass: [Values.Given.asks]. The function stays as it is.
 }
 
 /// What passes work in. It lies at the start of its own arena.
@@ -216,7 +208,10 @@ export struct Passing {
   /// Whether they changed anything, and whether `tabulate` finds something to do.
   changed: bool
   finds_tables: bool
-  way: Deposits.Way  /// What [Deposits.lower] is told.
+  way: Deposits.Way    /// What [Deposits.lower] is told.
+  rules: ptr           /// What [rules] gave, for `number`.
+  tables: &[Pir.Span]  /// [Values.Given.tables].
+  found: [u32]         /// What [Values.number] finds.
 }
 
 /// Runs passes over a function. Returns `false` if the system gives no memory.
@@ -238,11 +233,23 @@ export fn passes(job: &Passing, by: &Pages.System) -> bool {
   if which & .thread == .thread { Regions.thread(&c) }
   if which & .choose == .choose { Regions.choose(&c) }
   if which & .deposit == .deposit { Deposits.lower(&c, job.way) }
+  let found = stack(Lists.List(u32))
+  if which & .number == .number {
+    let ruled = &view_from_pointer(&[Ruled], job.rules, 1)[0]
+    let given = stack(Values.Given)
+    given.rules = ruled.terms.used()
+    given.tables = job.tables
+    given.told = which & .told == .told
+    given.asks = which & .find == .find
+    Values.number(&c, &given, &found)
+  }
+  job.found = found.used()
+  if which & .clean == .clean { Unused.remove(&c) }
   if which & .group == .group { Regions.group(&c) }
   if which & .widen == .widen { Packed.widen(&c) }
   job.finds_tables = which & .tabulate == .tabulate and Packed.tabulate(&c, which & .tables == .tables)
-  job.changed = c.changed
-  if c.changed and not Edited.write(&c, &all.made) { return false }
+  job.changed = c.changed and which & .find != .find
+  if job.changed and not Edited.write(&c, &all.made) { return false }
   job.steps = all.made.steps.used()
   job.values = all.made.values.used()
   job.regions = all.made.regions.used()
@@ -603,17 +610,74 @@ export fn make_shader(job: &Job, by: &Pages.System) -> i64 {
   if not job.open_job(&told, &by) { return -1 }
   let from = &job.arena.source
   let m = stack(Pir.Module)
-  let fault = PirText.read(source = job.image.code, to = &m, from = &from)
-  if fault.wanted != .nothing {
-    told.write("PIR01 The text of the module cannot be read at byte ")
-    told.write_u64(fault.at)
-    return job.refused(&told)
-  }
+  if not PirText.read(source = job.image.code, to = &m, told = &told, from = &from) { return job.refused(&told) }
   let words = Shaders.write(of = &m, entry = job.image.names, from = &from, told = &told) else {
     return job.refused(&told)
   }
   job.made = view_from_pointer([u8], address(words), length(words) * 4)
   return 0
+}
+
+/// A module of PIR as tables and as text. Its arena stays open from one call to the next, which forgets what the one
+/// before it made there, until [close].
+export struct Modular {
+  arena: Arenas.Arena
+  module: Pir.Module
+  /// The text. Where a function returns -1, it is why, which begins with its code, or nothing for want of memory.
+  text: [u8]
+}
+
+// The most bytes of a refusal: a few names of what a source wrote, or a cycle of calls.
+const most_told: u64 = 1 << 16
+
+// Empties the arena of [job], and gives [told] room in it.
+positional fn begin_modular(job: &Modular, told: &Texts.Writer, bytes: u64, by: &Pages.System) -> bool {
+  if not job.arena.is_open() and not job.arena.open(by = &by, most = most_of_job) { return false }
+  job.arena.reset(0)
+  told.to = room([u8; bytes], &job.arena.source) else { return false }
+  return true
+}
+
+positional fn told_modular(job: &Modular, told: &Texts.Writer, is_right: bool) -> i64 {
+  if not is_right { job.text = told.written() else "" }
+  return if is_right then 0 else -1
+}
+
+/// Reads [job.text] into the tables of [job.module] ([PirText.read]). Returns 0, or -1 for text that is no module.
+export fn read_module(job: &Modular, by: &Pages.System) -> i64 {
+  let told = stack(Texts.Writer)
+  if not job.begin_modular(&told, most_told, &by) { return job.told_modular(&told, false) }
+  let m = stack(Pir.Module)
+  let is_read = PirText.read(source = job.text, to = &m, told = &told, from = &job.arena.source)
+  job.module = m
+  return job.told_modular(&told, is_read)
+}
+
+/// Writes the tables of [job.module] as text ([PirText.write]). Returns 0, or -1 for want of memory.
+export fn write_module(job: &Modular, by: &Pages.System) -> i64 {
+  let m = &job.module
+  // As much as most modules take, and more once that is too little.
+  var bytes = 4096 + 64 * u64(m.steps.count) + 8 * u64(m.data.count) + 2 * u64(m.text.count)
+  for _ in 0..8 {
+    let told = stack(Texts.Writer)
+    if not job.begin_modular(&told, bytes, &by) { break }
+    PirText.write(w = &told, of = &m)
+    if let text = told.written() {
+      job.text = text
+      return 0
+    }
+    bytes = sat(bytes * 4)
+  }
+  job.text = ""
+  return -1
+}
+
+/// Checks the tables of [job.module] ([Verifier.verify]). Returns 0, or -1 with what is wrong.
+export fn verify_module(job: &Modular, by: &Pages.System) -> i64 {
+  let told = stack(Texts.Writer)
+  if not job.begin_modular(&told, most_told, &by) { return job.told_modular(&told, false) }
+  let is_right = Verifier.verify(of = &job.module, told = &told, from = &job.arena.source)
+  return job.told_modular(&told, is_right)
 }
 
 /// Where formulas are worked out, with room for the nodes of one. It lies at the start of its own arena.
@@ -652,24 +716,51 @@ export struct Carried {
   derived: Derivation.Derived
 }
 
-/// Derives the program that takes the state of the blocks [before] to the blocks [after] ([Derivation.derive]). Returns
-/// the address of the [Carried], or null if the system gives no memory or a text is no list of blocks.
+/// Derives the program that takes the state of the blocks [before] to the blocks [after] ([Derivation.derive]), which
+/// are texts that [Derivation.pass_blocks] writes. Returns the address of the [Carried], or null if the system gives no
+/// memory or a text is no list of blocks.
 export fn derive(before: [u8], after: [u8], cuts: u32, by: &Pages.System) -> ptr {
   let place = Arenas.root(by = &by, most = most_tally, bytes = size(Carried))
   if u64(place) == 0 { return null }
   let all = view_from_pointer(&[Carried], place, 1)
   let made = &all[0]
-  if Derivation.derive(
-    before = before,
-    after = after,
-    cuts = cuts != 0,
-    to = &made.derived,
-    from = &made.arena.source,
-  ) {
+  let was = stack(Pens.Pen)
+  let now = stack(Pens.Pen)
+  was.read(before, &made.arena.source)
+  now.read(after, &made.arena.source)
+  let blocks = Derivation.pass_blocks(&was, [])
+  let next = Derivation.pass_blocks(&now, [])
+  if was.is_whole()
+      and now.is_whole()
+      and Derivation.derive(
+        before = blocks,
+        after = next,
+        cuts = cuts != 0,
+        to = &made.derived,
+        from = &made.arena.source,
+      ) {
     return place
   }
   made.arena.close()
   return null
+}
+
+/// A plan. It lies at the start of its own arena.
+export struct Planned {
+  arena: Arenas.Arena
+  made: Composer.Composed
+}
+
+/// Composes the world that the node [world] of [file] declares, by the text [order] ([Composer.compose]). Returns the
+/// address of the [Planned], or null if the system gives no memory.
+export fn compose(file: ptr, world: u32, order: [u8], by: &Pages.System) -> ptr {
+  let place = Arenas.root(by = &by, most = most_tally, bytes = size(Planned))
+  if u64(place) == 0 { return null }
+  let all = view_from_pointer(&[Planned], place, 1)
+  let made = &all[0]
+  let source = view_from_pointer(&[Files.File], file, 1)
+  Composer.compose(tree = &source[0].tree, world = world, order = order, to = &made.made, from = &made.arena.source)
+  return place
 }
 
 /// A block of a plan, as a migration program finds it: where it lies in the arena, where its layout descriptor lies

@@ -25,6 +25,8 @@ public sealed record Identity(Digest Federation, Digest Maker, string Family, st
 
 /// <summary>Binds a port or an ask to the world at its other end, or to none if zero. Asks count on after the ports.</summary>
 public sealed record Route(ushort Port, Digest World);
+/// <summary>Who has a place of a seat from this tick on: <paramref name="Player"/> is their number and how often they moved, or zero for nobody (<c>spec/input.md §7</c>).</summary>
+public sealed record Seated(ushort Seat, uint Place, ulong Player);
 public sealed record Command(ushort Seat, byte[] Bytes) {
     public bool Equals(Command? o) => o is not null && Seat == o.Seat && Bytes.AsSpan().SequenceEqual(o.Bytes);
     public override int GetHashCode() => Seat;
@@ -37,8 +39,8 @@ public sealed record Sample(ushort Port, ulong SenderTick, byte[] Bytes) {
 /// <summary>Gives a free row of the function with index <paramref name="Answer"/> to a place of another world's port. Its index is the <paramref name="Asker"/> from then on.</summary>
 public sealed record Joined(ushort Answer, uint Asker, Digest World, uint Place);
 /// <summary>A question that <paramref name="Asker"/> asks of the function with index <paramref name="Answer"/>, by its number in the asking world.</summary>
-public sealed record Question(ushort Answer, uint Asker, ulong Number, byte[] Bytes) {
-    public bool Equals(Question? o) => o is not null && Answer == o.Answer && Asker == o.Asker && Number == o.Number && Bytes.AsSpan().SequenceEqual(o.Bytes);
+public sealed record Question(ushort Answer, uint Asker, ulong Number, ulong Player, byte[] Bytes) {
+    public bool Equals(Question? o) => o is not null && Answer == o.Answer && Asker == o.Asker && Number == o.Number && Player == o.Player && Bytes.AsSpan().SequenceEqual(o.Bytes);
     public override int GetHashCode() => Answer;
 }
 /// <summary>The answer to question <paramref name="Number"/> from a place of the ask with index <paramref name="Ask"/>.</summary>
@@ -52,6 +54,9 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
     /// <summary>Whether this tick failed when it was recorded. Then it is the last one of its recording, and never part of a chain.</summary>
     public bool Failed { get; init; }
 
+    /// <summary>The places of the seats that another player has than after the last tick.</summary>
+    public Seq<Seated> Players { get; init; } = Seq<Seated>.Empty;
+
     const int Switches = 1, Fails = 2;
 
     public static TickInput Empty(ulong tick) => new(tick, null, Seq<Route>.Empty, Seq<Command>.Empty, Seq<Sample>.Empty, Seq<Joined>.Empty, Seq<Question>.Empty, Seq<Reply>.Empty);
@@ -64,6 +69,10 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
         w.U16(Routes.Count);
         foreach (var r in Routes) {
             w.U16(r.Port).D(r.World);
+        }
+        w.U16(Players.Count);
+        foreach (var p in Players) {
+            w.U16(p.Seat).U32(p.Place).U64(p.Player);
         }
         w.U16(Commands.Count);
         foreach (var c in Commands) {
@@ -79,7 +88,7 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
         }
         w.U16(Questions.Count);
         foreach (var q in Questions) {
-            w.U16(q.Answer).U32(q.Asker).U64(q.Number).U32(q.Bytes.Length).Bytes(q.Bytes);
+            w.U16(q.Answer).U32(q.Asker).U64(q.Number).U64(q.Player).U32(q.Bytes.Length).Bytes(q.Bytes);
         }
         w.U16(Replies.Count);
         foreach (var a in Replies) {
@@ -109,6 +118,10 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
         for (int i = 0, n = r.U16("route count"); i < n; i++) {
             routes.Add(new Route(r.U16("route port"), r.D("route world")));
         }
+        var players = new List<Seated>();
+        for (int i = 0, n = r.U16("player count"); i < n; i++) {
+            players.Add(new Seated(r.U16("player seat"), r.U32("player place"), r.U64("player")));
+        }
         var commands = new List<Command>();
         for (int i = 0, n = r.U16("command count"); i < n; i++) {
             var seat = r.U16("command seat");
@@ -128,20 +141,21 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
         }
         var questions = new List<Question>();
         for (int i = 0, n = r.U16("question count"); i < n; i++) {
-            var (answer, asker, number) = (r.U16("question function"), r.U32("asker"), r.U64("question number"));
-            questions.Add(new Question(answer, asker, number, r.Bytes((int)Math.Min(r.U32("question length"), int.MaxValue), "question bytes").ToArray()));
+            var (answer, asker, number, player) = (r.U16("question function"), r.U32("asker"), r.U64("question number"), r.U64("question player"));
+            questions.Add(new Question(answer, asker, number, player, r.Bytes((int)Math.Min(r.U32("question length"), int.MaxValue), "question bytes").ToArray()));
         }
         var replies = new List<Reply>();
         for (int i = 0, n = r.U16("answer count"); i < n; i++) {
             var (ask, place, number) = (r.U16("answer ask"), r.U32("answer place"), r.U64("answer number"));
             replies.Add(new Reply(ask, place, number, r.Bytes((int)Math.Min(r.U32("answer length"), int.MaxValue), "answer bytes").ToArray()));
         }
-        return new TickInput(tick, sw, routes.ToArray(), commands.ToArray(), samples.ToArray(), joins.ToArray(), questions.ToArray(), replies.ToArray()) { Failed = (flags & Fails) != 0 };
+        return new TickInput(tick, sw, routes.ToArray(), commands.ToArray(), samples.ToArray(), joins.ToArray(), questions.ToArray(), replies.ToArray()) { Failed = (flags & Fails) != 0, Players = players.ToArray() };
     }
 
     /// <summary>Validates that all lists are strictly sorted and no command consists solely of zero bytes.</summary>
     internal TickInput Canonical() {
         Increasing("routes", Routes.Select(x => (ulong)x.Port), "port");
+        Increasing("players", Players.Select(x => (ulong)x.Seat << 32 | x.Place), "place");
         Increasing("commands", Commands.Select(x => (ulong)x.Seat), "seat");
         Increasing("samples", Samples.Select(x => (ulong)x.Port), "port");
         Increasing("joined", Joins.Select(x => (ulong)x.Answer << 32 | x.Asker), "asker");
@@ -183,6 +197,8 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
         foreach (var rt in Routes) {
             if (rt.Port >= plan.Ports.Count) Of(plan.Asks, (ushort)(rt.Port - plan.Ports.Count), "ask");
         }
+        void Among(uint index, uint count, string what) => Require.That(index < count, "INP06", $"TickInput names {what} {index}, but the plan has {count}. Use an index of the plan.");
+        foreach (var p in Players) Among(p.Place, Of(plan.Seats, p.Seat, "seat").Count, "place");
         foreach (var c in Commands) {
             var seat = Of(plan.Seats, c.Seat, "seat");
             Sized(c.Bytes.Length, seat.Layout, $"Command for seat {c.Seat}", "INP04");
@@ -197,7 +213,6 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
             Value(layouts(layout), bytes, what);
             Require.That(bytes.Length == 0 || bytes[0] == 1, "INP14", $"Invalid value for {what}: it is `none`. Leave out a question or an answer that is not there.");
         }
-        void Among(uint index, uint count, string what) => Require.That(index < count, "INP06", $"TickInput names {what} {index}, but the plan has {count}. Use an index of the plan.");
         foreach (var j in Joins) Among(j.Asker, Of(plan.Answers, j.Answer, "function").Askers, "asker");
         foreach (var q in Questions) {
             var answer = Of(plan.Answers, q.Answer, "function");

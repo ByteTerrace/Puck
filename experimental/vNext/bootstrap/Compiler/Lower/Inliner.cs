@@ -250,7 +250,7 @@ public sealed class Inliner {
         string? from;
         bool innermost;
 
-        public Function Run() => Optimizer.Clean(f with { Body = Region(f.Body) });
+        public Function Run() => Rows.Cleaned(f with { Body = Region(f.Body) });
 
         Value Of(Value v) => now.GetValueOrDefault(v.Name, v);
         BigInteger[]? Known(Value v) => known.GetValueOrDefault(v.Name);

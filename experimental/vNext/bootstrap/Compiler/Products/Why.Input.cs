@@ -35,6 +35,11 @@ internal static partial class Why {
                 }
             }
 
+            foreach (var player in input.Players) {
+                var seat = plan.Seats[player.Seat];
+                Sits(seat, player.Place, player.Player);
+                External((int)(seat.Players + 8 * player.Place), 8, $"who has place {player.Place} of {seat.Key}");
+            }
             foreach (var command in input.Commands) {
                 var seat = plan.Seats[command.Seat];
                 command.Bytes.CopyTo(Memory, (int)seat.Offset);
@@ -72,6 +77,7 @@ internal static partial class Why {
             }
         }
 
+        void Sits(Seat seat, uint place, ulong player) => BinaryPrimitives.WriteUInt64LittleEndian(Memory.AsSpan((int)(seat.Players + 8 * place)), player);
         static int Place(Ask ask, int i) => (int)(ask.Offset + Ask.RecordAt + ask.Stride * i);
         static int Row(Answer answer, uint i) => (int)(answer.Offset + answer.Stride * i);
         int Tag(Port port) => (int)port.Offset + Measure.Round(40, world.Layout(port.Layout).Align);
@@ -107,6 +113,7 @@ internal static partial class Why {
                 }
                 step.Run.Steps = 1_000_000_000;
                 step.Run.Call(name, [[step.Self], [CallRecords.Begins + room], [CallRecords.Begins + row + answer.AnswerAt], [q.Asker]]);
+                if (q.Player != 0 && world.Plan.Seats.FirstOrDefault(s => s.From == q.Answer) is { } seat && Memory[row + answer.AnswerAt + seat.Taken] != 0) Sits(seat, q.Asker, q.Player);
             }
         }
 

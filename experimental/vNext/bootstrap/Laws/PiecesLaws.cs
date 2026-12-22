@@ -59,6 +59,16 @@ public static class PiecesLaws {
           return all
         }
 
+        /// A name, and whom it is told to.
+        export struct Held { last: [u8] = "" }
+
+        fn heard(to: &Held, name: [u8]) -> u64 { return length(name) + length(to.last) }
+
+        /// Tells `name` to `to`.
+        export fn hear(to: &Held, name: [u8]) -> u64 { return heard(to = &to, name = name) }
+
+        fn hum(to: &Held) -> u64 { return hear(to = &to, name = stack([u8; 3])) }
+
         """;
 
     const string Tells = """
@@ -75,6 +85,9 @@ public static class PiecesLaws {
           Grows.each(n = n, do = (i) { if i % 2 == 0 { all = wrap(all + i) } })
           return all
         }
+
+        /// Tells it a name of its own.
+        export fn sung(to: &Grows.Held) -> u64 { return Grows.hear(to = &to, name = stack([u8; 4])) }
 
         """;
 
@@ -145,6 +158,9 @@ public static class PiecesLaws {
         ("what a block does", "tells.puck", "if i % 2 == 0 {", "if i % 2 == 1 {"),
         ("what a behaviour takes!", "grows.puck", "do: fn(i: u32 in 0..9))", "do: fn(i: u32 in 0..9, more: u32))"),
         ("and again what it took", "grows.puck", "do: fn(i: u32 in 0..9, more: u32))", "do: fn(i: u32 in 0..9))"),
+        ("a function keeps a view that functions around it and in another module are given!", "grows.puck", "{ return length(name) + length(to.last) }", "{ to.last = name return length(name) }"),
+        ("text moves above the call that gave it!", "tells.puck", "/// Tells it a name", "// It moves what follows.\n/// Tells it a name"),
+        ("and keeps it no more", "grows.puck", "{ to.last = name return length(name) }", "{ return length(name) + length(to.last) }"),
         ("the second call goes again", "grows.puck", "export fn two(x: u64) -> u64 { return wrap(mid(x = x, n = 3) + x) }", "export fn two(x: u64) -> u64 { return x }"),
     ];
 

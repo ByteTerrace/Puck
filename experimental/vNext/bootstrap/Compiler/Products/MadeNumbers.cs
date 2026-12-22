@@ -69,7 +69,7 @@ internal sealed class MadeNumbers {
             foreach (var f in pir.Functions) {
                 Function g;
                 try {
-                    g = Optimizer.Clean(Selector.Passed(pir, f, new Asking(tier)));
+                    g = Rows.Cleaned(Selector.Passed(pir, f, new Asking(tier)));
                 } catch (Exception e) when (e is not OutOfMemoryException) {
                     failed++;
                     continue;

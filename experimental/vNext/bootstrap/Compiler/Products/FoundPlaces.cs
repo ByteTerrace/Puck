@@ -31,9 +31,8 @@ public sealed partial class ReferencePages {
         Parallel.ForEach(pages, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, page => {
             var module = Lowering.Lower(page.Symbol!);
             foreach (var f in module.Functions) {
-                var (code, places) = Values.Places(module, f, asked);
-                foreach (var place in places) {
-                    UsedPieces.Operation[] of = [.. place.Select(i => new UsedPieces.Operation(i, code, []))];
+                foreach (var place in Rows.Places(module, f, asked.Rules)) {
+                    UsedPieces.Operation[] of = [.. place.Select(i => new UsedPieces.Operation(i, f, []))];
                     var at = place[^1].Mark.At;
                     var spot = new Spot(page, Reach.Written(f.Name), at, [.. often.Select(o => made.Runs(o, page, at))]);
                     lock (found) found.Add((UsedPieces.Text([.. of]), of, spot));

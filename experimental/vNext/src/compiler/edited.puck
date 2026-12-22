@@ -143,6 +143,20 @@ export positional fn params(c: &Code, region: u32) -> [u32] {
   return c.listed((c.regions.get(region) else Pir.Region()).params)
 }
 
+/// Where [value] stands in [list], or [Pir.nowhere].
+export positional fn place_in(list: [u32], value: u32) -> u32 {
+  for k in 0..length(list) { if list[k] == value { return u32(k) } }
+  return nowhere
+}
+
+/// The parameters of the loop [at] that it carries values in: all but the one that counts its turns.
+export positional fn carried(c: &Code, at: u32) -> [u32] {
+  let step = c.step(at)
+  let params = c.params(step.region)
+  if step.traits & .indexed != .indexed { return params }
+  return params[1..] else params
+}
+
 /// Whether [value] is one lane, of whole numbers of at most 64 bits.
 export positional fn is_word(c: &Code, value: u32) -> bool {
   let type = c.type(value)
@@ -234,11 +248,26 @@ export positional fn set_reads(c: &Code, at: u32, operands: [u32]) {
   c.changed = true
 }
 
+/// Turns the step [at] into one like [row] that reads [operands] and gives what it gave.
+export positional fn become(c: &Code, at: u32, row: Pir.Step, operands: [u32]) {
+  let was = c.step(at)
+  let step = &c.steps.items[at] else { return }
+  step = row
+  step.results = was.results
+  step.mark = was.mark
+  c.set_reads(at, operands)
+}
+
 /// Has [region] start with [params].
 export positional fn set_params(c: &Code, region: u32, params: [u32]) {
   let span = c.list(params)
   let row = &c.regions.items[region] else { return }
   row.params = span
+  for v in params {
+    let value = &c.values.items[v] else { return }
+    value.step = nowhere
+    value.region = region
+  }
 }
 
 /// Has the step [at] define [results].
@@ -304,10 +333,20 @@ export positional fn settle(c: &Code, at: u32) {
   let span = c.step(at).operands
   for k in 0..span.count {
     let place = u64(span.at) + k
-    var value = c.operands.items[place] else { return }
-    while (c.stands.get(value) else nowhere) != nowhere bound nowhere { value = c.stands.get(value) else nowhere }
-    c.operands.items[place] = value else { return }
+    let value = c.operands.items[place] else { return }
+    c.operands.items[place] = c.stand(value) else { return }
   }
+}
+
+/// What stands for [value] ([replace]).
+export positional fn stand(c: &Code, value: u32) -> u32 {
+  var now = value
+  for _ in 0..nowhere {
+    let next = c.stands.get(now) else nowhere
+    if next == nowhere { break }
+    now = next
+  }
+  return now
 }
 
 /// A way through [region] and all regions within.
@@ -553,7 +592,7 @@ positional fn twin(c: &Code, of: u32, owner: u32, tag: [u8], number: u32) -> u32
   let made = c.region(owner)
   let params = c.list(c.params(of))
   c.renewed(params, tag, number)
-  if let region = &c.regions.items[made] { region.params = params }
+  c.set_params(made, c.listed(params))
   let _ = c.twins.set(index = of, item = made)
   return made
 }

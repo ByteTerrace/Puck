@@ -41,10 +41,11 @@ public sealed partial class Checker {
         }
         var parameters = s.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).Where(p => p.Nodes.Count > 0).Select(p => p.Nodes[^1]).ToList() ?? [];
         foreach (var (clause, open) in s.All(SyntaxKind.Where).Zip(any)) {
-            if (parameters.Any(n => n.Kind != SyntaxKind.BehaviourType && Mentions(n, open.Name))) continue;
-            Error("T040", clause.Span, new($"No parameter of `{name}` says what `{open}` is") {
-                Note = $"A call finds the type from the values, views and structs that it passes{(parameters.Any(n => Mentions(n, open.Name)) ? ", and not from a block" : "")}.",
-                Help = $"Use `{open}` in the type of a parameter, or remove its clause.",
+            // The place that takes the result can say it too.
+            if (new[] { ResultNode(s) }.OfType<Syntax>().Concat(parameters).Any(n => n.Kind != SyntaxKind.BehaviourType && Mentions(n, open.Name))) continue;
+            Error("T040", clause.Span, new($"Neither a parameter nor the result of `{name}` says what `{open}` is") {
+                Note = $"A call finds the type from the values, views and structs that it passes, or from the place that takes the result{(parameters.Any(n => Mentions(n, open.Name)) ? ", and not from a block" : "")}.",
+                Help = $"Use `{open}` in the type of a parameter or of the result, or remove its clause.",
             }, Stand(clause.Span, ""));
             return;
         }
@@ -281,10 +282,60 @@ public sealed partial class Checker {
         static IEnumerable<Ty> Compared(Expr e) => e switch {
             Comparison x => [x.A.Type], Hashed x => [x.A.Type],
             Invoke { Callee: Callee.Local { With: { } with, Function: var f } } => f.Compared.Select(at => with[at]),
-            Invoke { Callee: Callee.Outside { With: { } with, External.Parameters: var takes } } => takes.SelectMany(t => t.Opens).Where(o => o.Compared).Select(o => with[o.At]),
+            Invoke { Callee: Callee.Outside { With: { } with, External: var to } } => to.Parameters.Append(to.Result).SelectMany(t => t.Opens).Where(o => o.Compared).Select(o => with[o.At]),
             _ => [],
         };
     }
+
+    // ---- What keeps
+
+    /// <summary>Finds which views each function here may keep of those that it is given, also by what it calls, and refuses each that would outlive its buffer.</summary>
+    void Keeping() {
+        // Of a generic function that nothing calls, one version is looked at.
+        var unused = generics.Values.Except(module.Functions.Select(f => f.Of)).Where(g => g?.Sample is not null).ToDictionary(g => g!.Sample!, g => g!.Forms[0].Syntax);
+        var all = module.Functions.Concat(new[] { module.Entry, module.Begin, module.Tick, module.Migrate }.OfType<FunctionSymbol>()).Concat(unused.Keys).DistinctBy(f => f.Name).ToList();
+        var here = all.ToDictionary(f => f.Name, StringComparer.Ordinal);
+        var walks = all.Where(f => f.Walked is not null).Select(f => (Of: f, Walk: new Escapes(f.Walked!, (f.Kept?.Symbol ?? f).Parameters, g => here.GetValueOrDefault(g.Name, g)))).ToList();
+        var lending = walks.Where(w => w.Walk.Lends && !w.Of.Bare).ToList();
+        lending.ForEach(w => w.Of.Keeps = []);
+        foreach (var w in walks.Where(w => !w.Walk.Lends)) w.Of.Keeps = [];
+        for (var waiting = lending; waiting.Count > 0;) {
+            var grown = waiting.Where(w => w.Walk.Walk().ToList() is var keeps && !w.Of.Keeps!.IsSupersetOf(keeps) && Union(w.Of.Keeps, keeps)).Select(w => w.Of).ToHashSet();
+            waiting = lending.Where(w => w.Of.Calls.Any(c => grown.Contains(c.Callee))).ToList();
+        }
+        var told = new HashSet<Span>();
+        foreach (var (f, walk) in walks) {
+            _ = walk.Walk().Count();
+            // A body that was kept has the places that it had in its source.
+            var (of, by) = (f.Walked!, unused.GetValueOrDefault(f, f.Syntax).Span.Start - (f.Kept?.Symbol ?? f).Syntax.Span.Start);
+            walk.Check((at, message) => {
+                var (known, block) = (of.Spans.TryGetValue(at, out var span), new Span(of.Block.Start + by, of.Block.End + by));
+                span = known ? new Span(span.Start + by, span.End + by) : block;
+                // The versions of a function say the same.
+                if (told.Add(span)) Outlived(at, message, span);
+            });
+        }
+
+        static bool Union(HashSet<KeptView> all, List<KeptView> more) {
+            all.UnionWith(more);
+            return true;
+        }
+    }
+
+    void Outlived(object at, Message? message, Span span) => Error("E011", span, message ?? at switch {
+        Leave => new("Returned value may contain a view of a local `stack` buffer") {
+            Note = "Stack buffers are freed when this function returns.",
+            Help = "Use caller-provided storage instead.",
+        },
+        Handed => new("A view of a `stack` buffer made in this block may outlive it") {
+            Note = "The block's buffers are freed each time it ends.",
+            Help = "Make the buffer before the call.",
+        },
+        _ => new("A view of a local `stack` buffer may reach longer-lived storage") {
+            Note = "Stack buffers are freed when this function returns.",
+            Help = "Store the view only in storage local to this function, or use caller-provided storage.",
+        },
+    }, Stand(span, ""));
 
     /// <summary>Makes an optional view of the two values that a version gave for it (<see cref="Callee.Apart"/>), and leaves any other result as it is.</summary>
     Expr Whole(Expr e) {
@@ -361,11 +412,14 @@ public sealed partial class Checker {
         }
         var bare = silent.Where(Flexible).SelectMany(BareNumbers).Where(n => n.TakesSuffix).ToList();
         Error("T041", s.Span, new($"Cannot infer `{any}` in call to `{name}`") {
-            Note = silent.Any(Flexible) ? "A bare number has no type of its own here." : null,
-            Help = "Give an argument a type, as in `5u32`, or bind it with one.",
+            Note = silent.Any(Flexible) ? "A bare number has no type of its own here." : silent.Count == 0 ? $"Only the result says `{any}`, and this place has no type of its own." : null,
+            Help = silent.Count == 0 ? $"Write the type on the name, as in `let x: {result.Closed(ForInstance(result))} = ...`." : "Give an argument a type, as in `5u32`, or bind it with one.",
         }, bare.Count > 0 ? WithType(bare[0], "u32") : Stand(s.Span, result.IsOpen || result == Ty.None ? "0" : Zero(result)));
         return null;
     }
+
+    /// <summary>A type for each that <paramref name="type"/> leaves open, to show how it is written.</summary>
+    static Seq<Ty> ForInstance(Ty type) => [.. Enumerable.Repeat<Ty>(Ty.U32, type.Opens.Select(o => o.At + 1).DefaultIfEmpty(0).Max())];
 
     /// <summary>The name of a type that <paramref name="type"/> leaves open.</summary>
     static string Letter(Ty type) => type.Opens.FirstOrDefault()?.Name ?? "T";
@@ -379,7 +433,7 @@ public sealed partial class Checker {
             Error("T049", s.Span, new($"A constant cannot call `{name}`, which leaves a type open") { Help = "Work the value out in a function where it is used." }, Stand(s.Span, "0"));
             return null;
         }
-        if (GivenBy(s, name, [.. types.Zip(ArgumentsOf(s), (t, a) => (t, a.Value))], result, want) is not { } with) {
+        if (GivenBy(s, name, [.. types.Zip(InOrder(s), (t, a) => (t, a.Value))], result, want) is not { } with) {
             return null;
         }
         // The version works on such values, also where this function only passes a view of them.

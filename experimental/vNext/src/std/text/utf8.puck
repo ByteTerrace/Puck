@@ -322,6 +322,90 @@ export fn count(bytes: [u8]) -> u32 {
   return scalars
 }
 
+// What a text says at [at], from [encode] alone: the scalar whose bits lie in a lead and its tails, if just these bytes are
+// what it is written with and it is no surrogate. [decode] must read this.
+fn written(bytes: [u8], at: u32) -> Scalar {
+  let lead = bytes[at] else { return Scalar(scalar = 0, length = 0, valid = false) }
+  for n in 1..=4u32 {
+    var scalar: u32 = if n == 1 then lead else lead & (0x7F >> n)
+    for k in 1..n { scalar = wrap(scalar << 6) | ((bytes[at + k] else 0) & 0x3F) }
+    if scalar >= 0x110000 or scalar >> 11 == 0x1B { continue }
+    let made = encode(scalar = scalar)
+    if made.length == n and all(for k in 0..n { (bytes[at + k] else 0) == (made.bytes >> (8 * k)) & 0xFF }) {
+      return Scalar(scalar = scalar, length = n, valid = true)
+    }
+  }
+  return Scalar(scalar = 0, length = 1, valid = false)
+}
+
+// Whether all functions say of [bytes] what reading one scalar after the other says.
+fn agrees(bytes: [u8]) -> bool {
+  let n = length(bytes)
+  if decode(bytes = bytes, at = n) != Scalar(scalar = 0, length = 0, valid = false) { return false }
+  // The end is where no fault begins.
+  var first = n
+  var scalars: u32 = 0
+  var at: u32 = 0
+  while at < n bound greatest(u32) {
+    let one = written(bytes = bytes, at = at)
+    if decode(bytes = bytes, at = at) != one { return false }
+    if not one.valid { first = min(first, at) }
+    wrap(at += one.length)
+    wrap(scalars += 1)
+  }
+  return (fault(bytes = bytes) else n) == first
+      and valid(bytes = bytes) == (first == n)
+      and count(bytes = bytes) == scalars
+}
+
+// Both ends of every range that RFC 3629 gives a byte of a sequence, and what lies beside them.
+const edges: [u8; 24] = [
+  0x00, 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0, 0xC1, 0xC2, 0xDF, 0xE0, 0xE1, 0xEC, 0xED, 0xEE, 0xEF, 0xF0,
+  0xF1, 0xF3, 0xF4, 0xF5, 0xFF
+]
+
+// The least scalar of each length, and how many there are, up to the surrogates.
+const spans: [u32x2] = [(0, 0x80), (0x80, 0x780), (0x800, 0xD000), (0x10000, 0x100000)]
+
+// All texts of two such bytes and two at the ends of the tails, which is what all bytes after the second are: alone, and
+// behind a scalar past ASCII, where the automaton runs.
+property(a: u32 in 0..24, b: u32 in 0..24, c: u32 in 0..4, d: u32 in 0..4) {
+  let tails: u32 = 0xC0BF807F
+  let text = stack([0xC3, 0xA9, edges[a], edges[b], u8((tails >> (8 * c)) & 0xFF), u8((tails >> (8 * d)) & 0xFF)])
+  agrees(bytes = text) and agrees(bytes = text[2..])
+}
+
+// Texts from nearly all ASCII to hardly any, in runs, with up to three bytes that break them.
+property(seed: u64, ascii: u32 in 0..=100, size: u32 in 0..=1600, breaks: u32 in 0..=3) {
+  let text = stack([u8; 1604])
+  var at: u32 in 0..=1604 = 0
+  while at < size bound 1600 {
+    let draw = hash(wrap(seed + at))
+    if (draw >> 8) % 100 < ascii {
+      for _ in 0..1 + (draw >> 16) % 100 {
+        if at >= size { break }
+        text[at] = 'a'
+        at += 1
+      }
+      continue
+    }
+    // As many scalars of each length.
+    let (low, among) = (spans[draw & 3].x, spans[draw & 3].y)
+    let made = encode(scalar = min(low + (((draw >> 32) * among) >> 32), 0x10FFFF))
+    for k in 0..made.length {
+      if at < 1604 {
+        text[at] = u8((made.bytes >> (8 * k)) & 0xFF)
+        at += 1
+      }
+    }
+  }
+  for k in 0..breaks {
+    let draw = hash(wrap(seed - k))
+    if at > 0 { text[u32(draw >> 32) % at] = edges[draw % 24] }
+  }
+  agrees(bytes = text[0..at])
+}
+
 example {
   count(bytes = "a—b") == 3
   count(bytes = "²") == 1

@@ -94,7 +94,7 @@ export flags Traits: u8 {
 }
 
 /// What a step does. Its [Step.operands] are named here in their order, and stand in one list whatever they are for.
-/// [text] in PirText has the spelling of each.
+/// `Steps.all` describes each.
 export enum Op: u8 {
   nothing = 0            /// No step: what room from a source holds before one is written there.
   constant = 1           /// Gives the lanes at [Step.extra] in [Body.numbers].

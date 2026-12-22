@@ -20,7 +20,7 @@ public static unsafe partial class NodeLaws {
     // Compare the fish world's state block at both checkpoints with uninterrupted PIR execution.
     // Replay the first run, then resume, grow from 8 to 10 fish slots and migrate back to 8.
     static void Shoal() {
-        var source = MappedModules.Sources("worlds/shoal").Single();
+        var source = MappedModules.Sources("worlds/shoal").Single(s => !s.Standard);
         var session = new Session();
         using var store = new StoreDirectory();
         WorldProduct Compose(string text) {
@@ -609,7 +609,7 @@ public static unsafe partial class NodeLaws {
         // Replay each world from the first run alongside its live sibling. Compare checkpoint IDs and install record entries.
         void Replay() {
             var tapes = h.Log.Where(l => l.Contains(": recorded ", StringComparison.Ordinal)).Select(l => Digest.Parse(l.Split(' ')[^1], "LAW", "recording")).ToDictionary(t => Recording.Decode(store.Get(t)).Of.World);
-            Assert.True(tapes.Values.All(t => Recording.Decode(store.Get(t)).Inputs.Any(i => i.Commands.Count > 0)), "expected stick input commands in both recordings");
+            Assert.True(tapes.Values.Count(t => Recording.Decode(store.Get(t)).Inputs.Any(i => i.Commands.Count > 0)) == 1, "expected stick input commands in the recording of the world where the player is");
             for (var w = 0; w < 2; w++) Replay(w, tapes[worlds[w]]);
         }
 

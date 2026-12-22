@@ -23,7 +23,7 @@ options     = ""   (v1)
 - **[Number inputs](lang.md#8-worlds):** Substitute defaults before comparing instances; equal values share an image. Nondefault values specialize image/shaders using build formula with `source_hash = module build_key`, zero `compiler_id`, and `given` = SHA-256 of UTF-8 unsigned decimal raw lanes (comma-separated per input, space-separated in declaration order).
 - **[Function hash](../bootstrap/Compiler/Products/Bodies.cs):** Hash module name, LF, [PIR text](pir.md), and `name hash\n` per referenced function/table in first-use order (callees first).
 - **Bodies travel** as PIR into callers unless the defining module is raw, implements an interface, has a cell, calls foreign code, or calls one that does. [Build associations](channel.md) store image/interface/shader digests; products embed neither `source_hash` nor `compiler_id`.
-- **[Interface](../bootstrap/Compiler/Products/Interface.cs):** `PUCKIFC` v13 stores module name, flags byte (`1` raw, `2` implements contract, `4` raw contract, `8` number inputs, `16` lane params, `32` `asker` params, `64` scripts), dependent types, inputs, ordered signatures/effects/shader restrictions, exported constants, and number inputs (with defaults) last. Export position gives ordinal. Generic functions record type param and per-version entries instead of an ordinal; flag 16 adds lane param/counts; flag 32 adds `asker` index + 1 (0 if none); flag 64 appends exported scripts. Implementations bind by interface hash (`W012`, `PKM22`).
+- **[Interface](../bootstrap/Compiler/Products/Interface.cs):** `PUCKIFC` v13 stores module name, flags byte (`1` raw, `2` implements contract, `4` raw contract, `8` number inputs, `16` lane params, `32` `asker` params, `64` scripts), dependent types, inputs, ordered signatures/effects/facts, the views that each function may keep (a count, or 255 for all, and 4 bytes each: parameter, views on the way, and where it stays), shader restrictions, exported constants, and number inputs (with defaults) last. Export position gives ordinal. Generic functions record type param and per-version entries instead of an ordinal; flag 16 adds lane param/counts; flag 32 adds `asker` index + 1 (0 if none); flag 64 appends exported scripts. Implementations bind by interface hash (`W012`, `PKM22`).
 
 ### What a function relies on
 
@@ -93,7 +93,10 @@ u32 n   blocks              block 0 '_world' at offset 0 (no code or exports), t
           u32 n, u32 input[n] (TickEnv.input offsets)
 u32 n   schedule            each module instance block index once, in tick order (§4, PLN07)
 u32 n   prev copies         {u32 from, u32 to, u32 length}: arena copies into '_world' before each tick
-u32 n   seats               {str key, D command layout, u32 offset in '_world'}, sorted by key
+u32 n   seats               {str key, D command layout, u32 offset in '_world', u32 places (0 for one record that is not
+                             optional), D layout of the record of one place, u32 offset of the marks of its
+                             [players](input.md#where-a-player-is), u32 answer whose askers bring players here (or 0xFFFFFFFF),
+                             u32 offset in that optional answer of the byte that is 0 if the player stays (PLN16)}, sorted by key
 u32 n   ports               {str key, D record layout, u32 offset, u32 size, str source}, sorted by key
 u32 n   exports             {str key, D record layout, u32 offset, u32 size}, sorted by key
 u32 n   asks                {str key, D question layout, D answer layout, u32 offset, u32 places, u32 stride,

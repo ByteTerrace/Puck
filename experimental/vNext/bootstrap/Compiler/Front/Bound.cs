@@ -381,6 +381,11 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>Returns a type of its header as callers elsewhere read it, with what the code asks of the types that it leaves open.</summary>
     public Ty Told(Ty type) => Compared.Count == 0 ? type : type.Closed([.. Any.Select(o => o with { Compared = Compared.Contains(o.At) })]);
     public Convention Inbound { get; set; } = Convention.Puck;
+    /// <summary>Which views that it is given the function may keep, and where. Known once all bodies are checked; null for one that counts as keeping all.</summary>
+    public HashSet<KeptView>? Keeps { get; set; }
+    /// <summary>The body as it is walked for that, and whether it takes a bare address, which says nothing of what it shows.</summary>
+    internal Walked? Walked { get; set; }
+    internal bool Bare { get; set; }
     /// <summary>The checked body. One taken from <see cref="Kept"/> names the parameters of <see cref="KeptBody.Symbol"/> and holds the places of its source.</summary>
     public Seq<Statement> Body { get; set; } = Seq<Statement>.Empty;
     /// <summary>For a <c>tick</c>: goes on with the scripts that are due after the body, whichever way that ended.</summary>
@@ -423,6 +428,8 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
 public sealed record ExternalSymbol(string Name, Convention Convention, string? Library, string Symbol, string? Version, Seq<Ty> Parameters, Ty Result, bool Variadic, Effect Effect, Span Span) {
     /// <summary>Parameter names for named calls, or null if positional.</summary>
     public Seq<string>? Names { get; init; }
+    /// <summary>Which views that it is given it may keep (<see cref="FunctionSymbol.Keeps"/>), or null if it counts as keeping all.</summary>
+    public Seq<KeptView>? Keeps { get; init; }
     /// <summary>Reason this external cannot be called from shaders, or null.</summary>
     public string? OutsideGpu { get; init; }
 }
