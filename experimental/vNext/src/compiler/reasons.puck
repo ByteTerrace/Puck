@@ -257,6 +257,7 @@ export enum Reason: u16 {
   what_a_block_reads_that_no_variable_around_it_is = 251
   what_a_function_asks_of_its_arguments = 261
   what_a_function_promises_of_its_result = 255
+  what_a_struct_says_of_its_members = 262
   what_a_table_holds = 224
   where_clauses = 225
   where_of_other_sums = 256
@@ -529,6 +530,7 @@ const rows: [Row] = [
   (.what_a_block_reads_that_no_variable_around_it_is, "what a block reads that no variable around it is", false),
   (.what_a_function_asks_of_its_arguments, "not proved: what a function asks of its arguments", true),
   (.what_a_function_promises_of_its_result, "not proved: what a function promises of its result", true),
+  (.what_a_struct_says_of_its_members, "not proved: what a struct says of its members", true),
   (.what_a_table_holds, "what a table holds", false),
   (.where_clauses, "`where`", false),
   (.where_of_other_sums, "`where` of other sums", false),

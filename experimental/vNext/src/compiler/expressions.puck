@@ -36,7 +36,9 @@ import Quotes
 import Reasons
 import Rounds
 import Tables
+import Tied
 import Types
+import Versions
 import Views
 import Wordwise
 
@@ -393,7 +395,7 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
     return Checking.Said(type = type)
   }
   if whole.next != named + 1 or whole.end != whole.first + 1 or kind == .none {
-    let vector = Lanes.named(c.word(named, 0))
+    let vector = Versions.vector(&c, c.word(named, 0))
     if vector.lanes == 1 or whole.next != named + 1 or whole.end != whole.first + 1 {
       c.stop(.types_with_a_name, node)
     } else if ranged {
@@ -500,14 +502,31 @@ export positional fn given(c: &Checking.Checking, node: u32) -> Checking.Said {
 
 // The limits that a type of [kind] says at [node].
 positional fn ends(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> Bounds.Range {
-  let low = Numbers.settled(&c, expression(&c, c.part(node, 1), Checking.Want()), kind, node)
-  let high = Numbers.settled(&c, expression(&c, c.part(node, 2), Checking.Want()), kind, node)
-  if c.count(node) != 3 or low.range.is_one() != true or high.range.is_one() != true {
+  let one = c.part(node, 1)
+  let sign = c.tree.tokens.text(c.tree.node(one).end)
+  // `T in 1..` ends where the type does.
+  let is_open = c.count(node) == 2 and (sign == ".." or sign == "..=")
+  let low = Numbers.settled(&c, expression(&c, one, Checking.Want()), kind, node)
+  let high = if is_open then low else Numbers.settled(&c, expression(&c, c.part(node, 2), Checking.Want()), kind, node)
+  if (c.count(node) != 3 and not is_open) or low.range.is_one() != true or high.range.is_one() != true {
     c.stop(.limits_without_numbers, node)
     return Bounds.any
   }
   let inclusive = c.own(node) == "..=" or c.has(node, "..=")
-  return Bounds.between(low.range.low, if inclusive then high.range.low else sat(high.range.low - 1))
+  let end = if is_open then Bounds.full(kind).high else if inclusive then high.range.low else sat(high.range.low - 1)
+  return Bounds.between(low.range.low, end)
+}
+
+/// The type of a result that says at [node] where it ends by a name, which [Clauses] reads.
+export positional fn begins_at(c: &Checking.Checking, node: u32) -> Checking.Said {
+  let kind = c.kind_named(c.part(node, 0))
+  let low = Numbers.settled(&c, expression(&c, c.part(node, 1), Checking.Want()), kind, node)
+  if not kind.is_integer() or low.range.is_one() != true { c.stop(.limits_without_numbers, node) }
+  let full = Bounds.full(kind)
+  if low.range.low == full.low { return Checking.Said(type = c.plain(kind), kind = kind, limits = full) }
+  let limits = Bounds.between(low.range.low, full.high)
+  let own = Types.Type(form = .plain, kind = kind, lanes = 1, low = c.limit(limits.low), high = c.limit(limits.high))
+  return Checking.Said(type = c.entered(own), kind = kind, limits = limits)
 }
 
 // ---- Operators
@@ -1032,6 +1051,10 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   let text = c.word(callee, 0)
   let what = if is_name then c.called(c.name(text)) else c.meant(callee)
   if what.means == .function { return call(&c, what.at, nowhere, want, node) }
+  if what.means == .several {
+    let version = chosen(&c, what.at, nowhere, want, node)
+    return if version == nowhere then Checking.Found() else call(&c, version, nowhere, want, node)
+  }
   if what.means == .later { return never(&c, what.why, node) }
   if what.means == .type {
     let type = (c.structs.get(what.at) else Checking.Struct()).type
@@ -1900,14 +1923,108 @@ positional fn led(c: &Checking.Checking, callee: u32, want: Checking.Want, node:
   let name = Records.selected(&c, callee)
   let what = Leads.of(&c, type, name)
   if what.means == .later { return never(&c, what.why, node) }
-  let to = c.functions.get(what.at) else Checking.Function(outside = "")
+  var at = what.at
+  if what.means == .several { at = chosen(&c, what.at, x, want, node) }
+  if not c.goes_on() { return Checking.Found() }
+  let to = c.functions.get(at) else Checking.Function(outside = "")
   let takes = (c.params.get(to.params.at) else Checking.Param()).type.type
-  let is_right = what.means == .function and to.params.count > 0 and Opens.is_one(&c, Leads.led(&c, takes), type)
+  let is_right = (what.means == .function or what.means == .several)
+      and to.params.count > 0
+      and Opens.is_one(&c, Leads.led(&c, takes), type)
   let run = c.run(name)
   if not is_right or any(for one in c.members(type) { one.name == run }) {
     return never(&c, .function_of_the_value, node)
   }
-  return call(&c, what.at, x, want, node)
+  return call(&c, at, x, want, node)
+}
+
+// Which version of the function [of] with several the call [node] calls, or [nowhere]. [x] stands before the point.
+positional fn chosen(c: &Checking.Checking, of: u32, x: u32, want: Checking.Want, node: u32) -> u32 {
+  let by = stack(Versions.begin(&c, of))
+  let all = c.part(node, 1)
+  let led: u32 = if x == nowhere then 0 else 1
+  let count = min(sat(c.count(all) + led), 64)
+  var waits: u64 = 0
+  var parts: u64 = 0
+  for nth in 0..count {
+    let value = if nth < led then x else c.part(c.part(all, sat(nth - led)), 0)
+    if is_untyped(&c, value) {
+      let inner = ungrouped(&c, value)
+      Versions.count_lanes(&c, &by, nth, if c.kind(inner) == .Group then c.count(inner) else 1)
+      if has_point(&c, value) { parts = parts | (1 << nth) }
+    } else if Versions.tells(&c, of, nth) and waiting(&c, value) {
+      waits = waits | (1 << nth)
+    }
+  }
+  for is_late in 0..2 {
+    if is_late == 1 {
+      Versions.wish(&c, &by, want.type)
+      if want.type != 0 and Records.is_vector(&c, want.type) {
+        Versions.wish(&c, &by, c.plain(c.row(want.type).is.kind))
+      }
+      if Versions.is_done(by) { break }
+    }
+    for nth in 0..count {
+      let value = if nth < led then x else c.part(c.part(all, sat(nth - led)), 0)
+      let is_so = ((waits >> nth) & 1) == u64(is_late)
+      if not is_so or is_untyped(&c, value) or not Versions.tells(&c, of, nth) { continue }
+      let inner = ungrouped(&c, value)
+      let is_shown = c.kind(inner) == .Unary and c.word(inner, 0) == "&"
+      let type = probed(&c, if is_shown then c.part(inner, 0) else value)
+      if not c.goes_on() { return nowhere }
+      if type != 0 { Versions.hear(&c, &by, nth, type) }
+    }
+  }
+  for nth in 0..count { if (parts >> nth) & 1 != 0 { Versions.divide(&c, &by, nth) } }
+  return Versions.done(&c, by, node)
+}
+
+// Whether a number with a point stands in [node].
+positional fn has_point(c: &Checking.Checking, node: u32) -> bool {
+  let end = c.tree.node(node).next
+  for at in node..end bound nowhere {
+    if c.kind(at) == .Number and any(for byte in c.word(at, 0) { byte == '.' }) { return true }
+  }
+  return false
+}
+
+// Whether [node] is a call of a function with several versions of which only the place can say one, maybe with numbers
+// that have no type.
+positional fn waiting(c: &Checking.Checking, node: u32) -> bool { return nested_waiting(&c, node) else false }
+
+positional fn nested_waiting(c: &Checking.Checking, node: u32) -> bool depth Checking.most_nested bound Views.most {
+  let kind = c.kind(node)
+  if kind == .Group and c.count(node) == 1 { return waiting(&c, c.part(node, 0)) }
+  if kind == .Invoke {
+    let what = Leads.target(&c, node)
+    let does = c.built_in(node).does
+    if what.means == .several {
+      let all = c.part(node, 1)
+      let led: u32 = if c.kind(c.part(node, 0)) == .Select and c.meant(c.part(node, 0)).means == .nothing then 1 else 0
+      var typed: u64 = led
+      for nth in 0..min(c.count(all), 60) {
+        let value = c.part(c.part(all, nth), 0)
+        if not is_untyped(&c, value) and not waiting(&c, value) { typed = typed | (1 << (nth + led)) }
+      }
+      return Versions.awaits(&c, what.at, typed)
+    }
+    if does != .extreme and does != .wrap and does != .sat and does != .absolute { return false }
+    var has = false
+    let all = c.part(node, 1)
+    for nth in 0..min(c.count(all), 60) {
+      let value = c.part(c.part(all, nth), 0)
+      if waiting(&c, value) { has = true } else if not is_untyped(&c, value) { return false }
+    }
+    return has
+  }
+  if kind != .Binary and kind != .Unary { return false }
+  var has = false
+  var part = c.first(node)
+  while part != nowhere bound nowhere {
+    if waiting(&c, part) { has = true } else if not is_untyped(&c, part) { return false }
+    part = c.after(node, part)
+  }
+  return has
 }
 
 // Whether the argument [one], which stands alone and has no name, looks as if a `=` were missing behind that of [name].
@@ -2081,7 +2198,9 @@ positional fn made(c: &Checking.Checking, type: u32, all: u32, argued: bool, nod
   let from = c.parts.count
   for k in first..max(first, c.given.count) { Records.add(&c, c.given.get(k) else Checking.Found()) }
   c.given.count = min(c.given.count, first)
-  return Records.whole(&c, Records.made(&c, type, from))
+  let whole = Records.whole(&c, Records.made(&c, type, from))
+  if Tied.count(&c, type) != 0 { Tied.prove(&c, whole, node) }
+  return whole
 }
 
 // A member of what stands before the point, or a variant of the enum that is named there.
@@ -2118,6 +2237,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   let own = Records.member(&c, found.type, name) else {
     return never(&c, .member_that_there_is, node)
   }
+  if Tied.names(&c, found.type, name) { Tied.tell(&c, found) }
   return Records.part(&c, found, own)
 }
 
