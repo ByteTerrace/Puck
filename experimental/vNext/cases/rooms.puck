@@ -1,6 +1,7 @@
 /// Counts how often a text has each of its words, however many there are: the list of words and the map that finds them
 /// grow in room from a source, and nobody says beforehand how much that is.
 module Census
+import Arenas
 import Lists
 import Maps
 import Memory
@@ -84,4 +85,16 @@ export fn repeated(text: [u8], from: &Memory.Source) -> &[Word]? {
   let words = stack(Lists.List(Word))
   if not count_words(text = text, words = &words, from = &from) { return none }
   return chosen(items = Lists.used(of = &words), that = (it) { it.times > 1 }, from = &from)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  Arenas.over(of = &arena, room = stack([u8; 4096]))
+  let words = repeated(text = "the cat and the dog and the bird", from = &arena.source) else { return }
+  length(words) == 2
+  words[0].times == 3
+  words[1].start == 8
+  // A source without room gives none.
+  Arenas.over(of = &arena, room = stack([u8; 64]))
+  repeated(text = "the cat and the dog", from = &arena.source) == none
 }

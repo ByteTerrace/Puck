@@ -17,6 +17,7 @@
 /// view can show. Functions here are code of a node or of the compiler: a source is no part of a state, and a world
 /// cannot import this module.
 module Rooms
+import Arenas
 import Memory
 import Lists
 import Maps
@@ -50,6 +51,19 @@ export fn push(to: &Lists.List(T), item: T, from: &Memory.Source) -> bool where 
   if Lists.push(to = &to, item = item) { return true }
   if not reserve(of = &to, least = u64(to.count) + 1, from = &from) { return false }
   return Lists.push(to = &to, item = item)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  Arenas.over(of = &arena, room = stack([u8; 256]))
+  let list = stack(Lists.List(u32))
+  for i in 0..40u32 { push(to = &list, item = i, from = &arena.source) }
+  let last = Lists.get(of = &list, index = 39) else { return }
+  last == 39
+  // The arena has no more than this, and a push that finds no room leaves the list as it was.
+  for i in 40..64u32 { push(to = &list, item = i, from = &arena.source) }
+  not push(to = &list, item = 64, from = &arena.source)
+  list.count == 64
 }
 
 /// Puts all of `items` at the end of `to`, in their order, in more room from `from` where they do not fit. Returns
@@ -93,4 +107,15 @@ export fn put(into: &Maps.Map, hash: u64, number: u32 in 0..=Maps.most, from: &M
   if Maps.insert(into = &into, hash = hash, number = number) { return true }
   if not reserve_numbers(of = &into, least = (u64(into.count) + 1) * 2, from = &from) { return false }
   return Maps.insert(into = &into, hash = hash, number = number)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  Arenas.over(of = &arena, room = stack([u8; 4096]))
+  let map = stack(Maps.Map)
+  for i in 0..60u32 { put(into = &map, hash = Maps.hash_u64(value = i), number = i, from = &arena.source) }
+  for i in 0..60u32 {
+    let found = Maps.find(of = &map, hash = Maps.hash_u64(value = i), same = (place) { place == i }) else { return }
+    found == i
+  }
 }

@@ -1405,7 +1405,8 @@ export fn doubled(items: [u32], from: &Memory.Source) -> &[u64]? {
   the room may have moved. With an `n` of 0 the source takes the room back. Where the `else` is taken, `old` is as it was.
 - The view is good until the source takes the room back: an arena when it is reset below the room or closed. The
   checker does not follow this.
-- It is node code. A world, an `example` and a `property` cannot make room (`E002`, `X002`), and a view of it lies in no state.
+- It is node code. A world cannot make room (`E002`), and a view of it lies in no state. A test makes room in an arena
+  over a buffer of its own: `Arenas.over(of = &arena, room = stack([u8; 1024]))`.
 - Any module can call it with a source that it is handed. Only a `raw` module can make a source: the addresses of two
   functions, and of what they work on ([`Memory`](../src/std/memory.puck)).
 
@@ -1548,8 +1549,11 @@ runs `begin` with inputs at rest unless it reads an owner or the example
 calls it explicitly. Call only this module’s `begin` and `tick`, passing
 `own` first and every owner input read. Omitted seat inputs are at rest.
 Number inputs read by these calls need defaults. Calls may reach concrete
-modules in the same sources. They exclude host, foreign code, cells,
-interface bindings and optional CPU instructions.
+modules in the same sources, node code among them. They exclude the host,
+the functions of a library, cells, `unbounded` loops and optional CPU
+instructions (`X002`). A call through an address runs the function that lies
+there. A test that reaches the host, a library or an interface in another
+module or through an address ends there and fails.
 
 `property` accepts numbers, vectors, booleans, enums, structs, optional
 values of these types, read-only views of them and [populations](#populations). It draws 400 repeatable cases,

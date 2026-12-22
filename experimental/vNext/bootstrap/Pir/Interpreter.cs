@@ -129,7 +129,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
 
     Activation Begin(string name, BigInteger[][] args, Instr? owner = null, Activation? outer = null) {
         // Declared interface methods have no body until a plan binds the implementing module.
-        var f = functions.GetValueOrDefault(name) ?? throw new InvalidOperationException($"No function body for `{string.Join('.', name.Split('.').TakeLast(2))}` in the interpreted module");
+        var f = functions.GetValueOrDefault(name) ?? throw new InvalidOperationException($"`{string.Join('.', name.Split('.').TakeLast(2))}` is no function of the program");
         // Pre-size the values from the previous invocation to avoid repeated growth.
         var values = new Dictionary<string, BigInteger[]>(held.GetValueOrDefault(f.Name), StringComparer.Ordinal);
         for (var i = 0; i < f.Params.Count; i++) {
@@ -230,9 +230,12 @@ public sealed class Interpreter(Module module, byte[] memory) {
                     now = new(l.Body, l, now);
                     Iterate(l, now, [.. l.Inits.Select(v => env[v.Name])]);
                     continue;
-                case CallPointer { Convention: Convention.Puck } c:
-                    now = Begin(module.Functions[(int)env[c.Target.Name][0] - Entries].Name, [.. c.Args.Select(v => env[v.Name])], c, now);
+                case CallPointer c: {
+                    var at = env[c.Target.Name][0] - Entries;
+                    if (at < 0 || at >= module.Functions.Count) throw new InvalidOperationException($"no function of the program lies at the address {env[c.Target.Name][0]} that is called");
+                    now = Begin(module.Functions[(int)at].Name, [.. c.Args.Select(v => env[v.Name])], c, now);
                     continue;
+                }
                 case Call c: {
                     BigInteger[][] args = [.. c.Args.Select(v => env[v.Name])];
                     Calling?.Invoke(c.Callee, args);

@@ -830,7 +830,7 @@ public sealed partial class Checker {
             given = [Bytes(n)];
         }
         // The source lies in memory: the address of the function to call, and what it takes first.
-        Node(s.Span, "it takes memory from a source", true);
+        Node(s.Span, "it takes memory from a source");
         var source = from.Eager ? from : Kept(from);
         Expr Member(int nth) => new MemoryRead(Ty.Ptr, new Advance(new Retyped(Ty.Ptr, source), Number(8 * nth)));
         var asked = new ExternalSymbol(again ? "room'resize" : "room'take", Convention.Puck, null, again ? "room'resize" : "room'take", null,
