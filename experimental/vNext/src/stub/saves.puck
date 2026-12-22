@@ -4,7 +4,6 @@
 raw module Saves
 import Os
 import Boots
-import Bytes
 import Cas
 import Identities
 import Records
@@ -26,13 +25,12 @@ export enum Kept: u32 {
 enum Promotion: u32 { settled = 0 promoter = 1 settle = 2 }
 
 struct State {
-  root: ptr
   boot: ptr            // Boot record from the latest run; kept until the next run because saves can outlive shutdown.
   saves: ptr           // Array of most_saves Save entries, of which the first `tracked` have been used.
   tracked: u32 in 0..=most_saves
-  told: u32            // Non-zero after a failed save log message until a later save succeeds.
-  trial: u32           // Non-zero when this launcher started as the record's trial.
-  ready: u32
+  told: bool           // True after a failed save log message until a later save succeeds.
+  trial: bool          // True when this launcher started as the record's trial.
+  ready: bool
   promotion: u32
   lock: u32
 }
@@ -56,9 +54,6 @@ struct Save {
 // stay in the store.
 const most_saves: u32 = 4 * Boots.worlds_most
 
-/// Sets the local store root directory path used for saves, the install record and the index.
-export fn begin(root: ptr) { State(address(state)).root = root }
-
 /// Records the `boot` record pointer for the running node. A cancelled save can outlive that run, so only the next
 /// `set_boot` call replaces it.
 export fn set_boot(boot: ptr) { State(address(state)).boot = boot }
@@ -66,17 +61,18 @@ export fn set_boot(boot: ptr) { State(address(state)).boot = boot }
 /// Marks this launcher as the trial candidate recorded in `record`. Saves `record.trial` and `record.tried` so only
 /// that pair can be promoted later.
 export fn mark_trial(record: &Records.Record) {
-  State(address(state)).trial = 1
-  Trying(address(trying)).stub = record.trial
-  Trying(address(trying)).release = record.tried
+  State(address(state)).trial = true
+  let mine = &Trying(address(trying))
+  mine.stub = record.trial
+  mine.release = record.tried
 }
 
 /// Promotes a healthy trial launcher to active on a dedicated thread so the tick thread performs no file I/O. Runs at
 /// most once per process; if the thread fails to start, `settle` retries promotion at exit.
 export fn ready() {
   let s = &State(address(state))
-  if s.trial == 0 or s.ready != 0 { return }
-  s.ready = 1
+  if not s.trial or s.ready { return }
+  s.ready = true
   atomic_exchange(u32, address(s.promotion), u32(Promotion.promoter))
   let _ = Os.thread(start = address(promoter), given = address(state), stack = 262144)
 }
@@ -108,7 +104,7 @@ fn promoter(given: ptr) -> u32 {
 fn lock_record() {
   let lock = address(State(address(state)).lock)
   while atomic_exchange(u32, lock, 1) != 0 unbounded {
-    let _ = Os.wait_u32(at = lock, expected = 1, timeout = 18446744073709551615)
+    let _ = Os.wait_u32(at = lock, expected = 1, timeout = greatest(u64))
   }
 }
 
@@ -150,39 +146,34 @@ fn promote() -> bool {
 }
 
 fn promote_once() -> Records.Replaced {
-  let root = State(address(state)).root
   let mine = &Trying(address(trying))
   let r = stack(Records.Record)
-  if Records.read(root = root, to = &r) != .whole { return .refused }
+  if Records.read(to = &r) != .whole { return .refused }
   // Do not promote if this trial already settled or was replaced by a different staged trial.
-  if Views.is_zero(of = r.trial) or r.trial != mine.stub or r.tried != mine.release {
-    return .kept
-  }
+  if Views.is_zero(of = r.trial) or r.trial != mine.stub or r.tried != mine.release { return .kept }
   r.previous = r.active
   r.active = r.trial
-  Bytes.fill(to = address(r.trial), value = 0, count = 32)
+  r.trial = 0
   r.attempts = 0
   if not Views.is_zero(of = r.tried) {
     r.manifest = r.tried
     r.sequence = r.tried_sequence
-    Bytes.fill(to = address(r.tried), value = 0, count = 32)
+    r.tried = 0
     r.tried_sequence = 0
   }
-  let code = Records.replace(root = root, r = &r)
-  if code != .kept { return code }
-  Terminal.say_name(before = "promoted the trial stub ", name = r.active, after = "\n")
+  let code = Records.replace(r = &r)
+  if code == .kept { Terminal.say_name(before = "promoted the trial stub ", name = r.active, after = "\n") }
   return code
 }
 
-// Returns true if head matches this run's boot entry for the world `of`, or if the boot record or the entry is absent. A
+// Returns true if head matches this run's boot entry for the world of, or if the boot record or the entry is absent. A
 // run may set aside only the head that it was given: a newer child of the same parent belongs to another process.
 fn boot_head(of: &Identities.Identity, head: [u8; 32]) -> bool {
   let boot = State(address(state)).boot
   if boot == null { return true }
   let worlds = Boots.entries(boot = &Boots.Boot(boot))
   for i in 0..length(worlds) {
-    let same = Bytes.equal(a = address(worlds[i].identity), b = address(of), count = size(Identities.Identity))
-    if same { return worlds[i].newer == head }
+    if worlds[i].identity == of { return worlds[i].newer == head }
   }
   return true
 }
@@ -197,7 +188,7 @@ export fn checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32]) -> Kept {
     if Identities.is_checkpoint(bytes = opened.rest, id = world) {
       of = Identities.Checkpoint(address(opened.rest)).identity
     }
-    Cas.drop(view = address(opened.rest))
+    Cas.drop(file = opened.rest)
   }
   let at = stack(Records.Name)
   at.maker = of.maker
@@ -217,9 +208,7 @@ fn publish(of: &Identities.Identity, at: &Records.Name, from: [u8; 32], name: [u
   return .refused
 }
 
-fn refuse_change() {
-  Records.refuse_world(consequence = "; the world goes on from the checkpoint it had\n")
-}
+fn refuse_change() { Records.refuse_world(consequence = "; the world goes on from the checkpoint it had\n") }
 
 /// Attempts to save a snapshot and publish its checkpoint in the index. Writes the snapshot content digest into `body`
 /// and the checkpoint content digest into `name` before attempting publication; inspect the returned `Kept` value to
@@ -234,20 +223,17 @@ export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u
   let part = &Identities.Checkpoint(body)
   if s.saves == null { s.saves = Os.reserve(bytes = most_saves * size(Save)) }
   if s.saves == null { return .refused }
-  let told = s.told != 0
+  let told = s.told
   let new = stack(Save)
-  new.at.maker = part.identity.maker
-  Identities.world_id(of = &part.identity, out = new.at.id)
+  Records.name_of(of = &part.identity, to = &new.at)
   // Skip writing when the index would reject the checkpoint.
-  var code = if Cas.can_save(root = s.root, id = new.at.id)
+  var code = if Cas.can_save(id = new.at.id)
       then keep_checkpoint(of = &part.identity, at = &new.at, from = from, name = new.at.id, how = .asked)
       else Kept.refused
-  if code == .kept and not write_pair(root = s.root, body = body, snapshot = snapshot, new = &new) {
-    code = .refused
-  }
+  if code == .kept and not write_pair(body = body, snapshot = snapshot, new = &new) { code = .refused }
   if code != .kept {
     if code == .refused and not told { refused_save() }
-    s.told = 1
+    s.told = true
     return code
   }
   name = new.name
@@ -260,25 +246,21 @@ export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u
   // If disk durability is indeterminate, this save may already be live in the index; retain the pair until settled.
   if code == .unsure {
     code = if place_of(new = &new) == .newest then .kept else .refused
-  } else if code != .kept {
-    if discard(new = &new) { code = .kept }
+  } else if code != .kept and discard(new = &new) {
+    code = .kept
   }
   if code == .kept { remember(new = &new) }
   unlock_record()
-  s.told = if code == .kept then 0 else 1
+  s.told = code != .kept
   return code
 }
 
 // Writes the snapshot object first, then the checkpoint referencing it.
-fn write_pair(root: ptr, body: ptr, snapshot: [u8], new: &Save) -> bool {
-  let first = Cas.put_own(root = root, bytes = snapshot, name = new.snapshot)
+fn write_pair(body: ptr, snapshot: [u8], new: &Save) -> bool {
+  let first = Cas.put_own(bytes = snapshot, name = new.snapshot)
   if first == .refused { return false }
   Identities.Checkpoint(body).snapshot = new.snapshot
-  let second = Cas.put_own(
-    root = root,
-    bytes = view_from_pointer([u8], body, size(Identities.Checkpoint)),
-    name = new.name,
-  )
+  let second = Cas.put_own(bytes = view_from_pointer([u8], body, size(Identities.Checkpoint)), name = new.name)
   new.snapshot_own = first == .made
   new.own = second == .made
   return second != .refused
@@ -286,10 +268,9 @@ fn write_pair(root: ptr, body: ptr, snapshot: [u8], new: &Save) -> bool {
 
 // Removes a cancelled or failed save pair only when the index proves it is absent. Returns true if it is now newest.
 fn discard(new: &Save) -> bool {
-  let root = State(address(state)).root
   let place = place_of(new = &new)
-  if place == .none and new.own and Cas.remove_save(root = root, name = new.name) and new.snapshot_own {
-    let _ = Cas.remove_save(root = root, name = new.snapshot)
+  if place == .none and new.own and Cas.remove_save(name = new.name) and new.snapshot_own {
+    let _ = Cas.remove_save(name = new.snapshot)
   }
   return place == .newest
 }
@@ -299,10 +280,13 @@ enum Place { newest unread none behind }
 
 fn place_of(new: &Save) -> Place {
   let now = stack(Records.World)
-  let found = Records.read_world(root = State(address(state)).root, name = &new.at, to = &now)
+  let found = Records.read_world(name = &new.at, to = &now)
   if found != .whole { return if found == .missing then .none else .unread }
-  if now.newer == new.name { return .newest }
-  return if now.older == new.name or now.aside == new.name then .behind else .none
+  return if now.newer == new.name then .newest else if names(&now, new.name) then .behind else .none
+}
+
+positional fn names(kept: &Records.World, name: [u8; 32]) -> bool {
+  return kept.newer == name or kept.older == name or kept.aside == name
 }
 
 // If all tracking slots are full, the save is not recorded and stays in the store.
@@ -311,10 +295,9 @@ fn remember(new: &Save) {
   let s = &State(address(state))
   let saves = view_from_pointer(&[Save], s.saves, most_saves)
   for i in 0..most_saves {
-    let save_at = &saves[i]
-    if save_at.stage != .free { continue }
-    Bytes.copy(to = address(save_at), from = address(new), count = size(Save))
-    save_at.stage = .kept
+    if saves[i].stage != .free { continue }
+    new.stage = .kept
+    saves[i] = new
     s.tracked = max(s.tracked, i + 1)
     return
   }
@@ -324,42 +307,33 @@ fn remember(new: &Save) {
 /// this process made. A world that is not there counts as taken out.
 export fn forget(of: &Identities.Identity) -> Kept {
   if not Identities.is_started(of = &of) { return .refused }
-  let root = State(address(state)).root
   let at = stack(Records.Name)
-  at.maker = of.maker
-  Identities.world_id(of = &of, out = at.id)
+  Records.name_of(of = &of, to = &at)
   let was = stack(Records.World)
-  let nothing = stack(Records.World)
   lock_record()
-  let found = Records.read_world(root = root, name = &at, to = &was)
-  let gone = found == .missing or (found == .whole and Records.remove_world(root = root, name = &at))
-  if gone {
-    delete_displaced(at = &at, older = was.newer, now = &nothing)
-    delete_displaced(at = &at, older = was.older, now = &nothing)
-    delete_displaced(at = &at, older = was.aside, now = &nothing)
-  }
+  let found = Records.read_world(name = &at, to = &was)
+  let gone = found == .missing or (found == .whole and Records.remove_world(name = &at))
+  if gone { delete_displaced(at = &at, goes = &was, stays = stack(Records.World)) }
   unlock_record()
   return if gone then .kept else .refused
 }
 
-// Deletes owned saves displaced from now (newer, older, aside). Busy files retry from the failed stage on later saves.
-fn delete_displaced(at: &Records.Name, older: [u8; 32], now: &Records.World) {
+// Deletes the owned saves of the world at that goes names, unless stays does too. Busy files retry from the failed stage on
+// later saves.
+fn delete_displaced(at: &Records.Name, goes: &Records.World, stays: &Records.World) {
   let s = &State(address(state))
   if s.saves == null { return }
   let saves = view_from_pointer(&[Save], s.saves, most_saves)
   for i in 0..s.tracked {
     let one = &saves[i]
-    if one.stage == .free or one.at.id != at.id { continue }
-    if one.stage == .kept and one.name != older { continue }
-    if one.name == now.newer or one.name == now.older or one.name == now.aside {
-      continue
-    }
+    if one.stage == .free or one.at.id != at.id or names(&stays, one.name) { continue }
+    if one.stage == .kept and not names(&goes, one.name) { continue }
     if one.stage != .snapshot_goes {
       one.stage = .checkpoint_goes
-      if not Cas.remove_save(root = s.root, name = one.name) { continue }
+      if not Cas.remove_save(name = one.name) { continue }
       one.stage = .snapshot_goes
     }
-    if not one.snapshot_own or Cas.remove_save(root = s.root, name = one.snapshot) { one.stage = .free }
+    if not one.snapshot_own or Cas.remove_save(name = one.snapshot) { one.stage = .free }
   }
 }
 
@@ -374,22 +348,21 @@ fn refused_save() {
 enum Keeping { said quiet asked }
 
 // Attempts one update of the entry at. A checkpoint replaces only its parent, except when a displaced head moves to
-// aside. The first checkpoint of a world `of` that a question started gives it an entry.
+// aside. The first checkpoint of a world of that a question started gives it an entry.
 fn keep_checkpoint(of: &Identities.Identity, at: &Records.Name, from: [u8; 32], name: [u8; 32], how: Keeping) -> Kept {
-  let root = State(address(state)).root
   let now = stack(Records.World)
-  let found = Records.read_world(root = root, name = &at, to = &now)
+  let found = Records.read_world(name = &at, to = &now)
   if found == .missing and Identities.is_started(of = &of) and Views.is_zero(of = from) {
     now.identity = of
   } else if found != .whole {
     if how == .said { refuse_change() }
     return .refused
   }
-  let older = stack([u8; 32])
-  older = now.older
+  let displaced = stack(Records.World)
+  displaced.older = now.older
   let dropped = stack([u8; 32])
   if now.newer != from {
-    if older != from or (how != .asked and not boot_head(of = &of, head = now.newer)) {
+    if now.older != from or (how != .asked and not boot_head(of = &of, head = now.newer)) {
       if how == .said {
         say_checkpoint(
           before = "refused REL34: the index keeps a checkpoint that this run did not resume from, and it stays; checkpoint ",
@@ -411,13 +384,13 @@ fn keep_checkpoint(of: &Identities.Identity, at: &Records.Name, from: [u8; 32], 
   now.older = from
   let set_aside = not Views.is_zero(of = dropped)
   let whole = set_aside and is_whole(name = dropped, world = at.id)
-  let code = Records.replace_world(root = root, name = &at, r = &now)
+  let code = Records.replace_world(name = &at, r = &now)
   if code == .changed { return .changed }
   if code != .kept {
     if how == .said { refuse_change() }
     return if code == .unsure then .unsure else .refused
   }
-  delete_displaced(at = &at, older = older, now = &now)
+  delete_displaced(at = &at, goes = &displaced, stays = &now)
   if set_aside {
     say_checkpoint(
       before = "checkpoint ",
@@ -435,20 +408,19 @@ fn keep_checkpoint(of: &Identities.Identity, at: &Records.Name, from: [u8; 32], 
 fn is_whole(name: [u8; 32], world: [u8; 32]) -> bool {
   let opened = stack(Texts.Cursor)
   if open(name = name, to = &opened) != .good { return false }
-  let bytes = address(opened.rest)
   let snapshot = stack([u8; 32])
   let whole = Identities.is_checkpoint(bytes = opened.rest, id = world)
-  if whole { snapshot = Identities.Checkpoint(bytes).snapshot }
-  Cas.drop(view = bytes)
+  if whole { snapshot = Identities.Checkpoint(address(opened.rest)).snapshot }
+  Cas.drop(file = opened.rest)
   if not whole or open(name = snapshot, to = &opened) != .good { return false }
-  Cas.drop(view = address(opened.rest))
+  Cas.drop(file = opened.rest)
   return true
 }
 
-/// Opens a local save or recording identified by `name` into `to` without querying the network. Call `Cas.drop` on the
-/// address of `to.rest` when finished.
+/// Opens a local save or recording identified by `name` into `to` without querying the network. Call `Cas.drop` on
+/// `to.rest` when finished.
 export fn open(name: [u8; 32], to: &Texts.Cursor) -> Cas.Result {
-  return Cas.open_object(root = State(address(state)).root, folder = .saves, name = name, to = &to)
+  return Cas.open_object(folder = .saves, name = name, to = &to)
 }
 
 // Logs "<before><name hex> of world <world id prefix hex><after>" as one write.

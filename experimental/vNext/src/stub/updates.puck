@@ -6,7 +6,6 @@ import Bytes
 import Cas
 import Heads
 import Http
-import Identities
 import Os
 import Records
 import Release
@@ -16,61 +15,52 @@ import Terminal
 import Texts
 import Views
 
-fn goes_on() -> [u8] { return "; running the installed release\n" }
+const goes_on = "; running the installed release\n"
 
-/// Checks `server` for a newer release, verifies and fetches its required artifacts, and updates the install record.
+positional fn refuse_update(text: [u8]) { Terminal.say_failure(text = text, after = goes_on) }
+
+/// Checks the server for a newer release, verifies and fetches its required artifacts, and updates the install record.
 /// When `selected` is non-zero and differs from the active launcher, returns `false` so the selector restarts into the
 /// active one. Also returns `false` after staging a new trial launcher. Otherwise updates `selected` to the active
 /// launcher digest and returns `true`.
-export fn update(root: ptr, server: [u8], selected: &[u8; 32]) -> bool {
-  if not trial_waits(root = root) {
-    return update_alone(root = root, server = server, selected = selected, waiting = false)
+export fn update(selected: &[u8; 32]) -> bool {
+  let r = stack(Records.Record)
+  if Records.read(to = &r) != .whole or Views.is_zero(of = r.trial) {
+    return update_alone(selected = selected, waiting = false)
   }
   // If another process holds the trial lock while testing it, defer record changes until that trial settles.
-  let trial = Cas.take_trial(root = root)
+  let trial = Cas.take_trial()
   if trial == 0 { return true }
   // No process is running the pending trial, so it can remain or be superseded by a newer release.
-  let stays = update_alone(root = root, server = server, selected = selected, waiting = true)
+  let stays = update_alone(selected = selected, waiting = true)
   Os.close(file = trial)
   return stays
 }
 
-fn trial_waits(root: ptr) -> bool {
-  let r = stack(Records.Record)
-  return Records.read(root = root, to = &r) == .whole and not Views.is_zero(of = r.trial)
-}
-
 // waiting is true when this process holds the trial lock and may replace an unstarted pending trial.
-fn update_alone(root: ptr, server: [u8], selected: &[u8; 32], waiting: bool) -> bool {
+fn update_alone(selected: &[u8; 32], waiting: bool) -> bool {
   let r = stack(Records.Record)
-  if Records.read(root = root, to = &r) != .whole { return true }
+  if Records.read(to = &r) != .whole { return true }
   if not Views.is_zero(of = selected) and selected != r.active { return false }
   selected = r.active
   if not waiting and not Views.is_zero(of = r.trial) { return true }
   let head = stack(Texts.Cursor)
   let m = stack(Release.Manifest)
   let name = stack([u8; 32])
-  if not next_release(root = root, server = server, r = &r, head = &head, m = &m, name = name) { return true }
-  if Cas.put(root = root, name = name, bytes = head.rest) != .good {
-    Terminal.say_failure(text = "refused: the store could not keep the head", after = goes_on())
+  if not next_release(r = &r, head = &head, m = &m, name = name) { return true }
+  if Cas.put(name = name, bytes = head.rest) != .good {
+    refuse_update("refused: the store could not keep the head")
     return true
   }
   let staged = m.has_stub and r.active != m.stub
-  if staged and not stage(root = root, name = m.stub) { return true }
-  return publish(root = root, was = &r, text = head.rest, m = &m, name = name, staged = staged)
+  if staged and not stage(name = m.stub) { return true }
+  return publish(was = &r, text = head.rest, m = &m, name = name, staged = staged)
 }
 
 // Fetches and verifies the channel head if it differs from the active manifest and any pending or rolled-back trial.
-fn next_release(
-  root: ptr,
-  server: [u8],
-  r: &Records.Record,
-  head: &Texts.Cursor,
-  m: &Release.Manifest,
-  name: &[u8; 32],
-) -> bool {
+fn next_release(r: &Records.Record, head: &Texts.Cursor, m: &Release.Manifest, name: &[u8; 32]) -> bool {
   let channel = Bytes.borrow_c_string(p = address(r.channel))
-  let code = get_head(server = server, channel = channel, known = r.manifest, head = &head)
+  let code = get_head(channel = channel, known = r.manifest, head = &head)
   if code == .unchanged { return false }
   if code != .got {
     Terminal.say_number(
@@ -92,81 +82,75 @@ fn next_release(
     )
     return false
   }
-  let last = view_from_pointer([u8], if tried then address(r.tried) else address(r.manifest), 32)
   let verdict = Heads.accept(
-    root = root,
-    server = server,
     channel = channel,
     head = head.rest,
-    last = last,
+    last = if tried then r.tried[..] else r.manifest[..],
     sequence = if tried then r.tried_sequence else r.sequence,
     pinned = "",
     m = &m,
   )
-  if verdict != .accepted and verdict != .known {
-    say_verdict(verdict = verdict, after = goes_on())
-  }
-  return verdict == .accepted
+  if verdict != .none and verdict != .known { say_verdict(verdict = verdict, after = goes_on) }
+  return verdict == .none
 }
 
 // Reserves a dedicated 1 MiB buffer for the head text because Release.Manifest holds views pointing into it.
-fn get_head(server: [u8], channel: [u8], known: [u8], head: &Texts.Cursor) -> Http.Code {
+fn get_head(channel: [u8], known: [u8], head: &Texts.Cursor) -> Http.Code {
   let pages = Os.reserve(bytes = Http.text_most)
   if pages == null { return .store }
   let room = view_from_pointer(&[u8], pages, Http.text_most)
-  return Http.head_of(server = server, channel = channel, known = known, room = &room, head = &head)
+  return Http.head_of(channel = channel, known = known, room = &room, head = &head)
 }
 
 fn refuse(text: [u8], after: [u8]) { Terminal.say_name(before = text, name = "", after = after) }
 
-fn say_verdict(verdict: Heads.Verdict, after: [u8]) {
-  match verdict {
-    store { Terminal.say_failure(text = "refused: the store could not keep an object the head needs", after = after) }
-    damaged { refuse(text = "refused PKM20", after = after) }
-    missing {
-      refuse(text = "refused: the channel gave no bytes for an object the head needs", after = after)
-      Terminal.explain(text = Terminal.no_files())
-    }
-    other_stub {
-      refuse(text = "refused: the head's stub for this platform is not the pinned digest", after = after)
-    }
-    accepted, known { }
-    form, ended, hash, number, channel, unsorted, platform, parent, byte, scheme, high, range, key, other_root, no_signer, expired, unsigned, unfollowed, older, other_channel {
-      let code = u32(verdict)
-      Terminal.say_number(before = if code < 10 then "refused REL0" else "refused REL", number = code, after = after)
-    }
+fn say_verdict(verdict: Release.Refusal, after: [u8]) {
+  let code = u32(verdict)
+  if verdict == .store {
+    Terminal.say_failure(text = "refused: the store could not keep an object the head needs", after = after)
+  } else if code < 100 {
+    Terminal.say_number(before = if code < 10 then "refused REL0" else "refused REL", number = code, after = after)
+  } else {
+    refuse(
+      text = if verdict == .damaged then "refused PKM20"
+          else if verdict == .missing then "refused: the channel gave no bytes for an object the head needs"
+          else "refused: the head's stub for this platform is not the pinned digest",
+      after = after,
+    )
+    if verdict == .missing { Terminal.explain(text = Terminal.no_files) }
   }
 }
 
 // Verifies and stages a new launcher binary where the selector can launch it.
-fn stage(root: ptr, name: [u8; 32]) -> bool {
-  if not Cas.may_follow(root = root, name = name) {
-    Terminal.say_failure(
-      text = "refused REL27: the new stub's signature is not as good as this one's",
-      after = goes_on(),
-    )
+fn stage(name: [u8; 32]) -> bool {
+  if not Cas.may_follow(name = name) {
+    refuse_update("refused REL27: the new stub's signature is not as good as this one's")
     return false
   }
   let program = stack(Texts.Cursor)
-  if Cas.open_object(root = root, folder = .objects, name = name, to = &program) != .good {
-    Terminal.say_failure(text = "refused: the stub could not be read", after = goes_on())
+  if Cas.open_object(folder = .objects, name = name, to = &program) != .good {
+    refuse_update("refused: the stub could not be read")
     return false
   }
-  let placed = Cas.place(root = root, name = name, program = program.rest)
-  Cas.drop(view = address(program.rest))
-  if not placed { Terminal.say_failure(text = "refused: the stub could not be staged", after = goes_on()) }
+  let placed = Cas.place(name = name, program = program.rest)
+  Cas.drop(file = program.rest)
+  if not placed { refuse_update("refused: the stub could not be staged") }
   return placed
 }
 
 // Re-reads the install record before replacing so concurrent saves are preserved. If another process already changed
 // the active launcher, trial, or manifest, defers to that update.
-fn publish(root: ptr, was: &Records.Record, text: [u8], m: &Release.Manifest, name: [u8; 32], staged: bool) -> bool {
-  // Give the release its worlds first, so that a full disk cannot leave it without them. A world that no release has yet
-  // harms nobody.
-  let unplayed = stack([Replays.Play; 1])
-  let worlds = stack(Records.List)
+fn publish(was: &Records.Record, text: [u8], m: &Release.Manifest, name: [u8; 32], staged: bool) -> bool {
   if not staged {
-    if not give_worlds(root = root, text = text, plays = &unplayed[0..0], after = goes_on(), to = &worlds) {
+    // Give the release its worlds first, so that a full disk cannot leave it without them. A world that no release has
+    // yet harms nobody.
+    let worlds = stack(Records.List)
+    if not give_worlds(
+      text = text,
+      plays = view_from_pointer(&[Replays.Play], null, 0),
+      after = goes_on,
+      to = &worlds,
+    ) {
       return true
     }
     Records.drop(list = &worlds)
@@ -174,7 +158,7 @@ fn publish(root: ptr, was: &Records.Record, text: [u8], m: &Release.Manifest, na
   let fresh = stack(Records.Record)
   var replaced = Records.Replaced.changed
   for attempt in 0..64 {
-    if Records.read(root = root, to = &fresh) != .whole {
+    if Records.read(to = &fresh) != .whole {
       replaced = .refused
       break
     }
@@ -190,17 +174,17 @@ fn publish(root: ptr, was: &Records.Record, text: [u8], m: &Release.Manifest, na
       fresh.tried_sequence = m.sequence
     } else {
       // Clear any waiting trial when a non-stub release supersedes it.
-      Bytes.fill(to = address(fresh.trial), value = 0, count = 32)
-      Bytes.fill(to = address(fresh.tried), value = 0, count = 32)
+      fresh.trial = 0
+      fresh.tried = 0
       fresh.tried_sequence = 0
       fresh.manifest = name
       fresh.sequence = m.sequence
     }
-    replaced = Records.replace(root = root, r = &fresh)
+    replaced = Records.replace(r = &fresh)
     if replaced != .changed { break }
   }
   if replaced != .kept {
-    Records.refuse_change(consequence = goes_on())
+    Records.refuse_change(consequence = goes_on)
     return true
   }
   Terminal.say_number(before = "accepted head ", number = m.sequence, after = " ")
@@ -209,83 +193,77 @@ fn publish(root: ptr, was: &Records.Record, text: [u8], m: &Release.Manifest, na
   return not staged
 }
 
-// What came of giving a release its worlds: each family has one, one has none yet, or a refusal was logged.
-enum Given { all lacking refused }
-
 /// Lists the worlds of the index that run by themselves into `to`, once each world family listed in manifest `text` has
 /// one there or is in `plays`. Makes those that are missing. Existing worlds keep their random nonces. Return the pages
 /// with `Records.drop`. Logs the refusal with `after` appended and returns `false` if the index cannot be read or
 /// changed or if `Os.random` fails.
-export fn give_worlds(root: ptr, text: [u8], plays: &[Replays.Play], after: [u8], to: &Records.List) -> bool {
-  if not list(root = root, to = &to) { return false }
-  if give(root = root, worlds = to.worlds, text = text, plays = &plays, after = after, make = false) == .all {
-    return true
-  }
+export fn give_worlds(text: [u8], plays: &[Replays.Play], after: [u8], to: &Records.List) -> bool {
+  if not list(to = &to) { return false }
+  if give(worlds = to.worlds, text = text, plays = &plays, after = after, make = false) { return true }
   // Another copy of the game can start at the same time, and only one may make the world of a family: look again under
   // the lock.
   Records.drop(list = &to)
-  let lock = Records.take_lock(root = root)
+  let lock = Records.take_lock()
   if lock == 0 {
     Records.refuse_world(consequence = after)
     return false
   }
-  let given = list(root = root, to = &to)
-      and give(root = root, worlds = to.worlds, text = text, plays = &plays, after = after, make = true) == .all
+  let given = list(to = &to) and give(worlds = to.worlds, text = text, plays = &plays, after = after, make = true)
   Os.close(file = lock)
   Records.drop(list = &to)
-  return given and list(root = root, to = &to)
+  return given and list(to = &to)
 }
 
-fn list(root: ptr, to: &Records.List) -> bool {
-  let found = Records.list(root = root, maker = stack([u8; 32]), to = &to)
-  if found == .whole and (length(to.worlds) != 0 or not Records.had_worlds(root = root)) { return true }
-  let _ = Records.refuse_index(root = root, found = if found == .whole then .missing else found, of = &to)
+fn list(to: &Records.List) -> bool {
+  let found = Records.list(maker = stack([u8; 32]), to = &to)
+  if found == .whole and (length(to.worlds) != 0 or not Records.had_worlds()) { return true }
+  let _ = Records.refuse_index(found = if found == .whole then .missing else found, name = &to.name)
   return false
 }
 
-fn give(root: ptr, worlds: [Records.World], text: [u8], plays: &[Replays.Play], after: [u8], make: bool) -> Given {
+// Returns true if each world family of the manifest text has a world in worlds or in plays, or is given one, which only
+// make allows.
+fn give(worlds: [Records.World], text: [u8], plays: &[Replays.Play], after: [u8], make: bool) -> bool {
   let lines = stack(Texts.Cursor)
   lines.rest = text
   let plan = stack([u8; 32])
   while true bound 1048576 {
-    let name = Release.next_plan(r = &lines, key = "world ", plan = plan) else { break }
+    let name = Release.next_plan(r = &lines, kind = "world", plan = plan) else { break }
     let family = stack([u8; 64])
     Views.copy(to = family, from = name)
-    if any(for i in 0..length(worlds) { worlds[i].identity.family == family })
-        or Replays.has_family(plays = &plays, family = family) {
-      continue
-    }
-    if not make { return .lacking }
-    let born = stack(Records.World)
-    Heads.federation(to = born.identity.federation)
-    born.identity.family = family
-    if not Os.random(to = born.identity.nonce) {
-      refuse(text = "refused: the OS gave no random bytes for a new world's name", after = after)
-      return .refused
-    }
-    if Records.make_world(root = root, r = &born) != .kept {
-      Records.refuse_world(consequence = after)
-      return .refused
-    }
+    let there = any(for i in 0..length(worlds) { worlds[i].identity.family == family })
+        or Replays.has_family(plays = &plays, family = family)
+    if not there and not (make and make_world(family = family, after = after)) { return false }
   }
-  return .all
+  return true
+}
+
+fn make_world(family: [u8; 64], after: [u8]) -> bool {
+  let born = stack(Records.World)
+  Heads.federation(to = born.identity.federation)
+  born.identity.family = family
+  if not Os.random(to = born.identity.nonce) {
+    refuse(text = "refused: the OS gave no random bytes for a new world's name", after = after)
+    return false
+  }
+  if Records.make_world(r = &born) == .kept { return true }
+  Records.refuse_world(consequence = after)
+  return false
 }
 
 /// Performs a first install by fetching and verifying the `channel` head against the embedded root key and pinned
 /// launcher digest `own`. Writes the install record only if the head is accepted; returns `false` after logging any
 /// refusal. Succeeds idempotently if the store already holds the exact same untouched install.
-export fn install(root: ptr, server: [u8], channel: [u8], own: [u8; 32]) -> bool {
+export fn install(channel: [u8], own: [u8; 32]) -> bool {
   let head = stack(Texts.Cursor)
-  let code = get_head(server = server, channel = channel, known = "", head = &head)
+  let code = get_head(channel = channel, known = "", head = &head)
   if code != .got {
     Terminal.say_number(before = "refused: the channel gave no head (", number = u32(code), after = ")\n")
-    Terminal.explain(text = Terminal.no_files())
+    Terminal.explain(text = Terminal.no_files)
     return false
   }
   let m = stack(Release.Manifest)
   let verdict = Heads.accept(
-    root = root,
-    server = server,
     channel = channel,
     head = head.rest,
     last = stack([u8; 32]),
@@ -293,28 +271,28 @@ export fn install(root: ptr, server: [u8], channel: [u8], own: [u8; 32]) -> bool
     pinned = own,
     m = &m,
   )
-  if verdict != .accepted {
+  if verdict != .none {
     say_verdict(verdict = verdict, after = "\n")
     return false
   }
   let r = stack(Records.Record)
   Views.copy(to = r.channel, from = channel)
-  Views.copy(to = r.server, from = server)
+  Views.copy(to = r.server, from = Http.server())
   r.active = own
   Sha256.hash(data = head.rest, out = r.manifest)
   r.sequence = m.sequence
-  if Cas.put(root = root, name = r.manifest, bytes = head.rest) != .good {
+  if Cas.put(name = r.manifest, bytes = head.rest) != .good {
     Terminal.say_failure(text = "refused: the store could not keep the head", after = "\n")
     return false
   }
   let current = stack(Records.Record)
-  let found = Records.read(root = root, to = &current)
+  var found = Records.read(to = &current)
   if found != .whole {
-    if not Records.may_begin(root = root, found = found) {
-      let _ = Records.refuse(root = root, found = found, name = stack(Records.Name))
+    if not Records.may_begin(found = found) {
+      let _ = Records.refuse(found = found)
       return false
     }
-    let created = Records.replace(root = root, r = &r)
+    let created = Records.replace(r = &r)
     if created == .kept {
       Terminal.say_number(before = "installed head ", number = r.sequence, after = " ")
       Terminal.say_name(before = "", name = r.manifest, after = "\n")
@@ -324,9 +302,9 @@ export fn install(root: ptr, server: [u8], channel: [u8], own: [u8; 32]) -> bool
       Records.refuse_change(consequence = "; nothing was installed\n")
       return false
     }
-    let now = Records.read(root = root, to = &current)
-    if now != .whole {
-      let _ = Records.refuse(root = root, found = now, name = stack(Records.Name))
+    found = Records.read(to = &current)
+    if found != .whole {
+      let _ = Records.refuse(found = found)
       return false
     }
   }
@@ -337,7 +315,9 @@ export fn install(root: ptr, server: [u8], channel: [u8], own: [u8; 32]) -> bool
       and Bytes.equal(a = address(current.channel), b = address(r.channel), count = 264) {
     return true
   }
-  Terminal.say(text = "refused: this store already has a different install\n")
-  Terminal.explain(text = "There is another game in that folder. Choose an empty one.\n")
+  Terminal.refuse(
+    text = "refused: this store already has a different install\n",
+    plain = "There is another game in that folder. Choose an empty one.\n",
+  )
   return false
 }

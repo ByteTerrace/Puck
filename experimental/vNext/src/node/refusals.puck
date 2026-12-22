@@ -35,88 +35,88 @@ export enum Why: u32 {
 /// not divide 50400; choose a tick rate such as 30, 60 or 120").
 export fn explain(w: &Texts.Writer, why: Why) {
   let families: [u8] = "???PLNLAYINPBUDPKMNOD"
-  let number = u32(why)
-  let at = min(number / 1000, 6) * 3
-  Texts.write(w = &w, text = families[at..at + 3])
-  if number % 1000 < 10 { Texts.write(w = &w, text = "0") }
-  Texts.write_u64(w = &w, value = number % 1000)
+  let family = min(u32(why) / 1000, 6)
+  let code = u32(why) % 1000
+  Texts.write(w = &w, text = families[3 * family..3 * family + 3])
+  if code < 10 { Texts.write(w = &w, text = "0") }
+  Texts.write_u64(w = &w, value = code)
   Texts.write(w = &w, text = said(why = why))
 }
 
 fn said(why: Why) -> [u8] {
-  match why {
+  return match why {
     none, plan_cut, plan_magic, plan_kind, block, code, order, outside, unsorted, port, plan_rest, layout_cut, layout_magic, type_index, type_kind, type_size, default_run, layout_rest, budget {
+      " the plan or one of its layouts is malformed; recompose the plan"
     }
     input_cut, flags, command_order, command_size, command_blank, absent, record_size, input_rest, tick, command_value, not_recorded {
-      return " the recording is damaged or does not fit the seats and ports of this plan (spec/input.md)"
+      " the recording is damaged or does not fit the seats and ports of this plan (spec/input.md)"
     }
-    rate { return " the tick rate does not divide 50400; choose a tick rate such as 30, 60 or 120" }
-    unmigrated { return " the plan has no migration from the running arena; recompose it against the running plan" }
-    migration { return " a migration operation reaches outside an arena; recompose the plan against the running plan" }
+    rate { " the tick rate does not divide 50400; choose a tick rate such as 30, 60 or 120" }
+    unmigrated { " the plan has no migration from the running arena; recompose it against the running plan" }
+    migration { " a migration operation reaches outside an arena; recompose the plan against the running plan" }
     room {
-      return " a node pool is too small for this plan; retire a plan, or raise the size of the pool for the next start"
+      " a node pool is too small for this plan; retire a plan, or raise the size of the pool for the next start"
     }
     deep {
-      return " a function of this plan needs more stack than the threads that run it have; keep its largest `stack` buffers in state, or lower the `depth` of a function that calls itself"
+      " a function of this plan needs more stack than the threads that run it have; keep its largest `stack` buffers in state, or lower the `depth` of a function that calls itself"
     }
     unverified {
-      return " a required file does not match its content digest; fetch an artifact again, or restore a save from a backup"
+      " a required file does not match its content digest; fetch an artifact again, or restore a save from a backup"
     }
     apart {
-      return " another world of the same edit was refused, and the worlds of an edit switch together; see the line of that world"
+      " another world of the same edit was refused, and the worlds of an edit switch together; see the line of that world"
     }
-    nested { return " a type of the state holds others more than 16 deep; make it flatter" }
+    nested { " a type of the state holds others more than 16 deep; make it flatter" }
     seat {
-      return " no input device can drive one of the seats; give the seat the type Pads.Stick or [Pads.Stick?; 4], or play a recording"
+      " no input device can drive one of the seats; give the seat the type Gamepads.Gamepad or [Gamepads.Gamepad?; 4], or play a recording"
     }
-    recording { return " the recording belongs to another world; choose a recording of this world" }
+    recording { " the recording belongs to another world; choose a recording of this world" }
     unpublished {
-      return " a required file is missing; publish every artifact that the plan needs, or restore a save from a backup"
+      " a required file is missing; publish every artifact that the plan needs, or restore a save from a backup"
     }
-    network { return " an artifact could not be fetched; check the connection to the server and try again" }
-    family { return " the plan belongs to another world family, or is not the plan of a world" }
-    pages { return " the system could not provide memory for the plan's code; close other programs and start again" }
-    exports { return " the plan names a begin, tick or migrate that its code does not export; recompose the plan" }
-    dormant { return " the world went dormant before the switch; offer the plan to a ticking world" }
+    network { " an artifact could not be fetched; check the connection to the server and try again" }
+    family { " the plan belongs to another world family, or is not the plan of a world" }
+    pages { " the system could not provide memory for the plan's code; close other programs and start again" }
+    exports { " the plan names a begin, tick or migrate that its code does not export; recompose the plan" }
+    dormant { " the world went dormant before the switch; offer the plan to a ticking world" }
     unacknowledged {
-      return " the prepare acknowledgement could not be stored; check that the game folder can be written and has free space"
+      " the prepare acknowledgement could not be stored; check that the game folder can be written and has free space"
     }
-    missed { return " the scheduled tick passed before the plan was ready; replay with the plan available earlier" }
-    checkpoint { return " the file is not a valid checkpoint of this world; resume from a checkpoint of this world" }
-    snapshot { return " the snapshot does not match the state of its checkpoint; restore the saves from a backup" }
+    missed { " the scheduled tick passed before the plan was ready; replay with the plan available earlier" }
+    checkpoint { " the file is not a valid checkpoint of this world; resume from a checkpoint of this world" }
+    snapshot { " the snapshot does not match the state of its checkpoint; restore the saves from a backup" }
     unkept {
-      return " the checkpoint could not be saved; check that the game folder can be written and has free space. The next run resumes from the last successful save"
+      " the checkpoint could not be saved; check that the game folder can be written and has free space. The next run resumes from the last successful save"
     }
     busy {
-      return " a required file could not be read or stored; close other programs that use the game folder, and check that it can be written and has free space"
+      " a required file could not be read or stored; close other programs that use the game folder, and check that it can be written and has free space"
     }
     unfollowed {
-      return " the index keeps a checkpoint that this run did not resume from; start again to continue from that checkpoint"
+      " the index keeps a checkpoint that this run did not resume from; start again to continue from that checkpoint"
     }
     restored {
-      return " the state does not fit the layout of the plan; if it comes from a save, restore that save from a backup"
+      " the state does not fit the layout of the plan; if it comes from a save, restore that save from a backup"
     }
-    no_thread { return " could not start a thread for the game window; close other programs and start the game again" }
+    no_thread { " could not start a thread for the game window; close other programs and start the game again" }
     no_window {
-      return " could not open the game window; start the game in a desktop session"
+      " could not open the game window; start the game in a desktop session"
     }
-    no_vulkan { return " could not load Vulkan, which the game needs; install or update the graphics driver" }
-    no_instance { return " could not start Vulkan; update or reinstall the graphics driver" }
-    no_surface { return " could not connect Vulkan to the game window; update the graphics driver" }
+    no_vulkan { " could not load Vulkan, which the game needs; install or update the graphics driver" }
+    no_instance { " could not start Vulkan; update or reinstall the graphics driver" }
+    no_surface { " could not connect Vulkan to the game window; update the graphics driver" }
     no_gpu {
-      return " could not find a compatible graphics device for this window. The game needs Vulkan 1.3; update the graphics driver"
+      " could not find a compatible graphics device for this window. The game needs Vulkan 1.3; update the graphics driver"
     }
-    gpu_refused { return " could not set up the graphics device for the game; update the graphics driver" }
-    no_swapchain { return " could not create the images for the game window; update the graphics driver" }
+    gpu_refused { " could not set up the graphics device for the game; update the graphics driver" }
+    no_swapchain { " could not create the images for the game window; update the graphics driver" }
     gpu_lost {
-      return " the graphics device stopped working. Progress since the last successful save may be lost; start the game again"
+      " the graphics device stopped working. Progress since the last successful save may be lost; start the game again"
     }
     world_failed {
-      return " the game ran into an error that it cannot continue from. Everything up to that moment is saved, and the game goes on from there when you start it again. If it stops at the same place again, a newer release of the game may fix it"
+      " the game ran into an error that it cannot continue from. Everything up to that moment is saved, and the game goes on from there when you start it again. If it stops at the same place again, a newer release of the game may fix it"
     }
     image_short, image_magic, image_header, image_layout, image_ordinal, image_function, image_kind, image_cell, image_unwind, image_padding, image_trailing, image_extent, image_thunk, image_split, image_slot, image_interface, image_signature, image_raw {
-      return " the launcher rejected the plan's code (spec/image.md); recompose the plan"
+      " the launcher rejected the plan's code (spec/image.md); recompose the plan"
     }
   }
-  return " the plan or one of its layouts is malformed; recompose the plan"
 }

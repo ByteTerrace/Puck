@@ -7,7 +7,7 @@ module Xxh3
 import Primes
 
 const no_limit: u32 = greatest(u32)
-const low_half: u64 = (1 << 32) - 1
+const low_half: u64 = greatest(u32)
 
 // Sizes in bytes. Long input is read in stripes. Each stripe moves on in the secret by one word, and the accumulators are
 // scrambled each time the secret is used up.
@@ -51,10 +51,7 @@ const secret_words: [u32; secret_size / 4] = [
 ]
 const secret: [u8; secret_size] = [for i in 0..secret_size { (secret_words[i / 4] >> (24 - 8 * (i % 4))) & 0xFF }]
 
-fn prime_after(n: u64) -> u64 {
-  let prime = Primes.next_prime(n = n) else { return 0 }
-  return prime
-}
+fn prime_after(n: u64) -> u64 { return Primes.next_prime(n = n) else 0 }
 
 // The first prime is the largest one below 2^32 divided by the golden ratio. The next three are the first primes after
 // multipliers of older hash functions: two of MurmurHash3, and one of Thomas Wang. The last is a prime that Bob Jenkins
@@ -308,9 +305,11 @@ fn finish_long(sums: &Accumulators, last: [u8; 64], count: u64, out: &[u8; 16]) 
 }
 
 fn reset(sums: &Accumulators) {
-  sums.low = (prime32_3, prime64_1, prime64_2, prime64_3)
-  sums.high = (prime64_4, prime32_2, prime64_5, prime32_1)
-  sums.stripes = 0
+  sums = Accumulators(
+    low = (prime32_3, prime64_1, prime64_2, prime64_3),
+    high = (prime64_4, prime32_2, prime64_5, prime32_1),
+    stripes = 0,
+  )
 }
 
 // ---- public API
@@ -325,7 +324,7 @@ fn hash_long(data: [u8], out: &[u8; 16]) {
   if count < stripe { return }
   let sums = stack(Accumulators)
   reset(sums = &sums)
-  let over = read_stripes(sums = &sums, data = data, least = stripe + 1)
+  let _ = read_stripes(sums = &sums, data = data, least = stripe + 1)
   finish_long(sums = &sums, last = data[count - stripe..count], count = count, out = out)
 }
 
@@ -351,7 +350,7 @@ export fn update(h: &Hasher, data: [u8]) {
     h.buffered = used + length(data)
     return
   }
-  let none = read_stripes(sums = &h.sums, data = h.buffer[stripe..], least = stripe)
+  let _ = read_stripes(sums = &h.sums, data = h.buffer[stripe..], least = stripe)
   let over = read_stripes(sums = &h.sums, data = data[length(room)..], least = stripe + 1)
   let left = min(length(over), stripe)
   copy(to = h.buffer[0..stripe], from = h.buffer[buffer..])
@@ -368,6 +367,6 @@ export fn finish(h: &Hasher, out: &[u8; 16]) {
     hash_short(data = held, out = out)
     return
   }
-  let over = read_stripes(sums = &h.sums, data = held, least = stripe + 1)
+  let _ = read_stripes(sums = &h.sums, data = held, least = stripe + 1)
   finish_long(sums = &h.sums, last = h.buffer[used..used + stripe], count = h.total_bytes, out = out)
 }

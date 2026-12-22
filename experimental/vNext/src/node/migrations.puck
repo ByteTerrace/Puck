@@ -105,8 +105,7 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
       }
       hold {
         for i in 0..op.count {
-          let rest = to[wrap(i * u64(op.narrow))..] else { return false }
-          let held = rest[0..op.narrow] else { return false }
+          let held = to[i * op.narrow..i * op.narrow + op.narrow] else { return false }
           let below = not Measures.ordered(a = op.low, b = held, signed = op.signed)
           if below or not Measures.ordered(a = held, b = op.high, signed = op.signed) {
             let end = if below then op.low else op.high
@@ -118,8 +117,7 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
       gone {
         var count: u64 = 0
         for i in 0..op.count {
-          let rest = from[wrap(i * length(op.bytes))..] else { return false }
-          let element = rest[0..length(op.bytes)] else { return false }
+          let element = from[i * length(op.bytes)..][0..length(op.bytes)] else { return false }
           if element != op.bytes { count += 1 }
         }
         if count > 0 { note(notes = &notes, op = &op, count = count, was = "", now = "") }
@@ -166,15 +164,17 @@ fn note(notes: &Notes, op: &Programs.Op, count: u64, was: [u8], now: [u8]) {
     let one = &notes.of[i]
     if i >= notes.used {
       notes.used = i + 1
-      one.act = op.act
-      one.path = op.path
-      one.count = 0
-      one.was = extended(of = was, signed = op.signed)
-      one.now = extended(of = now, signed = op.signed)
-      one.plain = op.act == .hold and op.whole and op.narrow <= 8
-      one.signed = op.signed
-      one.within = op.within
-      one.kept = op.limit
+      one = Note(
+        act = op.act,
+        path = op.path,
+        count = 0,
+        was = extended(of = was, signed = op.signed),
+        now = extended(of = now, signed = op.signed),
+        plain = op.act == .hold and op.whole and op.narrow <= 8,
+        signed = op.signed,
+        within = op.within,
+        kept = op.limit,
+      )
     }
     if one.act == op.act and one.kept == op.limit and one.path == op.path {
       one.count = wrap(one.count + count)
@@ -200,73 +200,69 @@ fn told(env: &Env, notes: &Notes) {
     let one = &notes.of[i]
     let line = stack(Texts.Writer)
     line.to = stack([u8; 240])
-    if w.used > 0 { Texts.write(w = &line, text = "\n") }
-    Texts.write(w = &line, text = one.path)
-    Texts.write(w = &line, text = ": ")
-    if one.act == .gone and one.kept == 0 {
-      // A script that stood at a `wait` which the new plan no longer has.
-      Texts.write_u64(w = &line, value = one.count)
-      Texts.write(w = &line, text = " stopped, since the wait is gone")
-    } else if one.act == .gone {
-      Texts.write_u64(w = &line, value = one.count)
-      Texts.write(w = &line, text = " behind the first ")
-      Texts.write_u64(w = &line, value = one.kept)
-      Texts.write(w = &line, text = if one.count == 1 then " is gone" else " are gone")
-    } else if one.act == .mend {
-      Texts.write_u64(w = &line, value = one.count)
-      Texts.write(w = &line, text = " started over, breaking ")
-      Texts.write(w = &line, text = one.within)
-    } else if one.count == 1 and one.plain {
+    if w.used > 0 { say(&line, "\n") }
+    say(&line, one.path)
+    say(&line, ": ")
+    if one.count == 1 and one.plain {
       put_whole(w = &line, value = one.was, signed = one.signed)
-      Texts.write(w = &line, text = " held at ")
+      say(&line, " held at ")
       put_whole(w = &line, value = one.now, signed = one.signed)
     } else {
       Texts.write_u64(w = &line, value = one.count)
-      Texts.write(w = &line, text = " held in ")
-      Texts.write(w = &line, text = one.within)
+      if one.act == .mend {
+        say(&line, " started over, breaking ")
+        say(&line, one.within)
+      } else if one.act != .gone {
+        say(&line, " held in ")
+        say(&line, one.within)
+      } else if one.kept == 0 {
+        // A script that stood at a `wait` which the new plan no longer has.
+        say(&line, " stopped, since the wait is gone")
+      } else {
+        say(&line, " behind the first ")
+        Texts.write_u64(w = &line, value = one.kept)
+        say(&line, if one.count == 1 then " is gone" else " are gone")
+      }
     }
     let text = Texts.written(w = &line) else {
       notes.others = true
       continue
     }
-    Texts.write(w = &w, text = text)
+    say(&w, text)
   }
   if w.full { notes.others = true }
   if notes.others {
     w.full = false
     w.to = view_from_pointer(&[u8], env.reason, reason_most)
-    Texts.write(w = &w, text = "\nand others")
+    say(&w, "\nand others")
   }
   env.length = wrap(w.used)
 }
 
+positional fn say(w: &Texts.Writer, text: [u8]) { Texts.write(w = &w, text = text) }
+
 fn put_whole(w: &Texts.Writer, value: u64, signed: bool) {
   let below = signed and value >> 63 == 1
-  if below { Texts.write(w = &w, text = "-") }
+  if below { say(&w, "-") }
   Texts.write_u64(w = &w, value = if below then wrap(0 - value) else value)
 }
 
-// Reads a little-endian integer of count bytes (up to 8) from of.
+// Reads a little-endian integer of `count` bytes (up to 8) from `of`.
 fn number(of: [u8], count: u32) -> u64 {
-  var n: u64 = 0
-  for i in 0..min(count, 8) {
-    let byte = of[i] else { return n }
-    n = n | (u64(byte) << (i * 8))
-  }
-  return n
+  let bytes = stack([u8; 8])
+  Views.copy(to = bytes[0..min(count, 8)], from = of)
+  return load(u64, bytes)
 }
 
 fn widen(to: &[u8], from: [u8], op: &Programs.Op) {
   let value = stack([u8; Layouts.widest])
   for i in 0..op.count {
-    let rest = from[wrap(i * u64(op.narrow))..] else { return }
-    let part = rest[0..op.narrow] else { return }
+    let part = from[i * op.narrow..i * op.narrow + op.narrow] else { return }
     let highest = part[wrap(length(part) - 1)] else { return }
     let fill: u64 = if op.act == .sext and highest >= 128 then greatest(u64) else 0
     for word in 0..Layouts.widest / 8 { store(u64, value[word * 8..], fill) }
     Views.copy(to = value, from = part)
-    let place = to[wrap(i * u64(op.wide))..] else { return }
-    let out = place[0..op.wide] else { return }
+    let out = to[i * op.wide..i * op.wide + op.wide] else { return }
     Views.copy(to = out, from = value)
   }
 }
@@ -274,10 +270,10 @@ fn widen(to: &[u8], from: [u8], op: &Programs.Op) {
 fn shrunk(env: &Env, op: &Programs.Op, slot: u32) {
   let w = stack(Texts.Writer)
   w.to = view_from_pointer(&[u8], env.reason, reason_most)
-  Texts.write(w = &w, text = op.path)
-  Texts.write(w = &w, text = " has room for ")
+  say(&w, op.path)
+  say(&w, " has room for ")
   Texts.write_u64(w = &w, value = op.limit)
-  Texts.write(w = &w, text = " now, and a member lives at place ")
+  say(&w, " now, and a member lives at place ")
   Texts.write_u64(w = &w, value = slot)
   env.length = wrap(u32(w.used))
 }

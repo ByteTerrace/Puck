@@ -69,14 +69,10 @@ example {
   // Padded FIPS 180-4 test vectors: "abc" (1 block) and the 56-byte message (2 blocks plus 3 trailing bytes).
   let one = stack([u32; 8])
   let two = stack([u32; 8])
-  for i in 0..8 {
-    one[i] = initial[i]
-    two[i] = initial[i]
-  }
+  one = initial
+  two = initial
   let abc = stack([u8; 64])
-  abc[0] = 0x61
-  abc[1] = 0x62
-  abc[2] = 0x63
+  Views.copy(to = abc, from = "abc")
   abc[3] = 0x80
   abc[63] = 0x18
   let data = stack([u8; 131])
@@ -86,23 +82,16 @@ example {
   data[127] = 0xc0
   length(compress_software(words = &one, data = abc)) == 0
   length(compress_software(words = &two, data = data)) == 3
-  one[0] == 0xba7816bf
-  one[1] == 0x8f01cfea
-  one[2] == 0x414140de
-  one[3] == 0x5dae2223
-  one[4] == 0xb00361a3
-  one[5] == 0x96177a9c
-  one[6] == 0xb410ff61
-  one[7] == 0xf20015ad
-  two[0] == 0x248d6a61
-  two[1] == 0xd20638b8
-  two[2] == 0xe5c02693
-  two[3] == 0x0c3e6039
-  two[4] == 0xa33ce459
-  two[5] == 0x64ff2167
-  two[6] == 0xf6ecedd4
-  two[7] == 0x19db06c1
+  one == digest_of_one
+  two == digest_of_two
 }
+
+const digest_of_one: [u32; 8] = [
+  0xba7816bf, 0x8f01cfea, 0x414140de, 0x5dae2223, 0xb00361a3, 0x96177a9c, 0xb410ff61, 0xf20015ad
+]
+const digest_of_two: [u32; 8] = [
+  0x248d6a61, 0xd20638b8, 0xe5c02693, 0x0c3e6039, 0xa33ce459, 0x64ff2167, 0xf6ecedd4, 0x19db06c1
+]
 
 // The eight working words of a block (FIPS 180-4, 6.2.2).
 struct Working { a: u32 b: u32 c: u32 d: u32 e: u32 f: u32 g: u32 h: u32 }
@@ -158,7 +147,7 @@ export fn compress_sha_ni(words: &[u32; 8], data: [u8]) -> [u8] {
 
 /// Initializes `h` for a new SHA-256 digest.
 export fn begin(h: &Hasher) {
-  for i in 0..8 { h.state[i] = initial[i] }
+  h.state = initial
   h.total_bytes = 0
   h.buffered = 0
 }

@@ -3,10 +3,10 @@
 /// directly from OS-reserved store pages.
 raw module Replays
 import Boots
-import Bytes
 import Cas
 import Heads
 import Identities
+import Reader
 import Release
 import Terminal
 import Texts
@@ -20,16 +20,13 @@ export struct Play {
 
 /// Returns `true` if any entry in `plays` targets `family`.
 export fn has_family(plays: &[Play], family: [u8; 64]) -> bool {
-  for i in 0..length(plays) {
-    if plays[i].family == family { return true }
-  }
-  return false
+  return any(for i in 0..length(plays) { plays[i].family == family })
 }
 
 /// Validates `play` against manifest `text` and populates `to`. Logs any refusal and returns `false` on failure.
-export fn world(root: ptr, text: [u8], play: &Play, to: &Boots.Entry) -> bool {
+export fn world(text: [u8], play: &Play, to: &Boots.Entry) -> bool {
   let opened = stack(Texts.Cursor)
-  let found = Cas.open_object(root = root, folder = .saves, name = play.recording, to = &opened)
+  let found = Cas.open_object(folder = .saves, name = play.recording, to = &opened)
   if found != .good {
     Terminal.say_name(
       before = "refused: the recording ",
@@ -38,73 +35,66 @@ export fn world(root: ptr, text: [u8], play: &Play, to: &Boots.Entry) -> bool {
     )
     return false
   }
-  let good = playable(root = root, text = text, play = &play, tape = opened.rest, plan = to.plan)
-  if good {
-    let identity = &Identities.RecordingHeader(address(opened.rest)).identity
-    to.identity = identity
-    to.recording = play.recording
-    to.newer = play.from
-    to.switches = play.switches
-  }
-  Cas.drop(view = address(opened.rest))
+  let good = playable(text = text, play = &play, tape = opened.rest, to = &to)
+  Cas.drop(file = opened.rest)
   return good
 }
 
-fn playable(root: ptr, text: [u8], play: &Play, tape: [u8], plan: &[u8; 32]) -> bool {
+positional fn refused(text: [u8]) -> bool {
+  Terminal.say(text = text)
+  return false
+}
+
+fn has(folder: Cas.Folder, refusal: [u8], name: [u8; 32]) -> bool {
+  if Cas.has(folder = folder, name = name) { return true }
+  Terminal.say_name(before = refusal, name = name, after = " is not in the store\n")
+  return false
+}
+
+fn playable(text: [u8], play: &Play, tape: [u8], to: &Boots.Entry) -> bool {
   if not Identities.is_recording(bytes = tape) {
-    Terminal.say(text = "refused INP01: the recording does not start with its tag, puck.recording.v2\n")
-    return false
+    return refused("refused INP01: the recording does not start with its tag, puck.recording.v2\n")
   }
   let identity = &Identities.RecordingHeader(address(tape)).identity
   let ours = stack([u8; 32])
   Heads.federation(to = ours)
   if identity.federation != ours {
-    Terminal.say(
-      text = "refused: this recording is from a world of another federation; only a Puck of that federation can play it\n",
+    return refused(
+      "refused: this recording is from a world of another federation; only a Puck of that federation can play it\n",
     )
-    return false
   }
   if identity.family != play.family {
-    Terminal.say(text = "refused: the recording is of another family than the one it is to be played as\n")
-    return false
+    return refused("refused: the recording is of another family than the one it is to be played as\n")
   }
-  if not Release.plan_of(text = text, key = "world ", name = Identities.family(of = &identity), plan = plan) {
-    Terminal.say(text = "refused: the manifest names no world plan for the played family\n")
-    return false
+  if not Release.plan_of(text = text, kind = "world", name = Identities.family(of = &identity), plan = to.plan) {
+    return refused("refused: the manifest names no world plan for the played family\n")
   }
-  if not Cas.has(root = root, folder = .objects, name = plan) {
-    Terminal.say_name(before = "refused: the played family's plan ", name = plan, after = " is not in the store\n")
-    return false
-  }
+  if not has(folder = .objects, refusal = "refused: the played family's plan ", name = to.plan) { return false }
   let ticks = tape[size(Identities.RecordingHeader)..] else { return false }
   match walk(ticks = ticks) {
     whole { }
-    cut {
-      Terminal.say(text = "refused INP01: the recording ends inside a tick\n")
-      return false
-    }
-    more {
-      Terminal.say(text = "refused INP21: the recording holds a switch; name it with --switch\n")
-      return false
-    }
-    late {
-      Terminal.say(text = "refused INP02: the recording continues after a tick that failed\n")
-      return false
-    }
+    cut { return refused("refused INP01: the recording ends inside a tick\n") }
+    more { return refused("refused INP21: the recording holds a switch; name it with --switch\n") }
+    late { return refused("refused INP02: the recording continues after a tick that failed\n") }
   }
   for i in 0..play.switches {
     let next = &play.schedule[i]
-    if Cas.has(root = root, folder = .objects, name = next.plan) { continue }
+    if Cas.has(folder = .objects, name = next.plan) { continue }
     Terminal.say_number(before = "refused: the switch at tick ", number = next.at, after = "")
     Terminal.say_name(before = " names plan ", name = next.plan, after = ", which is not in the store\n")
     return false
   }
-  return Views.is_zero(of = play.from) or resumable(root = root, checkpoint = play.from, of = &identity)
+  if not Views.is_zero(of = play.from) and not resumable(checkpoint = play.from, of = &identity) { return false }
+  to.identity = identity
+  to.recording = play.recording
+  to.newer = play.from
+  to.switches = play.switches
+  return true
 }
 
-fn resumable(root: ptr, checkpoint: [u8; 32], of: &Identities.Identity) -> bool {
+fn resumable(checkpoint: [u8; 32], of: &Identities.Identity) -> bool {
   let opened = stack(Texts.Cursor)
-  if Cas.open_object(root = root, folder = .saves, name = checkpoint, to = &opened) != .good {
+  if Cas.open_object(folder = .saves, name = checkpoint, to = &opened) != .good {
     Terminal.say_name(
       before = "refused: the checkpoint ",
       name = checkpoint,
@@ -112,27 +102,16 @@ fn resumable(root: ptr, checkpoint: [u8; 32], of: &Identities.Identity) -> bool 
     )
     return false
   }
-  let bytes = address(opened.rest)
   let id = stack([u8; 32])
   Identities.world_id(of = &of, out = id)
-  let saved = &Identities.Checkpoint(bytes)
-  var good = false
-  if not Identities.is_checkpoint(bytes = opened.rest, id = id) {
-    Terminal.say(
-      text = "refused INP01: the checkpoint is none, or is another world's than the recording's; resume a replay from a checkpoint of its world\n",
-    )
-  } else if not Cas.has(root = root, folder = .objects, name = saved.plan) {
-    Terminal.say_name(before = "refused: the checkpoint's plan ", name = saved.plan, after = " is not in the store\n")
-  } else if not Cas.has(root = root, folder = .saves, name = saved.snapshot) {
-    Terminal.say_name(
-      before = "refused: the checkpoint's snapshot ",
-      name = saved.snapshot,
-      after = " is not in the store\n",
-    )
-  } else {
-    good = true
-  }
-  Cas.drop(view = bytes)
+  let saved = &Identities.Checkpoint(address(opened.rest))
+  let good = if Identities.is_checkpoint(bytes = opened.rest, id = id)
+      then has(folder = .objects, refusal = "refused: the checkpoint's plan ", name = saved.plan)
+          and has(folder = .saves, refusal = "refused: the checkpoint's snapshot ", name = saved.snapshot)
+      else refused(
+        "refused INP01: the checkpoint is none, or is another world's than the recording's; resume a replay from a checkpoint of its world\n",
+      )
+  Cas.drop(file = opened.rest)
   return good
 }
 
@@ -147,31 +126,25 @@ const entry_bytes: [u64] = [34, 2, 10, 42, 14, 14]
 // Walks all tick records in a recording (`spec/input.md` §2), verifying that none is cut, none has a switch
 // and only the last one failed.
 fn walk(ticks: [u8]) -> Walk {
-  let r = stack(Texts.Cursor)
-  r.rest = ticks
+  let r = stack(Reader.Cursor)
+  Reader.open(r = &r, from = ticks)
   while length(r.rest) > 0 bound 4294967295 {
-    let head = Texts.read_bytes(r = &r, count = 9) else { return .cut }
-    let flags = head[8] else { return .cut }
-    if flags & ~Identities.tick_failed != 0 { return .more }
+    Reader.skip(r = &r, count = 8)
+    let flags = Reader.byte(r = &r)
+    if flags & ~u32(Identities.tick_failed) != 0 { return .more }
     // Lists in order: routes, commands, samples, new askers, questions, and answers, each prefixed by u16 count.
     for part in 0..6 {
-      let count = half(r = &r) else { return .cut }
-      for i in 0..count {
-        let fixed = Texts.read_bytes(r = &r, count = entry_bytes[part]) else { return .cut }
-        var length: u32 = 0
-        if part == 1 { length = half(r = &r) else { return .cut } }
-        if part == 2 or part > 3 { length = Texts.read_u32(r = &r) else { return .cut } }
-        let bytes = Texts.read_bytes(r = &r, count = length) else { return .cut }
+      for i in 0..Reader.half(r = &r) {
+        Reader.skip(r = &r, count = entry_bytes[part])
+        if part == 1 { Reader.skip_string(r = &r) }
+        if part == 2 or part > 3 {
+          let bytes = Reader.word(r = &r)
+          Reader.skip(r = &r, count = bytes)
+        }
       }
     }
-    if flags & Identities.tick_failed != 0 and length(r.rest) != 0 { return .late }
+    if r.cut { return .cut }
+    if flags != 0 and length(r.rest) > 0 { return .late }
   }
   return .whole
-}
-
-fn half(r: &Texts.Cursor) -> u32? {
-  let rest = r.rest
-  let next = load(u16, rest) else { return none }
-  r.rest = rest[2..]
-  return next
 }

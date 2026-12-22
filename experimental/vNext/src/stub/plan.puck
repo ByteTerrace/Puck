@@ -1,7 +1,7 @@
 /// Minimal plan parser for the launcher (`spec/plan.md` §2, `spec/budget.md` §2): extracts code images, block offsets,
 /// and pool capacities.
 module Plan
-import Texts
+import Reader
 
 /// Result of parsing a plan file for the current platform.
 export enum Read: u32 { good = 0 unknown = 1 elsewhere = 2 damaged = 3 }
@@ -13,7 +13,7 @@ export struct Plan {
   entry: u32           /// entry block code index (`0xFFFFFFFF` if no block matches the entry index)
   entry_at: u32        /// entry block byte offset within the arena
   run: u32             /// export ordinal of the node's `run` function
-  codes: u32
+  codes: u32 in 0..=4096
   code: [u8]           /// raw code section consumed by `next_code`
   code_pool: u64       /// total code pool capacity across all mapped plans, in bytes
   block_count: u32
@@ -29,153 +29,128 @@ export struct Code { image: [u8] isa: u32 slots: [u8] }
 struct Block { at: u32 count: u32 code: u32 }
 struct Pool { name: [u8] bytes: u64 }
 
-fn text(r: &Texts.Cursor) -> [u8]? {
-  let rest = r.rest
-  let count = load(u16, rest) else { return none }
-  r.rest = rest[2..]
-  return Texts.read_bytes(r = &r, count = count)
-}
-
-/// Reads the next code entry from `r` into `code`, with its image for the greatest ISA up to `isa`. Returns `false` if
-/// there is no entry or it is truncated. Leaves `code.image` empty when no image of the entry runs here.
-export fn next_code(r: &Texts.Cursor, isa: u32, code: &Code) -> bool {
-  let images = Texts.read_u32(r = &r) else { return false }
-  var rest = Texts.read_bytes(r = &r, count = images * 36) else { return false }
+/// Reads the next code entry from `r` into `code`, with its image for the greatest ISA up to `isa`. Leaves `code.image`
+/// empty when no image of the entry runs here.
+export fn next_code(r: &Reader.Cursor, isa: u32, code: &Code) {
   code.image = ""
   code.isa = 0
-  while length(rest) > 0 bound 4294967295 {
-    let row = rest[0..36] else { break }
-    let made_for = load(u32, row)
+  for i in 0..Reader.entries(r = &r) {
+    let made_for = Reader.word(r = &r)
+    let image = Reader.take(r = &r, count = 32)
     if made_for <= isa and made_for > code.isa {
-      code.image = row[4..36]
+      code.image = image
       code.isa = made_for
     }
-    rest = rest[36..]
   }
-  let slots = Texts.read_u32(r = &r) else { return false }
-  code.slots = Texts.read_bytes(r = &r, count = slots * 8) else { return false }
-  return true
+  code.slots = Reader.take(r = &r, count = Reader.word(r = &r) * 8)
 }
 
 // Skips a block's key, aliases, and read/write lists while extracting its offset, byte size, and code index.
-fn next_block(r: &Texts.Cursor, block: &Block) -> bool {
-  let key = text(r = &r) else { return false }
-  let rest = r.rest
-  let had = load(u16, rest) else { return false }
-  r.rest = rest[2..]
-  for i in 0..had {
-    let old_key = text(r = &r) else { return false }
-  }
-  let fixed = Texts.read_bytes(r = &r, count = 52) else { return false }
-  block.at = load(u32, fixed[32..]) else { return false }
-  block.count = load(u32, fixed[36..]) else { return false }
-  block.code = load(u32, fixed[40..]) else { return false }
-  let count = Texts.read_u32(r = &r) else { return false }
-  let places = Texts.read_bytes(r = &r, count = count * 4) else { return false }
-  return true
+fn next_block(r: &Reader.Cursor, block: &Block) {
+  Reader.skip_string(r = &r)
+  for i in 0..Reader.half(r = &r) { Reader.skip_string(r = &r) }
+  Reader.skip(r = &r, count = 32)
+  block.at = Reader.word(r = &r)
+  block.count = Reader.word(r = &r)
+  block.code = Reader.word(r = &r)
+  Reader.skip(r = &r, count = 8)
+  Reader.skip(r = &r, count = Reader.word(r = &r) * 4)
 }
 
-fn next_pool(r: &Texts.Cursor, pool: &Pool) -> bool {
-  pool.name = text(r = &r) else { return false }
-  let bytes = Texts.read_bytes(r = &r, count = 8) else { return false }
-  pool.bytes = load(u64, bytes) else { return false }
-  return true
+fn next_pool(r: &Reader.Cursor, pool: &Pool) {
+  pool.name = Reader.string(r = &r)
+  pool.bytes = Reader.long(r = &r)
 }
 
 /// Parses and validates `file` for `platform` into `plan`.
 export fn read(file: [u8], platform: u32, plan: &Plan) -> Read {
-  let magic = load(u64, file) else { return .damaged }
+  let r = stack(Reader.Cursor)
+  r.rest = file
+  let magic = Reader.long(r = &r)
+  if r.cut { return .damaged }
   if magic != 0x014E4C504B435550 { return .unknown }
-  let head = file[0..32] else { return .damaged }
-  let kind = load(u32, head[8..])
-  if load(u32, head[12..]) != (if kind == 2 then platform else 0) or (kind != 1 and kind != 2) { return .elsewhere }
+  let kind = Reader.word(r = &r)
+  let made_for = Reader.word(r = &r)
+  let code_bytes = Reader.word(r = &r)
+  let shown_bytes = Reader.word(r = &r)
+  let budget_bytes = Reader.word(r = &r)
+  Reader.skip(r = &r, count = 4)
+  if r.cut { return .damaged }
+  if made_for != (if kind == 2 then platform else 0) or (kind != 1 and kind != 2) { return .elsewhere }
   plan.node = kind == 2
-  let sections = stack(Texts.Cursor)
-  sections.rest = file[32..]
-  let r = stack(Texts.Cursor)
-  r.rest = Texts.read_bytes(r = &sections, count = load(u32, head[16..])) else { return .damaged }
-  let shown = Texts.read_bytes(r = &sections, count = load(u32, head[20..])) else { return .damaged }
-  let budget = Texts.read_bytes(r = &sections, count = load(u32, head[24..])) else { return .damaged }
-  let family = text(r = &r) else { return .damaged }
-  let rest = r.rest
-  let fixed = rest[0..20] else { return .damaged }
-  r.rest = rest[20..]
-  plan.arena = load(u32, fixed[4..])
-  let entry = load(u32, fixed[8..])
-  plan.run = load(u32, fixed[12..])
-  plan.codes = load(u32, fixed[16..])
-  if plan.codes > 4096 or plan.arena == 0 or plan.arena % 64 != 0 { return .damaged }
+  let main = Reader.take(r = &r, count = code_bytes)
+  Reader.skip(r = &r, count = shown_bytes)
+  let budget = Reader.take(r = &r, count = budget_bytes)
+  if r.cut { return .damaged }
+  r.rest = main
+  Reader.skip_string(r = &r)
+  Reader.skip(r = &r, count = 4)
+  plan.arena = Reader.word(r = &r)
+  let entry = Reader.word(r = &r)
+  plan.run = Reader.word(r = &r)
+  plan.codes = Reader.word(r = &r) else { return .damaged }
+  if plan.arena == 0 or plan.arena % 64 != 0 { return .damaged }
   plan.code = r.rest
   let code = stack(Code)
-  for i in 0..plan.codes {
-    if not next_code(r = &r, isa = 1, code = &code) { return .damaged }
-  }
-  let blocks = Texts.read_u32(r = &r) else { return .damaged }
-  if blocks > 65536 { return .damaged }
+  for i in 0..plan.codes { next_code(r = &r, isa = 1, code = &code) }
+  plan.block_count = Reader.word(r = &r)
   plan.blocks = r.rest
-  plan.block_count = blocks
   plan.entry = 0xFFFFFFFF
+  let block = stack(Block)
   var end: u64 = 0
-  for i in 0..blocks {
-    let block = stack(Block)
-    if not next_block(r = &r, block = &block) { return .damaged }
-    let at = block.at
-    if at % 64 != 0 or at < end or at + block.count > plan.arena { return .damaged }
-    end = at + block.count
+  for i in 0..plan.block_count {
+    next_block(r = &r, block = &block)
+    if r.cut or block.at % 64 != 0 or block.at < end { return .damaged }
+    end = block.at + block.count
+    if end > plan.arena { return .damaged }
     if i == entry {
       plan.entry = block.code
       plan.entry_at = block.at
     }
   }
-  if plan.node and plan.entry >= plan.codes { return .damaged }
+  if r.cut or plan.block_count > 65536 or (plan.node and plan.entry >= plan.codes) { return .damaged }
   return if pools(budget = budget, plan = &plan) then .good else .damaged
 }
 
 fn pools(budget: [u8], plan: &Plan) -> bool {
-  let r = stack(Texts.Cursor)
-  r.rest = budget[56..] else { return false }
-  let targets = Texts.read_u32(r = &r) else { return false }
+  let r = stack(Reader.Cursor)
+  r.rest = budget
+  Reader.skip(r = &r, count = 56)
+  let targets = Reader.word(r = &r)
   if targets > 256 { return false }
   for i in 0..targets {
-    let profile = text(r = &r) else { return false }
-    let times = Texts.read_bytes(r = &r, count = 16) else { return false }
+    Reader.skip_string(r = &r)
+    Reader.skip(r = &r, count = 16)
   }
-  let most = Texts.read_bytes(r = &r, count = 8) else { return false }
-  let count = Texts.read_u32(r = &r) else { return false }
-  if count > 64 { return false }
+  Reader.skip(r = &r, count = 8)
+  plan.pool_count = Reader.word(r = &r)
+  if plan.pool_count > 64 { return false }
   plan.pools = r.rest
-  plan.pool_count = count
   plan.code_pool = 0
-  for i in 0..count {
-    let pool = stack(Pool)
-    if not next_pool(r = &r, pool = &pool) { return false }
+  let pool = stack(Pool)
+  for i in 0..plan.pool_count {
+    next_pool(r = &r, pool = &pool)
     if pool.name == "code" { plan.code_pool = pool.bytes }
   }
-  return true
+  return not r.cut
 }
 
 /// Returns the code index assigned to block `index`, or `none` if out of range or if the block has no code.
 export fn code_of(plan: &Plan, index: u32) -> u32? {
   if index >= plan.block_count { return none }
-  let r = stack(Texts.Cursor)
+  let r = stack(Reader.Cursor)
   r.rest = plan.blocks
   let block = stack(Block)
-  for i in 0..index + 1 {
-    if not next_block(r = &r, block = &block) { return none }
-  }
-  if block.code >= plan.codes { return none }
-  return block.code
+  for i in 0..=index { next_block(r = &r, block = &block) }
+  return if block.code < plan.codes then block.code else none
 }
 
 /// Returns the byte capacity of reservable pool `index`, or `none` if out of range or reserved for `"code"`.
 export fn pool_bytes(plan: &Plan, index: u32) -> u64? {
   if index >= plan.pool_count { return none }
-  let r = stack(Texts.Cursor)
+  let r = stack(Reader.Cursor)
   r.rest = plan.pools
   let pool = stack(Pool)
-  for i in 0..index + 1 {
-    if not next_pool(r = &r, pool = &pool) { return none }
-  }
-  if pool.name == "code" { return none }
-  return pool.bytes
+  for i in 0..=index { next_pool(r = &r, pool = &pool) }
+  return if pool.name == "code" then none else pool.bytes
 }

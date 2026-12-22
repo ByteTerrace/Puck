@@ -10,18 +10,14 @@ export fn from_angle(turns: T) -> Tx2 where T in unit64, float32 {
   return (Angles.cos(turns = turns), Angles.sin(turns = turns))
 }
 
-example {
-  let h = from_angle(turns = 0.25)
-  h.x == 0 and h.y == 1
-}
+example { from_angle(turns = 0.25) == (0, 1) }
 
 /// Returns the inverse rotation of unit heading `h`.
 export fn inverse(h: Tx2) -> Tx2 where T in unit64, float32 { return (h.x, -h.y) }
 
 property(turns: unit64) {
   let h = from_angle(turns = turns)
-  let none_left = compose(a = h, b = inverse(h = h))
-  none_left.x > 1 - tolerance and abs(none_left.y) < tolerance
+  all(abs(compose(a = h, b = inverse(h = h)) - (1, 0)) < tolerance)
 }
 
 /// Returns the composition of 2D rotations `a` and `b` (commutative).
@@ -31,8 +27,7 @@ export fn compose(a: Tx2, b: Tx2) -> Tx2 where T in unit64, float32 {
 
 property(a: unit64, b: unit64) {
   let h = compose(a = from_angle(turns = a), b = from_angle(turns = b))
-  let both = from_angle(turns = wrap(a + b))
-  abs(h.x - both.x) < tolerance and abs(h.y - both.y) < tolerance
+  all(abs(h - from_angle(turns = wrap(a + b))) < tolerance)
 }
 
 /// Rotates 2D vector `v` by unit heading `h`.
@@ -46,10 +41,7 @@ property(turns: unit64, v: fixed64x2 in -1000000000..=1000000000) {
   Vectors.distance(a = back, b = v) < 0.001
 }
 
-example {
-  let v = rotate_vector(h = (0, 1), v = (3, 1))
-  v.x == -1 and v.y == 3
-}
+example { rotate_vector(h = (0, 1), v = (3, 1)) == (-1, 3) }
 
 /// Returns the unit heading rotating the direction of `a` to the direction of `b`, or `none` if either vector is zero.
 export fn from_to(a: Tx2, b: Tx2) -> unit(T)x2? where T in fixed64, float32 {
@@ -60,5 +52,5 @@ export fn from_to(a: Tx2, b: Tx2) -> unit(T)x2? where T in fixed64, float32 {
 
 example {
   let h = from_to(a = (2, 0), b = (0, 7)) else { return }
-  h.x == 0 and h.y == 1
+  h == (0, 1)
 }

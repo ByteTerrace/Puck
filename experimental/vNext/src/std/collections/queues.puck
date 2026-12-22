@@ -3,6 +3,8 @@
 ///     struct Order { unit: u8 = 0 cell: u16 = 0 }
 ///     state { orders: Queues.Queue(Order) }
 ///     tick { let next = Queues.pop(from = &orders) else { return } }
+///
+/// What leaves from the middle too, or has a name that others keep, is a member of a population instead.
 module Queues
 
 /// How many things a queue holds.
@@ -49,43 +51,30 @@ export fn clear(of: &Queue(T)) where T in any {
   of.count = 0
 }
 
-// What comes out is what went in, in that order. Taking one after every third moves the start around the end.
-property(all: [u32]) {
+// The numbers from 0 on go in, one at each step below 160, and come out in that order, one at each other step.
+property(steps: [u8]) {
   let q = stack(Queue(u32))
-  var into: u32 = 0
-  var out: u32 = 0
-  for i in 0..min(length(all), 90) {
-    if not push(to = &q, item = all[i]) { return wrap(into - out) == capacity }
-    into += 1
-    if i % 3 == 2 {
-      let it = pop(from = &q) else { return false }
-      let was = all[out] else { return false }
-      it == was
-      out += 1
+  var first: u32 = 0
+  for step in steps {
+    let next: u32 = first + q.count else { return false }
+    if step < 160 {
+      let fits = q.count < capacity
+      push(to = &q, item = next) == fits
+    } else {
+      let waits = q.count > 0
+      (pop(from = &q) == first) == waits
+      first = if waits then wrap(first + 1) else first
     }
+    for k in 0..q.count { peek(of = &q, index = k) == wrap(first + k) }
+    peek(of = &q, index = q.count) == none
   }
-  for k in 0..q.count {
-    let it = peek(of = &q, index = k) else { return false }
-    let was = all[out + k] else { return false }
-    it == was
-  }
-  return q.count == wrap(into - out)
-}
-
-example {
-  let all = stack([u32; 90])
-  for i in 0..90 { all[i] = i * i }
-  property(all = all)
-  property(all = all[0..47])
 }
 
 example {
   let q = stack(Queue(u8))
   for i in 0..32 { push(to = &q, item = i) }
   not push(to = &q, item = 99)
-  let it = pop(from = &q) else { return }
-  it == 0
+  pop(from = &q) == 0
   push(to = &q, item = 32)
-  let last = peek(of = &q, index = 31) else { return }
-  last == 32
+  peek(of = &q, index = 31) == 32
 }
