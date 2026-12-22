@@ -36,7 +36,7 @@ fn named(text: [u8], names: [Name], place: u32, key: [u8]) -> bool {
 }
 
 // The place of the name with the bytes `key`, or `none`.
-fn place_of(map: &Maps.Map, text: [u8], names: [Name], key: [u8]) -> u32? {
+fn place_of(map: &Maps.Index, text: [u8], names: [Name], key: [u8]) -> u32? {
   return Maps.find(
     of = &map,
     hash = Maps.hash_text(text = key),
@@ -66,7 +66,7 @@ export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], from: 
   for i in 0..n { cycle[i] = 0 }
 
   // Each name by its text.
-  let map = stack(Maps.Map)
+  let map = stack(Maps.Index)
   if not Rooms.reserve_numbers(of = &map, least = n, from = &from) { return none }
   for i in 0..n {
     let key = text_of(text = text, name = names[i]) else { return none }

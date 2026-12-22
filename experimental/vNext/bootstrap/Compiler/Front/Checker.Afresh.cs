@@ -115,7 +115,7 @@ public sealed partial class Checker {
         // What the line gives has to satisfy what the struct says, beside what begins.
         Expr Of(int i) => values[i] ?? Began(r.Members[i].Type, new(r.Members[i].Start ?? r.Members[i].Type.Starts));
         if (r.Facts.FirstOrDefault(f => !Holds(f, i => Of(i))) is { } fact) {
-            Broken(s.Span, r, fact, null, Stand(s.Span, $"{r with { Of = null }}()"));
+            Broken(s.Span, r, fact, null, Stand(s.Span, $"{r with { Of = [] }}()"));
             return null;
         }
         var offsets = Measure.Struct((StructType)r.InMemory(), LayoutRule.State).Offsets;

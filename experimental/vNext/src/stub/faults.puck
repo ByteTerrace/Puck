@@ -129,8 +129,8 @@ export fn run(place: u32 in 0..ranges, thread: u64, target: ptr, context: ptr, f
   return result
 }
 
-/// Runs `target(context)` on this thread, whose OS identifier is `thread`. Returns true if `target` returned. If a fault
-/// ended it, copies the `Call` to `out`. `target` may not call it again.
+/// Runs `target(context)` on this thread, whose OS identifier is `thread`. Returns true if `target` returned. If a
+/// fault ended it, copies the `Call` to `out`. `target` may not call it again.
 export fn run_tick(thread: u64, target: ptr, context: ptr, out: &Call) -> bool {
   // No more threads run ticks than there are places. The identifiers of threads are neighbors, or four apart on Windows, so
   // each finds one of its own at once.

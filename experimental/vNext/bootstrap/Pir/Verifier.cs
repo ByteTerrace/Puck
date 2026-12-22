@@ -291,8 +291,8 @@ public static class Verifier {
                 Use(u);
             }
             Effects(instr);
-            // A value of an open type can only move and be compared.
-            Require.That(instr is Load or Store or Select or Compare or Call or If or Loop or Yield or Next or Return || instr is Const { Lanes: [var zero] } && zero == 0 || !instr.Uses.Concat(instr.Defines).Any(v => v.Type.IsOpen),
+            // A value of an open type can only move, be compared and be hashed.
+            Require.That(instr is Load or Store or Select or Compare or HashValues or Call or If or Loop or Yield or Next or Return || instr is Const { Lanes: [var zero] } && zero == 0 || !instr.Uses.Concat(instr.Defines).Any(v => v.Type.IsOpen),
                 "PIR04", $"Function `@{f.Name}`: `{Name(instr)}` cannot take or give a value of an open type.");
             foreach (var step in instr switch { Load l => l.Past, Store s => s.Past, Offset o => o.Past, _ => [] }) {
                 Known(step.Of);
@@ -570,6 +570,9 @@ public static class Verifier {
                     Must(c.Result.Type == PType.Bool, "must return `bool`");
                     Is(c.A.Type == c.B.Type && !c.A.Type.IsVector && c.A.Type.Kind != Kind.Ptr, $"cannot compare `{c.A.Type}` with `{c.B.Type}`. Use matching non-pointer scalars.");
                     break;
+                case HashValues h:
+                    Must(h.Result.Type == PType.Of(Kind.U64) && h.Of.All(v => v.Type.Kind != Kind.Ptr) && h.Of.Any(v => v.Type.IsOpen) && (h.Seed is null || h.Seed.Type == PType.Of(Kind.U64)), "takes values that are no addresses, one of them of an open type, and a `u64` seed, and returns `u64`");
+                    break;
                 case Select s:
                     Is(s.Cond.Type == PType.Bool && s.A.Type == s.B.Type && s.Result.Type == s.A.Type, $"requires a `bool` condition and matching branch and result types. Inputs are `{s.Cond.Type}`, `{s.A.Type}`, `{s.B.Type}`.");
                     break;
@@ -664,7 +667,8 @@ public static class Verifier {
                     || (a.IsInt && b.IsFixed)
                     || (a.Kind, b.Kind) is (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr)
                     || ((a.IsInt || a.IsFixed || a.IsFloat || a.Kind == Kind.Snorm16) && b.IsFloat)),
-                ConvertOp.Raw => (a.Kind, b.Kind) is (Kind.Fixed64 or Kind.Unit64, Kind.I64) or (Kind.I64, Kind.Fixed64 or Kind.Unit64),
+                ConvertOp.Raw => (a.Kind, b.Kind) is (Kind.Fixed64 or Kind.Unit64, Kind.I64) or (Kind.I64, Kind.Fixed64 or Kind.Unit64)
+                    || (from.Kind, to.Kind) is (Kind.Float32, Kind.U32) && !from.IsVector,
                 ConvertOp.Round or ConvertOp.Floor => a.IsFixed && b.IsInt,
                 ConvertOp.Narrow => (a.Kind == Kind.Fixed64 && b.Kind == Kind.Fixed32) || (a.IsInt && b.IsInt && a.Width > b.Width) || (a.IsInt && b.IsInt && a.IsSigned != b.IsSigned),
                 ConvertOp.Wrap => a.IsInt && b.IsInt && a.Kind != b.Kind,

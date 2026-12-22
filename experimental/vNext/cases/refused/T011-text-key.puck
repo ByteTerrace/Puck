@@ -1,0 +1,5 @@
+// edits mend it
+module Wrong
+import Maps
+// says T011 placeholder "view"
+fn known(prices: &Maps.Map([u8], u32)) -> bool { return Maps.count(of = &prices) > 0 }
