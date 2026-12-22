@@ -1,0 +1,16 @@
+module Rooms
+import Gamepads
+input pads: [Gamepads.Gamepad?; 4]
+export state { here: u32 = 0 }
+export fn enter(self: &State, who: asker in 0..4) -> bool {
+  self.here = who
+  return true
+}
+tick { for i in 0..4 { if let _ = pads[i] { here = i } } }
+world town {
+  rate 60
+  seat pads from enter
+  Rooms(pads = pads)
+  export enter = Rooms.enter
+  budget { cpu 8 KiB, gpu 1 MiB }
+}

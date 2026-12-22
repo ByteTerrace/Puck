@@ -15,6 +15,7 @@ import Layouts
 import Os
 import Migrations
 import Plans
+import Players
 import Origins
 import Programs
 import PresentSlots
@@ -114,7 +115,7 @@ struct World {
   tick: u64 chain: [u8; 32] hash: [u8; 16]
   origin: u64      // The time of the game (ns) for tick 0 at the rate that frames show; single word for atomic reads.
   recording: [u8; 32] played: u64
-  generations: [Generation; 3] numbered: u64
+  generations: [Generation; 3]
   around: [Around; 2]
   candidate: Candidate
   offer: Offer
@@ -206,7 +207,10 @@ state {
   retiring: u32 = 0                 // Plans that wait for frames to release them.
   spans: [Spans; 2] = 0             // What is in use of each [Pool].
   retiring_most: u32 = 0            // With so many of them the next offers wait too.
+  numbered: u64 = 0                 // The number of the last generation of any world. Frames tell scenes apart by it.
   pads: [u64; 6] = 0
+  players: Players.Table = 0
+  moving: Sets.Set = 0       // Worlds in which a player may have a place since the last instant ([find_players]).
   bell: u32 = 0    // Wake counter for the tick thread.
   work: u32 = 0    // Wake counter for the worker thread.
   control: Control = .run
@@ -219,7 +223,8 @@ state {
   names: u64 = 1   // Grows whenever the world or the plan changes to which a name of a port leads.
   linked: u64 = 0  // The value of names for which the ports of all worlds know their worlds ([link]).
   settled: u64 = 0  // The value of linked for which each family sleeps that ports start worlds of ([settle_patterns]).
-  front: u32 in 0..worlds_most = 0  // The world that frames show: the first that runs by itself.
+  home: u32 in 0..worlds_most = 0   // The first world that runs by itself. New players get their place there.
+  front: u32 in 0..worlds_most = 0  // The world that frames show: where the first player is, or home before one came.
   short: u64 = 0   // Host timestamp (ns) from which it may be logged again that a question waits for its world.
   retry: u64 = 0   // Host timestamp (ns) from which the next question may start one after that.
   short_of_room: bool = false  // A question found no room for its world, so those that rest are to be saved now.
@@ -272,8 +277,9 @@ struct Begun { number: u64 id: u64 world: u32 in 0..worlds_most }
 struct Pick {
   at: u64                  // The instant for which it was picked ([State.instants]). Those of others are nothing.
   answer: u32 asker: u32   // The function and the row, by index.
-  world: u32 in 0..worlds_most ask: u32 place: u32
+  world: u32 in 0..worlds_most ask: u32 place: u32  // For a new player of this machine there is no ask ([free_place]).
   joins: bool              // The row is given to this place with the same input.
+  brings: u64              // The mark that the player who comes along gets there, or 0.
 }
 
 // Places in the table. A set of them has a bit for each block of 64.
@@ -363,6 +369,7 @@ positional fn asks_of(w: &World) -> &[Plans.Ask] { return view_from_pointer(&[Ki
 positional fn answers_of(w: &World) -> &[Plans.Answer] {
   return view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.answers
 }
+positional fn seats_of(w: &World) -> &[Plans.Seat] { return view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.seats }
 positional fn begun_of(w: &World) -> &[Begun] { return view_from_pointer(&[Kit], w.kit_of(), 1)[0].begun }
 positional fn arena(g: &Generation) -> &[u8] { return view_from_pointer(&[u8], ptr(g.memory.at), u64(g.arena)) }
 positional fn state_of(w: &World) -> &[u8] { return arena(&w.generations[w.current]) }
@@ -786,8 +793,8 @@ positional fn assemble(
   }
   why = mapped(host, &node, &g, &p)
   if why != .none { return why }
-  wrap(w.numbered += 1)
-  g.number = w.numbered
+  wrap(node.numbered += 1)
+  g.number = node.numbered
   return .none
 }
 
@@ -1234,12 +1241,189 @@ positional fn link_world(node: &State, w: &World) {
     let ask = &asks[k]
     ask.world = Plans.none
     ask.function = Plans.none
+    ask.seat = Plans.none
     let named: u32 in 0..worlds_most? = if ask.begins() then node.world_of(ask.source)
         else node.named_by(&w, ask.source)
     let to = named else { continue }
     if not node.worlds[to].has_state() { continue }
     ask.world = to
     ask.function = node.worlds[to].answer_of(&p, &ask) else Plans.none
+    ask.seat = node.seat_for(&p, &ask) else Plans.none
+  }
+}
+
+// Returns the index of the seat of p whose players go along with the questions of ask, or none. The function that they go
+// to takes players at a seat of its world, and a player gives the same there. A world of `new` ends with its answer, so
+// nobody goes there.
+positional fn seat_for(node: &State, p: &Plans.Plan, ask: &Plans.Ask) -> u32? {
+  let i: u32 in 0..worlds_most = ask.world else { return none }
+  if ask.new { return none }
+  let there = &node.worlds[i]
+  let answer = &there.answers_of()[ask.function] else { return none }
+  let seat = &there.seats_of()[answer.seat] else { return none }
+  let seats = p.seats
+  for s in 0..length(seats) bound 65535 {
+    if seats[s].count() == ask.places and seats[s].record == seat.record { return wrap(u32(s)) }
+  }
+  return none
+}
+
+// Players (`spec/input.md` §7). The states of the worlds say who has their places, and [Players.Table] which of them is right.
+
+// Finds out before an instant where the players are, and which world frames show. A question can have taken one along at the
+// last instant, and a world can have come, gone, or have an earlier state again.
+positional fn find_players(node: &State) {
+  var lost = false
+  for k in 0..Players.most {
+    let at = &node.players.places[k]
+    if at.mark == 0 or node.has_player(&at) { continue }
+    at = Players.Place()
+    lost = true
+  }
+  let all = stack(Sets.Walk)
+  while (if lost then node.used.next(&all) else node.moving.next(&all)) bound worlds_most {
+    let w = &node.worlds[all.at]
+    if not w.has_state() or w.state == .pattern { continue }
+    let state = w.state_of()
+    let seats = w.seats_of()
+    for s in 0..length(seats) bound 65535 {
+      for i in 0..seats[s].count() bound 65535 {
+        node.players.see(
+          mark = seats[s].player_at(state = state, place = i),
+          world = all.at,
+          seat = wrap(u32(s)),
+          place = i,
+        )
+      }
+    }
+  }
+  node.moving.clear()
+  node.show_first()
+}
+
+// Lets frames show the world where the first player is. The window and the first controller slot belong together.
+positional fn show_first(node: &State) {
+  let first = &node.players.places[0]
+  node.front = if first.mark != 0 then min(first.world, worlds_most - 1) else node.home
+}
+
+// Returns true if the state of a world gives a player the place that the table has.
+positional fn has_player(node: &State, at: &Players.Place) -> bool {
+  let i: u32 in 0..worlds_most = at.world else { return false }
+  let w = &node.worlds[i]
+  if not w.has_state() or w.state == .pattern { return false }
+  let seat = &w.seats_of()[at.seat] else { return false }
+  return seat.player_at(state = w.state_of(), place = at.place) == at.mark
+}
+
+// Returns true if w has a player.
+positional fn has_players(w: &World) -> bool {
+  let state = w.state_of()
+  let seats = w.seats_of()
+  for s in 0..length(seats) bound 65535 {
+    for i in 0..seats[s].count() bound 65535 { if seats[s].player_at(state = state, place = i) != 0 { return true } }
+  }
+  return false
+}
+
+// Gives each player who has a device but no place the first free one of w, which takes questions at this instant.
+positional fn seat_players(node: &State, w: &World) {
+  for k in 0..Players.most {
+    if node.players.places[k].mark != 0 or not Devices.Connected(address(node.pads)).has(k) { continue }
+    for s in 0..length(w.seats_of()) bound 65535 {
+      let place = node.free_place(&w, wrap(u32(s)), k) else { continue }
+      node.players.sit(player = k, world = w.index, seat = wrap(u32(s)), place = place)
+      break
+    }
+  }
+}
+
+// Returns a free place of a seat of w. Where a function takes players, the row of the place goes to this one, as if the
+// world had asked itself.
+positional fn free_place(node: &State, w: &World, s: u32, player: u32) -> u32? {
+  let k = &view_from_pointer(&[Kit], w.kit_of(), 1)[0]
+  let seat = &k.plan.seats[s] else { return none }
+  if let one = &k.plan.answers[seat.from] {
+    let row = node.take_row(&w, &k, &one) else { return none }
+    let pick = &k.picks[u64(one.first) + row] else { return none }
+    pick = Pick(
+      at = node.instants,
+      answer = seat.from,
+      asker = row,
+      world = w.index,
+      ask = Plans.none,
+      place = player,
+      joins = true,
+      brings = 0,
+    )
+    sat(one.open += 1)
+    return row
+  }
+  for i in 0..seat.count() bound 65535 { if not node.is_taken(&w, s, i) { return i } }
+  return none
+}
+
+// Returns true if a place of seat s of w has a player, or gets one at this instant.
+positional fn is_taken(node: &State, w: &World, s: u32, place: u32) -> bool {
+  let seat = &w.seats_of()[s] else { return false }
+  return seat.player_at(state = w.state_of(), place = place) != 0
+      or node.players.at(world = w.index, seat = s, place = place) != 0
+}
+
+// Returns true if a function of w takes players and each place has one. Nobody can say when one gets free, and whoever asks
+// stands still until the answer. So the node refuses at once, and w hears nothing of it.
+positional fn is_full(node: &State, w: &World, one: &Plans.Answer) -> bool {
+  if one.seat == Plans.none or w.absent { return false }
+  return all(for row in 0..min(one.askers, 65535) { node.is_taken(&w, one.seat, row) })
+}
+
+// Returns the ask of w whose open question takes the player of a place along, or none. Of two the earlier question does.
+positional fn leads_away(w: &World, seat: u32, place: u32) -> u32? {
+  let state = w.state_of()
+  let asks = w.asks_of()
+  var first = never
+  var found: u32? = none
+  for a in 0..length(asks) bound 65535 {
+    if asks[a].seat != seat or place >= asks[a].places { continue }
+    let number = open_question(record_of(&asks[a], place, state)) else { continue }
+    if number >= first { continue }
+    first = number
+    found = wrap(u32(a))
+  }
+  return found
+}
+
+// Returns the mark that a player of x gets where the question at a place of ask a goes, or 0 if nobody goes along.
+positional fn brought(node: &State, x: &World, a: u32, place: u32) -> u64 {
+  let ask = &x.asks_of()[a] else { return 0 }
+  let mark = node.players.at(world = x.index, seat = ask.seat, place = place)
+  if mark == 0 or (x.leads_away(ask.seat, place) else Plans.none) != a { return 0 }
+  return Players.moved(mark = mark)
+}
+
+// Returns a bit for each player of w whom an open question is to take along. Their devices are at rest until the answer.
+positional fn leaving_players(node: &State, w: &World) -> u32 {
+  var bits: u32 = 0
+  for k in 0..Players.most {
+    let at = &node.players.places[k]
+    if at.mark == 0 or at.world != w.index or w.leads_away(at.seat, at.place) == none { continue }
+    bits = bits | (1 << k)
+  }
+  return bits
+}
+
+// Appends each place of w's seats that another player has than in its state, or nobody any more.
+positional fn put_players(line: &Texts.Writer, node: &State, w: &World, p: &Plans.Plan, state: [u8]) {
+  let at = list(&line)
+  let seats = p.seats
+  for s in 0..length(seats) bound 65535 {
+    for i in 0..seats[s].count() bound 65535 {
+      let mark = node.players.at(world = w.index, seat = wrap(u32(s)), place = i)
+      if mark == seats[s].player_at(state = state, place = i) { continue }
+      entry(&line, at, s)
+      low(&line, i, 4)
+      low(&line, mark, 8)
+    }
   }
 }
 
@@ -1365,9 +1549,9 @@ fn is_before(a: Turn, b: Turn) -> bool { return a.drawn < b.drawn or (a.drawn ==
 
 // Collects the questions that wait for the worlds which take some at this instant ([node.asked]), in one pass over the
 // worlds that ask. A place without a row gets one ([take_row]). The worlds take turns in the order that lot draws for tick
-// t, so that no world always gets the last rows. A question for which no row is left waits.
-positional fn collect_questions(node: &State, t: u64) {
-  if not node.asked.any() { return }
+// t, so that no world always gets the last rows. A question for which no row is left waits. New players come first, if the
+// world that takes them ticks now ([home]).
+positional fn collect_questions(node: &State, t: u64, home: bool) {
   let taking = stack(Sets.Walk)
   while node.asked.next(&taking) bound worlds_most {
     let w = &node.worlds[taking.at]
@@ -1384,6 +1568,8 @@ positional fn collect_questions(node: &State, t: u64) {
     }
     node.ask_own(&w)
   }
+  if home { node.seat_players(&node.worlds[node.home]) }
+  if not node.asked.any() { return }
   var count: u32 in 0..=worlds_most = 0
   let asking = stack(Sets.Walk)
   while node.asking.next(&asking) bound worlds_most {
@@ -1467,12 +1653,15 @@ positional fn pose(
     let rest = state[one.row_at(held)..] else { return next }
     if not one.is_new(row = rest, number = number) { return next }
     let pick = &k.picks[u64(one.first) + held] else { return next }
-    if pick.at == node.instants { row = none }      // Another asker has just got it.
+    // Another asker has just got it, or a player who came with an earlier question is still there.
+    if pick.at == node.instants or node.is_taken(&w, one.seat, held) { row = none }
   }
   let joins = row == none
   if joins { row = node.take_row(&w, &k, &one) }
   let own = row else { return next }
   let pick = &k.picks[u64(one.first) + own] else { return next }
+  let brings = if one.seat == Plans.none then 0 else node.brought(&x, ask, place)
+  if brings != 0 { node.moving.add(w.index) }
   pick = Pick(
     at = node.instants,
     answer = function,
@@ -1481,13 +1670,15 @@ positional fn pose(
     ask = ask,
     place = place,
     joins = joins,
+    brings = brings,
   )
   sat(one.open += 1)
   return next
 }
 
 // Returns a row for an asker of w that has none, or none if all are in use. Only the last answer needs a row, until its
-// asker has it. But an asker keeps its row as long as there are free ones, or those of worlds that are gone.
+// asker has it, and while a player has the place that goes with it. But an asker keeps its row as long as there are free
+// ones, or those of worlds that are gone.
 positional fn take_row(node: &State, w: &World, k: &Kit, one: &Plans.Answer) -> u32? {
   for rank in one.rank..in_use bound in_use {
     for row in one.next..one.askers bound 65535 {
@@ -1506,6 +1697,7 @@ positional fn take_row(node: &State, w: &World, k: &Kit, one: &Plans.Answer) -> 
 // use, which means that it holds an answer that its asker does not have yet.
 const in_use: u32 = 3
 positional fn rank_of(node: &State, w: &World, one: &Plans.Answer, row: u32) -> u32 {
+  if node.is_taken(&w, one.seat, row) { return in_use }
   let rest = w.state_of()[one.row_at(row)..] else { return in_use }
   let head = rest[0..Plans.row_head] else { return in_use }
   if Views.is_zero(of = head[0..32]) { return 0 }
@@ -1588,12 +1780,13 @@ positional fn put_questions(line: &Texts.Writer, node: &State, p: &Plans.Plan, p
     entry(&line, at, picks[i].answer)
     low(&line, picks[i].asker, 4)
     low(&line, load(u64, record), 8)
+    low(&line, picks[i].brings, 8)
     value(&line, question)
   }
 }
 
-// An answer that a world has decided, in the row of the asker.
-struct Decided { answer: [u8] row: u32 }
+// An answer that a world has decided, in the row of the asker, or that the node refuses in place of a world that [is_full].
+struct Decided { answer: [u8] row: u32 refused: bool }
 
 // Finds the answer that the world of w's ask has decided to question q. Looks at the row after decided.row first. Returns
 // false without one.
@@ -1614,14 +1807,18 @@ positional fn answer_to(node: &State, w: &World, q: &Question, decided: &Decided
   let one = &to.answers_of()[function] else { return false }
   let rows = to.state_of()
   let near = sat(decided.row + 1)
-  decided.row = one.row_of(state = rows, world = w.id, place = q.place, near = near) else {
-    return false
+  decided.refused = false
+  if let own = one.row_of(state = rows, world = w.id, place = q.place, near = near) {
+    decided.row = own
+    let row = rows[one.row_at(own)..] else { return false }
+    let head = row[0..Plans.row_head] else { return false }
+    if load(u64, head[Plans.decided_at..]) == q.number {
+      decided.answer = one.answer_in(row) else { return false }
+      return true
+    }
   }
-  let row = rows[one.row_at(decided.row)..] else { return false }
-  let head = row[0..Plans.row_head] else { return false }
-  if load(u64, head[Plans.decided_at..]) != q.number { return false }
-  decided.answer = one.answer_in(row) else { return false }
-  return true
+  decided.refused = node.is_full(&to, &one)
+  return decided.refused
 }
 
 // Appends the answers to w's open questions that their worlds have decided.
@@ -1635,7 +1832,14 @@ positional fn put_answers(line: &Texts.Writer, node: &State, w: &World) {
     entry(&line, at, q.ask)
     low(&line, q.place, 4)
     low(&line, q.number, 8)
-    value(&line, decided.answer)
+    if not decided.refused {
+      value(&line, decided.answer)
+      continue
+    }
+    // An answer that is there, and that is `false` or `none`.
+    let bytes = w.asks_of()[q.ask].answer.bytes else 0
+    low(&line, bytes, 4)
+    for i in 0..bytes bound 65535 { low(&line, if i == 0 then 1 else 0, 1) }
   }
 }
 
@@ -1665,7 +1869,15 @@ positional fn seal_world(host: Host, node: &State, i: u32) {
   } else {
     let state = arena(&g)
     put_routes(&line, &node, &p, state)
-    Devices.commands(w = &line, state = &Devices.Connected(address(node.pads)), p = &p)
+    put_players(&line, &node, &w, &p, state)
+    Devices.commands(
+      w = &line,
+      state = &Devices.Connected(address(node.pads)),
+      players = &node.players,
+      world = w.index,
+      held = node.leaving_players(&w),
+      p = &p,
+    )
     put_samples(&line, &node, &p, state)
     let picks = if node.asked.has(w.index) then k.waiting(node.instants) else k.picks[0..0]
     put_joins(&line, &node, picks)
@@ -1861,6 +2073,7 @@ positional fn end_tick(host: Host, node: &State, w: &World) {
 
 // Lets w tick no more once it has given its answer, or once it [rests].
 positional fn finished(node: &State, w: &World) {
+  if w.keyed and w.has_players() { w.heard = w.tick }      // A player is as good as a question.
   if not w.has_answered() and not w.rests() { return }
   w.done = true
   node.awake.drop(w.index)
@@ -2446,9 +2659,9 @@ positional fn attend(host: Host, node: &State, now: u64) -> bool {
 }
 
 // Puts the worlds to sleep of whose family ports start worlds now, and wakes the others. Frames show the first world that
-// runs by itself and does not sleep.
+// runs by itself and does not sleep, until a player has a place.
 positional fn settle_patterns(host: Host, node: &State) {
-  var front: u32 in 0..worlds_most? = none
+  var home: u32 in 0..worlds_most? = none
   let all = stack(Sets.Walk)
   while node.lasting.next(&all) bound worlds_most {
     let w = &node.worlds[all.at]
@@ -2462,12 +2675,14 @@ positional fn settle_patterns(host: Host, node: &State) {
       node.rename()
     } else if not w.sleeps and w.state == .pattern {
       w.absent = false
+      node.moving.add(all.at)
       node.go_on(&w, node.after)
       node.rename()
     }
-    if front == none and w.has_state() and w.state != .pattern { front = all.at }
+    if home == none and w.has_state() and w.state != .pattern { home = all.at }
   }
-  node.front = front else { return }
+  node.home = home else { return }
+  node.show_first()
 }
 
 // Lets go the worlds that x started for questions which are not open any more.
@@ -2727,6 +2942,7 @@ positional fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
     let edit = node.edits()
     node.asked.clear()
     var t: u64 = 0
+    var home = false
     var count: u32 in 0..=worlds_most = 0
     for b in 0..64 {
       if node.first[b] > next { continue }
@@ -2742,6 +2958,7 @@ positional fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
         if node.switching.has(i) { switch_on_time(host, &node, &w) }
         if edit or length(tape(&w)) != 0 { continue }
         t = max(t, sat(w.tick + 1))
+        home = home or i == node.home
         if length(w.answers_of()) != 0 {
           node.asked.add(i)
         }
@@ -2749,7 +2966,8 @@ positional fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
     }
     node.link()
     sat(node.instants += 1)
-    node.collect_questions(t)
+    node.find_players()
+    node.collect_questions(t, home)
     run_instant(host, &node, count)
     node.played = node.played or count != 0
     node.after = sat(next + 1)
@@ -2827,6 +3045,7 @@ positional fn activate(host: Host, node: &State, w: &World, now: u64) {
   w.absent = w.sleeps
   if follows() or w.scheduled != 0 { node.held.add(i) }
   if w.is_asking() { node.asking.add(i) }
+  node.moving.add(i)
   if length(w.begun_of()) != 0 { node.starting.add(i) }
   node.become(&w, if w.sleeps then .pattern else .active)
   if w.row != 0 { node.rename() } else { node.link_world(&w) }
@@ -2856,6 +3075,7 @@ positional fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
   if w.state == .none or w.state == .gone { return }
   if w.failure_length != 0 { report_stop(host, &node, &w) }
   if w.state == .leaving {
+    if w.watched != 0 { return }      // Frames show it until the next instant. Then [watch] calls the worker.
     clear_out(host, &node, &w)
     node.become(&w, .gone)
     ring_saver(host, &node)      // It frees the place in the table ([free_gone]).
@@ -3048,7 +3268,7 @@ positional fn first_plan(host: Host, node: &State, w: &World) {
   if why == .none {
     if wakes and resumes and w.older == 0 and w.last_time() >= node.after {
       // At the start of this run the others went back to the save before ([agree]), when this one was asleep.
-      go_back(host, &node, &w, &node.worlds[node.front])
+      go_back(host, &node, &w, &node.worlds[node.home])
       return
     }
     w.until = 0
@@ -4099,16 +4319,17 @@ export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
   return 0
 }
 
-/// Runs the frame-rendering thread for the first world that runs by itself and notifies the worker via [drawn] once
+/// Runs the frame-rendering thread for the world where the first player is and notifies the worker via [drawn] once
 /// older scenes are released.
 export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
-  var i = node.front
+  var i: u32 in 0..worlds_most = node.front
+  var left: u32 in 0..worlds_most? = none      // The world shown before, until no frame reads its state.
   node.watch(i = i, on = true)
   let s = stack(Scene)
   var held: u64 = 0
   while node.control == .run unbounded {
-    if node.front != i {
-      node.watch(i = i, on = false)
+    if node.front != i and left == none {
+      left = i
       i = node.front
       node.watch(i = i, on = true)
       held = 0
@@ -4133,13 +4354,14 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
       stop(host = host, node = &node)
       break
     }
-    let now = max(drawing, Frames.refused(a = window_area()))
-    if now != 0 and now != held {
-      held = now
-      drawn(host = host, node = &node, i = i, number = held)
-    }
+    if number == held or (drawing != number and Frames.refused(a = window_area()) != number) { continue }
+    held = number
+    drawn(host = host, node = &node, i = i, number = number)
+    if let was = left { node.watch(i = was, on = false) }
+    left = none
   }
   node.watch(i = i, on = false)
+  if let was = left { node.watch(i = was, on = false) }
   Frames.ended(a = window_area())
   return 0
 }

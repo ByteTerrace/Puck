@@ -56,7 +56,7 @@ public static class Composer {
         var answers = w.Answers.OrderBy(a => a.Name, StringComparer.Ordinal).ToList();
         Field World() => new("world", new ArrayType(LType.Of(Kind.U8), 32));
         Field[] Answered(AnswerSymbol a) => a.Record.Find("answer") is >= 0 and var i ? [new Field(Answer.Gives, a.Record.Members[i].Type.ToLayout())] : [];
-        var fields = seats.Select(s => new Field($"seat_{s.Name}", s.Name, s.Type.ToLayout(), Seq<string>.Empty))
+        var fields = seats.Select(s => new Field($"seat_{s.Name}", s.Name, new StructType(new Field("record", s.Type.ToLayout()), new Field("players", new ArrayType(LType.Of(Kind.U64), s.Places))), Seq<string>.Empty))
             .Concat(ports.Select(p => new Field($"port_{p.Name}", p.Name, new StructType(
                 new Field("sender", new ArrayType(LType.Of(Kind.U8), 32)), new Field("sender_tick", LType.Of(Kind.U64)), new Field("record", Ty.Enum.Perhaps(p.Type).ToLayout())), Seq<string>.Empty)))
             .Concat(asks.Select(a => new Field(KeyOf(a.World, a.Export), a.Name, new StructType(World(), new Field("records", new ArrayType(a.Record.ToLayout(), a.Places))), a.Was.Select(w => KeyOf(a.World, w)).ToArray())))
@@ -184,7 +184,7 @@ public static class Composer {
             return entered[m] = (uint)at;
         }
         string AskKey(string name) => asks.First(a => a.Name == name) is var a ? KeyOf(a.World, a.Export) : "";
-        uint Input(string source) => blocks.Skip(1).FirstOrDefault(b => b.Key == source) is { } owner ? owner.Offset : seats.FindIndex(s => s.Name == source) is >= 0 and var i ? (uint)block.Locate($"seat_{seats[i].Name}").Offset
+        uint Input(string source) => blocks.Skip(1).FirstOrDefault(b => b.Key == source) is { } owner ? owner.Offset : seats.FindIndex(s => s.Name == source) is >= 0 and var i ? (uint)block.Locate($"seat_{seats[i].Name}/record").Offset
             : (uint)block.Locate(asks.Any(a => a.Name == source) ? $"{AskKey(source)}/records" : $"port_{source}/record").Offset;  // Inputs from ports point at the record (spec/plan.md §3).
         var end = Math.Max((uint)block.Size, 1);  // Keep instance offsets distinct from the world block even when empty.
         foreach (var i in world.Instances) {
@@ -213,7 +213,9 @@ public static class Composer {
         var plan = new Plan(node is null ? PlanKind.World : PlanKind.Node, node?.Os ?? PlanOs.Any, node is null ? world.Name : "node", world.Rate, Align(end, StateHash.Line),
             node is null ? Block.None : (uint)blocks.FindIndex(b => b.Key == node.Entry), node?.RunOrdinal ?? Block.None,
             code.ToArray(), blocks.ToArray(), schedule, Seq<Copy>.Empty,
-            seats.Select(s => new Seat(s.Name, Keep(s.Type.InputLayout), (uint)block.Locate($"seat_{s.Name}").Offset)).ToArray(),
+            seats.Select(s => new Seat(s.Name, Keep(s.Type.InputLayout), (uint)block.Locate($"seat_{s.Name}/record").Offset, s.Type is Ty.Array ? (uint)s.Places : 0, s.Record.InputLayout.Hash,
+                (uint)block.Locate($"seat_{s.Name}/players").Offset, s.From is null ? Block.None : (uint)answers.FindIndex(a => a.Name == s.From),
+                answers.FirstOrDefault(a => a.Name == s.From) is { } door ? (uint)((Ty.Enum)door.Record.Members[door.Record.Find("answer")].Type).Placed.Room : 0)).ToArray(),
             ports.Select(p => new Port(p.Name, Keep(p.Type.InputLayout), (uint)block.Locate($"port_{p.Name}").Offset, (uint)p.Type.InputLayout.Size, $"{p.World}.{p.Export}")).ToArray(),
             world.Exports.OrderBy(e => e.Name, StringComparer.Ordinal).Select(e => new PlanExport(e.Name, Keep(e.Type.InputLayout), blocks.First(b => b.Key == e.Instance).Offset + (uint)made[e.Instance].State.Locate(e.Field).Offset, (uint)e.Type.InputLayout.Size)).ToArray(),
             Seq<MigrationEntry>.Empty, presentSize, present, frame is null ? Seq<TargetProgram>.Empty : new[] { new TargetProgram(TargetProgram.SpirV, frame.Hash) },

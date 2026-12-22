@@ -58,7 +58,7 @@ struct Area {
   slowest_step: u64                  // Slowest swapchain worker step observed (ns, e.g., pipeline build); never reset.
   // Frame-thread-owned fields (swapchain worker reads drawing).
   drawing: u32                       // Active program slot (0 or 1), or none before the first program.
-  drawing_number: u64                // Scene number currently being drawn.
+  drawing_number: u64                // Scene number currently being drawn, or 0 for the program without a region.
   drawing_made: u64                  // Scene number the active program slot was prepared for.
   region: ptr                        // Presentation region for drawing_number.
   held: u64                          // Oldest scene number still referenced by frames in flight.
@@ -172,11 +172,12 @@ export fn platform(host: Host, a: &Area, ring: ptr) -> bool {
   return moved
 }
 
-/// Renders one frame for scene generation [number] (`0` waits up to 16 ms and skips drawing). When [number] advances
-/// and the schema differs from the active program, requests a new frame program from the swapchain thread while
-/// continuing to draw the previous scene. Computes world sample time as ([Gpu.pace] - ([origin] + 3 ms)) * `min(rate,
-/// 1000)` in 1/65,536-tick units, independent of when a presentation slot was published. Returns the oldest scene
-/// generation that a frame in flight may still reference.
+/// Renders one frame for scene generation [number] (`0` waits up to 16 ms and skips drawing). No two scenes of a node
+/// have one number, but an earlier one can come again. When [number] changes and the schema differs from the active
+/// program, requests a new frame program from the swapchain thread while continuing to draw the previous scene.
+/// Computes world sample time as ([Gpu.pace] - ([origin] + 3 ms)) * `min(rate, 1000)` in 1/65,536-tick units,
+/// independent of when a presentation slot was published. Returns the oldest scene generation that a frame in flight
+/// may still reference.
 export fn frame(
   host: Host,
   a: &Area,
@@ -215,6 +216,12 @@ export fn frame(
     a.region = region
     a.shown = 0
   }
+  // The scene drawn until now gives its region back after a refusal.
+  if a.refused == number and a.drawing_number != number {
+    a.drawing_number = 0
+    a.held = 0
+    a.region = null
+  }
   if a.drawing == none {
     let woken = host.wait(word = address(a.quit), expected = 0, timeout = 2000000)
     return a.held
@@ -229,8 +236,7 @@ export fn frame(
       w = &a.gpu.drawing,
       v = &a.gpu.view,
       which = a.drawing,
-      // Draw the previous scene from its region until the new program is ready; null after a refusal releases that region.
-      region = if a.drawing_number == number or a.refused <= a.drawing_number then a.region else null,
+      region = a.region,      // Of the previous scene until the new program is ready.
       at = at,
     )
     let before = a.gpu.pacer.presented

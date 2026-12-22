@@ -2069,6 +2069,10 @@ positional fn plan(p: &Parser) {
     } else if word == "seat" {
       p.name("the seat", "first")
       p.untyped("A seat")
+      if p.word == "from" and not p.fresh {
+        p.take()
+        p.name("the exported function that brings players to it", "enter")
+      }
       p.close(one, .Seat)
     } else if word == "port" {
       p.name("the port", "link")
@@ -2447,7 +2451,7 @@ const deeds: [SyntaxKind] = [.Script, .Kernel, .Fact, .Wait, .Handed, .Behaviour
 
 example {
   holds(
-    "raw module M takes A\nimport B\nrandom r timeless\nexport struct Box { lo: fixed64xN } where N in 2..=3\nenum E { a b(u8) from old_b }\nflags F: u8 { x = 1 }\nstate { n: u32 = 0 from m\n  retired old_n }\npass p: graphics() {\n  vertex(i: vertex_index) -> position { (0, 0, 0, 1) }\n  fragment -> color0 { (1, 1, 1, 1) }\n  draw 3, instances = 1\n}\nforeign win64 \"k.dll\" { fn Foo(x: ptr) -> u32 as \"Foo\" version \"v1\" }\ninterface Os platform { fn ok() -> u32 node }\nworld W { rate 60\n  seat s\n  budget { cpu 1000 ns } }\nnode N { os windows\n  rate 60\n  entry M() }\n",
+    "raw module M takes A\nimport B\nrandom r timeless\nexport struct Box { lo: fixed64xN } where N in 2..=3\nenum E { a b(u8) from old_b }\nflags F: u8 { x = 1 }\nstate { n: u32 = 0 from m\n  retired old_n }\npass p: graphics() {\n  vertex(i: vertex_index) -> position { (0, 0, 0, 1) }\n  fragment -> color0 { (1, 1, 1, 1) }\n  draw 3, instances = 1\n}\nforeign win64 \"k.dll\" { fn Foo(x: ptr) -> u32 as \"Foo\" version \"v1\" }\ninterface Os platform { fn ok() -> u32 node }\nworld W { rate 60\n  seat s from enter\n  budget { cpu 1000 ns } }\nnode N { os windows\n  rate 60\n  entry M() }\n",
     all_items,
   )
   holds(

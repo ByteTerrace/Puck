@@ -69,7 +69,9 @@ Removing [`migrate`](plan.md#6-migration-programs) too soon lets older saves tak
 
 ## 3. Seats
 
-All inputs bound to `seat pad` share one record type: a state struct without arrays that admits all zeros at rest, or an array of optional records for several players. See [device mappings](input.md#7-device-events).
+All inputs bound to `seat pad` share one record type: a state struct without arrays that admits all zeros at rest, or an array of optional records for several players. See [device mappings](input.md#7-devices-and-players).
+
+`seat pads from enter` also takes the players of the worlds that ask the exported function `enter` ([hand over](#ports)).
 
 ## 4. Values and control
 
@@ -571,6 +573,7 @@ tick {
 - **Numbers of askers:** `who` is the same for all questions of one place as long as `asker in 0..n` has room for all that ask. Worlds that come and go can be more than that. Then a place can have another number for its next question, and more than `n` at a time wait for their turn. So keep what belongs to a player or a party under a key that the question brings, not under `who`.
 - **Guarantees:** Each question is decided once and answered once (≥ 2 ticks at equal rates; do not depend on latency). Decider processes arrived questions before ticking in a random-drawn order. Co-running worlds save atomically. Questions to stopped/absent worlds wait; pending answers still arrive. Use `T?` results to allow refusals. Test locally with `let net = stack(Tide.cast)` (or `stack([Tide.cast; 40])`). See [wire format](input.md#5-ports).
 - **Hand over:** `input beyond: [enter; room]` ([meadow](../worlds/meadow/meadow.puck)) passes an object to a peer world, freezes it while `waits`, and drops it only after `answer` confirms acceptance. See [format](input.md#5-ports).
+- **Take players along:** In a world with `seat pads from enter`, whoever asks `enter` brings the player at the same place of their own seat, with the device. `enter` answers with `bool` or `T?` (`W017`). If it takes them, they are at `pads[who]` from the next tick on, and `who` stays theirs until they go on to another world in the same way. If every place is taken, the answer is `false` or `none` without a call. While the question waits, their device is at rest but there. The port has as many places as the seat of its own world. The window goes with the first player, and a world with a key [stays awake](input.md#where-a-player-is) for its players.
 - **Edits:** `puckc run` plays worlds [together](../bootstrap/Compiler/README.md#playing-worlds) and applies edits atomically across worlds between ticks (decided answers arrive first). Signature changes withdraw undecided questions (`waits = false`). Rename exports with `export fish = Tide.cast from cast` to preserve asker IDs.
 
 ## 9. Interfaces

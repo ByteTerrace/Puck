@@ -647,10 +647,16 @@ positional fn begins_well(w: &Work, new: Part, to: Value) -> bool {
 
 // Carries a seat, a port, a question or an answer of the world over whose type changed (`spec/layout.md` §7). Returns
 // `false` for any other member, or if the edit is refused. None of them holds state of a module, so they refuse next to
-// none: seats and ports are filled by the next input, a question keeps its world and is forgotten only if its type
+// none: seats and ports are filled by the next input, a seat keeps who has a place that is still there, a question keeps its world and is forgotten only if its type
 // changed, and the rows of an answer keep who asked and what was decided last.
 positional fn in_flight(w: &Work, o: Value, new: Part, n: Value) -> bool {
-  if starts(new.key, "seat_") or starts(new.key, "port_") { return true }
+  if starts(new.key, "port_") { return true }
+  if starts(new.key, "seat_") {
+    let had = named(w.type(o.of).parts, "players") else { return true }
+    let has = named(w.type(n.of).parts, "players") else { return true }
+    w.copy(o, had.at, n, has.at, min(w.type(had.of).bytes, w.type(has.of).bytes))
+    return true
+  }
   if starts(new.key, "ask_") {
     w.copy(o, 0, n, 0, record_at)
     let records = w.type(o.of).parts[1] else { return true }

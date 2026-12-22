@@ -26,13 +26,16 @@ u8   flags                   bit 0: a switch follows; bit 1: the tick failed, on
 D    switch plan             only with bit 0: full hash of the plan that the world took since its last tick (spec/plan.md §2)
 u16  n, routes[n]            {u16 port, D world}: the world that a port is bound to from this tick on, or zero for none (INP06);
                              sorted by port, unique. Ports that ask count on after the plan's sampled ports
+u16  n, players[n]           {u16 seat, u32 place, u64 mark}: who has the place from this tick on, or zero for nobody (§7);
+                             sorted by seat and place, unique
 u16  n, commands[n]          {u16 seat, u16 length, bytes}: sorted by seat, unique; length = seat layout size (INP04);
                              all-zero commands are omitted (INP05)
 u16  n, samples[n]           {u16 port, u64 sender tick, u32 length, bytes}: sorted by port, unique; length = record size (INP07)
 u16  n, askers[n]            {u16 function, u32 asker, D world, u32 place}: the row that a place of another world has from this
                              tick on, sorted by function and asker, unique
-u16  n, questions[n]         {u16 function, u32 asker, u64 number, u32 length, bytes}: in the order of their decision,
-                             one for each function and asker; bytes = the optional question (INP07)
+u16  n, questions[n]         {u16 function, u32 asker, u64 number, u64 mark, u32 length, bytes}: in the order of their decision,
+                             one for each function and asker; the mark is that of the player who comes along (§7) or zero;
+                             bytes = the optional question (INP07)
 u16  n, answers[n]           {u16 ask, u32 place, u64 number, u32 length, bytes}: sorted by ask and place, unique;
                              bytes = the optional answer (INP07)
 ```
@@ -120,7 +123,7 @@ Apply input in [tick order](plan.md#4-one-tick-in-order).
 1. Clear seats and last tick's answers.
 2. Apply routes. A changed binding clears the sampled record and `sender_tick`.
    An open question follows its new route.
-3. Copy commands, samples with their ticks, and answers.
+3. Seat [players](#7-devices-and-players). Copy commands, samples with their ticks, and answers.
 4. Run `begin` where due, decide questions in list order, then run tick functions.
 
 ### Reading a state field
@@ -172,8 +175,10 @@ redeclaration of a port.
 4. At its next instant the asker accepts a matching decision (`decided == asked`)
    with a result if required. Copy the number to `answered` and clear `waits`.
 
-A row has to stay only from the decision until its asker has the answer. A new asker gets
-a free row first, then one of a world that is gone, then any other that need not stay.
+A row has to stay from the decision until its asker has the answer, and as long as a player has
+the place that goes with it. A new asker gets a free row first, then one of a world that is gone,
+then any other that need not stay. If the player from a place is still there when that place asks again,
+the question gets another row, and the first one belongs to no asker any more.
 The input names the row, and a row that is given away keeps nothing of its last asker.
 
 The next question acknowledges the last answer. At equal rates a question from tick `t`
@@ -222,7 +227,7 @@ SHA-256(tag("puck.keyed.v1") ‖ key)
 The first question with a key starts its world as `new` does. This world stays after
 the answer. The asker keeps no route to it: the question names it.
 
-Once no question to it has been open for as long as its family says (`for 300 seconds` behind
+Once no question to it has been open and no player [has been there](#where-a-player-is) for as long as its family says (`for 300 seconds` behind
 the key, 60 s without it; `quiet` of its checkpoint counts the ticks) and it waits for no answer itself, the world rests: it ticks no more. The next
 save marks it as asleep in the [index](release.md#4-the-install-record-and-the-selector),
 and then the node gives back its memory and its place in the table. A launch does not run
@@ -244,7 +249,8 @@ damaged, it does not start, its questions wait, and its entry stays for the day 
 Use a question for a transfer. A sample can skip the tick of the handover.
 In the [meadow](../worlds/meadow/meadow.puck), the receiving world accepts a sheep
 or refuses it. The sender drops its copy only on acceptance. Give the sheep a stable
-identity if a third world follows it. The seat stays with the sender.
+identity if a third world follows it. A [player goes along](#players-who-go-over) with their
+device where the receiving world says so. Otherwise they stay with the sender.
 
 The row and question number suppress repeats, and both worlds [resume](#4-lease-and-checkpoint)
 at one instant. Independent rollback on two machines can still lose the sheep
@@ -291,7 +297,7 @@ outcome accepted <tick>          or: outcome refused <tick, or 'prepare'> <reaso
 signature ecdsa-p384-sha384 <192 hex>
 ```
 
-## 7. Device events
+## 7. Devices and players
 
 The platform produces events and the tick thread consumes them at tick boundaries. The 64-aligned ring holds
 `u32 capacity` (1024, a power of two), four zero bytes, `u64 written`, `u64 read` and 40 zero bytes.
@@ -316,11 +322,53 @@ See [Windows event handling](../src/os/win/README.md#events).
 Linux reports window events and up to four evdev pads (four axes and buttons
 `0x130..0x13f`). If Steam Input pads `28de:11ff` exist, use only those.
 
-Assign each pad the first free slot of four until disconnect. Seats consume
-slots in plan order. Only recordings admit other records (`NOD03`).
+Assign each pad the first free slot of four until disconnect. Each slot is one **player** of this
+machine, with a device or without one. Only recordings admit seats of other records (`NOD03`).
 
-- [`Gamepads.Gamepad`](../src/std/gamepads.puck) takes one slot. At each tick convert
+- [`Gamepads.Gamepad`](../src/std/gamepads.puck) has one place. At each tick convert
   the left axes to `fixed64` by [`snorm16`](arithmetic.md#conversions)
   and map buttons `0x130..0x13f` to bits `code − 0x130`. Omit a resting stick.
-- `[Gamepads.Gamepad?; n]` takes n slots (1 to 4). An empty slot gives `none`.
-  A connected pad at rest is present. Omit the command only when all slots are empty.
+- `[Gamepads.Gamepad?; n]` has n places. One without a player, or whose player has no device,
+  gives `none`. A connected pad at rest is present. Omit the command only when all are empty.
+
+### Where a player is
+
+A player has one place of one seat in one world at a time, and keeps it without a device. A pad that
+is plugged in goes to the first slot without one, so to where that player is. The first time, the
+player gets the first free place, in plan order, of the world that is first in the
+[boot order](abi.md#entry-points) of those that run by themselves. Without a free place there, the player
+waits for one. Nobody else gets anything from the devices, so a second world that runs by itself has no
+player until one goes over. The window shows the world where the player of slot 0 is, and before there is one,
+the first world that runs by itself.
+
+`_world` keeps a `u64` for each place of a [seat](layout.md#6-the-world-arena), its **mark**:
+
+```
+mark = 256 × moves + 1 + slot, or zero for a place without a player
+```
+
+`moves` grows by one with each place that the player gets. The marks in the states of all worlds
+that run say where the players are. If two name one player, the greater is right, and the next input of
+the other world takes its mark away. That is so in the ticks after a move, and when a world goes
+back to an earlier save. If none names the player, because the only world with the mark is gone or went back to a time
+before the move, the player gets a place as at first, with more `moves` than before. So a player is
+never in two places and never in none, whichever worlds were lost.
+
+### Players who go over
+
+`seat pads from enter` in the head of a world lets players in through its exported function `enter`.
+The seat has a place for each asker: the player who comes with a question of asker `who` gets `pads[who]`.
+
+1. A question at place `i` of a port takes the player at place `i` of the asking world's own seat along. This seat
+   gives the same record and has as many places as the port. A world without such a seat brings nobody, and
+   neither does a place without a player. Of two open questions at one place the earlier one takes the
+   player.
+2. From the tick after the question up to the one with the answer the player stays with the asker, and the
+   device is at rest: the place holds a record of zeros, and `none` only without a device.
+3. If the function answers `true`, or a value for a result `T?`, the deciding world sets the mark in the
+   same tick, with one more in `moves`. It reads the device from its next tick on, and the asker from
+   the tick with the answer on no more. With `false` or `none` the player stays with the asker.
+
+The place stays taken until the player leaves in the same way. While all places are taken, the node itself
+answers each question to the function with `false` or `none`, and the world does not hear of it. A world with a [key](#a-world-for-each-key)
+does not rest while it has a player.

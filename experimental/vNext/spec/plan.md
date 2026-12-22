@@ -93,7 +93,10 @@ u32 n   blocks              block 0 '_world' at offset 0 (no code or exports), t
           u32 n, u32 input[n] (TickEnv.input offsets)
 u32 n   schedule            each module instance block index once, in tick order (§4, PLN07)
 u32 n   prev copies         {u32 from, u32 to, u32 length}: arena copies into '_world' before each tick
-u32 n   seats               {str key, D command layout, u32 offset in '_world'}, sorted by key
+u32 n   seats               {str key, D command layout, u32 offset in '_world', u32 places (0 for one record that is not
+                             optional), D layout of the record of one place, u32 offset of the marks of its
+                             [players](input.md#where-a-player-is), u32 answer whose askers bring players here (or 0xFFFFFFFF),
+                             u32 offset in that optional answer of the byte that is 0 if the player stays (PLN16)}, sorted by key
 u32 n   ports               {str key, D record layout, u32 offset, u32 size, str source}, sorted by key
 u32 n   exports             {str key, D record layout, u32 offset, u32 size}, sorted by key
 u32 n   asks                {str key, D question layout, D answer layout, u32 offset, u32 places, u32 stride,
