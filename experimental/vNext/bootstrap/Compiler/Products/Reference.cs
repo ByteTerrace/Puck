@@ -218,7 +218,7 @@ public sealed partial class ReferencePages {
         if (e.Page.Symbol is not { Source.Standard: true } symbol || e.Item.Kind != SyntaxKind.Function) return "";
         var function = e.Item.Child(SyntaxKind.Where) is null ? symbol.Functions.FirstOrDefault(f => f.Name == e.Name)
             : Versions(e.Name, symbol).Select(v => v.Function).Where(f => f.Chosen is { } c && PType.Of(c.Kind).Width <= 64).MaxBy(f => PType.Of(f.Chosen!.Value.Kind).Width);
-        return function is null || function.Effect.HasFlag(Effect.Gpu) || function.Effect.HasFlag(Effect.Node) ? "" : CodeListing.Folded(symbol, function.Name, Priced(e.Page, function.Name, Cost.Few), n => pages.Values.FirstOrDefault(p => p.Name == n) is { Symbol: { } s } page ? (s, page.Notes) : null);
+        return function is null || function.Effect.HasFlag(Effect.Gpu) || function.Effect.HasFlag(Effect.Node) ? "" : CodeListing.Folded(symbol, function.Name, Priced(e.Page, function.Name, false, Cost.Few), n => pages.Values.FirstOrDefault(p => p.Name == n) is { Symbol: { } s } page ? (s, page.Notes) : null);
     }
 
     [Flags]

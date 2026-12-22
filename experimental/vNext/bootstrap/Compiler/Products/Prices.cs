@@ -12,28 +12,16 @@ namespace Puck.Compiler;
 /// <see cref="Cost"/> models mispredictions on data-dependent branches.
 /// </remarks>
 public static class Prices {
-    /// <summary>Estimated nanoseconds per call plus a per-element rate fitted at 100 and 200 iterations for unknown loops, or per-iteration rate fitted at 10 and 20 for data-dependent loops (<see cref="Cost.Turns"/>).</summary>
-    readonly record struct Time(double Call, double Each, bool Turned = false) {
-        const string Element = " each", Turn = " a turn";
-        public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Call:0.0}") + (Each > 0 ? string.Create(CultureInfo.InvariantCulture, $" + {Each:0.0}{(Turned ? Turn : Element)}") : "");
-        /// <summary>Returns total nanoseconds at <paramref name="elements"/> elements or iterations, used for comparisons.</summary>
-        public double For(int elements) => Call + (Turned ? Turns : elements) * Each;
-        /// <summary>Iteration count used when comparing per-iteration estimates without recorded workloads.</summary>
-        const int Turns = 10;
-        public static Time Of(string text) => text.Split(" + ") is var parts ? parts.Length == 1 ? new(Number(parts[0]), 0)
-            : parts[1].EndsWith(Turn, StringComparison.Ordinal) ? new(Number(parts[0]), Number(parts[1][..^Turn.Length]), true) : new(Number(parts[0]), Number(parts[1][..^Element.Length])) : default;
-        static double Number(string text) => double.Parse(text, CultureInfo.InvariantCulture);
-    }
-
     /// <summary>Usual and longest estimated times.</summary>
-    readonly record struct Price(Time Usual, Time Longest) {
+    readonly record struct Price(CallTime Usual, CallTime Longest) {
         const int Width = 18;
         public override string ToString() => $"{Usual}".PadRight(Width) + $"  {Longest}";
         /// <summary>Reads the usual and the longest time. What a `workload` block's cases did may follow them.</summary>
-        public static Price Of(string text) => text.Split("  ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) is var all ? new(Time.Of(all[0]), Time.Of(all[Math.Min(1, all.Length - 1)])) : default;
+        public static Price Of(string text) => text.Split("  ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) is var all ? new(CallTime.Read(all[0]), CallTime.Read(all[Math.Min(1, all.Length - 1)])) : default;
     }
 
-    const string Head = "# nanoseconds on the Steam Deck: usually, then at the longest";
+    const string Head = "# nanoseconds on the Steam Deck: usually, then at the longest\n"
+        + "# where nobody knows how often a loop turns: `each` element or `turn` of it, `at 100 each` for such loops in each other, or `no limit known`";
     const string Board = "spec/prices.txt";
     /// <summary>The cores of a Steam Deck, for the second line of a world that has loops for several.</summary>
     const int Several = 4;
@@ -80,12 +68,14 @@ public static class Prices {
         foreach (var (line, why) in withdrawn) say($"withdrawn: {line} ({why}){(carried.Contains(line) ? "; kept stored baseline" : "")}");
         foreach (var line in carried) now[line] = Price.Of(stored[line]);
         var was = stored.ToDictionary(p => p.Key, p => Price.Of(p.Value), StringComparer.Ordinal);
-        static double Dearer(Time now, Time was) => now.For(Compared) / Math.Max(was.For(Compared), 0.1) - 1;
+        // A time without a known limit is none to compare with.
+        static double Dearer(CallTime now, CallTime was) => now.Kind == CallTime.Kinds.NoLimit || was.Kind == CallTime.Kinds.NoLimit ? 0 : now.For(Compared) / Math.Max(was.For(Compared), 0.1) - 1;
+        static string By(double by) => by == 0 ? "" : string.Create(CultureInfo.InvariantCulture, $" ({100 * by:+0;-0;0} %)");
         var both = now.Where(p => was.ContainsKey(p.Key)).Select(p => (Name: p.Key, Now: Price.Of($"{p.Value}"), Was: was[p.Key])).ToList();
         var changed = both.Where(p => p.Now.Usual != p.Was.Usual).Select(p => (p.Name, Now: p.Now.Usual, Was: p.Was.Usual, By: Dearer(p.Now.Usual, p.Was.Usual))).OrderByDescending(p => p.By).ToList();
         var longer = both.Where(p => p.Now.Usual == p.Was.Usual && p.Now.Longest != p.Was.Longest).Select(p => (p.Name, Now: p.Now.Longest, Was: p.Was.Longest, By: Dearer(p.Now.Longest, p.Was.Longest))).OrderByDescending(p => p.By).ToList();
-        foreach (var (name, time, old, by) in changed) say(Line(name, string.Create(CultureInfo.InvariantCulture, $"{time}, was {old} ({100 * by:+0;-0;0} %)")));
-        foreach (var (name, time, old, by) in longer) say(Line(name, string.Create(CultureInfo.InvariantCulture, $"only at the longest: {time}, was {old} ({100 * by:+0;-0;0} %)")));
+        foreach (var (name, time, old, by) in changed) say(Line(name, string.Create(CultureInfo.InvariantCulture, $"{time}, was {old}{By(by)}")));
+        foreach (var (name, time, old, by) in longer) say(Line(name, string.Create(CultureInfo.InvariantCulture, $"only at the longest: {time}, was {old}{By(by)}")));
         if (was.Count > 0) foreach (var name in now.Keys.Except(was.Keys)) say(Line(name, $"{now[name]}, new"));
         foreach (var name in was.Keys.Except(now.Keys)) say(Line(name, $"removed, was {was[name]}"));
         var removed = was.Keys.Except(now.Keys).Count();
@@ -110,8 +100,9 @@ public static class Prices {
             var (woven, alone) = (Usuals.Price(made.Modules, m, core, tier), Usuals.Price(made.Modules, m, core, tier, woven: false));
             for (var i = 0; i < woven.Count; i++) {
                 var b = woven[i];
-                var (w, a) = (Nanoseconds(b.Usual), Nanoseconds(alone[i].Usual));
-                rows.Add([$"{m.Name}.{b.Function} usual{(b.Name is null ? "" : " " + b.Name)}", $"{w:0.0}", $"{a:0.0}", $"{a - w:0.0}", $"{a / Math.Max(w, 0.1):0.00}"]);
+                var (w, a) = (CallTime.Of(b.Usual), CallTime.Of(alone[i].Usual));
+                var both = w.Kind != CallTime.Kinds.NoLimit && a.Kind != CallTime.Kinds.NoLimit;
+                rows.Add([$"{m.Name}.{b.Function} usual{(b.Name is null ? "" : " " + b.Name)}", $"{w}", $"{a}", both ? $"{a.Call - w.Call:0.0}" : "", both ? $"{a.Call / Math.Max(w.Call, 0.1):0.00}" : ""]);
             }
         }
         var widths = Enumerable.Range(0, rows[0].Length).Select(k => rows.Max(r => r[k].Length)).ToArray();
@@ -130,10 +121,10 @@ public static class Prices {
         var pooled = CallRecords.Pooled(home);
         var withdrawn = new List<(string Line, string Why)>();
         // A world's usual tick is what its play says: one that cannot be played alone has no line, and the reason in its place.
-        var playing = new List<(string Line, double Longest, Task<(double Usual, string? Why)> Play)>();
-        (double, string?) Played(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, int cores) {
+        var playing = new List<(string Line, CallTime Longest, Task<(ulong Usual, string? Why)> Play)>();
+        (ulong, string?) Played(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, int cores) {
             try {
-                return (Nanoseconds(Usuals.Ticked(modules, world, CallRecords.Ticks, core, X64.Tier.Low, cores)), null);
+                return (Usuals.Ticked(modules, world, CallRecords.Ticks, core, X64.Tier.Low, cores), null);
             } catch (Exception e) when (e is not OutOfMemoryException) {
                 return (0, $"cannot be played alone: {e.Message}");
             }
@@ -145,9 +136,9 @@ public static class Prices {
             var modules = made.Modules.Values.ToArray();
             foreach (var m in modules) _ = (m.Machine, m.Pir, m.Symbol);
             foreach (var w in made.Worlds) {
-                playing.Add(($"world {w.World}", Nanoseconds(w.Longest(core, 1)), Task.Run(() => Played(made.Modules, w, 1))));
+                playing.Add(($"world {w.World}", CallTime.Of(w.Longest(core, 1)), Task.Run(() => Played(made.Modules, w, 1))));
                 // What several cores share is said beside it, and what a plan is admitted by stays the line above.
-                if (w.Made.Values.Any(m => m.Machine!.Splits)) playing.Add(($"world {w.World} on {Several} cores", Nanoseconds(w.Longest(core, Several)), Task.Run(() => Played(made.Modules, w, Several))));
+                if (w.Made.Values.Any(m => m.Machine!.Splits)) playing.Add(($"world {w.World} on {Several} cores", CallTime.Of(w.Longest(core, Several)), Task.Run(() => Played(made.Modules, w, Several))));
             }
             if (directory != Programs.Standard) continue;
             var lots = new (SortedDictionary<string, Price> Now, Dictionary<string, string> Shares, Diagnostics Refused)[modules.Length];
@@ -173,7 +164,7 @@ public static class Prices {
                 var called = functions.Where(f => f.Of is null).Select(f => (Line: Name(f), Function: f.Name))
                     .Concat(m.Interface.Generics.SelectMany(g => g.Versions.Select(v => (Line: Line(g, v.Choice), Function: v.As.Name))))
                     .Where(c => pooled.TryGetValue($"{m.Name}.{c.Function}", out var calls) && calls is { Calls: > 0, Ticks: > 0 }).ToArray();
-                var worlds = new (double Usual, string Said)[called.Length];
+                var worlds = new (ulong Usual, string Said)[called.Length];
                 var usuals = Task.Run(() => Usuals.Price(made.Modules, m, core, X64.Tier.Low).ToList());
                 Parallel.For(0, lines.Length + called.Length, k => {
                     if (k >= lines.Length) {
@@ -197,8 +188,8 @@ public static class Prices {
                     var calls = pooled[$"{m.Name}.{function}"];
                     var by = Usuals.Worlds(m, function, made.Modules, pooled, core, X64.Tier.Low);
                     var said = string.Create(CultureInfo.InvariantCulture, $"{(double)calls.Calls / calls.Ticks:0.00} a tick");
-                    if (by.Written is { } written) said += string.Create(CultureInfo.InvariantCulture, $", {Nanoseconds(written):0.0} with {string.Join(", ", by.Names.Select(n => $"`{n}`"))} written in");
-                    worlds[k] = (Nanoseconds(by.Alone), said);
+                    if (by.Written is { } written) said += string.Create(CultureInfo.InvariantCulture, $", {CallTime.Of(written)} with {string.Join(", ", by.Names.Select(n => $"`{n}`"))} written in");
+                    worlds[k] = (by.Alone, said);
                 }
                 for (var k = 0; k < lines.Length; k++) board.Add(lines[k], prices[k]);
                 // Each `workload` block is priced alone, as the copy that a caller gets, on its own line beside the function's: a block describes some
@@ -210,18 +201,18 @@ public static class Prices {
                     }
                     var line = $"{m.Name}.{b.Function} usual{(b.Name is null ? "" : " " + b.Name)}";
                     // The cases say what a caller usually gives, not how long the longest call takes: a function over a view keeps its own
-                    // longest, so much for each element, where the copy's longest would run to the bound of a view.
-                    var longest = new Time(Nanoseconds(Math.Max(b.Usual, b.Longest)), 0);
+                    // longest, so much for each element, where the copy's would have no limit.
+                    var longest = CallTime.Of(Math.Max(b.Usual, b.Longest));
                     if (m.Symbol!.Functions.Any(f => f.Name == b.Function && f.Exported && f.Of is null && !Handed(f))
-                        && (board.TryGetValue(Name(m.Symbol!.Functions.First(f => f.Name == b.Function)), out var own) ? own : Of(made.Modules, m, m.Machine!, b.Function, core)).Longest is { Each: > 0 } each) {
-                        longest = each;
+                        && (board.TryGetValue(Name(m.Symbol!.Functions.First(f => f.Name == b.Function)), out var own) ? own : Of(made.Modules, m, m.Machine!, b.Function, core)).Longest is { Kind: not CallTime.Kinds.Whole } open) {
+                        longest = open;
                     }
-                    board.Add(line, new(new(Nanoseconds(b.Usual), 0), longest));
+                    board.Add(line, new(CallTime.Of(b.Usual), longest));
                     told[line] = b.Shares;
                 }
                 for (var k = 0; k < called.Length; k++) {
                     var line = called[k].Line + " by the worlds";
-                    board.Add(line, new(new(worlds[k].Usual, 0), board.TryGetValue(called[k].Line, out var own) ? own.Longest : new(0, 0)));
+                    board.Add(line, new(CallTime.Of(worlds[k].Usual), board.TryGetValue(called[k].Line, out var own) ? own.Longest : default));
                     told[line] = worlds[k].Said;
                 }
                 return (board, told, refusals);
@@ -229,7 +220,7 @@ public static class Prices {
         }
         foreach (var (line, longest, play) in playing) {
             if (play.Result.Why is { } why) withdrawn.Add((line, why));
-            else now.Add(line, new(new(play.Result.Usual, 0), new(longest, 0)));
+            else now.Add(line, new(CallTime.Of(play.Result.Usual), longest));
         }
         return new(now, shares, withdrawn, refused.All, []);
     }
@@ -254,39 +245,17 @@ public static class Prices {
         return kept;
     }
 
-    static double Nanoseconds(ulong picoseconds) => picoseconds == ulong.MaxValue ? double.PositiveInfinity : picoseconds / 1e3;
-
-    /// <summary>Returns the usual and longest formatted times for <paramref name="function"/> in <paramref name="code"/>.</summary>
-    public static (string Usual, string Longest) Priced(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.MachineCode code, string function, X64.Core core) =>
-        Of(modules, module, code, function, core) is var p ? ($"{p.Usual}", $"{p.Longest}") : default;
-
-    /// <summary>Runs <paramref name="a"/> and <paramref name="b"/> in parallel.</summary>
-    static (T, T) Both<T>(Func<T> a, Func<T> b) {
-        var later = Task.Run(b);
-        var first = a();
-        return (first, later.Result);
-    }
+    /// <summary>Returns the usual and longest times for <paramref name="function"/> in <paramref name="code"/>.</summary>
+    internal static (CallTime Usual, CallTime Longest) Priced(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.MachineCode code, string function, X64.Core core) =>
+        Of(modules, module, code, function, core) is var p ? (p.Usual, p.Longest) : default;
 
     static Price Of(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.MachineCode code, string function, X64.Core core) {
-        (double Time, bool IsUnknown, bool IsTurned) Run(bool longest, ulong? elements, double? turns = null) {
+        CallTime Of(bool longest) => CallTime.Of((elements, turns) => {
             var cost = Cost.Of(code, core, modules, elements: elements, turns: turns);
-            return (Nanoseconds(cost.Time(function, longest)), cost.IsUnknown, cost.IsTurned);
-        }
-        Time Of(bool longest) {
-            var once = Run(longest, null);
-            if (once is { IsUnknown: false, IsTurned: false }) return new(once.Time, 0);
-            if (once.IsUnknown) {
-                var (hundred, two) = Both(() => Run(longest, Cost.Few).Time, () => Run(longest, Cost.Many).Time);
-                var each = (two - hundred) / (Cost.Many - Cost.Few);
-                return new(Math.Max(0, hundred - Cost.Few * each), each);
-            }
-            // Data-dependent loop without recorded counts: report time per iteration.
-            var (ten, twenty) = Both(() => Run(longest, null, 10).Time, () => Run(longest, null, 20).Time);
-            var turn = (twenty - ten) / 10;
-            return new(Math.Max(0, ten - 10 * turn), turn, true);
-        }
-        var (usual, longest) = Both(() => Of(false), () => Of(true));
-        // Scheduling can save a cycle or two, so clamp call and per-element times separately. Iteration counts apply only to usual estimates; longest uses the loop bound.
-        return new(usual, usual.Turned ? longest : new(Math.Max(usual.Call, longest.Call), Math.Max(usual.Each, longest.Each)));
+            return (cost.Time(function, longest), cost.IsUnknown, cost.IsTurned);
+        });
+        var later = Task.Run(() => Of(true));
+        var usual = Of(false);
+        return new(usual, later.Result.AtLeast(usual));
     }
 }
