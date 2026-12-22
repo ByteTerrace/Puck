@@ -3162,6 +3162,8 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
   }
   if found.gives == .place and c.row(found.type).is.form == .view { found = Places.read(&c, found, from) }
   if found.type == to.type and found.gives == .parts {
+    // It is made of one that can be written, behind its `else`.
+    if c.kind(own) == .Instead and found.writes { found.fresh = true }
     return if c.keeps then Optionals.stored(&c, found) else found
   }
   let was_kept = found.gives == .parts and not Records.is_eager(&c, found)
@@ -3177,6 +3179,7 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
   }
   var made = Places.view(&c, to.type, Places.address(&c, all.at), all.length, was_kept)
   made.fresh = true
+  made.writes = all.at.writes and not writes
   return made
 }
 
@@ -3557,7 +3560,8 @@ positional fn checked(
       leaf.after = before
       let _ = c.parts.set(index = wrap(other.parts.at + last), item = Operators.held(&c, leaf))
     }
-    let made = Gathers.gathered(&c, from, one, other, false, c.name("kept")).value
+    var made = Gathers.gathered(&c, from, one, other, false, c.name("kept")).value
+    made.writes = one.writes
     c.learned.recall(&c.draft, kept)
     return Optionals.kept(&c, made)
   }
