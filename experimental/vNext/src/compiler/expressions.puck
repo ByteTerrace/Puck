@@ -2130,10 +2130,17 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   }
   if c.fails { settle(&c, from, steps) }
   Rounds.count(&c, at)
+  // What needs no variable is worked out only where there is room.
+  for nth in 0..(if asks then to.params.count else 0) {
+    let one = c.given.get(wrap(first + (to.params.count - 1 - nth))) else { break }
+    if one.gives == .value and one.ease == .always { c.draft.lower(mark, one.value) }
+  }
   for nth in 0..(if asks then to.params.count else 0) {
     let param = c.params.get(wrap(to.params.at + nth)) else { break }
     let type = if with == 0 then param.type else Records.said(&c, Opens.closed(&c, param.type.type, with))
-    hand(&c, c.given.get(wrap(first + nth)) else Checking.Found(), type, hands)
+    var one = c.given.get(wrap(first + nth)) else Checking.Found()
+    if one.gives == .number { one.after = c.draft.here() }
+    hand(&c, one, type, hands)
   }
   c.given.count = min(c.given.count, first)
   if c.fails { c.draft.sink(mark, Checking.args_of(&c, from, c.args.count)) }
