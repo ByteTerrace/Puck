@@ -14,6 +14,16 @@ is worth `4095`. A constant that is made of another stands for it under another 
 `puckc ask page` lists, after the places that read `page`, the uses that reach it through
 `in_page` and every other constant made of it.
 
+`puckc ask Module.function --code` lists the machine code of a function of the standard
+library, or of the program whose paths follow. Where an instruction holds a number that a
+constant is worth which the function reads, by itself or in a function that it calls, the
+line ends with the constant and its formula: `and rax, 4095` with `; in_page = page - 1`.
+Only those constants are looked for, so a number that happens to equal some other constant
+stays bare. So does a number that the compiler made of a constant: a division by
+`stub_block = page` that became a shift holds 12, which no constant is. Two constants of
+one function that are worth the same are both named, also beside a number that came from
+elsewhere in it. The names are the listing's alone: the code is made from the numbers.
+
 ## The front end in Puck
 
 `puckc` reads every source with code that is written in Puck.
