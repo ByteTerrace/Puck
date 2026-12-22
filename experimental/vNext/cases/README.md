@@ -1,7 +1,7 @@
 # Cases
 
-Add a file for each language test. `puckc check --each cases` and `front/cases`
-check files independently with their standard imports. Without expectations,
+Add a file for each language test. `puckc check --each cases` checks
+files independently with their standard imports. Without expectations,
 the program and its tests must pass. Put refusals under `refused/` by code.
 Keep a reproducer of a missing rule in `missing/` until the compiler accepts
 it, then move it out and remove the expectations.
@@ -22,13 +22,13 @@ fn left(bag: u32, taken: u32) -> u32 {
   `no edit`, then quoted fragments of the problem, note or help. Separate
   multiple expectations with commas.
 - `// edits mend it` requires repeated rounds of edits to produce a valid
-  program. `--fix` leaves cases alone. Review `--say` output before keeping
-  it. It records current behaviour, including mistakes.
+  program. Review `--say` output before keeping it; it records current
+  behaviour, including mistakes.
 
 ## Pages
 
-`front/cases` reads the root README, `spec/` and `design/`. Use `--each`
-for other pages. In a `puck` fence, `module` or `raw module` after comments
+`puckc check --each` checks fenced `puck` blocks in `README.md`, `cases/`,
+`spec/`, `design/`, or any given page. In a `puck` fence, `module` or `raw module` after comments
 starts a complete case. Otherwise each blank-line-separated paragraph
 must parse as module items, state or world members, or function statements.
 Use `...` for omitted code in fragments.
@@ -37,4 +37,3 @@ Use `...` for omitted code in fragments.
 
 Pair `CODE.puck` with `CODE.fixed.puck` under [explain](../explain/says.txt).
 Add the same suffix to both for a named case, as in `T011.stack`.
-`front/explained` checks coverage, the refusal code and the correction.
