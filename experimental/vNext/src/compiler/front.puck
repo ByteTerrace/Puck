@@ -17,6 +17,7 @@ import Elf
 import Executables
 import Files
 import Fingerprints
+import Formulas
 import Grammar
 import Held
 import Instructions
@@ -367,8 +368,8 @@ export fn decode(of: &Code) -> i64 {
   return wrap(i64(Instructions.read_all(code = of.code, at = of.at, end = of.end, to = &of.to)))
 }
 
-/// Finds an instruction by its name ([Instructions.find]). Returns the first of its rows and, 256 times, which of a family
-/// it is, or -1 if there is none.
+/// Finds an instruction by its name ([Instructions.find]). Returns the first of its rows and, 256 times, which of a
+/// family it is, or -1 if there is none.
 export fn instruction(name: [u8]) -> i64 {
   let found = Instructions.find(name = name) else { return -1 }
   return i64(found.row) | (i64(found.member) << 8)
@@ -629,6 +630,36 @@ export fn make_shader(job: &Job, by: &Pages.System) -> i64 {
   return 0
 }
 
+/// Where formulas are worked out, with room for the nodes of one. It lies at the start of its own arena.
+export struct Desk {
+  arena: Arenas.Arena
+  nodes: &[Formulas.Node]
+  desk: Formulas.Desk
+}
+
+/// Makes a [Desk] for formulas of up to [nodes] nodes. Returns its address, or null if the system gives no memory.
+export fn desk(nodes: u32, by: &Pages.System) -> ptr {
+  let place = Arenas.root(by = &by, most = most_tally, bytes = size(Desk))
+  if u64(place) == 0 { return null }
+  let made = &view_from_pointer(&[Desk], place, 1)[0]
+  if made.desk.open(nodes = nodes, from = &made.arena.source) {
+    made.nodes = made.desk.nodes
+    return place
+  }
+  made.arena.close()
+  return null
+}
+
+/// Works out the step and the range of the formula that the first [count] nodes are, whose numbers take the first
+/// [used] words ([Formulas.finish]). Returns what that does, or -1 for want of room.
+export fn finish(of: &Desk, count: u32, used: u32) -> i64 {
+  of.desk.pool.used = used
+  of.desk.pool.full = false
+  of.desk.nodes = &of.nodes[0..count] else { return -1 }
+  let known = of.desk.finish()
+  return if of.desk.pool.full then -1 else known
+}
+
 /// What takes the state of one plan to another. It lies at the start of its own arena.
 export struct Carried {
   arena: Arenas.Arena
@@ -714,12 +745,11 @@ fn rested(of: &Steps, act: Programs.Act, block: u32, by: &Pages.System) -> bool 
   let text = of.layouts[u64(one.layout)..u64(one.layout) + one.layout_bytes] else { return false }
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &by, most = most_tally) { return false }
-  let count = length(text) / 4
-  let types = arena.take(count * size(Layouts.Type))
   let v = stack(Layouts.Layout)
-  let opened = types != null
-      and count < 1 << 24
-      and v.open(types = view_from_pointer(&[Layouts.Type], types, min(count, 1 << 24)), text = text) == .none
+  var opened = false
+  if let types = room([Layouts.Type; length(text) / 4], &arena.source) {
+    opened = v.open(types = types, text = text) == .none
+  }
   if opened { Layouts.forget(types = v.types, text = text, block = own) }
   arena.close()
   return opened

@@ -222,8 +222,8 @@ SHA-256(tag("puck.keyed.v1") ‖ key)
 The first question with a key starts its world as `new` does. This world stays after
 the answer. The asker keeps no route to it: the question names it.
 
-Once no question to it has been open for 10 s of play (`quiet` of its checkpoint counts
-the ticks) and it waits for no answer itself, the world rests: it ticks no more. The next
+Once no question to it has been open for as long as its family says (`for 300 seconds` behind
+the key, 60 s without it; `quiet` of its checkpoint counts the ticks) and it waits for no answer itself, the world rests: it ticks no more. The next
 save marks it as asleep in the [index](release.md#4-the-install-record-and-the-selector),
 and then the node gives back its memory and its place in the table. A launch does not run
 a world that is asleep, however many there are.
@@ -231,9 +231,13 @@ a world that is asleep, however many there are.
 The next question with its key wakes it. It goes on from its last tick, with the first
 instant after the question, whether it was still in memory or not, so its own ticks tell
 it nothing of how long it slept. Its place as an asker of others can have gone to another
-world meanwhile. It takes the plan of today as a world of the boot does. As long as it
+world meanwhile. It takes the plan of today as a world of the boot does, one
+[edit after the other](plan.md#6-migration-programs) if it slept through several. As long as it
 cannot, it runs on the plan that it has, and the edits of the others do not wait for it.
 If the others fell back to the save before (§4) and it was saved after that, it does too.
+If its own newest save is damaged, it goes on from the one before. The others cannot go back
+with it as they do at a launch, so they keep the answers that it gave after that. If both are
+damaged, it does not start, its questions wait, and its entry stays for the day the files are back.
 
 ### Handing a thing over
 

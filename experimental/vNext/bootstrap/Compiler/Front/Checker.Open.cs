@@ -154,12 +154,8 @@ public sealed partial class Checker {
         if ((s.Kind == SyntaxKind.Invoke ? GivenStruct(s) : TypeNamed(s)) is { } type) {
             return type is Ty.Record { Of: [Ty.Open, ..] left } && s.Kind == SyntaxKind.Select ? Ungiven(s.Span, s.Text, left) : type;
         }
-        if (s is { Kind: SyntaxKind.List, Nodes: [var one] } && (Plains.ContainsKey(one.Text) || TypeNamed(one) is not null)) {
-            Error("T011", s.Span, new($"The view {Quoted(s.Text, "here")} cannot be a type that a struct leaves open") {
-                Note = "A view shows bytes that lie elsewhere, and it is good only as long as they are.",
-                Help = "Give a struct, an enum or a number type. For keys that are texts, use `Maps.Index`.",
-            }, Stand(s.Span, "u32"));
-            return Ty.Unknown;
+        if (s is { Kind: SyntaxKind.List, Nodes: [var one] }) {
+            return TypeSaid(one) is { IsUnknown: false } element ? new Ty.View(element, false) : Ty.Unknown;
         }
         Error("N001", s.Span, new($"Expected a type, found {Quoted(s.Text, "this expression")}") {
             Name = s.Kind == SyntaxKind.Name ? s.Text : null,
@@ -208,9 +204,8 @@ public sealed partial class Checker {
                 Ty.Record { InPlace: true } r => Lies(r) is { } member ? $"Its member `{member}` is an array, which must stay in place." : "It must stay in place.",
                 Ty.Array or Ty.Table or Ty.View { Count: not null } => "An array must stay in place.",
                 Ty.Enum { Optional: true } or Ty.Maybe => $"A result `{any}?` that is `none` would then say two things.",
-                { HoldsView: true } => $"A view is good only as long as what it shows, and `{name}` could keep a `{any}` for longer.",
                 Ty.Behaviour => "Behaviour exists while compiling. Nothing holds it.",
-                _ => $"`{any}` stands for numbers, vectors, `bool`, enums and structs of these.",
+                _ => $"`{any}` stands for numbers, vectors, `bool`, enums, views and structs of these.",
             },
             Help = type is Ty.Record { InPlace: true } or Ty.Array or Ty.Table or Ty.View ? "Pass indices, and read the elements where they are." : "Pass a value or an index instead.",
         }, Stand(at, instead));
@@ -251,12 +246,60 @@ public sealed partial class Checker {
         Help = $"Take the rule from the caller, as in `before: fn(a: {type}, b: {type}) -> bool`.",
     }, Stand(all, "0"));
 
+    // ---- What compares
+
+    /// <summary>Tells that a type with views cannot stand for one whose values <paramref name="name"/> compares. Returns false for any other type.</summary>
+    bool Unlike(Ty type, Ty.Open any, string name, Span at, Span all) {
+        if (!type.HoldsView) return false;
+        Error("T011", at, new($"`{type}` cannot stand for `{any}` of `{name}`") {
+            Note = $"`{name}` compares values of `{any}` or takes their `hash`, and a view is an address and a length, which say nothing of what it shows.",
+            Help = "Compare by a rule, as in `Lists.find_index(items = parts, predicate = (it) { it.key == key })`. For keys that are texts, use `Maps.Index`.",
+        }, Stand(all, "0"));
+        return true;
+    }
+
+    /// <summary>
+    /// Finds which types each function here leaves open and compares, itself or in what it calls, and refuses a call that gives one of them a type with
+    /// views. A call of another module's function was refused where it stands, since the interface says so.
+    /// </summary>
+    void Comparing() {
+        var open = module.Functions.Where(f => f.Any.Count > 0).Select(f => (Of: f, Parts: f.Body.SelectMany(All).ToList())).ToList();
+        for (var grows = true; grows;) {
+            grows = false;
+            foreach (var (f, parts) in open) {
+                foreach (var o in parts.SelectMany(Compared).SelectMany(t => t.Opens)) grows |= f.Compared.Add(o.At);
+            }
+        }
+        foreach (var c in module.Functions.SelectMany(f => f.Calls).Where(c => c.With is not null)) {
+            foreach (var any in c.Callee.Any.Where(o => c.Callee.Compared.Contains(o.At))) {
+                if (Unlike(c.With![any.At], any, c.Callee.Name, c.Span, c.Span)) break;
+            }
+        }
+
+        static IEnumerable<Expr> All(Statement s) => Parts(s).SelectMany(Of).Concat(Inside(s).SelectMany(All));
+        static IEnumerable<Expr> Of(Expr e) => Escapes.Children(e).SelectMany(Of).Concat((e is Sequence q ? q.First : e is Handed h ? h.Body : []).SelectMany(All)).Prepend(e);
+        static IEnumerable<Ty> Compared(Expr e) => e switch {
+            Comparison x => [x.A.Type], Hashed x => [x.A.Type],
+            Invoke { Callee: Callee.Local { With: { } with, Function: var f } } => f.Compared.Select(at => with[at]),
+            Invoke { Callee: Callee.Outside { With: { } with, External.Parameters: var takes } } => takes.SelectMany(t => t.Opens).Where(o => o.Compared).Select(o => with[o.At]),
+            _ => [],
+        };
+    }
+
+    /// <summary>Makes an optional view of the two values that a version gave for it (<see cref="Callee.Apart"/>), and leaves any other result as it is.</summary>
+    Expr Whole(Expr e) {
+        if (e.Type is not Ty.Record { Name: Callee.Apart } given) return e;
+        var (store, name) = Keep(e);
+        var length = new Choose(Ty.U64, Part(name, Ty.Bool, 2, 1, -1), Part(name, Ty.U64, 1, 1, -1), Number(ulong.MaxValue));
+        return After(store, new Build(new Ty.Maybe(given.Members[0].Type), new Expr[] { Part(name, Ty.Ptr, 0, 1, -1), length }));
+    }
+
     // ---- What a call gives
 
     /// <summary>Reads the types that <paramref name="said"/> gives for those left open in <paramref name="takes"/>, and whether each must be exactly that, as for the elements of a view.</summary>
     static IEnumerable<(Ty.Open Of, Ty Is, bool Exactly)> Reads(Ty takes, Ty said, bool exactly = false) => (takes, said) switch {
-        (Ty.Open o, _) => said.IsUnknown || said is Ty.Exact || said == Ty.None ? [] : [(o, exactly ? said : said.Bare, exactly)],
-        (Ty.View a, Ty.View b) => Reads(a.Element, b.Element, true),
+        (Ty.Open o, _) => said.IsUnknown || said is Ty.Exact || said == Ty.None ? [] : [(o, exactly ? said : said is Ty.View { One: false } v ? v with { Count = null } : said.Bare, exactly)],
+        (Ty.View a, Ty.View b) => Reads(a.Element, b.Writes ? b.Element : ReadOnly(b.Element), true),
         (Ty.View a, Ty.Array b) => Reads(a.Element, b.Element, true),
         (Ty.View a, Ty.Table b) => Reads(a.Element, b.Element, true),
         (Ty.Array a, Ty.Array b) => Reads(a.Element, b.Element, true),
@@ -295,7 +338,7 @@ public sealed partial class Checker {
             var first = said[0];
             foreach (var other in said.Skip(1).Where(x => x.Exactly ? x.Is != first.Is : x.Is.Bare != first.Is.Bare)) {
                 var numbers = first.Is is Ty.Plain { IsWhole: true } && other.Is is Ty.Plain { IsWhole: true };
-                if (numbers && first.Exactly && !other.Exactly) continue;
+                if (first.Exactly && !other.Exactly && (numbers || first.Is is Ty.View or Ty.Record { HoldsView: true } && Quiet() is var quiet && !quiet.Fit(other.At, first.Is).Type.IsUnknown && !quiet.diagnostics.Any)) continue;
                 Error("T001", other.At.Span, new(other.At.Span == first.At.Span ? $"{Quoted(first.At.Text, "This argument")} says that `{any}` of `{name}` is `{first.Is}` and also `{other.Is}`"
                         : $"{Quoted(first.At.Text, "An argument before")} says that `{any}` of `{name}` is `{first.Is}`, but {Quoted(other.At.Text, "this argument")} has `{other.Is}`") {
                     Places = other.At.Span == first.At.Span ? [] : [(first.At.Span, $"`{first.Is}` here")],
@@ -303,7 +346,7 @@ public sealed partial class Checker {
                 }, Stand(other.At.Span, numbers && !other.Exactly ? $"{first.Is}({other.At.Text})" : first.Is.InPlace ? "0" : Zero(first.Is)));
                 return null;
             }
-            return Fits(first.Is, any.Name, name, first.At.Span, "0") && Begins(any, first.Is, name, first.At.Span, s.Span, "0") ? first.Is : null;
+            return Fits(first.Is, any.Name, name, first.At.Span, "0") && Begins(any, first.Is, name, first.At.Span, s.Span, "0") && !(any.Compared && Unlike(first.Is, any, name, first.At.Span, s.Span)) ? first.Is : null;
         }
         var silent = args.Where(a => a.Type.Opens.Any(o => o.At == any.At)).Select(a => a.At).ToList();
         var told = diagnostics.All.Count;
@@ -314,7 +357,7 @@ public sealed partial class Checker {
             return null;
         }
         if (want is { IsUnknown: false } && Reads(result, want).Where(g => g.Of.At == any.At).Select(g => g.Is).FirstOrDefault() is { Stands: true } from) {
-            return Begins(any, from.Bare, name, s.Span, s.Span, "0") ? from.Bare : null;
+            return Begins(any, from.Bare, name, s.Span, s.Span, "0") && !(any.Compared && Unlike(from, any, name, s.Span, s.Span)) ? from.Bare : null;
         }
         var bare = silent.Where(Flexible).SelectMany(BareNumbers).Where(n => n.TakesSuffix).ToList();
         Error("T041", s.Span, new($"Cannot infer `{any}` in call to `{name}`") {

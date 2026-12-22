@@ -119,8 +119,7 @@ public sealed partial class Checker {
         Expr same = new Comparison(Cmp.Eq, Column(table.Columns[column + 1]), count);
         same = new Logic(true, same, new Comparison(Cmp.Eq, Column(slot.Words), word));
         if (slot.Longest > 8) {
-            var rest = new Invoke(new Callee.Local(Matching()), [new Advance(at, Number(8)), new Advance(new Advance(new SymbolAddress(pool.Name), Column(table.Columns[column])), Number(8)), Less(8, slot.Longest)]);
-            current.Calls.Add((Matching(), current.Syntax.Span));
+            var rest = Same(new Advance(at, Number(8)), new Advance(new Advance(new SymbolAddress(pool.Name), Column(table.Columns[column])), Number(8)), Less(8, slot.Longest), current.Syntax);
             same = new Logic(true, same, new Logic(false, new Comparison(Cmp.Le, count, Number(8)), rest));
         }
         // The loop asks again whether the row is the one, and goes on past it if not: only a start past the row would be wrong.

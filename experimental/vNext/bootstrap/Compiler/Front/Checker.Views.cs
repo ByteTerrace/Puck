@@ -773,10 +773,10 @@ public sealed partial class Checker {
                 Help = "Keep the members in a list, or give the function the population of the state.",
             }, Stand(s.Span, "0"));
         }
-        if (!element.HasZero || element.HoldsView) {
+        if (!element.HasZero) {
             return Bad("A003", first.Span, new($"`room` cannot make a `{element}`") {
-                Note = element.HoldsView ? "A view is good only as long as what it shows, and this room could keep it for longer." : "The room that an allocator gives is all-zero bytes, and zero is no value of this type.",
-                Help = element.HoldsView ? "Keep indices in the room, and the views beside it." : "Let zero be a value of it, or make room of a type that has one and write the elements.",
+                Note = "The room that an allocator gives is all-zero bytes, and zero is no value of this type.",
+                Help = "Let zero be a value of it, or make room of a type that has one and write the elements.",
             }, Stand(s.Span, "0"));
         }
         if (failing is null && !Drops(s.Span)) {
@@ -954,11 +954,12 @@ public sealed partial class Checker {
     }, Stand(type.Span, type.Text.Replace("]", "; 64]", StringComparison.Ordinal)));
 
     /// <summary>Checks <c>stack(value)</c>: room for a struct or for the elements of a list, with the value in it. Returns null where <paramref name="first"/> is neither, as for a count of bytes.</summary>
-    Expr? Stacked(Syntax s, Syntax first) {
+    /// <param name="want">What is expected of it. If that is a view, it says the type of the elements.</param>
+    Expr? Stacked(Syntax s, Syntax first, Ty? want) {
         if (first.Kind == SyntaxKind.List) {
             if (first.Nodes is []) return Bad("T011", first.Span, new("An empty list does not say of what it is") { Help = "Write the type and how many, for example `[u8; 64]`." }, Stand(first.Span, "[u8; 64]"));
             if (first.Nodes is [var one] && (Plains.ContainsKey(one.Text) || Quiet().TypeNamed(one) is not null)) return Unlimited(first);
-            return first.Nodes is [{ Kind: SyntaxKind.For }] ? Shown(first, new Ty.View(Ty.U32, true), true) : ElementOf(first) is { } element ? Shown(first, new Ty.View(element, true, (uint)first.Nodes.Count), true) : UnknownValue;
+            return first.Nodes is [{ Kind: SyntaxKind.For }] ? Shown(first, new Ty.View(Ty.U32, true), true) : ((want as Ty.View)?.Element ?? ElementOf(first)) is { } element ? Shown(first, new Ty.View(element, true, (uint)first.Nodes.Count), true) : UnknownValue;
         }
         // The type that a call names is known before its members are read, also where they are wrong or lie in it.
         var named = first.Kind == SyntaxKind.Invoke ? Quiet().TypeCalled(first.Nodes[0]) as Ty.Record : null;
@@ -1002,7 +1003,7 @@ public sealed partial class Checker {
         var (element, nodes) = (view.Element, s.Nodes);
         if (element.IsBroken) return UnknownValue;
         if (element.IsOpen) return Roomless(element, s.Span, s.Span);
-        if (view.Writes && !stays) {
+        if (view.Writes && !stays && nodes.Count > 0) {
             return Bad("T011", s.Span, new($"`{view}` needs room to write in, and a list has none") {
                 Help = $"Make the room before the call, as in `let room = stack([{element}; {Math.Max(nodes.Count, 1)}])`, and pass `room`.",
             }, Stand(s.Span, Zero(view)));
@@ -1020,7 +1021,7 @@ public sealed partial class Checker {
             if (element.InPlace) {
                 writes.Add(Started(n, element, first));
             } else {
-                var value = Fit(n, element);
+                var value = Passed(n, element);
                 values.Add(value);
                 writes.Add(value.Type.IsUnknown ? null : at => [new MemoryWrite(element, at, value)]);
             }
@@ -1148,6 +1149,26 @@ public sealed partial class Checker {
         }
     }
 
+    /// <summary>The fewest words of up to 8 bytes that have each byte of <c>[at, end)</c> and none past <paramref name="end"/>. The last can begin in the one before it.</summary>
+    static IEnumerable<(Ty Type, long At)> Covering(long at, long end) {
+        for (; end - at >= 8; at += 8) yield return (Ty.U64, at);
+        if (at == end) yield break;
+        var size = (long)BitOperations.RoundUpToPowerOf2((ulong)(end - at));
+        Ty Word() => size switch { 8 => Ty.U64, 4 => Ty.U32, 2 => new Ty.Plain(PType.Of(Kind.U16)), _ => Byte };
+        if (size > end) {
+            size /= 2;
+            yield return (Word(), at);
+        }
+        yield return (Word(), end - size);
+    }
+
+    /// <summary>Whether the two words of each pair, of which there is one at least, are the same.</summary>
+    static Expr Even(IEnumerable<(Expr A, Expr B)> words) {
+        if (words.ToList() is [var one]) return new Comparison(Cmp.Eq, one.A, one.B);
+        Expr Bits((Expr A, Expr B) w) => new Operate(w.A.Type, Arith.Xor, Mode.Proved, w.A, w.B) is var bits && w.A.Type == Ty.U64 ? bits : new Cast(Ty.U64, ConvertOp.Convert, bits);
+        return new Comparison(Cmp.Eq, words.Select(Bits).Aggregate((a, b) => new Operate(Ty.U64, Arith.Or, Mode.Proved, a, b)), Number(0));
+    }
+
     Place Counter() {
         var counter = new Variable("at", Ty.U32, VariableKind.Local, current.Syntax.Span);
         flow.Assign(counter);
@@ -1219,14 +1240,8 @@ public sealed partial class Checker {
                 times, new[] { new Store(counter, new Operate(Ty.U32, Arith.Add, Mode.Proved, at, Constant(Ty.U32, 1)) { Range = new(1, times) }) }));
             one = new Comparison(Cmp.Eq, at, end);
         }
-        Expr? differs = null;
-        foreach (var (type, at) in Words(looped, bytes, 8)) {
-            Expr bits = new Operate(type, Arith.Xor, Mode.Proved, new MemoryRead(type, Past(x, at)), new MemoryRead(type, Past(y, at)));
-            bits = type == Ty.U64 ? bits : new Cast(Ty.U64, ConvertOp.Convert, bits);
-            differs = differs is null ? bits : new Operate(Ty.U64, Arith.Or, Mode.Proved, differs, bits);
-        }
-        if (differs is not null) {
-            var rest = new Comparison(Cmp.Eq, differs, Number(0));
+        if (looped < bytes) {
+            var rest = Even(Covering(looped, bytes).Select(w => ((Expr)new MemoryRead(w.Type, Past(x, w.At)), (Expr)new MemoryRead(w.Type, Past(y, w.At)))));
             one = one is null ? rest : new Logic(true, one, rest);
         }
         return new Sequence(code.ToArray(), same ? one! : new Apply(Ty.Bool, UnaryOp.Not, one!));
@@ -1269,50 +1284,42 @@ public sealed partial class Checker {
                 Expr Whole(Expr at) => View(new Ty.View(one.Bare, false, many), at, Number(many));
                 return Alike(true, Whole(at), Whole(to), s);
             }
-            var alike = Matching();
-            current.Calls.Add((alike, s.Span));
-            return new Invoke(new Callee.Local(alike), new[] { at, to, Scaled(count, x.Type.Stride) });
+            // They are as long, so a length that is known is that of both.
+            if (count is Literal && length is Literal && count.Range != length.Range) return Constant(Ty.Bool, 0);
+            return Same(at, to, Scaled(length is Literal ? length : count, x.Type.Stride), s);
         }
     }
 
-    FunctionSymbol? matching;
-    /// <summary>
-    /// The function of this module that says whether as many bytes at two places are the same. Past eight bytes the last word overlaps the one before it, and
-    /// fewer are two halves that overlap, so no loop goes over single bytes.
-    /// </summary>
-    FunctionSymbol Matching() {
-        Did(new KeptBody.Deed.Matched());
-        if (matching is not null) return matching;
-        var f = matching = new FunctionSymbol($"bytes{FunctionSymbol.Made}equal", module.Syntax) { Effect = Effect.Sim, Result = Ty.Bool };
-        Variable[] given = [.. new[] { ("a", Ty.Ptr), ("b", Ty.Ptr), ("count", Ty.U64) }.Select((p, i) => new Variable(p.Item1, p.Item2, VariableKind.Parameter, default, i))];
-        f.Parameters.AddRange(given);
-        Read Of(Variable v, Range? range = null) => new(Whole(v)) { Range = range ?? v.Type.Domain };
-        var most = new Range(0, Ty.View.Most);
-        Expr count = Of(given[2], most);
-        Expr Less(Expr n, int by) => new Operate(Ty.U64, Arith.Sub, Mode.Proved, n, Number(by)) { Range = new(0, Ty.View.Most - by) };
-        Expr Differ(Ty type, Expr at) => new Operate(type, Arith.Xor, Mode.Proved, new MemoryRead(type, new Advance(Of(given[0]), at)) { Viewed = true }, new MemoryRead(type, new Advance(Of(given[1]), at)) { Viewed = true });
-        static Expr Nothing(Expr bits) => new Comparison(Cmp.Eq, bits, Constant(bits.Type, 0));
-        Expr Least(int n) => new Comparison(Cmp.Ge, count, Number(n));
-        Expr Ends(Ty type, int size) => Nothing(new Operate(type, Arith.Or, Mode.Proved, Differ(type, Number(0)), Differ(type, Less(count, size))));
-        var at = new Variable("at", Ty.U64, VariableKind.Local, default);
-        var here = Of(at, new(0, Ty.View.Most));
-        var word = new Statement[] {
-            new Store(Whole(at), Number(0)),
-            new Repeat(new Comparison(Cmp.Lt, here, Less(count, 8)), Ty.View.Most / 8, new Statement[] {
-                new Branch(new Apply(Ty.Bool, UnaryOp.Not, Nothing(Differ(Ty.U64, here))), new Statement[] { new Leave(Constant(Ty.Bool, 0)) }, Seq<Statement>.Empty),
-                new Store(Whole(at), new Operate(Ty.U64, Arith.Add, Mode.Proved, here, Number(8)) { Range = new(8, Ty.View.Most) }),
-            }),
-            new Leave(Nothing(Differ(Ty.U64, Less(count, 8)))),
-        };
-        f.Body = new Statement[] {
-            new Branch(Least(8), word, Seq<Statement>.Empty),
-            new Branch(Least(4), new Statement[] { new Leave(Ends(Ty.U32, 4)) }, Seq<Statement>.Empty),
-            new Branch(Least(2), new Statement[] { new Leave(Ends(new Ty.Plain(PType.Of(Kind.U16)), 2)) }, Seq<Statement>.Empty),
-            new Leave(new Logic(false, new Comparison(Cmp.Eq, count, Number(0)), Nothing(Differ(Byte, Number(0))))),
-        };
-        module.Functions.Add(f);
-        return f;
+    /// <summary>The module of std whose <c>equal</c> says whether two views hold the same bytes. Every program that has it compiles it first, so <c>==</c> finds it without an import.</summary>
+    internal const string ViewsIn = "Views";
+
+    /// <summary>The most bytes of a known number that are compared in place where the other side can be shorter or longer: four words and their loads are no more code than the call.</summary>
+    const int InPlace = 32;
+
+    /// <summary>Whether as many bytes at two places are the same: in place if they are few and their number is known, else by <c>Views.equal</c>.</summary>
+    Expr Same(Expr a, Expr b, Expr count, Syntax s) {
+        if (count is Literal { Range.Low: var known } && known <= InPlace) {
+            return known.IsZero ? Constant(Ty.Bool, 1) : Even(Covering(0, (long)known).Select(w => (Word(a, w.Type, w.At), Word(b, w.Type, w.At))));
+        }
+        Expr[] sides = [View(new Ty.View(Byte, false), a, count), View(new Ty.View(Byte, false), b, count)];
+        if (module.Name == ViewsIn && functions.GetValueOrDefault("equal") is { } own) {
+            current.Calls.Add((own, s.Span));
+            return new Invoke(new Callee.Local(own), sides);
+        }
+        if (doors.Beyond(ViewsIn)?.Function("equal") is not { } equal || !equal.Parameters.SequenceEqual(sides.Select(v => v.Type)) || equal.Result != Ty.Bool) {
+            return Bad("N004", s.Span, new($"A comparison of two views needs the module `{ViewsIn}` of std") {
+                Help = "Pass its folder on the command line (for example `puckc check mine src/std`).",
+            }, Stand(s.Span, "false"));
+        }
+        var symbol = new ExternalSymbol($"{ViewsIn}.{equal.Name}", Convention.Puck, ViewsIn, equal.Name, null, equal.Parameters, equal.Result, false, equal.Effect, default);
+        Use(symbol);
+        current.OutsideCalls.Add((symbol, s.Span));
+        return new Invoke(new Callee.Outside(symbol), sides);
     }
+
+    /// <summary>The word at <paramref name="past"/> bytes past <paramref name="at"/>, which for a text that the program writes is a number.</summary>
+    Expr Word(Expr at, Ty type, long past) => at is SymbolAddress { Symbol: var name } && module.Tables.FirstOrDefault(t => t.Name == name) is { Element.Kind: Kind.U8, Values: var bytes }
+        ? Constant(type, Enumerable.Range(0, type.Pir!.Width / 8).Aggregate(BigInteger.Zero, (n, i) => n | (BigInteger)bytes[(int)past + i] << (8 * i))) : new MemoryRead(type, Past(at, past)) { Viewed = true };
 
     // ---- View coercion and memory checks
 
@@ -1364,7 +1371,7 @@ public sealed partial class Checker {
         if (e.Type is Ty.Record rx && want is Ty.Record ry && (rx.Home, rx.Name) == (ry.Home, ry.Name) && rx != ry) {
             return Writable(ry) ? Bad("N011", span, new($"Cannot pass read-only `{rx}` as writable `{ry}`") { Help = "Pass writable storage, or change the parameter to a read-only type." }, Stand(span, Zero(ry))) : new Retyped(ry, e);
         }
-        if (want is not Ty.View to || See(e) is not { } v || !(Same(v.Type.Element, to.Element) || !to.Writes && v.Type.Element is Ty.Plain a && to.Element is Ty.Plain b && a.Type == b.Type && a.Domain.Within(b.Domain))) {
+        if (want is not Ty.View to || See(e) is not { } v || !(Same(v.Type.Element, to.Element) || !to.Writes && Same(ReadOnly(v.Type.Element), ReadOnly(to.Element)) || !to.Writes && v.Type.Element is Ty.Plain a && to.Element is Ty.Plain b && a.Type == b.Type && a.Domain.Within(b.Domain))) {
             return null;
         }
         if (to.Writes && !v.Type.Writes) {

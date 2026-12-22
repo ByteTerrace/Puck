@@ -191,8 +191,9 @@ export fn surface_extension() -> ptr { return "VK_KHR_xcb_surface" }
 
 export fn windows() -> bool { return true }
 
-// Connects to the X server named by DISPLAY, maps a window, and opens gamepads. The window is always shown: no driver
-// was tried yet with one that is not mapped.
+// Connects to the X server named by DISPLAY, makes a window, and opens gamepads. A window that is not mapped is drawn to as
+// fast as one that is (tried with RADV under Xwayland). gamescope lets each frame wait for the display and takes none from
+// a window that is not mapped, so there it is always shown.
 export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8], shown: bool) -> bool {
   let connect = xcb(host, "xcb_connect")
   if connect == null { return false }
@@ -218,7 +219,8 @@ export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]
   make_window(host = host, w = &w)
   watch_display(host = host, w = &w)
   describe_window(host = host, w = &w, title = title)
-  xcb_map_window(at = xcb(host, "xcb_map_window"), c = c, window = w.window)
+  let shows = shown or libc_getenv(at = libc(host, "getenv"), name = "GAMESCOPE_WAYLAND_DISPLAY") != null
+  if shows { xcb_map_window(at = xcb(host, "xcb_map_window"), c = c, window = w.window) }
   xcb_flush(at = w.fn_flush, c = c)
   w.started = host.now_ns()
   open_pads(host = host, w = &w)

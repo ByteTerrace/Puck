@@ -103,6 +103,9 @@ u32 n   asks                {str key, D question layout, D answer layout, u32 of
 u32 n   answers             {str key, D question layout, D answer layout, u32 block, u32 ordinal, u16 askers,
                              u16 later (1 for a script, which answers when it returns), u32 offset,
                              u32 stride, u32 answer at}, sorted by key; one row of `stride` bytes for each asker (PLN16)
+u32     rest                seconds of play that a world with a key runs on after the last question to it,
+                             or 0 without a key ([`for`](lang.md))
+D       before              the plan that this one was composed against, or zero (§6)
 u32 n   migrations          {D from (predecessor arena digest), u32 n, ops[n] (§6)}, sorted by 'from'
 ```
 
@@ -183,7 +186,15 @@ Each program starts with `u32 count`, then `count` ops (`u8 opcode`, 3 zero byte
 
 Opcode 6 is unused. Only `puckc run` emits `hold`, `gone`, and `mend` (`puck-channel release` refuses them).
 Unchanged recomposed worlds keep their existing plan.
-Emit derived writes ([`layout.md` §7](layout.md#7-zeroing-and-what-migrations-derive)) and clear handles before `call` (only when layout changes with pending `migrate`). Changed arena digests without a migration entry fail prepare (`PLN10`). See [arena reuse](abi.md#6-gates-and-retirement-epochs).
+Emit derived writes ([`layout.md` §7](layout.md#7-zeroing-and-what-migrations-derive)) and clear handles before `call` (only when layout changes with pending `migrate`).
+
+A plan has the migration from the one that it was composed against, and names it as `before`. A world that slept through
+several edits goes from its own plan to today's in steps: each step takes the newest plan on that way with an entry for the
+arena that the world has then, and the world has one tick on it. A step that fails leaves the world on the plan before it,
+with its whole state. A boot schedule and a recording name every step, so there an arena without an entry fails prepare
+(`PLN10`), as it does where the way ends.
+
+See [arena reuse](abi.md#6-gates-and-retirement-epochs).
 Blocks with `migrate` emit an empty marker entry with `from = SHA-256(tag("puck.migrated.v1") ‖ str block key ‖ UTF-8 migrate tokens)` (space-separated).
 The zero-digest entry lists all `begin` ops in block order; predecessor entries list only new instances' `begin` ops.
 

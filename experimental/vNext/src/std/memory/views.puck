@@ -1,5 +1,5 @@
 /// Bytes of a view copied, cleared and compared, with vectors: what to take where a view is long or the code is run
-/// often. `==` compares two short views as well. Over addresses without a length, see the module Bytes.
+/// often. `==` of two views is [equal]. Over addresses without a length, see the module Bytes.
 module Views
 
 // Long views are worked on in chunks of two vectors.
@@ -133,20 +133,19 @@ fn short_clear(of: &[u8], zero: T) -> bool where T in unsigned {
   return true
 }
 
-/// Returns `true` if [a] and [b] have equal length and identical bytes.
+/// Returns `true` if [a] and [b] have equal length and identical bytes. `a == b` calls this where neither length is
+/// known.
 export fn equal(a: [u8], b: [u8]) -> bool {
   let n = length(a)
   if n != length(b) { return false }
-  // For short views the first and last chunks can overlap, avoiding a separate tail loop.
-  if n > vector { return long_equal(a = a, b = b) }
-  if n > size(u32x4) {
-    let first = (load(u64, a) ^ load(u64, b)) | (load(u64, a[size(u64)..]) ^ load(u64, b[size(u64)..]))
-    let last = (load(u64, a[n - size(u32x4)..n]) ^ load(u64, b[n - size(u32x4)..n]))
-        | (load(u64, a[n - size(u64)..n]) ^ load(u64, b[n - size(u64)..n]))
-    return first | last == 0
-  }
+  // A number from the front and one from the end can overlap, avoiding a separate tail loop.
   if n >= size(u64) {
-    return ((load(u64, a) ^ load(u64, b)) | (load(u64, a[n - size(u64)..n]) ^ load(u64, b[n - size(u64)..n]))) == 0
+    if n > vector { return long_equal(a = a, b = b) }
+    let ends = (load(u64, a) ^ load(u64, b)) | (load(u64, a[n - size(u64)..n]) ^ load(u64, b[n - size(u64)..n]))
+    if n <= size(u32x4) { return ends == 0 }
+    let middle = (load(u64, a[size(u64)..]) ^ load(u64, b[size(u64)..]))
+        | (load(u64, a[n - size(u32x4)..n]) ^ load(u64, b[n - size(u32x4)..n]))
+    return ends | middle == 0
   }
   if n >= size(u32) {
     return ((load(u32, a) ^ load(u32, b)) | (load(u32, a[n - size(u32)..n]) ^ load(u32, b[n - size(u32)..n]))) == 0

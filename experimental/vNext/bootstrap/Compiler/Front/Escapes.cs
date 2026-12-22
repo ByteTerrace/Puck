@@ -83,7 +83,10 @@ sealed class Escapes {
                 break;
             case Leave { Value: { } value } leave:
                 Calls(value);
-                if (checking && Views(value.Type) && Points(value).Own.Count > 0) {
+                if (gives is not null) {
+                    // The block hands it to the function that runs it, so it may show a buffer from around the block, and none of its own.
+                    if (Views(value.Type)) gives.Add(Points(value));
+                } else if (checking && Views(value.Type) && Points(value).Own.Count > 0) {
                     refuse(leave, "this is a view of a buffer that ends with the function");
                 }
                 break;
@@ -99,23 +102,38 @@ sealed class Escapes {
 
     /// <summary>
     /// Walks a block for a behaviour. It becomes a function of its own, so its buffers end with each run: no view of one may be left in a variable or
-    /// a buffer from around it. What it is given to read in its place may be a buffer of the function that runs it, and is so taken.
+    /// a buffer from around it, or in what it gives. What it is given to read in its place may be a buffer of the function that runs it, and is so taken.
+    /// A value with views comes from what the call <paramref name="reached"/>.
     /// </summary>
-    void Block(Handed h) {
-        var outer = inside;
+    /// <returns>Where the views in what the block gives may point.</returns>
+    Origin Block(Handed h, bool takes, IReadOnlyList<(Shows View, Origin At)> reached) {
+        var outer = (inside, gives);
         inside = new HashSet<Buffer>(ReferenceEqualityComparer.Instance);
+        gives = new Origin();
         foreach (var v in h.Takes.Where(v => Views(v.Type))) {
+            if (v.Type is not Ty.View { One: true }) {
+                changed |= Of(v).Add(Given(reached, v.Type, takes));
+                continue;
+            }
             if (Of(v).Own.Count == 0) Of(v).Own.Add(new Buffer(0));
             inside.UnionWith(Of(v).Own);
         }
         All(h.Body);
-        if (checking && inside.Count > 0
-            && (h.Around.Any(v => Of(v).Own.Overlaps(inside)) || held.Any(b => !inside.Contains(b.Key) && b.Value.Own.Overlaps(inside)))) {
+        if (checking && inside.Count > 0 && (gives.Own.Overlaps(inside)
+            || h.Around.Any(v => Of(v).Own.Overlaps(inside)) || held.Any(b => !inside.Contains(b.Key) && b.Value.Own.Overlaps(inside)))) {
             refuse(h, "this is a view of a buffer that ends with the block");
         }
-        outer?.UnionWith(inside);
-        inside = outer;
+        outer.inside?.UnionWith(inside);
+        gives.Own.ExceptWith(inside);
+        var made = given.TryGetValue(h, out var known) ? known : given[h] = new Origin();
+        changed |= made.Add(gives);
+        (inside, gives) = outer;
+        return made;
     }
+
+    /// <summary>Where the views in what each block gives may point, and that of the block that is being walked; null outside one.</summary>
+    readonly Dictionary<Handed, Origin> given = new(ReferenceEqualityComparer.Instance);
+    Origin? gives;
 
     /// <summary>The buffers made in the block that is being walked; null outside one.</summary>
     HashSet<Buffer>? inside;
@@ -140,17 +158,35 @@ sealed class Escapes {
         if (e is Sequence q) {
             All(q.First);
         }
-        if (e is Handed h) {
-            Block(h);
-        }
         if (e is not Invoke call) {
             return;
         }
-        var reached = call.Args.SelectMany(a => Reached(a.Type, Points(a), true)).ToList();
+        const string Kept = "Call may store a view of a local stack buffer into storage that outlives this function";
+        var (takes, reached) = (Takes(call), call.Args.SelectMany(a => Reached(a.Type, Points(a), true)).ToList());
+        foreach (var h in call.Args.OfType<Handed>()) {
+            // What one block gives, the function can hand to another, which a later turn of the walk sees.
+            var made = Block(h, takes, [.. reached, .. call.Args.OfType<Handed>().Where(given.ContainsKey).SelectMany(b => Reached(b.As.Gives, given[b], true))]);
+            reached.AddRange(Reached(h.As.Gives, made, true));
+        }
         foreach (var (view, origin) in reached.Where(r => r.View is { Writes: true, Of.HoldsView: true })) {
-            Put(Given(reached, view.Of), origin, call, "Call may store a view of a local stack buffer into storage that outlives this function");
+            Put(Given(reached, view.Of, takes), origin, call, Kept);
+        }
+        // With a source the call can make room, which outlives this function too, and leave it in what it gives or writes.
+        if (checking && takes) {
+            foreach (var of in Shown(call.Type).Concat(reached.Where(r => r.View.Writes).SelectMany(r => Shown(r.View.Of))).Distinct()) {
+                Put(Given(reached, of, takes), new Origin { Out = true }, call, Kept);
+            }
         }
     }
+
+    /// <summary>Whether code that is given a value of type <paramref name="type"/> can take memory with it: it holds an address, as a source does.</summary>
+    static bool Takes(Invoke call) => call.Args.Any(a => Takes(a.Type));
+    static bool Takes(Ty type) => type == Ty.Ptr || type == Ty.Host || type.Views.Any(v => Takes(v.Of)) || type switch {
+        Ty.Record r => r.Members.Any(m => m.Type is not Ty.View && Takes(m.Type)), Ty.Array a => Takes(a.Element), Ty.Maybe m => Takes(m.Of), _ => false,
+    };
+
+    /// <summary>The types that hold views and that the views in a value of type <paramref name="type"/> show, however deep.</summary>
+    static IEnumerable<Ty> Shown(Ty type) => type.Views.Where(v => v.Of.HoldsView).SelectMany(v => Shown(v.Of).Prepend(v.Of));
 
     /// <summary>Returns each view that a value of type <paramref name="type"/> leads to, through what its views show, with where it may point. What lies behind a view that only reads is only read.</summary>
     IEnumerable<(Shows View, Origin At)> Reached(Ty type, Origin from, bool writes) {
@@ -164,19 +200,42 @@ sealed class Escapes {
         }
     }
 
-    /// <summary>Returns the union of origins that a view in a value of type <paramref name="to"/> may have if a call made the value from the views that it <paramref name="reached"/>.</summary>
-    static Origin Given(IEnumerable<(Shows View, Origin At)> reached, Ty to) {
-        var all = new Origin { Out = true };
-        foreach (var (view, origin) in reached.Where(r => to.Views.Any(t => (r.View.Writes || !t.Writes) && Fits(r.View, t.Of)))) {
+    /// <summary>
+    /// Returns the union of origins that a view in a value of type <paramref name="to"/> may have if a call made the value from the views that it
+    /// <paramref name="reached"/>. Beside those a call has text and constants, in which nothing is stored, and what it <paramref name="takes"/> from a source.
+    /// </summary>
+    static Origin Given(IEnumerable<(Shows View, Origin At)> reached, Ty to, bool takes) {
+        var all = new Origin { Out = takes };
+        foreach (var (view, origin) in reached.Where(r => to.Views.Any(t => (r.View.Writes || !t.Writes) && Fits(r.View, t)))) {
             all.Add(origin);
         }
         return all;
     }
 
-    /// <summary>Whether a view of <paramref name="of"/> can be made from <paramref name="view"/>: a part of it, or an array inside what it shows.</summary>
-    static bool Fits(Shows view, Ty of) => !view.One && view.Of.HoldsView == of.HoldsView || Arrays(view.Of);
+    /// <summary>
+    /// Whether the view <paramref name="to"/> can be made from <paramref name="view"/>: a part of it, or an array inside what it shows. Its elements keep
+    /// their type, since only an address can make others of them, and who takes one answers for how long it holds (<c>spec/lang.md §11</c>).
+    /// </summary>
+    static bool Fits(Shows view, Shows to) => (!view.One || to.One) && Alike(view.Of, to.Of) || Inside(view.Of).Any(at => (to.One || at.InRow) && Alike(at.Type, to.Of));
 
-    static bool Arrays(Ty type) => type is Ty.Array || type is Ty.Record r && r.Members.Any(m => Arrays(m.Type));
+    /// <summary>The types of what lies inside a value of type <paramref name="type"/>, however deep, and whether it lies there in a row, as a view shows it.</summary>
+    static IEnumerable<(Ty Type, bool InRow)> Inside(Ty type) => (type switch {
+        Ty.Array a => [(a.Element, true)], Ty.Population p => [(p.Element, true)], Ty.Maybe m => [(m.Of, false)],
+        Ty.Record r => r.Members.Select(m => (m.Type, false)), Ty.Enum e => e.Values.Where(v => v.Of is not null).Select(v => (v.Of!, false)),
+        _ => Enumerable.Empty<(Ty, bool)>(),
+    }).SelectMany(at => Inside(at.Item1).Prepend(at));
+
+    /// <summary>Whether a view of the one can show the other. Limits of numbers, and whether views inside may write, do not count.</summary>
+    static bool Alike(Ty a, Ty b) => (a, b) switch {
+        (Ty.Plain x, Ty.Plain y) => x.Type == y.Type,
+        (Ty.View x, Ty.View y) => Alike(x.Element, y.Element),
+        (Ty.Array x, Ty.Array y) => Alike(x.Element, y.Element),
+        (Ty.Maybe x, Ty.Maybe y) => Alike(x.Of, y.Of),
+        (Ty.Record x, Ty.Record y) => x.Name == y.Name && x.Of.Count == y.Of.Count && x.Of.Zip(y.Of).All(of => Alike(of.First, of.Second)),
+        (Ty.Enum x, Ty.Enum y) => x.Name == y.Name && (!x.Optional || Alike(x.Some.Of!, y.Some.Of!)),
+        (Ty.Open x, Ty.Open y) => x.At == y.At,
+        _ => a == b,
+    };
 
     Origin Points(Expr e) {
         var o = new Origin();
@@ -217,7 +276,7 @@ sealed class Escapes {
                 break;
             }
             case Invoke i when Views(i.Type):
-                return Given(i.Args.SelectMany(a => Reached(a.Type, Points(a), true)), i.Type);
+                return Given(i.Args.SelectMany(a => Reached(a.Type, Points(a), true)).Concat(i.Args.OfType<Handed>().Where(given.ContainsKey).SelectMany(h => Reached(h.As.Gives, given[h], true))), i.Type, Takes(i));
             default:
                 o.Out = true;
                 break;

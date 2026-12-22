@@ -1,0 +1,44 @@
+// A list keeps what is put into it, so views of a buffer go no further than a list that ends with the buffer.
+raw module Bad
+import Lists
+import Memory
+import Rooms
+struct Part { key: [u8] }
+fn given(n: u8, to: &Lists.List(Part)) -> bool {
+  let name = stack([n, n])
+  // says E011 placeholder
+  return to.push(Part(key = name))
+}
+fn room_of(n: u8, from: &Memory.Source) -> u32 {
+  let name = stack([n, n])
+  let list = stack(Lists.List([u8]))
+  // says E011 placeholder
+  if not Rooms.push(to = &list, item = name, from = &from) { return 0 }
+  return list.count
+}
+fn found(n: u8, parts: [Part]) -> [u8] {
+  let name = stack([n, n])
+  let list = stack(Lists.List([u8]))
+  list.items = stack([[u8]; 1])
+  if not list.push(name) { return "" }
+  let one = Lists.find(items = list.used(), predicate = (it) { length(it) == 2 }) else { return "" }
+  // says E011 placeholder
+  return one
+}
+fn changed(it: T, by: fn(it: T) -> T) -> T where T in any { return by(it = it) }
+fn block(part: Part) -> [u8] {
+  // says E011 placeholder
+  let made = changed(it = part, by = (_) {
+    let own = stack([u8; 2])
+    Part(key = own)
+  })
+  return made.key
+}
+fn around(n: u8, part: Part) -> [u8] {
+  let name = stack([n, n])
+  let same = changed(it = part, by = (it) { it })
+  let other = changed(it = part, by = (_) { Part(key = name) })
+  if same.key == "" { return same.key }
+  // says E011 placeholder
+  return other.key
+}

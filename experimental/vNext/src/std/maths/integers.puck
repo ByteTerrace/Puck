@@ -67,6 +67,19 @@ property(a: T, b: T in 1..) {
 // and its clock counts seconds (worlds/gallery/shapes.puck:1823): a world asks where in the day it stands, once a tick.
 workload day(seconds: i64 in 0..=1000000000) { floor_modulo(a = seconds, b = 25607) }
 
+// ---- products
+
+/// Returns the high 64 bits of `a * b`: the product of two fractions of 2^64 as such a fraction, rounded down.
+export fn high_product(a: u64, b: u64) -> u64 { return mul_wide(a, b) >> 64 }
+
+property(a: u64, b: u64) {
+  let high = high_product(a = a, b = b)
+  high == u64((u128(a) * b) >> 64)
+  high <= min(a, b)
+}
+
+example { high_product(a = 1 << 63, b = 6) == 3 }
+
 // ---- multiples
 
 /// Returns the largest multiple of [to] that is at most [x].

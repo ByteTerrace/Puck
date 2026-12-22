@@ -1,0 +1,53 @@
+/// `wrap`, `sat`, `~` and `<<` work in the type of their operands, and what they give becomes wider only where the
+/// author says so: with a wide operand, with a conversion around it, or with a place that has a type.
+module Cycles
+
+/// The rate of a display as a ratio, in thousandths of a hertz for 59.997 Hz.
+export struct Path { rate: u32 in 1.. per: u32 }
+
+/// Its cycle in ns. A place with a type takes the exact value, so nothing is cut.
+export fn cycle(path: Path) -> u64 {
+  let takes: u64 = (path.per * 1000000000 + path.rate / 2) / path.rate
+  return takes
+}
+
+/// The same with one wide operand, which makes the whole wide.
+export fn cycle_wrapped(path: Path) -> u64 {
+  let rate = u64(path.rate)
+  let takes = wrap(path.per * 1000000000 + rate / 2) / rate
+  return takes
+}
+
+/// The cycle that a cut to 32 bits gives, said aloud.
+export fn cycle_cut(path: Path) -> u64 {
+  let takes: u32 = wrap(path.per * 1000000000 + path.rate / 2) / path.rate
+  return takes
+}
+
+example {
+  let path = Path(rate = 59997, per = 1000)
+  cycle(path = path) == 16667500
+  cycle_wrapped(path = path) == 16667500
+  cycle_cut(path = path) == 59463
+}
+
+fn mixed(a: u32, b: u32) -> u64 { return u64(wrap(a * 2654435761 + b)) >> 4 }
+fn masked(a: u32, b: u32) -> u64 { return wrap(a * b) & 4095 }
+fn masked_signed(a: i32, b: i32) -> i64 { return wrap(a * b) & 4095 }
+fn apart(a: u32, b: u32) -> u64 { return sat(a - b) }
+fn after(a: u32) -> u32 { let next = wrap(a + 1) return next }
+fn least_gap(a: u32, b: u32, most: u64) -> u64 { return min(most, if a > b then wrap(a - b) else wrap(b - a)) }
+fn small(a: u8, by: u32 in 0..=8) -> u64 { return u32(a) << by }
+fn without(flags: u64, one: u32) -> u64 { return flags & ~u64(one) }
+
+// What is the same in each width, or never leaves its own, becomes wider by itself.
+example {
+  mixed(a = 3, b = 1) == 229271249
+  masked(a = 65537, b = 65537) == 1
+  masked_signed(a = -1, b = 1) == 4095
+  apart(a = 3, b = 5) == 0 and apart(a = 5, b = 3) == 2
+  after(a = greatest(u32)) == 0
+  least_gap(a = 2, b = greatest(u32), most = greatest(u64)) == 4294967293
+  small(a = 255, by = 8) == 65280
+  without(flags = greatest(u64), one = 1) == greatest(u64) - 1
+}

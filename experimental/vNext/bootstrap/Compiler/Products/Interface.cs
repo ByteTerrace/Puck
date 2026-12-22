@@ -133,7 +133,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 case Ty.Plain { Limits: { } b } p: b.Write(table.U8(11).U8((int)p.Type.Kind).U8(p.Type.Lanes), p.Type.Kind); break;
                 case Ty.Plain p: table.U8(1).U8((int)p.Type.Kind).U8(p.Type.Lanes); break;
                 case Ty.Special s: table.U8(2).Str(s.Name); break;
-                case Ty.Open o: table.U8(o.Zeroed ? 20 : 18).Str(o.Name).U32(o.At); break;
+                case Ty.Open o: table.U8((o.Zeroed ? 20 : 18) + (o.Compared ? 3 : 0)).Str(o.Name).U32(o.At); break;
                 case Ty.Record { Of: [_, ..] given } r: {
                     var (bare, of) = (Of(r with { Of = [] }), given.Select(Of).ToList());
                     table.U8(19).U32(bare).U32(of.Count);
@@ -368,7 +368,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 return new Ty.Plain(lanes == 1 ? PType.Of(kind) : PType.Vec(kind, lanes), tag == 11 ? Bounds.Read(ref r, kind) : null);
             }
             case 2: return new Ty.Special(r.Str("special type", "PLN99"));
-            case var open and (18 or 20): return new Ty.Open(r.Str("type parameter name", "PLN99"), (int)r.U32("type parameter number")) { Zeroed = open == 20 };
+            case var open and (18 or 20 or 21 or 23): return new Ty.Open(r.Str("type parameter name", "PLN99"), (int)r.U32("type parameter number")) { Zeroed = open is 20 or 23, Compared = open > 20 };
             case 19: {
                 var into = At(ref r, table) as Ty.Record;
                 var given = new List<Ty>();

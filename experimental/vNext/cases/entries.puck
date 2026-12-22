@@ -1,0 +1,48 @@
+/// Structs that hold views, in room from a source: what a reader makes of a text whose parts it only shows.
+module Entries
+import Arenas
+import Memory
+
+/// A line `key = value` of a text. Both are parts of that text.
+export struct Entry { key: [u8] value: [u8] }
+
+// The part of [line] before the first [mark], and the part behind it.
+fn split(line: [u8], mark: u8) -> Entry {
+  for i in 0..length(line) { if line[i] == mark { return Entry(key = line[0..i], value = line[i + 1..]) } }
+  return Entry(key = line, value = "")
+}
+
+/// Returns the entries that [text] has, one in each line, in room from [from], or `none` if it has no room.
+export fn read(text: [u8], from: &Memory.Source) -> &[Entry]? {
+  // Two views whose bytes are zero show nothing, so an entry that is not written yet is one.
+  let all = room([Entry; count(for c in text where c == '\n') + 1], &from) else { return none }
+  var rest = text
+  for i in 0..length(all) {
+    let line = split(line = rest, mark = '\n')
+    all[i] = split(line = line.key, mark = '=')
+    rest = line.value
+  }
+  return all
+}
+
+// Makes room for one more, with [entry] in it.
+fn grown(entries: &[Entry], entry: Entry, from: &Memory.Source) -> &[Entry]? {
+  let more = room([Entry; length(entries) + 1], &from, entries) else { return none }
+  more[length(entries)] = entry else { return none }
+  return more
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let some = read(text = "width=640\nheight=480\nfull", from = &arena.source) else { return }
+  length(some) == 3
+  some[1].key == "height"
+  some[1].value == "480"
+  some[2].key == "full"
+  some[2].value == ""
+  let more = grown(entries = some, entry = Entry(key = "depth", value = "24"), from = &arena.source) else { return }
+  length(more) == 4
+  more[0].value == "640"
+  more[3].key == "depth"
+}

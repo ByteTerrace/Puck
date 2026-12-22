@@ -10,7 +10,7 @@ namespace Puck.Compiler;
 /// <summary>What the compiler knows of one function at one target when it has made its machine code, and what a tick spends in it.</summary>
 /// <remarks>
 /// A function that stands in the image of its own module is told as it stands there. One that every caller has the body of, and a version that a caller made for its types, are told as
-/// they would stand alone.
+/// they would stand alone, and where it ran, with the ranges that its callers give it.
 /// </remarks>
 public sealed record FunctionFacts(string File, string Name) {
     /// <summary>Something in the code that has a place in the sources: a check, a dear instruction.</summary>
@@ -27,6 +27,8 @@ public sealed record FunctionFacts(string File, string Name) {
     public bool Exported { get; init; }
     /// <summary>In how many images it stands as a function. In the others every caller has its body.</summary>
     public int Stands { get; init; }
+    /// <summary>The version of the same function whose code this one shares in its image (<see cref="MachineCode.Standing"/>), or null for one with code of its own.</summary>
+    public string? Joined { get; init; }
     /// <summary>The PIR operations after the passes, without constants, proofs and what ends a region.</summary>
     public int Operations { get; init; }
     public int Bytes { get; init; }
@@ -120,9 +122,9 @@ public sealed partial record Facts(FunctionFacts[] All, string[] Worlds, string[
             Parallel.ForEach(own.SelectMany(Versions), v => Add(v.Of, v.Name, f => f is not null ? f with { Stands = f.Stands + (v.Code is null ? 0 : 1) } : FactOf(v.Of, v.Name, v.Code ?? Alone(Bodies.Linked(v.Of.Pir!, [v.Name], Pir), v.Name), v.Code is not null)));
             // What ran, with what was counted: the time of a call, and the code of what stands nowhere.
             var ran = Often.CodeOf(program, made, worlds, shelf, out var often);
-            Parallel.ForEach(ran.SelectMany(r => r.Calls.Select(c => (r.Of, r.Code, Name: c.Key, Calls: c.Value))), r => {
+            Parallel.ForEach(ran.SelectMany(r => new Lazy<MachineCode?>(() => Whole(r)) is var whole ? r.Calls.Select(c => (r.Of, r.Code, Name: c.Key, Calls: c.Value, Whole: whole)) : []), r => {
                 if (r.Calls == 0 || r.Code.Functions.First(f => f.Name == r.Name) is { Stage: not Stage.None } or { Effect: Effect.Gpu }) return;
-                var alone = Alone(r.Code, r.Name);
+                var alone = r.Whole.Value is { } whole && whole.Functions.Any(f => f.Name == r.Name && f.Work is not null) ? whole : Alone(r.Code, r.Name);
                 var spent = r.Calls * Usual(CostOf(alone), r.Name);
                 Add(r.Of, r.Name, f => (f ?? FactOf(r.Of, r.Name, alone, false)) is var was && often.Reads ? was with { JobRuns = was.JobRuns + r.Calls, JobSpent = was.JobSpent + spent } : was with { Runs = was.Runs + r.Calls, Spent = was.Spent + spent });
             });
@@ -145,6 +147,9 @@ public sealed partial record Facts(FunctionFacts[] All, string[] Worlds, string[
         /// <summary>One function of <paramref name="linked"/> as it would stand alone, with the bodies of what it calls.</summary>
         MachineCode Alone(Module linked, string name) => Linker.Compile(Inliner.Run(WorkedOut.In(Bodies.Ordered(linked, [name])), [name]), [name], false, tier: tier);
 
+        /// <summary>All that ran of a module together, called as the world or the node calls it, so that a function knows the ranges that its callers give it (<see cref="ArgumentRanges"/>). Null where nothing calls it from outside.</summary>
+        MachineCode? Whole(Often.Ran ran) => ran.Outside.Keys.ToArray() is { Length: > 0 } roots ? Linker.Compile(Inliner.Run(WorkedOut.In(Bodies.Ordered(ran.Code, roots)), roots), roots, false, tier: tier) : null;
+
         /// <summary>The module that <paramref name="name"/>, seen from <paramref name="of"/>, is written in.</summary>
         ModuleProduct? HomeOf(ModuleProduct of, string name) => made.Modules.GetValueOrDefault(Often.Named(of.Name, name).Split('.')[0]);
 
@@ -161,7 +166,7 @@ public sealed partial record Facts(FunctionFacts[] All, string[] Worlds, string[
             var cost = CostOf(code);
             var (usual, longest) = (Usual(cost, name), ticks ? cost.Time(name, true) : 0);
             return new(there?.Source?.Path ?? "", Often.Named(of.Name, name)) {
-                Line = declared is { } d ? d.Tree.Source.Position(d.Span.Start).Line : 0, Exported = declared is { Exported: true } || name is "tick" or "begin", Stands = stands ? 1 : 0,
+                Line = declared is { } d ? d.Tree.Source.Position(d.Span.Start).Line : 0, Exported = declared is { Exported: true } || name is "tick" or "begin", Stands = stands ? 1 : 0, Joined = code.Functions.First(f => f.Offset == placed.Offset).Name is var first && first != name ? Often.Named(of.Name, first) : null,
                 Code = $"{Bodies.Hash(text)}", Form = $"{Bodies.Hash(Number().Replace(text, "#"))}",
                 Operations = Rewrite.All(work.Of.Body).Count(i => i is not (Const or Prove) && !i.IsTerminator), Bytes = placed.Size, Instructions = steps.Count, Registers = work.Registers, Stack = placed.Stack,
                 Spills = slots.Count(i => i.Stores), Reloads = slots.Count(i => !i.Stores), Calls = steps.Count(i => i.IsCall), Vector = steps.Where(i => i.Size >= 16).Select(i => i.Size).DefaultIfEmpty().Max(),

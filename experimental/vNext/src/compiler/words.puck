@@ -571,7 +571,7 @@ positional fn letter_worth(s: &State, start: u32, worth: u32, told: u32) {
       .L009,
       start,
       close,
-      "Character literal is outside ASCII\nnote: Non-ASCII characters take multiple UTF-8 bytes and cannot fit in a character literal.\nhelp: Use a string literal and compare bytes, such as `Views.equal(a = bytes, b = {string})`.\nplaceholder: {string}",
+      "Character literal is outside ASCII\nnote: Non-ASCII characters take multiple UTF-8 bytes and cannot fit in a character literal.\nhelp: Use a string literal and compare bytes, such as `bytes == {string}`.\nplaceholder: {string}",
       "",
       "",
     )

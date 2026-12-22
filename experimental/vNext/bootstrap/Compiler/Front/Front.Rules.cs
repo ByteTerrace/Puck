@@ -27,7 +27,7 @@ public static unsafe partial class Front {
     static nint Rules(string? text = null) {
         var bytes = text is null ? null : System.Text.Encoding.UTF8.GetBytes(text);
         fixed (byte* at = bytes) {
-            var all = ((delegate* unmanaged<byte*, long, nint, nint>)made.Value.Rules)(at, bytes?.Length ?? 0, made.Value.System);
+            var all = ((delegate* unmanaged<byte*, long, nint, nint>)Entered("rules"))(at, bytes?.Length ?? 0, made.Value.System);
             if (all == 0) throw new InvalidOperationException("the system gave no memory for rules");
             return At(all, 0) != null ? all : throw new FormatException($"cannot read {(text is null ? "src/compiler/rules.puck" : $"`{text}`")}");
         }
@@ -41,7 +41,7 @@ public static unsafe partial class Front {
         return (all, [.. terms]);
     }
 
-    static Term* At(nint rules, int at) => (Term*)((delegate* unmanaged<nint, uint, nint>)made.Value.Term)(rules, (uint)at);
+    static Term* At(nint rules, int at) => (Term*)((delegate* unmanaged<nint, uint, nint>)Entered("term"))(rules, (uint)at);
 
     /// <summary>
     /// Looks for the one rule or expression of <paramref name="rules"/> at the first of <paramref name="count"/> <paramref name="nodes"/>. Gives the place of the node that
@@ -49,7 +49,7 @@ public static unsafe partial class Front {
     /// </summary>
     public static int[]? Find(nint rules, Term[] terms, Node* nodes, int count) {
         var at = stackalloc uint[64];
-        var many = (int)((delegate* unmanaged<nint, Node*, long, uint*, uint>)(made.Value.Find != 0 ? made.Value.Find : throw Older("front.puck")))(rules, nodes, count, at);
+        var many = (int)((delegate* unmanaged<nint, Node*, long, uint*, uint>)(Entered("find") != 0 ? Entered("find") : throw Older("front.puck")))(rules, nodes, count, at);
         // The first term is the whole rule, and only operations are asked for.
         return many == 0 ? null : [.. Enumerable.Range(0, many).Where(k => terms[k + 1].Is <= 1).Select(k => (int)at[k])];
     }
@@ -60,7 +60,7 @@ public static unsafe partial class Front {
     /// </summary>
     /// <param name="rules">The rules to try, or 0 for those of the compiler.</param>
     public static int Rewrite(nint rules, Node* nodes, int count, int room) {
-        var (all, rewrite) = ruled ??= made.Value.Term == 0 ? new(0, 0) : new(Rules(), made.Value.Rewrite);
+        var (all, rewrite) = ruled ??= Entered("term") == 0 ? new(0, 0) : new(Rules(), Entered("rewrite"));
         return rewrite == 0 ? -1 : (int)((delegate* unmanaged<nint, Node*, long, uint, uint>)rewrite)(rules == 0 ? all : rules, nodes, room, (uint)count);
     }
 }

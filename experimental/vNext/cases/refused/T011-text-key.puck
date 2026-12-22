@@ -1,5 +1,31 @@
 // edits mend it
+// What compares or hashes its elements takes no type with views: their addresses would be compared, and not what they show.
 module Wrong
+import Lists
 import Maps
-// says T011 placeholder "view"
-fn known(prices: &Maps.Map([u8], u32)) -> bool { return Maps.count(of = &prices) > 0 }
+struct Part { key: [u8] }
+fn known(prices: &Maps.Map([u8], u32)) -> u32 {
+  // says T011 placeholder "compares values of `K`"
+  return Maps.get(of = &prices, key = "pear") else 0
+}
+fn has(parts: [Part], part: Part) -> bool {
+  // says T011 placeholder "compares values of `T`"
+  return Lists.contains(items = parts, value = part)
+}
+fn index(items: [T], one: T) -> u32? where T in any {
+  return Lists.find_index(items = items, predicate = (it) { it == one })
+}
+fn is_first(items: [T], one: T) -> bool where T in any { return index(items = items, one = one) == 0 }
+fn first(names: [[u8]]) -> bool {
+  // says T011 placeholder "compares values of `T`"
+  return is_first(items = names, one = "one")
+}
+// Such a type stands for what is only moved.
+fn last(items: [T]) -> T? where T in any {
+  let at = length(items) - 1 else { return none }
+  return items[at]
+}
+fn name(parts: [Part]) -> [u8] {
+  let part = last(items = parts) else { return "" }
+  return part.key
+}

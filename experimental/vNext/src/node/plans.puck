@@ -36,6 +36,8 @@ export struct Plan {
   worlds: u32 retiring: u32
   entry: u32 run: u32
   simulation: [u8] presentation: [u8]
+  rest: u32            /// seconds of play that a world with a key runs on after the last question to it, or 0
+  before: [u8]         /// digest of the plan that this one was composed against, or zeros
   programs: [u8] program_count: u32
   pools: [u8] pool_count: u32
   spare: ptr spare_bytes: u64    // Remaining bump-allocated index storage.
@@ -374,6 +376,8 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   }
   var last: [u8] = ""
 
+  p.rest = r.word()
+  p.before = digest(r = &r)
   p.program_count = r.entries()
   p.programs = r.rest
   for i in 0..p.program_count {
@@ -630,7 +634,7 @@ export fn shape(p: &Plan, i: u64) -> &[Shape] {
   if let one = &p.asks[k / 2] { return if k % 2 == 0 then one.question.alone() else one.answer.alone() }
   wrap(k -= length(p.asks) * 2)
   if let one = &p.answers[k / 2] { return if k % 2 == 0 then one.question.alone() else one.answer.alone() }
-  return view_from_pointer(&[Shape], null, 0)
+  return []
 }
 
 fn alone(one: &Shape) -> &[Shape] { return view_from_pointer(&[Shape], address(one), 1) }

@@ -142,7 +142,7 @@ public sealed class Cost(MachineCode code, Core core) {
             return wrong <= right ? right : Pipeline.Saturated(right, (ulong)((UInt128)(wrong - right) * Wrong / 100));
         }
         if (longest) return Core.Picoseconds(Guessed(null, null));
-        var shares = code.Functions.SelectMany(f => (f.Hints.Taken ?? []).Select(t => (At: f.Offset + t.At, t.Share))).ToDictionary(t => t.At, t => Math.Min(t.Share, 1 - t.Share));
+        var shares = code.Standing.SelectMany(f => (f.Hints.Taken ?? []).Select(t => (At: f.Offset + t.At, t.Share))).ToDictionary(t => t.At, t => Math.Min(t.Share, 1 - t.Share));
         // Each jump with a share from cases or a play goes the usual way at first. Its other way adds what it costs, its own wrong guesses among it, as
         // often as it is taken, and so do the jumps that only the other way meets, as often as both are.
         double More(Flip? way, ulong took, HashSet<int> met, HashSet<int> before, double often) {

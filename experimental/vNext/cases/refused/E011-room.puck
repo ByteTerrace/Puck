@@ -1,0 +1,37 @@
+// Room from a source outlives the function that asks for it, and so must all that a view in it shows.
+module Bad
+import Memory
+struct Part { key: [u8] }
+struct Work { parts: &[Part] from: Memory.Source }
+fn stored(n: u8, from: &Memory.Source) -> bool {
+  let all = room([Part; 8], &from) else { return false }
+  let name = stack([n, n])
+  // says E011 placeholder "longer-lived"
+  all[0].key = name
+  // What the function was given and what lies in the module live as long.
+  all[1].key = "text"
+  return true
+}
+fn parts(key: [u8], from: &Memory.Source) -> &[Part]? {
+  let all = room([Part; 1], &from) else { return none }
+  all[0].key = key
+  return all
+}
+fn made(n: u8, from: &Memory.Source) -> &[Part]? {
+  let name = stack([n, n])
+  // says E011 placeholder "outlives this function"
+  return parts(key = name, from = &from)
+}
+fn fill(w: &Work, key: [u8]) {
+  let all = room([Part; 1], &w.from) else { return }
+  all[0].key = key
+  w.parts = all
+}
+fn filled(n: u8, from: &Memory.Source) -> u64 {
+  let w = stack(Work)
+  w.from = from
+  let name = stack([n, n])
+  // says E011 placeholder "outlives this function"
+  fill(w = &w, key = name)
+  return length(w.parts)
+}
