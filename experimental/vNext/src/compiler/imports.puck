@@ -41,9 +41,10 @@ export positional fn declare(c: &Checking.Checking, node: u32) {
 }
 
 /// Reads the interfaces of the modules that are imported, and of those that declare the types in these. `==` of two
-/// views calls a function of `Views`, which nobody has to import for that.
+/// views calls a function of `Views`, and `hash` those of `Hashes`, which nobody has to import for that.
 export positional fn read(c: &Checking.Checking) {
   if any(for one in c.shown { one.module == "Views" }) { see(&c, c.name("Views")) }
+  if any(for one in c.shown { one.module == "Hashes" }) { see(&c, c.name("Hashes")) }
   var at: u32 = 0
   while at < c.modules.count and c.goes_on() bound greatest(u32) {
     let name = c.names.text(c.modules.get(at) else 0)
