@@ -801,7 +801,8 @@ Neither side exports types or constants; signatures exclude structs and enums. F
 `export` exposes functions, constants, structs, enums, flag sets, and dependent types (qualified by module). Boundaries allow scalars, vectors, bools, pointers, enums, array-free structs of these, struct refs, and [views](#11-views).
 
 An unnumbered enum has 1 to 256 variants, as in `enum At { shelf deck(u8 in 0..4) }`.
-Use `At.shelf` without a type context. Initialize state explicitly, as in
+Use `At.shelf` without a type context and `.shelf` with one (`T037`).
+Initialize state explicitly, as in
 `rows: [[At; 4]; 2] = .shelf`. Equality compares variant and payload.
 Variants have no order. A payload holds numbers, vectors, booleans, enums
 or array-free structs. A `match` covers all variants without `else` and
@@ -878,7 +879,9 @@ Conditions, returns, and RHS of `and`/`or`/`then` require proof. `let _ = e` dis
 Standalone calls (`step(at = i) else { missed = true }`) run `else` inline without exiting.
 Before `else`, integers use [exact width](#operators-and-loops) (only the final result must fit; vector lanes still need proof except inside `sum`).
 In bindings, assignments, returns and arguments (`f(x = v[i] else 0)`), expression `a else b` provides a fallback (parenthesize elsewhere, e.g. `(map[y][x] else 0) + 1`), evaluated lazily.
-`T?` holds scalars, vectors, views, enums, or array-free structs (default `none`, testable with `== none`; calls returning `T?` compare directly to values, e.g. `previous_prime(n = 3) == 2`).
+`T?` holds a scalar, vector, view, enum or array-free struct. It defaults to
+`none`. Compare directly with `none` or compare a call with a value, as in
+`previous_prime(n = 3) == 2`. Unwrap before `match` (`T032`).
 
 ### Proofs and lifetimes
 

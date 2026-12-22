@@ -105,8 +105,13 @@ Apply operations and conversions lane by lane. See [vector comparisons](lang.md#
 
 ### Turns
 
-Use [Angles](../src/std/maths/angles.puck) for simulation. Changing the
-approximation can alter a replay even within the same error bound.
+[Angles](../src/std/maths/angles.puck) measures full turns counterclockwise
+from positive x. Quarter turns give exact sine and cosine. Changing the
+approximation elsewhere can alter a replay even within the same error bound.
+
+**Open.** The stated error bound for `Angles.sin` is less than two `unit64`
+steps. The identities beside `sincos` do not establish that bound against
+the mathematical sine.
 
 ### Vectors
 
