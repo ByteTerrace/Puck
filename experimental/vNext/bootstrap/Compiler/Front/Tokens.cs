@@ -20,13 +20,13 @@ public readonly record struct Token(TokenKind Kind, int Start, int Length, int T
 /// where the digits of a number end.
 /// </summary>
 public static class Tokens {
-    /// <summary>Keywords forbidden as declaration names because expressions or statements begin or continue with them, as the table of keywords in <c>src/compiler/grammar.puck</c> says.</summary>
+    /// <summary>Keywords forbidden as declaration names because expressions or statements begin or continue with them, as <c>Grammar.reserved</c> in <c>src/compiler</c> lists them.</summary>
     public static HashSet<string> Reserved => reserved.Value;
-    static readonly Lazy<HashSet<string>> reserved = new(() => new(Front.Keywords(1), StringComparer.Ordinal));
+    static readonly Lazy<HashSet<string>> reserved = new(() => new(Front.Keywords(0), StringComparer.Ordinal));
 
-    /// <summary>The words that begin an item of a module, from the same table.</summary>
+    /// <summary>The words that begin an item of a module: <c>Grammar.items</c>.</summary>
     internal static string[] Items => items.Value;
-    static readonly Lazy<string[]> items = new(() => Front.Keywords(2));
+    static readonly Lazy<string[]> items = new(() => Front.Keywords(1));
 
     /// <summary>Full numeric type suffixes accepted on literals, such as <c>0.1fixed64</c> or <c>5u8</c>.</summary>
     static readonly HashSet<string> Suffixes = ["u8", "u16", "u32", "u64", "u128", "u256", "i8", "i16", "i32", "i64", "i128", "i256", "fixed32", "fixed64", "unit64", "float32"];
