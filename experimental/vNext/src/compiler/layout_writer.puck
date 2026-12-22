@@ -393,3 +393,29 @@ fn plain(o: &Out, image: [u8], from: u64, to: u64, count: u32, step: u32) -> u32
   }
   return runs
 }
+
+// A struct of a byte and an array of three words, whose offsets the draft leaves at 0 and whose type of a word stands
+// twice. The words all begin as 5, which one run says for the three.
+const drafted: [u8] = [
+  2, 0, 0, 0, 6, 0, 0, 0, 6, 0, 0, 0, 17, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 18, 0, 0, 0, 2, 0, 0, 0, 1, 0, 'a', 1, 0,
+  'a', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+]
+const described: [u8] = [
+  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 2, 1, 0, 0, 0, 16, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 2, 0,
+  0, 0, 6, 0, 0, 0, 17, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 18, 0, 0, 0, 2, 0, 0, 0, 1, 0, 'a', 1, 0, 'a', 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 2, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 7, 4, 0, 0, 0, 1, 0,
+  0, 128, 3, 0, 0, 0, 4, 0, 0, 0, 5
+]
+const begins: [u8] = [7, 0, 0, 0, 5, 0, 0, 0, 5, 0, 0, 0, 5, 0, 0, 0]
+
+example {
+  let room = stack(Room)
+  room.known = stack([Known; 5])
+  room.index = stack([u32; 5])
+  room.levels = stack([Level; 5])
+  room.slots = stack([u64; 8])
+  let out = stack([u8; 160])
+  let bytes = write(rule = 1, count = 5, draft = drafted, image = begins, room = &room, out = out) else { return }
+  bytes == length(described)
+  Views.equal(a = out[0..length(described)], b = described)
+}

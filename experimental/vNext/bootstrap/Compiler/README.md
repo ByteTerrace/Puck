@@ -48,8 +48,8 @@ from that file and from nothing else.
 
 [LayoutWriter](../../src/compiler/layout_writer.puck), another of them, writes the descriptor
 of a layout, by the sizes in [Measures](../../src/std/measures.puck) that the node opens it with.
-`puckc` still takes its descriptors from [Layout.cs](../Formats/Layout.cs), and the law
-`layout/written` compares the two.
+[Layout.cs](../Formats/Layout.cs) asks it through `LayoutDescriptor.Writer` and reads
+descriptors back, which refuses one that the writer would not write as it stands.
 
 After a change under `src/compiler`, run `puckc seed` and build again. The old seed
 reads the new sources, so a new word of the language takes two steps: accept both

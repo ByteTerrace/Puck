@@ -139,8 +139,14 @@ public static unsafe class Front {
     /// <summary>What hears each answer that this thread is given, while <c>puckc seed</c> gathers the answers to keep.</summary>
     [ThreadStatic] static Action<IReadOnlyList<string>, int[], int[]>? heard;
 
-    /// <summary>Has the search in Puck answer whoever asks for the cycles of calls (<see cref="Recursion.Search"/>). The compiler does this when it is loaded.</summary>
-    public static void Serve() => Recursion.Search = Cycles;
+    /// <summary>
+    /// Has the search in Puck answer whoever asks for the cycles of calls (<see cref="Recursion.Search"/>), and the writer in Puck write the layouts
+    /// (<see cref="LayoutDescriptor.Writer"/>). The compiler does this when it is loaded.
+    /// </summary>
+    public static void Serve() {
+        Recursion.Search = Cycles;
+        LayoutDescriptor.Writer = of => Layout(of.Rule, of.Root, of.Defaults);
+    }
 
     /// <summary>
     /// What the search answered while the code of the seed was made, as <c>puckc seed</c> wrote it beside the seed: each name that lies on a cycle of calls, with the
@@ -233,7 +239,7 @@ public static unsafe class Front {
     const int LayoutKnown = 36, LayoutLevel = 12, LayoutTable = 80;
 
     /// <summary>The descriptor of <paramref name="root"/> with the default image <paramref name="image"/>, by <c>src/compiler/layout_writer.puck</c>.</summary>
-    public static byte[] Layout(LayoutRule rule, StructType root, ReadOnlySpan<byte> image) {
+    static byte[] Layout(LayoutRule rule, StructType root, ReadOnlySpan<byte> image) {
         if (made.Value.Layout == 0) {
             throw new InvalidOperationException("this puckc was built with a seed from before src/compiler/layout_writer.puck: run `puckc seed` and build again");
         }
