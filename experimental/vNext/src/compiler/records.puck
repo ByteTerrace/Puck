@@ -422,7 +422,7 @@ positional fn nested_place(c: &Checking.Checking, node: u32) -> Place depth Chec
   if c.kind(node) != .Select { return Place() }
   let of = place(&c, c.part(node, 0))
   if of.type.type == 0 { return of }
-  let lane = Lanes.place(selected(&c, node))
+  let lane = Lanes.nth(selected(&c, node))
   if lane < Lanes.count(&c, of.type.type) and is_vector(&c, of.type.type) {
     let kind = c.row(of.type.type).is.kind
     return Place(type = said(&c, c.plain(kind)), locals = of.locals, changes = of.changes, lane = lane)

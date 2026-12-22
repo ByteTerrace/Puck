@@ -28,11 +28,11 @@ export positional fn named(text: [u8]) -> Pir.Type {
   return Pir.vector(kind = kind, lanes = last - '0')
 }
 
-/// Which lane of a vector [name] is, or [Pir.nowhere] for none.
-export positional fn place(name: [u8]) -> u32 {
+/// Which lane [name] is, or [Pir.nowhere] if no lane has it.
+export positional fn nth(name: [u8]) -> u32 {
   if length(name) != 1 { return nowhere }
-  for k in 0..most { if name[0] == "xyzw"[k] { return k } }
-  return nowhere
+  let c = name[0]
+  return if c == 'w' then 3 else if c >= 'x' and c <= 'z' then c - 'x' else nowhere
 }
 
 /// How many lanes a value of [type] has, which is 0 for what is neither a number nor a vector.

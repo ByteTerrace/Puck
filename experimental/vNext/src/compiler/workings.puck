@@ -356,6 +356,9 @@ export positional fn finish(c: &Checking.Checking, w: &Work) {
   c.module = w.own
   c.module.tables.count = 0
   c.module.data.count = 0
+  // What functions handed over went with the module that was thrown away.
+  c.done_fillers = c.module.fillers.count
+  c.done_distances = c.module.distances.count
   c.flows.count = w.flows
   c.seen.count = w.seen
   c.loose.count = w.loose
