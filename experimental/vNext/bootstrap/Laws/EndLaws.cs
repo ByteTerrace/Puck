@@ -19,7 +19,7 @@ public static unsafe class EndLaws {
     const string Forms = """
         module Forms
         import Bits
-        import Boards
+        import BitGrids
         import Morton
 
         const lanes: [u64; 4] = [0x8000000000000001, 0x5555555555555555, 0xFFFF0000FFFF0000, 0]
@@ -35,7 +35,7 @@ public static unsafe class EndLaws {
         export fn key(a: u64, b: u64) -> u64 {
           return Morton.encode2(cell = (wrap(i32(wrap(u32(a)))), wrap(i32(wrap(u32(b))))))
         }
-        export fn rook(a: u64, b: u64) -> u64 { return Boards.rook_attacks(square = wrap(u32(a)) % 64, occupied = b) }
+        export fn rook(a: u64, b: u64) -> u64 { return BitGrids.reach_straight(cell = wrap(u32(a)) % 64, taken = b) }
         export fn shifted(a: u64, b: u64) -> u64 {
           let (c, d) = (wrap(i64(a)), wrap(i64(b)))
           let signed = ((c >> 40) >> 20) ^ ((d >> 40) >> 30)

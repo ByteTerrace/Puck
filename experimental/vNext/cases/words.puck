@@ -28,6 +28,16 @@ fn slow(w: [u8]) -> u32 {
 
 property(w: [u8]) { find(w = w) == slow(w = w) }
 
+// A row names a text that is a constant itself.
+const greeting: [u8] = "good day"
+positional struct Reply { to: [u8] with: [u8] }
+const replies: [Reply] = [("hello", greeting), ("bye", ""), (greeting, "hello")]
+
+example {
+  replies[0].with == "good day" and replies[2].to == greeting
+  replies[1].with == "" and replies[2].with == replies[0].to
+}
+
 example {
   find(w = "let") == 1
   find(w = "var") == 2

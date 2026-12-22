@@ -26,8 +26,8 @@ public static unsafe partial class Front {
     /// <summary>The file with the seed that this process reads sources with in place of its own. Set it before the first source is read.</summary>
     public static string? From { get; set; }
 
-    /// <summary>The code, where <c>read</c> and the functions after it in <see cref="Called"/> are entered in it, the keywords with their roles, and the <c>Pages.System</c> that all memory comes from, which stays for as long as the process.</summary>
-    sealed record Made(Mapped Code, nint Read, nint Close, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held, nint Measure, nint LayoutCheck, nint Make, nint Stamp, nint Shade, nint Pieces, nint Instruction, nint Assemble, string[] Keywords, uint[] Roles, nint System);
+    /// <summary>The code, where <c>read</c> and the functions after it in <see cref="Called"/> are entered in it, and the <c>Pages.System</c> that all memory comes from, which stays for as long as the process.</summary>
+    sealed record Made(Mapped Code, nint Read, nint Close, nint Keyword, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held, nint Measure, nint LayoutCheck, nint Make, nint Stamp, nint Shade, nint Pieces, nint Instruction, nint Assemble, nint System);
 
     /// <summary>The functions of <c>src/compiler/shader_math.puck</c> as the text of PIR, once <see cref="made"/> has read the seed, or null for a seed from before them.</summary>
     static string? lacking;
@@ -51,20 +51,13 @@ public static unsafe partial class Front {
         lacking = file.BaseStream.Position < file.BaseStream.Length ? file.ReadString() : null;
         // Where the function of that place in `Called` is entered, or 0 for a seed from before it.
         nint Entered(int k) => at.TryGetValue(Called[k], out var place) ? code.Base + place : 0;
-        var keyword = (delegate* unmanaged<long, nint, long>)Entered(3);
-        var (words, roles) = (new List<string> { "" }, new List<uint> { 0 });
-        var room = stackalloc byte[20];
-        for (var id = 1; keyword(id, (nint)room) is > 0 and var length; id++) {
-            words.Add(Encoding.ASCII.GetString(room, (int)length));
-            roles.Add(*(uint*)(room + 16));
-        }
         // The functions of the system that give and take memory, in the order in which `Front.system` takes them.
         var (library, names) = OperatingSystem.IsWindows() ? ("kernel32.dll", new[] { "VirtualAlloc", "VirtualFree" }) : ("libc.so.6", ["mmap", "mprotect", "madvise", "munmap"]);
         var from = NativeLibrary.Load(library);
         nint[] gives = [.. names.Select(n => NativeLibrary.GetExport(from, n)).Select(at => OperatingSystem.IsWindows() ? Bridge(at) : at), 0, 0];
         var system = (nint)NativeMemory.AllocZeroed(64);
         ((delegate* unmanaged<nint, uint, nint, nint, nint, nint, void>)Entered(0))(system, OperatingSystem.IsWindows() ? 1u : 2u, gives[0], gives[1], gives[2], gives[3]);
-        return new Made(code, Entered(1), Entered(2), Entered(4), Entered(5), Entered(6), Entered(7), Entered(8), Entered(9), Entered(10), Entered(11), Entered(12), Entered(13), Entered(14), Entered(15), Entered(16), Entered(17), Entered(18), [.. words], [.. roles], system);
+        return new Made(code, Entered(1), Entered(2), Entered(3), Entered(4), Entered(5), Entered(6), Entered(7), Entered(8), Entered(9), Entered(10), Entered(11), Entered(12), Entered(13), Entered(14), Entered(15), Entered(16), Entered(17), Entered(18), system);
     });
 
     /// <summary>
@@ -85,9 +78,19 @@ public static unsafe partial class Front {
     }
 
     /// <summary>What begins the seed, and changes with its form.</summary>
-    static ReadOnlySpan<byte> Mark => "puck front 12\n"u8;
+    static ReadOnlySpan<byte> Mark => "puck front 13\n"u8;
 
     // ---- the instructions
+
+    /// <summary>What <c>front.puck</c> is asked with, by the names there.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    struct Code { public Tree.View Text, To; public int At, End; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Notes { public Tree.View All, Placed, Labels, To; public int Vexed, Length, Line, Wrong; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Line { public Tree.View Name, To; public Instruction.Step Step; public int Origin, Bytes; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct HeldIn { public Tree.View Code, Functions, Longer, Holders; public Found Found; }
 
     /// <summary>
     /// Reads the instructions of <paramref name="code"/> from <paramref name="at"/> until <paramref name="end"/> into <paramref name="to"/>, as many as it holds,
@@ -98,14 +101,8 @@ public static unsafe partial class Front {
         if (made.Value.Decode is not (not 0 and var decode)) return null;
         fixed (byte* bytes = code)
         fixed (Instruction.Step* steps = to) {
-            var table = stackalloc long[4];
-            (table[0], table[3]) = ((long)bytes, (long)steps);
-            ((int*)table)[2] = code.Length;
-            ((int*)table)[3] = at;
-            ((int*)table)[4] = end;
-            ((int*)table)[5] = to.Length;
-            var read = ((delegate* unmanaged<nint, long>)decode)((nint)table);
-            return read < 0 ? throw new InvalidOperationException($"{code.Length:N0} bytes of code with room for {to.Length:N0} instructions are more than the reader of instructions takes") : (int)read;
+            var asked = new Code { Text = new(bytes, code.Length), To = new(steps, to.Length), At = at, End = end };
+            return (int)((delegate* unmanaged<Code*, long>)decode)(&asked);
         }
     }
 
@@ -113,7 +110,7 @@ public static unsafe partial class Front {
     internal static (byte Row, byte Member) Named(string name) {
         if (made.Value.Instruction == 0) throw Older("assembler.puck");
         fixed (byte* text = Encoding.ASCII.GetBytes(name)) {
-            var found = ((delegate* unmanaged<nint, uint, long>)made.Value.Instruction)((nint)text, (uint)name.Length);
+            var found = ((delegate* unmanaged<byte*, long, long>)made.Value.Instruction)(text, name.Length);
             return found < 0 ? throw new InvalidOperationException($"the table of instructions has no `{name}`") : ((byte)found, (byte)(found >> 8));
         }
     }
@@ -128,13 +125,10 @@ public static unsafe partial class Front {
         fixed (Assembler.Placed* at = placed)
         fixed (byte* to = code)
         fixed (uint* binds = bound) {
-            var table = stackalloc long[7];
-            (table[0], table[2], table[3], table[4]) = ((long)from, (long)binds, (long)at, (long)to);
-            var more = (int*)table;
-            (more[2], more[3], more[10], more[11]) = (notes.Length, labels, code.Length, wide ? 1 : 0);
-            var length = ((delegate* unmanaged<nint, long>)made.Value.Assemble)((nint)table);
-            if (length < 0) throw new InvalidOperationException($"no instruction is what note {more[13]} asks for: {(more[13] is > 0 and var k && k <= notes.Length ? notes[k - 1].ToString() : "")}");
-            return (code[..(int)length], more[12]);
+            var asked = new Notes { All = new(from, notes.Length), Placed = new(at, notes.Length), Labels = new(binds, labels), To = new(to, code.Length), Vexed = wide ? 1 : 0 };
+            ((delegate* unmanaged<Notes*, void>)made.Value.Assemble)(&asked);
+            if (asked.Wrong != 0) throw new InvalidOperationException($"no instruction is what note {asked.Wrong} asks for: {(asked.Wrong is > 0 and var k && k <= notes.Length ? notes[k - 1].ToString() : "")}");
+            return (code[..asked.Length], asked.Line);
         }
     }
 
@@ -145,14 +139,11 @@ public static unsafe partial class Front {
         const int Words = 256;
         var name = Encoding.UTF8.GetBytes(named);
         var text = new byte[name.Length + Words];
-        var step = i.Laid();
         fixed (byte* to = text, called = name) {
-            var table = stackalloc long[5];
-            (table[0], table[1], table[3]) = ((long)&step, (long)called, (long)to);
-            (((int*)table)[4], ((int*)table)[5], ((int*)table)[8]) = (name.Length, text.Length, origin);
-            var length = ((delegate* unmanaged<nint, long>)made.Value.Listed)((nint)table);
-            if (length < 0) throw new InvalidOperationException($"the instruction at {i.At} could not be printed (the front end answered {length})");
-            return (Encoding.UTF8.GetString(text, 0, (int)length), ((int*)table)[9]);
+            var asked = new Line { Name = new(called, name.Length), To = new(to, text.Length), Step = i.Laid(), Origin = origin };
+            var length = ((delegate* unmanaged<Line*, long>)made.Value.Listed)(&asked);
+            if (length < 0) throw new InvalidOperationException($"the text of the instruction at {i.At} is too long");
+            return (Encoding.UTF8.GetString(text, 0, (int)length), asked.Bytes);
         }
     }
 
@@ -181,13 +172,11 @@ public static unsafe partial class Front {
         var (longer, rows) = (new uint[Cases * functions.Count], new ulong[2 * Rows]);
         fixed (byte* bytes = code)
         fixed (uint* spanned = spans, cases = longer)
-        fixed (ulong* holders = rows)
-        fixed (Found* counts = &found) {
-            var table = stackalloc long[7];
-            (table[0], table[3], table[4], table[5], table[6]) = ((long)bytes, (long)spanned, (long)counts, (long)cases, (long)holders);
-            (((int*)table)[2], ((int*)table)[4], ((int*)table)[5]) = (code.Length, functions.Count, Rows);
-            var used = ((delegate* unmanaged<nint, nint, long>)made.Value.Held)((nint)table, made.Value.System);
-            if (used < 0) throw new InvalidOperationException($"the numbers that the code holds could not be counted (the front end answered {used})");
+        fixed (ulong* holders = rows) {
+            var asked = new HeldIn { Code = new(bytes, code.Length), Functions = new(spanned, functions.Count), Longer = new(cases, longer.Length), Holders = new(holders, Rows), Found = found };
+            var used = ((delegate* unmanaged<HeldIn*, nint, long>)made.Value.Held)(&asked, made.Value.System);
+            if (used < 0) throw new InvalidOperationException("the numbers that the code holds could not be counted: they have too little room, or the system gave no memory");
+            found = asked.Found;
             var all = new List<(string, int, int)>();
             for (var k = 0; k < used; k++) {
                 all.Add((Encoding.ASCII.GetString((byte*)(holders + 2 * k), 8).TrimEnd('\0'), (int)(byte)rows[2 * k + 1], (int)(rows[2 * k + 1] >> 32)));
@@ -243,10 +232,10 @@ public static unsafe partial class Front {
         if (names.Count > MostNames || calls.Count > MostCalls) {
             throw new InvalidOperationException($"{names.Count:N0} functions with {calls.Count:N0} calls between them are more than the search for cycles of calls takes ({MostNames:N0} and {MostCalls:N0}, src/compiler/cycles.puck)");
         }
-        // One block: the table, the text of all names, where each name lies in it, the calls by those places, and the numbers.
+        // One block: the text of all names, where each name lies in it, the calls by those places, and the numbers.
         var starts = new int[names.Count + 1];
         for (var i = 0; i < names.Count; i++) starts[i + 1] = starts[i] + Encoding.UTF8.GetByteCount(names[i]);
-        long text = 48, named = text + (starts[^1] + 8 & ~7), called = named + 8L * names.Count, numbered = called + 16L * calls.Count, total = numbered + 4L * names.Count;
+        long text = 0, named = text + (starts[^1] + 8 & ~7), called = named + 8L * names.Count, numbered = called + 16L * calls.Count, total = numbered + 4L * names.Count;
         var memory = (byte*)NativeMemory.AllocZeroed((nuint)total);
         try {
             for (var i = 0; i < names.Count; i++) {
@@ -257,12 +246,10 @@ public static unsafe partial class Front {
                 var call = (uint*)(memory + called + 16 * k);
                 (call[0], call[1], call[2], call[3]) = ((uint)starts[calls[k].From], (uint)starts[calls[k].From + 1], (uint)starts[calls[k].To], (uint)starts[calls[k].To + 1]);
             }
-            (*(uint*)memory, *(uint*)(memory + 4), *(uint*)(memory + 8)) = ((uint)starts[^1], (uint)names.Count, (uint)calls.Count);
-            (*(nint*)(memory + 16), *(nint*)(memory + 24), *(nint*)(memory + 32)) = ((nint)(memory + text), (nint)(memory + named), (nint)(memory + called));
-            *(nint*)(memory + 40) = (nint)(memory + numbered);
-            var answer = ((delegate* unmanaged<nint, nint, long>)made.Value.Cycles)((nint)memory, made.Value.System);
+            var asked = stackalloc Tree.View[] { new(memory + text, starts[^1]), new(memory + named, names.Count), new(memory + called, calls.Count), new(memory + numbered, names.Count) };
+            var answer = ((delegate* unmanaged<Tree.View*, nint, long>)made.Value.Cycles)(asked, made.Value.System);
             if (answer < 0) {
-                throw new InvalidOperationException($"the search for cycles of calls refused {names.Count:N0} names and {calls.Count:N0} calls (it answered {answer}): a name stands twice among them, or the system gave no memory");
+                throw new InvalidOperationException($"the search for cycles of calls refused {names.Count:N0} names and {calls.Count:N0} calls: a name stands twice among them, or the system gave no memory");
             }
             for (var i = 0; i < names.Count; i++) numbers[i] = (int)*(uint*)(memory + numbered + 4 * i);
             return numbers;
@@ -273,8 +260,12 @@ public static unsafe partial class Front {
 
     // ---- layouts
 
-    /// <summary>The bytes of a <c>LayoutWriter.Known</c> and of a <c>LayoutWriter.Level</c>, those of the table that goes in, and those before the first record of a descriptor.</summary>
-    const int LayoutKnown = 44, LayoutLevel = 12, LayoutTable = 104, LayoutHead = 32;
+    /// <summary>The bytes of a <c>LayoutWriter.Known</c> and of a <c>LayoutWriter.Level</c>, and those before the first record of a descriptor.</summary>
+    const int LayoutKnown = 44, LayoutLevel = 12, LayoutHead = 32;
+
+    /// <summary><c>Front.Layout</c>, with the members of its <c>LayoutWriter.Room</c>.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    struct Laying { public Tree.View Text, Image, Out, Known, Index, Levels, Slots, Keys, Uses; public uint Fault, Type, Types, Rule; }
 
     /// <summary>What each <c>LayoutWriter.Fault</c> says. Its number is that of the code.</summary>
     static readonly Dictionary<long, string> LayoutFaults = new() {
@@ -299,20 +290,19 @@ public static unsafe partial class Front {
         // A map is full at three quarters. A key takes 3 bytes or more.
         static int Slots(long count) => (int)System.Numerics.BitOperations.RoundUpToPowerOf2((ulong)(count * 4 / 3) + 1);
         var (slots, keys) = (Slots(types), Slots(given.Length / 3));
-        long drafted = LayoutTable, imaged = drafted + given.Length + 7 & ~7, written = imaged + imageSize + 7 & ~7, known = written + room + 7 & ~7;
+        long imaged = given.Length + 7 & ~7, written = imaged + imageSize + 7 & ~7, known = written + room + 7 & ~7;
         long indexed = known + (long)LayoutKnown * types, levels = indexed + 4L * types, slotted = levels + (long)LayoutLevel * types + 7 & ~7, keyed = slotted + 8L * slots, used = keyed + 8L * keys;
         var memory = (byte*)NativeMemory.AllocZeroed((nuint)(used + given.Length));
         try {
-            given.CopyTo(new Span<byte>(memory + drafted, given.Length));
+            given.CopyTo(new Span<byte>(memory, given.Length));
             image.CopyTo(new Span<byte>(memory + imaged, imageSize));
-            var numbers = (uint*)memory;
-            (numbers[0], numbers[1], numbers[2], numbers[3], numbers[4], numbers[5], numbers[22]) = ((uint)given.Length, (uint)types, (uint)imageSize, (uint)room, (uint)slots, rule, (uint)keys);
-            var places = (nint*)(memory + 24);
-            (places[0], places[1], places[2], places[3]) = ((nint)(memory + drafted), (nint)(memory + imaged), (nint)(memory + written), (nint)(memory + known));
-            (places[4], places[5], places[6], places[7]) = ((nint)(memory + indexed), (nint)(memory + levels), (nint)(memory + slotted), (nint)(memory + keyed));
-            places[9] = (nint)(memory + used);
-            var answer = ((delegate* unmanaged<nint, long>)which)((nint)memory);
-            if (LayoutFaults.TryGetValue(-answer, out var what)) throw new Refusal($"LAY{-answer:00}", $"Layout descriptor refused at type record {numbers[23]}. {what}. Build the layout again.");
+            Tree.View In(long at, long count) => new(memory + at, count);
+            var asked = new Laying {
+                Text = In(0, given.Length), Image = In(imaged, imageSize), Out = In(written, room), Known = In(known, types), Index = In(indexed, types), Levels = In(levels, types),
+                Slots = In(slotted, slots), Keys = In(keyed, keys), Uses = In(used, given.Length / 4), Types = (uint)types, Rule = rule,
+            };
+            var answer = ((delegate* unmanaged<Laying*, long>)which)(&asked);
+            if (LayoutFaults.TryGetValue(-answer, out var what)) throw new Refusal($"LAY{-answer:00}", $"Layout descriptor refused at type record {asked.Type}. {what}. Build the layout again.");
             if (answer < 0) throw new InvalidOperationException($"the layout writer has no room for {types:N0} types in {given.Length:N0} bytes (it answered {answer})");
             return then(answer, (nint)(memory + written), (nint)(memory + imaged));
         } finally {
@@ -375,11 +365,13 @@ public static unsafe partial class Front {
         return file.ToArray();
     }
 
-    /// <summary>The keywords of <c>src/compiler/grammar.puck</c> that have one of the roles in <paramref name="role"/> (the bits of its <c>Role</c>), in the table's order.</summary>
-    public static string[] Keywords(uint role) => [.. made.Value.Keywords.Where((_, id) => (made.Value.Roles[id] & role) != 0)];
-
-    /// <summary>The spelling of the keyword with the number <paramref name="id"/>.</summary>
-    internal static string Keyword(int id) => made.Value.Keywords[id];
+    /// <summary>The words of a list of <c>Front.keyword</c>: 0 for those that no declaration may be named after, 1 for those that begin an item of a module.</summary>
+    internal static string[] Keywords(uint list) {
+        var words = new List<string>();
+        var room = stackalloc byte[16];
+        while (((delegate* unmanaged<uint, uint, byte*, long>)made.Value.Keyword)(list, (uint)words.Count, room) is > 0 and var length) words.Add(Encoding.ASCII.GetString(room, (int)length));
+        return [.. words];
+    }
 
     // ---- what a program uses
 
@@ -419,7 +411,7 @@ public static unsafe partial class Front {
         var trees = sources.Select(s => new Diagnostics() is var told && Parse(s, told) is var tree && !told.Any ? tree : null).OfType<Tree>().ToArray();
         unread = sources.Count - trees.Length;
         fixed (nint* files = trees.Select(t => t.File).ToArray()) {
-            var all = (Gathered*)((delegate* unmanaged<nint, uint, nint, nint>)made.Value.Numbers)((nint)files, (uint)trees.Length, made.Value.System);
+            var all = (Gathered*)((delegate* unmanaged<nint*, long, nint, nint>)made.Value.Numbers)(files, trees.Length, made.Value.System);
             if (all == null) throw new InvalidOperationException("the system gave no memory to gather the numbers in");
             try {
                 var uses = all->Uses.Of<Use>().ToArray();
@@ -453,7 +445,7 @@ public static unsafe partial class Front {
 
     static Ranked Tally(Use[] uses, ReadOnlySpan<byte> pool, int fractions, int wide) {
         fixed (Use* given = uses) {
-            var all = (Tallied*)((delegate* unmanaged<nint, uint, nint, nint>)made.Value.Tally)((nint)given, (uint)uses.Length, made.Value.System);
+            var all = (Tallied*)((delegate* unmanaged<Use*, long, nint, nint>)made.Value.Tally)(given, uses.Length, made.Value.System);
             if (all == null) throw new InvalidOperationException("the system gave no memory to rank the uses in");
             var rows = new List<Thing>();
             foreach (var row in all->Rows.Of<Row>()) {
@@ -476,7 +468,7 @@ public static unsafe partial class Front {
     public sealed class Flat {
         /// <summary>From here on an operand is a value that no operation of the list makes.</summary>
         public const uint Outside = 1u << 31;
-        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Size = 40)]
+        [StructLayout(LayoutKind.Sequential, Size = 40)]
         internal struct Node {
             public ulong Kind, Runs;
             public uint First, Count, Region, Place, Uses;
@@ -505,7 +497,7 @@ public static unsafe partial class Front {
 
         /// <summary>Counts for each operation from <paramref name="first"/> on how many operands are results of it.</summary>
         public void Used(int first) {
-            var nodes = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(Nodes);
+            var nodes = CollectionsMarshal.AsSpan(Nodes);
             for (var k = first < nodes.Length ? (int)nodes[first].First : Operands.Count; k < Operands.Count; k++) {
                 if (Operands[k] < Outside) nodes[(int)(Operands[k] / 4)].Uses++;
             }
@@ -520,38 +512,31 @@ public static unsafe partial class Front {
         public ReadOnlySpan<int> Of(Spot f) => Members.AsSpan(f.First, f.Count);
     }
 
-    /// <summary>The bytes of a <c>Uses.Use</c>.</summary>
-    const int OneUse = 40;
+    /// <summary><c>Front.Flat</c>.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    struct Pieced { public Tree.View Nodes, Operands, Out, Members; public int Uses, UsedMembers, Cut; public bool Overflow; }
 
     /// <summary>Lists the pieces of <paramref name="code"/>, each with all its places.</summary>
     /// <param name="cut">The operations around which pieces were left out, for they had too many operands.</param>
     public static AllPieces Pieces(Flat code, out int cut) {
         if (made.Value.Pieces == 0) throw Older("pieces.puck");
-        const uint Room = 4_000_000;
-        var list = (byte*)NativeMemory.AllocZeroed(Room, OneUse);
-        var members = (uint*)NativeMemory.AllocZeroed(Room * 4, 4);
+        const int Room = 4_000_000;
+        var list = (Use*)NativeMemory.AllocZeroed(Room, (nuint)sizeof(Use));
+        var members = (int*)NativeMemory.AllocZeroed(Room * 4, sizeof(int));
         try {
-            uint used, left;
-            fixed (Flat.Node* nodes = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(code.Nodes))
-            fixed (uint* operands = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(code.Operands)) {
-                var table = stackalloc byte[64];
-                (*(nint*)table, *(nint*)(table + 8), *(nint*)(table + 16), *(nint*)(table + 24)) = ((nint)nodes, (nint)operands, (nint)list, (nint)members);
-                (*(uint*)(table + 32), *(uint*)(table + 36), *(uint*)(table + 40), *(uint*)(table + 44)) = ((uint)code.Count, (uint)code.Operands.Count, Room, Room * 4);
-                var answer = ((delegate* unmanaged<nint, long>)made.Value.Pieces)((nint)table);
-                if (answer < 0) throw new InvalidOperationException($"the pieces could not be listed (the front end answered {answer})");
-                (used, left) = (*(uint*)(table + 48), *(uint*)(table + 56));
+            fixed (Flat.Node* nodes = CollectionsMarshal.AsSpan(code.Nodes))
+            fixed (uint* operands = CollectionsMarshal.AsSpan(code.Operands)) {
+                var asked = new Pieced { Nodes = new(nodes, code.Count), Operands = new(operands, code.Operands.Count), Out = new(list, Room), Members = new(members, Room * 4) };
+                ((delegate* unmanaged<Pieced*, void>)made.Value.Pieces)(&asked);
+                if (asked.Overflow) throw new InvalidOperationException($"the code has more than {Room:N0} pieces, or more than {Room * 4:N0} operations in them");
+                cut = asked.Cut;
+                var pieces = new Dictionary<ulong, List<Spot>>();
+                foreach (var one in new ReadOnlySpan<Use>(list, asked.Uses)) {
+                    if (!pieces.TryGetValue(one.Thing, out var spots)) pieces.Add(one.Thing, spots = []);
+                    spots.Add(new(one.Runs, (int)one.Way, one.Text, one.Length));
+                }
+                return new(pieces, new ReadOnlySpan<int>(members, asked.UsedMembers).ToArray(), asked.Uses);
             }
-            cut = (int)left;
-            var pieces = new Dictionary<ulong, List<Spot>>();
-            var all = 0;
-            for (var k = 0u; k < used; k++) {
-                var one = list + OneUse * k;
-                if (!pieces.TryGetValue(*(ulong*)one, out var spots)) pieces.Add(*(ulong*)one, spots = []);
-                var (first, count) = ((int)*(uint*)(one + 24), (int)*(uint*)(one + 28));
-                spots.Add(new(*(ulong*)(one + 16), (int)*(ulong*)(one + 8), first, count));
-                all = Math.Max(all, first + count);
-            }
-            return new(pieces, new ReadOnlySpan<int>(members, all).ToArray(), (int)used);
         } finally {
             NativeMemory.Free(list);
             NativeMemory.Free(members);
@@ -599,7 +584,7 @@ public static unsafe partial class Front {
             chars[b] = text.Length;
         }
         fixed (byte* at = bytes) {
-            var file = ((delegate* unmanaged<nint, uint, uint, nint, nint>)made.Value.Read)((nint)at, (uint)bytes.Length, (uint)asked, made.Value.System);
+            var file = ((delegate* unmanaged<byte*, long, Makes, nint, nint>)made.Value.Read)(at, bytes.Length, asked, made.Value.System);
             if (file == 0) throw new Refusal("S009", $"Source file `{source.Path}` is too large or too deeply nested to read");
             var tree = new Tree(source, file, chars);
             tree.Tell(diagnostics);

@@ -18,8 +18,16 @@ sealed partial class Flow {
     /// <summary>Relations that a loop is tried with. Where two paths meet, one that follows on both is kept, though neither may say it in one word.</summary>
     public IReadOnlyList<(Term A, BigInteger More, Term B)> Asked { get; set; } = [];
 
+    /// <summary>
+    /// What a <c>let</c> tells of the condition that it was made under: its value lies in <c>True</c> where that held and in <c>False</c> where not. So of
+    /// <c>let c = if i &lt; n then s[i] else 0</c> a <c>c</c> that is not 0 tells that <c>i &lt; n</c>, until one of the names in the condition is written.
+    /// </summary>
+    Dictionary<Variable, (Expr Condition, Range True, Range False)> tellings = [];
+    public void Tells(Variable v, Expr condition, Range yes, Range no) => tellings = new(tellings) { [v] = (condition, yes, no) };
+    public (Expr Condition, Range True, Range False)? Told(Variable v) => tellings.TryGetValue(v, out var told) ? told : null;
+
     public Flow Clone() {
-        var f = new Flow { Dead = Dead };
+        var f = new Flow { Dead = Dead, tellings = tellings };
         f.InDoubt.UnionWith(InDoubt);
         foreach (var (k, v) in ranges) {
             f.ranges.Add(k, v);
@@ -98,6 +106,7 @@ sealed partial class Flow {
         (f.Gains, f.Changed) = (Either(a.Gains, b.Gains), a.Changed);
         f.sums = a.sums.Where(s => b.sums.ContainsKey(s.Key)).ToDictionary(s => s.Key, s => BigInteger.Max(s.Value, b.sums[s.Key]));
         f.places = new(a.places.Where(p => b.places.TryGetValue(p.Key, out var other) && other == p.Value));
+        f.tellings = a.tellings == b.tellings ? a.tellings : new(a.tellings.Where(t => b.tellings.TryGetValue(t.Key, out var other) && ReferenceEquals(other.Condition, t.Value.Condition)));
         return f;
     }
 }
@@ -518,7 +527,7 @@ public sealed partial class Checker {
         Did(new KeptBody.Deed.Interned(text));
         if (!strings.TryGetValue(text, out var name)) {
             var bytes = System.Text.Encoding.UTF8.GetBytes(text);
-            name = $"{FunctionSymbol.Made}text{Digest.Of(bytes).ToString()[..16]}";
+            name = $"{TextName}{Digest.Of(bytes).ToString()[..16]}";
             strings.Add(text, name);
             module.Tables.Add(new Table(name, PType.Of(Kind.U8), bytes.Select(b => (UInt128)b).ToArray()));
         }
@@ -1290,7 +1299,7 @@ public sealed partial class Checker {
         // In a constant a member of a struct that is made there is what was written for it.
         if (where == Where.Constant && lane < 0 && Inside(pick) is { } written && IsConstant(written) && written.Type.Bare == type.Bare) return written;
         if (lane < 0 && type.IsText && from is Build && Inside(pick) is Build shown && rowTexts.ContainsKey(shown)) return shown;  // Not out of a sequence, whose steps it needs.
-        return (lane >= 0 ? pick with { Range = from.Range } : pick) is var made && type.Scalar is { IsFloat: false } && Inside(made) is { } part && part.Type == type ? made with { Range = part.Range } : made;
+        return (lane >= 0 && from.Type.Pir is not null ? pick with { Range = from.Range } : pick) is var made && type.Scalar is { IsFloat: false } && Inside(made) is { } part && part.Type == type ? made with { Range = part.Range } : made;
 
         // What a value that is built where it is read holds at this part: `shapes[k].at.y` has the range of the numbers written there.
         static Expr? Inside(Expr e) {
@@ -2968,6 +2977,9 @@ public sealed partial class Checker {
             case Apply { Op: UnaryOp.Not } n:
                 Narrow(n.A, !truth);
                 break;
+            case Read { Place: var p } when p.Type == Ty.Bool && IsWhole(p):
+                Tell(p.Root, Range.Exactly(truth ? 1 : 0));
+                break;
             case Sequence q:  // What runs first leaves the value as it is.
                 Narrow(q.Then, truth);
                 break;
@@ -3042,6 +3054,7 @@ public sealed partial class Checker {
         }
         if (Named(e) is { } p) {
             flow.Know(p, flow.Of(p).Meet(r));
+            if (IsWhole(p)) Tell(p.Root, flow.Of(p));
             // What is learned of a `let` that cannot change is learned of what it was made from, where that cannot have changed either or has not:
             // a store to the number that it was read from ends what is known of the two.
             if (IsWhole(p) && derived.TryGetValue(p.Root, out var made) && depth < MostDerived
@@ -3067,6 +3080,17 @@ public sealed partial class Checker {
             if (r.Low > a.Range.Low - b.Range.High) flow.Learn(y, more - plus + r.Low, x);
         }
     }
+
+    /// <summary>A `let` that is now known to lie in <paramref name="known"/> tells which way the condition went that it was made under.</summary>
+    void Tell(Variable v, Range known) {
+        if (telling == MostDerived || flow.Told(v) is not var (condition, yes, no) || known.IsEmpty) return;
+        telling++;
+        if (known.Meet(no).IsEmpty) Narrow(condition, true);
+        else if (known.Meet(yes).IsEmpty) Narrow(condition, false);
+        telling--;
+    }
+    /// <summary>How many conditions tell of each other at this point.</summary>
+    int telling;
 
     /// <summary>Records that a divisor producing a nonzero remainder has magnitude at least 2.</summary>
     void Nonzero(Expr d) {

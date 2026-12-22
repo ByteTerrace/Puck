@@ -13,6 +13,7 @@ static unsafe class Utf8Laws {
     const string Entered = """
         raw module Try
         import Arenas
+        import Lists
         import Utf8
         import Words
         // Writes what `decode` reads at each place, and returns where the first fault is, -1 for none and -2 if `valid` says something else.
@@ -35,7 +36,7 @@ static unsafe class Utf8Laws {
           let lexed = stack(Words.Scanned)
           if not Words.scan(source = view_from_pointer([u8], text, n), to = &lexed, from = &arena.source) { return -4 }
           var count: u32 in 0..=200 = 0
-          for one in lexed.told {
+          for one in Lists.used(of = &lexed.book.mistakes) {
             if one.code != .L005 and one.code != .L007 { continue }
             store(u32, out + 12 * count, one.start)
             store(u32, out + 12 * count + 4, one.end)
@@ -62,7 +63,7 @@ static unsafe class Utf8Laws {
     /// <summary>The first text about which the modules say something wrong, or null.</summary>
     static string? Wrong(int seed) {
         static Source Read(string path) => new(path, File.ReadAllText(Path.Combine(Paths.Root, "src", path)));
-        var made = new Session().Compile([new Source("try.puck", Entered), Read("std/text/utf8.puck"), .. Files.Complete(Read("compiler/words.puck")).Where(s => Path.GetFileName(s.Path) != "utf8.puck")], false);
+        var made = new Session().Compile([new Source("try.puck", Entered), .. new[] { "words", "near", "said" }.SelectMany(m => Files.Complete(Read($"compiler/{m}.puck"))).DistinctBy(s => Path.GetFileName(s.Path))], false);
         Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics.Take(5)));
         using var native = Native.Enter([made.Modules["Try"].Pir!, .. made.Modules.Values.Where(m => m.Name != "Try" && m.Pir is not null).Select(m => m.Pir!)], ["read", "told"]);
         var read = (delegate* unmanaged<byte*, long, uint*, long>)native.Entry("read");

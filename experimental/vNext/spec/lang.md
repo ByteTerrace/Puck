@@ -1240,8 +1240,8 @@ tick {
 ```
 
 An array is read where it lies, so `boats` is a read-only view of four elements. Both
-worlds declare the length, which bounds what crosses in a tick. The reading world keeps
-a second of its input, so a long array counts in its `cpu` [budget](budget.md). An array
+worlds declare the length, which bounds what crosses in a tick. The reading world holds
+it in its input, so a long array counts in its `cpu` [budget](budget.md). An array
 inside a struct cannot be exported. Make it a state field of its own.
 
 **Ask.** `export cast = Tide.cast` lets other worlds ask for a function that takes
@@ -1326,7 +1326,8 @@ tick {
 - It has state and [random sources](#random-numbers) of its own, and is saved with the world that asked. The same seed starts the same worlds.
 - `port floor from hall.floor` in `duel` reads the hall that started it. It cannot ask that hall: return what the hall needs to know.
 - A started world can start others. `duel` itself does not run, and a port without `new` cannot name it (`W015`).
-- A node has room for 120 worlds. If it is full, the question waits until one ends.
+- Memory and time decide how many worlds run at once, and a node has places for 4,096. If one of these runs out, the question
+  waits until a world ends.
 - A started world whose tick fails stops like any other. `waits` stays true, and your next edit lets it go on.
 
 What both worlds can count on:
@@ -1554,6 +1555,8 @@ lanes before comparing them.
 - `let s = v[0..n]` gives `length(s) <= n`. A slice retains a length
   bound for a constant start or two offsets from one name (`v[n - 8..n]`).
 - The limits of `clamp` may move together, as in `clamp(y, mid - 4, mid + 4)`.
+- A `let` made under a condition says later which way it went. After `let next = if at < n then s[at] else 0`, a `next` that is not 0 says
+  that `at < n`, as `last` does after `let last = at >= n`. That holds until a name in the condition may be written.
 - `wrap` and `sat` establish no relations. A `for` counter retains its
   original bounds only inside the loop.
 

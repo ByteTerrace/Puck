@@ -35,12 +35,15 @@ public sealed partial class Checker {
                 Help = f.Op == "count" ? "Put the test after `where`." : "Write the test in a block, as in `all(for d in depths { d > 0 })`.",
             }, Stand(f.Body.Span, ""));
         }
-        var (outer, ahead) = (folding, before);
+        // A check in the loop is a step of it, and does not go ahead of the loop to an `else` that stands around the query.
+        var (outer, own, around) = (folding, before, (ahead, failing, fallback, asked));
         (folding, before) = (f, null);
+        (ahead, failing, fallback) = (null, null, null);
         var statement = For(loop, current.Result);
         // What a loop leaves to come before it, as its end worked out once, comes before it here too.
         var first = before ?? [];
-        (folding, before) = (outer, ahead);
+        (folding, before) = (outer, own);
+        (ahead, failing, fallback, asked) = around;
         if (statement is null || f.Into is null) return UnknownValue;
         // The most steps: an answer cannot have more in it than that.
         var turns = Bounded(statement);
@@ -101,8 +104,8 @@ public sealed partial class Checker {
             Error("T006", f.Body.Span, new($"`{f.Op}` takes numbers, but the values are `{type}`") { Help = "Give it a number for each step." }, Stand(f.Body.Span, "{ 0 }"));
             return [];
         }
-        f.Into ??= new Variable($"{f.Op}{FunctionSymbol.Made}{f.Loop.Span.Start}", type, VariableKind.Local, f.Loop.Span) { Mutable = true };
-        if (f.Op is "min" or "max") f.Seen ??= new Variable($"seen{FunctionSymbol.Made}{f.Loop.Span.Start}", Ty.Bool, VariableKind.Local, f.Loop.Span) { Mutable = true };
+        f.Into ??= new Variable(Unwritten(f.Op, f.Loop), type, VariableKind.Local, f.Loop.Span) { Mutable = true };
+        if (f.Op is "min" or "max") f.Seen ??= new Variable(Unwritten("seen", f.Loop), Ty.Bool, VariableKind.Local, f.Loop.Span) { Mutable = true };
         if (value is not null) f.Each = f.Each is { } known ? known.Join(value.Range) : value.Range;
         Expr into = new Read(Whole(f.Into)) { Range = f.Into.Type.Domain };
         // `min` and `max` read the value twice, so it is worked out once.
@@ -189,7 +192,7 @@ public sealed partial class Checker {
         if (value.Type.IsUnknown) return null;
         v.Want ??= value.Type is Ty.Plain p ? p.Bare : value.Type;
         if (value.Type.Bare != v.Want.Bare) value = Fit(written, v.Want);
-        v.Into ??= new Variable($"match{FunctionSymbol.Made}{s.Span.Start}", v.Want, VariableKind.Local, s.Span) { Mutable = true };
+        v.Into ??= new Variable(Unwritten("match", s), v.Want, VariableKind.Local, s.Span) { Mutable = true };
         v.Each = v.Each is { } known ? known.Join(value.Range) : value.Range;
         return new Store(Whole(v.Into), value);
     }

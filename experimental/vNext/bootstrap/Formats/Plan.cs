@@ -421,7 +421,7 @@ public sealed record Plan(
 
     /// <summary>Validates structural invariants of the plan (code table, block layout, schedule, ports, exports, sorting, and migrations).</summary>
     public void Validate() {
-        Require.That(ArenaSize > 0 && ArenaSize % StateHash.BlockSize == 0, "PLN05", $"Arena size {ArenaSize} {(ArenaSize == 1 ? "byte" : "bytes")} must be a positive multiple of {StateHash.BlockSize} bytes. Compose the plan again.");
+        Require.That(ArenaSize > 0 && ArenaSize % StateHash.Line == 0, "PLN05", $"Arena size {ArenaSize} {(ArenaSize == 1 ? "byte" : "bytes")} must be a positive multiple of {StateHash.Line} bytes. Compose the plan again.");
         Require.That(Blocks.Count >= 1 && Blocks[0].Key == "_world" && Blocks[0].Code == Block.None &&
             Blocks[0].Offset == 0 && Blocks[0].Tick == Block.None && Blocks[0].Migrate == Block.None,
             "PLN05", "Block 0 must be `_world` at offset 0 with no code, tick, or migrate export. Compose the plan again.");

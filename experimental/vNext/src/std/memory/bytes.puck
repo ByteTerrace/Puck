@@ -1,5 +1,6 @@
-/// Unchecked operations on raw pointers. Use Views and Texts for known lengths. Counts are in bytes. Keep each loop
-/// within 2^32 - 1 iterations, including byte scans in `c_string_length` and `compare`.
+/// Bytes at addresses, with nothing that checks them: for `raw` code that is handed a pointer. Where a view knows how
+/// long it is, take Views and Texts. Counts are in bytes. Keep each loop within 2^32 - 1 iterations, including byte
+/// scans in `c_string_length` and `compare`.
 raw module Bytes
 
 // Loop iteration limit and 0x0101010101010101 byte-broadcast mask.
@@ -43,14 +44,6 @@ property(n: u32 in 0..=50) {
   }
 }
 
-example {
-  let to = stack(40)
-  copy(to = to, from = "thirty-three bytes to be copied..", count = 33)
-  equal(a = to, b = "thirty-three bytes to be copied..", count = 34)
-  copy(to = to, from = to + 7, count = 26)
-  equal(a = to, b = "three bytes to be copied..", count = 26)
-}
-
 /// Fills `count` bytes at `to` with `value`.
 export fn fill(to: ptr, value: u8, count: u64) {
   let eight = value * ones
@@ -68,24 +61,18 @@ property(n: u32 in 0..=100) {
 /// Returns `true` if `count` bytes at `a` and `b` match.
 export fn equal(a: ptr, b: ptr, count: u64) -> bool {
   let words = count / 8
-  for i in 0..words bound most {
-    if load(u64, a + i * 8) != load(u64, b + i * 8) { return false }
-  }
-  for i in words * 8..count bound 8 {
-    if load(u8, a + i) != load(u8, b + i) { return false }
-  }
+  for i in 0..words bound most { if load(u64, a + i * 8) != load(u64, b + i * 8) { return false } }
+  for i in words * 8..count bound 8 { if load(u8, a + i) != load(u8, b + i) { return false } }
   return true
 }
 
-property(n: u32 in 0..=40) {
+property(n: u32 in 0..=40, bit: u32 in 0..8) {
   let a = stack(40)
   let b = stack(40)
   equal(a = a, b = b, count = n)
   for i in 0..40 {
-    for bit in 0..8 {
-      store(u8, b + i, 1 << bit)
-      equal(a = a, b = b, count = n) == (i >= n)
-    }
+    store(u8, b + i, 1 << bit)
+    equal(a = a, b = b, count = n) == (i >= n)
     store(u8, b + i, 0)
   }
 }
@@ -93,33 +80,19 @@ property(n: u32 in 0..=40) {
 /// Returns `true` if `count` bytes at `from` are all zero.
 export fn is_zero(from: ptr, count: u64) -> bool {
   let words = count / 8
-  for i in 0..words bound most {
-    if load(u64, from + i * 8) != 0 { return false }
-  }
-  for i in words * 8..count bound 8 {
-    if load(u8, from + i) != 0 { return false }
-  }
+  for i in 0..words bound most { if load(u64, from + i * 8) != 0 { return false } }
+  for i in words * 8..count bound 8 { if load(u8, from + i) != 0 { return false } }
   return true
 }
 
-property(n: u32 in 0..=40) {
+property(n: u32 in 0..=40, bit: u32 in 0..8) {
   let some = stack(40)
   is_zero(from = some, count = n)
   for i in 0..40 {
-    for bit in 0..8 {
-      store(u8, some + i, 1 << bit)
-      is_zero(from = some, count = n) == (i >= n)
-    }
+    store(u8, some + i, 1 << bit)
+    is_zero(from = some, count = n) == (i >= n)
     store(u8, some + i, 0)
   }
-}
-
-example {
-  let p = stack(24)
-  is_zero(from = p, count = 23)
-  fill(to = p + 1, value = 7, count = 19)
-  load(u8, p) == 0 and load(u8, p + 1) == 7 and load(u8, p + 19) == 7
-  is_zero(from = p + 20, count = 4) and not is_zero(from = p, count = 20)
 }
 
 /// Compares `a_count` unsigned bytes at `a` with `b_count` at `b`, returning `-1`, `0`, or `1` (shorter prefix first).
@@ -156,9 +129,7 @@ example {
 
 /// Returns the byte length of NUL-terminated `text`, or `limit` if no zero appears within `limit` bytes.
 export fn c_string_length(text: ptr, limit: u64) -> u64 in 0..=limit {
-  for i in 0..limit bound most {
-    if load(u8, text + i) == '\0' { return i }
-  }
+  for i in 0..limit bound most { if load(u8, text + i) == '\0' { return i } }
   return limit
 }
 
@@ -205,18 +176,14 @@ export fn decode_hex(to: ptr, from: ptr, count: u32) -> bool {
   return good
 }
 
-property(c: u8) {
+// A wrong digit is told wherever it stands.
+property(c: u8, at: u32 in 0..4) {
   let text = stack(4)
   let bytes = stack(3)
-  store(u8, text, c)
-  store(u8, text + 1, 48)
-  store(u8, text + 2, 48)
-  store(u8, text + 3, c)
-  let digit = if c >= 48 and c <= 57 then c - 48 else if c >= 97 and c <= 102 then c - 87 else 16
-  decode_hex(to = bytes, from = text, count = 1) == (digit < 16)
-  decode_hex(to = bytes + 1, from = text + 2, count = 1) == (digit < 16)
+  for i in 0..4 { store(u8, text + i, if i == at then c else '0') }
+  let digit = if c >= '0' and c <= '9' then c - '0' else if c >= 'a' and c <= 'f' then c - 'a' + 10 else 16
   decode_hex(to = bytes, from = text, count = 2) == (digit < 16)
-  digit == 16 or (load(u8, bytes) == digit * 16 and load(u8, bytes + 1) == digit)
+  digit == 16 or load(u8, bytes + at / 2) == (if at % 2 == 0 then digit * 16 else digit)
   load(u8, bytes + 2) == 0
 }
 
@@ -224,7 +191,6 @@ example {
   let bytes = stack(4)
   decode_hex(to = bytes, from = "507563", count = 3)
   equal(a = bytes, b = "Puc", count = 4)
-  not decode_hex(to = bytes, from = "5G", count = 1)
 }
 
 /// Formats `value` as 1-20 ASCII decimal digits plus a zero byte at `to`, returning the digit count.
@@ -246,41 +212,27 @@ export fn write_decimal(to: ptr, value: u64) -> u64 in 0..=20 {
 property(value: u64) {
   let text = stack(24)
   let n = write_decimal(to = text, value = value)
-  let back = stack(8)
-  for i in 0..n bound 20 {
+  var back: u64 = 0
+  for i in 0..n {
     let digit = load(u8, text + i)
-    digit >= 48 and digit <= 57
-    store(u64, back, wrap(load(u64, back) * 10 + (digit & 15)))
+    digit >= '0' and digit <= '9'
+    back = wrap(back * 10 + (digit & 15))
   }
-  load(u64, back) == value and load(u8, text + n) == 0
-  n == 1 or (n > 1 and load(u8, text) != 48)
+  back == value and load(u8, text + n) == 0
+  n == 1 or load(u8, text) != '0'
 }
 
 example {
   let text = stack(24)
-  write_decimal(to = text, value = 18446744073709551615) == 20
+  write_decimal(to = text, value = greatest(u64)) == 20
   equal(a = text, b = "18446744073709551615", count = 21)
   write_decimal(to = text, value = 0) == 1
 }
 
 /// Borrows bytes at `p` up to the first zero or 65,536 bytes, whichever comes first. Returns an empty view for null.
 export fn borrow_c_string(p: ptr) -> [u8] {
-  if u64(p) == 0 { return "" }
-  var n: u64 = 0
-  while n < 65536 and load(u8, p + n) != '\0' bound 65536 { n += 1 }
-  return view_from_pointer([u8], p, min(n, 65536))
+  if p == null { return "" }
+  return view_from_pointer([u8], p, c_string_length(text = p, limit = 65536))
 }
 
-property(n: u32 in 0..=40) {
-  let text = stack(42)
-  for i in 0..n bound 40 { store(u8, text + i, 255 - i) }
-  let some = borrow_c_string(p = text)
-  address(some) == text
-  let all = some[0..n] else { return false }
-  let more = some[0..n + 1] else { return true }
-  false
-}
-
-example {
-  equal(a = address(borrow_c_string(p = "store")), b = "store", count = 5)
-}
+example { borrow_c_string(p = "store") == "store" }

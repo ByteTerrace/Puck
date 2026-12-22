@@ -28,8 +28,7 @@ public static partial class LocalPlayer {
         var zero = new string('0', 64);
         var manifest = Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {(Windows ? "win" : "linux")} {node.Hash} {n.Length}\n{string.Concat(worlds.OrderBy(w => w.Family, StringComparer.Ordinal).Select(w => $"world {w.Family} {w.Hash} {w.Encode().Length}\n"))}signer {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n");
         Put(manifest);
-        var bytes = (record with { Manifest = Digest.Of(manifest), Sequence = 1 }).Encode();
-        foreach (var file in InstallRecord.Files(root)) Files.Whole(file, bytes);
+        (record with { Manifest = Digest.Of(manifest), Sequence = 1 }).Write(root);
     }
 
     internal static byte[] Save(string root, Digest name) {
@@ -114,7 +113,10 @@ public static partial class LocalPlayer {
         var root = Directory.CreateDirectory(Path.Combine(output, "run", string.Join('+', families))).FullName;
         using var exclusive = Alone(string.Join("` and `", families), root);
         var exists = InstallRecord.Files(root).Any(File.Exists);
-        var record = exists ? InstallRecord.Of(root) : new InstallRecord();
+        var record = new InstallRecord();
+        try {
+            if (exists) record = InstallRecord.Of(root);
+        } catch (Refusal) when (fresh) { } // damaged, or of another version: --fresh replaces it
         Require.That(record.Channel == "test" && record.Server == "" && (record.Worlds.Count == 0 || record.Worlds.Where(w => !w.Of.Started).Select(w => w.Of.Family).Order(StringComparer.Ordinal).SequenceEqual(families)),
             "REL17", $"Directory `{root}` is not a local store for world `{string.Join("` and `", families)}`; choose another `--out` directory or pass `--fresh`");
         Require.That(record.Number < ulong.MaxValue, "REL17", "Install record sequence number is exhausted; start a new store directory with `--out`");

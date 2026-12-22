@@ -36,7 +36,8 @@ what the comparisons on the way to its loop leave it: after `n <= 8`, a loop to
 `n` turns at most 8 times. A loop that carries its exit test once for each way
 around is ended by those copies together. A function whose loop counts toward an
 end that the call does not say, and that may lie past 200, is priced at 100 and
-at 200 elements, and the board says what each takes. A data-ended loop, such as
+at 200 elements, and the board says what each takes. A function that
+[leaves a type open](lang.md#a-type-left-open) is priced for `u32`, as its line says: `Maps.get for u32 to u32`. A data-ended loop, such as
 Stein’s loop in `Integers.gcd`, has no iteration count without cases. The usual
 estimate charges one misprediction at its exit, and `puckc prices` prints the
 time per iteration (`a turn`) beside the call time. Foreign and indirect calls
@@ -170,15 +171,14 @@ For plan `B` composed against predecessors `P` ([migration programs](plan.md#6-m
 ```
 cpu need(B)      = max over A in P ∪ {none} of (arena(A) + last(A) + slots(A) + beside(A, B))
                  + arena(B) + last(B) + slots(B) + running(B)
-running(X)       = envs(X) + inputs(X)
+running(X)       = envs(X) + max TickInput(X)
 beside(A, B)     = running(A)                where running(A) < running(B)
                  = running(A) − running(B)   otherwise
-arena(X)         = X's arena size (multiple of 4096)
-last(X)          = arena(X) + arena(X) / 4096 × 16, the state after the last completed tick
+arena(X)         = X's arena size (multiple of 64)
+last(X)          = arena(X) + ⌈arena(X) / 4096⌉ × 16, the state after the last completed tick
                    and the digests of its pages                                        (spec/plan.md §4)
 slots(X)         = 64 + 3 × round(64 + round(P_X, 8) + P_X, 64)                      (spec/layout.md §10)
 envs(B)          = Σ over instance blocks of 40 + 8 × inputs                           (spec/abi.md §1)
-inputs(B)        = rate(B) × max TickInput(B)
 max TickInput(B) = 8 + 1 + 32 + 2 + 34 × (ports + asks) + 2 + Σ seats (4 + command size)
                  + 2 + Σ ports (14 + record size)
                  + 4 + Σ answers askers × (60 + question size)
@@ -186,7 +186,7 @@ max TickInput(B) = 8 + 1 + 32 + 2 + 34 × (ports + asks) + 2 + Σ seats (4 + com
 ```
 
 `P_X` is the present payload size. A ticks until the switch. B reuses
-A’s ring and environments if they fit. Otherwise both need space.
+A’s environments and input if they fit. Otherwise both need space.
 
 ## 4. The GPU need and the driver's check
 
@@ -200,6 +200,11 @@ The stub reserves `code` before mapping the node. Each new binding takes its ext
 The node reserves `worlds` and `scratch` by name, commits initial scratch pages and calls `host.seal`. Later reserves return 0.
 Prepare takes arena, slots and running storage from `worlds`, and indexes and layouts from `scratch`. It commits pages
 before acknowledging. Lack of space or commit failure gives `BUD04`, as does `host.map` status 101.
+Worlds share the code of a plan, its bytes and its layouts, which stay open while one of them runs it.
+
+The node has places for 4,096 worlds. The OS gives a page of its tables memory once a world stands there. So `worlds`, `scratch` and the
+time of an instant decide how many run, and a [question](input.md#a-question-that-starts-a-world) waits while one of them is used up.
+
 A world prepares its next plan only once its last one is reclaimed. While `max retiring` plans of the node wait for
 frames to release them, admission waits too, except that the worlds of one edit do not wait for each other. A
 scheduled switch can miss its deadline while waiting (`NOD15`).

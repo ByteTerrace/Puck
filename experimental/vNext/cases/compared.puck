@@ -1,0 +1,23 @@
+/// Structs that calls return, compared whole: each lane is what the call made, whatever the checker knows of it.
+module Compared
+
+struct Box { low: fixed64x2 high: i32x2 }
+
+fn around(center: fixed64x2, half: i32x2 in 0..100) -> Box {
+  return Box(low = center - 1, high = half + 1)
+}
+
+fn same(a: fixed64x2, b: i32x2 in 0..100, box: Box) -> bool { return around(center = a, half = b) == box }
+
+// A lane that is not 0 equals what it is, and not 0.
+example {
+  around(center = (3, 4), half = (5, 6)) == Box(low = (2, 3), high = (6, 7))
+  around(center = (3, 4), half = (5, 6)) != Box(low = (0, 0), high = (0, 0))
+  same(a = (3, 4), b = (5, 6), box = Box(low = (2, 3), high = (6, 7)))
+  not same(a = (3, 4), b = (5, 6), box = Box(low = (0, 0), high = (0, 0)))
+}
+
+property(a: fixed64x2 in -9..=9, b: i32x2 in 0..100) {
+  around(center = a, half = b) == Box(low = a - 1, high = b + 1)
+  around(center = a, half = b) != Box(low = a, high = b)
+}

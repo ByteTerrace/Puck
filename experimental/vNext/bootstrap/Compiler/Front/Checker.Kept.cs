@@ -118,6 +118,12 @@ public sealed partial class Checker {
         }
     }
 
+    /// <summary>
+    /// The name of a variable that <paramref name="s"/> needs and no program writes. It counts the place from where the function begins: a line
+    /// above the function would else rename the variable, and the body would no longer be the one that is kept.
+    /// </summary>
+    string Unwritten(string what, Syntax s) => $"{what}{FunctionSymbol.Made}{s.Span.Start - current.Syntax.Span.Start}";
+
     /// <summary>Whether the last recorded check found nothing to say.</summary>
     bool clean;
 

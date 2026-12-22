@@ -109,10 +109,9 @@ sources give. It also holds that the tree gives the text back, that every mistak
 has words and lies in the text, and that formatting a file of this tree, or any
 formatted text a second time, changes nothing.
 
-A mistake comes from Puck as a code, a span, the number of its message and two
-numbers for it (`Words.Diag`). Its words and edits stand in
-[told_words.puck](../../src/compiler/told_words.puck) and [told_grammar.puck](../../src/compiler/told_grammar.puck),
-which write them into [Said](../../src/compiler/said.puck).
+A mistake comes from Puck as a `Said.Mistake`: a code, a span, and where its words and
+edits lie. The words stand where the mistake is found, as one text with places for what is
+known only there, and [Said](../../src/compiler/said.puck) writes them out.
 
 ## What a program uses
 

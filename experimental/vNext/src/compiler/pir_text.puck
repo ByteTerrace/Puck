@@ -1,10 +1,16 @@
 /// The text form of PIR (`spec/pir.md` §3): `read` fills the tables of Pir from it, and `write` prints them in the one
 /// canonical way. A module that `write` printed reads back as the same tables, and prints as the same text.
 ///
+/// Each part of the text is described once, by a function that goes over it either way. It takes what the tables say of
+/// the part. To write, it puts that into the text. To read, it takes no notice of it and returns what the text says. So
+/// a part that may be missing is asked for with `has`, which is told whether to write it and says whether it is there.
+///
 /// The reader takes one pass and keeps no stack: a region knows the step that it belongs to and the region around that.
-/// It looks at the form of the text, the names of values and how many results a step has. Whether the types of a step
-/// agree is a question for the verifier.
+/// At the first mistake it moves to the end of the text, where nothing more stands, and so nobody has to ask after each
+/// part whether it was there. It looks at the form of the text, the names of values and how many results a step has.
+/// Whether the types of a step agree is a question for the verifier.
 module PirText
+import Arenas
 import Kinds
 import Lists
 import Literals
@@ -34,977 +40,843 @@ export enum Wanted: u8 {
 /// A mistake in the text: what is wanted, and the byte where something else stands.
 export struct Fault { at: u32 wanted: Wanted }
 
-// What the text of a step is made of, after its name.
-enum Form: u8 {
-  none = 0             // nothing
-  one = 1              // %a
-  two = 2              // %a, %b
-  three = 3            // %a, %b, %c
-  four = 4             // %a, %b, %c, %d
-  typed = 5            // T, %a
-  constant = 6
-  shade = 7
-  hash = 8
-  prove = 9
-  vector = 10
-  extract = 11
-  insert = 12
-  load = 13
-  store = 14
-  atomic = 15
-  offset = 16
-  push = 17
-  lookup = 18
-  address = 19
-  stack = 20
-  index = 21
-  call = 22
-  call_pointer = 23
-  split = 24
-  branch = 25
-  loop = 26
-  values = 27          // %a, %b, …
-  table = 28           // n, %a, %b, %c
+// What the text of a step has behind its name: a letter for each part, in the order in which they stand. Every other
+// sign of the form stands in the text as it is.
+enum Part: u8 {
+  value = 'v'          // %a
+  values = 'V'         // %a, %b, … with one at least
+  some = 'S'           // the same behind a space, or nothing
+  arguments = 'A'      // (%a, %b, …)
+  seed = 'f'           // from %a, or nothing
+  condition = 'w'      // while %a, or nothing
+  other = 'o'          // , %a or nothing
+  type = 't'           // the type of the result
+  types = 'T'          // -> (T, T, …), a type for each result, or nothing where there is none
+  number = 'n'         // a number of 32 bits
+  byte = 'b'
+  size = 'z'           // a number of 31 bits
+  constant = 'c'       // a number of the type, or one for each lane in parentheses
+  range = 'r'          // 0, 7 and , nonzero
+  distances = 'd'      // past 2 of [open0, 4] and more of these
+  room = 'h'           // 32 buffer 4, behind the type of an address
+  times = 'x'          // holds 8 by %a
+  symbol = '@'
+  block = 'B'          // the name of a push block
+  member = 'M'         // that of a member
+  element = 'e'        // 12 or of [open0, 4]
+  fillers = 'F'        // with call @f, type u32 carried(%a) shared(%b)
+  convention = 'C'     // win64 variadic
+  answers = 'a'        // guessed or mostly
+  loop = 'L'           // a loop from its counter to where its body begins
 }
 
 // Which type the result of a step has.
 enum Gives: u8 {
   nothing = 0          // there is no result
-  said = 1             // the text says it, for each result
-  first = 2            // that of the first operand
-  second = 3           // that of the second
-  both = 4             // that of the two, of which a single number stands for every lane
-  lane = 5             // that of a lane of the first
-  truth = 6
-  half_word = 7        // u32
-  word = 8             // u64
-  double = 9           // u128
-  wide = 10            // u128, or i128 for two of i64
-  quad = 11            // u32x4
-  sums = 12            // u64x4
-  root = 13            // that of the operand, or i64 for a u128
-  pointer = 14
-  carried = 15         // a u64 and a bool
+  said = 1             // the text says it
+  listed = 2           // the text says it for each result, of which there can be any number
+  first = 3            // that of the first operand
+  second = 4           // that of the second
+  both = 5             // that of the two, of which a single number stands for every lane
+  lane = 6             // that of a lane of the first
+  truth = 7
+  half_word = 8        // u32
+  word = 9             // u64
+  double = 10          // u128
+  wide = 11            // u128, or i128 for two of i64
+  quad = 12            // u32x4
+  sums = 13            // u64x4
+  root = 14            // that of the operand, or i64 for a u128
+  pointer = 15
+  carried = 16         // a u64 and a bool
 }
 
-struct Spelling { text: [u8] op: Pir.Op form: Form gives: Gives }
+positional struct Spelling { text: [u8] op: Pir.Op form: [u8] gives: Gives }
 
 // Every step by its name in the text, in the order of `Pir.Op`.
-const spellings = [
-  Spelling(text = "const", op = .constant, form = .constant, gives = .said),
-  Spelling(text = "add", op = .add, form = .two, gives = .both),
-  Spelling(text = "sub", op = .subtract, form = .two, gives = .both),
-  Spelling(text = "mul", op = .multiply, form = .two, gives = .both),
-  Spelling(text = "div", op = .divide, form = .two, gives = .both),
-  Spelling(text = "rem", op = .remainder, form = .two, gives = .both),
-  Spelling(text = "min", op = .least, form = .two, gives = .both),
-  Spelling(text = "max", op = .greatest, form = .two, gives = .both),
-  Spelling(text = "and", op = .bits_and, form = .two, gives = .both),
-  Spelling(text = "or", op = .bits_or, form = .two, gives = .both),
-  Spelling(text = "xor", op = .bits_xor, form = .two, gives = .both),
-  Spelling(text = "shl", op = .shift_left, form = .two, gives = .both),
-  Spelling(text = "shr", op = .shift_right, form = .two, gives = .both),
-  Spelling(text = "rotl", op = .rotate_left, form = .two, gives = .both),
-  Spelling(text = "rotr", op = .rotate_right, form = .two, gives = .both),
-  Spelling(text = "mul.wide", op = .multiply_wide, form = .two, gives = .wide),
-  Spelling(text = "clmul", op = .multiply_carryless, form = .two, gives = .double),
-  Spelling(text = "add.carry", op = .add_carry, form = .three, gives = .carried),
-  Spelling(text = "sub.borrow", op = .subtract_borrow, form = .three, gives = .carried),
-  Spelling(text = "bits.deposit", op = .deposit, form = .two, gives = .first),
-  Spelling(text = "bits.extract", op = .gather, form = .two, gives = .first),
-  Spelling(text = "bits.table", op = .table, form = .table, gives = .first),
-  Spelling(text = "lanes.eq", op = .lanes_equal, form = .two, gives = .first),
-  Spelling(text = "lanes.blend", op = .lanes_blend, form = .three, gives = .second),
-  Spelling(text = "lanes.sum", op = .lanes_sum, form = .one, gives = .sums),
-  Spelling(text = "lanes.bits", op = .lanes_bits, form = .one, gives = .half_word),
-  Spelling(text = "lanes.least", op = .lanes_least, form = .one, gives = .lane),
-  Spelling(text = "disjoint", op = .disjoint, form = .four, gives = .truth),
-  Spelling(text = "crc32", op = .checksum, form = .two, gives = .half_word),
-  Spelling(text = "neg", op = .negate, form = .one, gives = .first),
-  Spelling(text = "abs", op = .absolute, form = .one, gives = .first),
-  Spelling(text = "sqrt", op = .root, form = .one, gives = .root),
-  Spelling(text = "isqrt", op = .whole_root, form = .one, gives = .first),
-  Spelling(text = "not", op = .complement, form = .one, gives = .first),
-  Spelling(text = "bswap", op = .swap_bytes, form = .one, gives = .first),
-  Spelling(text = "popcount", op = .count_ones, form = .one, gives = .first),
-  Spelling(text = "lzcnt", op = .leading_zeros, form = .one, gives = .first),
-  Spelling(text = "tzcnt", op = .trailing_zeros, form = .one, gives = .first),
-  Spelling(text = "direction", op = .direction, form = .one, gives = .first),
-  Spelling(text = "sha256.rnds2", op = .sha_rounds, form = .three, gives = .quad),
-  Spelling(text = "sha256.msg1", op = .sha_first, form = .two, gives = .quad),
-  Spelling(text = "sha256.msg2", op = .sha_second, form = .two, gives = .quad),
-  Spelling(text = "xcr0", op = .enabled_state, form = .none, gives = .word),
-  Spelling(text = "cpuid", op = .processor, form = .two, gives = .quad),
-  Spelling(text = "eq", op = .equal, form = .two, gives = .truth),
-  Spelling(text = "ne", op = .unequal, form = .two, gives = .truth),
-  Spelling(text = "lt", op = .less, form = .two, gives = .truth),
-  Spelling(text = "le", op = .at_most, form = .two, gives = .truth),
-  Spelling(text = "gt", op = .greater, form = .two, gives = .truth),
-  Spelling(text = "ge", op = .at_least, form = .two, gives = .truth),
-  Spelling(text = "hash", op = .hash_values, form = .hash, gives = .word),
-  Spelling(text = "select", op = .select, form = .three, gives = .second),
-  Spelling(text = "clamp", op = .clamp, form = .three, gives = .first),
-  Spelling(text = "shade.sqrt", op = .shade_root, form = .shade, gives = .said),
-  Spelling(text = "shade.sin", op = .shade_sine, form = .shade, gives = .said),
-  Spelling(text = "shade.cos", op = .shade_cosine, form = .shade, gives = .said),
-  Spelling(text = "shade.atan2", op = .shade_angle, form = .shade, gives = .said),
-  Spelling(text = "shade.pow", op = .shade_power, form = .shade, gives = .said),
-  Spelling(text = "shade.exp", op = .shade_exponential, form = .shade, gives = .said),
-  Spelling(text = "shade.fract", op = .shade_fraction, form = .shade, gives = .said),
-  Spelling(text = "shade.smoothstep", op = .shade_smoothstep, form = .shade, gives = .said),
-  Spelling(text = "shade.floor", op = .shade_floor, form = .shade, gives = .said),
-  Spelling(text = "shade.nearest", op = .shade_nearest, form = .shade, gives = .said),
-  Spelling(text = "convert", op = .convert, form = .typed, gives = .said),
-  Spelling(text = "round", op = .round, form = .typed, gives = .said),
-  Spelling(text = "floor", op = .floor, form = .typed, gives = .said),
-  Spelling(text = "narrow", op = .narrow, form = .typed, gives = .said),
-  Spelling(text = "wrap", op = .wrap, form = .typed, gives = .said),
-  Spelling(text = "raw", op = .raw, form = .typed, gives = .said),
-  Spelling(text = "prove", op = .prove, form = .prove, gives = .first),
-  Spelling(text = "vec", op = .vector, form = .vector, gives = .said),
-  Spelling(text = "extract", op = .extract, form = .extract, gives = .lane),
-  Spelling(text = "insert", op = .insert, form = .insert, gives = .first),
-  Spelling(text = "load", op = .load, form = .load, gives = .said),
-  Spelling(text = "store", op = .store, form = .store, gives = .nothing),
-  Spelling(text = "atomic.exchange", op = .exchange, form = .atomic, gives = .said),
-  Spelling(text = "atomic.add", op = .exchange_add, form = .atomic, gives = .said),
-  Spelling(text = "atomic.swap_if", op = .exchange_if, form = .atomic, gives = .said),
-  Spelling(text = "offset", op = .offset, form = .offset, gives = .pointer),
-  Spelling(text = "push", op = .push, form = .push, gives = .said),
-  Spelling(text = "discard", op = .discard, form = .none, gives = .nothing),
-  Spelling(text = "shown", op = .shown, form = .one, gives = .half_word),
-  Spelling(text = "computed", op = .computed, form = .typed, gives = .said),
-  Spelling(text = "lookup", op = .lookup, form = .lookup, gives = .said),
-  Spelling(text = "address", op = .address, form = .address, gives = .pointer),
-  Spelling(text = "stack", op = .stack, form = .stack, gives = .pointer),
-  Spelling(text = "index", op = .index, form = .index, gives = .pointer),
-  Spelling(text = "call", op = .call, form = .call, gives = .said),
-  Spelling(text = "callptr", op = .call_pointer, form = .call_pointer, gives = .said),
-  Spelling(text = "split", op = .split, form = .split, gives = .half_word),
-  Spelling(text = "if", op = .branch, form = .branch, gives = .said),
-  Spelling(text = "loop", op = .loop, form = .loop, gives = .said),
-  Spelling(text = "fault", op = .fault, form = .one, gives = .nothing),
-  Spelling(text = "yield", op = .yield, form = .values, gives = .nothing),
-  Spelling(text = "next", op = .next, form = .values, gives = .nothing),
-  Spelling(text = "return", op = .leave, form = .values, gives = .nothing)
+const spellings: [Spelling] = [
+  ("const", .constant, " t c", .said),
+  ("add", .add, " v, v", .both),
+  ("sub", .subtract, " v, v", .both),
+  ("mul", .multiply, " v, v", .both),
+  ("div", .divide, " v, v", .both),
+  ("rem", .remainder, " v, v", .both),
+  ("min", .least, " v, v", .both),
+  ("max", .greatest, " v, v", .both),
+  ("and", .bits_and, " v, v", .both),
+  ("or", .bits_or, " v, v", .both),
+  ("xor", .bits_xor, " v, v", .both),
+  ("shl", .shift_left, " v, v", .both),
+  ("shr", .shift_right, " v, v", .both),
+  ("rotl", .rotate_left, " v, v", .both),
+  ("rotr", .rotate_right, " v, v", .both),
+  ("mul.wide", .multiply_wide, " v, v", .wide),
+  ("clmul", .multiply_carryless, " v, v", .double),
+  ("add.carry", .add_carry, " v, v, v", .carried),
+  ("sub.borrow", .subtract_borrow, " v, v, v", .carried),
+  ("bits.deposit", .deposit, " v, v", .first),
+  ("bits.extract", .gather, " v, v", .first),
+  ("bits.table", .table, " b, v, v, v", .first),
+  ("lanes.eq", .lanes_equal, " v, v", .first),
+  ("lanes.blend", .lanes_blend, " v, v, v", .second),
+  ("lanes.sum", .lanes_sum, " v", .sums),
+  ("lanes.bits", .lanes_bits, " v", .half_word),
+  ("lanes.least", .lanes_least, " v", .lane),
+  ("disjoint", .disjoint, " v, v, v, v", .truth),
+  ("crc32", .checksum, " v, v", .half_word),
+  ("neg", .negate, " v", .first),
+  ("abs", .absolute, " v", .first),
+  ("sqrt", .root, " v", .root),
+  ("isqrt", .whole_root, " v", .first),
+  ("not", .complement, " v", .first),
+  ("bswap", .swap_bytes, " v", .first),
+  ("popcount", .count_ones, " v", .first),
+  ("lzcnt", .leading_zeros, " v", .first),
+  ("tzcnt", .trailing_zeros, " v", .first),
+  ("direction", .direction, " v", .first),
+  ("sha256.rnds2", .sha_rounds, " v, v, v", .quad),
+  ("sha256.msg1", .sha_first, " v, v", .quad),
+  ("sha256.msg2", .sha_second, " v, v", .quad),
+  ("xcr0", .enabled_state, "", .word),
+  ("cpuid", .processor, " v, v", .quad),
+  ("eq", .equal, " v, v", .truth),
+  ("ne", .unequal, " v, v", .truth),
+  ("lt", .less, " v, v", .truth),
+  ("le", .at_most, " v, v", .truth),
+  ("gt", .greater, " v, v", .truth),
+  ("ge", .at_least, " v, v", .truth),
+  ("hash", .hash_values, " Vf", .word),
+  ("select", .select, " v, v, v", .second),
+  ("clamp", .clamp, " v, v, v", .first),
+  ("shade sqrt", .shade_root, " : t V", .said),
+  ("shade sin", .shade_sine, " : t V", .said),
+  ("shade cos", .shade_cosine, " : t V", .said),
+  ("shade atan2", .shade_angle, " : t V", .said),
+  ("shade pow", .shade_power, " : t V", .said),
+  ("shade exp", .shade_exponential, " : t V", .said),
+  ("shade fract", .shade_fraction, " : t V", .said),
+  ("shade smoothstep", .shade_smoothstep, " : t V", .said),
+  ("shade floor", .shade_floor, " : t V", .said),
+  ("shade nearest", .shade_nearest, " : t V", .said),
+  ("convert", .convert, " t, v", .said),
+  ("round", .round, " t, v", .said),
+  ("floor", .floor, " t, v", .said),
+  ("narrow", .narrow, " t, v", .said),
+  ("wrap", .wrap, " t, v", .said),
+  ("raw", .raw, " t, v", .said),
+  ("prove", .prove, " v, r", .first),
+  ("vec", .vector, " t, V", .said),
+  ("extract", .extract, " v, b", .lane),
+  ("insert", .insert, " v, b, v", .first),
+  ("load", .load, " th, v + nd", .said),
+  ("store", .store, " v, v + nd", .nothing),
+  ("atomic.exchange", .exchange, " t, v + n, v", .said),
+  ("atomic.add", .exchange_add, " t, v + n, v", .said),
+  ("atomic.swap_if", .exchange_if, " t, v + n, v, v", .said),
+  ("offset", .offset, " v + ndx", .pointer),
+  ("push", .push, " B.M : t", .said),
+  ("discard", .discard, "", .nothing),
+  ("shown", .shown, " v", .half_word),
+  ("computed", .computed, " t, v", .said),
+  ("lookup", .lookup, " t, @, v", .said),
+  ("address", .address, " @", .pointer),
+  ("stack", .stack, " zo", .pointer),
+  ("index", .index, " v, v, e", .pointer),
+  ("call", .call, " @AFT", .listed),
+  ("callptr", .call_pointer, " C vAT", .listed),
+  ("split", .split, " @, v, v, z", .half_word),
+  ("if", .branch, "a vT", .listed),
+  ("loop", .loop, "LT", .listed),
+  ("fault", .fault, " v", .nothing),
+  ("yield", .yield, "S", .nothing),
+  ("next", .next, "Sw", .nothing),
+  ("return", .leave, "S", .nothing)
 ]
 
 // Whether each row of `spellings` stands at the place that its operation numbers, from 1.
 example { all(for k in 0..length(spellings) { u8(spellings[k].op) == k + 1 }) }
 
 /// The word for `op` in the text.
-export positional fn word(op: Pir.Op) -> [u8] {
+export positional fn word_of(op: Pir.Op) -> [u8] {
   let spelling = spellings[u8(op) - 1] else { return "" }
   return spelling.text
 }
 
 // Words that stand for the variants of an enum of Pir, by their numbers there.
 enum List: u8 { effect = 0 convention = 1 stage = 2 }
-struct Named { list: List text: [u8] number: u8 }
+positional struct Named { list: List text: [u8] number: u8 }
 
-const names = [
-  Named(list = .effect, text = "pure", number = 0),
-  Named(list = .effect, text = "sim", number = 1),
-  Named(list = .effect, text = "floats", number = 2),
-  Named(list = .effect, text = "present", number = 3),
-  Named(list = .effect, text = "node", number = 7),
-  Named(list = .effect, text = "gpu", number = 10),
-  Named(list = .convention, text = "puck", number = 0),
-  Named(list = .convention, text = "win64", number = 1),
-  Named(list = .convention, text = "sysv", number = 2),
-  Named(list = .convention, text = "c", number = 3),
-  Named(list = .stage, text = "vertex", number = 1),
-  Named(list = .stage, text = "fragment", number = 2),
-  Named(list = .stage, text = "compute", number = 3)
+const names: [Named] = [
+  (.effect, "pure", 0),
+  (.effect, "sim", 1),
+  (.effect, "floats", 2),
+  (.effect, "present", 3),
+  (.effect, "node", 7),
+  (.effect, "gpu", 10),
+  (.convention, "puck", 0),
+  (.convention, "win64", 1),
+  (.convention, "sysv", 2),
+  (.convention, "c", 3),
+  (.stage, "vertex", 1),
+  (.stage, "fragment", 2),
+  (.stage, "compute", 3)
 ]
 
-// ---- reading
-
-enum Token: u8 { end = 0 word = 1 value = 2 symbol = 3 number = 4 text = 5 sign = 6 unknown = 7 }
-
-// What the reader keeps: where it is in the text, the token there, and what it needs of the function that it reads.
-struct Reader {
+// What goes over the text of a module, to write it or to read it.
+struct Scribe {
+  is_writing: bool
+  module: Pir.Module
+  function: Pir.Function   // the function under way, whose rows the numbers in it count from
+  region: u32              // its region under way
+  depth: u32               // how many regions lie around that, with it
+  operand: u32             // the next row of the module's `operands`
+  out: Texts.Writer
+  // What follows is for reading.
   source: [u8]
-  token: Token
-  at: u32              // where the token begins
-  next: u32            // where it ends
+  at: u32                  // the first byte that is still to be read, and no space
   fault: Fault
-  names: Maps.Index    // the values of the function by the hash of their names, with some of functions before it
-  order: u64           // how many functions came before it, which its hashes begin from
-  function: Pir.Function
-  region: u32          // the region that is being read
+  from: Memory.Source
+  names: Maps.Index        // the values of the function by the hash of their names, with some of functions before it
+  order: u64               // how many functions came before it, which its hashes begin from
   waiting: Lists.List(u32)       // the parts, so far, of the shapes that are being read, one inside the other
 }
 
-positional fn is_letter(c: u8) -> bool { return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_' }
+// ---- words, names and numbers
+
 positional fn is_digit(c: u8) -> bool { return c >= '0' and c <= '9' }
+positional fn is_word(c: u8) -> bool {
+  return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_' or is_digit(c)
+}
+positional fn is_name(c: u8) -> bool { return is_word(c) or c == '.' or c == '\'' }
+positional fn is_space(c: u8) -> bool { return c == ' ' or c == '\n' or c == '\r' or c == '\t' }
+
+positional fn put(s: &Scribe, text: [u8]) { Texts.write(w = &s.out, text = text) }
 
 // The byte at `at`, or 0 behind the end.
-positional fn byte(r: &Reader, at: u32) -> u8 { return r.source[at] else 0 }
+positional fn byte(s: &Scribe, at: u32) -> u8 { return s.source[at] else 0 }
 
-// Moves on to the next token.
-positional fn advance(r: &Reader) {
-  let n = u32(min(length(r.source), greatest(u32) - 1))
-  var at = min(r.next, n)
-  while at < n bound greatest(u32) {
-    let c = byte(&r, at)
-    if c == '#' {
-      while at < n bound greatest(u32) {
-        if byte(&r, at) == '\n' { break }
-        at += 1
-      }
-    } else if c != ' ' and c != '\n' and c != '\r' and c != '\t' {
-      break
-    } else {
-      at += 1
+// Where the bytes from `at` on end that `goes` takes.
+fn past(s: &Scribe, at: u32, goes: fn(c: u8) -> bool) -> u32 {
+  let text = s.source
+  for i in u64(at)..length(text) { if not goes(c = text[i]) { return i } }
+  return max(at, length(text))
+}
+
+// The bytes from here up to `end`.
+positional fn till(s: &Scribe, end: u32) -> [u8] { return s.source[s.at..end] else "" }
+
+// Moves to `at`, and on past the spaces and comments there.
+positional fn go(s: &Scribe, at: u32) {
+  s.at = past(s = &s, at = at, goes = is_space)
+  while byte(&s, s.at) == '#' bound greatest(u32) {
+    let line = past(s = &s, at = s.at, goes = (c) { c != '\n' })
+    s.at = past(s = &s, at = line, goes = is_space)
+  }
+}
+
+// Notes the first mistake, and moves to the end, where nothing more stands.
+positional fn miss(s: &Scribe, wanted: Wanted) {
+  if s.fault.wanted != .nothing { return }
+  s.fault = Fault(at = s.at, wanted = wanted)
+  s.at = length(s.source)
+}
+
+// Goes over `text`, some words and signs that may be missing: `there` says whether to write them. Returns whether they
+// are there, which the first of them decides.
+positional fn has(s: &Scribe, text: [u8], there: bool) -> bool {
+  if s.is_writing {
+    if there { put(&s, text) }
+    return there
+  }
+  let start = s.at
+  var at = start
+  for i in 0..length(text) {
+    let c = text[i]
+    if c <= ' ' { continue }
+    // Letters stand in one word with letters, and signs in one sign with signs.
+    let next = text[i + 1] else ' '
+    let goes_on = next > ' ' and is_name(next) == is_name(c)
+    let after = byte(&s, wrap(at + 1))
+    if byte(&s, at) != c or (not goes_on and is_word(c) and is_name(after)) {
+      if s.at != start { miss(&s, .word) }
+      return false
+    }
+    at = wrap(at + 1)
+    if not goes_on {
+      go(&s, at)
+      at = s.at
     }
   }
-  r.at = at
-  if at >= n {
-    r.token = .end
-    r.next = n
-    return
-  }
-  let c = byte(&r, at)
-  let after = byte(&r, wrap(at + 1))
-  at += 1
-  if c == '%' or c == '@' {
-    r.token = if c == '%' then .value else .symbol
-    while at < n bound greatest(u32) {
-      let d = byte(&r, at)
-      if not is_letter(d) and not is_digit(d) and d != '.' and d != '\'' { break }
-      at += 1
-    }
-  } else if is_digit(c) or (c == '-' and (is_digit(after) or after == 'i')) {
-    r.token = .number
-    while at < n bound greatest(u32) {
-      let d = byte(&r, at)
-      let before = byte(&r, wrap(at - 1))
-      let sign = (d == '+' or d == '-') and (before == 'e' or before == 'E')
-      if not is_digit(d) and d != '.' and not sign and not is_letter(d) { break }
-      at += 1
-    }
-  } else if is_letter(c) {
-    r.token = .word
-    while at < n bound greatest(u32) {
-      let d = byte(&r, at)
-      if not is_letter(d) and not is_digit(d) { break }
-      at += 1
-    }
-  } else if c == '"' {
-    r.token = .unknown
-    while at < n bound greatest(u32) {
-      let d = byte(&r, at)
-      if d == '\n' { break }
-      at += 1
-      if d == '"' {
-        r.token = .text
-        break
-      }
-    }
-  } else {
-    r.token = .sign
-    if c == '-' and after == '>' { at = min(at + 1, n) }
-    if c == '.' and after == '.' { at = min(at + 2, n) }
-  }
-  r.next = at
-}
-
-// The bytes of the token, without what marks its kind.
-positional fn said(r: &Reader) -> [u8] {
-  let skip: u32 = if r.token == .value or r.token == .symbol or r.token == .text then 1 else 0
-  let last: u32 = if r.token == .text then 1 else 0
-  let part = r.source[u64(r.at) + skip..u64(r.next) - last] else { return "" }
-  return part
-}
-
-// Notes the first mistake. Returns `false`.
-positional fn miss(r: &Reader, wanted: Wanted) -> bool {
-  if r.fault.wanted == .nothing { r.fault = Fault(at = r.at, wanted = wanted) }
-  return false
-}
-
-// Whether the word or sign `text` stands here.
-positional fn sees(r: &Reader, text: [u8]) -> bool {
-  return (r.token == .word or r.token == .sign) and said(&r) == text
-}
-
-positional fn accept(r: &Reader, text: [u8]) -> bool {
-  if not sees(&r, text) { return false }
-  advance(&r)
   return true
 }
 
-positional fn expect(r: &Reader, text: [u8]) -> bool { return accept(&r, text) or miss(&r, .word) }
+// Goes over `text`, which stands here in every module.
+positional fn says(s: &Scribe, text: [u8]) { if not has(&s, text, true) { miss(&s, .word) } }
 
-// Reads a whole number from `low` to `high`.
-positional fn whole(r: &Reader, low: i64, high: i64) -> i64? {
-  if r.token == .number {
-    if let bits = Literals.read(text = said(&r), kind = .i64) {
-      let n: i64 = wrap(bits)
-      if n >= low and n <= high {
-        advance(&r)
-        return n
-      }
-    }
+// Whether `sign` begins what stands here. `there` says it where that is to be written.
+positional fn sees(s: &Scribe, sign: u8, there: bool) -> bool {
+  return if s.is_writing then there else byte(&s, s.at) == sign
+}
+
+// Reads a number of `kind`, or a word that stands for one.
+positional fn scan(s: &Scribe, kind: Kinds.Kind) -> u128? {
+  var before: u8 = 'e'             // A sign begins the number or its exponent.
+  let end = past(s = &s, at = s.at, goes = (c) {
+    let fits = is_word(c) or c == '.' or ((c == '-' or c == '+') and (before == 'e' or before == 'E'))
+    before = c
+    fits
+  })
+  let bits = Literals.read(text = till(&s, end), kind = kind) else { return none }
+  go(&s, end)
+  return bits
+}
+
+// Goes over the number of `kind` that has the bits `bits`.
+positional fn literal(s: &Scribe, kind: Kinds.Kind, bits: u128) -> u128 {
+  if s.is_writing {
+    Literals.write(w = &s.out, bits = bits, kind = kind)
+    return bits
   }
-  let _ = miss(&r, .number)
-  return none
+  if let read = scan(&s, kind) { return read }
+  miss(&s, .literal)
+  return 0
 }
 
-positional fn small(r: &Reader) -> u32? {
-  let n = whole(&r, 0, greatest(u32)) else { return none }
-  return u32(clamp(n, 0, greatest(u32)))
-}
-
-// Reads a name that begins as `token` does, as a symbol of the module.
-positional fn symbol(m: &Pir.Module, r: &Reader, token: Token, from: &Memory.Source) -> u32? {
-  if r.token != token {
-    let _ = miss(&r, .name)
-    return none
+// Goes over a whole number from `low` to `high`.
+positional fn whole(s: &Scribe, value: T, low: T, high: T) -> T where T in u32, u64, i64 {
+  if s.is_writing {
+    if value < 0 { put(&s, "-") }
+    Texts.write_u64(w = &s.out, value = abs(i128(value)))
+    return value
   }
-  let number = Pir.symbol(of = &m, name = said(&r), from = &from) else {
-    let _ = miss(&r, .room)
-    return none
+  let start = s.at
+  if let bits = scan(&s, .i128) {
+    let n: i128 = wrap(bits)
+    if n >= low and n <= high { return T(n) }
   }
-  advance(&r)
-  return number
+  s.at = start
+  miss(&s, .number)
+  return low
 }
 
-// Reads one of the words of `list`.
-positional fn one_of(r: &Reader, list: List) -> u8? {
-  if r.token == .word {
-    let word = said(&r)
-    for i in 0..length(names) {
-      if names[i].list == list and names[i].text == word {
-        advance(&r)
-        return names[i].number
-      }
-    }
+positional fn number(s: &Scribe, value: T) -> T where T in u32, u64 { return whole(&s, value, 0, greatest(T)) }
+
+// Goes over a number behind `text`.
+positional fn number_after(s: &Scribe, text: [u8], value: T) -> T where T in u32, u64 {
+  says(&s, text)
+  return number(&s, value)
+}
+
+// Goes over `sign`, which is one byte or none, and the text of the symbol `number`, whose bytes `goes` takes.
+fn symbol_of(s: &Scribe, number: u32, sign: [u8], goes: fn(c: u8) -> bool) -> u32 {
+  if s.is_writing {
+    put(&s, sign)
+    put(&s, Pir.text(of = &s.module, symbol = number))
+    return number
   }
-  let _ = miss(&r, .effect)
-  return none
+  let first = wrap(s.at + u32(length(sign) & 1))
+  if (s.source[s.at..first] else "") != sign { miss(&s, .name) }
+  let end = past(s = &s, at = first, goes = goes)
+  let made = Pir.symbol(of = &s.module, name = (s.source[first..end] else ""), from = &s.from) else {
+    miss(&s, .room)
+    return 0
+  }
+  go(&s, end)
+  return made
 }
 
-positional fn effect(r: &Reader) -> Pir.Effect? {
-  let n = one_of(&r, .effect) else { return none }
-  return Pir.Effect(n)
+positional fn symbol(s: &Scribe, number: u32) -> u32 {
+  return symbol_of(s = &s, number = number, sign = "@", goes = is_name)
 }
 
-positional fn convention(r: &Reader) -> Pir.Convention? {
-  let n = one_of(&r, .convention) else { return none }
-  return Pir.Convention(n)
+positional fn word(s: &Scribe, number: u32) -> u32 {
+  let first = byte(&s, s.at)
+  if not s.is_writing and (is_digit(first) or not is_word(first)) { miss(&s, .name) }
+  return symbol_of(s = &s, number = number, sign = "", goes = is_word)
+}
+
+positional fn quoted(s: &Scribe, number: u32) -> u32 {
+  let made = symbol_of(s = &s, number = number, sign = "\"", goes = (c) { c != '"' and c != '\n' })
+  says(&s, "\"")
+  return made
+}
+
+// Goes over the word of `list` that stands for `number`.
+positional fn one_of(s: &Scribe, list: List, number: u8) -> u8 {
+  for k in 0..length(names) {
+    let it = names[k]
+    if it.list == list and has(&s, it.text, it.number == number) { return it.number }
+  }
+  miss(&s, .effect)
+  return 0
+}
+
+positional fn effect(s: &Scribe, of: Pir.Effect) -> Pir.Effect {
+  return Pir.Effect(one_of(&s, .effect, u8(of))) else .pure
+}
+
+positional fn convention(s: &Scribe, of: Pir.Convention) -> Pir.Convention {
+  return Pir.Convention(one_of(&s, .convention, u8(of))) else .puck
 }
 
 // The type that `text` names, or `none`.
 positional fn type_named(text: [u8]) -> Pir.Type? {
   let n = length(text)
-  if let kind = Kinds.named(text = text) {
-    if kind == .open or Kinds.bytes(of = kind) > 16 { return none }
-    return Pir.single(kind = kind)
+  if n > 4 and text[0..4] == "open" {
+    let number = Literals.read(text = text[4..], kind = .u16) else { return none }
+    return Pir.Type(kind = .open, lanes = 1, open = u16(number & 0xFFFF))
   }
-  if n > 4 and n <= 9 {
-    if text[0..4] == "open" {
-      let number = Literals.read(text = text[4..], kind = .u16) else { return none }
-      return Pir.Type(kind = .open, lanes = 1, open = u16(number & 0xFFFF))
+  // `x` and a number stand behind the kind of a vector.
+  var end = n
+  for i in 0..n {
+    if text[i] == 'x' and is_digit((text[i + 1] else 0)) {
+      end = i
+      break
     }
   }
-  if n < 4 { return none }
-  // `x` and one digit behind the kind, or two.
-  let digits: u64 in 1..=2 = if text[n - 2] == 'x' then 1 else 2
-  if text[n - digits - 1] != 'x' { return none }
-  let lanes = Literals.read(text = text[n - digits..], kind = .u8) else { return none }
-  let kind = Kinds.named(text = text[0..n - digits - 1]) else { return none }
-  let full = Kinds.sort(of = kind) == .unsigned and lanes * Kinds.bytes(of = kind) == 32 and lanes > 4
-  if kind == .open or kind == .ptr or Kinds.bytes(of = kind) > 16 { return none }
-  if (lanes < 2 or lanes > 4) and not full { return none }
+  let kind = Kinds.named(text = text[0..end]) else { return none }
+  let bytes = Kinds.bytes(of = kind)
+  if kind == .open or bytes > 16 { return none }
+  if end == n { return Pir.single(kind = kind) }
+  let lanes = Literals.read(text = text[end + 1..], kind = .u8) else { return none }
+  let full = Kinds.sort(of = kind) == .unsigned and lanes * bytes == 32
+  if kind == .ptr or lanes < 2 or (lanes > 4 and not full) { return none }
   return Pir.vector(kind = kind, lanes = u8(lanes & 0xFF))
 }
 
-positional fn type(r: &Reader) -> Pir.Type? {
-  if r.token == .word {
-    if let t = type_named(said(&r)) {
-      advance(&r)
-      return t
+positional fn type(s: &Scribe, of: Pir.Type) -> Pir.Type {
+  if s.is_writing {
+    put(&s, Kinds.name(of = of.kind))
+    if of.lanes > 1 { put(&s, "x") }
+    if of.kind == .open or of.lanes > 1 {
+      Texts.write_u64(w = &s.out, value = if of.kind == .open then u64(of.open) else u64(of.lanes))
     }
+    return of
   }
-  let _ = miss(&r, .type)
-  return none
+  let end = past(s = &s, at = s.at, goes = is_word)
+  let read = type_named(till(&s, end)) else {
+    miss(&s, .type)
+    return Pir.Type()
+  }
+  go(&s, end)
+  return read
 }
 
-// Reads types in parentheses to the end of the module's `types`.
-positional fn types(m: &Pir.Module, r: &Reader, from: &Memory.Source) -> Pir.Span? {
-  let first = m.types.count
-  if not expect(&r, "(") { return none }
-  for k in 0..greatest(u32) {
-    if accept(&r, ")") { break }
-    if k > 0 and not expect(&r, ",") { return none }
-    let t = type(&r) else { return none }
-    if not Rooms.push(to = &m.types, item = t, from = &from) {
-      let _ = miss(&r, .room)
-      return none
-    }
-  }
-  return Pir.since(count = m.types.count, at = first)
+// ---- rows
+
+// Puts `item`, which was read, at the end of `to`.
+positional fn keep(s: &Scribe, to: &Lists.List(T), item: T) where T in zeroed {
+  if not s.is_writing and not Rooms.push(to = &to, item = item, from = &s.from) { miss(&s, .room) }
 }
 
-// Reads a shape: `u32`, `[open0, 4]` or `{open0, u32}`, which may say its least alignment.
-positional fn shape(m: &Pir.Module, r: &Reader, from: &Memory.Source) -> u32? depth 64 bound 1048576 {
-  let nothing = Pir.Type(kind = .none, lanes = 0, open = 0)
-  let empty = Pir.Span(at = 0, count = 0)
-  var made = Pir.Shape(type = nothing, each = 0, count = 0, parts = empty, align = 0)
-  let first = r.waiting.count
-  if accept(&r, "[") {
-    made.each = shape(&m, &r, &from) else { return none }
-    if not expect(&r, ",") { return none }
-    made.count = small(&r) else { return none }
-    if not expect(&r, "]") { return none }
-  } else if accept(&r, "{") {
-    for k in 0..greatest(u32) {
-      if accept(&r, "}") { break }
-      if k > 0 and not expect(&r, ",") { return none }
-      let part = shape(&m, &r, &from) else { return none }
-      if not Rooms.push(to = &r.waiting, item = part, from = &from) {
-        let _ = miss(&r, .room)
-        return none
+// The number that the next row of a table gets in a function whose rows `span` has, where `count` rows are there.
+positional fn next(count: u32, span: Pir.Span) -> u32 { return sat(count - span.at) }
+
+// Row `number` of the function whose rows `span` has, or `empty` where it is yet to be read.
+positional fn row(of: &Lists.List(T), span: Pir.Span, number: u32, empty: T) -> T where T in any {
+  return Lists.get(of = &of, index = wrap(span.at + number)) else empty
+}
+
+positional fn value_at(s: &Scribe, number: u32) -> Pir.Value {
+  return row(&s.module.values, s.function.values, number, Pir.Value())
+}
+positional fn region_at(s: &Scribe, number: u32) -> Pir.Region {
+  return row(&s.module.regions, s.function.regions, number, Pir.Region())
+}
+positional fn step_at(s: &Scribe, number: u32) -> Pir.Step {
+  return row(&s.module.steps, s.function.steps, number, Pir.Step())
+}
+
+// The rows of a part of the text: `span`, or none yet where they are to be read, at the end of a table that has `count`
+// rows of which `own` belong to the function.
+positional fn begun(s: &Scribe, span: Pir.Span, count: u32, own: Pir.Span) -> Pir.Span {
+  return if s.is_writing then span else Pir.Span(at = next(count, own))
+}
+
+// Goes over one thing or more with commas between them, by `do`, which gets the row of each. They begin where `span`
+// does, and it says how many are to be written. Returns their rows.
+fn several(s: &Scribe, span: Pir.Span, do: fn(at: u32)) -> Pir.Span {
+  for n in 1..greatest(u32) {
+    do(at = wrap(span.at + n - 1))
+    if not has(&s, ", ", n < span.count) { return Pir.Span(at = span.at, count = n) }
+  }
+  return span
+}
+
+// Goes over a list behind its parenthesis: any number of things, as `several` does, and the parenthesis at its end.
+fn list(s: &Scribe, span: Pir.Span, do: fn(at: u32)) -> Pir.Span {
+  if has(&s, ")", span.count == 0) { return Pir.Span(at = span.at) }
+  let made = several(s = &s, span = span, do = do)
+  says(&s, ")")
+  return made
+}
+
+positional fn type_row(s: &Scribe, at: u32) {
+  keep(&s, &s.module.types, type(&s, (Lists.get(of = &s.module.types, index = at) else Pir.Type())))
+}
+
+positional fn types(s: &Scribe, span: Pir.Span) -> Pir.Span {
+  let all = begun(&s, span, s.module.types.count, Pir.Span())
+  return list(s = &s, span = all, do = (at) { type_row(&s, at) })
+}
+
+// Goes over a shape: `u32`, `[open0, 4]` or `{open0, u32}`, which may say its least alignment.
+positional fn shape(s: &Scribe, number: u32) -> u32 depth 64 bound 1048576 {
+  var made = if s.is_writing then (Lists.get(of = &s.module.shapes, index = number) else Pir.Shape()) else Pir.Shape()
+  let first = s.waiting.count
+  if has(&s, "[", made.each != 0) {
+    made.each = shape(&s, made.each) else {
+      miss(&s, .type)
+      return 0
+    }
+    made.count = number_after(&s, ", ", made.count)
+    says(&s, "]")
+  } else if has(&s, "{", made.type.kind == .none) {
+    if not has(&s, "}", made.parts.count == 0) {
+      for k in 0..greatest(u32) {
+        let part = if s.is_writing then row(&s.module.parts, made.parts, k, 0) else 0
+        let own = shape(&s, part) else {
+          miss(&s, .type)
+          return 0
+        }
+        keep(&s, &s.waiting, own)
+        if not has(&s, ", ", k + 1 < made.parts.count) { break }
       }
+      says(&s, "}")
     }
-    made.align = 1
-    if accept(&r, "align") { made.align = small(&r) else { return none } }
+    made.align = if has(&s, " align ", made.align > 1) then number(&s, made.align) else 1
   } else {
-    made.type = type(&r) else { return none }
+    made.type = type(&s, made.type)
   }
-  let parts = r.waiting.items[first..r.waiting.count] else { return none }
-  let number = Pir.shape(of = &m, like = made, parts = parts, from = &from) else {
-    let _ = miss(&r, .room)
-    return none
+  if s.is_writing { return number }
+  let parts = s.waiting.items[first..s.waiting.count] else { return 0 }
+  let kept = Pir.shape(of = &s.module, like = made, parts = parts, from = &s.from) else {
+    miss(&s, .room)
+    return 0
   }
-  r.waiting.count = first
-  return number
+  s.waiting.count = first
+  return kept
 }
 
-positional fn binding(m: &Pir.Module, r: &Reader, from: &Memory.Source) -> Pir.Binding? {
-  var b = Pir.Binding(name = 0, number = 0, numbered = false)
-  if r.token != .symbol { return b }
-  b.name = symbol(&m, &r, .symbol, &from) else { return none }
-  if accept(&r, "(") {
-    b.numbered = true
-    b.number = small(&r) else { return none }
-    if not expect(&r, ")") { return none }
-  }
-  return b
+positional fn binding(s: &Scribe, of: Pir.Binding) -> Pir.Binding {
+  if not sees(&s, '@', of.name != 0) { return of }
+  says(&s, " ")
+  let name = symbol(&s, of.name)
+  if not has(&s, "(", of.numbered) { return Pir.Binding(name = name) }
+  let made = Pir.Binding(name = name, number = number(&s, of.number), numbered = true)
+  says(&s, ")")
+  return made
+}
+
+// Goes over the bytes that can be read behind an address, where the text says how many.
+positional fn holds(s: &Scribe, bytes: u32) -> u32 {
+  if not (if s.is_writing then bytes > 0 else is_digit(byte(&s, s.at))) { return 0 }
+  says(&s, " ")
+  return number(&s, bytes)
 }
 
 // ---- the values of a function
 
-positional fn name_of(m: &Pir.Module, r: &Reader, number: u32) -> [u8] {
-  let value = Lists.get(of = &m.values, index = number) else { return "" }
-  let first = r.function.names.at + value.name.at
-  let part = m.names.items[first..first + value.name.count] else { return "" }
-  return part
+positional fn name_of(s: &Scribe, number: u32) -> [u8] {
+  let span = value_at(&s, number).name
+  let own = Pir.Span(at = wrap(s.function.names.at + span.at), count = span.count)
+  return Pir.rows(of = s.module.names.items, span = own) else ""
 }
 
-// The value of this function with the name that stands here, or `none`.
-positional fn known(m: &Pir.Module, r: &Reader) -> u32? {
-  let name = said(&r)
-  let first = r.function.values.at
+// The value of this function that has the name `name`, or `nowhere`.
+positional fn known(s: &Scribe, name: [u8]) -> u32 {
+  let first = s.function.values.at
   let found = Maps.find(
-    of = &r.names,
-    hash = Maps.hash_text_from(text = name, seed = r.order),
-    same = (number) { number >= first and name_of(&m, &r, number) == name },
+    of = &s.names,
+    hash = Maps.hash_text_from(text = name, seed = s.order),
+    same = (number) { number >= first and name_of(&s, sat(number - first)) == name },
   ) else {
-    return none
+    return Pir.nowhere
   }
   return sat(found - first)
 }
 
-// Defines a value with the name that stands here, by the step `step` or as a parameter of the region `region`.
-positional fn define(m: &Pir.Module, r: &Reader, type: Pir.Type, step: u32, region: u32, from: &Memory.Source) -> bool {
-  if r.token != .value { return miss(&r, .name) }
-  if known(&m, &r) != none { return miss(&r, .fresh) }
-  let name = said(&r)
-  let number = m.values.count
-  let span = Pir.Span(at = sat(m.names.count - r.function.names.at), count = u32(length(name))) else {
-    return miss(&r, .room)
-  }
-  let value = Pir.Value(type = type, name = span, step = step, region = region)
-  if number > Maps.most
-      or not Rooms.push_all(to = &m.names, items = name, from = &from)
-      or not Rooms.push(to = &m.values, item = value, from = &from) {
-    return miss(&r, .room)
-  }
-  let hash = Maps.hash_text_from(text = name, seed = r.order)
-  if not Rooms.put_number(into = &r.names, hash = hash, number = number, from = &from) { return miss(&r, .room) }
-  advance(&r)
-  return true
-}
-
-positional fn region_at(m: &Pir.Module, r: &Reader, number: u32) -> Pir.Region? {
-  let at = r.function.regions.at + number
-  if at >= m.regions.count { return none }
-  let region = m.regions.items[at] else { return none }
-  return region
-}
-
-positional fn step_at(m: &Pir.Module, r: &Reader, number: u32) -> Pir.Step? {
-  let at = r.function.steps.at + number
-  if at >= m.steps.count { return none }
-  let step = m.steps.items[at] else { return none }
-  return step
-}
-
-// Whether the value `number` is defined where the reader stands: its region is not over, and the step that gives it is.
-positional fn is_there(m: &Pir.Module, r: &Reader, number: u32) -> bool {
-  let value = m.values.items[r.function.values.at + number] else { return false }
-  let region = region_at(&m, &r, value.region) else { return false }
-  if region.end != 0 { return false }
+// Whether value `number` is defined where the reader stands: its region is not over, and the step that gives it is.
+positional fn is_there(s: &Scribe, number: u32) -> bool {
+  let value = value_at(&s, number)
+  if number == Pir.nowhere or region_at(&s, value.region).end != 0 { return false }
   if value.step == Pir.nowhere { return true }
-  let step = step_at(&m, &r, value.step) else { return false }
-  if step.region == 0 { return true }
-  let last = region_at(&m, &r, if step.other != 0 then step.other else step.region) else { return false }
-  return last.end != 0
+  let step = step_at(&s, value.step)
+  return step.op != .nothing and (step.region == 0 or region_at(&s, max(step.region, step.other)).end != 0)
 }
 
-// Reads a value and puts it behind the operands of the step.
-positional fn use(m: &Pir.Module, r: &Reader, from: &Memory.Source) -> bool {
-  if r.token != .value { return miss(&r, .value) }
-  let number = known(&m, &r) else { return miss(&r, .value) }
-  if not is_there(&m, &r, number) { return miss(&r, .value) }
-  if not Rooms.push(to = &m.operands, item = number, from = &from) { return miss(&r, .room) }
-  advance(&r)
-  return true
+// The name of the value that stands here behind its `%`, or "" for none.
+positional fn name_here(s: &Scribe) -> [u8] {
+  if byte(&s, s.at) != '%' { return "" }
+  let first = wrap(s.at + 1)
+  return s.source[first..past(s = &s, at = first, goes = is_name)] else ""
 }
 
-// Reads `count` values with commas between them.
-positional fn use_all(m: &Pir.Module, r: &Reader, count: u32, from: &Memory.Source) -> bool {
-  for k in 0..count {
-    if k > 0 and not expect(&r, ",") { return false }
-    if not use(&m, &r, &from) { return false }
+// Goes over the name of value `number`, which is defined on the way here.
+positional fn value(s: &Scribe, number: u32) -> u32 {
+  if s.is_writing {
+    put(&s, "%")
+    put(&s, name_of(&s, number))
+    return number
   }
-  return true
+  let name = name_here(&s)
+  let found = known(&s, name)
+  if not is_there(&s, found) { miss(&s, .value) }
+  go(&s, wrap(s.at + length(name) + 1))
+  return found
 }
 
-// Reads values in parentheses, and returns how many there are.
-positional fn use_list(m: &Pir.Module, r: &Reader, from: &Memory.Source) -> u32? {
-  let first = m.operands.count
-  if not expect(&r, "(") { return none }
-  for k in 0..greatest(u32) {
-    if accept(&r, ")") { break }
-    if k > 0 and not expect(&r, ",") { return none }
-    if not use(&m, &r, &from) { return none }
+// Goes over the name of value `number`, which gets it here: from the step `step`, or as a parameter of `region`.
+positional fn define(s: &Scribe, number: u32, step: u32, region: u32) {
+  if s.is_writing {
+    let _ = value(&s, number)
+    return
   }
-  return sat(m.operands.count - first)
-}
-
-// The type of operand `k` of a step whose operands begin at `first`.
-positional fn type_of(m: &Pir.Module, r: &Reader, first: u32, k: u32) -> Pir.Type {
-  let nothing = Pir.Type(kind = .none, lanes = 0, open = 0)
-  let number = m.operands.items[first + k] else { return nothing }
-  let value = m.values.items[r.function.values.at + number] else { return nothing }
-  return value.type
-}
-
-// Reads the number of a lane of `type`, and puts its bits behind the module's `numbers`.
-positional fn literal(m: &Pir.Module, r: &Reader, type: Pir.Type, from: &Memory.Source) -> bool {
-  if r.token != .number and r.token != .word { return miss(&r, .literal) }
-  let bits = Literals.read(text = said(&r), kind = type.kind) else { return miss(&r, .literal) }
-  if not Rooms.push(to = &m.numbers, item = bits, from = &from) { return miss(&r, .room) }
-  advance(&r)
-  return true
-}
-
-// Reads `past 2 of [open0, 4]`, any number of times.
-positional fn distances(m: &Pir.Module, r: &Reader, from: &Memory.Source) -> bool {
-  for _ in 0..greatest(u32) {
-    if not accept(&r, "past") { break }
-    let part = accept(&r, "part")
-    let nth = small(&r) else { return false }
-    if not expect(&r, "of") { return false }
-    let of = shape(&m, &r, &from) else { return false }
-    let distance = Pir.Distance(shape = of, nth = nth, part = part)
-    if not Rooms.push(to = &m.distances, item = distance, from = &from) { return miss(&r, .room) }
+  let name = name_here(&s)
+  if name == "" { miss(&s, .name) }
+  if known(&s, name) != Pir.nowhere { miss(&s, .fresh) }
+  let place = s.module.values.count
+  let span = Pir.Span(at = next(s.module.names.count, s.function.names), count = u32(length(name))) else { return }
+  let hash = Maps.hash_text_from(text = name, seed = s.order)
+  keep(&s, &s.module.values, Pir.Value(name = span, step = step, region = region))
+  if place > Maps.most
+      or not Rooms.push_all(to = &s.module.names, items = name, from = &s.from)
+      or not Rooms.put_number(into = &s.names, hash = hash, number = place, from = &s.from) {
+    miss(&s, .room)
   }
-  return true
+  go(&s, wrap(s.at + length(name) + 1))
 }
 
-// Reads `+ 8` and what comes on top of it.
-positional fn displacement(m: &Pir.Module, r: &Reader, step: &Pir.Step, from: &Memory.Source) -> bool {
-  if not expect(&r, "+") { return false }
-  step.number = whole(&r, least(i32), greatest(i32)) else { return false }
-  let first = m.distances.count
-  if not distances(&m, &r, &from) { return false }
-  let base = r.function.distances.at
-  step.extra = Pir.Span(at = sat(first - base), count = sat(m.distances.count - first))
-  return true
+positional fn set_type(s: &Scribe, number: u32, type: Pir.Type) {
+  var value = value_at(&s, number)
+  value.type = type
+  let at = wrap(s.function.values.at + number)
+  if not Lists.set(of = &s.module.values, index = at, item = value) { miss(&s, .results) }
 }
 
-// Gives result `k` of `step` its type.
-positional fn set_type(m: &Pir.Module, r: &Reader, step: Pir.Step, k: u32, type: Pir.Type) -> bool {
-  let at = r.function.values.at + step.results.at + k
-  if k >= step.results.count or at >= m.values.count { return miss(&r, .results) }
-  m.values.items[at].type = type else { return miss(&r, .results) }
-  return true
-}
+// Goes over the type of value `number`.
+positional fn typed(s: &Scribe, number: u32) { set_type(&s, number, type(&s, value_at(&s, number).type)) }
 
-// Reads `-> (u32, u32)`, a type for each result of `step`, or nothing where it has none.
-positional fn result_types(m: &Pir.Module, r: &Reader, step: Pir.Step) -> bool {
-  if not accept(&r, "->") { return step.results.count == 0 or miss(&r, .results) }
-  if not expect(&r, "(") { return false }
-  var count: u32 = 0
-  for k in 0..greatest(u32) {
-    if accept(&r, ")") { break }
-    if k > 0 and not expect(&r, ",") { return false }
-    let t = type(&r) else { return false }
-    if not set_type(&m, &r, step, k, t) { return false }
-    count = k + 1
+// Goes over a type for each result of `step`, or nothing where it has none.
+positional fn result_types(s: &Scribe, step: Pir.Step) {
+  var made = Pir.Span(at = step.results.at)
+  if has(&s, " -> (", step.results.count > 0) {
+    made = list(s = &s, span = step.results, do = (at) { typed(&s, at) })
   }
-  return count == step.results.count or miss(&r, .results)
+  if made != step.results { miss(&s, .results) }
 }
 
-// Reads what a call hands over: `with call @f, type u32 carried(%a) shared(%b)`.
-positional fn fillers(m: &Pir.Module, r: &Reader, step: &Pir.Step, from: &Memory.Source) -> bool {
-  if not accept(&r, "with") { return true }
-  let first = m.fillers.count
-  for _ in 0..greatest(u32) {
-    var filler = Pir.Filler(symbol = 0, shape = 0)
-    if accept(&r, "type") {
-      filler.shape = shape(&m, &r, &from) else { return false }
-    } else {
-      if not expect(&r, "call") { return false }
-      filler.symbol = symbol(&m, &r, .symbol, &from) else { return false }
-    }
-    if not Rooms.push(to = &m.fillers, item = filler, from = &from) { return miss(&r, .room) }
-    if not accept(&r, ",") { break }
-  }
-  step.extra = Pir.Span(at = sat(first - r.function.fillers.at), count = sat(m.fillers.count - first))
-  if not expect(&r, "carried") { return false }
-  step.carried = use_list(&m, &r, &from) else { return false }
-  if not expect(&r, "shared") { return false }
-  step.shared = use_list(&m, &r, &from) else { return false }
+// ---- steps
+
+// Goes over the next value that the step reads.
+positional fn use(s: &Scribe) {
+  let number = Lists.get(of = &s.module.operands, index = s.operand) else 0
+  keep(&s, &s.module.operands, value(&s, number))
+  s.operand = wrap(s.operand + 1)
+}
+
+positional fn values(s: &Scribe, count: u32) {
+  let _ = several(s = &s, span = Pir.Span(count = count), do = (_) { use(&s) })
+}
+
+// The type of the value that row `at` of the module's `operands` names.
+positional fn operand_type(s: &Scribe, at: u32) -> Pir.Type {
+  return value_at(&s, (Lists.get(of = &s.module.operands, index = at) else 0)).type
+}
+
+// Goes over a list of `count` values behind `text`, and returns how many there are.
+positional fn handed(s: &Scribe, text: [u8], count: u32) -> u32 {
+  says(&s, text)
+  return list(s = &s, span = Pir.Span(count = count), do = (_) { use(&s) }).count
+}
+
+// Goes over `text`, which says `trait` of the step. Returns whether it stands there.
+positional fn marks(s: &Scribe, step: &Pir.Step, text: [u8], trait: Pir.Traits) -> bool {
+  if not has(&s, text, step.traits & trait != .none) { return false }
+  step.traits = step.traits | trait
   return true
 }
 
-// Begins a region of the step `owner`, and returns its number.
-positional fn open_region(m: &Pir.Module, r: &Reader, owner: u32, from: &Memory.Source) -> u32? {
-  let number = sat(m.regions.count - r.function.regions.at)
-  let region = Pir.Region(
-    params = Pir.Span(at = sat(m.values.count - r.function.values.at), count = 0),
-    first = 0,
-    end = 0,
-    owner = owner,
-    parent = r.region,
-  )
-  if not Rooms.push(to = &m.regions, item = region, from = &from) {
-    let _ = miss(&r, .room)
-    return none
-  }
-  return number
+// Goes over a name and the type and first value that it has in a loop, whose region is `region`.
+positional fn carried(s: &Scribe, number: u32, region: u32) {
+  define(&s, number, Pir.nowhere, region)
+  says(&s, ": ")
+  typed(&s, number)
+  says(&s, " = ")
+  use(&s)
 }
 
-// Has the steps of the region `number` begin here.
-positional fn enter(m: &Pir.Module, r: &Reader, number: u32) -> bool {
-  if not expect(&r, "{") { return false }
-  let region = &m.regions.items[r.function.regions.at + number] else { return miss(&r, .room) }
-  region.first = sat(m.steps.count - r.function.steps.at)
-  r.region = number
-  return true
-}
-
-// Reads a `loop` from its counter to where its body begins. Its region is open while the first values are read, but
+// Goes over a loop from its counter to where its body begins. Its region is open while the first values are read, but
 // they stand outside of it.
-positional fn read_loop(m: &Pir.Module, r: &Reader, step: &Pir.Step, own: u32, from: &Memory.Source) -> bool {
-  let region = open_region(&m, &r, own, &from) else { return false }
-  step.region = region
-  let first = m.values.count
-  if r.token == .value {
+positional fn loop_head(s: &Scribe, step: &Pir.Step, own: u32) {
+  step.region = begin_region(&s, step.region, own)
+  let region = step.region
+  let params = region_at(&s, region).params
+  let is_indexed = sees(&s, '%', step.traits & .indexed != .none)
+  if is_indexed {
     step.traits = step.traits | .indexed
-    if not define(&m, &r, Pir.single(kind = .u32), Pir.nowhere, region, &from) { return false }
+    says(&s, " ")
+    define(&s, params.at, Pir.nowhere, region)
+    set_type(&s, params.at, Pir.single(kind = .u32))
   }
-  if accept(&r, "unbounded") {
+  if has(&s, " unbounded", step.number == 0) {
     step.traits = step.traits | .ends
   } else {
-    if not expect(&r, "bound") { return false }
-    step.number = whole(&r, 0, greatest(i64)) else { return false }
-    if accept(&r, "ends") { step.traits = step.traits | .ends }
+    says(&s, " bound ")
+    step.number = whole(&s, step.number, 0, greatest(i64))
+    let _ = marks(&s, &step, " ends", .ends)
   }
-  if accept(&r, "carry") {
-    if not expect(&r, "(") { return false }
-    for k in 0..greatest(u32) {
-      if accept(&r, ")") { break }
-      if k > 0 and not expect(&r, ",") { return false }
-      let place = m.values.count
-      if not define(&m, &r, Pir.single(kind = .none), Pir.nowhere, region, &from) or not expect(&r, ":") {
-        return false
-      }
-      m.values.items[place].type = type(&r) else { return false }
-      if not expect(&r, "=") or not use(&m, &r, &from) { return false }
-    }
+  let counters: u32 = if is_indexed then 1 else 0
+  let rest = Pir.Span(at = wrap(params.at + counters), count = wrap(params.count - counters))
+  if has(&s, " carry(", params.count > counters) {
+    let _ = list(s = &s, span = rest, do = (at) { carried(&s, at, region) })
   }
-  let made = &m.regions.items[r.function.regions.at + region] else { return miss(&r, .room) }
-  made.params.count = sat(m.values.count - first)
-  return result_types(&m, &r, step)
 }
 
-// Reads what stands behind the name of a step.
-positional fn read_form(
-  m: &Pir.Module,
-  r: &Reader,
-  step: &Pir.Step,
-  own: u32,
-  form: Form,
-  from: &Memory.Source,
-) -> bool {
-  let first = m.operands.count
-  match form {
-    none { return true }
-    one { return use(&m, &r, &from) }
-    two { return use_all(&m, &r, 2, &from) }
-    three { return use_all(&m, &r, 3, &from) }
-    four { return use_all(&m, &r, 4, &from) }
-    typed {
-      let t = type(&r) else { return false }
-      return set_type(&m, &r, step, 0, t) and expect(&r, ",") and use(&m, &r, &from)
+// Goes over what a call hands over.
+positional fn fillers(s: &Scribe, step: &Pir.Step) {
+  if not has(&s, " with ", step.extra.count > 0) { return }
+  let own = s.function.fillers
+  let all = begun(&s, step.extra, s.module.fillers.count, own)
+  step.extra = several(s = &s, span = all, do = (at) {
+    var filler = row(&s.module.fillers, own, at, Pir.Filler())
+    if has(&s, "type ", filler.shape != 0) {
+      filler.shape = shape(&s, filler.shape) else 0
+    } else {
+      says(&s, "call ")
+      filler.symbol = symbol(&s, filler.symbol)
     }
-    constant {
-      let t = type(&r) else { return false }
-      if not set_type(&m, &r, step, 0, t) { return false }
-      step.extra = Pir.Span(at = sat(m.numbers.count - r.function.numbers.at), count = t.lanes)
-      if t.lanes == 1 { return literal(&m, &r, t, &from) }
-      if not expect(&r, "(") { return false }
-      for k in 0..t.lanes {
-        if k > 0 and not expect(&r, ",") { return false }
-        if not literal(&m, &r, Pir.lane(of = t), &from) { return false }
+    keep(&s, &s.module.fillers, filler)
+  })
+  step.carried = handed(&s, " carried(", step.carried)
+  step.shared = handed(&s, " shared(", step.shared)
+}
+
+// Goes over the lengths that hang on types left open, on top of a number of bytes.
+positional fn distances(s: &Scribe, step: &Pir.Step) {
+  let own = s.function.distances
+  step.extra = begun(&s, step.extra, s.module.distances.count, own)
+  for k in 0..greatest(u32) {
+    if not has(&s, " past ", k < step.extra.count) { break }
+    var distance = row(&s.module.distances, own, wrap(step.extra.at + k), Pir.Distance())
+    distance.part = has(&s, "part ", distance.part)
+    distance.nth = number(&s, distance.nth)
+    says(&s, " of ")
+    distance.shape = shape(&s, distance.shape) else 0
+    keep(&s, &s.module.distances, distance)
+    step.extra.count = max(step.extra.count, k + 1)
+  }
+}
+
+// Goes over `count` numbers of `kind` that belong to the step.
+positional fn numbers(s: &Scribe, step: &Pir.Step, count: u32, kind: Kinds.Kind) {
+  let own = s.function.numbers
+  let all = begun(&s, step.extra, s.module.numbers.count, own)
+  step.extra = Pir.Span(at = all.at, count = count)
+  for k in 0..count {
+    if k > 0 { says(&s, ", ") }
+    keep(&s, &s.module.numbers, literal(&s, kind, row(&s.module.numbers, own, wrap(all.at + k), 0)))
+  }
+}
+
+// Goes over what `form` says of the step, which is number `own`.
+positional fn parts(s: &Scribe, step: &Pir.Step, own: u32, form: [u8]) {
+  let first = s.operand
+  for i in 0..length(form) {
+    let part = Part(form[i]) else {
+      says(&s, form[i..i + 1])
+      continue
+    }
+    // How many operands a list here is to be written with: all but those before it and behind it.
+    let optional: u32 = if step.traits & .optional != .none then 1 else 0
+    let left: u32 = wrap(step.operands.count - (s.operand - first) - step.carried - step.shared - optional)
+    match part {
+      value { use(&s) }
+      values { values(&s, left) }
+      some {
+        if sees(&s, '%', left > 0) {
+          says(&s, " ")
+          values(&s, left)
+        }
       }
-      return expect(&r, ")")
-    }
-    shade {
-      if not expect(&r, ":") { return false }
-      let t = type(&r) else { return false }
-      if not set_type(&m, &r, step, 0, t) { return false }
-      return read_values(&m, &r, &from)
-    }
-    hash {
-      if not read_values(&m, &r, &from) { return false }
-      if not accept(&r, "from") { return true }
-      step.traits = step.traits | .optional
-      return use(&m, &r, &from)
-    }
-    prove {
-      if not use(&m, &r, &from) { return false }
-      let of = Pir.lane(of = type_of(&m, &r, first, 0))
-      step.extra = Pir.Span(at = sat(m.numbers.count - r.function.numbers.at), count = 2)
-      if not expect(&r, ",") or not literal(&m, &r, of, &from) { return false }
-      if not expect(&r, ",") or not literal(&m, &r, of, &from) { return false }
-      if not accept(&r, ",") { return true }
-      step.traits = step.traits | .nonzero
-      return expect(&r, "nonzero")
-    }
-    vector {
-      let t = type(&r) else { return false }
-      if not set_type(&m, &r, step, 0, t) { return false }
-      for _ in 0..greatest(u32) {
-        if not accept(&r, ",") { break }
-        if not use(&m, &r, &from) { return false }
+      arguments { let _ = handed(&s, "(", left) }
+      seed { if marks(&s, &step, " from ", .optional) { use(&s) } }
+      condition { if marks(&s, &step, " while ", .optional) { use(&s) } }
+      other { if has(&s, ", ", left > 0) { use(&s) } }
+      type { typed(&s, step.results.at) }
+      types { result_types(&s, step) }
+      number { step.number = whole(&s, step.number, least(i32), greatest(i32)) }
+      byte { step.number = whole(&s, step.number, 0, 255) }
+      size { step.number = whole(&s, step.number, 0, greatest(i32)) }
+      constant {
+        let type = value_at(&s, step.results.at).type
+        if type.lanes > 1 { says(&s, "(") }
+        numbers(&s, &step, type.lanes, type.kind)
+        if type.lanes > 1 { says(&s, ")") }
       }
-      return true
-    }
-    extract {
-      if not use(&m, &r, &from) or not expect(&r, ",") { return false }
-      step.number = whole(&r, 0, 255) else { return false }
-      return true
-    }
-    insert {
-      if not use(&m, &r, &from) or not expect(&r, ",") { return false }
-      step.number = whole(&r, 0, 255) else { return false }
-      return expect(&r, ",") and use(&m, &r, &from)
-    }
-    load {
-      let t = type(&r) else { return false }
-      if not set_type(&m, &r, step, 0, t) { return false }
-      if t.kind == .ptr {
-        if r.token == .number { step.holds = small(&r) else { return false } }
-        if accept(&r, "buffer") { step.buffer = small(&r) else { return false } }
+      range {
+        numbers(&s, &step, 2, operand_type(&s, first).kind)
+        let _ = marks(&s, &step, ", nonzero", .nonzero)
       }
-      return expect(&r, ",") and use(&m, &r, &from) and displacement(&m, &r, &step, &from)
-    }
-    store { return use_all(&m, &r, 2, &from) and displacement(&m, &r, &step, &from) }
-    atomic {
-      let t = type(&r) else { return false }
-      if not set_type(&m, &r, step, 0, t) or not expect(&r, ",") or not use(&m, &r, &from) { return false }
-      if not expect(&r, "+") { return false }
-      step.number = whole(&r, least(i32), greatest(i32)) else { return false }
-      return expect(&r, ",") and use_all(&m, &r, if step.op == .exchange_if then 2 else 1, &from)
-    }
-    offset {
-      if not use(&m, &r, &from) or not displacement(&m, &r, &step, &from) { return false }
-      if not accept(&r, "holds") { return true }
-      step.holds = small(&r) else { return false }
-      return not accept(&r, "by") or use(&m, &r, &from)
-    }
-    push {
-      step.symbol = symbol(&m, &r, .word, &from) else { return false }
-      if not expect(&r, ".") { return false }
-      step.member = symbol(&m, &r, .word, &from) else { return false }
-      if not expect(&r, ":") { return false }
-      let t = type(&r) else { return false }
-      return set_type(&m, &r, step, 0, t)
-    }
-    lookup {
-      let t = type(&r) else { return false }
-      if not set_type(&m, &r, step, 0, t) or not expect(&r, ",") { return false }
-      step.symbol = symbol(&m, &r, .symbol, &from) else { return false }
-      return expect(&r, ",") and use(&m, &r, &from)
-    }
-    address {
-      step.symbol = symbol(&m, &r, .symbol, &from) else { return false }
-      return true
-    }
-    stack {
-      step.number = whole(&r, 0, greatest(i32)) else { return false }
-      return not accept(&r, ",") or use(&m, &r, &from)
-    }
-    index {
-      if not use_all(&m, &r, 2, &from) or not expect(&r, ",") { return false }
-      if accept(&r, "of") {
-        step.number = 1
-        step.shape = shape(&m, &r, &from) else { return false }
-        return true
+      distances { distances(&s, &step) }
+      room {
+        if value_at(&s, step.results.at).type.kind == .ptr {
+          step.holds = holds(&s, step.holds)
+          if has(&s, " buffer ", step.buffer > 0) { step.buffer = number(&s, step.buffer) }
+        }
       }
-      step.number = whole(&r, least(i32), greatest(i32)) else { return false }
-      return true
-    }
-    call {
-      step.symbol = symbol(&m, &r, .symbol, &from) else { return false }
-      let _ = use_list(&m, &r, &from) else { return false }
-      return fillers(&m, &r, &step, &from) and result_types(&m, &r, step)
-    }
-    call_pointer {
-      step.convention = convention(&r) else { return false }
-      if accept(&r, "variadic") { step.traits = step.traits | .variadic }
-      if not use(&m, &r, &from) { return false }
-      let _ = use_list(&m, &r, &from) else { return false }
-      return result_types(&m, &r, step)
-    }
-    split {
-      step.symbol = symbol(&m, &r, .symbol, &from) else { return false }
-      if not expect(&r, ",") or not use_all(&m, &r, 2, &from) or not expect(&r, ",") { return false }
-      step.number = whole(&r, 0, greatest(i32)) else { return false }
-      return true
-    }
-    branch {
-      step.answers = if accept(&r, "guessed") then .guessed else if accept(&r, "mostly") then .mostly else .learnt
-      if not use(&m, &r, &from) or not result_types(&m, &r, step) { return false }
-      step.region = open_region(&m, &r, own, &from) else { return false }
-      return true
-    }
-    loop { return read_loop(&m, &r, &step, own, &from) }
-    values {
-      if r.token == .value and not read_values(&m, &r, &from) { return false }
-      if step.op != .next or not accept(&r, "while") { return true }
-      step.traits = step.traits | .optional
-      return use(&m, &r, &from)
-    }
-    table {
-      step.number = whole(&r, 0, 255) else { return false }
-      return expect(&r, ",") and use_all(&m, &r, 3, &from)
+      times {
+        if has(&s, " holds ", step.holds > 0) {
+          step.holds = number(&s, step.holds)
+          if has(&s, " by ", left > 0) { use(&s) }
+        }
+      }
+      symbol { step.symbol = symbol(&s, step.symbol) }
+      block { step.symbol = word(&s, step.symbol) }
+      member { step.member = word(&s, step.member) }
+      element {
+        if has(&s, "of ", step.shape != 0) {
+          step.number = 1
+          step.shape = shape(&s, step.shape) else 0
+        } else {
+          step.number = whole(&s, step.number, least(i32), greatest(i32))
+        }
+      }
+      fillers { fillers(&s, &step) }
+      convention {
+        step.convention = convention(&s, step.convention)
+        let _ = marks(&s, &step, " variadic", .variadic)
+      }
+      answers {
+        step.answers = if has(&s, " guessed", step.answers == .guessed) then .guessed
+            else if has(&s, " mostly", step.answers == .mostly) then .mostly
+            else .learnt
+      }
+      loop { loop_head(&s, &step, own) }
     }
   }
 }
 
-// Reads values with commas between them, one at least.
-positional fn read_values(m: &Pir.Module, r: &Reader, from: &Memory.Source) -> bool {
-  if not use(&m, &r, &from) { return false }
-  for _ in 0..greatest(u32) {
-    if not accept(&r, ",") { break }
-    if not use(&m, &r, &from) { return false }
-  }
-  return true
-}
-
-// Whether a scalar stands for every lane, and `unit64` beside `fixed64` gives `fixed64`.
-positional fn joined(a: Pir.Type, b: Pir.Type) -> Pir.Type {
-  if (a.kind == .unit64 and b.kind == .fixed64) or (a.kind == .fixed64 and b.kind == .unit64) {
-    return Pir.vector(kind = .fixed64, lanes = max(a.lanes, b.lanes))
-  }
-  return if a.lanes > 1 then a else b
-}
-
-// Gives the results of `step` the types that follow from its operands, and holds that it has as many as it gives.
-positional fn give_types(m: &Pir.Module, r: &Reader, step: Pir.Step, gives: Gives, first: u32) -> bool {
-  let a = type_of(&m, &r, first, 0)
-  let b = if step.operands.count > 1 then type_of(&m, &r, first, 1) else a
-  let count = step.results.count
-  var t = a
-  match gives {
-    nothing { return count == 0 or miss(&r, .results) }
-    said {
-      // A call, a branch and a loop have read a type for each. Every other has one result.
-      let listed = step.op == .call or step.op == .call_pointer or step.op == .branch or step.op == .loop
-      return listed or count == 1 or miss(&r, .results)
+// Finds what the name of a step stands for that begins here, and moves behind it. Returns `.nothing` for no name.
+positional fn read_name(s: &Scribe) -> Pir.Op {
+  if has(&s, "shade", false) {
+    for k in 0..length(spellings) {
+      let row = spellings[k]
+      if (row.text[5] else 0) == ' ' and has(&s, (row.text[6..] else ""), false) { return row.op }
     }
-    carried {
-      return (count == 2 or miss(&r, .results))
-          and set_type(&m, &r, step, 0, Pir.single(kind = .u64))
-          and set_type(&m, &r, step, 1, Pir.single(kind = .bool))
-    }
-    first { }
-    second { t = b }
-    both { t = joined(a, b) }
-    lane { t = Pir.lane(of = a) }
-    truth { t = Pir.single(kind = .bool) }
-    half_word { t = Pir.single(kind = .u32) }
-    word { t = Pir.single(kind = .u64) }
-    double { t = Pir.single(kind = .u128) }
-    wide { t = Pir.single(kind = if Kinds.is_signed(of = a.kind) then .i128 else .u128) }
-    quad { t = Pir.vector(kind = .u32, lanes = 4) }
-    sums { t = Pir.vector(kind = .u64, lanes = 4) }
-    root { if a.kind == .u128 { t = Pir.single(kind = .i64) } }
-    pointer { t = Pir.single(kind = .ptr) }
+    return .nothing
   }
-  return (count == 1 or miss(&r, .results)) and set_type(&m, &r, step, 0, t)
-}
-
-// Finds what the name of a step stands for, which begins here, and moves behind it.
-positional fn read_name(r: &Reader, step: &Pir.Step) -> Spelling? {
-  if r.token != .word { return none }
-  if sees(&r, "shade") {
-    advance(&r)
-    let word = said(&r)
-    let start = u32(u8(Pir.Op.shade_root)) - 1
-    for k in 0..10 {
-      let row = spellings[start + k]
-      let own = row.text[6..] else { return none }
-      if own == word {
-        advance(&r)
-        return row
-      }
-    }
-    return none
+  var end = past(s = &s, at = s.at, goes = is_name)
+  if let row = row_of(till(&s, end)) {
+    go(&s, end)
+    return row.op
   }
-  let plain = r.next
-  if byte(&r, plain) == '.' and is_letter(byte(&r, wrap(plain + 1))) {
-    // One name with a dot in it, or a name and what becomes of an overflow.
-    let start = r.at
-    r.next = wrap(plain + 1)
-    advance(&r)
-    let end = r.next
-    r.at = start
-    if let row = row_of(said(&r)) {
-      advance(&r)
-      return row
-    }
-    let mode = r.source[wrap(plain + 1)..end] else { return none }
-    let name = r.source[start..plain] else { return none }
-    step.mode = if mode == "wrap" then .wrap else if mode == "sat" then .saturate else .proved
-    if step.mode == .proved { return none }
-    let row = row_of(name) else { return none }
-    if row.gives != .both { return none }
-    advance(&r)
-    return row
-  }
-  let row = row_of(said(&r)) else { return none }
-  advance(&r)
-  return row
+  // What becomes of an overflow can stand behind the name.
+  end = past(s = &s, at = s.at, goes = is_word)
+  let row = row_of(till(&s, end)) else { return .nothing }
+  if row.gives != .both { return .nothing }
+  go(&s, end)
+  return row.op
 }
 
 positional fn row_of(text: [u8]) -> Spelling? {
@@ -1012,860 +884,404 @@ positional fn row_of(text: [u8]) -> Spelling? {
   return none
 }
 
-// Reads one step, up to where its first region begins if it has one.
-positional fn read_step(m: &Pir.Module, r: &Reader, from: &Memory.Source) -> bool {
-  let own = sat(m.steps.count - r.function.steps.at)
-  let step = stack(Pir.Step)
-  let results = m.values.count
-  if r.token == .value {
-    // The types follow, when the operands are known.
-    if not define(&m, &r, Pir.single(kind = .none), own, r.region, &from) { return false }
-    for _ in 0..greatest(u32) {
-      if not accept(&r, ",") { break }
-      if not define(&m, &r, Pir.single(kind = .none), own, r.region, &from) { return false }
+// The type of the one result of a step that reads `a`, or `a` and `b`.
+positional fn given(gives: Gives, a: Pir.Type, b: Pir.Type) -> Pir.Type {
+  return match gives {
+    nothing, said, listed, carried, first { a }
+    second { b }
+    both {
+      // A single number stands for every lane, and `unit64` beside `fixed64` gives `fixed64`.
+      let mixed = (a.kind == .unit64 and b.kind == .fixed64) or (a.kind == .fixed64 and b.kind == .unit64)
+      if mixed then Pir.vector(kind = .fixed64, lanes = max(a.lanes, b.lanes)) else if a.lanes > 1 then a else b
     }
-    if not expect(&r, "=") { return false }
+    lane { Pir.lane(of = a) }
+    truth { Pir.single(kind = .bool) }
+    half_word { Pir.single(kind = .u32) }
+    word { Pir.single(kind = .u64) }
+    double { Pir.single(kind = .u128) }
+    wide { Pir.single(kind = if Kinds.is_signed(of = a.kind) then .i128 else .u128) }
+    quad { Pir.vector(kind = .u32, lanes = 4) }
+    sums { Pir.vector(kind = .u64, lanes = 4) }
+    root { if a.kind == .u128 then Pir.single(kind = .i64) else a }
+    pointer { Pir.single(kind = .ptr) }
   }
-  step.results = Pir.Span(at = sat(results - r.function.values.at), count = sat(m.values.count - results))
-  let row = read_name(&r, &step) else { return miss(&r, .operation) }
-  step.op = row.op
-  let first = m.operands.count
-  if not read_form(&m, &r, &step, own, row.form, &from) { return false }
-  step.operands = Pir.Span(at = sat(first - r.function.operands.at), count = sat(m.operands.count - first))
-  if not give_types(&m, &r, step, row.gives, first) { return false }
-  if not Rooms.push(to = &m.steps, item = step, from = &from) { return miss(&r, .room) }
-  return step.region == 0 or enter(&m, &r, step.region)
 }
 
-// Ends the region that is being read, and goes on in the one around it or in the other one of a branch. Returns
-// whether the function goes on.
-positional fn leave_region(m: &Pir.Module, r: &Reader, from: &Memory.Source) -> bool? {
-  let region = &m.regions.items[r.function.regions.at + r.region] else { return none }
-  region.end = sat(m.steps.count - r.function.steps.at)
-  if region.owner == Pir.nowhere { return false }
-  let owner = region.owner
-  r.region = region.parent
-  let step = &m.steps.items[r.function.steps.at + owner] else { return none }
-  if step.op == .branch and step.other == 0 and accept(&r, "else") {
-    let other = open_region(&m, &r, owner, &from) else { return none }
-    step.other = other
-    if not enter(&m, &r, other) { return none }
+// Gives the results of `step`, whose operands begin at `first`, the types that follow from those, and holds that it has
+// as many as it gives.
+positional fn give_types(s: &Scribe, step: Pir.Step, gives: Gives, first: u32) {
+  let (at, count) = (step.results.at, step.results.count)
+  let wanted = if gives == .nothing then 0 else if gives == .listed then count else if gives == .carried then 2 else 1
+  if count != wanted { miss(&s, .results) }
+  if gives == .nothing or gives == .listed or gives == .said { return }
+  if gives == .carried {
+    set_type(&s, at, Pir.single(kind = .u64))
+    set_type(&s, wrap(at + 1), Pir.single(kind = .bool))
+  } else {
+    set_type(&s, at, given(gives, operand_type(&s, first), operand_type(&s, wrap(first + 1))))
   }
-  return true
 }
 
-// Reads a function from its name on.
-positional fn read_function(m: &Pir.Module, r: &Reader, from: &Memory.Source) -> bool {
+// Goes over step `own`, and into its first region if it has one.
+positional fn step(s: &Scribe, own: u32) {
+  let step = stack(Pir.Step)
+  if s.is_writing {
+    step = step_at(&s, own)
+    s.operand = wrap(s.function.operands.at + step.operands.at)
+  } else {
+    step.results.at = next(s.module.values.count, s.function.values)
+  }
+  if sees(&s, '%', step.results.count > 0) {
+    // Their types follow, when the operands are known.
+    step.results = several(s = &s, span = step.results, do = (at) {
+      define(&s, at, own, s.region)
+    })
+    says(&s, " = ")
+  }
+  if not s.is_writing { step.op = read_name(&s) }
+  let row = spellings[u8(step.op) - 1] else {
+    miss(&s, .operation)
+    return
+  }
+  if s.is_writing { put(&s, row.text) }
+  if row.gives == .both {
+    step.mode = if has(&s, ".wrap", step.mode == .wrap) then .wrap
+        else if has(&s, ".sat", step.mode == .saturate) then .saturate
+        else .proved
+  }
+  let first = s.operand
+  parts(&s, &step, own, row.form)
+  if step.op == .branch { step.region = begin_region(&s, step.region, own) }
+  if not s.is_writing {
+    step.operands = Pir.Span(at = next(first, s.function.operands), count = sat(s.operand - first))
+    give_types(&s, step, row.gives, first)
+    keep(&s, &s.module.steps, step)
+  }
+  if step.region != 0 { enter(&s, step.region, wrap(own + 1)) } else { says(&s, "\n") }
+}
+
+// ---- regions and functions
+
+// The number of a region that the step `owner` begins here: `number`, where it has one already.
+positional fn begin_region(s: &Scribe, number: u32, owner: u32) -> u32 {
+  if s.is_writing { return number }
+  let own = next(s.module.regions.count, s.function.regions)
+  let params = Pir.Span(at = next(s.module.values.count, s.function.values))
+  keep(&s, &s.module.regions, Pir.Region(params = params, owner = owner, parent = s.region))
+  return own
+}
+
+positional fn set_region(s: &Scribe, number: u32, region: Pir.Region) {
+  let _ = Lists.set(of = &s.module.regions, index = wrap(s.function.regions.at + number), item = region)
+}
+
+// Goes into region `number`, whose first step is `first`. The values since it began are what it starts with.
+positional fn enter(s: &Scribe, number: u32, first: u32) {
+  says(&s, " {\n")
+  if not s.is_writing {
+    var region = region_at(&s, number)
+    region.first = first
+    region.params.count = sat(next(s.module.values.count, s.function.values) - region.params.at)
+    set_region(&s, number, region)
+  }
+  s.region = number
+  s.depth = wrap(s.depth + 1)
+}
+
+// Goes over the steps of a function up to the end of its own region, and over the ends of the regions among them.
+positional fn body(s: &Scribe) {
+  var at: u32 = 0
+  for _ in 0..greatest(u32) {
+    if s.fault.wanted != .nothing { return }
+    let own = s.region
+    var region = region_at(&s, own)
+    let ends = region.end == at
+    if s.is_writing { for k in u32(if ends then 1 else 0)..s.depth { put(&s, "  ") } }
+    if not has(&s, "}", ends) {
+      step(&s, at)
+      at += 1
+      continue
+    }
+    region.end = at
+    set_region(&s, own, region)
+    s.region = region.parent
+    s.depth = wrap(s.depth - 1)
+    var owner = step_at(&s, region.owner)
+    if owner.op == .branch and owner.region == own and has(&s, " else", owner.other != 0) {
+      owner.other = begin_region(&s, owner.other, region.owner)
+      let _ = Lists.set(of = &s.module.steps, index = wrap(s.function.steps.at + region.owner), item = owner)
+      enter(&s, owner.other, at)
+    } else {
+      says(&s, "\n")
+      if region.owner == Pir.nowhere { return }
+    }
+  }
+}
+
+// Goes over parameter `number`, whose row is `at`.
+positional fn param(s: &Scribe, at: u32) {
+  let number = next(at, s.function.params)
+  var param = Lists.get(of = &s.module.params, index = at) else Pir.Param()
+  define(&s, number, Pir.nowhere, 0)
+  says(&s, ": ")
+  typed(&s, number)
+  if value_at(&s, number).type.kind == .ptr {
+    if has(&s, " of ", param.behind != 0) {
+      param.behind = shape(&s, param.behind) else 0
+    } else {
+      param.holds = holds(&s, param.holds)
+    }
+  }
+  if has(&s, " by ", param.times != Pir.nowhere) {
+    if s.is_writing {
+      let _ = value(&s, param.times)
+    } else {
+      // It can be a later parameter, so where its name stands is noted until all are known.
+      param.times = s.at
+      says(&s, "%")
+      go(&s, past(s = &s, at = s.at, goes = is_name))
+    }
+  }
+  param.binding = binding(&s, param.binding)
+  keep(&s, &s.module.params, param)
+}
+
+// Goes over function `at` of the module from its name on.
+positional fn function(s: &Scribe, at: u32) {
   // What is left of other functions goes when it fills half of the room.
-  if r.names.count * 2 > Maps.capacity(slots = r.names.slots) { Maps.clear_index(of = &r.names) }
-  r.order = m.functions.count
-  r.region = Pir.nowhere
-  let f = &r.function
-  Pir.begin(of = &m, function = &f)
-  f.push = 0
-  f.stage = .none
-  f.inbound = .puck
-  f.counted = false
-  f.local = (0, 0, 0)
-  f.depth = 0
-  f.calls = 0
-  f.takes = Pir.Span(at = m.openings.count, count = 0)
-  f.name = symbol(&m, &r, .symbol, &from) else { return false }
-  let body = open_region(&m, &r, Pir.nowhere, &from) else { return false }
-  let first_param = m.params.count
-  if not expect(&r, "(") { return false }
-  // Where the names of the lengths stand: one can be that of a later parameter.
-  let lengths = r.waiting.count
-  for k in 0..greatest(u32) {
-    if accept(&r, ")") { break }
-    if k > 0 and not expect(&r, ",") { return false }
-    let place = m.values.count
-    if not define(&m, &r, Pir.single(kind = .none), Pir.nowhere, body, &from) or not expect(&r, ":") { return false }
-    let t = type(&r) else { return false }
-    m.values.items[place].type = t else { return miss(&r, .room) }
-    let plain = Pir.Binding(name = 0, number = 0, numbered = false)
-    var param = Pir.Param(binding = plain, holds = 0, times = Pir.nowhere, behind = 0)
-    if t.kind == .ptr {
-      if accept(&r, "of") {
-        param.behind = shape(&m, &r, &from) else { return false }
-      } else if r.token == .number {
-        param.holds = small(&r) else { return false }
+  if s.names.count * 2 > Maps.capacity(slots = s.names.slots) { Maps.clear_index(of = &s.names) }
+  s.order = s.module.functions.count
+  s.region = Pir.nowhere
+  s.depth = 0
+  let f = &s.function
+  f = Lists.get(of = &s.module.functions, index = at) else Pir.begin(of = &s.module)
+  f.name = symbol(&s, f.name)
+  let _ = begin_region(&s, 0, Pir.nowhere)
+  says(&s, "(")
+  f.params = list(s = &s, span = f.params, do = (row) { param(&s, row) })
+  if not s.is_writing {
+    let here = s.at
+    let params = Lists.used(of = &s.module.params)
+    for row in u64(f.params.at)..length(params) {
+      if params[row].times != Pir.nowhere {
+        s.at = params[row].times
+        params[row].times = value(&s, 0)
       }
     }
-    if accept(&r, "by") {
-      if r.token != .value { return miss(&r, .name) }
-      if not Rooms.push(to = &r.waiting, item = k, from = &from) { return miss(&r, .room) }
-      if not Rooms.push(to = &r.waiting, item = r.at, from = &from) { return miss(&r, .room) }
-      advance(&r)
-    }
-    param.binding = binding(&m, &r, &from) else { return false }
-    if not Rooms.push(to = &m.params, item = param, from = &from) { return miss(&r, .room) }
+    s.at = here
   }
-  f.params = Pir.since(count = m.params.count, at = first_param)
-  let made = &m.regions.items[f.regions.at] else { return miss(&r, .room) }
-  made.params.count = f.params.count
-  for _ in 0..greatest(u32) {
-    if r.waiting.count < lengths + 2 { break }
-    let start = Lists.pop(from = &r.waiting) else { break }
-    let k = Lists.pop(from = &r.waiting) else { break }
-    let (at, next) = (r.at, r.next)
-    let token = r.token
-    r.next = start
-    advance(&r)
-    let times = known(&m, &r) else { return miss(&r, .value) }
-    r.at = at
-    r.next = next
-    r.token = token
-    m.params.items[first_param + k].times = times else { return miss(&r, .room) }
-  }
-  if not expect(&r, "->") { return false }
-  let first_outcome = m.outcomes.count
-  if not expect(&r, "(") { return false }
-  for k in 0..greatest(u32) {
-    if accept(&r, ")") { break }
-    if k > 0 and not expect(&r, ",") { return false }
-    let t = type(&r) else { return false }
-    let b = binding(&m, &r, &from) else { return false }
-    let outcome = Pir.Outcome(type = t, binding = b)
-    if not Rooms.push(to = &m.outcomes, item = outcome, from = &from) { return miss(&r, .room) }
-  }
-  f.gives = Pir.since(count = m.outcomes.count, at = first_outcome)
-  if not expect(&r, "effect") { return false }
-  f.effect = effect(&r) else { return false }
-  if not read_header(&m, &r, &from) { return false }
-  if not enter(&m, &r, body) { return false }
-  for _ in 0..greatest(u32) {
-    if accept(&r, "}") {
-      let more = leave_region(&m, &r, &from) else { return miss(&r, .room) }
-      if not more { break }
-    } else {
-      if not read_step(&m, &r, &from) { return false }
-    }
-  }
-  Pir.finish(of = &m, function = &f)
-  return Rooms.push(to = &m.functions, item = f, from = &from) or miss(&r, .room)
-}
-
-// Reads what the header of a function says after its effect.
-positional fn read_header(m: &Pir.Module, r: &Reader, from: &Memory.Source) -> bool {
-  let f = &r.function
-  if accept(&r, "stage") {
-    let n = one_of(&r, .stage) else { return false }
-    f.stage = Pir.Stage(n) else { return miss(&r, .effect) }
+  says(&s, " -> (")
+  f.gives = list(s = &s, span = f.gives, do = (row) {
+    var outcome = Lists.get(of = &s.module.outcomes, index = row) else Pir.Outcome()
+    outcome.type = type(&s, outcome.type)
+    outcome.binding = binding(&s, outcome.binding)
+    keep(&s, &s.module.outcomes, outcome)
+  })
+  says(&s, " effect ")
+  f.effect = effect(&s, f.effect)
+  if has(&s, " stage ", f.stage != .none) {
+    f.stage = Pir.Stage(one_of(&s, .stage, u8(f.stage))) else .none
     if f.stage == .compute {
-      if not expect(&r, "local") or not expect(&r, "(") { return false }
-      let x = small(&r) else { return false }
-      if not expect(&r, ",") { return false }
-      let y = small(&r) else { return false }
-      if not expect(&r, ",") { return false }
-      let z = small(&r) else { return false }
-      if not expect(&r, ")") { return false }
-      f.local = (x, y, z)
+      f.local.x = number_after(&s, " local(", f.local.x)
+      f.local.y = number_after(&s, ", ", f.local.y)
+      f.local.z = number_after(&s, ", ", f.local.z)
+      says(&s, ")")
     }
   }
-  if accept(&r, "push") { f.push = symbol(&m, &r, .word, &from) else { return false } }
-  if accept(&r, "inbound") { f.inbound = convention(&r) else { return false } }
-  if accept(&r, "depth") {
-    f.depth = small(&r) else { return false }
-    f.counted = accept(&r, "counted")
-    if not expect(&r, "calls") { return false }
-    if r.token != .number { return miss(&r, .number) }
-    let calls = Literals.read(text = said(&r), kind = .u64) else { return miss(&r, .number) }
-    f.calls = wrap(calls)
-    advance(&r)
+  if has(&s, " push ", f.push != 0) { f.push = word(&s, f.push) }
+  if has(&s, " inbound ", f.inbound != .puck) { f.inbound = convention(&s, f.inbound) }
+  if has(&s, " depth ", f.depth > 0) {
+    f.depth = number(&s, f.depth)
+    f.counted = has(&s, " counted", f.counted)
+    f.calls = number_after(&s, " calls ", f.calls)
   }
-  if not accept(&r, "takes") { return true }
-  for _ in 0..greatest(u32) {
-    let empty = Pir.Span(at = 0, count = 0)
-    var opening = Pir.Opening(name = 0, is_type = accept(&r, "type"), takes = empty, gives = empty)
-    if not opening.is_type and not expect(&r, "call") { return false }
-    opening.name = symbol(&m, &r, .symbol, &from) else { return false }
-    if not opening.is_type {
-      opening.takes = types(&m, &r, &from) else { return false }
-      if not expect(&r, "->") { return false }
-      opening.gives = types(&m, &r, &from) else { return false }
-    }
-    if not Rooms.push(to = &m.openings, item = opening, from = &from) { return miss(&r, .room) }
-    if not accept(&r, ",") { break }
+  if has(&s, " takes ", f.takes.count > 0) {
+    f.takes = several(s = &s, span = f.takes, do = (row) { opening(&s, row) })
   }
-  f.takes = Pir.since(count = m.openings.count, at = f.takes.at)
-  return true
+  enter(&s, 0, 0)
+  body(&s)
+  if s.is_writing { return }
+  Pir.finish(of = &s.module, function = &f)
+  keep(&s, &s.module.functions, f)
 }
 
-positional fn read_push(m: &Pir.Module, r: &Reader, from: &Memory.Source) -> bool {
-  let name = symbol(&m, &r, .word, &from) else { return false }
-  if not expect(&r, "size") { return false }
-  let size = small(&r) else { return false }
-  if not expect(&r, "{") { return false }
-  let first = m.members.count
-  for _ in 0..greatest(u32) {
-    if accept(&r, "}") { break }
-    let offset = small(&r) else { return false }
-    let own = symbol(&m, &r, .word, &from) else { return false }
-    if not expect(&r, ":") { return false }
-    let t = type(&r) else { return false }
-    let member = Pir.Member(name = own, offset = offset, type = t)
-    if not Rooms.push(to = &m.members, item = member, from = &from) { return miss(&r, .room) }
+// Goes over something that a function leaves open, whose row is `at`.
+positional fn opening(s: &Scribe, at: u32) {
+  var opening = Lists.get(of = &s.module.openings, index = at) else Pir.Opening()
+  opening.is_type = has(&s, "type ", opening.is_type)
+  if not opening.is_type { says(&s, "call ") }
+  opening.name = symbol(&s, opening.name)
+  if not opening.is_type {
+    says(&s, "(")
+    opening.takes = types(&s, opening.takes)
+    says(&s, " -> (")
+    opening.gives = types(&s, opening.gives)
   }
-  let push = Pir.Push(name = name, size = size, members = Pir.since(count = m.members.count, at = first))
-  return Rooms.push(to = &m.pushes, item = push, from = &from) or miss(&r, .room)
+  keep(&s, &s.module.openings, opening)
 }
 
-positional fn read_table(m: &Pir.Module, r: &Reader, from: &Memory.Source) -> bool {
-  let name = symbol(&m, &r, .symbol, &from) else { return false }
-  let t = type(&r) else { return false }
-  let bytes = min(Kinds.bytes(of = t.kind), 16)
-  let at = m.data.count
-  var count: u32 = 0
-  if not expect(&r, "[") { return false }
-  let low = stack([u8; 16])
+// ---- the other items of a module, each from its name on
+
+positional fn push_block(s: &Scribe, at: u32) {
+  var push = Lists.get(of = &s.module.pushes, index = at) else Pir.Push()
+  push.name = word(&s, push.name)
+  push.size = number_after(&s, " size ", push.size)
+  says(&s, " {\n")
+  push.members = begun(&s, push.members, s.module.members.count, Pir.Span())
   for k in 0..greatest(u32) {
-    if accept(&r, "]") { break }
-    if k > 0 and not expect(&r, ",") { return false }
-    if r.token != .number and r.token != .word { return miss(&r, .literal) }
-    let bits = Literals.read(text = said(&r), kind = t.kind) else { return miss(&r, .literal) }
-    store(u128, low, bits)
-    if not Rooms.push_all(to = &m.data, items = low[0..bytes], from = &from) { return miss(&r, .room) }
-    advance(&r)
-    count = k + 1
+    if has(&s, "}\n", k == push.members.count) or s.fault.wanted != .nothing { break }
+    var member = Lists.get(of = &s.module.members, index = wrap(push.members.at + k)) else Pir.Member()
+    put(&s, "  ")
+    member.offset = number(&s, member.offset)
+    says(&s, " ")
+    member.name = word(&s, member.name)
+    says(&s, ": ")
+    member.type = type(&s, member.type)
+    says(&s, "\n")
+    keep(&s, &s.module.members, member)
   }
-  let table = Pir.Table(name = name, type = t, count = count, at = at)
-  return Rooms.push(to = &m.tables, item = table, from = &from) or miss(&r, .room)
+  push.members.count = next(s.module.members.count, push.members)
+  keep(&s, &s.module.pushes, push)
 }
 
-positional fn read_external(m: &Pir.Module, r: &Reader, from: &Memory.Source) -> bool {
-  let empty = Pir.Span(at = 0, count = 0)
-  let name = symbol(&m, &r, .symbol, &from) else { return false }
-  let by = convention(&r) else { return false }
-  let library = symbol(&m, &r, .text, &from) else { return false }
-  let there = symbol(&m, &r, .text, &from) else { return false }
-  var made = Pir.External(
-    name = name,
-    convention = by,
-    effect = .pure,
-    variadic = false,
-    versioned = accept(&r, "version"),
-    library = library,
-    symbol = there,
-    version = 0,
-    takes = empty,
-    gives = empty,
-  )
-  if made.versioned { made.version = symbol(&m, &r, .text, &from) else { return false } }
-  let first = m.types.count
-  if not expect(&r, "(") { return false }
-  for k in 0..greatest(u32) {
-    if accept(&r, ")") { break }
-    if k > 0 and not expect(&r, ",") { return false }
-    if accept(&r, "...") {
-      made.variadic = true
-      if not expect(&r, ")") { return false }
-      break
-    }
-    let t = type(&r) else { return false }
-    if not Rooms.push(to = &m.types, item = t, from = &from) { return miss(&r, .room) }
+positional fn table(s: &Scribe, at: u32) {
+  var table = Lists.get(of = &s.module.tables, index = at) else Pir.Table(at = s.module.data.count)
+  table.name = symbol(&s, table.name)
+  says(&s, " ")
+  table.type = type(&s, table.type)
+  says(&s, " [")
+  if not has(&s, "]", table.count == 0) {
+    let bytes = min(Kinds.bytes(of = table.type.kind), 16)
+    let low = stack([u8; 16])
+    let rows = several(s = &s, span = Pir.Span(count = table.count), do = (k) {
+      let from = table.at + k * bytes
+      let data = Lists.used(of = &s.module.data)
+      let own = data[from..from + bytes] else low[0..0]
+      for i in 0..min(length(own), 16) { low[i] = own[i] }
+      store(u128, low, literal(&s, table.type.kind, load(u128, low)))
+      if not s.is_writing and not Rooms.push_all(to = &s.module.data, items = low[0..bytes], from = &s.from) {
+        miss(&s, .room)
+      }
+    })
+    table.count = rows.count
+    says(&s, "]")
   }
-  made.takes = Pir.since(count = m.types.count, at = first)
-  if not expect(&r, "->") { return false }
-  made.gives = types(&m, &r, &from) else { return false }
-  if not expect(&r, "effect") { return false }
-  made.effect = effect(&r) else { return false }
-  return Rooms.push(to = &m.externals, item = made, from = &from) or miss(&r, .room)
+  says(&s, "\n")
+  keep(&s, &s.module.tables, table)
+}
+
+positional fn cell(s: &Scribe, at: u32) {
+  let name = symbol(&s, (Lists.get(of = &s.module.cells, index = at) else 0))
+  says(&s, "\n")
+  keep(&s, &s.module.cells, name)
+}
+
+positional fn external(s: &Scribe, at: u32) {
+  var e = Lists.get(of = &s.module.externals, index = at) else Pir.External()
+  e.name = symbol(&s, e.name)
+  says(&s, " ")
+  e.convention = convention(&s, e.convention)
+  says(&s, " ")
+  e.library = quoted(&s, e.library)
+  says(&s, " ")
+  e.symbol = quoted(&s, e.symbol)
+  e.versioned = has(&s, " version ", e.versioned)
+  if e.versioned { e.version = quoted(&s, e.version) }
+  says(&s, " (")
+  e.takes = begun(&s, e.takes, s.module.types.count, Pir.Span())
+  let behind = wrap(e.takes.at + e.takes.count)
+  let all = Pir.Span(at = e.takes.at, count = wrap(e.takes.count + (if e.variadic then 1 else 0)))
+  let _ = list(s = &s, span = all, do = (row) {
+    if has(&s, "...", row == behind) {
+      e.variadic = true
+    } else {
+      type_row(&s, row)
+    }
+  })
+  if not s.is_writing { e.takes.count = next(s.module.types.count, e.takes) }
+  says(&s, " -> (")
+  e.gives = types(&s, e.gives)
+  says(&s, " effect ")
+  e.effect = effect(&s, e.effect)
+  says(&s, "\n")
+  keep(&s, &s.module.externals, e)
+}
+
+// Goes over a whole module. Its items are written in this order, and read in any.
+positional fn module(s: &Scribe) {
+  says(&s, "module ")
+  s.module.name = word(&s, s.module.name)
+  says(&s, "\n")
+  for _ in 0..greatest(u32) {
+    let start = s.at
+    items(s = &s, name = "\npush ", count = s.module.pushes.count, do = (at) { push_block(&s, at) })
+    items(s = &s, name = "\ntable ", count = s.module.tables.count, do = (at) { table(&s, at) })
+    items(s = &s, name = "\ncell ", count = s.module.cells.count, do = (at) { cell(&s, at) })
+    items(s = &s, name = "\nextern ", count = s.module.externals.count, do = (at) { external(&s, at) })
+    items(s = &s, name = "\nfn ", count = s.module.functions.count, do = (at) { function(&s, at) })
+    if s.at == start {
+      if s.at < length(s.source) { miss(&s, .item) }
+      return
+    }
+  }
+}
+
+// Goes over the items that `name` begins, one after another, by `do`, which gets the row of each.
+fn items(s: &Scribe, name: [u8], count: u32, do: fn(at: u32)) {
+  for k in 0..greatest(u32) {
+    if not has(&s, name, k < count) { return }
+    do(at = if s.is_writing then k else Pir.nowhere)
+  }
 }
 
 /// Reads the module that `source` says into `to`, which is empty, in room from `from`. Returns the first mistake, with
 /// `Wanted.nothing` where there is none.
 export fn read(source: [u8], to: &Pir.Module, from: &Memory.Source) -> Fault {
-  let r = stack(Reader)
-  r.source = source
-  r.fault = Fault(at = 0, wanted = .nothing)
-  advance(&r)
-  if not expect(&r, "module") { return r.fault }
-  to.name = symbol(&to, &r, .word, &from) else { return r.fault }
-  for _ in 0..greatest(u32) {
-    if r.token == .end { break }
-    let read = if accept(&r, "fn") then read_function(&to, &r, &from)
-        else if accept(&r, "table") then read_table(&to, &r, &from)
-        else if accept(&r, "push") then read_push(&to, &r, &from)
-        else if accept(&r, "extern") then read_external(&to, &r, &from)
-        else if accept(&r, "cell") then read_cell(&to, &r, &from)
-        else miss(&r, .item)
-    if not read { break }
-  }
-  return r.fault
-}
-
-positional fn read_cell(m: &Pir.Module, r: &Reader, from: &Memory.Source) -> bool {
-  let name = symbol(&m, &r, .symbol, &from) else { return false }
-  return Rooms.push(to = &m.cells, item = name, from = &from) or miss(&r, .room)
-}
-
-// ---- writing
-
-positional fn put(w: &Texts.Writer, text: [u8]) { Texts.write(w = &w, text = text) }
-positional fn put_number(w: &Texts.Writer, value: u64) { Texts.write_u64(w = &w, value = value) }
-
-positional fn put_signed(w: &Texts.Writer, value: i64) {
-  if value < 0 { put(&w, "-") }
-  let size = abs(i128(value))
-  put_number(&w, u64(size & 0xFFFFFFFFFFFFFFFF))
-}
-
-positional fn put_symbol(w: &Texts.Writer, m: &Pir.Module, symbol: u32) {
-  put(&w, "@")
-  put(&w, Pir.text(of = &m, symbol = symbol))
-}
-
-positional fn put_type(w: &Texts.Writer, type: Pir.Type) {
-  put(&w, Kinds.name(of = type.kind))
-  if type.kind == .open {
-    put_number(&w, type.open)
-  } else if type.lanes > 1 {
-    put(&w, "x")
-    put_number(&w, type.lanes)
-  }
-}
-
-positional fn put_types(w: &Texts.Writer, m: &Pir.Module, span: Pir.Span) {
-  for k in 0..span.count {
-    if k > 0 { put(&w, ", ") }
-    let type = m.types.items[span.at + k] else { return }
-    put_type(&w, type)
-  }
-}
-
-positional fn put_shape(w: &Texts.Writer, m: &Pir.Module, number: u32) depth 65 bound 1048576 {
-  let shape = m.shapes.items[number] else { return }
-  if shape.type.kind != .none {
-    put_type(&w, shape.type)
-  } else if shape.each != 0 {
-    put(&w, "[")
-    put_shape(&w, &m, shape.each)
-    put(&w, ", ")
-    put_number(&w, shape.count)
-    put(&w, "]")
-  } else {
-    put(&w, "{")
-    for k in 0..shape.parts.count {
-      if k > 0 { put(&w, ", ") }
-      let part = m.parts.items[shape.parts.at + k] else { return }
-      put_shape(&w, &m, part)
-    }
-    put(&w, "}")
-    if shape.align > 1 {
-      put(&w, " align ")
-      put_number(&w, shape.align)
-    }
-  }
-}
-
-positional fn put_word(w: &Texts.Writer, list: List, number: u8) {
-  for i in 0..length(names) { if names[i].list == list and names[i].number == number { put(&w, names[i].text) } }
-}
-
-positional fn put_binding(w: &Texts.Writer, m: &Pir.Module, b: Pir.Binding) {
-  if b.name == 0 { return }
-  put(&w, " ")
-  put_symbol(&w, &m, b.name)
-  if b.numbered {
-    put(&w, "(")
-    put_number(&w, b.number)
-    put(&w, ")")
-  }
-}
-
-positional fn put_value(w: &Texts.Writer, b: &Pir.Body, number: u32) {
-  put(&w, "%")
-  let value = b.values[number] else { return }
-  let name = b.names[value.name.at..value.name.at + value.name.count] else { return }
-  put(&w, name)
-}
-
-// Writes operands `first..end` of `step`, with commas between them.
-positional fn put_operands(w: &Texts.Writer, b: &Pir.Body, step: Pir.Step, first: u32, end: u32) {
-  let reads = Pir.reads(of = &b, step = step)
-  for k in first..end {
-    if k > first { put(&w, ", ") }
-    let number = reads[k] else { return }
-    put_value(&w, &b, number)
-  }
-}
-
-positional fn put_operand(w: &Texts.Writer, b: &Pir.Body, step: Pir.Step, k: u32) {
-  put_operands(&w, &b, step, k, wrap(k + 1))
-}
-
-positional fn put_displacement(w: &Texts.Writer, m: &Pir.Module, b: &Pir.Body, step: Pir.Step) {
-  put(&w, " + ")
-  put_signed(&w, step.number)
-  for k in 0..step.extra.count {
-    let d = b.distances[step.extra.at + k] else { return }
-    put(&w, if d.part then " past part " else " past ")
-    put_number(&w, d.nth)
-    put(&w, " of ")
-    put_shape(&w, &m, d.shape)
-  }
-}
-
-positional fn result_type(b: &Pir.Body, step: Pir.Step) -> Pir.Type {
-  let value = b.values[step.results.at] else { return Pir.single(kind = .none) }
-  return value.type
-}
-
-positional fn put_result_types(w: &Texts.Writer, b: &Pir.Body, step: Pir.Step) {
-  if step.results.count == 0 { return }
-  put(&w, " -> (")
-  for k in 0..step.results.count {
-    if k > 0 { put(&w, ", ") }
-    let value = b.values[step.results.at + k] else { return }
-    put_type(&w, value.type)
-  }
-  put(&w, ")")
-}
-
-positional fn put_literal(w: &Texts.Writer, b: &Pir.Body, at: u64, type: Pir.Type) {
-  let bits = b.numbers[at] else { return }
-  Literals.write(w = &w, bits = bits, kind = type.kind)
-}
-
-positional fn put_loop(w: &Texts.Writer, b: &Pir.Body, step: Pir.Step) {
-  let region = b.regions[step.region] else { return }
-  let skip: u32 = if step.traits & .indexed != .none then 1 else 0
-  put(&w, " ")
-  if skip == 1 {
-    put_value(&w, &b, region.params.at)
-    put(&w, " ")
-  }
-  if step.number == 0 {
-    put(&w, "unbounded")
-  } else {
-    put(&w, "bound ")
-    put_signed(&w, step.number)
-    if step.traits & .ends != .none { put(&w, " ends") }
-  }
-  if region.params.count > skip {
-    put(&w, " carry(")
-    for k in skip..region.params.count {
-      if k > skip { put(&w, ", ") }
-      let number = wrap(region.params.at + k)
-      put_value(&w, &b, number)
-      put(&w, ": ")
-      let value = b.values[number] else { return }
-      put_type(&w, value.type)
-      put(&w, " = ")
-      put_operand(&w, &b, step, sat(k - skip))
-    }
-    put(&w, ")")
-    put_result_types(&w, &b, step)
-  }
-}
-
-// Writes what stands behind the name of `step`.
-positional fn put_form(w: &Texts.Writer, m: &Pir.Module, b: &Pir.Body, step: Pir.Step, form: Form) {
-  let count = step.operands.count
-  let type = result_type(&b, step)
-  match form {
-    none { }
-    one, two, three, four {
-      put(&w, " ")
-      put_operands(&w, &b, step, 0, count)
-    }
-    typed, vector {
-      put(&w, " ")
-      put_type(&w, type)
-      put(&w, ", ")
-      put_operands(&w, &b, step, 0, count)
-    }
-    constant {
-      put(&w, " ")
-      put_type(&w, type)
-      put(&w, if step.extra.count > 1 then " (" else " ")
-      for k in 0..step.extra.count {
-        if k > 0 { put(&w, ", ") }
-        put_literal(&w, &b, step.extra.at + k, type)
-      }
-      if step.extra.count > 1 { put(&w, ")") }
-    }
-    shade {
-      put(&w, " : ")
-      put_type(&w, type)
-      put(&w, " ")
-      put_operands(&w, &b, step, 0, count)
-    }
-    hash, values {
-      let last: u32 = if step.traits & .optional != .none then 1 else 0
-      let plain = sat(count - last)
-      if plain > 0 { put(&w, " ") }
-      put_operands(&w, &b, step, 0, plain)
-      if last == 1 {
-        put(&w, if form == .hash then " from " else " while ")
-        put_operand(&w, &b, step, plain)
-      }
-    }
-    prove {
-      put(&w, " ")
-      put_operand(&w, &b, step, 0)
-      for k in 0..2 {
-        put(&w, ", ")
-        put_literal(&w, &b, step.extra.at + k, type)
-      }
-      if step.traits & .nonzero != .none { put(&w, ", nonzero") }
-    }
-    extract, insert {
-      put(&w, " ")
-      put_operand(&w, &b, step, 0)
-      put(&w, ", ")
-      put_signed(&w, step.number)
-      if form == .insert {
-        put(&w, ", ")
-        put_operand(&w, &b, step, 1)
-      }
-    }
-    load {
-      put(&w, " ")
-      put_type(&w, type)
-      if step.holds > 0 {
-        put(&w, " ")
-        put_number(&w, step.holds)
-      }
-      if step.buffer > 0 {
-        put(&w, " buffer ")
-        put_number(&w, step.buffer)
-      }
-      put(&w, ", ")
-      put_operand(&w, &b, step, 0)
-      put_displacement(&w, &m, &b, step)
-    }
-    store {
-      put(&w, " ")
-      put_operands(&w, &b, step, 0, 2)
-      put_displacement(&w, &m, &b, step)
-    }
-    atomic {
-      put(&w, " ")
-      put_type(&w, type)
-      put(&w, ", ")
-      put_operand(&w, &b, step, 0)
-      put(&w, " + ")
-      put_signed(&w, step.number)
-      put(&w, ", ")
-      put_operands(&w, &b, step, 1, count)
-    }
-    offset {
-      put(&w, " ")
-      put_operand(&w, &b, step, 0)
-      put_displacement(&w, &m, &b, step)
-      if step.holds > 0 {
-        put(&w, " holds ")
-        put_number(&w, step.holds)
-        if count > 1 {
-          put(&w, " by ")
-          put_operand(&w, &b, step, 1)
-        }
-      }
-    }
-    push {
-      put(&w, " ")
-      put(&w, Pir.text(of = &m, symbol = step.symbol))
-      put(&w, ".")
-      put(&w, Pir.text(of = &m, symbol = step.member))
-      put(&w, " : ")
-      put_type(&w, type)
-    }
-    lookup {
-      put(&w, " ")
-      put_type(&w, type)
-      put(&w, ", ")
-      put_symbol(&w, &m, step.symbol)
-      put(&w, ", ")
-      put_operand(&w, &b, step, 0)
-    }
-    address {
-      put(&w, " ")
-      put_symbol(&w, &m, step.symbol)
-    }
-    stack {
-      put(&w, " ")
-      put_signed(&w, step.number)
-      if count > 0 {
-        put(&w, ", ")
-        put_operand(&w, &b, step, 0)
-      }
-    }
-    index {
-      put(&w, " ")
-      put_operands(&w, &b, step, 0, 2)
-      put(&w, ", ")
-      if step.shape != 0 {
-        put(&w, "of ")
-        put_shape(&w, &m, step.shape)
-      } else {
-        put_signed(&w, step.number)
-      }
-    }
-    call {
-      let handed = min(count, sat(step.carried + step.shared))
-      let args = count - handed
-      put(&w, " ")
-      put_symbol(&w, &m, step.symbol)
-      put(&w, "(")
-      put_operands(&w, &b, step, 0, args)
-      put(&w, ")")
-      if step.extra.count > 0 {
-        for k in 0..step.extra.count {
-          put(&w, if k == 0 then " with " else ", ")
-          let filler = b.fillers[step.extra.at + k] else { return }
-          if filler.shape != 0 {
-            put(&w, "type ")
-            put_shape(&w, &m, filler.shape)
-          } else {
-            put(&w, "call ")
-            put_symbol(&w, &m, filler.symbol)
-          }
-        }
-        put(&w, " carried(")
-        put_operands(&w, &b, step, args, wrap(args + step.carried))
-        put(&w, ") shared(")
-        put_operands(&w, &b, step, wrap(args + step.carried), count)
-        put(&w, ")")
-      }
-      put_result_types(&w, &b, step)
-    }
-    call_pointer {
-      put(&w, " ")
-      put_word(&w, .convention, u8(step.convention))
-      put(&w, if step.traits & .variadic != .none then " variadic " else " ")
-      put_operand(&w, &b, step, 0)
-      put(&w, "(")
-      put_operands(&w, &b, step, 1, count)
-      put(&w, ")")
-      put_result_types(&w, &b, step)
-    }
-    split {
-      put(&w, " ")
-      put_symbol(&w, &m, step.symbol)
-      put(&w, ", ")
-      put_operands(&w, &b, step, 0, 2)
-      put(&w, ", ")
-      put_signed(&w, step.number)
-    }
-    branch {
-      put(&w, if step.answers == .guessed then " guessed " else if step.answers == .mostly then " mostly " else " ")
-      put_operand(&w, &b, step, 0)
-      put_result_types(&w, &b, step)
-    }
-    loop { put_loop(&w, &b, step) }
-    table {
-      put(&w, " ")
-      put_signed(&w, step.number)
-      put(&w, ", ")
-      put_operands(&w, &b, step, 0, count)
-    }
-  }
-}
-
-positional fn put_step(w: &Texts.Writer, m: &Pir.Module, b: &Pir.Body, step: Pir.Step) {
-  for k in 0..step.results.count {
-    if k > 0 { put(&w, ", ") }
-    put_value(&w, &b, wrap(step.results.at + k))
-  }
-  if step.results.count > 0 { put(&w, " = ") }
-  let row = spellings[u8(step.op) - 1] else { return }
-  if row.form == .shade {
-    let own = row.text[6..] else { return }
-    put(&w, "shade ")
-    put(&w, own)
-  } else {
-    put(&w, row.text)
-  }
-  if step.mode != .proved { put(&w, if step.mode == .wrap then ".wrap" else ".sat") }
-  put_form(&w, &m, &b, step, row.form)
-}
-
-positional fn put_indent(w: &Texts.Writer, depth: u32) { for _ in 0..depth { put(&w, "  ") } }
-
-positional fn put_body(w: &Texts.Writer, m: &Pir.Module, b: &Pir.Body) {
-  var region: u32 = 0
-  var depth: u32 = 1
-  for k in 0..=length(b.steps) bound greatest(u32) {
-    // The regions that end before this step, from the innermost out.
-    for _ in 0..greatest(u32) {
-      let here = b.regions[region] else { return }
-      if here.end != k or here.owner == Pir.nowhere { break }
-      depth = sat(depth - 1)
-      put_indent(&w, depth)
-      let owner = b.steps[here.owner] else { return }
-      if owner.other != 0 and owner.other != region {
-        put(&w, "} else {\n")
-        depth += 1
-        region = owner.other
-      } else {
-        put(&w, "}\n")
-        region = here.parent
-      }
-    }
-    let step = b.steps[k] else { break }
-    put_indent(&w, depth)
-    put_step(&w, &m, &b, step)
-    if step.region != 0 {
-      put(&w, " {")
-      depth = sat(depth + 1)
-      region = step.region
-    }
-    put(&w, "\n")
-  }
-}
-
-positional fn put_function(w: &Texts.Writer, m: &Pir.Module, f: Pir.Function) {
-  let b = stack(Pir.Body)
-  if not Pir.show(of = &m, function = f, to = &b) { return }
-  put(&w, "\nfn ")
-  put_symbol(&w, &m, f.name)
-  put(&w, "(")
-  for k in 0..f.params.count {
-    if k > 0 { put(&w, ", ") }
-    let param = b.params[k] else { return }
-    let value = b.values[k] else { return }
-    put_value(&w, &b, k)
-    put(&w, ": ")
-    put_type(&w, value.type)
-    if param.holds > 0 {
-      put(&w, " ")
-      put_number(&w, param.holds)
-    }
-    if param.behind != 0 {
-      put(&w, " of ")
-      put_shape(&w, &m, param.behind)
-    }
-    if param.times != Pir.nowhere {
-      put(&w, " by ")
-      put_value(&w, &b, param.times)
-    }
-    put_binding(&w, &m, param.binding)
-  }
-  put(&w, ") -> (")
-  for k in 0..f.gives.count {
-    if k > 0 { put(&w, ", ") }
-    let outcome = m.outcomes.items[f.gives.at + k] else { return }
-    put_type(&w, outcome.type)
-    put_binding(&w, &m, outcome.binding)
-  }
-  put(&w, ") effect ")
-  put_word(&w, .effect, u8(f.effect))
-  if f.stage != .none {
-    put(&w, " stage ")
-    put_word(&w, .stage, u8(f.stage))
-    if f.stage == .compute {
-      put(&w, " local(")
-      put_number(&w, f.local.x)
-      put(&w, ", ")
-      put_number(&w, f.local.y)
-      put(&w, ", ")
-      put_number(&w, f.local.z)
-      put(&w, ")")
-    }
-  }
-  if f.push != 0 {
-    put(&w, " push ")
-    put(&w, Pir.text(of = &m, symbol = f.push))
-  }
-  if f.inbound != .puck {
-    put(&w, " inbound ")
-    put_word(&w, .convention, u8(f.inbound))
-  }
-  if f.depth > 0 {
-    put(&w, " depth ")
-    put_number(&w, f.depth)
-    put(&w, if f.counted then " counted calls " else " calls ")
-    put_number(&w, f.calls)
-  }
-  for k in 0..f.takes.count {
-    let opening = m.openings.items[f.takes.at + k] else { return }
-    put(&w, if k == 0 then " takes " else ", ")
-    put(&w, if opening.is_type then "type " else "call ")
-    put_symbol(&w, &m, opening.name)
-    if opening.is_type { continue }
-    put(&w, "(")
-    put_types(&w, &m, opening.takes)
-    put(&w, ") -> (")
-    put_types(&w, &m, opening.gives)
-    put(&w, ")")
-  }
-  put(&w, " {\n")
-  put_body(&w, &m, &b)
-  put(&w, "}\n")
-}
-
-positional fn put_table(w: &Texts.Writer, m: &Pir.Module, table: Pir.Table) {
-  put(&w, "\ntable ")
-  put_symbol(&w, &m, table.name)
-  put(&w, " ")
-  put_type(&w, table.type)
-  put(&w, " [")
-  let bytes = min(Kinds.bytes(of = table.type.kind), 16)
-  let low = stack([u8; 16])
-  for k in 0..table.count {
-    if k > 0 { put(&w, ", ") }
-    let first = table.at + k * bytes
-    let own = m.data.items[first..first + bytes] else { return }
-    for i in 0..bytes { low[i] = own[i] }
-    Literals.write(w = &w, bits = load(u128, low), kind = table.type.kind)
-  }
-  put(&w, "]\n")
+  let s = stack(Scribe)
+  s.source = source
+  s.from = from
+  go(&s, 0)
+  module(&s)
+  to = s.module
+  return s.fault
 }
 
 /// Writes `of` to `w` as text, with two spaces for each region around a step and an empty line before each item.
 export fn write(w: &Texts.Writer, of: &Pir.Module) {
-  put(&w, "module ")
-  put(&w, Pir.text(of = &of, symbol = of.name))
-  put(&w, "\n")
-  for push in Lists.used(of = &of.pushes) {
-    put(&w, "\npush ")
-    put(&w, Pir.text(of = &of, symbol = push.name))
-    put(&w, " size ")
-    put_number(&w, push.size)
-    put(&w, " {\n")
-    for k in 0..push.members.count {
-      let member = of.members.items[push.members.at + k] else { return }
-      put(&w, "  ")
-      put_number(&w, member.offset)
-      put(&w, " ")
-      put(&w, Pir.text(of = &of, symbol = member.name))
-      put(&w, ": ")
-      put_type(&w, member.type)
-      put(&w, "\n")
+  let s = stack(Scribe)
+  s.is_writing = true
+  s.module = of
+  s.out = w
+  module(&s)
+  w = s.out
+}
+
+example {
+  let text = """
+  module m
+
+  fn @most(%a: u32, %b: u32) -> (u32) effect pure {
+    %t = lt %a, %b
+    %r = if %t -> (u32) {
+      yield %b
+    } else {
+      yield %a
     }
-    put(&w, "}\n")
+    return %r
   }
-  for table in Lists.used(of = &of.tables) { put_table(&w, &of, table) }
-  for cell_name in Lists.used(of = &of.cells) {
-    put(&w, "\ncell ")
-    put_symbol(&w, &of, cell_name)
-    put(&w, "\n")
-  }
-  for e in Lists.used(of = &of.externals) {
-    put(&w, "\nextern ")
-    put_symbol(&w, &of, e.name)
-    put(&w, " ")
-    put_word(&w, .convention, u8(e.convention))
-    put(&w, " \"")
-    put(&w, Pir.text(of = &of, symbol = e.library))
-    put(&w, "\" \"")
-    put(&w, Pir.text(of = &of, symbol = e.symbol))
-    put(&w, "\"")
-    if e.versioned {
-      put(&w, " version \"")
-      put(&w, Pir.text(of = &of, symbol = e.version))
-      put(&w, "\"")
-    }
-    put(&w, " (")
-    put_types(&w, &of, e.takes)
-    if e.variadic { put(&w, if e.takes.count > 0 then ", ..." else "...") }
-    put(&w, ") -> (")
-    put_types(&w, &of, e.gives)
-    put(&w, ") effect ")
-    put_word(&w, .effect, u8(e.effect))
-    put(&w, "\n")
-  }
-  for function in Lists.used(of = &of.functions) { put_function(&w, &of, function) }
+
+  """
+  let arena = stack(Arenas.Arena)
+  Arenas.over(of = &arena, room = stack([u8; 16384]))
+  let m = stack(Pir.Module)
+  read(source = text, to = &m, from = &arena.source).wanted == .nothing
+  m.steps.count == 5
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 256])
+  write(w = &w, of = &m)
+  Texts.written(w = &w) == text
+
+  // Nothing defines `%c`.
+  let broken = "module m\nfn @f() -> (u32) effect pure {\n  return %c\n}"
+  read(source = broken, to = stack(Pir.Module), from = &arena.source) == Fault(at = 49, wanted = .value)
 }

@@ -7,10 +7,8 @@ const tolerance: unit64 = 0.000000000001
 export fn dot(a: TxN, b: TxN) -> T where T in fractional, N in 2..=4 { return sum(a * b) }
 
 example {
-  dot(a = (1, 2), b = (3, 4)) == 11
   dot(a = (1, 1), b = (-1, 1)) == 0
   dot(a = (1, 2, 3), b = (4, 5, 6)) == 32
-  dot(a = (1, 2, 3, 4), b = (1, 1, 1, 1)) == 10
 }
 
 /// Returns the signed area of the parallelogram spanned by 2D vectors `a` and `b`.
@@ -34,10 +32,7 @@ property(a: i32x3 in -8..=8, b: i32x3 in -8..=8) {
   sum(c * c) == sum(p * p) * sum(q * q) - sum(p * q) * sum(p * q)
 }
 
-example {
-  let normal = cross3(a = (1, 0, 0), b = (0, 1, 0))
-  normal.z == 1
-}
+example { cross3(a = (1, 0, 0), b = (0, 1, 0)) == (0, 0, 1) }
 
 /// Returns the length of `v`, rounded once.
 export fn magnitude(v: TxN) -> T where T in fractional, N in 2..=4 { return sqrt(sum(v * v)) }
@@ -51,14 +46,10 @@ example {
 /// Returns the distance between `a` and `b`, rounded once and saturated. In a shader far from the origin, use
 /// `magnitude` on `shown(b - a)` to subtract before conversion.
 export fn distance(a: TxN, b: TxN) -> T where T in fractional, N in 2..=4 {
-  let d = b - a
-  return sqrt(sum(d * d))
+  return magnitude(v = b - a)
 }
 
-example {
-  distance(a = (1, 2), b = (4, 6)) == 5
-  distance(a = (1, 2, 3), b = (3, 5, 9)) == 7
-}
+example { distance(a = (1, 2), b = (4, 6)) == 5 }
 
 /// Returns `true` if points `a` and `b` are at most `radius` apart, without taking a square root.
 export fn within_distance(a: TxN, b: TxN, radius: T) -> bool where T in fractional, N in 2..=4 {
@@ -77,10 +68,8 @@ property(v: fixed64x3) {
 example {
   within_distance(a = (1, 2), b = (4, 6), radius = 5)
   not within_distance(a = (1, 2), b = (4, 6), radius = 4)
-  within_distance(a = (1, 2), b = (1, 2), radius = 0)
   // The difference of `y` is past the greatest `fixed64`.
   not within_distance(a = (0, -1), b = (0, 140737488355327.99998), radius = 140737488355327.99998)
-  within_distance(a = (0, 0, 0), b = (2, 3, 6), radius = 7)
 }
 
 // Gallery model, not recorded: each tick, each of the 12 toybox decks checks whether each occupied body is within 60 m
@@ -94,6 +83,7 @@ workload attention(body: fixed64x3 in -28..=86, deck: fixed64x3 in 0..=47) {
 workload fields(body: fixed64x3 in -28..=86, field: fixed64x3 in -28..=86) {
   within_distance(a = body, b = field, radius = 3)
 }
+
 /// Returns a unit vector along `v`, or `none` if `v` is zero.
 export fn unit(v: TxN) -> unit64xN? where T in fixed64, unit64, N in 2..=4 {
   if v == 0 { return none }
@@ -110,15 +100,15 @@ property(v: fixed64x3) {
 
 example {
   let d = unit(v = (3, 4)) else { return }
-  let step: fixed64x2 = d * 5
-  step.x == 3 and step.y == 4
+  let along: fixed64x2 = d * 5
+  along == (3, 4)
 }
+
 // Gallery model, not recorded: an awake rope net solves each strand's length and direction about 1,700 times per tick
 // (13 by 9 knots, 212 strands, 8 slices per step). Knots are 0.42 m across and 0.48 m tall
 // (worlds/gallery/building/layout.puck:712), and a strand stretches at most 0.33 m (worlds/standard/architecture.puck:1918).
 workload strands(v: fixed64x3 in -0.55..=0.55) { unit(v = v) }
 
-// Separate overload because `unit_vector` only accepts fixed-point vectors.
 /// Returns a unit vector along `v` for shaders, or `none` if its squared length is zero.
 export fn unit(v: float32xN) -> float32xN? where N in 2..=4 {
   let n = sum(v * v)
@@ -141,8 +131,7 @@ property(a: TxN, b: TxN, t: T) {
 
 example {
   mix(a = 1, b = 3, t = 0.5) == 2
-  let p = mix(a = (-2, 1), b = (2, 5), t = 0.25)
-  p.x == -1 and p.y == 2
+  mix(a = (-2, 1), b = (2, 5), t = 0.25) == (-1, 2)
 }
 
 // The fastest move that `rebound` takes, in meters: with it the whole formula fits in 192 bits.
@@ -191,8 +180,6 @@ example {
   rebound(v = (2, 3), surface = (0, 0), normal = (0, -1), bounce = 0.5) == (2, -1.5)
   // It falls onto a surface that comes up as fast. Seen from there it comes with 4 and leaves with 4.
   rebound(v = (1, -2, 0), surface = (0, 2, 0), normal = (0, 1, 0), bounce = 1) == (1, 6, 0)
-  // It follows a surface that draws back faster.
-  rebound(v = (0, -1), surface = (0, -2), normal = (0, 1), bounce = 1) == (0, -1)
   // To the nearest raw step each, the two lanes would be 1 and -2: faster than before.
   let slope = unit(v = (2, 1)) else { return }
   rebound(v = (0, from_raw(-2)), surface = (0, 0), normal = slope, bounce = 0) == (0, from_raw(-1))

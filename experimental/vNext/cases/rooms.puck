@@ -28,22 +28,19 @@ fn count_word(
   from: &Memory.Source,
 ) -> bool {
   let spelled = text[start..end] else { return false }
-  let hash = Maps.hash_text(text = spelled)
-  if let place = Maps.find(
-    of = &places,
-    hash = hash,
+  let next = words.count
+  if next > Maps.most { return false }
+  let place = Rooms.find_or_insert(
+    into = &places,
+    hash = Maps.hash_text(text = spelled),
+    number = next,
     same = (place) { is_word(text = text, words = Lists.used(of = &words), place = place, spelled = spelled) },
-  ) {
-    let word = Lists.get(of = &words, index = place) else { return false }
-    return Lists.set(
-      of = &words,
-      index = place,
-      item = Word(start = word.start, end = word.end, times = sat(word.times + 1)),
-    )
-  }
-  if words.count > Maps.most { return false }
-  return Rooms.put_number(into = &places, hash = hash, number = words.count, from = &from)
-      and Rooms.push(to = &words, item = Word(start = start, end = end, times = 1), from = &from)
+    from = &from,
+  ) else { return false }
+  if place == next { return Rooms.push(to = &words, item = Word(start = start, end = end, times = 1), from = &from) }
+  let word = &words.items[place] else { return false }
+  word.times = sat(word.times + 1)
+  return true
 }
 
 /// Puts each word of `text`, which spaces part, once into `words`, in the order in which they first stand there.

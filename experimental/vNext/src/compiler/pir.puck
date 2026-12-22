@@ -32,13 +32,13 @@ import Rooms
 export const nowhere: u32 = greatest(u32)
 
 /// Rows of a table that stand one after another: `count` of them from `at` on.
-export struct Span { at: u32 count: u32 }
+export struct Span { at: u32 = 0 count: u32 = 0 }
 
 /// The type of a value.
 export struct Type {
-  kind: Kinds.Kind     /// The kind of each lane, `none` where there is no type.
-  lanes: u8            /// How many lanes: 1 for a single number, 2 to 4, or as many as 32 bytes hold.
-  open: u16            /// Which of the types that its function leaves open it is, for the kind `open`.
+  kind: Kinds.Kind = .none  /// The kind of each lane, `none` where there is no type.
+  lanes: u8 = 0  /// How many lanes: 1 for a single number, 2 to 4, or as many as 32 bytes hold.
+  open: u16 = 0  /// Which of the types that its function leaves open it is, for the kind `open`.
 }
 
 /// What a function may do (`spec/pir.md` §4). The bits are those of Effect in bootstrap/Pir.
@@ -206,150 +206,150 @@ export enum Op: u8 {
 
 /// A step: one instruction. What it does not use is zero.
 export struct Step {
-  op: Op
-  mode: Mode
-  answers: Answers
-  convention: Convention
-  traits: Traits
-  results: Span        /// The values that it defines.
-  operands: Span       /// The values that it reads, in `Body.operands`.
-  extra: Span          /// What else belongs to it, in the table that its `op` names.
-  region: u32          /// The first region that belongs to it, or 0: region 0 is the function's own.
-  other: u32           /// The region that a `Op.branch` runs otherwise, or 0.
-  symbol: u32          /// The function, table, cell or push block that it names, in the module's `Module.symbols`.
-  member: u32          /// The member of a push block, in the module's `Module.symbols`.
-  shape: u32           /// What an element of `Op.index` is, in the module's `Module.shapes`, or 0.
+  op: Op = .nothing
+  mode: Mode = .proved
+  answers: Answers = .learnt
+  convention: Convention = .puck
+  traits: Traits = .none
+  results: Span = Span()  /// The values that it defines.
+  operands: Span = Span()  /// The values that it reads, in `Body.operands`.
+  extra: Span = Span()  /// What else belongs to it, in the table that its `op` names.
+  region: u32 = 0  /// The first region that belongs to it, or 0: region 0 is the function's own.
+  other: u32 = 0  /// The region that a `Op.branch` runs otherwise, or 0.
+  symbol: u32 = 0  /// The function, table, cell or push block that it names, in the module's `Module.symbols`.
+  member: u32 = 0  /// The member of a push block, in the module's `Module.symbols`.
+  shape: u32 = 0  /// What an element of `Op.index` is, in the module's `Module.shapes`, or 0.
   /// The bytes that can be read behind the address that it gives, or 0 where nothing says how many.
-  holds: u32
-  buffer: u32          /// The buffer that the address read by a `Op.load` lies in, from 1, or 0.
+  holds: u32 = 0
+  buffer: u32 = 0  /// The buffer that the address read by a `Op.load` lies in, from 1, or 0.
   /// How many operands of a `Op.call` the functions among its fillers change. They follow the arguments.
-  carried: u32
-  shared: u32          /// How many of them those functions only read. They come last.
-  number: i64          /// The number that its `op` speaks of.
+  carried: u32 = 0
+  shared: u32 = 0  /// How many of them those functions only read. They come last.
+  number: i64 = 0  /// The number that its `op` speaks of.
 }
 
 /// A value.
 export struct Value {
-  type: Type
-  name: Span           /// Its name, in the `Module.names` of the function.
-  step: u32            /// The step that defines it, or `nowhere` for a parameter of its region.
-  region: u32          /// The region in which it is defined. It can be read there and in the regions within.
+  type: Type = Type()
+  name: Span = Span()  /// Its name, in the `Module.names` of the function.
+  step: u32 = 0  /// The step that defines it, or `nowhere` for a parameter of its region.
+  region: u32 = 0  /// The region in which it is defined. It can be read there and in the regions within.
 }
 
 /// A region: steps that run one after another, of which the last ends it.
 export struct Region {
-  params: Span         /// The values that it starts with.
-  first: u32           /// Its first step.
-  end: u32             /// The step after its last, or 0 while it is being written.
-  owner: u32           /// The step that it belongs to, or `nowhere` for the function's own.
-  parent: u32          /// The region that this step stands in.
+  params: Span = Span()  /// The values that it starts with.
+  first: u32 = 0  /// Its first step.
+  end: u32 = 0  /// The step after its last, or 0 while it is being written.
+  owner: u32 = 0  /// The step that it belongs to, or `nowhere` for the function's own.
+  parent: u32 = 0  /// The region that this step stands in.
 }
 
 /// Bytes that hang on a type left open: over `nth` elements of a shape, or up to its part `nth`.
-export struct Distance { shape: u32 nth: u32 part: bool }
+export struct Distance { shape: u32 = 0 nth: u32 = 0 part: bool = false }
 
 /// What a call hands over for something that its callee leaves open: a function, or a type by its shape.
 export struct Filler {
-  symbol: u32          /// The function, or 0.
-  shape: u32           /// The shape of the type, or 0.
+  symbol: u32 = 0  /// The function, or 0.
+  shape: u32 = 0  /// The shape of the type, or 0.
 }
 
 /// What a function leaves open: a function that it calls by `name`, or a type.
 export struct Opening {
-  name: u32            /// Its name, in `Module.symbols`.
-  is_type: bool        /// Whether it is a type.
-  takes: Span          /// The types of the function's parameters, in `Module.types`.
-  gives: Span          /// The types of its results, in `Module.types`.
+  name: u32 = 0  /// Its name, in `Module.symbols`.
+  is_type: bool = false  /// Whether it is a type.
+  takes: Span = Span()  /// The types of the function's parameters, in `Module.types`.
+  gives: Span = Span()  /// The types of its results, in `Module.types`.
 }
 
 /// What a parameter or result of a shader stage is bound to.
 export struct Binding {
-  name: u32            /// What it says after `@`, in `Module.symbols`, or 0 for nothing.
-  number: u32          /// The number behind it in parentheses.
-  numbered: bool       /// Whether there is one.
+  name: u32 = 0  /// What it says after `@`, in `Module.symbols`, or 0 for nothing.
+  number: u32 = 0  /// The number behind it in parentheses.
+  numbered: bool = false  /// Whether there is one.
 }
 
 /// What is said of a parameter of a function, beside its value.
 export struct Param {
-  binding: Binding
-  holds: u32           /// The bytes that can be read behind it for the whole call, or 0 where nothing says how many.
-  times: u32           /// The parameter that these bytes are to be multiplied by, or `nowhere`.
-  behind: u32          /// The shape of what lies there, in `Module.shapes`, where it hangs on a type left open, or 0.
+  binding: Binding = Binding()
+  holds: u32 = 0  /// The bytes that can be read behind it for the whole call, or 0 where nothing says how many.
+  times: u32 = nowhere  /// The parameter that these bytes are to be multiplied by, or `nowhere`.
+  behind: u32 = 0  /// The shape of what lies there, in `Module.shapes`, where it hangs on a type left open, or 0.
 }
 
 /// A result of a function.
-export struct Outcome { type: Type binding: Binding }
+export struct Outcome { type: Type = Type() binding: Binding = Binding() }
 
 /// A function. Its code is the rows that the spans from `steps` on say, and region 0 is its body. The first values are
 /// its parameters.
 export struct Function {
-  name: u32            /// Its name, in `Module.symbols`.
-  effect: Effect
-  stage: Stage
+  name: u32 = 0  /// Its name, in `Module.symbols`.
+  effect: Effect = .pure
+  stage: Stage = .none
   /// How it is called, other than as a function of this language, where a system or driver calls it.
-  inbound: Convention
-  counted: bool        /// Whether `depth` is kept by counting while it runs.
-  push: u32            /// The push block that it reads, in `Module.symbols`, or 0.
-  local: u32x3         /// The size of a group of a compute stage.
-  depth: u32           /// The most of its calls that are open at once, or 0 for one that states none.
-  calls: u64           /// The most calls in all from one from outside, or 0.
-  params: Span         /// In `Module.params`.
-  gives: Span          /// Its results, in `Module.outcomes`.
-  takes: Span          /// What it leaves open, in `Module.openings`.
-  steps: Span
-  values: Span
-  regions: Span
-  operands: Span
-  numbers: Span
-  distances: Span
-  fillers: Span
-  names: Span
+  inbound: Convention = .puck
+  counted: bool = false  /// Whether `depth` is kept by counting while it runs.
+  push: u32 = 0  /// The push block that it reads, in `Module.symbols`, or 0.
+  local: u32x3 = u32x3(0)  /// The size of a group of a compute stage.
+  depth: u32 = 0  /// The most of its calls that are open at once, or 0 for one that states none.
+  calls: u64 = 0  /// The most calls in all from one from outside, or 0.
+  params: Span = Span()  /// In `Module.params`.
+  gives: Span = Span()  /// Its results, in `Module.outcomes`.
+  takes: Span = Span()  /// What it leaves open, in `Module.openings`.
+  steps: Span = Span()
+  values: Span = Span()
+  regions: Span = Span()
+  operands: Span = Span()
+  numbers: Span = Span()
+  distances: Span = Span()
+  fillers: Span = Span()
+  names: Span = Span()
 }
 
 /// A push block, and a member of one.
 export struct Push {
-  name: u32            /// Its name, in `Module.symbols`.
-  size: u32            /// Its bytes.
-  members: Span        /// In `Module.members`.
+  name: u32 = 0  /// Its name, in `Module.symbols`.
+  size: u32 = 0  /// Its bytes.
+  members: Span = Span()  /// In `Module.members`.
 }
 
 /// A member of a push block.
 export struct Member {
-  name: u32            /// Its name, in `Module.symbols`.
-  offset: u32          /// The byte at which it begins.
-  type: Type
+  name: u32 = 0  /// Its name, in `Module.symbols`.
+  offset: u32 = 0  /// The byte at which it begins.
+  type: Type = Type()
 }
 
 /// A table of numbers. They lie in `Module.data`, each in as many bytes as its kind takes, the lowest first.
 export struct Table {
-  name: u32            /// Its name, in `Module.symbols`.
-  type: Type
-  count: u32           /// How many numbers it has.
-  at: u32              /// The byte of `Module.data` at which they begin.
+  name: u32 = 0  /// Its name, in `Module.symbols`.
+  type: Type = Type()
+  count: u32 = 0  /// How many numbers it has.
+  at: u32 = 0  /// The byte of `Module.data` at which they begin.
 }
 
 /// A function of another module or of a library.
 export struct External {
-  name: u32            /// Its name, in `Module.symbols`.
-  convention: Convention
-  effect: Effect
-  variadic: bool       /// Whether it takes any number of arguments after `takes`.
-  versioned: bool      /// Whether it names a version.
-  library: u32         /// The module or library, in `Module.symbols`.
-  symbol: u32          /// Its name there, in `Module.symbols`.
-  version: u32         /// The version of the symbol, in `Module.symbols`.
-  takes: Span          /// The types of its parameters, in `Module.types`.
-  gives: Span          /// The types of its results, in `Module.types`.
+  name: u32 = 0  /// Its name, in `Module.symbols`.
+  convention: Convention = .puck
+  effect: Effect = .pure
+  variadic: bool = false  /// Whether it takes any number of arguments after `takes`.
+  versioned: bool = false  /// Whether it names a version.
+  library: u32 = 0  /// The module or library, in `Module.symbols`.
+  symbol: u32 = 0  /// Its name there, in `Module.symbols`.
+  version: u32 = 0  /// The version of the symbol, in `Module.symbols`.
+  takes: Span = Span()  /// The types of its parameters, in `Module.types`.
+  gives: Span = Span()  /// The types of its results, in `Module.types`.
 }
 
 /// How a type lies in memory (`spec/pir.md` §3.8): one value, elements in a row, or parts one after another. Equal
 /// shapes are one row, so two of them are the same if their numbers are.
 export struct Shape {
-  type: Type           /// The one value, or the kind `none`.
-  each: u32            /// The shape of an element, or 0 where it has parts.
-  count: u32           /// How many elements.
-  parts: Span          /// The shapes of the parts, in `Module.parts`.
-  align: u32           /// The least alignment of the whole in bytes, for one with parts.
+  type: Type = Type()  /// The one value, or the kind `none`.
+  each: u32 = 0  /// The shape of an element, or 0 where it has parts.
+  count: u32 = 0  /// How many elements.
+  parts: Span = Span()  /// The shapes of the parts, in `Module.parts`.
+  align: u32 = 0  /// The least alignment of the whole in bytes, for one with parts.
 }
 
 /// A module. `Module.symbols` 0 is the empty name and `Module.shapes` 0 stands for no shape, so that a zero says that
@@ -397,10 +397,10 @@ export struct Body {
 }
 
 /// The type of one value of `kind`.
-export fn single(kind: Kinds.Kind) -> Type { return Type(kind = kind, lanes = 1, open = 0) }
+export fn single(kind: Kinds.Kind) -> Type { return Type(kind = kind, lanes = 1) }
 
 /// The type of `lanes` values of `kind`.
-export fn vector(kind: Kinds.Kind, lanes: u8) -> Type { return Type(kind = kind, lanes = lanes, open = 0) }
+export fn vector(kind: Kinds.Kind, lanes: u8) -> Type { return Type(kind = kind, lanes = lanes) }
 
 /// The type of one lane of `of`.
 export fn lane(of: Type) -> Type { return Type(kind = of.kind, lanes = 1, open = of.open) }
@@ -408,17 +408,21 @@ export fn lane(of: Type) -> Type { return Type(kind = of.kind, lanes = 1, open =
 // Makes the first rows of a module that has none.
 positional fn start(m: &Module, from: &Memory.Source) -> bool {
   if m.symbols.count != 0 { return true }
-  if not Rooms.push(to = &m.symbols, item = Span(at = 0, count = 0), from = &from) { return false }
-  let nothing = Type(kind = .none, lanes = 0, open = 0)
-  let none_yet = Shape(type = nothing, each = 0, count = 0, parts = Span(at = 0, count = 0), align = 0)
-  return Rooms.push(to = &m.shapes, item = none_yet, from = &from)
+  return Rooms.push(to = &m.symbols, item = Span(), from = &from)
+      and Rooms.push(to = &m.shapes, item = Shape(), from = &from)
+}
+
+/// The rows of `of` that `span` says, or `none` where not all of them lie there. They can be read until a row is pushed
+/// to their table.
+export fn rows(of: [T], span: Span) -> [T]? where T in any {
+  let part = of[span.at..u64(span.at) + span.count] else { return none }
+  return part
 }
 
 /// The text of the symbol numbered `symbol`, empty for one that there is not.
 export fn text(of: &Module, symbol: u32) -> [u8] {
   let span = Lists.get(of = &of.symbols, index = symbol) else { return "" }
-  let part = of.text.items[span.at..u64(span.at) + span.count] else { return "" }
-  return part
+  return rows(of = of.text.items, span = span) else ""
 }
 
 /// The number of the symbol `name`, or `none` if nothing in the module has the name.
@@ -446,13 +450,6 @@ export fn symbol(of: &Module, name: [u8], from: &Memory.Source) -> u32? {
   return number
 }
 
-// The parts of `shape`.
-positional fn parts_of(m: &Module, shape: Shape) -> [u32] {
-  let none_there = m.parts.items[0..0]
-  let part = m.parts.items[shape.parts.at..shape.parts.at + shape.parts.count] else { return none_there }
-  return part
-}
-
 /// The number of the shape `like` with `parts`, which it gets here if the module does not have it yet, or `none` if
 /// `from` has no room. What `like` says of its parts is not read.
 export fn shape(of: &Module, like: Shape, parts: [u32], from: &Memory.Source) -> u32? {
@@ -466,7 +463,7 @@ export fn shape(of: &Module, like: Shape, parts: [u32], from: &Memory.Source) ->
           and other.each == like.each
           and other.count == like.count
           and other.align == like.align
-          and parts_of(&of, other) == parts
+          and (rows(of = of.parts.items, span = other.parts) else parts[0..0]) == parts
     } else {
       false
     }
@@ -483,48 +480,52 @@ export fn shape(of: &Module, like: Shape, parts: [u32], from: &Memory.Source) ->
   return number
 }
 
-/// Has `function` begin where the tables of the module end, so that its code can be pushed there, one row after
-/// another. Its numbers are then counted from here: the rows that a table has, less the first of its span in
-/// `function`.
-export fn begin(of: &Module, function: &Function) {
-  function.steps = Span(at = of.steps.count, count = 0)
-  function.values = Span(at = of.values.count, count = 0)
-  function.regions = Span(at = of.regions.count, count = 0)
-  function.operands = Span(at = of.operands.count, count = 0)
-  function.numbers = Span(at = of.numbers.count, count = 0)
-  function.distances = Span(at = of.distances.count, count = 0)
-  function.fillers = Span(at = of.fillers.count, count = 0)
-  function.names = Span(at = of.names.count, count = 0)
+/// A function that begins where the tables of the module end, so that its code can be pushed there, one row after
+/// another. Its numbers are then counted from here: the rows that a table has, less the first of its span in the
+/// function.
+export fn begin(of: &Module) -> Function {
+  return Function(
+    params = Span(at = of.params.count),
+    gives = Span(at = of.outcomes.count),
+    takes = Span(at = of.openings.count),
+    steps = Span(at = of.steps.count),
+    values = Span(at = of.values.count),
+    regions = Span(at = of.regions.count),
+    operands = Span(at = of.operands.count),
+    numbers = Span(at = of.numbers.count),
+    distances = Span(at = of.distances.count),
+    fillers = Span(at = of.fillers.count),
+    names = Span(at = of.names.count),
+  )
 }
 
-/// The rows from `at` on of a table that has `count`.
-export fn since(count: u32, at: u32) -> Span { return Span(at = at, count = sat(count - at)) }
+// Has the rows of `span` go on up to the end of a table that has `count`.
+positional fn through(span: &Span, count: u32) { span.count = sat(count - span.at) }
 
 /// Has `function` end where the tables of the module end, after `begin` and all of its rows.
 export fn finish(of: &Module, function: &Function) {
-  function.steps = since(count = of.steps.count, at = function.steps.at)
-  function.values = since(count = of.values.count, at = function.values.at)
-  function.regions = since(count = of.regions.count, at = function.regions.at)
-  function.operands = since(count = of.operands.count, at = function.operands.at)
-  function.numbers = since(count = of.numbers.count, at = function.numbers.at)
-  function.distances = since(count = of.distances.count, at = function.distances.at)
-  function.fillers = since(count = of.fillers.count, at = function.fillers.at)
-  function.names = since(count = of.names.count, at = function.names.at)
+  through(&function.steps, of.steps.count)
+  through(&function.values, of.values.count)
+  through(&function.regions, of.regions.count)
+  through(&function.operands, of.operands.count)
+  through(&function.numbers, of.numbers.count)
+  through(&function.distances, of.distances.count)
+  through(&function.fillers, of.fillers.count)
+  through(&function.names, of.names.count)
 }
 
-/// Shows the code of `function` in `to`. Returns `false` if its rows do not lie in the module's tables. A view of a
-/// table is good until a row is pushed to that table.
+/// Shows the code of `function` in `to`. Returns `false` if its rows do not lie in the module's tables.
 export fn show(of: &Module, function: Function, to: &Body) -> bool {
   let f = function
-  to.params = of.params.items[f.params.at..f.params.at + f.params.count] else { return false }
-  to.steps = of.steps.items[f.steps.at..f.steps.at + f.steps.count] else { return false }
-  to.values = of.values.items[f.values.at..f.values.at + f.values.count] else { return false }
-  to.regions = of.regions.items[f.regions.at..f.regions.at + f.regions.count] else { return false }
-  to.operands = of.operands.items[f.operands.at..f.operands.at + f.operands.count] else { return false }
-  to.numbers = of.numbers.items[f.numbers.at..f.numbers.at + f.numbers.count] else { return false }
-  to.distances = of.distances.items[f.distances.at..f.distances.at + f.distances.count] else { return false }
-  to.fillers = of.fillers.items[f.fillers.at..f.fillers.at + f.fillers.count] else { return false }
-  to.names = of.names.items[f.names.at..f.names.at + f.names.count] else { return false }
+  to.params = rows(of = of.params.items, span = f.params) else { return false }
+  to.steps = rows(of = of.steps.items, span = f.steps) else { return false }
+  to.values = rows(of = of.values.items, span = f.values) else { return false }
+  to.regions = rows(of = of.regions.items, span = f.regions) else { return false }
+  to.operands = rows(of = of.operands.items, span = f.operands) else { return false }
+  to.numbers = rows(of = of.numbers.items, span = f.numbers) else { return false }
+  to.distances = rows(of = of.distances.items, span = f.distances) else { return false }
+  to.fillers = rows(of = of.fillers.items, span = f.fillers) else { return false }
+  to.names = rows(of = of.names.items, span = f.names) else { return false }
   return true
 }
 
@@ -537,10 +538,7 @@ export fn function(of: &Module, symbol: u32) -> Function? {
 
 /// The values that `step` reads.
 export fn reads(of: &Body, step: Step) -> [u32] {
-  let part = of.operands[step.operands.at..step.operands.at + step.operands.count] else {
-    return of.operands[0..0]
-  }
-  return part
+  return rows(of = of.operands, span = step.operands) else of.operands[0..0]
 }
 
 /// The step after `at` that stands in the same region: past the regions of the step at `at`.

@@ -1,26 +1,20 @@
 /// Parses and validates PKM v2 module image files (`spec/image.md` §2).
 module Pkm
-import Texts
-import Views
 import Integers
+import Reader
+import Views
 
-/// Validation failure code matching numeric PKM refusal codes.
+/// Why an image or a plan of images is not mapped. Values below 100 are the numeric PKM codes.
 export enum Refusal: u32 {
-  none = 0
-  short = 1
-  magic = 2
-  header = 3
-  layout = 4
-  ordinal = 5
-  function = 6
-  kind = 7
-  cell = 8
-  unwind = 9
-  padding = 10
-  trailing = 11
-  extent = 12
-  thunk = 13
-  split = 14
+  none = 0 short = 1 magic = 2 header = 3 layout = 4 ordinal = 5 function = 6 kind = 7 cell = 8 unwind = 9 padding = 10
+  trailing = 11 extent = 12 thunk = 13 split = 14
+  unverified = 20      /// image missing or failed SHA-256 verification
+  slot = 21            /// binding slot does not match its import entry
+  interface = 22
+  signature = 23
+  raw = 24             /// world plan references a raw image
+  pages = 100          /// OS failed to reserve, protect, or register pages, or store refused a read
+  full = 101           /// code pool has insufficient capacity (BUD04)
 }
 
 /// Import slot kind requested by a module image.
@@ -33,7 +27,7 @@ export struct Image {
   constants: [u8]
   imports: [u8]        /// raw import table read by `next_import`
   exports: [u8]        /// raw export table read by `export_at`
-  slots: u32           /// import slot count
+  slots: u32 in 0..=268435456      /// import slot count
   constants_at: u32
   slots_at: u32
   extent: u32          /// total mapped size in bytes (page-aligned)
@@ -44,25 +38,21 @@ export struct Image {
 }
 
 /// Decoded import entry: function target, data cell, offsets of System V (`ordinal`) and Win64 (`win64`) thunks, or the
-/// function that runs a loop on several cores.
-export struct Import { kind: Kind interface: [u8] signature: [u8] ordinal: u32 win64: u32 }
+/// function that runs a loop on several cores. `zero` is 0 in a valid entry.
+export struct Import { kind: Kind interface: [u8] signature: [u8] ordinal: u32 win64: u32 zero: u32 }
 
 /// Decoded export entry: mapped code offset and 32-byte signature digest.
 export struct Export { at: u32 signature: [u8] }
 
-fn pages(n: u64) -> u64 { return Integers.align_down(x = min(n, 0xFFFFFFFF) + 4095, to = 4096) }
-
 /// Decodes the next 80-byte import entry from `r` into `import`. Returns `false` if fewer than 80 bytes remain.
-export fn next_import(r: &Texts.Cursor, import: &Import) -> bool {
-  let rest = r.rest
-  let row = rest[0..80] else { return false }
-  r.rest = rest[80..]
-  import.interface = row[0..32]
-  import.signature = row[32..64]
-  import.kind = Kind(load(u32, row[64..])) else .none
-  import.ordinal = load(u32, row[68..])
-  import.win64 = load(u32, row[72..])
-  return true
+export fn next_import(r: &Reader.Cursor, import: &Import) -> bool {
+  import.interface = Reader.take(r = &r, count = 32)
+  import.signature = Reader.take(r = &r, count = 32)
+  import.kind = Kind(Reader.word(r = &r)) else .none
+  import.ordinal = Reader.word(r = &r)
+  import.win64 = Reader.word(r = &r)
+  import.zero = Reader.word(r = &r)
+  return not r.cut
 }
 
 /// Reads export `ordinal` from `image` into `export`. Returns `false` if out of range.
@@ -74,96 +64,92 @@ export fn export_at(image: &Image, ordinal: u32, export: &Export) -> bool {
   return true
 }
 
+positional fn pages(n: u64 in 0..1 << 35) -> u64 in 0..1 << 36 {
+  return Integers.align_down(x = n + 4095, to = 4096)
+}
+
+positional fn word(head: [u8; 96], at: u32 in 0..=92) -> u32 { return load(u32, head[at..]) }
+
 /// Parses and validates PKM v2 image bytes in `file` into `image`. On failure, `image` may be partially populated.
 export fn read(file: [u8], image: &Image) -> Refusal {
   let magic = load(u64, file) else { return .short }
   if magic != 0x024D4B504B435550 { return .magic }
   let head = file[0..96] else { return .short }
-  let isa = load(u32, head[16..])
-  if load(u32, head[8..]) != 96 or load(u32, head[12..]) > 1 or isa == 0 or isa > 2 or load(u32, head[20..]) != 4096 {
+  image.raw = word(head, 12) == 1
+  image.isa = word(head, 16)
+  if word(head, 8) != 96 or word(head, 12) > 1 or image.isa == 0 or image.isa > 2 or word(head, 20) != 4096 {
     return .header
   }
   if load(u64, head[88..]) != 0 { return .padding }
-  let text = u64(load(u32, head[56..]))
-  let constants = load(u32, head[64..])
-  let slots = load(u32, head[72..])
-  let constants_at = pages(n = text)
-  let slots_at = wrap(constants_at + pages(n = constants))
-  if load(u32, head[60..]) != constants_at or load(u32, head[68..]) != slots_at { return .layout }
-  let extent = wrap(slots_at + pages(n = slots * 8))
+  let text = word(head, 56)
+  let slots = word(head, 72)
+  let constants_at = pages(text)
+  let constants = pages(word(head, 64))
+  let slots_at = constants_at + constants
+  if word(head, 60) != constants_at or word(head, 68) != slots_at { return .layout }
+  let extent = slots_at + pages(slots * 8)
   if extent >= 2147479552 { return .extent }
-  image.isa = isa
-  image.raw = load(u32, head[12..]) == 1
   image.interface = head[24..56]
-  image.slots = slots
-  image.constants_at = min(constants_at, extent)
-  image.slots_at = min(slots_at, extent)
+  image.slots = slots else { return .extent }
+  image.constants_at = word(head, 60)
+  image.slots_at = word(head, 68)
   image.extent = extent
-  image.unwind_at = load(u32, head[80..])
-  image.unwind = load(u32, head[84..])
-  let r = stack(Texts.Cursor)
+  image.unwind_at = word(head, 80)
+  image.unwind = word(head, 84)
+  let r = stack(Reader.Cursor)
   r.rest = file[96..]
-  image.imports = Texts.read_bytes(r = &r, count = slots * 80) else { return .short }
-  image.exports = Texts.read_bytes(r = &r, count = load(u32, head[76..]) * 48) else { return .short }
+  image.imports = Reader.take(r = &r, count = slots * 80)
+  image.exports = Reader.take(r = &r, count = word(head, 76) * 48)
+  if r.cut { return .short }
   let refused = tables(image = &image, text = text)
   if refused != .none { return refused }
-  image.text = Texts.read_bytes(r = &r, count = text) else { return .short }
-  let padding = Texts.read_bytes(r = &r, count = (16 - text % 16) % 16) else { return .short }
-  if not Views.is_zero(of = padding) { return .padding }
-  image.constants = Texts.read_bytes(r = &r, count = constants) else { return .short }
+  image.text = Reader.take(r = &r, count = text)
+  if not Views.is_zero(of = Reader.take(r = &r, count = (16 - text % 16) % 16)) { return .padding }
+  image.constants = Reader.take(r = &r, count = word(head, 64))
+  if r.cut { return .short }
   if length(r.rest) > 0 { return .trailing }
   return if unwinds(image = &image) then .none else .unwind
 }
 
-fn tables(image: &Image, text: u64) -> Refusal {
-  let r = stack(Texts.Cursor)
+fn tables(image: &Image, text: u32) -> Refusal {
+  let r = stack(Reader.Cursor)
   r.rest = image.imports
-  while length(r.rest) > 0 bound 4294967295 {
-    let rest = r.rest
-    let last = load(u32, rest[76..]) else { break }
-    if last != 0 { return .padding }
-    let import = stack(Import)
-    if not next_import(r = &r, import = &import) { break }
-    let unnamed = Views.is_zero(of = import.interface)
-    let unsigned = Views.is_zero(of = import.signature)
+  let import = stack(Import)
+  while length(r.rest) > 0 and next_import(r = &r, import = &import) bound 4294967295 {
+    if import.zero != 0 { return .padding }
+    let named = not Views.is_zero(of = import.interface)
+    let signed = not Views.is_zero(of = import.signature)
     let first = import.ordinal
     let second = import.win64
     match import.kind {
+      none { return .kind }
       function {
         if second != 0 { return .padding }
       }
       cell {
-        if not unnamed or not unsigned or first != 0 { return .cell }
+        if named or signed or first != 0 { return .cell }
         if second != 0 { return .padding }
       }
       platform {
-        if not unnamed
-            or unsigned
-            or first % 16 != 0
-            or second % 16 != 0
-            or first >= text
-            or second >= text
-            or first == second {
+        if named or not signed or (first | second) % 16 != 0 or max(first, second) >= text or first == second {
           return .thunk
         }
       }
       split {
-        if not unnamed or unsigned or first != 0 or second != 0 { return .split }
+        if named or not signed or first != 0 or second != 0 { return .split }
       }
-      none { return .kind }
     }
   }
-  var rest = image.exports
-  var ordinal: u64 = 0
-  while length(rest) > 0 bound 4294967295 {
-    let row = rest[0..48] else { break }
-    rest = rest[48..]
-    if u64(load(u32, row)) != ordinal { return .ordinal }
-    if load(u32, row[4..]) != 1 { return .header }
-    let at = load(u32, row[8..])
-    let count = u64(load(u32, row[12..]))
+  r.rest = image.exports
+  var ordinal: u32 = 0
+  while length(r.rest) > 0 bound 4294967295 {
+    if Reader.word(r = &r) != ordinal { return .ordinal }
+    if Reader.word(r = &r) != 1 { return .header }
+    let at = Reader.word(r = &r)
+    let count = Reader.word(r = &r)
     if at % 16 != 0 or count == 0 or at + count > text { return .function }
-    ordinal += 1
+    Reader.skip(r = &r, count = 32)
+    ordinal = wrap(ordinal + 1)
   }
   return .none
 }
@@ -172,19 +158,18 @@ fn tables(image: &Image, text: u64) -> Refusal {
 fn unwinds(image: &Image) -> bool {
   let first = image.constants_at
   let at = image.unwind_at
-  let count = image.unwind * 12
-  if count == 0 { return at == 0 }
+  if image.unwind == 0 { return at == 0 }
   if at < first or at % 4 != 0 { return false }
-  var rest = image.constants[wrap(at - first)..] else { return false }
-  rest = rest[0..count] else { return false }
-  var previous: u64 = 0
-  while length(rest) > 0 bound 4294967295 {
-    let row = rest[0..12] else { break }
-    rest = rest[12..]
-    let begin = u64(load(u32, row))
-    let end = u64(load(u32, row[4..]))
-    let frame = u64(load(u32, row[8..]))
-    if begin >= end
+  let r = stack(Reader.Cursor)
+  r.rest = image.constants
+  Reader.skip(r = &r, count = at - first)
+  var previous: u32 = 0
+  for i in 0..image.unwind {
+    let begin = Reader.word(r = &r)
+    let end = Reader.word(r = &r)
+    let frame = Reader.word(r = &r)
+    if r.cut
+        or begin >= end
         or end > length(image.text)
         or begin < previous
         or frame < first

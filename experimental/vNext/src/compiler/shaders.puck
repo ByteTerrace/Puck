@@ -298,7 +298,7 @@ positional fn lacking(w: &Work, m: &Pir.Module, step: Pir.Step) -> Pir.Function?
   for _ in 0..3 {
     called.used = 0
     ShaderRules.say(&called, "ShaderMath.")
-    ShaderRules.say(&called, PirText.word(op))
+    ShaderRules.say(&called, PirText.word_of(op))
     ShaderRules.say(&called, "_")
     ShaderRules.say(&called, Kinds.name(of = kind))
     if converts(op) {
