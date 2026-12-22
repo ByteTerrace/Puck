@@ -758,7 +758,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
 positional fn nested_if(c: &Checking.Checking, node: u32) depth Checking.most_nested bound Views.most {
   let asked = c.part(node, 0)
   let binds = c.kind(asked) == .Let
-  let own = if binds then asked_for(&c, asked) else Optionals.Opened(there = Checking.Found(), value = Checking.Found())
+  let own = if binds then asked_for(&c, asked) else Optionals.Opened()
   let ask = if binds then own.there else Operators.held(&c, Expressions.condition(&c, asked))
   if not c.goes_on() { return }
   let merged = written(&c, c.part(node, 1), c.tree.node(node).next, nowhere)
@@ -784,10 +784,9 @@ positional fn asked_for(c: &Checking.Checking, node: u32) -> Optionals.Opened {
 
 // What [node] gives, which may be none. The statement [of] takes it.
 positional fn maybe(c: &Checking.Checking, node: u32, of: u32) -> Optionals.Opened {
-  let found = Expressions.expression(&c, node, Checking.Want(several = true))
+  let found = Expressions.failing(&c, node)
   if c.goes_on() and not Optionals.is_one(&c, found.type) { c.stop("a value with `else`", of) }
-  return if c.goes_on() then Optionals.opened(&c, found)
-      else Optionals.Opened(there = Checking.Found(), value = Checking.Found())
+  return if c.goes_on() then Optionals.opened(&c, found) else Optionals.Opened()
 }
 
 // Has the name that the `let` [node] in an `if` says stand for [found].

@@ -203,6 +203,7 @@ export struct Checking {
   valued: Lists.List(Valued)     /// The `match`es that are the values of the statements around this place.
   dead: bool                     /// Whether nothing gets here.
   cuts: bool                     /// Whether a conversion takes the low bits, as it does in a `wrap`.
+  keeps: bool                    /// Whether an `else` is around, so that each part that takes work has a variable.
   /// Whether a loop is only tried, to see how much its variables change in a turn. No code of that is kept, and a sum
   /// that is not proved to fit is one that has no end.
   tries: bool

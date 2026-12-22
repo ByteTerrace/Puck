@@ -36,8 +36,12 @@ export positional fn is_none(c: &Checking.Checking, node: u32) -> bool {
   return c.kind(node) == .Name and c.word(node, 0) == "none" and c.meaning(c.name("none")).means == .nothing
 }
 
-/// An optional value: whether it is one, and which.
-export struct Opened { there: Checking.Found value: Checking.Found }
+/// An optional value: whether it is one, and which. [whole] is both.
+export struct Opened {
+  there: Checking.Found = Checking.Found()
+  value: Checking.Found = Checking.Found()
+  whole: Checking.Found = Checking.Found()
+}
 
 /// The two that [found] is, as if variables held them. Of what follows from whether it is one nothing is learned.
 export positional fn opened(c: &Checking.Checking, found: Checking.Found) -> Opened {
@@ -54,7 +58,7 @@ export positional fn opened(c: &Checking.Checking, found: Checking.Found) -> Ope
   c.args.count = min(c.args.count, values.at)
   let own = Records.made(&c, found.type, from)
   let of = Records.Member(type = inner(&c, found.type), leaves = Pir.Span(at = 0, count = last))
-  return Opened(there = Records.leaf(&c, own, last), value = Records.part(&c, own, of))
+  return Opened(there = Records.leaf(&c, own, last), value = Records.part(&c, own, of), whole = own)
 }
 
 /// [found] as something that only its own code may work out, since the variables for what was [opened] stand there.
@@ -67,6 +71,30 @@ export positional fn kept(c: &Checking.Checking, found: Checking.Found) -> Check
     }
   }
   return own
+}
+
+/// [found] in a variable of its own if it takes work, unless it may be none itself.
+export positional fn stored(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  if found.gives == .value and found.ease != .always and not found.is_formula {
+    var own = found
+    let _ = c.draft.constant_after(own.after, own.kind, 0, c.labels.c)
+    own.fresh = false
+    own.ease = .always
+    own.after = c.draft.here()
+    return own
+  }
+  if found.gives == .parts and not is_one(&c, found.type) and not Records.is_eager(&c, found) {
+    let from = c.parts.count
+    for nth in 0..found.parts.count { let _ = c.draft.constant(Records.leaf(&c, found, nth).kind, 0, c.labels.c) }
+    for nth in 0..found.parts.count {
+      var own = Operators.held(&c, Records.leaf(&c, found, nth))
+      own.ease = .always
+      own.after = c.draft.here()
+      c.kept.push(&c.parts, own)
+    }
+    return Records.made(&c, found.type, from)
+  }
+  return found
 }
 
 /// The value [found] as one of the optional type [type].

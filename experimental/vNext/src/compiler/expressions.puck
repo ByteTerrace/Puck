@@ -28,7 +28,8 @@ const nowhere: u32 = Pir.nowhere
 export positional fn expression(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
   let found = nested(&c, node, want) else never(&c, "expressions that are nested too deeply", node)
-  return if found.gives == .parts and not want.several then never(&c, "structs where numbers stand", node) else found
+  if found.gives == .parts and not want.several { return never(&c, "structs where numbers stand", node) }
+  return if c.keeps then Optionals.stored(&c, found) else found
 }
 
 // What stands for an expression that the checker cannot do yet, or that is none.
@@ -1131,16 +1132,18 @@ positional fn optional(
     let spare: u32 = if Optionals.is_none(&c, a) then 1 else if Optionals.is_none(&c, b) then 2 else 0
     if spare != 0 { return perhaps(&c, node, a, b, spare, to) }
   }
-  if c.kind(node) == .Invoke and c.kind(c.part(node, 0)) == .Name {
-    let what = c.meaning(c.name(c.word(node, 0)))
-    let is_number = what.means == .type and Enums.is_choice(&c, of.type)
-    let gives = (c.functions.get(what.at) else Checking.Function(outside = "")).gives
-    if is_number or (what.means == .function and Optionals.is_one(&c, gives.type)) {
-      let found = strict(&c, node, Checking.Want(type = of.type, several = true))
-      if not c.goes_on() or found.type == to.type { return found }
-      if found.type != of.type { return never(&c, "not proved: a value of the type of its place", node) }
-      return Optionals.some(&c, to.type, found)
-    }
+  if c.kind(node) == .Instead and may_miss(&c, ungrouped(&c, c.part(node, 1))) {
+    return instead(&c, node, Checking.Want(type = to.type, several = true))
+  }
+  let names_one = c.kind(node) == .Invoke
+      and c.kind(c.part(node, 0)) == .Name
+      and Enums.is_choice(&c, of.type)
+      and c.meaning(c.name(c.word(node, 0))).means == .type
+  if names_one or may_miss(&c, node) {
+    let found = strict(&c, node, Checking.Want(type = of.type, several = true))
+    if not c.goes_on() or found.type == to.type { return found }
+    if found.type != of.type { return never(&c, "not proved: a value of the type of its place", node) }
+    return Optionals.some(&c, to.type, found)
   }
   let found = strict_fitted(&c, node, of)
   return if c.goes_on() then Optionals.some(&c, to.type, found) else found
@@ -1180,31 +1183,81 @@ positional fn perhaps(
 
 positional fn is_same(c: &Checking.Checking, a: u32, b: u32) -> bool { return c.row(a).same == c.row(b).same }
 
-// `x else y`: what the first is, or the second where that is none.
+// `x else y`: what the first is, or the second where that is none. In a place of an optional type the last may be none.
 positional fn instead(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
-  let found = strict(&c, c.part(node, 0), Checking.Want(several = true))
+  return rather(&c, node, 0, want) else never(&c, "expressions that are nested too deeply", node)
+}
+
+// The alternative at [nth] of `a else b else c`, or nothing.
+positional fn alternative(c: &Checking.Checking, node: u32, nth: u32) -> u32 {
+  var all: u32 = 1
+  var at = node
+  while c.kind(at) == .Instead bound nowhere {
+    wrap(all += 1)
+    at = c.part(at, 0)
+  }
+  if nth == 0 { return at }
+  if nth >= all { return nowhere }
+  at = node
+  for _ in 0..sat(all - 1 - nth) { at = c.part(at, 0) }
+  return c.part(at, 1)
+}
+
+// What the alternatives of [node] from [nth] on give.
+positional fn rather(
+  c: &Checking.Checking,
+  node: u32,
+  nth: u32,
+  want: Checking.Want,
+) -> Checking.Found depth Checking.most_nested bound Views.most {
+  let found = failing(&c, alternative(&c, node, nth))
   if not c.goes_on() { return found }
   if not Optionals.is_one(&c, found.type) { return never(&c, "a value with `else`", node) }
   let own = Optionals.opened(&c, found)
   let to = Optionals.inner(&c, found.type)
-  if want.type != 0 and (want.kind != to.kind or (want.kind == .none and not is_same(&c, want.type, to.type))) {
+  let is_whole = Optionals.is_one(&c, want.type)
+  let place = if is_whole then Optionals.inner(&c, want.type) else Checking.Said(type = want.type, kind = want.kind)
+  if place.type != 0 and (place.kind != to.kind or (to.kind == .none and not is_same(&c, place.type, to.type))) {
     return never(&c, "a value with `else` in a place of another type", node)
   }
   let was = c.draft.open()
   let yes = c.draft.shut(was)
   let mark = c.learned.mark()
   let _ = c.draft.open()
-  var other = strict_fitted(&c, c.part(node, 1), to)
+  let next = alternative(&c, node, wrap(nth + 1))
+  var other = if alternative(&c, node, wrap(nth + 2)) != nowhere
+      then (rather(&c, node, wrap(nth + 1), want) else never(&c, "expressions that are nested too deeply", node))
+      else strict_fitted(&c, next, if is_whole then Checking.Said(type = want.type) else to)
   other.range = c.range(other)
   Records.reach(&c, other)
   let no = c.draft.shut(was)
   let _ = c.learned.leave(&c.draft, mark)
   if not c.goes_on() { return Checking.Found() }
-  if other.gives == .parts {
-    return Optionals.kept(&c, Records.choice(&c, own.there, own.value, other, yes, no, .guessed))
+  if other.kind != (if is_whole then .none else to.kind)
+      or (other.gives == .parts and not is_same(&c, other.type, if is_whole then want.type else to.type)) {
+    return never(&c, "not proved: operands of one type", node)
   }
-  let one = choice(&c, own.there, own.value, other, yes, no, Checking.Want(type = to.type, kind = to.kind), node)
-  return Optionals.kept(&c, one)
+  let one = if is_whole then own.whole else own.value
+  let made = if other.gives == .parts then Records.choice(&c, own.there, one, other, yes, no, .guessed)
+      else choice(&c, own.there, one, other, yes, no, Checking.Want(type = to.type, kind = to.kind), node)
+  return Optionals.kept(&c, made)
+}
+
+/// What [node] gives, which may be none, where an `else` or an `if` says what then.
+export positional fn failing(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let outer = c.keeps
+  c.keeps = true
+  let found = strict(&c, node, Checking.Want(several = true))
+  c.keeps = outer
+  return found
+}
+
+// Whether [node] calls a function of this module that may give none.
+positional fn may_miss(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Invoke or c.kind(c.part(node, 0)) != .Name { return false }
+  let what = c.meaning(c.name(c.word(node, 0)))
+  let gives = (c.functions.get(what.at) else Checking.Function(outside = "")).gives
+  return what.means == .function and Optionals.is_one(&c, gives.type)
 }
 
 // ---- Text
