@@ -92,7 +92,6 @@ x <= a and y <= a => (x | y) <= a when once and unsigned(x) and power(a + 1) and
 a <= x or a <= y => a <= (x | y) when once and unsigned(x) and power(a) and bits(x) == bits(y)
 x == 0 and y == 0 => (word(x) | word(y)) == 0 when once and bits(x) >= 32 and bits(x) <= 64 and bits(x) == bits(y) and exact(x)
 x != 0 or y != 0 => (word(x) | word(y)) != 0 when once and bits(x) >= 32 and bits(x) <= 64 and bits(x) == bits(y) and exact(x)
-x <= a or y <= a => (i64(x) | i64(y)) <= a when once and a == -1 and bits(x) == 64 and bits(y) == 64 and exact(x)
 x >= 0 and y >= 0 => (i64(x) | i64(y)) >= 0 when once and not unsigned(x) and not unsigned(y) and bits(x) == 64 and bits(y) == 64 and exact(x)
 a <= x and x <= b => wrap(u64(x) - a) <= b - a when a < b and bits(x) <= 64 and exact(x)
 x <= a or b <= x => wrap(u64(x) - (a + 1)) > b - a - 2 when a + 1 < b and bits(x) <= 64 and exact(x)
