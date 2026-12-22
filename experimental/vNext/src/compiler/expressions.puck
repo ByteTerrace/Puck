@@ -1135,7 +1135,7 @@ positional fn native(
     }
     absolute { return Natives.absolute(&c, expression(&c, first, want), want, node) }
     end, bits { return Natives.told(&c, of, c.kind_named(first), node) }
-    ones { return Natives.counted(&c, of.op, expression(&c, first, Checking.Want()), node) }
+    ones { return Natives.counted(&c, of.op, expression(&c, first, Checking.Want()), want, node) }
     raw { return Natives.raw(&c, expression(&c, first, Checking.Want()), of.kind, node) }
     whole { return Natives.whole(&c, of.op, expression(&c, first, Checking.Want()), want, node) }
     length { return measured(&c, first) }

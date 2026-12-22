@@ -292,8 +292,8 @@ positional fn nested_reads(
   }
 }
 
-// [type] without limits, and a view of any length.
-positional fn bare(c: &Checking.Checking, type: u32) -> u32 {
+/// [type] without limits, and a view of any length.
+export positional fn bare(c: &Checking.Checking, type: u32) -> u32 {
   var is = c.row(type).is
   if is.form == .plain and is.low != 0 {
     return c.entered(Types.Type(form = .plain, kind = is.kind, lanes = is.lanes))
