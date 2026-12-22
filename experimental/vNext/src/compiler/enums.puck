@@ -1,16 +1,17 @@
 /// Values that are one of several things. An enum whose variants hold nothing is one number of the type in which it
 /// counts, and so is a set of flags. As a value it is still one of several numbers, of which there is one
 /// ([Checking.Gives.parts]): so nothing that works on numbers takes it by mistake, and all that carries structs around
-/// carries it too.
+/// carries it too. One whose variants hold values is as many words as [Payloads] says.
 ///
 /// What is known of an enum and what is known of its number are two things: `u32(kind) < 3` says nothing of `kind`, nor
-/// of another `u32(kind)`. [apart] makes one of the other.
+/// of another `u32(kind)`. [Payloads.apart] makes one of the other.
 module Enums
 import Bounds
 import Checking
 import Kinds
 import Numbers
 import Operators
+import Payloads
 import Pir
 import Records
 import Types
@@ -40,26 +41,12 @@ export positional fn named(c: &Checking.Checking, type: u32, name: [u8], node: u
     c.stop("not proved: a variant of a type that is known", node)
     return Checking.Found()
   }
-  if holds(&c, type) {
-    c.stop("enums that hold values", node)
+  if own.type != 0 {
+    c.stop("not proved: a value for the variant to hold", node)
     return Checking.Found()
   }
+  if Payloads.is_one(&c, type) { return Payloads.filled(&c, type, own, Checking.Found()) }
   return made(&c, type, c.number(c.row(type).is.kind, c.limit_of(own.number), c.draft.here()))
-}
-
-/// Whether some variant of the enum [type] holds a value.
-export positional fn holds(c: &Checking.Checking, type: u32) -> bool { return c.row(type).traits & .holds == .holds }
-
-// [found] as a value of its own that lies in [range]: what is learned of one of the two is not known of the other.
-positional fn apart(c: &Checking.Checking, found: Checking.Found, range: Bounds.Range) -> Checking.Found {
-  if found.gives != .value { return found }
-  let type = c.draft.code.type(found.value)
-  var own = found
-  own.value = c.draft.value(type, range, c.draft.known(found.value).label)
-  c.draft.code.replace(own.value, found.value)
-  own.range = range
-  own.fresh = false
-  return own
 }
 
 /// The number that the enum or the flags [found] count as, for a conversion.
@@ -70,7 +57,7 @@ export positional fn number(c: &Checking.Checking, found: Checking.Found, node: 
     return Checking.Found()
   }
   let one = Records.leaf(&c, found, 0)
-  return apart(&c, one, if is.marks & .set == .set then one.range else numbers(&c, found.type))
+  return Payloads.apart(&c, one, if is.marks & .set == .set then one.range else numbers(&c, found.type))
 }
 
 /// From which to which number the variants of [type] go.
@@ -86,12 +73,12 @@ export positional fn numbers(c: &Checking.Checking, type: u32) -> Bounds.Range {
 export positional fn converted(c: &Checking.Checking, type: u32, found: Checking.Found, node: u32) -> Checking.Found {
   let is = c.row(type).is
   if not c.goes_on() { return found }
-  if is.marks & .set == .set { return made(&c, type, apart(&c, found, c.range(found))) }
+  if is.marks & .set == .set { return made(&c, type, Payloads.apart(&c, found, c.range(found))) }
   let range = c.range(found)
   let all = c.variants(type)
   let trips = if range.is_empty() then length(all) else sat(range.high - range.low)
   if trips >= length(all) or not names_all(&c, type, range) { return perhaps(&c, type, found, range, node) }
-  return made(&c, type, apart(&c, Operators.into(&c, found, is.kind), range))
+  return made(&c, type, Payloads.apart(&c, Operators.into(&c, found, is.kind), range))
 }
 
 // The variant of [type] that [number] names, or none.
@@ -119,10 +106,10 @@ positional fn perhaps(
   var there = Checking.Found()
   if range.within(full) {
     let one = Operators.into(&c, found, kind)
-    c.kept.push(&c.parts, apart(&c, one, range))
+    c.kept.push(&c.parts, Payloads.apart(&c, one, range))
     there = names_one(&c, type, one, false, node)
   } else {
-    c.kept.push(&c.parts, apart(&c, Operators.convert(&c, .wrap, again(&c, found), kind, full), full))
+    c.kept.push(&c.parts, Payloads.apart(&c, Operators.convert(&c, .wrap, again(&c, found), kind, full), full))
     if range.high > full.high { there = beyond(&c, .at_most, found, full.high, node) }
     let above = if range.low < full.low then beyond(&c, .at_least, found, full.low, node) else Checking.Found()
     let named = names_one(&c, type, found, true, node)
@@ -130,7 +117,7 @@ positional fn perhaps(
     there = if there.gives == .nothing then both else Numbers.joined(&c, .bits_and, there, both)
   }
   if not c.goes_on() { return Checking.Found() }
-  c.kept.push(&c.parts, apart(&c, there, Bounds.full(.bool)))
+  c.kept.push(&c.parts, Payloads.apart(&c, there, Bounds.full(.bool)))
   return Records.made(&c, c.entered(Types.Type(form = .maybe, of = type)), from)
 }
 
