@@ -92,12 +92,12 @@ public static class Restore {
                 break;
             }
             case PoolType p: {
-                var (words, gens, slots, stride, _) = Measure.Pool(p, rule);
+                var (words, gens, numbered, slots, stride, _) = Measure.Pool(p, rule);
                 Cover(covered, at, 8 * words);
                 Cover(covered, at + gens, 4 * p.Capacity);
-                Cover(covered, at + Measure.Number(p, rule), 8);  // The number of the pool.
+                Cover(covered, at + numbered, 8);  // The number of the pool.
                 // A pool whose members hold pools counts those it made, and each has the pool's number and its count, from 1 to that.
-                var (makes, number) = (Measure.Makes(p, rule), BinaryPrimitives.ReadUInt64LittleEndian(b[(at + Measure.Number(p, rule))..]));
+                var (makes, number) = (Measure.Makes(p, rule), BinaryPrimitives.ReadUInt64LittleEndian(b[(at + numbered)..]));
                 var made = makes ? BinaryPrimitives.ReadUInt64LittleEndian(b[(at + Measure.Made(p, rule))..]) : 0;
                 if (makes) Cover(covered, at + Measure.Made(p, rule), 8);
                 for (var i = 0; i < p.Capacity; i++) {

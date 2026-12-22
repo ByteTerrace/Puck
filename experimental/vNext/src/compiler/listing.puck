@@ -119,6 +119,8 @@ const forms = [
   Form(key = "1 FE 66 0 2 0 *", name = "vpaddd", shape = "ry, vy, my"),
   Form(key = "2 00 66 0 0 0 *", name = "pshufb", shape = "rx, mx"),
   Form(key = "2 17 66 0 2 0 *", name = "vptest", shape = "ry, my"),
+  Form(key = "2 29 66 0 2 0 *", name = "vpcmpeqq", shape = "ry, vy, my"),
+  Form(key = "2 37 66 0 2 0 *", name = "vpcmpgtq", shape = "ry, vy, my"),
   Form(key = "2 3A 66 0 1 0 *", name = "vpminuw", shape = "rx, vx, mx"),
   Form(key = "2 3A 66 0 2 0 *", name = "vpminuw", shape = "ry, vy, my"),
   Form(key = "2 3B 66 0 0 0 *", name = "pminud", shape = "rx, mx"),
@@ -185,6 +187,7 @@ const forms = [
   Form(key = "3 38 66 0 2 0 *", name = "vinserti128", shape = "ry, vy, mx, i"),
   Form(key = "3 39 66 0 2 0 *", name = "vextracti128", shape = "mx, ry, i"),
   Form(key = "3 44 66 0 0 0 *", name = "pclmulqdq", shape = "rx, mx, i"),
+  Form(key = "3 44 66 0 1 0 *", name = "vpclmulqdq", shape = "rx, vx, mx, i"),
   Form(key = "3 4C 66 0 2 0 *", name = "vpblendvb", shape = "ry, vy, my, i"),
   Form(key = "3 F0 F2 0 1 0 *", name = "rorx", shape = "r4, m4, i"),
   Form(key = "3 F0 F2 1 1 0 *", name = "rorx", shape = "r8, m8, i")
