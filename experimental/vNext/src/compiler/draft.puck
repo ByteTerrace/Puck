@@ -475,13 +475,7 @@ export positional fn finish(d: &Draft, root: u32, first: u32, named: u32, params
       d.code.room.push(&d.around, Around(region = place.region, constants = d.constants.count))
     }
     if step.region == 0 or not walk.done {
-      let was = d.known(d.code.read_at(at, 0)).label
-      d.code.settle(at)
-      // A proof goes by the name of what it is about, which may be another value by now.
-      let now = d.known(d.code.read_at(at, 0)).label
-      if step.op == .prove and now != was {
-        if let known = &d.about.items[d.code.result(at)] { if known.label == was { known.label = now } }
-      }
+      d.settle(at)
     }
     if step.op == .loop and not walk.done {
       let own = d.code.regions.get(step.region) else { return }
@@ -503,6 +497,16 @@ export positional fn finish(d: &Draft, root: u32, first: u32, named: u32, params
     }
     walk = after
   }
+}
+
+/// Has the step [at] read what stands for its operands. A proof goes by the name of what it is about, which may be
+/// another value by now.
+export positional fn settle(d: &Draft, at: u32) {
+  let was = d.known(d.code.read_at(at, 0)).label
+  d.code.settle(at)
+  let now = d.known(d.code.read_at(at, 0)).label
+  if now == was or d.code.step(at).op != .prove { return }
+  if let known = &d.about.items[d.code.result(at)] { if known.label == was { known.label = now } }
 }
 
 // Has the branch whose other way is [region] have none, if all that is left there is its end and that gives nothing.
