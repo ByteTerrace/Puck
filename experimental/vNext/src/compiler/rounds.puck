@@ -1,0 +1,371 @@
+/// Calls that are counted while the code runs. Where the header of a function on a cycle of calls states a number,
+/// `depth 64 bound 4096`, all functions of the cycle hand on how many calls can still be open, and the address of how
+/// many there can still be. So each becomes two: the one that the others of the cycle call, whose name ends in
+/// `'recursive`, and the one that all others call, which begins the counts:
+///
+///     fn @walk(%n: u32) {                          fn @walk'recursive(%n: u32, %'depth: u32, %'calls: ptr) {
+///       %calls = stack 4                             %more = ne %'depth, 0
+///       store 4095, %calls + 0                       if %more {} else { fault }
+///       call @walk'recursive(%n, 63, %calls)         ...
+///
+/// Which functions lie on a cycle has to be known before the code of any is made. So [find] looks at the calls in the
+/// tree, and [Recursion] holds the cycles to what they state once all code is there.
+module Rounds
+import Bounds
+import Checking
+import Elses
+import Grammar
+import Kinds
+import Leads
+import Pir
+import Quotes
+import Records
+
+const nowhere: u32 = Pir.nowhere
+
+// ---- Cycles
+
+/// Finds the cycles of calls among the first [count] functions, whose headers are known. Each of them has the number of
+/// its own from there on, in [Checking.Function.cycle].
+export positional fn find(c: &Checking.Checking, count: u32) {
+  for k in 0..count { lead(&c, k, count) }
+  // Most functions lead to no cycle.
+  let known: &[bool] = c.kept.zeros(count)
+  var changed = true
+  while changed bound nowhere {
+    changed = false
+    for k in 0..count {
+      if (known[k] else true) or any(for to in leads(&c, k) { not (known[to] else true) }) { continue }
+      known[k] = true else { break }
+      changed = true
+    }
+  }
+  for k in 0..count {
+    if (known[k] else true) or (c.functions.get(k) else Checking.Function(outside = "")).cycle != 0 { continue }
+    let inside = circle(&c, k, count, 0)
+    if (inside[k] else false) { join(&c, inside) }
+  }
+}
+
+// The functions that the function [at] calls, in the order in which it does.
+positional fn leads(c: &Checking.Checking, at: u32) -> [u32] {
+  return Pir.rows(of = c.leads.items, span = (c.functions.get(at) else Checking.Function(outside = "")).leads) else []
+}
+
+// Notes which of the first [count] functions the function [at] calls. What a call is given is worked out before it.
+positional fn lead(c: &Checking.Checking, at: u32, count: u32) {
+  let own = c.functions.get(at) else { return }
+  let first = c.leads.count
+  let meanings = c.meanings.count
+  let locals = c.locals.count
+  for param in c.params_of(own.params) {
+    if c.is_free(param.name) {
+      c.mean(param.name, .local, c.kept.put(&c.locals, Checking.Local(label = param.name, type = param.type.type)))
+    }
+  }
+  let open = c.args.count
+  let end = c.tree.node(own.node).next
+  for node in own.node..max(own.node, sat(end + 1)) {
+    while c.args.count > open bound nowhere {
+      let last = c.args.get(wrap(c.args.count - 1)) else { break }
+      if node < end and node < c.tree.node(last).next { break }
+      c.args.count = sat(c.args.count - 1)
+      let to = target(&c, last)
+      let is_new = to < count and not any(for k in first..max(first, c.leads.count) { c.leads.get(k) == to })
+      if is_new { c.kept.push(&c.leads, to) }
+    }
+    if node < end and c.kind(node) == .Invoke { c.kept.push(&c.args, node) }
+  }
+  c.args.count = min(c.args.count, open)
+  c.forget(meanings)
+  c.locals.count = min(c.locals.count, locals)
+  if let row = &c.functions.items[at] { row.leads = Pir.Span(at = first, count = sat(c.leads.count - first)) }
+}
+
+// The function that the call [node] calls, or [nowhere]. Of `x.f(...)` that is the `f` of this module where the first
+// parameter of that has a type of this module, and nothing says that `x` is of another.
+positional fn target(c: &Checking.Checking, node: u32) -> u32 {
+  let callee = c.part(node, 0)
+  let kind = c.kind(callee)
+  if kind != .Name and kind != .Select { return nowhere }
+  let own = Leads.target(&c, node)
+  if own.means == .function { return own.at }
+  if kind == .Name or own.means != .nothing { return nowhere }
+  let base = c.part(callee, 0)
+  if c.meant(base).means == .module or Leads.before(&c, base) != 0 { return nowhere }
+  let what = c.called(c.name(Records.selected(&c, callee)))
+  if what.means != .function { return nowhere }
+  let to = c.functions.get(what.at) else { return nowhere }
+  let first = c.params.get(to.params.at) else { return nowhere }
+  let type = Leads.led(&c, first.type.type)
+  let is_led = to.params.count > 0 and Leads.leads(&c, type) and c.text(c.row(type).is.home) == ""
+  return if is_led then what.at else nowhere
+}
+
+/// Which of the first [count] functions the function [at] reaches and is reached from. Of the cycle with the number
+/// [of], if that is not 0, only the functions count that state no number, and how they call each other.
+export positional fn circle(c: &Checking.Checking, at: u32, count: u32, of: u32) -> [bool] {
+  let after: &[bool] = c.kept.zeros(count)
+  let before: &[bool] = c.kept.zeros(count)
+  var changed = true
+  while changed bound nowhere {
+    changed = false
+    for k in 0..count {
+      if not is_part(&c, k, of) { continue }
+      for to in leads(&c, k) {
+        if not is_part(&c, to, of) { continue }
+        if (k == at or (after[k] else false)) and not (after[to] else true) {
+          after[to] = true else { break }
+          changed = true
+        }
+        if (to == at or (before[to] else false)) and not (before[k] else true) {
+          before[k] = true else { break }
+          changed = true
+        }
+      }
+    }
+  }
+  for k in 0..min(length(after), length(before)) { after[k] = after[k] and before[k] }
+  return after
+}
+
+positional fn is_part(c: &Checking.Checking, at: u32, of: u32) -> bool {
+  let own = c.functions.get(at) else { return false }
+  return of == 0 or (own.cycle == of and not own.counts)
+}
+
+// Makes a cycle of the functions [inside].
+positional fn join(c: &Checking.Checking, inside: [bool]) {
+  var own = Checking.Cycle()
+  let count = u32(min(length(inside), greatest(u32)))
+  for k in 0..count {
+    let one = c.functions.get(k) else { break }
+    if not inside[k] { continue }
+    if one.counts and own.depth == 0 { own.depth = one.depth }
+    own.total = max(own.total, one.total)
+  }
+  // A bound that is no greater than the depth ends the calls first.
+  if own.total > 0 and own.total <= own.depth { own.depth = 0 }
+  c.kept.push(&c.cycles, own)
+  for k in 0..count {
+    if not inside[k] { continue }
+    let one = &c.functions.items[k] else { break }
+    one.cycle = c.cycles.count
+    if is_counted(own) { c.mean(again(&c, one.name), .function, k) }
+  }
+}
+
+/// The cycle on which the function [at] lies, which counts nothing if there is none.
+export positional fn of(c: &Checking.Checking, at: u32) -> Checking.Cycle {
+  let own = c.functions.get(at) else { return Checking.Cycle() }
+  // There is none at 4,294,967,295.
+  return c.cycles.get(wrap(own.cycle - 1)) else Checking.Cycle()
+}
+
+/// Whether anything of [cycle] is counted while the code runs.
+export positional fn is_counted(cycle: Checking.Cycle) -> bool { return cycle.depth > 0 or cycle.total > 0 }
+
+/// The name of the function that the others of its cycle call in place of [name].
+export positional fn again(c: &Checking.Checking, name: u32) -> u32 {
+  let own = c.names.text(name)
+  let end = "'recursive"
+  let to: &[u8] = c.kept.zeros(length(own) + length(end))
+  for k in 0..length(to) { to[k] = own[k] else end[wrap(k - length(own))] else 0 }
+  return c.name(to)
+}
+
+// ---- Calls
+
+/// Whether the function that is checked and the function [at], which it calls, lie on one cycle whose calls are
+/// counted.
+export positional fn is_within(c: &Checking.Checking, at: u32) -> bool {
+  let own = c.functions.get(c.function) else { return false }
+  let to = c.functions.get(at) else { return false }
+  return own.cycle != 0 and own.cycle == to.cycle and is_counted(of(&c, at))
+}
+
+/// Puts what the function that is checked is given beside its parameters behind [Checking.Checking.args].
+export positional fn begin(c: &Checking.Checking) {
+  let cycle = of(&c, c.function)
+  if cycle.depth > 0 {
+    c.kept.push(&c.args, c.draft.value(Pir.single(kind = .u32), Bounds.full(.u32), c.name("'depth")))
+    c.deeper = c.args.get(wrap(c.args.count - 1)) else nowhere
+  }
+  if cycle.total > 0 {
+    c.kept.push(&c.args, c.draft.value(Pir.single(kind = .ptr), Bounds.any, c.name("'calls")))
+    c.remains = c.args.get(wrap(c.args.count - 1)) else nowhere
+    faults(&c)
+  }
+}
+
+// Notes that the function that is checked may end the program.
+positional fn faults(c: &Checking.Checking) {
+  if let own = &c.functions.items[c.function] { own.effect = Pir.Effect(u8(own.effect) | u8(Pir.Effect.sim)) else .sim }
+}
+
+// Whether the function [own] states a number for its calls, by which they are counted.
+positional fn states(own: &Checking.Function) -> bool { return own.counts or own.total > 0 }
+
+/// Counts the call of the function [at] if that states a number. Past the last one the program ends, or an `else` that
+/// is around is taken. From outside its cycle there is always room for one.
+export positional fn count(c: &Checking.Checking, at: u32) {
+  let to = &c.functions.items[at] else { return }
+  if not states(&to) { return }
+  let is_in = is_within(&c, at)
+  let cycle = if is_in then of(&c, at) else Checking.Cycle()
+  let is_deep = cycle.depth > 0 and to.counts
+  let is_all = cycle.total > 0 and to.total > 0
+  if c.fails {
+    var ask = if is_deep then more(&c, c.deeper) else nowhere
+    if is_all { ask = taken(&c, ask) }
+    let one = c.number(.bool, 1, c.draft.here())
+    Elses.require(&c, if ask == nowhere then one else c.value(ask, c.plain(.bool), c.draft.here()))
+    return
+  }
+  if is_deep { unless(&c, more(&c, c.deeper), text(&c, at, false, false)) }
+  if is_all { unless(&c, taken(&c, nowhere), text(&c, at, true, false)) }
+}
+
+/// Puts what a call of the function [at] of the same cycle is given beside its arguments behind them.
+export positional fn pass(c: &Checking.Checking, at: u32) {
+  let to = c.functions.get(at) else { return }
+  let cycle = of(&c, at)
+  if cycle.depth > 0 { c.kept.push(&c.args, if to.counts then less(&c, c.deeper) else c.deeper) }
+  if cycle.total > 0 { c.kept.push(&c.args, c.remains) }
+}
+
+positional fn work(c: &Checking.Checking, row: Pir.Step, reads: [u32], kind: Kinds.Kind, label: u32) -> u32 {
+  return c.draft.put(row, reads, Pir.single(kind = kind), Bounds.full(kind), label)
+}
+
+// One less than [left].
+positional fn less(c: &Checking.Checking, left: u32) -> u32 {
+  let one = c.draft.constant(.u32, 1, c.labels.c)
+  return work(&c, Pir.Step(op = .subtract, mode = .wrap), [left, one], .u32, c.labels.left)
+}
+
+// Whether any of [left] are.
+positional fn more(c: &Checking.Checking, left: u32) -> u32 {
+  let zero = c.draft.constant(.u32, 0, c.labels.c)
+  return work(&c, Pir.Step(op = .unequal), [left, zero], .bool, c.labels.more)
+}
+
+// Takes one off the calls that there can still be, if there is one and [besides] holds, and returns whether it did.
+positional fn taken(c: &Checking.Checking, besides: u32) -> u32 {
+  let left = work(&c, Pir.Step(op = .load), [c.remains], .u32, c.labels.left)
+  var ask = more(&c, left)
+  if besides != nowhere { ask = work(&c, Pir.Step(op = .bits_and), [besides, ask], .bool, c.labels.more) }
+  let now = work(&c, Pir.Step(op = .select), [ask, less(&c, left), left], .u32, c.labels.left)
+  keep_at(&c, now, c.remains)
+  return ask
+}
+
+positional fn keep_at(c: &Checking.Checking, value: u32, at: u32) {
+  let _ = c.draft.code.append(Pir.Step(op = .store), [value, at], c.draft.code.no_values(), c.draft.region)
+}
+
+// Ends the program with the message [says] unless [ask] holds.
+positional fn unless(c: &Checking.Checking, ask: u32, says: u32) {
+  let none = c.draft.code.no_values()
+  let was = c.draft.open()
+  let yes = c.draft.shut(was)
+  c.draft.end(yes, Pir.Step(op = .yield), none)
+  let _ = c.draft.open()
+  let step = Pir.Step(op = .address, symbol = says)
+  let at = c.draft.put(step, none, Pir.single(kind = .ptr), Bounds.any, c.labels.at)
+  let _ = c.draft.code.append(Pir.Step(op = .fault), [at], none, c.draft.region)
+  let no = c.draft.shut(was)
+  c.draft.end(no, Pir.Step(op = .yield), none)
+  let _ = c.draft.branch(ask, yes, no, none, .learnt)
+  faults(&c)
+}
+
+// ---- Messages
+
+/// The symbol of what is said where a call of the function [at] is past its depth, or past the most calls [in_all]. It
+/// is put into the module if that [keeps] it now.
+export positional fn text(c: &Checking.Checking, at: u32, in_all: bool, keeps: bool) -> u32 {
+  let own = c.functions.get(at) else { return 0 }
+  let cycle = of(&c, at)
+  let data = &c.module.data
+  let from = data.count
+  c.kept.push_all(&data, Pir.text(of = &c.module, symbol = c.module.name))
+  c.kept.push_all(&data, ": ")
+  way(&c, at)
+  c.kept.push_all(&data, ": more than ")
+  c.kept.put_number(&data, if in_all then cycle.total else cycle.depth)
+  c.kept.push_all(&data, if in_all then " calls in all (`bound " else " calls deep (`depth ")
+  if in_all or own.stated == 0 {
+    c.kept.put_number(&data, if in_all then cycle.total else own.depth)
+  } else {
+    let whole = c.tree.node(own.stated)
+    let end = c.tree.tokens.token(wrap(whole.end - 1)).end
+    c.kept.push_all(&data, c.tree.tokens.source[c.start(own.stated)..max(c.start(own.stated), end)] else "")
+  }
+  c.kept.push_all(&data, "`)\0")
+  return Quotes.text(&c, from, keeps)
+}
+
+// Writes the shortest way from the function [at] back to itself, as `a -> b -> a`.
+positional fn way(c: &Checking.Checking, at: u32) {
+  let count = c.functions.count
+  let cycle = (c.functions.get(at) else Checking.Function(outside = "")).cycle
+  // The function from which each was reached, and one more, and the functions in the order in which they were.
+  let before: &[u32] = c.kept.zeros(count)
+  let from = c.args.count
+  c.kept.push(&c.args, at)
+  var next = from
+  while next < c.args.count and (before[at] else 1) == 0 bound nowhere {
+    let one = c.args.get(next) else { break }
+    wrap(next += 1)
+    for to in leads(&c, one) {
+      let is_in = (c.functions.get(to) else Checking.Function(outside = "")).cycle == cycle
+      if not is_in or (before[to] else 1) != 0 { continue }
+      before[to] = wrap(one + 1) else { break }
+      c.kept.push(&c.args, to)
+    }
+  }
+  c.args.count = min(c.args.count, from)
+  c.kept.push(&c.args, at)
+  var one = at
+  for _ in 0..count {
+    one = wrap((before[one] else 1) - 1)
+    c.kept.push(&c.args, one)
+    if one == at { break }
+  }
+  while c.args.count > from bound nowhere {
+    let last = c.args.get(wrap(c.args.count - 1)) else { break }
+    c.args.count = sat(c.args.count - 1)
+    let name = (c.functions.get(last) else Checking.Function(outside = "")).name
+    c.kept.push_all(&c.module.data, c.names.text(name))
+    if c.args.count > from { c.kept.push_all(&c.module.data, " -> ") }
+  }
+}
+
+// ---- The function that begins the counts
+
+/// Writes the code of the function that those outside the cycle of the function [at] call. What that is given stands in
+/// [Checking.Checking.args]. Returns what it gives.
+export positional fn enter(c: &Checking.Checking, at: u32, extra: Pir.Span) -> Pir.Span {
+  let own = c.functions.get(at) else { return Pir.Span() }
+  let cycle = of(&c, at)
+  let count = c.args.count
+  if cycle.depth > 0 {
+    c.kept.push(&c.args, c.draft.constant(.u32, cycle.depth - (if own.counts then 1i64 else 0), c.labels.c))
+  }
+  if cycle.total > 0 {
+    let none = c.draft.code.no_values()
+    let room = Pir.Step(op = .stack, number = 4)
+    let left = c.draft.put(room, none, Pir.single(kind = .ptr), Bounds.any, c.name("calls"))
+    keep_at(&c, c.draft.constant(.u32, cycle.total - (if own.total > 0 then 1i64 else 0), c.labels.c), left)
+    c.kept.push(&c.args, left)
+  }
+  let reads = Checking.args_of(&c, 0, c.args.count)
+  let gives = Records.fresh(&c, own.gives, c.labels.r, false)
+  let made = Checking.args_of(&c, gives.at, wrap(gives.at + gives.count))
+  let row = Pir.Step(op = .call, extra = extra, symbol = c.symbol(again(&c, own.name)))
+  let _ = c.draft.code.append(row, reads, made, c.draft.region)
+  c.draft.end(0, Pir.Step(op = .leave), made)
+  c.args.count = max(count, c.args.count)
+  return gives
+}

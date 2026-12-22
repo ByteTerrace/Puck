@@ -242,10 +242,23 @@ export struct Function {
   put: Shows = Shows()          /// and what it may have stored where its parameters lead.
   keeps: Keeps = Keeps()
   depth: u32 = 0                /// How many of its calls can be open at most, or 0 if it does not say so.
-  /// The depth of one call: the sum of these of its parameters, in [Checking.terms], and [plus].
+  /// The depth of one call: the sum of these of its parameters, in [Checking.terms], and [plus]. Those that are taken
+  /// from it have [is_less] too.
   terms: Pir.Span = Pir.Span()
   plus: i256 = 0
+  counts: bool = false          /// Whether that is a number, so that its calls are counted while they run.
+  stated: u32 = 0               /// The node of that number, or 0 where only a `bound` says it.
+  total: u32 = 0                /// How many of its calls there can be in all, or 0 if it does not say so.
+  cycle: u32 = 0                /// The number of its [Cycle], from 1, or 0 if it does not call itself.
+  leads: Pir.Span = Pir.Span()  /// The functions of this module that its text calls, in [Checking.leads].
 }
+
+/// Functions that call each other: how many calls of those that count theirs can be open, and how many calls there can
+/// be of those that bound them, or 0 where none does.
+export struct Cycle { depth: u32 = 0 total: u32 = 0 }
+
+/// Stands in [Checking.terms] beside the number of a parameter that is taken from a depth.
+export const is_less: u32 = 0x80000000
 
 /// Where an address may lead: into a buffer of the function itself, to what a parameter shows, which has the bit of its
 /// number in [at], or to what views there show, with the bit in [past].
@@ -302,6 +315,8 @@ export struct Checking {
   seen: Lists.List(Shows)        /// Where they lead, as far as it is known.
   loose: Lists.List(u32)         /// Which of [calls] are not proved to get nearer to the end of a [Function.depth].
   terms: Lists.List(u32)
+  leads: Lists.List(u32)
+  cycles: Lists.List(Cycle)
   module: Pir.Module
   // Of the function that is checked.
   draft: Draft.Draft
@@ -310,6 +325,8 @@ export struct Checking {
   function: u32                  /// Its number, or [nowhere] while constants are worked out.
   gives: Said                    /// What it gives.
   result: u32                    /// The local for that, or [nowhere].
+  deeper: u32                    /// The value that says how many calls of its [Cycle] can still be open,
+  remains: u32                   /// and the address of how many there can still be.
   fillers: u32                   /// Where those of its calls begin, in [Pir.Module.fillers].
   distances: u32                 /// The same of [Pir.Module.distances].
   ways: Lists.List(Way)          /// Where the numbers of the value lie that is read or written.

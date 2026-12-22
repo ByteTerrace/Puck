@@ -624,6 +624,8 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
   } else if kind == .Value
       and Matches.is_end(&c, (c.valued.get(wrap(c.valued.count - 1)) else Checking.Valued(node = 0)).node, node) {
     end_arm(&c, node)
+  } else if (kind == .Call or kind == .Value) and c.part(node, 1) != nowhere {
+    guarded(&c, node, c.part(node, 1))
   } else if kind == .Call or kind == .Value {
     let found = Expressions.expression(&c, c.part(node, 0), Checking.Want())
     if found.gives != .nothing { c.stop("a result that nobody takes", node) }
@@ -749,6 +751,36 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     return
   }
   keep_in(&c, to.locals, fitted(&c, last, to.type))
+}
+
+// Runs the call [node], or the block [other] instead where what the call needs does not hold.
+positional fn guarded(c: &Checking.Checking, node: u32, other: u32) {
+  let from = c.checks.count
+  let fails = c.fails
+  c.fails = true
+  let found = Expressions.expression(&c, c.part(node, 0), Checking.Want())
+  c.fails = fails
+  if found.gives != .nothing { c.stop("a result that nobody takes", node) }
+  if c.checks.count > wrap(from + 1) { c.stop("a call of which several things can fail", node) }
+  if not c.goes_on() { return }
+  let check = c.checks.get(from) else {
+    c.stop("not proved: something before `else` that can fail", node)
+    return
+  }
+  let kept = c.learned.put_off(&c.draft, check.mark)
+  c.draft.region = check.was
+  c.checks.count = from
+  let merged = written(&c, other, c.tree.node(other).next, nowhere)
+  let one = begin(&c)
+  c.draft.region = check.region
+  c.learned.again(&c.draft, kept)
+  let yes = finish(&c, one, merged)
+  let two = begin(&c)
+  c.learned.narrow(&c.draft, check.ask, false)
+  nested_block(&c, other) else { c.stop("statements that are nested too deeply", other) }
+  let no = finish(&c, two, merged)
+  meet(&c, check.ask, merged, yes, no, .learnt)
+  c.merged.count = min(c.merged.count, merged.at)
 }
 
 positional fn nested_if(c: &Checking.Checking, node: u32) depth Checking.most_nested bound Views.most {
