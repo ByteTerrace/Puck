@@ -607,7 +607,9 @@ public sealed partial class Lowering {
 
         // A binding or return can reuse a constant, a load or a parameter without emitting any
         // instruction. Give its value a name and the source mark in the explanation copy alone.
-        Value[] Named(Value[] values, string name, Ty type) {
+        // An assignment also gives the values that it replaces, as the second choice, so that the
+        // explanation can follow the writes of one variable.
+        Value[] Named(Value[] values, string name, Ty type, Value[]? replaced = null) {
             if (!owner.explaining) return values;
             var bound = (Value[])values.Clone();
             // A word of a longer number says of which, so that the explanation shows that number.
@@ -617,7 +619,8 @@ public sealed partial class Lowering {
                 if (value.Type.Kind == Kind.Ptr) continue;
                 var yes = Constant(PType.Bool, 1);
                 var label = values.Length == 1 ? name : i < words.Length && words[i] is var (of, word) ? $"{name}'{i - word}'{of.Name}'{word}" : $"{name}'{i}";
-                bound[i] = Emit(v => new Select(v, yes, value, value), "'why'" + label, value.Type);
+                var old = replaced?[i] ?? value;
+                bound[i] = Emit(v => new Select(v, yes, value, old), "'why'" + label, value.Type);
             }
             return bound;
         }
@@ -627,7 +630,8 @@ public sealed partial class Lowering {
             if (owner.explaining && (values.Length == 1 || p.Root.Type is Ty.Plain { Type.IsWide: true }) && p.Root is { Kind: VariableKind.Local, Span.Length: > 0 }
                 && p.Root.Span != function.Syntax.Span && !p.Root.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal)
                 && (!function.Steps || owner.module.Source.Slice(p.Root.Span) == p.Root.Name))
-                values = Named(values, p.Root.Name, p.Root.Type);
+                values = Named(values, p.Root.Name, p.Root.Type, p.Lane >= 0
+                    ? [Emit(v => new Extract(v, all[p.Leaf], p.Lane), p.Root.Name, values[0].Type)] : all[p.Leaf..(p.Leaf + values.Length)]);
             if (owner.explaining && p.Root.Kind == VariableKind.State) {
                 // A borrowed &state sees the same bytes. Reload so a later read follows this assignment,
                 // even when the assigned value was a constant shared by several statements.
@@ -665,13 +669,13 @@ public sealed partial class Lowering {
                 Loop(merged, trips, index => {
                     var step = type == PType.U32 ? index : Emit(v => new Conversion(v, Widens(type) ? ConvertOp.Convert : ConvertOp.Wrap, index), "step", type);
                     now[c.Counter] = [f == 0 ? step : Emit(v => new Binary(v, Arith.Add, add, start, step), c.Counter.Name, type)];
-                }, () => Run(c.Body), leaves, null);
+                }, Turn, leaves, null);
             } else {
                 var (start, end) = (One(c.First), One(c.Last));
                 var any = Emit(v => new Compare(v, c.Inclusive ? Cmp.Le : Cmp.Lt, start, end), "any", PType.Bool);
                 Either(any, merged, () => {
                     now[c.Counter] = [start];
-                    Loop([c.Counter, .. merged], c.Bound, null, () => Run(c.Body), leaves, () => {
+                    Loop([c.Counter, .. merged], c.Bound, null, Turn, leaves, () => {
                         var here = now[c.Counter][0];
                         var next = Emit(v => new Binary(v, Arith.Add, c.Inclusive ? Mode.Wrap : Mode.Proved, here, Constant(type, 1)), c.Counter.Name, type);
                         now[c.Counter] = [next];
@@ -680,6 +684,16 @@ public sealed partial class Lowering {
                 }, () => { });
             }
             AfterLoop(c.Body);
+
+            // The explanation names a turn by the counter that the source declares.
+            void Turn() {
+                if (owner.explaining && c.Counter.Span.Length > 0 && owner.module.Source.Slice(c.Counter.Span) == c.Counter.Name) {
+                    var here = now[c.Counter][0];
+                    var yes = Constant(PType.Bool, 1);
+                    now[c.Counter] = [Emit(v => new Select(v, yes, here, here), "'for'" + c.Counter.Name, here.Type)];
+                }
+                Run(c.Body);
+            }
         }
 
         static bool Widens(PType t) => t.Width > 32;

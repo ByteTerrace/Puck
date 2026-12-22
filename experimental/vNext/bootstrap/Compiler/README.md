@@ -116,8 +116,10 @@ assignment does not count. Use `--deeper` for more of the chain.
   Give the sources as they were. With `--recording` it explains the failed tick at the end of the recording. `puckc run` [says the same](Products/Why.Stop.cs) when it happens.
 - Ask about a scalar, a vector or one lane, a record, or a member of an array element
   such as `Eclipse.totals[0].scoops`. A missing optional record gives `none` for
-  its members. Loop iterations start at zero. When one statement
-  writes the same place repeatedly, the answer gives the count and shows an example.
+  its members. When one statement in a loop writes the same place repeatedly, the answer
+  gives the count and shows the last write, with the loop variables of its turn, as in
+  `y = 8, x = 4`. Turns of a loop without a variable count from zero. A turn that wrote
+  nothing is left out. Causes that an earlier part of the answer gave are `(shown above)`.
 - For a population ask for `Meadow.flock.count` or `Meadow.flock[3].at`. A number
   selects the current occupant of a place. Use `Meadow.flock[3:1].at` to follow
   generation 1 of place 3, or `Grove.flock[id].at` if `id` is a saved `flock.Id`
