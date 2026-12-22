@@ -9,9 +9,8 @@
 ///
 ///     let idle = count(for it in units where it.owner == 0)
 ///
-/// A [List] lives in room that its owner gives. Where it should take more room by itself, call the functions of the
-/// module Rooms on it. Things that wait in line are a queue (Queues), and what comes and goes in a state is a
-/// population.
+/// A [List] lives in memory that its owner gives. Where it should take more by itself, call the functions of the module
+/// Rooms on it. Things that wait in line are a queue (Queues), and what comes and goes in a state is a population.
 module Lists
 import Chance
 
@@ -151,19 +150,20 @@ property(seed: u32) {
 
 // ---- A list that grows
 
-/// Elements that come at the end and go from anywhere, in room that its owner gives: what C# calls a List, C++ a vector
-/// and Rust a Vec. The first [count] elements of [items] are the list, and the rest is room to grow.
+/// Elements that come at the end and go from anywhere, in memory that its owner gives: what C# calls a List, C++ a
+/// vector and Rust a Vec. The first [count] elements of [items] are the list, and the length of [items] is its
+/// capacity.
 ///
 ///     let nodes = stack(Lists.List(Node))
 ///     nodes.items = stack([Node; 4096])
 ///     if not Lists.push(to = &nodes, item = node) { return none }
 ///
-/// A list never asks for memory: when its room is full, [push] says so and changes nothing. Its owner decides where
-/// more room comes from, a larger `stack` or a pool, and moves the list there with [move_into]. So a tick that fills a
-/// list takes no more than it was given, the same on every machine. A list holds a view and so lies outside the state:
-/// what it holds is not saved.
+/// A list never asks for memory: when it is full, [push] says so and changes nothing. Its owner decides where more
+/// comes from, a larger `stack` or a pool, and moves the list there with [move_into]. So a tick that fills a list takes
+/// no more than it was given, the same on every machine. A list holds a view and so lies outside the state: what it
+/// holds is not saved.
 export struct List {
-  /// The room. The list is the first [count] of them.
+  /// The memory of the list, as long as its capacity. The list is the first [count] of them.
   items: &[T]
   /// How many elements the list holds.
   count: u32 = 0
@@ -185,7 +185,7 @@ export fn set(of: &List(T), index: u32, item: T) -> bool where T in any {
   return true
 }
 
-/// Puts [item] at the end. Returns `false`, and changes nothing, if the room is full.
+/// Puts [item] at the end. Returns `false`, and changes nothing, if the list is full.
 export fn push(to: &List(T), item: T) -> bool where T in any {
   let count = to.count
   let items = to.items
@@ -197,13 +197,13 @@ export fn push(to: &List(T), item: T) -> bool where T in any {
 /// Puts all of [items] at the end, in their order. Returns `false`, and changes nothing, if they do not all fit.
 export fn push_all(to: &List(T), items: [T]) -> bool where T in any {
   let count = to.count
-  let room = to.items[count..count + length(items)] else { return false }
-  for i in 0..length(items) { room[i] = items[i] }
+  let free = to.items[count..count + length(items)] else { return false }
+  for i in 0..length(items) { free[i] = items[i] }
   to.count = count + length(items)
   return true
 }
 
-/// Puts [item] at [index]. Those from there on move one place back. Returns `false`, and changes nothing, if the room
+/// Puts [item] at [index]. Those from there on move one place back. Returns `false`, and changes nothing, if the list
 /// is full or [index] lies past the end.
 export fn insert(to: &List(T), index: u32, item: T) -> bool where T in any {
   let count = to.count
@@ -244,11 +244,11 @@ export fn swap_remove(from: &List(T), index: u32) -> T? where T in any {
   return gone
 }
 
-/// Empties the list. Its room stays.
+/// Empties the list. Its capacity stays.
 export fn clear(of: &List(T)) where T in any { of.count = 0 }
 
 /// Copies the elements into [room] and lets the list grow there from now on. Returns `false`, and changes nothing, if
-/// they do not fit. The old room is the owner's again. [room] may not overlap it.
+/// they do not fit. The old memory is the owner's again. [room] may not overlap it.
 export fn move_into(of: &List(T), room: &[T]) -> bool where T in any {
   let items = of.used()
   if length(items) > length(room) { return false }
@@ -260,10 +260,10 @@ export fn move_into(of: &List(T), room: &[T]) -> bool where T in any {
 // A list does what a plain sequence does. Each of 64 changes is drawn from [seed], and what must come of it is worked
 // out beside it, one place at a time, from what stood there before.
 property(seed: u32x2) {
-  let rooms = stack([u32; 16])
-  var room: u32 in 0..=8 = 0
+  let memory = stack([u32; 16])
+  var start: u32 in 0..=8 = 0
   let list = stack(List(u32))
-  list.items = rooms[0..8]
+  list.items = memory[0..8]
   let before = stack([u32; 8])
   let want = stack([u32; 8])
   let more = stack([u32; 3])
@@ -324,11 +324,11 @@ property(seed: u32x2) {
       list.clear()
       count = 0
     } else {
-      // Room for one element less than it holds is too little, and changes nothing.
-      room = 8 - room
-      if n > 0 { not list.move_into(rooms[room..room + n - 1]) }
-      list.move_into(rooms[room..room + 8])
-      for i in 0..8 { rooms[8 - room + i] = item }
+      // Capacity for one element less than it holds is too little, and changes nothing.
+      start = 8 - start
+      if n > 0 { not list.move_into(memory[start..start + n - 1]) }
+      list.move_into(memory[start..start + 8])
+      for i in 0..8 { memory[8 - start + i] = item }
     }
     list.used() == want[0..count]
     for i in 0..9 { (list.get(i) else nothing) == (if i < count then want[i] else nothing) }

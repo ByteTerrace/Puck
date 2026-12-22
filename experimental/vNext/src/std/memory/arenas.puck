@@ -226,7 +226,7 @@ property(seed: u64, steps: u32 in 0..=200, from: u32 in 0..16) {
   let right = stack([u8; 4096])
   let starts = stack([u32 in 0..=4096; 201])
   let sizes = stack([u32 in 0..=4096; 201])
-  var rooms: u32 in 0..=200 = 0
+  var blocks: u32 in 0..=200 = 0
   var used: u32 in 0..=4096 = 0
   var peak: u32 = 0
   for i in 0..steps {
@@ -242,20 +242,20 @@ property(seed: u64, steps: u32 in 0..=200, from: u32 in 0..16) {
         for j in to..used { right[j] = 0 else { break } }
         used = to
         var left: u32 in 0..=200 = 0
-        for k in 0..rooms {
+        for k in 0..blocks {
           if starts[k] + sizes[k] <= to and starts[k] < to and left < 200 {
             starts[left] = starts[k]
             sizes[left] = sizes[k]
             left += 1
           }
         }
-        rooms = left
+        blocks = left
       }
       range == right[0..most]
     } else {
       // Only a nonempty block ending at the mark can grow in place.
-      let k = u32(min((draw >> 32) % (rooms + 2), rooms))
-      let is_new = k == rooms
+      let k = u32(min((draw >> 32) % (blocks + 2), blocks))
+      let is_new = k == blocks
       let (at, had) = if is_new then (0u32, 0u32) else (starts[k], sizes[k])
       let is_last = had > 0 and at + had == used
       let to = if had == 0 or (size > had and not is_last) then next else at
@@ -274,7 +274,7 @@ property(seed: u64, steps: u32 in 0..=200, from: u32 in 0..16) {
           right[to + j] = byte else { return false }
           range[to + j] = byte else { return false }
         }
-        if is_new and rooms < 200 { rooms += 1 }
+        if is_new and blocks < 200 { blocks += 1 }
         starts[k] = to
         sizes[k] = size
       }

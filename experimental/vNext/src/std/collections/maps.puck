@@ -10,16 +10,16 @@
 ///
 /// Its entries stay in the order in which their keys came, as in Python's dictionaries since 3.6 and in Rust's
 /// indexmap. [each] goes through them in that order and never by a hash, so neither another hash nor another seed can
-/// change what a simulation does. An entry that is taken out leaves a gap, which closes when the room is next full.
+/// change what a simulation does. An entry that is taken out leaves a gap, which closes when the map is next full.
 ///
 /// Someone who picks the keys, such as a sender in a network, can pick many that look in the same slots, and each
 /// search then goes past all of them. Before its first key, set [Index.seed] of such a map to a number that no sender
 /// knows. One that grows from a source of memory takes [Memory.Source.secret] by itself ([Rooms.reserve_numbers]), and
 /// any other has 0. The module Hashes says what a seed protects from and what not.
 ///
-/// Like a list of the module Lists, a map takes the room that its owner gives: a view of entries, and a view of slots
-/// for the index. The functions here say `false` or `none` where that room is full. Those of the module Rooms take more
-/// from a source of memory instead. A map lies outside the state.
+/// Like a list of the module Lists, a map takes the memory that its owner gives: a view of entries, and a view of slots
+/// for the index. The functions here say `false` or `none` where that is full. Those of the module Rooms take more from
+/// a source of memory instead. A map lies outside the state.
 ///
 /// A text is a view of bytes that lie elsewhere, and `==` of a key would ask where, so it is no key of a [Map]. An
 /// [Index] by itself gives each text a number, and holds nothing else. Its owner keeps the texts, and compares them:
@@ -34,13 +34,13 @@
 /// Each slot of an index is one `u64`: the high half of the hash, beside the number plus one, or zero where no number
 /// is. A key looks first in the slot that the highest bits of its hash name, then in each next one, until it finds its
 /// number or an empty slot (linear probing). Numbers whose hashes differ in the high half are passed over without a
-/// call of the rule that [find] takes. The highest bits name the slot at every size, so an index moves into larger room
+/// call of the rule that [find] takes. The highest bits name the slot at every size, so an index moves into more slots
 /// without the keys. [take] moves later numbers back into the gap and leaves no mark behind (Knuth, The Art of Computer
 /// Programming 3, algorithm 6.4R).
 ///
 /// The slots are a power of two, all of them zero at first. An index is full at three quarters of them, where a search
-/// for a key that is not there reads 8.5 slots on average, and one that is there 2.5. Its owner then gives it larger
-/// room with [move_into].
+/// for a key that is not there reads 8.5 slots on average, and one that is there 2.5. Its owner then gives it more
+/// slots with [move_into].
 module Maps
 import Hashes
 import Lists
@@ -59,7 +59,7 @@ export struct Entry {
 
 /// A map from keys to values.
 export struct Map {
-  /// The entries in the order in which they came, with the gaps among them, and the room for them.
+  /// The entries in the order in which they came, with the gaps among them, and memory for more.
   entries: Lists.List(Entry(K, V))
   /// The places of the entries that are not gaps, by the hash of the key of each under [Index.seed].
   index: Index
@@ -92,7 +92,7 @@ export fn get(of: &Map(K, V), key: K) -> V? where K in any, V in any {
 }
 
 /// Gives [key] the value [value]. A key that is there keeps its place in the order, and a new one comes last. Returns
-/// `false`, and changes nothing, if a new key finds the room full. Where only gaps are left for it, all entries move
+/// `false`, and changes nothing, if a new key finds the map full. Where only gaps are left for it, all entries move
 /// together, which takes time for each of them.
 export fn put(into: &Map(K, V), key: K, value: V) -> bool where K in any, V in any {
   return into.update(key = key, first = value, next = (_) { value })
@@ -108,8 +108,8 @@ export fn update(into: &Map(K, V), key: K, first: V, next: fn(was: V) -> V) -> b
   return true
 }
 
-/// Returns the place of [key] in the room of the entries, where a part of a large value can be changed by itself. A key
-/// that is not there comes last, with the value [first]. Returns `none` if there is no room behind the last entry.
+/// Returns the place of [key] among the entries, where a part of a large value can be changed by itself. A key that is
+/// not there comes last, with the value [first]. Returns `none` if the last entry fills the capacity.
 export fn find_or_put(into: &Map(K, V), key: K, first: V) -> u32? where K in any, V in any {
   let entries = into.entries.items
   let at = into.entries.count
@@ -156,7 +156,7 @@ export fn each(of: &Map(K, V), do: fn(key: K, value: V)) where K in any, V in an
   for entry in of.entries.used() { if not entry.gone { do(key = entry.key, value = entry.value) } }
 }
 
-/// Takes all keys out. The room and the seed stay.
+/// Takes all keys out. The capacity and the seed stay.
 export fn clear(of: &Map(K, V)) where K in any, V in any {
   of.entries.clear()
   of.index.clear_index()
@@ -169,7 +169,7 @@ fn holds(map: &Map(u32x2, u8), held: [u32]) -> bool {
   return next == length(held) and next == map.count()
 }
 
-// Each step puts one of eight keys, counts it or takes it out, in room for six, and a plain list says what the map must
+// Each step puts one of eight keys, counts it or takes it out, with a capacity of six, and a plain list says what the map must
 // hold.
 property(steps: [u8], seed: u64) {
   let map = stack(Map(u32x2, u8))
@@ -207,7 +207,7 @@ property(steps: [u8], seed: u64) {
 
 /// The slots of the index, and how many of them hold a number.
 export struct Index {
-  /// The room: a power of two of slots, each zero or the high half of a hash beside a number plus one.
+  /// The memory of the index: a power of two of slots, each zero or the high half of a hash beside a number plus one.
   slots: &[u64]
   /// How many slots hold a number.
   count: u32 = 0
@@ -218,7 +218,8 @@ export struct Index {
 /// The greatest number that an index holds.
 export const most: u32 = greatest(u32) - 1
 
-/// Returns how many numbers the room [slots] can hold: three quarters of them, or none if they are no power of two.
+/// Returns how many numbers an index with [slots] can hold: three quarters of them, or none if they are no power of
+/// two.
 export fn capacity(slots: [u64]) -> u32 {
   let n = length(slots)
   return if popcount(n) == 1 then n - n / 4 else 0
@@ -232,7 +233,7 @@ fn number_of(word: u64) -> u32 { return wrap(word - 1) }
 struct Slot { at: u64 in 0..1 << 29 word: u64 }
 
 // Returns the slot of the number that [same] says is meant, or the empty one that ends the search for it, or `none` if
-// there is neither, which is so only in a full room of one or two slots.
+// there is neither, which is so only where all of one or two slots are full.
 fn search(slots: [u64], hash: u64, same: fn(number: u32) -> bool) -> Slot? {
   let mask: u64 = length(slots) - 1 else { return none }
   let top = hash >> 32
@@ -255,7 +256,7 @@ export fn find(of: &Index, hash: fn(seed: u64) -> u64, same: fn(number: u32) -> 
 }
 
 /// Returns the number that [find] does, or [number], which it puts in where there is none. Returns `none`, and changes
-/// nothing, if the index holds as many numbers as its room can.
+/// nothing, if the index holds as many numbers as it can.
 export fn find_or_insert(
   into: &Index,
   hash: fn(seed: u64) -> u64,
@@ -314,16 +315,16 @@ export fn take(from: &Index, hash: fn(seed: u64) -> u64, same: fn(number: u32) -
   return number_of(word = slot.word)
 }
 
-/// Takes all numbers out. The room and the seed stay.
+/// Takes all numbers out. The capacity and the seed stay.
 export fn clear_index(of: &Index) {
   let slots = of.slots
   for i in 0..length(slots) { slots[i] = 0 }
   of.count = 0
 }
 
-/// Puts the numbers into [room], which may not overlap the room now, and lets the index hold them there from now on.
-/// Returns `false`, and changes nothing, if [room] cannot be the room of an index or is too small for them. The old
-/// room is the owner's again.
+/// Puts the numbers into [room], which may not overlap the slots now, and lets the index hold them there from now on.
+/// Returns `false`, and changes nothing, if the length of [room] is no power of two or is too small for them. The old
+/// slots are the owner's again.
 export fn move_into(of: &Index, room: &[u64]) -> bool {
   let most_held = capacity(slots = room)
   if most_held == 0 or of.count > most_held { return false }
@@ -383,7 +384,7 @@ example {
     n == (if i % 2 == 0 then 0 else i)
   }
 
-  // In larger room every number is found again, and there is room for more.
+  // In more slots every number is found again, and more can come.
   index.insert(hash = (_) { 9 }, number = 9)
   not index.insert(hash = (_) { 10 }, number = 10)
   not index.move_into(slots)

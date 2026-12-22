@@ -79,7 +79,7 @@ struct Page {
   used: u32          // Allocated blocks, including uncollected cross-thread frees on [shared].
   size: u32          // Block size in bytes; immutable while any block is allocated (read by other threads).
   made: u32          // Blocks carved from this page since it was assigned a size class.
-  room: u32          // Maximum blocks this page can hold.
+  capacity: u32      // Maximum blocks this page can hold.
   class: u32 in 0..classes
   clean: bool        // True if blocks on [free] are zeroed except for their next-pointer word.
   asleep: bool       // True while removed from its class ring (full and waiting for frees).
@@ -429,7 +429,7 @@ fn new_page(of: &Heap, class: u32 in 0..classes) -> bool {
   page.used = 0
   page.size = size
   page.made = 0
-  page.room = (length - skip) / size
+  page.capacity = (length - skip) / size
   page.class = class
   page.clean = false
   page.asleep = false
@@ -443,7 +443,7 @@ fn new_page(of: &Heap, class: u32 in 0..classes) -> bool {
 // The page must have a block left to carve. Returns `false` if the OS declines memory.
 fn extend(of: &Heap, page: &Page) -> bool {
   let size = u64(size_of(class = page.class))
-  let count = clamp(ahead / size, 1, max(sat(page.room - page.made), 1))
+  let count = clamp(ahead / size, 1, max(sat(page.capacity - page.made), 1))
   let from = u64(page.made) * size
   let to = from + count * size
   let ready = page.ready
@@ -477,7 +477,7 @@ fn refill(of: &Heap, class: u32 in 0..classes) -> bool {
       page.clean = false
       return true
     }
-    if page.made < page.room { return of.extend(&page) }
+    if page.made < page.capacity { return of.extend(&page) }
     // If a remote free wins the race, rejoin the ring. That core saw no [sleeping] marker and will send no wakeup.
     of.leave(&page)
     page.asleep = true
