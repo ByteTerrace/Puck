@@ -1,0 +1,265 @@
+/// What becomes of the views that a function has. A view of a buffer that a function makes with `stack` ends with the
+/// function, so it may not be what that gives, may not be left in what its parameters show, and may not go to a function
+/// that keeps it there.
+///
+///     fn low(v: [u8]) -> [u8] { return v[0..min(length(v), 4)] }    // It may give what `v` shows,
+///     fn bad() -> [u8] { let own = stack([u8; 8]) return low(v = own) }   // so this is a view of nothing.
+///
+/// [note] writes down where the addresses go in the code of one function, as [Checking.Flow]s: that takes neither types
+/// nor the order of the steps. [all] follows them through all functions of the module until nothing more is found, also
+/// where calls go in circles, and stops where a buffer may be seen from outside of its function.
+///
+/// All that is stored in the buffers of one function is taken as one, and so are the numbers of one value, and all that
+/// a variable is ever set to. So it finds too much at times, and never too little.
+module Escapes
+import Checking
+import Kinds
+import Lists
+import Edited
+import Pir
+import Records
+
+// The most parameters that are told apart. Those behind them are one.
+const most_apart: u32 = 64
+
+// ---- The function that is being written
+
+/// Notes where the addresses go in the code of the function [Checking.Checking.function].
+export positional fn note(c: &Checking.Checking) {
+  let code = &c.draft.code
+  let from = c.flows.count
+  var nth: u32 = 0
+  let own = c.functions.get(c.function) else { return }
+  for k in 0..own.params.count {
+    let param = c.params.get(wrap(own.params.at + k)) else { break }
+    for _ in 0..Records.leaves(&c, param.type.type).count {
+      put(&c, .given, code.params(0)[nth] else nowhere, k)
+      wrap(nth += 1)
+    }
+  }
+  var walk = code.walk(0)
+  while walk.at != nowhere bound nowhere {
+    if not walk.done or code.step(walk.at).region == 0 { step(&c, walk.at) }
+    walk = code.next(walk)
+  }
+  // What a variable was ever set to is one, and so are the numbers of a value of several.
+  let first = code.values.count
+  for one in c.named.used() {
+    if is_address(&c, one.value) {
+      put(&c, .same, one.value, sat(first + one.name))
+      put(&c, .same, sat(first + one.name), one.value)
+    }
+  }
+  c.named.count = 0
+  let count = sat(sat(first + c.learned.names) + 1)
+  let row = &c.functions.items[c.function] else { return }
+  row.flows = Pir.Span(at = from, count = sat(c.flows.count - from))
+  // Only who has addresses has places for them.
+  row.seen = Pir.Span(at = c.seen.count, count = if row.flows.count == 0 then 0 else count)
+  for _ in 0..row.seen.count { c.kept.push(&c.seen, Checking.Shows()) }
+}
+
+const nowhere: u32 = Pir.nowhere
+
+positional fn is_address(c: &Checking.Checking, value: u32) -> bool { return c.draft.code.type(value).kind == .ptr }
+
+// Notes that what is at [from] goes to [to]. All but one that begins with a parameter or a call speaks of addresses.
+positional fn put(c: &Checking.Checking, goes: Checking.Goes, from: u32, to: u32) {
+  let is_value = goes != .called and goes != .ends and from < c.draft.code.values.count
+  if is_value and not is_address(&c, from) { return }
+  if from != nowhere and to != nowhere { c.kept.push(&c.flows, (goes, from, to)) }
+}
+
+// Notes what the step [at] does with addresses.
+positional fn step(c: &Checking.Checking, at: u32) {
+  let code = &c.draft.code
+  let step = code.step(at)
+  let op = step.op
+  if op == .stack {
+    put(&c, .made, code.result(at), 0)
+  } else if op == .load {
+    if is_address(&c, code.result(at)) { put(&c, .read, code.read_at(at, 0), code.result(at)) }
+  } else if op == .store {
+    put(&c, .stored, code.read_at(at, 0), code.read_at(at, 1))
+  } else if op == .leave {
+    for value in code.reads(at) { put(&c, .left, value, 0) }
+  } else if op == .branch {
+    for nth in 0..code.give_count(at) {
+      put(&c, .same, code.end_read(step.region, nth), code.give_at(at, nth))
+      put(&c, .same, code.end_read(step.other, nth), code.give_at(at, nth))
+    }
+  } else if op == .loop {
+    let slots = stack(Lists.List(Edited.Slot))
+    code.slots(at, &slots)
+    for one in slots.used() {
+      put(&c, .same, one.start, one.param)
+      put(&c, .same, one.next, one.param)
+      put(&c, .same, one.start, one.give)
+      put(&c, .same, one.next, one.give)
+    }
+  } else if op == .call {
+    called(&c, at)
+  } else {
+    for to in code.gives(at) { if is_address(&c, to) { for from in code.reads(at) { put(&c, .same, from, to) } } }
+  }
+}
+
+positional fn called(c: &Checking.Checking, at: u32) {
+  let code = &c.draft.code
+  let callee = named(&c, code.step(at).symbol)
+  put(&c, .called, callee, 0)
+  let own = c.functions.get(callee) else Checking.Function(outside = "")
+  var nth: u32 = 0
+  for k in 0..own.params.count {
+    let param = c.params.get(wrap(own.params.at + k)) else { break }
+    for _ in 0..Records.leaves(&c, param.type.type).count {
+      put(&c, .argued, code.read_at(at, nth), k)
+      wrap(nth += 1)
+    }
+  }
+  for value in code.gives(at) { put(&c, .answered, value, 0) }
+  put(&c, .ends, 0, 0)
+}
+
+// The function that goes by the name [symbol] in the module that is made.
+positional fn named(c: &Checking.Checking, symbol: u32) -> u32 {
+  for k in 0..c.functions.count {
+    let own = c.functions.get(k) else { break }
+    if c.symbol(own.name) == symbol { return k }
+  }
+  return nowhere
+}
+
+// ---- What holds for all functions together
+
+positional fn join(a: Checking.Shows, b: Checking.Shows) -> Checking.Shows {
+  return Checking.Shows(own = a.own or b.own, at = a.at | b.at, past = a.past | b.past)
+}
+
+// Whether what is stored there is there when the function is done.
+positional fn is_outside(a: Checking.Shows) -> bool { return a.at | a.past != 0 }
+
+positional fn bit(nth: u32) -> u64 { return u64(1) << min(nth, most_apart - 1) }
+
+/// Finds what each function keeps, and stops where a view of a buffer may be left behind.
+export positional fn all(c: &Checking.Checking) {
+  var changed = true
+  while changed bound nowhere {
+    changed = false
+    for k in 0..c.functions.count { if follow(&c, k, false) { changed = true } }
+  }
+  for k in 0..c.functions.count { if c.goes_on() { let _ = follow(&c, k, true) } }
+}
+
+// What one function does with addresses, as far as it is known by now.
+struct Walk {
+  own: Checking.Function
+  keeps: Checking.Keeps      // What it keeps by now.
+  held: Checking.Shows       // What its buffers may hold,
+  put: Checking.Shows        // and what it left in what its parameters show.
+  leaks: bool                // Whether a view of a buffer is seen from outside.
+  callee: Checking.Keeps
+  gives: Checking.Shows      // What the call gives that is followed now,
+  leaves: Checking.Shows     // what it leaves in memory,
+  into: Checking.Shows       // and where.
+}
+
+// Goes once along the flows of the function [at]. Returns whether it found anything new.
+positional fn follow(c: &Checking.Checking, at: u32, is_last: bool) -> bool {
+  let own = c.functions.get(at) else { return false }
+  if own.flows.count == 0 { return false }
+  let w = stack(Walk(own = own, keeps = own.keeps, held = own.held, put = own.put, leaks = false))
+  var changed = false
+  for k in 0..own.flows.count {
+    let one = c.flows.get(wrap(own.flows.at + k)) else { break }
+    if one.goes == .called {
+      w.gives = Checking.Shows()
+      w.leaves = Checking.Shows()
+      w.into = Checking.Shows()
+      let every = Checking.Shows(at = greatest(u64), past = greatest(u64))
+      w.callee = Checking.Keeps(gives = every, leaves = every, into = greatest(u64))
+      if let callee = c.functions.items[one.from] { w.callee = callee.keeps }
+      continue
+    }
+    if one.goes == .ends {
+      keep(&w, w.leaves, w.into)
+      continue
+    }
+    let from = shows(&c, own, one.from)
+    if one.goes == .given {
+      if give(&c, own, one.from, Checking.Shows(at = bit(one.to))) { changed = true }
+    } else if one.goes == .made {
+      if give(&c, own, one.from, Checking.Shows(own = true)) { changed = true }
+    } else if one.goes == .same {
+      if give(&c, own, one.to, from) { changed = true }
+    } else if one.goes == .read {
+      if give(&c, own, one.to, read(&w, from)) { changed = true }
+    } else if one.goes == .stored {
+      keep(&w, from, shows(&c, own, one.to))
+    } else if one.goes == .left {
+      if from.own { w.leaks = true }
+      w.keeps.gives = join(w.keeps.gives, Checking.Shows(at = from.at, past = from.past))
+    } else if one.goes == .argued {
+      argue(&w, from, bit(one.to))
+    } else if one.goes == .answered {
+      if give(&c, own, one.from, w.gives) { changed = true }
+    }
+  }
+  if is_last {
+    if w.leaks { c.stop("not proved: a view of a buffer that nothing outside sees", own.node) }
+    return false
+  }
+  let row = &c.functions.items[at] else { return false }
+  if row.keeps != w.keeps or row.held != w.held or row.put != w.put { changed = true }
+  row.keeps = w.keeps
+  row.held = w.held
+  row.put = w.put
+  return changed
+}
+
+positional fn shows(c: &Checking.Checking, own: Checking.Function, value: u32) -> Checking.Shows {
+  if value >= own.seen.count { return Checking.Shows() }
+  return c.seen.get(wrap(own.seen.at + value)) else Checking.Shows()
+}
+
+// Has [value] lead to [more] too. Returns whether that is new.
+positional fn give(c: &Checking.Checking, own: Checking.Function, value: u32, more: Checking.Shows) -> bool {
+  if value >= own.seen.count { return false }
+  let row = &c.seen.items[wrap(own.seen.at + value)] else { return false }
+  let now = join(row, more)
+  if now == row { return false }
+  row = now
+  return true
+}
+
+// What a view may show that lies where [at] leads.
+positional fn read(w: &Walk, at: Checking.Shows) -> Checking.Shows {
+  var all = Checking.Shows(past = at.at | at.past)
+  if at.own { all = join(all, w.held) }
+  return if is_outside(at) then join(all, w.put) else all
+}
+
+// Notes that [what] is stored where [to] leads.
+positional fn keep(w: &Walk, what: Checking.Shows, to: Checking.Shows) {
+  if to.own { w.held = join(w.held, what) }
+  if not is_outside(to) { return }
+  if what.own { w.leaks = true }
+  w.put = join(w.put, what)
+  let here = to.at | to.past
+  // What a parameter shows was there from the start.
+  let is_one = here & sat(here - 1) == 0
+  let past = if is_one and to.past == 0 then what.past & ~here else what.past
+  if what.at | past == 0 { return }
+  w.keeps.leaves = join(w.keeps.leaves, Checking.Shows(at = what.at, past = past))
+  w.keeps.into = w.keeps.into | here
+}
+
+// Has the call that is followed take [from] for the parameter [nth] of what it calls.
+positional fn argue(w: &Walk, from: Checking.Shows, nth: u64) {
+  let within = read(&w, from)
+  if w.callee.gives.at & nth != 0 { w.gives = join(w.gives, from) }
+  if w.callee.gives.past & nth != 0 { w.gives = join(w.gives, within) }
+  if w.callee.leaves.at & nth != 0 { w.leaves = join(w.leaves, from) }
+  if w.callee.leaves.past & nth != 0 { w.leaves = join(w.leaves, within) }
+  if w.callee.into & nth != 0 { w.into = join(w.into, join(from, within)) }
+}

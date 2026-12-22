@@ -39,6 +39,7 @@ module Checker
 import Checking
 import Draft
 import Edited
+import Escapes
 import Expressions
 import Grammar
 import Faces
@@ -117,6 +118,7 @@ positional fn module(c: &Checking.Checking) {
   let to = stack(Edited.Written)
   for k in 0..c.functions.count { if c.goes_on() { function(&c, k, &to) } }
   if c.goes_on() { ends(&c) }
+  if c.goes_on() { Escapes.all(&c) }
   if c.goes_on() { effects(&c) }
 }
 
@@ -229,6 +231,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.parts.count = 0
   c.given.count = 0
   c.widens.count = 0
+  c.named.count = 0
   let meanings = c.meanings.count
   let calls = c.calls.count
   let body = c.child(own.node, .Block)
@@ -271,6 +274,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   }
   d.end(0, Pir.Step(op = .leave), Checking.args_of(&c, end, c.args.count))
   d.code.set_params(0, params)
+  Escapes.note(&c)
   d.finish(params, &c.names)
   if not d.code.write(&to) { return }
   let row = &c.functions.items[at] else { return }

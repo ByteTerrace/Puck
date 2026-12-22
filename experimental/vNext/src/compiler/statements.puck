@@ -467,7 +467,11 @@ positional fn keep_in(c: &Checking.Checking, to: Pir.Span, found: Checking.Found
   let from = Records.values(&c, found, false)
   if not c.goes_on() { return }
   for nth in 0..min(to.count, from.count) {
-    set(&c, wrap(to.at + nth), c.args.get(wrap(from.at + nth)) else nowhere)
+    let at = wrap(to.at + nth)
+    let value = c.args.get(wrap(from.at + nth)) else nowhere
+    set(&c, at, value)
+    let root = (c.locals.get(at) else Checking.Local()).root
+    if root != 0 { c.kept.push(&c.named, Checking.Named(root, value)) }
   }
   c.args.count = min(c.args.count, from.at)
 }
@@ -552,6 +556,8 @@ export positional fn stand(c: &Checking.Checking, like: Checking.Local, values: 
   let all = if is_several then Records.leaves(&c, like.type) else none
   if not is_several { own.value = values[0] else nowhere }
   own.parts = Pir.Span(at = wrap(c.locals.count + 1), count = all.count)
+  own.root = if own.is_named then own.own else 0
+  if own.is_named { for value in values { c.kept.push(&c.named, Checking.Named(own.root, value)) } }
   let at = c.kept.put(&c.locals, own)
   own.parts = none
   for nth in 0..all.count {
