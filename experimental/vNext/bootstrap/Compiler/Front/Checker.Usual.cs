@@ -196,6 +196,8 @@ public static class Plants {
     public const string NoneEqual = "none equal";
     /// <summary>A query whose `where` picks every step (front/queries).</summary>
     public const string WhereLost = "where lost";
+    /// <summary>A `match` that is a value and keeps nothing of its last arm (front/queries).</summary>
+    public const string ArmUnkept = "arm unkept";
     /// <summary>A block in a table formula that is given the first number of its counter at every element (front/given).</summary>
     public const string FirstTurn = "first turn";
     static readonly AsyncLocal<string?> now = new();

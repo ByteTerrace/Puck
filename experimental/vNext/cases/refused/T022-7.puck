@@ -1,0 +1,6 @@
+raw module Wrong
+struct Box { view: [u8] }
+enum K { a b }
+// A match that is a value has one in each arm.
+// says T022 placeholder
+fn f(k: K) -> u32 { return match k { a { 1 } b { } } }

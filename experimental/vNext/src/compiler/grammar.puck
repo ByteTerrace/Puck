@@ -1397,9 +1397,8 @@ positional fn postfix(p: &Parser) {
     block(&p)
     return
   } else if k == .Name and is_at(&p, "match") and not nl(&p, p.at) {
-    tell_of(&p, .S002, 11, tok(&p, p.at).start, span_end(tok(&p, p.at)), 0, 0)
+    // A match is a value: the last expression of each arm.
     match_statement(&p, mark)
-    close(&p, mark, .Missing)
     return
   } else {
     wants(&p, .e_value)
