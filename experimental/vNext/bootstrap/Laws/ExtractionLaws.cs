@@ -389,7 +389,7 @@ static class ExtractionLaws {
             Compiled Made(HashSet<int> of) {
                 try {
                     return new Session { LetsPlant = Plant }.Compile([new Source("split.puck", $"raw module X\n{string.Join('\n', lines.Select((l, i) => of.Contains(i) ? l : ""))}\n{helpers}")], false);
-                } catch (Exception e) when (e is not LawFailure) {
+                } catch (Exception e) when (!Schedule.Told(e)) {
                     // Name the program: compile each line alone until one throws.
                     var bad = of.Order().FirstOrDefault(i => { try { new Session().Compile([new Source("one.puck", $"raw module X\n{lines[i]}\n{helpers}")], false); return false; } catch (Exception) { return true; } });
                     throw new LawFailure($"seed {seed}: the compiler throws ({e.Message}) on:\n{lines[bad]}");

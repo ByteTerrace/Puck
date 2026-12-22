@@ -804,6 +804,9 @@ public sealed partial class Checker {
 
     Statement? Local(Syntax s, List<Variable> mine) {
         var typed = ResultNode(s);
+        if (typed is { } crowd && IsPopulation(crowd) && s.Token(TokenKind.Name, 1) is { } dwells) {
+            return LocalPopulation(s, crowd, dwells, mine);
+        }
         var type = typed is { } t ? Type(t) : null;
         Syntax? valueNode = s.Nodes.Where(x => !IsType(x.Kind) && x.Kind != SyntaxKind.Block).Select(x => (Syntax?)x).LastOrDefault();
         if (type is Ty.Table) {

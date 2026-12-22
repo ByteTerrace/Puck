@@ -206,7 +206,7 @@ public static class Measure {
         EnumType e => Named(e, rule) is var (size, align, _) ? (size, align) : default,
         StructType st => StructSize(st, rule),
         PoolType p => (Pool(p, rule).Size, Math.Max(8, Of(p.Element, rule).Align)),
-        HandleType => (Handle, 4),
+        HandleType => (Handle, 8),
         _ => throw new ArgumentException($"Unknown layout type `{t}`"),
     };
 
@@ -263,10 +263,16 @@ public static class Measure {
     }
 
     /// <summary>The bytes of a handle: the slot, its generation and the number of the pool.</summary>
-    public const int Handle = 12;
+    public const int Handle = 16;
 
     /// <summary>Returns where a pool keeps its number, behind the generations.</summary>
-    public static int Number(PoolType p, LayoutRule rule) => Pool(p, rule).Generations + (4 * p.Capacity);
+    public static int Number(PoolType p, LayoutRule rule) => Round(Pool(p, rule).Generations + (4 * p.Capacity), 8);
+
+    /// <summary>Whether the members of a pool hold pools: then the pool counts the pools it has made, behind its number (`spec/layout.md` §3).</summary>
+    public static bool Makes(PoolType p, LayoutRule rule) => Pools(p.Element, rule).Any();
+
+    /// <summary>Returns where a pool whose members hold pools keeps how many it has made, behind its number.</summary>
+    public static int Made(PoolType p, LayoutRule rule) => Number(p, rule) + 8;
 
     /// <summary>Returns the pools anywhere in a value of <paramref name="t"/> that lies at <paramref name="at"/>, each with the way to it: a key for each member and an index for each element (`spec/layout.md` §3).</summary>
     public static IEnumerable<(PoolType Pool, int At, Seq<object> Way)> Pools(LType t, LayoutRule rule, int at = 0) {
@@ -298,7 +304,8 @@ public static class Measure {
         var (s, a) = Of(p.Element, rule);
         var stride = Round(s, a);
         var gens = 8 * words;
-        var slots = Round(gens + 4 * p.Capacity + 4, a);
+        // The number, of 64 bits, stands on an 8-byte boundary behind the generations.
+        var slots = Round(Round(gens + 4 * p.Capacity, 8) + 8 + (Pools(p.Element, rule).Any() ? 8 : 0), a);
         return (words, gens, slots, stride, Round(checked(slots + p.Capacity * stride), Math.Max(8, a)));
     }
 }
@@ -458,7 +465,7 @@ static partial class LayoutCheck {
 static class LayoutCodec {
     /// <summary>Sentinel type index indicating that an enum variant carries no payload.</summary>
     const uint Nothing = 0xFFFFFFFF;
-    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 0x01];
+    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 0x02];
 
     public static byte[] Encode(LayoutRule rule, StructType rootType, int size, int align, byte[] defaults) {
         var table = new List<LType>();
@@ -607,7 +614,7 @@ static class LayoutCodec {
 
     public static LayoutDescriptor Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "LAY01", "layout descriptor");
-        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "LAY02", "Layout descriptor header magic is not `PUCKLAY` version 1. Rebuild with the matching compiler version.");
+        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "LAY02", "Layout descriptor header magic is not `PUCKLAY` version 2. Rebuild with the matching compiler version.");
         r.Position = 8;
         var ruleValue = r.U32("rule");
         Require.That(ruleValue is 1 or 2, "LAY04", $"Invalid layout rule {ruleValue}; expected 1 (`state`) or 2 (`gpu`). Rewrite the layout descriptor.");
