@@ -167,7 +167,7 @@ fn add_switch(tick: [u8], plan: [u8], to: &Asked) -> bool {
 fn set_option(word: [u8], value: [u8], to: &Asked) -> bool {
   if word == "--selected" { return Views.is_zero(of = to.selected) and read_name(text = value, to = to.selected) }
   if word == "--end" and value == "low" {
-    Cpu.force_baseline()
+    Cpu.limit_isa()
     return true
   }
   if word == "--ticks" and to.ticks == 0 {

@@ -30,6 +30,7 @@ foreign win64 "kernel32.dll" {
   fn FlushInstructionCache(process: ptr, address: ptr, size: u64) -> i32
   fn GetCurrentProcess() -> ptr
   fn GetProcessAffinityMask(process: ptr, own: ptr, all: ptr) -> i32
+  fn GetLogicalProcessorInformation(rows: ptr, size: ptr) -> i32
   fn RaiseException(code: u32, flags: u32, count: u32, values: ptr)
   fn RtlAddFunctionTable(rows: ptr, count: u32, base: u64) -> u8
   fn RtlDeleteFunctionTable(rows: ptr) -> u8
@@ -732,11 +733,25 @@ export fn unix_seconds() -> u64 {
   return sat(load(u64, time) - 116444736000000000) / 10000000
 }
 
-/// Returns the hardware threads that this process may use, at least 1.
-export fn processors() -> u32 {
+// SYSTEM_LOGICAL_PROCESSOR_INFORMATION: a core, a cache, a memory node or a socket, and the hardware threads that share
+// it.
+struct Shared { threads: u64 relation: u32 more: [u64; 2] }
+
+// RelationProcessorCore: [Shared.threads] are those of one core.
+const is_core: u32 = 0
+
+/// Returns the cores that this process may use, at least 1. Threads of one core count once.
+export fn cores() -> u32 in 1.. {
   let masks = stack(16)
   let _ = GetProcessAffinityMask(process = GetCurrentProcess(), own = masks, all = masks + 8)
-  return max(popcount(load(u64, masks)), 1)
+  let own = load(u64, masks)
+  // Windows gives at most 64 threads here, those of one group: each has a core, three caches, a node and a socket.
+  let rows = stack([Shared; 64 * 6])
+  let bytes = stack(4)
+  store(u32, bytes, u32(size(rows)))
+  if GetLogicalProcessorInformation(rows = address(rows), size = bytes) == 0 { return max(popcount(own), 1) }
+  let used = rows[0..load(u32, bytes) / u32(size(Shared))] else { return max(popcount(own), 1) }
+  return max(count(for i in 0..length(used) where used[i].relation == is_core and used[i].threads & own != 0), 1)
 }
 
 /// Returns the OS thread identifier for the calling thread.

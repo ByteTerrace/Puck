@@ -51,7 +51,7 @@ public sealed unsafe class StubCode : IDisposable {
         return [c.Modules["Host"].Pir!, .. c.Modules.Values.Where(m => m.Name != "Host" && m.Name != "Stub" && m.Pir is not null).Select(m => m.Pir!)];
     }
 
-    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "Saves.set_boot", "Cas.enter", "Records.finish_round", "Pool.init", "Os.release", "Cpu.isa_level", "Cpu.force_baseline", "Os.hear_faults"]);
+    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "Saves.set_boot", "Cas.enter", "Records.finish_round", "Pool.init", "Os.release", "Cpu.isa_level", "Cpu.limit_isa", "Os.hear_faults"]);
     readonly Native code;
     readonly nint directory;
     readonly bool hearsFaults;
@@ -67,7 +67,7 @@ public sealed unsafe class StubCode : IDisposable {
     public StubCode(string store, ulong codePool, nint watcher, bool low = false, bool hearsFaults = false) {
         this.hearsFaults = hearsFaults;
         code = (watcher == 0 ? Plain : Watched).Value();
-        if (low) Call("Cpu.force_baseline");
+        if (low) Call("Cpu.limit_isa");
         if (watcher != 0) *(nint*)code.Cell("Os.watcher") = watcher;
         directory = Marshal.StringToHGlobalAnsi(store.Replace('\\', '/'));
         Table = (nint)Call("table", directory);
