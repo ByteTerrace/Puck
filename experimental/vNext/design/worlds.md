@@ -50,7 +50,7 @@ So the node spends 0.4 to 0.7 µs an instant on a small world beside its code, o
 
 A saved world that does not run costs a launch nothing, as each has [an entry of its own](../spec/release.md#4-the-install-record-and-the-selector) under the world that started it. Until its first line a launch of 200 worlds takes 10 ms, with 10,000 other worlds saved beside them or without. It takes 0.2 to 0.3 s if those 10,000 run by themselves, for it has to read them to know their families. 4,000 saved worlds go on after 0.6 s. All that is Linux with the files in memory.
 
-**What is missing, on the disk:** Each world waits for the disk alone, some ten times for a save. A node with 4,000 worlds takes 37 s to close on ext4. The worlds of one instant should share these waits.
+**On the disk:** The worlds of a save [wait for it together](../spec/release.md#installed-worlds-and-replays), twice, however many they are. 4,000 worlds start, play five ticks and close in 3.6 s on ext4. It was 35 s when each file waited alone, as it still does on Windows.
 
 **In memory:**
 

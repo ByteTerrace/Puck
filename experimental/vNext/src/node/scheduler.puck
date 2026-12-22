@@ -152,22 +152,17 @@ struct World {
   failure_length: u32  // Length of that text until the worker has logged it. The world ticks again only after that.
 }
 
-// Copy of one world in the saves pool.
-struct Copy {
-  count: u64       // Snapshot byte size including the 53-byte header.
-  offset: u64      // Byte offset in the saves pool; the header begins 11 bytes later.
-  body: Identities.Checkpoint
-}
-
 // Periodic save handoff (`spec/release.md` §4): the tick thread begins a copy of every state between two instants. The
-// save thread makes these copies while the worlds go on, and then persists them one after another.
+// save thread makes these copies while the worlds go on, and then has them saved together. After it has ended, the thread of
+// `run` saves the worlds once more.
 struct Saver {
-  word: u32        // 0 free, 1 copies ready to save, 2 publishing a checkpoint (shutdown waits), 3 copying the states.
+  word: u32        // 0 free, 1 copies ready to save, 2 moving entries into the index, 3 copying the states.
   bell: u32        // Wake counter for save_thread.
   room: u64        // Committed capacity of the saves pool, in bytes: the sum of every world's save_room.
   at: u64 = never  // Host timestamp (ns) when the next periodic save is due.
-  worlds: Sets.Set  // The worlds with a copy in the save under way, or in the last one.
-  copies: [Copy; worlds_most]
+  count: u32 in 0..=worlds_most  // How many of `saves` the save under way has, or the last one.
+  saves: [Identities.Save; worlds_most]
+  gone: [u64; worlds_most]  // Addresses of the identities that leave the index (`forget_gone`).
 }
 
 state {
@@ -203,7 +198,7 @@ state {
   work: u32 = 0    // Wake counter for the worker thread.
   control: Control = .run
   unshown: Refusals.Why = .none  // What the player is told when run ends with code 4: a display error or a stopped world.
-  ended: u32 = 0   // Count of worker and platform threads that have exited or failed to start.
+  ended: u32 = 0   // How many of the worker, platform and save threads have exited or failed to start.
   saver: Saver
   agreed: bool = false  // The resumed worlds are known to be of one instant; no world ticks before that.
   unmade: bool = false  // A world's part of the edit under way could not be prepared.
@@ -295,7 +290,6 @@ const world_stack: u64 = 786432
 const helper_stack: u64 = 1048576
 // Interval between periodic saves (ns): the most play that a crash can cost.
 const save_every: u64 = 60000000000
-const saved_first: u64 = 64          // Arena offset in the saves pool, after the 53-byte save header (aligned to 64 B).
 // Healthy uptime (ns) required before calling ready when every boot world lacks a valid save (`spec/release.md` §4).
 const proof: u64 = 5000000000
 // Nanoseconds that the ticks of an instant take at least on one core for helpers to join. Waking them takes some 10 µs.
@@ -2564,20 +2558,33 @@ positional fn is_let_go(node: &State, w: &World) -> bool {
 
 // Frees the places of the worlds that are gone. One that was saved leaves the index first, and not before a save
 // of the world that asked no longer waits for it: until then a crash finds both. Only the save thread calls it, and
-// the thread of `run` after the last save.
+// the thread of `run` after that one has ended.
 positional fn forget_gone(host: Host, node: &State) {
+  let gone = &node.saver.gone
   var again = true
   while again bound worlds_most + 1 {      // A world that is gone goes after those that it started.
     again = false
+    let saved = stack(Sets.Set)
     let all = stack(Sets.Walk)
     while Sets.next(of = &node.going, walk = &all) bound worlds_most {
       let w = &node.worlds[all.at]
       if w.state != .gone and (w.state != .leaving or node.control == .run) { continue }
-      if not Views.is_zero(of = w.from) {
-        if not is_let_go(&node, &w) or host.forget(identity = address(w.identity)) != 0 { continue }
+      if Views.is_zero(of = w.from) {
+        become(&node, &w, .none)
+        again = true
+      } else if is_let_go(&node, &w) {
+        gone[all.at] = u64(address(w.identity))
+        Sets.add(to = &saved, i = all.at)
       }
-      become(&node, &w, .none)
-      again = true
+    }
+    if Sets.any(of = &saved) { host.forget(identities = address(gone)) }
+    let each = stack(Sets.Walk)
+    while Sets.next(of = &saved, walk = &each) bound worlds_most {
+      if gone[each.at] == 0 {
+        become(&node, &node.worlds[each.at], .none)
+        again = true
+      }
+      gone[each.at] = 0
     }
     if again { ring_ticks(host, &node) }
   }
@@ -3070,17 +3077,12 @@ positional fn restored(host: Host, w: &World, g: &Generation, held: &Identities.
   let piece = stack(Piece)
   let why = saved(host, &w, held.snapshot, &piece)
   if why != .none { return why }
-  // Strip the 53-byte puck.save.v1 header present on periodic saves.
-  let r = stack(Texts.Cursor)
-  r.rest = bytes_in(piece)
-  var image = r.rest
-  if Texts.consume_prefix(r = &r, prefix = "puck.save.v1\0") and Texts.consume_prefix(r = &r, prefix = w.id) {
-    let rest = r.rest
-    if length(rest) >= 8 and load(u64, rest) == held.tick { image = rest[8..] }
-  }
+  let head = stack([u8; 53])
+  Identities.write_snapshot_head(to = head, of = &held)
   let state = arena(&g)
-  let fits = length(image) == length(state)
-  if fits { Views.copy(to = state, from = image) }
+  let whole = bytes_in(piece)
+  let fits = length(whole) == 53 + length(state) and whole[0..53] == head[..]
+  if fits { Views.copy(to = state, from = whole[53..]) }
   host.release(object = ptr(piece.at))
   if not fits or not valid_state(&g) { return .restored }
   let hash = stack([u8; 16])
@@ -3330,6 +3332,7 @@ positional fn begin(host: Host, node: &State) -> [u8] {
   if host.thread(ordinal = wrap(boot.ordinal + 5), argument = 0, stack = 524288) == 0 {
     log(host, "NOD11 the stub gave no thread for the node's saves; a world is saved only as the game ends")
     pools.saves.bytes = 0
+    let absent = atomic_add(u32, address(node.ended), 1)
   }
   // As many as the launcher sees fit. Without any, a tick runs its loops alone.
   node.cores = u64(host.team(helpers = 15, stack = helper_stack)) + 1
@@ -3422,16 +3425,12 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
       )
     }
   }
-  while node.ended < 2 unbounded {
+  withdraw_saves(&node)
+  while node.ended < 3 unbounded {
     let rung = node.bell
-    if node.ended < 2 { let woken = host.wait(word = address(node.bell), expected = rung, timeout = never) }
+    if node.ended < 3 { let woken = host.wait(word = address(node.bell), expected = rung, timeout = never) }
   }
-  end_saves(host, &node)
-  let all = stack(Sets.Walk)
-  while Sets.next(of = &node.used, walk = &all) bound worlds_most {
-    keep_recording(host, &node.worlds[all.at])
-    keep_world(host, &node.worlds[all.at])
-  }
+  save_last(host, &node)
   forget_gone(host, &node)
   store(ptr, quit + 8, null)
   if node.unshown == .none { return 0 }
@@ -3440,26 +3439,69 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   return 4
 }
 
-// Checkpoints each world that advanced at least one tick during this run (`spec/input.md` §4).
-// Live worlds update their entries in the index; replay worlds only log their checkpoint digest.
-positional fn keep_world(host: Host, w: &World) {
-  if not has_state(&w) or w.damaged or w.tick <= w.resumed { return }
-  let body = stack(Identities.Checkpoint)
-  compose(&w, &body)
-  let name = stack([u8; 32])
-  let state = state_of(&w)
-  if host.store(bytes = address(state), length = length(state), digest = address(body.snapshot)) != 0
-      or host.store(bytes = address(body), length = size(Identities.Checkpoint), digest = address(name)) != 0 {
-    log_world(host, &w, explained(.unkept, stack([u8; 512])))
-    return
+// Saves each world that advanced at least one tick during this run, as it is now (`spec/input.md` §4). Of a replay the store
+// alone keeps the checkpoint.
+positional fn save_last(host: Host, node: &State) {
+  node.saver.count = 0
+  let all = stack(Sets.Walk)
+  while Sets.next(of = &node.used, walk = &all) bound worlds_most {
+    let w = &node.worlds[all.at]
+    keep_recording(host, &w)
+    if not has_state(&w) or w.damaged or w.tick <= w.resumed { continue }
+    if w.tick == w.saved {
+      log_checkpoint(host, &w, w.from, "")
+    } else {
+      add_save(&node, all.at, address(state_of(&w)))
+    }
   }
-  let answer = if Views.is_zero(of = w.recording)
-      then host.checkpoint(world = address(w.id), from = address(w.from), to = address(name))
-      else 0
-  if answer == 0 { w.saved = w.tick }
-  let more = if answer == 0 then "" else ", which the index could not keep"
+  host.save(worlds = address(node.saver.saves), count = node.saver.count, wanted = null)
+  take_answers(host, &node, true)
+}
+
+positional fn log_checkpoint(host: Host, w: &World, name: [u8; 32], more: [u8]) {
   say(host, &w, "checkpoint % after tick #$", w.tick, 0, name, more, "")
-  if answer == 3 { log_world(host, &w, explained(.unfollowed, stack([u8; 512]))) }
+}
+
+// Adds world i, whose last completed state is at `state`, to the save.
+positional fn add_save(node: &State, i: u32 in 0..worlds_most, state: ptr) {
+  let w = &node.worlds[i]
+  let one = &node.saver.saves[node.saver.count] else { return }
+  compose(&w, &one.body)
+  one.from = w.from
+  one.name = 0
+  one.state = u64(state)
+  one.bytes = u64(w.generations[w.current].arena)
+  one.place = i
+  one.loose = not Views.is_zero(of = w.recording)
+  one.answer = .asked
+  node.saver.count = min(node.saver.count + 1, worlds_most)
+}
+
+// Takes what became of each world in the save. `last` is the save at the end of the run.
+positional fn take_answers(host: Host, node: &State, last: bool) {
+  for k in 0..node.saver.count {
+    let one = &node.saver.saves[k]
+    let w = &node.worlds[one.place]
+    let kept = one.answer == .kept
+    if last and Views.is_zero(of = one.name) {
+      log_world(host, &w, explained(.unkept, stack([u8; 512])))
+    } else if last {
+      log_checkpoint(host, &w, one.name, if kept then "" else ", which the index could not keep")
+    }
+    if kept and not one.loose {
+      w.from = one.name
+      w.saved = one.body.tick
+      w.save_failed = false
+    }
+    if one.answer == .refused and not last and not w.save_failed {
+      w.save_failed = true
+      log_world(host, &w, "its play could not be saved now; it goes on, and is saved again in a minute")
+    }
+    if one.answer == .elsewhere {
+      w.unsaved = true
+      log_world(host, &w, explained(.unfollowed, stack([u8; 512])))
+    }
+  }
 }
 
 // Populates a checkpoint header for w at its current tick, leaving body.snapshot unset.
@@ -3483,95 +3525,44 @@ positional fn savable(w: &World) -> bool {
       and not w.unsaved
       and w.tick > max(w.resumed, w.saved)
       and Views.is_zero(of = w.recording)
-      and copy_room(w.generations[w.current].arena) <= w.save_room
+      and Snapshots.room(bytes = w.generations[w.current].arena) <= w.save_room
 }
 
 // Begins to copy every savable world into the saves pool when a save is due; returns the next due time (ns) or never.
 // All copies are of one instant: a world that resumes must not remember an answer that the other world has yet to give.
-// While saver.word != 0, save_thread owns the worlds' saved, unsaved, and from fields.
+// While saver.word != 0, save_thread owns the saver and the worlds' saved, unsaved, and from fields.
 positional fn save_play(host: Host, node: &State, now: u64) -> u64 {
   if atomic_add(u32, address(node.saver.word), 0) != 0 { return never }  // save_thread rings when done.
   if node.saver.at > now { return node.saver.at }
   node.saver.at = sat(now + save_every)
-  Sets.clear(of = &node.saver.worlds)
-  var offset: u64 = 0
+  node.saver.count = 0
+  var to = ptr(saves().at)
   let all = stack(Sets.Walk)
   while Sets.next(of = &node.used, walk = &all) bound worlds_most {
     let w = &node.worlds[all.at]
-    let copy = &node.saver.copies[all.at]
     if not savable(&w) { continue }
-    copy.offset = offset
-    begin_copy(&w, &copy)
-    Sets.add(to = &node.saver.worlds, i = all.at)
-    offset = wrap(offset + w.save_room)
+    let state = last_state(&w.generations[w.current])
+    Snapshots.begin(s = &w.copying, from = address(state), bytes = w.generations[w.current].arena, to = to)
+    add_save(&node, all.at, to)
+    to = to + w.save_room
   }
-  if not Sets.any(of = &node.saver.worlds) { return node.saver.at }
+  if node.saver.count == 0 { return node.saver.at }
   let was = atomic_exchange(u32, address(node.saver.word), 3)
   ring_saver(host, &node)
   return never
 }
 
-// The bytes of the saves pool for a world whose arena has this size.
-positional fn copy_room(arena_bytes: u32) -> u64 in 0..=8589934592 {
-  return saved_first + Snapshots.room(bytes = arena_bytes)
-}
-
-// Copies nothing itself but the header, so that an instant does not wait for a hundred states.
-positional fn begin_copy(w: &World, copy: &Copy) {
-  let g = &w.generations[w.current]
-  let state = last_state(&g)
-  let to = ptr(saves().at) + copy.offset
-  // 53-byte puck.save.v1 header ends at offset 64 where the arena copy starts.
-  let head = stack(Texts.Writer)
-  head.to = view_from_pointer(&[u8], to + 11, 53)
-  fill(&head, "puck.save.v1\0$", 0, 0, w.id, "", "")
-  low(&head, w.tick, 8)
-  Snapshots.begin(s = &w.copying, from = address(state), bytes = g.arena, to = to + saved_first)
-  compose(&w, &copy.body)
-  copy.count = length(state) + 53
-}
-
-// host.save updates word 1 -> 2 before publishing, so end_saves either cancels cleanly or waits for completion.
-positional fn store_copy(host: Host, copy: &Copy, word: ptr, w: &World) {
-  let name = stack([u8; 32])
-  let answer = host.save(
-    checkpoint = address(copy.body),
-    from = address(w.from),
-    snapshot = ptr(saves().at) + copy.offset + 11,
-    length = copy.count,
-    wanted = word,
-    out = address(name),
-  )
-  if answer == 0 {
-    w.from = name
-    w.saved = copy.body.tick
-    w.save_failed = false
-  }
-  if answer == 1 and not w.save_failed {
-    w.save_failed = true
-    log_world(host, &w, "its play could not be saved now; it goes on, and is saved again in a minute")
-  }
-  if answer == 3 {
-    w.unsaved = true
-    log_world(host, &w, explained(.unfollowed, stack([u8; 512])))
-  }
-}
-
-// Cancels the saves that are not being published yet (1 or 3 -> 0), even while they are copied or their files are written,
-// after waiting for an in-flight record publication (word == 2). The shutdown saves all worlds anew.
-positional fn end_saves(host: Host, node: &State) {
+// Withdraws the save whose entries do not move into the index yet, for the run ends and saves all worlds anew.
+positional fn withdraw_saves(node: &State) {
   let word = address(node.saver.word)
-  while atomic_add(u32, word, 0) != 0 unbounded {
-    if atomic_compare_exchange(u32, at = word, expected = 1, value = 0) == 1 { return }
-    if atomic_compare_exchange(u32, at = word, expected = 3, value = 0) == 3 { return }
-    let woken = host.wait(word = word, expected = 2, timeout = never)
-  }
+  let ready = atomic_compare_exchange(u32, at = word, expected = 1, value = 0)
+  let copying = atomic_compare_exchange(u32, at = word, expected = 3, value = 0)
 }
 
 // Commits saves pool pages for w's copy beside those of the other worlds before activating a plan. A world without room
 // is left out, so that its arena does not break the saves of the others.
 positional fn saves_room(host: Host, node: &State, w: &World, arena_bytes: u32) {
-  let need = Integers.align_down(x = copy_room(arena_bytes) + (page - 1), to = page)
+  let need = Integers.align_down(x = Snapshots.room(bytes = arena_bytes) + (page - 1), to = page)
   if need <= w.save_room { return }
   let more = wrap(need - w.save_room)
   let room = node.saver.room
@@ -3987,42 +3978,36 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
   return 0
 }
 
-/// Runs the background save thread that makes and persists the copies that the tick thread began. `run` does not wait
-/// for an unstarted or in-flight write unless publication has already claimed `Saver.word` (value 2).
+/// Runs the background save thread that makes the copies that the tick thread began, and has them saved.
 export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
+  let word = address(node.saver.word)
   while node.control == .run unbounded {
     let rung = atomic_add(u32, address(node.saver.bell), 0)
-    let word = address(node.saver.word)
     if atomic_add(u32, word, 0) == 3 {
       // All worlds first, before any file is written: the fewer ticks meet a page that is still to be copied, the better.
-      let copying = stack(Sets.Walk)
-      while Sets.next(of = &node.saver.worlds, walk = &copying) bound worlds_most {
+      for k in 0..node.saver.count {
         if atomic_add(u32, word, 0) != 3 { break }
-        Snapshots.finish(s = &node.worlds[copying.at].copying)
+        Snapshots.finish(s = &node.worlds[node.saver.saves[k].place].copying)
       }
-      if atomic_compare_exchange(u32, at = word, expected = 3, value = 1) == 3 { host.wake(word = word, count = 1) }
-    }
-    if atomic_add(u32, word, 0) == 1 {
-      let saving = stack(Sets.Walk)
-      while Sets.next(of = &node.saver.worlds, walk = &saving) bound worlds_most {
-        let i = saving.at
-        // Publishing the copy before this one left 2 here. A cancelled word stays 0 and ends the others too.
-        if atomic_compare_exchange(u32, at = word, expected = 2, value = 1) == 2 { host.wake(word = word, count = 1) }
-        // The shutdown saves all worlds anew, so nothing is gained by starting on the next copy.
-        if atomic_add(u32, word, 0) == 0 or node.control != .run { break }
-        let copy = &node.saver.copies[i]
-        // A fault that damaged the state since may have done so before it was copied.
-        if node.worlds[i].damaged { continue }
-        store_copy(host, &copy, word, &node.worlds[i])
+      if atomic_compare_exchange(u32, at = word, expected = 3, value = 1) == 3 {
+        host.wake(word = word, count = 1)
+        // A fault that damaged a state since may have done so before it was copied.
+        for k in 0..node.saver.count {
+          let one = &node.saver.saves[k]
+          if node.worlds[one.place].damaged { one.answer = .unwanted }
+        }
+        host.save(worlds = address(node.saver.saves), count = node.saver.count, wanted = word)
+        take_answers(host, &node, false)
+        let was = atomic_exchange(u32, word, 0)
+        ring_ticks(host, &node)
       }
-      let was = atomic_exchange(u32, word, 0)
-      host.wake(word = word, count = 1)
-      ring_ticks(host, &node)
     }
     if node.control != .run { break }
     forget_gone(host, &node)
     let woken = host.wait(word = address(node.saver.bell), expected = rung, timeout = never)
   }
+  let done = atomic_add(u32, address(node.ended), 1)
+  ring_ticks(host, &node)
   return 0
 }
 

@@ -1,8 +1,10 @@
 /// Reads and writes the install record and the index of worlds (`spec/release.md` §4). The install record tracks the
 /// active launcher and release. The index has an entry for each world, filed under the world whose question started it,
 /// so that a launch reads no more of it than it runs. Only the selector and the launcher modify them, through this
-/// module. Each is stored twice and overwritten in place, with a number and a trailing SHA-256 digest, so an
-/// interrupted write damages at most one copy. This module is raw because records are copied verbatim to and from disk.
+/// module. Each is stored twice, with a number and a trailing SHA-256 digest. The install record is overwritten in
+/// place, one copy after the other, so an interrupted write damages at most one. A new entry is written beside the
+/// index and then moved there, so that one wait for the disk serves any number of them. This module is raw because
+/// records are copied verbatim to and from disk.
 raw module Records
 import Os
 import Bytes
@@ -53,12 +55,20 @@ export enum Found: u32 {
   conflict = 5         /// the copies have the same number and differ
 }
 
+/// The next entry of a world, which `draft_world` writes and `place_world` moves into the index.
+export struct Draft {
+  name: Name
+  world: World           /// what `read_world` gave, with the changes to it
+  was: [u8; 32]          // digest of the entry that it takes the place of, or zeros for none
+  copies: [[u8; 16]; 2]  // `Cas.draft` of either copy
+}
+
 /// Outcome of replacing the install record or an entry.
 export enum Replaced {
   kept
   refused
   changed          /// another process modified it since it was read
-  unsure           /// write or sync failed and the copy could not be invalidated
+  unsure           /// the change is made, but it may not be on the disk
 }
 
 positional fn is_install(name: &Name) -> bool { return Views.is_zero(of = name.id) }
@@ -71,10 +81,6 @@ positional fn tag_of(name: &Name) -> [u8] where length(result) == 16 {
 // The folder of the entries of one maker.
 positional fn index_of(maker: [u8; 32], copy: u32, out: &[u8; 1024]) -> ptr {
   return Cas.path_of(after = if copy == 0 then "/index-a/" else "/index-b/", name = maker, out = &out)
-}
-
-positional fn folder_of(name: &Name, copy: u32, out: &[u8; 1024]) -> ptr {
-  return if is_install(&name) then Cas.path_of(after = "", name = "", out = &out) else index_of(name.maker, copy, &out)
 }
 
 positional fn path_of(name: &Name, copy: u32, out: &[u8; 1024]) -> ptr {
@@ -173,9 +179,9 @@ export fn may_begin(found: Found) -> bool { return not is_unsafe(found) and not 
 /// Returns `true` if worlds have run in this store, so that an index without any was lost.
 export fn had_worlds() -> bool { return is_filled("/worlds") }
 
-// Overwrites the start of a copy and syncs the file and directory; returns kept, refused, or unsure.
-positional fn write_copy(name: &Name, copy: u32, bytes: [u8]) -> Replaced {
-  let path = path_of(&name, copy, stack([u8; 1024]))
+// Overwrites the start of a copy of the install record and syncs it; returns kept, refused, or unsure.
+positional fn write_copy(copy: u32, bytes: [u8]) -> Replaced {
+  let path = path_of(stack(Name), copy, stack([u8; 1024]))
   var file = Cas.open_over(path = path)
   // Recreate a longer damaged copy so stale trailing bytes do not remain past the digest.
   if file != 0 and length(bytes) > 16 {
@@ -194,54 +200,41 @@ positional fn write_copy(name: &Name, copy: u32, bytes: [u8]) -> Replaced {
   let written = (Os.write(file = file, bytes = bytes) and Os.sync(file = file))
       or Cas.note(what = "write and fsync", path = path)
   Os.close(file = file)
-  return if written and Cas.sync_dir(path = folder_of(&name, copy, stack([u8; 1024]))) then .kept else .unsure
+  return if written and Cas.sync_dir(path = address(Cas.root()), flush = .now) then .kept else .unsure
 }
 
 // Overwrites the tag with zeros so a copy that failed to write or sync cannot appear valid.
-positional fn spoil(name: &Name, copy: u32) -> bool { return write_copy(&name, copy, stack([u8; 16])) == .kept }
+positional fn spoil(copy: u32) -> bool { return write_copy(copy, stack([u8; 16])) == .kept }
 
-// Removes a copy durably. One that is not there counts as removed.
-positional fn unlink(name: &Name, copy: u32) -> bool {
+// Removes a copy. One that is not there counts as removed.
+positional fn unlink(name: &Name, copy: u32, flush: Cas.Flush) -> bool {
   let path = path_of(&name, copy, stack([u8; 1024]))
-  let folder = folder_of(&name, copy, stack([u8; 1024]))
+  let folder = if is_install(&name) then address(Cas.root()) else index_of(name.maker, copy, stack([u8; 1024]))
   return (Os.remove(path = path) or Os.absent() or Cas.note(what = "remove", path = path))
-      and (Os.sync_dir(path = folder) or Os.absent() or Cas.note(what = "fsync directory", path = folder))
+      and Cas.sync_dir(path = folder, flush = flush)
 }
 
 /// Replaces the install record with `r` if its `r.number` and `r.digest` still match disk (or writes the first record
 /// when `r.number == 0` and `may_begin` is `true`). Increments `r.number` (saturating) and writes `r.digest`.
-export fn replace(r: &Record) -> Replaced { return replace_bytes(stack(Name), bytes_of(&r)) }
-
-/// Replaces the entry of the world `name` with `r` as `replace` does the record, or makes one when `r.number == 0` and
-/// there is none.
-export fn replace_world(name: &Name, r: &World) -> Replaced { return replace_bytes(&name, bytes_of_world(&r)) }
-
-positional fn replace_bytes(name: &Name, r: &[u8]) -> Replaced {
+export fn replace(r: &Record) -> Replaced {
   let lock = take_lock()
   if lock == 0 { return .refused }
-  let code = replace_locked(&name, r)
+  let code = replace_locked(bytes_of(&r))
   Os.close(file = lock)
   return code
 }
 
-positional fn replace_locked(name: &Name, r: &[u8]) -> Replaced {
-  let now = &stack([u8; 512])[0..length(r)] else { return .refused }
+positional fn replace_locked(r: &[u8]) -> Replaced {
+  let now = &stack([u8; size(Record)])[..]
   let copy = stack([u32; 1])
-  let found = newest(&name, now, copy)
-  if found != .whole {
-    let begins = if is_install(&name) then may_begin(found = found) else found == .missing
-    return if number_of(r) == 0 and begins then make_both(&name, r) else .refused
-  }
+  let found = newest(stack(Name), now, copy)
+  if found != .whole { return if number_of(r) == 0 and may_begin(found = found) then make_both(r) else .refused }
   // Compare digest as well as number because backups or unflushed writes can have the same number.
   if number_of(now) != number_of(r) or digest_of(now) != digest_of(r) { return .changed }
   // Fsync the relied-on copy before overwriting the other copy, in case a prior writer crashed before flushing.
   let relied = copy[0]
-  let path = path_of(&name, relied, stack([u8; 1024]))
-  let file = Cas.open_over(path = path)
-  if file == 0 { return .refused }
-  let safe = Os.sync(file = file) or Cas.note(what = "fsync", path = path)
-  Os.close(file = file)
-  return if safe then write_both(&name, r, relied ^ 1) else .refused
+  let safe = Cas.sync_file(path = path_of(stack(Name), relied, stack([u8; 1024])), flush = .now)
+  return if safe then write_both(r, relied ^ 1) else .refused
 }
 
 positional fn seal(name: &Name, r: &[u8]) {
@@ -253,51 +246,89 @@ positional fn seal(name: &Name, r: &[u8]) {
 }
 
 // Writes the inactive copy first; once durable, updates the second copy to restore redundancy.
-positional fn write_both(name: &Name, r: &[u8], first: u32) -> Replaced {
-  seal(&name, r)
-  let made = write_copy(&name, first, r)
-  if made != .kept { return if made == .refused or spoil(&name, first) then .refused else .unsure }
-  if write_copy(&name, first ^ 1, r) == .unsure { let _ = spoil(&name, first ^ 1) }
+positional fn write_both(r: &[u8], first: u32) -> Replaced {
+  seal(stack(Name), r)
+  let made = write_copy(first, r)
+  if made != .kept { return if made == .refused or spoil(first) then .refused else .unsure }
+  if write_copy(first ^ 1, r) == .unsure { let _ = spoil(first ^ 1) }
   return .kept
 }
 
-// Writes the copies of what has none. Each is moved into its place whole, so an interrupted write leaves no damaged one:
+// Writes the copies of the first record. Each is moved into its place whole, so an interrupted write leaves no damaged one:
 // that would look like a loss. The next change makes up for a second copy that fails.
-positional fn make_both(name: &Name, r: &[u8]) -> Replaced {
+positional fn make_both(r: &[u8]) -> Replaced {
+  let name = stack(Name)
   seal(&name, r)
-  if not is_install(&name) {
-    let made = Cas.make_folder("/index-a", "")
-        and Cas.make_folder("/index-a/", name.maker)
-        and Cas.make_folder("/index-b", "")
-        and Cas.make_folder("/index-b/", name.maker)
-    if not made { return .refused }
-  }
-  if not make_copy(&name, 0, r) {
+  if not make_copy(0, r) {
     // It can be in its place although a directory could not be synced.
-    return if unlink(&name, 0) then .refused else .unsure
+    return if unlink(&name, 0, .now) then .refused else .unsure
   }
-  let _ = make_copy(&name, 1, r)
+  let _ = make_copy(1, r)
   return .kept
 }
 
-positional fn make_copy(name: &Name, copy: u32, bytes: [u8]) -> bool {
-  return Cas.write_file(path = path_of(&name, copy, stack([u8; 1024])), bytes = bytes, runs = false)
+positional fn make_copy(copy: u32, bytes: [u8]) -> bool {
+  return Cas.write_file(path = path_of(stack(Name), copy, stack([u8; 1024])), bytes = bytes, runs = false)
+}
+
+/// Writes both copies of `d.world` beside the index, as the entry that follows the one that `read_world` gave. Once
+/// they are on the disk, `place_world` moves them there or `drop_world` deletes them. Returns `false` if they could not
+/// be written.
+export fn draft_world(d: &Draft, flush: Cas.Flush) -> bool {
+  let bytes = bytes_of_world(&d.world)
+  d.was = d.world.digest
+  seal(&d.name, bytes)
+  if not Cas.draft(bytes = bytes, name = &d.copies[0], flush = flush) { return false }
+  if Cas.draft(bytes = bytes, name = &d.copies[1], flush = flush) { return true }
+  Cas.drop_draft(name = d.copies[0])
+  return false
+}
+
+/// Deletes what `draft_world` wrote.
+export fn drop_world(d: &Draft) { for i in 0..2 { Cas.drop_draft(name = d.copies[i]) } }
+
+/// Moves the copies of `d` into the index if the entry there is the one that `d` follows, and deletes them otherwise.
+/// The caller holds `take_lock`. A crash leaves of each copy the old one or the new one, and both are whole.
+export fn place_world(d: &Draft, flush: Cas.Flush) -> Replaced {
+  let now = stack(World)
+  let found = newest(&d.name, bytes_of_world(&now), stack([u32; 1]))
+  let same = now.digest == d.was
+  let ready = same and (found == .whole or (found == .missing and make_index(d.name.maker)))
+  if not ready {
+    drop_world(d = &d)
+    return if not same and (found == .whole or found == .missing) then .changed else .refused
+  }
+  let first = path_of(&d.name, 0, stack([u8; 1024]))
+  let second = path_of(&d.name, 1, stack([u8; 1024]))
+  if not Cas.move_draft(name = d.copies[0], path = first) {
+    Cas.drop_draft(name = d.copies[1])
+    return .refused
+  }
+  let both = Cas.move_draft(name = d.copies[1], path = second)      // The next change makes up for a second copy that fails.
+  let synced = Cas.sync_move(path = first, flush = flush) and (not both or Cas.sync_move(path = second, flush = flush))
+  return if synced then .kept else .unsure
+}
+
+positional fn make_index(maker: [u8; 32]) -> bool {
+  return Cas.make_folder("/index-a", "")
+      and Cas.make_folder("/index-a/", maker)
+      and Cas.make_folder("/index-b", "")
+      and Cas.make_folder("/index-b/", maker)
 }
 
 /// Makes the entry of a new world, whose identity `r` has. The caller holds `take_lock` and has seen that there is
 /// none.
 export fn make_world(r: &World) -> Replaced {
-  let name = stack(Name)
-  name_of(of = &r.identity, to = &name)
-  return make_both(&name, bytes_of_world(&r))
+  let d = stack(Draft)
+  name_of(of = &r.identity, to = &d.name)
+  d.world = r
+  return if draft_world(d = &d, flush = .now) then place_world(d = &d, flush = .now) else .refused
 }
 
-/// Removes the entry of the world `name`. An interrupted removal leaves one whole copy or none.
-export fn remove_world(name: &Name) -> bool {
-  let lock = take_lock()
-  if lock == 0 { return false }
-  let gone = unlink(&name, 0) and unlink(&name, 1)
-  Os.close(file = lock)
+/// Removes the entry of the world `name`. The caller holds `take_lock`. An interrupted removal leaves whole copies or
+/// none.
+export fn remove_world(name: &Name, flush: Cas.Flush) -> bool {
+  let gone = unlink(&name, 0, flush) and unlink(&name, 1, flush)
   // What it started has gone before it, so its own folders are empty.
   for copy in 0..2 {
     if gone { let _ = Os.remove_dir(path = index_of(name.id, copy, stack([u8; 1024]))) }

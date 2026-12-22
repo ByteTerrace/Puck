@@ -9,6 +9,7 @@ import Plan
 import Pkm
 import Reader
 import Cpu
+import Boots
 import Bytes
 import Faults
 import Http
@@ -21,11 +22,11 @@ import Texts
 
 // SHA-256(tag("puck.host.v1") || table text), spec/abi.md §5.
 const interface: [u8] = [
-  47, 69, 77, 11, 155, 31, 121, 156, 141, 47, 17, 123, 197, 200, 161, 183, 55, 119, 170, 13, 71, 226, 86, 97, 64, 108,
-  44, 1, 81, 246, 61, 70
+  12, 113, 52, 184, 123, 171, 202, 158, 166, 40, 21, 179, 222, 22, 140, 106, 191, 241, 100, 57, 41, 0, 42, 104, 228, 67,
+  209, 254, 4, 200, 29, 198
 ]
 
-const entry_count: u32 = 34
+const entry_count: u32 = 33
 
 struct State {
   next: ptr            // 32-byte digest of the plan that run swaps to on return code 1.
@@ -100,14 +101,13 @@ export fn table(directory: ptr) -> ptr {
   entries[23] = address(cpu)
   entries[24] = address(ready)
   entries[25] = address(quit)
-  entries[26] = address(checkpoint)
-  entries[27] = address(save)
-  entries[28] = address(saved)
-  entries[29] = address(edit)
-  entries[30] = address(team)
-  entries[31] = address(attempt)
-  entries[32] = address(each)
-  entries[33] = address(forget)
+  entries[26] = address(save)
+  entries[27] = address(saved)
+  entries[28] = address(edit)
+  entries[29] = address(team)
+  entries[30] = address(attempt)
+  entries[31] = address(each)
+  entries[32] = address(forget)
   if not Os.protect(at = t, bytes = 4096, executable = false) { return null }
   Cas.set_root(at = directory)
   let s = &State(address(state))
@@ -218,7 +218,7 @@ fn fetch(digest: ptr) -> u32 {
 // keep: writes bytes durably under their SHA-256 digest in saves/; returns 0 on success, 1 on failure.
 fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
   let all = view_from_pointer([u8], bytes, count) else { return 1 }
-  let made = Cas.put_own(bytes = all, name = view_from_pointer(&[u8], digest, 32))
+  let made = Cas.put_own(head = "", bytes = all, name = view_from_pointer(&[u8], digest, 32), flush = .now)
   return if made == .refused then 1 else 0
 }
 
@@ -471,28 +471,13 @@ fn ready() { Saves.ready() }
 // quit: returns the OS quit-signal cell address.
 fn quit() -> ptr { return Os.quit_cell() }
 
-// checkpoint: advances world from parent digest from to checkpoint digest digest (`spec/release.md` §4);
-// returns a Saves.Kept code.
-fn checkpoint(world: ptr, from: ptr, digest: ptr) -> u32 {
-  return u32(Saves.checkpoint(world = digest_at(world), from = digest_at(from), name = digest_at(digest)))
+// save: saves `count` worlds as of one instant and answers each (`Saves.save`).
+fn save(worlds: ptr, count: u32, wanted: ptr) {
+  Saves.save(worlds = view_from_pointer(&[Identities.Save], worlds, min(count, Boots.worlds_most)), wanted = wanted)
 }
 
-// save: writes a checkpoint and snapshot pair and publishes it; writes the checkpoint digest to *name and returns
-// Saves.Kept.
-fn save(body: ptr, from: ptr, snapshot: ptr, count: u64, wanted: ptr, name: ptr) -> u32 {
-  let all = view_from_pointer([u8], snapshot, count) else { return u32(Saves.Kept.refused) }
-  return u32(Saves.save(
-    body = body,
-    from = digest_at(from),
-    snapshot = all,
-    wanted = wanted,
-    name = view_from_pointer(&[u8], name, 32),
-  ))
-}
-
-// forget: takes a world that a question started out of the index, with its saves (`spec/release.md` §4); returns a
-// Saves.Kept code.
-fn forget(identity: ptr) -> u32 { return u32(Saves.forget(of = &Identities.Identity(identity))) }
+// forget: takes worlds that questions started out of the index, with their saves (`Saves.forget`).
+fn forget(identities: ptr) { Saves.forget(gone = view_from_pointer(&[u64], identities, Boots.worlds_most)) }
 
 // saved: opens a local save or recording without network access. Sets *view and *length until release().
 // Returns 0 if verified, 1 if absent, 2 if hash verification failed, or 4 if unreadable.

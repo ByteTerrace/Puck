@@ -195,14 +195,13 @@ public static class HostTable {
         ("cpu", "fn()->u64", ""),
         ("ready", "fn()->()", ""),
         ("quit", "fn()->ptr", ""),
-        ("checkpoint", "fn(ptr,ptr,ptr)->u32", "world from to"),
-        ("save", "fn(ptr,ptr,ptr,u64,ptr,ptr)->u32", "checkpoint from snapshot length wanted out"),
+        ("save", "fn(ptr,u32,ptr)->()", "worlds count wanted"),
         ("saved", "fn(ptr,ptr,ptr)->u32", "digest view length"),
         ("edit", "fn(ptr,ptr)->u32", "view length"),
         ("team", "fn(u32,u64)->u32", "helpers stack"),
         ("attempt", "fn(u64,ptr,ptr,ptr)->u32", "plan target context text"),
         ("each", "fn(u32,ptr,ptr,ptr)->()", "count target host own"),
-        ("forget", "fn(ptr)->u32", "identity"),
+        ("forget", "fn(ptr)->()", "identities"),
     ];
 
     public static string Text => string.Concat(Entries.Select((e, i) => $"{i} {e.Name} {e.Signature}\n"));

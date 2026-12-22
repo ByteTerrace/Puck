@@ -89,10 +89,9 @@ The owner signs epoch 0 from tick 1 with zero checkpoint and previous lease.
 Only the previous holder signs epoch `e + 1`, naming its last checkpoint, previous lease and next tick.
 
 A checkpoint describes state after its tick. Reject other versions
-(`INP01`, `NOD16`). The snapshot name is the content digest of the raw
-arena, or for [automatic saves](release.md#installed-worlds-and-replays)
-of `tag("puck.save.v1") ‖ world[32] ‖ u64 tick ‖ arena`. The 53-byte prefix
-lets deletion distinguish automatic saves. `state` covers only the arena.
+(`INP01`, `NOD16`). The snapshot name is the content digest of
+`tag("puck.save.v1") ‖ world[32] ‖ u64 tick ‖ arena`. With the 53-byte prefix no two checkpoints share a
+snapshot, so that [each can be deleted alone](release.md#installed-worlds-and-replays). `state` covers only the arena.
 
 **Resume.** Given a [boot checkpoint](abi.md#entry-points), map its plan,
 restore its snapshot, adopt its chain and epoch and continue at `tick + 1`.

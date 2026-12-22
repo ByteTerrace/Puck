@@ -13,6 +13,8 @@ foreign sysv "libc.so.6" {
   fn sys_open(path: ptr, flags: i32, ...) -> i32 as "open" version "GLIBC_2.2.5"
   fn sys_close(fd: i32) as "close" version "GLIBC_2.2.5"
   fn sys_fsync(fd: i32) -> i32 as "fsync" version "GLIBC_2.2.5"
+  fn sys_syncfs(fd: i32) -> i32 as "syncfs" version "GLIBC_2.14"
+  fn sys_statfs(path: ptr, about: ptr) -> i32 as "statfs" version "GLIBC_2.2.5"
   fn sys_lseek(fd: i32, offset: i64, whence: i32) -> i64 as "lseek" version "GLIBC_2.2.5"
   fn sys_rename(from: ptr, to: ptr) -> i32 as "rename" version "GLIBC_2.2.5"
   fn sys_unlink(path: ptr) -> i32 as "unlink" version "GLIBC_2.2.5"
@@ -195,6 +197,30 @@ export fn sync_dir(path: ptr) -> bool {
   let directory = sys_open(path, 0x90000)
   if directory < 0 { return false }
   let synced = sys_fsync(fd = directory) == 0
+  close_after(file = directory)
+  return synced
+}
+
+/// Returns `true` if one `sync_all` stands for the syncs of any number of files and directories in `path`. That holds
+/// for the file systems of Linux itself that games are kept on. One in user space or on another computer may not hear
+/// of it.
+export fn syncs_all(path: ptr) -> bool {
+  let about = stack(256)      // struct statfs, whose first member is the type.
+  if sys_statfs(path = path, about = about) != 0 { return false }
+  let kind = load(u64, about)
+  return kind == 0xEF53           // ext4
+      or kind == 0x9123683E       // btrfs
+      or kind == 0x58465342       // xfs
+      or kind == 0xF2F52010       // f2fs
+      or kind == 0x01021994       // tmpfs
+}
+
+/// Flushes everything that is written in the file system of directory `path` with syncfs. Returns `false` on failure
+/// (which Linux tells since 5.8) and preserves errno across close.
+export fn sync_all(path: ptr) -> bool {
+  let directory = sys_open(path, 0x90000)
+  if directory < 0 { return false }
+  let synced = sys_syncfs(fd = directory) == 0
   close_after(file = directory)
   return synced
 }
