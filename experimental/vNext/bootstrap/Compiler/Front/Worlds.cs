@@ -215,8 +215,6 @@ public sealed partial class WorldChecker {
             Error("W015", from, new($"World `{sender}` never starts") { Note = "A port with `new` starts each of the worlds, so none runs by itself.", Help = "Remove `new`, or add the world that asks first." }, Stand(p.Token(TokenKind.Name, 3)!.Value.Span, ""));
         } else if (!fresh && Started(sender) && !Starts(sender, world.Name)) {
             Error("W015", from, new($"World `{sender}` starts with a question and ends with the answer, so `{world.Name}` cannot name it") { Note = "A port with `new` starts one for each question.", Help = $"Write `from new {sender}.{Checker.NameOf(p, 4)}`, or read what the world that asks exports." }, Stand(Span.At(from.Start), "new "));
-        } else if (!fresh && asks && (Started(world.Name) || ByOf(syntax) is not null)) {
-            Error("W015", p.Span, new($"World `{world.Name}` {(ByOf(syntax) is { } own ? $"is there for one `{own}`" : "ends with its answer")}, so it cannot ask `{sender}`") { Note = "The world that is asked keeps a place for each asker, and these would never become free.", Help = $"Return what `{sender}` needs to know, or start a world with `from new`." }, Stand(p.Token(TokenKind.Name, 2)!.Value.Span, "from new"));
         }
     }
 

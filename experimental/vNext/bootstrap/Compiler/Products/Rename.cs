@@ -9,9 +9,9 @@ namespace Puck.Compiler;
 public sealed partial class ReferencePages {
     readonly Dictionary<string, (Source Source, HashSet<(Span At, string Text)> Edits)> changed = new(StringComparer.Ordinal);
 
-    void Edit(Source source, Span at, string text) {
+    bool Edit(Source source, Span at, string text) {
         if (!changed.TryGetValue(source.Path, out var c)) changed.Add(source.Path, c = (source, []));
-        c.Edits.Add((at, text));
+        return c.Edits.Add((at, text));
     }
 
     /// <summary>
@@ -125,6 +125,13 @@ public sealed partial class ReferencePages {
             foreach (var r in n.Page.Notes.Where(r => r.Module == "local" && r.Name == $"{start}")) Edit(source, r.At, now);
             if (n.Item.Kind == SyntaxKind.Parameter) {
                 foreach (var (from, r) in n.Page.In.Where(u => u.Name.Name == n.Path[1] && u.Name.Use == Uses.Calls)) Named_(from, r.At, old, now);
+                foreach (var (from, r) in n.Page.In.Where(u => u.Name.Name == $"{n.Path[1]}.question" && u.Name.Member == old)) Edit(from.Syntax.Tree.Source, r.At, now);
+                // The key of a world has one name, in its head and in each function that it exports.
+                foreach (var top in tops.Where(t => t.Kind == SyntaxKind.World && Checker.NameOf(t, 3) == old)) {
+                    var exported = Exported(top).Select(e => (Of(top, e.Nodes[0].Text), e.TextOf(e.Token(TokenKind.Name)!.Value))).ToHashSet();
+                    if (!exported.Contains((n.Page.Name, n.Path[1])) || !Edit(top.Tree.Source, top.Token(TokenKind.Name, 3)!.Value.Span, now)) continue;
+                    foreach (var other in Names(parameters: true).Where(x => x.Path.Length == 4 && x.Path[3] == old && exported.Contains((x.Page.Name, x.Path[1]))).ToList()) Renamed(other, now);
+                }
             }
             return;
         }
@@ -174,7 +181,7 @@ public sealed partial class ReferencePages {
             // Update the state fields and functions of this module that worlds export.
             foreach (var top in tops.Where(t => t.Kind == SyntaxKind.World)) {
                 foreach (var e in Exported(top).Where(e => e.TextOf(e.Token(TokenKind.Name)!.Value) == old)) {
-                    if (top.All(SyntaxKind.Instance).Any(i => Checker.NameOf(i, 0) == e.Nodes[0].Text && Checker.NameOf(i, i.Token(TokenKind.Colon) is null ? 0 : 1) == n.Page.Name)) Edit(top.Tree.Source, e.Token(TokenKind.Name)!.Value.Span, now);
+                    if (Of(top, e.Nodes[0].Text) == n.Page.Name) Edit(top.Tree.Source, e.Token(TokenKind.Name)!.Value.Span, now);
                 }
             }
         }
@@ -193,6 +200,9 @@ public sealed partial class ReferencePages {
             Edit(source, Span.At(n.Item.Span.End), $" as \"{old}\"");  // Preserve the external symbol name in the OS library.
         }
     }
+
+    /// <summary>The module of an instance of a world.</summary>
+    static string? Of(Syntax world, string instance) => world.All(SyntaxKind.Instance).FirstOrDefault(i => Checker.NameOf(i, 0) == instance) is { } i ? Checker.NameOf(i, i.Token(TokenKind.Colon) is null ? 0 : 1) : null;
 
     /// <summary>Returns the values <c>Instance.name</c> that a world exports.</summary>
     static IEnumerable<Syntax> Exported(Syntax world) => world.All(SyntaxKind.Export).Select(WorldChecker.ValueOf).Where(v => v is { Kind: SyntaxKind.Select, Nodes: [{ Kind: SyntaxKind.Name }] } && v.Token(TokenKind.Name) is not null);

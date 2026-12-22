@@ -70,6 +70,41 @@ static class RenameLaws {
           budget { cpu 64 KiB, gpu 1 MiB }
         }
 
+        """, Gates = """
+        /// A gate for each house.
+        module Gates
+        state { opened: u32 = 0 }
+
+        /// Opens the gate of [house].
+        export fn open(own: &State, who: asker in 0..8, house: u32) { own.opened = sat(own.opened + 1) }
+
+        /// Shuts it.
+        export fn shut(own: &State, who: asker in 0..8, house: u32) { own.opened = 0 }
+
+        module Guest
+        import Gates
+        input gate: Gates.open
+        state { last: u32 = 0 }
+        tick {
+          if let to = gate.question { last = to.house }
+          if not gate.waits { let _ = gate.ask(house = 3) }
+        }
+
+        world gates by house {
+          rate 60
+          Gates()
+          export open = Gates.open
+          export shut = Gates.shut
+          budget { cpu 64 KiB, gpu 1 MiB }
+        }
+
+        world guest {
+          rate 60
+          port gate from gates.open
+          Guest(gate = gate)
+          budget { cpu 64 KiB, gpu 1 MiB }
+        }
+
         """;
 
     delegate int Verb(IReadOnlyList<IReadOnlyList<string>> programs, string asked, string now, Shelf shelf, Pieces? pieces, Action<string> say);
@@ -132,7 +167,11 @@ static class RenameLaws {
         // A local of another module would stand before the module's new name.
         Refuses(ReferencePages.Rename, "Forms", "covered", "yard.puck");
         Refuses(ReferencePages.Rename, "Forms.nothing", "something", "No declaration matches");
+        // The key of a world, in its head and in all that it exports.
+        File.WriteAllText(Path.Combine(folder, "gates.puck"), files["gates.puck"] = Gates);
+        Writes(ReferencePages.Rename, "Gates.shut.house", "family", ("gates.puck", "house: u32", "family: u32"), ("gates.puck", "[house]", "[family]"), ("gates.puck", "to.house", "to.family"), ("gates.puck", "house =", "family ="), ("gates.puck", "by house", "by family"));
 
+        File.Delete(Path.Combine(folder, "gates.puck"));
         File.Delete(Path.Combine(folder, "forms.puck"));
         Begin();
         Writes(ReferencePages.Move, "Yard.larger", "Shapes",
@@ -162,6 +201,6 @@ static class RenameLaws {
             ("a function that is called", Shapes.Replace("+ of.deep) * 2", "+ of.deep) * 3"), Yard),
             ("what the state begins with", Shapes, Yard.Replace("sum: u32 = 0", "sum: u32 = 1")),
         }) Assert.True(Changed(shapes, yard) is not null, $"{what} is told");
-        Console.WriteLine("front/rename: 7 renames, 2 moves and a change write what they should; 6 are refused, and of 8 edits by hand the comparison tells the 6 that change more than names");
+        Console.WriteLine("front/rename: 8 renames, 2 moves and a change write what they should; 6 are refused, and of 8 edits by hand the comparison tells the 6 that change more than names");
     }
 }
