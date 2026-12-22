@@ -3,7 +3,7 @@
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, `divide` lines the bits of all quotients/divisions,
 # at relative source offsets, one after the other where several stand at one offset.
-world marks, code 01e53210022525ff76e03106e035020c4ea77448cbf6927a5249bb356fd441f8
+world marks, code 89b9826da0f1d828a69a813bd51a322a844d62e02a84240f70537a5ae4a8160e
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Bits.prefix_xor 1.00 a tick, 600 calls (marks)

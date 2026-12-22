@@ -3,7 +3,7 @@
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, `divide` lines the bits of all quotients/divisions,
 # at relative source offsets, one after the other where several stand at one offset.
-world stroll, code 81c31f4e98ac2eb59e5c7bfaac890c05ae2e7cf4360f4b4c682b639ce512546c
+world stroll, code 27611ed93548ba92b23d3b3df8ac9e4e97071045bee128018ce61a21327fc61f
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Springs.bend 2.00 a tick, 1200 calls (x)

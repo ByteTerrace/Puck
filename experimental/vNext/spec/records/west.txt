@@ -3,7 +3,7 @@
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, `divide` lines the bits of all quotients/divisions,
 # at relative source offsets, one after the other where several stand at one offset.
-world west, code b4f165361deb8f28d6bc3a08cc62f4b221b940258b30866b480856fcdfcaf6e6
+world west, code b6a25a81596db3550ed76abfa3df01bcf8dbeeb6977fb3e90e9e310b565b2833
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Populations.allocate 0.01 a tick, 6 calls (occupancy.length, generation.length, occupancy.sorted, occupancy.span, occupancy.width, generation.sorted, generation.span, generation.width)

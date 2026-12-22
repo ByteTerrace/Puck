@@ -3,7 +3,7 @@
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, `divide` lines the bits of all quotients/divisions,
 # at relative source offsets, one after the other where several stand at one offset.
-world pinball, code 20da2b6b996a5fb8fe5f628cecd58f6ed2f96f7fa8caed6598e6e54d91fa0a47
+world pinball, code 926aa26fc2163abbc327b9f97318f40ff36721982536fedc93da8bff8b02fb22
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Angles.circle 3.85 a tick, 2308 calls (angle)

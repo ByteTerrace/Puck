@@ -90,8 +90,8 @@ Boxes.contains_box for 3 lanes                     3.8                 3.8
 Boxes.expanded for 2 lanes                         1.5                 3.5
 Boxes.expanded for 2 lanes by the worlds           1.5                 3.5  0.01 a tick, 1.5 with `by` written in
 Boxes.expanded for 3 lanes                         3.5                 5.8
-Boxes.intersection for 2 lanes                     4.9                 4.9
-Boxes.intersection for 3 lanes                     6.3                 6.3
+Boxes.intersection for 2 lanes                     3.7                 3.7
+Boxes.intersection for 3 lanes                     5.4                 5.4
 Boxes.is_empty for 2 lanes                         1.1                 1.1
 Boxes.is_empty for 3 lanes                         1.6                 1.6
 Boxes.is_empty usual pairs                         1.6                 1.6
@@ -159,7 +159,7 @@ Fingerprints.pages                                 0.6                 0.6
 Fingerprints.pages by the worlds                   0.6                 0.6  2.01 a tick
 Fingerprints.state                                 0.0 + 2449.0 each   0.0 + 2449.0 each
 Flocks.add usual                                   2.9                 2.9
-Flocks.agent usual                                 1312.0              Infinity  jumps 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.01 0.00 1.00 0.51 0.19 0.81 0.00 1.00 0.56 0.00 1.00 0.60 0.40 0.50 0.50 1.00 0.00 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 0.50 0.50 0.60 0.40 0.50 0.50 0.80 0.20 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.50 1.00 1.00 0.35 0.65 0.83 0.96 0.00 0.14 0.86 0.86 1.00 1.00 0.16 0.84 1.00 0.00 0.51 0.49 0.00 1.00 0.00 1.00 0.00 0.00 1.00 0.20 0.00 0.80 0.00 0.67 0.00 1.00 0.70 0.11, none 0.00, turns 16.0 16.0 3.0 3.0 1.0 0.0 1.1 1.0 32.0 1.0 6.2
+Flocks.agent usual                                 1302.0              Infinity  jumps 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.01 0.00 1.00 0.51 0.19 0.81 0.00 1.00 0.56 0.00 1.00 0.60 0.40 0.50 0.50 1.00 0.00 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 0.50 0.50 0.60 0.40 0.50 0.50 0.80 0.20 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.50 1.00 1.00 0.35 0.65 0.83 0.96 0.00 0.14 0.86 0.86 1.00 1.00 0.16 0.84 1.00 0.00 0.51 0.49 0.00 1.00 0.00 1.00 0.00 0.00 1.00 0.20 0.00 0.80 0.00 0.67 0.00 1.00 0.70 0.11, none 0.00, turns 16.0 16.0 3.0 3.0 1.0 0.0 1.1 1.0 32.0 1.0 6.2
 Flocks.blend                                       389.1               927.4
 Flocks.blend by the worlds                         197.4               927.4  43.09 a tick
 Flocks.blend usual                                 182.3               764.0  jumps 0.28 0.73 0.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 0.00 0.00 1.00 0.53 0.00 0.47 0.00 0.47 0.00 1.00
@@ -180,7 +180,7 @@ Flocks.normalize_or_zero usual                     33.6                156.5  ju
 Flocks.project_direction                           133.9               307.7
 Flocks.project_direction by the worlds             66.7                307.7  357.78 a tick
 Flocks.project_direction usual                     64.5                303.1  jumps 0.00 1.00 1.00 0.00 0.00 0.00 1.00 0.00 0.00 0.00 0.00 0.00 0.00 1.00 0.00 0.00 1.00 0.60 0.00 0.80 0.00 0.60 0.00 1.00
-Flocks.step                                        0.0 + 148759.8 each  0.0 + 238485.4 each
+Flocks.step                                        0.0 + 148620.6 each  0.0 + 238252.2 each
 Headings.compose for unit64                        4.9                 6.6
 Headings.from_angle for unit64                     14.3                14.3
 Headings.from_to for fixed64                       48.0                76.0
@@ -447,10 +447,10 @@ Sha384.update                                      352.7 + 301.4 each  352.7 + 3
 Sorts.sort usual                                   1747.1              Infinity  jumps 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.17 0.83 0.00 1.00 1.00 0.16 0.80 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.89 0.11 1.00 1.00 1.00 0.11 0.89 1.00 1.00 0.89 1.00 1.00 1.00, turns 0.0 0.0 32.0 6.0 32.0 32.0 8.7
 Sorts.sort_by_key                                  0.0 + 166.0 each    0.0 + 166.0 each
 Sorts.sort_by_key by the worlds                    395.2               0.0 + 166.0 each  0.58 a tick
-SpatialGrid.for_each_nearest usual                 757.5               Infinity  jumps 1.00 1.00 1.00 0.00 1.00 0.56 0.00 1.00 0.60 0.40 0.50 0.50 1.00 0.00 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 0.50 0.50 0.60 0.40 0.50 0.50 0.80 0.20 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.50 1.00 1.00 0.32 0.68 0.84 0.96 0.00 0.12 0.88 0.88 1.00 1.00, none 0.00, turns 16.0 3.0 3.0 1.0 0.0 1.1 1.0 32.0 1.0 6.3
-SpatialGrid.query                                  0.0 + 293.0 each    0.0 + 293.0 each
-SpatialGrid.query by the worlds                    506.8               0.0 + 293.0 each  43.09 a tick
-SpatialGrid.query usual                            677.9               0.0 + 293.0 each  jumps 0.00 1.00 0.56 0.00 1.00 0.60 0.40 0.50 0.50 1.00 0.00 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 0.50 0.50 0.60 0.40 0.50 0.50 0.80 0.20 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.50 1.00 1.00 0.33 0.67 0.84 0.96 0.00 0.12 0.88 0.88 1.00 1.00, none 0.00, turns 3.0 3.0 1.0 0.0 1.1 1.0 32.0 1.0 6.3
+SpatialGrid.for_each_nearest usual                 742.9               Infinity  jumps 1.00 1.00 1.00 0.00 1.00 0.56 0.00 1.00 0.60 0.40 0.50 0.50 1.00 0.00 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 0.50 0.50 0.60 0.40 0.50 0.50 0.80 0.20 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.50 1.00 1.00 0.32 0.68 0.84 0.96 0.00 0.12 0.88 0.88 1.00 1.00, none 0.00, turns 16.0 3.0 3.0 1.0 0.0 1.1 1.0 32.0 1.0 6.3
+SpatialGrid.query                                  0.0 + 292.9 each    0.0 + 292.9 each
+SpatialGrid.query by the worlds                    500.6               0.0 + 292.9 each  43.09 a tick
+SpatialGrid.query usual                            663.4               0.0 + 292.9 each  jumps 0.00 1.00 0.56 0.00 1.00 0.60 0.40 0.50 0.50 1.00 0.00 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 0.50 0.50 0.60 0.40 0.50 0.50 0.80 0.20 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.50 1.00 1.00 0.33 0.67 0.84 0.96 0.00 0.12 0.88 0.88 1.00 1.00, none 0.00, turns 3.0 3.0 1.0 0.0 1.1 1.0 32.0 1.0 6.3
 SpatialGrid.rebuild                                0.0 + 195.1 each    0.0 + 216.3 each
 SpatialGrid.rebuild by the worlds                  5141.0              0.0 + 216.3 each  0.17 a tick, 5141.6 with `width` written in
 SpatialGrid.rebuild usual                          1315.2              0.0 + 216.3 each  jumps 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.98 1.00 1.00 1.00 0.00 0.02 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.50 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.98 0.00 1.00 0.02 0.98 0.98 0.00 1.00 0.00, turns 64.0 64.0 64.0 2.0 63.0 64.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
@@ -547,7 +547,6 @@ Views.copy                                         4.9 + 0.6 each      4.9 + 0.6
 Views.copy by the worlds                           8.4                 4.9 + 0.6 each  30.22 a tick
 Views.copy usual                                   8.7                 4.9 + 0.6 each  jumps 0.14 0.00 1.00 0.33 1.00 0.70 0.30 0.30 0.76 0.24 0.47 0.79 0.21 0.58 0.41 0.59 0.83 0.43 0.57, turns 34.1
 Views.equal                                        8.4 + 0.7 each      8.4 + 0.7 each
-Views.equal usual                                  3.7                 8.4 + 0.7 each  jumps 0.00 1.00 0.00 1.00 1.00 0.00, turns 0.0
 Views.is_less                                      12.9 + 1.0 each     12.9 + 1.0 each
 Views.is_less by the worlds                        5.7                 12.9 + 1.0 each  0.01 a tick
 Views.is_zero                                      7.3 + 0.5 each      7.3 + 0.5 each
@@ -566,8 +565,8 @@ world court                                        72.2                305.4
 world east                                         21.0                119.8
 world marks                                        6.0                 6.0
 world moon                                         10.4                12.5
-world nightshift                                   64016.3             Infinity
-world nightshift on 4 cores                        21169.0             Infinity
+world nightshift                                   63610.4             Infinity
+world nightshift on 4 cores                        21073.2             Infinity
 world pinball                                      2687.1              2935685.1
 world shoal                                        36.6                215.5
 world slice                                        13.0                13.0

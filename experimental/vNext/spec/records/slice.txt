@@ -3,7 +3,7 @@
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, `divide` lines the bits of all quotients/divisions,
 # at relative source offsets, one after the other where several stand at one offset.
-world slice, code 82fd52d7d6ec3232d00033592bb6281e8632ef3c34d6afc2c5aa6cc86aaf641c
+world slice, code 1ab0b6c09ca62eca0f55efd64f1f4bde13a06869609fa4009f81a471a99fc6a3
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 by NodeHost, running the native node, 600 ticks

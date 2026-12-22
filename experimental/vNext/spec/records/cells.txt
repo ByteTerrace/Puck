@@ -3,7 +3,7 @@
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, `divide` lines the bits of all quotients/divisions,
 # at relative source offsets, one after the other where several stand at one offset.
-world cells, code 05ea6a86616537a970efd262ad40a9f6a61bb13b9586fa68a301331f79d1a2ff
+world cells, code 4909cbef481fdae127e77cb616af41e7322e972f74f9c7ddba3f9ada23c27075
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Bits.spread2 512.00 a tick, 307200 calls (x)
@@ -301,7 +301,7 @@ Sorts.sort_by_key 1.00 a tick, 600 calls (keys.length, ids.length, room.length, 
   loop 687: 1200 / 600
 by NodeHost, running the native node, 600 ticks
 Boots.entries 0.01 a tick, 3 calls (boot[88])
-Boots.follow 1.02 a tick, 609 calls (boot[92])
+Boots.follow 1.01 a tick, 606 calls (boot[92])
   0 × 351
 Boots.is_valid 0.00 a tick, 1 calls (boot[0], boot[4], boot[8], boot[88], boot[92])
   ask 0: 1 / 1, 1 / 1, 1 / 1
@@ -419,7 +419,7 @@ Identities.family 0.01 a tick, 4 calls ()
 Identities.init_checkpoint 0.00 a tick, 1 calls ()
    × 1
   loop 98: 9 / 1
-Identities.is_started 1.02 a tick, 611 calls (of[32], of[40])
+Identities.is_started 1.02 a tick, 610 calls (of[32], of[40])
   (0 0 0 0), 0 × 351
 Identities.world_id 0.00 a tick, 1 calls ()
 Integers.align_down'u64 15.47 a tick, 9283 calls (x, to)
@@ -1327,14 +1327,14 @@ Views.is_less 0.01 a tick, 5 calls (a.length, b.length)
   ask 840: 2 / 2
   loop 289: 0 / 0
   loop 824: 2 / 2
-Views.is_zero 7.02 a tick, 4209 calls (of.length)
+Views.is_zero 7.01 a tick, 4208 calls (of.length)
   32 × 353
-  ask 0: 4208 / 4209, 3590 / 4208
-  ask 61: 1 / 4209, 1 / 1
+  ask 0: 4207 / 4208, 3590 / 4207
+  ask 61: 1 / 4208, 1 / 1
   ask 81: 0 / 1, 0 / 0
   ask 234: 0 / 0
   ask 299: 1 / 1
-  ask 466: 618 / 4208
+  ask 466: 617 / 4207
   ask 646: 0 / 3590, 512 / 3590, 0 / 3078, 3078 / 3078
   loop 81: 0 / 0
 Views.long_copy 7.97 a tick, 4784 calls (to.length, from.length)
