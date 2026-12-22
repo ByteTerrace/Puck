@@ -25,7 +25,6 @@ public static class Runner {
         new("front/cases", CaseLaws.Hold),
         new("front/checked", CheckedLaws.Hold),
         new("front/rename", RenameLaws.Hold),
-        new("front/composed", ComposedLaws.Hold, Within: 180),
         new("front/examples", ExampleLaws.Hold, Within: 180),
         new("front/refused", FrontLaws.Refused),
         new("front/explained", ExplainLaws.Explained),

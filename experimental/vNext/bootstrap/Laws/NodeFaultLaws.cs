@@ -173,7 +173,7 @@ public static unsafe partial class NodeLaws {
             }
             return entry with { Images = entry.Images.Select(i => i with { Image = With(i.Image) }).ToArray() };
         }
-        WorldProduct[] worlds = [.. group.Worlds.Select(w => w.World == "mill" ? w with { Plan = w.Plan with { Code = w.Plan.Code.Select(Changed).ToArray() } } : w)];
+        WorldProduct[] worlds = [.. group.Worlds.Select(w => w.World == "mill" ? w with { Plan = (w.Plan with { Code = w.Plan.Code.Select(Changed).ToArray() }).Read() } : w)];
         return new(worlds, group.Products.Concat(images).DistinctBy(p => p.Key).ToDictionary());
     }
 

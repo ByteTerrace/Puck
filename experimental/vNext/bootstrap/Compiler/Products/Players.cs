@@ -46,7 +46,7 @@ sealed class Players(string home, Shelf shelf) {
         return shelf.Whole(Windows ? "node for Windows" : "node for Linux", sources, () => {
             var made = (nodes ??= Following()).Compile(sources, true);
             if (!made.Succeeded) throw new IOException(string.Join('\n', made.Diagnostics));
-            return made.Products.Select(p => p.Value).Prepend(made.Worlds.Single(w => w.World == (Windows ? "Windows" : "Linux")).Plan.Encode());
+            return made.Products.Select(p => p.Value).Prepend(made.Worlds.Single(w => w.World == (Windows ? "Windows" : "Linux")).Plan.Bytes.AsSpan().ToArray());
         });
     }
 

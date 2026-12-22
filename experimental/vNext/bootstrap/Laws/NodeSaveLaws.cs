@@ -303,7 +303,7 @@ public static unsafe partial class NodeLaws {
         void SmallPool() {
             var budget = Product.Plan.Budget;
             var pools = budget.Pools.Select(p => p.Name == "saves" ? p with { Bytes = 12288 } : p).ToArray();
-            var node = Product with { Plan = Product.Plan with { Budget = budget with { Pools = pools } } };
+            var node = Product with { Plan = (Product.Plan with { Budget = budget with { Pools = pools } }).Read() };
             using var n = new NodeHost(node, MappedModules.Headless.Value.Node.Products.Concat(Slices.First.Products));
             last.Write(n.Store.Path);
             var fast = n.Store.Put((slice.Plan with { Rate = 1008 }).Encode()); // sub-millisecond tick interval (PLN04)
