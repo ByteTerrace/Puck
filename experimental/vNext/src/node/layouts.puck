@@ -171,13 +171,13 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     let low = Reader.take(r = &r, count = n)
     let high = Reader.take(r = &r, count = n)
     if r.cut { return .layout_cut }
-    let signed = signed_number(kind = kind)
-    if not allowed(kind = known, number = low) or not ordered(a = low, b = high, signed = signed) {
+    let signed = Measures.is_signed(kind = kind)
+    if not Measures.allowed(kind = kind, number = low) or not Measures.ordered(a = low, b = high, signed = signed) {
       return .type_kind
     }
     let zero = stack([u8; widest])
     let z = zero[0..n] else { return .type_size }
-    if not ordered(a = low, b = z, signed = signed) or not ordered(a = z, b = high, signed = signed) {
+    if not Measures.ordered(a = low, b = z, signed = signed) or not Measures.ordered(a = z, b = high, signed = signed) {
       one.zeros = false
     }
   }
@@ -598,14 +598,15 @@ export fn holds(v: &Layout, block: [u8]) -> bool {
     for lane in 0..(if vector then one.count else 1) bound 4 {
       let from = value[wrap(lane * part.bytes)..] else { return false }
       let number = from[0..if part.held != 0 then 1 else part.bytes] else { return false }
-      if not allowed(kind = part.kind, number = number) { return false }
+      if not Measures.allowed(kind = u32(part.kind), number = number) { return false }
       if part.kind == .named and not is_name(v = &v, one = &part, value = number) { return false }
       if part.bounds != 0 {
         let at = u64(part.bounds)
         let low = v.text[at..at + length(number)] else { return false }
         let high = v.text[at + length(number)..at + 2 * length(number)] else { return false }
-        let signed = signed_number(kind = u32(part.kind))
-        if not ordered(a = low, b = number, signed = signed) or not ordered(a = number, b = high, signed = signed) {
+        let signed = Measures.is_signed(kind = u32(part.kind))
+        if not Measures.ordered(a = low, b = number, signed = signed)
+            or not Measures.ordered(a = number, b = high, signed = signed) {
           return false
         }
       }
@@ -634,28 +635,4 @@ fn is_name(v: &Layout, one: &Type, value: [u8]) -> bool {
     }
   }
   return false
-}
-
-fn signed_number(kind: u32) -> bool { return kind & 1 != 0 or kind == 10 }
-
-/// Returns `true` if equal-length little-endian integers `a` and `b` satisfy `a <= b` (`signed` controls sign
-/// handling).
-export fn ordered(a: [u8], b: [u8], signed: bool) -> bool {
-  // Compare from the most significant byte downward, flipping the sign bit for signed comparisons.
-  for i in 0..length(a) bound widest {
-    let j = wrap(length(a) - 1 - i)
-    let sign: u8 = if signed and i == 0 then 128 else 0
-    let x = a[j] ^ sign
-    let y = b[j] ^ sign else { return false }
-    if x != y { return x < y }
-  }
-  return true
-}
-
-fn allowed(kind: Kind, number: [u8]) -> bool {
-  let last = wrap(length(number) - 1)
-  let highest = number[last] else { return false }
-  if kind == .truth { return highest <= 1 }
-  if kind != .fixed64 and kind != .fixed32 and kind != .snorm16 { return true }
-  return highest != 0x80 or not Views.is_zero(of = number[0..last])
 }

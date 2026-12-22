@@ -1,7 +1,9 @@
 /// Sizes and alignments of the types of a layout, and where their parts lie (`spec/layout.md` §2 and §3). The compiler
-/// that writes a layout and the node that opens one both take them from here.
+/// that writes a layout and the node that opens one both take them from here. So do they the numbers that a type
+/// allows.
 module Measures
 import Integers
+import Views
 
 /// The most bytes of a value.
 export const most: u32 = 0x7fffffff
@@ -60,7 +62,7 @@ export fn stride(of: Extent) -> u32 {
 /// Returns what an array of `count` elements takes, or `none` if no value has as many bytes.
 export fn array(of: Extent, count: u32) -> Extent? {
   let bytes = u64(count) * stride(of = of)
-  if bytes > most { return none }
+  if count > most or bytes > most { return none }
   return Extent(bytes = u32(bytes), align = of.align)
 }
 
@@ -119,6 +121,32 @@ export fn pool(of: Extent, slots: u32, makes: bool) -> Pool? {
   let step = stride(of = of)
   let all = whole(bytes = first + u64(slots) * step, align = max(of.align, 8)) else { return none }
   return Pool(first = wrap(u32(first)), step = step, all = all)
+}
+
+/// Returns whether numbers of `kind` have a sign.
+export fn is_signed(kind: u32) -> bool { return kind & 1 != 0 or kind == 10 }
+
+/// Returns whether equal-length little-endian integers `a` and `b` satisfy `a <= b` (`signed` controls sign handling).
+export fn ordered(a: [u8], b: [u8], signed: bool) -> bool {
+  // Compare from the most significant byte downward, flipping the sign bit for signed comparisons.
+  for i in 0..length(a) bound 32 {
+    let j = wrap(length(a) - 1 - i)
+    let sign: u8 = if signed and i == 0 then 128 else 0
+    let x = a[j] ^ sign
+    let y = b[j] ^ sign else { return false }
+    if x != y { return x < y }
+  }
+  return true
+}
+
+/// Returns whether the bytes `number` are a number of `kind`: a `bool` is 0 or 1, and the fixed-point numbers with a
+/// sign leave out their least (`spec/layout.md` §8).
+export fn allowed(kind: u32, number: [u8]) -> bool {
+  let last = wrap(length(number) - 1)
+  let highest = number[last] else { return false }
+  if kind == 1 { return highest <= 1 }
+  if kind < 10 or kind > 12 { return true }
+  return highest != 0x80 or not Views.is_zero(of = number[0..last])
 }
 
 // The table in `spec/layout.md` §2, by its rows: a vector, a struct with a hole, an enum that holds a word, and a pool.
