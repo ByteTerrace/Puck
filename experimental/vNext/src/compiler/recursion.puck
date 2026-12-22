@@ -88,8 +88,8 @@ positional fn calls(c: &Checking.Checking, at: u32) -> [u32] {
 
 // Which of the first [count] functions the function [at] reaches and is reached from.
 positional fn cycle(c: &Checking.Checking, at: u32, count: u32) -> [bool] {
-  let after: &[bool] = c.kept.many(count)
-  let before: &[bool] = c.kept.many(count)
+  let after: &[bool] = c.kept.zeros(count)
+  let before: &[bool] = c.kept.zeros(count)
   var changed = true
   while changed bound greatest(u32) {
     changed = false
@@ -153,7 +153,7 @@ positional fn made(c: &Checking.Checking, at: u32, inside: [bool]) -> u64 {
   let body = stack(Pir.Body)
   if not Pir.show(of = &m, function = m.functions.get(at) else Pir.Function(), to = &body) { return 0 }
   let regions = body.regions
-  let most: &[u64] = c.kept.many(length(regions))
+  let most: &[u64] = c.kept.zeros(length(regions))
   // Those within a region come behind it.
   for back in 0..length(regions) {
     let k = length(regions) - 1 - back
