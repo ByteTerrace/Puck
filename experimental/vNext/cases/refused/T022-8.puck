@@ -1,0 +1,5 @@
+module Wrong
+enum K { a b }
+// What stands beside the match would run after an arm has left.
+// says T022 placeholder
+fn f(k: K) -> u32 { return 2 * match k { a { return 1 } b { 2 } } }

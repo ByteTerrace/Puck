@@ -1343,6 +1343,11 @@ variant and payload. Enums have no ordering.
 more unqualified variants or binds one payload by value (`deck(d)`).
 See [payload references](#proofs-and-lifetimes).
 
+A `match` is also a value, as in `let price = match kind { worker { 3 } bow { 9 } }`:
+each arm ends with its value, or leaves with `return`, `break` or
+`continue`. An arm may leave only where the match is the whole value of its
+statement, since nothing after it runs then.
+
 In state, initialize enums even inside structs. One initializer fills
 nested arrays (`rows: [[At; 4]; 2] = .shelf`). For [migration](layout.md#7-zeroing-and-what-migrations-derive),
 `slot(u8 in 0..4) from deck` retains the payload. `shelf from deck()`

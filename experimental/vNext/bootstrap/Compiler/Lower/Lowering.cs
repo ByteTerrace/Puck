@@ -269,6 +269,9 @@ public sealed partial class Lowering {
         };
     }
 
+    /// <summary>Whether <paramref name="s"/> may leave the block that it stands in, so that what follows it there may not run.</summary>
+    internal static bool MayLeave(Statement s) => Body.MayLeave(s);
+
     /// <summary>Lowering state for one function.</summary>
     sealed partial class Body {
         const int Continues = 1, Breaks = 2, Returns = 3;
@@ -414,7 +417,7 @@ public sealed partial class Lowering {
         internal static bool MayReturn(Statement s) => s is Leave || Inside(s).Any(MayReturn);
 
         /// <summary>True if <paramref name="s"/> may exit its block; inner loop break/continue stay inside.</summary>
-        static bool MayLeave(Statement s) => s is Leave or Break or Continue || Inside(s).Any(s is Branch ? MayLeave : MayReturn);
+        internal static bool MayLeave(Statement s) => s is Leave or Break or Continue || Inside(s).Any(s is Branch ? MayLeave : MayReturn);
 
         /// <summary>True if <paramref name="list"/> needs <c>left</c> (an exit precedes more statements or sits in a loop).</summary>
         static bool NeedsFlag(Seq<Statement> list, bool inLoop) {
