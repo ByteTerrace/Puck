@@ -3,7 +3,6 @@
     <Project Path="bootstrap/Channel/Channel.csproj" />
     <Project Path="bootstrap/Compiler/Compiler.csproj" />
     <Project Path="bootstrap/Crypto/Crypto.csproj" />
-    <Project Path="bootstrap/Executables/Executables.csproj" />
     <Project Path="bootstrap/Formats/Formats.csproj" />
     <Project Path="bootstrap/Laws/Laws.csproj" />
     <Project Path="bootstrap/Pir/Pir.csproj" />

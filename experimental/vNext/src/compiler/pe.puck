@@ -1,0 +1,453 @@
+/// The file of a program for Windows: PE32+ for x86-64, loaded anywhere (Microsoft, PE Format).
+///
+/// The code reaches everything by distances, so the file needs no relocations. It asks for addresses drawn at random
+/// (ASLR) and for data that never runs. Its times and its checksum are zero, so that the same program gives the same
+/// bytes. The sections are the code, what is only read with the tables of the imports behind it, the data, how the
+/// functions unwind, and the resources that say who the program is. A section without a byte is left out.
+raw module Pe
+import Executables
+import Memory
+import Resources
+import Texts
+import Views
+
+const page: u64 = 4096
+// In the file a section begins at a multiple of this.
+const file_page: u64 = 512
+// Where the headers and, behind them, the table of sections begin. The DOS header before them holds two words.
+const headers_at: u64 = 0x40
+const sections_at: u64 = headers_at + size(Headers)
+const most_sections: u32 = 6
+
+example { size(Headers) == 264 and size(Section) == 40 and size(Library) == 20 and size(Unwinding) == 12 }
+
+/// The kinds of program that Windows tells apart: one with windows of its own, and one of a console.
+export enum Subsystem: u16 { none = 0 window = 2 console = 3 }
+
+// ---- The records of the format
+
+struct Directory { at: u32 = 0 size: u32 = 0 }
+
+// The signature, the COFF header and the optional header, up to its directories.
+struct Headers {
+  signature: u32 = 0x00004550      // PE
+  machine: u16 = 0x8664
+  section_count: u16
+  time: u32 = 0
+  symbols: u32 = 0
+  symbol_count: u32 = 0
+  optional_size: u16 = 240
+  image_traits: u16 = 0x0022       // EXECUTABLE_IMAGE, LARGE_ADDRESS_AWARE
+  magic: u16 = 0x020B              // PE32+
+  linker: u16 = 0
+  code_size: u32
+  data_size: u32
+  empty_size: u32 = 0
+  entry: u32
+  code: u32
+  base: u64 = 0x140000000
+  page: u32 = 4096
+  file_page: u32 = 512
+  system: u32 = 6                  // Windows 6.0
+  version: u32 = 0
+  subsystem_version: u32 = 6
+  reserved: u32 = 0
+  image_size: u32
+  headers_size: u32
+  checksum: u32 = 0
+  subsystem: Subsystem
+  traits: u16 = 0x8160             // HIGH_ENTROPY_VA, DYNAMIC_BASE, NX_COMPAT, TERMINAL_SERVER_AWARE
+  stack: u64 = 0x100000
+  stack_at_start: u64 = 0x1000
+  heap: u64 = 0x100000
+  heap_at_start: u64 = 0x1000
+  loader: u32 = 0
+  directory_count: u32 = 16
+  exports: Directory = Directory()
+  imports: Directory = Directory()
+  resources: Directory = Directory()
+  exceptions: Directory = Directory()
+  certificates: Directory = Directory()    // The one that says a place in the file and not in memory
+  relocations: Directory = Directory()
+  debugging: Directory = Directory()
+  architecture: Directory = Directory()
+  global: Directory = Directory()
+  thread: Directory = Directory()
+  configuration: Directory = Directory()
+  early_imports: Directory = Directory()
+  slots: Directory = Directory()
+  late_imports: Directory = Directory()
+  runtime: Directory = Directory()
+  unused: Directory = Directory()
+}
+
+flags Traits: u32 { code = 0x20 data = 0x40 execute = 0x20000000 read = 0x40000000 write = 0x80000000 }
+
+// `size` bytes of memory from `at` on, from `held` bytes of the file from `offset` on.
+struct Section {
+  name: u64
+  size: u32
+  at: u32
+  held: u32
+  offset: u32 = 0
+  relocations: u32 = 0
+  lines: u32 = 0
+  counts: u32 = 0
+  traits: Traits
+}
+
+// What a library is asked for: where the names lie, where its own name lies, and where the slots do.
+struct Library { names: u32 time: u32 = 0 chain: u32 = 0 name: u32 slots: u32 }
+
+struct Unwinding { begin: u32 end: u32 how: u32 }
+
+// ---- Where everything lies
+
+// The sections so far, as the file will hold them, and the place of the next in memory.
+struct Plan {
+  sections: &[Section]
+  count: u32
+  at: u64
+}
+
+// Gives a section of `size` bytes the next place in memory and returns its number. One without a byte gets none, and
+// then the number is that of no section.
+fn add(p: &Plan, name: [u8], size: u64, traits: Traits) -> u32 {
+  let number = p.count
+  if size == 0 { return most_sections }
+  let sections = p.sections
+  let eight = load(u64, name) else 0
+  sections[number] = Section(
+    name = eight,
+    size = clamp(size),
+    at = clamp(p.at),
+    held = clamp(Executables.up(x = size, to = file_page)),
+    traits = traits,
+  ) else { return most_sections }
+  p.count = wrap(number + 1)
+  p.at = sat(p.at + Executables.up(x = size, to = page))
+  return number
+}
+
+fn section(p: &Plan, number: u32) -> Section {
+  let sections = p.sections
+  return sections[number] else Section(name = 0, size = 0, at = 0, held = 0, traits = .read)
+}
+
+// The bytes of a section in the file.
+fn bytes(file: &[u8], of: Section) -> &[u8] {
+  let offset = u64(of.offset)
+  return &file[offset..offset + of.size] else &file[0..0]
+}
+
+// Makes room for the file of the sections in `p`, gives each its place there, and writes what stands before the first of
+// them, which is the code: the headers, as yet without directories, and the table of the sections.
+fn begin_file(p: &Plan, subsystem: Subsystem, entry: u32, from: &Memory.Source) -> &[u8]? {
+  let count = min(p.count, most_sections)
+  let sections = p.sections
+  let headers_size = Executables.up(x = sections_at + size(Section) * u64(count), to = file_page)
+  var end = headers_size
+  for i in 0..count {
+    let of = &sections[i] else { return none }
+    of.offset = clamp(end)
+    end = min(end + of.held, Executables.far)
+  }
+  let file = room([u8; end], &from) else { return none }
+  let base = address(file)
+  store(u16, base, 0x5A4D)                           // MZ
+  store(u32, base + 0x3C, u32(headers_at))
+  let table = view_from_pointer(&[Section], base + sections_at, count)
+  for i in 0..count { table[i] = sections[i] else { return none } }
+  let code = section(p = &p, number = 0)
+  let headers = view_from_pointer(&[Headers], base + headers_at, 1)
+  headers[0] = Headers(
+    section_count = clamp(count),
+    code_size = code.held,
+    data_size = clamp(i64(end) - i64(headers_size) - code.held),
+    entry = entry,
+    code = code.at,
+    image_size = clamp(p.at),
+    headers_size = clamp(headers_size),
+    subsystem = subsystem,
+  )
+  return file
+}
+
+// Plans the resources that say `who` the program is, behind all other sections.
+fn add_identity(p: &Plan, who: &Resources.Identity) -> u32 {
+  let measured = stack(Executables.Tape)
+  Resources.write(t = &measured, who = &who, at = 0)
+  return add(p = &p, name = ".rsrc\0\0\0", size = measured.used, traits = .data | .read)
+}
+
+fn put_identity(p: &Plan, file: &[u8], number: u32, who: &Resources.Identity) {
+  let part = section(p = &p, number = number)
+  let t = stack(Executables.Tape)
+  t.to = bytes(file = &file, of = part)
+  Resources.write(t = &t, who = &who, at = part.at)
+  let headers = view_from_pointer(&[Headers], address(file) + headers_at, 1)
+  headers[0].resources = Directory(at = part.at, size = part.size)
+}
+
+// Writes the name of each import, with the two bytes before it in which a guess of its number could stand, and then the
+// names of the libraries. Says in `imports` and in `libraries` where each lies on the tape.
+fn put_names(
+  t: &Executables.Tape,
+  image: &Executables.Image,
+  slots: &Executables.Slots,
+  imports: &[u32],
+  libraries: &[u32],
+) {
+  for k in 0..length(imports) {
+    let import = Executables.import_of(image = &image, slots = &slots, slot = k)
+    Executables.align(t = &t, to = 2)
+    imports[k] = clamp(t.used)
+    Executables.put_number(t = &t, value = 0, count = 2)
+    Executables.put(t = &t, bytes = Executables.text(of = &image, run = import.symbol))
+    Executables.put_number(t = &t, value = 0, count = 1)
+  }
+  for l in 0..length(libraries) {
+    libraries[l] = clamp(t.used)
+    Executables.put(t = &t, bytes = Executables.library_name(image = &image, slots = &slots, number = l))
+    Executables.put_number(t = &t, value = 0, count = 1)
+  }
+}
+
+/// Makes the file of the program `image`, which says who it is if `who` names its file. Everything that it needs and
+/// the file itself is room from `from`, and the file is what was taken last. Returns `none` for a program that has no
+/// such file, which it tells to `told`, and if `from` has no room, which it does not tell.
+export fn write(
+  image: &Executables.Image,
+  subsystem: Subsystem,
+  who: &Resources.Identity,
+  from: &Memory.Source,
+  told: &Texts.Writer,
+) -> &[u8]? {
+  let named = length(who.file) != 0
+  if named and not Resources.is_whole(who = &who, told = &told) { return none }
+  let slots = stack(Executables.Slots)
+  if not Executables.bind(to = &slots, image = &image, folded = true, from = &from, told = &told) { return none }
+  let functions = image.functions
+  let s = length(functions)
+  let n = slots.count
+  let libraries = slots.libraries
+  // `bind` has told of the first two, and each library has an import.
+  if s > Executables.most_functions or n > Executables.most_imports or libraries > n { return none }
+
+  // What is only read: the constants; the slots of each library with an empty one behind them; the same once more, since
+  // the system writes the addresses over the first; the libraries, with an empty one; and the names.
+  let constants = min(length(image.constants), Executables.far)
+  let rows = u64(n) + libraries
+  let slots_at = if n == 0 then constants else Executables.up(x = constants, to = 8)
+  let names_at = slots_at + 8 * rows
+  let libraries_at = names_at + 8 * rows
+  let texts_at = if n == 0 then constants else libraries_at + size(Library) * (u64(libraries) + 1)
+  let measured = stack(Executables.Tape)
+  let text_of_import = room([u32; n], &from) else { return none }
+  let text_of_library = room([u32; libraries], &from) else { return none }
+  measured.used = texts_at
+  put_names(t = &measured, image = &image, slots = &slots, imports = text_of_import, libraries = text_of_library)
+
+  // How the functions unwind.
+  var framed: u32 = 0
+  for i in 0..s { if functions[i].unwind.count != 0 { framed = wrap(framed + 1) } }
+
+  let p = stack(Plan)
+  p.sections = room([Section; most_sections], &from) else { return none }
+  p.at = page
+  let code = add(p = &p, name = ".text\0\0\0", size = length(image.code), traits = .code | .execute | .read)
+  let read_only = add(p = &p, name = ".rdata\0\0", size = measured.used, traits = .data | .read)
+  let data = add(p = &p, name = ".data\0\0\0", size = image.data, traits = .data | .read | .write)
+  let unwinding = add(p = &p, name = ".pdata\0\0", size = size(Unwinding) * u64(framed), traits = .data | .read)
+  let unwind = add(p = &p, name = ".xdata\0\0", size = length(image.unwind), traits = .data | .read)
+  let resources = if named then add_identity(p = &p, who = &who) else most_sections
+  if p.at >= Executables.most_bytes {
+    Executables.too_large(told = &told)
+    return none
+  }
+  let code_part = section(p = &p, number = code)
+  let entry = sat(code_part.at + image.entry)
+  let file = begin_file(p = &p, subsystem = subsystem, entry = entry, from = &from) else { return none }
+  // Now each says where it lies in the file.
+  let code_bytes = bytes(file = &file, of = section(p = &p, number = code))
+  let read_only_part = section(p = &p, number = read_only)
+  let data_part = section(p = &p, number = data)
+  let unwinding_part = section(p = &p, number = unwinding)
+  let unwind_part = section(p = &p, number = unwind)
+  let base = address(file)
+  let headers = view_from_pointer(&[Headers], address(file) + headers_at, 1)
+  let header = &headers[0]
+
+  // What is only read.
+  let read_only_bytes = bytes(file = &file, of = read_only_part)
+  Views.copy(to = read_only_bytes, from = image.constants)
+  if n != 0 {
+    let at = base + read_only_part.offset
+    let first = read_only_part.at
+    let addresses = view_from_pointer(&[u64], at + slots_at, rows)
+    let names = view_from_pointer(&[u64], at + names_at, rows)
+    let asked = view_from_pointer(&[Library], at + libraries_at, libraries)
+    let library = slots.library
+    let places = slots.places
+    var row: u32 = 0
+    for l in 0..libraries {
+      asked[l] = Library(
+        names = clamp(first + names_at + 8 * u64(row)),
+        name = sat(first + text_of_library[l]),
+        slots = clamp(first + slots_at + 8 * u64(row)),
+      )
+      for k in 0..n {
+        let of = library[k] else { return none }
+        if of != l { continue }
+        let text = u64(first) + text_of_import[k]
+        addresses[row] = text else { return none }
+        names[row] = text else { return none }
+        places[k] = first + slots_at + 8 * u64(row) else { return none }
+        row = wrap(row + 1)
+      }
+      row = wrap(row + 1)
+    }
+    let texts = stack(Executables.Tape)
+    texts.to = read_only_bytes
+    texts.used = texts_at
+    put_names(t = &texts, image = &image, slots = &slots, imports = text_of_import, libraries = text_of_library)
+    header.imports = Directory(at = clamp(first + libraries_at), size = size(Library) * (libraries + 1))
+    header.slots = Directory(at = clamp(first + slots_at), size = clamp(8 * rows))
+  }
+
+  // The program itself, with its addresses.
+  Views.copy(to = code_bytes, from = image.code)
+  let at = Executables.Places(code = code_part.at, constants = read_only_part.at, data = data_part.at)
+  if not Executables.settle(code = code_bytes, image = &image, at = at, slots = &slots, told = &told) { return none }
+
+  // How the functions unwind, in the order in which they lie.
+  let unwindings = view_from_pointer(
+    &[Unwinding],
+    base + unwinding_part.offset,
+    min(framed, Executables.most_functions),
+  )
+  var next: u32 = 0
+  for i in 0..s {
+    let f = functions[i]
+    if f.unwind.count == 0 { continue }
+    unwindings[next] = Unwinding(
+      begin = sat(code_part.at + f.begin),
+      end = clamp(u64(code_part.at) + f.begin + f.size),
+      how = sat(unwind_part.at + f.unwind.start),
+    ) else { return none }
+    next = wrap(next + 1)
+  }
+  Views.copy(to = bytes(file = &file, of = unwind_part), from = image.unwind)
+  if framed != 0 { header.exceptions = Directory(at = unwinding_part.at, size = unwinding_part.size) }
+
+  if named { put_identity(p = &p, file = &file, number = resources, who = &who) }
+  return file
+}
+
+// ---- A file that is already there
+
+// Returns how many bytes of `file` are the program: all, or those before its certificates, which are the last thing in
+// a signed file. Returns `none` where what stands there is no row of certificates up to the end.
+fn program_bytes(file: [u8], certificates: Directory) -> u64? {
+  if certificates.at == 0 and certificates.size == 0 { return length(file) }
+  let start = u64(certificates.at)
+  if start < file_page or start % 8 != 0 or certificates.size == 0 or start + certificates.size != length(file) {
+    return none
+  }
+  let all = file[start..] else { return none }
+  var at: u64 = 0
+  while at < length(all) bound 1 << 16 else { return none } {
+    // A WIN_CERTIFICATE of revision 2.0 that holds signed data by PKCS #7.
+    let size = load(u32, all[at..]) else { return none }
+    let kind = load(u32, all[at + 4..]) else { return none }
+    if size <= 8 or at + size > length(all) or kind != 0x00020200 { return none }
+    at = Executables.up(x = at + size, to = 8)
+  }
+  return start
+}
+
+// Returns the headers of `file` if they lie where `write` puts them.
+fn headers_of(file: [u8]) -> [Headers]? {
+  let before = file[0..file_page] else { return none }
+  if load(u32, before[0x3C..]) != headers_at { return none }
+  let headers = view_from_pointer([Headers], address(before) + headers_at, 1)
+  if headers[0].signature != 0x00004550 or headers[0].magic != 0x020B { return none }
+  return headers
+}
+
+/// Returns whether `file`, a program with the headers of `write`, has certificates. It does not say what they are
+/// worth.
+export fn is_signed(file: [u8]) -> bool {
+  let headers = headers_of(file = file) else { return false }
+  let was = headers[0] else { return false }
+  return was.certificates.at != 0 or was.certificates.size != 0
+}
+
+// Makes the file of the program in `file` once more, with the identity `who`: with the same sections before the last,
+// the same entry and the same directories. Everything else is as `write` makes it, whatever `file` holds there.
+fn remake(file: [u8], who: &Resources.Identity, from: &Memory.Source) -> &[u8]? {
+  let from_before = headers_of(file = file) else { return none }
+  let was = from_before[0] else { return none }
+  let count = u32(was.section_count)
+  if count == 0 or count > most_sections or (was.subsystem != .window and was.subsystem != .console) { return none }
+  let p = stack(Plan)
+  p.sections = room([Section; most_sections], &from) else { return none }
+  p.at = page
+  for i in 0..count - 1 {
+    let at = sections_at + size(Section) * u64(i)
+    let row = file[at..at + size(Section)] else { return none }
+    let of = view_from_pointer([Section], address(row), 1)[0]
+    let _ = add(p = &p, name = row, size = of.size, traits = of.traits)
+  }
+  let resources = add_identity(p = &p, who = &who)
+  if p.at >= Executables.most_bytes { return none }
+  let made = begin_file(p = &p, subsystem = was.subsystem, entry = was.entry, from = &from) else { return none }
+  for i in 0..count - 1 {
+    let of = section(p = &p, number = i)
+    let start = u64(of.offset)
+    let held = file[start..start + of.size] else { return none }
+    Views.copy(to = bytes(file = &made, of = of), from = held)
+  }
+  let headers = view_from_pointer(&[Headers], address(made) + headers_at, 1)
+  headers[0].imports = was.imports
+  headers[0].exceptions = was.exceptions
+  headers[0].slots = was.slots
+  put_identity(p = &p, file = &made, number = resources, who = &who)
+  return made
+}
+
+/// Makes `file`, a program that `write` made with an identity and that may be signed since, once more without a
+/// signature, and with the version that `version` and `text` say unless `version` is empty. Returns `none` for any
+/// other file, and for a version that cannot be, which it tells to `told`, and if `from` has no room.
+export fn stamp(file: [u8], version: [u8], text: [u8], from: &Memory.Source, told: &Texts.Writer) -> &[u8]? {
+  let from_before = headers_of(file = file) else { return none }
+  let was = from_before[0] else { return none }
+  let whole = program_bytes(file = file, certificates = was.certificates) else { return none }
+  // The resources are the last section.
+  if was.section_count == 0 { return none }
+  let row_at = sections_at + size(Section) * (u64(was.section_count) - 1)
+  let row = file[row_at..row_at + size(Section)] else { return none }
+  let last = view_from_pointer([Section], address(row), 1)[0]
+  let start = u64(last.offset)
+  let held = file[start..start + last.size] else { return none }
+  let who = stack(Resources.Identity)
+  let digits = room([u8; 46], &from) else { return none }
+  if not Resources.read(section = held, who = &who, room = digits) { return none }
+
+  // It is a file of `write` if it comes out the same, but for what a signature changes in the headers.
+  let same = remake(file = file, who = &who, from = &from) else { return none }
+  let headers = view_from_pointer(&[Headers], address(same) + headers_at, 1)
+  if whole != length(file) {
+    headers[0].checksum = was.checksum
+    headers[0].certificates = was.certificates
+  }
+  let program = file[0..whole] else { return none }
+  if length(same) != whole or not Views.equal(a = program, b = same) { return none }
+  headers[0].checksum = 0
+  headers[0].certificates = Directory()
+  if length(version) == 0 { return same }
+  who.version = version
+  who.text = text
+  if not Resources.is_whole(who = &who, told = &told) { return none }
+  return remake(file = same, who = &who, from = &from)
+}

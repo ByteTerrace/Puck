@@ -72,6 +72,13 @@ the tables from the text form and writes them back as [Printer](../Pir/Text.cs) 
 The text has no source marks and no measurements of workloads, so neither do the tables.
 No part of `puckc` calls these two yet.
 
+The files of programs are made there too ([Executables](../../src/compiler/executables.puck),
+[Elf](../../src/compiler/elf.puck), [Pe](../../src/compiler/pe.puck) and
+[Resources](../../src/compiler/resources.puck), as [specified](../../spec/executables.md)).
+[Front.Executables.cs](Front/Front.Executables.cs) hands a linked program over and copies
+the file out of the arena before it closes it. Making the seed's machine code writes no
+such file, so this part needs no answers from before.
+
 After a change under `src/compiler`, run `puckc seed` and build again. The old seed
 reads the new sources, so a new word of the language takes two steps: accept both
 spellings and renew the seed, then write the sources with the new one.
