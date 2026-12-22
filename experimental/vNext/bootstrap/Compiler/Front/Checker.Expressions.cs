@@ -739,6 +739,11 @@ public sealed partial class Checker {
             }
             e = AsNumber(e, element.Type, n.Span);
             if (e.Type.IsUnknown) return UnknownValue;
+            if (e.Type.Pir is null) {
+                return Bad("T001", n.Span, new($"A tuple holds numbers, but {Quoted(n.Text, "this value")} is `{e.Type}`") {
+                    Help = "Give each value a `let` of its own, or make a struct that holds them.",
+                }, Apart(s) ?? Stand(n.Span, "0"));
+            }
             if (e.Type.Pir is not { } p || p.Element != element.Type) {
                 return Bad("T001", n.Span, new($"Vector element expects `{element}`, but found `{e.Type}`"), Convert(n.Span, e.Type, element, n.Text));
             }
@@ -758,14 +763,25 @@ public sealed partial class Checker {
                 },
                 lanes < goal ? StandAt(s.Span.End - (s.Text.EndsWith(')') ? 1 : 0), string.Concat(Enumerable.Repeat(s.Nodes.Count == 0 ? "0, " : ", 0", goal - lanes)).TrimEnd(' ', ',')) : Stand(s.Span, Zero(new Ty.Plain(PType.Vec(element.Type.Kind, goal)))));
         }
-        // There are no vectors of long numbers. A tuple of them is a struct, so that `let (a, b) = (x, y)` takes it apart as any other.
-        if (element.Type.IsWide) return new Build(new Ty.Record($"({string.Join(", ", parts.Select(_ => element))})", [.. parts.Select((_, i) => ("xyzw"[i..(i + 1)], (Ty)element))]), parts.ToArray());
+        // There are no vectors of long numbers or of addresses. A tuple of them is a struct, so that `let (a, b) = (x, y)` takes it apart as any other.
+        if (element.Type.IsWide || element.Type.Kind == Kind.Ptr) return new Build(new Ty.Record($"({string.Join(", ", parts.Select(_ => element))})", [.. parts.Select((_, i) => ("xyzw"[i..(i + 1)], (Ty)element))]), parts.ToArray());
         var vector = Vector(new Ty.Plain(PType.Vec(element.Type.Kind, lanes)), parts);
         if (!element.Type.IsFixed) return vector;
         if (parts.FirstOrDefault(p => p.LongNumber is not null) is { } longPart) return vector with { LongNumber = longPart.LongNumber };
         if (!parts.Any(p => p.Exact is not null)) return vector;
         var pack = Formula.Join(null, [.. parts.Select(Formula.Of)]);
         return vector with { Exact = pack };
+    }
+
+    /// <summary>The statement whose value is taken apart, as in <c>let (a, b) = (x, y)</c>.</summary>
+    Syntax? unpacked;
+
+    /// <summary>Writes that statement as one for each name, where <paramref name="tuple"/> is its value.</summary>
+    Edit? Apart(Syntax tuple) {
+        if (unpacked is not { } all || all.Child(SyntaxKind.Block) is not null || all.Nodes[^1].Span != tuple.Span || all.Child(SyntaxKind.Bindings) is not { } names || names.Nodes.Count != tuple.Nodes.Count) return null;
+        var word = all.Kind == SyntaxKind.Var ? "var" : "let";
+        var margin = new string(' ', source.Position(all.Span.Start).Column - 1);
+        return new Edit(all.Span, string.Join($"\n{margin}", names.Nodes.Zip(tuple.Nodes, (name, value) => $"{word} {name.Text} = {value.Text}")));
     }
 
     /// <summary>Infers an expression's intrinsic type silently without reporting diagnostics; returns null if untyped.</summary>

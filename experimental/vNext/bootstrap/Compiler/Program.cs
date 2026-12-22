@@ -426,7 +426,10 @@ public static class Program {
         try {
             File.WriteAllBytes(trial, grown);
             for (var round = 0; round < Rounds; round++) {
-                using var process = System.Diagnostics.Process.Start(MachineTrials.Host, [typeof(Program).Assembly.Location, "seed", trial]);
+                var start = MachineTrials.Itself(typeof(Program).Assembly.Location, ["seed", trial]);
+                // What it says of the sources belongs on this console.
+                start.CreateNoWindow = false;
+                using var process = System.Diagnostics.Process.Start(start)!;
                 process.WaitForExit();
                 if (process.ExitCode == 0) {
                     File.WriteAllBytes(file, File.ReadAllBytes(trial));

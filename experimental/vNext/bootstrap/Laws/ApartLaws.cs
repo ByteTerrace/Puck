@@ -69,7 +69,8 @@ static class ApartLaws {
         ("free leaves", "let next = stack([u32; 64]) for i in 0..64 { let own = stack([u32; 8]) fill(to = &own, v = a[i]) let some: u32 in 0..=8 = own[0] else { return 7 } var s: u32 = 0 for k in 0..some { let j: u32 in 0..64 = own[k] else { return 8 } s = wrap(s + a[j]) } next[i] = s } t = next[3]"),
         ("free", "for i in 0..8 { let first: u32 in 0..=56 = 8 * i fill(to = &a[first..first + 8], v = i) }"),
         ("a step may write what another one reads", "for i in 0..64 { a[i] = total(v = a) }"),
-        ("nothing says which bytes this reaches", "for i in 0..64 { a[i] = total(v = b[0..8]) }"),
+        // With the body of `total` in its place, the slice says how often its loop turns, and so what it reaches.
+        ("nothing says which bytes this reaches | free unless 1", "for i in 0..64 { a[i] = total(v = b[0..8]) }"),
         ("a step may stop here with a fault", "for i in 0..64 { a[i] = stop(v = a[i]) }"),
     ];
 
@@ -109,11 +110,12 @@ static class ApartLaws {
         var rng = new Random(seed);
         var (loops, free, runs, drawnFree, drawnMet, refusedMet) = (0, 0, 0, 0, 0, 0);
         for (var k = 0; k < Fixed.Length; k++) {
-            var (answer, body) = Fixed[k];
+            var (answers, body) = Fixed[k];
             var text = $"{Header}export fn f(a: &[u32; 64], b: [u32; 64], n: u32 in 0..=64) -> u32 {{ var t: u32 = 0 {body} return t }}\n";
             var made = new Session().Compile([new Source("apart.puck", text)], false);
             Assert.True(made.Succeeded, $"{body}\n{string.Join('\n', made.All.Take(3))}");
-            foreach (var module in new[] { made.Modules["X"].Pir!, Inliner.Run(made.Modules["X"].Pir!, ["f"]) }) {
+            // Behind a bar stands what is known once bodies stand in place of calls, where that is more.
+            foreach (var (module, answer) in new[] { (made.Modules["X"].Pir!, answers.Split(" | ")[0]), (Inliner.Run(made.Modules["X"].Pir!, ["f"]), answers.Split(" | ")[^1]) }) {
                 var f = module.Functions.First(x => x.Name == "f");
                 var l = Rewrite.All(f.Body).OfType<Loop>().First();
                 var said = Said(Apart.Of(module, f, l));

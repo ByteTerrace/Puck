@@ -10,6 +10,7 @@
 /// of a type makes them in the order of its members. Where the memory ends or a type has no layout, [is_whole] says so
 /// at the end.
 module Drafts
+import Arenas
 import Interfaces
 import Lists
 import Measures
@@ -24,7 +25,6 @@ const vector: u32 = 16
 /// The kinds of a [Part] that is an array, or a struct.
 export const array_kind: u32 = 17
 export const record_kind: u32 = 18
-const pool: u32 = 19
 const handle: u32 = 20
 const named: u32 = 24
 const bounded: u32 = 26
@@ -340,4 +340,26 @@ positional fn enumeration(d: &Draft, types: [Interfaces.Type], of: Interfaces.Ty
       d.put_names(v.bare)
     }
   }
+}
+
+// A byte, and an optional number of 32 bits, whose value stands 4 bytes behind its tag. The byte has a record for each
+// place in which it stands.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let d = stack(Draft)
+  d.begin(&arena.source)
+  let small = d.number(byte)
+  let tag = d.number(byte)
+  let large = d.optional(tag, d.number(word), "", false)
+  large.room == 4 and large.bytes == 8
+  let members = room([Member; 2], &arena.source) else { return }
+  members[0] = Member(name = "small", of = small)
+  members[1] = Member(name = "large", of = large)
+  let all = d.record(members)
+  d.is_whole() and d.count == 5 and all.number == 4
+  members[1].at == 8 and all.bytes == 16
+  // Nothing is as large as this.
+  let _ = d.array(all, greatest(u32))
+  not d.is_whole()
 }

@@ -11,55 +11,93 @@ static unsafe class HeapLaws {
     const string Entered = """
         raw module Try
         import Heaps
-        import Lists
-        import Maps
         import Pages
-        import Rooms
 
-        export fn windows(s: ptr, a: ptr, b: ptr) -> u64 {
-          Pages.windows(to = &Pages.System(s), virtual_alloc = a, virtual_free = b)
-          return Pages.System(s).kind
-        }
-        export fn linux(s: ptr, a: ptr, b: ptr, c: ptr, d: ptr) -> u64 {
-          Pages.linux(to = &Pages.System(s), map = a, protect = b, advise = c, unmap = d)
-          return Pages.System(s).kind
-        }
         export fn sizes() -> u64 { return size(Heaps.Heap) }
         export fn open(h: ptr, s: ptr) -> u64 {
           Heaps.open(of = &Heaps.Heap(h), by = &Pages.System(s))
           return 0
         }
-        export fn take(h: ptr, bytes: u64) -> ptr { return Heaps.take(of = &Heaps.Heap(h), bytes = bytes) }
-        export fn resize(h: ptr, at: ptr, had: u64, bytes: u64) -> ptr {
-          return Heaps.resize(of = &Heaps.Heap(h), at = at, had = had, bytes = bytes)
+        export fn free(h: ptr, at: ptr, had: u64) -> u64 {
+          Heaps.free(of = &Heaps.Heap(h), at = at, had = had)
+          return 0
         }
         export fn trim(h: ptr) -> u64 {
           Heaps.trim(of = &Heaps.Heap(h))
           return Heaps.held(of = &Heaps.Heap(h))
         }
+        // Closes a heap. Returns what it holds then, or 1 if it still gives a block.
         export fn close(h: ptr) -> u64 {
-          Heaps.close(of = &Heaps.Heap(h))
-          return Heaps.held(of = &Heaps.Heap(h))
-        }
-        export fn held(h: ptr) -> u64 { return Heaps.held(of = &Heaps.Heap(h)) }
-
-        // A list and a map that grow to `count` numbers in the heap and are given back. Returns how many of them both have.
-        export fn grow(h: ptr, count: u64) -> u64 {
           let heap = &Heaps.Heap(h)
-          let list = stack(Lists.List(u64))
-          let map = stack(Maps.Index)
-          var right: u64 = 0
-          for i in 0..min(count, 1000000) {
-            if not Rooms.push(to = &list, item = i * 3, from = &heap.source) { return 0 }
-            if not Rooms.put_number(into = &map, hash = hash(i), number = i, from = &heap.source) { return 0 }
+          heap.close()
+          return if heap.take(16) == null then Heaps.held(of = &heap) else 1
+        }
+
+        struct Block { room: &[u8] mark: u8 }
+
+        // Whether [room] starts at a multiple of 16, overlaps none of [live], and is zero from the byte [had] on and [mark] before. Then it is filled with [now].
+        fn right(live: [Block], room: &[u8], had: u64, mark: u8, now: u8) -> bool {
+          let start = u64(address(room))
+          let end = wrap(start + length(room))
+          if start % 16 != 0 { return false }
+          for i in 0..length(live) {
+            let from = u64(address(live[i].room))
+            if start < wrap(from + length(live[i].room)) and from < end { return false }
           }
-          for i in 0..min(count, 1000000) {
-            let item = Lists.get(of = &list, index = i) else { return 0 }
-            if item == i * 3 and Maps.find(of = &map, hash = hash(i), same = (n) { n == i }) != none { right = wrap(right + 1) }
+          for i in 0..length(room) {
+            if room[i] != (if i < had then mark else 0) { return false }
+            room[i] = now
           }
-          let items = room([u64; 0], &heap.source, list.items) else { return 0 }
-          let slots = room([u64; 0], &heap.source, map.slots) else { return 0 }
-          return right
+          return true
+        }
+
+        // Takes blocks, makes them longer and shorter and frees them, all through `room` and in the second round now and then through [other], as if on another core. Returns 0,
+        // or the step at which a block was not as it should be, and past 1,000,000 what the heap holds is not right.
+        export fn walk(h: ptr, other: ptr, seed: u64, steps: u64) -> u64 {
+          let heap = &Heaps.Heap(h)
+          let far = &Heaps.Heap(other)
+          let live = stack([Block; 600])
+          for round in 0..2u64 {
+            var count: u32 in 0..=600 = 0
+            for i in 0..min(steps, 1000000) {
+              let draw = hash(wrap(seed + i * 2 + round))
+              let kind = draw % 64
+              let most: u64 = if kind < 45 then 256 else if kind < 58 then 8192 else if kind < 63 then 200000 else 3 << 20
+              let size = (draw >> 32) % most + 1
+              let now = u8((draw >> 8) & 255) | 1
+              if count < 50 or (count < 600 and (draw >> 6) % 5 < 2) {
+                let made = room([u8; size], &heap.source) else { return i + 1 }
+                if not right(live = live[0..count], room = made, had = 0, mark = 0, now = now) { return i + 1 }
+                live[count] = Block(room = made, mark = now) else { return i + 1 }
+                count += 1
+                continue
+              }
+              if count == 0 { return i + 1 }
+              let k = (draw >> 16) % count
+              let was = live[k].room
+              let had = length(was)
+              let mark = live[k].mark
+              count -= 1
+              live[k] = live[count]
+              if (draw >> 6) % 3 == 0 {
+                let long = if draw & (1 << 30) == 0 then size else max(sat(had + (draw >> 32) % 81 - 40), 1)
+                let made = room([u8; long], &heap.source, was) else { return i + 1 }
+                if not right(live = live[0..count], room = made, had = had, mark = mark, now = now) { return i + 1 }
+                live[count] = Block(room = made, mark = now) else { return i + 1 }
+                count += 1
+              } else {
+                if not right(live = live[0..count], room = was, had = had, mark = mark, now = now) { return i + 1 }
+                let _ = room([u8; 0], if round == 1 and draw & (3 << 28) == 0 then &far.source else &heap.source, was) else { return i + 1 }
+              }
+            }
+            for i in 0..count { let _ = room([u8; 0], &heap.source, live[i].room) else { return 1000001 } }
+            // Empty, it keeps `Heaps.kept` bytes, a page of 64 KiB for each of 32 classes, and the header of a segment of each kind; trimmed, nothing.
+            if round == 0 and Heaps.held(of = &heap) > Heaps.kept + (32 << 16) + 3 * 12288 { return 1000002 }
+            heap.trim()
+            if Heaps.held(of = &heap) != 0 { return 1000003 }
+            if heap.take((1 << 46) + 1) != null or heap.take(0) == null or Heaps.held(of = &heap) != 0 { return 1000004 }
+          }
+          return 0
         }
 
         fn wrong(done: ptr, cores: u64, step: u64) -> u64 {
@@ -98,9 +136,9 @@ static unsafe class HeapLaws {
           }
           return 0
         }
-        """;
+        """ + MemoryLaws.Systems;
 
-    static readonly string[] Names = ["windows", "linux", "sizes", "open", "take", "resize", "trim", "close", "held", "grow", "trade"];
+    static readonly string[] Names = ["windows", "linux", "sizes", "open", "free", "trim", "close", "walk", "trade"];
 
     public static void Heaps() => Heaps(1, 5_000, 100_000);
 
@@ -113,80 +151,24 @@ static unsafe class HeapLaws {
         var system = MemoryLaws.System(Call);
         var heaps = Enumerable.Range(0, Environment.ProcessorCount < 4 ? 2 : 4).Select(_ => (nint)NativeMemory.AllocZeroed((nuint)Call("sizes"))).ToArray();
         foreach (var h in heaps) Call("open", h, system);
-        try {
-            Console.WriteLine($"std/heaps: seed {seed}; {Walk(Call, heaps, seed, steps)}; {Trade(Call, heaps, goal)}");
-        } finally {
-            foreach (var h in heaps) Call("close", h);
-        }
-        Assert.True(Call("take", heaps[0], 16) == 0, "a closed heap gives a block");
+        var step = Call("walk", heaps[0], heaps[1], seed, steps);
+        Assert.True(step == 0, $"seed {seed}: `walk` stops at step {step}");
+        Trade(Call, heaps, goal);
+        foreach (var h in heaps) Assert.True(Call("close", h) == 0, "a closed heap holds memory or gives a block");
     }
 
     delegate long Calling(string name, params long[] a);
 
-    static string Walk(Calling call, nint[] heaps, int seed, int steps) {
-        var (random, h, live) = (new Random(seed), heaps[0], new List<(nint At, long Bytes, byte Mark)>());
-        var (taken, stayed, moved, bytes, peak, held) = (0, 0, 0, 0L, 0L, 0L);
-        long Size() => random.Next(100) switch { < 70 => random.Next(1, 257), < 90 => random.Next(257, 8193), < 98 => random.Next(8193, 200_000), _ => random.Next(200_000, 3 << 20) };
-        void Checked(nint at, long had, long now, byte mark, string what) {
-            Assert.True(at != 0 && at % 16 == 0, $"{what}: a block of {now} bytes lies at {at:x}");
-            foreach (var o in live) Assert.True(at + now <= o.At || o.At + o.Bytes <= at, $"{what}: a block of {now} bytes at {at:x} overlaps one of {o.Bytes} at {o.At:x}");
-            var all = new Span<byte>((void*)at, (int)now);
-            Assert.True(all[..(int)had].IndexOfAnyExcept(mark) < 0, $"{what}: {had} bytes that stay in a block of {now} are not what was written");
-            Assert.True(all[(int)had..].IndexOfAnyExcept((byte)0) < 0, $"{what}: a block of {now} bytes is not zero from byte {had} on");
-        }
-        void Free(int k, nint by) {
-            var (at, had, mark) = live[k];
-            live.RemoveAt(k);
-            Checked(at, had, had, mark, $"block {taken}: freed");
-            Assert.True(call("resize", by, at, had, 0) != 0, "a free gives null");
-            bytes -= had;
-        }
-        for (var round = 0; round < 2; round++) {
-            for (var step = 0; step < steps; step++) {
-                var mark = (byte)random.Next(1, 256);
-                if (live.Count < 50 || (live.Count < 600 && random.Next(100) < 40)) {
-                    var now = Size();
-                    var at = (nint)call("take", h, now);
-                    Checked(at, 0, now, mark, $"step {step}: taken");
-                    new Span<byte>((void*)at, (int)now).Fill(mark);
-                    live.Add((at, now, mark));
-                    (taken, bytes) = (taken + 1, bytes + now);
-                } else if (random.Next(3) == 0) {
-                    var k = random.Next(live.Count);
-                    var (at, had, was) = live[k];
-                    var now = random.Next(2) == 0 ? Size() : Math.Max(1, had + random.Next(-40, 41));
-                    live.RemoveAt(k);
-                    var to = (nint)call("resize", h, at, had, now);
-                    Checked(to, Math.Min(had, now), now, was, $"step {step}: {had} bytes made {now}");
-                    new Span<byte>((void*)to, (int)now).Fill(mark);
-                    live.Add((to, now, mark));
-                    (stayed, moved, bytes) = (stayed + (to == at ? 1 : 0), moved + (to == at ? 0 : 1), bytes + now - had);
-                } else {
-                    Free(random.Next(live.Count), round == 1 && random.Next(4) == 0 ? heaps[1] : h);  // then also through another heap, as if on another core
-                }
-                (peak, held) = (Math.Max(peak, bytes), Math.Max(held, call("held", h)));
-            }
-            while (live.Count > 0) Free(random.Next(live.Count), h);
-            // Empty, it keeps `Heaps.kept` bytes, a page of 64 KiB for each of 32 classes, and the header of a segment of each kind; trimmed, nothing.
-            Assert.True(round == 1 || call("held", h) <= (4 << 20) + (32 << 16) + (3 * 12288), $"an empty heap holds {call("held", h)} bytes");
-            Assert.True(call("grow", h, 200_000) == 200_000, "a list or a map that grows in the heap loses a number");
-            Assert.True(call("trim", h) == 0, $"a trimmed heap with no block holds {call("held", h)} bytes");
-            Assert.True(call("take", h, (1L << 46) + 1) == 0 && call("take", h, 0) != 0 && call("held", h) == 0, "too many bytes are given, or none are refused");
-        }
-        return $"{taken} blocks taken, {moved} moved, {stayed} grown or shrunk in place, {peak >> 20} MiB live and {held >> 20} MiB held at most";
-    }
-
-    static string Trade(Calling call, nint[] heaps, long goal) {
+    static void Trade(Calling call, nint[] heaps, long goal) {
         var shared = (long*)NativeMemory.AllocZeroed(66 * 8);
         var said = new long[heaps.Length];
         var threads = heaps.Select((h, core) => new Thread(() => said[core] = call("trade", h, core, heaps.Length, (nint)shared, (nint)(shared + 65), goal))).ToArray();
         foreach (var t in threads) t.Start();
         foreach (var t in threads) t.Join();
-        for (var k = 0; k < 64; k++) if (shared[k] != 0) call("resize", heaps[0], (nint)shared[k], *(long*)shared[k], 0);
+        for (var k = 0; k < 64; k++) if (shared[k] != 0) call("free", heaps[0], (nint)shared[k], *(long*)shared[k]);
         for (var core = 0; core < heaps.Length; core++) {
             Assert.True(said[core] == 0, $"core {core} met a wrong block at step {said[core]}");
-            Assert.True(call("trim", heaps[core]) == 0, $"with every block freed, the heap of core {core} still holds {call("held", heaps[core])} bytes");
+            Assert.True(call("trim", heaps[core]) == 0, $"with every block freed, the heap of core {core} still holds memory");
         }
-        return $"{heaps.Length} cores freed {goal:N0} blocks of others each, and no heap holds a byte";
     }
 }
