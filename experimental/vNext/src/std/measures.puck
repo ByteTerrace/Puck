@@ -1,0 +1,135 @@
+/// Sizes and alignments of the types of a layout, and where their parts lie (`spec/layout.md` §2 and §3). The compiler
+/// that writes a layout and the node that opens one both take them from here.
+module Measures
+import Integers
+
+/// The most bytes of a value.
+export const most: u32 = 0x7fffffff
+/// The most bytes to which a value is aligned.
+export const most_align: u32 = 16
+/// The most slots of a pool.
+export const most_slots: u32 = 1048576
+
+/// The bytes of a value, and the multiple of bytes at which one may begin.
+export struct Extent { bytes: u32 in 0..=most = 0 align: u32 in 1..=most_align = 1 }
+
+/// What a handle takes: its slot and generation, of 32 bits, and the number of the pool, of 64.
+export const handle_bytes: u32 = 16
+
+// The bytes of a number by its kind (`spec/layout.md` §4), 0 for a kind that is no number.
+const widths: [u8] = [0, 1, 1, 1, 2, 2, 4, 4, 8, 8, 8, 4, 2, 2, 4, 0, 0, 0, 0, 0, 0, 0, 16, 16, 0, 8, 0, 0, 32, 32]
+
+/// Returns the bytes of a number of `kind`, or 0 if `kind` is no number.
+export fn width(kind: u32) -> u32 in 0..=32 { return if kind < length(widths) then min(widths[kind], 32) else 0 }
+
+/// Returns what a number of `kind` takes, or `none` if `kind` is no number. One of 256 bits is four words, and aligned
+/// as they are.
+export fn number(kind: u32) -> Extent? {
+  let bytes = width(kind = kind)
+  if bytes == 0 { return none }
+  return Extent(bytes = bytes, align = if bytes > most_align then 8 else bytes)
+}
+
+/// Returns `bytes` rounded up to a multiple of `align`.
+export fn rounded(bytes: u64 in 0..=1 << 60, align: u32 in 1..=most_align) -> u64 in 0..=(1 << 60) + 15 {
+  return Integers.align_down(x = bytes + (align - 1), to = u64(align))
+}
+
+// An extent whose size is a multiple of its alignment, if a value may have as many bytes.
+fn whole(bytes: u64 in 0..=1 << 60, align: u32 in 1..=most_align) -> Extent? {
+  let all = rounded(bytes = bytes, align = align)
+  if all > most { return none }
+  return Extent(bytes = u32(all), align = align)
+}
+
+/// Returns what `lanes` numbers side by side take, or `none` for no such vector. In a block for the graphics card
+/// (`gpu`) two lanes align as one number of their size, and three as four do.
+export fn vector(lane: Extent, lanes: u32, gpu: bool) -> Extent? {
+  if lanes < 2 or lanes > 4 or lane.bytes > most_align { return none }
+  let align = if not gpu then lane.align else if lanes == 2 then 2 * lane.bytes else 4 * lane.bytes
+  if align == 0 or align > most_align { return none }
+  return Extent(bytes = lanes * lane.bytes, align = align)
+}
+
+/// Returns the bytes from one element to the next where values that take `of` stand in a row.
+export fn stride(of: Extent) -> u32 {
+  let step = rounded(bytes = of.bytes, align = of.align)
+  return wrap(u32(step))
+}
+
+/// Returns what an array of `count` elements takes, or `none` if no value has as many bytes.
+export fn array(of: Extent, count: u32) -> Extent? {
+  let bytes = u64(count) * stride(of = of)
+  if bytes > most { return none }
+  return Extent(bytes = u32(bytes), align = of.align)
+}
+
+/// Puts a member that takes `part` behind those that `into` holds, and returns the byte at which it lies, or `none` if
+/// no struct has as many bytes. Begin with an `Extent` that nothing is in yet, and end with `closed`.
+export fn place(into: &Extent, part: Extent) -> u32? {
+  let at = rounded(bytes = into.bytes, align = part.align)
+  let end = at + part.bytes
+  if end > most or at > end { return none }
+  into.bytes = u32(end)
+  into.align = max(into.align, part.align)
+  return u32(at)
+}
+
+/// Returns what a struct takes whose members `place` has put, or `none` if no value has as many bytes.
+export fn closed(members: Extent) -> Extent? { return whole(bytes = members.bytes, align = members.align) }
+
+/// What an enum takes whose variants hold values, and the byte at which such a value begins behind the tag.
+export struct Tagged { all: Extent room: u32 }
+
+/// Returns what an enum takes with a tag of one byte and variants that hold at most `held`: the bytes of the largest
+/// and the alignment of the strictest. The whole is 2, 4 or a multiple of 8 bytes, so that comparisons take words.
+export fn tagged(held: Extent) -> Tagged? {
+  let end = u64(held.align) + held.bytes      // The first multiple of the alignment behind one byte is the alignment.
+  let least: u32 in 1..=8 = if end > 4 then 8 else if end > 2 then 4 else if end > 1 then 2 else 1
+  let all = whole(bytes = end, align = max(held.align, least)) else { return none }
+  return Tagged(all = all, room = held.align)
+}
+
+/// Returns the bytes of a pool before the generations of its slots: a bit for each slot, in words of 64.
+export fn ages(slots: u32 in 0..=most_slots) -> u32 in 0..=(1 << 17) + 8 {
+  return slots / 64 * 8 + (if slots % 64 != 0 then 8 else 0)
+}
+
+/// Returns where a pool keeps its number of 64 bits, behind the generations, which are 32 bits for each slot.
+export fn numbered(slots: u32 in 0..=most_slots) -> u32 in 0..=(1 << 22) + (1 << 17) + 15 {
+  return Integers.align_down(x = ages(slots = slots) + slots * 4 + 7, to = 8)
+}
+
+/// Where the parts of a pool lie: its first slot, the bytes from one slot to the next, and what the whole takes.
+export struct Pool { first: u32 step: u32 all: Extent }
+
+/// Returns how a pool of `slots` elements that take `of` lies, or `none` for one that no layout holds. A pool whose
+/// members hold pools (`makes`) counts those it has made in a word behind its number.
+export fn pool(of: Extent, slots: u32, makes: bool) -> Pool? {
+  if slots == 0 or slots > most_slots { return none }
+  let first = rounded(bytes = numbered(slots = slots) + 8 + (if makes then 8 else 0), align = of.align)
+  let step = stride(of = of)
+  let all = whole(bytes = first + u64(slots) * step, align = max(of.align, 8)) else { return none }
+  return Pool(first = wrap(u32(first)), step = step, all = all)
+}
+
+// The table in `spec/layout.md` §2, by its rows: a vector, a struct with a hole, an enum that holds a word, and a pool.
+example {
+  let word = number(kind = 6) else { return }
+  let byte = number(kind = 2) else { return }
+  let three = vector(lane = word, lanes = 3, gpu = false) else { return }
+  three.bytes == 12 and three.align == 4
+  let shader = vector(lane = word, lanes = 3, gpu = true) else { return }
+  shader.bytes == 12 and shader.align == 16
+  let members = stack(Extent)
+  place(into = &members, part = byte) == 0
+  place(into = &members, part = word) == 4
+  place(into = &members, part = byte) == 8
+  let all = closed(members = members) else { return }
+  all.bytes == 12 and all.align == 4
+  let held = tagged(held = word) else { return }
+  held.room == 4 and held.all.bytes == 8 and held.all.align == 8
+  let people = pool(of = all, slots = 65, makes = false) else { return }
+  people.first == 16 + 65 * 4 + 4 + 8
+  people.all.bytes == 288 + 65 * 12 + 4
+}

@@ -37,7 +37,7 @@ to `max(8, a)` and round the size up to that alignment. Zero unused bytes.
 ## 3. Pools, handles, generations
 
 A [population](lang.md#populations) lies in the state as `pool<T, N>`, and the name of a member as a `handle`.
-The [layout format](../bootstrap/Formats/Layout.cs) defines `pool<T, N>` with `W = ceil(N / 64)` and slot stride `round(s, a)`.
+[`Measures`](../src/std/measures.puck) defines `pool<T, N>` with `W = ceil(N / 64)` and slot stride `round(s, a)`.
 
 | Offset | Field |
 |---|---|
@@ -266,7 +266,7 @@ The slice's `shape` has `pos` and `vel`, both `fixed64x2`, at offsets 0 and 16. 
 32 bytes aligned to 8. All defaults are zero, so there are no default runs. The 98 descriptor bytes are
 
 ```text
-50 55 43 4b 4c 41 59 01 01 00 00 00 20 00 00 00
+50 55 43 4b 4c 41 59 02 01 00 00 00 20 00 00 00
 08 00 00 00 03 00 00 00 02 00 00 00 00 00 00 00
 0a 00 00 00 10 00 00 00 00 00 00 00 02 00 00 00
 12 00 00 00 02 00 00 00 03 00 70 6f 73 03 00 70
