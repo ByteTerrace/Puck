@@ -1690,6 +1690,24 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
       inner,
     )
   }
+  let is_less = c.kind(inner) == .Unary and c.word(inner, 0) == "-"
+  if is_less or (c.kind(inner) == .Invoke and c.built_in(inner).does == .absolute) {
+    let of = if is_less then c.part(inner, 0) else argument(&c, inner, 0)
+    let from = c.draft.here()
+    let a = expression(&c, of, Checking.Want(type = want.type, kind = want.kind))
+    if not c.goes_on() { return a }
+    if Numbers.is_bare(a) or not a.kind.is_integer() { return never(&c, .sat_of_other_values, node) }
+    let zero = c.number(a.kind, 0, from)
+    if not a.kind.is_signed() {
+      return if is_less then Numbers.extreme(&c, .least, a, zero, node) else never(&c, .signed_number, node)
+    }
+    // The least number has no opposite, so the one above it stands for it.
+    let full = Bounds.full(a.kind)
+    let even = if c.range(a).low > full.low then a
+        else Numbers.extreme(&c, .greatest, a, c.number(a.kind, sat(0 - full.high), c.draft.here()), node)
+    return if is_less then Numbers.operate(&c, .subtract, zero, even, Checking.Want(), node)
+        else Numbers.absolute(&c, even, node)
+  }
   if c.kind(inner) == .Invoke {
     let kind = c.kind_named(inner)
     if kind != .none { return conversion(&c, argument(&c, inner, 0), kind, .saturate, node) }
@@ -1784,6 +1802,11 @@ positional fn wrapped(c: &Checking.Checking, node: u32, place: Kinds.Kind, at: u
     return cutting(&c, node, Checking.Want(mode = .wrap, several = true))
   }
   if own.kind == .ptr { return Numbers.converted(&c, strict(&c, node, Checking.Want()), place, .proved, at) }
+  if own.gives == .parts and c.row(own.type).is.form == .choice {
+    // The number of a variant is there without anything being lost.
+    let number = Enums.number(&c, strict(&c, node, Checking.Want(several = true)), at)
+    return if place == .none then number else cut(&c, number, place)
+  }
   if not own.kind.is_integer() { return never(&c, .wrap_of_fixed_point_numbers, at) }
   if place == .none or place == own.kind { return low(&c, node, own.kind) }
   if own.kind.bytes() < place.bytes() { return low(&c, node, place) }
