@@ -4,6 +4,7 @@
 module Faces
 import Bounds
 import Checking
+import Integers
 import Interfaces
 import Kinds
 import Lists
@@ -144,47 +145,83 @@ positional fn comes_before(a: [u8], b: [u8]) -> bool {
 positional fn constant(c: &Checking.Checking, f: &Face, one: Checking.Constant) -> Interfaces.Constant {
   let name = c.names.text(one.name)
   let found = one.found
-  if one.type.type == 0 and found.gives != .number {
+  if one.type.type == 0 {
     return Interfaces.Constant(name = name, type = exact(&c, &f, one), lanes = [])
   }
-  let lanes: &[Interfaces.Lane] = c.kept.many(1)
-  if let to = &lanes[0] {
-    let bits = Bounds.bits(found.kind, found.range.low)
-    to = Interfaces.Lane(low = wrap(u64(bits)), high = wrap(u64(bits >> 64)))
-  }
-  return Interfaces.Constant(
-    name = name,
-    type = type(&c, &f, if one.type.type != 0 then one.type.type else found.type),
-    lanes = lanes,
-  )
+  let start = if one.start != 0 then one.start else Records.constant(&c, found)
+  return Interfaces.Constant(name = name, type = type(&c, &f, one.type.type), lanes = lanes(&c, start))
 }
 
-// The type of a constant without one, which says its number in digits, over 1, and how the source has it.
+// The numbers in the run [start].
+positional fn lanes(c: &Checking.Checking, start: u32) -> [Interfaces.Lane] {
+  let bytes = c.text(start)
+  let all: &[Interfaces.Lane] = c.kept.many(length(bytes) / 16)
+  for nth in 0..length(all) {
+    let one = bytes[16 * nth..16 * nth + 16] else { break }
+    all[nth] = Interfaces.Lane(low = load(u64, one[0..8]), high = load(u64, one[8..16]))
+  }
+  return all
+}
+
+// The number that a constant without a type is, in lowest terms.
+struct Ratio { over: i256 = 0 under: u128 = 1 is_long: bool = false }
+
+positional fn ratio(c: &Checking.Checking, one: Checking.Constant) -> Ratio {
+  if one.found.gives != .fraction { return Ratio(over = one.found.range.low) }
+  var over: u128 = 0
+  var under: u128 = 1
+  var places: u32 = 0
+  var is_behind = false
+  let digits = c.text(one.found.digits)
+  if length(digits) > 38 { c.stop("numbers of more than 128 bits", one.node) }
+  for byte in digits {
+    if byte == '.' {
+      is_behind = true
+    } else if byte != '_' {
+      over = sat(sat(over * 10) + wrap(u128(byte) - '0'))
+      if is_behind {
+        under = sat(under * 10)
+        wrap(places += 1)
+      }
+    }
+  }
+  let both = max(Integers.gcd(a = over, b = under), 1)
+  let number = i256(over / both)
+  return Ratio(over = if one.found.range.low < 0 then -number else number, under = under / both, is_long = places > 9)
+}
+
+// The type of a constant without one, which says its number in digits, and how the source has it.
 positional fn exact(c: &Checking.Checking, f: &Face, one: Checking.Constant) -> u32 {
   let value = c.tree.node(c.part(one.node, 0))
   let first = c.tree.tokens.token(value.first).start
   let end = c.tree.tokens.token(wrap(value.end - 1)).end
-  let own = Types.Type(
+  let is_whole = one.found.gives != .fraction
+  let own = ratio(&c, one)
+  let row = Types.Type(
     form = .exact,
-    marks = .whole,
-    low = c.limit(one.found.range.low),
+    marks = if is_whole then .whole else .none,
+    low = c.limit(own.over),
+    high = c.limit(own.under),
     name = c.run(c.tree.tokens.source[first..max(first, end)] else ""),
   )
-  let at = c.entered(own)
+  let at = c.entered(row)
   if let known = place(&f, at) { return known }
-  let line = stack(Texts.Writer)
-  line.to = c.kept.many(80)
-  let number = one.found.range.low
-  let kind: Kinds.Kind = if number < 0 then .i128 else .u128
-  if not Bounds.exactly(number).within(Bounds.full(kind)) { c.stop("numbers of more than 128 bits", one.node) }
-  Literals.write(w = &line, bits = Bounds.bits(kind, number), kind = kind)
   let made = stack(Interfaces.Type)
   made.form = .exact
-  made.name = "1"
-  made.home = line.written() else ""
-  made.marks = 1
-  made.low = c.text(own.name)
+  made.name = digits(&c, own.under, one.node)
+  made.home = digits(&c, own.over, one.node)
+  made.marks = if is_whole then 1 else if own.is_long then 2 else 0
+  made.low = c.text(row.name)
   return put(&c, &f, made, at)
+}
+
+positional fn digits(c: &Checking.Checking, number: i256, node: u32) -> [u8] {
+  let line = stack(Texts.Writer)
+  line.to = c.kept.many(80)
+  let kind: Kinds.Kind = if number < 0 then .i128 else .u128
+  if not Bounds.exactly(number).within(Bounds.full(kind)) { c.stop("numbers of more than 128 bits", node) }
+  Literals.write(w = &line, bits = Bounds.bits(kind, number), kind = kind)
+  return line.written() else ""
 }
 
 // ---- Types
@@ -220,7 +257,7 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
       made.high = c.text(row.is.high)[0..row.is.kind.bytes()] else ""
     }
   } else if row.is.form == .record {
-    made.home = f.it.module
+    made.home = if c.text(row.is.home) == "" then f.it.module else c.text(row.is.home)
     made.name = c.text(row.is.name)
     made.members = members(&c, &f, of)
     made.form = if any(for one in made.members where one.begins != 0) then .begun else .record
@@ -235,17 +272,11 @@ positional fn members(c: &Checking.Checking, f: &Face, of: u32) -> [Interfaces.M
   let parts = c.members(of)
   let all: &[Interfaces.Member] = c.kept.many(length(parts))
   for k in 0..min(length(all), length(parts)) {
-    let start = c.text(parts[k].start)
-    let lanes: &[Interfaces.Lane] = c.kept.many(length(start) / 16)
-    for nth in 0..length(lanes) {
-      let bits = start[16 * nth..16 * nth + 16] else { break }
-      lanes[nth] = Interfaces.Lane(low = load(u64, bits[0..8]), high = load(u64, bits[8..16]))
-    }
     all[k] = Interfaces.Member(
       name = c.text(parts[k].name),
       type = type(&c, &f, parts[k].type),
-      begins = if start == "" then 0 else 1,
-      lanes = lanes,
+      begins = if parts[k].start == 0 then 0 else 1,
+      lanes = lanes(&c, parts[k].start),
     )
   }
   return all

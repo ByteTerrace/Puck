@@ -8,6 +8,7 @@ import Draft
 import Edited
 import Fixed
 import Grammar
+import Imports
 import Kinds
 import Learned
 import Numbers
@@ -26,7 +27,15 @@ const nowhere: u32 = Pir.nowhere
 export positional fn expression(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
   let found = nested(&c, node, want) else never(&c, "expressions that are nested too deeply", node)
-  return if found.gives == .parts and not want.several then never(&c, "structs where numbers stand", node) else found
+  if found.gives == .parts and not want.several { return never(&c, "structs where numbers stand", node) }
+  if Records.place(&c, ungrouped(&c, node)).locals.count == 0 { shades(&c, found.type) }
+  return found
+}
+
+// Notes for the function that is checked if no shader has some number of [type].
+positional fn shades(c: &Checking.Checking, type: u32) {
+  let own = c.functions.get(c.function) else { return }
+  if own.outside == "" { Records.shades(&c, c.function, type) }
 }
 
 // What stands for an expression that the checker cannot do yet, or that is none.
@@ -68,7 +77,6 @@ const later: [Later] = [
   Later(kind = .Dotted, what = "enums"),
   Later(kind = .Enum, what = "enums"),
   Later(kind = .Match, what = "enums"),
-  Later(kind = .Import, what = "imports"),
   Later(kind = .Takes, what = "imports"),
   Later(kind = .Interface, what = "behaviours"),
   Later(kind = .Raw, what = "raw modules"),
@@ -112,8 +120,10 @@ positional fn literal(c: &Checking.Checking, node: u32) -> Checking.Found {
     if byte == '_' { continue }
     if byte == '.' {
       // Its range is that of its sign.
-      let bare = Checking.Found(gives = .fraction, fresh = true, after = after, node = node, range = Bounds.exactly(1))
-      let own: Kinds.Kind = Kinds.named(text = text[number_end(text)..length(text)]) else .none
+      let end = number_end(text)
+      let run = c.run(text[0..end])
+      let bare = Checking.Found(gives = .fraction, fresh = true, after = after, digits = run, range = Bounds.exactly(1))
+      let own: Kinds.Kind = Kinds.named(text = text[end..length(text)]) else .none
       return if own == .none then bare else Numbers.settled(&c, bare, own, node)
     }
     let digit = if byte >= 'a' then byte - 'a' + 10 else if byte >= 'A' then byte - 'A' + 10 else i256(byte) - '0'
@@ -134,8 +144,7 @@ positional fn number_end(text: [u8]) -> u32 where result <= length(text) {
 }
 
 positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
-  let text = c.word(node, 0)
-  let what = c.meaning(c.name(text))
+  let what = c.meant(node)
   let after = c.draft.here()
   if what.means == .local {
     let local = c.locals.get(what.at) else { return Checking.Found() }
@@ -158,8 +167,10 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   if what.means == .constant {
     var found = constant(&c, what.at)
     found.after = after
-    return found
+    return if found.gives == .parts and c.function != nowhere then Records.held(&c, found) else found
   }
+  if what.means == .later { return never(&c, c.names.text(what.at), node) }
+  let text = c.word(node, 0)
   if text == "true" or text == "false" { return c.number(.bool, if text == "true" then 1 else 0, after) }
   return never(&c, "names of other things", node)
 }
@@ -176,9 +187,10 @@ positional fn deferred(
   return never(&c, "not proved: a sum in its type", node)
 }
 
-/// The number that the constant [at] is, which is worked out when somebody first asks.
+/// What the constant [at] is, which is worked out when somebody first asks.
 export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found {
   let it = c.constants.get(at) else { return Checking.Found() }
+  if it.start != 0 { return Records.begun(&c, Types.Part(type = it.type.type, start = it.start)) }
   if it.is_worked { return it.found }
   let value = c.part(it.node, if c.count(it.node) > 1 then 1 else 0)
   var found = Checking.Found()
@@ -190,10 +202,14 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
     found = expression(&c, value, Checking.Want())
   }
   if found.gives == .value { return never(&c, "constants that have to be worked out", value) }
-  if found.gives == .parts { return never(&c, "constants of several numbers", value) }
   found.fresh = true
   if c.count(it.node) > 1 { found.is_formula = false }
   let row = &c.constants.items[at] else { return found }
+  if type.type == 0 and not Numbers.is_bare(found) { type = Checking.Said(type = found.type, kind = found.kind) }
+  if found.gives == .parts {
+    row.start = Records.constant(&c, found)
+    if row.start == 0 { return never(&c, "constants that have to be worked out", value) }
+  }
   row.found = found
   row.type = type
   row.is_worked = true
@@ -218,7 +234,11 @@ export positional fn said(c: &Checking.Checking, node: u32) -> Checking.Said {
   }
   let whole = c.tree.node(named)
   let kind: Kinds.Kind = Kinds.named(text = c.word(named, 0)) else .none
-  let what = c.meaning(c.name(c.word(named, 0)))
+  let what = c.meant(named)
+  if what.means == .later {
+    c.stop(c.names.text(what.at), node)
+    return Checking.Said()
+  }
   if what.means == .type and whole.next == named + 1 and not ranged {
     let type = (c.structs.get(what.at) else Checking.Struct()).type
     if type == 0 { c.stop("not proved: a struct that does not hold itself", node) }
@@ -631,13 +651,16 @@ const built_in: [Called] = [
 
 positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   let callee = c.part(node, 0)
-  if c.kind(callee) != .Name { return never(&c, "functions of other modules and members", node) }
+  let is_name = c.kind(callee) == .Name
+  if not is_name and c.kind(callee) != .Select { return never(&c, "calls of other things", node) }
   let text = c.word(callee, 0)
-  let what = c.called(c.name(text))
-  if what.means == .function { return call(&c, what.at, node) }
+  let what = if is_name then c.called(c.name(text)) else c.meant(callee)
+  if what.means == .function { return call(&c, what.at, nowhere, node) }
+  if what.means == .later { return never(&c, c.names.text(what.at), node) }
   if what.means == .type {
     return made(&c, (c.structs.get(what.at) else Checking.Struct()).type, c.part(node, 1), true, node)
   }
+  if not is_name { return led(&c, callee, node) }
   let kind: Kinds.Kind = Kinds.named(text = text) else .none
   let first = argument(&c, node, 0)
   if kind != .none { return conversion(&c, first, kind, .proved, node) }
@@ -797,7 +820,7 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
     let own = Checking.Want(type = want.type, kind = want.kind)
     let one = expression(&c, c.part(inner, 0), own)
     let two = expression(&c, c.part(inner, 1), beside(own, one))
-    if Numbers.is_bare(one) and Numbers.is_bare(two) { return never(&c, "`sat` of numbers without a type", node) }
+    if is_untyped(&c, inner) { return never(&c, "not proved: a type of what `sat` holds", node) }
     return operated(&c, op, one, two, Checking.Want(type = want.type, kind = want.kind, mode = .saturate), inner)
   }
   if c.kind(inner) == .Invoke {
@@ -805,6 +828,38 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
     if kind != .none { return conversion(&c, argument(&c, inner, 0), kind, .saturate, node) }
   }
   return never(&c, "`sat` of other values", node)
+}
+
+// Whether no part of [node] has a type of its own: `(if x > 0 then 1 else 2) + most`, after `const most = 3`.
+positional fn is_untyped(c: &Checking.Checking, node: u32) -> bool {
+  let end = c.tree.node(node).next
+  var at = node
+  while at < end bound nowhere {
+    let kind = c.kind(at)
+    let text = c.word(at, 0)
+    let next = c.tree.node(at).next
+    // What a choice asks says nothing of what it gives.
+    if kind == .Conditional {
+      at = c.tree.node(wrap(at + 1)).next
+      continue
+    }
+    if kind == .Number and number_end(text) < length(text) and text[0] != '\'' { return false }
+    if kind == .Name or kind == .Select {
+      let what = c.meant(at)
+      let is_bare = what.means == .constant and Numbers.is_bare(constant(&c, what.at))
+      let is_known = text == "min"
+          or text == "max"
+          or text == "abs"
+          or text == "clamp"
+          or text == "wrap"
+          or text == "sat"
+      if not is_bare and not is_known { return false }
+      at = next
+    } else {
+      wrap(at += 1)
+    }
+  }
+  return true
 }
 
 /// [node], or what stands in its parentheses.
@@ -915,28 +970,65 @@ positional fn nested_low(
   return cut(&c, cutting(&c, node, Checking.Want(exact = true)), kind)
 }
 
-// A call of the function [at] of this module.
-positional fn call(c: &Checking.Checking, at: u32, node: u32) -> Checking.Found {
+// `x.f(...)`, which calls the `f` of the module that declares the type of `x` and hands it `x` first.
+positional fn led(c: &Checking.Checking, callee: u32, node: u32) -> Checking.Found {
+  let x = c.part(callee, 0)
+  if c.meant(x).means == .module { return never(&c, "not proved: a function that the module shows", node) }
+  let type = Records.place(&c, x).type.type
+  if c.row(type).is.form != .record { return never(&c, "functions behind other values", node) }
+  let name = Records.selected(&c, callee)
+  let home = c.text(c.row(type).is.home)
+  let what = c.called(if home == "" then c.name(name) else Imports.under(&c, home, name))
+  if what.means == .later { return never(&c, c.names.text(what.at), node) }
+  let to = c.functions.get(what.at) else Checking.Function(outside = "")
+  let takes = (c.params.get(to.params.at) else Checking.Param()).type.type
+  let is_right = what.means == .function and to.params.count > 0 and c.row(takes).same == c.row(type).same
+  if not is_right or Records.member(&c, type, name) != none {
+    return never(&c, "not proved: a function that takes the value before the point", node)
+  }
+  return call(&c, what.at, x, node)
+}
+
+// Whether the argument [one], which stands alone and has no name, looks as if a `=` were missing behind that of [name].
+positional fn lacks_sign(c: &Checking.Checking, one: u32, name: [u8]) -> bool {
+  let first = c.tree.node(one).first
+  if c.tree.node(one).end <= first + 1 or c.tree.tokens.text(first) != name { return false }
+  let next = c.tree.tokens.text(first + 1)
+  if next == "=" { return true }
+  let is_apart = c.tree.tokens.token(first).end != c.tree.tokens.token(first + 1).start
+  let is_close = c.tree.tokens.token(first + 1).end == c.tree.tokens.token(first + 2).start
+  let begins = next == "(" or next == "[" or next == "."
+  return is_apart and (begins or (is_close and (next == "-" or next == "&" or next == "~")))
+}
+
+// A call of the function [at], which is given the value [x] first where one stands before the point.
+positional fn call(c: &Checking.Checking, at: u32, x: u32, node: u32) -> Checking.Found {
   let to = c.functions.get(at) else { return Checking.Found() }
   let all = c.part(node, 1)
+  let led: u32 = if x == nowhere then 0 else 1
+  let is_alone = x != nowhere and c.count(all) == 1
   if c.function == nowhere { return never(&c, "constants that have to be worked out", node) }
-  if c.count(all) != to.params.count { return never(&c, "calls with other arguments", node) }
+  if sat(c.count(all) + led) != to.params.count { return never(&c, "calls with other arguments", node) }
   let from = c.args.count
   let outer = c.cuts
   c.cuts = false
   for nth in 0..to.params.count {
     let param = c.params.get(wrap(to.params.at + nth)) else { break }
-    let one = c.part(all, nth)
-    let named: [u8] = if c.tree.own_token(one) == none then "" else c.word(one, 0)
-    if named != (if to.is_positional then "" else c.names.text(param.name)) {
+    let is_first = nth < led
+    let one = if is_first then node else c.part(all, sat(nth - led))
+    let value = if is_first then x else c.part(one, 0)
+    let named: [u8] = if is_first or c.tree.own_token(one) == none then "" else c.word(one, 0)
+    let name = if is_first or to.is_positional then "" else c.names.text(param.name)
+    if named != name and (named != "" or not is_alone or lacks_sign(&c, value, name)) {
       return never(&c, "not proved: a name for each argument", one)
     }
-    let found = fitted(&c, c.part(one, 0), param.type)
+    let found = fitted(&c, value, param.type)
     if not c.goes_on() { return found }
     let _ = Records.values(&c, found, param.type.kind != .none)
   }
   c.cuts = outer
   c.kept.push(&c.calls, at)
+  Imports.use(&c, at)
   let reads = Checking.args_of(&c, from, c.args.count)
   let row = Pir.Step(op = .call, symbol = c.symbol(to.name))
   let results = Records.fresh(&c, to.gives, c.labels.r, false)
@@ -984,9 +1076,18 @@ positional fn made(c: &Checking.Checking, type: u32, all: u32, argued: bool, nod
 // A member of what stands before the point.
 positional fn selected(c: &Checking.Checking, node: u32) -> Checking.Found {
   let base = c.part(node, 0)
-  let what = if c.kind(base) == .Name then c.meaning(c.name(c.word(base, 0))) else Checking.Meaning(means = .local)
-  if what.means != .local { return never(&c, "names of other modules", node) }
-  let found = strict(&c, base, Checking.Want(several = true))
+  if c.meant(node).means != .nothing { return named(&c, node, Checking.Want()) }
+  let what = c.meant(base).means
+  if what == .module { return never(&c, "not proved: a name that the module shows", node) }
+  // The code has its number, and the proofs only know what the member may be.
+  if what == .constant and c.function != nowhere { return never(&c, "members of constants", node) }
+  // It is no value by itself.
+  let outer = c.cuts
+  c.cuts = false
+  let found = nested(&c, base, Checking.Want(several = true)) else {
+    return never(&c, "expressions that are nested too deeply", node)
+  }
+  c.cuts = outer
   if found.gives != .parts or not c.goes_on() { return never(&c, "members of other values", node) }
   let own = Records.member(&c, found.type, Records.selected(&c, node)) else {
     return never(&c, "not proved: a member that there is", node)
@@ -1008,8 +1109,9 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
     if not c.goes_on() or (found.gives == .parts and Records.are_alike(&c, found, to.type)) { return found }
     return never(&c, "not proved: a value of the type of its place", node)
   }
-  let want = Checking.Want(type = to.type, kind = to.kind, exact = to.kind.is_integer())
-  return Numbers.placed(&c, expression(&c, node, want), to, node)
+  let found = expression(&c, node, Checking.Want(type = to.type, kind = to.kind, exact = to.kind.is_integer()))
+  if Numbers.is_bare(found) { shades(&c, to.type) }
+  return Numbers.placed(&c, found, to, node)
 }
 
 // ---- Text

@@ -33,7 +33,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   // Those that are named in it come first.
   for node in own.node..max(own.node, c.tree.node(own.node).next) {
     if c.kind(node) != .NamedType { continue }
-    let what = c.meaning(c.name(c.word(node, 0)))
+    let what = c.meant(node)
     if what.means == .type { known(&c, what.at) }
   }
   let parts: &[Types.Part] = c.kept.many(c.count(own.node))
@@ -46,6 +46,8 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     part = c.after(own.node, part)
   }
   if length(parts) == 0 { c.stop("structs without members", own.node) }
+  // `Pair(p)` would be a `Pair` at the address `p`.
+  if length(parts) == 1 and own.is_positional { c.stop("not proved: a struct with two members", own.node) }
   let types = &c.types[0] else { return }
   row.type = c.entered(Types.Type(
     form = .record,
@@ -70,7 +72,9 @@ positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
 /// Stops the checker if others are shown [type] at [node] and it holds a struct that only this module can name.
 export positional fn shown(c: &Checking.Checking, type: u32, node: u32) {
   for one in c.structs.used() {
-    if not one.is_exported and holds(&c, type, one.type) { c.stop("not proved: a type that others can name", node) }
+    if one.node != 0 and not one.is_exported and holds(&c, type, one.type) {
+      c.stop("not proved: a type that others can name", node)
+    }
   }
 }
 

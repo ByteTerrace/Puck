@@ -6,7 +6,8 @@ namespace Puck.Laws;
 
 /// <summary>
 /// front/checked: the checker written in Puck (<c>src/compiler/checker.puck</c>) gives the PIR and the interface that the one in C# gives, byte for byte, for each module
-/// that it takes. It takes none that the other refuses. What stopped it for all others is counted by reason.
+/// that it takes. It is given the interfaces of all modules that this one hangs on, as the one in C# makes them. It takes none that the other refuses. What stopped it for
+/// all others is counted by reason.
 /// </summary>
 static class CheckedLaws {
     static readonly string[] Folders = ["src", "worlds", "cases"];
@@ -15,6 +16,12 @@ static class CheckedLaws {
         var files = Folders.SelectMany(f => Directory.EnumerateFiles(Path.Combine(Paths.Root, f), "*.puck", SearchOption.AllDirectories)).Order(StringComparer.Ordinal).ToList();
         var (stops, wrong) = (new ConcurrentBag<(string Folder, string Why, string At)>(), new ConcurrentBag<string>());
         var (taken, functions) = (new ConcurrentBag<string>(), 0);
+        static Compiled Of(IReadOnlyList<string> found) {
+            var root = Files.Root(found);
+            return new Session { Uncoded = true }.Check([.. found.Select(f => Files.Read(root, f))]);
+        }
+        // Most modules import only these, which are checked once for all.
+        var standard = new Lazy<Compiled>(() => Of([.. files.Where(f => Path.GetRelativePath(Paths.Root, f).Split(Path.DirectorySeparatorChar) is ["src", not ("stub" or "selector"), ..])]));
         Parallel.ForEach(files, file => {
             var source = Files.Read(Paths.Root, file);
             var folder = source.Path.Replace('\\', '/').Split('/') is [var a, var b, _, ..] ? $"{a}/{b}" : "cases";
@@ -22,17 +29,19 @@ static class CheckedLaws {
             using var tree = Front.Parse(source, said);
             // What the parser refuses never gets to a checker.
             if (said.All.Count > 0) return;
-            var (pir, face, why, at) = Front.Checked(tree);
+            Compiled? all = null;
+            Compiled All() => all ??= folder.StartsWith("src/", StringComparison.Ordinal) ? standard.Value : Of(Files.Find([file]));
+            var name = tree.Root.Nodes is [var module, ..] ? Checker.NameOf(module, 1) : null;
+            var imports = tree.Root.Nodes is [var it, ..] ? Checker.ImportsOf(it).Select(i => i.Name).ToList() : [];
+            var others = imports.Count == 0 ? [] : (imports.All(standard.Value.Modules.ContainsKey) ? standard.Value : All()).Modules.Values.Select(m => m.Interface).Where(i => i.Module != name).ToList();
+            var (pir, face, why, at) = Front.Checked(tree, others);
             if (why is not null) {
                 stops.Add((folder, why, $"{source.Path}:{source.Position(Math.Min(at, source.Text.Length)).Line}"));
                 return;
             }
             taken.Add(folder);
-            var found = Files.Find([file]);
-            var root = Files.Root(found);
-            var all = new Session { Uncoded = true }.Check([.. found.Select(f => Files.Read(root, f))]);
-            if (!all.Succeeded || all.Modules.Values.SingleOrDefault(m => m.Source!.Path == Path.GetRelativePath(root, file).Replace('\\', '/')) is not { } other) {
-                wrong.Add($"{source.Path}: the checker in Puck takes a module that is refused:\n{string.Join('\n', all.Diagnostics)}\n{pir}");
+            if (!All().Succeeded || All().Modules.GetValueOrDefault(name!) is not { } other) {
+                wrong.Add($"{source.Path}: the checker in Puck takes a module that is refused:\n{string.Join('\n', all!.Diagnostics)}\n{pir}");
                 return;
             }
             var unpassed = Lowering.Unpassed(other.Symbol!);

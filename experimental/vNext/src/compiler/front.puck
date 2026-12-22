@@ -10,6 +10,7 @@ raw module Front
 import Arenas
 import Assembler
 import Checker
+import Checking
 import Composer
 import Cycles
 import Deposits
@@ -102,15 +103,22 @@ export struct Checked {
 }
 
 /// Has the checker written in Puck check [file], which was read with its tree and has no mistakes, with [types], the
-/// one table that [types] made. Returns the address of what [close] ends, or null if the system gives no memory.
-export fn check(file: &Files.File, types: &[Types.Table], to: &Checked, by: &Pages.System) -> ptr {
+/// one table that [types] made, and [shown], what other modules show. Returns the address of what [close] ends, or null
+/// if the system gives no memory.
+export fn check(
+  file: &Files.File,
+  types: &[Types.Table],
+  shown: [Checking.Shown],
+  to: &Checked,
+  by: &Pages.System,
+) -> ptr {
   let place = Arenas.root(by = &by, most = most_tally, bytes = size(Checker.Checked))
   if u64(place) == 0 { return null }
   let made = &view_from_pointer(&[Checker.Checked], place, 1)[0]
   let c = &made.checking
   let m = &c.module
   let told = stack(Texts.Writer)
-  var is_done = Checker.check(of = &made, tree = &file.tree, types = &types, by = &by)
+  var is_done = Checker.check(of = &made, tree = &file.tree, types = &types, shown = shown, by = &by)
   if is_done and length(made.why) == 0 {
     // A step takes one line, with a name and a number for each value.
     let rows = u64(m.steps.count) + m.operands.count + m.values.count + m.functions.count
