@@ -132,6 +132,39 @@ export positional fn tie(c: &Checking.Checking, from: u32, call: u32, changed: P
   }
 }
 
+/// Puts the call of the function [at] in [node], which gets the [Checking.Checking.args] from [from] on and the types
+/// that the run [with] lists for those it leaves open, and returns what it gives. If blocks go along, [handed] is where
+/// they begin in what is handed over, and [changed] says the variables that they assign to.
+export positional fn call(
+  c: &Checking.Checking,
+  at: u32,
+  from: u32,
+  with: u32,
+  handed: u32,
+  changed: Pir.Span,
+  node: u32,
+) -> Checking.Found {
+  let to = c.functions.get(at) else { return Checking.Found() }
+  c.kept.push(&c.calls, at)
+  Opens.compares(&c, at, with, node)
+  Imports.use(&c, at)
+  carry(&c, changed)
+  let reads = Checking.args_of(&c, from, c.args.count)
+  let gives = if with == 0 then to.gives else Records.said(&c, Opens.closed(&c, to.gives.type, with))
+  if not c.goes_on() { return Checking.Found() }
+  var extra = if with == 0 then Pir.Span() else Opens.fillers(&c, with)
+  if handed != nowhere { extra = fill(&c, handed, extra) }
+  let row = Pir.Step(op = .call, symbol = c.symbol(to.name), extra = extra, carried = changed.count)
+  let results = Records.fresh(&c, gives, c.labels.r, false)
+  renew(&c, changed)
+  let all_made = Checking.args_of(&c, results.at, c.args.count)
+  let made = all_made[0..results.count] else all_made
+  let step = c.draft.code.append(row, reads, all_made, c.draft.region)
+  if handed != nowhere { tie(&c, handed, step, changed) }
+  c.args.count = min(c.args.count, from)
+  return if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, gives, made, step)
+}
+
 // ---- The blocks
 
 /// Makes a row for the one at [nth] of those that are handed over, and returns its number in

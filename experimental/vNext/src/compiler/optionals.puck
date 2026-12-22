@@ -5,6 +5,8 @@
 ///     fn find(a: u32) -> u32? { if a > 3 { return a } return none }
 ///     fn half(a: u32) -> u32 { return (find(a) else 8) / 2 }
 ///
+/// A view that may be none has no truth value: its length says it ([Records.is_by_length]).
+///
 /// Optional values that are kept, in a variable or a member, are words instead ([Payloads]).
 module Optionals
 import Bounds
@@ -49,6 +51,11 @@ export positional fn opened(c: &Checking.Checking, found: Checking.Found) -> Ope
   // The variable that holds it begins with zeros.
   for nth in 0..=last { Records.zero(&c, Records.leaf(&c, found, nth)) }
   let after = c.draft.here()
+  let is_long = Records.is_by_length(&c, found.type)
+  if is_long {
+    let most = Records.most_elements(&c, c.row(c.row(found.type).is.of).is.of)
+    c.draft.set_range(c.args.get(wrap(values.at + last)) else nowhere, Bounds.between(0, most))
+  }
   let from = c.parts.count
   for nth in 0..=last {
     let was = Records.leaf(&c, found, nth)
@@ -56,8 +63,18 @@ export positional fn opened(c: &Checking.Checking, found: Checking.Found) -> Ope
   }
   c.args.count = min(c.args.count, values.at)
   let own = Records.made(&c, found.type, from)
-  let of = Records.Member(type = inner(&c, found.type), leaves = Pir.Span(at = 0, count = last))
-  return Opened(there = Records.leaf(&c, own, last), value = Records.part(&c, own, of), whole = own)
+  let count = if is_long then sat(last + 1) else last
+  let of = Records.Member(type = inner(&c, found.type), leaves = Pir.Span(at = 0, count = count))
+  let flag = Records.leaf(&c, own, last)
+  return Opened(there = if is_long then is_there(&c, flag) else flag, value = Records.part(&c, own, of), whole = own)
+}
+
+// Whether [count] is the length of a view, and not what says that there is none.
+positional fn is_there(c: &Checking.Checking, count: Checking.Found) -> Checking.Found {
+  let what = Operators.Made(op = .unequal, range = Bounds.full(.bool), early = true)
+  let there = Operators.work(&c, what, count, c.number(.u64, greatest(u64), c.draft.here()))
+  c.learned.ask(&c.draft, there.value, .unequal, nowhere, nowhere)
+  return there
 }
 
 /// [found] as something that only its own code may work out, since the variables for what was [opened] stand there.
@@ -100,7 +117,7 @@ export positional fn stored(c: &Checking.Checking, found: Checking.Found) -> Che
 export positional fn some(c: &Checking.Checking, type: u32, found: Checking.Found) -> Checking.Found {
   let from = c.parts.count
   Records.add(&c, found)
-  c.kept.push(&c.parts, c.number(.bool, 1, c.draft.here()))
+  if not Records.is_by_length(&c, type) { c.kept.push(&c.parts, c.number(.bool, 1, c.draft.here())) }
   return Records.made(&c, type, from)
 }
 
@@ -109,7 +126,9 @@ export positional fn nothing(c: &Checking.Checking, type: u32) -> Checking.Found
   let all = Records.leaves(&c, type)
   let from = c.parts.count
   for nth in 0..all.count {
-    c.kept.push(&c.parts, Records.blank(&c, c.numbers.get(wrap(all.at + nth)) else Checking.Said()))
+    let of = c.numbers.get(wrap(all.at + nth)) else Checking.Said()
+    let says = of.kind == .u64 and Records.is_by_length(&c, type)
+    c.kept.push(&c.parts, if says then c.number(.u64, greatest(u64), c.draft.here()) else Records.blank(&c, of))
   }
   return Records.made(&c, type, from)
 }
@@ -126,7 +145,7 @@ export positional fn choice(
   spare: u32,
   answers: Pir.Answers,
 ) -> Checking.Found {
-  if spare == 0 or not Records.is_early(&c, a) or not Records.is_early(&c, b) {
+  if spare == 0 or Records.is_by_length(&c, a.type) or not Records.is_early(&c, a) or not Records.is_early(&c, b) {
     return Records.choice(&c, ask, a, b, yes, no, answers)
   }
   let last = sat(Records.count(a) - 1)

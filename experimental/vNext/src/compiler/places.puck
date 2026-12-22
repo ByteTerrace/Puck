@@ -30,6 +30,7 @@ export struct Seen {
   length: Checking.Found = Checking.Found()
   of: u32 = 0
   is_kept: bool = false  /// Whether code had to run for it first.
+  is_sized: bool = false  /// Whether its type says how many there are.
 }
 
 // ---- Views
@@ -38,12 +39,14 @@ export struct Seen {
 export positional fn seen(c: &Checking.Checking, found: Checking.Found) -> Seen {
   let row = c.row(found.type).is
   if found.gives == .place and row.form == .array {
-    return Seen(at = found, length = c.number(.u64, row.count, found.after), of = row.of)
+    return Seen(at = found, length = c.number(.u64, row.count, found.after), of = row.of, is_sized = true)
   }
   if found.gives != .parts or row.form != .view { return Seen() }
   var at = Records.leaf(&c, found, 0)
   at.writes = row.marks & .writes != .none
-  if row.marks & .sized != .none { return Seen(at = at, length = c.number(.u64, row.count, found.after), of = row.of) }
+  if row.marks & .sized != .none {
+    return Seen(at = at, length = c.number(.u64, row.count, found.after), of = row.of, is_sized = true)
+  }
   return Seen(at = at, length = Records.leaf(&c, found, 1), of = row.of)
 }
 
@@ -335,9 +338,25 @@ positional fn spot(c: &Checking.Checking, at: Checking.Found) -> Learned.Spot {
   return own
 }
 
-/// What lies at [at], whose own code stands behind the mark [from]. That goes if nothing has to be read.
-export positional fn read(c: &Checking.Checking, at: Checking.Found, from: u32) -> Checking.Found {
-  if at.gives != .place or not c.goes_on() { return at }
+// The type of what lies at [at] for whoever reads it there: a view that can be written is one that is only read where
+// the place itself is.
+positional fn read_type(c: &Checking.Checking, at: Checking.Found) -> u32 {
+  if at.writes or not can_write(&c, at.type) { return at.type }
+  var is = c.row(at.type).is
+  if is.form != .view or can_write(&c, is.of) {
+    c.stop("values with views that are only read here", 0)
+    return at.type
+  }
+  is.marks = is.marks & ~.writes
+  return c.entered(is)
+}
+
+/// What lies at [place_], whose own code stands behind the mark [from]. That goes if nothing has to be read.
+export positional fn read(c: &Checking.Checking, place_: Checking.Found, from: u32) -> Checking.Found {
+  if place_.gives != .place or not c.goes_on() { return place_ }
+  var at = place_
+  at.type = read_type(&c, place_)
+  if not c.goes_on() { return Checking.Found() }
   let type = Records.said(&c, at.type)
   let place = spot(&c, at)
   let is_known = counts(&c, at.type)

@@ -5,6 +5,7 @@
 /// A function ends in one place. Where a `return` stands before other statements, the local `left` says that the
 /// function was left there, and what follows runs only if it was not: so a `return` is an assignment like others.
 module Statements
+import Borrows
 import Bounds
 import Checking
 import Draft
@@ -714,7 +715,7 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
   } else {
     if not changes and Expressions.is_sum(&c, last) and defers(&c, last, name) { return }
     if not c.goes_on() { return }
-    found = Expressions.settling(&c, last)
+    found = Expressions.valued(&c, last, Expressions.settling(&c, last))
     type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
   }
   if not is_typed and Payloads.is_optional(&c, type.type) {
@@ -723,6 +724,7 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
     found = Payloads.opened(&c, found)
     type.type = found.type
   }
+  if changes and not is_typed and Borrows.is_steady(&c, type.type) { c.stop("not proved: a `let` for a place", node) }
   hand_over(&c)
   if not c.goes_on() { return }
   Locals.bind(&c, name, type, found, changes)
@@ -1173,7 +1175,13 @@ positional fn end_arm(c: &Checking.Checking, node: u32) {
 positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
   if c.kind(node) != .Match and c.kind(node) != .Block { return Expressions.fitted(&c, node, to) }
   let found = given(&c)
-  return if to.kind == .none then found else Numbers.placed(&c, found, to, node)
+  if to.kind != .none { return Numbers.placed(&c, found, to, node) }
+  let is_right = if Records.is_view(&c, to.type) then Borrows.is_shown_as(&c, found.type, to.type)
+      else Records.are_alike(&c, found, to.type)
+  if c.goes_on() and not is_right { c.stop("not proved: a value of the type of its place", node) }
+  var own = found
+  own.type = to.type
+  return own
 }
 
 // The value of the `match` that was worked out last.
