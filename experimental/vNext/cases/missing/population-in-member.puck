@@ -1,6 +1,0 @@
-// Missing: a population cannot lie in a member of another, as the crew of each ship in `ships: [Ship; ..=20]`.
-module Fleet
-struct Sailor { rank: u32 = 0 }
-struct Ship { crew: [Sailor; ..=4] }
-// says T048 placeholder
-state { ships: [Ship; ..=20] }

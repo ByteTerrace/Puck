@@ -320,7 +320,7 @@ static class PopulationLaws {
         ("N011", "fn f(of: cells) { of.clear() }"), ("N011", "fn f(of: cells) { for c in &of { c.mark = 1 } }"), ("N011", "fn g(of: &cells) { of.clear() } fn f(of: cells) { g(of = of) }"),
         ("N011", "tick { first.slot = 3 }"),
         ("T036", "fn each(of: cells, do: fn(id: cells.Id)) { for (id, c) in of { do(id = id) } } fn f(own: &State) { each(of = own.cells, do = (id) { own.cells.remove(id) }) }"),
-        ("T048", "fn f(of: &[Cell; ..=70]) { }"), ("T048", "struct Box { cells: [Cell; ..=4] } struct Room { boxes: [Box; ..=4] }"), ("T048", "struct Box { one: T cells: [Cell; ..=4] } where T in any fn f(of: &Box(u32)) { of.cells.clear() }"),
+        ("T048", "fn f(of: &[Cell; ..=70]) { }"), ("T048", "struct Box { one: T cells: [Cell; ..=4] } where T in any fn f(of: &Box(u32)) { of.cells.clear() }"),
         ("T048", "struct Box { cells: [Cell; ..=4] } fn f(to: &Box, from: Box) { to = from }"), ("T048", "struct Box { cells: [Cell; ..=4] } fn f(to: &Box, from: Box) { to.cells = from.cells }"),
         ("T048", "struct Box { cells: [Cell; ..=4] } fn f() { let b = stack(Box) }"), ("T048", "struct Box { cells: [Cell; ..=4] } fn f(to: &Box) { to = Box(cells = 3) }"),
         ("T001", "struct Box { cells: [Cell; ..=70] } fn f(of: &Box) { let id: cells.Id = of.cells.add(Cell()) else { return } }"), ("N011", "struct Box { cells: [Cell; ..=4] } fn f(of: Box) { of.cells.clear() }"),
@@ -342,6 +342,34 @@ static class PopulationLaws {
         ("R021", "struct Strip { from: u32 in 0..=9 = 0 to: u32 in 0..=9 = 3 row: [u16; 4] } where from <= to fn f(to: &Strip, n: u32 in 0..=9) { to = Strip(from = n) }"),
         ("N011", "struct Strip { row: [u16; 4] } fn f(s: Strip) { s.row[0] = 1 }"), ("N011", "struct Strip { row: [u16; 4] } fn g(s: &Strip) { s.row[0] = 1 } fn f(s: Strip) { g(s = &s) }"),
     ];
+
+    /// <summary>
+    /// A save whose ships say that they made fewer crews than the crews they hold say is refused: no number can be given twice. The
+    /// fleet of cases/fleets.puck plays three ticks, and its save holds; with the count of its ships set to 1, it is refused.
+    /// </summary>
+    static void Made() {
+        var text = File.ReadAllText(Path.Combine(Paths.Root, "cases", "fleets.puck")).ReplaceLineEndings("\n");
+        var made = new Session().Compile([new Source("fleets.puck", text), Standard("populations"), Standard("views")], false);
+        Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics.Take(3)));
+        var product = made.Modules["Fleet"];
+        var linked = Bodies.Linked(product.Pir!, ["tick"], n => made.Modules.GetValueOrDefault(n)?.Pir);
+        var size = (product.State.Size + 15) / 16 * 16;
+        var memory = new byte[size + 48];
+        product.State.Defaults.CopyTo(memory, 0);
+        for (var t = 1; t <= 3; t++) {
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(memory.AsSpan(size), (ulong)t);
+            new Interpreter(linked, memory).Call("tick", [[0], [size]]);
+        }
+        Restore.Check(product.State, memory.AsSpan(0, product.State.Size));
+        var (at, type) = product.State.Locate("ships");
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(memory.AsSpan(at + Measure.Made((PoolType)type, LayoutRule.State)), 1);
+        try {
+            Restore.Check(product.State, memory.AsSpan(0, product.State.Size));
+        } catch (Refusal) {
+            return;
+        }
+        throw new LawFailure("front/populations: a save whose ships made one crew and hold three is taken");
+    }
 
     internal static Source Standard(string name, Func<string, string>? edit = null) {
         var text = File.ReadAllText(Path.Combine(Paths.Root, "src", "std", $"{name}.puck")).Replace("\r\n", "\n");
@@ -419,6 +447,7 @@ static class PopulationLaws {
 
     public static void Hold() => Hold(1);
     public static void Hold(int seed) {
+        Made();
         var cases = new Session().Check([new Source("cases.puck", Cases), Standard("populations"), Standard("views")]);
         Assert.True(cases.All.Count == 0, string.Join('\n', cases.All));
         // One place is passed over: the drawn list that shows it has that place, and the name of who is there.
@@ -522,7 +551,7 @@ static class PopulationLaws {
         WorldProduct? before = null;
         byte[] arena = [];
         var layouts = new Dictionary<Digest, LayoutDescriptor>();
-        var seen = new List<(uint? Left, uint Right)>();
+        var seen = new List<(ulong? Left, ulong Right)>();
         foreach (var (rooms, k) in new[] { "left: Pond() right: Pond()", "right: Pond()", "left: Pond() right: Pond()" }.Select((r, k) => (r, k))) {
             var made = session.Compile([new Source("ponds.puck", $"{Pond}world ponds {{ rate 60 {rooms} budget {{ cpu 64 KiB, gpu 1 MiB }} }}\n"), Standard("populations"), Standard("views")], true);
             Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics));
@@ -531,8 +560,8 @@ static class PopulationLaws {
             foreach (var l in world.Layouts) layouts[l.Key] = l.Value;
             arena = k == 0 ? Arena.Genesis(world.Plan, d => layouts[d]) : Arena.Migrate(world.Plan.MigrationFrom(before!.Plan.ArenaDigest)!, arena, world.Plan, d => layouts[d], (ulong)(10 * k));
             before = world;
-            uint? Of(string room) => world.Plan.Blocks.FirstOrDefault(b => b.Key == room) is { } b && layouts[b.Layout].Locate("fish") is (var at, PoolType pool)
-                ? BitConverter.ToUInt32(arena, (int)b.Offset + at + Measure.Number(pool, LayoutRule.State)) : null;
+            ulong? Of(string room) => world.Plan.Blocks.FirstOrDefault(b => b.Key == room) is { } b && layouts[b.Layout].Locate("fish") is (var at, PoolType pool)
+                ? BitConverter.ToUInt64(arena, (int)b.Offset + at + Measure.Number(pool, LayoutRule.State)) : null;
             seen.Add((Of("left"), Of("right")!.Value));
         }
         Assert.True(seen[0].Left != seen[0].Right, "two rooms of one kind have one number");
@@ -719,7 +748,7 @@ static class PopulationLaws {
             }
             var block = plan.Blocks[1];
             if ((t - 1) % Leg == 0) {
-                var numbers = Measure.Pools(layouts[block.Layout].Root, LayoutRule.State).Select(p => BitConverter.ToUInt32(arena, (int)block.Offset + p.At + Measure.Number(p.Pool, LayoutRule.State))).ToList();
+                var numbers = Measure.Pools(layouts[block.Layout].Root, LayoutRule.State).Select(p => BitConverter.ToUInt64(arena, (int)block.Offset + p.At + Measure.Number(p.Pool, LayoutRule.State))).ToList();
                 Assert.True(numbers.Distinct().Count() == numbers.Count && !numbers.Contains(0), $"tick {t}: populations share a number: {string.Join(' ', numbers)}");
             }
             var memory = new byte[Measure.Round((int)block.Size, 8) + 40];

@@ -31,7 +31,7 @@ static class RestartLaws {
                 foreach (var (pool, at, _) in Measure.Pools(layout.Root, layout.Rule)) {
                     Peopled(rng, now.AsSpan(at), pool);
                     // From the first generation up to the number, that included.
-                    var (from, until) = (at + Measure.Pool(pool, layout.Rule).Generations, at + Measure.Number(pool, layout.Rule) + sizeof(uint));
+                    var (from, until) = (at + Measure.Pool(pool, layout.Rule).Generations, at + Measure.Number(pool, layout.Rule) + sizeof(ulong));
                     now.AsSpan(from, until - from).CopyTo(begun.AsSpan(from));
                     kept++;
                 }
@@ -63,7 +63,7 @@ static class RestartLaws {
     /// <summary>Makes a population of any bytes one that can be: nobody lives beyond the last place, and the bytes of a place where nobody lives are zero.</summary>
     static void Peopled(Random rng, Span<byte> at, PoolType pool) {
         var (words, _, slots, stride, size) = Measure.Pool(pool, LayoutRule.State);
-        var number = Measure.Number(pool, LayoutRule.State) + sizeof(uint);
+        var number = Measure.Number(pool, LayoutRule.State) + sizeof(ulong);
         at[number..slots].Clear();
         for (var place = 0; place < words * 64; place++) {
             var lives = place < pool.Capacity && rng.Next(3) == 0;

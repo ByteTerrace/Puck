@@ -167,6 +167,10 @@ public static class Plants {
     public const string Clamped = "clamped";
     /// <summary>A jump's other way weighed as if each run met the jump, also after an earlier way that leaves before it (front/usual).</summary>
     public const string EveryJumpMet = "every jump met";
+    /// <summary>A jump's expected wrong guesses charged on its usual way alone, not on the way that the walk sends it its other way (front/usual).</summary>
+    public const string MissedUsualOnly = "missed usual only";
+    /// <summary>A jump's expected wrong guesses charged the Penalty from dispatch, not from when the jump is judged (front/usual).</summary>
+    public const string ExpectedFromDispatch = "expected from dispatch";
     /// <summary>Range-checker fault selectors: unscaled step range, off-by-one <c>&lt;</c> guard, rounded-down upper bound, omitted last Bernstein coefficient, omitted final loop iteration, and a write by index that reaches only the near end of the index's range. <c>LastKept</c>: after a call with a block, the variable that the block writes last counts as unchanged. <c>BlockUnseen</c>: what a fact says of the result beside a variable stands, though a block of the call wrote it.</summary>
     public const string InSteps = "in steps", GuardShort = "guard short", FactShort = "fact short", RelationShort = "relation short", BreakUnseen = "break unseen", SelfUnseen = "self unseen", MemberShort = "member short", SumUnstopped = "sum unstopped", RoundedDown = "rounded down", CoefficientShort = "coefficient short", TurnShort = "turn short", WriteShort = "write short", HoleNamed = "a hole named", LastKept = "last kept", BlockUnseen = "a block unseen";
     /// <summary>Faults of scripts: each <c>wait</c> one tick short, and a local that only the next turn of a loop reads not kept (front/scripts-plants).</summary>
@@ -204,6 +208,10 @@ public static class Plants {
     public const string ArmUnkept = "arm unkept";
     /// <summary>A block in a table formula that is given the first number of its counter at every element (front/given).</summary>
     public const string FirstTurn = "first turn";
+    /// <summary>A label after which the assembler still takes the registers to hold the numbers that the code emitted before it loaded (x86/kept).</summary>
+    public const string LabelKeeps = "label keeps";
+    /// <summary>An assembler that loads every number again, whatever the registers still hold: the code as it was before (x86/kept counts against it).</summary>
+    public const string NothingKept = "nothing kept";
     static readonly AsyncLocal<string?> now = new();
     public static string? Now { get => now.Value; set => now.Value = value; }
     public static bool Has(string plant) => Now == plant;

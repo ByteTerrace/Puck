@@ -127,7 +127,11 @@ public sealed partial class Checker {
     /// <summary>Returns the modules imported by <paramref name="syntax"/> (including owner inputs) in source order.</summary>
     public static IEnumerable<(string Name, Span Span)> ImportsOf(Syntax syntax) =>
         syntax.Nodes.Where(n => n.Kind is SyntaxKind.Import or SyntaxKind.Input).Select(i => i.Kind == SyntaxKind.Input ? OwnerOf(syntax, i) : i.Token(TokenKind.Name, 1) is { } t ? (syntax.TextOf(t), t.Span) : null)
-            .OfType<(string, Span)>().Concat(PopulationsOf(syntax).Take(1).Select(x => (PlacesIn, x.Field.Nodes[0].Span))).DistinctBy(i => i.Item1);
+            .OfType<(string, Span)>().Concat(PopulationsOf(syntax).Take(1).Select(x => (PlacesIn, x.Field.Nodes[0].Span)))
+            .Concat(LocalPopulations(syntax).Take(1).Select(t => (PlacesIn, t.Span))).DistinctBy(i => i.Item1);
+
+    /// <summary>The types of the populations that the bodies of a module declare as locals, as `var units: [Unit; ..=8]`.</summary>
+    static IEnumerable<Syntax> LocalPopulations(Syntax s) => s.Nodes.SelectMany(n => n.Kind is SyntaxKind.Var or SyntaxKind.Let ? n.Nodes.Where(IsPopulation) : LocalPopulations(n));
 
     /// <summary>Returns a candidate owner module for an unqualified input type not defined locally or by the language.</summary>
     static (string Name, Span Span)? OwnerOf(Syntax module, Syntax input) =>

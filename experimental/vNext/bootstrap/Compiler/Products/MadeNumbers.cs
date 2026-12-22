@@ -32,7 +32,70 @@ public static class MadeNumbers {
         ("`cmp r, 0`", "`test r, r` is a byte shorter"),
         ("`imul r, r, n` with n a single bit (3 cycles)", "`shl` or `lea` does it in 1"),
         ("`movabs r, n` (10 bytes) of a number that the same function has loaded before", "a register that keeps it saves the load"),
+        ("`movabs r, n` (10 bytes) of a number that a register holds on every way there", "the load can go, or be a copy of 3 bytes"),
     ];
+
+    /// <summary>
+    /// How many moves of ten bytes in the function at <paramref name="from"/> load a number that some register holds on every way to the move,
+    /// by what its instructions may write (<see cref="Assembler.Written"/>) and where its jumps go. Null for a function that cannot be read whole.
+    /// </summary>
+    static int? Still(ReadOnlySpan<byte> text, int from, int size) {
+        var steps = new List<Instruction>();
+        var index = new Dictionary<int, int>();
+        try {
+            for (var at = from; at < from + size;) {
+                var i = Instruction.Read(text, at);
+                // A jump through a register goes where this count cannot follow.
+                if ((i.Map, i.Opcode, i.Extension) == (0, 0xFF, 4)) return null;
+                index[at] = steps.Count;
+                steps.Add(i);
+                at = i.Next;
+            }
+        } catch (Exception e) when (e is InvalidOperationException or IndexOutOfRangeException or ArgumentOutOfRangeException) {
+            return null;
+        }
+        // What the registers hold where each instruction begins: null where no way has come yet.
+        var known = new (int Mask, ulong[] Numbers)?[steps.Count + 1];
+        known[0] = (0, new ulong[16]);
+        var due = new Stack<int>([0]);
+        void Reach(int to, (int Mask, ulong[] Numbers) with) {
+            if (to >= steps.Count) return;
+            if (known[to] is not { } was) {
+                known[to] = (with.Mask, (ulong[])with.Numbers.Clone());
+                due.Push(to);
+                return;
+            }
+            var mask = was.Mask & with.Mask;
+            for (var r = 0; r < 16; r++) {
+                if ((mask >> r & 1) != 0 && was.Numbers[r] != with.Numbers[r]) mask &= ~(1 << r);
+            }
+            if (mask != was.Mask) {
+                known[to] = (mask, was.Numbers);
+                due.Push(to);
+            }
+        }
+        static bool Loads(Instruction i, out ulong number) {
+            number = (i.Map, i.Opcode) is (0, >= 0xB8 and < 0xC0) ? i.Wide ? (ulong)i.Immediate : (uint)i.Immediate : (ulong)i.Immediate;
+            return !i.Vex && !i.Evex && ((i.Map, i.Opcode) is (0, >= 0xB8 and < 0xC0) || (i.Map, i.Opcode, i.Extension) == (0, 0xC7, 0) && !i.Memory && i.Wide);
+        }
+        while (due.Count > 0) {
+            var k = due.Pop();
+            var (i, (mask, numbers)) = (steps[k], known[k]!.Value);
+            numbers = (ulong[])numbers.Clone();
+            if (Loads(i, out var number)) {
+                (mask, numbers[i.Rm]) = (mask | 1 << i.Rm, number);
+            } else if (!i.IsJump) {
+                mask &= ~Assembler.Written(i);
+            }
+            if (i.IsJump && index.TryGetValue(i.Target, out var target)) Reach(target, (mask, numbers));
+            if (!(i.IsJump && !i.IsConditional) && !i.IsReturn && !i.IsFault) Reach(k + 1, (mask, numbers));
+        }
+        var still = 0;
+        for (var k = 0; k < steps.Count; k++) {
+            if (steps[k] is { Map: 0, Opcode: >= 0xB8 and < 0xC0, Wide: true } i && known[k] is var (mask, numbers) && Enumerable.Range(0, 16).Any(r => (mask >> r & 1) != 0 && numbers[r] == (ulong)i.Immediate)) still++;
+        }
+        return still;
+    }
 
     /// <summary>The bytes of the number that <paramref name="i"/> holds, or 0: jumps and calls hold a target, and vector instructions a control.</summary>
     static int Held(Instruction i) => i.Vex || i.Evex ? 0 : (i.Map, i.Opcode) switch {
@@ -121,6 +184,7 @@ public static class MadeNumbers {
                 var name = $"{m.Name}.{f.Name}";
                 void Longer(int which) => longs[which][name] = longs[which].GetValueOrDefault(name) + 1;
                 var loaded = new HashSet<ulong>();
+                if (Still(code.Text, f.Offset, f.Size) is > 0 and var still) longs[10][name] = still;
                 for (var at = f.Offset; at < f.Offset + f.Size;) {
                     Instruction i;
                     try {

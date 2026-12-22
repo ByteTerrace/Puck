@@ -1,0 +1,64 @@
+// Ships each with a crew of their own: a population in a member of another. A name of one crew leads to nobody in another
+// crew, and to nobody in a ship that takes the same place later.
+module Fleet
+struct Sailor { rank: u32 = 0 }
+struct Ship { crew: [Sailor; ..=4] }
+state { ships: [Ship; ..=3] count: u32 = 0 }
+tick {
+  if let s = ships.add(Ship()) {
+    if let ship = &ships[s] {
+      ship.crew.add(Sailor(rank = 1))
+      ship.crew.add(Sailor(rank = 2))
+    }
+  }
+  var all: u32 = 0
+  for ship in ships { all = sat(all + ship.crew.count) }
+  count = all
+}
+
+fn first(of: &State) -> Ship.crew.Id? {
+  let a = of.ships.add(Ship()) else { return none }
+  let ship = &of.ships[a] else { return none }
+  return ship.crew.add(Sailor(rank = 7))
+}
+
+// How many ships have a sailor of this name in their crew.
+fn having(of: &State, n: Ship.crew.Id) -> u32 {
+  var many: u32 = 0
+  for ship in of.ships { if ship.crew[n] != none { many = sat(many + 1) } }
+  return many
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own)
+  tick(own = &own)
+  own.count == 4
+}
+
+example {
+  let own = stack(State)
+  let n = first(of = &own) else { return false }
+  let b = own.ships.add(Ship()) else { return false }
+  let other = &own.ships[b] else { return false }
+  other.crew.add(Sailor(rank = 8))
+  // The second crew has none of that name, and only the first ship has the sailor.
+  other.crew[n] == none
+  having(of = &own, n = n) == 1
+}
+
+example {
+  let own = stack(State)
+  let n = first(of = &own) else { return false }
+  for (id, ship) in &own.ships { own.ships.remove(id) }
+  let again = own.ships.add(Ship()) else { return false }
+  let ship = &own.ships[again] else { return false }
+  ship.crew.add(Sailor(rank = 9))
+  ship.crew[n] == none
+}
+
+world fleet {
+  rate 60
+  Fleet()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
