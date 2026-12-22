@@ -181,7 +181,7 @@ fn slice(ball: Ball, left: Bat, right: Bat) -> Ball {
     done = first
   }
   // Keep the last safe position even at a seam with several simultaneous contacts.
-  b.spent = sat(b.spent + 1)
+  sat(b.spent += 1)
   return b
 }
 

@@ -378,7 +378,7 @@ positional fn order_blocks(w: &Writer, g: &ShaderCode.Graph, order: &Lists.List(
         else if taken == 1 and b.exit == .branch then b.other
         else ShaderCode.nowhere
     if to == ShaderCode.nowhere {
-      path.count = sat(path.count - 1)
+      sat(path.count -= 1)
       w.put(&order, at)
     } else if seen.get(to) == 0 {
       w.put(&path, to)

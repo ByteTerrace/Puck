@@ -7,7 +7,9 @@ import Views
 /// Permanent 144-byte identity. WorldId hashes `"puck.world.v2\0"` followed by these bytes.
 export struct Identity {
   federation: [u8; 32]  /// SHA-256 content digest of the federation root key
-  maker: [u8; 32]      /// WorldId of the world whose question started this one, or zeros for one that runs by itself
+  /// WorldId of the world whose question started this one, or of the one that runs by itself of a family whose worlds
+  /// have keys, or zeros for one that runs by itself
+  maker: [u8; 32]
   family: [u8; 64]     /// 1..=64 UTF-8 bytes without spaces, padded with zeros
   nonce: [u8; 16]      /// nonce drawn at genesis or supplied by the caller
 }
@@ -78,7 +80,7 @@ export fn matches_world_id(of: &Identity, id: [u8; 32]) -> bool {
   return own == id
 }
 
-/// Returns `true` if [of] names a world that a question of another one started.
+/// Returns `true` if [of] names a world that a question started.
 export fn is_started(of: &Identity) -> bool { return not Views.is_zero(of = of.maker) }
 
 /// Computes into [out] the nonce of the world that a question starts: the one with this [number], which [place] of the
@@ -95,6 +97,17 @@ export fn started(maker: [u8; 32], source: [u8], place: u32, number: u64, out: &
   h.update(maker)
   h.update(words)
   h.update(source)
+  h.finish(whole)
+  Views.copy(to = out, from = whole[0..16])
+}
+
+/// Computes into [out] the nonce of the world of its family that has [key]. Whoever names this key finds that world.
+export fn keyed(key: [u8], out: &[u8; 16]) {
+  let whole = stack([u8; 32])
+  let h = stack(Sha256.Hasher)
+  h.begin()
+  h.update("puck.keyed.v1\0")
+  h.update(key)
   h.finish(whole)
   Views.copy(to = out, from = whole[0..16])
 }

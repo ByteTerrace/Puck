@@ -1167,17 +1167,20 @@ public sealed partial class Checker {
     /// </summary>
     /// <remarks>Downgrades trust from <see cref="Trust.Fix"/> to <see cref="Trust.Suggestion"/> when the target contains a call, since duplicating it would repeat side effects.</remarks>
     Edit[] Lengthened(Syntax s, Edit[] fix) {
-        var (place, value) = (s.Nodes[0], s.Nodes[1]);
-        var right = value.Nodes[^1];
+        var (place, value, sum) = (s.Nodes[0], s.Nodes[1], s.Sum!.Value);
+        var right = sum.Nodes[^1];
         if (fix.All(e => e.Span.Start >= right.Span.Start || e.Span.Start == s.Span.Start && e.Text.Length == 0)) {
             return fix;
         }
         if (fix is not [var only]) {
             return [];
         }
-        var tail = $" {value.TextOf(value.Operator!.Value)} {(right.Kind is SyntaxKind.Binary or SyntaxKind.Conditional ? $"({right.Text})" : right.Text)}";
-        var now = only.Span == value.Span ? only.Text.Replace(value.Text, place.Text + tail, StringComparison.Ordinal)
-            : only.Span.End <= place.Span.End ? place.Text[..(only.Span.Start - place.Span.Start)] + only.Text + place.Text[(only.Span.End - place.Span.Start)..] + tail : null;
+        var tail = $" {sum.TextOf(sum.Operator!.Value)} {(right.Kind is SyntaxKind.Binary or SyntaxKind.Conditional ? $"({right.Text})" : right.Text)}";
+        // The call around the sum stays, unless the edit is of the call.
+        string Cut(string text) => value.Text.Replace(sum.Text, text, StringComparison.Ordinal);
+        var now = only.Span == value.Span ? only.Text.Replace(sum.Text, place.Text + tail, StringComparison.Ordinal)
+            : only.Span == sum.Span ? Cut(only.Text.Replace(sum.Text, place.Text + tail, StringComparison.Ordinal))
+            : only.Span.Start >= place.Span.Start && only.Span.End <= place.Span.End ? Cut(place.Text[..(only.Span.Start - place.Span.Start)] + only.Text + place.Text[(only.Span.End - place.Span.Start)..] + tail) : null;
         return now is null ? [] : [new(value.Span, $"{place.Text} = {now}", place.Holds(SyntaxKind.Invoke) && only.Trust == Trust.Fix ? Trust.Suggestion : only.Trust)];
     }
 
@@ -1317,7 +1320,8 @@ public sealed partial class Checker {
         if (root.Kind != SyntaxKind.Name) {
             if (!Unsaid(s)) {  // Skip if the base type came from a module that failed to check.
                 Error("N011", s.Span, new("Assignment target must be a state field, `var`, or memory location") {
-                    Help = "Assign to a `var`, a state field in `begin`, `tick`, or `migrate`, or writable memory.",
+                    Help = root is { Kind: SyntaxKind.Element, Nodes: [var of, _] } && Quietly(of, null).Type.Pir is { IsVector: true }
+                        ? $"Assign a lane by its name, such as `{of.Text}.x`." : "Assign to a `var`, a state field in `begin`, `tick`, or `migrate`, or writable memory.",
                 }, Stand(statement.Span, ""));
             }
             return null;

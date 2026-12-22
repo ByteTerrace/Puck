@@ -353,7 +353,7 @@ positional fn lines(s: &State) {
   let start = s.at
   s.at = wrap(start + 3)
   var first = past(source, s.at, .space)
-  if byte_at(source, first) == '\r' { first = wrap(first + 1) }
+  if byte_at(source, first) == '\r' { wrap(first += 1) }
   let last = closing(source, first) else {
     s.book.tell(
       .L003,
@@ -365,7 +365,7 @@ positional fn lines(s: &State) {
     )
     return
   }
-  first = wrap(first + 1)
+  wrap(first += 1)
   let close = past(source, last, .blank)
   let margin = wrap(close - last)
   s.at = wrap(close + 3)
@@ -419,7 +419,7 @@ positional fn escape(s: &State, quote: u8) {
   let c = s.byte(0)
   var valid = c == quote or c == 'n' or c == 'r' or c == 't' or c == '0' or c == '\\'
   let size = max(Utf8.decode(bytes = s.source, at = s.at).length, 1)
-  s.at = wrap(s.at + size)
+  wrap(s.at += size)
   if c == 'u' and s.byte(0) == '{' {
     let digits = wrap(s.at + 1)
     s.at = past(s.source, digits, .hex)
@@ -430,7 +430,7 @@ positional fn escape(s: &State, quote: u8) {
     }
     if s.at > digits and s.byte(0) == '}' and scalar <= 0x10FFFF and (scalar < 0xD800 or scalar > 0xDFFF) {
       s.push_scalar(scalar)
-      s.at = wrap(s.at + 1)
+      wrap(s.at += 1)
       return
     }
   }
@@ -483,7 +483,7 @@ positional fn quoted(s: &State) {
       s.escape(quote)
       continue
     }
-    s.at = wrap(s.at + 1)
+    wrap(s.at += 1)
     s.push(c)
     if letter and (c < 32 or c == 127) {
       s.book.number = c
@@ -498,7 +498,7 @@ positional fn quoted(s: &State) {
     }
   }
   if s.byte(0) == quote {
-    s.at = wrap(s.at + 1)
+    wrap(s.at += 1)
     if letter { s.letter_worth(start, worth, told) }
   } else if letter {
     s.book.mistakes.count = told
@@ -583,7 +583,7 @@ positional fn letter_worth(s: &State, start: u32, worth: u32, told: u32) {
       s.at,
       "Character literal cannot have a type suffix\nhelp: Convert it explicitly, such as `{a}({b})`.\nsuggestion: {a}({b})",
       if Near.holds(suffixes, suffix) then suffix else "u8",
-      (s.source[start..close] else ""),
+      s.source[start..close] else "",
     )
   } else {
     if byte >= 100 { s.push('0' + byte / 100) }
@@ -633,7 +633,7 @@ positional fn sign_or_name(s: &State) -> TokenKind {
     return kind
   }
   s.at = wrap(start + max(Utf8.decode(bytes = s.source, at = start).length, 1))
-  let meant = meant_by((s.source[start..s.at] else ""))
+  let meant = meant_by(s.source[start..s.at] else "")
   s.book.tell(
     .L001,
     start,
@@ -655,8 +655,8 @@ positional fn after_value(source: [u8], at: u32) -> bool {
   while end > 0 and byte_at(source, end - 1) == ' ' bound Views.most { end = end - 1 }
   var from = end
   while from > 0 and is(byte_at(source, from - 1), .word) bound Views.most { from = from - 1 }
-  if from == end { return Near.holds(") ] \" '", (source[end - 1..end] else "")) }
-  return not Near.holds("and or not if then else while return in bound match", (source[from..end] else ""))
+  if from == end { return Near.holds(") ] \" '", source[end - 1..end] else "") }
+  return not Near.holds("and or not if then else while return in bound match", source[from..end] else "")
 }
 
 // ---- Bytes that no text has, and marks that turn the direction of text
@@ -783,14 +783,14 @@ positional fn finds_token(s: &State) -> bool {
   while s.at < length(s.source) bound Views.most {
     let c = s.byte(0)
     if is(c, .gap) {
-      s.at = wrap(s.at + 1)
+      wrap(s.at += 1)
     } else if c == '/' and s.byte(1) == '/' {
       s.at = line_end(s.source, s.at)
     } else {
       if c < 0x80 { return true }
       let one = Utf8.decode(bytes = s.source, at = s.at)
       if not one.valid or not is_space(one.scalar) { return true }
-      s.at = wrap(s.at + one.length)
+      wrap(s.at += one.length)
     }
   }
   return false
@@ -800,7 +800,7 @@ positional fn finds_token(s: &State) -> bool {
 positional fn put(s: &State, kind: TokenKind, start: u32) {
   s.kinds[s.count] = kind else { return }
   s.places[s.count] = (start, wrap(s.at - start)) else { return }
-  s.count = wrap(s.count + 1)
+  wrap(s.count += 1)
 }
 
 /// Scans [source] into [to], in room from [from], and ends the tokens with one of the kind [TokenKind.End]. Returns

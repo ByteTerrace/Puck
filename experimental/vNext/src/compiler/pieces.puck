@@ -80,7 +80,7 @@ fn hash(nodes: [Node], operands: [u32], members: [u32]) -> u64? {
         } else if let at = find(of = members, count = size, number = from / 4) {
           if at < 6 {
             part = mix(h = parts[at], with = u64(from % 4))
-            used[at] = wrap(used[at] + 1)
+            wrap(used[at] += 1)
           }
         }
       }
@@ -238,14 +238,14 @@ export fn gather(nodes: [Node], operands: [u32], out: &[Uses.Use], members: &[u3
             slot.length = size
             slot.at = chosen[0]
             slot.count = 1
-            g.uses = wrap(g.uses + 1)
+            wrap(g.uses += 1)
             for i in 0..size {
               if g.members >= length(members) {
                 g.overflow = true
                 return g
               }
               members[g.members] = sorted[i]
-              g.members = wrap(g.members + 1)
+              wrap(g.members += 1)
             }
           }
         }
@@ -264,7 +264,7 @@ export fn gather(nodes: [Node], operands: [u32], out: &[Uses.Use], members: &[u3
         size = size - 1
       }
     }
-    if full { g.cut = wrap(g.cut + 1) }
+    if full { wrap(g.cut += 1) }
   }
   return g
 }

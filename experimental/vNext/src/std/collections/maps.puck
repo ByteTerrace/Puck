@@ -162,7 +162,7 @@ export fn clear(of: &Map(K, V)) where K in any, V in any {
 // Whether the map holds these and no others, in this order, each a key times 256 and its value.
 fn holds(map: &Map(u32x2, u8), held: [u32]) -> bool {
   var next: u32 = 0
-  map.each((key, value) { if (held[next] else 0) == wrap(key.x * 256 + value) { next = wrap(next + 1) } })
+  map.each((key, value) { if (held[next] else 0) == wrap(key.x * 256 + value) { wrap(next += 1) } })
   return next == length(held) and next == map.count()
 }
 

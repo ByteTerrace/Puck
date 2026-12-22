@@ -104,7 +104,7 @@ const digits = "0123456789ABCDEF"
 
 positional fn put_number(b: &Book, n: u32, base: u32 in 2..=16) {
   var unit: u32 = 1
-  while unit <= n / base bound 32 { unit = sat(unit * base) }
+  while unit <= n / base bound 32 { sat(unit *= base) }
   while unit > 0 bound 32 {
     add(&b.words, digits[n / unit % base], &b)
     unit /= base
@@ -186,7 +186,7 @@ export positional fn more(b: &Book, start: u32, end: u32, say: [u8]) {
   }
   if part > 2 {
     add(&b.edits, Edit(start, end, parts[part], Trust(part - 3)), &b)
-    one.edits.length = wrap(one.edits.length + 1)
+    wrap(one.edits.length += 1)
   }
 }
 

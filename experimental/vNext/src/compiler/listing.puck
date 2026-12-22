@@ -25,7 +25,7 @@ positional fn word(text: [u8], k: u32) -> [u8] {
   for i in 0..length(text) {
     if text[i] != ' ' { continue }
     if left == 0 { return text[from..i] else "" }
-    left = sat(left - 1)
+    sat(left -= 1)
     from = i + 1
   }
   return ""

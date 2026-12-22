@@ -35,7 +35,7 @@ export fn open(ring: &Ring) { ring.capacity = 1024 }
 export fn put(ring: &Ring, kind: Kind, code: u16, device: u32, value: i32, time: u32) -> bool {
   if wrap(ring.written - ring.read) >= 1024 { return false }
   ring.events[ring.written & 1023] = Event(kind = kind, code = code, device = device, value = value, time = time)
-  ring.written = wrap(ring.written + 1)
+  wrap(ring.written += 1)
   return true
 }
 
@@ -47,7 +47,7 @@ export fn take(ring: &Ring, state: &Connected) -> bool {
     let event = &ring.events[ring.read & 1023]
     if event.kind == .window and event.code == u16(Told.close) { closing = true }
     if event.kind == .axis or event.kind == .button or event.kind == .pad { state.turn(&event) }
-    ring.read = wrap(ring.read + 1)
+    wrap(ring.read += 1)
   }
   return closing
 }

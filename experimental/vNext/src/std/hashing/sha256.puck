@@ -52,14 +52,14 @@ export fn compress_software(words: &[u32; 8], data: [u8]) -> [u8] {
       s = s.round(root = k[i], word = w[i])
     }
     for i in 48..64 { s = s.round(root = k[i], word = w[i]) }
-    words[0] = wrap(words[0] + s.a)
-    words[1] = wrap(words[1] + s.b)
-    words[2] = wrap(words[2] + s.c)
-    words[3] = wrap(words[3] + s.d)
-    words[4] = wrap(words[4] + s.e)
-    words[5] = wrap(words[5] + s.f)
-    words[6] = wrap(words[6] + s.g)
-    words[7] = wrap(words[7] + s.h)
+    wrap(words[0] += s.a)
+    wrap(words[1] += s.b)
+    wrap(words[2] += s.c)
+    wrap(words[3] += s.d)
+    wrap(words[4] += s.e)
+    wrap(words[5] += s.f)
+    wrap(words[6] += s.g)
+    wrap(words[7] += s.h)
     rest = rest[64..]
   }
   return rest
@@ -130,8 +130,8 @@ export fn compress_sha_ni(words: &[u32; 8], data: [u8]) -> [u8] {
       w2 = w3
       w3 = next
     }
-    feba = wrap(feba + first)
-    hgdc = wrap(hgdc + second)
+    wrap(feba += first)
+    wrap(hgdc += second)
     rest = rest[64..]
   }
   words[0] = feba.w
@@ -154,7 +154,7 @@ export fn begin(h: &Hasher) {
 
 /// Feeds [data] into [h]. Keep the total below 2^61 bytes so the bit count fits in `u64`.
 export fn update(h: &Hasher, data: [u8]) {
-  h.total_bytes = wrap(h.total_bytes + length(data))
+  wrap(h.total_bytes += length(data))
   var rest = data
   let used = h.buffered & 63
   if used > 0 {

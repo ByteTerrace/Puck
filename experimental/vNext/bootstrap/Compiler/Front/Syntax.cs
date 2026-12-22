@@ -213,11 +213,11 @@ public readonly record struct Syntax(Tree Tree, int Id) {
 
     /// <summary>
     /// Gets direct child nodes in source order. An assignment such as <c>x += e</c>, which has the whole sum as its first part, gives <c>x</c> and then
-    /// that sum, as <c>x = x + e</c> does.
+    /// that sum, as <c>x = x + e</c> does, and <c>wrap(x += e)</c> gives <c>x</c> and then the call, as <c>x = wrap(x + e)</c> does.
     /// </summary>
     public List<Syntax> Nodes {
         get {
-            var (sum, next, count) = (Compound, Next, 1);
+            var (sum, next, count) = (Sum, Next, 1);
             // Counted first: a table has thousands of parts, and a list that grows copies them again and again.
             for (var part = Id + 1; part < next; part = Tree.NodeAt(part).Next) count++;
             var list = new List<Syntax>(count);
@@ -273,9 +273,17 @@ public readonly record struct Syntax(Tree Tree, int Id) {
         }
     }
 
-    /// <summary>For a compound assignment such as <c>x += e</c>, gets the binary expression <c>x + e</c> that it assigns, whose sign has the <c>=</c> after it.</summary>
-    public Syntax? Compound => Kind == SyntaxKind.Assign && Next > Id + 2 && Tree.KindOf(Id + 1) == SyntaxKind.Binary
-        && Tree.NodeAt(Id + 2).End + 1 is var sign && sign < Tree.NodeAt(Id + 1).End && Tree.TokenKindAt(sign) == TokenKind.Assign ? At(Id + 1) : null;
+    /// <summary>For a compound assignment such as <c>x += e</c> or <c>wrap(x += e)</c>, gets the binary expression <c>x + e</c>, whose sign has the <c>=</c> after it.</summary>
+    internal Syntax? Sum {
+        get {
+            if (Kind != SyntaxKind.Assign) return null;
+            // The sum in `wrap(x += e)` comes after the call, its name, its arguments and the one argument.
+            var sum = Tree.KindOf(Id + 1) == SyntaxKind.Invoke ? Id + 5 : Id + 1;
+            return sum + 1 < Next && Tree.KindOf(sum) == SyntaxKind.Binary && Tree.NodeAt(sum + 1).End + 1 is var sign && sign < Tree.NodeAt(sum).End && Tree.TokenKindAt(sign) == TokenKind.Assign ? At(sum) : null;
+        }
+    }
+    /// <summary>For a compound assignment, gets the value that it assigns: its <see cref="Sum"/>, or the call that cuts it.</summary>
+    public Syntax? Compound => Sum is null ? null : At(Id + 1);
 
     public string TextOf(Token t) => Tree.Meant.Count > 0 && Tree.Meant.TryGetValue(t.Start, out var meant) ? meant : Tree.Source.Slice(t.Span);
 

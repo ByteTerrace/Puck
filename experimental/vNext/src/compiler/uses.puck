@@ -160,11 +160,11 @@ positional fn plain(of: &Words.Tokens, i: u32, to: &Found, from: &Memory.Source)
   let text = digits(&of, i)
   if text == "" { return true }
   if any(for byte in text where byte == '.') {
-    to.fractions = sat(to.fractions + 1)
+    sat(to.fractions += 1)
     return true
   }
   let value = worth(text) else {
-    to.wide = sat(to.wide + 1)
+    sat(to.wide += 1)
     return true
   }
   let start = to.pool.count
@@ -207,11 +207,11 @@ export fn gather(tree: &Grammar.Tree, to: &Found, from: &Memory.Source) -> bool 
 
 // Adds one use to others.
 fn add(to: &Sum, use: Use) {
-  to.count = wrap(to.count + use.count)
+  wrap(to.count += use.count)
   if use.runs == uncounted {
-    to.unknown = wrap(to.unknown + use.count)
+    wrap(to.unknown += use.count)
   } else {
-    to.runs = sat(to.runs + use.runs)
+    sat(to.runs += use.runs)
   }
 }
 
@@ -247,13 +247,13 @@ export fn tally(uses: [Use], to: &Ranked, from: &Memory.Source) -> bool {
     if fresh or use.way != last.way {
       let way = Way(sum = nothing, text = use.text, length = use.length)
       if not Rooms.push(to = &ways, item = way, from = &from) { return false }
-      row.ways = wrap(row.ways + 1)
+      wrap(row.ways += 1)
     }
     let way = &ways.items[ways.count - 1] else { return false }
     row.sum.add(use)
     way.sum.add(use)
     let kind = u8(row.shape)
-    to.by_shape[kind] = wrap(to.by_shape[kind] + use.count)
+    wrap(to.by_shape[kind] += use.count)
     last = use
   }
   to.rows = rows.used()
@@ -298,12 +298,13 @@ example {
 example {
   // Thing 7 stands at three places and runs 5 times; thing 9 stands at one and runs 100 times, and so comes first. What
   // a use with a count of 0 brings are runs alone.
-  let uses = stack([Use; 5])
-  uses[0] = Use(thing = 7, way = 1, runs = 2, text = 0, length = 0, at = 0)
-  uses[1] = Use(thing = 7, way = 2, runs = uncounted, text = 0, length = 0, at = 0)
-  uses[2] = Use(thing = 9, way = 1, runs = 60, text = 0, length = 0, at = 0)
-  uses[3] = Use(thing = 7, way = 1, runs = 3, text = 0, length = 0, at = 0)
-  uses[4] = Use(thing = 9, way = 3, runs = 40, text = 0, length = 0, at = 0, count = 0)
+  let uses = stack([
+    Use(thing = 7, way = 1, runs = 2, text = 0, length = 0, at = 0),
+    Use(thing = 7, way = 2, runs = uncounted, text = 0, length = 0, at = 0),
+    Use(thing = 9, way = 1, runs = 60, text = 0, length = 0, at = 0),
+    Use(thing = 7, way = 1, runs = 3, text = 0, length = 0, at = 0),
+    Use(thing = 9, way = 3, runs = 40, text = 0, length = 0, at = 0, count = 0)
+  ])
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
   let ranked = stack(Ranked)

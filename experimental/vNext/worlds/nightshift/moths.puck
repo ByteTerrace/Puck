@@ -139,7 +139,7 @@ tick {
     }
   }
   if turns == 0 or shift.age % 6 == 0 {
-    if state.steer(glow = light.glow[..], seed = next_random(flight)) { turns = sat(turns + 1) }
+    if state.steer(glow = light.glow[..], seed = next_random(flight)) { sat(turns += 1) }
   }
   safe = 0
   for i in 0..count {

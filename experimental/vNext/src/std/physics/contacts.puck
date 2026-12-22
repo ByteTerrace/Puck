@@ -568,11 +568,7 @@ fn parted(a: Solid, b: Solid, way: unit64x3) -> fixed64 {
 
 // Whether [at] lies in [s], to [slack], as far as the lanes' axes and [look] tell.
 fn holds(s: Solid, at: fixed64x3, look: unit64x3, slack: fixed64) -> bool {
-  let ways = stack([unit64x3; 4])
-  ways[0] = look
-  ways[1] = (1, 0, 0)
-  ways[2] = (0, 1, 0)
-  ways[3] = (0, 0, 1)
+  let ways = stack([look, (1, 0, 0), (0, 1, 0), (0, 0, 1)])
   return all(for way in ways {
     along(p = at, way = way) <= s.reaches(way) + slack and along(p = at, way = way) >= -s.reaches(-way) - slack
   })

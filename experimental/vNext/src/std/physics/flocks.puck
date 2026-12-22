@@ -599,11 +599,12 @@ property(
 // Expected outputs from FixedFlockSteering for a four-neighbor scene, which includes one coincident neighbor and the
 // observer itself.
 example {
-  let scene = stack([Neighbor; 4])
-  scene[0] = Neighbor(index = 1, offset = (1, 0, 0), velocity = (0, 0, 1), cohesion = 1, alignment = 1)
-  scene[1] = Neighbor(index = 2, offset = (0, 0, 0), velocity = (1, 0, 0), cohesion = 0.5, alignment = 1)
-  scene[2] = Neighbor(index = 3, offset = (-3, 0, 4), velocity = (0, 0, -1), cohesion = 0, alignment = 0.5)
-  scene[3] = Neighbor(index = 0, offset = (5, 0, 5), velocity = (1, 0, 1), cohesion = 1, alignment = 1)
+  let scene = stack([
+    Neighbor(index = 1, offset = (1, 0, 0), velocity = (0, 0, 1), cohesion = 1, alignment = 1),
+    Neighbor(index = 2, offset = (0, 0, 0), velocity = (1, 0, 0), cohesion = 0.5, alignment = 1),
+    Neighbor(index = 3, offset = (-3, 0, 4), velocity = (0, 0, -1), cohesion = 0, alignment = 0.5),
+    Neighbor(index = 0, offset = (5, 0, 5), velocity = (1, 0, 1), cohesion = 1, alignment = 1)
+  ])
   let w = Weights(radius = 2, separation = 1, alignment = 0.5, cohesion = 1, goal = 1, inertia = 0.25)
   let s = evaluate(own = 0, velocity = (0, 0, 1), goal = (1, 0, 0), plane = (0, 1, 0), neighbors = scene, weights = w)
   raw(s.separation) == (10923, 0, 0)
@@ -778,8 +779,7 @@ workload(i: u64 in 0..256, tick: u64 in 0..1024, grounded: bool) {
     velocities[k] = drift[k]
     cohesion[k] = if k % 3 == 0 then 0 else 1
   }
-  let cells = stack([SpatialGrid.Cell; 1])
-  cells[0] = SpatialGrid.stress_cells[0]
+  let cells = stack([SpatialGrid.stress_cells[0]])
   agent(
     agents = agents,
     i = i,

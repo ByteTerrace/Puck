@@ -5,7 +5,7 @@ import Identities
 import Views
 
 /// Expected boot record version; nodes reject any other.
-export const version: u32 = 4
+export const version: u32 = 5
 /// Boot flag that enables recording of device seats.
 export const recording: u32 = 1
 /// Boot flag that lets each world adopt composer plans.
@@ -22,6 +22,8 @@ export struct Boot {
   /// [recording]: record device seats; [following]: each world adopts composer plans; other bits must be zero
   flags: u32
   ticks: u64           /// unpaced tick limit for the fastest world, or 0 until quit
+  /// frames that the window draws without waiting for the display before the node ends, or 0 until quit
+  frames: u64
 }
 /// World entry following the boot header.
 export struct Entry {

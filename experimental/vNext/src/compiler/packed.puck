@@ -10,7 +10,7 @@ import Regions
 
 const nowhere: u32 = Pir.nowhere
 
-/// Whether a register holds a vector of `type`.
+/// Whether a register holds a vector of [type].
 export positional fn is_packed(type: Pir.Type) -> bool {
   return Regions.is_full(type) or (type.kind == .u32 and type.lanes == 4)
 }
@@ -77,7 +77,7 @@ export positional fn widen(c: &Edited.Code) {
   }
 }
 
-// Whether the step `at` makes a vector that a register holds of its lanes, or takes a lane of one.
+// Whether the step [at] makes a vector that a register holds of its lanes, or takes a lane of one.
 positional fn is_of_lanes(c: &Edited.Code, at: u32) -> bool {
   let op = c.step(at).op
   return (op == .vector and is_packed(c.type(c.result(at)))) or (op == .extract and is_packed(c.type(c.read_at(at, 0))))
@@ -85,12 +85,12 @@ positional fn is_of_lanes(c: &Edited.Code, at: u32) -> bool {
 
 positional fn is_word(type: Pir.Type) -> bool { return type.lanes == 1 and (type.kind == .u32 or type.kind == .u64) }
 
-// What the step `at` reads or writes in memory.
+// What the step [at] reads or writes in memory.
 positional fn accessed(c: &Edited.Code, at: u32) -> u32 {
   return if c.step(at).op == .load then c.result(at) else c.read_at(at, 0)
 }
 
-// The lane that the write `at` stores, if it is one of a vector of four words.
+// The lane that the write [at] stores, if it is one of a vector of four words.
 positional fn stored(c: &Edited.Code, at: u32) -> Lane {
   let value = c.read_at(at, 0)
   let from = c.maker(value)
@@ -101,7 +101,7 @@ positional fn stored(c: &Edited.Code, at: u32) -> Lane {
   return if fits then Lane(vector = vector, lane = wrap(u32(c.step(from).number))) else Lane()
 }
 
-// Finds the windows of `region`, the reads or the writes, one run of steps after another.
+// Finds the windows of [region], the reads or the writes, one run of steps after another.
 positional fn gather(c: &Edited.Code, w: &Windows, region: u32, reads: bool, fills: [u8]) {
   let run = stack(Lists.List(Access))
   let way: Pir.Op = if reads then .load else .store
@@ -143,7 +143,7 @@ positional fn is_before(a: Access, b: Access) -> bool {
   return a.offset < b.offset
 }
 
-// The lane of a window that begins with `first` which `other` reaches, or 4.
+// The lane of a window that begins with [first] which [other] reaches, or 4.
 positional fn lane_from(first: Access, other: Access) -> u32 in 0..=4 {
   let size = max(i64(first.kind.bytes()), 1)
   let past = wrap(other.offset - first.offset)
@@ -175,7 +175,7 @@ positional fn group(c: &Edited.Code, w: &Windows, run: &[Access], reads: bool) {
       if other.address != one.address or other.kind != one.kind { break }
       let lane = lane_from(one, other)
       if lane == 4 { continue }
-      counts[lane] = wrap(counts[lane] + 1)
+      wrap(counts[lane] += 1)
       fits = fits and not other.taken
       if other.order < first.order { first = other }
       if other.order > last.order { last = other }
@@ -207,8 +207,8 @@ positional fn group(c: &Edited.Code, w: &Windows, run: &[Access], reads: bool) {
   }
 }
 
-// Whether every other write from the step `first` to the step `last` goes to other bytes, through the same address, than
-// the window that begins with `from`.
+// Whether every other write from the step [first] to the step [last] goes to other bytes, through the same address, than
+// the window that begins with [from].
 positional fn is_apart(c: &Edited.Code, from: Access, first: u32, last: u32) -> bool {
   var here = first
   while here != last and here != nowhere bound nowhere {
@@ -233,7 +233,7 @@ positional fn is_apart(c: &Edited.Code, from: Access, first: u32, last: u32) -> 
   return true
 }
 
-// Whether the step `at` belongs to a window that still lives.
+// Whether the step [at] belongs to a window that still lives.
 positional fn is_member(w: &Windows, at: u32) -> bool {
   let member = w.members[at] else { return false }
   return member.window != 0 and (w.all.get(member.window - 1) else Window()).lives
@@ -279,7 +279,7 @@ positional fn kept(c: &Edited.Code, w: &Windows) -> bool {
   return any(for one in w.all.used() { one.lives })
 }
 
-// Drops the windows whose words the vector `at` holds, if it is no single shuffle of windows. Returns whether it did.
+// Drops the windows whose words the vector [at] holds, if it is no single shuffle of windows. Returns whether it did.
 positional fn unread(c: &Edited.Code, w: &Windows, at: u32) -> bool {
   let from = stack([Lane; 4])
   var count: u32 = 0
@@ -288,7 +288,7 @@ positional fn unread(c: &Edited.Code, w: &Windows, at: u32) -> bool {
     let step = c.maker(parts[k])
     if c.step(step).op != .load or not is_member(&w, step) { continue }
     let member = w.members[step] else { continue }
-    count = wrap(count + 1)
+    wrap(count += 1)
     if k < 4 { from[k] = Lane(vector = (w.all.get(wrap(member.window - 1)) else Window()).vector, lane = member.lane) }
   }
   if count == 0 or (count == 4 and length(parts) == 4 and is_shuffle(&c, from)) { return false }
@@ -320,7 +320,7 @@ positional fn is_shuffle(c: &Edited.Code, from: [Lane; 4]) -> bool {
   return true
 }
 
-// Puts the window `number` in the place of its accesses.
+// Puts the window [number] in the place of its accesses.
 positional fn place(c: &Edited.Code, one: Window, number: u32, members: [Member]) {
   let mark = c.step(one.stand).mark
   let words = stack([u32; 4])
@@ -366,7 +366,7 @@ const columns: [u8; 3] = [0xF0, 0xCC, 0xAA]
 // over. This is the one with every bit set, a group of nothing.
 const ones: u32 = 0
 
-// A value, or its `parts`, which are terms, all anded or all xored.
+// A value, or its [parts], which are terms, all anded or all xored.
 struct Group { value: u32 = nowhere xors: bool = false parts: Pir.Span = Pir.Span() }
 
 // A function of at most three values. Its table holds, for each index whose bits are those of the values, the first in
@@ -423,7 +423,7 @@ positional fn is_bitwise(c: &Edited.Code, at: u32) -> bool {
 /// that all differ that gives the fewest tables. Terms that share inputs go together. A value with several users stays
 /// a value of its own, unless the region needs no more tables when each user works it out again.
 ///
-/// Returns whether that would change anything, and changes it only if the processor `has` them.
+/// Returns whether that would change anything, and changes it only if the processor [has] them.
 export positional fn tabulate(c: &Edited.Code, has: bool) -> bool {
   let order = c.order(0)
   if not any(for at in order { is_bitwise(&c, at) }) { return false }
@@ -435,7 +435,7 @@ export positional fn tabulate(c: &Edited.Code, has: bool) -> bool {
   l.nodes = room([u32; c.values.count], &room) else { return false }
   l.free = room([bool; c.values.count], &room) else { return false }
   let _ = Edited.put(&l.groups, Group(), &c.room)
-  for at in order { for v in c.reads(at) { if v < length(l.uses) { l.uses[v] = wrap(l.uses[v] + 1) } } }
+  for at in order { for v in c.reads(at) { if v < length(l.uses) { wrap(l.uses[v] += 1) } } }
   find_free(&c, &l.free)
   var better = false
   for at in order {
@@ -445,7 +445,7 @@ export positional fn tabulate(c: &Edited.Code, has: bool) -> bool {
   return better
 }
 
-// Covers the logic of `region`. Returns whether that takes fewer instructions.
+// Covers the logic of [region]. Returns whether that takes fewer instructions.
 positional fn cover_region(c: &Edited.Code, l: &Logic, region: u32, has: bool) -> bool {
   l.own.clear()
   let nodes = l.nodes
@@ -458,7 +458,7 @@ positional fn cover_region(c: &Edited.Code, l: &Logic, region: u32, has: bool) -
       let number = Edited.put(&l.own, Node(step = here, value = value), &c.room)
       if value < length(l.nodes) { l.nodes[value] = wrap(number + 1) }
       // An operation on a register is one instruction, and `not` is two: every bit set, and an `xor`.
-      best = wrap(best + (if c.step(here).op == .complement then 2 else 1))
+      wrap(best += if c.step(here).op == .complement then 2 else 1)
     }
     here = c.place(here).after
   }
@@ -466,7 +466,7 @@ positional fn cover_region(c: &Edited.Code, l: &Logic, region: u32, has: bool) -
   for k in 0..l.own.count {
     let own = l.own.get(k) else { break }
     for v in c.reads(own.step) {
-      if let node = &l.own.items[wrap(node_of(&l, v) - 1)] { node.inner = wrap(node.inner + 1) }
+      if let node = &l.own.items[wrap(node_of(&l, v) - 1)] { wrap(node.inner += 1) }
     }
   }
   while not covered(&c, &l) bound nowhere {
@@ -496,7 +496,7 @@ positional fn cover_region(c: &Edited.Code, l: &Logic, region: u32, has: bool) -
   return true
 }
 
-// The number of the [Node] that gives `value`, from 1, or 0.
+// The number of the [Node] that gives [value], from 1, or 0.
 positional fn node_of(l: &Logic, value: u32) -> u32 { return l.nodes[value] else 0 }
 
 // Whether the value of a node is needed as such.
@@ -523,13 +523,13 @@ positional fn covered(c: &Edited.Code, l: &Logic) -> bool {
   return true
 }
 
-// The expression that the node `number` is.
+// The expression that the node [number] is.
 positional fn read(c: &Edited.Code, l: &Logic, number: u32) -> u32 depth 128 bound 1024 {
   if l.left == 0 {
     if l.long == nowhere { l.long = number }
     return ones
   }
-  l.left = wrap(l.left - 1)
+  wrap(l.left -= 1)
   let node = l.own.get(number) else { return ones }
   let at = node.step
   let op = c.step(at).op
@@ -612,7 +612,7 @@ positional fn grouped(c: &Edited.Code, l: &Logic, xors: bool, a: u32, b: u32) ->
 
 // ---- Tables
 
-// The table of `of` for the inputs of `to`, which has all of its own.
+// The table of [of] for the inputs of [to], which has all of its own.
 positional fn moved(of: Cell, to: Cell) -> u8 {
   var table: u8 = 0
   for index in 0..8 {
@@ -640,7 +640,7 @@ positional fn both(a: Cell, b: Cell) -> Cell? {
   return sum
 }
 
-// Both tables anded or xored, over the inputs of `sum`.
+// Both tables anded or xored, over the inputs of [sum].
 positional fn combined(xors: bool, a: Cell, b: Cell, sum: Cell) -> Cell {
   var made = sum
   made.table = if xors then moved(a, sum) ^ moved(b, sum) else moved(a, sum) & moved(b, sum)
@@ -657,7 +657,7 @@ positional fn plain(c: &Edited.Code, of: Cell) -> Pir.Op {
 }
 
 // The table that ends an expression, not yet made so that a user can take it in. Those before it are put into
-// [Logic.cells], for the node `root`.
+// [Logic.cells], for the node [root].
 positional fn packed(c: &Edited.Code, l: &Logic, term: u32, root: u32) -> Cell depth 128 bound 1024 {
   let group = l.groups.get(term >> 1) else { return Cell(root = root) }
   let turned: u8 = if term & 1 == 1 then 0xFF else 0
@@ -701,7 +701,7 @@ positional fn packed(c: &Edited.Code, l: &Logic, term: u32, root: u32) -> Cell d
       if (l.boxes.get(k) else empty).count > (l.boxes.get(full) else empty).count { full = k }
     }
     var cell = l.boxes.remove_at(full) else { break }
-    c.copies = wrap(c.copies + 1)
+    wrap(c.copies += 1)
     let node = l.own.get(root) else { break }
     cell.result = c.fresh(c.type(node.value), nowhere, "table^", c.copies)
     // The user of this table inverts for nothing, so it holds the plain operation where one of the two is.
@@ -718,7 +718,7 @@ positional fn packed(c: &Edited.Code, l: &Logic, term: u32, root: u32) -> Cell d
   return last
 }
 
-// Puts `box` into the table from `bins` on whose inputs grow least, and of those the fullest, or into a new one.
+// Puts [box] into the table from [bins] on whose inputs grow least, and of those the fullest, or into a new one.
 positional fn fill(c: &Edited.Code, l: &Logic, bins: u32, xors: bool, box: Cell) {
   var best = nowhere
   var grown: u32 = 4
@@ -741,7 +741,7 @@ positional fn fill(c: &Edited.Code, l: &Logic, bins: u32, xors: bool, box: Cell)
   let _ = l.boxes.set(index = best, item = combined(xors, bin, box, sum))
 }
 
-// Puts the step that is `cell` before the step `at`.
+// Puts the step that is [cell] before the step [at].
 positional fn make(c: &Edited.Code, cell: Cell, at: u32) {
   let mark = c.step(at).mark
   let type = c.type(cell.result)
@@ -766,28 +766,28 @@ positional fn make(c: &Edited.Code, cell: Cell, at: u32) {
 
 // ---- Masks that cost nothing
 
-// The value that `value` stands for, behind what is proved of it.
+// The value that [value] stands for, behind what is proved of it.
 positional fn behind(c: &Edited.Code, value: u32) -> u32 {
   var here = value
   while c.step(c.maker(here)).op == .prove bound nowhere { here = c.read_at(c.maker(here), 0) }
   return here
 }
 
-// Whether `value` is a constant of which each lane is between `low` and `high`.
+// Whether [value] is a constant of which each lane is between [low] and [high].
 positional fn is_between(c: &Edited.Code, value: u32, low: u128, high: u128) -> bool {
   let step = c.step(c.maker(behind(&c, value)))
   let lanes = Pir.rows(of = c.numbers.items, span = step.extra) else { return false }
   return step.op == .constant and all(for lane in lanes { lane >= low and lane <= high })
 }
 
-// How many masks lie before the half that a product takes of `value`, or `none` where nothing says that it is below 2 to
+// How many masks lie before the half that a product takes of [value], or `none` where nothing says that it is below 2 to
 // the 32.
 positional fn masks(c: &Edited.Code, value: u32) -> u32? {
   if is_between(&c, value, 0, greatest(u32)) { return 0 }
   var here = behind(&c, value)
   var count: u32 = 0
   while is_mask(&c, here) bound nowhere {
-    count = wrap(count + 1)
+    wrap(count += 1)
     here = behind(&c, c.read_at(c.maker(here), 0))
   }
   let step = c.maker(here)

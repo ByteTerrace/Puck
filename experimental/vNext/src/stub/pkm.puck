@@ -149,7 +149,7 @@ fn tables(image: &Image, text: u32) -> Refusal {
     let count = r.word()
     if at % 16 != 0 or count == 0 or at + count > text { return .function }
     r.skip(32)
-    ordinal = wrap(ordinal + 1)
+    wrap(ordinal += 1)
   }
   return .none
 }

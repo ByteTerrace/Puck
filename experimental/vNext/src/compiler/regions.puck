@@ -31,7 +31,7 @@ export positional fn thread(c: &Edited.Code) {
   }
 }
 
-// Joins a later branch with the one at `at` if a side of this decides the test of that. Returns whether it did.
+// Joins a later branch with the one at [at] if a side of this decides the test of that. Returns whether it did.
 positional fn threaded(c: &Edited.Code, at: u32) -> bool {
   // The marked values hang on the first branch. What reads none of them goes before both, the rest into the sides.
   c.begin()
@@ -59,7 +59,7 @@ positional fn threaded(c: &Edited.Code, at: u32) -> bool {
       pure = false
     }
     for v in c.gives(here) { c.mark(v) }
-    cost = wrap(cost + c.cost(here))
+    wrap(cost += c.cost(here))
     moved[count] = here else { return false }
     count = min(count + 1, between)
     here = c.place(here).after
@@ -113,7 +113,7 @@ positional fn joined(c: &Edited.Code, at: u32, later: u32, moved: [u32]) -> bool
   return true
 }
 
-// What the test of the step `later` gives behind the side [side] of the step `at`, which runs if its test `held`.
+// What the test of the step [later] gives behind the side [side] of the step [at], which runs if its test [held].
 positional fn decided(c: &Edited.Code, at: u32, later: u32, moved: [u32], side: u32, held: bool) -> Truth {
   let test = c.read_at(later, 0)
   if test == c.read_at(at, 0) { return if held then .yes else .no }
@@ -127,11 +127,11 @@ positional fn decided(c: &Edited.Code, at: u32, later: u32, moved: [u32], side: 
   return if truth != 0 then .yes else .no
 }
 
-// Has the side [side] of the step `at` go on with the steps `moved` and then the branch `later`, or the side of it
-// that is known to run, and end with `results`.
+// Has the side [side] of the step [at] go on with the steps [moved] and then the branch [later], or the side of it
+// that is known to run, and end with [results].
 positional fn side(c: &Edited.Code, at: u32, later: u32, moved: [u32], side: u32, truth: Truth, results: Pir.Span) {
   c.begin()
-  c.copies = wrap(c.copies + 1)
+  wrap(c.copies += 1)
   let number = c.copies
   let end = c.ends(side).last
   for k in 0..c.give_count(at) { c.set_now(c.give_at(at, k), c.read_at(end, k)) }
@@ -152,14 +152,14 @@ positional fn side(c: &Edited.Code, at: u32, later: u32, moved: [u32], side: u32
   let _ = c.append(Pir.Step(op = .yield), c.listed(given), c.no_values(), side)
 }
 
-// What `region` costs, where a step that takes a branch or a call counts as too much.
+// What [region] costs, where a step that takes a branch or a call counts as too much.
 positional fn size(c: &Edited.Code, region: u32) -> u32 {
   if region == 0 { return 0 }
   var sum: u32 = 0
   for at in c.order(region) {
     let op = c.step(at).op
     let far = op == .branch or op == .loop or op == .call or op == .call_pointer or op == .split
-    sum = wrap(sum + (if far then copied + 1 else c.cost(at)))
+    wrap(sum += if far then copied + 1 else c.cost(at))
   }
   return sum
 }
@@ -190,7 +190,7 @@ export positional fn choose(c: &Edited.Code) {
   }
 }
 
-// Whether the sides of the branch `at` can always run, and cost less than a wrong guess. Has each proved value of them
+// Whether the sides of the branch [at] can always run, and cost less than a wrong guess. Has each proved value of them
 // stand for what it was proved of.
 positional fn chosen(c: &Edited.Code, at: u32) -> bool {
   let step = c.step(at)
@@ -205,7 +205,7 @@ positional fn chosen(c: &Edited.Code, at: u32) -> bool {
   return wrap(first + second) <= most_chosen and differ <= 1
 }
 
-// What the steps of the side `region` cost, or `none` where one of them cannot always run.
+// What the steps of the side [region] cost, or `none` where one of them cannot always run.
 positional fn cost_always(c: &Edited.Code, region: u32) -> u32? {
   var cost: u32 = 0
   for at in c.own(region) {
@@ -213,7 +213,7 @@ positional fn cost_always(c: &Edited.Code, region: u32) -> u32? {
       c.set_now(c.result(at), c.now(c.read_at(at, 0)))
     } else {
       if not can_always(&c, at) { return none }
-      cost = wrap(cost + c.cost(at))
+      wrap(cost += c.cost(at))
     }
   }
   return cost
@@ -221,7 +221,7 @@ positional fn cost_always(c: &Edited.Code, region: u32) -> u32? {
 
 positional fn is_plain(c: &Edited.Code, value: u32) -> bool { return c.is_word(value) or c.type(value).kind == .bool }
 
-// Whether the step `at` of a side can run where nothing is known of the condition.
+// Whether the step [at] of a side can run where nothing is known of the condition.
 positional fn can_always(c: &Edited.Code, at: u32) -> bool {
   let step = c.step(at)
   let op = step.op
@@ -245,7 +245,7 @@ positional fn can_always(c: &Edited.Code, at: u32) -> bool {
       or op == .convert
 }
 
-// Moves the steps of the side `region` before the branch `at`, as they are where nothing is known of its condition.
+// Moves the steps of the side [region] before the branch [at], as they are where nothing is known of its condition.
 positional fn always(c: &Edited.Code, at: u32, region: u32) {
   for here in c.own(region) {
     let row = c.step(here)
@@ -294,13 +294,13 @@ export positional fn carry(c: &Edited.Code) {
   }
 }
 
-// Whether a vector of `type` can be carried as its lanes: one of whole numbers, but none of 32 bytes in more than four
+// Whether a vector of [type] can be carried as its lanes: one of whole numbers, but none of 32 bytes in more than four
 // lanes, which no operation makes of as many numbers again.
 positional fn is_whole(type: Pir.Type) -> bool {
   return type.lanes > 1 and (type.kind.is_integer() or type.kind == .bool) and not (is_full(type) and type.lanes > 4)
 }
 
-/// Whether a vector of `type` fills 32 bytes with words of a processor.
+/// Whether a vector of [type] fills 32 bytes with words of a processor.
 export positional fn is_full(type: Pir.Type) -> bool {
   let kind = type.kind
   return (kind == .u8 or kind == .u16 or kind == .u32 or kind == .u64) and kind.bytes() * type.lanes == 32
@@ -308,7 +308,7 @@ export positional fn is_full(type: Pir.Type) -> bool {
 
 positional fn put_at(to: &[u32], at: u32, value: u32) { if at < length(to) { to[at] = value } }
 
-// The lanes of `value` where they are single numbers that the step `at` can read, or an empty list.
+// The lanes of [value] where they are single numbers that the step [at] can read, or an empty list.
 positional fn lanes_of(c: &Edited.Code, value: u32, at: u32, taken: [Taken]) -> Pir.Span {
   let step = c.step(c.maker(value))
   if step.op == .vector and step.operands.count == c.type(value).lanes {
@@ -318,7 +318,7 @@ positional fn lanes_of(c: &Edited.Code, value: u32, at: u32, taken: [Taken]) -> 
   return if known.lanes.count != 0 and c.within(at, known.region) then known.lanes else Pir.Span()
 }
 
-// New values for the lanes of `value`.
+// New values for the lanes of [value].
 positional fn new_lanes(c: &Edited.Code, value: u32) -> Pir.Span {
   let from = c.operands.count
   let count = c.type(value).lanes
@@ -326,7 +326,7 @@ positional fn new_lanes(c: &Edited.Code, value: u32) -> Pir.Span {
   return Pir.Span(at = from, count = count)
 }
 
-// Carries by lane all that the loop `at` carries and that can be.
+// Carries by lane all that the loop [at] carries and that can be.
 positional fn split(c: &Edited.Code, at: u32, taken: &[Taken]) {
   let step = c.step(at)
   let body = step.region
@@ -353,12 +353,12 @@ positional fn split(c: &Edited.Code, at: u32, taken: &[Taken]) {
     found = found or splits[s]
   }
   if not found { return }
-  c.copies = wrap(c.copies + 1)
+  wrap(c.copies += 1)
   let inits = stack(Lists.List(u32))
   let params = stack(Lists.List(u32))
   let results = stack(Lists.List(u32))
   let nexts = stack(Lists.List(u32))
-  if shift == 1 { let _ = Edited.put(&params, (c.params(body)[0] else nowhere), &c.room) }
+  if shift == 1 { let _ = Edited.put(&params, c.params(body)[0] else nowhere, &c.room) }
   let behind = c.place(at).after
   c.begin()
   for s in 0..length(splits) {
@@ -389,10 +389,10 @@ positional fn split(c: &Edited.Code, at: u32, taken: &[Taken]) {
     c.set_now(p, mine.at)
     let nexts_of = if next == p then mine else c.step(c.maker(next)).operands
     for k in 0..mine.count {
-      let _ = Edited.put(&inits, (c.listed(given)[k] else nowhere), &c.room)
-      let _ = Edited.put(&params, (c.listed(mine)[k] else nowhere), &c.room)
-      let _ = Edited.put(&results, (c.listed(outcome)[k] else nowhere), &c.room)
-      let _ = Edited.put(&nexts, (c.listed(nexts_of)[k] else nowhere), &c.room)
+      let _ = Edited.put(&inits, c.listed(given)[k] else nowhere, &c.room)
+      let _ = Edited.put(&params, c.listed(mine)[k] else nowhere, &c.room)
+      let _ = Edited.put(&results, c.listed(outcome)[k] else nowhere, &c.room)
+      let _ = Edited.put(&nexts, c.listed(nexts_of)[k] else nowhere, &c.room)
     }
     let _ = c.add(Pir.Step(op = .vector, mark = step.mark), c.listed(outcome), [result], behind)
   }
@@ -408,7 +408,7 @@ positional fn split(c: &Edited.Code, at: u32, taken: &[Taken]) {
     let read = c.read_at(here, 0)
     if c.step(here).op == .extract and c.now(read) != read {
       let lane = u64(wrap(u32(c.step(here).number))) + c.now(read)
-      c.replace(c.result(here), (c.operands.items[lane] else nowhere))
+      c.replace(c.result(here), c.operands.items[lane] else nowhere)
       c.remove(here)
     }
   }
@@ -434,7 +434,7 @@ export positional fn group(c: &Edited.Code) {
   let uses = room([u32; u64(c.values.count) * 2], &room) else { return }
   let depths = room([u32; length(uses)], &room) else { return }
   let order = c.order(0)
-  for at in order { for v in c.reads(at) { if v < length(uses) { uses[v] = wrap(uses[v] + 1) } } }
+  for at in order { for v in c.reads(at) { if v < length(uses) { wrap(uses[v] += 1) } } }
   for at in order {
     if is_grouped(&c, at) { regroup(&c, at, &uses, &depths) }
     set_depth(&c, at, &depths)
@@ -446,7 +446,7 @@ positional fn is_grouped(c: &Edited.Code, at: u32) -> bool {
   return (op == .bits_and or op == .bits_or or op == .bits_xor) and c.type(c.result(at)).kind.is_integer()
 }
 
-// When the result of the step `at` is ready, by about the latencies of Zen 2.
+// When the result of the step [at] is ready, by about the latencies of Zen 2.
 positional fn set_depth(c: &Edited.Code, at: u32, depths: &[u32]) {
   let op = c.step(at).op
   // A read counts as ready, so that the machine code can still have it in the step that uses it.
@@ -465,7 +465,7 @@ positional fn set_depth(c: &Edited.Code, at: u32, depths: &[u32]) {
   for v in c.gives(at) { put_at(&depths, v, wrap(most + own)) }
 }
 
-// How deep `value` lies for the step `at`.
+// How deep [value] lies for the step [at].
 positional fn depth(c: &Edited.Code, value: u32, at: u32, depths: [u32]) -> u32 {
   if c.place(c.maker(value)).region != c.place(at).region { return 0 }
   return depths[value] else 0
@@ -489,7 +489,7 @@ positional fn regroup(c: &Edited.Code, at: u32, uses: &[u32], depths: &[u32]) {
     let ready = max(depth(&c, other, at, depths), depth(&c, last, at, depths))
     if depth(&c, deep, at, depths) < wrap(ready + gap) { continue }
     if c.type(deep) != type or c.type(other) != type or c.type(last) != type { continue }
-    c.copies = wrap(c.copies + 1)
+    wrap(c.copies += 1)
     let made = c.fresh(type, link, "^h", c.copies)
     let new = Pir.Step(op = step.op, mode = step.mode, mark = step.mark)
     let joined = c.add(new, [other, last], [made], at)

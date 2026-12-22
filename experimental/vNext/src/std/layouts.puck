@@ -266,7 +266,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Fault {
         let number = r.long()
         if number == 0 { one.zeros = true }
         if number != one.count { one.names = lists }
-        one.count = wrap(one.count + 1)
+        wrap(one.count += 1)
         pass_names(r = &r)
         if form >= 2 and list == 0 {
           let inner = held(r = &r)
@@ -343,7 +343,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Fault {
   let all = Measures.closed(members = members) else { return .size }
   one.bytes = all.bytes
   one.align = all.align
-  one.depth = wrap(one.depth + 1)
+  wrap(one.depth += 1)
   if factual {
     one.facts = wrap(length(v.text) - length(r.rest))
     if not pass_facts(r = &r, bytes = one.bytes) { return .kind }
@@ -403,7 +403,7 @@ export fn kept(facts: [u8], block: [u8]) -> bool {
     var sum: i128 = wrap((u128(high) << 64) | low)
     for k in 0..r.half() {
       let one = term(r = &r)
-      sum = wrap(sum + number_at(block = block, one = one) * one.times)
+      wrap(sum += number_at(block = block, one = one) * one.times)
     }
     if sum > 0 { return false }
   }
@@ -530,7 +530,7 @@ export fn advance(w: &Walk) -> bool {
       w.depth = depth - 1
       continue
     }
-    level.left = wrap(level.left - 1)
+    wrap(level.left -= 1)
     let whole = types[level.type] else { return false }
     var type = whole.of
     var at = level.at
@@ -538,11 +538,11 @@ export fn advance(w: &Walk) -> bool {
       let part = field(r = &level.fields)
       level.key = part.key
       type = part.type
-      at = wrap(at + part.offset)
+      wrap(at += part.offset)
     }
     if whole.kind == .named {
       type = level.inner
-      at = wrap(at + whole.room)
+      wrap(at += whole.room)
     }
     let one = types[type] else { return false }
     if whole.kind == .array or whole.kind == .pool {

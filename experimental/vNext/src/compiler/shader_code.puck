@@ -140,7 +140,8 @@ export positional fn branch(g: &Graph, condition: u32, to: u32, other: u32) {
 export positional fn stop(g: &Graph, how: Exit) { finish(&g, how, 0, nowhere, nowhere) }
 
 // The most nodes that both sides of a branch run where they need not. A device that runs many lanes at once runs both
-// sides anyway as soon as two lanes differ.
+// sides anyway as soon as two lanes differ. Pinball and shoal take the same time on an RTX 4070 with 0, 8 and 16
+// (`puckc run worlds/pinball --frames 6000`); no other card was measured.
 const most_beside: u32 = 16
 
 // Whether [node] only works out a number, whatever its arguments are.

@@ -52,7 +52,7 @@ export fn next(r: &Reader.Cursor, op: &Op) {
   op.from = 0
   op.to = 0
   if op.under == 0 { op.turns = 0 }
-  op.under = sat(op.under - 1)
+  sat(op.under -= 1)
   match op.act {
     none { }
     copy, sext, zext {
@@ -249,15 +249,15 @@ export fn run(
       turns -= 1
       r.rest = again
       inside = ops
-      from_past = wrap(from_past + from_step)
-      to_past = wrap(to_past + to_step)
-      place = wrap(place + 1)
+      wrap(from_past += from_step)
+      wrap(to_past += to_step)
+      wrap(place += 1)
       if vacant(before = before, living = living, place = place) { skipped = ops }
     }
     if inside > 0 {
       inside -= 1
     } else {
-      left = sat(left - 1)
+      sat(left -= 1)
       from_past = 0
       to_past = 0
     }
@@ -276,7 +276,7 @@ export fn run(
         again = r.rest
         ops = op.ops
         inside = op.ops
-        left = sat(left - op.ops)
+        sat(left -= op.ops)
         turns = sat(op.count - 1)
         from_step = op.from_step
         to_step = op.to_step
@@ -369,7 +369,7 @@ fn note(notes: &Notes, op: &Op, count: u64, was: [u8], now: [u8]) {
       )
     }
     if one.act == op.act and one.kept == op.limit and one.path == op.path {
-      one.count = wrap(one.count + count)
+      wrap(one.count += count)
       return
     }
   }

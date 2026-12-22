@@ -376,14 +376,14 @@ fn fits(left: [Term], nodes: [Node], root: u32, turns: u32, found: &Found) -> bo
     found.proved = found.proved and node.mode == .proved
     if commutes(op = node.op) {
       other = (turns >> min(found.turned, 31)) & 1 == 1
-      found.turned = sat(found.turned + 1)
+      sat(found.turned += 1)
     }
     var part = k + 1
     for p in 0..term.parts {
       if part >= most { return false }
       found.at[part] = node.operand(if other then 1 - min(p, 1) else p)
       let below = left[part] else { return false }
-      part = wrap(part + below.size)
+      wrap(part += below.size)
     }
   }
   return true
@@ -400,7 +400,7 @@ export fn rewrite(terms: [Term], nodes: &[Node], count: u32, root: u32) -> u32 {
       if made != Pir.nowhere { return made }
     }
     let of = terms[rule] else { break }
-    rule = wrap(rule + max(of.size, 1))
+    wrap(rule += max(of.size, 1))
   }
   return Pir.nowhere
 }
@@ -474,7 +474,7 @@ fn push(work: &Work, op: Pir.Op, kind: Kinds.Kind, a: u32, number: i128) -> u32?
   node.c = 0
   node.low = number
   node.high = if op == .constant then number else sat(number - 1)
-  work.count = wrap(work.count + 1)
+  wrap(work.count += 1)
   return wrap(work.count - 1)
 }
 
@@ -538,7 +538,7 @@ fn given(side: [Term], found: Found, work: &Work) -> Given? {
     for p in 0..term.parts {
       let below = side[next] else { return none }
       parts[p] = all[next] else { return none }
-      next = wrap(next + below.size)
+      wrap(next += below.size)
     }
     all[k] = term.one(a = parts[0], b = parts[1], c = parts[2], found = found, work = &work) else {
       return none

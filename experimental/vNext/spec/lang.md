@@ -155,6 +155,7 @@ Functions cannot read state fields or inputs by name and may reuse those names; 
 - `let` binds once; `var` reassigns. Every path assigns before reading. `let (s, c) = pair` evaluates once and unpacks lanes/members (`_` skips). `let _ = f()` discards any result, including `T?`.
 - An untyped `let` (no `else`) of `+ - *` and unary `-` over one integer type `T` whose result may overflow `T` is a deferred binding: computed once where defined, evaluated with exact width (or `wrap`) at each read, and exact in comparisons (e.g. `let d = n - 9` has type `u32` and `d < 0` sees down to −9). Typed `let` or `else` evaluates eagerly.
 - Compound assignments (`+=`, `-=`, `*=`, `/=`) evaluate the place once, read it, then evaluate the RHS; they yield no value.
+  `wrap(x += e)` and `sat(x += e)` are statements too: they store what `x = wrap(x + e)` and `x = sat(x + e)` do, as in `sat(node.worlds[by].children += 1)`.
 - Name struct members and call arguments in declaration order. `positional fn` and variadic foreign functions take unnamed args. Built-ins are positional except `atomic_compare_exchange`, `add_carry`, `sub_borrow`, `cpuid`, and SHA steps. Type arguments come first and take no name.
 - A `positional struct` takes unnamed members in order (trailing defaults optional). In typed contexts, two or more values in parentheses form one (one unnamed value `Spelling(p)` reads at address `p`, so a `positional struct` needs ≥2 members or a non-`ptr` first member, `T010`).
 
@@ -338,7 +339,7 @@ let slot = Lists.find_index(items = units, predicate = (it) { it.owner == 0 }) e
 
 ### A match as a value
 
-Outside constants and shaders (`E002`), `match` yields the last expression of the chosen arm (`T022`), or an arm may leave via `return`/`break`/`continue` when the `match` is the whole statement value:
+Outside constants and shaders (`E002`), `match` yields the last expression of the chosen arm (`T022`), also as an argument, or an arm may leave via `return`/`break`/`continue` when the `match` is the whole statement value:
 
 ```puck
 let price = match kind { worker { 3 } spear { 5 } bow { 9 } }
@@ -381,7 +382,7 @@ Comparisons do not chain. Parenthesize `and` inside `or` and mixed bitwise/arith
 `wrap` truncates only its result to the place's bit width (or widest operand type). Inner math is exact unless wrapped or converted again (`wrap(wrap(a + b) / 2)`). Shaders, vectors, and `unit64` wrap after each `+ - *`.
 
 `for i in a..b` counts up in endpoint type (default `u32`, or `i32` if either is negative).
-`for d in depths` reads elements of an array, view, or number table identically to `for i in 0..length(depths)` with `d = depths[i]` (read-only value, `T048`; count manually to write or iterate structs with arrays).
+`for d in depths` reads elements of an array, view, or constant table (its rows too, with their texts and tuples: `for row in keywords { if row.text == text ... }`) identically to `for i in 0..length(depths)` with `let d = depths[i]` (read-only value, `T048`; count manually to write or iterate structs with arrays).
 `while c bound N` checks before each iteration; only node code permits `while c unbounded`.
 `bound N` (max 2³² − 1) is required only when a loop could exceed 2³² − 1 iterations; exceeding faults, or exits via `bound 64 else { return none }`.
 
@@ -401,6 +402,7 @@ See [arithmetic](arithmetic.md) for numeric built-ins including [`unit_vector`](
 
 `clamp(x)` uses the destination's inclusive lane bounds (or type limits; parameter/view-length bounds require nonemptiness proof).
 For scalars, `sum(e)` means `(e)` and `all(c)`/`any(c)` mean `(c)` before typing/bounds/rounding; module declarations shadow them.
+`v[k]` reads lane `k` of a vector, where `k` is proved below the count of lanes (`R005`) or `else` follows; a lane is written by its name (`v.x = 3`, `N011`).
 For vectors, `sum(v)` adds lanes exactly inside fixed-point formulas (`sum(a * b)` rounds once).
 `==`/`!=` compare all lanes or struct members (broadcasting scalars like `v != 0`); ordered comparisons require `all(a <= b)` or `any(a <= b)`.
 
@@ -561,7 +563,9 @@ tick {
 
   `net.ask(...)` returns `false` while waiting; `net.answer` is `some` only on the arrival tick; `net.waits` is true while pending; `net.question` keeps the last request. Arrays (`input rods: [Tide.cast; 40]`) give each slot its own asker ID.
 - **Exported scripts:** `export script carry(who: asker in 0..40, ...) -> bool` answers on `return` (`N009`), running one asker at a time (random draw picks next). Edits removing its wait restart it with the same question while keeping prior state writes.
-- **Start a world (`new`):** `input duels: [Duel.play; 8] // port duels from new duel.play` spawns a world per question that ends on answer. Reads creator via `port` (cannot ask it back). Shares creator's save and seed. Node caps at 4,096 concurrent worlds (excess wait). Stopped child keeps `waits` true until fixed by edit.
+- **Start a world (`new`):** `input duels: [Duel.play; 8] // port duels from new duel.play` spawns a world per question that ends on answer. Reads its creator via `port`, and asks it or a world that lasts. It takes the questions that it has open with it, so wait for their answers before you return. Shares creator's save and seed. Node caps at 4,096 concurrent worlds (excess wait). Stopped child keeps `waits` true until fixed by edit.
+- **One world for each key (`by`):** `world dungeon by party { ... export clear = Dungeon.clear }` is a world for each value of the parameter `party` that a question has named. Each exported function takes this parameter, always with the same type (`W016`). Askers write nothing new: `port raids from dungeon.clear` and `raids[i].ask(party = 7, room = 3)` lead to the dungeon of party 7. The first question with a new key starts its world; that world stays, and two askers with one key meet there. Only worlds that it starts read its state fields.
+- **Numbers of askers:** `who` is the same for all questions of one place as long as `asker in 0..n` has room for all that ask. Worlds that come and go can be more than that. Then a place can have another number for its next question, and more than `n` at a time wait for their turn. So keep what belongs to a player or a party under a key that the question brings, not under `who`.
 - **Guarantees:** Each question is decided once and answered once (≥ 2 ticks at equal rates; do not depend on latency). Decider processes arrived questions before ticking in a random-drawn order. Co-running worlds save atomically. Questions to stopped/absent worlds wait; pending answers still arrive. Use `T?` results to allow refusals. Test locally with `let net = stack(Tide.cast)` (or `stack([Tide.cast; 40])`). See [wire format](input.md#5-ports).
 - **Hand over:** `input beyond: [enter; room]` ([meadow](../worlds/meadow/meadow.puck)) passes an object to a peer world, freezes it while `waits`, and drops it only after `answer` confirms acceptance. See [format](input.md#5-ports).
 - **Edits:** `puckc run` plays worlds [together](../bootstrap/Compiler/README.md#playing-worlds) and applies edits atomically across worlds between ticks (decided answers arrive first). Signature changes withdraw undecided questions (`waits = false`). Rename exports with `export fish = Tide.cast from cast` to preserve asker IDs.
@@ -587,6 +591,7 @@ Neither side exports types or constants; signatures exclude structs and enums. F
 
 - Slice with `v[..]`, `v[a..b]`, `v[a..=b]`, or `v[a..]` (nonnegative indices). Read-only unless `&v[..]` or writable context. Overlapping views see writes in statement order.
 - `stack([T; N])` allocates a zeroed/defaulted writable buffer (max 1 MiB; dynamic lengths allowed when proved ≤ bound). `stack(Cursor)` allocates a struct in place (`&cursor`).
+- `stack(value)` makes room for a struct or a list and writes it there: `let wait = stack(Vk.SemaphoreSubmitInfo(semaphore = x))` is `let wait = stack(Vk.SemaphoreSubmitInfo)` and `wait = ...` in one, and `stack([a, b])` is a writable `&[T; 2]`. The type is that of the value, and members without a default are fine, since all are written.
 - An argument for `[T]` can be a list, `total(of = [a, 2, b])`: its elements are worked out in order and lie in a buffer of the calling function, as with `stack`, or in the module if all are numbers known while compiling. Each element says what an open `T` is. `&[T]` and shader functions take no list (`T011`).
 
 Raw `view_from_pointer([T], p, n)` checks byte count (caller guarantees validity/lifetime). `address(v)` recovers `ptr`. Integer views support unaligned little-endian `load` and `store` for ints, int vectors, enums, and flag sets.
@@ -617,7 +622,7 @@ Unproved accesses, range checks, `view_from_pointer`, or `T?` calls require `els
 Conditions, returns, and RHS of `and`/`or`/`then` require proof. `let _ = e` discards `T?`/`room` without `else` (reads in `e` still need proof).
 Standalone calls (`step(at = i) else { missed = true }`) run `else` inline without exiting.
 Before `else`, integers use [exact width](#operators-and-loops) (only the final result must fit; vector lanes still need proof except inside `sum`).
-In bindings/assignments/returns, expression `a else b` provides a fallback (parenthesize elsewhere, e.g. `(map[y][x] else 0)`), evaluated lazily.
+In bindings, assignments, returns and arguments (`f(x = v[i] else 0)`), expression `a else b` provides a fallback (parenthesize elsewhere, e.g. `(map[y][x] else 0) + 1`), evaluated lazily.
 `T?` holds scalars, vectors, views, enums, or array-free structs (default `none`, testable with `== none`; calls returning `T?` compare directly to values, e.g. `previous_prime(n = 3) == 2`).
 
 ### Proofs and lifetimes

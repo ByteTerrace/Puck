@@ -12,7 +12,15 @@ public sealed record ExportSymbol(string Name, Ty Type, string Instance, string 
 /// <param name="Places">Number of places of the input, each with its own question.</param>
 /// <param name="New">Whether each question starts a world of its own.</param>
 /// <param name="Was">Earlier names of the export, which its world declares.</param>
-public sealed record AskSymbol(string Name, Ty.Record Record, int Places, bool New, string World, string Export, Seq<string> Was, Span Span);
+public sealed record AskSymbol(string Name, Ty.Record Record, int Places, bool New, string World, string Export, Seq<string> Was, Span Span) {
+    /// <summary>The parameter whose value says which world of the family gets the question, if its worlds have keys.</summary>
+    public string? By { get; init; }
+    /// <summary>Returns the struct of the parameters of the function that <paramref name="record"/> asks for, or null if it has none.</summary>
+    public static Ty.Record? Asked(Ty.Record record) => record.Find("question") is >= 0 and var i ? (Ty.Record)((Ty.Enum)record.Members[i].Type).Some.Of! : null;
+    /// <summary>Gets where the optional question holds the key, and its size, or zeros without a key.</summary>
+    public (uint At, uint Bytes) Key => By is not null && Asked(Record) is { } of && of.Find(By) is >= 0 and var i && (StructType)of.ToLayout() is var laid
+        ? ((uint)(((Ty.Enum)Record.Members[Record.Find("question")].Type).Placed.Room + Measure.Struct(laid, LayoutRule.State).Offsets[i]), (uint)Measure.Of(laid.Fields[i].Type, LayoutRule.State).Size) : default;
+}
 /// <summary>A function or script of an instance that other worlds can ask for, from up to <paramref name="Askers"/> places. A script answers <paramref name="Later"/>, once it returns.</summary>
 public sealed record AnswerSymbol(string Name, Ty.Record Record, string Instance, string Function, uint Askers, bool Later, Seq<string> Was, Span Span);
 /// <summary>A module instance with its key, earlier keys (<paramref name="Was"/>), and bindings in module input order.</summary>
@@ -108,6 +116,9 @@ public sealed partial class WorldChecker {
         foreach (var e in syntax.All(SyntaxKind.Export)) {
             Export(e);
         }
+        if (!diagnostics.Any && ByOf(syntax) is { } key && world.Answers.Count == 0) {
+            Error("W016", syntax.Token(TokenKind.Name, 3)!.Value.Span, new($"World `{world.Name}` exports no function that takes a `{key}`") { Note = "A question with a new key starts the world that has it.", Help = $"Export a function with a parameter `{key}`, or remove `by {key}`." }, Stand(new(syntax.Token(TokenKind.Name, 2)!.Value.Start, syntax.Token(TokenKind.Name, 3)!.Value.End), ""));
+        }
         foreach (var i in syntax.All(SyntaxKind.Instance)) {
             Instance(i);
         }
@@ -164,6 +175,24 @@ public sealed partial class WorldChecker {
     /// <summary>Whether <paramref name="port"/> says <c>from new world.export</c>.</summary>
     static bool IsNew(Syntax port) => port.Token(TokenKind.Name, 5) is not null;
 
+    /// <summary>Returns the name behind <c>by</c>, whose value tells the worlds of this family apart, or null if there is one world.</summary>
+    static string? ByOf(Syntax world) => Checker.NameOf(world, 3);
+    /// <summary>What the first exported function has as the key, and which one that is.</summary>
+    (Ty Type, string Function)? keyed;
+
+    /// <summary>Checks that an exported function takes the key of this world, with the type that it has in the others.</summary>
+    void Keyed(Syntax export, string key, Ty.Record record, string function) {
+        var type = AskSymbol.Asked(record) is { } of && of.Find(key) is >= 0 and var i ? of.Members[i].Type : null;
+        var at = ValueOf(export).Span;
+        if (type is null) {
+            Error("W016", at, new($"{function} has no parameter `{key}`") { Note = $"There is one `{world.Name}` for each `{key}`, and a question goes to the one that it names.", Help = $"Add the parameter `{key}` to {function}." }, Stand(export.Span, ""));
+        } else if (keyed is { } first && first.Type != type) {
+            Error("W016", at, new($"`{key}` is `{type}` in {function}, but `{first.Type}` in {first.Function}") { Note = "One key names one world, whichever function a question asks for.", Help = "Give the parameter the same type in both." }, Stand(export.Span, ""));
+        } else {
+            keyed ??= (type, function);
+        }
+    }
+
     /// <summary>Whether a question of world <paramref name="from"/>, or of one that it starts, starts <paramref name="family"/>.</summary>
     bool Starts(string from, string family) {
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -175,14 +204,17 @@ public sealed partial class WorldChecker {
     void Belongs(Syntax p, Span from, string sender, bool asks) {
         bool Started(string family) => worlds.Keys.Any(w => Starts(w, family));
         var fresh = IsNew(p);
+        var key = ByOf(worlds[sender]);
         if (fresh && !asks) {
             Error("W015", p.Span, new($"`new` starts a world for a question, but `{sender}.{Checker.NameOf(p, 5)}` is a state field") { Help = "Remove `new` to read it, or name a function or script." }, Stand(p.Token(TokenKind.Name, 3)!.Value.Span, ""));
+        } else if (fresh && key is not null) {
+            Error("W016", p.Span, new($"`new` starts a world for one question, but there is one `{sender}` for each `{key}`") { Note = "The first question with a new key starts the world that has it.", Help = "Remove `new`." }, Stand(p.Token(TokenKind.Name, 3)!.Value.Span, ""));
+        } else if (!asks && key is not null && !Starts(sender, world.Name)) {
+            Error("W016", from, new($"There is one `{sender}` for each `{key}`, so `{world.Name}` cannot read a state field of it") { Note = "Only a question names the key, and only a world that this one starts belongs to it.", Help = $"Ask for a function that returns `{Checker.NameOf(p, 4)}`." }, Stand(p.Span, $"seat {Checker.NameOf(p, 1)}"));
         } else if (fresh && worlds.Keys.All(Started)) {
             Error("W015", from, new($"World `{sender}` never starts") { Note = "A port with `new` starts each of the worlds, so none runs by itself.", Help = "Remove `new`, or add the world that asks first." }, Stand(p.Token(TokenKind.Name, 3)!.Value.Span, ""));
         } else if (!fresh && Started(sender) && !Starts(sender, world.Name)) {
             Error("W015", from, new($"World `{sender}` starts with a question and ends with the answer, so `{world.Name}` cannot name it") { Note = "A port with `new` starts one for each question.", Help = $"Write `from new {sender}.{Checker.NameOf(p, 4)}`, or read what the world that asks exports." }, Stand(Span.At(from.Start), "new "));
-        } else if (!fresh && asks && Started(world.Name)) {
-            Error("W015", p.Span, new($"World `{world.Name}` ends with its answer, so it cannot ask `{sender}`") { Note = "The world that is asked keeps a place for each asker, and these would never become free.", Help = $"Return what `{sender}` needs to know, or start a world with `from new`." }, Stand(p.Token(TokenKind.Name, 2)!.Value.Span, "from new"));
         }
     }
 
@@ -201,7 +233,7 @@ public sealed partial class WorldChecker {
                 if (world.Asks.FirstOrDefault(a => a.World == sender && a.Export == name) is { } same) {
                     Error("N002", p.Span, new($"Port `{p.TextOf(n)}` asks for `{sender}.{name}`, as port `{same.Name}` does") { Places = [(same.Span, "first port declared here")], Note = "One port of a world asks for a function.", Help = $"Bind `{same.Name}` instead. For several questions at a time, declare its input as an array, such as `[{record}; 8]`." }, Stand(p.Span, ""));
                 }
-                world.Asks.Add(new AskSymbol(p.TextOf(n), record, Taken(syntax, p.TextOf(n))?.Asking?.Places ?? 1, IsNew(p), sender, name, Earlier(worlds[sender].All(SyntaxKind.Export).First(e => Checker.NameOf(e, 1) == name)), n.Span));
+                world.Asks.Add(new AskSymbol(p.TextOf(n), record, Taken(syntax, p.TextOf(n))?.Asking?.Places ?? 1, IsNew(p), sender, name, Earlier(worlds[sender].All(SyntaxKind.Export).First(e => Checker.NameOf(e, 1) == name)), n.Span) { By = ByOf(worlds[sender]) });
             } else {
                 world.Ports.Add(new PortSymbol(p.TextOf(n), type, sender, name, n.Span));
             }
@@ -294,6 +326,7 @@ public sealed partial class WorldChecker {
             var asked = face.Askable.First(x => x.Name == function);
             var askers = asked.Asker is { } at ? (uint)((Ty.Plain)asked.Parameters[at]).Limits!.High + 1 : 1;
             world.Answers.Add(new AnswerSymbol(e.TextOf(n), record, instance, function, askers, face.Scripts.Contains(asked), was, n.Span));
+            if (ByOf(syntax) is { } key) Keyed(e, key, record, $"`{ModuleOf(syntax, instance)}.{function}`");
             Enough(e, n, askers, $"`{ModuleOf(syntax, instance)}.{function}`", asked.Asker is { } i ? asked.Names![i] : null);
             return;
         }

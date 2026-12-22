@@ -151,8 +151,8 @@ export fn inverse_mod_power_of_two(n: T) -> T where T in unsigned {
   var x: T = wrap(3 * n) ^ 2
   var wrong: T = wrap(1 - n * x)
   for i in 0..tzcnt(bits(T)) - 2 {
-    x = wrap(x * (wrong + 1))
-    wrong = wrap(wrong * wrong)
+    wrap(x *= wrong + 1)
+    wrap(wrong *= wrong)
   }
   return x
 }

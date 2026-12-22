@@ -51,14 +51,14 @@ fn compress(words: &[u64; 8], data: [u8]) -> [u8] {
       b = a
       a = wrap(t1 + t2)
     }
-    words[0] = wrap(words[0] + a)
-    words[1] = wrap(words[1] + b)
-    words[2] = wrap(words[2] + c)
-    words[3] = wrap(words[3] + d)
-    words[4] = wrap(words[4] + e)
-    words[5] = wrap(words[5] + f)
-    words[6] = wrap(words[6] + g)
-    words[7] = wrap(words[7] + h)
+    wrap(words[0] += a)
+    wrap(words[1] += b)
+    wrap(words[2] += c)
+    wrap(words[3] += d)
+    wrap(words[4] += e)
+    wrap(words[5] += f)
+    wrap(words[6] += g)
+    wrap(words[7] += h)
     rest = rest[128..]
   }
   return rest
@@ -73,7 +73,7 @@ export fn begin(h: &Hasher) {
 
 /// Feeds [data] into [h]. Keep the total below 2^64 bytes so the byte count fits in `u64`.
 export fn update(h: &Hasher, data: [u8]) {
-  h.total_bytes = wrap(h.total_bytes + length(data))
+  wrap(h.total_bytes += length(data))
   var rest = data
   let used = h.buffered & 127
   if used > 0 {

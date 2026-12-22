@@ -53,7 +53,7 @@ fn ready(c: &Connection, sends: bool) -> bool {
     let from = Os.now_ns()
     let slice = min(c.patience / 1000000 + 1, 50)
     let come = Os.poll(s = c.socket, sends = sends, milliseconds = slice) else { return false }
-    c.patience = sat(c.patience - min(wrap(Os.now_ns() - from), 100000000))
+    sat(c.patience -= min(wrap(Os.now_ns() - from), 100000000))
     if come { return true }
   }
   return false
@@ -195,7 +195,7 @@ fn next(c: &Connection, most: u64) -> [u8]? {
   }
   let come = c.buffer[c.at..min(c.filled, 16384)] else { return none }
   let part = come[0..min(length(come), most)]
-  c.at = sat(c.at + length(part))
+  sat(c.at += length(part))
   return part
 }
 
@@ -238,7 +238,7 @@ fn store_body(c: &Connection, most: u64, w: &Cas.Writer) -> Code {
   while left > 0 bound 4294967295 {
     let part = c.next(left) else { return .ended }
     if not w.part(part) { return .store }
-    left = sat(left - length(part))
+    sat(left -= length(part))
   }
   return .got
 }
