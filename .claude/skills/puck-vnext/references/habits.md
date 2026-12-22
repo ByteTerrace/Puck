@@ -12,7 +12,7 @@ A few translations can compile and still change the answer.
 - A [fixed-point formula](../../../../experimental/vNext/spec/arithmetic.md#fixed-formulas)
   rounds at a binding. Extracting part of it into a local can move a tie.
   For a distant camera, `shown(pos - eye)` subtracts before conversion to a float.
-- Packing values into a vector joins their [ranges](../../../../experimental/vNext/spec/lang.md#types-and-literals).
+- Packing values into a vector joins their [ranges](../../../../experimental/vNext/spec/lang.md#how-the-checker-infers-ranges).
   Bind them separately if only one can be a divisor.
 - A [script](../../../../experimental/vNext/spec/lang.md#scripts) resumes in a world
   other code could have changed. Reestablish facts about state after a wait.
