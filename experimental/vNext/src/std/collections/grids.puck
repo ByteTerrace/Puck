@@ -385,6 +385,7 @@ fn add_shifted(to: &[u64], cells: [u64], shift: Shift, within: [u64]) -> u64 {
   // upper bits of one word and the lower bits of the word before it.
   let words = shift.distance >> 6
   let by = u64(shift.distance & 63)
+  let rest = 63 - by
   let skip = u64(max(words, 0))
   let lost = u64(max(-words, 0))
   let sums = &to[skip..] else { return 0 }
@@ -396,14 +397,14 @@ fn add_shifted(to: &[u64], cells: [u64], shift: Shift, within: [u64]) -> u64 {
   var added: u64 = 0
   for i in 0..paired {
     let here = from[i]
-    let more = ((here << by) | ((before >> 1) >> (63 - by))) & landings[i] & allowed[i] & ~sums[i]
+    let more = ((here << by) | (before >> 1 >> rest)) & landings[i] & allowed[i] & ~sums[i]
     before = here
     sums[i] = sums[i] | more
     added = added | more
   }
   // The word after the last one still takes the upper bits of the last.
   if paired < length(sums) and paired < length(landings) and paired < length(allowed) {
-    let more = ((before >> 1) >> (63 - by)) & landings[paired] & allowed[paired] & ~sums[paired]
+    let more = (before >> 1 >> rest) & landings[paired] & allowed[paired] & ~sums[paired]
     sums[paired] = sums[paired] | more
     added = added | more
   }
@@ -439,6 +440,18 @@ property(by: Drawn, direction: u32 in 0..=8) {
   let back = stack([u64; tried_words])
   trial.shape.shift(to = back, cells = there, direction = direction ^ 1)
   direction ^ 1 >= on.directions or back == stayed
+}
+
+// A set of 19 rows and columns, with about half of the cells.
+workload(cells: u64x3, more: u64x3, direction: u32 in 0..4) {
+  let grid = stack(Shape)
+  if not grid.lay_out(rectangle = Rectangle(rows = 19, columns = 19), memory = stack([u64; 64])) { return }
+  shift(
+    on = &grid,
+    to = stack([u64; 6]),
+    cells = [cells.x, cells.y, cells.z, more.x, more.y, more.z],
+    direction = direction,
+  )
 }
 
 /// Adds [cells] and all their neighbors to [to]. The two must not overlap.
@@ -499,18 +512,24 @@ property(by: Drawn, start: u32, steps: u32 in 0..=5) {
 ///
 /// The time grows with the steps of all [cells], and not with the size of the grid.
 export fn trace(on: &Shape, to: &[u64], cells: [u64], taken: [u64], direction: u32) {
-  for i in 0..length(cells) {
-    var rest = cells[i]
-    while rest != 0 bound word {
-      let start = i * word + tzcnt(rest)
-      rest = rest & wrap(rest - 1)
-      if start > greatest(u32) { return }
-      var cell = u32(start)
-      for _ in 0..most_cells {
-        cell = on.neighbor(cell = cell, direction = direction) else { break }
-        add(to = to, cell = cell)
-        if cell == start or contains(of = taken, cell = cell) { break }
-      }
+  var next: u32 = 0    // The word to read next,
+  var before: u64 = 0  // the number of the first cell of the word before it,
+  var rest: u64 = 0    // and the cells of that word which are still to come.
+  while true bound greatest(u32) {
+    if rest == 0 {
+      rest = cells[next] else { return }
+      before = u64(next) * word
+      next = sat(next + 1)
+      continue
+    }
+    let start = wrap(before + tzcnt(rest))
+    rest = rest & wrap(rest - 1)
+    if start > greatest(u32) { return }
+    var cell = u32(start)
+    for _ in 0..most_cells {
+      cell = on.neighbor(cell = cell, direction = direction) else { break }
+      add(to = to, cell = cell)
+      if cell == start or contains(of = taken, cell = cell) { break }
     }
   }
 }
@@ -533,6 +552,17 @@ property(by: Drawn, direction: u32 in 0..=8) {
   let traced = stack([u64; tried_words])
   trial.shape.trace(to = traced, cells = trial.cells, taken = trial.others, direction = direction)
   traced == wanted
+}
+
+// One cell of 19 rows and columns. About a quarter of the others are taken.
+workload(cell: u32 in 0..361, taken: u64x3, more: u64x3, also: u64x3, last: u64x3, direction: u32 in 0..4) {
+  let grid = stack(Shape)
+  if not grid.lay_out(rectangle = Rectangle(rows = 19, columns = 19), memory = stack([u64; 64])) { return }
+  let one = stack([u64; 6])
+  add(to = one, cell = cell)
+  let x = taken & also
+  let y = more & last
+  trace(on = &grid, to = stack([u64; 6]), cells = one, taken = [x.x, x.y, x.z, y.x, y.y, y.z], direction = direction)
 }
 
 /// Adds to [cells] all cells that can be reached from them by steps through cells in [through], in any direction. The
@@ -583,6 +613,15 @@ property(by: Drawn) {
   flooded == wanted
 }
 
+// One cell of 19 rows and columns, through about half of the others.
+workload(cell: u32 in 0..361, through: u64x3, more: u64x3) {
+  let grid = stack(Shape)
+  if not grid.lay_out(rectangle = Rectangle(rows = 19, columns = 19), memory = stack([u64; 64])) { return }
+  let group = stack([u64; 6])
+  add(to = group, cell = cell)
+  flood(on = &grid, cells = group, through = [through.x, through.y, through.z, more.x, more.y, more.z])
+}
+
 /// Turns [cells] into its complement: all other cells that exist.
 export fn complement(on: &Shape, cells: &[u64]) {
   for i in 0..length(cells) { cells[i] = ~cells[i] & (on.cells[i] else 0) }
@@ -610,6 +649,14 @@ fn number(of: [u64]) -> T where T in u64, u128 { return wrap((u128(of[1] else 0)
 property(of: [u64], i: u32 in 0..bits(T)) {
   let cells: T = number(of = of)
   ((cells >> i) % 2 == 1) == is_set(of = of, cell = i)
+}
+
+/// Returns the set with only this cell, or the empty set if `T` has no bit for it.
+export fn single_small(cell: u32) -> T where T in u64, u128 { return if cell < bits(T) then T(1) << cell else 0 }
+
+property(cell: u32 in 0..200, i: u32 in 0..bits(T)) {
+  let cells: T = single_small(cell = cell)
+  ((cells >> i) % 2 == 1) == (i == cell)
 }
 
 fn shifted(cells: T, shift: Shift) -> T where T in u64, u128 {
