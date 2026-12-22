@@ -94,6 +94,15 @@ public static class Listing {
                     yield return Line(1, opcode, 0, wide, memory, "*", name, $"r{width}, {Rm(from, memory)}");
                 }
             }
+            // BMI1 and BMI2, whose second source is VEX.vvvv.
+            foreach (var (wide, width) in widths) {
+                string Bits(int map, int opcode, int prefix, string field, string name, string shape) => $"{map} {opcode:X2} {prefix:X2} {(wide ? 1 : 0)} 1 {(memory ? 1 : 0)} {field}|{name}|{shape}";
+                var (r, v, rm) = ($"r{width}", $"v{width}", Rm(width, memory));
+                foreach (var (opcode, prefix, name) in new[] { (0xF2, 0, "andn"), (0xF5, 0xF2, "pdep"), (0xF5, 0xF3, "pext"), (0xF6, 0xF2, "mulx") }) yield return Bits(2, opcode, prefix, "*", name, $"{r}, {v}, {rm}");
+                foreach (var (opcode, prefix, name) in new[] { (0xF5, 0, "bzhi"), (0xF7, 0, "bextr"), (0xF7, 0x66, "shlx"), (0xF7, 0xF2, "shrx"), (0xF7, 0xF3, "sarx") }) yield return Bits(2, opcode, prefix, "*", name, $"{r}, {rm}, {v}");
+                foreach (var (field, name) in new[] { ("1", "blsr"), ("2", "blsmsk"), ("3", "blsi") }) yield return Bits(2, 0xF3, 0, field, name, $"{v}, {rm}");
+                yield return Bits(3, 0xF0, 0xF2, "*", "rorx", $"{r}, {rm}, i");
+            }
             // Scalar arithmetic in single and double precision, and its square root.
             foreach (var (opcode, name) in new[] { (0x51, "sqrt"), (0x58, "add"), (0x59, "mul"), (0x5C, "sub"), (0x5D, "min"), (0x5E, "div"), (0x5F, "max") }) {
                 yield return Line(1, opcode, 0xF3, false, memory, "*", name + "ss", memory ? "rx, dword m" : "rx, mx");
@@ -258,6 +267,7 @@ public static class Listing {
         1 7E 66 1 1 0 *|vmovq|m8, rx
         1 A2 00 0 0 0 *|cpuid|
         1 B1 F0 0 0 1 *|lock|
+        1 B1 F0 1 0 1 *|lock|
         1 B9 00 0 0 1 *|ud1|r4, dword m
         1 C1 F0 0 0 1 *|lock|
         1 C1 F0 1 0 1 *|lock|
@@ -293,23 +303,10 @@ public static class Listing {
         2 F0 00 1 0 1 *|movbe|r8, qword m
         2 F1 00 1 0 1 *|movbe|qword m, r8
         2 F1 F2 1 0 0 *|crc32|r8, m8
-        2 F2 00 0 1 0 *|andn|r4, v4, m4
-        2 F2 00 1 1 0 *|andn|r8, v8, m8
-        2 F5 F2 0 1 0 *|pdep|r4, v4, m4
-        2 F5 F2 1 1 0 *|pdep|r8, v8, m8
-        2 F5 F3 0 1 0 *|pext|r4, v4, m4
-        2 F5 F3 1 1 0 *|pext|r8, v8, m8
         2 F6 66 1 0 0 *|adcx|r8, m8
         2 F6 66 1 0 1 *|adcx|r8, qword m
-        2 F6 F2 1 1 0 *|mulx|r8, v8, m8
-        2 F6 F2 1 1 1 *|mulx|r8, v8, qword m
         2 F6 F3 1 0 0 *|adox|r8, m8
         2 F6 F3 1 0 1 *|adox|r8, qword m
-        2 F7 66 0 1 0 *|shlx|r4, m4, v4
-        2 F7 66 1 1 0 *|shlx|r8, m8, v8
-        2 F7 F2 0 1 0 *|shrx|r4, m4, v4
-        2 F7 F2 1 1 0 *|shrx|r8, m8, v8
-        2 F7 F3 1 1 0 *|sarx|r8, m8, v8
         3 0F 66 0 0 0 *|palignr|rx, mx, i
         3 16 66 0 0 0 *|pextrd|m4, rx, i
         3 16 66 0 1 0 *|vpextrd|m4, rx, i
@@ -338,7 +335,6 @@ public static class Listing {
         3 39 66 0 2 0 *|vextracti128|mx, ry, i
         3 4C 66 0 2 0 *|vpblendvb|ry, vy, my, i
         3 44 66 0 0 0 *|pclmulqdq|rx, mx, i
-        3 F0 F2 0 1 0 *|rorx|r4, m4, i
-        3 F0 F2 1 1 0 *|rorx|r8, m8, i
+        3 44 66 0 1 0 *|vpclmulqdq|rx, vx, mx, i
         """;
 }
