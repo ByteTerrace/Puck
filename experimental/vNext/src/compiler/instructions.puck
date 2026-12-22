@@ -35,6 +35,32 @@ export struct Step {
 /// The low three bits of the reg field, by which some opcodes name an operation.
 export fn extension(of: Step) -> u8 in 0..8 { return of.reg & 7 }
 
+/// Whether `of` goes to another place in the code, always or under a condition.
+export fn is_jump(of: Step) -> bool {
+  let op = of.opcode
+  if of.map == 0 { return op == 0xE9 or op == 0xEB or (op >= 0x70 and op < 0x80) }
+  return of.map == 1 and op >= 0x80 and op < 0x90
+}
+
+/// Whether `of` is a jump that is not taken where its condition does not hold.
+export fn is_conditional(of: Step) -> bool {
+  return is_jump(of = of) and (of.map != 0 or (of.opcode != 0xE9 and of.opcode != 0xEB))
+}
+
+/// Whether `of` calls a function, by its place or through a register or memory.
+export fn is_call(of: Step) -> bool {
+  return of.map == 0 and (of.opcode == 0xE8 or (of.opcode == 0xFF and extension(of = of) == 2))
+}
+
+/// Whether nothing after `of` runs: it returns, or it stops the program (int3 and ud1).
+export fn is_last(of: Step) -> bool {
+  if of.map == 0 { return of.opcode == 0xC3 or of.opcode == 0xCC }
+  return of.map == 1 and of.opcode == 0xB9
+}
+
+/// The place in the code that a jump or a call by its place leads to.
+export fn target(of: Step) -> i64 { return wrap(of.immediate + of.next) }
+
 // An immediate or a displacement of `count` bytes at `at`, with its sign: 1, 4 or 8, and 0 for none.
 positional fn number(code: [u8], at: u64, count: u32) -> i64? {
   if count == 0 { return 0 }

@@ -53,6 +53,14 @@ of a layout, by the sizes in [Measures](../../src/std/measures.puck) that the no
 [Layout.cs](../Formats/Layout.cs) asks it through `LayoutDescriptor.Writer` and reads
 descriptors back, which refuses one that the writer would not write as it stands.
 
+So are the reader of machine code ([Instructions](../../src/compiler/instructions.puck)),
+its listing for `puckc ask --code` ([Listing](../../src/compiler/listing.puck)) and the
+count of the numbers that code holds ([Held](../../src/compiler/held.puck)). The
+assembler asks the reader which registers still hold a number. While the seed's own
+machine code is being made there is no reader to ask, and every register counts as
+written: the front end loads some numbers again that a register still holds, and no
+other code does.
+
 After a change under `src/compiler`, run `puckc seed` and build again. The old seed
 reads the new sources, so a new word of the language takes two steps: accept both
 spellings and renew the seed, then write the sources with the new one.
@@ -90,8 +98,9 @@ function to look at with `puckc ask Module.function --code`. It reads the instru
 and follows no constant to the one that carries it; it changes no code. `--upper`
 counts the code for the upper target.
 
-The gathering and the counting are [Numbers](../../src/compiler/numbers.puck), which
-runs through the seed as the front end does. It counts what is written, not what
+The gathering and the counting are [Numbers](../../src/compiler/numbers.puck) for what
+is written and [Held](../../src/compiler/held.puck) for what instructions hold. Both
+run through the seed as the front end does. It counts what is written, not what
 runs, and it does not yet see a value that a named constant stands for.
 
 ## Playing worlds
