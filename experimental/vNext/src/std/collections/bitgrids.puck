@@ -7,6 +7,7 @@
 /// [reach_diagonal_from_all] go from many cells at once and give what at least one of them reaches. They use no table
 /// and take the same time for any number of cells.
 module BitGrids
+import Grids
 
 const side = 8
 const cell_count = side * side
@@ -176,4 +177,18 @@ property(a: u32 in 0..cell_count, b: u32 in 0..cell_count, taken: u64) {
   reach_diagonal_from_all(cells = 1 << a, taken = taken) == diagonal_walked(cell = a, taken = taken)
       and reach_diagonal_from_all(cells = x | y, taken = taken) == reach_diagonal_from_all(cells = x, taken = taken)
               | reach_diagonal_from_all(cells = y, taken = taken)
+}
+
+// The module Grids gives the same on a grid of this size, one direction at a time.
+property(cells: u64, taken: u64) {
+  let grid = stack(Grids.Shape)
+  grid.lay_out(rectangle = Grids.Rectangle(rows = side, columns = side, directions = 8), memory = stack([u64; 17]))
+  var straight: u64 = 0
+  var diagonal: u64 = 0
+  for direction in 0..4 {
+    straight = straight | grid.trace_small(cells = cells, taken = taken, direction = direction)
+    diagonal = diagonal | grid.trace_small(cells = cells, taken = taken, direction = direction + 4)
+  }
+  reach_straight_from_all(cells = cells, taken = taken) == straight
+  reach_diagonal_from_all(cells = cells, taken = taken) == diagonal
 }
