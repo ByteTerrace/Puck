@@ -5,6 +5,7 @@ raw module Os
 import Bytes
 import Faults
 import Gates
+import Utf16
 
 foreign win64 "kernel32.dll" {
   fn GetStdHandle(which: u32) -> ptr
@@ -15,17 +16,6 @@ foreign win64 "kernel32.dll" {
   fn FlushFileBuffers(handle: ptr) -> i32
   fn GetFileSizeEx(handle: ptr, size: ptr) -> i32
   fn SetFileInformationByHandle(file: ptr, kind: i32, information: ptr, size: u32) -> i32
-  fn MultiByteToWideChar(page: u32, flags: u32, text: ptr, count: i32, wide: ptr, room: i32) -> i32
-  fn WideCharToMultiByte(
-    page: u32,
-    flags: u32,
-    wide: ptr,
-    count: i32,
-    text: ptr,
-    room: i32,
-    other: ptr,
-    used: ptr,
-  ) -> i32
   fn SetLastError(code: u32)
   fn DeleteFileW(path: ptr) -> i32
   fn FindFirstFileW(pattern: ptr, found: ptr) -> ptr
@@ -110,36 +100,32 @@ export const system = "win"
 /// What the names of programs end in.
 export const suffix = ".exe"
 
-// Converts NUL-terminated UTF-8 to UTF-16 at to (capacity room units). Returns to or null on invalid UTF-8/overflow.
-fn wide(text: ptr, to: ptr, room: i32) -> ptr {
-  return if MultiByteToWideChar(page = 65001, flags = 8, text = text, count = -1, wide = to, room = room) > 0 then to
-      else null
+// Converts UTF-8 to UTF-16, both with a NUL at the end. Returns the address of `to`, or null if `text` is ill formed or
+// `to` too short.
+positional fn wide(text: ptr, to: &[u16]) -> ptr {
+  let units = Utf16.from_utf8(text = Bytes.borrow_c_string(p = text), to = &to) else { return null }
+  to[length(units)] = '\0' else { return null }
+  return address(to)
 }
 
-// Converts UTF-8 path to UTF-16 replacing '/' with '\\' (required by \\?\ paths). Returns unit count including NUL, or 0.
-fn path_units(text: ptr, to: ptr) -> u32 in 0..=1024 {
-  if wide(text = text, to = to, room = 1024) == null { return 0 }
+// Converts a UTF-8 path to UTF-16 replacing '/' with '\\' (required by \\?\ paths). Returns unit count including NUL, or 0.
+positional fn path_units(text: ptr, to: &[u16; 1024]) -> u32 in 0..=1024 {
+  if wide(text, &to) == null { return 0 }
   for i in 0..1024 {
-    let c = load(u16, to + i * 2)
-    if c == '/' { store(u16, to + i * 2, '\\') }
-    if c == '\0' { return i + 1 }
+    if to[i] == '/' { to[i] = '\\' }
+    if to[i] == '\0' { return i + 1 }
   }
   return 0
 }
 
-// Converts NUL-terminated UTF-16 to UTF-8 at to; returns byte count including NUL, or 0 on error/overflow.
-fn narrow(text: ptr, to: ptr, room: i32) -> u64 {
-  let bytes = WideCharToMultiByte(
-    page = 65001,
-    flags = 0x80,      // WC_ERR_INVALID_CHARS: an unpaired surrogate must not name a different file.
-    wide = text,
-    count = -1,
-    text = to,
-    room = room,
-    other = null,
-    used = null,
-  )
-  return max(bytes, 0)
+// Converts UTF-16 with a NUL among its first 1,024 units to UTF-8 with a NUL, and returns it without the NUL. Returns
+// `none` if it is ill formed or `to` too short.
+positional fn narrow(units: ptr, to: &[u8]) -> [u8]? {
+  var n: u32 = 0
+  while load(u16, units + n * 2) != '\0' bound 1023 else { return none } { n += 1 }
+  let text = Utf16.to_utf8(units = view_from_pointer([u16], units, n), to = &to) else { return none }
+  to[length(text)] = '\0' else { return none }
+  return text
 }
 
 fn write_all(handle: ptr, bytes: [u8]) -> bool {
@@ -171,22 +157,9 @@ export fn report(text: [u8]) {
   if out(text = text) { return }
   let show = user32(name = "MessageBoxW")
   if show == null { return }
-  let shown = stack(8192)
-  let _ = MultiByteToWideChar(
-    page = 65001,
-    flags = 8,
-    text = address(text),
-    count = i32(min(length(text), 4095)),
-    wide = shown,
-    room = 4095,
-  )
-  message_box(
-    at = show,
-    owner = null,
-    text = shown,
-    caption = wide(text = "Puck", to = stack(16), room = 8),
-    style = 16,
-  )
+  let shown = stack([u16; 4096])
+  let _ = Utf16.from_utf8(text = text, to = &shown[0..4095])       // Of a longer text, as much as fits.
+  message_box(at = show, owner = null, text = address(shown), caption = wide("Puck", stack([u16; 8])), style = 16)
 }
 
 // Opens path with Win32 disposition: 1 CREATE_NEW, 3 OPEN_EXISTING, 4 OPEN_ALWAYS. Returns 0 on failure.
@@ -195,10 +168,10 @@ fn opened(path: ptr, access: u32, share: u32, disposition: u32) -> u64 {
 }
 
 fn opened_with(path: ptr, access: u32, share: u32, disposition: u32, flags: u32) -> u64 {
-  let name = stack(2048)
-  if path_units(text = path, to = name) == 0 { return 0 }
+  let name = stack([u16; 1024])
+  if path_units(path, name) == 0 { return 0 }
   let file = u64(CreateFileW(
-    path = name,
+    path = address(name),
     access = access,
     share = share,
     security = null,
@@ -261,19 +234,21 @@ export fn sync(file: u64) -> bool { return FlushFileBuffers(handle = ptr(file)) 
 
 export fn close(file: u64) { CloseHandle(handle = ptr(file)) }
 
+// FILE_RENAME_INFO.
+struct Renaming { replaces: u64 folder: ptr bytes: u32 name: [u16; 1024] }
+
 /// Renames `from` over `to` and flushes, returning `false` on failure. Fails if another process holds `to` open.
 export fn rename(from: ptr, to: ptr) -> bool {
   // FileRenameInfo works across Windows filesystems. The flush makes the rename durable; write-through covers a writer
   // that dies before the flush.
   let file = opened_with(path = from, access = 0x40010000, share = 7, disposition = 3, flags = 0x80000080)    // GENERIC_WRITE | DELETE | FILE_FLAG_WRITE_THROUGH.
   if file == 0 { return false }
-  // FILE_RENAME_INFO: ReplaceIfExists = 1, RootDirectory = null, FileNameLength, UTF-16 FileName.
-  let info = stack(2112)
-  store(u64, info, 1)
-  let bytes = path_units(text = to, to = info + 20) * 2
-  store(u32, info + 16, wrap(bytes - 2))
+  let info = stack(Renaming)
+  info.replaces = 1
+  let bytes = path_units(to, info.name) * 2
+  info.bytes = wrap(bytes - 2)
   let durable = bytes > 0
-      and SetFileInformationByHandle(file = ptr(file), kind = 3, information = info, size = 20 + bytes) != 0
+      and SetFileInformationByHandle(file = ptr(file), kind = 3, information = address(info), size = 20 + bytes) != 0
       and sync(file = file)
   let code = GetLastError()
   close(file = file)
@@ -304,31 +279,35 @@ export fn no_locks() -> bool { return false }
 
 // Calls `does` with `path` in UTF-16, or returns false if it is no path.
 fn at_path(path: ptr, does: fn(name: ptr) -> i32) -> bool {
-  let name = stack(2048)
-  return path_units(text = path, to = name) != 0 and does(name = name) != 0
+  let name = stack([u16; 1024])
+  return path_units(path, name) != 0 and does(name = address(name)) != 0
 }
 
 export fn remove(path: ptr) -> bool { return at_path(path = path, does = (name) { DeleteFileW(path = name) }) }
 
 foreign puck { fn owned_file(name: ptr) -> bool }
 
+// WIN32_FIND_DATAW.
+struct FoundFile { attributes: u32 times: [u32; 6] sizes: [u32; 4] name: [u16; 260] short_name: [u16; 14] }
+
 /// Deletes non-directory entries in `path` (up to 700 bytes) for which callback `owned` returns `true`.
 export fn remove_files(path: ptr, owned: ptr) {
-  let name = stack(1024)
-  let n = min(Bytes.append_c_string(to = name, at = 0, text = path), 700)
-  let _ = Bytes.append_c_string(to = name, at = n, text = "/*")
-  let found = stack(592)      // WIN32_FIND_DATAW: dwFileAttributes at 0, cFileName at 44.
-  let pattern = stack(2048)
-  if path_units(text = name, to = pattern) == 0 { return }
-  let search = FindFirstFileW(pattern = pattern, found = found)
+  let path_of = stack([u8; 1024])
+  let n = min(Bytes.append_c_string(to = address(path_of), at = 0, text = path), 700)
+  let _ = Bytes.append_c_string(to = address(path_of), at = n, text = "/*")
+  let own = &path_of[n + 1..n + 257]
+  let pattern = stack([u16; 1024])
+  if path_units(address(path_of), pattern) == 0 { return }
+  let found = stack(FoundFile)
+  let search = FindFirstFileW(pattern = address(pattern), found = address(found))
   if u64(search) == greatest(u64) { return }
   for i in 0..4294967295 {
-    if load(u32, found) & 0x10 == 0
-        and narrow(text = found + 44, to = name + n + 1, room = 256) != 0
-        and owned_file(at = owned, name = name + n + 1) {
-      let _ = remove(path = name)
+    if found.attributes & 0x10 == 0
+        and narrow(address(found.name), &own) != none
+        and owned_file(at = owned, name = address(own)) {
+      let _ = remove(path = address(path_of))
     }
-    if FindNextFileW(search = search, found = found) == 0 { break }
+    if FindNextFileW(search = search, found = address(found)) == 0 { break }
   }
   FindClose(search = search)
 }
@@ -460,13 +439,9 @@ export fn sleep_ms(milliseconds: u32) { Sleep(milliseconds = milliseconds) }
 export fn symbol(library: ptr, name: ptr) -> ptr {
   // Reject separators and drive letters so LOAD_LIBRARY_SEARCH_SYSTEM32 (0x800) always restricts lookup to System32.
   // The libraries imported above are KnownDLLs or API sets, which Windows never loads from the program's folder.
-  let file = stack(512)
-  if wide(text = library, to = file, room = 256) == null { return null }
-  for i in 0..256 {
-    let c = load(u16, file + i * 2)
-    if c == '/' or c == '\\' or c == ':' { return null }
-  }
-  let opened = LoadLibraryExW(name = file, file = null, flags = 0x800)
+  let file = stack([u16; 256])
+  if wide(library, file) == null or any(for c in file { c == '/' or c == '\\' or c == ':' }) { return null }
+  let opened = LoadLibraryExW(name = address(file), file = null, flags = 0x800)
   return if opened == null then null else GetProcAddress(library = opened, name = name)
 }
 
@@ -475,7 +450,7 @@ export fn symbol(library: ptr, name: ptr) -> ptr {
 export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
   // Follows Microsoft C runtime quoting rules: backslashes are paired only before quotes; argv[0] takes no escapes.
   var line = GetCommandLineW()
-  let units = stack(2048)
+  let units = stack([u16; 1024])
   for which in 0..1024 {
     while is_blank(load(u16, line)) bound 32768 { line += 2 }
     if load(u16, line) == '\0' { return none }
@@ -503,9 +478,8 @@ export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
       n += 1
     }
     if which == index {
-      put(units, n, '\0')
-      if n > 1023 { return to[..] }
-      return to[0..wrap(narrow(text = units, to = address(to), room = 1024) - 1)] else to[..]
+      units[n] = '\0' else { return to[..] }
+      return narrow(address(units), &to) else to[..]
     }
   }
   return none
@@ -513,9 +487,7 @@ export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
 
 positional fn is_blank(c: u16) -> bool { return c == ' ' or c == '\t' }
 
-positional fn put(units: ptr, at: u64, c: u16) {
-  if at < 1024 { store(u16, units + at * 2, c) }
-}
+positional fn put(units: &[u16; 1024], at: u64, c: u16) { units[at] = c else { return } }
 
 foreign puck { fn body(argument: ptr) -> u32 }
 
@@ -629,11 +601,9 @@ fn run_line(line: ptr, path: ptr, arguments: [u8]) -> u32? {
   }
   if at >= 32766 { return none }
   store(u8, line + at, '\0')
-  let application = stack(2048)
-  let command = line + 32768
-  if path_units(text = path, to = application) == 0 or wide(text = line, to = command, room = 32767) == null {
-    return none
-  }
+  let application = stack([u16; 1024])
+  let command = wide(line, view_from_pointer(&[u16], line + 32768, 32767))
+  if command == null or path_units(path, application) == 0 { return none }
   // STARTUPINFOW with STARTF_USESTDHANDLES, then standard input, output and error.
   let startup = stack(104)
   store(u32, startup, 104)
@@ -645,7 +615,7 @@ fn run_line(line: ptr, path: ptr, arguments: [u8]) -> u32? {
   // Suppress OS crash dialogs so the selector handles trial crashes and rollbacks silently.
   SetErrorMode(mode = 3)
   if CreateProcessW(
-    application = application,
+    application = address(application),
     command = command,
     process_security = null,
     thread_security = null,
@@ -691,11 +661,10 @@ fn quote(line: ptr, from: u64, text: ptr) -> u64 {
 /// Writes the NUL-terminated UTF-8 path of the running executable into `to` and returns its slice without the NUL, or
 /// returns `none` on failure or overflow.
 export fn own_path(to: &[u8; 1024]) -> [u8]? {
-  let units = stack(2048)
-  let n = GetModuleFileNameW(module = null, path = units, size = 1024)
+  let units = stack([u16; 1024])
+  let n = GetModuleFileNameW(module = null, path = address(units), size = 1024)
   if n == 0 or n >= 1024 { return none }
-  let path = to[0..wrap(narrow(text = units, to = address(to), room = 1024) - 1)] else { return none }
-  return path
+  return narrow(address(units), &to)
 }
 
 foreign win64 { fn win_verify_trust(window: ptr, action: ptr, data: ptr) -> u32 }
@@ -708,11 +677,11 @@ const unsigned: u32 = 0x800B0100
 fn signature_of(path: ptr) -> u32 {
   let verify = symbol(library = "wintrust.dll", name = "WinVerifyTrust")
   if verify == null { return 0x800B0001 }                       // TRUST_E_PROVIDER_UNKNOWN
-  let name = stack(2048)
-  if path_units(text = path, to = name) == 0 { return 0x800B0003 }
+  let name = stack([u16; 1024])
+  if path_units(path, name) == 0 { return 0x800B0003 }
   let file = stack(32)                                            // WINTRUST_FILE_INFO.
   store(u64, file, 32)
-  store(ptr, file + 8, name)
+  store(ptr, file + 8, address(name))
   let data = stack(88)                                            // WINTRUST_DATA.
   store(u32, data, 88)
   store(u32, data + 24, 2)                                        // WTD_UI_NONE
@@ -865,7 +834,7 @@ fn watch_session(given: ptr) -> u32 {
   Quit(address(quitting)).otherwise = user32(name = "DefWindowProcW")
   let class = stack(WindowClass)
   class.procedure = address(session_proc)
-  class.name = wide(text = "Puck quit", to = stack(32), room = 16)
+  class.name = wide("Puck quit", stack([u16; 16]))
   let _ = register_class(at = user32(name = "RegisterClassW"), class = address(class))
   let window = create_window(
     at = user32(name = "CreateWindowExW"),
@@ -925,12 +894,7 @@ export fn listen_quit() {
   let name = stack(64)
   let at = Bytes.append_c_string(to = name, at = 0, text = "Local\\puck-quit-")
   let _ = Bytes.write_decimal(to = name + min(at, 32), value = GetCurrentProcessId())
-  let event = CreateEventW(
-    security = null,
-    manual = 1,
-    initial = 0,
-    name = wide(text = name, to = stack(128), room = 64),
-  )
+  let event = CreateEventW(security = null, manual = 1, initial = 0, name = wide(name, stack([u16; 64])))
   if event != null { let _ = thread(start = address(watch_quit), given = event, stack = 65536) }
   let _ = thread(start = address(watch_session), given = null, stack = 262144)
 }
