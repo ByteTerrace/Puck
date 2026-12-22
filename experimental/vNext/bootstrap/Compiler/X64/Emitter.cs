@@ -409,9 +409,9 @@ public sealed partial class Emitter {
     /// </summary>
     Gpr Rdx => Demands(f.Operations[doing]).Holds(Gpr.Rdx) ? Gpr.Rdx : throw new InvalidOperationException($"{now.Code} writes rdx, where a value may live; name it in {nameof(Demands)}");
     /// <summary>The operation's <paramref name="k"/>th general temp, as <see cref="Demand.Temps"/> asked for.</summary>
-    Gpr Temp(int k) => (Gpr)homes.Temps[doing][k];
+    Gpr Temp(int k) => (Gpr)homes.Temps[doing]![k];
     /// <summary>The operation's <paramref name="k"/>th vector temp, as <see cref="Demand.VectorTemps"/> asked for.</summary>
-    Xmm VectorTemp(int k) => (Xmm)homes.Temps[doing][Demands(f.Operations[doing]).Temps + k];
+    Xmm VectorTemp(int k) => (Xmm)homes.Temps[doing]![Demands(f.Operations[doing]).Temps + k];
     /// <summary>Reachability mask over <see cref="MachineFunction.Operations"/> computed by <see cref="Reached"/>.</summary>
     bool[] reached = [];
     /// <summary>Where a jump really goes, past labels, self-copies and other jumps. The function itself is never changed.</summary>
@@ -469,7 +469,7 @@ public sealed partial class Emitter {
             var o = f.Operations[i];
             lines.Add((a.Position, o.At));
             var (start, was) = (a.Position, doing = i);
-            var reloads = homes.Reloads.GetValueOrDefault(i);
+            var reloads = homes.Reloads[i];
             if (reloads is not null) {
                 ParallelMove.Emit(a, reloads.Where(r => r.Before).Select(r => (Given(r), Kept(r.Value))));
                 moved = reloads.ToDictionary(r => r.Value, r => r.Register);
@@ -654,7 +654,7 @@ public sealed partial class Emitter {
                 a.Op("pcmpeqd", 16, (Xmm)(bit - Demand.Vectors), (Xmm)(bit - Demand.Vectors));
             }
         }
-        if (after || !homes.Temps.TryGetValue(doing, out var temps)) {
+        if (after || homes.Temps[doing] is not { } temps) {
             return;
         }
         for (var k = d.Temps; k < d.Temps + more.Temps; k++) {
@@ -1392,7 +1392,7 @@ public sealed partial class Emitter {
 
     /// <summary>What the copy being emitted may stage through: the registers no value holds there, and the parking slots if the allocator kept them.</summary>
     Spare Loose() {
-        var free = doing < homes.Free.Length ? homes.Free[doing] : 0;
+        var free = homes.Free[doing];
         Gpr[] general = [.. Enumerable.Range(0, Demand.Vectors).Where(r => (free >> r & 1) != 0).Select(r => (Gpr)r)];
         Xmm[] vector = [.. Enumerable.Range(0, 16).Where(x => (free >> Demand.Vectors + x & 1) != 0).Select(x => (Xmm)x)];
         return new(general, general, vector, vector, homes.Parked >= 0 ? Slot(homes.Parked + Allocator.ParkSlots - 1) : null);

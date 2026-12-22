@@ -1,0 +1,112 @@
+/// A function as instructions for the processor that work on values: what each step gives and takes, and what it asks
+/// of the registers. [Lives] says where each value is needed, `Registers` chooses a place for each, and `Schedules`
+/// puts the steps in an order that needs fewer places.
+///
+/// A general register has the number that the processor has for it, and a vector register that and 16, as in
+/// [Assembler]. A set of registers has the bit of each.
+module Machine
+
+/// The vector registers.
+export const vectors: u32 = 0xFFFF0000
+
+/// In place of the number of a value: there is none.
+export const nothing: u32 = greatest(u32)
+
+/// In place of the number of a register: there is none.
+export const nowhere: u8 = 255
+
+/// What a step does, as far as the choice of registers depends on it.
+export enum What: u8 {
+  plain = 0            /// An instruction, or a few.
+  label = 1            /// `Step.label` is here.
+  jump = 2             /// Goes on at `Step.label`.
+  branch = 3           /// Goes on at `Step.label` or behind it.
+  turn = 4             /// Counts and goes back to `Step.label`, or on behind it. It takes a value where it lies.
+  leave = 5            /// Returns what it uses.
+  stop = 6             /// Ends the world's tick.
+  copy = 7             /// Gives each value that it defines the use at the same place, all at once.
+  enter = 8            /// Defines the parameters of the function.
+  call = 9
+}
+
+/// What the steps around one have to know of it.
+export flags Trait: u8 {
+  none = 0
+  moves = 1            /// It can stand elsewhere among steps like it: it only works out what it defines.
+  beside = 2           /// It stays behind the step before it, whose flags it takes.
+  reads = 4            /// It reads memory that other threads write, so that such reads stay in their order.
+}
+
+/// What a step asks for one of its operands.
+export flags Ask: u8 {
+  none = 0
+  register = 1         /// Only a register will do. Any other operand may lie in its slot.
+  after_first = 2      /// It is read after the first value that the step defines was written,
+  after_second = 4     /// or after the second one, so that they never share a register.
+  like_first = 8       /// The step is shorter if this shares the register of the first value that it defines,
+  like_second = 16     /// or of the second one.
+}
+
+/// An operand: a value that the step defines or uses, or `nothing` for a use of something else. The base and the index
+/// of a use in memory are uses of their own.
+export positional struct Operand {
+  value: u32
+  wish: u8 = nowhere   /// The register that the convention of calls has for it, if it has one.
+  asks: Ask = .none
+}
+
+/// A step. Step `n` reads at the point `2 * n` and writes at `2 * n + 1`, so that what it defines can take the register
+/// of a value that it was the last to read.
+export struct Step {
+  first: u32           /// Its operands stand from here on, those that it defines first.
+  defines: u32
+  uses: u32
+  label: u32 = 0
+  reading: u32 = 0     /// The registers that it takes for itself while it reads,
+  writing: u32 = 0     /// and while it writes.
+  named: u32 = 0       /// Those that the convention of calls has for its operands.
+  what: What = .plain
+  traits: Trait = .none
+  temps: u8 = 0        /// How many more general registers it needs for itself,
+  vector_temps: u8 = 0  /// and how many more vector registers.
+}
+
+/// What a value is.
+export struct Shape {
+  slots: u8 = 1        /// How many slots of 8 bytes it takes in the frame.
+  vector: bool = false  /// Whether it goes into a vector register.
+}
+
+/// A function: its steps, their operands, and the shapes of its values, which are numbered.
+export struct Function {
+  steps: [Step]
+  operands: [Operand]
+  shapes: [Shape]
+  /// Its labels have the numbers below this one.
+  labels: u32
+}
+
+/// The operands that `s` defines.
+export positional fn defined(s: Step, f: &Function) -> [Operand] {
+  return f.operands[s.first..u64(s.first) + s.defines] else f.operands[0..0]
+}
+
+/// The operands that `s` uses.
+export positional fn used(s: Step, f: &Function) -> [Operand] {
+  let from = u64(s.first) + s.defines
+  return f.operands[from..from + s.uses] else f.operands[0..0]
+}
+
+/// Whether the step behind one that is a `what` is only reached through a label.
+export positional fn leaves(what: What) -> bool { return what == .jump or what == .leave or what == .stop }
+
+/// Whether a step that is a `what` can go on at a label.
+export positional fn jumps(what: What) -> bool { return what == .jump or what == .branch or what == .turn }
+
+/// Whether a step that is a `what` takes all its operands where they lie, in registers or in slots.
+export positional fn takes_slots(what: What) -> bool {
+  return what == .copy or what == .enter or what == .call or what == .leave or what == .turn
+}
+
+/// The registers that a value of this shape can live in.
+export positional fn registers(shape: Shape) -> u32 { return if shape.vector then vectors else 0xFFFF }

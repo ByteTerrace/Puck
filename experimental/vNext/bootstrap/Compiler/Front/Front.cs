@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics.X86;
 using System.Text;
@@ -13,7 +14,7 @@ namespace Puck.Compiler;
 /// </summary>
 public static unsafe partial class Front {
     /// <summary>The functions of <c>src/compiler/front.puck</c> that this class calls.</summary>
-    static readonly string[] Called = ["system", "read", "close", "keyword", "numbers", "tally", "cycles", "layout", "decode", "listed", "held", "measure", "layout_check", "make_program", "stamp_program", "make_shader", "pieces", "instruction", "assemble", "rules", "rewrite", "term", "find", "layout_value", "layout_forget", "fingerprint"];
+    static readonly string[] Called = ["system", "read", "close", "keyword", "numbers", "tally", "cycles", "layout", "decode", "listed", "held", "measure", "layout_check", "make_program", "stamp_program", "make_shader", "pieces", "instruction", "assemble", "rules", "rewrite", "term", "find", "layout_value", "layout_forget", "fingerprint", "workplace", "place"];
     /// <summary>The seed that this compiler was built with, or the one in <see cref="From"/>.</summary>
     public static byte[] Seed => seed.Value;
     static readonly Lazy<byte[]> seed = new(() => {
@@ -27,7 +28,7 @@ public static unsafe partial class Front {
     public static string? From { get; set; }
 
     /// <summary>The code, where <c>read</c> and the functions after it in <see cref="Called"/> are entered in it, and the <c>Pages.System</c> that all memory comes from, which stays for as long as the process.</summary>
-    sealed record Made(Mapped Code, nint Read, nint Close, nint Keyword, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held, nint Measure, nint LayoutCheck, nint Make, nint Stamp, nint Shade, nint Pieces, nint Instruction, nint Assemble, nint Rules, nint Rewrite, nint Term, nint Find, nint LayoutValue, nint LayoutForget, nint Fingerprint, nint System);
+    sealed record Made(Mapped Code, nint Read, nint Close, nint Keyword, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held, nint Measure, nint LayoutCheck, nint Make, nint Stamp, nint Shade, nint Pieces, nint Instruction, nint Assemble, nint Rules, nint Rewrite, nint Term, nint Find, nint LayoutValue, nint LayoutForget, nint Fingerprint, nint Workplace, nint Place, nint System);
 
     /// <summary>The functions of <c>src/compiler/shader_math.puck</c> as the text of PIR, once <see cref="made"/> has read the seed, or null for a seed from before them.</summary>
     static string? lacking;
@@ -57,7 +58,7 @@ public static unsafe partial class Front {
         nint[] gives = [.. names.Select(n => NativeLibrary.GetExport(from, n)).Select(at => OperatingSystem.IsWindows() ? Bridge(at) : at), 0, 0];
         var system = (nint)NativeMemory.AllocZeroed(64);
         ((delegate* unmanaged<nint, uint, nint, nint, nint, nint, void>)Entered(0))(system, OperatingSystem.IsWindows() ? 1u : 2u, gives[0], gives[1], gives[2], gives[3]);
-        return new Made(code, Entered(1), Entered(2), Entered(3), Entered(4), Entered(5), Entered(6), Entered(7), Entered(8), Entered(9), Entered(10), Entered(11), Entered(12), Entered(13), Entered(14), Entered(15), Entered(16), Entered(17), Entered(18), Entered(19), Entered(20), Entered(21), Entered(22), Entered(23), Entered(24), Entered(25), system);
+        return new Made(code, Entered(1), Entered(2), Entered(3), Entered(4), Entered(5), Entered(6), Entered(7), Entered(8), Entered(9), Entered(10), Entered(11), Entered(12), Entered(13), Entered(14), Entered(15), Entered(16), Entered(17), Entered(18), Entered(19), Entered(20), Entered(21), Entered(22), Entered(23), Entered(24), Entered(25), Entered(26), Entered(27), system);
     });
 
     /// <summary>
@@ -129,6 +130,38 @@ public static unsafe partial class Front {
             ((delegate* unmanaged<Notes*, void>)made.Value.Assemble)(&asked);
             if (asked.Wrong != 0) throw new InvalidOperationException($"no instruction is what note {asked.Wrong} asks for: {(asked.Wrong is > 0 and var k && k <= notes.Length ? notes[k - 1].ToString() : "")}");
             return (code[..asked.Length], asked.Line);
+        }
+    }
+
+    /// <summary>What <c>place</c> is asked with, and how it answers.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    struct Placing { public Placed Function; public uint Allowed; public Choice Choice; }
+    /// <summary><c>Machine.Function</c>.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    struct Placed { public Tree.View Steps, Operands, Shapes; public int Labels; }
+    /// <summary><c>Registers.Choice</c>, as it lies in memory.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Choice {
+        public Tree.View Homes, Given, Temps; public long TempCount; public Tree.View Reloads; public long ReloadCount; public Tree.View Order;
+        public int Slots, Parked; public uint Saved; public int Rounds; public ulong Spilled; public int Fault, Step;
+    }
+
+    /// <summary>The arenas that <see cref="Place"/> works in, for as many functions at once as there ever were.</summary>
+    static readonly ConcurrentBag<nint> workplaces = [];
+
+    /// <summary>Has <c>src/compiler/registers.puck</c> choose the places of the values of a function, and <paramref name="read"/> read them where they lie, before the next function takes that memory.</summary>
+    internal static T Place<T>(ReadOnlySpan<Allocator.Step> steps, ReadOnlySpan<Allocator.Operand> operands, ReadOnlySpan<Allocator.Shape> shapes, int labels, uint allowed, Func<Choice, T> read) {
+        if (made.Value.Place == 0) throw Older("registers.puck");
+        if (!workplaces.TryTake(out var work)) work = ((delegate* unmanaged<nint, nint>)made.Value.Workplace)(made.Value.System);
+        if (work == 0) throw new OutOfMemoryException("the system gives no memory to choose registers in");
+        fixed (Allocator.Step* s = steps)
+        fixed (Allocator.Operand* o = operands)
+        fixed (Allocator.Shape* v = shapes) {
+            var asked = new Placing { Function = new() { Steps = new(s, steps.Length), Operands = new(o, operands.Length), Shapes = new(v, shapes.Length), Labels = labels }, Allowed = allowed };
+            ((delegate* unmanaged<Placing*, nint, void>)made.Value.Place)(&asked, work);
+            var answer = read(asked.Choice);
+            workplaces.Add(work);
+            return answer;
         }
     }
 
