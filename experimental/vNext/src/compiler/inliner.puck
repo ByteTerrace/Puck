@@ -70,10 +70,7 @@ struct Caller {
 /// tables. The others keep theirs.
 export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, says: [Says]) {
   // By the symbols of the functions.
-  let all = room([Own; m.symbols.count], &c.room.arena.source) else {
-    c.room.full = true
-    return
-  }
+  let all: &[Own] = c.room.zeros(m.symbols.count)
   c.room.take_in(&m.steps)
   c.room.take_in(&m.values)
   c.room.take_in(&m.regions)
