@@ -493,8 +493,11 @@ positional fn nested(
 
 // Whether the statements of [node] from [first] on only choose what the function gives: `if a { return x } return y`.
 positional fn is_answer(c: &Checking.Checking, node: u32, first: u32) -> bool {
-  let is_choice = Enums.is_choice(&c, c.gives.type) and Records.leaves(&c, c.gives.type).count == 1
-  if not c.gives.kind.is_integer() and not c.gives.kind.is_fixed() and not is_choice { return false }
+  let of = c.row(c.gives.type).is
+  let is_number = of.form == .plain and (of.kind.is_integer() or of.kind.is_fixed())
+  if not is_number and (not Enums.is_choice(&c, c.gives.type) or Records.leaves(&c, c.gives.type).count != 1) {
+    return false
+  }
   var at = first
   while at != nowhere bound nowhere {
     let next = c.after(node, at)
@@ -1533,9 +1536,12 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   // The message of a loop that takes too many turns has its number, and only these and `while`s have one.
   wrap(c.loops += 1)
   let nth = c.loops
-  var first = if is_typed then Expressions.fitted(&c, low, type) else Expressions.expression(&c, low, Checking.Want())
+  // It counts in `u32` where neither end has a type, also between two choices: `(if few then 0 else 3)..10`.
+  let is_bare = not is_typed and Expressions.is_untyped(&c, low) and Expressions.is_untyped(&c, high)
+  let want = if is_bare then Checking.Want(type = c.plain(.u32), kind = .u32) else Checking.Want()
+  var first = if is_typed then Expressions.fitted(&c, low, type) else Expressions.expression(&c, low, want)
   var end = if is_typed then Expressions.fitted(&c, high, type)
-      else Expressions.expression(&c, high, Natives.beside(Checking.Want(), first))
+      else Expressions.expression(&c, high, Natives.beside(want, first))
   if not is_typed {
     if Numbers.is_bare(first) and Numbers.is_bare(end) {
       first = Numbers.settled(&c, first, if min(first.range.low, end.range.low) < 0 then .i32 else .u32, low)
