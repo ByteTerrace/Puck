@@ -82,7 +82,9 @@ positional fn is_clear(of: [u64], from: u64) -> bool {
 
 // Adds [block] words and returns the carry out of them. It stays in the processor's flag from word to word, and between
 // two calls that follow each other.
-fn add_block(to: &[u64], a: [u64], b: [u64], carry: bool) -> bool where length(to) >= block and length(a) >= block and length(b) >= block {
+fn add_block(to: &[u64], a: [u64], b: [u64], carry: bool) -> bool where length(to) >= block
+    and length(a) >= block
+    and length(b) >= block {
   let s0 = add_carry(a = a[0], b = b[0], carry = carry)
   let s1 = add_carry(a = a[1], b = b[1], carry = s0.carry)
   let s2 = add_carry(a = a[2], b = b[2], carry = s1.carry)
@@ -96,7 +98,9 @@ fn add_block(to: &[u64], a: [u64], b: [u64], carry: bool) -> bool where length(t
 
 // Subtracts [block] words and returns the borrow out of them. It stays in the processor's flag from word to word, and between
 // two calls that follow each other.
-fn subtract_block(to: &[u64], a: [u64], b: [u64], borrow: bool) -> bool where length(to) >= block and length(a) >= block and length(b) >= block {
+fn subtract_block(to: &[u64], a: [u64], b: [u64], borrow: bool) -> bool where length(to) >= block
+    and length(a) >= block
+    and length(b) >= block {
   let s0 = sub_borrow(a = a[0], b = b[0], borrow = borrow)
   let s1 = sub_borrow(a = a[1], b = b[1], borrow = s0.borrow)
   let s2 = sub_borrow(a = a[2], b = b[2], borrow = s1.borrow)
@@ -329,6 +333,13 @@ export fn multiply(a: [u64], b: [u64], out: &[u64]) -> bool {
     for i in 0..n { out[i] = 0 }
     return true
   }
+  if long == 1 and n > 1 {
+    let product = mul_wide(x[0], y[0])
+    out[0] = wrap(product)
+    out[1] = wrap(product >> 64)
+    for i in 2..n { out[i] = 0 }
+    return true
+  }
   var dropped = false
   for i in 0..min(rows, n) {
     let row = &out[i..min(n, i + long)]
@@ -385,8 +396,8 @@ positional fn divided(high: u64, low: u64, d: u64, v: u64) -> Part {
   return Part(q1, r1)
 }
 
-/// Writes `a / by` to [quotient], which may be [a] itself, and returns the remainder, or `none` if [quotient] is shorter
-/// than [a] without its zero words at the top.
+/// Writes `a / by` to [quotient], which may be [a] itself, and returns the remainder, or `none` if [quotient] is
+/// shorter than [a] without its zero words at the top.
 export fn divide_word(a: [u64], by: u64 in 1..=greatest(u64), quotient: &[u64]) -> u64? {
   let n = length(quotient)
   let an = significant(a = a) else { return none }
@@ -561,13 +572,17 @@ export fn read_decimal(text: [u8], out: &[u64]) -> bool {
   var fits = true
   var chunk: u64 = 0
   var scale: u64 = 1
+  // Each word of digits makes the number longer by a word at most.
+  var used: u64 in 0..=most_words = min(1, n)
   for k in 0..count {
     let c = text[k]
     if c < '0' or c > '9' { return false }
     chunk = chunk * 10 + u64(c - '0') else { return false }
     scale *= 10 else { return false }
     if scale == tens {
-      fits = multiply_add(a = out, by = scale, plus = chunk, out = out) and fits
+      let now = &out[0..used] else { return false }
+      fits = multiply_add(a = now, by = scale, plus = chunk, out = &now) and fits
+      used = min(used + 1, n)
       chunk = 0
       scale = 1
     }
@@ -755,6 +770,42 @@ property(a: [u64]) {
   write_decimal(a = a, work = work[0..an], out = stack([u8; 800])[0..count]) == count
   write_decimal(a = a, work = work, out = stack([u8; 800])[0..count - 1]) == none
   if an > 0 { write_decimal(a = a, work = work[0..an - 1], out = stack([u8; 800])) == none }
+}
+
+// Words of ones only, of every length around the blocks: each carry runs through all of them, and each word of the
+// quotient is the greatest there is. What is written over its own operand is the same as elsewhere.
+property(an: u32 in 1..=34, bn: u32 in 1..=34) {
+  let ones = stack([u64; 34])
+  for i in 0..34 { ones[i] = greatest(u64) }
+  let a = ones[0..an]
+  let b = ones[0..bn]
+  let whole = stack([u64; 80])
+  let same = stack([u64; 80])
+
+  add(a = a, b = b, out = whole)
+  left(whole) == (u128(left(a)) + left(b)) % prime
+  for i in 0..80 { same[i] = if i < an then greatest(u64) else 0 }
+  add(a = same, b = b, out = same) and same[..] == whole[..]
+  subtract(a = same, b = b, out = same) and compare(a = same, b = a) == 0
+  subtract(a = same, b = a, out = same) and is_clear(same, 0)
+
+  multiply(a = a, b = b, out = whole)
+  left(whole) == u128(left(a)) * left(b) % prime
+  // The product and all but one of the divisor more: the quotient is `a`, and the rest one less than the divisor.
+  let less = stack([u64; 34])
+  subtract(a = b, b = [1], out = less)
+  add(a = whole, b = less, out = whole)
+  let q = stack([u64; 80])
+  let r = stack([u64; 80])
+  divide(n = whole, d = b, quotient = q, remainder = r)
+  compare(a = q, b = a) == 0 and compare(a = r, b = less) == 0
+
+  for i in 0..80 { same[i] = if i < an then greatest(u64) else 0 }
+  multiply_add(a = a, by = greatest(u64), plus = greatest(u64), out = whole)
+  multiply_add(a = same, by = greatest(u64), plus = greatest(u64), out = same) and same[..] == whole[..]
+  divide_word(a = same, by = greatest(u64), quotient = same) == 0
+  // `(2⁶⁴ⁿ - 1) * (2⁶⁴ - 1) + (2⁶⁴ - 1)` is 2 to the power of `64 n` times `2⁶⁴ - 1`.
+  for i in 0..80 { same[i] == (if i == an then 1 else 0) }
 }
 
 example {
