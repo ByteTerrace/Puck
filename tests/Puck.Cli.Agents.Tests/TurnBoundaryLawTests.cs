@@ -229,7 +229,7 @@ public sealed class TurnBoundaryLawTests {
         Assert.Empty(collection: CliRoot.UsageErrors(result: root.Parse(args: ["agents", "send", "lane", "--prompt", "go", "--goal", "new", "--constraints", "other"])));
     }
     [Fact]
-    public void Only_agent_worktrees_are_denied_feature_pushes() {
+    public void Every_worktree_can_push_a_branch_and_none_can_push_main() {
         using var checkout = new GitScratchCheckout();
 
         Assert.True(condition: CliPaths.TryGetRepositoryRoot(repositoryRoot: out var root));
@@ -244,11 +244,17 @@ public sealed class TurnBoundaryLawTests {
         var ordinary = Path.Combine(path1: checkout.Root, path2: "other");
 
         checkout.Git("worktree", "add", "-b", "ordinary", ordinary);
-        foreach (var path in new[] { checkout.Root, ordinary, tree }) {
-            var result = CliGit.Run(repository: path, arguments: ["hook", "run", "pre-push"]);
+        var remote = Path.Combine(path1: checkout.Root, path2: "../remote");
 
-            Assert.Equal(expected: ((path == tree) ? 1 : 0), actual: result.ExitCode);
-            if (path == tree) { Assert.Contains(expectedSubstring: "lead", actualString: result.Stderr); }
+        checkout.Git("init", "--quiet", "--bare", remote);
+        checkout.Git("remote", "add", "origin", remote);
+        foreach (var path in new[] { checkout.Root, ordinary, tree }) {
+            var branch = CliGit.Run(repository: path, arguments: ["push", "origin", "HEAD:refs/heads/topic"]);
+            var main = CliGit.Run(repository: path, arguments: ["push", "origin", "HEAD:refs/heads/main"]);
+
+            Assert.Equal(expected: 0, actual: branch.ExitCode);
+            Assert.Equal(expected: 1, actual: main.ExitCode);
+            Assert.Contains(expectedSubstring: "main", actualString: main.Stderr);
         }
     }
     // There is no commit hook: every push from this machine goes through pre-push, which refuses a trailer in any commit

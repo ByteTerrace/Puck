@@ -45,8 +45,8 @@ for machine setup and launcher protocol changes.
   needs an interpreter: a hook that cannot start makes git refuse every commit,
   Node is not on every machine, and on Windows `sh`, `grep` and even `env` start
   MSYS, which cannot create its shared directory under `\BaseNamedObjects` in the
-  sandboxes. `pre-push` alone checks the messages of the commits the remote lacks,
-  guards `main` and refuses linked agent trees. For Codex
+  sandboxes. `pre-push` alone checks the messages of the commits the remote lacks
+  and guards `main`, from any worktree. For Codex
   index permissions see the [agents skill](../agents/SKILL.md#turn-and-host-hazards).
 - **No module-initializer exits:** Never run a stale-binary refusal inside a module initializer—process exit from a module initializer hangs on earlier initializers' teardown work (`tests/Shared/TestHostAdmission.cs` runs after module initializers).
 - **Admission criteria:** Route heavy verbs through `WorldAdmission.HoldHeavy` within the start deadline. Admission judges disk, CPU and GPU room. Free RAM is informational. `HostIdleness` is the single idle observer.

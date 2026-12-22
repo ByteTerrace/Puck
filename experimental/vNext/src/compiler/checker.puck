@@ -125,6 +125,7 @@ positional fn module(c: &Checking.Checking) {
     return
   }
   let is_raw = c.word(own, 0) != "module"
+  c.is_raw = is_raw
   if is_raw { c.stop(Expressions.not_yet(.Raw), own) }
   let _ = c.is_done(0, false)
   if c.word(own, if is_raw then 3 else 2) == "implements" { c.stop("imports", own) }

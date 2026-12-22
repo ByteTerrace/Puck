@@ -97,9 +97,7 @@ const forms: [Later] = [
   Later(form = .named, what = "optional values"),
   Later(form = .optional, what = "optional values"),
   Later(form = .view, what = "views"),
-  Later(form = .reference, what = "references"),
   Later(form = .table, what = "elements"),
-  Later(form = .array, what = "arrays"),
   Later(form = .population, what = "worlds"),
   Later(form = .member, what = "worlds"),
   Later(form = .owner, what = "worlds"),
@@ -115,19 +113,41 @@ positional fn type(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) 
   if it.form == .named and it.marks != Interfaces.is_optional { return choice(&c, it) }
   if it.form == .optional {
     let of = before[it.of] else Known()
-    return if of.why == "" then Known(type = Optionals.type_of(&c, of.type)) else of
+    if of.why != "" { return of }
+    // The length of such a view says whether it is one.
+    if Records.is_view(&c, of.type) { return Known(why = "optional views") }
+    return Known(type = Optionals.type_of(&c, of.type))
   }
+  let is_one = it.form == .view and it.marks & Interfaces.is_one != 0
+  if it.form == .reference or it.form == .array or (it.form == .view and not is_one) { return beside(&c, it, before) }
   // A function that gives nothing gives this.
   if it.form == .special and it.name == "nothing" { return Known() }
   for one in forms { if one.form == it.form { return Known(why = one.what) } }
   return Known(why = "types of another kind")
 }
 
+// A view, a reference or an array.
+positional fn beside(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) -> Known {
+  let of = before[it.of] else Known()
+  if of.why != "" { return of }
+  var own = Types.Type(form = .reference, of = of.type)
+  if it.form == .array {
+    own.form = .array
+    own.count = it.count
+  } else if it.form == .view {
+    own.form = .view
+    own.count = it.count
+    own.marks = (if it.marks & Interfaces.is_written != 0 then .writes else .none)
+        | (if it.count != 0 then .sized else .none)
+  }
+  return Known(type = c.entered(own))
+}
+
 positional fn plain(c: &Checking.Checking, it: Interfaces.Type) -> Known {
   let kind = kind_of(it.kind)
   if it.count != 1 { return Known(why = "vectors") }
-  if not kind.is_integer() and not kind.is_fixed() and kind != .bool {
-    return Known(why = "floating-point numbers and addresses")
+  if not kind.is_integer() and not kind.is_fixed() and kind != .bool and kind != .ptr {
+    return Known(why = "floating-point numbers")
   }
   if it.form == .number { return Known(type = c.plain(kind)) }
   let low = end(&c, kind, it.low)
@@ -157,6 +177,7 @@ positional fn record(c: &Checking.Checking, it: Interfaces.Type, before: [Known]
     let one = it.members[k]
     let own = before[one.type] else Known()
     if own.why != "" { return own }
+    if one.begins != 0 and c.row(own.type).is.form == .array { return Known(why = "arrays that begin with values") }
     let start = if one.begins == 0 then 0 else run(&c, one.lanes)
     parts[k] = Types.Part(name = c.run(one.name), type = own.type, start = start)
   }
