@@ -506,6 +506,7 @@ public sealed partial class Checker {
         });
         foreach (var s in scripts.Values) {
             Stepped(s);
+            if (s.Exported) Entered(s);
         }
         Once(items, SyntaxKind.Tick, "tick", s => module.Tick = Simulated(s, "tick"));
         if (module.Tick is null && (scripts.Count > 0 || ShowsLeft)) {
@@ -2126,12 +2127,16 @@ public sealed partial class Checker {
         Shapes();
         foreach (var s in scripts.Values) {
             var at = s.Syntax.Declared!.Value.Span;
-            foreach (var p in (s.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Skip(s.Skips).Where(p => p.Nodes.Count > 0)) {
-                Stored(p.Nodes[^1], field: true);  // Says what is wrong with a type, which working out the scripts leaves out.
+            var head = Head(s);  // Says what is wrong with a type, which working out the scripts leaves out.
+            if (s.Exported) Askable(s, head);
+            if (s.Result != Ty.None && !s.Result.IsBroken && s.Type!.Find(ScriptSymbol.Answer) < 0) {
+                Error("T011", ResultNode(s.Syntax)!.Value.Span, new($"Script `{s.Name}` cannot return `{s.Result}`") {
+                    Note = "What a script returns is kept in state until it starts again.",
+                    Help = "Return a number, vector, `bool`, enum or a struct of these.",
+                }, Stand(ResultNode(s.Syntax)!.Value.Span, "u32"));
             }
             if (s.Syntax.Child(SyntaxKind.Fact) is not null && s.Parameters.All(p => !p.Type.IsBroken)) {
-                var head = new FunctionSymbol(s.Name, s.Syntax);
-                head.Parameters.AddRange(s.Parameters.Select(p => new Variable(p.Name, p.Type, VariableKind.Parameter, p.At)));
+                head.Result = Ty.None;  // Facts are of what it takes.
                 FactsOf(head);
                 s.Facts = head.Facts;
             }

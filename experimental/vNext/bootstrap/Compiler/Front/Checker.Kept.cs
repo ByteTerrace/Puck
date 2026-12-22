@@ -333,7 +333,7 @@ public sealed partial class Checker {
             }
         }
         if (scripts.TryGetValue(n, out var script)) {
-            to.Append("script ").Append(script.Of).Append(' ').Append(string.Join(" and ", script.Facts)).Append('\n');
+            to.Append("script ").Append(script.Of).Append(' ').Append(string.Join(" and ", script.Facts)).Append(' ').Append(script.Exported).Append('\n');
         }
         if (constants.ContainsKey(n)) {
             if (tableTypes.TryGetValue(n, out var element)) {

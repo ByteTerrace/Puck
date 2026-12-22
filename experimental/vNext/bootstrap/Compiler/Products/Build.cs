@@ -193,7 +193,7 @@ public static class Builder {
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
         var exported = ExportsOf(symbol);
         // Keep `begin` and `migrate` after public exports so only plan operations refer to those ordinals. The entries of askable functions come before them.
-        string[] asked = [.. symbol.Functions.Where(f => f.Asker is not null).Select(f => f.Name + FunctionSymbol.Asked)];
+        string[] asked = [.. symbol.Functions.Where(f => f.Asker is not null).Concat(symbol.Functions.Where(f => f.Script is { Exported: true })).Select(f => f.Name + FunctionSymbol.Asked)];
         string[] hidden = [.. asked, .. symbol.Begin is null ? Array.Empty<string>() : ["begin"], .. symbol.Migrate is null ? Array.Empty<string>() : ["migrate"]];
         string[] roots = [.. exported, .. hidden];
         var hollow = Hollowed(pir);
@@ -322,6 +322,9 @@ public static class Builder {
                 : new InterfaceExport(e, Signature.Of([Kind.Ptr, Kind.Ptr], []), new Ty[] { Ty.Ptr, Ty.Ptr }, Ty.None, Effect.Sim) { Names = Seq<string>.Empty }).ToArray(),
             symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw) {
             Numbers = NumbersOf(symbol),
+            Scripts = symbol.Functions.Where(f => f.Script is { Exported: true }).Select(f => f.Script!).Select(s => new InterfaceExport(s.Name, Signature.Of([], []), s.Parameters.Select(p => p.Type.Homed(symbol.Name)).ToArray(), s.Result.Homed(symbol.Name), Effect.Sim) {
+                Names = s.Parameters.Select(p => p.Name).ToArray(), Asker = s.Asker,
+            }).ToArray(),
             // Emit generics in source and language-type order regardless of call order.
             Generics = symbol.Functions.Where(f => f.Of is { Syntax.Exported: true }).GroupBy(f => f.Of!).OrderBy(g => g.Key.Syntax.First).Select(g => new InterfaceGeneric(g.Key.Name, g.Key.Type, g.Key.Span,
                 g.Select(f => (Choice: new Choice(f.Chosen!.Value.Kind, f.Chosen.Value.Lanes), Of: f)).OrderBy(f => g.Key.Choices.ToList().IndexOf(f.Choice)).Select(f => (f.Choice, Shown(f.Of, Signature.Of([], [])))).ToArray())).ToArray(),

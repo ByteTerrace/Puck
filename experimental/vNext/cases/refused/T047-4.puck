@@ -1,0 +1,9 @@
+// edits mend it
+module Lift
+state { floor: u32 = 0 }
+// says T047 placeholder
+export script carry(from: u32, to: u32) -> u32 where from <= to {
+  wait 1 second
+  floor = to
+  return to - min(from, to)
+}

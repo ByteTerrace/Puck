@@ -64,13 +64,14 @@ record image, interface and shader digests. Products embed neither
 
 **[Interface](../bootstrap/Compiler/Products/Interface.cs).** In `PUCKIFC`
 version 13 the module name precedes a flags byte (1 raw, 2 implements a
-contract, 4 raw contract, 8 number inputs, 16 lane parameters, 32 `asker` parameters). Include dependent types and
+contract, 4 raw contract, 8 number inputs, 16 lane parameters, 32 `asker` parameters, 64 scripts). Include dependent types and
 their defining modules, inputs, ordered signatures, effects, shader
 restrictions and exported constants. Number inputs come last with their
 defaults. Export position gives the ordinal. [Functions for several types](lang.md#functions-for-several-types)
 record a type parameter name and per-version signatures and effects instead of an ordinal.
 With flag 16, each also records its lane parameter name and each version’s lane count.
-With flag 32, each function records the index of its `asker` parameter plus 1, or 0.
+With flag 32, each function records the index of its `asker` parameter plus 1, or 0. With flag 64, a list of the exported scripts
+follows the exports in the same form. They have no ordinal of their own.
 
 An implementation has its own inputs but binds by the declared interface
 hash, including the interface name. Match function order, signatures and
@@ -212,7 +213,8 @@ u32 n   exports             {str key, D record layout, u32 offset, u32 size}, so
 u32 n   asks                {str key, D question layout, D answer layout, u32 offset, u32 places, u32 stride,
                              u32 question at, u32 answer at,
                              str source}, sorted by key; the last two offsets count from the record
-u32 n   answers             {str key, D question layout, D answer layout, u32 block, u32 ordinal, u32 askers, u32 offset,
+u32 n   answers             {str key, D question layout, D answer layout, u32 block, u32 ordinal, u16 askers,
+                             u16 later (1 for a script, which answers when it returns), u32 offset,
                              u32 stride, u32 answer at}, sorted by key; one row of `stride` bytes for each asker (PLN16)
 u32 n   migrations          {D from (predecessor arena digest), u32 n, ops[n] (§6)}, sorted by 'from'
 ```
@@ -252,7 +254,9 @@ record, and that of an ask to the record after the world.
 
 An answer's `ordinal` names an entry `fn(ptr,ptr,ptr,u32)` that the compiler adds after the
 exports of a module, one for each function with an `asker` parameter. It takes the state of
-the block, the question, the place of the answer and the row, and runs the function.
+the block, the question, the place of the answer and the row, and runs the function. After these entries
+comes one for each exported script, `fn(ptr,ptr,ptr,u32) -> bool`. With a question it starts the script. With a null
+question it writes the optional answer, and returns whether the script still runs.
 
 ## 4. One tick, in order
 
@@ -268,7 +272,8 @@ Use the running plan’s schedule for each tick, including replay.
    at tick 1 or on a successful switch. Decide the questions of the input. Then call
    each available `tick(self, env)` in schedule order. The schedule follows world
    declaration order. A `tick` goes on with the module's [scripts](lang.md#scripts) that are due after its block.
-5. [Number](input.md#asking-for-a-function) the new questions. Hash the arena and extend the chain with the plan that ran and the sealed input.
+5. Keep the answer of a [script](input.md#asking-for-a-function) that returned, and number the new questions. Hash the arena
+   and extend the chain with the plan that ran and the sealed input.
 6. Publish the current present half with the previous half (`layout.md` §10).
 
 ### Loops on several cores
