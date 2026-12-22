@@ -1,77 +1,92 @@
-/// A first-in, first-out queue of up to 32 items of one type. It lies in state as any struct does.
+/// A queue of up to 32 things of one type: what comes first is served first. It lies in state as any struct does.
 ///
 ///     struct Order { unit: u8 = 0 cell: u16 = 0 }
 ///     state { orders: Queues.Queue(Order) }
-///     tick { let next = Queues.pop(from = &orders) else { return } }
+///     tick { let next = orders.pop() else { return } }
 ///
-/// For items that leave from the middle, or that others refer to by name, use a population instead.
+/// What has left is not saved: a place that becomes free holds again what it held at first. An empty queue is always
+/// the same, whatever went through it, and so is the hash of its state.
+///
+/// What leaves from the middle too, or has a name that others keep, is a member of a population instead. A queue
+/// outside the state, of any size, is a ring of the module Rings.
 module Queues
 
-/// The capacity of a queue.
+/// How many things a queue holds.
 export const capacity: u32 = 32
 
-/// A ring buffer: the oldest item is at [Queue.head], and each next one is one index further, wrapping at the end.
+/// Things that wait, the first at `items[head]` and each next one place on, around the end.
 export struct Queue {
-  /// The memory of the queue. Only the [Queue.count] items from [Queue.head] on are queued.
+  /// The memory of the queue. Only [count] of them from [head] on wait, and all others are [empty].
   items: [T; capacity]
-  /// Index of the oldest item.
+  /// What a free place holds: the value with which each began. Nothing writes it. It is kept here because code for any
+  /// `T` cannot make a value of it.
+  empty: T
+  /// Place of the one that waits longest, and 0 if none waits.
   head: u32 in 0..capacity = 0
-  /// Number of queued items.
+  /// How many wait.
   count: u32 in 0..=capacity = 0
 } where T in any
 
-/// Appends [item]. Returns `false`, and changes nothing, if the queue is full.
+/// Puts [item] at the end. Returns `false`, and changes nothing, if the queue is full.
 export fn push(to: &Queue(T), item: T) -> bool where T in any {
   let count = to.count
   if count >= capacity { return false }
+  // Of a constant power of two the remainder is one instruction, and the comparison that a ring makes would be three.
   to.items[(to.head + count) % capacity] = item
   to.count = count + 1
   return true
 }
 
-/// Removes and returns the oldest item, or returns `none` if the queue is empty.
+/// Takes the one that waits longest, or returns `none`.
 export fn pop(from: &Queue(T)) -> T? where T in any {
   let count = from.count
   if count == 0 { return none }
-  let it = from.items[from.head]
-  from.head = (from.head + 1) % capacity
+  let head = from.head
+  let item = from.items[head]
+  from.items[head] = from.empty
+  from.head = if count == 1 then 0 else (head + 1) % capacity
   from.count = count - 1
-  return it
+  return item
 }
 
-/// Returns the item at [index] without removing it, where `0` is the oldest, or `none` past the last item.
-export fn peek(of: &Queue(T), index: u32) -> T? where T in any {
+/// Returns the one that is [index] in line, `0` for the next to be served, or `none`.
+export fn get(of: &Queue(T), index: u32) -> T? where T in any {
   if index >= of.count { return none }
   return of.items[(of.head + index) % capacity]
 }
 
-/// Removes all items. Their memory keeps its contents.
+/// Sends everything away.
 export fn clear(of: &Queue(T)) where T in any {
+  for i in 0..of.count { of.items[(of.head + i) % capacity] = of.empty }
   of.head = 0
   of.count = 0
 }
 
-// Pushes the numbers from 0 on, one at each step below 160, and pops at each other step. More pushes than pops let the
-// queue fill up.
+// The numbers from 0 on go in, one at each step below 150, and come out in that order, one at each step below 250.
+// Every free place holds what it began with.
 property(steps: [u8]) {
-  let q = stack(Queue(u32))
+  let q = stack(Queue(Order))
   var first: u32 = 0
   for step in steps {
-    let before = q.count
-    let next: u32 = first + before else { return false }
-    if step < 160 {
-      q.push(next) == (before < capacity)
-      q.count == min(before + 1, capacity)
-    } else if before == 0 {
-      q.pop() == none
-      q.count == 0
+    let next: u32 = first + q.count else { return false }
+    if step < 150 {
+      let fits = q.count < capacity
+      q.push(Order(unit = next, weight = 9)) == fits
+    } else if step < 250 {
+      let waits = q.count > 0
+      let item = q.pop() else Order()
+      item == (if waits then Order(unit = first, weight = 9) else Order())
+      first = if waits then wrap(first + 1) else first
     } else {
-      q.pop() == first
-      q.count == before - 1
-      first = wrap(first + 1)
+      q.clear()
+      first = next
     }
-    for k in 0..q.count { q.peek(k) == wrap(first + k) }
-    q.peek(q.count) == none
+    for k in 0..capacity {
+      let item = q.get(k) else Order()
+      item == (if k < q.count then Order(unit = wrap(first + k), weight = 9) else Order())
+      q.items[(q.head + k) % capacity] == item
+    }
+    q.count != 0 or q.head == 0
   }
 }
 
@@ -81,5 +96,7 @@ example {
   not q.push(99)
   q.pop() == 0
   q.push(32)
-  q.peek(31) == 32
+  q.get(31) == 32
 }
+
+struct Order { unit: u32 = 7 weight: u32 in 3..=9 = 5 }

@@ -26,13 +26,13 @@ foreign win64 "kernel32.dll" {
   fn GetLastError() -> u32
   fn VirtualAlloc(address: ptr, size: u64, kind: u32, protect: u32) -> ptr
   fn VirtualProtect(address: ptr, size: u64, protect: u32, previous: ptr) -> i32
-  fn VirtualFree(address: ptr, size: u64, kind: u32)
+  fn VirtualFree(address: ptr, size: u64, kind: u32) -> i32
   fn FlushInstructionCache(process: ptr, address: ptr, size: u64) -> i32
   fn GetCurrentProcess() -> ptr
   fn GetProcessAffinityMask(process: ptr, own: ptr, all: ptr) -> i32
   fn RaiseException(code: u32, flags: u32, count: u32, values: ptr)
-  fn RtlAddFunctionTable(rows: ptr, count: u32, base: u64) -> u32
-  fn RtlDeleteFunctionTable(rows: ptr) -> u32
+  fn RtlAddFunctionTable(rows: ptr, count: u32, base: u64) -> u8
+  fn RtlDeleteFunctionTable(rows: ptr) -> u8
   fn QueryPerformanceCounter(count: ptr)
   fn QueryPerformanceFrequency(frequency: ptr)
   fn GetCommandLineW() -> ptr
@@ -62,13 +62,13 @@ foreign win64 "kernel32.dll" {
     information: ptr,
   ) -> i32
   fn WaitForSingleObject(handle: ptr, milliseconds: u32) -> u32
-  fn GetExitCodeProcess(process: ptr, code: ptr)
+  fn GetExitCodeProcess(process: ptr, code: ptr) -> i32
   fn SetErrorMode(mode: u32)
   fn GetModuleFileNameW(module: ptr, path: ptr, size: u32) -> u32
   fn GetCurrentProcessId() -> u32
   fn CreateEventW(security: ptr, manual: i32, initial: i32, name: ptr) -> ptr
-  fn SetConsoleCtrlHandler(handler: ptr, add: i32)
-  fn AddVectoredExceptionHandler(first: u32, handler: ptr)
+  fn SetConsoleCtrlHandler(handler: ptr, add: i32) -> i32
+  fn AddVectoredExceptionHandler(first: u32, handler: ptr) -> ptr
 }
 foreign win64 "api-ms-win-core-synch-l1-2-0.dll" {
   fn WaitOnAddress(at: ptr, compare: ptr, size: u64, milliseconds: u32) -> i32
@@ -79,7 +79,7 @@ foreign win64 "api-ms-win-mm-time-l1-1-0.dll" {
   fn timeBeginPeriod(milliseconds: u32)
 }
 foreign win64 "ws2_32.dll" {
-  fn WSAStartup(version: u32, data: ptr) -> i32
+  fn WSAStartup(version: u16, data: ptr) -> i32
   fn socket(family: i32, kind: i32, protocol: i32) -> u64
   fn winsock_connect(s: u64, address: ptr, length: i32) -> i32 as "connect"
   fn winsock_send(s: u64, bytes: ptr, count: i32, flags: i32) -> i32 as "send"
@@ -235,7 +235,7 @@ export fn sync(file: u64) -> bool { return FlushFileBuffers(handle = ptr(file)) 
 export fn close(file: u64) { CloseHandle(handle = ptr(file)) }
 
 // FILE_RENAME_INFO.
-struct Renaming { replaces: u64 folder: ptr bytes: u32 name: [u16; 1024] }
+struct Renaming { replaces: u8 folder: ptr bytes: u32 name: [u16; 1024] }
 
 /// Renames [from] over [to] and flushes, returning `false` on failure, also if the file is at [to] and only the flush
 /// failed. Fails if another process holds [to] open.
@@ -340,16 +340,16 @@ export fn protect(at: ptr, bytes: u64, executable: bool) -> bool {
 }
 
 /// Releases memory previously returned by [reserve] or [reserve_space].
-export fn release(at: ptr) { VirtualFree(address = at, size = 0, kind = 0x8000) }
+export fn release(at: ptr) { let _ = VirtualFree(address = at, size = 0, kind = 0x8000) }
 
 /// Registers [count] x64 unwind table rows for mapped code at [base]. Returns `true` when [count] is `0`, or `false` if
 /// registration fails.
 export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool {
-  return count == 0 or RtlAddFunctionTable(rows = rows, count = count, base = u64(base)) & 255 != 0
+  return count == 0 or RtlAddFunctionTable(rows = rows, count = count, base = u64(base)) != 0
 }
 
 /// Unregisters the unwind table previously added at [rows] before unmapping its code. Returns `false` on failure.
-export fn remove_unwind(rows: ptr) -> bool { return RtlDeleteFunctionTable(rows = rows) & 255 != 0 }
+export fn remove_unwind(rows: ptr) -> bool { return RtlDeleteFunctionTable(rows = rows) != 0 }
 
 /// Reserves uncommitted virtual address space for use with [commit_pages]. Returns null on failure.
 export fn reserve_space(bytes: u64) -> ptr {
@@ -361,8 +361,14 @@ export fn commit_pages(at: ptr, bytes: u64) -> bool {
   return VirtualAlloc(address = at, size = bytes, kind = 0x1000, protect = 4) != null
 }
 
-/// Decommits pages inside a reserved range, discarding their contents while keeping the reservation.
-export fn decommit_pages(at: ptr, bytes: u64) { VirtualFree(address = at, size = bytes, kind = 0x4000) }
+/// Decommits pages inside a reserved range, discarding their contents while keeping the reservation. If Windows
+/// refuses, it clears them.
+export fn decommit_pages(at: ptr, bytes: u64) {
+  // At the base of a reservation Windows takes a size of zero for all of it.
+  if bytes == 0 or VirtualFree(address = at, size = bytes, kind = 0x4000) != 0 { return }
+  // They may hold code, which cannot be written until they are committed again.
+  if commit_pages(at = at, bytes = bytes) { Bytes.fill(to = at, value = 0, count = bytes) }
+}
 
 cell network                              // u32: Winsock has started
 
@@ -588,7 +594,7 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
 }
 
 /// Spawns [path] with [arguments], each NUL-terminated, inheriting standard streams, and waits for exit. Returns the
-/// child's exit code (NTSTATUS on crash), or `none` if launching failed.
+/// child's exit code (NTSTATUS on crash), `0xFFFFFFFF` if Windows does not tell it, or `none` if launching failed.
 export fn run_program(path: ptr, arguments: [u8]) -> u32? {
   // UTF-8 command line (first 32 KiB) followed by UTF-16 conversion buffer (64 KiB).
   let line = reserve(bytes = 32768 + 65536)
@@ -638,10 +644,10 @@ fn run_line(line: ptr, path: ptr, arguments: [u8]) -> u32? {
   let process = load(ptr, information)
   let _ = WaitForSingleObject(handle = process, milliseconds = 0xFFFFFFFF)
   let code = stack(8)
-  GetExitCodeProcess(process = process, code = code)
+  let told = GetExitCodeProcess(process = process, code = code) != 0
   CloseHandle(handle = process)
   CloseHandle(handle = load(ptr, information + 8))
-  return load(u32, code)
+  return if told then load(u32, code) else 0xFFFFFFFF
 }
 
 // Double backslashes before a quote (including the closing one), then escape each literal quote.
@@ -889,21 +895,24 @@ fn watch_quit(event: ptr) -> u32 {
   return 0
 }
 
-/// Installs the handler that hears faults (once per process).
-export fn hear_faults() { AddVectoredExceptionHandler(first = 1, handler = address(exception_raised)) }
+/// Installs the handler that hears faults (once per process). Returns `false` if Windows does not take it.
+export fn hear_faults() -> bool {
+  return AddVectoredExceptionHandler(first = 1, handler = address(exception_raised)) != null
+}
 
 /// Installs console control, exception handler, named quit event, and hidden session-window listeners (once per
-/// process).
-export fn listen_quit() {
-  if atomic_exchange(u32, address(Quit(address(quitting)).listens), 1) != 0 { return }
-  SetConsoleCtrlHandler(handler = address(console_quit), add = 1)
-  hear_faults()
+/// process). Returns what is not heard because Windows did not take its handler, or an empty text.
+export fn listen_quit() -> [u8] {
+  if atomic_exchange(u32, address(Quit(address(quitting)).listens), 1) != 0 { return "" }
+  let console = SetConsoleCtrlHandler(handler = address(console_quit), add = 1) != 0
+  let faults = hear_faults()
   let name = stack(64)
   let at = Bytes.append_c_string(to = name, at = 0, text = "Local\\puck-quit-")
   let _ = Bytes.write_decimal(to = name + min(at, 32), value = GetCurrentProcessId())
   let event = CreateEventW(security = null, manual = 1, initial = 0, name = wide(name, stack([u16; 64])))
   if event != null { let _ = thread(start = address(watch_quit), given = event, stack = 65536) }
   let _ = thread(start = address(watch_session), given = null, stack = 262144)
+  return if not faults then "faults" else if not console then "the end that the console asks for" else ""
 }
 
 /// Marks the node exited and wakes waiting console or session shutdown handlers.

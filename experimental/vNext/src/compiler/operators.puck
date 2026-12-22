@@ -159,18 +159,6 @@ export positional fn turn(c: &Checking.Checking, a: Checking.Found, kind: Kinds.
   return convert(&c, cast(a.kind, kind), a, kind, c.range(a))
 }
 
-/// The same for an index behind the check that it lies in its view, for which the code says no more than what was
-/// [known] of [a] in front of that.
-export positional fn turn_checked(
-  c: &Checking.Checking,
-  a: Checking.Found,
-  kind: Kinds.Kind,
-  known: Bounds.Range,
-) -> Checking.Found {
-  if a.kind == kind or a.gives != .value or not c.goes_on() { return turn(&c, a, kind) }
-  return convert_from(&c, cast(a.kind, kind), a, kind, c.range(a), known)
-}
-
 // Whether something in [a] lost bits or stopped at an end of its type, and would have been another number in the wider
 // type [to]. Nobody wrote the type in which it did, so the place that takes it shows no sign of that.
 export positional fn is_cut(c: &Checking.Checking, a: Checking.Found, to: Kinds.Kind) -> bool {
@@ -278,55 +266,34 @@ export positional fn convert(
   range: Bounds.Range,
 ) -> Checking.Found {
   let x = held(&c, a)
-  return convert_from(&c, op, x, kind, range, c.range(x))
-}
-
-// The same for the value [x], of which the code says that it lies in [own].
-positional fn convert_from(
-  c: &Checking.Checking,
-  op: Pir.Op,
-  x: Checking.Found,
-  kind: Kinds.Kind,
-  range: Bounds.Range,
-  own: Bounds.Range,
-) -> Checking.Found {
   var from = x.value
   var after = x.after
-  if op == .wrap and x.kind.bytes() <= 16 and own.within(Bounds.full(kind)) {
-    from = proved_in(&c, x, own, false, x.after)
+  let own = c.range(x)
+  if op == .wrap and a.kind.bytes() <= 16 and own.within(Bounds.full(kind)) {
+    from = proved(&c, x, false, x.after)
     if from != x.value { after = c.draft.code.maker(from) }
   }
   let value = c.draft.value(Pir.single(kind = kind), range, c.labels.t)
   c.asked = true
   let at = c.draft.put_after(after, Pir.Step(op = op), [from], [value])
-  if x.kind.bytes() > 16 { c.draft.code.room.push(&c.draft.reaches, Draft.Reach(step = at, a = own)) }
+  if a.kind.bytes() > 16 { c.draft.code.room.push(&c.draft.reaches, Draft.Reach(step = at, a = own)) }
   if let known = &c.draft.about.items[value] {
     known.ends = (x.after, nowhere)
     known.fresh = if x.fresh then 1 else 0
   }
   var found = c.value(value, c.plain(kind), at)
   found.fresh = true
-  let early = op != .narrow and x.kind.is_integer() and kind.is_integer()
-  found.ease = if early or x.ease == .always then x.ease else .asked
+  let early = op != .narrow and a.kind.is_integer() and kind.is_integer()
+  found.ease = if early or a.ease == .always then a.ease else .asked
   return found
 }
 
 /// The value of [a] with a step that says where it lies, if its type says less or [always]. A number needs none. The
 /// step goes behind the step [after], or behind all others where that is [Pir.nowhere].
 export positional fn proved(c: &Checking.Checking, a: Checking.Found, always: bool, after: u32) -> u32 {
-  return proved_in(&c, a, c.range(a), always, after)
-}
-
-// The same with a step that says that it lies in [range].
-positional fn proved_in(
-  c: &Checking.Checking,
-  a: Checking.Found,
-  range: Bounds.Range,
-  always: bool,
-  after: u32,
-) -> u32 {
   if a.gives == .number { return held(&c, a).value }
   if a.fresh and c.draft.code.step(c.draft.code.maker(a.value)).op == .constant { return a.value }
+  let range = c.range(a)
   if not always and (range.is_empty() or Bounds.full(a.kind).within(range)) { return a.value }
   if range.is_empty() { c.stop(.value_where_nothing_gets_to, 0) }
   return c.draft.prove(a.value, range, always, after)

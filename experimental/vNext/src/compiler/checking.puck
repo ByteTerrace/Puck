@@ -39,6 +39,8 @@ export enum Means: u8 {
   built_in = 7   /// What the language has by that name: [Builtins.rows].
   kind = 8       /// A type of single numbers, by its number for [Kinds.nth].
   several = 9    /// [Checking.severals].
+  foreign = 10   /// [Checking.foreigns].
+  cell = 11      /// [Pir.Module.cells].
 }
 
 /// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
@@ -316,6 +318,14 @@ export struct Function {
   version: u32 = nowhere        /// Which one of [Checking.versions] it is.
 }
 
+/// A function that is not Puck's own, of which only the head is known.
+export struct Foreign {
+  name: u32 = 0
+  node: u32 = 0
+  params: Pir.Span = Pir.Span()  /// In [Checking.params].
+  gives: Said = Said()
+}
+
 /// A function with a type that is chosen from a list or with a number of lanes, which is one of its own for each.
 export struct Several {
   name: u32 = 0
@@ -423,6 +433,7 @@ export struct Checking {
   tables: Lists.List(Table)
   functions: Lists.List(Function)
   severals: Lists.List(Several)
+  foreigns: Lists.List(Foreign)
   versions: Lists.List(Version)
   chosen: u32                    /// Which of [versions] is checked, or [nowhere].
   order: Lists.List(u32)         /// The functions of the module in the order in which it has them.
@@ -738,7 +749,8 @@ export positional fn is_free(c: &Checking, name: u32) -> bool {
   let what = c.meaning(name)
   // One of a function that the checker did not take too.
   let means = if what.means == .later then what.hides else what.means
-  return means == .nothing or means == .function or means == .several or means == .built_in or means == .kind
+  let is_called = means == .function or means == .several or means == .foreign
+  return is_called or means == .nothing or means == .built_in or means == .kind
 }
 
 /// What [name] stands for before a `(`, where neither a variable nor a constant can stand.
@@ -760,7 +772,19 @@ export positional fn is_unsaid(c: &Checking, name: u32) -> bool {
 positional fn spoken(c: &Checking, node: u32) -> Meaning {
   let own = if c.kind(node) == .Invoke then c.part(node, 0) else node
   let kind = c.kind(own)
-  return if kind == .Name or kind == .NamedType then c.called(c.name(c.word(own, 0))) else Meaning()
+  if kind != .Name and kind != .NamedType { return Meaning() }
+  var what = c.called(c.name(c.word(own, 0)))
+  // Over a loop only the language has a name, whatever the module calls so.
+  while c.is_query(node) and what.means != .nothing and what.means != .built_in bound nowhere {
+    what = c.meanings.get(what.was) else Meaning()
+  }
+  return what
+}
+
+/// Whether [node] is a call over a loop, as in `sum(for b in boats { b.cargo })`.
+export positional fn is_query(c: &Checking, node: u32) -> bool {
+  if c.kind(node) != .Invoke or c.kind(c.part(node, 0)) != .Name { return false }
+  return c.kind(c.part(c.part(c.part(node, 1), 0), 0)) == .For
 }
 
 /// What the language does by the name [node], or by the one that the call [node] calls.
