@@ -254,9 +254,9 @@ public sealed partial class Emitter {
         var (x, y, add, carried) = (o.Uses[0], o.Uses[1], o.Arith == Arith.Add, o.ByFlag);
         if (!carried && o.Uses[2] is not { IsConstant: true, Constant: 0 }) {
             if (o.Uses[2].IsConstant) {
-                a.SetCarry();
+                a.Op("stc", 4);
             } else {
-                a.BitTest(Read(o.Uses[2], R11), 0);
+                a.Op("bt", 8, Read(o.Uses[2], R11), 0);
             }
             carried = true;
         }
@@ -336,7 +336,7 @@ public sealed partial class Emitter {
         if (y != x) {
             a.MoveWord(y, Read(o.Uses[1], R11));
         }
-        a.MultiplyCarryless(x, y);
+        a.Op("pclmulqdq", 16, x, y, 0);
         // One result is the low word, or the high word where the low is not read (Operation.Number).
         if (o.Defines.Length == 1 && o.Number == 1) {
             a.HighWord(Word(o.Defines[0]), x);
@@ -356,7 +356,7 @@ public sealed partial class Emitter {
         var (bits, mask) = (Read(o.Uses[0], R10), Read(o.Uses[1], R11));
         var width = o.Kind == Kind.U64 ? 64 : 32;
         var ones = o.Uses[1].IsConstant ? System.Numerics.BitOperations.PopCount(o.Uses[1].Constant & (width == 64 ? ulong.MaxValue : uint.MaxValue)) : width / 2;
-        a.Deposit(Word(o.Defines[0]), bits, mask, o.Code == Code.Extract, width == 64, ones);
+        a.Sized(ones, o.Code == Code.Extract ? "pext" : "pdep", width == 64 ? 8 : 4, Word(o.Defines[0]), bits, mask);
     }
 
     /// <summary>Emits one CRC-32C step in place: the state goes into the result first.</summary>
@@ -364,9 +364,9 @@ public sealed partial class Emitter {
         var (word, d) = (o.Uses[1], Word(o.Defines[0]));
         Into(d, o.Uses[0]);
         if (word.IsMemory) {
-            a.Crc32(d, At(word));
+            a.Op("crc32", 8, d, At(word));
         } else {
-            a.Crc32(d, Read(word, R11));
+            a.Op("crc32", 8, d, Read(word, R11));
         }
     }
 
@@ -383,7 +383,7 @@ public sealed partial class Emitter {
                 Into(low, xl);
                 if (o.Number != 0) {
                     // Joins.Round: x + bias + (1 - bit) = x - ~bias - bit.
-                    a.BitTest(low, Math.Abs(o.Number));
+                    a.Op("bt", 8, low, Math.Abs(o.Number));
                     if (o.Number < 0) (add, yl, yh) = (false, Operand.Const(~yl.Constant), Operand.Const(ulong.MaxValue));
                     With(add ? Alu.Adc : Alu.Sbb, low, yl);
                 } else {
@@ -462,10 +462,10 @@ public sealed partial class Emitter {
         ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(xl)), (Spot.Of(Rdx), SpotOf(xh))]);
         if (n.IsConstant) {  // These shifts assume a count below 64. Shifted handles all constants during selection.
             if (left) {
-                a.ShiftLeftDouble(Rdx, Rax, (int)n.Constant);
+                a.Op("shld", 8, Rdx, Rax, (int)n.Constant);
                 a.Shifted(Shift.Left, Rax, (int)n.Constant);
             } else {
-                a.ShiftRightDouble(Rax, Rdx, (int)n.Constant);
+                a.Op("shrd", 8, Rax, Rdx, (int)n.Constant);
                 a.Shifted(right, Rdx, (int)n.Constant);
             }
             WritePair(o, Rax, Rdx);
@@ -489,7 +489,7 @@ public sealed partial class Emitter {
         } else {
             a.Zero(R10);
         }
-        a.BitTest(R11, 6);
+        a.Op("bt", 8, R11, 6);
         a.Select(Cc.Below, to, from);
         a.Select(Cc.Below, from, R10);
         WritePair(o, Rax, Rdx);

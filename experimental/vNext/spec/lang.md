@@ -801,6 +801,8 @@ The texts of a table lie once in the module, each row holding where its own begi
 of them, as in `w == greeting`.
 
 Two views of the same element type are equal if they have as many elements and the same bytes: `keywords[i].text == w`.
+An array or a view of fixed length stands beside a view of any length too, on either side: with `stub: [u8; 32]` and
+`pinned: [u8]`, `m.stub == pinned` is false where `pinned` has another length. Two known lengths that differ are refused (`R011`).
 Their elements may not have gaps, floating-point numbers or views, as for whole arrays (`T011`). A loop over a table
 that leaves at the first row whose text is one that it was given starts at that row, found by its first eight bytes and
 its length, so that it costs as much for 70 rows as for one.
@@ -1321,7 +1323,7 @@ tick {
 
 - `duel` is a world like any other, whose exported script or function gets one question. `duels[i].waits` is true while that
   world runs. Its last tick is the one that answers.
-- It has state and [dice](#random-numbers) of its own, and is saved with the world that asked. The same dice start the same worlds.
+- It has state and [random sources](#random-numbers) of its own, and is saved with the world that asked. The same seed starts the same worlds.
 - `port floor from hall.floor` in `duel` reads the hall that started it. It cannot ask that hall: return what the hall needs to know.
 - A started world can start others. `duel` itself does not run, and a port without `new` cannot name it (`W015`).
 - A node has room for 120 worlds. If it is full, the question waits until one ends.
