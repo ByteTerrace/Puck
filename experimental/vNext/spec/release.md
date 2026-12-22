@@ -138,6 +138,13 @@ was lost, and stops the launch too (`REL17`).
 `saves/` holds what belongs to this machine alone: checkpoints, snapshots and recordings, by their SHA-256. `objects/` holds what any
 channel may serve. A name that is missing in `saves/` is never asked for over the network.
 
+Nothing deletes from `objects/` today. Whoever comes to do it must hold `<store>/open` exclusively, and must keep each plan
+that a save of the index names, awake or asleep, and each later plan that leads back to it by
+[`before`](plan.md#6-migration-programs), with their layouts and images. Without them a world that wakes stays on its plan.
+A channel does not know who sleeps on which plan, so it keeps every plan that it has ever served.
+
+`w/<family>` names the plan that the family ran last under `puckc run`, which composes the next one against it.
+
 ### The disk
 
 Test the store before sweeping or writing. Linux must sync the root directory.
