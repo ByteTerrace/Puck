@@ -230,8 +230,14 @@ export fn give_worlds(r: &Records.Record, text: [u8], plays: &[Replays.Play], af
     let family = stack([u8; 64])
     Views.copy(to = family, from = name)
     if Records.has_family(r = &r, family = family) or Replays.has_family(plays = &plays, family = family) { continue }
-    let i = r.count
-    if i >= Records.worlds_most {
+    let born = stack(Identities.Identity)
+    Heads.federation(to = born.federation)
+    born.family = family
+    if not Os.random(to = born.nonce) {
+      refuse(text = "refused: the OS gave no random bytes for a new world's name", after = after)
+      return false
+    }
+    let _ = Records.add(r = &r, of = &born) else {
       refuse(
         text = "refused REL33: this install has 120 worlds, as many as it can keep, and the release has a world of another family",
         after = after,
@@ -241,15 +247,6 @@ export fn give_worlds(r: &Records.Record, text: [u8], plays: &[Replays.Play], af
       )
       return false
     }
-    let born = &r.worlds[i]
-    Bytes.fill(to = address(born), value = 0, count = size(Records.World))
-    Heads.federation(to = born.identity.federation)
-    born.identity.family = family
-    if not Os.random(to = born.identity.nonce) {
-      refuse(text = "refused: the OS gave no random bytes for a new world's name", after = after)
-      return false
-    }
-    r.count = i + 1
   }
   return true
 }

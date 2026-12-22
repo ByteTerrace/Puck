@@ -27,8 +27,21 @@ public static class Programs {
     /// <summary>Gets the path to <c>src/std</c> found from the working directory or application base, or null.</summary>
     public static string? Standard { get; } = (Home() ?? Home(AppContext.BaseDirectory)) is { } home ? Path.Combine(home, "src", "std") : null;
 
+    /// <summary>Gets the files of <c>src/std</c> as they are now. Its folders sort them for readers: a module is found by its name in any of them.</summary>
+    public static IEnumerable<string> StandardFiles => Standard is null ? [] : Directory.EnumerateFiles(Standard, "*.puck", SearchOption.AllDirectories);
+
+    /// <summary>Gets each file of <c>src/std</c> by the name of its module in lowercase.</summary>
+    internal static Dictionary<string, string> StandardModules() {
+        var files = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var f in StandardFiles) files.TryAdd(Path.GetFileNameWithoutExtension(f), f);
+        return files;
+    }
+
+    /// <summary>Whether <paramref name="file"/>, a full path, lies in <c>src/std</c>.</summary>
+    internal static bool IsStandard(string file) => Standard is not null && file.StartsWith(Standard + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+
     /// <summary>Gets suggested module names from <c>src/std</c> filenames with the first letter capitalized.</summary>
-    public static IEnumerable<string> StandardNames => Standard is null ? [] : Directory.EnumerateFiles(Standard, "*.puck").Select(f => Path.GetFileNameWithoutExtension(f)).Select(n => char.ToUpperInvariant(n[0]) + n[1..]);
+    public static IEnumerable<string> StandardNames => StandardFiles.Select(f => Path.GetFileNameWithoutExtension(f)).Select(n => char.ToUpperInvariant(n[0]) + n[1..]);
 
     public static List<IReadOnlyList<string>> All(string home) {
         IEnumerable<string> Found(string path) => !path.Contains('*') ? [Path.Combine(home, path)] : Directory.GetFiles(Path.Combine(home, Path.GetDirectoryName(path)!), Path.GetFileName(path));

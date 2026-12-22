@@ -192,14 +192,12 @@ example {
   not equal(a = "a", b = "ab")
 }
 
-// Two calls in three compare a 32-byte digest: worlds with a seat compare its layout once per tick
-// (src/node/devices.puck). The third compares the names of two worlds of unlike length: a world with a port looks for
-// the one it reads (src/node/scheduler.puck). Recorded worlds make no other steady-state calls to `equal`.
-workload(which: u32 in 0..3) {
+// 96 of 100 recorded calls compare a 32-byte digest: worlds with a seat compare its layout once per tick
+// (src/node/devices.puck). The others compare short names, most of them while a world starts.
+workload() {
   let a = stack([u8; 32])
   let b = stack([u8; 32])
-  let names = which == 0
-  equal(a = a[0..(if names then 5 else 32)], b = b[0..(if names then 4 else 32)])
+  equal(a = a[..], b = b[..])
 }
 
 // For equal lengths above 32, finish with 64 bytes or two 32-byte chunks that can overlap.

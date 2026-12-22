@@ -2368,6 +2368,8 @@ positional fn p_plan(p: &Parser, is_node: bool) {
       p_untyped(&p, if eq(w, "seat") then 0 else if eq(w, "port") then 1 else 2)
       if eq(w, "port") {
         if is_at(&p, "from") { take(&p) } else { wants(&p, .k_from) }
+        // Not a keyword: a world can be called `new`, and then a dot follows.
+        if eq(cw(&p), "new") and peek(&p, 1) == .Name and not nl(&p, wrap(p.at + 1)) { take(&p) }
         name(&p, .n_sending_world)
         need(&p, .Dot)
         name(&p, .n_its_export)

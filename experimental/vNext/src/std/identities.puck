@@ -7,7 +7,7 @@ import Views
 /// Permanent 144-byte identity. WorldId hashes `"puck.world.v2\0"` followed by these bytes.
 export struct Identity {
   federation: [u8; 32]  /// SHA-256 content digest of the federation root key
-  maker: [u8; 32]      /// author identifier (zeros when unassigned)
+  maker: [u8; 32]      /// WorldId of the world whose question started this one, or zeros for one that runs by itself
   family: [u8; 64]     /// 1..=64 UTF-8 bytes without spaces, padded with zeros
   nonce: [u8; 16]      /// nonce drawn at genesis or supplied by the caller
 }
@@ -41,6 +41,27 @@ export fn matches_world_id(of: &Identity, id: [u8; 32]) -> bool {
   let own = stack([u8; 32])
   world_id(of = &of, out = own)
   return own == id
+}
+
+/// Returns `true` if `of` names a world that a question of another one started.
+export fn is_started(of: &Identity) -> bool { return not Views.is_zero(of = of.maker) }
+
+/// Computes into `out` the nonce of the world that a question starts: the one with this `number`, which `place` of the
+/// world `maker` asked the function `source` ("world.export"). The same question starts the same world again.
+export fn started(maker: [u8; 32], source: [u8], place: u32, number: u64, out: &[u8; 16]) {
+  let words = stack([u8; 16])
+  store(u32, words, u32(min(length(source), 65535)))
+  store(u32, words[4..], place)
+  store(u64, words[8..], number)
+  let whole = stack([u8; 32])
+  let h = stack(Sha256.Hasher)
+  Sha256.begin(h = &h)
+  Sha256.update(h = &h, data = "puck.started.v1\0")
+  Sha256.update(h = &h, data = maker)
+  Sha256.update(h = &h, data = words)
+  Sha256.update(h = &h, data = source)
+  Sha256.finish(h = &h, out = whole)
+  Views.copy(to = out, from = whole[0..16])
 }
 
 /// Returns `of.family` before its first zero byte (all 64 bytes if unpadded).

@@ -40,11 +40,11 @@ A declared range (`in a..b` excludes `b`; `in a..=b` includes `b`; omitted ends 
 
 ### Active checker limits (where code must help the checker)
 
-- **No nonnegativity on converted squares:** `i128(a.by) * i128(a.by)` is *not* proved `>= 0`. Bind a local first or write `i128(abs(a.by)) * i128(abs(a.by))` (`Checker.Expressions.cs:2008`; `grade` in `experimental/vNext/src/std/segments.puck`).
+- **No nonnegativity on converted squares:** `i128(a.by) * i128(a.by)` is *not* proved `>= 0`. Bind a local first or write `i128(abs(a.by)) * i128(abs(a.by))` (`Checker.Expressions.cs:2008`; `grade` in `experimental/vNext/src/std/physics/segments.puck`).
 - **Packing into a tuple/vector joins lane ranges:** `let (p, q) = (at.p, at.q)` loses `q >= 1` because a vector shares one range across lanes (`experimental/vNext/spec/lang.md` §4, `experimental/vNext/design/primitives/README.md`). Unpack or bind separately.
 - **No loop counting through `&State`:** `for i in 0..24 { own.lit += 1 }` fails. Accumulate in a local `var` and write `own.lit = found` once after the loop (`experimental/vNext/spec/lang.md` §4).
 - **Indirect facts expire across lines:** If `s_top != 0` implies `det > 0`, the checker does not carry `det > 0` to `return` (`experimental/vNext/design/primitives/README.md`). Guard explicitly or return early.
-- **Signed division lacks `|n % d| < d` and two-term bounds:** `a % b != 0` proves `b >= 2` in `Integers.floor_divide`, but two-term inequalities like `r >= b - r` in `Integers.nearest_divide` (`experimental/vNext/src/std/integers.puck:31`) remain unproved (`experimental/vNext/design/primitives/README.md`).
+- **Signed division lacks `|n % d| < d` and two-term bounds:** `a % b != 0` proves `b >= 2` in `Integers.floor_divide`, but two-term inequalities like `r >= b - r` in `Integers.nearest_divide` (`experimental/vNext/src/std/maths/integers.puck:31`) remain unproved (`experimental/vNext/design/primitives/README.md`).
 - **`wrap` and `sat` drop relational facts** (`experimental/vNext/spec/lang.md` §11).
 - **Long decimals in comparisons:** More than 9 fractional digits fail in exact formulas (`R016`, `Formula.cs:285-302`).
 
@@ -54,7 +54,7 @@ A declared range (`in a..b` excludes `b`; `in a..=b` includes `b`; omitted ends 
 - **Scales (`experimental/vNext/spec/arithmetic.md` §2):** `fixed64` = `i64 / 2^16` (excludes `i64.MIN`), `fixed32` = `i32 / 2^16` (excludes `i32.MIN`), `unit64` = `i64 / 2^62` in `[-2, 2)`.
 - **Exact formulas:** `+ - *`, negation, `abs`, `min`, `max`, `clamp`, `if`, constant division, and `sum` stay exact until a rounding point (`let`, field, member, arg, return, index, variable divisor), then round once (RNE) and saturate. Intermediates must fit 192 bits and decimal literals allow at most 9 fractional digits (`R016`, `Formula.cs:301`).
 - **`let` breaks ties:** `let half = stride / 2` rounds immediately and forgets its tie to `stride`. Exact `==`/`!=` against a stored fixed value requires the formula to fall on whole raw steps (`R017`, `Checker.Expressions.cs:1770-1771`). Bind the formula with a typed `let` to round first if rounded equality is intended.
-- **Variable divisors round first:** A fixed formula cannot divide exactly by a variable divisor (`experimental/vNext/spec/arithmetic.md` §2). Exact rational solves drop to raw `i128` via `raw(...)` / `from_raw(...)` / `unit_from_raw(...)` (as in `experimental/vNext/src/std/segments.puck`).
+- **Variable divisors round first:** A fixed formula cannot divide exactly by a variable divisor (`experimental/vNext/spec/arithmetic.md` §2). Exact rational solves drop to raw `i128` via `raw(...)` / `from_raw(...)` / `unit_from_raw(...)` (as in `experimental/vNext/src/std/physics/segments.puck`).
 - **Shader overloads:** Place the `float32` overload immediately after the fixed-point function with identical function and parameter names (`T033`, `Checker.cs:557`, `experimental/vNext/spec/lang.md` §4).
 - **Reading state in shaders.** Use `shown(pos - eye)` to subtract in `fixed64` before conversion to `float32`. Use `latest(light)` to keep 64-bit lanes exact. A sampled struct can fill `T` in a call if all its members keep their types. A block passed from a shader can read `shown` and earlier kernel results (`experimental/vNext/spec/lang.md` §1).
 

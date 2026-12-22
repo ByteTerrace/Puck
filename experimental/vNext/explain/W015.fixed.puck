@@ -1,0 +1,32 @@
+module Duel
+export script play(red: u32, blue: u32) -> u32 {
+  wait 3 seconds
+  return if red > blue then red else blue
+}
+world duel {
+  rate 60
+  Duel()
+  export play = Duel.play
+  budget { cpu 32 KiB, gpu 1 MiB }
+}
+
+module Hall
+import Duel
+input duel: Duel.play
+state { best: u32 = 0 }
+tick {
+  if let winner = duel.answer { best = winner }
+  if best == 0 and not duel.waits { let _ = duel.ask(red = 3, blue = 5) }
+}
+world hall {
+  rate 60
+  port duel from new duel.play
+  Hall(duel = duel)
+  budget { cpu 32 KiB, gpu 1 MiB }
+}
+world stand {
+  rate 60
+  port duel from new duel.play
+  Hall(duel = duel)
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

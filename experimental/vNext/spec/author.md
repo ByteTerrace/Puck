@@ -101,7 +101,7 @@ Imagine a stride of one step. Two halves in one [formula](arithmetic.md#fixed-fo
 move the ferry one step. Write `let half = stride / 2` first and `half`
 rounds to zero. Now `half + half` won’t move the ferry.
 
-For speeds below half a step per tick, [`Rates.step`](../src/std/rates.puck)
+For speeds below half a step per tick, [`Rates.step`](../src/std/maths/rates.puck)
 keeps the remainder for later ticks.
 
 ## Give the ferry a key
@@ -561,7 +561,7 @@ example {
 ```
 
 To pick the best-fed rabbit, we hand two rules to
-[`Lists.min_where`](../src/std/lists.puck): `predicate` chooses which rabbits
+[`Lists.min_where`](../src/std/collections/lists.puck): `predicate` chooses which rabbits
 qualify, and `less` orders them. Their blocks exist at compile time, so
 they carry no runtime overhead. You could pick the nearest or oldest rabbit
 the same way by changing `less`.

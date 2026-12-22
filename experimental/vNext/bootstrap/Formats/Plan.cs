@@ -63,7 +63,10 @@ public sealed record PlanExport(string Key, Digest Layout, uint Offset, uint Siz
 /// <param name="Stride">Bytes from one record to the next.</param>
 /// <param name="QuestionAt">Offset in the record of the optional question.</param>
 /// <param name="AnswerAt">Offset in the record of the optional answer.</param>
-public sealed record Ask(string Key, Digest Question, Digest Answer, uint Offset, uint Places, uint Stride, uint QuestionAt, uint AnswerAt, string Source) {
+/// <param name="New">Whether each question starts a world of its own, which ends with the answer.</param>
+public sealed record Ask(string Key, Digest Question, Digest Answer, uint Offset, uint Places, uint Stride, uint QuestionAt, uint AnswerAt, bool New, string Source) {
+    /// <summary>The family that the port names.</summary>
+    public string Family => Source.Split('.')[0];
     /// <summary>Offset of an ask's first record after the bound world's id. Each record begins with the ticks <c>asked</c> and <c>answered</c>, and then <c>waits</c>.</summary>
     public const uint RecordAt = 32, AskedAt = 0, AnsweredAt = 8, WaitsAt = 16;
 }
@@ -212,7 +215,7 @@ public sealed record Plan(
         }
         w.U32(Asks.Count);
         foreach (var a in Asks) {
-            w.Str(a.Key).D(a.Question).D(a.Answer).U32(a.Offset).U32(a.Places).U32(a.Stride).U32(a.QuestionAt).U32(a.AnswerAt).Str(a.Source);
+            w.Str(a.Key).D(a.Question).D(a.Answer).U32(a.Offset).U32(a.Places).U32(a.Stride).U32(a.QuestionAt).U32(a.AnswerAt).U16(a.New ? 1 : 0).Str(a.Source);
         }
         w.U32(Answers.Count);
         foreach (var a in Answers) {
@@ -327,11 +330,11 @@ public sealed record Plan(
         }
         var asks = new Ask[Count(ref r, "asks")];
         for (var i = 0; i < asks.Length; i++) {
-            asks[i] = new Ask(r.Str("ask key", "PLN99"), r.D("question layout"), r.D("answer layout"), r.U32("ask offset"), r.U32("ask places"), r.U32("ask stride"), r.U32("question offset"), r.U32("answer offset"), r.Str("ask source", "PLN99"));
+            asks[i] = new Ask(r.Str("ask key", "PLN99"), r.D("question layout"), r.D("answer layout"), r.U32("ask offset"), r.U32("ask places"), r.U32("ask stride"), r.U32("question offset"), r.U32("answer offset"), Flag(ref r, "whether an ask starts worlds"), r.Str("ask source", "PLN99"));
         }
         var answers = new Answer[Count(ref r, "answers")];
         for (var i = 0; i < answers.Length; i++) {
-            answers[i] = new Answer(r.Str("answer key", "PLN99"), r.D("question layout"), r.D("answer layout"), r.U32("answer block"), r.U32("answer ordinal"), r.U16("askers"), Later(ref r), r.U32("answer rows"), r.U32("answer row stride"), r.U32("answer offset"));
+            answers[i] = new Answer(r.Str("answer key", "PLN99"), r.D("question layout"), r.D("answer layout"), r.U32("answer block"), r.U32("answer ordinal"), r.U16("askers"), Flag(ref r, "whether an answer comes later"), r.U32("answer rows"), r.U32("answer row stride"), r.U32("answer offset"));
         }
         var migrations = new List<MigrationEntry>();
         var nMig = Count(ref r, "migrations");
@@ -401,10 +404,10 @@ public sealed record Plan(
         return list;
     }
 
-    static bool Later(ref ByteReader r) {
-        var later = r.U16("answers later");
-        Require.That(later <= 1, "PLN99", $"Invalid value {later} for whether an answer comes later. Compose the plan again.");
-        return later == 1;
+    static bool Flag(ref ByteReader r, string what) {
+        var flag = r.U16(what);
+        Require.That(flag <= 1, "PLN99", $"Invalid value {flag} for {what}. Compose the plan again.");
+        return flag == 1;
     }
 
     static Seq<Copy> ReadCopies(ref ByteReader r, string what) {

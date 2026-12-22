@@ -34,7 +34,7 @@ is the way in: the caller hands over the text of a source and, once, the system'
 functions for memory.
 
 What is made of a source stays where it was made. [Files](../../src/compiler/files.puck)
-opens an [arena](../../src/std/arenas.puck) for each source, and in it lie the text, the
+opens an [arena](../../src/std/memory/arenas.puck) for each source, and in it lie the text, the
 tokens, the tree, the mistakes with their words and the formatted text, each array as long
 as it is. Their parts work in a second arena, which ends with the call. A node takes 13
 bytes: one for its kind, and where the node after it and its first and last tokens are. The
@@ -47,7 +47,7 @@ all of it back in one call when no C# object holds the tree any more. A session 
 source cannot end it sooner, since kept products still point at the syntax of the old one.
 
 The rest of the compiler is C# and cannot compile those modules before it can read
-them. So `puckc` is built with a seed, [`front.pir`](../../src/compiler/seed/front.pir):
+them. So `puckc` is built with a seed, [`front.pir`](../seed/front.pir):
 the PIR of those modules as the compiler before made it. [Front.cs](Front/Front.cs)
 turns the seed into machine code for the processor at hand at the first use and keeps
 that code in the user's own data, so that later processes start with it.
@@ -57,7 +57,7 @@ The search for cycles of calls is one of those modules
 it through `Recursion.Search`, which the compiler sets when it is loaded. It works in an
 arena that it opens and closes itself. Making the
 seed's machine code asks it too, before that code stands. So `puckc seed` writes a
-second file, [`front.cycles`](../../src/compiler/seed/front.cycles): the answers for
+second file, [`front.cycles`](../seed/front.cycles): the answers for
 the seed's own functions, as the compiler before found them. The start is answered
 from that file and from nothing else.
 

@@ -10,7 +10,7 @@
 | GJK and EPA (piece 4) | Add oracle `property` checks to `Contacts.gap` against `Boxes.closest_point` and `Segments.closest_to_box`; verify `on_a` and `on_b` lie on their solids; add targeted cases for coplanar tetrahedron and origin-on-face; write fast versions of `Powers` (table and polynomial) and `Contacts` after hardware timing. |
 | Unbuilt pieces (5–8) | 15-axis box-box test; inertia (symmetric 3×3 inverse, parallel axis, gyroscopic step); sequential impulses with union-find islands; XPBD nets. |
 | Unverified guards in `src/` | 47 remaining `wrap`/`sat`/`max(..., 1)` guards check without the guard but change emitted code (list and tools in `design/clock/guards` on branch `steam-clock-zen4`). |
-| Pending `std` cleanup | Narrow `Boxes.Span` (`src/std/boxes.puck`) to `unit64 in 0..=1` and remove the two `clamp` workarounds in `src/std/sweeps.puck` (struct member ranges already work). |
+| Pending `std` cleanup | Narrow `Boxes.Span` (`src/std/physics/boxes.puck`) to `unit64 in 0..=1` and remove the two `clamp` workarounds in `src/std/physics/sweeps.puck` (struct member ranges already work). |
 
 ## Compiler obstacles
 

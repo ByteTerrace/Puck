@@ -735,7 +735,7 @@ public sealed partial class Checker {
             ? View(view, Vouch(at), n.Range.High <= view.Lengths.High ? n : n with { Range = new(n.Range.Low, BigInteger.Max(n.Range.Low, view.Lengths.High), n.Range.NotZero) }) : UnknownValue;
     }
 
-    /// <summary>The struct of std that gives room, and its module (<c>src/std/memory.puck</c>).</summary>
+    /// <summary>The struct of std that gives room, and its module (<c>src/std/memory/memory.puck</c>).</summary>
     const string RoomFrom = "Source", RoomIn = "Memory";
 
     /// <summary>

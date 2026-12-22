@@ -24,7 +24,7 @@ The calls do not depend on each other here, as in the loop over the moths. The D
 
 ## What follows
 
-1. **Directions need neither lanes nor doubles.** [`Flocks.divided`](../../src/std/flocks.puck) took 36 ns here, with 128-bit squares, a 128-bit root and three wide divisions for results of 17 bits. It
+1. **Directions need neither lanes nor doubles.** [`Flocks.divided`](../../src/std/physics/flocks.puck) took 36 ns here, with 128-bit squares, a 128-bit root and three wide divisions for results of 17 bits. It
    now takes 30 bits of each lane, one 64-bit root and one 64-bit division, and leaves the few directions near a tie to the wide form. The proof that this gives the same for every input stands beside it, in whole
    numbers. Doubles would save another 5 ns, and lanes 6 to 7. That would take an instruction of its own in PIR, because simulation has no doubles.
 2. **IFMA gives a product over eight lanes what it promised, 4 times.** Where the raw product fits 63 bits, `vpmullq` does the same without it.

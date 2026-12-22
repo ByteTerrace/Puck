@@ -62,7 +62,7 @@ static unsafe class Utf8Laws {
     /// <summary>The first text about which the modules say something wrong, or null.</summary>
     static string? Wrong(int seed) {
         static Source Read(string path) => new(path, File.ReadAllText(Path.Combine(Paths.Root, "src", path)));
-        var made = new Session().Compile([new Source("try.puck", Entered), Read("std/utf8.puck"), .. Files.Complete(Read("compiler/words.puck")).Where(s => Path.GetFileName(s.Path) != "utf8.puck")], false);
+        var made = new Session().Compile([new Source("try.puck", Entered), Read("std/text/utf8.puck"), .. Files.Complete(Read("compiler/words.puck")).Where(s => Path.GetFileName(s.Path) != "utf8.puck")], false);
         Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics.Take(5)));
         using var native = Native.Enter([made.Modules["Try"].Pir!, .. made.Modules.Values.Where(m => m.Name != "Try" && m.Pir is not null).Select(m => m.Pir!)], ["read", "told"]);
         var read = (delegate* unmanaged<byte*, long, uint*, long>)native.Entry("read");

@@ -28,7 +28,7 @@ Paths starting with `spec/`, `src/`, `design/`, or `bootstrap/` are relative to 
 
 1. **Settle the contract and ranges.** Decide what is exact, how ties break (RNE for fixed point), what fails (`T?` vs clamp), and what declared ranges keep formulas in `i128` or 256 bits.
 2. **Write the plain version, its `property`, and edge `example`s first.** Follow the math directly. Run `puckc check <path>`. Exit code 0 means it passed. The summary reports what ran or came from the cache, and names each file given that holds no `property` and no `example`. The code of every module is made before the check says that all checks passed. Use `--json` for diagnostics only. Run `puckc format <path> --check` before finishing (`experimental/vNext/bootstrap/Compiler/Program.cs`).
-3. **Plant faults (required).** Break the body on purpose—drop a branch or face, flip a sign, shift rounding by half a step, or swap bounds. `puckc check` must refuse every plant with `X004` (`experimental/vNext/bootstrap/Compiler/Products/Trials.cs`). Restore the body. `puckc plant <path>` plants one simple mistake at a time in the constants and functions of a module, tells each that no block notices and names the functions that no block reaches (`experimental/vNext/spec/lang.md` §Documentation). If a plant passes, strengthen `property` (add symmetry, inverse, or optimality laws) or add a targeted `example` (`experimental/vNext/src/std/segments.puck`, `experimental/vNext/src/std/boxes.puck`).
+3. **Plant faults (required).** Break the body on purpose—drop a branch or face, flip a sign, shift rounding by half a step, or swap bounds. `puckc check` must refuse every plant with `X004` (`experimental/vNext/bootstrap/Compiler/Products/Trials.cs`). Restore the body. `puckc plant <path>` plants one simple mistake at a time in the constants and functions of a module, tells each that no block notices and names the functions that no block reaches (`experimental/vNext/spec/lang.md` §Documentation). If a plant passes, strengthen `property` (add symmetry, inverse, or optimality laws) or add a targeted `example` (`experimental/vNext/src/std/physics/segments.puck`, `experimental/vNext/src/std/physics/boxes.puck`).
 4. **Write the fast version second.** Keep the same signature and `property` sentence (or check equivalence against the plain oracle). Make one speed change at a time.
 5. **Read emitted machine code.** Run `puckc ask Module.function --code` (or `"Module.fn'u64"` for a generic specialization). Check byte size, instruction count, spills, Zen 2 latency, uops, and recorded branch/loop counts (`experimental/vNext/bootstrap/Compiler/Products/CodeListing.cs`). `puckc ask Module.function --code <path>` lists a function of the program at `<path>`. A line ends with the constant that its number is worth, `and rax, 4095` with `; in_page = page - 1`, for the constants that the function reads, by itself or in a function that it calls. A number that only happens to equal another constant, or that the compiler made of one (a division that became a shift), stays bare (`experimental/vNext/bootstrap/Compiler/README.md`).
 6. **Check prices.** Run `puckc prices` from `experimental/vNext` to compare usual and longest Steam Deck estimates against `experimental/vNext/spec/prices.txt` (`experimental/vNext/bootstrap/Compiler/Products/Prices.cs`). Do not pass `--keep`.
@@ -42,7 +42,7 @@ Run relevant laws (`front/examples`, `front/refused`, `front/proofs-hold`, `usua
 
 - **Never widen a declared range** to silence `R001` or `R015` (and never narrow a caller's domain to dodge real cases without changing and documenting the contract).
 - **Never weaken an `property` sentence**, narrow its test range to dodge a failing case, or delete an `example` to make a check pass.
-- **Never hide a real failure with `sat`, `wrap`, `clamp`, or `max(d, 1)`.** Use them only when the contract intends saturation, wrapping, or clamping. Where a fallback is truly unreachable mathematically (as in `experimental/vNext/src/std/segments.puck`), comment why.
+- **Never hide a real failure with `sat`, `wrap`, `clamp`, or `max(d, 1)`.** Use them only when the contract intends saturation, wrapping, or clamping. Where a fallback is truly unreachable mathematically (as in `experimental/vNext/src/std/physics/segments.puck`), comment why.
 - **Never edit a `workload` block** (its ranges, inputs, or guards) to make `puckc prices` look faster. `workload` is a claim about real calls checked by `usual/records` (`experimental/vNext/spec/budget.md` §2).
 - **Never edit `experimental/vNext/spec/prices.txt` or run `puckc prices --keep`.** Only the landing updates the recorded board (`experimental/vNext/spec/budget.md` §2).
 - **Never add `Gallery model, not recorded`** to skip `usual/records` unless the block actually models an unported gallery source and cites its file and line (`experimental/vNext/spec/lang.md` §Documentation, `experimental/vNext/spec/budget.md` §2).
@@ -51,7 +51,7 @@ If a claim cannot be proved or a plant survives, say which case failed and why.
 
 ## A worked module
 
-Modeled on `experimental/vNext/src/std/integers.puck` and `experimental/vNext/src/std/boxes.puck`:
+Modeled on `experimental/vNext/src/std/maths/integers.puck` and `experimental/vNext/src/std/physics/boxes.puck`:
 
 ```puck
 /// Small integer and box helpers.

@@ -46,7 +46,7 @@ Paths are under `experimental/vNext/bootstrap/Compiler/` unless noted. Every "af
 4. **Pronouns and metaphors (`Products/CodeListing.cs`):** `The worlds call it {calls:0.00} times a tick; its replay parts from their run, so the records do not price it:` → `` Worlds call `{m.Name}.{function}` {calls:0.00} times/tick; replay diverged, so recorded timing is omitted: ``
 5. **Clipped `<summary>` (`Front/Formula.cs`):** `/// <summary>The bits, with a sign, of the longest count.</summary>` → `/// <summary>Gets the signed bit width for both step bounds.</summary>`
 6. **Change history (`Front/Checker.Expressions.cs`):** `` // A constant part of the tree that leaves the type, as `32 - 72` in `u32`, is T002 today; standing, it is exact as the rest is. `` → `` // Allow constant subexpressions overflowing the operand type (`32 - 72` in `u32`); deferred `let` expressions use exact width. ``
-7. **Inverted `.puck` `///` (`src/std/boxes.puck`):** `/// Of faces as near, x comes before y and y before z, and on one axis the greater face before the lesser.` → `` /// Ties prefer `x`, then `y`, then `z`, and the greater face over the lesser. ``
+7. **Inverted `.puck` `///` (`src/std/physics/boxes.puck`):** `/// Of faces as near, x comes before y and y before z, and on one axis the greater face before the lesser.` → `` /// Ties prefer `x`, then `y`, then `z`, and the greater face over the lesser. ``
 
 ## Terms
 

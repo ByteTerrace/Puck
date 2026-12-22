@@ -36,7 +36,8 @@ public static class Files {
 
     /// <summary>Returns the files of the standard modules that <paramref name="sources"/> need and do not declare themselves.</summary>
     static List<string> Missing(List<Source> sources, Func<string, Source> read) {
-        if (Programs.Standard is not { } standard) return [];
+        var modules = Programs.StandardModules();
+        if (modules.Count == 0) return [];
         var (found, own, wanted) = (new List<string>(), new HashSet<string>(StringComparer.Ordinal), new Queue<string>());
         void Scan(Source source) {
             foreach (var (import, name) in Named.GetValue(source, Names)) {
@@ -47,7 +48,7 @@ public static class Files {
         sources.ForEach(Scan);
         wanted = new(wanted.Where(name => !own.Contains(name)));
         while (wanted.TryDequeue(out var name)) {
-            if (Path.Combine(standard, $"{name.ToLowerInvariant()}.puck") is var file && !found.Contains(file) && File.Exists(file)) {
+            if (modules.Remove(name.ToLowerInvariant(), out var file)) {
                 found.Add(file);
                 Scan(read(file));
             }
@@ -100,7 +101,7 @@ public static class Files {
             var (line, column) = new Source(path, text).Position(text.Length);
             throw new Refusal("L007", $"{path}:{line}:{column}: invalid UTF-8 at byte {used + 1}");
         }
-        return new Source(path, text) { Standard = Path.GetDirectoryName(file) == Programs.Standard };
+        return new Source(path, text) { Standard = Programs.IsStandard(file) };
     }
 
     /// <summary>Writes missing objects by digest (default <c>o/</c>, <c>spec/channel.md §4</c>), then optionally publishes plan hashes under <c>w/</c>. Each rename is atomic separately.</summary>

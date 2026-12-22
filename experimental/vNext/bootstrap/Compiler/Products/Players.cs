@@ -28,8 +28,8 @@ sealed class Players(string home, Shelf shelf) {
     public static IEnumerable<string> StubSources(string home) {
         var src = Path.Combine(home, "src");
         var stub = Path.Combine(src, "stub");
-        return new[] { Path.Combine(src, "std"), stub, Path.Combine(stub, Windows ? "win" : "linux") }
-            .SelectMany(dir => Directory.GetFiles(dir, "*.puck")).Order(StringComparer.Ordinal)
+        return new[] { stub, Path.Combine(stub, Windows ? "win" : "linux") }.SelectMany(dir => Directory.GetFiles(dir, "*.puck"))
+            .Concat(Directory.GetFiles(Path.Combine(src, "std"), "*.puck", SearchOption.AllDirectories)).Order(StringComparer.Ordinal)
             .Where(f => Path.GetFileName(f) != "root.puck").Append(Path.Combine(stub, "test-root", "root.puck"));
     }
 
