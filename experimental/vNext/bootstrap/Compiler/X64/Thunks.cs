@@ -16,7 +16,8 @@ public static class Thunks {
     const uint Control = 0x1F80;
 
     public static Symbol Outbound(Signature s) => new(SymbolKind.Function, $"out {s.Text}");
-    public static Symbol Inbound(string function) => new(SymbolKind.Function, $"in {function}");
+    /// <param name="convention">The convention of the caller, or null for the function's own.</param>
+    public static Symbol Inbound(string function, Convention? convention = null) => new(SymbolKind.Function, $"in {convention}{(convention is null ? "" : " ")}{function}");
 
     /// <summary>Sign- or zero-extends a narrower foreign value in <paramref name="r"/> to 64 bits according to <paramref name="t"/>.</summary>
     static void Extend(Assembler a, Gpr r, Kind t) {
@@ -62,7 +63,7 @@ public static class Thunks {
     /// Saves and restores registers preserved by the foreign ABI but clobbered by Puck (<c>rdi</c>, <c>rsi</c>, and
     /// <c>xmm6</c>–<c>xmm15</c> on Win64). Restores the caller's MXCSR after running Puck with <c>0x1F80</c>.
     /// </remarks>
-    public static FunctionCode MakeInbound(string function, Convention convention, Seq<Kind> args, Kind? result) {
+    public static FunctionCode MakeInbound(string function, Convention convention, Seq<Kind> args, Kind? result, string name) {
         var a = new Assembler();
         var frame = new Frame(a);
         var win = convention == Convention.Win64;
@@ -116,7 +117,7 @@ public static class Thunks {
         a.Pop(Gpr.Rbp);
         var end = a.Position;
         a.Return();
-        return Finish(Inbound(function).Name, a, frame, 16 + saved + bytes, [function], end);
+        return Finish(name, a, frame, 16 + saved + bytes, [function], end);
     }
 
     /// <summary>

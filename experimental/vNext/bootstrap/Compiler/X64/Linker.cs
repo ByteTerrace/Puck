@@ -145,11 +145,11 @@ public static class Linker {
             if (name.StartsWith("out ", StringComparison.Ordinal)) {
                 return new(Thunks.MakeOutbound(Signature.Parse(name[4..])));
             }
-            if (name.StartsWith("in ", StringComparison.Ordinal)) {
-                var g = functions[name[3..]];
+            if (name.Split(' ') is ["in", .. var by, var called]) {
+                var g = functions[called];
                 if (g.Params.Any(p => p.Type.IsVector) || g.Results.Any(r => r.IsVector))
                     throw new Refusal("ABI03", "Foreign callers must pass and return vectors by pointer");
-                return new(Thunks.MakeInbound(name[3..], g.Inbound, SignatureOf(g).Args, SignatureOf(g).Result));
+                return new(Thunks.MakeInbound(called, by is [var own] ? Enum.Parse<Convention>(own) : g.Inbound, SignatureOf(g).Args, SignatureOf(g).Result, name));
             }
             if (Routines.Make(name, target) is { } routine) {
                 return new(routine);

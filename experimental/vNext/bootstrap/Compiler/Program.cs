@@ -91,9 +91,9 @@ public static class Program {
                                                   Rank the whole numbers as they are written, with each spelling: `64`, `0x40` and `1 << 6` are one
                                                   number written three ways. Beside them stands how often the code holds each, and where a form of
                                                   the machine code is longer than its number needs; --upper counts that code for the upper target (Zen 4).
-        puckc seed                                Write bootstrap/seed/front.pir: the modules of src/compiler as this
-                                                  compiler makes them. puckc reads sources with the seed that it was built with, so build it again after.
-        puckc ahead                               Compile what every first run needs before its world: the front end, the launcher, and the
+        puckc seed                                Write bootstrap/seed/front.code: the machine code of src/compiler, once
+                                                  that has made itself again. puckc reads sources with the seed that it was built with, so build it again after.
+        puckc ahead                               Compile what every first run needs before its world: the launcher, and the
                                                   node with and without a window. Keep it beside puckc, where each command finds it.
                                                   `dotnet build vNext.slnx` runs this.
         A path is a .puck file or directory. The default output directory is out. Standard imports load automatically.
@@ -218,17 +218,7 @@ public static class Program {
                 Console.Error.WriteLine("puckc: seed runs inside the checkout, where src/compiler is.");
                 return 2;
             }
-            var folder = Path.Combine(tree, "bootstrap", "seed");
-            var grown = Front.Grown(tree);
-            // The seed, and what the search for cycles of calls answers while its code is made.
-            var files = new[] { (Path: Path.Combine(folder, "front.pir"), Text: grown), (Path: Path.Combine(folder, "front.cycles"), Text: Front.Asked(grown)) };
-            var same = files.All(f => File.Exists(f.Path) && File.ReadAllText(f.Path) == f.Text);
-            if (!same) {
-                Directory.CreateDirectory(folder);
-                foreach (var f in files) File.WriteAllText(f.Path, f.Text, new UTF8Encoding(false));
-            }
-            Console.WriteLine(same ? "The seed is what this compiler makes of src/compiler." : $"wrote {files[0].Path} and {files[1].Path}; build puckc again to use them");
-            return 0;
+            return Seed(tree, paths.Count == 1 ? paths[0] : null);
         }
         if (args is ["ahead"]) {
             try {
@@ -346,6 +336,46 @@ public static class Program {
             return 1;
         } finally {
             shelf.Write();
+        }
+    }
+
+    /// <summary>
+    /// Renews <c>bootstrap/seed/front.code</c>, once the new one has itself made the same bytes from src/compiler: this process makes one, and another process reads the
+    /// sources with that one and makes the next, until one makes itself.
+    /// </summary>
+    /// <param name="trial">In such a process, the file with the seed that it is to read with. It exits with 0 if it makes the same one, or else puts there what it makes and exits with <see cref="Another"/>.</param>
+    static int Seed(string tree, string? trial) {
+        const int Another = 3, Rounds = 5;
+        if (trial is not null) {
+            Front.From = trial;
+            var next = Front.Grown(tree);
+            if (next.AsSpan().SequenceEqual(Front.Seed)) return 0;
+            File.WriteAllBytes(trial, next);
+            return Another;
+        }
+        var file = Path.Combine(tree, "bootstrap", "seed", "front.code");
+        var grown = Front.Grown(tree);
+        if (File.Exists(file) && grown.AsSpan().SequenceEqual(Front.Seed) && grown.AsSpan().SequenceEqual(File.ReadAllBytes(file))) {
+            Console.WriteLine("The seed is what this compiler makes of src/compiler.");
+            return 0;
+        }
+        trial = Path.GetTempFileName();
+        try {
+            File.WriteAllBytes(trial, grown);
+            for (var round = 0; round < Rounds; round++) {
+                using var process = System.Diagnostics.Process.Start(MachineTrials.Host, [typeof(Program).Assembly.Location, "seed", trial]);
+                process.WaitForExit();
+                if (process.ExitCode == 0) {
+                    File.Copy(trial, file, true);
+                    Console.WriteLine($"wrote {file}; build puckc again to use it");
+                    return 0;
+                }
+                if (process.ExitCode != Another) break;
+            }
+            Console.Error.WriteLine("puckc: the new seed does not make itself again from src/compiler, so bootstrap/seed/front.code stays as it is.");
+            return 1;
+        } finally {
+            File.Delete(trial);
         }
     }
 
