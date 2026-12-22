@@ -121,15 +121,26 @@ export positional fn meets(c: &Checking.Checking, a: Checking.Found, kind: Kinds
   if width(kind) > width(said(a)) and is_cut(&c, a, kind) { c.stop(.type_of_a_wrap, 0) }
 }
 
-/// [a] in the type [kind], in which it meets [b].
-export positional fn beside(
-  c: &Checking.Checking,
-  a: Checking.Found,
-  b: Checking.Found,
-  kind: Kinds.Kind,
-) -> Checking.Found {
+/// Two numbers of one type.
+export positional struct Both { a: Checking.Found b: Checking.Found }
+
+/// Both [a] and [b] in the type [kind], in which they meet.
+export positional fn beside(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, kind: Kinds.Kind) -> Both {
   meets(&c, a, said(b))
-  return turn(&c, a, kind)
+  meets(&c, b, said(a))
+  return turn_both(&c, a, b, kind)
+}
+
+/// The same where the types that the source has for them do not matter. Where an `else` stands around, both are
+/// converted once what they are made of is there.
+export positional fn turn_both(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, kind: Kinds.Kind) -> Both {
+  var x = a
+  var y = b
+  let last = if c.fails and a.gives == .value and a.kind != kind then c.draft.last_kept(a.after) else a.after
+  x.after = last
+  let one = turn(&c, x, kind)
+  if last == b.after and b.gives == .value { y.after = one.after }
+  return (one, turn(&c, y, kind))
 }
 
 /// The type [kind] for [a], which it holds, where no type of the source asks for that: an index counts elements, and a

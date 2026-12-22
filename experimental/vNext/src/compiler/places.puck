@@ -19,6 +19,7 @@ import Opens
 import Operators
 import Pir
 import Records
+import Sums
 import Types
 import Views
 
@@ -31,6 +32,7 @@ export struct Seen {
   of: u32 = 0
   is_kept: bool = false  /// Whether code had to run for it first.
   is_sized: bool = false  /// Whether its type says how many there are.
+  is_array: bool = false  /// Whether it is an array in a struct.
 }
 
 // ---- Views
@@ -39,7 +41,8 @@ export struct Seen {
 export positional fn seen(c: &Checking.Checking, found: Checking.Found) -> Seen {
   let row = c.row(found.type).is
   if found.gives == .place and row.form == .array {
-    return Seen(at = found, length = c.number(.u64, row.count, found.after), of = row.of, is_sized = true)
+    let length = c.number(.u64, row.count, found.after)
+    return Seen(at = found, length = length, of = row.of, is_sized = true, is_array = true)
   }
   if found.gives != .parts or row.form != .view { return Seen() }
   var at = Records.leaf(&c, found, 0)
@@ -81,7 +84,7 @@ export positional fn is_inside(c: &Checking.Checking, a: Checking.Found, more: i
     return of == nowhere and sat(a.range.low + more) <= plus
   }
   if a.gives != .value { return false }
-  return c.learned.proves(&c.draft, a.value, more, b.value) or c.learned.proves_sum(&c.draft, a.value, more, b.value)
+  return Sums.is_below(&c.learned, &c.draft, a.value, more, b.value)
 }
 
 // ---- Places

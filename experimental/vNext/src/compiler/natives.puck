@@ -78,7 +78,7 @@ export positional fn pair(
   b: Checking.Found,
   exact: bool,
   node: u32,
-) -> Numbers.Both {
+) -> Operators.Both {
   if exact {
     if Numbers.is_bare(a) { return (Numbers.beside(&c, a, b.kind, node), b) }
     return (a, Numbers.beside(&c, b, a.kind, node))
@@ -111,11 +111,9 @@ export positional fn extreme(
   if one.gives == .whole and two.gives == .whole { return operated(&c, op, one, two, want, node) }
   var paired = pair(&c, one, two, want.exact, node)
   if want.exact {
-    let kind = Numbers.meeting(&c, paired.a, paired.b)
+    let kind = Numbers.meeting(&c, paired.a, paired.b, want)
     if kind == .none { return never(&c, .more_than_128_bits, node) }
-    let first = paired.a
-    paired.a = Operators.beside(&c, first, paired.b, kind)
-    paired.b = Operators.beside(&c, paired.b, first, kind)
+    paired = Operators.beside(&c, paired.a, paired.b, kind)
   }
   return marked(&c, Numbers.extreme(&c, op, paired.a, paired.b, node), one.is_cut or two.is_cut)
 }
@@ -147,9 +145,9 @@ export positional fn clamped(
   }
   if value.kind != low.kind or value.kind != high.kind {
     if not want.exact { return never(&c, .clamp_of_other_types, node) }
-    let part = Numbers.meeting(&c, value, low)
+    let part = Numbers.meeting(&c, value, low, want)
     if part == .none { return never(&c, .more_than_128_bits, node) }
-    let kind = Numbers.meeting(&c, Operators.into(&c, value, part), high)
+    let kind = Numbers.meeting(&c, Operators.into(&c, value, part), high, want)
     if kind != value.kind { return never(&c, .clamp_of_other_types, node) }
     low = Operators.into(&c, low, kind)
     high = Operators.into(&c, high, kind)
@@ -201,7 +199,11 @@ export positional fn absolute(
 export positional fn told(c: &Checking.Checking, of: Builtins.BuiltIn, kind: Kinds.Kind, node: u32) -> Checking.Found {
   if not kind.is_integer() { return never(&c, .ends_of_other_types, node) }
   // Its greatest number is more than any that is worked with here.
-  if kind == .u256 and of.op == .greatest { return never(&c, .more_than_128_bits, node) }
+  if kind == .u256 and of.op == .greatest {
+    if c.function == Pir.nowhere { return never(&c, .more_than_256_bits, node) }
+    let what = Operators.Made(op = .complement, range = Bounds.between(greatest(i256) - 1, greatest(i256)))
+    return Operators.work(&c, what, c.number(kind, 0, c.draft.here()), Checking.Found())
+  }
   let full = Bounds.full(kind)
   let number = if of.does == .bits then 8 * i256(kind.bytes()) else if of.op == .least then full.low else full.high
   return c.number(.none, number, c.draft.here())
