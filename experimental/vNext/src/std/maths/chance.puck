@@ -1,4 +1,5 @@
-/// Random helpers: bounded integers and probabilities from a draw, Philox4x32-10, and seeded 2D and 3D lattice hashes.
+/// Random helpers: bounded integers and probabilities from a draw, and Philox4x32-10. For a number that hangs on a
+/// place, take [Lattices], and for test cases [Trials].
 ///
 /// Each draw is a uniform `u32` from a random source (`spec/lang.md`, "Random draws"). Take one with `next_random` or
 /// `random_at` in `begin`, `tick` or a script:
@@ -7,7 +8,6 @@
 ///     state { die: u32 = 1 }
 ///     tick { die = Chance.below(draw = next_random(luck), n = 6) + 1 }
 module Chance
-import Primes
 
 // Philox4x32-10 from "Parallel Random Numbers: As Easy as 1, 2, 3" (Salmon, Moraes, Dror and Shaw, SC11).
 
@@ -50,73 +50,6 @@ example {
   let pi = philox(counter = (0x243F6A88, 0x85A308D3, 0x13198A2E, 0x03707344), key = (0xA4093822, 0x299F31D0))
   pi == (0xD16CFE09, 0x94FDCCEB, 0x5001E420, 0x24126EA1)
 }
-
-// PCG3D from "Hash Functions for GPU Rendering" (Jarzynski and Olano, 2020). Each lane takes one step of a linear
-// congruential generator, and then the lanes are mixed. The result is x, so only the first update of the last round is
-// needed.
-
-// Knuth suggested the multiplier. No formula gives it.
-const multiplier: u32 = 1664525
-
-const increment: u32 = {
-  let prime = Primes.previous_prime(n = isqrt(5 * one * one) - 2 * one) else 0
-  wrap(prime)
-}
-
-// The value in the generator `ranqd1` of "Numerical Recipes", from which the paper takes both numbers.
-example { increment == 1013904223 }
-
-fn pcg3d(a: u32xN, b: u32xN, c: u32xN) -> u32xN where N in 1..=4 {
-  var x = wrap(a * multiplier + increment)
-  var y = wrap(b * multiplier + increment)
-  var z = wrap(c * multiplier + increment)
-  wrap(x += y * z)
-  wrap(y += z * x)
-  wrap(z += x * y)
-  x = x ^ (x >> 16)
-  y = y ^ (y >> 16)
-  z = z ^ (z >> 16)
-  return wrap(x + y * z)
-}
-
-// 2^64 divided by the golden ratio, from the first 64 fractional bits of the square root of 5, the third prime.
-const golden_ratio_64: u64 = (Primes.root_fraction(rank = 2, cube = false) + (1 << 64)) / 2
-
-/// Returns number [index] of the stream of SplitMix64 (Steele, Lea and Flood, 2014) that begins at [seed]. It is faster
-/// than [philox] for one number and good enough to make test cases, but gives no independent streams: every seed begins
-/// somewhere in the same cycle.
-export fn splitmix64(seed: u64, index: u64) -> u64 {
-  var z = wrap(seed + (index + 1) * golden_ratio_64)
-  // David Stafford found the multipliers by a search ("Better Bit Mixing", 2011, mix 13).
-  z = wrap((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9)
-  z = wrap((z ^ (z >> 27)) * 0x94D049BB133111EB)
-  return z ^ (z >> 31)
-}
-
-// The first numbers of the reference program with the seed 0.
-example {
-  golden_ratio_64 == 0x9E3779B97F4A7C15
-  splitmix64(seed = 0, index = 0) == 0xE220A8397B1DCDAF
-  splitmix64(seed = 0, index = 1) == 0x6E789E6AA1B965F4
-}
-
-/// Returns [hash] with [word] mixed in, as FNV-1a mixes in a byte. Begin with [fnv_start]. Use it in tests, to compare
-/// a long result with one number. Hash data with [Xxh3].
-export fn fnv(hash: u64, word: u64) -> u64 { return wrap((hash ^ word) * fnv_prime) }
-
-// The prime of FNV-1a for 64 bits.
-const fnv_prime: u64 = (1 << 40) + (1 << 8) + 0xB3
-
-/// The hash to begin [fnv] with. The authors of FNV-1a made it from a sentence, by an older rule that multiplies first
-/// and starts from 0 (RFC 9923).
-export const fnv_start: u64 = {
-  let sentence = "chongo <Landon Curt Noll> /\\../\\"
-  var hash: u64 = 0
-  for byte in sentence { hash = wrap(hash * fnv_prime) ^ byte }
-  hash
-}
-
-example { fnv_start == 0xCBF29CE484222325 }
 
 /// Returns an integer in `0..n` from one uniform [draw], by Lemire's multiplication (2019). Unless [n] is a power of
 /// two, the 2^32 draws do not divide evenly among [n] integers, and some integers get one draw more than others: for an
@@ -179,41 +112,4 @@ example {
   not bernoulli(draw = 0x80000000, probability = 0.5)
   not bernoulli(draw = 0, probability = 0)
   bernoulli(draw = greatest(u32), probability = 1)
-}
-
-// Mixed into the seed so that equal coordinates on different axes hash differently.
-const y_salt: u32 = golden_ratio
-const z_salt: u32 = 0x85EBCA77           // the second prime of xxHash32
-
-/// Returns a deterministic `u32` hash for each 3D lattice point ([x], [y], [z]) and [seed], in up to four lanes at
-/// once. For a seed that differs by world, take one `random_at` from a timeless source.
-export fn hash3(seed: u32, x: i32xN, y: i32xN, z: i32xN) -> u32xN where N in 1..=4 {
-  return pcg3d(a = wrap(u32(x)) ^ seed, b = wrap(u32(y)) ^ (seed ^ y_salt), c = wrap(u32(z)) ^ (seed ^ z_salt))
-}
-
-property(seed: u32, x: i32x4, y: i32x4, z: i32x4) {
-  let four = hash3(seed = seed, x = x, y = y, z = z)
-  four.y == hash3(seed = seed, x = x.y, y = y.y, z = z.y)
-  four.z == hash3(seed = seed, x = x.z, y = y.z, z = z.z)
-}
-
-example {
-  hash3(seed = 0, x = 0, y = 0, z = 0) == 607769583
-  hash3(seed = 3, x = -1, y = 2, z = 4) == 316431373
-}
-
-/// Returns a deterministic `u32` hash for each 2D lattice point ([x], [y]) and [seed], in up to four lanes at once.
-export fn hash2(seed: u32, x: i32xN, y: i32xN) -> u32xN where N in 1..=4 {
-  return pcg3d(a = wrap(u32(x)), b = wrap(u32(y)), c = u32xN(seed))
-}
-
-property(seed: u32, x: i32x4, y: i32x4) {
-  let four = hash2(seed = seed, x = x, y = y)
-  four.x == hash2(seed = seed, x = x.x, y = y.x)
-  four.w == hash2(seed = seed, x = x.w, y = y.w)
-}
-
-example {
-  hash2(seed = 0, x = 0, y = 0) == 2611992518
-  hash2(seed = 3, x = -1, y = 2) == 1398477850
 }

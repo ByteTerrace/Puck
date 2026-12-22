@@ -632,6 +632,28 @@ positional fn shifted(c: &Checking.Checking, op: Pir.Op, a: Number, count: u32, 
   return of(&c, to)
 }
 
+// How many bits of [all] are as [op] says.
+positional fn tally(c: &Checking.Checking, op: Pir.Op, all: Number) -> u32 {
+  if op == .count_ones {
+    var sum = emit(&c, Pir.Step(op = op), [word(&c, all, 0)], .u64, "t")
+    for k in 1..Limbs.words { sum = term(&c, .add, sum, emit(&c, Pir.Step(op = op), [word(&c, all, k)], .u64, "t")) }
+    return sum
+  }
+  // The first word that is not zero decides, from the top or from the bottom.
+  let last = Limbs.words - 1
+  let is_top = op == .leading_zeros
+  let rest = emit(&c, Pir.Step(op = op), [word(&c, all, if is_top then 0 else last)], .u64, "t")
+  var count = with(&c, .add, rest, 64 * i256(last))
+  for n in 1..Limbs.words {
+    let before = last - n
+    let own = word(&c, all, if is_top then n else before)
+    let ask = test(&c, .equal, own, constant(&c, .u64, 0))
+    let here = emit(&c, Pir.Step(op = op), [own], .u64, "t")
+    count = take(&c, ask, count, if before == 0 then here else with(&c, .add, here, 64 * i256(before)))
+  }
+  return count
+}
+
 positional fn operated(c: &Checking.Checking, at: u32, step: Pir.Step, signed: bool) -> Number {
   let op = step.op
   let one = c.draft.code.read_at(at, 0)
@@ -862,6 +884,15 @@ positional fn take_apart(c: &Checking.Checking, at: u32) {
   } else if op == .absolute {
     let a = parts(&c, one)
     stand(&c, made, magnitude(&c, a, below_zero(&c, a)))
+  } else if op == .count_ones or op == .leading_zeros or op == .trailing_zeros {
+    let own = kind(&c, made)
+    let count = tally(&c, op, parts(&c, one))
+    if Limbs.is_wide(own) {
+      let zero = constant(&c, .u64, 0)
+      stand(&c, made, of(&c, [count, zero, zero, zero]))
+    } else {
+      stand(&c, made, of(&c, [cast(&c, count, own)]))
+    }
   } else if op.is_binary() {
     stand(&c, made, operated(&c, at, step, kind(&c, made).is_signed()))
   } else {

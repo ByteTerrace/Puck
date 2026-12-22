@@ -688,12 +688,13 @@ export positional fn counted(c: &Checking.Checking, op: Pir.Op, a: Checking.Foun
   let most = i256(Operators.width(a.kind))
   let some = range.excludes_zero()
   let least_bits = bit_length(if some then max(range.low, 1) else range.low)
-  let most_bits = bit_length(range.high)
+  // The greatest of `u256` stands for all that are more than is worked with here.
+  let most_bits = if range.high == greatest(i256) then most else bit_length(range.high)
   let made = if op == .count_ones then Bounds.between(if some then 1 else 0, most_bits)
       else if op == .leading_zeros then Bounds.between(most - most_bits, most - least_bits)
       else Bounds.between(0, if some then most_bits - 1 else most)
   if a.gives == .number {
-    let bits = Bounds.bits(a.kind, a.range.low)
+    let bits: u256 = wrap(u256(a.range.low))
     let zeros = if bits == 0 then most else i256(tzcnt(bits))
     return c.number(
       a.kind,
@@ -702,7 +703,9 @@ export positional fn counted(c: &Checking.Checking, op: Pir.Op, a: Checking.Foun
     )
   }
   let bits = Operators.width(a.kind)
-  if bits == 32 or bits == 64 { return Operators.work(&c, Operators.Made(op = op, range = made), a, Checking.Found()) }
+  if bits == 32 or bits == 64 or bits == 256 {
+    return Operators.work(&c, Operators.Made(op = op, range = made), a, Checking.Found())
+  }
   return if bits < 32 then in_word(&c, op, a, made) else in_two(&c, op, a, made)
 }
 
@@ -758,4 +761,4 @@ positional fn in_two(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, made:
   return Operators.convert(&c, .convert, all, .u128, made)
 }
 
-positional fn bit_length(of: i256) -> i256 in 0..=128 { return 128 - lzcnt(wrap(u128(max(of, 0)))) }
+positional fn bit_length(of: i256) -> i256 in 0..=256 { return 256 - i256(lzcnt(wrap(u256(max(of, 0))))) }

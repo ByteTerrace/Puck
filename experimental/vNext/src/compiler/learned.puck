@@ -632,13 +632,22 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
     } else if step.op == .subtract {
       l.learn(&d, second, now.low, first)
       l.learn(&d, first, sat(0 - now.high), second)
+      // What is taken away is no more than what it is taken from less what is left.
+      l.meet(&d, second, Bounds.between(least(i256), sat(l.range(&d, first).high - now.low)))
       return
     } else if step.op == .remainder and two.is_one() and two.low > 0 and one.low >= 0 {
       now = dividing(one, max(two.low, 1), now)
       at = first
     } else if step.op == .remainder and (now.low > 0 or now.high < 0) {
       // What is left is less than the divisor, and has the sign of what was divided.
-      if two.low >= 0 { l.meet(&d, plain(&d, second), Bounds.between(2, greatest(i256))) }
+      if two.low >= 0 {
+        var by = second
+        l.meet(&d, by, Bounds.between(2, greatest(i256)))
+        while d.code.step(d.code.maker(by)).op == .prove bound 64 {
+          by = d.code.read_at(d.code.maker(by), 0)
+          l.meet(&d, by, Bounds.between(2, greatest(i256)))
+        }
+      }
       now = if now.low > 0 then Bounds.between(1, greatest(i256)) else Bounds.between(least(i256), -1)
       at = first
     } else {

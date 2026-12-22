@@ -18,5 +18,7 @@ Which of two neighbours to take:
 - An arena for what dies together, a [heap](memory/heaps.puck) for what is freed one by one.
 - `hash` and [Hashes](hashing/hashes.puck) to look something up. [Xxh3](hashing/xxh3.puck) to tell data apart in files
   and states, and [Sha256](hashing/sha256.puck) where someone could gain by two that are alike.
+  [Lattices](hashing/lattices.puck) gives a number for a place, [Trials](hashing/trials.puck) the numbers of a test,
+  and [ElfHashes](hashing/elfhashes.puck) the hash that a file format prescribes.
 - A [list](collections/lists.puck) for what is read in order, a [queue](collections/queues.puck) for what waits its
   turn, a [map](collections/maps.puck) for what is found by a key.

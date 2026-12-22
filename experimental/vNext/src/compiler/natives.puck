@@ -192,9 +192,18 @@ export positional fn told(c: &Checking.Checking, of: Builtins.BuiltIn, kind: Kin
   return c.number(.none, number, c.draft.here())
 }
 
-/// How many bits of [a] are as [op] says.
-export positional fn counted(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, node: u32) -> Checking.Found {
-  let is_counted = a.kind.is_integer() and not a.kind.is_signed() and a.kind.bytes() <= 16
+/// How many bits of [from] are as [op] says. A number without a type has that of its place, if none of that is
+/// negative.
+export positional fn counted(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  from: Checking.Found,
+  want: Checking.Want,
+  node: u32,
+) -> Checking.Found {
+  let is_word = want.kind.is_integer() and not want.kind.is_signed()
+  let a = Numbers.settled(&c, from, if is_word then want.kind else .u32, node)
+  let is_counted = a.kind.is_integer() and not a.kind.is_signed()
   if not is_counted { return never(&c, .bit_counts_of_other_types, node) }
   return Numbers.counted(&c, op, a)
 }
@@ -296,4 +305,26 @@ export positional fn carried(
   if not is_idle { one.ease = .asked }
   c.kept.push(&c.parts, one)
   return Records.made(&c, type, from)
+}
+
+/// What the processor says of the leaf [leaf] and the subleaf [below] of it.
+export positional fn asked(c: &Checking.Checking, leaf: Checking.Found, below: Checking.Found) -> Checking.Found {
+  if not c.goes_on() { return Checking.Found() }
+  let type = Pir.vector(kind = .u32, lanes = 4)
+  let step = Pir.Step(op = .processor)
+  return own_only(&c, c.draft.put(step, [leaf.value, below.value], type, Bounds.full(.u32), c.name("cpu")))
+}
+
+/// Which parts of its state the system saves.
+export positional fn enabled(c: &Checking.Checking) -> Checking.Found {
+  if not c.goes_on() { return Checking.Found() }
+  let type = Pir.single(kind = .u64)
+  let step = Pir.Step(op = .enabled_state)
+  return own_only(&c, c.draft.put(step, c.draft.code.no_values(), type, Bounds.full(.u64), c.name("state")))
+}
+
+positional fn own_only(c: &Checking.Checking, value: u32) -> Checking.Found {
+  var own = c.value(value, c.plain_of(c.draft.code.type(value)), c.draft.code.maker(value))
+  own.ease = .asked
+  return own
 }

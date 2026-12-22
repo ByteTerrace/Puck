@@ -11,7 +11,7 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 | `integers.puck` | `ceil_divide`, `floor_divide`, `nearest_divide`, `floor_modulo`, `align_down`, `align_up`, `gcd`, `lcm`, `inverse_mod_power_of_two` | Rounding division, floored modulo, alignment, Stein GCD/LCM, odd modular inverse (`where T in integer`/`unsigned`/`signed`). |
 | `bits.puck` | `alternating_mask`, `every_third_mask`, `spread2`, `gather2`, `spread3`, `gather3`, `has_lower_top_bit`, `prefix_xor`, `low_mask`, `bit_length`, `lowest_bit`, `ceil_power_of_two`, `reverse` | Bit masks, carryless Morton interleave/deinterleave, span fill, bit length, lowest set bit, power-of-two rounding. |
 | `primes.puck` | `is_prime`, `next_prime`, `previous_prime`, `nth`, `root_fraction`, `prime_factor` | Deterministic 64-bit primality test, prime lookup/generation, factorization. |
-| `bigintegers.puck` (`BigIntegers`) | `most_words`, `significant`, `bits`, `compare`, `set`, `add`, `subtract`, `multiply`, `multiply_add`, `divide_word`, `divide`, `shift_left`, `shift_right`, `read_decimal`, `write_decimal` | Unsigned integers of any size as views of 64-bit words, lowest first. Each function writes its answer into room the caller gives and says whether it fitted; nothing allocates. |
+| `bigintegers.puck` (`BigIntegers`) | `most_words`, `significant`, `bits`, `compare`, `set`, `add`, `subtract`, `multiply`, `multiply_add`, `divide_word`, `divide`, `shift_left`, `shift_right`, `read_decimal`, `write_decimal` | Unsigned integers of up to 16,384 bits as views of 64-bit words, lowest first. Each function writes its answer into room the caller gives and says whether it fitted; nothing allocates. |
 | `wholes.puck` (`Wholes`) | `Pool`, `Whole`, `number`, `value`, `negated`, `compare`, `smaller`, `larger`, `add`, `subtract`, `multiply`, `divide`, `common_divisor`, `power_of_two`, `bits`, `keep` | Whole numbers of any size and either sign as values of 8 bytes, whose words lie in one pool. An answer without room is 0 and sets `Pool.full`, so that a calculation asks once at its end. `bigintegers.puck` is under it. |
 | `bitgrids.puck` (`BitGrids`) | `reach_straight`, `reach_diagonal`, `reach_straight_from_all`, `reach_diagonal_from_all` | The cells of an 8×8 grid held as a `u64` that are reached along straight lines until the first one that is taken, from one cell (tables) or from many at once (fills). |
 
@@ -47,7 +47,7 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 |---|---|---|
 | `rates.puck` | `Rate`, `Rate2`, `Rate3`, `AngularRate`, `step`, `step2`, `step3`, `step_angle` | Drift-free per-second motion across fixed ticks (keeps sub-step remainder). |
 | `springs.puck` | `Spring`, `follow` | Closed-form damped springs over 1–3 lanes. |
-| `chance.puck` | `philox`, `splitmix64`, `fnv`, `fnv_start`, `below`, `uniform`, `bernoulli`, `hash3`, `hash2` | Scaling a uniform draw (`next_random(sea)` or `random_at(sea, j)` from a `random` source), the Philox4x32-10 block, and 2D/3D lattice hashes. |
+| `chance.puck` | `philox`, `below`, `below_large`, `uniform`, `bernoulli` | Scaling a uniform draw (`next_random(sea)` or `random_at(sea, j)` from a `random` source) and the Philox4x32-10 block. |
 | `noise.puck` | `value_and_gradient`, `value`, `value_and_gradient3`, `value3` | Smooth 2D/3D value noise; ticks and shaders agree at corners. |
 
 ### Views, sorting, text, and raw bytes
@@ -84,6 +84,9 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 | Module | Exports | Use for |
 |---|---|---|
 | `hashes.puck` | `begin`, `mix`, `of_text` | The one hash by which tables find their keys, which the built-in `hash` calls for values. Not for files, states or proofs. |
+| `lattices.puck` | `hash2`, `hash3` | The same number for the same seed and point of a 2D or 3D grid, in up to four lanes. |
+| `trials.puck` | `splitmix64`, `fnv`, `fnv_start` | Numbers to make test cases from, and one number that stands for all results of a test. |
+| `elfhashes.puck` | `hash_of` | The hash of names that ELF prescribes. |
 | `xxh3.puck` | `Accumulators`, `Hasher`, `hash`, `begin`, `update`, `finish` | XXH3-128 for trusted inputs (state hashes). |
 | `fingerprints.puck` | `page`, `pages`, `page_of`, `begin`, `state` | The fingerprint of a world's state from the digests of its pages. For the compiler and the node. |
 | `sha256.puck` | `Hasher`, `compress`, `compress_software`, `compress_sha_ni`, `begin`, `update`, `finish`, `hash` | FIPS 180-4 SHA-256 with runtime SHA-instruction dispatch. |
