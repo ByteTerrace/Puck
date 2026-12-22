@@ -26,7 +26,7 @@ public static class DecodeLaws {
                         at = i.Next;
                         instructions++;
                     }
-                } catch (Exception e) when (e is not LawFailure) {
+                } catch (Exception e) when (!Schedule.Told(e)) {
                     wrong.Add($"{m.Name}.{f.Name}: decoding failed at {at - f.Offset}: {e.Message}");
                     continue;
                 }

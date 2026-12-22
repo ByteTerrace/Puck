@@ -526,7 +526,7 @@ public static class SourcePrograms {
         Compiled Compiled() {
             try {
                 return FrontLaws.Compile(text);
-            } catch (Exception e) when (e is not LawFailure) {
+            } catch (Exception e) when (!Schedule.Told(e)) {
                 throw new LawFailure($"program {p} of seed {seed}: the compiler says what is wrong or compiles, and here it threw: {e}\n{text}");
             }
         }
