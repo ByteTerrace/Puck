@@ -39,7 +39,6 @@
     <ItemGroup>
         <ProjectReference Include="../Pir/Pir.csproj" />
         <ProjectReference Include="../Formats/Formats.csproj" />
-        <ProjectReference Include="../SpirV/SpirV.csproj" />
         <ProjectReference Include="../Crypto/Crypto.csproj" />
     </ItemGroup>
 

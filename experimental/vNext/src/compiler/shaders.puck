@@ -1,0 +1,922 @@
+/// Shaders: a stage of a module of PIR (`spec/pir.md` §6) becomes SPIR-V. Every call is laid in place, since drivers
+/// have lost devices over calls, so that one function is left.
+///
+/// The steps are taken in the order of the text, and a region or a call is what is open meanwhile: nothing here calls
+/// itself, however deep a shader goes.
+module Shaders
+import Kinds
+import Lists
+import Memory
+import Pir
+import Rooms
+import ShaderCode
+import ShaderRules
+import ShaderWords
+import Spirv
+import Texts
+
+// A function whose code is being laid in place, and where its caller goes on.
+struct Frame {
+  function: Pir.Function
+  values: u32                    // where the numbers of its values begin in `Work.values`
+  step: u32                      // the call, in the caller
+}
+
+// A branch or a loop whose region is being laid.
+struct Open {
+  step: u32
+  merge: u32
+  other: u32                     // the block for `Pir.Step.other`, or the one that ends each turn of a loop
+  first_end: u32                 // the block in which the first region ended, or the one before a loop
+  phis: u32                      // for a loop where its phis begin
+  first_yield: u32               // the step that ended the first region
+  is_loop: bool
+}
+
+struct Work {
+  graph: ShaderCode.Graph
+  body: Pir.Body                 // the function whose steps are taken
+  function: Pir.Function
+  base: u32                      // where its values begin in `values`
+  values: Lists.List(u32)        // what each value of each open function is in the graph
+  frames: Lists.List(Frame)
+  opens: Lists.List(Open)
+  outside: ShaderWords.Outside   // what the stage takes and gives
+  at: u32                        // the step that is taken
+}
+
+const u32_type: Pir.Type = Pir.Type(kind = .u32, lanes = 1, open = 0)
+const u64_type: Pir.Type = Pir.Type(kind = .u64, lanes = 1, open = 0)
+const bool_type: Pir.Type = Pir.Type(kind = .bool, lanes = 1, open = 0)
+
+// Whether shaders have numbers of `type`.
+positional fn on_card(type: Pir.Type) -> bool {
+  let kind = type.kind
+  return kind == .bool
+      or kind == .i32
+      or kind == .u32
+      or kind == .float32
+      or kind == .i64
+      or kind == .u64
+      or kind == .fixed64
+      or kind == .unit64
+      or ((kind == .u128 or kind == .i128) and type.lanes == 1)
+}
+
+// ---- the values of the function
+
+positional fn bind(w: &Work, value: u32, to: u32) {
+  let _ = Lists.set(of = &w.values, index = wrap(w.base + value), item = to)
+}
+
+positional fn bound_to(w: &Work, value: u32) -> u32 { return w.values.items[u64(w.base) + value] else 0 }
+
+// What operand `k` of `step` is in the graph.
+positional fn read(w: &Work, step: Pir.Step, k: u32) -> u32 {
+  let number = Pir.reads(of = &w.body, step = step)[k] else { return 0 }
+  return bound_to(&w, number)
+}
+
+// The type of operand `k` of `step`.
+positional fn operand_type(w: &Work, step: Pir.Step, k: u32) -> Pir.Type {
+  let number = Pir.reads(of = &w.body, step = step)[k] else { return bool_type }
+  let value = w.body.values[number] else { return bool_type }
+  return value.type
+}
+
+positional fn result_type(w: &Work, step: Pir.Step, k: u32) -> Pir.Type {
+  let value = w.body.values[u64(step.results.at) + k] else { return bool_type }
+  return value.type
+}
+
+positional fn show(w: &Work, m: &Pir.Module, function: Pir.Function) {
+  w.function = function
+  if not Pir.show(of = &m, function = function, to = &w.body) { w.graph.full = true }
+}
+
+// Makes room for the values of the function that `w` shows.
+positional fn make_values(w: &Work) {
+  w.base = w.values.count
+  for _ in 0..length(w.body.values) bound greatest(u32) {
+    if not Rooms.push(to = &w.values, item = 0, from = &w.graph.from) { w.graph.full = true }
+  }
+}
+
+// ---- steps
+
+// The step `op` on the numbers `a` and `b` of `type`, whose lanes are 32 or 64 bits.
+positional fn plain_two(g: &ShaderCode.Graph, op: Pir.Op, type: Pir.Type, a: u32, b: u32) -> u32 {
+  let is_float = Kinds.is_float(of = type.kind)
+  let is_signed = Kinds.is_signed(of = type.kind)
+  let is_bool = type.kind == .bool
+  if op == .least { return ShaderCode.smaller(&g, a, b) }
+  if op == .greatest { return ShaderCode.larger(&g, a, b) }
+  if op == .rotate_left or op == .rotate_right { return ShaderCode.turned(&g, a, b, op == .rotate_right) }
+  if op == .remainder and is_signed {
+    // Both are known not to be negative (PIR11).
+    let x = unsigned(&g, a)
+    let left = ShaderCode.two(&g, ShaderCode.type_of(&g, x), .u_mod, x, unsigned(&g, b))
+    return ShaderCode.one(&g, type, .bitcast, left)
+  }
+  let code: Spirv.Code = if op == .add then (if is_float then .f_add else .i_add)
+      else if op == .subtract then (if is_float then .f_sub else .i_sub)
+      else if op == .multiply then (if is_float then .f_mul else .i_mul)
+      else if op == .divide then (if is_float then .f_div else if is_signed then .s_div else .u_div)
+      else if op == .remainder then .u_mod
+      else if op == .bits_and then (if is_bool then .logical_and else .bitwise_and)
+      else if op == .bits_or then (if is_bool then .logical_or else .bitwise_or)
+      else if op == .bits_xor then (if is_bool then .logical_not_equal else .bitwise_xor)
+      else if op == .shift_left then .shift_left_logical
+      else if is_signed then .shift_right_arithmetic
+      else .shift_right_logical
+  return ShaderCode.two(&g, type, code, a, b)
+}
+
+// The bits of `v` without a sign.
+positional fn unsigned(g: &ShaderCode.Graph, v: u32) -> u32 {
+  let value = ShaderCode.value(&g, v)
+  var type = value.type
+  type.kind = if ShaderCode.width(type) == 64 then .u64 else .u32
+  return if value.constant then ShaderCode.constant(&g, type, value.bits) else ShaderCode.one(&g, type, .bitcast, v)
+}
+
+// The divisor `b`, held to the side of zero on which the step `Pir.Op.prove` that gives it says that it lies, so that
+// ShaderRules can see it.
+positional fn divisor(w: &Work, step: Pir.Step, b: u32) -> u32 {
+  let g = &w.graph
+  let type = ShaderCode.type_of(&g, b)
+  let own = Pir.reads(of = &w.body, step = step)[1] else { return b }
+  let value = w.body.values[own] else { return b }
+  if let proof = w.body.steps[value.step] {
+    if proof.op == .prove {
+      let low = signed(literal(&w, proof, 0), type.kind)
+      let high = signed(literal(&w, proof, 1), type.kind)
+      if low > 0 { return ShaderCode.larger(&g, b, ShaderCode.every(&g, type, 1)) }
+      if high < -1 {
+        return ShaderCode.smaller(
+          &g,
+          b,
+          ShaderCode.every(&g, type, if ShaderCode.width(type) == 64 then greatest(u64) - 1 else 0xFFFFFFFE),
+        )
+      }
+    }
+  }
+  ShaderCode.refuse(
+    &g,
+    "divides by a number that is not proved to lie above 0 or below -1, as shaders need it. Prove it.",
+  )
+  return b
+}
+
+// Number `k` of those that `step` holds.
+positional fn literal(w: &Work, step: Pir.Step, k: u32) -> u128 {
+  return w.body.numbers[u64(step.extra.at) + k] else 0
+}
+
+// The number of the kind `kind` with the low bits `bits`.
+positional fn signed(bits: u128, kind: Kinds.Kind) -> i128 {
+  let low: u64 = wrap(bits)
+  if kind == .i32 {
+    let small: i32 = wrap(bits)
+    return small
+  }
+  if kind == .i64 {
+    let long: i64 = wrap(bits)
+    return long
+  }
+  return low
+}
+
+// A step that takes two numbers and gives one.
+positional fn take_two(w: &Work, step: Pir.Step) -> u32 {
+  let g = &w.graph
+  let type = result_type(&w, step, 0)
+  let a = read(&w, step, 0)
+  var b = read(&w, step, 1)
+  let is_fixed = Kinds.is_fixed(of = type.kind)
+  let op = step.op
+  if ShaderCode.width(type) == 128 {
+    if step.mode == .saturate {
+      ShaderCode.refuse(&g, "stops a number of 128 bits at the ends of its type, which shaders cannot do.")
+    }
+    return ShaderCode.pair_step(&g, op, a, b)
+  }
+  let moves = op == .add or op == .subtract or op == .multiply
+  if step.mode == .saturate or (is_fixed and step.mode != .wrap and moves) or (is_fixed and op == .divide) {
+    var parts = u32x4(0)
+    for k in 0..min(type.lanes, 4) {
+      let x = ShaderCode.lane(&g, a, k)
+      let y = ShaderCode.lane(&g, b, k)
+      let made = if op == .divide then ShaderCode.divided(&g, type.kind, x, y)
+          else ShaderCode.bounded(&g, op, type.kind, x, y)
+      parts = ShaderCode.with_nth(parts, k, made)
+    }
+    return ShaderCode.gathered(&g, type, parts)
+  }
+  let known = ShaderCode.value(&g, b)
+  if not known.constant {
+    if op == .shift_left or op == .shift_right {
+      let mask = ShaderCode.every(&g, known.type, max(ShaderCode.width(type), 1) - 1)
+      b = ShaderCode.two(&g, known.type, .bitwise_and, b, mask)
+    } else if Kinds.is_integer(of = type.kind) and (op == .divide or op == .remainder) {
+      b = divisor(&w, step, b)
+    }
+  }
+  // One number beside a vector stands for each lane.
+  let (left, right) = (ShaderCode.type_of(&g, a).lanes, ShaderCode.type_of(&g, b).lanes)
+  let first = if right > 1 and left <= 1 then ShaderCode.splat(&g, a, right) else a
+  let second = if left > 1 and right <= 1 then ShaderCode.splat(&g, b, left) else b
+  return plain_two(&g, op, type, first, second)
+}
+
+// A step that takes one number and gives one.
+positional fn take_one(w: &Work, step: Pir.Step) -> u32 {
+  let g = &w.graph
+  let type = result_type(&w, step, 0)
+  let from = operand_type(&w, step, 0)
+  let a = read(&w, step, 0)
+  let op = step.op
+  let bits = ShaderCode.width(from)
+  let is_plain = op == .negate or op == .absolute or op == .complement
+  if bits == 128 or Kinds.is_fixed(of = from.kind) or (bits == 64 and not is_plain) {
+    var parts = u32x4(0)
+    for k in 0..min(type.lanes, 4) {
+      let own = ShaderCode.lane(&g, a, k)
+      parts = ShaderCode.with_nth(parts, k, ShaderCode.long_step(&g, op, own, type))
+    }
+    return ShaderCode.gathered(&g, type, parts)
+  }
+  let is_float = Kinds.is_float(of = from.kind)
+  if op == .negate { return ShaderCode.one(&g, type, if is_float then .f_negate else .s_negate, a) }
+  if op == .absolute { return ShaderCode.math_one(&g, type, if is_float then .f_abs else .s_abs, a) }
+  if op == .complement { return ShaderCode.one(&g, type, if from.kind == .bool then .logical_not else .complement, a) }
+  if op == .root { return ShaderCode.math_one(&g, type, .sqrt, a) }
+  if op == .swap_bytes { return ShaderCode.swapped(&g, a) }
+  if op == .count_ones { return ShaderCode.one(&g, type, .bit_count, a) }
+  if op == .leading_zeros {
+    // Without a set bit the instruction gives all ones, and 31 less that is 32.
+    let last = ShaderCode.small(&g, 31)
+    return ShaderCode.two(&g, type, .i_sub, last, ShaderCode.math_one(&g, type, .find_u_msb, a))
+  }
+  if op == .trailing_zeros {
+    let lowest = ShaderCode.math_one(&g, type, .find_i_lsb, a)
+    return ShaderCode.smaller(&g, lowest, ShaderCode.small(&g, 32))
+  }
+  cannot(&w)
+  return a
+}
+
+positional fn cannot(w: &Work) { ShaderCode.refuse(&w.graph, "takes a step that shaders do not have.") }
+
+positional fn compare(w: &Work, step: Pir.Step) -> u32 {
+  let g = &w.graph
+  let type = operand_type(&w, step, 0)
+  let (a, b) = (read(&w, step, 0), read(&w, step, 1))
+  let op = step.op
+  if ShaderCode.width(type) == 128 { return ShaderCode.pair_test(&g, op, a, b) }
+  let same = op == .equal
+  if type.kind == .bool {
+    if op != .equal and op != .unequal {
+      ShaderCode.refuse(&g, "asks which of two truth values is less. Compare them with `eq` or `ne`.")
+    }
+    return ShaderCode.test(&g, if same then .logical_equal else .logical_not_equal, a, b)
+  }
+  let code: Spirv.Code = if Kinds.is_float(of = type.kind)
+      then (if same then .f_ord_equal
+          else if op == .unequal then .f_unord_not_equal
+          else if op == .less then .f_ord_less_than
+          else if op == .at_most then .f_ord_less_than_equal
+          else if op == .greater then .f_ord_greater_than
+          else .f_ord_greater_than_equal)
+      else if same then .i_equal
+      else if op == .unequal then .i_not_equal
+      else if Kinds.is_signed(of = type.kind) or Kinds.is_fixed(of = type.kind)
+      then (if op == .less then .s_less_than
+          else if op == .at_most then .s_less_than_equal
+          else if op == .greater then .s_greater_than
+          else .s_greater_than_equal)
+      else if op == .less then .u_less_than
+      else if op == .at_most then .u_less_than_equal
+      else if op == .greater then .u_greater_than
+      else .u_greater_than_equal
+  return ShaderCode.test(&g, code, a, b)
+}
+
+positional fn shade(w: &Work, step: Pir.Step) -> u32 {
+  let g = &w.graph
+  let type = result_type(&w, step, 0)
+  let op = step.op
+  let a = read(&w, step, 0)
+  if op == .shade_floor or op == .shade_nearest {
+    // The conversion to a whole number has no result for one out of range. NClamp makes the lower end of what is no
+    // number, and the upper end here is the greatest `float32` that fits.
+    let from = operand_type(&w, step, 0)
+    let is_signed = Kinds.is_signed(of = type.kind)
+    let whole = ShaderCode.math_one(&g, from, if op == .shade_floor then .floor else .round_even, a)
+    let low = ShaderCode.every(&g, from, if is_signed then 0xCF000000 else 0)
+    let high = ShaderCode.every(&g, from, if is_signed then 0x4EFFFFFF else 0x4F7FFFFF)
+    let held = ShaderCode.give(&g, from, .math, .none, .n_clamp, 3, (whole, low, high, 0))
+    return ShaderCode.one(&g, type, if is_signed then .float_to_signed else .float_to_unsigned, held)
+  }
+  let math: Spirv.Math = if op == .shade_root then .sqrt
+      else if op == .shade_sine then .sin
+      else if op == .shade_cosine then .cos
+      else if op == .shade_angle then .atan2
+      else if op == .shade_power then .pow
+      else if op == .shade_exponential then .exp
+      else if op == .shade_fraction then .fract
+      else .smooth_step
+  return ShaderCode.give(&g, type, .math, .none, math, min(step.operands.count, 4), arguments(&w, step))
+}
+
+// The first four operands of `step`.
+positional fn arguments(w: &Work, step: Pir.Step) -> u32x4 {
+  var all = u32x4(0)
+  for k in 0..min(step.operands.count, 4) { all = ShaderCode.with_nth(all, k, read(&w, step, k)) }
+  return all
+}
+
+positional fn convert(w: &Work, step: Pir.Step) -> u32 {
+  let g = &w.graph
+  let type = result_type(&w, step, 0)
+  let from = operand_type(&w, step, 0)
+  let a = read(&w, step, 0)
+  let op = step.op
+  if ShaderCode.width(type) >= 64 or ShaderCode.width(from) >= 64 {
+    var parts = u32x4(0)
+    for k in 0..min(type.lanes, 4) {
+      let own = ShaderCode.lane(&g, a, k)
+      parts = ShaderCode.with_nth(parts, k, ShaderCode.changed(&g, own, Pir.lane(of = from), Pir.lane(of = type), op))
+    }
+    return ShaderCode.gathered(&g, type, parts)
+  }
+  let whole = Kinds.is_integer(of = from.kind)
+  if op == .convert and whole and Kinds.is_float(of = type.kind) {
+    return ShaderCode.one(&g, type, if from.kind == .i32 then .signed_to_float else .unsigned_to_float, a)
+  }
+  if op == .wrap and whole and Kinds.is_integer(of = type.kind) { return ShaderCode.one(&g, type, .bitcast, a) }
+  if op == .narrow and from.kind == .i32 and type.kind == .u32 {
+    let held = ShaderCode.math_two(&g, from, .s_max, a, ShaderCode.every(&g, from, 0))
+    return ShaderCode.one(&g, type, .bitcast, held)
+  }
+  if op == .narrow and from.kind == .u32 and type.kind == .i32 {
+    let held = ShaderCode.math_two(&g, from, .u_min, a, ShaderCode.every(&g, from, 0x7FFFFFFF))
+    return ShaderCode.one(&g, type, .bitcast, held)
+  }
+  ShaderCode.refuse(&g, "converts between two types in a way that shaders do not have.")
+  return a
+}
+
+positional fn constant(w: &Work, step: Pir.Step) -> u32 {
+  let g = &w.graph
+  let type = result_type(&w, step, 0)
+  let first = literal(&w, step, 0)
+  if ShaderCode.width(type) == 128 {
+    let low = ShaderCode.every(&g, u64_type, wrap(first))
+    return ShaderCode.packed(&g, type, low, ShaderCode.every(&g, u64_type, wrap(first >> 64)))
+  }
+  var bits = u64x4(0)
+  bits.x = wrap(first)
+  if type.lanes > 1 { bits.y = wrap(literal(&w, step, 1)) }
+  if type.lanes > 2 { bits.z = wrap(literal(&w, step, 2)) }
+  if type.lanes > 3 { bits.w = wrap(literal(&w, step, 3)) }
+  return ShaderCode.constant(&g, type, bits)
+}
+
+// Adds two words and a carry, or subtracts with a borrow.
+positional fn carry(w: &Work, step: Pir.Step) {
+  let g = &w.graph
+  let borrows = step.op == .subtract_borrow
+  let (a, b) = (read(&w, step, 0), read(&w, step, 1))
+  let first = if borrows then ShaderCode.subtract(&g, a, b) else ShaderCode.add(&g, a, b)
+  let (yes, no) = (ShaderCode.every(&g, u64_type, 1), ShaderCode.every(&g, u64_type, 0))
+  let more = ShaderCode.pick(&g, read(&w, step, 2), yes, no)
+  let whole = if borrows then ShaderCode.subtract(&g, first, more) else ShaderCode.add(&g, first, more)
+  let past = if borrows then ShaderCode.test(&g, .u_less_than, a, b) else ShaderCode.test(&g, .u_less_than, first, a)
+  let again = if borrows then ShaderCode.test(&g, .u_less_than, first, more)
+      else ShaderCode.test(&g, .u_less_than, whole, first)
+  bind(&w, step.results.at, whole)
+  bind(&w, wrap(step.results.at + 1), ShaderCode.test(&g, .logical_or, past, again))
+}
+
+// The number of the member `name` of the push block.
+positional fn member(w: &Work, name: u32) -> u32 {
+  let all = Lists.used(of = &w.outside.members)
+  for i in 0..length(all) { if all[i].name == name { return u32(i) } }
+  return 0
+}
+
+// Word `offset` behind the value `index` of what compute stages wrote.
+positional fn computed_word(g: &ShaderCode.Graph, index: u32, offset: u32) -> u32 {
+  let at = ShaderCode.add(&g, index, ShaderCode.small(&g, offset))
+  return ShaderCode.give(&g, u32_type, .load_computed, .none, .none, 1, (at, 0, 0, 0))
+}
+
+positional fn computed(w: &Work, step: Pir.Step) -> u32 {
+  let g = &w.graph
+  let type = result_type(&w, step, 0)
+  let index = read(&w, step, 0)
+  var parts = u32x4(0)
+  for k in 0..min(type.lanes, 4) {
+    var made: u32 = 0
+    if ShaderCode.width(type) == 32 {
+      made = computed_word(&g, index, k)
+    } else {
+      let low = ShaderCode.resized(&g, computed_word(&g, index, k * 2), u64_type)
+      let high = ShaderCode.resized(&g, computed_word(&g, index, k * 2 + 1), u64_type)
+      made = ShaderCode.either(&g, low, ShaderCode.up(&g, high, 32))
+    }
+    parts = ShaderCode.with_nth(parts, k, ShaderCode.bits_as(&g, made, Pir.lane(of = type)))
+  }
+  return ShaderCode.gathered(&g, type, parts)
+}
+
+// ---- the way through the steps
+
+// Takes a step that neither ends a region nor begins one.
+positional fn take(w: &Work, step: Pir.Step) {
+  let g = &w.graph
+  var made: u32 = 0
+  match step.op {
+    constant { made = constant(&w, step) }
+    add, subtract, multiply, divide, remainder, least, greatest, bits_and, bits_or, bits_xor, shift_left, shift_right, rotate_left, rotate_right {
+      made = take_two(&w, step)
+    }
+    multiply_wide {
+      let has_sign = Kinds.is_signed(of = operand_type(&w, step, 0).kind)
+      made = ShaderCode.product(&g, read(&w, step, 0), read(&w, step, 1), has_sign)
+    }
+    add_carry, subtract_borrow {
+      carry(&w, step)
+      return
+    }
+    negate, absolute, root, whole_root, complement, swap_bytes, count_ones, leading_zeros, trailing_zeros, direction {
+      made = take_one(&w, step)
+    }
+    equal, unequal, less, at_most, greater, at_least { made = compare(&w, step) }
+    select {
+      let all = arguments(&w, step)
+      made = ShaderCode.give(&g, result_type(&w, step, 0), .compute, .select, .none, 3, all)
+    }
+    clamp {
+      // The clamps of GLSL.std.450 have no result where the lower end lies above the upper. PIR gives the upper.
+      let held = ShaderCode.larger(&g, read(&w, step, 0), read(&w, step, 1))
+      made = ShaderCode.smaller(&g, held, read(&w, step, 2))
+    }
+    shade_root, shade_sine, shade_cosine, shade_angle, shade_power, shade_exponential, shade_fraction, shade_smoothstep, shade_floor, shade_nearest {
+      made = shade(&w, step)
+    }
+    convert, round, floor, narrow, wrap, raw { made = convert(&w, step) }
+    prove { made = read(&w, step, 0) }
+    vector {
+      let count = min(step.operands.count, 4)
+      let type = result_type(&w, step, 0)
+      made = ShaderCode.give(&g, type, .compute, .composite_construct, .none, count, arguments(&w, step))
+    }
+    extract { made = ShaderCode.part(&g, read(&w, step, 0), wrap(step.number), result_type(&w, step, 0)) }
+    insert {
+      let (whole, part) = (read(&w, step, 0), read(&w, step, 1))
+      let type = result_type(&w, step, 0)
+      made = ShaderCode.give_literal(&g, type, .compute, .composite_insert, 2, (part, whole), wrap(step.number))
+    }
+    push {
+      let own = member(&w, step.member)
+      made = ShaderCode.give_literal(&g, result_type(&w, step, 0), .load_push, .none, 0, (0, 0), own)
+    }
+    shown {
+      made = ShaderCode.give(&g, u32_type, .load_shown, .none, .none, 1, (read(&w, step, 0), 0, 0, 0))
+    }
+    computed { made = computed(&w, step) }
+    nothing, multiply_carryless, deposit, gather, table, lanes_equal, lanes_blend, lanes_sum, lanes_bits, lanes_least, disjoint, checksum, sha_rounds, sha_first, sha_second, enabled_state, processor, hash_values, load, store, exchange, exchange_add, exchange_if, offset, discard, lookup, address, stack, index, call, call_pointer, split, branch, loop, fault, yield, next, leave {
+      cannot(&w)
+    }
+  }
+  bind(&w, step.results.at, made)
+}
+
+// Begins the regions of a branch.
+positional fn open_branch(w: &Work, step: Pir.Step) {
+  let g = &w.graph
+  let condition = read(&w, step, 0)
+  let first_block = ShaderCode.new_block(&g)
+  let other = if step.other != 0 then ShaderCode.new_block(&g) else ShaderCode.nowhere
+  let merge = ShaderCode.new_block(&g)
+  let before = g.current
+  ShaderCode.meet(&g, merge, ShaderCode.nowhere)
+  ShaderCode.branch(&g, condition, first_block, if step.other != 0 then other else merge)
+  ShaderCode.enter(&g, first_block)
+  let first = w.body.steps[u64(w.at) + 1] else { return }
+  if first.op == .discard {
+    ShaderCode.stop(&g, .drop)
+    ShaderCode.enter(&g, merge)
+    w.at = Pir.after(of = &w.body, at = w.at)
+    return
+  }
+  let open = Open(
+    step = w.at,
+    merge = merge,
+    other = other,
+    first_end = before,
+    phis = 0,
+    first_yield = 0,
+    is_loop = false,
+  )
+  if not Rooms.push(to = &w.opens, item = open, from = &g.from) { g.full = true }
+  w.at = wrap(w.at + 1)
+}
+
+// Ends a region of a branch at `yielded`, and begins its other one or goes on behind it.
+positional fn close_region(w: &Work, yielded: Pir.Step) {
+  let g = &w.graph
+  if w.opens.count == 0 { return }
+  let place = w.opens.count - 1
+  var open = w.opens.items[place] else { return }
+  let step = w.body.steps[open.step] else { return }
+  let end = g.current
+  ShaderCode.jump(&g, open.merge)
+  let here = w.at
+  w.at = wrap(here + 1)
+  if step.other != 0 and open.other != ShaderCode.nowhere {
+    // The first region has ended.
+    ShaderCode.enter(&g, open.other)
+    open.other = ShaderCode.nowhere
+    open.first_end = end
+    open.first_yield = here
+    let _ = Lists.set(of = &w.opens, index = place, item = open)
+    return
+  }
+  w.opens.count = place
+  ShaderCode.enter(&g, open.merge)
+  if step.results.count == 0 { return }
+  let first = w.body.steps[open.first_yield] else { return }
+  for k in 0..step.results.count {
+    let phi = ShaderCode.add_phi(&g, result_type(&w, step, k))
+    ShaderCode.arrive(&g, phi, 0, read(&w, first, k), open.first_end)
+    ShaderCode.arrive(&g, phi, 1, read(&w, yielded, k), end)
+    bind(&w, wrap(step.results.at + k), ShaderCode.phi_value(&g, phi))
+  }
+}
+
+// Begins the region of a loop. Its first block has a phi for the counter and one for each value that it carries.
+positional fn open_loop(w: &Work, step: Pir.Step) {
+  let g = &w.graph
+  let region = w.body.regions[step.region] else { return }
+  let before = g.current
+  let head = ShaderCode.new_block(&g)
+  let body = ShaderCode.new_block(&g)
+  let last = ShaderCode.new_block(&g)
+  let merge = ShaderCode.new_block(&g)
+  ShaderCode.jump(&g, head)
+  ShaderCode.enter(&g, head)
+  ShaderCode.meet(&g, merge, last)
+  ShaderCode.jump(&g, body)
+  let counter = ShaderCode.add_phi(&g, u32_type)
+  ShaderCode.arrive(&g, counter, 0, ShaderCode.small(&g, 0), before)
+  let skip: u32 = if step.traits & .indexed != .none then 1 else 0
+  if skip == 1 { bind(&w, region.params.at, ShaderCode.phi_value(&g, counter)) }
+  for k in 0..step.operands.count {
+    let phi = ShaderCode.add_phi(&g, operand_type(&w, step, k))
+    ShaderCode.arrive(&g, phi, 0, read(&w, step, k), before)
+    bind(&w, wrap(region.params.at + skip + k), ShaderCode.phi_value(&g, phi))
+  }
+  ShaderCode.enter(&g, body)
+  let open = Open(
+    step = w.at,
+    merge = merge,
+    other = last,
+    first_end = before,
+    phis = counter,
+    first_yield = 0,
+    is_loop = true,
+  )
+  if not Rooms.push(to = &w.opens, item = open, from = &g.from) { g.full = true }
+  w.at = wrap(w.at + 1)
+}
+
+// Ends a turn of a loop at `next`, and goes on behind the loop.
+positional fn close_loop(w: &Work, next: Pir.Step) {
+  let g = &w.graph
+  if w.opens.count == 0 { return }
+  w.opens.count = sat(w.opens.count - 1)
+  let open = w.opens.items[w.opens.count] else { return }
+  let step = w.body.steps[open.step] else { return }
+  let last = open.other
+  ShaderCode.jump(&g, last)
+  ShaderCode.enter(&g, last)
+  // The counter after 2^32 turns is 0 again. No bound of 32 bits says that number, so such a loop asks for that 0.
+  let all = step.number > greatest(u32)
+  let limit = ShaderCode.small(&g, if all then 0 else u32(clamp(step.number, 0, greatest(u32))))
+  let count = ShaderCode.phi_value(&g, open.phis)
+  let more = ShaderCode.two(&g, u32_type, .i_add, count, ShaderCode.small(&g, 1))
+  var goes = ShaderCode.test(&g, if all then .i_not_equal else .u_less_than, more, limit)
+  if next.traits & .optional != .none and next.operands.count > 0 {
+    goes = ShaderCode.test(&g, .logical_and, goes, read(&w, next, next.operands.count - 1))
+  }
+  let head = g.blocks.items[open.first_end] else { return }
+  ShaderCode.branch(&g, goes, head.to, open.merge)
+  ShaderCode.arrive(&g, open.phis, 1, more, last)
+  for k in 0..step.operands.count {
+    let value = read(&w, next, k)
+    ShaderCode.arrive(&g, wrap(open.phis + 1 + k), 1, value, last)
+    if k < step.results.count { bind(&w, wrap(step.results.at + k), value) }
+  }
+  ShaderCode.enter(&g, open.merge)
+  w.at = wrap(w.at + 1)
+}
+
+// Lays the function that `step` calls in its place.
+positional fn enter_call(w: &Work, m: &Pir.Module, step: Pir.Step) {
+  let g = &w.graph
+  let callee = Pir.function(of = &m, symbol = step.symbol) else {
+    ShaderCode.refuse(&g, "calls a function that is not in the module.")
+    return
+  }
+  let frame = Frame(function = w.function, values = w.base, step = w.at)
+  if not Rooms.push(to = &w.frames, item = frame, from = &g.from) { g.full = true }
+  let caller = w.values.count
+  for k in 0..step.operands.count {
+    // The arguments become the first values of the callee, which are its parameters.
+    if not Rooms.push(to = &w.values, item = read(&w, step, k), from = &g.from) { g.full = true }
+  }
+  show(&w, &m, callee)
+  for _ in u64(step.operands.count)..length(w.body.values) bound greatest(u32) {
+    if not Rooms.push(to = &w.values, item = 0, from = &g.from) { g.full = true }
+  }
+  w.base = caller
+  w.at = 0
+}
+
+// Goes on behind the call of the function that ends at `left`. Its values are still there while they are handed over.
+positional fn leave_call(w: &Work, m: &Pir.Module, left: Pir.Step) {
+  let frame = Lists.pop(from = &w.frames) else { return }
+  let from = w.base
+  let results = Pir.reads(of = &w.body, step = left)
+  show(&w, &m, frame.function)
+  w.base = frame.values
+  w.at = wrap(frame.step + 1)
+  let step = w.body.steps[frame.step] else { return }
+  for k in 0..step.results.count {
+    let own = results[k] else { break }
+    let value = w.values.items[u64(from) + own] else 0
+    bind(&w, wrap(step.results.at + k), value)
+  }
+  w.values.count = min(from, w.values.count)
+}
+
+// Whether shaders have the types of all that `step` gives.
+positional fn are_on_card(w: &Work, step: Pir.Step) -> bool {
+  for k in 0..step.results.count {
+    if not on_card(result_type(&w, step, k)) {
+      ShaderCode.refuse(&w.graph, "gives a value of a type that shaders do not have.")
+      return false
+    }
+  }
+  return true
+}
+
+// Takes the steps of the function that `w` shows until it ends, and returns the last of them, or `none` where shaders
+// cannot do one.
+positional fn take_all(w: &Work, m: &Pir.Module) -> Pir.Step? {
+  for _ in 0..greatest(u32) {
+    if w.graph.full or length(w.graph.refusal) > 0 { break }
+    let step = w.body.steps[w.at] else { break }
+    if not are_on_card(&w, step) { break }
+    if step.op == .leave {
+      if w.frames.count == 0 { return step }
+      leave_call(&w, &m, step)
+    } else if step.op == .call {
+      enter_call(&w, &m, step)
+    } else if step.op == .branch {
+      open_branch(&w, step)
+    } else if step.op == .loop {
+      open_loop(&w, step)
+    } else if step.op == .yield {
+      close_region(&w, step)
+    } else if step.op == .next {
+      close_loop(&w, step)
+    } else {
+      take(&w, step)
+      w.at = wrap(w.at + 1)
+    }
+  }
+  return none
+}
+
+// ---- the stage
+
+struct BuiltIn { name: [u8] number: u32 }
+
+// The values that a stage gets or gives beside those at locations, by their numbers in SPIR-V.
+const built_ins = [
+  BuiltIn(name = "position", number = 0),
+  BuiltIn(name = "frag_coord", number = 15),
+  BuiltIn(name = "frag_depth", number = 22),
+  BuiltIn(name = "group_id", number = 26),
+  BuiltIn(name = "local_id", number = 27),
+  BuiltIn(name = "global_id", number = 28),
+  BuiltIn(name = "vertex_index", number = 42),
+  BuiltIn(name = "instance_index", number = 43)
+]
+
+const global_id: u32 = 28
+
+// Holds that a value of `type` can cross from one stage to another or from a push block.
+positional fn crosses(w: &Work, type: Pir.Type) {
+  if type.kind != .i32 and type.kind != .u32 and type.kind != .float32 {
+    ShaderCode.refuse(
+      &w.graph,
+      "has an input, an output or a member of its push block that is no number of 32 bits. Pass a `u32` instead.",
+    )
+  }
+}
+
+positional fn port(w: &Work, m: &Pir.Module, type: Pir.Type, binding: Pir.Binding) -> ShaderWords.Port {
+  if binding.numbered { return ShaderWords.Port(type = type, built_in = ShaderCode.nowhere, location = binding.number) }
+  let name = Pir.text(of = &m, symbol = binding.name)
+  for i in 0..length(built_ins) {
+    if built_ins[i].name == name {
+      return ShaderWords.Port(type = type, built_in = built_ins[i].number, location = 0)
+    }
+  }
+  ShaderCode.refuse(&w.graph, "has an input or an output with a binding that shaders do not have.")
+  return ShaderWords.Port(type = type, built_in = 0, location = 0)
+}
+
+// Notes what the stage takes and gives, and reads what it takes.
+positional fn take_inputs(w: &Work, m: &Pir.Module, f: Pir.Function) {
+  let g = &w.graph
+  w.outside.stage = f.stage
+  w.outside.local = f.local
+  for p in Lists.used(of = &m.pushes) {
+    if f.push == 0 or p.name != f.push { continue }
+    let members = m.members.items[p.members.at..u64(p.members.at) + p.members.count] else { continue }
+    if not Rooms.push_all(to = &w.outside.members, items = members, from = &g.from) { g.full = true }
+    for i in 0..length(members) { crosses(&w, members[i].type) }
+  }
+  for k in 0..f.params.count {
+    let value = w.body.values[k] else { return }
+    let param = w.body.params[k] else { return }
+    crosses(&w, value.type)
+    let input = port(&w, &m, value.type, param.binding)
+    if not Rooms.push(to = &w.outside.inputs, item = input, from = &g.from) { g.full = true }
+    bind(&w, k, ShaderCode.give_literal(&g, value.type, .load_input, .none, 0, (0, 0), k))
+  }
+  if f.stage == .compute { return }
+  for k in 0..f.gives.count {
+    let outcome = m.outcomes.items[u64(f.gives.at) + k] else { return }
+    crosses(&w, outcome.type)
+    let output = port(&w, &m, outcome.type, outcome.binding)
+    if not Rooms.push(to = &w.outside.outputs, item = output, from = &g.from) { g.full = true }
+  }
+}
+
+// Begins a compute stage: all that it does stands behind the question whether there is an element of its number, since
+// the last group can reach beyond them. Returns the block behind all, and that number.
+positional fn begin_elements(w: &Work, m: &Pir.Module, f: Pir.Function) -> u32x2 {
+  let g = &w.graph
+  var index: u32 = 0
+  let inputs = Lists.used(of = &w.outside.inputs)
+  for i in 0..length(inputs) {
+    if inputs[i].built_in == global_id { index = ShaderCode.part(&g, bound_to(&w, u32(i)), 0, u32_type) }
+  }
+  let outcome = m.outcomes.items[f.gives.at] else { return (0, 0) }
+  let body = ShaderCode.new_block(&g)
+  let end = ShaderCode.new_block(&g)
+  let there = ShaderCode.test(&g, .u_less_than, index, ShaderCode.small(&g, outcome.binding.number))
+  ShaderCode.meet(&g, end, ShaderCode.nowhere)
+  ShaderCode.branch(&g, there, body, end)
+  ShaderCode.enter(&g, body)
+  return (end, index)
+}
+
+// Writes the element `result` of the number `index` where the member `work` of the push block says that they begin.
+positional fn store_element(w: &Work, m: &Pir.Module, result: u32, index: u32) {
+  let g = &w.graph
+  let type = ShaderCode.type_of(&g, result)
+  let lanes: u32 = min(type.lanes, 4)
+  let name = Pir.find(of = &m, name = "work") else ShaderCode.nowhere
+  let own = member(&w, name)
+  let start = ShaderCode.give_literal(&g, u32_type, .load_push, .none, 0, (0, 0), own)
+  let words: u32 = if ShaderCode.width(type) == 64 then 2 else 1
+  let skipped = ShaderCode.two(&g, u32_type, .i_mul, index, ShaderCode.small(&g, lanes * words))
+  let first = ShaderCode.add(&g, start, skipped)
+  for k in 0..lanes {
+    let value = ShaderCode.lane(&g, result, k)
+    let at = ShaderCode.add(&g, first, ShaderCode.small(&g, k * words))
+    if words == 1 {
+      store_word(&g, at, ShaderCode.bits_as(&g, value, u32_type))
+    } else {
+      let bits = ShaderCode.bits_as(&g, value, u64_type)
+      store_word(&g, at, ShaderCode.resized(&g, bits, u32_type))
+      let next = ShaderCode.add(&g, at, ShaderCode.small(&g, 1))
+      store_word(&g, next, ShaderCode.resized(&g, ShaderCode.down(&g, bits, 32), u32_type))
+    }
+  }
+}
+
+positional fn store_word(g: &ShaderCode.Graph, at: u32, word: u32) {
+  let node = ShaderCode.Node(
+    what = .store_word,
+    code = .none,
+    math = .none,
+    count = 2,
+    arguments = (at, word, 0, 0),
+    has_literal = false,
+    literal = 0,
+    out = 0,
+  )
+  ShaderCode.add_node(&g, node)
+}
+
+positional fn store_output(g: &ShaderCode.Graph, number: u32, value: u32) {
+  let node = ShaderCode.Node(
+    what = .store_output,
+    code = .none,
+    math = .none,
+    count = 1,
+    arguments = (value, 0, 0, 0),
+    has_literal = true,
+    literal = number,
+    out = 0,
+  )
+  ShaderCode.add_node(&g, node)
+}
+
+// Says why there is no shader for the function `name`: at the step that was met last, if it gives a value.
+positional fn tell(told: &Texts.Writer, w: &Work, name: [u8], code: [u8], why: [u8]) {
+  Texts.write(w = &told, text = code)
+  Texts.write(w = &told, text = " Function `@")
+  Texts.write(w = &told, text = name)
+  Texts.write(w = &told, text = "`")
+  if let step = w.body.steps[w.at] {
+    if step.results.count > 0 {
+      if let value = w.body.values[step.results.at] {
+        if let own = w.body.names[value.name.at..u64(value.name.at) + value.name.count] {
+          Texts.write(w = &told, text = ", where it gives `%")
+          Texts.write(w = &told, text = own)
+          Texts.write(w = &told, text = "`,")
+        }
+      }
+    }
+  }
+  Texts.write(w = &told, text = " ")
+  Texts.write(w = &told, text = why)
+}
+
+// The most bytes of a push block that every device takes.
+const most_push: u32 = 128
+
+/// Writes the stage `entry` of `of`, which the verifier has passed, as the words of a SPIR-V module in room from
+/// `from`. Returns `none` if there is no such stage, if it takes a step that shaders do not have, or if there is no
+/// room. Then `told` says why, with the code of the mistake first, or nothing for want of room.
+export fn write(of: &Pir.Module, entry: [u8], from: &Memory.Source, told: &Texts.Writer) -> [u32]? {
+  let w = stack(Work)
+  let g = &w.graph
+  g.from = from
+  let symbol = Pir.find(of = &of, name = entry) else ShaderCode.nowhere
+  let f = Pir.function(of = &of, symbol = symbol) else {
+    tell(&told, &w, entry, "PIR11", "is not in the module.")
+    return none
+  }
+  if f.stage == .none {
+    tell(&told, &w, entry, "PIR11", "is no stage of a shader: only a vertex, fragment or compute stage becomes one.")
+    return none
+  }
+  for p in Lists.used(of = &of.pushes) {
+    if f.push != 0 and p.name == f.push and p.size > most_push {
+      tell(
+        &told,
+        &w,
+        entry,
+        "FRM03",
+        "reads a push block of more than 128 bytes, which some devices do not take. Make it smaller.",
+      )
+      return none
+    }
+  }
+  ShaderCode.enter(&g, ShaderCode.new_block(&g))
+  show(&w, &of, f)
+  make_values(&w)
+  take_inputs(&w, &of, f)
+  let gives_elements = f.stage == .compute and f.gives.count == 1
+  var element = u32x2(0)
+  if gives_elements { element = begin_elements(&w, &of, f) }
+  if let last = take_all(&w, &of) {
+    if gives_elements {
+      store_element(&w, &of, read(&w, last, 0), element.y)
+      ShaderCode.jump(&g, element.x)
+      ShaderCode.enter(&g, element.x)
+    } else {
+      for k in 0..last.operands.count { store_output(&g, k, read(&w, last, k)) }
+    }
+    ShaderCode.stop(&g, .leave)
+  }
+  if g.full { return none }
+  if length(g.refusal) > 0 {
+    tell(&told, &w, Pir.text(of = &of, symbol = w.function.name), "PIR11", g.refusal)
+    return none
+  }
+  let words = ShaderWords.write(g = &g, outside = &w.outside, from = from) else { return none }
+  if not ShaderRules.check(words = words, stage = f.stage, from = &from, told = &told) { return none }
+  return words
+}
