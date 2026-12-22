@@ -2948,7 +2948,7 @@ fn @Cycles.number(%text'0: ptr 1 by %text'1, %text'1: u64, %names'0: ptr 8 by %n
       yield %c.i1, %c.2.i1
     }
     %here.i1 = eq %left.i1, %c.i1
-    %result.13.i1 = if %here.i1 -> (bool) {
+    %result.10.i1 = if %here.i1 -> (bool) {
       %c.7.i1 = const u64 1610612736
       %t.5.i1 = gt %names'1.2, %c.7.i1
       %left.2.i1, %result.2.i1 = if guessed %t.5.i1 -> (u32, bool) {
@@ -2958,7 +2958,7 @@ fn @Cycles.number(%text'0: ptr 1 by %text'1, %text'1: u64, %names'0: ptr 8 by %n
         yield %left.i1, %result.i1
       }
       %here.2.i1 = eq %left.2.i1, %c.i1
-      %result.12.i1 = if %here.2.i1 -> (bool) {
+      %result.9.i1 = if %here.2.i1 -> (bool) {
         %c.9.i1 = const u64 16
         %slots.3.i1 = loop %k.i1 bound 27 carry(%slots.i1: u64 = %c.9.i1) -> (u64) {
           %c.10.i1 = const u64 4
@@ -2996,7 +2996,7 @@ fn @Cycles.number(%text'0: ptr 1 by %text'1, %text'1: u64, %names'0: ptr 8 by %n
           yield %c.16.i1, %c.2.i1
         }
         %here.4.i1 = eq %left.6.i1, %c.i1
-        %result.11.i1 = if %here.4.i1 -> (bool) {
+        %result.8.i1 = if %here.4.i1 -> (bool) {
           %t.14.i1 = load ptr, %from.i1 + 0
           %t.15.i1 = load ptr, %from.i1 + 16
           %c.17.i1 = const u64 8
@@ -3012,7 +3012,7 @@ fn @Cycles.number(%text'0: ptr 1 by %text'1, %text'1: u64, %names'0: ptr 8 by %n
             yield %c.18.i1, %c.2.i1
           }
           %here.5.i1 = eq %left.7.i1, %c.i1
-          %result.10.i1 = if %here.5.i1 -> (bool) {
+          %result.7.i1 = if %here.5.i1 -> (bool) {
             %of.i2.i1 = offset %of.i1 + 0 holds 24
             %room'0.i2.i1 = offset %r.2.i1 + 0 holds 8 by %slots.3.i1
             %c.i2.i1 = const u32 0
@@ -3191,55 +3191,38 @@ fn @Cycles.number(%text'0: ptr 1 by %text'1, %text'1: u64, %names'0: ptr 8 by %n
               yield %left.7.i1, %result.4.i1
             }
             %here.6.i1 = eq %left.8.i1, %c.i1
-            %result.9.i1 = if %here.6.i1 -> (bool) {
+            %result.6.i1 = if %here.6.i1 -> (bool) {
               %t.21.i1 = ne %t.12.i1, %c.4.i1
-              %left.10.i1, %result.7.i1 = if %t.21.i1 -> (u32, bool) {
+              if %t.21.i1 {
                 %t.22.i1 = load ptr, %from.i1 + 8
                 %t.23.i1 = load ptr, %from.i1 + 16
                 %t.24.i1 = mul %t.12.i1, %c.17.i1
                 %t.25.i1 = prove %t.24.i1, 8, 4294967288
                 %r.4.i1 = callptr puck %t.22.i1(%t.23.i1, %t.11.i1, %t.25.i1, %c.4.i1) -> (ptr)
-                %t.26.i1 = convert u64, %r.4.i1
-                %t.27.i1 = ne %t.26.i1, %c.4.i1
-                %left.9.i1, %result.6.i1 = if %t.27.i1 -> (u32, bool) {
-                  yield %left.8.i1, %result.5.i1
-                } else {
-                  %c.20.i1 = const bool true
-                  %c.21.i1 = const u32 3
-                  yield %c.21.i1, %c.20.i1
-                }
-                yield %left.9.i1, %result.6.i1
-              } else {
-                yield %left.8.i1, %result.5.i1
+                yield
               }
-              %here.8.i1 = eq %left.10.i1, %c.i1
-              %result.8.i1 = if %here.8.i1 -> (bool) {
-                %c.22.i1 = const bool true
-                yield %c.22.i1
-              } else {
-                yield %result.7.i1
-              }
-              yield %result.8.i1
+              %c.20.i1 = const bool true
+              yield %c.20.i1
             } else {
               yield %result.5.i1
             }
-            yield %result.9.i1
+            yield %result.6.i1
           } else {
             yield %result.4.i1
           }
-          yield %result.10.i1
+          yield %result.7.i1
         } else {
           yield %result.3.i1
         }
-        yield %result.11.i1
+        yield %result.8.i1
       } else {
         yield %result.2.i1
       }
-      yield %result.12.i1
+      yield %result.9.i1
     } else {
       yield %result.i1
     }
-    %t.6 = not %result.13.i1
+    %t.6 = not %result.10.i1
     %left.2, %result.3, %result.4 = if guessed %t.6 -> (u32, u32, bool) {
       %c.9 = const u32 3
       yield %c.9, %c, %c.2

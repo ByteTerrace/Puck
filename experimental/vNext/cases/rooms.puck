@@ -84,7 +84,10 @@ export fn chosen(items: [T], that: fn(it: T) -> bool, from: &Memory.Source) -> &
 export fn repeated(text: [u8], from: &Memory.Source) -> &[Word]? {
   let words = stack(Lists.List(Word))
   if not count_words(text = text, words = &words, from = &from) { return none }
-  return chosen(items = Lists.used(of = &words), that = (it) { it.times > 1 }, from = &from)
+  let found = chosen(items = Lists.used(of = &words), that = (it) { it.times > 1 }, from = &from) else { return none }
+  // The room of the list goes back, and nobody needs to know whether the source took it.
+  let _ = room([Word; 0], &from, words.items)
+  return found
 }
 
 example {

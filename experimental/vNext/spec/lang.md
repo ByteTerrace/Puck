@@ -304,7 +304,7 @@ Ticks, migrations and passes reserve them.
 - `let` binds once. `var` allows reassignment. Supply a type or initial value.
   Every path must assign before reading. `let (s, c) = pair` evaluates once
   and binds lanes or members in order. Use `_` to skip one.
-  Discard an unwanted result with `let _ = f()`.
+  Discard an unwanted result with `let _ = f()`, also one that may be missing.
 - An untyped `let` without `else` of `+`, `-`, `*` and unary `-` over names,
   their lanes, members and elements, and literals, all of one integer type T, whose value may leave T, stands
   for its expression. It works out the value once, where it is made, and each
@@ -1402,7 +1402,8 @@ export fn doubled(items: [u32], from: &Memory.Source) -> &[u64]? {
   holds no view (`A003`).
 - `room([T; n], &source, old)` makes the room of `old` as long as `n` says. `old` is a writable view that the same
   source gave. The elements that both lengths have stay, and the rest is zero. Use the new view from then on, since
-  the room may have moved. With an `n` of 0 the source takes the room back. Where the `else` is taken, `old` is as it was.
+  the room may have moved. With an `n` of 0 the source takes the room back: `let _ = room([T; 0], &source, old)`. Where
+  the `else` is taken, `old` is as it was.
 - The view is good until the source takes the room back: an arena when it is reset below the room or closed. The
   checker does not follow this.
 - It is node code. A world cannot make room (`E002`), and a view of it lies in no state. A test makes room in an arena
@@ -1417,6 +1418,9 @@ failed access, `view_from_pointer` or range check, or a call returning `none`,
 skips the assignment and enters the block. Leave by `return`, `break` or `continue`. Successful checks hold for
 later statements. Only fallible expressions allow `else`. Returns, conditions and operands behind
 `and`, `or` or `then` require proof.
+
+`let _ = e` waits for no value, so it needs no `else` where `e` is an optional value or a `room`. What `e` reads
+still requires proof.
 
 A call that stands alone, `step(at = i) else { missed = true }`, takes the `else` in its place where a check of it fails. No
 name waits for a value there, so the block need not leave.

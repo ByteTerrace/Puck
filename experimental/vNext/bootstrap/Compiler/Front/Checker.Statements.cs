@@ -447,6 +447,7 @@ public sealed partial class Checker {
             asked = false;
         } else {
             fallback = (s.Span.End, result);
+            if (s.Kind == SyntaxKind.Let && ResultNode(s) is null && s.Token(TokenKind.Name, 1) is { } name && s.TextOf(name) == "_" && Right(s) is { } dropped) return Dropped(s, dropped, mine);
         }
         var said = diagnostics.All.Count;
         var made = s.Kind == SyntaxKind.Assign ? Assign(s) : Local(s, mine);
@@ -464,6 +465,28 @@ public sealed partial class Checker {
         (ahead, failing, fallback) = (null, null, null);
         return made;
     }
+
+    /// <summary>
+    /// Checks <c>let _ = e</c>, which drops what <c>e</c> gives, and as well that it gives nothing: an optional value and the room of a source need no <c>else</c> here.
+    /// What <c>e</c> reads on the way needs its proof as anywhere.
+    /// </summary>
+    Statement? Dropped(Syntax s, Syntax value, List<Variable> mine) {
+        var (outside, missing) = (flow, new Break());
+        bool Misses(Statement x) => x is Branch { Else: [var only] } && ReferenceEquals(only, missing);
+        flow = outside.Clone();
+        dropping = (value.Span, Ungroup(value).Span, missing);
+        var made = Local(s, mine);
+        var steps = ahead;
+        (dropping, ahead, failing, fallback) = (null, null, null, null);
+        if (steps is null) return made;
+        flow = Flow.Join(flow, outside);
+        (before, var last) = Nested(made is null ? steps : [.. steps, made], Misses, Seq<Statement>.Empty, Seq<Statement>.Empty, s.Span);
+        return last;
+    }
+
+    /// <summary>The value that a <c>let _ =</c> drops, with its brackets and without, and what its missing room leads to.</summary>
+    (Span Whole, Span Value, Break Missing)? dropping;
+    bool Drops(Span at) => dropping is var (whole, value, _) && whole.Start <= at.Start && at.Start <= value.Start && value.End <= at.End && at.End <= whole.End;
 
     (int End, Ty Result)? fallback;
 

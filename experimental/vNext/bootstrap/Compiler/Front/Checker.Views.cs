@@ -144,13 +144,16 @@ public sealed partial class Checker {
         }
         if (e.Type is Ty.Maybe maybe) {
             asked = true;
+            if (failing is null && Drops(span)) {
+                return e;
+            }
             if (failing is null && current.Result.IsBroken) {
                 return UnknownValue;  // The result type is already broken. Suppress the secondary error.
             }
             if (failing is null) {
                 var fix = fallback is { } site ? Stand(Span.At(site.End), $" else {{ {Exit(site.Result)} }}") : Stand(span, Zero(maybe.Of));
                 return Bad("T032", span, new($"Optional value {Quoted(Text(span), "here")} of type `{maybe}` may be `none`") {
-                    Help = "Unwrap it with `if let`, or bind it with `let` and an exiting `else` branch.",
+                    Help = "Unwrap it with `if let`, bind it with `let` and an exiting `else` branch, or drop it with `let _ =`.",
                 }, fix);
             }
             var (store, name) = Keep(e);
@@ -771,10 +774,10 @@ public sealed partial class Checker {
                 Help = element.HoldsView ? "Keep indices in the room, and the views beside it." : "Let zero be a value of it, or make room of a type that has one and write the elements.",
             }, Stand(s.Span, "0"));
         }
-        if (failing is null) {
+        if (failing is null && !Drops(s.Span)) {
             return Bad("T032", s.Span, new($"{Quoted(Text(s.Span), "This room")} may not be given") {
                 Note = "An allocator that has no room left gives none.",
-                Help = "Bind it with `let` and an `else` that leaves, or with `if let`.",
+                Help = "Bind it with `let` and an `else` that leaves, or with `if let`. Where it is given back, drop it with `let _ =`.",
             }, fallback is { } site ? Stand(Span.At(site.End), $" else {{ {Exit(site.Result)} }}") : Stand(s.Span, "0"));
         }
         var count = Unwrapped(() => Fit(written, Ty.U64));
@@ -790,6 +793,14 @@ public sealed partial class Checker {
             }, Stand(s.Span, "0"));
         }
         var again = args.Count == 3;
+        Expr? had = null;
+        if (failing is null) {
+            // Nobody waits for this room, so only that it is not given needs no proof, and not what its arguments read.
+            if (again) had = Unwrapped(() => Bind(args[2].Value, null));
+            (failing, ahead) = (new Statement[] { dropping!.Value.Missing }, []);
+            if (!count.Eager) count = Kept(count);
+            if (!from.Eager) from = Kept(from);
+        }
         var view = new Ty.View(element, true);
         var most = view.Lengths.High;
         // What a check reads has to be worked out before it, so each part is kept where it stands.
@@ -814,7 +825,7 @@ public sealed partial class Checker {
         }
         Expr[] given;
         if (again) {
-            var had = Unwrapped(() => Bind(args[2].Value, null));
+            had ??= Unwrapped(() => Bind(args[2].Value, null));
             if (had.Type.IsUnknown) {
                 return UnknownValue;
             }
