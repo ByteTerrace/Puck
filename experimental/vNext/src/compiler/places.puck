@@ -70,7 +70,7 @@ export positional fn view(
 
 /// Whether [a] and [more] is at most [b].
 export positional fn is_inside(c: &Checking.Checking, a: Checking.Found, more: i256, b: Checking.Found) -> bool {
-  if sat(c.range(a).high + more) <= c.range(b).low { return true }
+  if sat(c.proved(a).high + more) <= c.proved(b).low { return true }
   if a.gives != .value or b.gives != .value { return false }
   return c.learned.proves(&c.draft, a.value, more, b.value) or c.learned.proves_sum(&c.draft, a.value, more, b.value)
 }

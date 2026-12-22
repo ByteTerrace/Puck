@@ -23,6 +23,8 @@ export const nowhere: u32 = Pir.nowhere
 /// What is known of a value beside its type.
 export struct Known {
   range: Bounds.Range = Bounds.Range()
+  /// Where it lies by what is known of what was made of it: this proves an order, and nobody makes [range] less by it.
+  proved: Bounds.Range = Bounds.any
   label: u32 = 0  /// Its name without a number, in the [Names.Names] of the module.
   /// The steps where the two operands of the operator that makes it ended, behind which a conversion of each goes, and
   /// a bit for each that is a number or an operator of its own, and no name.

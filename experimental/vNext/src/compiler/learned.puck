@@ -33,7 +33,7 @@ export positional struct Term { of: u32 plus: i256 }
 export positional struct Fact { low: u32 high: u32 gap: i256 }
 
 /// Between which numbers a value was known to lie, and how much was known then.
-export positional struct Was { value: u32 range: Bounds.Range seen: u32 }
+export positional struct Was { value: u32 range: Bounds.Range proved: Bounds.Range seen: u32 }
 
 /// A condition: a comparison of two values, or [Pir.Op.bits_and], [Pir.Op.bits_or] and [Pir.Op.complement] of others.
 export positional struct Ask { op: Pir.Op a: u32 b: u32 }
@@ -191,10 +191,26 @@ positional fn is_sum(op: Pir.Op) -> bool {
 positional fn set(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
   let known = &d.about.items[value] else { return }
   if known.range != range {
-    d.code.room.push(&l.changed, (value, known.range, known.seen))
+    d.code.room.push(&l.changed, Was(value, known.range, known.proved, known.seen))
     known.range = range
   }
   known.seen = l.changes
+}
+
+// Notes that [value] lies in [range] by what was made of it.
+positional fn bind(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
+  let known = &d.about.items[value] else { return }
+  let now = known.proved.meet(range)
+  if now == known.proved { return }
+  d.code.room.push(&l.changed, Was(value, known.range, known.proved, known.seen))
+  known.proved = now
+  wrap(l.changes += 1)
+}
+
+// Where a value lies by all that is known of it.
+positional fn within(known: Draft.Known) -> Bounds.Range {
+  let all = known.range.meet(known.proved)
+  return if all.is_empty() then known.range else all
 }
 
 // ---- Questions
@@ -252,12 +268,18 @@ positional fn reach(l: &Learned, d: &Draft.Draft, value: u32, far: i256) {
   d.code.room.push(&l.way, value)
 }
 
+/// Where [value] lies by all that is known of it, which proves an order and a difference, but not that it fits a type.
+export positional fn proved(l: &Learned, d: &Draft.Draft, value: u32) -> Bounds.Range {
+  let _ = l.range(&d, value)
+  return within(Draft.known(&d, value))
+}
+
 /// The most that is known of how much greater [b] is than [a]. In code that nothing reaches it is any number.
 export positional fn above(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256 {
   let x = term(&d, a)
   let y = term(&d, b)
-  let own = l.range(&d, a)
-  let other = l.range(&d, b)
+  let own = l.proved(&d, a)
+  let other = l.proved(&d, b)
   if own.is_empty() or other.is_empty() { return greatest(i256) }
   let far = sat(other.low - own.high)
   if x.of == nowhere or y.of == nowhere { return far }
@@ -322,8 +344,8 @@ positional fn between(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256 {
     let known = Draft.known(&d, at)
     for end in last[0..ends] {
       if end.of == at { best = max(best, sat(known.way + end.plus)) }
-      let there = Draft.known(&d, end.of).range
-      best = max(best, sat(sat(sat(known.way + there.low) - known.range.high) + end.plus))
+      let there = within(Draft.known(&d, end.of))
+      best = max(best, sat(sat(sat(known.way + there.low) - within(known).high) + end.plus))
     }
     if at == a and known.way > 0 { return greatest(i256) }
     for fact in l.facts.used() { if fact.low == at { l.reach(&d, fact.high, sat(known.way + fact.gap)) } }
@@ -420,8 +442,9 @@ export positional fn leave(l: &Learned, d: &Draft.Draft, to: Mark) -> Kept {
     let was = l.changed.pop() else { break }
     let known = &d.about.items[was.value] else { break }
     // The last of the changes comes first here, so that is the one that counts.
-    room.push(&l.kept_ranges, (was.value, known.range, known.seen))
+    room.push(&l.kept_ranges, Was(was.value, known.range, known.proved, known.seen))
     known.range = was.range
+    known.proved = was.proved
     known.seen = was.seen
   }
   kept.facts.count = sat(l.kept_facts.count - kept.facts.at)
@@ -439,6 +462,7 @@ export positional fn again(l: &Learned, d: &Draft.Draft, kept: Kept) {
   for k in 0..kept.ranges.count {
     let one = l.kept_ranges.get(wrap(kept.ranges.at + k)) else { break }
     l.meet(&d, one.value, one.range)
+    l.bind(&d, one.value, one.proved)
   }
   l.recall(&d, kept)
   wrap(l.changes += 1)
@@ -459,7 +483,10 @@ export positional fn either(l: &Learned, d: &Draft.Draft, a: Kept, b: Kept) {
     let one = l.kept_ranges.get(wrap(a.ranges.at + k)) else { break }
     for m in 0..b.ranges.count {
       let other = l.kept_ranges.get(wrap(b.ranges.at + m)) else { break }
-      if other.value == one.value { l.meet(&d, one.value, one.range.join(other.range)) }
+      if other.value == one.value {
+        l.meet(&d, one.value, one.range.join(other.range))
+        l.bind(&d, one.value, one.proved.join(other.proved))
+      }
     }
   }
   l.either_memory(&d, a, b)
@@ -533,7 +560,23 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
       now = if now.low > 0 then Bounds.between(1, greatest(i256)) else Bounds.between(least(i256), -1)
       at = first
     } else {
+      l.pass(&d, at, now)
       return
+    }
+  }
+}
+
+// Notes that what [value] was made from is no less than its least number where it lies above it, and no more than its
+// greatest where it lies below: `n & 7` is no more than `n`, so where that is not 0 neither is `n`.
+positional fn pass(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
+  for nth in 0..2 {
+    if let up = beside(&d, value, nth, true) {
+      let to = term(&d, up.of)
+      l.bind(&d, to.of, Bounds.between(sat(sat(range.low + up.plus) - to.plus), greatest(i256)))
+    }
+    if let down = beside(&d, value, nth, false) {
+      let to = term(&d, down.of)
+      l.bind(&d, to.of, Bounds.between(least(i256), sat(sat(range.high - down.plus) - to.plus)))
     }
   }
 }
