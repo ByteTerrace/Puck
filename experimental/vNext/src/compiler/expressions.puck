@@ -874,6 +874,39 @@ positional fn clamped(c: &Checking.Checking, node: u32, want: Checking.Want) -> 
   return Numbers.limited(&c, value, low, high, node)
 }
 
+// Whether nothing in [node] says a type: a choice between such numbers has one only from the place around it.
+positional fn is_untyped(c: &Checking.Checking, node: u32) -> bool {
+  let found = typed_part(&c, node) else true
+  return not found
+}
+
+positional fn typed_part(c: &Checking.Checking, node: u32) -> bool? depth Checking.most_nested bound Views.most {
+  let kind = c.kind(node)
+  if kind == .Number {
+    let text = c.word(node, 0)
+    return number_end(text) < length(text)
+  }
+  if kind == .Name {
+    let what = c.meaning(c.name(c.word(node, 0)))
+    return what.means != .constant or not Numbers.is_bare(constant(&c, what.at))
+  }
+  let name: [u8] = if kind == .Invoke and c.kind(c.part(node, 0)) == .Name then c.word(node, 0) else ""
+  if name == "min" or name == "max" or name == "clamp" or name == "abs" {
+    let all = c.part(node, 1)
+    for nth in 0..c.count(all) {
+      let is_typed = typed_part(&c, c.part(c.part(all, nth), 0)) else true
+      if is_typed { return true }
+    }
+    return false
+  }
+  if kind != .Group and kind != .Unary and kind != .Binary and kind != .Conditional { return true }
+  for nth in (if kind == .Conditional then 1 else 0)..c.count(node) {
+    let is_typed = typed_part(&c, c.part(node, nth)) else true
+    if is_typed { return true }
+  }
+  return false
+}
+
 positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, node: u32) -> Checking.Found {
   let inner = ungrouped(&c, first)
   if c.kind(inner) == .Binary {
@@ -882,7 +915,7 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
     let own = Checking.Want(type = want.type, kind = want.kind)
     let one = expression(&c, c.part(inner, 0), own)
     let two = expression(&c, c.part(inner, 1), beside(own, one))
-    if Numbers.is_bare(one) and Numbers.is_bare(two) { return never(&c, "`sat` of numbers without a type", node) }
+    if is_untyped(&c, inner) { return never(&c, "`sat` of numbers without a type", node) }
     return operated(&c, op, one, two, Checking.Want(type = want.type, kind = want.kind, mode = .saturate), inner)
   }
   if c.kind(inner) == .Invoke {
