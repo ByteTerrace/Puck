@@ -54,6 +54,7 @@ is. Another is a part of one: each of its paragraphs has to read as module items
 | `moved.puck` | a write whose right side changes the index that it goes to | behaviour, facts about places |
 | `words.puck` | the words of a language and what each is, looked up in a table | texts in a table, the lookup of a text |
 | `spellings.puck` | the spellings of instructions, a row for each | `positional struct` in tables, state, a shader and another module |
+| `pinned.puck` | the hash of a file beside one that was pinned, of any length | `==` between an array and a view |
 | `given.puck` | constants worked out from a table and a block, and a missing answer beside a value | constants, behaviour, optional values |
 | `until.puck` | a cast of four pulses that a stagger ends at once, and one that its own time ends | `until` in scripts, with a condition and with a time |
 | `hall.puck` | eight duels at a time, each in a world of its own that ends with its answer | `new` in a port, an exported script |

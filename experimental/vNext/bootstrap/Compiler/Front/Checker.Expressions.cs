@@ -2216,10 +2216,13 @@ public sealed partial class Checker {
         if (a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
-        if (Lies(a) && cmp is (Cmp.Eq or Cmp.Ne)) {
+        // Beside an array or a view of fixed length, a view whose length is known only when the code runs is asked for that first.
+        Range? Many(Expr e) => Entire(e) is { Count: { } n } ? Range.Exactly(n) : e.Type is Ty.View { One: false } v ? (LengthOf(e) is Read r ? ReadPlace(r.Place) : LengthOf(e))?.Range ?? v.Lengths : null;
+        var opens = where != Where.Shader && (Entire(a) ?? Entire(b)) is not null && Many(a) is { } many && Many(b) is { } others && (many != others || Entire(a) is null);
+        if (!opens && Lies(a) && cmp is (Cmp.Eq or Cmp.Ne)) {
             return Alike(cmp == Cmp.Eq, a, b, s);
         }
-        if (a.Type is Ty.View { One: false } && b.Type is Ty.View { One: false } && cmp is Cmp.Eq or Cmp.Ne && where != Where.Shader) {
+        if ((opens || a.Type is Ty.View { One: false } && b.Type is Ty.View { One: false }) && cmp is Cmp.Eq or Cmp.Ne && where != Where.Shader) {
             return SameViews(cmp == Cmp.Eq, a, b, s);
         }
         if (a.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && b.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && where != Where.Shader
