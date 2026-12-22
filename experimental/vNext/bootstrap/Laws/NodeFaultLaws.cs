@@ -193,7 +193,15 @@ public static unsafe partial class NodeLaws {
         return edit is var (path, from, to) ? Player.Replacing(path, from, to)(s) : s;
     }));
 
-    static readonly Lazy<Task<Player>> FaultPlayer = new(() => FaultPlayerWith("fault-player"));
+    static Task<Player>? faultPlayer;
+    static readonly Lock building = new();
+
+    /// <summary>The player that these laws share. One whose build ran out of memory beside other laws is built again, as the run gives such a law alone.</summary>
+    static Player FaultPlayer() {
+        Task<Player> made;
+        lock (building) made = faultPlayer is null or { IsFaulted: true } ? faultPlayer = FaultPlayerWith("fault-player") : faultPlayer;
+        return made.Result;
+    }
 
     /// <summary>
     /// Checks that a world with a fault in its code stops after its last completed tick, and that the other worlds of its node complete every tick, on one core and on eight. The
@@ -207,7 +215,7 @@ public static unsafe partial class NodeLaws {
         var unwaited = FaultPlayerWith("fault-unwaited", ("team.puck", "atomic_add(u32, address(inside), 0) != 0 unbounded", "atomic_add(u32, address(inside), 0) == 77 unbounded"));
 
         var group = Group.Of(FaultGroup);
-        var player = FaultPlayer.Value.Result;
+        var player = FaultPlayer();
         var good = PlayGroup(player, group, LastGoodTick, 1);
         Assert.Equal(0, good.Ran.Exit, $"exit code of a run without a fault:\n{good.Ran.Output}");
 
@@ -328,7 +336,7 @@ public static unsafe partial class NodeLaws {
             }
             return (null, ran);
         }
-        var player = FaultPlayer.Value.Result;
+        var player = FaultPlayer();
         var (wrong, live) = Recorded(store, player);
         if (wrong is not null) throw new LawFailure(wrong);
 

@@ -2108,8 +2108,8 @@ fn next_instant(node: &State) -> u64 {
   return next
 }
 
-// Runs the ticks of the count worlds of node.ticking, whose inputs are all sealed. None depends on another one until all have ended,
-// so they run side by side if together they take longer than it takes to wake the helpers.
+// Runs the ticks of the count worlds of node.ticking, whose inputs are all sealed. None depends on another one until all
+// have ended, so they run side by side if together they take longer than it takes to wake the helpers.
 fn run_instant(host: Host, node: &State, count: u32 in 0..=worlds_most) {
   let began = host.now_ns()
   let wide = count > 1 and node.took >= worth_waking

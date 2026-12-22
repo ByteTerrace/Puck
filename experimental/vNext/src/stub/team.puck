@@ -1,7 +1,7 @@
 /// Runs the steps of a loop on several threads (`spec/pir.md` §3.9, `spec/abi.md` §8), and the ticks of several worlds
 /// (`each`). The thread that comes to the loop works too, and one loop is worked on at a time: whoever comes to a loop
-/// meanwhile runs all of its steps alone, and so does a loop inside a loop. This module is `raw` because it calls mapped code and shares memory between
-/// threads.
+/// meanwhile runs all of its steps alone, and so does a loop inside a loop. This module is `raw` because it calls mapped
+/// code and shares memory between threads.
 raw module Team
 import Os
 import Cpu
@@ -120,8 +120,8 @@ fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
   return if event == nothing then to else u32(min(event / 32, to))
 }
 
-/// Runs `target` with `host`, `own` and each number below `count`, each on one of the threads, and returns once all have returned.
-/// They run in no protected call of their own.
+/// Runs `target` with `host`, `own` and each number below `count`, one after another on each of the threads, and returns
+/// once all have returned. They run in no protected call of their own.
 export fn each(count: u32, target: ptr, host: ptr, own: ptr) {
   let c = &Calls(address(calls))
   if Loop(address(loop)).helpers == 0 or count < 2 or atomic_exchange(u32, address(c.taken), 1) != 0 {
