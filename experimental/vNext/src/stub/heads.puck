@@ -10,135 +10,105 @@ import Root
 import Sha256
 import Texts
 
-/// Verification outcome for a channel head. Values below 100 are the numeric REL code of the refusal.
-export enum Verdict: u32 {
-  accepted = 0
-  /// Manifest or certificate parse/validation errors matching `Release.Refusal`.
-  form = 1 ended = 2 hash = 3 number = 4 channel = 5 unsorted = 6 platform = 7 parent = 8 byte = 9 scheme = 18 high = 19
-  range = 20 key = 21 worlds = 32
-  /// Signer certificate has wrong root key, is unauthorized for the channel, expired, or failed signature verification.
-  other_root = 11 no_signer = 12 expired = 13 unsigned = 14
-  /// Head does not descend from the installed manifest, is not newer, or targets a different channel.
-  unfollowed = 15 older = 16 other_channel = 31
-  /// Required object bytes failed SHA-256 verification or did not match the manifest size (PKM20).
-  damaged = 120
-  /// Channel did not supply a required object.
-  missing = 200
-  /// Local store could not read or store a required object; inspect `Cas.failure`.
-  store = 211
-  /// First-install manifest stub digest does not match the pinned launcher digest.
-  other_stub = 230
-  /// Head digest matches the manifest already installed.
-  known = 255
-}
+fn root_key() -> [u8] where length(result) == 97 { return view_from_pointer([u8], Root.point(), 97) }
 
 /// Writes the federation identifier (SHA-256 of the embedded root public key) to `to`.
-export fn federation(to: &[u8; 32]) { Sha256.hash(data = view_from_pointer([u8], Root.point(), 97), out = to) }
+export fn federation(to: &[u8; 32]) { Sha256.hash(data = root_key(), out = to) }
 
-/// Returns the manifest platform name for this OS: `"linux"` or `"win"`.
-export fn platform() -> [u8] {
-  if Os.platform() == .linux { return "linux" }
-  return "win"
+// Opens object name from the store or fetches it. Caller releases to.rest with Cas.drop.
+fn present(name: [u8; 32], most: u64, to: &Texts.Cursor) -> Release.Refusal {
+  let code = Http.open(name = name, most = most, to = &to)
+  return if code == .got then .none
+      else if code == .wrong or code == .large then .damaged
+      else if code == .store then .store
+      else .missing
 }
 
-// Opens object name from the store or fetches it from server. Caller releases to.rest with Cas.drop.
-fn present(root: ptr, server: [u8], name: [u8; 32], most: u64, to: &Texts.Cursor) -> Verdict {
-  let code = Http.open(server = server, root = root, name = name, most = most, to = &to)
-  if code == .got { return .accepted }
-  if code == .wrong or code == .large { return .damaged }
-  return if code == .store then .store else .missing
+fn check_signer(m: &Release.Manifest) -> Release.Refusal {
+  let text = stack(Texts.Cursor)
+  let fetched = present(name = m.signer, most = Http.text_most, to = &text)
+  if fetched != .none { return fetched }
+  let refused = check_certificate(text = text.rest, m = &m)
+  Cas.drop(file = text.rest)
+  return refused
 }
 
 // Verifies the signer certificate against Root.point() (REL11), channel (REL12), expiry (REL13), and both P-384
 // signatures (REL14).
-fn check_signer(root: ptr, server: [u8], m: &Release.Manifest) -> Verdict {
-  let text = stack(Texts.Cursor)
-  let fetched = present(root = root, server = server, name = m.signer, most = Http.text_most, to = &text)
-  if fetched != .accepted { return fetched }
+fn check_certificate(text: [u8], m: &Release.Manifest) -> Release.Refusal {
   let c = stack(Release.Certificate)
-  var refused = Verdict(u32(Release.certificate(text = text.rest, c = &c))) else .form
-  if refused == .accepted {
-    if c.root != view_from_pointer([u8], Root.point(), 97) {
-      refused = .other_root
-    } else if not Release.may_sign(c = &c, channel = m.channel) {
-      refused = .no_signer
-    } else if Os.unix_seconds() > c.not_after {
-      refused = .expired
-    } else if not P384.verify(message = c.signed, signature = c.signature, key = c.root)
-        or not P384.verify(message = m.signed, signature = m.signature, key = c.key) {
-      refused = .unsigned
-    }
-  }
-  Cas.drop(view = address(text.rest))
-  return refused
+  let refused = Release.certificate(text = text, c = &c)
+  return if refused != .none then refused
+      else if c.root != root_key() then .other_root
+      else if not Release.may_sign(c = &c, channel = m.channel) then .no_signer
+      else if Os.unix_seconds() > c.not_after then .expired
+      else if not P384.verify(message = c.signed, signature = c.signature, key = c.root)
+          or not P384.verify(message = m.signed, signature = m.signature, key = c.key) then .unsigned
+      else .none
 }
 
-/// Parses `head` into `m`, verifies its channel, signer, and lineage, and fetches all required objects into `root`. On
-/// first install (when `pinned` is non-empty), skips `sequence` and lineage checks (though a head matching `last` still
-/// returns `Verdict.known`) and requires `pinned` to match the manifest's stub digest for this platform.
+/// Parses `head` into `m`, verifies its channel, signer, and lineage, and fetches all required objects into the store.
+/// On first install (when `pinned` is non-empty), skips `sequence` and lineage checks (though a head matching `last`
+/// still returns `Release.Refusal.known`) and requires `pinned` to match the manifest's stub digest for this platform.
 export fn accept(
-  root: ptr,
-  server: [u8],
   channel: [u8],
   head: [u8],
   last: [u8; 32],
   sequence: u64,
   pinned: [u8],
   m: &Release.Manifest,
-) -> Verdict {
-  let refused = Release.manifest(text = head, platform = platform(), m = &m)
-  if refused != .none { return Verdict(u32(refused)) else .form }
+) -> Release.Refusal {
+  let refused = Release.manifest(text = head, m = &m)
+  if refused != .none { return refused }
   // Reject a validly signed head served for a different channel (REL31).
   if m.channel != channel { return .other_channel }
   let first = length(pinned) > 0
   // Check the pinned launcher digest before downloading any objects.
   if first and not (m.has_stub and pinned == m.stub[..]) { return .other_stub }
-  let signer = check_signer(root = root, server = server, m = &m)
-  if signer != .accepted { return signer }
+  let signer = check_signer(m = &m)
+  if signer != .none { return signer }
   let name = stack([u8; 32])
   Sha256.hash(data = head, out = name)
   if name == last { return .known }
   if not first {
     if m.sequence <= sequence { return .older }
-    if not follows(root = root, server = server, m = &m, last = last, sequence = sequence) { return .unfollowed }
+    if not follows(m = &m, last = last, sequence = sequence) { return .unfollowed }
   }
-  return closure(root = root, server = server, m = &m)
+  return closure(m = &m)
 }
 
 // Walks up to 65,536 parent links from m to last (REL15). Ancestor certificates are not rechecked because a valid
 // certificate at signing time may have expired since, and the signed head hash-commits the parent chain.
-fn follows(root: ptr, server: [u8], m: &Release.Manifest, last: [u8; 32], sequence: u64) -> bool {
+fn follows(m: &Release.Manifest, last: [u8; 32], sequence: u64) -> bool {
   let parent = stack([u8; 32])
-  for i in 0..32 { parent[i] = m.parent[i] }
+  parent = m.parent
   if m.sequence == sat(sequence + 1) { return parent == last }
   let text = stack(Texts.Cursor)
   let older = stack(Release.Manifest)
   for step in 0..65536 {
     if parent == last { return true }
-    if present(root = root, server = server, name = parent, most = Http.text_most, to = &text) != .accepted {
-      return false
-    }
-    let refused = Release.manifest(text = text.rest, platform = platform(), m = &older)
-    Cas.drop(view = address(text.rest))
+    if present(name = parent, most = Http.text_most, to = &text) != .none { return false }
+    let refused = Release.manifest(text = text.rest, m = &older)
+    Cas.drop(file = text.rest)
     if refused != .none or older.sequence <= sequence { return false }
-    for i in 0..32 { parent[i] = older.parent[i] }
+    parent = older.parent
   }
   return false
 }
 
 // Ensures every object listed in m for this platform is present, verified, and matches its declared byte size.
-fn closure(root: ptr, server: [u8], m: &Release.Manifest) -> Verdict {
+fn closure(m: &Release.Manifest) -> Release.Refusal {
   let r = stack(Texts.Cursor)
   r.rest = m.listed
   let name = stack([u8; 32])
   let got = stack(Texts.Cursor)
   while true bound 1048576 {
-    let size = Release.next_needed(r = &r, platform = platform(), hash = name) else { break }
-    let fetched = present(root = root, server = server, name = name, most = size, to = &got)
-    if fetched != .accepted { return fetched }
+    let size = Release.next_needed(r = &r, hash = name) else { return .none }
+    let fetched = present(name = name, most = size, to = &got)
+    if fetched != .none { return fetched }
     let whole = length(got.rest) == size
-    Cas.drop(view = address(got.rest))
+    Cas.drop(file = got.rest)
     if not whole { return .damaged }
   }
-  return .accepted
+  return .none
 }

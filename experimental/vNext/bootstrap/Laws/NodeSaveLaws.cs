@@ -136,11 +136,12 @@ public static unsafe partial class NodeLaws {
         readonly Digest[] from = new Digest[2];
         readonly ulong[] kept = new ulong[2];
         readonly bool[] lost = new bool[2];
-        // Last record accepted by the model and each copy's synced bytes. A failed flush can leave them different.
+        // Last record accepted by the model, and the synced bytes of each copy of the entry of each world: 0 and 1 for the first one,
+        // 2 and 3 for the second. A failed flush can leave the two copies of a world different.
         InstallRecord last = null!;
-        readonly byte[]?[] disk = new byte[]?[2];
+        readonly byte[]?[] disk = new byte[]?[4];
         // A failed flush may still persist. spoiling selects the next write or sync to refuse during cleanup.
-        readonly List<byte[]?>[] unflushed = [[], []];
+        readonly List<byte[]?>[] unflushed = [[], [], [], []];
         string spoiling = "";
         // Last attempted open per thread and save names still vulnerable to a power cut before directory sync.
         readonly Dictionary<int, string> opened = [];
@@ -150,7 +151,7 @@ public static unsafe partial class NodeLaws {
         // Threads whose most recent write has been synced.
         readonly HashSet<int> synced = [];
         readonly object gate = new();
-        string[] Files => InstallRecord.Files(store.Path);
+        string[] Files => [.. Of.SelectMany(o => new InstallRecord.World(o).Files(Root))];
         byte[]?[] Now => [.. Files.Select(InstallRecord.Bytes)];
         string Root => store.Path.Replace('\\', '/');
         bool Whole(Digest name) => store.Has(name) && Digest.Of(store.Get(name)) == name;
@@ -160,17 +161,17 @@ public static unsafe partial class NodeLaws {
         bool Stands(Digest checkpoint) => Whole(checkpoint) && Whole(Snapshot(checkpoint));
         HashSet<Digest> InStore() => [.. new[] { "objects", "saves" }.SelectMany(f => Directory.GetFiles(Directory.CreateDirectory(Path.Combine(store.Path, f)).FullName)).Select(f => Digest.Parse(Path.GetFileName(f), "LAW", "object"))];
         // Newer and older checkpoints and their snapshots, excluding known damage that still prevents resume.
-        IEnumerable<Digest> Named(InstallRecord record) => record.Worlds.SelectMany(l => new[] { l.Newer, l.Older }).Where(n => !n.IsZero && (!bad.Contains(n) || Stands(n))).SelectMany(n => new[] { n, Snapshot(n) });
-        // Expected install-record transition per spec/release.md §4; null if the world must stay unchanged.
+        IEnumerable<Digest> Named(IEnumerable<InstallRecord.World> worlds) => worlds.SelectMany(l => new[] { l.Newer, l.Older }).Where(n => !n.IsZero && (!bad.Contains(n) || Stands(n))).SelectMany(n => new[] { n, Snapshot(n) });
+        // Expected transition of an entry per spec/release.md §4; null if the world must stay unchanged.
         static InstallRecord.World? Next(InstallRecord.World line, Digest from, Digest name) =>
-            from == line.Newer ? line with { Newer = name, Older = from }
+            from == line.Newer ? line with { Number = line.Number + 1, Newer = name, Older = from }
             : from != line.Older ? null
-            : name == line.Newer ? line
-            : line with { Newer = name, Older = from, Aside = line.Newer };
+            : name == line.Newer ? line with { Number = line.Number + 1 }
+            : line with { Number = line.Number + 1, Newer = name, Older = from, Aside = line.Newer };
 
         // Possible copy states after a power cut; at least one copy must always be valid and durable.
         byte[]?[] MayHold(int copy) => Now[copy] is var now && (now is null ? disk[copy] is null : disk[copy] is { } d && now.AsSpan().SequenceEqual(d)) && unflushed[copy].Count == 0 ? [now] : [disk[copy], now, [], .. unflushed[copy]];
-        InstallRecord[] MayBe() => [.. MayHold(0).SelectMany(a => MayHold(1).Select(b => InstallRecord.Newest(a, b) ?? throw new LawFailure("a power cut now may leave no whole record")))];
+        InstallRecord.World[] MayBe() => [.. new[] { 0, 2 }.SelectMany(w => MayHold(w).SelectMany(a => MayHold(w + 1).Select(b => InstallRecord.World.Newest(a, b) ?? throw new LawFailure("a power cut now may leave no whole entry"))))];
 
         // Writes record into both copies directly, simulating another process or player action.
         void Lay(InstallRecord record) {
@@ -251,7 +252,7 @@ public static unsafe partial class NodeLaws {
 
         // Damage a checkpoint or, if no other named checkpoint shares it, its snapshot. Two worlds at rest can share one.
         void Damage(Digest checkpoint) {
-            var name = random.Next(2) == 0 || Named(last).Count(n => n == Snapshot(checkpoint)) > 1 ? checkpoint : Snapshot(checkpoint);
+            var name = random.Next(2) == 0 || Named(last.Worlds).Count(n => n == Snapshot(checkpoint)) > 1 ? checkpoint : Snapshot(checkpoint);
             if (random.Next(2) == 0) {
                 File.Delete(store.At(name));
             } else {
@@ -287,9 +288,9 @@ public static unsafe partial class NodeLaws {
                         var g = $"worlds[0]/generations[{h.Number("worlds[0]/current")}]";
                         var arena = new ReadOnlySpan<byte>((void*)h.In("worlds", h.Number($"{g}/memory")), (int)h.Number($"{g}/arena"));
                         var sibling = AtTick(0) with { Snapshot = store.Save(arena.ToArray()) };
-                        line[0] = new(Of[0], store.Save(sibling.Encode()), from[0]);
+                        line[0] = new(Of[0], store.Save(sibling.Encode()), from[0]) { Number = line[0].Number + 1 };
                         taken = true;
-                        Lay(last with { Number = last.Number + 1, Worlds = line.ToArray() });
+                        Lay(last with { Worlds = line.ToArray() });
                         Happened();
                     }
                 }
@@ -351,9 +352,10 @@ public static unsafe partial class NodeLaws {
                 step++;
                 var thread = Environment.CurrentManagedThreadId;
                 if (what is "create" or "over") opened[thread] = path;
-                // Associate writes, file syncs and root directory syncs with the last opened record copy, or -1 for neither.
-                var copy = what is "write" or "sync" || (what == "syncdir" && path == Root) ? Array.IndexOf([.. Files.Select(f => f.Replace('\\', '/'))], opened.GetValueOrDefault(thread)) : -1;
-                var changed = what == "sync" && copy >= 0 && InstallRecord.Read(Now[copy])?.Number > last.Number;
+                // Associate writes, file syncs and syncs of its directory with the last opened copy of an entry, or -1 for neither.
+                var copy = what is "write" or "sync" or "syncdir" ? Array.IndexOf([.. Files.Select(f => f.Replace('\\', '/'))], opened.GetValueOrDefault(thread)) : -1;
+                if (what == "syncdir" && copy >= 0 && !opened[thread].StartsWith(path + "/", StringComparison.Ordinal)) copy = -1;
+                var changed = what == "sync" && copy >= 0 && InstallRecord.World.Read(Now[copy])?.Number > last.Worlds[copy / 2].Number;
                 if (copy >= 0) { MayBe(); }
                 if (copy >= 0 && what == spoiling) {
                     spoiling = "";
@@ -378,7 +380,7 @@ public static unsafe partial class NodeLaws {
                     if (fate is "a change shown and not flushed" or "a change neither flushed nor spoiled") {
                         unflushed[copy].Add(Now[copy]);
                         (var shown, spoiling) = fate == "a change shown and not flushed" ? (true, "write") : (false, "sync");
-                        if (shown) { EndsWith(() => Kept(InstallRecord.Read(Now[copy])!)); }
+                        if (shown) { EndsWith(() => Kept(copy / 2, InstallRecord.World.Read(Now[copy])!)); }
                         return 1;
                     }
                     if (fate is "a snapshot held" or "repair refused" or "a step refused") { return 1; }
@@ -418,7 +420,7 @@ public static unsafe partial class NodeLaws {
                     }
                 break;
                 case "syncdir" when path + "/" == objects: unsettled.Clear(); break;
-                case "syncdir" when copy >= 0 && InstallRecord.Read(disk[copy]) is { } next && next.Number > last.Number: Kept(next); break;
+                case "syncdir" when copy >= 0 && InstallRecord.World.Read(disk[copy]) is { } next && next.Number > last.Worlds[copy / 2].Number: Kept(copy / 2, next); break;
                 case "rename" when !synced.Contains(Environment.CurrentManagedThreadId):
                     throw new LawFailure("what is renamed into place is not on the disk yet");
                 case "rename" when to.StartsWith(objects, StringComparison.Ordinal):
@@ -432,20 +434,17 @@ public static unsafe partial class NodeLaws {
                 case "remove" when path.StartsWith(objects, StringComparison.Ordinal):
                     Assert.True(made.Remove(Name(path)), "removed an object not created by this run");
                     Assert.True(!made.Where(n => store.Has(n) && IsCheckpoint(n)).Any(n => Snapshot(n) == Name(path)), "snapshot removed before its referencing checkpoint");
-                    Assert.True(!MayBe().SelectMany(r => Named(r).Concat(r.Worlds.Select(l => l.Aside))).Contains(Name(path)), "removed an object still referenced by a current or power-cut-recoverable record");
+                    Assert.True(MayBe() is var may && !Named(may).Concat(may.Select(l => l.Aside)).Contains(Name(path)), "removed an object still referenced by a current or power-cut-recoverable entry");
                     break;
             }
         }
 
-        // Check a record accepted by the model, including a visible update whose flush failed.
-        void Kept(InstallRecord now) {
+        // Check an entry accepted by the model, including a visible update whose flush failed.
+        void Kept(int w, InstallRecord.World now) {
             var played = !h.OnTickThread;
-            var w = now.Worlds[0] != line[0] || (now.Worlds[1] == line[1] && now.Worlds[0].Newer != from[0]) ? 0 : 1;
             Assert.True(w != 0 || !taken, "node overwrote a sibling save made by another process");
-            var name = now.Worlds[w].Newer;
-            Assert.Equal(Next(line[w], from[w], name) ?? throw new LawFailure($"world {w} stays where it was, for the run did not go on from there"), now.Worlds[w], $"install record transition for world {w}");
-            Assert.Equal(line[1 - w], now.Worlds[1 - w], "other world's install record entry must remain unchanged");
-            Assert.Equal(last with { Number = last.Number + 1, Worlds = now.Worlds }, now, "install record header mismatch");
+            var name = now.Newer;
+            Assert.Equal(Next(line[w], from[w], name) ?? throw new LawFailure($"world {w} stays where it was, for the run did not go on from there"), now, $"transition of the entry of world {w}");
             var c = Checkpoint.Decode(store.Get(name));
             var snapshot = store.Get(c.Snapshot);
             var arena = PlaySnapshot.Arena(c, snapshot).ToArray();
@@ -453,7 +452,7 @@ public static unsafe partial class NodeLaws {
             Assert.Equal(c.State, StateHash.Compute(c.Of.World, c.Tick, Plan.Decode(store.Get(c.Plan)).SimPlan, arena), "snapshot arena state hash mismatch");
             Assert.Equal(played, snapshot.Length == arena.Length + PlaySnapshot.HeaderSize, "snapshot has the extra PlaySnapshot header size exactly for a background save");
             Assert.True(!unsettled.Overlaps([name, c.Snapshot]), "record references checkpoint or snapshot before directory sync");
-            var idle = Unnamed(made.Where(store.Has), last, now);
+            var idle = Unnamed(made.Where(store.Has), [.. last.Worlds, now]);
             Assert.True(idle <= left + (fate == "a snapshot held" ? 1 : 0) + (fate is "a quit in a save" or "quit during replacement" ? 2 : 0), $"{idle} unreferenced objects remain in store");
             var copied = held[w] is null ? h.Now : copying;
             held[w] = null;
@@ -463,8 +462,8 @@ public static unsafe partial class NodeLaws {
                 saves++;
             }
             Spent(w, since);
-            (line[w], from[w], kept[w]) = (now.Worlds[w], name, copied);
-            last = now;
+            (line[w], from[w], kept[w]) = (now, name, copied);
+            last = last with { Worlds = line.ToArray() };
         }
 
         // A save is overdue after 60 s plus 100 ms and any slow-write delay below.
@@ -479,9 +478,9 @@ public static unsafe partial class NodeLaws {
         }
 
         // Count unreferenced files by checkpoint or snapshot size alone.
-        int Unnamed(IEnumerable<Digest> objects, params InstallRecord[] by) {
+        int Unnamed(IEnumerable<Digest> objects, IEnumerable<InstallRecord.World> by) {
             var arena = (long)slice.Plan.ArenaSize;
-            return objects.Except(by.SelectMany(Named)).Count(n => new FileInfo(store.At(n)).Length is var b && (b == Checkpoint.Size || b == arena || b == arena + PlaySnapshot.HeaderSize));
+            return objects.Except(Named(by)).Count(n => new FileInfo(store.At(n)).Length is var b && (b == Checkpoint.Size || b == arena || b == arena + PlaySnapshot.HeaderSize));
         }
 
         void Judge(HashSet<Digest> before, Digest[] began) {
@@ -501,22 +500,22 @@ public static unsafe partial class NodeLaws {
             var may = MayBe();
             if (dead && fate == "a power cut") {
                 foreach (var name in unsettled) File.Delete(store.At(name));
-                for (var copy = 0; copy < 2; copy++) {
-                    var (was, now, at) = (disk[copy]!, Now[copy]!, random.Next(InstallRecord.Size));
+                for (var copy = 0; copy < 4; copy++) {
+                    var (was, now, at) = (disk[copy]!, Now[copy]!, random.Next(InstallRecord.World.Size));
                     File.WriteAllBytes(Files[copy], disk[copy] = random.Next(3) switch { 0 => was, 1 => now, _ => [.. now[..at], .. was[at..]] });
                 }
             } else if (!dead) {
                 Assert.Equal(last, InstallRecord.Of(store.Path), $"{told}on-disk install record mismatch");
                 // Clean completion must leave both copies identical so a single corruption cannot lose state.
-                Assert.True(MayLose || (Now[0] is { } one && one.AsSpan().SequenceEqual(Now[1])), $"{told}install record copies diverged");
+                Assert.True(MayLose || (Now is var now && now[0].AsSpan().SequenceEqual(now[1]) && now[2].AsSpan().SequenceEqual(now[3])), $"{told}the copies of an entry diverged");
             }
             bad.RemoveWhere(n => Whole(n) && (!IsCheckpoint(n) || Stands(n)));
             var after = InStore();
-            foreach (var name in after.Except(before).Except(bad).Concat(may.SelectMany(Named))) {
+            foreach (var name in after.Except(before).Except(bad).Concat(Named(may))) {
                 Assert.True(Whole(name), $"{told}new or referenced object {name} is missing or corrupt");
             }
             Assert.True(after.IsSupersetOf(before), $"{told}pre-existing store objects were deleted");
-            var unnamed = Unnamed(after.Except(before), InstallRecord.Of(store.Path));
+            var unnamed = Unnamed(after.Except(before), InstallRecord.Of(store.Path).Worlds);
             Assert.True(unnamed <= left, $"{told}{unnamed} unreferenced objects remain (limit {left})");
             foreach (var file in Directory.GetFiles(Path.Combine(store.Path, "tmp"))) {
                 Assert.True(dead || fate == "a step refused", $"{told}temporary file left behind: {file}");

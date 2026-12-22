@@ -63,6 +63,8 @@ x / a => x >> log(a) when power(a) and unsigned(x)
 x % a => x % -a when a < 0
 x % a => x & (a - 1) when power(a) and unsigned(x)
 x % a => x - x / a * a when a != 0 and bits(x) <= 64
+x % a == 0 => (x & (a - 1)) == 0 when once and power(a)
+x % a != 0 => (x & (a - 1)) != 0 when once and power(a)
 x - x / a * a != 0 => not x - x / a * a == 0 when once
 x - ((x / a) << b) == 0 => (x & (a - 1)) == 0 when once and a == 1 << b
 x - ((x / a) << b) != 0 => (x & (a - 1)) != 0 when once and a == 1 << b

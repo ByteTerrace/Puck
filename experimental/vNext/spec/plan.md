@@ -193,7 +193,7 @@ Its present section contains three zero `u32` words.
 ```
 str     family              world family ('slice'), or 'node'
 u32     rate                ticks per second, dividing 50,400 (PLN04)
-u32     arena size          a multiple of 4096 (spec/layout.md §6)
+u32     arena size          a multiple of 64 (spec/layout.md §6)
 u32     entry block         node plans: module instance exporting 'run' and workers; world plans: 0xFFFFFFFF (PLN03)
 u32     run ordinal         node plans: ordinal of 'run' in that image; world plans: 0xFFFFFFFF (PLN03)
 u32 n   code table          n mapped bindings (spec/image.md §4; acyclic, PLN06):

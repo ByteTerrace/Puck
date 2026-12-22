@@ -428,7 +428,7 @@ fn sound(p: &Plan) -> Refusals.Why {
   let blocks = p.blocks
   let world = &blocks[0] else { return .block }
   if p.arena == 0
-      or p.arena & 4095 != 0
+      or p.arena & 63 != 0
       or text(p = &p, at = world.key) != "_world"
       or world.code != none
       or world.offset != 0

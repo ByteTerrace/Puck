@@ -164,6 +164,8 @@ sealed partial class Flow {
     void Drop(Variable v, int? leaf = null) {
         Changed?.Add((v, leaf));
         End(p => p.Root == v || p.By.Any(b => b.Of.Root == v));
+        if (tellings.Any(t => t.Key == v || Names(t.Value.Condition))) tellings = new(tellings.Where(t => t.Key != v && !Names(t.Value.Condition)));
+        bool Names(Expr condition) => Escapes.Within(condition, e => e is Read or MemoryRead or Sampled && Checker.Named(e)?.Root == v);
         bool Is(Term t) => t.Root == v && (leaf is null || t.Leaf == leaf);
         foreach (var k in sums.Keys.Where(k => k.Names.Keys.Any(Is)).ToList()) {
             sums.Remove(k);

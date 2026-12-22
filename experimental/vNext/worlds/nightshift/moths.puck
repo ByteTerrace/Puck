@@ -58,10 +58,12 @@ fn seek(glow: [[u8 in 0..=Light.power; width]; height], p: fixed64x3, roll: u32)
 
 fn steer(own: &State, glow: [[u8 in 0..=Light.power; width]; height], seed: u32) -> bool {
   let placed = stack([SpatialGrid.CellEntry; count])
-  let cells = stack([SpatialGrid.Cell; count])
-  let used = SpatialGrid.rebuild(points = own.swarm[..], width = sight, placed = placed, cells = cells) else {
-    return false
-  }
+  let cells = SpatialGrid.rebuild(
+    points = own.swarm[..],
+    width = sight,
+    placed = placed,
+    cells = stack([SpatialGrid.Cell; count]),
+  ) else { return false }
   let next = stack([fixed64x3; count])
   let weights = Flocks.Weights(
     radius = 0.7,
@@ -83,7 +85,7 @@ fn steer(own: &State, glow: [[u8 in 0..=Light.power; width]; height], seed: u32)
       budget = 24,
       ordinal = own.turns + i,
       placed = placed,
-      cells = cells[0..used],
+      cells = cells,
       kept = kept,
       each = (j, _) {
         if j < count and n < kept {

@@ -18,8 +18,16 @@ sealed partial class Flow {
     /// <summary>Relations that a loop is tried with. Where two paths meet, one that follows on both is kept, though neither may say it in one word.</summary>
     public IReadOnlyList<(Term A, BigInteger More, Term B)> Asked { get; set; } = [];
 
+    /// <summary>
+    /// What a <c>let</c> tells of the condition that it was made under: its value lies in <c>True</c> where that held and in <c>False</c> where not. So of
+    /// <c>let c = if i &lt; n then s[i] else 0</c> a <c>c</c> that is not 0 tells that <c>i &lt; n</c>, until one of the names in the condition is written.
+    /// </summary>
+    Dictionary<Variable, (Expr Condition, Range True, Range False)> tellings = [];
+    public void Tells(Variable v, Expr condition, Range yes, Range no) => tellings = new(tellings) { [v] = (condition, yes, no) };
+    public (Expr Condition, Range True, Range False)? Told(Variable v) => tellings.TryGetValue(v, out var told) ? told : null;
+
     public Flow Clone() {
-        var f = new Flow { Dead = Dead };
+        var f = new Flow { Dead = Dead, tellings = tellings };
         f.InDoubt.UnionWith(InDoubt);
         foreach (var (k, v) in ranges) {
             f.ranges.Add(k, v);
@@ -98,6 +106,7 @@ sealed partial class Flow {
         (f.Gains, f.Changed) = (Either(a.Gains, b.Gains), a.Changed);
         f.sums = a.sums.Where(s => b.sums.ContainsKey(s.Key)).ToDictionary(s => s.Key, s => BigInteger.Max(s.Value, b.sums[s.Key]));
         f.places = new(a.places.Where(p => b.places.TryGetValue(p.Key, out var other) && other == p.Value));
+        f.tellings = a.tellings == b.tellings ? a.tellings : new(a.tellings.Where(t => b.tellings.TryGetValue(t.Key, out var other) && ReferenceEquals(other.Condition, t.Value.Condition)));
         return f;
     }
 }
@@ -686,6 +695,7 @@ public sealed partial class Checker {
             var each = s.Nodes.Zip(given.Members, (n, m) => Unwrapped(() => Fit(n, m.Type))).ToArray();
             return each.Any(e => e.Type.IsUnknown) ? UnknownValue : new Build(given, each);
         }
+        if (want is Ty.Record { Positional: true } row) return RecordValue(s, row);
         var target = want?.Pir is { IsVector: true } v ? v : null;
         want = Shared(want, s.Nodes);
         var element = want?.Pir is { } t && (t.IsVector || t.IsNumeric) ? new Ty.Plain(t.Element) : null;
@@ -1098,7 +1108,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         // Collect local and imported enums declaring this variant for the suggestion.
-        var could = module.Declarations.Keys.Select(k => (Text: k, Type: Own(k, s.Span))).Concat(doors.Every.SelectMany(i => i.Types.Select(t => (Text: $"{t}", Type: (Ty?)t))))
+        var could = module.Declarations.Keys.Select(k => (Text: k, Type: Own(k, s.Span))).Concat(doors.Shown.Select(t => (Text: $"{t}", Type: (Ty?)t)))
             .Where(x => x.Type is Ty.Enum of && of.Find(s.TextOf(name)) is not null).Select(x => x.Text).Distinct().ToList();
         return Bad("T037", s.Span, want is null or Ty.Plain { Type.IsNumeric: true } ? new($"Cannot infer enum type for `{s.Text}`") {
                 Help = want is not null ? "Use a value of the expected numeric type." : could.Count == 1 ? $"Qualify it as `{could[0]}{s.Text}`." : "Write the intended enum name before the dot.",
@@ -1812,8 +1822,9 @@ public sealed partial class Checker {
                 (l, r) = (r, l);  // Text takes its length from what stands on the other side.
                 cmp = cmp.Mirrored;
             }
-            // Two vectors are equal if every lane is, and differ if any lane does.
-            if (cmp is Cmp.Eq or Cmp.Ne && (Laned(l) || Laned(r))) return AskedOfLanes(s, cmp == Cmp.Eq ? "all" : "any", s, cmp == Cmp.Eq);
+            // Two vectors are equal if every lane is, and differ if any lane does. A tuple beside a struct is no vector.
+            bool Row(Syntax tuple, Syntax beside) => tuple is { Kind: SyntaxKind.Group, Nodes.Count: > 1 } && Unwrapped(() => Own(beside)) is Ty.Record;
+            if (cmp is Cmp.Eq or Cmp.Ne && (Laned(l) || Laned(r)) && !Row(l, r) && !Row(r, l)) return AskedOfLanes(s, cmp == Cmp.Eq ? "all" : "any", s, cmp == Cmp.Eq);
             if (where != Where.Shader && (KeptIn(l) ?? KeptIn(r)) is { InPlace: true } array) {
                 var other = IsNone(l) ? r : l;
                 return cmp is not (Cmp.Eq or Cmp.Ne) || !IsNone(l) && !IsNone(r) ? Bad("T011", s.Span, new($"Cannot compare `{array}` whole") {
@@ -2214,10 +2225,13 @@ public sealed partial class Checker {
         if (a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
-        if (Lies(a) && cmp is (Cmp.Eq or Cmp.Ne)) {
+        // Beside an array or a view of fixed length, a view whose length is known only when the code runs is asked for that first.
+        Range? Many(Expr e) => Entire(e) is { Count: { } n } ? Range.Exactly(n) : e.Type is Ty.View { One: false } v ? (LengthOf(e) is Read r ? ReadPlace(r.Place) : LengthOf(e))?.Range ?? v.Lengths : null;
+        var opens = where != Where.Shader && (Entire(a) ?? Entire(b)) is not null && Many(a) is { } many && Many(b) is { } others && (many != others || Entire(a) is null);
+        if (!opens && Lies(a) && cmp is (Cmp.Eq or Cmp.Ne)) {
             return Alike(cmp == Cmp.Eq, a, b, s);
         }
-        if (a.Type is Ty.View { One: false } && b.Type is Ty.View { One: false } && cmp is Cmp.Eq or Cmp.Ne && where != Where.Shader) {
+        if ((opens || a.Type is Ty.View { One: false } && b.Type is Ty.View { One: false }) && cmp is Cmp.Eq or Cmp.Ne && where != Where.Shader) {
             return SameViews(cmp == Cmp.Eq, a, b, s);
         }
         if (a.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && b.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && where != Where.Shader
@@ -2963,6 +2977,9 @@ public sealed partial class Checker {
             case Apply { Op: UnaryOp.Not } n:
                 Narrow(n.A, !truth);
                 break;
+            case Read { Place: var p } when p.Type == Ty.Bool && IsWhole(p):
+                Tell(p.Root, Range.Exactly(truth ? 1 : 0));
+                break;
             case Sequence q:  // What runs first leaves the value as it is.
                 Narrow(q.Then, truth);
                 break;
@@ -3037,6 +3054,7 @@ public sealed partial class Checker {
         }
         if (Named(e) is { } p) {
             flow.Know(p, flow.Of(p).Meet(r));
+            if (IsWhole(p)) Tell(p.Root, flow.Of(p));
             // What is learned of a `let` that cannot change is learned of what it was made from, where that cannot have changed either or has not:
             // a store to the number that it was read from ends what is known of the two.
             if (IsWhole(p) && derived.TryGetValue(p.Root, out var made) && depth < MostDerived
@@ -3062,6 +3080,17 @@ public sealed partial class Checker {
             if (r.Low > a.Range.Low - b.Range.High) flow.Learn(y, more - plus + r.Low, x);
         }
     }
+
+    /// <summary>A `let` that is now known to lie in <paramref name="known"/> tells which way the condition went that it was made under.</summary>
+    void Tell(Variable v, Range known) {
+        if (telling == MostDerived || flow.Told(v) is not var (condition, yes, no) || known.IsEmpty) return;
+        telling++;
+        if (known.Meet(no).IsEmpty) Narrow(condition, true);
+        else if (known.Meet(yes).IsEmpty) Narrow(condition, false);
+        telling--;
+    }
+    /// <summary>How many conditions tell of each other at this point.</summary>
+    int telling;
 
     /// <summary>Records that a divisor producing a nonzero remainder has magnitude at least 2.</summary>
     void Nonzero(Expr d) {

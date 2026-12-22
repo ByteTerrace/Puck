@@ -5,6 +5,7 @@ import Os
 import Bytes
 import Cas
 import Texts
+import Views
 
 /// Request outcome. Values `>= 100` match the HTTP status code returned by the server, or `other` (999) for an unlisted
 /// code.
@@ -26,85 +27,107 @@ export enum Code: u32 {
   other = 999
 }
 
-struct Response { status: u32 length: u64 sized: bool coded: bool }
+// The address of the channel's server.
+cell channel_server
 
-// Per-request silence timeout (10 s). Each received byte credits back time at 4 KiB/s up to silence so stalled servers
+/// Takes `at`, a NUL-terminated `"a.b.c.d:port"`, as the address of the channel's server. With an empty one, or null as
+/// at the start, nothing is fetched.
+export fn set_server(at: ptr) { store(ptr, address(channel_server), at) }
+
+/// Returns the address of the channel's server, or an empty text.
+export fn server() -> [u8] { return Bytes.borrow_c_string(p = load(ptr, address(channel_server))) }
+
+// Budget of silence for one request (10 s). Each received byte credits back time at 4 KiB/s up to it, so stalled servers
 // abort quickly while steady downloads continue.
 const silence: u64 = 10000000000
 
-// Buffered TCP connection state; filled/at index buffer, patience tracks remaining timeout budget.
-struct Connection { socket: u64 filled: u64 at: u64 patience: Os.Patience buffer: [u8; 16384] }
+// Buffered TCP connection state; filled/at index buffer, patience is what is left of the silence in nanoseconds, and
+// length is that of the body.
+struct Connection { socket: u64 filled: u64 at: u64 patience: u64 length: u64 buffer: [u8; 16384] }
 
-fn host(w: &Texts.Writer, server: [u8]) {
-  Texts.write(w = &w, text = " HTTP/1.1\r\nHost: ")
-  Texts.write(w = &w, text = server)
-  Texts.write(w = &w, text = "\r\n")
+// Waits until the socket can send, or else until something has come. Returns false on failure, on quit, or when the
+// patience is over. Polls in <=50 ms slices so quit is noticed promptly, and charges at most 100 ms for each, so that
+// process suspension does not consume the whole budget.
+fn ready(c: &Connection, sends: bool) -> bool {
+  while c.patience > 0 and load(u32, Os.quit_cell()) == 0 bound 4294967295 {
+    let from = Os.now_ns()
+    let slice = min(c.patience / 1000000 + 1, 50)
+    let come = Os.poll(s = c.socket, sends = sends, milliseconds = slice) else { return false }
+    c.patience = sat(c.patience - min(wrap(Os.now_ns() - from), 100000000))
+    if come { return true }
+  }
+  return false
 }
 
-fn request(c: &Connection, server: [u8], w: &Texts.Writer) -> bool {
-  let to = stack(Endpoint)
-  if not endpoint(server = server, to = &to) { return false }
-  Texts.write(w = &w, text = "\r\n")
-  let all = Texts.written(w = &w) else { return false }
-  c.patience.left = silence
-  let s = Os.connect_tcp(ipv4 = to.ipv4, port = to.port, patience = &c.patience)
-  if s == 0 { return false }
-  if not Os.send_all(s = s, bytes = all, patience = &c.patience) {
-    Os.close_socket(s = s)
-    return false
+fn connect(c: &Connection, to: Endpoint) -> bool {
+  // sockaddr_in: AF_INET, then the port and the address with their high bytes first.
+  let place = stack(16)
+  store(u16, place, 2)
+  store(u16, place + 2, bswap(u16(to.port)))
+  store(u32, place + 4, bswap(to.ipv4))
+  c.socket = Os.open_socket()
+  if c.socket == 0 { return false }
+  if Os.connect(s = c.socket, to = place)
+      or (Os.unfinished() and ready(c = &c, sends = true) and Os.connected(s = c.socket)) {
+    return true
   }
-  c.socket = s
-  c.filled = 0
-  c.at = 0
+  Os.close_socket(s = c.socket)
+  return false
+}
+
+fn send(c: &Connection, bytes: [u8]) -> bool {
+  var rest = bytes
+  while length(rest) > 0 bound 4294967295 {
+    let done = Os.send(s = c.socket, bytes = rest)
+    if done > 0 {
+      rest = rest[done..] else { return false }
+    } else if done == 0 or not Os.unfinished() or not ready(c = &c, sends = true) {
+      return false
+    }
+  }
   return true
 }
 
-fn ask(c: &Connection, server: [u8], name: [u8; 32]) -> bool {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 4096])
-  Texts.write(w = &w, text = "GET /o/")
-  Texts.write_hex(w = &w, bytes = name)
-  host(w = &w, server = server)
-  return request(c = &c, server = server, w = &w)
+// Completes and sends the request whose first words `w` holds, with If-None-Match for a `known` digest, and reads the
+// head of the answer. After Code.got the body follows, and the caller closes the socket.
+fn request(c: &Connection, w: &Texts.Writer, known: [u8]) -> Code {
+  let from = server()
+  let to = endpoint(server = from) else { return .unsent }
+  Texts.write(w = &w, text = " HTTP/1.1\r\nHost: ")
+  Texts.write(w = &w, text = from)
+  if length(known) != 0 {
+    Texts.write(w = &w, text = "\r\nIf-None-Match: \"")
+    Texts.write_hex(w = &w, bytes = known)
+    Texts.write(w = &w, text = "\"")
+  }
+  Texts.write(w = &w, text = "\r\n\r\n")
+  let all = Texts.written(w = &w) else { return .unsent }
+  c.patience = silence
+  c.filled = 0
+  if not connect(c = &c, to = to) { return .unsent }
+  let code = if send(c = &c, bytes = all) then response(c = &c) else .unsent
+  if code != .got { Os.close_socket(s = c.socket) }
+  return code
 }
 
 fn more(c: &Connection) -> bool {
-  let filled = c.filled
-  let room = c.buffer[filled..] else { return false }
-  if length(room) == 0 { return false }
-  let got = Os.receive(s = c.socket, to = &room, patience = &c.patience)
-  if got == 0 { return false }
-  c.patience.left = min(sat(c.patience.left + min(got, 16384) * 1000000000 / 4096), silence)
-  c.filled = filled + min(got, length(room))
+  let room = c.buffer[c.filled..] else { return false }
+  if length(room) == 0 or not ready(c = &c, sends = false) { return false }
+  let got = Os.receive(s = c.socket, to = &room)
+  if got <= 0 { return false }
+  c.patience = min(sat(c.patience + u64(min(got, 16384)) * 1000000000 / 4096), silence)
+  c.filled = min(sat(c.filled + u64(got)), length(c.buffer))
   return true
 }
-
-fn whole(data: [u8]) -> [u8]? {
-  for i in 3..length(data) {
-    if data[i - 3] == '\r' and data[i - 2] == '\n' and data[i - 1] == '\r' and data[i] == '\n' { return data[0..i + 1] }
-  }
-  return none
-}
-
-fn lower(c: u8) -> u8 { return if c >= 'A' and c <= 'Z' then c + ('a' - 'A') else c }
 
 // Case-insensitive ASCII comparison for HTTP header names; name must be lowercase ASCII.
 fn named(text: [u8], name: [u8]) -> bool {
   if length(text) != length(name) { return false }
   for i in 0..length(text) {
-    if lower(c = text[i]) != name[i] { return false }
+    let c = text[i]
+    if (if c >= 'A' and c <= 'Z' then c + ('a' - 'A') else c) != name[i] { return false }
   }
   return true
-}
-
-// Parses an unsigned decimal integer at the cursor (up to 20 digits, as `Texts.parse_u64`).
-fn digits(r: &Texts.Cursor) -> u64? {
-  let text = r.rest
-  var n: u64 = 0
-  while n < min(length(text), 20) and text[n] >= '0' and text[n] <= '9' bound 20 { n += 1 }
-  let value = Texts.parse_u64(text = text[0..n]) else { return none }
-  r.rest = text[n..]
-  return value
 }
 
 fn trimmed(text: [u8]) -> [u8] {
@@ -114,57 +137,52 @@ fn trimmed(text: [u8]) -> [u8] {
   return rest
 }
 
-fn parse(data: [u8], to: &Response) -> Code {
+// Reads the head of an answer. Returns Code.got for HTTP 200 and sets the length of the body, or the status/error code.
+fn parse(head: [u8], body: &[u64; 1]) -> Code {
   let r = stack(Texts.Cursor)
-  r.rest = data
+  r.rest = head
   // Status line: "HTTP/1.1 <3-digit code>..." followed by space or CR.
   if not Texts.consume_prefix(r = &r, prefix = "HTTP/1.1 ") { return .no_status }
-  let s = r.rest
-  if length(s) < 5 { return .no_status }
-  let a = s[0]
-  let b = s[1]
-  let d = s[2]
-  if a < '1' or a > '5' or b < '0' or b > '9' or d < '0' or d > '9' or (s[3] != ' ' and s[3] != '\r') {
-    return .no_status
-  }
-  to.status = u32(a - '0') * 100 + u32(b - '0') * 10 + u32(d - '0')
-  let reason = Texts.read_until(r = &r, delimiter = '\n') else { return .no_status }
+  let digits = Texts.read_bytes(r = &r, count = 3) else { return .no_status }
+  let status = Texts.parse_u64(text = digits) else { return .no_status }
+  let end = Texts.read_bytes(r = &r, count = 1) else { return .no_status }
+  if status > 599 or (end != " " and end != "\r") { return .no_status }
+  let _ = Texts.read_until(r = &r, delimiter = '\n') else { return .no_status }
+  var sized = false
+  var coded = false
   while length(r.rest) > 2 bound 8192 {
     let field = stack(Texts.Cursor)
     field.rest = Texts.read_until(r = &r, delimiter = '\r') else { return .no_header }
     let name = Texts.read_until(r = &field, delimiter = ':') else { return .no_header }
     if length(name) == 0 { return .no_header }
-    let value = trimmed(text = field.rest)
     if named(text = name, name = "content-length") {
-      let n = stack(Texts.Cursor)
-      n.rest = value
-      let count = digits(r = &n) else { return .no_length }
-      if length(n.rest) != 0 { return .no_length }
-      to.length = count
-      to.sized = true
+      body[0] = Texts.parse_u64(text = trimmed(text = field.rest)) else { return .no_length }
+      sized = true
     }
-    if named(text = name, name = "transfer-encoding") { to.coded = true }
-    let rest = r.rest
-    r.rest = rest[1..] else { return .no_header }
+    if named(text = name, name = "transfer-encoding") { coded = true }
+    let _ = Texts.read_bytes(r = &r, count = 1) else { return .no_header }
   }
-  let bodiless = to.status == 204 or to.status == 304 or to.status < 200
-  if not bodiless and (to.coded or not to.sized) { return .no_length }
-  if to.status == 200 { return .got }
-  return Code(to.status) else .other
+  let bodiless = status == 204 or status == 304 or status < 200
+  if not bodiless and (coded or not sized) { return .no_length }
+  if status == 200 { return .got }
+  return Code(status) else .other
 }
 
-// Reads and parses the response header (max 8 KiB). Returns Code.got for HTTP 200 or the status/error code.
-fn response(c: &Connection, to: &Response) -> Code {
+// Reads the head of the answer (max 8 KiB).
+fn response(c: &Connection) -> Code {
   for turn in 0..16384 {
     let come = c.buffer[0..min(c.filled, 16384)]
-    let data = whole(data = come) else {
-      if length(come) >= 8192 { return .long_head }
-      if not more(c = &c) { return .ended }
-      continue
+    for i in 4..=length(come) {
+      if come[i - 4..i] != "\r\n\r\n" { continue }
+      if i > 8192 { return .long_head }
+      let body = stack([u64; 1])
+      let code = parse(head = come[0..i], body = body)
+      c.at = i
+      c.length = body[0]
+      return code
     }
-    if length(data) > 8192 { return .long_head }
-    c.at = length(data)
-    return parse(data = data, to = &to)
+    if length(come) >= 8192 { return .long_head }
+    if not more(c = &c) { return .ended }
   }
   return .ended
 }
@@ -182,9 +200,42 @@ fn next(c: &Connection, most: u64) -> [u8]? {
   return part
 }
 
-fn store_body(c: &Connection, count: u64, most: u64, w: &Cas.Writer) -> Code {
-  if count > most { return .large }
-  var left = count
+/// Maximum object download size in bytes (`2^32 - 1`).
+export const object_most: u64 = 0xFFFFFFFF
+
+/// Maximum manifest or certificate size in bytes (1 MiB).
+export const text_most: u64 = 1048576
+
+/// Downloads object `name` from the server into the store, verifying its SHA-256 content digest before storing. Rejects
+/// responses larger than `most` bytes before writing body bytes to disk.
+export fn object(name: [u8; 32], most: u64) -> Code {
+  if most > object_most { return .large }
+  let w = stack(Cas.Writer)
+  if not Cas.begin(w = &w) { return .store }
+  let code = download(name = name, most = most, w = &w)
+  if code != .got {
+    Cas.abandon(w = &w)
+    return code
+  }
+  return told(kept = Cas.finish(w = &w, name = name))
+}
+
+fn download(name: [u8; 32], most: u64, w: &Cas.Writer) -> Code {
+  let line = stack(Texts.Writer)
+  line.to = stack([u8; 4096])
+  Texts.write(w = &line, text = "GET /o/")
+  Texts.write_hex(w = &line, bytes = name)
+  let c = stack(Connection)
+  let code = request(c = &c, w = &line, known = "")
+  if code != .got { return code }
+  let stored = store_body(c = &c, most = most, w = &w)
+  Os.close_socket(s = c.socket)
+  return stored
+}
+
+fn store_body(c: &Connection, most: u64, w: &Cas.Writer) -> Code {
+  var left = c.length
+  if left > most { return .large }
   while left > 0 bound 4294967295 {
     let part = next(c = &c, most = left) else { return .ended }
     if not Cas.part(w = &w, bytes = part) { return .store }
@@ -193,140 +244,89 @@ fn store_body(c: &Connection, count: u64, most: u64, w: &Cas.Writer) -> Code {
   return .got
 }
 
+/// Fetches the `channel` head from the server into `room`, setting `head.rest` to the received slice. Sends
+/// If-None-Match with lowercase hex `known` when `known` is non-empty, and returns `Code.unchanged` on HTTP 304.
+export fn head_of(channel: [u8], known: [u8], room: &[u8], head: &Texts.Cursor) -> Code {
+  let line = stack(Texts.Writer)
+  line.to = stack([u8; 4096])
+  Texts.write(w = &line, text = "GET /c/")
+  Texts.write(w = &line, text = channel)
+  Texts.write(w = &line, text = "/head")
+  let c = stack(Connection)
+  let code = request(c = &c, w = &line, known = known)
+  if code != .got { return code }
+  let body = read_body(c = &c, to = &room)
+  Os.close_socket(s = c.socket)
+  if body == .got { head.rest = room[0..min(c.length, length(room))] }
+  return body
+}
+
 fn read_body(c: &Connection, to: &[u8]) -> Code {
-  var rest = &to
+  var rest = &to[0..c.length] else { return .large }
   while length(rest) > 0 bound 4294967295 {
     let part = next(c = &c, most = length(rest)) else { return .ended }
     if length(part) > length(rest) { return .ended }
-    for i in 0..length(part) { rest[i] = part[i] }
+    Views.copy(to = rest, from = part)
     rest = rest[length(part)..]
   }
   return .got
 }
 
-/// Maximum object download size in bytes (`2^32 - 1`).
-export const object_most: u64 = 0xFFFFFFFF
-
-/// Maximum manifest or certificate size in bytes (1 MiB).
-export const text_most: u64 = 1048576
-
-/// Downloads object `name` from `server` into `root`, verifying its SHA-256 content digest before storing. Rejects
-/// responses larger than `most` bytes before writing body bytes to disk.
-export fn object(server: [u8], root: ptr, name: [u8; 32], most: u64) -> Code {
-  if most > object_most { return .large }
-  let w = stack(Cas.Writer)
-  if not Cas.begin(root = root, w = &w) { return .store }
-  let code = download(server = server, name = name, most = most, w = &w)
-  if code != .got {
-    Cas.abandon(w = &w)
-    return code
-  }
-  return told(kept = Cas.finish(w = &w, root = root, name = name))
-}
-
-fn download(server: [u8], name: [u8; 32], most: u64, w: &Cas.Writer) -> Code {
-  let c = stack(Connection)
-  if not ask(c = &c, server = server, name = name) { return .unsent }
-  let info = stack(Response)
-  var code = response(c = &c, to = &info)
-  if code == .got { code = store_body(c = &c, count = info.length, most = most, w = &w) }
-  Os.close_socket(s = c.socket)
-  return code
-}
-
-/// Fetches the `channel` head from `server` into `room`, setting `head.rest` to the received slice. Sends If-None-Match
-/// with lowercase hex `known` when `known` is non-empty, and returns `Code.unchanged` on HTTP 304.
-export fn head_of(server: [u8], channel: [u8], known: [u8], room: &[u8], head: &Texts.Cursor) -> Code {
-  let w = stack(Texts.Writer)
-  w.to = stack([u8; 4096])
-  Texts.write(w = &w, text = "GET /c/")
-  Texts.write(w = &w, text = channel)
-  Texts.write(w = &w, text = "/head")
-  host(w = &w, server = server)
-  if length(known) != 0 {
-    Texts.write(w = &w, text = "If-None-Match: \"")
-    Texts.write_hex(w = &w, bytes = known)
-    Texts.write(w = &w, text = "\"\r\n")
-  }
-  let c = stack(Connection)
-  if not request(c = &c, server = server, w = &w) { return .unsent }
-  let info = stack(Response)
-  var code = response(c = &c, to = &info)
-  if code == .got {
-    let n = info.length
-    if n <= length(room) {
-      let body = room[0..n]
-      code = read_body(c = &c, to = &body)
-      head.rest = body
-    } else {
-      code = .large
-    }
-  }
-  Os.close_socket(s = c.socket)
-  return code
-}
-
-/// Opens verified object `name` from `root`, fetching it from `server` first if it is absent or corrupt and `server` is
-/// non-empty. Returns `Code.large` if the object exceeds `most` bytes. Call `Cas.drop` on `to.rest` when done.
-export fn open(server: [u8], root: ptr, name: [u8; 32], most: u64, to: &Texts.Cursor) -> Code {
-  let held = opened(root = root, name = name, to = &to)
+/// Opens verified object `name` from the store, fetching it first if it is absent or corrupt and there is a `server`.
+/// Returns `Code.large` if the object exceeds `most` bytes. Call `Cas.drop` on `to.rest` when done.
+export fn open(name: [u8; 32], most: u64, to: &Texts.Cursor) -> Code {
+  let held = opened(name = name, to = &to)
   if held == .got {
     if length(to.rest) <= most { return .got }
-    Cas.drop(view = address(to.rest))
+    Cas.drop(file = to.rest)
     return .large
   }
-  if held == .store or length(server) == 0 { return held }
-  let code = object(server = server, root = root, name = name, most = most)
+  if held == .store or length(server()) == 0 { return held }
+  let code = object(name = name, most = most)
   if code == .absent and held == .wrong { return .wrong }
   if code != .got { return code }
-  return if opened(root = root, name = name, to = &to) == .got then .got else .store
+  return if opened(name = name, to = &to) == .got then .got else .store
 }
 
 fn told(kept: Cas.Result) -> Code {
-  match kept {
-    good { return .got }
-    absent { return .absent }
-    wrong { return .wrong }
-    refused, cut { return .store }
+  return match kept {
+    good { .got }
+    absent { .absent }
+    wrong { .wrong }
+    refused, cut { .store }
   }
 }
 
-fn opened(root: ptr, name: [u8; 32], to: &Texts.Cursor) -> Code {
-  return told(kept = Cas.open_object(root = root, folder = .objects, name = name, to = &to))
+fn opened(name: [u8; 32], to: &Texts.Cursor) -> Code {
+  return told(kept = Cas.open_object(folder = .objects, name = name, to = &to))
 }
 
 /// Returns `true` if `text` is a valid channel name: 1..=32 ASCII bytes from a-z, 0-9, or `-` (REL05).
 export fn is_channel(text: [u8]) -> bool {
-  if length(text) == 0 or length(text) > 32 { return false }
-  for i in 0..length(text) {
-    let c = text[i]
-    if not ((c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c == '-') { return false }
-  }
-  return true
+  return length(text) > 0
+      and length(text) <= 32
+      and all(for c in text { (c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c == '-' })
 }
 
-struct Endpoint { ipv4: u32 port: u32 }
+struct Endpoint { ipv4: u32 port: u32 in 1..=65535 }
 
-fn endpoint(server: [u8], to: &Endpoint) -> bool {
-  if length(server) > 21 { return false }
+fn endpoint(server: [u8]) -> Endpoint? {
+  if length(server) > 21 { return none }
   let r = stack(Texts.Cursor)
   r.rest = server
-  var ip: u32 = 0
+  var ipv4: u32 = 0
   for i in 0..4 {
-    let octet = Texts.read_until(r = &r, delimiter = if i < 3 then '.' else ':') else { return false }
-    let n = Texts.parse_u64(text = octet) else { return false }
-    if n > 255 { return false }
-    ip = (ip << 8) | u32(n)
+    let octet = Texts.read_until(r = &r, delimiter = if i < 3 then '.' else ':') else { return none }
+    let n = Texts.parse_u64(text = octet) else { return none }
+    if n > 255 { return none }
+    ipv4 = (ipv4 << 8) | u32(n)
   }
-  let port = Texts.parse_u64(text = r.rest) else { return false }
-  if port == 0 or port > 65535 { return false }
-  to.ipv4 = ip
-  to.port = port
-  return true
+  let port = Texts.parse_u64(text = r.rest) else { return none }
+  return if port == 0 or port > 65535 then none else Endpoint(ipv4 = ipv4, port = u32(port))
 }
 
 /// Returns `true` if `text` is a canonical IPv4 endpoint (a.b.c.d:port, port `1..=65535`).
 export fn is_server(text: [u8]) -> bool {
-  let to = stack(Endpoint)
-  return endpoint(server = text, to = &to)
+  let _ = endpoint(server = text) else { return false }
+  return true
 }

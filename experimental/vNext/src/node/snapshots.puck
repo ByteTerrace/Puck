@@ -18,18 +18,25 @@ const copied: u32 = 4
 export struct Snapshot {
   from: u64      // The state that is copied.
   to: u64        // Its copy, then the mark of each page, then the spare page.
-  pages: u64 in 0..=1048576
+  bytes: u64 in 0..=4294967295
 }
 
-/// Returns the bytes that a copy of `bytes` bytes, a multiple of 4096, needs.
-export fn room(bytes: u32) -> u64 in 0..=4299165696 { return bytes + bytes / page * mark + page }
+/// Returns the bytes that a copy of `bytes` bytes, a multiple of 64, needs.
+export fn room(bytes: u32) -> u64 in 0..=4299165696 {
+  return bytes + pages(bytes = bytes) * mark + min(bytes, page)
+}
 
-fn mark_of(s: &Snapshot, i: u64 in 0..=1048575) -> ptr { return ptr(s.to) + s.pages * page + i * mark }
+// Returns how many pages `bytes` bytes take. The last one can be shorter than the others.
+fn pages(bytes: u64 in 0..=4294967295) -> u64 in 0..=1048576 { return (bytes + (page - 1)) / page }
+
+fn mark_of(s: &Snapshot, i: u64 in 0..=1048575) -> ptr { return ptr(s.to) + s.bytes + i * mark }
 fn copy_of(s: &Snapshot, i: u64 in 0..=1048575) -> ptr { return ptr(s.to) + i * page }
-fn spare(s: &Snapshot) -> ptr { return ptr(s.to) + s.pages * (page + mark) }
+fn spare(s: &Snapshot) -> ptr { return ptr(s.to) + s.bytes + pages(bytes = s.bytes) * mark }
 
-fn copy_page(to: ptr, from: ptr) {
-  for i in 0..page / 32 { store(u64x4, to + i * 32, load(u64x4, from + i * 32)) }
+// Copies page i of the state.
+fn copy_page(s: &Snapshot, i: u64 in 0..=1048575, to: ptr, from: ptr) {
+  let count = clamp(s.bytes - i * page, 0, page)
+  for k in 0..count / 32 { store(u64x4, to + k * 32, load(u64x4, from + k * 32)) }
 }
 
 /// Begins a copy of the `bytes` bytes at `from` to the `room` at `to`, between two instants. The copy before is
@@ -37,25 +44,25 @@ fn copy_page(to: ptr, from: ptr) {
 export fn begin(s: &Snapshot, from: ptr, bytes: u32, to: ptr) {
   s.from = u64(from)
   s.to = u64(to)
-  s.pages = bytes / page
-  for i in 0..s.pages { store(u32, mark_of(s = &s, i = i), left) }
+  s.bytes = u64(bytes)
+  for i in 0..pages(bytes = s.bytes) { store(u32, mark_of(s = &s, i = i), left) }
 }
 
 /// Keeps `changing` for the copy, if it is a page of its state that nobody has copied. A tick calls it before it
 /// changes one.
 export fn keep(s: &Snapshot, changing: [u8]) {
   let i = wrap(u64(address(changing)) - s.from) / page
-  if i < s.pages and length(changing) >= page { keep_page(s = &s, i = i) }
+  if i < pages(bytes = s.bytes) and length(changing) != 0 { keep_page(s = &s, i = i) }
 }
 
 fn keep_page(s: &Snapshot, i: u64 in 0..=1048575) {
   let from = ptr(s.from) + i * page
   let was = atomic_compare_exchange(u32, at = mark_of(s = &s, i = i), expected = left, value = kept)
   if was == left {
-    copy_page(to = copy_of(s = &s, i = i), from = from)
+    copy_page(s = &s, i = i, to = copy_of(s = &s, i = i), from = from)
     let _ = atomic_exchange(u32, mark_of(s = &s, i = i), copied)
   } else if was == taken {
-    copy_page(to = spare(s = &s), from = from)
+    copy_page(s = &s, i = i, to = spare(s = &s), from = from)
     // If the save thread has its copy by now, that one is whole, and nobody reads the spare page.
     let _ = atomic_compare_exchange(u32, at = mark_of(s = &s, i = i), expected = taken, value = spared)
   }
@@ -64,10 +71,10 @@ fn keep_page(s: &Snapshot, i: u64 in 0..=1048575) {
 /// Copies every page that no tick has kept. The save thread calls it once after each `begin`, and the copy is then
 /// whole.
 export fn finish(s: &Snapshot) {
-  for i in 0..s.pages {
+  for i in 0..pages(bytes = s.bytes) {
     if take(s = &s, i = i) { settle(s = &s, i = i) }
   }
-  for i in 0..s.pages {
+  for i in 0..pages(bytes = s.bytes) {
     while atomic_add(u32, mark_of(s = &s, i = i), 0) != copied unbounded { }      // A tick is about to have copied it.
   }
 }
@@ -75,31 +82,32 @@ export fn finish(s: &Snapshot) {
 // Copies page i and returns true, or returns false if a tick was first. The copy counts only once it is settled.
 fn take(s: &Snapshot, i: u64 in 0..=1048575) -> bool {
   if atomic_compare_exchange(u32, at = mark_of(s = &s, i = i), expected = left, value = taken) != left { return false }
-  copy_page(to = copy_of(s = &s, i = i), from = ptr(s.from) + i * page)
+  copy_page(s = &s, i = i, to = copy_of(s = &s, i = i), from = ptr(s.from) + i * page)
   return true
 }
 
 // Takes page i from the spare page if a tick changed it while `take` copied it.
 fn settle(s: &Snapshot, i: u64 in 0..=1048575) {
   if atomic_compare_exchange(u32, at = mark_of(s = &s, i = i), expected = taken, value = copied) == taken { return }
-  copy_page(to = copy_of(s = &s, i = i), from = spare(s = &s))
+  copy_page(s = &s, i = i, to = copy_of(s = &s, i = i), from = spare(s = &s))
   let _ = atomic_exchange(u32, mark_of(s = &s, i = i), copied)
 }
 
 // Whatever ticks change before, while and after the save thread copies a page, the copy is of the state at its beginning.
-property(before: u32 in 0..8, during: u32 in 0..8, after: u32 in 0..8) {
+property(before: u32 in 0..8, during: u32 in 0..8, after: u32 in 0..8, lines: u32 in 1..=64) {
   let state = stack(12288)
   let copy = stack(16396)
+  let bytes = 8192 + lines * 64      // The last page can be shorter.
   let s = stack(Snapshot)
   for i in 0..3 { fill(page_at = state + i * page, value = 10 + i) }
-  begin(s = &s, from = state, bytes = 12288, to = copy)
+  begin(s = &s, from = state, bytes = bytes, to = copy)
   change(s = &s, state = state, pages = before, value = 20)
   for i in 0..3 {
     pass(s = &s, state = state, i = i, during = during)
     change(s = &s, state = state, pages = after, value = 40)
   }
   for i in 0..3 {
-    load(u64, copy + i * page) == 10 + i and load(u64, copy + i * page + (page - 8)) == 10 + i
+    load(u64, copy + i * page) == 10 + i and load(u64, copy + min((i + 1) * page, bytes) - 8) == 10 + i
     load(u32, mark_of(s = &s, i = i)) == copied
   }
 }
@@ -109,7 +117,7 @@ fn pass(s: &Snapshot, state: ptr, i: u64 in 0..3, during: u32) {
   let own = take(s = &s, i = i)
   change(s = &s, state = state, pages = during, value = 30)
   if own {
-    copy_page(to = copy_of(s = &s, i = i), from = state + i * page)      // As if `take` had read all of it only now.
+    copy_page(s = &s, i = i, to = copy_of(s = &s, i = i), from = state + i * page)      // As if `take` had read all of it only now.
     settle(s = &s, i = i)
   }
 }

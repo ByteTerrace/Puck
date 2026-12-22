@@ -104,7 +104,8 @@ T006 An operator or built-in that computes with numbers was given something else
 T007 This type has no order, or its values compare only inside `all` or `any`, as vectors do.
 T008 State is saved and moved between machines, so it holds no address or view.
 T009 An input is a seat record, an owner module or a number, `bool` or enum, and only the last kind takes a default.
-T010 A struct has a member, an enum a variant and a flag set a flag; an enum has at most 256 variants.
+T010.member A struct has a member, an enum a variant and a flag set a flag; an enum has at most 256 variants.
+T010.positional A `positional struct` needs a second value, since `S(p)` with one reads the struct at the address `p`.
 T011.stack Bind the writable view from `stack` with an untyped `let`.
 T011.struct A struct that holds an array is made where it lies, and never returned.
 T011.list Declare a constant table at module level.
@@ -139,7 +140,7 @@ T032 An optional value `T?` can be `none`, so it must be unwrapped before use; a
 T033.names Name each unnamed argument.
 T033.order Pass named arguments in declaration order.
 T033.unknown Use the declared parameter name.
-T033.positional Omit argument names for a `positional fn`.
+T033.positional Omit the names for a `positional fn` and a `positional struct`.
 T033.member Initialize struct members in declaration order.
 T034 A `u64x4` operation runs as four lanes or two halves only where each step can be split that way.
 T035 A range bound applies to integers and fixed-point numbers, and a bound named after a parameter shares its type.

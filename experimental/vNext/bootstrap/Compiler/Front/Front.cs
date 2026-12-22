@@ -8,134 +8,80 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// The lexer, parser, formatter and the other parts of the compiler that are written in Puck (<c>src/compiler</c>). They run as machine code in this process,
-/// made at the first use from the seed: the PIR of those modules as the compiler before this one made it, kept in
-/// <c>bootstrap/seed/front.pir</c> and renewed by <c>puckc seed</c>.
+/// The lexer, parser, formatter and the other parts of the compiler that are written in Puck (<c>src/compiler</c>). They run in this process as the machine code
+/// that the compiler before this one made of them: the seed, <c>bootstrap/seed/front.code</c>, which <c>puckc seed</c> renews.
 /// </summary>
 public static unsafe partial class Front {
     /// <summary>The functions of <c>src/compiler/front.puck</c> that this class calls.</summary>
-    static readonly string[] Called = ["system", "read", "close", "keyword", "numbers", "tally", "cycles", "layout", "decode", "listed", "held", "measure", "layout_check", "make_program", "stamp_program", "make_shader", "pieces", "rules", "rewrite", "term", "find"];
-    /// <summary>The seed that this compiler was built with.</summary>
-    public static string Seed { get; } = Seeded();
+    static readonly string[] Called = ["system", "read", "close", "keyword", "numbers", "tally", "cycles", "layout", "decode", "listed", "held", "measure", "layout_check", "make_program", "stamp_program", "make_shader", "pieces", "instruction", "assemble", "rules", "rewrite", "term", "find"];
+    /// <summary>The seed that this compiler was built with, or the one in <see cref="From"/>.</summary>
+    public static byte[] Seed => seed.Value;
+    static readonly Lazy<byte[]> seed = new(() => {
+        if (From is { } file) return File.ReadAllBytes(file);
+        using var from = typeof(Front).Assembly.GetManifestResourceStream("front.code") ?? throw new InvalidOperationException("puckc was built without bootstrap/seed/front.code");
+        var all = new byte[from.Length];
+        from.ReadExactly(all);
+        return all;
+    });
+    /// <summary>The file with the seed that this process reads sources with in place of its own. Set it before the first source is read.</summary>
+    public static string? From { get; set; }
 
     /// <summary>The code, where <c>read</c> and the functions after it in <see cref="Called"/> are entered in it, the keywords with their roles, and the <c>Pages.System</c> that all memory comes from, which stays for as long as the process.</summary>
-    sealed record Made(Mapped Code, nint Read, nint Close, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held, nint Measure, nint LayoutCheck, nint Make, nint Stamp, nint Shade, nint Pieces, nint Rules, nint Rewrite, nint Term, nint Find, string[] Keywords, uint[] Roles, nint System);
-
-    /// <summary>Whether this code is being run to make the code of the seed, on the thread that asked for it or on one that it started.</summary>
-    static readonly AsyncLocal<bool> within = new();
+    sealed record Made(Mapped Code, nint Read, nint Close, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held, nint Measure, nint LayoutCheck, nint Make, nint Stamp, nint Shade, nint Pieces, nint Instruction, nint Assemble, nint Rules, nint Rewrite, nint Term, nint Find, string[] Keywords, uint[] Roles, nint System);
 
     static readonly Lazy<Made> made = new(() => {
         if (!(Avx2.IsSupported && Bmi2.X64.IsSupported && Fma.IsSupported && Lzcnt.X64.IsSupported)) {
             throw new PlatformNotSupportedException("puckc reads sources with code that needs a 64-bit x86 processor with AVX2, BMI2, FMA and LZCNT (spec/abi.md §1)");
         }
-        Mapped code;
-        int[] at;
-        // Making the code of the seed asks for the cycles of calls among the seed's own functions, which is a question for
-        // the code that is being made. This thread is answered from what `puckc seed` kept beside the seed until it stands.
-        seeding = true;
-        within.Value = true;
-        try {
-            (code, at) = Kept(Place) ?? (Only is null ? Kept(Path.Combine(Shelf.Ahead, Name)) : null) ?? Compiled();
-        } finally {
-            seeding = false;
-            within.Value = false;
+        using var file = new BinaryReader(new MemoryStream(Seed));
+        if (!file.ReadBytes(Mark.Length).AsSpan().SequenceEqual(Mark)) {
+            throw new InvalidOperationException("bootstrap/seed/front.code has another form than this puckc reads: check out the one of the same commit and build again");
         }
-        var keyword = (delegate* unmanaged<long, nint, long>)(code.Base + at[3]);
+        var (text, tables) = (file.ReadInt32(), file.ReadInt32());
+        var at = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var left = file.ReadInt32(); left > 0; left--) {
+            var name = file.ReadString();
+            var (linux, windows) = (file.ReadInt32(), file.ReadInt32());
+            at.Add(name, OperatingSystem.IsWindows() ? windows : linux);
+        }
+        var code = Mapped.Settled(file.ReadBytes(text), file.ReadBytes(tables));
+        // Where the function of that place in `Called` is entered, or 0 for a seed from before it.
+        nint Entered(int k) => at.TryGetValue(Called[k], out var place) ? code.Base + place : 0;
+        var keyword = (delegate* unmanaged<long, nint, long>)Entered(3);
         var (words, roles) = (new List<string> { "" }, new List<uint> { 0 });
         var room = stackalloc byte[20];
         for (var id = 1; keyword(id, (nint)room) is > 0 and var length; id++) {
             words.Add(Encoding.ASCII.GetString(room, (int)length));
             roles.Add(*(uint*)(room + 16));
         }
-        // Where the function of that place in `Called` is entered, or 0 for a seed from before it.
-        nint Entered(int k) => at[k] < 0 ? 0 : code.Base + at[k];
-        return new Made(code, Entered(1), Entered(2), Entered(4), Entered(5), Entered(6), Entered(7), Entered(8), Entered(9), Entered(10), Entered(11), Entered(12), Entered(13), Entered(14), Entered(15), Entered(16), Entered(17), Entered(18), Entered(19), Entered(20), [.. words], [.. roles], Pages(code.Base + at[0]));
-    });
-
-    /// <summary>A <c>Pages.System</c> of this process, which <c>system</c> of front.puck makes at <paramref name="entry"/>.</summary>
-    static nint Pages(nint entry) {
         // The functions of the system that give and take memory, in the order in which `Front.system` takes them.
         var (library, names) = OperatingSystem.IsWindows() ? ("kernel32.dll", new[] { "VirtualAlloc", "VirtualFree" }) : ("libc.so.6", ["mmap", "mprotect", "madvise", "munmap"]);
         var from = NativeLibrary.Load(library);
-        nint[] gives = [.. names.Select(n => NativeLibrary.GetExport(from, n)), 0, 0];
+        nint[] gives = [.. names.Select(n => NativeLibrary.GetExport(from, n)).Select(at => OperatingSystem.IsWindows() ? Bridge(at) : at), 0, 0];
         var system = (nint)NativeMemory.AllocZeroed(64);
-        ((delegate* unmanaged<nint, uint, nint, nint, nint, nint, void>)entry)(system, OperatingSystem.IsWindows() ? 1u : 2u, gives[0], gives[1], gives[2], gives[3]);
-        return system;
-    }
-
-    /// <summary>What begins the file of kept machine code, and changes with its form.</summary>
-    static ReadOnlySpan<byte> Mark => "puck front 14\n"u8;
+        ((delegate* unmanaged<nint, uint, nint, nint, nint, nint, void>)Entered(0))(system, OperatingSystem.IsWindows() ? 1u : 2u, gives[0], gives[1], gives[2], gives[3]);
+        return new Made(code, Entered(1), Entered(2), Entered(4), Entered(5), Entered(6), Entered(7), Entered(8), Entered(9), Entered(10), Entered(11), Entered(12), Entered(13), Entered(14), Entered(15), Entered(16), Entered(17), Entered(18), Entered(19), Entered(20), Entered(21), Entered(22), [.. words], [.. roles], system);
+    });
 
     /// <summary>
-    /// Where this compiler keeps the machine code of its front end between processes, in the user's own data beside the copy of puckc that
-    /// stands ready: making it from the seed takes over a second, and a command that formats one file should not wait for that. Null for a user without such a place.
+    /// Code that is called by the convention of Linux and calls <paramref name="function"/>, with up to four arguments, by that of Windows. The seed is one code for both
+    /// systems, made for Linux, and so are its calls of the functions that give and take memory.
     /// </summary>
-    static string? Users => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create) is { Length: > 0 } data
-        ? Path.Combine(data, "puckc", CompilerIdentity.Running.ToString(), Name) : null;
-
-    const string Name = "front.code";
-
-    /// <summary>The only directory in which this process looks for the code and keeps it, or null for <see cref="Users"/> and then <see cref="Shelf.Ahead"/>. Set it before the first source is read.</summary>
-    internal static string? Only { get; set; }
-
-    static string? Place => Only is { } only ? Path.Combine(only, Name) : Users;
-
-    /// <summary>Makes the code, or takes what is kept.</summary>
-    internal static void Ready() => _ = made.Value;
-
-    /// <summary>The code, and where each function of <see cref="Called"/> is entered in it.</summary>
-    static (Mapped Code, int[] At) Compiled() {
-        var seed = Pir.Parser.Parse(Seed);
-        // A seed from before a function was added to front.puck has no such name; it still reads sources, so that `puckc seed` can renew it.
-        string[] there = [.. Called.Where(c => seed.Functions.Any(f => f.Name == c))];
-        // The routines of the back end are verified at their first use, which asks for cycles too: here, on this thread, and not on
-        // one of the threads that make the seed's functions side by side, which would wait for this one for ever.
-        _ = Routines.Written.Value;
-        // The rules are made first, without any, and are there for the code of all the rest and of themselves.
-        if (there.Contains("term")) {
-            var first = Mapped.Of(seed, ["system", "rules", "rewrite", "term"]);
-            ruled = new(Rules(first.Entry("rules"), first.Entry("term"), Pages(first.Entry("system"))), first.Entry("rewrite"));
-        }
-        var code = Mapped.Of(seed, there);
-        int[] entries = [.. Called.Select(c => there.Contains(c) ? (int)(code.Entry(c) - code.Base) : -1)];
-        try {
-            if (Place is { } place && code.Code is { Imports.Count: 0, Cells.Count: 0 } linked) {
-                var file = new MemoryStream();
-                using (var to = new BinaryWriter(file, Encoding.UTF8, true)) {
-                    to.Write(Mark);
-                    to.Write(code.Text.Length);
-                    to.Write(linked.Tables.Length);
-                    foreach (var entry in entries) to.Write(entry);
-                    to.Write(code.Text);
-                    to.Write(linked.Tables);
-                }
-                file.Write(System.Security.Cryptography.SHA256.HashData(file.GetBuffer().AsSpan(0, (int)file.Length)));
-                Directory.CreateDirectory(Path.GetDirectoryName(place)!);
-                Files.Whole(place, file.ToArray());
-            }
-        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-            // The next process makes the code again.
-        }
-        return (code, entries);
+    static nint Bridge(nint function) {
+        const int Page = 4096;
+        // mov r9d, ecx; mov r8d, edx; mov rdx, rsi; mov rcx, rdi; sub rsp, 40; mov rax, function; call rax; add rsp, 40; ret
+        ReadOnlySpan<byte> code = [
+            0x41, 0x89, 0xC9, 0x41, 0x89, 0xD0, 0x48, 0x89, 0xF2, 0x48, 0x89, 0xF9, 0x48, 0x83, 0xEC, 0x28,
+            0x48, 0xB8, .. BitConverter.GetBytes((long)function), 0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x28, 0xC3,
+        ];
+        var at = X64.CodePages.Allocate(Page);
+        code.CopyTo(new Span<byte>((void*)at, Page));
+        X64.CodePages.Protect(at, Page, true);
+        return at;
     }
 
-    /// <summary>The code that an earlier process of this same compiler kept in the file <paramref name="place"/>, if it is whole.</summary>
-    static (Mapped Code, int[] At)? Kept(string? place) {
-        try {
-            if (!File.Exists(place)) return null;
-            var all = File.ReadAllBytes(place);
-            var body = all.Length - 32;
-            if (body < Mark.Length + 8 + 4 * Called.Length || !all.AsSpan(0, Mark.Length).SequenceEqual(Mark) || !System.Security.Cryptography.SHA256.HashData(all.AsSpan(0, body)).AsSpan().SequenceEqual(all.AsSpan(body))) return null;
-            var at = Mark.Length;
-            int Next() => BitConverter.ToInt32(all, (at += 4) - 4);
-            var (text, tables) = (Next(), Next());
-            int[] entries = [.. Called.Select(_ => Next())];
-            if (text < 0 || tables < 0 || (long)at + text + tables != body || entries.Any(e => e < -1 || e >= text) || entries.Take(4).Any(e => e < 0)) return null;
-            return (Mapped.Settled(all.AsSpan(at, text), all.AsSpan(at + text, tables)), entries);
-        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-            return null;
-        }
-    }
+    /// <summary>What begins the seed, and changes with its form.</summary>
+    static ReadOnlySpan<byte> Mark => "puck front 12\n"u8;
 
     // ---- the instructions
 
@@ -145,7 +91,6 @@ public static unsafe partial class Front {
     /// where the code of the seed is being made, and in a compiler whose seed is from before the reader was in it.
     /// </summary>
     internal static int? Decode(ReadOnlySpan<byte> code, int at, int end, Span<Instruction.Step> to) {
-        if (!made.IsValueCreated && within.Value) return null;
         if (made.Value.Decode is not (not 0 and var decode)) return null;
         fixed (byte* bytes = code)
         fixed (Instruction.Step* steps = to) {
@@ -160,21 +105,50 @@ public static unsafe partial class Front {
         }
     }
 
-    /// <summary>What <c>Listing.write</c> in <c>src/compiler/listing.puck</c> prints of <paramref name="i"/>, the bytes of the number that it holds, and whether it has a name there.</summary>
-    internal static (string Text, int Bytes, bool Known) Listed(Instruction i, ReadOnlySpan<byte> code, int origin, string named) {
+    /// <summary>The first row of the instruction <paramref name="name"/> in the table of <c>src/compiler/instructions.puck</c>, and which of a family it is there.</summary>
+    internal static (byte Row, byte Member) Named(string name) {
+        if (made.Value.Instruction == 0) throw Older("assembler.puck");
+        fixed (byte* text = Encoding.ASCII.GetBytes(name)) {
+            var found = ((delegate* unmanaged<nint, uint, long>)made.Value.Instruction)((nint)text, (uint)name.Length);
+            return found < 0 ? throw new InvalidOperationException($"the table of instructions has no `{name}`") : ((byte)found, (byte)(found >> 8));
+        }
+    }
+
+    /// <summary>The machine code of <paramref name="notes"/> by <c>src/compiler/assembler.puck</c>, with the place of each in <paramref name="placed"/>, and what its first byte has to lie on a multiple of.</summary>
+    internal static (byte[] Code, int Line) Assembled(ReadOnlySpan<Assembler.Note> notes, int labels, bool wide, Span<Assembler.Placed> placed) {
+        if (made.Value.Assemble == 0) throw Older("assembler.puck");
+        // An instruction has at most 15 bytes, and the gap before a loop at most 63.
+        const int Most = 64;
+        var (code, bound) = (new byte[Most * notes.Length], new uint[labels]);
+        fixed (Assembler.Note* from = notes)
+        fixed (Assembler.Placed* at = placed)
+        fixed (byte* to = code)
+        fixed (uint* binds = bound) {
+            var table = stackalloc long[7];
+            (table[0], table[2], table[3], table[4]) = ((long)from, (long)binds, (long)at, (long)to);
+            var more = (int*)table;
+            (more[2], more[3], more[10], more[11]) = (notes.Length, labels, code.Length, wide ? 1 : 0);
+            var length = ((delegate* unmanaged<nint, long>)made.Value.Assemble)((nint)table);
+            if (length < 0) throw new InvalidOperationException($"no instruction is what note {more[13]} asks for: {(more[13] is > 0 and var k && k <= notes.Length ? notes[k - 1].ToString() : "")}");
+            return (code[..(int)length], more[12]);
+        }
+    }
+
+    /// <summary>What <c>Listing.write</c> in <c>src/compiler/listing.puck</c> prints of <paramref name="i"/>, and the bytes of the number that it holds.</summary>
+    internal static (string Text, int Bytes) Listed(Instruction i, int origin, string named) {
         if (made.Value.Listed == 0) throw Older("listing.puck");
         // The longest text beside a name is a mnemonic with four operands, one of them memory.
         const int Words = 256;
         var name = Encoding.UTF8.GetBytes(named);
         var text = new byte[name.Length + Words];
         var step = i.Laid();
-        fixed (byte* bytes = code, to = text, called = name) {
-            var table = stackalloc long[7];
-            (table[0], table[2], table[3], table[5]) = ((long)bytes, (long)&step, (long)called, (long)to);
-            (((int*)table)[2], ((int*)table)[3], ((int*)table)[8], ((int*)table)[9]) = (code.Length, origin, name.Length, text.Length);
+        fixed (byte* to = text, called = name) {
+            var table = stackalloc long[5];
+            (table[0], table[1], table[3]) = ((long)&step, (long)called, (long)to);
+            (((int*)table)[4], ((int*)table)[5], ((int*)table)[8]) = (name.Length, text.Length, origin);
             var length = ((delegate* unmanaged<nint, long>)made.Value.Listed)((nint)table);
             if (length < 0) throw new InvalidOperationException($"the instruction at {i.At} could not be printed (the front end answered {length})");
-            return (Encoding.UTF8.GetString(text, 0, (int)length), ((int*)table)[12], ((int*)table)[13] != 0);
+            return (Encoding.UTF8.GetString(text, 0, (int)length), ((int*)table)[9]);
         }
     }
 
@@ -221,24 +195,10 @@ public static unsafe partial class Front {
     /// <summary>Says that the seed lacks <paramref name="module"/>.</summary>
     internal static InvalidOperationException Older(string module) => new($"this puckc was built with a seed from before src/compiler/{module}: run `puckc seed` and build again");
 
-    static string Seeded() => Resource("front.pir");
-
-    static string Resource(string name) {
-        using var from = typeof(Front).Assembly.GetManifestResourceStream(name)
-            ?? throw new InvalidOperationException($"puckc was built without bootstrap/seed/{name}");
-        using var reader = new StreamReader(from, Encoding.UTF8);
-        return reader.ReadToEnd();
-    }
-
     // ---- the cycles of calls
 
     /// <summary>The most names and calls that <c>Cycles.number</c> takes.</summary>
     const int MostNames = 65536, MostCalls = 131072;
-
-    /// <summary>Whether this thread is making the code of the seed, and is answered from <see cref="Answers"/>.</summary>
-    [ThreadStatic] static bool seeding;
-    /// <summary>What hears each answer that this thread is given, while <c>puckc seed</c> gathers the answers to keep.</summary>
-    [ThreadStatic] static Action<IReadOnlyList<string>, int[], int[]>? heard;
 
     /// <summary>
     /// Has the search in Puck answer whoever asks for the cycles of calls (<see cref="Recursion.Search"/>), and the writer and the rules in Puck write and measure
@@ -256,36 +216,10 @@ public static unsafe partial class Front {
         };
     }
 
-    /// <summary>
-    /// What the search answered while the code of the seed was made, as <c>puckc seed</c> wrote it beside the seed: each name that lies on a cycle of calls, with the
-    /// cycle and with the cycle that is left without the calls of counted names. The seed's own code cannot be asked before it stands, so making it is answered from here,
-    /// by what the compiler before this one found.
-    /// </summary>
-    public static string Answers { get; } = Resource("front.cycles");
-
-    static readonly Lazy<Dictionary<string, (int Cycle, int Proved)>> kept = new(() => {
-        var all = new Dictionary<string, (int, int)>(StringComparer.Ordinal);
-        foreach (var line in Answers.Split('\n', StringSplitOptions.RemoveEmptyEntries)) {
-            var parts = line.Split('\t');
-            all[parts[0]] = (int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture), int.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture));
-        }
-        return all;
-    });
-
     /// <summary>The cycles of calls among <paramref name="names"/>, as <see cref="Recursion.Search"/> asks for them, by <c>src/compiler/cycles.puck</c>.</summary>
     public static (int[] Cycle, int[] Proved) Cycles(IReadOnlyList<string> names, IReadOnlyList<(int From, int To)> calls, IReadOnlyList<bool> counted) {
-        var (cycle, proved) = (new int[names.Count], new int[names.Count]);
-        if (seeding) {
-            // The kept numbers name cycles; here they count from 1 in the order in which the names bring them up.
-            var (first, second) = (new Dictionary<int, int>(), new Dictionary<int, int>());
-            for (var i = 0; i < names.Count; i++) {
-                if (!kept.Value.TryGetValue(names[i], out var of)) continue;
-                if (of.Cycle != 0) cycle[i] = first.TryGetValue(of.Cycle, out var a) ? a : first[of.Cycle] = first.Count + 1;
-                if (of.Proved != 0) proved[i] = second.TryGetValue(of.Proved, out var b) ? b : second[of.Proved] = second.Count + 1;
-            }
-            return (cycle, proved);
-        }
-        cycle = Numbered(names, calls);
+        var proved = new int[names.Count];
+        var cycle = Numbered(names, calls);
         // Again among the names on cycles, without the calls of those that count their open calls.
         var on = Enumerable.Range(0, names.Count).Where(i => cycle[i] != 0).ToArray();
         if (on.Length > 0) {
@@ -295,7 +229,6 @@ public static unsafe partial class Front {
             var left = Numbered([.. on.Select(i => names[i])], [.. calls.Where(c => place[c.From] >= 0 && place[c.To] >= 0 && !counted[c.To]).Select(c => (place[c.From], place[c.To]))]);
             for (var k = 0; k < on.Length; k++) proved[on[k]] = left[k];
         }
-        heard?.Invoke(names, cycle, proved);
         return (cycle, proved);
     }
 
@@ -403,53 +336,11 @@ public static unsafe partial class Front {
     }
 
     /// <summary>
-    /// The answers that making the code of <paramref name="seed"/> asks of the search, for both conventions by which a caller enters it, as the text that
-    /// <c>bootstrap/seed/front.cycles</c> holds: a line for each name on a cycle, with the number of its cycle and of the one that is left without the calls of
-    /// counted names, a tab between them, in the order of the names. A name gets the same line whichever question brings it up; if two questions disagree
-    /// about one, the answers cannot be kept by name, and this says so.
+    /// The seed that this compiler makes of the sources under <paramref name="home"/>: the modules of <c>src/compiler</c> with what they use of <c>src/std</c>, linked,
+    /// as machine code for <see cref="Tier.Low"/>, which each function that <c>front.puck</c> exports is entered in by the conventions of Linux and of Windows. Each
+    /// system makes the same bytes.
     /// </summary>
-    public static string Asked(string seed) {
-        var module = Pir.Parser.Parse(seed);
-        // A cycle is known by the least of its names.
-        var (cycles, without) = (new SortedDictionary<string, string>(StringComparer.Ordinal), new SortedDictionary<string, string>(StringComparer.Ordinal));
-        void Keep(SortedDictionary<string, string> into, IReadOnlyList<string> names, int[] numbers) {
-            var least = Enumerable.Range(0, names.Count).Where(i => numbers[i] != 0).GroupBy(i => numbers[i]).ToDictionary(g => g.Key, g => g.Select(i => names[i]).Min(StringComparer.Ordinal)!);
-            for (var i = 0; i < names.Count; i++) {
-                // No cycle is an answer too: a name that one question finds on a cycle and another does not cannot be kept by name either.
-                var of = numbers[i] == 0 ? "" : least[numbers[i]];
-                if (into.TryGetValue(names[i], out var before) && before != of) {
-                    static string Said(string cycle) => cycle.Length == 0 ? "on no cycle" : $"on the cycle of `{cycle}`";
-                    throw new InvalidOperationException($"`{names[i]}` lies {Said(before)} for one question and {Said(of)} for another: the answers for the seed cannot be kept by name");
-                }
-                into[names[i]] = of;
-            }
-        }
-        heard = (names, cycle, proved) => {
-            Keep(cycles, names, cycle);
-            Keep(without, names, proved);
-        };
-        try {
-            foreach (var convention in new[] { Convention.Win64, Convention.SysV }) {
-                var entered = module with { Functions = module.Functions.Select(f => Called.Contains(f.Name) ? f with { Inbound = convention } : f).ToArray() };
-                Linker.Compile(entered, Called.Select(c => Thunks.Inbound(c).Name), true);
-            }
-        } finally {
-            heard = null;
-        }
-        // A routine that called itself would be asked about at the start without an answer here.
-        if (!Recursion.Of(Routines.Written.Value).IsEmpty) {
-            throw new InvalidOperationException("a routine of the back end lies on a cycle of calls, and the answers that are kept for the start hold only the seed's own functions");
-        }
-        var leasts = cycles.Values.Concat(without.Values).Where(c => c.Length > 0).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select((name, k) => (name, k)).ToDictionary(x => x.name, x => x.k + 1, StringComparer.Ordinal);
-        var text = new StringBuilder();
-        foreach (var name in cycles.Keys.Where(n => cycles[n].Length > 0 || without[n].Length > 0)) {
-            text.Append(name).Append('\t').Append(cycles[name].Length > 0 ? leasts[cycles[name]] : 0).Append('\t').Append(without[name].Length > 0 ? leasts[without[name]] : 0).Append('\n');
-        }
-        return text.ToString();
-    }
-
-    /// <summary>The seed that this compiler makes of the sources under <paramref name="home"/>: the modules of <c>src/compiler</c> with what they use of <c>src/std</c>, linked, as PIR text.</summary>
-    public static string Grown(string home) {
+    public static byte[] Grown(string home) {
         var made = new Session().Compile([.. Files.Find([Path.Combine(home, "src", "std"), Path.Combine(home, "src", "compiler")]).Select(f => Files.Read(home, f))], false);
         if (!made.Succeeded) {
             throw new InvalidOperationException($"src/compiler does not compile:\n{string.Join("\n", made.Diagnostics.Take(5))}");
@@ -458,7 +349,23 @@ public static unsafe partial class Front {
         // All that front.puck exports, and not what this compiler calls of it: so a compiler from before a function was added there makes a seed that has it.
         string[] entries = [.. made.Modules["Front"].Symbol!.Syntax.All(SyntaxKind.Function).Where(f => f.Exported && f.Declared is not null).Select(f => f.TextOf(f.Declared!.Value))];
         var whole = Inliner.Run(Linker.Merge([first, .. made.Modules.Values.Where(m => m.Name != "Front" && m.Pir is not null).OrderBy(m => m.Name, StringComparer.Ordinal).Select(m => m.Pir!)]), entries);
-        return Printer.Print(whole);
+        static Symbol[] Ways(string entry) => [Thunks.Inbound(entry, Convention.SysV), Thunks.Inbound(entry, Convention.Win64)];
+        var code = Linker.Compile(whole, entries.SelectMany(Ways).Select(w => w.Name), true, Convention.SysV);
+        if (code is not { Imports.Count: 0, Cells.Count: 0 }) throw new InvalidOperationException("src/compiler imports a function or has a state, which the seed has no room for");
+        using var mapped = new Mapped(code);
+        var file = new MemoryStream();
+        using var to = new BinaryWriter(file);
+        to.Write(Mark);
+        to.Write(mapped.Text.Length);
+        to.Write(code.Tables.Length);
+        to.Write(entries.Length);
+        foreach (var entry in entries) {
+            to.Write(entry);
+            foreach (var way in Ways(entry)) to.Write(code.Function(way.Name).Offset);
+        }
+        to.Write(mapped.Text);
+        to.Write(code.Tables);
+        return file.ToArray();
     }
 
     /// <summary>The keywords of <c>src/compiler/grammar.puck</c> that have one of the roles in <paramref name="role"/> (the bits of its <c>Role</c>), in the table's order.</summary>

@@ -3,6 +3,7 @@
 /// or the `Tally` of this module. These, and a `Job`, which the caller makes, begin with the arena that holds what they
 /// say, are read in place, and last until `close`.
 raw module Front
+import Assembler
 import Arenas
 import Pages
 import Pieces
@@ -191,8 +192,8 @@ export fn rewrite(rules: ptr, nodes: ptr, count: u32, room: u32) -> u32 {
   )
 }
 
-/// Looks for the first of `rules` at the first of the `count` `Rules.Node` at `nodes` (`Rules.find`), and writes to `at`
-/// the place of the node that each of its at most `Rules.most` terms is. Returns how many terms it has, or 0.
+/// Looks for the first of `rules` at the first of the `count` `Rules.Node` at `nodes` (`Rules.find`), and writes to
+/// `at` the place of the node that each of its at most `Rules.most` terms is. Returns how many terms it has, or 0.
 export fn find(rules: ptr, nodes: ptr, count: u32, at: ptr) -> u32 {
   let made = view_from_pointer(&[Ruled], rules, 1)
   let terms = Lists.used(of = &made[0].terms)
@@ -317,30 +318,50 @@ export fn decode(t: ptr) -> i64 {
   return i64(min(count, most_steps))
 }
 
-/// Prints one instruction for the part of the compiler that is not yet written in Puck (`Listing.write`). The table at
-/// `t`: 0 the address of the code and at 8 its length, 12 the place in the code that is shown as 0, 16 the address of
-/// the `Instructions.Step`, 24 the address of the name that it refers to and at 32 the length of that, 36 the room for
-/// the text and 40 its address. It answers at 48 the bytes of the number that the instruction holds
-/// (`Listing.number_bytes`), and at 52 whether it has a name there. Returns the bytes of the text, -1 for a table that
-/// asks for too much, or -3 if the text needs more room.
-export fn listed(t: ptr) -> i64 {
-  let bytes = load(u32, t + 8)
-  let named = load(u32, t + 32)
-  let written = load(u32, t + 36)
-  if bytes > most_code or named > most_code or written > most_code { return -1 }
-  let steps = view_from_pointer([Instructions.Step], load(ptr, t + 16), 1)
-  let i = steps[0]
-  store(u32, t + 48, Listing.number_bytes(i = i))
-  store(u32, t + 52, if Listing.knows(i = i) then 1 else 0)
-  let w = stack(Texts.Writer)
-  w.to = view_from_pointer(&[u8], load(ptr, t + 40), written)
-  Listing.write(
-    w = &w,
-    i = i,
-    code = view_from_pointer([u8], load(ptr, t), bytes),
-    origin = load(u32, t + 12),
-    name = view_from_pointer([u8], load(ptr, t + 24), named),
+/// Finds an instruction by its name (`Listing.find`), whose `length` bytes lie at `name`. Returns the first of its rows
+/// and, 256 times, which of a family it is, or -1 if there is none.
+export fn instruction(name: ptr, length: u32) -> i64 {
+  let found = Listing.find(name = view_from_pointer([u8], name, min(length, most_code))) else { return -1 }
+  return i64(found.row) | (i64(found.member) << 8)
+}
+
+/// Makes the machine code of a function for the part of the compiler that is not yet written in Puck
+/// (`Assembler.assemble`). The table at `t`: 0 the address of the `Assembler.Note` and at 8 how many there are, 12 how
+/// many labels, 16 the address of a `u32` for each of those, 24 of an `Assembler.Placed` for each note, 32 of the room
+/// for the code and at 40 its bytes, 44 whether the function has VEX throughout. It answers at 48 what the code has to
+/// lie on a multiple of, and at 52 the note that fits no instruction, from 1. Returns the bytes of the code, or -1.
+export fn assemble(t: ptr) -> i64 {
+  let notes = load(u32, t + 8)
+  let labels = load(u32, t + 12)
+  let room = load(u32, t + 40)
+  if notes > most_code or labels > most_code or room > most_code { return -1 }
+  let made = Assembler.assemble(
+    notes = view_from_pointer([Assembler.Note], load(ptr, t), notes),
+    vexed = load(u32, t + 44) != 0,
+    to = view_from_pointer(&[u8], load(ptr, t + 32), room),
+    placed = view_from_pointer(&[Assembler.Placed], load(ptr, t + 24), notes),
+    labels = view_from_pointer(&[u32], load(ptr, t + 16), labels),
   )
+  store(u32, t + 48, made.line)
+  store(u32, t + 52, made.wrong)
+  return if made.wrong != 0 then -1 else made.length
+}
+
+/// Prints one instruction for the part of the compiler that is not yet written in Puck (`Listing.write`). The table at
+/// `t`: 0 the address of the `Instructions.Step`, 8 the address of the name that it refers to and at 16 the length of
+/// that, 20 the room for the text and 24 its address, 32 the place in the code that is shown as 0. It answers at 36 the
+/// bytes of the number that the instruction holds (`Listing.number_bytes`). Returns the bytes of the text, -1 for a
+/// table that asks for too much, or -3 if the text needs more room.
+export fn listed(t: ptr) -> i64 {
+  let named = load(u32, t + 16)
+  let written = load(u32, t + 20)
+  if named > most_code or written > most_code { return -1 }
+  let steps = view_from_pointer([Instructions.Step], load(ptr, t), 1)
+  let i = steps[0]
+  store(u32, t + 36, Listing.number_bytes(i = i))
+  let w = stack(Texts.Writer)
+  w.to = view_from_pointer(&[u8], load(ptr, t + 24), written)
+  Listing.write(w = &w, i = i, origin = load(u32, t + 32), name = view_from_pointer([u8], load(ptr, t + 8), named))
   let text = Texts.written(w = &w) else { return -3 }
   return i64(min(length(text), most_code))
 }

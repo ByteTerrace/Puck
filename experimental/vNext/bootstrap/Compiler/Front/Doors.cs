@@ -109,6 +109,8 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
     public string? Near(string name, Func<string, bool>? which = null) => Nearest.To(name, modules.Where(which ?? (_ => true)));
     /// <summary>Returns the closest imported module name matching <paramref name="name"/> for diagnostics (untracked).</summary>
     public string? NearImport(string name) => Nearest.To(name, imports.Keys);
+    /// <summary>Enumerates the types of all imported modules for diagnostics (untracked). Which modules are imported is no query, so a body kept under other imports would lack some.</summary>
+    public IEnumerable<Ty> Shown => imports.Values.SelectMany(i => i.Types);
     /// <summary>Enumerates imported modules without recording a query. Each lookup through a door tracks its own dependencies.</summary>
     public IEnumerable<Door> Every => imports.Select(i => new Door(this, i.Key, i.Value));
 

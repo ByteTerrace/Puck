@@ -66,7 +66,7 @@ fn compress(words: &[u64; 8], data: [u8]) -> [u8] {
 
 /// Initializes `h` for a new SHA-384 digest.
 export fn begin(h: &Hasher) {
-  for i in 0..8 { h.state[i] = initial[i] }
+  h.state = initial
   h.total_bytes = 0
   h.buffered = 0
 }

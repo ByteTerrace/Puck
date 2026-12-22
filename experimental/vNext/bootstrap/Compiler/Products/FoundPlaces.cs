@@ -24,7 +24,9 @@ public sealed partial class ReferencePages {
         if (made.Load() is { Count: > 0 } wrong) return wrong;
         var often = made.Counted(ticks, shelf, false)!;
         var (tier, core) = upper ? (X64.Tier.Upper, X64.Zen4.Core) : (X64.Tier.Low, X64.Zen2.Core);
-        var pages = made.pages.Values.Where(p => p.Symbol is not null && (paths.Count == 0 || !p.Syntax.Tree.Source.Standard)).DistinctBy(p => (p.File, p.Name)).ToList();
+        // The library is looked into where a path names it, and beside other files only if none was named.
+        var library = paths.Count == 0 || made.loaded.All(l => l.All(x => x.Standard));
+        var pages = made.pages.Values.Where(p => p.Symbol is not null && (library || !p.Syntax.Tree.Source.Standard)).DistinctBy(p => (p.File, p.Name)).ToList();
         var found = new List<(string Form, UsedPieces.Operation[] Of, Spot Spot)>();
         Parallel.ForEach(pages, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, page => {
             var module = Lowering.Lower(page.Symbol!);
@@ -46,7 +48,8 @@ public sealed partial class ReferencePages {
             var spots = g.Select(x => x.Spot).GroupBy(s => (s.From.File, s.Function, s.At)).Select(s => (Spot: s.First(), Times: s.Count())).ToList();
             return (Form: g.Key, Cycles: cycles, Listing: listing, Spots: spots, Runs: often.Select((_, k) => spots.Aggregate(0UL, (sum, s) => sum + (s.Spot.Runs[k] ?? 0))).ToArray());
         }).OrderByDescending(f => f.Runs[0] * Math.Max(f.Cycles, 0.1)).ThenByDescending(f => f.Spots.Count).ThenBy(f => f.Form, StringComparer.Ordinal).ToList();
-        say($"`{question}` stands at {N(forms.SelectMany(f => f.Spots).Select(s => (s.Spot.From.File, s.Spot.At)).Distinct().Count())} places, in {N(forms.Count)} {(forms.Count == 1 ? "form" : "forms")} by types and kinds of constants.");
+        var places = forms.SelectMany(f => f.Spots).Select(s => (s.Spot.From.File, s.Spot.At)).Distinct().Count();
+        say(places == 0 ? $"`{question}` stands nowhere." : $"`{question}` stands at {N(places)} {(places == 1 ? "place" : "places")}, in {N(forms.Count)} {(forms.Count == 1 ? "form" : "forms")} by types and kinds of constants.");
         if (forms.Count == 0) return [];
         foreach (var one in often) made.SayHow(one, 0, say, "Counted is how often each place runs");
         say($"The cycles are the price model's on {core.Name} for the operations alone, from their operands to their result, and the machine code is that of a function with nothing else in it. In its place it shares registers and operations with what is around it: `puckc ask <Module.function> --code{(upper ? " --upper" : "")}` shows that.");
@@ -61,7 +64,7 @@ public sealed partial class ReferencePages {
                 var text = source.Text[s.At..].Split('\n')[0].Trim();
                 say($"  {string.Concat(s.Runs.Select(r => $"{(r is { } n ? Few(n / Often.Unit) : "-"),12} "))} {source.Path}:{source.Position(s.At).Line} {s.From.Name}.{s.Function}{(times > 1 ? $" ({times} times)" : "")}  {(text.Length > 90 ? text[..87] + "..." : text)}");
             }
-            if (f.Spots.Count > most) say($"  and {N(f.Spots.Count - most)} more places");
+            if (f.Spots.Count > most) say($"  and {N(f.Spots.Count - most)} more");
         }
         if (forms.Count > most) say($"\nand {N(forms.Count - most)} more forms. `--most n` lists n.");
         return [];

@@ -32,6 +32,10 @@ public sealed partial class ReferencePages {
             return 1;
         }
         if (made.Only(asked, say) is not { } f) return 1;
+        if (f.Item.Child(SyntaxKind.Parameters) is null) {
+            say($"`{f.Text}` takes no parameters; no files changed");
+            return 1;
+        }
         if (list.Trim() is not ['(', .., ')'] || Parted(list.Trim()[1..^1]) is not { } now) {
             say("Write the parameters as in the declaration, for example `(a: u32, b: fixed64 = 0)`. No files changed.");
             return 1;

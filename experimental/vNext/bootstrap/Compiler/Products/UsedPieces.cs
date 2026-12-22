@@ -366,7 +366,7 @@ static class UsedPieces {
         var (f, none) = Alone(of);
         var code = X64.Linker.Compile(new Module("Piece", Seq<PushBlock>.Empty, new[] { f }), ["piece"], false, tier: tier);
         var placed = code.Function("piece");
-        return (Math.Max(0, Cycles(f, tier, core, out _) - Cycles(none, tier, core, out _)), [.. X64.Instruction.All(code.Text, placed.Offset, placed.Offset + placed.Size).Select(i => X64.Listing.Text(i, code.Text, placed.Offset))]);
+        return (Math.Max(0, Cycles(f, tier, core, out _) - Cycles(none, tier, core, out _)), [.. X64.Instruction.All(code.Text, placed.Offset, placed.Offset + placed.Size).Select(i => X64.Listing.Text(i, placed.Offset))]);
     }
 
     /// <summary>The usual cycles of <paramref name="f"/> on <paramref name="core"/>.</summary>

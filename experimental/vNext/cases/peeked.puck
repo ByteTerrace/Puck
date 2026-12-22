@@ -1,0 +1,50 @@
+/// A reader looks one byte ahead where there is one. What it saw tells that it was there: a `let` that is made under a
+/// condition says later which way the condition went.
+module Peeked
+struct Reader { at: u32 }
+
+// A byte that is `>` was read, so `at` lies before the end and can go on by one.
+fn arrow(source: [u8], r: &Reader) -> bool {
+  let next = if r.at < length(source) then source[r.at] else 0
+  if next != '>' { return false }
+  r.at += 1
+  return true
+}
+
+example {
+  let r = stack(Reader)
+  arrow(source = ">>-", r = &r) and arrow(source = ">>-", r = &r)
+  not arrow(source = ">>-", r = &r)
+  r.at == 2
+  not arrow(source = ">>", r = &r)
+}
+
+property(source: [u8]) {
+  let r = stack(Reader)
+  for _ in 0..length(source) bound 64 else { return } {
+    let before = r.at
+    let gone = arrow(source = source, r = &r)
+    r.at == before + (if gone then 1 else 0)
+    r.at <= length(source)
+  }
+}
+
+// A condition with a name says as much as the condition itself.
+fn at_or(source: [u8], i: u32, most: u32, without: u8) -> u8 {
+  let there = i < length(source)
+  let asked = i < most
+  let given = there and asked
+  if not given { return without }
+  return source[i]
+}
+property(source: [u8], i: u32 in 0..40, most: u32 in 0..40) {
+  at_or(source = source, i = i, most = most, without = 7) == (if i < min(length(source), most) then source[i] else 7)
+}
+
+// Where `s` is not 0, `det` is not either.
+fn ratio(det: i64 in 0..=10, a: i64 in 0..=10) -> i64 {
+  let s = if det > 0 then a else 0
+  if s == 0 { return 0 }
+  return s / det
+}
+property(det: i64 in 0..=10, a: i64 in 0..=10) { ratio(det = det, a = a) == (if det == 0 then 0 else a / det) }
