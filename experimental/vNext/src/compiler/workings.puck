@@ -20,6 +20,7 @@ import Expressions
 import Imports
 import Interpreter
 import Kinds
+import Leads
 import Limbs
 import Listings
 import Lists
@@ -217,34 +218,45 @@ export positional fn plan(c: &Checking.Checking, at: u32, to: &Job) {
   let value = c.part(it.node, if says then 1 else 0)
   to.value = value
   to.count = 1
-  if not says {
-    c.stop(.worked_out_constants, value)
-    return
-  }
   to.is_table = Expressions.is_table(&c, it.node)
-  let type = c.part(it.node, 0)
-  if to.is_table {
-    let of = Listings.element(&c, type)
-    if not c.goes_on() { return }
-    let first = c.first(value)
-    let is_said = c.kind(type) == .ArrayType
-    // Without a number of its own the table has as many elements as the list, or as its loop has turns.
-    let count = if is_said then Listings.number(&c, c.part(type, 1))
-        else if c.kind(first) == .For then Listings.turns(&c, first)
-        else c.count(value)
-    let cells = Records.cells(&c, of)
-    if cells.of != of { to.row = of }
-    to.type = Records.said(&c, cells.of)
-    let all = u64(count) * cells.count
-    if c.kind(value) != .List or first == nowhere { c.stop(.worked_out_constants, value) }
-    if all == 0 or all > Tables.most { c.stop(.as_many_elements_as_the_table_has, value) }
-    if c.goes_on() and not Tables.can_be(&c, cells.of) { c.stop(.elements_that_a_constant_can_hold, it.node) }
-    if not c.goes_on() { return }
-    to.count = sat(u32(all))
-    Listings.read(&c, &to.cells, value, of, count, 0, 0)
-  } else {
-    to.type = Expressions.said(&c, type)
+  if not says {
+    if to.is_table {
+      c.stop(.worked_out_constants, value)
+      return
+    }
+    let inferred = inferred_type(&c, value)
+    let is = c.row(inferred).is
+    if inferred == 0 or is.form != .plain or is.lanes != 1 {
+      c.stop(.constant_with_its_type, value)
+      return
+    }
+    to.type = Records.said(&c, c.plain(is.kind))
     c.kept.push(&to.cells.cells, Listings.Cell(node = value, at = 0, turn = 0))
+  } else {
+    let type = c.part(it.node, 0)
+    if to.is_table {
+      let of = Listings.element(&c, type)
+      if not c.goes_on() { return }
+      let first = c.first(value)
+      let is_said = c.kind(type) == .ArrayType
+      // Without a number of its own the table has as many elements as the list, or as its loop has turns.
+      let count = if is_said then Listings.number(&c, c.part(type, 1))
+          else if c.kind(first) == .For then Listings.turns(&c, first)
+          else c.count(value)
+      let cells = Records.cells(&c, of)
+      if cells.of != of { to.row = of }
+      to.type = Records.said(&c, cells.of)
+      let all = u64(count) * cells.count
+      if c.kind(value) != .List or first == nowhere { c.stop(.worked_out_constants, value) }
+      if all == 0 or all > Tables.most { c.stop(.as_many_elements_as_the_table_has, value) }
+      if c.goes_on() and not Tables.can_be(&c, cells.of) { c.stop(.elements_that_a_constant_can_hold, it.node) }
+      if not c.goes_on() { return }
+      to.count = sat(u32(all))
+      Listings.read(&c, &to.cells, value, of, count, 0, 0)
+    } else {
+      to.type = Expressions.said(&c, type)
+      c.kept.push(&to.cells.cells, Listings.Cell(node = value, at = 0, turn = 0))
+    }
   }
   if not c.goes_on() { return }
   let all = Records.leaves(&c, to.type.type)
@@ -255,6 +267,23 @@ export positional fn plan(c: &Checking.Checking, at: u32, to: &Job) {
     if not one.kind.is_integer() and not one.kind.is_fixed() and one.kind != .bool { to.can_run = false }
   }
   to.made = c.kept.zeros(u64(to.count) * to.lanes)
+}
+
+// The type of an untyped worked-out constant expression, inferred from its calls or operands.
+positional fn inferred_type(c: &Checking.Checking, node: u32) -> u32 {
+  return nested_inferred(&c, node) else 0
+}
+
+positional fn nested_inferred(c: &Checking.Checking, node: u32) -> u32 depth Checking.most_nested bound 1000 {
+  let own = Leads.before(&c, node)
+  if own != 0 { return own }
+  let kind = c.kind(node)
+  if (kind == .Group or kind == .Unary) and c.count(node) == 1 { return nested_inferred(&c, c.part(node, 0)) else 0 }
+  if kind == .Binary {
+    let left = nested_inferred(&c, c.part(node, 0)) else 0
+    return if left != 0 then left else (nested_inferred(&c, c.part(node, 1)) else 0)
+  }
+  return 0
 }
 
 // How many turns all loops around the cell of [job] have together, from the one with the number [turn] - 1 on.
@@ -362,8 +391,8 @@ export positional fn open(c: &Checking.Checking, w: &Work, job: &Job) -> bool {
   return true
 }
 
-/// Runs the function that [open] put there, which was written last.
-export positional fn run(c: &Checking.Checking, w: &Work, job: &Job) {
+/// Runs the function [entry] that [open] put there.
+export positional fn run(c: &Checking.Checking, w: &Work, job: &Job, entry: u32) {
   let cell = job.cells.cells.get(job.cell) else { return }
   let all = turns_of(&job, cell.turn)
   if not c.goes_on() {
@@ -374,7 +403,7 @@ export positional fn run(c: &Checking.Checking, w: &Work, job: &Job) {
     }
     return
   }
-  if w.is_barred or (job.is_value and reaches_memory(&c)) { let _ = TellResults.constant(&c, job.value, true) }
+  if w.is_barred or (job.is_value and reaches_memory(&c, entry)) { let _ = TellResults.constant(&c, job.value, true) }
   let r = stack(Interpreter.Run)
   let from = &c.kept.arena.source
   r.module = c.module
@@ -389,7 +418,7 @@ export positional fn run(c: &Checking.Checking, w: &Work, job: &Job) {
       c.no_room()
       return
     }
-    var stop = r.enter(sat(c.module.functions.count - 1), &from)
+    var stop = r.enter(entry, &from)
     if stop == .none { stop = r.go(&from) }
     let gives = r.handed()
     if stop != .done or length(gives) != job.lanes {
@@ -424,10 +453,10 @@ positional fn hand(job: &Job, cell: Listings.Cell, nth: u32, r: &Interpreter.Run
   return true
 }
 
-// Whether the function that was written last reaches memory by itself, which a value has none of. It can hand a table or a
+// Whether the function [entry] reaches memory by itself, which a value has none of. It can hand a table or a
 // text to those that it calls, or a part of one, and they may have buffers of their own.
-positional fn reaches_memory(c: &Checking.Checking) -> bool {
-  let last = c.module.functions.get(sat(c.module.functions.count - 1)) else { return false }
+positional fn reaches_memory(c: &Checking.Checking, entry: u32) -> bool {
+  let last = c.module.functions.get(entry) else { return false }
   let steps = Pir.rows(of = c.module.steps.items, span = last.steps) else { return false }
   return any(for step in steps {
     step.op.within(.load, .index) and step.op != .lookup and step.op != .address and step.op != .index

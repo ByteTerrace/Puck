@@ -95,6 +95,7 @@ import Statements
 import Structs
 import Supplies
 import TellCalls
+import TellNames
 import Versions
 import Texts
 import Types
@@ -156,6 +157,7 @@ export fn check(
     let _ = c.is_done(0, false)
     if goes_on { Faces.write(&c, &of.interface) }
     if tests and of.asks == "" { examine(&c) }
+    TellNames.flush_deferred(&c)
   })
   let first = c.stops.get(0) else Checking.Stop(why = c.why, where = c.where)
   c.why = first.why
@@ -627,6 +629,7 @@ positional fn run(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited
     let meanings = c.meanings.count
     let functions = c.module.functions.count
     if Workings.open(&c, &w, &job) {
+      let made = c.made.count
       function(&c, count, &to)
       // A table may fail on just one turn. Its parameters disappear when this temporary function is dropped.
       if c.why == .fault {
@@ -638,9 +641,15 @@ positional fn run(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited
       c.forget(meanings)
       c.functions.count = min(c.functions.count, count)
       c.function = nowhere
-      Workings.run(&c, &w, &job)
+      if c.goes_on() {
+        for k in made..max(made, c.made.count) {
+          if let one = c.made.get(k) { c.kept.push(&c.module.functions, one.row) }
+        }
+      }
+      Workings.run(&c, &w, &job, functions)
       // Nobody calls it, and each of them has the same name, of which the interpreter takes only one.
       c.module.functions.count = min(c.module.functions.count, functions)
+      c.made.count = min(c.made.count, made)
     }
   }
   Workings.close(&c, &job, at)

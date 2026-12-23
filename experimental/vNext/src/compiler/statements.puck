@@ -46,6 +46,7 @@ import Optionals
 import Quotes
 import Tables
 import TellFlow
+import TellNames
 import TellRanges
 import TellTypes
 import Tied
@@ -1173,10 +1174,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
   let lane = if selected != nowhere and is_beside(&c, c.first(target)) then selected else nowhere
   let member = if lane == nowhere then target else c.first(target)
   let is_tied = c.is_tied and (lane != nowhere or is_beside(&c, member))
-  if Scripts.is_named(&c, c.target(node)) {
-    c.stop(.script_that_is_started_or_stopped, node)
-    return
-  }
+  if TellNames.writes_script(&c, node) { return }
   let to = Records.place(&c, c.target(node))
   let last = c.part(node, max(c.count(node), 1) - 1)
   if to.locals.count == 0 {
@@ -1186,7 +1184,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     let into = if is_located then own.there else Expressions.located(&c, member)
     if lane != nowhere and lane >= Lanes.count(&c, into.type) { c.stop(.member_that_there_is, target) return }
     let there = if lane == nowhere then into else Places.lane(&c, into, lane)
-    if there.gives != .place or not there.writes { c.stop(.place_that_can_be_written, node) }
+    if there.gives != .place or not there.writes { TellNames.cannot_write_place(&c, node, target, there) }
     if not c.goes_on() { return }
     if is_tied {
       let found = fitted(&c, last, Records.said(&c, there.type))
@@ -1228,7 +1226,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
       Copies.shown(&c, Expressions.located(&c, c.target(node)), last)
       return
     }
-    c.stop(.name_that_can_be_assigned_to, node)
+    TellNames.cannot_assign_name(&c, node, c.target(node))
     return
   }
   let base = c.part(member, 0)
@@ -2693,7 +2691,7 @@ positional fn peopled(c: &Checking.Checking, node: u32, over: u32, type: u32) {
   if not c.goes_on() { return }
   let of = c.row(c.row(type).is.of)
   if at.gives != .place or at.type != type { c.stop(.populations, node) }
-  if writes and (not at.writes or of.is.form != .record) { c.stop(.place_that_can_be_written, node) }
+  if writes and (not at.writes or of.is.form != .record) { TellNames.cannot_change_members(&c, node, over) }
   if of.traits & .holds_view != .none { c.stop(.members_that_stay_in_memory, node) }
   let does = Peopled.moves(&c, body(&c, node), type)
   // The function has a local for how a turn is left only if it was seen in front of it that one is.

@@ -18,6 +18,7 @@ import Optionals
 import Payloads
 import Pir
 import Records
+import TellNames
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -39,7 +40,7 @@ export positional fn owner(c: &Checking.Checking, at: u32) {
   let is_free = what == .nothing or what == .module
   if c.kind(type) != .NamedType or whole.end != whole.first + 1 or not is_free or Lanes.named(text).lanes > 1 { return }
   one.is_owner = true
-  if not any(for other in c.shown { other.module == text }) { c.stop(.import_of_a_module_that_there_is, one.node) }
+  if not any(for other in c.shown { other.module == text }) { TellNames.missing_owner(&c, one.node) }
   if c.count(one.node) > 1 { c.stop(.number_behind_an_input, one.node) }
   let module = c.child(0, .Module)
   var item = c.first(module)
@@ -177,7 +178,10 @@ export positional fn find(c: &Checking.Checking, env: u32) {
     var one = c.inputs.get(k) else { break }
     let what = c.meaning(one.name)
     // Without this one nobody knows where the others are.
-    if what.means == .later { c.stop(what.why, one.node) }
+    if what.means == .later {
+      if c.telling and what.why == .fault { continue }
+      c.stop(what.why, one.node)
+    }
     if not c.goes_on() { return }
     let type = Records.said(&c, one.type)
     if one.is_number {

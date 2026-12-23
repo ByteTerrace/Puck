@@ -8,6 +8,7 @@ import Numbers
 import Pir
 import TellResults
 import Records
+import TellNames
 import Types
 
 const nowhere: u32 = Pir.nowhere
@@ -32,7 +33,9 @@ export positional fn verify(c: &Checking.Checking, node: u32, found: Checking.Fo
     while c.kind(one) == .Name and c.goes_on() bound nowhere {
       let name = c.word(one, 0)
       let own = Enums.find(&c, found.type, name) else Types.Part()
-      if own.name == 0 or is_named(&c, node, one) { c.stop(.variant_that_no_other_arm_names, one) }
+      if own.name == 0 or is_named(&c, node, one) {
+        TellNames.bad_match_arm(&c, found.type, part, one, own.name != 0)
+      }
       wrap(named += 1)
       one = c.after(part, one)
       if c.kind(one) == .Bindings and (own.type == 0 or wrap(from + 1) != named) {
@@ -219,7 +222,7 @@ export positional fn first_inside(c: &Checking.Checking, node: u32) -> u32 {
   while at != to bound nowhere {
     var part = c.first(at)
     while c.tree.node(part).next <= to bound nowhere {
-      if not is_still(&c, at, part) { return nowhere }
+      if not is_still(&c, at, part, to) { return nowhere }
       part = c.after(at, part)
     }
     at = part
@@ -233,9 +236,16 @@ export positional fn first_inside(c: &Checking.Checking, node: u32) -> u32 {
   return to
 }
 
-// Whether [part], which stands in [node], only names something: it is the same whenever it is looked at.
-positional fn is_still(c: &Checking.Checking, node: u32, part: u32) -> bool {
+// Whether [part], which stands in [node], stays the same and cannot fail while [match_node] runs.
+positional fn is_still(c: &Checking.Checking, node: u32, part: u32, match_node: u32) -> bool {
   let is_called = c.kind(part) == .Select and c.kind(node) == .Invoke
+  if is_plain_still(&c, part, is_called) { return true }
+  // A guarded read may stand before a match only if the match cannot call or assign anything.
+  if not is_pure_match(&c, match_node) { return false }
+  return nested_quiet(&c, part, false) else false
+}
+
+positional fn is_plain_still(c: &Checking.Checking, part: u32, is_called: bool) -> bool {
   for at in part..max(part, c.tree.node(part).next) {
     let kind = c.kind(at)
     let holds = kind == .Argument or kind == .Group or kind == .Bindings or (is_called and at == part)
@@ -243,4 +253,35 @@ positional fn is_still(c: &Checking.Checking, node: u32, part: u32) -> bool {
     if not holds and not names { return false }
   }
   return true
+}
+
+positional fn is_pure_match(c: &Checking.Checking, match_node: u32) -> bool {
+  for at in match_node..max(match_node, c.tree.node(match_node).next) {
+    let kind = c.kind(at)
+    if kind == .Invoke or kind == .Assign { return false }
+  }
+  return true
+}
+
+// Whether [node] has no calls or blocks, and every element read inside it is guarded by an enclosing `else`.
+positional fn nested_quiet(
+  c: &Checking.Checking,
+  node: u32,
+  guarded: bool,
+) -> bool depth Checking.most_nested bound nowhere {
+  let kind = c.kind(node)
+  if kind == .Name or kind == .Number or kind == .Text or kind == .NamedType { return true }
+  if kind == .Instead {
+    if c.count(node) != 2 { return false }
+    return nested_quiet(&c, c.part(node, 0), true) and nested_quiet(&c, c.part(node, 1), guarded)
+  }
+  if kind == .Argument or kind == .Group or (kind == .Element and guarded) {
+    var part = c.first(node)
+    while part != nowhere bound nowhere {
+      if not nested_quiet(&c, part, guarded) { return false }
+      part = c.after(node, part)
+    }
+    return true
+  }
+  return false
 }

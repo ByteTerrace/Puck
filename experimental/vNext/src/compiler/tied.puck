@@ -216,7 +216,12 @@ export positional fn start_fault(c: &Checking.Checking, node: u32, type: u32) {
   if not (explain(&c, node, type, 0) else false) { TellResults.stack_type(&c, node) }
 }
 
-positional fn explain(c: &Checking.Checking, node: u32, type: u32, tag: u32) -> bool depth Checking.most_nested bound Views.most {
+positional fn explain(
+  c: &Checking.Checking,
+  node: u32,
+  type: u32,
+  tag: u32,
+) -> bool depth Checking.most_nested bound Views.most {
   let row = c.row(type)
   let is = row.is
   if tag != 0 and row.traits & .has_zero != .none { return false }
@@ -233,7 +238,8 @@ positional fn explain(c: &Checking.Checking, node: u32, type: u32, tag: u32) -> 
   let parts = c.members(type)
   for nth in 0..count(&c, type) {
     let one = at(&c, type, nth)
-    let fails = if tag != 0 then one.gap > 0 else first(&c, parts, one.low) + one.gap > first(&c, parts, one.high)
+    let fails = if tag != 0 then one.gap > 0
+        else first(&c, parts, one.low, one.lane) + one.gap > first(&c, parts, one.high, one.lane)
     if fails {
       TellInvariants.begins(&c, node, type, one, tag)
       return true

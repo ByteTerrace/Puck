@@ -17,6 +17,7 @@ import Places
 import Raws
 import Records
 import TellFlow
+import TellNames
 import TellRanges
 import Types
 
@@ -160,7 +161,7 @@ export positional fn lies(c: &Checking.Checking, all: Places.Seen, type: u32, no
 
 /// Writes [found], a value of the type [type], where [all] begins, of which [lies] said that it holds one.
 export positional fn stored(c: &Checking.Checking, all: Places.Seen, type: u32, found: Checking.Found, node: u32) {
-  if all.of != 0 and not all.at.writes { c.stop(.view_that_can_be_written, node) }
+  if all.of != 0 and not all.at.writes { TellNames.store_needs_writable(&c, node) }
   if not c.goes_on() { return }
   Places.write(&c, place(&c, all.at, type), found)
   // It may lie where a place of another type does.
@@ -171,7 +172,7 @@ export positional fn stored(c: &Checking.Checking, all: Places.Seen, type: u32, 
 export positional fn of_place(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
   if not c.goes_on() { return found }
   reach(&c, node)
-  if found.gives != .place { c.stop(.something_that_lies_in_memory, node) }
+  if found.gives != .place { TellNames.not_in_memory(&c, node) }
   if not c.goes_on() { return Checking.Found() }
   var own = Places.address(&c, found)
   own.fresh = own.fresh and c.row(found.type).is.form == .array

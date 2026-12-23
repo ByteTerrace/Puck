@@ -315,6 +315,9 @@ export struct Keep { scoped: u32 = nowhere name: u32 = 0 }
 /// The numbers that a value of [type] is, in [Checking.numbers].
 export struct Shape { type: u32 = 0 leaves: Pir.Span = Pir.Span() }
 
+/// A constant `for` loop counter while evaluating a constant list.
+export struct LoopCount { name: u32 = 0 value: u32 = 0 }
+
 /// A constant of the module, or one that another module shows, which has no node.
 export struct Constant {
   name: u32 = 0
@@ -836,6 +839,7 @@ export struct Checking {
   stops: Lists.List(Stop)        /// What stopped it in items that it went past.
   telling: bool                  /// Only while revisiting a failed item.
   told: Telling.Told             /// The words live with the checked module, beyond the draft of any function.
+  loop_counts: Lists.List(LoopCount)
 }
 
 /// The numbers of the names that the checker gives by itself.

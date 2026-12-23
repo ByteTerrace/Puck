@@ -26,6 +26,7 @@ import Pir
 import Reasons
 import Records
 import Tables
+import TellNames
 import Payloads
 import Texts
 import Tied
@@ -36,7 +37,7 @@ import Views
 export positional fn declare(c: &Checking.Checking, node: u32) {
   let name = c.name(c.word(node, 1))
   if not any(for one in c.shown { one.module == c.names.text(name) }) {
-    c.stop(.import_of_a_module_that_there_is, node)
+    TellNames.missing_module(&c, node)
   }
   c.mean(name, .module, 0)
   see(&c, name)
