@@ -1,0 +1,43 @@
+raw module T
+struct P { n: u32 = 0 all: [u32; 8] = 0 }
+struct S {
+  a: u32
+  b: u64
+}
+foreign puck { fn go(a: u32) -> u32 }
+// ---
+fn a1(at: ptr, p: &P) -> u32 { return go(at = at, a = 3) + p.n else 0 }
+
+fn a2(at: ptr, p: &P) -> u32 { return p.n + go(at = at, a = 3) else 0 }
+
+fn a3(at: ptr, p: &P) -> u32 { return p.all[go(at = at, a = 3)] else 0 }
+
+fn a4(at: ptr, p: &P) -> u32 { return p.all[go(at = at, a = p.n)] + p.n else 0 }
+
+fn a5(host: Host, p: &P) -> u32 { return p.all[host.now_ns()] else 0 }
+
+fn a6(host: Host, p: &P) -> u32 { return p.all[host.now_ns() - 1] else 0 }
+
+fn a7(host: Host, v: [u8], n: u32) -> [u8] { return v[n..host.now_ns()] else "" }
+
+fn b1(s: &S, p: &P) -> u32 { return atomic_add(u32, address(s.a), 1) + p.n else 0 }
+
+fn b2(s: &S, p: &P) -> u32 { return p.n + atomic_add(u32, address(s.a), 1) else 0 }
+
+fn b3(s: &S, p: &P) -> u32 { return atomic_exchange(u32, address(s.a), 1) - p.n else 0 }
+
+fn b4(s: &S, p: &P) -> u32 { return p.all[atomic_add(u32, address(s.a), 1)] else 0 }
+
+fn b5(s: &S, p: &P) -> u32 { return (atomic_compare_exchange(u32, address(s.a), 1, 2) else 5) + p.n else 0 }
+
+fn b6(s: &S, n: u32) -> u32 { return atomic_add(u32, address(s.a), 1) + n else 0 }
+
+fn b7(p: &P, q: &P, h: Host) -> u64 { return p.n + h.now_ns() + q.n else 0 }
+
+fn b8(p: &P, h: Host) -> u64 { return h.now_ns() * p.n + h.now_ns() else 0 }
+
+fn b9(h: Host, p: &P) -> u64 { let x = h.now_ns() + p.n else { return h.now_ns() }  return x }
+
+fn c1(h: Host, p: &P) -> bool { if h.now_ns() - p.n > 1000 { return true } else { return false } }
+
+fn c2(h: Host, p: &P) -> u32 { let x = u32(h.now_ns() / 1000 + p.n) else { return 7 }  return x }

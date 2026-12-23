@@ -188,6 +188,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
   Feeds.others(&c)
   for k in 0..functions { head(&c, k) }
   for k in 0..c.foreigns.count { foreign_head(&c, k) }
+  for one in c.severals.used() { Versions.differ(&c, one) }
   Rounds.find(&c, functions)
   // A row without code keeps the place, until [Handed.place].
   for k in 0..functions {
@@ -369,6 +370,7 @@ positional fn declare(c: &Checking.Checking, node: u32) {
     return
   }
   if kind == .Foreign {
+    Raws.begins(&c, node)
     var one = c.first(node)
     while one != nowhere and c.goes_on() bound nowhere {
       let text = c.word(one, if c.word(one, 0) == "positional" then 2 else 1)
@@ -502,7 +504,9 @@ positional fn work_out(c: &Checking.Checking, at: u32, w: &Workings.Work, lent: 
       if not c.goes_on() and not c.is_unproved() {
         c.why = .none
         run(&c, next.at, &w, &to)
-        if own.is_exported { Structs.shown(&c, own.type.type, own.node) }
+        if let made = c.constants.get(next.at) {
+          if own.is_exported { Structs.shown(&c, made.type.type, own.node) }
+        }
       }
       if next.at != at { let _ = c.is_done(own.name, true) }
     }
@@ -650,6 +654,8 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     own.depth = own.total
     own.counts = true
   }
+  // Whoever calls it makes code of it, and a raw module shows none.
+  if own.opens.count > 0 and own.is_exported and c.is_raw { c.stop(.module_that_shows_its_code, own.node) }
   for k in 0..own.opens.count {
     let open = c.opens.get(wrap(own.opens.at + k)) else 0
     let is_said = Opens.has(&c, own.gives.type, open)

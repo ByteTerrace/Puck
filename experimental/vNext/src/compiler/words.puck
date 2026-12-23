@@ -3,10 +3,10 @@
 /// needs them.
 module Words
 import Arenas
-import Growable
 import Lists
 import Memory
 import Near
+import Supplies
 import Said
 import StateMachines
 import Utf8
@@ -204,7 +204,10 @@ flags Class: u8 {
   gap = 32      // what stands between tokens
 }
 
-const classes: [Class; 256] = [for c in 0..256 {
+// How many values a byte has: the length of a table by one.
+const byte_values: u32 = greatest(u8) + 1
+
+const classes: [Class; byte_values] = [for c in 0..byte_values {
     let digit = c >= '0' and c <= '9'
     let small = c | 0x20
     var all: Class = if digit then .digit | .hex else .none
@@ -351,7 +354,7 @@ positional fn number(s: &State) {
 
 // ---- strings and letters
 
-positional fn push(s: &State, byte: u8) { Said.add(&s.pool, byte, &s.book) }
+positional fn push(s: &State, byte: u8) { s.book.supply.push(&s.pool, byte) }
 
 positional fn push_scalar(s: &State, scalar: u32 in 0..=0x10FFFF) {
   let made = Utf8.encode(scalar = scalar)
@@ -606,7 +609,7 @@ positional fn letter_worth(s: &State, start: u32, worth: u32, told: u32) {
 // ---- signs and names
 
 // The kind of each sign of one byte.
-const signs: [TokenKind; 256] = [for c in 0..256 {
+const signs: [TokenKind; byte_values] = [for c in 0..byte_values {
     var kind: TokenKind = .Unknown
     for i in 0..length(spellings) {
       let text = spellings[i]
@@ -682,8 +685,10 @@ const after_e2_80: u8 = 3
 const after_e2_81: u8 = 4
 // A mark was met. It stays so, until the block is read again scalar by scalar.
 const turned: u8 = 5
+const turn_states: u32 = turned + 1
+const most_symbols = StateMachines.most_symbols
 
-fn turn_move(state: u32 in 0..6, byte: u32 in 0..256) -> u8 {
+fn turn_move(state: u32 in 0..turn_states, byte: u32 in 0..most_symbols) -> u8 {
   if state == turned { return turned }
   if state == after_d8 and byte == 0x9C { return turned }
   if state == after_e2_80 and (byte == 0x8E or byte == 0x8F or (byte >= 0xAA and byte <= 0xAE)) { return turned }
@@ -696,21 +701,23 @@ fn turn_move(state: u32 in 0..6, byte: u32 in 0..256) -> u8 {
 }
 
 // Six states without a rejecting move lie side by side in 32 bits, so the compiler works their shifts and the words out.
-const turn_moves: [u8; 1536] = [for i in 0..1536 { turn_move(state = i / 256, byte = i % 256) }]
-const turn_shifts: [u8; 6] = [for s in 0..6 {
+const turn_moves: [u8; turn_states * most_symbols] = [
+  for i in 0..turn_states * most_symbols { turn_move(state = i / most_symbols, byte = i % most_symbols) }
+]
+const turn_shifts: [u8; turn_states] = [for s in 0..turn_states {
     let shift = StateMachines.plain_shift(state = s, width = .narrow) else StateMachines.reject
     shift
   }]
-const turn_words: [u32; 256] = [for b in 0..256 {
+const turn_words: [u32; most_symbols] = [for b in 0..most_symbols {
     let word = StateMachines.pack_symbol(
       table = turn_moves,
-      symbols = 256,
+      symbols = most_symbols,
       shifts = turn_shifts,
       width = .narrow,
       symbol = b,
     )
         else 0
-    u32(word & 0xFFFFFFFF)
+    wrap(u32(word))
   }]
 const turn_start: u32 = turn_shifts[idle]
 const turn_found: u32 = turn_shifts[turned]
@@ -830,11 +837,9 @@ property(seed: u64, ascii: u32 in 0..=100, size: u32 in 0..=600) {
   one.over(stack([u8; 262144]))
   two.over(stack([u8; 262144]))
   fast.source = source
-  fast.from = one.source
   slow.source = source
-  slow.from = two.source
-  prescan(source, &fast)
-  let _ = tell_scalars(source, &slow, 0, at)
+  fast.supply.run(from = &one.source, work = () { prescan(source, &fast) })
+  slow.supply.run(from = &two.source, work = () { let _ = tell_scalars(source, &slow, 0, at) })
   let said = fast.mistakes.used()
   let right = slow.mistakes.used()
   length(said) == length(right)
@@ -870,36 +875,41 @@ positional fn put(s: &State, kind: TokenKind, start: u32) {
   wrap(s.count += 1)
 }
 
-/// Scans [source] into [to], in room from [from], and ends the tokens with one of the kind [TokenKind.End]. Returns
-/// `false` if [from] has too little room.
-export fn scan(source: [u8], to: &Scanned, from: &Memory.Source) -> bool {
-  let s = stack(State)
-  s.source = source
-  s.book.source = source
-  s.book.from = from
-  s.kinds = room([TokenKind; length(source) + 1], &from) else { return false }
-  s.places = room([Place; length(source) + 1], &from) else { return false }
-  prescan(source, &s.book)
+positional fn scan_all(s: &State) {
+  let count = length(s.source) + 1
+  s.kinds = s.book.supply.zeros(count)
+  s.places = s.book.supply.zeros(count)
+  if s.book.supply.short { return }
+  prescan(s.source, &s.book)
   while s.finds_token() bound Views.most {
     let start = s.at
     let first = s.byte(0)
     if first == '"' or first == '\'' {
       let worth = s.pool.count
-      if (source[start..start + 3] else "") == "\"\"\"" { s.lines() } else { s.quoted() }
-      Said.add(&s.values, Value(s.count, worth, wrap(s.pool.count - worth)), &s.book)
+      if (s.source[start..start + 3] else "") == "\"\"\"" { s.lines() } else { s.quoted() }
+      s.book.supply.push(&s.values, Value(s.count, worth, wrap(s.pool.count - worth)))
       s.put(if first == '"' then .String else .Number, start)
     } else {
       s.put(s.sign_or_name(), start)
     }
   }
   s.put(.End, s.at)
+}
+
+/// Scans [source] into [to], in room from [from], and ends the tokens with one of the kind [TokenKind.End]. Returns
+/// `false` if [from] has too little room.
+export fn scan(source: [u8], to: &Scanned, from: &Memory.Source) -> bool {
+  let s = stack(State)
+  s.source = source
+  s.book.source = source
+  if not s.book.supply.run(from = &from, work = () { s.scan_all() }) { return false }
   to.tokens.source = source
   to.tokens.kinds = s.kinds[0..s.count] else { return false }
   to.tokens.places = s.places[0..s.count] else { return false }
   to.tokens.values = s.values.used()
   to.tokens.pool = s.pool.used()
   to.book = s.book
-  return not s.book.full
+  return true
 }
 
 /// The bytes of room that the examples of the front end work in.

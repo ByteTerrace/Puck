@@ -246,12 +246,12 @@ public static class Prices {
     }
 
     /// <summary>Returns the usual and longest times for <paramref name="function"/> in <paramref name="code"/>.</summary>
-    internal static (CallTime Usual, CallTime Longest) Priced(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.MachineCode code, string function, X64.Core core) =>
-        Of(modules, module, code, function, core) is var p ? (p.Usual, p.Longest) : default;
+    internal static (CallTime Usual, CallTime Longest) Priced(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.MachineCode code, string function, X64.Core core, int watched = 32) =>
+        Of(modules, module, code, function, core, watched) is var p ? (p.Usual, p.Longest) : default;
 
-    static Price Of(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.MachineCode code, string function, X64.Core core) {
+    static Price Of(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.MachineCode code, string function, X64.Core core, int watched = 32) {
         CallTime Of(bool longest) => CallTime.Of((elements, turns) => {
-            var cost = Cost.Of(code, core, modules, elements: elements, turns: turns);
+            var cost = Cost.Of(code, core, modules, elements: elements, turns: turns, watched: watched);
             return (cost.Time(function, longest), cost.IsUnknown, cost.IsTurned);
         });
         var later = Task.Run(() => Of(true));

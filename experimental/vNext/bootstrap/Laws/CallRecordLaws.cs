@@ -34,9 +34,10 @@ public static class CallRecordLaws {
     const double Priced = 0.25;
 
     // Checks that every world has a current call record and that every `workload` block in `std` matches those calls:
-    // branch-taken shares within `Apart`, and estimated time within `Priced`. Prints per-world cost per tick and per call.
+    // branch-taken shares within `Apart`, and estimated time within `Priced`. A block of a function that no world calls, such as
+    // one whose cases come from the compiler, is listed and not judged. Prints per-world cost per tick and per call.
     public static void Hold() {
-        var problems = new List<string>();
+        var (problems, apart) = (new List<string>(), new List<string>());
         var records = new List<CallRecords.Record>();
         foreach (var (name, _, world) in Worlds()) {
             var file = Path.Combine(Folder, name + ".txt");
@@ -76,7 +77,8 @@ public static class CallRecordLaws {
                     continue;
                 }
                 if (called.Count == 0) {
-                    problems.Add($"{line}: no world record calls `{full}`; remove the block or add a calling world");
+                    Console.WriteLine("  no world calls it: not judged");
+                    apart.Add(line);
                     continue;
                 }
                 var names = called[0].Calls.Names;
@@ -108,6 +110,7 @@ public static class CallRecordLaws {
                 }
             }
         }
+        if (apart.Count > 0) Console.WriteLine($"usual/records: not judged, since no world calls them: {string.Join(", ", apart)}");
         if (problems.Count > 0) throw new LawFailure(string.Join("\n", problems));
     }
 
@@ -120,12 +123,12 @@ public static class CallRecordLaws {
         return string.Join(" ", lines).Contains(Model, StringComparison.Ordinal);
     }
 
-    // Gives `Cpu.features` the target's answer in place of the processor's (`.sha` when supported, else `.none` for `--anywhere` trials), and leaves the rest of it as it is.
+    // Gives `Cpu.answers` the target's answer in place of the processor's (`.sha` when supported, else `.none` for `--anywhere` trials), and leaves the rest of it as it is.
     static string Swapped(string text, bool sha) {
-        const string Asked = "    let sha = ";
+        const string Asked = "  let found: Features = ";
         var at = text.IndexOf(Asked, StringComparison.Ordinal);
-        Assert.True(at >= 0, "`Cpu.features` does not say `let sha = ` in `src/std/cpu.puck`");
-        return text[..at] + Asked + (sha ? "true" : "false") + text[text.IndexOf('\n', at)..];
+        Assert.True(at >= 0, "`Cpu.answers` does not say `let found: Features = ` in `src/std/cpu.puck`");
+        return text[..at] + Asked + (sha ? ".sha" : ".none") + text[text.IndexOf('\n', at)..];
     }
 
     // Returns the processor brand string from CPUID leaves `0x80000002..=0x80000004`.

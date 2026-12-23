@@ -1,0 +1,5 @@
+module Wrong
+fn f(v: i32x2 in 0..8, w: i32x2 in 0..=1) -> i32x2 in 0..8 {
+  // says R015 placeholder
+  return v + w
+}

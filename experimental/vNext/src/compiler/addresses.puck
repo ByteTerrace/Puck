@@ -10,6 +10,7 @@ module Addresses
 import Bounds
 import Checking
 import Elses
+import Enums
 import Operators
 import Pir
 import Places
@@ -237,16 +238,21 @@ export positional fn shared(
 ) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
   reach(&c, node)
-  if type.kind != .u32 and type.kind != .u64 { c.stop(.number_of_32_or_64_bits, node) }
+  // An enum or a set of flags is the number that it is made of, which nobody adds to.
+  let leaves = if Enums.is_choice(&c, type.type) then Records.leaves(&c, type.type) else Pir.Span()
+  let is_choice = leaves.count == 1 and op != .exchange_add
+  let kind = if is_choice then (c.numbers.get(leaves.at) else Checking.Said()).kind else type.kind
+  if kind != .u32 and kind != .u64 { c.stop(.number_of_32_or_64_bits, node) }
   if not c.goes_on() { return Checking.Found() }
   let to = Operators.held(&c, at)
-  let y = Operators.held(&c, was)
-  let x = Operators.held(&c, one)
+  let y = Operators.held(&c, if is_choice and was.gives == .parts then Records.leaf(&c, was, 0) else was)
+  let x = Operators.held(&c, if is_choice and one.gives == .parts then Records.leaf(&c, one, 0) else one)
   let step = Pir.Step(op = op)
-  let is = Pir.single(kind = type.kind)
-  let full = Bounds.full(type.kind)
+  let is = Pir.single(kind = kind)
+  let full = Bounds.full(kind)
   let value = if was.gives == .nothing then c.draft.put(step, [to.value, x.value], is, full, c.name("was"))
       else c.draft.put(step, [to.value, y.value, x.value], is, full, c.name("was"))
+  if is_choice { return Records.given(&c, type, [value], c.draft.code.maker(value)) }
   var own = c.value(value, type.type, c.draft.code.maker(value))
   own.ease = .asked
   return own

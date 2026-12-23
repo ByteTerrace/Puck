@@ -8,7 +8,6 @@ module Emitter
 import Assembler
 import Choices
 import Flags
-import Growable
 import Instructions
 import Joins
 import Kinds
@@ -338,7 +337,7 @@ positional fn touch(k: &Walk, base: u8, disp: i32) {
 
 positional fn unwinds(k: &Walk, code: u8, more: u32, words: u8) {
   let item = Unwound(note = k.w.notes.here(), code = code, more = more, words = words)
-  if not Growable.push(to = &k.unwound, item = item, from = &k.w.notes.from) { k.w.notes.full = true }
+  k.w.notes.supply.push(&k.unwound, item)
 }
 
 positional fn with_number(member: u8, a: u8, number: i64) -> Assembler.Note {
@@ -409,22 +408,22 @@ positional fn leave(k: &Walk) {
 }
 
 // The table that Windows unwinds the frame with (UNWIND_INFO): the steps from the last one to the first.
-positional fn unwind(k: &Walk, placed: [Assembler.Placed], to: &Lists.List(u8), from: &Memory.Source) {
+positional fn unwind(k: &Walk, placed: [Assembler.Placed], to: &Lists.List(u8)) {
   if not k.framed { return }
+  let supply = &k.w.notes.supply
   var words: u32 = 0
   for u in k.unwound.items { if u.note != 0 { sat(words += 1 + u32(u.words)) } }
   let start = placed[k.prologue] else Assembler.Placed(at = 0, size = 0, field = 0)
-  var fits = Growable.push_bytes(to = &to, bytes = [1, u8(start.at & 0xFF), u8(words & 0xFF), 0], from = &from)
+  supply.push_all(&to, [1, u8(start.at & 0xFF), u8(words & 0xFF), 0])
   for i in 0..k.unwound.count {
     let u = k.unwound.items[k.unwound.count - 1 - i] else { break }
     let at = (placed[u.note] else start).at
-    fits = fits and Growable.push_bytes(to = &to, bytes = [u8(at & 0xFF), u.code], from = &from)
+    supply.push_all(&to, [u8(at & 0xFF), u.code])
     let more = stack([u8; 4])
     for j: u32 in 0..4 { more[j] = u8((u.more >> (8 * j)) & 0xFF) }
-    fits = fits and Growable.push_bytes(to = &to, bytes = more[0..2 * u32(min(u.words, 2))], from = &from)
+    supply.push_all(&to, more[0..2 * u32(min(u.words, 2))])
   }
-  if to.count % 4 != 0 { fits = fits and Growable.push_bytes(to = &to, bytes = [0, 0], from = &from) }
-  if not fits { k.w.notes.full = true }
+  if to.count % 4 != 0 { supply.push_all(&to, [0, 0]) }
 }
 
 // ---- copies and calls
@@ -624,14 +623,21 @@ positional fn lay_out(k: &Walk) -> i64 {
 // Runs the passes that need no registers yet.
 positional fn improve(f: &Operations.Function, from: &Memory.Source) -> bool {
   let r = stack(Revisions.Revision)
-  if not r.open(&f, &from) or not Shortcuts.run(&r) or not Joins.run(&r) { return false }
-  Flags.run(&r)
-  Flags.turns(&r)
+  var done = false
+  let fits = r.supply.run(from = &from, work = () {
+    r.open(&f)
+    done = Shortcuts.run(&r) and Joins.run(&r)
+    if done {
+      Flags.run(&r)
+      Flags.turns(&r)
+    }
+  })
+  if not fits or not done { return false }
   f.operations = r.operations.used()
   f.operands = r.operands.used()
   f.shapes = r.shapes
   f.labels = r.labels
-  return not r.full
+  return true
 }
 
 /// Makes the code of `made.function` in room from `from`, and leaves there the operations that it was made of.
@@ -639,11 +645,15 @@ export positional fn emit(made: &Made, from: &Memory.Source) {
   made.code.fault = .room
   let f = &made.function
   if not improve(&f, &from) { return }
-  let count = length(f.operations)
   let k = stack(Walk)
+  if not k.w.notes.supply.run(from = &from, work = () { k.emit_all(&made, &from) }) { made.code.fault = .room }
+}
+
+positional fn emit_all(k: &Walk, made: &Made, from: &Memory.Source) {
+  let f = &made.function
+  let count = length(f.operations)
   let w = &k.w
   w.f = f
-  w.notes.from = from
   w.notes.vexed = any(for s in f.shapes { s.slots == 4 })
   w.notes.labels = f.labels
   let operands = f.operands
@@ -718,7 +728,7 @@ positional fn finish(k: &Walk, made: &Code, from: &Memory.Source) {
   }
   let body = n.body.count
   let cold = n.cold.items[0..n.cold.count] else { return }
-  if not Growable.push_all(to = &n.body, items = cold, from = &n.from) { return }
+  n.supply.push_all(&n.body, cold)
   let notes = n.body.items[0..n.body.count] else { return }
   // An instruction has 15 bytes at most, and the gap in front of a loop 63.
   let code = room([u8; 64 * u64(length(notes))], &from) else { return }
@@ -738,7 +748,7 @@ positional fn finish(k: &Walk, made: &Code, from: &Memory.Source) {
     let s = n.marks.items[i] else { break }
     let note = if s.note >= Notes.behind then u64(body) + (s.note - Notes.behind) else s.note
     let item = Told(at = (placed[note] else end).at, mark = s.mark, number = s.number)
-    if not Growable.push(to = &made.told, item = item, from = &from) { return }
+    n.supply.push(&made.told, item)
   }
   for i in 0..n.outside.count {
     let o = n.outside.items[i] else { break }
@@ -750,10 +760,10 @@ positional fn finish(k: &Walk, made: &Code, from: &Memory.Source) {
       past = o.past,
       called = o.called,
     )
-    if not Growable.push(to = &made.fixups, item = item, from = &from) { return }
+    n.supply.push(&made.fixups, item)
   }
   let bytes = stack(Lists.List(u8))
-  unwind(&k, placed, &bytes, &from)
+  unwind(&k, placed, &bytes)
   made.unwind = bytes.items[0..bytes.count] else { return }
-  if not n.full { made.fault = .none }
+  if not n.supply.short { made.fault = .none }
 }

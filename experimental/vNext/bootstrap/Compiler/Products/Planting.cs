@@ -122,7 +122,7 @@ static partial class Planting {
     enum End { Refused, Same, Unreached, Noticed, Unnoticed, Passed, Undecided }
 
     /// <summary>A module with its blocks as code, and what each of its functions hashes to with all it calls.</summary>
-    sealed class Made {
+    internal sealed class Made {
         public Compiled All { get; }
         public ModuleSymbol Examples { get; }
         public Module Pir { get; }
@@ -131,8 +131,14 @@ static partial class Planting {
         public HashSet<string> Helpers { get; }
 
         public Made(Compiled all, string name) {
-            (All, Examples) = (all, all.Modules[name].Examples!);
-            Pir = Lowering.Lower(Examples);
+            var product = all.Modules[name];
+            (All, Examples) = (all, product.Examples ?? product.LateExamples?.Invoke() ?? product.Symbol!);
+            Pir = Lowering.Lower(Examples, others: all.Modules.Values);
+            versions = new(() => {
+                var from = new Dictionary<string, string>(StringComparer.Ordinal);
+                var made = Puck.Pir.Versions.Made(Pir, (version, source, _) => from[version.Name] = source?.Name ?? version.Name);
+                return (made, from);
+            });
             Bodies = Compiler.Bodies.Of(Pir, e => all.Modules.TryGetValue(e.Library, out var p) && p.Bodies.TryGetValue(e.Symbol, out var body) ? body : null);
             var own = Blocks.Select(b => Written(b.Name)).ToHashSet(StringComparer.Ordinal);
             var asked = Examples.Functions.Except(Blocks).Where(f => f.Syntax.Exported || own.Contains(Written(f.Name))).Select(f => f.Name).ToArray();
@@ -148,6 +154,9 @@ static partial class Planting {
 
         public IEnumerable<FunctionSymbol> Blocks => Examples.Functions.Where(f => f.Test is not null);
         public Module Linked(params string[] roots) => All.Linked(Pir, roots);
+        /// <summary>The module with a function for each version that its own functions ask for, and by the name of each version that of the function it is made from.</summary>
+        public (Module Module, IReadOnlyDictionary<string, string> From) Versions => versions.Value;
+        readonly Lazy<(Module, IReadOnlyDictionary<string, string>)> versions;
 
         readonly Dictionary<string, List<BigInteger[][]>> asked = new(StringComparer.Ordinal);
 
@@ -183,7 +192,7 @@ static partial class Planting {
     }
 
     /// <summary>The sentences about one function that are drawn from the inputs it takes, and so can pass over some of them.</summary>
-    sealed class Sentences(Made home, FunctionSymbol f, List<FunctionSymbol> all) {
+    internal sealed class Sentences(Made home, FunctionSymbol f, List<FunctionSymbol> all) {
         /// <summary>Draws of what a sentence takes besides the function's own arguments.</summary>
         const int Draws = 8;
 
@@ -310,17 +319,20 @@ static partial class Planting {
     }
 
     /// <summary>The source of a module and of all it imports.</summary>
-    static List<Source> Needed(IReadOnlyList<Source> sources, Source at) {
+    static List<Source> Needed(IReadOnlyList<Source> sources, Source at) => [.. Needed(sources, null, at)];
+
+    /// <summary>The sources of the modules that <paramref name="takes"/> picks by their names, and of all that these import.</summary>
+    internal static Source[] Needed(IReadOnlyList<Source> sources, Func<string, bool>? takes, params Source[] at) {
         var modules = sources.Select(s => (Source: s, Root: Front.Parse(s, new Diagnostics()).Root)).SelectMany(t => t.Root.All(SyntaxKind.Module).Select(m => (t.Source, Module: m, Name: m.Declared is { } n ? m.TextOf(n) : ""))).ToList();
         var needed = new List<Source>();
-        var waiting = new Queue<Source>([at]);
+        var waiting = new Queue<Source>([.. at, .. modules.Where(m => takes?.Invoke(m.Name) == true).Select(m => m.Source)]);
         while (waiting.TryDequeue(out var s)) {
             if (needed.Contains(s)) continue;
             needed.Add(s);
             var imports = modules.Where(m => m.Source == s).SelectMany(m => Checker.ImportsOf(m.Module)).Select(i => i.Name).Append(Checker.ViewsIn).Append(Hashing.In).ToHashSet(StringComparer.Ordinal);
             foreach (var m in modules.Where(m => imports.Contains(m.Name))) waiting.Enqueue(m.Source);
         }
-        return needed;
+        return [.. needed];
     }
 
     /// <summary>Checks the module with a mistake, and has the interpreter try the blocks it reaches on a few cases. What is still open keeps its code.</summary>
@@ -422,7 +434,7 @@ static partial class Planting {
     }
 
     /// <summary>A function beside itself with the mistake: both get the same input, each with memory of its own for what it may write.</summary>
-    sealed class Pair {
+    internal sealed class Pair {
         const string Beside = "planted", Name = "differs";
         readonly FunctionSymbol f;
         readonly List<Ty> takes;
@@ -461,6 +473,8 @@ static partial class Planting {
 
         /// <summary>How many inputs the two are held against each other on, and each of them.</summary>
         public long Count { get; }
+        /// <summary>How many of them the machine code tries at once.</summary>
+        public long Batch => Math.Max(1, Math.Min(Compared, MostBytes / all.Size));
         public BigInteger[][] Nth(long n) => drawn.Whole ? Edges.Nth(drawn.Parts, n) : drawn.Input((int)n);
         public BigInteger[][] Smaller(BigInteger[][] input, Func<BigInteger[][], bool> shows) => runner.Smaller(drawn.Parts, input, shows);
 
@@ -471,10 +485,9 @@ static partial class Planting {
                 var how = MachineTrials.Try([(both, drawn)], Silence)[0];
                 return how.How is not (MachineTrials.Ending.Failed or MachineTrials.Ending.Stopped) || how.At < 0 ? null : how.Whole ? how.At : Place(drawn.Input((int)how.At));
             }
-            var most = Math.Max(1, Math.Min(Compared, MostBytes / all.Size));
-            for (; from < end; from += most) {
+            for (; from < end; from += Batch) {
                 var start = from;
-                var how = MachineTrials.Try([(both, drawn with { Whole = false, Drawn = (int)Math.Min(most, end - start), Input = n => Twice(input(start + n)) })], Silence)[0];
+                var how = MachineTrials.Try([(both, drawn with { Whole = false, Drawn = (int)Math.Min(Batch, end - start), Input = n => Twice(input(start + n)) })], Silence)[0];
                 if (how.How is MachineTrials.Ending.Failed or MachineTrials.Ending.Stopped && how.At >= 0) return start + how.At;
             }
             return null;

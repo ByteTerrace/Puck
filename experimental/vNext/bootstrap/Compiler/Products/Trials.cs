@@ -350,11 +350,12 @@ public sealed class Trials {
     }
 
     /// <summary>Executes uncached examples and <c>property</c> properties in <paramref name="c"/> and returns failing diagnostics sorted by location.</summary>
-    public IReadOnlyList<Diagnostic> Try(Compiled c) {
+    /// <param name="only">Which modules to try, or null for those of the standard library where there is no other and else for all but these.</param>
+    internal IReadOnlyList<Diagnostic> Try(Compiled c, Func<ModuleProduct, bool>? only = null) {
         static Digest Hash(string text) => Digest.Of(System.Text.Encoding.UTF8.GetBytes(text));
         // Test standard-library examples only when checking std directly, not for importing worlds.
         var ours = c.Modules.Values.All(m => m.Source!.Standard);
-        var all = c.Modules.Values.Where(m => m.Examples is not null && (ours || !m.Source!.Standard)).ToList();
+        var all = c.Modules.Values.Where(m => m.Examples is not null && (only?.Invoke(m) ?? (ours || !m.Source!.Standard))).ToList();
         if (all.Count == 0) {
             Tried = 0;
             held.Clear();
@@ -363,7 +364,7 @@ public sealed class Trials {
         var linked = all.AsParallel().Select(m => {
             Digest? Body(External e) => c.Modules.TryGetValue(e.Library, out var p) && p.Bodies.TryGetValue(e.Symbol, out var body) ? body : null;
             var stands = modules.TryGetValue(m.Name, out var had) && ReferenceEquals(had.Examples, m.Examples);
-            var pir = stands ? had.Pir : Lowering.Lower(m.Examples!);
+            var pir = stands ? had.Pir : Lowering.Lower(m.Examples!, others: c.Modules.Values);
             var below = Hash(string.Join('\n', pir.Externals.Select(Body)));
             if (stands && had.Below == below) return (Module: m, Pir: pir, Below: below, Roots: []);
             var bodies = Bodies.Of(pir, Body);
@@ -524,11 +525,12 @@ public sealed class Trials {
         public bool Exceeded => interpreter.Steps < 0;
 
         /// <param name="asked">The function of whose calls <paramref name="calling"/> is told, with their arguments.</param>
-        public Runner(Module code, string name, IReadOnlyList<Ty> takes, string? asked = null, Action<BigInteger[][]>? calling = null) {
+        public Runner(Module code, string name, IReadOnlyList<Ty> takes, string asked, Action<BigInteger[][]> calling) : this(code, name, takes, n => n == asked, (_, args) => calling(args)) { }
+
+        /// <param name="watched">The functions of whose calls <paramref name="calling"/> is told, with their names and arguments, or null for none.</param>
+        public Runner(Module code, string name, IReadOnlyList<Ty> takes, Func<string, bool>? watched = null, Action<string, BigInteger[][]>? calling = null) {
             (this.name, arguments) = (name, new Arguments(takes));
-            interpreter = new Interpreter(code, new byte[arguments.Size]) {
-                MemoryBase = Base, Watched = name => name == asked, Calling = calling is null ? null : (_, args) => calling(args),
-            };
+            interpreter = new Interpreter(code, new byte[arguments.Size]) { MemoryBase = Base, Watched = watched, Calling = calling };
         }
 
         public void Dispose() => interpreter.Dispose();

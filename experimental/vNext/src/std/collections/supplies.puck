@@ -1,0 +1,132 @@
+/// Memory for a job that puts many things into many lists, and asks once, at its end, whether there was enough.
+///
+/// Such a job writes what it means and no more. A [Supply] takes the memory from a source, and remembers when that has
+/// none:
+///
+///     struct Job { supply: Supplies.Supply names: Lists.List(Name) }
+///
+///     positional fn read(j: &Job, text: [u8]) { ... j.supply.push(&j.names, name) ... }
+///
+///     let job = stack(Job)
+///     let fits = job.supply.run(from = &arena.source, work = () { job.read(text) })
+///     if not fits { return none }
+///
+/// Nothing is lost in silence. The checker refuses a call of [run] whose result nobody uses (`T022`). A supply gives
+/// memory only during a [run]: outside one, the first list that has to grow ends the program with a fault that names
+/// `supply_outside_a_run`, also where there is memory enough, so the first try finds it.
+///
+/// Once the source has run out, the supply gives nothing more, and the job goes on to its end with what it has: a push
+/// that needs memory leaves the list as it was, and [zeros] gives an empty view. So a job may not trust that what it
+/// put into a list is there, and what it made is of no use if [run] returns `false`. Where one list alone is filled,
+/// the functions of [Growable] do without a supply, and say at once whether there was memory.
+///
+/// The error that stays until somebody asks is an old idea: `ferror` of C, `bufio.Writer` of Go, and `mallocFailed` of
+/// SQLite, which is this one.
+module Supplies
+import Arenas
+import Growable
+import Lists
+import Memory
+
+/// Where a job gets its memory. A new one gives none before [run].
+export struct Supply {
+  /// The source of the run under way, to hand on to code that takes one. Look at [short] first, and call [mark_short]
+  /// if that code had no memory.
+  from: Memory.Source
+  /// Whether a run is under way.
+  is_open: bool
+  /// Whether the source had no memory at some time in this run.
+  short: bool
+}
+
+/// Does [work], during which the supply takes memory from [from], and returns whether there was enough of it. After it
+/// the supply is as it was before, so a run may stand in another one.
+export fn run(of: &Supply, from: &Memory.Source, work: fn()) -> bool {
+  let before = stack(Supply)
+  before = of
+  of.from = from
+  of.is_open = true
+  of.short = false
+  work()
+  let fits = not of.short
+  of = before
+  return fits
+}
+
+/// Has the run under way fail, as something that it needs did not get its memory.
+export positional fn mark_short(of: &Supply) {
+  if not of.is_open { supply_outside_a_run() }
+  of.short = true
+}
+
+// Ends the program with a fault, for which a loop past its bound is the only way. What is reported is the name of this
+// function, so the name says what is wrong.
+fn supply_outside_a_run() { while true bound 1 { } }
+
+/// Puts [item] at the end of [to].
+export positional fn push(of: &Supply, to: &Lists.List(T), item: T) where T in zeroed {
+  if not to.push(item) { push_grown(&of, &to, item) }
+}
+
+// Does [push] where the list is full. As a function of its own it leaves [push] small enough to stand in its callers.
+positional fn push_grown(of: &Supply, to: &Lists.List(T), item: T) where T in zeroed {
+  if not gives(&of) or not Growable.push(to = &to, item = item, from = &of.from) { of.mark_short() }
+}
+
+// Whether the supply still gives memory.
+positional fn gives(of: &Supply) -> bool { return of.is_open and not of.short }
+
+/// Puts all of [items] at the end of [to], in their order.
+export positional fn push_all(of: &Supply, to: &Lists.List(T), items: [T]) where T in zeroed {
+  if to.push_all(items) { return }
+  if not gives(&of) or not Growable.push_all(to = &to, items = items, from = &of.from) { of.mark_short() }
+}
+
+/// Returns [count] elements whose bytes are all zero, or none of them if there is no memory. The checker does not know
+/// how many came: `if length(all) != count { return }` tells it, and needs nothing else, as the supply is short then.
+export positional fn zeros(of: &Supply, count: u64) -> &[T] where T in zeroed {
+  if gives(&of) { if let all = room([T; count], &of.from) { return all } }
+  of.mark_short()
+  return []
+}
+
+// In an arena of [bytes] bytes, a job has either all that it put in, or the supply says that there was too little,
+// which it never does where there is plenty. A run that fails leaves the one around it as it was.
+property(steps: [u8], bytes: u32 in 0..=4096) {
+  let small = stack(Arenas.Arena)
+  small.over(stack([u8; 4096])[0..bytes])
+  let large = stack(Arenas.Arena)
+  large.over(stack([u8; 65536]))
+  let job = stack(Job)
+  let fits = job.supply.run(from = &small.source, work = () { job.fill(steps) })
+  if fits { job.has(steps) } else { bytes < 4096 }
+  var inner = true
+  var went_on = false
+  let outer = job.supply.run(from = &large.source, work = () {
+    inner = job.supply.run(from = &small.source, work = () { job.supply.mark_short() })
+    job.fill(steps)
+    went_on = not job.supply.short
+  })
+  went_on and outer and not inner and job.has(steps)
+}
+
+struct Job { supply: Supply each: Lists.List(u32) all: Lists.List(u8) more: &[u16] }
+
+positional fn fill(j: &Job, steps: [u8]) {
+  j.each.items = []
+  j.each.count = 0
+  j.all.items = []
+  j.all.count = 0
+  for step in steps {
+    j.supply.push(&j.each, step)
+    j.supply.push_all(&j.all, [step, 1, step])
+  }
+  j.more = j.supply.zeros(length(steps))
+}
+
+positional fn has(j: &Job, steps: [u8]) -> bool {
+  return length(j.more) == length(steps)
+      and j.each.count == length(steps)
+      and j.all.count == 3 * length(steps)
+      and all(for i in 0..length(steps) { j.each.get(i) == steps[i] and (j.all.items[3 * i + 2] else 0) == steps[i] })
+}

@@ -1,0 +1,112 @@
+raw module T
+enum Gate: u32 { open = 0 framing = 1 lost = 2 }
+enum Small: u8 { open = 0 lost = 1 }
+enum Five: u32 { one = 1 five = 5 }
+struct S { gate: Gate small: Small n: u32 five: Five }
+struct W { id: [u8; 32] = 0 long: [u8; 200] = 0 tries: [u32; 3] = 0 n: u32 = 0 all: [Way; 4] = 0 sums: [u64; 40] = 0 }
+struct Way { a: u32 = 0 b: u32 = 7 }
+struct Name { id: [u8; 32] = 0 n: u32 = 0 }
+struct Rec { n: u32 = 0 }
+const text: [u8] = "abc"
+const four: [u32; 4] = [1, 2, 3, 4]
+const id0: [u8] = "0123456789abcdef"
+positional fn takes(n: &Name) -> u32 { n.n = 1  return n.n }
+positional fn taking(n: &Rec) -> u32 { n.n = 1  return n.n }
+positional fn one_at(p: ptr) -> [u8] where length(result) == 32 { return view_from_pointer([u8], p, 32) }
+positional fn shows(v: [u8; 32]) -> u32 { return u32(v[3]) }
+// ---
+fn a1(w: &W) -> u32 { let id = stack([u8; 32])  id = w.id  return u32(id[1]) }
+
+fn a2() -> u32 { let words = stack([u32; 4])  words = four  return words[1] }
+
+fn a3(w: &W, v: &[u8; 32]) { v = w.id }
+
+fn a4(w: &W, v: [u8; 32]) { v = w.id }
+
+fn a5(w: &W, v: &[u8]) { v = w.id }
+
+fn a6(w: &W, v: &[u8; 31]) { v = w.id }
+
+fn a7(w: &W, v: &[u8; 32]) { w.id = v }
+
+fn a8(v: &[u32; 4]) { v = [1, 2, 3, 4] }
+
+fn a9(v: &[u32; 4]) { v = 0 }
+
+fn b1(w: &W) { w.id = 0 }
+
+fn b2(w: &W) { w.tries = 0 }
+
+fn b3(w: &W) { w.tries = 5 }
+
+fn b4(w: &W) { w.long = 0 }
+
+fn b5(w: &W) { w.all = 0 }
+
+fn b6(w: &W) { w.all = Way() }
+
+fn b7(w: &W) { w.all = Way(a = 3, b = 4) }
+
+fn b8(w: &W, k: u64) { w.sums = k }
+
+fn b9(w: &W, k: u64) { w.tries = k }
+
+fn c1(w: &W) { w.tries = [1, 2, 3] }
+
+fn c2(w: W) { w.tries = 0 }
+
+fn c3(w: &W) -> u32 { w.tries[1] = 5  w.tries = 0  return w.tries[1] }
+
+fn c4(w: &W) { w = W() }
+
+fn c5(w: &W) { w.id = four }
+
+fn d1(s: &S) { atomic_exchange(Gate, address(s.gate), .open) }
+
+fn d2(s: &S) -> bool { return atomic_compare_exchange(Gate, at = address(s.gate), expected = .open, value = .framing) == .open }
+
+fn d3(s: &S) -> Gate { return atomic_exchange(Gate, address(s.gate), .lost) }
+
+fn d4(s: &S) { atomic_add(Gate, address(s.gate), .lost) }
+
+fn d5(s: &S) { atomic_exchange(Small, address(s.small), .lost) }
+
+fn d6(s: &S) { atomic_exchange(Gate, address(s.gate), 1) }
+
+fn d7(s: &S) -> Five { return atomic_exchange(Five, address(s.five), .one) }
+
+fn d8(s: &S) { let was = atomic_exchange(Gate, address(s.gate), .open)  if was == .lost { s.n = 1 } }
+
+fn d9(s: &S) -> u32 { return atomic_exchange(Gate, address(s.gate), .open) }
+
+fn e1() -> ptr { return address(text) }
+
+fn e2() -> ptr { return address(four) }
+
+fn e3() -> ptr { return address(id0) }
+
+fn e4() -> ptr { return address(four[1]) }
+
+fn e5() -> ptr { return address(takes) }
+
+fn f1(p: ptr) -> u32 { let ids = view_from_pointer(&[[u8; 32]], p, 4)  return u32(ids[1][2]) }
+
+fn f2(p: ptr, n: u32) -> &[[u8; 32]] { return view_from_pointer(&[[u8; 32]], p, n) }
+
+fn f3(v: &[[u8; 32]], k: u32) { let was = &v[k] else { return }  was[1] = 3 }
+
+fn f5(v: &[[u8; 32]], w: &W) -> bool { return any(for i in 0..length(v) { v[i] == w.id }) }
+
+fn f6(p: ptr) -> u32 { let to = &view_from_pointer(&[[[u8; 32]; 2]], p, 1)[0]  return u32(to[1][2]) }
+
+fn g1() -> ptr { let own = stack(Rec)  return address(own) }
+
+fn g2(p: ptr) -> u32 { return shows(one_at(p)) }
+
+fn g3() -> u32 { return takes(stack(Name)) }
+
+fn g4() -> u32 { return taking(stack(Rec)) }
+
+fn g5(p: ptr) -> u32 { return view_from_pointer(&[Rec], p, 1)[0].n }
+
+fn g6(w: W) -> u32 { return takes(Name()) }

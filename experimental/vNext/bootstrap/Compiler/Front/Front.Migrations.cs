@@ -76,7 +76,7 @@ public static unsafe partial class Front {
             fixed (byte* text = known) {
                 made = (Mistaken*)((delegate* unmanaged<Homed*, long, int, byte*, long, nint, nint>)Entered("check_world"))(homes, all.Length, 0, text, known.Length, Front.made.Value.System);
             }
-            if (made == null) throw new InvalidOperationException("the system gave no memory to check a world in");
+            if (made == null) throw new InvalidOperationException("the system gave no memory to check a world in, or an interface of its modules cannot be read");
         }
 
         /// <summary>Tells <paramref name="d"/> what is wrong with it.</summary>

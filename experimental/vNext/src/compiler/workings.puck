@@ -195,6 +195,7 @@ export struct Job {
   each: u32            // The `for`, or [nowhere].
   first: u32           // The number of its first turn.
   is_table: bool
+  is_value: bool       // Whether the part that was opened last is an expression, and no code of a block.
   lanes: u32           // How many numbers of PIR a value is.
   made: &[u128]        // These of all values.
 }
@@ -279,11 +280,20 @@ export positional fn open(c: &Checking.Checking, job: &Job, nth: u32) -> bool {
     if c.is_unproved() { return false }
     c.why = .none
   }
-  // An expression alone in a block is the value itself.
+  // A block is code as in any function. An expression alone in that of a `for` is the value itself.
+  job.is_value = c.kind(node) != .Block
   if c.kind(node) == .Block and c.count(node) == 1 and c.kind(c.first(node)) == .Value {
     node = c.part(c.first(node), 0)
+    if job.each != nowhere { job.is_value = true }
   }
-  let own = Checking.Function(name = c.name("'value"), node = node, params = params, gives = job.type, outside = "")
+  let own = Checking.Function(
+    name = c.name("'value"),
+    node = node,
+    params = params,
+    gives = job.type,
+    outside = "",
+    is_value = job.is_value,
+  )
   c.kept.push(&c.functions, own)
   return true
 }
@@ -298,7 +308,7 @@ export positional fn run(c: &Checking.Checking, w: &Work, job: &Job, nth: u32) {
     }
     return
   }
-  if w.is_barred { c.stop(.constant_without_addresses, job.value) }
+  if w.is_barred or (job.is_value and reaches_memory(&c)) { c.stop(.constant_without_addresses, job.value) }
   let r = stack(Interpreter.Run)
   let from = &c.kept.arena.source
   r.module = c.module
@@ -328,6 +338,14 @@ export positional fn run(c: &Checking.Checking, w: &Work, job: &Job, nth: u32) {
     }
     for k in 0..length(gives) { job.made[place * job.lanes + k] = gives[k] else { return } }
   }
+}
+
+// Whether the function that was written last reaches memory by itself, which a value has none of. It can hand a table or a
+// text to those that it calls, and they may have buffers of their own.
+positional fn reaches_memory(c: &Checking.Checking) -> bool {
+  let last = c.module.functions.get(sat(c.module.functions.count - 1)) else { return false }
+  let steps = Pir.rows(of = c.module.steps.items, span = last.steps) else { return false }
+  return any(for step in steps { step.op.within(.load, .index) and step.op != .lookup and step.op != .address })
 }
 
 // Why a run ended without a value.

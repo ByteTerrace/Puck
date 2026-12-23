@@ -1,0 +1,6 @@
+// edits mend it
+raw module Main
+// says E009 placeholder
+foreign win64 { }
+// says E009 placeholder
+foreign sysv { }

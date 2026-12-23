@@ -48,6 +48,18 @@ data branches the default miss rate is 30%. The [Zen 2 model](../bootstrap/Compi
 uses 3.5 GHz and 23 cycles per miss. The [Zen 4 model](../bootstrap/Compiler/X64/Zen4.cs)
 uses 4.8 GHz and 19 cycles. The four-core estimate includes a 10 µs wake cost.
 
+The model cannot see that a loop writes the same place again and again, because
+that depends on the data. Each turn then waits for the store of the turn before.
+On Steam Deck, a loop that counts into a table took 7.0 cycles a turn where
+every turn met the same entry, and 2.1 where turns met four entries or more. The
+model says 2.5 for both.
+[loops.txt](loops.txt) has this loop and a hundred more, each with what it took on
+Steam Deck and what the model says.
+
+The usual tick of a world is played alone. It leaves out the questions that
+other worlds ask it, and what it does with their answers. The longest tick
+counts the calls that answer.
+
 For an unknown loop length, [CallTime](../bootstrap/Compiler/Products/CallTime.cs)
 compares 100, 200 and 300 iterations. `each` gives the slope per element.
 `at 100 each` describes nested loops without a constant slope.

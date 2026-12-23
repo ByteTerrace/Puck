@@ -11,6 +11,7 @@
 module Draft
 import Bounds
 import Edited
+import Evaluator
 import Growable
 import Kinds
 import Lists
@@ -192,13 +193,28 @@ export positional fn typed_after(d: &Draft, after: u32, type: Pir.Type, number: 
   return at
 }
 
-/// The same for the vector [type] of [numbers].
+/// The same for the vector [type] of [numbers], whose range goes from the least lane to the greatest.
 export positional fn vector_after(d: &Draft, after: u32, type: Pir.Type, numbers: [u128], label: u32) -> u32 {
   let at = d.code.numbers.count
   for one in numbers { d.code.room.push(&d.code.numbers, one) }
-  let made = d.value(type, Bounds.full(type.kind), label)
+  var range = Bounds.full(type.kind)
+  if type.kind.is_integer() or type.kind.is_fixed() {
+    for nth in 0..length(numbers) {
+      let own = Bounds.exactly(Evaluator.number(type.kind, numbers[nth]))
+      range = if nth == 0 then own else range.join(own)
+    }
+  }
+  let made = d.value(type, range, label)
   let lanes = Pir.Span(at = at, count = sat(d.code.numbers.count - at))
   return d.put_after(after, Pir.Step(op = .constant, extra = lanes), d.code.no_values(), [made])
+}
+
+/// Takes out the constant [value], which nobody reads. What was to stand behind it still can.
+export positional fn forget(d: &Draft, value: u32) {
+  let at = d.code.maker(value)
+  if d.code.step(at).op != .constant { return }
+  d.code.set_gives(at, d.code.no_values())
+  d.code.become(at, Pir.Step(), d.code.no_values())
 }
 
 /// The value of the constant [number] of [kind], which a step behind all others gives.
@@ -366,6 +382,8 @@ positional fn works(d: &Draft, at: u32) -> bool {
   let step = d.code.step(at)
   return step.region != 0
       or step.op == .call
+      or step.op == .call_pointer
+      or step.op.within(.exchange, .exchange_if)
       or step.op == .load
       or step.op == .store
       or (step.op == .select and d.code.step(d.code.maker(d.code.read_at(at, 0))).op == .call)
@@ -473,7 +491,11 @@ export positional fn finish(d: &Draft, root: u32, first: u32, named: u32, params
     if place == 0 { d.name_early(v, &names) }
     for k in 0..(if place == 0 then 0 else 4) { d.name_early(d.words.get(wrap(place - 1 + k)) else nowhere, &names) }
   }
-  for v in params { d.name(v, &names) }
+  for v in params {
+    let place = d.apart.get(v) else 0
+    if place == 0 { d.name(v, &names) }
+    for k in 0..(if place == 0 then 0 else 4) { d.name(d.words.get(wrap(place - 1 + k)) else nowhere, &names) }
+  }
   var walk = d.code.walk(root)
   while walk.at != nowhere bound nowhere {
     let at = walk.at

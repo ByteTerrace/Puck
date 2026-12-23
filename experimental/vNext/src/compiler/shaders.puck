@@ -89,7 +89,7 @@ positional fn result_type(w: &Work, step: Pir.Step, k: u32) -> Pir.Type {
 
 positional fn show(w: &Work, m: &Pir.Module, function: Pir.Function) {
   w.function = function
-  if not m.show(function = function, to = &w.body) { w.graph.full = true }
+  if not m.show(function = function, to = &w.body) { w.graph.supply.mark_short() }
 }
 
 // ---- steps
@@ -364,7 +364,7 @@ positional fn open_branch(w: &Work, step: Pir.Step) {
     w.at = w.body.after(w.at)
     return
   }
-  g.keep(&w.opens, Open(w.at, merge, other, before))
+  g.supply.push(&w.opens, Open(w.at, merge, other, before))
   wrap(w.at += 1)
 }
 
@@ -430,7 +430,7 @@ positional fn open_loop(w: &Work, step: Pir.Step) {
     w.bind(wrap(region.params.at + skip + k), g.phi_value(phi))
   }
   g.enter(body)
-  g.keep(&w.opens, Open(w.at, merge, last, before, counter))
+  g.supply.push(&w.opens, Open(w.at, merge, last, before, counter))
   wrap(w.at += 1)
 }
 
@@ -474,10 +474,10 @@ positional fn enter_call(w: &Work, m: &Pir.Module, callee: Pir.Function, step: P
   for k in 0..step.operands.count {
     // The arguments become the first values of the callee, which are its parameters.
     let value = w.read(step, k)
-    g.keep(&w.values, if of_many then g.lane(value, lane) else value)
+    g.supply.push(&w.values, if of_many then g.lane(value, lane) else value)
   }
   let frame = Frame(function = w.function, values = w.base, step = w.at, lane = lane, parts = parts)
-  g.keep(&w.frames, frame)
+  g.supply.push(&w.frames, frame)
   w.begin(&m, callee, caller)
   if lane == ShaderCode.nowhere { return }
   for k in 0..callee.params.count { w.bind(k, g.resized(w.bound_to(k), w.type_of(k))) }
@@ -487,7 +487,7 @@ positional fn enter_call(w: &Work, m: &Pir.Module, callee: Pir.Function, step: P
 positional fn begin(w: &Work, m: &Pir.Module, function: Pir.Function, base: u32) {
   w.show(&m, function)
   for _ in u64(sat(w.values.count - base))..length(w.body.values) bound greatest(u32) {
-    w.graph.keep(&w.values, 0)
+    w.graph.supply.push(&w.values, 0)
   }
   w.base = base
   w.at = 0
@@ -540,7 +540,7 @@ positional fn are_on_card(w: &Work, step: Pir.Step) -> bool {
 // cannot do one.
 positional fn take_all(w: &Work, m: &Pir.Module) -> Pir.Step? {
   for _ in 0..greatest(u32) {
-    if w.graph.full or length(w.graph.refusal) > 0 { break }
+    if w.graph.supply.short or length(w.graph.refusal) > 0 { break }
     let step = w.body.steps[w.at] else { break }
     if not w.are_on_card(step) { break }
     if step.op == .leave {
@@ -612,7 +612,7 @@ positional fn take_inputs(w: &Work, m: &Pir.Module, f: Pir.Function) {
     let members = m.members.items[p.members.at..u64(p.members.at) + p.members.count] else { continue }
     for i in 0..length(members) {
       w.crosses(members[i].type)
-      g.keep(&w.outside.members, members[i])
+      g.supply.push(&w.outside.members, members[i])
     }
   }
   for k in 0..f.params.count {
@@ -620,7 +620,7 @@ positional fn take_inputs(w: &Work, m: &Pir.Module, f: Pir.Function) {
     let param = w.body.params[k] else { return }
     w.crosses(value.type)
     let input = w.port(&m, value.type, param.binding)
-    g.keep(&w.outside.inputs, input)
+    g.supply.push(&w.outside.inputs, input)
     w.bind(k, g.give(value.type, (.load_input, 0, u32x4(0), .none, k)))
   }
   if f.stage == .compute { return }
@@ -628,7 +628,7 @@ positional fn take_inputs(w: &Work, m: &Pir.Module, f: Pir.Function) {
     let outcome = m.outcomes.items[u64(f.gives.at) + k] else { return }
     w.crosses(outcome.type)
     let output = w.port(&m, outcome.type, outcome.binding)
-    g.keep(&w.outside.outputs, output)
+    g.supply.push(&w.outside.outputs, output)
   }
 }
 
@@ -690,6 +690,29 @@ positional fn tell(told: &Texts.Writer, w: &Work, name: [u8], code: [u8], why: [
   ShaderRules.say(&told, why)
 }
 
+// Makes the graph of the stage [f].
+positional fn take_stage(w: &Work, of: &Pir.Module, f: Pir.Function) {
+  let g = &w.graph
+  g.enter(g.new_block())
+  w.begin(&of, f, 0)
+  w.take_inputs(&of, f)
+  let gives_elements = f.stage == .compute and f.gives.count == 1
+  var element = u32x2(0)
+  if gives_elements { element = w.begin_elements(&of, f) }
+  if let last = w.take_all(&of) {
+    if gives_elements {
+      w.store_element(&of, w.read(last, 0), element.y)
+      g.jump(element.x)
+      g.enter(element.x)
+    } else {
+      for k in 0..last.operands.count {
+        g.add_node((.store_output, 1, (w.read(last, k), 0, 0, 0), .none, k))
+      }
+    }
+    g.stop(.leave)
+  }
+}
+
 // The most bytes of a push block that every device takes.
 const most_push: u32 = 128
 
@@ -699,7 +722,6 @@ const most_push: u32 = 128
 export fn write(of: &Pir.Module, entry: [u8], from: &Memory.Source, told: &Texts.Writer) -> [u32]? {
   let w = stack(Work)
   let g = &w.graph
-  g.from = from
   let symbol = of.find(entry) else ShaderCode.nowhere
   let f = of.function(symbol) else {
     tell(&told, &w, entry, "PIR11", "is not in the module.")
@@ -721,30 +743,12 @@ export fn write(of: &Pir.Module, entry: [u8], from: &Memory.Source, told: &Texts
       return none
     }
   }
-  g.enter(g.new_block())
-  w.begin(&of, f, 0)
-  w.take_inputs(&of, f)
-  let gives_elements = f.stage == .compute and f.gives.count == 1
-  var element = u32x2(0)
-  if gives_elements { element = w.begin_elements(&of, f) }
-  if let last = w.take_all(&of) {
-    if gives_elements {
-      w.store_element(&of, w.read(last, 0), element.y)
-      g.jump(element.x)
-      g.enter(element.x)
-    } else {
-      for k in 0..last.operands.count {
-        g.add_node((.store_output, 1, (w.read(last, k), 0, 0, 0), .none, k))
-      }
-    }
-    g.stop(.leave)
-  }
-  if g.full { return none }
+  if not g.supply.run(from = &from, work = () { w.take_stage(&of, f) }) { return none }
   if length(g.refusal) > 0 {
     tell(&told, &w, Pir.text(of = &of, symbol = w.function.name), "PIR11", g.refusal)
     return none
   }
-  let words = ShaderWords.write(g = &g, outside = &w.outside, from = from) else { return none }
+  let words = ShaderWords.write(g = &g, outside = &w.outside, from = &from) else { return none }
   if not ShaderRules.check(words = words, stage = f.stage, from = &from, told = &told) { return none }
   return words
 }

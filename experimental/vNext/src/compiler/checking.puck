@@ -113,6 +113,13 @@ export struct Want {
   /// one that not even 256 bits hold.
   is_sum: bool = false
   mode: Pir.Mode = .proved  /// What becomes of a sum outside of its type.
+  /// Whether [mode] is that of a `wrap` around lanes, which goes no further than through sums, bits and choices.
+  is_low: bool = false
+  /// Whether it stands in a `wrap` that no place says a type of. What names such as `max` take keeps its own type
+  /// there.
+  is_alone: bool = false
+  /// Whether [type] is that of what stands beside it, and not that of the place.
+  is_beside: bool = false
   several: bool = false  /// Whether it can be a value of several numbers.
   is_base: bool = false  /// Whether only one member of it is asked for.
   /// Whether each value around an `else` goes into a place of [kind] by itself, so that one that does not fit takes the
@@ -338,6 +345,7 @@ export struct Function {
   leads: Pir.Span = Pir.Span()  /// The functions of this module that its text calls, in [Checking.leads].
   several: u32 = nowhere        /// Of which of [Checking.severals] it is a version, or [Pir.nowhere].
   version: u32 = nowhere        /// Which one of [Checking.versions] it is.
+  is_value: bool = false        /// Whether it gives the value of a constant, which it runs for, and nobody calls it.
   is_test: bool = false         /// Whether it writes a report of its lines, whose address it takes last.
   is_beyond: bool = false       /// Whether it does what no test can, since it needs the host or some processor.
 }
@@ -390,6 +398,13 @@ export struct Several {
   lanes: u32 = 0                 /// The name of the number of lanes, or 0.
   versions: Pir.Span = Pir.Span()  /// In [Checking.versions].
   is_exported: bool = false
+}
+
+/// What the expression [node] gave in front of the lanes that ask for it.
+export struct Steady {
+  node: u32 = nowhere
+  found: Found = Found()
+  ease: Ease = .always   /// Whether that could have run where nobody asks for it.
 }
 
 /// What a function is for one type and number of lanes, which is 0 if that is not open.
@@ -500,6 +515,13 @@ export struct Checking {
   severals: Lists.List(Several)
   foreigns: Lists.List(Foreign)
   versions: Lists.List(Version)
+  /// Which lane is asked for of each vector where what a vector gives is worked out lane by lane, from 1 on, or 0.
+  lane: u32
+  lanes: u32                     /// How many there are then,
+  lane_kind: Kinds.Kind          /// and of which type each is.
+  steady: Lists.List(Steady)     /// What was worked out in front of the lanes, since it is no operator of numbers.
+  /// Whether sums of vectors are only looked at for their types, since each lane is proved by itself afterwards.
+  spreads: bool
   tests: Lists.List(Test)
   chosen: u32                    /// Which of [versions] is checked, or [nowhere].
   order: Lists.List(u32)         /// The functions of the module in the order in which it has them.
@@ -570,6 +592,7 @@ export struct Checking {
   left: u32                      /// The local that says how a block of statements was left, if [leaves] says so.
   dead: bool                     /// Whether nothing gets here.
   cuts: bool                     /// Whether a conversion takes the low bits, as it does in a `wrap`.
+  is_alone: bool                 /// Whether that `wrap` stands where no place says its type.
   keeps: bool                    /// Whether an `else` is around, so that each part that takes work has a variable.
   fails: bool                    /// Whether what cannot be proved leads to an `else`.
   drops: u32 = nowhere           /// The call of `room` of which nobody asks whether it gave any.
@@ -609,6 +632,12 @@ export positional fn is_done(c: &Checking, name: u32, is_gone: bool) -> bool {
 
 /// Stops the checker since a list or a table has no more room.
 export positional fn no_room(c: &Checking) { c.stop(.no_room, 0) }
+
+/// Whether what is checked is the value of a constant, and not what a function does.
+export positional fn in_constant(c: &Checking) -> bool {
+  let own = c.functions.get(c.function) else { return true }
+  return own.is_value
+}
 
 /// Notes that no shader can run this function for [what], which says that it is about its body. The first counts.
 export positional fn outside(c: &Checking, what: [u8]) {
@@ -984,6 +1013,12 @@ export positional fn limit_of(c: &Checking, run: u32) -> i256 {
   let bytes = c.text(run)
   for k in 0..min(length(bytes), 32) { bits = bits | (u256(bytes[k]) << (8 * k)) }
   return wrap(i256(bits))
+}
+
+/// Where a number of the type [type] lies, or each lane of a vector.
+export positional fn limits(c: &Checking, type: u32) -> Bounds.Range {
+  let is = c.row(type).is
+  return if is.low != 0 then Bounds.between(c.limit_of(is.low), c.limit_of(is.high)) else Bounds.full(is.kind)
 }
 
 /// Where [found] lies, by all that is known here.

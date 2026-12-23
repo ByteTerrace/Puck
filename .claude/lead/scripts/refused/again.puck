@@ -1,0 +1,76 @@
+raw module T
+enum Sort: u32 { none = 0 one = 7 }
+struct Head { sort: Sort = .one n: u32 = 0 }
+struct Info { sort: u32 = 1000 name: [u8; 16] }
+struct Stats { count: u32 = 0 all: [Info; 4] }
+struct Deep { stats: Stats inner: Info }
+struct Table { a: [u32; 4] = 0 b: u32 = 0 }
+struct Holds { n: u32 = 0 table: Table  more: [u32; 2] = 0 }
+struct Begun { a: [u32; 4] = 0 b: u32 = 3 }
+struct HoldsBegun { n: u32 = 0 table: Begun all: [Begun; 3] }
+positional fn eq(a: ptr, b: ptr) -> bool { return a == b }
+fn run(host: Host, n: ptr, i: u32) { host.release(object = n) }
+positional fn w64(x: u64) -> u64 { return x }
+// ---
+fn a1() -> u32 { let s = stack(Stats)  return s.all[1].sort }
+
+fn a2(d: &Holds) { d.table = Table() }
+
+fn a3(d: &HoldsBegun) { d.table = Begun() }
+
+fn a4(d: &HoldsBegun) { d.all = Begun() }
+
+fn a5(d: &HoldsBegun) { d.table = Begun(b = 4) }
+
+fn a6(d: HoldsBegun) { d.table = Begun() }
+
+fn a7(d: &HoldsBegun) { d.table = Table() }
+
+fn a8(d: &HoldsBegun) -> u32 { d.table.b = 9  d.table = Begun()  return d.table.b }
+
+fn b1(host: Host) -> bool { return eq(host, null) }
+
+fn b2(host: Host) -> ptr { return host }
+
+fn b3(host: Host, n: ptr) { host.each(count = 3, target = address(run), host = host, own = n) }
+
+fn b4(host: Host) -> bool { return host == null }
+
+fn b5(host: Host) -> u64 { return u64(host) }
+
+fn c1(x: u64, y: u64, z: u64) -> u64 { return w64(sat(x - wrap(y + z + 1)) / 1000) }
+
+fn c2(s: &Table, frames: u32 in 1..=3) -> u32 { let work = s.b * 4 * frames  return wrap(work) }
+
+fn c3(s: &Table, frames: u32 in 1..=3) -> u64 { let work = s.b * 4 * frames  return work }
+
+fn c4(axis: i16) -> u64 { return wrap(raw(fixed64(axis) / 32767)) }
+
+fn c5(x: u64, y: u64) -> u64 { return sat(x - y) / 1000 }
+
+fn c6(x: u64, y: u64, z: u64) -> u64 { return sat(x - (y + z)) }
+
+fn c7(x: u64, y: u64, z: u64) -> u64 { return sat(x - wrap(y + z)) }
+
+fn d1(v: [u32]) -> bool { let first: u32? = if length(v) > 3 then v[3] else none  return first == 3 }
+
+struct Lacks { a: [u32; 4] = 0 b: u32 }
+struct HasLacks { t: Lacks n: u32 }
+fn e1(d: &HasLacks) { d.t = Lacks() }
+
+fn e3(d: &HoldsBegun) { d.all = Table() }
+
+fn e4(d: &HoldsBegun) { d.all[1] = Begun() }
+
+fn e5(d: &HoldsBegun, k: u32) { d.all[k] = Begun() else { return } }
+
+fn e6(v: &[Begun], k: u32) { v[k] = Begun() else { return } }
+
+struct Two { deep: [Stats; 2] n: u32 = 0 }
+fn e7() -> u32 { let s = stack(Two)  return s.deep[1].all[2].sort }
+
+fn e8() -> u32 { let s = stack([Stats; 3])  return s[1].all[2].sort }
+
+fn e9(v: &Begun) { v = Begun() }
+
+fn f1() { let v = stack(Begun)  v = Begun() }

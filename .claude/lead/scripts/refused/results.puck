@@ -1,0 +1,37 @@
+raw module T
+positional fn one_at(p: ptr) -> [u8] where length(result) == 32 { return view_from_pointer([u8], p, 32) }
+positional fn shows(v: [u8; 32]) -> u32 { return u32(v[3]) }
+positional fn small(n: u32) -> u32 where result < 5 { return n % 5 }
+positional fn five(n: u32) -> u32 where result == 5 { return 5 }
+const all: [u32; 5] = [1, 2, 3, 4, 5]
+struct W { id: [u8; 32] = 0 }
+// ---
+fn a1(p: ptr) -> u32 { let v = one_at(p)  return shows(v) }
+
+fn a2(p: ptr) -> u32 { let v = one_at(p)  return u32(v[31]) }
+
+fn a3(p: ptr) -> u32 { return u32(one_at(p)[31]) }
+
+fn a4(n: u32) -> u32 { return all[small(n)] }
+
+fn a5(n: u32) -> u32 { return all[five(n) - 1] }
+
+fn a6(p: ptr) -> u32 { return u32(one_at(p)[32]) }
+
+fn a7(v: [u8]) -> u32 { if length(v) == 32 { return shows(v) }  return 0 }
+
+fn a8(v: [u8]) -> u32 { if length(v) >= 32 { return shows(v) }  return 0 }
+
+fn a9(v: [u8]) -> u32 { if length(v) == 31 { return shows(v) }  return 0 }
+
+fn b1(w: &W, v: [u8]) { if length(v) == 32 { w.id = v } }
+
+fn b2(w: &W, v: [u8]) { if length(v) != 32 { w.id = v } }
+
+fn b3(w: &W, v: [u8]) { if length(v) == 32 { w.id = v[0..] } }
+
+fn b4(p: ptr) -> u32 { return shows(one_at(p)) }
+
+fn b5(n: u32) -> u32 { return all[five(n)] }
+
+fn b6(w: &W, p: ptr) { w.id = one_at(p) }

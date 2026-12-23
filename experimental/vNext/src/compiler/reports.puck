@@ -91,7 +91,10 @@ export positional fn names(c: &Checking.Checking, node: u32) {
 
 positional fn tell(c: &Checking.Checking, name: [u8]) {
   let what = c.meaning(c.name(name))
-  let own = c.locals.get(what.at) else { return }
+  var own = c.locals.get(what.at) else { return }
+  // A vector is one number for the code, and its local has a part for that.
+  let is_vector = c.row(own.type).is.form == .plain and own.parts.count == 1
+  if is_vector { own = c.locals.get(own.parts.at) else { return } }
   let nth = c.test.names
   if what.means != .local or own.parts.count > 0 or own.value == nowhere or nth >= most_names { return }
   let is = c.row(own.type).is

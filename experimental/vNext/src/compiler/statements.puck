@@ -81,6 +81,18 @@ positional fn may_return(c: &Checking.Checking, node: u32) -> bool {
   return false
 }
 
+// Whether the block [node] that is handed over leaves what runs it: the function around it, or a loop there.
+positional fn leaves(c: &Checking.Checking, node: u32) -> bool {
+  var inner: u32 = 0
+  for at in node..max(node, c.tree.node(node).next) {
+    let kind = c.kind(at)
+    if kind == .Handed { inner = max(inner, c.tree.node(at).next) }
+    if at < inner { continue }
+    if kind == .Return or ((kind == .Break or kind == .Continue) and not is_inner(&c, node, at)) { return true }
+  }
+  return false
+}
+
 // Whether what stands behind [node] may not run after it.
 positional fn may_leave(c: &Checking.Checking, node: u32) -> bool {
   var inner: u32 = 0
@@ -762,12 +774,20 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
     let answer = Expressions.fitted(&c, c.part(node, 0), c.gives)
     if c.goes_on() { leave(&c, answer) }
   } else if kind == .Call or kind == .Value {
-    let found = Expressions.expression(&c, c.part(node, 0), Checking.Want())
-    if found.gives != .nothing { c.stop(.result_that_nobody_takes, node) }
+    let is_step = is_step_for_all(&c, c.part(node, 0))
+    let found = Expressions.expression(&c, c.part(node, 0), Checking.Want(several = is_step))
+    if found.gives != .nothing and not is_step { c.stop(.result_that_nobody_takes, node) }
   } else {
     c.stop(Expressions.not_yet(kind), node)
   }
   return Rest()
+}
+
+// Whether [node] calls one of those that change memory in one step for all threads: what was there is often of no use.
+positional fn is_step_for_all(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Invoke { return false }
+  let does = c.built_in(node).does
+  return does == .share or does == .swap_if
 }
 
 // Whether [node] ends an arm of the innermost `match` that is a value.
@@ -919,6 +939,7 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
     found = Expressions.valued(&c, last, Expressions.settling(&c, last))
     type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
   }
+  if c.goes_on() and found.gives == .nothing { c.stop(.value, node) }
   if not is_typed and Payloads.is_optional(&c, type.type) {
     // Only what nobody looks at may be none here.
     if c.names.text(name) != "_" { c.stop(.value_that_is_not_none, node) }
@@ -1038,6 +1059,14 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     let there = if is_located then own.there else Expressions.located(&c, c.target(node))
     if there.gives != .place or not there.writes { c.stop(.place_that_can_be_written, node) }
     if not c.goes_on() { return }
+    if not is_located and Copies.is_anew(&c, there, last) {
+      Copies.anew(&c, there, last)
+      return
+    }
+    if not is_located and Copies.is_each(&c, there, last) {
+      Copies.each(&c, there, last)
+      return
+    }
     if Copies.takes(&c, there) {
       Copies.whole(&c, there, if is_located then own.found else Checking.Found(), last)
       return
@@ -1048,6 +1077,11 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     return
   }
   if not to.changes {
+    let is = c.row(to.type.type).is
+    if is.form == .view and is.marks & (.sized | .writes) == (.sized | .writes) and to.lane == nowhere {
+      Copies.shown(&c, Expressions.located(&c, c.target(node)), last)
+      return
+    }
     c.stop(.name_that_can_be_assigned_to, node)
     return
   }
@@ -1059,7 +1093,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
   let whole = c.locals.get(to.locals.at) else { return }
   if not c.goes_on() { return }
   let was = Lanes.closed(&c, c.value(whole.value, whole.type, c.draft.here()))
-  keep_in(&c, to.locals, Lanes.with(&c, was, to.lane, found, whole.label))
+  keep_in(&c, to.locals, Lanes.with(&c, was, to.lane, found, whole.limits, whole.label))
 }
 
 // Stops the checker if the member [node], which is written alone, is one that its struct says something of.
@@ -1579,9 +1613,10 @@ positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said) -> Che
   if c.kind(node) != .Match and c.kind(node) != .Block { return Expressions.fitted(&c, node, to) }
   let found = Matches.given(&c)
   if to.kind != .none { return Numbers.placed(&c, found, to, node) }
-  let is_right = if Records.is_view(&c, to.type) then Borrows.is_shown_as(&c, found.type, to.type)
-      else found.gives == .parts and Records.stands_for(&c, found.type, to.type)
-  if c.goes_on() and not is_right { c.stop(.value_of_the_type_of_its_place, node) }
+  if not Records.is_view(&c, to.type) { return Records.placed(&c, found, to.type, node) }
+  if c.goes_on() and not Borrows.is_shown_as(&c, found.type, to.type) {
+    c.stop(.value_of_the_type_of_its_place, node)
+  }
   var own = found
   own.type = to.type
   return own
@@ -1650,6 +1685,7 @@ positional fn handed(c: &Checking.Checking, nth: u32) {
   }
   let body = c.child(give.node, .Block)
   let gives = Records.said(&c, c.row(give.type).is.of)
+  if leaves(&c, c.child(give.node, .Block)) { c.stop(.block_that_runs_to_its_end, give.node) }
   let at = Handed.begin(&c, nth)
   let first = c.block_values.count
   let merged = Pir.Span(at = c.merged.count, count = give.changed.count)
@@ -1845,6 +1881,7 @@ positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
   let from = c.draft.here()
   let table = Expressions.table(&c, over)
   let all = if table == 0 then Expressions.seen(&c, over) else Tables.rows(&c, table)
+  Expressions.reads_each(&c, node, over)
   if not c.goes_on() { return Rest() }
   // A place that takes no code of its own is worked out again in each turn.
   let is_again = all.length.gives == .number and not all.is_kept
@@ -1972,6 +2009,7 @@ positional fn asking(c: &Checking.Checking, node: u32) -> Rest {
   if c.word(said, 0) == "unbounded" {
     // Whether it ever ends is known to nobody, so only code outside of a simulation may have it.
     c.leaves_simulation()
+    c.leaves_tests()
     c.outside("a loop without a limit")
     let own = stack(Turns.Loop(node = node, body = body(&c, node), limit = 0, turns = 0))
     own.nth = nth

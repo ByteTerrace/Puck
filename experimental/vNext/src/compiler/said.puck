@@ -15,9 +15,9 @@
 ///     {number} {hex}      the `number` of the book
 module Said
 import Arenas
-import Growable
 import Lists
 import Memory
+import Supplies
 import Texts
 import Views
 
@@ -63,14 +63,13 @@ export positional struct Edit {
   trust: Trust
 }
 
-/// The mistakes of [source], in room from [from]. [full] is set when that had none for something.
+/// The mistakes of [source]. They are told in a run of [supply].
 export struct Book {
   source: [u8]
   mistakes: Lists.List(Mistake)
   edits: Lists.List(Edit)
   words: Lists.List(u8)
-  from: Memory.Source
-  full: bool
+  supply: Supplies.Supply
   told: bool      // whether the last [tell] added a mistake, to which [more] belongs
   a: [u8]
   b: [u8]
@@ -105,14 +104,9 @@ const marks: [[u8]] = [
 const edits: u32 = 4
 const texts_from: u32 = 7
 
-/// Puts [item] at the end of [to], in room from the source of [b].
-export positional fn add(to: &Lists.List(T), item: T, b: &Book) where T in zeroed {
-  if not Growable.push(to = &to, item = item, from = &b.from) { b.full = true }
-}
-
 /// Puts [text] at the end of the words of [b].
 export positional fn put(b: &Book, text: [u8]) {
-  if not Growable.push_bytes(to = &b.words, bytes = text, from = &b.from) { b.full = true }
+  b.supply.push_all(&b.words, text)
 }
 
 const digits = "0123456789ABCDEF"
@@ -121,7 +115,7 @@ positional fn put_number(b: &Book, n: u32, base: u32 in 2..=16) {
   var unit: u32 = 1
   while unit <= n / base bound 32 { sat(unit *= base) }
   while unit > 0 bound 32 {
-    add(&b.words, digits[n / unit % base], &b)
+    b.supply.push(&b.words, digits[n / unit % base])
     unit /= base
   }
 }
@@ -133,7 +127,7 @@ positional fn put_string(b: &Book, literal: [u8]) {
   for i in 1..last {
     if literal[i] == '\\' and i + 1 < last and literal[i + 1] == '\'' { continue }
     if literal[i] == '"' { b.put("\\") }
-    add(&b.words, literal[i], &b)
+    b.supply.push(&b.words, literal[i])
   }
   b.put("\"")
 }
@@ -143,7 +137,7 @@ export positional fn tell(b: &Book, code: Code, start: u32, end: u32, say: [u8],
   b.told = false
   if b.mistakes.count >= most { return }
   for one in b.mistakes.used() { if one.code == code and one.start == start { return } }
-  add(&b.mistakes, Mistake(start = start, end = end, code = code), &b)
+  b.supply.push(&b.mistakes, Mistake(start = start, end = end, code = code))
   b.told = true
   b.a = first
   b.b = second
@@ -201,7 +195,7 @@ export positional fn more(b: &Book, start: u32, end: u32, say: [u8]) {
   if parts[2].length > 0 { one.help = parts[2] }
   if parts[3].length > 0 { one.name = parts[3] }
   if part >= edits {
-    add(&b.edits, Edit(start, end, parts[part], Trust(part - edits)), &b)
+    b.supply.push(&b.edits, Edit(start, end, parts[part], Trust(part - edits)))
     wrap(one.edits.length += 1)
   }
 }
@@ -210,15 +204,16 @@ example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
   let book = stack(Book)
-  book.from = arena.source
   book.source = "x '\\'\"'"
   book.number = 0x202E
-  book.tell(.L010, 2, 7, "Expected `{a}`, found `{}`\nhelp: U+{hex} is {number}, {b}.\nfix: {string}", "60", "so")
-  book.more(0, 1, "\nplaceholder: {a}")
-  // A mistake of the same code at the same place is told once, and has no edits.
-  book.tell(.L010, 2, 7, "Again\nfix: ", "", "")
-  book.more(0, 1, "\nfix: ")
-  not book.full and book.mistakes.count == 1 and book.edits.count == 2
+  let fits = book.supply.run(from = &arena.source, work = () {
+    book.tell(.L010, 2, 7, "Expected `{a}`, found `{}`\nhelp: U+{hex} is {number}, {b}.\nfix: {string}", "60", "so")
+    book.more(0, 1, "\nplaceholder: {a}")
+    // A mistake of the same code at the same place is told once, and has no edits.
+    book.tell(.L010, 2, 7, "Again\nfix: ", "", "")
+    book.more(0, 1, "\nfix: ")
+  })
+  fits and book.mistakes.count == 1 and book.edits.count == 2
   book.words.used() == "Expected `60`, found `'\\'\"'`U+202E is 8238, so.\"'\\\"\"60"
   let one = book.mistakes.get(0) else { return }
   one.problem == (0, 28) and one.note.length == 0 and one.help == (28, 19) and one.edits == (0, 2)
