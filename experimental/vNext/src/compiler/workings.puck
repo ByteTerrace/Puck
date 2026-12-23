@@ -13,6 +13,7 @@
 /// into that one, and [finish] throws it away: then all functions are written again, and the module has nothing of what
 /// was only there to be run.
 module Workings
+import Alike
 import Bounds
 import Checking
 import Expressions
@@ -147,8 +148,11 @@ export positional fn next(c: &Checking.Checking, w: &Work) -> Next {
     }
     wrap(own.token += 1)
     if token == own.body { return Next(task = .head, at = it.at) }
-    if c.tree.tokens.token(token).kind != .Name { continue }
-    let what = meaning(&c, token, own.end)
+    // Two texts are compared by a call that no name says.
+    let sign = c.tree.tokens.text(token)
+    let compares = sign == "==" or sign == "!="
+    if not compares and c.tree.tokens.token(token).kind != .Name { continue }
+    let what = if compares then Alike.equality(&c) else meaning(&c, token, own.end)
     if what.means == .function { meet(&c, &w, Next(task = .write, at = what.at)) }
     if what.means == .several {
       // Which version it is depends on the types there, so all of them are met.
@@ -244,10 +248,10 @@ export positional fn plan(c: &Checking.Checking, w: &Work, at: u32, to: &Job) {
   let all = Records.leaves(&c, to.type.type)
   for nth in 0..all.count {
     let one = c.numbers.get(wrap(all.at + nth)) else Checking.Said()
-    let own = u64(one.lanes) * Limbs.count(one.kind)
-    wrap(to.lanes += own)
-    let is_known = one.kind.is_integer() or one.kind.is_fixed() or one.kind == .bool
-    if not is_known or (to.is_table and own != 1) { c.stop(.worked_out_constants, value) }
+    wrap(to.lanes += Records.width(one))
+    if not one.kind.is_integer() and not one.kind.is_fixed() and one.kind != .bool {
+      c.stop(.worked_out_constants, value)
+    }
   }
   if w.is_barred { c.stop(.constant_without_addresses, value) }
   if c.goes_on() { to.made = c.kept.zeros(u64(to.count) * to.lanes) }
@@ -277,7 +281,7 @@ export positional fn open(c: &Checking.Checking, job: &Job, nth: u32) -> bool {
   } else if job.is_table {
     node = c.part(job.value, nth)
     let found = Expressions.fitted(&c, node, job.type)
-    if c.goes_on() and Tables.put(&c, job.made, nth, found) { return false }
+    if c.goes_on() and Tables.put(&c, job.made, nth, job.type.type, found) { return false }
     if c.is_unproved() { return false }
     c.why = .none
   }
@@ -342,11 +346,13 @@ export positional fn run(c: &Checking.Checking, w: &Work, job: &Job, nth: u32) {
 }
 
 // Whether the function that was written last reaches memory by itself, which a value has none of. It can hand a table or a
-// text to those that it calls, and they may have buffers of their own.
+// text to those that it calls, or a part of one, and they may have buffers of their own.
 positional fn reaches_memory(c: &Checking.Checking) -> bool {
   let last = c.module.functions.get(sat(c.module.functions.count - 1)) else { return false }
   let steps = Pir.rows(of = c.module.steps.items, span = last.steps) else { return false }
-  return any(for step in steps { step.op.within(.load, .index) and step.op != .lookup and step.op != .address })
+  return any(for step in steps {
+    step.op.within(.load, .index) and step.op != .lookup and step.op != .address and step.op != .index
+  })
 }
 
 // Why a run ended without a value.
