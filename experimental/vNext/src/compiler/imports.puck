@@ -534,9 +534,17 @@ positional fn exact(c: &Checking.Checking, it: Interfaces.Type) -> Checking.Foun
     for byte in digits { value = clamp(value * 10 + (i256(byte) - '0')) }
     return c.number(.none, if is_below then -value else value, Checking.nowhere)
   }
-  let text = unsigned(it.low)
-  if any(for byte in text { byte != '.' and byte != '_' and (byte < '0' or byte > '9') }) { return Checking.Found() }
   let sign = Bounds.exactly(if is_below then -1 else 1)
+  let text = unsigned(it.low)
+  if any(for byte in text { byte != '.' and byte != '_' and (byte < '0' or byte > '9') }) {
+    if it.marks & 2 != 0 or length(digits) + length(it.name) > 78 { return Checking.Found() }
+    let line = stack(Texts.Writer)
+    line.to = c.kept.zeros(80)
+    line.write(digits)
+    line.write("/")
+    line.write(it.name)
+    return Checking.Found(gives = .fraction, fresh = true, digits = c.run(line.written() else ""), range = sign)
+  }
   return Checking.Found(gives = .fraction, fresh = true, digits = c.run(text), range = sign)
 }
 

@@ -268,6 +268,16 @@ export positional fn filled(c: &Checking.Checking, one: Checking.Found, count: u
 /// The vector [found] in a place of the type [to], with each lane within its limits.
 export positional fn placed(c: &Checking.Checking, found: Checking.Found, to: u32, node: u32) -> Checking.Found {
   if not c.goes_on() { return found }
+  let whole = opened(&c, found)
+  let kind = c.row(to).is.kind
+  if is_one(&c, found) and whole.kind.is_integer() and kind.is_fixed() and count(&c, found.type) == count(&c, to) {
+    return limited(&c, closed(&c, Fixed.placed(&c, whole, kind, node)), to, node)
+  }
+  return limited(&c, found, to, node)
+}
+
+positional fn limited(c: &Checking.Checking, found: Checking.Found, to: u32, node: u32) -> Checking.Found {
+  if not c.goes_on() { return found }
   if not is_one(&c, found) or found.type != bare(&c, to) {
     c.stop(.value_of_the_type_of_its_place, node)
     return found

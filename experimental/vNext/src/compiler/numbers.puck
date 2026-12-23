@@ -522,13 +522,7 @@ export positional fn placed(
   if not c.goes_on() { return found }
   let one = if Longs.is_one(&c, found) then Longs.fitted(&c, found, to.kind, node)
       else settled(&c, found, to.kind, node)
-  // A place takes a whole number that has a name for a fixed-point one. That of an operator may have lost a fraction.
-  let is_whole = to.kind.is_fixed() and one.kind.is_integer() and not one.fresh
-  if is_whole and not Fixed.takes(to.kind, c.range(one)) {
-    c.stop(.value_of_the_type_of_its_place, node)
-    return one
-  }
-  var own = if is_whole then Fixed.converted(&c, one, to.kind, node) else one
+  var own = if to.kind.is_fixed() and one.kind.is_integer() then Fixed.placed(&c, one, to.kind, node) else one
   if own.kind != to.kind and not (own.kind.is_integer() and to.kind.is_integer()) {
     c.stop(.value_of_the_type_of_its_place, node)
     return own

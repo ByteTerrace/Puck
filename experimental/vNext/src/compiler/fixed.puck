@@ -17,6 +17,7 @@ import Literals
 import Operators
 import Pir
 import Plans
+import Texts
 
 const nowhere: u32 = Pir.nowhere
 
@@ -54,6 +55,14 @@ export positional fn number(
     return c.number(kind, steps, found.after)
   }
   let digits = c.text(found.digits)
+  if is_quotient(digits) {
+    let plan = bare_plan(&c, found, node)
+    let near = c.plans.rounded(c.plans.node(plan), Plans.scale(kind), .nearest)
+    if not near.within(full) { c.stop(.number_of_its_type, node) }
+    if not c.goes_on() { return found }
+    let own = c.number(kind, near.low, found.after)
+    return if c.plans.is_between(c.plans.node(plan), Plans.scale(kind)) then exactly(own, plan) else own
+  }
   let bits = Literals.read(text = digits, kind = kind) else {
     c.stop(.number_of_its_type, node)
     return found
@@ -128,11 +137,49 @@ positional fn bare_plan(c: &Checking.Checking, a: Checking.Found, node: u32) -> 
 // The number `over / under` that the digits of a decimal say, of which [count] stand behind the point.
 struct Decimal { over: i256 in 0..=1 << 180 = 0 under: i256 in 1..=1 << 180 = 1 count: u32 = 0 }
 
+/// Whether [text] says a fraction by two whole numbers, as [kept] has it.
+export positional fn is_quotient(text: [u8]) -> bool { return any(for byte in text { byte == '/' }) }
+
+/// The number without a type that [a] is, whose formula goes with its function, as one that a constant keeps: two whole
+/// numbers, of which the first is divided by the second.
+export positional fn kept(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
+  let f = c.plans.node(a.plan)
+  let most = Bounds.between(0, 1i256 << 127)
+  let over = f.step.over * abs(clamp(f.low, -1, 1))
+  if not Bounds.exactly(over).within(most) or not Bounds.exactly(f.step.under).within(most) {
+    c.stop(.more_than_128_bits, node)
+    return a
+  }
+  let line = stack(Texts.Writer)
+  line.to = c.kept.zeros(80)
+  Literals.write(w = &line, bits = Bounds.bits(.u128, over), kind = .u128)
+  line.write("/")
+  Literals.write(w = &line, bits = Bounds.bits(.u128, f.step.under), kind = .u128)
+  let sign = Bounds.exactly(if f.low < 0 then -1 else 1)
+  return Checking.Found(
+    gives = .fraction,
+    fresh = true,
+    after = a.after,
+    digits = c.run(line.written() else ""),
+    range = sign,
+  )
+}
+
 positional fn decimal(text: [u8]) -> Decimal {
   var own = Decimal()
   var is_behind = false
+  var is_under = false
   for byte in text {
-    if byte == '.' {
+    if byte == '/' {
+      is_under = true
+      own.under = 1
+    } else if is_under {
+      own.under = max(
+        min((if own.count == 0 then 0 else own.under) * 10 + clamp(i256(byte) - '0', 0, 9), 1i256 << 180),
+        1,
+      )
+      own.count = 1
+    } else if byte == '.' {
       is_behind = true
     } else if byte != '_' {
       own.over = min(own.over * 10 + clamp(i256(byte) - '0', 0, 9), 1i256 << 180)
@@ -859,10 +906,29 @@ export positional fn tell_apart(
   if c.goes_on() { tell(&c, op, found, a.kind, gap, by) }
 }
 
-/// Whether each whole number in [range] is one of [kind], so that a place may take it without a word for that.
+/// Whether each whole number in [range] is one of [kind].
 export positional fn takes(kind: Kinds.Kind, range: Bounds.Range) -> bool {
-  let full = Bounds.full(kind)
-  return kind != .unit64 and range.within(Bounds.between(full.low / 65536, full.high / 65536))
+  let steps = Bounds.result(.multiply, range, Bounds.exactly(Plans.scale(kind)))
+  return kind.is_fixed() and steps.within(Bounds.full(kind))
+}
+
+/// The whole number [a] in a place of [kind], which takes it without a word for that if it stops at no end. One that
+/// was divided may have lost a fraction there.
+export positional fn placed(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind, node: u32) -> Checking.Found {
+  if not takes(kind, c.range(a)) or divides(&c, a) {
+    c.stop(.value_of_the_type_of_its_place, node)
+    return a
+  }
+  let steps = Bounds.result(.multiply, c.range(a), Bounds.exactly(Plans.scale(kind)))
+  if a.gives == .number { return c.number(kind, steps.low, a.after) }
+  let own = Operators.held(&c, a)
+  return Operators.put(
+    &c,
+    Operators.Made(op = .convert, kind = kind, range = steps),
+    [own.value],
+    own,
+    Checking.Found(),
+  )
 }
 
 /// What `kind(...)` makes of [a], where one of the two types is one of fixed-point numbers.

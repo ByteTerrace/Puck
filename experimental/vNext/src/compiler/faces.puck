@@ -5,6 +5,7 @@ module Faces
 import Bounds
 import Checking
 import Claims
+import Fixed
 import Integers
 import Interfaces
 import Kinds
@@ -350,9 +351,16 @@ positional fn ratio(c: &Checking.Checking, one: Checking.Constant) -> Ratio {
   var places: u32 = 0
   var is_behind = false
   let digits = c.text(one.found.digits)
-  if length(digits) > 38 { c.stop(.more_than_128_bits, one.node) }
+  let is_quotient = Fixed.is_quotient(digits)
+  if length(digits) > 38 and not is_quotient { c.stop(.more_than_128_bits, one.node) }
+  var is_under = false
   for byte in digits {
-    if byte == '.' {
+    if byte == '/' {
+      is_under = true
+      under = 0
+    } else if is_under {
+      under = sat(sat(under * 10) + wrap(u128(byte) - '0'))
+    } else if byte == '.' {
       is_behind = true
     } else if byte != '_' {
       over = sat(sat(over * 10) + wrap(u128(byte) - '0'))
