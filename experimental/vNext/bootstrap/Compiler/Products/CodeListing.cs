@@ -72,7 +72,7 @@ public static class CodeListing {
         // Attach recorded calls per tick, branch ratios, and loop iterations to source statements.
         // A version of a function of another module, such as `Maps.put'u32'u32`, says places in that one's source.
         var (whose, plain) = function.Split('\'')[0] is var bare && bare.IndexOf('.') is > 0 and var stop && made.Modules.TryGetValue(bare[..stop], out var maker) ? (maker, bare[(stop + 1)..]) : (m, bare);
-        var source = whose.Symbol!.Source;
+        var source = whose.Source!;
         var statements = placed.Lines.Select(l => l.Statement).Where(s => s > 0).Distinct().Order().ToArray();
         int Statement(int mark) => statements.LastOrDefault(s => s <= mark, statements.FirstOrDefault());
         var notes = new Dictionary<int, List<string>>();
@@ -94,7 +94,7 @@ public static class CodeListing {
             say($"No world call records call `{m.Name}.{function}`.");
         }
 
-        foreach (var line in Listed(code, placed, cost, spent, Constants(n => made.Modules.GetValueOrDefault(n)?.Symbol is { } s ? (s, s.References) : null, whose.Name, plain), (statement, cycles) => {
+        foreach (var line in Listed(code, placed, cost, spent, Constants(n => made.Modules.GetValueOrDefault(n) is { } s ? (s, session.NamesOf(s)) : null, whose.Name, plain), (statement, cycles) => {
             var (line, _) = source.Position(statement);
             var heat = calls is { } c && !cost.IsUnknown ? $", {c * cycles / core.Gigahertz:0.00} ns/tick" : "";
             return $"\n{source.Shown}:{line}  {First(source, statement)}  ({cycles:0.0} usual cycles{heat}{(notes.TryGetValue(statement, out var n) ? "; " + string.Join("; ", n) : "")})";
@@ -134,12 +134,12 @@ public static class CodeListing {
     const int Screen = 40;
 
     /// <summary>The machine code of a function that calls nothing, folded away for its page in the reference, or an empty text where it is longer than a screen.</summary>
-    internal static string Folded(ModuleSymbol m, string function, Cost cost, Func<string, (ModuleSymbol, IEnumerable<Reference>)?> known) {
+    internal static string Folded(ModuleProduct m, string function, Cost cost, Func<string, (ModuleProduct, IEnumerable<Reference>)?> known) {
         var placed = cost.Code.Function(function);
         var steps = Instruction.All(cost.Code.Text, placed.Offset, placed.Offset + placed.Size);
         if (steps.Count > Screen || steps.Any(i => i.IsCall)) return "";
         var cycles = cost.Time(function, false) * cost.Core.Gigahertz / 1000;
-        var text = string.Join('\n', Listed(cost.Code, placed, cost, cost.Lines(function), Constants(known, m.Name, function.Split('\'')[0]), (statement, cycles) => $"; {First(m.Source, statement)}{(cycles >= 0.05 ? $"  ({cycles:0.0} cycles)" : "")}")).TrimStart('\n');
+        var text = string.Join('\n', Listed(cost.Code, placed, cost, cost.Lines(function), Constants(known, m.Name, function.Split('\'')[0]), (statement, cycles) => $"; {First(m.Source!, statement)}{(cycles >= 0.05 ? $"  ({cycles:0.0} cycles)" : "")}")).TrimStart('\n');
         return string.Create(CultureInfo.InvariantCulture, $"<details>\n<summary>Machine code on {cost.Core.Name}{(function.IndexOf('\'') is > 0 and var at ? $", for `{function[(at + 1)..]}`" : "")}: {steps.Count} {(steps.Count == 1 ? "instruction" : "instructions")}, {placed.Size} {(placed.Size == 1 ? "byte" : "bytes")}, {cycles:0.0} cycles</summary>\n\n```asm\n{text}\n```\n\n</details>");
     }
 
@@ -151,7 +151,7 @@ public static class CodeListing {
     /// stand in the code as its body: each with what it is worth and with its name as the function would write it, followed by its formula where it has one.
     /// Only these are looked for in the code. A number that no such constant is worth stays bare, and so does one that the compiler made of a constant.
     /// </summary>
-    static List<(BigInteger Value, string Said)> Constants(Func<string, (ModuleSymbol, IEnumerable<Reference>)?> known, string module, string function) {
+    static List<(BigInteger Value, string Said)> Constants(Func<string, (ModuleProduct, IEnumerable<Reference>)?> known, string module, string function) {
         var found = new List<(BigInteger, string)>();
         var (walked, named) = (new HashSet<(string, string)>(), new HashSet<(string, string)>());
         void Walk(string of, string f) {
@@ -160,11 +160,11 @@ public static class CodeListing {
                 var home = r.Module.Length == 0 ? of : r.Module;
                 if (r.Use == Uses.Calls) {
                     Walk(home, r.Name);
-                } else if (r.Use == Uses.Reads && known(home) is var (there, _) && there.WorthBits.TryGetValue(r.Name, out var worth) && named.Add((home, r.Name))) {
-                    var item = there.Syntax.Nodes.FirstOrDefault(n => n.Kind == SyntaxKind.Constant && n.Declared is { } token && n.TextOf(token) == r.Name);
+                } else if (r.Use == Uses.Reads && known(home) is var (there, _) && there.Inside.Numbers.TryGetValue(r.Name, out var worth) && named.Add((home, r.Name))) {
+                    var item = there.Inside.Syntax.Nodes.FirstOrDefault(n => n.Kind == SyntaxKind.Constant && n.Declared is { } token && n.TextOf(token) == r.Name);
                     var formula = item.Tree is not null && item.Nodes is [.., var value] ? string.Join(' ', value.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)) : "";
                     var name = home == module ? r.Name : $"{home}.{r.Name}";
-                    found.Add((Pir.Literals.Value(worth.Type, worth.Bits), formula.Length is 0 or > MostFormula || formula == there.Worth.GetValueOrDefault(r.Name) ? name : $"{name} = {formula}"));
+                    found.Add((Pir.Literals.Value(worth.Type.Pir!, worth.Values[0]), formula.Length is 0 or > MostFormula || formula == there.Inside.Worth(r.Name) ? name : $"{name} = {formula}"));
                 }
             }
         }

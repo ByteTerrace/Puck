@@ -61,10 +61,10 @@ public static class Usuals {
     /// <summary>Estimates every <c>workload</c> block of <paramref name="module"/> independently.</summary>
     /// <param name="woven">False keeps every call out-of-line (<see cref="Inliner.Run"/>'s <c>keep</c>) so each reachable callee is estimated separately (<c>puckc prices --weave</c>).</param>
     public static List<Priced> Price(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.Core core, X64.Tier tier, bool woven = true) {
-        if (module.Examples is not { } examples || module.Internals is not { } internals || !internals.Exports.Any(e => IsBlock(e.Name))) return [];
-        var pir = Lowering.Lower(examples);
+        if (module.Tests is not { } tests || module.Internals is not { } internals || !internals.Exports.Any(e => IsBlock(e.Name))) return [];
+        var pir = tests.Pir([]);
         Module Linked(string root) => Bodies.Linked(pir, [root], n => modules.GetValueOrDefault(n)?.Pir);
-        return internals.Exports.Where(e => IsBlock(e.Name)).Select(e => One(e, examples.Functions.First(f => f.Name == e.Name).Syntax, Linked(e.Name),
+        return internals.Exports.Where(e => IsBlock(e.Name)).Select(e => One(e, tests.Find(e.Name).Syntax, Linked(e.Name),
             Inliner.Run(WorkedOut.In(Linked(e.Name + FunctionSymbol.Copy)), [e.Name + FunctionSymbol.Copy], woven ? null : _ => true), modules, core, tier)).ToList();
     }
 

@@ -1,0 +1,21 @@
+// A function says of the types that it leaves open which ones it compares, also through another function. A view is none of these.
+module Asked
+
+export fn is_same(a: T, b: T) -> bool where T in any { return a == b }
+
+export fn all_same(items: [T], b: T) -> bool where T in any { return all(for one in items { is_same(a = one, b = b) }) }
+
+export fn is_one_of(items: [T], b: T) -> bool where T in any { return any(for one in items { one == b }) }
+
+module Asks
+
+import Asked
+
+// says T011 placeholder
+export fn texts(a: [u8], b: [u8]) -> bool { return Asked.is_same(a = a, b = b) }
+
+// says T011 placeholder
+export fn more(a: [[u8]], b: [u8]) -> bool { return Asked.is_one_of(items = a, b = b) }
+
+// says T011 placeholder
+export fn most(a: [[u8]], b: [u8]) -> bool { return Asked.all_same(items = a, b = b) }

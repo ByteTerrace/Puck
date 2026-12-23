@@ -26,10 +26,10 @@ public sealed partial class ReferencePages {
         var (tier, core) = upper ? (X64.Tier.Upper, X64.Zen4.Core) : (X64.Tier.Low, X64.Zen2.Core);
         // The library is looked into where a path names it, and beside other files only if none was named.
         var library = paths.Count == 0 || made.loaded.All(l => l.All(x => x.Standard));
-        var pages = made.pages.Values.Where(p => p.Symbol is not null && (library || !p.Syntax.Tree.Source.Standard)).DistinctBy(p => (p.File, p.Name)).ToList();
+        var pages = made.pages.Values.Where(p => p.Product is not null && (library || !p.Syntax.Tree.Source.Standard)).DistinctBy(p => (p.File, p.Name)).ToList();
         var found = new List<(string Form, UsedPieces.Operation[] Of, Spot Spot)>();
         Parallel.ForEach(pages, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, page => {
-            var module = Lowering.Lower(page.Symbol!);
+            var module = page.Product!.Inside.Pir();
             foreach (var f in module.Functions) {
                 foreach (var place in Rows.Places(module, f, asked.Rules)) {
                     UsedPieces.Operation[] of = [.. place.Select(i => new UsedPieces.Operation(i, f, []))];

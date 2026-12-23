@@ -92,6 +92,8 @@ export positional fn expression(c: &Checking.Checking, node: u32, want: Checking
       if let known = &c.draft.about.items[found.value] { known.width_node = node }
     }
   }
+  // Whoever only hands an address on holds one too, and nobody knows what lies there.
+  if Addresses.is_one(&c, found) { c.bears() }
   // What no shader has counts also where no name stands for it.
   if let own = &c.functions.items[c.function] {
     for nth in 0..Records.count(found) { own.shades(Records.leaf(&c, found, nth).kind) }
@@ -629,8 +631,12 @@ export positional fn table(c: &Checking.Checking, node: u32) -> u32 {
 export positional fn said(c: &Checking.Checking, node: u32) -> Checking.Said {
   if c.kind(node) != .MaybeType { return named_type(&c, node) }
   let of = named_type(&c, c.part(node, 0)).type
-  // Nobody knows how many bytes an open type has, so only a result can be one of these or none.
-  if Opens.is_open(&c, of) { TellTypes.optional_open(&c, node) }
+  // A struct describes the storage. Only when it is used as a value must the size of the payload be known.
+  if Opens.is_open(&c, of) {
+    var around = TellTypes.enclosing(&c, node)
+    while is_type(c.kind(around)) bound Checking.most_nested { around = TellTypes.enclosing(&c, around) }
+    if c.kind(around) != .Member { TellTypes.optional_open(&c, node) }
+  }
   return Checking.Said(type = Payloads.optional_type(&c, of, node))
 }
 
@@ -1726,6 +1732,7 @@ export positional fn choice(
   if not c.goes_on() { return Checking.Found() }
   if a.kind != b.kind { return never(&c, .operands_of_one_type, node) }
   let draws = Counts.is_drawn(&c, yes) or Counts.is_drawn(&c, no)
+  // A bound learned in one way holds only when that way is taken.
   if not c.explaining and not c.witness and a.ease != .asked and b.ease != .asked and not draws {
     c.draft.hoist(yes)
     c.draft.hoist(no)
@@ -4564,6 +4571,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   }
   if found.gives == .place {
     var own = Places.member(&c, found, name)
+    if packed(&c, own.type, node) { return Checking.Found() }
     if own.gives == .place and Tied.names(&c, found.type, name) {
       let one = Checking.Beside(type = found.type, offset = sat(own.offset - found.offset))
       own.beside = wrap(c.kept.put(&c.besides, one) + 1)
@@ -4975,6 +4983,7 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
   }
   let all = seen_in(&c, base, before, c.first(node))
   if not c.goes_on() { return Checking.Found() }
+  if packed(&c, all.of, node) { return Checking.Found() }
   let index = c.part(node, 1)
   let steps = c.draft.code.steps.count
   let given = uncounted(&c, index, true)
@@ -5555,10 +5564,18 @@ export positional fn struct_at(c: &Checking.Checking, type: u32, found: Checking
   return if c.goes_on() then Places.address(&c, from).value else Pir.nowhere
 }
 
+// A reference or view can name a struct with an open optional. Reading the value needs its packed size.
+positional fn packed(c: &Checking.Checking, type: u32, node: u32) -> bool {
+  if c.row(type).traits & (.packs | .in_place) != .packs { return false }
+  TellTypes.packed(&c, node)
+  return true
+}
+
 /// How a parameter of the type [said] is handed over: a struct that holds arrays is read where it lies, and so is a
 /// population.
 export positional fn in_its_place(c: &Checking.Checking, said: Checking.Said, node: u32) -> Checking.Said {
   let row = c.row(said.type)
+  if packed(&c, said.type, c.first(node)) { return said }
   if row.traits & .in_place == .none or not c.goes_on() { return said }
   let is_struct = row.is.form == .record and row.traits & .holds_view == .none and row.is.marks & .asks == .none
   if not is_struct and row.is.form != .population {
@@ -5601,7 +5618,7 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
     let asks = asking_type(&c, c.part(first, 0))
     let of = if asks != 0 then Records.said(&c, asks) else said(&c, c.part(first, 0))
     if not c.goes_on() { return Checking.Found() }
-    if Opens.is_open(&c, of.type) { c.stop(.type_whose_size_is_known, node) }
+    if Opens.is_open(&c, of.type) { return TellTypes.unsized_buffer(&c, first, of.type, node) }
     let size = Records.stride(&c, of.type)
     let here = c.draft.here()
     let long = strict_fitted(&c, c.part(first, 1), Records.said(&c, c.plain(.u64)))
@@ -6018,6 +6035,7 @@ positional fn passed(c: &Checking.Checking, node: u32, to: Checking.Said) -> Che
 // The elements of the list [node], each in a place of the type [of], in a buffer of the function, as a view of [type].
 // If the list [is_alone], no place says the type of the elements, and the first one has to name its enum.
 positional fn laid(c: &Checking.Checking, node: u32, type: u32, of: Checking.Said, is_alone: bool) -> Checking.Found {
+  if Opens.is_open(&c, of.type) { return TellTypes.unsized_buffer(&c, node, of.type, node) }
   let count = c.count(node)
   let size = Records.stride(&c, of.type)
   let bytes = u64(count) * size

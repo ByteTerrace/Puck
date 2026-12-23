@@ -250,8 +250,8 @@ public sealed class Often {
     }
 
     /// <summary>Adds what the node called while it ran the worlds that played, by their records: the calls of each function, and what its branches and loops did.</summary>
-    /// <param name="standard">Finds the symbol of a module of the library.</param>
-    internal void Recorded(string home, Func<string, ModuleSymbol?> standard) {
+    /// <param name="standard">Finds a module of the library.</param>
+    internal void Recorded(string home, Func<string, ModuleProduct?> standard) {
         if (!Directory.Exists(CallRecords.FolderOf(home))) return;
         var made = new Dictionary<string, Module>(StringComparer.Ordinal);
         foreach (var file in Directory.GetFiles(CallRecords.FolderOf(home), "*.txt").Order(StringComparer.Ordinal)) {
@@ -265,8 +265,8 @@ public sealed class Often {
                     var (module, name) = (c.Function[..dot], c.Function[(dot + 1)..]);
                     var written = $"{module}.{Reach.Written(name)}";
                     calls[written] = calls.GetValueOrDefault(written) + c.Count;
-                    if (standard(module) is not { } symbol) continue;
-                    if (!made.TryGetValue(module, out var code)) made.Add(module, code = Lowering.Lower(symbol));
+                    if (standard(module) is not { } product) continue;
+                    if (!made.TryGetValue(module, out var code)) made.Add(module, code = product.Inside.Pir());
                     if (code.Functions.FirstOrDefault(f => f.Name == name) is not { } f) continue;
                     var places = CallRecords.Places(f).ToDictionary<(Instr Of, CallRecords.What What, int At, int Nth), Instr, (CallRecords.What What, int At, int Nth)>(p => p.Of, p => (p.What, p.At, p.Nth), ReferenceEqualityComparer.Instance);
                     if (c.Counts.Keys.Any(k => !places.Values.Any(p => (p.What, p.At) == k))) {
@@ -276,7 +276,7 @@ public sealed class Often {
                     var counted = new Counted();
                     counted.Add(f, name, module, c.Count, i => places.TryGetValue(i, out var p) && c.Counts.TryGetValue((p.What, p.At), out var each) ? p.Nth < each.Length ? each[p.Nth] : default : default);
                     foreach (var ((_, callee), n) in counted.Calls) inside[callee] = inside.GetValueOrDefault(callee) + n;
-                    Add(symbol.Source.Path, counted, part.Ticks);
+                    Add(product.Source!.Path, counted, part.Ticks);
                 }
                 foreach (var (f, n) in calls) {
                     if (n > inside.GetValueOrDefault(f)) Node[f] = Node.GetValueOrDefault(f) + Scaled(n - inside.GetValueOrDefault(f), part.Ticks);
@@ -411,7 +411,7 @@ public sealed class Often {
             return one.Watched(memory).Within(CallRecords.MostSteps);
         });
         var files = new Dictionary<string, Counted>(StringComparer.Ordinal);
-        foreach (var one in runs) using (one) one.Into(files, n => modules.GetValueOrDefault(n)?.Symbol?.Source.Path);
+        foreach (var one in runs) using (one) one.Into(files, n => modules.GetValueOrDefault(n)?.Source?.Path);
         return new(world.World, ticks, files);
     }
 }
