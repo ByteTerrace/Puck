@@ -1,0 +1,8 @@
+module Wrong
+fn f(v: i32x3) -> i32x3 in 0..8 {
+  if any(v >= 0) and all(v < 8) {
+    // says R015 placeholder
+    return v
+  }
+  return (0, 0, 0)
+}

@@ -14,6 +14,7 @@ module Places
 import Bounds
 import Checking
 import Kinds
+import Lanes
 import Learned
 import Opens
 import Operators
@@ -245,8 +246,8 @@ export positional fn member(c: &Checking.Checking, at: Checking.Found, name: [u8
 
 /// The place of lane [nth] of the vector that lies at [found].
 export positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32) -> Checking.Found {
-  let kind = c.row(found.type).is.kind
-  return past(&c, found, sat(nth * kind.bytes()), c.plain(kind))
+  let of = Lanes.of_one(&c, found.type)
+  return past(&c, found, sat(nth * of.kind.bytes()), of.type)
 }
 
 /// The first byte from [at] on where a value of [type] can lie.

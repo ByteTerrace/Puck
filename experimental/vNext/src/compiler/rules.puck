@@ -12,7 +12,7 @@ import Kinds
 import Lists
 import Memory
 import Pir
-import Rooms
+import Supplies
 import Texts
 import Words
 
@@ -197,8 +197,8 @@ const constants: u32 = 11
 export const most: u32 = 64
 
 // Writes a source to [to] that has each line of [text] as a call of `rule`, so that the parser of Puck reads all of them.
-positional fn as_calls(text: [u8], to: &Lists.List(u8), room: &Rooms.Room) {
-  room.push_all(&to, "module R\nfn rules() {\n  rule(")
+positional fn as_calls(text: [u8], to: &Lists.List(u8), supply: &Supplies.Supply) {
+  supply.push_all(&to, "module R\nfn rules() {\n  rule(")
   let rest = stack(Texts.Cursor)
   rest.rest = text
   while length(rest.rest) != 0 bound Pir.nowhere {
@@ -207,9 +207,9 @@ positional fn as_calls(text: [u8], to: &Lists.List(u8), room: &Rooms.Room) {
       more = rest.read_bytes(1) else { break }
       if more == "\n" { more = if length(rest.rest) == 0 then "" else ")\n  rule(" }
     }
-    room.push_all(&to, more)
+    supply.push_all(&to, more)
   }
-  room.push_all(&to, ")\n}\n")
+  supply.push_all(&to, ")\n}\n")
 }
 
 /// Reads rules, one on each line, into [to], in room from [from]. Without a right side a line is an expression to look
@@ -217,8 +217,8 @@ positional fn as_calls(text: [u8], to: &Lists.List(u8), room: &Rooms.Room) {
 /// 0.
 export fn read(text: [u8], to: &Lists.List(Term), from: &Memory.Source) -> u32? {
   let source = stack(Lists.List(u8))
-  let desk = stack(Rooms.Room)
-  let fits = desk.attempt(from = &from, work = () { as_calls(text, &source, &desk) })
+  let desk = stack(Supplies.Supply)
+  let fits = desk.run(from = &from, work = () { as_calls(text, &source, &desk) })
   if not fits { return 0 }
   let made = stack(Grammar.Parsed)
   if not Grammar.read(source = source.used(), to = &made, from = &from) { return 0 }

@@ -1,0 +1,15 @@
+// edits mend it
+module Main
+fn tell() { }
+fn named() {
+  // says T022 placeholder
+  let n = tell()
+}
+fn chosen(on: bool) {
+  // says T022 placeholder
+  let n = if on then tell() else tell()
+}
+fn unnamed() {
+  // says T022 placeholder
+  let _ = tell()
+}

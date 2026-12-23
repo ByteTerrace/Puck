@@ -1,0 +1,7 @@
+// edits mend it
+module Main
+const all: [u32] = [1, 2, 3]
+fn count(v: [u32]) -> u64 { return length(v) }
+const whole: u64 = count(v = all)
+// says A004 placeholder
+const part: u64 = count(v = all[1..])

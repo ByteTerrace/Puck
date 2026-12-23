@@ -89,7 +89,7 @@ positional fn result_type(w: &Work, step: Pir.Step, k: u32) -> Pir.Type {
 
 positional fn show(w: &Work, m: &Pir.Module, function: Pir.Function) {
   w.function = function
-  if not m.show(function = function, to = &w.body) { w.graph.room.mark_full() }
+  if not m.show(function = function, to = &w.body) { w.graph.supply.mark_short() }
 }
 
 // ---- steps
@@ -364,7 +364,7 @@ positional fn open_branch(w: &Work, step: Pir.Step) {
     w.at = w.body.after(w.at)
     return
   }
-  g.room.push(&w.opens, Open(w.at, merge, other, before))
+  g.supply.push(&w.opens, Open(w.at, merge, other, before))
   wrap(w.at += 1)
 }
 
@@ -430,7 +430,7 @@ positional fn open_loop(w: &Work, step: Pir.Step) {
     w.bind(wrap(region.params.at + skip + k), g.phi_value(phi))
   }
   g.enter(body)
-  g.room.push(&w.opens, Open(w.at, merge, last, before, counter))
+  g.supply.push(&w.opens, Open(w.at, merge, last, before, counter))
   wrap(w.at += 1)
 }
 
@@ -474,10 +474,10 @@ positional fn enter_call(w: &Work, m: &Pir.Module, callee: Pir.Function, step: P
   for k in 0..step.operands.count {
     // The arguments become the first values of the callee, which are its parameters.
     let value = w.read(step, k)
-    g.room.push(&w.values, if of_many then g.lane(value, lane) else value)
+    g.supply.push(&w.values, if of_many then g.lane(value, lane) else value)
   }
   let frame = Frame(function = w.function, values = w.base, step = w.at, lane = lane, parts = parts)
-  g.room.push(&w.frames, frame)
+  g.supply.push(&w.frames, frame)
   w.begin(&m, callee, caller)
   if lane == ShaderCode.nowhere { return }
   for k in 0..callee.params.count { w.bind(k, g.resized(w.bound_to(k), w.type_of(k))) }
@@ -487,7 +487,7 @@ positional fn enter_call(w: &Work, m: &Pir.Module, callee: Pir.Function, step: P
 positional fn begin(w: &Work, m: &Pir.Module, function: Pir.Function, base: u32) {
   w.show(&m, function)
   for _ in u64(sat(w.values.count - base))..length(w.body.values) bound greatest(u32) {
-    w.graph.room.push(&w.values, 0)
+    w.graph.supply.push(&w.values, 0)
   }
   w.base = base
   w.at = 0
@@ -540,7 +540,7 @@ positional fn are_on_card(w: &Work, step: Pir.Step) -> bool {
 // cannot do one.
 positional fn take_all(w: &Work, m: &Pir.Module) -> Pir.Step? {
   for _ in 0..greatest(u32) {
-    if w.graph.room.full or length(w.graph.refusal) > 0 { break }
+    if w.graph.supply.short or length(w.graph.refusal) > 0 { break }
     let step = w.body.steps[w.at] else { break }
     if not w.are_on_card(step) { break }
     if step.op == .leave {
@@ -612,7 +612,7 @@ positional fn take_inputs(w: &Work, m: &Pir.Module, f: Pir.Function) {
     let members = m.members.items[p.members.at..u64(p.members.at) + p.members.count] else { continue }
     for i in 0..length(members) {
       w.crosses(members[i].type)
-      g.room.push(&w.outside.members, members[i])
+      g.supply.push(&w.outside.members, members[i])
     }
   }
   for k in 0..f.params.count {
@@ -620,7 +620,7 @@ positional fn take_inputs(w: &Work, m: &Pir.Module, f: Pir.Function) {
     let param = w.body.params[k] else { return }
     w.crosses(value.type)
     let input = w.port(&m, value.type, param.binding)
-    g.room.push(&w.outside.inputs, input)
+    g.supply.push(&w.outside.inputs, input)
     w.bind(k, g.give(value.type, (.load_input, 0, u32x4(0), .none, k)))
   }
   if f.stage == .compute { return }
@@ -628,7 +628,7 @@ positional fn take_inputs(w: &Work, m: &Pir.Module, f: Pir.Function) {
     let outcome = m.outcomes.items[u64(f.gives.at) + k] else { return }
     w.crosses(outcome.type)
     let output = w.port(&m, outcome.type, outcome.binding)
-    g.room.push(&w.outside.outputs, output)
+    g.supply.push(&w.outside.outputs, output)
   }
 }
 
@@ -743,7 +743,7 @@ export fn write(of: &Pir.Module, entry: [u8], from: &Memory.Source, told: &Texts
       return none
     }
   }
-  if not g.room.attempt(from = &from, work = () { w.take_stage(&of, f) }) { return none }
+  if not g.supply.run(from = &from, work = () { w.take_stage(&of, f) }) { return none }
   if length(g.refusal) > 0 {
     tell(&told, &w, Pir.text(of = &of, symbol = w.function.name), "PIR11", g.refusal)
     return none

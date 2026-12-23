@@ -4,7 +4,7 @@ module Notes
 import Assembler
 import Instructions
 import Lists
-import Rooms
+import Supplies
 
 /// What there is to know of a place.
 export enum Mark: u32 {
@@ -45,7 +45,7 @@ export struct Notes {
   cold: Lists.List(Assembler.Note)
   marks: Lists.List(Said)
   outside: Lists.List(Outside)
-  room: Rooms.Room
+  supply: Supplies.Supply
   labels: u32          /// How many labels there are.
   aside: bool          /// Whether instructions go to [cold].
   vexed: bool          /// Whether vectors have 32 bytes somewhere, so that every move takes the form with VEX.
@@ -77,18 +77,18 @@ export fn here(of: &Notes) -> u32 { return if of.aside then of.cold.count | behi
 
 /// Adds a note.
 export positional fn add(w: &Notes, note: Assembler.Note) {
-  if w.aside { w.room.push(&w.cold, note) } else { w.room.push(&w.body, note) }
+  if w.aside { w.supply.push(&w.cold, note) } else { w.supply.push(&w.body, note) }
 }
 
 /// Notes something about the place where the next instruction goes.
 export positional fn mark(w: &Notes, what: Mark, number: u64) {
-  w.room.push(&w.marks, Said(note = w.here(), mark = what, number = number))
+  w.supply.push(&w.marks, Said(note = w.here(), mark = what, number = number))
 }
 
 /// Notes that the next instruction holds the address of a symbol.
 export positional fn reach(w: &Notes, symbol: u32, past: i32) {
   let item = Outside(note = w.here(), symbol = symbol, past = past, called = false)
-  w.room.push(&w.outside, item)
+  w.supply.push(&w.outside, item)
 }
 
 /// Notes an instruction by its name, with up to two registers.
@@ -99,7 +99,7 @@ export positional fn put(w: &Notes, row: u8, size: u8, count: u8, a: u8, b: u8) 
 /// Calls what lies at a symbol.
 export positional fn call(w: &Notes, symbol: u32) {
   let item = Outside(note = w.here(), symbol = symbol, past = 0, called = true)
-  w.room.push(&w.outside, item)
+  w.supply.push(&w.outside, item)
   w.put(call_near, 4, 0, 0, 0)
 }
 

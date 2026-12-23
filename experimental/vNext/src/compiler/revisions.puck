@@ -6,7 +6,7 @@ import Lists
 import Machine
 import Operations
 import Pir
-import Rooms
+import Supplies
 
 /// The function, and what the passes keep about it.
 export struct Revision {
@@ -17,7 +17,7 @@ export struct Revision {
   ordered: bool        /// Whether other threads see the order of its reads.
   gone: &[bool]        /// By operation whether it goes with the next [sweep].
   reads: &[u32]        /// By value how many operands read it.
-  room: Rooms.Room     /// Where all of it gets its memory. What works on it does so in an attempt of that.
+  supply: Supplies.Supply  /// Where all of it gets its memory. What works on it does so in a run of that.
 }
 
 /// What an index past the end gives: an operation that does nothing, and an operand that is nothing.
@@ -63,9 +63,9 @@ export positional fn open(r: &Revision, f: &Operations.Function) {
   r.shapes = f.shapes
   r.labels = f.labels
   r.ordered = f.ordered
-  r.reads = r.room.zeros(length(f.shapes))
-  r.room.push_all(&r.operations, f.operations)
-  r.room.push_all(&r.operands, f.operands)
+  r.reads = r.supply.zeros(length(f.shapes))
+  r.supply.push_all(&r.operations, f.operations)
+  r.supply.push_all(&r.operands, f.operands)
 }
 
 /// Operation `i`.
@@ -98,7 +98,7 @@ export positional fn defines_at(r: &Revision, o: Operations.Operation, value: i3
 
 /// Puts an operand behind the others.
 export positional fn put(r: &Revision, o: Operations.Operand) {
-  r.room.push(&r.operands, o)
+  r.supply.push(&r.operands, o)
 }
 
 /// Puts `o` where operation `i` is, or behind the last one.
@@ -107,7 +107,7 @@ export positional fn set(r: &Revision, i: u32, o: Operations.Operation) {
   own = o
 }
 export positional fn add(to: &Lists.List(Operations.Operation), r: &Revision, o: Operations.Operation) {
-  r.room.push(&to, o)
+  r.supply.push(&to, o)
 }
 
 /// Gives `o` the operands in `uses` from now on. It defines what it did.
@@ -122,8 +122,8 @@ export positional fn with(r: &Revision, o: Operations.Operation, uses: [Operatio
 
 /// Has room to say of each operation that it goes.
 export positional fn begin(r: &Revision) -> bool {
-  r.gone = r.room.zeros(r.operations.count)
-  return not r.room.full
+  r.gone = r.supply.zeros(r.operations.count)
+  return not r.supply.short
 }
 
 /// Has operation `i` go with the next [sweep].

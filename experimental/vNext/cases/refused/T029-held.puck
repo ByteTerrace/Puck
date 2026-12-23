@@ -1,0 +1,22 @@
+// edits mend it
+module Main
+struct Hidden { x: u32 }
+struct Rows { x: [u32; 4] }
+struct Pair { a: T b: T } where T in any
+// says T029 placeholder
+export fn row(v: [Hidden; 4]) -> u32 { return v[0].x }
+// says T029 placeholder
+export fn written(v: &[Hidden]) { }
+// says T029 placeholder
+export fn place(v: Rows) -> u32 { return v.x[0] }
+// A `&T` is no value that somebody else has to make.
+export fn lent(v: &Rows) -> u32 { return v.x[0] }
+// says T029 placeholder
+export fn given(v: Pair(Hidden)) { }
+// says T029 placeholder
+export fn version(v: T, w: [Hidden]) -> T where T in unsigned { return v }
+// says T029 placeholder
+export const rows: [Hidden] = [Hidden(x = 1)]
+fn one() -> Hidden { return Hidden(x = 1) }
+// says T029 placeholder
+export const made: Hidden = one()

@@ -1,0 +1,8 @@
+// edits mend it
+module Rows
+state { v: [u32; 3] on: bool = false }
+fn f(own: &State) -> u64 {
+  // says T001 placeholder
+  let rows = if own.on then own.v[..] else own.v[1..]
+  return length(rows)
+}

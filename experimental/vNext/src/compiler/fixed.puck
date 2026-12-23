@@ -279,7 +279,7 @@ export positional fn whole(
   if not range.within(Bounds.full(kind)) {
     var fits = a
     fits.kind = kind
-    fits.type = c.plain(kind)
+    fits.type = Operators.as_many(&c, a, kind)
     return c.unproved(.rounded_number_that_fits, fits, node)
   }
   if a.gives == .number { return c.number(kind, range.low, a.after) }

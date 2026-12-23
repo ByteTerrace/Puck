@@ -10,7 +10,7 @@ module ShaderCode
 import Kinds
 import Lists
 import Pir
-import Rooms
+import Supplies
 import Spirv
 
 /// In place of the number of a block: there is none.
@@ -80,7 +80,7 @@ export struct Graph {
   phis: Lists.List(Phi)
   blocks: Lists.List(Block)
   current: u32         /// The block that nodes are added to.
-  room: Rooms.Room     /// Where the lists get their memory.
+  supply: Supplies.Supply     /// Where the lists get their memory.
   refusal: [u8]        /// What shaders cannot do, as the first that was met says it, or nothing.
 }
 
@@ -100,7 +100,7 @@ export positional fn refuse(g: &Graph, why: [u8]) { if length(g.refusal) == 0 { 
 /// Adds an empty block, and returns its number. It is not the current one yet.
 export positional fn new_block(g: &Graph) -> u32 {
   let none_yet = Pir.Span(at = 0, count = 0)
-  g.room.push(&g.blocks, Block(none_yet, none_yet))
+  g.supply.push(&g.blocks, Block(none_yet, none_yet))
   return sat(g.blocks.count - 1)
 }
 
@@ -197,7 +197,7 @@ export positional fn value(g: &Graph, v: u32) -> Val { return g.values.items[v] 
 export positional fn type_of(g: &Graph, v: u32) -> Pir.Type { return value(&g, v).type }
 
 positional fn new_value(g: &Graph, made: Val) -> u32 {
-  g.room.push(&g.values, made)
+  g.supply.push(&g.values, made)
   return sat(g.values.count - 1)
 }
 
@@ -212,7 +212,7 @@ export positional fn every(g: &Graph, type: Pir.Type, bits: u64) -> u32 { return
 /// Adds a node to the current block.
 export positional fn add_node(g: &Graph, node: Node) {
   let block = &g.blocks.items[g.current] else { return }
-  g.room.push(&g.nodes, node)
+  g.supply.push(&g.nodes, node)
   block.nodes.count = sat(g.nodes.count - block.nodes.at)
 }
 
@@ -220,7 +220,7 @@ export positional fn add_node(g: &Graph, node: Node) {
 export positional fn add_phi(g: &Graph, type: Pir.Type) -> u32 {
   let at = g.phis.count
   let block = &g.blocks.items[g.current] else { return at }
-  g.room.push(&g.phis, Phi(new_value(&g, Val(type, false))))
+  g.supply.push(&g.phis, Phi(new_value(&g, Val(type, false))))
   block.phis.count = sat(g.phis.count - block.phis.at)
   return at
 }

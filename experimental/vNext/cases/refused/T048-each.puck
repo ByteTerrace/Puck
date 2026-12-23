@@ -1,0 +1,14 @@
+// edits mend it
+module Main
+const all: [u32] = [1, 2]
+struct Row { d: [u32; 4] }
+// says T048 placeholder
+fn table() { for (at, x) in all { } }
+// says T048 placeholder
+fn array(r: &Row) { for (at, x) in r.d { } }
+// says T048 placeholder
+fn writes(d: &[u32]) { for x in &d { } }
+fn query(r: &Row) -> u32 {
+  // says T048 placeholder
+  return count(for x in &r.d where x > 1)
+}
