@@ -114,3 +114,22 @@ fn f(a: u32x4) -> u32 { return a.v }
 module Lanes39
 // says N010
 fn f(a: u32x3) -> u32 { return a.w }
+module Lanes40
+// says T001
+fn f(a: u32) -> i64x4 { return i64x4(a) }
+module Lanes41
+// says T001
+fn f(a: u8) -> u32x4 { return u32x4(a) }
+module Lanes42
+// says T001
+fn f(a: [u8; 4]) -> u32x2 { return u32x2(a[1]) }
+module Lanes43
+fn g(a: u8) -> u8 { return a }
+// says T001
+fn f(a: u8) -> u32x2 { return u32x2(g(a = a)) }
+module Lanes44
+// says T019
+fn f(a: fixed64x2) -> u16x2 { return sat(a) }
+module Lanes45
+// says T039
+fn f(a: u8) -> u8 { return a & sat(3 - 5) }

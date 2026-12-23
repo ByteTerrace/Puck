@@ -135,6 +135,7 @@ export positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32
 
 /// The same where nothing reads it, and only what is known of it counts: no step gives it.
 export positional fn told(c: &Checking.Checking, found: Checking.Found, nth: u32) -> Checking.Found {
+  if c.witness { return lane(&c, found, nth) }
   let one = opened(&c, found)
   if one.gives != .value or c.draft.code.type(one.value).lanes <= 1 or nth < numbers(&c, one).count {
     return lane(&c, one, nth)

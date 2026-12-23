@@ -418,6 +418,13 @@ export positional fn fraction(c: &Checking.Checking, node: u32, kind: Kinds.Kind
   )
 }
 
+// Whether [name] ends as that of a vector does: `u32x4`.
+positional fn names_lanes(name: [u8]) -> bool {
+  var at = length(name)
+  while at > 0 and name[at - 1] >= '0' and name[at - 1] <= '9' bound Views.most { at -= 1 }
+  return at > 1 and at < length(name) and name[at - 1] == 'x'
+}
+
 export positional fn single(
   c: &Checking.Checking,
   node: u32,
@@ -444,7 +451,17 @@ export positional fn single(
       parent -= 1
       if c.tree.node(parent).next <= node { continue }
       if c.kind(parent) == .Invoke {
-        if source(&c, c.first(parent)) != name(&c, found.type) { break }
+        // Such a word of one number says so itself: `isqrt(a)`.
+        let does = c.built_in(parent).does
+        if does == .ones or does == .root {
+          return wrong(
+            &c,
+            node,
+            .T001,
+            "This function takes one number, not a vector\nhelp: Call it for each lane.\nplaceholder: 0",
+          )
+        }
+        if not names_lanes(source(&c, c.first(parent))) { break }
         if not start(&c, node) { return Checking.Found() }
         let at = Telling.span(&c.tree, node)
         let call = Telling.span(&c.tree, parent)
@@ -1130,6 +1147,24 @@ export positional fn length_needed(c: &Checking.Checking, node: u32) {
   )
 }
 
+/// A list needs storage even when every element comes with its own value.
+export positional fn unsized_buffer(c: &Checking.Checking, node: u32, type: u32, whole: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = Telling.span(&c.tree, node)
+  let edit = Telling.span(&c.tree, whole)
+  let b = &c.told.book
+  b.tell(
+    .T049,
+    at.start,
+    at.end,
+    "Cannot make room for `{a}` here\nnote: The size depends on the type the caller chooses.\nhelp: Take a buffer from the caller instead.",
+    name(&c, type),
+    "",
+  )
+  b.more(edit.start, edit.end, "\nplaceholder: 0")
+  return Checking.Found()
+}
+
 export positional fn empty_list(c: &Checking.Checking, node: u32) -> Checking.Found {
   return wrong(
     &c,
@@ -1241,6 +1276,24 @@ export positional fn unused(c: &Checking.Checking, node: u32, found: Checking.Fo
   } else {
     stop(&c, value, .T022, "This value is unused\nhelp: Remove it or give it a name.\nplaceholder: ")
   }
+}
+
+export positional fn no_operation(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T019,
+    "`sat` goes around one operation that can leave its type\nhelp: Put it around the sum, the product or the conversion itself.\nplaceholder: 0",
+  )
+}
+
+export positional fn no_width(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T039,
+    "These numbers have no type, so nothing says how many bits to keep\nhelp: Give one of them a type, as in `5u8`.\nplaceholder: 0",
+  )
 }
 
 export positional fn no_value(c: &Checking.Checking, node: u32) -> Checking.Found {
@@ -1598,6 +1651,15 @@ export positional fn redundant(c: &Checking.Checking, node: u32, callee: u32) ->
   return Checking.Found()
 }
 
+export positional fn packed(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T049,
+    "The size of this optional value depends on a type left open\nhelp: Give the type before reading the value, or keep the payload and a `bool` separately.",
+  )
+}
+
 export positional fn optional_open(c: &Checking.Checking, node: u32) {
   if not start(&c, node) { return }
   let at = Telling.span(&c.tree, node)
@@ -1808,6 +1870,29 @@ export positional fn no_number(c: &Checking.Checking, node: u32, value: Checking
   )
 }
 
+export positional fn no_sum(c: &Checking.Checking, block: u32, value: Checking.Found) -> Checking.Found {
+  if not start(&c, block) { return Checking.Found() }
+  let at = Telling.span(&c.tree, block)
+  c.told.book.tell(
+    .T006,
+    at.start,
+    at.end,
+    "This query needs numbers, but its values are `{a}`\nhelp: Give it a number for each step.\nplaceholder: { 0 }",
+    actual(&c, value),
+    "",
+  )
+  return Checking.Found()
+}
+
+export positional fn no_comparison(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T007,
+    "A side of this comparison gives no value\nhelp: Call it on a line of its own.\nplaceholder: false",
+  )
+}
+
 export positional fn no_order(c: &Checking.Checking, node: u32, type: u32) -> Checking.Found {
   if not start(&c, node) { return Checking.Found() }
   let at = Telling.span(&c.tree, node)
@@ -1885,6 +1970,10 @@ export positional fn enum_operand(c: &Checking.Checking, node: u32, type: u32) -
 
 export positional fn not_list(c: &Checking.Checking, node: u32, found: Checking.Found) {
   let parent = enclosing(&c, node)
+  if parent != Pir.nowhere and c.kind(parent) == .For {
+    stop(&c, node, .T048, "A loop needs a range, a list or a population\nplaceholder: 0..0")
+    return
+  }
   if parent == Pir.nowhere or (c.kind(parent) != .Part and c.kind(parent) != .Element) {
     c.stop(.elements_of_other_values, node)
     return

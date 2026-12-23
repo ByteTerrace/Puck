@@ -7,6 +7,54 @@ namespace Puck.Laws;
 
 public static partial class FrontLaws {
     internal static Compiled Compile(string text) => new Session().Check([new Source("slice.puck", text)]);
+
+    internal sealed record Drawn(IReadOnlyList<Diagnostic> Diagnostics, Pir.Module? Pir = null, Pir.Interpreter? Witness = null) {
+        public bool Succeeded => Diagnostics.Count == 0;
+    }
+
+    // A generated module stands alone. Never supply a missing function or a message from a second checker.
+    internal static Drawn Checked(string text) {
+        var source = new Source("slice.puck", text);
+        var said = new Diagnostics();
+        using var tree = Front.Parse(source, said);
+        if (said.Any) return new(said.All);
+        Front.CheckResult Read(Front.Asked asked) {
+            var result = Front.Checked(tree, [], asked: asked, said: said);
+            if (said.Any && asked == Front.Asked.None) return result;
+            if (result.Why is not null || said.Any) throw new LawFailure($"Puck stopped at {source.Position(tree.At(result.At)).Line}: {result.Why} {result.Stops}\n{string.Join('\n', said.All)}");
+            return result;
+        }
+        var normal = Read(Front.Asked.None);
+        if (said.Any) return new(said.All);
+        var module = Lowering.Passed(Both.Marked(Pir.Parser.Parse(normal.Pir), normal.Marks), new Stages());
+        return new(said.All, module, WitnessPrograms.Standalone(Read(Front.Asked.Witness)));
+    }
+
+    // One module per file in dependency order. A test needs its private signatures and the bodies of the
+    // functions it calls, even when none of them is exported.
+    internal static Compiled Modules(IEnumerable<Source> sources, bool tests = false) {
+        var products = new Dictionary<string, ModuleProduct>(StringComparer.Ordinal);
+        var stages = new Stages();
+        foreach (var source in sources) {
+            var said = new Diagnostics();
+            using var tree = Front.Parse(source, said);
+            if (said.Any) throw new LawFailure(string.Join('\n', said.All));
+            var check = tests && !source.Standard;
+            var answer = Front.Checked(tree, [.. products.Values.Select(m => m.Interface)],
+                names => Bodies.Lent(names, name => products.GetValueOrDefault(name)?.Pir),
+                asked: check ? Front.Asked.Tests | Front.Asked.Signatures : Front.Asked.None, said: said);
+            if (said.Any || answer.Why is not null)
+                throw new LawFailure($"{source.Path}: {answer.Why} {answer.Stops}\n{string.Join('\n', said.All)}");
+            var pir = Lowering.Passed(Both.Marked(Pir.Parser.Parse(answer.Pir), answer.Marks), stages);
+            var face = ModuleInterface.Decode(answer.Interface);
+            var state = answer.Layout.Length == 0 ? new LayoutDescriptor(LayoutRule.State, new StructType()) : LayoutDescriptor.Decode(answer.Layout);
+            products.Add(pir.Name, new ModuleProduct(pir.Name, face, state, Block.None, Block.None, products.Keys.ToArray()) {
+                Source = source, Pir = pir, Internals = check ? ModuleInterface.Decode(answer.Signatures) : null,
+                Bodies = Bodies.Of(pir, e => Builder.BodyOf(e, products))
+            });
+        }
+        return new Compiled([], products, [], [], stages) { Interfaces = new Dictionary<string, DeclaredInterface>(), Words = [], Remarks = [] };
+    }
 }
 
 public static partial class StubLaws {

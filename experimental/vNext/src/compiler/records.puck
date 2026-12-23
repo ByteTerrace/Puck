@@ -255,6 +255,12 @@ export positional fn anything(c: &Checking.Checking, found: Checking.Found) -> C
 
 /// What a step of the code gives that has [results] of the type [type].
 export positional fn given(c: &Checking.Checking, type: Checking.Said, results: [u32], after: u32) -> Checking.Found {
+  if c.witness and c.row(type.type).is.form == .maybe and length(results) > 0 {
+    let last = results[length(results) - 1]
+    for value in results {
+      if let known = &c.draft.about.items[value] { known.present = last }
+    }
+  }
   let from = c.parts.count
   for nth in 0..length(results) {
     let one = results[nth]
@@ -490,7 +496,7 @@ export positional fn choice(
   let ones = Pir.rows(of = c.args.items, span = first) else c.args.items[0..0]
   let others = Pir.rows(of = c.args.items, span = second) else c.args.items[0..0]
   let from = c.parts.count
-  if not c.explaining and eases {
+  if not c.explaining and not c.witness and eases {
     c.draft.hoist(yes)
     c.draft.hoist(no)
     for nth in 0..all {
@@ -537,6 +543,18 @@ export struct Place {
   lane: u32 = Checking.nowhere  /// The lane of the vector in [locals] that it is, if it is one.
 }
 
+/// The bare type of a numeric module input (without declared range bounds, keeping enum types intact).
+export positional fn bare_type(c: &Checking.Checking, one: Checking.Input) -> u32 {
+  if c.row(one.type).is.form == .choice { return one.type }
+  let own = c.numbers.get(leaves(&c, one.type).at) else Checking.Said()
+  return c.plain_of(c.held_as(own.kind, own.type))
+}
+
+/// The constant value of a numeric module input, using the world-given bytes when present.
+export positional fn input_value(c: &Checking.Checking, one: Checking.Input) -> Checking.Found {
+  return started(&c, bare_type(&c, one), if one.is_given then one.given else one.start)
+}
+
 /// The place that [node] names.
 export positional fn place(c: &Checking.Checking, node: u32) -> Place {
   return nested_place(&c, node) else Place()
@@ -545,6 +563,12 @@ export positional fn place(c: &Checking.Checking, node: u32) -> Place {
 positional fn nested_place(c: &Checking.Checking, node: u32) -> Place depth Checking.most_nested bound Views.most {
   let what = c.meant(node)
   if what.means == .constant { return Place(type = (c.constants.get(what.at) else Checking.Constant()).type) }
+  if what.means == .input {
+    let one = c.inputs.get(what.at) else Checking.Input()
+    if one.is_number and one.is_given and not c.unfold_given {
+      return Place(type = said(&c, bare_type(&c, one)))
+    }
+  }
   if c.kind(node) == .Name {
     let own = c.locals.get(what.at) else { return Place() }
     // What a reference leads to lies in memory.
@@ -614,9 +638,10 @@ export positional fn is_owned(c: &Checking.Checking, type: u32) -> bool {
 export positional fn shades(c: &Checking.Checking, at: u32, type: u32) {
   let all = leaves(&c, type)
   for nth in 0..all.count {
-    let kind = (c.numbers.get(wrap(all.at + nth)) else Checking.Said()).kind
+    let one = c.numbers.get(wrap(all.at + nth)) else Checking.Said()
+    let kind = one.kind
+    c.shades(at, one.type, kind)
     let f = &c.functions.items[at] else { return }
-    f.shades(kind)
     if kind.is_float() { f.effect = Pir.Effect(u8(f.effect) | u8(Pir.Effect.floats)) else .node }
     if kind == .ptr {
       let own: Pir.Effect = if is_bare(&c, type) then .node else .sim

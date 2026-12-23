@@ -134,12 +134,17 @@ export struct Checked {
   starts: [u8]
   /// Graphics and compute pass metadata, when requested.
   passes: [u8]
+  /// Ranges and facts keyed by the calls that Witnesses puts in the PIR for front/ranges-hold.
+  evidence: [u64]
+  /// World-given module numbers (`count:u32`, then `(lanes:u32, lanes*16 LE bytes)` entries), cleared on return.
+  given: [u8]
 }
 
 /// Has the checker written in Puck check [file], which was read with its tree and has no mistakes, with [types], the
 /// one table that [types] made, [shown], what other modules show, and [lent], the code of those that [Checked.asks]
 /// asked for, or nothing at first. [asked] chooses optional outputs (`tests`, `signatures`, `names`, `explained`,
-/// `waits`, `starts`, `passes`). Returns the address of what [close] ends, or null if the system gives no memory.
+/// `waits`, `starts`, `passes`, `witness`). Returns the address of what [close] ends, or null if the system gives no
+/// memory.
 export fn check(
   file: &Files.File,
   types: &[Types.Table],
@@ -155,6 +160,8 @@ export fn check(
   let c = &made.checking
   let m = &c.module
   let told = stack(Texts.Writer)
+  let given = to.given
+  to.given = ""
   var is_done = Checker.check(
     of = &made,
     tree = &file.tree,
@@ -162,6 +169,7 @@ export fn check(
     shown = shown,
     lent = lent,
     asked = asked,
+    given = given,
     by = &by,
   )
   if is_done {
@@ -210,6 +218,7 @@ export fn check(
   to.waits = made.waits.used()
   to.starts = made.starts.used()
   to.passes = made.passes.used()
+  to.evidence = c.evidence.used()
   return place
 }
 

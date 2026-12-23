@@ -25,6 +25,10 @@ public sealed class Interpreter(Module module, byte[] memory) {
     public Action<Instr, BigInteger[]>? Valued { get; init; }
     /// <summary>Gets an optional callback invoked before each direct call with the callee name and arguments.</summary>
     public Action<string, BigInteger[][]>? Calling { get; init; }
+    /// <summary>Supplies calls that have no PIR body, or returns null to run the ordinary call.</summary>
+    public Func<Call, BigInteger[][], object, BigInteger[][]?>? Supplied { get; init; }
+    /// <summary>Maps an address of a caller's buffer outside the interpreter's address space to an offset in Memory.</summary>
+    public Func<ulong, int, int>? Mapped { get; init; }
     /// <summary>Answers a call through a pointer that names no function of the module, by its address and arguments, or gives null for one that it does not know either.</summary>
     public Func<BigInteger, BigInteger[][], BigInteger[][]?>? Outside { get; init; }
     /// <summary>Gets an optional callback invoked for each executed <c>if</c> with whether its condition held.</summary>
@@ -246,6 +250,10 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 case Call c: {
                     BigInteger[][] args = [.. c.Args.Select(v => env[v.Name])];
                     Calling?.Invoke(c.Callee, args);
+                    if (Supplied?.Invoke(c, args, env) is { } supplied) {
+                        Assign(c.Results, supplied, env);
+                        break;
+                    }
                     now = Begin(c.Callee, args, c, now);
                     continue;
                 }
@@ -314,7 +322,10 @@ public sealed class Interpreter(Module module, byte[] memory) {
         BigInteger[] V(Value v) => env[v.Name];
         void Set(Value v, BigInteger[] x) => env[v.Name] = x;
         // Wrap address arithmetic to 64 bits before converting to the interpreter's int index.
-        int At(Value address, int offset) => (int)((V(address)[0] + offset) & ulong.MaxValue);
+        int At(Value address, int offset, int size = 1) {
+            var at = (V(address)[0] + offset) & ulong.MaxValue;
+            return at > int.MaxValue && Mapped is not null ? Mapped((ulong)at, size) : (int)at;
+        }
         switch (instr) {
             case Const c:
                 Set(c.Result, [.. c.Lanes.Select(bits => FromBits(c.Result.Type.Element, bits))]);
@@ -451,17 +462,17 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 break;
             }
             case Load l: {
-                var at = At(l.Address, l.Offset);
                 var t = l.Result.Type;
                 var size = Size(t.Element);
+                var at = At(l.Address, l.Offset, t.Lanes * size);
                 if (typeof(T) != typeof(Ordinary)) Reached?.Invoke(l, at, t.Lanes * size);
                 Set(l.Result, [.. Enumerable.Range(0, t.Lanes).Select(k => Read(t.Element, at + k * size))]);
                 break;
             }
             case Store s: {
-                var at = At(s.Address, s.Offset);
                 var t = s.Stored.Type;
                 var size = Size(t.Element);
+                var at = At(s.Address, s.Offset, t.Lanes * size);
                 var v = V(s.Stored);
                 if (typeof(T) != typeof(Ordinary)) Reached?.Invoke(s, at, t.Lanes * size);
                 for (var k = 0; k < t.Lanes; k++) {
@@ -471,7 +482,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
             }
             case Atomic a: {
                 // The interpreter models one thread. No instruction interleaves with this read and write.
-                var at = At(a.Address, a.Offset);
+                var at = At(a.Address, a.Offset, Size(a.Result.Type));
                 var (t, x) = (a.Result.Type, V(a.Operand)[0]);
                 var was = Read(t, at);
                 if (a.Op != AtomicOp.SwapIf || was == V(a.Expected!)[0]) {

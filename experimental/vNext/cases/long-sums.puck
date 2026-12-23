@@ -18,3 +18,17 @@ example {
   is_square_past(a = -1, b = 0)
   not is_square_past(a = 1, b = -1)
 }
+
+// A sum of more than 512 bits has a name, of which only the low bits can be asked.
+module LowBitsOfLongSums
+
+fn left(x: u256, y: u256 in 1..) -> u256 {
+  let q = x / y
+  let r = x - q * y
+  return wrap(r)
+}
+
+example {
+  left(x = 100, y = 7) == 2
+  left(x = 6, y = 7) == 6
+}

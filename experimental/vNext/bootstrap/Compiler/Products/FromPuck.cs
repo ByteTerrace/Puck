@@ -15,10 +15,12 @@ sealed record FromPuck(Module? Pir, ModuleInterface? Face, LayoutDescriptor? Sta
     /// <summary>Asks the checker in Puck. All that is on trial comes through here.</summary>
     /// <param name="others">The modules that this one can see. One that implements an interface is seen as that interface.</param>
     /// <param name="tests">Whether to hand over the blocks of tests too.</param>
-    public static FromPuck Of(Source source, string name, IReadOnlyCollection<ModuleProduct> others, IEnumerable<DeclaredInterface> interfaces, bool tests) {
+    /// <param name="given">Concrete module number inputs supplied by a world instance, or null for defaults.</param>
+    /// <param name="unfolded">Keep given numbers symbolic while checking and substitute them only in lowering.</param>
+    public static FromPuck Of(Source source, string name, IReadOnlyCollection<ModuleProduct> others, IEnumerable<DeclaredInterface> interfaces, bool tests, Seq<Seq<UInt128>>? given = null, bool unfolded = false) {
         using var tree = Both.Only(source, name);
         var said = new Diagnostics();
-        var made = Asked(tree, others, interfaces, Front.Asked.Signatures | Front.Asked.Names | Front.Asked.Starts | (tests ? Front.Asked.Tests : Front.Asked.Passes), said);
+        var made = Asked(tree, others, interfaces, Front.Asked.Signatures | Front.Asked.Names | Front.Asked.Starts | (tests ? Front.Asked.Tests : Front.Asked.Passes) | (unfolded ? Front.Asked.Unfolded : Front.Asked.None), said, given);
         string At(int at) => $"{source.Path}:{source.Position(Math.Min(at, source.Text.Length)).Line}";
         string[] stopped = [.. made.Stops.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).Select(s => $"{At(int.Parse(s[1]))}  {name}{(s[0].Length > 0 ? $".{s[0]}" : "")}  {s[2]}")];
         if (made.Why is not null && stopped.Length == 0) stopped = [$"{At(made.At)}  {name}  {made.Why}"];
@@ -33,10 +35,11 @@ sealed record FromPuck(Module? Pir, ModuleInterface? Face, LayoutDescriptor? Sta
     }
 
     /// <summary>The code of a module that has no mistake with a note of every assignment, before any pass, and the places where its scripts wait.</summary>
-    public static (Module Pir, Front.ScriptWait[] Waits) Explained(Source source, string name, IReadOnlyCollection<ModuleProduct> others, IEnumerable<DeclaredInterface> interfaces) {
+    /// <param name="given">The numbers that a world gives the module, or null for its own, and <paramref name="unfolded"/> as in <see cref="Of"/>.</param>
+    public static (Module Pir, Front.ScriptWait[] Waits) Explained(Source source, string name, IReadOnlyCollection<ModuleProduct> others, IEnumerable<DeclaredInterface> interfaces, Seq<Seq<UInt128>>? given = null, bool unfolded = false) {
         using var tree = Both.Only(source, name);
         var said = new Diagnostics();
-        var made = Asked(tree, others, interfaces, Front.Asked.Explained | Front.Asked.Waits, said);
+        var made = Asked(tree, others, interfaces, Front.Asked.Explained | Front.Asked.Waits | (unfolded ? Front.Asked.Unfolded : Front.Asked.None), said, given);
         if ((said.All.FirstOrDefault(d => !d.Remark) is { } wrong ? $"{wrong.Code} {wrong.Problem}" : made.Why ?? (made.Stops.Length > 0 ? made.Stops.Split('\n')[0].Split('\t')[^1] : null)) is { } why) {
             throw Lacking($"the notes in the code of `{name}`: {source.Path}:{source.Position(Math.Min(said.All.FirstOrDefault(d => !d.Remark)?.Span.Start ?? made.At, source.Text.Length)).Line}  {why}");
         }
@@ -45,10 +48,10 @@ sealed record FromPuck(Module? Pir, ModuleInterface? Face, LayoutDescriptor? Sta
         return (pir, made.Waits);
     }
 
-    static Front.CheckResult Asked(Tree tree, IReadOnlyCollection<ModuleProduct> others, IEnumerable<DeclaredInterface> interfaces, Front.Asked asked, Diagnostics? said) {
+    static Front.CheckResult Asked(Tree tree, IReadOnlyCollection<ModuleProduct> others, IEnumerable<DeclaredInterface> interfaces, Front.Asked asked, Diagnostics? said, Seq<Seq<UInt128>>? given) {
         var bodies = others.ToDictionary(o => o.Name, StringComparer.Ordinal);
         return Front.Checked(tree, [.. others.Where(o => o.Implements is null).Select(o => o.Interface), .. interfaces.Select(i => i.Face)],
-            names => Bodies.Lent(names, o => bodies.GetValueOrDefault(o) is { Travels: true } p ? p.Pir : null), asked: asked, said: said, interfaces: interfaces);
+            names => Bodies.Lent(names, o => bodies.GetValueOrDefault(o) is { Travels: true } p ? p.Pir : null), asked: asked, said: said, interfaces: interfaces, given: given);
     }
 
     /// <summary>The message with the name that nobody knows, of which a report tells only once.</summary>

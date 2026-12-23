@@ -1,0 +1,10 @@
+module BranchBound
+struct Ends { low: fixed64 in -20..=20 high: fixed64 in -20..=20 top: fixed64 in -20..=20 }
+
+fn width(v: Ends) {
+  var w = v
+  if w.low < w.top { w.low = min(w.top, w.top) }
+  // When low and top are both -20 and high is 20, the width is exactly 40.
+  // says R015 placeholder
+  let d: fixed64 in -40..40 = w.high - w.low
+}

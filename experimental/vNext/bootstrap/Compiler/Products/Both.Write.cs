@@ -9,7 +9,7 @@ static partial class Both {
     internal static bool Write(string home, string folder, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
         var reference = new Current(shelf);
         if (Checked(home, asked, reference, say, alone: true) is not { } programs) return false;
-        var files = Alone(home, Paths(home, asked));
+        var files = Readable(home, Alone(home, Paths(home, asked)), say);
         var each = files.Select(f => Files.Find([f]).Select(x => Files.Read(home, x)).ToArray()).ToArray();
         reference.Share(each);
         Directory.CreateDirectory(folder);
@@ -63,6 +63,25 @@ static partial class Both {
                         Add("object", file);
                     }
                 }
+            }
+            foreach (var v in result.Versions) {
+                var given = v.GivenKey;
+                var stem = $"{v.Product.Name}.{Records.MarksOf(v.Product)}.{Bodies.Hash(given)}";
+                Add("version", FileOf(home, v.Product.Source!), v.World, v.Instance, given, stem);
+                _ = saved.GetOrAdd(stem + ".version", _ => new(() => {
+                    Put(stem + ".product", Records.Of(v.Product));
+                    var original = v.Original.Value;
+                    void Code(string file, Module pir) {
+                        Text(file, Printer.Print(pir));
+                        Put(file + ".marks", Records.Marks(pir));
+                    }
+                    Code(stem + ".pir", original.Main);
+                    if (original.Explained() is { } explained) Code(stem + ".explained.pir", explained);
+                    Text(stem + ".scripts", original.Scripts.Text);
+                    Put(stem + ".names", Records.Of([.. original.Names]));
+                    Put(stem + ".signatures", v.Product.Internals!.Encode());
+                    return true;
+                })).Value;
             }
             foreach (var d in result.Errors) {
                 Add("error", FileOf(home, d.Source), d.Code, d.Source.Position(d.Span.Start).Line, d.Span.Start, d.Span.End, d.InModule, Uri.EscapeDataString(d.Problem));

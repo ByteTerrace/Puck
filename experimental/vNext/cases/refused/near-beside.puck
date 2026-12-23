@@ -1,0 +1,30 @@
+// What a struct says of its members beside each other, where it is known and where it has to be proved. Each module is a
+// program of its own, and has to be refused.
+module Beside1
+struct Strip { from: u32 in 0..=9 = 0 to: u32 in 0..=9 = 3 } where from <= to
+state { pad: [u32; 2] kept: Strip next: u32 in 0..=9 = 0 }
+// says R001
+fn f(own: &State) -> u32 { return own.next - own.kept.to }
+module Beside2
+struct Low { a: u32x2 = (0, 1) } where a.x <= a.y
+state { pad: [u32; 2] kept: Low next: u32 = 0 }
+// says R001
+fn f(own: &State) -> u32 { return own.next - own.kept.a.y }
+module Given1
+struct Strip { from: u32 in 0..=9 = 0 to: u32 in 0..=9 = 3 row: [u16; 4] = 1 } where from <= to
+state { kept: Strip }
+// says R021
+tick { kept = Strip(from = 4) }
+module Given2
+struct Strip { from: u32 in 0..=9 = 0 to: u32 in 0..=9 = 3 row: [u16; 4] = 1 } where from <= to
+state { strips: [Strip; ..=3] }
+// says R021
+fn put(own: &State, a: u32 in 0..=9, b: u32 in 0..=9) -> bool { own.strips.add(Strip(from = a, to = b)) return true }
+module Given3
+struct Strip { from: u32 in 0..=9 = 0 to: u32 in 0..=9 = 3 row: [u16; 4] = 1 } where from <= to
+state { kept: Strip }
+fn put(own: &State, a: u32 in 0..=9, b: u32 in 0..=9) -> bool {
+  // says R021
+  own.kept = Strip(from = a, to = b) else { return false }
+  return true
+}

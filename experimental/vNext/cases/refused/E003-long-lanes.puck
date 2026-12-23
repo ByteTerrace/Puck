@@ -1,0 +1,14 @@
+// A shader has numbers of 128 bits, but no vectors of them. Each module is a program of its own, and has to be refused.
+module LongLanes1
+pass following: compute(7) {
+  // says E003, E003
+  kernel(i: element_index) -> i64 { let v = i128(i64x2(i64(i))) wrap(i64(v.x)) }
+}
+
+// A function that has them says so in its interface.
+module LongLanes2
+import Flocks
+pass following: compute(7) {
+  // says E003
+  kernel(i: element_index) -> fixed64 { let v = Flocks.clamp_length(v = fixed64x3(fixed64(i32(i & 7)))) return v.x }
+}

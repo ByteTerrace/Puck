@@ -6,8 +6,8 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 /// <summary>
-/// front/ranges-hold: whatever range the checker gives an expression, its value lies inside it. <see cref="RangeWitness"/> runs the checked code
-/// and compares each value with its claim, so a range that is too narrow fails at any input past it, whatever the program's result.
+/// front/ranges-hold draws one program and one set of inputs for both checkers. <see cref="RangeWitness"/> holds the
+/// C# tree to its ranges. <see cref="StepWitness"/> checks the claims attached to PIR by the checker in Puck.
 /// </summary>
 /// <remarks>
 /// Programs: the generators of front/formulas (also past 192 bits), front/wide-integers and <see cref="RangeLaws"/>, loops that count, and every function, example,
@@ -16,14 +16,18 @@ namespace Puck.Laws;
 static class WitnessLaws {
     /// <summary>What was run: calls, values held to a claim, functions, and functions of std that the witness does not run.</summary>
     sealed class Tally {
-        public long Calls, Held, Functions;
+        public long Calls, Held, Functions, PuckCalls, PuckHeld, PuckFunctions, Undrawn;
         public readonly List<string> Left = [];
+        public readonly List<string> Missing = [];
         public void Leave(ModuleSymbol module, FunctionSymbol f, string why) {
             if (module.Source.Standard) Left.Add($"{module.Name}.{f.Name} ({why})");
         }
         public void Add(Tally o) {
             (Calls, Held, Functions) = (Calls + o.Calls, Held + o.Held, Functions + o.Functions);
             Left.AddRange(o.Left);
+            (PuckCalls, PuckHeld, PuckFunctions) = (PuckCalls + o.PuckCalls, PuckHeld + o.PuckHeld, PuckFunctions + o.PuckFunctions);
+            Missing.AddRange(o.Missing);
+            Undrawn += o.Undrawn;
         }
     }
 
@@ -163,7 +167,7 @@ static class WitnessLaws {
     // ---- running
 
     /// <summary>Calls <paramref name="f"/> <paramref name="runs"/> times, each to at most <paramref name="most"/> expressions, and holds what it computes to its claims. <paramref name="which"/> names the program in a failure.</summary>
-    static void Ask(Tally tally, Func<string, ModuleSymbol?> modules, ModuleSymbol module, FunctionSymbol f, int runs, int most, int seed, string which, Func<string> text) {
+    static void Ask(Tally tally, WitnessPrograms programs, Func<string, ModuleSymbol?> modules, ModuleSymbol module, FunctionSymbol f, int runs, int most, int seed, string which, Func<string> text) {
         // The last parameter of an example, a `property` or a `workload` is the address of its report.
         var made = new[] { FunctionSymbol.Example, FunctionSymbol.Every, FunctionSymbol.Usual }.Any(k => f.Name.LastIndexOf(Function.Made, StringComparison.Ordinal) is >= 0 and var last && f.Name.AsSpan(last).StartsWith(k));
         var rng = new Random(seed);
@@ -177,6 +181,16 @@ static class WitnessLaws {
         var facts = with is null ? f.Facts : Ty.Closed(f.Facts, [.. f.Parameters.Select(p => p.Type)], f.Result, with);
         var written = Written(f);
         var witness = new RangeWitness(modules);
+        var steps = new StepWitness();
+        var entry = new Lazy<(Module Code, string Name)>(() => programs.Entry(module.Name, f.Name, with is null ? [] : [.. with.Select(t => t.Shape)]));
+        string? missing = null;
+        var calls = 0;
+        void Count() {
+            tally.Held += witness.Held;
+            tally.PuckCalls += calls;
+            tally.PuckHeld += steps.Held;
+            if (missing is not null) tally.Missing.Add($"{which}, {module.Name}.{f.Name} after {calls} calls: {missing}");
+        }
         for (var run = 0; run < (takes.Count == 0 ? 1 : runs); run++) {
             witness.Clear();
             witness.Steps = most;
@@ -191,19 +205,37 @@ static class WitnessLaws {
                 }
                 args.AddRange(all.SelectMany(a => a));
                 if (made) all = [.. all, [[witness.Place(new byte[ExampleReport.Size])]]];
-                witness.Call(module, f, all, with);
+                var buffers = witness.Copy();
+                var stopped = false;
+                try {
+                    witness.Call(module, f, all, with);
+                } catch (RangeWitness.Stopped) {
+                    stopped = true;
+                }
+                if (missing is null) {
+                    try {
+                        programs.Run(entry.Value, steps, [.. all.SelectMany(a => a)], buffers, stopped ? most : null);
+                        calls++;
+                    } catch (RangeWitness.Uncovered e) {
+                        missing = e.Message;
+                    }
+                }
             } catch (RangeWitness.Stopped) {
+                // Drawing itself failed to satisfy a precondition. Neither run can start.
+                tally.Undrawn++;
+                continue;
             } catch (RangeWitness.Uncovered e) {
                 tally.Leave(module, f, e.Message);
-                tally.Held += witness.Held;
+                Count();
                 return;
-            } catch (RangeWitness.Underclaim e) {
-                throw new RangeWitness.Underclaim($"{which}, `{f.Name}`({string.Join(", ", args.Select(a => string.Join(" ", a)))}): {e.Message}\n{text()}");
+            } catch (Exception e) when (e is RangeWitness.Underclaim or Refusal or ArithmeticException or InvalidOperationException) {
+                throw new RangeWitness.Underclaim($"{which}, {module.Name}.{f.Name}({string.Join(", ", args.Select(a => string.Join(" ", a)))}): {e.Message}\n{text()}");
             }
             tally.Calls++;
         }
-        tally.Held += witness.Held;
+        Count();
         tally.Functions++;
+        if (missing is null) tally.PuckFunctions++;
     }
 
     /// <summary>What stands for a type left open: a byte, and structs with room of their own before and behind.</summary>
@@ -225,9 +257,10 @@ static class WitnessLaws {
         }
         Assert.True(lines.Length == 1 || lines.Skip(1).Any(l => l != ""), $"{which}: the checker refuses every drawn line, so nothing is asked: {made.Diagnostics.FirstOrDefault()}");
         var tally = new Tally();
+        var programs = new WitnessPrograms(made);
         foreach (var module in made.Modules.Values.Select(m => m.Symbol!)) {
             foreach (var (f, n) in module.Functions.Select((f, n) => (f, n))) {
-                Ask(tally, name => made.Modules.GetValueOrDefault(name)?.Symbol, module, f, runs, Generated, seed * 31 + n, which, () => lines.Length == 1 ? lines[0] : lines[made.Modules.Values.First().Source!.Position(f.Syntax.Span.Start).Line - 1]);
+                Ask(tally, programs, name => made.Modules.GetValueOrDefault(name)?.Symbol, module, f, runs, Generated, seed * 31 + n, which, () => lines.Length == 1 ? lines[0] : lines[made.Modules.Values.First().Source!.Position(f.Syntax.Span.Start).Line - 1]);
             }
         }
         return tally;
@@ -308,13 +341,14 @@ static class WitnessLaws {
         var made = MappedModules.Node.Value;
         Assert.True(made.Succeeded, $"the node is refused: {string.Join('\n', made.Diagnostics.Take(3))}");
         ModuleSymbol? Home(string name) => made.Modules.GetValueOrDefault(name)?.Symbol;
+        var programs = new WitnessPrograms(made);
         var all = made.Modules.Values.SelectMany(m => new[] { m.Symbol!, m.Examples }.OfType<ModuleSymbol>().SelectMany(s => s.Functions.Select(f => (Module: s, Of: f))))
             // The copy of a call in a `workload` runs with that, which alone knows the facts of what it passes.
             .Where(x => !x.Of.Name.EndsWith(FunctionSymbol.Copy, StringComparison.Ordinal)).DistinctBy(x => (x.Module.Name, x.Of.Name)).Select((x, n) => (x.Module, x.Of, Seed: seed * 31 + n)).ToList();
         var tally = new Tally();
         Each(all.Count, n => {
             var (own, x) = (new Tally(), all[n]);
-            Ask(own, Home, x.Module, x.Of, runs, most, x.Seed, $"seed {seed}, node and std", () => x.Module.Name);
+            Ask(own, programs, Home, x.Module, x.Of, runs, most, x.Seed, $"seed {seed}, node and std", () => x.Module.Name);
             lock (tally) tally.Add(own);
         });
         return tally;
@@ -594,7 +628,10 @@ static class WitnessLaws {
         var said = new List<string>();
         void Say(string name, Tally t) {
             Assert.True(t.Functions > 3 * t.Left.Count, $"seed {seed}, {name}: only {t.Functions} functions ran, and {t.Left.Count} did not: {string.Join(", ", t.Left.Take(20))}");
-            said.Add($"{name}: {t.Functions} functions, {t.Calls} calls, {t.Held} values{(t.Left.Count == 0 ? "" : $" ({t.Left.Count} of std not run)")}");
+            Assert.True(t.PuckHeld > 0, $"seed {seed}, {name}: no claim of the checker in Puck was tested. {t.Missing.FirstOrDefault()}");
+            var undrawn = t.Undrawn == 0 ? "" : $" ({t.Undrawn} draws gave neither checker a call)";
+            said.Add($"{name}: C# {t.Functions} functions, {t.Calls} calls, {t.Held} values; Puck {t.PuckFunctions} functions, {t.PuckCalls} calls, {t.PuckHeld} values{undrawn}{(t.Left.Count == 0 ? "" : $" ({t.Left.Count} of std not run)")}");
+            foreach (var line in t.Missing.Order(StringComparer.Ordinal)) Console.WriteLine($"front/ranges-hold: Puck stopped at {line}");
         }
         foreach (var (kind, k) in Drawn.Select((d, k) => (d, k))) {
             var tally = new Tally();
