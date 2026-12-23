@@ -1440,8 +1440,8 @@ export positional fn linked(s: &Session, at: u32, own: &Pir.Module, tests: bool,
   }
   let others = all.used()[1..] else []
   for k in others { Merged.link(&g, name_of(s.parts.used(), k)) }
-  Merged.add(&g, &own, true, 0)
-  for k in others { Merged.add(&g, &checked_at((s.parts.get(k) else Part()).made)[0].checking.module, false, 0) }
+  Merged.add(&g, &own, true, at)
+  for k in others { Merged.add(&g, &checked_at((s.parts.get(k) else Part()).made)[0].checking.module, false, k) }
   let m = &g.to
   let roots = stack(Lists.List(u32))
   for f in own.functions.used() {

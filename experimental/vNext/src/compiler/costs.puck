@@ -261,6 +261,17 @@ export fn close(c: &Cost) {
   c.room.arena.close()
 }
 
+/// Forgets the calls whose time is known and what was met, to ask with [elements] and [turns] ([Cost.elements],
+/// [Cost.turns]).
+export fn renew(c: &Cost, elements: u64, turns: u64) {
+  c.forget_calls(0)
+  c.elements = elements
+  c.turns = turns
+  c.is_unknown = false
+  c.is_endless = false
+  c.is_turned = false
+}
+
 /// The place of the function [symbol] in [Linker.Linked.functions], or `none`.
 export positional fn place_of(c: &Cost, symbol: u32) -> u32? {
   let at = c.placed_at[symbol] else 0
@@ -860,7 +871,10 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
   while at != 0 bound nowhere {
     let one = c.memo.get(at - 1) else { break }
     if is_same_call(one, key) and (c.met == 0 or one.met != 0) {
-      if one.is_unknown { c.here_unknown = true }
+      if one.is_unknown {
+        c.is_unknown = true
+        c.here_unknown = true
+      }
       if c.is_shared and one.time <= long { break }
       c.waits(way, one.time)
       c.add_all(c.met, one.met)

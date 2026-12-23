@@ -1,21 +1,407 @@
-/// What `ask` and `reference` take of the price model.
+/// What `ask` and `reference` take of the price model, and the listing of machine code.
 raw module Estimates
+import CallRecords
+import CallTimes
+import Codes
+import Cores
+import Costs
 import Excerpts
+import Instructions
+import Linker
+import Listing
+import Lists
+import Messages
+import Pir
+import Priced
 import Sessions
+import Sha256
 import Shell
+import Texts
 import Workspace
 
+const nowhere: u32 = Pir.nowhere
+
+positional fn write_price(p: &Excerpts.Page, price: Priced.Price) {
+  CallTimes.write(&p, price.usual, " ns")
+  p.write(", longest ")
+  CallTimes.write(&p, price.longest, " ns")
+}
+
 /// Puts how long a call of the function [name] of the module at [part] of [Sessions.Session.parts] takes behind [p],
-/// such as `12 ns, longest 40 ns`. Returns `false` where nobody knows.
-// STAND-IN: cost
-export positional fn time(p: &Excerpts.Page, s: &Sessions.Session, part: u32, name: [u8]) -> bool { return false }
+/// such as `12.0 ns, longest 40.0 ns`. Returns `false` where nobody knows.
+export positional fn time(p: &Excerpts.Page, s: &Sessions.Session, part: u32, name: [u8]) -> bool {
+  let symbol = Priced.alone(&s, part, name) else { return false }
+  let b = stack(Priced.Bench)
+  let roots = stack([u32; 1])
+  roots[0] = symbol
+  let is_there = b.open(&s.by, false) and b.make(&s.by, &s.merge.to, roots, false)
+  if is_there { write_price(&p, b.price(symbol)) }
+  b.close()
+  return is_there
+}
+
+// The text from [at] to the end of its line.
+positional fn line_at(text: [u8], at: u32) -> [u8] {
+  let rest = text[at..] else ""
+  for k in 0..length(rest) { if rest[k] == '\n' or rest[k] == '\r' { return rest[0..k] } }
+  return rest
+}
 
 /// Puts the lines of that function that take most of the time behind [p], five at most.
-// STAND-IN: cost
-export positional fn lines(p: &Excerpts.Page, s: &Sessions.Session, part: u32, name: [u8]) { }
+export positional fn lines(p: &Excerpts.Page, s: &Sessions.Session, part: u32, name: [u8]) {
+  let symbol = Priced.alone(&s, part, name) else { return }
+  let b = stack(Priced.Bench)
+  let roots = stack([u32; 1])
+  roots[0] = symbol
+  if b.open(&s.by, false) and b.make(&s.by, &s.merge.to, roots, false) {
+    let all = stack(Lists.List(Priced.Spent))
+    b.spent(&s, symbol, &all)
+    let one = s.parts.get(part) else Sessions.Part()
+    let from = s.sources.get(one.source) else Sessions.Source()
+    // Code in front of the first statement counts for the declaration.
+    let own = function_start(&s, part, name)
+    let rows = stack(Lists.List(Excerpts.Position))
+    let times = stack(Lists.List(Priced.Spent))
+    var whole: u64 = 0
+    for x in all.used() {
+      let byte = if x.byte == 0 then own else x.byte
+      let line = Excerpts.position(from.text, byte).line
+      sat(whole += x.cycles)
+      var is_there = false
+      for k in 0..rows.count {
+        if (rows.get(k) else Excerpts.Position(line = 0, column = 0)).line != line { continue }
+        let had = &times.items[k] else { break }
+        had.cycles = sat(had.cycles + x.cycles)
+        had.byte = min(had.byte, byte)
+        is_there = true
+      }
+      if is_there { continue }
+      s.room.push(&rows, Excerpts.Position(line = line, column = 0))
+      s.room.push(&times, Priced.Spent(byte = byte, cycles = x.cycles))
+    }
+    for _ in 0..5 {
+      var best = nowhere
+      var most: u64 = 0
+      for k in 0..times.count {
+        let cycles = (times.get(k) else Priced.Spent()).cycles
+        if cycles > most {
+          most = cycles
+          best = k
+        }
+      }
+      let row = &times.items[best] else { break }
+      let share = wrap(u64((u128(most) * 200 + whole) / max(u128(whole) * 2, 1)))
+      p.write(if share < 10 then "       " else if share < 100 then "      " else "     ")
+      p.write_number(share)
+      p.write(" %  ")
+      p.write(from.path)
+      p.write(":")
+      p.write_number((rows.get(best) else Excerpts.Position(line = 0, column = 0)).line)
+      p.write("  ")
+      p.write(line_at(from.text, row.byte))
+      p.write("\n")
+      row.cycles = 0
+    }
+  }
+  b.close()
+}
+
+// The byte where the function [name] of the module at [part] is declared.
+positional fn function_start(s: &Sessions.Session, part: u32, name: [u8]) -> u32 {
+  let one = s.parts.get(part) else { return 0 }
+  if one.made == 0 { return 0 }
+  let c = &Sessions.checked_at(one.made)[0].checking
+  for f in c.functions.used() { if c.names.text(f.name) == name { return c.start(f.node) } }
+  return 0
+}
+
+// ---- The listing
+
+// The part of [name] in front of the first quote: a function without the types of a version.
+positional fn plain(name: [u8]) -> [u8] {
+  for k in 0..length(name) { if name[k] == '\'' { return name[0..k] } }
+  return name
+}
+
+positional fn pad(p: &Excerpts.Page, text: [u8], width: u32) {
+  p.write(text)
+  for _ in length(text)..max(length(text), width) { p.write(" ") }
+}
+
+// Puts the first line of the statement at [byte] behind [p], without the bracket that closes the function around it.
+positional fn write_statement(p: &Excerpts.Page, text: [u8], byte: u32) {
+  var line = line_at(text, byte)
+  let closing = count(for c in line where c == '}')
+  let opening = count(for c in line where c == '{')
+  let end = length(line)
+  if end >= 2 and closing > opening { if line[end - 2..] == " }" { line = line[0..end - 2] } }
+  if length(line) > 60 {
+    p.write(line[0..57])
+    p.write("...")
+    return
+  }
+  p.write(line)
+}
+
+// Puts cycles with 8 fractional bits behind [p], with one digit after the point.
+positional fn write_cycles(p: &Excerpts.Page, cycles: u64) {
+  let tenths = wrap(u64((u128(cycles) * 10 + 128) >> 8))
+  p.write_number(tenths / 10)
+  p.write(".")
+  p.write_number(tenths % 10)
+}
+
+// Puts [part] of [whole], with [digits] after the point, behind [p].
+export positional fn write_ratio(p: &Excerpts.Page, part: u128, whole: u128, digits: u32 in 0..=2) {
+  let unit: u128 = if digits == 0 then 1 else if digits == 1 then 10 else 100
+  let made = wrap(u64((min(part, 1 << 110) * unit * 2 + min(whole, 1 << 110)) / max(min(whole, 1 << 110) * 2, 1)))
+  p.write_number(made / max(u64(unit), 1))
+  if digits == 0 { return }
+  p.write(".")
+  if digits == 2 { p.write_number(made / 10 % 10) }
+  p.write_number(made % 10)
+}
+
+// The function that an instruction names: what it calls, or what lies outside of the code.
+positional fn name_in(b: &Priced.Bench, s: &Sessions.Session, i: Instructions.Step) -> [u8] {
+  let m = &s.merge.to
+  for x in b.linked.fixups.used() {
+    if x.at >= i.at and x.at < i.next and x.next == i.next { return Pir.text(of = &m, symbol = x.symbol) }
+  }
+  if not i.is_call() { return "" }
+  let to = i.target()
+  for one in b.linked.functions.used() { if i64(one.offset) == to { return Pir.text(of = &m, symbol = one.piece.name) } }
+  return ""
+}
+
+positional fn note_places(p: &Excerpts.Page, pools: &CallRecords.Pools, pool: u32, bottom: u32, byte: u32, all: [u32]) {
+  let own = &pools.pools.items[pool] else { return }
+  for one in own.places.used() {
+    // The statement of the function that has the place.
+    let at = sat(one.at + bottom)
+    var best: u32 = 0
+    var first = nowhere
+    for x in all {
+      if x <= at { best = max(best, x) }
+      first = min(first, x)
+    }
+    if best == 0 { best = first }
+    if best != byte { continue }
+    for c in Pir.each(pools.counts.items, one.each) {
+      p.write("; ")
+      if one.what == .ask {
+        p.write("evaluated ")
+        p.write_number(c.whole)
+        p.write(", true ")
+        write_ratio(&p, c.part, max(c.whole, 1), 2)
+      } else if one.what == .loop {
+        p.write("iterations ")
+        write_ratio(&p, c.part, max(c.whole, 1), 1)
+        p.write("/run")
+      } else {
+        p.write("quotient ")
+        write_ratio(&p, c.part, max(c.whole, 1), 1)
+        p.write(" bits")
+      }
+    }
+  }
+}
+
+// What the worlds did with a function: where its places count from, and what a call takes with that.
+struct Worlds { pool: u32 = nowhere bottom: u32 = 0 time: u64 = 0 }
+
+// Prices the function as the worlds call it.
+positional fn ask_worlds(
+  s: &Sessions.Session,
+  pools: &CallRecords.Pools,
+  part: u32,
+  module: [u8],
+  function: [u8],
+  upper: bool,
+  to: &Worlds,
+) {
+  let full = CallRecords.full(&s.room, module, function)
+  let pool = pools.find(full) else { return }
+  let own = &pools.pools.items[pool] else { return }
+  if own.ticks == 0 { return }
+  let symbol = Codes.function(&s, part, function) else { return }
+  let f = Pir.function(of = &s.merge.to, symbol = symbol) else { return }
+  let all = stack(Lists.List(CallRecords.Site))
+  to.bottom = CallRecords.sites(&s, f, &all)
+  to.pool = pool
+  pools.apply(&s, module)
+  let b = stack(Priced.Bench)
+  let roots = stack([u32; 1])
+  roots[0] = symbol
+  if b.open(&s.by, upper) and b.make(&s.by, &s.merge.to, roots, false) { to.time = b.counted(symbol, false, 0) }
+  b.close()
+}
 
 /// `puckc ask <Module.function> --code [--upper]`: the machine code of a function beside its source.
-// STAND-IN: cost
 export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool) -> u32 {
-  return Workspace.refuse(first = "the listing of machine code is not there yet", second = "", third = "")
+  let asked = (words[0] else Shell.Path()).text
+  var dot: u64 = 0
+  for k in 0..length(asked) { if asked[k] == '.' and dot == 0 { dot = k } }
+  let module = asked[0..dot]
+  let name = asked[dot + 1..] else ""
+  let library = stack(Workspace.Library)
+  Workspace.open_library(&m, &library)
+  let paths = stack(Lists.List(Shell.Path))
+  m.room.push_all(&paths, words[1..] else [])
+  let of_library = paths.count == 0
+  for one in library.volumes.used() { if one.name == module { m.room.push(&paths, Shell.Path(text = one.path)) } }
+  if module == "" or paths.count == 0 {
+    return Workspace.refuse(first = "no module found in `", second = asked, third = "`. Specify `Module.function`, for example `Bits.spread2` or `Integers.align_up'u64`, and the paths of a program for a function of its own.")
+  }
+  let s = stack(Sessions.Session)
+  if not s.open(by = &m.system) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
+  s.asked = .signatures
+  if not s.check() {
+    return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+  }
+  if Messages.say(&m, &s) { return 1 }
+  let part = s.find(module) else {
+    return Workspace.refuse(first = "no module found in `", second = asked, third = "`")
+  }
+  let symbol = Codes.function(&s, part, name) else {
+    return Workspace.refuse(first = "there is no machine code of `", second = asked, third = "`: `puckc ask` with its module lists what that has")
+  }
+  let function = Pir.text(of = &s.merge.to, symbol = symbol)
+  let p = stack(Excerpts.Page)
+  if not p.room.arena.open(by = &m.system, most = 1 << 32) { return 1 }
+  let pools = stack(CallRecords.Pools)
+  let with = stack(Worlds)
+  if pools.open(&m.system) {
+    Codes.read_records(&m, &pools)
+    ask_worlds(&s, &pools, part, module, function, upper, &with)
+  }
+  let again = Codes.function(&s, part, name) else { return 1 }
+  let b = stack(Priced.Bench)
+  let roots = stack([u32; 1])
+  roots[0] = again
+  if not b.open(&m.system, upper) or not b.make(&m.system, &s.merge.to, roots, false) {
+    return Workspace.refuse(first = b.trouble(), second = "", third = "")
+  }
+  let _ = of_library
+  say_listing(&p, &s, &b, &pools, with, part, module, function, again)
+  Shell.say(p.text.used())
+  b.close()
+  s.close()
+  return 0
+}
+
+positional fn say_listing(
+  p: &Excerpts.Page,
+  s: &Sessions.Session,
+  b: &Priced.Bench,
+  pools: &CallRecords.Pools,
+  with: Worlds,
+  part: u32,
+  module: [u8],
+  function: [u8],
+  symbol: u32,
+) {
+  let place = b.place(symbol) else { return }
+  let placed = b.linked.functions.get(place) else { return }
+  let bytes = length(placed.piece.bytes)
+  let code = b.linked.text.used()
+  let price = b.price(symbol)
+  let is_unknown = b.cost.is_unknown
+  let spent = stack(Lists.List(Priced.Spent))
+  b.spent(&s, symbol, &spent)
+  let steps = stack(Lists.List(Instructions.Step))
+  var at = placed.offset
+  while at < u64(placed.offset) + bytes bound nowhere {
+    let step = Instructions.read(code, at) else { break }
+    s.room.push(&steps, step)
+    at = step.next
+  }
+  p.write(module)
+  p.write(".")
+  p.write(function)
+  p.write(if b.upper then " for the upper target (Zen 4)" else " for the baseline target (Zen 2)")
+  p.write(", compiled standalone: ")
+  p.write_number(bytes)
+  p.write(if bytes == 1 then " byte, " else " bytes, ")
+  p.write_number(steps.count)
+  p.write(if steps.count == 1 then " instruction; usual " else " instructions; usual ")
+  write_price(&p, price)
+  if is_unknown { p.write(" (below, loops with unknown trip counts assume 100 iterations)") }
+  p.write("; its code with what it calls is ")
+  Codes.write_identity(&p, &b.linked)
+  p.write("\n")
+  let nobody = stack(CallRecords.Pool)
+  let calls = with.pool != nowhere
+  let pool = &pools.pools.items[with.pool] else &nobody
+  if calls {
+    p.write("Worlds call `")
+    p.write(pool.name)
+    p.write("` ")
+    write_ratio(&p, pool.calls, max(pool.ticks, 1), 2)
+    p.write(" times/tick, ")
+    if with.time == greatest(u64) {
+      p.write("no limit known: a loop without a limit was not counted\n")
+    } else {
+      CallTimes.write_number(&p, with.time)
+      p.write(" ns/call by the branches and turns that they took (")
+      write_ratio(&p, u128(pool.calls) * with.time, max(u128(pool.ticks) * 1000, 1), 2)
+      p.write(" ns/tick)\n")
+    }
+  } else {
+    p.write("No world call records call `")
+    p.write(module)
+    p.write(".")
+    p.write(function)
+    p.write("`.\n")
+  }
+  // A version of a function of another module says places in the source of that.
+  let own = s.parts.get(Codes.home_of(&s, part, function)) else Sessions.Part()
+  let from = s.sources.get(own.source) else Sessions.Source()
+  let constants = stack(Lists.List(Codes.Constant))
+  Codes.constants(&s, part, plain(function), &constants)
+  let bytes_met = stack(Lists.List(u32))
+  for one in placed.piece.told {
+    if one.mark != .begin { continue }
+    let byte = Priced.byte_of(&s, wrap(u32(one.number)), true)
+    if byte != 0 { s.room.push(&bytes_met, byte) }
+  }
+  var now = nowhere
+  for i in steps.used() {
+    var byte = nowhere
+    for one in placed.piece.told {
+      if one.mark == .begin and u64(one.at) + placed.offset == i.at {
+        let there = Priced.byte_of(&s, wrap(u32(one.number)), true)
+        if there != 0 { byte = there }
+      }
+    }
+    if byte == nowhere and now == nowhere {
+      now = 0
+      p.write("\nentry\n")
+    } else if byte != nowhere and byte != now {
+      now = byte
+      p.write("\n")
+      p.write(from.path)
+      p.write(":")
+      p.write_number(Excerpts.position(from.text, byte).line)
+      p.write("  ")
+      write_statement(&p, from.text, byte)
+      var cycles: u64 = 0
+      for x in spent.used() { if x.byte == byte { cycles = x.cycles } }
+      p.write("  (")
+      write_cycles(&p, cycles)
+      p.write(" usual cycles")
+      if calls and not is_unknown {
+        p.write(", ")
+        let time = b.core.time(cycles)
+        write_ratio(&p, u128(pool.calls) * time, max(u128(pool.ticks) * 1000 * 256, 1), 2)
+        p.write(" ns/tick")
+      }
+      if calls { note_places(&p, &pools, with.pool, with.bottom, byte, bytes_met.used()) }
+      p.write(")\n")
+    }
+    Codes.write_step(&p, &b.core, i, placed.offset, name_in(&b, &s, i), constants.used())
+  }
 }

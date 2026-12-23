@@ -1,5 +1,5 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Answers, Arenas, Asking, Boots, Building, Builds, Bytes, Cas, Cases, Checkout, Checks, Comments, Cpu, Derivation, Elf, Estimates, Explaining, Faults, Files, Floats, Formats, Gates, Holdings, Images, Installs, Linking, Memory, Messages, Os, Pages, Pe, PresentSlots, Programs, Rooms, Root, Running, Runs, Sessions, Shell, Symbols, Terminal, TrialCode, Types, Usage, Workspace
+raw module Puckc takes Answers, Arenas, Asking, Boots, Building, Builds, Bytes, CallRecords, Cas, Cases, Checkout, Checks, Codes, Comments, Cpu, Derivation, Elf, Estimates, Explaining, Faults, Files, Floats, Formats, Gates, Holdings, Images, Installs, Linking, Memory, Messages, Os, Pages, Pe, PresentSlots, Priced, Programs, Rooms, Root, Running, Runs, Sessions, Shell, Symbols, Terminal, TrialCode, Types, Usage, Workloads, Workspace
 import Asking
 import Building
 import Checks
