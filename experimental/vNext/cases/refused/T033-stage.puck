@@ -1,0 +1,7 @@
+module Paint
+pass paint: graphics(screen) {
+  vertex(i: vertex_index) -> (position, ink: float32x3) { ((0, 0, 0, 1), (1, 1, 1)) }
+  // says T033 suggestion
+  fragment(wrong: float32x3) -> color0 { (1, 1, 1, 1) }
+  draw 3
+}

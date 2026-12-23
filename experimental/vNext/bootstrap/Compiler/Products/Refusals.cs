@@ -106,7 +106,7 @@ static class Refusals {
         var text = source.Text.ToCharArray();
         for (var i = 0; i < text.Length; i++) if ((i < item.Span.Start || i >= item.Span.End) && text[i] is not ('\n' or '\r')) text[i] = ' ';
         using var tree = Front.Parse(source.WithText(new string(text)), new Diagnostics());
-        var (_, _, why, at, stops) = Front.Checked(tree, [.. made.Modules.Values.Where(o => o.Name != name).Select(o => o.Interface)], names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true);
+        var (_, _, why, at, stops, _) = Front.Checked(tree, [.. made.Modules.Values.Where(o => o.Name != name).Select(o => o.Interface)], names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true);
         List<Stop> all = [.. stops.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).Select(s => new Stop(tree.At(int.Parse(s[1])), s[2]))];
         if (all.Count == 0 && why is not null) all.Add(new(tree.At(at), why));
         return all;

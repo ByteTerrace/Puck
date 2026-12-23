@@ -622,6 +622,23 @@ export positional fn shades(c: &Checking.Checking, at: u32, type: u32) {
 
 // ---- What a member begins as
 
+/// The elements of an array that are no arrays themselves, or a value of another type, and how many there are in all.
+export struct Cells { of: u32 count: u32 }
+
+export positional fn cells(c: &Checking.Checking, type: u32) -> Cells {
+  var own = Cells(of = type, count = 1)
+  while c.row(own.of).is.form == .array bound Checking.most_nested else { return own } {
+    let is = c.row(own.of).is
+    own = Cells(of = is.of, count = sat(own.count * is.count))
+  }
+  return own
+}
+
+/// How many bytes a run has that says one value of [type], as [constant] writes it.
+export positional fn run_bytes(c: &Checking.Checking, type: u32) -> u64 {
+  return 16 * u64(widths(&c, leaves(&c, type)))
+}
+
 /// What the member [of] is where nobody says it, or nothing if it has to be said.
 export positional fn begun(c: &Checking.Checking, of: Types.Part) -> Checking.Found {
   let traits = c.row(of.type).traits

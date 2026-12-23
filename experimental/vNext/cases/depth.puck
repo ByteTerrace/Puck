@@ -1,0 +1,6 @@
+module placed
+pass mark: graphics(screen, depth) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  fragment -> (color0, position) { ((1, 0, 0, 1), (screen_size, 0.5, 1)) }
+  draw 3
+}

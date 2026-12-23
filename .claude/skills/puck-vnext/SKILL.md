@@ -10,13 +10,14 @@ description: >-
 Start in `experimental/vNext` with [puckc setup](../../../experimental/vNext/spec/author.md#set-up).
 For a port, see [habits that change the result](references/habits.md).
 The [library guide](../../../experimental/vNext/src/std/README.md) explains which module to use.
-`puckc ask Name.function` shows a declaration and its uses.
+`puckc ask Name` lists module exports from syntax alone. `puckc ask Name.function` shows a declaration and its uses.
 `puckc reference src/std` indexes the library by module and type.
 
 ## Tests
 
 Run `puckc check` on what you changed. After a compiler change, build it,
 run `puckc seed` and rebuild so it embeds the [seed](../../../experimental/vNext/bootstrap/seed/README.md).
+`puckc both --run` tests Puck output with C# fallback. `puckc both cases/refused` fails if Puck accepts a module C# rejects.
 
 Before a merge, `puckc states` compares each world's final state with
 [states.txt](../../../experimental/vNext/spec/states.txt). For an intended change,
@@ -66,7 +67,7 @@ example { ceil_divide(a = 7u32, b = 3) == 3 }
 
 workload(a: u64 in 0..1048576) { ceil_divide(a = a, b = 64) }
 
-/// Returns `a` aligned up to a multiple of `to`, or `none` on overflow.
+/// Returns `x` aligned up to a multiple of `to`, or `none` on overflow.
 export fn align_up(x: T, to: T in 1..) -> T? where T in unsigned {
   let past = x % to
   if past == 0 { return x }

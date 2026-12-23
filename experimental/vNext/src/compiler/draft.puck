@@ -54,6 +54,10 @@ export struct Reach { step: u32 = nowhere a: Bounds.Range = Bounds.any b: Bounds
 /// A region that [finish] walks in, and how many constants there were before it.
 export struct Around { region: u32 constants: u32 }
 
+/// A whole number of one value, or of several words from [at] on in [Draft.words]. The top one is read with a sign,
+/// unless it is known that the number is not negative.
+export struct Number { at: u32 = 0 count: u32 = 0 is_positive: bool = false }
+
 /// How many values of the function [turn] go by one label.
 export struct Given { turn: u32 count: u32 }
 
@@ -64,8 +68,9 @@ export struct Draft {
   constants: Lists.List(Constant)
   around: Lists.List(Around)
   given: Lists.List(Given)
-  // What `Wides` needs, which takes numbers of 256 bits apart.
+  // What `Wides` needs, which takes numbers of 256 bits apart, and `Endings`, which works formulas out.
   reaches: Lists.List(Reach)  /// For each step that reads such numbers.
+  terms: Lists.List(Number)   /// The numbers of formulas, lane behind lane.
   words: Lists.List(u32)      /// The words of all of them,
   apart: Lists.List(u32)      /// and one more than where they stand there, by the numbers of the values, or 0.
   before: u32                 /// The step before which others are put, or [nowhere] for the end of [region].
@@ -83,6 +88,9 @@ const optional: u32 = 1
 // What it says of a sum that runs before it is asked for. It wraps, but whoever asks for it knows what was proved of it.
 const asked: u32 = 2
 
+/// What it says of the end of a formula, of which all steps run before it is asked for.
+export const sooner: u32 = 3
+
 /// Whether [step] gives the sum that it says and not only its low bits, wherever something is known of what it gives.
 export positional fn is_exact(step: Pir.Step) -> bool { return step.mode == .proved or step.mark == asked }
 
@@ -96,6 +104,7 @@ export positional fn begin(d: &Draft, to: &Edited.Written) {
   empty(&d.around)
   empty(&d.given)
   empty(&d.reaches)
+  empty(&d.terms)
   empty(&d.words)
   empty(&d.apart)
   empty(&d.early)
@@ -227,8 +236,8 @@ export positional fn behind_constants(d: &Draft, after: u32) -> u32 {
   var last = after
   var at = d.code.place(after).after
   while at != nowhere bound nowhere {
-    let op = d.code.step(at).op
-    if op == .constant { last = at } else if op != .nothing { break }
+    let step = d.code.step(at)
+    if step.op == .constant { last = at } else if step.op != .nothing or step.results.count > 0 { break }
     at = d.code.place(at).after
   }
   return last
@@ -440,6 +449,7 @@ export positional fn hoist(d: &Draft, region: u32) {
         if let known = &d.about.items[d.code.result(at)] { known.fits = true }
       }
     }
+    if step.op == .nothing { if let own = &d.code.steps.items[at] { own.mark = sooner } }
     d.code.put_last(at, d.region)
   }
 }
@@ -448,7 +458,8 @@ export positional fn hoist(d: &Draft, region: u32) {
 export positional fn is_idle(d: &Draft, region: u32) -> bool {
   var at = d.code.ends(region).first
   while at != nowhere bound nowhere {
-    if d.code.step(at).op != .nothing { return false }
+    let step = d.code.step(at)
+    if step.op != .nothing or step.results.count > 0 { return false }
     at = d.code.place(at).after
   }
   return true
@@ -475,7 +486,10 @@ export positional fn loop(d: &Draft, row: Pir.Step, first: [u32], body: u32, par
   return made
 }
 
-positional fn owned(d: &Draft, region: u32, by: u32) { if let own = &d.code.regions.items[region] { own.owner = by } }
+/// Has the region [region] be one of the step [by].
+export positional fn owned(d: &Draft, region: u32, by: u32) {
+  if let own = &d.code.regions.items[region] { own.owner = by }
+}
 
 // ---- The end
 

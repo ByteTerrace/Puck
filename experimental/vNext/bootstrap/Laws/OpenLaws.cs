@@ -289,7 +289,7 @@ static partial class OpenLaws {
             var type = maker.Type();
             var other = maker.Type();
             var text = Program(maker.Declared, type, other);
-            var made = new Session().Compile([new Source("open.puck", $"module X\n{text}")], false);
+            var made = new Session().Compile(Files.Complete(new Source("open.puck", $"module X\n{text}")), false);
             Assert.True(made.Succeeded, $"seed {seed}: refused\n{string.Join('\n', made.All.Take(3))}\n{text}");
             var pir = made.Modules["X"].Pir!;
             Distinct(pir);
@@ -301,7 +301,7 @@ static partial class OpenLaws {
             // The text that the shelf keeps reads back as it was.
             Assert.True(Printer.Print(Puck.Pir.Parser.Parse(Printer.Print(pir))) == Printer.Print(pir), $"seed {seed}: the PIR does not read back\n{text}");
             try {
-                ran += Run(pir, text);
+                ran += Run(made.Linked(pir, ["f_o", "f_h"]), text);
             } catch (Refusal e) {
                 throw new LawFailure($"seed {seed}: {e.Message}\n{text}");
             }

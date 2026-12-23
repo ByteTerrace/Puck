@@ -130,6 +130,8 @@ static partial class Both {
         var whole = new ConcurrentBag<string>();
         var times = new ConcurrentDictionary<string, TimeSpan>(StringComparer.Ordinal);
         var unasked = new ConcurrentBag<string>();
+        // Of each module with a `state`, whether both lay it out alike.
+        var lays = new ConcurrentBag<bool>();
         var answers = new ConcurrentBag<string>();
         // Of each function that is no test, what C# says of it as a whole, and the fields that are other in Puck, or null where they are not known.
         var together = new ConcurrentBag<(Heading Says, string[]? Fields)>();
@@ -141,9 +143,9 @@ static partial class Both {
             using var tree = Front.Parse(m.Source!, new Diagnostics());
             ModuleInterface[] others = [.. all.Values.Where(o => o.Name != name).Select(o => o.Interface)];
             var start = System.Diagnostics.Stopwatch.GetTimestamp();
-            var (text, face, why, where, stops) = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true);
+            var (text, face, why, where, stops, layout) = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true);
             times[name] = System.Diagnostics.Stopwatch.GetElapsedTime(start);
-            answers.Add($"{name} {Bodies.Hash($"{text}\n{Convert.ToHexString(face)}\n{stops}\n{why}")}");
+            answers.Add($"{name} {Bodies.Hash($"{text}\n{Convert.ToHexString(face)}\n{Convert.ToHexString(layout)}\n{stops}\n{why}")}");
             var theirs = Theirs(m, shelf);
             string At(int at) => $"{m.Source!.Path}:{m.Source.Position(Math.Min(at, m.Source.Text.Length)).Line}";
             // The blocks written in a function are functions of their own, which stand behind it.
@@ -157,13 +159,21 @@ static partial class Both {
             // A module is whole by its functions, whatever its tests do.
             if (stopped.Length > 0 && stopped.All(s => IsTest(s[0]))) why = null;
             foreach (var other in tree.Root.Nodes.Where(n => n.Kind != SyntaxKind.Module)) unasked.Add(m.Source!.Slice(other.Span).Split(' ')[0]);
-            // The checker in Puck gives no layout of a state yet, so that such a module is not whole.
-            var lays = tree.Root.Nodes[0].Child(SyntaxKind.State) is not null;
-            if (lays) unasked.Add("layout of a `state`");
             var good = true;
+            // The checker in Puck looks at the first module of a file.
+            if (text.Split('\n')[0] != $"module {name}") {
+                unasked.Add("modules behind the first of a file");
+            } else if (tree.Root.Nodes[0].Child(SyntaxKind.State) is not null) {
+                // The layout says what the state begins with too.
+                var isLaid = layout.AsSpan().SequenceEqual(m.State.Encode());
+                lays.Add(isLaid);
+                if (layout.Length == 0) unasked.Add("layout of a `state`");
+                else if (!isLaid) rows.Add(new(name, "", Sort.Other, $"the layout of its `state` differs {Apart(m.State, layout)}", m.Source!.Path));
+                good = isLaid;
+            }
             var taken = text.Split("\n}\n").Select(t => t.Trim('\n')).Where(t => t.Contains("fn @", StringComparison.Ordinal)).ToDictionary(t => t[(t.IndexOf("fn @", StringComparison.Ordinal) + 4)..].Split('(')[0].Trim(), t => t[t.IndexOf("fn @", StringComparison.Ordinal)..], StringComparer.Ordinal);
             // A test that stopped changes nothing for the functions.
-            var (made, wrong) = Valid(text, why is null, f => theirs.TryGetValue(f, out var his) ? Parser.Parse($"{text.Split('\n')[0]}\n{Empty(his)}").Functions[0] : null);
+            var (made, wrong) = Valid(text, why is null, f => theirs.TryGetValue(f, out var his) ? Parser.Parse($"{text.Split('\n')[0]}\n{Empty(his)}").Functions[0] : null, name => theirs.Values.Any(t => t.Contains($"address @{name}\n", StringComparison.Ordinal)));
             foreach (var (f, fault) in wrong) rows.Add(new(name, f, Sort.Wrong, fault, m.Source!.Path));
             if (wrong.Count > 0) good = false;
             var said = Headings(made, why is null);
@@ -187,7 +197,7 @@ static partial class Both {
             var told = taken.Keys.Concat(stopped.Select(s => s[0])).ToHashSet(StringComparer.Ordinal);
             foreach (var f in theirs.Keys.Where(f => !IsTest(f) && !told.Contains(f) && !(f.Split('\'')[0] is var whole && whole != f && theirs.ContainsKey(whole)))) rows.Add(new(name, f, Sort.Stopped, OfItem, m.Source!.Path));
             if (why is null && good) {
-                if (m.Interface.Encode().AsSpan().SequenceEqual(face)) { if (!lays) whole.Add(name); }
+                if (m.Interface.Encode().AsSpan().SequenceEqual(face)) whole.Add(name);
                 else rows.Add(new(name, "", Sort.Other, $"the interface differs {Apart(m.Interface, face)}", m.Source!.Path));
             }
         });
@@ -212,10 +222,27 @@ static partial class Both {
         string[] differing = [.. compared.SelectMany(t => t.Fields!).GroupBy(t => t.Split(':')[0]).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Key} of {g.Count()}")];
         say($"effect, inbound, depth, counted and calls are compared of {compared.Length} functions, of which foreign code enters {compared.Count(t => t.Says.Inbound != "puck")} and {compared.Count(t => t.Says.Depth > 0)} call themselves; other are {(differing.Length > 0 ? string.Join(", ", differing) : "none")}. Not compared: {apart.Count(t => t.Says.Depth > 0)} that call themselves in a module that is not taken whole, and {apart.Count(t => t.Says.Depth == 0)} that call what is not taken");
         say($"it takes {tests.Count(r => r.Sort != Sort.Stopped)} of {tests.Length} tests, of which {tests.Count(r => r.Sort == Sort.Other)} are other");
+        if (!lays.IsEmpty) say($"it lays out {lays.Count(isLaid => isLaid)} of {lays.Count} states as C# does");
         if (!unasked.IsEmpty) say($"not looked at: {string.Join(", ", unasked.GroupBy(w => w).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {(g.Key.Contains(' ') ? g.Key : $"`{g.Key}`")}"))}");
         var slowest = times.OrderByDescending(t => t.Value).Take(3).Select(t => $"{t.Key} {t.Value.TotalMilliseconds:0} ms");
         say($"it worked {times.Values.Sum(t => t.TotalMilliseconds):0} ms on all of them together; the longest: {string.Join(", ", slowest)}");
         return safe && !rows.Any(r => r.Sort == Sort.Wrong);
+    }
+
+    /// <summary>The first thing that two layouts of a state say otherwise.</summary>
+    static string Apart(LayoutDescriptor wanted, byte[] layout) {
+        try {
+            var got = LayoutDescriptor.Decode(layout);
+            var (his, own) = (wanted.Root.Fields, got.Root.Fields);
+            for (var i = 0; i < Math.Max(his.Count, own.Count); i++) {
+                var (a, b) = (i < his.Count ? $"{his[i].Key}: {his[i].Type}" : "nothing", i < own.Count ? $"{own[i].Key}: {own[i].Type}" : "nothing");
+                if (a != b) return $"in field {i + 1}: C# {a}, Puck {b}";
+            }
+            var at = wanted.Defaults.AsSpan().CommonPrefixLength(got.Defaults);
+            return at < wanted.Defaults.Length ? $"in byte {at} of what it begins with: C# {wanted.Defaults[at]}, Puck {got.Defaults[at]}" : "in what a type of it says";
+        } catch (Exception e) when (e is Refusal or FormatException or InvalidDataException or ArgumentException or IndexOutOfRangeException or OverflowException) {
+            return $"and cannot be read: {e.Message}";
+        }
     }
 
     /// <summary>The first thing that two interfaces say otherwise.</summary>
@@ -264,7 +291,8 @@ static partial class Both {
     /// </summary>
     /// <param name="whole">Whether it takes the whole module. Elsewhere it does not know what a function does as a whole, so that this is taken from C#.</param>
     /// <param name="theirs">The function as C# gives it, whose code nobody asks for.</param>
-    static (Module Made, Dictionary<string, string> Wrong) Valid(string text, bool whole, Func<string, Function?> theirs) {
+    /// <param name="has">Whether C# has a table of this name. The checker in Puck writes the messages of recursion only where it takes the whole module.</param>
+    static (Module Made, Dictionary<string, string> Wrong) Valid(string text, bool whole, Func<string, Function?> theirs, Func<string, bool> has) {
         var wrong = new Dictionary<string, string>(StringComparer.Ordinal);
         if (text.Length == 0) return (new("m", [], []), wrong);
         Module made;
@@ -289,14 +317,24 @@ static partial class Both {
         }
         made = made with { Functions = [.. made.Functions.Select(f => wrong.ContainsKey(f.Name) ? Zeros(f) : f)] };
         var known = made.Functions.Select(f => f.Name).Concat(made.Tables.Select(t => t.Name)).Concat(made.Externals.Select(e => e.Name)).Concat(made.Cells).ToHashSet(StringComparer.Ordinal);
-        Function[] outside = [.. made.Functions.SelectMany(f => Bodies.Uses(f).Except(f.Takes.OfType<Behaviour>().Select(t => t.Name))).Where(known.Add).Select(theirs).OfType<Function>().Select(Zeros)];
+        string[] missing = [.. made.Functions.SelectMany(f => Bodies.Uses(f).Except(f.Takes.OfType<Behaviour>().Select(t => t.Name))).Where(known.Add)];
+        Function[] outside = [.. missing.Select(theirs).OfType<Function>().Select(Zeros)];
+        Table[] messages = whole ? [] : [.. missing.Where(has).Select(name => new Table(name, PType.Of(Kind.U8), [0]))];
         Function As(Function f) => whole ? f : theirs(f.Name) is { } his ? f with { Effect = his.Effect, Inbound = his.Inbound, Depth = his.Depth, Counted = his.Counted, Calls = his.Calls } : f with { Effect = theirs(Whole(f.Name))?.Effect ?? f.Effect };
+        var asked = made.Functions.ToDictionary(f => f.Name, As, StringComparer.Ordinal);
+        var cleaned = new HashSet<string>(StringComparer.Ordinal);
         while (true) {
             try {
-                Verifier.Verify(made with { Functions = [.. made.Functions.Select(As), .. outside] });
-                return (made, wrong);
-            } catch (Refusal e) when (Named().Match(e.Text) is { Success: true } at && made.Functions.FirstOrDefault(f => f.Name == at.Groups[1].Value) is { } bad && wrong.TryAdd(bad.Name, e.Message)) {
-                made = made with { Functions = [.. made.Functions.Select(f => f == bad ? Zeros(f) : f)] };
+                Verifier.Verify(made with { Functions = [.. asked.Values, .. outside], Tables = [.. made.Tables, .. messages] });
+                return (made with { Functions = [.. made.Functions.Select(f => wrong.ContainsKey(f.Name) ? Zeros(f) : f)] }, wrong);
+            } catch (Refusal e) when (Named().Match(e.Text) is { Success: true } at && asked.GetValueOrDefault(at.Groups[1].Value) is { } bad && !wrong.ContainsKey(bad.Name)) {
+                // What nothing reads does not count for the effect: the compiler drops it before it verifies.
+                if (e.Code == "PIR08" && cleaned.Add(bad.Name)) {
+                    asked[bad.Name] = Rows.Cleaned(bad);
+                } else {
+                    wrong.Add(bad.Name, e.Message);
+                    asked[bad.Name] = Zeros(bad);
+                }
             } catch (Refusal e) {
                 // What is wrong with the module and with no function of it.
                 wrong.TryAdd("", e.Message);

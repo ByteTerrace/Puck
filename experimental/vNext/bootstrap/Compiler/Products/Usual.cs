@@ -29,6 +29,9 @@ public static class Usuals {
             }, [])
             : null;
 
+        /// <summary>The usual picoseconds of a call that waits for the answer of the one before (<see cref="Cost.Chained"/>), as spec/best.txt has them timed.</summary>
+        public Func<ulong>? Chained { get; init; }
+
         /// <summary>Replays recorded world calls through this block's call copy using the record's parameter names and tuples.</summary>
         public Func<IReadOnlyList<string>, IEnumerable<(string Values, ulong Count)>, Replay>? Again { get; init; }
 
@@ -105,6 +108,7 @@ public static class Usuals {
         Replay Again(IReadOnlyList<string> names, IEnumerable<(string Values, ulong Count)> tuples) => Replayed(copy, call, modules, names, tuples, core, tier, own);
         return new(function, name, Costs(false), Costs(true), redraws, maybe ? own.Nones / own.Cases : null, Jumps(shared), Turns(shared), block) {
             Again = Again,
+            Chained = () => Cost.Of(code, core, modules, tier).Chained(call, copy.Functions.First(f => f.Name == call).Params.Sum(p => Math.Max(1, p.Type.Kind.Size / 8))),
         };
     }
 
