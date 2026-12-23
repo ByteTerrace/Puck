@@ -222,10 +222,15 @@ positional fn word(c: &Checking.Checking, side: &Side, of: Word) -> Checking.Fou
   return found
 }
 
-// What `Views.equal` says of [count] bytes. Every program that has that module finds it, without an import.
-positional fn called(c: &Checking.Checking, a: &Side, b: &Side, count: Checking.Found, node: u32) -> Checking.Found {
+/// What `Views.equal` stands for. Every program that has that module finds it, without an import.
+export positional fn equality(c: &Checking.Checking) -> Checking.Meaning {
   let is_own = c.module.name == c.symbol(c.name("Views"))
-  let what = c.called(if is_own then c.name("equal") else Imports.under(&c, "Views", "equal"))
+  return c.called(if is_own then c.name("equal") else Imports.under(&c, "Views", "equal"))
+}
+
+// What [equality] says of [count] bytes.
+positional fn called(c: &Checking.Checking, a: &Side, b: &Side, count: Checking.Found, node: u32) -> Checking.Found {
+  let what = equality(&c)
   if what.means != .function {
     c.stop(.comparing_views_without_the_module_views, node)
     return Checking.Found()

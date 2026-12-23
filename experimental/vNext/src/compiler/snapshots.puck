@@ -142,7 +142,7 @@ export positional fn member(c: &Checking.Checking, base: Checking.Found, node: u
   let own = Records.member(&c, base.type, name) else { c.stop(.member_that_there_is, node) return Checking.Found() }
   var before = Records.leaves(&c, base.type)
   before.count = own.leaves.at
-  sat(sample.offset += Tables.width(&c, before))
+  sat(sample.offset += Records.widths(&c, before))
   sample.type = own.type.type
   if c.row(sample.type).is.form == .record { return record(&c, sample) }
   return read(&c, sample, node)
@@ -170,7 +170,7 @@ positional fn read(c: &Checking.Checking, sample: Checking.Sample, node: u32) ->
     return Lanes.closed(&c, c.value(c.draft.code.result(step), c.plain_of(type), step))
   }
   let own = c.tables.get(wrap(sample.table - 1)) else { c.no_room() return Checking.Found() }
-  let width = Tables.width(&c, Records.leaves(&c, own.of))
+  let width = Records.widths(&c, Records.leaves(&c, own.of))
   if length(own.values) != u64(own.count) * width or u64(sample.offset) + stored.lanes > width {
     c.stop(.snapshot_type, node)
     return Checking.Found()

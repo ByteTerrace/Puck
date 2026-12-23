@@ -1,0 +1,18 @@
+// Whoever calls an exported function has to be able to name what it takes and gives. `Box(2)` is no type of its own for
+// this rule: it can be named where `Box` can. Without the rule another module would get a value of a type that no source
+// there can write, in a parameter, a field or an array.
+module Given
+struct Box { low: fixed64xN = fixed64xN(0) high: fixed64xN = fixed64xN(1) } where N in 2..=3
+// says T029 placeholder
+export fn unit() -> Box(2) { return Box() }
+
+module Taken
+struct Box { low: fixed64xN = fixed64xN(0) high: fixed64xN = fixed64xN(1) } where N in 2..=3
+// says T029 placeholder
+export fn left(box: Box(2)) -> fixed64 { return box.low.x }
+
+module Kept
+struct Box { low: fixed64xN = fixed64xN(0) high: fixed64xN = fixed64xN(1) } where N in 2..=3
+// says T029 placeholder
+export state { boxes: [Box(3); 2] }
+tick { boxes[0].low = (1, 2, 3) }

@@ -235,9 +235,9 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   if what.means == .constant {
     let table = table(&c, node)
     if table != 0 {
-      let is_view = want.type == 0 or c.row(want.type).is.form == .view
-      return if c.function != nowhere and is_view then Tables.shown(&c, table)
-          else never(&c, .table_where_a_value_stands, node)
+      let is_asked = c.row(want.type).is.form == .view
+      let is_view = if c.function == nowhere then is_asked and Tables.is_text(&c, table) else is_asked or want.type == 0
+      return if is_view then Tables.shown(&c, table) else never(&c, .table_where_a_value_stands, node)
     }
     var found = constant(&c, what.at)
     found.after = after
@@ -464,24 +464,7 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
     c.stop(.as_many_elements_as_the_table_has, value)
     return 0
   }
-  let leaves = Records.leaves(&c, of.type)
-  let lanes = Tables.width(&c, leaves)
-  if lanes > leaves.count {
-    if c.row(of.type).traits & .holds_view != .none { c.stop(.vector_table, value) return 0 }
-    let values: &[u128] = c.kept.zeros(u64(many) * lanes)
-    var at = first
-    for nth in 0..many {
-      let from = c.parts.count
-      let one = fitted(&c, at, of)
-      if not c.goes_on() { return 0 }
-      if not Tables.row(&c, values, nth, lanes, one) { c.stop(.vector_table, at) return 0 }
-      c.parts.count = min(c.parts.count, from)
-      at = c.after(value, at)
-    }
-    let made = Checking.Table(name = it.name, of = of.type, count = many, values = values)
-    return wrap(c.kept.put(&c.tables, made) + 1)
-  }
-  let values: &[u128] = c.kept.zeros(u64(many) * leaves.count)
+  let values: &[u128] = c.kept.zeros(u64(many) * Records.widths(&c, Records.leaves(&c, of.type)))
   if is_text {
     for k in 0..min(length(values), length(text)) { values[k] = text[k] }
     return Tables.add(&c, it.name, of.type, many, values, "")
@@ -491,7 +474,7 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
     let from = c.parts.count
     let one = fitted(&c, at, of)
     if not c.goes_on() { return 0 }
-    if not Tables.put(&c, values, nth, one) {
+    if not Tables.put(&c, values, nth, of.type, one) {
       c.stop(.worked_out_constants, at)
       return 0
     }
@@ -4789,7 +4772,7 @@ positional fn passed(c: &Checking.Checking, node: u32, to: Checking.Said) -> Che
   var at = c.first(node)
   for nth in 0..count {
     if not is_known { break }
-    is_known = Tables.put(&c, values, nth, element_passed(&c, at, of))
+    is_known = Tables.put(&c, values, nth, of.type, element_passed(&c, at, of))
     if not c.goes_on() { return Checking.Found() }
     at = c.after(node, at)
   }

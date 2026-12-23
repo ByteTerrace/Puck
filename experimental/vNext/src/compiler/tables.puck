@@ -15,6 +15,7 @@ import Edited
 import Evaluator
 import Kinds
 import Lists
+import Limbs
 import Literals
 import Operators
 import Pir
@@ -41,52 +42,30 @@ export positional fn can_be(c: &Checking.Checking, type: u32) -> bool {
 // Whether an element of the type [type] is one number, whose column goes by the name of the table.
 positional fn is_number(c: &Checking.Checking, type: u32) -> bool {
   let form = c.row(type).is.form
-  return (form == .plain or form == .choice) and Records.leaves(&c, type).count == 1
+  return (form == .plain or form == .choice) and columns(&c, type) == 1
 }
 
-/// Notes the numbers of [found] as the element [nth] in [values]. Returns `false` if one of them is not known.
-export positional fn put(c: &Checking.Checking, values: &[u128], nth: u32, found: Checking.Found) -> bool {
-  let count = Records.count(found)
-  for k in 0..count {
-    let bits = Records.bits(Records.leaf(&c, found, k)) else { return false }
-    let at = u64(nth) * count + k
-    if at < length(values) { values[at] = bits }
+// How many columns a table of elements of the type [type] has.
+positional fn columns(c: &Checking.Checking, type: u32) -> u32 { return Records.widths(&c, Records.leaves(&c, type)) }
+
+// The kind of the numbers in the column [nth] of elements that are the numbers [all].
+positional fn kind_at(c: &Checking.Checking, all: Pir.Span, nth: u32) -> Kinds.Kind {
+  var left = nth
+  for k in 0..all.count {
+    let one = c.numbers.get(wrap(all.at + k)) else { break }
+    let width = Records.width(one)
+    if left < width { return Limbs.part(one.kind) }
+    left = sat(left - width)
   }
-  return true
+  return .none
 }
 
-/// Number of lanes in a row or in the part before a member. A vector occupies one leaf and several lanes.
-export positional fn width(c: &Checking.Checking, leaves: Pir.Span) -> u32 {
-  var lanes: u32 = 0
-  for nth in 0..leaves.count {
-    let one = c.numbers.get(wrap(leaves.at + nth)) else { c.no_room() return 0 }
-    sat(lanes += one.lanes)
-  }
-  return lanes
-}
-
-/// Save every lane of a row in declaration order, as in the interface. This table has no CPU columns.
-export positional fn row(c: &Checking.Checking, values: &[u128], nth: u32, lanes: u32, found: Checking.Found) -> bool {
-  let first = u64(nth) * lanes
-  var at = first
-  for k in 0..Records.count(found) {
-    let one = Records.leaf(&c, found, k)
-    if one.gives == .value {
-      let step = c.draft.code.step(c.draft.code.maker(one.value))
-      if step.op != .constant or step.extra.count != c.draft.code.type(one.value).lanes { return false }
-      for i in 0..step.extra.count {
-        let bits = c.draft.code.numbers.get(wrap(step.extra.at + i)) else { return false }
-        if at < length(values) { values[at] = bits }
-        wrap(at += 1)
-      }
-      Operators.forget(&c, one)
-    } else {
-      let bits = Records.bits(one) else { return false }
-      if at < length(values) { values[at] = bits }
-      wrap(at += 1)
-    }
-  }
-  return at == first + lanes and at <= length(values)
+/// Notes the numbers of [found], which has the type [of], as the element [nth] in [values]. Returns `false` if one of
+/// them is not known.
+export positional fn put(c: &Checking.Checking, values: &[u128], nth: u32, of: u32, found: Checking.Found) -> bool {
+  let count = u64(columns(&c, of))
+  let to = &values[nth * count..nth * count + count] else { return false }
+  return Records.put(&c, found, to)
 }
 
 /// The type of a table of [count] elements of the type [of].
@@ -94,30 +73,31 @@ export positional fn type_of(c: &Checking.Checking, of: u32, count: u32) -> Chec
   return Checking.Said(type = c.entered(Types.Type(form = .table, of = of, count = count)))
 }
 
-/// Makes the table [name] of [count] elements of the type [of], and returns 1 more than its number. In [values] a text
+/// Makes the table [name] of [rows] elements of the type [of], and returns 1 more than its number. In [values] a text
 /// is its number in [Checking.Checking.types], unless [pool] has them all.
-export positional fn add(c: &Checking.Checking, name: u32, of: u32, count: u32, values: &[u128], pool: [u8]) -> u32 {
+export positional fn add(c: &Checking.Checking, name: u32, of: u32, rows: u32, values: &[u128], pool: [u8]) -> u32 {
   let all = Records.leaves(&c, of)
   let has_text = c.row(of).traits & .holds_view != .none
-  var own = Checking.Table(name = name, of = of, count = count)
+  var own = Checking.Table(name = name, of = of, count = rows)
   own.pool = if has_text and length(pool) == 0 then pooled(&c, of, values) else pool
   own.values = values
   own.text = if has_text then under(&c, name, "text") else 0
-  let columns: &[Checking.Column] = c.kept.zeros(all.count)
+  let count = Records.widths(&c, all)
+  let columns: &[Checking.Column] = c.kept.zeros(count)
   let is_one = is_number(&c, of)
   var before = Kinds.Kind.none
-  for nth in 0..min(all.count, u32(min(length(columns), greatest(u32)))) {
-    let kind = (c.numbers.get(wrap(all.at + nth)) else Checking.Said()).kind
+  for nth in 0..count {
+    let kind = kind_at(&c, all, nth)
     var row = Checking.Column(name = if is_one then name else Records.number_name(&c, name, nth), kind = kind)
     // Where texts begin and how long they are lies in the smallest type that holds those of all elements.
     let is_said = kind != .ptr and before != .ptr
     if not is_said {
       row.kind = .u8
-      let largest = ends(own, nth, all.count, .u64).high
+      let largest = ends(own, nth, count, .u64).high
       row.kind = if largest <= 0xFF then .u8 else if largest <= 0xFFFF then .u16 else .u32
     }
-    row.range = if row.kind == .bool and not is_one then Bounds.full(.bool) else ends(own, nth, all.count, row.kind)
-    columns[nth] = row
+    row.range = if row.kind == .bool and not is_one then Bounds.full(.bool) else ends(own, nth, count, row.kind)
+    if let to = &columns[nth] { to = row }
     before = kind
   }
   own.columns = columns
@@ -199,11 +179,12 @@ struct Text { run: u32 = 0 at: u32 = 0 }
 /// same. So the longest come first.
 export positional fn pooled(c: &Checking.Checking, of: u32, values: &[u128]) -> [u8] {
   let all = Records.leaves(&c, of)
+  let count = Records.widths(&c, all)
   let pool = stack(Lists.List(u8))
   let texts = stack(Lists.List(Text))
   var longest: u64 = 0
   for k in 0..length(values) {
-    if not is_text(&c, all, k) { continue }
+    if not begins_text(&c, all, count, k) { continue }
     let run = sat(u32(values[k]))
     if run == 0 or any(for one in texts.used() { one.run == run }) { continue }
     longest = max(longest, length(c.text(run)))
@@ -218,7 +199,7 @@ export positional fn pooled(c: &Checking.Checking, of: u32, values: &[u128]) -> 
     longest -= 1
   }
   for k in 0..length(values) {
-    if not is_text(&c, all, k) { continue }
+    if not begins_text(&c, all, count, k) { continue }
     var at: u32 = 0
     for one in texts.used() { if one.run == values[k] { at = one.at } }
     values[k] = at
@@ -227,10 +208,9 @@ export positional fn pooled(c: &Checking.Checking, of: u32, values: &[u128]) -> 
   return pool.used()
 }
 
-// Whether the number at [k] in elements that are the numbers [all] is where a text begins.
-positional fn is_text(c: &Checking.Checking, all: Pir.Span, k: u64) -> bool {
-  let nth = u32(k % max(all.count, 1))
-  return (c.numbers.get(wrap(all.at + nth)) else Checking.Said()).kind == .ptr
+// Whether the number at [k] in elements that are the numbers [all], in [count] columns, is where a text begins.
+positional fn begins_text(c: &Checking.Checking, all: Pir.Span, count: u32, k: u64) -> bool {
+  return kind_at(&c, all, u32(k % max(count, 1))) == .ptr
 }
 
 // Where [text] begins in [pool], where it is put if it is not there.
@@ -256,8 +236,9 @@ positional fn place(c: &Checking.Checking, pool: &Lists.List(u8), text: [u8]) ->
 /// Has the numbers in [values] that say where a text begins in [pool] be its number in [Checking.Checking.types].
 export positional fn unpooled(c: &Checking.Checking, of: u32, values: &[u128], pool: [u8]) {
   let all = Records.leaves(&c, of)
+  let count = Records.widths(&c, all)
   for k in 0..length(values) {
-    if is_text(&c, all, k) { values[k] = text_at(&c, pool, values[k], values[k + 1] else 0) }
+    if begins_text(&c, all, count, k) { values[k] = text_at(&c, pool, values[k], values[k + 1] else 0) }
   }
 }
 
@@ -285,8 +266,6 @@ export positional fn element(
   part: Records.Member,
 ) -> Checking.Found {
   let own = c.tables.get(wrap(table - 1)) else { return Checking.Found() }
-  // Shader vectors keep one number per lane, and have no columns in CPU memory.
-  if length(own.columns) == 0 { c.stop(.vector_table, 0) return Checking.Found() }
   if c.function != nowhere {
     c.outside("a table")
     lay(&c, wrap(table - 1))
@@ -296,12 +275,14 @@ export positional fn element(
   if Records.is_view(&c, part.type.type) { reaches(&c) }
   let from = c.parts.count
   var before = Kinds.Kind.none
+  var at = Records.widths(&c, Pir.Span(at = Records.leaves(&c, own.of).at, count = part.leaves.at))
   for k in 0..all.count {
     let said = c.numbers.get(wrap(all.at + k)) else { break }
-    let at = wrap(part.leaves.at + k)
-    let one = if c.function == nowhere then known(&c, own, nth, at, said.kind)
+    let one = if c.function == nowhere then known(&c, own, nth, at, said)
         else if said.kind == .ptr then address(&c, own, nth, at)
+        else if Records.width(said) > 1 then several(&c, own, nth, at, said)
         else number_at(&c, own, nth, at)
+    wrap(at += Records.width(said))
     var found = if before == .ptr then Operators.into(&c, one, .u64) else one
     found.type = said.type
     if found.kind != said.kind { c.stop(.what_a_table_holds, 0) }
@@ -312,13 +293,13 @@ export positional fn element(
   return c.parts.pop() else Checking.Found()
 }
 
-// The number in the column [column] of the element [nth], both of which are known.
+// The number or vector [one] of the element [nth] that begins in the column [column], where both are known.
 positional fn known(
   c: &Checking.Checking,
   of: Checking.Table,
   nth: Checking.Found,
   column: u32,
-  kind: Kinds.Kind,
+  one: Checking.Said,
 ) -> Checking.Found {
   if nth.gives != .number and nth.gives != .whole {
     c.stop(.worked_out_constants, 0)
@@ -326,8 +307,35 @@ positional fn known(
   }
   let first = u64(sat(u32(nth.range.low))) * u32(min(length(of.columns), greatest(u32))) + column
   let bits = of.values[first] else 0
-  if kind != .ptr { return Records.known(&c, kind, bits) }
-  return Records.known(&c, kind, text_at(&c, of.pool, bits, of.values[first + 1] else 0))
+  if one.kind == .ptr { return Records.known(&c, .ptr, text_at(&c, of.pool, bits, of.values[first + 1] else 0)) }
+  let count = Records.width(one)
+  if count == 1 { return Records.known(&c, one.kind, bits) }
+  let bytes: &[u8] = c.kept.zeros(16 * u64(count))
+  for k in 0..count { if let to = &bytes[16 * k..16 * k + 16] { store(u128, to, of.values[first + k] else 0) } }
+  return if one.lanes > 1 then Records.vector_at(&c, one, bytes, 0) else Records.number_at(&c, one.kind, bytes, 0)
+}
+
+// The vector [one], or that number of 256 bits, whose lanes or words stand from the column [column] on, where code
+// reads it.
+positional fn several(
+  c: &Checking.Checking,
+  of: Checking.Table,
+  nth: Checking.Found,
+  column: u32,
+  one: Checking.Said,
+) -> Checking.Found {
+  let from = c.args.count
+  var range = Bounds.full(one.kind)
+  for k in 0..Records.width(one) {
+    let part = number_at(&c, of, nth, wrap(column + k))
+    c.kept.push(&c.args, part.value)
+    if one.lanes > 1 { range = if k == 0 then c.range(part) else range.join(c.range(part)) }
+  }
+  let type = if one.lanes > 1 then Pir.vector(kind = one.kind, lanes = one.lanes) else Pir.single(kind = one.kind)
+  let reads = Checking.args_of(&c, from, c.args.count)
+  let value = c.draft.put(Pir.Step(op = .vector), reads, type, range, c.labels.t)
+  c.args.count = min(c.args.count, from)
+  return c.value(value, one.type, c.draft.code.maker(value))
 }
 
 // The same where code reads it.
@@ -367,7 +375,6 @@ positional fn reaches(c: &Checking.Checking) {
 /// The address of the first element of the table with the number [table] - 1, whose elements are single numbers.
 export positional fn first(c: &Checking.Checking, table: u32) -> Checking.Found {
   let own = c.tables.get(wrap(table - 1)) else { return Checking.Found() }
-  if length(own.columns) == 0 { c.stop(.vector_table, 0) return Checking.Found() }
   if not is_number(&c, own.of) { c.stop(.table_of_single_numbers, 0) }
   if c.function == nowhere { c.stop(.worked_out_constants, 0) }
   if not c.goes_on() { return Checking.Found() }
@@ -377,10 +384,15 @@ export positional fn first(c: &Checking.Checking, table: u32) -> Checking.Found 
   return c.value(value, c.plain(.ptr), c.draft.code.maker(value))
 }
 
+/// Whether the table with the number [table] - 1 has bytes, so that another constant can hold it as a text.
+export positional fn is_text(c: &Checking.Checking, table: u32) -> bool {
+  return (c.tables.get(wrap(table - 1)) else Checking.Table()).of == c.plain(.u8)
+}
+
 /// All elements of the table with the number [table] - 1 as a view.
 export positional fn shown(c: &Checking.Checking, table: u32) -> Checking.Found {
   let type = c.entered(Types.Type(form = .view, of = (c.tables.get(wrap(table - 1)) else Checking.Table()).of))
-  let at = first(&c, table)
+  let at = if c.function == nowhere and is_text(&c, table) then Quotes.known(&c, bytes(&c, table)) else first(&c, table)
   return Places.view(&c, type, at, c.number(.u64, count(&c, table), c.draft.here()), false)
 }
 
