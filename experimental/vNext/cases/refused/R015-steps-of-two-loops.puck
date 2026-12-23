@@ -1,0 +1,8 @@
+// 64 steps, and room for 63.
+module Wm
+state { n: u32 in 0..=63 = 0 hits: [u32; 8] }
+tick {
+  n = 0
+  // says R015 placeholder
+  for y in 0..8 { for x in 0..8 { if hits[x] > y { n += 1 } } }
+}

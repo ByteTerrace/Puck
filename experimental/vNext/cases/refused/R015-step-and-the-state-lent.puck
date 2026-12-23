@@ -1,0 +1,12 @@
+// Whoever is given the state can write to `n` too.
+module Wd
+state { n: u32 in 0..=8 = 0 }
+fn more(own: &State) { own.n = 8 }
+tick {
+  n = 0
+  for i in 0..8 {
+    // says R015 placeholder
+    n += 1
+    state.more()
+  }
+}
