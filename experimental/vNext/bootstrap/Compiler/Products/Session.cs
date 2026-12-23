@@ -555,7 +555,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                     LateNames = () => tests is null || tests.Names.Count == 0 ? made.Names : tests.Names,
                     Tests = tests?.Pir is { } code ? Tests.Of(code, syntax) : null, Inside = Inside.Of(syntax, pir, face, (tests?.Internals ?? made.Internals)!),
                 };
-                product = product with { Remark = Idle(product) };
+                product = product with { Remark = Idle(product), Reached = Reach.Of(name, syntax, tests?.Pir ?? pir, (tests ?? made).Names, product.Inside, (tests ?? made).Starts) };
                 changes.Add(new(product, latest.GetValueOrDefault(name)));
                 return Used(product);
             } catch (Refusal r) when (r.Code != FromPuck.Code) {
