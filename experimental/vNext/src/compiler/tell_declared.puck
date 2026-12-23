@@ -327,8 +327,8 @@ export positional fn long_field_name(c: &Checking.Checking, node: u32) {
 // ---- N005, N006, N012: foreign conventions, cycles, and shader passes
 
 /// Tells `N005` for an invalid foreign calling convention or a library name on `foreign puck`.
-export positional fn bad_convention(c: &Checking.Checking, all: u32, node: u32, is_puck_library: bool) {
-  if not fault_here(&c, node) { return }
+export positional fn bad_convention(c: &Checking.Checking, all: u32, is_puck_library: bool) {
+  if not fault_here(&c, all) { return }
   let b = &c.told.book
   if is_puck_library {
     let lib = token_at_name(&c, all, 2)
@@ -342,26 +342,14 @@ export positional fn bad_convention(c: &Checking.Checking, all: u32, node: u32, 
     )
     return
   }
-  if all == node {
-    let conv = token_at_name(&c, all, 1)
-    let name = c.word(all, 1)
-    b.tell(
-      .N005,
-      conv.start,
-      conv.end,
-      "Unknown calling convention `{a}`\nnote: Valid calling conventions are `c`, `win64`, `sysv`, and `puck`.\nhelp: Use `c`, `win64`, `sysv`, or `puck`.\nplaceholder: c",
-      name,
-      "",
-    )
-    return
-  }
-  let whole = Telling.span(&c.tree, node)
+  let conv = token_at_name(&c, all, 1)
+  let name = c.word(all, 1)
   b.tell(
     .N005,
-    whole.start,
-    whole.end,
-    "Invalid declaration for this foreign calling convention\nplaceholder: ",
-    "",
+    conv.start,
+    conv.end,
+    "Unknown calling convention `{a}`\nnote: Valid calling conventions are `c`, `win64`, `sysv`, and `puck`.\nhelp: Use `c`, `win64`, `sysv`, or `puck`.\nplaceholder: c",
+    name,
     "",
   )
 }

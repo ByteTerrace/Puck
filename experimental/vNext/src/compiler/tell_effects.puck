@@ -494,3 +494,17 @@ positional fn through(c: &Checking.Checking, start: u32, by: u32) -> u32 {
   }
   return by
 }
+
+// The annotation and the expression that failed to fit it are independent obligations.
+export positional fn local(c: &Checking.Checking, node: u32, type: Checking.Said) {
+  if not c.plays or not type.kind.is_float() { return }
+  let at = Telling.span(&c.tree, c.first(node))
+  c.told.book.tell(
+    .E001,
+    at.start,
+    at.end,
+    "A simulation variable cannot have type `{a}`\nhelp: Use fixed-point arithmetic so all machines agree.\nplaceholder: fixed64",
+    type.kind.name(),
+    "",
+  )
+}

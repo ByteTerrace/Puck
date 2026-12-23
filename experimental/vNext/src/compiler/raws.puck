@@ -64,10 +64,10 @@ positional fn convention(c: &Checking.Checking, all: u32) -> Pir.Convention? {
 export positional fn begins(c: &Checking.Checking, all: u32) {
   if not c.is_raw { let _ = TellFlow.raw_only(&c, all) }
   let by = convention(&c, all) else {
-    TellDeclared.bad_convention(&c, all, all, false)
+    TellDeclared.bad_convention(&c, all, false)
     return
   }
-  if by == .puck and has_library(&c, all) { TellDeclared.bad_convention(&c, all, all, true) }
+  if by == .puck and has_library(&c, all) { TellDeclared.bad_convention(&c, all, true) }
   let is_fixed = by == .sysv or by == .win64
   if is_fixed and not c.reaches_os { TellEffects.foreign_block(&c, all, all, true) }
 }
