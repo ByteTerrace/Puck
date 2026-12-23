@@ -55,7 +55,16 @@ export positional fn operated(
     return Fixed.operate(&c, op, a, Fixed.factor(&c, two, op, want.kind, node), want, node)
   }
   if one.gives == .whole and two.gives == .whole {
-    if op == .divide and want.kind.is_fixed() { return never(&c, .formulas, node) }
+    if (op == .divide or op == .remainder) and two.range.low == 0 {
+      return TellMath.divisor(&c, node, one, two, false)
+    }
+    if (op == .shift_left or op == .shift_right) and (two.range.low < 0 or two.range.low > 255) {
+      return TellMath.shift(&c, node, one, two, 256)
+    }
+    if op == .divide and want.kind.is_fixed() and Bounds.number(.remainder, one.range.low, two.range.low) != 0 {
+      TellTypes.division(&c, node, want.kind)
+      return one
+    }
     let made = Bounds.number(op, one.range.low, two.range.low) else {
       return never(&c, .more_than_256_bits, node)
     }
@@ -129,7 +138,7 @@ export positional fn extreme(
   node: u32,
 ) -> Checking.Found {
   if not c.goes_on() { return one }
-  if one.gives == .whole and two.gives == .whole { return operated(&c, op, one, two, want, node) }
+  if Numbers.is_bare(one) and Numbers.is_bare(two) { return operated(&c, op, one, two, want, node) }
   var paired = pair(
     &c,
     fractional(&c, one, two, want.kind, node),
@@ -223,6 +232,7 @@ export positional fn absolute(
   if a.kind.is_integer() and not a.kind.is_signed() { return if c.weighs then a else TellTypes.unsigned_abs(&c, node) }
   if a.kind == .bool { TellTypes.no_number(&c, node, a) return Checking.Found() }
   if a.gives == .whole { return c.number(.none, max(a.range.low, sat(0 - a.range.low)), a.after) }
+  if a.gives == .fraction { return Fixed.bare_absolute(&c, a, node) }
   if want.mode == .wrap and a.kind.is_integer() and a.kind.is_signed() and c.range(a).low == Bounds.full(a.kind).low {
     let x = Operators.held(&c, a)
     let neg = Numbers.operate(&c, .subtract, c.number(x.kind, 0, x.after), x, Checking.Want(mode = .wrap), node)

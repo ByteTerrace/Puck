@@ -1184,7 +1184,8 @@ export positional fn needs_width(c: &Checking.Checking, node: u32, inner: u32, k
     let form = c.kind(part)
     if form == .Number or (form == .Name and c.meant(part).means == .constant) or form == .Select {
       let number = Telling.span(&c.tree, part)
-      b.more(number.start, number.end, "\nplaceholder: {b}({})")
+      b.a = source(&c, part)
+      b.more(number.start, number.end, "\nplaceholder: {b}({a})")
       break
     }
     part = if form == .Conditional then c.tree.node(c.first(part)).next else wrap(part + 1)

@@ -48,7 +48,7 @@ export positional fn number(
   }
   if found.gives == .whole {
     if not found.range.within(Bounds.between(least(i64), greatest(i64))) {
-      c.stop(.number_of_its_type, node)
+      TellTypes.too_large(&c, node, kind)
       return found
     }
     let steps = clamp(found.range.low, least(i64), greatest(i64)) << places(kind)
@@ -93,6 +93,10 @@ export positional fn bare(
 ) -> Checking.Found {
   let x = bare_plan(&c, a, node)
   let y = bare_plan(&c, b, node)
+  if op == .least or op == .greatest {
+    let plan = c.plans.binary(&c.kept, if op == .least then .least else .greatest, x, y)
+    return Checking.Found(gives = .fraction, fresh = true, after = b.after, range = Bounds.exactly(1), plan = plan)
+  }
   if op != .add and op != .subtract and op != .multiply and op != .divide { c.stop(.operator_of_its_type, node) }
   if op == .divide and c.plans.node(y).low == 0 { let _ = TellMath.divisor(&c, node, a, b, false) }
   if not c.goes_on() { return a }
@@ -117,6 +121,13 @@ positional fn is_too_long(c: &Checking.Checking, a: Checking.Found, plan: u32, i
   if a.gives == .fraction and a.plan != 0 { return a.said == .fixed64 }
   let steps = c.plans.rounded(c.plans.node(plan), Planning.scale(.unit64), .nearest)
   return not steps.within(Bounds.full(.unit64))
+}
+
+/// Keep the absolute value exact until a place gives it a type.
+export positional fn bare_absolute(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
+  var own = a
+  own.plan = c.plans.unary(&c.kept, .absolute, bare_plan(&c, a, node))
+  return own
 }
 
 /// [a], a fraction without a type that is a formula, with the other sign.
