@@ -6828,8 +6828,12 @@ positional fn optional(
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   if Optionals.is_none(&c, node) { return Optionals.nothing(&c, to.type) }
   let of = Optionals.inner(&c, to.type)
-  if misses(&c, node) and Records.is_view(&c, of.type) { return TellNames.view_or_none(&c, node) }
-  if misses(&c, node) { return kept(&c, node, Payloads.optional_type(&c, of.type, node), true) }
+  if (misses(&c, node) or has_open_way(&c, node)) and c.row(of.type).traits & .kept == .none {
+    return TellNames.view_or_none(&c, node)
+  }
+  if misses(&c, node) or has_open_way(&c, node) {
+    return kept(&c, node, Payloads.optional_type(&c, of.type, node), true)
+  }
   if ends_open(&c, node) {
     return instead(&c, node, Checking.Want(type = to.type, several = true))
   }
@@ -6837,12 +6841,13 @@ positional fn optional(
   if names_one or may_miss(&c, node) {
     var found = strict(&c, node, Checking.Want(type = of.type, several = true))
     if c.goes_on() and Payloads.is_optional(&c, found.type) { found = Payloads.opened(&c, found) }
+    found = Optionals.widened(&c, found, to.type)
     if c.goes_on() and found.type == to.type { Claims.passes(&c, found, node) }
     if not c.goes_on() or found.type == to.type { return found }
-    if Records.is_vector(&c, of.type) {
+    if Records.is_vector(&c, of.type) and not Optionals.is_one(&c, found.type) {
       found = Lanes.placed(&c, found, of.type, node)
     } else if found.type != of.type {
-      return TellTypes.mismatch(&c, node, found, of.type)
+      return TellTypes.mismatch(&c, node, found, if Optionals.is_one(&c, found.type) then to.type else of.type)
     }
     if c.has_claims { found = Claims.keep(&c, found, node) }
     return Optionals.some(&c, to.type, found)
@@ -6870,6 +6875,20 @@ positional fn nested_misses(c: &Checking.Checking, node: u32) -> bool depth Chec
   if c.kind(inner) != .Conditional { return Optionals.is_none(&c, inner) }
   let first = nested_misses(&c, c.part(inner, 1)) else false
   let second = nested_misses(&c, c.part(inner, 2)) else false
+  return first or second
+}
+
+// Whether [node] is a choice of which some way gives what may be none.
+positional fn has_open_way(c: &Checking.Checking, node: u32) -> bool {
+  let kind = c.kind(ungrouped(&c, node))
+  return kind == .Match or (kind == .Conditional and (nested_open_way(&c, node) else false))
+}
+
+positional fn nested_open_way(c: &Checking.Checking, node: u32) -> bool depth Checking.most_nested bound Views.most {
+  let inner = ungrouped(&c, node)
+  if c.kind(inner) != .Conditional { return may_miss(&c, inner) }
+  let first = nested_open_way(&c, c.part(inner, 1)) else false
+  let second = nested_open_way(&c, c.part(inner, 2)) else false
   return first or second
 }
 
@@ -6927,10 +6946,15 @@ positional fn nested_kept(
   }
   let outer = c.cuts
   c.cuts = false
-  let found = valued(&c, node, found_at(&c, node, Checking.Want(type = of.type, kind = of.kind, several = true)))
+  // The arms of a `match` may give none too.
+  let want = if c.kind(node) == .Match then Checking.Want(type = type, several = true)
+      else Checking.Want(type = of.type, kind = of.kind, several = true)
+  var found = valued(&c, node, found_at(&c, node, want))
   c.cuts = outer
   if not c.goes_on() { return found }
   if is_same(&c, found.type, type) { return if open then Payloads.opened(&c, found) else found }
+  if Payloads.is_optional(&c, found.type) { found = Payloads.opened(&c, found) }
+  found = Optionals.widened(&c, found, Optionals.type_of(&c, own.type))
   if Optionals.is_one(&c, found.type) {
     if not is_same(&c, Optionals.inner(&c, found.type).type, of.type) {
       return TellTypes.mismatch(&c, node, found, type)
@@ -7037,7 +7061,8 @@ positional fn rather(
   // A `wrap` there is one in the type of its operands: what does not fit the place then is what the `else` is for.
   let own_node = alternative(&c, node, nth)
   let is_cut = place.kind.is_integer() and is_wrap(&c, ungrouped(&c, own_node))
-  let found = failing(&c, own_node, if is_cut then Checking.Said() else place)
+  var found = failing(&c, own_node, if is_cut then Checking.Said() else place)
+  if is_whole { found = Optionals.widened(&c, found, want.type) }
   if not c.goes_on() { return found }
   let is_alone = c.checks.count == from
   let is_there = is_alone and not (is_cut and found.kind != place.kind)

@@ -898,15 +898,15 @@ positional fn header_end(c: &Checking.Checking) -> u32 {
 
 // ---- N001, N008, N004: names, uses, and modules
 
-/// A choice has one type, and `none` stands for no view in it.
+/// A choice has one type that something can keep, and no view or floating-point number is kept with whether it is there.
 export positional fn view_or_none(c: &Checking.Checking, node: u32) -> Checking.Found {
   if c.fault(node) {
     let at = Telling.span(&c.tree, node)
     c.told.book.tell(
-      .N001,
+      .T032,
       at.start,
       at.end,
-      "A choice between a view and `none` has no type\nhelp: Return each of the two from an `if`.\nplaceholder: none",
+      "A choice cannot give a view or a `float32` that may be `none`\nhelp: Return each of its values by itself.\nplaceholder: none",
       "",
       "",
     )

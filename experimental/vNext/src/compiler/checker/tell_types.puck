@@ -133,8 +133,14 @@ export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.
       return Checking.Found()
     }
   }
-  if (is.form == .maybe or is.marks & .optional != .none) and c.row(to).is.form != .maybe {
-    return missing(&c, node)
+  if is.form == .maybe or is.marks & .optional != .none {
+    if dest.form != .maybe and dest.marks & .optional == .none { return missing(&c, node) }
+    return wrong(
+      &c,
+      node,
+      .T001,
+      "This place takes another value that may be `none`\nhelp: Open this one with `if let`, and give what fits the place.\nplaceholder: none",
+    )
   }
   if not start(&c, node) { return Checking.Found() }
   let at = Telling.span(&c.tree, node)

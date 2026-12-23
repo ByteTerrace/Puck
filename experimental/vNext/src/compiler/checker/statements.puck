@@ -1965,7 +1965,12 @@ positional fn work_out(c: &Checking.Checking, of: u32, node: u32, said: Checking
   own.is_said = own.type.type != 0
   if not own.is_said { own.type = type_of(&c, node) }
   if own.type.type == 0 { c.stop(.type_for_the_value_of_a_match, node) }
-  if Optionals.is_one(&c, own.type.type) { c.stop(.optional_values, node) }
+  if Optionals.is_one(&c, own.type.type) {
+    // What the arms give is kept until the statement goes on.
+    let held = c.row(own.type.type).is.of
+    if c.row(held).traits & .kept == .none { let _ = TellNames.view_or_none(&c, node) return }
+    own.type = Records.said(&c, Payloads.nested(&c, held))
+  }
   if not c.goes_on() { return }
   let all = Records.leaves(&c, own.type.type)
   let from = c.args.count
@@ -2241,6 +2246,9 @@ positional fn end_arm(c: &Checking.Checking, node: u32) {
 positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
   if c.kind(node) != .Match and c.kind(node) != .Block { return Expressions.fitted(&c, node, to) }
   let found = Matches.given(&c)
+  if c.goes_on() and Optionals.is_one(&c, to.type) and Payloads.is_optional(&c, found.type) {
+    return Payloads.opened(&c, found)
+  }
   if to.kind != .none { return Numbers.placed(&c, found, to, node) }
   if not Records.is_view(&c, to.type) { return Records.placed(&c, found, to.type, node) }
   if c.goes_on() and not Borrows.is_shown_as(&c, found.type, to.type) {
