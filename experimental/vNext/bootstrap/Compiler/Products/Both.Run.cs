@@ -189,14 +189,14 @@ static partial class Both {
 
     /// <summary>
     /// Whether a test of the checker in Puck fails where that of C# does. Since both pass as the functions are, each function that the test calls is made to give something
-    /// else, one after the other: a test that asks nothing would still pass.
+    /// else, one after the other: a test that asks nothing would still pass. A function that only one of them calls says nothing, as where the other compares a short text in place.
     /// </summary>
     static (Judged, string) Alike(Planting.Made one, Planting.Made two, FunctionSymbol test) {
         List<Ty> takes = [.. test.Parameters.SkipLast(1).Select(p => p.Type)];
         var (first, second) = (one.Linked(test.Name), two.Linked(test.Name));
         var block = Trials.Block(first, test.Name, takes);
         var (tried, failed) = (0, 0);
-        foreach (var name in first.Functions.Select(f => f.Name).Where(n => Whole(n) != test.Name).Prepend("")) {
+        foreach (var name in first.Functions.Select(f => f.Name).Intersect(second.Functions.Select(f => f.Name)).Where(n => Whole(n) != test.Name).Prepend("")) {
             using var a = new Trials.Runner(Wrong(first, name), test.Name, takes) { Most = MostSteps };
             using var b = new Trials.Runner(Wrong(second, name), test.Name, takes) { Most = MostSteps };
             for (var n = 0; n < Math.Min(MostDrawn, block.Drawn) && a.Spent < MostSteps; n++) {
