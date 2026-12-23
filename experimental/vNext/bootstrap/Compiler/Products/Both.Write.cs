@@ -78,6 +78,10 @@ static partial class Both {
         Parallel.For(0, files.Length, i => {
             var source = each[i].First(s => s.File == files[i]);
             Save(each[i], reference.Check(each[i], source), source);
+            // It is read for its states, though nobody may have asked for its file.
+            if (Cases.SourcesBefore(files[i]) is not { } before) return;
+            var alone = before.First(s => s.File == Path.GetFullPath(Cases.Before(files[i])!));
+            Save(before, reference.Check(before, alone), alone);
         });
         Text(ListName, string.Join('\n', list.OrderBy(p => p.Key, StringComparer.Ordinal).SelectMany(p => p.Value)) + "\n");
         say($"Wrote the comparison for {list.Count} programs in {folder}.");

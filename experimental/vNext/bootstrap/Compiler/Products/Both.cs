@@ -159,7 +159,7 @@ static partial class Both {
             using var tree = Only(m.Source!, name);
             ModuleInterface[] others = [.. all.Values.Where(o => o.Name != name).Select(o => o.Interface)];
             var start = System.Diagnostics.Stopwatch.GetTimestamp();
-            var checkedAll = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: Front.Asked.Tests | Front.Asked.Signatures | Front.Asked.Names | Front.Asked.Waits | Front.Asked.Starts | Front.Asked.Passes, interfaces: one.Made.Interfaces.Values);
+            var checkedAll = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: Front.Asked.Tests | Front.Asked.Signatures | Front.Asked.Names | Front.Asked.Waits | Front.Asked.Starts | Front.Asked.Passes, interfaces: one.Made.Interfaces.Values, before: one.Made.Before(name));
             var (text, face, why, where, stops, layout, marks, signatures, notes, scriptWaits, scriptStarts, passShapes) = (checkedAll.Pir, checkedAll.Interface, checkedAll.Why, checkedAll.At, checkedAll.Stops, checkedAll.Layout, checkedAll.Marks, checkedAll.Signatures, checkedAll.Names, checkedAll.Waits, checkedAll.Starts, checkedAll.Passes);
             times[name] = System.Diagnostics.Stopwatch.GetElapsedTime(start);
             answers.Add($"{name} {Bodies.Hash($"{text}\n{Convert.ToHexString(face)}\n{Convert.ToHexString(layout)}\n{Convert.ToHexString(signatures)}\n{stops}\n{why}")}");
@@ -254,7 +254,7 @@ static partial class Both {
                 var csExp = asked.Contains("explained") ? original.Explained() : null;
                 if (asked.Contains("explained") && csExp is null) unexplained.Add(name);
                 if (csExp is not null) {
-                    var exp = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: Front.Asked.Explained | Front.Asked.Waits, interfaces: one.Made.Interfaces.Values);
+                    var exp = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: Front.Asked.Explained | Front.Asked.Waits, interfaces: one.Made.Interfaces.Values, before: one.Made.Before(name));
                     if (exp.Why is null && exp.Stops.Length == 0) {
                         var puckExp = Marked(Parser.Parse(exp.Pir), exp.Marks);
                         Verifier.Verify(puckExp);

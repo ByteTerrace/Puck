@@ -18,6 +18,29 @@ public static class Cases {
     /// <summary>A diagnostic that a case expects: its code, the line where it begins, how its edit is trusted, and texts it holds.</summary>
     public sealed record Expected(string Code, int Line, string? Trust, IReadOnlyList<string> Texts);
 
+    /// <summary>
+    /// The program that ran before that of <paramref name="file"/>, <c>NAME.before.puck</c> beside <c>NAME.puck</c>, or null: its worlds have the state that a
+    /// <c>migrate</c> of the other reads.
+    /// </summary>
+    internal static string? Before(string? file) => file is not null && Path.ChangeExtension(file, ".before.puck") is var other && File.Exists(other) ? other : null;
+
+    /// <summary>The sources of the program before that of <paramref name="file"/> (<see cref="Before"/>), or null.</summary>
+    internal static Source[]? SourcesBefore(string? file) {
+        if (Before(file) is not { } before) return null;
+        var found = Files.Find([before]);
+        var root = Files.Root(found);
+        return [.. found.Select(f => Files.Read(root, f))];
+    }
+
+    /// <summary>Has the worlds of the program before that of <paramref name="file"/> run in <paramref name="session"/>, and returns that program, or null if there is none.</summary>
+    internal static Compiled? Run(string? file, Session session) {
+        if (SourcesBefore(file) is not { } sources) return null;
+        var ran = new Session().Compile(sources, true);
+        if (!ran.Succeeded) throw new IOException($"The program before does not compile: {ran.Diagnostics.First()}");
+        foreach (var world in ran.Worlds) session.Accept(world);
+        return ran;
+    }
+
     /// <summary>Whether a source is a case: it says at least one diagnostic.</summary>
     public static bool Speaks(Source s) => Spoken.IsMatch(s.Text);
 
@@ -213,7 +236,14 @@ public static class Cases {
             }
             var found = Files.Find([files[i]]);
             var root = Files.Root(found);
-            told[i] = Check([.. found.Select(f => Files.Read(root, f))], new Session());
+            var session = new Session();
+            try {
+                Run(files[i], session);
+            } catch (IOException e) {
+                told[i] = [e.Message];
+                return;
+            }
+            told[i] = Check([.. found.Select(f => Files.Read(root, f))], session);
         });
         return (files, told);
     }

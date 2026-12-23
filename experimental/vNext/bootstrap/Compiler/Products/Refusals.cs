@@ -46,7 +46,7 @@ static class Refusals {
             var answers = new Dictionary<string, Answer>(StringComparer.Ordinal);
             var words = new Diagnostics();
             Answer Ask(string name) {
-                if (!answers.TryGetValue(name, out var answer)) answers.Add(name, answer = Check(source, name, made, words));
+                if (!answers.TryGetValue(name, out var answer)) answers.Add(name, answer = Check(source, name, result, words));
                 return answer;
             }
             if (result.Errors.Length == 0) taken.Add((programs[i], result, [.. tree.Root.All(SyntaxKind.Module).Select(m => m.Name(1)!)]));
@@ -61,7 +61,7 @@ static class Refusals {
             var said = Group(words);
             var differences = Cases.Differences([source], said);
             // As with check --each, compare remarks too, but only errors need mending.
-            Cases.Mend([source], Errors(said), next => Recheck(next[0], made), differences);
+            Cases.Mend([source], Errors(said), next => Recheck(next[0], result), differences);
             var right = differences.Count == 0;
             var list = named.Contains(source.Path) || !right && asked.Contains("says");
             cases.Add((source.Path, right, list ? $"{source.Path}\nC#:\n{result.Report}\nPuck:\n{Report(said)}\n{string.Join('\n', differences)}" : null));
@@ -144,11 +144,12 @@ static class Refusals {
     }
 
     /// <summary>All that stops the checker in Puck in the module <paramref name="name"/> with its tests, or nothing if it takes that.</summary>
-    static Answer Check(Source source, string name, Compiled made, Diagnostics words, Dictionary<string, ModuleInterface>? repaired = null) {
+    static Answer Check(Source source, string name, Both.Answer result, Diagnostics words, Dictionary<string, ModuleInterface>? repaired = null) {
+        var made = result.Product;
         using var tree = Both.Only(source, name);
         var local = new Diagnostics();
         var shown = repaired?.Values.AsEnumerable() ?? made.Modules.Values.Where(o => o.Name != name).Select(o => o.Interface);
-        var r = Front.Checked(tree, [.. shown], names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: Front.Asked.Tests, said: local, interfaces: made.Interfaces.Values);
+        var r = Front.Checked(tree, [.. shown], names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), asked: Front.Asked.Tests, said: local, interfaces: made.Interfaces.Values, before: result.Before(name));
         var (face, why, at, stops) = (r.Interface, r.Why, r.At, r.Stops);
         // Only blanked the other modules. Convert byte offsets with that tree, but group and edit the original source.
         words.AddRange([.. local.All.Select(d => d with { Source = source })]);
@@ -159,20 +160,20 @@ static class Refusals {
     }
 
     /// <summary>Check the edited file in import order. A repaired declaration may change what the next module sees.</summary>
-    static (IReadOnlyList<Diagnostic>, string?) Recheck(Source source, Compiled made) {
+    static (IReadOnlyList<Diagnostic>, string?) Recheck(Source source, Both.Answer result) {
         var words = new Diagnostics();
         using var tree = Front.Parse(source, words);
         if (words.Any) return (Errors(Group(words)), null);
         var left = tree.Root.All(SyntaxKind.Module).ToList();
         var names = left.Select(m => m.Name(1)!).ToHashSet(StringComparer.Ordinal);
-        var shown = made.Modules.Values.Where(m => !names.Contains(m.Name)).ToDictionary(m => m.Name, m => m.Interface, StringComparer.Ordinal);
+        var shown = result.Modules.Values.Where(m => !names.Contains(m.Name)).ToDictionary(m => m.Name, m => m.Interface, StringComparer.Ordinal);
         string? stopped = null;
         while (left.Count > 0) {
             var at = left.FindIndex(m => Checker.ImportsOf(m).All(i => !names.Contains(i.Name) || shown.ContainsKey(i.Name)));
             if (at < 0) return (Errors(Group(words)), stopped ?? "unresolved imports");
             var name = left[at].Name(1)!;
             left.RemoveAt(at);
-            var stops = Check(source, name, made, words, shown).Stops;
+            var stops = Check(source, name, result, words, shown).Stops;
             if (stops.Count > 0) stopped ??= stops[0].Why;
         }
         Worlds(tree, shown.Values, words);

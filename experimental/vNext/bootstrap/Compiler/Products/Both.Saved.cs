@@ -106,7 +106,9 @@ static partial class Both {
             }
             var errors = rows.Where(r => r[1] == "error").Select(r => new Fault(files[r[2]], new(int.Parse(r[5]), int.Parse(r[6])), r[3], Uri.UnescapeDataString(r[8]), bool.Parse(r[7]))).ToArray();
             var report = rows.FirstOrDefault(r => r[1] == "report") is { } said ? File.ReadAllText(FileAt(said[2])) : "  (nothing)";
-            return new(new Compiled([], modules, [], [], new Stages()) { Words = [], Remarks = [], Interfaces = declarations }, originals, errors, report);
+            return new(new Compiled([], modules, [], [], new Stages()) { Words = [], Remarks = [], Interfaces = declarations }, originals, errors, report) {
+                Earlier = States(Cases.SourcesBefore(alone?.File) is { } before ? Check(before).Modules : null),
+            };
         }
 
         Original OriginalOf(string stem, string name, bool tests) {

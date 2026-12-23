@@ -33,9 +33,14 @@ static partial class Both {
                 }
             };
             if (alone is not null && shared is not null) session.Follow(shared);
+            var before = Cases.Run(alone?.File, session);
             var made = session.Check(sources);
             // Some mistakes only show where code is made.
-            if (alone is not null && made.All.Count == 0 && Cases.Speaks(alone)) made = new Session().Check(sources);
+            if (alone is not null && made.All.Count == 0 && Cases.Speaks(alone)) {
+                var again = new Session();
+                Cases.Run(alone.File, again);
+                made = again.Check(sources);
+            }
             var modules = made.Modules.ToDictionary(p => p.Key, p => new Lazy<Original>(() => {
                 var m = p.Value;
                 var tests = m.Examples ?? m.LateExamples?.Invoke();
@@ -46,7 +51,7 @@ static partial class Both {
             }), StringComparer.Ordinal);
             var errors = made.All.SelectMany(d => d.Also.Prepend(d)).Select(d => new Fault(d.Source, d.Span, d.Code, d.Problem,
                 heard.Contains((d.Source, d.Code, d.Span.Start)) || silent.Any(s => s.Item1 == d.Source && s.Item2.Start <= d.Span.Start && d.Span.Start < s.Item2.End))).ToArray();
-            return new(made, modules, errors, made.Said.Count == 0 ? "  (nothing)" : string.Join("\n", made.Said));
+            return new(made, modules, errors, made.Said.Count == 0 ? "  (nothing)" : string.Join("\n", made.Said)) { Earlier = States(before?.Modules) };
         }
     }
 }

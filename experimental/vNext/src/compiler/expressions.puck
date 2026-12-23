@@ -309,7 +309,10 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   if what.means == .sampled { return SnapshotReads.named(&c, what.at) }
   if what.means == .local {
     let local = c.locals.get(what.at) else { return Checking.Found() }
-    if local.parts.count == 0 and local.value == nowhere { return never(&c, .name_before_its_value, node) }
+    if local.parts.count == 0 and local.value == nowhere {
+      // What it was made of comes from a state that nobody knows here.
+      return never(&c, if c.migrates and c.older == 0 then .earlier_state else .name_before_its_value, node)
+    }
     let found = local_named(&c, what.at, after)
     if Peopled.is_past(&c, found) { return TellFlow.gone(&c, node) }
     if local.low == nowhere { return found }
@@ -395,6 +398,16 @@ positional fn field(c: &Checking.Checking, node: u32) -> Checking.Found {
 positional fn is_hidden(c: &Checking.Checking, node: u32, what: Checking.Meaning) -> bool {
   if not c.migrates or node == c.writing { return false }
   return what.means == .input or (what.means == .field and c.row(c.lying(what)).traits & .peopled == .none)
+}
+
+/// Tells of the name [node] if it stands for nothing here, or for what `migrate` cannot read.
+export positional fn stray(c: &Checking.Checking, node: u32) {
+  let what = c.meant(node)
+  let text = c.word(node, 0)
+  if is_hidden(&c, node, what) { let _ = TellEarlier.unread(&c, node, what) }
+  if what.means != .nothing or text == Heirs.name { return }
+  if text == "true" or text == "false" or text == "null" or text == "none" or text == "screen_size" { return }
+  let _ = TellNames.unknown_name(&c, node, Checking.Want())
 }
 
 // Whether [node] is the `state` in `step(own = &state)` or `state.step()`. It is no value, and nothing else of the

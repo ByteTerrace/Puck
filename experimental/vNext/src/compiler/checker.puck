@@ -745,7 +745,10 @@ positional fn declare(c: &Checking.Checking, node: u32) {
     return
   }
   if kind == .Migrate {
-    if not is_new(&c, node, "migrate") { return }
+    if c.child(c.child(0, .Module), .Migrate) != node {
+      TellDeclared.duplicate_name(&c, node, "migrate")
+      return
+    }
     let own = Checking.Function(name = c.name("migrate"), node = node, effect = .sim, outside = "")
     let _ = c.kept.put(&c.functions, own)
     return

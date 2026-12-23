@@ -40,6 +40,9 @@ static partial class Both {
 
     internal sealed record Fault(Source Source, Span Span, string Code, string Problem, bool InModule);
     internal sealed record Answer(Compiled Product, IReadOnlyDictionary<string, Lazy<Original>> Originals, Fault[] Errors, string Report) {
+        /// <summary>The states of the modules of the program that ran before this one, for a <c>migrate</c> (<see cref="Cases.Before"/>).</summary>
+        public IReadOnlyDictionary<string, LayoutDescriptor> Earlier { get; init; } = new Dictionary<string, LayoutDescriptor>();
+        public LayoutDescriptor? Before(string name) => Earlier.GetValueOrDefault(name);
         public bool Succeeded => Product.Succeeded && Errors.Length == 0;
         public IReadOnlyDictionary<string, ModuleProduct> Modules => Product.Modules;
         public IReadOnlyDictionary<string, DeclaredInterface> Interfaces => Product.Interfaces;
@@ -55,5 +58,8 @@ static partial class Both {
         public virtual void BeforeGrowth(IReadOnlyList<string> asked) { }
         public virtual void Share(Source[][] programs) { }
         public abstract Answer Check(Source[] sources, Source? alone = null);
+
+        protected static IReadOnlyDictionary<string, LayoutDescriptor> States(IReadOnlyDictionary<string, ModuleProduct>? before) =>
+            before?.ToDictionary(m => m.Key, m => m.Value.State, StringComparer.Ordinal) ?? [];
     }
 }

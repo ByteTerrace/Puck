@@ -40,9 +40,10 @@ export positional fn whole(c: &Checking.Checking, to: Checking.Found, found: Che
   if not is_followed or held.traits & (.holds_view | .holds_address | .open) != .none {
     c.stop(.values_in_memory, node)
   }
-  // The names of its members are of that one alone, so a copy would have members without names.
+  // The names of its members are of that one alone, so a copy would have members without names. In a `migrate` the one
+  // that is copied is gone after it.
   let is_peopled = held.traits & .peopled != .none
-  if is_peopled and to.type != c.state and not Peopled.is_field(&c, to.type) {
+  if is_peopled and not c.migrates and to.type != c.state and not Peopled.is_field(&c, to.type) {
     let _ = TellTypes.peopled(&c, node)
   }
   if not c.goes_on() { return }

@@ -1,0 +1,78 @@
+// A `migrate` that moves whole populations and goes over their members, and ends what the scripts of some were doing.
+module Shelters
+
+enum Mood { calm angry(u16) }
+struct Unit { hp: u32 in 0..=100 = 100 at: fixed64x2 = (1, 2) mood: Mood = .calm steps: u32 = 0 }
+struct Camp { gold: u32 = 40 units: [Unit; ..=9] }
+struct Tally { angry: u32 = 0 far: u32 = 0 }
+
+script march(u: &Unit) {
+  while true {
+    wait 3
+    u.steps = wrap(u.steps + 1)
+  }
+}
+
+state {
+  turn: u32 = 0
+  camp: Camp
+  camps: [Camp; 2]
+  loose: [Unit; ..=70]
+  last: loose.Id
+  tally: Tally
+  score: u32 in 0..=1000 = 0
+  hardest: u32 in 0..=100 = 50
+  mood: Mood = .calm
+  hps: [u32; 3]
+  retired best
+  retired row
+}
+
+positional fn weigh(u: &Unit) { u.hp = u.hp / 2 }
+
+migrate {
+  loose = old.loose
+  last = old.last
+  var seen = Tally()
+  for (id, u) in &loose {
+    if u.steps > 2 { loose.remove(id) continue }
+    match u.mood {
+      angry(by) { sat(seen.angry += u32(by)) }
+      calm {}
+    }
+    if u.hp < 10 { u.march.stop() }
+    weigh(&u)
+  }
+  camp.units = old.camp.units
+  camp.gold = old.camp.gold / 2
+  for i in 0..2 {
+    camps[i].gold = old.camps[i].gold
+    for u in old.camps[i].units {
+      if u.at.x > 3 { sat(seen.far += 1) }
+      camps[i].units.add(u)
+    }
+  }
+  tally = seen
+  for i in 0..3 { hps[i] = old.row[i].hp }
+  score = clamp(sat((old.best else 5) + 1))
+  if let u = old.loose[old.last] {
+    hardest = u.hp
+  } else if old.turn > 3 {
+    hardest = 1
+    return
+  } else {
+    hardest = 0
+  }
+  mood = match old.mood {
+    calm { .calm }
+    angry(by) { if by > 3 then .angry(1) else .calm }
+  }
+}
+
+tick { sat(turn += 1) }
+
+world Bay {
+  rate 60
+  Shelters()
+  budget { cpu 256 KiB, gpu 1 MiB }
+}
