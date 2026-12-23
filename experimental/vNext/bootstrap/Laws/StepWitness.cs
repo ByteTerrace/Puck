@@ -12,9 +12,10 @@ namespace Puck.Laws;
 sealed class StepWitness {
     // Pir.Op and Formulas.Op in src/compiler. Other operations (parameters, loads, joins, ...) just hand over a value.
     enum Op {
-        Formula, Constant, Add, Subtract, Multiply, Divide, Remainder, Min, Max, Left = 12, Right, Negate = 30, Abs,
-        Equal = 45, Unequal, Less, AtMost, Greater, AtLeast, Convert = 64, Round, Floor, Narrow, Wrap,
-        Vector = 71, Load = 74, Call = 88, Branch = 91, Loop, Stored = 201, Guard, Sum, Difference, Order, Index,
+        Formula, Constant, Add, Subtract, Multiply, Divide, Remainder, Min, Max, And, Or, Xor, Left, Right,
+        Negate = 30, Abs, Root, WholeRoot, Equal = 45, Unequal, Less, AtMost, Greater, AtLeast, Select = 52,
+        Convert = 64, Round, Floor, Narrow, Wrap, Raw, Prove, Vector, Extract, Insert, Load,
+        Call = 88, Branch = 91, Loop, Stored = 201, Guard, Sum, Difference, Order, Index,
         Turns, Continues, Present, Linear,
     }
     enum Form { Number, Read, Add, Subtract, Multiply, Negate, Abs, Min, Max, Select, Lanes }
