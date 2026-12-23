@@ -139,7 +139,7 @@ A mismatch [prevents linking](image.md#6-what-the-stub-refuses) (`PKM23`).
 
 ```
 off        field
-0          32   hash: SHA-256(tag("puck.host.v1") ‖ "0 log fn(ptr,u64)->()\n1 now_ns fn()->u64\n...")
+0          32   hash: SHA-256(tag("puck.host.v1") ‖ entries)
 32         u32  version = 1
 36         u32  platform: 1 Windows, 2 Linux
 40         u32  isa = 1
@@ -149,11 +149,46 @@ off        field
 56 + 8i    ptr  entry i
 ```
 
-Hash the [entry list](../bootstrap/Formats/Abi.cs) in index order as ASCII
-`<i> <name> <signature>\n`, including the final LF. Keep the
-[Puck checker](../src/compiler/hosts.puck) and [stub](../src/stub/host.puck)
-in that order. Before calling even `log`, compare the digest to
-`host_interface_hash`. Return 5 on mismatch (`ABI01`).
+Hash the [entries](../bootstrap/Formats/Abi.cs) below as ASCII including
+the final LF. The [checker](../src/compiler/hosts.puck) and
+[stub](../src/stub/host.puck) use this order. Before calling even `log`,
+compare the digest to `host_interface_hash`. Return 5 on mismatch (`ABI01`).
+
+```
+0 log fn(ptr,u64)->()
+1 now_ns fn()->u64
+2 sym fn(ptr,ptr)->ptr
+3 object fn(ptr,ptr)->ptr
+4 fetch fn(ptr)->u32
+5 store fn(ptr,u64,ptr)->u32
+6 release fn(ptr)->()
+7 map fn(ptr,ptr)->u32
+8 unmap fn(u64)->()
+9 export fn(u64,u32,u32)->ptr
+10 reserve fn(u32,u64)->ptr
+11 seal fn()->()
+12 commit fn(ptr,u64)->u32
+13 decommit fn(ptr,u64)->()
+14 thread fn(u32,u64,u64)->u32
+15 wait fn(ptr,u32,u64)->u32
+16 wake fn(ptr,u32)->()
+17 quiescent fn()->()
+18 gate fn(u32,u32,ptr,u64)->ptr
+19 next fn(ptr)->()
+20 stage_stub fn(ptr)->u32
+21 spawn fn(ptr,ptr,u64)->u32
+22 install fn(ptr,u64)->u32
+23 cpu fn()->u64
+24 ready fn()->()
+25 quit fn()->ptr
+26 save fn(ptr,u32,ptr)->()
+27 saved fn(ptr,ptr,ptr)->u32
+28 edit fn(ptr,ptr)->u32
+29 team fn(u32,u64)->u32
+30 attempt fn(u64,ptr,ptr,ptr)->u32
+31 each fn(u32,ptr,ptr,ptr)->()
+32 recall fn(ptr,u32,ptr)->u32
+```
 
 | Calls | Contract |
 |---|---|
@@ -171,7 +206,7 @@ in that order. Before calling even `log`, compare the digest to
 | `cpu` | Bit 0 reports SHA extensions. Bits 32–39 hold the selected ISA. |
 | `ready` | Signal [trial readiness](release.md#selection-and-trial) once. Promotion runs separately. |
 | `quit` | Termination sets the `u32` at offset 0. The stub increments and wakes the optional `u32*` bell at offset 8. |
-| `save` | Submit [one instant](release.md#installed-worlds-and-replays) as 400-byte records. The `wanted` pointer is null for the final save. Otherwise 1 requests a save, 0 withdraws it and the stub writes 2 before committing. |
+| `save` | Submit [one instant](release.md#installed-worlds-and-replays) as 400-byte records. The stub saves only records with `answer == 0` on entry. The `wanted` pointer is null for the final save. Otherwise 1 requests a save, 0 withdraws it and the stub writes 2 before committing. |
 | `recall` | Look up a 144-byte identity in the index, including sleeping worlds. Assign its save place and return two checkpoint digests, newer first. Return 0 if found, 1 if absent or 4 if unreadable. |
 | `team`, `each` | Start helpers before sealing. Return the actual count, zero after sealing. Run `target(host, own, i)` of type `fn(ptr,ptr,u32)->()` for each index below `count` on the caller and helpers. Join before returning (§8). |
 | `attempt` | [Protect](#9-a-fault-in-the-code-of-a-world) `target(context)` of type `fn(ptr)->()` on up to 16 threads with sufficient stack. Calls cannot nest. Return 0 on success or the UTF-8 byte count in the 256-byte error buffer on a fault in the specified plan. |
