@@ -243,45 +243,88 @@ positional fn nested_array(c: &Checking.Checking, type: u32) -> u32 depth Checki
 
 // ---- Texts
 
-struct Text { run: u32 = 0 at: u32 = 0 }
+struct Text { run: u32 = 0 at: u32 = 0 size: u8 = 1 }
 
-/// Puts all texts in [values], which are elements of the type [of], behind each other, and has the numbers there say
-/// where each begins. One that lies in another takes no room, and one begins in the end of what is there if that is the
-/// same. So the longest come first.
+// The byte size of the element of each `.view` pointer column of [of], or 0 for other columns.
+positional fn view_sizes(c: &Checking.Checking, of: u32, count: u32) -> &[u8] {
+  let sizes: &[u8] = c.kept.zeros(count)
+  let _ = nested_view_sizes(&c, of, 0, sizes) else 0
+  return sizes
+}
+
+positional fn nested_view_sizes(
+  c: &Checking.Checking,
+  type: u32,
+  col: u32,
+  sizes: &[u8],
+) -> u32 depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .record {
+    var next = col
+    for one in c.members(type) { next = nested_view_sizes(&c, one.type, next, sizes) }
+    return next
+  }
+  if is.form == .view {
+    let elem = (c.numbers.get(Records.leaves(&c, is.of).at) else Checking.Said()).kind.bytes()
+    if col < length(sizes) { sizes[col] = u8(clamp(elem, 1, 16)) }
+    return wrap(col + (if is.marks & .sized == .none then 2 else 1))
+  }
+  if is.form == .maybe {
+    let next = nested_view_sizes(&c, is.of, col, sizes)
+    return if Records.is_by_length(&c, type) then next else wrap(next + 1)
+  }
+  return wrap(col + Records.widths(&c, Records.leaves(&c, type)))
+}
+
+positional fn view_size_at(c: &Checking.Checking, of: u32, column: u32) -> u8 {
+  let count = Records.widths(&c, Records.leaves(&c, of))
+  return view_sizes(&c, of, count)[column] else 0
+}
+
+/// Puts all texts and constant view runs in [values], which are elements of the type [of], behind each other, and has
+/// the numbers there say where each begins. Runs wider than a byte come first at multiples of their element size.
+/// Texts that lie in another take no room, and one begins in the end of what is there if that is the same.
 export positional fn pooled(c: &Checking.Checking, of: u32, values: &[u128]) -> [u8] {
   let all = Records.leaves(&c, of)
   let count = Records.widths(&c, all)
+  let sizes = view_sizes(&c, of, count)
   let pool = stack(Lists.List(u8))
   let texts = stack(Lists.List(Text))
   var longest: u64 = 0
   for k in 0..length(values) {
-    if not begins_text(&c, all, count, k) { continue }
+    let size = sizes[u32(k % max(count, 1))] else 0
+    if size == 0 { continue }
     let run = sat(u32(values[k]))
-    if run == 0 or any(for one in texts.used() { one.run == run }) { continue }
-    longest = max(longest, length(c.text(run)))
-    c.kept.push(&texts, Text(run = run))
+    if run == 0 or any(for one in texts.used() { one.run == run and one.size == size }) { continue }
+    if size == 1 { longest = max(longest, length(c.text(run))) }
+    c.kept.push(&texts, Text(run = run, size = size))
+  }
+  for k in 0..texts.count {
+    let one = &texts.items[k] else { break }
+    if one.size <= 1 { continue }
+    let align = u32(one.size)
+    while pool.count % max(align, 1) != 0 bound nowhere { c.kept.push(&pool, 0) }
+    one.at = pool.count
+    c.kept.push_all(&pool, c.text(one.run))
   }
   while longest > 0 bound nowhere {
     for k in 0..texts.count {
       let one = &texts.items[k] else { break }
+      if one.size != 1 { continue }
       let text = c.text(one.run)
       if length(text) == longest { one.at = place(&c, &pool, text) }
     }
     longest -= 1
   }
   for k in 0..length(values) {
-    if not begins_text(&c, all, count, k) { continue }
+    let size = sizes[u32(k % max(count, 1))] else 0
+    if size == 0 { continue }
     var at: u32 = 0
-    for one in texts.used() { if one.run == values[k] { at = one.at } }
+    for one in texts.used() { if one.run == values[k] and one.size == size { at = one.at } }
     values[k] = at
   }
   if pool.count == 0 { c.kept.push(&pool, 0) }
   return pool.used()
-}
-
-// Whether the number at [k] in elements that are the numbers [all], in [count] columns, is where a text begins.
-positional fn begins_text(c: &Checking.Checking, all: Pir.Span, count: u32, k: u64) -> bool {
-  return kind_at(&c, all, u32(k % max(count, 1))) == .ptr
 }
 
 // Where [text] begins in [pool], where it is put if it is not there.
@@ -308,8 +351,12 @@ positional fn place(c: &Checking.Checking, pool: &Lists.List(u8), text: [u8]) ->
 export positional fn unpooled(c: &Checking.Checking, of: u32, values: &[u128], pool: [u8]) {
   let all = Records.leaves(&c, of)
   let count = Records.widths(&c, all)
+  let sizes = view_sizes(&c, of, count)
   for k in 0..length(values) {
-    if begins_text(&c, all, count, k) { values[k] = text_at(&c, pool, values[k], values[k + 1] else 0) }
+    let size = sizes[u32(k % max(count, 1))] else 0
+    if size == 0 { continue }
+    let len = sat(u128(sat(u32(values[k + 1] else 0))) * size)
+    values[k] = text_at(&c, pool, values[k], len)
   }
 }
 
@@ -378,7 +425,11 @@ positional fn known(
   }
   let first = u64(sat(u32(nth.range.low))) * u32(min(length(of.columns), greatest(u32))) + column
   let bits = of.values[first] else 0
-  if one.kind == .ptr { return Records.known(&c, .ptr, text_at(&c, of.pool, bits, of.values[first + 1] else 0)) }
+  if one.kind == .ptr {
+    let size = u128(max(view_size_at(&c, of.of, column), 1))
+    let len = sat(u128(sat(u32(of.values[first + 1] else 0))) * size)
+    return Records.known(&c, .ptr, text_at(&c, of.pool, bits, len))
+  }
   let count = Records.width(one)
   if count == 1 { return Records.known(&c, one.kind, bits) }
   let bytes: &[u8] = c.kept.zeros(16 * u64(count))

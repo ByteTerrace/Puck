@@ -251,8 +251,17 @@ positional fn number_end(text: [u8]) -> u32 where result <= length(text) {
 }
 
 positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
-  let what = c.meant(node)
   let after = c.draft.here()
+  if c.function == nowhere and c.loop_counts.count > 0 {
+    let target = c.name(c.word(node, 0))
+    var k = c.loop_counts.count
+    while k > 0 bound nowhere {
+      k -= 1
+      let one = c.loop_counts.get(k) else { break }
+      if one.name == target { return c.number(.u32, one.value, after) }
+    }
+  }
+  let what = c.meant(node)
   if what.means == .sampled { return SnapshotReads.named(&c, what.at) }
   if what.means == .local {
     let local = c.locals.get(what.at) else { return Checking.Found() }
@@ -5310,12 +5319,22 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
   let own = if has_sign then c.part(inner, 0) else inner
   let want = c.row(to.type).is
   if c.kind(own) == .List {
-    if c.count(own) != 0 or is_led or want.form != .view or want.marks & .sized != .none {
-      return never(&c, if c.function == nowhere then .lists else .list_for_a_parameter_or_a_member, own)
+    if c.count(own) == 0 {
+      if is_led or want.form != .view or want.marks & .sized != .none {
+        return never(&c, if c.function == nowhere then .lists else .list_for_a_parameter_or_a_member, own)
+      }
+      // It lies nowhere.
+      let here = c.draft.here()
+      return Places.view(&c, to.type, c.number(.ptr, 0, here), c.number(.u64, 0, here), false)
     }
-    // It lies nowhere.
-    let here = c.draft.here()
-    return Places.view(&c, to.type, c.number(.ptr, 0, here), c.number(.u64, 0, here), false)
+    if c.function == nowhere
+        and not is_led
+        and want.form == .view
+        and want.marks & .sized == .none
+        and c.row(to.type).traits & .run != .none {
+      return constant_run(&c, own, to.type) else never(&c, .deep_expressions, own)
+    }
+    return never(&c, if c.function == nowhere then .lists else .list_for_a_parameter_or_a_member, own)
   }
   if is_led and is_value_field(&c, own) { return never(&c, .struct_that_can_be_written, node) }
   let from = c.draft.here()
@@ -5363,6 +5382,82 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
   made.fresh = true
   made.writes = all.at.writes and not writes
   return made
+}
+
+// Evaluates a constant `.run` view list, including `[for k in a..b { ... }]`, into a packed byte run.
+positional fn constant_run(
+  c: &Checking.Checking,
+  own: u32,
+  to_type: u32,
+) -> Checking.Found depth Checking.most_nested bound Views.most {
+  let of_type = c.row(to_type).is.of
+  let of = Records.said(&c, of_type)
+  let elem_kind = (c.numbers.get(Records.leaves(&c, of_type).at) else Checking.Said()).kind
+  let elem_bytes = u64(elem_kind.bytes())
+  if elem_bytes == 0 or elem_bytes > 16 { return never(&c, .worked_out_constants, own) }
+  let first = c.first(own)
+  let slot = stack([u128; 1])
+  let tmp = stack([u8; 16])
+  if c.kind(first) == .For {
+    if c.count(first) != 3 { return never(&c, .worked_out_constants, first) }
+    let u32_said = Records.said(&c, c.plain(.u32))
+    let low = fitted(&c, c.part(first, 0), u32_said)
+    let high = fitted(&c, c.part(first, 1), u32_said)
+    if low.gives != .number or high.gives != .number { return never(&c, .worked_out_constants, first) }
+    let extra: u32 = if c.tree.tokens.text(c.tree.node(c.part(first, 0)).end) == "..=" then 1 else 0
+    let low_u = sat(u32(low.range.low))
+    let high_u = sat(u32(high.range.low))
+    let count: u32 = sat(sat(high_u - low_u) + extra)
+    if sat(u64(count) * elem_bytes) > 1 << 20 { return never(&c, .list_that_has_room_in_a_frame, own) }
+    let block = c.part(first, 2)
+    if c.count(block) != 1 or c.kind(c.first(block)) != .Value { return never(&c, .worked_out_constants, block) }
+    let expr = c.part(c.first(block), 0)
+    let bytes: &[u8] = c.kept.zeros(sat(u64(count) * elem_bytes))
+    let saved = c.loop_counts.count
+    c.kept.push(&c.loop_counts, Checking.LoopCount(name = c.name(c.word(first, 1)), value = low_u))
+    for nth in 0..count {
+      if let lc = &c.loop_counts.items[saved] { lc.value = wrap(low_u + nth) }
+      let from_parts = c.parts.count
+      let one = fitted(&c, expr, of)
+      if not c.goes_on() {
+        c.loop_counts.count = min(c.loop_counts.count, saved)
+        return Checking.Found()
+      }
+      if not Tables.put(&c, slot, 0, of_type, one) {
+        c.loop_counts.count = min(c.loop_counts.count, saved)
+        return never(&c, .worked_out_constants, expr)
+      }
+      c.parts.count = min(c.parts.count, from_parts)
+      store(u128, tmp, slot[0])
+      let base = u64(nth) * elem_bytes
+      for b in 0..elem_bytes {
+  let to = sat(base + b)
+  if to < length(bytes) { bytes[to] = tmp[b] }
+}
+    }
+    c.loop_counts.count = min(c.loop_counts.count, saved)
+    let run = if count == 0 then 0 else c.run(bytes)
+    return Places.view(&c, to_type, Records.known(&c, .ptr, run), c.number(.u64, count, c.draft.here()), false)
+  }
+  let count = c.count(own)
+  if sat(u64(count) * elem_bytes) > 1 << 20 { return never(&c, .list_that_has_room_in_a_frame, own) }
+  let bytes: &[u8] = c.kept.zeros(sat(u64(count) * elem_bytes))
+  var at = first
+  for nth in 0..count {
+    let from_parts = c.parts.count
+    let one = fitted(&c, at, of)
+    if not c.goes_on() { return Checking.Found() }
+    if not Tables.put(&c, slot, 0, of_type, one) { return never(&c, .worked_out_constants, at) }
+    c.parts.count = min(c.parts.count, from_parts)
+    store(u128, tmp, slot[0])
+    let base = u64(nth) * elem_bytes
+    for b in 0..elem_bytes {
+  let to = sat(base + b)
+  if to < length(bytes) { bytes[to] = tmp[b] }
+}
+    at = c.after(own, at)
+  }
+  return Places.view(&c, to_type, Records.known(&c, .ptr, c.run(bytes)), c.number(.u64, count, c.draft.here()), false)
 }
 
 // What [node] gives to a parameter or a member of the type [to], where a list can stand for a view of its elements.
