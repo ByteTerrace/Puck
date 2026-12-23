@@ -44,6 +44,7 @@ import Payloads
 import Optionals
 import Quotes
 import Tables
+import TellFlow
 import TellRanges
 import Tied
 import Turns
@@ -1157,7 +1158,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     Afresh.assign(&c, node)
     return
   }
-  if c.is_tied and c.kind(c.target(node)) == .Select { alone(&c, c.target(node)) }
+  let is_tied = c.is_tied and is_beside(&c, c.target(node))
   if Scripts.is_named(&c, c.target(node)) {
     c.stop(.script_that_is_started_or_stopped, node)
     return
@@ -1170,6 +1171,14 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     let there = if is_located then own.there else Expressions.located(&c, c.target(node))
     if there.gives != .place or not there.writes { c.stop(.place_that_can_be_written, node) }
     if not c.goes_on() { return }
+    if is_tied {
+      let found = fitted(&c, last, Records.said(&c, there.type))
+      if there.beside == 0 { c.stop(.where_clauses, node) }
+      Tied.keep(&c, there, found, node)
+      hand_over(&c)
+      Places.write(&c, there, found)
+      return
+    }
     if not is_located and Copies.is_anew(&c, there, last) {
       Copies.anew(&c, there, last)
       return
@@ -1180,14 +1189,14 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     }
     if Copies.takes(&c, there) {
       Copies.whole(&c, there, if is_located then own.found else Checking.Found(), last)
-      if Peopled.is_past(&c, there) { c.stop(.member_that_is_still_there, node) }
+      if Peopled.is_past(&c, there) { let _ = TellFlow.gone(&c, node) }
       return
     }
     let step = Paces.step(&c, node)
     let found = fitted(&c, last, Records.said(&c, there.type))
     c.step = step
     // What is written may have removed members.
-    if Peopled.is_past(&c, there) { c.stop(.member_that_is_still_there, node) }
+    if Peopled.is_past(&c, there) { let _ = TellFlow.gone(&c, node) }
     hand_over(&c)
     Places.write(&c, there, found)
     return
@@ -1201,10 +1210,13 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     c.stop(.name_that_can_be_assigned_to, node)
     return
   }
+  let base = c.part(c.target(node), 0)
+  if is_tied { Tied.tell(&c, Expressions.expression(&c, base, Checking.Want(several = true))) }
   let found = fitted(&c, last, to.type)
   if Peopled.is_in(&c, found) { c.stop(.variables_that_lead_to_another_member_of_a_population_later, node) }
   if to.lane == nowhere {
     keep_in(&c, to.locals, found)
+    if is_tied { Tied.prove(&c, Expressions.expression(&c, base, Checking.Want(several = true)), node) }
     return
   }
   let whole = c.locals.get(to.locals.at) else { return }
@@ -1213,12 +1225,14 @@ positional fn assign(c: &Checking.Checking, node: u32) {
   keep_in(&c, to.locals, Lanes.with(&c, was, to.lane, found, whole.limits, whole.label))
 }
 
-// Stops the checker if the member [node], which is written alone, is one that its struct says something of.
-positional fn alone(c: &Checking.Checking, node: u32) {
+// Whether [node] is a member that its struct says something of beside others, so that it holds after each write.
+positional fn is_beside(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Select { return false }
   let base = c.part(node, 0)
   let own = Records.place(&c, base)
   let type = if own.locals.count != 0 then own.type.type else Leads.led(&c, Leads.before(&c, base))
-  if type == 0 or Tied.names(&c, type, Records.selected(&c, node)) { c.stop(.where_clauses, node) }
+  if type == 0 { c.stop(.where_clauses, node) }
+  return type != 0 and Tied.names(&c, type, Records.selected(&c, node))
 }
 
 // Runs the call [node], or the block [other] instead where what the call needs does not hold.
@@ -2241,7 +2255,7 @@ positional fn kept_at(c: &Checking.Checking, stand: Checking.Stand, type: u32, o
       c.stop(.variables_that_a_script_did_not_keep, one.node)
     } else if own.means != .local {
       // An end that is known is worked out again.
-      found = if to.kind == .none then Records.starts(&c, one.type)
+      found = if to.kind == .none then Records.started(&c, one.type, 0)
           else c.number(to.kind, max(to.limits.low, min(0, to.limits.high)), c.draft.here())
     } else if one.sort != .tick or c.names.text(one.name) != Stands.wakes {
       found = Expressions.local_named(&c, own.at, c.draft.here())
@@ -2927,7 +2941,7 @@ positional fn read_each(c: &Checking.Checking, l: &Turns.Loop, at: u32) {
   var there = l.walks.at
   if l.over_again != nowhere { there = Places.address(&c, Expressions.seen(&c, l.over_again).at) }
   there.writes = false
-  if Peopled.is_past(&c, there) { c.stop(.member_that_is_still_there, l.node) }
+  if Peopled.is_past(&c, there) { let _ = TellFlow.gone(&c, l.node) }
   let by = Places.begin(&c, there)
   c.draft.code.room.push(&c.learned.strides, Learned.Stride(own.own, own.value, Records.stride(&c, l.walks.of)))
   let nth = c.value(own.value, own.type, from)
@@ -3122,12 +3136,13 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
 // Behind a loop only a `return` in it still counts.
 positional fn left_behind(c: &Checking.Checking, l: &Turns.Loop) {
   let zero = c.draft.constant(.u32, 0, c.labels.c)
-  // A loop that never gives the function its result has it no more among what it takes along.
+  // A loop that never gives the function its result has it no more among what it takes along. In one that waits, a script
+  // may have left all the same, and what stands behind the loop is for a later tick.
   let has_result = c.gives.type != 0
   let gives_it = any(for k in 0..l.merged.count {
     is_result(&c, c.merged.get(wrap(l.merged.at + k)) else nowhere)
   })
-  if not may_return(&c, l.body) or (has_result and not gives_it) {
+  if not may_return(&c, l.body) or (has_result and not gives_it and not waits(&c, l.node)) {
     set(&c, c.left, zero)
     return
   }

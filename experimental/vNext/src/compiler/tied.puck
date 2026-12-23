@@ -8,10 +8,11 @@
 module Tied
 import Checking
 import Claims
-import Elses
+import Opens
 import Pir
 import Places
 import Records
+import Types
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -53,11 +54,20 @@ export positional fn at(c: &Checking.Checking, type: u32, nth: u32) -> Checking.
   )
 }
 
-/// Whether zeros are as all claims of [type] say, and no member that they name begins as anything else.
-export positional fn begins_right(c: &Checking.Checking, type: u32) -> bool {
-  if any(for part in c.members(type) where part.start != 0 { names(&c, type, c.text(part.name)) }) { return false }
-  for nth in 0..count(&c, type) { if at(&c, type, nth).gap > 0 { return false } }
-  return true
+/// Whether what a struct of the members [parts] begins with is not as its [claims] say, and whether zeros are not.
+export positional fn marks(c: &Checking.Checking, claims: [Checking.Claim], parts: [Types.Part]) -> Types.Marks {
+  var all: Types.Marks = .none
+  for one in claims {
+    if one.gap > 0 { all = all | .fails_zero }
+    if first(&c, parts, one.low) + one.gap > first(&c, parts, one.high) { all = all | .fails }
+  }
+  return all
+}
+
+// The number that [name] begins as in a struct of the members [parts], and zero where nothing is said.
+positional fn first(c: &Checking.Checking, parts: [Types.Part], name: Checking.Claimed) -> i128 {
+  let part = parts[name.of] else { return 0 }
+  return clamp(Records.leaf(&c, Records.started(&c, part.type, part.start), name.leaf).range.low)
 }
 
 /// Whether a claim of the struct [type] names its member [name].
@@ -74,10 +84,7 @@ export positional fn names(c: &Checking.Checking, type: u32, name: [u8]) -> bool
 // The number that [name] is in the value [whole] of a struct.
 positional fn number(c: &Checking.Checking, whole: Checking.Found, name: Checking.Claimed) -> Checking.Found {
   if name.of == nowhere { return c.number(.i64, 0, c.draft.here()) }
-  var nth = name.leaf
-  let all = c.members(whole.type)
-  for k in 0..min(length(all), name.of) { nth = sat(nth + Records.leaves(&c, all[k].type).count) }
-  return Records.leaf(&c, whole, nth)
+  return Records.leaf(&c, whole, leaf_of(&c, whole.type, name))
 }
 
 /// Proves what the struct says of the value [whole] that is made of it. Where an `else` is around, it is asked.
@@ -88,12 +95,80 @@ export positional fn prove(c: &Checking.Checking, whole: Checking.Found, node: u
     let a = number(&c, whole, one.low)
     let b = number(&c, whole, one.high)
     if a.gives != .nothing and b.gives != .nothing and Places.is_inside(&c, a, one.gap, b) { continue }
-    if not c.fails or a.kind != b.kind or one.gap < 0 or one.gap > 1 {
+    if not Claims.put(&c, a, one.gap, b) {
       c.stop(.what_a_struct_says_of_its_members, node)
       return
     }
-    Elses.compare(&c, if one.gap == 0 then .at_most else .less, a, b)
   }
+}
+
+/// Has it known what a struct says of its member that lies at [place] beside the others. Nothing is read for that: what
+/// the others hold is a number that whoever reads them later finds again.
+export positional fn meet(c: &Checking.Checking, place: Checking.Found) {
+  let own = c.besides.get(sat(place.beside - 1)) else { return }
+  if Opens.is_open(&c, own.type) or not c.goes_on() { return }
+  let whole = around(&c, place, own)
+  for nth in 0..count(&c, own.type) {
+    let one = at(&c, own.type, nth)
+    Claims.tie(&c, held(&c, whole, one.low), one.gap, held(&c, whole, one.high), nowhere)
+  }
+}
+
+/// Proves that what a struct says holds after [found] is written to its member that lies at [place], as it does before.
+export positional fn keep(c: &Checking.Checking, place: Checking.Found, found: Checking.Found, node: u32) {
+  let own = c.besides.get(sat(place.beside - 1)) else { return }
+  if Opens.is_open(&c, own.type) { c.stop(.where_clauses, node) }
+  if not c.goes_on() { return }
+  meet(&c, place)
+  let whole = around(&c, place, own)
+  // The numbers that are written stand behind each other in those of the struct.
+  var first: u32 = 0
+  while (c.ways.get(first) else Checking.Way(offset = place.offset)).offset < place.offset bound Views.most {
+    wrap(first += 1)
+  }
+  let end = sat(first + Records.leaves(&c, place.type).count)
+  for nth in 0..count(&c, own.type) {
+    let one = at(&c, own.type, nth)
+    let sides = stack([Checking.Found; 2])
+    for k in 0..2 {
+      let name = if k == 0 then one.low else one.high
+      let leaf = if name.of == nowhere then nowhere else leaf_of(&c, own.type, name)
+      sides[k] = if leaf >= first and leaf < end then Records.leaf(&c, found, leaf - first) else held(&c, whole, name)
+    }
+    if not Places.is_inside(&c, sides[0], one.gap, sides[1]) {
+      c.stop(.what_a_struct_says_of_its_members, node)
+      return
+    }
+  }
+}
+
+// The struct around [place], which stands in it as [own] says. [Checking.Checking.ways] says then where its numbers lie.
+positional fn around(c: &Checking.Checking, place: Checking.Found, own: Checking.Beside) -> Checking.Found {
+  var whole = place
+  whole.type = own.type
+  whole.offset = sat(place.offset - own.offset)
+  whole.beside = 0
+  Places.offsets(&c, whole)
+  return whole
+}
+
+// The number that [name] is in the struct that lies at [whole], as [around] gives it.
+positional fn held(c: &Checking.Checking, whole: Checking.Found, name: Checking.Claimed) -> Checking.Found {
+  if name.of == nowhere { return c.number(.i64, 0, c.draft.here()) }
+  let nth = leaf_of(&c, whole.type, name)
+  let own = c.numbers.get(wrap(Records.leaves(&c, whole.type).at + nth)) else Checking.Said()
+  var place = whole
+  place.type = own.type
+  place.offset = (c.ways.get(nth) else Checking.Way()).offset
+  return Places.unread(&c, place, own)
+}
+
+// Which of the numbers of the struct [type] the name [name] is.
+positional fn leaf_of(c: &Checking.Checking, type: u32, name: Checking.Claimed) -> u32 {
+  var nth = name.leaf
+  let all = c.members(type)
+  for k in 0..min(length(all), name.of) { nth = sat(nth + Records.leaves(&c, all[k].type).count) }
+  return nth
 }
 
 /// Has it known of the value [whole] what its struct says.

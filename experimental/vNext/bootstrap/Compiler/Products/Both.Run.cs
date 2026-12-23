@@ -90,9 +90,18 @@ static partial class Both {
     /// whether it is the same machine code, gives the same for the same inputs, is only called by tests, or by none.
     /// </summary>
     public static bool Run(string home, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
-        if (Checked(home, asked, shelf, say) is not { } programs) return false;
+        if (Checked(home, asked, shelf, say, alone: true) is not { } programs) return false;
         var kept = Kept(home);
         var good = true;
+        // Each file that no program of the checkout has, such as a case, is one of its own.
+        var alone = Alone(home, Paths(home, asked)).AsParallel().AsOrdered().Select(file => {
+            Source[] sources = [.. Files.Find([file]).Select(f => Files.Read(home, f))];
+            using var tree = Front.Parse(sources.First(s => s.Path == Path.GetRelativePath(home, file).Replace('\\', '/')), new Diagnostics());
+            return new Compared(sources, new Session { Uncoded = true }.Check(sources), [.. tree.Root.All(SyntaxKind.Module).Select(m => Checker.NameOf(m, 1)!)]);
+        }).ToArray();
+        foreach (var one in alone.Where(p => !p.Made.Succeeded)) say($"not run, since C# refuses it: {string.Join(", ", one.Ours)}");
+        programs.AddRange(alone.Where(p => p.Made.Succeeded));
+        var all = new List<(string Function, bool Test, Judged How, string Said)>();
         foreach (var p in programs) {
             string[] names = [.. p.Ours.Order(StringComparer.Ordinal)];
             var plain = names.AsParallel().AsOrdered().Select(n => new Planting.Made(p.Made, n)).ToArray();
@@ -144,20 +153,21 @@ static partial class Both {
                 good &= same;
                 if (same) rows = [.. rows.Select(r => r.How is Judged.Unreached && ran.Contains(r.Function) ? r with { How = Judged.Compiler } : r)];
             }
-            foreach (var r in rows.Where(r => r.How == Judged.Wrong).OrderBy(r => r.Function, StringComparer.Ordinal)) {
-                good = false;
-                say($"DIFFERS {r.Function}: {r.Said}");
-            }
-            foreach (var test in (bool[])[false, true]) {
-                var some = rows.Where(r => r.Test == test).OrderBy(r => r.Function, StringComparer.Ordinal).ToArray();
-                say($"{some.Length} {(test ? "tests" : "functions")} are other than in C# after the first pass:");
-                foreach (var (how, what) in new[] {
-                    (Judged.Code, "are the same machine code in the end"), (Judged.Inputs, "give the same for the same inputs"),
-                    (Judged.Tests, test ? "pass, and fail where C# has them fail" : "are only called by tests, and take or give what cannot be drawn"), (Judged.Compiler, "run in the compiler, which does the same with them"), (Judged.Unreached, test ? "were not judged" : "are not known to run anywhere"), (Judged.Wrong, "do something else"),
-                }) {
-                    var these = some.Where(r => r.How == how).ToArray();
-                    if (these.Length > 0) say($"  {these.Length} {what}: {string.Join(", ", these.Select(r => $"{r.Function}{(kept.Contains(r.Function) ? "*" : "")}{(r.Said.Length > 0 && how != Judged.Wrong ? $" ({r.Said})" : "")}"))}");
-                }
+            all.AddRange(rows);
+        }
+        foreach (var r in all.Where(r => r.How == Judged.Wrong).OrderBy(r => r.Function, StringComparer.Ordinal)) {
+            good = false;
+            say($"DIFFERS {r.Function}: {r.Said}");
+        }
+        foreach (var test in (bool[])[false, true]) {
+            var some = all.Where(r => r.Test == test).OrderBy(r => r.Function, StringComparer.Ordinal).ToArray();
+            say($"{some.Length} {(test ? "tests" : "functions")} are other than in C# after the first pass:");
+            foreach (var (how, what) in new[] {
+                (Judged.Code, "are the same machine code in the end"), (Judged.Inputs, "give the same for the same inputs"),
+                (Judged.Tests, test ? "pass, and fail where C# has them fail" : "are only called by tests, and take or give what cannot be drawn"), (Judged.Compiler, "run in the compiler, which does the same with them"), (Judged.Unreached, test ? "were not judged" : "are not known to run anywhere"), (Judged.Wrong, "do something else"),
+            }) {
+                var these = some.Where(r => r.How == how).ToArray();
+                if (these.Length > 0) say($"  {these.Length} {what}: {string.Join(", ", these.Select(r => $"{r.Function}{(kept.Contains(r.Function) ? "*" : "")}{(r.Said.Length > 0 && how != Judged.Wrong ? $" ({r.Said})" : "")}"))}");
             }
         }
         // The process that plays a world gets the seed on trial from this one, and by that compiles what the checker in Puck gives.

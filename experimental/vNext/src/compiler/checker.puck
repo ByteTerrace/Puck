@@ -628,6 +628,13 @@ positional fn run(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited
     let functions = c.module.functions.count
     if Workings.open(&c, &w, &job) {
       function(&c, count, &to)
+      // A table may fail on just one turn. Its parameters disappear when this temporary function is dropped.
+      if job.is_apart and c.why == .fault {
+        c.forget(meanings)
+        let first = c.retell()
+        function(&c, count, &to)
+        c.told_at(first)
+      }
       c.forget(meanings)
       c.functions.count = min(c.functions.count, count)
       c.function = nowhere
@@ -967,6 +974,7 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.widens.count = 0
   c.named.count = 0
   c.calling.count = 0
+  c.besides.count = 0
   c.bares.count = 0
   c.homes.count = 0
   c.stirs.count = 0
