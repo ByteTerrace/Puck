@@ -2,5 +2,5 @@
 module Typeless
 const count = tzcnt(u64(4096))
 fn low() -> u32 {
-  return wrap(count) // says T039 "requires a concrete integer type"
+  return wrap(count)  // says T039 "requires a concrete integer type"
 }
