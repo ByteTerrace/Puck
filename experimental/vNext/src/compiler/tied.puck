@@ -176,7 +176,9 @@ export positional fn keep(c: &Checking.Checking, place: Checking.Found, lane: u3
   if not c.goes_on() { return }
   meet(&c, place)
   let whole = around(&c, place, own)
-  // The numbers that are written stand behind each other in those of the struct.
+  // The numbers that are written stand behind each other in those of a member. The struct can hold arrays beside that.
+  let nth_of = member_at(&c, own.type, own.offset)
+  Places.offsets(&c, member_of(&c, whole, nth_of))
   var first: u32 = 0
   while (c.ways.get(first) else Checking.Way(offset = place.offset)).offset < place.offset bound Views.most {
     wrap(first += 1)
@@ -190,9 +192,9 @@ export positional fn keep(c: &Checking.Checking, place: Checking.Found, lane: u3
     for k in 0..Checking.most_claimed {
       let name = Checking.claimed(one, k)
       if name.times == 0 { continue }
-      let leaf = leaf_of(&c, own.type, name)
+      let leaf = name.leaf
       // A claim counts lanes from one. A write to one lane leaves all the others as they were.
-      if leaf < first or leaf >= end or (lane != nowhere and name.lane != lane + 1) { continue }
+      if name.of != nth_of or leaf < first or leaf >= end or (lane != nowhere and name.lane != lane + 1) { continue }
       let value = Records.leaf(&c, found, leaf - first)
       is_changed = true
       values[k] = if lane != nowhere or name.lane == 0 then value else Lanes.told(&c, value, name.lane - 1)
@@ -204,18 +206,33 @@ export positional fn keep(c: &Checking.Checking, place: Checking.Found, lane: u3
   }
 }
 
-// The struct around [place], which stands in it as [own] says. [Checking.Checking.ways] says then where its numbers lie.
+// The struct around [place], which stands in it as [own] says.
 positional fn around(c: &Checking.Checking, place: Checking.Found, own: Checking.Beside) -> Checking.Found {
   var whole = place
   whole.type = own.type
   whole.offset = sat(place.offset - own.offset)
   whole.beside = 0
-  Places.offsets(&c, whole)
   return whole
 }
 
-/// Puts what the names of [one] are in the struct that lies at [whole], in [values], once [Places.offsets] has said
-/// where its numbers lie.
+// Which member of the struct [type] lies at [offset] in it.
+positional fn member_at(c: &Checking.Checking, type: u32, offset: u32) -> u32 {
+  let all = c.members(type)
+  var at: u32 = 0
+  for k in 0..length(all) {
+    at = Places.aligned(&c, at, all[k].type)
+    if offset >= at and offset - at < c.row(all[k].type).bytes { return wrap(u32(k)) }
+    at = sat(at + c.row(all[k].type).bytes)
+  }
+  return nowhere
+}
+
+// The member at [nth] of the struct that lies at [whole].
+positional fn member_of(c: &Checking.Checking, whole: Checking.Found, nth: u32) -> Checking.Found {
+  return Places.member(&c, whole, c.text((c.members(whole.type)[nth] else Types.Part()).name))
+}
+
+/// Puts what the names of [one] are in the struct that lies at [whole], in [values].
 export positional fn hold(
   c: &Checking.Checking,
   whole: Checking.Found,
@@ -230,11 +247,11 @@ export positional fn hold(
 }
 
 positional fn held(c: &Checking.Checking, whole: Checking.Found, name: Checking.Claimed) -> Checking.Found {
-  let nth = leaf_of(&c, whole.type, name)
-  let own = c.numbers.get(wrap(Records.leaves(&c, whole.type).at + nth)) else Checking.Said()
-  var place = whole
+  var place = member_of(&c, whole, name.of)
+  let own = c.numbers.get(wrap(Records.leaves(&c, place.type).at + name.leaf)) else Checking.Said()
+  Places.offsets(&c, place)
   place.type = own.type
-  place.offset = (c.ways.get(nth) else Checking.Way()).offset
+  place.offset = (c.ways.get(name.leaf) else Checking.Way()).offset
   if name.lane != 0 {
     let scalar = Lanes.of_one(&c, own.type)
     place.offset = sat(place.offset + sat((name.lane - 1) * scalar.kind.bytes()))
