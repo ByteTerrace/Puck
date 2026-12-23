@@ -42,7 +42,20 @@ positional fn praise(told: Tried.Told) {
       count_of(told.whole, "of them", "of them")
     }
   }
-  Shell.say(".\n")
+  Shell.say(".")
+  let all = sat(told.examples + told.properties)
+  if told.coded == 0 {
+    Shell.say(" They ran in the interpreter alone.\n")
+    return
+  }
+  if told.coded >= all {
+    Shell.say(" All ran in the interpreter and")
+  } else {
+    Shell.say(" ")
+    count_of(told.coded, "of them ran", "of them ran")
+    Shell.say(" not only in the interpreter but")
+  }
+  Shell.say(if told.upper then " as machine code for ISA 1 and ISA 2.\n" else " as machine code for ISA 1.\n")
 }
 
 /// Does the command with the words behind its name. Returns the exit code.

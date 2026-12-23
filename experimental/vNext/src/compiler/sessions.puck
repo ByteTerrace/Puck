@@ -28,6 +28,7 @@ import Said
 import Sorts
 import Supplied
 import Texts
+import TrialCode
 import Tried
 import Types
 import Unused
@@ -100,6 +101,8 @@ export struct Session {
   made: Edited.Written
   merge: Merged.Merge
   trial: Edited.Room                    /// What the blocks of a module work in while they are tried.
+  host: TrialCode.Host                  /// What runs them as machine code, or nothing for the interpreter alone.
+  coded: TrialCode.Code                 /// Their machine code.
 }
 
 /// Opens [s] with memory from [by]. Returns `false` if the system gives none.
@@ -932,7 +935,8 @@ export positional fn test(s: &Session, at: u32, to: &Tried.Told) -> bool {
   let failures = stack(Lists.List(Tried.Failure))
   s.trial.arena.reset(0)
   s.trial.full = false
-  Tried.run(&c, &s.merge.to, &s.trial, &failures, &to)
+  TrialCode.clear(&s.coded)
+  if not Tried.run(&c, &s.merge.to, &s.trial, s.host, &s.coded, &s.by, &failures, &to) { return false }
   for x in failures.used() {
     let text = if x.note == "" then failed_bare else if x.is_property then failed_property else failed_example
     s.say(source = one.source, code = .X004, start = x.start, end = x.end, text = text, first = x.note, second = "")

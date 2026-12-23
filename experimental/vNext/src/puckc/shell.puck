@@ -14,9 +14,9 @@ import Views
 /// The longest path that a command takes.
 export const longest: u64 = 1000
 
-// The stack of the thread that a command runs on. The checker walks 200 expressions deep and again for the constants
-// in them.
-const stack_bytes: u64 = 256 << 20
+/// The stack of the thread that a command runs on. The checker walks 200 expressions deep and again for the constants
+/// in them.
+export const stack_bytes: u64 = 256 << 20
 
 /// A path. Views of views can live in no struct of their own.
 export struct Path { text: [u8] = "" }
