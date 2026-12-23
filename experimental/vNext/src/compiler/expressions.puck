@@ -235,9 +235,9 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   if what.means == .constant {
     let table = table(&c, node)
     if table != 0 {
-      let is_view = want.type == 0 or c.row(want.type).is.form == .view
-      return if c.function != nowhere and is_view then Tables.shown(&c, table)
-          else never(&c, .table_where_a_value_stands, node)
+      let is_asked = c.row(want.type).is.form == .view
+      let is_view = if c.function == nowhere then is_asked and Tables.is_text(&c, table) else is_asked or want.type == 0
+      return if is_view then Tables.shown(&c, table) else never(&c, .table_where_a_value_stands, node)
     }
     var found = constant(&c, what.at)
     found.after = after
@@ -472,23 +472,7 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
     c.stop(.as_many_elements_as_the_table_has, value)
     return 0
   }
-  let leaves = Records.leaves(&c, of.type)
-  let lanes = Tables.width(&c, leaves)
-  if lanes > leaves.count {
-    if c.row(of.type).traits & .holds_view != .none { c.stop(.vector_table, value) return 0 }
-    let values: &[u128] = c.kept.zeros(u64(many) * lanes)
-    var at = first
-    for nth in 0..many {
-      let from = c.parts.count
-      let one = fitted(&c, at, of)
-      if not c.goes_on() { return 0 }
-      if not Tables.row(&c, values, nth, lanes, one) { c.stop(.vector_table, at) return 0 }
-      c.parts.count = min(c.parts.count, from)
-      at = c.after(value, at)
-    }
-    return Tables.add(&c, it.name, of.type, many, values, "")
-  }
-  let values: &[u128] = c.kept.zeros(u64(many) * leaves.count)
+  let values: &[u128] = c.kept.zeros(u64(many) * Records.widths(&c, Records.leaves(&c, of.type)))
   if is_text {
     for k in 0..min(length(values), length(text)) { values[k] = text[k] }
     return Tables.add(&c, it.name, of.type, many, values, "")
@@ -498,7 +482,7 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
     let from = c.parts.count
     let one = fitted(&c, at, of)
     if not c.goes_on() { return 0 }
-    if not Tables.put(&c, values, nth, one) {
+    if not Tables.put(&c, values, nth, of.type, one) {
       c.stop(.worked_out_constants, at)
       return 0
     }
@@ -1676,10 +1660,25 @@ positional fn disturbs(c: &Checking.Checking, node: u32) -> bool {
   for at in node..max(node, end) {
     if c.kind(at) != .Invoke { continue }
     let does = c.built_in(at).does
-    if does == .query or does == .share or does == .swap_if { return true }
+    if does == .query and (c.built_in(at).way != .sum or not is_lone_sum(&c, at)) { return true }
+    if does == .share or does == .swap_if { return true }
     if does == .nothing and filled_with(&c, at) == nowhere { return true }
   }
   return false
+}
+
+// Whether the call [node] of `sum` works nothing out in front of its lanes, so that each lane that asks has its own.
+positional fn is_lone_sum(c: &Checking.Checking, node: u32) -> bool {
+  if c.count(c.part(node, 1)) != 1 { return false }
+  let end = c.tree.node(node).next
+  let first: u32 = sat(node + 1)
+  for at in first..max(first, end) {
+    if c.kind(at) == .Conditional { return false }
+    if c.kind(at) != .Invoke or c.built_in(at).way == .sum or filled_with(&c, at) != nowhere { continue }
+    // Whether a conversion is one of lanes is only known from what it takes.
+    if c.built_in(at).does == .convert or not is_by_lanes(&c, at) { return false }
+  }
+  return true
 }
 
 // What the call [node] puts into each lane, if that is a number or a name, or [nowhere].
@@ -1688,7 +1687,8 @@ positional fn filled_with(c: &Checking.Checking, node: u32) -> u32 {
   let text = c.word(c.part(node, 0), 0)
   if c.called(c.name(text)).means != .nothing or Versions.vector(&c, text).lanes <= 1 { return nowhere }
   let of = ungrouped(&c, argument(&c, node, 0))
-  return if c.kind(of) == .Number or c.kind(of) == .Name then of else nowhere
+  let is_less = c.kind(of) == .Unary and c.word(of, 0) == "-" and c.kind(ungrouped(&c, c.part(of, 0))) == .Number
+  return if is_less or c.kind(of) == .Number or c.kind(of) == .Name then of else nowhere
 }
 
 // Whether nothing in the comparison [node] has to be worked out in front of its lanes.
@@ -1757,6 +1757,8 @@ positional fn nested_front(
     for k in 0..c.count(c.part(node, 1)) { in_front(&c, argument(&c, node, k), disturbed) }
     return true
   }
+  // A sum of lanes is made of operators as well, so each lane has its own.
+  if kind == .Invoke and c.built_in(node).way == .sum and is_lone_sum(&c, node) { return true }
   let is_number = kind == .Name and c.meant(node).means == .constant
   let lies = (kind == .Name or kind == .Select or kind == .Element) and not disturbed
   if is_number or lies or (kind == .Invoke and filled_with(&c, node) != nowhere) { return true }
@@ -1795,6 +1797,8 @@ positional fn widens(c: &Checking.Checking, node: u32) -> bool {
 // What [node] gives for the lane [Checking.Checking.lane], if it is no operator.
 positional fn lane_of(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   let lane = c.lane
+  let lanes = c.lanes
+  let kind_of = c.lane_kind
   let nth: u32 = sat(lane - 1)
   for one in c.steady.used() { if one.node == node { return Lanes.lane(&c, one.found, nth) } }
   let kind = c.kind(node)
@@ -1804,7 +1808,8 @@ positional fn lane_of(c: &Checking.Checking, node: u32, want: Checking.Want) -> 
     return fitted(&c, c.part(node, nth), of)
   }
   let fills = if kind == .Invoke then filled_with(&c, node) else nowhere
-  if fills != nowhere { return fitted(&c, fills, of) }
+  // The type is written there, so that what it rounds is lost, unlike in a vector of bare numbers.
+  if fills != nowhere { return rounded(fitted(&c, fills, of)) }
   c.lane = 0
   var own = want
   own.several = true
@@ -1826,6 +1831,8 @@ positional fn lane_of(c: &Checking.Checking, node: u32, want: Checking.Want) -> 
     found = Lanes.lane(&c, found, nth)
   }
   c.lane = lane
+  c.lanes = lanes
+  c.lane_kind = kind_of
   return found
 }
 
@@ -4823,7 +4830,7 @@ positional fn passed(c: &Checking.Checking, node: u32, to: Checking.Said) -> Che
   var at = c.first(node)
   for nth in 0..count {
     if not is_known { break }
-    is_known = Tables.put(&c, values, nth, element_passed(&c, at, of))
+    is_known = Tables.put(&c, values, nth, of.type, element_passed(&c, at, of))
     if not c.goes_on() { return Checking.Found() }
     at = c.after(node, at)
   }
