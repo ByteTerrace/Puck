@@ -3066,7 +3066,10 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query, type: u32) -> Che
     let ask = condition(&c, c.part(picks, 0))
     Queries.choose(&c, &q, ask)
   }
-  if q.way == .first { return Queries.close_first(&c, &q, first_one(&c, &q, value, type)) }
+  if q.way == .first {
+    let one = first_one(&c, &q, value, type)
+    return Queries.close_first(&c, &q, one, value == nowhere and one.kind.is_integer())
+  }
   let is_bool = q.way == .any or q.way == .all
   if q.way == .count or is_bool { Queries.begin(&c, &q, if is_bool then .bool else .u32) }
   var one = Checking.Found()

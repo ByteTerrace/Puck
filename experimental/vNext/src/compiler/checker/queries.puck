@@ -413,8 +413,13 @@ export positional fn close(
 }
 
 /// Ends the turn of a `first` that `where` picks, which gives [one], and the loop, which ends there. Returns the `T?`
-/// that it comes to.
-export positional fn close_first(c: &Checking.Checking, q: &Query, one: Checking.Found) -> Checking.Found {
+/// that it comes to. If it [counts], [one] is what the loop counts, in the type of its place.
+export positional fn close_first(
+  c: &Checking.Checking,
+  q: &Query,
+  one: Checking.Found,
+  counts: bool,
+) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
   let bottom = c.args.count
   let type = Optionals.type_of(&c, one.type)
@@ -452,7 +457,7 @@ export positional fn close_first(c: &Checking.Checking, q: &Query, one: Checking
     c.draft.set_range(c.args.get(wrap(q.inside.at + nth)) else nowhere, range)
   }
   let _ = c.learned.leave(&c.draft, q.before)
-  if one.gives == .value and one.value == q.one.value and q.walks.of == 0 and q.people.at.type == 0 {
+  if one.gives == .value and (counts or one.value == q.one.value) and q.walks.of == 0 and q.people.at.type == 0 {
     learn_counter(&c, &q, c.args.get(answer.at) else nowhere, c.args.get(wrap(answer.at + 1)) else nowhere)
   }
   let made = Records.given(&c, Checking.Said(type = type), results, c.draft.here())

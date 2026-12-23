@@ -98,7 +98,9 @@ example {
 }
 
 // What it gives goes to the type of its place, as what a `return` gives does.
-fn place_of(x: [u8], byte: u8) -> u32? { return first(for i in 0..length(x) where x[i] == byte) }
+fn place_of(x: [u8], byte: u8) -> u32? where result < length(x) {
+  return first(for i in 0..length(x) where x[i] == byte)
+}
 fn small(x: [u32]) -> u8? { return first(for y in x where y < 9) }
 fn five(x: [u8]) -> u8? { return first(for y in x where y < 9 { 5 }) }
 fn from(x: [u8], byte: u8) -> [u8] { return first(for k in 0..length(x) where x[k] == byte { x[k..] }) else x }
