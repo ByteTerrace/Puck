@@ -932,6 +932,8 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
     asked.kind = .none
     asked.type = 0
   }
+  let is_bare = is_untyped(&c, left)
+  if op == .multiply and not is_bare and not is_untyped(&c, right) { asked.is_aside = true }
   let from = c.draft.here()
   let one = if_there(&c, expression(&c, left, facing(&c, asked, own, left, right)))
   if Addresses.is_one(&c, one) and (op == .add or op == .subtract) {
@@ -940,6 +942,7 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   }
   var other = beside(&c, asked, one)
   other.is_factor = are_typed
+  if op != .multiply and not is_bare { other.is_aside = false }
   let two = if_there(&c, expression(&c, right, other))
   // What needs no variable is worked out behind all that the other operand has one for.
   if c.fails and one.gives == .value and one.ease == .always { c.draft.lower(from, one.value) }
@@ -1060,7 +1063,7 @@ export positional fn arrived(c: &Checking.Checking, node: u32) -> Checking.Found
 }
 
 positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32, node: u32) -> Checking.Found {
-  var want = Checking.Want(exact = true, is_sum = true, several = op == .equal or op == .unequal)
+  var want = Checking.Want(exact = true, is_sum = true, is_aside = true, several = op == .equal or op == .unequal)
   let optional = max(kept_type(&c, left), kept_type(&c, right))
   if optional != 0 {
     if not want.several { return never(&c, .values_that_have_an_order, node) }
@@ -1623,6 +1626,7 @@ export positional fn by_data(c: &Checking.Checking, of: Checking.Found, counts: 
       let end = c.plans.ends.get(maker.number) else { return true }
       if end.op == .equal or end.op == .unequal { continue } else { return true }
     }
+    if known.ask == 0 and (maker.op == .equal or maker.op == .unequal) and is_real(&c, value) { continue }
     let ask = c.learned.asks.get(known.ask) else { return true }
     if known.ask == 0 { return true }
     let is_joined = ask.op == .bits_and or ask.op == .bits_or or ask.op == .complement
@@ -1639,6 +1643,12 @@ export positional fn by_data(c: &Checking.Checking, of: Checking.Found, counts: 
     }
   }
   return false
+}
+
+// Whether [value] compares two numbers with a floating point, of which nothing is learned.
+positional fn is_real(c: &Checking.Checking, value: u32) -> bool {
+  let code = &c.draft.code
+  return code.type(code.read_at(code.maker(value), 0)).kind.is_float()
 }
 
 positional fn takes_bits(c: &Checking.Checking, value: u32) -> bool {
@@ -1728,11 +1738,10 @@ positional fn lanes_hold(c: &Checking.Checking, node: u32, every: bool, start: C
   if not compares(op) { return never(&c, .conditions_of_another_kind, node) }
   let left = c.part(node, 0)
   let right = c.part(node, 1)
-  spread(&c, left, right, Checking.Want(exact = true, several = true))
+  spread(&c, left, right, Checking.Want(exact = true, is_aside = true, several = true))
   if not c.goes_on() { return Checking.Found() }
   let lanes = c.lanes
   let kind = c.lane_kind
-  if kind.is_float() { return never(&c, .floats, node) }
   let kept = c.steady.count
   let late = disturbs(&c, right)
   in_front(&c, left, late or disturbs(&c, left))
@@ -1758,7 +1767,7 @@ positional fn lanes_hold(c: &Checking.Checking, node: u32, every: bool, start: C
   }
   all = behind_front(&c, all, kept)
   if not c.goes_on() { return Checking.Found() }
-  if lanes > 1 {
+  if lanes > 1 and not kind.is_float() {
     Lanewise.tell(&c, op, all, whole_of(&c, left), whole_of(&c, right), every)
     if kind.is_fixed() {
       tell_apart(&c, op, all, left, right, every)
@@ -1789,7 +1798,7 @@ positional fn lane_holds(
   right: u32,
   node: u32,
 ) -> Checking.Found {
-  let want = Checking.Want(exact = true, is_sum = true)
+  let want = Checking.Want(exact = true, is_sum = true, is_aside = true)
   c.lane = sat(nth + 1)
   let found = beside_it(&c, op, expression(&c, left, want), right, want, node)
   c.lane = 0
@@ -2106,7 +2115,10 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   if c.is_query(node) { return query(&c, c.built_in(node), argument(&c, node, 0), node) }
   let text = c.word(callee, 0)
   let what = if is_name then c.called(c.name(text)) else c.meant(callee)
-  if what.means == .function { return call(&c, what.at, nowhere, want, node) }
+  if what.means == .function {
+    let version = floated(&c, what.at, nowhere, want, node)
+    return if c.goes_on() then call(&c, version, nowhere, want, node) else Checking.Found()
+  }
   if what.means == .several {
     let version = chosen(&c, what.at, nowhere, want, node)
     return if version == nowhere then Checking.Found() else call(&c, version, nowhere, want, node)
@@ -3420,6 +3432,7 @@ positional fn led(c: &Checking.Checking, callee: u32, want: Checking.Want, node:
   if what.means == .later { return never(&c, what.why, node) }
   var at = what.at
   if what.means == .several { at = chosen(&c, what.at, x, want, node) }
+  if what.means == .function { at = floated(&c, at, x, want, node) }
   if not c.goes_on() { return Checking.Found() }
   let to = c.functions.get(at) else Checking.Function(outside = "")
   let takes = (c.params.get(to.params.at) else Checking.Param()).type.type
@@ -3543,6 +3556,51 @@ positional fn chosen(c: &Checking.Checking, of: u32, x: u32, want: Checking.Want
   for nth in 0..count { if (parts >> nth) & 1 != 0 { Versions.divide(&c, &by, nth) } }
   if not is_unsaid { Versions.settle(&c, &by, want.type != 0) }
   return Versions.done(&c, by, node)
+}
+
+// Which one the call [node] calls of the function [at] and the second one of its name, which is for `float32`. [x]
+// stands before the point. The arguments say it whose types the two do not share, and in a shader or without such a type
+// also the place of the call.
+positional fn floated(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, node: u32) -> u32 {
+  let one = c.functions.get(at) else { return at }
+  let twin = c.functions.get(one.twin) else { return at }
+  let own = c.functions.get(c.function) else { return at }
+  let all = c.part(node, 1)
+  let led: u32 = if x == nowhere then 0 else 1
+  let count = sat(c.count(all) + led)
+  if count != one.params.count or count != twin.params.count { return at }
+  let says = want.type != 0 and not want.is_aside
+  let wanted: Kinds.Kind = if says then c.row(want.type).is.kind else .none
+  var has_fixed = false
+  var has_floats = false
+  var is_unsaid = false
+  for nth in 0..count {
+    let first = (c.params.get(wrap(one.params.at + nth)) else Checking.Param()).type.type
+    let second = (c.params.get(wrap(twin.params.at + nth)) else Checking.Param()).type.type
+    if c.row(first).same == c.row(second).same { continue }
+    let arg = if nth < led then nowhere else Orders.arg_for(&c, one.params, led, all, nth)
+    let value = if nth < led then x else c.part(if arg == nowhere then c.part(all, sat(nth - led)) else arg, 0)
+    let type = if is_untyped(&c, value) or waiting(&c, value) then 0 else probed(&c, value)
+    if not c.goes_on() { return at }
+    let kind = c.row(type).is.kind
+    if type == 0 { is_unsaid = true }
+    if kind.is_fixed() { has_fixed = true }
+    if kind.is_float() { has_floats = true }
+  }
+  var is_second = has_floats
+  if not is_second and own.stage != .none {
+    is_second = not has_fixed and not wanted.is_fixed()
+  } else if not is_second and is_unsaid and not has_fixed and not Versions.is_exact(&c) {
+    if not says {
+      c.stop(.call_that_says_which_types_it_means, node)
+      return at
+    }
+    is_second = wanted.is_float()
+  }
+  if not is_second { return at }
+  let what = c.meaning(twin.name)
+  if what.means == .later { c.stop(what.why, node) }
+  return one.twin
 }
 
 // Whether a number with a point stands in [node].

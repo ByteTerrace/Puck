@@ -9,6 +9,7 @@
 module Versions
 import Checking
 import Families
+import Handed
 import Kinds
 import Lanes
 import Leads
@@ -94,8 +95,83 @@ positional fn is_told(c: &Checking.Checking, node: u32, name: [u8]) -> bool {
 // The types that a `where` lists.
 struct Listed { kinds: [Kinds.Kind; 16] count: u32 = 0 }
 
-/// Declares the function [name] at [node] with a version for each type and number of lanes that it lists.
-export positional fn declare(c: &Checking.Checking, name: u32, node: u32, is_exported: bool, is_positional: bool) {
+// Whether a parameter of the function [node] says `float32`.
+positional fn floats(c: &Checking.Checking, node: u32) -> bool {
+  let takes = c.child(node, .Parameters)
+  if takes == nowhere { return false }
+  let own = c.tree.node(takes)
+  for k in own.first..max(own.first, own.end) {
+    let text = c.tree.tokens.text(k)
+    if text == "float32" or (length(text) == length("float32x4") and text[0..length("float32x")] == "float32x") {
+      return true
+    }
+  }
+  return false
+}
+
+// Whether the functions [one] and [other] have the same names for what they take.
+positional fn are_named_alike(c: &Checking.Checking, one: u32, other: u32) -> bool {
+  let a = c.child(one, .Parameters)
+  let b = c.child(other, .Parameters)
+  let count = if a == nowhere then 0 else c.count(a)
+  if (if b == nowhere then 0 else c.count(b)) != count { return false }
+  return not any(for k in 0..count { c.word(c.part(a, k), 0) != c.word(c.part(b, k), 0) })
+}
+
+/// Declares the function [name] at [node] if it is the second of its name, which has the numbers of shaders:
+///
+///     fn part(x: fixed64) -> fixed64 in 0..1 { return from_raw(raw(x) & greatest(u16)) }
+///     fn part(x: float32) -> float32 { return fract(x) }                  // This one is called `part'float`.
+///
+/// Returns whether it did.
+export positional fn second(
+  c: &Checking.Checking,
+  name: u32,
+  node: u32,
+  is_exported: bool,
+  is_positional: bool,
+) -> bool {
+  let what = c.meaning(name)
+  if (what.means != .function and what.means != .several) or not floats(&c, node) { return false }
+  if what.means == .several {
+    let many = c.severals.get(what.at) else { return false }
+    if many.has_floats or not is_one(&c, node) or floats(&c, many.node) { return false }
+    if not are_named_alike(&c, many.node, node) {
+      c.stop(.names_of_the_function_before, node)
+    }
+    declare(&c, name, node, is_exported, is_positional, what.at)
+    return true
+  }
+  let first = c.functions.get(what.at) else { return false }
+  if first.twin != nowhere or c.child(node, .Where) != nowhere or floats(&c, first.node) { return false }
+  if not are_named_alike(&c, first.node, node) {
+    c.stop(.names_of_the_function_before, node)
+  }
+  let own = Checking.Function(
+    name = Handed.joined(&c, c.names.text(name), Checking.floating, ""),
+    node = node,
+    is_exported = is_exported,
+    is_positional = is_positional,
+    effect = .gpu,
+    needs_gpu = true,
+    outside = "",
+  )
+  let at = c.kept.put(&c.functions, own)
+  c.mean(own.name, .function, at)
+  if let one = &c.functions.items[what.at] { one.twin = at }
+  return true
+}
+
+/// Declares the function [name] at [node] with a version for each type and number of lanes that it lists. They come
+/// behind those of the function [of] of [Checking.Checking.severals], if that is one.
+export positional fn declare(
+  c: &Checking.Checking,
+  name: u32,
+  node: u32,
+  is_exported: bool,
+  is_positional: bool,
+  of: u32,
+) {
   // Whoever calls it makes code of it, and a raw module shows none.
   if is_exported and c.is_raw { c.stop(.module_that_shows_its_code, node) }
   let all = stack(Listed)
@@ -153,9 +229,16 @@ export positional fn declare(c: &Checking.Checking, name: u32, node: u32, is_exp
     }
     part = c.after(node, part)
   }
-  if many.type == 0 { add(&all, .fixed64) }
+  // One without a type of its own only differs from its second body.
+  if many.type == 0 { add(&all, if of == nowhere then .fixed64 else .float32) }
   if not c.goes_on() { return }
-  many.versions = Pir.Span(at = c.versions.count)
+  let first = c.severals.get(of) else many
+  let start = c.versions.count
+  for k in 0..first.versions.count {
+    let it = c.versions.get(wrap(first.versions.at + k)) else { break }
+    if let own = &c.functions.items[it.function] { own.version = c.versions.count }
+    c.kept.push(&c.versions, it)
+  }
   for k in 0..min(all.count, 16) {
     for n in low..min(high, 4) + 1 {
       let it = Checking.Function(
@@ -164,16 +247,26 @@ export positional fn declare(c: &Checking.Checking, name: u32, node: u32, is_exp
         is_exported = is_exported,
         is_positional = is_positional,
         outside = "",
-        several = c.severals.count,
+        several = if of == nowhere then c.severals.count else of,
         version = c.versions.count,
       )
+      if of != nowhere and c.meaning(it.name).means != .nothing { c.stop(.versions_that_a_call_can_tell_apart, node) }
       let at = c.kept.put(&c.functions, it)
       c.mean(it.name, .function, at)
-      c.kept.push(&c.versions, Checking.Version(kind = all.kinds[k], lanes = n, function = at))
+      c.kept.push(
+        &c.versions,
+        Checking.Version(kind = all.kinds[k], lanes = n, function = at, type = many.type, span = many.lanes),
+      )
     }
   }
-  many.versions.count = sat(c.versions.count - many.versions.at)
-  c.mean(name, .several, c.kept.put(&c.severals, many))
+  let versions = Pir.Span(at = start, count = sat(c.versions.count - start))
+  if of == nowhere {
+    many.versions = versions
+    c.mean(name, .several, c.kept.put(&c.severals, many))
+  } else if let own = &c.severals.items[of] {
+    own.versions = versions
+    own.has_floats = true
+  }
 }
 
 positional fn add(to: &Listed, kind: Kinds.Kind) {
@@ -203,11 +296,10 @@ export positional fn again(c: &Checking.Checking, at: u32) {
   c.span = Checking.Span()
   let own = c.functions.get(at) else { return }
   if own.several == nowhere { return }
-  let many = c.severals.get(own.several) else { return }
   let it = c.versions.get(own.version) else { return }
   c.chosen = own.version
-  c.span = Checking.Span(name = many.lanes, lanes = it.lanes)
-  if many.type != 0 { c.mean(many.type, .kind, Kinds.number(it.kind)) }
+  c.span = Checking.Span(name = it.span, lanes = it.lanes)
+  if it.type != 0 { c.mean(it.type, .kind, Kinds.number(it.kind)) }
 }
 
 /// How many lanes [text] says behind the name of a type, such as `x3`, or in a version `xN`, or 0 if it says none.
@@ -420,8 +512,8 @@ export positional fn params(c: &Checking.Checking, of: u32) -> Pir.Span {
   return Pir.Span()
 }
 
-// Whether no `float32` can occur here: in what a world runs, in a test and in a constant.
-positional fn is_exact(c: &Checking.Checking) -> bool {
+/// Whether no `float32` can occur here: in what a world runs, in a test and in a constant.
+export positional fn is_exact(c: &Checking.Checking) -> bool {
   let own = c.functions.get(c.function) else { return true }
   let kind = c.kind(own.node)
   return c.test.sort == .example

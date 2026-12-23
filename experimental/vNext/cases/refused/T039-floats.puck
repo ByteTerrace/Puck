@@ -1,0 +1,35 @@
+/// Which of two functions a call means is said by its arguments, or by the place of what it gives.
+module Nowhere
+
+fn half(x: fixed64) -> fixed64 { return x * 0.5 }
+fn half(x: float32) -> float32 { return x * 0.5 }
+
+// says T039 placeholder
+fn f(x: float32) -> float32 { let y = half(x = 3) return x }
+
+/// The other factor does not say it.
+module Factor
+
+fn half(x: fixed64) -> fixed64 { return x * 0.5 }
+fn half(x: float32) -> float32 { return x * 0.5 }
+
+// says T039 placeholder
+fn f(x: float32) -> float32 { return x * half(x = 0.5) }
+
+/// Nor does the other side of a comparison.
+module Beside
+
+fn half(x: fixed64) -> fixed64 { return x * 0.5 }
+fn half(x: float32) -> float32 { return x * 0.5 }
+
+// says T039 placeholder
+fn f(x: float32) -> bool { return x > half(x = 0.5) }
+
+/// Of a sum it does, but not where that is a factor.
+module SumInAFactor
+
+fn half(x: fixed64) -> fixed64 { return x * 0.5 }
+fn half(x: float32) -> float32 { return x * 0.5 }
+
+// says T039 placeholder
+fn f(x: float32) -> float32 { return x * (half(x = 0.5) + x) }

@@ -46,6 +46,10 @@ export positional fn declare(c: &Checking.Checking, node: u32) {
       let _ = c.is_done(own.name, false)
     } else {
       own = Owner(node = at, name = c.name(named(&c, at)))
+      let what = c.called(own.name)
+      let first = c.functions.get(what.at) else Checking.Function(outside = "")
+      let second = c.functions.get(first.twin) else first
+      if what.means == .function and second.node == at { own.name = second.name }
     }
     at = c.after(node, at)
   }
