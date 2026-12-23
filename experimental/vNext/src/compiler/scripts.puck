@@ -25,16 +25,13 @@ import Types
 const nowhere: u32 = Pir.nowhere
 
 // Where the two members of the field lie in it.
-const due: u32 = 0
-const at: u32 = 8
+const due: u32 = Rows.due
+const at: u32 = Rows.stands
 
 /// The numbers of the first variants: a script that does not run, one that is started, and the first `wait`.
 export const idle: u32 = 0
 export const begins: u32 = 1
 export const first_wait: u32 = 2
-
-// What stands in place of the tick while a script runs, where the state can start over.
-const goes_now: u64 = 1
 
 // The input that says how many ticks a world has in a second, the most that it can say, and what holds without a world.
 const rate: [u8] = "'rate"
@@ -153,7 +150,11 @@ export positional fn selves(c: &Checking.Checking) {
       if (is_seen[by] else true) { continue }
       is_seen[by] = true else { continue }
       for one in c.sets.used() {
-        if one.by == by and one.script == k { TellEffects.self(&c, one.node, own, by) }
+        if one.by != by or one.script != k { continue }
+        // That of a member may start itself on another one. If that is the same after all, the mark of the run is gone,
+        // and its next `wait` writes nothing.
+        if own.comes and (by != own.function or not names(&c, one.node, own)) { continue }
+        TellEffects.self(&c, one.node, own, by)
       }
       for called in c.calls_of((c.functions.get(by) else Checking.Function(outside = "")).calls) {
         c.kept.push(&way, called)
@@ -161,6 +162,15 @@ export positional fn selves(c: &Checking.Checking) {
     }
     let _ = c.is_done(own.name, false)
   }
+}
+
+// Whether the call [node] starts or stops the script [own] of what that was given itself.
+positional fn names(c: &Checking.Checking, node: u32, own: Checking.Script) -> bool {
+  var root = c.first(node)
+  while c.kind(root) == .Select or c.kind(root) == .Element or c.kind(root) == .Group bound nowhere {
+    root = c.part(root, 0)
+  }
+  return c.kind(root) == .Name and c.word(root, 0) == c.word(own.led, 0)
 }
 
 /// Adds the input with the ticks of a second, if a script waits for seconds. It is a number like others.
@@ -392,14 +402,14 @@ export positional fn wakes(c: &Checking.Checking, there: Checking.Found, when: C
 /// Marks the script of the field [there] as the one that runs. No tick at which one goes on has this number while it
 /// runs.
 export positional fn mark(c: &Checking.Checking, there: Checking.Found) {
-  Places.write(&c, within(there, due, c.plain(.u64)), c.number(.u64, goes_now, c.draft.here()))
+  Places.write(&c, within(there, due, c.plain(.u64)), c.number(.u64, Rows.goes_now, c.draft.here()))
 }
 
 /// Whether the mark is still there.
 export positional fn is_marked(c: &Checking.Checking, there: Checking.Found) -> Checking.Found {
   let own = Places.read(&c, within(there, due, c.plain(.u64)), c.draft.here())
   let same = Operators.Made(op = .equal, range = Bounds.full(.bool))
-  return Operators.work(&c, same, own, c.number(.u64, goes_now, c.draft.here()))
+  return Operators.work(&c, same, own, c.number(.u64, Rows.goes_now, c.draft.here()))
 }
 
 /// Has the script of the field [there] begin with [held] when the scripts go on next, or stop.

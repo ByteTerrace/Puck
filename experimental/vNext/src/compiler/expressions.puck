@@ -2327,13 +2327,24 @@ positional fn begun(c: &Checking.Checking, script: u32, node: u32) -> Checking.F
   if own.is_exported and not c.is_test_run() { return TellNames.exported_script_call(&c, script, node) }
   if not starts and c.count(c.part(node, 1)) != 0 { return never(&c, .as_many_values_as_it_takes, node) }
   if not c.goes_on() { return held }
+  let from = c.checks.count
+  let nobody = c.nobody
+  c.nobody = c.has_rows and not c.fails and not c.tries
   let there = located_for(&c, script, Checking.Want(is_base = true))
+  c.nobody = nobody
   if there.gives != .place { in_copy(&c, script, own, starts, node) }
-  if own.of != 0 and c.has_rows { c.stop(.what_scripts_go_on_in, node) }
   if not c.goes_on() { return Checking.Found() }
   if starts or c.kind(script) == .Name { References.called(&c, References.last(&c, script), "", name) }
   Scripts.set(&c, there, starts, held)
+  if starts { Rows.started(&c, there.value, node) }
   c.kept.push(&c.sets, Checking.Set(by = c.function, script = Scripts.numbered(&c, name), node = node))
+  // Nothing is written where a member is gone.
+  if c.goes_on() and not c.fails and c.checks.count > from {
+    let _ = Elses.back(&c, from)
+    let nothing = Checking.Found(gives = .parts)
+    let _ = Gathers.gathered(&c, from, nothing, Checking.Found(), false, c.labels.t)
+    Places.wrote(&c, there)
+  }
   return Checking.Found()
 }
 
@@ -4246,8 +4257,13 @@ positional fn given_call(c: &Checking.Checking, callee: u32, node: u32) -> Check
   let made = Pir.rows(of = c.args.items, span = results) else c.args.items[0..0]
   let row = Pir.Step(op = .call, symbol = Handed.opening(&c, own.name, c.name(c.word(callee, 0))))
   let step = c.draft.code.append(row, reads, made, c.draft.region)
+  let found = if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, gives, made, step)
+  if c.has_rows {
+    var next = from
+    for one in takes { next = Rows.handed(&c, one.type, next, node) }
+  }
   c.args.count = min(c.args.count, from)
-  return if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, gives, made, step)
+  return found
 }
 
 // Works out the addresses among the arguments from [from] on, by steps from [first] on, behind what others of them
@@ -4503,7 +4519,13 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
     References.member(&c, References.last(&c, node), Tables.whole(&c, table).type.type, name)
     if Records.is_view(&c, own.type.type) { return element_of(&c, table, base, own, .direct) }
   }
+  let from = c.checks.count
+  let nobody = c.nobody
+  // Nobody has a script that runs.
+  let asks = c.has_rows and (name == "running" or name == "ticks_left") and not c.fails and not c.tries
+  if asks { c.nobody = Scripts.is_named(&c, base) }
   let found = located_for(&c, base, Checking.Want(several = true, is_base = true))
+  c.nobody = nobody
   References.member(&c, References.last(&c, node), found.type, name)
   if found.gives == .sampled { return SnapshotReads.taken(&c, SnapshotReads.inside(&c, found, node), node) }
   if Lanes.count(&c, found.type) > 1 { return lane(&c, found, Lanes.nth(name), node) }
@@ -4511,7 +4533,10 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
     return if name == "count" then Peopled.count(&c, found, node) else never(&c, .function_that_a_population_has, node)
   }
   if Scripts.is_any(&c, found.type) {
-    if found.gives == .place or found.gives == .parts { return Scripts.asked(&c, found, name, node) }
+    if found.gives == .place or found.gives == .parts {
+      let own = Scripts.asked(&c, found, name, node)
+      return if asks and c.checks.count > from then of_nobody(&c, from, own) else own
+    }
     return never(&c, .what_scripts_go_on_in, node)
   }
   if found.gives == .place {
@@ -4529,6 +4554,15 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   }
   if Tied.names(&c, found.type, name) { Tied.tell(&c, found) }
   return unscripted(&c, Records.part(&c, found, own), want, node)
+}
+
+// What [found] says of the script of a member, or zero if one of the checks from [from] on says that the member is gone.
+positional fn of_nobody(c: &Checking.Checking, from: u32, found: Checking.Found) -> Checking.Found {
+  if not c.goes_on() { return found }
+  var own = Operators.held(&c, found)
+  own.range = c.range(own).join(Bounds.exactly(0))
+  let _ = Elses.back(&c, from)
+  return Gathers.gathered(&c, from, own, Checking.Found(), false, c.name("kept")).value
 }
 
 // The place [found], which [node] names. Of a script nothing but a member of it, or a call, can be asked by now.
@@ -4946,12 +4980,17 @@ positional fn of_people(c: &Checking.Checking, node: u32, only: bool) -> Checkin
   let at = located(&c, c.part(node, 0))
   if not c.goes_on() { return at }
   if at.gives != .place { return never(&c, .populations, node) }
+  // A part of a name that is only sometimes worked out cannot say that nobody is meant.
+  let nobody = c.nobody
+  let kind = c.kind(c.part(node, 1))
+  if kind != .Name and kind != .Select and kind != .Element { c.nobody = false }
   let id = fitted(&c, c.part(node, 1), Records.said(&c, Peopled.names_of(&c, at.type)))
+  c.nobody = nobody
   if not c.goes_on() { return id }
   if only { return Peopled.has(&c, at, id, node) }
   c.asked = true
   // What is only tried is worked out again, and asked then.
-  if not c.fails and not c.tries { return TellTypes.may_be_gone(&c, node, false) }
+  if not c.fails and not c.tries and not c.nobody { return TellTypes.may_be_gone(&c, node, false) }
   return Peopled.found(&c, at, id, node)
 }
 
