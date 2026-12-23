@@ -30,6 +30,7 @@ import Numbers
 import Peopled
 import Pir
 import Places
+import Plays
 import Records
 import Reports
 import Scripts
@@ -164,6 +165,7 @@ positional fn writes(c: &Checking.Checking, local: u32, first: u32, end: u32, ho
     if kind == .Assign and Records.lies_with(&c, c.target(at), local) and not is_filled(&c, c.target(at)) {
       return true
     }
+    if local == c.ticks and Leads.is_tick(&c, at) { return true }
     if kind == .Handed { inner = max(inner, c.tree.node(at).next) }
     if at < inner { continue }
     if kind == .Discard and local == c.discarded { return true }
@@ -814,6 +816,8 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
   } else if (kind == .Call or kind == .Value) and Handed.is_end(&c, node) {
     let answer = Expressions.fitted(&c, c.part(node, 0), c.gives)
     if c.goes_on() { leave(&c, answer) }
+  } else if (kind == .Call or kind == .Value) and Plays.is_one(&c, c.part(node, 0)) {
+    Plays.call(&c, c.part(node, 0))
   } else if (kind == .Call or kind == .Value) and Peopled.change(&c, c.part(node, 0)) != .none {
     let _ = Expressions.changed(&c, c.part(node, 0), false)
   } else if kind == .Call or kind == .Value {
@@ -1745,11 +1749,15 @@ positional fn nested_hand_over(c: &Checking.Checking, from: u32) depth Checking.
     let call = (c.gives_over.get(at) else Checking.Give()).call
     // The code of a call that was given up is gone.
     let is_there = c.draft.code.place(call).region != nowhere
+    let stirs = c.stirs.count
     while at < end and (c.gives_over.get(at) else Checking.Give()).call == call bound nowhere {
       if is_there { handed(&c, at) }
       wrap(at += 1)
     }
     if is_there { Handed.share(&c, first, at) }
+    if c.goes_on() and Peopled.is_moved(&c, call, stirs) {
+      c.stop(.members_that_stay_while_a_block_runs, (c.gives_over.get(first) else Checking.Give()).node)
+    }
   }
   c.waiting = from
 }

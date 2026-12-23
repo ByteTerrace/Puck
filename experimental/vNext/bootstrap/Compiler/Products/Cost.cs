@@ -74,7 +74,7 @@ public sealed class Cost(MachineCode code, Core core) {
         public bool Has(int at) => At == at || Before?.Has(at) == true;
     }
     /// <summary>Cycles at a source offset, or <c>Again</c> extra copies of entries after <c>Since</c> through <c>Before</c>.</summary>
-    sealed record Spent(Spent? Before, int Line, ulong Cycles, Spent? Since = null, ulong Again = 0);
+    sealed record Spent(Spent? Before, int Line, ulong Cycles, Spent? Since = null, double Again = 0);
 
     // Slots execute in parallel inside Time, so shared caches are concurrent.
     readonly ConcurrentDictionary<int, Graph> graphs = [];
@@ -466,28 +466,34 @@ public sealed class Cost(MachineCode code, Core core) {
 
     /// <summary>Refines the iteration limit using exit tests that dominate all latches. False if a turn that dropped a way out ended the loop.</summary>
     /// <remarks>Once iterations × loop size reaches 14 × <see cref="Watched"/> instructions or <see cref="Watched"/> iterations pass, extrapolate periods of 1–4 iterations.
-    /// From there on, use groups of half as many if no period matches. Leave the last iteration to simulate.</remarks>
+    /// From there on, use groups of half as many if no period matches. Leave the last iteration to simulate.
+    /// Turns that were counted are a mean: the whole ones are walked, and of what one more takes the share is added that the mean has beyond them.</remarks>
     bool Rounds(Graph g, Loop loop, Way way, Dictionary<int, Way> left, int? line, bool dropping) {
         // Record exits until 41 are kept, stopping once a repeating period has been extrapolated.
-        var (ends, turns, names, data, passed) = (new List<(ulong Cycles, Spent? Spent)>((int)Math.Min(loop.Turns, 41)), loop.Turns, new Dictionary<long, (long Cell, Past First)>(), false, false);
+        double? counted = way.Longest || loop.Usual is not { } mean ? null : Math.Clamp(mean, 1, loop.Turns);
+        var (ends, turns, names, data, passed) = (new List<(ulong Cycles, Spent? Spent)>((int)Math.Min(loop.Turns, 41)), counted is { } all ? (ulong)all : loop.Turns, new Dictionary<long, (long Cell, Past First)>(), false, false);
+        var share = counted - turns ?? 0;
+        // The ways out of the last whole turn and the way on, while the turn after it is walked, and what the last whole one began with.
+        (Dictionary<int, Way> Left, Way On, Spent? Spent)? whole = null;
         for (ulong turn = 1; ; turn++) {
             // Only the final iteration's exits leave the loop; discard earlier exits.
             foreach (var w in left.Values) w.At.Spend();
             left.Clear();
             var (start, tests) = (way.At.Known.Copy(), new List<Test>());
             // An iteration before the last drops its exits; return false if it exits the loop anyway.
-            if (Walk(g, loop, loop.Head, way, left, line, tests, !(dropping && turn < turns), out var dropped) is not { } back) {
-                return !dropped;
-            }
-            if (data && turn >= turns) {
-                foreach (var w in left.Values) w.At.Missed();
+            var next = Walk(g, loop, loop.Head, way, left, line, tests, !(dropping && turn < turns), out var dropped);
+            if (next is not { } back) {
+                if (whole is null) return !dropped;
+                // Every way of the turn after the whole ones leaves the loop.
+                back = left.Values.MaxBy(w => w.At.Cycles) ?? whole.Value.On;
             }
             if (turn == 2) {
-                turns = Math.Min(turns, Pipeline.Saturated(2, Solved(g, loop, tests, names, back.At.Known)));
+                var limit = Pipeline.Saturated(2, Solved(g, loop, tests, names, back.At.Known));
+                if (limit <= turns) (turns, share) = (limit, 0);
                 var ended = !tests.Any(t => !t.Faults && (Counts(t, names, back.At.Known) || Always(g, loop, [t.Block]) && Until(t, names, back.At.Known) != ulong.MaxValue));
-                if (!way.Longest && loop.Usual is { } counted) {
-                    // Use the `workload` block's measured iteration count; data-dependent exits still pay a misprediction.
-                    (turns, data) = (Math.Clamp((ulong)Math.Round(counted), 1, turns), ended);
+                if (counted is not null) {
+                    // Counted turns end the loop, and an exit that depends on data still pays a misprediction.
+                    data = ended;
                 } else if ((turns >= Nobody || turns > Many && loop.Turns == ushort.MaxValue) is var endless && (endless || turns > Many && tests.Any(t => !t.Faults && Counts(t, names, back.At.Known) && Until(t, names, back.At.Known, false) == ulong.MaxValue))) {
                     IsUnknown = unknown = true;
                     IsEndless |= endless;
@@ -498,12 +504,32 @@ public sealed class Cost(MachineCode code, Core core) {
                     if (Turns is { } usual) turns = Math.Clamp((ulong)Math.Round(usual), 2, turns);
                 }
             }
-            if (turn >= turns) {
+            if (whole is { } last) {
+                // A run leaves by the ways of the nearer count, and takes the mean of leaving after the whole turns and after one more.
+                var later = new Dictionary<int, Way>(left);
+                left.Clear();
+                foreach (var to in (share < 0.5 && last.Left.Count > 0 || later.Count == 0 ? last.Left : later).Keys) {
+                    var (w, then) = (last.Left.GetValueOrDefault(to) ?? last.On.Copy(), later.GetValueOrDefault(to) ?? back);
+                    w.At.Past = Pipeline.Saturated(w.At.Past, (ulong)Math.Round(share * (Math.Max(then.At.Cycles, w.At.Cycles) - w.At.Cycles)));
+                    // Behind the loop only that is known which holds for both.
+                    w.At.Known.Meet(then.At.Known);
+                    left[to] = w.Logs ? w with { Spent = new(w.Spent, 0, 0, last.Spent, share) } : w;
+                }
+            } else if (turn >= turns && share > 0) {
+                whole = (new(left), back.Copy(), way.Spent);
+                left.Clear();
+            }
+            if (whole is null ? turn >= turns : turn > turns) {
+                // Each turn that goes on where most leave, or the one that leaves where most go on, is guessed wrong.
+                if (data) foreach (var w in left.Values) if (counted is < 2 and var few) w.At.Expect(few - 1); else w.At.Missed();
                 return !dropped;
             }
             way = back;
             if (turn == 1) {
                 names = way.At.Known.Loosen(start);
+            }
+            if (whole is not null) {
+                continue;
             }
             if (passed || ends.Count > 40) {
                 continue;

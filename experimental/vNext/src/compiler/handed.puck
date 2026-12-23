@@ -85,7 +85,8 @@ export positional fn touch(c: &Checking.Checking, from: u32, node: u32) -> Pir.S
 positional fn changes(c: &Checking.Checking, node: u32, local: u32) -> bool {
   if c.kind(node) != .Handed { return false }
   return any(for at in node..max(node, c.tree.node(node).next) {
-    c.kind(at) == .Assign and Records.lies_with(&c, c.target(at), local)
+    (c.kind(at) == .Assign and Records.lies_with(&c, c.target(at), local))
+        or (local == c.ticks and Leads.is_tick(&c, at))
   })
 }
 
@@ -245,6 +246,8 @@ export positional fn gives(c: &Checking.Checking, node: u32) -> bool {
   let given = Leads.given(&c, c.part(node, 0))
   if given != 0 { return c.row(given).is.of != 0 }
   var to = Leads.target(&c, node)
+  // Neither the `tick` nor the `begin` does.
+  if to.why == .test_that_calls_it { return false }
   // All versions of a function give something, or none does.
   if to.means == .several {
     let first = c.versions.get((c.severals.get(to.at) else Checking.Several()).versions.at) else { return true }

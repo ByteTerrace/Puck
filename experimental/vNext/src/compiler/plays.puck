@@ -1,0 +1,293 @@
+/// How a test plays the module that it stands in: it calls the `tick` or the `begin`, with the state that it made and
+/// with what a world would give. An input that the call leaves out is zeros.
+///
+///     let own = stack(State)
+///     tick(own = &own, keys = &keys)       // the first tick, then the second one, and so on
+///
+///     %tick = stack 48
+///     store %tick', %tick + 0              // the number of the tick, then who draws random numbers
+///     store %keys, %tick + 40              // the address of each input
+///     call @tick(%own, %tick)
+module Plays
+import Bounds
+import Checking
+import Copies
+import Expressions
+import Feeds
+import Handed
+import Leads
+import Locals
+import Operators
+import Payloads
+import Pir
+import Places
+import Records
+import Sha256
+import Texts
+import Types
+
+const nowhere: u32 = Pir.nowhere
+
+// Where a tick finds its number, the three words that stand for the instance, and how many inputs follow.
+const who: u32 = 16
+const inputs: u32 = 32
+
+// ---- The number of the tick
+
+/// Has the test [node], which is checked, count the ticks that it plays, from 1, if it does.
+export positional fn begin(c: &Checking.Checking, node: u32) {
+  let asks = any(for at in node..max(node, c.tree.node(node).next) {
+    Leads.is_tick(&c, at) or (c.kind(at) == .Select and Records.selected(&c, at) == "ticks_left")
+  })
+  if not asks { return }
+  let first = c.draft.constant(.u64, 1, c.labels.c)
+  c.ticks = Locals.hide(&c, c.name("tick'"), Records.said(&c, c.plain(.u64)), first)
+}
+
+// The number of the tick that is played now, a value. The next one has the number after it.
+positional fn next_tick(c: &Checking.Checking) -> u32 {
+  let one = c.draft.constant(.u64, 1, c.labels.c)
+  let count = &c.locals.items[c.ticks] else { return one }
+  let now = count.value
+  let step = Pir.Step(op = .add, mode = .wrap)
+  count.value = c.draft.put(step, [now, one], Pir.single(kind = .u64), Bounds.full(.u64), c.labels.t)
+  return now
+}
+
+// ---- The call
+
+/// Whether the statement [node] of a test calls the `tick` or the `begin` of the module.
+export positional fn is_one(c: &Checking.Checking, node: u32) -> bool {
+  let callee = c.part(node, 0)
+  if not c.is_test_run() or c.kind(node) != .Invoke or c.kind(callee) != .Name { return false }
+  let what = c.called(c.name(c.word(callee, 0)))
+  return what.means == .later and what.hides == .function and played(&c, c.word(callee, 0)) != nowhere
+}
+
+// The number of the function that is the `tick` or the `begin` of the module, as [text] says.
+positional fn played(c: &Checking.Checking, text: [u8]) -> u32 {
+  if text != "tick" and text != "begin" { return nowhere }
+  let name = c.name(text)
+  for k in 0..c.functions.count {
+    let own = c.functions.get(k) else { break }
+    let kind = c.kind(own.node)
+    if own.name == name and not own.is_test and (kind == .Tick or kind == .Begin or own.makes == .tick) { return k }
+  }
+  return nowhere
+}
+
+/// Does the call [node] of the `tick` or the `begin`.
+export positional fn call(c: &Checking.Checking, node: u32) {
+  let text = c.word(node, 0)
+  let what = c.called(c.name(text))
+  if what.why != .test_that_calls_it { c.stop(what.why, node) }
+  if c.is_raw or c.state == 0 { c.stop(.state_that_a_test_makes, node) }
+  let all = c.part(node, 1)
+  let given: &[u32] = c.kept.zeros(c.inputs.count)
+  give(&c, all, given)
+  needs(&c, text, given, node)
+  if not c.goes_on() { return }
+  let from = c.args.count
+  let lent = Records.said(&c, c.entered(Types.Type(form = .reference, of = c.state)))
+  let own = address(&c, c.part(c.part(all, 0), 0), lent)
+  let nth = if text == "tick" then next_tick(&c) else c.draft.constant(.u64, 1, c.labels.c)
+  let env = world(&c, given, nth)
+  if not c.goes_on() { return }
+  c.args.count = min(c.args.count, from)
+  run(&c, text, own, env, node)
+}
+
+positional fn run(c: &Checking.Checking, text: [u8], own: u32, env: u32, node: u32) {
+  let from = c.args.count
+  c.kept.push(&c.args, own)
+  c.kept.push(&c.args, env)
+  let _ = Handed.call(&c, played(&c, text), from, 0, nowhere, Pir.Span(), node)
+  // It may write to all that it was given an address of.
+  Places.forget_all(&c)
+  Places.forget(&c)
+}
+
+// Notes for each input in [given] the node of the value that the arguments [all] give it, or [nowhere].
+positional fn give(c: &Checking.Checking, all: u32, given: &[u32]) {
+  for k in 0..length(given) { given[k] = nowhere }
+  if c.count(all) == 0 { c.stop(.as_many_values_as_it_takes, all) }
+  var next: u64 = 0
+  for k in 0..c.count(all) {
+    let one = c.part(all, k)
+    let name: [u8] = if c.tree.own_token(one) == none then "" else c.word(one, 0)
+    if k == 0 {
+      if name != "own" { c.stop(.name_for_each_argument, one) }
+      continue
+    }
+    // They stand in the order in which the module has them.
+    while next < length(given)
+        and c.names.text((c.inputs.get(u32(next)) else Checking.Input()).name) != name bound nowhere {
+      wrap(next += 1)
+    }
+    let input = c.inputs.get(sat(u32(next))) else Checking.Input()
+    if next >= length(given) or input.is_number {
+      c.stop(.name_for_each_argument, one)
+      return
+    }
+    given[next] = c.part(one, 0)
+    wrap(next += 1)
+  }
+}
+
+// Stops the checker if the code that [text] says reads an input of which nobody knows the value: the state of another
+// module, which has to be [given], or a number that does not say what it is without a world.
+positional fn needs(c: &Checking.Checking, text: [u8], given: [u32], node: u32) {
+  let module = c.child(0, .Module)
+  var part = c.first(module)
+  while part != nowhere bound nowhere {
+    let kind = c.kind(part)
+    let is_run = if text == "tick" then kind == .Tick or kind == .Script else kind == .Begin
+    if is_run {
+      for k in 0..c.inputs.count {
+        let one = c.inputs.get(k) else { break }
+        if (one.is_number and one.is_begun) or not reads(&c, part, one.name) { continue }
+        if one.is_number or (one.is_owner and (given[k] else nowhere) == nowhere) {
+          c.stop(.input_that_a_test_gives, node)
+        }
+      }
+    }
+    part = c.after(module, part)
+  }
+}
+
+// Whether something in [node] is named [name].
+positional fn reads(c: &Checking.Checking, node: u32, name: u32) -> bool {
+  let text = c.names.text(name)
+  return any(for at in node..max(node, c.tree.node(node).next) { c.kind(at) == .Name and c.word(at, 0) == text })
+}
+
+// ---- What a world has besides the state
+
+// The value of the address that [node] gives, which is a reference or a view of the type [type].
+positional fn address(c: &Checking.Checking, node: u32, type: Checking.Said) -> u32 {
+  let found = Expressions.fitted(&c, node, type)
+  if not c.goes_on() { return nowhere }
+  let values = Records.values(&c, found, false)
+  let first = c.args.get(values.at) else nowhere
+  c.args.count = min(c.args.count, values.at)
+  return first
+}
+
+// The address of what the tick [nth] finds beside its state. [given] has the node of each input that the test gives.
+positional fn world(c: &Checking.Checking, given: [u32], nth: u32) -> u32 {
+  let places: &[u32] = c.kept.zeros(c.inputs.count)
+  var count: u32 = 0
+  var most: u32 = 0
+  for k in 0..length(places) {
+    let one = c.inputs.get(u32(k)) else { break }
+    let what = c.meaning(one.name)
+    if what.means == .later { c.stop(what.why, one.node) }
+    if not c.goes_on() { return nowhere }
+    if one.is_number { continue }
+    wrap(count += 1)
+    let node = given[k] else nowhere
+    places[k] = if node == nowhere then nowhere else lent(&c, one, node)
+    if node == nowhere { most = max(most, room(&c, one)) }
+  }
+  if not c.goes_on() { return nowhere }
+  let env = Expressions.frame(&c, .node, Feeds.before_inputs + 8 * i64(count), c.draft.code.no_values())
+  // Nobody writes an input, so that all zeros can share one place.
+  let rest = if most > 0 then Expressions.frame(&c, .node, most, c.draft.code.no_values()) else Checking.Found()
+  put(&c, env, 0, c.value(nth, c.plain(.u64), c.draft.here()))
+  for k in 0..3 { put(&c, env, who + 4 * k, c.number(.u32, word_of(&c, k), c.draft.here())) }
+  put(&c, env, inputs, c.number(.u32, count, c.draft.here()))
+  var next: u32 = Feeds.before_inputs
+  for k in 0..length(places) {
+    let one = c.inputs.get(u32(k)) else { break }
+    if one.is_number { continue }
+    let node = given[k] else nowhere
+    var at = if node == nowhere then rest else c.value(places[k], c.plain(.ptr), c.draft.here())
+    if (node != nowhere and places[k] == nowhere) or (node == nowhere and asks(&c, one)) {
+      at = Expressions.frame(&c, .node, room(&c, one), c.draft.code.no_values())
+      if node != nowhere {
+        let type = Records.said(&c, one.type)
+        let value = Expressions.fitted(&c, node, type)
+        if not c.goes_on() { return nowhere }
+        Places.write(&c, Places.past(&c, at, 0, one.type), value)
+      }
+    }
+    if not c.goes_on() { return nowhere }
+    put(&c, env, next, at)
+    wrap(next += 8)
+  }
+  return env.value
+}
+
+// Whether the input [one] is a question to another world, which the tick writes to.
+positional fn asks(c: &Checking.Checking, one: Checking.Input) -> bool {
+  let row = c.row(one.type)
+  let of = if row.is.form == .array then c.row(row.is.of) else row
+  return of.is.marks & .asks != .none
+}
+
+// How many bytes the test has for the input [one].
+positional fn room(c: &Checking.Checking, one: Checking.Input) -> u32 {
+  return if one.is_owner then 8 else max(8, c.row(one.type).bytes)
+}
+
+// The address of what [node] gives the input [one], if that is handed over as an address and not by its value.
+positional fn lent(c: &Checking.Checking, one: Checking.Input, node: u32) -> u32 {
+  let is = c.row(one.type).is
+  if one.is_owner { return address(&c, node, Records.said(&c, one.type)) }
+  if one.shows != 0 { return shown(&c, one, node) }
+  if is.form == .array {
+    let marks: Types.Marks = if asks(&c, one) then .sized | .writes else .sized
+    let view = Types.Type(form = .view, marks = marks, of = is.of, count = is.count)
+    return address(&c, node, Records.said(&c, c.entered(view)))
+  }
+  if not asks(&c, one) { return nowhere }
+  return address(&c, node, Records.said(&c, c.entered(Types.Type(form = .reference, of = one.type))))
+}
+
+// Room for the array of another world, or none, with what [node] gives.
+positional fn shown(c: &Checking.Checking, one: Checking.Input, node: u32) -> u32 {
+  let at = Expressions.frame(&c, .node, c.row(one.type).bytes, c.draft.code.no_values())
+  if c.kind(node) == .Name and c.word(node, 0) == "none" { return at.value }
+  put(&c, at, 0, c.number(.u8, 1, c.draft.here()))
+  Copies.whole(&c, Places.past(&c, at, c.row(one.type).room, Payloads.some(&c, one.type).type), Checking.Found(), node)
+  return at.value
+}
+
+positional fn put(c: &Checking.Checking, at: Checking.Found, bytes: u32, found: Checking.Found) {
+  if not c.goes_on() { return }
+  Places.write(&c, Places.past(&c, at, bytes, found.type), found)
+}
+
+// The [nth] of the three words that stand for the instance that a test plays, which draws no number that another one
+// draws. It goes by the name of the module, in the world `example`.
+positional fn word_of(c: &Checking.Checking, nth: u32) -> u32 {
+  let name = Pir.text(of = &c.module, symbol = c.module.name)
+  let digest = stack([u8; Sha256.digest_bytes])
+  Sha256.hash_software(data = "example", out = digest)
+  let line = stack(Texts.Writer)
+  line.to = c.kept.zeros(length(name) + 64)
+  line.write("puck.draw.v1\0")
+  line.write(digest)
+  line.write([wrap(u8(length(name))), wrap(u8(length(name) >> 8))])
+  line.write(name)
+  Sha256.hash_software(data = line.written() else "", out = digest)
+  let word = digest[4 * u64(nth)..4 * u64(nth) + 4] else { return 0 }
+  return load(u32, word)
+}
+
+/// Whether a state that a test makes begins with the `begin` of the module: there is one, and it reads the state of no
+/// other module.
+export positional fn begins(c: &Checking.Checking) -> bool {
+  let node = c.child(c.child(0, .Module), .Begin)
+  if node == nowhere or c.called(c.name("begin")).hides != .function { return false }
+  return not any(for one in c.inputs.used() where one.is_owner { reads(&c, node, one.name) })
+}
+
+/// Has the state at [into], which a test makes, begin as the `begin` of the module says.
+export positional fn begun(c: &Checking.Checking, into: Checking.Found, node: u32) {
+  let none_given: &[u32] = c.kept.zeros(c.inputs.count)
+  for k in 0..length(none_given) { none_given[k] = nowhere }
+  needs(&c, "begin", none_given, node)
+  let env = world(&c, none_given, c.draft.constant(.u64, 1, c.labels.c))
+  if c.goes_on() { run(&c, "begin", into.value, env, node) }
+}

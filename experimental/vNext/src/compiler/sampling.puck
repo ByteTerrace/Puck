@@ -1,5 +1,5 @@
-/// PIR for a leaf of a snapshot. Word addresses in the frame, byte distances in the state.
-/// Keep the arithmetic in the order of Lowering.ShownAs (spec/frame.md §3 and spec/arithmetic.md).
+/// PIR for a leaf of a snapshot. Word addresses in the frame, byte distances in the state. Keep the arithmetic in the
+/// order of Lowering.ShownAs (spec/frame.md §3 and spec/arithmetic.md).
 module Sampling
 import Bounds
 import Checking
@@ -150,7 +150,13 @@ positional fn choose(c: &Checking.Checking, test: u32, yes: u32, no: u32, kind: 
 }
 
 positional fn less(c: &Checking.Checking, a: Pair, b: Pair) -> Pair {
-  let borrow = c.draft.put(Pir.Step(op = .less), [a.low, b.low], Pir.single(kind = .bool), Bounds.full(.bool), c.name("borrow"))
+  let borrow = c.draft.put(
+    Pir.Step(op = .less),
+    [a.low, b.low],
+    Pir.single(kind = .bool),
+    Bounds.full(.bool),
+    c.name("borrow"),
+  )
   let rest = minus(&c, a.high, b.high)
   let one = c.draft.constant(.u32, 1, c.labels.c)
   let zero = c.draft.constant(.u32, 0, c.labels.c)
@@ -165,7 +171,13 @@ positional fn apart(c: &Checking.Checking, a: Pair, b: Pair) -> u32 {
   let changed = two(&c, .bits_xor, a.high, diff.high, .u32)
   let sign = signed(&c, two(&c, .bits_and, opposite, changed, .u32))
   let zero = c.draft.constant(.i32, 0, c.labels.c)
-  let overflow = c.draft.put(Pir.Step(op = .less), [sign, zero], Pir.single(kind = .bool), Bounds.full(.bool), c.name("past"))
+  let overflow = c.draft.put(
+    Pir.Step(op = .less),
+    [sign, zero],
+    Pir.single(kind = .bool),
+    Bounds.full(.bool),
+    c.name("past"),
+  )
   let top = signed(&c, a.high)
   let negative = two(&c, .shift_right, top, c.draft.constant(.i32, 31, c.labels.c), .i32)
   let end = word(&c, .bits_xor, scalar(&c, .wrap, negative, .u32, "t"), greatest(i32))
@@ -190,7 +202,13 @@ positional fn way(c: &Checking.Checking, one: Checking.Sample, at: u32, before: 
   let tie = two(&c, .at_most, delta, c.draft.constant(.float32, 0xC0000000, c.labels.c), .bool)
   let up = two(&c, .bits_and, negative, tie, .bool)
   let two_turns = c.draft.constant(.float32, 0x40000000, c.labels.c)
-  return c.draft.put(Pir.Step(op = .select), [up, two_turns, delta], Pir.single(kind = .float32), Bounds.any, c.name("way"))
+  return c.draft.put(
+    Pir.Step(op = .select),
+    [up, two_turns, delta],
+    Pir.single(kind = .float32),
+    Bounds.any,
+    c.name("way"),
+  )
 }
 
 positional fn from(c: &Checking.Checking, one: Checking.Sample, name: [u8], at: u32, kind: Kinds.Kind) -> u32 {

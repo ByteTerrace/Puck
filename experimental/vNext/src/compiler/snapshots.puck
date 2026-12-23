@@ -1,5 +1,5 @@
-/// The fields and constant tables a pass reads. On Vulkan a dynamically indexed constant array can cost
-/// local memory per invocation. Like Checker.Calls.cs (Among), split at the middle and choose between two values.
+/// The fields and constant tables a pass reads. On Vulkan a dynamically indexed constant array can cost local memory
+/// per invocation. Like Checker.Calls.cs (Among), split at the middle and choose between two values.
 module Snapshots
 import Bounds
 import Checking
@@ -75,7 +75,12 @@ positional fn lane(stored: Kinds.Kind, kind: Kinds.Kind, bits: u128) -> u128 {
 }
 
 /// Reads a single constant.
-export positional fn constant(c: &Checking.Checking, one: Checking.Found, when: Checking.Moment, node: u32) -> Checking.Found {
+export positional fn constant(
+  c: &Checking.Checking,
+  one: Checking.Found,
+  when: Checking.Moment,
+  node: u32,
+) -> Checking.Found {
   if one.gives != .number and not Lanes.is_one(&c, one) { c.stop(.snapshot_type, node) return Checking.Found() }
   let stored = Lanes.opened(&c, one).kind
   let kind = kind_of(&c, stored, when, node)
@@ -207,12 +212,7 @@ export positional fn element(
     }
     if not c.goes_on() { return Checking.Found() }
   }
-  let sample = Checking.Sample(
-    type = own.of,
-    table = table,
-    index = Operators.held(&c, index).value,
-    when = when,
-  )
+  let sample = Checking.Sample(type = own.of, table = table, index = Operators.held(&c, index).value, when = when)
   if c.row(own.of).is.form == .record { return record(&c, sample) }
   return read(&c, sample, node)
 }
@@ -224,8 +224,13 @@ export positional fn apart(c: &Checking.Checking, a: Checking.Found, b: Checking
   var other = c.samples.get(b.value) else { c.no_room() return Checking.Found() }
   let left = c.row(one.type).is
   let right = c.row(other.type).is
-  if not one.state or not other.state or left.kind != .fixed64 or right.kind != .fixed64
-      or left.lanes != right.lanes or one.less != Pir.nowhere or other.less != Pir.nowhere {
+  if not one.state
+      or not other.state
+      or left.kind != .fixed64
+      or right.kind != .fixed64
+      or left.lanes != right.lanes
+      or one.less != Pir.nowhere
+      or other.less != Pir.nowhere {
     c.stop(.snapshot_type, node)
     return Checking.Found()
   }
@@ -255,7 +260,9 @@ positional fn field(c: &Checking.Checking, node: u32) -> Checking.Field {
     type = Leads.led(&c, input.type)
     owner = sat(what.at + 1)
     name = Records.selected(&c, member)
-  } else if what.means != .field { return Checking.Field() }
+  } else if what.means != .field {
+    return Checking.Field()
+  }
   if type == 0 { return Checking.Field() }
   let one = Places.member(&c, Checking.Found(type = type), name)
   return Checking.Field(owner = owner, at = one.offset, type = one.type)
@@ -354,7 +361,10 @@ export positional fn root(c: &Checking.Checking, node: u32, when: Checking.Momen
   for k in 0..length(drawing.fields) {
     let found = drawing.fields[k]
     if found.type != one.type or found.owner != one.owner or found.at != one.at { continue }
-    return record(&c, Checking.Sample(type = found.type, offset = found.offset, state = true, field = clamp(k), when = when))
+    return record(
+      &c,
+      Checking.Sample(type = found.type, offset = found.offset, state = true, field = clamp(k), when = when),
+    )
   }
   c.stop(.snapshot_layout, node)
   return Checking.Found()
@@ -432,7 +442,12 @@ export positional fn present(c: &Checking.Checking, base: Checking.Found, nth: C
 }
 
 /// Successive indices contribute byte offsets. Their values have already been checked against the array extents.
-export positional fn indexed(c: &Checking.Checking, base: Checking.Found, nth: Checking.Found, node: u32) -> Checking.Found {
+export positional fn indexed(
+  c: &Checking.Checking,
+  base: Checking.Found,
+  nth: Checking.Found,
+  node: u32,
+) -> Checking.Found {
   var own = c.samples.get(base.value) else { c.no_room() return Checking.Found() }
   let is = c.row(own.type).is
   if not own.state or is.form != .array { c.stop(.snapshot_type, node) return Checking.Found() }

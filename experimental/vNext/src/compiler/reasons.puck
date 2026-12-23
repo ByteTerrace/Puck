@@ -47,6 +47,10 @@ export enum Reason: u16 {
   comparing_what_views_show = 25
   comparisons_of_optional_values = 26
   comparisons_of_other_values = 27
+  compute_count = 383
+  compute_items = 382
+  compute_order = 385
+  compute_result = 384
   condition_behind_the_return_of_a_test = 270
   conditions_of_another_kind = 28
   constant_that_ends_well = 253
@@ -68,6 +72,7 @@ export enum Reason: u16 {
   depth_of_other_values = 41
   division_that_fits = 42
   divisor_other_than_zero = 43
+  draw_count = 362
   elements_of_other_values = 44
   elements_that_a_constant_can_hold = 45
   elements_that_a_view_can_have = 46
@@ -79,6 +84,7 @@ export enum Reason: u16 {
   entry_that_the_host_has = 280
   enum_that_keeps_its_variants = 52
   enum_to_match = 53
+  enums_that_hold_values = 386
   exported_functions_that_are_handed_what_is_no_number = 267
   exported_types_of_another_kind = 56
   far_places = 57
@@ -91,6 +97,7 @@ export enum Reason: u16 {
   formula_of_256_bits = 331
   formula_that_can_be_equal = 332
   formulas = 63
+  fragment_only = 368
   from_1_to_256_variants = 64
   function_of_the_type_that_is_asked_for = 240
   function_of_the_value = 65
@@ -104,6 +111,7 @@ export enum Reason: u16 {
   functions_behind_other_values = 68
   functions_that_stopped = 316
   functions_that_take_what_stays_in_memory = 242
+  graphics_items = 360
   handed_functions = 69
   handing_over_functions_that_leave_types_open = 243
   handing_over_functions_whose_calls_are_counted = 244
@@ -112,9 +120,11 @@ export enum Reason: u16 {
   host_as_a_parameter = 282
   import_of_a_module_that_there_is = 70
   imports = 71
+  in_a_stage = 366
   in_other_places = 72
   index_of_0_or_more = 73
   index_within_its_view = 74
+  input_that_a_test_gives = 401
   isqrt_of_other_values = 75
   lanes_below_2_to_32 = 302
   largest_number_of_members = 372
@@ -141,8 +151,8 @@ export enum Reason: u16 {
   match_in_an_expression = 294
   match_of_one_arm_that_leaves = 93
   match_that_is_all_of_its_statement = 295
-  member_of_a_population = 373
-  members_that_stay_in_memory = 325
+  matching_stages = 364
+  member_of_a_population = 323
   member_of_the_open_type = 94
   member_that_is_still_there = 375
   member_that_there_is = 95
@@ -150,6 +160,9 @@ export enum Reason: u16 {
   members_of_constants = 97
   members_of_other_values = 98
   members_that_begin_with_a_text = 99
+  members_that_stay_in_memory = 325
+  members_that_stay_while_a_block_runs = 387
+  members_with_earlier_names = 100
   module_that_reaches_the_system = 283
   module_that_shows_its_code = 304
   module_with_a_state = 296
@@ -185,6 +198,7 @@ export enum Reason: u16 {
   number_that_has_an_opposite = 122
   numbers_of_other_types_in_memory = 123
   of_other_values = 124
+  on_gpu = 365
   one_depth_and_bound = 260
   one_number = 125
   one_thing_to_make_room_for = 126
@@ -218,41 +232,30 @@ export enum Reason: u16 {
   rounded_number_that_fits = 148
   sat_of_numbers_without_a_type = 149
   sat_of_other_values = 150
+  screen_options = 361
   script_around_this_wait = 377
   script_that_is_started_or_stopped = 378
   set_of_flags = 151
-  shaders = 152
-  graphics_items = 360
-  screen_options = 361
-  draw_count = 362
-  stage_binding = 363
-  matching_stages = 364
-  on_gpu = 365
-  in_a_stage = 366
-  snapshot_layout = 367
-  fragment_only = 368
-  snapshot_type = 369
   shader_table = 370
-  vector_table = 371
-  snapshot_member = 381
-  compute_items = 382
-  compute_count = 383
-  compute_result = 384
-  compute_order = 385
+  shaders = 152
   signed_number = 153
+  snapshot_layout = 367
+  snapshot_member = 381
+  snapshot_type = 369
   something_that_can_fail = 154
   something_that_lies_in_memory = 155
   stack_of_begun_values = 156
   stack_of_other_values = 157
+  stage_binding = 363
   state_as_the_first_parameter = 285
   state_behind_an_address = 287
-  state_that_a_test_makes = 335
-  state_that_starts_over = 322
+  state_that_a_test_makes = 388
+  state_that_starts_over = 373
   state_that_the_module_shows = 297
   statement_that_starts_or_stops = 329
   statements_that_nothing_gets_to = 158
   states_of_other_modules_in_tests = 313
-  states_of_other_types = 323
+  states_of_other_types = 389
   struct_that_can_be_written = 159
   struct_that_does_not_hold_itself = 160
   struct_with_two_members = 161
@@ -264,6 +267,7 @@ export enum Reason: u16 {
   table_of_single_numbers = 167
   table_where_a_value_stands = 168
   tables_of_tables = 169
+  test_that_calls_it = 400
   two_sets_of_the_same_flags = 170
   type_for_a_sum_with_else = 171
   type_for_an_open_one = 172
@@ -312,8 +316,9 @@ export enum Reason: u16 {
   variant_that_holds_a_value = 209
   variant_that_no_other_arm_names = 210
   variant_without_its_enum = 211
+  variants_with_earlier_names = 212
+  vector_table = 371
   vectors = 213
-  vectors_in_an_enum = 214
   versions_that_a_call_can_tell_apart = 308
   view_of_as_many_elements = 216
   view_of_the_type_of_its_place = 217
@@ -341,8 +346,8 @@ export enum Reason: u16 {
   workload_behind_all_other_tests = 277
   workload_that_ends_with_its_call = 278
   worlds = 229
-  wrap_or_sat_of_whole_numbers = 231
   wrap_of_numbers_without_a_type = 232
+  wrap_or_sat_of_whole_numbers = 231
 }
 
 // The words of a reason. Where it proves, the module is wrong, or the checker does not see that it is right. All else
@@ -395,6 +400,10 @@ const rows: [Row] = [
   (.comparing_what_views_show, "comparing what views show", false),
   (.comparisons_of_optional_values, "comparisons of optional values", false),
   (.comparisons_of_other_values, "comparisons of other values", false),
+  (.compute_count, "not proved: a compute count of 1 to 4194240 and room for the preceding results", true),
+  (.compute_items, "not proved: one count and one kernel taking an element index", true),
+  (.compute_order, "not proved: a read from an earlier compute pass", true),
+  (.compute_result, "not proved: a 32-bit or 64-bit number or vector returned by a kernel", true),
   (.condition_behind_the_return_of_a_test, "not proved: a condition behind the `return` of a test", true),
   (.conditions_of_another_kind, "conditions of another kind", false),
   (.constant_that_ends_well, "not proved: a constant that ends well", true),
@@ -416,6 +425,7 @@ const rows: [Row] = [
   (.depth_of_other_values, "a depth of other values", false),
   (.division_that_fits, "not proved: a division that fits", true),
   (.divisor_other_than_zero, "not proved: a divisor other than zero", true),
+  (.draw_count, "not proved: positive constant draw and instance counts that fit in u32", true),
   (.elements_of_other_values, "elements of other values", false),
   (.elements_that_a_constant_can_hold, "not proved: elements that a constant can hold", true),
   (.elements_that_a_view_can_have, "not proved: as many elements as a view can have", true),
@@ -427,6 +437,7 @@ const rows: [Row] = [
   (.entry_that_the_host_has, "not proved: an entry that the host has", true),
   (.enum_that_keeps_its_variants, "not proved: an enum that keeps its variants", true),
   (.enum_to_match, "not proved: an enum to match", true),
+  (.enums_that_hold_values, "enums that hold values", false),
   (
     .exported_functions_that_are_handed_what_is_no_number,
     "exported functions that are handed what is no number",
@@ -443,6 +454,7 @@ const rows: [Row] = [
   (.formula_of_256_bits, "not proved: a formula of at most 256 bits", true),
   (.formula_that_can_be_equal, "not proved: a formula that can equal the other side", true),
   (.formulas, "formulas", false),
+  (.fragment_only, "not proved: discard in a fragment stage", true),
   (.from_1_to_256_variants, "not proved: from 1 to 256 variants", true),
   (.function_of_the_type_that_is_asked_for, "not proved: a function of the type that is asked for", true),
   (.function_of_the_value, "not proved: a function that takes the value before the point", true),
@@ -456,6 +468,7 @@ const rows: [Row] = [
   (.functions_behind_other_values, "functions behind other values", false),
   (.functions_that_stopped, "functions that the checker did not get through", false),
   (.functions_that_take_what_stays_in_memory, "functions that take what stays in memory", false),
+  (.graphics_items, "not proved: one vertex, fragment and draw in a graphics pass", true),
   (.handed_functions, "functions that are handed over", false),
   (.handing_over_functions_that_leave_types_open, "handing over functions that leave types open", false),
   (.handing_over_functions_whose_calls_are_counted, "handing over functions whose calls are counted", false),
@@ -464,9 +477,11 @@ const rows: [Row] = [
   (.host_as_a_parameter, "not proved: a `Host` as a parameter", true),
   (.import_of_a_module_that_there_is, "not proved: an import of a module that there is", true),
   (.imports, "imports", false),
+  (.in_a_stage, "not proved: a shader stage around this expression", true),
   (.in_other_places, "`&` in other places", false),
   (.index_of_0_or_more, "not proved: an index of 0 or more", true),
   (.index_within_its_view, "not proved: an index within its view", true),
+  (.input_that_a_test_gives, "not proved: a value for each input that the played code reads", true),
   (.isqrt_of_other_values, "`isqrt` of other values", false),
   (.lanes_below_2_to_32, "not proved: lanes below 2^32 in both factors", true),
   (.largest_number_of_members, "not proved: a largest number of members", true),
@@ -497,8 +512,8 @@ const rows: [Row] = [
   (.match_in_an_expression, "a `match` in an expression", false),
   (.match_of_one_arm_that_leaves, "a `match` of one arm that leaves", false),
   (.match_that_is_all_of_its_statement, "not proved: a `match` that is all of its statement", true),
+  (.matching_stages, "not proved: fragment inputs matching the vertex outputs in order, name and type", true),
   (.member_of_a_population, "not proved: a member of a population", true),
-  (.members_that_stay_in_memory, "members that stay in memory", false),
   (.member_of_the_open_type, "not proved: a member of the open type", true),
   (.member_that_is_still_there, "not proved: a member that is still there", true),
   (.member_that_there_is, "not proved: a member that there is", true),
@@ -506,6 +521,9 @@ const rows: [Row] = [
   (.members_of_constants, "members of constants", false),
   (.members_of_other_values, "members of other values", false),
   (.members_that_begin_with_a_text, "members that begin with a text", false),
+  (.members_that_stay_in_memory, "members that stay in memory", false),
+  (.members_that_stay_while_a_block_runs, "not proved: members that stay while a block runs", true),
+  (.members_with_earlier_names, "members with earlier names", false),
   (.module_that_reaches_the_system, "not proved: a module that reaches the system", true),
   (.module_that_shows_its_code, "not proved: a module that shows others its code", true),
   (.module_with_a_state, "not proved: a module that shows its state, or a function that takes it", true),
@@ -541,6 +559,7 @@ const rows: [Row] = [
   (.number_that_has_an_opposite, "not proved: a number that has an opposite", true),
   (.numbers_of_other_types_in_memory, "numbers of other types in memory", false),
   (.of_other_values, "`~` of other values", false),
+  (.on_gpu, "not proved: code a shader can run", true),
   (.one_depth_and_bound, "not proved: one depth and one bound for calls that go in circles", true),
   (.one_number, "not proved: one number", true),
   (.one_thing_to_make_room_for, "not proved: one thing to make room for", true),
@@ -574,6 +593,7 @@ const rows: [Row] = [
   (.rounded_number_that_fits, "not proved: a number that fits the type it is rounded in", true),
   (.sat_of_numbers_without_a_type, "`sat` of numbers without a type", false),
   (.sat_of_other_values, "`sat` of other values", false),
+  (.screen_options, "not proved: graphics options for the screen and a constant clear colour on the first pass", true),
   (.script_around_this_wait, "not proved: a script around this `wait`", true),
   (
     .script_that_is_started_or_stopped,
@@ -581,29 +601,17 @@ const rows: [Row] = [
     true
   ),
   (.set_of_flags, "not proved: a set of flags", true),
-  (.shaders, "shaders", false),
-  (.graphics_items, "not proved: one vertex, fragment and draw in a graphics pass", true),
-  (.screen_options, "not proved: graphics options for the screen and a constant clear colour on the first pass", true),
-  (.draw_count, "not proved: positive constant draw and instance counts that fit in u32", true),
-  (.stage_binding, "not proved: vertex and instance indices, vertex position and fragment colour", true),
-  (.matching_stages, "not proved: fragment inputs matching the vertex outputs in order, name and type", true),
-  (.on_gpu, "not proved: code a shader can run", true),
-  (.in_a_stage, "not proved: a shader stage around this expression", true),
-  (.snapshot_layout, "the layout of the state and script clocks in a snapshot", false),
-  (.fragment_only, "not proved: discard in a fragment stage", true),
-  (.snapshot_type, "the type or place of a shader read", false),
   (.shader_table, "not proved: at most 256 elements in a shader table", true),
-  (.vector_table, "a vector table outside a shader or without constant lanes", false),
-  (.snapshot_member, "a whole shader record where only a let binding or a member is supported", false),
-  (.compute_items, "not proved: one count and one kernel taking an element index", true),
-  (.compute_count, "not proved: a compute count of 1 to 4194240 and room for the preceding results", true),
-  (.compute_result, "not proved: a 32-bit or 64-bit number or vector returned by a kernel", true),
-  (.compute_order, "not proved: a read from an earlier compute pass", true),
+  (.shaders, "shaders", false),
   (.signed_number, "not proved: a signed number", true),
+  (.snapshot_layout, "the layout of the state and script clocks in a snapshot", false),
+  (.snapshot_member, "a whole shader record where only a let binding or a member is supported", false),
+  (.snapshot_type, "the type or place of a shader read", false),
   (.something_that_can_fail, "not proved: something before `else` that can fail", true),
   (.something_that_lies_in_memory, "not proved: something that lies in memory", true),
   (.stack_of_begun_values, "`stack` of values that do not begin with zeros", false),
   (.stack_of_other_values, "`stack` of other values", false),
+  (.stage_binding, "not proved: vertex and instance indices, vertex position and fragment colour", true),
   (.state_as_the_first_parameter, "not proved: a `&State` as the first parameter", true),
   (.state_behind_an_address, "not proved: a state behind an address", true),
   (.state_that_a_test_makes, "not proved: a state that a test makes", true),
@@ -624,6 +632,7 @@ const rows: [Row] = [
   (.table_of_single_numbers, "not proved: a table of single numbers", true),
   (.table_where_a_value_stands, "a table where a value stands", false),
   (.tables_of_tables, "tables of tables", false),
+  (.test_that_calls_it, "not proved: a statement of a test that calls the `tick` or the `begin`", true),
   (.two_sets_of_the_same_flags, "not proved: two sets of the same flags", true),
   (.type_for_a_sum_with_else, "not proved: a type for a sum with `else` that may leave it", true),
   (.type_for_an_open_one, "not proved: a type that can stand for an open one", true),
@@ -676,8 +685,9 @@ const rows: [Row] = [
   (.variant_that_holds_a_value, "not proved: a variant that holds a value", true),
   (.variant_that_no_other_arm_names, "not proved: a variant that no other arm names", true),
   (.variant_without_its_enum, "not proved: a variant whose enum is only named where it has to be", true),
+  (.variants_with_earlier_names, "variants with earlier names", false),
+  (.vector_table, "a vector table outside a shader or without constant lanes", false),
   (.vectors, "vectors", false),
-  (.vectors_in_an_enum, "vectors in an enum", false),
   (.versions_that_a_call_can_tell_apart, "not proved: versions that a call can tell apart", true),
   (.view_of_as_many_elements, "not proved: a view of as many elements", true),
   (.view_of_the_type_of_its_place, "not proved: a view of the type of its place", true),
@@ -705,12 +715,12 @@ const rows: [Row] = [
   (.workload_behind_all_other_tests, "not proved: a `workload` behind all other tests", true),
   (.workload_that_ends_with_its_call, "not proved: a `workload` that ends with the call of its function", true),
   (.worlds, "worlds", false),
+  (.wrap_of_numbers_without_a_type, "`wrap` of numbers without a type", false),
   (
     .wrap_or_sat_of_whole_numbers,
     "not proved: a `wrap` of whole numbers or of `unit64`, or a `sat` of whole numbers",
     true
-  ),
-  (.wrap_of_numbers_without_a_type, "`wrap` of numbers without a type", false)
+  )
 ]
 
 /// The words of [why], or nothing for `none`.
