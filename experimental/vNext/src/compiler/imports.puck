@@ -518,7 +518,7 @@ positional fn texts(c: &Checking.Checking, lanes: [Interfaces.Lane], from: u64) 
 // The run of the value of [type] in [lanes], as [Checking.Constant.start].
 positional fn begun(c: &Checking.Checking, type: u32, lanes: [Interfaces.Lane]) -> u32 {
   if c.row(type).traits & .holds_view == .none { return run(&c, lanes) }
-  let count = Records.leaves(&c, type).count
+  let count = Records.widths(&c, Records.leaves(&c, type))
   let all = numbers(&c, lanes, count)
   Tables.unpooled(&c, type, all, texts(&c, lanes, count))
   let bytes: &[u8] = c.kept.zeros(16 * length(all))
@@ -529,16 +529,7 @@ positional fn begun(c: &Checking.Checking, type: u32, lanes: [Interfaces.Lane]) 
 // 1 more than the number of the table [name] of the type [is], or 0 if it holds what no table does.
 positional fn table(c: &Checking.Checking, name: u32, is: Types.Type, lanes: [Interfaces.Lane]) -> u32 {
   if is_listed(&c, is.of) { return 0 }
-  let leaves = Records.leaves(&c, is.of)
-  let width = Tables.width(&c, leaves)
-  if width > leaves.count {
-    let count = u64(is.count) * width
-    if c.row(is.of).traits & .holds_view != .none { c.stop(.vector_table, 0) return 0 }
-    if length(lanes) != count { c.stop(.vector_table, 0) return 0 }
-    let own = Checking.Table(name = name, of = is.of, count = is.count, values = numbers(&c, lanes, count))
-    return wrap(c.kept.put(&c.tables, own) + 1)
-  }
-  let count = u64(is.count) * leaves.count
+  let count = u64(is.count) * Records.widths(&c, Records.leaves(&c, is.of))
   return Tables.add(&c, name, is.of, is.count, numbers(&c, lanes, count), texts(&c, lanes, count))
 }
 

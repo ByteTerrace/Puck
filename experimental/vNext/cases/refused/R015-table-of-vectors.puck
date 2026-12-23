@@ -1,0 +1,6 @@
+module TableOfVectors
+// Each lane of a vector in a table lies within the limits of the element.
+// says R015 placeholder
+const ways: [i32x2 in -1..=1] = [(1, 0), (0, 2)]
+
+export fn way(k: u32 in 0..2) -> i32x2 { return ways[k] }

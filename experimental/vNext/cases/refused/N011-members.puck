@@ -1,0 +1,51 @@
+// A function changes only a population that it is given with `&`.
+module Removed
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] }
+fn f(of: units, id: units.Id) {
+  // says N011
+  of.remove(id)
+}
+
+module Written
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] }
+fn f(of: units, id: units.Id) {
+  // says N011
+  if let u = &of[id] { u.hp = 1 }
+}
+
+module Passed
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] }
+fn take(of: &units) { of.clear() }
+fn f(of: units) {
+  // says N011
+  take(of = &of)
+}
+
+module Looped
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] }
+fn f(of: units) {
+  // says N011
+  for u in &of { u.hp = 1 }
+}
+
+module Others
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] ships: [Unit; ..=8] }
+fn count(of: units) -> u32 { return of.count }
+// says T001
+fn f(own: &State) -> u32 { return count(of = own.ships) }
+
+module Gone
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; ..=8] }
+fn take(of: &units) { of.clear() }
+fn f(of: &units, id: units.Id) {
+  let u = &of[id] else { return }
+  take(of = &of)
+  // says E014
+  u.hp = 1
+}

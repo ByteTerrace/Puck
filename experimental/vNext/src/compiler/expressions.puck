@@ -235,9 +235,9 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   if what.means == .constant {
     let table = table(&c, node)
     if table != 0 {
-      let is_view = want.type == 0 or c.row(want.type).is.form == .view
-      return if c.function != nowhere and is_view then Tables.shown(&c, table)
-          else never(&c, .table_where_a_value_stands, node)
+      let is_asked = c.row(want.type).is.form == .view
+      let is_view = if c.function == nowhere then is_asked and Tables.is_text(&c, table) else is_asked or want.type == 0
+      return if is_view then Tables.shown(&c, table) else never(&c, .table_where_a_value_stands, node)
     }
     var found = constant(&c, what.at)
     found.after = after
@@ -464,24 +464,7 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
     c.stop(.as_many_elements_as_the_table_has, value)
     return 0
   }
-  let leaves = Records.leaves(&c, of.type)
-  let lanes = Tables.width(&c, leaves)
-  if lanes > leaves.count {
-    if c.row(of.type).traits & .holds_view != .none { c.stop(.vector_table, value) return 0 }
-    let values: &[u128] = c.kept.zeros(u64(many) * lanes)
-    var at = first
-    for nth in 0..many {
-      let from = c.parts.count
-      let one = fitted(&c, at, of)
-      if not c.goes_on() { return 0 }
-      if not Tables.row(&c, values, nth, lanes, one) { c.stop(.vector_table, at) return 0 }
-      c.parts.count = min(c.parts.count, from)
-      at = c.after(value, at)
-    }
-    let made = Checking.Table(name = it.name, of = of.type, count = many, values = values)
-    return wrap(c.kept.put(&c.tables, made) + 1)
-  }
-  let values: &[u128] = c.kept.zeros(u64(many) * leaves.count)
+  let values: &[u128] = c.kept.zeros(u64(many) * Records.widths(&c, Records.leaves(&c, of.type)))
   if is_text {
     for k in 0..min(length(values), length(text)) { values[k] = text[k] }
     return Tables.add(&c, it.name, of.type, many, values, "")
@@ -491,7 +474,7 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
     let from = c.parts.count
     let one = fitted(&c, at, of)
     if not c.goes_on() { return 0 }
-    if not Tables.put(&c, values, nth, one) {
+    if not Tables.put(&c, values, nth, of.type, one) {
       c.stop(.worked_out_constants, at)
       return 0
     }
@@ -533,6 +516,8 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
     c.stop(.types_of_another_kind, node)
     return Checking.Said()
   }
+  let crowd = if ranged then 0 else Peopled.crowd(&c, named)
+  if crowd != 0 or not c.goes_on() { return Checking.Said(type = crowd) }
   let whole = c.tree.node(named)
   let kind = if Asks.is_asker(&c, node) then .u32 else c.kind_named(named)
   let what = c.meant(named)
@@ -569,10 +554,10 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
     }
     return Checking.Said(type = type)
   }
-  let people = if ranged then nowhere else Peopled.named(&c, named)
-  if people != nowhere {
-    let count = count_of(&c, c.part(people, 1), Measures.most_slots)
-    return Checking.Said(type = Peopled.name_type(&c, c.run(c.word(named, 0)), count))
+  let people = if ranged then Peopled.Told() else Peopled.named(&c, named)
+  if people.type != nowhere {
+    let count = count_of(&c, c.part(people.type, 1), Measures.most_slots)
+    return Checking.Said(type = Peopled.name_type(&c, people.name, count))
   }
   let is_word = whole.next == named + 1 and whole.end == whole.first + 1
   let of = if is_word and kind == .none then Versions.vector(&c, c.word(named, 0)) else Pir.single(kind = kind)
@@ -615,13 +600,13 @@ positional fn shown(c: &Checking.Checking, node: u32) -> Checking.Said {
   if not c.goes_on() { return Checking.Said() }
   let row = c.row(of.type)
   if is_one {
-    if row.is.form != .record { c.stop(.references_to_other_values, node) }
+    if row.is.form != .record and row.is.form != .population { c.stop(.references_to_other_values, node) }
     return Checking.Said(type = c.entered(Types.Type(form = .reference, of = of.type)))
   }
   var own = Types.Type(form = .view, of = of.type)
   if is_sized {
     if Peopled.is_said(&c, inner) {
-      if around != .Field { c.stop(.populations, node) }
+      if around != .Field and around != .Member { c.stop(.populations, node) }
       let most = count_of(&c, c.part(inner, 1), Measures.most_slots)
       return Checking.Said(type = Peopled.type_of(&c, of.type, most, node))
     }
@@ -1933,7 +1918,8 @@ positional fn native(
     snapshot {
       if Shading.stage(&c) == .none { return never(&c, .in_a_stage, node) }
       let when = Snapshots.moment(c.word(node, 0))
-      return snapshot(&c, first, when) else never(&c, .deep_expressions, first)
+      let found = snapshot(&c, first, when) else never(&c, .deep_expressions, first)
+      return Snapshots.taken(&c, found, first)
     }
     convert { return conversion(&c, first, of.kind, .proved, node) }
     wrap { return lost(wrapped(&c, first, .none, want, true, node)) }
@@ -3613,25 +3599,37 @@ positional fn late(c: &Checking.Checking, found: &Checking.Found) {
   if one.gives == .number { one.after = c.draft.here() }
 }
 
-// A member of what stands before the point, or a variant of the enum that is named there.
 // Follow the path within shown(...). A local cannot stand in for a state field or a constant here.
 positional fn snapshot(
   c: &Checking.Checking,
   node: u32,
-  when: Snapshots.Moment,
+  when: Checking.Moment,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
+  if c.kind(node) == .Binary and c.own(node) == "-" and when != .latest {
+    let a = snapshot(&c, c.first(node), when)
+    let b = snapshot(&c, c.part(node, 1), when)
+    return Snapshots.apart(&c, a, b, node)
+  }
   if c.kind(node) == .Element {
     let table = table(&c, c.first(node))
     if table != 0 {
       return element_of(&c, table, c.part(node, 1), Tables.whole(&c, table), when)
     }
+    let base = snapshot(&c, c.first(node), when)
+    let is = c.row(base.type).is
+    if base.gives != .sampled or is.form != .array { return never(&c, .snapshot_type, node) }
+    let nth = shader_index(&c, c.part(node, 1), is.count)
+    return if c.goes_on() then Snapshots.indexed(&c, base, nth, node) else Checking.Found()
   }
   if c.kind(node) == .Name or c.kind(node) == .Select {
     let what = c.meant(node)
+    if what.means == .field or (c.kind(node) == .Select and c.meant(c.first(node)).means == .input) {
+      return Snapshots.root(&c, node, when)
+    }
     if what.means == .constant and table(&c, node) == 0 {
       let it = c.constants.get(what.at) else { return never(&c, .snapshot_type, node) }
       if c.row(it.type.type).is.form == .record and it.start != 0 {
-        return Snapshots.record(&c, Checking.Sample(type = it.type.type, start = it.start, latest = when == .latest))
+        return Snapshots.record(&c, Checking.Sample(type = it.type.type, start = it.start, when = when))
       }
       var found = constant(&c, what.at)
       found.after = c.draft.here()
@@ -3641,7 +3639,7 @@ positional fn snapshot(
     if c.kind(node) == .Select {
       let base = snapshot(&c, c.first(node), when)
       if not c.goes_on() { return Checking.Found() }
-      if base.gives == .sampled { return Snapshots.member(&c, base, node) }
+      if base.gives == .sampled { return Snapshots.inside(&c, base, node) }
       if Lanes.is_one(&c, base) { return lane(&c, base, Lanes.nth(Records.selected(&c, node)), node) }
       return never(&c, .snapshot_type, node)
     }
@@ -3650,6 +3648,7 @@ positional fn snapshot(
   return never(&c, .snapshot_layout, node)
 }
 
+// A member of what stands before the point, or a variant of the enum that is named there.
 positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   let base = c.part(node, 0)
   if c.meant(node).means != .nothing { return named(&c, node, Checking.Want()) }
@@ -3674,7 +3673,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
     if Records.is_view(&c, own.type.type) { return element_of(&c, table, c.part(base, 1), own, .direct) }
   }
   let found = located_for(&c, base, Checking.Want(several = true, is_base = true))
-  if found.gives == .sampled { return Snapshots.member(&c, found, node) }
+  if found.gives == .sampled { return Snapshots.taken(&c, Snapshots.inside(&c, found, node), node) }
   if Lanes.count(&c, found.type) > 1 { return lane(&c, found, Lanes.nth(name), node) }
   if found.gives == .place and Peopled.is_one(&c, found.type) {
     return if name == "count" then Peopled.count(&c, found, node) else never(&c, .function_that_a_population_has, node)
@@ -3973,7 +3972,7 @@ positional fn element_of(
   table: u32,
   node: u32,
   part: Records.Member,
-  when: Snapshots.Moment,
+  when: Checking.Moment,
 ) -> Checking.Found {
   let count = Tables.count(&c, table)
   var nth = subscript(&c, node, count)
@@ -4773,7 +4772,7 @@ positional fn passed(c: &Checking.Checking, node: u32, to: Checking.Said) -> Che
   var at = c.first(node)
   for nth in 0..count {
     if not is_known { break }
-    is_known = Tables.put(&c, values, nth, element_passed(&c, at, of))
+    is_known = Tables.put(&c, values, nth, of.type, element_passed(&c, at, of))
     if not c.goes_on() { return Checking.Found() }
     at = c.after(node, at)
   }

@@ -80,6 +80,18 @@ positional fn gather(c: &Checking.Checking, type: u32) depth Checking.most_neste
   }
 }
 
+/// How many values of PIR that one is: a lane of a vector each, or a word of 256 bits.
+export positional fn width(one: Checking.Said) -> u32 {
+  return if one.lanes > 1 then one.lanes else Limbs.count(one.kind)
+}
+
+/// How many the numbers [all] are.
+export positional fn widths(c: &Checking.Checking, all: Pir.Span) -> u32 {
+  var count: u32 = 0
+  for nth in 0..all.count { wrap(count += width(c.numbers.get(wrap(all.at + nth)) else Checking.Said())) }
+  return count
+}
+
 /// How many bytes lie from one [type] to the next in a row of them.
 export positional fn stride(c: &Checking.Checking, type: u32) -> u32 {
   let row = c.row(type)
@@ -624,13 +636,7 @@ export positional fn cells(c: &Checking.Checking, type: u32) -> Cells {
 
 /// How many bytes a run has that says one value of [type], as [constant] writes it.
 export positional fn run_bytes(c: &Checking.Checking, type: u32) -> u64 {
-  let all = leaves(&c, type)
-  var bytes: u64 = 0
-  for nth in 0..all.count {
-    let one = c.numbers.get(wrap(all.at + nth)) else Checking.Said()
-    wrap(bytes += 16 * u64(one.lanes) * Limbs.count(one.kind))
-  }
-  return bytes
+  return 16 * u64(widths(&c, leaves(&c, type)))
 }
 
 /// What the member [of] is where nobody says it, or nothing if it has to be said.
@@ -754,30 +760,38 @@ export positional fn constant(c: &Checking.Checking, found: Checking.Found) -> u
     let one = leaf(&c, found, nth)
     wrap(count += if one.gives == .value then c.draft.code.type(one.value).lanes else Limbs.count(one.kind))
   }
-  let bytes: &[u8] = c.kept.zeros(16 * u64(count))
+  let values: &[u128] = c.kept.zeros(count)
+  if not put(&c, found, values) { return 0 }
+  let bytes: &[u8] = c.kept.zeros(16 * length(values))
+  for k in 0..length(values) { if let to = &bytes[16 * k..16 * k + 16] { store(u128, to, values[k]) } }
+  return c.run(bytes)
+}
+
+/// Puts the numbers that [found] is into [to]: each lane of a vector, and each word of 256 bits. Returns `false` if one
+/// of them is no constant.
+export positional fn put(c: &Checking.Checking, found: Checking.Found, to: &[u128]) -> bool {
   var at: u64 = 0
   for nth in 0..count(found) {
     let one = leaf(&c, found, nth)
     if one.gives == .value {
       let step = c.draft.code.step(c.draft.code.maker(one.value))
-      if step.op != .constant or c.draft.code.type(one.value).lanes == 1 { return 0 }
+      if step.op != .constant or c.draft.code.type(one.value).lanes == 1 { return false }
       for k in 0..step.extra.count {
-        let lane = c.draft.code.numbers.get(wrap(step.extra.at + k)) else 0
-        if let to = &bytes[at..at + 16] { store(u128, to, lane) }
-        wrap(at += 16)
+        to[at] = c.draft.code.numbers.get(wrap(step.extra.at + k)) else 0 else { return false }
+        wrap(at += 1)
       }
       continue
     }
     let is_wide = Limbs.is_wide(one.kind)
-    if is_wide and one.gives != .number { return 0 }
+    if is_wide and one.gives != .number { return false }
     for k in 0..Limbs.count(one.kind) {
       var own: u128 = 0
-      if is_wide { own = Limbs.word_of(one.range.low, k) } else { own = bits(one) else { return 0 } }
-      if let to = &bytes[at..at + 16] { store(u128, to, own) }
-      wrap(at += 16)
+      if is_wide { own = Limbs.word_of(one.range.low, k) } else { own = bits(one) else { return false } }
+      to[at] = own else { return false }
+      wrap(at += 1)
     }
   }
-  return c.run(bytes)
+  return true
 }
 
 /// The name of the number at [nth] of a parameter [name] that is several: `p'0`. No program writes such a name.

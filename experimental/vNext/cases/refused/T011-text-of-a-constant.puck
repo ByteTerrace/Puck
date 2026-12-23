@@ -1,0 +1,8 @@
+module TextOfAConstant
+// A constant can hold a text that another has, but only where a type says so.
+const word: [u8] = "hello"
+const names: [[u8]] = ["a", word]
+// says T011 placeholder
+const other = word
+
+export fn first(k: u32 in 0..2) -> [u8] { return names[k] }

@@ -39,7 +39,7 @@ export positional fn declare(c: &Checking.Checking, node: u32) {
     c.mean(c.name(c.word(node, 1)), .computed, c.graphics.count)
     let at = c.functions.count
     stage(&c, node, k, .compute)
-    c.kept.push(&c.graphics, Checking.Graphics(node = node, kernel = at))
+    c.kept.push(&c.graphics, Checking.Graphics(node = node, kernel = at, fields = []))
     return
   }
   c.miss(c.name(c.word(node, 1)), .nothing, .shaders)
@@ -52,7 +52,7 @@ export positional fn declare(c: &Checking.Checking, node: u32) {
   }
   stage(&c, node, v, .vertex)
   stage(&c, node, f, .fragment)
-  c.kept.push(&c.graphics, Checking.Graphics(node = node))
+  c.kept.push(&c.graphics, Checking.Graphics(node = node, fields = []))
 }
 
 // A keyword of the item itself, skipping parameters and expressions.

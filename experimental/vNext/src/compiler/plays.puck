@@ -121,7 +121,8 @@ positional fn give(c: &Checking.Checking, all: u32, given: &[u32]) {
       continue
     }
     // They stand in the order in which the module has them.
-    while next < length(given) and c.names.text((c.inputs.get(u32(next)) else Checking.Input()).name) != name bound nowhere {
+    while next < length(given)
+        and c.names.text((c.inputs.get(u32(next)) else Checking.Input()).name) != name bound nowhere {
       wrap(next += 1)
     }
     let input = c.inputs.get(sat(u32(next))) else Checking.Input()

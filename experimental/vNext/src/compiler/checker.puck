@@ -75,6 +75,7 @@ import Pages
 import Opens
 import Passes
 import Shading
+import Snapshots
 import Pir
 import Plays
 import Places
@@ -234,6 +235,16 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
     let done = c.functions.get(k) else { break }
     for called in c.calls_of(done.calls) {
       if called < functions and (c.functions.get(called) else done).several != nowhere { is_asked(&c, called) }
+    }
+  }
+  if Snapshots.repack(&c) {
+    for k in 0..functions {
+      let one = c.functions.get(k) else { break }
+      let drawing = c.graphics.get(one.of_pass) else { continue }
+      let row = &c.module.functions.items[k] else { break }
+      if not drawing.repacked or row.regions.count == 0 { continue }
+      row = Pir.Function(name = row.name)
+      body(&c, k, &to)
     }
   }
   others(&c, functions, &to)
@@ -636,11 +647,13 @@ positional fn foreign_head(c: &Checking.Checking, at: u32) {
   let _ = c.is_done(own.name, true)
 }
 
-// How the parameter [node] of the type [said] is handed over: a struct that holds arrays is read where it lies.
+// How the parameter [node] of the type [said] is handed over: a struct that holds arrays is read where it lies, and so
+// is a population.
 positional fn in_its_place(c: &Checking.Checking, said: Checking.Said, node: u32) -> Checking.Said {
   let row = c.row(said.type)
   if row.traits & .in_place == .none or not c.goes_on() { return said }
-  if row.is.form != .record or row.traits & .holds_view != .none or row.is.marks & .asks != .none {
+  let is_struct = row.is.form == .record and row.traits & .holds_view == .none and row.is.marks & .asks == .none
+  if not is_struct and row.is.form != .population {
     c.stop(.functions_that_take_what_stays_in_memory, node)
     return said
   }
@@ -652,7 +665,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
   let own = &c.functions.items[at] else { return }
   if own.makes == .tick {
     own.params.at = c.params.count
-    play(&c, own.node, true)
+    play(&c, own.node)
     own.params.count = sat(c.params.count - own.params.at)
     return
   }
@@ -665,7 +678,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
   Versions.again(&c, at)
   own.opens = Opens.declare(&c, own.node)
   own.params.at = c.params.count
-  if is_played(&c, own) { play(&c, own.node, c.kind(own.node) == .Tick) }
+  if is_played(&c, own) { play(&c, own.node) }
   var part = c.first(own.node)
   while part != nowhere and c.goes_on() bound nowhere {
     let kind = c.kind(part)
@@ -733,14 +746,12 @@ positional fn is_played(c: &Checking.Checking, own: Checking.Function) -> bool {
 }
 
 // What the `tick` or `begin` [node], or a script, takes: the state, and what the world has besides. The source names
-// neither. Scripts go on in the tick, which hands over what the passes show too.
-positional fn play(c: &Checking.Checking, node: u32, is_tick: bool) {
+// neither. Scripts go on in the tick.
+positional fn play(c: &Checking.Checking, node: u32) {
   let what = c.meaning(c.name("State"))
   if what.means == .later { c.stop(what.why, node) }
-  if c.kind(node) != .Begin {
-    if c.scripts_stopped { c.stop(.what_scripts_go_on_in, node) }
-  }
-  if is_tick and c.child(c.child(0, .Module), .Pass) != nowhere { c.stop(.snapshot_layout, node) }
+  // The frame program copies the fields for the passes separately.
+  if c.kind(node) != .Begin and c.scripts_stopped { c.stop(.what_scripts_go_on_in, node) }
   let bare = Records.said(&c, c.plain(.ptr))
   let lent = Types.Type(form = .reference, of = c.state)
   let own = if what.means == .state and c.state != 0 then Records.said(&c, c.entered(lent)) else bare
@@ -792,6 +803,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.ticks = nowhere
   if own.is_test { Plays.begin(&c, own.node) }
   if own.stage != .none {
+    Snapshots.prepare(&c, own.of_pass)
     let drawing = c.graphics.get(own.of_pass) else { c.no_room() return }
     if own.stage == .compute or drawing.first_word != 0 { let _ = Shading.require_frame(&c, own.node) }
   }
