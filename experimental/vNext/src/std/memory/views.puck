@@ -95,8 +95,8 @@ property(of: [T]) {
 ///     Views.copy_items(to = &row, from = given) else { return false }
 ///
 /// It copies one element after the other from the first on. So [from] may lie in the same memory further up, which
-/// closes a gap. If [to] starts further up within [from], the elements before it come again and again. For bytes,
-/// [copy] is faster.
+/// closes a gap. If [to] starts further up within [from], the elements before it come again and again; to open a gap,
+/// use [copy_within]. For bytes, [copy] is faster.
 export fn copy_items(to: &[T], from: [T]) where T in any where length(from) <= length(to) {
   for i in 0..length(from) { to[i] = from[i] }
 }
@@ -114,6 +114,54 @@ property(of: [T; most_tried], to: u32 in 0..=most_tried, from: u32 in 0..=most_t
   let there = &some[to..] else { return }
   copy_items(to = there, from = some[from..from + n])
   all(for i in 0..most_tried { some[i] == want[i] })
+}
+
+/// Copies [count] elements in [items] from [from] to [to] as they were on entry, even on overlap. Takes at most linear
+/// time in [count]. Returns `false` without writing if either range is outside [items] or [count] is negative. An empty
+/// range may start just past the last element.
+export fn copy_within(items: &[T], to: i64, from: i64, count: i64) -> bool where T in any {
+  if count < 0 or count > length(items) { return false }
+  let source = items[from..from + count] else { return false }
+  let target = &items[to..to + count] else { return false }
+  let n = length(source)
+  if to < from {
+    for i in 0..n { target[i] = source[i] }
+  } else if to > from {
+    for i in 0..n { target[n - 1 - i] = source[n - 1 - i] }
+  }
+  return true
+}
+
+// Read expected elements from an untouched copy, also on refusal.
+property(was: [u32; 40], to: i64 in -1..=41, from: i64 in -1..=41, count: i64 in -1..=41) {
+  let items = stack([u32; 40])
+  for i in 0..40 { items[i] = was[i] }
+  let fits = count >= 0 and to >= 0 and from >= 0 and count <= 40 - max(to, from)
+  copy_within(items = items, to = to, from = from, count = count) == fits
+  for i in 0..40 {
+    let at = if fits and i >= to and i < to + count then from + (i - to) else i
+    let want = was[at] else { return false }
+    items[i] == want
+  }
+}
+
+example {
+  let bytes: &[u8] = stack(['a', 'b', 'c', 'd', 'e'])
+  copy_within(items = bytes[0..0], to = 0, from = 0, count = 0)
+  copy_within(items = bytes, to = 0, from = 0, count = 5) and bytes[..] == "abcde"
+  copy_within(items = bytes, to = 1, from = 0, count = 4) and bytes[..] == "aabcd"
+  copy_within(items = bytes, to = 0, from = 1, count = 4) and bytes[..] == "abcdd"
+  copy_within(items = bytes, to = 5, from = 5, count = 0)
+  not copy_within(items = bytes, to = -1, from = 0, count = 1)
+  not copy_within(items = bytes, to = 0, from = -1, count = 1)
+  not copy_within(items = bytes, to = 0, from = 0, count = -1)
+  not copy_within(items = bytes, to = 6, from = 0, count = 0)
+  not copy_within(items = bytes, to = greatest(i64), from = 0, count = 1)
+  not copy_within(items = bytes, to = 0, from = least(i64), count = greatest(i64))
+  not copy_within(items = bytes, to = 1, from = 1, count = greatest(i64))
+  not copy_within(items = bytes, to = 0, from = 4294967296, count = 1)
+  not copy_within(items = bytes, to = 4294967296, from = 0, count = 1)
+  bytes[..] == "abcdd"
 }
 
 /// Gives every element of [to] the value [value]. An array needs no function: `all = 7`. For bytes that become zero,
@@ -150,8 +198,8 @@ const longest_recorded: u32 = recorded[length(recorded) - 1]
 ///     Views.copy(to = &name, from = text) else { return false }
 ///
 /// [from] may lie in the same memory further up, which closes a gap. If [to] starts further up within [from], it does
-/// not become a copy, for the source changes on the way. Outside [to] nothing changes even then. For elements of other
-/// types there is [copy_items].
+/// not become a copy, for the source changes on the way; [copy_within] opens a gap. Outside [to] nothing changes even
+/// then. For elements of other types there is [copy_items].
 export fn copy(to: &[u8], from: [u8]) where length(from) <= length(to) {
   let n = length(from)
   let there = &to[0..n]

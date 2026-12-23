@@ -439,7 +439,7 @@ positional fn vacate(host: Host, node: &State, pool: Pool, room: &Piece) {
       before = wrap(one.at + one.bytes)
       continue
     }
-    for k in i + 1..spans.count { spans.all[k - 1] = spans.all[k] }
+    let _ = Views.copy_within(items = &spans.all, to = i, from = i + 1, count = spans.count - i - 1)
     sat(spans.count -= 1)
     let after = if i < spans.count then spans.all[i].at else nowhere
     let first = Integers.align_up(x = before, to = page) else { return }
