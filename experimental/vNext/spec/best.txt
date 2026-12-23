@@ -1,8 +1,9 @@
 # How far each function of std is from the best known way: cycles of one call less the loop, each call waiting for the one before. "-" was not timed.
 # First ours and the best on the Steam Machine (AMD family 25 model 124, no Zen 2), over 256 inputs. It learns them by heart, so a jump that other data
 # makes it guess wrong costs nothing there. Where new cases change a number by more than a tenth, its line says so: ours and the best, each case met once.
-# Ours there is of 2026-12-22, std at e74b8237fe: the middle of 7 passes, which are up to 0.5 cycles apart. Morton.level3, whose code has not changed since, and
-# Lattices.hash2_four and Vectors.mix3, which have no code here, are of 2026-12-20, and so is the best.
+# Ours there is of 2026-12-22, std at e74b8237fe: the middle of 7 passes, which are up to 0.5 cycles apart. Std at cd6f296cc2, later that day, is what these are of: Angles, Headings,
+# Lattices, Noise, Morton but for decode3 and encode2, and of Bits has_lower_top_bit, bit_length, lowest_bit and spread3. Lattices.hash2_four and Vectors.mix3, which have no code
+# here, are of 2026-12-20, and so is the best.
 # Then both on the Steam Deck (Zen 2), each case met once: the middle of 7 passes over 10,240 new cases each, counted by the processor itself, on 2026-12-20;
 # our side of every row with a code for the Deck on 2026-12-22, std at 65f5aee0bf: the middle of three such runs, which are 0.5 cycles apart in most rows and 1.6 at most.
 # The probes are on the branch best-known, in experimental/vNext/design/best; the sizes are those named. Behind is more than 0.9 cycles,
@@ -17,25 +18,25 @@
 # "model" is what the price model said of that code on the day it was timed, for the Steam Machine and then for the Deck, or "-" where nobody wrote it down. Whoever times
 # a row writes it with the number; prices/measured says it. Over the rows whose code is still the same, the mean error of the model may not be greater than it was then.
 # Whoever mends the model writes the column anew, or the old error stays allowed.
-# The numbers for the Steam Machine are of the model of 2026-12-22, for the rows whose code was still the same then.
+# The numbers for the Steam Machine are of the model of 2026-12-22.
 # function                      ours     best  ours  best               code               code  model  model  the best known
-Angles.cos                        50        -  54.4     -  7600a88e8fbc.ed2c  f3c8447147e9.ed2c      -  48.00  as Angles.sin
+Angles.cos                        50        -  54.4     -  f3c8447147e9.ed2c  f3c8447147e9.ed2c  48.66  48.00  as Angles.sin
 Angles.from_vector                 -        -   113   125             -       50f508a8a169.ed74      - 121.20  by hand, best.s: 65 slopes, one division and a series
-Angles.sin                        49       50  53.4  50.5  41d0eeeaa945.854a  66d1af9b4879.854a      -  48.00  by hand, best.s: a table of 65 sines and a series
-Angles.sincos                     51       51  56.2  51.8  361454588cf6.b189  849a2e94a6fe.b189      -  51.00  as Angles.sin
-Angles.sincos_half                52        -  56.4     -  0df97380051b.2f7c  7839c0ab7f99.2f7c      -  52.40  as Angles.sin
-Bits.has_lower_top_bit           3.4      4.3   3.1     4  743a000f4cd0.a70a  0c7d778efdb2.a70a      -   3.00  LLVM 22 for znver2
+Angles.sin                        49       50  53.4  50.5  66d1af9b4879.854a  66d1af9b4879.854a  48.66  48.00  by hand, best.s: a table of 65 sines and a series
+Angles.sincos                   51.5       51  56.2  51.8  849a2e94a6fe.b189  849a2e94a6fe.b189  52.33  51.00  as Angles.sin
+Angles.sincos_half                52        -  56.4     -  7839c0ab7f99.2f7c  7839c0ab7f99.2f7c  53.83  52.40  as Angles.sin
+Bits.has_lower_top_bit           3.4      4.3   3.1     4  0c7d778efdb2.a70a  0c7d778efdb2.a70a   3.00   3.00  LLVM 22 for znver2
 Bits.prefix_xor                   11        9  10.6   8.6  6930db28fd6b.5ffb  6930db28fd6b.5ffb  12.16  11.00  LLVM 22 for znver2, pclmulqdq; behind: LLVM loads straight into the vector register
-Bits.bit_length                    2        2   2.5   2.7  442210e5416f.70e1  1dd6e1bcc0b1.70e1      -   2.00  LLVM 22 for znver2, lzcnt
+Bits.bit_length                    2        2   2.5   2.7  1dd6e1bcc0b1.70e1  1dd6e1bcc0b1.70e1   2.00   2.00  LLVM 22 for znver2, lzcnt
 Bits.ceil_power_of_two             -        -  11.5   5.3             -       e3c5945a30f2.1135      -  12.00  LLVM 22 for znver2, lzcnt and a shift; behind: the Deck: a jump asks for an answer past the type, and half of the new cases have one
 Bits.alternating_mask              7        7   7.3   7.1  1118327568d4.abce  1118327568d4.abce   7.16   7.20  LLVM 22 for znver2, a table of six
 Bits.gather2                      15       15  15.2  15.2  000e1ebd5d67.4dc9  000e1ebd5d67.4dc9  15.16  15.20  LLVM 22 for znver2, five steps
 Bits.gather3                      15       14  15.3  15.1  65413bf6b061.cdc6  65413bf6b061.cdc6  15.16  15.20  LLVM 22 for znver2, five steps
 Bits.low_mask                      -        -   3.7   2.4             -       1ea30cc1d7fe.5e39      -   3.00  LLVM 22 for znver2, shlx; behind: the Deck: 0 is asked by a jump, since no shift gives it
-Bits.lowest_bit                    2        1   2.1   2.7  0e341da3f9eb.016a  72f82ddabebd.016a      -   2.20  LLVM 22 for znver2; behind: blsi is 1 on this machine and 2 on Zen 2; ours is neg and and
+Bits.lowest_bit                    2        1   2.1   2.7  72f82ddabebd.016a  72f82ddabebd.016a   2.16   2.20  LLVM 22 for znver2; behind: blsi is 1 on this machine and 2 on Zen 2; ours is neg and and
 Bits.reverse                      10       10  12.4  12.6  e93cd80a94cd.8b15  e93cd80a94cd.8b15  12.16  11.40  LLVM 22 for znver2, three steps and bswap
 Bits.spread2                      11        9  10.9   8.8  4dc102138d2d.a0b3  4dc102138d2d.a0b3  11.16  10.00  LLVM 22 for znver2, pclmulqdq; behind: as Bits.prefix_xor
-Bits.spread3                      14       13  15.2  14.2  a09b0ef883b9.fab7  fdb95615de33.fab7      -  15.20  LLVM 22 for znver2, five steps
+Bits.spread3                      14       13  15.2  14.2  fdb95615de33.fab7  fdb95615de33.fab7  14.16  15.20  LLVM 22 for znver2, five steps
 Bits.every_third_mask              7        7   7.2   7.3  5c6d8895f0ca.ce9a  5c6d8895f0ca.ce9a   7.16   7.20  LLVM 22 for znver2, a table of six
 Boots.entries                      -        -     -     -             -                  -           -      -  the engine's own step
 Boots.follow                       -        -     -     -             -                  -           -      -  the engine's own step
@@ -74,13 +75,13 @@ Bytes.decode_hex                   -        -     -     -             -         
 Chance.below                     6.3        5   6.1   4.9  f9d583bd38d6.99aa  f9d583bd38d6.99aa   6.16   6.20  Lemire 2019; behind: up to 2 cycles of ours are the probe's own, which keeps n above 0
 Chance.uniform                     -        -  12.6   9.8             -       fd7dc207e0ae.bb00      -   9.40  Lemire 2019, LLVM 22 for znver2; behind: a number of 32 bits is extended once
 Chance.bernoulli                 3.2        3   3.6   3.2  c6c6c064fe88.cb2b  c6c6c064fe88.cb2b   3.00   3.00  LLVM 22 for znver2
-Lattices.hash2                    24     21.5  24.3  21.3  8e2ff7d88eae.38f2  ee7f80bf9a3e.38f2      -  23.00  PCG3D, LLVM 22 for znver2; behind: LLVM multiplies the seed's constant through
+Lattices.hash2                    24     21.5  24.3  21.3  ee7f80bf9a3e.38f2  ee7f80bf9a3e.38f2  23.00  23.00  PCG3D, LLVM 22 for znver2; behind: LLVM multiplies the seed's constant through
 Lattices.hash2_four             32.3     41.1  40.4  50.9             -                  -           -      -  PCG3D, LLVM 22 for znver2, four single ones
-Lattices.hash3                    26       27  26.8  28.2  53119ce58220.479c  724f3df6a5ee.479c      -  25.20  PCG3D, LLVM 22 for znver2
+Lattices.hash3                    26       27  26.8  28.2  724f3df6a5ee.479c  724f3df6a5ee.479c  25.16  25.20  PCG3D, LLVM 22 for znver2
 Lattices.hash3_four                -        -     -     -             -                  -           -      -  as Lattices.hash2_four
 Cpu.features                       -        -     -     -             -                  -           -      -  the engine's own step
 Cpu.missing_baseline_feature       -        -     -     -             -                  -           -      -  the engine's own step
-Headings.from_angle               51        -  56.1     -  56521a65f3ca.9d19  d7f7954c72bf.9d19      -  51.40  as Angles.sincos
+Headings.from_angle             51.5        -  56.1     -  d7f7954c72bf.9d19  d7f7954c72bf.9d19  52.50  51.40  as Angles.sincos
 Headings.from_to                   -        -   151     -             -       2f6e6dcb18d3.6b89      - 164.00  two of Vectors.unit and a join
 Headings.inverse                   3        3     3   2.8  a1a9faffd0ba.5e12  a1a9faffd0ba.5e12   3.00   3.00  LLVM 22 for znver2
 Headings.compose                   -        -  18.7  22.3             -       6ce0f4b1f9d5.402b      -  17.20  LLVM 22 for znver2
@@ -94,9 +95,9 @@ Identities.is_recording            -        -     -     -             -         
 Identities.is_recording_of         -        -     -     -             -                  -           -      -  the engine's own step
 Identities.matches_world_id        -        -     -     -             -                  -           -      -  the engine's own step
 Identities.world_id                -        -     -     -             -                  -           -      -  the engine's own step
-Noise.value_and_gradient        66.5     58.5  75.1  66.2  705d5ad4ea0c.6c10  e2067a20c005.6c10      -  74.20  by hand, best.s: four hashes at once; behind: 226 instructions against 162, with 53 moves between registers against 14 and 20 products against 12
+Noise.value_and_gradient          64     58.5  75.1  66.2  e2067a20c005.6c10  e2067a20c005.6c10  67.16  74.20  by hand, best.s: four hashes at once
 Noise.value_and_gradient3          -        -   159     -             -       fbef91eca020.375a      - 169.60  as the flat one
-Noise.value                     67.5       56  72.8  65.7  cd91d654615e.d8af  d2ff2ae78544.d8af      -  68.20  by hand, best.s: four hashes at once; behind: as Noise.value_and_gradient, whose slopes it makes too
+Noise.value                       64       56  72.8  65.7  d2ff2ae78544.d8af  d2ff2ae78544.d8af  63.16  68.20  by hand, best.s: four hashes at once; behind: as Noise.value_and_gradient, whose slopes it makes too
 Noise.value3                       -        -   152     -             -       103d0aa16b8d.68d9      - 168.20  as the flat one
 P384.signature_form                -        -     -     -             -                  -           -      -  the engine's own step
 P384.on_curve                      -        -     -     -             -                  -           -      -  the engine's own step
@@ -186,13 +187,13 @@ Xxh128.begin                       -        -     -     -             -         
 Xxh128.finish                      -        -     -     -             -                  -           -      -  as Xxh128.hash
 Xxh128.hash                        -        -     -     -             -                  -           -      -  libxxhash 0.8.3 at 16 bytes a time, 1024 bytes
 Xxh128.update                      -        -     -     -             -                  -           -      -  as Xxh128.hash
-Morton.is_less2                  5.1        7   5.9     9  e0a8575bcb34.3e5e  05e39bf4c984.3e5e      -   5.20  Chan 2002, LLVM 22 for znver2
+Morton.is_less2                    5        7   5.9     9  05e39bf4c984.3e5e  05e39bf4c984.3e5e   5.16   5.20  Chan 2002, LLVM 22 for znver2
 Morton.is_less3                    -        -  11.3  13.2             -       086b6cdde0cc.4b28      -   9.60  Chan 2002, LLVM 22 for znver2
-Morton.decode2                    19     28.5  22.6  32.7  03c572a8f910.0eb8  e544d63515db.0eb8      -  27.40  LLVM 22 for znver2
+Morton.decode2                    19     28.5  22.6  32.7  e544d63515db.0eb8  e544d63515db.0eb8  26.83  27.40  LLVM 22 for znver2
 Morton.decode3                  20.5     33.3  27.5    46  a77aff803305.7758  a77aff803305.7758  32.16  32.60  LLVM 22 for znver2
 Morton.encode2                    16       14  17.2  15.9  7a401c1062da.8852  7a401c1062da.8852  15.33  15.20  LLVM 22 for znver2, pclmulqdq; behind: as Bits.prefix_xor
-Morton.encode3                    27     27.2  35.5  31.3  77703a5d1da7.88c6  228feae42de3.88c6      -  37.00  LLVM 22 for znver2; behind: the Deck: three calls of Bits.spread3 where LLVM has them in place
-Morton.level2                    4.1      5.1   4.2   5.2  83fd0b8efe03.7d1e  348fc3a294cd.7d1e      -   4.00  LLVM 22 for znver2, lzcnt
-Morton.level3                      9     10.4   9.6    11  85658d4e1125.8180  d26fdce7a6e4.8180      -   9.20  LLVM 22 for znver2, lzcnt
-Morton.next_in_box2             30.1       26  29.2    31  0fc68d1eb94c.090a  aeabd2b3e149.090a      -  33.80  lzcnt for each axis, LLVM 22 for znver2, wrong for a box given upside down; behind: 142 instructions against 112, with 12 jumps against 3 and 10 constants of 64 bits against 1
+Morton.encode3                    27     27.2  35.5  31.3  228feae42de3.88c6  228feae42de3.88c6  34.33  37.00  LLVM 22 for znver2; behind: the Deck: three calls of Bits.spread3 where LLVM has them in place
+Morton.level2                    4.1      5.1   4.2   5.2  348fc3a294cd.7d1e  348fc3a294cd.7d1e   4.00   4.00  LLVM 22 for znver2, lzcnt
+Morton.level3                      9     10.4   9.6    11  d26fdce7a6e4.8180  d26fdce7a6e4.8180   9.16   9.20  LLVM 22 for znver2, lzcnt
+Morton.next_in_box2             30.1       26  29.2    31  aeabd2b3e149.090a  aeabd2b3e149.090a  33.50  33.80  lzcnt for each axis, LLVM 22 for znver2, wrong for a box given upside down; behind: 142 instructions against 112, with 12 jumps against 3 and 10 constants of 64 bits against 1
 Morton.next_in_box3                -        -  42.8     -             -       cb113430b3b0.0569      -  46.80  lzcnt for each axis, LLVM 22 for znver2; behind: as Morton.next_in_box2, with a third axis
