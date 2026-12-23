@@ -94,6 +94,14 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Layou
     Pkm? upperCode;
     /// <summary>This module's image with the digest <paramref name="image"/>, or null if it is not one of its two.</summary>
     public Pkm? Of(Digest image) => image == Image ? Code : image == UpperImage ? UpperCode : null;
+    /// <summary>Signatures of private functions and test blocks encoded in the module interface format.</summary>
+    public ModuleInterface? Internals { get => internals ??= LateInternals?.Invoke(); init => internals = value; }
+    ModuleInterface? internals;
+    internal Func<ModuleInterface?>? LateInternals { get; init; }
+    /// <summary>Looks up the signature of an exported function, generic specialization, private function or test block.</summary>
+    public InterfaceExport? Signature(string name) => Interface.Exports.FirstOrDefault(e => e.Name == name)
+        ?? Interface.Generics.SelectMany(g => g.Versions).Select(v => v.As).FirstOrDefault(e => e.Name == name)
+        ?? Internals?.Exports.FirstOrDefault(e => e.Name == name);
     /// <summary>Type-checked module symbol used to locate composer errors in source.</summary>
     public ModuleSymbol? Symbol { get => symbol ??= LateSymbol?.Invoke(); init => symbol = value; }
     ModuleSymbol? symbol;
@@ -223,6 +231,7 @@ public static class Builder {
         return new ModuleProduct(symbol.Name, face, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : (uint)(roots.Length - 1), symbol.Imports.Concat(symbol.Through).ToArray()) {
             Making = making?.Task, Begin = symbol.Begin is null ? Block.None : (uint)(exported.Count + asked.Length),
             Pir = pir, Given = given, MachineKey = machineKey, Roots = roots, Bodies = bodies, Symbol = symbol, Relied = relied,
+            LateInternals = Once<ModuleInterface?>(() => PrivateFaceOf(symbol)),
             Travels = travels, Implements = implemented?.Name,
             Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
         };
@@ -289,7 +298,7 @@ public static class Builder {
     internal static IReadOnlyList<Splitting.Decision> Loops(ModuleProduct p, IReadOnlyDictionary<string, ModuleProduct> below, string function) {
         if (!p.Roots.Contains("tick")) return [];
         var (stages, whole) = (new Stages(), Folded(Hollowed(p.Pir!), p.Roots, below, new Stages()));
-        return Splitting.Decide(whole, p.Roots, stages, null, [.. whole.Functions.Where(f => f.Name.Split(FunctionSymbol.Made)[0] == function)]).Decisions;
+        return Splitting.Decide(whole, p.Roots, stages, null, [.. whole.Functions.Where(f => f.Name.Split(Function.Made)[0] == function)]).Decisions;
     }
 
     static Tiered<MachineCode> Coded(Module hollow, IReadOnlyList<string> roots, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages, Pieces? pieces) {
@@ -347,6 +356,23 @@ public static class Builder {
     }
 
     static Seq<(string, Ty)> InputsOf(ModuleSymbol symbol) => symbol.Inputs.Select(i => (i.Name, i.Type.Homed(symbol.Name))).ToArray();
+
+    /// <summary>Builds the signatures of private authored functions and test blocks in interface format (PUCKIFC 0D).</summary>
+    public static ModuleInterface PrivateFaceOf(ModuleSymbol symbol) {
+        var exports = symbol.Functions
+            .Where(f => f.Test is not null || Usuals.IsBlock(f.Name)
+                || !f.Exported && f.Of is not { Syntax.Exported: true } && f.Syntax.Kind == SyntaxKind.Function && !f.Steps
+                    && !f.Name.EndsWith(FunctionSymbol.Asked, StringComparison.Ordinal) && !f.Name.EndsWith(FunctionSymbol.Ask, StringComparison.Ordinal))
+            .OrderBy(f => f.Name, StringComparer.Ordinal)
+            .Select(f => {
+                var isTest = f.Test is not null || Usuals.IsBlock(f.Name);
+                var ps = isTest ? f.Parameters.SkipLast(1).ToArray() : f.Parameters.ToArray();
+                return new InterfaceExport(f.Name, Signature.Of([], []), ps.Select(p => f.Told(p.Type).Homed(symbol.Name)).ToArray(), f.Told(f.Result).Homed(symbol.Name), f.Effect) {
+                    Names = ps.Select(p => p.Name).ToArray(),
+                };
+            }).ToArray();
+        return new ModuleInterface(symbol.Name, Seq<(string, Ty)>.Empty, exports, Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty, symbol.Raw);
+    }
 
     static Seq<InterfaceConstant> NumbersOf(ModuleSymbol symbol) => symbol.Numbers.Select(n => new InterfaceConstant(n.Variable.Name, n.Variable.Type.Homed(symbol.Name), n.Start ?? Seq<UInt128>.Empty)).ToArray();
 

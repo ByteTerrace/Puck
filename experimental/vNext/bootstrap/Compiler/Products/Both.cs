@@ -60,7 +60,7 @@ static partial class Both {
             void Take(string name) {
                 if (!made.Modules.TryGetValue(name, out var m) || !ours.Add(name)) return;
                 using var tree = Front.Parse(m.Source!, new Diagnostics());
-                foreach (var import in Checker.ImportsOf(tree.Root.All(SyntaxKind.Module).First(n => Checker.NameOf(n, 1) == name))) Take(import.Name);
+                foreach (var import in Checker.ImportsOf(tree.Root.All(SyntaxKind.Module).First(n => n.Name(1) == name))) Take(import.Name);
             }
             foreach (var m in made.Modules.Values) {
                 if (named.Count > 0) {
@@ -125,7 +125,7 @@ static partial class Both {
     /// </summary>
     internal static Tree Only(Source source, string name) {
         var whole = Front.Parse(source, new Diagnostics());
-        var others = whole.Root.Nodes.Where(n => n.Kind is SyntaxKind.Module or SyntaxKind.Interface && Checker.NameOf(n, 1) != name).Select(n => n.Span).ToArray();
+        var others = whole.Root.Nodes.Where(n => n.Kind is SyntaxKind.Module or SyntaxKind.Interface && n.Name(1) != name).Select(n => n.Span).ToArray();
         if (others.Length == 0) return whole;
         var text = source.Text.ToCharArray();
         foreach (var span in others) for (var i = span.Start; i < span.End; i++) if (text[i] is not ('\n' or '\r')) text[i] = ' ';
@@ -141,7 +141,7 @@ static partial class Both {
         return true;
     }
 
-    /// <param name="asked">Modules to tell all of, reasons to list the places of, `Module.function` for its code in both, `other` for the functions that differ but those of <c>spec/kept.txt</c>, `kept` for these, `same` for those that do not differ, or `whole` for the modules of which all is the same or stands in <c>spec/kept.txt</c>. Nothing asks for the sums. Files and directories are what to compare instead of the compiler. Of files that are programs of their own and that C# refuses, <see cref="Refusals"/> says what Puck does.</param>
+    /// <param name="asked">Modules to tell all of, reasons to list the places of, `Module.function` for its code in both, `other` for the functions that differ but those of <c>spec/kept.txt</c>, `kept` for these, `same` for those that do not differ, `marks` for the steps that stand for another statement, or `whole` for the modules of which all is the same or stands in <c>spec/kept.txt</c>. Nothing asks for the sums. Files and directories are what to compare instead of the compiler. Of files that are programs of their own and that C# refuses, <see cref="Refusals"/> says what Puck does.</param>
     /// <returns>Whether C# takes the modules to compare, and Puck gives only valid PIR and takes no program that C# refuses.</returns>
     public static bool Say(string home, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
         var paths = Paths(home, asked);
@@ -165,7 +165,11 @@ static partial class Both {
         var unasked = new ConcurrentBag<string>();
         // Of each module with a `state`, whether both lay it out alike.
         var lays = new ConcurrentBag<bool>();
+        // Of each whole module, whether private and test signatures agree byte-for-byte.
+        var privates = new ConcurrentBag<bool>();
         var answers = new ConcurrentBag<string>();
+        // Of each function with the same code, if somebody asks, how many steps it has and which of them stand for another statement in Puck.
+        var marked = new ConcurrentBag<(string Module, string Function, (int Steps, string[] Other) Marks)>();
         // Of each function that is no test, what C# says of it as a whole, and the fields that are other in Puck, or null where they are not known.
         var together = new ConcurrentBag<(Heading Says, string[]? Fields)>();
         // Before the clock runs, or threads that begin together each write all of them.
@@ -179,9 +183,9 @@ static partial class Both {
             ModuleInterface[] others = [.. all.Values.Where(o => o.Name != name).Select(o => o.Interface)];
             var notes = new List<Reference>();
             var start = System.Diagnostics.Stopwatch.GetTimestamp();
-            var (text, face, why, where, stops, layout) = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true, interfaces: one.Made.Interfaces.Values, names: notes);
+            var (text, face, why, where, stops, layout, marks, signatures) = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true, interfaces: one.Made.Interfaces.Values, signatures: true, names: notes);
             times[name] = System.Diagnostics.Stopwatch.GetElapsedTime(start);
-            answers.Add($"{name} {Bodies.Hash($"{text}\n{Convert.ToHexString(face)}\n{Convert.ToHexString(layout)}\n{stops}\n{why}")}");
+            answers.Add($"{name} {Bodies.Hash($"{text}\n{Convert.ToHexString(face)}\n{Convert.ToHexString(layout)}\n{Convert.ToHexString(signatures)}\n{stops}\n{why}")}");
             var (theirs, beside) = (Theirs(m, shelf), ForTests(m, shelf));
             var meant = Named(m, shelf);
             var noted = notes.ToHashSet();
@@ -215,10 +219,11 @@ static partial class Both {
             }
             var taken = text.Split("\n}\n").Select(t => t.Trim('\n')).Where(t => t.Contains("fn @", StringComparison.Ordinal)).ToDictionary(t => t[(t.IndexOf("fn @", StringComparison.Ordinal) + 4)..].Split('(')[0].Trim(), t => t[t.IndexOf("fn @", StringComparison.Ordinal)..], StringComparer.Ordinal);
             // A test that stopped changes nothing for the functions.
-            var (made, wrong) = Valid(text, why is null, f => theirs.TryGetValue(f, out var his) || beside.TryGetValue(f, out his) ? Parser.Parse($"{text.Split('\n')[0]}\n{Empty(his)}").Functions[0] : null, name => theirs.Values.Any(t => t.Contains($"address @{name}\n", StringComparison.Ordinal)));
+            var (made, wrong) = Valid(text, marks, why is null, f => theirs.TryGetValue(f, out var his) || beside.TryGetValue(f, out his) ? Parser.Parse($"{text.Split('\n')[0]}\n{Empty(his)}").Functions[0] : null, name => theirs.Values.Any(t => t.Contains($"address @{name}\n", StringComparison.Ordinal)));
             foreach (var (f, fault) in wrong) rows.Add(new(name, f, Sort.Wrong, fault, m.Source!.Path));
             if (wrong.Count > 0) good = false;
             var said = Headings(made, why is null);
+            Dictionary<string, Function>? unpassed = null;
             foreach (var (f, code) in taken) {
                 if (!theirs.TryGetValue(f, out var wanted)) continue;
                 if (asked.Contains($"{name}.{f}")) say($"{name}.{f} in C#:\n{wanted}\n\n{name}.{f} in Puck:\n{code}");
@@ -233,6 +238,10 @@ static partial class Both {
                     else good = false;
                 }
                 rows.Add(new(name, f, differs is null ? Sort.Same : Sort.Other, differs ?? "", m.Source!.Path));
+                if (differs is null && asked.Contains("marks") && !IsMade(f)) {
+                    unpassed ??= new[] { m.Symbol, m.Examples ?? m.LateExamples?.Invoke() }.OfType<ModuleSymbol>().SelectMany(s => Lowering.Unpassed(s).Functions).DistinctBy(x => x.Name).ToDictionary(x => x.Name, StringComparer.Ordinal);
+                    if (unpassed.TryGetValue(f, out var whose)) marked.Add((name, f, Unlike(m.Source!, whose, made.Functions.First(x => x.Name == f))));
+                }
             }
             foreach (var (f, code) in theirs.Where(t => IsTest(t.Key) && !taken.ContainsKey(t.Key) && !stopped.Any(s => s[0] == t.Key))) {
                 rows.Add(new(name, f, Sort.Stopped, "tests that it does not see", m.Source!.Path));
@@ -245,15 +254,28 @@ static partial class Both {
                 if (m.Interface.Encode().AsSpan().SequenceEqual(face)) whole.Add((name, keeps));
                 else rows.Add(new(name, "", Sort.Other, $"the interface differs {Apart(m.Interface, face)}", m.Source!.Path));
             }
+            if (why is null && stopped.Length == 0) {
+                var expectedPrivate = Builder.PrivateFaceOf(m.Examples ?? m.LateExamples?.Invoke() ?? m.Symbol!);
+                var samePrivate = expectedPrivate.Encode().AsSpan().SequenceEqual(signatures);
+                privates.Add(samePrivate);
+                if (!samePrivate) rows.Add(new(name, "", Sort.Other, $"the private and test signatures differ {Apart(expectedPrivate, signatures)}", m.Source!.Path));
+            }
         });
+        if (asked.Contains("marks")) {
+            foreach (var (module, function, (_, other)) in marked.Where(o => o.Marks.Other.Length > 0).OrderBy(o => o.Module, StringComparer.Ordinal).ThenBy(o => o.Function, StringComparer.Ordinal))
+                say($"MARKS {module}.{function}  {other.Length} steps: {string.Join("; ", other.Take(4))}");
+            say($"of {marked.Sum(o => o.Marks.Steps)} steps in {marked.Count} functions with the same code, {marked.Sum(o => o.Marks.Other.Length)} in {marked.Count(o => o.Marks.Other.Length > 0)} functions stand for another statement than in C#");
+        }
         // The interfaces that these modules implement, each as a file on its own.
         var declared = programs.SelectMany(p => p.Ours.Select(name => p.All[name].Implements).OfType<string>().Select(name => p.Made.Interfaces[name])).DistinctBy(i => i.Name).ToArray();
+        var alike = 0;  // Not counted by name: a module can have that of an interface.
         foreach (var i in declared) {
             using var tree = Only(i.Syntax.Tree.Source, i.Name);
-            var (_, face, why, where, _, _) = Front.Checked(tree, []);
+            var (_, face, why, where, _, _, _, _) = Front.Checked(tree, []);
             var at = $"{i.Syntax.Tree.Source.Shown}:{i.Syntax.Tree.Source.Position(tree.At(where)).Line}";
             if (why is not null) rows.Add(new(i.Name, "", Sort.Stopped, why, at));
             else if (!i.Face.Encoded.AsSpan().SequenceEqual(face)) rows.Add(new(i.Name, "", Sort.Other, $"the interface differs {Apart(i.Face, face)}", at));
+            else alike++;
         }
         var functions = rows.Where(r => r.Function.Length > 0 && !IsTest(r.Function)).ToArray();
         var tests = rows.Where(r => IsTest(r.Function)).ToArray();
@@ -276,9 +298,10 @@ static partial class Both {
         string[] differing = [.. compared.SelectMany(t => t.Fields!).GroupBy(t => t.Split(':')[0]).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Key} of {g.Count()}")];
         say($"effect, inbound, depth, counted and calls are compared of {compared.Length} functions, of which foreign code enters {compared.Count(t => t.Says.Inbound != "puck")} and {compared.Count(t => t.Says.Depth > 0)} call themselves; other are {(differing.Length > 0 ? string.Join(", ", differing) : "none")}. Not compared: {apart.Count(t => t.Says.Depth > 0)} that call themselves in a module that is not taken whole, and {apart.Count(t => t.Says.Depth == 0)} that call what is not taken");
         say($"it takes {tests.Count(r => r.Sort != Sort.Stopped)} of {tests.Length} tests, of which {tests.Count(r => r.Sort == Sort.Other)} are other");
-        if (declared.Length > 0) say($"it reads {declared.Length - declared.Count(i => rows.Any(r => r.Module == i.Name))} of {declared.Length} declared interfaces as C# does");
+        if (declared.Length > 0) say($"it reads {alike} of {declared.Length} declared interfaces as C# does");
         say($"it says of {names.Sum(n => n.Same)} of {names.Sum(n => n.All)} names what C# says (`puckc both names`)");
         if (!lays.IsEmpty) say($"it lays out {lays.Count(isLaid => isLaid)} of {lays.Count} states as C# does");
+        if (!privates.IsEmpty) say($"it agrees on private and test signatures of {privates.Count(ok => ok)} of {privates.Count} modules");
         if (!unasked.IsEmpty) say($"not looked at: {string.Join(", ", unasked.GroupBy(w => w).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {(g.Key.Contains(' ') ? g.Key : $"`{g.Key}`")}"))}");
         var slowest = times.OrderByDescending(t => t.Value).Take(3).Select(t => $"{t.Key} {t.Value.TotalMilliseconds:0} ms");
         say($"it worked {times.Values.Sum(t => t.TotalMilliseconds):0} ms on all of them together; the longest: {string.Join(", ", slowest)}");
@@ -308,9 +331,11 @@ static partial class Both {
             foreach (var one in wanted.Exports) {
                 if (got.Exports.FirstOrDefault(e => e.Name == one.Name) is not { } other) return $"in `{one.Name}`, which is missing";
                 if ($"{one.Signature} {string.Join(", ", one.Parameters)} {one.Result} {one.Effect}" != $"{other.Signature} {string.Join(", ", other.Parameters)} {other.Result} {other.Effect}") return $"in how `{one.Name}` is called";
+                if (one.Names is not null && (other.Names is null || !one.Names.SequenceEqual(other.Names))) return $"in the parameter names of `{one.Name}`";
                 static string Kept(InterfaceExport e) => e.Keeps is { } keeps ? $"({string.Join(") (", keeps)})" : "all";
                 if (Kept(one) != Kept(other)) return $"in what `{one.Name}` keeps: C# {Kept(one)}, Puck {Kept(other)}";
             }
+            if (got.Exports.FirstOrDefault(e => wanted.Exports.All(w => w.Name != e.Name)) is { } extra) return $"in `{extra.Name}`, which is extra in Puck";
             if (!wanted.Types.Select(t => $"{t}").SequenceEqual(got.Types.Select(t => $"{t}"))) return "in its types";
             foreach (var one in wanted.Constants) {
                 if (got.Constants.FirstOrDefault(c => c.Name == one.Name) is not { } other) return $"in `{one.Name}`, which is missing";
@@ -348,12 +373,12 @@ static partial class Both {
     /// <param name="whole">Whether it takes the whole module. Elsewhere it does not know what a function does as a whole, so that this is taken from C#.</param>
     /// <param name="theirs">The function as C# gives it, whose code nobody asks for.</param>
     /// <param name="has">Whether C# has a table of this name. The checker in Puck writes the messages of recursion only where it takes the whole module.</param>
-    static (Module Made, Dictionary<string, string> Wrong) Valid(string text, bool whole, Func<string, Function?> theirs, Func<string, bool> has) {
+    static (Module Made, Dictionary<string, string> Wrong) Valid(string text, int[] marks, bool whole, Func<string, Function?> theirs, Func<string, bool> has) {
         var wrong = new Dictionary<string, string>(StringComparer.Ordinal);
         if (text.Length == 0) return (new("m", [], []), wrong);
         Module made;
         try {
-            made = Parser.Parse(text);
+            made = Marked(Parser.Parse(text), marks);
         } catch (Refusal) {
             // The parser says a line and not the function, so each is read alone.
             var first = text.IndexOf("fn @", StringComparison.Ordinal);

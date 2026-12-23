@@ -65,11 +65,11 @@ public sealed partial class ReferencePages {
             foreach (var item in p.Syntax.Nodes.SelectMany(n => n.Kind == SyntaxKind.Foreign ? n.Nodes : [n])) {
                 if (item.Kind != SyntaxKind.Import && item.Declared is { } d) yield return new(p, [p.Name, item.TextOf(d)], item);
                 if (parameters && item.Declared is { } g) {
-                    foreach (var x in item.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []) yield return new(p, [p.Name, item.TextOf(g), "", Checker.NameOf(x, 0)!], x);
+                    foreach (var x in item.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []) yield return new(p, [p.Name, item.TextOf(g), "", x.Name()!], x);
                 }
                 var of = item.Kind == SyntaxKind.State ? "state" : item.Declared is { } t ? item.TextOf(t) : "";
                 foreach (var m in item.Kind is SyntaxKind.State or SyntaxKind.Struct or SyntaxKind.Enum ? item.Nodes : []) {
-                    if (m.Kind is SyntaxKind.Field or SyntaxKind.Member or SyntaxKind.EnumValue && Checker.NameOf(m, 0) is { } name) yield return new(p, [p.Name, of, name], m);
+                    if (m.Kind is SyntaxKind.Field or SyntaxKind.Member or SyntaxKind.EnumValue && m.Name() is { } name) yield return new(p, [p.Name, of, name], m);
                 }
             }
         }
@@ -190,14 +190,14 @@ public sealed partial class ReferencePages {
         var wanted = asked.Select(n => (Of: n, Use: Use(n))).ToList();
         var parts = new List<HashSet<string>>();
         foreach (var program in loaded) {
-            var files = program.SelectMany(s => Trees[s.Path].Root.Nodes.Where(t => t.Kind is SyntaxKind.Module or SyntaxKind.Interface).Select(t => (Name: Checker.NameOf(t, 1), s.Path))).ToLookup(m => m.Name, m => m.Path, StringComparer.Ordinal);
+            var files = program.SelectMany(s => Trees[s.Path].Root.Nodes.Where(t => t.Kind is SyntaxKind.Module or SyntaxKind.Interface).Select(t => (Name: t.Name(1), s.Path))).ToLookup(m => m.Name, m => m.Path, StringComparer.Ordinal);
             var to = program.ToDictionary(s => s.Path, s => mentioned[s.Path].SelectMany(m => files[m]).ToList(), StringComparer.Ordinal);
             var from = to.SelectMany(t => t.Value.Select(f => (f, t.Key))).ToLookup(t => t.f, t => t.Key, StringComparer.Ordinal);
             var part = new HashSet<string>(StringComparer.Ordinal);
             foreach (var (n, (code, link)) in wanted) {
                 // What the node gives its worlds is named `host` in them, and `Host` is no module of theirs.
                 var hosts = n.Page.Name == "Host";
-                var near = !to.ContainsKey(n.Page.File) ? [] : Reached([n.Page.File, .. n.Page.Syntax.Has("implements") ? files[Checker.NameOf(n.Page.Syntax, 3)] : []], f => from[f]);
+                var near = !to.ContainsKey(n.Page.File) ? [] : Reached([n.Page.File, .. n.Page.Syntax.Has("implements") ? files[n.Page.Syntax.Name(3)] : []], f => from[f]);
                 part.UnionWith(program.Where(s => s.Path == n.Page.File || IsSeen(n) && ((hosts || near.Contains(s.Path)) && code.IsMatch(s.Text) || link.IsMatch(s.Text))).Select(s => s.Path));
             }
             if (part.Count == 0) continue;
@@ -222,8 +222,8 @@ public sealed partial class ReferencePages {
     static (Regex Code, Regex Link) Use(Named n) {
         var name = Regex.Escape(n.Path[^1]);
         // `host` is what a world calls the module `Host`.
-        string[] homes = [n.Page.Name, n.Page.Name.ToLowerInvariant(), .. n.Page.Syntax.Has("implements") ? [Checker.NameOf(n.Page.Syntax, 3)!] : Array.Empty<string>()];
-        string[] members = [.. (n.Path.Length > 2 ? [n.Path[^1]] : Words.Members(n.Item).Select(m => Checker.NameOf(m, 0)!)).Select(Regex.Escape)];
+        string[] homes = [n.Page.Name, n.Page.Name.ToLowerInvariant(), .. n.Page.Syntax.Has("implements") ? [n.Page.Syntax.Name(3)!] : Array.Empty<string>()];
+        string[] members = [.. (n.Path.Length > 2 ? [n.Path[^1]] : Words.Members(n.Item).Select(m => m.Name()!)).Select(Regex.Escape)];
         // A type that the function leaves open can be one of the module's as well.
         var types = n.Page.Syntax.Nodes.Where(t => t.Kind is SyntaxKind.Struct or SyntaxKind.Enum && t.Declared is not null).Select(t => t.TextOf(t.Declared!.Value)).Append("State").ToList();
         var leads = n.Item.Child(SyntaxKind.Parameters)?.Child(SyntaxKind.Parameter) is { } first && (n.Item.Child(SyntaxKind.Where) is not null || types.Exists(first.Text.Contains));
@@ -249,7 +249,7 @@ public sealed partial class ReferencePages {
         var made = new ReferencePages { Uncoded = true, Shelf = shelf, Pieces = pieces };
         var root = made.Open(programs);
         foreach (var (file, tree) in made.Trees) {
-            foreach (var top in tree.Root.Nodes.Where(t => t.Kind is SyntaxKind.Module or SyntaxKind.Interface)) made.pages.TryAdd((file, Checker.NameOf(top, 1) ?? ""), new Page(file, top));
+            foreach (var top in tree.Root.Nodes.Where(t => t.Kind is SyntaxKind.Module or SyntaxKind.Interface)) made.pages.TryAdd((file, top.Name(1) ?? ""), new Page(file, top));
         }
         var path = asked.Split('.');
         var all = made.Names().ToList();

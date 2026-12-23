@@ -94,7 +94,11 @@ positional fn ones(count: u64) -> u64 { return if count >= 64 then greatest(u64)
 export positional fn product(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) -> Checking.Found {
   if not c.goes_on() { return a }
   if (a.kind != .u64 and a.kind != .i64) or b.kind != a.kind {
-    c.stop(.mul_wide_of_other_values, node)
+    if a.kind.is_integer() and a.kind.bytes() < 8 {
+      TellTypes.stop(&c, node, .T001, "`mul_wide` needs two 64-bit or two 128-bit integers\nplaceholder: 0")
+    } else {
+      c.stop(.mul_wide_of_other_values, node)
+    }
     return a
   }
   let range = Bounds.result(.multiply, c.range(a), c.range(b))

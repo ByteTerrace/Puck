@@ -22,7 +22,7 @@ public sealed partial class Checker {
     /// <param name="home">The declaring module name, empty for this module, or null for language built-ins.</param>
     void Noted(Span at, string? home, string name, string? member, Uses use) {
         if (home is not null && at.Length > 0) {
-            notes.TryAdd(at, new("", home, name.Split([FunctionSymbol.Made, "("], StringSplitOptions.None)[0], member, use, at));
+            notes.TryAdd(at, new("", home, name.Split([Pir.Function.Made, "("], StringSplitOptions.None)[0], member, use, at));
         }
     }
 

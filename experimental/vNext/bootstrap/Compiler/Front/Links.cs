@@ -4,7 +4,7 @@ namespace Puck.Compiler;
 public sealed partial class Words {
     /// <summary>What a name leads to: an item of <paramref name="Top"/> or a member of one. <paramref name="Home"/> is empty for the module that the comment is in.</summary>
     readonly record struct Goal(Syntax Top, string Home, string Name, string? Member, Syntax Item) {
-        public Reference As(string owner, Span at) => Item.Kind == SyntaxKind.Parameter ? new(owner, "local", $"{Item.Span.Start}", Checker.NameOf(Item, 0), Uses.Links, at) : new(owner, Home, Name, Member, Uses.Links, at);
+        public Reference As(string owner, Span at) => Item.Kind == SyntaxKind.Parameter ? new(owner, "local", $"{Item.Span.Start}", Item.Name(), Uses.Links, at) : new(owner, Home, Name, Member, Uses.Links, at);
     }
 
     /// <summary>The items of each module, and the names in it that a link may lead to: a file has many links, and a module many items.</summary>
@@ -16,7 +16,7 @@ public sealed partial class Words {
     void Follow(int token, string path, int start) {
         var said = new List<Reference>();
         if (Led(token, path, start, said, out var near, out var hidden)) {
-            if (mention is not null && Around(token).Top is { Tree: not null } top) said.ForEach(r => mention(top, r.Module == Checker.NameOf(top, 1) ? r with { Module = "" } : r));
+            if (mention is not null && Around(token).Top is { Tree: not null } top) said.ForEach(r => mention(top, r.Module == top.Name(1) ? r with { Module = "" } : r));
             return;
         }
         var (at, whole, word) = (new Span(start, start + path.Length), new Span(start - 1, start + path.Length + 1), Tokens.Language.Contains(path));
@@ -61,14 +61,14 @@ public sealed partial class Words {
         return (top, item);
     }
 
-    Goal? Module(Syntax top, string name) => name == Checker.NameOf(top, 1) ? new(top, "", "", null, top) : modules(name) is { } other ? new(other, name, "", null, other) : null;
+    Goal? Module(Syntax top, string name) => name == top.Name(1) ? new(top, "", "", null, top) : modules(name) is { } other ? new(other, name, "", null, other) : null;
 
     /// <summary>The bare names at a place: the parameters or members of its item, and what the module declares.</summary>
     IEnumerable<(string Name, Goal To)> Here(Syntax top, Syntax item) {
         if (top.Tree is null) return [];
         var own = new Goal(top, "", "", null, top);
         var all = Things(own, true);
-        return (item.Tree is null ? [] : Parameters(item)).Select(p => (Checker.NameOf(p, 0) ?? "", own with { Item = p }))
+        return (item.Tree is null ? [] : Parameters(item)).Select(p => (p.Name() ?? "", own with { Item = p }))
             .Concat(all.Where(t => t.To.Item == item).SelectMany(t => Within(t.To))).Concat(all).Concat(all.Where(t => t.To.Item.Kind == SyntaxKind.State).SelectMany(t => Within(t.To)));
     }
 
@@ -84,14 +84,14 @@ public sealed partial class Words {
     IEnumerable<(string Name, Goal To)> Within(Goal of) {
         if (of.Item == of.Top) return Things(of, of.Home.Length == 0);
         if (of.Item.Kind is not (SyntaxKind.Parameter or SyntaxKind.Member or SyntaxKind.Field)) {
-            return Members(of.Item).Select(m => (Checker.NameOf(m, 0) ?? "", of with { Name = of.Item.Kind == SyntaxKind.State ? "state" : of.Name, Member = Checker.NameOf(m, 0), Item = m }));
+            return Members(of.Item).Select(m => (m.Name() ?? "", of with { Name = of.Item.Kind == SyntaxKind.State ? "state" : of.Name, Member = m.Name(), Item = m }));
         }
         var type = of.Item.Nodes.FirstOrDefault();
         if (type.Tree is not null && type.Kind == SyntaxKind.ReferenceType) type = type.Nodes.FirstOrDefault();
-        if (type.Tree is null || type.Kind != SyntaxKind.NamedType || Checker.NameOf(type, 0) is not { } first) return [];
+        if (type.Tree is null || type.Kind != SyntaxKind.NamedType || type.Name() is not { } first) return [];
         // What the host offers is in no module that a program must hold.
         if (first == "Host") return Puck.Formats.HostTable.Entries.Select(e => (e.Name, of with { Home = "host", Name = e.Name, Member = null, Item = type }));
-        var (away, home) = (Checker.NameOf(type, 1), of with { Name = "", Member = null, Item = of.Top });
+        var (away, home) = (type.Name(1), of with { Name = "", Member = null, Item = of.Top });
         return away is null ? Declared(home, first) : Module(of.Top, first) is { } other ? Declared(other, away) : [];
 
         IEnumerable<(string, Goal)> Declared(Goal module, string name) => Things(module, true).Where(t => t.Name == name).Take(1).SelectMany(t => Within(t.To));

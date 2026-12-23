@@ -553,6 +553,7 @@ export struct Test {
   report: u32 = nowhere          /// The address of its report, which [Reports] writes.
   names: u32 in 0..=7 = 0        /// How many names are in that by now.
   elses: u32 = 0                 /// How many blocks of an `else` are around this place.
+  around: u32 = 0                 /// The statement that the block of the line that it is at belongs to.
   // Of the call that is measured.
   call: u32 = nowhere            /// Its node,
   callee: u32 = nowhere          /// the function that it calls,
@@ -659,9 +660,6 @@ export struct Stir { type: u32 = 0 adds: bool = false by: u32 = nowhere }
 /// That the function [by] starts or stops the script [script] by the call [node].
 export struct Set { by: u32 = 0 script: u32 = 0 node: u32 = 0 }
 
-/// That the steps from [step] on were written for the statement [node].
-export struct Site { step: u32 = 0 node: u32 = 0 }
-
 /// That the statement or the expression [node] has the function give the [value].
 export struct Returned { value: u32 = nowhere node: u32 = 0 }
 
@@ -750,6 +748,7 @@ export struct Checking {
   tables: Lists.List(Table)
   samples: Lists.List(Sample)
   functions: Lists.List(Function)
+  own_functions: u32             /// Functions declared in this module before imports and tests are appended.
   graphics: Lists.List(Graphics)
   severals: Lists.List(Several)
   foreigns: Lists.List(Foreign)
@@ -823,10 +822,10 @@ export struct Checking {
   bares: Lists.List(u32)         /// The addresses it read that are no view's.
   homes: Lists.List(Home)        /// The addresses of the members of populations that it asked for by their names.
   stirs: Lists.List(Stir)        /// What it did with populations by now.
-  sites: Lists.List(Site)        /// The statements that its steps were written for, in the order of the steps.
   returned: Lists.List(Returned)  /// What its statements have it give.
   flows_at: u32                  /// The node that the [flows] are noted for now, or 0.
   widens: Lists.List(u32)        /// The sums that a wider type is still to come to.
+  width_node: u32 = nowhere      /// Where the last search for a loss of bits found one.
   saved: Lists.List(u32)         /// The values that locals had where the ways began that are walked now.
   merged: Lists.List(u32)        /// The locals that ways or loops around this place change.
   ended: Lists.List(End)         /// What they were at the ends of ways.
@@ -903,18 +902,18 @@ export positional fn retry(c: &Checking) {
 }
 
 /// Repeats just the failed item. The first walk decides acceptance, even if recovery reaches the end.
-export positional fn retell(c: &Checking) -> u32 {
-  let at = c.where
+export positional fn retell(c: &Checking) -> Stop {
+  let first = Stop(why = c.why, where = c.where)
   c.why = .none
   c.telling = true
   c.told.book.source = c.tree.tokens.source
-  return at
+  return first
 }
 
-export positional fn told_at(c: &Checking, at: u32) {
+export positional fn told_at(c: &Checking, first: Stop) {
   c.telling = false
-  c.why = .fault
-  c.where = at
+  c.why = first.why
+  c.where = first.where
 }
 
 /// Whether nothing stopped the checker in the item [name]. If something did, it is noted, and the checker goes on with
@@ -1006,27 +1005,6 @@ export positional fn unproved(c: &Checking, why: Reasons.Reason, like: Found, at
 /// Whether what stopped the checker is that it could not prove something.
 export positional fn is_unproved(c: &Checking) -> bool {
   return Reasons.proves(c.why) and not (c.why == .fault and c.told.needs == .clamp)
-}
-
-/// Has the steps that come now be written for the statement [node].
-export positional fn stands(c: &Checking, node: u32) {
-  c.kept.push(&c.sites, Site(step = c.draft.code.steps.count, node = node))
-}
-
-/// The statement that steps are written for now, or 0.
-export positional fn standing(c: &Checking) -> u32 {
-  return (c.sites.get(wrap(c.sites.count - 1)) else Site()).node
-}
-
-/// The statement that the step [at] was written for, or 0.
-export positional fn site(c: &Checking, at: u32) -> u32 {
-  var low: u32 = 0
-  var high = c.sites.count
-  while low < high bound nowhere {
-    let middle = low + (high - low) / 2
-    if (c.sites.get(middle) else Site()).step <= at { low = middle + 1 } else { high = middle }
-  }
-  return (c.sites.get(wrap(low - 1)) else Site()).node
 }
 
 /// Whether the checker goes on.

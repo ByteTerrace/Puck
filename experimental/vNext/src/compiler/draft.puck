@@ -34,6 +34,7 @@ export struct Known {
   counts: bool = false  /// Whether it is the counter of a loop.
   fits: bool = false    /// Whether its step wraps only since it may run where nobody asked for it.
   is_cut: bool = false  /// Whether it is a constant that a `wrap` or a `sat` gave.
+  width_node: u32 = nowhere  /// The operation whose width matters if a later use widens this value.
   is_free: bool = false  /// Whether it is a sum that a `wrap` asks nothing of, also where it is known to fit.
   placed: bool = false  /// Whether it went to a place with a type, which says how wide it is.
   words: u32 = 0        /// How many words `Longs` gave it, if its type does not hold it,
@@ -95,7 +96,30 @@ const asked: u32 = 2
 export const sooner: u32 = 3
 
 /// Whether [step] gives the sum that it says and not only its low bits, wherever something is known of what it gives.
-export positional fn is_exact(step: Pir.Step) -> bool { return step.mode == .proved or step.mark == asked }
+export positional fn is_exact(step: Pir.Step) -> bool { return step.mode == .proved or says(step, asked) }
+
+/// Whether the mark of [step] says [what].
+export positional fn says(step: Pir.Step, what: u32) -> bool { return step.mark % Edited.below_mark == what }
+
+// Has the mark of the step [at] say [what].
+positional fn say(d: &Draft, at: u32, what: u32) {
+  if let own = &d.code.steps.items[at] { own.mark = (own.mark & ~(Edited.below_mark - 1)) | what }
+}
+
+/// Has the steps that come now be written for the statement [node].
+export positional fn stands(d: &Draft, node: u32) { d.code.origin = wrap(node * Edited.below_mark) }
+
+/// The statement that steps are written for now, or 0.
+export positional fn standing(d: &Draft) -> u32 { return d.code.origin / Edited.below_mark }
+
+/// The statement that the step [at] was written for, or 0.
+export positional fn site(d: &Draft, at: u32) -> u32 { return d.code.step(at).mark / Edited.below_mark }
+
+/// Has the steps that come now stand before the step [at], for the statement of that.
+export positional fn put_before(d: &Draft, at: u32) {
+  d.before = at
+  d.stands(d.site(at))
+}
 
 /// Begins a function: what the last one held is gone.
 export positional fn begin(d: &Draft, to: &Edited.Written) {
@@ -440,20 +464,18 @@ export positional fn hoist(d: &Draft, region: u32) {
     let at = d.code.ends(region).first
     let step = d.code.step(at)
     d.code.remove(at)
-    if step.op == .prove and step.mark == optional {
+    if step.op == .prove and says(step, optional) {
       d.code.replace(d.code.result(at), d.code.read_at(at, 0))
       continue
     }
     if (step.op == .add or step.op == .subtract) and d.code.type(d.code.result(at)).kind.is_integer() {
       if step.mode == .proved {
-        if let own = &d.code.steps.items[at] {
-          own.mode = .wrap
-          own.mark = asked
-        }
+        if let own = &d.code.steps.items[at] { own.mode = .wrap }
+        d.say(at, asked)
         if let known = &d.about.items[d.code.result(at)] { known.fits = true }
       }
     }
-    if step.op == .nothing { if let own = &d.code.steps.items[at] { own.mark = sooner } }
+    if step.op == .nothing { d.say(at, sooner) }
     d.code.put_last(at, d.region)
   }
 }
@@ -532,8 +554,7 @@ export positional fn finish(d: &Draft, root: u32, first: u32, named: u32, params
     }
     let after = d.code.next(walk)
     if walk.done {
-      // Only this module reads the mark, for [hoist].
-      if let own = &d.code.steps.items[at] { own.mark = 0 }
+      if let own = &d.code.steps.items[at] { own.mark = d.site(at) }
       if step.op == .nothing or (step.op == .constant and d.is_known(at)) {
         d.code.remove(at)
       } else {

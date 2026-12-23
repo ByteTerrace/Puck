@@ -142,7 +142,7 @@ public static class Splitting {
         return Times(one < Light ? Of(together) / (ulong)together : one, (ulong)loop.Bound);
 
         ulong Of(int count) {
-            var name = $"{steps}{FunctionSymbol.Made}{count}";
+            var name = $"{steps}{Function.Made}{count}";
             Value context = new("context", PType.Ptr), zero = new("zero", PType.U32), end = new("end", PType.U32), left = new("left", PType.U32);
             return Priced(cpu with { Functions = cpu.Functions.Append(new Function(name, new Pir.Binding?[] { null }, Pir.Split.Results, new Pir.Binding?[] { null }, cpu.Functions.First(f => f.Name == steps).Effect, Stage.None, null, new(new[] { context }, new Instr[] {
                 new Const(zero, new UInt128[] { 0 }), new Const(end, new[] { (UInt128)count }), new Call(new[] { left }, steps, new[] { context, zero, end, zero }), new Return(new[] { left }),

@@ -258,8 +258,8 @@ public static class CallRecords {
     }
 
     /// <summary>Names and values of what a record keeps of a call (<see cref="Shape"/>); reading through a reference needs the memory the call sees.</summary>
-    /// <param name="source">The function as checked, if known: each of its views of whole numbers is also kept by what its contents are like (<see cref="Contents"/>).</param>
-    public static (string[] Names, Func<BigInteger[][], Func<PType, ulong, BigInteger[]>, string> Values) Reducer(Module m, Function f, FunctionSymbol? source = null) {
+    /// <param name="source">The function signature, if known: each of its views of whole numbers is also kept by what its contents are like (<see cref="Contents"/>).</param>
+    public static (string[] Names, Func<BigInteger[][], Func<PType, ulong, BigInteger[]>, string> Values) Reducer(Module m, Function f, InterfaceExport? source = null) {
         var kept = Shape(m, f).Where(i => i.Kept).ToList();
         var contents = Contents(f, source);
         static string Lanes(BigInteger[] v) => v.Length == 1 ? v[0].ToString(CultureInfo.InvariantCulture) : $"({string.Join(" ", v.Select(x => x.ToString(CultureInfo.InvariantCulture)))})";
@@ -272,13 +272,14 @@ public static class CallRecords {
     /// Integer view parameters of <paramref name="f"/> with each view's pointer parameter index and element type.
     /// </summary>
     /// <remarks>Branches may inspect view contents (for example, <c>Sorts.sort_by_key</c> picks insertion vs. radix sort based on sortedness and key bit span), which zeroed replay buffers would distort.</remarks>
-    public static IReadOnlyList<(string Name, int Param, PType Element)> Contents(Function f, FunctionSymbol? source) {
+    public static IReadOnlyList<(string Name, int Param, PType Element)> Contents(Function f, InterfaceExport? source) {
         if (source is null) return [];
         var found = new List<(string, int, PType)>();
-        foreach (var v in source.Parameters) {
-            if (v.Type is not Ty.View { Element: Ty.Plain { Type: { IsInt: true, Lanes: 1, Kind.IsWide: false } element } }) continue;
-            var at = f.Params.ToList().FindIndex(p => p.Name == v.Name + "'0");
-            if (at >= 0 && at + 1 < f.Params.Count && f.Params[at + 1].Name == v.Name + "'1") found.Add((v.Name, at, element));
+        for (var i = 0; i < source.Parameters.Count; i++) {
+            if (source.Parameters[i] is not Ty.View { Element: Ty.Plain { Type: { IsInt: true, Lanes: 1, Kind.IsWide: false } element } }) continue;
+            var name = source.Names?[i] ?? "";
+            var at = f.Params.ToList().FindIndex(p => p.Name == name + "'0");
+            if (at >= 0 && at + 1 < f.Params.Count && f.Params[at + 1].Name == name + "'1") found.Add((name, at, element));
         }
         return found;
     }
@@ -607,8 +608,8 @@ public static class CallRecords {
         var ran = new List<(Interpreter, Dictionary<Instr, (string Function, What What, int At, int Nth)>)>();
         var arena = Play(modules, world, id, ticks, (b, m, roots, memory) => {
             var linked = Compiled(Bodies.Linked(m.Pir!, roots, n => modules.GetValueOrDefault(n)?.Pir), roots, standard);
-            FunctionSymbol? Source(string name) => name.IndexOf('.') is > 0 and var dot && modules.TryGetValue(name[..dot], out var mp)
-                ? mp.Symbol?.Functions.FirstOrDefault(s => s.Name == name[(dot + 1)..]) : null;
+            InterfaceExport? Source(string name) => name.IndexOf('.') is > 0 and var dot && modules.TryGetValue(name[..dot], out var mp)
+                ? mp.Signature(name[(dot + 1)..]) : null;
             var callees = linked.Functions.ToDictionary(f => f.Name, f => Reducer(linked, f, Source(f.Name)), StringComparer.Ordinal);
             foreach (var (name, names) in Written([linked], n => linked.Functions.FirstOrDefault(f => f.Name == n) is { } f ? (linked, f) : null)) written.TryAdd(name, names);
             var owners = Owners(linked, standard);

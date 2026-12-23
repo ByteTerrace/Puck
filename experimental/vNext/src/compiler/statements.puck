@@ -110,15 +110,15 @@ positional fn may_return(c: &Checking.Checking, node: u32) -> bool {
 }
 
 // Whether the block [node] that is handed over leaves what runs it: the function around it, or a loop there.
-positional fn leaves(c: &Checking.Checking, node: u32) -> bool {
+positional fn exit_of(c: &Checking.Checking, node: u32) -> u32 {
   var inner: u32 = 0
   for at in node..max(node, c.tree.node(node).next) {
     let kind = c.kind(at)
     if kind == .Handed { inner = max(inner, c.tree.node(at).next) }
     if at < inner { continue }
-    if kind == .Return or ((kind == .Break or kind == .Continue) and not is_inner(&c, node, at)) { return true }
+    if kind == .Return or ((kind == .Break or kind == .Continue) and not is_inner(&c, node, at)) { return at }
   }
-  return false
+  return nowhere
 }
 
 // Whether what stands behind [node] may not run after it.
@@ -466,9 +466,7 @@ positional fn add_other(others: &[u32; most_others], count: u32, value: u32) -> 
 /// Walks through the block [node], whose names end with it.
 export positional fn block(c: &Checking.Checking, node: u32) {
   let meanings = c.meanings.count
-  let around = c.standing()
   run(&c, node, c.first(node), Rest())
-  c.stands(around)
   c.forget(meanings)
 }
 
@@ -481,7 +479,7 @@ export positional fn value(c: &Checking.Checking, node: u32) {
     let _ = c.valued.pop()
     return
   }
-  c.stands(node)
+  c.draft.stands(node)
   let found = Expressions.fitted(&c, node, c.gives)
   if c.goes_on() { keep_in(&c, Locals.values_of(&c, c.result), found) }
 }
@@ -498,6 +496,7 @@ struct Rest { part: Part = .whole loop_: Turns.Loop = Turns.Loop(node = 0, body 
 positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
   var at = first
   var now = rest
+  let around = c.draft.standing()
   while at != nowhere and c.goes_on() bound nowhere {
     let next = c.after(node, at)
     // Behind a `wait` a script goes on later.
@@ -511,7 +510,9 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
       c.reached[wrap(at - own.node)] = true else { return }
     }
     let asks = now.part == .past
+    c.draft.stands(at)
     if next != nowhere
+        and not c.telling
         and not Reports.is_on(&c)
         and not c.is_script
         and (if asks then is_choice(&c, past(&c, at)) and is_answer(&c, node, next) else is_answer(&c, node, at)) {
@@ -524,21 +525,25 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
       if not is_asked(&c, answer) {
         hand_over(&c)
         leave(&c, answer)
+        c.draft.stands(around)
         return
       }
       Counts.cut(&c, from)
       c.gives_over.count = min(c.gives_over.count, handed)
     }
     let was = now.part
-    c.stands(at)
-    if was == .whole and Reports.is_on(&c) { Reports.begin(&c, node, at) }
+    if was == .whole and Reports.is_on(&c) {
+      Reports.begin(&c, node, at)
+      c.test.around = around
+    }
     let before = (c.locals.get(c.left) else Checking.Local()).value
     now = if c.telling and not c.tries then told(&c, at, now)
         else if was == .whole then statement(&c, at)
         else second(&c, at, now)
     hand_over(&c)
+    if now.part == .whole and c.goes_on() and Reports.is_on(&c) { Reports.names(&c, at) }
+    c.draft.stands(around)
     if not c.goes_on() { return }
-    if now.part == .whole and Reports.is_on(&c) { Reports.names(&c, at) }
     let ran: Part = if was != .whole then was
         else if now.part == .past or (is_loop(&c, at) and now.part == .whole) then .turns
         else if now.part == .turns then .past
@@ -699,6 +704,8 @@ positional fn behind(
   }
   let check = c.checks.get(wrap(own.checks.at + nth)) else { return }
   let loops = c.loops
+  let around = c.draft.standing()
+  c.draft.stands(at)
   let merged = written(&c, own.node, c.tree.node(own.node).next, nowhere)
   // Behind the check the merged locals lie where it says. All else that it says is learned from [Checking.Check.kept]
   // below, and only once: a question gives up after so many facts.
@@ -713,6 +720,7 @@ positional fn behind(
   let no = finish(&c, two, merged)
   meet(&c, check.ask, merged, yes, no, .learnt)
   c.merged.count = min(c.merged.count, merged.at)
+  c.draft.stands(around)
   if not c.goes_on() { return }
   let is_last = wrap(nth + 1) == own.checks.count
   if not is_last { c.loops = loops }
@@ -762,7 +770,7 @@ positional fn keep_in(c: &Checking.Checking, to: Pir.Span, found: Checking.Found
     let at = wrap(to.at + nth)
     let value = c.args.get(wrap(from.at + nth)) else nowhere
     set(&c, at, value)
-    if is_result { c.kept.push(&c.returned, Checking.Returned(value = value, node = c.standing())) }
+    if is_result { c.kept.push(&c.returned, Checking.Returned(value = value, node = c.draft.standing())) }
     let root = (c.locals.get(at) else Checking.Local()).root
     if root != 0 { c.kept.push(&c.named, Checking.Named(root, value)) }
   }
@@ -898,6 +906,7 @@ positional fn is_end(c: &Checking.Checking, node: u32) -> bool {
 // Does the line [node] of a test, which says what has to hold there. If that does not, the test is left with the number
 // of the line. A `return` says it too, and then the test holds. The one of an `else` may say nothing, and fails.
 positional fn claim(c: &Checking.Checking, node: u32) {
+  let around = c.test.around
   let said = c.first(node)
   let line = c.number(.u32, Reports.line(&c, node), c.draft.here())
   if said == nowhere {
@@ -924,8 +933,11 @@ positional fn claim(c: &Checking.Checking, node: u32) {
   // A line holds, whatever it hangs on.
   meet(&c, ask.value, merged, yes, no, .learnt)
   if c.kind(node) == .Return {
+    c.draft.stands(around)
     let guard = enter(&c, merged)
+    c.draft.stands(node)
     leave(&c, c.number(.u32, if c.test.sort == .workload then 1 else 0, c.draft.here()))
+    c.draft.stands(around)
     leave_it(&c, guard)
   }
   c.merged.count = min(c.merged.count, merged.at)
@@ -1177,6 +1189,8 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   let _ = c.learned.leave(&c.draft, mark)
   Counts.cut(&c, from)
   if c.goes_on() or not c.is_unproved() { return false }
+  // Deferring a sum can recover its width, but cannot reconcile different operand types.
+  if c.why == .fault and c.told.needs == .neither { return false }
   c.retry()
   let kind = Expressions.kind_of_all(&c, node, Expressions.widest(&c, node).kind)
   let all = Operators.held(&c, Expressions.expression(&c, node, Checking.Want(exact = true, is_sum = true)))
@@ -1768,7 +1782,7 @@ positional fn told(c: &Checking.Checking, node: u32, rest: Rest) -> Rest {
           else if split_names then c.word(all, wrap(2 * k + 1))
           else c.word(node, 1)
       let name = c.name(word)
-      let local = Checking.Local(label = name, type = type)
+      let local = Checking.Local(label = name, type = type, changes = kind == .Var)
       if name != c.name("_") { c.mean(name, .local, c.kept.put(&c.locals, local)) }
     }
   }
@@ -1933,7 +1947,8 @@ positional fn handed(c: &Checking.Checking, nth: u32) {
   }
   let body = c.child(give.node, .Block)
   let gives = Records.said(&c, c.row(give.type).is.of)
-  if leaves(&c, c.child(give.node, .Block)) { c.stop(.block_that_runs_to_its_end, give.node) }
+  let exit = exit_of(&c, body)
+  if exit != nowhere { TellTypes.block_exit(&c, exit) }
   let at = Handed.begin(&c, nth)
   let first = c.block_values.count
   let merged = Pir.Span(at = c.merged.count, count = give.changed.count)
@@ -2144,11 +2159,11 @@ positional fn take_back(c: &Checking.Checking, home: u32, g: Goes) {
 // Goes on with the script [g] behind its `wait` in the block [node], and with what stands there behind that.
 positional fn goes_on(c: &Checking.Checking, node: u32, g: Goes) depth Checking.most_nested bound Views.most {
   let meanings = c.meanings.count
-  let around = c.standing()
+  let around = c.draft.standing()
   take_back(&c, node, g)
   let at = holds_wait(&c, node, g)
   let next = c.after(node, at)
-  c.stands(at)
+  c.draft.stands(at)
   let before = (c.locals.get(c.left) else Checking.Local()).value
   let kind = c.kind(at)
   c.loops = loops_before(&c, at)
@@ -2175,7 +2190,7 @@ positional fn goes_on(c: &Checking.Checking, node: u32, g: Goes) depth Checking.
       nested(&c, node, next, Rest()) else { c.stop(.deep_statements, next) }
     }
   }
-  c.stands(around)
+  c.draft.stands(around)
   c.forget(meanings)
 }
 
@@ -2949,6 +2964,13 @@ positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
   }
   let from = c.draft.here()
   let table = Expressions.flat_table(&c, over)
+  if table == 0 {
+    let base = if c.kind(over) == .Unary then c.first(over) else over
+    if Expressions.table(&c, base) != 0 {
+      if c.kind(over) == .Unary { Expressions.reads_each(&c, node, over) } else { TellTypes.nested_rows(&c, node) }
+      if not c.goes_on() { return Rest() }
+    }
+  }
   let all = if table == 0 then Expressions.seen(&c, over) else Tables.rows(&c, table)
   Expressions.reads_each(&c, node, over)
   if not c.goes_on() { return Rest() }
