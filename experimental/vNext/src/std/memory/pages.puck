@@ -74,6 +74,10 @@ export struct System {
   /// hand it on as [Memory.Source.secret]. Set it after [windows] or [linux] and before the first of them opens. It may
   /// decide how fast something is found and nothing else, so it never goes into a state, a file or a message.
   secret: u64 = 0
+  /// Whether an arena gives back at each [Arenas.reset] all whole pages behind its mark, and keeps none for speed. A
+  /// view that is used after the reset then faults where it lies in such a page, until the arena hands that out again,
+  /// and does not read what is there by chance. For looking for such views: it costs a call of the system each time.
+  strict: bool = false
 }
 
 /// Configures [to] for Windows using `VirtualAlloc` ([virtual_alloc]) and `VirtualFree` ([virtual_free]) from

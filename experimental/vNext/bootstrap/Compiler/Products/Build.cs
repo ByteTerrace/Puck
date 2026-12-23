@@ -103,7 +103,7 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Layou
         ?? Interface.Generics.SelectMany(g => g.Versions).Select(v => v.As).FirstOrDefault(e => e.Name == name)
         ?? Internals?.Exports.FirstOrDefault(e => e.Name == name);
     /// <summary>What the checker in C# made of the module. A product of the checker in Puck (<see cref="Session.ByPuck"/>) has none, and whoever asks for it says so.</summary>
-    public ModuleSymbol? Symbol { get => symbol ??= Session.ByPuck ? throw FromPuck.Lacking($"what a command asks of the module `{Name}` itself") : LateSymbol?.Invoke(); init => symbol = value; }
+    public ModuleSymbol? Symbol { get => symbol ??= Session.ByPuck ? throw new InvalidOperationException($"a command of the checker in Puck asks for what C# made of `{Name}`") : LateSymbol?.Invoke(); init => symbol = value; }
     ModuleSymbol? symbol;
     /// <summary>Returns whether the currently materialized symbol is <paramref name="of"/> without invoking the lazy checker.</summary>
     internal bool Was(ModuleSymbol of) => symbol == of;

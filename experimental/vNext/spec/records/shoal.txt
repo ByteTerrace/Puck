@@ -3,12 +3,12 @@
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, `divide` lines the bits of all quotients/divisions,
 # at relative source offsets, one after the other where several stand at one offset.
-world shoal, code 78bcf92c89f63472e16c504859c1f25f056905f08b3126f4c1b66ee07bcd423a
-machine AMD Custom CPU 1772, with the target's features (Zen 2: sha, no avx512)
+world shoal, code 0068d47e7cd71b8cb25e76ae81b800f8970d5af8dc570b661921e9a86605131c
+machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 by NodeHost, running the native node, 600 ticks
 Boots.entries 0.01 a tick, 3 calls (boot[88])
-Boots.follow 1.01 a tick, 608 calls (boot[92])
+Boots.follow 1.01 a tick, 607 calls (boot[92])
   0 × 448
 Boots.is_valid 0.00 a tick, 1 calls (boot[0], boot[4], boot[8], boot[88], boot[92])
   ask 0: 1 / 1, 1 / 1, 1 / 1
@@ -136,7 +136,7 @@ Identities.family 0.01 a tick, 4 calls ()
 Identities.init_checkpoint 0.00 a tick, 1 calls ()
    × 1
   loop 88: 9 / 1
-Identities.is_started 1.02 a tick, 611 calls (of[32], of[40])
+Identities.is_started 1.02 a tick, 610 calls (of[32], of[40])
   (0 0 0 0), 0 × 448
 Identities.skip_lists 1.00 a tick, 600 calls (from, to, r[0].length) written from, to
   5, 6, 4 × 448
@@ -1048,14 +1048,14 @@ Views.is_less 0.01 a tick, 5 calls (a.length, b.length)
   loop 350: 0 / 0
   loop 762: 0 / 0
   loop 1455: 2 / 2
-Views.is_zero 2.96 a tick, 1773 calls (of.length)
+Views.is_zero 2.95 a tick, 1772 calls (of.length)
   32 × 897
-  ask 0: 1771 / 1773, 551 / 1771
-  ask 61: 2 / 1773, 2 / 2
+  ask 0: 1770 / 1772, 551 / 1770
+  ask 61: 2 / 1772, 2 / 2
   ask 81: 0 / 2, 0 / 0
   ask 234: 0 / 0
   ask 286: 1 / 2
-  ask 440: 1220 / 1771
+  ask 440: 1219 / 1770
   ask 620: 0 / 551, 0 / 551, 0 / 551, 551 / 551
   loop 81: 0 / 0
 Views.long_copy 6.01 a tick, 3608 calls (to.length, from.length)

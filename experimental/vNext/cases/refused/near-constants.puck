@@ -70,12 +70,11 @@ fn g(x: u32) { }
 const n: u32 = g(x = 0)
 fn f() -> u32 { return n }
 module Constants15
-const a: u32 = b
 // says N006
+const a: u32 = b
 const b: u32 = a
 fn f() -> u32 { return a }
 module Constants16
-// says N006
 fn g() -> u32 { return a }
 // says N006
 const a: u32 = g()
@@ -87,7 +86,7 @@ fn f() -> u32 { return a[0] }
 module Constants18
 // says T033
 fn g(f: fn(x: u32) -> u32) -> u32 { return f(3) }
-// says T033, R001
+// says T033
 const a: u32 = g((x) { x + 1 })
 fn f() -> u32 { return a }
 module Constants19
@@ -107,7 +106,7 @@ const n: u32 = g()
 fn f() -> u32 { return n }
 module Constants22
 const t: [u32] = [1, 2, 3]
-// says T011, T011
+// says T011
 const n: bool = t == t
 fn f() -> bool { return n }
 module Constants23
@@ -125,6 +124,5 @@ struct R { a: [u8] b: u32 }
 // says T001, T001
 const r: [R] = [("ab", 1), ("c", 2)]
 const n: u32 = r[1].b
-// says R011
 const m: u8 = r[1].a[0]
 fn f() -> u32 { return n + m }

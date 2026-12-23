@@ -171,13 +171,14 @@ public static class Program {
             return MachineTrials.Serve();
         }
         if (args is [Standby.Verb, var original, var at, .. var checkedThere]) {
+            Session.ByPuck = true;
             return Standby.Stay(original, at, checkedThere);
         }
         // Of what the system refuses a command says so. An exception that nobody takes would end in an abort, and the system would write a dump of a gigabyte.
         try {
             // Before any thread reads a source, since what `Ahead` begins reads some.
             if (Trial(args) is { } trial) Front.From = trial;
-            Session.ByPuck = Front.From is not null && Taken.Contains(args[0]);
+            Session.ByPuck = args is [var command, ..] && !ByCSharp.Contains(command) && Environment.GetEnvironmentVariable(InCSharp) is null;
             if (Environment.GetEnvironmentVariable(Both.MixesBy) is { Length: > 0 } mixes) Both.Mix(mixes);
             if (Environment.GetEnvironmentVariable(Both.MarksIn) is { Length: > 0 } marks) Both.Mark(marks);
             var directory = Environment.CurrentDirectory;
@@ -197,15 +198,18 @@ public static class Program {
     /// <summary>What names the file with the seed on trial to a process that `puckc both` starts, and to those that this one starts.</summary>
     internal const string OnTrial = "PUCK_BOTH";
 
-    /// <summary>The commands that take a module on trial from the checker in Puck alone (<see cref="Session.ByPuck"/>).</summary>
-    static readonly string[] Taken = ["check", "build", "compose", "ask", "rename", "change", "move", "uses", "find", "facts", "reference", "prices", "run", "why", "link", "serve", "states", "times", "ahead", "plant"];
+    /// <summary>The commands that still have the checker in C#: the one that compares it with the checker in Puck, and those that make the seed. All others have the checker in Puck (<see cref="Session.ByPuck"/>).</summary>
+    internal static readonly string[] ByCSharp = ["both", "seed", "hashes"];
+
+    /// <summary>Has a command take the checker in C#. `puckc both` sets it for what it plays to compare.</summary>
+    internal const string InCSharp = "PUCK_CSHARP";
 
     /// <summary>The file with the seed on trial that a process is started to work with, by `puckc both` or `puckc seed`, or null in any other.</summary>
     static string? Trial(string[] args) => args switch {
-        [var command, ..] when (command is "both" or "hashes" || Taken.Contains(command)) && Environment.GetEnvironmentVariable(OnTrial) is { Length: > 0 } file => file,
         ["seed", var file] => file,
         ["seed", var code, _] => code,
-        _ => null,
+        ["seed", ..] => null,
+        _ => Environment.GetEnvironmentVariable(OnTrial) is { Length: > 0 } file ? file : null,
     };
 
     /// <summary>The exit code for a command line that means nothing.</summary>

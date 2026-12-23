@@ -10,8 +10,8 @@
 module Blueprints
 import Arenas
 import Growable
+import Migrations
 import Pens
-import Programs
 
 /// What a plan is for.
 export enum Kind: u32 { none = 0 world = 1 node = 2 }
@@ -248,7 +248,7 @@ positional fn simulation(p: &Pens.Pen, it: &Plan) {
 }
 
 // Whether the program of a migration can do [act] for a block.
-fn takes(it: &Plan, act: Programs.Act, block: u32) -> bool {
+fn takes(it: &Plan, act: Migrations.Act, block: u32) -> bool {
   if block >= length(it.blocks) { return false }
   return if act == .call then it.blocks[block].migrate != none else act != .begin or block > 0
 }
@@ -256,7 +256,7 @@ fn takes(it: &Plan, act: Programs.Act, block: u32) -> bool {
 // Passes the bytes of a program, which say themselves where they end.
 fn program(p: &Pens.Pen, it: [u8], plan: &Plan) -> [u8] {
   if p.writes { return p.raw_bytes(it) }
-  return Programs.take_program(r = &p.bytes, arena = plan.arena, takes = (act, block) {
+  return Migrations.take_program(r = &p.bytes, arena = plan.arena, takes = (act, block) {
     plan.takes(act = act, block = block)
   })
 }

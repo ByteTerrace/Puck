@@ -3,8 +3,8 @@
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, `divide` lines the bits of all quotients/divisions,
 # at relative source offsets, one after the other where several stand at one offset.
-world cells, code 3ef066da728966b71ba0cd2b8cc280937a14966a70e5fc42c3cc7cdb15c36bd2
-machine AMD Custom CPU 1772, with the target's features (Zen 2: sha, no avx512)
+world cells, code 109340120458dd2c0894dff4dabd261660665b1784486dc62ae5e2d710e764ca
+machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Bits.spread2 512.00 a tick, 307200 calls (x)
   2147483658 × 6338
@@ -301,7 +301,7 @@ Sorts.sort_by_key 1.00 a tick, 600 calls (keys.length, ids.length, room.length, 
   loop 701: 1200 / 600
 by NodeHost, running the native node, 600 ticks
 Boots.entries 0.01 a tick, 3 calls (boot[88])
-Boots.follow 1.01 a tick, 607 calls (boot[92])
+Boots.follow 1.01 a tick, 606 calls (boot[92])
   0 × 336
 Boots.is_valid 0.00 a tick, 1 calls (boot[0], boot[4], boot[8], boot[88], boot[92])
   ask 0: 1 / 1, 1 / 1, 1 / 1
@@ -433,7 +433,7 @@ Identities.family 0.01 a tick, 4 calls ()
 Identities.init_checkpoint 0.00 a tick, 1 calls ()
    × 1
   loop 88: 9 / 1
-Identities.is_started 1.02 a tick, 610 calls (of[32], of[40])
+Identities.is_started 1.02 a tick, 611 calls (of[32], of[40])
   (0 0 0 0), 0 × 336
 Identities.skip_lists 1.00 a tick, 600 calls (from, to, r[0].length) written from, to
   5, 6, 4 × 335
@@ -655,6 +655,26 @@ Measures.whole 0.01 a tick, 3 calls (bytes, align)
   ask 138: 0 / 3
 Measures.width 0.04 a tick, 23 calls (kind)
   ask 52: 23 / 23
+Migrations.next 0.01 a tick, 4 calls (r[0].length, op[0], op[12], op[16], op[112], op[120], op[128])
+  ask 109: 4 / 4
+  ask 166: 0 / 4, 0 / 4, 0 / 4, 0 / 4, 4 / 4, 0 / 0, 0 / 0, 0 / 0, 0 / 0, 0 / 0, 0 / 0
+  ask 297: 0 / 0
+  ask 960: 0 / 0
+Migrations.take_program'simulation'block1 0.00 a tick, 2 calls (arena, r[0].length, r[16], with.1[64].length)
+  ask 0: 2 / 2, 2 / 2
+  ask 149: 2 / 2, 2 / 2, 2 / 2
+  ask 206: 0 / 2
+  ask 263: 0 / 2, 2 / 2, 2 / 2, 2 / 2, 2 / 2, 0 / 2, 0 / 2
+  ask 400: 0 / 2
+  ask 425: 2 / 2
+  loop 149: 2 / 2
+Migrations.writes 0.00 a tick, 2 calls (arena, op[0], op[8], op[12], op[16], op[20], op[24], op[28], op[48], op[72], op[112], op[120], op[136])
+  ask 135: 0 / 2, 0 / 2, 0 / 2, 0 / 2, 2 / 2, 0 / 0, 0 / 0, 0 / 0, 0 / 0, 0 / 0
+  ask 237: 0 / 0, 0 / 0, 0 / 0, 0 / 0
+  ask 549: 0 / 0
+  ask 666: 0 / 0
+  ask 707: 0 / 0
+  ask 845: 0 / 0, 0 / 0
 PresentSlots.at 1.00 a tick, 600 calls (i, count)
   0, 10240 × 112
   2, 10240 × 112
@@ -796,26 +816,6 @@ PresentSlots.try_acquire_write_slot 1.00 a tick, 600 calls (count, region[0])
   ask 0: 0 / 600
   ask 411: 600 / 600
   loop 116: 600 / 600
-Programs.next 0.01 a tick, 4 calls (r[0].length, op[0], op[12], op[16], op[112], op[120], op[128])
-  ask 109: 4 / 4
-  ask 166: 0 / 4, 0 / 4, 0 / 4, 0 / 4, 4 / 4, 0 / 0, 0 / 0, 0 / 0, 0 / 0, 0 / 0, 0 / 0
-  ask 297: 0 / 0
-  ask 960: 0 / 0
-Programs.take_program'simulation'block1 0.00 a tick, 2 calls (arena, r[0].length, r[16], with.1[64].length)
-  ask 0: 2 / 2, 2 / 2
-  ask 149: 2 / 2, 2 / 2, 2 / 2
-  ask 206: 0 / 2
-  ask 263: 0 / 2, 2 / 2, 2 / 2, 2 / 2, 2 / 2, 0 / 2, 0 / 2
-  ask 400: 0 / 2
-  ask 425: 2 / 2
-  loop 149: 2 / 2
-Programs.writes 0.00 a tick, 2 calls (arena, op[0], op[8], op[12], op[16], op[20], op[24], op[28], op[48], op[72], op[112], op[120], op[136])
-  ask 135: 0 / 2, 0 / 2, 0 / 2, 0 / 2, 2 / 2, 0 / 0, 0 / 0, 0 / 0, 0 / 0, 0 / 0
-  ask 237: 0 / 0, 0 / 0, 0 / 0, 0 / 0
-  ask 549: 0 / 0
-  ask 666: 0 / 0
-  ask 707: 0 / 0
-  ask 845: 0 / 0, 0 / 0
 Reader.byte 2.00 a tick, 1200 calls (r[0].length)
   15 × 670
   ask 58: 1200 / 1200
@@ -1359,14 +1359,14 @@ Views.is_less 0.01 a tick, 5 calls (a.length, b.length)
   loop 350: 0 / 0
   loop 762: 0 / 0
   loop 1455: 2 / 2
-Views.is_zero 8.02 a tick, 4810 calls (of.length)
+Views.is_zero 8.02 a tick, 4811 calls (of.length)
   32 × 673
-  ask 0: 4809 / 4810, 3590 / 4809
-  ask 61: 1 / 4810, 1 / 1
+  ask 0: 4810 / 4811, 3590 / 4810
+  ask 61: 1 / 4811, 1 / 1
   ask 81: 0 / 1, 0 / 0
   ask 234: 0 / 0
   ask 286: 1 / 1
-  ask 440: 1219 / 4809
+  ask 440: 1220 / 4810
   ask 620: 0 / 3590, 512 / 3590, 0 / 3078, 3078 / 3078
   loop 81: 0 / 0
 Views.long_copy 7.97 a tick, 4784 calls (to.length, from.length)

@@ -67,17 +67,19 @@ fn moved(of: &Lists.List(T), count: u64, from: &Memory.Source) -> bool where T i
   return true
 }
 
+/// Gives [block], which came from `room`, back to [from], its source. Every view of it is invalid afterwards. For an
+/// empty view, which is no memory, nothing happens. A heap can use the block again at once. An arena takes back only
+/// what lies at its end, and the rest at its next reset.
+export fn free_room(block: &[T], from: &Memory.Source) where T in zeroed {
+  if length(block) != 0 { let _ = room([T; 0], &from, block) }
+}
+
 /// Gives the memory of [of] back to [from], the source that it came from, and leaves the list empty, without capacity.
 /// An arena takes back only what lies at its end, so of several lists free the one that grew last first.
 export fn free(of: &Lists.List(T), from: &Memory.Source) where T in zeroed {
-  give_back(block = of.items, from = &from)
+  free_room(block = of.items, from = &from)
   of.items = []
   of.count = 0
-}
-
-// An empty view is no memory: with one, `room` would ask for some.
-fn give_back(block: &[T], from: &Memory.Source) where T in zeroed {
-  if length(block) != 0 { let _ = room([T; 0], &from, block) }
 }
 
 /// Puts [item] at the end of [to], which takes more memory from [from] if it is full. Returns `false`, and changes
@@ -191,13 +193,13 @@ fn moved_ring(of: &Rings.Ring(T), count: u64, from: &Memory.Source) -> bool wher
   }
   let more = room([T; count], &from) else { return false }
   if not of.move_into(more) { return false }
-  give_back(block = before, from = &from)
+  free_room(block = before, from = &from)
   return true
 }
 
 /// Gives the memory of [of] back to [from], the source that it came from, and leaves the ring empty, without capacity.
 export fn free_ring(of: &Rings.Ring(T), from: &Memory.Source) where T in zeroed {
-  give_back(block = of.items, from = &from)
+  free_room(block = of.items, from = &from)
   of.items = []
   of.head = 0
   of.count = 0
@@ -245,14 +247,14 @@ export fn reserve_numbers(of: &Indexes.Index, least: u64 in 0..=Indexes.most, fr
   let slots = Bits.ceil_power_of_two(x = max((least * 4 + 2) / 3, first_slots))
   let more = room([u64; slots], &from) else { return false }
   if not of.move_into(more) { return false }
-  give_back(block = before, from = &from)
+  free_room(block = before, from = &from)
   return true
 }
 
 /// Gives the memory of [of] back to [from], the source that it came from, and leaves the index empty, without slots.
 /// Its seed stays.
 export fn free_numbers(of: &Indexes.Index, from: &Memory.Source) {
-  give_back(block = of.slots, from = &from)
+  free_room(block = of.slots, from = &from)
   of.slots = []
   of.count = 0
 }

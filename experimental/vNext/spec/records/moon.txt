@@ -3,8 +3,8 @@
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, `divide` lines the bits of all quotients/divisions,
 # at relative source offsets, one after the other where several stand at one offset.
-world moon, code b9ebfc4b873921aab2fd7cbaa5b563a9505340232a63187bc60b289bdcb25265
-machine AMD Custom CPU 1772, with the target's features (Zen 2: sha, no avx512)
+world moon, code 55be39bdc2f24ca4da86cb617e054d4724e4193cec3d3114a8cc43c5aced2721
+machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Rates.share 2.00 a tick, 1200 calls (units, hz, rest)
   106168320, 60, 0 × 600

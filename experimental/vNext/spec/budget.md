@@ -24,7 +24,7 @@ u32  max retiring        node plans: retiring generation limit; world plans: 0
 u32  n, pools[n]         node plans: {str name, u64 bytes}, sorted by name; world plans: none
 ```
 
-[Blueprints](../src/std/blueprints.puck) writes these fields in order.
+[Blueprints](../src/std/contracts/blueprints.puck) writes these fields in order.
 [Plan.cs](../bootstrap/Formats/Plan.cs) reads the section. The [stub](../src/stub/plan.puck)
 skips to the pools, so even a node writes the unused fields.
 Node plans zero the world budgets, needs and target count. If the entry state
@@ -109,7 +109,7 @@ Worlds on the same plan can share a mapping. If the `saves` pool cannot hold
 a world's arena, that world plays on but saves only at shutdown.
 
 The [scheduler](../src/node/scheduler.puck) allows 768 KiB of stack per world
-(`BUD07`). The table holds [4,096 worlds](../src/std/boots.puck).
+(`BUD07`). The table holds [4,096 worlds](../src/std/contracts/boots.puck).
 On Windows the launch thread has 1 MiB of stack, so the limit leaves
 256 KiB for the launcher and node below the tick. Helpers also get 1 MiB.
 [Spawn requests](input.md#a-question-that-starts-a-world) wait for space.

@@ -4,6 +4,6 @@ struct Seat { name: [u8; 4] score: i64 }
 // says E012 placeholder
 foreign puck { fn run() -> u32 }
 fn raise(seat: &Seat, by: i64) { seat.score = wrap(seat.score + by) }
-// says N002 placeholder
+// says N001 placeholder
 export fn run(desk: &State, at: u32) -> i64 {
 }

@@ -86,6 +86,69 @@ export fn is_valid(boot: &Boot) -> bool {
   return total == length(all)
 }
 
+// Two worlds, `a` with two switches and `b` with one.
+const tried_bytes: u64 = size(Boot) + 2 * size(Entry) + 3 * size(Scheduled)
+fn try(boot: &Boot) {
+  boot.version = version
+  boot.reason = 1
+  boot.worlds = 2
+  boot.bytes = tried_bytes
+  let worlds = boot.entries()
+  for i in 0..min(length(worlds), 2) {
+    worlds[i].plan[0] = 1
+    worlds[i].identity.family[0] = 'a' + u8(i)
+    worlds[i].switches = 2 - u32(i)
+    worlds[i].first = 2 * u32(i)
+  }
+  let all = boot.switches()
+  for i in 0..min(length(all), 3) {
+    all[i].at = i + 1
+    all[i].plan[0] = 1
+  }
+}
+
+example {
+  let boot = &Boot(address(stack([u64; tried_bytes / size(u64)])))
+  boot.try()
+  boot.is_valid()
+  let worlds = boot.entries()
+  let all = boot.switches()
+  length(worlds) == 2 and length(all) == 3
+  let a = &worlds[0] else { return false }
+  let b = &worlds[1] else { return false }
+  length(boot.switches_of(&a)) == 2 and length(boot.switches_of(&b)) == 1
+  address(boot.switches_of(&b)) == address(all[2..])
+  boot.flags = recording | following
+  boot.is_valid() and boot.record() and boot.follow()
+}
+
+// Each of these alone makes the record invalid.
+property(kind: u32 in 0..=14) {
+  let boot = &Boot(address(stack([u64; tried_bytes / size(u64)])))
+  boot.try()
+  let a = &boot.entries()[0] else { return false }
+  let b = &boot.entries()[1] else { return false }
+  let first = &boot.switches()[0] else { return false }
+  let second = &boot.switches()[1] else { return false }
+  if kind == 0 { boot.version = version - 1 }
+  if kind == 1 { boot.reason = 0 }
+  if kind == 2 { boot.reason = in_place + 1 }
+  if kind == 3 { boot.flags = 4 }
+  if kind == 4 { boot.bytes = wrap(u32(tried_bytes - 1)) }
+  if kind == 5 { boot.worlds = 1 }
+  if kind == 6 { a.plan[0] = 0 }
+  if kind == 7 { b.identity.family[0] = 0 }
+  // The same world twice, and two in the wrong order.
+  if kind == 8 { b.identity.family[0] = 'a' }
+  if kind == 9 { a.identity.family[0] = 'c' }
+  if kind == 10 { b.first = 1 }
+  if kind == 11 { b.switches = 2 }
+  if kind == 12 { b.switches = 0 }
+  if kind == 13 { first.at = second.at }
+  if kind == 14 { second.plan[0] = 0 }
+  not boot.is_valid()
+}
+
 /// Returns `true` if [boot] has the [recording] flag set.
 export fn record(boot: &Boot) -> bool { return boot.flags & recording != 0 }
 

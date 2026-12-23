@@ -6,7 +6,12 @@ and [product keys](../../spec/plan.md#1-products-and-their-keys).
 ## The front end in Puck
 
 The [seed](../seed/README.md) lets the compiler read its own [sources](../../src/compiler/front.puck).
-Keep the language frozen while the Puck checker replaces the C# checker.
+The checker in Puck decides in every command what compiles. If it stops with
+neither code nor a message, the command ends with `CHK01` and the place.
+That is a fault of puckc, not of the program.
+`Program.ByCSharp` lists the commands that use the C# checker: `puckc both`,
+and the two that make the seed. A law that calls the compiler in its own
+process uses it too. Keep the language frozen until it is deleted.
 Add new front-end exports to the seed before [C#](Front/Front.cs) calls them.
 
 [`puckc both`](Products/Both.cs) compares the two checkers' output.

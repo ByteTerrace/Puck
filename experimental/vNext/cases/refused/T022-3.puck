@@ -6,5 +6,6 @@ state {
 tick {
   // says T022 placeholder
   height
+  // says N001 placeholder
   height = clamp(height + step, -1, 1)
 }

@@ -1,9 +1,9 @@
-/// Runs a migration program ([Programs.run]) for a plan of the node. Raw module because compiled `migrate` blocks take
-/// raw addresses.
-raw module Migrations
+/// Runs a migration program ([Migrations.run]) for a plan of the node. Raw module because compiled `migrate` blocks
+/// take raw addresses.
+raw module PlanMigrations
 import Layouts
+import Migrations
 import Plans
-import Programs
 import Texts
 
 /// Execution context passed to compiled `migrate` code (`spec/abi.md` §1) and buffer descriptor for refusal messages.
@@ -13,13 +13,13 @@ const reason_most: u64 = 256
 
 foreign puck { fn carry(before: ptr, after: ptr, env: ptr) -> u32 }
 
-/// Runs [program] (previously validated by [Programs.reads]) from [before] into [after], updating [p] step flags and
+/// Runs [program] (previously validated by [Migrations.reads]) from [before] into [after], updating [p] step flags and
 /// writing clamping/truncation notes (up to 256 bytes) into [env.reason]. Returns `false` on failure with any refusal
 /// reason in [env.reason]; [before] is never modified.
 export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &Env) -> bool {
   let told = stack(Texts.Writer)
   told.to = view_from_pointer(&[u8], env.reason, reason_most)
-  let done = Programs.run(program = program, before = before, after = after, told = &told, rest = (act, block, from) {
+  let done = Migrations.run(program = program, before = before, after = after, told = &told, rest = (act, block, from) {
     rest(p = &p, before = before, after = after, env = &env, act = act, block = block, from = from)
   })
   // The `migrate` of a module that refuses has given its own reason.
@@ -27,7 +27,7 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
   return done
 }
 
-fn rest(p: &Plans.Plan, before: [u8], after: &[u8], env: &Env, act: Programs.Act, block: u32, from: u32) -> bool {
+fn rest(p: &Plans.Plan, before: [u8], after: &[u8], env: &Env, act: Migrations.Act, block: u32, from: u32) -> bool {
   let one = &p.blocks[block] else { return false }
   if act == .begin {
     let step = p.step_of(block) else { return false }

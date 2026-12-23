@@ -24,7 +24,7 @@ export struct Pen {
   writes: bool
   text: Lists.List(u8)
   bytes: Reader.Cursor
-  short: bool          /// whether there was no more room
+  short: bool          /// whether there was no more room, or a number or a text was too long for its place
 }
 
 /// The bytes of a digest.
@@ -46,7 +46,8 @@ export positional fn read(p: &Pen, bytes: [u8], from: &Memory.Source) {
   p.bytes.open(bytes)
 }
 
-/// Returns whether all went well: there was room, nothing was cut off, and each [flag] was 0 or 1.
+/// Returns whether all went well: there was room, each number and each length that was written fits its bytes, nothing
+/// was cut off, and each [flag] was 0 or 1.
 export positional fn is_whole(p: &Pen) -> bool { return not p.short and not p.bytes.cut }
 
 /// Writes [it], or reads as many bytes.
@@ -57,6 +58,7 @@ export positional fn raw_bytes(p: &Pen, it: [u8]) -> [u8] {
 }
 
 positional fn number(p: &Pen, n: u64, bytes: u64 in 1..=8) -> u64 {
+  if p.writes and bytes < 8 and n >> (8 * bytes) != 0 { p.short = true }
   let room = stack([u8; 8])
   store(u64, room, n)
   let own = room[0..bytes]
@@ -89,6 +91,21 @@ property(n: u8) {
   p.byte(0) == (if n < 2 then 5 else 0)
 }
 
+property(n: u32) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let p = stack(Pen)
+  p.write(&arena.source)
+  let _ = p.byte(n)
+  p.is_whole() == (n <= greatest(u8))
+  p.write(&arena.source)
+  let _ = p.half(n)
+  p.is_whole() == (n <= greatest(u16))
+  p.write(&arena.source)
+  let _ = p.word(n)
+  p.is_whole()
+}
+
 /// Passes a text with its length in 16 bits, and one with its length in 32.
 export positional fn string(p: &Pen, it: [u8]) -> [u8] {
   let bytes = p.half(clamp(length(it)))
@@ -97,6 +114,20 @@ export positional fn string(p: &Pen, it: [u8]) -> [u8] {
 export positional fn long_text(p: &Pen, it: [u8]) -> [u8] {
   let bytes = p.word(clamp(length(it)))
   return if p.writes then p.raw_bytes(it) else p.bytes.take(bytes)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 140000]))
+  let text = room([u8; 65536], &arena.source) else { return false }
+  let p = stack(Pen)
+  p.write(&arena.source)
+  let _ = p.string(text[1..])
+  p.is_whole()
+  // One byte more, and its length does not fit.
+  p.write(&arena.source)
+  let _ = p.string(text)
+  not p.is_whole()
 }
 
 /// Passes a digest. For an empty text it writes one of zeros.

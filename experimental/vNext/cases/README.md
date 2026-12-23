@@ -25,7 +25,7 @@ that still stops the checker has not been mended.
 // edits mend it
 module Bag
 fn left(bag: u32, taken: u32) -> u32 {
-  return bag - taken // says R001 placeholder "nonnegative"
+  return bag - taken // says R001 placeholder "Narrow the operands"
 }
 ```
 
