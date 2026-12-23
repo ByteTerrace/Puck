@@ -1,0 +1,175 @@
+using System.Numerics;
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Laws;
+
+/// <summary>
+/// Holds the numbers handed over by Witnesses in the Puck checker. Every operand has passed its own check before
+/// being used here. In particular the answer of a narrow instruction is never evidence for its own width. Compute
+/// again from its inputs, in whole numbers or rationals, and require both the claim and the bits to agree.
+/// </summary>
+sealed class StepWitness {
+    // Pir.Op and Formulas.Op in src/compiler. Other operations (parameters, loads, joins, ...) just hand over a value.
+    enum Op { Formula, Constant, Add, Subtract, Multiply, Divide, Remainder, Min, Max, Left = 12, Right, Negate = 30, Abs, Equal = 45, Unequal, Less, AtMost, Greater, AtLeast, Convert = 64, Round, Floor, Narrow, Wrap }
+    enum Form { Number, Read, Add, Subtract, Multiply, Negate, Abs, Min, Max, Select, Lanes }
+    enum Rounding { Nearest, Floor, Root }
+
+    public long Held { get; private set; }
+    readonly record struct Limits(BigInteger Low, BigInteger High, bool Nonzero, bool Ends);
+    sealed record Part(Form Op, int Lanes, Exact Unit, Limits Range, Part[] Parts, int Input);
+    sealed record Formula(Op Compare, Rounding How, Mode Mode, Part Of, Part? By, Part? Other);
+
+    /// <summary>Reads the words written in witnesses.puck once, outside the interpreter loop.</summary>
+    public sealed class Claim {
+        readonly int site;
+        readonly Op op;
+        readonly Mode mode;
+        readonly Kind kind;
+        readonly Limits limits;
+        readonly Kind[] inputs;
+        readonly Formula? formula;
+
+        public Claim(ulong[] words, int at) {
+            int Word() => checked((int)words[at++]);
+            BigInteger Wide() {
+                var low = words[at++];
+                var second = words[at++];
+                var third = words[at++];
+                return ((((((BigInteger)(long)words[at++] << 64) | third) << 64) | second) << 64) | low;
+            }
+            Limits Span() => new(Wide(), Wide(), Word() != 0, Word() != 0);
+            site = Word();
+            op = (Op)Word();
+            mode = (Mode)Word();
+            kind = (Kind)Word();
+            limits = Span();
+            inputs = new Kind[Word()];
+            for (var i = 0; i < inputs.Length; i++) inputs[i] = (Kind)Word();
+            if (op != Op.Formula) return;
+            var read = 0;
+            Part Read() {
+                var what = (Form)Word();
+                var parts = new Part[Word()];
+                var lanes = Word();
+                var unit = new Exact(Wide(), Wide());
+                var span = Span();
+                var input = what is Form.Read or Form.Select ? read++ : -1;
+                for (var i = 0; i < parts.Length; i++) parts[i] = Read();
+                return new(what, lanes, unit, span, parts, input);
+            }
+            var compare = (Op)Word();
+            var how = (Rounding)Word();
+            var ending = (Mode)Word();
+            var divides = Word() != 0;
+            formula = new(compare, how, ending, Read(), divides ? Read() : null, compare != Op.Formula ? Read() : null);
+            if (read != inputs.Length) throw new LawFailure($"formula at {site} reads {read} inputs but has {inputs.Length}");
+        }
+
+        static BigInteger Scale(Kind k) => k.IsFixed ? FormulaJudge.Steps(k).N : 1;
+        static BigInteger Cut(BigInteger n, Kind k, Mode how) {
+            if (how == Mode.Wrap) {
+                var modulus = BigInteger.One << (8 * k.Size);
+                n &= modulus - 1;
+                return (k.IsSigned || k.IsFixed) && 2 * n >= modulus ? n - modulus : n;
+            }
+            if (k.IsFixed) return FormulaJudge.Held(k, n);
+            if (how != Mode.Sat) return n;
+            var half = BigInteger.One << (8 * k.Size - 1);
+            return k.IsSigned ? BigInteger.Clamp(n, -half, half - 1) : BigInteger.Clamp(n, 0, 2 * half - 1);
+        }
+
+        static BigInteger[] Take(Kind k, BigInteger[][] args, ref int at) {
+            if (!k.IsWide) return args[at++];
+            var first = at;
+            at += PType.WideWords;
+            return [Literals.Number(PType.Of(k), [.. args[first..at].Select(w => (UInt128)w[0])])];
+        }
+
+        void Check(StepWitness w, Limits range, BigInteger n, Form? part = null) {
+            w.Held++;
+            if (n < range.Low || n > range.High && !(kind == Kind.U256 && !range.Ends && range.High == (BigInteger.One << 255) - 1) || range.Nonzero && n.IsZero) {
+                throw new RangeWitness.Underclaim($"step of node {site}, {part?.ToString() ?? op.ToString()} of {kind} is {n}, outside {range.Low}..={range.High}{(range.Nonzero ? " without zero" : "")}");
+            }
+        }
+
+        // A plan counts steps of its own unit, even when neither the step nor the count fits in a machine word.
+        Exact Evaluate(StepWitness w, Part p, BigInteger[][] args, int lane) {
+            lane %= p.Lanes;
+            Exact Get(int n) => Evaluate(w, p.Parts[n], args, lane);
+            Exact Join() {
+                var at = lane;
+                foreach (var item in p.Parts) {
+                    if (at < item.Lanes) return Evaluate(w, item, args, at);
+                    at -= item.Lanes;
+                }
+                throw new LawFailure($"no lane {lane} in formula at {site}");
+            }
+            Exact Limit() {
+                var a = Get(0);
+                var b = Get(1);
+                return a.Compare(b) < 0 == (p.Op == Form.Min) ? a : b;
+            }
+            var x = p.Op switch {
+                Form.Number => p.Range.Low * p.Unit,
+                Form.Read => new Exact(args[p.Input][lane], Scale(inputs[p.Input])),
+                Form.Add => Get(0) + Get(1), Form.Subtract => Get(0) - Get(1), Form.Multiply => Get(0) * Get(1),
+                Form.Negate => 0 - Get(0), Form.Abs => Get(0).Abs,
+                Form.Min or Form.Max => Limit(),
+                Form.Select => Get(args[p.Input][0].IsZero ? 1 : 0),
+                Form.Lanes => Join(),
+            };
+            var count = x / p.Unit;
+            if (!count.D.IsOne) throw new RangeWitness.Underclaim($"node {site}, {p.Op} takes {count.N}/{count.D} steps of {p.Unit}");
+            Check(w, p.Range, count.N, p.Op);
+            return x;
+        }
+
+        BigInteger End(StepWitness w, Formula f, BigInteger[][] args, int lane) {
+            var x = Evaluate(w, f.Of, args, lane);
+            if (f.Other is { } other) {
+                var order = x.Compare(Evaluate(w, other, args, lane));
+                return f.Compare switch {
+                    Op.Equal => order == 0, Op.Unequal => order != 0, Op.Less => order < 0, Op.AtMost => order <= 0,
+                    Op.Greater => order > 0, Op.AtLeast => order >= 0, _ => throw new LawFailure($"no comparison {f.Compare}"),
+                } ? 1 : 0;
+            }
+            if (f.By is { } by) x /= Evaluate(w, by, args, lane);
+            var scale = Scale(kind);
+            return Cut(f.How switch {
+                Rounding.Floor => Exact.Floor(x * scale), Rounding.Nearest => Exact.Nearest(x * scale),
+                Rounding.Root => Exact.NearestRoot(x * scale * scale),
+            }, kind, f.Mode);
+        }
+
+        BigInteger Calculate(BigInteger a, BigInteger b) {
+            if (op is Op.Convert or Op.Round or Op.Floor or Op.Narrow or Op.Wrap) {
+                var x = new Exact(a * Scale(kind), Scale(inputs[0]));
+                return Cut(op == Op.Floor ? Exact.Floor(x) : Exact.Nearest(x), kind, op == Op.Wrap ? Mode.Wrap : op == Op.Narrow ? Mode.Sat : Mode.Proved);
+            }
+            return Cut(op switch {
+                Op.Add => a + b, Op.Subtract => a - b,
+                Op.Multiply => kind.IsFixed ? Exact.Nearest(new Exact(a * b * Scale(kind), Scale(inputs[0]) * Scale(inputs[1]))) : a * b,
+                Op.Divide => kind.IsFixed ? Exact.Nearest(new Exact(a * Scale(kind), b)) : a / b,
+                Op.Remainder => a % b, Op.Left => a << (int)b, Op.Right => a >> (int)b,
+                Op.Min => BigInteger.Min(a, b), Op.Max => BigInteger.Max(a, b),
+                Op.Negate => -a, Op.Abs => BigInteger.Abs(a),
+                _ => throw new LawFailure($"no arithmetic for {op}"),
+            }, kind, mode);
+        }
+
+        public void Hold(StepWitness w, BigInteger[][] given) {
+            var at = 0;
+            var made = Take(kind, given, ref at);
+            BigInteger[][] args = inputs.Length == 0 ? [] : new BigInteger[inputs.Length][];
+            for (var i = 0; i < inputs.Length; i++) args[i] = Take(inputs[i], given, ref at);
+            if (at != given.Length) throw new LawFailure($"node {site} expected {at} arguments and got {given.Length}");
+            for (var i = 0; i < made.Length; i++) {
+                BigInteger Arg(int n) => n < args.Length ? args[n][i % args[n].Length] : 0;
+                var x = formula is not null ? End(w, formula, args, i) : args.Length == 0 ? made[i] : Calculate(Arg(0), Arg(1));
+                Check(w, limits, x);
+                if (x != made[i]) throw new RangeWitness.Underclaim($"node {site}, {op} of {kind} gives {x} and PIR gives {made[i]}");
+            }
+        }
+    }
+}

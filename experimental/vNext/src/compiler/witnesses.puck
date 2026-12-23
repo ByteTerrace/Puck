@@ -78,9 +78,11 @@ positional fn value(c: &Checking.Checking, at: u32, before: u32, made: u32) {
   let d = &c.draft
   let code = &d.code
   let kind = code.type(made).kind
-  if not kind.is_integer() and not kind.is_fixed() { return }
   let step = code.step(at)
   let op = step.op
+  if not kind.is_integer() and not kind.is_fixed() and not (at != nowhere and op == .nothing and kind == .bool) {
+    return
+  }
   let first = c.evidence.count
   word(&c, d.site(at))
   word(&c, if at == nowhere then u8(Pir.Op.constant) else u8(op))
@@ -93,10 +95,11 @@ positional fn value(c: &Checking.Checking, at: u32, before: u32, made: u32) {
       or op == .negate or op == .absolute or op.within(.convert, .wrap)) {
     for v in code.reads(at) { c.kept.push(&c.args, v) }
   }
-  word(&c, sat(c.args.count - start - 1))
+  word(&c, sat(sat(c.args.count - start) - 1))
   for v in Checking.args_of(&c, sat(start + 1), c.args.count) { word(&c, u8(code.type(v).kind)) }
   if at != nowhere and op == .nothing {
-    formula(&c, c.plans.ends.get(clamp(step.number, 0, 4294967295)) else { return })
+    let end = c.plans.ends.get(clamp(step.number, 0, 4294967295)) else { return }
+    formula(&c, end)
   }
   call(&c, first, before, Checking.args_of(&c, start, c.args.count))
   c.args.count = min(c.args.count, start)
