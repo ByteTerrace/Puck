@@ -73,8 +73,8 @@ export positional fn speak(c: &Checking.Checking, was: Outer) {
 /// What an `else` around asks of the code that always runs.
 export positional struct Around { fails: bool keeps: bool }
 
-/// Begins code that does not always run, up to [rejoin]: nothing in it leads to the `else` around, and what it works out
-/// has no variable, which would be there without it.
+/// Begins code that does not always run, up to [rejoin]: nothing in it leads to the `else` around, and what it works
+/// out has no variable, which would be there without it.
 export positional fn aside(c: &Checking.Checking) -> Around {
   let was = Around(c.fails, c.keeps)
   c.fails = false
