@@ -122,6 +122,8 @@ export struct Want {
   is_alone: bool = false
   /// Whether [type] is that of what stands beside it, and not that of the place.
   is_beside: bool = false
+  /// Whether [kind] is that of the other factor of a product, which says nothing of a fraction beside a whole number.
+  is_factor: bool = false
   several: bool = false  /// Whether it can be a value of several numbers.
   is_base: bool = false  /// Whether only one member of it is asked for.
   /// Whether each value around an `else` goes into a place of [kind] by itself, so that one that does not fit takes the

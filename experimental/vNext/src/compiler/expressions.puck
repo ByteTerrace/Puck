@@ -377,7 +377,9 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
     if found.gives == .parts and not holds_text { return never(&c, .constant_with_its_type, value) }
   }
   if not c.goes_on() { return Checking.Found() }
-  if found.gives == .value { return never(&c, .worked_out_constants, value) }
+  // The formula of a fraction without a type ends with its function, and a constant does not.
+  let is_formula = found.gives == .fraction and found.plan != 0
+  if found.gives == .value or is_formula { return never(&c, .worked_out_constants, value) }
   if c.row(found.type).traits & .holds_address != .none {
     return never(&c, .constant_without_addresses, value)
   }
@@ -401,6 +403,15 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
   // It is read from what is kept of it, as it is by all who name it later.
   for nth in 0..Records.count(found) { Operators.forget(&c, Records.leaf(&c, found, nth)) }
   return Records.begun(&c, Types.Part(type = type.type, start = row.start))
+}
+
+// What the constant [at] is, for who asks only that, so that no step gives its vectors.
+positional fn glanced(c: &Checking.Checking, at: u32) -> Checking.Found {
+  let found = constant(&c, at)
+  if found.gives == .parts and c.goes_on() {
+    for nth in 0..Records.count(found) { Operators.forget(&c, Records.leaf(&c, found, nth)) }
+  }
+  return found
 }
 
 /// Whether the constant [node] is a list: it says that, or no type at all and lists its elements.
@@ -468,7 +479,7 @@ export positional fn table(c: &Checking.Checking, node: u32) -> u32 {
   if what.means != .constant { return 0 }
   let it = c.constants.get(what.at) else { return 0 }
   if it.is_worked or it.start != 0 or not is_table(&c, it.node) { return it.table }
-  let _ = constant(&c, what.at)
+  let _ = glanced(&c, what.at)
   return (c.constants.get(what.at) else Checking.Constant()).table
 }
 
@@ -745,6 +756,7 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     return Operators.work(&c, what, b, Checking.Found())
   }
   if a.gives == .fraction {
+    if a.plan != 0 { return Fixed.opposite(&c, a) }
     var turned = a
     turned.range = Bounds.exactly(sat(0 - a.range.low))
     return turned
@@ -781,7 +793,12 @@ positional fn part_type(c: &Checking.Checking, want: Checking.Want) -> u32 {
 positional fn beside(c: &Checking.Checking, want: Checking.Want, found: Checking.Found) -> Checking.Want {
   var other = Natives.beside(want, found)
   other.type = part_type(&c, other)
-  if want.type != 0 and other.type == part_type(&c, want) { return want }
+  other.is_factor = false
+  if want.type != 0 and other.type == part_type(&c, want) {
+    other = want
+    other.is_factor = false
+    return other
+  }
   other.is_beside = other.type != 0
   return other
 }
@@ -799,13 +816,22 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   own.exact = want.exact and sign(text).carries
   own.is_sum = want.is_sum and (op == .add or op == .subtract or op == .multiply)
   own.type = part_type(&c, own)
+  var asked = own
+  let are_typed = op == .multiply and own.kind.is_fixed() and not is_untyped(&c, left) and not is_untyped(&c, right)
+  if are_typed {
+    // What the place takes says nothing of the type of either: numbers of both types may stand in a product.
+    asked.kind = .none
+    asked.type = 0
+  }
   let from = c.draft.here()
-  let one = expression(&c, left, own)
+  let one = expression(&c, left, asked)
   if Addresses.is_one(&c, one) and (op == .add or op == .subtract) {
     let by = expression(&c, right, Checking.Want())
     return Addresses.past(&c, one, by, op == .subtract, node)
   }
-  let two = expression(&c, right, beside(&c, own, one))
+  var other = beside(&c, asked, one)
+  other.is_factor = are_typed
+  let two = expression(&c, right, other)
   // What needs no variable is worked out behind all that the other operand has one for.
   if c.fails and one.gives == .value and one.ease == .always { c.draft.lower(from, one.value) }
   if Lanes.is_one(&c, one) or Lanes.is_one(&c, two) { return Lanewise.operated(&c, op, one, two, own, node) }
@@ -980,7 +1006,13 @@ positional fn beside_it(
     return c.number(.bool, if Bounds.holds(op, one.range.low, two.range.low) then 1 else 0, two.after)
   }
   if Numbers.is_bare(one) and Numbers.is_bare(two) { return never(&c, .formulas, node) }
-  let paired = Natives.pair(&c, one, two, true, node)
+  let paired = Natives.pair(
+    &c,
+    Natives.fractional(&c, one, two, .none, node),
+    Natives.fractional(&c, two, one, .none, node),
+    true,
+    node,
+  )
   return Numbers.compared(&c, op, paired.a, paired.b, node)
 }
 
@@ -2425,7 +2457,7 @@ export positional fn is_untyped(c: &Checking.Checking, node: u32) -> bool {
     if kind == .Number and number_end(text) < length(text) and text[0] != '\'' { return false }
     if kind == .Name or kind == .Select {
       let what = c.meant(at)
-      let is_bare = what.means == .constant and Numbers.is_bare(constant(&c, what.at))
+      let is_bare = what.means == .constant and Numbers.is_bare(glanced(&c, what.at))
       if not is_bare and not c.built_in(at).is_bare { return false }
       at = next
     } else {
@@ -3410,8 +3442,10 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
 positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32, node: u32) -> Checking.Found {
   if not c.goes_on() { return found }
   if nth >= Lanes.count(&c, found.type) { return never(&c, .member_that_there_is, node) }
-  if found.gives != .place { return Lanes.lane(&c, found, nth) }
-  return Places.lane(&c, found, nth)
+  if found.gives == .place { return Places.lane(&c, found, nth) }
+  let own = Lanes.lane(&c, found, nth)
+  if Lanes.is_known(&c, found) { Lanes.forget(&c, found) }
+  return own
 }
 
 // ---- What lies in memory
@@ -4534,7 +4568,7 @@ positional fn nested_misses(c: &Checking.Checking, node: u32) -> bool depth Chec
 positional fn kept_type(c: &Checking.Checking, node: u32) -> u32 {
   let inner = ungrouped(&c, node)
   let what = if c.kind(inner) == .Name then c.meaning(c.name(c.word(inner, 0))) else Checking.Meaning()
-  let type = if what.means == .constant then constant(&c, what.at).type else Leads.before(&c, inner)
+  let type = if what.means == .constant then glanced(&c, what.at).type else Leads.before(&c, inner)
   return if type != 0 and Payloads.is_optional(&c, type) then type else 0
 }
 

@@ -307,7 +307,9 @@ export positional fn agree(c: &Checking.Checking, op: Pir.Op, a: Checking.Found,
   if not c.goes_on() { return }
   if Numbers.is_bare(x) or Numbers.is_bare(y) { return }
   let is_even = not is_one(&c, a) or not is_one(&c, b) or count(&c, a.type) == count(&c, b.type)
-  let scales = op == .multiply and x.kind.is_fixed() and y.kind.is_fixed()
+  // Fixed-point numbers of both types make a product, and a whole number beside one is a part of its formula.
+  let is_formula = (x.kind.is_fixed() and y.kind.is_integer()) or (x.kind.is_integer() and y.kind.is_fixed())
+  let scales = is_formula or (op == .multiply and x.kind.is_fixed() and y.kind.is_fixed())
   if not is_even or (x.kind != y.kind and not scales) {
     c.stop(.operands_of_one_type, node)
   }

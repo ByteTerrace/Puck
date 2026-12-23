@@ -17,7 +17,7 @@ export positional fn number(
   node: u32,
 ) -> Checking.Found {
   var made: u32 = 0
-  if kind != .float32 { c.stop(.floats, node) }
+  if kind != .float32 or (found.gives == .fraction and found.plan != 0) { c.stop(.floats, node) }
   if found.gives == .fraction {
     let bits = Literals.read(text = c.text(found.digits), kind = kind) else {
       c.stop(.number_of_its_type, node)

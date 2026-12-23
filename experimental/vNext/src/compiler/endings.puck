@@ -840,17 +840,9 @@ positional fn simple(c: &Checking.Checking, own: Plans.End, f: Plans.Node, end: 
     Numerals.put(&c, Pir.Step(op = .convert), [x.value], [value])
   }
   let made = c.draft.value(type, Bounds.full(own.kind), c.name("term"))
-  let by = filled(&c, type, rounded)
+  let by = Numerals.constant(&c, own.kind, rounded)
   Numerals.put(&c, Pir.Step(op = op, mode = mode), [value, by], [made])
   return made
-}
-
-// The constant [number] in each lane of [type].
-positional fn filled(c: &Checking.Checking, type: Pir.Type, number: i256) -> u32 {
-  let value = c.draft.value(type, Bounds.exactly(number), c.labels.c)
-  let lanes = c.draft.code.lanes_of(Bounds.bits(type.kind, number), type)
-  Numerals.put(&c, Pir.Step(op = .constant, extra = lanes), c.draft.code.no_values(), [value])
-  return value
 }
 
 // The word [word] as a number of the type of the place.

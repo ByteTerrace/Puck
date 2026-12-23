@@ -23,6 +23,9 @@ const nowhere: u32 = Pir.nowhere
 // How many bits of a number of [kind] stand behind the point.
 positional fn places(kind: Kinds.Kind) -> u32 in 16..=62 { return if kind == .unit64 then 62 else 16 }
 
+// The greatest whole number that a formula takes, below the end of a `fixed64`.
+const longest: i256 = (1 << 47) - 1
+
 // The most places behind the point of a decimal in a formula.
 const most_places: u32 = 9
 
@@ -34,6 +37,12 @@ export positional fn number(
   node: u32,
 ) -> Checking.Found {
   let full = Bounds.full(kind)
+  if found.gives == .fraction and found.plan != 0 {
+    if kind != .fixed64 and kind != .unit64 { c.stop(.type_with_operators, node) }
+    if kind == .unit64 and found.said == .fixed64 { c.stop(.number_of_its_type, node) }
+    if not c.goes_on() { return found }
+    return made(&c, found.plan, kind, .always, found, Checking.Found(), node)
+  }
   if found.gives == .whole {
     if not found.range.within(Bounds.between(least(i64), greatest(i64))) {
       c.stop(.number_of_its_type, node)
@@ -56,6 +65,64 @@ export positional fn number(
   if own.count > most_places { return formula(made, 0) }
   if own.over * Plans.scale(kind) == sat(steps * own.under) { return made }
   return exactly(made, c.plans.number(&c.kept, if is_below then 0 - own.over else own.over, own.under, found.after))
+}
+
+/// The operator [op] of two numbers without a type, of which one is a fraction at least: another one, which is exact
+/// until something says its type.
+export positional fn bare(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  let x = bare_plan(&c, a, node)
+  let y = bare_plan(&c, b, node)
+  if op != .add and op != .subtract and op != .multiply and op != .divide { c.stop(.operator_of_its_type, node) }
+  if op == .divide and c.plans.node(y).low == 0 { c.stop(.divisor_other_than_zero, node) }
+  if not c.goes_on() { return a }
+  let what: Formulas.Op = if op == .add then .add else if op == .subtract then .subtract else .multiply
+  let plan = c.plans.binary(&c.kept, what, x, if op == .divide then c.plans.reciprocal(&c.kept, y) else y)
+  if not fits(&c, plan, Plans.scale(.fixed64), node) { return a }
+  let is_sum = op == .add or op == .subtract
+  let is_long = is_too_long(&c, a, x, is_sum) or is_too_long(&c, b, y, is_sum)
+  return Checking.Found(
+    gives = .fraction,
+    fresh = true,
+    after = b.after,
+    range = Bounds.exactly(1),
+    plan = plan,
+    said = if is_long then .fixed64 else .none,
+  )
+}
+
+// Whether no `unit64` holds [a], of which the formula is [plan]. Only a product takes a longer whole number.
+positional fn is_too_long(c: &Checking.Checking, a: Checking.Found, plan: u32, is_sum: bool) -> bool {
+  if a.gives == .whole and not is_sum { return false }
+  if a.gives == .fraction and a.plan != 0 { return a.said == .fixed64 }
+  let steps = c.plans.rounded(c.plans.node(plan), Plans.scale(.unit64), .nearest)
+  return not steps.within(Bounds.full(.unit64))
+}
+
+/// [a], a fraction without a type that is a formula, with the other sign.
+export positional fn opposite(c: &Checking.Checking, a: Checking.Found) -> Checking.Found {
+  var turned = a
+  turned.plan = c.plans.unary(&c.kept, .negate, a.plan)
+  return turned
+}
+
+// The formula that [a] is, a number without a type.
+positional fn bare_plan(c: &Checking.Checking, a: Checking.Found, node: u32) -> u32 {
+  if a.gives == .fraction and a.plan != 0 { return a.plan }
+  // A place that takes fractions would have taken what the division dropped.
+  if a.gives == .whole and a.digits != 0 { c.stop(.formulas, node) }
+  if a.gives == .whole {
+    if not a.range.within(Bounds.between(-longest, longest)) { c.stop(.number_of_its_type, node) }
+    return c.plans.number(&c.kept, a.range.low, 1, a.after)
+  }
+  let own = decimal(c.text(a.digits))
+  if own.count > most_places { c.stop(.decimal_of_nine_places, node) }
+  return c.plans.number(&c.kept, if a.range.low < 0 then 0 - own.over else own.over, own.under, a.after)
 }
 
 // The number `over / under` that the digits of a decimal say, of which [count] stand behind the point.
@@ -174,16 +241,24 @@ export positional fn plan_of(c: &Checking.Checking, a: Checking.Found, node: u32
     return if count == 1 then all.x else p.joined(&c.kept, max(count, 2), all.x, all.y, all.z, all.w)
   }
   if a.fresh and step.op == .convert {
-    let from = code.read_at(at, 0)
-    let type = code.type(from)
-    let range = c.learned.range(&c.draft, from)
-    let ends = Bounds.result(.multiply, range, Bounds.exactly(Plans.scale(a.kind)))
     // A whole number that stops at no end counts by itself, and nothing is rounded.
-    if type.kind.is_integer() and type.kind.bytes() <= 4 and ends.within(Bounds.full(a.kind)) {
-      return reading(&c, from, at, true, 1, range, a.ease)
-    }
+    let from = code.read_at(at, 0)
+    if is_exact(&c, at) { return reading(&c, from, at, true, 1, c.learned.range(&c.draft, from), a.ease) }
   }
   return reading(&c, a.value, a.after, not a.fresh, Plans.scale(a.kind), c.range(a), a.ease)
+}
+
+// Whether the step [at] turns a whole number that stops at no end into a fixed-point one.
+positional fn is_exact(c: &Checking.Checking, at: u32) -> bool {
+  let code = &c.draft.code
+  let step = code.step(at)
+  if step.op != .convert { return false }
+  let from = code.read_at(at, 0)
+  let kind = code.type(code.result(at)).kind
+  let own = code.type(from).kind
+  if not kind.is_fixed() or not own.is_integer() or own.bytes() > 4 { return false }
+  let ends = Bounds.result(.multiply, c.learned.range(&c.draft, from), Bounds.exactly(Plans.scale(kind)))
+  return ends.within(Bounds.full(kind))
 }
 
 // The formula that reads [value], which lies in [range] and of which [scale] steps are the number 1.
@@ -225,16 +300,15 @@ positional fn lifted(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind,
   if not a.kind.is_integer() { c.stop(.operands_of_one_type, node) }
   if not c.goes_on() { return a }
   let x = c.range(a)
-  let most = (1i256 << 47) - 1
   // What a division dropped would be missed here, where nobody sees that it was one of whole numbers.
-  if (not x.is_empty() and not x.within(Bounds.between(-most, most))) or divides(&c, a) {
+  if (not x.is_empty() and not x.within(Bounds.between(-longest, longest))) or divides(&c, a) {
     c.stop(.whole_numbers_beside_fixed_point_ones, node)
     return a
   }
   if a.gives == .number {
     var number = c.number(
       kind,
-      Bounds.exactly(clamp(x.low, -most, most) * Plans.scale(kind)).saturate(Bounds.full(kind)).low,
+      Bounds.exactly(clamp(x.low, -longest, longest) * Plans.scale(kind)).saturate(Bounds.full(kind)).low,
       a.after,
     )
     number.is_formula = true
@@ -308,10 +382,16 @@ positional fn take_out(c: &Checking.Checking, value: u32) {
   let count = if code.step(at).op == .nothing then 0 else min(code.step(at).operands.count, 2)
   for nth in 0..count {
     // What says where an operand lies was only made for this step, and so were the numbers without a name.
-    let maker = code.maker(code.read_at(at, nth))
+    var maker = code.maker(code.read_at(at, nth))
     let is_last = maker != nowhere and (ends.x == nowhere or maker > ends.x) and (ends.y == nowhere or maker > ends.y)
-    let op = code.step(maker).op
-    if (op == .prove and is_last) or (op == .constant and known.fresh & (1u32 << nth) != 0) { clear(&c, maker) }
+    let is_fresh = known.fresh & (1u32 << nth) != 0
+    if code.step(maker).op == .prove and is_last {
+      let of = code.maker(code.read_at(maker, 0))
+      clear(&c, maker)
+      maker = of
+    }
+    // The formula reads what an exact conversion takes, and not what it gives.
+    if is_fresh and (code.step(maker).op == .constant or is_exact(&c, maker)) { clear(&c, maker) }
   }
   clear(&c, at)
 }
