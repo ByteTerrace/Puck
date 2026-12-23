@@ -170,7 +170,6 @@ export enum Reason: u16 {
   value_for_each_member = 191
   value_that_can_be_kept = 195
   value_that_may_be_none = 199
-  value_where_nothing_gets_to = 200
   values_in_memory = 202
   values_of_several_parts = 203
   values_that_have_an_order = 204
@@ -369,7 +368,6 @@ const rows: [Row] = [
   (.value_for_each_member, "not proved: a value for each member", true),
   (.value_that_can_be_kept, "not proved: a value that can be kept", true),
   (.value_that_may_be_none, "not proved: a value that may be none", true),
-  (.value_where_nothing_gets_to, "a value where nothing gets to", false),
   (.values_in_memory, "arrays and other values that stay in memory", false),
   (.values_of_several_parts, "values of several parts", false),
   (.values_that_have_an_order, "not proved: values that have an order", true),
