@@ -52,6 +52,7 @@ Imports.show
 Inliner.list
 Instructions.number
 Interpreter.number_cycles
+Keeper.stun  # Each field is loaded where it is read and stored where it is written. The world ends in the state of spec/states.txt with this code.
 Layouts.unfit
 Linux.normalize  # A proof that nobody needs is not there.
 Literals.read_float

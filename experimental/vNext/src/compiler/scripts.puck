@@ -29,6 +29,9 @@ export const idle: u32 = 0
 export const begins: u32 = 1
 export const first_wait: u32 = 2
 
+// What stands in place of the tick while a script runs, where the state can start over.
+const goes_now: u64 = 1
+
 // How many waits have a number in one byte.
 const most_waits: u32 = 254
 
@@ -310,6 +313,18 @@ export positional fn goes(c: &Checking.Checking, there: Checking.Found, when: Ch
   if not there.writes { c.stop(.place_that_can_be_written, 0) }
   Places.write(&c, within(there, due, c.plain(.u64)), when)
   Places.write(&c, within(there, at, c.plain(.u8)), c.number(.u8, nth, c.draft.here()))
+}
+
+/// Marks the script of the field [there] as the one that runs. No tick at which one goes on has this number while it runs.
+export positional fn mark(c: &Checking.Checking, there: Checking.Found) {
+  Places.write(&c, within(there, due, c.plain(.u64)), c.number(.u64, goes_now, c.draft.here()))
+}
+
+/// Whether the mark is still there.
+export positional fn is_marked(c: &Checking.Checking, there: Checking.Found) -> Checking.Found {
+  let own = Places.read(&c, within(there, due, c.plain(.u64)), c.draft.here())
+  let same = Operators.Made(op = .equal, range = Bounds.full(.bool))
+  return Operators.work(&c, same, own, c.number(.u64, goes_now, c.draft.here()))
 }
 
 /// Has the script of the field [there] begin when the scripts go on next, or stop.
