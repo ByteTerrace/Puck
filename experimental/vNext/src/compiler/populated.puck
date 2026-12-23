@@ -9,7 +9,7 @@
 ///
 /// The element at each place of the list is the member with that place, and one that is `none` leaves its place free,
 /// with a generation that was used. `id` is the name that the first member of a place had.
-module Drawn
+module Populated
 import Bounds
 import Bulk
 import Checking

@@ -1,0 +1,41 @@
+// `unsigned`, `signed` and `wide` stand beside one whole number and `unit` beside a fraction, neither with limits.
+module Widest
+// says T040 placeholder
+fn f(v: wide(u256)) -> bool { return true }
+
+module Whole
+// says T040 placeholder
+fn f(v: unit(u32)) -> bool { return true }
+
+module Fraction
+// says T040 placeholder
+fn f(v: wide(fixed64)) -> bool { return true }
+
+module Lanes
+// says T040 placeholder
+fn f(v: unsigned(u32x2)) -> bool { return true }
+
+module Limits
+// says T040 placeholder
+fn f(v: wide(u32 in 0..=9)) -> bool { return true }
+
+module WideLanes
+// says T040 placeholder
+fn f(v: wide(u128)x2) -> bool { return true }
+
+module FiveLanes
+// says T040 placeholder
+fn f(v: unit(fixed64)x5) -> bool { return true }
+
+module NoLanes
+// says T040 placeholder
+fn f(v: unit(fixed64)xN) -> bool { return true }
+
+module Struct
+struct Own { v: u32 }
+// says T040 placeholder
+fn f(v: unsigned(Own)) -> bool { return true }
+
+module Converted
+// says T040 placeholder
+fn f(v: u256) -> u256 { return wide(u256)(v) }

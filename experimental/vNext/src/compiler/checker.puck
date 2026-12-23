@@ -57,7 +57,6 @@ import Claims
 import Clauses
 import Draft
 import Draws
-import Drawn
 import Edited
 import Endings
 import Escapes
@@ -80,6 +79,7 @@ import Passes
 import Shading
 import SnapshotReads
 import Pir
+import Populated
 import Plays
 import Places
 import Reasons
@@ -371,7 +371,7 @@ positional fn others(c: &Checking.Checking, count: u32, to: &Edited.Written) {
     // No end of calls that go in circles is looked for in what the module does not have.
     for called in c.calls_of(done.calls) {
       if called < count and (c.functions.get(called) else own).several == own.several {
-        c.stop(.chosen_types, own.node)
+        if own.depth == 0 { c.stop(.end_of_recursion, own.node) } else { c.stop(.chosen_types, own.node) }
         let _ = c.is_done(own.name, false)
       }
     }
@@ -890,7 +890,7 @@ positional fn fill(c: &Checking.Checking, own: Checking.Function) {
     let param = c.params.get(wrap(own.params.at + nth)) else { return }
     let first = c.args.get(next) else nowhere
     let second = c.args.get(wrap(next + 1)) else nowhere
-    if param.fills != 0 and c.goes_on() { Drawn.fill(&c, param, first, second, own.node) }
+    if param.fills != 0 and c.goes_on() { Populated.fill(&c, param, first, second, own.node) }
     next = sat(next + Records.leaves(&c, param.type.type).count)
   }
 }

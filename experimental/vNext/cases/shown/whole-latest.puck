@@ -1,0 +1,10 @@
+module Lamps
+struct Bulb { glow: fixed64 }
+struct Lamp { number: u32 bulb: Bulb }
+state { lamps: [Lamp; 2] }
+pass lit: compute(2) {
+  kernel(i: element_index) -> u32 {
+    let other = if i == 0 then latest(lamps[1]) else latest(lamps[0])
+    return if latest(lamps[i]) == other then 1 else 0
+  }
+}
