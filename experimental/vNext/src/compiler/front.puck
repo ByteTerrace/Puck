@@ -143,8 +143,8 @@ export struct Checked {
 /// Has the checker written in Puck check [file], which was read with its tree and has no mistakes, with [types], the
 /// one table that [types] made, [shown], what other modules show, and [lent], the code of those that [Checked.asks]
 /// asked for, or nothing at first. [asked] chooses optional outputs (`tests`, `signatures`, `names`, `explained`,
-/// `waits`, `starts`, `passes`, `witness`). [before] is the layout of the state that came before, or nothing ([Checker.check]).
-/// Returns the address of what [close] ends, or null if the system gives no memory.
+/// `waits`, `starts`, `passes`, `witness`). [before] is the layout of the state that came before, or nothing
+/// ([Checker.check]). Returns the address of what [close] ends, or null if the system gives no memory.
 export fn check(
   file: &Files.File,
   types: &[Types.Table],

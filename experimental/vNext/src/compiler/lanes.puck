@@ -199,9 +199,9 @@ export positional fn with(
   let maker = c.draft.code.maker(one.value)
   let is_made = c.draft.code.step(maker).op == .vector
   for k in 0..type.lanes {
-    let same = if k == nth
-        then two.value
-        else if is_made then c.draft.code.read_at(maker, k) else (c.draft.lane(one.value, k) else nowhere)
+    let same = if k == nth then two.value
+        else if is_made then c.draft.code.read_at(maker, k)
+        else (c.draft.lane(one.value, k) else nowhere)
     if same != nowhere { c.draft.keep_lane(value, k, same) }
   }
   var own = c.value(value, one.type, c.draft.code.maker(value))
