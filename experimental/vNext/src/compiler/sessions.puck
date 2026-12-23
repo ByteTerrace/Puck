@@ -830,8 +830,8 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   for k in 0..book.mistakes.count {
     let x = book.mistakes.get(k) else { break }
     // What is wrong beside a mistake of the grammar often only follows from that.
-    // An input's owner that is missing is told only where nothing else is.
-    if one.is_broken and x.code == .N004 { continue }
+    // What the checker cannot work out and an owner of an input that is missing are told only where nothing else is.
+    if one.is_broken and (x.code == .N004 or x.code == .R013) { continue }
     if one.is_broken and is_unread(&file_at(from.file)[0], x.start) { continue }
     if one.is_broken and may_declare(&file_at(from.file)[0], from.text[x.start..x.end] else "") { continue }
     tell(&s, one.source, stack([x]), book.edits.used(), book.words.used())

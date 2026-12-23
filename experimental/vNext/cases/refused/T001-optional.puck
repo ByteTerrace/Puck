@@ -1,0 +1,6 @@
+module Wider
+positional fn any_one(n: u32) -> u32? { return if n > 9 then none else n }
+// says T001 placeholder "This place takes another value that may be `none`"
+fn a(n: u32) -> u32 in 0..=9? { return any_one(n) }
+// says T001 placeholder "This place takes another value that may be `none`"
+fn b(n: u32) -> u64? { return any_one(n) }

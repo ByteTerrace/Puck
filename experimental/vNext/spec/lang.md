@@ -939,7 +939,8 @@ a lazy fallback, as in `f(x = v[i] else 0)`. Parenthesize it elsewhere.
 Before `else`, integers use [exact width](#operators-and-loops). Vector
 lanes still need proof except inside `sum`.
 
-`T?` holds a whole or fixed-point number, vector, `bool`, enum or a struct of these. It defaults to `none`. A function
+`T?` holds a whole or fixed-point number, vector, `bool`, enum or a struct of these. It defaults to `none`.
+A value of a narrower range, such as a `u32 in 0..=9?`, goes where a `u32?` is due. A function
 can also give a view or a floating-point number that may be missing, as in `-> [T]?`, which its caller opens at once. Compare directly with `none` or compare a call with a value, as in
 `previous_prime(n = 3) == 2`. Unwrap before `match` (`T032`).
 
