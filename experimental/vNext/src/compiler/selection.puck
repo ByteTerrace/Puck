@@ -3024,7 +3024,12 @@ positional fn instruction(s: &Work, m: &Pir.Module, at: u32) depth deepest bound
     if bytes > (1 << 31) - 17 { s.fault = .frame }
     let number = s.room.put(&s.buffers, wrap(u32(bytes)))
     let row = Operations.Operation(number = wrap(i32(number)), code = .buffer)
-    if step.operands.count == 0 { s.add(row, [], []) } else { s.add(row, [], [s.one(a)]) }
+    if step.operands.count == 0 {
+      s.add(row, [], [])
+    } else if (s.constant(a) else 1) != 0 {
+      // Nothing is zeroed where none is in use, as for the blocks of [Blocks].
+      s.add(row, [], [s.one(a)])
+    }
     s.set(value, [Operations.Operand(value = Operations.buffer, number = u64(number) << 32)])
     return
   }
