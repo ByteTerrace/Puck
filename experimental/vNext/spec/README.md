@@ -1,6 +1,6 @@
 # vNext spec
 
-[Make a world](author.md) · [Language](lang.md) · [Build](../README.md#build)
+[Make a world](author.md) · [Puck in one page](syntax.md) · [Language](lang.md) · [Build](../README.md#build)
 · [Reference tables](vectors/README.md) · [Cases](../cases/README.md) · [Messages](words.md)
 
 | Boundary | Contracts |
