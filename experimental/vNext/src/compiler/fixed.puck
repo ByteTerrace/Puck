@@ -604,7 +604,7 @@ export positional fn operate(
   want: Checking.Want,
   node: u32,
 ) -> Checking.Found {
-  if want.mode == .saturate { c.stop(.wrap_or_sat_of_whole_numbers, node) }
+  if want.mode == .saturate { return TellTypes.cut(&c, node) }
   if not has_operators(&c, left, right, node) { return left }
   let beside: Kinds.Kind = if not left.kind.is_fixed() then right.kind else left.kind
   // The type of the place is that of a whole number beside a `unit64`.
