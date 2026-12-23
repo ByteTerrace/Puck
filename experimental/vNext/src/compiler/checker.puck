@@ -325,6 +325,10 @@ positional fn others(c: &Checking.Checking, count: u32, to: &Edited.Written) {
   let made = c.made.count
   let fillers = c.done_fillers
   let distances = c.done_distances
+  let used: &[bool] = c.kept.zeros(c.functions.count)
+  for k in 0..length(used) { used[k] = (c.functions.items[k] else Checking.Function(outside = "")).is_used }
+  let laid: &[bool] = c.kept.zeros(c.tables.count)
+  for k in 0..length(laid) { laid[k] = (c.tables.items[k] else Checking.Table()).is_laid }
   for k in 0..count {
     let own = c.functions.get(k) else { break }
     if own.several == nowhere or any(for one in c.order.used() { one == k }) { continue }
@@ -340,6 +344,9 @@ positional fn others(c: &Checking.Checking, count: u32, to: &Edited.Written) {
     done.calls = Pir.Span()
   }
   c.module = module
+  // The functions of others and the tables that only these versions use went with them.
+  for k in 0..c.functions.count { if let one = &c.functions.items[k] { one.is_used = used[k] else false } }
+  for k in 0..c.tables.count { if let one = &c.tables.items[k] { one.is_laid = laid[k] else false } }
   c.made.count = min(c.made.count, made)
   c.done_fillers = fillers
   c.done_distances = distances

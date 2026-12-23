@@ -89,7 +89,7 @@ static class Refusals {
             var name = Checker.NameOf(item, 1)!;
             if (!heard.Has(d, name)) { yield return Told(null, d.Code[0] == 'D' ? Word : Around); continue; }
             if (Checker.ImportsOf(item).Any(i => items.Any(o => o.Kind == SyntaxKind.Module && Checker.NameOf(o, 1) == i.Name) && !made.Modules.ContainsKey(i.Name))) { yield return Told(null, Import); continue; }
-            if (!stops.TryGetValue(on, out var all)) stops.Add(on, all = Stops(source, item, name, made));
+            if (!stops.TryGetValue(on, out var all)) stops.Add(on, all = Stops(source, name, made));
             if (all.Count == 0) { yield return Told(Does.Takes, ""); continue; }
             var part = item.Nodes.FindLastIndex(n => n.Span.Start <= d.Span.Start);
             // What stands outside of the items, or the whole module, is wrong wherever it stops.
@@ -100,12 +100,9 @@ static class Refusals {
         }
     }
 
-    /// <summary>All that stops the checker in Puck in the module <paramref name="item"/> with its tests, or nothing if it takes that.</summary>
-    static List<Stop> Stops(Source source, Syntax item, string name, Compiled made) {
-        // Others in the file are none of its business: only blanks stand in their place, so that each byte stays where it is.
-        var text = source.Text.ToCharArray();
-        for (var i = 0; i < text.Length; i++) if ((i < item.Span.Start || i >= item.Span.End) && text[i] is not ('\n' or '\r')) text[i] = ' ';
-        using var tree = Front.Parse(source.WithText(new string(text)), new Diagnostics());
+    /// <summary>All that stops the checker in Puck in the module <paramref name="name"/> with its tests, or nothing if it takes that.</summary>
+    static List<Stop> Stops(Source source, string name, Compiled made) {
+        using var tree = Both.Only(source, name);
         var (_, _, why, at, stops) = Front.Checked(tree, [.. made.Modules.Values.Where(o => o.Name != name).Select(o => o.Interface)], names => Bodies.Lent(names, other => made.Modules.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null), tests: true);
         List<Stop> all = [.. stops.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).Select(s => new Stop(tree.At(int.Parse(s[1])), s[2]))];
         if (all.Count == 0 && why is not null) all.Add(new(tree.At(at), why));
